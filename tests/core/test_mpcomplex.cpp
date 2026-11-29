@@ -1,4 +1,4 @@
-#include "../numerics/precision_cases.hpp"
+#include "../numerics/scalar_precision_context.hpp"
 #include <array>
 #include <gtest/gtest.h>
 #include <uni20/async/async.hpp>
@@ -402,7 +402,7 @@ namespace
 {
 template <int Bits> mpreal hyperbolic_accuracy()
 {
-  using Case = uni20::test::PrecisionContext<mpreal, true, Bits>;
+  using Case = uni20::test::ScalarPrecisionContext<mpreal, true, Bits>;
   auto const oracle = Precision::bits(768);
   auto const one = Case::real(1);
   C z(one / 3, Case::real(2) / 7);
@@ -508,7 +508,7 @@ namespace
 {
 template <int Bits> mpreal atan_accuracy()
 {
-  using Case = uni20::test::PrecisionContext<mpreal, true, Bits>;
+  using Case = uni20::test::ScalarPrecisionContext<mpreal, true, Bits>;
   auto const oracle = Precision::bits(768);
   auto const one = Case::real(1);
   C const z(one / 3, Case::real(2) / 7);
