@@ -15,6 +15,9 @@ are constructed in that case's precision. MPFR exact arithmetic has separate
 tests: passing an exact rational identity does not demonstrate finite-precision
 behavior.
 
+Scalar-only tests can include `scalar_precision_context.hpp` for scalar construction,
+epsilon, and precision checks. The matrix factory lives in `precision_cases.hpp`.
+
 The shared contexts construct scalars with `scalar_at_precision<R>(n, p)` and
 tensors with a trailing `p` for fixed and runtime types alike. The
 `GenericPrecisionQueries` and `GenericPrecisionOperations` probes cover this

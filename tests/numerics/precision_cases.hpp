@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scalar_assertions.hpp"
+#include "scalar_precision_context.hpp"
 
 #include <gtest/gtest.h>
 #include <uni20/core/math.hpp>
@@ -12,73 +13,13 @@
 
 namespace uni20::test
 {
-template <class R, bool C> struct TestScalar
+template <class R, bool IsComplex, int Bits = 0> struct PrecisionContext : ScalarPrecisionContext<R, IsComplex, Bits>
 {
-    using type = R;
-};
-template <class R> struct TestScalar<R, true>
-{
-    using type = uni20::complex<R>;
-};
-// A case is a test context, not a new production scalar type. In particular,
-// both MPFR cases instantiate exactly the same runtime-precision algorithms.
-template <class R, bool IsComplex, int Bits = 0> struct PrecisionContext
-{
-    using real_type = R;
-    using scalar_type = typename TestScalar<R, IsComplex>::type;
-    static constexpr bool available = true;
-    static constexpr bool is_complex = IsComplex;
-    static constexpr bool runtime = Bits != 0;
+    using Context = ScalarPrecisionContext<R, IsComplex, Bits>;
 
-    static constexpr Precision precision() { return Precision::bits(digits()); }
-
-    static R real(int n) { return scalar_at_precision<R>(n, precision()); }
-
-    static constexpr int digits()
+    static auto matrix(index_type rows, index_type cols)
     {
-      if constexpr (runtime)
-        return Bits;
-      else
-        return numeric_limits<R>::digits();
-    }
-
-    static R epsilon() { return numeric_limits<R>::epsilon(real(1)); }
-
-    static R power_of_two(int exponent)
-    {
-      R value = real(1);
-      // Multiplication/division by two is exact in these modest test ranges.
-      for (int i = 0; i < exponent; ++i)
-        value *= real(2);
-      for (int i = 0; i > exponent; --i)
-        value /= real(2);
-      return value;
-    }
-
-    // Leave enough guard bits for small dense algorithms, but exercise bits
-    // beyond the immediately preceding scalar in the certification ladder.
-    static R gap() { return power_of_two(8 - digits()); }
-
-    static scalar_type scalar(R re, R im)
-    {
-      if constexpr (IsComplex)
-        return scalar_type(re, im);
-      else
-        return re;
-    }
-    static scalar_type scalar(int re, int im = 0) { return scalar(real(re), real(im)); }
-
-    static auto matrix(index_type rows, index_type cols) { return DenseMatrix<scalar_type>(rows, cols, precision()); }
-
-    template <class T> static void expect_precision(T const& value)
-    {
-#if UNI20_HAS_MPREAL
-      if constexpr (runtime)
-      {
-        EXPECT_FALSE(value.is_exact());
-        EXPECT_EQ(value.precision(), Precision::bits(Bits));
-      }
-#endif
+      return DenseMatrix<typename Context::scalar_type>(rows, cols, Context::precision());
     }
 };
 
