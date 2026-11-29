@@ -40,11 +40,13 @@ template <class R, bool IsComplex, int Bits = 0> struct ScalarPrecisionContext
     static R power_of_two(int exponent)
     {
       R value = real(1);
+      if (exponent == 0) return value;
+      R const two = real(2);
       // Multiplication/division by two is exact in these modest test ranges.
       for (int i = 0; i < exponent; ++i)
-        value *= real(2);
+        value *= two;
       for (int i = 0; i > exponent; --i)
-        value /= real(2);
+        value /= two;
       return value;
     }
 
