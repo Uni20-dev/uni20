@@ -14,19 +14,34 @@ from pathlib import Path
 BACKENDS = {"uni20_backend_cuda", "uni20_backend_cublas", "uni20_backend_cusolver"}
 
 
+def read_reply(path):
+    try:
+        return json.loads(path.read_text())
+    except json.JSONDecodeError as error:
+        raise ValueError(f"invalid CMake File API reply in {path}: {error}") from error
+
+
 def host_targets(build, config):
     reply = build / ".cmake/api/v1/reply"
-    index = json.loads(max(reply.glob("index-*.json")).read_text())
-    model = next(obj for obj in index["objects"] if obj["kind"] == "codemodel"
-                 and obj["version"]["major"] == 2)
-    configurations = json.loads((reply / model["jsonFile"]).read_text())["configurations"]
-    targets = next(cfg["targets"] for cfg in configurations if cfg["name"] == config)
+    index_file = max(reply.glob("index-*.json"), default=None)
+    if index_file is None:
+        raise ValueError(f"no CMake File API index in {reply}")
+    index = read_reply(index_file)
+    model = next((obj for obj in index.get("objects", []) if obj["kind"] == "codemodel"
+                  and obj["version"]["major"] == 2), None)
+    if model is None:
+        raise ValueError(f"no codemodel v2 in {index_file}")
+    configurations = read_reply(reply / model["jsonFile"])["configurations"]
+    targets = next((cfg["targets"] for cfg in configurations if cfg["name"] == config), None)
+    if targets is None:
+        available = [cfg["name"] for cfg in configurations]
+        raise ValueError(f"configuration {config!r} missing from CMake codemodel; available: {available}")
     # Record reverse link edges. Starting from the backends also handles cycles
     # of static libraries without assuming that the link graph is a tree.
     consumers = {}
     by_name = {}
     for entry in targets:
-        target = json.loads((reply / entry["jsonFile"]).read_text())
+        target = read_reply(reply / entry["jsonFile"])
         by_name[target["name"]] = target["id"]
         graph = target["backtraceGraph"]
         for dep in target.get("dependencies", []):
@@ -68,21 +83,38 @@ def ninja_deps(build, ninja, objects):
 def make_deps(build, objects):
     for obj in objects:
         depfile = build / (obj + ".d")
-        rule = depfile.read_text().replace("\\\n", " ").splitlines()[0]
-        output, deps = rule.split(": ", 1)
-        if shlex.split(output) != [obj] or not deps.strip() or not (build / obj).is_file():
-            raise ValueError(f"incomplete compiler dependency record: {depfile}")
-        for dep in shlex.split(deps):
+        rule = depfile.read_text().replace("\\\n", " ").strip().partition("\n")[0]
+        if not rule:
+            raise ValueError(f"empty compiler dependency file: {depfile}")
+        output, separator, deps = rule.partition(":")
+        try:
+            outputs = shlex.split(output)
+            dependencies = shlex.split(deps)
+        except ValueError as error:
+            raise ValueError(f"invalid dependency rule in {depfile}: {error}") from error
+        if not separator or not outputs or not dependencies:
+            raise ValueError(f"incomplete dependency rule in {depfile}: {rule}")
+        expected = build / obj
+        if expected.resolve() not in {(build / path).resolve() for path in outputs}:
+            raise ValueError(f"{depfile} names {outputs!r} as output; expected {obj!r}")
+        if not expected.is_file():
+            raise ValueError(f"missing compiled object: {expected}")
+        for dep in dependencies:
             yield obj, dep
 
 
 def check(args):
+    for root in args.includes:
+        if not root or not Path(root).is_dir():
+            raise ValueError(f"invalid CUDA toolkit include directory: {root!r}")
     hosts = host_targets(args.build, args.config)
     targets = set()
     objects = {}
     for line in args.manifest.read_text().splitlines():
         if line.startswith("target "):
             target = line[len("target "):]
+            if target not in hosts:
+                raise ValueError(f"target {target!r} from {args.manifest} missing in configuration {args.config!r}")
             host = hosts[target]
         elif line and host:
             targets.add(target)
@@ -120,4 +152,7 @@ if __name__ == "__main__":
     parser.add_argument("--generator", required=True)
     parser.add_argument("--make-program", required=True)
     parser.add_argument("--includes", nargs="+", required=True)
-    sys.exit(check(parser.parse_args()))
+    try:
+        sys.exit(check(parser.parse_args()))
+    except (OSError, ValueError) as error:
+        sys.exit(f"CUDA header audit: {error}")
