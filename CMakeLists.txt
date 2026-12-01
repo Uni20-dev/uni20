@@ -540,6 +540,10 @@ if(NOT UNI20_DOCS_WEB)
     add_subdirectory(examples)
   endif()
 
+  if(UNI20_BUILD_TESTS AND UNI20_ENABLE_CUDA AND CMAKE_GENERATOR MATCHES "^(Ninja|Unix Makefiles)")
+    include(tests/cmake/cuda_header_audit.cmake)
+  endif()
+
   if(UNI20_BUILD_ASM)
     add_subdirectory(asm)
   endif()
