@@ -103,10 +103,83 @@ def make_deps(build, objects):
             yield obj, dep
 
 
-def check(args):
-    for root in args.includes:
+# A marker identifies the package, so headers such as vector_types.h and
+# extensionless CCCL headers are covered by their owner's complete file list.
+CUDA_MARKERS = {
+    "cuda.h", "cuda_runtime_api.h", "cuComplex.h", "cublas_v2.h", "cufft.h", "cufile.h",
+    "cupti.h", "curand.h", "cusolverDn.h", "cusparse.h", "npp.h", "nvrtc.h", "nvjpeg.h",
+    "nvJitLink.h", "nvFatbin.h", "nvPTXCompiler.h", "nvToolsExt.h", "nvml.h",
+}
+CUDA_SUBTREES = {"cccl", "cooperative_groups", "crt", "cub", "cuda", "nv", "nvtx3", "thrust"}
+
+
+def shared_include_ownership(directory, sysroot):
+    include = "/" + directory.relative_to(sysroot).as_posix() + "/"
+    if (sysroot / "var/lib/dpkg/status").is_file():
+        query = ["dpkg-query", f"--admindir={sysroot}/var/lib/dpkg", "-S", include + "*"]
+    else:
+        databases = (sysroot / "usr/lib/sysimage/rpm", sysroot / "var/lib/rpm")
+        rpm_db = next((db for db in databases if db.is_dir()), None)
+        if rpm_db is None:
+            raise ValueError(f"no package ownership database for shared CUDA include directory {directory}")
+        query = ["rpm", "--dbpath", str(rpm_db), "-qa", "--qf", "[%{=NAME}: %{FILENAMES}\\n]"]
+    result = subprocess.run(query, capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(f"cannot read package ownership for {directory}: {result.stderr.strip()}")
+
+    owners = {}
+    cuda_packages = set()
+    for line in result.stdout.splitlines():
+        packages, separator, filename = line.partition(": ")
+        if not separator or not filename.startswith(include):
+            continue
+        name = filename[len(include):]
+        packages = tuple(packages.split(", "))
+        owners.setdefault(name, set()).update(packages)
+        subtree, slash, _ = name.partition("/")
+        if name in CUDA_MARKERS or (slash and subtree in CUDA_SUBTREES):
+            cuda_packages.update(packages)
+    if "cuda_runtime_api.h" not in owners:
+        raise ValueError(f"cannot establish ownership of cuda_runtime_api.h in {directory}")
+    return {name: not cuda_packages.isdisjoint(packages) for name, packages in owners.items()}
+
+
+def toolkit_header_predicate(build, includes):
+    dedicated = set()
+    shared = {}
+    for root in includes:
         if not root or not Path(root).is_dir():
             raise ValueError(f"invalid CUDA toolkit include directory: {root!r}")
+        directory = Path(root).resolve()
+        prefixes = {os.path.abspath(root) + os.sep, str(directory) + os.sep}
+        for suffix in (("usr", "include"), ("usr", "local", "include")):
+            if directory.parts[-len(suffix):] == suffix:
+                ownership = shared_include_ownership(directory, directory.parents[len(suffix) - 1])
+                shared.update((prefix, ownership) for prefix in prefixes)
+                break
+        else:
+            dedicated.update(prefixes)
+    dedicated = tuple(dedicated)
+
+    @lru_cache(maxsize=None)
+    def in_toolkit(path):
+        absolute = os.path.abspath(os.path.join(build, path))
+        paths = (absolute, os.path.realpath(absolute))
+        if any(candidate.startswith(dedicated) for candidate in paths):
+            return True
+        # Consult both spellings: distro alternatives and include-directory
+        # symlinks can leave only one of them in the ownership database.
+        matches = [owners.get(candidate[len(prefix):])
+                   for prefix, owners in shared.items() for candidate in paths if candidate.startswith(prefix)]
+        if matches and all(match is None for match in matches):
+            raise ValueError(f"unknown package ownership for header {absolute}")
+        return any(matches)
+
+    return in_toolkit
+
+
+def check(args):
+    in_toolkit = toolkit_header_predicate(args.build, args.includes)
     hosts = host_targets(args.build, args.config)
     targets = set()
     objects = {}
@@ -121,14 +194,6 @@ def check(args):
             objects[os.path.relpath(line, args.build)] = target
     if not objects:
         raise ValueError("no host-only test/example objects found")
-
-    roots = tuple({path + os.sep for root in args.includes
-                   for path in (os.path.abspath(root), os.path.realpath(root))})
-
-    @lru_cache(maxsize=None)
-    def in_toolkit(path):
-        absolute = os.path.abspath(os.path.join(args.build, path))
-        return absolute.startswith(roots) or os.path.realpath(absolute).startswith(roots)
 
     if args.generator.startswith("Ninja"):
         dependencies = ninja_deps(args.build, args.make_program, objects)
