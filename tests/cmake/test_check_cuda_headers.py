@@ -33,9 +33,13 @@ class HeaderAuditTest(unittest.TestCase):
             host_targets(self.build, "Release")
 
     def test_shared_system_include_classifies_by_package(self):
-        root = self.build / "usr/include"
+        physical = self.build / "sysroot"
+        physical.mkdir()
+        sysroot = self.build / "linked-sysroot"
+        sysroot.symlink_to(physical, target_is_directory=True)
+        root = sysroot / "usr/include"
         root.mkdir(parents=True)
-        database = self.build / "var/lib/dpkg/status"
+        database = sysroot / "var/lib/dpkg/status"
         database.parent.mkdir(parents=True)
         database.touch()
         alias = self.build / "toolkit-include"
@@ -52,7 +56,7 @@ libcu++-dev: /usr/include/cuda/std/span
         with patch("check_cuda_headers.subprocess.run", return_value=CompletedProcess([], 0, listing)) as query:
             in_toolkit = toolkit_header_predicate(self.build, [str(alias)])
             query.assert_called_once_with(
-                ["dpkg-query", f"--admindir={database.parent}", "-S", "/usr/include/*"],
+                ["dpkg-query", f"--admindir={database.parent.resolve()}", "-S", "/usr/include/*"],
                 capture_output=True, text=True)
         for name in ("stdio.h", "linux/cuda.h"):
             self.assertFalse(in_toolkit(str(root / name)))
