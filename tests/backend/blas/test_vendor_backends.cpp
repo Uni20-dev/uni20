@@ -50,6 +50,12 @@ TEST(BlasThreading, UsesOnlyAnExplicitExclusiveArenaForLargeCalls)
   using uni20::blas::detail::call_threads;
   uni20::blas::CallOptions const exclusive{.exclusive_arena = true, .parallel_threshold = 1024};
   tbb::global_control limit(tbb::global_control::max_allowed_parallelism, 2);
+  tbb::task_arena serial(1);
+  serial.execute([&] { EXPECT_EQ(call_threads(exclusive, 32, 32), 1); });
+  // oneTBB may keep the application thread attached to its implicit arena.
+  // The completed execute grants no budget to subsequent default calls.
+  EXPECT_EQ(call_threads({}, 1024, 1024, 1024), 1);
+
   tbb::task_arena arena(4);
   arena.execute([&] {
     EXPECT_EQ(call_threads({}, 1024, 1024, 1024), 1);
@@ -57,13 +63,9 @@ TEST(BlasThreading, UsesOnlyAnExplicitExclusiveArenaForLargeCalls)
     EXPECT_EQ(call_threads(exclusive, 0, 1024, 1024), 1);
 #if UNI20_BACKEND_BLIS || UNI20_BACKEND_MKL
     EXPECT_EQ(call_threads(exclusive, 32, 32), 2);
-    tbb::task_arena serial(1);
     serial.execute([&] { EXPECT_EQ(call_threads(exclusive, 32, 32), 1); });
 #else
     EXPECT_EQ(call_threads(exclusive, 32, 32), 1);
 #endif
   });
-  // The application thread has used oneTBB and may now be attached to an
-  // implicit arena. Returning from execute ends the caller's exclusive grant.
-  EXPECT_EQ(call_threads({}, 1024, 1024, 1024), 1);
 }
