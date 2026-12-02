@@ -1,14 +1,13 @@
 # src/uni20/backend/blas/mkl
 
-This directory contains MKL-specific BLAS backend wiring. It selects the MKL
-integer interface from the Uni20 LP64/ILP64 configuration and exposes separate
-sequential or threaded target variants.
+The MKL extension uses the BLAS target selected during provider discovery.
+Its integer interface follows the configured BLAS ABI, and its threading
+layer is reported from the linked libraries.
 
 ## Contents
 
 - `backend_mkl.hpp`: MKL runtime query and thread-control helpers.
 - `reference_blas_mkl_direct.hpp`: direct MKL BLAS declarations/adapters.
-- `CMakeLists.txt`: MKL package discovery and target setup.
 
 ## Notes
 

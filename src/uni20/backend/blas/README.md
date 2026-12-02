@@ -14,8 +14,12 @@ the sibling [`lapack/`](../lapack/) directory.
 - `mplapack_binary128.hpp`: binary128 hooks for MPLAPACK-backed scalar support.
 - [`reference/`](reference/): raw configured-provider BLAS declarations
   and interface target.
-- [`mkl/`](mkl/): MKL-specific target wiring.
-- [`openblas/`](openblas/): OpenBLAS extension target wiring.
+- [`mkl/`](mkl/): MKL runtime helpers.
+- [`openblas/`](openblas/): OpenBLAS runtime helpers.
+
+Vendor extension targets inherit `uni20_interface_blas`. The BLIS extension
+exports its native headers for both upstream BLIS and AOCL-BLAS. Header, ABI
+and optional-entry-point checks live in `cmake/Uni20BlasExtensions.cmake`.
 
 ## Notes
 

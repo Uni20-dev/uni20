@@ -12,25 +12,11 @@ foreach(_obsolete IN ITEMS UNI20_ENABLE_MPFR UNI20_ENABLE_MPC
   endif()
 endforeach()
 
-function(uni20_scalar_option name default_value description)
-  if(DEFINED ${name})
-    string(TOUPPER "${${name}}" _mode)
-  else()
-    set(_mode "${default_value}")
-  endif()
-  if(NOT _mode MATCHES "^(AUTO|ON|OFF)$")
-    message(FATAL_ERROR "${name}='${${name}}': expected AUTO, ON or OFF")
-  endif()
-  set(${name} "${_mode}" CACHE STRING
-    "${description}: ON (required), OFF (disabled), AUTO (detect without fetching)" FORCE)
-  set_property(CACHE ${name} PROPERTY STRINGS AUTO ON OFF)
-  # Honor a parent project's normal variable without leaving it unnormalized.
-  set(${name} "${_mode}" PARENT_SCOPE)
-endfunction()
+include(Uni20AutoOption)
 
-uni20_scalar_option(UNI20_ENABLE_FLOAT80 AUTO "Native float80 and complex160 scalars")
-uni20_scalar_option(UNI20_ENABLE_FLOAT128 OFF "Binary128 float128 and complex256 scalars")
-uni20_scalar_option(UNI20_ENABLE_MPREAL OFF "Arbitrary-precision mpreal and mpcomplex scalars")
+uni20_auto_option(UNI20_ENABLE_FLOAT80 AUTO "Native float80 and complex160 scalars")
+uni20_auto_option(UNI20_ENABLE_FLOAT128 OFF "Binary128 float128 and complex256 scalars")
+uni20_auto_option(UNI20_ENABLE_MPREAL OFF "Arbitrary-precision mpreal and mpcomplex scalars")
 option(UNI20_BACKEND_MPLAPACK "Enable MPLAPACK kernels for configured scalar families" OFF)
 
 foreach(_capability IN ITEMS FLOAT80 FLOAT128 MPREAL MPLAPACK_FLOAT80

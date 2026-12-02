@@ -6,7 +6,6 @@ when the configured BLAS vendor is detected as OpenBLAS.
 ## Contents
 
 - `backend_openblas.hpp`: OpenBLAS backend include point.
-- `CMakeLists.txt`: OpenBLAS extension interface target.
 
 ## Notes
 
