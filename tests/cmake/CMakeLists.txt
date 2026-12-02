@@ -157,6 +157,9 @@ endif()
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(UNIX AND Python3_Interpreter_FOUND)
+  add_test(NAME CudaHeaders.AuditInputs
+    COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/test_check_cuda_headers.py")
+  set_tests_properties(CudaHeaders.AuditInputs PROPERTIES LABELS cmake)
   add_test(NAME CMakeSubproject.developer_targets
     COMMAND "${CMAKE_COMMAND}" -Dmode=subdirectory -Ddeveloper_targets=ON
       "-Dconfig=$<CONFIG>" -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
