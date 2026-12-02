@@ -1,0 +1,119 @@
+#pragma once
+
+/**
+ * \file gemm_batch.hpp
+ * \ingroup linalg
+ * \brief Uniform strided batches of fixed-output matrix products.
+ */
+
+#include <uni20/linalg/ops/gemm.hpp>
+
+#include <concepts>
+#include <tuple>
+#include <utility>
+
+#if UNI20_BACKEND_BLAS
+#include <uni20/linalg/backends/blas/gemm_batch.hpp>
+#endif
+#if UNI20_BACKEND_CUBLAS
+#include <uni20/linalg/backends/cublas/gemm_batch.hpp>
+#endif
+
+namespace uni20::linalg
+{
+/// \brief Execute a uniform batch through a single backend's ordinary GEMM operation.
+template <KernelBackend Backend> struct PortableGemmBatchBackend
+{
+    static constexpr std::string_view name = "portable_gemm_batch";
+    Backend gemm_backend;
+};
+
+namespace detail::gemm_batch
+{
+template <MdspanLike M>
+  requires requires(M const& s, std::size_t n) {
+    requires std::integral<typename M::offset_type>;
+    requires uni20::detail::MappingAccessor<typename M::accessor_type::offset_policy, typename M::mapping_type>;
+    {
+      s.accessor().offset(s.data_handle(), n)
+    } -> std::convertible_to<typename M::accessor_type::offset_policy::data_handle_type>;
+    requires std::constructible_from<typename M::accessor_type::offset_policy, typename M::accessor_type const&>;
+  }
+auto slice(M const& s, std::size_t offset)
+{
+  using Accessor = typename M::accessor_type::offset_policy;
+  using Slice = mdspan<typename Accessor::element_type, typename M::extents_type, typename M::layout_type, Accessor>;
+  return Slice{s.accessor().offset(s.data_handle(), offset), s.mapping(), Accessor{s.accessor()}};
+}
+
+template <MdspecLike M>
+  requires(!MdspanLike<M>) && requires(M const& s, std::size_t n) { s.data_descriptor().offset_by(n); }
+auto slice(M const& s, std::size_t offset)
+{
+  auto descriptor = s.data_descriptor().offset_by(offset);
+  using Slice = mdspec<typename M::element_type, typename M::extents_type, typename M::layout_type,
+                       typename M::accessor_type, decltype(descriptor)>;
+  return Slice{std::move(descriptor), s.mapping(), s.accessor()};
+}
+
+template <class M> using slice_t = decltype(slice(std::declval<M const&>(), std::size_t{}));
+} // namespace detail::gemm_batch
+
+template <class Backend, MutableRankedMdspecLike<2> C, Scalar S, RankedMdspecLike<2> A, RankedMdspecLike<2> B,
+          class... P>
+consteval auto kernel_accepts_types(PortableGemmBatchBackend<Backend> const&, gemm_batch_op const&, C&, S const&, A&,
+                                    B&, S const&, P...)
+{
+  if constexpr (requires(Backend const& backend, detail::gemm_batch::slice_t<C>& c, detail::gemm_batch::slice_t<A>& a,
+                         detail::gemm_batch::slice_t<B>& b, S s,
+                         P... precision) { try_dispatch_kernel(backend, gemm_op{}, c, s, a, b, s, precision...); })
+    return kernel_types_maybe;
+  else
+    return kernel_types_no;
+}
+
+template <class Backend, class C, class S, class A, class B, class... P>
+KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_batch_op const& op, C& output,
+                         S alpha, A& lhs, B& rhs, S beta, P... precision)
+{
+  if (op.count == 0) return KernelAttempt::success;
+  CHECK_EQUAL(lhs.extent(1), rhs.extent(0));
+  CHECK_EQUAL(output.extent(0), lhs.extent(0));
+  CHECK_EQUAL(output.extent(1), rhs.extent(1));
+  if (output.empty()) return KernelAttempt::success;
+  bool const empty_inputs = lhs.extent(1) == 0;
+  for (std::size_t i = 0; i < op.count; ++i)
+  {
+    auto c = detail::gemm_batch::slice(output, i * op.output_stride);
+    auto a = detail::gemm_batch::slice(lhs, empty_inputs ? 0 : i * op.lhs_stride);
+    auto b = detail::gemm_batch::slice(rhs, empty_inputs ? 0 : i * op.rhs_stride);
+    if (i == 0)
+    {
+      if (!try_dispatch_kernel(backend.gemm_backend, gemm_op{}, c, alpha, a, b, beta, precision...))
+        return KernelAttempt::unsupported_instance;
+    }
+    else
+      dispatch_kernel(backend.gemm_backend, gemm_op{}, c, alpha, a, b, beta, precision...);
+  }
+  return KernelAttempt::success;
+}
+
+/// \brief Try whole-batch backends first, then the selected GEMM backends one batch at a time.
+template <class Storage> struct backend_selector_default<gemm_batch_op, Storage>
+{
+    template <class Selector> static auto select(gemm_batch_op const&, Selector selector)
+    {
+      auto native = normalize_backend_selector(std::move(selector));
+      auto gemms = normalize_backend_selector(select_backend_for_storage<Storage>(gemm_op{}));
+      return std::apply(
+          [&](auto... batch) {
+            return std::apply(
+                [&](auto... gemm) {
+                  return backend_list{std::move(batch)..., PortableGemmBatchBackend{std::move(gemm)}...};
+                },
+                std::move(gemms.entries));
+          },
+          std::move(native.entries));
+    }
+};
+} // namespace uni20::linalg

@@ -30,6 +30,7 @@ template <uni20::cublas::CublasScalar Scalar> struct GemmPlan
     blas_int inner = 0;
     int device = -1;
     bool has_work = false;
+    bool swapped_inputs = false;
 
     [[nodiscard]] uni20::cuda::DeviceResources& resources() const
     {
@@ -233,11 +234,13 @@ GemmPreparation<Scalar> prepare_gemm(OutputMdspan&& output, LhsMdspan&& lhs, Rhs
   auto rhs_matrix = blas::blas_readable_matrix(*lhs_stage);
   lhs_matrix.transform = blas::compose(blas::MatrixTransform::transpose, lhs_matrix.transform);
   rhs_matrix.transform = blas::compose(blas::MatrixTransform::transpose, rhs_matrix.transform);
-  return prepare_staged_gemm(output_matrix, lhs_matrix, rhs_matrix);
+  auto result = prepare_staged_gemm(output_matrix, lhs_matrix, rhs_matrix);
+  result.plan.swapped_inputs = true;
+  return result;
 }
 
-template <uni20::cublas::CublasScalar Scalar>
-void execute_gemm(uni20::cublas::ExecutionLease& execution, GemmPlan<Scalar> const& plan, Scalar alpha, Scalar beta)
+template <uni20::cublas::CublasScalar Scalar, class Submit>
+void with_gemm_access(uni20::cublas::ExecutionLease& execution, GemmPlan<Scalar> const& plan, Submit submit)
 {
   CHECK(plan.has_work);
   CHECK_EQUAL(execution.handle().device(), plan.device, "cuBLAS execution lease must match the operand device");
@@ -253,12 +256,19 @@ void execute_gemm(uni20::cublas::ExecutionLease& execution, GemmPlan<Scalar> con
       with_data(plan.output, offset_pointer(output_access.data(), plan.output.data.element_offset()));
   auto const raw_lhs = with_data(plan.lhs, offset_pointer(lhs_access.data(), plan.lhs.data.element_offset()));
   auto const raw_rhs = with_data(plan.rhs, offset_pointer(rhs_access.data(), plan.rhs.data.element_offset()));
-  uni20::linalg::cublas::gemm(execution, raw_output, alpha, raw_lhs, raw_rhs, beta);
+  submit(raw_output, raw_lhs, raw_rhs);
 
   uni20::cuda::AccessCompletion completion(execution.stream());
   completion.release(output_access);
   completion.release(lhs_access);
   completion.release(rhs_access);
+}
+
+template <uni20::cublas::CublasScalar Scalar>
+void execute_gemm(uni20::cublas::ExecutionLease& execution, GemmPlan<Scalar> const& plan, Scalar alpha, Scalar beta)
+{
+  with_gemm_access(execution, plan,
+                   [&](auto c, auto a, auto b) { uni20::linalg::cublas::gemm(execution, c, alpha, a, b, beta); });
 }
 
 template <uni20::cublas::CublasScalar Scalar, class OutputMdspan, class LhsMdspan, class RhsMdspan>

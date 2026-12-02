@@ -1,0 +1,44 @@
+#pragma once
+
+/**
+ * \file gemm_batch.hpp
+ * \ingroup linalg
+ * \brief Host BLAS batch dispatch for uniform matrix products.
+ */
+
+#include <uni20/linalg/backends/blas/gemm.hpp>
+#include <uni20/linalg/blas/gemm_batch.hpp>
+
+namespace uni20::linalg
+{
+// Only immediate host operands promise direct access to the backing batch.
+// A custom deferred guard may expose just the requested rank-two slice.
+template <MutableRankedMdspecLike<2> C, Scalar S, RankedMdspecLike<2> A, RankedMdspecLike<2> B>
+consteval auto kernel_accepts_types(BlasBackend, gemm_batch_op const&, C&, S const&, A&, B&, S const&)
+{
+  if constexpr (BlasScalar<S> && HostWritableMdspec<C> && HostReadableMdspec<A> && HostReadableMdspec<B> &&
+                blas::detail::writable_blas_mdspan_for<C, S> && blas::detail::readable_blas_mdspan_for<A, S> &&
+                blas::detail::readable_blas_mdspan_for<B, S>)
+    return kernel_types_maybe;
+  else
+    return kernel_types_no;
+}
+
+template <class C, class S, class A, class B>
+KernelAttempt try_kernel(BlasBackend, gemm_batch_op batch, C& output, S alpha, A& lhs, B& rhs, S beta)
+{
+  if (batch.count == 0) return KernelAttempt::success;
+  auto preparation = blas::detail::prepare_gemm<S>(output, lhs, rhs);
+  auto const& plan = preparation.plan;
+  if (!kernel_attempt_succeeded(preparation.attempt) || !plan.has_work) return preparation.attempt;
+  if (plan.swapped_inputs) std::swap(batch.lhs_stride, batch.rhs_stride);
+  auto const transa = blas::blas_trans_char<S>(plan.lhs.transform);
+  auto const transb = blas::blas_trans_char<S>(plan.rhs.transform);
+  auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);
+  blas::detail::for_each_gemm(batch, plan.output.data, plan.lhs.data, plan.rhs.data, [&](S* c, S const* a, S const* b) {
+    uni20::blas::gemm(transa, transb, plan.output.rows, plan.output.cols, k, alpha, a, plan.lhs.leading_dimension, b,
+                      plan.rhs.leading_dimension, beta, c, plan.output.leading_dimension);
+  });
+  return KernelAttempt::success;
+}
+} // namespace uni20::linalg

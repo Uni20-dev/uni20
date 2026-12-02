@@ -86,6 +86,21 @@ struct gemm_op
     static constexpr std::string_view name = "gemm";
 };
 
+/// \brief Uniform independent matrix products described by their first rank-two operands.
+/// \details Strides are forward distances in elements between successive matrix origins.
+///          A zero input stride shares that operand. Output element sets must be disjoint
+///          from each other and all inputs. Padding between columns may hold other slices.
+/// \pre Each accessed slice lies within its allocation and its offset is representable.
+struct gemm_batch_op
+{
+    static constexpr std::string_view name = "gemm_batch";
+
+    std::size_t count;
+    std::size_t lhs_stride;
+    std::size_t rhs_stride;
+    std::size_t output_stride;
+};
+
 /// \brief Dense matrix-vector multiplication operation tag.
 struct gemv_op
 {
