@@ -146,6 +146,12 @@ and exact runtime arithmetic. Finite runtime operations require a backend that
 converts values at the selected precision; unsupported layouts decline rather
 than silently executing reference arithmetic at the stored element precisions.
 
+CMake probes the selected BLAS library for grouped and strided CBLAS batch
+entry points across all four native BLAS types. These configuration results
+describe provider capabilities. The numerical wrappers that use a given
+routine are listed below. See [BLAS/LAPACK detection](../getting_started.md#blaslapack-detection)
+for MKL, OpenBLAS and BLIS configuration.
+
 ## Scalar Tags
 
 LAPACK-style scalar tags are used throughout. Complex scalar spellings follow

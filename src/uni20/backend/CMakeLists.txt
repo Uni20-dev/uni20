@@ -7,14 +7,6 @@ if(UNI20_DOCS_WEB)
   return()
 endif()
 
-if(UNI20_BLAS_VENDOR STREQUAL "")
-  set(UNI20_BLAS_VENDOR "All" CACHE STRING "BLAS vendor hint passed to FindBLAS as BLA_VENDOR" FORCE)
-endif()
-set(BLA_VENDOR "${UNI20_BLAS_VENDOR}")
-
-message(STATUS "UNI20_ILP64 is set to: ${UNI20_ILP64}")
-message(STATUS "Using BLA_SIZEOF_INTEGER = ${BLA_SIZEOF_INTEGER}")
-
 add_subdirectory(lapack)
 target_link_libraries(uni20_backend INTERFACE uni20_backend_lapack)
 

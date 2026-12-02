@@ -1,0 +1,22 @@
+foreach(case IN ITEMS enabled disabled missing_headers wrong_vendor without_blas mixed wrong_width runtime_width)
+  execute_process(COMMAND "${CMAKE_COMMAND}" --fresh
+    -S "${CMAKE_CURRENT_LIST_DIR}/blas_extensions" -B "${test_binary_dir}/${case}"
+    "-DUNI20_SOURCE_DIR=${UNI20_SOURCE_DIR}" "-Dcase=${case}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+  if(case STREQUAL "wrong_vendor" OR case STREQUAL "without_blas")
+    set(expected "requires usable")
+  elseif(case STREQUAL "mixed")
+    set(expected "Conflicting BLAS providers")
+  elseif(case MATCHES "width$")
+    set(expected "integer ABI")
+  else()
+    set(expected "")
+  endif()
+  if(expected)
+    if(result EQUAL 0 OR NOT error MATCHES "${expected}")
+      message(FATAL_ERROR "${case}: expected '${expected}': ${output}\n${error}")
+    endif()
+  elseif(NOT result EQUAL 0)
+    message(FATAL_ERROR "${case}: ${output}\n${error}")
+  endif()
+endforeach()

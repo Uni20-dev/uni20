@@ -117,6 +117,10 @@ if(POLICY CMP0200)
         "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}" "-Dvendor_policy=${policy}")
   endforeach()
 endif()
+add_test(NAME CMakeSubproject.blas_extensions
+  COMMAND "${CMAKE_COMMAND}" "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    "-Dtest_binary_dir=${CMAKE_CURRENT_BINARY_DIR}/blas_extensions"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check_blas_extensions.cmake")
 add_test(NAME CMakeSubproject.blas_abi_contract
   COMMAND "${CMAKE_COMMAND}" "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
     "-Dtest_binary_dir=${CMAKE_CURRENT_BINARY_DIR}/blas_abi_contract"

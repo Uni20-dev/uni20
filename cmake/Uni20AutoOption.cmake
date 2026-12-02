@@ -1,0 +1,15 @@
+function(uni20_auto_option name default_value description)
+  if(DEFINED ${name})
+    string(TOUPPER "${${name}}" _mode)
+  else()
+    set(_mode "${default_value}")
+  endif()
+  if(NOT _mode MATCHES "^(AUTO|ON|OFF)$")
+    message(FATAL_ERROR "${name}='${${name}}': expected AUTO, ON or OFF")
+  endif()
+  set(${name} "${_mode}" CACHE STRING
+    "${description}: ON (required), OFF (disabled), AUTO (detect without fetching)" FORCE)
+  set_property(CACHE ${name} PROPERTY STRINGS AUTO ON OFF)
+  # Honor a parent project's normal variable without leaving it unnormalized.
+  set(${name} "${_mode}" PARENT_SCOPE)
+endfunction()

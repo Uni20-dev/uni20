@@ -14,6 +14,20 @@ endif()
 # Keep discovery and generated headers consistent in Uni20's directory scope.
 set(BLA_SIZEOF_INTEGER ${_uni20_blas_integer_bytes})
 
+set(BLA_VENDOR "${UNI20_BLAS_VENDOR}")
+if(BLA_VENDOR STREQUAL "")
+  set(BLA_VENDOR All)
+endif()
+if(UNI20_BACKEND_BLAS AND NOT UNI20_DOCS_WEB)
+  if(NOT TARGET BLAS::BLAS)
+    find_package(BLAS REQUIRED)
+  endif()
+  include(DetectBlasVendor)
+  detect_blas_vendor()
+endif()
+include(Uni20BlasExtensions)
+uni20_configure_blas_extensions()
+
 include(Uni20NativeMath)
 
 # Build the definitions string for submodule tracing for the config.hpp file
