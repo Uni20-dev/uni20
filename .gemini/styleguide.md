@@ -22,6 +22,7 @@ Check type eligibility in `kernel_accepts_types`. A dispatch-level `try_kernel`
 constraint needs an overload-resolution reason identifying the competing
 implementation or operation tags. A lower-level helper queried by the probe
 retains the constraints that make its callability meaningful.
+See [the dispatch contract](../docs/architecture/kernel_dispatch.md#expressing-the-accepted-type-domain).
 
 ## Tensor Initialization
 
