@@ -39,8 +39,8 @@ class CudaResourceAcquireAwaiter : public CudaTaskAwaiterTag, private cuda::deta
 
     [[nodiscard]] bool await_ready()
     {
-      lease_ = pool_->try_acquire();
-      return lease_.has_value();
+      reservation_ = pool_->try_reserve();
+      return reservation_.has_value();
     }
 
     bool await_suspend(std::coroutine_handle<CudaTaskPromise> handle) noexcept
@@ -52,10 +52,10 @@ class CudaResourceAcquireAwaiter : public CudaTaskAwaiterTag, private cuda::deta
       // A pool release may deliver the resource from a CUDA host callback thread.
       BasicTask::begin_external_wait(task_);
 
-      auto lease = pool_->acquire_or_enqueue(*this);
-      if (lease)
+      auto reservation = pool_->reserve_or_enqueue(*this);
+      if (reservation)
       {
-        lease_ = std::move(*lease);
+        reservation_ = std::move(*reservation);
         this->publish_ready();
       }
 
@@ -66,16 +66,16 @@ class CudaResourceAcquireAwaiter : public CudaTaskAwaiterTag, private cuda::deta
 
     [[nodiscard]] cuda::ResourceLease<Resource> await_resume()
     {
-      CHECK(lease_.has_value());
-      return std::move(*lease_);
+      CHECK(reservation_.has_value());
+      return std::move(*reservation_).acquire();
     }
 
   private:
     static void resource_available(cuda::detail::ResourceWaiter<Resource>& waiter,
-                                   cuda::ResourceLease<Resource> lease) noexcept
+                                   cuda::detail::ResourceReservation<Resource> reservation) noexcept
     {
       auto& self = static_cast<CudaResourceAcquireAwaiter&>(waiter);
-      self.lease_ = std::move(lease);
+      self.reservation_ = std::move(reservation);
       self.publish_ready();
     }
 
@@ -93,7 +93,7 @@ class CudaResourceAcquireAwaiter : public CudaTaskAwaiterTag, private cuda::deta
     }
 
     cuda::ResourcePool<Resource>* pool_;
-    std::optional<cuda::ResourceLease<Resource>> lease_;
+    std::optional<cuda::detail::ResourceReservation<Resource>> reservation_;
     BasicTask task_;
     std::atomic<registration_state> state_{registration_state::registering};
 };
@@ -210,7 +210,8 @@ class CudaDeviceAwaiter : public CudaTaskAwaiterTag {
 namespace uni20::cuda
 {
 
-/// \brief Await one provider resource without blocking the CUDA scheduler participant.
+/// \brief Suspend while the provider pool is at capacity.
+/// \details If creation is needed, the acquiring task runs the factory synchronously in await_resume().
 template <class Resource>
 [[nodiscard]] inline async::CudaResourceAcquireAwaiter<Resource> acquire_resource(ResourcePool<Resource>& pool)
 {

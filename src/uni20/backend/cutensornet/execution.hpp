@@ -37,7 +37,8 @@ class Handle {
     /// \brief Run a sequence of provider calls in one blocking hand-off.
     /// \details Nested calls on this owner execute inline. Exceptions propagate to the caller.
     ///          The native handle is borrowed for the callback and must stay on this thread.
-    ///          Retain the lease and all GPU resources until any submitted device work completes.
+    /// \throws std::logic_error if invoked from a different handle's owner thread.
+    /// \note Retain the lease and all GPU resources until any submitted device work completes.
     template <class F> decltype(auto) invoke(F&& function) const
     {
       return owner_.invoke([&](detail::NativeHandle& native) -> decltype(auto) {

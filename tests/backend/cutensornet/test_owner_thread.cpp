@@ -3,10 +3,12 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <memory>
 #include <mutex>
+#include <semaphore>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -79,6 +81,20 @@ TEST(CutensornetOwnerTest, IndependentOwnersRethrowAndRemainUsable)
   expect_log(first_log, {Event::create, Event::call, Event::call, Event::nested, Event::destroy});
   expect_log(second_log, {Event::create, Event::call, Event::destroy});
   EXPECT_NE(first_log.front().thread, second_log.front().thread);
+}
+
+TEST(CutensornetOwnerTest, CrossOwnerInvokeIsRejectedBeforeCallingTheSecondOwner)
+{
+  std::vector<Record> first_log, second_log;
+  {
+    Owner first(first_log), second(second_log);
+    EXPECT_THROW(first.invoke([&](auto&) { second.invoke([](auto& context) { context.record(Event::nested); }); }),
+                 std::logic_error);
+    first.invoke([](auto& context) { context.record(Event::call); });
+    second.invoke([](auto& context) { context.record(Event::call); });
+  }
+  expect_log(first_log, {Event::create, Event::call, Event::destroy});
+  expect_log(second_log, {Event::create, Event::call, Event::destroy});
 }
 
 TEST(CutensornetOwnerTest, CloseDrainsQueuedCallsBeforeOwnerDestroysContext)
@@ -157,6 +173,70 @@ TEST(CutensornetOwnerTest, PreconstructedPoolPreservesResourceAddresses)
   uni20::cuda::ResourcePool<std::mutex> pool(std::move(resources));
   auto lease = pool.acquire();
   EXPECT_EQ(&lease.get(), first);
+}
+
+TEST(ResourcePoolTest, ReleaseAndReuseWhileAnotherSlotIsBeingCreated)
+{
+  std::binary_semaphore started(0), finish(0);
+  std::atomic<int> attempts = 0;
+  uni20::cuda::ResourcePool<int> pool(2, [&] {
+    int attempt = ++attempts;
+    if (attempt == 2)
+    {
+      started.release();
+      finish.acquire();
+    }
+    return attempt;
+  });
+
+  auto first = pool.acquire();
+  auto const* original = &first.get();
+  auto creating = std::async(std::launch::async, [&] { return pool.acquire(); });
+  started.acquire();
+
+  auto probe = std::async(std::launch::async, [&] { return pool.try_acquire().has_value(); });
+  EXPECT_EQ(probe.wait_for(2s), std::future_status::ready);
+
+  auto waiting = std::async(std::launch::async, [&] { return pool.acquire(); });
+  EXPECT_EQ(waiting.wait_for(20ms), std::future_status::timeout);
+  auto releasing = std::async(std::launch::async, [&] { first.release(); });
+  EXPECT_EQ(releasing.wait_for(2s), std::future_status::ready);
+  EXPECT_EQ(waiting.wait_for(2s), std::future_status::ready);
+  finish.release();
+
+  EXPECT_FALSE(probe.get());
+  releasing.get();
+  auto reused = waiting.get();
+  EXPECT_EQ(&reused.get(), original);
+  EXPECT_EQ(creating.get().get(), 2);
+  EXPECT_EQ(attempts.load(), 2);
+}
+
+TEST(ResourcePoolTest, FailedCreationWakesBlockingAcquirer)
+{
+  std::binary_semaphore started(0), finish(0);
+  std::atomic<int> attempts = 0;
+  uni20::cuda::ResourcePool<int> pool(2, [&] {
+    int attempt = ++attempts;
+    if (attempt == 2)
+    {
+      started.release();
+      finish.acquire();
+      throw std::domain_error("creation failed");
+    }
+    return attempt;
+  });
+  auto occupied = pool.acquire();
+  auto failing = std::async(std::launch::async, [&] { return pool.acquire(); });
+  started.acquire();
+  auto waiting = std::async(std::launch::async, [&] { return pool.acquire(); });
+  EXPECT_EQ(waiting.wait_for(20ms), std::future_status::timeout);
+  finish.release();
+  EXPECT_THROW(failing.get(), std::domain_error);
+  EXPECT_EQ(waiting.wait_for(2s), std::future_status::ready);
+  occupied.release(); // Also lets the test finish if the failure missed the wakeup.
+  EXPECT_EQ(waiting.get().get(), 3);
+  EXPECT_EQ(pool.size(), 2U);
 }
 
 TEST(CutensornetOwnerTest, SynchronousAcquisitionWaitsForReleasedSlot)

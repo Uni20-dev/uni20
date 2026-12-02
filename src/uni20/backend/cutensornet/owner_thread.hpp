@@ -15,6 +15,8 @@
 namespace uni20::cutensornet::detail
 {
 
+inline thread_local void const* current_owner = nullptr;
+
 /// Construct, use and destroy a provider context on one dedicated host thread.
 /// Each queue entry borrows a blocking caller's stack until the worker signals completion.
 template <class Context> class OwnerThread {
@@ -24,19 +26,20 @@ template <class Context> class OwnerThread {
       std::promise<void> started;
       auto ready = started.get_future();
       thread_ = std::jthread([this, startup = std::move(started), &args...]() mutable {
+        current_owner = this;
         try
         {
           Context context(std::forward<Args>(args)...);
-          active_ = this;
           context_ = &context;
           startup.set_value();
           this->serve(context);
-          active_ = nullptr;
+          context_ = nullptr;
         }
         catch (...)
         {
           startup.set_exception(std::current_exception());
         }
+        current_owner = nullptr;
       });
       ready.get();
     }
@@ -47,7 +50,12 @@ template <class Context> class OwnerThread {
     {
       using Result = std::invoke_result_t<F, Context&>;
       static_assert(!std::is_reference_v<Result>, "return an owned result from a provider hand-off");
-      if (active_ == this) return std::invoke(std::forward<F>(function), *context_);
+      if (current_owner)
+      {
+        if (current_owner != this) throw std::logic_error("cuTensorNet owner cannot invoke a different owner");
+        if (!context_) throw std::logic_error("cuTensorNet owner context is not active");
+        return std::invoke(std::forward<F>(function), *context_);
+      }
 
       if constexpr (std::is_void_v<Result>)
       {
@@ -119,7 +127,6 @@ template <class Context> class OwnerThread {
       }
     }
 
-    inline static thread_local OwnerThread* active_ = nullptr;
     Context* context_ = nullptr; // accessed exclusively by the owner thread
     mutable std::mutex mutex_;
     std::condition_variable available_;

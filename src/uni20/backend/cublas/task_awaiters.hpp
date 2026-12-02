@@ -78,9 +78,10 @@ class ExecutionAcquireAwaiter : public async::CudaTaskAwaiterTag,
     {
       if (!handle_)
       {
-        auto handle = pool_->handles_.acquire_or_enqueue(static_cast<cuda::detail::ResourceWaiter<HandleSlot>&>(*this));
-        if (!handle) return;
-        handle_ = std::move(*handle);
+        auto reservation =
+            pool_->handles_.reserve_or_enqueue(static_cast<cuda::detail::ResourceWaiter<HandleSlot>&>(*this));
+        if (!reservation) return;
+        handle_ = std::move(*reservation).acquire();
       }
 
       auto stream = pool_->streams_->acquire_or_enqueue(static_cast<cuda::detail::StreamWaiter&>(*this));
@@ -96,10 +97,10 @@ class ExecutionAcquireAwaiter : public async::CudaTaskAwaiterTag,
     }
 
     static void handle_available(cuda::detail::ResourceWaiter<HandleSlot>& waiter,
-                                 cuda::ResourceLease<HandleSlot> handle) noexcept
+                                 cuda::detail::ResourceReservation<HandleSlot> reservation) noexcept
     {
       auto& self = static_cast<ExecutionAcquireAwaiter&>(waiter);
-      self.handle_ = std::move(handle);
+      self.handle_ = std::move(reservation).acquire(); // cuBLAS handles are preconstructed.
       self.advance();
     }
 

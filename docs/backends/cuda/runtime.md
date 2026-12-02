@@ -253,7 +253,11 @@ should determine defaults.
 
 `cuda::ResourcePool<Resource>` accepts either preconstructed resources or a
 factory that creates a slot on demand. A factory-backed pool can have a
-positive capacity limit. Idle slots are retained for reuse.
+positive capacity limit. In-flight creations count toward that limit. Factories
+run outside the pool mutex and may run concurrently. Idle resources can be
+released and reused during construction. If creation throws, that caller gets
+the exception and a waiter can use the freed capacity to try again. A CUDA task
+runs its factory on the acquiring scheduler thread when its await resumes.
 `ResourceLease<Resource>` is move-only and returns its slot to the oldest
 queued waiter on release. The pool provides immediate, blocking, and
 CUDA-task awaitable acquisition through `cuda::acquire_resource(pool)`.
