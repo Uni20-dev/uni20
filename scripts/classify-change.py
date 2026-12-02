@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Print docs-only or full for a PR's merge-base diff in the current repository."""
+"""Print docs-only or full for the Git diff from a supplied merge base to a PR head."""
 
 import argparse
 import os
-from pathlib import Path, PurePosixPath
-import runpy
+from pathlib import PurePosixPath
 import subprocess
 import sys
 
@@ -17,32 +16,78 @@ def documentation_path(path):
     }
 
 
-def readme_examples(revision):
-    extractor = runpy.run_path(str(Path(__file__).with_name("extract-readme-snippets.py")))
-    readme = subprocess.check_output(["git", "show", f"{revision}:README.md"]).decode()
-    return [extractor["extract_cpp_block"](readme, name)[0] for name in extractor["SNIPPETS"]]
+def readme_examples(repo, revision):
+    # The README's marked C++ blocks are compiled by CTest. Keep changes to a
+    # marker, fence or block on the full CI path, including malformed examples.
+    lines = iter(git(repo, "show", f"{revision}:README.md").decode().splitlines(keepends=True))
+    blocks = []
+    for line in lines:
+        marker = line.strip()
+        if not marker.startswith("<!-- tested-snippet:"):
+            continue
+        opening = next((line.strip() for line in lines if line.strip()), "")
+        if opening != "```cpp":
+            return None
+        code = []
+        for line in lines:
+            if line.strip().startswith("```"):
+                if line.strip() != "```" or not "".join(code).strip():
+                    return None
+                break
+            code.append(line)
+        else:
+            return None
+        blocks.append((marker, code))
+    return blocks or None
 
 
-def docs_only(base, head):
-    start = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
-    changed = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", start, head, "--"])
-    paths = [PurePosixPath(os.fsdecode(name)) for name in changed.split(b"\0") if name]
-    if not paths or not all(documentation_path(path) for path in paths):
-        return False
-    if PurePosixPath("README.md") in paths:
-        # CTest compiles these examples. A missing or malformed block also needs CI.
-        return readme_examples(start) == readme_examples(head)
-    return True
+def git(repo, *args):
+    return subprocess.check_output(["git", "-C", repo, *args])
+
+
+def full_ci_paths(repo, base, head):
+    diff = ["diff", "--no-renames", "--ignore-submodules=none", "-z"]
+    paths = git(repo, *diff, "--name-only", base, head, "--").split(b"\0")[:-1]
+    if not paths:
+        return ["empty diff"]
+
+    full = {path for path in paths if not documentation_path(PurePosixPath(os.fsdecode(path)))}
+    if len(full) != len(paths):
+        # Even a documentation-shaped name can be a gitlink. Both old and new
+        # modes matter for removals and type changes.
+        raw = git(repo, *diff, "--raw", base, head, "--").split(b"\0")[:-1]
+        for metadata, path in zip(raw[::2], raw[1::2], strict=True):
+            old, new = metadata[1:].split()[:2]
+            if b"160000" in (old, new):
+                full.add(path)
+            if path == b"README.md" and path not in full:
+                if old != b"100644" or new != b"100644":
+                    full.add(path)
+                else:
+                    before = readme_examples(repo, base)
+                    if before is None or before != readme_examples(repo, head):
+                        full.add(path)
+    return [os.fsdecode(path) for path in sorted(full)]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", required=True, help="Git directory or working tree")
+    parser.add_argument("--explain", action="store_true", help="list the reasons for full CI on stderr")
+    parser.add_argument("base", help="merge base")
+    parser.add_argument("head", help="PR head")
+    args = parser.parse_args()
+    try:
+        reasons = full_ci_paths(args.repo, args.base, args.head)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(error, file=sys.stderr)
+        return 2
+    if args.explain:
+        for reason in reasons:
+            print(reason, file=sys.stderr)
+    print("full" if reasons else "docs-only")
+    return 0
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("base")
-    parser.add_argument("head")
-    args = parser.parse_args()
-    try:
-        skip = docs_only(args.base, args.head)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        print(f"Using full CI: {error}", file=sys.stderr)
-        skip = False
-    print("docs-only" if skip else "full")
+    sys.exit(main())

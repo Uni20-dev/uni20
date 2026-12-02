@@ -65,9 +65,17 @@ README snippet runs the builds. Changes under `.github/`, `cmake/`,
 changes to Markdown in those directories. Pushes to main and manual runs
 always run the full matrix.
 
-The shared command `python3 scripts/classify-change.py <base> <head>` prints
-`docs-only` or `full`. Run the base branch's copy from a Git repository that
-contains both commits. An empty or unreadable diff selects `full`.
+CI runs the base branch's copy of the standalone classifier. Other CI
+providers can extract the same script and call it against a working tree or
+bare Git repository containing both commits.
+
+```sh
+python3 scripts/classify-change.py --repo "$repo" "$merge_base" "$head"
+```
+
+Only exit status zero with stdout `docs-only` permits skipping builds.
+An empty diff selects `full`. Errors exit with status 2 and callers run full
+CI. Add `--explain` to list the paths that require a build on standard error.
 
 `CI result` runs after the path check and every build job. Successful and
 skipped jobs pass the check. A failure or cancellation fails it.

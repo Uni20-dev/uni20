@@ -2,6 +2,7 @@
 
 from pathlib import Path, PurePosixPath
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,11 +40,16 @@ class CiScope(unittest.TestCase):
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
 
-    def check_scope(self, base, expected):
-        result = subprocess.run(
-            [sys.executable, SCRIPT, base, "HEAD"], cwd=self.root, text=True, capture_output=True, check=True,
+    def classify(self, base, head="HEAD", *options, repo=None, script=SCRIPT):
+        return subprocess.run(
+            [sys.executable, script, "--repo", repo or self.root, *options, base, head],
+            text=True, capture_output=True,
         )
-        self.assertEqual(result.stdout.strip(), expected, result.stderr)
+
+    def check_scope(self, base, expected):
+        result = self.classify(base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, expected + "\n")
 
     def test_entire_pr_diff_and_both_sides_of_a_rename(self):
         (self.root / "code.cpp").write_text("int i;\n")
@@ -52,6 +58,7 @@ class CiScope(unittest.TestCase):
         (self.root / "base-only.cpp").write_text("int j;\n")
         base = self.commit()
         self.git("switch", "-q", "pr")
+        base = self.git("merge-base", base, "HEAD")
         self.check_scope(base, "full")  # Empty PR.
         (self.root / "guide\nwith spaces.md").write_text("guide")
         self.commit()
@@ -81,7 +88,44 @@ class CiScope(unittest.TestCase):
         self.commit()
         self.check_scope(base, "full")
 
-    def test_missing_revision_uses_full_ci(self):
+    def test_deleted_code_and_explanation(self):
+        (self.root / "code.cpp").write_text("int i;")
+        base = self.commit()
+        (self.root / "code.cpp").unlink()
+        self.commit()
+        result = self.classify(base, "HEAD", "--explain")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "full\n", "code.cpp\n"))
+
+    def test_gitlink_with_a_documentation_name(self):
+        (self.root / "notes.md").write_text("guide")
+        original = self.commit()
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{original},library.md")
+        self.git("commit", "-qm", "add gitlink")
+        link = self.git("rev-parse", "HEAD")
+        self.git("update-index", "--cacheinfo", f"160000,{link},library.md")
+        self.git("commit", "-qm", "update gitlink")
+        for base, head in ((original, link), (link, "HEAD"), ("HEAD", original)):
+            with self.subTest(base=base, head=head):
+                result = self.classify(base, head, "--explain")
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (0, "full\n", "library.md\n"))
+
+    def test_standalone_script_against_a_bare_repository(self):
+        (self.root / "notes.md").write_text("before")
+        base = self.commit()
+        (self.root / "notes.md").write_text("after")
+        head = self.commit()
+        with tempfile.TemporaryDirectory() as directory:
+            extracted = Path(directory) / "classifier.py"
+            shutil.copyfile(SCRIPT, extracted)
+            bare = Path(directory) / "bare.git"
+            self.git("clone", "-q", "--bare", ".", str(bare))
+            result = self.classify(base, head, repo=bare, script=extracted)
+            self.assertEqual((result.returncode, result.stdout), (0, "docs-only\n"), result.stderr)
+
+    def test_missing_revision_is_an_error(self):
         (self.root / "notes.md").write_text("guide")
         self.commit()
-        self.check_scope("missing-revision", "full")
+        result = self.classify("missing-revision")
+        self.assertEqual(result.returncode, 2)
+        self.assertNotEqual(result.stdout, "docs-only\n")

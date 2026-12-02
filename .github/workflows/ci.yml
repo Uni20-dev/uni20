@@ -38,8 +38,12 @@ jobs:
         run: |
           scope=full
           # Use the base branch's rule, including for PRs which change the rule itself.
-          if git switch --detach "$BASE_SHA" && [[ -f scripts/classify-change.py ]]; then
-            scope=$(python3 scripts/classify-change.py "$BASE_SHA" "$HEAD_SHA") || scope=full
+          if git switch --detach "$BASE_SHA" && [[ -f scripts/classify-change.py ]] &&
+             base=$(git merge-base "$BASE_SHA" "$HEAD_SHA"); then
+            if result=$(python3 scripts/classify-change.py --repo . "$base" "$HEAD_SHA") &&
+               [[ "$result" == docs-only ]]; then
+              scope=docs-only
+            fi
           fi
           echo "scope=$scope" | tee -a "$GITHUB_OUTPUT"
 
