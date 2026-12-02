@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -41,20 +42,27 @@ KernelAttempt try_kernel(B, Op<N, mode>, T, Args...) {
         self.assertEqual(findings("// Overload resolution:   \n" + decl), [3])
         self.assertEqual(findings("// Overload resolution: selects a different helper\nvoid helper();\n" + decl), [4])
 
-    def test_cli_checks_tracked_sources_and_reports_the_declaration(self):
+    def test_cli_checks_all_tracked_sources_from_any_working_directory(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            outside = Path(directory)
+            root = outside / "repo"
+            scripts = root / "scripts"
+            scripts.mkdir(parents=True)
+            checker_path = scripts / SCRIPT.name
+            shutil.copyfile(SCRIPT, checker_path)
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             (root / "types.hpp").write_text("enum class Mode { packed };\n")
             header = root / "kernel.cuh"
             header.write_text("template <Mode M> KernelAttempt try_kernel(B, Op<M>);\n")
             (root / "scratch.hpp").write_text("template <Scalar T> KernelAttempt try_kernel(B, T);")
             subprocess.run(["git", "add", "types.hpp", header.name], cwd=root, check=True)
-            subprocess.run([sys.executable, SCRIPT], cwd=root, check=True)
+            subprocess.run([sys.executable, checker_path], cwd=root, check=True)
             header.write_text("template <Mode M, std::integral T>\nKernelAttempt try_kernel(B, Op<M>, T);")
-            result = subprocess.run([sys.executable, SCRIPT], cwd=root, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("kernel.cuh:2:", result.stdout)
+            for cwd in (root, scripts, outside):
+                with self.subTest(cwd=cwd):
+                    result = subprocess.run([sys.executable, checker_path], cwd=cwd, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("kernel.cuh:2:", result.stdout)
 
     def test_helper_probe_calls_and_comments(self):
         self.assertFalse(findings("""

@@ -80,8 +80,9 @@ TYPE_DECL = re.compile(r"\b(?:enum(?:\s+class)?|struct|class|using)\s+(\w+)\s*(?
 
 
 def main():
-    paths = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
-    sources = {p: Path(p).read_text() for p in paths if Path(p).suffix in CPP}
+    root = Path(__file__).resolve().parents[1]
+    paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0")
+    sources = {p: (root / p).read_text() for p in paths if Path(p).suffix in CPP}
     value_types = BUILTINS.union(*(TYPE_DECL.findall(text) for text in sources.values()))
     for source in sources.values():
         value_types.difference_update(re.findall(r"\bconcept\s+(\w+)\s*=", source))
