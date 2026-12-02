@@ -975,10 +975,26 @@ element sets must be mutually disjoint and disjoint from both inputs. Their
 bounding spans may overlap. A zero count does no work. A zero inner extent
 applies ordinary GEMM's beta scaling to every output slice.
 
-Host BLAS lowers immediately accessible matrices once. cuBLAS validates the
-whole batch and submits all GEMMs on one leased stream with one set of buffer
-accesses. Row-major output swaps both the input matrices and their batch
-strides. The portable fallback retains the mapping and accessor semantics of
+Row-major output swaps both the input matrices and their batch strides.
+Host BLAS lowers immediately accessible matrices once. A detected strided
+CBLAS routine takes batches of tightly packed matrices whose strides fit
+the provider integer type. This also guarantees the full final stride is
+backed by storage. OpenBLAS must also pass a numerical configure check for
+each interface across all four scalar types. A detected grouped routine takes one pointer per matrix,
+including repeated input pointers and interleaved disjoint outputs. MKL
+uses its usual isolated, one-thread call. BLIS grouped CBLAS uses the global
+runtime, so a parallel BLIS configuration keeps the per-call GEMM loop.
+
+cuBLAS checks all three buffer ranges before submitting work. Positive,
+separate matrix spans use a strided batch. For shared inputs or interleaved
+outputs, devices supporting stream-ordered allocation build three pointer
+arrays in one temporary allocation. Construction, GEMM and release are ordered
+on the leased stream. Other devices loop over ordinary GEMM for these layouts.
+Both paths use one set of buffer accesses. Single products and beta-only CUDA
+batches also use the loop. See the [oneMKL strided batch storage requirements](https://www.intel.com/content/www/us/en/docs/onemkl/developer-reference-c/2026-2/cblas-gemm-batch-strided.html)
+and [cuBLAS batch interfaces](https://docs.nvidia.com/cuda/archive/12.9.1/cublas/index.html#cublas-t-gemmbatched).
+
+The portable fallback retains the mapping and accessor semantics of
 each slice and uses one selected GEMM backend throughout. The first slice may
 decline. A failure after a successful slice is terminal, since replay would
 apply beta twice. Pass the same trailing precision argument as for `gemm_op`

@@ -11,6 +11,22 @@
 
 namespace uni20::linalg
 {
+namespace detail::blas_backend
+{
+enum class GemmBatchCall
+{
+  loop,
+  strided,
+  grouped
+};
+
+#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
+// The result identifies a submitted native call. A loop result leaves the output untouched.
+template <class S>
+GemmBatchCall try_native_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta);
+#endif
+} // namespace detail::blas_backend
+
 // Only immediate host operands promise direct access to the backing batch.
 // A custom deferred guard may expose just the requested rank-two slice.
 template <MutableRankedMdspecLike<2> C, Scalar S, RankedMdspecLike<2> A, RankedMdspecLike<2> B>
@@ -32,6 +48,14 @@ KernelAttempt try_kernel(BlasBackend, gemm_batch_op batch, C& output, S alpha, A
   auto const& plan = preparation.plan;
   if (!kernel_attempt_succeeded(preparation.attempt) || !plan.has_work) return preparation.attempt;
   if (plan.swapped_inputs) std::swap(batch.lhs_stride, batch.rhs_stride);
+#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
+  if constexpr (uni20::detail::has_builtin_blas_real_backend_v<S> ||
+                uni20::detail::has_builtin_blas_complex_backend_v<S>)
+  {
+    if (detail::blas_backend::try_native_batch(batch, plan, alpha, beta) != detail::blas_backend::GemmBatchCall::loop)
+      return KernelAttempt::success;
+  }
+#endif
   auto const transa = blas::blas_trans_char<S>(plan.lhs.transform);
   auto const transb = blas::blas_trans_char<S>(plan.rhs.transform);
   auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);

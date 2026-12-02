@@ -4,6 +4,9 @@
 #endif
 
 #include <gtest/gtest.h>
+#if UNI20_BACKEND_BLIS && UNI20_USE_CBLAS_GEMM_BATCH
+#include <blis.h>
+#endif
 #include <uni20/mdspan/transform_view.hpp>
 #include <uni20/storage/host_storage.hpp>
 
@@ -53,6 +56,36 @@ TEST(GemmBatchTest, HostCandidatesMatchIndependentGemms)
   check_host_candidates<uni20::cfloat>();
   check_host_candidates<uni20::cdouble>();
 }
+
+#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
+TEST(GemmBatchTest, NativeProviderReportsTheCallItSubmitted)
+{
+  using Call = detail::blas_backend::GemmBatchCall;
+  bool can_batch = true;
+#if UNI20_BACKEND_BLIS && UNI20_USE_CBLAS_GEMM_BATCH
+  can_batch = !bli_info_get_enable_threading() || bli_thread_get_num_threads() == 1;
+#endif
+  auto check = [&](batch::Case const& test, Call expected_call) {
+    SCOPED_TRACE(test.name);
+    auto a = batch::values<double>(test.lhs(), test.batch.count, test.batch.lhs_stride, 1);
+    auto b = batch::values<double>(test.rhs(), test.batch.count, test.batch.rhs_stride, 2);
+    auto c = batch::values<double>(test.output(), test.batch.count, test.batch.output_stride, 3);
+    auto expected = expected_call == Call::loop ? c : batch::expected(test, a, b, c);
+    auto lhs = batch::span(std::as_const(a).data(), test.lhs());
+    auto rhs = batch::span(std::as_const(b).data(), test.rhs());
+    auto output = batch::span(c.data(), test.output());
+    auto preparation = blas::detail::prepare_gemm<double>(output, lhs, rhs);
+    ASSERT_TRUE(preparation.plan.has_work);
+    EXPECT_EQ(detail::blas_backend::try_native_batch(test.batch, preparation.plan, -2., test.beta), expected_call);
+    EXPECT_EQ(c, expected);
+  };
+  Call const grouped = can_batch && UNI20_USE_CBLAS_GEMM_BATCH ? Call::grouped : Call::loop;
+  check({"packed", {3, 6, 12, 8}, 2, 4, 3, 2},
+        can_batch && UNI20_USE_CBLAS_GEMM_BATCH_STRIDED ? Call::strided : grouped);
+  check({"HOTRG", {3, 81, 0, 9}, 9, 9, 9, 27}, grouped);
+  check({"single matrix", {1, 0, 0, 0}, 2, 4, 3, 2}, Call::loop);
+}
+#endif
 
 #if UNI20_HAS_MPLAPACK_MPREAL
 TEST(GemmBatchTest, PortableBatchForwardsPrecisionToMplapack)
