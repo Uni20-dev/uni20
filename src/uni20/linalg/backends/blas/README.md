@@ -5,7 +5,9 @@ operations to BLAS. These adapters sit above the
 [BLAS descriptor layer](../../blas/), which owns mdspan-to-BLAS
 descriptor construction and direct provider calls.
 
-The native backend adapters are GEMM and GEMV. They delegate
+The native backend adapters cover GEMM, uniform GEMM batches and GEMV.
+`gemm_batch.hpp` lowers all three first-slice descriptors once and advances
+the resulting BLAS pointers between calls. The single-product adapters delegate
 `try_kernel(BlasBackend, operation, ...)` to the corresponding direct
 `uni20::linalg::blas::try_*` wrapper. Direct representability failures return
 structured `KernelAttempt` decline reasons; provider failures remain terminal

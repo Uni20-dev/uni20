@@ -1,0 +1,145 @@
+#include "gemm_batch_cases.hpp"
+#if UNI20_HAS_MPLAPACK_MPREAL
+#include "../numerics/precision_cases.hpp"
+#endif
+
+#include <gtest/gtest.h>
+#include <uni20/mdspan/transform_view.hpp>
+#include <uni20/storage/host_storage.hpp>
+
+namespace
+{
+namespace batch = uni20::test::gemm_batch;
+using namespace uni20::linalg;
+
+template <class S> void check_host_candidates()
+{
+  for (auto const& test : batch::cases)
+  {
+    SCOPED_TRACE(test.name);
+    auto a = batch::values<S>(test.lhs(), test.batch.count, test.batch.lhs_stride, 1);
+    auto b = batch::values<S>(test.rhs(), test.batch.count, test.batch.rhs_stride, 2);
+    auto c = batch::values<S>(test.output(), test.batch.count, test.batch.output_stride, 3);
+    auto expected = batch::expected(test, a, b, c);
+    auto lhs = batch::span(std::as_const(a).data(), test.lhs());
+    auto rhs = batch::span(std::as_const(b).data(), test.rhs());
+    auto check = [&](auto backend, bool supported) {
+      auto result = c;
+      auto output = batch::span(result.data(), test.output());
+      EXPECT_EQ(try_dispatch_kernel(backend, test.batch, output, S(-2), lhs, rhs, S(test.beta)), supported);
+      EXPECT_EQ(result, supported ? expected : c);
+    };
+    check(PortableGemmBatchBackend{CpuReferenceBackend{}}, true);
+#if UNI20_BACKEND_BLAS
+    check(BlasBackend{}, test.k != 0); // Ordinary host BLAS delegates beta-only scaling to the fallback.
+#endif
+    check(select_backend_for_storage<uni20::HostStorage>(test.batch), true);
+  }
+}
+
+TEST(GemmBatchTest, HostCandidatesMatchIndependentGemms)
+{
+  check_host_candidates<float>();
+  check_host_candidates<double>();
+  check_host_candidates<uni20::cfloat>();
+  check_host_candidates<uni20::cdouble>();
+}
+
+#if UNI20_HAS_MPLAPACK_MPREAL
+TEST(GemmBatchTest, PortableBatchForwardsPrecisionToMplapack)
+{
+  using Case = uni20::test::PrecisionCase<uni20::test::PrecisionKind::mp128, false>;
+  using S = Case::scalar_type;
+  auto const p = Case::precision();
+  S const one = Case::real(1), delta = Case::gap();
+  S const a[] = {one + delta, one - delta}, b[] = {one};
+  S out[2];
+  batch::Case test{"mpfr", {2, 1, 0, 1}, 1, 1, 1, 1};
+  auto lhs = batch::span(a, test.lhs()), rhs = batch::span(b, test.rhs());
+  auto output = batch::span(out, test.output());
+  dispatch_kernel(PortableGemmBatchBackend{BlasBackend{}}, test.batch, output, one, lhs, rhs, S{0}, p);
+  for (int i = 0; i < 2; ++i)
+  {
+    EXPECT_EQ(out[i], a[i]);
+    EXPECT_EQ(out[i].precision(), p);
+  }
+}
+#endif
+
+TEST(GemmBatchTest, NonUnitStridesReachThePortableBackend)
+{
+  double const a[] = {1, 0, 2, 0, 0, 3, 0, 4, 5, 0, 6, 0, 0, 7, 0, 8};
+  double const identity[] = {1, 0, 0, 1};
+  std::array<double, 8> c{};
+  batch::Case test{"strided lhs", {2, 8, 0, 4}, 2, 2, 2, 2};
+  auto lhs = batch::span(a, batch::Mapping{batch::Extents{2, 2}, std::array<uni20::index_type, 2>{2, 5}});
+  auto rhs = batch::span(identity, test.rhs());
+  auto output = batch::span(c.data(), test.output());
+#if UNI20_BACKEND_BLAS
+  EXPECT_FALSE(try_dispatch_kernel(BlasBackend{}, test.batch, output, 1., lhs, rhs, 0.));
+  EXPECT_EQ(c, (std::array<double, 8>{}));
+#endif
+  dispatch_kernel(select_backend_for_storage<uni20::HostStorage>(test.batch), test.batch, output, 1., lhs, rhs, 0.);
+  EXPECT_EQ(c, (std::array<double, 8>{1, 2, 3, 4, 5, 6, 7, 8}));
+}
+
+struct Shift
+{
+    double shift;
+    UNI20_HOST_DEVICE double operator()(double value) const { return value + shift; }
+};
+
+TEST(GemmBatchTest, StatefulAccessorSurvivesOriginChanges)
+{
+  auto const test = batch::cases[0];
+  auto a = batch::values<double>(test.lhs(), test.batch.count, test.batch.lhs_stride, 1);
+  auto b = batch::values<double>(test.rhs(), test.batch.count, test.batch.rhs_stride, 2);
+  auto c = batch::values<double>(test.output(), test.batch.count, test.batch.output_stride, 3);
+  auto lhs = uni20::transform_view(Shift{4.0}, batch::span(a.data(), test.lhs()));
+  auto rhs = batch::span(std::as_const(b).data(), test.rhs());
+  auto output = batch::span(c.data(), test.output());
+  auto shifted = a;
+  for (auto& v : shifted)
+    v += 4.0;
+  auto expected = batch::expected(test, shifted, b, c);
+  dispatch_kernel(select_backend_for_storage<uni20::HostStorage>(test.batch), test.batch, output, -2.0, lhs, rhs,
+                  test.beta);
+  EXPECT_EQ(c, expected);
+}
+
+struct DeclineSecond
+{
+    static constexpr std::string_view name = "decline_second";
+    int* calls;
+};
+template <class... Args> consteval auto kernel_accepts_types(DeclineSecond, gemm_op, Args&&...)
+{
+  return kernel_types_maybe;
+}
+template <class C, class... Args> KernelAttempt try_kernel(DeclineSecond backend, gemm_op, C& c, Args&&...)
+{
+  if (++*backend.calls == 2) return KernelAttempt::unsupported_instance;
+  c[0, 0] += 10;
+  return KernelAttempt::success;
+}
+
+TEST(GemmBatchTest, LaterDeclineIsTerminalAndDoesNotReplay)
+{
+  double c[] = {1, 2};
+  double const x[] = {3};
+  auto map = batch::Case{"scalar", {2, 0, 0, 1}, 1, 1, 1, 1};
+  auto out = batch::span(c, map.output());
+  auto input = batch::span(x, map.lhs());
+  int calls = 0;
+  auto backends =
+      backend_list{PortableGemmBatchBackend{DeclineSecond{&calls}}, PortableGemmBatchBackend{CpuReferenceBackend{}}};
+  auto& options = trace::get_formatting_options();
+  bool const abort = options.errors_abort();
+  options.set_errors_abort(false);
+  EXPECT_THROW(dispatch_kernel(backends, map.batch, out, 1.0, input, input, 1.0), KernelDispatchError);
+  options.set_errors_abort(abort);
+  EXPECT_EQ(calls, 2);
+  EXPECT_EQ(c[0], 11);
+  EXPECT_EQ(c[1], 2);
+}
+} // namespace

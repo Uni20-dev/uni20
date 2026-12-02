@@ -19,6 +19,7 @@
 #include <uni20/tensor/tensor.hpp>
 
 #include "../../linalg/gemm_conformance.hpp"
+#include "../../linalg/gemm_batch_cases.hpp"
 
 #include <cuda_runtime_api.h>
 #include <gtest/gtest.h>
@@ -1229,6 +1230,47 @@ TEST_F(CublasExecutionTest, TensorGemmEmptyOutputSucceedsBeforeOperandStaging)
 
   EXPECT_EQ(uni20::linalg::detail::cublas_backend::try_gemm(output.mdspec(), 1.0, lhs.mdspec(), rhs.mdspec(), 0.0),
             uni20::linalg::KernelAttempt::success);
+}
+
+template <class S> void check_gemm_batch(int device)
+{
+  namespace batch = uni20::test::gemm_batch;
+  using namespace uni20::linalg;
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(device), .stream_count = 1});
+  for (auto const& test : batch::cases)
+  {
+    SCOPED_TRACE(test.name);
+    auto const a = batch::values<S>(test.lhs(), test.batch.count, test.batch.lhs_stride, 1);
+    auto const b = batch::values<S>(test.rhs(), test.batch.count, test.batch.rhs_stride, 2);
+    auto const c = batch::values<S>(test.output(), test.batch.count, test.batch.output_stride, 3);
+    auto const expected = batch::expected(test, a, b, c);
+    using Tensor = uni20::CudaMatrix<S>;
+    Tensor lhs(resources, 1, a.size()), rhs(resources, 1, b.size()), out(resources, 1, c.size());
+    if (!a.empty()) upload_tensor(lhs, std::span<S const>{a});
+    if (!b.empty()) upload_tensor(rhs, std::span<S const>{b});
+    auto view = [](Tensor& tensor, auto const& mapping) {
+      return CudaMatrixView<Tensor>{tensor, 0, mapping.extents().extent(0), mapping.extents().extent(1),
+                                    {mapping.stride(0), mapping.stride(1)}};
+    };
+    auto lhs_view = view(lhs, test.lhs()), rhs_view = view(rhs, test.rhs()), out_view = view(out, test.output());
+    auto ad = std::as_const(lhs_view).mdspec(), bd = std::as_const(rhs_view).mdspec();
+    auto cd = out_view.mdspec();
+    auto check = [&](auto backend) {
+      upload_tensor(out, std::span<S const>{c});
+      dispatch_kernel(backend, test.batch, cd, S(-2), ad, bd, S(test.beta));
+      EXPECT_EQ(download_tensor(out), expected);
+    };
+    check(PortableGemmBatchBackend{CublasBackend{}});
+    check(CublasBackend{});
+  }
+}
+
+TEST_F(CublasExecutionTest, RealAndComplexBatchesMatchIndependentGemms)
+{
+  check_gemm_batch<float>(device_);
+  check_gemm_batch<double>(device_);
+  check_gemm_batch<uni20::cfloat>(device_);
+  check_gemm_batch<uni20::cdouble>(device_);
 }
 
 TEST_F(CublasExecutionTest, TensorGemmScalesOutputForZeroInnerExtent)
