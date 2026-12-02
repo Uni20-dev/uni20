@@ -251,9 +251,15 @@ should determine defaults.
 
 ## Provider Resources And Ordered Acquisition
 
-`cuda::ResourcePool<Resource>` owns a fixed set of preconstructed provider
-resources. `ResourceLease<Resource>` is move-only and returns its slot to the
-oldest queued waiter on release. The pool provides immediate, blocking, and
+`cuda::ResourcePool<Resource>` accepts either preconstructed resources or a
+factory that creates a slot on demand. A factory-backed pool can have a
+positive capacity limit. In-flight creations count toward that limit. Factories
+run outside the pool mutex and may run concurrently. Idle resources can be
+released and reused during construction. If creation throws, that caller gets
+the exception and a waiter can use the freed capacity to try again. A CUDA task
+runs its factory on the acquiring scheduler thread when its await resumes.
+`ResourceLease<Resource>` is move-only and returns its slot to the oldest
+queued waiter on release. The pool provides immediate, blocking, and
 CUDA-task awaitable acquisition through `cuda::acquire_resource(pool)`.
 
 Provider handles are not permanently paired with streams. The implemented
@@ -269,12 +275,17 @@ before its stream pool. `cublas::execution_pool(resources)` uses that registry s
 repeated GEMM calls reuse the same handles. The installed runtime owns the
 canonical resource registry for each enrolled device.
 
+The optional [cuTensorNet provider](cutensornet.md) binds each handle to its
+own host thread. Application and scheduler threads lease these handles from a
+per-device pool and hand calls to their owners.
+
 Provider pools are per-device resources, not per-thread resources. A oneTBB
 worker or application thread may lease any idle handle for the enrolled device;
 the lease supplies exclusive mutable access until the provider-specific release
-boundary. Permanent thread-to-handle pairing would make provider capacity scale
-with scheduler concurrency, fragment idle handles across workers, and prevent
-one submission lane from maintaining several independent in-flight operations.
+boundary. Permanently pairing a submitting thread with a handle would make
+provider capacity scale with scheduler concurrency, fragment idle handles across
+workers, and prevent one submission lane from maintaining several independent
+in-flight operations.
 
 Host submission concurrency, stream count, and each provider's handle count are
 independent limits:
@@ -284,6 +295,7 @@ host submitters per device       default 1, configurable
 actually-idle streams per device configurable
 cuBLAS handles per device        provider-specific, configurable
 cuSOLVER handles per device      target default 2, configurable
+cuTensorNet handles per device   created on demand, optional positive limit
 ```
 
 One handle must never be mutated concurrently. Multiple handles do not require

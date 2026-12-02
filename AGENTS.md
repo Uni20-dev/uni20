@@ -204,6 +204,12 @@ cannot contain state that might have a shorter lifetime than the coroutine itsel
 * `Async<T>` is the canonical async value wrapper.
 * Task schedulers (`DebugScheduler`, `TbbScheduler`, etc.) manage task lifetimes.
 * **Do not** use raw `std::thread` or manual synchronization primitives.
+* The cuTensorNet adapter may give each handle a dedicated thread because
+  cuTensorNet requires calls on the thread that created the handle. Callers
+  may use a mutex and condition variable to hand off a provider call and
+  wait for its result. The owner thread runs only provider calls. Scheduling,
+  task lifetimes and dependencies remain the scheduler's responsibility. See the
+  [cuTensorNet handle lifecycle](docs/backends/cuda/cutensornet.md).
 * In oneTBB contexts, use **application thread** for a thread created by the
   application and **worker thread** for a thread managed by oneTBB. Use
   **host thread** only for host/device distinctions. Mention oneTBB's

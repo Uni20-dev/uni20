@@ -227,6 +227,7 @@ class DeviceResources {
         Device device;
         std::size_t stream_count;
         unsigned int stream_flags = cudaStreamNonBlocking;
+        std::optional<std::size_t> max_cutensornet_handles{};
     };
 
     /// \brief Create isolated resources for one CUDA device.
@@ -239,6 +240,12 @@ class DeviceResources {
 
     /// \brief Return the device served by this resource set.
     [[nodiscard]] Device device() const noexcept { return device_; }
+
+    /// \brief Maximum number of cuTensorNet handle owners on this device, or unlimited.
+    [[nodiscard]] std::optional<std::size_t> max_cutensornet_handles() const noexcept
+    {
+      return max_cutensornet_handles_;
+    }
 
     /// \brief Return the device's actually-idle stream pool.
     [[nodiscard]] StreamPool& streams() noexcept { return streams_; }
@@ -291,6 +298,7 @@ class DeviceResources {
     void destroy_provider_resources() noexcept;
 
     Device device_;
+    std::optional<std::size_t> max_cutensornet_handles_;
     StreamPool streams_;
     std::unique_ptr<detail::AllocationReclaimer> allocation_reclaimer_;
     std::mutex provider_resources_mutex_;
@@ -333,6 +341,8 @@ struct RuntimeConfig
     /// and stream-ordered pool allocations. Peer access is a performance
     /// optimization, so a failed grant is not fatal by default.
     PeerAccessPolicy peer_access_policy = PeerAccessPolicy::best_effort;
+    /// Positive capacity of each device's cuTensorNet handle pool. No limit by default.
+    std::optional<std::size_t> max_cutensornet_handles_per_device{};
 };
 
 /// \brief Scoped owner of the process-wide CUDA resource installation.
