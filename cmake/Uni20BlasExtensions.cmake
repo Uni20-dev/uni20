@@ -61,6 +61,34 @@ function(_uni20_blas_probe_inputs libraries includes)
   set(${libraries} "${items}" PARENT_SCOPE)
 endfunction()
 
+# Extension macros describe the whole build. A multi-config generator can use
+# a common provider interface, but one configuration cannot stand in for another.
+function(_uni20_blas_varies_by_config result)
+  _uni20_blas_link_items(BLAS::BLAS items)
+  foreach(item IN LISTS items)
+    if(TARGET "${item}")
+      foreach(property IN ITEMS INCLUDE_DIRECTORIES SYSTEM_INCLUDE_DIRECTORIES COMPILE_DEFINITIONS
+          COMPILE_OPTIONS COMPILE_FEATURES LINK_LIBRARIES LINK_LIBRARIES_DIRECT LINK_LIBRARIES_DIRECT_EXCLUDE
+          LINK_OPTIONS LINK_DIRECTORIES SOURCES)
+        get_target_property(value "${item}" INTERFACE_${property})
+        if(value MATCHES "[$]<CONFIG(URATION)?[:>]")
+          set(${result} TRUE PARENT_SCOPE)
+          return()
+        endif()
+      endforeach()
+    endif()
+  endforeach()
+  foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+    _uni20_blas_link_files(BLAS::BLAS "${config}" files)
+    if(DEFINED first_files AND NOT files STREQUAL first_files)
+      set(${result} TRUE PARENT_SCOPE)
+      return()
+    endif()
+    set(first_files "${files}")
+  endforeach()
+  set(${result} FALSE PARENT_SCOPE)
+endfunction()
+
 # Use the selected target's headers for the probes and for the backend. The
 # include directories can be supplied by any target in its link interface.
 function(_uni20_blas_header_dir vendor header library_hints result)
@@ -161,7 +189,21 @@ function(uni20_configure_blas_extensions)
     set(vendor NONE)
   endif()
 
-  if(vendor MATCHES "^(MKL|OPENBLAS|BLIS)$")
+  get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+  set(config_dependent FALSE)
+  if(multi_config AND UNI20_BACKEND_BLAS)
+    _uni20_blas_varies_by_config(config_dependent)
+  elseif(CMAKE_BUILD_TYPE)
+    set(CMAKE_TRY_COMPILE_CONFIGURATION "${CMAKE_BUILD_TYPE}")
+  endif()
+
+  if(config_dependent)
+    set(reason "configuration-dependent BLAS::BLAS usage requirements cannot be probed with a multi-config generator")
+    if(NOT vendor MATCHES "^(MKL|OPENBLAS|BLIS)$" AND NOT UNI20_DOCS_WEB AND
+        (UNI20_BACKEND_MKL STREQUAL "AUTO" OR UNI20_BACKEND_BLIS STREQUAL "AUTO" OR UNI20_BACKEND_OPENBLAS STREQUAL "AUTO"))
+      message(WARNING "Disabling vendor extensions: ${reason}")
+    endif()
+  elseif(vendor MATCHES "^(MKL|OPENBLAS|BLIS)$")
     _uni20_blas_probe_inputs(CMAKE_REQUIRED_LIBRARIES CMAKE_REQUIRED_INCLUDES)
     if(NOT CMAKE_REQUIRED_LIBRARIES)
       set(reason "the parent-owned BLAS::BLAS interface cannot be used in a configure-time probe")
