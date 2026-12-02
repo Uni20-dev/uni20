@@ -257,9 +257,9 @@ template <class Resource> class ResourcePool {
     mutable std::mutex mutex_;
     std::condition_variable available_;
     std::vector<Resource> preconstructed_;
-    std::deque<detail::ResourceSlot<Resource>> slots_; // A lease retains its resource address across pool growth.
     std::optional<std::size_t> maximum_;
-    std::function<Resource()> create_;
+    std::function<Resource()> create_; // Resource destructors may borrow state owned by the factory.
+    std::deque<detail::ResourceSlot<Resource>> slots_; // A lease retains its resource address across pool growth.
     std::size_t idle_count_ = 0;
     waiter_type* waiter_head_ = nullptr;
     waiter_type* waiter_tail_ = nullptr;

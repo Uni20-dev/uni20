@@ -131,6 +131,25 @@ TEST(CutensornetOwnerTest, FailedCreationLeavesPoolAvailableForRetry)
   EXPECT_TRUE(lease.get()->invoke([](Provider&) { return true; }));
 }
 
+TEST(CutensornetOwnerTest, FactoryStateOutlivesLazyResourceCleanup)
+{
+  struct Resource
+  {
+      std::weak_ptr<int> state;
+      bool& state_alive_at_cleanup;
+      ~Resource() { state_alive_at_cleanup = !state.expired(); }
+  };
+
+  bool state_alive_at_cleanup = false;
+  {
+    uni20::cuda::ResourcePool<Resource> pool(1, [state = std::make_shared<int>(), &state_alive_at_cleanup] {
+      return Resource{state, state_alive_at_cleanup};
+    });
+    auto lease = pool.acquire();
+  }
+  EXPECT_TRUE(state_alive_at_cleanup);
+}
+
 TEST(CutensornetOwnerTest, PreconstructedPoolPreservesResourceAddresses)
 {
   std::vector<std::mutex> resources(2);
