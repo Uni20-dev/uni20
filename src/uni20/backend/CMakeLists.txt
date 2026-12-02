@@ -47,3 +47,8 @@ if(UNI20_BACKEND_CUSOLVER)
   add_subdirectory(cusolver)
   target_link_libraries(uni20_backend INTERFACE uni20_backend_cusolver)
 endif()
+
+if(UNI20_BACKEND_CUTENSORNET)
+  add_subdirectory(cutensornet)
+  target_link_libraries(uni20_backend INTERFACE uni20_backend_cutensornet)
+endif()

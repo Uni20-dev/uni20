@@ -24,7 +24,7 @@
 namespace uni20::async
 {
 
-/// \brief CUDA-task awaiter for one provider resource from a fixed-capacity pool.
+/// \brief CUDA-task awaiter for one pooled provider resource.
 template <class Resource>
 class CudaResourceAcquireAwaiter : public CudaTaskAwaiterTag, private cuda::detail::ResourceWaiter<Resource> {
   public:

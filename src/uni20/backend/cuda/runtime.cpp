@@ -14,6 +14,7 @@
 #include <new>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -665,9 +666,10 @@ void Stream::State::wait_on(Completion const& completion) const
 }
 
 DeviceResources::DeviceResources(Config config)
-    : device_(config.device), streams_({.device = config.device.ordinal(),
-                                        .stream_count = config.stream_count,
-                                        .stream_flags = config.stream_flags}),
+    : device_(config.device), max_cutensornet_handles_(config.max_cutensornet_handles),
+      streams_({.device = config.device.ordinal(),
+                .stream_count = config.stream_count,
+                .stream_flags = config.stream_flags}),
       allocation_reclaimer_(std::make_unique<detail::AllocationReclaimer>(config.device.ordinal(), config.stream_flags))
 {}
 
@@ -739,6 +741,7 @@ Runtime::Runtime(RuntimeConfig config, construction_key)
 {
   CHECK(active_runtime.load(std::memory_order_acquire) == nullptr, "a process-wide CUDA runtime is already installed");
   CHECK(config.streams_per_device > 0, config.streams_per_device);
+  if (config.max_cutensornet_handles_per_device == 0) throw std::invalid_argument("cuTensorNet handle limit must be positive");
 
   std::vector<Device> devices;
   if (config.device_ordinals.empty())
@@ -759,8 +762,11 @@ Runtime::Runtime(RuntimeConfig config, construction_key)
   device_resources_.reserve(devices.size());
   for (Device device : devices)
   {
-    device_resources_.push_back(std::make_unique<DeviceResources>(DeviceResources::Config{
-        .device = device, .stream_count = config.streams_per_device, .stream_flags = config.stream_flags}));
+    device_resources_.push_back(std::make_unique<DeviceResources>(
+        DeviceResources::Config{.device = device,
+                                .stream_count = config.streams_per_device,
+                                .stream_flags = config.stream_flags,
+                                .max_cutensornet_handles = config.max_cutensornet_handles_per_device}));
   }
 
   if (config.default_device)

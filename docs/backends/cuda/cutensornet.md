@@ -1,0 +1,42 @@
+# cuTensorNet handles
+
+Enable `UNI20_ENABLE_CUDA=ON` and `UNI20_BACKEND_CUTENSORNET=ON` to build the
+provider. Set `CUQUANTUM_ROOT` to select a cuQuantum installation when several
+are available. See [library compatibility](libraries.md) for the versions
+tested on Volta.
+
+Each handle has a dedicated host thread. That thread selects the CUDA device,
+creates the native handle, runs its calls and destroys it. A lease can move
+between submitting threads. A call blocks its caller until the owner finishes.
+The caller receives the result or the original provider exception. A nested call on
+the same owner runs inline. A kernel can group several calls in one
+`Handle::invoke` to pay for one hand-off. The native handle passed to that
+callback is borrowed for its duration.
+
+```cpp
+auto runtime = cuda::initialize({.max_cutensornet_handles_per_device = 2});
+auto& pool = cutensornet::handle_pool(runtime.default_device_resources());
+auto lease = pool.acquire();
+auto bytes = lease.get().tensor_storage_bytes(std::array<std::int64_t, 2>{2, 3}, CUDA_R_64F);
+```
+
+Each enrolled device has a pool. Its first lease creates a handle, and another
+acquisition creates a handle only when all existing slots are busy and capacity
+permits. Idle handles survive until runtime teardown. The default has no
+configured maximum. At the maximum, synchronous acquisition blocks. A CUDA
+task can instead use `co_await cuda::acquire_resource(pool)` to suspend until
+release. Calls through the acquired handle use the same blocking hand-off in
+both cases.
+
+The descriptor operation queries storage size in bytes for dense column-major
+extents. Creating, querying and destroying this descriptor requires neither a
+CUDA stream nor a GPU workspace. A callback that submits device work must
+retain the handle lease, stream, buffers and any workspace until that work
+completes. Returning from the host hand-off only establishes that the vendor
+call returned.
+
+Finish submitting tasks and release their leases before the scoped CUDA
+runtime is destroyed. The runtime synchronizes its streams and tears down the
+per-device provider pools. Each owner drains admitted calls, destroys its handle
+on its own thread and joins. A subsequent runtime installation starts with
+empty pools.
