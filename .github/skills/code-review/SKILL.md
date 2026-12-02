@@ -32,6 +32,10 @@ Use the review guide's numerical, tensor/accessor, async and symmetry checklists
 where the change affects those contracts. Do not infer provider or algorithm
 support merely from a scalar trait or from another backend passing its tests.
 
+- For dispatch changes, check that `kernel_accepts_types` owns type eligibility.
+  A constrained `try_kernel` must identify the overload distinction it needs.
+  Preserve constraints on any lower-level helper queried by the type probe.
+
 ## Verify findings
 
 For each candidate defect, trace a concrete permitted input through the relevant

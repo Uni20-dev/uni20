@@ -19,10 +19,7 @@ consteval auto kernel_accepts_types(BlasBackend, gemm_op const&, C&, S const&, A
 }
 
 /// \brief Pack logical host values and execute GEMM at one explicit precision.
-template <MutableRankedMdspecLike<2> C, mpfr_detail::RuntimeScalar S, RankedMdspecLike<2> A, RankedMdspecLike<2> B>
-  requires HostWritableMdspec<C> && HostReadableMdspec<A> && HostReadableMdspec<B> &&
-           std::same_as<typename C::value_type, S> && std::same_as<typename A::value_type, S> &&
-           std::same_as<typename B::value_type, S>
+template <class C, class S, class A, class B>
 KernelAttempt try_kernel(BlasBackend, gemm_op const&, C& c, S const& alpha, A& a, B& b, S const& beta, Precision p)
 {
   if (p.is_exact()) return KernelAttempt::unsupported_instance;

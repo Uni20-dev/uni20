@@ -360,9 +360,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, inner_product_op
 }
 
 /// \brief Resolve host access and compute an inner product.
-template <class Output, uni20::MdspecLike LhsMdspan, uni20::MdspecLike RhsMdspan>
-  requires reduction_detail::HostOutput<Output> && uni20::HostReadableMdspec<LhsMdspan> &&
-           uni20::HostReadableMdspec<RhsMdspan>
+template <class Output, class LhsMdspan, class RhsMdspan>
 KernelAttempt try_kernel(CpuReferenceBackend, inner_product_op const&, Output& output, LhsMdspan& lhs, RhsMdspan& rhs)
 {
   auto lhs_access = acquire_host_read_access_sync(lhs);
@@ -390,8 +388,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, norm_op const&, 
 }
 
 /// \brief Resolve host access and compute a Euclidean norm.
-template <class Output, uni20::MdspecLike InputMdspan>
-  requires reduction_detail::HostOutput<Output> && uni20::HostReadableMdspec<InputMdspan>
+template <class Output, class InputMdspan>
 KernelAttempt try_kernel(CpuReferenceBackend, norm_op const&, Output& output, InputMdspan& input)
 {
   auto input_access = acquire_host_read_access_sync(input);
@@ -417,7 +414,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, maximum_op const
 }
 
 /// \brief Return the largest real entry while honoring the input accessor.
-template <class Output, uni20::HostReadableMdspec Input>
+template <class Output, class Input>
 KernelAttempt try_kernel(CpuReferenceBackend, maximum_op const&, Output& output, Input& input)
 {
   auto access = acquire_host_read_access_sync(input);
@@ -455,8 +452,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, sum_reduction_op
 }
 
 /// \brief Resolve host access and sum selected axes.
-template <class Output, std::size_t InputRank, std::size_t ReducedRank, uni20::MdspecLike InputMdspan>
-  requires reduction_detail::HostOutput<Output> && uni20::HostReadableMdspec<InputMdspan>
+template <class Output, std::size_t InputRank, std::size_t ReducedRank, class InputMdspan>
 KernelAttempt try_kernel(CpuReferenceBackend, sum_reduction_op<InputRank, ReducedRank> const& operation, Output& output,
                          InputMdspan& input)
 {

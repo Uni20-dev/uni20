@@ -396,8 +396,7 @@ consteval auto kernel_accepts_types(CudaPeerStagingBackend<DeviceCopySelector> c
 /// \brief Copy between two devices through a staging buffer on the destination device.
 /// \details Declines operands on the same device and copies the step selector
 ///          declines; the output is written only by the last step.
-template <class DeviceCopySelector, uni20::MutableMdspecLike OutputMdspan, uni20::MdspecLike InputMdspan>
-  requires(detail::cuda_staging::peer_staging_types_compatible<DeviceCopySelector, OutputMdspan, InputMdspan>())
+template <class DeviceCopySelector, class OutputMdspan, class InputMdspan>
 KernelAttempt try_kernel(CudaPeerStagingBackend<DeviceCopySelector> const& backend, copy_op const&,
                          OutputMdspan& output, InputMdspan& input)
 {
@@ -422,10 +421,8 @@ kernel_accepts_types(CudaHostStagingBackend<DeviceCopySelector, HostCopySelector
 /// \details Declines when a step selector declines; the output is written only
 ///          by the last step. Coroutine dispatch runs this blocking form on the
 ///          scheduler thread.
-template <class DeviceCopySelector, class HostCopySelector, class TransferSelector,
-          uni20::MutableMdspecLike OutputMdspan, uni20::MdspecLike InputMdspan>
-  requires(detail::cuda_staging::host_staging_types_compatible<DeviceCopySelector, HostCopySelector, TransferSelector,
-                                                               OutputMdspan, InputMdspan>())
+template <class DeviceCopySelector, class HostCopySelector, class TransferSelector, class OutputMdspan,
+          class InputMdspan>
 KernelAttempt try_kernel(CudaHostStagingBackend<DeviceCopySelector, HostCopySelector, TransferSelector> const& backend,
                          copy_op const&, OutputMdspan& output, InputMdspan& input)
 {

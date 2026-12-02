@@ -164,7 +164,6 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, conjugate_inpla
 
 /// \brief Perform in-place conjugation on a normalized CUDA mdspec.
 template <class Mdspec>
-  requires detail::cuda_reference::SupportedConjugateMdspec<Mdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, conjugate_inplace_op const&, Mdspec& mdspec)
 {
   return detail::cuda_reference::conjugate_inplace(mdspec);

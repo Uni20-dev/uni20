@@ -72,13 +72,8 @@ consteval auto kernel_accepts_types(DirectGemmContractionBackend<GemmSelector> c
 }
 
 /// \brief Project a contraction and execute it through one nested GEMM dispatch.
-template <
-    class GemmSelector, std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank,
-    uni20::MutableRankedStridedMdspecLike<ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> OutputMdspec,
-    uni20::Scalar Scalar, uni20::RankedStridedMdspecLike<LhsRank> LhsMdspec,
-    uni20::RankedStridedMdspecLike<RhsRank> RhsMdspec, class... PrecisionArgs>
-  requires(detail::direct_gemm_contraction_backend::gemm_dispatch_types_compatible<
-           GemmSelector, OutputMdspec, Scalar, LhsMdspec, RhsMdspec, PrecisionArgs...>())
+template <class GemmSelector, std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank, class OutputMdspec,
+          class Scalar, class LhsMdspec, class RhsMdspec, class... PrecisionArgs>
 KernelAttempt try_kernel(DirectGemmContractionBackend<GemmSelector> const& backend,
                          contract_op<LhsRank, RhsRank, ContractedRank> const& operation, OutputMdspec& output,
                          Scalar alpha, LhsMdspec& lhs, RhsMdspec& rhs, Scalar beta, PrecisionArgs... precision)

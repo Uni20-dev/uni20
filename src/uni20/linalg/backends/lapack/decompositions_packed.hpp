@@ -75,10 +75,7 @@ consteval auto kernel_accepts_types(LapackBackend, qr_op const&, X&, Y&, A&, P..
 }
 
 /// \brief Pack logical elements and compute reduced QR through MPLAPACK.
-template <packed_detail::DecompositionMatrix A, class X, class Y, class... P>
-  requires packed_detail::SameMatrixScalar<A, X> && packed_detail::SameMatrixScalar<A, Y> &&
-           packed_detail::QrScalar<typename A::value_type> &&
-           packed_detail::KernelPrecision<typename A::value_type, P...>
+template <class A, class X, class Y, class... P>
 KernelAttempt try_kernel(LapackBackend, qr_op const&, X& q, Y& r, A& a, P... precision)
 {
   auto const p = packed_detail::working_precision<typename A::value_type>(precision...);
@@ -111,10 +108,7 @@ consteval auto kernel_accepts_types(LapackBackend, lq_op const&, X&, Y&, A&, P..
 }
 
 /// \brief Pack logical elements and compute reduced LQ through MPLAPACK.
-template <packed_detail::DecompositionMatrix A, class X, class Y, class... P>
-  requires packed_detail::SameMatrixScalar<A, X> && packed_detail::SameMatrixScalar<A, Y> &&
-           packed_detail::LqScalar<typename A::value_type> &&
-           packed_detail::KernelPrecision<typename A::value_type, P...>
+template <class A, class X, class Y, class... P>
 KernelAttempt try_kernel(LapackBackend, lq_op const&, X& l, Y& q, A& a, P... precision)
 {
   auto const p = packed_detail::working_precision<typename A::value_type>(precision...);
@@ -146,9 +140,7 @@ consteval auto kernel_accepts_types(LapackBackend, self_adjoint_eigh_op const&, 
 }
 
 /// \brief Read only the selected triangle and return values and optional vectors at p.
-template <class V, packed_detail::DecompositionMatrix A, class... P>
-  requires packed_detail::EighScalar<typename A::value_type> &&
-           packed_detail::KernelPrecision<typename A::value_type, P...> && packed_detail::DecompositionValues<V, A>
+template <class V, class A, class... P>
 KernelAttempt try_kernel(LapackBackend, self_adjoint_eigh_op const& op, V& v, A& a, P... precision)
 {
   if (op.driver != EighDriver::Default) return KernelAttempt::unsupported_instance;
@@ -188,11 +180,10 @@ consteval auto kernel_accepts_types(LapackBackend, nonsymmetric_eigen_op const&,
   return kernel_types_yes;
 }
 
+// Overload resolution: select the packed eigenvalue implementation for its provider scalar family.
 /// \brief Unpack real conjugate pairs into complex columns; omit unread vector output when disabled.
-template <packed_detail::DecompositionMatrix A, packed_detail::DecompositionMatrix R, class... P>
-  requires std::same_as<typename R::value_type, complex<make_real_t<typename A::value_type>>> &&
-           packed_detail::EigenScalar<typename A::value_type> &&
-           packed_detail::KernelPrecision<typename A::value_type, P...>
+template <class A, class R, class... P>
+  requires packed_detail::EigenScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, nonsymmetric_eigen_op const& op, A& a, std::span<typename R::value_type> v,
                          R& r, P... precision)
 {
@@ -223,10 +214,10 @@ consteval auto kernel_accepts_types(LapackBackend, singular_values_op const& op,
   return kernel_types_yes;
 }
 
+// Overload resolution: distinguish the packed SVD signature from native SVD and a trailing precision argument.
 /// \brief Compute the requested SVD factors through logical host packing.
-template <class V, packed_detail::DecompositionMatrix A, class... P>
-  requires packed_detail::SvdScalar<typename A::value_type> &&
-           packed_detail::KernelPrecision<typename A::value_type, P...> && packed_detail::DecompositionValues<V, A>
+template <class V, class A, class... P>
+  requires packed_detail::SvdScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, singular_values_op const& op, V& v, A& a, P... precision)
 {
   auto const p = packed_detail::working_precision<typename A::value_type>(precision...);
@@ -249,10 +240,10 @@ consteval auto kernel_accepts_types(LapackBackend, svd_left_op const& op, V& v, 
   return kernel_types_yes;
 }
 
+// Overload resolution: distinguish the packed SVD signature from native SVD and a trailing precision argument.
 /// \brief Compute the requested SVD factors through logical host packing.
-template <class V, packed_detail::DecompositionMatrix A, class... P>
-  requires packed_detail::SvdScalar<typename A::value_type> &&
-           packed_detail::KernelPrecision<typename A::value_type, P...> && packed_detail::DecompositionValues<V, A>
+template <class V, class A, class... P>
+  requires packed_detail::SvdScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, svd_left_op const& op, V& v, A& a, P... precision)
 {
   auto const p = packed_detail::working_precision<typename A::value_type>(precision...);
@@ -275,10 +266,10 @@ consteval auto kernel_accepts_types(LapackBackend, svd_right_op const& op, V& v,
   return kernel_types_yes;
 }
 
+// Overload resolution: distinguish the packed SVD signature from native SVD and a trailing precision argument.
 /// \brief Compute the requested SVD factors through logical host packing.
-template <class V, packed_detail::DecompositionMatrix A, class... P>
-  requires packed_detail::SvdScalar<typename A::value_type> &&
-           packed_detail::KernelPrecision<typename A::value_type, P...> && packed_detail::DecompositionValues<V, A>
+template <class V, class A, class... P>
+  requires packed_detail::SvdScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, svd_right_op const& op, V& v, A& a, P... precision)
 {
   auto const p = packed_detail::working_precision<typename A::value_type>(precision...);
@@ -301,10 +292,10 @@ consteval auto kernel_accepts_types(LapackBackend, svd_left_op const& op, V& v, 
   return kernel_types_yes;
 }
 
+// Overload resolution: distinguish the packed SVD signature from native SVD and a trailing precision argument.
 /// \brief Compute the requested SVD factors through logical host packing.
-template <class V, packed_detail::DecompositionMatrix A, class L, class... P>
-  requires packed_detail::SameMatrixScalar<A, L> && packed_detail::SvdScalar<typename A::value_type> &&
-           packed_detail::KernelPrecision<typename A::value_type, P...> && packed_detail::DecompositionValues<V, A>
+template <class V, class A, class L, class... P>
+  requires packed_detail::SvdScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, svd_left_op const& op, V& v, L& l, A& a, P... precision)
 {
   auto const p = packed_detail::working_precision<typename A::value_type>(precision...);
@@ -329,10 +320,10 @@ consteval auto kernel_accepts_types(LapackBackend, svd_right_op const& op, V& v,
   return kernel_types_yes;
 }
 
+// Overload resolution: distinguish the packed SVD signature from native SVD and a trailing precision argument.
 /// \brief Compute the requested SVD factors through logical host packing.
-template <class V, packed_detail::DecompositionMatrix A, class R, class... P>
-  requires packed_detail::SameMatrixScalar<A, R> && packed_detail::SvdScalar<typename A::value_type> &&
-           packed_detail::KernelPrecision<typename A::value_type, P...> && packed_detail::DecompositionValues<V, A>
+template <class V, class A, class R, class... P>
+  requires packed_detail::SvdScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, svd_right_op const& op, V& v, R& r, A& a, P... precision)
 {
   auto const p = packed_detail::working_precision<typename A::value_type>(precision...);
@@ -358,11 +349,10 @@ consteval auto kernel_accepts_types(LapackBackend, svd_op const& op, V& v, L& l,
   return kernel_types_maybe;
 }
 
+// Overload resolution: distinguish the packed SVD signature from native SVD and a trailing precision argument.
 /// \brief Compute the requested SVD factors through logical host packing.
-template <class V, packed_detail::DecompositionMatrix A, class L, class R, class... P>
-  requires packed_detail::SameMatrixScalar<A, L> && packed_detail::SameMatrixScalar<A, R> &&
-           packed_detail::SvdScalar<typename A::value_type> &&
-           packed_detail::KernelPrecision<typename A::value_type, P...> && packed_detail::DecompositionValues<V, A>
+template <class V, class A, class L, class R, class... P>
+  requires packed_detail::SvdScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, svd_op const& op, V& v, L& l, R& r, A& a, P... precision)
 {
   if (op.driver != SvdDriver::Default) return KernelAttempt::unsupported_instance;
@@ -391,10 +381,10 @@ consteval auto kernel_accepts_types(LapackBackend, svd_op const& op, V& v, F& f,
   return kernel_types_maybe;
 }
 
+// Overload resolution: distinguish the packed SVD signature from native SVD and a trailing precision argument.
 /// \brief Compute the requested SVD factors through logical host packing.
-template <class V, packed_detail::DecompositionMatrix A, class F, class... P>
-  requires packed_detail::SameMatrixScalar<A, F> && packed_detail::SvdScalar<typename A::value_type> &&
-           packed_detail::KernelPrecision<typename A::value_type, P...> && packed_detail::DecompositionValues<V, A>
+template <class V, class A, class F, class... P>
+  requires packed_detail::SvdScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, svd_op const& op, V& v, F& f, A& a, P... precision)
 {
   if (op.driver != SvdDriver::Default) return KernelAttempt::unsupported_instance;

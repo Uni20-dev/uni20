@@ -17,8 +17,7 @@ consteval auto kernel_accepts_types(Backend const&, scale_columns_op, M& matrix,
   return KernelAcceptance<detail::backend_type_acceptance<Backend, transform_inplace_op<multiply>, M, Rows>()>{};
 }
 
-template <class Backend, MutableRankedMdspecLike<2> M, RankedMdspecLike<1> V>
-  requires std::is_const_v<typename V::element_type>
+template <class Backend, class M, class V>
 KernelAttempt try_kernel(Backend const& backend, scale_columns_op, M& matrix, V& factors)
 {
   auto rows = uni20::detail::repeat_first_axis(factors, matrix.extents());

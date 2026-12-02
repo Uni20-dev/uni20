@@ -375,8 +375,7 @@ kernel_accepts_types(BlasBackend const&, gemm_op const&, C&, Alpha const&,
   }
 }
 
-template <MutableRankedMdspecLike<2> C, class Scalar,
-          RankedMdspecLike<2> A, RankedMdspecLike<2> B>
+template <class C, class Scalar, class A, class B>
 KernelAttempt try_kernel(BlasBackend, gemm_op, C& c, Scalar alpha, A& a,
                          B& b, Scalar beta)
 {
@@ -389,7 +388,11 @@ KernelAttempt try_kernel(BlasBackend, gemm_op, C& c, Scalar alpha, A& a,
 ```
 
 `try_kernel(...)` assumes dispatch has already obtained a non-`no` result from
-`kernel_accepts_types(...)`; it does not repeat that type predicate.
+`kernel_accepts_types(...)`. Its template parameters can be unconstrained.
+When two execution overloads share a call shape, a constraint may select
+between implementations, for example native BLAS and binary80 GEMM. A
+constrained lower-level helper whose callability establishes eligibility must
+retain its constraints. See [the type-domain contract](../architecture/kernel_dispatch.md#expressing-the-accepted-type-domain).
 
 The tensor frontend normalizes fixed operands before calling the generic
 dispatcher:

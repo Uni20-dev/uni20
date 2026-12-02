@@ -181,8 +181,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, linear_solve_op 
 }
 
 /// \brief Resolve host access and solve a dense general linear system.
-template <uni20::MutableRankedMdspecLike<2> CoefficientMdspec, uni20::MutableRankedMdspecLike<2> RhsMdspec>
-  requires uni20::HostWritableMdspec<CoefficientMdspec> && uni20::HostWritableMdspec<RhsMdspec>
+template <class CoefficientMdspec, class RhsMdspec>
 KernelAttempt try_kernel(CpuReferenceBackend, linear_solve_op const&, CoefficientMdspec& coefficients,
                          RhsMdspec& right_hand_sides, SolveInfo& info,
                          SolveOptions<uni20::make_real_t<typename CoefficientMdspec::value_type>> const& options)
@@ -206,10 +205,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend, linear_solve_op const&,
 }
 
 /// \brief Convert runtime workspaces, then use reference LU and triangular substitution.
-template <MutableRankedMdspecLike<2> A, MutableRankedMdspecLike<2> B>
-  requires HostWritableMdspec<A> && HostWritableMdspec<B> && RealOrComplex<typename A::value_type> &&
-           has_runtime_precision_v<typename A::value_type> &&
-           std::same_as<typename A::value_type, typename B::value_type>
+template <class A, class B>
 KernelAttempt try_kernel(CpuReferenceBackend, linear_solve_op const&, A& a, B& b, SolveInfo& info,
                          SolveOptions<make_real_t<typename A::value_type>> const& options, Precision p)
 {

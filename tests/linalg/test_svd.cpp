@@ -32,10 +32,7 @@ consteval auto kernel_accepts_types(NormalOnlySvdBackend const&, uni20::linalg::
   return uni20::linalg::kernel_types_maybe;
 }
 
-template <uni20::MutableRankedMdspecLike<1> SingularValueMdspan, uni20::MutableRankedMdspecLike<2> LeftMdspan,
-          uni20::MutableRankedMdspecLike<2> MatrixMdspan>
-  requires uni20::HostWritableMdspec<SingularValueMdspan> && uni20::HostWritableMdspec<LeftMdspan> &&
-           uni20::HostWritableMdspec<MatrixMdspan>
+template <class SingularValueMdspan, class LeftMdspan, class MatrixMdspan>
 uni20::linalg::KernelAttempt try_kernel(NormalOnlySvdBackend, uni20::linalg::svd_left_op const& operation,
                                         SingularValueMdspan& singular_values, LeftMdspan& left_singular_vectors,
                                         MatrixMdspan& matrix_work)
@@ -54,10 +51,7 @@ consteval auto kernel_accepts_types(NormalOnlySvdBackend const&, uni20::linalg::
   return uni20::linalg::kernel_types_maybe;
 }
 
-template <uni20::MutableRankedMdspecLike<1> SingularValueMdspan, uni20::MutableRankedMdspecLike<2> LeftMdspan,
-          uni20::MutableRankedMdspecLike<2> RightAdjointMdspan, uni20::MutableRankedMdspecLike<2> MatrixMdspan>
-  requires uni20::HostWritableMdspec<SingularValueMdspan> && uni20::HostWritableMdspec<LeftMdspan> &&
-           uni20::HostWritableMdspec<RightAdjointMdspan> && uni20::HostWritableMdspec<MatrixMdspan>
+template <class SingularValueMdspan, class LeftMdspan, class RightAdjointMdspan, class MatrixMdspan>
 uni20::linalg::KernelAttempt try_kernel(NormalOnlySvdBackend, uni20::linalg::svd_op const& operation,
                                         SingularValueMdspan& singular_values, LeftMdspan& left_singular_vectors,
                                         RightAdjointMdspan& right_singular_vectors_adjoint, MatrixMdspan& matrix_work)

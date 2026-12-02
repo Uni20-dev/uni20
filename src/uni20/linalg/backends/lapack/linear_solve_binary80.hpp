@@ -20,10 +20,7 @@ consteval auto kernel_accepts_types(LapackBackend, linear_solve_op const&, A&, B
 }
 
 /// \brief Convert workspaces at the boundary and report LU solve diagnostics without double-precision intermediates.
-template <MutableRankedMdspecLike<2> A, MutableRankedMdspecLike<2> B>
-  requires HostWritableMdspec<A> && HostWritableMdspec<B> &&
-           mplapack_binary80_detail::Binary80LuScalar<typename A::value_type> &&
-           std::same_as<typename A::value_type, typename B::value_type>
+template <class A, class B>
 KernelAttempt try_kernel(LapackBackend, linear_solve_op const&, A& a, B& b, SolveInfo& info,
                          SolveOptions<float80> const& options)
 {

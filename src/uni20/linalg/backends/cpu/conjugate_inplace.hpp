@@ -109,9 +109,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, conjugate_inplac
 }
 
 /// \brief Resolve host access and conjugate every element.
-template <uni20::MutableMdspecLike Mdspan>
-  requires uni20::HostWritableMdspec<Mdspan>
-KernelAttempt try_kernel(CpuReferenceBackend, conjugate_inplace_op const&, Mdspan& mdspan)
+template <class Mdspan> KernelAttempt try_kernel(CpuReferenceBackend, conjugate_inplace_op const&, Mdspan& mdspan)
 {
   auto access = acquire_host_write_access_sync(mdspan);
   auto span = access.mdspan();

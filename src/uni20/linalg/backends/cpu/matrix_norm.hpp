@@ -140,8 +140,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, matrix_norm_op c
 }
 
 /// \brief Resolve host access and compute a matrix norm.
-template <class Output, uni20::RankedMdspecLike<2> MatrixMdspec>
-  requires reduction_detail::HostOutput<Output> && uni20::HostReadableMdspec<MatrixMdspec>
+template <class Output, class MatrixMdspec>
 KernelAttempt try_kernel(CpuReferenceBackend, matrix_norm_op const& operation, Output& output, MatrixMdspec& matrix)
 {
   auto matrix_access = acquire_host_read_access_sync(matrix);

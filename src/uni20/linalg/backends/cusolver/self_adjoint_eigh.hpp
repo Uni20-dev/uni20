@@ -86,7 +86,7 @@ consteval auto kernel_accepts_types(CusolverBackend const&, self_adjoint_eigh_op
 }
 
 /// \brief Compute a symmetric eigensystem in real, column-major CUDA workspace.
-template <uni20::MutableRankedStridedMdspecLike<1> Values, uni20::MutableRankedStridedMdspecLike<2> Matrix>
+template <class Values, class Matrix>
 KernelAttempt try_kernel(CusolverBackend, self_adjoint_eigh_op const& operation, Values& values, Matrix& matrix)
 {
   if (operation.driver != EighDriver::Default) return KernelAttempt::unsupported_instance;

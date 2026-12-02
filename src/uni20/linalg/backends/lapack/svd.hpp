@@ -601,12 +601,9 @@ consteval auto kernel_accepts_types(LapackBackend const&, Operation const&, Mdsp
     return kernel_types_maybe;
 }
 
+// Overload resolution: limit the variadic native SVD implementation to SVD operation tags.
 /// \brief Resolve host access and run a LAPACK SVD operation.
-template <lapack_detail::SvdOperation Operation, uni20::MutableStridedMdspecLike... Mdspans>
-  requires(LapackScalar<typename Mdspans::value_type> && ...) && (uni20::HostWritableMdspec<Mdspans> && ...) &&
-          requires {
-            lapack_detail::svd_acceptance(Operation{}, std::type_identity<uni20::host_write_mdspan_t<Mdspans>>{}...);
-          }
+template <lapack_detail::SvdOperation Operation, class... Mdspans>
 KernelAttempt try_kernel(LapackBackend, Operation const& operation, Mdspans&... mdspans)
 {
   return lapack_detail::with_host_write_mdspans(

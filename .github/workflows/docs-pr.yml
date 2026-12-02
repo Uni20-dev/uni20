@@ -28,6 +28,11 @@ jobs:
       - name: Check documentation links and indexes
         run: python3 scripts/check-docs.py
 
+      - name: Check kernel eligibility declarations
+        run: |
+          python3 -m unittest discover -s tests/scripts -v
+          python3 scripts/check-kernel-constraints.py
+
       - name: Install documentation tools
         run: |
           sudo apt-get update -y

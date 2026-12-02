@@ -133,11 +133,10 @@ consteval auto kernel_accepts_types(LapackBackend const&, lq_op const&, LMdspec&
     return kernel_types_maybe;
 }
 
+// Overload resolution: route fixed native operands to LAPACK when the packed overload also matches.
 /// \brief Resolve host access and compute reduced LQ through LAPACK `gelqf` and `orglq`/`unglq`.
-template <uni20::MutableRankedMdspecLike<2> LMdspec, uni20::MutableRankedMdspecLike<2> QMdspec,
-          uni20::MutableRankedStridedMdspecLike<2> MatrixMdspec>
-  requires LapackScalar<typename MatrixMdspec::value_type> && uni20::HostWritableMdspec<LMdspec> &&
-           uni20::HostWritableMdspec<QMdspec> && uni20::HostWritableMdspec<MatrixMdspec>
+template <class LMdspec, class QMdspec, class MatrixMdspec>
+  requires LapackScalar<typename MatrixMdspec::value_type>
 KernelAttempt try_kernel(LapackBackend, lq_op const&, LMdspec& l, QMdspec& q, MatrixMdspec& matrix_work)
 {
   return lapack_detail::with_host_write_mdspans(

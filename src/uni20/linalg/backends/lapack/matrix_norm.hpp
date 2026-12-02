@@ -115,8 +115,7 @@ consteval auto kernel_accepts_types(LapackBackend const&, matrix_norm_op const&,
 }
 
 /// \brief Resolve host access and compute a matrix norm through LAPACK.
-template <class Output, uni20::RankedStridedMdspecLike<2> MatrixMdspec>
-  requires reduction_detail::HostOutput<Output> && uni20::HostReadableMdspec<MatrixMdspec>
+template <class Output, class MatrixMdspec>
 KernelAttempt try_kernel(LapackBackend, matrix_norm_op const& operation, Output& output, MatrixMdspec& matrix)
 {
   auto matrix_access = acquire_host_read_access_sync(matrix);

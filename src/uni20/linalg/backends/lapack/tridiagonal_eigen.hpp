@@ -105,8 +105,7 @@ consteval auto kernel_accepts_types(LapackBackend const&, symmetric_tridiagonal_
 }
 
 /// \brief Resolve host access and run LAPACK tridiagonal eigenanalysis.
-template <uni20::LapackReal Scalar, uni20::MutableRankedStridedMdspecLike<2> EigenvectorMdspan>
-  requires uni20::HostWritableMdspec<EigenvectorMdspan>
+template <class Scalar, class EigenvectorMdspan>
 KernelAttempt try_kernel(LapackBackend, symmetric_tridiagonal_eigen_op const& operation, std::span<Scalar> diagonal,
                          std::span<Scalar> subdiagonal, EigenvectorMdspan& eigenvectors)
 {

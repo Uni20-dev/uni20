@@ -318,11 +318,10 @@ consteval auto kernel_accepts_types(LapackBackend const&, Operation const&, Matr
     return kernel_types_maybe;
 }
 
+// Overload resolution: share this overload between the two Schur operation tags.
 /// \brief Resolve host access and run a LAPACK Schur decomposition.
-template <class Operation, uni20::MutableRankedStridedMdspecLike<2> MatrixMdspan, class EigenScalar,
-          uni20::MutableRankedStridedMdspecLike<2> SchurVectorMdspan>
-  requires(std::same_as<Operation, schur_op> || std::same_as<Operation, hessenberg_schur_op>) &&
-          uni20::HostWritableMdspec<MatrixMdspan> && uni20::HostWritableMdspec<SchurVectorMdspan>
+template <class Operation, class MatrixMdspan, class EigenScalar, class SchurVectorMdspan>
+  requires(std::same_as<Operation, schur_op> || std::same_as<Operation, hessenberg_schur_op>)
 KernelAttempt try_kernel(LapackBackend, Operation const& operation, MatrixMdspan& matrix_work,
                          std::span<EigenScalar> eigenvalues, SchurVectorMdspan& schur_vectors)
 {
@@ -352,9 +351,7 @@ consteval auto kernel_accepts_types(LapackBackend const&, schur_reorder_op const
 }
 
 /// \brief Resolve host access and run LAPACK Schur reordering.
-template <uni20::MutableRankedStridedMdspecLike<2> SchurFormMdspan,
-          uni20::MutableRankedStridedMdspecLike<2> SchurVectorMdspan>
-  requires uni20::HostWritableMdspec<SchurFormMdspan> && uni20::HostWritableMdspec<SchurVectorMdspan>
+template <class SchurFormMdspan, class SchurVectorMdspan>
 KernelAttempt try_kernel(LapackBackend, schur_reorder_op const& operation, SchurFormMdspan& schur_form,
                          SchurVectorMdspan& schur_vectors)
 {

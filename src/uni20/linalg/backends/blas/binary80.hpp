@@ -21,12 +21,10 @@ consteval auto kernel_accepts_types(BlasBackend, gemm_op const&, C&, S const&, A
   return kernel_types_maybe;
 }
 
+// Overload resolution: select the binary80 adapter for the shared BLAS operation.
 /// \brief Pack logical host values and execute GEMM through value-preserving provider conversion.
-template <MutableRankedMdspecLike<2> C, mplapack_binary80_detail::Binary80Scalar S, RankedMdspecLike<2> A,
-          RankedMdspecLike<2> B>
-  requires HostWritableMdspec<C> && HostReadableMdspec<A> && HostReadableMdspec<B> &&
-           std::same_as<typename C::value_type, S> && std::same_as<typename A::value_type, S> &&
-           std::same_as<typename B::value_type, S>
+template <class C, class S, class A, class B>
+  requires mplapack_binary80_detail::Binary80Scalar<S>
 KernelAttempt try_kernel(BlasBackend, gemm_op const&, C& c, S const& alpha, A& a, B& b, S const& beta)
 {
   ERROR_IF(a.extent(1) != b.extent(0) || c.extent(0) != a.extent(0) || c.extent(1) != b.extent(1),
@@ -58,12 +56,10 @@ consteval auto kernel_accepts_types(BlasBackend, assign_product_op const&, C&, S
   return kernel_types_yes;
 }
 
+// Overload resolution: select the binary80 adapter for the shared BLAS operation.
 /// \brief Prepare the host output and lower assignment to binary80 GEMM.
-template <MutableRankedTensorView<2> C, mplapack_binary80_detail::Binary80Scalar S, RankedMdspecLike<2> A,
-          RankedMdspecLike<2> B>
-  requires HostWritableMdspec<mutable_tensor_mdspec_t<C>> && HostReadableMdspec<A> && HostReadableMdspec<B> &&
-           std::same_as<tensor_element_t<C>, S> && std::same_as<typename A::value_type, S> &&
-           std::same_as<typename B::value_type, S>
+template <class C, class S, class A, class B>
+  requires mplapack_binary80_detail::Binary80Scalar<S>
 KernelAttempt try_kernel(BlasBackend backend, assign_product_op const&, C& c, S const& alpha, A& a, B& b)
 {
   auto shape = detail::matrix_product_shape(a, b);
@@ -83,12 +79,10 @@ consteval auto kernel_accepts_types(BlasBackend, assign_product_op const&, async
   return kernel_types_yes;
 }
 
+// Overload resolution: select the binary80 adapter for the shared BLAS operation.
 /// \brief Construct or resize a deferred output before binary80 GEMM.
-template <MutableRankedTensorView<2> C, mplapack_binary80_detail::Binary80Scalar S, RankedMdspecLike<2> A,
-          RankedMdspecLike<2> B>
-  requires HostWritableMdspec<mutable_tensor_mdspec_t<C>> && HostReadableMdspec<A> && HostReadableMdspec<B> &&
-           std::same_as<tensor_element_t<C>, S> && std::same_as<typename A::value_type, S> &&
-           std::same_as<typename B::value_type, S>
+template <class C, class S, class A, class B>
+  requires mplapack_binary80_detail::Binary80Scalar<S>
 KernelAttempt try_kernel(BlasBackend backend, assign_product_op const&, async::shared_storage<C>& storage,
                          S const& alpha, A& a, B& b)
 {

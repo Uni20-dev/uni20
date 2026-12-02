@@ -365,9 +365,7 @@ consteval auto kernel_accepts_types(CusolverBackend const&, svd_op const&, Value
 }
 
 /// \brief Compute one blocking exact SVD through cuSOLVER `gesvd`.
-template <uni20::MutableRankedStridedMdspecLike<1> Values, uni20::MutableRankedStridedMdspecLike<2> Left,
-          uni20::MutableRankedStridedMdspecLike<2> Right, uni20::MutableRankedStridedMdspecLike<2> Matrix>
-  requires detail::cusolver_backend::CusolverSvdMdspecs<Values, Left, Right, Matrix>
+template <class Values, class Left, class Right, class Matrix>
 KernelAttempt try_kernel(CusolverBackend, svd_op const& operation, Values& values, Left& left, Right& right,
                          Matrix& matrix)
 {
@@ -389,8 +387,7 @@ consteval auto kernel_accepts_types(CusolverBackend const&, singular_values_op c
 ///          `double` are supported. The provider shape must be tall: a tall
 ///          column-major or a wide row-major workspace. Other layouts decline
 ///          before resource admission.
-template <uni20::MutableRankedStridedMdspecLike<1> Values, uni20::MutableRankedStridedMdspecLike<2> Matrix>
-  requires detail::cusolver_backend::CusolverSingularValueMdspecs<Values, Matrix>
+template <class Values, class Matrix>
 KernelAttempt try_kernel(CusolverBackend, singular_values_op const&, Values& values, Matrix& matrix)
 {
   return detail::cusolver_backend::try_singular_values(values, matrix);

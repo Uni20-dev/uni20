@@ -529,7 +529,7 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, copy_op const&,
 }
 
 /// \brief Perform a CUDA copy from normalized mdspecs.
-template <uni20::MutableMdspecLike OutputMdspan, uni20::MdspecLike InputMdspan>
+template <class OutputMdspan, class InputMdspan>
 KernelAttempt try_kernel(CudaReferenceBackend, copy_op const&, OutputMdspan& output, InputMdspan& input)
 {
   return detail::cuda_reference::copy(output, input);
