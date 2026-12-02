@@ -953,3 +953,33 @@ decline behavior easy to test.
   deferred until the tensor front end starts using backend lists?
 - Should simple BLAS-like operations be added in this same layer, or should the
   first pass stay focused on LAPACK routines needed by Krylov?
+
+## Uniform GEMM batches
+
+A `gemm_batch_op` describes independent updates
+`C[i] = alpha * A[i] * B[i] + beta * C[i]`. Pass rank-two descriptors for the
+first matrices. The three forward strides count elements between origins.
+For the bond-3 HOTRG contraction, the following dispatch multiplies three
+9-by-9 matrices by one shared matrix. Each product owns nine consecutive
+entries in each 27-element column of the output.
+
+```cpp
+using namespace uni20::linalg;
+gemm_batch_op batch{.count = 3, .lhs_stride = 81, .rhs_stride = 0, .output_stride = 9};
+auto selector = select_backend(batch, output_tensor, lhs_tensor, rhs_tensor);
+dispatch_kernel(selector, batch, output_descriptor, alpha, lhs_descriptor, rhs_descriptor, beta);
+```
+
+Every addressed element must exist in the underlying allocation. Output
+element sets must be mutually disjoint and disjoint from both inputs. Their
+bounding spans may overlap. A zero count does no work. A zero inner extent
+applies ordinary GEMM's beta scaling to every output slice.
+
+Host BLAS lowers immediately accessible matrices once. cuBLAS validates the
+whole batch and submits all GEMMs on one leased stream with one set of buffer
+accesses. Row-major output swaps both the input matrices and their batch
+strides. The portable fallback retains the mapping and accessor semantics of
+each slice and uses one selected GEMM backend throughout. The first slice may
+decline. A failure after a successful slice is terminal, since replay would
+apply beta twice. Pass the same trailing precision argument as for `gemm_op`
+when dispatching runtime-precision operands.

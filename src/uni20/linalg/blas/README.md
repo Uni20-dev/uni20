@@ -16,6 +16,7 @@ tensor-level linalg front ends.
   to provider-ready operands.
 - `mdspan_vector.hpp`: rank-one stride and accessor staging for BLAS increments.
 - `gemm.hpp`: direct no-copy GEMM wrappers over the configured BLAS provider.
+- `gemm_batch.hpp`: element strides between prepared matrix pointers in a provider GEMM loop.
 - `gemv.hpp`: direct no-copy GEMV wrappers over matrix and vector operands.
 - `blas.hpp`: include point for this adapter layer.
 
