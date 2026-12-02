@@ -129,6 +129,19 @@ else()
     set_property(TARGET BLAS::BLAS PROPERTY INTERFACE_LINK_LIBRARIES test_provider)
   endif()
 endif()
+if(case MATCHES "^(single_release|multi_config_(auto|on))$")
+  set(BLA_VENDOR OpenBLAS)
+  set_property(TARGET test_provider PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<$<CONFIG:Release>:${include_dir}>")
+  set_property(TARGET BLAS::BLAS PROPERTY INTERFACE_LINK_LIBRARIES "$<$<CONFIG:Release>:test_provider>")
+  # A consumer can still use the plain BLAS target in Release.
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/consumer.cpp"
+    "#include <openblas_config.h>
+extern \"C\" char const* openblas_get_config();
+int main(){return !openblas_get_config();}")
+  add_executable(consumer "${CMAKE_CURRENT_BINARY_DIR}/consumer.cpp")
+  target_link_libraries(consumer PRIVATE BLAS::BLAS)
+endif()
 set(UNI20_BACKEND_BLAS ON)
 set(UNI20_BACKEND_MKL AUTO)
 set(UNI20_BACKEND_BLIS AUTO)
@@ -162,7 +175,7 @@ if(case MATCHES "^headers_" AND NOT case STREQUAL "headers_conditional")
     message(FATAL_ERROR "Expected backend headers from ${include_dir}, got ${exported_header}")
   endif()
 endif()
-if(case STREQUAL "enabled" OR case MATCHES "^headers_|^(parent|imported_alias)_(auto|on)$")
+if(case MATCHES "^(enabled|single_release|multi_plain)$" OR case MATCHES "^headers_|^(parent|imported_alias)_(auto|on)$")
   if(NOT UNI20_BACKEND_OPENBLAS OR NOT UNI20_HAS_CBLAS_GEMM_BATCH OR UNI20_HAS_CBLAS_GEMM_BATCH_STRIDED)
     message(FATAL_ERROR "Feature probes must match the linked library")
   endif()

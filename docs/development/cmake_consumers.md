@@ -168,7 +168,15 @@ provider is built by the parent or the checks cannot reproduce its usage
 requirements, Uni20 relies on the declared ABI. In that case the standard
 BLAS interface remains available, vendor extension `AUTO` resolves to off,
 and an explicit `ON` reports the unavailable probe.
-This requirement also applies with `UNI20_BACKEND_BLAS=OFF`, since LAPACK still
+Single-config generators run extension probes with the selected `CMAKE_BUILD_TYPE`.
+With a multi-config generator, the probes require common BLAS libraries and
+usage requirements across configurations. If the selected target varies its
+libraries, headers or compiler settings by configuration, `AUTO` warns and
+disables vendor extensions, and an explicit `ON` gives a configure error.
+Applications can continue to link the ordinary `BLAS::BLAS` interface in each
+configuration.
+
+The integer ABI declaration also applies with `UNI20_BACKEND_BLAS=OFF`, since LAPACK still
 uses BLAS. When neither target exists, Uni20 selects its own providers using
 `UNI20_ILP64` and leaves the parent's hints unchanged.
 
