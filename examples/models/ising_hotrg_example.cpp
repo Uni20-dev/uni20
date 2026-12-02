@@ -1043,7 +1043,8 @@ int run_cut_benchmark(std::vector<std::size_t> const& bonds, int rounds, int rep
       .row("--gram-cut=M",
            "svd|eigh|selected-eigh|jacobi-eigh|jacobi-svd|dc-eigh|dc-svd|rsvd|nystrom (default svd): how a step "
            "takes the leading vectors of the gram; the jacobi methods need --execution=cuda, and the "
-           "dc methods --execution=cpu")
+           "dc methods --execution=cpu. With cuTensorNet enabled, CUDA also accepts cutensornet-gesvd, "
+           "cutensornet-gesvdj and cutensornet-gesvdp.")
       .row("--seed=N", "Seed for randomized cuts, including the benchmark (default 1)")
       .row("--oversampling=P", "Extra Gaussian columns for rsvd and nystrom (default 8)")
       .row("--power-iterations=Q", "Stabilized power steps for rsvd and nystrom (default 3)")
@@ -1203,8 +1204,7 @@ int main(int argc, char** argv)
     }
     if (explicit_bits && precision != "mpreal") usage("--bits requires --precision=mpreal");
     if (execution != "cpu" && execution != "cuda") usage("--execution is cpu or cuda");
-    if (execution == "cpu" && cut_method_needs_device(method))
-      usage("--gram-cut=jacobi-eigh and jacobi-svd run only with --execution=cuda");
+    if (execution == "cpu" && cut_method_needs_device(method)) usage("the selected Gram cut requires --execution=cuda");
     if (execution == "cuda" && cut_method_needs_host(method))
       usage("--gram-cut=dc-eigh and dc-svd run only with --execution=cpu");
     if (check && precision != "fp64")

@@ -235,7 +235,7 @@ header has an overload for it:
 | the largest entry, by a loop over the storage | `maximum_host(t)` |
 | scaling, by a loop over the storage | `transform_inplace(t, linalg::scale{f})` |
 | the traces, by element access | `sum_host` of `diagonal_view<0, 3, 1, 2>(t)`, and of `diagonal_view<0, 2, 1, 3>` for the gram |
-| `truncated_svd` of the gram | the full cuSOLVER SVD; the singular values are read on the host, and U is the left factor times the leading `k` columns of the identity, since a device matrix has no column view |
+| `truncated_svd` of the gram | device SVD, host selection from the full spectrum, and a device copy of the retained factor prefixes |
 
 Each of these returns one host scalar or keeps its result on the device. With
 `--execution=cuda`, `--check` adds group I: the gram and the update network
@@ -250,7 +250,8 @@ gram of size `D^2 x D^2` at the plateau. `--gram-cut=M` chooses how:
 
 | Method | Host | CUDA |
 | --- | --- | --- |
-| `svd` (default) | `truncated_svd` (LAPACK `gesvd`, or MPLAPACK) | the full cuSOLVER SVD, then the leading columns by a GEMM |
+| `svd` (default) | `truncated_svd` (LAPACK `gesvd`, or MPLAPACK) | cuSOLVER `truncated_svd` with right-sized device factors |
+| `cutensornet-gesvd`, `cutensornet-gesvdj`, `cutensornet-gesvdp` | none | cuTensorNet exact SVD driver with the same Uni20 truncation policy and statistics (requires `UNI20_BACKEND_CUTENSORNET`) |
 | `eigh` | `eigh` (LAPACK `syev`, or MPLAPACK) | cuSOLVER `syevd`, then the trailing columns by a GEMM |
 | `rsvd` | Gaussian randomized truncated SVD | Device-resident randomized SVD |
 | `nystrom` | Randomized Nyström PSD eigensolver | Device-resident Nyström eigensolver |

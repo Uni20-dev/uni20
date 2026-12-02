@@ -123,15 +123,29 @@ enum class cut_method
   selected_eigh,
   jacobi_eigh,
   jacobi_svd,
+  cutensornet_gesvd,
+  cutensornet_gesvdj,
+  cutensornet_gesvdp,
   dc_eigh,
   dc_svd,
   rsvd,
   nystrom
 };
 
-inline constexpr std::array all_cut_methods{cut_method::svd,         cut_method::eigh,       cut_method::selected_eigh,
-                                            cut_method::jacobi_eigh, cut_method::jacobi_svd, cut_method::dc_eigh,
-                                            cut_method::dc_svd,      cut_method::rsvd,       cut_method::nystrom};
+inline constexpr std::array all_cut_methods{cut_method::svd,
+                                            cut_method::eigh,
+                                            cut_method::selected_eigh,
+                                            cut_method::jacobi_eigh,
+                                            cut_method::jacobi_svd,
+#if UNI20_BACKEND_CUTENSORNET
+                                            cut_method::cutensornet_gesvd,
+                                            cut_method::cutensornet_gesvdj,
+                                            cut_method::cutensornet_gesvdp,
+#endif
+                                            cut_method::dc_eigh,
+                                            cut_method::dc_svd,
+                                            cut_method::rsvd,
+                                            cut_method::nystrom};
 
 struct sketch_options
 {
@@ -155,7 +169,9 @@ struct cut_position
 // Whether a method has only a CUDA implementation: the cuSOLVER Jacobi solvers have no host counterpart.
 [[nodiscard]] constexpr bool cut_method_needs_device(cut_method method)
 {
-  return method == cut_method::jacobi_eigh || method == cut_method::jacobi_svd;
+  return method == cut_method::jacobi_eigh || method == cut_method::jacobi_svd ||
+         method == cut_method::cutensornet_gesvd || method == cut_method::cutensornet_gesvdj ||
+         method == cut_method::cutensornet_gesvdp;
 }
 
 // Whether a method has only a host implementation: the explicit LAPACK divide-and-conquer drivers (#205).
@@ -185,6 +201,12 @@ template <uni20::Real R> inline constexpr bool divide_and_conquer_supported = un
       return "jacobi-eigh";
     case cut_method::jacobi_svd:
       return "jacobi-svd";
+    case cut_method::cutensornet_gesvd:
+      return "cutensornet-gesvd";
+    case cut_method::cutensornet_gesvdj:
+      return "cutensornet-gesvdj";
+    case cut_method::cutensornet_gesvdp:
+      return "cutensornet-gesvdp";
     case cut_method::dc_eigh:
       return "dc-eigh";
     case cut_method::dc_svd:
@@ -722,13 +744,14 @@ template <class Tensor4>
   return finish(std::move(result.eigenvectors), result.eigenvalues);
 }
 
-template <class Matrix, uni20::Real R> auto truncated_gram_cut(Matrix&& matrix, idx n, idx k, R trace)
+template <class Matrix, uni20::Real R, class... Selector>
+auto truncated_gram_cut(Matrix&& matrix, idx n, idx k, R trace, Selector... selector)
 {
   auto const p = uni20::precision_of(trace);
   auto decomposition = [&] {
     lap const timer(spent().cut);
     return uni20::linalg::truncated_svd(
-        std::forward<Matrix>(matrix),
+        selector..., std::forward<Matrix>(matrix),
         uni20::linalg::SvdTruncationPolicy<R>{.maximum_retained_extent = static_cast<std::size_t>(k)}, p);
   }();
   gram_cut<R, place_type<Matrix>> result{.U = uni20::reshape(std::move(decomposition.left_singular_vectors), n, n, k),
@@ -881,6 +904,17 @@ template <uni20::Real R>
   if (uses_sketch(method)) return randomized_cut(theta, k, trace, method, sketch, position);
 
   if (method == cut_method::svd) return truncated_gram_cut(uni20::reshape(std::move(theta), rows, rows), n, k, trace);
+
+#if UNI20_BACKEND_CUTENSORNET
+  using Algorithm = uni20::cutensornet::SvdAlgorithm;
+  auto provider_cut = [&](Algorithm algorithm) {
+    return truncated_gram_cut(uni20::reshape(std::move(theta), rows, rows), n, k, trace,
+                              uni20::linalg::CutensornetBackend{algorithm});
+  };
+  if (method == cut_method::cutensornet_gesvd) return provider_cut(Algorithm::gesvd);
+  if (method == cut_method::cutensornet_gesvdj) return provider_cut(Algorithm::gesvdj);
+  if (method == cut_method::cutensornet_gesvdp) return provider_cut(Algorithm::gesvdp);
+#endif
 
   // U is the solver's vectors times a selector, columns of the identity, in one GEMM on the device.
   auto const keep_columns = [&](auto& U, auto const& vectors, idx count, bool trailing) {
