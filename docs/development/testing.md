@@ -80,6 +80,10 @@ CI. Add `--explain` to list the paths that require a build on standard error.
 `CI result` runs after the path check and every build job. Successful and
 skipped jobs pass the check. A failure or cancellation fails it.
 
+A new push to a pull request cancels that pull request's previous CI run. Pushes
+to `main` are never cancelled or replaced by a later push. Each merge commit
+therefore gets a complete result of its own.
+
 ## README example check
 
 With `UNI20_BUILD_TESTS=ON`, Python 3 is required to extract the README's marked
