@@ -72,10 +72,9 @@ consteval auto kernel_accepts_types(PortableGemmBatchBackend<Backend> const&, ge
     return kernel_types_no;
 }
 
-template <class Backend, MutableRankedMdspecLike<2> C, Scalar S, RankedMdspecLike<2> A, RankedMdspecLike<2> B,
-          class... P>
+template <class Backend, class C, class S, class A, class B, class... P>
 KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_batch_op const& op, C& output,
-                         S const& alpha, A& lhs, B& rhs, S const& beta, P... precision)
+                         S alpha, A& lhs, B& rhs, S beta, P... precision)
 {
   if (op.count == 0) return KernelAttempt::success;
   CHECK_EQUAL(lhs.extent(1), rhs.extent(0));

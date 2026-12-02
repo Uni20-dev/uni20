@@ -12,6 +12,15 @@ namespace
 namespace batch = uni20::test::gemm_batch;
 using namespace uni20::linalg;
 
+using BatchCandidates = backend_list<BlasBackend, CublasBackend, PortableGemmBatchBackend<CpuReferenceBackend>>;
+using Vector = uni20::mdspan<double, uni20::dextents<uni20::index_type, 1>>;
+using Matrix = uni20::mdspan<double, batch::Extents>;
+static_assert(probe_dispatch_kernel_types<BatchCandidates, gemm_batch_op, Vector, double, Matrix, Matrix, double>() ==
+              KernelTypeAcceptance::no);
+struct NonScalar {};
+static_assert(probe_dispatch_kernel_types<BatchCandidates, gemm_batch_op, Matrix, NonScalar, Matrix, Matrix,
+                                          NonScalar>() == KernelTypeAcceptance::no);
+
 template <class S> void check_host_candidates()
 {
   for (auto const& test : batch::cases)
@@ -65,6 +74,17 @@ TEST(GemmBatchTest, PortableBatchForwardsPrecisionToMplapack)
   }
 }
 #endif
+
+TEST(GemmBatchTest, CoefficientsMayAliasTheFirstOutput)
+{
+  double const one = 1;
+  std::array<double, 2> data{2, 5};
+  batch::Case test{"aliased coefficients", {2, 0, 0, 1}, 1, 1, 1, 1};
+  auto input = batch::span(&one, test.lhs());
+  auto output = batch::span(data.data(), test.output());
+  dispatch_kernel(PortableGemmBatchBackend{CpuReferenceBackend{}}, test.batch, output, data[0], input, input, data[0]);
+  EXPECT_EQ(data, (std::array<double, 2>{6, 12}));
+}
 
 TEST(GemmBatchTest, NonUnitStridesReachThePortableBackend)
 {

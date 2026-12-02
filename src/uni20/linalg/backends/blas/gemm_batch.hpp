@@ -24,7 +24,7 @@ consteval auto kernel_accepts_types(BlasBackend, gemm_batch_op const&, C&, S con
     return kernel_types_no;
 }
 
-template <MutableRankedMdspecLike<2> C, Scalar S, RankedMdspecLike<2> A, RankedMdspecLike<2> B>
+template <class C, class S, class A, class B>
 KernelAttempt try_kernel(BlasBackend, gemm_batch_op batch, C& output, S alpha, A& lhs, B& rhs, S beta)
 {
   if (batch.count == 0) return KernelAttempt::success;
