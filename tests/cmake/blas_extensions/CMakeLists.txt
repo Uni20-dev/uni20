@@ -4,6 +4,39 @@ list(APPEND CMAKE_MODULE_PATH "${UNI20_SOURCE_DIR}/cmake")
 include(DetectBlasVendor)
 include(Uni20BlasExtensions)
 
+if(case MATCHES "^mkl_layer_(sequential|tbb_thread|intel_thread|gnu_thread)$")
+  set(layer "${CMAKE_MATCH_1}")
+  set(include_dir "${CMAKE_CURRENT_BINARY_DIR}/include")
+  file(MAKE_DIRECTORY "${include_dir}")
+  file(WRITE "${include_dir}/mkl.h" "using MKL_INT = int; extern \"C\" int MKL_Get_Max_Threads();")
+  file(WRITE "${include_dir}/mkl_service.h" "extern \"C\" int mkl_set_num_threads_local(int);")
+  file(WRITE "${include_dir}/mkl_cblas.h" "// No batch extensions in this fixture.")
+  set(library "${CMAKE_CURRENT_BINARY_DIR}/libmkl_${layer}.a")
+  set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+  try_compile(built SOURCE_FROM_CONTENT mkl.cpp [=[
+    extern "C" int MKL_Get_Max_Threads() { return 1; }
+    extern "C" int mkl_set_num_threads_local(int) { return 0; }
+    extern "C" void ilaver_(int* a, int* b, int* c) { *a = 3; *b = 0; *c = 0; }
+  ]=] COPY_FILE "${library}")
+  if(NOT built)
+    message(FATAL_ERROR "Could not build MKL fixture")
+  endif()
+  add_library(BLAS::BLAS UNKNOWN IMPORTED)
+  set_target_properties(BLAS::BLAS PROPERTIES IMPORTED_LOCATION "${library}"
+    INTERFACE_INCLUDE_DIRECTORIES "${include_dir}")
+  set(BLA_SIZEOF_INTEGER 4)
+  set(UNI20_BACKEND_BLAS ON)
+  set(UNI20_BACKEND_MKL ON)
+  set(UNI20_BACKEND_BLIS OFF)
+  set(UNI20_BACKEND_OPENBLAS OFF)
+  detect_blas_vendor()
+  uni20_configure_blas_extensions()
+  if(NOT UNI20_BACKEND_MKL OR NOT UNI20_MKL_THREADING_LAYER STREQUAL layer OR NOT UNI20_HAS_MKL_SET_NUM_THREADS_LOCAL)
+    message(FATAL_ERROR "Expected MKL with the ${layer} layer and a callable local thread setter")
+  endif()
+  return()
+endif()
+
 # Supply an actual linkable target with a small, controlled extension surface.
 # Grouped GEMM is fully available. The header declares strided GEMM too, but
 # the library is missing the complex-double entry point.
