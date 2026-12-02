@@ -44,7 +44,7 @@ class DeviceHandle {
   public:
     explicit DeviceHandle(int device) : device_(device)
     {
-      // The caller has selected the owning device.
+      cuda::ScopedDevice guard(device_);
       available_ = supported(cutensorCreate(&handle_), "cutensorCreate");
     }
     ~DeviceHandle()
@@ -69,6 +69,7 @@ class DeviceHandle {
 
 void PlanDeleter::operator()(cutensorPlan_t plan) const noexcept
 {
+  cuda::ScopedDevice guard(device);
   auto status = cutensorDestroyPlan(plan);
   CHECK(status == CUTENSOR_STATUS_SUCCESS, cutensorGetErrorString(status));
 }
@@ -112,8 +113,7 @@ ContractionPlan prepare(cuda::DeviceResources& resources, cutensorDataType_t typ
   cutensorPlan_t native{};
   if (!supported(cutensorCreatePlan(handle, &native, operation.value, preference.value, limit), "cutensorCreatePlan"))
     return {};
-  ContractionPlan result{.handle = handle};
-  result.plan.reset(native);
+  ContractionPlan result{.handle = handle, .plan = {native, PlanDeleter{device}}};
   check(cutensorPlanGetAttribute(handle, native, CUTENSOR_PLAN_REQUIRED_WORKSPACE, &result.workspace_bytes,
                                  sizeof(result.workspace_bytes)),
         "cutensorPlanGetAttribute");

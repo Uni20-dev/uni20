@@ -40,6 +40,7 @@ template <SupportedScalar S> consteval cutensorDataType_t data_type()
 
 struct PlanDeleter
 {
+    int device = -1;
     void operator()(cutensorPlan_t plan) const noexcept;
 };
 

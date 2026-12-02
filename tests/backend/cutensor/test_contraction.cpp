@@ -195,6 +195,31 @@ TEST_F(CutensorContraction, PlanCacheHandleIsSharedWithinTheDeviceResources)
   EXPECT_NE(independent.handle, parallel_plans.front().handle);
 }
 
+TEST_F(CutensorContraction, PlanAndCacheDestructionRestoreCallingDevice)
+{
+  int count{};
+  ASSERT_EQ(cudaGetDeviceCount(&count), cudaSuccess);
+  if (count < 2) GTEST_SKIP() << "two CUDA devices required";
+  uni20::cuda::ScopedDevice caller(0);
+  int current = -1;
+  {
+    uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(1), .stream_count = 1});
+    std::array<std::int64_t, 2> extents{4, 4}, strides{1, 4};
+    std::array<std::int32_t, 2> lhs{0, 1}, rhs{1, 2}, out{0, 2};
+    auto plan = cutensor::prepare(resources, CUTENSOR_R_64F, {extents, strides, lhs, 256}, {extents, strides, rhs, 256},
+                                  {extents, strides, out, 256});
+    ASSERT_TRUE(plan.plan);
+    EXPECT_EQ(plan.plan.get_deleter().device, 1);
+    ASSERT_EQ(cudaGetDevice(&current), cudaSuccess);
+    EXPECT_EQ(current, 0);
+    plan.plan.reset();
+    ASSERT_EQ(cudaGetDevice(&current), cudaSuccess);
+    EXPECT_EQ(current, 0);
+  }
+  ASSERT_EQ(cudaGetDevice(&current), cudaSuccess);
+  EXPECT_EQ(current, 0);
+}
+
 TEST_F(CutensorContraction, CrossDeviceDeclinePreservesOutput)
 {
   int count{};
