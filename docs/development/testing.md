@@ -43,6 +43,43 @@ the entire suite built. Record compiler/configuration details, actual failures,
 and skip counts, and identify unavailable configurations explicitly. Do not claim
 GPU, MPI, or macOS validation from a Linux CPU run.
 
+## Required CI checks on main
+
+In the `protect_main` ruleset, require the GitHub Actions check `CI result`
+and the `local-ci/<profile>` commit status for each required project-ci profile.
+Use the bare job name `CI result` in the ruleset search. GitHub shows the
+workflow name `CI` alongside the job in the PR interface. The separate Docs PR
+workflow publishes `Validate Doxygen`, which has its own required check.
+
+When migrating the ruleset, wait until GitHub has reported `CI result` on the
+merged workflow, then replace the individual CI build job requirements with
+that check. Keep the local profiles and `Validate Doxygen` required.
+Add each new CI job to the aggregate job's `needs` list so its failures reach
+the required check.
+
+Every PR targeting main starts the CI workflow. The build jobs skip a PR when
+every changed path is a root Markdown or LaTeX file, or a documentation page,
+bibliography, PDF, or illustration under `docs/`. A change to a compiled
+README snippet runs the builds. Changes under `.github/`, `cmake/`,
+`scripts/`, `src/`, `tests/`, or `examples/` also run the builds, including
+changes to Markdown in those directories. Pushes to main and manual runs
+always run the full matrix.
+
+CI runs the base branch's copy of the standalone classifier. Other CI
+providers can extract the same script and call it against a working tree or
+bare Git repository containing both commits.
+
+```sh
+python3 scripts/classify-change.py --repo "$repo" "$merge_base" "$head"
+```
+
+Only exit status zero with stdout `docs-only` permits skipping builds.
+An empty diff selects `full`. Errors exit with status 2 and callers run full
+CI. Add `--explain` to list the paths that require a build on standard error.
+
+`CI result` runs after the path check and every build job. Successful and
+skipped jobs pass the check. A failure or cancellation fails it.
+
 ## README example check
 
 With `UNI20_BUILD_TESTS=ON`, Python 3 is required to extract the README's marked
