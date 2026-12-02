@@ -3,6 +3,7 @@ if(NOT TARGET LAPACK::LAPACK)
 endif()
 
 add_library(uni20_backend_lapack INTERFACE)
+target_link_libraries(uni20_backend_lapack INTERFACE uni20_core)
 
 if(TARGET LAPACK::LAPACK)
   target_link_libraries(uni20_backend_lapack INTERFACE LAPACK::LAPACK)

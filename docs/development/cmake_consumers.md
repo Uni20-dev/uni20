@@ -45,6 +45,20 @@ consumer's build tree. This does not reuse an existing Uni20 binary build.
 If a parent already supplies Uni20, reuse its targets rather than adding a
 second copy with a different configuration.
 
+## CUDA usage requirements
+
+Uni20 selects one backend configuration for the whole build. With
+`UNI20_ENABLE_CUDA=ON`, every component, including `uni20_core` and
+`uni20_common`, exports the CUDA toolkit include paths and runtime through its
+CMake link interface. Enabling the cuBLAS or cuSOLVER backend also exports the
+corresponding toolkit library. A C++ application can include Uni20 headers and
+use host tensors with its usual component linkage. Uni20 supplies the toolkit
+paths and libraries even if the application never submits GPU work.
+
+All translation units use the `UNI20_BACKEND_*` values in the same generated
+`uni20/config.hpp`. Rebuild a host library when moving it between differently
+configured Uni20 builds. A CPU-only Uni20 build requires no CUDA toolkit.
+
 ## Warnings
 
 Add Uni20 as `SYSTEM`, as both examples above do. Uni20 exports its include

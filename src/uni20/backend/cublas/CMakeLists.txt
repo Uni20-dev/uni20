@@ -1,5 +1,3 @@
-find_package(CUDAToolkit REQUIRED)
-
 if(NOT TARGET CUDA::cublas)
   message(FATAL_ERROR "cuBLAS backend requested but the cuBLAS library is not available.")
 endif()

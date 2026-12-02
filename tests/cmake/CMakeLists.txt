@@ -132,6 +132,12 @@ add_test(NAME CMakeSubproject.dependency_ownership
     -S "${CMAKE_CURRENT_SOURCE_DIR}/dependency_ownership"
     -B "${CMAKE_CURRENT_BINARY_DIR}/dependency_ownership"
     "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}")
+if(UNI20_BACKEND_CUDA)
+  add_test(NAME CMakeSubproject.cuda_usage_requirements
+    COMMAND "${CMAKE_COMMAND}" -Dmode=subdirectory -Dcuda_usage=ON
+      "-Dconfig=$<CONFIG>" -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
+  set_tests_properties(CMakeSubproject.cuda_usage_requirements PROPERTIES LABELS cmake TIMEOUT 300)
+endif()
 foreach(mode IN ITEMS subdirectory fetchcontent)
   add_test(NAME CMakeSubproject.${mode}
     COMMAND "${CMAKE_COMMAND}" "-Dmode=${mode}" "-Dconfig=$<CONFIG>"

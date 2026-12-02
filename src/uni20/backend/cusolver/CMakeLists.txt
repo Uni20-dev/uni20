@@ -1,5 +1,3 @@
-find_package(CUDAToolkit REQUIRED)
-
 if(NOT TARGET CUDA::cusolver)
   message(FATAL_ERROR "cuSOLVER backend requested but cuSOLVER library is not available.")
 endif()
