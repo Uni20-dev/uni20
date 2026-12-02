@@ -18,10 +18,47 @@ function(_uni20_blas_batch_feature result header routine)
   set(${result} "${found}" PARENT_SCOPE)
 endfunction()
 
+# try_compile can export imported targets. For a parent-owned interface that
+# wraps installed libraries, its literal link items and includes also work in
+# the scratch project. Build-tree artifacts or usage requirements that depend
+# on the parent project cannot be probed this way.
+function(_uni20_blas_probe_inputs libraries includes)
+  get_target_property(imported BLAS::BLAS IMPORTED)
+  if(imported)
+    set(${libraries} BLAS::BLAS PARENT_SCOPE)
+    return()
+  endif()
+
+  get_target_property(type BLAS::BLAS TYPE)
+  get_target_property(items BLAS::BLAS INTERFACE_LINK_LIBRARIES)
+  if(NOT type STREQUAL "INTERFACE_LIBRARY" OR NOT items)
+    return()
+  endif()
+  foreach(item IN LISTS items)
+    if(TARGET "${item}" OR item MATCHES "[$]<|::")
+      return()
+    endif()
+  endforeach()
+  foreach(property IN ITEMS COMPILE_DEFINITIONS COMPILE_OPTIONS COMPILE_FEATURES LINK_OPTIONS
+      LINK_DIRECTORIES LINK_LIBRARIES_DIRECT LINK_LIBRARIES_DIRECT_EXCLUDE SOURCES)
+    get_target_property(value BLAS::BLAS INTERFACE_${property})
+    if(value)
+      return()
+    endif()
+  endforeach()
+  get_target_property(dirs BLAS::BLAS INTERFACE_INCLUDE_DIRECTORIES)
+  if(dirs MATCHES "[$]<")
+    return()
+  endif()
+  if(dirs)
+    set(${includes} "${dirs}" PARENT_SCOPE)
+  endif()
+  set(${libraries} "${items}" PARENT_SCOPE)
+endfunction()
+
 function(uni20_configure_blas_extensions)
   cmake_push_check_state(RESET)
   set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
-  set(CMAKE_REQUIRED_LIBRARIES BLAS::BLAS)
   set(CMAKE_REQUIRED_QUIET TRUE)
   foreach(feature IN ITEMS CBLAS_GEMM_BATCH CBLAS_GEMM_BATCH_STRIDED MKL_SET_NUM_THREADS_LOCAL)
     set(UNI20_HAS_${feature} OFF PARENT_SCOPE)
@@ -54,6 +91,12 @@ function(uni20_configure_blas_extensions)
   endif()
 
   if(vendor MATCHES "^(MKL|OPENBLAS|BLIS)$")
+    _uni20_blas_probe_inputs(CMAKE_REQUIRED_LIBRARIES CMAKE_REQUIRED_INCLUDES)
+    if(NOT CMAKE_REQUIRED_LIBRARIES)
+      set(reason "the parent-owned BLAS::BLAS interface cannot be used in a configure-time probe")
+    endif()
+  endif()
+  if(CMAKE_REQUIRED_LIBRARIES)
     if(vendor STREQUAL "MKL")
       set(header mkl.h)
       set(batch_header mkl_cblas.h)
@@ -85,11 +128,11 @@ function(uni20_configure_blas_extensions)
     endif()
 
     # Prefer the selected installation, including distributions with per-flavour headers.
-    find_path(UNI20_${vendor}_HEADERS NAMES "${header}" HINTS ${header_dirs}
+    find_path(UNI20_${vendor}_HEADERS NAMES "${header}" HINTS ${CMAKE_REQUIRED_INCLUDES} ${header_dirs}
       PATH_SUFFIXES "" blis openblas openblas-pthread openblas-openmp NO_CACHE)
     set(dir "${UNI20_${vendor}_HEADERS}")
     if(dir)
-      set(CMAKE_REQUIRED_INCLUDES "${dir}")
+      list(APPEND CMAKE_REQUIRED_INCLUDES "${dir}")
     endif()
     # A parent-owned target can supply headers through its usage requirements.
     if(vendor STREQUAL "OPENBLAS")
@@ -119,7 +162,7 @@ function(uni20_configure_blas_extensions)
         SOURCE_FROM_CONTENT blas_abi.cpp "${runtime_width}"
         CMAKE_FLAGS "-DINCLUDE_DIRECTORIES:STRING=${CMAKE_REQUIRED_INCLUDES}"
         COMPILE_DEFINITIONS ${CMAKE_REQUIRED_DEFINITIONS}
-        LINK_LIBRARIES BLAS::BLAS NO_CACHE)
+        LINK_LIBRARIES ${CMAKE_REQUIRED_LIBRARIES} NO_CACHE)
       if((abi_compiled AND NOT abi_result STREQUAL "0") OR (identity_ok AND NOT abi_compiled))
         message(FATAL_ERROR "${vendor} runtime BLAS integer ABI check failed for UNI20_ILP64=${UNI20_ILP64}. See the CMake configure log.")
       endif()
