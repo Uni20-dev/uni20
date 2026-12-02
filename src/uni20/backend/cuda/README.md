@@ -24,7 +24,8 @@ implemented under `src/uni20/async/`.
   resources, device guards, reference-counted stream-pool leases, immutable
   completion tokens, and device-local idle-stream pools. Device resources also
   retain lazily constructed provider-resource pools until shutdown.
-- `resource_pool.hpp`: fixed-capacity provider-resource pools and move-only leases.
+- `resource_pool.hpp`: move-only leases for provider resources. A pool can start
+  with a fixed set of resources or create them on demand with an optional capacity limit.
 - `task_awaiters.hpp`: CUDA-task device selection plus non-blocking stream and
   generic provider-resource acquisition. Concrete awaiters derive from the
   runtime-neutral `async::CudaTaskAwaiterTag`; generic async headers do not name
