@@ -41,8 +41,10 @@ For BLIS and MKL, the default `parallel_threshold` is 16,777,216 matrix
 entries for level 2 or scalar products for level 3. Set it in the same options
 object to tune a particular call. At or above that threshold, an exclusive
 call may use up to the smaller of the current arena concurrency and the
-process-wide oneTBB concurrency limit. Outside an active arena it requests
-one thread. The threshold is a work estimate. Providers can use fewer threads.
+process-wide oneTBB concurrency limit. Use the default options outside an
+explicitly owned arena, including after returning from `arena.execute`.
+oneTBB can keep the calling thread attached to an implicit arena at that
+point. That attachment provides no guarantee of exclusive use. The threshold is a work estimate. Providers can use fewer threads.
 When only the generic BLAS ABI is available, applications configure provider
 thread counts at process startup.
 

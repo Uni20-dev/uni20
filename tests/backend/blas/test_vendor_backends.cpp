@@ -63,4 +63,7 @@ TEST(BlasThreading, UsesOnlyAnExplicitExclusiveArenaForLargeCalls)
     EXPECT_EQ(call_threads(exclusive, 32, 32), 1);
 #endif
   });
+  // The application thread has used oneTBB and may now be attached to an
+  // implicit arena. Returning from execute ends the caller's exclusive grant.
+  EXPECT_EQ(call_threads({}, 1024, 1024, 1024), 1);
 }

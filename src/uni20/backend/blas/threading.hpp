@@ -11,7 +11,7 @@
 namespace uni20::blas
 {
 /// \brief Thread budget for a synchronous BLAS call.
-/// \pre Set exclusive_arena only while the caller owns the active oneTBB arena exclusively.
+/// \pre Set exclusive_arena only inside an explicitly entered oneTBB arena owned exclusively by the caller.
 struct CallOptions
 {
     bool exclusive_arena = false;
