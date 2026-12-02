@@ -1,5 +1,6 @@
 foreach(case IN ITEMS enabled disabled missing_headers wrong_vendor without_blas mixed wrong_width runtime_width
-    parent_auto parent_on parent_off parent_opaque_auto parent_opaque_on imported_alias_auto imported_alias_on imported_alias_off)
+    parent_auto parent_on parent_off parent_opaque_auto parent_opaque_on imported_alias_auto imported_alias_on imported_alias_off
+    headers_direct headers_transitive headers_fallback headers_conditional headers_fallback_conditional)
   execute_process(COMMAND "${CMAKE_COMMAND}" --fresh
     -S "${CMAKE_CURRENT_LIST_DIR}/blas_extensions" -B "${test_binary_dir}/${case}"
     "-DUNI20_SOURCE_DIR=${UNI20_SOURCE_DIR}" "-Dcase=${case}"

@@ -61,6 +61,53 @@ function(_uni20_blas_probe_inputs libraries includes)
   set(${libraries} "${items}" PARENT_SCOPE)
 endfunction()
 
+# Use the selected target's headers for the probes and for the backend. The
+# include directories can be supplied by any target in its link interface.
+function(_uni20_blas_header_dir vendor header library_hints result)
+  _uni20_blas_link_items(BLAS::BLAS items)
+  set(target_dirs "")
+  set(conditional FALSE)
+  foreach(item IN LISTS items)
+    if(TARGET "${item}")
+      get_target_property(dirs "${item}" INTERFACE_INCLUDE_DIRECTORIES)
+      get_target_property(deps "${item}" INTERFACE_LINK_LIBRARIES)
+      if(dirs)
+        list(APPEND target_dirs ${dirs})
+      endif()
+      if(dirs MATCHES "[$]<" OR deps MATCHES "[$]<")
+        set(conditional TRUE)
+      endif()
+    endif()
+  endforeach()
+
+  if(conditional)
+    # Let the compiler use CMake's evaluated interface. Consumers inherit the
+    # same include paths from BLAS::BLAS, including configuration-specific ones.
+    # Test presence only. Excluding the compiler's implicit directories keeps a
+    # system installation from satisfying this target-only check.
+    string(APPEND CMAKE_REQUIRED_FLAGS " -nostdinc")
+    _uni20_blas_links(visible "#if !__has_include(<${header}>)
+#error missing vendor header
+#endif
+int main(){}")
+    if(visible)
+      set(${result} "" PARENT_SCOPE)
+      return()
+    endif()
+  endif()
+
+  set(suffixes "" blis openblas openblas-pthread openblas-openmp)
+  find_path(target_headers NAMES "${header}" PATHS ${target_dirs}
+    PATH_SUFFIXES ${suffixes} NO_DEFAULT_PATH NO_CACHE)
+  if(target_headers)
+    set(${result} "${target_headers}" PARENT_SCOPE)
+  else()
+    find_path(UNI20_${vendor}_HEADERS NAMES "${header}" HINTS ${library_hints}
+      PATH_SUFFIXES ${suffixes} NO_CACHE)
+    set(${result} "${UNI20_${vendor}_HEADERS}" PARENT_SCOPE)
+  endif()
+endfunction()
+
 function(uni20_configure_blas_extensions)
   cmake_push_check_state(RESET)
   set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
@@ -132,10 +179,7 @@ function(uni20_configure_blas_extensions)
       set(integer f77_int)
     endif()
 
-    # Prefer the selected installation, including distributions with per-flavour headers.
-    find_path(UNI20_${vendor}_HEADERS NAMES "${header}" HINTS ${CMAKE_REQUIRED_INCLUDES} ${header_dirs}
-      PATH_SUFFIXES "" blis openblas openblas-pthread openblas-openmp NO_CACHE)
-    set(dir "${UNI20_${vendor}_HEADERS}")
+    _uni20_blas_header_dir("${vendor}" "${header}" "${header_dirs}" dir)
     if(dir)
       list(APPEND CMAKE_REQUIRED_INCLUDES "${dir}")
     endif()

@@ -159,7 +159,10 @@ Uni20: `4` with `UNI20_ILP64=OFF`, or `8` with `UNI20_ILP64=ON`. The declaration
 must describe all supplied BLAS/LAPACK targets. Uni20 rejects missing, `ANY`,
 or conflicting declarations. For recognized providers, Uni20 also checks the
 available vendor headers and, when the probe can run, the linked library's
-integer width. A parent-owned interface wrapping installed BLAS libraries can
+integer width. The extension probes prefer headers from the selected target's
+include directories, including those it inherits from linked targets. When
+the target does not supply the vendor header, Uni20 searches for it separately.
+A parent-owned interface wrapping installed BLAS libraries can
 supply their link items and include directories to these checks. If the
 provider is built by the parent or the checks cannot reproduce its usage
 requirements, Uni20 relies on the declared ABI. In that case the standard
