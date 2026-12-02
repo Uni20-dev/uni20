@@ -122,7 +122,9 @@ The provider's BLAS integer ABI must match `UNI20_ILP64`. A parent supplying a
 BLAS or LAPACK target declares its ABI with `BLA_SIZEOF_INTEGER`. Native BLIS
 operations use the header's `dim_t` and `inc_t` independently of the BLAS ABI.
 Configure checks the provider headers and, on runnable builds, the library's
-reported or measured integer width. With MKL's single dynamic library
+reported or measured integer width. A mismatch with the linked library is a
+configuration error. If only the vendor header has the wrong width, `AUTO`
+disables the extension with a warning and an explicit `ON` fails. With MKL's single dynamic library
 (`mkl_rt`), the application must preserve the configured integer interface at
 run time.
 

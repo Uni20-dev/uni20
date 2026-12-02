@@ -1,6 +1,7 @@
 foreach(case IN ITEMS enabled disabled missing_headers wrong_vendor without_blas mixed wrong_width runtime_width
     parent_auto parent_on parent_off parent_opaque_auto parent_opaque_on imported_alias_auto imported_alias_on imported_alias_off
-    headers_direct headers_transitive headers_fallback headers_conditional headers_fallback_conditional)
+    headers_direct headers_transitive headers_fallback headers_conditional headers_fallback_conditional
+    headers_ilp64_multiarch header_width_auto header_width_on)
   execute_process(COMMAND "${CMAKE_COMMAND}" --fresh
     -S "${CMAKE_CURRENT_LIST_DIR}/blas_extensions" -B "${test_binary_dir}/${case}"
     "-DUNI20_SOURCE_DIR=${UNI20_SOURCE_DIR}" "-Dcase=${case}"
@@ -11,7 +12,7 @@ foreach(case IN ITEMS enabled disabled missing_headers wrong_vendor without_blas
     set(expected "parent-owned BLAS::BLAS")
   elseif(case STREQUAL "mixed")
     set(expected "Conflicting BLAS providers")
-  elseif(case MATCHES "width$")
+  elseif(case MATCHES "width$" OR case STREQUAL "header_width_on")
     set(expected "integer ABI")
   else()
     set(expected "")
