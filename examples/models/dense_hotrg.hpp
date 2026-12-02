@@ -722,6 +722,47 @@ template <class Tensor4>
   return finish(std::move(result.eigenvectors), result.eigenvalues);
 }
 
+template <class Matrix, uni20::Real R> auto truncated_gram_cut(Matrix&& matrix, idx n, idx k, R trace)
+{
+  auto const p = uni20::precision_of(trace);
+  auto decomposition = [&] {
+    lap const timer(spent().cut);
+    return uni20::linalg::truncated_svd(
+        std::forward<Matrix>(matrix),
+        uni20::linalg::SvdTruncationPolicy<R>{.maximum_retained_extent = static_cast<std::size_t>(k)}, p);
+  }();
+  gram_cut<R, place_type<Matrix>> result{.U = uni20::reshape(std::move(decomposition.left_singular_vectors), n, n, k),
+                                         .S = {},
+                                         .discarded = R{0},
+                                         .gap = R{0}};
+  // The Gram trace uses singular values themselves, while SVD truncation statistics use their squares.
+  auto read_kept = [&](auto const& values) {
+    R kept = uni20::scalar_at_precision<R>(0, p);
+    for (idx i = 0; i < k; ++i)
+    {
+      result.S.push_back(R(values[i]));
+      kept += result.S.back();
+    }
+    result.discarded = 1 - kept / trace;
+  };
+#if UNI20_EXAMPLE_DENSE_HOTRG_DEVICE
+  if constexpr (std::same_as<place_type<Matrix>, device_place>)
+    read_kept(uni20::to_host(decomposition.singular_values));
+  else
+#endif
+    read_kept(decomposition.singular_values);
+  auto const& cut = decomposition.truncation;
+  if (!cut.smallest_retained_singular_value || !cut.largest_discarded_singular_value)
+    result.gap = uni20::scalar_at_precision<R>(1, p); // nothing was discarded
+  else if (*cut.smallest_retained_singular_value > 0)
+    result.gap = (*cut.smallest_retained_singular_value - *cut.largest_discarded_singular_value) /
+                 *cut.smallest_retained_singular_value;
+  else
+    result.gap = uni20::scalar_at_precision<R>(
+        0, p); // the cut falls inside the null space: kept and discarded values are both zero
+  return result;
+}
+
 template <uni20::Real R>
 [[nodiscard]] inline gram_cut<R, host_place> cut_gram(tensor4<R> const& theta, std::size_t D, cut_method method,
                                                       sketch_options const& sketch = {}, cut_position position = {})
@@ -816,43 +857,10 @@ template <uni20::Real R>
     }();
     return from_ascending(decomposition, n * n);
   }
-  auto decomposition = [&] {
-    lap const timer(spent().cut);
-    return uni20::linalg::truncated_svd(
-        uni20::reshape_view(theta, n * n, n * n),
-        uni20::linalg::SvdTruncationPolicy<R>{.maximum_retained_extent = std::min(D, rows)}, p);
-  }();
-  idx const kept_extent = static_cast<idx>(decomposition.singular_values.extent(0));
-
-  gram_cut<R, host_place> result{
-      .U = tensor3<R>(uni20::uninitialized, n, n, kept_extent, p), .S = {}, .discarded = R{0}, .gap = R{0}};
-  uni20::copy(result.U, uni20::reshape_view(decomposition.left_singular_vectors, n, n, kept_extent));
-  R kept = uni20::scalar_at_precision<R>(0, p);
-  for (idx i = 0; i < kept_extent; ++i)
-  {
-    result.S.push_back(R(decomposition.singular_values[i]));
-    kept += result.S.back();
-  }
-  result.discarded = 1 - kept / trace;
-  auto const& cut = decomposition.truncation;
-  if (!cut.smallest_retained_singular_value || !cut.largest_discarded_singular_value)
-    result.gap = uni20::scalar_at_precision<R>(1, p); // nothing was discarded
-  else if (*cut.smallest_retained_singular_value > 0)
-    result.gap = (*cut.smallest_retained_singular_value - *cut.largest_discarded_singular_value) /
-                 *cut.smallest_retained_singular_value;
-  else
-    result.gap = uni20::scalar_at_precision<R>(
-        0, p); // the cut falls inside the null space: kept and discarded values are both zero
-  return result;
+  return truncated_gram_cut(uni20::reshape_view(theta, n * n, n * n), n, k, trace);
 }
 
 #if UNI20_EXAMPLE_DENSE_HOTRG_DEVICE
-// A CUDA tensor has no `truncated_svd`, and no view of a matrix's leading columns.  The full SVD
-// runs on the device through cuSOLVER `gesvd`; its singular values (n^2 scalars) are read on the
-// host to report the cut; and U is the left factor times the leading k columns of the identity,
-// one GEMM on the device, so the factor never leaves the device.  The SVD computes the right
-// factor and all n^2 vectors where k are kept.
-//
 // The eigensolvers (syevd, syevdx for selected-eigh, syevj for jacobi-eigh) give ascending eigenpairs
 // on the device, and U is the eigenvector matrix times the last k columns of the identity in reverse
 // order, so it is descending.  jacobi-svd (gesvdj) gives the reduced SVD, used as the full one is.
@@ -862,7 +870,6 @@ template <uni20::Real R>
 {
   auto const p = uni20::precision_of(theta);
   auto const place = place_of(theta);
-  auto& resources = *place.resources;
   idx const n = theta.extent(0), rows = n * n;
   idx const k = static_cast<idx>(std::min<std::size_t>(D, static_cast<std::size_t>(rows)));
   R const trace = gram_trace(theta);
@@ -872,6 +879,8 @@ template <uni20::Real R>
                                             cut_method_name(method)));
 
   if (uses_sketch(method)) return randomized_cut(theta, k, trace, method, sketch, position);
+
+  if (method == cut_method::svd) return truncated_gram_cut(uni20::reshape(std::move(theta), rows, rows), n, k, trace);
 
   // U is the solver's vectors times a selector, columns of the identity, in one GEMM on the device.
   auto const keep_columns = [&](auto& U, auto const& vectors, idx count, bool trailing) {
@@ -927,19 +936,9 @@ template <uni20::Real R>
   auto U = place.template make<R>(p, n, n, k);
   auto const s = [&] {
     lap const timer(spent().cut);
-    if (method == cut_method::jacobi_svd)
-    {
-      auto const decomposition = converged(uni20::linalg::svd_jacobi(uni20::reshape_view(theta, rows, rows)));
-      keep_columns(U, decomposition.left_singular_vectors, rows, false);
-      return uni20::to_host(decomposition.singular_values);
-    }
-    uni20::CudaMatrix<R> left(uni20::uninitialized, resources, rows, rows);
-    uni20::CudaMatrix<R> right_adjoint(uni20::uninitialized, resources, rows, rows);
-    uni20::CudaTensor<R, 1> values(uni20::uninitialized, resources, rows);
-    auto matrix = uni20::reshape(std::move(theta), rows, rows);
-    uni20::linalg::singular_value_decomposition(values, left, right_adjoint, matrix);
-    keep_columns(U, left, rows, false);
-    return uni20::to_host(values);
+    auto const decomposition = converged(uni20::linalg::svd_jacobi(uni20::reshape_view(theta, rows, rows)));
+    keep_columns(U, decomposition.left_singular_vectors, rows, false);
+    return uni20::to_host(decomposition.singular_values);
   }();
 
   gram_cut<R, device_place> result{.U = std::move(U), .S = {}, .discarded = R{0}, .gap = R{0}};

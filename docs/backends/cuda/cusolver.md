@@ -236,8 +236,22 @@ the destructive input matrix, singular values, left vectors, and right-adjoint
 vectors. It supports real `float` and `double`, reduced or full vectors, tall
 column-major matrices, valid nonzero buffer offsets, and one CUDA device across
 all operands. Unsupported shapes or layouts decline before resource admission.
-Complex scalars, wide matrices, row-major lowering, and an asynchronous Tensor
-entry point remain future work for factors.
+The low-level factor kernel requires real inputs and tall column-major workspace.
+
+`truncated_svd(matrix, policy)` accepts tall and wide real CUDA matrices. It
+copies logical inputs into column-major workspace when needed and factors the
+transpose of a wide matrix. Placement-dispatched prefix copies return
+right-sized U, singular values, and V† on the input device. cuSOLVER and the
+built-in CUDA copy kernels suffice.
+
+The synchronous result always includes host truncation statistics. Computing
+them transfers the full vector of `min(rows, cols)` singular values, including
+the discarded tail. The host applies the same compensated rank and weight
+calculation used for CPU tensors. With an async input, extent-only policies
+publish the factors independently of that transfer. Absolute, normalized
+squared, and discarded-weight cutoffs need the spectrum to determine the
+factor shapes. The existing solver still checks `devInfo` before releasing
+the decomposition to either task.
 
 The singular-values backend (`singular_values_op`) accepts a destructive matrix
 and a real value vector on one device, for real and complex `float` and
