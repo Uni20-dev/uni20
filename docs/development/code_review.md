@@ -116,6 +116,10 @@ irrelevant when that is not obvious.
   pointer-shaped data handle?
 - Are const element semantics preserved for read-only views?
 - Does backend selection preserve storage kind and location?
+- Check that CUDA support is additive. Enabling CUDA must preserve host entity
+  definitions and overload resolution for calls with only host arguments.
+  Verify new overloads or specializations are selected by CUDA types. See the
+  [CUDA design rule](../backends/cuda/kernel_dispatch.md#cuda-support-is-additive).
 - Are unsupported layouts declined cleanly or materialized explicitly?
 - Are output allocation, mutation, and ownership decisions made at the correct
   layer?

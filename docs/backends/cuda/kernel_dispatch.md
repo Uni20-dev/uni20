@@ -35,6 +35,19 @@ Related notes:
   distinguishes type-directed scheduling, heterogeneous nesting, and same-type
   migration.
 
+## CUDA support is additive
+
+Enabling CUDA may introduce declarations, overloads and specializations for
+CUDA types. Preserve the definition of each host entity and the overload
+selected by a call with only host arguments. For example, adding a device copy
+overload must leave an existing host-to-host copy bound to the same function.
+Constrain the overload on an operand that identifies the CUDA path.
+
+The build exposes one configured backend set to every translation unit.
+`CudaHeaders.HostTargets` checks compiler dependencies so host components keep
+unnecessary toolkit includes out of their headers. See the
+[CMake consumer contract](../../development/cmake_consumers.md#cuda-usage-requirements).
+
 ## Summary
 
 Uni20 has one logical CUDA activation domain per device. Entering that domain

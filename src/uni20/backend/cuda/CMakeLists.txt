@@ -2,8 +2,6 @@ if(UNI20_BACKEND_CUDA AND (NOT UNI20_ENABLE_CUDA))
   message(FATAL_ERROR "CUDA backend requested but CUDA support is disabled (UNI20_ENABLE_CUDA is OFF)")
 endif()
 
-find_package(CUDAToolkit REQUIRED)
-
 if(NOT TARGET CUDA::cudart)
   message(FATAL_ERROR "CUDA backend requested but the CUDA runtime library is not available.")
 endif()

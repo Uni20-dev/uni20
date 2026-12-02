@@ -9,6 +9,7 @@ include(DetectBlasVendor)
 detect_blas_vendor()
 
 add_library(uni20_interface_blas INTERFACE)
+target_link_libraries(uni20_interface_blas INTERFACE uni20_core)
 
 if(TARGET BLAS::BLAS)
   target_link_libraries(uni20_interface_blas INTERFACE BLAS::BLAS)

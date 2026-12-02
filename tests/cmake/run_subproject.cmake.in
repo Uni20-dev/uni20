@@ -4,6 +4,22 @@ if(generator)
 else()
   set(generator "@CMAKE_GENERATOR@")
 endif()
+set(consumer_targets uni20_consumer)
+if(cuda_usage)
+  list(APPEND consumer_targets uni20_consumer_cuda_libraries)
+  string(APPEND build_dir "-cuda")
+  set(cuda_args -DUNI20_ENABLE_CUDA=ON -DUNI20_BACKEND_CUDA=ON
+    -DUNI20_BACKEND_CUBLAS=@UNI20_BACKEND_CUBLAS@ -DUNI20_BACKEND_CUSOLVER=@UNI20_BACKEND_CUSOLVER@
+    "-DCMAKE_CUDA_COMPILER=@CMAKE_CUDA_COMPILER@")
+  if(NOT "@CMAKE_CUDA_HOST_COMPILER@" STREQUAL "")
+    list(APPEND cuda_args "-DCMAKE_CUDA_HOST_COMPILER=@CMAKE_CUDA_HOST_COMPILER@")
+  endif()
+  if(NOT "@CUDAToolkit_ROOT@" STREQUAL "")
+    list(APPEND cuda_args "-DCUDAToolkit_ROOT=@CUDAToolkit_ROOT@")
+  endif()
+  string(REPLACE ";" "\;" architectures "@CMAKE_CUDA_ARCHITECTURES@")
+  list(APPEND cuda_args "-DCMAKE_CUDA_ARCHITECTURES=${architectures}")
+endif()
 if(abi_case)
   string(APPEND build_dir "-blas-${abi_case}")
 endif()
@@ -37,6 +53,7 @@ execute_process(COMMAND "@CMAKE_COMMAND@" --fresh
   "-DUNI20_TEST_PYTHON=${python_tests}"
   "-DUNI20_TEST_PARENT_BLAS=${abi_case}"
   "-DCMAKE_BUILD_TYPE=${config}"
+  ${cuda_args}
 @UNI20_SUBPROJECT_TEST_ARGS@
   RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error
 )
@@ -49,7 +66,7 @@ elseif(NOT result EQUAL 0)
   message(FATAL_ERROR "Consumer configuration failed: ${output}\n${error}")
 endif()
 run_checked(COMMAND "@CMAKE_COMMAND@" --build "${build_dir}" --config "${config}"
-  --target uni20_consumer --parallel 2)
+  --target ${consumer_targets} --parallel 2)
 if(developer_targets)
   file(REMOVE "${build_dir}/formatter-invoked" "${build_dir}/doxygen-invoked")
   run_checked(COMMAND "@CMAKE_COMMAND@" --build "${build_dir}" --config "${config}"
@@ -65,4 +82,4 @@ if(python_tests)
     --output-on-failure --no-tests=error -R "^python[.]bindings[.]")
 endif()
 run_checked(COMMAND "@CMAKE_CTEST_COMMAND@" --test-dir "${build_dir}" -C "${config}"
-  --output-on-failure --no-tests=error -R "^consumer_runs$")
+  --output-on-failure --no-tests=error -R "^consumer(_cuda_libraries)?_runs$")
