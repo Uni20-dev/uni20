@@ -1,2 +1,2 @@
-add_library(uni20_backend_blas_reference INTERFACE)
-target_link_libraries(uni20_backend_blas_reference INTERFACE uni20_deps uni20_interface_blas)
+add_library(uni20_backend_blas_reference STATIC ../threading.cpp)
+target_link_libraries(uni20_backend_blas_reference PUBLIC uni20_deps uni20_interface_blas)

@@ -55,6 +55,11 @@ CMake consumers of the raw facades link `uni20_backend_blas` for BLAS and
 dependencies: providers such as AOCL install BLAS and LAPACK in separate
 libraries, even when another provider supplies both in one library.
 
+The synchronous mdspan GEMM and GEMV wrappers accept a final
+`uni20::blas::CallOptions` argument. Their default budget is one thread.
+See the [host BLAS threading policy](../../src/uni20/backend/blas/README.md#host-blas-threading)
+for exclusive arenas and provider-specific behavior.
+
 The new mdspan layer owns view interpretation:
 
 - rank, scalar, mutability, and host-addressability concepts;

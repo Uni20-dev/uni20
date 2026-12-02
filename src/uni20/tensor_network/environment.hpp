@@ -222,7 +222,7 @@ template <class Function> void execute_environment_groups(SerialBlockExecution, 
 template <class Function>
 void execute_environment_groups(SchedulerBatchBlockExecution, std::size_t size, Function&& function)
 {
-  async::execute_batch(size, std::forward<Function>(function));
+  async::execute_batch(size, std::forward<Function>(function), async::BatchIsolation::isolated);
 }
 
 template <class LeafStorage, class Scalar, TensorView OutputBlock>

@@ -132,11 +132,11 @@ MKL uses the same numerical entry points with sequential, oneTBB and OpenMP
 threading. The summary reports the linked layer, or `runtime-selected` for
 `mkl_rt`. The application chooses the threading layer. When it selects OpenMP,
 it controls the OpenMP settings and is responsible for oversubscription.
-The runtime policy planned in [#248](https://github.com/Uni20-dev/uni20/issues/248)
-uses `mkl_set_num_threads_local` on every layer to request a per-call count,
-normally one. For the oneTBB layer, the policy isolates the call in the
-current arena. An async call on the TBB scheduler already runs in its arena.
-A compatible oneTBB must also be on the application's runtime library path.
+Native BLAS calls default to one thread. OpenMP OpenBLAS requires
+`OMP_NUM_THREADS=1` at process startup. MKL calls are isolated in the current
+oneTBB arena and restore the caller’s local thread setting. See the
+[host BLAS threading policy](../src/uni20/backend/blas/README.md#host-blas-threading)
+for the exclusive-call option and runtime requirements.
 
 Configure checks for the grouped and strided CBLAS batch entry points and
 MKL's per-thread count setter by compiling and linking against the selected

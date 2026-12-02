@@ -7,6 +7,7 @@
  */
 
 #include <uni20/backend/backend.hpp>
+#include <uni20/backend/blas/threading.hpp>
 #include <uni20/config.hpp>
 
 namespace uni20::lapack::unchecked
@@ -126,7 +127,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, sgtsv_, n, nrhs, dl, d, du, b, ldb);
-  detail::sgtsv_(&n, &nrhs, dl, d, du, b, &ldb, &info);
+  blas::detail::serial_provider_call(detail::sgtsv_, &n, &nrhs, dl, d, du, b, &ldb, &info);
   return info;
 }
 
@@ -135,7 +136,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dgtsv_, n, nrhs, dl, d, du, b, ldb);
-  detail::dgtsv_(&n, &nrhs, dl, d, du, b, &ldb, &info);
+  blas::detail::serial_provider_call(detail::dgtsv_, &n, &nrhs, dl, d, du, b, &ldb, &info);
   return info;
 }
 
@@ -143,7 +144,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, sgttrf_, n, dl, d, du, du2, ipiv);
-  detail::sgttrf_(&n, dl, d, du, du2, ipiv, &info);
+  blas::detail::serial_provider_call(detail::sgttrf_, &n, dl, d, du, du2, ipiv, &info);
   return info;
 }
 
@@ -151,7 +152,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dgttrf_, n, dl, d, du, du2, ipiv);
-  detail::dgttrf_(&n, dl, d, du, du2, ipiv, &info);
+  blas::detail::serial_provider_call(detail::dgttrf_, &n, dl, d, du, du2, ipiv, &info);
   return info;
 }
 
@@ -160,7 +161,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, sgttrs_, trans, n, nrhs, dl, d, du, du2, ipiv, b, ldb);
-  detail::sgttrs_(&trans, &n, &nrhs, dl, d, du, du2, ipiv, b, &ldb, &info);
+  blas::detail::serial_provider_call(detail::sgttrs_, &trans, &n, &nrhs, dl, d, du, du2, ipiv, b, &ldb, &info);
   return info;
 }
 
@@ -169,7 +170,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dgttrs_, trans, n, nrhs, dl, d, du, du2, ipiv, b, ldb);
-  detail::dgttrs_(&trans, &n, &nrhs, dl, d, du, du2, ipiv, b, &ldb, &info);
+  blas::detail::serial_provider_call(detail::dgttrs_, &trans, &n, &nrhs, dl, d, du, du2, ipiv, b, &ldb, &info);
   return info;
 }
 
@@ -178,7 +179,8 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, sgtcon_, norm, n, dl, d, du, du2, ipiv, matrix_norm, work, iwork);
-  detail::sgtcon_(&norm, &n, dl, d, du, du2, ipiv, &matrix_norm, &rcond, work, iwork, &info);
+  blas::detail::serial_provider_call(detail::sgtcon_, &norm, &n, dl, d, du, du2, ipiv, &matrix_norm, &rcond, work,
+                                     iwork, &info);
   return info;
 }
 
@@ -188,7 +190,8 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dgtcon_, norm, n, dl, d, du, du2, ipiv, matrix_norm, work, iwork);
-  detail::dgtcon_(&norm, &n, dl, d, du, du2, ipiv, &matrix_norm, &rcond, work, iwork, &info);
+  blas::detail::serial_provider_call(detail::dgtcon_, &norm, &n, dl, d, du, du2, ipiv, &matrix_norm, &rcond, work,
+                                     iwork, &info);
   return info;
 }
 
@@ -200,8 +203,8 @@ extern "C"
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, sgtrfs_, trans, n, nrhs, dl, d, du, dlf, df, duf, du2, ipiv, b, ldb, x, ldx,
                           forward_error, backward_error, work, iwork);
-  detail::sgtrfs_(&trans, &n, &nrhs, dl, d, du, dlf, df, duf, du2, ipiv, b, &ldb, x, &ldx, forward_error,
-                  backward_error, work, iwork, &info);
+  blas::detail::serial_provider_call(detail::sgtrfs_, &trans, &n, &nrhs, dl, d, du, dlf, df, duf, du2, ipiv, b, &ldb, x,
+                                     &ldx, forward_error, backward_error, work, iwork, &info);
   return info;
 }
 
@@ -213,8 +216,8 @@ extern "C"
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dgtrfs_, trans, n, nrhs, dl, d, du, dlf, df, duf, du2, ipiv, b, ldb, x, ldx,
                           forward_error, backward_error, work, iwork);
-  detail::dgtrfs_(&trans, &n, &nrhs, dl, d, du, dlf, df, duf, du2, ipiv, b, &ldb, x, &ldx, forward_error,
-                  backward_error, work, iwork, &info);
+  blas::detail::serial_provider_call(detail::dgtrfs_, &trans, &n, &nrhs, dl, d, du, dlf, df, duf, du2, ipiv, b, &ldb, x,
+                                     &ldx, forward_error, backward_error, work, iwork, &info);
   return info;
 }
 
@@ -226,8 +229,8 @@ extern "C"
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, sgtsvx_, fact, trans, n, nrhs, dl, d, du, dlf, df, duf, du2, ipiv, b, ldb, x, ldx,
                           work, iwork);
-  detail::sgtsvx_(&fact, &trans, &n, &nrhs, dl, d, du, dlf, df, duf, du2, ipiv, b, &ldb, x, &ldx, &rcond, forward_error,
-                  backward_error, work, iwork, &info);
+  blas::detail::serial_provider_call(detail::sgtsvx_, &fact, &trans, &n, &nrhs, dl, d, du, dlf, df, duf, du2, ipiv, b,
+                                     &ldb, x, &ldx, &rcond, forward_error, backward_error, work, iwork, &info);
   return info;
 }
 
@@ -239,8 +242,8 @@ extern "C"
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dgtsvx_, fact, trans, n, nrhs, dl, d, du, dlf, df, duf, du2, ipiv, b, ldb, x, ldx,
                           work, iwork);
-  detail::dgtsvx_(&fact, &trans, &n, &nrhs, dl, d, du, dlf, df, duf, du2, ipiv, b, &ldb, x, &ldx, &rcond, forward_error,
-                  backward_error, work, iwork, &info);
+  blas::detail::serial_provider_call(detail::dgtsvx_, &fact, &trans, &n, &nrhs, dl, d, du, dlf, df, duf, du2, ipiv, b,
+                                     &ldb, x, &ldx, &rcond, forward_error, backward_error, work, iwork, &info);
   return info;
 }
 
@@ -248,7 +251,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, sptsv_, n, nrhs, d, e, b, ldb);
-  detail::sptsv_(&n, &nrhs, d, e, b, &ldb, &info);
+  blas::detail::serial_provider_call(detail::sptsv_, &n, &nrhs, d, e, b, &ldb, &info);
   return info;
 }
 
@@ -256,7 +259,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dptsv_, n, nrhs, d, e, b, ldb);
-  detail::dptsv_(&n, &nrhs, d, e, b, &ldb, &info);
+  blas::detail::serial_provider_call(detail::dptsv_, &n, &nrhs, d, e, b, &ldb, &info);
   return info;
 }
 
@@ -264,7 +267,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, spttrf_, n, d, e);
-  detail::spttrf_(&n, d, e, &info);
+  blas::detail::serial_provider_call(detail::spttrf_, &n, d, e, &info);
   return info;
 }
 
@@ -272,7 +275,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dpttrf_, n, d, e);
-  detail::dpttrf_(&n, d, e, &info);
+  blas::detail::serial_provider_call(detail::dpttrf_, &n, d, e, &info);
   return info;
 }
 
@@ -280,7 +283,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, spttrs_, n, nrhs, d, e, b, ldb);
-  detail::spttrs_(&n, &nrhs, d, e, b, &ldb, &info);
+  blas::detail::serial_provider_call(detail::spttrs_, &n, &nrhs, d, e, b, &ldb, &info);
   return info;
 }
 
@@ -288,7 +291,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dpttrs_, n, nrhs, d, e, b, ldb);
-  detail::dpttrs_(&n, &nrhs, d, e, b, &ldb, &info);
+  blas::detail::serial_provider_call(detail::dpttrs_, &n, &nrhs, d, e, b, &ldb, &info);
   return info;
 }
 
@@ -296,7 +299,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, sptcon_, n, d, e, matrix_norm, work);
-  detail::sptcon_(&n, d, e, &matrix_norm, &rcond, work, &info);
+  blas::detail::serial_provider_call(detail::sptcon_, &n, d, e, &matrix_norm, &rcond, work, &info);
   return info;
 }
 
@@ -304,7 +307,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dptcon_, n, d, e, matrix_norm, work);
-  detail::dptcon_(&n, d, e, &matrix_norm, &rcond, work, &info);
+  blas::detail::serial_provider_call(detail::dptcon_, &n, d, e, &matrix_norm, &rcond, work, &info);
   return info;
 }
 
@@ -314,7 +317,8 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, sptrfs_, n, nrhs, d, e, df, ef, b, ldb, x, ldx, forward_error, backward_error, work);
-  detail::sptrfs_(&n, &nrhs, d, e, df, ef, b, &ldb, x, &ldx, forward_error, backward_error, work, &info);
+  blas::detail::serial_provider_call(detail::sptrfs_, &n, &nrhs, d, e, df, ef, b, &ldb, x, &ldx, forward_error,
+                                     backward_error, work, &info);
   return info;
 }
 
@@ -324,7 +328,8 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dptrfs_, n, nrhs, d, e, df, ef, b, ldb, x, ldx, forward_error, backward_error, work);
-  detail::dptrfs_(&n, &nrhs, d, e, df, ef, b, &ldb, x, &ldx, forward_error, backward_error, work, &info);
+  blas::detail::serial_provider_call(detail::dptrfs_, &n, &nrhs, d, e, df, ef, b, &ldb, x, &ldx, forward_error,
+                                     backward_error, work, &info);
   return info;
 }
 
@@ -334,7 +339,8 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, sptsvx_, fact, n, nrhs, d, e, df, ef, b, ldb, x, ldx, work);
-  detail::sptsvx_(&fact, &n, &nrhs, d, e, df, ef, b, &ldb, x, &ldx, &rcond, forward_error, backward_error, work, &info);
+  blas::detail::serial_provider_call(detail::sptsvx_, &fact, &n, &nrhs, d, e, df, ef, b, &ldb, x, &ldx, &rcond,
+                                     forward_error, backward_error, work, &info);
   return info;
 }
 
@@ -344,7 +350,8 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dptsvx_, fact, n, nrhs, d, e, df, ef, b, ldb, x, ldx, work);
-  detail::dptsvx_(&fact, &n, &nrhs, d, e, df, ef, b, &ldb, x, &ldx, &rcond, forward_error, backward_error, work, &info);
+  blas::detail::serial_provider_call(detail::dptsvx_, &fact, &n, &nrhs, d, e, df, ef, b, &ldb, x, &ldx, &rcond,
+                                     forward_error, backward_error, work, &info);
   return info;
 }
 
@@ -352,7 +359,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, ssterf_, n, d, e);
-  detail::ssterf_(&n, d, e, &info);
+  blas::detail::serial_provider_call(detail::ssterf_, &n, d, e, &info);
   return info;
 }
 
@@ -360,7 +367,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dsterf_, n, d, e);
-  detail::dsterf_(&n, d, e, &info);
+  blas::detail::serial_provider_call(detail::dsterf_, &n, d, e, &info);
   return info;
 }
 
@@ -368,7 +375,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, ssteqr_, compz, n, d, e, z, ldz, work);
-  detail::ssteqr_(&compz, &n, d, e, z, &ldz, work, &info);
+  blas::detail::serial_provider_call(detail::ssteqr_, &compz, &n, d, e, z, &ldz, work, &info);
   return info;
 }
 
@@ -376,7 +383,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dsteqr_, compz, n, d, e, z, ldz, work);
-  detail::dsteqr_(&compz, &n, d, e, z, &ldz, work, &info);
+  blas::detail::serial_provider_call(detail::dsteqr_, &compz, &n, d, e, z, &ldz, work, &info);
   return info;
 }
 
@@ -385,7 +392,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, sstevd_, jobz, n, d, e, z, ldz, work, lwork, iwork, liwork);
-  detail::sstevd_(&jobz, &n, d, e, z, &ldz, work, &lwork, iwork, &liwork, &info);
+  blas::detail::serial_provider_call(detail::sstevd_, &jobz, &n, d, e, z, &ldz, work, &lwork, iwork, &liwork, &info);
   return info;
 }
 
@@ -394,7 +401,7 @@ extern "C"
 {
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dstevd_, jobz, n, d, e, z, ldz, work, lwork, iwork, liwork);
-  detail::dstevd_(&jobz, &n, d, e, z, &ldz, work, &lwork, iwork, &liwork, &info);
+  blas::detail::serial_provider_call(detail::dstevd_, &jobz, &n, d, e, z, &ldz, work, &lwork, iwork, &liwork, &info);
   return info;
 }
 
@@ -406,8 +413,8 @@ extern "C"
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, sstevr_, jobz, range, n, d, e, vl, vu, il, iu, abstol, selected_count, w, z, ldz,
                           isuppz, work, lwork, iwork, liwork);
-  detail::sstevr_(&jobz, &range, &n, d, e, &vl, &vu, &il, &iu, &abstol, &selected_count, w, z, &ldz, isuppz, work,
-                  &lwork, iwork, &liwork, &info);
+  blas::detail::serial_provider_call(detail::sstevr_, &jobz, &range, &n, d, e, &vl, &vu, &il, &iu, &abstol,
+                                     &selected_count, w, z, &ldz, isuppz, work, &lwork, iwork, &liwork, &info);
   return info;
 }
 
@@ -419,8 +426,8 @@ extern "C"
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dstevr_, jobz, range, n, d, e, vl, vu, il, iu, abstol, selected_count, w, z, ldz,
                           isuppz, work, lwork, iwork, liwork);
-  detail::dstevr_(&jobz, &range, &n, d, e, &vl, &vu, &il, &iu, &abstol, &selected_count, w, z, &ldz, isuppz, work,
-                  &lwork, iwork, &liwork, &info);
+  blas::detail::serial_provider_call(detail::dstevr_, &jobz, &range, &n, d, e, &vl, &vu, &il, &iu, &abstol,
+                                     &selected_count, w, z, &ldz, isuppz, work, &lwork, iwork, &liwork, &info);
   return info;
 }
 

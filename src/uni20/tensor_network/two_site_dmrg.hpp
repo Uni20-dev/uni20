@@ -223,7 +223,7 @@ void execute_materialization_batch(SerialBlockExecution, std::size_t size, Funct
 template <class Function>
 void execute_materialization_batch(SchedulerBatchBlockExecution, std::size_t size, Function&& function)
 {
-  async::execute_batch(size, std::forward<Function>(function));
+  async::execute_batch(size, std::forward<Function>(function), async::BatchIsolation::isolated);
 }
 
 /// \brief Materialize a local BlockTensor view into a selected storage policy.

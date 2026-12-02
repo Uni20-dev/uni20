@@ -2,13 +2,15 @@ foreach(case IN ITEMS enabled disabled missing_headers wrong_vendor without_blas
     parent_auto parent_on parent_off parent_opaque_auto parent_opaque_on imported_alias_auto imported_alias_on imported_alias_off
     headers_direct headers_transitive headers_fallback headers_conditional headers_fallback_conditional
     headers_ilp64_multiarch header_width_auto header_width_on
-    mkl_layer_sequential mkl_layer_tbb_thread mkl_layer_intel_thread mkl_layer_gnu_thread)
+    mkl_layer_sequential mkl_layer_tbb_thread mkl_layer_intel_thread mkl_layer_gnu_thread mkl_layer_missing_setter)
   execute_process(COMMAND "${CMAKE_COMMAND}" --fresh
     -S "${CMAKE_CURRENT_LIST_DIR}/blas_extensions" -B "${test_binary_dir}/${case}"
     "-DUNI20_SOURCE_DIR=${UNI20_SOURCE_DIR}" "-Dcase=${case}"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
   if(case STREQUAL "wrong_vendor" OR case STREQUAL "without_blas")
     set(expected "requires usable")
+  elseif(case STREQUAL "mkl_layer_missing_setter")
+    set(expected "mkl_set_num_threads_local")
   elseif(case STREQUAL "parent_opaque_on")
     set(expected "parent-owned BLAS::BLAS")
   elseif(case STREQUAL "mixed")

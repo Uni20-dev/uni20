@@ -86,13 +86,14 @@ TEST(TbbScheduler, AsyncArithmetic)
 TEST(TbbScheduler, LightweightBatchExecutesEveryIndexExactlyOnce)
 {
   TbbScheduler scheduler{4};
-  std::array<std::atomic<int>, 64> counts{};
-
-  scheduler.execute_batch(counts.size(),
-                          [&](std::size_t index) { counts[index].fetch_add(1, std::memory_order_relaxed); });
-
-  for (auto const& count : counts)
-    EXPECT_EQ(count.load(std::memory_order_relaxed), 1);
+  for (auto isolation : {BatchIsolation::none, BatchIsolation::isolated})
+  {
+    std::array<std::atomic<int>, 64> counts{};
+    scheduler.execute_batch(
+        counts.size(), [&](std::size_t index) { counts[index].fetch_add(1, std::memory_order_relaxed); }, isolation);
+    for (auto const& count : counts)
+      EXPECT_EQ(count.load(std::memory_order_relaxed), 1);
+  }
 }
 
 TEST(TbbScheduler, LightweightBatchConcurrencyCanBeLimitedIndependentlyOfArena)

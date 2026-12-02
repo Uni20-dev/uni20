@@ -148,7 +148,7 @@ template <class Function> void execute_linear_block_batch(SerialBlockExecution, 
 template <class Function>
 void execute_linear_block_batch(SchedulerBatchBlockExecution, std::size_t size, Function&& function)
 {
-  async::execute_batch(size, std::forward<Function>(function));
+  async::execute_batch(size, std::forward<Function>(function), async::BatchIsolation::isolated);
 }
 
 template <class Tensor>

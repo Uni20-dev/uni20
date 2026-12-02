@@ -4,8 +4,13 @@ list(APPEND CMAKE_MODULE_PATH "${UNI20_SOURCE_DIR}/cmake")
 include(DetectBlasVendor)
 include(Uni20BlasExtensions)
 
-if(case MATCHES "^mkl_layer_(sequential|tbb_thread|intel_thread|gnu_thread)$")
-  set(layer "${CMAKE_MATCH_1}")
+if(case MATCHES "^mkl_layer_")
+  string(REPLACE "mkl_layer_" "" layer "${case}")
+  set(thread_setter "extern \"C\" int mkl_set_num_threads_local(int) { return 0; }")
+  if(layer STREQUAL "missing_setter")
+    set(layer "sequential")
+    set(thread_setter "")
+  endif()
   set(include_dir "${CMAKE_CURRENT_BINARY_DIR}/include")
   file(MAKE_DIRECTORY "${include_dir}")
   file(WRITE "${include_dir}/mkl.h" "using MKL_INT = int; extern \"C\" int MKL_Get_Max_Threads();")
@@ -13,11 +18,11 @@ if(case MATCHES "^mkl_layer_(sequential|tbb_thread|intel_thread|gnu_thread)$")
   file(WRITE "${include_dir}/mkl_cblas.h" "// No batch extensions in this fixture.")
   set(library "${CMAKE_CURRENT_BINARY_DIR}/libmkl_${layer}.a")
   set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
-  try_compile(built SOURCE_FROM_CONTENT mkl.cpp [=[
-    extern "C" int MKL_Get_Max_Threads() { return 1; }
-    extern "C" int mkl_set_num_threads_local(int) { return 0; }
-    extern "C" void ilaver_(int* a, int* b, int* c) { *a = 3; *b = 0; *c = 0; }
-  ]=] COPY_FILE "${library}")
+  try_compile(built SOURCE_FROM_CONTENT mkl.cpp "
+    extern \"C\" int MKL_Get_Max_Threads() { return 1; }
+    ${thread_setter}
+    extern \"C\" void ilaver_(int* a, int* b, int* c) { *a = 3; *b = 0; *c = 0; }
+  " COPY_FILE "${library}")
   if(NOT built)
     message(FATAL_ERROR "Could not build MKL fixture")
   endif()

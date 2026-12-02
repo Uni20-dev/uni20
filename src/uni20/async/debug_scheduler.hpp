@@ -373,11 +373,12 @@ template <HostTask Task> void schedule(Task&& task) { get_global_scheduler()->sc
 /// \tparam Function Callable accepting one `std::size_t` index.
 /// \param size Number of work items.
 /// \param function Work-item callable borrowed until the call returns.
+/// \param isolation Isolated items must be able to finish without waiting for other scheduler work.
 template <class Function>
   requires std::invocable<Function&, std::size_t>
-void execute_batch(std::size_t size, Function&& function)
+void execute_batch(std::size_t size, Function&& function, BatchIsolation isolation = BatchIsolation::none)
 {
-  get_global_scheduler()->execute_batch(size, std::forward<Function>(function));
+  get_global_scheduler()->execute_batch(size, std::forward<Function>(function), isolation);
 }
 
 /// \brief Schedule a CUDA task on the currently configured global scheduler.

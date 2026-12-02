@@ -377,7 +377,7 @@ template <class Function> void execute_svd_sector_batch(SerialBlockExecution, st
 template <class Function>
 void execute_svd_sector_batch(SchedulerBatchBlockExecution, std::size_t size, Function&& function)
 {
-  async::execute_batch(size, std::forward<Function>(function));
+  async::execute_batch(size, std::forward<Function>(function), async::BatchIsolation::isolated);
 }
 
 template <class LeftTensor, class SingularValueTensor, class RightAdjointTensor> struct BlockSvdFactorizationResult

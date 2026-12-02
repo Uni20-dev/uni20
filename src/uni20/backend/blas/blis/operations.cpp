@@ -1,0 +1,121 @@
+#include "operations.hpp"
+#include <blis.h>
+#include <cstddef>
+#include <type_traits>
+#include <uni20/core/types.hpp>
+
+namespace uni20::blas::blis
+{
+namespace
+{
+template <class T> struct Routines;
+#define UNI20_BLIS_ROUTINES(T, NATIVE, P, RK, R2K)                                                                     \
+  template <> struct Routines<T>                                                                                       \
+  {                                                                                                                    \
+      using Native = NATIVE;                                                                                           \
+      static constexpr auto gemm = bli_##P##gemm_ex;                                                                   \
+      static constexpr auto gemv = bli_##P##gemv_ex;                                                                   \
+      static constexpr auto ger = bli_##P##ger_ex;                                                                     \
+      static constexpr auto rank_k = bli_##P##RK##_ex;                                                                 \
+      static constexpr auto rank_2k = bli_##P##R2K##_ex;                                                               \
+  }
+UNI20_BLIS_ROUTINES(float, float, s, syrk, syr2k);
+UNI20_BLIS_ROUTINES(double, double, d, syrk, syr2k);
+UNI20_BLIS_ROUTINES(complex<float>, scomplex, c, herk, her2k);
+UNI20_BLIS_ROUTINES(complex<double>, dcomplex, z, herk, her2k);
+#undef UNI20_BLIS_ROUTINES
+
+template <class T> auto native(T const* p)
+{
+  using Native = typename Routines<T>::Native;
+  static_assert(sizeof(T) == sizeof(Native) && alignof(T) >= alignof(Native));
+  // BLIS's typed API takes mutable pointers for both inputs and outputs.
+  return reinterpret_cast<Native*>(const_cast<T*>(p));
+}
+
+template <class T> auto vector_start(T const* p, blas_int size, blas_int stride)
+{
+  // Fortran BLAS passes the low address even for a negative increment.
+  if (size > 0 && stride < 0) p -= static_cast<std::ptrdiff_t>(size - 1) * stride;
+  return native(p);
+}
+
+trans_t transpose(char value)
+{
+  trans_t result;
+  bli_param_map_netlib_to_blis_trans(value, &result);
+  return result;
+}
+
+uplo_t triangle(char value)
+{
+  uplo_t result;
+  bli_param_map_netlib_to_blis_uplo(value, &result);
+  return result;
+}
+
+rntm_t runtime(int threads)
+{
+  rntm_t result;
+  bli_rntm_init_from_global(&result);
+  bli_rntm_set_num_threads(threads, &result);
+  return result;
+}
+} // namespace
+
+template <class T>
+void Operations<T>::gemm(int threads, char ta, char tb, blas_int m, blas_int n, blas_int k, T alpha, T const* a,
+                         blas_int lda, T const* b, blas_int ldb, T beta, T* c, blas_int ldc)
+{
+  auto rt = runtime(threads);
+  Routines<T>::gemm(transpose(ta), transpose(tb), m, n, k, native(&alpha), native(a), 1, lda, native(b), 1, ldb,
+                    native(&beta), native(c), 1, ldc, nullptr, &rt);
+}
+
+template <class T>
+void Operations<T>::gemv(int threads, char trans, blas_int m, blas_int n, T alpha, T const* a, blas_int lda, T const* x,
+                         blas_int incx, T beta, T* y, blas_int incy)
+{
+  if (m == 0 || n == 0) return;
+  auto rt = runtime(threads);
+  auto op = transpose(trans);
+  bool const swapped = bli_does_trans(op);
+  Routines<T>::gemv(op, BLIS_NO_CONJUGATE, m, n, native(&alpha), native(a), 1, lda,
+                    vector_start(x, swapped ? m : n, incx), incx, native(&beta), vector_start(y, swapped ? n : m, incy),
+                    incy, nullptr, &rt);
+}
+
+template <class T>
+void Operations<T>::ger(int threads, bool conjugate_y, blas_int m, blas_int n, T alpha, T const* x, blas_int incx,
+                        T const* y, blas_int incy, T* a, blas_int lda)
+{
+  if (m == 0 || n == 0 || alpha == T{}) return;
+  auto rt = runtime(threads);
+  Routines<T>::ger(BLIS_NO_CONJUGATE, conjugate_y ? BLIS_CONJUGATE : BLIS_NO_CONJUGATE, m, n, native(&alpha),
+                   vector_start(x, m, incx), incx, vector_start(y, n, incy), incy, native(a), 1, lda, nullptr, &rt);
+}
+
+template <class T>
+void Operations<T>::rank_k(int threads, char uplo, char trans, blas_int n, blas_int k, Real alpha, T const* a,
+                           blas_int lda, Real beta, T* c, blas_int ldc)
+{
+  auto rt = runtime(threads);
+  Routines<T>::rank_k(triangle(uplo), transpose(trans), n, k, &alpha, native(a), 1, lda, &beta, native(c), 1, ldc,
+                      nullptr, &rt);
+}
+
+template <class T>
+void Operations<T>::rank_2k(int threads, char uplo, char trans, blas_int n, blas_int k, T alpha, T const* a,
+                            blas_int lda, T const* b, blas_int ldb, Real beta, T* c, blas_int ldc)
+{
+  auto rt = runtime(threads);
+  auto op = transpose(trans);
+  Routines<T>::rank_2k(triangle(uplo), op, op, n, k, native(&alpha), native(a), 1, lda, native(b), 1, ldb, &beta,
+                       native(c), 1, ldc, nullptr, &rt);
+}
+
+template struct Operations<float>;
+template struct Operations<double>;
+template struct Operations<complex<float>>;
+template struct Operations<complex<double>>;
+} // namespace uni20::blas::blis

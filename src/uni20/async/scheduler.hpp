@@ -34,6 +34,9 @@ concept HostTask =
       requires std::remove_cvref_t<T>::promise_type::task_domain == TaskDomain::host;
     };
 
+/// \brief Whether a batch may wait for other scheduler work or contains only ready numerical work.
+enum class BatchIsolation { none, isolated };
+
 /// \brief Borrowed type-erased description of a synchronous lightweight task batch.
 /// \details The callable and its arguments remain owned by the caller. Scheduler
 ///          implementations may invoke distinct indices concurrently, but this
@@ -44,18 +47,21 @@ class LightweightTaskBatch {
     /// \tparam Function Callable accepting one `std::size_t` index.
     /// \param size Number of work items.
     /// \param function Callable borrowed by the returned descriptor.
+    /// \param isolation Use isolated only when all inputs are ready and every item can finish independently.
     template <class Function>
       requires std::invocable<Function&, std::size_t>
-    static auto bind(std::size_t size, Function& function) -> LightweightTaskBatch
+    static auto bind(std::size_t size, Function& function, BatchIsolation isolation = BatchIsolation::none) -> LightweightTaskBatch
     {
       using function_type = std::remove_reference_t<Function>;
       return LightweightTaskBatch{
-          size, const_cast<void*>(static_cast<void const*>(std::addressof(function))),
+          size, isolation, const_cast<void*>(static_cast<void const*>(std::addressof(function))),
           [](void* context, std::size_t index) { std::invoke(*static_cast<function_type*>(context), index); }};
     }
 
     /// \brief Return the number of independent work items.
     [[nodiscard]] auto size() const noexcept -> std::size_t { return size_; }
+
+    [[nodiscard]] BatchIsolation isolation() const noexcept { return isolation_; }
 
     /// \brief Execute one work item.
     /// \param index Work-item index in `[0, size())`.
@@ -64,11 +70,12 @@ class LightweightTaskBatch {
   private:
     using invoke_type = void (*)(void*, std::size_t);
 
-    LightweightTaskBatch(std::size_t size, void* context, invoke_type invoke) noexcept
-        : size_(size), context_(context), invoke_(invoke)
+    LightweightTaskBatch(std::size_t size, BatchIsolation isolation, void* context, invoke_type invoke) noexcept
+        : size_(size), isolation_(isolation), context_(context), invoke_(invoke)
     {}
 
     std::size_t size_;
+    BatchIsolation isolation_;
     void* context_;
     invoke_type invoke_;
 };
@@ -145,11 +152,12 @@ class IAsyncScheduler : public virtual IScheduler {
     /// \tparam Function Callable accepting one `std::size_t` index.
     /// \param size Number of work items.
     /// \param function Work-item callable.
+    /// \param isolation Isolated batches must not wait for external scheduler work.
     template <class Function>
       requires std::invocable<Function&, std::size_t>
-    void execute_batch(std::size_t size, Function&& function)
+    void execute_batch(std::size_t size, Function&& function, BatchIsolation isolation = BatchIsolation::none)
     {
-      auto batch = LightweightTaskBatch::bind(size, function);
+      auto batch = LightweightTaskBatch::bind(size, function, isolation);
       this->execute_batch_impl(batch);
     }
 

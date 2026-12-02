@@ -12,6 +12,8 @@ the sibling [`lapack/`](../lapack/) directory.
   signed BLAS integer ABI.
 - `blas_vendor.*`: detected BLAS vendor reporting.
 - `mplapack_binary128.hpp`: binary128 hooks for MPLAPACK-backed scalar support.
+- `threading.hpp` and `threading.cpp`: native provider thread budgets and MKL isolation.
+- [`blis/`](blis/): typed native BLIS expert calls.
 - [`reference/`](reference/): raw configured-provider BLAS declarations
   and interface target.
 - [`mkl/`](mkl/): MKL runtime helpers.
@@ -20,6 +22,54 @@ the sibling [`lapack/`](../lapack/) directory.
 Vendor extension targets inherit `uni20_interface_blas`. The BLIS extension
 exports its native headers for both upstream BLIS and AOCL-BLAS. Header, ABI
 and optional-entry-point checks live in `cmake/Uni20BlasExtensions.cmake`.
+
+## Host BLAS threading
+
+With a detected vendor extension enabled, native BLAS calls request one thread by default. This lets the scheduler run
+independent tensor blocks concurrently. The synchronous BLAS wrappers accept
+`CallOptions`. Set `exclusive_arena` only when the caller owns the current
+oneTBB arena exclusively for this call. An async task or batch runner does
+not acquire exclusivity by observing that another worker is idle.
+
+```cpp
+arena.execute([&] {
+  uni20::linalg::blas::gemm(c, alpha, a, b, beta, {.exclusive_arena = true});
+});
+```
+
+For BLIS and MKL, the default `parallel_threshold` is 16,777,216 matrix
+entries for level 2 or scalar products for level 3. Set it in the same options
+object to tune a particular call. At or above that threshold, an exclusive
+call may use up to the smaller of the current arena concurrency and the
+process-wide oneTBB concurrency limit. Outside an active arena it requests
+one thread. The threshold is a work estimate. Providers can use fewer threads.
+When only the generic BLAS ABI is available, applications configure provider
+thread counts at process startup.
+
+- **OpenBLAS** uses one process-wide setting. Uni20 initializes it to one
+  before its first numerical call. Set `OPENBLAS_NUM_THREADS=1` before
+  launching a pthreads build to avoid starting extra pool workers. An **OpenMP
+  build requires `OMP_NUM_THREADS=1` at process startup**. The OpenBLAS
+  setter alone can report one while a warmed OpenMP GEMM still uses several
+  CPUs. Uni20 checks the startup setting on numerical use. Applications must
+  preserve it on threads that call OpenBLAS.
+- **BLIS and AOCL-BLAS** receive an independent native `rntm_t` on each
+  level-2 or level-3 expert call. The count applies to that call alone.
+  A separate LAPACK library controls the BLAS calls it makes internally.
+- **MKL** requires `mkl_set_num_threads_local` for the extension and uses
+  it on every numerical call. BLAS and LAPACK calls restore the calling thread’s previous
+  setting on return. LAPACK uses the default count of one. All linked threading
+  layers use the same call path. Applications selecting an OpenMP layer own
+  their OpenMP configuration.
+
+MKL calls run inside `oneapi::tbb::this_task_arena::isolate` in the current
+arena. A worker waiting for MKL subtasks could otherwise execute an unrelated
+coroutine that needs a lease held by the caller. The same isolation surrounds
+Uni20’s nested numerical batches. General scheduler batches may enqueue and
+wait for other work, and use the ordinary arena scheduling rules. The top-level
+drain must also be able to execute all previously submitted activations. Uni20 and MKL load the same
+`libtbb.so.12`. Ensure the runtime library search path selects the compatible
+oneTBB built or selected by Uni20.
 
 ## Notes
 
