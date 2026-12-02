@@ -83,7 +83,6 @@ consteval auto kernel_accepts_types(CusolverBackend, qr_op, Q&, R&, A&)
 }
 
 template <class Q, class R, class A>
-  requires CusolverQrOperands<Q, R, A>
 KernelAttempt try_kernel(CusolverBackend, qr_op, Q& q, R& r, A& work)
 {
   using namespace detail::cusolver_backend;

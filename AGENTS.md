@@ -140,6 +140,11 @@ pre-populate the CMake FetchContent sources instead.
   rather than an uninitialized-memory warning: a warning should mean either a
   required field was omitted or the aggregate should spell out its default.
 * Use `constexpr`, `consteval`, and concepts from C++23 wherever they simplify code or improve correctness.
+* Put kernel type eligibility in `kernel_accepts_types`. Keep dispatch-level
+  `try_kernel` parameters unconstrained except where C++ overload resolution
+  needs a distinction, and annotate that distinction with `// Overload resolution:`
+  and its reason. Keep constraints on any lower-level helper whose callability
+  the probe uses. See [kernel dispatch](docs/architecture/kernel_dispatch.md#expressing-the-accepted-type-domain).
 * Use Uni20’s `mdspan`, layout and extents names. CMake selects the extents
   implementation for the whole build.
 * Uni20 uses square brackets `[]` for multi-dimensional indexing of tensors. This may mean adding brackets when code like `[a,b]` is used in a macro invocation, especially in TRACE and gtest macros.

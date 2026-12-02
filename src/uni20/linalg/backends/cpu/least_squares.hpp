@@ -53,7 +53,6 @@ consteval auto kernel_accepts_types(CpuReferenceBackend, least_squares_op const&
 
 /// \brief Solve by Givens QR; numerical failure completes dispatch without publishing output.
 template <class X, class A, class B, class... P>
-  requires least_squares_detail::Operands<X, A, B> && least_squares_detail::PrecisionArgs<typename A::value_type, P...>
 KernelAttempt try_kernel(CpuReferenceBackend, least_squares_op const&, X& x, A& a, B& b,
                          std::span<make_real_t<typename A::value_type>> residuals, LeastSquaresInfo& info,
                          LeastSquaresOptions<make_real_t<typename A::value_type>> const& options, P... precision)

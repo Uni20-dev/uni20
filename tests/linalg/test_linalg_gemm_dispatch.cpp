@@ -269,13 +269,15 @@ struct TensorAdapter
     [[nodiscard]] auto extent(std::size_t axis) const noexcept { return span.extent(axis); }
 };
 
-template <class... Args> consteval auto kernel_accepts_types(Backend const&, gemm_op const&, Args&...)
+template <uni20::MutableRankedMdspecLike<2> OutputMdspan, class Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
+          uni20::RankedMdspecLike<2> RhsMdspan>
+consteval auto kernel_accepts_types(Backend const&, gemm_op const&, OutputMdspan&, Scalar const&, LhsMdspan&,
+                                    RhsMdspan&, Scalar const&)
 {
   return kernel_types_yes;
 }
 
-template <uni20::MutableRankedMdspecLike<2> OutputMdspan, class Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
-          uni20::RankedMdspecLike<2> RhsMdspan>
+template <class OutputMdspan, class Scalar, class LhsMdspan, class RhsMdspan>
 KernelAttempt try_kernel(Backend backend, gemm_op const&, OutputMdspan& output, Scalar alpha, LhsMdspan& lhs,
                          RhsMdspan& rhs, Scalar beta)
 {
@@ -448,7 +450,6 @@ struct ObservingBackend
 }
 
 template <class Argument>
-  requires std::same_as<std::remove_cvref_t<Argument>, MoveObservable>
 KernelAttempt try_kernel(PreservingDecliningBackend, test_dispatch_op, Argument&& argument)
 {
   CHECK_EQUAL(argument.value, 42);
@@ -456,7 +457,6 @@ KernelAttempt try_kernel(PreservingDecliningBackend, test_dispatch_op, Argument&
 }
 
 template <class Argument>
-  requires std::same_as<std::remove_cvref_t<Argument>, MoveObservable>
 KernelAttempt try_kernel(ObservingBackend backend, test_dispatch_op, Argument&& argument)
 {
   *backend.observed_value = argument.value;

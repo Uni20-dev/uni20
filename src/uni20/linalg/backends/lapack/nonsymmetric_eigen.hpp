@@ -205,11 +205,10 @@ consteval auto kernel_accepts_types(LapackBackend const&, nonsymmetric_eigen_op 
     return kernel_types_maybe;
 }
 
+// Overload resolution: route fixed native operands to LAPACK when the packed overload also matches.
 /// \brief Resolve host access and run LAPACK nonsymmetric eigenanalysis.
-template <uni20::MutableRankedStridedMdspecLike<2> MatrixMdspan, class EigenScalar,
-          uni20::MutableRankedMdspecLike<2> RightEigenvectorMdspan>
-  requires LapackScalar<typename MatrixMdspan::value_type> && uni20::HostWritableMdspec<MatrixMdspan> &&
-           uni20::HostWritableMdspec<RightEigenvectorMdspan>
+template <class MatrixMdspan, class EigenScalar, class RightEigenvectorMdspan>
+  requires LapackScalar<typename MatrixMdspan::value_type>
 KernelAttempt try_kernel(LapackBackend, nonsymmetric_eigen_op const& operation, MatrixMdspan& matrix_work,
                          std::span<EigenScalar> eigenvalues, RightEigenvectorMdspan& right_eigenvectors)
 {

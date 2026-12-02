@@ -22,9 +22,7 @@ consteval auto kernel_accepts_types(LapackBackend, lu_factor_op const&, A&, std:
 }
 
 /// \brief Compute packed factors through GETRF, preserving all outputs on decline.
-template <MutableRankedStridedMdspecLike<2> A>
-  requires HostWritableMdspec<A> && LapackScalar<typename A::value_type> &&
-           DefaultAccessorMdspanLike<host_write_mdspan_t<A>>
+template <class A>
 KernelAttempt try_kernel(LapackBackend, lu_factor_op const&, A& a, std::span<std::size_t> pivots,
                          LuNorms<make_real_t<typename A::value_type>>* norms, SolveInfo& info,
                          SolveOptions<make_real_t<typename A::value_type>> const& options)
@@ -77,10 +75,7 @@ consteval auto kernel_accepts_types(LapackBackend, lu_solve_op const&, A&, std::
 
 /// \brief Apply GETRS without modifying the factors.
 /// \pre Factors and pivots describe a successful LU and do not overlap the RHS.
-template <RankedStridedMdspecLike<2> A, MutableRankedStridedMdspecLike<2> B>
-  requires HostReadableMdspec<A> && HostWritableMdspec<B> && LapackScalar<typename A::value_type> &&
-           std::same_as<typename A::value_type, typename B::value_type> &&
-           DefaultAccessorMdspanLike<host_read_mdspan_t<A>> && DefaultAccessorMdspanLike<host_write_mdspan_t<B>>
+template <class A, class B>
 KernelAttempt try_kernel(LapackBackend, lu_solve_op const&, A& a, std::span<std::size_t const> pivots, B& b,
                          SolveInfo& info)
 {

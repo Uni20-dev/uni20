@@ -149,8 +149,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, matrix_exponenti
 }
 
 /// \brief Resolve host access and compute a matrix exponential.
-template <uni20::MutableRankedMdspecLike<2> OutputMdspan, uni20::RankedMdspecLike<2> InputMdspan, class TimeScalar>
-  requires uni20::HostWritableMdspec<OutputMdspan> && uni20::HostReadableMdspec<InputMdspan>
+template <class OutputMdspan, class InputMdspan, class TimeScalar>
 KernelAttempt try_kernel(CpuReferenceBackend, matrix_exponential_op const&, OutputMdspan& output, InputMdspan& input,
                          TimeScalar time)
 {

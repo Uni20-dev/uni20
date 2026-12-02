@@ -16,6 +16,13 @@ Follow [AGENTS.md](../AGENTS.md) and the
 - Existing Windows-specific branches, upstream dependency support, and
   synthetic Windows test fixtures do not establish native Windows support.
 
+## Kernel dispatch
+
+Check type eligibility in `kernel_accepts_types`. A dispatch-level `try_kernel`
+constraint needs an overload-resolution reason identifying the competing
+implementation or operation tags. A lower-level helper queried by the probe
+retains the constraints that make its callability meaningful.
+
 ## Tensor Initialization
 
 Ordinary owning Tensor shape constructors, including `DenseMatrix<T>(rows, cols)`,

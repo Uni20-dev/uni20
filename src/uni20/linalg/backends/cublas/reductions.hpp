@@ -167,12 +167,7 @@ consteval auto kernel_accepts_types(CublasBackend const&, inner_product_op const
 }
 
 /// \brief Compute a full CUDA inner product through cuBLAS.
-template <class Output, uni20::MdspecLike LhsMdspec, uni20::MdspecLike RhsMdspec>
-  requires detail::cublas_backend::HostScalarOutput<Output, typename std::remove_cvref_t<LhsMdspec>::value_type> &&
-           detail::cublas_backend::RawReadableCudaReductionMdspec<
-               LhsMdspec, typename std::remove_cvref_t<LhsMdspec>::value_type> &&
-           detail::cublas_backend::RawReadableCudaReductionMdspec<RhsMdspec,
-                                                                  typename std::remove_cvref_t<LhsMdspec>::value_type>
+template <class Output, class LhsMdspec, class RhsMdspec>
 KernelAttempt try_kernel(CublasBackend, inner_product_op const&, Output& output, LhsMdspec& lhs, RhsMdspec& rhs)
 {
   int count = 0;
@@ -201,11 +196,7 @@ consteval auto kernel_accepts_types(CublasBackend const&, norm_op const&, Output
 }
 
 /// \brief Compute a full CUDA Euclidean norm through cuBLAS.
-template <class Output, uni20::MdspecLike InputMdspec>
-  requires detail::cublas_backend::HostScalarOutput<
-               Output, uni20::make_real_t<typename std::remove_cvref_t<InputMdspec>::value_type>> &&
-           detail::cublas_backend::RawReadableCudaReductionMdspec<InputMdspec,
-                                                                  typename std::remove_cvref_t<InputMdspec>::value_type>
+template <class Output, class InputMdspec>
 KernelAttempt try_kernel(CublasBackend, norm_op const&, Output& output, InputMdspec& input)
 {
   using scalar_type = typename std::remove_cvref_t<InputMdspec>::value_type;

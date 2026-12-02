@@ -298,13 +298,7 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, inner_product_o
 ///          the operands, and any element count. Results are bitwise
 ///          reproducible for the same input, shape and kind of device.
 ///          Declines operands on different devices.
-template <class Output, uni20::MdspecLike LhsMdspec, uni20::MdspecLike RhsMdspec>
-  requires detail::cuda_reference::ReductionHostScalarOutput<Output,
-                                                             typename std::remove_cvref_t<LhsMdspec>::value_type> &&
-           detail::cuda_reference::RawCudaReductionMdspec<LhsMdspec,
-                                                          typename std::remove_cvref_t<LhsMdspec>::value_type> &&
-           detail::cuda_reference::RawCudaReductionMdspec<RhsMdspec,
-                                                          typename std::remove_cvref_t<LhsMdspec>::value_type>
+template <class Output, class LhsMdspec, class RhsMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, inner_product_op const&, Output& output, LhsMdspec& lhs, RhsMdspec& rhs)
 {
   namespace ref = detail::cuda_reference;
@@ -338,12 +332,7 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, norm_op const&,
 /// \details Accepts any positive-strided layout and any element count. Results
 ///          are bitwise reproducible for the same input, shape and kind of
 ///          device.
-template <class Output, uni20::MdspecLike InputMdspec>
-  requires detail::cuda_reference::CudaReductionScalar<typename std::remove_cvref_t<InputMdspec>::value_type> &&
-           detail::cuda_reference::ReductionHostScalarOutput<
-               Output, uni20::make_real_t<typename std::remove_cvref_t<InputMdspec>::value_type>> &&
-           detail::cuda_reference::RawCudaReductionMdspec<InputMdspec,
-                                                          typename std::remove_cvref_t<InputMdspec>::value_type>
+template <class Output, class InputMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, norm_op const&, Output& output, InputMdspec& input)
 {
   using scalar_type = typename std::remove_cvref_t<InputMdspec>::value_type;
@@ -359,7 +348,7 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, sum_reduction_o
 
 /// \brief Return a strided CUDA sum as a host scalar.
 /// \details Each component uses Neumaier compensation in double precision throughout the fixed reduction tree.
-template <class Scalar, detail::cuda_reference::RawCudaReductionMdspec<Scalar> Input, std::size_t Rank>
+template <class Scalar, class Input, std::size_t Rank>
 KernelAttempt try_kernel(CudaReferenceBackend, sum_reduction_op<Rank, Rank> const& operation, Scalar& output,
                          Input& input)
 {
@@ -375,7 +364,7 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, maximum_op cons
 }
 
 /// \brief Return the largest real entry of a strided CUDA buffer.
-template <uni20::Real Scalar, detail::cuda_reference::RawCudaReductionMdspec<Scalar> Input>
+template <class Scalar, class Input>
 KernelAttempt try_kernel(CudaReferenceBackend, maximum_op const&, Scalar& output, Input& input)
 {
   return detail::cuda_reference::try_reference_maximum(output, input);

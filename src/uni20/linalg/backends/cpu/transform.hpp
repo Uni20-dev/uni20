@@ -180,8 +180,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, transform_op<Fun
 }
 
 /// \brief Resolve host access and apply an overwrite transform.
-template <class Function, uni20::MutableMdspecLike OutputMdspan, uni20::MdspecLike... InputMdspans>
-  requires uni20::HostWritableMdspec<OutputMdspan> && (uni20::HostReadableMdspec<InputMdspans> && ...)
+template <class Function, class OutputMdspan, class... InputMdspans>
 KernelAttempt try_kernel(CpuReferenceBackend, transform_op<Function> const& operation, OutputMdspan& output,
                          InputMdspans&... inputs)
 {
@@ -212,8 +211,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, transform_inplac
 }
 
 /// \brief Resolve host access and apply an update transform.
-template <class Function, uni20::MutableMdspecLike OutputMdspan, uni20::MdspecLike... InputMdspans>
-  requires uni20::HostWritableMdspec<OutputMdspan> && (uni20::HostReadableMdspec<InputMdspans> && ...)
+template <class Function, class OutputMdspan, class... InputMdspans>
 KernelAttempt try_kernel(CpuReferenceBackend, transform_inplace_op<Function> const& operation, OutputMdspan& output,
                          InputMdspans&... inputs)
 {

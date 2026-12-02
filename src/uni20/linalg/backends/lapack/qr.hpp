@@ -144,11 +144,10 @@ consteval auto kernel_accepts_types(LapackBackend const&, qr_op const&, QMdspec&
     return kernel_types_maybe;
 }
 
+// Overload resolution: route fixed native operands to LAPACK when the packed overload also matches.
 /// \brief Resolve host access and compute reduced QR through LAPACK `geqrf` and `orgqr`/`ungqr`.
-template <uni20::MutableRankedMdspecLike<2> QMdspec, uni20::MutableRankedMdspecLike<2> RMdspec,
-          uni20::MutableRankedStridedMdspecLike<2> MatrixMdspec>
-  requires LapackScalar<typename MatrixMdspec::value_type> && uni20::HostWritableMdspec<QMdspec> &&
-           uni20::HostWritableMdspec<RMdspec> && uni20::HostWritableMdspec<MatrixMdspec>
+template <class QMdspec, class RMdspec, class MatrixMdspec>
+  requires LapackScalar<typename MatrixMdspec::value_type>
 KernelAttempt try_kernel(LapackBackend, qr_op const&, QMdspec& q, RMdspec& r, MatrixMdspec& matrix_work)
 {
   return lapack_detail::with_host_write_mdspans(

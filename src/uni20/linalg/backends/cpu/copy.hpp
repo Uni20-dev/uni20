@@ -122,8 +122,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, copy_op const&, 
 }
 
 /// \brief Resolve host access and copy through the resulting mdspans.
-template <uni20::MutableMdspecLike OutputMdspan, uni20::MdspecLike InputMdspan>
-  requires uni20::HostWritableMdspec<OutputMdspan> && uni20::HostReadableMdspec<InputMdspan>
+template <class OutputMdspan, class InputMdspan>
 KernelAttempt try_kernel(CpuReferenceBackend, copy_op const&, OutputMdspan& output, InputMdspan& input)
 {
   auto output_access = acquire_host_write_access_sync(output);

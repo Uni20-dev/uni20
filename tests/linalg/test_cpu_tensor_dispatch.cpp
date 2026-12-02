@@ -19,22 +19,18 @@ using dense_const_mdspan = uni20::mdspan<double const, extents_2d, uni20::layout
 using dense_vector_mdspan = uni20::mdspan<double, extents_1d, uni20::layout_left>;
 using dense_const_vector_mdspan = uni20::mdspan<double const, extents_1d, uni20::layout_left>;
 
-template <class Backend, class OutputSpan, class InputSpan>
-concept HasDirectGemmTryKernel =
-    requires(Backend backend, OutputSpan& output, InputSpan& lhs, InputSpan& rhs, double scalar) {
-      uni20::linalg::try_kernel(backend, uni20::linalg::gemm_op{}, output, scalar, lhs, rhs, scalar);
-    };
+using uni20::linalg::CpuReferenceBackend;
+using uni20::linalg::gemm_op;
+using uni20::linalg::gemv_op;
+using uni20::linalg::KernelTypeAcceptance;
+using uni20::linalg::probe_dispatch_kernel_types;
 
-static_assert(HasDirectGemmTryKernel<uni20::linalg::CpuReferenceBackend, dense_mdspan, dense_const_mdspan>);
-
-template <class Backend, class OutputSpan, class MatrixSpan, class InputSpan>
-concept HasDirectGemvTryKernel =
-    requires(Backend backend, OutputSpan& output, MatrixSpan& matrix, InputSpan& input, double scalar) {
-      uni20::linalg::try_kernel(backend, uni20::linalg::gemv_op{}, output, scalar, matrix, input, scalar);
-    };
-
-static_assert(HasDirectGemvTryKernel<uni20::linalg::CpuReferenceBackend, dense_vector_mdspan, dense_const_mdspan,
-                                     dense_const_vector_mdspan>);
+static_assert(probe_dispatch_kernel_types<CpuReferenceBackend, gemm_op, dense_mdspan, double, dense_const_mdspan,
+                                          dense_const_mdspan, double>() == KernelTypeAcceptance::yes);
+static_assert(probe_dispatch_kernel_types<CpuReferenceBackend, gemv_op, dense_vector_mdspan, double, dense_const_mdspan,
+                                          dense_const_vector_mdspan, double>() == KernelTypeAcceptance::yes);
+static_assert(probe_dispatch_kernel_types<CpuReferenceBackend, gemv_op, dense_mdspan, double, dense_const_mdspan,
+                                          dense_const_vector_mdspan, double>() == KernelTypeAcceptance::no);
 
 struct NonConvertibleReference
 {
