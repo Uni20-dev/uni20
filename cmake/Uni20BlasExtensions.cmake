@@ -193,7 +193,7 @@ function(uni20_configure_blas_extensions)
   set(config_dependent FALSE)
   if(multi_config AND UNI20_BACKEND_BLAS)
     _uni20_blas_varies_by_config(config_dependent)
-  elseif(CMAKE_BUILD_TYPE)
+  elseif(NOT multi_config)
     set(CMAKE_TRY_COMPILE_CONFIGURATION "${CMAKE_BUILD_TYPE}")
   endif()
 
