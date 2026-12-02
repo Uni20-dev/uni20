@@ -48,11 +48,12 @@ point. That attachment provides no guarantee of exclusive use. The threshold is 
 When only the generic BLAS ABI is available, applications configure provider
 thread counts at process startup.
 
-- **OpenBLAS** uses one process-wide setting. Uni20 initializes it to one
-  before its first numerical call. Set `OPENBLAS_NUM_THREADS=1` before
-  launching a pthreads build to avoid starting extra pool workers.
-  OpenMP builds of OpenBLAS follow the application’s OpenMP settings, so
-  `OMP_NUM_THREADS=1` at startup is the simplest way to run their calls on one thread.
+- **OpenBLAS** uses a process-wide thread count for its pthreads server. Uni20
+  sets it to one on the first BLAS or LAPACK call. Set `OPENBLAS_NUM_THREADS=1`
+  before launch to avoid starting extra pool workers.
+  OpenMP builds follow the application’s OpenMP settings, so `OMP_NUM_THREADS=1`
+  at startup requests serial calls. Uni20 skips the setter for these builds.
+  In OpenBLAS 0.3.20 and 0.3.21 it also changes the calling thread’s OpenMP team size.
 - **BLIS and AOCL-BLAS** receive an independent native `rntm_t` on each
   level-2 or level-3 expert call. The count applies to that call alone.
   A separate LAPACK library controls the BLAS calls it makes internally.

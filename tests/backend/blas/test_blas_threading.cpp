@@ -66,5 +66,6 @@ TEST(OpenBLASThreading, PthreadsGemmUsesOnlyCallingThread)
     GTEST_SKIP() << "Measures the OpenBLAS pthreads pool";
   oneapi::tbb::task_arena arena(4);
   arena.execute(check_serial_gemm);
+  EXPECT_EQ(uni20::blas::openblas::num_threads(), 1);
 }
 #endif

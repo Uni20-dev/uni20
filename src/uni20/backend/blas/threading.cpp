@@ -19,17 +19,10 @@ namespace uni20::blas::detail
 void initialize_openblas_threads()
 {
   [[maybe_unused]] static bool const configured = [] {
-    openblas::set_num_threads(1);
+    if (openblas::parallel_mode() == openblas::ParallelMode::thread) openblas::set_num_threads(1);
     return true;
   }();
 }
-
-namespace
-{
-// Initialize before main. The function-local guard also covers numerical
-// calls from another translation unit's dynamic initializer.
-[[maybe_unused]] int const startup = (initialize_openblas_threads(), 0);
-} // namespace
 #endif
 
 #if UNI20_BACKEND_BLIS || UNI20_BACKEND_MKL
