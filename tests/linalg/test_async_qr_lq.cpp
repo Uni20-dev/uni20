@@ -108,8 +108,6 @@ consteval auto kernel_accepts_types(DecliningQrLqBackend const&, Operation const
 }
 
 template <class Operation, class... Args>
-  requires(std::same_as<std::remove_cvref_t<Operation>, uni20::linalg::qr_op> ||
-           std::same_as<std::remove_cvref_t<Operation>, uni20::linalg::lq_op>)
 uni20::linalg::KernelAttempt try_kernel(DecliningQrLqBackend, Operation const&, Args&&...)
 {
   return uni20::linalg::KernelAttempt::unsupported_layout;

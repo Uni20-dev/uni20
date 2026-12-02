@@ -140,11 +140,10 @@ consteval auto kernel_accepts_types(BlasBackend const&, gemm_op const&, OutputMd
     return kernel_types_no;
 }
 
+// Overload resolution: select the native BLAS implementation alongside the binary80 overload.
 /// \brief Resolve host access and invoke the BLAS GEMM adapter.
-template <uni20::MutableRankedMdspecLike<2> OutputMdspan, class Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
-          uni20::RankedMdspecLike<2> RhsMdspan>
-  requires BlasScalar<Scalar> && uni20::HostWritableMdspec<OutputMdspan> && uni20::HostReadableMdspec<LhsMdspan> &&
-           uni20::HostReadableMdspec<RhsMdspan>
+template <class OutputMdspan, class Scalar, class LhsMdspan, class RhsMdspan>
+  requires BlasScalar<Scalar>
 KernelAttempt try_kernel(BlasBackend, gemm_op const&, OutputMdspan& output, Scalar alpha, LhsMdspan& lhs,
                          RhsMdspan& rhs, Scalar beta)
 {
@@ -164,14 +163,14 @@ consteval auto kernel_accepts_types(BlasBackend const&, assign_product_op const&
     return kernel_types_no;
 }
 
+// Overload resolution: select the native BLAS implementation alongside the binary80 overload.
 /// \brief Probe and lower a replaceable-output tensor matrix product to BLAS GEMM.
 /// \details A mismatched output is represented by prospective mdspec metadata
 ///          during the BLAS runtime probe. Input mappings and accessor state are
 ///          inspected without acquiring host access. The real output is prepared
 ///          only after every instance, layout, and transform check succeeds.
-template <uni20::MutableRankedTensorView<2> OutputTensor, class Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
-          uni20::RankedMdspecLike<2> RhsMdspan>
-  requires BlasScalar<Scalar> && detail::blas_backend::HostAssignProductAccess<OutputTensor, LhsMdspan, RhsMdspan>
+template <class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
+  requires BlasScalar<Scalar>
 KernelAttempt try_kernel(BlasBackend, assign_product_op const&, OutputTensor& output, Scalar alpha, LhsMdspan& lhs,
                          RhsMdspan& rhs)
 {
@@ -200,7 +199,10 @@ KernelAttempt try_kernel(BlasBackend, assign_product_op const&, OutputTensor& ou
 /// \brief Report BLAS eligibility for a deferred Tensor matrix-product output.
 template <uni20::MutableRankedTensorView<2> OutputTensor, class Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
           uni20::RankedMdspecLike<2> RhsMdspan>
-  requires BlasScalar<Scalar> && detail::blas_backend::HostAssignProductAccess<OutputTensor, LhsMdspan, RhsMdspan>
+  requires BlasScalar<Scalar> && detail::blas_backend::HostAssignProductAccess<OutputTensor, LhsMdspan, RhsMdspan> &&
+           requires(async::shared_storage<OutputTensor>& storage, detail::matrix_product_extents const& shape) {
+             uni20::prepare_output(storage, shape);
+           }
 consteval auto kernel_accepts_types(BlasBackend const&, assign_product_op const&, async::shared_storage<OutputTensor>&,
                                     Scalar const&, LhsMdspan&, RhsMdspan&)
 {
@@ -210,13 +212,10 @@ consteval auto kernel_accepts_types(BlasBackend const&, assign_product_op const&
     return kernel_types_no;
 }
 
+// Overload resolution: select the native BLAS implementation alongside the binary80 overload.
 /// \brief Probe BLAS GEMM before constructing or resizing a deferred host output.
-template <uni20::MutableRankedTensorView<2> OutputTensor, class Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
-          uni20::RankedMdspecLike<2> RhsMdspan>
-  requires BlasScalar<Scalar> && detail::blas_backend::HostAssignProductAccess<OutputTensor, LhsMdspan, RhsMdspan> &&
-           requires(async::shared_storage<OutputTensor>& storage, detail::matrix_product_extents const& shape) {
-             uni20::prepare_output(storage, shape);
-           }
+template <class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
+  requires BlasScalar<Scalar>
 KernelAttempt try_kernel(BlasBackend backend, assign_product_op const&,
                          async::shared_storage<OutputTensor>& output_storage, Scalar alpha, LhsMdspan& lhs,
                          RhsMdspan& rhs)

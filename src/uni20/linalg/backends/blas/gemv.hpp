@@ -46,10 +46,7 @@ consteval auto kernel_accepts_types(BlasBackend const&, gemv_op const&, OutputMd
 }
 
 /// \brief Resolve host access and try BLAS GEMV.
-template <uni20::MutableRankedMdspecLike<1> OutputMdspan, class Scalar, uni20::RankedMdspecLike<2> MatrixMdspan,
-          uni20::RankedMdspecLike<1> InputMdspan>
-  requires uni20::HostWritableMdspec<OutputMdspan> && uni20::HostReadableMdspec<MatrixMdspan> &&
-           uni20::HostReadableMdspec<InputMdspan>
+template <class OutputMdspan, class Scalar, class MatrixMdspan, class InputMdspan>
 KernelAttempt try_kernel(BlasBackend, gemv_op const&, OutputMdspan& output, Scalar alpha, MatrixMdspan& matrix,
                          InputMdspan& input, Scalar beta)
 {

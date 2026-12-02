@@ -60,7 +60,7 @@ consteval auto kernel_accepts_types(MdspecOnlyCopyBackend const&, uni20::linalg:
   return uni20::linalg::kernel_types_yes;
 }
 
-template <uni20::MutableMdspecLike Output, uni20::MdspecLike Input>
+template <class Output, class Input>
 uni20::linalg::KernelAttempt try_kernel(MdspecOnlyCopyBackend const& backend, uni20::linalg::copy_op const&, Output&,
                                         Input&)
 {

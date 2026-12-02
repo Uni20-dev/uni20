@@ -26,9 +26,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend, lu_factor_op const&, A&
 }
 
 /// \brief Factor with partial row pivoting, converting runtime values to finite working precision.
-template <MutableRankedMdspecLike<2> A, class... P>
-  requires HostWritableMdspec<A> && RealOrComplex<typename A::value_type> &&
-           detail::cpu_reference::LuPrecisionArgs<typename A::value_type, P...>
+template <class A, class... P>
 KernelAttempt try_kernel(CpuReferenceBackend, lu_factor_op const&, A& a, std::span<std::size_t> pivots,
                          LuNorms<make_real_t<typename A::value_type>>* norms, SolveInfo& info,
                          SolveOptions<make_real_t<typename A::value_type>> const& options, P... precision)
@@ -78,10 +76,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend, lu_solve_op const&, A&,
 
 /// \brief Apply row swaps and triangular substitution, converting runtime RHS values to factor precision.
 /// \pre Factors and pivots describe a successful LU and do not overlap the RHS.
-template <RankedMdspecLike<2> A, MutableRankedMdspecLike<2> B, class... P>
-  requires HostReadableMdspec<A> && HostWritableMdspec<B> && RealOrComplex<typename A::value_type> &&
-           std::same_as<typename A::value_type, typename B::value_type> &&
-           detail::cpu_reference::LuPrecisionArgs<typename A::value_type, P...>
+template <class A, class B, class... P>
 KernelAttempt try_kernel(CpuReferenceBackend, lu_solve_op const&, A& a, std::span<std::size_t const> pivots, B& b,
                          SolveInfo& info, P... precision)
 {

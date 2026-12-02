@@ -24,6 +24,9 @@ request. The canonical review process and subsystem checklists are in
 
 ## Constraints
 
+- Check that `kernel_accepts_types` owns static eligibility. A constraint on
+  `try_kernel` needs an annotated overload-resolution reason. Preserve the
+  constraints of a lower-level helper when the probe tests its callability.
 - Do not treat policy compliance as proof of correctness.
 - Do not infer intended behavior solely from current code.
 - Do not manufacture style findings when the implementation is sound.

@@ -46,8 +46,7 @@ consteval auto kernel_accepts_types(CublasBackend const&, gemm_op const&, Output
 }
 
 /// \brief Invoke the cuBLAS GEMM adapter with normalized mdspecs.
-template <uni20::MutableRankedMdspecLike<2> OutputMdspan, class Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
-          uni20::RankedMdspecLike<2> RhsMdspan>
+template <class OutputMdspan, class Scalar, class LhsMdspan, class RhsMdspan>
 KernelAttempt try_kernel(CublasBackend, gemm_op const&, OutputMdspan& output, Scalar alpha, LhsMdspan& lhs,
                          RhsMdspan& rhs, Scalar beta)
 {
@@ -68,8 +67,7 @@ consteval auto kernel_accepts_types(CublasBackend const&, assign_product_op cons
 }
 
 /// \brief Prepare a replaceable output and lower normalized operands for cuBLAS GEMM.
-template <uni20::MutableRankedTensorView<2> OutputTensor, class Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
-          uni20::RankedMdspecLike<2> RhsMdspan>
+template <class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
 KernelAttempt try_kernel(CublasBackend, assign_product_op const&, OutputTensor& output, Scalar alpha, LhsMdspan& lhs,
                          RhsMdspan& rhs)
 {
@@ -110,10 +108,7 @@ consteval auto kernel_accepts_types(CublasBackend const&, assign_product_op cons
 }
 
 /// \brief Construct or relocate a deferred CUDA output and run blocking cuBLAS GEMM.
-template <uni20::MutableRankedTensorView<2> OutputTensor, class Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
-          uni20::RankedMdspecLike<2> RhsMdspan>
-  requires requires(async::shared_storage<OutputTensor>& storage, detail::matrix_product_extents const& shape,
-                    uni20::cuda::Device device) { uni20::prepare_output(storage, shape, device); }
+template <class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
 KernelAttempt try_kernel(CublasBackend, assign_product_op const&, async::shared_storage<OutputTensor>& output_storage,
                          Scalar alpha, LhsMdspan& lhs, RhsMdspan& rhs)
 {

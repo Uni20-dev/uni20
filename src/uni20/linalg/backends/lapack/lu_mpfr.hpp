@@ -19,8 +19,7 @@ consteval auto kernel_accepts_types(LapackBackend, lu_factor_op const&, A&, std:
 }
 
 /// \brief Convert values at the backend boundary and compute portable owning factors.
-template <MutableRankedMdspecLike<2> A>
-  requires HostWritableMdspec<A> && mpfr_detail::RuntimeScalar<typename A::value_type>
+template <class A>
 KernelAttempt try_kernel(LapackBackend, lu_factor_op const&, A& a, std::span<std::size_t> pivots,
                          LuNorms<mpreal>* norms, SolveInfo& info, SolveOptions<mpreal> const& options, Precision p)
 {
@@ -69,9 +68,7 @@ consteval auto kernel_accepts_types(LapackBackend, lu_solve_op const&, A&, std::
 
 /// \brief Solve at the factors' precision; RHS failures leave the factors reusable.
 /// \pre Factors and pivots describe a successful LU at p and do not overlap the RHS.
-template <RankedMdspecLike<2> A, MutableRankedMdspecLike<2> B>
-  requires HostReadableMdspec<A> && HostWritableMdspec<B> && mpfr_detail::RuntimeScalar<typename A::value_type> &&
-           std::same_as<typename A::value_type, typename B::value_type>
+template <class A, class B>
 KernelAttempt try_kernel(LapackBackend, lu_solve_op const&, A& a, std::span<std::size_t const> pivots, B& b,
                          SolveInfo& info, Precision p)
 {

@@ -116,6 +116,10 @@ irrelevant when that is not obvious.
   pointer-shaped data handle?
 - Are const element semantics preserved for read-only views?
 - Does backend selection preserve storage kind and location?
+- Does `kernel_accepts_types` establish eligibility before dispatch instantiates
+  the body? For each constraint on `try_kernel`, check which overlapping
+  implementation it selects. Keep the constraints of helpers probed for
+  callability. See [the dispatch contract](../architecture/kernel_dispatch.md#expressing-the-accepted-type-domain).
 - Check that CUDA support is additive. Enabling CUDA must preserve host entity
   definitions and overload resolution for calls with only host arguments.
   Verify new overloads or specializations are selected by CUDA types. See the

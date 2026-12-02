@@ -18,8 +18,7 @@ consteval auto kernel_accepts_types(LapackBackend, lu_factor_op const&, A&, std:
 }
 
 /// \brief Convert values at the backend boundary and compute portable owning factors.
-template <MutableRankedMdspecLike<2> A>
-  requires HostWritableMdspec<A> && mplapack_binary80_detail::Binary80LuScalar<typename A::value_type>
+template <class A>
 KernelAttempt try_kernel(LapackBackend, lu_factor_op const&, A& a, std::span<std::size_t> pivots,
                          LuNorms<float80>* norms, SolveInfo& info, SolveOptions<float80> const& options)
 {
@@ -60,12 +59,11 @@ consteval auto kernel_accepts_types(LapackBackend, lu_solve_op const&, A&, std::
   return kernel_types_yes;
 }
 
+// Overload resolution: select binary80 substitution over the same-signature native LU solve.
 /// \brief Solve using binary80 arithmetic; RHS failures leave the factors reusable.
 /// \pre Factors and pivots describe a successful LU and do not overlap the RHS.
-template <RankedMdspecLike<2> A, MutableRankedMdspecLike<2> B>
-  requires HostReadableMdspec<A> && HostWritableMdspec<B> &&
-           mplapack_binary80_detail::Binary80LuScalar<typename A::value_type> &&
-           std::same_as<typename A::value_type, typename B::value_type>
+template <class A, class B>
+  requires mplapack_binary80_detail::Binary80LuScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, lu_solve_op const&, A& a, std::span<std::size_t const> pivots, B& b,
                          SolveInfo& info)
 {

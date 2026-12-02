@@ -75,9 +75,7 @@ consteval auto kernel_accepts_types(LapackBackend, lu_rcond_op const&, make_real
 /// \brief Estimate reciprocal conditioning without modifying the factors.
 /// \pre A contains successful square LU factors at the supplied precision; the
 ///      original norm uses the same precision and the norm selected by the operation.
-template <RankedMdspecLike<2> A, class... P>
-  requires HostReadableMdspec<A> && condition_detail::PrecisionArgs<typename A::value_type, P...> &&
-           (LapackScalar<typename A::value_type> || condition_detail::PackedGecon<typename A::value_type>)
+template <class A, class... P>
 KernelAttempt try_kernel(LapackBackend, lu_rcond_op const& op, make_real_t<typename A::value_type>& output, A& a,
                          make_real_t<typename A::value_type> const& original_norm, SolveInfo& info, P... precision)
 {

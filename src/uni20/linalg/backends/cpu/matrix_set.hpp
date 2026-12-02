@@ -89,8 +89,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, matrix_set_op co
 }
 
 /// \brief Resolve host access and initialize the matrix.
-template <uni20::MutableRankedMdspecLike<2> MatrixMdspan, uni20::Scalar Scalar>
-  requires uni20::HostWritableMdspec<MatrixMdspan>
+template <class MatrixMdspan, class Scalar>
 KernelAttempt try_kernel(CpuReferenceBackend, matrix_set_op const& op, MatrixMdspan& matrix, Scalar diagonal,
                          Scalar off_diagonal)
 {

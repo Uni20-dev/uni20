@@ -190,11 +190,10 @@ consteval auto kernel_accepts_types(LapackBackend const&, self_adjoint_eigh_op c
     return kernel_types_maybe;
 }
 
+// Overload resolution: route fixed native operands to LAPACK when the packed overload also matches.
 /// \brief Resolve host access and run LAPACK self-adjoint eigenanalysis.
-template <uni20::MutableRankedStridedMdspecLike<1> EigenvalueMdspan,
-          uni20::MutableRankedStridedMdspecLike<2> MatrixMdspan>
-  requires LapackScalar<typename MatrixMdspan::value_type> && uni20::HostWritableMdspec<EigenvalueMdspan> &&
-           uni20::HostWritableMdspec<MatrixMdspan>
+template <class EigenvalueMdspan, class MatrixMdspan>
+  requires LapackScalar<typename MatrixMdspan::value_type>
 KernelAttempt try_kernel(LapackBackend, self_adjoint_eigh_op const& operation, EigenvalueMdspan& eigenvalues,
                          MatrixMdspan& matrix_work)
 {

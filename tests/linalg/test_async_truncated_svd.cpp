@@ -62,7 +62,6 @@ consteval auto kernel_accepts_types(DecliningSvdBackend const&, Operation const&
 }
 
 template <class Operation>
-  requires std::same_as<std::remove_cvref_t<Operation>, uni20::linalg::svd_op>
 uni20::linalg::KernelAttempt try_kernel(DecliningSvdBackend, Operation const&, auto&&...)
 {
   return uni20::linalg::KernelAttempt::unsupported_layout;

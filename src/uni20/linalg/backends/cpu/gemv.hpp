@@ -45,9 +45,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, gemv_op const&, 
 }
 
 /// \brief Resolve host access and run reference GEMV.
-template <uni20::MutableRankedMdspecLike<1> OutputMdspan, uni20::Scalar Scalar, uni20::RankedMdspecLike<2> MatrixMdspan,
-          uni20::RankedMdspecLike<1> InputMdspan>
-  requires detail::HostGemvMdspanAccess<OutputMdspan, MatrixMdspan, InputMdspan>
+template <class OutputMdspan, class Scalar, class MatrixMdspan, class InputMdspan>
 KernelAttempt try_kernel(CpuReferenceBackend, gemv_op const&, OutputMdspan& output, Scalar alpha, MatrixMdspan& matrix,
                          InputMdspan& input, Scalar beta)
 {

@@ -364,11 +364,7 @@ consteval auto kernel_accepts_types(RightFirstRabcBackend<IntermediateStorage, C
 }
 
 /// \brief Execute a storage-domain right-first R/A/B/C contraction.
-template <class IntermediateStorage, class ContractionSelector, detail::WritableRabcTensor Output, RabcPlan Plan,
-          detail::ReadableRabcTensor A, detail::ReadableRabcTensor B, detail::ReadableRabcTensor C>
-  requires detail::CompatibleRabcOperands<Output, Plan, A, B, C> &&
-               (detail::right_first_types_compatible<IntermediateStorage, ContractionSelector, Output,
-                                                     typename std::remove_cvref_t<Plan>::scalar_type, A, B, C>())
+template <class IntermediateStorage, class ContractionSelector, class Output, class Plan, class A, class B, class C>
 auto try_kernel(RightFirstRabcBackend<IntermediateStorage, ContractionSelector> const& backend, rabc_contract_op const&,
                 Output& output, Plan const& plan, A const& a, B const& b, C const& c) -> linalg::KernelAttempt
 {

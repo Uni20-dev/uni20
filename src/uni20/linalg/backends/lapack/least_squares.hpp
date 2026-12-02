@@ -51,9 +51,6 @@ consteval auto kernel_accepts_types(LapackBackend, least_squares_op const&, X&, 
 
 /// \brief Solve using configured LAPACK/MPLAPACK reduced QR and scalar-generic triangular substitution.
 template <class X, class A, class B, class... P>
-  requires least_squares_detail::Operands<X, A, B> &&
-           least_squares_detail::PrecisionArgs<typename A::value_type, P...> &&
-           (least_squares_detail::qr_acceptance<typename A::value_type, P...>() != KernelTypeAcceptance::no)
 KernelAttempt try_kernel(LapackBackend, least_squares_op const&, X& x, A& a, B& b,
                          std::span<make_real_t<typename A::value_type>> residuals, LeastSquaresInfo& info,
                          LeastSquaresOptions<make_real_t<typename A::value_type>> const& options, P... precision)

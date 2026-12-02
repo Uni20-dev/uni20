@@ -102,7 +102,7 @@ consteval auto kernel_accepts_types(DecliningSvdBackend const&, Operation const&
   return uni20::linalg::kernel_types_maybe;
 }
 
-template <SvdOperation Operation, class... Args>
+template <class Operation, class... Args>
 uni20::linalg::KernelAttempt try_kernel(DecliningSvdBackend, Operation const&, Args&&...)
 {
   return uni20::linalg::KernelAttempt::unsupported_layout;

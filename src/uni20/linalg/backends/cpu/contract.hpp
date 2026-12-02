@@ -53,10 +53,8 @@ consteval auto kernel_accepts_types(CpuReferenceBackend const&, contract_op<LhsR
 }
 
 /// \brief Acquire host access and execute the reference contraction kernel.
-template <std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank,
-          uni20::MutableRankedMdspecLike<ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> OutputMdspec,
-          uni20::Scalar Scalar, uni20::RankedMdspecLike<LhsRank> LhsMdspec, uni20::RankedMdspecLike<RhsRank> RhsMdspec>
-  requires detail::cpu_contract_backend::HostContractionAccess<OutputMdspec, LhsMdspec, RhsMdspec>
+template <std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank, class OutputMdspec, class Scalar,
+          class LhsMdspec, class RhsMdspec>
 KernelAttempt try_kernel(CpuReferenceBackend, contract_op<LhsRank, RhsRank, ContractedRank> const& operation,
                          OutputMdspec& output, Scalar alpha, LhsMdspec& lhs, RhsMdspec& rhs, Scalar beta)
 {
@@ -88,11 +86,8 @@ consteval auto kernel_accepts_types(CpuReferenceBackend, contract_op<LhsRank, Rh
 
 /// \brief Execute exact reference contraction; decline finite precision before mutation.
 /// \details Finite operations require a provider that converts operands at the requested precision.
-template <std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank,
-          MutableRankedMdspecLike<ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> OutputMdspec,
-          Scalar S, RankedMdspecLike<LhsRank> LhsMdspec, RankedMdspecLike<RhsRank> RhsMdspec>
-  requires has_runtime_precision_v<S> &&
-           detail::cpu_contract_backend::HostContractionAccess<OutputMdspec, LhsMdspec, RhsMdspec>
+template <std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank, class OutputMdspec, class S,
+          class LhsMdspec, class RhsMdspec>
 KernelAttempt try_kernel(CpuReferenceBackend backend, contract_op<LhsRank, RhsRank, ContractedRank> const& operation,
                          OutputMdspec& output, S alpha, LhsMdspec& lhs, RhsMdspec& rhs, S beta, Precision p)
 {

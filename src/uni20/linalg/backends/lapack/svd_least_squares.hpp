@@ -77,9 +77,6 @@ consteval auto kernel_accepts_types(LapackBackend, svd_least_squares_op const&, 
 
 /// \brief Solve through GELSS; numerical failure publishes only status, preserving fixed outputs.
 template <class X, class A, class B, class... P>
-  requires least_squares_detail::Operands<X, A, B> &&
-           least_squares_detail::PrecisionArgs<typename A::value_type, P...> &&
-           (LapackScalar<typename A::value_type> || least_squares_detail::PackedGelss<typename A::value_type>)
 KernelAttempt try_kernel(LapackBackend, svd_least_squares_op const&, X& x, A& a, B& b,
                          std::span<make_real_t<typename A::value_type>> residuals, LeastSquaresInfo& info,
                          SvdLeastSquaresDiagnostics<make_real_t<typename A::value_type>>& diagnostics,

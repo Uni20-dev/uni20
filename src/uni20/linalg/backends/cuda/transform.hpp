@@ -478,7 +478,6 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<co
 
 /// \brief Fill a CUDA mdspec with one retained scalar value.
 template <class Value, class OutputMdspec>
-  requires detail::cuda_reference::SupportedFillMdspec<OutputMdspec, Value>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_op<constant<Value>> const& operation, OutputMdspec& output)
 {
   auto preparation = detail::cuda_reference::prepare_fill<OutputMdspec, Value>(output);
@@ -500,8 +499,7 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<Fu
 }
 
 /// \brief Apply a registered stateless unary transform to CUDA mdspec operands.
-template <detail::cuda_reference::RegisteredStatelessUnary Function, class OutputMdspec, class InputMdspec>
-  requires detail::cuda_reference::SupportedStatelessUnaryMdspecs<OutputMdspec, InputMdspec, Function>
+template <class Function, class OutputMdspec, class InputMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_op<Function> const& operation, OutputMdspec& output,
                          InputMdspec& input)
 {
@@ -524,7 +522,6 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<sc
 
 /// \brief Apply a registered unary scale transform to CUDA mdspec operands.
 template <class Factor, class OutputMdspec, class InputMdspec>
-  requires detail::cuda_reference::SupportedScaleMdspecs<OutputMdspec, InputMdspec, Factor>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_op<scale<Factor>> const& operation, OutputMdspec& output,
                          InputMdspec& input)
 {
@@ -548,7 +545,6 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<Fu
 
 /// \brief Apply a registered binary transform to CUDA mdspec operands.
 template <class Function, class OutputMdspec, class LhsMdspec, class RhsMdspec>
-  requires detail::cuda_reference::SupportedBinaryMdspecs<OutputMdspec, LhsMdspec, RhsMdspec, Function>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_op<Function> const& operation, OutputMdspec& output,
                          LhsMdspec& lhs, RhsMdspec& rhs)
 {
@@ -571,7 +567,6 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_inpla
 
 /// \brief Scale a CUDA mdspec in place.
 template <class Factor, class OutputMdspec>
-  requires detail::cuda_reference::SupportedInplaceScaleMdspec<OutputMdspec, Factor>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_inplace_op<scale<Factor>> const& operation,
                          OutputMdspec& output)
 {
@@ -594,8 +589,7 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_inpla
 }
 
 /// \brief Apply a registered in-place binary transform to CUDA mdspecs.
-template <detail::cuda_reference::RegisteredStatelessBinary Function, class OutputMdspec, class InputMdspec>
-  requires detail::cuda_reference::SupportedInplaceStatelessBinaryMdspecs<OutputMdspec, InputMdspec, Function>
+template <class Function, class OutputMdspec, class InputMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_inplace_op<Function> const& operation, OutputMdspec& output,
                          InputMdspec& input)
 {
@@ -618,7 +612,6 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_inpla
 
 /// \brief Accumulate a scaled CUDA mdspec into another.
 template <class Factor, class OutputMdspec, class InputMdspec>
-  requires detail::cuda_reference::SupportedAddScaledMdspecs<OutputMdspec, InputMdspec, Factor>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_inplace_op<add_scaled<Factor>> const& operation,
                          OutputMdspec& output, InputMdspec& input)
 {
