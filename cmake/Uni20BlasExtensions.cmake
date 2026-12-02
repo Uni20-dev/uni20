@@ -25,7 +25,12 @@ endfunction()
 function(_uni20_blas_probe_inputs libraries includes)
   get_target_property(imported BLAS::BLAS IMPORTED)
   if(imported)
-    set(${libraries} BLAS::BLAS PARENT_SCOPE)
+    # CMake 3.28 exports the imported target to the probe project under its real name.
+    get_target_property(probe_target BLAS::BLAS ALIASED_TARGET)
+    if(NOT probe_target)
+      set(probe_target BLAS::BLAS)
+    endif()
+    set(${libraries} "${probe_target}" PARENT_SCOPE)
     return()
   endif()
 
