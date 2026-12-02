@@ -48,11 +48,9 @@ thread counts at process startup.
 
 - **OpenBLAS** uses one process-wide setting. Uni20 initializes it to one
   before its first numerical call. Set `OPENBLAS_NUM_THREADS=1` before
-  launching a pthreads build to avoid starting extra pool workers. An **OpenMP
-  build requires `OMP_NUM_THREADS=1` at process startup**. The OpenBLAS
-  setter alone can report one while a warmed OpenMP GEMM still uses several
-  CPUs. Uni20 checks the startup setting on numerical use. Applications must
-  preserve it on threads that call OpenBLAS.
+  launching a pthreads build to avoid starting extra pool workers.
+  OpenMP builds of OpenBLAS follow the application’s OpenMP settings, so
+  `OMP_NUM_THREADS=1` at startup is the simplest way to run their calls on one thread.
 - **BLIS and AOCL-BLAS** receive an independent native `rntm_t` on each
   level-2 or level-3 expert call. The count applies to that call alone.
   A separate LAPACK library controls the BLAS calls it makes internally.

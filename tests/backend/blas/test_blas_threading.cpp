@@ -56,8 +56,10 @@ TEST(MKLTbbThreading, DefaultGemmUsesOnlyCallingThreadAndRestoresLocalSetting)
   });
 }
 #elif UNI20_BACKEND_OPENBLAS
-TEST(OpenBLASThreading, DefaultGemmUsesOnlyCallingThread)
+TEST(OpenBLASThreading, PthreadsGemmUsesOnlyCallingThread)
 {
+  if (uni20::blas::openblas::parallel_mode() != uni20::blas::openblas::ParallelMode::thread)
+    GTEST_SKIP() << "Measures the OpenBLAS pthreads pool";
   oneapi::tbb::task_arena arena(4);
   arena.execute(check_serial_gemm);
 }
