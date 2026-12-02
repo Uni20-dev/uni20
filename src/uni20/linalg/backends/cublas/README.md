@@ -6,8 +6,9 @@ available, then lower fixed operands before dispatch. `CublasBackend` validates
 their mdspec metadata, blocks for an execution lease, opens synchronized
 CUDA buffer access, and calls the provider-ready leaf.
 
-The current operations are GEMM plus full inner-product and Euclidean-norm
-reductions. Direct Tensor dispatch uses the blocking
+The current operations include GEMM, uniform GEMM batches, full inner products
+and Euclidean norms. `gemm_batch.hpp` checks the device, transforms and buffer
+bounds before taking one handle/stream lease for the whole batch. Direct Tensor dispatch uses the blocking
 `try_kernel` entry point. Coroutine dispatch detects the backend's
 `try_make_kernel_task` customization, which prepares the same operands, binds a CUDA
 child to their device, awaits an execution lease, and invokes the prepared

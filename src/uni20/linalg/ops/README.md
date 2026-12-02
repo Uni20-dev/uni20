@@ -8,6 +8,7 @@ Operation values and diagnostic names are defined centrally in
 
 - `contract.hpp`: fixed-output pairwise Tensor contraction dispatch.
 - `gemm.hpp`: fixed-output Tensor GEMM front end.
+- `gemm_batch.hpp`: low-level uniform batch dispatch and portable GEMM fallback.
 - `gemv.hpp`: fixed-output Tensor GEMV front end.
 - `linear_solve.hpp`: destructive-workspace and preserving-value dense general
   linear solves.

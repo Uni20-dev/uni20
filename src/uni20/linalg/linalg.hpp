@@ -7,6 +7,7 @@
 #include <uni20/linalg/ops/cuda_gesvdr.hpp>
 #include <uni20/linalg/ops/cuda_jacobi.hpp>
 #include <uni20/linalg/ops/gemm.hpp>
+#include <uni20/linalg/ops/gemm_batch.hpp>
 #include <uni20/linalg/ops/gemv.hpp>
 #include <uni20/linalg/ops/least_squares.hpp>
 #include <uni20/linalg/ops/linear_solve.hpp>

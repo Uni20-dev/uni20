@@ -14,6 +14,11 @@ explicitly described as dispatched are supported linalg operations and lower
 through the [dense linalg layer](../../src/uni20/linalg/); the maintained Krylov
 path uses the subset required by its algorithms.
 
+Uniform batches dispatch through `gemm_batch_op`. Native host BLAS and cuBLAS
+loop over the four ordinary real and complex GEMM routines. The portable batch
+can use a wide-scalar GEMM backend selected for the operation and forwards its
+precision argument. See the [batch descriptor contract](mdspan_dispatch.md#uniform-gemm-batches).
+
 Keep this inventory synchronized with provider declarations and with any
 helpers promoted from the quarantined survey into operation-tag linalg
 backends.

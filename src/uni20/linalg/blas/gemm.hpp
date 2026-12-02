@@ -91,6 +91,7 @@ template <uni20::BlasScalar Scalar> struct GemmPlan
     BlasReadableMatrix<Scalar, Scalar const*> lhs{};
     BlasReadableMatrix<Scalar, Scalar const*> rhs{};
     bool has_work = false;
+    bool swapped_inputs = false; // Row-major output computes the transposed product.
 };
 
 template <uni20::BlasScalar Scalar> struct GemmPreparation
@@ -217,8 +218,10 @@ auto prepare_gemm(OutputMdspan&& output, LhsMdspan&& lhs, RhsMdspan&& rhs)
       provider_readable_matrix(with_transform(blas_readable_matrix(rhs_stage), MatrixTransform::transpose));
   auto const rhs_matrix =
       provider_readable_matrix(with_transform(blas_readable_matrix(lhs_stage), MatrixTransform::transpose));
-  return preparation_type{.attempt = KernelAttempt::success,
-                          .plan = {.output = output_matrix, .lhs = lhs_matrix, .rhs = rhs_matrix, .has_work = true}};
+  return preparation_type{
+      .attempt = KernelAttempt::success,
+      .plan = {
+          .output = output_matrix, .lhs = lhs_matrix, .rhs = rhs_matrix, .has_work = true, .swapped_inputs = true}};
 }
 
 template <uni20::BlasScalar Scalar> void execute_gemm(GemmPlan<Scalar> const& plan, Scalar alpha, Scalar beta)

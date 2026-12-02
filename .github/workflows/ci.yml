@@ -17,7 +17,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Classify changes
+    runs-on: ubuntu-24.04
+    outputs:
+      scope: ${{ steps.classify.outputs.scope || 'full' }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check changed paths
+        id: classify
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          scope=full
+          # Use the base branch's rule, including for PRs which change the rule itself.
+          if git switch --detach "$BASE_SHA" && [[ -f scripts/classify-change.py ]] &&
+             base=$(git merge-base "$BASE_SHA" "$HEAD_SHA"); then
+            if result=$(python3 scripts/classify-change.py --repo . "$base" "$HEAD_SHA") &&
+               [[ "$result" == docs-only ]]; then
+              scope=docs-only
+            fi
+          fi
+          echo "scope=$scope" | tee -a "$GITHUB_OUTPUT"
+
   ubuntu-debug:
+    needs: changes
+    if: needs.changes.outputs.scope != 'docs-only'
     name: Ubuntu Debug
     runs-on: ubuntu-24.04
 
@@ -33,6 +65,9 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.11"
+
+      - name: Test change classification
+        run: python3 -m unittest discover -s tests/ci -v
 
       - name: Install build dependencies
         run: |
@@ -79,6 +114,8 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   standard-mdspan:
+    needs: changes
+    if: needs.changes.outputs.scope != 'docs-only'
     name: GCC 16 standard mdspan interop
     runs-on: ubuntu-24.04
     container: gcc:16.2.0
@@ -111,6 +148,8 @@ jobs:
             -R 'NativeMdspanTest\.Import|TensorCopyTest\.ExplicitForeignImport'
 
   ubuntu-release:
+    needs: changes
+    if: needs.changes.outputs.scope != 'docs-only'
     name: Ubuntu Release
     runs-on: ubuntu-24.04
 
@@ -161,6 +200,8 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   ubuntu-mplapack-binary128:
+    needs: changes
+    if: needs.changes.outputs.scope != 'docs-only'
     name: Ubuntu wide scalars (MPLAPACK kernels ${{ matrix.mplapack }})
     runs-on: ubuntu-24.04
     strategy:
@@ -234,6 +275,8 @@ jobs:
             build/precision.md
 
   ubuntu-clang-debug:
+    needs: changes
+    if: needs.changes.outputs.scope != 'docs-only'
     name: Ubuntu Clang 19 Debug
     runs-on: ubuntu-24.04
 
@@ -297,3 +340,16 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  ci-result:
+    name: CI result
+    needs: [changes, ubuntu-debug, standard-mdspan, ubuntu-release, ubuntu-mplapack-binary128, ubuntu-clang-debug]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check job results
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$JOBS"
