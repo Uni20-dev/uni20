@@ -128,8 +128,12 @@ run time.
 
 MKL uses the same numerical entry points with sequential, oneTBB and OpenMP
 threading. The summary reports the linked layer, or `runtime-selected` for
-`mkl_rt`. The application owns the choice of threading runtime and thread
-counts. A Uni20 async call using the TBB scheduler already runs in its arena.
+`mkl_rt`. The application chooses the threading layer. When it selects OpenMP,
+it controls the OpenMP settings and is responsible for oversubscription.
+The runtime policy planned in [#248](https://github.com/Uni20-dev/uni20/issues/248)
+uses `mkl_set_num_threads_local` on every layer to request a per-call count,
+normally one. For the oneTBB layer, the policy isolates the call in the
+current arena. An async call on the TBB scheduler already runs in its arena.
 A compatible oneTBB must also be on the application's runtime library path.
 
 Configure checks for the grouped and strided CBLAS batch entry points and
