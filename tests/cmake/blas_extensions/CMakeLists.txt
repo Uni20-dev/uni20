@@ -129,7 +129,7 @@ else()
     set_property(TARGET BLAS::BLAS PROPERTY INTERFACE_LINK_LIBRARIES test_provider)
   endif()
 endif()
-if(case MATCHES "^(single_release|multi_config_(auto|on))$")
+if(case MATCHES "^(single_release|single_empty|multi_config_(auto|on))$")
   set(BLA_VENDOR OpenBLAS)
   set_property(TARGET test_provider PROPERTY INTERFACE_INCLUDE_DIRECTORIES
     "$<$<CONFIG:Release>:${include_dir}>")

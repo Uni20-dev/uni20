@@ -117,10 +117,36 @@ if(POLICY CMP0200)
         "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}" "-Dvendor_policy=${policy}")
   endforeach()
 endif()
+set(blas_fixture_args "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+  "-Dtest_binary_dir=${CMAKE_CURRENT_BINARY_DIR}/blas_extensions")
+set(blas_single_generator "${CMAKE_GENERATOR}")
+set(blas_single_program "${CMAKE_MAKE_PROGRAM}")
+if(CMAKE_GENERATOR MATCHES "^Ninja")
+  set(blas_single_generator Ninja)
+  set(blas_fixture_ninja "${CMAKE_MAKE_PROGRAM}")
+else()
+  find_program(blas_fixture_ninja NAMES ninja ninja-build PATHS ENV PATH NO_DEFAULT_PATH NO_CACHE)
+  get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+  if(multi_config)
+    # Xcode has no single-config variant. Use the platform's Makefiles generator.
+    set(blas_single_generator "Unix Makefiles")
+    set(blas_single_program "")
+  endif()
+endif()
+set(blas_fixture_script "${CMAKE_CURRENT_SOURCE_DIR}/check_blas_extensions.cmake")
 add_test(NAME CMakeSubproject.blas_extensions
-  COMMAND "${CMAKE_COMMAND}" "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
-    "-Dtest_binary_dir=${CMAKE_CURRENT_BINARY_DIR}/blas_extensions"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/check_blas_extensions.cmake")
+  COMMAND "${CMAKE_COMMAND}" ${blas_fixture_args}
+    "-Dgenerator=${blas_single_generator}" "-Dmake_program=${blas_single_program}" -P "${blas_fixture_script}")
+foreach(case IN ITEMS multi_plain multi_config_auto multi_config_on)
+  set(test_name "CMakeSubproject.blas_extensions_${case}")
+  if(blas_fixture_ninja)
+    add_test(NAME ${test_name} COMMAND "${CMAKE_COMMAND}" ${blas_fixture_args} "-Dfixture_case=${case}"
+      "-Dgenerator=Ninja Multi-Config" "-Dmake_program=${blas_fixture_ninja}" -P "${blas_fixture_script}")
+  else()
+    add_test(NAME ${test_name} COMMAND sh -c "echo 'Requires Ninja Multi-Config'; exit 77")
+    set_tests_properties(${test_name} PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
+endforeach()
 add_test(NAME CMakeSubproject.blas_abi_contract
   COMMAND "${CMAKE_COMMAND}" "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
     "-Dtest_binary_dir=${CMAKE_CURRENT_BINARY_DIR}/blas_abi_contract"
