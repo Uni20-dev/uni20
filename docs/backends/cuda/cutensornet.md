@@ -7,9 +7,15 @@ tested on Volta.
 
 Each handle has a dedicated host thread. That thread selects the CUDA device,
 creates the native handle, runs its calls and destroys it. A lease can move
-between submitting threads. A call blocks its caller until the owner finishes.
-The caller receives the result or the original provider exception. A nested call on
-the same owner runs inline. A kernel can group several calls in one
+between submitting threads. The scheduler owns the calling task and the owner
+thread executes the provider call, as described in the
+[async execution policy](../../../AGENTS.md#33-asynchronous-execution-model).
+
+A submitting oneTBB worker blocks and holds its arena slot until the owner
+finishes. Suspending the task here would let the worker run another task
+while the owner is still active, increasing concurrency beyond the scheduler's
+budget. The caller receives the result or the original provider exception.
+A nested call on the same owner runs inline. A kernel can group several calls in one
 `Handle::invoke` to pay for one hand-off. The native handle passed to that
 callback is borrowed for its duration.
 
