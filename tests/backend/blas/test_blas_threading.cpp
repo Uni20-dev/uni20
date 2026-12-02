@@ -1,5 +1,9 @@
 #include <uni20/backend/blas/backend_blas.hpp>
 
+#if UNI20_BACKEND_MKL
+#include <mkl_service.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <ctime>
