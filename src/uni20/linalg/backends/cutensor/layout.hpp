@@ -40,23 +40,6 @@ template <std::size_t Rank> struct Layout
     [[nodiscard]] cutensor::TensorLayout layout() const { return {extents, strides, modes, alignment}; }
 };
 
-// Real coefficients act on the two components independently, including at nonfinite values.
-template <std::size_t N> Layout<N + 1> component_layout(Layout<N> const& source)
-{
-  Layout<N + 1> result{};
-  result.extents[0] = 2;
-  result.strides[0] = 1;
-  result.modes[0] = -1;
-  result.alignment = source.alignment;
-  for (std::size_t i = 0; i < N; ++i)
-  {
-    result.extents[i + 1] = source.extents[i];
-    result.strides[i + 1] = 2 * source.strides[i];
-    result.modes[i + 1] = source.modes[i];
-  }
-  return result;
-}
-
 template <class Spec> bool has_empty_extent(Spec const& spec)
 {
   for (std::size_t i = 0; i < Spec::rank(); ++i)

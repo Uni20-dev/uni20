@@ -55,10 +55,11 @@ the CUDA copy kernel preserves signed zero, signaling NaN payloads and
 both components of complex values.
 
 When the input and output strides order their non-singleton axes differently,
-cuTENSOR can fuse scaling with the change in storage order. It uses
-`cutensorPermute` for overwrite and `cutensorElementwiseBinaryExecute`
-for accumulation. For real coefficients on complex data, it operates on the
-two components independently. A zero input factor uses CUDA reference arithmetic
+cuTENSOR can fuse scaling with the change in storage order if the coefficient
+type matches the element type. It uses `cutensorPermute` for overwrite and
+`cutensorElementwiseBinaryExecute` for accumulation. Real-typed coefficients
+on complex tensors use the CUDA reference kernel, which scales the real and
+imaginary components independently. A zero input factor uses CUDA reference arithmetic
 so the product still observes nonfinite input values. Matching axis orders and
 provider planning declines also use the CUDA reference backend.
 

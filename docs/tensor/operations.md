@@ -426,8 +426,10 @@ The last form computes `alpha * a + beta * out`. With zero beta it overwrites
 the destination without reading its elements. With unit alpha as well, a
 same-type CUDA assignment copies the element bytes. With unit beta,
 `axpby` and `add_scaled` add directly to the destination using the CUDA
-reference kernel. Scaled overwrites and other weighted updates can use cuTENSOR
-when the input and output have different axis orders.
+reference kernel. Real-typed coefficients on complex tensors use CUDA reference
+arithmetic so each component is scaled independently. Scaled overwrites and other
+weighted updates can use cuTENSOR when the coefficient and element types match
+and the input and output have different axis orders.
 [cuTENSOR arithmetic permutations](../backends/cuda/cutensor.md#arithmetic-permutations)
 
 The Async overloads keep the same argument order and require every Tensor

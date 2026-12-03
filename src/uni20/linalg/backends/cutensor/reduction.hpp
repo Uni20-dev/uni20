@@ -22,6 +22,24 @@ template <class S> struct SumSubmission
     [[nodiscard]] bool has_work() const { return plan.plan || zero_fill; }
 };
 
+// cuTENSOR multiplies by alpha. Even (1, 0) mixes an infinite or NaN
+// component into the other component. Keep both components as independent real modes.
+template <std::size_t N> Layout<N + 1> component_layout(Layout<N> const& source)
+{
+  Layout<N + 1> result{};
+  result.extents[0] = 2;
+  result.strides[0] = 1;
+  result.modes[0] = -1;
+  result.alignment = source.alignment;
+  for (std::size_t i = 0; i < N; ++i)
+  {
+    result.extents[i + 1] = source.extents[i];
+    result.strides[i + 1] = 2 * source.strides[i];
+    result.modes[i + 1] = source.modes[i];
+  }
+  return result;
+}
+
 template <std::size_t N, std::size_t K, class Out, class In>
 KernelAttempt validate_sum(sum_reduction_op<N, K> const& op, Out const& output, In const& input)
 {

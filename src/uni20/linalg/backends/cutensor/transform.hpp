@@ -8,7 +8,8 @@ namespace uni20::linalg
 namespace detail::cutensor_backend
 {
 template <class Out, class In, class F>
-concept PermutationOperands = cuda_reference::SupportedScaleMdspecs<Out, In, F> && (Out::rank() >= 2);
+concept PermutationOperands = cuda_reference::SupportedScaleMdspecs<Out, In, F> && (Out::rank() >= 2) &&
+                              std::same_as<F, typename Out::value_type>;
 
 template <class Out, class In, class F> consteval auto permutation_acceptance()
 {
@@ -30,7 +31,9 @@ template <std::size_t N> bool changes_axis_order(Layout<N> const& in, Layout<N> 
   return false;
 }
 
-template <class Out, class In, class F> KernelAttempt arithmetic_permutation(Out& out, In& in, F alpha, F beta)
+template <class Out, class In, class F>
+  requires PermutationOperands<Out, In, F>
+KernelAttempt arithmetic_permutation(Out& out, In& in, F alpha, F beta)
 {
   // The reference copy preserves every bit at unit scale. A zero alpha still
   // multiplies each input in Uni20, whereas cuTENSOR would skip reading it.
@@ -48,13 +51,7 @@ template <class Out, class In, class F> KernelAttempt arithmetic_permutation(Out
   d.modes = a.modes;
   auto mode = beta == F{} ? cutensor::PermutationMode::overwrite : cutensor::PermutationMode::accumulate;
   auto& resources = dst.buffer().resources();
-  auto plan = [&] {
-    if constexpr (Complex<typename Out::value_type> && !Complex<F>)
-      return cutensor::prepare_permutation(resources, cutensor::data_type<F>(), component_layout(a).layout(),
-                                           component_layout(d).layout(), mode);
-    else
-      return cutensor::prepare_permutation(resources, cutensor::data_type<F>(), a.layout(), d.layout(), mode);
-  }();
+  auto plan = cutensor::prepare_permutation(resources, cutensor::data_type<F>(), a.layout(), d.layout(), mode);
   if (!plan.plan) return KernelAttempt::unsupported_instance;
 
   auto stream = resources.streams().acquire();
