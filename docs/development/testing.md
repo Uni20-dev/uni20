@@ -45,15 +45,18 @@ GPU, MPI, or macOS validation from a Linux CPU run.
 
 ## Required CI checks on main
 
-In the `protect_main` ruleset, require the GitHub Actions check `CI result`
-and the `local-ci/<profile>` commit status for each required project-ci profile.
-Use the bare job name `CI result` in the ruleset search. GitHub shows the
-workflow name `CI` alongside the job in the PR interface. The separate Docs PR
-workflow publishes `Validate Doxygen`, which has its own required check.
+The `protect_main` ruleset requires three checks:
 
-When migrating the ruleset, wait until GitHub has reported `CI result` on the
-merged workflow, then replace the individual CI build job requirements with
-that check. Keep the local profiles and `Validate Doxygen` required.
+- `local-ci`, project-ci's aggregate commit status over its configured profiles;
+- the GitHub Actions check `CI result`;
+- `Validate Doxygen`, published by the separate Docs PR workflow.
+
+Use bare job names such as `CI result` in the ruleset search. GitHub shows the
+workflow name `CI` beside the job in the PR interface.
+
+The Docs PR workflow runs for every pull request, including one stacked on
+another PR's branch. The CI workflow runs only for pull requests based on
+`main`.
 Add each new CI job to the aggregate job's `needs` list so its failures reach
 the required check.
 
