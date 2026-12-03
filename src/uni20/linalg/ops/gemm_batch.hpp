@@ -98,22 +98,32 @@ KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_
   return KernelAttempt::success;
 }
 
+namespace detail::gemm_batch
+{
+// Retain the caller's backend values for both native batches and ordinary GEMM fallbacks.
+template <class NativeSelector, class GemmSelector>
+auto make_selector(NativeSelector native_selector, GemmSelector gemm_selector)
+{
+  auto native = normalize_backend_selector(std::move(native_selector));
+  auto gemms = normalize_backend_selector(std::move(gemm_selector));
+  return std::apply(
+      [&](auto... batch) {
+        return std::apply(
+            [&](auto... gemm) {
+              return backend_list{std::move(batch)..., PortableGemmBatchBackend{std::move(gemm)}...};
+            },
+            std::move(gemms.entries));
+      },
+      std::move(native.entries));
+}
+} // namespace detail::gemm_batch
+
 /// \brief Try whole-batch backends first, then the selected GEMM backends one batch at a time.
 template <class Storage> struct backend_selector_default<gemm_batch_op, Storage>
 {
     template <class Selector> static auto select(gemm_batch_op const&, Selector selector)
     {
-      auto native = normalize_backend_selector(std::move(selector));
-      auto gemms = normalize_backend_selector(select_backend_for_storage<Storage>(gemm_op{}));
-      return std::apply(
-          [&](auto... batch) {
-            return std::apply(
-                [&](auto... gemm) {
-                  return backend_list{std::move(batch)..., PortableGemmBatchBackend{std::move(gemm)}...};
-                },
-                std::move(gemms.entries));
-          },
-          std::move(native.entries));
+      return detail::gemm_batch::make_selector(std::move(selector), select_backend_for_storage<Storage>(gemm_op{}));
     }
 };
 } // namespace uni20::linalg

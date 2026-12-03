@@ -108,16 +108,24 @@ An extent-one axis never blocks group merging because its reported stride is
 unobservable; the merged group retains the non-singleton axis's strides.
 Nonmergeable groups cleanly fall through to the next contraction backend.
 
-`LoopedGemmContractionBackend` handles the next no-copy case. After joint
-stride merging, exactly one of M or N may retain two descriptors while the
-other groups contain at most one. The backend chooses one residual descriptor
-as an outer loop and projects the other dimensions to rank-two mdspecs. Each
-iteration advances copied operand metadata to a disjoint output slice and
-dispatches `gemm_op` through the retained execution selector. Immediate
-mdspans advance through their accessor offset policy; deferred descriptors must
-provide `offset_by`, which preserves storage identity for later acquisition.
-K is deliberately not looped in this checkpoint, so every slice uses the
-original `beta` and no partial K accumulation state is required.
+`LoopedGemmContractionBackend` projects one M group and one N group to matrix
+dimensions. It chooses the largest eligible matrix area, breaking ties in
+favor of fewer batch submissions. The remaining free indices form a single
+`gemm_batch_op` when their output, left and right strides admit a common
+linearization. Otherwise the backend submits a regular batch for each tuple
+of the remaining outer indices. The contracted dimensions must merge to a
+single K group. Each product writes a disjoint slice with the original
+`beta`, even when the output matrices interleave in memory. A zero input
+batch stride reuses that matrix in every product.
+
+For example, the column-major HOTRG contraction `ursbk,sbqd -> urkqd`
+batches over `k`, shares the right operand, and retains `(u,r)` and `(q,d)`
+as the matrix dimensions. BlockTensor contractions can use this lowering
+within each dense sector contribution. The symmetry worklist still determines
+which block keys contract and which output block receives each contribution.
+
+Immediate mdspans advance through their accessor offset policy. Deferred
+descriptors use `offset_by` to preserve storage identity for acquisition.
 
 Both GEMM planners currently require each projected rank-two operand to have
 strictly positive strides and expose a unit-stride axis. Negative strides need
@@ -147,7 +155,7 @@ algorithm. Backends may implement the following hierarchy:
 | Generic indexed loop | Correctness path for arbitrary mappings and compatible accessors. | Implemented by `CpuReferenceBackend`. |
 | Stride-grouped reference loop | Reduce mapping arithmetic for default-accessor strided views using merged M/N/K groups. | Existing historical code; not yet integrated into dispatch. |
 | Direct GEMM | Collapse M, N, and K groups and dispatch one rank-two GEMM through the storage-selected execution backends. | Implemented by `DirectGemmContractionBackend`. |
-| Looped GEMM | Loop over one residual M or N descriptor around rank-two GEMM dispatches. | Implemented by `LoopedGemmContractionBackend`; multiple residual dimensions and residual K remain planned. |
+| Looped GEMM | Batch disjoint rank-two products over residual free indices. | Implemented by `LoopedGemmContractionBackend` for jointly mergeable K. |
 | cuTENSOR | Contract directly from CUDA operand strides and paired mode labels. | Available with `UNI20_BACKEND_CUTENSOR=ON`. |
 | Pack-GEMM-unpack | Materialize favorable grouped layouts when packing cost is justified. | Planned; requires temporary-storage and cost policy. |
 
@@ -160,7 +168,7 @@ Direct, looped, and packed implementations are ordinary backends that only
 implement `contract_op`. They form an operation-specific selector axis rather
 than permanent entries in every storage policy's general backend list.
 `backend_selector_default<contract_op<...>, StoragePolicy>` installs the direct
-and looped backends with copies of the storage selector they use for `gemm_op`,
+and looped backends with the storage selector for nested GEMM and GEMM-batch dispatch,
 then appends the original storage-selector entries as outer contraction
 fallbacks. Host vector storage therefore reaches the CPU reference contraction
 when GEMM strategies decline. For CUDA storage with cuTENSOR enabled, the
@@ -184,7 +192,5 @@ The next operation-level additions are:
 
 1. A replaceable-output overwrite operation distinct from fixed-output
    contraction.
-2. Multiple residual M/N dimensions, residual-K accumulation, and batched GEMM
-   contraction plans.
-3. BlockTensor lowering in which symmetry-aware worklists submit these dense
-   contractions without erasing block keys or leg metadata.
+2. Residual-K accumulation across multiple contracted stride groups.
+3. Batch compatible contributions across distinct BlockTensor worklist entries.

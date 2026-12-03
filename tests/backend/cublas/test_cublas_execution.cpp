@@ -20,6 +20,7 @@
 
 #include "../../linalg/gemm_conformance.hpp"
 #include "../../linalg/gemm_batch_cases.hpp"
+#include "../../linalg/hotrg_middle_contraction_case.hpp"
 
 #include <cuda_runtime_api.h>
 #include <gtest/gtest.h>
@@ -1380,6 +1381,30 @@ TEST_F(CublasExecutionTest, InnerProductDeclinesDifferentLogicalStorageOrders)
                                       lhs_span, rhs_span),
             uni20::linalg::KernelAttempt::unsupported_layout);
   EXPECT_DOUBLE_EQ(output, 17.0);
+}
+
+TEST_F(CublasExecutionTest, HotrgMiddleUsesOneCublasBatchWithInterleavedOutput)
+{
+  uni20::test::HotrgMiddleContractionCase data;
+  constexpr auto n = data.n;
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(device_), .stream_count = 1});
+  uni20::CudaTensor<double, 5, uni20::ColumnMajor> lhs(resources, n, n, n, n, n), output(resources, n, n, n, n, n);
+  uni20::CudaTensor<double, 4, uni20::ColumnMajor> rhs(resources, n, n, n, n);
+  auto values = [](auto const& tensor) {
+    return std::span<double const>{tensor.data(), static_cast<std::size_t>(tensor.size())};
+  };
+  upload_tensor(lhs, values(data.lhs));
+  upload_tensor(rhs, values(data.rhs));
+  upload_tensor(output, values(data.output));
+
+  namespace diagnostics = uni20::linalg::dispatch_diagnostics;
+  std::vector<diagnostics::event> events;
+  diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
+  uni20::linalg::contract(uni20::linalg::LoopedGemmContractionBackend{uni20::linalg::CublasBackend{}}, output, 2., lhs,
+                          rhs, data.axes, 3.);
+  EXPECT_EQ(selected_backend(events, "gemm_batch"), "cublas");
+  EXPECT_EQ(events.size(), 2);
+  EXPECT_TRUE(std::ranges::equal(download_tensor(output), values(data.expected)));
 }
 
 } // namespace
