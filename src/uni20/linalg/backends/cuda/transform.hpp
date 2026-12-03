@@ -7,6 +7,7 @@
  */
 
 #include <uni20/backend/cuda/buffer.hpp>
+#include <uni20/linalg/backends/cuda/copy.hpp>
 #include <uni20/linalg/backends/cuda/elementwise_arithmetic.hpp>
 #include <uni20/linalg/backends/cuda/elementwise_scale.hpp>
 #include <uni20/linalg/backends/cuda/mdspec_traits.hpp>
@@ -525,6 +526,13 @@ template <class Factor, class OutputMdspec, class InputMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_op<scale<Factor>> const& operation, OutputMdspec& output,
                          InputMdspec& input)
 {
+  if (operation.function.factor == Factor{1})
+  {
+    auto const& src = input.data_descriptor();
+    auto const& dst = output.data_descriptor();
+    if (src && dst && src.buffer().device() != dst.buffer().device()) return KernelAttempt::incompatible_devices;
+    return try_kernel(CudaReferenceBackend{}, copy_op{}, output, input);
+  }
   auto preparation = detail::cuda_reference::prepare_scale(output, input, operation.function.factor);
   if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
   detail::cuda_reference::execute_scale(preparation);
@@ -621,4 +629,29 @@ KernelAttempt try_kernel(CudaReferenceBackend, transform_inplace_op<add_scaled<F
   return KernelAttempt::success;
 }
 
+template <class Factor, class Out, class In>
+consteval auto kernel_accepts_types(CudaReferenceBackend, transform_inplace_op<axpby<Factor>> const&, Out&, In&)
+{
+  if constexpr (detail::cuda_reference::SupportedAddScaledMdspecs<Out, In, Factor>)
+    return kernel_types_maybe;
+  else
+    return kernel_types_no;
+}
+
+template <class Factor, class Out, class In>
+KernelAttempt try_kernel(CudaReferenceBackend backend, transform_inplace_op<axpby<Factor>> const& op, Out& out, In& in)
+{
+  auto const [alpha, beta] = op.function;
+  if (beta == Factor{}) return try_kernel(backend, transform_op{scale{alpha}}, out, in);
+  if (beta == Factor{1}) return try_kernel(backend, transform_inplace_op{add_scaled{alpha}}, out, in);
+  using namespace detail::cuda_reference;
+  using S = typename Out::value_type;
+  auto plan = prepare_overwrite_transform(InplaceBinaryPlan<S>{}, out, in);
+  if (!kernel_attempt_succeeded(plan.attempt)) return plan.attempt;
+  execute_overwrite_transform(plan, [&](S* dest, auto const& src, cudaStream_t stream, int device) {
+    plan.elementwise_plan.visit(
+        [&](auto const& strides) { enqueue_elementwise_axpby(dest, src[0], op.function, strides, stream, device); });
+  });
+  return KernelAttempt::success;
+}
 } // namespace uni20::linalg

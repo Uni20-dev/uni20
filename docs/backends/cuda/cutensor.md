@@ -1,9 +1,10 @@
-# cuTENSOR contractions and reductions
+# cuTENSOR contractions, reductions and arithmetic permutations
 
 Enable `UNI20_ENABLE_CUDA=ON` and `UNI20_BACKEND_CUTENSOR=ON` to add cuTENSOR
-to the CUDA selectors for `linalg::contract` and tensor-valued `sum`. cuTENSOR is optional and independent
-of cuBLAS and cuSOLVER. Configuration checks the 2.x header version and links a
-probe for the contraction and reduction APIs. Set `CUTENSOR_ROOT` for an unpacked
+to the CUDA selectors for contractions, tensor-valued sums and arithmetic permutations.
+cuTENSOR is optional and independent of cuBLAS and cuSOLVER. Configuration
+checks the 2.x header version and links a probe for the contraction, reduction,
+permutation and elementwise binary APIs. Set `CUTENSOR_ROOT` for an unpacked
 installation. CUDA-major-specific library directories support installations
 with both CUDA 12 and CUDA 13 packages.
 
@@ -40,6 +41,23 @@ Materializing a `permute` view uses the CUDA copy backend, which preserves each
 element's bytes, including signaling NaNs. The numerical `cutensorPermute`
 operation scales its input and can quiet a signaling NaN even at unit scale.
 [NVIDIA permutation API](https://docs.nvidia.com/cuda/cutensor/2.2.0/api/cutensor.html#cutensorpermute)
+
+## Arithmetic permutations
+
+An overwrite with `scale` computes `B = alpha * P(A)`. An update with
+`axpby` computes `B = alpha * P(A) + beta * B`. `add_scaled` is the
+update with unit beta. A zero beta overwrites the destination, including
+when its previous elements contain NaNs. With unit alpha and zero beta,
+the CUDA copy kernel preserves signed zero, signaling NaN payloads and
+both components of complex values.
+
+When the input and output strides order their non-singleton axes differently,
+cuTENSOR can fuse scaling with the change in storage order. It uses
+`cutensorPermute` for overwrite and `cutensorElementwiseBinaryExecute`
+for accumulation. For real coefficients on complex data, it operates on the
+two components independently. A zero input factor uses CUDA reference arithmetic
+so the product still observes nonfinite input values. Matching axis orders and
+provider planning declines also use the CUDA reference backend.
 
 ## Plan ownership and concurrency
 

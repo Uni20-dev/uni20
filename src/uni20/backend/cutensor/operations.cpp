@@ -152,6 +152,36 @@ Plan prepare(cuda::DeviceResources& resources, cutensorDataType_t type, TensorLa
       });
 }
 
+Plan prepare_permutation(cuda::DeviceResources& resources, cutensorDataType_t type, TensorLayout input,
+                         TensorLayout output, PermutationMode mode)
+{
+  return prepare_plan(
+      resources, type, std::array{input, output}, [&](auto handle, Operation& op, auto const& tensors, auto compute) {
+        auto const& [a, d] = tensors;
+        if (mode == PermutationMode::overwrite)
+          return supported(cutensorCreatePermutation(handle, &op.value, a.value, input.modes.data(),
+                                                     CUTENSOR_OP_IDENTITY, d.value, output.modes.data(), compute),
+                           "cutensorCreatePermutation");
+        return supported(cutensorCreateElementwiseBinary(handle, &op.value, a.value, input.modes.data(),
+                                                         CUTENSOR_OP_IDENTITY, d.value, output.modes.data(),
+                                                         CUTENSOR_OP_IDENTITY, d.value, output.modes.data(),
+                                                         CUTENSOR_OP_ADD, compute),
+                         "cutensorCreateElementwiseBinary");
+      });
+}
+
+void permute(Plan const& plan, cuda::Stream const& stream, void const* alpha, void const* input, void const* beta,
+             void* output)
+{
+  if (beta)
+    check(cutensorElementwiseBinaryExecute(plan.handle, plan.plan.get(), alpha, input, beta, output, output,
+                                           stream.native_handle()),
+          "cutensorElementwiseBinaryExecute");
+  else
+    check(cutensorPermute(plan.handle, plan.plan.get(), alpha, input, output, stream.native_handle()),
+          "cutensorPermute");
+}
+
 void reduce(Plan const& plan, cuda::Stream const& stream, void const* one, void const* input, void const* zero,
             void* output, void* workspace)
 {

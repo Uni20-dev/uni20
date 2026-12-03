@@ -194,6 +194,14 @@ void enqueue_elementwise_inplace_binary(Scalar* output, Scalar const* input, Fun
   enqueue_elementwise_inplace_binary_impl(output, input, function, plan, stream, device);
 }
 
+template <class Scalar, class Factor, class Plan>
+void enqueue_elementwise_axpby(Scalar* output, Scalar const* input, axpby<Factor> op, Plan const& plan,
+                               cudaStream_t stream, int device)
+{
+  auto device_op = axpby{to_cuda_execution_value(op.alpha), to_cuda_execution_value(op.beta)};
+  enqueue_elementwise_inplace_binary_impl(output, input, device_op, plan, stream, device);
+}
+
 template <class Scalar, class Factor>
 void enqueue_elementwise_add_scaled(Scalar* output, Scalar const* input, Factor factor,
                                     ElementwiseInplaceBinaryPlan32 const& plan, cudaStream_t stream, int device)
@@ -399,20 +407,24 @@ UNI20_INSTANTIATE_INPLACE_SCALE(uni20::cdouble, uni20::cdouble);
 
 #undef UNI20_INSTANTIATE_INPLACE_SCALE
 
-#define UNI20_INSTANTIATE_ADD_SCALED(Scalar, Factor)                                                                   \
+#define UNI20_INSTANTIATE_WEIGHTED_UPDATES(Scalar, Factor)                                                             \
+  template void enqueue_elementwise_axpby(Scalar*, Scalar const*, axpby<Factor>,                                       \
+                                          ElementwiseInplaceBinaryPlan32 const&, cudaStream_t, int);                   \
+  template void enqueue_elementwise_axpby(Scalar*, Scalar const*, axpby<Factor>,                                       \
+                                          ElementwiseInplaceBinaryPlan64 const&, cudaStream_t, int);                   \
   template void enqueue_elementwise_add_scaled(Scalar*, Scalar const*, Factor, ElementwiseInplaceBinaryPlan32 const&,  \
                                                cudaStream_t, int);                                                     \
   template void enqueue_elementwise_add_scaled(Scalar*, Scalar const*, Factor, ElementwiseInplaceBinaryPlan64 const&,  \
                                                cudaStream_t, int)
 
-UNI20_INSTANTIATE_ADD_SCALED(float, float);
-UNI20_INSTANTIATE_ADD_SCALED(double, double);
-UNI20_INSTANTIATE_ADD_SCALED(uni20::cfloat, float);
-UNI20_INSTANTIATE_ADD_SCALED(uni20::cfloat, uni20::cfloat);
-UNI20_INSTANTIATE_ADD_SCALED(uni20::cdouble, double);
-UNI20_INSTANTIATE_ADD_SCALED(uni20::cdouble, uni20::cdouble);
+UNI20_INSTANTIATE_WEIGHTED_UPDATES(float, float);
+UNI20_INSTANTIATE_WEIGHTED_UPDATES(double, double);
+UNI20_INSTANTIATE_WEIGHTED_UPDATES(uni20::cfloat, float);
+UNI20_INSTANTIATE_WEIGHTED_UPDATES(uni20::cfloat, uni20::cfloat);
+UNI20_INSTANTIATE_WEIGHTED_UPDATES(uni20::cdouble, double);
+UNI20_INSTANTIATE_WEIGHTED_UPDATES(uni20::cdouble, uni20::cdouble);
 
-#undef UNI20_INSTANTIATE_ADD_SCALED
+#undef UNI20_INSTANTIATE_WEIGHTED_UPDATES
 
 #define UNI20_INSTANTIATE_UNARY(Function, Scalar)                                                                      \
   template void enqueue_elementwise_unary(Scalar*, Scalar const*, Function, ElementwiseUnaryPlan32 const&,             \

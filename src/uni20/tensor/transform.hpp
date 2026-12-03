@@ -21,6 +21,10 @@
 #include <uni20/linalg/backends/cuda/transform.hpp>
 #endif
 
+#if UNI20_BACKEND_CUTENSOR
+#include <uni20/linalg/backends/cutensor/transform.hpp>
+#endif
+
 #include <cstddef>
 #include <tuple>
 #include <type_traits>
