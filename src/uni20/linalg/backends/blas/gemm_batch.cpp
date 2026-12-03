@@ -80,19 +80,28 @@ template <class S> auto grouped_gemm()
     return cblas_zgemm_batch;
 }
 #endif
-// Minimum of M, N and K. An empty threshold keeps the prepared GEMM loop.
+
+struct BatchCrossover
+{
+    blas_int min_dimension;
+    std::size_t min_count;
+};
+
+// An empty threshold keeps the prepared GEMM loop.
 // Recalibrate with uni20_blas_batch_benchmarks when upgrading a provider.
-template <class S> constexpr std::optional<blas_int> batch_crossover([[maybe_unused]] GemmBatchCall path)
+template <class S> constexpr std::optional<BatchCrossover> batch_crossover([[maybe_unused]] GemmBatchCall path)
 {
 #if UNI20_BACKEND_MKL
-  // Polaron, oneMKL 2024.0, TBB and sequential. Grouped wins from 4,
-  // while tightly packed strided batches first show a common gain at 8.
-  return path == GemmBatchCall::strided ? 8 : 4;
+  // Polaron, oneMKL 2024.0, TBB and sequential. At dimension 8 the median
+  // loop/strided ratio was 0.69-0.81 at count two and 1.03-1.10 at six.
+  // At dimension 4 the loop/grouped ratio reached 1.04-1.13 at count four.
+  if (path == GemmBatchCall::strided) return BatchCrossover{.min_dimension = 8, .min_count = 6};
+  return BatchCrossover{.min_dimension = 4, .min_count = 4};
 #elif UNI20_BACKEND_BLIS
-  // Fracton, AOCL 6.0. Only DGEMM showed a repeatable grouped advantage,
-  // starting at 128 for both packed and HOTRG layouts.
+  // Fracton, AOCL 6.0. Only DGEMM showed a repeatable grouped advantage.
+  // At dimension 128 and count two, loop/grouped was 1.03-1.04 across layouts.
   if constexpr (std::same_as<S, double>)
-    if (path == GemmBatchCall::grouped) return 128;
+    if (path == GemmBatchCall::grouped) return BatchCrossover{.min_dimension = 128, .min_count = 2};
 #endif
   // OpenBLAS 0.3.32 on Fracton failed both numerical probes. A version
   // that passes can exercise either native path in the calibration benchmark.
@@ -126,7 +135,8 @@ GemmBatchCall try_native_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> co
   else
   {
     auto const threshold = batch_crossover<S>(path);
-    if (!threshold || std::min({m, n, k}) < *threshold) return GemmBatchCall::loop;
+    if (!threshold || batch.count < threshold->min_count || std::min({m, n, k}) < threshold->min_dimension)
+      return GemmBatchCall::loop;
   }
 #if UNI20_BACKEND_BLIS
   // Grouped CBLAS has no per-call rntm_t. Preserve the one-thread policy by

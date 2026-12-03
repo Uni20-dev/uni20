@@ -33,14 +33,18 @@ struct Case
     }
 };
 
+inline constexpr Case packed_above_crossover{"packed above MKL crossover", {8, 99, 110, 90}, 9, 10, 11, 9};
+
 inline constexpr Case cases[] = {
     {"packed", {3, 6, 12, 8}, 2, 4, 3, 2},
     {"row-major packed", {3, 6, 12, 8}, 2, 4, 3, 4, true},
+    packed_above_crossover,
+    {"row-major packed above MKL crossover", {8, 99, 110, 90}, 9, 10, 11, 10, true},
     {"single matrix", {1, 0, 0, 0}, 2, 4, 3, 2},
     {"shared lhs", {3, 0, 12, 8}, 2, 4, 3, 2},
     {"row-major shared rhs", {3, 6, 0, 8}, 2, 4, 3, 4, true},
-    {"HOTRG", {3, 81, 0, 9}, 9, 9, 9, 27},
-    {"interleaved output", {3, 81, 81, 9}, 9, 9, 9, 27},
+    {"HOTRG", {8, 81, 0, 9}, 9, 9, 9, 72},
+    {"interleaved output", {8, 81, 81, 9}, 9, 9, 9, 72},
     {"padded output", {2, 6, 12, 20}, 2, 4, 3, 5, false, 0},
     {"empty batch", {0, 6, 12, 8}, 2, 4, 3, 2},
     {"zero inner", {3, 9, 7, 8}, 2, 4, 0, 2},

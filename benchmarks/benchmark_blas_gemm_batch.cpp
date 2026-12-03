@@ -75,7 +75,7 @@ template <class S> void register_cases(std::string scalar)
   // Compare paths consecutively for each shape so that host load and clock
   // changes across a long sweep affect both sides of a comparison similarly.
   for (int n : {4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512})
-    for (int count : {2, 8, 16})
+    for (int count : {2, 3, 4, 5, 6, 8, 16})
       for (bool hotrg : {false, true})
       {
         auto add = [&](char const* name, GemmBatchCall path) {
