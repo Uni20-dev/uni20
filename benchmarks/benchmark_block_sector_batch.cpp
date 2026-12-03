@@ -43,7 +43,7 @@ void PermutedBlockSectors(benchmark::State& state)
   async::TbbScheduler scheduler{static_cast<int>(state.range(3))};
   async::ScopedScheduler scoped(&scheduler);
   auto out = contract<2, 0, ParallelPackedSparseBlockStorage<>>(left, b);
-  if (out.stored_block_count() != count || out.block_by_ordinal(count - 1)[2, 1, 3] != 0.125 * dim)
+  if (out.stored_block_count() != count || out.block_by_ordinal(count - 1)[0, 0, 0] != 0.125 * dim)
   {
     state.SkipWithError("incorrect sector contraction");
     return;
