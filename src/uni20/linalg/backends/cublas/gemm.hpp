@@ -7,6 +7,7 @@
  */
 
 #include <uni20/linalg/backends/cublas/detail/gemm.hpp>
+#include <uni20/linalg/backends/cuda/product_output.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/matrix_product_shape.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -18,21 +19,6 @@
 
 namespace uni20::linalg
 {
-namespace detail::cublas_backend
-{
-
-template <uni20::MdspecLike Mdspan> [[nodiscard]] uni20::cuda::Device span_device(Mdspan const& span)
-{
-  return blas::detail::span_data(span).buffer().device();
-}
-
-[[nodiscard]] inline bool product_output_is_empty(detail::matrix_product_extents const& shape) noexcept
-{
-  return shape.extent(0) == 0 || shape.extent(1) == 0;
-}
-
-} // namespace detail::cublas_backend
-
 /// \brief Report cuBLAS eligibility for normalized mdspec GEMM operands.
 template <uni20::MutableRankedMdspecLike<2> OutputMdspan, class Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
           uni20::RankedMdspecLike<2> RhsMdspan>
@@ -71,25 +57,8 @@ template <class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
 KernelAttempt try_kernel(CublasBackend, assign_product_op const&, OutputTensor& output, Scalar alpha, LhsMdspan& lhs,
                          RhsMdspan& rhs)
 {
-  auto const shape = detail::matrix_product_shape(lhs, rhs);
-  bool const output_is_empty = detail::cublas_backend::product_output_is_empty(shape);
-  auto const lhs_device = detail::cublas_backend::span_device(lhs);
-  if (!output_is_empty && detail::cublas_backend::span_device(rhs) != lhs_device)
-    return KernelAttempt::incompatible_devices;
-
-  if constexpr (requires { uni20::prepare_output(output, shape, lhs_device); })
-  {
-    uni20::prepare_output(output, shape, lhs_device);
-  }
-  else if (!uni20::tensor_extents_equal(output.extents(), shape))
-  {
-    return KernelAttempt::unsupported_shape;
-  }
-
-  auto output_span = uni20::mdspec_of(output);
-  if (!output_is_empty && detail::cublas_backend::span_device(output_span) != lhs_device)
-    return KernelAttempt::incompatible_devices;
-  return detail::cublas_backend::try_gemm(output_span, alpha, lhs, rhs, Scalar{});
+  return detail::with_cuda_product_output(
+      output, lhs, rhs, [&](auto& c) { return detail::cublas_backend::try_gemm(c, alpha, lhs, rhs, Scalar{}); });
 }
 
 /// \brief Report cuBLAS eligibility for a deferred Tensor matrix-product output.
@@ -112,15 +81,9 @@ template <class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
 KernelAttempt try_kernel(CublasBackend, assign_product_op const&, async::shared_storage<OutputTensor>& output_storage,
                          Scalar alpha, LhsMdspan& lhs, RhsMdspan& rhs)
 {
-  auto const shape = detail::matrix_product_shape(lhs, rhs);
-  bool const output_is_empty = detail::cublas_backend::product_output_is_empty(shape);
-  auto const lhs_device = detail::cublas_backend::span_device(lhs);
-  if (!output_is_empty && detail::cublas_backend::span_device(rhs) != lhs_device)
-    return KernelAttempt::incompatible_devices;
-
-  auto& output = uni20::prepare_output(output_storage, shape, lhs_device);
-  auto output_span = uni20::mdspec_of(output);
-  return detail::cublas_backend::try_gemm(output_span, alpha, lhs, rhs, Scalar{});
+  return detail::with_cuda_product_output(output_storage, lhs, rhs, [&](auto& c) {
+    return detail::cublas_backend::try_gemm(c, alpha, lhs, rhs, Scalar{});
+  });
 }
 
 } // namespace uni20::linalg

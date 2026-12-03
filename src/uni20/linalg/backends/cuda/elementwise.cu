@@ -63,13 +63,6 @@ void enqueue_elementwise_unary_impl(Scalar* output, Scalar const* input, Operati
                                    ElementwiseOperand{input, input_accessor{}});
 }
 
-template <class Value> [[nodiscard]] auto to_cuda_execution_value(Value value) { return value; }
-
-template <class Real> [[nodiscard]] auto to_cuda_execution_value(uni20::detail::standard_complex<Real> const& value)
-{
-  return ::cuda::std::complex<Real>{value.real(), value.imag()};
-}
-
 template <class Scalar, class Plan>
 void enqueue_elementwise_fill_impl(Scalar* output, Scalar value, Plan const& plan, cudaStream_t stream, int device)
 {

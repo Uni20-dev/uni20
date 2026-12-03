@@ -143,11 +143,10 @@ For GEMM this lowering is reached through the Async Tensor API:
 uni20::linalg::assign_product(output, lhs, rhs, 1.0F);
 ```
 
-The Async front end schedules a `CudaTask`, resolves the Tensor device after
-its epochs are ready, and awaits a cuBLAS handle-plus-stream lease. The backend
-then validates layouts and devices, opens one write access and two read
-accesses, and calls cuBLAS. Resource exhaustion suspends the CUDA task rather
-than blocking a scheduler participant.
+Once the Tensor epochs are ready, the selected GEMM backend checks the operands.
+For submission, cuBLAS awaits a handle and stream. The CUDA reference kernel
+needs only a stream. Both backends acquire synchronized access to the buffers
+they use on that stream.
 
 ## Submitting Work
 
@@ -338,16 +337,18 @@ then use the same `read_synchronized_with()` and
 
 ## Current Boundary
 
-The implemented boundary includes low-level allocation, stream, completion,
-and access semantics; CUDA Tensor storage descriptors; contiguous host/device,
-device/host, device/device, and peer transfer; and both direct and
-coroutine-aware Tensor-to-cuBLAS matrix-product lowering. GEMM is currently
-provider-backed rather than a native Uni20 CUDA kernel. Direct dispatch may
-block during resource admission; coroutine dispatch awaits the same resources
-before entering the non-suspending backend leaf.
+CUDA buffers support allocation, streams, completion tracking, synchronized
+access, and Tensor storage descriptors. They support contiguous transfers
+between host and device, within a device, and between peer devices.
 
-General CUDA Tensor operation coverage, native Uni20 CUDA kernels, and automatic
-storage-driven CUDA scheduler selection are not yet implemented.
+CUDA GEMM tries cuBLAS first when enabled. Uni20's CUDA reference kernel
+handles supported strides and input conjugations directly on the device when
+cuBLAS is disabled or declines the operands. Direct dispatch may block for
+resources. Coroutine dispatch awaits them before submission.
+See [GEMM provider coverage](kernel_dispatch.md#gemm-provider-coverage).
+
+Broader CUDA Tensor operation coverage and automatic storage-driven CUDA
+scheduler selection remain future work.
 
 For the exact completion-ledger and failure contract, see [CUDA Buffer
 Completion Lowering](epoch_design_draft.md). For stream ownership and error

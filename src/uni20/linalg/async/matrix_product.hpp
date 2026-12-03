@@ -16,6 +16,10 @@
 #include <uni20/linalg/ops/matrix_product.hpp>
 #include <uni20/tensor/output.hpp>
 
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/backends/cuda/gemm_task.hpp>
+#endif
+
 #if UNI20_BACKEND_CUBLAS
 #include <uni20/linalg/backends/cublas/gemm_task.hpp>
 #endif

@@ -408,6 +408,14 @@ A completed success represents an operation that is already finished, such as a
 zero-size output. A deferred success commits the backend when the task is awaited;
 failures after that point are terminal and must not trigger fallback.
 
+An async backend that must allocate a replaceable output before checking its
+layout can also define `try_make_output_preparation_task(backend, operation, args...)`.
+It returns an optional task. Dispatch awaits an engaged task before calling
+that backend's ordinary task factory. The preparation may construct or resize
+only outputs the operation declares replaceable. The usual clean-decline
+contract then applies to the prepared operands. Preparation and execution
+follow the [async operand and execution lease order](../async/kernel_authoring.md#lease-order).
+
 Backends without `try_make_kernel_task` are invoked through their ordinary `try_kernel`
 implementation on the current scheduler thread.
 

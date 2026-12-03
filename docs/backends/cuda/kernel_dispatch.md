@@ -137,6 +137,29 @@ task that suspends for the execution lease before invoking the prepared cuBLAS
 leaf. Backends without this optional hook use their ordinary blocking
 `try_kernel` implementation directly inside the dispatch coroutine.
 
+### GEMM provider coverage
+
+For single-device matrices, `gemm` computes
+`C = alpha * A * B + beta * C`. CUDA storage tries cuBLAS first when enabled.
+It handles provider-compatible row-major, column-major and padded matrices,
+including a zero inner dimension. When the strides or conjugations cannot be
+expressed by a cuBLAS call, the CUDA reference kernel computes the product on
+the original device buffers. A failure after provider submission is terminal.
+
+The reference kernel supports affine rank-two views of `float`, `double`,
+`uni20::cfloat` and `uni20::cdouble`. Each input can use the CUDA pointer
+accessor or its conjugating wrapper. The output needs a writable CUDA pointer
+accessor and a unique mapping. The kernel accounts for each view's offset and
+both signed strides. Disjoint views can share one buffer. When the output and
+an input share a buffer, the reference kernel uses its exclusive write access
+for both views. Overlapping output and input elements violate the GEMM
+precondition.
+
+An empty output requires no stream. When the inner dimension or `alpha` is
+zero, the reference path needs only the output. It fills zeros for `beta == 0`,
+returns immediately for `beta == 1`, and scales the output for other values.
+For an ordinary product, `beta == 0` also avoids reading the old output.
+
 ## Per-Device Resources
 
 The scoped process-wide `cuda::Runtime` owns one canonical

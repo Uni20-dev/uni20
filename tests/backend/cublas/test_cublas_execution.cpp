@@ -170,6 +170,10 @@ concept cublas_gemm_accepts_input_accessor =
 
 static_assert(cublas_gemm_accepts_input_accessor<readable_cuda_span>);
 static_assert(!cublas_gemm_accepts_input_accessor<unrecognized_cuda_span>);
+static_assert(uni20::linalg::probe_dispatch_kernel_types<uni20::linalg::CudaReferenceBackend, uni20::linalg::gemm_op,
+                                                         writable_cuda_span&, double, unrecognized_cuda_span&,
+                                                         readable_cuda_span&, double>() ==
+              uni20::linalg::KernelTypeAcceptance::no);
 
 class CublasExecutionTest : public ::testing::Test {
   protected:
@@ -190,7 +194,7 @@ class CublasExecutionTest : public ::testing::Test {
 
 class CudaGemmPlatform {
   public:
-    static constexpr std::size_t expected_backend_candidates = 1;
+    static constexpr std::size_t expected_backend_candidates = 2;
 
     explicit CudaGemmPlatform(int device) : resources_({.device = uni20::cuda::Device::get(device), .stream_count = 2})
     {}
@@ -1141,7 +1145,7 @@ TEST_F(CublasExecutionTest, TensorGemmRejectsExactOutputInputAlias)
         uni20::CudaMatrix<double> rhs(resources, 2, 2);
         uni20::linalg::gemm(output, 1.0, output, rhs, 0.0);
       },
-      "must not share a CUDA buffer");
+      "must not overlap an input");
 }
 
 TEST_F(CublasExecutionTest, TensorGemmRejectsPartialOutputInputAlias)
@@ -1156,7 +1160,7 @@ TEST_F(CublasExecutionTest, TensorGemmRejectsPartialOutputInputAlias)
         CudaMatrixView lhs(shared_storage, 1, 2, 2, {1, 3});
         uni20::linalg::gemm(output, 1.0, lhs, rhs, 0.0);
       },
-      "must not share a CUDA buffer");
+      "must not overlap an input");
 }
 
 TEST_F(CublasExecutionTest, TensorGemmDeclinesCrossDeviceOperands)
