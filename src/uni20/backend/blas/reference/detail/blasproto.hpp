@@ -119,71 +119,118 @@ extern "C"
 // ----------- Wrappers -------------
 
 inline void gemm(char transa, char transb, blas_int m, blas_int n, blas_int k, BLASTYPE alpha, BLASTYPE const* A,
-                 blas_int lda, BLASTYPE const* B, blas_int ldb, BLASTYPE beta, BLASTYPE* C, blas_int ldc)
+                 blas_int lda, BLASTYPE const* B, blas_int ldb, BLASTYPE beta, BLASTYPE* C, blas_int ldc,
+                 CallOptions options = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, UNI20_INTERNAL_BLAS_FN(gemm), transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C,
                           ldc);
-  detail::UNI20_INTERNAL_BLAS_FN(gemm)(&transa, &transb, &m, &n, &k, &alpha, A, &lda, B, &ldb, &beta, C, &ldc);
+  auto const threads = detail::call_threads(options, m, n, k);
+#if UNI20_BACKEND_BLIS
+  if (threads > 1)
+    return blis::Operations<BLASTYPE>::gemm(threads, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+#endif
+  detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(gemm), &transa, &transb, &m, &n, &k, &alpha, A, &lda, B,
+                        &ldb, &beta, C, &ldc);
 }
 
 inline void gemv(char trans, blas_int m, blas_int n, BLASTYPE alpha, BLASTYPE const* A, blas_int lda, BLASTYPE const* x,
-                 blas_int incx, BLASTYPE beta, BLASTYPE* y, blas_int incy)
+                 blas_int incx, BLASTYPE beta, BLASTYPE* y, blas_int incy, CallOptions options = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, UNI20_INTERNAL_BLAS_FN(gemv), trans, m, n, alpha, A, lda, x, incx, beta, y, incy);
-  detail::UNI20_INTERNAL_BLAS_FN(gemv)(&trans, &m, &n, &alpha, A, &lda, x, &incx, &beta, y, &incy);
+  auto const threads = detail::call_threads(options, m, n);
+#if UNI20_BACKEND_BLIS
+  if (threads > 1) return blis::Operations<BLASTYPE>::gemv(threads, trans, m, n, alpha, A, lda, x, incx, beta, y, incy);
+#endif
+  detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(gemv), &trans, &m, &n, &alpha, A, &lda, x, &incx, &beta,
+                        y, &incy);
 }
 
 #if BLASCOMPLEX
 
 inline void geru(blas_int m, blas_int n, BLASTYPE alpha, BLASTYPE const* x, blas_int incx, BLASTYPE const* y,
-                 blas_int incy, BLASTYPE* A, blas_int lda)
+                 blas_int incy, BLASTYPE* A, blas_int lda, CallOptions options = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, UNI20_INTERNAL_BLAS_FN(geru), m, n, alpha, x, incx, y, incy, A, lda);
-  detail::UNI20_INTERNAL_BLAS_FN(geru)(&m, &n, &alpha, x, &incx, y, &incy, A, &lda);
+  auto const threads = detail::call_threads(options, m, n);
+#if UNI20_BACKEND_BLIS
+  if (threads > 1) return blis::Operations<BLASTYPE>::ger(threads, false, m, n, alpha, x, incx, y, incy, A, lda);
+#endif
+  detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(geru), &m, &n, &alpha, x, &incx, y, &incy, A, &lda);
 }
 
 inline void gerc(blas_int m, blas_int n, BLASTYPE alpha, BLASTYPE const* x, blas_int incx, BLASTYPE const* y,
-                 blas_int incy, BLASTYPE* A, blas_int lda)
+                 blas_int incy, BLASTYPE* A, blas_int lda, CallOptions options = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, UNI20_INTERNAL_BLAS_FN(gerc), m, n, alpha, x, incx, y, incy, A, lda);
-  detail::UNI20_INTERNAL_BLAS_FN(gerc)(&m, &n, &alpha, x, &incx, y, &incy, A, &lda);
+  auto const threads = detail::call_threads(options, m, n);
+#if UNI20_BACKEND_BLIS
+  if (threads > 1) return blis::Operations<BLASTYPE>::ger(threads, true, m, n, alpha, x, incx, y, incy, A, lda);
+#endif
+  detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(gerc), &m, &n, &alpha, x, &incx, y, &incy, A, &lda);
 }
 
 inline void herk(char uplo, char trans, blas_int n, blas_int k, BLASREALTYPE alpha, BLASTYPE const* A, blas_int lda,
-                 BLASREALTYPE beta, BLASTYPE* C, blas_int ldc)
+                 BLASREALTYPE beta, BLASTYPE* C, blas_int ldc, CallOptions options = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, UNI20_INTERNAL_BLAS_FN(herk), uplo, trans, n, k, alpha, A, lda, beta, C, ldc);
-  detail::UNI20_INTERNAL_BLAS_FN(herk)(&uplo, &trans, &n, &k, &alpha, A, &lda, &beta, C, &ldc);
+  auto const threads = detail::call_threads(options, n, n, k);
+#if UNI20_BACKEND_BLIS
+  if (threads > 1) return blis::Operations<BLASTYPE>::rank_k(threads, uplo, trans, n, k, alpha, A, lda, beta, C, ldc);
+#endif
+  detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(herk), &uplo, &trans, &n, &k, &alpha, A, &lda, &beta, C,
+                        &ldc);
 }
 
 inline void her2k(char uplo, char trans, blas_int n, blas_int k, BLASTYPE alpha, BLASTYPE const* A, blas_int lda,
-                  BLASTYPE const* B, blas_int ldb, BLASREALTYPE beta, BLASTYPE* C, blas_int ldc)
+                  BLASTYPE const* B, blas_int ldb, BLASREALTYPE beta, BLASTYPE* C, blas_int ldc,
+                  CallOptions options = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, UNI20_INTERNAL_BLAS_FN(her2k), uplo, trans, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-  detail::UNI20_INTERNAL_BLAS_FN(her2k)(&uplo, &trans, &n, &k, &alpha, A, &lda, B, &ldb, &beta, C, &ldc);
+  auto const threads = detail::call_threads(options, n, n, k);
+#if UNI20_BACKEND_BLIS
+  if (threads > 1)
+    return blis::Operations<BLASTYPE>::rank_2k(threads, uplo, trans, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+#endif
+  detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(her2k), &uplo, &trans, &n, &k, &alpha, A, &lda, B, &ldb,
+                        &beta, C, &ldc);
 }
 
 #else
 
 inline void ger(blas_int m, blas_int n, BLASTYPE alpha, BLASTYPE const* x, blas_int incx, BLASTYPE const* y,
-                blas_int incy, BLASTYPE* A, blas_int lda)
+                blas_int incy, BLASTYPE* A, blas_int lda, CallOptions options = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, UNI20_INTERNAL_BLAS_FN(ger), m, n, alpha, x, incx, y, incy, A, lda);
-  detail::UNI20_INTERNAL_BLAS_FN(ger)(&m, &n, &alpha, x, &incx, y, &incy, A, &lda);
+  auto const threads = detail::call_threads(options, m, n);
+#if UNI20_BACKEND_BLIS
+  if (threads > 1) return blis::Operations<BLASTYPE>::ger(threads, false, m, n, alpha, x, incx, y, incy, A, lda);
+#endif
+  detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(ger), &m, &n, &alpha, x, &incx, y, &incy, A, &lda);
 }
 
 inline void syrk(char uplo, char trans, blas_int n, blas_int k, BLASTYPE alpha, BLASTYPE const* A, blas_int lda,
-                 BLASTYPE beta, BLASTYPE* C, blas_int ldc)
+                 BLASTYPE beta, BLASTYPE* C, blas_int ldc, CallOptions options = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, UNI20_INTERNAL_BLAS_FN(syrk), uplo, trans, n, k, alpha, A, lda, beta, C, ldc);
-  detail::UNI20_INTERNAL_BLAS_FN(syrk)(&uplo, &trans, &n, &k, &alpha, A, &lda, &beta, C, &ldc);
+  auto const threads = detail::call_threads(options, n, n, k);
+#if UNI20_BACKEND_BLIS
+  if (threads > 1) return blis::Operations<BLASTYPE>::rank_k(threads, uplo, trans, n, k, alpha, A, lda, beta, C, ldc);
+#endif
+  detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(syrk), &uplo, &trans, &n, &k, &alpha, A, &lda, &beta, C,
+                        &ldc);
 }
 
 inline void syr2k(char uplo, char trans, blas_int n, blas_int k, BLASTYPE alpha, BLASTYPE const* A, blas_int lda,
-                  BLASTYPE const* B, blas_int ldb, BLASTYPE beta, BLASTYPE* C, blas_int ldc)
+                  BLASTYPE const* B, blas_int ldb, BLASTYPE beta, BLASTYPE* C, blas_int ldc, CallOptions options = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, UNI20_INTERNAL_BLAS_FN(syr2k), uplo, trans, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-  detail::UNI20_INTERNAL_BLAS_FN(syr2k)(&uplo, &trans, &n, &k, &alpha, A, &lda, B, &ldb, &beta, C, &ldc);
+  auto const threads = detail::call_threads(options, n, n, k);
+#if UNI20_BACKEND_BLIS
+  if (threads > 1)
+    return blis::Operations<BLASTYPE>::rank_2k(threads, uplo, trans, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+#endif
+  detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(syr2k), &uplo, &trans, &n, &k, &alpha, A, &lda, B, &ldb,
+                        &beta, C, &ldc);
 }
 #endif
 

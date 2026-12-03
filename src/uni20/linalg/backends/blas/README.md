@@ -6,8 +6,11 @@ operations to BLAS. These adapters sit above the
 descriptor construction and direct provider calls.
 
 The native backend adapters cover GEMM, uniform GEMM batches and GEMV.
-`gemm_batch.hpp` lowers all three first-slice descriptors once and advances
-the resulting BLAS pointers between calls. The single-product adapters delegate
+`gemm_batch.hpp` lowers all three first-slice descriptors once.
+`gemm_batch.cpp` calls a detected strided CBLAS routine for tightly packed
+matrices or a grouped routine for individual matrix origins once the provider's
+measured crossover is reached. The fallback
+advances the BLAS pointers between ordinary GEMMs. The single-product adapters delegate
 `try_kernel(BlasBackend, operation, ...)` to the corresponding direct
 `uni20::linalg::blas::try_*` wrapper. Direct representability failures return
 structured `KernelAttempt` decline reasons; provider failures remain terminal

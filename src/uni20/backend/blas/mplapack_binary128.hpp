@@ -1,5 +1,7 @@
 #pragma once
 
+#include <uni20/backend/blas/threading.hpp>
+
 /**
  * \file mplapack_binary128.hpp
  * \ingroup backend_blas
@@ -35,7 +37,7 @@ inline char const* char_string(char value, char (&buffer)[2])
 
 inline void gemm(char transa, char transb, blas_int m, blas_int n, blas_int k, uni20::float128 alpha,
                  uni20::float128 const* A, blas_int lda, uni20::float128 const* B, blas_int ldb, uni20::float128 beta,
-                 uni20::float128* C, blas_int ldc)
+                 uni20::float128* C, blas_int ldc, CallOptions = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, Rgemm, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
   char transa_string[2]{};
@@ -48,7 +50,8 @@ inline void gemm(char transa, char transb, blas_int m, blas_int n, blas_int k, u
 }
 
 inline void gemv(char trans, blas_int m, blas_int n, uni20::float128 alpha, uni20::float128 const* A, blas_int lda,
-                 uni20::float128 const* x, blas_int incx, uni20::float128 beta, uni20::float128* y, blas_int incy)
+                 uni20::float128 const* x, blas_int incx, uni20::float128 beta, uni20::float128* y, blas_int incy,
+                 CallOptions = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, Rgemv, trans, m, n, alpha, A, lda, x, incx, beta, y, incy);
   char trans_string[2]{};
@@ -93,7 +96,8 @@ inline void syr2k(char uplo, char trans, blas_int n, blas_int k, uni20::float128
 
 inline void gemm(char transa, char transb, blas_int m, blas_int n, blas_int k, uni20::complex<uni20::float128> alpha,
                  uni20::complex<uni20::float128> const* A, blas_int lda, uni20::complex<uni20::float128> const* B,
-                 blas_int ldb, uni20::complex<uni20::float128> beta, uni20::complex<uni20::float128>* C, blas_int ldc)
+                 blas_int ldb, uni20::complex<uni20::float128> beta, uni20::complex<uni20::float128>* C, blas_int ldc,
+                 CallOptions = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, Cgemm, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
   char transa_string[2]{};
@@ -108,7 +112,8 @@ inline void gemm(char transa, char transb, blas_int m, blas_int n, blas_int k, u
 
 inline void gemv(char trans, blas_int m, blas_int n, uni20::complex<uni20::float128> alpha,
                  uni20::complex<uni20::float128> const* A, blas_int lda, uni20::complex<uni20::float128> const* x,
-                 blas_int incx, uni20::complex<uni20::float128> beta, uni20::complex<uni20::float128>* y, blas_int incy)
+                 blas_int incx, uni20::complex<uni20::float128> beta, uni20::complex<uni20::float128>* y, blas_int incy,
+                 CallOptions = {})
 {
   UNI20_EXTERNAL_API_CALL(BLAS, Cgemv, trans, m, n, alpha, A, lda, x, incx, beta, y, incy);
   char trans_string[2]{};

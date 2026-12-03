@@ -150,6 +150,14 @@ progress path and TBB's resumable nested-wait path, including an arena with one
 participant. This is a composability guarantee, not the normal batch pattern:
 block-level batches should normally call immediate dense operations directly.
 
+When all inputs are ready, a numerical kernel can pass
+`BatchIsolation::isolated` as the third argument to `execute_batch`. The TBB
+scheduler isolates the nested parallel work in the current arena so that a
+waiting worker cannot enter an unrelated coroutine that needs a lease the
+kernel still holds. Every item in an isolated batch must be able to finish
+without waiting for work outside the batch. The default, `BatchIsolation::none`,
+allows batches that schedule other work and wait for it.
+
 ## DebugScheduler
 
 Execution model:

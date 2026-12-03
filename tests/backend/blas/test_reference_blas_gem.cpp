@@ -195,3 +195,40 @@ TEST(BLAS_Wrapper, GemvComplex128)
   for (int i = 0; i < m; ++i)
     EXPECT_FLOATING_EQ(y[i], yref[i]);
 }
+
+TEST(BLAS_Wrapper, NegativeIncrementsAndConjugation)
+{
+  using T = uni20::complex<double>;
+  T const a[]{1., 2., 3., 4., 5., 6.};
+  T const x[]{{1., 1.}, {2., 3.}};
+  T y[3]{};
+  uni20::blas::gemv('C', 2, 3, T{1}, a, 2, x, -1, T{}, y, -1);
+  EXPECT_EQ(y[2], x[1] + 2. * x[0]);
+  EXPECT_EQ(y[1], 3. * x[1] + 4. * x[0]);
+  EXPECT_EQ(y[0], 5. * x[1] + 6. * x[0]);
+
+  T c[6]{};
+  uni20::blas::gerc(2, 3, T{1}, x, -1, y, -1, c, 2);
+  for (int j = 0; j < 3; ++j)
+    for (int i = 0; i < 2; ++i)
+      EXPECT_EQ(c[i + j * 2], x[1 - i] * std::conj(y[2 - j]));
+}
+
+TEST(BLAS_Wrapper, HermitianRankUpdatesRespectTriangleAndRealDiagonal)
+{
+  using T = uni20::complex<double>;
+  T const a[]{{1, 2}, {3, -1}}, b[]{{2, 1}, {-1, 3}};
+  T c[]{T{}, T{17}, T{}, T{}};
+  uni20::blas::herk('U', 'N', 2, 1, 1., a, 2, 0., c, 2);
+  EXPECT_EQ(c[0], T{std::norm(a[0])});
+  EXPECT_EQ(c[1], T{17});
+  EXPECT_EQ(c[2], a[0] * std::conj(a[1]));
+  EXPECT_EQ(c[3], T{std::norm(a[1])});
+
+  T const alpha{1, 2};
+  uni20::blas::her2k('U', 'N', 2, 1, alpha, a, 2, b, 2, 0., c, 2);
+  EXPECT_EQ(c[1], T{17});
+  for (int j = 0; j < 2; ++j)
+    for (int i = 0; i <= j; ++i)
+      EXPECT_EQ(c[i + j * 2], alpha * a[i] * std::conj(b[j]) + std::conj(alpha) * b[i] * std::conj(a[j]));
+}

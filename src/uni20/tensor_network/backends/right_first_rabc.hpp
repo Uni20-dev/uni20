@@ -123,7 +123,7 @@ template <class Function> void execute_rabc_batch(SerialBlockExecution, std::siz
 
 template <class Function> void execute_rabc_batch(SchedulerBatchBlockExecution, std::size_t size, Function&& function)
 {
-  async::execute_batch(size, std::forward<Function>(function));
+  async::execute_batch(size, std::forward<Function>(function), async::BatchIsolation::isolated);
 }
 
 template <uni20::RealOrComplex Scalar> struct BoundRabcTerm

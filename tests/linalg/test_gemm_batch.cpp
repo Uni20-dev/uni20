@@ -4,6 +4,10 @@
 #endif
 
 #include <gtest/gtest.h>
+#include <optional>
+#if UNI20_BACKEND_BLIS
+#include <uni20/backend/blas/threading.hpp>
+#endif
 #include <uni20/mdspan/transform_view.hpp>
 #include <uni20/storage/host_storage.hpp>
 
@@ -53,6 +57,94 @@ TEST(GemmBatchTest, HostCandidatesMatchIndependentGemms)
   check_host_candidates<uni20::cfloat>();
   check_host_candidates<uni20::cdouble>();
 }
+
+#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
+template <class S> void check_native_provider_calls()
+{
+  using Call = detail::blas_backend::GemmBatchCall;
+#if UNI20_BACKEND_BLIS
+  uni20::blas::detail::initialize_blas_threads();
+#endif
+  auto check = [&](batch::Case const& test, Call expected_call, std::optional<Call> requested = std::nullopt) {
+    SCOPED_TRACE(test.name);
+    auto a = batch::values<S>(test.lhs(), test.batch.count, test.batch.lhs_stride, 1);
+    auto b = batch::values<S>(test.rhs(), test.batch.count, test.batch.rhs_stride, 2);
+    auto c = batch::values<S>(test.output(), test.batch.count, test.batch.output_stride, 3);
+    auto expected = expected_call == Call::loop ? c : batch::expected(test, a, b, c);
+    auto lhs = batch::span(std::as_const(a).data(), test.lhs());
+    auto rhs = batch::span(std::as_const(b).data(), test.rhs());
+    auto output = batch::span(c.data(), test.output());
+    auto preparation = blas::detail::prepare_gemm<S>(output, lhs, rhs);
+    ASSERT_TRUE(preparation.plan.has_work);
+    EXPECT_EQ(detail::blas_backend::try_native_batch(test.batch, preparation.plan, S(-2), S(test.beta), requested),
+              expected_call);
+    EXPECT_EQ(c, expected);
+  };
+  batch::Case const packed{"packed", {3, 6, 12, 8}, 2, 4, 3, 2};
+  batch::Case const hotrg{"HOTRG", {3, 81, 0, 9}, 9, 9, 9, 27};
+  constexpr Call grouped = UNI20_USE_CBLAS_GEMM_BATCH ? Call::grouped : Call::loop;
+  constexpr Call strided = UNI20_USE_CBLAS_GEMM_BATCH_STRIDED ? Call::strided : Call::loop;
+#if UNI20_BACKEND_MKL && UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
+  check(batch::packed_above_crossover, Call::strided);
+#endif
+  check(packed, strided, Call::strided);
+  check(packed, grouped, Call::grouped);
+  check(hotrg, Call::loop, Call::strided);
+  check(hotrg, grouped, Call::grouped);
+  check({"single matrix", {1, 0, 0, 0}, 2, 4, 3, 2}, Call::loop);
+#if UNI20_BACKEND_BLIS
+  // One leaf of #262's 32-sector contraction on Fracton: eight interleaved
+  // 8x8 products sharing B. The prepared loop must receive untouched output.
+  check({"permuted block sector", {8, 64, 0, 8}, 8, 8, 8, 64}, Call::loop);
+#endif
+}
+
+TEST(GemmBatchTest, NativeProviderReportsTheCallItSubmitted)
+{
+  check_native_provider_calls<float>();
+  check_native_provider_calls<double>();
+  check_native_provider_calls<uni20::cfloat>();
+  check_native_provider_calls<uni20::cdouble>();
+}
+
+#if UNI20_BACKEND_MKL || (UNI20_BACKEND_BLIS && UNI20_USE_CBLAS_GEMM_BATCH)
+TEST(GemmBatchTest, AutomaticDispatchAtProviderCrossover)
+{
+  using Call = detail::blas_backend::GemmBatchCall;
+  auto check = []<class S>(int n, std::size_t count, bool hotrg, Call expected) {
+    SCOPED_TRACE(testing::Message() << "n=" << n << " count=" << count << " hotrg=" << hotrg);
+    std::size_t const entries = static_cast<std::size_t>(n) * n;
+    gemm_batch_op const op{count, entries, hotrg ? 0 : entries, hotrg ? static_cast<std::size_t>(n) : entries};
+    batch::Case const test{"crossover", op, n, n, n, hotrg ? static_cast<uni20::index_type>(count) * n : n};
+    std::vector<S> a(count * entries, S(1)), b(hotrg ? entries : count * entries, S(2)), c(count * entries, S(3));
+    auto lhs = batch::span(std::as_const(a).data(), test.lhs()), rhs = batch::span(std::as_const(b).data(), test.rhs());
+    auto output = batch::span(c.data(), test.output());
+    auto const plan = blas::detail::prepare_gemm<S>(output, lhs, rhs).plan;
+    ASSERT_TRUE(plan.has_work);
+    ASSERT_EQ(detail::blas_backend::try_native_batch(op, plan, S(1), S(1)), expected);
+    auto const value = expected == Call::loop ? S(3) : S(2 * n + 3);
+    EXPECT_TRUE(std::ranges::all_of(c, [&](S x) { return x == value; }));
+  };
+#if UNI20_BACKEND_MKL
+#if UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
+  check.template operator()<double>(7, 6, false, Call::loop);
+  check.template operator()<double>(8, 5, false, Call::loop);
+  check.template operator()<double>(8, 6, false, Call::strided);
+#endif
+#if UNI20_USE_CBLAS_GEMM_BATCH
+  check.template operator()<double>(3, 4, true, Call::loop);
+  check.template operator()<double>(4, 3, true, Call::loop);
+  check.template operator()<double>(4, 4, true, Call::grouped);
+#endif
+#else
+  uni20::blas::detail::initialize_blas_threads();
+  check.template operator()<double>(127, 2, true, Call::loop);
+  check.template operator()<double>(128, 2, true, Call::grouped);
+  check.template operator()<float>(128, 2, true, Call::loop);
+#endif
+}
+#endif
+#endif
 
 #if UNI20_HAS_MPLAPACK_MPREAL
 TEST(GemmBatchTest, PortableBatchForwardsPrecisionToMplapack)

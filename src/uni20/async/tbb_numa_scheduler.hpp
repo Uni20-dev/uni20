@@ -117,7 +117,7 @@ class TbbNumaScheduler final : public IAsyncScheduler {
     {
       CHECK(!arenas_.empty(), "TbbNumaScheduler must retain at least one arena");
       arenas_[this->index_for_node(this->select_next_numa_node())].scheduler->execute_batch(
-          batch.size(), [&batch](std::size_t index) { batch(index); });
+          batch.size(), [&batch](std::size_t index) { batch(index); }, batch.isolation());
     }
 
     bool accepts_route(TaskRoute route) const noexcept override

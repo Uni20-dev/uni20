@@ -59,7 +59,8 @@ template <uni20::BlasScalar Scalar, class OutputHandle, class MatrixHandle, clas
   requires std::convertible_to<OutputHandle, Scalar*> && std::convertible_to<MatrixHandle, Scalar const*> &&
            std::convertible_to<InputHandle, Scalar const*>
 void gemv(BlasWritableVector<Scalar, OutputHandle> output, BlasReadableMatrix<Scalar, MatrixHandle> matrix,
-          BlasReadableVector<Scalar, InputHandle> input, Scalar alpha, Scalar beta)
+          BlasReadableVector<Scalar, InputHandle> input, Scalar alpha, Scalar beta,
+          ::uni20::blas::CallOptions options = {})
 {
   blas_int const matrix_rows = transformed_rows(matrix.rows, matrix.cols, matrix.transform);
   blas_int const matrix_cols = transformed_cols(matrix.rows, matrix.cols, matrix.transform);
@@ -82,7 +83,7 @@ void gemv(BlasWritableVector<Scalar, OutputHandle> output, BlasReadableMatrix<Sc
   CHECK(blas_trans_char_is_supported<Scalar>(matrix.transform));
   char const trans = blas_trans_char<Scalar>(matrix.transform);
   ::uni20::blas::gemv(trans, matrix.rows, matrix.cols, alpha, matrix.data, matrix.leading_dimension, input.data,
-                      input.increment, beta, output.data, output.increment);
+                      input.increment, beta, output.data, output.increment, options);
 }
 
 } // namespace detail
@@ -93,7 +94,8 @@ template <uni20::BlasScalar Scalar, class OutputMdspan, class MatrixMdspan, clas
   requires detail::writable_gemv_vector_for<std::remove_cvref_t<OutputMdspan>, Scalar> &&
            detail::readable_gemv_mdspan_for<std::remove_cvref_t<MatrixMdspan>, Scalar, 2> &&
            detail::readable_gemv_mdspan_for<std::remove_cvref_t<InputMdspan>, Scalar, 1>
-KernelAttempt try_gemv(OutputMdspan&& output, Scalar alpha, MatrixMdspan&& matrix, InputMdspan&& input, Scalar beta)
+KernelAttempt try_gemv(OutputMdspan&& output, Scalar alpha, MatrixMdspan&& matrix, InputMdspan&& input, Scalar beta,
+                       ::uni20::blas::CallOptions options = {})
 {
   auto output_stage = try_mdspan_vector_stage(output);
   auto matrix_stage = try_mdspan_matrix_stage(matrix);
@@ -114,7 +116,8 @@ KernelAttempt try_gemv(OutputMdspan&& output, Scalar alpha, MatrixMdspan&& matri
     return KernelAttempt::unsupported_transform;
   }
 
-  detail::gemv(blas_writable_vector(*output_stage), matrix_operand, blas_readable_vector(*input_stage), alpha, beta);
+  detail::gemv(blas_writable_vector(*output_stage), matrix_operand, blas_readable_vector(*input_stage), alpha, beta,
+               options);
   return KernelAttempt::success;
 }
 
@@ -123,9 +126,10 @@ template <uni20::BlasScalar Scalar, class OutputMdspan, class MatrixMdspan, clas
   requires detail::writable_gemv_vector_for<std::remove_cvref_t<OutputMdspan>, Scalar> &&
            detail::readable_gemv_mdspan_for<std::remove_cvref_t<MatrixMdspan>, Scalar, 2> &&
            detail::readable_gemv_mdspan_for<std::remove_cvref_t<InputMdspan>, Scalar, 1>
-void gemv(OutputMdspan&& output, Scalar alpha, MatrixMdspan&& matrix, InputMdspan&& input, Scalar beta)
+void gemv(OutputMdspan&& output, Scalar alpha, MatrixMdspan&& matrix, InputMdspan&& input, Scalar beta,
+          ::uni20::blas::CallOptions options = {})
 {
-  CHECK(kernel_attempt_succeeded(try_gemv(output, alpha, matrix, input, beta)));
+  CHECK(kernel_attempt_succeeded(try_gemv(output, alpha, matrix, input, beta, options)));
 }
 
 } // namespace uni20::linalg::blas

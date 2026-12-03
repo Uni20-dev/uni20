@@ -18,3 +18,8 @@ layer is reported from the linked libraries.
 
 - [BLAS provider source layer](../)
 - [BLAS/LAPACK mdspan wrappers](../../../../../docs/linalg/blas_lapack_wrappers.md)
+
+Sequential MKL and TBB-layer MKL are supported. The Polaron Clang 19 CI
+profile exercises the TBB layer, including effective serial execution. GNU
+and Intel OpenMP layers use the same entry points and remain outside runtime
+CI coverage. Applications selecting them own their OpenMP configuration.

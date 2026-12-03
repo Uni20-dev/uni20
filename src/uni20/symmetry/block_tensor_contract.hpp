@@ -296,7 +296,7 @@ template <class Function> void execute_block_batch(SerialBlockExecution, std::si
 
 template <class Function> void execute_block_batch(SchedulerBatchBlockExecution, std::size_t size, Function&& function)
 {
-  async::execute_batch(size, std::forward<Function>(function));
+  async::execute_batch(size, std::forward<Function>(function), async::BatchIsolation::isolated);
 }
 
 template <class Key> auto stored_key_ordinal(std::span<Key const> keys, Key const& key) -> std::size_t

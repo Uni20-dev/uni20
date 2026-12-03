@@ -5,7 +5,7 @@ else()
     parent_auto parent_on parent_off parent_opaque_auto parent_opaque_on imported_alias_auto imported_alias_on imported_alias_off
     headers_direct headers_transitive headers_fallback headers_conditional headers_fallback_conditional
     headers_ilp64_multiarch header_width_auto header_width_on single_release single_empty
-    mkl_layer_sequential mkl_layer_tbb_thread mkl_layer_intel_thread mkl_layer_gnu_thread)
+    mkl_layer_sequential mkl_layer_tbb_thread mkl_layer_intel_thread mkl_layer_gnu_thread mkl_layer_missing_setter)
 endif()
 
 set(generator_args "")
@@ -28,6 +28,8 @@ foreach(case IN LISTS cases)
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
   if(case STREQUAL "wrong_vendor" OR case STREQUAL "without_blas")
     set(expected "requires usable")
+  elseif(case STREQUAL "mkl_layer_missing_setter")
+    set(expected "mkl_set_num_threads_local")
   elseif(case STREQUAL "multi_config_on")
     set(expected "configuration-dependent BLAS::BLAS")
   elseif(case STREQUAL "parent_opaque_on")

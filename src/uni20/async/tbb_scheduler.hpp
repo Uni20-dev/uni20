@@ -164,42 +164,51 @@ class TbbScheduler : public IAsyncScheduler {
       if (batch.size() == 0) return;
 
       arena_.execute([&] {
-        // Serial batches must occupy the same arena as coroutine activations.
-        // Running this loop outside execute() could overlap an enqueued task.
-        if (arena_.max_concurrency() == 1)
-        {
-          for (std::size_t index = 0; index < batch.size(); ++index)
-            batch(index);
-          return;
-        }
-
-        if (!batch_options_.maximum_concurrency)
-        {
-          oneapi::tbb::parallel_for(std::size_t{0}, batch.size(), [&](std::size_t index) { batch(index); });
-          return;
-        }
-
-        std::size_t const runner_count =
-            std::min(*batch_options_.maximum_concurrency, static_cast<std::size_t>(arena_.max_concurrency()));
-        if (runner_count >= batch.size())
-        {
-          oneapi::tbb::parallel_for(std::size_t{0}, batch.size(), [&](std::size_t index) { batch(index); });
-          return;
-        }
-
-        std::atomic<std::size_t> next_index{0};
-        oneapi::tbb::parallel_for(
-            std::size_t{0}, runner_count,
-            [&](std::size_t) {
-              while (true)
-              {
-                std::size_t const index = next_index.fetch_add(1, std::memory_order_relaxed);
-                if (index >= batch.size()) return;
-                batch(index);
-              }
-            },
-            oneapi::tbb::simple_partitioner{});
+        auto run = [&] { this->run_batch_in_arena(batch); };
+        if (batch.isolation() == BatchIsolation::isolated)
+          oneapi::tbb::this_task_arena::isolate(run);
+        else
+          run();
       });
+    }
+
+    void run_batch_in_arena(LightweightTaskBatch const& batch)
+    {
+      // Serial batches must occupy the same arena as coroutine activations.
+      // Running this loop outside execute() could overlap an enqueued task.
+      if (arena_.max_concurrency() == 1)
+      {
+        for (std::size_t index = 0; index < batch.size(); ++index)
+          batch(index);
+        return;
+      }
+
+      if (!batch_options_.maximum_concurrency)
+      {
+        oneapi::tbb::parallel_for(std::size_t{0}, batch.size(), [&](std::size_t index) { batch(index); });
+        return;
+      }
+
+      std::size_t const runner_count =
+          std::min(*batch_options_.maximum_concurrency, static_cast<std::size_t>(arena_.max_concurrency()));
+      if (runner_count >= batch.size())
+      {
+        oneapi::tbb::parallel_for(std::size_t{0}, batch.size(), [&](std::size_t index) { batch(index); });
+        return;
+      }
+
+      std::atomic<std::size_t> next_index{0};
+      oneapi::tbb::parallel_for(
+          std::size_t{0}, runner_count,
+          [&](std::size_t) {
+            while (true)
+            {
+              std::size_t const index = next_index.fetch_add(1, std::memory_order_relaxed);
+              if (index >= batch.size()) return;
+              batch(index);
+            }
+          },
+          oneapi::tbb::simple_partitioner{});
     }
 
     bool accepts_route(TaskRoute route) const noexcept override
@@ -274,6 +283,8 @@ class TbbScheduler : public IAsyncScheduler {
     /// \brief Wait for every activation registered with the shared task group.
     void wait_for_submitted_tasks()
     {
+      // This is a scheduler drain: its purpose is to run the group's previously
+      // admitted activations. Isolating the wait could exclude that very work.
       arena_.execute([&] { tg_.wait(); });
     }
 

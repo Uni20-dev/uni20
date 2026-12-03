@@ -60,7 +60,7 @@ template <uni20::BlasScalar Scalar, class OutputHandle, class LhsHandle, class R
   requires std::convertible_to<OutputHandle, Scalar*> && std::convertible_to<LhsHandle, Scalar const*> &&
            std::convertible_to<RhsHandle, Scalar const*>
 void gemm(BlasWritableMatrix<Scalar, OutputHandle> output, BlasReadableMatrix<Scalar, LhsHandle> lhs,
-          BlasReadableMatrix<Scalar, RhsHandle> rhs, Scalar alpha, Scalar beta)
+          BlasReadableMatrix<Scalar, RhsHandle> rhs, Scalar alpha, Scalar beta, ::uni20::blas::CallOptions options = {})
 {
   auto const transa = blas_trans_char<Scalar>(lhs.transform);
   auto const transb = blas_trans_char<Scalar>(rhs.transform);
@@ -82,7 +82,7 @@ void gemm(BlasWritableMatrix<Scalar, OutputHandle> output, BlasReadableMatrix<Sc
   Scalar const* const rhs_data = rhs.data;
   Scalar* const output_data = output.data;
   ::uni20::blas::gemm(transa, transb, output.rows, output.cols, lhs_cols, alpha, lhs_data, lhs.leading_dimension,
-                      rhs_data, rhs.leading_dimension, beta, output_data, output.leading_dimension);
+                      rhs_data, rhs.leading_dimension, beta, output_data, output.leading_dimension, options);
 }
 
 template <uni20::BlasScalar Scalar> struct GemmPlan
@@ -224,9 +224,10 @@ auto prepare_gemm(OutputMdspan&& output, LhsMdspan&& lhs, RhsMdspan&& rhs)
           .output = output_matrix, .lhs = lhs_matrix, .rhs = rhs_matrix, .has_work = true, .swapped_inputs = true}};
 }
 
-template <uni20::BlasScalar Scalar> void execute_gemm(GemmPlan<Scalar> const& plan, Scalar alpha, Scalar beta)
+template <uni20::BlasScalar Scalar>
+void execute_gemm(GemmPlan<Scalar> const& plan, Scalar alpha, Scalar beta, ::uni20::blas::CallOptions options = {})
 {
-  if (plan.has_work) gemm(plan.output, plan.lhs, plan.rhs, alpha, beta);
+  if (plan.has_work) gemm(plan.output, plan.lhs, plan.rhs, alpha, beta, options);
 }
 
 } // namespace detail
@@ -255,13 +256,14 @@ template <uni20::BlasScalar Scalar, class OutputMdspan, class LhsMdspan, class R
   requires detail::writable_blas_mdspan_for<std::remove_cvref_t<OutputMdspan>, Scalar> &&
            detail::readable_blas_mdspan_for<std::remove_cvref_t<LhsMdspan>, Scalar> &&
            detail::readable_blas_mdspan_for<std::remove_cvref_t<RhsMdspan>, Scalar>
-KernelAttempt try_gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs, Scalar beta)
+KernelAttempt try_gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs, Scalar beta,
+                       ::uni20::blas::CallOptions options = {})
 {
   auto preparation = detail::prepare_gemm<Scalar>(std::forward<OutputMdspan>(output), std::forward<LhsMdspan>(lhs),
                                                   std::forward<RhsMdspan>(rhs));
   if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
 
-  detail::execute_gemm(preparation.plan, alpha, beta);
+  detail::execute_gemm(preparation.plan, alpha, beta, options);
   return KernelAttempt::success;
 }
 
@@ -270,9 +272,10 @@ template <uni20::BlasScalar Scalar, class OutputMdspan, class LhsMdspan, class R
   requires detail::writable_blas_mdspan_for<std::remove_cvref_t<OutputMdspan>, Scalar> &&
            detail::readable_blas_mdspan_for<std::remove_cvref_t<LhsMdspan>, Scalar> &&
            detail::readable_blas_mdspan_for<std::remove_cvref_t<RhsMdspan>, Scalar>
-void gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs, Scalar beta)
+void gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs, Scalar beta,
+          ::uni20::blas::CallOptions options = {})
 {
-  CHECK(kernel_attempt_succeeded(try_gemm(output, alpha, lhs, rhs, beta)));
+  CHECK(kernel_attempt_succeeded(try_gemm(output, alpha, lhs, rhs, beta, options)));
 }
 
 } // namespace uni20::linalg::blas

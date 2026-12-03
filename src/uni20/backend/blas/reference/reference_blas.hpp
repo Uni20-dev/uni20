@@ -14,6 +14,10 @@
 /// \ingroup backend_blas_reference
 
 #include <uni20/backend/backend.hpp>
+#include <uni20/backend/blas/threading.hpp>
+#if UNI20_BACKEND_BLIS
+#include <uni20/backend/blas/blis/operations.hpp>
+#endif
 #include <uni20/config.hpp>
 
 /// \brief Internal macro specifying the BLAS routine prefix for single-precision instantiations.
