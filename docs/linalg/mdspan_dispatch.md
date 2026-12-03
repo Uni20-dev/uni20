@@ -977,13 +977,28 @@ applies ordinary GEMM's beta scaling to every output slice.
 
 Row-major output swaps both the input matrices and their batch strides.
 Host BLAS lowers immediately accessible matrices once. A detected strided
-CBLAS routine takes batches of tightly packed matrices whose strides fit
+CBLAS routine can take batches of tightly packed matrices whose strides fit
 the provider integer type. This also guarantees the full final stride is
 backed by storage. OpenBLAS must also pass a numerical configure check for
 each interface across all four scalar types. A detected grouped routine takes one pointer per matrix,
 including repeated input pointers and interleaved disjoint outputs. MKL
 uses its usual isolated, one-thread call. BLIS grouped CBLAS uses the global
 runtime, so a parallel BLIS configuration keeps the per-call GEMM loop.
+
+The CPU adapter checks the smallest of M, N and K against a crossover for the
+selected provider path. Smaller products use the prepared loop. On oneMKL
+2024.0 the minimum is 8 for tightly packed strided calls and 4 for grouped
+calls. On AOCL 6.0 grouped double GEMM starts at 128. The other AOCL scalar
+types use the loop. OpenBLAS uses the loop pending measurements on a version
+that passes the numerical probes.
+
+With `UNI20_BUILD_BENCH=ON`, build `uni20_blas_batch_benchmarks` to recalibrate.
+The benchmark times each available native call and the prepared loop on the
+same operands. Packed cases exercise strided and grouped interfaces. HOTRG
+cases share the right operand and interleave the output columns. Each grouped
+measurement includes construction of the provider's pointer arrays. The
+`PermutedBlockSectors` case measures a fixed-output contraction over 32 U(1)
+sectors, each of dimension 8, with four arena participants.
 
 cuBLAS checks all three buffer ranges before submitting work. Positive,
 separate matrix spans use a strided batch. For shared inputs or interleaved

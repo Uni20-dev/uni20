@@ -25,4 +25,12 @@ add_custom_target(run_benchmarks
     DEPENDS uni20_benchmarks
 )
 
+if(TARGET uni20_backend_blas)
+  add_executable(uni20_blas_batch_benchmarks
+      benchmark_blas_gemm_batch.cpp
+      benchmark_block_sector_batch.cpp
+  )
+  target_link_libraries(uni20_blas_batch_benchmarks PRIVATE uni20_linalg uni20_symmetry uni20_async TBB::tbb benchmark::benchmark_main)
+endif()
+
 add_subdirectory(task_accounting)

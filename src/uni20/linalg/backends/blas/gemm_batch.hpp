@@ -9,6 +9,8 @@
 #include <uni20/linalg/backends/blas/gemm.hpp>
 #include <uni20/linalg/blas/gemm_batch.hpp>
 
+#include <optional>
+
 namespace uni20::linalg
 {
 namespace detail::blas_backend
@@ -20,10 +22,24 @@ enum class GemmBatchCall
   grouped
 };
 
+template <class S>
+void run_prepared_batch_loop(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta)
+{
+  auto const transa = blas::blas_trans_char<S>(plan.lhs.transform);
+  auto const transb = blas::blas_trans_char<S>(plan.rhs.transform);
+  auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);
+  blas::detail::for_each_gemm(batch, plan.output.data, plan.lhs.data, plan.rhs.data, [&](S* c, S const* a, S const* b) {
+    uni20::blas::gemm(transa, transb, plan.output.rows, plan.output.cols, k, alpha, a, plan.lhs.leading_dimension, b,
+                      plan.rhs.leading_dimension, beta, c, plan.output.leading_dimension);
+  });
+}
+
 #if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
 // The result identifies a submitted native call. A loop result leaves the output untouched.
+// The benchmark can request a particular call while retaining its layout and provider checks.
 template <class S>
-GemmBatchCall try_native_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta);
+GemmBatchCall try_native_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta,
+                               std::optional<GemmBatchCall> requested = std::nullopt);
 #endif
 } // namespace detail::blas_backend
 
@@ -56,13 +72,7 @@ KernelAttempt try_kernel(BlasBackend, gemm_batch_op batch, C& output, S alpha, A
       return KernelAttempt::success;
   }
 #endif
-  auto const transa = blas::blas_trans_char<S>(plan.lhs.transform);
-  auto const transb = blas::blas_trans_char<S>(plan.rhs.transform);
-  auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);
-  blas::detail::for_each_gemm(batch, plan.output.data, plan.lhs.data, plan.rhs.data, [&](S* c, S const* a, S const* b) {
-    uni20::blas::gemm(transa, transb, plan.output.rows, plan.output.cols, k, alpha, a, plan.lhs.leading_dimension, b,
-                      plan.rhs.leading_dimension, beta, c, plan.output.leading_dimension);
-  });
+  detail::blas_backend::run_prepared_batch_loop(batch, plan, alpha, beta);
   return KernelAttempt::success;
 }
 } // namespace uni20::linalg

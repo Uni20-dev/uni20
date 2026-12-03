@@ -4,8 +4,9 @@
 #endif
 
 #include <gtest/gtest.h>
-#if UNI20_BACKEND_BLIS && UNI20_USE_CBLAS_GEMM_BATCH
-#include <blis.h>
+#include <optional>
+#if UNI20_BACKEND_BLIS
+#include <uni20/backend/blas/threading.hpp>
 #endif
 #include <uni20/mdspan/transform_view.hpp>
 #include <uni20/storage/host_storage.hpp>
@@ -61,11 +62,10 @@ TEST(GemmBatchTest, HostCandidatesMatchIndependentGemms)
 TEST(GemmBatchTest, NativeProviderReportsTheCallItSubmitted)
 {
   using Call = detail::blas_backend::GemmBatchCall;
-  bool can_batch = true;
-#if UNI20_BACKEND_BLIS && UNI20_USE_CBLAS_GEMM_BATCH
-  can_batch = !bli_info_get_enable_threading() || bli_thread_get_num_threads() == 1;
+#if UNI20_BACKEND_BLIS
+  uni20::blas::detail::initialize_blas_threads();
 #endif
-  auto check = [&](batch::Case const& test, Call expected_call) {
+  auto check = [&](batch::Case const& test, Call expected_call, std::optional<Call> requested = std::nullopt) {
     SCOPED_TRACE(test.name);
     auto a = batch::values<double>(test.lhs(), test.batch.count, test.batch.lhs_stride, 1);
     auto b = batch::values<double>(test.rhs(), test.batch.count, test.batch.rhs_stride, 2);
@@ -76,15 +76,61 @@ TEST(GemmBatchTest, NativeProviderReportsTheCallItSubmitted)
     auto output = batch::span(c.data(), test.output());
     auto preparation = blas::detail::prepare_gemm<double>(output, lhs, rhs);
     ASSERT_TRUE(preparation.plan.has_work);
-    EXPECT_EQ(detail::blas_backend::try_native_batch(test.batch, preparation.plan, -2., test.beta), expected_call);
+    EXPECT_EQ(detail::blas_backend::try_native_batch(test.batch, preparation.plan, -2., test.beta, requested),
+              expected_call);
     EXPECT_EQ(c, expected);
   };
-  Call const grouped = can_batch && UNI20_USE_CBLAS_GEMM_BATCH ? Call::grouped : Call::loop;
-  check({"packed", {3, 6, 12, 8}, 2, 4, 3, 2},
-        can_batch && UNI20_USE_CBLAS_GEMM_BATCH_STRIDED ? Call::strided : grouped);
-  check({"HOTRG", {3, 81, 0, 9}, 9, 9, 9, 27}, grouped);
+  batch::Case const packed{"packed", {3, 6, 12, 8}, 2, 4, 3, 2};
+  batch::Case const hotrg{"HOTRG", {3, 81, 0, 9}, 9, 9, 9, 27};
+  constexpr Call grouped = UNI20_USE_CBLAS_GEMM_BATCH ? Call::grouped : Call::loop;
+  constexpr Call strided = UNI20_USE_CBLAS_GEMM_BATCH_STRIDED ? Call::strided : Call::loop;
+  check(packed, strided, Call::strided);
+  check(packed, grouped, Call::grouped);
+  check(hotrg, Call::loop, Call::strided);
+  check(hotrg, grouped, Call::grouped);
   check({"single matrix", {1, 0, 0, 0}, 2, 4, 3, 2}, Call::loop);
+#if UNI20_BACKEND_BLIS
+  // One leaf of #262's 32-sector contraction on Fracton: eight interleaved
+  // 8x8 products sharing B. The prepared loop must receive untouched output.
+  check({"permuted block sector", {8, 64, 0, 8}, 8, 8, 8, 64}, Call::loop);
+#endif
 }
+
+#if UNI20_BACKEND_MKL || (UNI20_BACKEND_BLIS && UNI20_USE_CBLAS_GEMM_BATCH)
+TEST(GemmBatchTest, AutomaticDispatchAtProviderCrossover)
+{
+  using Call = detail::blas_backend::GemmBatchCall;
+  auto check = []<class S>(int n, bool hotrg, Call expected) {
+    SCOPED_TRACE(testing::Message() << "n=" << n << " hotrg=" << hotrg);
+    std::size_t const entries = static_cast<std::size_t>(n) * n;
+    gemm_batch_op const op{2, entries, hotrg ? 0 : entries, hotrg ? static_cast<std::size_t>(n) : entries};
+    batch::Case const test{"crossover", op, n, n, n, hotrg ? 2 * n : n};
+    std::vector<S> a(2 * entries, S(1)), b(hotrg ? entries : 2 * entries, S(2)), c(2 * entries, S(3));
+    auto lhs = batch::span(std::as_const(a).data(), test.lhs()), rhs = batch::span(std::as_const(b).data(), test.rhs());
+    auto output = batch::span(c.data(), test.output());
+    auto const plan = blas::detail::prepare_gemm<S>(output, lhs, rhs).plan;
+    ASSERT_TRUE(plan.has_work);
+    ASSERT_EQ(detail::blas_backend::try_native_batch(op, plan, S(1), S(1)), expected);
+    auto const value = expected == Call::loop ? S(3) : S(2 * n + 3);
+    EXPECT_TRUE(std::ranges::all_of(c, [&](S x) { return x == value; }));
+  };
+#if UNI20_BACKEND_MKL
+#if UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
+  check.template operator()<double>(7, false, Call::loop);
+  check.template operator()<double>(8, false, Call::strided);
+#endif
+#if UNI20_USE_CBLAS_GEMM_BATCH
+  check.template operator()<double>(3, true, Call::loop);
+  check.template operator()<double>(4, true, Call::grouped);
+#endif
+#else
+  uni20::blas::detail::initialize_blas_threads();
+  check.template operator()<double>(127, true, Call::loop);
+  check.template operator()<double>(128, true, Call::grouped);
+  check.template operator()<float>(128, true, Call::loop);
+#endif
+}
+#endif
 #endif
 
 #if UNI20_HAS_MPLAPACK_MPREAL
