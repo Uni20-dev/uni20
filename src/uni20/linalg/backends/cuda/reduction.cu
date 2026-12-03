@@ -202,7 +202,7 @@ __global__ void matrix_norm_kernel(MatrixLayout m, R const* input, R* out, Matri
     if constexpr (Components == 1)
       return fabs(static_cast<double>(p[0]));
     else
-      return hypot(static_cast<double>(p[0]), static_cast<double>(p[1]));
+      return ::hypot(static_cast<double>(p[0]), static_cast<double>(p[1]));
   };
   __shared__ MaximumPartial shared[reduction_threads];
   MaximumPartial local{};
