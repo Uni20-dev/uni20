@@ -138,9 +138,10 @@ TEST(GemmBatchTest, AutomaticDispatchAtProviderCrossover)
 #endif
 #else
   uni20::blas::detail::initialize_blas_threads();
-  check.template operator()<double>(127, 2, true, Call::loop);
-  check.template operator()<double>(128, 2, true, Call::grouped);
-  check.template operator()<float>(128, 2, true, Call::loop);
+  check.template operator()<double>(128, 8, true, Call::loop);
+  check.template operator()<double>(319, 2, true, Call::loop);
+  check.template operator()<double>(320, 2, true, Call::grouped);
+  check.template operator()<float>(320, 2, true, Call::loop);
 #endif
 }
 #endif

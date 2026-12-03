@@ -16,8 +16,9 @@ using namespace uni20;
 
 void PermutedBlockSectors(benchmark::State& state)
 {
-  constexpr std::size_t count = 32;
-  constexpr int dim = 8;
+  auto const count = static_cast<std::size_t>(state.range(0));
+  auto const dim = static_cast<std::size_t>(state.range(1));
+  auto const products = static_cast<std::size_t>(state.range(2));
   Symmetry sym{"N:U(1)"};
   using Left = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace, BlockSpace>, PackedSparseBlockStorage<>>;
   using Right = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
@@ -30,7 +31,7 @@ void PermutedBlockSectors(benchmark::State& state)
     left_keys.emplace_back(std::array<std::size_t, 3>{i, i, 0});
     right_keys.emplace_back(std::array<std::size_t, 2>{i, i});
   }
-  BlockSpace charged(sym, sectors, "charged"), neutral(sym, {{QNum::identity(sym), dim}}, "neutral");
+  BlockSpace charged(sym, sectors, "charged"), neutral(sym, {{QNum::identity(sym), products}}, "neutral");
   Left a(sym, Domain{charged}, Codomain{charged, neutral}, left_keys);
   Right b(sym, Domain{charged}, Codomain{charged}, right_keys);
   for (std::size_t i = 0; i < count; ++i)
@@ -39,10 +40,10 @@ void PermutedBlockSectors(benchmark::State& state)
     fill(b.block_by_ordinal(i), 0.25);
   }
   auto left = permute<0, 2, 1>(a);
-  async::TbbScheduler scheduler{4};
+  async::TbbScheduler scheduler{static_cast<int>(state.range(3))};
   async::ScopedScheduler scoped(&scheduler);
   auto out = contract<2, 0, ParallelPackedSparseBlockStorage<>>(left, b);
-  if (out.stored_block_count() != count || out.block_by_ordinal(count - 1)[2, 1, 3] != 1.)
+  if (out.stored_block_count() != count || out.block_by_ordinal(count - 1)[2, 1, 3] != 0.125 * dim)
   {
     state.SkipWithError("incorrect sector contraction");
     return;
@@ -51,5 +52,26 @@ void PermutedBlockSectors(benchmark::State& state)
     contract<2, 0>(out, left, b);
 }
 
-BENCHMARK(PermutedBlockSectors)->UseRealTime();
+// Each sector submits one batch of products sharing B, with interleaved output.
+BENCHMARK(PermutedBlockSectors)
+    ->ArgNames({"sectors", "dim", "products", "participants"})
+    ->Args({32, 8, 8, 4})
+    ->Args({16, 127, 32, 1})
+    ->Args({16, 128, 8, 1})
+    ->Args({16, 128, 32, 4})
+    ->Args({1, 128, 128, 1})
+    ->Args({8, 192, 16, 1})
+    ->Args({16, 256, 2, 1})
+    ->Args({16, 256, 8, 4})
+    ->Args({8, 256, 16, 1})
+    ->Args({2, 256, 256, 1})
+    ->Args({16, 320, 2, 1})
+    ->Args({16, 320, 8, 4})
+    ->Args({4, 320, 32, 1})
+    ->Args({8, 384, 8, 4})
+    ->Args({4, 384, 16, 1})
+    ->Args({2, 384, 64, 1})
+    ->Args({4, 448, 16, 1})
+    ->Args({2, 512, 8, 1})
+    ->UseRealTime();
 } // namespace
