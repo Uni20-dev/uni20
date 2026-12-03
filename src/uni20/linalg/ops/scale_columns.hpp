@@ -3,6 +3,10 @@
 #include <uni20/mdspan/repeat_axis.hpp>
 #include <uni20/tensor/transform.hpp>
 
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/backends/cuda/scale_columns.hpp>
+#endif
+
 #include <stdexcept>
 
 namespace uni20::linalg

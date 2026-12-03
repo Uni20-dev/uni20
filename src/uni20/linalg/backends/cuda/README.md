@@ -12,6 +12,11 @@ the existing fill and in-place scale kernels for products with zero inner
 dimension or zero `alpha`. The async adapters await stream admission for
 allocation and execution. See the [GEMM dispatch contract](../../../../../docs/backends/cuda/kernel_dispatch.md#gemm-provider-coverage).
 
+`contract.cu` implements signed-stride pairwise contraction and GEMV.
+`matrix.cu` implements structured matrix fills and column scaling, and
+`reduction.cu` implements the four matrix norms. See the
+[reference operation coverage](../../../../../docs/backends/cuda/kernel_dispatch.md#reference-contraction-and-matrix-operations).
+
 The `copy_op` implementation keeps runtime-copy fast paths for compatible raw
 contiguous mappings. Other same-device positive-strided mappings, including
 padding and differing physical order, use the reference backend's elementwise

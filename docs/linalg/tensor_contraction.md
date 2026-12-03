@@ -156,6 +156,7 @@ algorithm. Backends may implement the following hierarchy:
 | Stride-grouped reference loop | Reduce mapping arithmetic for default-accessor strided views using merged M/N/K groups. | Existing historical code; not yet integrated into dispatch. |
 | Direct GEMM | Collapse M, N, and K groups and dispatch one rank-two GEMM through the storage-selected execution backends. | Implemented by `DirectGemmContractionBackend`. |
 | Looped GEMM | Batch disjoint rank-two products over residual free indices. | Implemented by `LoopedGemmContractionBackend` for jointly mergeable K. |
+| CUDA reference | One thread per output element sums products along the paired axes. | Handles signed affine strides, buffer offsets and conjugated inputs on one device. |
 | cuTENSOR | Contract directly from CUDA operand strides and paired mode labels. | Available with `UNI20_BACKEND_CUTENSOR=ON`. |
 | Pack-GEMM-unpack | Materialize favorable grouped layouts when packing cost is justified. | Planned; requires temporary-storage and cost policy. |
 
@@ -171,8 +172,10 @@ than permanent entries in every storage policy's general backend list.
 and looped backends with the storage selector for nested GEMM and GEMM-batch dispatch,
 then appends the original storage-selector entries as outer contraction
 fallbacks. Host vector storage therefore reaches the CPU reference contraction
-when GEMM strategies decline. For CUDA storage with cuTENSOR enabled, the
-order is direct GEMM, cuTENSOR, looped GEMM, then the original storage entries.
+when GEMM strategies decline. The default CUDA order is direct cuBLAS GEMM,
+cuTENSOR contraction, looped cuBLAS GEMM, then CUDA reference contraction.
+Each optional provider enters the selector when configured. The reference
+kernel handles nonadjacent contracted axes directly on the input device.
 An explicit `CutensorBackend{}` selects only cuTENSOR. See the
 [CUDA contraction backend](../backends/cuda/cutensor.md) for eligibility,
 plan reuse, and the benchmark that exercises these choices.

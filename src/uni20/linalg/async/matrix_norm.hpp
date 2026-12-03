@@ -13,6 +13,12 @@
 #include <uni20/linalg/async/detail/output.hpp>
 #include <uni20/linalg/ops/matrix_norm.hpp>
 
+#include <uni20/linalg/async/dispatch.hpp>
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/async/detail/cuda_output.hpp>
+#include <uni20/linalg/backends/cuda/matrix_norm_task.hpp>
+#endif
+
 #include <memory>
 #include <tuple>
 #include <type_traits>
@@ -26,20 +32,6 @@ template <class MatrixTensor>
 using preserving_matrix_norm_result_t = std::remove_cvref_t<decltype(uni20::linalg::matrix_norm(
     std::declval<MatrixTensor const&>(), MatrixNorm::Frobenius))>;
 
-template <class BackendSelector, class ResultTensor, uni20::RankedTensorView<2> MatrixTensor>
-async::AsyncTask co_matrix_norm(BackendSelector const selector, async::WriteBuffer<ResultTensor> output,
-                                async::ReadBuffer<MatrixTensor> matrix, MatrixNorm const kind)
-{
-  auto output_storage = output.storage();
-  auto awaited = co_await async::all(output_storage, matrix);
-  auto& storage = std::get<0>(awaited);
-  auto const& matrix_value = std::get<1>(awaited);
-
-  auto result = uni20::linalg::matrix_norm(selector, matrix_value, kind);
-  storage.emplace(std::move(result));
-  co_return;
-}
-
 template <class BackendSelector, uni20::RankedTensorView<2> MatrixTensor>
 async::AsyncTask
 co_matrix_norm_host(BackendSelector const selector,
@@ -51,7 +43,9 @@ co_matrix_norm_host(BackendSelector const selector,
   auto& storage = std::get<0>(awaited);
   auto const& matrix_value = std::get<1>(awaited);
 
-  auto result = uni20::linalg::matrix_norm_host(selector, matrix_value, kind);
+  uni20::make_real_t<tensor_element_t<MatrixTensor>> result{};
+  auto input = mdspec_of(matrix_value);
+  co_await co_dispatch_kernel(selector, matrix_norm_op{.kind = kind}, result, input);
   storage.emplace(std::move(result));
   co_return;
 }
@@ -65,14 +59,26 @@ async::AsyncTask co_matrix_norm_output(BackendSelector const selector, async::Wr
     uni20::detail::AsyncAliasWriteDescriptorAwaiter output_descriptor_awaiter(output);
     auto awaited = co_await async::all(output_descriptor_awaiter, matrix);
     auto output_value = std::get<0>(awaited);
-    uni20::linalg::matrix_norm(selector, output_value, std::get<1>(awaited), kind);
+    auto out = mdspec_of(output_value);
+    auto in = mdspec_of(std::get<1>(awaited));
+    co_await co_dispatch_kernel(selector, matrix_norm_op{.kind = kind}, out, in);
   }
   else
   {
     auto output_storage = output.storage();
     auto awaited = co_await async::all(output_storage, matrix);
-    auto& output_value = uni20::detail::prepare_async_scalar_output<OutputTensor>(std::get<0>(awaited));
-    uni20::linalg::matrix_norm(selector, output_value, std::get<1>(awaited), kind);
+    auto& storage = std::get<0>(awaited);
+#if UNI20_BACKEND_CUDA
+    if constexpr (uni20::detail::StreamAllocatableCudaTensor<OutputTensor>)
+      if (!storage.constructed())
+        co_await uni20::detail::co_allocate_cuda_output(
+            storage, tensor_extents_t<OutputTensor>{},
+            uni20::detail::cuda_output_resources(storage, std::get<1>(awaited)));
+#endif
+    auto& output_value = uni20::detail::prepare_async_scalar_output<OutputTensor>(storage);
+    auto out = mdspec_of(output_value);
+    auto in = mdspec_of(std::get<1>(awaited));
+    co_await co_dispatch_kernel(selector, matrix_norm_op{.kind = kind}, out, in);
   }
   co_return;
 }
@@ -84,7 +90,7 @@ template <class BackendSelector, uni20::RankedTensorView<2> MatrixTensor>
   using result_type = preserving_matrix_norm_result_t<MatrixTensor>;
   async::Async<result_type> output;
   output.debug_name("matrix_norm.result");
-  auto task = co_matrix_norm(std::move(selector), output.write(), matrix.read(), kind);
+  auto task = co_matrix_norm_output(std::move(selector), output.write(), matrix.read(), kind);
   task.debug_name("matrix_norm");
   async::schedule(std::move(task));
   return output;
@@ -145,7 +151,7 @@ void matrix_norm(async::Async<OutputTensor>& output, async::Async<MatrixTensor> 
 /// \brief Schedule a storage-preserving dense matrix norm through an explicit selector.
 template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> MatrixTensor>
   requires uni20::RealOrComplex<uni20::tensor_element_t<MatrixTensor>> &&
-           requires(MatrixTensor const& matrix) { uni20::norm(matrix); }
+           uni20::detail::ReductionResultAvailable<make_real_t<tensor_element_t<MatrixTensor>>, MatrixTensor>
 [[nodiscard]] auto matrix_norm(BackendSelector selector, async::Async<MatrixTensor> const& matrix, MatrixNorm kind)
 {
   return detail::schedule_matrix_norm(std::move(selector), matrix, kind);
@@ -154,7 +160,7 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Matr
 /// \brief Schedule a storage-preserving dense matrix norm using static Tensor policy.
 template <uni20::RankedTensorView<2> MatrixTensor>
   requires uni20::RealOrComplex<uni20::tensor_element_t<MatrixTensor>> &&
-           requires(MatrixTensor const& matrix) { uni20::norm(matrix); }
+           uni20::detail::ReductionResultAvailable<make_real_t<tensor_element_t<MatrixTensor>>, MatrixTensor>
 [[nodiscard]] auto matrix_norm(async::Async<MatrixTensor> const& matrix, MatrixNorm kind)
 {
   auto selector = select_backend_for<MatrixTensor>(matrix_norm_op{.kind = kind});

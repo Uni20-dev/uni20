@@ -8,6 +8,7 @@
 
 #include <uni20/core/types.hpp>
 #include <uni20/linalg/contraction_axes.hpp>
+#include <uni20/linalg/matrix_kinds.hpp>
 #include <uni20/linalg/reduction_axes.hpp>
 
 #include <array>
@@ -130,20 +131,6 @@ struct norm_op
     static constexpr std::string_view name = "norm";
 };
 
-/// \brief Matrix norm selected by `matrix_norm_op`.
-/// \details All choices use mathematical magnitude for complex entries and return
-///          zero when either matrix dimension is zero.
-enum class MatrixNorm
-{
-  /// \brief Largest entry magnitude, `max_ij abs(A[i,j])`.
-  MaxAbs,
-  /// \brief Induced one-norm: largest column sum of entry magnitudes.
-  One,
-  /// \brief Induced infinity-norm: largest row sum of entry magnitudes.
-  Infinity,
-  /// \brief Frobenius norm: square root of the sum of squared entry magnitudes.
-  Frobenius
-};
 
 /// \brief Dense rank-two matrix norm operation tag.
 /// \details Complex one, infinity, and maximum-absolute-value norms use the
@@ -260,16 +247,6 @@ struct matrix_exponential_op
     static constexpr std::string_view name = "matrix_exponential";
 };
 
-/// \brief Matrix region selected by structured initialization operations.
-enum class MatrixRegion
-{
-  /// \brief All entries, including rectangular portions of the matrix.
-  All,
-  /// \brief Entries with `row <= column`, including the diagonal.
-  Upper,
-  /// \brief Entries with `row >= column`, including the diagonal.
-  Lower
-};
 
 /// \brief Structured dense matrix initialization operation tag.
 struct matrix_set_op

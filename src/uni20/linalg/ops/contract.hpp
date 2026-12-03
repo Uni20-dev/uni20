@@ -6,6 +6,10 @@
  * \brief Fixed-output pairwise Tensor contraction front end.
  */
 
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/backends/cuda/contract.hpp>
+#endif
+
 #include <uni20/common/trace.hpp>
 #include <uni20/linalg/backends/cpu/contract.hpp>
 #include <uni20/linalg/backends/direct_gemm/contract.hpp>
@@ -56,10 +60,30 @@ template <KernelBackendSelector ExecutionSelector, class... NativeBackends>
 /// \brief Install GEMM contraction strategies around a storage execution selector.
 /// \details Direct and looped contraction retain the supplied selector for
 ///          nested GEMM and GEMM-batch dispatch. Its original entries follow as outer
-///          fallbacks when they implement `contract_op` directly.
+///          fallbacks when they implement `contract_op` directly. The default CUDA selector
+///          tries provider strategies before the general same-device reference contraction.
 template <std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank, class StoragePolicy>
 struct backend_selector_default<contract_op<LhsRank, RhsRank, ContractedRank>, StoragePolicy>
 {
+#if UNI20_BACKEND_CUDA
+    static auto select(contract_op<LhsRank, RhsRank, ContractedRank> const&, CudaStorage::backend_selector_type)
+      requires std::same_as<StoragePolicy, CudaStorage>
+    {
+      // A reference GEMM inside the direct strategy would preempt the remaining providers.
+      return backend_list{
+#if UNI20_BACKEND_CUBLAS
+          DirectGemmContractionBackend{CublasBackend{}},
+#endif
+#if UNI20_BACKEND_CUTENSOR
+          CutensorBackend{},
+#endif
+#if UNI20_BACKEND_CUBLAS
+          LoopedGemmContractionBackend{CublasBackend{}},
+#endif
+          CudaReferenceBackend{}};
+    }
+#endif
+
     template <class StorageSelector>
     static auto select(contract_op<LhsRank, RhsRank, ContractedRank> const&, StorageSelector storage_selector)
     {

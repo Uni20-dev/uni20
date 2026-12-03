@@ -6,6 +6,10 @@
  * \brief Structured dense matrix initialization operation.
  */
 
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/backends/cuda/matrix_set.hpp>
+#endif
+
 #include <uni20/linalg/backends/cpu/matrix_set.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
