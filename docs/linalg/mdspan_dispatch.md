@@ -927,15 +927,32 @@ decline behavior easy to test.
 - Materialization policy is part of the wrapper contract: direct-only for leaf
   dispatch, input temporaries for ergonomic value wrappers, and output copy-back
   only when explicitly requested or documented.
-- `conj(...)` remains a view. Explicit `copy_op` observes accessor and layout
-  semantics; a future BLAS implementation may lower rank-two copy to provider
-  `omatcopy`-style extensions without making conjugation eager.
+- `conj(...)` remains a view. Indexed copy evaluates its accessor.
+
+### Bit-exact host matrix copies
+
+For rank-two operands with the same native BLAS scalar and ordinary host
+accessors, the BLAS backend can use oneMKL `mkl_?omatcopy` or OpenBLAS
+`cblas_?omatcopy` at unit scale. The first implementation accepts packed row-major
+and column-major storage. Opposite storage orders select transpose. Equal
+storage orders select ordinary copy. Padded matrices, overlapping storage and
+semantic accessors use indexed copy. Packing both matrices also satisfies the
+provider's full-array storage requirement. [oneMKL array contract](https://www.intel.com/content/www/us/en/docs/onemkl/developer-reference-c/2023-2/mkl-omatcopy.html)
+
+CMake tests the linked provider separately for copy and transpose for each
+scalar. Each mode must preserve the complete representation, including NaN
+payloads, signed zero and both components of complex values. The probe covers
+tiny, rectangular and square matrices through 1024 × 1024, with aligned and
+offset pointers and exceptional values at the first, middle and last elements.
+If either extent exceeds 1024, the dispatcher uses indexed copy. This bound
+applies only to the vendor optimization. An unavailable symbol, a failed
+check or a cross build without an emulator leaves that mode disabled. Qualify on the target CPU and provider
+installation when deploying a build. The vendor's normal CMake backend switch
+can disable the extension while retaining ordinary BLAS.
 
 ## Open Questions
 
 - Which operations should support row-major-as-transposed views without copying?
-- Which BLAS providers and extension ABIs should implement rank-two `copy_op`
-  for transpose/conjugate combinations (`omatcopy`, `omatcopy2`, or equivalent)?
 - Which provider backends can support accessor-derived conjugate-only operands
   directly, for example through OpenBLAS `CblasConjNoTrans` or its
   Fortran-style `R` spelling, and where should fallback materialization live?

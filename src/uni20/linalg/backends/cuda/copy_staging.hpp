@@ -8,6 +8,7 @@
 
 #include <uni20/backend/cuda/buffer.hpp>
 #include <uni20/core/types.hpp>
+#include <uni20/linalg/backends/blas/copy.hpp>
 #include <uni20/linalg/backends/cpu/copy.hpp>
 #include <uni20/linalg/backends/cuda/copy.hpp>
 #include <uni20/linalg/backends/cuda/staging_backends.hpp>
