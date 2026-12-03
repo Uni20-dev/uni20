@@ -178,9 +178,10 @@ prepare_staged_gemm(blas::BlasWritableMatrix<Scalar, uni20::cuda::CudaBufferView
   auto& output_buffer = output.data.buffer();
   auto const& lhs_buffer = lhs.data.buffer();
   auto const& rhs_buffer = rhs.data.buffer();
-  CHECK(std::addressof(output_buffer) != std::addressof(lhs_buffer) &&
-            std::addressof(output_buffer) != std::addressof(rhs_buffer),
-        "cuBLAS GEMM output must not share a CUDA buffer with an input");
+  // cuBLAS takes separate read and write guards. A single-buffer product
+  // needs the reference kernel's shared exclusive guard.
+  if (&output_buffer == &lhs_buffer || &output_buffer == &rhs_buffer)
+    return {.attempt = KernelAttempt::unsupported_instance};
 
   int const device = output_buffer.device().ordinal();
   if (lhs_buffer.device().ordinal() != device || rhs_buffer.device().ordinal() != device)
@@ -210,8 +211,7 @@ GemmPreparation<Scalar> prepare_gemm(OutputMdspan&& output, LhsMdspan&& lhs, Rhs
 
   if (output.extent(0) == 0 || output.extent(1) == 0)
   {
-    return {.attempt = KernelAttempt::success,
-            .plan = {.device = blas::detail::span_data(output).buffer().device().ordinal()}};
+    return {.attempt = KernelAttempt::success};
   }
 
   auto output_stage = blas::try_mdspan_matrix_stage(output);

@@ -202,6 +202,9 @@ their native precision. See [generic precision](../tensor/scalar_policy.md#gener
   its Tensor type supports that preparation.
 - CUDA placement requirements are expressed as `cuda::Device`; `CudaStorage`
   resolves that device to its canonical allocation resources.
+- The CUDA backends use `try_make_output_preparation_task` to await a stream
+  when deferred output construction or replacement needs an allocation. The
+  allocation lease is released before the GEMM task asks for execution resources.
 - A backend may lower the accepted operation to its GEMM provider using a zero
   value represented in the form that provider requires.
 
