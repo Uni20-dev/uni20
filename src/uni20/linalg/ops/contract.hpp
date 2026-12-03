@@ -18,6 +18,10 @@
 #include <uni20/tensor/output.hpp>
 #include <uni20/tensor/precision.hpp>
 
+#if UNI20_BACKEND_CUTENSOR
+#include <uni20/linalg/backends/cutensor/contract.hpp>
+#endif
+
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -32,15 +36,15 @@ namespace uni20::linalg
 namespace detail
 {
 
-template <KernelBackendSelector ExecutionSelector>
-[[nodiscard]] auto make_contraction_backend_selector(ExecutionSelector execution_selector)
+template <KernelBackendSelector ExecutionSelector, class... NativeBackends>
+[[nodiscard]] auto make_contraction_backend_selector(ExecutionSelector execution_selector, NativeBackends... native)
 {
   auto direct_selector = execution_selector;
   auto looped_selector = execution_selector;
   auto fallback_selector = normalize_backend_selector(std::move(execution_selector));
   return std::apply(
       [&]<class... FallbackBackends>(FallbackBackends&&... fallback_backends) {
-        return backend_list{DirectGemmContractionBackend{std::move(direct_selector)},
+        return backend_list{DirectGemmContractionBackend{std::move(direct_selector)}, native...,
                             LoopedGemmContractionBackend{std::move(looped_selector)},
                             std::forward<FallbackBackends>(fallback_backends)...};
       },
@@ -59,7 +63,12 @@ struct backend_selector_default<contract_op<LhsRank, RhsRank, ContractedRank>, S
     template <class StorageSelector>
     static auto select(contract_op<LhsRank, RhsRank, ContractedRank> const&, StorageSelector storage_selector)
     {
-      return detail::make_contraction_backend_selector(std::move(storage_selector));
+#if UNI20_BACKEND_CUTENSOR
+      if constexpr (std::same_as<StoragePolicy, CudaStorage>)
+        return detail::make_contraction_backend_selector(std::move(storage_selector), CutensorBackend{});
+      else
+#endif
+        return detail::make_contraction_backend_selector(std::move(storage_selector));
     }
 };
 

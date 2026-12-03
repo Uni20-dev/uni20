@@ -107,17 +107,43 @@ cmake -S . -B build \
 
 Uni20 uses CMake's `FindBLAS` and `FindLAPACK` modules to locate a compatible BLAS/LAPACK implementation. Use `-DUNI20_BLAS_VENDOR=<vendor>` to forward a vendor hint to `BLA_VENDOR` when you want to prefer a specific implementation such as `OpenBLAS` or an Intel MKL variant.
 
-Vendor extension APIs are opt-in:
+The MKL, OpenBLAS and BLIS extensions default to `AUTO`. Each uses the library
+already selected as `BLAS::BLAS`. AOCL-BLAS belongs to the BLIS family. Use
+`ON` to require a particular extension and its headers, or `OFF` to use only
+the standard BLAS interface. The configure summary shows the resolved settings.
 
 ```bash
-cmake -S . -B build -DUNI20_BLAS_VENDOR=OpenBLAS -DUNI20_BACKEND_OPENBLAS=ON
-cmake -S . -B build -DUNI20_BLAS_VENDOR=Intel10_64lp_seq -DUNI20_BACKEND_MKL_SEQUENTIAL=ON
-cmake -S . -B build -DUNI20_BLAS_VENDOR=Intel10_64_dyn -DUNI20_BACKEND_MKL_THREADED=ON
+cmake -S . -B build -DUNI20_BLAS_VENDOR=OpenBLAS
+cmake -S . -B build -DUNI20_BLAS_VENDOR=Intel10_64lp_seq -DUNI20_BACKEND_MKL=ON
+cmake -S . -B build -DUNI20_BLAS_VENDOR=AOCL_mt -DUNI20_BACKEND_BLIS=ON
 ```
 
-The generic BLAS wrappers remain available through `uni20::blas`. When enabled, vendor utility functions are exposed under `uni20::blas::openblas` and `uni20::blas::mkl`.
-For Uni20's async runtime, prefer `UNI20_BACKEND_MKL_SEQUENTIAL=ON` unless you explicitly want MKL to run its own internal worker threads.
-`UNI20_BACKEND_MKL=ON` remains as a compatibility option and selects the sequential MKL backend unless a specific MKL variant is enabled.
+The provider's BLAS integer ABI must match `UNI20_ILP64`. A parent supplying a
+BLAS or LAPACK target declares its ABI with `BLA_SIZEOF_INTEGER`. Native BLIS
+operations use the header's `dim_t` and `inc_t` independently of the BLAS ABI.
+Configure checks the provider headers and, on runnable builds, the library's
+reported or measured integer width. A mismatch with the linked library is a
+configuration error. If only the vendor header has the wrong width, `AUTO`
+disables the extension with a warning and an explicit `ON` fails. With MKL's single dynamic library
+(`mkl_rt`), the application must preserve the configured integer interface at
+run time.
+
+MKL uses the same numerical entry points with sequential, oneTBB and OpenMP
+threading. The summary reports the linked layer, or `runtime-selected` for
+`mkl_rt`. The application chooses the threading layer. When it selects OpenMP,
+it controls the OpenMP settings and is responsible for oversubscription.
+The runtime policy planned in [#248](https://github.com/Uni20-dev/uni20/issues/248)
+uses `mkl_set_num_threads_local` on every layer to request a per-call count,
+normally one. For the oneTBB layer, the policy isolates the call in the
+current arena. An async call on the TBB scheduler already runs in its arena.
+A compatible oneTBB must also be on the application's runtime library path.
+
+Configure checks for the grouped and strided CBLAS batch entry points and
+MKL's per-thread count setter by compiling and linking against the selected
+provider. The generated `UNI20_HAS_CBLAS_GEMM_BATCH` and
+`UNI20_HAS_CBLAS_GEMM_BATCH_STRIDED` macros indicate availability for all
+four standard BLAS scalar types. `UNI20_HAS_MKL_SET_NUM_THREADS_LOCAL`
+indicates availability of the MKL setter.
 
 ### CUDA Configuration And Runtime Initialization
 

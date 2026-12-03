@@ -2,6 +2,10 @@ if(NOT TARGET LAPACK::LAPACK)
   find_package(LAPACK REQUIRED)
 endif()
 
+if(UNI20_BACKEND_BLAS)
+  uni20_check_lapack_blas_provider()
+endif()
+
 add_library(uni20_backend_lapack INTERFACE)
 target_link_libraries(uni20_backend_lapack INTERFACE uni20_core)
 

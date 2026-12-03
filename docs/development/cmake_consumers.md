@@ -157,9 +157,26 @@ If the parent has already created `BLAS::BLAS` or `LAPACK::LAPACK`, it must set
 `BLA_SIZEOF_INTEGER` to the actual integer ABI of those targets before adding
 Uni20: `4` with `UNI20_ILP64=OFF`, or `8` with `UNI20_ILP64=ON`. The declaration
 must describe all supplied BLAS/LAPACK targets. Uni20 rejects missing, `ANY`,
-or conflicting declarations; CMake targets have no standard ABI metadata, so
-Uni20 trusts the parent's explicit declaration rather than probing the binary.
-This requirement also applies with `UNI20_BACKEND_BLAS=OFF`, since LAPACK still
+or conflicting declarations. For recognized providers, Uni20 also checks the
+available vendor headers and, when the probe can run, the linked library's
+integer width. The extension probes prefer headers from the selected target's
+include directories, including those it inherits from linked targets. When
+the target does not supply the vendor header, Uni20 searches for it separately.
+A parent-owned interface wrapping installed BLAS libraries can
+supply their link items and include directories to these checks. If the
+provider is built by the parent or the checks cannot reproduce its usage
+requirements, Uni20 relies on the declared ABI. In that case the standard
+BLAS interface remains available, vendor extension `AUTO` resolves to off,
+and an explicit `ON` reports the unavailable probe.
+Single-config generators run extension probes with the selected `CMAKE_BUILD_TYPE`.
+With a multi-config generator, the probes require common BLAS libraries and
+usage requirements across configurations. If the selected target varies its
+libraries, headers or compiler settings by configuration, `AUTO` warns and
+disables vendor extensions, and an explicit `ON` gives a configure error.
+Applications can continue to link the ordinary `BLAS::BLAS` interface in each
+configuration.
+
+The integer ABI declaration also applies with `UNI20_BACKEND_BLAS=OFF`, since LAPACK still
 uses BLAS. When neither target exists, Uni20 selects its own providers using
 `UNI20_ILP64` and leaves the parent's hints unchanged.
 
@@ -175,10 +192,10 @@ and `IMPORTED_CONFIGURATIONS`. With CMake 4.2 or newer, detection uses CMake's
 resolved location to honor the `CMP0200` policy recorded on the supplied target,
 which may differ from Uni20's policy scope. After configuration selection, a missing
 runtime or import-library property falls back independently to its unsuffixed
-property. An artifact shared by several configurations can leave the companion
-artifact ambiguous; conflicting candidate vendors report
-generic BLAS, since vendor macros and extension availability apply to every
-build configuration.
+property. Conflicting identified vendors on a single configuration's BLAS/LAPACK
+link line stop configuration. If different configurations each select one
+valid but different BLAS vendor, Uni20 reports generic BLAS because vendor
+macros and extension availability apply to every build configuration.
 Opaque targets default to generic BLAS unless `UNI20_BLAS_VENDOR` explicitly
 identifies the provider for vendor extensions.
 

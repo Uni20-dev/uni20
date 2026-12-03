@@ -12,9 +12,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request supersedes its previous run. Every other run,
+# including each merge commit on main, gets its own group, so none is cancelled
+# or replaced by a later push and each commit keeps a complete CI result.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:

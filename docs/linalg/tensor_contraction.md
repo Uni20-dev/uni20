@@ -126,8 +126,8 @@ A zero-sized `layout_right` input can also report zero for a surviving outer
 stride. Consequently a mathematically valid `K == 0` contraction may decline
 during projection rather than reaching a GEMM backend. The current host backend
 list then falls through to `CpuReferenceBackend`, which applies `C = beta*C`
-without reading either input. A tensor with no unit-stride axis can otherwise
-participate only when slicing away a residual M or N descriptor reveals a valid
+without reading either input. The GEMM strategies can use a tensor with no unit-stride axis
+only when slicing away a residual M or N descriptor reveals a valid
 matrix projection.
 
 In `CpuReferenceBackend`, `alpha == 0` avoids input element reads and
@@ -148,6 +148,7 @@ algorithm. Backends may implement the following hierarchy:
 | Stride-grouped reference loop | Reduce mapping arithmetic for default-accessor strided views using merged M/N/K groups. | Existing historical code; not yet integrated into dispatch. |
 | Direct GEMM | Collapse M, N, and K groups and dispatch one rank-two GEMM through the storage-selected execution backends. | Implemented by `DirectGemmContractionBackend`. |
 | Looped GEMM | Loop over one residual M or N descriptor around rank-two GEMM dispatches. | Implemented by `LoopedGemmContractionBackend`; multiple residual dimensions and residual K remain planned. |
+| cuTENSOR | Contract directly from CUDA operand strides and paired mode labels. | Available with `UNI20_BACKEND_CUTENSOR=ON`. |
 | Pack-GEMM-unpack | Materialize favorable grouped layouts when packing cost is justified. | Planned; requires temporary-storage and cost policy. |
 
 Direct GEMM, looped GEMM, and packing are backend lowerings of `contract_op`; the Tensor
@@ -162,8 +163,11 @@ than permanent entries in every storage policy's general backend list.
 and looped backends with copies of the storage selector they use for `gemm_op`,
 then appends the original storage-selector entries as outer contraction
 fallbacks. Host vector storage therefore reaches the CPU reference contraction
-when GEMM strategies decline, while CUDA storage retains cuBLAS/CUDA execution
-backends without changing either contraction planner.
+when GEMM strategies decline. For CUDA storage with cuTENSOR enabled, the
+order is direct GEMM, cuTENSOR, looped GEMM, then the original storage entries.
+An explicit `CutensorBackend{}` selects only cuTENSOR. See the
+[CUDA contraction backend](../backends/cuda/cutensor.md) for eligibility,
+plan reuse, and the benchmark that exercises these choices.
 
 An ordered contraction list initially provides priority-based runtime selection
 through clean decline. A later cost-based selector may itself be a contraction
@@ -180,9 +184,7 @@ The next operation-level additions are:
 
 1. A replaceable-output overwrite operation distinct from fixed-output
    contraction.
-2. Async Tensor wrappers using the same normalized descriptor dispatch.
-3. Multiple residual M/N dimensions, residual-K accumulation, and batched GEMM
+2. Multiple residual M/N dimensions, residual-K accumulation, and batched GEMM
    contraction plans.
-4. CUDA reference and provider implementations.
-5. BlockTensor lowering in which symmetry-aware worklists submit these dense
+3. BlockTensor lowering in which symmetry-aware worklists submit these dense
    contractions without erasing block keys or leg metadata.

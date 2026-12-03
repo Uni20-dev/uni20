@@ -15,6 +15,10 @@
 #include <uni20/linalg/async/dispatch.hpp>
 #include <uni20/linalg/ops/contract.hpp>
 
+#if UNI20_BACKEND_CUTENSOR
+#include <uni20/linalg/backends/cutensor/contract_task.hpp>
+#endif
+
 #include <array>
 #include <cstddef>
 #include <memory>

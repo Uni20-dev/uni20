@@ -2,8 +2,9 @@
 
 #include <uni20/config.hpp>
 
-#include <mkl.h>
+#include <mkl_service.h>
 #include <string>
+#include <string_view>
 
 /**
  * \defgroup backend_blas_mkl Intel MKL BLAS backend
@@ -19,15 +20,8 @@ namespace uni20
 {
 namespace blas::mkl
 {
-/// \brief Return whether this build links the sequential MKL backend.
-/// \return True when `UNI20_BACKEND_MKL_SEQUENTIAL` is enabled.
-/// \ingroup backend_blas_mkl
-constexpr bool sequential_backend() { return UNI20_BACKEND_MKL_SEQUENTIAL; }
-
-/// \brief Return whether this build links the threaded MKL backend.
-/// \return True when `UNI20_BACKEND_MKL_THREADED` is enabled.
-/// \ingroup backend_blas_mkl
-constexpr bool threaded_backend() { return UNI20_BACKEND_MKL_THREADED; }
+/// \brief Threading layer identified on the selected BLAS link line.
+constexpr std::string_view threading_layer() { return UNI20_MKL_THREADING_LAYER; }
 
 /// \brief MKL computation domains accepted by domain-specific thread controls.
 /// \ingroup backend_blas_mkl

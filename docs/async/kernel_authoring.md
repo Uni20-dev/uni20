@@ -260,11 +260,12 @@ multi-output operation.
 
 `truncated_svd` extends the same pattern to four independent outputs:
 `TruncatedSvdResult<Async<U>, Async<S>, Async<Vh>,
-Async<SvdTruncationInfo<Real>>>`. Rank selection and factor right-sizing happen
-inside the scheduled coroutine after the exact SVD is available. Every output
-writer is therefore an exception sink; consuming lowering also retains the
-input writer through result publication so exact-SVD or policy failures reach
-the input and all four outputs.
+Async<SvdTruncationInfo<Real>>>`. The decomposition task takes the matrix from
+a consuming input and releases the input writer when that task ends. A policy
+validation or decomposition failure in this task reaches the input and all
+four outputs. After a successful decomposition, the next input writer can
+proceed while separate tasks copy the retained factors and compute statistics.
+A failure in either later task reaches its outputs and their dependents.
 
 Preserving overloads read `Async<Tensor> const&`. Consuming overloads take
 `Async<OwningTensor>&&`, enroll the input writer, and obtain the matrix through
@@ -286,12 +287,12 @@ the referenced object: that would leave the async storage marked constructed
 while exposing a moved-from owner to later epochs and aliases.
 
 `take()` moves out and destroys the stored value while retaining the writer.
-Use it when the operation will reconstruct that same async value or when the
-consumed epoch must remain gated until several outputs commit or receive an
-exception. `take_release()` also releases the writer and is appropriate only
-when ownership is permanently transferred elsewhere and early release is part
-of the operation contract. Existing views and async aliases of a consumed owner
-must not be used afterward. Epoch ordering prevents concurrent access, but it
+Use it when the consuming task needs to reconstruct the value or route its own
+failures to the input. Release the writer as soon as that task has finished
+using the input epoch. If taking the value is the last use of the epoch,
+`take_release()` moves the value out and releases the writer immediately.
+
+Existing views and async aliases of a consumed owner must not be used afterward. Epoch ordering prevents concurrent access, but it
 does not extend the lifetime of an object removed from its storage.
 
 ## Exceptions
@@ -311,11 +312,10 @@ argument processing registers every such writer; use
 `propagate_exceptions_to(...)` only for an additional sink that is not already a
 writer parameter.
 
-A consuming input is also enrolled as a `WriteBuffer`. A multi-output operation
-that uses `take()` keeps that writer gate active through output commit and
-exception routing. If later work fails, reads from the invalidated input
-timeline observe the same exception as the outputs. On success, the consumed
-input has no readable value.
+A consuming input is an exception sink while its task holds the `WriteBuffer`.
+After a successful take and release, the input storage is empty and the next
+writer may reconstruct it. Failures in downstream tasks propagate through
+their own output epochs.
 
 ## Reference Shape
 

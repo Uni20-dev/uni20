@@ -26,3 +26,8 @@ add_custom_target(run_benchmarks
 )
 
 add_subdirectory(task_accounting)
+
+if(TARGET uni20_backend_cutensor AND TARGET uni20_backend_cublas)
+  add_executable(uni20_cutensor_benchmarks benchmark_cutensor_contraction.cpp)
+  target_link_libraries(uni20_cutensor_benchmarks PRIVATE uni20_linalg benchmark::benchmark_main)
+endif()

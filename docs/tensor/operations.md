@@ -201,11 +201,10 @@ operation requires an explicit backend selector. Tensor-level views supply
 their selector through storage policy. A bare-mdspan `make_tensor` produces a
 host tensor and therefore requires a host-readable mdspan.
 
-Linear-algebra value operations that only have host providers (`svd`,
-`svd_left`, `svd_right`, `truncated_svd`, `eigh`, `qr`, `lq`, `solve`, LU)
-reject CUDA operands at compile time with a `static_assert` that names
-`to_host`; they never copy a CUDA operand to the host implicitly.
-`singular_values` has a CUDA implementation when cuSOLVER is built.
+Linear-algebra value operations with only a host provider require an explicit
+`to_host` transfer for CUDA operands.
+With cuSOLVER enabled, `singular_values` and real fp32/fp64 `truncated_svd`
+support CUDA inputs.
 
 ### Output Shape
 

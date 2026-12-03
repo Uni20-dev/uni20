@@ -4,13 +4,17 @@
 
 #include <gtest/gtest.h>
 
+#if UNI20_BACKEND_BLIS
+#include <blis.h>
+#endif
+
 #if UNI20_BACKEND_MKL
 TEST(MKLBackend, ExposesVersionAndThreadControls)
 {
   EXPECT_FALSE(uni20::blas::mkl::version_string().empty());
   EXPECT_GT(uni20::blas::mkl::max_threads(), 0);
   EXPECT_GT(uni20::blas::mkl::max_threads(uni20::blas::mkl::Domain::blas), 0);
-  EXPECT_NE(uni20::blas::mkl::sequential_backend(), uni20::blas::mkl::threaded_backend());
+  EXPECT_FALSE(uni20::blas::mkl::threading_layer().empty());
 }
 #endif
 
@@ -26,5 +30,14 @@ TEST(OpenBLASBackend, ExposesConfigAndThreadControls)
   EXPECT_TRUE(mode == uni20::blas::openblas::ParallelMode::sequential ||
               mode == uni20::blas::openblas::ParallelMode::thread ||
               mode == uni20::blas::openblas::ParallelMode::openmp);
+}
+#endif
+
+#if UNI20_BACKEND_BLIS
+
+TEST(BLISBackend, NativeApiReportsConfiguredBlasWidth)
+{
+  EXPECT_EQ(bli_info_get_blas_int_type_size(), sizeof(uni20::blas_int) * 8);
+  EXPECT_NE(bli_info_get_version_str(), nullptr);
 }
 #endif
