@@ -87,6 +87,21 @@ A new push to a pull request cancels that pull request's previous CI run. Pushes
 to `main` are never cancelled or replaced by a later push. Each merge commit
 therefore gets a complete result of its own.
 
+## First-include preprocessing
+
+`Headers.FirstInclude` preprocesses each configured source header as the first
+include in a separate translation unit. This catches a feature macro used
+before its defining header, even when ordinary builds happen to include the
+configuration earlier. The check uses the build's own include paths, definitions
+and language mode, with undefined macros treated as errors. CUDA builds also
+check CUDA-facing headers with the configured CUDA compiler.
+
+Run `cmake --build build --target uni20_check_first_includes` or
+`ctest --test-dir build -R '^Headers.FirstInclude$' --output-on-failure`.
+Ninja and Makefile generators supply the compilation database. The manifest in
+`build/tests/headers/headers-<config>.txt` lists the language of each probe
+and the reason for each skipped header.
+
 ## README example check
 
 With `UNI20_BUILD_TESTS=ON`, Python 3 is required to extract the README's marked

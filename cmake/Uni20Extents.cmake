@@ -17,7 +17,9 @@ function(uni20_select_extents)
   if(use_std_extents AND UNI20_ENABLE_CUDA)
     set(CMAKE_CUDA_STANDARD 20)
     set(CMAKE_CUDA_STANDARD_REQUIRED ON)
-    set(CMAKE_REQUIRED_FLAGS "--expt-relaxed-constexpr")
+    if(CMAKE_CUDA_COMPILER_ID STREQUAL "NVIDIA")
+      set(CMAKE_REQUIRED_FLAGS "--expt-relaxed-constexpr")
+    endif()
     check_source_compiles(CUDA [=[
       #include <mdspan>
       using Shape = std::extents<int, 2, std::dynamic_extent>;

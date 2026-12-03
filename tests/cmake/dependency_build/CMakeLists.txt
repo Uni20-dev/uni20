@@ -24,7 +24,10 @@ add_custom_target(dependency_extra ALL
   COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/extra-built")
 ]=])
 file(WRITE "${FETCHCONTENT_SOURCE_DIR_FIXTURE}/include/dependency.hpp" [=[
-// An ordinary include triggers -Wunused-parameter in the consuming target.
+// This optional vendor macro is deliberately absent.
+#if FIXTURE_OPTIONAL_FEATURE
+#error "Unexpected fixture feature"
+#endif
 inline int dependency_header(int unused) { return 42; }
 int dependency_value();
 ]=])
@@ -41,7 +44,7 @@ int main() { return dependency_value() == 42 ? 0 : 1; }
 add_executable(dependency_consumer "${CMAKE_CURRENT_BINARY_DIR}/main.cpp")
 target_link_libraries(dependency_consumer PRIVATE fixture)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(dependency_consumer PRIVATE -Wall -Wextra -Werror)
+  target_compile_options(dependency_consumer PRIVATE -Wall -Wextra -Wundef -Werror)
 endif()
 enable_testing()
 add_test(NAME dependency_consumer_runs COMMAND dependency_consumer)

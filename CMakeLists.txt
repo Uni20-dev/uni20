@@ -240,7 +240,7 @@ if(UNI20_ENABLE_WARNINGS)
   # would otherwise need rank-zero guards that change nothing.
   set(UNI20_WARN_FLAGS "-Wall;-Wextra;-Wattributes;-pedantic;-pedantic-errors;-fstrict-aliasing;-Wstrict-aliasing;-Wno-unused-parameter;-Wno-array-bounds;-Wno-type-limits")
 
-  set(UNI20_WARN_FLAGS_INTERNAL "${UNI20_WARN_FLAGS};-Werror")
+  set(UNI20_WARN_FLAGS_INTERNAL "${UNI20_WARN_FLAGS};-Wundef;-Werror")
 
   # Clang's narrower warning keeps the unsigned-compared-with-zero check that
   # -Wno-type-limits gives up, without GCC's rank-zero false positive. It applies
@@ -310,7 +310,9 @@ endfunction()
 foreach(_uni20_warning_flag IN LISTS UNI20_WARN_FLAGS_INTERNAL)
   add_compile_options($<$<COMPILE_LANGUAGE:CXX>:${_uni20_warning_flag}>)
   if(NOT _uni20_warning_flag MATCHES "^-pedantic")
-    add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=${_uni20_warning_flag}>)
+    add_compile_options(
+      $<$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>:-Xcompiler=${_uni20_warning_flag}>
+      $<$<COMPILE_LANG_AND_ID:CUDA,Clang>:${_uni20_warning_flag}>)
   endif()
 endforeach()
 foreach(_uni20_warning_flag IN LISTS UNI20_CXX_ONLY_WARN_FLAGS)
@@ -354,12 +356,12 @@ endforeach()
 
 set(UNI20_BACKEND_CUDA_DEFAULT OFF)
 if(NOT UNI20_DOCS_WEB AND UNI20_ENABLE_CUDA)
-  message(STATUS "CUDA support enabled. Looking for nvcc...")
+  message(STATUS "CUDA support enabled. Looking for a CUDA compiler...")
   enable_language(CUDA)
   # Execution descriptors retain one C++ type identity across host and CUDA
   # translation units.  nvcc needs relaxed constexpr calls for value-semantic
   # libstdc++ components such as std::array and std::tuple.
-  add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
+  add_compile_options($<$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>:--expt-relaxed-constexpr>)
   set(UNI20_BACKEND_CUDA_DEFAULT ON)
 endif()
 

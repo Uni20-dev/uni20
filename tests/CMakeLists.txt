@@ -3,6 +3,11 @@
 enable_testing()
 include(GoogleTest)
 add_subdirectory(cmake)
+if(CMAKE_GENERATOR MATCHES "^(Ninja|.*Makefiles)")
+  add_subdirectory(headers)
+else()
+  message(STATUS "First-include audit requires a CMake generator that exports compile_commands.json")
+endif()
 add_subdirectory(sanitizers)
 add_subdirectory(docs)
 

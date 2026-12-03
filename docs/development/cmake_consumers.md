@@ -68,6 +68,12 @@ consumer's `-Werror` build. Uni20 builds and tests its own targets with its own
 warning set, which turns off GCC's `-Wtype-limits`: that warning reports
 `axis < rank` as always false in rank-generic code instantiated at rank zero.
 
+With warnings enabled, Uni20 treats an undefined identifier evaluated in a
+preprocessor condition as an error (`-Wundef`). Include `<uni20/config.hpp>`
+before the first test of a generated feature macro. Use `defined(...)` for an
+optional macro whose absence is meaningful. The same rule applies to CUDA
+sources.
+
 ## Targets and settings
 
 - `uni20_core` provides scalar foundations, configured types, and build metadata.
