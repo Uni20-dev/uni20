@@ -2,6 +2,7 @@
 
 #include <uni20/backend/cuda/cuda_error.hpp>
 
+#include <cuda/std/complex>
 #include <cuda_runtime.h>
 #include <math_constants.h>
 
@@ -100,18 +101,17 @@ __global__ void __launch_bounds__(reduction_threads)
     auto const offsets = plan.offsets(index);
     auto const* left = element_components<Components>(lhs, offsets[0]);
     auto const* right = element_components<Components>(rhs, offsets[1]);
-    double const left_real = static_cast<double>(left[0]);
-    double const right_real = static_cast<double>(right[0]);
     if constexpr (Components == 1)
     {
-      local.real += left_real * right_real;
+      local.real += static_cast<double>(left[0]) * static_cast<double>(right[0]);
     }
     else
     {
-      double const left_imag = static_cast<double>(left[1]);
-      double const right_imag = static_cast<double>(right[1]);
-      local.real += left_real * right_real + left_imag * right_imag;
-      local.imag += left_real * right_imag - left_imag * right_real;
+      // Keep the promoted product and libcu++'s complex infinity recovery.
+      ::cuda::std::complex<double> const a{left[0], left[1]}, b{right[0], right[1]};
+      auto const product = ::cuda::std::conj(a) * b;
+      local.real += product.real();
+      local.imag += product.imag();
     }
   }
   reduce_block(shared, local);

@@ -48,6 +48,26 @@ The build exposes one configured backend set to every translation unit.
 unnecessary toolkit includes out of their headers. See the
 [CMake consumer contract](../../development/cmake_consumers.md#cuda-usage-requirements).
 
+## Complex arithmetic semantics
+
+`CudaReferenceBackend` guarantees C Annex G infinity recovery for complex
+multiplication with `uni20::cfloat` and `uni20::cdouble`. For example,
+multiplying `(2, 1)` by `(+inf, NaN)` gives `(+inf, +inf)` in (real, imaginary)
+notation. Reference kernels use the default infinity handling of
+[`cuda::std::complex`](https://nvidia.github.io/cccl/unstable/libcudacxx/standard_api/numerics_library/complex.html).
+
+The reference backend is currently the only Uni20 CUDA backend with this
+guarantee. cuTENSOR, cuBLAS and cuSOLVER may use the plain complex product,
+which can give `(NaN, NaN)` for the same inputs. When an algorithm depends on
+recovery, select the reference backend explicitly for an operation it supports.
+
+```cpp
+uni20::assign_transform(uni20::linalg::CudaReferenceBackend{}, out,
+                        uni20::linalg::scale{alpha}, view);
+```
+
+A future optimized CUDA backend could offer the same guarantee.
+
 ## Summary
 
 Uni20 has one logical CUDA activation domain per device. Entering that domain

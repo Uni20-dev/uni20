@@ -430,11 +430,10 @@ reference kernel. Real-typed factors on complex tensors scale the two components
 independently. When the coefficient and element types match and the axis order
 changes, cuTENSOR can fuse scaling with permutation for both real and complex tensors.
 
-C Annex G infinity recovery for complex multiplication is backend-specific.
-For example, cuTENSOR can return `(NaN, NaN)` for `(2, 1) * (inf, NaN)`.
-To obtain the recovered `(inf, inf)` on CUDA, pass `linalg::CudaReferenceBackend{}`
-as the first argument to `assign_transform` or `transform_inplace`.
+See [CUDA complex arithmetic semantics](../backends/cuda/kernel_dispatch.md#complex-arithmetic-semantics)
+for infinity recovery and explicit backend selection, and
 [cuTENSOR arithmetic permutations](../backends/cuda/cutensor.md#arithmetic-permutations)
+for provider eligibility.
 
 The Async overloads keep the same argument order and require every Tensor
 operand to be `Async<T>`. The callable is not itself an async operand: it is

@@ -460,6 +460,24 @@ TEST_F(CudaReductionTest, StridedAndDifferentlyOrderedOperandsMatchTheHost)
   expect_strided_reductions_match_host<uni20::cdouble>();
 }
 
+template <class S> class CudaComplexInnerProduct : public CudaReductionTest {};
+using InnerProductComplexTypes = testing::Types<uni20::cfloat, uni20::cdouble>;
+TYPED_TEST_SUITE(CudaComplexInnerProduct, InnerProductComplexTypes);
+
+TYPED_TEST(CudaComplexInnerProduct, RecoversInfinitiesInConjugatedProduct)
+{
+  using S = TypeParam;
+  using R = uni20::make_real_t<S>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto const inf = std::numeric_limits<R>::infinity();
+  uni20::Tensor<S, 1> a(1), b(1);
+  a[0] = S{2, 1};
+  b[0] = S{inf, std::numeric_limits<R>::quiet_NaN()};
+  auto result =
+      uni20::inner_product_host(uni20::linalg::CudaReferenceBackend{}, uni20::to_device(a, 0), uni20::to_device(b, 0));
+  EXPECT_EQ(result, (S{inf, -inf}));
+}
+
 TEST_F(CudaReductionTest, NormIsSafeFromOverflowAndUnderflow)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});

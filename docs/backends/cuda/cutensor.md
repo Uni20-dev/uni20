@@ -62,17 +62,9 @@ kernel to scale each component independently. A zero input factor uses
 reference arithmetic so the product still observes nonfinite input values.
 Matching axis orders and provider planning declines also use the reference backend.
 
-C Annex G infinity recovery for complex products depends on the selected
-backend. cuTENSOR uses the plain complex product, as is common in optimized
-complex GEMM implementations such as cuBLAS and MKL. For example,
-`(2, 1) * (inf, NaN)` can give `(NaN, NaN)` on cuTENSOR. Uni20's CUDA
-reference kernel recovers `(inf, inf)` for the same input. When an algorithm
-requires that recovery, select the reference backend explicitly in either layout.
-
-```cpp
-uni20::assign_transform(uni20::linalg::CudaReferenceBackend{}, out,
-                        uni20::linalg::scale{alpha}, view);
-```
+For complex inputs with infinities or NaNs, see
+[CUDA complex arithmetic semantics](kernel_dispatch.md#complex-arithmetic-semantics)
+for the backend guarantees and how to select the reference kernel.
 
 ## Plan ownership and concurrency
 
