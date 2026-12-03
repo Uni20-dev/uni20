@@ -189,6 +189,8 @@ if(UNI20_TEST_PYTHON AND UNI20_TBB_SOURCE STREQUAL "fetched" AND CMAKE_CXX_COMPI
   file(WRITE "${probe}" "#if OPTIONAL_VENDOR_FEATURE\n#error Unexpected fixture feature\n#endif\n")
   target_sources(tbb PRIVATE "${probe}")
   target_sources(uni20_consumer PRIVATE "${probe}")
+  # Build the vendor probe even when the consumer has no oneTBB link dependency.
+  add_dependencies(uni20_consumer tbb)
   set_source_files_properties("${probe}" TARGET_DIRECTORY tbb uni20_consumer PROPERTIES COMPILE_OPTIONS -Werror)
 endif()
 # This particular parent target also uses headers, even though the parent has
