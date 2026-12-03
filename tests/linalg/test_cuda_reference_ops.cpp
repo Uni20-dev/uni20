@@ -119,6 +119,37 @@ TYPED_TEST(CudaReferenceScalars, MatrixNormsRegionsAndColumnFactorsMatchCpu)
   for (int i = 0; i < 32; ++i)
     EXPECT_EQ(got[i], host[i]);
 }
+template <class S> class CudaComplexReferenceOps : public CudaReferenceOps {};
+using ComplexTypes = testing::Types<cfloat, cdouble>;
+TYPED_TEST_SUITE(CudaComplexReferenceOps, ComplexTypes);
+
+TYPED_TEST(CudaComplexReferenceOps, ContractionAndColumnScalingRecoverInfinities)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto const inf = std::numeric_limits<R>::infinity();
+  DenseMatrix<S> matrix(2, 1);
+  Tensor<S, 1> vector(1);
+  matrix[0, 0] = S{2, -1};
+  matrix[1, 0] = S{-2, 1};
+  vector[0] = S{inf, std::numeric_limits<R>::quiet_NaN()};
+  auto a = to_device(matrix, 0);
+  auto x = to_device(vector, 0);
+  CudaTensor<S, 1> y(2);
+  auto axes = make_contraction_axes<2, 1>(std::array<std::pair<std::size_t, std::size_t>, 1>{{{1, 0}}});
+  contract(CudaReferenceBackend{}, y, S{1}, a, x, axes, S{});
+  EXPECT_EQ(to_host(y)[0], (S{inf, -inf}));
+
+  // A signed mapping exercises the column kernel used for reversed views.
+  auto reversed = signed_view<2>(a, 0, {2, 1}, {-1, 2});
+  auto factors = mdspec_of(std::as_const(x));
+  dispatch_kernel(CudaReferenceBackend{}, scale_columns_op{}, reversed, factors);
+  auto scaled = to_host(a);
+  EXPECT_EQ((scaled[0, 0]), (S{inf, -inf}));
+  EXPECT_EQ((scaled[1, 0]), (S{-inf, inf}));
+}
+
 TEST_F(CudaReferenceOps, NonfiniteRealColumnFactorsAndBitExactSet)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
