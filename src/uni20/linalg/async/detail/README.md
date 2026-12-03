@@ -5,6 +5,8 @@ operation wrappers.
 
 ## Contents
 
+- `cuda_output.hpp` acquires a stream for CUDA result allocation or resizing
+  in async copies and sums.
 - `output.hpp`: output-capability and fixed-alias helpers for wrappers that
   write through owner-retaining async tensor descriptors.
 
