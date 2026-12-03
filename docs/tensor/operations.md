@@ -201,11 +201,10 @@ operation requires an explicit backend selector. Tensor-level views supply
 their selector through storage policy. A bare-mdspan `make_tensor` produces a
 host tensor and therefore requires a host-readable mdspan.
 
-Linear-algebra value operations that only have host providers (`svd`,
-`svd_left`, `svd_right`, `truncated_svd`, `eigh`, `qr`, `lq`, `solve`, LU)
-reject CUDA operands at compile time with a `static_assert` that names
-`to_host`; they never copy a CUDA operand to the host implicitly.
-`singular_values` has a CUDA implementation when cuSOLVER is built.
+Linear-algebra value operations with only a host provider require an explicit
+`to_host` transfer for CUDA operands.
+With cuSOLVER enabled, `singular_values` and real fp32/fp64 `truncated_svd`
+support CUDA inputs.
 
 ### Output Shape
 
@@ -478,11 +477,16 @@ workspaces, and Schur reordering indices.
 | `svd_left(matrix)` | Exact left singular vectors and singular values. | Reduced by default; full left extent is optional. A consuming reduced call may adopt the input allocation through `JOBU='O'`. | Preserving and consuming forms return two independent Async outputs. |
 | `svd_right(matrix)` | Exact singular values and `Vh`. | Reduced by default; full right extent is optional. A consuming reduced call may adopt the input allocation through `JOBVT='O'`. | Preserving and consuming forms return two independent Async outputs. |
 | `svd(matrix)` | Exact `U`, `s`, and `Vh`. | Preserving form materializes work storage. Consuming form may adopt one reduced factor, preserving a padded leading dimension; left/right full extents remain independent. | Preserving and consuming forms return three independent Async outputs. |
-| `truncated_svd(matrix, policy)` | Truncated reduced `U`, `s`, and `Vh` plus `SvdTruncationInfo`. | Applies minimum/maximum rank, absolute singular-value, normalized squared singular-value, and discarded-weight criteria. Rank zero is valid. Consuming exact-SVD workspace reuse is permitted, but returned factors are right-sized owners. | Preserving and consuming forms return four independent Async outputs. |
+| `truncated_svd(matrix, policy)` | Truncated reduced `U`, `s`, and `Vh` plus `SvdTruncationInfo`. | Applies minimum/maximum rank, absolute singular-value, normalized squared singular-value, and discarded-weight criteria. Rank zero is valid. Consuming exact-SVD workspace reuse is permitted, but returned factors are right-sized owners. | On CUDA, extent-only cuts publish factors independently of the host statistics. Value-based cuts await the spectrum for the retained rank. |
 | `nonsymmetric_eigen` | LAPACK-style nonsymmetric eigensystem. | Destructive matrix workspace and caller-provided outputs. | No value API yet; no application-level async wrapper. |
 | `schur`, `hessenberg_schur` | LAPACK-style decomposition. | Destructive matrix workspace and caller-provided outputs. | No value API yet; no application-level async wrapper. |
 | `reorder_schur` | Reorder an existing Schur form. | In-place mutation of Schur form and optionally vectors. | No value API yet; no application-level async wrapper. |
 | `symmetric_tridiagonal_eigen` | Tridiagonal eigensystem over caller-provided spans and tensor output. | LAPACK-style mutable work/output buffers. | No value API yet; no application-level async wrapper. |
+
+For real `float` and `double` CUDA inputs, `truncated_svd` keeps all three factors on
+the input device. It transfers the full singular-value vector for the host statistics,
+including when only an extent bound was requested. The synchronous call returns those
+statistics by value. See the [cuSOLVER SVD boundary](../backends/cuda/cusolver.md#svd-boundary).
 
 `gemm`, `assign_product`, `add_product`, square solves, LU factorization,
 matrix-form `slogdet`, QR/SVD least squares, QR/LQ, eigensystems, SVD and truncated SVD accept a working
