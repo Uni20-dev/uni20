@@ -10,11 +10,13 @@
 #include <uni20/common/trace.hpp>
 #include <uni20/core/types.hpp>
 #include <uni20/linalg/contraction_axes.hpp>
+#include <uni20/linalg/operation_tags.hpp>
 #include <uni20/mdspan/concepts.hpp>
 #include <uni20/mdspan/mdspan.hpp>
 #include <uni20/mdspan/mdspec.hpp>
 #include <uni20/mdspan/strides.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -103,17 +105,27 @@ struct DirectContractionGemmPlan
     ContractionMatrixProjection rhs;
 };
 
-/// \brief One residual M or N loop around a rank-two GEMM projection.
-/// \details Each loop iteration addresses one disjoint output slice. The
-///          offset strides are measured in elements from the original mdspec
-///          descriptors or immediate handles.
-struct LoopedContractionGemmPlan
+/// \brief A regular GEMM batch and any remaining free dimensions that enumerate disjoint batches.
+template <std::size_t Rank> struct LoopedContractionGemmPlan
 {
-    uni20::index_type loop_extent = 0;
-    uni20::index_type output_offset_stride = 0;
-    uni20::index_type lhs_offset_stride = 0;
-    uni20::index_type rhs_offset_stride = 0;
-    DirectContractionGemmPlan gemm;
+    DirectContractionGemmPlan gemm{};
+    gemm_batch_op batch{};
+    // Strides are in elements, in output, lhs, rhs order.
+    static_vector<extent_strides<3>, Rank> outer;
+    std::size_t batch_count = 0;
+
+    [[nodiscard]] auto outer_offsets(std::size_t ordinal) const -> std::array<index_type, 3>
+    {
+      std::array<index_type, 3> offsets{};
+      for (auto const& axis : outer)
+      {
+        auto const index = static_cast<index_type>(ordinal % axis.extent);
+        ordinal /= axis.extent;
+        for (std::size_t operand = 0; operand < offsets.size(); ++operand)
+          offsets[operand] += index * axis.strides[operand];
+      }
+      return offsets;
+    }
 };
 
 namespace detail::contraction_strides
@@ -126,26 +138,19 @@ struct GroupedDimension
 };
 
 template <std::size_t Capacity>
-[[nodiscard]] auto grouped_dimension(static_vector<extent_strides<2>, Capacity> const& group) -> GroupedDimension
+[[nodiscard]] auto grouped_dimension(static_vector<extent_strides<2>, Capacity> const& group,
+                                     std::size_t index = 0) -> GroupedDimension
 {
-  if constexpr (Capacity == 0)
+  if constexpr (Capacity > 0)
   {
-    return {};
+    if (!group.empty())
+    {
+      auto const& dimension = group[index];
+      return {.extent = dimension.extent,
+              .strides = dimension.extent <= 1 ? std::array<index_type, 2>{1, 1} : dimension.strides};
+    }
   }
-  else
-  {
-    if (group.empty()) return {};
-    auto result = GroupedDimension{.extent = group[0].extent, .strides = group[0].strides};
-    if (result.extent <= 1) result.strides = {1, 1};
-    return result;
-  }
-}
-
-[[nodiscard]] inline auto grouped_dimension(extent_strides<2> const& dimension) -> GroupedDimension
-{
-  auto result = GroupedDimension{.extent = dimension.extent, .strides = dimension.strides};
-  if (result.extent <= 1) result.strides = {1, 1};
-  return result;
+  return {};
 }
 
 [[nodiscard]] inline bool projection_is_directly_strided(ContractionMatrixProjection const& projection) noexcept
@@ -230,14 +235,8 @@ template <
   return detail::contraction_strides::try_make_direct_gemm_plan(m, n, k);
 }
 
-/// \brief Try to leave one residual M or N dimension around a GEMM projection.
-/// \details The first implementation deliberately leaves K unlooped so every
-///          GEMM writes a disjoint output slice and uses the original `beta`.
-///          Exactly one of M or N must contain two merged stride descriptors;
-///          the other groups must each contain at most one. When either
-///          descriptor can serve as the loop, the plan with fewer GEMM calls
-///          is selected.
-/// \return A looped plan for one residual M or N dimension, or `std::nullopt`.
+/// \brief Project one M, N and K dimension to matrices and batch over the remaining free indices.
+/// \details Prefer the fewest matrix products, then the fewest batch dispatches.
 template <
     std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank,
     uni20::MutableRankedStridedMdspecLike<ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> OutputMdspec,
@@ -245,42 +244,67 @@ template <
 [[nodiscard]] auto try_make_looped_contraction_gemm_plan(OutputMdspec const& output, LhsMdspec const& lhs,
                                                          RhsMdspec const& rhs,
                                                          ContractionAxes<LhsRank, RhsRank, ContractedRank> const& axes)
-    -> std::optional<LoopedContractionGemmPlan>
+    -> std::optional<LoopedContractionGemmPlan<LhsRank + RhsRank - 2 * ContractedRank>>
 {
+  using Plan = LoopedContractionGemmPlan<LhsRank + RhsRank - 2 * ContractedRank>;
+  using namespace detail::contraction_strides;
   if (!output.mapping().is_unique() || !lhs.mapping().is_unique() || !rhs.mapping().is_unique()) return std::nullopt;
 
-  auto groups = make_contraction_stride_groups(output, lhs, rhs, axes);
-  if (groups.k.size() > 1) return std::nullopt;
+  auto const groups = make_contraction_stride_groups(output, lhs, rhs, axes);
+  if (groups.k.size() > 1 || (groups.m.size() <= 1 && groups.n.size() <= 1)) return std::nullopt;
+  if (output.empty()) return Plan{};
 
-  bool const loop_m = groups.m.size() == 2 && groups.n.size() <= 1;
-  bool const loop_n = groups.n.size() == 2 && groups.m.size() <= 1;
-  if (loop_m == loop_n) return std::nullopt;
+  auto const k = grouped_dimension(groups.k);
+  std::optional<Plan> best;
+  index_type best_area = 0;
+  // An empty free group contributes a singleton matrix dimension.
+  for (std::size_t mi = 0; mi < std::max(std::size_t{1}, groups.m.size()); ++mi)
+    for (std::size_t ni = 0; ni < std::max(std::size_t{1}, groups.n.size()); ++ni)
+    {
+      auto const m = grouped_dimension(groups.m, mi);
+      auto const n = grouped_dimension(groups.n, ni);
+      auto gemm = try_make_direct_gemm_plan(m, n, k);
+      auto const area = m.extent * n.extent;
+      if (!gemm || area < best_area) continue;
 
-  auto const k = detail::contraction_strides::grouped_dimension(groups.k);
-  std::optional<LoopedContractionGemmPlan> result;
-  for (std::size_t loop_index = 0; loop_index < 2; ++loop_index)
-  {
-    std::size_t const matrix_index = 1 - loop_index;
-    auto const& loop = loop_m ? groups.m[loop_index] : groups.n[loop_index];
-    if (loop.extent < 0 || loop.strides[0] < 0 || loop.strides[1] < 0) continue;
+      Plan plan;
+      plan.gemm = *gemm;
+      for (std::size_t i = 0; i < groups.m.size(); ++i)
+      {
+        auto const& g = groups.m[i];
+        if (i != mi) plan.outer.emplace_back(g.extent, g.strides[1], g.strides[0], 0);
+      }
+      for (std::size_t i = 0; i < groups.n.size(); ++i)
+      {
+        auto const& g = groups.n[i];
+        if (i != ni) plan.outer.emplace_back(g.extent, g.strides[1], 0, g.strides[0]);
+      }
+      if (std::ranges::any_of(plan.outer, [](auto const& axis) {
+            return std::ranges::any_of(axis.strides, [](auto stride) { return stride < 0; });
+          }))
+        continue;
 
-    auto const m = loop_m ? detail::contraction_strides::grouped_dimension(groups.m[matrix_index])
-                          : detail::contraction_strides::grouped_dimension(groups.m);
-    auto const n = loop_n ? detail::contraction_strides::grouped_dimension(groups.n[matrix_index])
-                          : detail::contraction_strides::grouped_dimension(groups.n);
-    auto gemm = detail::contraction_strides::try_make_direct_gemm_plan(m, n, k);
-    if (!gemm) continue;
-
-    LoopedContractionGemmPlan candidate{
-        .loop_extent = loop.extent,
-        .output_offset_stride = loop.strides[1],
-        .lhs_offset_stride = loop_m ? loop.strides[0] : 0,
-        .rhs_offset_stride = loop_n ? loop.strides[0] : 0,
-        .gemm = *gemm,
-    };
-    if (!result || candidate.loop_extent < result->loop_extent) result = std::move(candidate);
-  }
-  return result;
+      merge_strides_right(plan.outer);
+      // A unique output lets us reorder free indices. Batch the longest regular
+      // group and enumerate the other independent groups outside it.
+      auto inner = std::ranges::max_element(plan.outer, {}, &extent_strides<3>::extent);
+      auto const& strides = inner->strides;
+      plan.batch = {.count = static_cast<std::size_t>(inner->extent),
+                    .lhs_stride = static_cast<std::size_t>(strides[1]),
+                    .rhs_stride = static_cast<std::size_t>(strides[2]),
+                    .output_stride = static_cast<std::size_t>(strides[0])};
+      *inner = plan.outer.back();
+      plan.outer.pop_back();
+      plan.batch_count = 1;
+      for (auto const& axis : plan.outer)
+        plan.batch_count *= axis.extent;
+      if (!best || area > best_area || plan.batch_count < best->batch_count)
+      {
+        best_area = area;
+        best = std::move(plan);
+      }
+    }
+  return best;
 }
 
 /// \brief Rank-two `layout_stride` mdspan type retaining a resolved operand accessor.

@@ -75,22 +75,11 @@ void HotrgMiddle(benchmark::State& state, MiddleBackend backend)
   if (backend == MiddleBackend::cutensor)
     measure(state, device, [&] { contract(CutensorBackend{}, c, 1., a, b, axes, 0.); });
   else if (backend == MiddleBackend::loop)
-    measure(state, device, [&] { contract(LoopedGemmContractionBackend{CublasBackend{}}, c, 1., a, b, axes, 0.); });
+    measure(state, device, [&] {
+      contract(LoopedGemmContractionBackend{PortableGemmBatchBackend{CublasBackend{}}}, c, 1., a, b, axes, 0.);
+    });
   else
-  {
-    auto out = mdspec_of(c);
-    auto lhs = mdspec_of(std::as_const(a));
-    auto rhs = mdspec_of(std::as_const(b));
-    auto plan = try_make_looped_contraction_gemm_plan(out, lhs, rhs, axes);
-    CHECK(plan.has_value());
-    auto cm = make_offset_contraction_matrix_mdspec(out, plan->gemm.output, 0);
-    auto am = make_offset_contraction_matrix_mdspec(lhs, plan->gemm.lhs, 0);
-    auto bm = make_offset_contraction_matrix_mdspec(rhs, plan->gemm.rhs, 0);
-    gemm_batch_op batch{n, static_cast<std::size_t>(plan->lhs_offset_stride),
-                        static_cast<std::size_t>(plan->rhs_offset_stride),
-                        static_cast<std::size_t>(plan->output_offset_stride)};
-    measure(state, device, [&] { dispatch_kernel(CublasBackend{}, batch, cm, 1., am, bm, 0.); });
-  }
+    measure(state, device, [&] { contract(LoopedGemmContractionBackend{CublasBackend{}}, c, 1., a, b, axes, 0.); });
 }
 BENCHMARK_CAPTURE(Adjacent, direct_cublas, DirectGemmContractionBackend{CublasBackend{}})
     ->Arg(64)

@@ -55,7 +55,7 @@ template <KernelBackendSelector ExecutionSelector, class... NativeBackends>
 
 /// \brief Install GEMM contraction strategies around a storage execution selector.
 /// \details Direct and looped contraction retain the supplied selector for
-///          nested `gemm_op` dispatch. Its original entries follow as outer
+///          nested GEMM and GEMM-batch dispatch. Its original entries follow as outer
 ///          fallbacks when they implement `contract_op` directly.
 template <std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank, class StoragePolicy>
 struct backend_selector_default<contract_op<LhsRank, RhsRank, ContractedRank>, StoragePolicy>

@@ -1,13 +1,15 @@
 # src/uni20/linalg/backends/looped_gemm
 
-This directory contains the operation-specific backend that lowers a tensor
-contraction to a loop of rank-two GEMM dispatches.
+This backend projects one M group, one N group and the contracted K group
+to rank-two matrices. It groups the remaining free indices by their joint
+output and input strides. The longest regular group becomes a `gemm_batch_op`.
+Any remaining groups enumerate disjoint batches. Each output slice receives
+the original `beta` once. A shared operand has batch stride zero.
 
-`LoopedGemmContractionBackend` currently accepts exactly one residual M or N
-stride group after joint stride merging. Each loop iteration advances copied
-mdspec metadata to one disjoint output slice, then dispatches `gemm_op` through
-the backend's retained execution selector. K remains a single GEMM dimension,
-so every slice uses the contraction's original `beta`.
+The retained execution selector chooses a whole-batch kernel or falls back
+to its ordinary GEMM implementations. A backend that declines the first batch
+allows the next contraction strategy to try. Once a batch has written output,
+failure to dispatch a later batch is terminal for that contraction.
 
 Immediate mdspans are advanced through their accessor offset policy. Deferred
 mdspecs must provide a descriptor `offset_by` operation; this preserves the
