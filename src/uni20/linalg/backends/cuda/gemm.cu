@@ -2,6 +2,7 @@
 #include "gemm_kernel.hpp"
 
 #include <algorithm>
+#include <type_traits>
 #include <uni20/core/scalar_traits.hpp>
 #include <uni20/storage/cuda_accessor.hpp>
 
@@ -13,7 +14,10 @@ template <class S> __device__ auto load_gemm_value(S const* data, std::ptrdiff_t
 {
   auto value = cuda::CudaPointerAccessor<S const>{}.access(data, index);
   if constexpr (is_complex_v<S>)
+  {
+    static_assert(std::is_same_v<decltype(value), ::cuda::std::complex<make_real_t<S>>>);
     if (conjugate) return cuda::CudaConjugate{}(value);
+  }
   return value;
 }
 

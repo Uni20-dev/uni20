@@ -51,8 +51,9 @@ template <class M> bool matrix_contains_offset(M const& m, std::ptrdiff_t offset
   // Typically exactly one row interval contains the offset. Interleaved
   // rows may have several candidates within the minor axis's physical span.
   auto const last_column = (cols - 1) * minor;
-  for (auto row = std::min(rows - 1, offset / major); row >= 0; --row)
+  for (auto remaining = std::min(rows - 1, offset / major) + 1; remaining > 0; --remaining)
   {
+    auto const row = remaining - 1;
     auto const column_offset = offset - row * major;
     if (column_offset > last_column) break;
     if (column_offset % minor == 0) return true;
