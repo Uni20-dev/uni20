@@ -251,6 +251,7 @@ gram of size `D^2 x D^2` at the plateau. `--gram-cut=M` chooses how:
 | Method | Host | CUDA |
 | --- | --- | --- |
 | `svd` (default) | `truncated_svd` (LAPACK `gesvd`, or MPLAPACK) | `truncated_svd` (reduced cuSOLVER SVD and device prefix copies) |
+| `cutensornet-gesvd`, `cutensornet-gesvdj`, `cutensornet-gesvdp` | none | cuTensorNet exact SVD driver with the same Uni20 truncation policy and statistics (requires `UNI20_BACKEND_CUTENSORNET`) |
 | `eigh` | `eigh` (LAPACK `syev`, or MPLAPACK) | cuSOLVER `syevd`, then the trailing columns by a GEMM |
 | `rsvd` | Gaussian randomized truncated SVD | Device-resident randomized SVD |
 | `nystrom` | Randomized Nyström PSD eigensolver | Device-resident Nyström eigensolver |

@@ -11,6 +11,7 @@
 
 #include <uni20/common/trace.hpp>
 #include <uni20/core/math.hpp>
+#include <uni20/linalg/detail/decomposition_partition.hpp>
 #include <uni20/linalg/detail/factor_prefix.hpp>
 #include <uni20/linalg/ops/svd.hpp>
 #include <uni20/tensor/allocate_like.hpp>
@@ -230,6 +231,18 @@ select_svd_truncation(SingularValueTensor const& singular_values,
       [&](std::size_t index) { return singular_values[static_cast<uni20::index_type>(index)]; }, policy);
 }
 
+template <class Values, class R> auto truncation_info(Values const& values, SvdTruncationPolicy<R> const& policy)
+{
+  if constexpr (uni20::detail::HostReadableTensor<Values>)
+    return select_svd_truncation(values, policy);
+  else
+  {
+    Tensor<R, 1> host(uninitialized, values.extent(0));
+    if (host.extent(0) != 0) copy(host, values);
+    return select_svd_truncation(host, policy);
+  }
+}
+
 template <class Matrix> constexpr auto truncated_svd_backend()
 {
   using work_type =
@@ -237,7 +250,17 @@ template <class Matrix> constexpr auto truncated_svd_backend()
   return select_backend_for<work_type>(svd_op{});
 }
 
-// The device provider takes a tall column-major workspace. For a wide real matrix we
+template <class Factor> auto svd_spectrum_like(Factor const& factor, Precision p, index_type rank)
+{
+  using R = make_real_t<tensor_element_t<Factor>>;
+  using Policy = tensor_storage_policy_t<Factor>;
+  if constexpr (uni20::detail::SourceAllocationContext<Policy, Factor>)
+    return Tensor<R, 1, Policy>(uninitialized, uni20::detail::source_allocation_context(factor), rank);
+  else
+    return Tensor<R, 1, Policy>(uninitialized, rank, p);
+}
+
+// The device provider takes a tall column-major workspace. For a wide matrix we
 // factor its transpose and copy directly from the transposed factors when selecting the prefix.
 template <class Selector, RankedTensorView<2> Matrix>
 auto reduced_svd_for_truncation(Selector selector, Matrix&& matrix, std::optional<Precision> requested)
@@ -246,12 +269,11 @@ auto reduced_svd_for_truncation(Selector selector, Matrix&& matrix, std::optiona
     return svd(std::move(selector), std::forward<Matrix>(matrix), SvdOptions{}, requested);
   else
   {
-    static_assert(Real<tensor_element_t<Matrix>>, "the device reduced SVD provider requires real factors");
     auto const p = decomposition_precision(matrix, requested);
     auto const rows = matrix.extent(0), cols = matrix.extent(1);
     auto const rank = std::min(rows, cols), height = std::max(rows, cols);
     auto u = make_tensor_like(uninitialized, matrix, p, height, rank);
-    auto s = make_tensor_like(uninitialized, matrix, p, rank);
+    auto s = svd_spectrum_like(u, p, rank);
     auto vh = make_tensor_like(uninitialized, matrix, p, rank, rank);
     if (rank != 0)
     {
@@ -333,16 +355,7 @@ template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
   auto const rows = matrix.extent(0), cols = matrix.extent(1);
   auto exact =
       detail::reduced_svd_for_truncation(std::forward<Selector>(selector), std::forward<Matrix>(matrix), requested);
-  auto info = [&] {
-    if constexpr (uni20::detail::HostReadableTensor<decltype(exact.singular_values)>)
-      return detail::select_svd_truncation(exact.singular_values, policy);
-    else
-    {
-      Tensor<make_real_t<tensor_element_t<Matrix>>, 1> spectrum(uninitialized, exact.singular_values.extent(0));
-      if (spectrum.extent(0) != 0) copy(spectrum, exact.singular_values);
-      return detail::select_svd_truncation(spectrum, policy);
-    }
-  }();
+  auto info = detail::truncation_info(exact.singular_values, policy);
   auto factors = detail::svd_prefix_factors(exact.left_singular_vectors, exact.singular_values,
                                             exact.right_singular_vectors_adjoint, rows, cols, info.retained_rank);
   return detail::with_truncation_info(std::move(factors), std::move(info));
@@ -373,6 +386,48 @@ template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 {
   return uni20::linalg::truncated_svd(std::forward<Selector>(selector), std::forward<Matrix>(matrix), std::move(policy),
                                       std::optional<Precision>{p});
+}
+
+/// \brief Truncate a dense tensor SVD across ordered row and column axes with Uni20's rank policy.
+/// \details The bond is the last axis of U and the first axis of V†. The full singular-value
+///          vector supplies the same statistics as the matrix overload.
+template <KernelBackendSelector Selector, TensorView A, std::integral Axis, std::size_t L, std::size_t R>
+  requires(L > 0 && R > 0 && tensor_mdspec_t<A>::rank() == L + R)
+[[nodiscard]] auto truncated_svd(Selector selector, A const& input, std::array<Axis, L> row_axes,
+                                 std::array<Axis, R> column_axes,
+                                 SvdTruncationPolicy<make_real_t<tensor_element_t<A>>> policy = {})
+{
+  detail::validate_svd_truncation_policy(policy);
+  auto part = detail::decomposition_partition(input, row_axes, column_axes);
+  auto u = part.left_tensor(input, part.rank);
+  auto vh = part.right_tensor(input, part.rank);
+  auto s = detail::svd_spectrum_like(u, precision_of(input), part.rank);
+  if (part.rank)
+  {
+    auto a = mdspec_of(input);
+    auto sd = mdspec_of(s);
+    auto ud = mdspec_of(u);
+    auto vd = mdspec_of(vh);
+    dispatch_kernel(std::move(selector), tensor_svd_op<L, R>{part.modes}, sd, ud, vd, a);
+  }
+  auto info = detail::truncation_info(s, policy);
+  auto k = static_cast<index_type>(info.retained_rank);
+  if (k != part.rank)
+  {
+    auto kept_u = part.left_tensor(input, k);
+    auto kept_vh = part.right_tensor(input, k);
+    auto kept_s = detail::svd_spectrum_like(u, precision_of(input), k);
+    if (k)
+    {
+      detail::copy_prefix(kept_u, u);
+      detail::copy_prefix(kept_s, s);
+      detail::copy_prefix(kept_vh, vh);
+    }
+    u = std::move(kept_u);
+    vh = std::move(kept_vh);
+    s = std::move(kept_s);
+  }
+  return TruncatedSvdResult{std::move(u), std::move(s), std::move(vh), std::move(info)};
 }
 
 } // namespace uni20::linalg

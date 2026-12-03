@@ -1,5 +1,6 @@
 #pragma once
 
+#include "decomposition.hpp"
 #include "owner_thread.hpp"
 #include <cutensornet.h>
 #include <uni20/backend/cuda/resource_pool.hpp>
@@ -7,13 +8,22 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <span>
+#include <stdexcept>
 #include <utility>
 
 namespace uni20::cutensornet
 {
 namespace detail
 {
+// A capability decline is valid only before a decomposition starts.
+struct UnsupportedPlan : std::runtime_error
+{
+    using std::runtime_error::runtime_error;
+};
+void check_setup(cutensornetStatus_t status, char const* operation);
+
 /// Lives on the owner thread, including device selection and vendor cleanup.
 class NativeHandle {
   public:
@@ -52,7 +62,14 @@ class Handle {
     /// \brief Query cuTensorNet for the storage size in bytes of a dense column-major descriptor.
     [[nodiscard]] std::size_t tensor_storage_bytes(std::span<std::int64_t const> extents, cudaDataType_t type) const;
 
+    /// \brief Execute one tensor QR or SVD on the operation stream with resource-owned workspace.
+    /// \details The caller holds an exclusive handle lease and the operand buffer guards until return.
+    void decompose(detail::DecompositionPlan const& plan, cuda::DeviceResources& resources, cuda::Stream const& stream,
+                   void const* input, void* left, void* values, void* right);
+
   private:
+    // Only the dedicated owner accesses the per-plan workspace sizes.
+    std::map<detail::DecompositionPlan, detail::WorkspaceSize> workspace_sizes_;
     mutable detail::OwnerThread<detail::NativeHandle> owner_;
 };
 

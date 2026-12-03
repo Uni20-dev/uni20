@@ -493,6 +493,12 @@ the input device. It transfers the full singular-value vector for the host stati
 including when only an extent bound was requested. The synchronous call returns those
 statistics by value. See the [cuSOLVER SVD boundary](../backends/cuda/cusolver.md#svd-boundary).
 
+The optional cuTensorNet backend also accepts complex CUDA inputs. An explicit
+`CutensornetBackend` selects the exact SVD driver. For a higher-rank tensor,
+`truncated_svd(backend, tensor, row_axes, column_axes, policy)` uses the same
+cutoffs and statistics. `qr(backend, tensor, row_axes, column_axes)` factors the
+same ordered partition. See [cuTensorNet decompositions](../backends/cuda/cutensornet.md#tensor-svd-and-qr).
+
 `gemm`, `assign_product`, `add_product`, square solves, LU factorization,
 matrix-form `slogdet`, QR/SVD least squares, QR/LQ, eigensystems, SVD and truncated SVD accept a working
 precision through the same API for fixed and runtime scalar types. Their existing

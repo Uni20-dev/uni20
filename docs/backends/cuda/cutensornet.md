@@ -1,9 +1,45 @@
-# cuTensorNet handles
+# cuTensorNet decompositions and handles
 
 Enable `UNI20_ENABLE_CUDA=ON` and `UNI20_BACKEND_CUTENSORNET=ON` to build the
 provider. Set `CUQUANTUM_ROOT` to select a cuQuantum installation when several
 are available. See [library compatibility](libraries.md) for the versions
 tested on Volta.
+
+## Tensor SVD and QR
+
+Select `linalg::CutensornetBackend` for a reduced matrix decomposition or a
+decomposition across two ordered groups of tensor axes. The groups must be
+nonempty and together contain each input axis exactly once. The provider reads
+the input's actual strides. The left factor carries the row axes followed by
+the bond, and the right factor carries the bond followed by the column axes.
+Real and complex `float` and `double` inputs produce factors on the input device.
+
+```cpp
+using namespace uni20;
+linalg::CutensornetBackend backend{.algorithm = cutensornet::SvdAlgorithm::gesvdj};
+linalg::SvdTruncationPolicy<double> policy{.maximum_discarded_weight = 1e-8};
+
+auto [u, s, vh, info] = linalg::truncated_svd(backend, matrix, policy);
+auto factors = linalg::truncated_svd(backend, tensor, std::array{2, 0}, std::array{1}, policy);
+auto [q, r] = linalg::qr(backend, tensor, std::array{2, 0}, std::array{1});
+```
+
+The exact drivers `gesvd`, `gesvdj` and `gesvdp` compute the complete reduced
+spectrum. Uni20 reads that vector on the host and applies the same
+`SvdTruncationPolicy` and `SvdTruncationInfo` as the host matrix implementation.
+For example, a normalized squared cutoff of 0.1 keeps one value from a spectrum
+of (4, 1), since the smaller value carries 1/17 of the total weight.
+The discarded weight and boundary singular values include the full tail.
+Uni20's seeded randomized decomposition is available through `linalg::randomized_truncated_svd`.
+
+The caller leases one handle and one Uni20 stream. Its owner creates the mode
+descriptors, configures the operation, attaches explicit host and device scratch,
+and executes the decomposition in one hand-off. Each handle caches workspace
+sizes by scalar type, extents, strides, mode partition and SVD driver. Device
+scratch comes from the operand device's allocator on the leased stream. The
+owner synchronizes that stream before releasing scratch and returning the lease.
+
+## Handle lifecycle
 
 Each handle has a dedicated host thread. That thread selects the CUDA device,
 creates the native handle, runs its calls and destroys it. A lease can move
