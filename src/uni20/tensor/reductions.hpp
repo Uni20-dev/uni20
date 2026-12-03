@@ -24,6 +24,10 @@
 #include <uni20/linalg/backends/cuda/reductions.hpp>
 #endif
 
+#if UNI20_BACKEND_CUTENSOR
+#include <uni20/linalg/backends/cutensor/reduction.hpp>
+#endif
+
 #include <cstddef>
 #include <type_traits>
 #include <utility>
@@ -82,6 +86,16 @@ template <TensorView InputTensor, std::size_t InputRank, std::size_t ReducedRank
                                             linalg::ReductionAxes<InputRank, ReducedRank> const& axes)
 {
   return reduction_output_extents(input, axes, std::make_index_sequence<InputRank - ReducedRank>{});
+}
+
+template <TensorView Input, std::size_t N, std::size_t K>
+auto make_sum_result(Input const& input, linalg::ReductionAxes<N, K> const& axes)
+{
+  using Result = sum_reduction_result_t<Input, K>;
+  auto extents = reduction_output_extents(input, axes);
+  if constexpr (SourceAllocationContext<tensor_storage_policy_t<Result>, Input>)
+    if (mdspec_of(input).data_descriptor()) return Result(uninitialized, source_allocation_context(input), extents);
+  return Result(uninitialized, extents);
 }
 
 template <class BackendSelector, class OutputSpan, class InputSpan, std::size_t InputRank, std::size_t ReducedRank>
@@ -227,8 +241,7 @@ template <linalg::KernelBackendSelector BackendSelector, TensorView InputTensor>
            detail::ReductionResultAvailable<tensor_element_t<InputTensor>, InputTensor>
 [[nodiscard]] auto sum(BackendSelector&& selector, InputTensor const& input)
 {
-  using result_type = ScalarTensor<tensor_element_t<InputTensor>, detail::reduction_result_storage_t<InputTensor>>;
-  result_type result(uninitialized);
+  auto result = detail::make_sum_result(input, linalg::all_reduction_axes<tensor_mdspec_t<InputTensor>::rank()>());
   sum(std::forward<BackendSelector>(selector), result, input);
   return result;
 }
@@ -255,10 +268,8 @@ template <linalg::KernelBackendSelector BackendSelector, TensorView InputTensor,
                        RestAxes... rest_axes)
 {
   constexpr std::size_t input_rank = tensor_mdspec_t<InputTensor>::rank();
-  constexpr std::size_t reduced_rank = 1 + sizeof...(RestAxes);
   auto axes = linalg::make_reduction_axes<input_rank>(first_axis, rest_axes...);
-  using result_type = detail::sum_reduction_result_t<InputTensor, reduced_rank>;
-  result_type result(uninitialized, detail::reduction_output_extents(input, axes));
+  auto result = detail::make_sum_result(input, axes);
   auto output_descriptor = mdspec_of(result);
   auto input_descriptor = mdspec_of(input);
   detail::dispatch_sum(std::forward<BackendSelector>(selector), output_descriptor, input_descriptor, std::move(axes));

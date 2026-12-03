@@ -15,10 +15,14 @@
 #include <uni20/tensor/reductions.hpp>
 
 #if UNI20_BACKEND_CUDA
+#include <uni20/linalg/async/detail/cuda_output.hpp>
 #include <uni20/linalg/backends/cuda/reduction_task.hpp>
 #endif
 #if UNI20_BACKEND_CUBLAS
 #include <uni20/linalg/backends/cublas/reduction_task.hpp>
+#endif
+#if UNI20_BACKEND_CUTENSOR
+#include <uni20/linalg/backends/cutensor/reduction_task.hpp>
 #endif
 
 #include <concepts>
@@ -40,15 +44,14 @@ void validate_async_reduction_aliasing(async::Async<OutputTensor> const& output,
 }
 
 template <AsyncTensorOutput OutputTensor, TensorView InputTensor, std::size_t InputRank, std::size_t ReducedRank>
-[[nodiscard]] OutputTensor& prepare_async_sum_output(async::shared_storage<OutputTensor>& storage,
-                                                     InputTensor const& input,
-                                                     linalg::ReductionAxes<InputRank, ReducedRank> const& axes)
+void prepare_async_sum_output(async::shared_storage<OutputTensor>& storage, InputTensor const& input,
+                              linalg::ReductionAxes<InputRank, ReducedRank> const& axes)
 {
   auto const required = reduction_output_extents(input, axes);
   if (storage.constructed())
   {
     prepare_output(*storage, required);
-    return *storage;
+    return;
   }
 
   using extents_type = tensor_extents_t<OutputTensor>;
@@ -56,9 +59,9 @@ template <AsyncTensorOutput OutputTensor, TensorView InputTensor, std::size_t In
   {
     auto const extents = convert_tensor_extents<extents_type>(required);
     if constexpr (std::constructible_from<OutputTensor, uninitialized_t, extents_type const&>)
-      return storage.emplace(uninitialized, extents);
+      storage.emplace(uninitialized, extents);
     else
-      return storage.emplace(extents);
+      storage.emplace(extents);
   }
   else
   {
@@ -80,7 +83,8 @@ async::AsyncTask co_sum(BackendSelector const selector, async::WriteBuffer<Outpu
     prepare_output(mutable_output, reduction_output_extents(input_value, axes));
     auto output_descriptor = mdspec_of(mutable_output);
     auto input_descriptor = mdspec_of(input_value);
-    dispatch_sum(selector, output_descriptor, input_descriptor, std::move(axes));
+    co_await linalg::co_dispatch_kernel(selector, linalg::sum_reduction_op<InputRank, ReducedRank>{.axes = axes},
+                                        output_descriptor, input_descriptor);
   }
   else
   {
@@ -88,10 +92,21 @@ async::AsyncTask co_sum(BackendSelector const selector, async::WriteBuffer<Outpu
     auto awaited = co_await async::all(output_storage, input);
     auto& storage = std::get<0>(awaited);
     auto const& input_value = std::get<1>(awaited);
-    auto& output_value = prepare_async_sum_output(storage, input_value, axes);
-    auto output_descriptor = mdspec_of(output_value);
+#if UNI20_BACKEND_CUDA
+    if constexpr (StreamAllocatableCudaTensor<OutputTensor>)
+    {
+      auto const extents =
+          convert_tensor_extents<tensor_extents_t<OutputTensor>>(reduction_output_extents(input_value, axes));
+      if (!storage.constructed() || !tensor_extents_equal(storage->extents(), extents))
+        co_await co_allocate_cuda_output(storage, extents, cuda_output_resources(storage, input_value));
+    }
+    else
+#endif
+      prepare_async_sum_output(storage, input_value, axes);
+    auto output_descriptor = mdspec_of(*storage);
     auto input_descriptor = mdspec_of(input_value);
-    dispatch_sum(selector, output_descriptor, input_descriptor, std::move(axes));
+    co_await linalg::co_dispatch_kernel(selector, linalg::sum_reduction_op<InputRank, ReducedRank>{.axes = axes},
+                                        output_descriptor, input_descriptor);
   }
   co_return;
 }

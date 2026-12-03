@@ -13,7 +13,8 @@ TEST(SvdLeastSquares, WideMinimumNormAndResiduals)
   a[0, 1] = 2;
   b[0, 0] = 3;
   b[0, 1] = 6;
-  auto r = svd_least_squares_with_info(a, b, {.return_singular_values = true});
+  static constexpr SvdLeastSquaresOptions<double> options{.return_singular_values = true};
+  auto r = svd_least_squares_with_info(a, b, options);
   ASSERT_TRUE(r.info.succeeded());
   ASSERT_TRUE(r.solution);
   ASSERT_TRUE(r.diagnostics);
@@ -80,7 +81,8 @@ TEST(SvdLeastSquares, ComplexLogicalViews)
   a[0, 0] = S(1, 1);
   a[0, 1] = S(2, -1);
   b[0, 0] = S(3, 2);
-  auto r = svd_least_squares_with_info(uni20::conj(a), b);
+  static constexpr SvdLeastSquaresOptions<double> options{};
+  auto r = svd_least_squares_with_info(uni20::conj(a), b, options);
   ASSERT_TRUE(r.info.succeeded());
   // For a row v, v^H b / ||v||^2 is the independent minimum-norm oracle.
   EXPECT_LT(math::abs((*r.solution)[0, 0] - a[0, 0] * b[0, 0] / 7.0), 1e-14);

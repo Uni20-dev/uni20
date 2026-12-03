@@ -15,6 +15,7 @@
 #include <uni20/tensor/copy.hpp>
 
 #if UNI20_BACKEND_CUDA
+#include <uni20/linalg/async/detail/cuda_output.hpp>
 #include <uni20/linalg/backends/cuda/copy_task.hpp>
 #include <uni20/storage/cuda_storage.hpp>
 #endif
@@ -34,23 +35,6 @@ template <class OutputTensor, class InputTensor>
 concept AsyncCopyTensors = AsyncTensorOutput<OutputTensor> && TensorView<InputTensor> &&
                            (tensor_mdspec_t<OutputTensor>::rank() == tensor_mdspec_t<InputTensor>::rank()) &&
                            std::same_as<tensor_element_t<OutputTensor>, tensor_element_t<InputTensor>>;
-
-#if UNI20_BACKEND_CUDA
-// Release the allocation lease before copy dispatch chooses its own backend and stream.
-template <class Tensor>
-async::CudaTask co_allocate_copy_output(async::shared_storage<Tensor>& storage, tensor_extents_t<Tensor> extents,
-                                        cuda::DeviceResources& resources)
-{
-  co_await cuda::set_device(resources.device());
-  cuda::Stream stream;
-  if (!has_zero_extent(extents)) stream = co_await cuda::acquire_stream(resources.streams());
-  CudaStorage::StreamAllocation allocation{resources, stream};
-  if (storage.constructed())
-    storage->replace(uninitialized, extents, allocation);
-  else
-    storage.emplace(uninitialized, allocation, extents);
-}
-#endif
 
 template <AsyncTensorOutput OutputTensor, TensorView InputTensor>
 OutputTensor& prepare_async_copy_output(async::shared_storage<OutputTensor>& storage, InputTensor const& input)
@@ -105,26 +89,11 @@ async::AsyncTask co_copy(BackendSelector const selector, async::WriteBuffer<Outp
     auto& storage = std::get<0>(awaited);
     auto const& input_value = std::get<1>(awaited);
 #if UNI20_BACKEND_CUDA
-    if constexpr (std::same_as<tensor_storage_policy_t<OutputTensor>, CudaStorage> &&
-                  requires(OutputTensor& out, tensor_extents_t<OutputTensor> extents,
-                           CudaStorage::StreamAllocation allocation) {
-                    { out.storage().resources() } -> std::same_as<cuda::DeviceResources&>;
-                    OutputTensor(uninitialized, allocation, extents);
-                    out.replace(uninitialized, extents, allocation);
-                  })
+    if constexpr (StreamAllocatableCudaTensor<OutputTensor>)
     {
-      if (!storage.constructed() || !tensor_extents_equal(storage->extents(), input_value.extents()))
-      {
-        auto const extents = convert_tensor_extents<tensor_extents_t<OutputTensor>>(input_value.extents());
-        if (storage.constructed())
-          co_await co_allocate_copy_output(storage, extents, storage->storage().resources());
-        else if constexpr (cuda::BufferMdspec<tensor_mdspec_t<InputTensor>>)
-          co_await co_allocate_copy_output(storage, extents, source_allocation_context(input_value));
-        else if constexpr (std::constructible_from<OutputTensor, tensor_extents_t<OutputTensor> const&>)
-          co_await co_allocate_copy_output(storage, extents, cuda::device_resources());
-        else
-          throw async::buffer_write_uninitialized{};
-      }
+      auto const extents = convert_tensor_extents<tensor_extents_t<OutputTensor>>(input_value.extents());
+      if (!storage.constructed() || !tensor_extents_equal(storage->extents(), extents))
+        co_await co_allocate_cuda_output(storage, extents, cuda_output_resources(storage, input_value));
     }
     else
 #endif
@@ -196,7 +165,7 @@ async::AsyncTask co_to_device(async::WriteBuffer<ResultTensor> output, async::Re
   auto awaited = co_await async::all(output_storage, input);
   auto& storage = std::get<0>(awaited);
   auto const& input_value = std::get<1>(awaited);
-  co_await co_allocate_copy_output(
+  co_await co_allocate_cuda_output(
       storage, convert_tensor_extents<tensor_extents_t<ResultTensor>>(input_value.extents()), *resources);
   auto output_descriptor = mdspec_of(*storage);
   auto input_descriptor = mdspec_of(input_value);

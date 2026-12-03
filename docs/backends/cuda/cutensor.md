@@ -1,9 +1,9 @@
-# cuTENSOR binary contraction
+# cuTENSOR contractions and reductions
 
 Enable `UNI20_ENABLE_CUDA=ON` and `UNI20_BACKEND_CUTENSOR=ON` to add cuTENSOR
-to the CUDA selector for `linalg::contract`. cuTENSOR is optional and independent
+to the CUDA selectors for `linalg::contract` and tensor-valued `sum`. cuTENSOR is optional and independent
 of cuBLAS and cuSOLVER. Configuration checks the 2.x header version and links a
-probe for the binary contraction API. Set `CUTENSOR_ROOT` for an unpacked
+probe for the contraction and reduction APIs. Set `CUTENSOR_ROOT` for an unpacked
 installation. CUDA-major-specific library directories support installations
 with both CUDA 12 and CUDA 13 packages.
 
@@ -21,6 +21,25 @@ An empty output needs no work. A zero coefficient on the product or an empty
 summed extent reduces the update to a device fill or scale. A provider
 capability decline during planning leaves the output available for the next
 backend. A submission failure is terminal.
+
+## Tensor sums and permutations
+
+For a CUDA tensor, `sum(input, axes...)` writes the surviving axes in their
+original order. `sum(input)` produces a rank-zero tensor. Both allocate on the
+input device and accept an explicit output on that device. cuTENSOR reduces
+the original strided input, including a borrowed `permute` view. A zero-length
+summed axis produces zeros at the logical output positions. A zero-length
+surviving axis produces an empty result.
+
+cuTENSOR accumulates at the input's real precision and chooses its own summation
+order. For complex inputs, an extra length-two mode keeps the real and imaginary
+parts independent throughout the reduction. For a host scalar result,
+`sum_host(input)` uses Uni20's deterministic CUDA reduction.
+
+Materializing a `permute` view uses the CUDA copy backend, which preserves each
+element's bytes, including signaling NaNs. The numerical `cutensorPermute`
+operation scales its input and can quiet a signaling NaN even at unit scale.
+[NVIDIA permutation API](https://docs.nvidia.com/cuda/cutensor/2.2.0/api/cutensor.html#cutensorpermute)
 
 ## Plan ownership and concurrency
 
@@ -40,13 +59,13 @@ cached plan with different pointers and coefficients. The provider decides which
 plans it retains. JIT is disabled.
 [NVIDIA plan cache guide](https://docs.nvidia.com/cuda/cutensor/latest/plan_cache.html)
 
-Synchronous contraction leases a device stream. Async contraction prepares the
-same plan, then suspends until a stream is available. Input reads, output writes
+Synchronous contraction and reduction lease a device stream. Async calls prepare the
+same plan, then suspend until a stream is available. Input reads, output writes
 and workspace lifetime are ordered by the CUDA buffer completion ledger.
 
 ## Selection and measurement
 
-CUDA defaults to direct GEMM, then cuTENSOR, then looped GEMM. In FP64 tests on
+Contraction defaults to direct GEMM, then cuTENSOR, then looped GEMM. In FP64 tests on
 GV100 and RTX PRO 4500 Blackwell, direct cuBLAS had lower overhead for small
 adjacent products. cuTENSOR was faster for the original-layout bond-32 HOTRG
 middle contraction on both devices. The results were close at bond 64.

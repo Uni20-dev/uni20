@@ -181,7 +181,7 @@ TEST_F(CutensorContraction, PlanCacheHandleIsSharedWithinTheDeviceResources)
     return cutensor::prepare(device, CUTENSOR_R_64F, {extents, strides, lhs, 256}, {extents, strides, rhs, 256},
                              {extents, strides, out, 256});
   };
-  std::array<cutensor::ContractionPlan, 8> parallel_plans;
+  std::array<cutensor::Plan, 8> parallel_plans;
   oneapi::tbb::parallel_for(std::size_t{0}, parallel_plans.size(),
                             [&](std::size_t i) { parallel_plans[i] = plan_for(resources); });
   for (auto const& plan : parallel_plans)

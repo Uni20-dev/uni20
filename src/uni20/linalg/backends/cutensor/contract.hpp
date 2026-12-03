@@ -1,7 +1,7 @@
 #pragma once
 
-#include <uni20/backend/cutensor/contraction.hpp>
 #include <uni20/linalg/backends/cuda/transform.hpp>
+#include <uni20/linalg/backends/cutensor/layout.hpp>
 #include <uni20/linalg/contraction_axes.hpp>
 
 #include <numeric>
@@ -10,54 +10,14 @@ namespace uni20::linalg
 {
 namespace detail::cutensor_backend
 {
-template <class Spec, std::size_t Rank>
-concept RawOperand =
-    RankedMdspecLike<Spec, Rank> && cuda_reference::is_raw_cuda_mdspec<Spec> &&
-    (StridedMdspecLike<Spec> || Rank == 0) && uni20::detail::StorageSpanMapping<typename Spec::mapping_type>;
-
-template <std::size_t Rank> struct Layout
-{
-    std::array<std::int64_t, Rank> extents{}, strides{};
-    std::array<std::int32_t, Rank> modes{};
-    std::uint32_t alignment{};
-
-    template <class Spec> bool lower(Spec const& spec)
-    {
-      if (!spec.mapping().is_unique()) return false;
-      if constexpr (Rank > 0)
-        for (std::size_t i = 0; i < Rank; ++i)
-        {
-          if (!std::in_range<std::int64_t>(spec.extent(i)) || !std::in_range<std::int64_t>(spec.stride(i)))
-            return false;
-          extents[i] = spec.extent(i);
-          strides[i] = extents[i] == 1 ? 1 : spec.stride(i);
-          if (strides[i] <= 0) return false;
-        }
-      auto const& view = spec.data_descriptor();
-      auto const offset = view.element_offset();
-      uni20::detail::validate_cuda_mapping_range(spec.mapping().required_span_size(), offset, view.buffer().size());
-      auto const byte_offset = (view.buffer().allocation_offset() + offset) * sizeof(typename Spec::value_type);
-      alignment = std::gcd(CudaStorage::allocation_alignment, byte_offset);
-      return true;
-    }
-    [[nodiscard]] cutensor::TensorLayout layout() const { return {extents, strides, modes, alignment}; }
-};
-
 template <class S> struct Submission
 {
     cuda::CudaBufferView<S> output;
     cuda::CudaBufferView<S const> lhs, rhs;
-    cutensor::ContractionPlan contraction{};
+    cutensor::Plan contraction{};
     std::optional<cuda_reference::LoweredElementwiseFillPlan> scale{};
     [[nodiscard]] bool has_work() const { return contraction.plan || scale; }
 };
-
-template <class Spec> bool has_empty_extent(Spec const& spec)
-{
-  for (std::size_t i = 0; i < Spec::rank(); ++i)
-    if (spec.extent(i) == 0) return true;
-  return false;
-}
 
 template <class Axes, class Output, class S, class Lhs, class Rhs>
 KernelAttempt prepare(Submission<S>& job, Axes const& axes, Output& output, S alpha, Lhs& lhs, Rhs& rhs, S beta)

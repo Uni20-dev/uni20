@@ -1,9 +1,9 @@
 name: Docs PR
 
 on:
+  # Every pull request, including one stacked on another PR's branch, so a
+  # stacked PR reports documentation problems before it is retargeted to main.
   pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
