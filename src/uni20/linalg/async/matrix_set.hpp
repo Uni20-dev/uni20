@@ -6,6 +6,8 @@
  * \brief Async Tensor wrapper for structured matrix initialization.
  */
 
+#include <uni20/config.hpp>
+
 #if UNI20_BACKEND_CUDA
 #include <uni20/linalg/backends/cuda/matrix_set_task.hpp>
 #endif

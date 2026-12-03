@@ -6,6 +6,8 @@
  * \brief Async Tensor wrapper for fixed-output pairwise contraction.
  */
 
+#include <uni20/config.hpp>
+
 #if UNI20_BACKEND_CUDA
 #include <uni20/linalg/backends/cuda/contract_task.hpp>
 #endif

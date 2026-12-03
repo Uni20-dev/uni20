@@ -6,6 +6,8 @@
  * \brief Async Tensor wrappers for dense matrix norms.
  */
 
+#include <uni20/config.hpp>
+
 #include <uni20/async/async.hpp>
 #include <uni20/async/awaiters.hpp>
 #include <uni20/async/debug_scheduler.hpp>

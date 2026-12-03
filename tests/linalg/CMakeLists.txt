@@ -100,6 +100,9 @@ endif()
 if(TARGET uni20_backend_cuda)
   add_test_module(linalg_cuda
     SOURCES
+      test_cuda_async_contract_header.cpp
+      test_cuda_async_gemv_header.cpp
+      test_cuda_async_matrix_set_header.cpp
       test_cuda_block_tensor.cpp
       test_cuda_conjugate_inplace.cpp
       test_cuda_copy.cpp

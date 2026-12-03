@@ -1,5 +1,7 @@
 #pragma once
 
+#include <uni20/config.hpp>
+
 #include <uni20/mdspan/repeat_axis.hpp>
 #include <uni20/tensor/transform.hpp>
 
