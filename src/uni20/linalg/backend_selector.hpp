@@ -36,7 +36,7 @@ struct CublasBackend
     friend constexpr bool operator==(CublasBackend const&, CublasBackend const&) = default;
 };
 
-/// \brief Backend value for cuTENSOR dense contraction.
+/// \brief Backend value for cuTENSOR dense contractions and reductions.
 struct CutensorBackend
 {
     static constexpr std::string_view name = "cutensor";

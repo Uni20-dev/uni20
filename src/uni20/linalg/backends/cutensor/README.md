@@ -1,10 +1,11 @@
-# cuTENSOR contraction dispatch
+# cuTENSOR dispatch
 
-`contract.hpp` lowers normalized CUDA buffer descriptors and paired axes
-into a native contraction. It orders stream accesses to the input, output
-and workspace. `contract_task.hpp` provides coroutine stream admission for
-the same operation. Native plan creation belongs to the
-[cuTENSOR provider](../../../backend/cutensor/).
+`contract.hpp` maps paired tensor axes to native contraction modes.
+`reduction.hpp` maps the surviving axes of a sum to its output modes.
+Both use the original CUDA buffer offsets and strides. Their task adapters
+acquire a stream asynchronously and order operand and workspace accesses.
+The [provider](../../../backend/cutensor/) owns the per-device handle and
+prepares both kinds of plans.
 
-The [CUDA contraction guide](../../../../../docs/backends/cuda/cutensor.md)
-specifies scalar eligibility, cache matching and the default selector order.
+For scalar eligibility, summation precision and the default selectors, see
+the [cuTENSOR guide](../../../../../docs/backends/cuda/cutensor.md).

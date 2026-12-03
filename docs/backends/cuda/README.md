@@ -29,7 +29,7 @@ incomplete.
 
 ## Detailed Reference
 
-- [cuTENSOR contraction](cutensor.md) covers dense binary contraction, plan reuse, and benchmarking.
+- [cuTENSOR](cutensor.md) covers dense contraction, tensor-valued sums, plan reuse, and contraction benchmarks.
 - [cuTensorNet handles](cutensornet.md) explains owner threads, acquisition and shutdown.
 - [CUDA Buffer Completion Lowering](epoch_design_draft.md) defines the exact
   access, completion-ledger, lifetime, and failure contract.

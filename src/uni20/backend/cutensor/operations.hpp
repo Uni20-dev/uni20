@@ -45,7 +45,7 @@ struct PlanDeleter
 };
 
 /// \brief One execution plan obtained from a device resource's shared cuTENSOR handle.
-struct ContractionPlan
+struct Plan
 {
     cutensorHandle_t handle{};
     std::unique_ptr<std::remove_pointer_t<cutensorPlan_t>, PlanDeleter> plan{};
@@ -54,10 +54,17 @@ struct ContractionPlan
 
 /// \brief Consult the handle's native plan cache before acquiring any operand or stream.
 /// \return An empty plan when the installed provider declines the device or layout.
-[[nodiscard]] ContractionPlan prepare(cuda::DeviceResources& resources, cutensorDataType_t type, TensorLayout lhs,
-                                      TensorLayout rhs, TensorLayout output);
+[[nodiscard]] Plan prepare(cuda::DeviceResources& resources, cutensorDataType_t type, TensorLayout lhs,
+                           TensorLayout rhs, TensorLayout output);
 
 /// \brief Enqueue a prepared contraction with host coefficients and device operands on the supplied stream.
-void execute(ContractionPlan const& plan, cuda::Stream const& stream, void const* alpha, void const* lhs,
-             void const* rhs, void const* beta, void* output, void* workspace);
+void execute(Plan const& plan, cuda::Stream const& stream, void const* alpha, void const* lhs, void const* rhs,
+             void const* beta, void* output, void* workspace);
+/// \brief Prepare an additive reduction on the shared device handle.
+[[nodiscard]] Plan prepare(cuda::DeviceResources& resources, cutensorDataType_t type, TensorLayout input,
+                           TensorLayout output);
+
+/// \brief Enqueue the prepared reduction on the caller's stream.
+void reduce(Plan const& plan, cuda::Stream const& stream, void const* one, void const* input, void const* zero,
+            void* output, void* workspace);
 } // namespace uni20::cutensor

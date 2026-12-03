@@ -1,0 +1,147 @@
+#pragma once
+
+#include <uni20/linalg/backends/cuda/copy.hpp>
+#include <uni20/linalg/backends/cuda/transform.hpp>
+#include <uni20/linalg/backends/cutensor/layout.hpp>
+
+namespace uni20::linalg
+{
+namespace detail::cutensor_backend
+{
+template <class Out, class In, std::size_t N, std::size_t K>
+concept SumOperands = RawOperand<Out, N - K> && RawOperand<In, N> && cuda_reference::is_raw_mutable_cuda_mdspec<Out> &&
+                      MutableMdspecLike<Out> && cutensor::SupportedScalar<typename Out::value_type> &&
+                      std::same_as<typename Out::value_type, typename In::value_type>;
+
+template <class S> struct SumSubmission
+{
+    cuda::CudaBufferView<S> output;
+    cuda::CudaBufferView<S const> input;
+    cutensor::Plan plan{};
+    std::optional<cuda_reference::LoweredElementwiseFillPlan> zero_fill{};
+    [[nodiscard]] bool has_work() const { return plan.plan || zero_fill; }
+};
+
+// cuTENSOR multiplies by alpha. Even (1, 0) mixes an infinite or NaN
+// component into the other component. Keep both components as independent real modes.
+template <std::size_t N> Layout<N + 1> component_layout(Layout<N> const& source)
+{
+  Layout<N + 1> result{};
+  result.extents[0] = 2;
+  result.strides[0] = 1;
+  result.modes[0] = -1;
+  result.alignment = source.alignment;
+  for (std::size_t i = 0; i < N; ++i)
+  {
+    result.extents[i + 1] = source.extents[i];
+    result.strides[i + 1] = 2 * source.strides[i];
+    result.modes[i + 1] = source.modes[i];
+  }
+  return result;
+}
+
+template <std::size_t N, std::size_t K, class Out, class In>
+KernelAttempt validate_sum(sum_reduction_op<N, K> const& op, Out const& output, In const& input)
+{
+  if (!reduction_axes_are_valid(op.axes)) return KernelAttempt::unsupported_instance;
+  for (std::size_t i = 0; i < op.axes.surviving.size(); ++i)
+    if (output.extent(i) != input.extent(op.axes.surviving[i])) return KernelAttempt::unsupported_shape;
+  auto const& source = input.data_descriptor();
+  auto const& dest = output.data_descriptor();
+  if (source && dest && source.buffer().device() != dest.buffer().device()) return KernelAttempt::incompatible_devices;
+  return KernelAttempt::success;
+}
+
+template <class S, std::size_t N, std::size_t K, class Out, class In>
+KernelAttempt prepare(SumSubmission<S>& job, sum_reduction_op<N, K> const& op, Out& output, In& input)
+{
+  if (has_empty_extent(output)) return KernelAttempt::success;
+  auto& resources = job.output.buffer().resources();
+  if (has_empty_extent(input))
+  {
+    auto fill = cuda_reference::prepare_fill<Out, S>(output);
+    if (fill.attempt == KernelAttempt::success) job.zero_fill.emplace(std::move(fill.elementwise_plan));
+    return fill.attempt;
+  }
+  Layout<In::rank()> a;
+  Layout<Out::rank()> d;
+  if (!a.lower(input) || !d.lower(output)) return KernelAttempt::unsupported_layout;
+  std::iota(a.modes.begin(), a.modes.end(), 0);
+  std::ranges::copy(op.axes.surviving, d.modes.begin());
+  if (&job.input.buffer() == &job.output.buffer())
+  {
+    auto src = job.input.element_offset(), dst = job.output.element_offset();
+    // cuTENSOR requires the written range to be disjoint from the input.
+    if (src < dst + static_cast<std::size_t>(output.mapping().required_span_size()) &&
+        dst < src + static_cast<std::size_t>(input.mapping().required_span_size()))
+      return KernelAttempt::unsupported_instance;
+  }
+  if constexpr (Complex<S>)
+    job.plan = cutensor::prepare(resources, cutensor::data_type<make_real_t<S>>(), component_layout(a).layout(),
+                                 component_layout(d).layout());
+  else
+    job.plan = cutensor::prepare(resources, cutensor::data_type<S>(), a.layout(), d.layout());
+  return job.plan.plan ? KernelAttempt::success : KernelAttempt::unsupported_instance;
+}
+
+template <class S> void submit(SumSubmission<S> const& job, cuda::Stream const& stream)
+{
+  cuda::ScopedDevice guard(stream.device());
+  auto& buffer = job.output.buffer();
+  auto out = buffer.write_synchronized_with(stream);
+  auto* dest = out.data() + job.output.element_offset();
+  if (job.zero_fill)
+  {
+    job.zero_fill->visit([&](auto const& plan) {
+      cuda_reference::enqueue_elementwise_fill(dest, S{}, plan, stream.native_handle(), stream.device());
+    });
+    cuda::AccessCompletion(stream).release(out);
+    return;
+  }
+  std::optional<cuda::ReadAccess<S>> read;
+  auto const* src = out.data();
+  if (&buffer != &job.input.buffer())
+  {
+    read.emplace(job.input.buffer().read_synchronized_with(stream));
+    src = read->data();
+  }
+  std::optional<cuda::CudaBuffer<std::byte>> workspace;
+  std::optional<cuda::WriteAccess<std::byte>> scratch;
+  if (job.plan.workspace_bytes)
+  {
+    workspace.emplace(buffer.resources(), job.plan.workspace_bytes, stream);
+    scratch.emplace(workspace->write_synchronized_with(stream));
+  }
+  make_real_t<S> const one{1}, zero{};
+  cutensor::reduce(job.plan, stream, &one, src + job.input.element_offset(), &zero, dest,
+                   scratch ? scratch->data() : nullptr);
+  cuda::AccessCompletion completion(stream);
+  completion.release(out);
+  if (read) completion.release(*read);
+  if (scratch) completion.release(*scratch);
+}
+
+} // namespace detail::cutensor_backend
+
+template <std::size_t N, std::size_t K, class Out, class In>
+consteval auto kernel_accepts_types(CutensorBackend, sum_reduction_op<N, K> const&, Out&, In&)
+{
+  if constexpr (detail::cutensor_backend::SumOperands<Out, In, N, K>)
+    return kernel_types_maybe;
+  else
+    return kernel_types_no;
+}
+template <std::size_t N, std::size_t K, class Out, class In>
+KernelAttempt try_kernel(CutensorBackend, sum_reduction_op<N, K> const& op, Out& out, In& in)
+{
+  using namespace detail::cutensor_backend;
+  auto validation = validate_sum(op, out, in);
+  if (validation != KernelAttempt::success) return validation;
+  if constexpr (K == 0) return try_kernel(CudaReferenceBackend{}, copy_op{}, out, in);
+  SumSubmission<typename Out::value_type> job{out.data_descriptor(), in.data_descriptor()};
+  auto result = prepare(job, op, out, in);
+  if (result == KernelAttempt::success && job.has_work())
+    submit(job, job.output.buffer().resources().streams().acquire());
+  return result;
+}
+} // namespace uni20::linalg
