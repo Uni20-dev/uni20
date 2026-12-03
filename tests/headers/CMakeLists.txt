@@ -27,6 +27,9 @@ function(uni20_header_skip_reason header output)
     set(reason "MKL backend unavailable")
   elseif(NOT TARGET uni20_backend_openblas AND header MATCHES "^uni20/backend/blas/openblas/")
     set(reason "OpenBLAS backend unavailable")
+  elseif(header STREQUAL "uni20/linalg/backends/blas/omatcopy_call.hpp"
+      AND NOT (TARGET uni20_backend_openblas OR TARGET uni20_backend_mkl))
+    set(reason "omatcopy requires an OpenBLAS or MKL provider header")
   elseif(NOT TARGET uni20_backend_blas
       AND header MATCHES "/(backend/blas/backend_blas|linalg/blas/(blas|gemm|gemv)|linalg/backends/blas/gemv)[.]hpp$")
     set(reason "BLAS backend disabled")

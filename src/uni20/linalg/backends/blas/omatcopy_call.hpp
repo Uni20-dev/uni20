@@ -1,6 +1,10 @@
 #pragma once
 
-// Private provider ABI boundary, also compiled by the configure-time probe.
+// The configure-time probe supplies the provider switch before config.hpp exists.
+#ifndef UNI20_BACKEND_MKL
+#include <uni20/config.hpp>
+#endif
+
 #include <complex>
 #include <type_traits>
 
