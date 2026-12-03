@@ -1,6 +1,5 @@
 #pragma once
 
-#include <uni20/core/scalar_concepts.hpp>
 #include <uni20/linalg/backends/cuda/transform.hpp>
 #include <uni20/linalg/backends/cutensor/layout.hpp>
 
@@ -8,10 +7,10 @@ namespace uni20::linalg
 {
 namespace detail::cutensor_backend
 {
-// Complex scaling uses the reference kernel for Annex G recovery and componentwise real factors.
+// cuTENSOR multiplies in the element type. Real factors on complex data require componentwise scaling.
 template <class Out, class In, class F>
 concept PermutationOperands = cuda_reference::SupportedScaleMdspecs<Out, In, F> && (Out::rank() >= 2) &&
-                              std::same_as<F, typename Out::value_type> && Real<F>;
+                              std::same_as<F, typename Out::value_type>;
 
 template <class Out, class In, class F> consteval auto permutation_acceptance()
 {

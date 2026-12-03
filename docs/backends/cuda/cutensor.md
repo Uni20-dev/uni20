@@ -54,18 +54,25 @@ when its previous elements contain NaNs. With unit alpha and zero beta,
 the CUDA copy kernel preserves signed zero, signaling NaN payloads and
 both components of complex values.
 
-For `float` and `double` tensors with coefficients of the same type, cuTENSOR
-can fuse scaling with a change in axis order. It uses `cutensorPermute` for
-overwrite and `cutensorElementwiseBinaryExecute` for accumulation. A zero input
-factor uses CUDA reference arithmetic so the product still observes nonfinite
-input values. Matching axis orders and provider planning declines also use the
-CUDA reference backend.
+For real and complex tensors, cuTENSOR can fuse scaling with a change in axis
+order when the coefficient type matches the element type. It uses
+`cutensorPermute` for overwrite and `cutensorElementwiseBinaryExecute` for
+accumulation. Real-typed factors on complex tensors use the CUDA reference
+kernel to scale each component independently. A zero input factor uses
+reference arithmetic so the product still observes nonfinite input values.
+Matching axis orders and provider planning declines also use the reference backend.
 
-Complex tensors use the CUDA reference kernel for scaled overwrites and weighted
-updates in either axis order. Real coefficients scale each component independently.
-Complex coefficients follow the host's C Annex G infinity recovery. For example,
-multiplying `(inf, NaN)` by `(2, 1)` gives `(inf, inf)` on the host and in the
-reference kernel. cuTENSOR's complex multiplication gives `(NaN, NaN)` for that input.
+C Annex G infinity recovery for complex products depends on the selected
+backend. cuTENSOR uses the plain complex product, as is common in optimized
+complex GEMM implementations such as cuBLAS and MKL. For example,
+`(2, 1) * (inf, NaN)` can give `(NaN, NaN)` on cuTENSOR. Uni20's CUDA
+reference kernel recovers `(inf, inf)` for the same input. When an algorithm
+requires that recovery, select the reference backend explicitly in either layout.
+
+```cpp
+uni20::assign_transform(uni20::linalg::CudaReferenceBackend{}, out,
+                        uni20::linalg::scale{alpha}, view);
+```
 
 ## Plan ownership and concurrency
 

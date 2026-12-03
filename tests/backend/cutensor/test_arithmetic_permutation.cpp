@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <bit>
+#include <cmath>
 #include <limits>
 
 namespace
@@ -51,7 +52,7 @@ TYPED_TEST(ArithmeticPermutationScalars, ScaledOverwriteAndUpdatesMatchHost)
     events.clear();
     operation(output, view);
     ASSERT_FALSE(events.empty());
-    EXPECT_EQ(events.back().selected_backend(), Complex<S> ? "cuda_reference" : "cutensor");
+    EXPECT_EQ(events.back().selected_backend(), "cutensor");
     auto got = to_host(output);
     for (int k = 0; k < 4; ++k)
       for (int i = 0; i < 2; ++i)
@@ -122,7 +123,7 @@ TEST_F(ArithmeticPermutation, IdentityCoefficientsPreserveBothComponents)
   auto src = mdspec_of(std::as_const(view));
   auto dst = mdspec_of(output);
   auto identity = transform_inplace_op{axpby{S{1}, S{0}}};
-  EXPECT_EQ(probe_dispatch_kernel(CutensorBackend{}, identity, dst, src), KernelTypeAcceptance::no);
+  EXPECT_EQ(try_kernel(CutensorBackend{}, identity, dst, src), KernelAttempt::unsupported_instance);
   std::vector<dispatch_diagnostics::event> events;
   dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
   auto check = [&](auto operation) {
@@ -185,7 +186,7 @@ TYPED_TEST(ComplexArithmeticPermutation, RealCoefficientsUseComponentwiseCudaAri
             KernelTypeAcceptance::no);
 }
 
-TYPED_TEST(ComplexArithmeticPermutation, ComplexFactorsRecoverInfinitiesInBothAxisOrders)
+TYPED_TEST(ComplexArithmeticPermutation, ComplexInfinityRecoveryDependsOnBackend)
 {
   using S = TypeParam;
   using R = make_real_t<S>;
@@ -202,30 +203,49 @@ TYPED_TEST(ComplexArithmeticPermutation, ComplexFactorsRecoverInfinitiesInBothAx
   S const alpha{2, 1}, beta{3, -1};
   std::vector<dispatch_diagnostics::event> events;
   dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
-  auto check_layout = [&](char const* layout, auto const& host_in, auto const& device_in) {
-    SCOPED_TRACE(layout);
+  auto check_layout = [&](bool permuted, auto const& host_in, auto const& device_in) {
+    SCOPED_TRACE(permuted ? "permuted axes" : "original axes");
     auto check = [&](char const* operation, auto apply, S expected_off_diagonal) {
       SCOPED_TRACE(operation);
       auto host = initial;
+      auto reference = to_device(initial, 0);
       auto out = to_device(initial, 0);
       apply(host, host_in);
       ASSERT_EQ((host[0, 0]), S(inf, inf));
       ASSERT_EQ((host[1, 1]), S(-inf, inf));
       ASSERT_EQ((host[0, 1]), expected_off_diagonal);
+      apply(reference, device_in, CudaReferenceBackend{});
       events.clear();
       apply(out, device_in);
       ASSERT_FALSE(events.empty());
-      EXPECT_EQ(events.back().selected_backend(), "cuda_reference");
+      EXPECT_EQ(events.back().selected_backend(), permuted ? "cutensor" : "cuda_reference");
+      auto recovered = to_host(reference);
       auto got = to_host(out);
       for (int i = 0; i < 2; ++i)
         for (int j = 0; j < 2; ++j)
-          EXPECT_EQ((got[i, j]), (host[i, j]));
+        {
+          S const expected = host[i, j];
+          S const actual = got[i, j];
+          EXPECT_EQ((recovered[i, j]), expected);
+          // cuTENSOR's plain complex product can yield two NaNs where Annex G recovers infinities.
+          if (permuted && std::isinf(expected.real()) && std::isnan(actual.real()) && std::isnan(actual.imag()))
+            continue;
+          EXPECT_EQ(actual, expected);
+        }
     };
-    check("scale", [&](auto& out, auto const& in) { assign_transform(out, scale{alpha}, in); }, alpha * host_in[0, 1]);
-    check("axpby", [&](auto& out, auto const& in) { transform_inplace(out, axpby{alpha, beta}, in); }, S(inf, -inf));
+    check(
+        "scale",
+        [&](auto& out, auto const& in, auto... selector) { assign_transform(selector..., out, scale{alpha}, in); },
+        alpha * host_in[0, 1]);
+    check(
+        "axpby",
+        [&](auto& out, auto const& in, auto... selector) {
+          transform_inplace(selector..., out, axpby{alpha, beta}, in);
+        },
+        S(inf, -inf));
   };
-  check_layout("original axes", input, device);
-  check_layout("permuted axes", permute<1, 0>(input), permute<1, 0>(device));
+  check_layout(false, input, device);
+  check_layout(true, permute<1, 0>(input), permute<1, 0>(device));
 }
 
 TEST_F(ArithmeticPermutation, RunsOnOperandDeviceAndDeclinesMixedDevices)
