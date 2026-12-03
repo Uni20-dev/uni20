@@ -21,8 +21,8 @@ struct CallOptions
 
 namespace detail
 {
-#if UNI20_BACKEND_OPENBLAS
-void initialize_openblas_threads();
+#if UNI20_BACKEND_BLIS || UNI20_BACKEND_OPENBLAS
+void initialize_blas_threads();
 #endif
 #if UNI20_BACKEND_MKL
 int set_mkl_local_threads(int threads);
@@ -55,8 +55,8 @@ decltype(auto) provider_call([[maybe_unused]] int threads, Function function, Ar
     return function(std::forward<Args>(args)...);
   });
 #else
-#if UNI20_BACKEND_OPENBLAS
-  initialize_openblas_threads();
+#if UNI20_BACKEND_BLIS || UNI20_BACKEND_OPENBLAS
+  initialize_blas_threads();
 #endif
   return function(std::forward<Args>(args)...);
 #endif

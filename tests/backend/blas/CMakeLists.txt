@@ -1,10 +1,10 @@
-# The serial-call regression measures actual worker CPU in the threaded MKL provider.
+# The serial-call regression measures provider worker CPU on Linux.
 if(TARGET uni20_backend_mkl AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   get_target_property(layer uni20_backend_mkl UNI20_MKL_THREADING_LAYER)
   if(layer STREQUAL "tbb_thread")
     set(threading_test test_blas_threading.cpp)
   endif()
-elseif(TARGET uni20_backend_openblas AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+elseif((TARGET uni20_backend_openblas OR TARGET uni20_backend_blis) AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(threading_test test_blas_threading.cpp)
 endif()
 

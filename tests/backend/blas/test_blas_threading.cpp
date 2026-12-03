@@ -2,6 +2,8 @@
 
 #if UNI20_BACKEND_MKL
 #include <mkl_service.h>
+#elif UNI20_BACKEND_BLIS
+#include <blis.h>
 #endif
 
 #include <algorithm>
@@ -58,6 +60,12 @@ TEST(MKLTbbThreading, DefaultGemmUsesOnlyCallingThreadAndRestoresLocalSetting)
     EXPECT_EQ(mkl_get_max_threads(), 4);
     mkl_set_num_threads_local(previous);
   });
+}
+#elif UNI20_BACKEND_BLIS
+TEST(BlisThreading, DefaultGemmUsesOnlyCallingThread)
+{
+  check_serial_gemm();
+  EXPECT_EQ(bli_thread_get_num_threads(), 1);
 }
 #elif UNI20_BACKEND_OPENBLAS
 TEST(OpenBLASThreading, PthreadsGemmUsesOnlyCallingThread)

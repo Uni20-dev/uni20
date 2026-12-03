@@ -42,6 +42,19 @@ TEST(BLISBackend, NativeApiReportsConfiguredBlasWidth)
   EXPECT_EQ(bli_info_get_blas_int_type_size(), sizeof(uni20::blas_int) * 8);
   EXPECT_NE(bli_info_get_version_str(), nullptr);
 }
+
+TEST(BLISBackend, ExclusiveGemmLeavesProcessDefaultAtOne)
+{
+  double const a = 2.0, b = 3.0;
+  double c = 0.0;
+  oneapi::tbb::task_arena arena(2);
+  arena.execute([&] {
+    uni20::blas::gemm('N', 'N', 1, 1, 1, 1.0, &a, 1, &b, 1, 0.0, &c, 1,
+                      {.exclusive_arena = true, .parallel_threshold = 1});
+  });
+  EXPECT_EQ(c, 6.0);
+  EXPECT_EQ(bli_thread_get_num_threads(), 1);
+}
 #endif
 
 TEST(BlasThreading, UsesOnlyAnExplicitExclusiveArenaForLargeCalls)

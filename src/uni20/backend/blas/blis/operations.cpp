@@ -2,6 +2,7 @@
 #include <blis.h>
 #include <cstddef>
 #include <type_traits>
+#include <uni20/backend/blas/threading.hpp>
 #include <uni20/core/types.hpp>
 
 namespace uni20::blas::blis
@@ -56,6 +57,7 @@ uplo_t triangle(char value)
 
 rntm_t runtime(int threads)
 {
+  detail::initialize_blas_threads();
   rntm_t result;
   bli_rntm_init_from_global(&result);
   bli_rntm_set_num_threads(threads, &result);

@@ -31,6 +31,6 @@ if(UNI20_BACKEND_BLIS)
   target_sources(uni20_backend_blas_reference PRIVATE blis/operations.cpp)
 endif()
 
-if(UNI20_BACKEND_OPENBLAS OR UNI20_BACKEND_MKL)
+if(UNI20_BACKEND_BLIS OR UNI20_BACKEND_OPENBLAS OR UNI20_BACKEND_MKL)
   target_link_libraries(uni20_backend_lapack INTERFACE uni20_backend_blas_reference)
 endif()

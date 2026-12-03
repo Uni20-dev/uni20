@@ -1,8 +1,9 @@
 # Native BLIS calls
 
-`operations.cpp` adapts Uni20’s column-major BLAS wrappers to the typed BLIS
-expert API for upstream BLIS and AOCL-BLAS. Each call initializes its own
-runtime and passes the selected thread count. This translation unit owns the
+Uni20 sets the process-wide BLIS thread count to one on first use. One-thread
+calls use ordinary BLAS entry points. For an exclusive call with a larger
+thread budget, `operations.cpp` passes the selected count to the typed BLIS
+expert API in a per-call runtime. This translation unit owns the
 native pointer conversions and the adjustment of negative vector increments.
 
 See the [host BLAS threading policy](../README.md#host-blas-threading).

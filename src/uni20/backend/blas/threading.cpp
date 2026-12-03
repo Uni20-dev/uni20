@@ -1,6 +1,8 @@
 #include "threading.hpp"
 
-#if UNI20_BACKEND_OPENBLAS
+#if UNI20_BACKEND_BLIS
+#include <blis.h>
+#elif UNI20_BACKEND_OPENBLAS
 #include <uni20/backend/blas/openblas/backend_openblas.hpp>
 #endif
 #if UNI20_BACKEND_MKL
@@ -15,11 +17,15 @@
 
 namespace uni20::blas::detail
 {
-#if UNI20_BACKEND_OPENBLAS
-void initialize_openblas_threads()
+#if UNI20_BACKEND_BLIS || UNI20_BACKEND_OPENBLAS
+void initialize_blas_threads()
 {
   [[maybe_unused]] static bool const configured = [] {
+#if UNI20_BACKEND_BLIS
+    bli_thread_set_num_threads(1);
+#else
     if (openblas::parallel_mode() == openblas::ParallelMode::thread) openblas::set_num_threads(1);
+#endif
     return true;
   }();
 }
