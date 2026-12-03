@@ -168,8 +168,13 @@ values:
 auto [u, s, vh, info] = truncated_svd(async_matrix, policy);
 ```
 
-Unhandled task failure reaches all four outputs; a consuming call also fails
-the consumed input epoch.
+In `truncated_svd(std::move(async_matrix), policy)`, the decomposition task
+takes the stored matrix and holds its writer through policy validation and
+the exact SVD. A failure there reaches the consumed input and all four outputs.
+On success, the next writer can assign a new matrix while the retained factors
+and statistics are still pending. Later failures are reported by the affected
+outputs. For an extent-only CUDA cut, the device factors can be used even
+while the host statistics are pending.
 
 Singular-value normalization or partitioning is a separate output policy and
 must not change the meaning of these pre-truncation statistics. If a future
