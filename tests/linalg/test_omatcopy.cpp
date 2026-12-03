@@ -79,6 +79,34 @@ TEST(OmatcopyTest, RectangularDispatchPreservesRepresentationsAndPadding)
   check_copy_and_transpose<cdouble>(UNI20_EXACT_ZOMATCOPY_N, UNI20_EXACT_ZOMATCOPY_T);
 }
 
+TEST(OmatcopyTest, ExtentLimitAppliesToEitherAxis)
+{
+  constexpr index_type limit = UNI20_OMATCOPY_MAX_EXTENT;
+  for (auto dims : {Shape{limit, 7}, Shape{7, limit}, Shape{limit + 1, 7}, Shape{7, limit + 1}})
+  {
+    index_type const m = dims.extent(0), n = dims.extent(1);
+    Mapping a(dims, std::array<index_type, 2>{1, m}), b(dims, std::array<index_type, 2>{n, 1});
+    std::vector<double> input(m * n), output(m * n, 17);
+    auto src = view(std::as_const(input).data(), a);
+    auto dst = view(output.data(), b);
+    bool const in_range = m <= limit && n <= limit;
+#if UNI20_EXACT_DOMATCOPY_N || UNI20_EXACT_DOMATCOPY_T
+    if (!in_range)
+    {
+      EXPECT_EQ(try_kernel(BlasBackend{}, copy_op{}, dst, src), KernelAttempt::unsupported_shape);
+      EXPECT_TRUE(std::ranges::all_of(output, [](double x) { return x == 17; }));
+    }
+#endif
+    std::vector<dispatch_diagnostics::event> events;
+    dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
+    copy(select_backend_for_storage<HostStorage>(copy_op{}), dst, src);
+    ASSERT_EQ(events.size(), 1U);
+    EXPECT_EQ(events.front().selected_backend(),
+              in_range && UNI20_EXACT_DOMATCOPY_T ? BlasBackend::name : CpuReferenceBackend::name);
+    EXPECT_TRUE(std::ranges::all_of(output, [](double x) { return x == 0; }));
+  }
+}
+
 TEST(OmatcopyTest, SemanticAccessorUsesIndexedCopy)
 {
   DenseMatrix<cdouble, RowMajor> a(2, 3);

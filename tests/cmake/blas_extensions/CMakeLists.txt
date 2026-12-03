@@ -83,15 +83,21 @@ foreach(prefix IN ITEMS s d c z)
   endforeach()
 endforeach()
 if(case STREQUAL "enabled" OR case STREQUAL "disabled")
-  # Only domatcopy links. Its transpose deliberately loses negative zero.
+  # Only domatcopy links. Its large, misaligned transpose loses a trailing -0.
+  string(APPEND header "#define OPENBLAS_THREAD 1\nextern \"C\" int openblas_get_parallel();\nextern \"C\" void openblas_set_num_threads(int);\n")
+  string(APPEND provider "#include <cstdint>\nextern \"C\" int openblas_get_parallel(){return 0;}\nextern \"C\" void openblas_set_num_threads(int){}\n")
   set(enums "enum CBLAS_ORDER { CblasColMajor }; enum CBLAS_TRANSPOSE { CblasNoTrans, CblasTrans };")
   string(APPEND header "#include <openblas_config.h>\n${enums}\n")
   set(signature "(CBLAS_ORDER, CBLAS_TRANSPOSE t, int m, int n, double, double const* a, int lda, double* b, int ldb)")
   string(APPEND provider "${enums}\nextern \"C\" void cblas_domatcopy${signature} {
     for (int j=0; j<n; ++j) for (int i=0; i<m; ++i) {
       double x=a[i+j*lda];
-      b[t == CblasTrans ? j+i*ldb : i+j*ldb] = t == CblasTrans && x == 0 ? 0.0 : x;
+      b[t == CblasTrans ? j+i*ldb : i+j*ldb] = x;
     }
+    if (t == CblasTrans && m == 1024 && n == 1024 &&
+        reinterpret_cast<std::uintptr_t>(a) % 64 == sizeof(double) &&
+        reinterpret_cast<std::uintptr_t>(b) % 64 == 3 * sizeof(double) && b[m*n-1] == 0)
+      b[m*n-1] = 0.0;
   }")
   string(APPEND header "extern \"C\" void cblas_domatcopy${signature};\n")
   string(REPLACE "double" "float" signature "${signature}")

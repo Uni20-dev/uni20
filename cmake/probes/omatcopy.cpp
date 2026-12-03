@@ -1,17 +1,21 @@
 // Qualify the selected symbol and ABI using the same column-major N/T calls
 // as the adapter. Padded copies can take a different, arithmetic path.
+#include <algorithm>
 #include <array>
 #include <complex>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "omatcopy_call.hpp"
 
-#if !UNI20_BACKEND_MKL
+#if UNI20_BACKEND_MKL
+#include <mkl_service.h>
+#else
 static_assert(sizeof(blasint) == PROBE_INTEGER_BYTES);
 #endif
 
@@ -32,31 +36,90 @@ Word component(unsigned i)
   return static_cast<Word>(sizeof(Real) == 4 ? f[i % f.size()] : d[i % d.size()]);
 }
 
-bool exact(bool transpose)
+// Pick known address residues, independent of the allocation alignment. Each
+// allocation has room for alignment, element offsets and untouched guards.
+constexpr int lanes = 64 / sizeof(Scalar);
+Scalar* aligned_base(std::vector<Scalar>& storage, int count)
 {
-  for (auto [rows, cols] :
-       {std::pair{1, 1}, {1, 17}, {19, 1}, {2, 3}, {8, 8}, {13, 9}, {33, 65}, {64, 32}, {513, 257}, {255, 512}})
-    for (auto [src_offset, dst_offset] : {std::pair{0, 0}, {1, 3}, {3, 0}, {0, 1}})
+  void* base = storage.data() + 1;
+  std::size_t space = (storage.size() - 1) * sizeof(Scalar);
+  return static_cast<Scalar*>(std::align(64, (count + lanes) * sizeof(Scalar), base, space));
+}
+
+bool exact_shape(bool transpose, int rows, int cols)
+{
+  int const count = rows * cols;
+  std::vector<Scalar> a(count + 2 * lanes + 2), b(a.size()), expected(a.size());
+  auto src_base = aligned_base(a, count);
+  auto dst_base = aligned_base(b, count);
+  // With float, double and either complex type, all four pairs name distinct
+  // alignments. The first pair exercises two cache-line-aligned pointers.
+  constexpr std::array offsets{std::pair{0, 0}, std::pair{1, 3}, std::pair{lanes - 1, 0}, std::pair{0, 1}};
+  constexpr std::array markers{std::pair{0, 6}, std::pair{6, 1}, std::pair{9, 4}, std::pair{4, 7}};
+  for (unsigned phase = 0; phase < offsets.size(); ++phase)
+  {
+    auto src = src_base + offsets[phase].first;
+    auto dst = dst_base + offsets[phase].second;
+    std::fill(b.begin(), b.end(), Scalar(17));
+    expected = b;
+    auto put = [&](int k, unsigned re, unsigned im) {
+      std::array<Word, sizeof(Scalar) / sizeof(Word)> bits;
+      bits[0] = component(re);
+      if constexpr (PROBE_COMPLEX) bits[1] = component(im);
+      std::memcpy(static_cast<void*>(src + k), bits.data(), sizeof(Scalar));
+    };
+    for (int k = 0; k < count; ++k)
+      put(k, k, k / 10 + 3);
+    // Rotate sNaNs, -0 and mixed complex infinities through the first,
+    // middle and last logical elements, including vector tails.
+    unsigned anchor = phase;
+    for (int k : {0, count / 2, count - 1})
     {
-      // Include offset subviews and sentinels immediately outside the destination.
-      std::vector<Scalar> a(rows * cols + 3), b(rows * cols + 4, Scalar(17));
-      auto expected = b;
-      for (int j = 0; j < cols; ++j)
-        for (int i = 0; i < rows; ++i)
-        {
-          unsigned const k = i + j * rows;
-          std::array<Word, sizeof(Scalar) / sizeof(Word)> bits;
-          bits[0] = component(k);
-          if constexpr (PROBE_COMPLEX) bits[1] = component(k / 10 + 3);
-          std::memcpy(static_cast<void*>(&a[k + src_offset]), bits.data(), sizeof(Scalar));
-          auto const out = transpose ? j + i * cols : i + j * rows;
-          std::memcpy(static_cast<void*>(&expected[out + dst_offset]), bits.data(), sizeof(Scalar));
-        }
-      uni20::linalg::detail::blas_backend::call_omatcopy(PROBE_ROUTINE, transpose, rows, cols, a.data() + src_offset,
-                                                         rows, b.data() + dst_offset, transpose ? cols : rows);
-      if (std::memcmp(b.data(), expected.data(), b.size() * sizeof(Scalar)) != 0) return false;
+      auto [re, im] = markers[anchor++ % markers.size()];
+      put(k, re, im);
     }
+    auto reference = expected.data() + (dst - b.data());
+    for (int j = 0; j < cols; ++j)
+      for (int i = 0; i < rows; ++i)
+        std::memcpy(static_cast<void*>(reference + (transpose ? j + i * cols : i + j * rows)), src + i + j * rows,
+                    sizeof(Scalar));
+
+    uni20::linalg::detail::blas_backend::call_omatcopy(PROBE_ROUTINE, transpose, rows, cols, src, rows, dst,
+                                                       transpose ? cols : rows);
+    if (std::memcmp(b.data(), expected.data(), b.size() * sizeof(Scalar)) != 0) return false;
+  }
   return true;
 }
 
-int main() { std::printf("%d %d", int(exact(false)), int(exact(true))); }
+bool exact(bool transpose)
+{
+  constexpr int limit = UNI20_OMATCOPY_MAX_EXTENT;
+  for (auto [m, n] : {std::pair{1, 1},
+                      {1, 17},
+                      {3, 5},
+                      {8, 8},
+                      {13, 9},
+                      {33, 65},
+                      {64, 64},
+                      {513, 257},
+                      {1, limit},
+                      {limit, limit - 1},
+                      {limit, limit}})
+  {
+    if (!exact_shape(transpose, m, n)) return false;
+    if (m != n && !exact_shape(transpose, n, m)) return false;
+  }
+  return true;
+}
+
+int main()
+{
+  // Match the thread setting of the production BLAS wrapper. OpenMP remains
+  // under application control; only an OpenBLAS pthread server is adjusted.
+#if UNI20_BACKEND_MKL
+  mkl_set_num_threads_local(1);
+#else
+  if (openblas_get_parallel() == OPENBLAS_THREAD) openblas_set_num_threads(1);
+#endif
+  std::printf("%d %d", int(exact(false)), int(exact(true)));
+}

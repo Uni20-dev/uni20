@@ -48,6 +48,8 @@ template <class C, class A> KernelAttempt try_kernel(BlasBackend, copy_op const&
   if (output.extent(0) != input.extent(0) || output.extent(1) != input.extent(1))
     return KernelAttempt::unsupported_shape;
   if (output.extent(0) == 0 || output.extent(1) == 0) return KernelAttempt::success;
+  if (output.extent(0) > UNI20_OMATCOPY_MAX_EXTENT || output.extent(1) > UNI20_OMATCOPY_MAX_EXTENT)
+    return KernelAttempt::unsupported_shape;
   auto src = blas::try_mdspan_matrix_stage(input);
   auto dst = blas::try_mdspan_matrix_stage(output);
   if (!src || !dst) return KernelAttempt::unsupported_layout;

@@ -941,9 +941,12 @@ provider's full-array storage requirement. [oneMKL array contract](https://www.i
 
 CMake tests the linked provider separately for copy and transpose for each
 scalar. Each mode must preserve the complete representation, including NaN
-payloads, signed zero and both components of complex values. The probe includes
-offset subviews. An unavailable symbol, a failed check or a cross build without
-an emulator leaves that mode disabled. Qualify on the target CPU and provider
+payloads, signed zero and both components of complex values. The probe covers
+tiny, rectangular and square matrices through 1024 × 1024, with aligned and
+offset pointers and exceptional values at the first, middle and last elements.
+If either extent exceeds 1024, the dispatcher uses indexed copy. This bound
+applies only to the vendor optimization. An unavailable symbol, a failed
+check or a cross build without an emulator leaves that mode disabled. Qualify on the target CPU and provider
 installation when deploying a build. The vendor's normal CMake backend switch
 can disable the extension while retaining ordinary BLAS.
 
