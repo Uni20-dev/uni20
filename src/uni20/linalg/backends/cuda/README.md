@@ -5,6 +5,13 @@ operation tags. `CudaReferenceBackend` follows provider backends such as cuBLAS
 in `CudaStorage`'s ordered selector and handles operations that do not require a
 provider library.
 
+`gemm.hpp` and `gemm.cu` implement fixed-output GEMM and overwrite
+matrix products over same-device affine views. The reference kernel accepts
+signed strides and lowers conjugation independently on either input. It uses
+the existing fill and in-place scale kernels for products with zero inner
+dimension or zero `alpha`. The async adapters await stream admission for
+allocation and execution. See the [GEMM dispatch contract](../../../../../docs/backends/cuda/kernel_dispatch.md#gemm-provider-coverage).
+
 The `copy_op` implementation keeps runtime-copy fast paths for compatible raw
 contiguous mappings. Other same-device positive-strided mappings, including
 padding and differing physical order, use the reference backend's elementwise

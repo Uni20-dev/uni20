@@ -46,8 +46,8 @@ template <RankedTensorView<2> Matrix>
     auto basis = make_tensor_like(uninitialized, a, n, width);
     auto right = make_tensor_like(uninitialized, a, width, width);
     singular_value_decomposition(spectrum, basis, right, factor);
-    impl::copy_prefix(eigenvectors, basis);
-    impl::apply_prefix(transform_op{square{}}, eigenvalues, spectrum);
+    detail::copy_prefix(eigenvectors, basis);
+    detail::apply_prefix(transform_op{square{}}, eigenvalues, spectrum);
   }
   return NystromResult<decltype(eigenvalues), decltype(eigenvectors)>{
       std::move(eigenvalues), std::move(eigenvectors), {k, width}};

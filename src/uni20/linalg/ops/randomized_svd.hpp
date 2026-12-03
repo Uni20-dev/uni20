@@ -34,11 +34,11 @@ template <RankedTensorView<2> Matrix>
     auto ubt = make_tensor_like(uninitialized, a, width, width);
     singular_value_decomposition(values, v, ubt, bt);
     auto ub = make_tensor_like(uninitialized, a, width, k);
-    impl::copy_prefix(ub, permute<1, 0>(ubt));
+    detail::copy_prefix(ub, permute<1, 0>(ubt));
     using R = tensor_element_t<Matrix>;
     gemm(u, R{1}, q, ub, R{0});
-    impl::copy_prefix(s, values);
-    impl::copy_prefix(vh, permute<1, 0>(v));
+    detail::copy_prefix(s, values);
+    detail::copy_prefix(vh, permute<1, 0>(v));
   }
   return TruncatedSvdResult<decltype(u), decltype(s), decltype(vh), RandomizedRankInfo>{
       std::move(u), std::move(s), std::move(vh), {k, width}};

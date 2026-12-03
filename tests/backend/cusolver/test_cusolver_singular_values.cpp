@@ -155,6 +155,125 @@ template <class Scalar> class CusolverSingularValuesTest : public ::testing::Tes
 using SingularValueScalars = ::testing::Types<float, double, uni20::complex<float>, uni20::complex<double>>;
 TYPED_TEST_SUITE(CusolverSingularValuesTest, SingularValueScalars);
 
+template <class R> class CusolverTruncatedSvdTest : public CusolverSingularValuesTest<R> {};
+using FactorScalars = ::testing::Types<float, double>;
+TYPED_TEST_SUITE(CusolverTruncatedSvdTest, FactorScalars);
+
+TYPED_TEST(CusolverTruncatedSvdTest, MatchesHostRankStatisticsAndSingularSubspaces)
+{
+  using R = TypeParam;
+  using Policy = uni20::linalg::SvdTruncationPolicy<R>;
+  int const device = cuda_device_count() > 1 ? 1 : 0;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = device ? std::vector<int>{0, 1} : std::vector<int>{0}});
+  for (Shape shape : {Shape{5, 3}, Shape{3, 5}, Shape{0, 3}, Shape{3, 0}})
+  {
+    SCOPED_TRACE(describe(shape, "row-major"));
+    auto const host =
+        make_known_matrix<R, uni20::RowMajor>(shape, known_singular_values(std::min(shape.rows, shape.cols)));
+    auto const input = uni20::to_device(host, device);
+    for (auto policy :
+         {Policy{}, Policy{.maximum_retained_extent = 2}, Policy{.singular_value_cutoff = R{2}},
+          Policy{.normalized_squared_singular_value_cutoff = R{0.1}}, Policy{.maximum_discarded_weight = R{0.05}},
+          Policy{.minimum_retained_extent = 1,
+                 .maximum_retained_extent = 2,
+                 .singular_value_cutoff = R{4},
+                 .maximum_discarded_weight = R{0}},
+          Policy{.maximum_retained_extent = 0}})
+    {
+      auto const ref = uni20::linalg::truncated_svd(host, policy);
+      auto const result = uni20::linalg::truncated_svd(input, policy);
+      EXPECT_EQ(device_ordinal(result.left_singular_vectors), device);
+      EXPECT_EQ(device_ordinal(result.singular_values), device);
+      EXPECT_EQ(device_ordinal(result.right_singular_vectors_adjoint), device);
+      auto const u = uni20::to_host(result.left_singular_vectors);
+      auto const s = uni20::to_host(result.singular_values);
+      auto const vh = uni20::to_host(result.right_singular_vectors_adjoint);
+      auto const k = ref.singular_values.extent(0);
+      ASSERT_EQ(u.extents(), ref.left_singular_vectors.extents());
+      ASSERT_EQ(s.extent(0), k);
+      ASSERT_EQ(vh.extents(), ref.right_singular_vectors_adjoint.extents());
+      EXPECT_EQ(u.size(), shape.rows * k);
+      EXPECT_EQ(vh.size(), k * shape.cols);
+      auto const& info = result.truncation;
+      auto const& expected = ref.truncation;
+      double const tol = 128 * uni20::numeric_limits<R>::epsilon();
+      EXPECT_EQ(info.available_rank, expected.available_rank);
+      EXPECT_EQ(info.retained_rank, expected.retained_rank);
+      EXPECT_NEAR(info.original_squared_norm, expected.original_squared_norm,
+                  tol * std::max(R{1}, expected.original_squared_norm));
+      EXPECT_NEAR(info.discarded_weight, expected.discarded_weight, tol);
+      ASSERT_EQ(info.smallest_retained_singular_value.has_value(),
+                expected.smallest_retained_singular_value.has_value());
+      ASSERT_EQ(info.largest_discarded_singular_value.has_value(),
+                expected.largest_discarded_singular_value.has_value());
+      if (expected.smallest_retained_singular_value)
+      {
+        EXPECT_NEAR(*info.smallest_retained_singular_value, *expected.smallest_retained_singular_value, tol);
+      }
+      if (expected.largest_discarded_singular_value)
+      {
+        EXPECT_NEAR(*info.largest_discarded_singular_value, *expected.largest_discarded_singular_value, tol);
+      }
+      for (uni20::index_type j = 0; j < k; ++j)
+      {
+        EXPECT_NEAR(s[j], ref.singular_values[j], tol);
+        // Distinct values identify each singular subspace up to a common sign for both vectors.
+        R left_overlap{}, right_overlap{};
+        for (uni20::index_type i = 0; i < shape.rows; ++i)
+          left_overlap += u[i, j] * ref.left_singular_vectors[i, j];
+        for (uni20::index_type i = 0; i < shape.cols; ++i)
+          right_overlap += vh[j, i] * ref.right_singular_vectors_adjoint[j, i];
+        EXPECT_NEAR(std::abs(left_overlap), 1, tol);
+        EXPECT_NEAR(right_overlap, left_overlap, tol);
+      }
+    }
+    expect_unchanged(host, input);
+  }
+}
+
+// Run awaited subtasks in the next batch so the spectrum transfer can be held pending
+// while the public factor epochs are consumed, independent of GPU timing.
+class BatchedScheduler : public uni20::async::DebugScheduler {
+  public:
+    BatchedScheduler() : DebugScheduler({.order = uni20::async::DebugSchedulerOrder::fifo}) {}
+    bool can_direct_transfer(uni20::async::TaskHandle, uni20::async::TaskHandle) const noexcept override
+    {
+      return false;
+    }
+};
+
+TYPED_TEST(CusolverTruncatedSvdTest, AsyncExtentOnlyFactorsDoNotDependOnHostStatistics)
+{
+  using R = TypeParam;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  BatchedScheduler scheduler;
+  uni20::async::ScopedScheduler scoped(&scheduler);
+  uni20::DenseMatrix<R> host(3, 2);
+  host[0, 0] = 4;
+  host[1, 1] = 2;
+  using Policy = uni20::linalg::SvdTruncationPolicy<R>;
+  for (auto policy : {Policy{.maximum_retained_extent = 1}, Policy{.singular_value_cutoff = R{3}}})
+  {
+    uni20::async::Async<uni20::CudaMatrix<R>> matrix = uni20::to_device(host, 0);
+    auto result = policy.singular_value_cutoff ? uni20::linalg::truncated_svd(matrix, policy)
+                                               : uni20::linalg::truncated_svd(std::move(matrix), policy);
+    auto left = result.left_singular_vectors.read();
+    auto info = result.truncation.read();
+    while (!left.await_ready() && scheduler.can_run())
+      scheduler.run();
+    ASSERT_TRUE(left.await_ready());
+    EXPECT_EQ(info.await_ready(), policy.singular_value_cutoff.has_value());
+    EXPECT_EQ(result.right_singular_vectors_adjoint.get_wait(scheduler).extent(0), 1);
+    EXPECT_EQ(uni20::to_host(result.singular_values.get_wait(scheduler))[0], R{4});
+    auto const& stats = result.truncation.get_wait(scheduler);
+    EXPECT_EQ(stats.retained_rank, 1u);
+    EXPECT_EQ(stats.original_squared_norm, R{20});
+    EXPECT_EQ(stats.discarded_weight, R{1} / R{5});
+    EXPECT_EQ(stats.smallest_retained_singular_value, R{4});
+    EXPECT_EQ(stats.largest_discarded_singular_value, R{2});
+  }
+}
+
 TYPED_TEST(CusolverSingularValuesTest, PreservingCallStaysOnDeviceForAllShapesAndLayouts)
 {
   using scalar_type = TypeParam;

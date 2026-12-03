@@ -10,13 +10,17 @@
 
 namespace uni20::cutensornet
 {
+void detail::check_setup(cutensornetStatus_t status, char const* operation)
+{
+  if (status == CUTENSORNET_STATUS_SUCCESS) return;
+  auto message = std::string(operation) + ": " + cutensornetGetErrorString(status);
+  if (status == CUTENSORNET_STATUS_NOT_SUPPORTED || status == CUTENSORNET_STATUS_ARCH_MISMATCH)
+    throw UnsupportedPlan(message);
+  throw std::runtime_error(message);
+}
+
 namespace
 {
-void check(cutensornetStatus_t status, char const* operation)
-{
-  if (status != CUTENSORNET_STATUS_SUCCESS)
-    throw std::runtime_error(std::string(operation) + ": " + cutensornetGetErrorString(status));
-}
 
 void destroy_descriptor(cutensornetTensorDescriptor_t descriptor) noexcept
 {
@@ -27,7 +31,7 @@ void destroy_descriptor(cutensornetTensorDescriptor_t descriptor) noexcept
 
 detail::NativeHandle::NativeHandle(int device) : device_(device)
 {
-  check(cutensornetCreate(&handle_), "cutensornetCreate");
+  detail::check_setup(cutensornetCreate(&handle_), "cutensornetCreate");
 }
 
 detail::NativeHandle::~NativeHandle()
@@ -48,15 +52,15 @@ std::size_t Handle::tensor_storage_bytes(std::span<std::int64_t const> extents, 
     std::vector<std::int32_t> modes(extents.size());
     std::iota(modes.begin(), modes.end(), 0);
     cutensornetTensorDescriptor_t descriptor{};
-    check(cutensornetCreateTensorDescriptor(native, static_cast<std::int32_t>(modes.size()), extents.data(), nullptr,
-                                            modes.data(), type, &descriptor),
-          "cutensornetCreateTensorDescriptor");
+    detail::check_setup(cutensornetCreateTensorDescriptor(native, static_cast<std::int32_t>(modes.size()),
+                                                          extents.data(), nullptr, modes.data(), type, &descriptor),
+                        "cutensornetCreateTensorDescriptor");
     std::unique_ptr<std::remove_pointer_t<cutensornetTensorDescriptor_t>, decltype(&destroy_descriptor)> cleanup(
         descriptor, &destroy_descriptor);
     std::int32_t rank{};
     std::size_t bytes{};
-    check(cutensornetGetTensorDetails(native, descriptor, &rank, &bytes, nullptr, nullptr, nullptr),
-          "cutensornetGetTensorDetails");
+    detail::check_setup(cutensornetGetTensorDetails(native, descriptor, &rank, &bytes, nullptr, nullptr, nullptr),
+                        "cutensornetGetTensorDetails");
     return bytes;
   });
 }

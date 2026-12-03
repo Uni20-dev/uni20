@@ -66,7 +66,10 @@ chooses how a step takes the leading vectors of the gram. `svd` and `eigh` work
 at every precision. `selected-eigh`, `dc-eigh` and `dc-svd` need LAPACK drivers
 that cover `fp32`, `fp64` and `fp128`, so `fp80` and `mpreal` reject them. The
 two Jacobi methods use cuSOLVER and need `--execution=cuda`; the two `dc`
-methods run only on the host. The randomized `rsvd` and `nystrom` cuts support
+methods run only on the host. Enabling cuTensorNet adds the CUDA choices
+`cutensornet-gesvd`, `cutensornet-gesvdj` and `cutensornet-gesvdp` to both
+`--gram-cut` and the benchmark. Each uses the same Uni20 truncation policy.
+The randomized `rsvd` and `nystrom` cuts support
 `fp32` and `fp64` on both host and CUDA. On the host, they also support `fp80`,
 `fp128` and `mpreal` (MPFR) when the corresponding MPLAPACK provider is enabled.
 They accept `--seed`, `--oversampling` and

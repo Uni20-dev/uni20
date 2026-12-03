@@ -12,8 +12,13 @@
 #include <uni20/core/scalar_concepts.hpp>
 #include <uni20/linalg/backends/lapack/qr.hpp>
 #include <uni20/linalg/decomposition_precision.hpp>
+#include <uni20/linalg/detail/decomposition_partition.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
+#if UNI20_BACKEND_CUTENSORNET
+#include <uni20/linalg/backends/cutensornet/decomposition.hpp>
+#endif
+
 #if UNI20_BACKEND_CUSOLVER
 #include <uni20/linalg/backends/cusolver/qr.hpp>
 #endif
@@ -238,4 +243,25 @@ template <RankedTensorView<2> Matrix> [[nodiscard]] auto orthonormal_basis(Matri
   using Work = detail::qr_matrix_tensor_t<Matrix>;
   return orthonormal_basis(select_backend_for<Work>(orthonormal_basis_op{}), std::forward<Matrix>(matrix));
 }
+/// \brief Factor a dense tensor across a partition into ordered row and column axes.
+/// \details Q carries the row axes followed by the bond. R carries the bond followed
+///          by the column axes. The bond extent is the smaller side's dimension.
+///          cuTensorNet supports this operation directly on strided CUDA tensors.
+template <KernelBackendSelector Selector, TensorView A, std::integral Axis, std::size_t L, std::size_t R>
+  requires(L > 0 && R > 0 && tensor_mdspec_t<A>::rank() == L + R)
+[[nodiscard]] auto qr(Selector selector, A const& input, std::array<Axis, L> row_axes, std::array<Axis, R> column_axes)
+{
+  auto part = detail::decomposition_partition(input, row_axes, column_axes);
+  auto q = part.left_tensor(input, part.rank);
+  auto r = part.right_tensor(input, part.rank);
+  if (part.rank)
+  {
+    auto a = mdspec_of(input);
+    auto qd = mdspec_of(q);
+    auto rd = mdspec_of(r);
+    dispatch_kernel(std::move(selector), tensor_qr_op<L, R>{part.modes}, qd, rd, a);
+  }
+  return QrResult<decltype(q), decltype(r)>{std::move(q), std::move(r)};
+}
+
 } // namespace uni20::linalg

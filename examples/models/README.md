@@ -235,11 +235,11 @@ header has an overload for it:
 | the largest entry, by a loop over the storage | `maximum_host(t)` |
 | scaling, by a loop over the storage | `transform_inplace(t, linalg::scale{f})` |
 | the traces, by element access | `sum_host` of `diagonal_view<0, 3, 1, 2>(t)`, and of `diagonal_view<0, 2, 1, 3>` for the gram |
-| `truncated_svd` of the gram | the full cuSOLVER SVD; the singular values are read on the host, and U is the left factor times the leading `k` columns of the identity, since a device matrix has no column view |
+| `truncated_svd` of the gram | `truncated_svd` computes a reduced cuSOLVER SVD, copies the retained factor prefixes on the device, and reads the full spectrum on the host for truncation statistics |
 
-Each of these returns one host scalar or keeps its result on the device. With
-`--execution=cuda`, `--check` adds group I: the gram and the update network
-against the host entry by entry, one step along each axis, and two flows of the
+The reductions return host scalars. The retained Gram factors stay on the device.
+With `--execution=cuda`, `--check` runs the group I checks. These compare the gram and the update
+network against the host entry by entry, one step along each axis, and two flows of the
 critical Ising model. `--second-cuda-device=N` also enrolls device `N` and
 checks that a step on a tensor held there keeps its results on that device.
 
@@ -250,7 +250,8 @@ gram of size `D^2 x D^2` at the plateau. `--gram-cut=M` chooses how:
 
 | Method | Host | CUDA |
 | --- | --- | --- |
-| `svd` (default) | `truncated_svd` (LAPACK `gesvd`, or MPLAPACK) | the full cuSOLVER SVD, then the leading columns by a GEMM |
+| `svd` (default) | `truncated_svd` (LAPACK `gesvd`, or MPLAPACK) | `truncated_svd` (reduced cuSOLVER SVD and device prefix copies) |
+| `cutensornet-gesvd`, `cutensornet-gesvdj`, `cutensornet-gesvdp` | none | cuTensorNet exact SVD driver with the same Uni20 truncation policy and statistics (requires `UNI20_BACKEND_CUTENSORNET`) |
 | `eigh` | `eigh` (LAPACK `syev`, or MPLAPACK) | cuSOLVER `syevd`, then the trailing columns by a GEMM |
 | `rsvd` | Gaussian randomized truncated SVD | Device-resident randomized SVD |
 | `nystrom` | Randomized Nyström PSD eigensolver | Device-resident Nyström eigensolver |

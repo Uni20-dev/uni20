@@ -168,6 +168,17 @@ data epoch. Such a wrapper may perform more layout-dependent planning before
 scheduling, but that is a different operand contract and must not be assumed
 for `Async<Tensor>`.
 
+### Lease order
+
+Await all operand epochs (`ReadBuffer` and `WriteBuffer`) before requesting a
+stream or other execution lease. A task holding an execution lease must release
+it before waiting for an operand epoch. This order prevents deadlock when the
+stream pool is exhausted because a stream holder can finish without waiting
+for an epoch held by a task waiting for a stream. CUDA buffer guards acquired
+on the leased stream enqueue device dependencies. An output-preparation task
+acquires its allocation stream after the operand epochs are ready, allocates
+the output, and releases the lease before the execution task requests its own.
+
 ## Output Semantics
 
 Async `gemm`, `assign_product`, `add_product`, `solve`, and `solve_inplace`
@@ -202,6 +213,9 @@ their native precision. See [generic precision](../tensor/scalar_policy.md#gener
   its Tensor type supports that preparation.
 - CUDA placement requirements are expressed as `cuda::Device`; `CudaStorage`
   resolves that device to its canonical allocation resources.
+- The CUDA backends use `try_make_output_preparation_task` to await a stream
+  when deferred output construction or replacement needs an allocation. Both
+  preparation and GEMM execution follow the [lease order](#lease-order).
 - A backend may lower the accepted operation to its GEMM provider using a zero
   value represented in the form that provider requires.
 
@@ -260,11 +274,12 @@ multi-output operation.
 
 `truncated_svd` extends the same pattern to four independent outputs:
 `TruncatedSvdResult<Async<U>, Async<S>, Async<Vh>,
-Async<SvdTruncationInfo<Real>>>`. Rank selection and factor right-sizing happen
-inside the scheduled coroutine after the exact SVD is available. Every output
-writer is therefore an exception sink; consuming lowering also retains the
-input writer through result publication so exact-SVD or policy failures reach
-the input and all four outputs.
+Async<SvdTruncationInfo<Real>>>`. The decomposition task takes the matrix from
+a consuming input and releases the input writer when that task ends. A policy
+validation or decomposition failure in this task reaches the input and all
+four outputs. After a successful decomposition, the next input writer can
+proceed while separate tasks copy the retained factors and compute statistics.
+A failure in either later task reaches its outputs and their dependents.
 
 Preserving overloads read `Async<Tensor> const&`. Consuming overloads take
 `Async<OwningTensor>&&`, enroll the input writer, and obtain the matrix through
@@ -286,12 +301,12 @@ the referenced object: that would leave the async storage marked constructed
 while exposing a moved-from owner to later epochs and aliases.
 
 `take()` moves out and destroys the stored value while retaining the writer.
-Use it when the operation will reconstruct that same async value or when the
-consumed epoch must remain gated until several outputs commit or receive an
-exception. `take_release()` also releases the writer and is appropriate only
-when ownership is permanently transferred elsewhere and early release is part
-of the operation contract. Existing views and async aliases of a consumed owner
-must not be used afterward. Epoch ordering prevents concurrent access, but it
+Use it when the consuming task needs to reconstruct the value or route its own
+failures to the input. Release the writer as soon as that task has finished
+using the input epoch. If taking the value is the last use of the epoch,
+`take_release()` moves the value out and releases the writer immediately.
+
+Existing views and async aliases of a consumed owner must not be used afterward. Epoch ordering prevents concurrent access, but it
 does not extend the lifetime of an object removed from its storage.
 
 ## Exceptions
@@ -311,11 +326,10 @@ argument processing registers every such writer; use
 `propagate_exceptions_to(...)` only for an additional sink that is not already a
 writer parameter.
 
-A consuming input is also enrolled as a `WriteBuffer`. A multi-output operation
-that uses `take()` keeps that writer gate active through output commit and
-exception routing. If later work fails, reads from the invalidated input
-timeline observe the same exception as the outputs. On success, the consumed
-input has no readable value.
+A consuming input is an exception sink while its task holds the `WriteBuffer`.
+After a successful take and release, the input storage is empty and the next
+writer may reconstruct it. Failures in downstream tasks propagate through
+their own output epochs.
 
 ## Reference Shape
 

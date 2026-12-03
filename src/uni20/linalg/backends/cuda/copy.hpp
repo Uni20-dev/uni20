@@ -47,14 +47,6 @@ enum class CopyExecution
   elementwise_kernel
 };
 
-template <class Accessor> struct IsConjugatedCudaAccessor : std::false_type
-{};
-
-template <class Accessor>
-struct IsConjugatedCudaAccessor<uni20::conjugated_accessor<Accessor>>
-    : std::bool_constant<RawCudaAccessorTraits<Accessor>::is_raw>
-{};
-
 template <class Accessor> struct IsConjugatedHostAccessor : std::false_type
 {};
 
@@ -64,13 +56,6 @@ struct IsConjugatedHostAccessor<uni20::conjugated_accessor<Accessor>>
 {};
 
 template <class Mdspan> inline constexpr bool is_cuda_mdspan = uni20::cuda::BufferMdspec<Mdspan>;
-
-template <class Mdspan>
-inline constexpr bool is_conjugated_cuda_mdspan =
-    is_cuda_mdspan<Mdspan> && IsConjugatedCudaAccessor<typename std::remove_cvref_t<Mdspan>::accessor_type>::value;
-
-template <class Mdspan>
-inline constexpr bool is_supported_cuda_mdspan = is_raw_cuda_mdspec<Mdspan> || is_conjugated_cuda_mdspan<Mdspan>;
 
 template <class Mdspan>
 inline constexpr bool is_raw_host_mdspan = uni20::DefaultAccessorMdspanLike<std::remove_cvref_t<Mdspan>>;

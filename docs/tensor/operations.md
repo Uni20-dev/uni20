@@ -201,11 +201,10 @@ operation requires an explicit backend selector. Tensor-level views supply
 their selector through storage policy. A bare-mdspan `make_tensor` produces a
 host tensor and therefore requires a host-readable mdspan.
 
-Linear-algebra value operations that only have host providers (`svd`,
-`svd_left`, `svd_right`, `truncated_svd`, `eigh`, `qr`, `lq`, `solve`, LU)
-reject CUDA operands at compile time with a `static_assert` that names
-`to_host`; they never copy a CUDA operand to the host implicitly.
-`singular_values` has a CUDA implementation when cuSOLVER is built.
+Linear-algebra value operations with only a host provider require an explicit
+`to_host` transfer for CUDA operands.
+With cuSOLVER enabled, `singular_values` and real fp32/fp64 `truncated_svd`
+support CUDA inputs.
 
 ### Output Shape
 
@@ -363,7 +362,7 @@ contracts described later in this guide.
 | `to_host`, `to_device` | Materialize at an explicit pageable-host or CUDA placement boundary. | Returns an owning canonical-layout Tensor in the requested domain. | Implemented for Async input. `to_device` requires explicit device resources or an enrolled device; pageable transfer blocks only its scheduled task. |
 | `conjugate_inplace(x)` | Eager element mutation. CPU accessors are evaluated directly; positive-strided CUDA `cfloat` and `cdouble` storage uses the CUDA reference elementwise executor. Real and integer values return as a no-op. | Reuses existing storage and takes one exclusive execution-domain access when work is required. | Implemented through one writer epoch. |
 | `sum(input)` | Full reduction returning a same-element-type `ScalarTensor`. | Allocates a rank-zero result in the selected storage domain; an explicit scalar output is also supported. | Implemented; returns `Async<ScalarTensor>` or writes an explicit async scalar output. |
-| `sum(input, axes...)` | Remove one or more runtime-selected axes; negative axes are accepted. | Allocates rank `R - sizeof...(axes)`, preserves canonical input layout, and retains surviving-axis order. Explicit outputs may resize. | Implemented; returns an async storage-preserving result or writes an explicit async output. |
+| `sum(input, axes...)` | Remove one or more runtime-selected axes; negative axes are accepted. | Allocates rank `R - sizeof...(axes)`, preserves canonical input layout, and retains surviving-axis order. cuTENSOR accepts device-resident inputs and outputs. Explicit outputs may resize. | Implemented; returns an async storage-preserving result or writes an explicit async output. |
 | `sum_host(input)` | Full sum returning a C++ scalar. | The CPU path writes the scalar directly. CUDA supports `float`, `double`, `cfloat`, and `cdouble` with a positive-strided pointer mapping. It uses component-wise Neumaier summation in `double` throughout a fixed reduction tree and transfers a single result. | Returns `Async<Element>`. CUDA submission requires a CUDA-aware scheduler for the input device. |
 | `maximum_host(input)` | Largest signed real entry as a C++ scalar. Requires a nonempty input. NaNs propagate. | CPU and deterministic CUDA reduction. CUDA supports positive-strided `float` and `double` with the default pointer accessor. | Synchronous API. |
 | `diagonal_view<A, B, ...>(input)` | Borrow a dense view with one shared index per axis pair, up to the smaller extent. | Preserves the source storage and accessor. See [Trace As A Dense Reduction Primitive](../linalg/trace_reduction.md). | Synchronous tensor view. |
@@ -372,6 +371,11 @@ contracts described later in this guide.
 | `norm(input)` | Stable Euclidean full reduction returning a real `ScalarTensor`. | Uses scaled sum-of-squares in the CPU reference backend. | Implemented; returns an Async real scalar Tensor or writes an explicit async scalar output. |
 | `norm_host(input)` | Same Euclidean norm returning a real C++ scalar. | CPU path writes the host result directly. CUDA operands use cuBLAS when contiguous, otherwise a deterministic, overflow-safe reference reduction. | Returns `Async<Real>`. CUDA submission requires a CUDA-aware scheduler for the input device. |
 | `require_output`, `prepare_output` | Output-policy helpers for operation authors. | Validate only, or construct/resize/replace when the output type permits it. | Replaceable-output preparation may be provisional across backend decline; fixed and update outputs remain unchanged. |
+
+With cuTENSOR enabled, tensor-valued CUDA sums allocate on the input device.
+They accumulate in the input's real precision. The CUDA `sum_host` path uses
+compensated double-precision accumulation and transfers the scalar result.
+[cuTENSOR reductions](../backends/cuda/cutensor.md#tensor-sums-and-permutations)
 
 For a rank-`R` result, generalized `eye<T>(n0, ..., n{R-1})` returns
 one exactly when all indices agree. It includes scalar one, an all-ones
@@ -478,11 +482,22 @@ workspaces, and Schur reordering indices.
 | `svd_left(matrix)` | Exact left singular vectors and singular values. | Reduced by default; full left extent is optional. A consuming reduced call may adopt the input allocation through `JOBU='O'`. | Preserving and consuming forms return two independent Async outputs. |
 | `svd_right(matrix)` | Exact singular values and `Vh`. | Reduced by default; full right extent is optional. A consuming reduced call may adopt the input allocation through `JOBVT='O'`. | Preserving and consuming forms return two independent Async outputs. |
 | `svd(matrix)` | Exact `U`, `s`, and `Vh`. | Preserving form materializes work storage. Consuming form may adopt one reduced factor, preserving a padded leading dimension; left/right full extents remain independent. | Preserving and consuming forms return three independent Async outputs. |
-| `truncated_svd(matrix, policy)` | Truncated reduced `U`, `s`, and `Vh` plus `SvdTruncationInfo`. | Applies minimum/maximum rank, absolute singular-value, normalized squared singular-value, and discarded-weight criteria. Rank zero is valid. Consuming exact-SVD workspace reuse is permitted, but returned factors are right-sized owners. | Preserving and consuming forms return four independent Async outputs. |
+| `truncated_svd(matrix, policy)` | Truncated reduced `U`, `s`, and `Vh` plus `SvdTruncationInfo`. | Applies minimum/maximum rank, absolute singular-value, normalized squared singular-value, and discarded-weight criteria. Rank zero is valid. Consuming exact-SVD workspace reuse is permitted, but returned factors are right-sized owners. | On CUDA, extent-only cuts publish factors independently of the host statistics. Value-based cuts await the spectrum for the retained rank. |
 | `nonsymmetric_eigen` | LAPACK-style nonsymmetric eigensystem. | Destructive matrix workspace and caller-provided outputs. | No value API yet; no application-level async wrapper. |
 | `schur`, `hessenberg_schur` | LAPACK-style decomposition. | Destructive matrix workspace and caller-provided outputs. | No value API yet; no application-level async wrapper. |
 | `reorder_schur` | Reorder an existing Schur form. | In-place mutation of Schur form and optionally vectors. | No value API yet; no application-level async wrapper. |
 | `symmetric_tridiagonal_eigen` | Tridiagonal eigensystem over caller-provided spans and tensor output. | LAPACK-style mutable work/output buffers. | No value API yet; no application-level async wrapper. |
+
+For real `float` and `double` CUDA inputs, `truncated_svd` keeps all three factors on
+the input device. It transfers the full singular-value vector for the host statistics,
+including when only an extent bound was requested. The synchronous call returns those
+statistics by value. See the [cuSOLVER SVD boundary](../backends/cuda/cusolver.md#svd-boundary).
+
+The optional cuTensorNet backend also accepts complex CUDA inputs. An explicit
+`CutensornetBackend` selects the exact SVD driver. For a higher-rank tensor,
+`truncated_svd(backend, tensor, row_axes, column_axes, policy)` uses the same
+cutoffs and statistics. `qr(backend, tensor, row_axes, column_axes)` factors the
+same ordered partition. See [cuTensorNet decompositions](../backends/cuda/cutensornet.md#tensor-svd-and-qr).
 
 `gemm`, `assign_product`, `add_product`, square solves, LU factorization,
 matrix-form `slogdet`, QR/SVD least squares, QR/LQ, eigensystems, SVD and truncated SVD accept a working

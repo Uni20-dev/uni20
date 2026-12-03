@@ -113,6 +113,11 @@ workspace or wide row-major workspace read as its transpose, and
 `linalg::singular_values` returns CUDA-resident values for CUDA inputs. See the
 [cuSOLVER architecture](../backends/cuda/cusolver.md#svd-boundary).
 
+With cuTensorNet enabled, an explicit `CutensornetBackend` provides reduced
+QR and exact truncated SVD on CUDA for real and complex fp32/fp64 matrices and
+ordered tensor partitions. Its GESVD, GESVDJ and GESVDP drivers all use Uni20's
+full-spectrum rank selection and diagnostics. See [tensor SVD and QR](../backends/cuda/cutensornet.md#tensor-svd-and-qr).
+
 For real `float` and `double`, CUDA `self_adjoint_eigh` uses the blocking
 cuSOLVER `syevd` routines on square column-major work matrices. The
 eigenvalues are ascending and the corresponding eigenvectors occupy columns

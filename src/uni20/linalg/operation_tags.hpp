@@ -10,7 +10,9 @@
 #include <uni20/linalg/contraction_axes.hpp>
 #include <uni20/linalg/reduction_axes.hpp>
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 #include <type_traits>
 
@@ -194,6 +196,27 @@ struct lu_solve_op
 struct qr_op
 {
     static constexpr std::string_view name = "qr";
+};
+
+/// \brief Mode labels for the two factors of a dense tensor decomposition.
+template <std::size_t L, std::size_t R> struct TensorDecompositionModes
+{
+    std::array<std::int32_t, L + 1> left;
+    std::array<std::int32_t, R + 1> right;
+};
+
+/// \brief Reduced QR over an ordered partition of the input axes.
+template <std::size_t L, std::size_t R> struct tensor_qr_op
+{
+    static constexpr std::string_view name = "tensor_qr";
+    TensorDecompositionModes<L, R> modes;
+};
+
+/// \brief Exact reduced SVD over an ordered partition of the input axes.
+template <std::size_t L, std::size_t R> struct tensor_svd_op
+{
+    static constexpr std::string_view name = "tensor_svd";
+    TensorDecompositionModes<L, R> modes;
 };
 
 /// \brief Right-multiply a matrix in place by a diagonal specified as a vector.

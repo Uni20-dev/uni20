@@ -430,6 +430,17 @@ template <> struct backend_selector_default<copy_op, CudaStorage>
           std::move(backends.entries));
     }
 };
+#if UNI20_BACKEND_CUTENSOR
+template <std::size_t N, std::size_t K> struct backend_selector_default<sum_reduction_op<N, K>, CudaStorage>
+{
+    template <class... Backends>
+    static constexpr auto select(sum_reduction_op<N, K> const&, backend_list<Backends...> backends)
+    {
+      return std::apply([](auto... backend) { return backend_list{CutensorBackend{}, backend...}; },
+                        std::move(backends.entries));
+    }
+};
+#endif
 } // namespace linalg
 
 namespace detail

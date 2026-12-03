@@ -7,10 +7,12 @@
 #include <gtest/gtest.h>
 
 #include "deferred_host_tensor.hpp"
+#include "hotrg_middle_contraction_case.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <numeric>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -448,9 +450,9 @@ TEST(BlasTensorContractionTest, ResidualMGroupUsesLoopedGemm)
     }
   }
 
-  ASSERT_EQ(events.size(), 3);
+  ASSERT_EQ(events.size(), 2);
   EXPECT_EQ(selected_backend(events, "contract"), "looped_gemm_contraction");
-  EXPECT_EQ(operation_count(events, "gemm"), 2);
+  EXPECT_EQ(selected_backend(events, "gemm_batch"), "blas");
 }
 
 TEST(BlasTensorContractionTest, ResidualNGroupUsesOriginalBetaForEverySlice)
@@ -492,9 +494,9 @@ TEST(BlasTensorContractionTest, ResidualNGroupUsesOriginalBetaForEverySlice)
     }
   }
 
-  ASSERT_EQ(events.size(), 3);
+  ASSERT_EQ(events.size(), 2);
   EXPECT_EQ(selected_backend(events, "contract"), "looped_gemm_contraction");
-  EXPECT_EQ(operation_count(events, "gemm"), 2);
+  EXPECT_EQ(selected_backend(events, "gemm_batch"), "blas");
 }
 
 TEST(BlasTensorContractionTest, LoopedGemmOffsetsDeferredHostDescriptors)
@@ -548,4 +550,122 @@ TEST(BlasTensorContractionTest, LoopedGemmOffsetsDeferredHostDescriptors)
           expected += lhs_values[i, j, k] * rhs_values[k, n];
         EXPECT_DOUBLE_EQ((output_values[i, j, n]), expected);
       }
+}
+
+TEST(BlasTensorContractionTest, HotrgMiddleAtBond64PlansOneBatchWithoutStorage)
+{
+  // Deferred descriptors without backing storage make this a metadata-only test.
+  auto column_major = []<class... D>(D... dimensions) {
+    using Shape = uni20::dextents<uni20::index_type, sizeof...(D)>;
+    using Spec = uni20::mdspec<double, Shape, uni20::layout_left, uni20::default_accessor<double>,
+                               uni20::test::HostStorageDescriptor<std::vector<double>>>;
+    return Spec{{}, typename Spec::mapping_type{Shape{dimensions...}}, {}};
+  };
+  auto lhs = column_major(64, 64, 64, 64, 64);
+  auto rhs = column_major(64, 64, 64, 64);
+  auto out = column_major(64, 64, 64, 64, 64);
+  auto axes = uni20::linalg::make_contraction_axes<5, 4>(uni20::test::HotrgMiddleContractionCase::axes);
+  auto plan = uni20::linalg::try_make_looped_contraction_gemm_plan(out, lhs, rhs, axes);
+  ASSERT_TRUE(plan);
+  EXPECT_EQ(plan->batch_count, 1);
+  EXPECT_EQ(plan->batch.count, 64);
+  EXPECT_EQ(plan->batch.lhs_stride, 16777216);
+  EXPECT_EQ(plan->batch.rhs_stride, 0);
+  EXPECT_EQ(plan->batch.output_stride, 4096);
+  EXPECT_EQ(plan->gemm.output.strides[1], 262144);
+  EXPECT_EQ(plan->gemm.output.extents, (std::array<uni20::index_type, 2>{4096, 4096}));
+  EXPECT_EQ(plan->gemm.lhs.extents[1], 4096);
+
+  // Splitting k across two adjacent free axes keeps a single regular batch.
+  auto split_lhs = column_major(64, 64, 64, 64, 8, 8);
+  auto split_out = column_major(64, 64, 8, 8, 64, 64);
+  auto split_axes = uni20::linalg::make_contraction_axes<6, 4>(uni20::test::HotrgMiddleContractionCase::axes);
+  auto split_plan = uni20::linalg::try_make_looped_contraction_gemm_plan(split_out, split_lhs, rhs, split_axes);
+  ASSERT_TRUE(split_plan);
+  EXPECT_EQ(split_plan->batch_count, 1);
+  EXPECT_EQ(split_plan->batch.count, 64);
+  EXPECT_EQ(split_plan->batch.output_stride, plan->batch.output_stride);
+  EXPECT_EQ(split_plan->batch.lhs_stride, plan->batch.lhs_stride);
+}
+
+TEST(BlasTensorContractionTest, HotrgMiddleBatchAgreesWithReference)
+{
+  uni20::test::HotrgMiddleContractionCase data;
+  namespace diagnostics = uni20::linalg::dispatch_diagnostics;
+  std::vector<diagnostics::event> events;
+  diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
+  uni20::linalg::contract(data.output, 2., data.lhs, data.rhs, data.axes, 3.);
+  for (uni20::index_type i = 0; i < data.output.size(); ++i)
+    EXPECT_EQ(data.output.data()[i], data.expected.data()[i]) << "output element " << i;
+  EXPECT_EQ(operation_count(events, "gemm_batch"), 1);
+  EXPECT_EQ(selected_backend(events, "gemm_batch"), "blas");
+}
+
+TEST(BlasTensorContractionTest, ResidualGroupsOnBothSidesSubmitDisjointBatches)
+{
+  using Tensor = uni20::StridedTensor<double, 3>;
+  Tensor lhs(Tensor::extents_type{2, 3, 4}, std::array<uni20::index_type, 3>{18, 5, 1});
+  Tensor rhs(Tensor::extents_type{4, 5, 2}, std::array<uni20::index_type, 3>{1, 11, 5});
+  uni20::RowMajorTensor<double, 4> output(2, 3, 5, 2), expected(2, 3, 5, 2);
+  for (int i = 0; i < 2; ++i)
+    for (int j = 0; j < 3; ++j)
+      for (int k = 0; k < 4; ++k)
+        lhs[i, j, k] = 1 + 17 * i + 5 * j + k;
+  for (int k = 0; k < 4; ++k)
+    for (int x = 0; x < 5; ++x)
+      for (int y = 0; y < 2; ++y)
+        rhs[k, x, y] = 1 + 3 * k + 7 * x - y;
+  std::iota(output.data(), output.data() + output.size(), 1.0);
+  std::copy_n(output.data(), output.size(), expected.data());
+  auto axes = uni20::linalg::make_contraction_axes<3, 3>(std::array<std::pair<std::size_t, std::size_t>, 1>{{{2, 0}}});
+  uni20::linalg::contract(CpuReferenceBackend{}, expected, 2., lhs, rhs, axes, 3.);
+  namespace diagnostics = uni20::linalg::dispatch_diagnostics;
+  std::vector<diagnostics::event> events;
+  diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
+  uni20::linalg::contract(output, 2., lhs, rhs, axes, 3.);
+  EXPECT_EQ(operation_count(events, "gemm_batch"), 2);
+  EXPECT_EQ(selected_backend(events, "gemm_batch"), "blas");
+  for (uni20::index_type i = 0; i < output.size(); ++i)
+    EXPECT_EQ(output.data()[i], expected.data()[i]) << "output element " << i;
+}
+
+namespace
+{
+struct FirstBatchOnly
+{
+    static constexpr std::string_view name = "first_batch_only";
+    int* calls;
+};
+
+template <class... Args> consteval auto kernel_accepts_types(FirstBatchOnly, uni20::linalg::gemm_batch_op, Args&&...)
+{
+  return uni20::linalg::kernel_types_maybe;
+}
+
+template <class C, class... Args>
+auto try_kernel(FirstBatchOnly backend, uni20::linalg::gemm_batch_op, C& output, Args&&...)
+{
+  if (++*backend.calls > 1) return uni20::linalg::KernelAttempt::unsupported_instance;
+  output[0, 0] = 7.;
+  return uni20::linalg::KernelAttempt::success;
+}
+} // namespace
+
+TEST(BlasTensorContractionTest, LaterBatchDeclineCannotReplayTheContraction)
+{
+  using namespace uni20::linalg;
+  using Tensor = uni20::StridedTensor<double, 3>;
+  Tensor lhs(Tensor::extents_type{2, 3, 4}, std::array<uni20::index_type, 3>{18, 5, 1});
+  Tensor rhs(Tensor::extents_type{4, 5, 2}, std::array<uni20::index_type, 3>{1, 11, 5});
+  uni20::RowMajorTensor<double, 4> out(2, 3, 5, 2);
+  int calls = 0;
+  auto backends = backend_list{LoopedGemmContractionBackend{FirstBatchOnly{&calls}}, CpuReferenceBackend{}};
+  std::array<std::pair<std::size_t, std::size_t>, 1> axes{{{2, 0}}};
+  auto& options = trace::get_formatting_options();
+  bool const abort = options.errors_abort();
+  options.set_errors_abort(false);
+  EXPECT_THROW(contract(backends, out, 1., lhs, rhs, axes, 0.), KernelDispatchError);
+  options.set_errors_abort(abort);
+  EXPECT_EQ(calls, 2);
+  EXPECT_EQ(out.data()[0], 7.);
 }

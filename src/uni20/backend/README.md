@@ -17,6 +17,7 @@ owning tensor semantics, symmetry metadata, or high-level operation policy.
   stream/completion management, typed buffers, and CUDA-task resource awaiters.
 - [`cublas/`](cublas/): cuBLAS handle/stream execution leases and checked GEMM wrappers.
 - [`cusolver/`](cusolver/): cuSOLVER handle/stream leases and provider error handling.
+- [cuTENSOR](cutensor/) owns device handles and native contraction and reduction plans.
 - [cuTensorNet](cutensornet/) owns per-device handle pools and runs provider calls on each handle's creating thread.
 
 ## Notes

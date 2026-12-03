@@ -58,7 +58,11 @@ async::AsyncTask co_dispatch_kernel_at(backend_list<Backends...> const& backends
       KernelAttempt attempt;
       if constexpr (backend_has_kernel_task_factory<backend_type, Op, Args&...>())
       {
-        auto task_attempt = try_make_kernel_task(std::get<Index>(backends.entries), op, args...);
+        auto const& backend = std::get<Index>(backends.entries);
+        if constexpr (requires { try_make_output_preparation_task(backend, op, args...); })
+          if (auto preparation = try_make_output_preparation_task(backend, op, args...))
+            co_await std::move(*preparation);
+        auto task_attempt = try_make_kernel_task(backend, op, args...);
         attempt = task_attempt.attempt();
         runtime_results[Index] = attempt;
         if (kernel_attempt_succeeded(attempt) && task_attempt.has_task())
@@ -98,6 +102,8 @@ async::AsyncTask co_dispatch_kernel_at(backend_list<Backends...> const& backends
 ///          current scheduler thread. Runtime declines submit no work and
 ///          permit fallback; an operation-declared replaceable output may
 ///          remain provisionally prepared for the next backend.
+///          Before calling a task factory, dispatch awaits any optional task from
+///          `try_make_output_preparation_task` to provision a replaceable output.
 /// \note Operation arguments are stable lvalues owned by the calling coroutine.
 ///       This avoids copying arbitrary operands and matches the ordinary dispatch
 ///       probe and invocation contract.
