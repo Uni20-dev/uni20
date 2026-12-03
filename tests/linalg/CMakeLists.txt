@@ -5,6 +5,7 @@ if(UNI20_HAS_MPREAL)
 endif()
 
 add_test_module(gemm_batch SOURCES test_gemm_batch.cpp LIBS uni20_linalg)
+add_test_module(omatcopy SOURCES test_omatcopy.cpp LIBS uni20_linalg)
 
 add_test_module(lu_refine SOURCES test_lu_refine.cpp LIBS uni20_linalg)
 
