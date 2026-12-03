@@ -2,7 +2,7 @@
 
 `contract.hpp` maps paired tensor axes to native contraction modes.
 `reduction.hpp` maps the surviving axes of a sum to its output modes.
-`transform.hpp` maps scaled overwrites and weighted updates across axis orders.
+`transform.hpp` maps scaled overwrites and weighted updates across axis orders for real tensors.
 All three use the original CUDA buffer offsets and strides. The contraction and sum task adapters
 acquire a stream asynchronously and order operand and workspace accesses.
 The [provider](../../../backend/cutensor/) owns the per-device handle and

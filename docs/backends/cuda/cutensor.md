@@ -10,7 +10,7 @@ with both CUDA 12 and CUDA 13 packages.
 
 ## Operands and dispatch
 
-`CutensorBackend{}` accepts same-type `float`, `double`, `complex<float>`,
+For contractions, `CutensorBackend{}` accepts same-type `float`, `double`, `complex<float>`,
 and `complex<double>` CUDA buffers on a common device, with raw CUDA pointer
 accessors and unique forward-strided mappings. The adapter labels the original
 operand axes and uses the requested output strides. The surviving left modes
@@ -54,14 +54,18 @@ when its previous elements contain NaNs. With unit alpha and zero beta,
 the CUDA copy kernel preserves signed zero, signaling NaN payloads and
 both components of complex values.
 
-When the input and output strides order their non-singleton axes differently,
-cuTENSOR can fuse scaling with the change in storage order if the coefficient
-type matches the element type. It uses `cutensorPermute` for overwrite and
-`cutensorElementwiseBinaryExecute` for accumulation. Real-typed coefficients
-on complex tensors use the CUDA reference kernel, which scales the real and
-imaginary components independently. A zero input factor uses CUDA reference arithmetic
-so the product still observes nonfinite input values. Matching axis orders and
-provider planning declines also use the CUDA reference backend.
+For `float` and `double` tensors with coefficients of the same type, cuTENSOR
+can fuse scaling with a change in axis order. It uses `cutensorPermute` for
+overwrite and `cutensorElementwiseBinaryExecute` for accumulation. A zero input
+factor uses CUDA reference arithmetic so the product still observes nonfinite
+input values. Matching axis orders and provider planning declines also use the
+CUDA reference backend.
+
+Complex tensors use the CUDA reference kernel for scaled overwrites and weighted
+updates in either axis order. Real coefficients scale each component independently.
+Complex coefficients follow the host's C Annex G infinity recovery. For example,
+multiplying `(inf, NaN)` by `(2, 1)` gives `(inf, inf)` on the host and in the
+reference kernel. cuTENSOR's complex multiplication gives `(NaN, NaN)` for that input.
 
 ## Plan ownership and concurrency
 

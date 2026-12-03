@@ -51,7 +51,7 @@ TYPED_TEST(ArithmeticPermutationScalars, ScaledOverwriteAndUpdatesMatchHost)
     events.clear();
     operation(output, view);
     ASSERT_FALSE(events.empty());
-    EXPECT_EQ(events.back().selected_backend(), "cutensor");
+    EXPECT_EQ(events.back().selected_backend(), Complex<S> ? "cuda_reference" : "cutensor");
     auto got = to_host(output);
     for (int k = 0; k < 4; ++k)
       for (int i = 0; i < 2; ++i)
@@ -122,7 +122,7 @@ TEST_F(ArithmeticPermutation, IdentityCoefficientsPreserveBothComponents)
   auto src = mdspec_of(std::as_const(view));
   auto dst = mdspec_of(output);
   auto identity = transform_inplace_op{axpby{S{1}, S{0}}};
-  EXPECT_EQ(try_kernel(CutensorBackend{}, identity, dst, src), KernelAttempt::unsupported_instance);
+  EXPECT_EQ(probe_dispatch_kernel(CutensorBackend{}, identity, dst, src), KernelTypeAcceptance::no);
   std::vector<dispatch_diagnostics::event> events;
   dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
   auto check = [&](auto operation) {
@@ -183,6 +183,49 @@ TYPED_TEST(ComplexArithmeticPermutation, RealCoefficientsUseComponentwiseCudaAri
   EXPECT_EQ(probe_dispatch_kernel(CutensorBackend{}, transform_op{scale{R{2}}}, dst, src), KernelTypeAcceptance::no);
   EXPECT_EQ(probe_dispatch_kernel(CutensorBackend{}, transform_inplace_op{axpby{R{2}, R{3}}}, dst, src),
             KernelTypeAcceptance::no);
+}
+
+TYPED_TEST(ComplexArithmeticPermutation, ComplexFactorsRecoverInfinitiesInBothAxisOrders)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  R const inf = std::numeric_limits<R>::infinity();
+  R const nan = std::numeric_limits<R>::quiet_NaN();
+  RowMajorTensor<S, 2> input(2, 2), initial(2, 2);
+  input[0, 0] = S(inf, nan);
+  input[1, 1] = S(nan, inf);
+  input[0, 1] = S{1};
+  input[1, 0] = S{2};
+  initial[0, 1] = S(inf, nan);
+  auto device = to_device(input, 0);
+  S const alpha{2, 1}, beta{3, -1};
+  std::vector<dispatch_diagnostics::event> events;
+  dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
+  auto check_layout = [&](char const* layout, auto const& host_in, auto const& device_in) {
+    SCOPED_TRACE(layout);
+    auto check = [&](char const* operation, auto apply, S expected_off_diagonal) {
+      SCOPED_TRACE(operation);
+      auto host = initial;
+      auto out = to_device(initial, 0);
+      apply(host, host_in);
+      ASSERT_EQ((host[0, 0]), S(inf, inf));
+      ASSERT_EQ((host[1, 1]), S(-inf, inf));
+      ASSERT_EQ((host[0, 1]), expected_off_diagonal);
+      events.clear();
+      apply(out, device_in);
+      ASSERT_FALSE(events.empty());
+      EXPECT_EQ(events.back().selected_backend(), "cuda_reference");
+      auto got = to_host(out);
+      for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j)
+          EXPECT_EQ((got[i, j]), (host[i, j]));
+    };
+    check("scale", [&](auto& out, auto const& in) { assign_transform(out, scale{alpha}, in); }, alpha * host_in[0, 1]);
+    check("axpby", [&](auto& out, auto const& in) { transform_inplace(out, axpby{alpha, beta}, in); }, S(inf, -inf));
+  };
+  check_layout("original axes", input, device);
+  check_layout("permuted axes", permute<1, 0>(input), permute<1, 0>(device));
 }
 
 TEST_F(ArithmeticPermutation, RunsOnOperandDeviceAndDeclinesMixedDevices)

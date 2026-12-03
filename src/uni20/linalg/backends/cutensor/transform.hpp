@@ -1,5 +1,6 @@
 #pragma once
 
+#include <uni20/core/scalar_concepts.hpp>
 #include <uni20/linalg/backends/cuda/transform.hpp>
 #include <uni20/linalg/backends/cutensor/layout.hpp>
 
@@ -7,9 +8,10 @@ namespace uni20::linalg
 {
 namespace detail::cutensor_backend
 {
+// Complex scaling uses the reference kernel for Annex G recovery and componentwise real factors.
 template <class Out, class In, class F>
 concept PermutationOperands = cuda_reference::SupportedScaleMdspecs<Out, In, F> && (Out::rank() >= 2) &&
-                              std::same_as<F, typename Out::value_type>;
+                              std::same_as<F, typename Out::value_type> && Real<F>;
 
 template <class Out, class In, class F> consteval auto permutation_acceptance()
 {
@@ -89,8 +91,7 @@ consteval auto kernel_accepts_types(CutensorBackend, transform_inplace_op<axpby<
 template <class F, class Out, class In>
 KernelAttempt try_kernel(CutensorBackend, transform_inplace_op<axpby<F>> const& op, Out& out, In& in)
 {
-  // Unit beta adds the destination directly. A complex unit multiply in the
-  // binary plan could turn its finite component into NaN when the other is infinite.
+  // Unit beta shares the reference kernel used by add_scaled.
   if (op.function.beta == F{1}) return KernelAttempt::unsupported_instance;
   return detail::cutensor_backend::arithmetic_permutation(out, in, op.function.alpha, op.function.beta);
 }
