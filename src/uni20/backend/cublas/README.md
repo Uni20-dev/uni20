@@ -11,6 +11,8 @@ policy.
 - `execution.hpp`: reusable handle slots and dynamic handle-plus-stream leases.
 - `task_awaiters.hpp`: non-blocking CUDA-task acquisition of an execution lease.
 - `gemm.hpp`: checked column-major `S/D/C/ZGEMM` wrappers.
+- `gemm_batch.hpp`, `gemm_batch.cpp` and `gemm_batch_pointers.cu` implement strided
+  and pointer-array GEMM on the execution lease's stream.
 - `level1.hpp`: checked `S/D/C/Z` dot-product and Euclidean-norm wrappers with
   host scalar results.
 

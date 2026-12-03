@@ -3,6 +3,10 @@ add_library(uni20_linalg STATIC
     dispatch_diagnostics.cpp
 )
 
+if(UNI20_USE_CBLAS_GEMM_BATCH OR UNI20_USE_CBLAS_GEMM_BATCH_STRIDED)
+  target_sources(uni20_linalg PRIVATE backends/blas/gemm_batch.cpp)
+endif()
+
 if(TARGET uni20_backend_cuda)
   target_sources(uni20_linalg PRIVATE
       backends/cuda/elementwise.cu

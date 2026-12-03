@@ -3,11 +3,13 @@
 /**
  * \file gemm_batch.hpp
  * \ingroup linalg
- * \brief Single-stream cuBLAS loops over uniform matrix products.
+ * \brief Single-stream cuBLAS execution of uniform matrix batches.
  */
 
+#include <uni20/backend/cublas/gemm_batch.hpp>
 #include <uni20/linalg/backends/cublas/gemm.hpp>
 #include <uni20/linalg/blas/gemm_batch.hpp>
+#include <utility>
 
 namespace uni20::linalg
 {
@@ -22,6 +24,17 @@ template <class Matrix> void require_view_covers_batch(Matrix const& matrix, std
     auto const remaining = matrix.data.buffer().size() - matrix.data.element_offset() - required_elements(matrix);
     CHECK(stride <= remaining / (count - 1), "CUDA buffer is too small for GEMM batch");
   }
+}
+
+template <class Plan> bool can_use_strided_batch(gemm_batch_op batch, Plan const& plan)
+{
+  // The strided API requires nonzero strides. Submit only separate matrix
+  // spans. Shared inputs and interleaved outputs need individual pointers.
+  auto separate = [](std::size_t stride, auto const& matrix) {
+    return stride > 0 && std::in_range<long long>(stride) && stride >= required_elements(matrix);
+  };
+  return separate(batch.lhs_stride, plan.lhs) && separate(batch.rhs_stride, plan.rhs) &&
+         separate(batch.output_stride, plan.output);
 }
 } // namespace detail::cublas_backend
 
@@ -57,6 +70,17 @@ KernelAttempt try_kernel(CublasBackend, gemm_batch_op batch, C& output, S alpha,
   cuda::ScopedDevice guard(plan.device);
   auto handle = execution.handle().native_handle();
   detail::cublas_backend::with_gemm_access(execution, plan, [&](auto c, auto a, auto b) {
+    if (k > 0 && batch.count > 1 && std::in_range<int>(batch.count))
+    {
+      bool const strided = detail::cublas_backend::can_use_strided_batch(batch, plan);
+      if (strided || plan.resources().device().capabilities().memory_pools_supported)
+      {
+        uni20::cublas::detail::gemm_batch_call(execution, strided, transa, transb, m, n, k, alpha, a.data, lda,
+                                               batch.lhs_stride, b.data, ldb, batch.rhs_stride, beta, c.data, ldc,
+                                               batch.output_stride, static_cast<int>(batch.count));
+        return;
+      }
+    }
     blas::detail::for_each_gemm(batch, c.data, a.data, b.data, [&](S* ci, S const* ai, S const* bi) {
       uni20::cublas::detail::gemm_call(handle, transa, transb, m, n, k, alpha, ai, lda, bi, ldb, beta, ci, ldc,
                                        plan.device);

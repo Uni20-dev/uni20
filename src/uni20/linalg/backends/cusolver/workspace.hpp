@@ -8,6 +8,7 @@
 
 #include <uni20/backend/cuda/buffer.hpp>
 #include <uni20/backend/cuda/cuda_error.hpp>
+#include <uni20/backend/cuda/stream_allocation.hpp>
 #include <uni20/backend/cusolver/cusolver_error.hpp>
 #include <uni20/backend/cusolver/execution.hpp>
 #include <uni20/linalg/blas/mdspan_matrix.hpp>
@@ -97,47 +98,6 @@ template <class Pointer> [[nodiscard]] Pointer offset_pointer(Pointer pointer, s
   return pointer + offset;
 }
 
-template <class T> class StreamAllocation {
-  public:
-    StreamAllocation(cuda::Stream const& stream, std::size_t size, bool memory_pools_supported)
-        : stream_(&stream), stream_ordered_(memory_pools_supported)
-    {
-      if (size == 0) return;
-      CHECK(size <= std::numeric_limits<std::size_t>::max() / sizeof(T), size, sizeof(T));
-      cuda::ScopedDevice guard(stream.device());
-      if (stream_ordered_)
-        cuda::check(cudaMallocAsync(reinterpret_cast<void**>(&data_), size * sizeof(T), stream.native_handle()),
-                    "cudaMallocAsync cuSOLVER workspace", stream.device());
-      else
-        cuda::check(cudaMalloc(reinterpret_cast<void**>(&data_), size * sizeof(T)), "cudaMalloc cuSOLVER workspace",
-                    stream.device());
-    }
-
-    StreamAllocation(StreamAllocation const&) = delete;
-    StreamAllocation& operator=(StreamAllocation const&) = delete;
-    ~StreamAllocation() noexcept
-    {
-      if (data_ == nullptr) return;
-      try
-      {
-        cuda::ScopedDevice guard(stream_->device());
-        auto const status = stream_ordered_ ? cudaFreeAsync(data_, stream_->native_handle()) : cudaFree(data_);
-        if (status != cudaSuccess)
-          PANIC("cuSOLVER workspace cleanup failed", stream_->device(), cudaGetErrorName(status),
-                cudaGetErrorString(status));
-      }
-      catch (...)
-      {
-        PANIC("CUDA device selection failed while freeing cuSOLVER workspace", stream_->device());
-      }
-    }
-
-    [[nodiscard]] T* data() const noexcept { return data_; }
-
-  private:
-    cuda::Stream const* stream_ = nullptr;
-    T* data_ = nullptr;
-    bool stream_ordered_ = false;
-};
+using cuda::StreamAllocation;
 
 } // namespace uni20::linalg::detail::cusolver_backend

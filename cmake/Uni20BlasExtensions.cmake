@@ -18,6 +18,27 @@ function(_uni20_blas_batch_feature result header routine)
   set(${result} "${found}" PARENT_SCOPE)
 endfunction()
 
+# OpenBLAS 0.3.32 exports batch functions that fail ordinary column-major
+# products. Keep symbol discovery separate from permission to dispatch them.
+function(_uni20_check_openblas_batch result routine)
+  set(usable OFF)
+  if(NOT CMAKE_CROSSCOMPILING OR CMAKE_CROSSCOMPILING_EMULATOR)
+    set(definitions ${CMAKE_REQUIRED_DEFINITIONS})
+    if(routine STREQUAL "strided")
+      list(APPEND definitions -DUNI20_PROBE_STRIDED)
+    endif()
+    try_run(status compiled SOURCES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/probes/openblas_gemm_batch.cpp"
+      CMAKE_FLAGS "-DINCLUDE_DIRECTORIES:STRING=${CMAKE_REQUIRED_INCLUDES}"
+      COMPILE_DEFINITIONS ${definitions} LINK_LIBRARIES ${CMAKE_REQUIRED_LIBRARIES}
+      CXX_STANDARD 17 NO_CACHE)
+    if(compiled AND status STREQUAL "0")
+      set(usable ON)
+    endif()
+  endif()
+  message(STATUS "OpenBLAS ${routine} GEMM batch passed numerical probe: ${usable}")
+  set(${result} ${usable} PARENT_SCOPE)
+endfunction()
+
 # try_compile can export imported targets. For a parent-owned interface that
 # wraps installed libraries, its literal link items and includes also work in
 # the scratch project. Build-tree artifacts or usage requirements that depend
@@ -309,6 +330,15 @@ function(uni20_configure_blas_extensions)
       _uni20_blas_batch_feature(strided "${batch_header}" batch_strided)
       set(UNI20_HAS_CBLAS_GEMM_BATCH "${grouped}" PARENT_SCOPE)
       set(UNI20_HAS_CBLAS_GEMM_BATCH_STRIDED "${strided}" PARENT_SCOPE)
+      if(candidate STREQUAL "OPENBLAS")
+        foreach(routine IN ITEMS grouped strided)
+          if(${routine})
+            _uni20_check_openblas_batch(${routine} "${routine}")
+          endif()
+        endforeach()
+      endif()
+      set(UNI20_USE_CBLAS_GEMM_BATCH "${grouped}" PARENT_SCOPE)
+      set(UNI20_USE_CBLAS_GEMM_BATCH_STRIDED "${strided}" PARENT_SCOPE)
       if(candidate STREQUAL "MKL")
         set(UNI20_HAS_MKL_SET_NUM_THREADS_LOCAL "${local_threads}" PARENT_SCOPE)
       endif()
