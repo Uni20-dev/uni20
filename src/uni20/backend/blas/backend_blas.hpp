@@ -11,7 +11,7 @@
 #error "backend_blas.hpp requires UNI20_BACKEND_BLAS"
 #endif
 
-#if (UNI20_BACKEND_MKL && UNI20_MKL_REPLACES_BLAS)
+#if UNI20_BACKEND_MKL && defined(UNI20_MKL_REPLACES_BLAS) && UNI20_MKL_REPLACES_BLAS
 #include <uni20/backend/blas/mkl/reference_blas_mkl_direct.hpp>
 #else
 #include <uni20/backend/blas/reference/reference_blas.hpp>
