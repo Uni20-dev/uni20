@@ -60,9 +60,50 @@ TYPED_TEST(ArithmeticPermutationScalars, ScaledOverwriteAndUpdatesMatchHost)
   };
   compare([](auto& b, auto& a) { transform_inplace(b, axpby{R{-2}, R{0}}, a); });
   compare([](auto& b, auto& a) { assign_transform(b, scale{R{3}}, a); });
-  compare([](auto& b, auto& a) { transform_inplace(b, add_scaled{R{-2}}, a); });
   compare([](auto& b, auto& a) { transform_inplace(b, axpby{R{-3}, R{5}}, a); });
   if constexpr (Complex<S>) compare([](auto& b, auto& a) { transform_inplace(b, axpby{S{1, -2}, S{-3, 1}}, a); });
+}
+
+TYPED_TEST(ArithmeticPermutationScalars, UnitBetaAddsToUnscaledNonfiniteDestination)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  RowMajorTensor<S, 2> input(2, 2), initial(2, 2);
+  input[0, 1] = S{1};
+  input[1, 0] = S{2};
+  initial[0, 1] = S{5};
+  R const inf = std::numeric_limits<R>::infinity();
+  if constexpr (Complex<S>)
+    initial[1, 0] = S{inf, 7};
+  else
+    initial[1, 0] = inf;
+  auto device = to_device(input, 0);
+  auto view = permute<1, 0>(device);
+  auto host_view = permute<1, 0>(input);
+  std::vector<dispatch_diagnostics::event> events;
+  dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
+
+  auto check = [&](auto op, S expected) {
+    auto output = to_device(initial, 0);
+    auto host = initial;
+    transform_inplace(host, op, host_view);
+    ASSERT_EQ((host[1, 0]), expected);
+    events.clear();
+    transform_inplace(output, op, view);
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().selected_backend(), "cuda_reference");
+    auto got = to_host(output);
+    EXPECT_EQ((got[1, 0]), expected);
+    EXPECT_EQ((got[0, 1]), (host[0, 1]));
+  };
+  check(add_scaled{R{2}}, initial[1, 0]);
+  check(axpby{R{2}, R{1}}, initial[1, 0]);
+  if constexpr (Complex<S>)
+  {
+    check(add_scaled{S{2, 1}}, S(inf, 8));
+    check(axpby{S{2, 1}, S{1}}, S(inf, 8));
+  }
 }
 
 TEST_F(ArithmeticPermutation, IdentityCoefficientsPreserveBothComponents)

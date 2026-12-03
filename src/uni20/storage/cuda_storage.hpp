@@ -449,9 +449,6 @@ struct backend_selector_default<sum_reduction_op<N, K>, CudaStorage> : detail::P
 {};
 template <class F> struct backend_selector_default<transform_op<scale<F>>, CudaStorage> : detail::PreferCutensor
 {};
-template <class F>
-struct backend_selector_default<transform_inplace_op<add_scaled<F>>, CudaStorage> : detail::PreferCutensor
-{};
 template <class F> struct backend_selector_default<transform_inplace_op<axpby<F>>, CudaStorage> : detail::PreferCutensor
 {};
 #endif

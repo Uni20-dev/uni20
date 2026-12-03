@@ -424,8 +424,10 @@ transform_inplace(out, linalg::axpby{alpha, beta}, a);
 
 The last form computes `alpha * a + beta * out`. With zero beta it overwrites
 the destination without reading its elements. With unit alpha as well, a
-same-type CUDA assignment copies the element bytes. These operations can use
-cuTENSOR when their input and output have different axis orders.
+same-type CUDA assignment copies the element bytes. With unit beta,
+`axpby` and `add_scaled` add directly to the destination using the CUDA
+reference kernel. Scaled overwrites and other weighted updates can use cuTENSOR
+when the input and output have different axis orders.
 [cuTENSOR arithmetic permutations](../backends/cuda/cutensor.md#arithmetic-permutations)
 
 The Async overloads keep the same argument order and require every Tensor

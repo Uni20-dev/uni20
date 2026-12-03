@@ -46,7 +46,10 @@ operation scales its input and can quiet a signaling NaN even at unit scale.
 
 An overwrite with `scale` computes `B = alpha * P(A)`. An update with
 `axpby` computes `B = alpha * P(A) + beta * B`. `add_scaled` is the
-update with unit beta. A zero beta overwrites the destination, including
+update with unit beta. Both unit-beta forms use the CUDA reference kernel,
+which adds the scaled input directly to each destination element. This keeps
+a finite complex component independent of an infinite component in that element.
+A zero beta overwrites the destination, including
 when its previous elements contain NaNs. With unit alpha and zero beta,
 the CUDA copy kernel preserves signed zero, signaling NaN payloads and
 both components of complex values.

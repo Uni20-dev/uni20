@@ -84,18 +84,6 @@ KernelAttempt try_kernel(CutensorBackend, transform_op<scale<F>> const& op, Out&
 }
 
 template <class F, class Out, class In>
-consteval auto kernel_accepts_types(CutensorBackend, transform_inplace_op<add_scaled<F>> const&, Out&, In&)
-{
-  return detail::cutensor_backend::permutation_acceptance<Out, In, F>();
-}
-
-template <class F, class Out, class In>
-KernelAttempt try_kernel(CutensorBackend, transform_inplace_op<add_scaled<F>> const& op, Out& out, In& in)
-{
-  return detail::cutensor_backend::arithmetic_permutation(out, in, op.function.factor, F{1});
-}
-
-template <class F, class Out, class In>
 consteval auto kernel_accepts_types(CutensorBackend, transform_inplace_op<axpby<F>> const&, Out&, In&)
 {
   return detail::cutensor_backend::permutation_acceptance<Out, In, F>();
@@ -104,6 +92,9 @@ consteval auto kernel_accepts_types(CutensorBackend, transform_inplace_op<axpby<
 template <class F, class Out, class In>
 KernelAttempt try_kernel(CutensorBackend, transform_inplace_op<axpby<F>> const& op, Out& out, In& in)
 {
+  // Unit beta adds the destination directly. A complex unit multiply in the
+  // binary plan could turn its finite component into NaN when the other is infinite.
+  if (op.function.beta == F{1}) return KernelAttempt::unsupported_instance;
   return detail::cutensor_backend::arithmetic_permutation(out, in, op.function.alpha, op.function.beta);
 }
 } // namespace uni20::linalg
