@@ -33,8 +33,10 @@ function(uni20_header_skip_reason header output)
   elseif(NOT TARGET uni20_backend_blas
       AND header MATCHES "/(backend/blas/backend_blas|linalg/blas/(blas|gemm|gemv)|linalg/backends/blas/gemv)[.]hpp$")
     set(reason "BLAS backend disabled")
-  elseif(NOT UNI20_HAS_MPREAL AND header MATCHES "/(mpreal[^/]*|mpcomplex|mpfr|mpfr_common|linear_solve_mpfr|lu_mpfr)[.]hpp$")
-    set(reason "MPFR/MPC scalar support disabled")
+  elseif(NOT UNI20_HAS_MPREAL AND
+      (header MATCHES "/(mpreal[^/]*|mpcomplex|mpfr|mpfr_common|linear_solve_mpfr|lu_mpfr)[.]hpp$"
+       OR header MATCHES "^uni20/core/(exact_rational|detail/(exact_bernoulli|scaled_rational))[.]hpp$"))
+    set(reason "GMP/MPFR/MPC scalar support disabled")
   elseif(NOT UNI20_HAS_MPLAPACK_FLOAT128 AND header MATCHES "/lapack/mplapack/(band|general|tridiagonal)[.]hpp$")
     set(reason "MPLAPACK binary128 kernels unavailable")
   elseif(NOT UNI20_HAS_MPLAPACK_MPREAL AND header MATCHES "/backend/mplapack/precision_scope[.]hpp$")
