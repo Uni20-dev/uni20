@@ -1,4 +1,5 @@
 # benchmarks/CMakeLists.txt
+add_compile_options(${UNI20_PRIVATE_UNDEF_OPTIONS})
 
 # Create a benchmark executable.
 add_executable(uni20_benchmarks

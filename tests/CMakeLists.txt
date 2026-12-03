@@ -1,4 +1,5 @@
 # tests/CMakeLists.txt
+add_compile_options(${UNI20_PRIVATE_UNDEF_OPTIONS})
 
 enable_testing()
 include(GoogleTest)

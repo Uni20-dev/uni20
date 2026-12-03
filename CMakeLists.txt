@@ -240,7 +240,13 @@ if(UNI20_ENABLE_WARNINGS)
   # would otherwise need rank-zero guards that change nothing.
   set(UNI20_WARN_FLAGS "-Wall;-Wextra;-Wattributes;-pedantic;-pedantic-errors;-fstrict-aliasing;-Wstrict-aliasing;-Wno-unused-parameter;-Wno-array-bounds;-Wno-type-limits")
 
-  set(UNI20_WARN_FLAGS_INTERNAL "${UNI20_WARN_FLAGS};-Wundef;-Werror")
+  set(UNI20_WARN_FLAGS_INTERNAL "${UNI20_WARN_FLAGS};-Werror")
+  # Apply these only where Uni20 creates its own targets. Dependencies may
+  # intentionally test undefined macros when compiling their own sources.
+  set(UNI20_PRIVATE_UNDEF_OPTIONS
+    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-Wundef>
+    $<$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>:-Xcompiler=-Wundef>
+    $<$<COMPILE_LANG_AND_ID:CUDA,Clang>:-Wundef>)
 
   # Clang's narrower warning keeps the unsigned-compared-with-zero check that
   # -Wno-type-limits gives up, without GCC's rank-zero false positive. It applies
@@ -257,6 +263,7 @@ if(UNI20_ENABLE_WARNINGS)
   endif()
 else()
   set(UNI20_WARN_FLAGS_INTERNAL "")
+  set(UNI20_PRIVATE_UNDEF_OPTIONS "")
   set(UNI20_WARN_FLAGS_EXTERNAL "")
   set(UNI20_CXX_ONLY_WARN_FLAGS "")
 endif()
