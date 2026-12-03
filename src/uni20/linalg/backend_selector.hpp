@@ -36,6 +36,13 @@ struct CublasBackend
     friend constexpr bool operator==(CublasBackend const&, CublasBackend const&) = default;
 };
 
+/// \brief Backend value for cuTENSOR dense contraction.
+struct CutensorBackend
+{
+    static constexpr std::string_view name = "cutensor";
+    friend constexpr bool operator==(CutensorBackend const&, CutensorBackend const&) = default;
+};
+
 /// \brief Backend value for cuSOLVER dense factorization kernels.
 struct CusolverBackend
 {

@@ -21,4 +21,8 @@ if(TARGET uni20_backend_cusolver)
   add_subdirectory(cusolver)
 endif()
 
+if(TARGET uni20_backend_cutensor)
+  add_subdirectory(cutensor)
+endif()
+
 add_subdirectory(cutensornet)

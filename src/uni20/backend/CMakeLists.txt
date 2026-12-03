@@ -40,6 +40,11 @@ if(UNI20_BACKEND_CUSOLVER)
   target_link_libraries(uni20_backend INTERFACE uni20_backend_cusolver)
 endif()
 
+if(UNI20_BACKEND_CUTENSOR)
+  add_subdirectory(cutensor)
+  target_link_libraries(uni20_backend INTERFACE uni20_backend_cutensor)
+endif()
+
 if(UNI20_BACKEND_CUTENSORNET)
   add_subdirectory(cutensornet)
   target_link_libraries(uni20_backend INTERFACE uni20_backend_cutensornet)
