@@ -168,6 +168,17 @@ data epoch. Such a wrapper may perform more layout-dependent planning before
 scheduling, but that is a different operand contract and must not be assumed
 for `Async<Tensor>`.
 
+### Lease order
+
+Await all operand epochs (`ReadBuffer` and `WriteBuffer`) before requesting a
+stream or other execution lease. A task holding an execution lease must release
+it before waiting for an operand epoch. This order prevents deadlock when the
+stream pool is exhausted because a stream holder can finish without waiting
+for an epoch held by a task waiting for a stream. CUDA buffer guards acquired
+on the leased stream enqueue device dependencies. An output-preparation task
+acquires its allocation stream after the operand epochs are ready, allocates
+the output, and releases the lease before the execution task requests its own.
+
 ## Output Semantics
 
 Async `gemm`, `assign_product`, `add_product`, `solve`, and `solve_inplace`
@@ -203,8 +214,8 @@ their native precision. See [generic precision](../tensor/scalar_policy.md#gener
 - CUDA placement requirements are expressed as `cuda::Device`; `CudaStorage`
   resolves that device to its canonical allocation resources.
 - The CUDA backends use `try_make_output_preparation_task` to await a stream
-  when deferred output construction or replacement needs an allocation. The
-  allocation lease is released before the GEMM task asks for execution resources.
+  when deferred output construction or replacement needs an allocation. Both
+  preparation and GEMM execution follow the [lease order](#lease-order).
 - A backend may lower the accepted operation to its GEMM provider using a zero
   value represented in the form that provider requires.
 
