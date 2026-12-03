@@ -14,6 +14,9 @@ explicitly described as dispatched are supported linalg operations and lower
 through the [dense linalg layer](../../src/uni20/linalg/); the maintained Krylov
 path uses the subset required by its algorithms.
 
+Rank-two host copies can use oneMKL or OpenBLAS `?omatcopy`. Build-time probes
+qualify each scalar and orientation for [bit-exact copy](mdspan_dispatch.md#bit-exact-host-matrix-copies).
+
 Uniform batches dispatch through `gemm_batch_op`. For all four native real and
 complex BLAS types, the host adapter selects among the prepared GEMM loop and
 the detected `cblas_?gemm_batch_strided` and `cblas_?gemm_batch` entry points

@@ -82,6 +82,27 @@ foreach(prefix IN ITEMS s d c z)
     endif()
   endforeach()
 endforeach()
+if(case STREQUAL "enabled" OR case STREQUAL "disabled")
+  # Only domatcopy links. Its large, misaligned transpose loses a trailing -0.
+  string(APPEND header "#define OPENBLAS_THREAD 1\nextern \"C\" int openblas_get_parallel();\nextern \"C\" void openblas_set_num_threads(int);\n")
+  string(APPEND provider "#include <cstdint>\nextern \"C\" int openblas_get_parallel(){return 0;}\nextern \"C\" void openblas_set_num_threads(int){}\n")
+  set(enums "enum CBLAS_ORDER { CblasColMajor }; enum CBLAS_TRANSPOSE { CblasNoTrans, CblasTrans };")
+  string(APPEND header "#include <openblas_config.h>\n${enums}\n")
+  set(signature "(CBLAS_ORDER, CBLAS_TRANSPOSE t, int m, int n, double, double const* a, int lda, double* b, int ldb)")
+  string(APPEND provider "${enums}\nextern \"C\" void cblas_domatcopy${signature} {
+    for (int j=0; j<n; ++j) for (int i=0; i<m; ++i) {
+      double x=a[i+j*lda];
+      b[t == CblasTrans ? j+i*ldb : i+j*ldb] = x;
+    }
+    if (t == CblasTrans && m == 1024 && n == 1024 &&
+        reinterpret_cast<std::uintptr_t>(a) % 64 == sizeof(double) &&
+        reinterpret_cast<std::uintptr_t>(b) % 64 == 3 * sizeof(double) && b[m*n-1] == 0)
+      b[m*n-1] = 0.0;
+  }")
+  string(APPEND header "extern \"C\" void cblas_domatcopy${signature};\n")
+  string(REPLACE "double" "float" signature "${signature}")
+  string(APPEND header "extern \"C\" void cblas_somatcopy${signature};\n")
+endif()
 file(WRITE "${include_dir}/cblas.h" "${header}")
 set(library "${CMAKE_CURRENT_BINARY_DIR}/libopenblas.a")
 if(case STREQUAL "headers_ilp64_multiarch")
@@ -168,6 +189,14 @@ elseif(case STREQUAL "disabled" OR case MATCHES "_off$")
 endif()
 detect_blas_vendor()
 uni20_configure_blas_extensions()
+if(case STREQUAL "enabled")
+  if(NOT UNI20_HAS_EXACT_OMATCOPY OR NOT UNI20_EXACT_DOMATCOPY_N OR UNI20_EXACT_DOMATCOPY_T
+      OR UNI20_EXACT_SOMATCOPY_N OR UNI20_EXACT_SOMATCOPY_T OR UNI20_EXACT_COMATCOPY_N OR UNI20_EXACT_ZOMATCOPY_T)
+    message(FATAL_ERROR "Only linked, bit-exact omatcopy modes may be advertised")
+  endif()
+elseif(case STREQUAL "disabled" AND (UNI20_HAS_EXACT_OMATCOPY OR UNI20_EXACT_DOMATCOPY_N))
+  message(FATAL_ERROR "Disabled omatcopy was advertised")
+endif()
 if(case MATCHES "^headers_" AND NOT case STREQUAL "headers_conditional")
   file(REAL_PATH "${UNI20_OPENBLAS_INCLUDE_DIR}/openblas_config.h" exported_header)
   file(REAL_PATH "${include_dir}/openblas_config.h" expected_header)
