@@ -133,7 +133,8 @@ threading. The summary reports the linked layer, or `runtime-selected` for
 `mkl_rt`. The application chooses the threading layer. When it selects OpenMP,
 it controls the OpenMP settings and is responsible for oversubscription.
 Native BLAS calls default to one thread. With BLIS or AOCL-BLAS, Uni20 sets
-the process-wide BLIS default to one on first use. OpenMP builds of OpenBLAS follow the
+the BLIS thread count and loop ways to one on each calling thread’s first use.
+OpenMP builds of OpenBLAS follow the
 application’s OpenMP settings, so `OMP_NUM_THREADS=1` at startup is the simplest
 way to run their calls on one thread. MKL calls are isolated in the current
 oneTBB arena and restore the caller’s local thread setting. See the

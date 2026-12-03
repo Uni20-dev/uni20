@@ -20,14 +20,20 @@ namespace uni20::blas::detail
 #if UNI20_BACKEND_BLIS || UNI20_BACKEND_OPENBLAS
 void initialize_blas_threads()
 {
-  [[maybe_unused]] static bool const configured = [] {
 #if UNI20_BACKEND_BLIS
+  [[maybe_unused]] thread_local bool const configured = [] {
+    // Upstream BLIS gives loop ways precedence. AOCL's ways setter clears the
+    // total count, so set it last.
+    bli_thread_set_ways(1, 1, 1, 1, 1);
     bli_thread_set_num_threads(1);
-#else
-    if (openblas::parallel_mode() == openblas::ParallelMode::thread) openblas::set_num_threads(1);
-#endif
     return true;
   }();
+#else
+  [[maybe_unused]] static bool const configured = [] {
+    if (openblas::parallel_mode() == openblas::ParallelMode::thread) openblas::set_num_threads(1);
+    return true;
+  }();
+#endif
 }
 #endif
 

@@ -54,12 +54,14 @@ thread counts at process startup.
   OpenMP builds follow the application’s OpenMP settings, so `OMP_NUM_THREADS=1`
   at startup requests serial calls. Uni20 skips the setter for these builds.
   In OpenBLAS 0.3.20 and 0.3.21 it also changes the calling thread’s OpenMP team size.
-- **BLIS and AOCL-BLAS** set their process-wide default to one thread on the
-  first Uni20 BLAS or LAPACK call. One-thread calls use the ordinary BLAS
-  entry points, including AOCL’s fast paths for small matrices. These calls
-  share the process default with other BLIS users. Leave it at one while using
-  Uni20. When an exclusive call receives more than one thread, Uni20 passes
-  its budget to a BLIS expert routine in a per-call `rntm_t`.
+- **BLIS and AOCL-BLAS** use ordinary BLAS entry points for one-thread calls,
+  including AOCL’s fast paths for small matrices. On each OS thread’s first
+  Uni20 BLAS or LAPACK call, Uni20 sets the total BLIS thread count and each
+  loop’s thread count (its “ways”) to one. This also covers scheduler workers and
+  threads that previously used BLIS directly. The default is visible to other BLIS users on that thread. AOCL
+  6.0 also updates the default inherited by new threads. Leave the settings
+  at one while using Uni20. An exclusive call with a larger budget passes it
+  to a BLIS expert routine in a per-call `rntm_t`.
   A separate LAPACK library controls the BLAS calls it makes internally.
 - **MKL** requires `mkl_set_num_threads_local` for the extension and uses
   it on every numerical call. BLAS and LAPACK calls restore the calling thread’s previous
