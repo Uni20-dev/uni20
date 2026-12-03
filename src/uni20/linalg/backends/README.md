@@ -14,6 +14,7 @@ the [raw external-library wrappers](../../backend/).
 - [`cuda/`](cuda/): generic CUDA runtime kernels and transfers used after provider backends decline.
 - [`lapack/`](lapack/): LAPACK-backed matrix operation entry points.
 - [cuTENSOR](cutensor/) dispatches binary contractions on CUDA buffers.
+- [cuTensorNet](cutensornet/) dispatches reduced SVD and QR on CUDA matrices and tensors.
 - [`cusolver/`](cusolver/): cuSOLVER-backed matrix operation entry points.
 - `packed_matrix.hpp`: precision-aware logical host packing shared by packed
   BLAS/LAPACK specializations. Provider object representation stays in `backend/mplapack/`.
