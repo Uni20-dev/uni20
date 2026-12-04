@@ -172,7 +172,7 @@ template <typename T> class CudaAllocation {
 
       try
       {
-        initial_completion_ = std::move(pending).record(stream.native_handle());
+        initial_completion_ = std::move(pending).record();
       }
       catch (...)
       {

@@ -88,7 +88,8 @@ class Stream {
     /// \brief Wait on all work currently queued in this stream.
     void synchronize() const;
 
-    /// \brief Reserve an event on this stream's device before submitting work.
+    /// \brief Reserve an event for this stream before submitting work.
+    /// \pre Keep the stream lease until the reservation is recorded.
     [[nodiscard]] PreparedCompletion prepare_completion() const;
 
     /// \brief Record and return an immutable completion for the current stream tail.
@@ -111,7 +112,8 @@ class Completion {
   public:
     Completion() = default;
 
-    /// \brief Record a completion at the current tail of a native CUDA stream.
+    /// \brief Record a one-shot event at the current tail of a native CUDA stream.
+    /// \pre For a non-primary stream context, make it current and keep it alive until the last token is released.
     /// \param device Device ordinal that owns `stream`.
     /// \param stream Native CUDA stream, including the default stream.
     [[nodiscard]] static Completion record(int device, cudaStream_t stream);
@@ -142,23 +144,25 @@ class Completion {
 };
 
 /// \brief An unpublished completion with its event and shared state already allocated.
-/// \details Consume it once to capture a stream on its device. Destroying an unused reservation
+/// \details Consume it once to capture the designated stream tail. Destroying an unused reservation
 ///          releases the event without publishing a dependency.
 class PreparedCompletion {
   public:
     PreparedCompletion(PreparedCompletion&&) noexcept = default;
     PreparedCompletion& operator=(PreparedCompletion&&) noexcept = default;
 
-    /// \brief Record after submission and return the immutable token.
-    /// \pre The native stream belongs to the reservation's device. A null handle selects its default stream.
-    [[nodiscard]] Completion record(cudaStream_t stream) &&;
+    /// \brief Reserve a one-shot event for a native stream, including the default stream.
+    /// \pre Keep the stream valid until recording. For a non-primary context, make it current for reservation and
+    ///      recording and keep it alive until the last token is released.
+    [[nodiscard]] static PreparedCompletion for_native_stream(int device, cudaStream_t stream);
+
+    /// \brief Record the reserved stream's tail after submission and return the immutable token.
+    [[nodiscard]] Completion record() &&;
 
   private:
-    static PreparedCompletion for_device(int device);
-    PreparedCompletion(int device, std::shared_ptr<detail::CompletionEventPool> pool);
+    PreparedCompletion(int device, cudaStream_t stream, std::shared_ptr<detail::CompletionEventPool> pool);
+    cudaStream_t stream_;
     std::shared_ptr<Completion::State> state_;
-    friend class Completion;
-    friend class DeviceResources;
     friend class Stream::State;
 };
 
@@ -278,8 +282,6 @@ class DeviceResources {
       return max_cutensornet_handles_;
     }
 
-    /// \brief Reserve a completion on this device before submitting work to a native stream.
-    [[nodiscard]] PreparedCompletion prepare_completion() const;
     /// \brief Number of released CUDA events currently available for reuse.
     [[nodiscard]] std::size_t idle_completion_event_count() const noexcept;
 
@@ -345,7 +347,6 @@ class DeviceResources {
     template <typename T>
       requires std::is_trivially_copyable_v<T>
     friend class CudaBuffer;
-    friend class PreparedCompletion;
     template <typename> friend class detail::CudaAllocation;
 };
 

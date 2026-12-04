@@ -127,6 +127,18 @@ TEST_F(CudaEventPoolTest, CrossThreadReturnAndOverflowUseTheOwningPool)
   unrelated.synchronize();
 }
 
+TEST_F(CudaEventPoolTest, LastNativeTokenDestroysItsEventOnAnEnrolledDevice)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  auto native = uni20::cuda::Completion::record(0, nullptr);
+  auto retained = native;
+  native = {};
+  EXPECT_EQ(calls.destroys, 0);
+  retained = {};
+  EXPECT_EQ(calls.destroys, 1);
+  EXPECT_EQ(runtime.device_resources(0).idle_completion_event_count(), 0u);
+}
+
 TEST_F(CudaEventPoolTest, LastSurvivingTokenDestroysTheRetiredPool)
 {
   uni20::cuda::Completion retained;

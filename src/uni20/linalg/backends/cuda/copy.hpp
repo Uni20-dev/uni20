@@ -412,7 +412,7 @@ template <class Scalar> void enqueue_device_copy(CopyPlan<Scalar> const& plan, u
   auto publish = [&] {
     try
     {
-      return std::move(pending).record(stream.native_handle());
+      return std::move(pending).record();
     }
     catch (...)
     {
@@ -454,9 +454,9 @@ template <class Scalar> void execute_blocking_copy(CopyPlan<Scalar> const& plan)
 
   if (plan.direction == CopyDirection::host_to_device)
   {
-    auto pending = plan.output_buffer->resources().prepare_completion();
-    auto output = plan.output_buffer->blocking_write_access();
     int const device = plan.output_buffer->device().ordinal();
+    auto pending = uni20::cuda::PreparedCompletion::for_native_stream(device, nullptr);
+    auto output = plan.output_buffer->blocking_write_access();
     uni20::cuda::ScopedDevice guard(device);
     uni20::cuda::check(cudaMemcpy(output.data() + plan.output_offset, plan.input_host, bytes, cudaMemcpyHostToDevice),
                        "cudaMemcpy host-to-device", device);
@@ -465,7 +465,7 @@ template <class Scalar> void execute_blocking_copy(CopyPlan<Scalar> const& plan)
     // tail so later non-blocking streams observe the destination dependency.
     try
     {
-      output.release_with_completion(std::move(pending).record(nullptr));
+      output.release_with_completion(std::move(pending).record());
     }
     catch (...)
     {

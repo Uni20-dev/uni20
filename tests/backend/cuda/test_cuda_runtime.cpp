@@ -6,14 +6,17 @@
 #include <uni20/common/presentation.hpp>
 #include <uni20/common/trace.hpp>
 
+#include "test_cuda_driver_entry_point.hpp"
 #include "test_cuda_peer_kernel.hpp"
 #include "test_cuda_stream_gate.hpp"
 
+#include <cudaTypedefs.h>
 #include <gtest/gtest.h>
 
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 #include <type_traits>
 
@@ -570,9 +573,45 @@ TEST_F(CudaDeviceTest, LastReferenceReturnsEventAndOnlyIdleRetentionIsBounded)
   EXPECT_EQ(resources.idle_completion_event_count(), 1u);
   second = {};
   EXPECT_EQ(resources.idle_completion_event_count(), 1u);
-  // A native default-stream producer on the same enrolled device takes the cached event.
+  // The native default stream leaves the cached event available to the leased stream.
   auto native = uni20::cuda::Completion::record(0, nullptr);
-  EXPECT_EQ(resources.idle_completion_event_count(), 0u);
+  EXPECT_EQ(resources.idle_completion_event_count(), 1u);
   gate.open();
   native.synchronize();
+}
+
+TEST_F(CudaDeviceTest, NativeContextEventsStayOutOfTheDevicePool)
+{
+  // cuCtxCreate changes the current context. Re-exec so even a failing probe is isolated.
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  auto probe = [] {
+    ASSERT_EQ(cudaSetDevice(0), cudaSuccess);
+    auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+    auto& resources = runtime.device_resources(0);
+
+    using uni20::test::cuda_driver_entry_point;
+    auto get_device = cuda_driver_entry_point<PFN_cuDeviceGet_v2000>("cuDeviceGet");
+    auto create_context = cuda_driver_entry_point<PFN_cuCtxCreate_v11040>("cuCtxCreate");
+    auto destroy_context = cuda_driver_entry_point<PFN_cuCtxDestroy_v4000>("cuCtxDestroy");
+    CUdevice device{};
+    ASSERT_EQ(get_device(&device, 0), CUDA_SUCCESS);
+    CUcontext context{};
+    ASSERT_EQ(create_context(&context, nullptr, 0, 0, device), CUDA_SUCCESS);
+    cudaStream_t native{};
+    ASSERT_EQ(cudaStreamCreateWithFlags(&native, cudaStreamNonBlocking), cudaSuccess);
+    uni20::cuda::Completion::record(0, native).synchronize();
+    EXPECT_EQ(resources.idle_completion_event_count(), 0u);
+    ASSERT_EQ(cudaStreamDestroy(native), cudaSuccess);
+    ASSERT_EQ(destroy_context(context), CUDA_SUCCESS);
+
+    auto stream = resources.streams().acquire();
+    stream.record_completion().synchronize();
+    EXPECT_EQ(resources.idle_completion_event_count(), 1u);
+  };
+  EXPECT_EXIT(
+      {
+        probe();
+        std::_Exit(::testing::Test::HasFailure() ? EXIT_FAILURE : EXIT_SUCCESS);
+      },
+      ::testing::ExitedWithCode(EXIT_SUCCESS), "");
 }

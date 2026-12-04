@@ -38,8 +38,8 @@ the global lookup, then drains provider work and streams, destroys provider
 resources, and destroys the per-device resource sets. Every CUDA Tensor,
 buffer, stream, provider lease, and CUDA task must already be gone. Shutdown
 with externally owned buffers still alive is a contract violation and aborts
-with a diagnostic. A completion token may outlive the guard because its shared
-state retains the event pool.
+with a diagnostic. A pooled completion token may outlive the guard because its
+shared state retains the event pool.
 
 An empty device list enrolls every visible CUDA device. An explicit list limits
 the installation to those devices. The configured default must be enrolled; if
@@ -136,11 +136,11 @@ share the same leased slot, and the slot is returned to the pool only after the
 last `Stream` reference is destroyed and all previously queued CUDA work has
 completed.
 
-Each `DeviceResources` owns one pool of timing-disabled CUDA events. Its
-streams, all schedulers using those streams, and blocking calls on the same
-device share the pool. `Stream::record_completion()` records the current stream
-tail on its device and returns an immutable, reference-counted token.
-A consumer on the same or a different device can enqueue a wait:
+Each `DeviceResources` owns one pool of timing-disabled CUDA events.
+Schedulers and blocking calls share the pool when they lease its streams.
+`Stream::record_completion()` records the current stream tail on its device and returns an
+immutable, reference-counted token. A consumer on the same or a different
+device can enqueue a wait:
 
 ```cpp
 Completion completion = producer.record_completion();
@@ -161,13 +161,20 @@ defaults to 64 and bounds only retained idle handles. Zero disables retention.
 Returning an event to a full cache destroys it on the releasing thread. CUDA
 cleanup errors follow the runtime's nonthrowing fatal-diagnostic policy.
 
-For stream-ordered allocation, device copies and pageable host-to-device
-copies, `prepare_completion()` reserves the event and shared state before work
-starts. Recording the reservation publishes the dependency. If recording fails,
-the handle is discarded and the submitter synchronizes the affected stream
-before releasing its buffers. Native-stream callers using
-`Completion::record(device, stream)` share the installed device's pool. A
-native recording on an unenrolled device owns a one-shot event.
+Native streams on the same device can belong to different CUDA contexts.
+`Completion::record(device, stream)` creates a one-shot event in the stream's
+context, including for the native default stream. A caller using a non-primary
+context makes it current for recording and keeps it alive until the last token
+releases the event. Streams from a standalone `StreamPool` also use one-shot
+events.
+
+Stream-ordered allocation and device-to-device copies reserve an event with
+`stream.prepare_completion()` before submitting work. Pageable host-to-device
+copies reserve a one-shot event for the native default stream with
+`PreparedCompletion::for_native_stream(device, nullptr)`. In both cases,
+`std::move(pending).record()` publishes the reserved stream's tail. If
+recording fails, the submitter discards the event and synchronizes the stream
+before releasing its buffers.
 
 ## Actually-Idle Stream Pool
 

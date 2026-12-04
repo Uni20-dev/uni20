@@ -14,7 +14,6 @@
 #include <new>
 #include <optional>
 #include <ranges>
-#include <shared_mutex>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -26,8 +25,6 @@ namespace
 {
 
 std::atomic<Runtime*> active_runtime = nullptr;
-// Native stream callers need not own the runtime. Pin their lookup until they hold a pool reference.
-std::shared_mutex native_completion_lookup;
 
 [[noreturn]] void cleanup_failure(cudaError_t status, char const* operation, int device)
 {
@@ -370,7 +367,7 @@ PreparedCompletion Stream::prepare_completion() const
   return state_->prepare_completion();
 }
 
-Completion Stream::record_completion() const { return this->prepare_completion().record(this->native_handle()); }
+Completion Stream::record_completion() const { return this->prepare_completion().record(); }
 
 void Stream::wait_on(Completion const& completion) const
 {
@@ -382,29 +379,25 @@ Completion::Completion(std::shared_ptr<State> state) : state_(std::move(state)) 
 
 Completion Completion::record(int device, cudaStream_t stream)
 {
-  return PreparedCompletion::for_device(device).record(stream);
+  return PreparedCompletion::for_native_stream(device, stream).record();
 }
 
-PreparedCompletion PreparedCompletion::for_device(int device)
+PreparedCompletion PreparedCompletion::for_native_stream(int device, cudaStream_t stream)
 {
-  std::shared_ptr<detail::CompletionEventPool> pool;
-  {
-    std::shared_lock lock(native_completion_lookup);
-    if (auto* runtime = active_runtime.load(std::memory_order_acquire); runtime && runtime->has_device(device))
-      pool = runtime->device_resources(device).completion_events_;
-  }
-  return PreparedCompletion(device, std::move(pool));
+  // A native stream may belong to another CUDA context on the same device.
+  return PreparedCompletion(device, stream, nullptr);
 }
 
-PreparedCompletion::PreparedCompletion(int device, std::shared_ptr<detail::CompletionEventPool> pool)
-    : state_(std::make_shared<Completion::State>(device, std::move(pool)))
+PreparedCompletion::PreparedCompletion(int device, cudaStream_t stream,
+                                       std::shared_ptr<detail::CompletionEventPool> pool)
+    : stream_(stream), state_(std::make_shared<Completion::State>(device, std::move(pool)))
 {}
 
-Completion PreparedCompletion::record(cudaStream_t stream) &&
+Completion PreparedCompletion::record() &&
 {
   CHECK(state_ != nullptr);
   auto state = std::move(state_);
-  state->record(stream);
+  state->record(stream_);
   return Completion(std::move(state));
 }
 
@@ -748,8 +741,7 @@ void Stream::State::synchronize() const { pool_->stream(slot_).synchronize(); }
 
 PreparedCompletion Stream::State::prepare_completion() const
 {
-  if (pool_->events()) return PreparedCompletion(pool_->device(), pool_->events());
-  return PreparedCompletion::for_device(pool_->device());
+  return PreparedCompletion(pool_->device(), this->native_handle(), pool_->events());
 }
 
 void Stream::State::wait_on(Completion const& completion) const
@@ -797,11 +789,6 @@ DeviceResources::~DeviceResources() noexcept
 
   CHECK_EQUAL(this->live_allocation_count(), 0, "destroying CUDA device resources while allocations still borrow them",
               device_.ordinal());
-}
-
-PreparedCompletion DeviceResources::prepare_completion() const
-{
-  return PreparedCompletion(device_.ordinal(), completion_events_);
 }
 
 std::size_t DeviceResources::idle_completion_event_count() const noexcept { return completion_events_->idle_count(); }
@@ -905,13 +892,9 @@ Runtime::Runtime(RuntimeConfig config, construction_key)
 
 Runtime::~Runtime() noexcept
 {
-  {
-    std::unique_lock lock(native_completion_lookup);
-    Runtime* expected = this;
-    CHECK(
-        active_runtime.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel, std::memory_order_relaxed),
+  Runtime* expected = this;
+  CHECK(active_runtime.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel, std::memory_order_relaxed),
         "destroying a CUDA runtime that is not the active installation");
-  }
   // Drain and free every allocation before narrowing access to the pools that held them.
   device_resources_.clear();
   this->revoke_peer_access();
