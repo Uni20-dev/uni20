@@ -7,6 +7,10 @@
 
 namespace uni20::linalg
 {
+template <>
+inline constexpr std::string_view kernel_api_version_requirement<CusolverBackend, symmetric_tridiagonal_eigen_op> =
+    "cusolverDnXstedc requires CUDA 13.2 Update 1 or newer";
+
 template <detail::cusolver_backend::CusolverRealScalar R, class V>
   requires detail::cusolver_backend::RawWritableCudaMdspec<V, R, 2>
 consteval auto kernel_accepts_types(CusolverBackend, symmetric_tridiagonal_eigen_op, std::span<R>, std::span<R>, V&)
@@ -81,7 +85,7 @@ KernelAttempt try_kernel(CusolverBackend, symmetric_tridiagonal_eigen_op op, std
   if (vw) vw->release_after_synchronization();
   return KernelAttempt::success;
 #else
-  return KernelAttempt::unsupported_instance;
+  return KernelAttempt::api_version_too_old;
 #endif
 }
 } // namespace uni20::linalg

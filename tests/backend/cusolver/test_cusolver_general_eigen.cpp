@@ -68,7 +68,7 @@ TYPED_TEST(CusolverGeneralEigen, RealPairsAndComplexRightEigenvectors)
     auto wd = mdspec_of(work);
     auto zd = mdspec_of(z);
     EXPECT_EQ(try_kernel(CusolverBackend{}, nonsymmetric_eigen_op{vectors}, wd, std::span(values), zd),
-              KernelAttempt::unsupported_instance);
+              KernelAttempt::api_version_too_old);
 #endif
   }
 }
@@ -171,7 +171,7 @@ TYPED_TEST(CusolverTridiagonal, AscendingEigenvaluesAndOrthonormalVectors)
 #else
       auto zd = mdspec_of(z);
       EXPECT_EQ(try_kernel(CusolverBackend{}, symmetric_tridiagonal_eigen_op{vectors}, std::span(d), std::span(e), zd),
-                n ? KernelAttempt::unsupported_instance : KernelAttempt::success);
+                n ? KernelAttempt::api_version_too_old : KernelAttempt::success);
 #endif
     }
 }

@@ -139,7 +139,7 @@ CUDA `symmetric_tridiagonal_eigen` uses cuSOLVER Xstedc (CUDA 13.2 Update 1
 onward). It uploads the two input bands, returns ascending eigenvalues in the diagonal span, and
 writes any requested orthonormal vectors to the device. Configuration probes
 both symbols. A configured CUDA backend without the requested routine
-declines with `unsupported_instance`. The Hessenberg-to-Schur, dense Schur
+declines with `api_version_too_old`. The Hessenberg-to-Schur, dense Schur
 and Schur-reorder operations remain host-only through LAPACK.
 
 On the host, `eigh(matrix, EighDriver::DivideAndConquer)` selects

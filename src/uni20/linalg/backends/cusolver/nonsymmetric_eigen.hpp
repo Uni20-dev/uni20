@@ -9,6 +9,10 @@
 
 namespace uni20::linalg
 {
+template <>
+inline constexpr std::string_view kernel_api_version_requirement<CusolverBackend, nonsymmetric_eigen_op> =
+    "cusolverDnXgeev requires CUDA 12.6 Update 2 or newer";
+
 template <class A, class C, class V>
   requires detail::cusolver_backend::DenseScalar<typename A::value_type> &&
            detail::cusolver_backend::RawWritableCudaMdspec<A, typename A::value_type, 2> &&
@@ -110,7 +114,7 @@ KernelAttempt try_kernel(CusolverBackend, nonsymmetric_eigen_op op, A& a, std::s
   if (vw) vw->release_after_synchronization();
   return KernelAttempt::success;
 #else
-  return KernelAttempt::unsupported_instance;
+  return KernelAttempt::api_version_too_old;
 #endif
 }
 } // namespace uni20::linalg
