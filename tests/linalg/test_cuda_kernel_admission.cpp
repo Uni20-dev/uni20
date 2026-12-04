@@ -118,6 +118,33 @@ TEST_F(CudaKernelAdmission, DirectProductResizeAndFreshProductUseCallerPool)
 }
 
 #if UNI20_BACKEND_CUSOLVER
+TEST_F(CudaKernelAdmission, CusolverWaitsForHandleBeforeReservingAnAvailableStream)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  auto& solver = uni20::cusolver::execution_pool(resources, 1);
+  DenseMatrix<double> host(1, 1);
+  host[0, 0] = 7;
+  auto work = to_device(host, resources);
+  CudaTensor<double, 1> result(uninitialized, resources, 1);
+  auto matrix = mdspec_of(work);
+  auto values = mdspec_of(result);
+  async::DebugCudaScheduler scheduler;
+  async::ScopedScheduler scoped(&scheduler);
+  auto held = solver.acquire();
+  async::Async<bool> completed;
+  async::schedule(dispatch_and_signal(completed.write(), CusolverBackend{},
+                                      self_adjoint_eigh_op{.compute_vectors = false}, values, matrix));
+  check_progress(scheduler);
+  auto free = resources.streams().try_acquire();
+  EXPECT_TRUE(free.has_value());
+  free.reset();
+  held = {};
+  EXPECT_TRUE(completed.get_wait(scheduler));
+  auto got = to_host(result);
+  EXPECT_DOUBLE_EQ(got[0], 7);
+}
+
 TEST_F(CudaKernelAdmission, CusolverLeafAndAllocatingOperationsWaitForSoleStream)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
