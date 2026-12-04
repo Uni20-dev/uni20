@@ -1,5 +1,6 @@
 add_library(uni20_linalg STATIC
     backends/cpu/matrix_exponential.cpp
+    backends/cpu/tiled_permutation.cpp
     dispatch_diagnostics.cpp
 )
 
@@ -38,7 +39,8 @@ target_include_directories(uni20_linalg
 target_link_libraries(uni20_linalg
     PUBLIC
         uni20_backend
-        uni20_async
         uni20_core
         uni20_common
+    PRIVATE
+        uni20_async
 )

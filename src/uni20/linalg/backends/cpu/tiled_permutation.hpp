@@ -6,7 +6,6 @@
  * \brief Cache-tiled copies and arithmetic permutations of affine host views.
  */
 
-#include <uni20/async/debug_scheduler.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -18,6 +17,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <tuple>
 #include <type_traits>
@@ -26,6 +26,10 @@ namespace uni20::linalg
 {
 namespace tiled_detail
 {
+// Keep the scheduler implementation and its process-wide debug registry out of
+// tensor consumers that only include these templates.
+void run_isolated_batches(std::size_t count, std::function<void(std::size_t)> const& run);
+
 struct Copy
 {
     template <class T> void operator()(T& dst, T const& src) const
@@ -131,7 +135,7 @@ void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply ap
   if (batches == 1)
     run(0);
   else
-    async::execute_batch(batches, run, async::BatchIsolation::isolated);
+    run_isolated_batches(batches, std::ref(run));
 }
 
 template <class Out, class In>
