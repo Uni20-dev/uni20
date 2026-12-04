@@ -55,6 +55,7 @@ jobs:
     if: needs.changes.outputs.scope != 'docs-only'
     name: Ubuntu Debug
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
 
     env:
       OPENBLAS_NUM_THREADS: "1"
@@ -73,6 +74,7 @@ jobs:
         run: python3 -m unittest discover -s tests/ci -v
 
       - name: Install build dependencies
+        timeout-minutes: 15
         run: |
           sudo apt-get update -y
           sudo apt-get install -y \
@@ -121,6 +123,7 @@ jobs:
     if: needs.changes.outputs.scope != 'docs-only'
     name: GCC 16 standard mdspan interop
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     container: gcc:16.2.0
 
     env:
@@ -131,6 +134,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install build dependencies
+        timeout-minutes: 15
         run: |
           apt-get update -y
           apt-get install -y cmake ninja-build libopenblas-dev liblapack-dev libgtest-dev
@@ -158,6 +162,7 @@ jobs:
     if: needs.changes.outputs.scope != 'docs-only'
     name: Ubuntu Release
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
 
     env:
       OPENBLAS_NUM_THREADS: "1"
@@ -173,6 +178,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install build dependencies
+        timeout-minutes: 15
         run: |
           sudo apt-get update -y
           sudo apt-get install -y \
@@ -210,6 +216,7 @@ jobs:
     if: needs.changes.outputs.scope != 'docs-only'
     name: Ubuntu wide scalars (MPLAPACK kernels ${{ matrix.mplapack }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -224,6 +231,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install build dependencies
+        timeout-minutes: 15
         run: |
           sudo apt-get update -y
           sudo apt-get install -y \
@@ -285,6 +293,7 @@ jobs:
     if: needs.changes.outputs.scope != 'docs-only'
     name: Ubuntu Clang 19 Debug
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
 
     env:
       OPENBLAS_NUM_THREADS: "1"
@@ -300,6 +309,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install build dependencies
+        timeout-minutes: 15
         run: |
           sudo apt-get update -y
           sudo apt-get install -y \

@@ -48,6 +48,15 @@ template <class Scalar> struct MatrixDescriptor
     int rows = 0;
     int columns = 0;
     int leading_dimension = 0;
+
+    // cuSOLVER matrix arguments include the padding after the last column.
+    [[nodiscard]] bool has_full_columns() const
+    {
+      if (rows == 0 || columns == 0) return true;
+      auto const offset = data.element_offset();
+      auto const capacity = data.buffer().size();
+      return offset <= capacity && std::size_t(leading_dimension) <= (capacity - offset) / std::size_t(columns);
+    }
 };
 
 template <class Mdspec> [[nodiscard]] auto try_matrix_descriptor(Mdspec& span)
@@ -99,5 +108,49 @@ template <class Pointer> [[nodiscard]] Pointer offset_pointer(Pointer pointer, s
 }
 
 using cuda::StreamAllocation;
+
+enum class MatrixAccess { input_output, output };
+
+// Adapts a valid strided view to the full pitched allocation required by cuSOLVER.
+// The caller owns the buffer lease and copies results back before releasing it.
+template <class S> class SolverMatrix {
+  public:
+    SolverMatrix(MatrixDescriptor<S> const& matrix, S* origin, cuda::Stream const& stream,
+                 MatrixAccess access = MatrixAccess::input_output)
+        : matrix_(matrix), origin_(origin), stream_(stream),
+          packed_(stream, matrix.has_full_columns() ? 0 : std::size_t(matrix.rows) * matrix.columns,
+                  matrix.data.buffer().device().capabilities().memory_pools_supported)
+    {
+      if (this->staged())
+      {
+        require_descriptor_range(matrix.data, required_elements(matrix));
+        if (access == MatrixAccess::input_output)
+          this->copy(packed_.data(), matrix.rows, origin, matrix.leading_dimension);
+      }
+    }
+
+    [[nodiscard]] bool staged() const { return packed_.data() != nullptr; }
+    [[nodiscard]] S* data() const { return this->staged() ? packed_.data() : origin_; }
+    [[nodiscard]] int ld() const { return this->staged() ? matrix_.rows : matrix_.leading_dimension; }
+
+    void copy_back() const requires (!std::is_const_v<S>)
+    {
+      if (this->staged()) this->copy(origin_, matrix_.leading_dimension, packed_.data(), matrix_.rows);
+    }
+
+  private:
+    using Value = std::remove_const_t<S>;
+    void copy(Value* dst, int dst_ld, Value const* src, int src_ld) const
+    {
+      cuda::check(cudaMemcpy2DAsync(dst, sizeof(Value) * dst_ld, src, sizeof(Value) * src_ld,
+                                    sizeof(Value) * matrix_.rows, matrix_.columns, cudaMemcpyDeviceToDevice,
+                                    stream_.native_handle()), "copy cuSOLVER matrix columns", stream_.device());
+    }
+
+    MatrixDescriptor<S> const& matrix_;
+    S* origin_;
+    cuda::Stream const& stream_;
+    StreamAllocation<Value> packed_;
+};
 
 } // namespace uni20::linalg::detail::cusolver_backend
