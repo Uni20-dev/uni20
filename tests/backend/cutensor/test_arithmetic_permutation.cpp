@@ -93,7 +93,7 @@ TYPED_TEST(ArithmeticPermutationScalars, UnitBetaAddsToUnscaledNonfiniteDestinat
     events.clear();
     transform_inplace(output, op, view);
     ASSERT_FALSE(events.empty());
-    EXPECT_EQ(events.back().selected_backend(), "cuda_reference");
+    EXPECT_EQ(events.back().selected_backend(), "cuda_tiling");
     auto got = to_host(output);
     EXPECT_EQ((got[1, 0]), expected);
     EXPECT_EQ((got[0, 1]), (host[0, 1]));
@@ -126,20 +126,20 @@ TEST_F(ArithmeticPermutation, IdentityCoefficientsPreserveBothComponents)
   EXPECT_EQ(try_kernel(CutensorBackend{}, identity, dst, src), KernelAttempt::unsupported_transform);
   std::vector<dispatch_diagnostics::event> events;
   dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
-  auto check = [&](auto operation) {
+  auto check = [&](auto backend, auto operation) {
     fill(output, S{19., -5.});
     events.clear();
     operation();
     ASSERT_FALSE(events.empty());
-    EXPECT_EQ(events.back().selected_backend(), "cuda_reference");
+    EXPECT_EQ(events.back().selected_backend(), backend.name);
     auto got = to_host(output);
     for (int i = 0; i < 2; ++i)
       for (int j = 0; j < 3; ++j)
         EXPECT_EQ((std::bit_cast<Bits>(got[j, i])), (std::bit_cast<Bits>(input[i, j])));
   };
-  check([&] { assign_transform(output, scale{1.}, view); });
-  check([&] { transform_inplace(output, identity.function, view); });
-  check([&] { copy(output, view); });
+  check(CudaTilingBackend{}, [&] { assign_transform(output, scale{1.}, view); });
+  check(CudaTilingBackend{}, [&] { transform_inplace(output, identity.function, view); });
+  check(CudaReferenceBackend{}, [&] { copy(output, view); });
 }
 
 template <class S> class ComplexArithmeticPermutation : public ArithmeticPermutation {};
@@ -171,7 +171,7 @@ TYPED_TEST(ComplexArithmeticPermutation, RealCoefficientsUseComponentwiseCudaAri
     events.clear();
     operation(output, view);
     ASSERT_FALSE(events.empty());
-    EXPECT_EQ(events.back().selected_backend(), "cuda_reference");
+    EXPECT_EQ(events.back().selected_backend(), "cuda_tiling");
     auto got = to_host(output);
     EXPECT_EQ((got[1, 0]), (host[1, 0]));
     EXPECT_EQ((got[0, 1]), (host[0, 1]));
@@ -218,7 +218,7 @@ TYPED_TEST(ComplexArithmeticPermutation, ComplexInfinityRecoveryDependsOnBackend
       events.clear();
       apply(out, device_in);
       ASSERT_FALSE(events.empty());
-      EXPECT_EQ(events.back().selected_backend(), permuted ? "cutensor" : "cuda_reference");
+      EXPECT_EQ(events.back().selected_backend(), permuted ? "cutensor" : "cuda_tiling");
       auto recovered = to_host(reference);
       auto got = to_host(out);
       for (int i = 0; i < 2; ++i)
@@ -227,8 +227,8 @@ TYPED_TEST(ComplexArithmeticPermutation, ComplexInfinityRecoveryDependsOnBackend
           S const expected = host[i, j];
           S const actual = got[i, j];
           EXPECT_EQ((recovered[i, j]), expected);
-          // cuTENSOR's plain complex product can yield two NaNs where Annex G recovers infinities.
-          if (permuted && std::isinf(expected.real()) && std::isnan(actual.real()) && std::isnan(actual.imag()))
+          // Optimized backends may use the plain complex product where Annex G recovers infinities.
+          if (std::isinf(expected.real()) && std::isnan(actual.real()) && std::isnan(actual.imag()))
             continue;
           EXPECT_EQ(actual, expected);
         }
@@ -271,10 +271,11 @@ TEST_F(ArithmeticPermutation, RunsOnOperandDeviceAndDeclinesMixedDevices)
   auto op = transform_inplace_op{axpby{2., 3.}};
   EXPECT_EQ(try_kernel(CutensorBackend{}, op, dst, src), KernelAttempt::incompatible_devices);
   EXPECT_EQ(try_kernel(CudaReferenceBackend{}, transform_op{scale{1.}}, dst, src), KernelAttempt::incompatible_devices);
+  EXPECT_EQ(try_kernel(CudaTilingBackend{}, op, dst, src), KernelAttempt::incompatible_devices);
   EXPECT_EQ((to_host(other)[1, 0]), 0.);
 }
 
-TEST_F(ArithmeticPermutation, SameOrderAndZeroInputFactorUseCudaReference)
+TEST_F(ArithmeticPermutation, SameOrderAndZeroInputFactorUseCudaTiling)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
   RowMajorTensor<double, 2> input(2, 2);
@@ -290,10 +291,10 @@ TEST_F(ArithmeticPermutation, SameOrderAndZeroInputFactorUseCudaReference)
   fill(output, 4.);
   transform_inplace(output, axpby{2., -3.}, device);
   ASSERT_FALSE(events.empty());
-  EXPECT_EQ(events.back().selected_backend(), "cuda_reference");
+  EXPECT_EQ(events.back().selected_backend(), "cuda_tiling");
   EXPECT_EQ((to_host(output)[1, 1]), -6.);
   assign_transform(output, scale{0.}, permute<1, 0>(device));
-  EXPECT_EQ(events.back().selected_backend(), "cuda_reference");
+  EXPECT_EQ(events.back().selected_backend(), "cuda_tiling");
   EXPECT_TRUE((std::isnan(to_host(output)[1, 0])));
 }
 } // namespace

@@ -6,6 +6,7 @@
 #if UNI20_BACKEND_CUSOLVER
 #include <uni20/linalg/async/self_adjoint_eigh.hpp>
 #include <uni20/linalg/async/svd.hpp>
+#include <uni20/linalg/ops/lq.hpp>
 #endif
 
 #include <gtest/gtest.h>
@@ -84,6 +85,32 @@ TEST_F(CudaKernelAdmission, PublicReferenceTransformAndReductionWaitForOperandPo
   EXPECT_EQ(scalar.get_wait(scheduler), 1);
 }
 
+TEST_F(CudaKernelAdmission, TiledCopyAndScaleWaitForOperandPool)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  auto& resources = runtime.device_resources(0);
+  RowMajorTensor<double, 2> host(2, 3);
+  host[1, 2] = -7;
+  auto source = to_device(host, resources);
+  CudaMatrix<double> copied(uninitialized, resources, 2, 3), scaled(uninitialized, resources, 2, 3);
+  auto in = mdspec_of(std::as_const(source));
+  auto first = mdspec_of(copied);
+  auto second = mdspec_of(scaled);
+  async::DebugCudaScheduler scheduler;
+  async::ScopedScheduler scoped(&scheduler);
+  auto held = resources.streams().acquire();
+  async::Async<bool> copy_done, scale_done;
+  async::schedule(dispatch_and_signal(copy_done.write(), CudaTilingBackend{}, copy_op{}, first, in));
+  async::schedule(dispatch_and_signal(scale_done.write(), CudaTilingBackend{}, transform_op{scale{2.}}, second, in));
+  check_progress(scheduler);
+  EXPECT_EQ(scheduler.external_waits(), 2U);
+  held = {};
+  EXPECT_TRUE(copy_done.get_wait(scheduler));
+  EXPECT_TRUE(scale_done.get_wait(scheduler));
+  EXPECT_EQ((to_host(copied)[1, 2]), -7.);
+  EXPECT_EQ((to_host(scaled)[1, 2]), -14.);
+}
+
 TEST_F(CudaKernelAdmission, DirectProductResizeAndFreshProductUseCallerPool)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
@@ -119,6 +146,30 @@ TEST_F(CudaKernelAdmission, DirectProductResizeAndFreshProductUseCallerPool)
 }
 
 #if UNI20_BACKEND_CUSOLVER
+TEST_F(CudaKernelAdmission, ReducedLqWaitsBeforeTransposingItsWorkspace)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  auto& resources = runtime.device_resources(0);
+  DenseMatrix<double> host(1, 2);
+  host[0, 0] = 3.;
+  host[0, 1] = 4.;
+  auto work = to_device(host, resources);
+  CudaMatrix<double> l(uninitialized, resources, 1, 1), q(uninitialized, resources, 1, 2);
+  auto left = mdspec_of(l), basis = mdspec_of(q), a = mdspec_of(work);
+  async::DebugCudaScheduler scheduler;
+  async::ScopedScheduler scoped(&scheduler);
+  auto held = resources.streams().acquire();
+  async::Async<bool> done;
+  async::schedule(dispatch_and_signal(done.write(), CusolverBackend{}, lq_op{}, left, basis, a));
+  check_progress(scheduler);
+  EXPECT_EQ(scheduler.external_waits(), 1U);
+  held = {};
+  EXPECT_TRUE(done.get_wait(scheduler));
+  auto factor = to_host(l), rows = to_host(q);
+  EXPECT_DOUBLE_EQ((factor[0, 0] * rows[0, 0]), 3.);
+  EXPECT_DOUBLE_EQ((factor[0, 0] * rows[0, 1]), 4.);
+}
+
 TEST_F(CudaKernelAdmission, CusolverWaitsForHandleBeforeReservingAnAvailableStream)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});

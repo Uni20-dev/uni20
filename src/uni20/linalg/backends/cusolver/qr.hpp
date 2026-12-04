@@ -1,16 +1,16 @@
 #pragma once
 
+#include "qr_routines.hpp"
 #include "qr_upper.hpp"
 #include <algorithm>
 #include <array>
-#include <uni20/linalg/backends/cusolver/workspace.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 
 namespace uni20::linalg::detail::cusolver_backend
 {
 // Full QR saves the upper trapezoid before orgqr overwrites it. Q-only needs neither output copy.
-template <CusolverRealScalar R, class SaveR, class SaveQ>
+template <QrScalar R, class SaveR, class SaveQ>
 void form_q(MatrixDescriptor<R> const& a, cusolver::ExecutionLease& execution, R* origin, SaveR save_r, SaveQ save_q)
 {
   auto& resources = a.data.buffer().resources();
@@ -23,19 +23,25 @@ void form_q(MatrixDescriptor<R> const& a, cusolver::ExecutionLease& execution, R
   auto const m = a.rows, n = a.columns, k = std::min(m, n), ld = operand.ld();
   bool const pools = resources.device().capabilities().memory_pools_supported;
   StreamAllocation<R> tau(stream, k, pools);
-  constexpr auto geqrf_size = real_routine<R, cusolverDnSgeqrf_bufferSize, cusolverDnDgeqrf_bufferSize>;
-  constexpr auto orgqr_size = real_routine<R, cusolverDnSorgqr_bufferSize, cusolverDnDorgqr_bufferSize>;
-  constexpr auto geqrf = real_routine<R, cusolverDnSgeqrf, cusolverDnDgeqrf>;
-  constexpr auto orgqr = real_routine<R, cusolverDnSorgqr, cusolverDnDorgqr>;
+  constexpr auto geqrf_size = qr_routine<R, cusolverDnSgeqrf_bufferSize, cusolverDnDgeqrf_bufferSize,
+                                         cusolverDnCgeqrf_bufferSize, cusolverDnZgeqrf_bufferSize>;
+  constexpr auto orgqr_size = qr_routine<R, cusolverDnSorgqr_bufferSize, cusolverDnDorgqr_bufferSize,
+                                         cusolverDnCungqr_bufferSize, cusolverDnZungqr_bufferSize>;
+  constexpr auto geqrf = qr_routine<R, cusolverDnSgeqrf, cusolverDnDgeqrf, cusolverDnCgeqrf, cusolverDnZgeqrf>;
+  constexpr auto orgqr = qr_routine<R, cusolverDnSorgqr, cusolverDnDorgqr, cusolverDnCungqr, cusolverDnZungqr>;
   int first{}, second{};
-  cusolver::check(geqrf_size(handle, m, n, matrix, ld, &first), "geqrf_bufferSize", device);
-  cusolver::check(orgqr_size(handle, m, k, k, matrix, ld, tau.data(), &second), "orgqr_bufferSize", device);
+  cusolver::check(geqrf_size(handle, m, n, qr_native(matrix), ld, &first), "geqrf_bufferSize", device);
+  cusolver::check(orgqr_size(handle, m, k, k, qr_native(matrix), ld, qr_native(tau.data()), &second),
+                  "orgqr_bufferSize", device);
   StreamAllocation<R> work(stream, std::max(first, second), pools);
   StreamAllocation<int> info(stream, 2, pools);
-  cusolver::check(geqrf(handle, m, n, matrix, ld, tau.data(), work.data(), first, info.data()), "geqrf", device);
+  cusolver::check(
+      geqrf(handle, m, n, qr_native(matrix), ld, qr_native(tau.data()), qr_native(work.data()), first, info.data()),
+      "geqrf", device);
   save_r(matrix, ld);
-  cusolver::check(orgqr(handle, m, k, k, matrix, ld, tau.data(), work.data(), second, info.data() + 1), "orgqr",
-                  device);
+  cusolver::check(orgqr(handle, m, k, k, qr_native(matrix), ld, qr_native(tau.data()), qr_native(work.data()), second,
+                        info.data() + 1),
+                  "orgqr", device);
   save_q(matrix, ld);
   operand.copy_back();
   int status[2]{};
@@ -50,7 +56,7 @@ namespace uni20::linalg
 {
 template <class A>
 concept CusolverQrMatrix =
-    MutableRankedStridedMdspecLike<A, 2> && detail::cusolver_backend::CusolverRealScalar<typename A::element_type> &&
+    MutableRankedStridedMdspecLike<A, 2> && detail::cusolver_backend::QrScalar<typename A::element_type> &&
     detail::cusolver_backend::RawWritableCudaMdspec<A, typename A::element_type, 2>;
 
 template <CusolverQrMatrix A> consteval auto kernel_accepts_types(CusolverBackend, orthonormal_basis_op, A&)
@@ -85,21 +91,32 @@ consteval auto kernel_accepts_types(CusolverBackend, qr_op, Q&, R&, A&)
   return kernel_types_maybe;
 }
 
-template <class Admission, class Q, class R, class A>
-typename Admission::result_type prepare_kernel(Admission admission, CusolverBackend, qr_op, Q& q, R& r, A& work)
+template <class L, class Q, class A>
+  requires CusolverQrOperands<Q, L, A>
+consteval auto kernel_accepts_types(CusolverBackend, lq_op, L&, Q&, A&)
 {
-  using namespace detail::cusolver_backend;
+  return kernel_types_maybe;
+}
+
+namespace detail::cusolver_backend
+{
+template <bool Transpose, class Admission, class Q, class R, class A>
+typename Admission::result_type prepare_reduced_qr(Admission admission, Q& q, R& r, A& work)
+{
   using S = typename A::value_type;
   auto const k = std::min(work.extent(0), work.extent(1));
-  CHECK_EQUAL(q.extent(0), work.extent(0));
-  CHECK_EQUAL(q.extent(1), k);
-  CHECK_EQUAL(r.extent(0), k);
-  CHECK_EQUAL(r.extent(1), work.extent(1));
+  constexpr int row = Transpose ? 1 : 0, col = 1 - row;
+  CHECK_EQUAL(q.extent(row), work.extent(row));
+  CHECK_EQUAL(q.extent(col), k);
+  CHECK_EQUAL(r.extent(row), k);
+  CHECK_EQUAL(r.extent(col), work.extent(col));
   if (k == 0) return admission.complete(KernelAttempt::success);
   auto a = try_matrix_descriptor(work);
   auto qd = try_matrix_descriptor(q);
   auto rd = try_matrix_descriptor(r);
   if (!a || !qd || !rd) return admission.complete(KernelAttempt::unsupported_layout);
+  if constexpr (Transpose)
+    require_descriptor_range(a->data, required_elements(*a)); // LQ transposes into compact provider workspace.
   auto& ab = a->data.buffer();
   auto& qb = qd->data.buffer();
   auto& rb = rd->data.buffer();
@@ -126,20 +143,50 @@ typename Admission::result_type prepare_kernel(Admission admission, CusolverBack
     S* matrix = acquire(a);
     S* qp = acquire(qd);
     S* rp = acquire(rd);
-    form_q(
-        a, execution, matrix,
-        [&](S const* packed, int ld) {
-          copy_upper_trapezoid(rp, rd.leading_dimension, packed, ld, rd.rows, rd.columns, stream.native_handle(),
-                               device);
-        },
-        [&](S const* basis, int ld) {
-          cuda::check(cudaMemcpy2DAsync(qp, sizeof(S) * qd.leading_dimension, basis, sizeof(S) * ld,
-                                        sizeof(S) * qd.rows, qd.columns, cudaMemcpyDeviceToDevice,
-                                        stream.native_handle()),
-                      "copy reduced QR basis", device);
-        });
+    auto copy_factor = [&](S* out, MatrixDescriptor<S> const& dest, S const* in, int ld, FactorCopy mode) {
+      using Real = make_real_t<S>;
+      copy_qr_factor<Complex<S> ? 2 : 1>(reinterpret_cast<Real*>(out), dest.leading_dimension,
+                                         reinterpret_cast<Real const*>(in), ld, dest.rows, dest.columns, mode,
+                                         stream.native_handle(), device);
+    };
+    if constexpr (Transpose)
+    {
+      // A^T = Q_t R_t gives A = R_t^T Q_t^T, including for complex A.
+      MatrixDescriptor<S> at{a.data, a.columns, a.rows, a.columns};
+      StreamAllocation<S> scratch(stream, required_elements(at),
+                                  a.data.buffer().device().capabilities().memory_pools_supported);
+      copy_factor(scratch.data(), at, matrix, a.leading_dimension, FactorCopy::transpose);
+      form_q(
+          at, execution, scratch.data(),
+          [&](S const* packed, int ld) { copy_factor(rp, rd, packed, ld, FactorCopy::transpose_upper); },
+          [&](S const* basis, int ld) { copy_factor(qp, qd, basis, ld, FactorCopy::transpose); });
+    }
+    else
+    {
+      form_q(
+          a, execution, matrix, [&](S const* packed, int ld) { copy_factor(rp, rd, packed, ld, FactorCopy::upper); },
+          [&](S const* basis, int ld) {
+            cuda::check(cudaMemcpy2DAsync(qp, sizeof(S) * qd.leading_dimension, basis, sizeof(S) * ld,
+                                          sizeof(S) * qd.rows, qd.columns, cudaMemcpyDeviceToDevice,
+                                          stream.native_handle()),
+                        "copy reduced QR basis", device);
+          });
+    }
     for (auto& write : writes)
       if (write) write->release_after_synchronization();
   });
+}
+} // namespace detail::cusolver_backend
+
+template <class Admission, class Q, class R, class A>
+typename Admission::result_type prepare_kernel(Admission admission, CusolverBackend, qr_op, Q& q, R& r, A& work)
+{
+  return detail::cusolver_backend::prepare_reduced_qr<false>(admission, q, r, work);
+}
+
+template <class Admission, class L, class Q, class A>
+typename Admission::result_type prepare_kernel(Admission admission, CusolverBackend, lq_op, L& l, Q& q, A& work)
+{
+  return detail::cusolver_backend::prepare_reduced_qr<true>(admission, q, l, work);
 }
 } // namespace uni20::linalg

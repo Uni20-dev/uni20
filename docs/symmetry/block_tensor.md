@@ -478,6 +478,13 @@ disjoint. Persistent and temporary tensors may therefore choose packed or
 separate allocation independently of whether their operations use scheduler
 batches.
 
+For `inner_product_host` and `norm_host`, the parallel policy computes indexed
+block partials and then folds them in key or storage-ordinal order. Worker
+completion order cannot change that fold. Individual block kernels inherit
+their numerical provider. Compatible packed CUDA operands can use a single
+cuBLAS reduction directly, so concurrent streams can affect the result.
+[CUDA provider replay settings](../architecture/reproducibility.md)
+
 The first per-block async lowering uses `AsyncSeparateSparseBlockStorage`. The
 planner still produces a symmetry-keyed logical worklist, then storage lowering
 binds each item to stable input and output ordinals. Rank-two dense blocks lower

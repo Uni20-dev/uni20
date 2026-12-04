@@ -9,8 +9,10 @@
 #include "common.hpp"
 
 #include <uni20/backend/blas/blas_int.hpp>
+#include <uni20/backend/lapack/geev_conjugate_pair.hpp>
 #include <uni20/backend/lapack/lapack.hpp>
 #include <uni20/common/trace.hpp>
+#include <uni20/core/math.hpp>
 #include <uni20/core/scalar_concepts.hpp>
 #include <uni20/linalg/blas/mdspan_matrix.hpp>
 #include <uni20/linalg/dispatch.hpp>
@@ -126,17 +128,8 @@ KernelAttempt try_nonsymmetric_eigen(nonsymmetric_eigen_op const& op, MatrixMdsp
 
     for (std::size_t col = 0; col < n; ++col)
     {
-      if (wi[col] == real_type{})
+      if (col + 1 < n && lapack::detail::is_geev_conjugate_pair(eigenvalues[col], eigenvalues[col + 1]))
       {
-        for (std::size_t row = 0; row < n; ++row)
-        {
-          right_eigenvectors[static_cast<index_type>(row), static_cast<index_type>(col)] =
-              complex_type{vr[row + col * n], real_type{}};
-        }
-      }
-      else if (wi[col] > real_type{})
-      {
-        CHECK(col + 1 < n, "LAPACK geev returned an incomplete conjugate eigenvector pair");
         for (std::size_t row = 0; row < n; ++row)
         {
           complex_type const value{vr[row + col * n], vr[row + (col + 1) * n]};
@@ -147,7 +140,12 @@ KernelAttempt try_nonsymmetric_eigen(nonsymmetric_eigen_op const& op, MatrixMdsp
       }
       else
       {
-        PANIC("LAPACK geev returned an unpaired negative-imaginary eigenvalue", col, wi[col]);
+        CHECK(wi[col] == real_type{}, "LAPACK geev returned an unpaired complex eigenvalue", col, wi[col]);
+        for (std::size_t row = 0; row < n; ++row)
+        {
+          right_eigenvectors[static_cast<index_type>(row), static_cast<index_type>(col)] =
+              complex_type{vr[row + col * n], real_type{}};
+        }
       }
     }
   }

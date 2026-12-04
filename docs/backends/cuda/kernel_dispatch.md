@@ -57,7 +57,7 @@ notation. Reference kernels use the default infinity handling of
 [`cuda::std::complex`](https://nvidia.github.io/cccl/unstable/libcudacxx/standard_api/numerics_library/complex.html).
 
 The reference backend is currently the only Uni20 CUDA backend with this
-guarantee. cuTENSOR, cuBLAS and cuSOLVER may use the plain complex product,
+guarantee. Tiled arithmetic, cuTENSOR, cuBLAS and cuSOLVER may use the plain complex product,
 which can give `(NaN, NaN)` for the same inputs. When an algorithm depends on
 recovery, select the reference backend explicitly for an operation it supports.
 
@@ -65,8 +65,6 @@ recovery, select the reference backend explicitly for an operation it supports.
 uni20::assign_transform(uni20::linalg::CudaReferenceBackend{}, out,
                         uni20::linalg::scale{alpha}, view);
 ```
-
-A future optimized CUDA backend could offer the same guarantee.
 
 ## Summary
 
@@ -510,6 +508,29 @@ allocation identity and offset so the backend can order access, but the kernel
 receives the acquired pointer and the relevant execution metadata. Future file,
 MPI, or staged descriptors likewise remain in the control plane unless a
 specific kernel ABI requires lowered descriptor state.
+
+For a same-type copy between raw affine views on one CUDA device,
+`CudaTilingBackend` selects the source and destination axes with smallest
+absolute strides. When they differ, each block reads along the source axis into
+a padded 32-by-32 shared-memory tile and writes along the destination axis.
+When they coincide, independent runs share a 256-thread block. The number of
+lanes per run rounds its length up to a power of two, capped at 256. Contiguous
+matching-order copies use one device-to-device transfer. Reversed axes and
+interior descriptor offsets retain the mapping's logical origin. A scalar
+visits one element and an empty view submits no work.
+
+The CUDA storage selector can prefer reference copy for a forward-strided small
+transpose (both tile axes at most 16) or a short common run (at most 32 lanes,
+with padding or at most 4096 elements). The latter requires an outer plane.
+These preferences reflect TTGT measurements on GV100 and SM 120. Explicit
+`CudaTilingBackend{}` continues to submit the tiled operation. Signed mappings
+remain eligible for tiled execution.
+
+The same traversal accepts `scale`, `add_scaled` and `axpby` for FP32, FP64
+and their complex types. Unit alpha and zero beta select the byte copy.
+Zero beta skips the old destination and unit beta adds to it directly.
+cuTENSOR has first choice for eligible arithmetic permutations. The tiled
+backend precedes the reference backend for the remaining supported operations.
 
 The precompiled CUDA reference copy backend currently uses these lowering forms:
 

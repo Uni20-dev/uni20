@@ -50,11 +50,29 @@ struct CusolverBackend
     friend constexpr bool operator==(CusolverBackend const&, CusolverBackend const&) = default;
 };
 
+/// \brief CUDA shared-memory tiled copy and arithmetic permutation kernels.
+struct CudaTilingBackend
+{
+    /// Storage defaults may defer short packing copies to the reference backend.
+    bool use_copy_crossover = false;
+    static constexpr std::string_view name = "cuda_tiling";
+    friend constexpr bool operator==(CudaTilingBackend const&, CudaTilingBackend const&) = default;
+};
+
 /// \brief Backend value for generic CUDA runtime kernels and transfers.
 struct CudaReferenceBackend
 {
     static constexpr std::string_view name = "cuda_reference";
     friend constexpr bool operator==(CudaReferenceBackend const&, CudaReferenceBackend const&) = default;
+};
+
+/// \brief Backend for tiled, scheduler-parallel permutations on host storage.
+struct CpuTilingBackend
+{
+    /// Storage defaults may defer short packing copies to the reference backend.
+    bool use_copy_crossover = false;
+    static constexpr std::string_view name = "cpu_tiling";
+    friend constexpr bool operator==(CpuTilingBackend const&, CpuTilingBackend const&) = default;
 };
 
 /// \brief Backend value for the reference host CPU dense linalg oracle.
