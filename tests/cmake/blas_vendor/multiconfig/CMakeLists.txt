@@ -21,9 +21,12 @@ endif()
 
 # A parent can choose a list of link items per configuration. Only the
 # unconditional neighbors should contribute to configure-time detection.
+# MKL::core follows the inner expression but still belongs to the Debug list.
+add_library(MKL::core UNKNOWN IMPORTED)
+set_target_properties(MKL::core PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT_BINARY_DIR}/libmkl_core.a")
 set_property(TARGET BLAS::BLAS PROPERTY INTERFACE_LINK_LIBRARIES
   -lm
-  "$<$<CONFIG:Debug>:$<1:-lmkl_intel_lp64;-lmkl_sequential>;-lmkl_core>"
+  "$<$<CONFIG:Debug>:$<1:-lmkl_intel_lp64;-lmkl_sequential>;MKL::core;-pthread>"
   "$<$<CONFIG:Release>:-pthread;${CMAKE_CURRENT_BINARY_DIR}/libopenblas.a>"
   -ldl)
 detect_blas_vendor()
