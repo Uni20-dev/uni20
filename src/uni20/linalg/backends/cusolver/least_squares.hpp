@@ -99,9 +99,9 @@ LeastSquaresInfo solve_least_squares(cusolver::ExecutionLease& execution, bool p
     auto blas = execution.handle().blas_handle(stream);
     S one{1};
     constexpr auto trsm = qr_routine<S, cublasStrsm, cublasDtrsm, cublasCtrsm, cublasZtrsm>;
-    cublas::check(trsm(blas, CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER, CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, n, nrhs,
-                       qr_native(&one), qr_native(qr.data()), m, qr_native(solution), m),
-                  "trsm", device);
+    uni20::cublas::check(trsm(blas, CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_UPPER, CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, n,
+                              nrhs, qr_native(&one), qr_native(qr.data()), m, qr_native(solution), m),
+                         "trsm", device);
     if (inspect(solution, n, nrhs, m).nonfinite) return {.status = LeastSquaresStatus::nonfinite_result};
 
     copy_columns(error.data(), m, bp, b.leading_dimension, m, nrhs, stream);
@@ -113,8 +113,8 @@ LeastSquaresInfo solve_least_squares(cusolver::ExecutionLease& execution, bool p
       ap = qr.data();
       lda = m;
     }
-    cublas::detail::gemm_call(blas, CUBLAS_OP_N, CUBLAS_OP_N, m, nrhs, n, one, ap, lda, solution, m, S{-1},
-                              error.data(), m, device);
+    uni20::cublas::detail::gemm_call(blas, CUBLAS_OP_N, CUBLAS_OP_N, m, nrhs, n, one, ap, lda, solution, m, S{-1},
+                                     error.data(), m, device);
     residual = error.data();
     ldr = m;
   }
