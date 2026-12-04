@@ -363,7 +363,16 @@ KernelAttempt::unsupported_transform
 KernelAttempt::incompatible_devices
 KernelAttempt::unavailable
 KernelAttempt::insufficient_resources
+KernelAttempt::api_version_too_old
+KernelAttempt::failed_correctness_probe
 ```
+
+Use `api_version_too_old` when a known provider version requirement excludes the operation.
+Use `failed_correctness_probe` when the configured routine failed a numerical or
+representation check for the requested mode. An absent symbol or an untested
+configuration alone does not establish either reason. For example, a BLAS matrix
+copy can qualify for copy and fail the bit-exact transpose probe. A batched BLAS
+operation that completes through its prepared GEMM loop returns `success`.
 
 Every value other than `success` is a clean decline. A decline must preserve inputs
 and fixed or update outputs, submit no work, and publish no result. When the operation
@@ -641,7 +650,11 @@ symmetry-typed operation must not silently fall through to a dense implementatio
 ## Diagnostics
 
 Backends and operation tags provide static names so diagnostics can report the ordered
-walk.
+walk. A backend can specialize `kernel_api_version_requirement<Backend, Operation>`
+with a `constexpr std::string_view` naming the required and configured provider API
+versions. The failure report and opt-in diagnostics include this text when that
+backend returns `api_version_too_old`. The dispatch walk itself only returns and
+compares `KernelAttempt` values.
 
 A failed dispatch records, for each configured backend:
 

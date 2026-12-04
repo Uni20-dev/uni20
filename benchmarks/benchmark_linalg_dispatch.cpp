@@ -87,6 +87,27 @@ void CpuGemmDispatch(benchmark::State& state)
   set_gemm_work(state);
 }
 
+#if UNI20_BACKEND_BLAS
+// With K = 0 the BLAS candidate declines and CPU GEMM scales a single output.
+void GemmDispatchAfterDecline(benchmark::State& state)
+{
+  using namespace uni20::linalg;
+  tensor_type c(1, 1), a(1, 0), b(0, 1);
+  auto output = c.mdspan();
+  auto lhs = std::as_const(a).mdspan();
+  auto rhs = std::as_const(b).mdspan();
+  auto backends = backend_list{BlasBackend{}, CpuReferenceBackend{}};
+  dispatch_diagnostics::reset_sink();
+
+  for ([[maybe_unused]] auto _ : state)
+  {
+    dispatch_kernel(backends, gemm_op{}, output, 1.0, lhs, rhs, 0.0);
+    benchmark::ClobberMemory();
+  }
+  state.SetItemsProcessed(state.iterations());
+}
+#endif
+
 void TensorAssignProduct(benchmark::State& state)
 {
   GemmOperands operands(static_cast<std::size_t>(state.range(0)));
@@ -114,3 +135,7 @@ void register_tiny_gemm_sizes(benchmark::internal::Benchmark* benchmark)
 BENCHMARK(CpuGemmTryKernel)->Apply(register_tiny_gemm_sizes);
 BENCHMARK(CpuGemmDispatch)->Apply(register_tiny_gemm_sizes);
 BENCHMARK(TensorAssignProduct)->Apply(register_tiny_gemm_sizes);
+
+#if UNI20_BACKEND_BLAS
+BENCHMARK(GemmDispatchAfterDecline);
+#endif
