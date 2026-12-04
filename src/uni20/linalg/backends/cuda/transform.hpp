@@ -594,20 +594,21 @@ consteval auto kernel_accepts_types(CudaReferenceBackend, transform_op<multiply_
     return kernel_types_no;
 }
 
-template <class Out, class X, class Y, class Z>
-KernelAttempt try_kernel(CudaReferenceBackend, transform_op<multiply_add> const&, Out& out, X& x, Y& y, Z& z)
+template <class Admission, class Out, class X, class Y, class Z>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend,
+                                               transform_op<multiply_add> const&, Out& out, X& x, Y& y, Z& z)
 {
   using namespace detail::cuda_reference;
   using S = transform_scalar_t<Out>;
   auto plan =
       prepare_overwrite_transform(OverwriteTransformPlan<S, 3, elementwise_arithmetic_maximum_rank>{}, out, x, y, z);
-  if (!kernel_attempt_succeeded(plan.attempt)) return plan.attempt;
-  execute_overwrite_transform(plan, [&](S* dest, auto const& inputs, cudaStream_t stream, int device) {
-    plan.elementwise_plan.visit([&](auto const& strides) {
-      enqueue_elementwise_multiply_add(dest, inputs[0], inputs[1], inputs[2], strides, stream, device);
+  return admit_transform(admission, std::move(plan), [](auto const& prepared, cuda::Stream const& lease) {
+    execute_overwrite_transform(prepared, lease, [&](S* dest, auto const& inputs, cudaStream_t stream, int device) {
+      prepared.elementwise_plan.visit([&](auto const& strides) {
+        enqueue_elementwise_multiply_add(dest, inputs[0], inputs[1], inputs[2], strides, stream, device);
+      });
     });
   });
-  return KernelAttempt::success;
 }
 
 /// \brief Report CUDA eligibility for in-place scaling.

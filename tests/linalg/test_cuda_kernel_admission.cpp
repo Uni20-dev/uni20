@@ -63,7 +63,7 @@ TEST_F(CudaKernelAdmission, PublicReferenceTransformAndReductionWaitForOperandPo
   async::ScopedScheduler scoped(&scheduler);
   auto held = resources.streams().acquire();
   assign_transform(CudaReferenceBackend{}, output, scale{4.0}, input);
-  assign_transform(CudaReferenceBackend{}, fresh, scale{-2.0}, input);
+  assign_transform(CudaReferenceBackend{}, fresh, multiply_add{}, input, input, input);
   auto sum = sum_host(CudaReferenceBackend{}, input);
   auto out = output.read();
   auto allocated = fresh.read();
@@ -79,7 +79,8 @@ TEST_F(CudaKernelAdmission, PublicReferenceTransformAndReductionWaitForOperandPo
   auto const& new_tensor = allocated.get_wait(scheduler);
   EXPECT_EQ(&new_tensor.storage().resources(), &resources);
   auto new_values = to_host(new_tensor);
-  EXPECT_EQ(new_values[1], 4);
+  EXPECT_EQ(new_values[0], 12);
+  EXPECT_EQ(new_values[1], 2);
   EXPECT_EQ(scalar.get_wait(scheduler), 1);
 }
 
