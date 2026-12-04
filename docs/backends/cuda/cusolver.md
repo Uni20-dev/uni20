@@ -10,12 +10,12 @@ The generic host-execution and dispatch contract is defined in
 [CUDA Kernel Dispatch and Device Scheduling](kernel_dispatch.md). This note
 keeps the cuSOLVER-specific consequences.
 
-A user matrix passed directly to cuSOLVER must have storage for every pitched
-column, including the padding after the last column. The available range starts
-at the view's element offset. Direct QR, exact SVD and self-adjoint eigenvalue
-kernels decline a layout that lacks this padding. Outputs written by Uni20's
-logical copies, including reduced QR factors and selected eigenvectors, may end
-at the last logical element.
+cuSOLVER accepts a direct user matrix when its storage, starting at the view
+offset, covers every pitched column including the final padding. A valid
+column-major view ending at its last logical element may be shorter. QR, exact
+SVD and self-adjoint eigensystems stage each such operand independently in
+compact same-device storage on the execution stream. In-place results and
+output factors are copied back column by column, preserving neighboring elements.
 
 ## Primary References
 

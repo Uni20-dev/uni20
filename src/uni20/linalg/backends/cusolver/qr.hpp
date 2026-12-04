@@ -11,14 +11,16 @@ namespace uni20::linalg::detail::cusolver_backend
 {
 // Full QR saves the upper trapezoid before orgqr overwrites it. Q-only needs neither output copy.
 template <QrScalar R, class SaveR, class SaveQ>
-void form_q(MatrixDescriptor<R> const& a, cusolver::ExecutionLease& execution, R* matrix, SaveR save_r, SaveQ save_q)
+void form_q(MatrixDescriptor<R> const& a, cusolver::ExecutionLease& execution, R* origin, SaveR save_r, SaveQ save_q)
 {
   auto& resources = a.data.buffer().resources();
   int const device = resources.device().ordinal();
   cuda::ScopedDevice guard(device);
   auto const& stream = execution.stream();
   auto handle = execution.handle().native_handle();
-  auto const m = a.rows, n = a.columns, k = std::min(m, n), ld = a.leading_dimension;
+  SolverMatrix operand(a, origin, stream);
+  auto* matrix = operand.data();
+  auto const m = a.rows, n = a.columns, k = std::min(m, n), ld = operand.ld();
   bool const pools = resources.device().capabilities().memory_pools_supported;
   StreamAllocation<R> tau(stream, k, pools);
   constexpr auto geqrf_size = qr_routine<R, cusolverDnSgeqrf_bufferSize, cusolverDnDgeqrf_bufferSize,
@@ -36,11 +38,12 @@ void form_q(MatrixDescriptor<R> const& a, cusolver::ExecutionLease& execution, R
   cusolver::check(
       geqrf(handle, m, n, qr_native(matrix), ld, qr_native(tau.data()), qr_native(work.data()), first, info.data()),
       "geqrf", device);
-  save_r(matrix);
+  save_r(matrix, ld);
   cusolver::check(orgqr(handle, m, k, k, qr_native(matrix), ld, qr_native(tau.data()), qr_native(work.data()), second,
                         info.data() + 1),
                   "orgqr", device);
-  save_q(matrix);
+  save_q(matrix, ld);
+  operand.copy_back();
   int status[2]{};
   cuda::check(cudaMemcpyAsync(status, info.data(), sizeof(status), cudaMemcpyDeviceToHost, stream.native_handle()),
               "copy QR status", device);
@@ -66,11 +69,11 @@ template <class A> KernelAttempt try_kernel(CusolverBackend, orthonormal_basis_o
   using namespace detail::cusolver_backend;
   if (work.extent(0) < work.extent(1)) return KernelAttempt::unsupported_shape;
   if (work.extent(1) == 0) return KernelAttempt::success;
-  auto a = try_solver_matrix_descriptor(work);
+  auto a = try_matrix_descriptor(work);
   if (!a) return KernelAttempt::unsupported_layout;
   auto execution = cusolver::execution_pool(a->data.buffer().resources()).acquire();
   auto access = a->data.buffer().write_synchronized_with(execution.stream());
-  form_q(*a, execution, offset_pointer(access.data(), a->data.element_offset()), [](auto*) {}, [](auto*) {});
+  form_q(*a, execution, offset_pointer(access.data(), a->data.element_offset()), [](auto*, int) {}, [](auto*, int) {});
   access.release_after_synchronization();
   return KernelAttempt::success;
 }
@@ -113,8 +116,6 @@ template <bool Transpose, class Q, class R, class A> KernelAttempt reduced_qr(Q&
   if (!a || !qd || !rd) return KernelAttempt::unsupported_layout;
   if constexpr (Transpose)
     require_descriptor_range(a->data, required_elements(*a)); // LQ transposes into compact provider workspace.
-  else if (!a->has_full_columns())
-    return KernelAttempt::unsupported_layout;
   auto& ab = a->data.buffer();
   auto& qb = qd->data.buffer();
   auto& rb = rd->data.buffer();
@@ -154,16 +155,16 @@ template <bool Transpose, class Q, class R, class A> KernelAttempt reduced_qr(Q&
     copy_factor(scratch.data(), at, matrix, a->leading_dimension, FactorCopy::transpose);
     form_q(
         at, execution, scratch.data(),
-        [&](S const* packed) { copy_factor(rp, *rd, packed, at.leading_dimension, FactorCopy::transpose_upper); },
-        [&](S const* basis) { copy_factor(qp, *qd, basis, at.leading_dimension, FactorCopy::transpose); });
+        [&](S const* packed, int ld) { copy_factor(rp, *rd, packed, ld, FactorCopy::transpose_upper); },
+        [&](S const* basis, int ld) { copy_factor(qp, *qd, basis, ld, FactorCopy::transpose); });
   }
   else
   {
     form_q(
         *a, execution, matrix,
-        [&](S const* packed) { copy_factor(rp, *rd, packed, a->leading_dimension, FactorCopy::upper); },
-        [&](S const* basis) {
-          cuda::check(cudaMemcpy2DAsync(qp, sizeof(S) * qd->leading_dimension, basis, sizeof(S) * a->leading_dimension,
+        [&](S const* packed, int ld) { copy_factor(rp, *rd, packed, ld, FactorCopy::upper); },
+        [&](S const* basis, int ld) {
+          cuda::check(cudaMemcpy2DAsync(qp, sizeof(S) * qd->leading_dimension, basis, sizeof(S) * ld,
                                         sizeof(S) * qd->rows, qd->columns, cudaMemcpyDeviceToDevice,
                                         stream.native_handle()),
                       "copy reduced QR basis", device);

@@ -10,41 +10,70 @@ namespace
 using namespace uni20;
 using namespace uni20::linalg;
 
-TEST(CusolverPaddedMatrices, DirectOperandsRequireTheLastColumnsPadding)
+TEST(CusolverPaddedMatrices, TightSubmatricesMatchCompactDecompositionsAndPreservePadding)
 {
   int devices{};
   if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
   auto& resources = runtime.device_resources(0);
-  Tensor<double, 1> seed(15);
-  std::fill_n(seed.storage().data(), seed.size(), 7.0);
-  auto storage = to_device(seed, resources);
-  auto tight = cusolver_test::padded_square(storage, 5, 2);
-  auto full = cusolver_test::padded_square(storage, 5, 0);
-  CudaMatrix<double> a(resources, 3, 3), q(resources, 3, 3), r(resources, 3, 3);
-  CudaTensor<double, 1> w(resources, 3);
-  auto ad = a.mdspec(), qd = q.mdspec(), rd = r.mdspec();
-  auto wd = w.mdspec();
   auto const backend = CusolverBackend{};
-  auto const declined = KernelAttempt::unsupported_layout;
 
-  EXPECT_EQ(try_kernel(backend, orthonormal_basis_op{}, tight), declined);
-  EXPECT_EQ(try_kernel(backend, qr_op{}, qd, rd, tight), declined);
-  EXPECT_EQ(try_kernel(backend, self_adjoint_eigh_op{}, wd, tight), declined);
-  auto const selected = selected_self_adjoint_eigh_op{.indices = {0, 3}};
-  EXPECT_EQ(try_kernel(backend, selected, wd, qd, tight), declined);
-  EXPECT_EQ(try_kernel(backend, singular_values_op{}, wd, tight), declined);
-  EXPECT_EQ(try_kernel(backend, svd_op{}, wd, qd, rd, tight), declined);
-  EXPECT_EQ(try_kernel(backend, svd_op{}, wd, tight, rd, ad), declined);
-  EXPECT_EQ(try_kernel(backend, svd_op{}, wd, qd, tight, ad), declined);
-  auto unchanged = to_host(storage);
-  for (index_type i = 0; i < seed.size(); ++i)
-    EXPECT_EQ(unchanged[i], seed[i]);
-
-  // The direct matrix has exactly ld * columns elements available.
-  EXPECT_EQ(try_kernel(backend, singular_values_op{}, wd, full), KernelAttempt::success);
-  // These outputs are populated from the provider workspace by logical copies.
-  EXPECT_EQ(try_kernel(backend, qr_op{}, tight, rd, ad), KernelAttempt::success);
-  EXPECT_EQ(try_kernel(backend, selected, wd, tight, ad), KernelAttempt::success);
+  // A view of rows/columns [1,4) in a 4-by-4 backing store starts at offset 5.
+  // The offset-4 case has exactly enough trailing storage for the direct path.
+  auto exercise = [&](auto op, auto compute, bool compare_work) {
+    SCOPED_TRACE(op.name);
+    auto run = [&](int offset, int ld, int capacity) {
+      Tensor<double, 1> a(capacity), seed(capacity);
+      std::fill_n(a.storage().data(), capacity, 17.);
+      std::fill_n(seed.storage().data(), capacity, 19.);
+      for (int j = 0; j < 3; ++j)
+        for (int i = 0; i < 3; ++i)
+          a[offset + ld * j + i] = i == j ? 3.0 - i : 0.0;
+      auto work = to_device(a, resources), q = to_device(seed, resources), r = to_device(seed, resources);
+      CudaTensor<double, 1> values(resources, 3);
+      auto ad = cusolver_test::padded_square(work, ld, offset);
+      auto qd = cusolver_test::padded_square(q, ld, offset);
+      auto rd = cusolver_test::padded_square(r, ld, offset);
+      auto wd = values.mdspec();
+      EXPECT_EQ(compute(op, ad, qd, rd, wd), KernelAttempt::success);
+      return std::array{to_host(work), to_host(q), to_host(r), to_host(values)};
+    };
+    auto ref = run(0, 3, 9);
+    for (auto [offset, ld, size] : {std::array{5, 4, 16}, std::array{2, 5, 15}, std::array{4, 4, 16}})
+    {
+      SCOPED_TRACE(testing::Message() << "offset=" << offset << ", ld=" << ld);
+      auto got = run(offset, ld, size);
+      for (int f = 0; f < 3; ++f)
+        for (int k = 0; k < size; ++k)
+        {
+          int pos = k - offset;
+          if (pos < 0 || pos / ld >= 3 || pos % ld >= 3)
+          {
+            EXPECT_EQ(got[f][k], f == 0 ? 17. : 19.);
+          }
+          else if (f != 0 || compare_work)
+          {
+            EXPECT_NEAR(got[f][k], ref[f][3 * (pos / ld) + pos % ld], 1e-12);
+          }
+        }
+      for (int i = 0; i < 3; ++i)
+        EXPECT_NEAR(got[3][i], ref[3][i], 1e-12);
+    }
+  };
+  exercise(
+      orthonormal_basis_op{}, [&](auto op, auto& a, auto&, auto&, auto&) { return try_kernel(backend, op, a); }, true);
+  exercise(qr_op{}, [&](auto op, auto& a, auto& q, auto& r, auto&) { return try_kernel(backend, op, q, r, a); }, true);
+  exercise(
+      self_adjoint_eigh_op{}, [&](auto op, auto& a, auto&, auto&, auto& w) { return try_kernel(backend, op, w, a); },
+      true);
+  exercise(
+      selected_self_adjoint_eigh_op{.indices = {0, 3}},
+      [&](auto op, auto& a, auto& q, auto&, auto& w) { return try_kernel(backend, op, w, q, a); }, true);
+  exercise(
+      singular_values_op{}, [&](auto op, auto& a, auto&, auto&, auto& w) { return try_kernel(backend, op, w, a); },
+      false);
+  exercise(
+      svd_op{}, [&](auto op, auto& a, auto& q, auto& r, auto& w) { return try_kernel(backend, op, w, q, r, a); },
+      false);
 }
 } // namespace
