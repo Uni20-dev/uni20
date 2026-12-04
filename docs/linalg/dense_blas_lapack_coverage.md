@@ -14,7 +14,8 @@ explicitly described as dispatched are supported linalg operations and lower
 through the [dense linalg layer](../../src/uni20/linalg/); the maintained Krylov
 path uses the subset required by its algorithms.
 
-Rank-two host copies can use oneMKL or OpenBLAS `?omatcopy`. Build-time probes
+Rank-two host copies can use typed BLIS/AOCL `bli_?copym` on positive-stride matrices
+or oneMKL/OpenBLAS `?omatcopy` on packed matrices. Build-time probes
 qualify each scalar and orientation for [bit-exact copy](mdspan_dispatch.md#bit-exact-host-matrix-copies).
 
 Uniform batches dispatch through `gemm_batch_op`. For all four native real and
@@ -91,9 +92,12 @@ synchronized before return. Packed BlockTensor tests cover nonzero descriptor
 offsets. General strided reductions and accessor transformations remain for a
 CUDA reference reduction backend.
 
-On CUDA, `qr` and `qr_factorization` compute reduced Q and R for real fp32/fp64
-inputs with cuSOLVER `geqrf` and `orgqr`. The destructive kernel takes
+On CUDA, `qr` and `qr_factorization` compute reduced Q and R for real and complex
+fp32/fp64 inputs with cuSOLVER `geqrf` and `orgqr`/`ungqr`. The destructive kernel takes
 column-major work and outputs on the same device, including wide work matrices.
+CUDA `lq` and `lq_factorization` apply the same routines to the transpose.
+Transposing the upper trapezoid and the reduced basis gives lower-trapezoidal L
+and a Q with orthonormal rows. Both factors stay on the input device.
 `orthonormal_basis` selects the Q-only kernel on tall or square inputs. Both
 the LAPACK and cuSOLVER kernels form Q in the workspace and skip extracting R.
 The direct host kernel also serves MPLAPACK binary128. The binary80 and MPFR
@@ -103,7 +107,8 @@ convert it back at the operation precision.
 CUDA square solves and reusable LU factors use cuSOLVER Xgetrf and Xgetrs
 for single- and double-precision real and complex matrices. See
 [LU storage and pivot conventions](lu.md#ownership-and-permutation-convention).
-cuSOLVER has no direct GECON routine for a reciprocal condition estimate.
+The backend-neutral reciprocal condition estimator uses ordinary and adjoint Xgetrs solves with device-resident probes.
+
 Full-column-rank CUDA least squares uses cuSOLVER Householder QR and reflector
 application, then cuBLAS TRSM. It returns a device solution and recomputes the
 residual norms against the original matrices. See [least squares](least_squares.md).
@@ -170,6 +175,13 @@ plans remain on the accessor-respecting CPU reference path for fixed scalars
 and exact runtime arithmetic. Finite runtime operations require a backend that
 converts values at the selected precision; unsupported layouts decline rather
 than silently executing reference arithmetic at the stored element precisions.
+
+For upstream BLIS and AOCL, CMake checks the typed `bli_*gemm` and `bli_*copym`
+interfaces separately for the four native scalar types. Host GEMM dispatch
+can use independent forward row and column strides for both inputs and the
+output. Unscaled matrix copy uses the same stride pairs after the scalar
+and storage orientation pass the representation probe. Copies require disjoint storage
+ranges and default accessors.
 
 CMake probes the selected BLAS library for grouped and strided CBLAS batch
 entry points across all four native BLAS types. These configuration results

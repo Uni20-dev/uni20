@@ -1,3 +1,4 @@
+#include "../numerics/lu_condition_case.hpp"
 #include <uni20/common/gtest.hpp>
 #include <uni20/linalg/ops/lu_rcond.hpp>
 #include <uni20/linalg/ops/svd_least_squares.hpp>
@@ -212,6 +213,18 @@ TEST(LuCondition, OverflowingNormDoesNotInvalidateFactors)
 }
 
 #if UNI20_HAS_MPLAPACK_MPREAL
+TEST(RankAwarePrecision, AlternatingProbeRoundsEachIndexAtLowPrecision)
+{
+  auto p = Precision::bits(4);
+  DenseMatrix<mpreal> x(65, 1, p);
+  condition_detail::set_probe(x, condition_detail::Probe::alternating, mpreal(1, p), 0);
+  for (int i = 0; i < 65; ++i)
+  {
+    auto value = mpreal(1, p) + mpreal(i, p) / mpreal(64, p);
+    EXPECT_EQ((x[i, 0]), i % 2 ? -value : value);
+  }
+}
+
 TEST(RankAwarePrecision, ExactInputsAndConversionBoundary)
 {
   auto p = Precision::bits(128), q = Precision::bits(256);
@@ -272,4 +285,34 @@ TEST(SvdLeastSquares, NonconvergencePublishesOnlyDiagnosticsAndNeverFallsBack)
   EXPECT_FALSE(r.solution);
   EXPECT_FALSE(r.diagnostics);
   EXPECT_TRUE(r.residual_norms.empty());
+}
+
+TEST(LuCondition, OverflowingProbeAndNonfiniteInputsAreDistinct)
+{
+  auto host = [](auto const& a) { return a; };
+  test::check_condition_probe_overflow(LapackBackend{}, host);
+  test::check_condition_probe_overflow(CpuReferenceBackend{}, host);
+}
+
+TEST(LuCondition, NormalAndAdjointEstimatesAgainstGecon)
+{
+  auto host = [](auto const& a) { return a; };
+  test::compare_condition_to_gecon<double>(LapackBackend{}, host);
+  test::compare_condition_to_gecon<cdouble>(LapackBackend{}, host);
+  test::compare_condition_to_gecon<cdouble>(CpuReferenceBackend{}, host);
+}
+TEST(LuCondition, UniformScaleAtBothEndsOfTheExponentRange)
+{
+  for (double scale : {1e-300, 1e300})
+  {
+    DenseMatrix<double> a(2, 2);
+    a[0, 0] = scale;
+    a[1, 1] = 2 * scale;
+    EXPECT_NEAR(lu_rcond(lu_factor(a)), 0.5, 8 * numeric_limits<double>::epsilon());
+  }
+  DenseMatrix<long double> wide(2, 2);
+  wide[0, 0] = 1;
+  wide[1, 1] = 7;
+  EXPECT_NEAR(lu_rcond(CpuReferenceBackend{}, lu_factor(CpuReferenceBackend{}, wide)), 1.L / 7,
+              8 * numeric_limits<long double>::epsilon());
 }
