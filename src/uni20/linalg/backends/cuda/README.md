@@ -91,6 +91,15 @@ combinations are compiled into the library. Other callable types are not
 assumed to be available inside the precompiled library and therefore remain
 ineligible for this backend.
 
+`assign_transform(out, linalg::multiply_add{}, x, y, z)` computes
+`x * y + z` in one overwrite kernel. The four same-type operands may have
+independent forward mappings and descriptor offsets. The three inputs may
+share an allocation. Disjoint views into the output allocation share its
+exclusive access. FP32, FP64 and their complex types are registered.
+The operation has no retained state. The four-operand payload carries up to
+eight compact axes per launch, using 32- or 64-bit indices as required;
+the existing host slice loop handles additional compact axes.
+
 The kernels publish stream completion through the same buffer ledgers as the
 runtime copy path. Nonpositive strides on active axes cleanly decline for
 nontrivial elementwise work; supporting a future negative-stride Uni20 layout
