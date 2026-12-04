@@ -873,6 +873,26 @@ TEST_F(CudaTransformTest, ConjugatedInputWithQualifiedFactors)
   EXPECT_EQ(to_host(output)[0], (cfloat{20, 35}));
 }
 
+TEST_F(CudaTransformTest, RawAxpbyWithQualifiedFactors)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& device = runtime.device_resources(0);
+  cfloat const x{2, 3}, y{-5, 1}, alpha{1, -2}, beta{-3, 1};
+  CudaTensor<cfloat, 1> input(device, 1), output(device, 1);
+  fill(input, x);
+  auto src = std::as_const(input).mdspec();
+  auto dst = output.mdspec();
+  auto check = [&](auto weights) {
+    fill(output, y);
+    dispatch_kernel(CudaReferenceBackend{}, transform_inplace_op{weights}, dst, src);
+    EXPECT_EQ(to_host(output)[0], alpha * x + beta * y);
+  };
+  check(axpby<cfloat const>{alpha, beta});
+  check(axpby<cfloat const&>{alpha, beta});
+}
+
 TEST_F(CudaTransformTest, SeparateSameOffsetDeclinesAndExplicitUpdateOwnsTheDestination)
 {
   using namespace uni20;
