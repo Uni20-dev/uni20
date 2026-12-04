@@ -932,8 +932,15 @@ decline behavior easy to test.
 ### Bit-exact host matrix copies
 
 For rank-two operands with the same native BLAS scalar and ordinary host
-accessors, the BLAS backend can use oneMKL `mkl_?omatcopy` or OpenBLAS
-`cblas_?omatcopy` at unit scale. The first implementation accepts packed row-major
+accessors, BLIS and AOCL use typed `bli_?copym` when available. It accepts
+independent positive row and column strides, including padding, across the
+provider integer range. Its representation probe also covers padded and
+non-unit strides in both physical orders. A failing same-order or opposite-order
+probe disables that provider path for the scalar and orientation. BLIS also
+declines intersecting storage spans.
+
+With oneMKL or OpenBLAS, the BLAS backend can use oneMKL `mkl_?omatcopy` or OpenBLAS
+`cblas_?omatcopy` at unit scale. This path accepts packed row-major
 and column-major storage. Opposite storage orders select transpose. Equal
 storage orders select ordinary copy. Packing both matrices satisfies the
 provider's full-array storage requirement. [oneMKL array contract](https://www.intel.com/content/www/us/en/docs/onemkl/developer-reference-c/2023-2/mkl-omatcopy.html)
@@ -943,9 +950,11 @@ scalar. Each mode must preserve the complete representation, including NaN
 payloads, signed zero and both components of complex values. The probe covers
 tiny, rectangular and square matrices through 1024 × 1024, with aligned and
 offset pointers and exceptional values at the first, middle and last elements.
-The vendor backend declines larger extents, padding, and intersecting storage spans. An unavailable symbol, a failed
-check or a cross build without an emulator leaves that mode disabled. Qualify on the target CPU and provider
-installation when deploying a build. The vendor's normal CMake backend switch
+The `?omatcopy` path declines padding, intersecting storage spans, and any extent
+above 1024. After a provider declines, host dispatch tries the tiled backend.
+An unavailable symbol, a failed check or a cross build without an emulator
+leaves that mode disabled. Qualify on the target CPU and provider installation
+when deploying a build. The vendor's normal CMake backend switch
 can disable the extension while retaining ordinary BLAS.
 
 ### Tiled host permutations

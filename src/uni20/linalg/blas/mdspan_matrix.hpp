@@ -94,9 +94,15 @@ concept lapack_writable_mdspan =
     uni20::DefaultAccessorMdspanLike<Mdspan>;
 } // namespace detail
 
-/// \brief Inspect matrix layout and accessor semantics without resolving a data handle.
+/// \brief Forward matrix strides and extents representable in the provider ABI.
+struct MatrixStrides
+{
+    blas_int rows, cols, row_stride, col_stride;
+};
+
+/// \brief Inspect a strided matrix without acquiring its data handle.
 template <uni20::RankedStridedMdspecLike<2> Mdspan>
-auto try_mdspan_matrix_metadata(Mdspan const& span) -> std::optional<MdspanMatrixMetadata>
+auto try_matrix_strides(Mdspan const& span) -> std::optional<MatrixStrides>
 {
   auto const& mapping = span.mapping();
   if (!mapping.is_unique())
@@ -125,6 +131,17 @@ auto try_mdspan_matrix_metadata(Mdspan const& span) -> std::optional<MdspanMatri
     stride1 = uni20::blas::try_blas_int(mapping.stride(1));
     if (!uni20::blas::is_valid_blas_int(stride1)) return std::nullopt;
   }
+
+  return MatrixStrides{extent0, extent1, stride0, stride1};
+}
+
+/// \brief Inspect matrix layout and accessor semantics without resolving a data handle.
+template <uni20::RankedStridedMdspecLike<2> Mdspan>
+auto try_mdspan_matrix_metadata(Mdspan const& span) -> std::optional<MdspanMatrixMetadata>
+{
+  auto strides = try_matrix_strides(span);
+  if (!strides) return std::nullopt;
+  auto [extent0, extent1, stride0, stride1] = *strides;
 
   int unit_stride_axis = -1;
   blas_int nonunit_stride = 0;

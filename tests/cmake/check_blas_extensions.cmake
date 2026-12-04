@@ -1,7 +1,7 @@
 if(DEFINED fixture_case)
   set(cases "${fixture_case}")
 else()
-  set(cases enabled disabled missing_headers wrong_vendor without_blas mixed wrong_width runtime_width
+  set(cases enabled disabled blis_copy_orientation missing_headers wrong_vendor without_blas mixed wrong_width runtime_width
     parent_auto parent_on parent_off parent_opaque_auto parent_opaque_on imported_alias_auto imported_alias_on imported_alias_off
     headers_direct headers_transitive headers_fallback headers_conditional headers_fallback_conditional
     headers_ilp64_multiarch header_width_auto header_width_on single_release single_empty

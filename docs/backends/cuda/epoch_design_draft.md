@@ -229,10 +229,10 @@ Scoped stream and buffer access are RAII resources.
 
 - If dependency installation fails during guard construction, no pointer is
   exposed and the live access token is returned.
-- If publication storage fails during guard destruction, the stream is
-  synchronized before destruction continues. Omitting the completion is then
-  safe because the device access has finished, and the live token can be
-  returned without publishing a false dependency.
+- If the reader ledger cannot store a completion, release drops the state
+  mutex and synchronizes the reader’s stream before returning its live token.
+  This includes a caller-recorded completion shared across several guards.
+  Once the stream finishes, the buffer can safely omit that completion.
 - If operation-level event recording fails, `AccessCompletion` applies the same
   synchronized fallback before returning any participating live token.
 - Moving, resetting, or destroying a buffer with live access tokens is a
