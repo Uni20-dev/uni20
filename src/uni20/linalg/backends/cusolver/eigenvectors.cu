@@ -4,16 +4,26 @@
 
 namespace uni20::linalg::detail::cusolver_backend
 {
+// Xgeev packs the real and imaginary vector components in adjacent columns.
+// Rescaling the eigenvalues can leave +0 and -0 as the only evidence of the pair.
+template <class R> __device__ bool is_packed_pair(R const* w)
+{
+  return !signbit(w[1]) && signbit(w[3]) && w[0] == w[2] && w[1] == -w[3];
+}
+
 template <class R> __global__ void unpack_columns(R* out, int ld, R const* packed, R const* values, int n)
 {
   std::size_t const j = blockIdx.x;
-  auto const im = values[2 * j + 1];
-  auto const re_col = im < 0 ? j - 1 : j;
+  auto const* w = values + 2 * j;
+  bool const conjugated = j > 0 && is_packed_pair(w - 2);
+  bool const paired = conjugated || (j + 1 < static_cast<std::size_t>(n) && is_packed_pair(w));
+  auto const re_col = conjugated ? j - 1 : j;
   for (std::size_t i = threadIdx.x; i < static_cast<std::size_t>(n); i += blockDim.x)
   {
     auto const k = 2 * (j * ld + i);
     out[k] = packed[re_col * n + i];
-    out[k + 1] = im == 0 ? R{} : (im < 0 ? -packed[(re_col + 1) * n + i] : packed[(re_col + 1) * n + i]);
+    R const im = paired ? packed[(re_col + 1) * n + i] : R{};
+    out[k + 1] = conjugated ? -im : im;
   }
 }
 

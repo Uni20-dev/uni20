@@ -1,4 +1,6 @@
 #include "padded_matrix.hpp"
+#include <array>
+#include <cmath>
 #include <gtest/gtest.h>
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
 #include <uni20/linalg/ops/tridiagonal_eigen.hpp>
@@ -11,6 +13,7 @@ using namespace uni20::linalg;
 template <class S> class CusolverGeneralEigen : public testing::Test {};
 using Scalars = testing::Types<float, double, uni20::complex<float>, uni20::complex<double>>;
 TYPED_TEST_SUITE(CusolverGeneralEigen, Scalars);
+using Reals = testing::Types<float, double>;
 
 TYPED_TEST(CusolverGeneralEigen, RealPairsAndComplexRightEigenvectors)
 {
@@ -74,6 +77,87 @@ TYPED_TEST(CusolverGeneralEigen, RealPairsAndComplexRightEigenvectors)
 }
 
 #if UNI20_CUSOLVER_HAS_XGEEV
+template <class R> class CusolverRealGeneralEigen : public testing::Test {};
+TYPED_TEST_SUITE(CusolverRealGeneralEigen, Reals);
+
+TYPED_TEST(CusolverRealGeneralEigen, PreservesPackedPairWhenItsImaginaryPartsUnderflow)
+{
+  using R = TypeParam;
+  using C = uni20::complex<R>;
+  int devices{};
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& resources = runtime.device_resources(0);
+  // Before scaling the spectrum is near 1 +/- 0.1i and 100. Scaling preserves its eigenvectors.
+  for (R scale : {R{1}, numeric_limits<R>::denorm_min()})
+  {
+    SCOPED_TRACE(scale);
+    DenseMatrix<R> a(3, 3);
+    a[1, 0] = scale;
+    a[2, 1] = scale;
+    a[0, 2] = R{101} * scale;
+    a[1, 2] = R{-201} * scale;
+    a[2, 2] = R{102} * scale;
+    auto work = to_device(a, resources);
+    auto vectors = to_device(DenseMatrix<C>(3, 3), resources);
+    std::array<C, 3> values;
+    nonsymmetric_eigen(CusolverBackend{}, work, std::span<C>{values}, vectors, true);
+    auto v = to_host(vectors);
+    int const first = values[0].real() > R{50} * scale ? 1 : 0;
+    auto const positive = values[first].imag();
+    auto const negative = values[first + 1].imag();
+    if (scale == R{1})
+    {
+      EXPECT_GT(positive, R{0});
+    }
+    else
+    {
+      EXPECT_EQ(positive, R{0});
+    }
+    EXPECT_FALSE(std::signbit(positive));
+    EXPECT_TRUE(std::signbit(negative));
+    EXPECT_EQ(values[first + 1], uni20::conj(values[first]));
+    R imaginary_norm_squared{};
+    for (int i = 0; i < 3; ++i)
+    {
+      EXPECT_EQ((v[i, first + 1]), uni20::conj(v[i, first]));
+      imaginary_norm_squared += v[i, first].imag() * v[i, first].imag();
+    }
+    EXPECT_GT(imaginary_norm_squared, R(0.001));
+    for (int j = 0; j < 3; ++j)
+    {
+      R norm_squared{};
+      for (int i = 0; i < 3; ++i)
+        norm_squared += std::norm(v[i, j]);
+      EXPECT_NEAR(norm_squared, R{1}, R{64} * numeric_limits<R>::epsilon());
+    }
+  }
+}
+
+TYPED_TEST(CusolverRealGeneralEigen, KeepsRepeatedRealRootsInSeparateColumns)
+{
+  using R = TypeParam;
+  using C = uni20::complex<R>;
+  int devices{};
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& resources = runtime.device_resources(0);
+  DenseMatrix<R> identity(2, 2);
+  identity[0, 0] = identity[1, 1] = R{1};
+  auto work = to_device(identity, resources);
+  auto vectors = to_device(DenseMatrix<C>(2, 2), resources);
+  std::array<C, 2> values;
+  nonsymmetric_eigen(CusolverBackend{}, work, std::span<C>{values}, vectors, true);
+  auto v = to_host(vectors);
+  for (int j = 0; j < 2; ++j)
+  {
+    EXPECT_EQ(values[j], C{1});
+    EXPECT_EQ((v[0, j].imag()), R{0});
+    EXPECT_EQ((v[1, j].imag()), R{0});
+    EXPECT_NEAR((std::norm(v[0, j]) + std::norm(v[1, j])), R{1}, R{8} * numeric_limits<R>::epsilon());
+  }
+}
+
 TYPED_TEST(CusolverGeneralEigen, PaddedMatricesMayEndAtTheirLastLogicalElement)
 {
   using S = TypeParam;
@@ -129,7 +213,6 @@ TYPED_TEST(CusolverGeneralEigen, PaddedMatricesMayEndAtTheirLastLogicalElement)
 #endif
 
 template <class S> class CusolverTridiagonal : public testing::Test {};
-using Reals = testing::Types<float, double>;
 TYPED_TEST_SUITE(CusolverTridiagonal, Reals);
 TYPED_TEST(CusolverTridiagonal, AscendingEigenvaluesAndOrthonormalVectors)
 {
