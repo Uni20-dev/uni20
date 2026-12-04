@@ -111,10 +111,11 @@ outside the reference elementwise contract.
 The CUDA reference backend explicitly registers stateless unary `negate`,
 `square`, and `reciprocal` transforms; stateful `scale<Factor>`; and stateless
 binary `add`, `subtract`, `multiply`, and `divide` transforms. Binary operations
-carry two independently strided input operands. Supported real and complex
-combinations are compiled into the library. Other callable types are not
-assumed to be available inside the precompiled library and therefore remain
-ineligible for this backend.
+carry two independently strided input operands. For real FP32 and FP64,
+`relative_inverse_sqrt` also retains a tolerance and reads a second operand
+for the reference value, which spectral weighting broadcasts from one entry.
+Each registered operation and scalar combination is compiled into the library.
+Unregistered callable types decline during the type probe.
 
 `assign_transform(out, linalg::multiply_add{}, x, y, z)` computes
 `x * y + z` in one overwrite kernel. The four same-type operands may have
