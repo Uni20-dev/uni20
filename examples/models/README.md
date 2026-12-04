@@ -350,3 +350,138 @@ and rSVD took 4.5 ms with distance 0.0394. At the HOTRG default, rSVD read the
 Gram eight times and reached distance 0.000154 in 6.15 ms.
 The flow also includes tensor contractions and axis regroupings, so its
 speedup can be much smaller than the speedup of the cut.
+
+## U(1) HOTRG of the 2D XY model
+
+`xy_hotrg_example.cpp` coarse-grains the square-lattice XY model with HOTRG on
+U(1) block tensors. The algorithm lives in the example-local header
+`u1_hotrg.hpp`: the dense engine of `dense_hotrg.hpp` with the site tensor
+replaced by the charge-conserving morphism `T : (u, l) -> (r, d)`, a
+`BlockTensor` in `PackedSparseBlockStorage<>` with block index order
+`[u, l, r, d]`. The vertex carries charges `-M .. M` with weights
+`sqrt(I_n(beta))`, the Fourier window of `exp(beta cos(theta))`; the coarse
+bonds carry whatever charges the cut keeps.
+
+```bash
+./build/examples/xy_hotrg_example                    # T = 0.893, window 2, bond 9, 4 rounds
+./build/examples/xy_hotrg_example --window=4 --bond=32 --rounds=5 --temperature=0.9
+./build/examples/xy_hotrg_example --rule=global --max-charge=2
+./build/examples/xy_hotrg_example --locate --window=4 --bond=32 --rounds=5
+./build/examples/xy_hotrg_example --check
+```
+
+The default run prints, round by round, the kept bond dimensions along both
+axes, the discarded weight of both cuts, `ln Z / N`, and two scaling dimensions
+read from the coarse tensor's transfer matrix.
+
+One step along y is three block-tensor stages:
+
+- **Gram.** The Gram of the fused left pair, `theta : (l1, l2) -> (l1', l2')`,
+  is three `contract_adjacent<2>` of bent and permuted views (`repartition`,
+  `permute`).
+- **Cut.** `block_svd(theta)` gives the spectrum per charge of the pair, a
+  `cut_rule` chooses the states, and `make_svd_selection` with
+  `materialize_svd` gives the isometry `W : (k) -> (l1, l2)`.
+- **Update.** `((W Tu) Td) W^T` by `contract` and `contract_adjacent`.
+
+The step along x is the step along y of the axis-exchanged tensor. Each step
+divides by the largest modulus, and the flow keeps `ln Z` per site as the dense
+engine does.
+
+### The cut rule
+
+| Option | States kept |
+| --- | --- |
+| `--rule=pairs` (default) | The leading `D` Gram eigenvalues, with the k-th states of `+q` and `-q` taken or dropped together, so that `D_q = D_-q`. Values equal to within `1e-9` form a cluster, and a cluster is taken whole or not at all, so the bond may hold fewer than `D` states. |
+| `--rule=global` | The leading `D` Gram eigenvalues whatever their charge. |
+| `--max-charge=Q` | Either rule, restricted to `\|q\| <= Q`. |
+| `--counts=FILE` | Explicit `D_q`: one line per move, `q:count q:count ...`, moves in the order y, x, y, x. Moves beyond the file fall back to `--rule`. |
+
+Every cut reports its `D_q` and its discarded weight, the dropped Gram
+eigenvalue sum over the trace. `--write-counts=FILE` writes the `D_q` of a flow
+in the format `--counts` reads, so a flow can be replayed with the same map.
+
+### Reading the spectrum
+
+`ring_levels` joins the two horizontal legs of one coarse tensor. This is the
+transfer matrix of a periodic strip one coarse tensor wide, and charge
+conservation makes it block diagonal in the charge of the vertical leg.
+`block_ring_levels` reads the ring of two or three coarse tensors: the ring is
+applied to a block-tensor state `(d1, ..., dm) -> (charge)` by block
+contractions, and its leading eigenvalues in one charge sector are found by the
+restarted real Arnoldi solver of `uni20/krylov` through
+`BlockTensorMatrixFreeOps`. The solver tests convergence when its basis is
+full, so the reader uses a basis of 8 (`--krylov-dimension`), which at bond 32
+takes 0.4 of the time of the solver's default of 20 and gives the same levels.
+Both readers can put the U(1) rotation by pi, `(-1)^q`, on the closing bond,
+which is the pi-twisted boundary condition. On a ring of `m` tensors after `k`
+rounds the circumference is `C = m 2^k` and
+`X = (m / 2 pi) ln(lambda_0 / lambda)` against the periodic charge-0 vacuum.
+
+Two limits of these readers:
+
+- **The one-tensor ring is the least accurate.** A sector holds only the `D_q`
+  states of the bond, a level is `exp(-2 pi X)`, and a circumference is
+  reached with one more round than on two tensors. For `M = 4` near the
+  transition, its levels differ from the two-tensor ring's at the same
+  circumference by up to 4 % at `D = 48`, its `T*` by 2e-4 to 6e-4 at
+  `D = 64`, and the charge-0 level at `X = 1` reads 0.81 to 0.88 at `D = 32`
+  and 1.01 to 1.03 at `D = 48`.
+- **The rings of two and three tensors have exactly degenerate pairs.** The
+  ring commutes with the translation of its tensors, and a level whose
+  translation eigenvalue is not real is a pair: every level of the pi-twisted
+  sectors of odd charge on a ring of two, and every level of nonzero ring
+  momentum, in every sector, on a ring of three. The Arnoldi solver starts
+  from one vector and returns such a pair once or twice, as rounding decides,
+  so below the leading level of a sector the position of a level in the
+  returned list is reliable only where the levels are single. The levels
+  `--locate` reads (`W`, `V`, the level above `V`, and the charge-1 level)
+  are single.
+
+### Locating the transition
+
+`--locate` finds the Berezinskii-Kosterlitz-Thouless temperature by level
+spectroscopy (Ueda and Oshikawa, Phys. Rev. B 104, 165132). `W` is the lowest
+periodic charge-2 level and `V` the lower of the two leading levels of the
+pi-twisted charge-0 sector. They carry the same leading logarithmic correction
+on the transition line, so the zero of `W - V` in `T` is the estimate `T*(C)`.
+The `D_q` of every move are chosen once, at `--t-ref`, and reused at every
+temperature of the grid `--t-min`, `--t-max`, `--t-step`, which makes each
+level a smooth function of `T`. The zero is reported by linear and by quadratic
+interpolation, with `X_W`, `X_V` and the charge-1 level at the crossing.
+
+For the window `M = 4` in fp64, on rings of three tensors, `T*` by quadratic
+interpolation reads as follows; Ueda and Oshikawa give `0.892943(2)`.
+
+| `D` | `C = 12` | `C = 24` | `C = 48` | `C = 96` | Largest discarded weight per move |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 0.893081 | 0.893232 | 0.894319 | 0.896435 | 7.4e-2 |
+| 48 | 0.893187 | 0.893286 | 0.893631 | 0.894155 | 5.8e-2 |
+| 64 | 0.893132 | 0.893027 | 0.892878 | 0.892517 | 4.6e-2 |
+| 96 | 0.893120 | 0.893023 | 0.892935 | 0.892861 | 3.2e-2 |
+
+`C = 12` and `C = 24` are settled in `D`; `C = 96` is not settled at `D = 96`.
+One temperature, with five rounds and the rings of one, two and three tensors,
+takes about 20 s at `D = 32` on one core of an Apple M-series processor.
+
+### Element types and checks
+
+The contractions, the Gram and the one-tensor reader are written for any real
+element type with an explicit working precision. The step, the flow and the
+Arnoldi rings take the types `uni20::block_svd` and the Krylov solver have
+providers for: `--precision=fp32`, `fp64` and, in a build with MPLAPACK,
+`fp128`.
+
+`--check` verifies the engine in double precision and exits non-zero on any
+failure:
+
+- the vertex, the Gram, an untruncated step and an untruncated round against
+  dense loops over the definition, to the 2 x 2 torus;
+- each cut rule, and a flow replayed from its own `D_q`;
+- the one-tensor ring against the trace, periodic and twisted, and the rings of
+  two and three tensors against dense sectors diagonalized whole.
+
+The dense arrays these checks compare against are in
+`u1_hotrg_reference.hpp`. They leave the symmetry-aware path and are used for
+comparison only. `uni20_models_tests` runs the same comparisons in every
+element type the flow takes.
