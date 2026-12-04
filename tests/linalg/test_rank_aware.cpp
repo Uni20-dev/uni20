@@ -287,6 +287,13 @@ TEST(SvdLeastSquares, NonconvergencePublishesOnlyDiagnosticsAndNeverFallsBack)
   EXPECT_TRUE(r.residual_norms.empty());
 }
 
+TEST(LuCondition, OverflowingProbeAndNonfiniteInputsAreDistinct)
+{
+  auto host = [](auto const& a) { return a; };
+  test::check_condition_probe_overflow(LapackBackend{}, host);
+  test::check_condition_probe_overflow(CpuReferenceBackend{}, host);
+}
+
 TEST(LuCondition, NormalAndAdjointEstimatesAgainstGecon)
 {
   auto host = [](auto const& a) { return a; };

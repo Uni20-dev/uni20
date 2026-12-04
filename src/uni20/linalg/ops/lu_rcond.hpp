@@ -22,8 +22,8 @@ template <Real R> struct LuConditionResult
 /// \brief Estimate conditioning using an explicitly supplied original matrix norm.
 /// \details Preserves factors on every outcome. The supplied norm must describe
 ///          A after conversion to factor precision, using mathematical complex
-///          magnitudes. The estimator uses ordinary and adjoint LU solves. A nonfinite
-///          norm or estimate reports nonfinite_result without invalidating LU.
+///          magnitudes. The estimator uses ordinary and adjoint LU solves. An overflowing probe yields a successful
+///          zero estimate. A nonfinite original norm reports nonfinite_result.
 ///          Empty factors have reciprocal condition one.
 template <KernelBackendSelector Backend, RealOrComplex S, class Storage>
 [[nodiscard]] auto lu_rcond_with_info(Backend&& backend, LuFactorization<S, Storage> const& factor, MatrixNorm norm,
@@ -59,9 +59,15 @@ template <KernelBackendSelector Backend, RealOrComplex S, class Storage>
   R scale = math::sqrt(anorm);
   auto x = make_tensor_like(uninitialized, factor.packed(), p, n, 1);
   auto solve = [&](bool dual) {
-    result.info =
+    auto info =
         detail::apply_lu_solve(lu_solve_op{.adjoint = dual != (norm == MatrixNorm::Infinity)}, backend, factor, x);
-    return result.info.succeeded();
+    // Successful factorization and the finite original norm establish finite inputs.
+    // An overflowing probe gives an unbounded inverse-norm estimate at this precision.
+    if (info.status == SolveStatus::nonfinite_result)
+      result.estimate = zero;
+    else
+      result.info = info;
+    return info.succeeded();
   };
   auto probe_norm = [&] { return matrix_norm_host(x, MatrixNorm::One); };
   condition_detail::set_probe(x, Probe::uniform, scale, 0);
@@ -92,16 +98,17 @@ template <KernelBackendSelector Backend, RealOrComplex S, class Storage>
         (probe_norm() / scalar_at_precision<R>(n, p)) * (scalar_at_precision<R>(2, p) / scalar_at_precision<R>(3, p));
     if (alt > estimate) estimate = std::move(alt);
   }
-  if (!uni20::isfinite(estimate) || estimate == 0)
-    result.info.status = SolveStatus::nonfinite_result;
-  else
+  if (estimate > zero)
   {
+    // A positive infinite inverse norm gives a successful zero reciprocal.
     R reciprocal = (scale / anorm) / estimate;
     if (uni20::isfinite(reciprocal))
       result.estimate = std::move(reciprocal);
     else
       result.info.status = SolveStatus::nonfinite_result;
   }
+  else
+    result.info.status = SolveStatus::nonfinite_result;
   return result;
 }
 

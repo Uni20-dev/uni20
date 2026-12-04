@@ -68,4 +68,28 @@ template <class S, class Backend, class Place> void compare_condition_to_gecon(B
         EXPECT_LE(math::abs(actual[i, j] - expected[i, j]), R(8) * numeric_limits<R>::epsilon() / d);
   }
 }
+template <class Backend, class Place> void check_condition_probe_overflow(Backend backend, Place place)
+{
+  using namespace linalg;
+  DenseMatrix<double> a(2, 2);
+  a[0, 0] = 1.;
+  a[1, 1] = 1e-310;
+  auto factor = lu_factor(backend, place(a));
+  for (auto norm : {MatrixNorm::One, MatrixNorm::Infinity})
+  {
+    auto result = lu_rcond_with_info(backend, factor, norm);
+    ASSERT_TRUE(result.info.succeeded());
+    ASSERT_TRUE(result.estimate);
+    EXPECT_EQ(*result.estimate, 0.);
+    EXPECT_EQ(lu_rcond(backend, factor, norm), 0.);
+    for (double bad : {numeric_limits<double>::infinity(), numeric_limits<double>::quiet_NaN()})
+    {
+      auto invalid = lu_rcond_with_info(backend, factor, norm, bad);
+      EXPECT_EQ(invalid.info.status, SolveStatus::nonfinite_result);
+      EXPECT_FALSE(invalid.estimate);
+    }
+  }
+  a[1, 1] = numeric_limits<double>::quiet_NaN();
+  EXPECT_EQ(lu_factor_with_info(backend, place(a)).info.status, SolveStatus::nonfinite_input);
+}
 } // namespace uni20::test

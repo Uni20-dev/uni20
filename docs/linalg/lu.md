@@ -112,7 +112,9 @@ maximizing indices cross to the host. The matrix inverse is never formed.
 
 A small estimate indicates sensitivity to perturbations. Applications choose
 their own error tolerances. A zero original norm or a reciprocal that
-underflows gives zero. Empty factors have reciprocal condition one.
+underflows gives zero. If a solve with finite factors overflows while probing the
+inverse norm, the estimator also returns zero successfully. Empty factors have
+reciprocal condition one.
 
 The original norms are accumulated together in a column traversal before LU
 overwrites A, after conversion to the operation precision. Capture costs O(n²)

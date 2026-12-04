@@ -170,6 +170,15 @@ TYPED_TEST(CusolverSolve, BottomRightSubviewFactorsAndSolvesPreserveSurroundingS
   }
 }
 
+TEST(CusolverCondition, OverflowingProbeAndNonfiniteInputsAreDistinct)
+{
+  int count{};
+  if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  test::check_condition_probe_overflow(CusolverBackend{},
+                                       [&](auto const& a) { return to_device(a, runtime.device_resources(0)); });
+}
+
 TEST(CusolverSolvePlacement, RejectsMixedDevicesAndSolvesOnANoncurrentDevice)
 {
   int count{};
