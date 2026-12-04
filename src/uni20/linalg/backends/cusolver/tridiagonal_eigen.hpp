@@ -55,21 +55,25 @@ KernelAttempt try_kernel(CusolverBackend, symmetric_tridiagonal_eigen_op op, std
     z = vw->data() + vd->data.element_offset();
   }
   auto comp = vd ? CUSOLVER_EIG_COMP_I : CUSOLVER_EIG_COMP_N;
-  int ld = vd ? vd->leading_dimension : 1;
+  bool const stage_z = vd && !vd->has_full_columns();
+  StreamAllocation<R> compact(stream, stage_z ? n * n : 0, pools);
+  auto* provider_z = stage_z ? compact.data() : z;
+  int ld = vd ? (stage_z ? vd->rows : vd->leading_dimension) : 1;
   auto type = data_type<R>();
   std::size_t db{}, hb{};
-  cusolver::check(
-      cusolverDnXstedc_bufferSize(handle, params.get(), comp, n, type, d.data(), e.data(), type, z, ld, type, &db, &hb),
-      "Xstedc_bufferSize", device);
+  cusolver::check(cusolverDnXstedc_bufferSize(handle, params.get(), comp, n, type, d.data(), e.data(), type, provider_z,
+                                              ld, type, &db, &hb),
+                  "Xstedc_bufferSize", device);
   StreamAllocation<std::byte> scratch(stream, db, pools);
   StreamAllocation<int> info(stream, 1, pools);
   std::vector<std::byte> host(hb);
-  cusolver::check(cusolverDnXstedc(handle, params.get(), comp, n, type, d.data(), e.data(), type, z, ld, type,
+  cusolver::check(cusolverDnXstedc(handle, params.get(), comp, n, type, d.data(), e.data(), type, provider_z, ld, type,
                                    scratch.data(), db, host.data(), hb, info.data()),
                   "Xstedc", device);
   int code = read_scalar(info.data(), stream);
   ERROR_IF(code < 0, "cuSOLVER Xstedc reported an invalid argument", code);
   ERROR_IF(code > 0, "cuSOLVER Xstedc failed to converge", code);
+  if (stage_z) copy_square(z, vd->leading_dimension, provider_z, ld, n, stream);
   cuda::check(
       cudaMemcpyAsync(diagonal.data(), d.data(), diagonal.size_bytes(), cudaMemcpyDeviceToHost, stream.native_handle()),
       "copy tridiagonal eigenvalues", device);

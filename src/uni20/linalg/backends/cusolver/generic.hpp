@@ -26,6 +26,14 @@ inline auto make_parameters(int device)
       raw, cusolverDnDestroyParams);
 }
 
+template <class T>
+void copy_square(T* dst, int dst_ld, T const* src, int src_ld, std::size_t n, cuda::Stream const& stream)
+{
+  cuda::check(cudaMemcpy2DAsync(dst, sizeof(T) * dst_ld, src, sizeof(T) * src_ld, sizeof(T) * n, n,
+                                cudaMemcpyDeviceToDevice, stream.native_handle()),
+              "copy cuSOLVER square matrix", stream.device());
+}
+
 template <class T> T read_scalar(T const* src, cuda::Stream const& stream)
 {
   T result;

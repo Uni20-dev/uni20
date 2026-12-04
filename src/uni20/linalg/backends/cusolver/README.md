@@ -28,7 +28,10 @@ values and test the requested relative pivot threshold. See the
 `nonsymmetric_eigen.hpp` uses Xgeev for real and complex float and double.
 `tridiagonal_eigen.hpp` uses Xstedc for real float and double. Each adapter
 checks the toolkit capability and returns immediately readable eigenvalues
-and optional device eigenvectors. See the
+and optional device eigenvectors. A strided matrix that ends at its last logical
+element can lack the final padding required by cuSOLVER. These adapters use a
+compact device workspace for each affected matrix and copy back requested vectors.
+See the
 [dense provider coverage](../../../../../docs/linalg/dense_blas_lapack_coverage.md).
 
 These operations select the operand device around the provider calls, since

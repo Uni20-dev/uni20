@@ -1,3 +1,4 @@
+#include "padded_matrix.hpp"
 #include <gtest/gtest.h>
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
 #include <uni20/linalg/ops/tridiagonal_eigen.hpp>
@@ -72,6 +73,61 @@ TYPED_TEST(CusolverGeneralEigen, RealPairsAndComplexRightEigenvectors)
   }
 }
 
+#if UNI20_CUSOLVER_HAS_XGEEV
+TYPED_TEST(CusolverGeneralEigen, PaddedMatricesMayEndAtTheirLastLogicalElement)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  using C = uni20::complex<R>;
+  int devices{};
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& resources = runtime.device_resources(0);
+  constexpr int offset = 2;
+  for (int ld : {4, 5})
+    for (bool full_a : {false, true})
+      for (bool full_v : {false, true})
+      {
+        SCOPED_TRACE(testing::Message() << "ld=" << ld << ", full A=" << full_a << ", full VR=" << full_v);
+        auto size = [&](bool full) { return offset + (full ? 3 * ld : 2 * ld + 3); };
+        Tensor<S, 1> host(size(full_a));
+        for (int i = 0; i < 3; ++i)
+          host[offset + i * ld + i] = S(i + 1);
+        host[offset + ld] = S{2};
+        auto a = to_device(host, resources);
+        Tensor<C, 1> initial(size(full_v));
+        std::fill_n(initial.storage().data(), initial.size(), C{7, 4});
+        auto v = to_device(initial, resources);
+        auto ad = cusolver_test::padded_square(a, ld, offset);
+        auto vd = cusolver_test::padded_square(v, ld, offset);
+        std::array<C, 3> values;
+        ASSERT_EQ(try_kernel(CusolverBackend{}, nonsymmetric_eigen_op{true}, ad, std::span<C>{values}, vd),
+                  KernelAttempt::success);
+        auto vectors = to_host(v);
+        for (int j = 0; j < 3; ++j)
+        {
+          EXPECT_TRUE(std::any_of(values.begin(), values.end(), [j](C w) { return std::abs(w - C(j + 1)) < R(1e-5); }));
+          R length{};
+          for (int i = 0; i < 3; ++i)
+          {
+            C av{};
+            for (int k = 0; k < 3; ++k)
+              av += host[offset + k * ld + i] * vectors[offset + j * ld + k];
+            C vi = vectors[offset + j * ld + i];
+            EXPECT_LT(std::abs(av - values[j] * vi), R(64) * numeric_limits<R>::epsilon());
+            length += std::norm(vi);
+          }
+          EXPECT_NEAR(length, R{1}, R(64) * numeric_limits<R>::epsilon());
+        }
+        for (int i = 0; i < size(full_v); ++i)
+          if (i < offset || (i - offset) % ld >= 3)
+          {
+            EXPECT_EQ(vectors[i], (C{7, 4}));
+          }
+      }
+}
+#endif
+
 template <class S> class CusolverTridiagonal : public testing::Test {};
 using Reals = testing::Types<float, double>;
 TYPED_TEST_SUITE(CusolverTridiagonal, Reals);
@@ -119,4 +175,27 @@ TYPED_TEST(CusolverTridiagonal, AscendingEigenvaluesAndOrthonormalVectors)
 #endif
     }
 }
+#if UNI20_CUSOLVER_HAS_XSTEDC
+TYPED_TEST(CusolverTridiagonal, CopiesVectorsIntoATightlyBoundedPaddedView)
+{
+  using R = TypeParam;
+  int devices{};
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  std::array<R, 3> d{1, 2, 3};
+  std::array<R, 2> e{};
+  Tensor<R, 1> initial(15);
+  std::fill_n(initial.storage().data(), initial.size(), R{7});
+  auto v = to_device(initial, runtime.device_resources(0));
+  auto vd = cusolver_test::padded_square(v, 5, 2);
+  ASSERT_EQ(try_kernel(CusolverBackend{}, symmetric_tridiagonal_eigen_op{true}, std::span<R>{d}, std::span<R>{e}, vd),
+            KernelAttempt::success);
+  auto out = to_host(v);
+  for (int k = 0; k < 15; ++k)
+    if (k < 2 || (k - 2) % 5 >= 3)
+      EXPECT_EQ(out[k], R{7});
+    else
+      EXPECT_EQ(std::abs(out[k]), R((k - 2) % 5 == (k - 2) / 5));
+}
+#endif
 } // namespace
