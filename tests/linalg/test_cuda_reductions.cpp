@@ -287,6 +287,60 @@ TEST_F(CudaReductionTest, DeviceScalarReductionsSuspendUntilTheOnlyStreamIsAvail
   EXPECT_EQ(to_host(fresh_dot.get_wait(scheduler))[], 25.);
 }
 
+TEST_F(CudaReductionTest, EmptyAxisSumSuspendsUntilTheOnlyStreamIsAvailable)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  async::DebugCudaScheduler scheduler(uni20::cuda::Device::get(0));
+  async::ScopedScheduler scoped(&scheduler);
+  Tensor<double, 2> host(2, 3);
+  fill_test_values(host, 42);
+  async::Async<CudaTensor<double, 2>> output = to_device(host, 0);
+  async::Async<CudaTensor<double, 3>> input = to_device(Tensor<double, 3>(2, 0, 3), 0);
+  async::Async<CudaTensor<double, 2>> empty_output = to_device(Tensor<double, 2>(0, 3), 0);
+
+  auto held = runtime.device_resources(0).streams().acquire();
+  sum(linalg::CudaReferenceBackend{}, output, input, 1);
+  sum(linalg::CudaReferenceBackend{}, empty_output, input, 0);
+  auto filled = output.read();
+  auto empty = empty_output.read();
+  scheduler.run_all(async::ExternalWaitPolicy::allow);
+  EXPECT_FALSE(filled.await_ready());
+  EXPECT_TRUE(empty.await_ready());
+  EXPECT_EQ(scheduler.external_waits(), 1U);
+  held = {};
+  auto result = to_host(filled.get_wait(scheduler));
+  for (index_type i = 0; i < 2; ++i)
+    for (index_type j = 0; j < 3; ++j)
+      EXPECT_EQ((result[i, j]), 0.);
+}
+
+TEST_F(CudaReductionTest, SumOverNoAxesSuspendsUntilTheOnlyStreamIsAvailable)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  async::DebugCudaScheduler scheduler(uni20::cuda::Device::get(0));
+  async::ScopedScheduler scoped(&scheduler);
+  Tensor<double, 2> host(2, 3);
+  fill_test_values(host, 42);
+  host[0, 0] = -0.;
+  async::Async<CudaTensor<double, 2>> input = to_device(host, 0);
+  async::Async<CudaTensor<double, 2>> output = to_device(Tensor<double, 2>(2, 3), 0);
+
+  auto held = runtime.device_resources(0).streams().acquire();
+  // The public sum with no axis arguments requests a full reduction. Exercise an explicit empty axis list.
+  uni20::detail::schedule_async_sum(linalg::CudaReferenceBackend{}, output, input, linalg::make_reduction_axes<2>());
+  auto copied = output.read();
+  scheduler.run_all(async::ExternalWaitPolicy::allow);
+  EXPECT_FALSE(copied.await_ready());
+  EXPECT_EQ(scheduler.external_waits(), 1U);
+  held = {};
+  auto result = to_host(copied.get_wait(scheduler));
+  for (index_type i = 0; i < 2; ++i)
+    for (index_type j = 0; j < 3; ++j)
+      EXPECT_EQ(bits(result[i, j]), bits(host[i, j]));
+}
+
 TEST_F(CudaReductionTest, FreshExplicitAsyncScalarReductionsAllocateOnTheOperandDevice)
 {
   using namespace uni20;

@@ -371,6 +371,17 @@ auto prepare_device_reduction(O& out, A const& first, Rest const&... rest)
   return job;
 }
 
+template <class O, class A, std::size_t N, std::size_t K>
+auto prepare_partial_sum_fill(sum_reduction_op<N, K> const& op, O& out, A& in) -> FillJob<typename A::value_type>
+{
+  for (std::size_t i = 0; i < N - K; ++i)
+    if (out.extent(i) != in.extent(op.axes.surviving[i])) return {{KernelAttempt::unsupported_shape}};
+  if (!in.empty()) return {{KernelAttempt::unsupported_shape}};
+  if (out.empty()) return {};
+  if (in.data_descriptor() && in.data_descriptor().buffer().device() != out.data_descriptor().buffer().device())
+    return {{KernelAttempt::incompatible_devices}};
+  return prepare_fill_job(out, typename A::value_type{});
+}
 } // namespace detail::cuda_reference
 
 /// \brief Report reference eligibility for full CUDA inner products with host or device scalar output.
@@ -527,13 +538,10 @@ template <class O, class A, std::size_t N, std::size_t K>
 KernelAttempt try_kernel(CudaReferenceBackend backend, sum_reduction_op<N, K> const& op, O& out, A& in)
 {
   CHECK(reduction_axes_are_valid(op.axes));
-  for (std::size_t i = 0; i < N - K; ++i)
-    if (out.extent(i) != in.extent(op.axes.surviving[i])) return KernelAttempt::unsupported_shape;
-  if constexpr (K == 0) return try_kernel(backend, copy_op{}, out, in);
-  if (!in.empty()) return KernelAttempt::unsupported_shape;
-  if (out.empty()) return KernelAttempt::success;
-  if (in.data_descriptor() && in.data_descriptor().buffer().device() != out.data_descriptor().buffer().device())
-    return KernelAttempt::incompatible_devices;
-  return try_kernel(backend, transform_op{constant{typename A::value_type{}}}, out);
+  namespace ref = detail::cuda_reference;
+  if constexpr (K == 0)
+    return try_kernel(backend, copy_op{}, out, in);
+  else
+    return ref::run_reference(ref::prepare_partial_sum_fill(op, out, in));
 }
 } // namespace uni20::linalg

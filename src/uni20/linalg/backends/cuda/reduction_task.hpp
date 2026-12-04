@@ -3,7 +3,7 @@
 /**
  * \file reduction_task.hpp
  * \ingroup linalg
- * \brief Coroutine dispatch for CUDA reductions returning host or device scalars.
+ * \brief Coroutine dispatch for CUDA reductions with host or device results.
  */
 
 #include <uni20/backend/cuda/task_awaiters.hpp>
@@ -111,6 +111,19 @@ auto try_make_kernel_task(CudaReferenceBackend, sum_reduction_op<N, N> const& op
     using Partial = ref::SumPartial<ref::reduction_components<typename A::value_type>>;
     return ref::reference_task(ref::prepare_device_reduction<Partial>(out, input));
   }
+}
+
+/// \brief Await a stream for an identity copy or a partial sum over an empty dimension.
+template <class O, class A, std::size_t N, std::size_t K>
+  requires(K < N)
+auto try_make_kernel_task(CudaReferenceBackend backend, sum_reduction_op<N, K> const& op, O& out, A& in)
+{
+  namespace ref = detail::cuda_reference;
+  CHECK(reduction_axes_are_valid(op.axes));
+  if constexpr (K == 0)
+    return try_make_kernel_task(backend, copy_op{}, out, in);
+  else
+    return ref::reference_task(ref::prepare_partial_sum_fill(op, out, in));
 }
 
 template <MutableRankedMdspecLike<0> O, class A>
