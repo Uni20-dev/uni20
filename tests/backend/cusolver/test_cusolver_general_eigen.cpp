@@ -64,7 +64,8 @@ TYPED_TEST(CusolverGeneralEigen, RealPairsAndComplexRightEigenvectors)
       EXPECT_NEAR(norm, 1, R(64) * numeric_limits<R>::epsilon());
     }
 #else
-    auto wd = mdspec_of(work), zd = mdspec_of(z);
+    auto wd = mdspec_of(work);
+    auto zd = mdspec_of(z);
     EXPECT_EQ(try_kernel(CusolverBackend{}, nonsymmetric_eigen_op{vectors}, wd, std::span(values), zd),
               KernelAttempt::unsupported_instance);
 #endif
