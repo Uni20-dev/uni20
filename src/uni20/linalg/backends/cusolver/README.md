@@ -20,6 +20,11 @@ matrix with the corresponding eigenvectors.
 upper trapezoid between `geqrf` and `orgqr` and copies the reduced Q on their
 shared stream. The Q-only kernel forms its basis directly in the workspace.
 
+`linear_solve.hpp` and `lu.hpp` implement one-shot and reusable pivoted LU
+solves through Xgetrf and Xgetrs. Both check device matrices for nonfinite
+values and test the requested relative pivot threshold. See the
+[LU contract](../../../../../docs/linalg/lu.md).
+
 These operations select the operand device around the provider calls, since
 cuSOLVER launches into the calling thread's current device.
 
