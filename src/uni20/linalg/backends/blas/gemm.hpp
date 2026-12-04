@@ -12,6 +12,9 @@
 #endif
 
 #if UNI20_BACKEND_BLAS
+#if UNI20_HAS_BLIS_GEMM
+#include <uni20/backend/blas/blis/operations.hpp>
+#endif
 #include <uni20/linalg/blas/gemm.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/matrix_product_shape.hpp>
@@ -57,6 +60,31 @@ consteval bool assign_product_types_compatible()
   return gemm_mdspan_types_compatible<output_span, Scalar, LhsMdspan, RhsMdspan>();
 }
 
+#if UNI20_HAS_BLIS_GEMM
+// A conventional GEMM can decline a valid affine view because neither axis
+// has unit stride. Probe the same metadata for execution and output preparation.
+template <class Scalar, class C, class A, class B, class Invoke>
+KernelAttempt try_strided_gemm(KernelAttempt attempt, C const& c, A const& a, B const& b, Invoke invoke)
+{
+  if constexpr (::uni20::detail::has_builtin_blas_real_backend_v<Scalar> ||
+                ::uni20::detail::has_builtin_blas_complex_backend_v<Scalar>)
+  {
+    if (attempt == KernelAttempt::unsupported_layout)
+    {
+      auto cs = blas::try_matrix_strides(c);
+      auto as = blas::try_matrix_strides(a);
+      auto bs = blas::try_matrix_strides(b);
+      if (cs && as && bs)
+      {
+        invoke(*cs, *as, *bs);
+        return KernelAttempt::success;
+      }
+    }
+  }
+  return attempt;
+}
+#endif
+
 template <uni20::MutableRankedMdspecLike<2> OutputMdspan, class Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
           uni20::RankedMdspecLike<2> RhsMdspan>
   requires uni20::HostWritableMdspec<OutputMdspan> && uni20::HostReadableMdspec<LhsMdspan> &&
@@ -69,7 +97,17 @@ KernelAttempt try_gemm(OutputMdspan& output, Scalar alpha, LhsMdspan& lhs, RhsMd
   auto output_span = output_access.mdspan();
   auto lhs_span = lhs_access.mdspan();
   auto rhs_span = rhs_access.mdspan();
-  return uni20::linalg::blas::try_gemm(output_span, alpha, lhs_span, rhs_span, beta);
+  auto attempt = uni20::linalg::blas::try_gemm(output_span, alpha, lhs_span, rhs_span, beta);
+#if UNI20_HAS_BLIS_GEMM
+  return try_strided_gemm<Scalar>(attempt, output_span, lhs_span, rhs_span, [&](auto c, auto a, auto b) {
+    ::uni20::blas::blis::Operations<Scalar>::strided_gemm(
+        mdspan_needs_conjugation_v<decltype(lhs_span)>, mdspan_needs_conjugation_v<decltype(rhs_span)>, c.rows, c.cols,
+        a.cols, alpha, lhs_span.data_handle(), a.row_stride, a.col_stride, rhs_span.data_handle(), b.row_stride,
+        b.col_stride, beta, output_span.data_handle(), c.row_stride, c.col_stride);
+  });
+#else
+  return attempt;
+#endif
 }
 
 template <class OutputTensor>
@@ -120,7 +158,12 @@ KernelAttempt probe_assign_product(matrix_product_extents const& shape, LhsMdspa
   else
   {
     auto output_span = prepared_output_probe<OutputTensor>(shape);
-    return uni20::linalg::blas::probe_gemm<Scalar>(output_span, lhs, rhs);
+    auto attempt = uni20::linalg::blas::probe_gemm<Scalar>(output_span, lhs, rhs);
+#if UNI20_HAS_BLIS_GEMM
+    return try_strided_gemm<Scalar>(attempt, output_span, lhs, rhs, [](auto, auto, auto) {});
+#else
+    return attempt;
+#endif
   }
 }
 

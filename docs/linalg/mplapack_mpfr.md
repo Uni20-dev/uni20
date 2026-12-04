@@ -248,10 +248,13 @@ fixed-type precision mismatches before consuming input or resizing outputs.
 QR/LQ produce reduced factors with orthogonal or unitary Q. Self-adjoint
 factorization reads only the selected triangle. SVD returns nonnegative singular
 values in descending order and `Vh`, the adjoint of V. Its full empty factors
-are identity matrices. General eigenvalues are unsorted; real conjugate pairs
-are unpacked into actual complex vector columns. Provider convergence failures
-use the same `LapackError` and error policy as native decompositions. Workspaces
-are not rollback buffers after a numerical failure.
+are identity matrices. General eigenvalues are unsorted. For real inputs,
+GEEV packs a conjugate pair of eigenvectors into two real columns. The adapter
+reconstructs both complex vectors even when the imaginary parts of their
+eigenvalues round to `+0, -0`. Repeated real roots with `+0, +0` keep their
+separate real columns. Provider convergence failures use the same `LapackError`
+and error policy as native decompositions. Workspaces are not rollback buffers
+after a numerical failure.
 
 Preserving calls leave inputs unchanged. Consuming calls keep the existing
 storage-transfer rules, including reduced SVD factors adopting input storage and

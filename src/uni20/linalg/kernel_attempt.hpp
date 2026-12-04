@@ -34,6 +34,7 @@ enum class KernelAttempt
   incompatible_devices,
   unavailable,
   insufficient_resources,
+  scratch_limit_exceeded,
   api_version_too_old,
   failed_correctness_probe
 };
@@ -64,6 +65,8 @@ constexpr std::string_view kernel_attempt_name(KernelAttempt attempt) noexcept
       return "unavailable";
     case KernelAttempt::insufficient_resources:
       return "insufficient resources";
+    case KernelAttempt::scratch_limit_exceeded:
+      return "per-call scratch limit exceeded";
     case KernelAttempt::api_version_too_old:
       return "provider API version too old";
     case KernelAttempt::failed_correctness_probe:

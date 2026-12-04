@@ -13,8 +13,10 @@
 #include <cuda_runtime_api.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstddef>
 #include <memory>
+#include <thread>
 #include <vector>
 
 namespace
@@ -48,6 +50,9 @@ TEST_F(CusolverSvdTest, SubmissionErrorDrainsPinnedHostReadback)
   {};
   auto submit = [&] {
     uni20::cuda::check(cudaMemsetAsync(value.data(), 17, 1, stream.native_handle()), "set diagnostic", 0);
+    // Keep the one-byte readback pending long enough to observe a missing drain on unwind.
+    auto delay_readback = [](void*) { std::this_thread::sleep_for(std::chrono::milliseconds{50}); };
+    uni20::cuda::check(cudaLaunchHostFunc(stream.native_handle(), delay_readback, nullptr), "delay pinned readback", 0);
     uni20::cuda::check(cudaMemcpyAsync(status.get(), value.data(), 1, cudaMemcpyDeviceToHost, stream.native_handle()),
                        "read pinned diagnostic", 0);
     copied = stream.record_completion();

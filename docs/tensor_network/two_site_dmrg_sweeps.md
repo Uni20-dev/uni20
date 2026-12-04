@@ -11,6 +11,11 @@ effective-Hamiltonian plan. The compact singular-value spectrum is copied to
 the host for global truncation selection and for the returned diagonal bond
 diagnostic; it is not used as a host mirror of the active MPS state.
 
+For bitwise replay of a sweep, start from identical MPS and MPO data and fix
+the contraction provider, local Krylov reductions and sector SVD driver. A
+provider-dependent change near a truncation cutoff can change which states
+survive and therefore the next bond problem. [Bitwise reproducibility](../architecture/reproducibility.md)
+
 The first sweep API combines the existing finite-chain components without
 introducing a new tensor representation:
 

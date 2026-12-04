@@ -37,8 +37,10 @@ std::size_t native_gelss(DenseMatrix<S>& a, DenseMatrix<S>& b, std::vector<make_
 {
   auto m = uni20::blas::try_blas_int(a.extent(0)), n = uni20::blas::try_blas_int(a.extent(1));
   auto nrhs = uni20::blas::try_blas_int(b.extent(1)), ldb = uni20::blas::try_blas_int(b.extent(0));
-  S dummy{}, query{};
-  S* rhs = nrhs ? b.storage().data() : &dummy;
+  // MKL CGELSS can write a column of B even when NRHS is zero.
+  std::vector<S> scratch_column(nrhs == 0 ? b.extent(0) : 0);
+  S* rhs = nrhs ? b.storage().data() : scratch_column.data();
+  S query{};
   blas_int provider_rank = 0;
   std::vector<make_real_t<S>> rwork;
   if constexpr (Complex<S>) rwork.resize(*lapack_detail::try_size_product(5, singular.size()));

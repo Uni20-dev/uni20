@@ -337,6 +337,12 @@ storage selects the backend list. With only generated operands, the host
 reference backend is the fallback. Each kernel still decides whether it
 understands the generated accessor.
 
+Host reference reductions visit indices in a fixed order for a given layout.
+On CUDA, a full `sum_host` uses fixed block partials. Tensor-valued sums may
+use cuTENSOR, and contiguous inner products and norms may use cuBLAS. Those
+provider paths have their own replay conditions, including concurrent stream
+use. The same conditions apply to async overloads. [Reduction order and provider settings](../architecture/reproducibility.md)
+
 ## Core Tensor Operation Support
 
 In the tables below, "Not implemented" means there is no public overload that
@@ -412,6 +418,16 @@ kernels. This initial CUDA set preserves the input element type. Comparisons and
 complex-to-real functions such as magnitude require a heterogeneous output
 contract and are intentionally separate.
 
+On host storage, `CpuTilingBackend` handles same-type permutations with ordinary
+accessors for `copy`, `scale`, `add_scaled`, and `axpby`. Zero beta overwrites
+the destination without reading it, and unit beta adds directly to the old
+destination. For a native floating-point element or a complex float or double,
+a unit factor of the same type or its real component type takes the copy path.
+Other combinations evaluate the product, including its conversions and precision
+rules. A real factor on a complex element scales its components independently.
+See the
+[tiled host permutation contract](../linalg/mdspan_dispatch.md#tiled-host-permutations).
+
 A three-input assignment can use `assign_transform(out, linalg::multiply_add{}, x, y, z)`
 to compute `x * y + z` in one traversal. The CUDA reference backend accepts
 same-type real or complex FP32 and FP64 tensors. The expression permits the
@@ -458,6 +474,13 @@ readable. A value-returning sum creates an independent result epoch;
 internally. Explicit outputs must have a distinct epoch queue from the input.
 Mutable async aliases are accepted as fixed-shape outputs and write through
 their bound descriptor.
+
+For full async `sum`, `norm`, and `inner_product` with a CUDA tensor result,
+a fresh result uses the input device (the left operand for an inner product).
+This also applies to an unconstructed explicit output. The CUDA reference
+backend waits for a stream by suspending the task, including when the caller
+supplies an already allocated output. A single stream suffices for allocation
+and reduction.
 
 For async `sum_host`, `inner_product_host`, and `norm_host` on CUDA tensors, install `TbbCudaScheduler`
 with the input device enrolled. Use `DebugCudaScheduler` for single-threaded
