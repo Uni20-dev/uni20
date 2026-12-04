@@ -7,18 +7,11 @@ namespace
 using namespace uni20;
 
 using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
-struct BraidedMatrix : Matrix
-{
-    static constexpr bool has_symmetric_exchange = false;
-};
 template <class A, class B, AxisPair... P>
 concept Contracts = requires(A const& a, B const& b) { contract<P...>(a, b); };
 template <class A, AxisPair... P>
 concept Traces = requires(A const& a) { partial_trace<P...>(a); };
 static_assert(Contracts<Matrix, Matrix, AxisPair{1, 0}> && Traces<Matrix, AxisPair{0, 1}>);
-static_assert(!Contracts<BraidedMatrix, Matrix, AxisPair{1, 0}> && !Contracts<Matrix, BraidedMatrix, AxisPair{1, 0}>);
-using BraidedView = decltype(permute<0, 1>(std::declval<BraidedMatrix&>()));
-static_assert(!Traces<BraidedMatrix, AxisPair{0, 1}> && !Traces<BraidedView, AxisPair{0, 1}>);
 static_assert(!Contracts<Matrix, Matrix, AxisPair{0, 0}> && !Contracts<Matrix, Matrix, AxisPair{2, 0}>);
 static_assert(!Contracts<Matrix, Matrix, AxisPair{1, 0}, AxisPair{1, 0}>);
 static_assert(!Traces<Matrix, AxisPair{1, 0}> && !Traces<Matrix, AxisPair{0, 2}> && !Traces<Matrix>);

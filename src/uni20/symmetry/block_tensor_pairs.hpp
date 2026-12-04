@@ -1,7 +1,7 @@
 /**
  * \file block_tensor_pairs.hpp
  * \ingroup symmetry
- * \brief Positional leg-pair contraction and trace for bosonic block tensors.
+ * \brief Positional leg-pair contraction and partial trace for block tensors.
  */
 #pragma once
 
@@ -149,10 +149,12 @@ template <bool Left, AxisPair... Pairs, class Tensor> decltype(auto) adjacent_op
   }
 }
 
+// Both positional operations assume the bosonic symmetric category, where exchanging legs carries unit weight.
+// When BlockTensor gains a Category parameter, refine this shared operand constraint.
 template <class T>
-concept LocalPairOperand = SymmetricBlockTensorView<T> && LocalContractionSource<T> &&
-                           !AsyncLocalBlockStorageFor<typename T::storage_policy, typename T::value_type,
-                                                      T::key_coordinate_count(), T::dense_block_order()>;
+concept LocalPairOperand =
+    LocalContractionSource<T> && !AsyncLocalBlockStorageFor<typename T::storage_policy, typename T::value_type,
+                                                            T::key_coordinate_count(), T::dense_block_order()>;
 
 } // namespace detail
 
@@ -173,8 +175,7 @@ auto contract(Left const& left, Right const& right, std::optional<Precision> req
 
 /// \brief Overwrite a fixed output with the positional contraction, zeroing extra stored blocks.
 /// \pre Output storage is disjoint from both inputs.
-template <AxisPair... Pairs, SymmetricBlockTensorView Output, detail::LocalPairOperand Left,
-          detail::LocalPairOperand Right>
+template <AxisPair... Pairs, class Output, detail::LocalPairOperand Left, detail::LocalPairOperand Right>
   requires(detail::compatible_contraction_pairs<Left, Right, Pairs...>()) &&
           requires(Output& out, Left const& l, Right const& r) {
             contract_adjacent<sizeof...(Pairs)>(out, detail::adjacent_operand<true, Pairs...>(l),

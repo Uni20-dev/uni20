@@ -134,8 +134,6 @@ For bosonic block tensors, `contract<AxisPair{i, j}, ...>` can bring any
 compatible pairs to this boundary through permutation and repartition views.
 The caller supplies flattened positions in each operand. A partial trace uses
 the same positions to close matched domain and codomain legs of one tensor.
-Both conveniences require symmetric exchange. Categories in which a crossing
-carries algebraic data require the caller to specify its path.
 [Positional contraction and partial trace](block_tensor.md#positional-contraction-and-partial-trace)
 
 This is essential for fermionic signs and non-Abelian R/F-move bookkeeping. A label change cannot stand in for a braid.

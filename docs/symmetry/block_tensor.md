@@ -473,6 +473,10 @@ operation itself uses normal backend dispatch.
 
 ### Positional contraction and partial trace
 
+Positional contraction and partial trace assume the bosonic symmetric category
+of Uni20’s current block tensors. Exchanging legs contributes a factor of one.
+Both operations use local synchronous block storage.
+
 Include `<uni20/symmetry/block_tensor_pairs.hpp>`. Each operand numbers its legs
 from zero, with domain legs first and codomain legs second. For example, the
 HOTRG Gram joins the second domain legs and the second codomain legs of two
@@ -509,10 +513,6 @@ uses cuTENSOR for its partial sum. A fully closed trace can also use the CUDA
 reference backend. For the HOTRG strip `T[u, x; x, d]`, the result of
 `partial_trace<AxisPair{1, 2}>(T)` has boundary `(u) -> (d)` and sums over
 the stored sector and degeneracy index of `x` on that device.
-
-Both operations require local synchronous block storage and symmetric exchange.
-The bosonic Abelian owner opts in, and its mapped views inherit this property.
-A category requiring an explicit braid path cannot use these overloads.
 
 `ParallelSeparateSparseBlockStorage` is the first lightweight parallel CPU
 policy. It uses the same immediate dense blocks as separate serial storage, but

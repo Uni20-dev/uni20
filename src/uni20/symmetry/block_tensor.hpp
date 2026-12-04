@@ -167,7 +167,6 @@ class BlockTensor {
     using domain_type = DomainType;
     using codomain_type = CodomainType;
     using storage_policy = Storage;
-    static constexpr bool has_symmetric_exchange = true;
     static constexpr std::size_t static_order = domain_type::size() + codomain_type::size();
     static constexpr std::size_t static_key_coordinate_count =
         detail::BoundaryBlockShape<domain_type>::key_coordinate_count +

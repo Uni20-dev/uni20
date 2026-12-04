@@ -252,7 +252,6 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     using const_block_type = decltype(make_read_only_block_view(std::declval<mutable_block_type const&>()));
     using allocation_context_binding_type = BlockTensorAllocationContextBinding<SourceTensor>;
 
-    static constexpr bool has_symmetric_exchange = SymmetricBlockTensorView<SourceTensor>;
     static constexpr std::size_t static_order = source_tensor_type::order();
     static constexpr std::size_t static_key_coordinate_count = source_tensor_type::key_coordinate_count();
     static constexpr std::size_t static_dense_block_order = source_tensor_type::dense_block_order();
