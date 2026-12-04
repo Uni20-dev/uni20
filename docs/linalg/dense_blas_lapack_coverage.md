@@ -91,9 +91,12 @@ synchronized before return. Packed BlockTensor tests cover nonzero descriptor
 offsets. General strided reductions and accessor transformations remain for a
 CUDA reference reduction backend.
 
-On CUDA, `qr` and `qr_factorization` compute reduced Q and R for real fp32/fp64
-inputs with cuSOLVER `geqrf` and `orgqr`. The destructive kernel takes
+On CUDA, `qr` and `qr_factorization` compute reduced Q and R for real and complex
+fp32/fp64 inputs with cuSOLVER `geqrf` and `orgqr`/`ungqr`. The destructive kernel takes
 column-major work and outputs on the same device, including wide work matrices.
+CUDA `lq` and `lq_factorization` apply the same routines to the transpose.
+Transposing the upper trapezoid and the reduced basis gives lower-trapezoidal L
+and a Q with orthonormal rows. Both factors stay on the input device.
 `orthonormal_basis` selects the Q-only kernel on tall or square inputs. Both
 the LAPACK and cuSOLVER kernels form Q in the workspace and skip extracting R.
 The direct host kernel also serves MPLAPACK binary128. The binary80 and MPFR
