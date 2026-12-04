@@ -9,6 +9,7 @@
 #include "common.hpp"
 
 #include <uni20/backend/blas/blas_int.hpp>
+#include <uni20/backend/lapack/geev_conjugate_pair.hpp>
 #include <uni20/backend/lapack/lapack.hpp>
 #include <uni20/common/trace.hpp>
 #include <uni20/core/math.hpp>
@@ -127,10 +128,7 @@ KernelAttempt try_nonsymmetric_eigen(nonsymmetric_eigen_op const& op, MatrixMdsp
 
     for (std::size_t col = 0; col < n; ++col)
     {
-      // GEEV can rescale the imaginary parts to +0 and -0 after packing the vector columns.
-      bool const packed_pair = col + 1 < n && wr[col] == wr[col + 1] && wi[col] == -wi[col + 1] &&
-                               !uni20::math::signbit(wi[col]) && uni20::math::signbit(wi[col + 1]);
-      if (packed_pair)
+      if (col + 1 < n && lapack::detail::is_geev_conjugate_pair(eigenvalues[col], eigenvalues[col + 1]))
       {
         for (std::size_t row = 0; row < n; ++row)
         {
