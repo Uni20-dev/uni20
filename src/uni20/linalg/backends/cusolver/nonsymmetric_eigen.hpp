@@ -46,7 +46,8 @@ KernelAttempt try_kernel(CusolverBackend, nonsymmetric_eigen_op op, A& a, std::s
   if (vd && ab.device() != vd->data.buffer().device()) return KernelAttempt::incompatible_devices;
   int const n = ad->rows;
   bool const stage_a = !ad->has_full_columns();
-  bool const stage_vr = vd && (!Complex<S> || !vd->has_full_columns());
+  bool const stage_vr =
+      vd && (!Complex<S> || !vd->has_full_columns() || (!stage_a && provider_footprints_overlap(*ad, *vd)));
   int const lda = stage_a ? n : ad->leading_dimension;
   int const ldvr = !vd ? 1 : (stage_vr ? n : vd->leading_dimension);
   // Xgeev accepts 64-bit dimensions but requires n * ld < 2^31 for its matrices.

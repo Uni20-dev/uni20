@@ -6,6 +6,7 @@
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
 #include <uni20/linalg/ops/tridiagonal_eigen.hpp>
 #include <uni20/tensor/copy.hpp>
+#include <uni20/tensor/mdspec_tensor_view.hpp>
 
 namespace
 {
@@ -78,6 +79,59 @@ TYPED_TEST(CusolverGeneralEigen, RealPairsAndComplexRightEigenvectors)
 }
 
 #if UNI20_CUSOLVER_HAS_XGEEV
+template <class R> class CusolverComplexGeneralEigen : public testing::Test {};
+TYPED_TEST_SUITE(CusolverComplexGeneralEigen, Reals);
+
+TYPED_TEST(CusolverComplexGeneralEigen, RightEigenvectorsInDisjointViewsOfOneBuffer)
+{
+  using R = TypeParam;
+  using C = uni20::complex<R>;
+  int devices{};
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  constexpr int n = 3, ld = 2 * n;
+  // Interleaved row blocks in both orders, then adjacent full-column footprints.
+  for (auto [a_offset, v_offset] : {std::pair{0, n}, {n, 0}, {0, ld * n}})
+  {
+    SCOPED_TRACE(testing::Message() << "A offset " << a_offset << ", V offset " << v_offset);
+    Tensor<C, 1> host(std::max(a_offset, v_offset) + ld * n);
+    std::fill_n(host.storage().data(), host.size(), C{7, -9});
+    R norm_squared{};
+    for (int j = 0; j < n; ++j)
+      for (int i = 0; i < n; ++i)
+      {
+        C value{R(i == j ? 3 * i + 1 : i - j), R(i + 2 * j - i * j)};
+        host[a_offset + j * ld + i] = value;
+        norm_squared += std::norm(value);
+      }
+    auto buffer = to_device(host, runtime.device_resources(0));
+    auto view = [&](int offset) {
+      auto written = cusolver_test::padded_square(buffer, ld, offset);
+      auto read = cusolver_test::padded_square(std::as_const(buffer), ld, offset);
+      return MdspecTensorView<decltype(written), decltype(read), CudaStorage>{written, read};
+    };
+    auto a = view(a_offset), v = view(v_offset);
+    std::array<C, n> values{};
+    nonsymmetric_eigen(CusolverBackend{}, a, std::span<C>{values}, v, true);
+    auto result = to_host(buffer);
+    for (int j = 0; j < n; ++j)
+    {
+      R residual_squared{}, length_squared{};
+      for (int i = 0; i < n; ++i)
+      {
+        C av{};
+        for (int k = 0; k < n; ++k)
+          av += host[a_offset + k * ld + i] * result[v_offset + j * ld + k];
+        auto vi = result[v_offset + j * ld + i];
+        residual_squared += std::norm(av - values[j] * vi);
+        length_squared += std::norm(vi);
+      }
+      EXPECT_NEAR(length_squared, R{1}, R{64} * numeric_limits<R>::epsilon());
+      EXPECT_LT(std::sqrt(residual_squared / norm_squared), R{64} * numeric_limits<R>::epsilon());
+    }
+  }
+}
+
 template <class R> class CusolverRealGeneralEigen : public testing::Test {};
 TYPED_TEST_SUITE(CusolverRealGeneralEigen, Reals);
 
