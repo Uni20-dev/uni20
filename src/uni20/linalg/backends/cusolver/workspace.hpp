@@ -17,6 +17,7 @@
 
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <type_traits>
@@ -58,6 +59,17 @@ template <class Scalar> struct MatrixDescriptor
       return offset <= capacity && std::size_t(leading_dimension) <= (capacity - offset) / std::size_t(columns);
     }
 };
+
+// cuSOLVER sees nonempty column-major operands as ld * columns arrays, including padding.
+template <class A, class B>
+[[nodiscard]] bool provider_footprints_overlap(MatrixDescriptor<A> const& a, MatrixDescriptor<B> const& b)
+{
+  if (static_cast<void const*>(&a.data.buffer()) != &b.data.buffer()) return false;
+  auto const a_offset = a.data.element_offset();
+  auto const b_offset = b.data.element_offset();
+  if (a_offset <= b_offset) return b_offset - a_offset < std::uint64_t(a.leading_dimension) * a.columns;
+  return a_offset - b_offset < std::uint64_t(b.leading_dimension) * b.columns;
+}
 
 template <class Mdspec> [[nodiscard]] auto try_matrix_descriptor(Mdspec& span)
 {
