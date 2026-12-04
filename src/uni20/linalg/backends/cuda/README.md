@@ -122,3 +122,15 @@ overlap. Nontrivial same-offset transformations decline.
 - [Complex arithmetic semantics](../../../../../docs/backends/cuda/kernel_dispatch.md#complex-arithmetic-semantics)
 - [CUDA backend guide](../../../../../docs/backends/cuda/)
 - [Tensor scalar and transfer design](../../../../../docs/tensor/scalar_tensors_and_transfer.md)
+
+## Non-affine matrix transforms
+
+When a raw input or output uses `layout_blocked<R, C>`, the reference CUDA
+backend runs registered stateless unary and binary arithmetic by logical
+coordinate. Each operand maps the same row and column independently on the
+device. Dense, padded forward-affine and differently blocked operands can
+participate. The output must be unique. The compact device payload stores
+only scalar mapping parameters. Extents, logical count and reachable offsets
+select the 32- or 64-bit representation. The affine-only path retains its
+output-primary ordering and coalescing. Other custom mappings require an
+explicit compiled lowering.
