@@ -71,9 +71,16 @@ auto b = uni20::math::compound(x, 3, p); // Round the rational result 64/27.
 | `expint(x)` | Real exponential integral Ei, with principal-value meaning |
 | `dilog_real(x)` | Real part of Li2, including the continuation for real `x>1` |
 | `bessel_j(n,x)`, `bessel_y(n,x)` | Integer-order Bessel functions of the first and second kinds; order comes first |
+| `bessel_i(n,x)`, `bessel_i_scaled(n,x)` | Modified Bessel I, ordinary or multiplied by exp(−abs(x)) |
+| `bessel_i_scaled_sequence(N,x,out)` | Scaled orders 0 through N in the caller's span |
 | `airy_ai(x)` | Real Airy Ai |
 | `agm(a,b)` | Arithmetic-geometric mean |
 | `factorial(n,p)` | Nonnegative integer factorial; explicit arithmetic state required |
+
+The modified Bessel functions use the input working precision. An optional
+final finite precision argument first rounds the input. A nonzero exact
+rational requires a finite precision for evaluation. The native and MPFR paths
+share the [order, parity, range and sequence contracts](native_special_functions.md#modified-bessel-functions-of-integer-order).
 
 Bessel orders and factorial arguments accept checked signed-64-bit integer
 sources, excluding `bool`. Negative factorial arguments throw
@@ -136,6 +143,7 @@ have no direction and throw `std::domain_error`.
 | Upper Gamma | Zero endpoint when complete Gamma has an exact result |
 | Zeta | All nonpositive integers, using exact Bernoulli numbers for negative odd arguments |
 | Error/dilogarithm | `erf(0)=Li2(0)=0`, `erfc(0)=1` |
+| Modified Bessel I, ordinary and scaled | At exact zero, order zero gives one and all other orders give zero |
 | Bessel J | `J_0(0)=1`, all other integer orders at zero give zero |
 | AGM | Equal nonnegative arguments, or a zero and a nonnegative argument |
 | `exp10`, `exp2m1`, `exp10m1` | Integer exponents |

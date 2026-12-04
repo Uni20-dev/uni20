@@ -693,3 +693,5 @@ auto abs_squared(T const& value)
 } // namespace math
 
 } // namespace uni20
+
+#include "bessel_i.hpp"

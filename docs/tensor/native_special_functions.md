@@ -319,6 +319,38 @@ approximate operand. Integral and complex constant types are
 not provided. Constants are validated against wider MPFR values in the shared
 precision matrix, including binary128 where configured.
 
+## Modified Bessel functions of integer order
+
+`math::bessel_i(n, x)` evaluates $I_n(x)$ and `math::bessel_i_scaled(n, x)`
+evaluates $e^{-|x|} I_n(x)$. Both accept a checked signed-64-bit integer order.
+Negative orders give the same value as their magnitude. At a negative
+argument, odd orders change sign. At zero the zeroth order is one and higher
+orders are zero, with negative zero preserved for odd orders. NaN propagates.
+At either infinity the magnitude is infinite for the ordinary function and
+zero for the scaled function.
+
+```cpp
+std::array<double, 33> weights;
+uni20::math::bessel_i_scaled_sequence(32, 10000.0, weights);
+```
+
+The sequence fills orders zero through the nonnegative final order, inclusive.
+A larger output keeps its suffix. A negative final order or a short span throws
+`std::invalid_argument`.
+
+For small arguments the implementation sums the positive defining series.
+For intermediate arguments it runs Miller's backward recurrence in ratios.
+The identity $e^x=I_0(x)+2\sum_{k>0} I_k(x)$ normalizes the sequence without
+forming $e^x$. The ordinary function combines the binary exponent of its
+Miller product with the exponential factor before rounding to the final range.
+Fixed-order large-argument and uniform large-order expansions keep scalar
+evaluation practical for large arguments and 64-bit orders. The sequence uses
+the same backward sweep across all requested orders in the Miller region.
+[NIST DLMF defining series](https://dlmf.nist.gov/10.25.E2),
+[normalization](https://dlmf.nist.gov/10.35.E2),
+[large argument](https://dlmf.nist.gov/10.40.E1) and
+[large order](https://dlmf.nist.gov/10.41.E3).
+
 ## Log-Gamma and Bessel providers
 
 CMake compiles and links probes independently for `float`, `double`,
