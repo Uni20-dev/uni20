@@ -1,8 +1,13 @@
+#include "known_matrices.hpp"
+
 #include <uni20/krylov/dense_host_vector.hpp>
 #include <uni20/krylov/nonsymmetric_arnoldi.hpp>
 #include <uni20/krylov/symmetric_lanczos.hpp>
 
 #include <gtest/gtest.h>
+
+#include <iomanip>
+#include <sstream>
 
 namespace
 {
@@ -57,6 +62,84 @@ template <class S, class Params, class Solve> void check_early_convergence(Param
   ::testing::Test::RecordProperty("full_matvecs", full.matvec_count);
   ::testing::Test::RecordProperty("early_matvecs", early.matvec_count);
   ::testing::Test::RecordProperty("stopping_dimension", early.diagnostics->final_projected_dimension);
+}
+
+// Measure one default-size cycle. The clustered control must exhaust the same budget.
+template <class Params, class Solve> void measure_default_cycle(Params params, Solve solve, int cycle_budget)
+{
+  std::vector<double> levels(64);
+  std::iota(levels.begin(), levels.end(), 1.);
+  levels.back() = 512.;
+  for (auto const& fixture :
+       {test_matrices::prescribed_diagonal_spectrum(levels), test_matrices::path_laplacian<double>(64),
+        test_matrices::diagonal_clustered_wanted_end<double>(128, 8, 1e-10)})
+  {
+    bool const separated = fixture.metadata.id == "prescribed_diagonal_spectrum";
+    params.eigenvalue_count = separated ? 1 : 2;
+    params.tolerance = 1e-10;
+    params.max_iterations = cycle_budget;
+    params.diagnostics = KrylovDiagnosticsLevel::Summary;
+    DenseHostVector<double> start{std::vector<double>(fixture.dimension)};
+    for (std::size_t i = 0; i < fixture.dimension; ++i)
+      start.values[i] = static_cast<double>((i * i + 3 * i + 5) % 17 + 1);
+    for (bool early : {false, true})
+    {
+      DenseHostVectorOps<double> ops(fixture.dimension, fixture.row_major_values);
+      params.early_convergence_check = early;
+      auto result = solve(ops, start, params);
+      ASSERT_TRUE(result.diagnostics);
+      EXPECT_EQ(result.matvec_count, ops.matvec_count());
+      EXPECT_EQ(result.matvec_count, result.diagnostics->final_projected_dimension);
+      if (separated)
+      {
+        EXPECT_EQ(result.converged_count, 1);
+        EXPECT_NEAR(std::real(result.eigenvalues.front()), 512., 1e-7);
+      }
+      if (early && separated)
+        EXPECT_LT(result.matvec_count, 15);
+      else
+        EXPECT_EQ(result.matvec_count, 20);
+      ::testing::Test::RecordProperty(std::string(fixture.metadata.id) + (early ? "_early" : "_full"),
+                                      result.matvec_count);
+      if (!separated)
+      {
+        auto complete_params = params;
+        complete_params.max_iterations = 1200;
+        DenseHostVectorOps<double> complete_ops(fixture.dimension, fixture.row_major_values);
+        auto complete = solve(complete_ops, start, complete_params);
+        ASSERT_TRUE(complete.diagnostics);
+        EXPECT_EQ(complete.matvec_count, complete_ops.matvec_count());
+        auto const prefix = std::string(fixture.metadata.id) + (early ? "_early" : "_full");
+        std::ostringstream eigenvalues;
+        eigenvalues << std::setprecision(16);
+        for (auto value : complete.eigenvalues) eigenvalues << std::real(value) << ' ';
+        ::testing::Test::RecordProperty(prefix + "_values", eigenvalues.str());
+        ::testing::Test::RecordProperty(prefix + "_total", complete.matvec_count);
+        ::testing::Test::RecordProperty(prefix + "_final", complete.diagnostics->final_projected_dimension);
+        ::testing::Test::RecordProperty(prefix + "_converged", complete.converged_count);
+      }
+    }
+  }
+}
+
+TEST(EarlyRitz, DefaultArnoldiCycle)
+{
+  measure_default_cycle(
+      NonsymmetricEigenParams<double>{.spectrum = SpectrumPart::LargestReal},
+      [](auto& ops, auto const& start, auto const& params) {
+        return real_nonsymmetric_arnoldi_restarted_standard(ops, start, params);
+      },
+      20);
+}
+
+TEST(EarlyRitz, DefaultLanczosCycle)
+{
+  measure_default_cycle(
+      SymmetricEigenParams<double>{},
+      [](auto& ops, auto const& start, auto const& params) {
+        return symmetric_lanczos_restarted_standard<double>(ops, start, params);
+      },
+      1);
 }
 
 TEST(EarlyRitz, RestartedRealArnoldi)
