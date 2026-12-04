@@ -103,7 +103,7 @@ std::size_t getrf_impl(std::size_t n, std::span<Scalar> a, std::vector<std::size
 
 template <class Scalar>
 void getrs_impl(std::size_t n, std::size_t nrhs, std::span<Scalar const> a, std::span<std::size_t const> pivots,
-                std::span<Scalar> b, Precision p)
+                std::span<Scalar> b, Precision p, bool adjoint)
 {
   require_size(a.size(), n, n);
   require_size(b.size(), n, nrhs);
@@ -119,11 +119,11 @@ void getrs_impl(std::size_t n, std::size_t nrhs, std::span<Scalar const> a, std:
   auto av = pack(a), bv = pack(std::span<Scalar const>(b));
   mplapackint info = 0;
   if constexpr (std::same_as<Scalar, mpreal>)
-    Rgetrs("N", pn, prhs, av.data(), std::max<mplapackint>(1, pn), pv.data(), bv.data(), std::max<mplapackint>(1, pn),
-           info);
+    Rgetrs(adjoint ? "T" : "N", pn, prhs, av.data(), std::max<mplapackint>(1, pn), pv.data(), bv.data(),
+           std::max<mplapackint>(1, pn), info);
   else
-    Cgetrs("N", pn, prhs, av.data(), std::max<mplapackint>(1, pn), pv.data(), bv.data(), std::max<mplapackint>(1, pn),
-           info);
+    Cgetrs(adjoint ? "C" : "N", pn, prhs, av.data(), std::max<mplapackint>(1, pn), pv.data(), bv.data(),
+           std::max<mplapackint>(1, pn), info);
   require_success(info);
   unpack(bv, b, p);
 }
@@ -202,14 +202,14 @@ std::size_t getrf(std::size_t n, std::span<mpcomplex> a, std::vector<std::size_t
   return getrf_impl(n, a, pivots, p);
 }
 void getrs(std::size_t n, std::size_t nrhs, std::span<mpreal const> a, std::span<std::size_t const> pivots,
-           std::span<mpreal> b, Precision p)
+           std::span<mpreal> b, Precision p, bool adjoint)
 {
-  getrs_impl(n, nrhs, a, pivots, b, p);
+  getrs_impl(n, nrhs, a, pivots, b, p, adjoint);
 }
 void getrs(std::size_t n, std::size_t nrhs, std::span<mpcomplex const> a, std::span<std::size_t const> pivots,
-           std::span<mpcomplex> b, Precision p)
+           std::span<mpcomplex> b, Precision p, bool adjoint)
 {
-  getrs_impl(n, nrhs, a, pivots, b, p);
+  getrs_impl(n, nrhs, a, pivots, b, p, adjoint);
 }
 void orthonormal_basis(std::size_t m, std::size_t n, std::span<mpreal> a, Precision p)
 {

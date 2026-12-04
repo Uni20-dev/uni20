@@ -763,7 +763,7 @@ candidates to add only when an algorithm or example needs them:
 
 | Operation | LAPACK routines | Status/reason |
 | --- | --- | --- |
-| LU conditioning | `gecon` | `lu_rcond_op` estimates one-/infinity-norm reciprocal conditioning from reusable factors and captured original norms. Native and configured MPLAPACK providers share the API; no CPU estimator fallback. |
+| LU conditioning | `gecon` | `lu_rcond_op` estimates one-/infinity-norm reciprocal conditioning from reusable factors and captured original norms. This direct provider kernel is also the host comparison for the public Higham estimator, which uses normal and adjoint LU solves on CPU or CUDA. |
 | symmetric tridiagonal eigensystem | `sterf`, `steqr` | Implemented for Lanczos projected diagonalization. |
 | real and complex Schur decomposition | `gees`, `hseqr`, `trexc` | Implemented for Arnoldi restarts and reordering. |
 | nonsymmetric eigensystem | `geev` | Implemented for projected Ritz extraction and validation. |
@@ -1036,6 +1036,13 @@ Every addressed element must exist in the underlying allocation. Output
 element sets must be mutually disjoint and disjoint from both inputs. Their
 bounding spans may overlap. A zero count does no work. A zero inner extent
 applies ordinary GEMM's beta scaling to every output slice.
+
+Each output matrix has its own accumulation. The host crossover uses the
+configured provider, scalar, dimensions, strides and thread settings. The
+chosen provider can still affect the result bits within each matrix. To replay
+a supported host batch with reference arithmetic, dispatch it with
+`PortableGemmBatchBackend{CpuReferenceBackend{}}`.
+[Provider reproducibility](../architecture/reproducibility.md)
 
 Row-major output swaps both the input matrices and their batch strides.
 Host BLAS lowers immediately accessible matrices once. A detected strided

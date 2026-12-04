@@ -19,6 +19,7 @@ if(TARGET uni20_backend_cuda)
       backends/cuda/elementwise.cu
       backends/cuda/tiled_permutation.cu
       backends/cuda/contract.cu
+      backends/cuda/condition_probe.cu
       backends/cuda/matrix.cu
       backends/cuda/gemm.cu
       backends/cuda/random_fill.cu

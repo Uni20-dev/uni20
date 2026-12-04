@@ -6,6 +6,12 @@ LaTeX paper in [`../latex/tensor_contraction.tex`](../latex/tensor_contraction.t
 remains useful algorithmic background, but predates `TensorView`, `mdspec`, and
 operation-tag dispatch.
 
+Contraction results can vary between runs when the selected GEMM or cuTENSOR
+provider varies its accumulation order. The direct and looped planners select
+from the operand mappings and axes. To fix the arithmetic order for supported
+operands, pass `linalg::CpuReferenceBackend{}` or `linalg::CudaReferenceBackend{}`
+as the first argument to `linalg::contract`. [Bitwise reproducibility](../architecture/reproducibility.md)
+
 ## Implemented Contract
 
 The first operation is a fixed-output update:
@@ -158,7 +164,7 @@ algorithm. Backends may implement the following hierarchy:
 | Looped GEMM | Batch disjoint rank-two products over residual free indices. | Implemented by `LoopedGemmContractionBackend` for jointly mergeable K. |
 | CUDA reference | One thread per output element sums products along the paired axes. | Handles signed affine strides, buffer offsets and conjugated inputs on one device. |
 | cuTENSOR | Contract directly from CUDA operand strides and paired mode labels. | Available with `UNI20_BACKEND_CUTENSOR=ON`. |
-| Pack-GEMM-unpack | Materialize favorable grouped layouts when packing cost is justified. | Planned; requires temporary-storage and cost policy. |
+| Pack-GEMM-unpack | Materialize favorable grouped layouts when packing cost is justified. | Implemented by `PackedGemmContractionBackend` for double and complex double with BLAS or cuBLAS. |
 
 Direct GEMM, looped GEMM, and packing are backend lowerings of `contract_op`; the Tensor
 front end must not replace the semantic operation with transpose/reshape/GEMM.
@@ -171,14 +177,50 @@ than permanent entries in every storage policy's general backend list.
 `backend_selector_default<contract_op<...>, StoragePolicy>` installs the direct
 and looped backends with the storage selector for nested GEMM and GEMM-batch dispatch,
 then appends the original storage-selector entries as outer contraction
-fallbacks. Host vector storage therefore reaches the CPU reference contraction
-when GEMM strategies decline. The default CUDA order is direct cuBLAS GEMM,
+fallbacks. A host selector containing BLAS tries packed BLAS immediately before
+the CPU reference contraction. The default CUDA order is direct cuBLAS GEMM,
 cuTENSOR contraction, looped cuBLAS GEMM, then CUDA reference contraction.
+When cuBLAS is enabled and cuTENSOR is absent, packed cuBLAS precedes CUDA reference.
 Each optional provider enters the selector when configured. The reference
 kernel handles nonadjacent contracted axes directly on the input device.
 An explicit `CutensorBackend{}` selects only cuTENSOR. See the
 [CUDA contraction backend](../backends/cuda/cutensor.md) for eligibility,
 plan reuse, and the benchmark that exercises these choices.
+
+### Packed GEMM
+
+The planner tries the free-axis orders of the destination and the corresponding
+input, and the paired contracted-axis orders of both inputs. It chooses the
+plan with the fewest temporary elements and prefers a direct output on ties.
+Each directly addressable operand keeps its storage. The others use ordinary
+permutation copy dispatch. Identical input descriptors with matching strides,
+extents, accessor semantics and packed order share one buffer. A conjugating
+input is packed with its conjugation applied. A strided destination that GEMM
+can address receives the product directly. Otherwise GEMM overwrites a temporary
+and a copy or scaled permutation applies the requested update to the output.
+With zero beta the operation never reads the old destination.
+
+The initial double and complex-double policy requires at least **256 scalar
+multiply-accumulates** and at least **four per temporary element**. These
+tunables come from measurements on Ryzen/OpenBLAS, AOCL and a GV100. The
+smallest measured real Gram on Ryzen needed 256 products and 64 temporary
+elements. The default inclusive scratch cap is **256 MiB per call**. It covers
+all distinct packed inputs and any packed output. A plan above the limit
+returns `scratch_limit_exceeded` before issuing a copy, so the next backend
+can handle the original request. CUDA scratch uses the destination's device
+resources and its buffers track the final readers and writers.
+
+To change the cap on one host call while retaining the default priorities:
+
+```cpp
+auto operation = contract_op<6, 6, 4>{axes};
+auto selector = select_backend(operation, output, lhs, rhs);
+std::get<PackedGemmContractionBackend<BlasBackend>>(selector.entries).max_scratch_bytes = 64 * 1024 * 1024;
+contract(selector, output, alpha, lhs, rhs, axes, beta);
+```
+
+Concurrent calls have independent caps. Chunking, coordinated scratch budgets
+and provider-specific crossovers are tracked in [#304](https://github.com/Uni20-dev/uni20/issues/304).
 
 An ordered contraction list initially provides priority-based runtime selection
 through clean decline. A later cost-based selector may itself be a contraction
