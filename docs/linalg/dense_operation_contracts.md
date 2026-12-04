@@ -155,7 +155,10 @@ guarantee. See the [measurements and scope decision](https://github.com/Uni20-de
 GEMM, matrix norms and the LU solve dispatch in the input memory domain.
 With cuSOLVER enabled, CUDA accepts strided device matrices with matching
 fp32, fp64 or corresponding complex element types. Input and output must be
-on the same device. A real matrix with complex time requires complex input
+on the same device. CUDA matrix exponentiation requires synchronous dispatch.
+An Async CUDA exponential reports `requires synchronous dispatch` on its output
+before allocating workspace or acquiring a stream. The host Async path accepts
+immediate or Async time. A real matrix with complex time requires complex input
 storage on CUDA. Work matrices stay on that device. Norms, LU status and the degree-13 pivot sequences are
 read on the host for control flow.
 
