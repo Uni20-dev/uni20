@@ -1,3 +1,4 @@
+#include "padded_matrix.hpp"
 #include <gtest/gtest.h>
 #include <uni20/linalg/ops/least_squares.hpp>
 #include <uni20/tensor/conjugate.hpp>
@@ -90,6 +91,42 @@ TYPED_TEST(CusolverLeastSquares, RecoveryAndEmptyShapes)
       least_squares_with_info(to_device(DenseMatrix<S>(0, 0), resources), to_device(DenseMatrix<S>(0, 2), resources));
   EXPECT_EQ(empty.residual_norms, (std::vector<R>{0, 0}));
 }
+TYPED_TEST(CusolverLeastSquares, CompactQrAcceptsPaddedInputsAndOutputsEndingAtTheLastElement)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  int devices{};
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& resources = runtime.device_resources(0);
+  Tensor<S, 1> diagonal(15), rhs(15), seed(15);
+  std::fill_n(seed.storage().data(), seed.size(), S{7});
+  for (int j = 0; j < 3; ++j)
+  {
+    diagonal[2 + 6 * j] = S(j + 1);
+    for (int i = 0; i < 3; ++i)
+      rhs[2 + 5 * j + i] = S((i + 1) * (j + 2));
+  }
+  auto a = to_device(diagonal, resources), b = to_device(rhs, resources), x = to_device(seed, resources);
+  auto ad = cusolver_test::padded_square(std::as_const(a), 5, 2);
+  auto bd = cusolver_test::padded_square(std::as_const(b), 5, 2);
+  auto xd = cusolver_test::padded_square(x, 5, 2);
+  std::array<R, 3> residuals;
+  LeastSquaresInfo info;
+  ASSERT_TRUE(try_dispatch_kernel(CusolverBackend{}, least_squares_op{}, xd, ad, bd, std::span<R>{residuals}, info,
+                                  LeastSquaresOptions<R>{}));
+  ASSERT_TRUE(info.succeeded());
+  auto out = to_host(x);
+  for (int j = 0; j < 3; ++j)
+  {
+    EXPECT_LE(residuals[j], R(64) * numeric_limits<R>::epsilon());
+    for (int i = 0; i < 3; ++i)
+      EXPECT_LE(math::abs(out[2 + 5 * j + i] - S(j + 2)), R(32) * numeric_limits<R>::epsilon());
+  }
+  for (int i : {0, 1, 5, 6, 10, 11})
+    EXPECT_EQ(out[i], S{7});
+}
+
 TEST(CusolverLeastSquaresContract, RejectedDirectSolvePreservesBothOutputs)
 {
   int count{};
