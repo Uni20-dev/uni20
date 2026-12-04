@@ -477,7 +477,8 @@ Positional contraction and partial trace assume the bosonic symmetric category
 of Uni20’s current block tensors. Exchanging legs contributes a factor of one.
 Both operations use local synchronous block storage.
 
-Include `<uni20/symmetry/block_tensor_pairs.hpp>`. Each operand numbers its legs
+Include `<uni20/symmetry/block_tensor_pairs.hpp>`. Positional contraction and
+partial trace each require at least one axis pair. Each operand numbers its legs
 from zero, with domain legs first and codomain legs second. For example, the
 HOTRG Gram joins the second domain legs and the second codomain legs of two
 rank-four factors. Both surviving domains and both surviving codomains retain

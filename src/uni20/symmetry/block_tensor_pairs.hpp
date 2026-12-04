@@ -40,7 +40,7 @@ consteval bool distinct_leg_positions(std::array<std::size_t, Count> const& axes
     if (axis >= Rank || seen[axis]) return false;
     seen[axis] = true;
   }
-  return Count != 0;
+  return true;
 }
 
 template <class Tensor, std::size_t Axis, bool Bend>
@@ -163,10 +163,11 @@ concept LocalPairOperand =
 ///          factors, in their original order. Opposite-side pairs require equal spaces;
 ///          same-side pairs require dual spaces. Labels and basis occurrences participate.
 template <AxisPair... Pairs, detail::LocalPairOperand Left, detail::LocalPairOperand Right>
-  requires(detail::compatible_contraction_pairs<Left, Right, Pairs...>()) && requires(Left const& l, Right const& r) {
-    contract_adjacent<sizeof...(Pairs)>(detail::adjacent_operand<true, Pairs...>(l),
-                                        detail::adjacent_operand<false, Pairs...>(r));
-  }
+  requires(sizeof...(Pairs) > 0) && (detail::compatible_contraction_pairs<Left, Right, Pairs...>()) &&
+          requires(Left const& l, Right const& r) {
+            contract_adjacent<sizeof...(Pairs)>(detail::adjacent_operand<true, Pairs...>(l),
+                                                detail::adjacent_operand<false, Pairs...>(r));
+          }
 auto contract(Left const& left, Right const& right, std::optional<Precision> requested = {})
 {
   return contract_adjacent<sizeof...(Pairs)>(detail::adjacent_operand<true, Pairs...>(left),
@@ -176,7 +177,7 @@ auto contract(Left const& left, Right const& right, std::optional<Precision> req
 /// \brief Overwrite a fixed output with the positional contraction, zeroing extra stored blocks.
 /// \pre Output storage is disjoint from both inputs.
 template <AxisPair... Pairs, class Output, detail::LocalPairOperand Left, detail::LocalPairOperand Right>
-  requires(detail::compatible_contraction_pairs<Left, Right, Pairs...>()) &&
+  requires(sizeof...(Pairs) > 0) && (detail::compatible_contraction_pairs<Left, Right, Pairs...>()) &&
           requires(Output& out, Left const& l, Right const& r) {
             contract_adjacent<sizeof...(Pairs)>(out, detail::adjacent_operand<true, Pairs...>(l),
                                                 detail::adjacent_operand<false, Pairs...>(r));
@@ -352,7 +353,8 @@ void add_trace_block(Output& out, Block const& source, bool first, Precision p)
 ///          paired dense diagonal without conjugation. A result key with no contributions is absent.
 /// \throws std::invalid_argument If paired space values (including labels) differ.
 template <AxisPair... Pairs, detail::LocalPairOperand Tensor>
-  requires(detail::compatible_trace_pairs<Tensor, Pairs...>()) && RealOrComplex<block_tensor_value_t<Tensor>>
+  requires(sizeof...(Pairs) > 0) &&
+          (detail::compatible_trace_pairs<Tensor, Pairs...>()) && RealOrComplex<block_tensor_value_t<Tensor>>
 auto partial_trace(Tensor const& tensor, std::optional<Precision> requested = {})
 {
   constexpr auto domain_size = Tensor::domain_type::size();

@@ -9,12 +9,36 @@ using namespace uni20;
 using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
 template <class A, class B, AxisPair... P>
 concept Contracts = requires(A const& a, B const& b) { contract<P...>(a, b); };
+template <class Out, class A, class B, AxisPair... P>
+concept ContractsInto = requires(Out& out, A const& a, B const& b) { contract<P...>(out, a, b); };
 template <class A, AxisPair... P>
 concept Traces = requires(A const& a) { partial_trace<P...>(a); };
 static_assert(Contracts<Matrix, Matrix, AxisPair{1, 0}> && Traces<Matrix, AxisPair{0, 1}>);
+static_assert(ContractsInto<Matrix, Matrix, Matrix, AxisPair{1, 0}>);
+static_assert(!Contracts<Matrix, Matrix> && !ContractsInto<Matrix, Matrix, Matrix> && !Traces<Matrix>);
 static_assert(!Contracts<Matrix, Matrix, AxisPair{0, 0}> && !Contracts<Matrix, Matrix, AxisPair{2, 0}>);
 static_assert(!Contracts<Matrix, Matrix, AxisPair{1, 0}, AxisPair{1, 0}>);
-static_assert(!Traces<Matrix, AxisPair{1, 0}> && !Traces<Matrix, AxisPair{0, 2}> && !Traces<Matrix>);
+static_assert(!Traces<Matrix, AxisPair{1, 0}> && !Traces<Matrix, AxisPair{0, 2}>);
+
+// A diagonal descriptor can expose static extents solely through its extents_type.
+template <class Span> struct ExtentsOnlyDiagonal : Span
+{
+  private:
+    using Span::static_extent;
+};
+
+TEST(BlockTensorPairs, CompressedPermutationPreservesStaticExtentsAndStorage)
+{
+  double values[] = {3, 5};
+  auto components = mdspan<double, extents<index_type, 2>>{values, 2};
+  auto diagonal = make_diagonal_mdspan(extents<index_type, 2, dynamic_extent>{3}, components);
+  ExtentsOnlyDiagonal<decltype(diagonal)> source{diagonal};
+  static_assert(DiagonalMdspecLike<decltype(source)>);
+  auto result = detail::permute_block_spec<std::array<std::size_t, 2>{1, 0}>(source);
+  static_assert(decltype(result)::static_extent(0) == dynamic_extent && decltype(result)::static_extent(1) == 2);
+  EXPECT_EQ(result.extent(0), 3);
+  EXPECT_EQ(diagonal_components(result).data_handle(), values);
+}
 
 TEST(BlockTensorPairs, HotrgGramMatchesExplicitBendsAndDenseReference)
 {
