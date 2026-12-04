@@ -1,5 +1,4 @@
-// Qualify the selected symbol and ABI using the same column-major N/T calls
-// as the adapter. Padded copies can take a different, arithmetic path.
+// Qualify the selected matrix-copy routine and ABI with the production call wrapper.
 #include <algorithm>
 #include <array>
 #include <complex>
@@ -11,12 +10,15 @@
 #include <utility>
 #include <vector>
 
+#if PROBE_BLIS
+#include "copym_call.hpp"
+#else
 #include "omatcopy_call.hpp"
-
 #if UNI20_BACKEND_MKL
 #include <mkl_service.h>
 #else
 static_assert(sizeof(blasint) == PROBE_INTEGER_BYTES);
+#endif
 #endif
 
 using Real = PROBE_REAL;
@@ -46,12 +48,19 @@ Scalar* aligned_base(std::vector<Scalar>& storage, int count)
   return static_cast<Scalar*>(std::align(64, (count + lanes) * sizeof(Scalar), base, space));
 }
 
-bool exact_shape(bool transpose, int rows, int cols)
+bool exact_shape(bool transpose, int rows, int cols, bool row_input = false, int step = 1, int pad = 0)
 {
   int const count = rows * cols;
-  std::vector<Scalar> a(count + 2 * lanes + 2), b(a.size()), expected(a.size());
-  auto src_base = aligned_base(a, count);
-  auto dst_base = aligned_base(b, count);
+  auto strides = [&](bool row_major) {
+    return row_major ? std::pair{cols * step + pad, step} : std::pair{step, rows * step + pad};
+  };
+  auto [src_rs, src_cs] = strides(row_input);
+  auto [dst_rs, dst_cs] = strides(row_input != transpose);
+  int const src_span = 1 + (rows - 1) * src_rs + (cols - 1) * src_cs;
+  int const dst_span = 1 + (rows - 1) * dst_rs + (cols - 1) * dst_cs;
+  std::vector<Scalar> a(src_span + 2 * lanes + 2), b(dst_span + 2 * lanes + 2), expected(b.size());
+  auto src_base = aligned_base(a, src_span);
+  auto dst_base = aligned_base(b, dst_span);
   // With float, double and either complex type, all four pairs name distinct
   // alignments. The first pair exercises two cache-line-aligned pointers.
   constexpr std::array offsets{std::pair{0, 0}, std::pair{1, 3}, std::pair{lanes - 1, 0}, std::pair{0, 1}};
@@ -66,7 +75,7 @@ bool exact_shape(bool transpose, int rows, int cols)
       std::array<Word, sizeof(Scalar) / sizeof(Word)> bits;
       bits[0] = component(re);
       if constexpr (PROBE_COMPLEX) bits[1] = component(im);
-      std::memcpy(static_cast<void*>(src + k), bits.data(), sizeof(Scalar));
+      std::memcpy(static_cast<void*>(src + (k % rows) * src_rs + (k / rows) * src_cs), bits.data(), sizeof(Scalar));
     };
     for (int k = 0; k < count; ++k)
       put(k, k, k / 10 + 3);
@@ -81,11 +90,18 @@ bool exact_shape(bool transpose, int rows, int cols)
     auto reference = expected.data() + (dst - b.data());
     for (int j = 0; j < cols; ++j)
       for (int i = 0; i < rows; ++i)
-        std::memcpy(static_cast<void*>(reference + (transpose ? j + i * cols : i + j * rows)), src + i + j * rows,
+        std::memcpy(static_cast<void*>(reference + i * dst_rs + j * dst_cs), src + i * src_rs + j * src_cs,
                     sizeof(Scalar));
 
+#if PROBE_BLIS
+    using Native = std::conditional_t<PROBE_COMPLEX, std::conditional_t<sizeof(Real) == 4, scomplex, dcomplex>, Real>;
+    static_assert(sizeof(Native) == sizeof(Scalar) && alignof(Scalar) >= alignof(Native));
+    uni20::blas::blis::call_copym(PROBE_ROUTINE, rows, cols, reinterpret_cast<Native*>(src), src_rs, src_cs,
+                                  reinterpret_cast<Native*>(dst), dst_rs, dst_cs);
+#else
     uni20::linalg::detail::blas_backend::call_omatcopy(PROBE_ROUTINE, transpose, rows, cols, src, rows, dst,
                                                        transpose ? cols : rows);
+#endif
     if (std::memcmp(b.data(), expected.data(), b.size() * sizeof(Scalar)) != 0) return false;
   }
   return true;
@@ -109,6 +125,12 @@ bool exact(bool transpose)
     if (!exact_shape(transpose, m, n)) return false;
     if (m != n && !exact_shape(transpose, n, m)) return false;
   }
+#if PROBE_BLIS
+  // BLIS also accepts padded and non-unit strides in both physical orders.
+  for (bool row_input : {false, true})
+    for (int step : {1, 2})
+      if (!exact_shape(transpose, 33, 65, row_input, step, 3)) return false;
+#endif
   return true;
 }
 
@@ -116,7 +138,10 @@ int main()
 {
   // Match the thread setting of the production BLAS wrapper. OpenMP remains
   // under application control; only an OpenBLAS pthread server is adjusted.
-#if UNI20_BACKEND_MKL
+#if PROBE_BLIS
+  bli_thread_set_ways(1, 1, 1, 1, 1);
+  bli_thread_set_num_threads(1);
+#elif UNI20_BACKEND_MKL
   mkl_set_num_threads_local(1);
 #else
   if (openblas_get_parallel() == OPENBLAS_THREAD) openblas_set_num_threads(1);

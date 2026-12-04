@@ -167,8 +167,8 @@ than silently executing reference arithmetic at the stored element precisions.
 For upstream BLIS and AOCL, CMake checks the typed `bli_*gemm` and `bli_*copym`
 interfaces separately for the four native scalar types. Host GEMM dispatch
 can use independent forward row and column strides for both inputs and the
-output. Unscaled matrix copy uses the same stride pairs to preserve object
-representations, including during transposition. Copies require disjoint storage
+output. Unscaled matrix copy uses the same stride pairs after the scalar
+and storage orientation pass the representation probe. Copies require disjoint storage
 ranges and default accessors.
 
 CMake probes the selected BLAS library for grouped and strided CBLAS batch

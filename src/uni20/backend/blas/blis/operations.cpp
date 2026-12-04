@@ -1,4 +1,7 @@
 #include "operations.hpp"
+#if UNI20_HAS_BLIS_COPYM
+#include "copym_call.hpp"
+#endif
 #include <blis.h>
 #include <cstddef>
 #include <type_traits>
@@ -108,8 +111,7 @@ template <class T>
 void Operations<T>::copy(blas_int m, blas_int n, T const* a, blas_int rsa, blas_int csa, T* b, blas_int rsb,
                          blas_int csb)
 {
-  detail::serial_provider_call(copym(native(b)), 0, BLIS_NONUNIT_DIAG, BLIS_DENSE, BLIS_NO_TRANSPOSE, m, n, native(a),
-                               rsa, csa, native(b), rsb, csb);
+  detail::serial_provider_call([&] { call_copym(copym(native(b)), m, n, native(a), rsa, csa, native(b), rsb, csb); });
 }
 #endif
 

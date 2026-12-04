@@ -934,7 +934,9 @@ decline behavior easy to test.
 For rank-two operands with the same native BLAS scalar and ordinary host
 accessors, BLIS and AOCL use typed `bli_?copym` when available. It accepts
 independent positive row and column strides, including padding, across the
-provider integer range. Intersecting storage spans decline the provider copy.
+provider integer range. Its representation probe also covers padded and
+non-unit strides in both physical orders. A failing same-order or opposite-order
+probe routes that scalar and orientation to indexed copy. Intersecting storage spans decline the provider copy.
 
 With oneMKL or OpenBLAS, the BLAS backend can use oneMKL `mkl_?omatcopy` or OpenBLAS
 `cblas_?omatcopy` at unit scale. This path accepts packed row-major

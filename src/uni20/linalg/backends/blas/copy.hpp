@@ -20,12 +20,12 @@ namespace uni20::linalg
 {
 namespace detail::blas_backend
 {
-template <class S> constexpr bool exact_omatcopy(bool transpose)
+template <class S> constexpr bool exact_matrix_copy(bool transpose)
 {
-  if constexpr (std::same_as<S, float>) return transpose ? UNI20_EXACT_SOMATCOPY_T : UNI20_EXACT_SOMATCOPY_N;
-  if constexpr (std::same_as<S, double>) return transpose ? UNI20_EXACT_DOMATCOPY_T : UNI20_EXACT_DOMATCOPY_N;
-  if constexpr (std::same_as<S, cfloat>) return transpose ? UNI20_EXACT_COMATCOPY_T : UNI20_EXACT_COMATCOPY_N;
-  if constexpr (std::same_as<S, cdouble>) return transpose ? UNI20_EXACT_ZOMATCOPY_T : UNI20_EXACT_ZOMATCOPY_N;
+  if constexpr (std::same_as<S, float>) return transpose ? UNI20_EXACT_SMATCOPY_T : UNI20_EXACT_SMATCOPY_N;
+  if constexpr (std::same_as<S, double>) return transpose ? UNI20_EXACT_DMATCOPY_T : UNI20_EXACT_DMATCOPY_N;
+  if constexpr (std::same_as<S, cfloat>) return transpose ? UNI20_EXACT_CMATCOPY_T : UNI20_EXACT_CMATCOPY_N;
+  if constexpr (std::same_as<S, cdouble>) return transpose ? UNI20_EXACT_ZMATCOPY_T : UNI20_EXACT_ZMATCOPY_N;
   return false;
 }
 
@@ -40,9 +40,7 @@ consteval auto kernel_accepts_types(BlasBackend, copy_op const&, C&, A&)
   if constexpr (RankedStridedMdspanLike<C, 2> && RankedStridedMdspanLike<A, 2> && DefaultAccessorMdspanLike<C> &&
                 DefaultAccessorMdspanLike<A> && HostAccessibleMdspan<C> && HostAccessibleMdspan<A> &&
                 std::same_as<S, std::remove_const_t<typename A::element_type>> &&
-                ((UNI20_HAS_BLIS_COPYM && (uni20::detail::has_builtin_blas_real_backend_v<S> ||
-                                           uni20::detail::has_builtin_blas_complex_backend_v<S>)) ||
-                 detail::blas_backend::exact_omatcopy<S>(true) || detail::blas_backend::exact_omatcopy<S>(false)))
+                (detail::blas_backend::exact_matrix_copy<S>(true) || detail::blas_backend::exact_matrix_copy<S>(false)))
     return kernel_types_maybe;
   else
     return kernel_types_no;
@@ -57,6 +55,7 @@ template <class C, class A> KernelAttempt try_kernel(BlasBackend, copy_op const&
   auto src = blas::try_matrix_strides(input);
   auto dst = blas::try_matrix_strides(output);
   if (!src || !dst) return KernelAttempt::unsupported_layout;
+  bool const transpose = (src->row_stride > src->col_stride) != (dst->row_stride > dst->col_stride);
 #else
   if (output.extent(0) > UNI20_OMATCOPY_MAX_EXTENT || output.extent(1) > UNI20_OMATCOPY_MAX_EXTENT)
     return KernelAttempt::unsupported_shape;
@@ -71,9 +70,9 @@ template <class C, class A> KernelAttempt try_kernel(BlasBackend, copy_op const&
   if (matrix.leading_dimension != matrix.rows || target.leading_dimension != target.rows)
     return KernelAttempt::unsupported_layout;
   bool const transpose = src->unit_stride_axis != dst->unit_stride_axis;
-  if (!detail::blas_backend::exact_omatcopy<typename C::element_type>(transpose))
-    return KernelAttempt::unsupported_transform;
 #endif
+  if (!detail::blas_backend::exact_matrix_copy<typename C::element_type>(transpose))
+    return KernelAttempt::unsupported_transform;
   // Provider copies require separate arrays. Disjoint views can share an allocation;
   // leave intersecting bounding spans to indexed copy, including self-copy.
   std::less<> before;
