@@ -128,15 +128,15 @@ Immediate mdspans advance through their accessor offset policy. Deferred
 descriptors use `offset_by` to preserve storage identity for acquisition.
 
 Both GEMM planners currently require each projected rank-two operand to have
-strictly positive strides and expose a unit-stride axis. Negative strides need
+strictly positive strides. The selected GEMM backend checks the resulting row and column strides. Negative strides need
 origin rebasing, while a zero stride ordinarily denotes a broadcast dimension.
 A zero-sized `layout_right` input can also report zero for a surviving outer
 stride. Consequently a mathematically valid `K == 0` contraction may decline
 during projection rather than reaching a GEMM backend. The current host backend
 list then falls through to `CpuReferenceBackend`, which applies `C = beta*C`
-without reading either input. The GEMM strategies can use a tensor with no unit-stride axis
-only when slicing away a residual M or N descriptor reveals a valid
-matrix projection.
+without reading either input. Native BLIS GEMM accepts independent forward strides on
+all three matrices. Conventional BLAS needs a unit-stride axis on each matrix, and
+the CPU reference GEMM can execute the same projection through indexed access.
 
 In `CpuReferenceBackend`, `alpha == 0` avoids input element reads and
 `beta == 0` avoids reading output elements. Empty contracted extents therefore

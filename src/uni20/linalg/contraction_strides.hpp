@@ -167,7 +167,8 @@ template <std::size_t Capacity>
   {
     if (projection.extents[axis] < 0 || projection.strides[axis] <= 0) return false;
   }
-  return projection.strides[0] == 1 || projection.strides[1] == 1;
+  // Unit-stride requirements belong to the selected GEMM provider.
+  return true;
 }
 
 [[nodiscard]] inline auto try_make_direct_gemm_plan(GroupedDimension const& m, GroupedDimension const& n,
@@ -213,8 +214,8 @@ template <class Mdspec> consteval bool can_offset_contraction_mdspec()
 
 /// \brief Try to collapse merged contraction groups to three rank-two GEMM operands.
 /// \return A direct plan when every group has at most one dimension and each
-///         projected matrix has positive strides and a unit-stride axis;
-///         otherwise `std::nullopt`.
+///         mapping is unique and its projected matrix has positive strides.
+///         The selected GEMM provider decides whether it accepts those strides.
 template <
     std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank,
     uni20::MutableRankedStridedMdspecLike<ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> OutputMdspec,
@@ -237,7 +238,8 @@ template <
 }
 
 /// \brief Project one M, N and K dimension to matrices and batch over the remaining free indices.
-/// \details Prefer the fewest matrix products, then the fewest batch dispatches.
+/// \details Prefer a conventional leading-dimension projection when available, then the fewest
+///          matrix products and batch dispatches.
 template <
     std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank,
     uni20::MutableRankedStridedMdspecLike<ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> OutputMdspec,
@@ -257,7 +259,7 @@ template <
 
   auto const k = grouped_dimension(groups.k);
   std::optional<Plan> best;
-  index_type best_area = 0;
+  std::pair<bool, index_type> best_score{};
   // An empty free group contributes a singleton matrix dimension.
   for (std::size_t mi = 0; mi < std::max(std::size_t{1}, groups.m.size()); ++mi)
     for (std::size_t ni = 0; ni < std::max(std::size_t{1}, groups.n.size()); ++ni)
@@ -265,8 +267,13 @@ template <
       auto const m = grouped_dimension(groups.m, mi);
       auto const n = grouped_dimension(groups.n, ni);
       auto gemm = try_make_direct_gemm_plan(m, n, k);
-      auto const area = m.extent * n.extent;
-      if (!gemm || area < best_area) continue;
+      if (!gemm) continue;
+      // Keep an available ordinary BLAS path when another choice of free axes
+      // would require general-stride GEMM. Both kinds remain dispatchable.
+      auto has_unit_axis = [](auto const& matrix) { return matrix.strides[0] == 1 || matrix.strides[1] == 1; };
+      bool const conventional = has_unit_axis(gemm->output) && has_unit_axis(gemm->lhs) && has_unit_axis(gemm->rhs);
+      std::pair const score{conventional, m.extent * n.extent};
+      if (score < best_score) continue;
 
       Plan plan;
       plan.gemm = *gemm;
@@ -299,9 +306,9 @@ template <
       plan.batch_count = 1;
       for (auto const& axis : plan.outer)
         plan.batch_count *= axis.extent;
-      if (!best || area > best_area || plan.batch_count < best->batch_count)
+      if (!best || score > best_score || plan.batch_count < best->batch_count)
       {
-        best_area = area;
+        best_score = score;
         best = std::move(plan);
       }
     }
