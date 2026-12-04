@@ -123,7 +123,7 @@ TEST_F(ArithmeticPermutation, IdentityCoefficientsPreserveBothComponents)
   auto src = mdspec_of(std::as_const(view));
   auto dst = mdspec_of(output);
   auto identity = transform_inplace_op{axpby{S{1}, S{0}}};
-  EXPECT_EQ(try_kernel(CutensorBackend{}, identity, dst, src), KernelAttempt::unsupported_instance);
+  EXPECT_EQ(try_kernel(CutensorBackend{}, identity, dst, src), KernelAttempt::unsupported_transform);
   std::vector<dispatch_diagnostics::event> events;
   dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
   auto check = [&](auto operation) {
