@@ -154,7 +154,7 @@ KernelAttempt try_kernel(CusolverBackend, linear_solve_op, A& a, B& b, SolveInfo
   if (&ab != &bb) bw.emplace(bb.write_synchronized_with(stream));
   SolverMatrix factors(*lhs, aw.data() + lhs->data.element_offset(), stream);
   auto* ap = factors.data();
-  SolverMatrix solution(*rhs, (bw ? bw->data() : aw.data()) + rhs->data.element_offset(), stream);
+  SolverMatrix solution(*rhs, (bw ? bw->data() : aw.data()) + rhs->data.element_offset(), stream, factors);
   auto* bp = solution.data();
   auto const n = lhs->rows, ld = factors.ld(), cols = rhs->columns, ldb = solution.ld();
   auto initial = execution.inspect(ap, n, n, ld);

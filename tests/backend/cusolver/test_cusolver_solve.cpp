@@ -161,6 +161,56 @@ TYPED_TEST(CusolverSolve, BottomRightSubviewFactorsAndSolvesPreserveSurroundingS
   }
 }
 
+TEST(CusolverSolvePlacement, SolvesWithFactorsAndRightHandSidesInDisjointRowBlocks)
+{
+  int devices{};
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "requires CUDA";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& resources = runtime.device_resources(0);
+  constexpr int n = 3, ld = 6;
+  Tensor<double, 1> host(ld * (n + 1));
+  // The coefficient matrix swaps the first two rows and scales the last row.
+  host[1] = 1;
+  host[ld] = 1;
+  host[2 * ld + 2] = 2;
+  for (int j = 0; j < n; ++j)
+  {
+    host[n + ld * j] = 2 + j;
+    host[n + ld * j + 1] = 1 + j;
+    host[n + ld * j + 2] = 2 * (3 + j);
+  }
+  for (bool reuse : {false, true})
+  {
+    SCOPED_TRACE(reuse);
+    auto buffer = to_device(host, resources);
+    auto a = cusolver_test::padded_square(buffer, ld, 0);
+    auto b = cusolver_test::padded_square(buffer, ld, n);
+    SolveInfo info;
+    if (reuse)
+    {
+      CudaTensor<std::int64_t, 1> pivots(resources, n);
+      auto pd = pivots.mdspec();
+      ASSERT_EQ(try_kernel(CusolverBackend{}, lu_factor_op{}, a, pd, nullptr, info, SolveOptions<double>{}),
+                KernelAttempt::success);
+      ASSERT_TRUE(info.succeeded());
+      auto factors = cusolver_test::padded_square(std::as_const(buffer), ld, 0);
+      auto pc = std::as_const(pivots).mdspec();
+      ASSERT_EQ(try_kernel(CusolverBackend{}, lu_solve_op{}, factors, pc, b, info), KernelAttempt::success);
+    }
+    else
+      ASSERT_EQ(try_kernel(CusolverBackend{}, linear_solve_op{}, a, b, info, SolveOptions<double>{}),
+                KernelAttempt::success);
+    ASSERT_TRUE(info.succeeded());
+    auto result = to_host(buffer);
+    for (int j = 0; j < n; ++j)
+      for (int i = 0; i < n; ++i)
+      {
+        EXPECT_EQ(result[ld * j + i], i == j ? (i == 2 ? 2 : 1) : 0);
+        EXPECT_EQ(result[n + ld * j + i], 1 + i + j);
+      }
+  }
+}
+
 TEST(CusolverSolvePlacement, RejectsMixedDevicesAndSolvesOnANoncurrentDevice)
 {
   int count{};
