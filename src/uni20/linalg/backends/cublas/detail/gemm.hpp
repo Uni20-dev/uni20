@@ -7,6 +7,7 @@
  */
 
 #include <uni20/backend/cuda/buffer.hpp>
+#include <uni20/linalg/backends/cuda/gemm.hpp>
 #include <uni20/linalg/blas/mdspan_matrix.hpp>
 #include <uni20/linalg/cublas/gemm.hpp>
 #include <uni20/linalg/kernel_attempt.hpp>
@@ -271,6 +272,24 @@ void execute_gemm(uni20::cublas::ExecutionLease& execution, GemmPlan<Scalar> con
                    [&](auto c, auto a, auto b) { uni20::linalg::cublas::gemm(execution, c, alpha, a, b, beta); });
 }
 
+// The prepared output is column-major, including the transposed lowering of a
+// row-major destination. The reference zero-product path only touches that output.
+template <class S>
+void scale_empty_products(GemmPlan<S> const& plan, S beta, cuda::Stream const& stream, std::size_t count = 1,
+                          std::size_t stride = 0)
+{
+  cuda_reference::ReferenceGemm<S> job{};
+  job.beta = beta;
+  job.layout.rows = plan.output.rows;
+  job.layout.columns = plan.output.cols;
+  job.layout.out = {0, 1, plan.output.leading_dimension};
+  for (std::size_t i = 0; i < count; ++i)
+  {
+    job.out = plan.output.data.offset_by(i * stride);
+    cuda_reference::submit_reference_gemm(job, stream);
+  }
+}
+
 template <uni20::cublas::CublasScalar Scalar, class OutputMdspan, class LhsMdspan, class RhsMdspan>
   requires GemmMdspans<Scalar, OutputMdspan, LhsMdspan, RhsMdspan>
 KernelAttempt try_gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs, Scalar beta)
@@ -282,6 +301,12 @@ KernelAttempt try_gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, Rhs
     return preparation.attempt;
   }
 
+  if (preparation.plan.inner == 0)
+  {
+    if (beta != Scalar{1})
+      scale_empty_products(preparation.plan, beta, preparation.plan.resources().streams().acquire());
+    return KernelAttempt::success;
+  }
   auto execution = uni20::cublas::execution_pool(preparation.plan.resources()).acquire();
   execute_gemm(execution, preparation.plan, alpha, beta);
   return KernelAttempt::success;
