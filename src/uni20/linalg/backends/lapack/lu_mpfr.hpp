@@ -69,7 +69,7 @@ consteval auto kernel_accepts_types(LapackBackend, lu_solve_op const&, A&, std::
 /// \brief Solve at the factors' precision; RHS failures leave the factors reusable.
 /// \pre Factors and pivots describe a successful LU at p and do not overlap the RHS.
 template <class A, class B>
-KernelAttempt try_kernel(LapackBackend, lu_solve_op const&, A& a, std::span<std::size_t const> pivots, B& b,
+KernelAttempt try_kernel(LapackBackend, lu_solve_op const& op, A& a, std::span<std::size_t const> pivots, B& b,
                          SolveInfo& info, Precision p)
 {
   (void)p.bit_count();
@@ -93,7 +93,7 @@ KernelAttempt try_kernel(LapackBackend, lu_solve_op const&, A& a, std::span<std:
     return KernelAttempt::success;
   }
   mplapack::getrs(pivots.size(), b.extent(1), mpfr_detail::values(std::as_const(av)), pivots, mpfr_detail::values(bv),
-                  p);
+                  p, op.adjoint);
   mpfr_detail::unpack(bv, bs);
   if (!detail::solve_matrix_is_finite(bv.mdspan())) info.status = SolveStatus::nonfinite_result;
   return KernelAttempt::success;

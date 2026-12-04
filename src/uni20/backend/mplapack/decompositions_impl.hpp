@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <limits>
 #include <span>
+#include <uni20/backend/lapack/geev_conjugate_pair.hpp>
 #include <uni20/common/trace.hpp>
 #include <uni20/core/runtime_precision.hpp>
 #include <uni20/core/scalar_concepts.hpp>
@@ -208,13 +209,8 @@ void eigen_impl(std::size_t n, std::span<Scalar> a, std::span<complex<make_real_
     if (compute_vectors)
       for (std::size_t j = 0; j < n; ++j)
       {
-        if (wi[j] == 0)
-          for (std::size_t i = 0; i < n; ++i)
-            vectors[i + j * n] = complex<make_real_t<Scalar>>(Adapter::get_value(vr[i + j * n], p),
-                                                              scalar_at_precision<make_real_t<Scalar>>(0, p));
-        else
+        if (j + 1 < n && lapack::detail::is_geev_conjugate_pair(values[j], values[j + 1]))
         {
-          CHECK(wi[j] > 0 && j + 1 < n, "invalid conjugate eigenvector pair");
           for (std::size_t i = 0; i < n; ++i)
           {
             auto v = complex<make_real_t<Scalar>>(Adapter::get_value(vr[i + j * n], p),
@@ -223,6 +219,13 @@ void eigen_impl(std::size_t n, std::span<Scalar> a, std::span<complex<make_real_
             vectors[i + (j + 1) * n] = uni20::conj(v);
           }
           ++j;
+        }
+        else
+        {
+          CHECK(wi[j] == 0, "MPLAPACK geev returned an unpaired complex eigenvalue", j);
+          for (std::size_t i = 0; i < n; ++i)
+            vectors[i + j * n] = complex<make_real_t<Scalar>>(Adapter::get_value(vr[i + j * n], p),
+                                                              scalar_at_precision<make_real_t<Scalar>>(0, p));
         }
       }
   }

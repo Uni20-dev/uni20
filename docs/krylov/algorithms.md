@@ -64,6 +64,12 @@ does not inspect vector storage and assumes only vector allocation, copy,
 problem dimension comes from the operation object and is checked against the
 prototype or initial vector.
 
+Lanczos, Arnoldi, GMRES and exponential actions inherit the replay conditions
+of the initial vector, matvec, inner products, norms and projected dense solves.
+Run-dependent rounding can change a tolerance comparison and the iteration
+count. Fix those operations and the solver parameters to replay an iteration
+history. [Bitwise reproducibility](../architecture/reproducibility.md)
+
 `BlockTensorVectorOps<Tensor>` adapts one owning sparse `BlockTensor` structure
 to this vector boundary. Its constructor freezes the exact symmetry, domain,
 codomain, stored-key pattern, scalar type, and storage policy. `allocate_like`

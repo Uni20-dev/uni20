@@ -64,7 +64,7 @@ consteval auto kernel_accepts_types(LapackBackend, lu_solve_op const&, A&, std::
 /// \pre Factors and pivots describe a successful LU and do not overlap the RHS.
 template <class A, class B>
   requires mplapack_binary80_detail::Binary80LuScalar<typename A::value_type>
-KernelAttempt try_kernel(LapackBackend, lu_solve_op const&, A& a, std::span<std::size_t const> pivots, B& b,
+KernelAttempt try_kernel(LapackBackend, lu_solve_op const& op, A& a, std::span<std::size_t const> pivots, B& b,
                          SolveInfo& info)
 {
   detail::require_lu_solve_shape(a, pivots, b);
@@ -82,7 +82,7 @@ KernelAttempt try_kernel(LapackBackend, lu_solve_op const&, A& a, std::span<std:
   auto av = mplapack_binary80_detail::pack(as);
   auto bv = mplapack_binary80_detail::pack(bs);
   mplapack::getrs(pivots.size(), b.extent(1), mplapack_binary80_detail::values(std::as_const(av)), pivots,
-                  mplapack_binary80_detail::values(bv));
+                  mplapack_binary80_detail::values(bv), op.adjoint);
   mplapack_binary80_detail::unpack(bv, bs);
   if (!detail::solve_matrix_is_finite(bv.mdspan())) info.status = SolveStatus::nonfinite_result;
   return KernelAttempt::success;
