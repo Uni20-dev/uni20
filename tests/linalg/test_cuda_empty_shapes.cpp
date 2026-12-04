@@ -271,11 +271,27 @@ TEST_P(EmptyMatrix, ReducedFactorShapesAndTruncation)
   check_qr(qr(CusolverBackend{}, device));
   check_truncated(truncated_svd(device));
   check_truncated(truncated_svd(CusolverBackend{}, device));
+  auto work = device.mdspec();
+  each_selector(qr_op{}, [&](auto backend, bool required) {
+    auto q = to_device(ref_qr.q, 0), r = to_device(ref_qr.r, 0);
+    auto qd = q.mdspec(), rd = r.mdspec();
+    bool accepted = attempt(backend, qr_op{}, qd, rd, work);
+    EXPECT_TRUE(accepted || !required);
+    compare(to_host(q), ref_qr.q);
+    compare(to_host(r), ref_qr.r);
+  });
   auto singular = singular_values(CusolverBackend{}, device);
   compare(to_host(singular), ref_svd.singular_values);
   if (m == n)
   {
     auto expected = eigh(host);
+    each_selector(self_adjoint_eigh_op{}, [&](auto backend, bool required) {
+      auto values = to_device(expected.eigenvalues, 0);
+      auto wd = values.mdspec();
+      bool accepted = attempt(backend, self_adjoint_eigh_op{}, wd, work);
+      EXPECT_TRUE(accepted || !required);
+      compare(to_host(values), expected.eigenvalues);
+    });
     auto check_eigen = [&](auto const& e) {
       compare(to_host(e.eigenvalues), expected.eigenvalues);
       compare(to_host(e.eigenvectors), expected.eigenvectors);
@@ -347,11 +363,40 @@ TEST_P(EmptyMatrix, SquareSolvesAndFactors)
     return;
   }
   auto expected = lu_factor(CpuReferenceBackend{}, host);
+  CudaTensor<std::int64_t, 1> pivots(0);
+  auto ad = a.mdspec();
+  auto ac = std::as_const(a).mdspec();
+  auto pd = pivots.mdspec();
+  auto pc = std::as_const(pivots).mdspec();
+  each_selector(lu_factor_op{}, [&](auto backend, bool required) {
+    SolveInfo info{.status = SolveStatus::singular, .pivot = 7};
+    LuNorms<double> norms{17., 19.};
+    bool accepted = attempt(backend, lu_factor_op{}, ad, pd, &norms, info, SolveOptions<double>{});
+    EXPECT_TRUE(accepted || !required);
+    EXPECT_EQ(info.succeeded(), accepted);
+    EXPECT_EQ(norms.one, accepted ? expected.norms()->one : 17.);
+    EXPECT_EQ(norms.infinity, accepted ? expected.norms()->infinity : 19.);
+  });
   for (auto width : {0, 3})
   {
     DenseMatrix<double> rhs(m, width);
     auto b = to_device(rhs, 0);
     auto x = lu_solve(expected, rhs);
+    auto bd = b.mdspec();
+    auto check_attempt = [&](auto op, auto call) {
+      each_selector(op, [&](auto backend, bool required) {
+        SolveInfo info{.status = SolveStatus::singular, .pivot = 7};
+        bool accepted = call(backend, op, info);
+        EXPECT_TRUE(accepted || !required);
+        EXPECT_EQ(info.succeeded(), accepted);
+        compare(to_host(b), x);
+      });
+    };
+    check_attempt(lu_solve_op{},
+                  [&](auto backend, auto op, auto& info) { return attempt(backend, op, ac, pc, bd, info); });
+    check_attempt(linear_solve_op{}, [&](auto backend, auto op, auto& info) {
+      return attempt(backend, op, ad, bd, info, SolveOptions<double>{});
+    });
     auto check_solve = [&](auto const& factors, auto const& repeated, auto const& direct_result) {
       EXPECT_EQ(factors.order(), expected.order());
       EXPECT_TRUE(factors.pivots_host().empty());
