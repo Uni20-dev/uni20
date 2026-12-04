@@ -101,6 +101,7 @@ if(UNI20_HAS_MPLAPACK_FLOAT128)
 endif()
 
 if(TARGET uni20_backend_cuda)
+  add_test_module(cuda_tiled_permutation SOURCES test_cuda_tiled_permutation.cpp LIBS uni20_linalg uni20_backend_cuda)
   add_test_module(linalg_cuda
     SOURCES
       test_cuda_async_contract_header.cpp

@@ -10,6 +10,7 @@
 #include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/mdspan/iteration_plan.hpp>
+#include <uni20/mdspan/permutation_axes.hpp>
 #include <uni20/tensor/access.hpp>
 
 #include <algorithm>
@@ -56,25 +57,7 @@ void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply ap
     return;
   }
 
-  auto const col = axes.back();
-  axes.pop_back();
-  extent_strides<2> row{1, {0, 0}};
-  auto fastest = axes.end();
-  auto stride = std::abs(col.strides[1]);
-  for (auto axis = axes.begin(); axis != axes.end(); ++axis)
-  {
-    if (std::abs(axis->strides[1]) < stride)
-    {
-      stride = std::abs(axis->strides[1]);
-      fastest = axis;
-    }
-  }
-  if (fastest != axes.end())
-  {
-    row = *fastest;
-    std::move(fastest + 1, axes.end(), fastest);
-    axes.pop_back();
-  }
+  auto const [col, row] = uni20::detail::take_permutation_axes(axes);
 
   auto const columns = static_cast<std::size_t>(col.extent);
   auto const rows = static_cast<std::size_t>(row.extent);

@@ -1,0 +1,166 @@
+#include <uni20/mdspan/layout_signed_stride.hpp>
+#include <uni20/tensor/copy.hpp>
+#include <uni20/tensor/transform.hpp>
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <bit>
+#include <cstring>
+
+namespace
+{
+using namespace uni20;
+using namespace uni20::linalg;
+using Shape = dextents<index_type, 3>;
+using Mapping = layout_signed_stride::mapping<Shape>;
+
+template <class Base, class Map> auto signed_spec(Base base, Map map, std::size_t offset)
+{
+  using Spec = mdspec<typename Base::element_type, typename Map::extents_type, layout_signed_stride,
+                      typename Base::accessor_type, typename Base::data_descriptor_type>;
+  return Spec{base.data_descriptor().offset_by(offset), map, base.accessor()};
+}
+
+template <class S> class CudaTiledPermutation : public testing::Test {
+  protected:
+    void SetUp() override
+    {
+      if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
+    }
+    int devices = 0;
+};
+using Scalars = testing::Types<float, double, cfloat, cdouble>;
+TYPED_TEST_SUITE(CudaTiledPermutation, Scalars);
+
+TYPED_TEST(CudaTiledPermutation, SignedOffsetTilesPreserveRepresentationsAndPadding)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  using W = std::conditional_t<sizeof(R) == 4, std::uint32_t, std::uint64_t>;
+  constexpr W snan = sizeof(W) == 4 ? W(0x7f80012bU) : W(0x7ff000000000012bULL);
+  std::array<W, 5> patterns{snan, std::bit_cast<W>(R{-0.}), std::bit_cast<W>(std::numeric_limits<R>::infinity()),
+                            std::bit_cast<W>(R{-3.5}), std::bit_cast<W>(-std::numeric_limits<R>::infinity())};
+  int device = this->devices > 1 ? 1 : 0;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {device}});
+  Shape shape{37, 35, 3};
+  Mapping src_map{shape, {40, -1, 1501}}, dst_map{shape, {-1, 42, -1503}};
+  Tensor<S, 1> a(src_map.required_span_size() + 8), initial(dst_map.required_span_size() + 11);
+  for (index_type i = 0; i < a.extent(0); ++i)
+  {
+    std::array<W, sizeof(S) / sizeof(W)> repr{};
+    for (std::size_t j = 0; j < repr.size(); ++j)
+      repr[j] = patterns[(i + 2 * j) % patterns.size()];
+    std::memcpy(static_cast<void*>(&a[i]), repr.data(), sizeof(S));
+  }
+  fill(initial, S{19});
+  auto expected = initial;
+  mdspan<S const, Shape, layout_signed_stride> hs(&a[3], src_map);
+  mdspan<S, Shape, layout_signed_stride> hd(&expected[5], dst_map);
+  copy(CpuTilingBackend{}, hd, hs);
+  auto source = to_device(a, device);
+  auto in = signed_spec(std::as_const(source).mdspec(), src_map, 3);
+  auto check = [&](auto op) {
+    auto output = to_device(initial, device);
+    auto out = signed_spec(output.mdspec(), dst_map, 5);
+    dispatch_kernel(CudaTilingBackend{}, op, out, in);
+    auto result = to_host(output);
+    ASSERT_EQ(std::memcmp(&result[0], &expected[0], result.size() * sizeof(S)), 0);
+  };
+  check(copy_op{});
+  check(transform_op{scale{R{1}}});
+  check(transform_inplace_op{axpby{S{1}, S{0}}});
+}
+
+TYPED_TEST(CudaTiledPermutation, WeightedSignedTilesMatchIndexedResults)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  Shape shape{37, 35, 3};
+  // Reversing the remaining slow axis also tests signed outer-plan lowering.
+  Mapping src_map{shape, {-41, 1, -1561}}, dst_map{shape, {1, -39, 1471}};
+  Tensor<S, 1> a(src_map.required_span_size() + 4), initial(dst_map.required_span_size() + 5);
+  for (index_type i = 0; i < a.extent(0); ++i)
+  {
+    if constexpr (Complex<S>)
+      a[i] = S{R(i % 47 - 8), R(i % 31 - 3)};
+    else
+      a[i] = R(i % 47 - 8);
+  }
+  fill(initial, S{7});
+  auto source = to_device(a, 0);
+  auto in = signed_spec(std::as_const(source).mdspec(), src_map, 1);
+  auto check = [&](auto alpha, auto beta) {
+    auto expected = initial;
+    auto output = to_device(initial, 0);
+    auto out = signed_spec(output.mdspec(), dst_map, 2);
+    mdspan<S const, Shape, layout_signed_stride> hs(&a[1], src_map);
+    mdspan<S, Shape, layout_signed_stride> hd(&expected[2], dst_map);
+    auto op = axpby{alpha, beta};
+    transform_inplace(CpuReferenceBackend{}, hd, op, hs);
+    dispatch_kernel(CudaTilingBackend{}, transform_inplace_op{op}, out, in);
+    auto got = to_host(output);
+    for (index_type i = 0; i < expected.extent(0); ++i)
+      ASSERT_EQ(got[i], expected[i]) << i;
+  };
+  check(R{2}, R{0});
+  check(R{-2}, R{1});
+  check(R{3}, R{-2});
+  if constexpr (Complex<S>) check(S{2, -1}, S{-3, 2});
+}
+
+TEST(CudaTiledHighRank, ReversedOuterSlicesUseTheirLogicalOrigin)
+{
+  int count = 0;
+  if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  // Reversing the axis order keeps all eleven axes distinct: two tile axes,
+  // eight device-plan axes and one host-loop axis with a negative input stride.
+  constexpr int rank = 11;
+  using Extents = dextents<index_type, rank>;
+  using Map = layout_signed_stride::mapping<Extents>;
+  std::array<index_type, rank> extents, src_strides, dst_strides;
+  extents.fill(2);
+  for (int i = 0; i < rank; ++i)
+  {
+    src_strides[i] = 1 << (rank - 1 - i);
+    dst_strides[i] = 1 << i;
+  }
+  src_strides[rank - 2] = -2;
+  Tensor<int, 1> host(1 << rank);
+  for (index_type i = 0; i < host.extent(0); ++i)
+    host[i] = static_cast<int>(i);
+  auto input = to_device(host, 0);
+  CudaTensor<int, 1> output(runtime.device_resources(0), host.extent(0));
+  auto src = signed_spec(std::as_const(input).mdspec(), Map{Extents(extents), src_strides}, 0);
+  auto dst = signed_spec(output.mdspec(), Map{Extents(extents), dst_strides}, 0);
+  dispatch_kernel(CudaTilingBackend{}, copy_op{}, dst, src);
+  auto result = to_host(output);
+  for (int i = 0; i < host.extent(0); ++i)
+  {
+    int source = 2;
+    for (int axis = 0; axis < rank; ++axis)
+      if (i & (1 << axis)) source += static_cast<int>(src_strides[axis]);
+    ASSERT_EQ(result[i], host[source]) << i;
+  }
+}
+
+TYPED_TEST(CudaTiledPermutation, RankZeroAndZeroExtent)
+{
+  using S = TypeParam;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& device = runtime.device_resources(0);
+  CudaTensor<S, 0> a(device, extents<index_type>{}), b(device, extents<index_type>{});
+  fill(a, S{5});
+  copy(CudaTilingBackend{}, b, a);
+  EXPECT_EQ(to_host(b)[], S{5});
+  transform_inplace(CudaTilingBackend{}, b, axpby{S{3}, S{-1}}, a);
+  EXPECT_EQ(to_host(b)[], S{10});
+  CudaMatrix<S> empty(device, 0, 17), target(device, 17, 0);
+  auto view = permute<1, 0>(empty);
+  copy(CudaTilingBackend{}, target, view);
+  assign_transform(CudaTilingBackend{}, target, scale{make_real_t<S>{2}}, view);
+  EXPECT_EQ(target.size(), 0U);
+}
+} // namespace

@@ -173,14 +173,16 @@ struct CudaStorage
     using context_type = cuda::DeviceResources;
     using accessor_factory_type = cuda::CudaAccessorFactory;
 #if UNI20_BACKEND_CUSOLVER && UNI20_BACKEND_CUBLAS
-    using backend_selector_type =
-        linalg::backend_list<linalg::CusolverBackend, linalg::CublasBackend, linalg::CudaReferenceBackend>;
+    using backend_selector_type = linalg::backend_list<linalg::CusolverBackend, linalg::CublasBackend,
+                                                       linalg::CudaTilingBackend, linalg::CudaReferenceBackend>;
 #elif UNI20_BACKEND_CUSOLVER
-    using backend_selector_type = linalg::backend_list<linalg::CusolverBackend, linalg::CudaReferenceBackend>;
+    using backend_selector_type =
+        linalg::backend_list<linalg::CusolverBackend, linalg::CudaTilingBackend, linalg::CudaReferenceBackend>;
 #elif UNI20_BACKEND_CUBLAS
-    using backend_selector_type = linalg::backend_list<linalg::CublasBackend, linalg::CudaReferenceBackend>;
+    using backend_selector_type =
+        linalg::backend_list<linalg::CublasBackend, linalg::CudaTilingBackend, linalg::CudaReferenceBackend>;
 #else
-    using backend_selector_type = linalg::backend_list<linalg::CudaReferenceBackend>;
+    using backend_selector_type = linalg::backend_list<linalg::CudaTilingBackend, linalg::CudaReferenceBackend>;
 #endif
 
     template <class ElementType> using storage_t = cuda::CudaBuffer<ElementType>;
@@ -355,13 +357,16 @@ struct CudaStorage
     [[nodiscard]] static constexpr auto backend_selector() noexcept -> backend_selector_type
     {
 #if UNI20_BACKEND_CUSOLVER && UNI20_BACKEND_CUBLAS
-      return backend_selector_type{linalg::CusolverBackend{}, linalg::CublasBackend{}, linalg::CudaReferenceBackend{}};
+      return backend_selector_type{linalg::CusolverBackend{}, linalg::CublasBackend{}, linalg::CudaTilingBackend{},
+                                   linalg::CudaReferenceBackend{}};
 #elif UNI20_BACKEND_CUSOLVER
-      return backend_selector_type{linalg::CusolverBackend{}, linalg::CudaReferenceBackend{}};
+      return backend_selector_type{linalg::CusolverBackend{}, linalg::CudaTilingBackend{},
+                                   linalg::CudaReferenceBackend{}};
 #elif UNI20_BACKEND_CUBLAS
-      return backend_selector_type{linalg::CublasBackend{}, linalg::CudaReferenceBackend{}};
+      return backend_selector_type{linalg::CublasBackend{}, linalg::CudaTilingBackend{},
+                                   linalg::CudaReferenceBackend{}};
 #else
-      return backend_selector_type{linalg::CudaReferenceBackend{}};
+      return backend_selector_type{linalg::CudaTilingBackend{}, linalg::CudaReferenceBackend{}};
 #endif
     }
 

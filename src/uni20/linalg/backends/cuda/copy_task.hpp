@@ -12,6 +12,8 @@
 #include <uni20/linalg/async/kernel_task.hpp>
 #include <uni20/linalg/backends/cuda/copy.hpp>
 #include <uni20/linalg/backends/cuda/copy_staging.hpp>
+#include <uni20/linalg/backends/cuda/reference_task.hpp>
+#include <uni20/linalg/backends/cuda/tiled_permutation.hpp>
 
 #include <cstddef>
 
@@ -57,6 +59,13 @@ auto try_make_kernel_task(CudaReferenceBackend, copy_op const&, OutputMdspan& ou
                           InputMdspan& input) -> KernelTaskAttempt<async::CudaTask>
 {
   return detail::cuda_reference::try_make_copy_task(output, input);
+}
+
+/// \brief Submit a tiled copy after acquiring a stream on the destination device.
+template <class Out, class In>
+auto try_make_kernel_task(CudaTilingBackend, copy_op const&, Out& out, In& in) -> KernelTaskAttempt<async::CudaTask>
+{
+  return detail::cuda_reference::reference_task(detail::cuda_tiling::prepare(out, in, detail::cuda_tiling::Copy{}));
 }
 
 namespace detail::cuda_staging

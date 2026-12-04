@@ -37,8 +37,8 @@ order. For complex inputs, an extra length-two mode keeps the real and imaginary
 parts independent throughout the reduction. For a host scalar result,
 `sum_host(input)` uses Uni20's deterministic CUDA reduction.
 
-Materializing a `permute` view uses the CUDA copy backend, which preserves each
-element's bytes, including signaling NaNs. The numerical `cutensorPermute`
+Materializing a raw same-device `permute` view uses `CudaTilingBackend`, which
+preserves each element's bytes, including signaling NaNs. The numerical `cutensorPermute`
 operation scales its input and can quiet a signaling NaN even at unit scale.
 [NVIDIA permutation API](https://docs.nvidia.com/cuda/cutensor/2.2.0/api/cutensor.html#cutensorpermute)
 
@@ -46,7 +46,7 @@ operation scales its input and can quiet a signaling NaN even at unit scale.
 
 An overwrite with `scale` computes `B = alpha * P(A)`. An update with
 `axpby` computes `B = alpha * P(A) + beta * B`. `add_scaled` is the
-update with unit beta. Both unit-beta forms use the CUDA reference kernel,
+update with unit beta. Both unit-beta forms use the tiled CUDA kernel,
 which adds the scaled input directly to each destination element. This keeps
 a finite complex component independent of an infinite component in that element.
 A zero beta overwrites the destination, including
@@ -57,10 +57,10 @@ both components of complex values.
 For real and complex tensors, cuTENSOR can fuse scaling with a change in axis
 order when the coefficient type matches the element type. It uses
 `cutensorPermute` for overwrite and `cutensorElementwiseBinaryExecute` for
-accumulation. Real-typed factors on complex tensors use the CUDA reference
-kernel to scale each component independently. A zero input factor uses
-reference arithmetic so the product still observes nonfinite input values.
-Matching axis orders and provider planning declines also use the reference backend.
+accumulation. The tiled kernel handles real-typed factors on complex tensors
+componentwise. It also handles a zero input factor, so the product still
+observes nonfinite input values. Matching axis orders and provider planning
+declines proceed to the tiled backend for supported same-device views.
 
 For complex inputs with infinities or NaNs, see
 [CUDA complex arithmetic semantics](kernel_dispatch.md#complex-arithmetic-semantics)
@@ -107,3 +107,8 @@ cases compare cuTENSOR, one GEMM dispatch per slice, and the configured cuBLAS
 `gemm_batch_op` on the same logical contraction. Each timing includes host
 dispatch and stream completion after a warm-up. The bond-64 inputs and output
 occupy just over 16 GiB in FP64.
+
+The `HotrgPermutation` benchmark filter measures the FP64 materializations of
+H1, T and H2 at bonds 32 and 64. It compares forced tiled and reference copy,
+scale and weighted update. For the arithmetic operations it also measures
+forced cuTENSOR. Timings include stream completion after each operation.

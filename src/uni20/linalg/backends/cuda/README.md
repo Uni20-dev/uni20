@@ -1,4 +1,4 @@
-# CUDA Reference Linalg Backend
+# CUDA linalg kernels
 
 This directory contains generic CUDA runtime implementations of linalg
 operation tags. `CudaReferenceBackend` follows provider backends such as cuBLAS
@@ -17,7 +17,14 @@ allocation and execution. See the [GEMM dispatch contract](../../../../../docs/b
 `reduction.cu` implements the four matrix norms. See the
 [reference operation coverage](../../../../../docs/backends/cuda/kernel_dispatch.md#reference-contraction-and-matrix-operations).
 
-The `copy_op` implementation keeps runtime-copy fast paths for compatible raw
+`tiled_permutation.hpp` and `tiled_permutation.cu` implement
+`CudaTilingBackend` for same-device raw copies and weighted permutations.
+They share the host tiled backend's signed-stride axis selection. The CUDA
+kernel transposes a padded shared-memory tile when the fastest axes differ.
+It preserves object representations for a copy and uses the same stream and
+buffer completion ledger as the reference backend.
+
+The reference `copy_op` implementation keeps runtime-copy fast paths for compatible raw
 contiguous mappings. Other same-device positive-strided mappings, including
 padding and differing physical order, use the reference backend's elementwise
 CUDA kernel. An identity copy moves each element as unsigned words of its
@@ -92,9 +99,8 @@ assumed to be available inside the precompiled library and therefore remain
 ineligible for this backend.
 
 The kernels publish stream completion through the same buffer ledgers as the
-runtime copy path. Nonpositive strides on active axes cleanly decline for
-nontrivial elementwise work; supporting a future negative-stride Uni20 layout
-requires descriptor rebasing and signed traversal rather than raw runtime copying.
+runtime copy path. The reference elementwise kernels decline
+nonpositive strides on active axes for nontrivial work.
 Distinct-offset views into one CUDA buffer use a single exclusive access and
 rely on the C++ copy precondition that the operands do not destructively
 overlap. Nontrivial same-offset transformations decline.

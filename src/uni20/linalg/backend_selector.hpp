@@ -50,6 +50,13 @@ struct CusolverBackend
     friend constexpr bool operator==(CusolverBackend const&, CusolverBackend const&) = default;
 };
 
+/// \brief CUDA shared-memory tiled copy and arithmetic permutation kernels.
+struct CudaTilingBackend
+{
+    static constexpr std::string_view name = "cuda_tiling";
+    friend constexpr bool operator==(CudaTilingBackend const&, CudaTilingBackend const&) = default;
+};
+
 /// \brief Backend value for generic CUDA runtime kernels and transfers.
 struct CudaReferenceBackend
 {

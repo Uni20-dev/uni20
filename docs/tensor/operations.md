@@ -431,10 +431,10 @@ transform_inplace(out, linalg::axpby{alpha, beta}, a);
 
 The last form computes `alpha * a + beta * out`. With zero beta it overwrites
 the destination without reading its elements. With unit alpha as well, a
-same-type CUDA assignment copies the element bytes. With unit beta,
-`axpby` and `add_scaled` add directly to the destination using the CUDA
-reference kernel. Real-typed factors on complex tensors scale the two components
-independently. When the coefficient and element types match and the axis order
+same-type CUDA assignment copies the element bytes. On one device,
+`CudaTilingBackend` handles raw affine views, including reversed strides.
+With unit beta, `axpby` and `add_scaled` add directly to the destination.
+Real-typed factors on complex tensors scale the two components independently. When the coefficient and element types match and the axis order
 changes, cuTENSOR can fuse scaling with permutation for both real and complex tensors.
 
 See [CUDA complex arithmetic semantics](../backends/cuda/kernel_dispatch.md#complex-arithmetic-semantics)
