@@ -391,6 +391,17 @@ singular matrix. The backend handled the operation, and dispatch must not retry
 another backend on the overwritten workspaces. See [square linear
 solves](../linalg/linear_solve.md) for that operation's numerical contract.
 
+### Prepared CUDA kernels
+
+A CUDA backend can implement `prepare_kernel(admission, backend, op, args...)`
+once for both dispatch entry points. After validation, it either returns
+`admission.complete(attempt)` or supplies an execution pool and a callable that
+submits with the acquired lease. The ordinary adapter returns a `KernelAttempt`.
+The coroutine adapter returns a `KernelTaskAttempt<CudaTask>`. Both use the same
+type gate, lowering, submission body and completion rules. The pool identifies
+the device and whether the operation needs a stream or a paired provider handle
+and stream. See [CUDA kernel admission](../async/kernel_authoring.md#cuda-kernel-admission).
+
 ### Optional coroutine attempt
 
 A backend that needs suspendable resource admission may additionally define:

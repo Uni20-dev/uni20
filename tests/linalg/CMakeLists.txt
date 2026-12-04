@@ -107,6 +107,7 @@ if(TARGET uni20_backend_cuda)
       test_cuda_block_tensor.cpp
       test_cuda_conjugate_inplace.cpp
       test_cuda_copy.cpp
+      test_cuda_kernel_admission.cpp
       test_cuda_reference_gemm.cpp
       test_cuda_reference_ops.cpp
       test_cuda_reductions.cpp

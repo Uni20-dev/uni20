@@ -5,8 +5,8 @@
 implemented. Scoped process-wide resource initialization and canonical
 per-device resources are implemented; scheduler enrollment into that runtime,
 general CUDA Tensor kernel coverage, and live coroutine scheduler migration are
-not yet implemented. Generic stream/provider-resource awaiters and non-blocking
-async Tensor-to-cuBLAS matrix-product lowering are implemented.
+not yet implemented. CUDA reference, cuBLAS, cuSOLVER and cuTENSOR kernels can share one preparation
+and submission body across direct and coroutine dispatch.
 
 This note defines how Uni20 kernel dispatch should interact with CUDA
 execution. It distinguishes a logical CUDA device activation from the physical

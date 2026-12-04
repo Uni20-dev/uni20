@@ -271,20 +271,22 @@ void execute_gemm(uni20::cublas::ExecutionLease& execution, GemmPlan<Scalar> con
                    [&](auto c, auto a, auto b) { uni20::linalg::cublas::gemm(execution, c, alpha, a, b, beta); });
 }
 
-template <uni20::cublas::CublasScalar Scalar, class OutputMdspan, class LhsMdspan, class RhsMdspan>
+template <class Admission, uni20::cublas::CublasScalar Scalar, class OutputMdspan, class LhsMdspan, class RhsMdspan>
   requires GemmMdspans<Scalar, OutputMdspan, LhsMdspan, RhsMdspan>
-KernelAttempt try_gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs, Scalar beta)
+typename Admission::result_type admit_gemm(Admission admission, OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs,
+                                           RhsMdspan&& rhs, Scalar beta)
 {
   auto preparation = prepare_gemm<Scalar>(std::forward<OutputMdspan>(output), std::forward<LhsMdspan>(lhs),
                                           std::forward<RhsMdspan>(rhs));
   if (!kernel_attempt_succeeded(preparation.attempt) || !preparation.plan.has_work)
   {
-    return preparation.attempt;
+    return admission.complete(preparation.attempt);
   }
 
-  auto execution = uni20::cublas::execution_pool(preparation.plan.resources()).acquire();
-  execute_gemm(execution, preparation.plan, alpha, beta);
-  return KernelAttempt::success;
+  auto& pool = uni20::cublas::execution_pool(preparation.plan.resources());
+  return admission(pool, [plan = std::move(preparation.plan), alpha, beta](auto& execution) {
+    execute_gemm(execution, plan, alpha, beta);
+  });
 }
 
 } // namespace uni20::linalg::detail::cublas_backend

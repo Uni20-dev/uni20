@@ -32,11 +32,11 @@ consteval auto kernel_accepts_types(CublasBackend const&, gemm_op const&, Output
 }
 
 /// \brief Invoke the cuBLAS GEMM adapter with normalized mdspecs.
-template <class OutputMdspan, class Scalar, class LhsMdspan, class RhsMdspan>
-KernelAttempt try_kernel(CublasBackend, gemm_op const&, OutputMdspan& output, Scalar alpha, LhsMdspan& lhs,
-                         RhsMdspan& rhs, Scalar beta)
+template <class Admission, class OutputMdspan, class Scalar, class LhsMdspan, class RhsMdspan>
+typename Admission::result_type prepare_kernel(Admission admission, CublasBackend, gemm_op const&, OutputMdspan& output,
+                                               Scalar alpha, LhsMdspan& lhs, RhsMdspan& rhs, Scalar beta)
 {
-  return detail::cublas_backend::try_gemm(output, alpha, lhs, rhs, beta);
+  return detail::cublas_backend::admit_gemm(admission, output, alpha, lhs, rhs, beta);
 }
 
 /// \brief Report cuBLAS eligibility for replaceable-output matrix products.
@@ -53,12 +53,13 @@ consteval auto kernel_accepts_types(CublasBackend const&, assign_product_op cons
 }
 
 /// \brief Prepare a replaceable output and lower normalized operands for cuBLAS GEMM.
-template <class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
-KernelAttempt try_kernel(CublasBackend, assign_product_op const&, OutputTensor& output, Scalar alpha, LhsMdspan& lhs,
-                         RhsMdspan& rhs)
+template <class Admission, class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
+typename Admission::result_type prepare_kernel(Admission admission, CublasBackend, assign_product_op const&,
+                                               OutputTensor& output, Scalar alpha, LhsMdspan& lhs, RhsMdspan& rhs)
 {
-  return detail::with_cuda_product_output(
-      output, lhs, rhs, [&](auto& c) { return detail::cublas_backend::try_gemm(c, alpha, lhs, rhs, Scalar{}); });
+  return detail::with_cuda_product_output(output, lhs, rhs, [&](auto& c) {
+    return detail::cublas_backend::admit_gemm(admission, c, alpha, lhs, rhs, Scalar{});
+  });
 }
 
 /// \brief Report cuBLAS eligibility for a deferred Tensor matrix-product output.
@@ -77,12 +78,13 @@ consteval auto kernel_accepts_types(CublasBackend const&, assign_product_op cons
 }
 
 /// \brief Construct or relocate a deferred CUDA output and run blocking cuBLAS GEMM.
-template <class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
-KernelAttempt try_kernel(CublasBackend, assign_product_op const&, async::shared_storage<OutputTensor>& output_storage,
-                         Scalar alpha, LhsMdspan& lhs, RhsMdspan& rhs)
+template <class Admission, class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
+typename Admission::result_type prepare_kernel(Admission admission, CublasBackend, assign_product_op const&,
+                                               async::shared_storage<OutputTensor>& output_storage, Scalar alpha,
+                                               LhsMdspan& lhs, RhsMdspan& rhs)
 {
   return detail::with_cuda_product_output(output_storage, lhs, rhs, [&](auto& c) {
-    return detail::cublas_backend::try_gemm(c, alpha, lhs, rhs, Scalar{});
+    return detail::cublas_backend::admit_gemm(admission, c, alpha, lhs, rhs, Scalar{});
   });
 }
 

@@ -102,9 +102,11 @@ consteval auto kernel_accepts_types(CudaReferenceBackend, matrix_norm_op const&,
   else
     return kernel_types_no;
 }
-template <class O, class M> KernelAttempt try_kernel(CudaReferenceBackend, matrix_norm_op const& op, O& out, M& m)
+template <class Admission, class O, class M>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend, matrix_norm_op const& op,
+                                               O& out, M& m)
 {
   using namespace detail::cuda_reference;
-  return run_reference(prepare_matrix_norm(out, m, op.kind));
+  return admit_reference(admission, prepare_matrix_norm(out, m, op.kind));
 }
 } // namespace uni20::linalg

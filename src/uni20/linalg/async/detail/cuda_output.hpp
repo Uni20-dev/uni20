@@ -28,17 +28,29 @@ cuda::DeviceResources& cuda_output_resources(async::shared_storage<T>& storage, 
 }
 
 // Release the allocation lease before dispatch chooses its own backend and stream.
-template <class T>
-async::CudaTask co_allocate_cuda_output(async::shared_storage<T>& storage, tensor_extents_t<T> extents,
-                                        cuda::DeviceResources& resources)
+template <class Out, class Extents>
+async::CudaTask co_allocate_cuda_output_on_device(Out& out, Extents extents, cuda::DeviceResources& resources)
 {
   co_await cuda::set_device(resources.device());
   cuda::Stream stream;
   if (!has_zero_extent(extents)) stream = co_await cuda::acquire_stream(resources.streams());
   CudaStorage::StreamAllocation allocation{resources, stream};
-  if (storage.constructed())
-    storage->replace(uninitialized, extents, allocation);
+  if constexpr (requires { out.constructed(); })
+  {
+    if (out.constructed())
+      out->replace(uninitialized, extents, allocation);
+    else
+      out.emplace(uninitialized, allocation, extents);
+  }
   else
-    storage.emplace(uninitialized, allocation, extents);
+    out.replace(uninitialized, extents, allocation);
+}
+
+template <class Out, class Extents>
+async::CudaTask co_allocate_cuda_output(Out& out, Extents extents, cuda::DeviceResources& resources)
+{
+  auto task = co_allocate_cuda_output_on_device(out, extents, resources);
+  async::cuda_promise(task.handle()).bind_device(resources.device().ordinal());
+  return task;
 }
 } // namespace uni20::detail

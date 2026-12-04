@@ -14,6 +14,11 @@
 #include <cstddef>
 #include <optional>
 
+namespace uni20::cuda::detail
+{
+template <class Pool, class Slot> class ExecutionAcquireAwaiter;
+}
+
 namespace uni20::cusolver
 {
 
@@ -88,6 +93,8 @@ class ExecutionPool {
 
   private:
     [[nodiscard]] ExecutionLease make_lease(cuda::ResourceLease<HandleSlot> handle, cuda::Stream stream);
+
+    friend class cuda::detail::ExecutionAcquireAwaiter<ExecutionPool, HandleSlot>;
 
     cuda::StreamPool* streams_;
     cuda::ResourcePool<HandleSlot> handles_;

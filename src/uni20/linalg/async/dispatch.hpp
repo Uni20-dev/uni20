@@ -9,6 +9,9 @@
 #include <uni20/async/async_task.hpp>
 #include <uni20/linalg/async/kernel_task.hpp>
 #include <uni20/linalg/dispatch.hpp>
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/async/cuda/kernel_admission.hpp>
+#endif
 
 #include <array>
 #include <optional>
@@ -96,7 +99,8 @@ async::AsyncTask co_dispatch_kernel_at(backend_list<Backends...> const& backends
 
 /// \brief Dispatch a kernel from a coroutine without requiring coroutine wrappers for blocking backends.
 /// \details Each backend may optionally provide `try_make_kernel_task`,
-///          returning a `KernelTaskAttempt` whose concrete task is awaited
+///          either explicitly or through a `prepare_kernel` registration. It
+///          returns a `KernelTaskAttempt` whose concrete task is awaited
 ///          before dispatch completes. A backend without that customization is
 ///          invoked through its ordinary `try_kernel` implementation on the
 ///          current scheduler thread. Runtime declines submit no work and

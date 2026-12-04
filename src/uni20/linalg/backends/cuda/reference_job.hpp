@@ -12,9 +12,11 @@ struct ReferenceJob
     cuda::DeviceResources* resources = nullptr;
 };
 
-template <class Job> KernelAttempt run_reference(Job const& job)
+template <class Admission, class Job>
+auto admit_reference(Admission admission, Job job) -> typename Admission::result_type
 {
-  if (job.attempt == KernelAttempt::success && job.resources) job.submit(job.resources->streams().acquire());
-  return job.attempt;
+  if (job.attempt != KernelAttempt::success || !job.resources) return admission.complete(job.attempt);
+  auto& pool = job.resources->streams();
+  return admission(pool, [job = std::move(job)](cuda::Stream const& stream) { job.submit(stream); });
 }
 } // namespace uni20::linalg::detail::cuda_reference

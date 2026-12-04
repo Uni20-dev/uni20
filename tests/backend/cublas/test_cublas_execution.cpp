@@ -9,7 +9,6 @@
 #include <uni20/core/types.hpp>
 #include <uni20/linalg/async/matrix_product.hpp>
 #include <uni20/linalg/backends/cublas/gemm.hpp>
-#include <uni20/linalg/backends/cublas/gemm_task.hpp>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/linalg/ops/contract.hpp>
 #include <uni20/linalg/ops/gemm.hpp>
@@ -165,7 +164,8 @@ using unrecognized_cuda_span =
 template <class Input>
 concept cublas_gemm_accepts_input_accessor =
     requires(writable_cuda_span& output, Input& input, readable_cuda_span& rhs) {
-      uni20::linalg::detail::cublas_backend::try_gemm(output, 1.0, input, rhs, 0.0);
+      uni20::linalg::detail::cublas_backend::admit_gemm(uni20::linalg::BlockingKernelAdmission{}, output, 1.0, input,
+                                                        rhs, 0.0);
     };
 
 static_assert(cublas_gemm_accepts_input_accessor<readable_cuda_span>);
@@ -1012,7 +1012,8 @@ TEST_F(CublasExecutionTest, UnsupportedLayoutDeclinesBeforeAcquiringExecutionRes
   auto const idle_streams = platform.resources().streams().idle_stream_count();
   auto const leased_streams = platform.resources().streams().leased_stream_count();
 
-  EXPECT_EQ(uni20::linalg::detail::cublas_backend::try_gemm(output.mdspec(), 1.0, lhs.mdspec(), rhs.mdspec(), 0.0),
+  EXPECT_EQ(uni20::linalg::detail::cublas_backend::admit_gemm(uni20::linalg::BlockingKernelAdmission{}, output.mdspec(),
+                                                              1.0, lhs.mdspec(), rhs.mdspec(), 0.0),
             uni20::linalg::KernelAttempt::unsupported_layout);
   EXPECT_EQ(executions.idle_handle_count(), idle_handles);
   EXPECT_EQ(platform.resources().streams().idle_stream_count(), idle_streams);
@@ -1233,7 +1234,8 @@ TEST_F(CublasExecutionTest, TensorGemmEmptyOutputSucceedsBeforeOperandStaging)
   matrix_type rhs(resources, 3, 2);
   matrix_type output(resources, 0, 2);
 
-  EXPECT_EQ(uni20::linalg::detail::cublas_backend::try_gemm(output.mdspec(), 1.0, lhs.mdspec(), rhs.mdspec(), 0.0),
+  EXPECT_EQ(uni20::linalg::detail::cublas_backend::admit_gemm(uni20::linalg::BlockingKernelAdmission{}, output.mdspec(),
+                                                              1.0, lhs.mdspec(), rhs.mdspec(), 0.0),
             uni20::linalg::KernelAttempt::success);
 }
 

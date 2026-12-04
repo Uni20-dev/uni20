@@ -55,19 +55,20 @@ template <CusolverQrMatrix A> consteval auto kernel_accepts_types(CusolverBacken
   return kernel_types_maybe;
 }
 
-template <class A> KernelAttempt try_kernel(CusolverBackend, orthonormal_basis_op, A& work)
+template <class Admission, class A>
+typename Admission::result_type prepare_kernel(Admission admission, CusolverBackend, orthonormal_basis_op, A& work)
 {
   using namespace detail::cusolver_backend;
-  if (work.extent(0) < work.extent(1)) return KernelAttempt::unsupported_shape;
-  if (work.extent(1) == 0) return KernelAttempt::success;
+  if (work.extent(0) < work.extent(1)) return admission.complete(KernelAttempt::unsupported_shape);
+  if (work.extent(1) == 0) return admission.complete(KernelAttempt::success);
   auto a = try_matrix_descriptor(work);
-  if (!a) return KernelAttempt::unsupported_layout;
+  if (!a) return admission.complete(KernelAttempt::unsupported_layout);
   require_descriptor_range(a->data, required_elements(*a));
-  auto execution = cusolver::execution_pool(a->data.buffer().resources()).acquire();
-  auto access = a->data.buffer().write_synchronized_with(execution.stream());
-  form_q(*a, execution, offset_pointer(access.data(), a->data.element_offset()), [](auto*) {}, [](auto*) {});
-  access.release_after_synchronization();
-  return KernelAttempt::success;
+  return admission(cusolver::execution_pool(a->data.buffer().resources()), [a = *a](auto& execution) {
+    auto access = a.data.buffer().write_synchronized_with(execution.stream());
+    form_q(a, execution, offset_pointer(access.data(), a.data.element_offset()), [](auto*) {}, [](auto*) {});
+    access.release_after_synchronization();
+  });
 }
 
 template <class Q, class R, class A>
@@ -82,8 +83,8 @@ consteval auto kernel_accepts_types(CusolverBackend, qr_op, Q&, R&, A&)
   return kernel_types_maybe;
 }
 
-template <class Q, class R, class A>
-KernelAttempt try_kernel(CusolverBackend, qr_op, Q& q, R& r, A& work)
+template <class Admission, class Q, class R, class A>
+typename Admission::result_type prepare_kernel(Admission admission, CusolverBackend, qr_op, Q& q, R& r, A& work)
 {
   using namespace detail::cusolver_backend;
   using S = typename A::value_type;
@@ -92,50 +93,51 @@ KernelAttempt try_kernel(CusolverBackend, qr_op, Q& q, R& r, A& work)
   CHECK_EQUAL(q.extent(1), k);
   CHECK_EQUAL(r.extent(0), k);
   CHECK_EQUAL(r.extent(1), work.extent(1));
-  if (k == 0) return KernelAttempt::success;
+  if (k == 0) return admission.complete(KernelAttempt::success);
   auto a = try_matrix_descriptor(work);
   auto qd = try_matrix_descriptor(q);
   auto rd = try_matrix_descriptor(r);
-  if (!a || !qd || !rd) return KernelAttempt::unsupported_layout;
+  if (!a || !qd || !rd) return admission.complete(KernelAttempt::unsupported_layout);
   auto& ab = a->data.buffer();
   auto& qb = qd->data.buffer();
   auto& rb = rd->data.buffer();
-  if (qb.device() != ab.device() || rb.device() != ab.device()) return KernelAttempt::incompatible_devices;
+  if (qb.device() != ab.device() || rb.device() != ab.device())
+    return admission.complete(KernelAttempt::incompatible_devices);
   for (auto const* desc : {&*a, &*qd, &*rd})
     require_descriptor_range(desc->data, required_elements(*desc));
 
   auto const device = ab.device().ordinal();
-  cuda::ScopedDevice guard(device);
-  auto execution = cusolver::execution_pool(ab.resources()).acquire();
-  auto const& stream = execution.stream();
-  // Disjoint views may share a buffer. Acquire each completion ledger just once.
-  std::array<std::optional<cuda::WriteAccess<S>>, 3> writes;
-  auto acquire = [&](auto const& desc) -> S* {
-    auto& buffer = desc.data.buffer();
+  return admission(cusolver::execution_pool(ab.resources()), [a = *a, qd = *qd, rd = *rd, device](auto& execution) {
+    cuda::ScopedDevice guard(device);
+    auto const& stream = execution.stream();
+    // Disjoint views may share a buffer. Acquire each completion ledger just once.
+    std::array<std::optional<cuda::WriteAccess<S>>, 3> writes;
+    auto acquire = [&](auto const& desc) -> S* {
+      auto& buffer = desc.data.buffer();
+      for (auto& write : writes)
+      {
+        if (!write) write.emplace(buffer.write_synchronized_with(stream));
+        if (&write->storage() == &buffer) return offset_pointer(write->data(), desc.data.element_offset());
+      }
+      throw std::logic_error("QR has at most three buffers");
+    };
+    S* matrix = acquire(a);
+    S* qp = acquire(qd);
+    S* rp = acquire(rd);
+    form_q(
+        a, execution, matrix,
+        [&](S const* packed) {
+          copy_upper_trapezoid(rp, rd.leading_dimension, packed, a.leading_dimension, rd.rows, rd.columns,
+                               stream.native_handle(), device);
+        },
+        [&](S const* basis) {
+          cuda::check(cudaMemcpy2DAsync(qp, sizeof(S) * qd.leading_dimension, basis, sizeof(S) * a.leading_dimension,
+                                        sizeof(S) * qd.rows, qd.columns, cudaMemcpyDeviceToDevice,
+                                        stream.native_handle()),
+                      "copy reduced QR basis", device);
+        });
     for (auto& write : writes)
-    {
-      if (!write) write.emplace(buffer.write_synchronized_with(stream));
-      if (&write->storage() == &buffer) return offset_pointer(write->data(), desc.data.element_offset());
-    }
-    throw std::logic_error("QR has at most three buffers");
-  };
-  S* matrix = acquire(*a);
-  S* qp = acquire(*qd);
-  S* rp = acquire(*rd);
-  form_q(
-      *a, execution, matrix,
-      [&](S const* packed) {
-        copy_upper_trapezoid(rp, rd->leading_dimension, packed, a->leading_dimension, rd->rows, rd->columns,
-                             stream.native_handle(), device);
-      },
-      [&](S const* basis) {
-        cuda::check(cudaMemcpy2DAsync(qp, sizeof(S) * qd->leading_dimension, basis, sizeof(S) * a->leading_dimension,
-                                      sizeof(S) * qd->rows, qd->columns, cudaMemcpyDeviceToDevice,
-                                      stream.native_handle()),
-                    "copy reduced QR basis", device);
-      });
-  for (auto& write : writes)
-    if (write) write->release_after_synchronization();
-  return KernelAttempt::success;
+      if (write) write->release_after_synchronization();
+  });
 }
 } // namespace uni20::linalg

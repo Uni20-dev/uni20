@@ -16,13 +16,6 @@
 
 #if UNI20_BACKEND_CUDA
 #include <uni20/linalg/async/detail/cuda_output.hpp>
-#include <uni20/linalg/backends/cuda/reduction_task.hpp>
-#endif
-#if UNI20_BACKEND_CUBLAS
-#include <uni20/linalg/backends/cublas/reduction_task.hpp>
-#endif
-#if UNI20_BACKEND_CUTENSOR
-#include <uni20/linalg/backends/cutensor/reduction_task.hpp>
 #endif
 
 #include <concepts>

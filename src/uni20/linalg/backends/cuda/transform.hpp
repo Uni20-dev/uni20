@@ -304,7 +304,8 @@ template <class Function, class OutputMdspec, class LhsMdspec, class RhsMdspec>
   return prepare_overwrite_transform(BinaryArithmeticPlan<scalar_type>{}, output, lhs, rhs);
 }
 
-template <class Plan, class Launch> void execute_overwrite_transform(Plan const& plan, Launch&& launch)
+template <class Plan, class Launch>
+void execute_overwrite_transform(Plan const& plan, cuda::Stream const& stream, Launch&& launch)
 {
   using scalar_type = typename Plan::scalar_type;
   CHECK(kernel_attempt_succeeded(plan.attempt));
@@ -313,7 +314,6 @@ template <class Plan, class Launch> void execute_overwrite_transform(Plan const&
   for (auto const* input_buffer : plan.input_buffers)
     CHECK(input_buffer != nullptr);
 
-  auto stream = plan.output_buffer->resources().streams().acquire();
   int const device = plan.output_buffer->device().ordinal();
   CHECK_EQUAL(stream.device(), device);
   uni20::cuda::ScopedDevice guard(device);
@@ -356,10 +356,19 @@ template <class Plan, class Launch> void execute_overwrite_transform(Plan const&
     if (input_access) completion.release(*input_access);
 }
 
-template <class Scalar, RegisteredStatelessUnary Function>
-void execute_stateless_unary(UnaryArithmeticPlan<Scalar> const& plan, Function function)
+template <class Admission, class Plan, class Submit>
+auto admit_transform(Admission admission, Plan plan, Submit submit) -> typename Admission::result_type
 {
-  execute_overwrite_transform(plan, [&](Scalar* output, auto const& inputs, cudaStream_t stream, int device) {
+  if (!kernel_attempt_succeeded(plan.attempt) || !plan.has_work) return admission.complete(plan.attempt);
+  auto& pool = plan.output_buffer->resources().streams();
+  return admission(
+      pool, [plan = std::move(plan), submit = std::move(submit)](cuda::Stream const& stream) { submit(plan, stream); });
+}
+
+template <class Scalar, RegisteredStatelessUnary Function>
+void execute_stateless_unary(UnaryArithmeticPlan<Scalar> const& plan, Function function, cuda::Stream const& lease)
+{
+  execute_overwrite_transform(plan, lease, [&](Scalar* output, auto const& inputs, cudaStream_t stream, int device) {
     if constexpr (supports_elementwise_arithmetic<Scalar>)
     {
       plan.elementwise_plan.visit([&](auto const& elementwise_plan) {
@@ -373,9 +382,9 @@ void execute_stateless_unary(UnaryArithmeticPlan<Scalar> const& plan, Function f
   });
 }
 
-template <class Scalar> void execute_fill(FillPlan<Scalar> const& plan, Scalar value)
+template <class Scalar> void execute_fill(FillPlan<Scalar> const& plan, Scalar value, cuda::Stream const& lease)
 {
-  execute_overwrite_transform(plan, [&](Scalar* output, auto const&, cudaStream_t stream, int device) {
+  execute_overwrite_transform(plan, lease, [&](Scalar* output, auto const&, cudaStream_t stream, int device) {
     if constexpr (supports_elementwise_arithmetic<Scalar>)
     {
       plan.elementwise_plan.visit([&](auto const& elementwise_plan) {
@@ -389,9 +398,10 @@ template <class Scalar> void execute_fill(FillPlan<Scalar> const& plan, Scalar v
   });
 }
 
-template <class Scalar, class Factor> void execute_scale(ScalePlan<Scalar, Factor> const& plan)
+template <class Scalar, class Factor>
+void execute_scale(ScalePlan<Scalar, Factor> const& plan, cuda::Stream const& lease)
 {
-  execute_overwrite_transform(plan, [&](Scalar* output, auto const& inputs, cudaStream_t stream, int device) {
+  execute_overwrite_transform(plan, lease, [&](Scalar* output, auto const& inputs, cudaStream_t stream, int device) {
     if constexpr (supports_elementwise_scale<Scalar, Factor>)
     {
       plan.elementwise_plan.visit([&](auto const& elementwise_plan) {
@@ -407,18 +417,19 @@ template <class Scalar, class Factor> void execute_scale(ScalePlan<Scalar, Facto
 
 template <class Scalar, class Function>
   requires CompiledBinaryTransform<Function, Scalar>
-void execute_binary(BinaryArithmeticPlan<Scalar> const& plan, Function function)
+void execute_binary(BinaryArithmeticPlan<Scalar> const& plan, Function function, cuda::Stream const& lease)
 {
-  execute_overwrite_transform(plan, [&](Scalar* output, auto const& inputs, cudaStream_t stream, int device) {
+  execute_overwrite_transform(plan, lease, [&](Scalar* output, auto const& inputs, cudaStream_t stream, int device) {
     plan.elementwise_plan.visit([&](auto const& elementwise_plan) {
       enqueue_elementwise_binary(output, inputs[0], inputs[1], function, elementwise_plan, stream, device);
     });
   });
 }
 
-template <class Scalar, class Factor> void execute_inplace_scale(InplaceScalePlan<Scalar, Factor> const& plan)
+template <class Scalar, class Factor>
+void execute_inplace_scale(InplaceScalePlan<Scalar, Factor> const& plan, cuda::Stream const& lease)
 {
-  execute_overwrite_transform(plan, [&](Scalar* output, auto const&, cudaStream_t stream, int device) {
+  execute_overwrite_transform(plan, lease, [&](Scalar* output, auto const&, cudaStream_t stream, int device) {
     if constexpr (supports_elementwise_scale<Scalar, Factor>)
     {
       plan.elementwise_plan.visit([&](auto const& elementwise_plan) {
@@ -433,9 +444,10 @@ template <class Scalar, class Factor> void execute_inplace_scale(InplaceScalePla
 }
 
 template <class Scalar, RegisteredStatelessBinary Function>
-void execute_inplace_stateless_binary(InplaceBinaryPlan<Scalar> const& plan, Function function)
+void execute_inplace_stateless_binary(InplaceBinaryPlan<Scalar> const& plan, Function function,
+                                      cuda::Stream const& lease)
 {
-  execute_overwrite_transform(plan, [&](Scalar* output, auto const& inputs, cudaStream_t stream, int device) {
+  execute_overwrite_transform(plan, lease, [&](Scalar* output, auto const& inputs, cudaStream_t stream, int device) {
     if constexpr (supports_elementwise_arithmetic<Scalar>)
     {
       plan.elementwise_plan.visit([&](auto const& elementwise_plan) {
@@ -449,9 +461,10 @@ void execute_inplace_stateless_binary(InplaceBinaryPlan<Scalar> const& plan, Fun
   });
 }
 
-template <class Scalar, class Factor> void execute_add_scaled(AddScaledPlan<Scalar, Factor> const& plan)
+template <class Scalar, class Factor>
+void execute_add_scaled(AddScaledPlan<Scalar, Factor> const& plan, cuda::Stream const& lease)
 {
-  execute_overwrite_transform(plan, [&](Scalar* output, auto const& inputs, cudaStream_t stream, int device) {
+  execute_overwrite_transform(plan, lease, [&](Scalar* output, auto const& inputs, cudaStream_t stream, int device) {
     if constexpr (supports_elementwise_scale<Scalar, Factor>)
     {
       plan.elementwise_plan.visit([&](auto const& elementwise_plan) {
@@ -478,13 +491,15 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<co
 }
 
 /// \brief Fill a CUDA mdspec with one retained scalar value.
-template <class Value, class OutputMdspec>
-KernelAttempt try_kernel(CudaReferenceBackend, transform_op<constant<Value>> const& operation, OutputMdspec& output)
+template <class Admission, class Value, class OutputMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend,
+                                               transform_op<constant<Value>> const& operation, OutputMdspec& output)
 {
   auto preparation = detail::cuda_reference::prepare_fill<OutputMdspec, Value>(output);
-  if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  detail::cuda_reference::execute_fill(preparation, operation.function.value);
-  return KernelAttempt::success;
+  return detail::cuda_reference::admit_transform(
+      admission, std::move(preparation), [function = operation.function](auto const& plan, cuda::Stream const& stream) {
+        detail::cuda_reference::execute_fill(plan, function.value, stream);
+      });
 }
 
 /// \brief Report CUDA eligibility for a registered stateless unary transform.
@@ -500,14 +515,16 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<Fu
 }
 
 /// \brief Apply a registered stateless unary transform to CUDA mdspec operands.
-template <class Function, class OutputMdspec, class InputMdspec>
-KernelAttempt try_kernel(CudaReferenceBackend, transform_op<Function> const& operation, OutputMdspec& output,
-                         InputMdspec& input)
+template <class Admission, class Function, class OutputMdspec, class InputMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend,
+                                               transform_op<Function> const& operation, OutputMdspec& output,
+                                               InputMdspec& input)
 {
   auto preparation = detail::cuda_reference::prepare_stateless_unary<Function>(output, input);
-  if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  detail::cuda_reference::execute_stateless_unary(preparation, operation.function);
-  return KernelAttempt::success;
+  return detail::cuda_reference::admit_transform(
+      admission, std::move(preparation), [function = operation.function](auto const& plan, cuda::Stream const& stream) {
+        detail::cuda_reference::execute_stateless_unary(plan, function, stream);
+      });
 }
 
 /// \brief Report CUDA eligibility for a registered unary scale transform.
@@ -522,21 +539,23 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<sc
 }
 
 /// \brief Apply a registered unary scale transform to CUDA mdspec operands.
-template <class Factor, class OutputMdspec, class InputMdspec>
-KernelAttempt try_kernel(CudaReferenceBackend, transform_op<scale<Factor>> const& operation, OutputMdspec& output,
-                         InputMdspec& input)
+template <class Admission, class Factor, class OutputMdspec, class InputMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend,
+                                               transform_op<scale<Factor>> const& operation, OutputMdspec& output,
+                                               InputMdspec& input)
 {
   if (operation.function.factor == Factor{1})
   {
     auto const& src = input.data_descriptor();
     auto const& dst = output.data_descriptor();
-    if (src && dst && src.buffer().device() != dst.buffer().device()) return KernelAttempt::incompatible_devices;
-    return try_kernel(CudaReferenceBackend{}, copy_op{}, output, input);
+    if (src && dst && src.buffer().device() != dst.buffer().device())
+      return admission.complete(KernelAttempt::incompatible_devices);
+    return prepare_kernel(admission, CudaReferenceBackend{}, copy_op{}, output, input);
   }
   auto preparation = detail::cuda_reference::prepare_scale(output, input, operation.function.factor);
-  if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  detail::cuda_reference::execute_scale(preparation);
-  return KernelAttempt::success;
+  return detail::cuda_reference::admit_transform(
+      admission, std::move(preparation),
+      [](auto const& plan, cuda::Stream const& stream) { detail::cuda_reference::execute_scale(plan, stream); });
 }
 
 /// \brief Report CUDA eligibility for a registered binary transform.
@@ -552,14 +571,16 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<Fu
 }
 
 /// \brief Apply a registered binary transform to CUDA mdspec operands.
-template <class Function, class OutputMdspec, class LhsMdspec, class RhsMdspec>
-KernelAttempt try_kernel(CudaReferenceBackend, transform_op<Function> const& operation, OutputMdspec& output,
-                         LhsMdspec& lhs, RhsMdspec& rhs)
+template <class Admission, class Function, class OutputMdspec, class LhsMdspec, class RhsMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend,
+                                               transform_op<Function> const& operation, OutputMdspec& output,
+                                               LhsMdspec& lhs, RhsMdspec& rhs)
 {
   auto preparation = detail::cuda_reference::prepare_binary<Function>(output, lhs, rhs);
-  if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  detail::cuda_reference::execute_binary(preparation, operation.function);
-  return KernelAttempt::success;
+  return detail::cuda_reference::admit_transform(
+      admission, std::move(preparation), [function = operation.function](auto const& plan, cuda::Stream const& stream) {
+        detail::cuda_reference::execute_binary(plan, function, stream);
+      });
 }
 
 /// \brief Accept multiply-add on three independently mapped CUDA inputs.
@@ -601,14 +622,16 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_inpla
 }
 
 /// \brief Scale a CUDA mdspec in place.
-template <class Factor, class OutputMdspec>
-KernelAttempt try_kernel(CudaReferenceBackend, transform_inplace_op<scale<Factor>> const& operation,
-                         OutputMdspec& output)
+template <class Admission, class Factor, class OutputMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend,
+                                               transform_inplace_op<scale<Factor>> const& operation,
+                                               OutputMdspec& output)
 {
   auto preparation = detail::cuda_reference::prepare_inplace_scale(output, operation.function.factor);
-  if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  detail::cuda_reference::execute_inplace_scale(preparation);
-  return KernelAttempt::success;
+  return detail::cuda_reference::admit_transform(admission, std::move(preparation),
+                                                 [](auto const& plan, cuda::Stream const& stream) {
+                                                   detail::cuda_reference::execute_inplace_scale(plan, stream);
+                                                 });
 }
 
 /// \brief Report CUDA eligibility for a registered in-place binary transform.
@@ -624,14 +647,16 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_inpla
 }
 
 /// \brief Apply a registered in-place binary transform to CUDA mdspecs.
-template <class Function, class OutputMdspec, class InputMdspec>
-KernelAttempt try_kernel(CudaReferenceBackend, transform_inplace_op<Function> const& operation, OutputMdspec& output,
-                         InputMdspec& input)
+template <class Admission, class Function, class OutputMdspec, class InputMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend,
+                                               transform_inplace_op<Function> const& operation, OutputMdspec& output,
+                                               InputMdspec& input)
 {
   auto preparation = detail::cuda_reference::prepare_inplace_stateless_binary<Function>(output, input);
-  if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  detail::cuda_reference::execute_inplace_stateless_binary(preparation, operation.function);
-  return KernelAttempt::success;
+  return detail::cuda_reference::admit_transform(
+      admission, std::move(preparation), [function = operation.function](auto const& plan, cuda::Stream const& stream) {
+        detail::cuda_reference::execute_inplace_stateless_binary(plan, function, stream);
+      });
 }
 
 /// \brief Report CUDA eligibility for an in-place add-scaled transform.
@@ -646,14 +671,15 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_inpla
 }
 
 /// \brief Accumulate a scaled CUDA mdspec into another.
-template <class Factor, class OutputMdspec, class InputMdspec>
-KernelAttempt try_kernel(CudaReferenceBackend, transform_inplace_op<add_scaled<Factor>> const& operation,
-                         OutputMdspec& output, InputMdspec& input)
+template <class Admission, class Factor, class OutputMdspec, class InputMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend,
+                                               transform_inplace_op<add_scaled<Factor>> const& operation,
+                                               OutputMdspec& output, InputMdspec& input)
 {
   auto preparation = detail::cuda_reference::prepare_add_scaled(output, input, operation.function.factor);
-  if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  detail::cuda_reference::execute_add_scaled(preparation);
-  return KernelAttempt::success;
+  return detail::cuda_reference::admit_transform(
+      admission, std::move(preparation),
+      [](auto const& plan, cuda::Stream const& stream) { detail::cuda_reference::execute_add_scaled(plan, stream); });
 }
 
 template <class Factor, class Out, class In>
@@ -665,20 +691,22 @@ consteval auto kernel_accepts_types(CudaReferenceBackend, transform_inplace_op<a
     return kernel_types_no;
 }
 
-template <class Factor, class Out, class In>
-KernelAttempt try_kernel(CudaReferenceBackend backend, transform_inplace_op<axpby<Factor>> const& op, Out& out, In& in)
+template <class Admission, class Factor, class Out, class In>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend backend,
+                                               transform_inplace_op<axpby<Factor>> const& op, Out& out, In& in)
 {
   auto const [alpha, beta] = op.function;
-  if (beta == Factor{}) return try_kernel(backend, transform_op{scale{alpha}}, out, in);
-  if (beta == Factor{1}) return try_kernel(backend, transform_inplace_op{add_scaled{alpha}}, out, in);
+  if (beta == Factor{}) return prepare_kernel(admission, backend, transform_op{scale{alpha}}, out, in);
+  if (beta == Factor{1}) return prepare_kernel(admission, backend, transform_inplace_op{add_scaled{alpha}}, out, in);
   using namespace detail::cuda_reference;
   using S = typename Out::value_type;
   auto plan = prepare_overwrite_transform(InplaceBinaryPlan<S>{}, out, in);
-  if (!kernel_attempt_succeeded(plan.attempt)) return plan.attempt;
-  execute_overwrite_transform(plan, [&](S* dest, auto const& src, cudaStream_t stream, int device) {
-    plan.elementwise_plan.visit(
-        [&](auto const& strides) { enqueue_elementwise_axpby(dest, src[0], op.function, strides, stream, device); });
-  });
-  return KernelAttempt::success;
+  return admit_transform(
+      admission, std::move(plan), [function = op.function](auto const& prepared, cuda::Stream const& lease) {
+        execute_overwrite_transform(prepared, lease, [&](S* dest, auto const& src, cudaStream_t stream, int device) {
+          prepared.elementwise_plan.visit(
+              [&](auto const& strides) { enqueue_elementwise_axpby(dest, src[0], function, strides, stream, device); });
+        });
+      });
 }
 } // namespace uni20::linalg

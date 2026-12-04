@@ -85,10 +85,9 @@ void invoke_gesvd(cusolver::ExecutionLease& execution, SvdPlan<Scalar> const& pl
   }
 }
 
-template <CusolverRealScalar Scalar> KernelAttempt execute_svd(SvdPlan<Scalar> const& plan)
+template <CusolverRealScalar Scalar> void execute_svd(cusolver::ExecutionLease& execution, SvdPlan<Scalar> const& plan)
 {
   auto& resources = plan.matrix.data.buffer().resources();
-  auto execution = cusolver::execution_pool(resources).acquire();
   // cuSOLVER launches into the calling thread's current device, which need not be the operand device.
   cuda::ScopedDevice device_guard(plan.device);
   int const workspace_size = query_workspace<Scalar>(execution, plan.matrix.rows, plan.matrix.columns);
@@ -119,24 +118,25 @@ template <CusolverRealScalar Scalar> KernelAttempt execute_svd(SvdPlan<Scalar> c
   values_access.release_after_synchronization();
   ERROR_IF(info < 0, "cuSOLVER gesvd reported an invalid parameter", -info);
   ERROR_IF(info > 0, "cuSOLVER gesvd failed to converge", info);
-  return KernelAttempt::success;
 }
 
-template <class Values, class Left, class Right, class Matrix>
+template <class Admission, class Values, class Left, class Right, class Matrix>
   requires CusolverSvdMdspecs<Values, Left, Right, Matrix>
-KernelAttempt try_svd(svd_op const& operation, Values& values, Left& left, Right& right_adjoint, Matrix& matrix)
+typename Admission::result_type admit_svd(Admission admission, svd_op const& operation, Values& values, Left& left,
+                                          Right& right_adjoint, Matrix& matrix)
 {
   using scalar_type = typename std::remove_cvref_t<Matrix>::element_type;
-  if (operation.driver != SvdDriver::Default) return KernelAttempt::unsupported_instance;
-  if (operation.overwrite != SvdOverwrite::None) return KernelAttempt::unsupported_instance;
-  if (matrix.extent(0) == 0 || matrix.extent(1) == 0) return KernelAttempt::unsupported_shape;
-  if (matrix.extent(0) < matrix.extent(1)) return KernelAttempt::unsupported_shape;
+  if (operation.driver != SvdDriver::Default) return admission.complete(KernelAttempt::unsupported_instance);
+  if (operation.overwrite != SvdOverwrite::None) return admission.complete(KernelAttempt::unsupported_instance);
+  if (matrix.extent(0) == 0 || matrix.extent(1) == 0) return admission.complete(KernelAttempt::unsupported_shape);
+  if (matrix.extent(0) < matrix.extent(1)) return admission.complete(KernelAttempt::unsupported_shape);
 
   auto matrix_descriptor = try_matrix_descriptor(matrix);
   auto left_descriptor = try_matrix_descriptor(left);
   auto right_descriptor = try_matrix_descriptor(right_adjoint);
-  if (!matrix_descriptor || !left_descriptor || !right_descriptor) return KernelAttempt::unsupported_layout;
-  if (values.extent(0) > 1 && values.stride(0) != 1) return KernelAttempt::unsupported_layout;
+  if (!matrix_descriptor || !left_descriptor || !right_descriptor)
+    return admission.complete(KernelAttempt::unsupported_layout);
+  if (values.extent(0) > 1 && values.stride(0) != 1) return admission.complete(KernelAttempt::unsupported_layout);
 
   int const rows = matrix_descriptor->rows;
   int const columns = matrix_descriptor->columns;
@@ -154,7 +154,7 @@ KernelAttempt try_svd(svd_op const& operation, Values& values, Left& left, Right
   if (values_view.buffer().device().ordinal() != device ||
       left_descriptor->data.buffer().device().ordinal() != device ||
       right_descriptor->data.buffer().device().ordinal() != device)
-    return KernelAttempt::incompatible_devices;
+    return admission.complete(KernelAttempt::incompatible_devices);
 
   auto const* matrix_buffer = std::addressof(matrix_descriptor->data.buffer());
   CHECK(matrix_buffer != std::addressof(values_view.buffer()) &&
@@ -171,14 +171,16 @@ KernelAttempt try_svd(svd_op const& operation, Values& values, Left& left, Right
   require_descriptor_range(left_descriptor->data, required_elements(*left_descriptor));
   require_descriptor_range(right_descriptor->data, required_elements(*right_descriptor));
 
-  return execute_svd(SvdPlan<scalar_type>{.singular_values = values_view,
-                                          .left = *left_descriptor,
-                                          .right_adjoint = *right_descriptor,
-                                          .matrix = *matrix_descriptor,
-                                          .rank = rank,
-                                          .left_extent = operation.left,
-                                          .right_extent = operation.right,
-                                          .device = device});
+  auto plan = SvdPlan<scalar_type>{.singular_values = values_view,
+                                   .left = *left_descriptor,
+                                   .right_adjoint = *right_descriptor,
+                                   .matrix = *matrix_descriptor,
+                                   .rank = rank,
+                                   .left_extent = operation.left,
+                                   .right_extent = operation.right,
+                                   .device = device};
+  return admission(cusolver::execution_pool(matrix_descriptor->data.buffer().resources()),
+                   [plan](auto& execution) { execute_svd(execution, plan); });
 }
 
 template <class Scalar>
@@ -284,11 +286,10 @@ void invoke_singular_values_gesvd(cusolver::ExecutionLease& execution, SingularV
 }
 
 template <CusolverSingularValueScalar Scalar>
-KernelAttempt execute_singular_values(SingularValuesPlan<Scalar> const& plan)
+void execute_singular_values(cusolver::ExecutionLease& execution, SingularValuesPlan<Scalar> const& plan)
 {
   using real_type = uni20::make_real_t<Scalar>;
   auto& resources = plan.matrix.data.buffer().resources();
-  auto execution = cusolver::execution_pool(resources).acquire();
   // cuSOLVER launches into the calling thread's current device, which need not be the operand device.
   cuda::ScopedDevice device_guard(plan.device);
   int const workspace_size = query_singular_values_workspace<Scalar>(execution, plan.matrix.rows, plan.matrix.columns);
@@ -316,27 +317,27 @@ KernelAttempt execute_singular_values(SingularValuesPlan<Scalar> const& plan)
   values_access.release_after_synchronization();
   ERROR_IF(info < 0, "cuSOLVER gesvd reported an invalid parameter", -info);
   ERROR_IF(info > 0, "cuSOLVER gesvd failed to converge", info);
-  return KernelAttempt::success;
 }
 
-template <class Values, class Matrix>
+template <class Admission, class Values, class Matrix>
   requires CusolverSingularValueMdspecs<Values, Matrix>
-KernelAttempt try_singular_values(Values& values, Matrix& matrix)
+typename Admission::result_type admit_singular_values(Admission admission, Values& values, Matrix& matrix)
 {
   using scalar_type = typename std::remove_cvref_t<Matrix>::element_type;
   auto const rank = std::min(matrix.extent(0), matrix.extent(1));
   CHECK_EQUAL(values.extent(0), rank);
-  if (rank == 0) return KernelAttempt::success;
+  if (rank == 0) return admission.complete(KernelAttempt::success);
 
   auto matrix_descriptor = try_provider_matrix_descriptor(matrix);
-  if (!matrix_descriptor) return KernelAttempt::unsupported_layout;
+  if (!matrix_descriptor) return admission.complete(KernelAttempt::unsupported_layout);
   // A wide column-major or tall row-major workspace would need a transpose copy.
-  if (matrix_descriptor->rows < matrix_descriptor->columns) return KernelAttempt::unsupported_layout;
-  if (values.extent(0) > 1 && values.stride(0) != 1) return KernelAttempt::unsupported_layout;
+  if (matrix_descriptor->rows < matrix_descriptor->columns)
+    return admission.complete(KernelAttempt::unsupported_layout);
+  if (values.extent(0) > 1 && values.stride(0) != 1) return admission.complete(KernelAttempt::unsupported_layout);
 
   auto values_view = values.data_descriptor();
   int const device = matrix_descriptor->data.buffer().device().ordinal();
-  if (values_view.buffer().device().ordinal() != device) return KernelAttempt::incompatible_devices;
+  if (values_view.buffer().device().ordinal() != device) return admission.complete(KernelAttempt::incompatible_devices);
   // Complex matrices have real value buffers of another type, so compare object addresses.
   CHECK(static_cast<void const*>(std::addressof(matrix_descriptor->data.buffer())) !=
             static_cast<void const*>(std::addressof(values_view.buffer())),
@@ -345,10 +346,12 @@ KernelAttempt try_singular_values(Values& values, Matrix& matrix)
   require_descriptor_range(values_view, static_cast<std::size_t>(rank));
   require_descriptor_range(matrix_descriptor->data, required_elements(*matrix_descriptor));
 
-  return execute_singular_values(SingularValuesPlan<scalar_type>{.singular_values = values_view,
-                                                                 .matrix = *matrix_descriptor,
-                                                                 .rank = matrix_descriptor->columns,
-                                                                 .device = device});
+  auto plan = SingularValuesPlan<scalar_type>{.singular_values = values_view,
+                                              .matrix = *matrix_descriptor,
+                                              .rank = matrix_descriptor->columns,
+                                              .device = device};
+  return admission(cusolver::execution_pool(matrix_descriptor->data.buffer().resources()),
+                   [plan](auto& execution) { execute_singular_values(execution, plan); });
 }
 
 } // namespace detail::cusolver_backend
@@ -365,11 +368,11 @@ consteval auto kernel_accepts_types(CusolverBackend const&, svd_op const&, Value
 }
 
 /// \brief Compute one blocking exact SVD through cuSOLVER `gesvd`.
-template <class Values, class Left, class Right, class Matrix>
-KernelAttempt try_kernel(CusolverBackend, svd_op const& operation, Values& values, Left& left, Right& right,
-                         Matrix& matrix)
+template <class Admission, class Values, class Left, class Right, class Matrix>
+typename Admission::result_type prepare_kernel(Admission admission, CusolverBackend, svd_op const& operation,
+                                               Values& values, Left& left, Right& right, Matrix& matrix)
 {
-  return detail::cusolver_backend::try_svd(operation, values, left, right, matrix);
+  return detail::cusolver_backend::admit_svd(admission, operation, values, left, right, matrix);
 }
 
 /// \brief Report cuSOLVER eligibility for CUDA-buffer exact singular values.
@@ -387,10 +390,11 @@ consteval auto kernel_accepts_types(CusolverBackend const&, singular_values_op c
 ///          `double` are supported. The provider shape must be tall: a tall
 ///          column-major or a wide row-major workspace. Other layouts decline
 ///          before resource admission.
-template <class Values, class Matrix>
-KernelAttempt try_kernel(CusolverBackend, singular_values_op const&, Values& values, Matrix& matrix)
+template <class Admission, class Values, class Matrix>
+typename Admission::result_type prepare_kernel(Admission admission, CusolverBackend, singular_values_op const&,
+                                               Values& values, Matrix& matrix)
 {
-  return detail::cusolver_backend::try_singular_values(values, matrix);
+  return detail::cusolver_backend::admit_singular_values(admission, values, matrix);
 }
 
 } // namespace uni20::linalg

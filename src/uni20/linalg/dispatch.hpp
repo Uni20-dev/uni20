@@ -11,6 +11,7 @@
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/linalg/dispatch_error.hpp>
 #include <uni20/linalg/dispatch_error_presentation.hpp>
+#include <uni20/linalg/kernel_admission.hpp>
 
 #include <array>
 #include <concepts>

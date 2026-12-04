@@ -128,11 +128,12 @@ consteval auto kernel_accepts_types(CudaReferenceBackend, contract_op<L, R, K> c
   else
     return kernel_types_no;
 }
-template <std::size_t L, std::size_t R, std::size_t K, class C, class S, class A, class B>
-KernelAttempt try_kernel(CudaReferenceBackend, contract_op<L, R, K> const& op, C& c, S alpha, A& a, B& b, S beta)
+template <class Admission, std::size_t L, std::size_t R, std::size_t K, class C, class S, class A, class B>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend,
+                                               contract_op<L, R, K> const& op, C& c, S alpha, A& a, B& b, S beta)
 {
-  return detail::cuda_reference::run_reference(
-      detail::cuda_reference::prepare_contraction(c, alpha, a, b, beta, op.axes));
+  return detail::cuda_reference::admit_reference(
+      admission, detail::cuda_reference::prepare_contraction(c, alpha, a, b, beta, op.axes));
 }
 
 template <class C, class S, class A, class B>
@@ -143,10 +144,11 @@ consteval auto kernel_accepts_types(CudaReferenceBackend, gemv_op, C&, S const&,
   else
     return kernel_types_no;
 }
-template <class C, class S, class A, class B>
-KernelAttempt try_kernel(CudaReferenceBackend, gemv_op, C& c, S alpha, A& a, B& b, S beta)
+template <class Admission, class C, class S, class A, class B>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend, gemv_op, C& c, S alpha, A& a,
+                                               B& b, S beta)
 {
   using namespace detail::cuda_reference;
-  return run_reference(prepare_contraction(c, alpha, a, b, beta, gemv_axes));
+  return admit_reference(admission, prepare_contraction(c, alpha, a, b, beta, gemv_axes));
 }
 } // namespace uni20::linalg

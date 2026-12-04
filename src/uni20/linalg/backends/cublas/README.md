@@ -3,7 +3,7 @@
 This directory adapts normalized CUDA mdspec operands to cuBLAS
 operation tags. Tensor frontends select the backend while storage policy is
 available, then lower fixed operands before dispatch. `CublasBackend` validates
-their mdspec metadata, blocks for an execution lease, opens synchronized
+their mdspec metadata, requests a handle and stream from the operand device, opens synchronized
 CUDA buffer access, and calls the provider-ready leaf.
 
 The current operations include GEMM, uniform GEMM batches, full inner products
@@ -11,15 +11,11 @@ and Euclidean norms. `gemm_batch.hpp` checks the device, transforms and buffer
 bounds before taking one handle/stream lease for the whole batch. Separate
 matrix spans use strided GEMM. Shared inputs and interleaved outputs use a
 device pointer table when the device supports stream-ordered allocation.
-Direct Tensor dispatch uses the blocking
-`try_kernel` entry point. Coroutine dispatch detects the backend's
-`try_make_kernel_task` customization, which prepares the same operands, binds a CUDA
-child to their device, awaits an execution lease, and invokes the prepared
-provider leaf without redispatching.
+GEMM, batched GEMM and reductions use `prepare_kernel`. Direct Tensor
+dispatch acquires the provider lease inline. Coroutine dispatch waits for the
+same pool on the operand device and calls the same provider leaf. The submitter
+uses the supplied handle and stream throughout the operation.
 
-The ordinary adapter is `gemm.hpp`; it has no dependency on coroutine runtime
-support. Async Tensor lowering additionally includes `gemm_task.hpp`, keeping
-task creation and resource awaiters out of synchronous-only targets.
 `reductions.hpp` accepts exhaustive raw CUDA descriptors and returns a host
 scalar through the checked cuBLAS level-one wrappers. Transformed or
 non-exhaustive descriptors decline rather than bypassing accessor semantics.

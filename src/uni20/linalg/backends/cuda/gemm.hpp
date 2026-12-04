@@ -176,15 +176,16 @@ consteval auto kernel_accepts_types(CudaReferenceBackend, gemm_op, C&, S const&,
     return kernel_types_no;
 }
 
-template <class C, class S, class A, class B>
-KernelAttempt try_kernel(CudaReferenceBackend, gemm_op, C& c, S alpha, A& a, B& b, S beta)
+template <class Admission, class C, class S, class A, class B>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend, gemm_op, C& c, S alpha, A& a,
+                                               B& b, S beta)
 {
   using namespace detail::cuda_reference;
   ReferenceGemm<S> job{c.data_descriptor(), a.data_descriptor(), b.data_descriptor(), alpha, beta};
   auto result = prepare_reference_gemm(job, c, a, b);
-  if (result == KernelAttempt::success && job.has_work)
-    submit_reference_gemm(job, job.out.buffer().resources().streams().acquire());
-  return result;
+  if (result != KernelAttempt::success || !job.has_work) return admission.complete(result);
+  auto& pool = job.out.buffer().resources().streams();
+  return admission(pool, [job = std::move(job)](auto& stream) { submit_reference_gemm(job, stream); });
 }
 template <class Out, class S, class A, class B>
 consteval auto kernel_accepts_types(CudaReferenceBackend, assign_product_op, Out&, S const&, A&, B&)
@@ -198,10 +199,11 @@ consteval auto kernel_accepts_types(CudaReferenceBackend, assign_product_op, Out
     return kernel_types_no;
 }
 
-template <class Out, class S, class A, class B>
-KernelAttempt try_kernel(CudaReferenceBackend backend, assign_product_op, Out& out, S alpha, A& a, B& b)
+template <class Admission, class Out, class S, class A, class B>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend backend, assign_product_op,
+                                               Out& out, S alpha, A& a, B& b)
 {
-  return detail::with_cuda_product_output(out, a, b,
-                                          [&](auto& c) { return try_kernel(backend, gemm_op{}, c, alpha, a, b, S{}); });
+  return detail::with_cuda_product_output(
+      out, a, b, [&](auto& c) { return prepare_kernel(admission, backend, gemm_op{}, c, alpha, a, b, S{}); });
 }
 } // namespace uni20::linalg

@@ -111,14 +111,16 @@ consteval auto kernel_accepts_types(CutensorBackend, contract_op<L, R, K> const&
 }
 
 /// \brief Plan and submit a CUDA contraction in the operands' original layouts.
-template <std::size_t L, std::size_t R, std::size_t K, class C, class S, class A, class B>
-KernelAttempt try_kernel(CutensorBackend, contract_op<L, R, K> const& op, C& output, S alpha, A& lhs, B& rhs, S beta)
+template <class Admission, std::size_t L, std::size_t R, std::size_t K, class C, class S, class A, class B>
+typename Admission::result_type prepare_kernel(Admission admission, CutensorBackend, contract_op<L, R, K> const& op,
+                                               C& output, S alpha, A& lhs, B& rhs, S beta)
 {
   namespace ct = detail::cutensor_backend;
   ct::Submission<S> job{output.data_descriptor(), lhs.data_descriptor(), rhs.data_descriptor()};
   auto result = ct::prepare(job, op.axes, output, alpha, lhs, rhs, beta);
-  if (result == KernelAttempt::success && job.has_work())
-    ct::submit(job, alpha, beta, job.output.buffer().resources().streams().acquire());
-  return result;
+  if (result != KernelAttempt::success || !job.has_work()) return admission.complete(result);
+  auto& streams = job.output.buffer().resources().streams();
+  return admission(streams,
+                   [job = std::move(job), alpha, beta](auto const& stream) { ct::submit(job, alpha, beta, stream); });
 }
 } // namespace uni20::linalg

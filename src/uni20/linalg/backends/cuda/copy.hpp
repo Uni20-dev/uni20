@@ -513,11 +513,29 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, copy_op const&,
     return kernel_types_no;
 }
 
+// Device-to-device copies publish their completion on the admitted destination stream.
+template <class Admission, uni20::MutableMdspecLike Out, uni20::MdspecLike In>
+  requires(detail::cuda_reference::is_raw_cuda_mdspec<Out> && detail::cuda_reference::is_supported_cuda_mdspan<In>)
+auto prepare_kernel(Admission admission, CudaReferenceBackend, copy_op const&, Out& out, In& in) ->
+    typename Admission::result_type
+{
+  namespace ref = detail::cuda_reference;
+  auto plan = ref::prepare_copy(out, in);
+  if (!kernel_attempt_succeeded(plan.attempt) || !plan.has_work) return admission.complete(plan.attempt);
+  auto& pool = plan.output_buffer->resources().streams();
+  return admission(pool,
+                   [plan = std::move(plan)](cuda::Stream const& stream) { ref::enqueue_device_copy(plan, stream); });
+}
+
 /// \brief Perform a CUDA copy from normalized mdspecs.
 template <class OutputMdspan, class InputMdspan>
 KernelAttempt try_kernel(CudaReferenceBackend, copy_op const&, OutputMdspan& output, InputMdspan& input)
 {
-  return detail::cuda_reference::copy(output, input);
+  if constexpr (detail::cuda_reference::is_raw_cuda_mdspec<OutputMdspan> &&
+                detail::cuda_reference::is_supported_cuda_mdspan<InputMdspan>)
+    return prepare_kernel(BlockingKernelAdmission{}, CudaReferenceBackend{}, copy_op{}, output, input);
+  else
+    return detail::cuda_reference::copy(output, input);
 }
 
 } // namespace uni20::linalg

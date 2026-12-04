@@ -13,6 +13,9 @@
 #include <uni20/async/async.hpp>
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/linalg/ops/svd.hpp>
+#if UNI20_BACKEND_CUSOLVER
+#include <uni20/linalg/async/cuda/matrix_work.hpp>
+#endif
 
 #include <type_traits>
 #include <utility>
@@ -134,6 +137,46 @@ template <class Result, class MatrixTensor>
   }
 }
 
+#if UNI20_BACKEND_CUSOLVER
+template <class Work, class Selector, class Values, class Matrix>
+async::AsyncTask co_singular_values_from_copy(Selector const& selector, Values& values, Matrix const& matrix)
+{
+  auto work = async::make_unconstructed_shared_storage<Work>();
+  co_await co_copy_cuda_matrix(work, matrix);
+  auto descriptor = mdspec_of(*work);
+  co_await co_dispatch_kernel(selector, singular_values_op{}, values, descriptor);
+}
+
+template <class Selector, class Values, class Matrix>
+async::AsyncTask co_cuda_singular_values(Selector const& selector, async::shared_storage<Values>& output,
+                                         Matrix& matrix, std::optional<Precision> requested)
+{
+  auto const p = decomposition_precision(matrix, requested);
+  auto const rows = matrix.extent(0), cols = matrix.extent(1);
+  auto const rank = std::min(rows, cols);
+  co_await uni20::detail::co_allocate_cuda_output(output, tensor_extents_t<Values>{rank},
+                                                  cuda_matrix_resources(matrix));
+  uni20::detail::record_output_precision(*output, p);
+  if (rank == 0) co_return;
+  auto values = mdspec_of(*output);
+  auto descriptor = mdspec_of(matrix);
+  if constexpr (cusolver_backend::CusolverSingularValueMdspecs<decltype(values), decltype(descriptor)>)
+  {
+    auto provider = cusolver_backend::try_provider_matrix_descriptor(descriptor);
+    if (provider && provider->rows >= provider->columns)
+    {
+      co_await co_dispatch_kernel(selector, singular_values_op{}, values, descriptor);
+      co_return;
+    }
+  }
+  using S = tensor_element_t<Matrix>;
+  if (rows >= cols)
+    co_await co_singular_values_from_copy<CudaMatrix<S, ColumnMajor>>(selector, values, matrix);
+  else
+    co_await co_singular_values_from_copy<CudaMatrix<S, RowMajor>>(selector, values, matrix);
+}
+#endif
+
 template <KernelBackendSelector BackendSelector, class SingularValueTensor, uni20::RankedTensorView<2> MatrixTensor>
 async::AsyncTask
 co_preserving_singular_values(BackendSelector const selector, async::WriteBuffer<SingularValueTensor> singular_values,
@@ -142,7 +185,12 @@ co_preserving_singular_values(BackendSelector const selector, async::WriteBuffer
   auto singular_value_storage_awaiter = singular_values.storage();
   auto& singular_value_storage = co_await singular_value_storage_awaiter;
   auto const& matrix_value = co_await matrix;
-  singular_value_storage.emplace(uni20::linalg::singular_values(selector, matrix_value, requested));
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (cuda_resident_singular_values<MatrixTensor>())
+    co_await co_cuda_singular_values(selector, singular_value_storage, matrix_value, requested);
+  else
+#endif
+    singular_value_storage.emplace(uni20::linalg::singular_values(selector, matrix_value, requested));
   co_return;
 }
 
@@ -156,7 +204,12 @@ co_consuming_singular_values(BackendSelector const selector, async::WriteBuffer<
   auto singular_value_storage_awaiter = singular_values.storage();
   auto& singular_value_storage = co_await singular_value_storage_awaiter;
   auto matrix_value = co_await matrix.take();
-  singular_value_storage.emplace(uni20::linalg::singular_values(selector, std::move(matrix_value), requested));
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (cuda_resident_singular_values<MatrixTensor>())
+    co_await co_cuda_singular_values(selector, singular_value_storage, matrix_value, requested);
+  else
+#endif
+    singular_value_storage.emplace(uni20::linalg::singular_values(selector, std::move(matrix_value), requested));
   co_return;
 }
 

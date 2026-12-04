@@ -22,6 +22,15 @@ cuda::Device product_device(Lhs const& lhs, Rhs const& rhs, Tensor* current)
   return cuda::device_resources().device();
 }
 
+template <class Lhs, class Rhs, class Tensor>
+cuda::DeviceResources& product_resources(Lhs const& lhs, Rhs const& rhs, Tensor* current, cuda::Device device)
+{
+  if (current && current->storage_is_compatible(device)) return current->storage().resources();
+  if (lhs) return lhs.buffer().resources();
+  if (rhs) return rhs.buffer().resources();
+  return cuda::device_resources(device.ordinal());
+}
+
 template <class T, class E, class Lhs, class Rhs>
 bool needs_product_allocation(T* current, E const& shape, cuda::Device device, Lhs const& lhs, Rhs const& rhs)
 {
@@ -50,7 +59,29 @@ template <class Output, class A, class B, class Run> auto with_cuda_product_outp
   if constexpr (requires(cuda::Device device) { prepare_output(output, shape, device); })
   {
     auto device = product_device(lhs, rhs, current);
-    if (needs_product_allocation(current, shape, device, lhs, rhs)) current = &prepare_output(output, shape, device);
+    if (needs_product_allocation(current, shape, device, lhs, rhs))
+    {
+      auto extents = convert_tensor_extents<tensor_extents_t<Tensor>>(shape);
+      if constexpr (requires(CudaStorage::StreamAllocation const& allocation) {
+                      current->replace(uninitialized, extents, allocation);
+                    })
+      {
+        auto& resources = product_resources(lhs, rhs, current, device);
+        cuda::Stream stream;
+        CudaStorage::StreamAllocation allocation{resources, stream};
+        if constexpr (requires { output.emplace(uninitialized, allocation, extents); })
+        {
+          if (!current)
+            current = &output.emplace(uninitialized, allocation, extents);
+          else
+            current->replace(uninitialized, extents, allocation);
+        }
+        else
+          current->replace(uninitialized, extents, allocation);
+      }
+      else
+        current = &prepare_output(output, shape, device);
+    }
   }
   else if (!current || !tensor_extents_equal(current->extents(), shape))
     return Result{KernelAttempt::unsupported_shape};

@@ -174,50 +174,36 @@ Scalar reference_sum_of_plan(LoweredStridedElementwisePlan<1, reduction_maximum_
     return real;
 }
 
-template <class Scalar, class InputMdspec> KernelAttempt try_reference_sum(Scalar& output, InputMdspec const& input)
+template <class Admission, class Op, class Output, class Input>
+auto admit_unary_reduction(Admission admission, Op, Output& output, Input const& input) ->
+    typename Admission::result_type
 {
+  using Scalar = typename Input::value_type;
   LoweredStridedElementwisePlan<1, reduction_maximum_rank> plan;
-  if (!try_lower_unary_reduction(input, plan)) return KernelAttempt::unsupported_layout;
+  if (!try_lower_unary_reduction(input, plan)) return admission.complete(KernelAttempt::unsupported_layout);
+  if constexpr (std::same_as<Op, maximum_op>) ERROR_IF(plan.element_count() == 0, "maximum requires a nonempty tensor");
   if (plan.element_count() == 0)
   {
-    output = Scalar{};
-    return KernelAttempt::success;
-  }
-  auto stream = input.data_descriptor().buffer().resources().streams().acquire();
-  output = reference_sum_of_plan<Scalar>(plan, input, stream);
-  return KernelAttempt::success;
-}
-
-template <class Scalar, class InputMdspec> KernelAttempt try_reference_maximum(Scalar& output, InputMdspec const& input)
-{
-  LoweredStridedElementwisePlan<1, reduction_maximum_rank> plan;
-  if (!try_lower_unary_reduction(input, plan)) return KernelAttempt::unsupported_layout;
-  ERROR_IF(plan.element_count() == 0, "maximum requires a nonempty tensor");
-  auto stream = input.data_descriptor().buffer().resources().streams().acquire();
-  auto const partial = reduce_unary_plan<MaximumPartial, Scalar>(
-      plan, input, stream,
-      [](auto data, auto const& kernel_plan, auto partials, auto stream, int device) {
-        enqueue_maximum_partials(data, kernel_plan, partials, stream, device);
-      },
-      enqueue_maximum_combine);
-  output = static_cast<Scalar>(partial.value);
-  return KernelAttempt::success;
-}
-
-/// \brief Compute a Euclidean norm over any positive-strided layout.
-template <class Scalar, class InputMdspec>
-KernelAttempt try_reference_norm(uni20::make_real_t<Scalar>& output, InputMdspec const& input)
-{
-  LoweredStridedElementwisePlan<1, reduction_maximum_rank> plan;
-  if (!try_lower_unary_reduction(input, plan)) return KernelAttempt::unsupported_layout;
-  if (plan.element_count() == 0)
     output = {};
-  else
-  {
-    auto stream = input.data_descriptor().buffer().resources().streams().acquire();
-    output = reference_norm_of_plan<Scalar>(plan, input, stream);
+    return admission.complete(KernelAttempt::success);
   }
-  return KernelAttempt::success;
+  auto& pool = input.data_descriptor().buffer().resources().streams();
+  return admission(pool, [plan = std::move(plan), input, &output](auto& stream) {
+    if constexpr (std::same_as<Op, norm_op>)
+      output = reference_norm_of_plan<Scalar>(plan, input, stream);
+    else if constexpr (std::same_as<Op, maximum_op>)
+    {
+      auto const partial = reduce_unary_plan<MaximumPartial, Scalar>(
+          plan, input, stream,
+          [](auto data, auto const& kernel_plan, auto partials, auto stream, int device) {
+            enqueue_maximum_partials(data, kernel_plan, partials, stream, device);
+          },
+          enqueue_maximum_combine);
+      output = static_cast<Scalar>(partial.value);
+    }
+    else
+      output = reference_sum_of_plan<Scalar>(plan, input, stream);
+  });
 }
 
 /// \brief Compute `sum(conj(lhs) * rhs)` over a lowered plan of both mappings.
@@ -298,21 +284,23 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, inner_product_o
 ///          the operands, and any element count. Results are bitwise
 ///          reproducible for the same input, shape and kind of device.
 ///          Declines operands on different devices.
-template <class Output, class LhsMdspec, class RhsMdspec>
-KernelAttempt try_kernel(CudaReferenceBackend, inner_product_op const&, Output& output, LhsMdspec& lhs, RhsMdspec& rhs)
+template <class Admission, class Output, class LhsMdspec, class RhsMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend, inner_product_op const&,
+                                               Output& output, LhsMdspec& lhs, RhsMdspec& rhs)
 {
   namespace ref = detail::cuda_reference;
   ref::LoweredStridedElementwisePlan<2, ref::reduction_maximum_rank> plan;
   auto const attempt = ref::prepare_inner_product(lhs, rhs, plan);
-  if (!kernel_attempt_succeeded(attempt)) return attempt;
-  if (plan.element_count() == 0)
-    output = {};
-  else
+  if (!kernel_attempt_succeeded(attempt)) return admission.complete(attempt);
+  if (!plan.element_count())
   {
-    auto stream = lhs.data_descriptor().buffer().resources().streams().acquire();
-    output = ref::reference_inner_product_of_plan<Output>(plan, lhs, rhs, stream);
+    output = {};
+    return admission.complete(KernelAttempt::success);
   }
-  return KernelAttempt::success;
+  auto& pool = lhs.data_descriptor().buffer().resources().streams();
+  return admission(pool, [plan = std::move(plan), lhs, rhs, &output](auto& stream) {
+    output = ref::reference_inner_product_of_plan<Output>(plan, lhs, rhs, stream);
+  });
 }
 
 /// \brief Report reference eligibility for a full CUDA norm returning a host scalar.
@@ -332,11 +320,11 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, norm_op const&,
 /// \details Accepts any positive-strided layout and any element count. Results
 ///          are bitwise reproducible for the same input, shape and kind of
 ///          device.
-template <class Output, class InputMdspec>
-KernelAttempt try_kernel(CudaReferenceBackend, norm_op const&, Output& output, InputMdspec& input)
+template <class Admission, class Output, class InputMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend, norm_op const&,
+                                               Output& output, InputMdspec& input)
 {
-  using scalar_type = typename std::remove_cvref_t<InputMdspec>::value_type;
-  return detail::cuda_reference::try_reference_norm<scalar_type>(output, input);
+  return detail::cuda_reference::admit_unary_reduction(admission, norm_op{}, output, input);
 }
 
 /// \brief Report eligibility for a full CUDA sum returning a host scalar.
@@ -348,12 +336,13 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, sum_reduction_o
 
 /// \brief Return a strided CUDA sum as a host scalar.
 /// \details Each component uses Neumaier compensation in double precision throughout the fixed reduction tree.
-template <class Scalar, class Input, std::size_t Rank>
-KernelAttempt try_kernel(CudaReferenceBackend, sum_reduction_op<Rank, Rank> const& operation, Scalar& output,
-                         Input& input)
+template <class Admission, class Scalar, class Input, std::size_t Rank>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend,
+                                               sum_reduction_op<Rank, Rank> const& operation, Scalar& output,
+                                               Input& input)
 {
   CHECK(reduction_axes_are_valid(operation.axes));
-  return detail::cuda_reference::try_reference_sum(output, input);
+  return detail::cuda_reference::admit_unary_reduction(admission, operation, output, input);
 }
 
 /// \brief Report eligibility for a signed CUDA maximum returning a host scalar.
@@ -364,10 +353,11 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, maximum_op cons
 }
 
 /// \brief Return the largest real entry of a strided CUDA buffer.
-template <class Scalar, class Input>
-KernelAttempt try_kernel(CudaReferenceBackend, maximum_op const&, Scalar& output, Input& input)
+template <class Admission, class Scalar, class Input>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend, maximum_op const&,
+                                               Scalar& output, Input& input)
 {
-  return detail::cuda_reference::try_reference_maximum(output, input);
+  return detail::cuda_reference::admit_unary_reduction(admission, maximum_op{}, output, input);
 }
 
 } // namespace uni20::linalg
