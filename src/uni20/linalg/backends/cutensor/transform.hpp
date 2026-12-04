@@ -38,10 +38,10 @@ KernelAttempt arithmetic_permutation(Out& out, In& in, F alpha, F beta)
 {
   // The reference copy preserves every bit at unit scale. A zero alpha still
   // multiplies each input in Uni20, whereas cuTENSOR would skip reading it.
-  if ((alpha == F{1} && beta == F{}) || alpha == F{}) return KernelAttempt::unsupported_instance;
+  if ((alpha == F{1} && beta == F{}) || alpha == F{}) return KernelAttempt::unsupported_transform;
   for (std::size_t i = 0; i < Out::rank(); ++i)
     if (out.extent(i) != in.extent(i)) return KernelAttempt::unsupported_shape;
-  if (has_empty_extent(out)) return KernelAttempt::unsupported_instance;
+  if (has_empty_extent(out)) return KernelAttempt::unsupported_shape;
   auto const& src = in.data_descriptor();
   auto const& dst = out.data_descriptor();
   if (src.buffer().device() != dst.buffer().device()) return KernelAttempt::incompatible_devices;
