@@ -674,4 +674,45 @@ TEST_F(CudaReductionTest, EmptyOperandsReduceToZero)
   EXPECT_EQ(uni20::inner_product_host(empty, empty), 0.0);
 }
 
+TEST_F(CudaReductionTest, DeviceScalarResultsUseTheInputDeviceAndMatchHostReductions)
+{
+  using namespace uni20;
+  linalg::CudaReferenceBackend backend;
+  int device = device_count_ - 1;
+  auto runtime = uni20::cuda::initialize(
+      {.device_ordinals = device ? std::vector{0, device} : std::vector{0}, .streams_per_device = 1});
+  uni20::cuda::ScopedDevice current(0);
+  for (auto rows : {0, 1, 521})
+  {
+    DenseMatrix<cdouble> x(rows, 3), y(rows, 3);
+    for (int j = 0; j < 3; ++j)
+      for (int i = 0; i < rows; ++i)
+      {
+        x[i, j] = cdouble{double(i % 11), double(j - 1)};
+        y[i, j] = cdouble{double(j + 2), double(i % 7 - 1)};
+      }
+    auto a = to_device(x, device), b = to_device(y, device);
+    auto n = norm(backend, a);
+    auto v = inner_product(backend, a, b);
+    auto total = sum(backend, a);
+    EXPECT_EQ(n.storage().device().ordinal(), device);
+    EXPECT_EQ(v.storage().device().ordinal(), device);
+    EXPECT_EQ(total.storage().device().ordinal(), device);
+    EXPECT_EQ(to_host(n)[], norm_host(backend, a));
+    EXPECT_EQ(to_host(v)[], inner_product_host(x, y));
+    EXPECT_EQ(to_host(total)[], sum_host(x));
+  }
+  CudaTensor<double, 3> empty(runtime.device_resources(device), 2, 0, 3);
+  auto empty_slices = to_host(sum(backend, empty, 1));
+  EXPECT_EQ(empty_slices.size(), 6);
+  for (index_type i = 0; i < 2; ++i)
+    for (index_type j = 0; j < 3; ++j)
+      EXPECT_EQ((empty_slices[i, j]), 0.);
+  EXPECT_EQ(sum(backend, empty, 0).size(), 0);
+  ScalarTensor<cdouble> scalar;
+  scalar[] = cdouble{3., 4.};
+  auto alias = to_device(scalar, device);
+  inner_product(backend, alias, alias, alias);
+  EXPECT_EQ(to_host(alias)[], cdouble(25.));
+}
 } // namespace

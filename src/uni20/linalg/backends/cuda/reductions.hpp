@@ -8,10 +8,13 @@
 
 #include <uni20/backend/cuda/buffer.hpp>
 #include <uni20/backend/cuda/cuda_error.hpp>
+#include <uni20/backend/cuda/stream_allocation.hpp>
 #include <uni20/core/scalar_concepts.hpp>
 #include <uni20/core/scalar_traits.hpp>
+#include <uni20/linalg/backends/cuda/copy.hpp>
 #include <uni20/linalg/backends/cuda/elementwise_plan.hpp>
 #include <uni20/linalg/backends/cuda/reduction_kernels.hpp>
+#include <uni20/linalg/backends/cuda/transform.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/mdspan/concepts.hpp>
@@ -71,6 +74,18 @@ reduction_partial_count(LoweredStridedElementwisePlan<OperandCount, reduction_ma
   return slice_count * reduction_blocks_per_slice(plan);
 }
 
+template <class Partial, std::size_t N, class Submit>
+void enqueue_slices(LoweredStridedElementwisePlan<N, reduction_maximum_rank> const& plan, Partial* partials,
+                    Submit submit)
+{
+  auto blocks = reduction_blocks_per_slice(plan);
+  std::size_t offset = 0;
+  plan.visit([&](auto const& slice) {
+    submit(slice, partials + offset);
+    offset += blocks;
+  });
+}
+
 /// \brief Reduce a lowered plan to one partial on `stream` and return it on the host.
 /// \details Each host-loop slice writes the same number of block partials into
 ///          its own workspace range; one combine launch then reduces every
@@ -81,17 +96,12 @@ reduce_lowered_plan(LoweredStridedElementwisePlan<OperandCount, reduction_maximu
                     uni20::cuda::DeviceResources& resources, uni20::cuda::Stream const& stream,
                     EnqueueSlice&& enqueue_slice, EnqueueCombine&& enqueue_combine)
 {
-  unsigned int const blocks = reduction_blocks_per_slice(plan);
   std::size_t const partial_count = reduction_partial_count(plan);
   uni20::cuda::CudaBuffer<Partial> workspace(resources, partial_count + 1, stream);
 
   auto access = workspace.write_synchronized_with(stream);
   Partial* const partials = access.data();
-  std::size_t slice = 0;
-  plan.visit([&](auto const& kernel_plan) {
-    enqueue_slice(kernel_plan, partials + slice * blocks);
-    ++slice;
-  });
+  enqueue_slices(plan, partials, enqueue_slice);
   enqueue_combine(partials, partial_count, partials + partial_count);
 
   Partial result{};
@@ -274,9 +284,67 @@ KernelAttempt prepare_inner_product(LhsMdspec const& lhs, RhsMdspec const& rhs,
   return KernelAttempt::success;
 }
 
+template <class O, class S>
+concept DeviceScalarOutput =
+    MutableRankedMdspecLike<O, 0> && is_raw_mutable_cuda_mdspec<O> && std::same_as<typename O::value_type, S> &&
+    uni20::detail::StorageSpanMapping<typename O::mapping_type>;
+
+// Use the same slice partials and combine order as the host-result path. Finish all
+// input reads before acquiring the output so a scalar may alias either input.
+template <class Partial, class O, class A, class... Rest>
+KernelAttempt reduce_to_device(O& out, A const& first, Rest const&... rest)
+{
+  using S = typename A::value_type;
+  using R = make_real_t<S>;
+  constexpr auto components = reduction_components<S>;
+  auto const& dest = out.data_descriptor();
+  uni20::detail::validate_cuda_descriptor_range(out);
+  auto& resources = dest.buffer().resources();
+  auto same_device = [&](auto const& input) {
+    auto const& view = input.data_descriptor();
+    return !view || view.buffer().device() == resources.device();
+  };
+  if (!same_device(first) || !(same_device(rest) && ...)) return KernelAttempt::incompatible_devices;
+  LoweredStridedElementwisePlan<1 + sizeof...(Rest), reduction_maximum_rank> plan;
+  if (!try_lower_strided_elementwise_plan<reduction_maximum_rank>(
+          make_multi_iteration_plan(std::tuple{first.mapping(), rest.mapping()...}), plan))
+    return KernelAttempt::unsupported_layout;
+  auto stream = resources.streams().acquire();
+  cuda::ScopedDevice guard(stream.device());
+  auto count = plan.element_count() ? reduction_partial_count(plan) : 0;
+  cuda::StreamAllocation<Partial> partials(stream, count, resources.device().capabilities().memory_pools_supported);
+  if (count)
+  {
+    auto acquire = [&](auto const& x) {
+      uni20::detail::validate_cuda_descriptor_range(x);
+      return x.data_descriptor().buffer().read_synchronized_with(stream);
+    };
+    auto reads = std::tuple{acquire(first), acquire(rest)...};
+    auto data = [](auto const& read, auto const& input) {
+      return reinterpret_cast<R const*>(read.data() + input.data_descriptor().element_offset());
+    };
+    auto inputs = std::tie(first, rest...);
+    enqueue_slices(plan, partials.data(), [&](auto const& slice, Partial* dst) {
+      auto lhs = data(std::get<0>(reads), first);
+      if constexpr (std::same_as<Partial, NormPartial>)
+        enqueue_norm_partials<R, components>(lhs, slice, dst, stream.native_handle(), stream.device());
+      else if constexpr (std::same_as<Partial, InnerProductPartial>)
+        enqueue_inner_product_partials<R, components>(lhs, data(std::get<1>(reads), std::get<1>(inputs)), slice, dst,
+                                                      stream.native_handle(), stream.device());
+      else
+        enqueue_sum_partials<R, components>(lhs, slice, dst, stream.native_handle(), stream.device());
+    });
+  }
+  auto write = dest.buffer().write_synchronized_with(stream);
+  auto* result = write.data() + dest.element_offset() + uni20::detail::mapping_origin(out.mapping());
+  enqueue_device_reduction<Partial, R, reduction_components<typename O::value_type>>(
+      partials.data(), count, reinterpret_cast<R*>(result), stream.native_handle(), stream.device());
+  return KernelAttempt::success;
+}
+
 } // namespace detail::cuda_reference
 
-/// \brief Report reference eligibility for a full CUDA inner product returning a host scalar.
+/// \brief Report reference eligibility for full CUDA inner products with host or device scalar output.
 template <class Output, uni20::MdspecLike LhsMdspec, uni20::MdspecLike RhsMdspec>
 consteval auto kernel_accepts_types(CudaReferenceBackend const&, inner_product_op const&, Output&, LhsMdspec&,
                                     RhsMdspec&)
@@ -285,7 +353,8 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, inner_product_o
   using rhs_type = std::remove_cvref_t<RhsMdspec>;
   using scalar_type = typename lhs_type::value_type;
   if constexpr (lhs_type::rank() == rhs_type::rank() && std::same_as<scalar_type, typename rhs_type::value_type> &&
-                detail::cuda_reference::ReductionHostScalarOutput<Output, scalar_type> &&
+                (detail::cuda_reference::ReductionHostScalarOutput<Output, scalar_type> ||
+                 detail::cuda_reference::DeviceScalarOutput<Output, scalar_type>) &&
                 detail::cuda_reference::RawCudaReductionMdspec<LhsMdspec, scalar_type> &&
                 detail::cuda_reference::RawCudaReductionMdspec<RhsMdspec, scalar_type>)
     return kernel_types_maybe;
@@ -315,13 +384,14 @@ KernelAttempt try_kernel(CudaReferenceBackend, inner_product_op const&, Output& 
   return KernelAttempt::success;
 }
 
-/// \brief Report reference eligibility for a full CUDA norm returning a host scalar.
+/// \brief Report reference eligibility for full CUDA norms with host or device scalar output.
 template <class Output, uni20::MdspecLike InputMdspec>
 consteval auto kernel_accepts_types(CudaReferenceBackend const&, norm_op const&, Output&, InputMdspec&)
 {
   using scalar_type = typename std::remove_cvref_t<InputMdspec>::value_type;
   if constexpr (detail::cuda_reference::CudaReductionScalar<scalar_type> &&
-                detail::cuda_reference::ReductionHostScalarOutput<Output, uni20::make_real_t<scalar_type>> &&
+                (detail::cuda_reference::ReductionHostScalarOutput<Output, uni20::make_real_t<scalar_type>> ||
+                 detail::cuda_reference::DeviceScalarOutput<Output, make_real_t<scalar_type>>) &&
                 detail::cuda_reference::RawCudaReductionMdspec<InputMdspec, scalar_type>)
     return kernel_types_maybe;
   else
@@ -370,4 +440,62 @@ KernelAttempt try_kernel(CudaReferenceBackend, maximum_op const&, Scalar& output
   return detail::cuda_reference::try_reference_maximum(output, input);
 }
 
+// Overload resolution: distinguish a device destination from the host scalar result.
+template <MutableRankedMdspecLike<0> O, class A>
+KernelAttempt try_kernel(CudaReferenceBackend, norm_op const&, O& out, A& input)
+{
+  return detail::cuda_reference::reduce_to_device<detail::cuda_reference::NormPartial>(out, input);
+}
+
+// Overload resolution: distinguish a device destination from the host scalar result.
+template <MutableRankedMdspecLike<0> O, class A, class B>
+KernelAttempt try_kernel(CudaReferenceBackend, inner_product_op const&, O& out, A& a, B& b)
+{
+  CHECK(a.extents() == b.extents(), "inner product requires matching shapes");
+  return detail::cuda_reference::reduce_to_device<detail::cuda_reference::InnerProductPartial>(out, a, b);
+}
+
+template <class O, class A, std::size_t N>
+  requires detail::cuda_reference::RawCudaReductionMdspec<A, typename A::value_type> &&
+           (A::rank() == N) && detail::cuda_reference::DeviceScalarOutput<O, typename A::value_type>
+consteval auto kernel_accepts_types(CudaReferenceBackend, sum_reduction_op<N, N> const&, O&, A&)
+{
+  return kernel_types_maybe;
+}
+
+// Overload resolution: distinguish a device destination from the host scalar result.
+template <MutableRankedMdspecLike<0> O, class A, std::size_t N>
+KernelAttempt try_kernel(CudaReferenceBackend, sum_reduction_op<N, N> const& op, O& out, A& input)
+{
+  CHECK(reduction_axes_are_valid(op.axes));
+  if constexpr (N == 0) return try_kernel(CudaReferenceBackend{}, copy_op{}, out, input);
+  return detail::cuda_reference::reduce_to_device<
+      detail::cuda_reference::SumPartial<detail::cuda_reference::reduction_components<typename A::value_type>>>(out,
+                                                                                                                input);
+}
+
+/// \brief Copy a sum over no axes or fill the surviving slices of an empty CUDA tensor.
+template <class O, class A, std::size_t N, std::size_t K>
+  requires(K < N) && detail::cuda_reference::RawCudaReductionMdspec<A, typename A::value_type> && (A::rank() == N) &&
+          MutableRankedMdspecLike<O, N - K> && detail::cuda_reference::SupportedFillMdspec<O, typename A::value_type>
+consteval auto kernel_accepts_types(CudaReferenceBackend, sum_reduction_op<N, K> const&, O&, A&)
+{
+  return kernel_types_maybe;
+}
+
+// Overload resolution: partial and full sums have different output ranks.
+template <class O, class A, std::size_t N, std::size_t K>
+  requires(K < N)
+KernelAttempt try_kernel(CudaReferenceBackend backend, sum_reduction_op<N, K> const& op, O& out, A& in)
+{
+  CHECK(reduction_axes_are_valid(op.axes));
+  for (std::size_t i = 0; i < N - K; ++i)
+    if (out.extent(i) != in.extent(op.axes.surviving[i])) return KernelAttempt::unsupported_shape;
+  if constexpr (K == 0) return try_kernel(backend, copy_op{}, out, in);
+  if (!in.empty()) return KernelAttempt::unsupported_shape;
+  if (out.empty()) return KernelAttempt::success;
+  if (in.data_descriptor() && in.data_descriptor().buffer().device() != out.data_descriptor().buffer().device())
+    return KernelAttempt::incompatible_devices;
+  return try_kernel(backend, transform_op{constant{typename A::value_type{}}}, out);
+}
 } // namespace uni20::linalg
