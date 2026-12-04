@@ -5,6 +5,8 @@
 
 #include "deferred_host_tensor.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -186,6 +188,99 @@ TEST(LinalgDenseOpsDispatchTest, NonsymmetricEigenUnpacksRealConjugatePairs)
   EXPECT_NEAR(eigenvalues[1].real(), 1.0, 1.0e-14);
   EXPECT_NEAR(std::abs(eigenvalues[0].imag()), 2.0, 1.0e-14);
   EXPECT_EQ(eigenvalues[1], uni20::conj(eigenvalues[0]));
+}
+
+template <class Real> class LapackGeneralEigen : public testing::Test {};
+using NativeReals = testing::Types<float, double>;
+TYPED_TEST_SUITE(LapackGeneralEigen, NativeReals);
+
+TYPED_TEST(LapackGeneralEigen, UnpacksConjugateColumnsWhenImaginaryPartsRoundToZero)
+{
+  using R = TypeParam;
+  using C = uni20::complex<R>;
+  // The unscaled eigenvalues are near 100 and 1 +/- 0.1i. Scaling preserves their vectors.
+  for (R scale : {R{1}, uni20::numeric_limits<R>::denorm_min()})
+  {
+    SCOPED_TRACE(scale);
+    uni20::DenseMatrix<R> a(3, 3);
+    a[1, 0] = a[2, 1] = scale;
+    a[0, 2] = R{101} * scale;
+    a[1, 2] = R{-201} * scale;
+    a[2, 2] = R{102} * scale;
+    std::array<C, 3> w;
+    uni20::DenseMatrix<C> v(3, 3);
+    uni20::linalg::nonsymmetric_eigen(uni20::linalg::LapackBackend{}, a, std::span<C>{w}, v, true);
+
+    int const first = w[0].real() > R{50} * scale ? 1 : 0;
+    EXPECT_EQ(w[first + 1], uni20::conj(w[first]));
+    EXPECT_FALSE(std::signbit(w[first].imag()));
+    EXPECT_TRUE(std::signbit(w[first + 1].imag()));
+    if (scale == R{1})
+    {
+      EXPECT_GT(w[first].imag(), R{0});
+    }
+    else
+    {
+      EXPECT_EQ(w[first].imag(), R{0});
+    }
+    R imaginary_norm_squared{};
+    for (int i = 0; i < 3; ++i)
+    {
+      EXPECT_EQ((v[i, first + 1]), uni20::conj(v[i, first]));
+      imaginary_norm_squared += v[i, first].imag() * v[i, first].imag();
+    }
+    EXPECT_GT(imaginary_norm_squared, R(0.001));
+    for (int j = 0; j < 3; ++j)
+    {
+      R norm_squared{};
+      for (int i = 0; i < 3; ++i)
+        norm_squared += std::norm(v[i, j]);
+      EXPECT_NEAR(norm_squared, R{1}, R{64} * uni20::numeric_limits<R>::epsilon());
+    }
+  }
+}
+
+TYPED_TEST(LapackGeneralEigen, RepeatedRealRootsKeepSeparateRealColumns)
+{
+  using R = TypeParam;
+  using C = uni20::complex<R>;
+  uni20::DenseMatrix<R> a(2, 2);
+  a[0, 0] = a[1, 1] = R{1};
+  std::array<C, 2> w;
+  uni20::DenseMatrix<C> v(2, 2);
+  uni20::linalg::nonsymmetric_eigen(uni20::linalg::LapackBackend{}, a, std::span<C>{w}, v, true);
+  for (int j = 0; j < 2; ++j)
+  {
+    EXPECT_EQ(w[j], C{1});
+    EXPECT_FALSE(std::signbit(w[j].imag()));
+    EXPECT_EQ((v[0, j].imag()), R{0});
+    EXPECT_EQ((v[1, j].imag()), R{0});
+    EXPECT_NEAR((std::norm(v[0, j]) + std::norm(v[1, j])), R{1}, R{8} * uni20::numeric_limits<R>::epsilon());
+  }
+  EXPECT_NE((v[0, 0] * v[1, 1] - v[0, 1] * v[1, 0]), C{});
+}
+
+TYPED_TEST(LapackGeneralEigen, ComplexInputReturnsIndependentColumnsForConjugateRoots)
+{
+  using R = TypeParam;
+  using C = uni20::complex<R>;
+  C const i{0, 1};
+  uni20::DenseMatrix<C> a(2, 2);
+  a[0, 0] = i;
+  a[0, 1] = R{2};
+  a[1, 1] = -i;
+  std::array<C, 2> w;
+  uni20::DenseMatrix<C> v(2, 2);
+  uni20::linalg::nonsymmetric_eigen(uni20::linalg::LapackBackend{}, a, std::span<C>{w}, v, true);
+  EXPECT_TRUE(std::ranges::find(w, i) != w.end());
+  EXPECT_TRUE(std::ranges::find(w, -i) != w.end());
+  R const tolerance = R{16} * uni20::numeric_limits<R>::epsilon();
+  for (int j = 0; j < 2; ++j)
+  {
+    EXPECT_NEAR((std::norm(v[0, j]) + std::norm(v[1, j])), R{1}, tolerance);
+    EXPECT_LE((std::abs(i * v[0, j] + R{2} * v[1, j] - w[j] * v[0, j])), tolerance);
+    EXPECT_LE((std::abs((-i - w[j]) * v[1, j])), tolerance);
+  }
 }
 
 TEST(LinalgDenseOpsDispatchTest, SchurAndReorderOperateOnDenseMatrices)
