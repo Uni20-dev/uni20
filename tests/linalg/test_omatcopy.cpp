@@ -66,7 +66,7 @@ template <class S> void check_copy_and_transpose(bool exact_copy, bool exact_tra
         dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
         copy(select_backend_for_storage<HostStorage>(copy_op{}), dst, src);
         ASSERT_EQ(events.size(), 1U);
-        EXPECT_EQ(events.front().selected_backend(), exact && !pad ? BlasBackend::name : CpuReferenceBackend::name);
+        EXPECT_EQ(events.front().selected_backend(), exact && !pad ? BlasBackend::name : CpuTilingBackend::name);
         EXPECT_EQ(std::memcmp(output.data(), expected.data(), output.size() * sizeof(S)), 0);
       }
 }
@@ -102,7 +102,7 @@ TEST(OmatcopyTest, ExtentLimitAppliesToEitherAxis)
     copy(select_backend_for_storage<HostStorage>(copy_op{}), dst, src);
     ASSERT_EQ(events.size(), 1U);
     EXPECT_EQ(events.front().selected_backend(),
-              in_range && UNI20_EXACT_DOMATCOPY_T ? BlasBackend::name : CpuReferenceBackend::name);
+              in_range && UNI20_EXACT_DOMATCOPY_T ? BlasBackend::name : CpuTilingBackend::name);
     EXPECT_TRUE(std::ranges::all_of(output, [](double x) { return x == 0; }));
   }
 }

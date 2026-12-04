@@ -935,8 +935,7 @@ For rank-two operands with the same native BLAS scalar and ordinary host
 accessors, the BLAS backend can use oneMKL `mkl_?omatcopy` or OpenBLAS
 `cblas_?omatcopy` at unit scale. The first implementation accepts packed row-major
 and column-major storage. Opposite storage orders select transpose. Equal
-storage orders select ordinary copy. Padded matrices, overlapping storage and
-semantic accessors use indexed copy. Packing both matrices also satisfies the
+storage orders select ordinary copy. Packing both matrices satisfies the
 provider's full-array storage requirement. [oneMKL array contract](https://www.intel.com/content/www/us/en/docs/onemkl/developer-reference-c/2023-2/mkl-omatcopy.html)
 
 CMake tests the linked provider separately for copy and transpose for each
@@ -944,11 +943,31 @@ scalar. Each mode must preserve the complete representation, including NaN
 payloads, signed zero and both components of complex values. The probe covers
 tiny, rectangular and square matrices through 1024 × 1024, with aligned and
 offset pointers and exceptional values at the first, middle and last elements.
-If either extent exceeds 1024, the dispatcher uses indexed copy. This bound
-applies only to the vendor optimization. An unavailable symbol, a failed
+The vendor backend declines larger extents, padding, and intersecting storage spans. An unavailable symbol, a failed
 check or a cross build without an emulator leaves that mode disabled. Qualify on the target CPU and provider
 installation when deploying a build. The vendor's normal CMake backend switch
 can disable the extension while retaining ordinary BLAS.
+
+### Tiled host permutations
+
+Host storage tries `CpuTilingBackend` after the vendor providers and before
+`CpuReferenceBackend`. It accepts same-type copies, scaled assignments, scaled
+additions, and weighted updates of affine host views with ordinary accessors.
+The output mapping must be unique. Custom accessors keep their indexed
+semantics through the reference backend.
+
+The shared iteration plan accounts for each view's origin, normalizes reversed
+output strides, and merges axes contiguous in both operands. The tiled kernel
+chooses each operand's smallest absolute stride. A shared fast axis produces
+linear runs. Different fast axes form a rectangular transpose tile. Remaining
+axes run from largest destination stride to smallest. Large permutations run
+as isolated batches in the current scheduler after both host leases are ready.
+
+The copy operation preserves the object representation of trivially copyable
+elements, including signaling NaNs and signed zero. Owning MPFR and MPC
+elements use scalar assignment to retain their value and precision. The
+ordinary copy precondition permits self-copy and requires that the operands
+have no destructive overlap.
 
 ## Open Questions
 

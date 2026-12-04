@@ -29,6 +29,8 @@ if(UNI20_HAS_MPLAPACK_MPREAL)
   add_test_module(linalg_mpfr SOURCES test_mplapack_mpfr.cpp LIBS uni20_linalg uni20_async TBB::tbb)
 endif()
 
+add_test_module(tiled_permutation SOURCES test_tiled_permutation.cpp LIBS uni20_linalg TBB::tbb)
+
 add_test_module(linalg
   SOURCES
     cpu/test_matrix_exponential.cpp

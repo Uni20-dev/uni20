@@ -9,6 +9,7 @@
 #include <uni20/common/trace.hpp>
 #include <uni20/linalg/backends/blas/copy.hpp>
 #include <uni20/linalg/backends/cpu/copy.hpp>
+#include <uni20/linalg/backends/cpu/tiled_permutation.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/mdspan/concepts.hpp>

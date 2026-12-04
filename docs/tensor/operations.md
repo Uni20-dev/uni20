@@ -412,6 +412,13 @@ kernels. This initial CUDA set preserves the input element type. Comparisons and
 complex-to-real functions such as magnitude require a heterogeneous output
 contract and are intentionally separate.
 
+On host storage, `CpuTilingBackend` handles same-type permutations with ordinary
+accessors for `copy`, `scale`, `add_scaled`, and `axpby`. Zero beta overwrites
+the destination without reading it. Unit alpha with zero beta takes the copy
+path, and unit beta adds directly to the old destination. A real factor on a
+complex element scales its components independently. See the
+[tiled host permutation contract](../linalg/mdspan_dispatch.md#tiled-host-permutations).
+
 Scaled assignments and weighted updates on CUDA use one coefficient type for
 both factors, either the element type or its real component type.
 
