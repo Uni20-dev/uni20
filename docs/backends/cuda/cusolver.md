@@ -397,6 +397,11 @@ and `right_vectors` default to true and can be disabled independently. A disable
 side has zero retained columns or rows. Rank zero returns empty factors. For
 positive rank the provider requires `k + p < min(m,n)`.
 
+The adapter acquires the output buffers before calling Xgesvdr. It copies the
+compact factors and then reads the status word. The host workspace and status
+word stay alive until the solver stream finishes, including when submission
+or a copy throws.
+
 cuSOLVER chooses its own sketch. Use `randomized_truncated_svd` to replay a Uni20
 Philox identity. The provider adapter acquires one stream, queries host and device
 workspace, reserves the documented square backing array for each requested vector
