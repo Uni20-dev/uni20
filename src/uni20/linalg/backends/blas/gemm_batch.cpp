@@ -98,10 +98,10 @@ template <class S> constexpr std::optional<BatchCrossover> batch_crossover([[may
   if (path == GemmBatchCall::strided) return BatchCrossover{.min_dimension = 8, .min_count = 6};
   return BatchCrossover{.min_dimension = 4, .min_count = 4};
 #elif UNI20_BACKEND_BLIS
-  // Fracton, AOCL 6.0. Only DGEMM showed a repeatable grouped advantage.
-  // At dimension 128 and count two, loop/grouped was 1.03-1.04 across layouts.
+  // Fracton, AOCL 6.0: grouped DGEMM slowed sector contractions at 128.
+  // With one arena participant they were close at 256, and grouping won at 320 and 384.
   if constexpr (std::same_as<S, double>)
-    if (path == GemmBatchCall::grouped) return BatchCrossover{.min_dimension = 128, .min_count = 2};
+    if (path == GemmBatchCall::grouped) return BatchCrossover{.min_dimension = 320, .min_count = 2};
 #endif
   // OpenBLAS 0.3.32 on Fracton failed both numerical probes. A version
   // that passes can exercise either native path in the calibration benchmark.

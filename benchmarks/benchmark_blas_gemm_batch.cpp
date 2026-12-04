@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <string>
 #include <vector>
 
@@ -75,9 +76,11 @@ template <class S> void register_cases(std::string scalar)
   // Compare paths consecutively for each shape so that host load and clock
   // changes across a long sweep affect both sides of a comparison similarly.
   for (int n : {4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512})
-    for (int count : {2, 3, 4, 5, 6, 8, 16})
+    for (int count : {2, 3, 4, 5, 6, 8, 16, 32, 128})
       for (bool hotrg : {false, true})
       {
+        // Larger HOTRG batches reproduce the double-precision sector contraction.
+        if (count > 16 && (!std::same_as<S, double> || !hotrg || n < 128 || n > 256)) continue;
         auto add = [&](char const* name, GemmBatchCall path) {
           auto label = scalar + (hotrg ? "/hotrg/" : "/packed/") + name;
           benchmark::RegisterBenchmark(label.c_str(), &measure<S>, path, hotrg)->Args({n, count})->UseRealTime();

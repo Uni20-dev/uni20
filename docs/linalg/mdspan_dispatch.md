@@ -1006,9 +1006,11 @@ The CPU adapter checks both the batch count and the smallest of M, N and K.
 If either falls below its provider cutoff, it uses the prepared loop.
 On oneMKL 2024.0, packed strided calls require at least six matrices and a
 minimum dimension of 8. Grouped calls require at least four matrices and a
-minimum dimension of 4. On AOCL 6.0, grouped double GEMM starts at dimension
-128, including batches of just two matrices. The other AOCL scalar
-types use the loop. OpenBLAS uses the loop pending measurements on a version
+minimum dimension of 4. On AOCL 6.0, grouped double GEMM requires at least two
+matrices and a minimum dimension of 320. On Fracton, the prepared loop was
+faster for dimension-128 block contractions, while grouped DGEMM reduced
+contraction time at dimensions 320 and 384. The other AOCL scalar types
+use the loop. OpenBLAS uses the loop pending measurements on a version
 that passes the numerical probes.
 
 With `UNI20_BUILD_BENCH=ON`, build `uni20_blas_batch_benchmarks` to recalibrate.
@@ -1016,8 +1018,10 @@ The benchmark times each available native call and the prepared loop on the
 same operands. Packed cases exercise strided and grouped interfaces. HOTRG
 cases share the right operand and interleave the output columns. Each grouped
 measurement includes construction of the provider's pointer arrays. The
-`PermutedBlockSectors` case measures a fixed-output contraction over 32 U(1)
-sectors, each of dimension 8, with four arena participants.
+`PermutedBlockSectors` benchmark times the fixed-output U(1) block contraction
+that submits these batches. Its arguments set the sector count, matrix
+dimension, products per sector and arena participants. Use it alongside the
+single-batch timings to account for the contraction's working set.
 
 cuBLAS checks all three buffer ranges before submitting work. Positive,
 separate matrix spans use a strided batch. For shared inputs or interleaved
