@@ -83,6 +83,13 @@ without acquiring a stream or launching because it is semantically the identity.
 Complex conjugation supports persistent `uni20::cfloat` and `uni20::cdouble`
 storage through CUDA execution proxies.
 
+Same-device copy and registered transforms accept read-only
+forward affine inputs with repeated offsets. For example, `repeat_first_axis`
+broadcasts a gapped source slice with a zero leading stride while retaining
+its physical storage span. A unit-scale assignment uses the same byte-copy
+path. The writable mapping must be unique. Active negative strides remain
+outside the reference elementwise contract.
+
 The CUDA reference backend explicitly registers stateless unary `negate`,
 `square`, and `reciprocal` transforms; stateful `scale<Factor>`; and stateless
 binary `add`, `subtract`, `multiply`, and `divide` transforms. Binary operations
@@ -101,9 +108,7 @@ eight compact axes per launch, using 32- or 64-bit indices as required;
 the existing host slice loop handles additional compact axes.
 
 The kernels publish stream completion through the same buffer ledgers as the
-runtime copy path. Nonpositive strides on active axes cleanly decline for
-nontrivial elementwise work; supporting a future negative-stride Uni20 layout
-requires descriptor rebasing and signed traversal rather than raw runtime copying.
+runtime copy path.
 Distinct-offset views into one CUDA buffer use a single exclusive access and
 rely on the C++ copy precondition that the operands do not destructively
 overlap. Nontrivial same-offset transformations decline.

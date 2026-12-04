@@ -495,7 +495,7 @@ The precompiled CUDA reference copy backend currently uses these lowering forms:
 | Case | Lowering |
 |---|---|
 | Raw contiguous mappings with matching physical order | `cudaMemcpyAsync` or `cudaMemcpyPeerAsync` |
-| Same-device positive-strided mappings | Backend-neutral affine iteration plan lowered to a 32- or 64-bit CUDA payload; compact dimensions beyond eight become one launch per outer index |
+| Same-device forward affine mappings, including read-only broadcast inputs | Backend-neutral affine iteration plan lowered to a 32- or 64-bit CUDA payload; compact dimensions beyond eight become one launch per outer index |
 | Identity copy of a trivially copyable element | Elements moved as unsigned words of the element's alignment: fixed-width kernels up to four words, a word loop beyond |
 | Raw or conjugating CUDA input accessor | Explicitly compiled accessor lowering selected by the copy plan |
 | Named unary arithmetic transforms | Explicit registrations for `negate`, `square`, and `reciprocal` over one independently strided input |
@@ -503,6 +503,12 @@ The precompiled CUDA reference copy backend currently uses these lowering forms:
 | Named binary arithmetic transforms | Explicit registrations for `add`, `subtract`, `multiply`, and `divide` with three operand mappings |
 | Host and device mappings without one shared contiguous order; strided mappings on different devices | Clean decline, handled by the staging backends below |
 | Non-strided mapping or other stateful accessor composition | Clean decline |
+
+Same-device copies and registered transforms can read a non-unique affine
+mapping with nonnegative strides. A zero stride on an input axis reads the
+same element for every coordinate on that axis. All operands still have equal
+logical extents. A writable output must have a unique mapping. The existing
+column-scaling operation uses this rule to repeat a factor vector across rows.
 
 Two staging backends in `copy_staging.hpp` follow the reference backend and
 complete the copies it declines. Each holds the selector it dispatches its steps
