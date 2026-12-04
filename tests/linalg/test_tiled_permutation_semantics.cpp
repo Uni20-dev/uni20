@@ -1,0 +1,145 @@
+#include <uni20/async/debug_scheduler.hpp>
+#include <uni20/tensor/copy.hpp>
+#include <uni20/tensor/transform.hpp>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <memory_resource>
+#include <string>
+#include <vector>
+
+namespace
+{
+using namespace uni20;
+using namespace uni20::linalg;
+
+template <class T> using VectorSpan = mdspan<T, dextents<index_type, 1>>;
+
+// Count submissions deterministically, even on machines with only one worker.
+class BatchCounter : public async::DebugScheduler {
+  public:
+    std::size_t submissions = 0;
+
+  private:
+    void execute_batch_impl(async::LightweightTaskBatch const& batch) override
+    {
+      ++submissions;
+      for (std::size_t i = 0; i < batch.size(); ++i)
+        batch(i);
+    }
+};
+
+TEST(TiledPermutation, CopyAssignsOverlappingEmptyMember)
+{
+  struct Tag
+  {};
+  struct Record
+  {
+      [[no_unique_address]] Tag tag;
+      unsigned char marker;
+  };
+  Record input{{}, 17}, output{{}, 34};
+  mdspan<Tag const, dextents<index_type, 0>> src(&input.tag);
+  mdspan<Tag, dextents<index_type, 0>> dst(&output.tag);
+  copy(CpuTilingBackend{}, dst, src);
+  EXPECT_EQ(output.marker, 34);
+}
+
+TEST(TiledPermutation, FloatingUnitRoundsIntegerInput)
+{
+  std::int64_t const rounded = std::int64_t{1} << 53;
+  std::int64_t input = rounded + 1, output = 0;
+  VectorSpan<std::int64_t const> src(&input, 1);
+  VectorSpan<std::int64_t> dst(&output, 1);
+  assign_transform(CpuTilingBackend{}, dst, scale{1.0}, src);
+  EXPECT_EQ(output, rounded);
+  output = 0;
+  transform_inplace(CpuTilingBackend{}, dst, axpby{1.0, 0.0}, src);
+  EXPECT_EQ(output, rounded);
+}
+
+TEST(TiledPermutation, AllocatorAwareAssignmentStaysOnCaller)
+{
+  BatchCounter scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  std::pmr::unsynchronized_pool_resource pool;
+  std::pmr::vector<std::pmr::string> outputs(&pool);
+  std::size_t const count = 4097;
+  outputs.resize(count);
+  std::vector<std::pmr::string> inputs(count, std::pmr::string(80, 'x'));
+  VectorSpan<std::pmr::string const> src(inputs.data(), count);
+  VectorSpan<std::pmr::string> dst(outputs.data(), count);
+  copy(CpuTilingBackend{}, dst, src);
+  EXPECT_EQ(scheduler.submissions, 0u);
+  EXPECT_TRUE(std::equal(outputs.begin(), outputs.end(), inputs.begin()));
+}
+
+TEST(TiledPermutation, CustomCoefficientStaysOnCallerForNativeElements)
+{
+  struct Factor
+  {
+      double value;
+      bool operator==(Factor const&) const = default;
+      double operator*(double x) const { return value * x; }
+  };
+  BatchCounter scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  std::vector<double> inputs(20001, 4.), outputs(inputs.size());
+  VectorSpan<double const> src(inputs.data(), inputs.size());
+  VectorSpan<double> dst(outputs.data(), outputs.size());
+  assign_transform(CpuTilingBackend{}, dst, scale{2.}, src);
+  EXPECT_EQ(scheduler.submissions, 1u);
+  assign_transform(CpuTilingBackend{}, dst, scale{Factor{3.}}, src);
+  EXPECT_EQ(scheduler.submissions, 1u);
+  EXPECT_TRUE(std::ranges::all_of(outputs, [](double x) { return x == 12.; }));
+}
+
+#if UNI20_HAS_MPREAL
+TEST(TiledPermutation, FinitePrecisionUnitRoundsExactAndRejectsMixedPrecision)
+{
+  auto p = Precision::bits(80);
+  auto one = mpreal(1, p);
+  auto input = mpreal("1/3", Precision::exact());
+  mpreal output;
+  VectorSpan<mpreal const> src(&input, 1);
+  VectorSpan<mpreal> dst(&output, 1);
+  auto check = [&](auto operation) {
+    input = mpreal("1/3", Precision::exact());
+    output = mpreal{};
+    operation();
+    EXPECT_EQ(output.precision(), p);
+    EXPECT_TRUE(output == mpreal("1/3", p));
+    input = mpreal(1, Precision::bits(96));
+    EXPECT_THROW(operation(), std::invalid_argument);
+  };
+  check([&] { assign_transform(CpuTilingBackend{}, dst, scale{one}, src); });
+  check([&] { transform_inplace(CpuTilingBackend{}, dst, axpby{one, mpreal{0}}, src); });
+}
+
+TEST(TiledPermutation, ScalingUsesCallerMpfrExponentRangeForEveryTile)
+{
+  BatchCounter scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  auto p = Precision::bits(80);
+  std::vector<mpreal> inputs(4097, mpreal(8, p)), outputs(inputs.size());
+  VectorSpan<mpreal const> src(inputs.data(), inputs.size());
+  VectorSpan<mpreal> dst(outputs.data(), outputs.size());
+  struct RestoreEnvironment
+  {
+      mpfr_exp_t emax = mpfr_get_emax();
+      mpfr_flags_t flags = mpfr_flags_save();
+      ~RestoreEnvironment()
+      {
+        mpfr_set_emax(emax);
+        mpfr_flags_restore(flags, MPFR_FLAGS_ALL);
+      }
+  } restore;
+  ASSERT_EQ(mpfr_set_emax(4), 0);
+  assign_transform(CpuTilingBackend{}, dst, scale{mpreal(4, p)}, src);
+  EXPECT_EQ(scheduler.submissions, 0u);
+  EXPECT_TRUE(std::ranges::all_of(outputs, [](auto const& x) { return mpfr_inf_p(x.native_handle()); }));
+}
+#endif
+} // namespace

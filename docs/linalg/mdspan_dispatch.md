@@ -969,12 +969,16 @@ The shared iteration plan accounts for each view's origin, normalizes reversed
 output strides, and merges axes contiguous in both operands. The tiled kernel
 chooses each operand's smallest absolute stride. A shared fast axis produces
 linear runs. Different fast axes form a rectangular transpose tile. Remaining
-axes run from largest destination stride to smallest. Large permutations run
-as isolated batches in the current scheduler after both host leases are ready.
+axes run from largest destination stride to smallest. After both host leases
+are ready, large native scalar copies and native arithmetic may run as isolated
+batches on an installed scheduler. Class assignment and arithmetic involving a
+user-defined element or factor run on the caller, preserving allocator and
+thread-local precision environments.
 
-The copy operation preserves the object representation of trivially copyable
-elements, including signaling NaNs and signed zero. Owning MPFR and MPC
-elements use scalar assignment to retain their value and precision. The
+The copy operation preserves the representation of scalar types and of complex
+float and double, including signaling NaNs and signed zero. Other class types
+use element assignment, which also supports potentially overlapping subobjects
+and preserves the value and precision of owning MPFR and MPC elements. The
 ordinary copy precondition permits self-copy and requires that the operands
 have no destructive overlap.
 

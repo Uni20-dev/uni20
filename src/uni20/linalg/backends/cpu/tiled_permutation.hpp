@@ -31,11 +31,20 @@ namespace tiled_detail
 // tensor consumers that only include these templates.
 void run_isolated_batches(std::size_t count, std::function<void(std::size_t)> const& run);
 
+// A class subobject may share its padding or its entire address with a sibling.
+// The native complex representation is exactly two adjacent real components.
+template <class T>
+concept NativeComplex = std::same_as<T, cfloat> || std::same_as<T, cdouble>;
+template <class T>
+concept BytewiseCopyable = std::is_scalar_v<T> || NativeComplex<T>;
+template <class T>
+concept NativeArithmetic = std::is_arithmetic_v<T> || NativeComplex<T>;
+
 struct Copy
 {
     template <class T> void operator()(T& dst, T const& src) const
     {
-      if constexpr (std::is_trivially_copyable_v<T>)
+      if constexpr (BytewiseCopyable<T>)
         std::memmove(std::addressof(dst), std::addressof(src), sizeof(T));
       else
         dst = src;
@@ -92,7 +101,7 @@ void copy_short_runs(T* dst, T const* src, multi_iteration_plan<2, Rank> const& 
 
 // The shared iteration plan has already removed singleton axes, fused axes that
 // are contiguous in both operands, and sorted by decreasing destination stride.
-template <class T, class Apply, std::size_t Rank>
+template <class Factor, class T, class Apply, std::size_t Rank>
 void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply apply)
 {
   if (plan.empty()) return;
@@ -127,7 +136,7 @@ void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply ap
 
   auto const columns = static_cast<std::size_t>(col.extent);
   auto const rows = static_cast<std::size_t>(row.extent);
-  if constexpr (std::same_as<Apply, Copy> && std::is_trivially_copyable_v<T>)
+  if constexpr (std::same_as<Apply, Copy> && BytewiseCopyable<T>)
   {
     if (rows == 1 && col.strides[0] == 1 && col.strides[1] == 1 && columns <= 256 / sizeof(T))
     {
@@ -174,7 +183,7 @@ void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply ap
         auto const* in = src + (s + std::ptrdiff_t(i) * row.strides[1]);
         if (col.strides[0] == 1 && col.strides[1] == 1)
         {
-          if constexpr (std::same_as<Apply, Copy> && std::is_trivially_copyable_v<T>)
+          if constexpr (std::same_as<Apply, Copy> && BytewiseCopyable<T>)
             std::memmove(out, in, n * sizeof(T));
           else
             for (std::size_t j = 0; j < n; ++j)
@@ -189,10 +198,19 @@ void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply ap
     }
   };
   auto const batches = 1 + (tiles - 1) / tiles_per_batch;
-  if (batches == 1)
-    run(0);
-  else
-    run_isolated_batches(batches, std::ref(run));
+  // User-defined assignment and arithmetic can depend on caller-local state,
+  // including allocator confinement and the MPFR exponent range.
+  if constexpr ((std::same_as<Apply, Copy> && BytewiseCopyable<T>) ||
+                (NativeArithmetic<T> && NativeArithmetic<std::remove_cvref_t<Factor>>))
+  {
+    if (batches > 1)
+    {
+      run_isolated_batches(batches, std::ref(run));
+      return;
+    }
+  }
+  for (std::size_t batch = 0; batch < batches; ++batch)
+    run(batch);
 }
 
 template <class Out, class In>
@@ -238,7 +256,7 @@ template <class Out, class In> bool prefer_reference_pack(Out const& out, In con
   return false;
 }
 
-template <class Out, class In, class Apply> KernelAttempt permute(Out& out, In& in, Apply apply)
+template <class Factor = void, class Out, class In, class Apply> KernelAttempt permute(Out& out, In& in, Apply apply)
 {
   auto output_access = acquire_host_write_access_sync(out);
   auto input_access = acquire_host_read_access_sync(in);
@@ -247,15 +265,16 @@ template <class Out, class In, class Apply> KernelAttempt permute(Out& out, In& 
   if (!output.mapping().is_unique()) return KernelAttempt::unsupported_layout;
   auto plan = make_multi_iteration_plan(std::tuple{output.mapping(), input.mapping()});
   if (!plan.representable) return KernelAttempt::unsupported_layout;
-  execute(output.data_handle(), input.data_handle(), plan, apply);
+  execute<Factor>(output.data_handle(), input.data_handle(), plan, apply);
   return KernelAttempt::success;
 }
 
 template <class Out, class In, class F> KernelAttempt scaled(Out& out, In& in, F const& alpha)
 {
-  if (alpha == F{1}) return permute(out, in, Copy{});
+  if constexpr (detail::UnitScaleIsCopy<typename In::value_type, F>)
+    if (alpha == F{1}) return permute(out, in, Copy{});
   auto multiply = scale<F const&>{alpha};
-  return permute(out, in, [&](auto& dst, auto const& src) { dst = multiply(src); });
+  return permute<F>(out, in, [&](auto& dst, auto const& src) { dst = multiply(src); });
 }
 } // namespace tiled_detail
 
@@ -277,11 +296,8 @@ template <class Out, class In> KernelAttempt try_kernel(CpuTilingBackend backend
 /// \brief Accept a scaled permutation when the factor can scale a stored element.
 template <class F, class Out, class In>
   requires tiled_detail::TiledOperands<Out, In> &&
-           requires(F const& f, scale<F> const& multiply, typename host_write_mdspan_t<Out>::value_type& dst,
-                    typename host_read_mdspan_t<In>::value_type const& src) {
-             { f == F{1} } -> std::convertible_to<bool>;
-             dst = multiply(src);
-           }
+           requires(scale<F> const& multiply, typename host_write_mdspan_t<Out>::value_type& dst,
+                    typename host_read_mdspan_t<In>::value_type const& src) { dst = multiply(src); }
 consteval auto kernel_accepts_types(CpuTilingBackend, transform_op<scale<F>> const&, Out&, In&)
 {
   return kernel_types_maybe;
@@ -306,7 +322,7 @@ consteval auto kernel_accepts_types(CpuTilingBackend, transform_inplace_op<add_s
 template <class F, class Out, class In>
 KernelAttempt try_kernel(CpuTilingBackend, transform_inplace_op<add_scaled<F>> const& op, Out& out, In& in)
 {
-  return tiled_detail::permute(out, in, [&](auto& dst, auto const& src) { dst = op.function(dst, src); });
+  return tiled_detail::permute<F>(out, in, [&](auto& dst, auto const& src) { dst = op.function(dst, src); });
 }
 
 /// \brief Accept weighted permutations with a writable affine host destination.
@@ -332,6 +348,6 @@ KernelAttempt try_kernel(CpuTilingBackend, transform_inplace_op<axpby<F>> const&
   auto const& [alpha, beta] = op.function;
   if (beta == F{0}) return tiled_detail::scaled(out, in, alpha);
   if (beta == F{1}) return try_kernel(CpuTilingBackend{}, transform_inplace_op{add_scaled<F const&>{alpha}}, out, in);
-  return tiled_detail::permute(out, in, [&](auto& dst, auto const& src) { dst = op.function(dst, src); });
+  return tiled_detail::permute<F>(out, in, [&](auto& dst, auto const& src) { dst = op.function(dst, src); });
 }
 } // namespace uni20::linalg
