@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include "async.hpp"
 #include "buffers.hpp"
 
 #include <array>

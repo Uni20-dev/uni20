@@ -521,7 +521,7 @@ The precompiled CUDA reference copy backend currently uses these lowering forms:
 | Case | Lowering |
 |---|---|
 | Raw contiguous mappings with matching physical order | `cudaMemcpyAsync` or `cudaMemcpyPeerAsync` |
-| Same-device positive-strided mappings | Backend-neutral affine iteration plan lowered to a 32- or 64-bit CUDA payload; compact dimensions beyond eight become one launch per outer index |
+| Same-device forward affine mappings, including read-only broadcast inputs | Backend-neutral affine iteration plan lowered to a 32- or 64-bit CUDA payload; compact dimensions beyond eight become one launch per outer index |
 | Identity copy of a trivially copyable element | Elements moved as unsigned words of the element's alignment: fixed-width kernels up to four words, a word loop beyond |
 | Raw or conjugating CUDA input accessor | Explicitly compiled accessor lowering selected by the copy plan |
 | Named unary arithmetic transforms | Explicit registrations for `negate`, `square`, and `reciprocal` over one independently strided input |
@@ -529,6 +529,12 @@ The precompiled CUDA reference copy backend currently uses these lowering forms:
 | Named binary arithmetic transforms | Explicit registrations for `add`, `subtract`, `multiply`, and `divide` with three operand mappings |
 | Host and device mappings without one shared contiguous order; strided mappings on different devices | Clean decline, handled by the staging backends below |
 | Non-strided mapping or other stateful accessor composition | Clean decline |
+
+Same-device copies and registered transforms can read a non-unique affine
+mapping with nonnegative strides. A zero stride on an input axis reads the
+same element for every coordinate on that axis. All operands still have equal
+logical extents. A writable output must have a unique mapping. The existing
+column-scaling operation uses this rule to repeat a factor vector across rows.
 
 Two staging backends in `copy_staging.hpp` follow the reference backend and
 complete the copies it declines. Each holds the selector it dispatches its steps
@@ -592,6 +598,7 @@ reversed or padded views.
 | `contract`, `gemv` | Each output element accumulates its own products. Contracted axes may be nonadjacent and either input may be conjugated. Zero alpha skips input reads and zero beta skips the old output. |
 | `matrix_norm` | Max-abs, induced one/infinity, and Frobenius norms write a real rank-zero tensor on the input device. One and infinity norms sum mathematical complex magnitudes. Frobenius uses the scaled CUDA sum-of-squares reduction. |
 | `matrix_norm_host` | The explicit host result copies one reduced scalar. |
+| `singular_value_decomposition` with a zero extent | The singular-value vector and reduced bases are empty. Each requested full basis is the identity on its output device. |
 | `set_matrix` | The selected triangle or full rectangle receives the exact diagonal and off-diagonal bit patterns. |
 | `scale_columns` | Same-type forward views use the broadcast multiply kernel. Signed strides or real factors on complex columns use an indexed multiply. A real factor scales the two components independently. |
 

@@ -578,6 +578,33 @@ KernelAttempt try_kernel(CudaReferenceBackend, transform_op<Function> const& ope
   return KernelAttempt::success;
 }
 
+/// \brief Accept multiply-add on three independently mapped CUDA inputs.
+template <class Out, class X, class Y, class Z>
+consteval auto kernel_accepts_types(CudaReferenceBackend, transform_op<multiply_add> const&, Out&, X&, Y&, Z&)
+{
+  using namespace detail::cuda_reference;
+  if constexpr (RawCudaOverwriteMdspecs<Out, X, Y, Z> && supports_elementwise_arithmetic<transform_scalar_t<Out>>)
+    return kernel_types_maybe;
+  else
+    return kernel_types_no;
+}
+
+template <class Out, class X, class Y, class Z>
+KernelAttempt try_kernel(CudaReferenceBackend, transform_op<multiply_add> const&, Out& out, X& x, Y& y, Z& z)
+{
+  using namespace detail::cuda_reference;
+  using S = transform_scalar_t<Out>;
+  auto plan =
+      prepare_overwrite_transform(OverwriteTransformPlan<S, 3, elementwise_arithmetic_maximum_rank>{}, out, x, y, z);
+  if (!kernel_attempt_succeeded(plan.attempt)) return plan.attempt;
+  execute_overwrite_transform(plan, [&](S* dest, auto const& inputs, cudaStream_t stream, int device) {
+    plan.elementwise_plan.visit([&](auto const& strides) {
+      enqueue_elementwise_multiply_add(dest, inputs[0], inputs[1], inputs[2], strides, stream, device);
+    });
+  });
+  return KernelAttempt::success;
+}
+
 /// \brief Report CUDA eligibility for in-place scaling.
 template <class Factor, uni20::MutableMdspecLike OutputMdspec>
 consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_inplace_op<scale<Factor>> const&,

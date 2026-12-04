@@ -412,6 +412,11 @@ kernels. This initial CUDA set preserves the input element type. Comparisons and
 complex-to-real functions such as magnitude require a heterogeneous output
 contract and are intentionally separate.
 
+A three-input assignment can use `assign_transform(out, linalg::multiply_add{}, x, y, z)`
+to compute `x * y + z` in one traversal. The CUDA reference backend accepts
+same-type real or complex FP32 and FP64 tensors. The expression permits the
+compiler's usual floating-point contraction.
+
 Scaled assignments and weighted updates on CUDA use one coefficient type for
 both factors, either the element type or its real component type.
 

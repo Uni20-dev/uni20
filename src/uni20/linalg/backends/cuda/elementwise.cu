@@ -445,6 +445,29 @@ UNI20_INSTANTIATE_UNARY_SCALARS(uni20::linalg::reciprocal);
 #undef UNI20_INSTANTIATE_UNARY_SCALARS
 #undef UNI20_INSTANTIATE_UNARY
 
+template <class Scalar, class Plan>
+void enqueue_elementwise_multiply_add(Scalar* output, Scalar const* x, Scalar const* y, Scalar const* z,
+                                      Plan const& plan, cudaStream_t stream, int device)
+{
+  using input_accessor = uni20::cuda::CudaPointerAccessor<Scalar const>;
+  launch_elementwise_kernel<false>(
+      plan, multiply_add{}, ElementwiseOperand{output, uni20::cuda::CudaPointerAccessor<Scalar>{}}, stream, device,
+      "launch CUDA reference multiply-add", ElementwiseOperand{x, input_accessor{}},
+      ElementwiseOperand{y, input_accessor{}}, ElementwiseOperand{z, input_accessor{}});
+}
+
+#define UNI20_INSTANTIATE_MULTIPLY_ADD(S, P)                                                                           \
+  template void enqueue_elementwise_multiply_add(S*, S const*, S const*, S const*, P const&, cudaStream_t, int)
+UNI20_INSTANTIATE_MULTIPLY_ADD(float, ElementwiseTernaryPlan32);
+UNI20_INSTANTIATE_MULTIPLY_ADD(float, ElementwiseTernaryPlan64);
+UNI20_INSTANTIATE_MULTIPLY_ADD(double, ElementwiseTernaryPlan32);
+UNI20_INSTANTIATE_MULTIPLY_ADD(double, ElementwiseTernaryPlan64);
+UNI20_INSTANTIATE_MULTIPLY_ADD(cfloat, ElementwiseTernaryPlan32);
+UNI20_INSTANTIATE_MULTIPLY_ADD(cfloat, ElementwiseTernaryPlan64);
+UNI20_INSTANTIATE_MULTIPLY_ADD(cdouble, ElementwiseTernaryPlan32);
+UNI20_INSTANTIATE_MULTIPLY_ADD(cdouble, ElementwiseTernaryPlan64);
+#undef UNI20_INSTANTIATE_MULTIPLY_ADD
+
 #define UNI20_INSTANTIATE_BINARY(Function, Scalar)                                                                     \
   template void enqueue_elementwise_binary(Scalar*, Scalar const*, Scalar const*, Function,                            \
                                            ElementwiseBinaryPlan32 const&, cudaStream_t, int);                         \
