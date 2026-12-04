@@ -1,5 +1,5 @@
 /// \file scheduler.hpp
-/// \brief Defines internal task routing and the host-oriented scheduler interface.
+/// \brief Defines the host-oriented scheduler interface and synchronous task batches.
 
 // see https://github.com/dbittman/waitfree-mpsc-queue/blob/master/mpsc.c
 
@@ -17,9 +17,6 @@
 
 namespace uni20::async
 {
-
-class AsyncTask;
-class TaskPromiseBase;
 
 /// \brief Movable typed coroutine task eligible for initial host-scheduler admission.
 /// \details The concrete promise declares the execution domain. Erased BasicTask
@@ -78,52 +75,6 @@ class LightweightTaskBatch {
     BatchIsolation isolation_;
     void* context_;
     invoke_type invoke_;
-};
-
-/// \brief Internal route for resuming an already-bound coroutine task.
-class IScheduler {
-  public:
-    /// \brief Virtual destructor.
-    virtual ~IScheduler() = default;
-
-  private:
-    friend class BasicTask;
-    friend class TaskPromiseBase;
-
-    /// \brief Report whether this scheduler can resume a task route.
-    /// \details This validates declared task domain and any established CUDA
-    ///          device affinity. It does not admit or take ownership of a task.
-    virtual bool accepts_route(TaskRoute route) const noexcept = 0;
-
-    /// \brief Decide whether execution may transfer directly between two tasks.
-    /// \details The caller has already verified that both tasks use this scheduler
-    ///          and declare the same task domain.
-    virtual bool can_direct_transfer(TaskHandle from, TaskHandle to) const noexcept = 0;
-
-    /// \brief Schedule an already-bound coroutine to be resumed later.
-    /// \param task Basic task state whose scheduler route is already fixed.
-    virtual void reschedule(BasicTask&& task) = 0;
-
-    /// \brief Record that a task bound to this scheduler awaits a wakeup from outside it.
-    /// \details An awaiter that hands a suspended task to another party, such
-    ///          as a CUDA host callback, calls this before publishing the task;
-    ///          the wakeup then calls `complete_external_wait()`. A scheduler
-    ///          that runs work only on its calling thread uses the count to wait
-    ///          for the wakeup rather than report a deadlock. Use
-    ///          `BasicTask::begin_external_wait` and
-    ///          `BasicTask::reschedule_after_external_wait` to keep the pair balanced.
-    virtual void begin_external_wait() noexcept {}
-
-    /// \brief Deliver a wakeup recorded by `begin_external_wait()`.
-    /// \details Reschedules `task` when it is non-empty and releases the wait
-    ///          as one step: once the task can run, the caller no longer uses
-    ///          the scheduler, which may then be destroyed after the task
-    ///          completes. Called from any thread.
-    /// \param task Woken task, or empty when another ownership claimant resumes it.
-    virtual void complete_external_wait(BasicTask&& task)
-    {
-      if (task) this->reschedule(std::move(task));
-    }
 };
 
 /// \brief Scheduler interface for initial typed host-task submission and host-side progress.

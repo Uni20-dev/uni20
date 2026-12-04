@@ -33,7 +33,9 @@ enum class KernelAttempt
   unsupported_transform,
   incompatible_devices,
   unavailable,
-  insufficient_resources
+  insufficient_resources,
+  api_version_too_old,
+  failed_correctness_probe
 };
 
 /// \brief Return whether a backend performed the operation.
@@ -62,6 +64,10 @@ constexpr std::string_view kernel_attempt_name(KernelAttempt attempt) noexcept
       return "unavailable";
     case KernelAttempt::insufficient_resources:
       return "insufficient resources";
+    case KernelAttempt::api_version_too_old:
+      return "provider API version too old";
+    case KernelAttempt::failed_correctness_probe:
+      return "provider routine failed correctness probe";
   }
   return "unknown kernel attempt";
 }

@@ -234,10 +234,14 @@ make_kernel_backend_attempts(backend_list<Backends...> const&,
   std::size_t index = 0;
   auto append_attempt = [&]<class Backend>() {
     constexpr auto acceptance = backend_type_acceptance<Backend, Op, Args...>();
+    auto const result = runtime_results.empty() ? std::nullopt : runtime_results[index];
     attempts.push_back(KernelBackendAttempt{
         .backend = std::string(std::remove_cvref_t<Backend>::name),
         .type_acceptance = acceptance,
-        .runtime_result = runtime_results.empty() ? std::nullopt : runtime_results[index],
+        .runtime_result = result,
+        .api_version_requirement = result == KernelAttempt::api_version_too_old
+                                       ? kernel_api_version_requirement<Backend, Op>
+                                       : std::string_view{},
     });
     ++index;
   };
