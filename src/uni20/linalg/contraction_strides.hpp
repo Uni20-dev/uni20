@@ -213,8 +213,8 @@ template <class Mdspec> consteval bool can_offset_contraction_mdspec()
 
 /// \brief Try to collapse merged contraction groups to three rank-two GEMM operands.
 /// \return A direct plan when every group has at most one dimension and each
-///         projected matrix has positive strides and a unit-stride axis;
-///         otherwise `std::nullopt`.
+///         mapping is unique and its projected matrix has positive strides.
+///         The selected GEMM provider decides whether it accepts those strides.
 template <
     std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank,
     uni20::MutableRankedStridedMdspecLike<ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> OutputMdspec,

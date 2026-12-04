@@ -932,8 +932,12 @@ decline behavior easy to test.
 ### Bit-exact host matrix copies
 
 For rank-two operands with the same native BLAS scalar and ordinary host
-accessors, the BLAS backend can use oneMKL `mkl_?omatcopy` or OpenBLAS
-`cblas_?omatcopy` at unit scale. The first implementation accepts packed row-major
+accessors, BLIS and AOCL use typed `bli_?copym` when available. It accepts
+independent positive row and column strides, including padding, across the
+provider integer range. Intersecting storage spans decline the provider copy.
+
+With oneMKL or OpenBLAS, the BLAS backend can use oneMKL `mkl_?omatcopy` or OpenBLAS
+`cblas_?omatcopy` at unit scale. This path accepts packed row-major
 and column-major storage. Opposite storage orders select transpose. Equal
 storage orders select ordinary copy. Padded matrices, overlapping storage and
 semantic accessors use indexed copy. Packing both matrices also satisfies the
@@ -944,7 +948,7 @@ scalar. Each mode must preserve the complete representation, including NaN
 payloads, signed zero and both components of complex values. The probe covers
 tiny, rectangular and square matrices through 1024 × 1024, with aligned and
 offset pointers and exceptional values at the first, middle and last elements.
-If either extent exceeds 1024, the dispatcher uses indexed copy. This bound
+For `?omatcopy`, if either extent exceeds 1024, the dispatcher uses indexed copy. This bound
 applies only to the vendor optimization. An unavailable symbol, a failed
 check or a cross build without an emulator leaves that mode disabled. Qualify on the target CPU and provider
 installation when deploying a build. The vendor's normal CMake backend switch
