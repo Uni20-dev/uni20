@@ -1212,11 +1212,6 @@ template <typename T> void ProcessCoroutineArgument(TaskPromiseBase* promise, Wr
 
 template <typename T> class Defer;
 
-/// \brief Concept for buffers that can register explicit exception sinks.
-template <typename B>
-concept exception_sink_buffer =
-    requires(B& buffer, TaskPromiseBase& promise) { buffer.register_exception_sink(promise, true); };
-
 /// \brief Awaiter that registers explicit exception sinks and then resumes immediately.
 /// \tparam Buffers Buffer types that implement `register_exception_sink`.
 template <exception_sink_buffer... Buffers> class PropagateExceptionsAwaiter {

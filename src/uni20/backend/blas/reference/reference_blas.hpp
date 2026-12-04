@@ -15,12 +15,6 @@
 
 #include <uni20/config.hpp>
 
-#include <uni20/backend/backend.hpp>
-#include <uni20/backend/blas/threading.hpp>
-#if UNI20_BACKEND_BLIS
-#include <uni20/backend/blas/blis/operations.hpp>
-#endif
-
 /// \brief Internal macro specifying the BLAS routine prefix for single-precision instantiations.
 /// \ingroup internal
 #define BLASCHAR s

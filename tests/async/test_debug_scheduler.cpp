@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <numeric>
@@ -96,6 +97,18 @@ TEST(DebugSchedulerTest, GlobalBatchUsesCallerWhenSchedulerIsCleared)
   visited.clear();
   execute_batch(3, record);
   EXPECT_EQ(visited, (std::vector<std::size_t>{2, 1, 0}));
+}
+
+TEST(DebugSchedulerTest, CallerBatchVisitsEveryIndexWhenTheCallableModifiesItsArgument)
+{
+  using namespace uni20::async;
+  ScopedScheduler cleared(nullptr);
+  std::array<int, 4> hits{};
+  execute_batch(hits.size(), [&](auto&& index) {
+    ++hits[index];
+    ++index;
+  });
+  EXPECT_EQ(hits, (std::array{1, 1, 1, 1}));
 }
 
 TEST(DebugSchedulerTest, EmptyLightweightBatchDoesNotInvokeCallable)

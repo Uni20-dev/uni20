@@ -32,8 +32,8 @@ the strict policy; an async diagnostic-returning interface is not added here.
 Both destructive workspaces may change on numerical failure. Only a successful
 result makes `B` a valid solution. `A` contains backend-dependent elimination
 data, not a portable reusable factorization. Workspaces must not overlap.
-Preserving `solve` materializes column-major host matrices before dispatch and
-selects the default backend from those workspace types. An explicit selector is
+Preserving `solve` materializes column-major work matrices in the input
+storage domain and selects the default backend from their types. An explicit selector is
 used as supplied, including when an operation precision is also supplied.
 
 `SolveInfo::status` is one of:
@@ -132,6 +132,11 @@ runtime-scalar kernels receive a trailing resolved `Precision` as well.
 The frontend selects precision; the backend owns numerical conversion.
 Diagnostics follow the ordinary output-by-reference kernel convention.
 
+- cuSOLVER uses Xgetrf and Xgetrs for real or complex float32/64 on one CUDA
+  device. Preserving solves materialize column-major work on that device.
+  Destructive solves accept column-major workspaces with optional column
+  padding. They check both inputs before mutation and return scalar diagnostics
+  after synchronizing the leased stream. Factors, pivots and solutions stay on the GPU.
 - LAPACK uses `unchecked::getrf`, inspects the provider result and LU pivots,
   then calls `getrs`. Standard real/complex LAPACK types and configured
   MPLAPACK binary128 use this path for compatible column-major workspaces.
