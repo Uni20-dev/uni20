@@ -58,7 +58,10 @@ The Docs PR workflow runs for every pull request, including one stacked on
 another PR's branch. The CI workflow runs only for pull requests based on
 `main`.
 Add each new CI job to the aggregate job's `needs` list so its failures reach
-the required check.
+the required check. Give each new build job the same `timeout-minutes` as the
+others. Its `Install build dependencies` step gets a 15-minute limit, so a
+stalled package mirror fails quickly instead of holding the job for GitHub's
+six-hour default.
 
 Every PR targeting main starts the CI workflow. The build jobs skip a PR when
 every changed path is a root Markdown or LaTeX file, or a documentation page,
