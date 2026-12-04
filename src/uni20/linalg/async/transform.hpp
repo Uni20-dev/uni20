@@ -72,7 +72,7 @@ async::AsyncTask co_dispatch_transform(BackendSelector const& selector, Operatio
 {
   require_transform_extents(output, std::get<I + 1>(awaited)...);
   auto out = mdspec_of(output);
-  auto inputs = std::tuple{mdspec_of(std::as_const(std::get<I + 1>(awaited)))...};
+  [[maybe_unused]] auto inputs = std::tuple{mdspec_of(std::as_const(std::get<I + 1>(awaited)))...};
   co_await linalg::co_dispatch_kernel(selector, std::move(operation), out, std::get<I>(inputs)...);
 }
 

@@ -11,6 +11,7 @@
 #include <uni20/linalg/dispatch.hpp>
 #if UNI20_BACKEND_CUDA
 #include <uni20/linalg/async/cuda/kernel_admission.hpp>
+#include <uni20/linalg/backends/cuda/product_output_task.hpp>
 #endif
 
 #include <array>

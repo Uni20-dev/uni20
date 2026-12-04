@@ -425,19 +425,21 @@ template <class Scalar> void enqueue_device_copy(CopyPlan<Scalar> const& plan, u
   completion.release(input);
 }
 
-template <class Scalar> void execute_blocking_copy(CopyPlan<Scalar> const& plan)
+template <class Admission, class Scalar>
+typename Admission::result_type admit_device_copy(Admission admission, CopyPlan<Scalar> plan)
+{
+  if (!kernel_attempt_succeeded(plan.attempt) || !plan.has_work) return admission.complete(plan.attempt);
+  auto& streams = plan.output_buffer->resources().streams();
+  return admission(streams,
+                   [plan = std::move(plan)](cuda::Stream const& stream) { enqueue_device_copy(plan, stream); });
+}
+
+template <class Scalar> void execute_host_copy(CopyPlan<Scalar> const& plan)
 {
   CHECK(kernel_attempt_succeeded(plan.attempt));
   if (!plan.has_work) return;
 
   std::size_t const bytes = plan.element_count * sizeof(Scalar);
-  if (plan.direction == CopyDirection::device_to_device)
-  {
-    auto stream = plan.output_buffer->resources().streams().acquire();
-    enqueue_device_copy(plan, stream);
-    return;
-  }
-
   if (plan.direction == CopyDirection::host_to_device)
   {
     auto output = plan.output_buffer->blocking_write_access();
@@ -497,7 +499,10 @@ KernelAttempt copy(OutputMdspan&& output, InputMdspan&& input)
 {
   auto preparation = prepare_copy(output, input);
   if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  execute_blocking_copy(preparation);
+  if constexpr (is_raw_cuda_mdspec<OutputMdspan> && is_supported_cuda_mdspan<InputMdspan>)
+    return admit_device_copy(BlockingKernelAdmission{}, std::move(preparation));
+  else
+    execute_host_copy(preparation);
   return KernelAttempt::success;
 }
 } // namespace detail::cuda_reference
@@ -520,22 +525,14 @@ auto prepare_kernel(Admission admission, CudaReferenceBackend, copy_op const&, O
     typename Admission::result_type
 {
   namespace ref = detail::cuda_reference;
-  auto plan = ref::prepare_copy(out, in);
-  if (!kernel_attempt_succeeded(plan.attempt) || !plan.has_work) return admission.complete(plan.attempt);
-  auto& pool = plan.output_buffer->resources().streams();
-  return admission(pool,
-                   [plan = std::move(plan)](cuda::Stream const& stream) { ref::enqueue_device_copy(plan, stream); });
+  return ref::admit_device_copy(admission, ref::prepare_copy(out, in));
 }
 
 /// \brief Perform a CUDA copy from normalized mdspecs.
 template <class OutputMdspan, class InputMdspan>
 KernelAttempt try_kernel(CudaReferenceBackend, copy_op const&, OutputMdspan& output, InputMdspan& input)
 {
-  if constexpr (detail::cuda_reference::is_raw_cuda_mdspec<OutputMdspan> &&
-                detail::cuda_reference::is_supported_cuda_mdspan<InputMdspan>)
-    return prepare_kernel(BlockingKernelAdmission{}, CudaReferenceBackend{}, copy_op{}, output, input);
-  else
-    return detail::cuda_reference::copy(output, input);
+  return detail::cuda_reference::copy(output, input);
 }
 
 } // namespace uni20::linalg

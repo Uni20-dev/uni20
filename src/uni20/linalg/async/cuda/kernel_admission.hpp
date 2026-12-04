@@ -4,7 +4,6 @@
 
 #include <uni20/backend/cuda/task_awaiters.hpp>
 #include <uni20/linalg/async/kernel_task.hpp>
-#include <uni20/linalg/backends/cuda/product_output_task.hpp>
 #if UNI20_BACKEND_CUBLAS
 #include <uni20/backend/cublas/task_awaiters.hpp>
 #endif
