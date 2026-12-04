@@ -230,8 +230,9 @@ TEST(QrLayoutRepair, RestoresTallAndWideWorkspacesAndWritesStridedFactors)
   S const canary{-987, 345};
   for (auto [rows, cols] : {std::pair{5, 3}, std::pair{3, 5}})
   {
+    SCOPED_TRACE(::testing::Message() << rows << "x" << cols);
     int rank = std::min(rows, cols);
-    auto make = [&](int m, int n) {
+    auto make = [&](index_type m, index_type n) {
       Matrix a(typename Matrix::extents_type{m, n}, {2, 2 * m + 3});
       std::ranges::fill(a.storage(), canary);
       return a;
@@ -242,16 +243,7 @@ TEST(QrLayoutRepair, RestoresTallAndWideWorkspacesAndWritesStridedFactors)
       for (int i = 0; i < rows; ++i)
         work[i, j] = control[i, j] = S(i == j ? 8 : i - j, 1 + i * j);
     qr_factorization(LapackBackend{}, expected_q, expected_r, control);
-    auto expected_work = work, q_with_padding = q, r_with_padding = r;
-    for (int j = 0; j < cols; ++j)
-      for (int i = 0; i < rows; ++i)
-        expected_work[i, j] = control[i, j];
-    for (int j = 0; j < rank; ++j)
-      for (int i = 0; i < rows; ++i)
-        q_with_padding[i, j] = expected_q[i, j];
-    for (int j = 0; j < cols; ++j)
-      for (int i = 0; i < rank; ++i)
-        r_with_padding[i, j] = expected_r[i, j];
+    auto expected_work = work;
 
     dispatch_diagnostics::event event;
     dispatch_diagnostics::scoped_sink sink([&](auto const& e) { event = e; });
@@ -265,9 +257,31 @@ TEST(QrLayoutRepair, RestoresTallAndWideWorkspacesAndWritesStridedFactors)
     EXPECT_EQ(transfer.bytes, rows * cols * sizeof(S));
     EXPECT_TRUE(transfer.gathered);
     EXPECT_TRUE(transfer.scattered);
+    // The first rank columns contain Q. Any trailing columns retain the R from this same factorization.
+    for (int j = 0; j < cols; ++j)
+      for (int i = 0; i < rows; ++i)
+        expected_work[i, j] = j < rank ? q[i, j] : r[i, j];
     EXPECT_TRUE(std::ranges::equal(work.storage(), expected_work.storage()));
-    EXPECT_TRUE(std::ranges::equal(q.storage(), q_with_padding.storage()));
-    EXPECT_TRUE(std::ranges::equal(r.storage(), r_with_padding.storage()));
+
+    // AOCL 6.0 can select different small-QR kernels before and after libFLAME initializes its CPU context.
+    auto expect_factor = [&](Matrix const& factor, DenseMatrix<S> const& control_factor) {
+      // Populate only the logical entries, leaving every padding slot at its original canary.
+      auto padded = make(factor.extent(0), factor.extent(1));
+      for (index_type j = 0; j < factor.extent(1); ++j)
+        for (index_type i = 0; i < factor.extent(0); ++i)
+        {
+          S const actual = factor[i, j], expected = control_factor[i, j];
+          double const tol = 8 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(expected));
+          EXPECT_LE(std::abs(actual - expected), tol) << "factor entry (" << i << ", " << j << ")";
+          padded[i, j] = actual;
+        }
+      EXPECT_TRUE(std::ranges::equal(factor.storage(), padded.storage()));
+    };
+    expect_factor(q, expected_q);
+    expect_factor(r, expected_r);
+    for (int j = 0; j < rank; ++j)
+      for (int i = j + 1; i < rank; ++i)
+        EXPECT_EQ((r[i, j]), S{});
   }
 }
 
