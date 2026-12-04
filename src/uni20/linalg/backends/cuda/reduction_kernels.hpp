@@ -205,4 +205,7 @@ template <class Real, std::size_t Components, class Plan>
 void enqueue_inner_product_partials(Real const* lhs, Real const* rhs, Plan const& plan, InnerProductPartial* partials,
                                     cudaStream_t stream, int device);
 
+/// \brief Combine block partials directly into a real or interleaved complex device scalar.
+template <class Partial, class R, std::size_t Components>
+void enqueue_device_reduction(Partial const* partials, std::size_t count, R* result, cudaStream_t stream, int device);
 } // namespace uni20::linalg::detail::cuda_reference

@@ -75,6 +75,15 @@ device. Products and squares accumulate in `double`; the norm keeps the
 reference BLAS `dnrm2` small, medium and large sums of squares, so no square
 overflows or underflows.
 
+Full tensor-valued `sum`, `norm`, and `inner_product` use the same block partials.
+The final block writes the scalar on the input device. An empty input gives zero
+and a rank-zero input contributes its one value. A rank-zero sum copies the
+scalar bit for bit, using the destination view's logical origin. Async
+device-result reductions acquire the execution stream through the scheduler.
+This includes copying the input when the reduction axis list is empty and
+filling each surviving slice with zero when a reduced extent is zero.
+An empty output needs no stream.
+
 The same planner drives full `sum_host` for real and complex elements and
 `maximum_host` for real elements. The blocks combine their partials in a fixed
 order, and only the final reduction result is copied to host memory. The
