@@ -936,13 +936,13 @@ accessors, BLIS and AOCL use typed `bli_?copym` when available. It accepts
 independent positive row and column strides, including padding, across the
 provider integer range. Its representation probe also covers padded and
 non-unit strides in both physical orders. A failing same-order or opposite-order
-probe routes that scalar and orientation to indexed copy. Intersecting storage spans decline the provider copy.
+probe disables that provider path for the scalar and orientation. BLIS also
+declines intersecting storage spans.
 
 With oneMKL or OpenBLAS, the BLAS backend can use oneMKL `mkl_?omatcopy` or OpenBLAS
 `cblas_?omatcopy` at unit scale. This path accepts packed row-major
 and column-major storage. Opposite storage orders select transpose. Equal
-storage orders select ordinary copy. Padded matrices, overlapping storage and
-semantic accessors use indexed copy. Packing both matrices also satisfies the
+storage orders select ordinary copy. Packing both matrices satisfies the
 provider's full-array storage requirement. [oneMKL array contract](https://www.intel.com/content/www/us/en/docs/onemkl/developer-reference-c/2023-2/mkl-omatcopy.html)
 
 CMake tests the linked provider separately for copy and transpose for each
@@ -950,11 +950,46 @@ scalar. Each mode must preserve the complete representation, including NaN
 payloads, signed zero and both components of complex values. The probe covers
 tiny, rectangular and square matrices through 1024 × 1024, with aligned and
 offset pointers and exceptional values at the first, middle and last elements.
-For `?omatcopy`, if either extent exceeds 1024, the dispatcher uses indexed copy. This bound
-applies only to the vendor optimization. An unavailable symbol, a failed
-check or a cross build without an emulator leaves that mode disabled. Qualify on the target CPU and provider
-installation when deploying a build. The vendor's normal CMake backend switch
+The `?omatcopy` path declines padding, intersecting storage spans, and any extent
+above 1024. After a provider declines, host dispatch tries the tiled backend.
+An unavailable symbol, a failed check or a cross build without an emulator
+leaves that mode disabled. Qualify on the target CPU and provider installation
+when deploying a build. The vendor's normal CMake backend switch
 can disable the extension while retaining ordinary BLAS.
+
+### Tiled host permutations
+
+For small forward-strided packing copies, the host storage selector can prefer
+the CPU reference loop. The crossover covers a short common run in at most
+4096 elements and small transposed legs (both at most 32, destination span at
+most 524288 elements) for native float and double, real or complex, at rank
+three and above. These bounds come from TTGT packing measurements. An explicit
+`CpuTilingBackend{}` always requests the tiled kernel. Short contiguous runs
+in that kernel share one outer-coordinate decode per scheduler batch.
+
+
+Host storage tries `CpuTilingBackend` after the vendor providers and before
+`CpuReferenceBackend`. It accepts same-type copies, scaled assignments, scaled
+additions, and weighted updates of affine host views with ordinary accessors.
+The output mapping must be unique. Custom accessors keep their indexed
+semantics through the reference backend.
+
+The shared iteration plan accounts for each view's origin, normalizes reversed
+output strides, and merges axes contiguous in both operands. The tiled kernel
+chooses each operand's smallest absolute stride. A shared fast axis produces
+linear runs. Different fast axes form a rectangular transpose tile. Remaining
+axes run from largest destination stride to smallest. After both host leases
+are ready, large native scalar copies and native arithmetic may run as isolated
+batches on an installed scheduler. Class assignment and arithmetic involving a
+user-defined element or factor run on the caller, preserving allocator and
+thread-local precision environments.
+
+The copy operation preserves the representation of scalar types and of complex
+float and double, including signaling NaNs and signed zero. Other class types
+use element assignment, which also supports potentially overlapping subobjects
+and preserves the value and precision of owning MPFR and MPC elements. The
+ordinary copy precondition permits self-copy and requires that the operands
+have no destructive overlap.
 
 ## Open Questions
 

@@ -7,6 +7,7 @@ vendor accelerator backend.
 
 - `contract.hpp`: host lease acquisition and dispatch for arbitrary-rank
   pairwise contraction.
+- `tiled_permutation.hpp`: tiled host copy, scale, and weighted update over signed strides.
 - `copy.hpp`: reference accessor-respecting element-copy kernel.
 - `conjugate_inplace.hpp`: reference accessor-respecting in-place conjugation
   kernel.

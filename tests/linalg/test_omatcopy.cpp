@@ -71,7 +71,7 @@ template <class S> void check_copy_and_transpose(bool exact_copy, bool exact_tra
           copy(select_backend_for_storage<HostStorage>(copy_op{}), dst, src);
           ASSERT_EQ(events.size(), 1U);
           EXPECT_EQ(events.front().selected_backend(),
-                    (exact && supported_layout) ? BlasBackend::name : CpuReferenceBackend::name);
+                    (exact && supported_layout) ? BlasBackend::name : CpuTilingBackend::name);
           EXPECT_EQ(std::memcmp(output.data(), expected.data(), output.size() * sizeof(S)), 0);
         }
 }
@@ -108,7 +108,7 @@ TEST(OmatcopyTest, ExtentLimitAppliesToEitherAxis)
     ASSERT_EQ(events.size(), 1U);
     EXPECT_EQ(events.front().selected_backend(), ((UNI20_HAS_BLIS_COPYM || in_range) && UNI20_EXACT_DMATCOPY_T)
                                                      ? BlasBackend::name
-                                                     : CpuReferenceBackend::name);
+                                                     : CpuTilingBackend::name);
     EXPECT_TRUE(std::ranges::all_of(output, [](double x) { return x == 0; }));
   }
 }
