@@ -32,51 +32,56 @@ template <class S> void check_copy_and_transpose(bool exact_copy, bool exact_tra
   Shape const extents(7, 11);
   for (bool row_input : {false, true})
     for (bool row_output : {false, true})
-      for (int pad : {0, 3})
-      {
-        SCOPED_TRACE(testing::Message() << "row major input=" << row_input << ", output=" << row_output
-                                        << ", pad=" << pad);
-        Mapping a(extents, row_input ? std::array<index_type, 2>{11 + pad, 1} : std::array<index_type, 2>{1, 7 + pad});
-        Mapping b(extents, row_output ? std::array<index_type, 2>{11 + pad, 1} : std::array<index_type, 2>{1, 7 + pad});
-        std::vector<S> input(a.required_span_size()), output(b.required_span_size(), S(17));
-        auto expected = output;
-        for (int i = 0; i < 7; ++i)
-          for (int j = 0; j < 11; ++j)
-          {
-            std::array<Word, sizeof(S) / sizeof(Word)> bits;
-            bits[0] = words[i % words.size()];
-            if constexpr (is_complex_v<S>) bits[1] = words[j % words.size()];
-            input[a(i, j)] = std::bit_cast<S>(bits);
-            expected[b(i, j)] = input[a(i, j)];
-          }
-        auto src = view(std::as_const(input).data(), a);
-        auto dst = view(output.data(), b);
-        bool const exact = row_input == row_output ? exact_copy : exact_transpose;
-        if constexpr (probe_dispatch_kernel_types<BlasBackend, copy_op, decltype(dst), decltype(src)>() !=
-                      KernelTypeAcceptance::no)
+      for (int step : {1, 2})
+        for (int pad : {0, 3})
         {
-          if (!exact || pad)
+          SCOPED_TRACE(testing::Message()
+                       << "row major input=" << row_input << ", output=" << row_output << ", pad=" << pad);
+          Mapping a(extents, row_input ? std::array<index_type, 2>{11 * step + pad, step}
+                                       : std::array<index_type, 2>{step, 7 * step + pad});
+          Mapping b(extents, row_output ? std::array<index_type, 2>{11 * step + pad, step}
+                                        : std::array<index_type, 2>{step, 7 * step + pad});
+          std::vector<S> input(a.required_span_size()), output(b.required_span_size(), S(17));
+          auto expected = output;
+          for (int i = 0; i < 7; ++i)
+            for (int j = 0; j < 11; ++j)
+            {
+              std::array<Word, sizeof(S) / sizeof(Word)> bits;
+              bits[0] = words[i % words.size()];
+              if constexpr (is_complex_v<S>) bits[1] = words[j % words.size()];
+              input[a(i, j)] = std::bit_cast<S>(bits);
+              expected[b(i, j)] = input[a(i, j)];
+            }
+          auto src = view(std::as_const(input).data(), a);
+          auto dst = view(output.data(), b);
+          bool const exact = row_input == row_output ? exact_copy : exact_transpose;
+          bool const supported_layout = UNI20_HAS_BLIS_COPYM || (!pad && step == 1);
+          if constexpr (probe_dispatch_kernel_types<BlasBackend, copy_op, decltype(dst), decltype(src)>() !=
+                        KernelTypeAcceptance::no)
           {
-            EXPECT_EQ(try_kernel(BlasBackend{}, copy_op{}, dst, src),
-                      pad ? KernelAttempt::unsupported_layout : KernelAttempt::failed_correctness_probe);
-            EXPECT_TRUE(std::ranges::all_of(output, [](S value) { return value == S(17); }));
+            if (!exact || !supported_layout)
+            {
+              EXPECT_EQ(try_kernel(BlasBackend{}, copy_op{}, dst, src),
+                        supported_layout ? KernelAttempt::failed_correctness_probe : KernelAttempt::unsupported_layout);
+              EXPECT_TRUE(std::ranges::all_of(output, [](S value) { return value == S(17); }));
+            }
           }
+          std::vector<dispatch_diagnostics::event> events;
+          dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
+          copy(select_backend_for_storage<HostStorage>(copy_op{}), dst, src);
+          ASSERT_EQ(events.size(), 1U);
+          EXPECT_EQ(events.front().selected_backend(),
+                    (exact && supported_layout) ? BlasBackend::name : CpuTilingBackend::name);
+          EXPECT_EQ(std::memcmp(output.data(), expected.data(), output.size() * sizeof(S)), 0);
         }
-        std::vector<dispatch_diagnostics::event> events;
-        dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
-        copy(select_backend_for_storage<HostStorage>(copy_op{}), dst, src);
-        ASSERT_EQ(events.size(), 1U);
-        EXPECT_EQ(events.front().selected_backend(), exact && !pad ? BlasBackend::name : CpuReferenceBackend::name);
-        EXPECT_EQ(std::memcmp(output.data(), expected.data(), output.size() * sizeof(S)), 0);
-      }
 }
 
 TEST(OmatcopyTest, RectangularDispatchPreservesRepresentationsAndPadding)
 {
-  check_copy_and_transpose<float>(UNI20_EXACT_SOMATCOPY_N, UNI20_EXACT_SOMATCOPY_T);
-  check_copy_and_transpose<double>(UNI20_EXACT_DOMATCOPY_N, UNI20_EXACT_DOMATCOPY_T);
-  check_copy_and_transpose<cfloat>(UNI20_EXACT_COMATCOPY_N, UNI20_EXACT_COMATCOPY_T);
-  check_copy_and_transpose<cdouble>(UNI20_EXACT_ZOMATCOPY_N, UNI20_EXACT_ZOMATCOPY_T);
+  check_copy_and_transpose<float>(UNI20_EXACT_SMATCOPY_N, UNI20_EXACT_SMATCOPY_T);
+  check_copy_and_transpose<double>(UNI20_EXACT_DMATCOPY_N, UNI20_EXACT_DMATCOPY_T);
+  check_copy_and_transpose<cfloat>(UNI20_EXACT_CMATCOPY_N, UNI20_EXACT_CMATCOPY_T);
+  check_copy_and_transpose<cdouble>(UNI20_EXACT_ZMATCOPY_N, UNI20_EXACT_ZMATCOPY_T);
 }
 
 TEST(OmatcopyTest, ExtentLimitAppliesToEitherAxis)
@@ -90,7 +95,7 @@ TEST(OmatcopyTest, ExtentLimitAppliesToEitherAxis)
     auto src = view(std::as_const(input).data(), a);
     auto dst = view(output.data(), b);
     bool const in_range = m <= limit && n <= limit;
-#if UNI20_EXACT_DOMATCOPY_N || UNI20_EXACT_DOMATCOPY_T
+#if !UNI20_HAS_BLIS_COPYM && (UNI20_EXACT_DMATCOPY_N || UNI20_EXACT_DMATCOPY_T)
     if (!in_range)
     {
       EXPECT_EQ(try_kernel(BlasBackend{}, copy_op{}, dst, src), KernelAttempt::unsupported_shape);
@@ -101,8 +106,9 @@ TEST(OmatcopyTest, ExtentLimitAppliesToEitherAxis)
     dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
     copy(select_backend_for_storage<HostStorage>(copy_op{}), dst, src);
     ASSERT_EQ(events.size(), 1U);
-    EXPECT_EQ(events.front().selected_backend(),
-              in_range && UNI20_EXACT_DOMATCOPY_T ? BlasBackend::name : CpuReferenceBackend::name);
+    EXPECT_EQ(events.front().selected_backend(), ((UNI20_HAS_BLIS_COPYM || in_range) && UNI20_EXACT_DMATCOPY_T)
+                                                     ? BlasBackend::name
+                                                     : CpuTilingBackend::name);
     EXPECT_TRUE(std::ranges::all_of(output, [](double x) { return x == 0; }));
   }
 }
@@ -126,7 +132,7 @@ TEST(OmatcopyTest, SelfCopyUsesIndexedFallback)
   a[2, 4] = -7;
   auto src = std::as_const(a).mdspan();
   auto dst = a.mdspan();
-#if UNI20_EXACT_DOMATCOPY_N
+#if UNI20_EXACT_DMATCOPY_N
   EXPECT_EQ(try_kernel(BlasBackend{}, copy_op{}, dst, src), KernelAttempt::unsupported_instance);
 #endif
   copy(select_backend_for_storage<HostStorage>(copy_op{}), dst, src);
@@ -142,7 +148,7 @@ TEST(OmatcopyTest, NonUnitStridesDeclineWithoutWriting)
   std::array<double, 15> output;
   output.fill(77);
   auto dst = view(output.data(), b);
-#if UNI20_EXACT_DOMATCOPY_N || UNI20_EXACT_DOMATCOPY_T
+#if !UNI20_HAS_BLIS_COPYM && (UNI20_EXACT_DMATCOPY_N || UNI20_EXACT_DMATCOPY_T)
   EXPECT_EQ(try_kernel(BlasBackend{}, copy_op{}, dst, src), KernelAttempt::unsupported_layout);
   for (double value : output)
     EXPECT_EQ(value, 77);

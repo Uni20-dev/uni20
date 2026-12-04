@@ -13,6 +13,14 @@ template <class T> struct Operations
     using Real = decltype(std::real(T{}));
     static void gemm(int threads, char ta, char tb, blas_int m, blas_int n, blas_int k, T alpha, T const* a,
                      blas_int lda, T const* b, blas_int ldb, T beta, T* c, blas_int ldc);
+#if UNI20_HAS_BLIS_GEMM
+    static void strided_gemm(bool conj_a, bool conj_b, blas_int m, blas_int n, blas_int k, T alpha, T const* a,
+                             blas_int rsa, blas_int csa, T const* b, blas_int rsb, blas_int csb, T beta, T* c,
+                             blas_int rsc, blas_int csc);
+#endif
+#if UNI20_HAS_BLIS_COPYM
+    static void copy(blas_int m, blas_int n, T const* a, blas_int rsa, blas_int csa, T* b, blas_int rsb, blas_int csb);
+#endif
     static void gemv(int threads, char trans, blas_int m, blas_int n, T alpha, T const* a, blas_int lda, T const* x,
                      blas_int incx, T beta, T* y, blas_int incy);
     static void ger(int threads, bool conjugate_y, blas_int m, blas_int n, T alpha, T const* x, blas_int incx,

@@ -96,6 +96,28 @@ Avoid `EXPECT_NEAR` for scalar-generic numerical assertions: its arguments are
 type and formats only diagnostics. Construct decimals from text or exact
 integer ratios; casting a double literal does not create higher-precision data.
 
+## Testing bitwise replay
+
+Run the same operation in two fresh processes with identical input bits,
+layout, provider, algorithm and precision. Record the selected backend.
+Vary a scheduler order or thread count only when the route promises
+independence from it. Wait for the result and compare each logical component's
+representation. For binary64, `std::bit_cast<std::uint64_t>(value)` includes
+the sign of zero and the NaN payload. Compare complex components separately.
+For an owning multiprecision scalar, compare precision, sign, exponent and
+significand as applicable. Object bytes can contain pointers or padding.
+
+For example, give three U(1) sectors the scalar inner-product contributions
+`[1e16, -1e16, 1]` in canonical key order. Use
+`ParallelSeparateSparseBlockStorage` and run once with FIFO and once with
+reverse `DebugScheduler` batch order. Both binary64 results should have bits
+`0x3ff0000000000000` (one). A reverse-order fold of these same partials gives
+zero. Run the two regression cases in separate processes with
+`ctest --test-dir <build-dir> -R BlockTensorInnerProductReplay --output-on-failure`. A provider replay
+test should also exercise the provider's own preconditions, for example
+concurrent streams when testing a multi-stream cuBLAS route.
+[Reproducibility contract](../architecture/reproducibility.md)
+
 ## Choosing a numerical assertion
 
 Use exact equality when the contract demands it, including provider-wiring

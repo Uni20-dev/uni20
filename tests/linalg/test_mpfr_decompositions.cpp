@@ -1,3 +1,5 @@
+#include "geev_conjugate_pair.hpp"
+
 #include <gtest/gtest.h>
 #include <uni20/config.hpp>
 #include <uni20/linalg/async/lq.hpp>
@@ -342,6 +344,15 @@ TYPED_TEST(MpfrDecomposition, TruncationRetainsPrecisionAndReportsDiscardedWeigh
   auto result = truncated_svd(async::Async<DenseMatrix<S>>(std::move(a)), p, policy);
   check_precision(result.singular_values.get_wait(scheduler), p);
   EXPECT_EQ(result.truncation.get_wait(scheduler).retained_rank, 1);
+}
+
+TEST(MpfrDecompositions, UnpacksConjugateColumnsWhenImaginaryPartsRoundToZero)
+{
+  for (int bits : {128, 256})
+  {
+    SCOPED_TRACE(bits);
+    uni20::test::expect_geev_conjugate_columns(mpreal(1, Precision::bits(bits)));
+  }
 }
 
 TEST(MpfrDecompositions, GeneralRealEigenvectorsUnpackConjugatePairs)

@@ -18,6 +18,12 @@ a common root. The first child (`child(identity, 0)`) supplies
 the sketch. Float sketches round the standard normal draws to float.
 Singular-vector signs and bases within repeated singular values depend on the solver.
 
+Replaying either solver's final factors also requires reproducible matrix
+products, QR and the projected eigensolver or SVD. Fix the sketch placement
+and the provider settings for each stage. To avoid sketch dependence, use
+`truncated_svd` or `self_adjoint_eigh` with a reproducible solver path.
+[Bitwise reproducibility](../architecture/reproducibility.md)
+
 Both randomized solvers support fp32 and fp64 on the host and CUDA.
 The corresponding MPLAPACK providers add host fp80, fp128 and MPFR. The
 wide sketches use the input scalar's uniform grid and Box–Muller transform.

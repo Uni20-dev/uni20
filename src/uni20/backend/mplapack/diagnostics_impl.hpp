@@ -19,8 +19,8 @@ std::size_t gelss_impl(std::size_t m, std::size_t n, std::size_t nrhs, std::span
   using P = typename Adapter::template scalar<S>;
   auto av = Adapter::pack_values(std::span<S const>(a));
   auto bv = Adapter::pack_values(std::span<S const>(b));
-  // Providers still need a valid address when there are no RHS columns.
-  if (bv.empty()) bv.resize(1);
+  // Supply a writable LDB-row column for a rank-only provider call.
+  if (nrhs == 0) bv.resize(rows_b);
   auto threshold = Adapter::pack_values(std::span(&cutoff, 1));
   std::vector<typename Adapter::real> singular(k), rwork;
   if constexpr (Complex<S>) rwork.resize(auxiliary_size(k, 5));
@@ -36,8 +36,7 @@ std::size_t gelss_impl(std::size_t m, std::size_t n, std::size_t nrhs, std::span
   if (info) return static_cast<std::size_t>(info);
   rank = static_cast<std::size_t>(provider_rank);
   Adapter::unpack_values(av, a, p);
-  bv.resize(b.size());
-  Adapter::unpack_values(bv, b, p);
+  if (nrhs != 0) Adapter::unpack_values(bv, b, p);
   Adapter::unpack_values(singular, values, p);
   return 0;
 }
