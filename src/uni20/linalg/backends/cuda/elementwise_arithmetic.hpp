@@ -29,6 +29,8 @@ using LoweredElementwiseUnaryPlan = LoweredStridedElementwisePlan<2, elementwise
 using ElementwiseBinaryPlan32 = StridedElementwisePlan32<3, elementwise_arithmetic_maximum_rank>;
 using ElementwiseBinaryPlan64 = StridedElementwisePlan64<3, elementwise_arithmetic_maximum_rank>;
 using LoweredElementwiseBinaryPlan = LoweredStridedElementwisePlan<3, elementwise_arithmetic_maximum_rank>;
+using ElementwiseTernaryPlan32 = StridedElementwisePlan32<4, elementwise_arithmetic_maximum_rank>;
+using ElementwiseTernaryPlan64 = StridedElementwisePlan64<4, elementwise_arithmetic_maximum_rank>;
 using ElementwiseInplaceUnaryPlan32 = ElementwiseFillPlan32;
 using ElementwiseInplaceUnaryPlan64 = ElementwiseFillPlan64;
 using ElementwiseInplaceBinaryPlan32 = ElementwiseUnaryPlan32;
@@ -75,6 +77,10 @@ void enqueue_elementwise_binary(Scalar* output, Scalar const* lhs, Scalar const*
 template <class Function, class Scalar>
 void enqueue_elementwise_binary(Scalar* output, Scalar const* lhs, Scalar const* rhs, Function function,
                                 ElementwiseBinaryPlan64 const& plan, cudaStream_t stream, int device);
+
+template <class Scalar, class Plan>
+void enqueue_elementwise_multiply_add(Scalar* output, Scalar const* x, Scalar const* y, Scalar const* z,
+                                      Plan const& plan, cudaStream_t stream, int device);
 
 template <class Scalar, class Factor>
 void enqueue_elementwise_inplace_scale(Scalar* output, Factor factor, ElementwiseInplaceUnaryPlan32 const& plan,

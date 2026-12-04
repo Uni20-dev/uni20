@@ -185,7 +185,7 @@ TEST(MatrixProductTest, CpuBackendPreparesConstructedFixedShapeStorage)
 }
 
 #if UNI20_BACKEND_BLAS
-TEST(MatrixProductTest, BlasLayoutDeclineLeavesWrongShapedOutputForCpuFallback)
+TEST(MatrixProductTest, GeneralStrideBlasAssignmentResizesOnlyOnSuccess)
 {
   using strided_matrix = uni20::StridedTensor<double, 2>;
   strided_matrix lhs(strided_matrix::extents_type{2, 2}, std::array<uni20::index_type, 2>{2, 5});
@@ -197,14 +197,18 @@ TEST(MatrixProductTest, BlasLayoutDeclineLeavesWrongShapedOutputForCpuFallback)
   auto lhs_span = uni20::mdspec_of(std::as_const(lhs));
   auto rhs_span = uni20::mdspec_of(std::as_const(rhs));
 
-  EXPECT_EQ(uni20::linalg::try_kernel(uni20::linalg::BlasBackend{}, uni20::linalg::assign_product_op{}, output, 1.0,
-                                      lhs_span, rhs_span),
-            uni20::linalg::KernelAttempt::unsupported_layout);
+  auto attempt = uni20::linalg::try_kernel(uni20::linalg::BlasBackend{}, uni20::linalg::assign_product_op{}, output,
+                                           1.0, lhs_span, rhs_span);
+#if UNI20_HAS_BLIS_GEMM
+  ASSERT_EQ(attempt, uni20::linalg::KernelAttempt::success);
+#else
+  ASSERT_EQ(attempt, uni20::linalg::KernelAttempt::unsupported_layout);
   EXPECT_EQ(output.rows(), 1);
   EXPECT_EQ(output.cols(), 1);
   EXPECT_DOUBLE_EQ((output[0, 0]), -7.0);
 
   uni20::linalg::assign_product(output, lhs, rhs);
+#endif
   EXPECT_EQ(output.rows(), 2);
   EXPECT_EQ(output.cols(), 2);
   EXPECT_DOUBLE_EQ((output[0, 0]), 1.0);
@@ -213,20 +217,32 @@ TEST(MatrixProductTest, BlasLayoutDeclineLeavesWrongShapedOutputForCpuFallback)
   EXPECT_DOUBLE_EQ((output[1, 1]), 4.0);
 }
 
-TEST(MatrixProductTest, BlasLayoutDeclineLeavesDeferredOutputUnconstructed)
+TEST(MatrixProductTest, GeneralStrideBlasAssignmentConstructsDeferredOutputOnlyOnSuccess)
 {
   using strided_matrix = uni20::StridedTensor<double, 2>;
   using output_matrix = uni20::DenseMatrix<double>;
   strided_matrix lhs(strided_matrix::extents_type{2, 2}, std::array<uni20::index_type, 2>{2, 5});
   output_matrix rhs(2, 2);
+  fill_matrix(lhs, {1.0, 2.0, 3.0, 4.0});
+  fill_matrix(rhs, {1.0, 0.0, 0.0, 1.0});
   auto output = uni20::async::make_unconstructed_shared_storage<output_matrix>();
   auto lhs_span = uni20::mdspec_of(std::as_const(lhs));
   auto rhs_span = uni20::mdspec_of(std::as_const(rhs));
 
-  EXPECT_EQ(uni20::linalg::try_kernel(uni20::linalg::BlasBackend{}, uni20::linalg::assign_product_op{}, output, 1.0,
-                                      lhs_span, rhs_span),
-            uni20::linalg::KernelAttempt::unsupported_layout);
+  auto attempt = uni20::linalg::try_kernel(uni20::linalg::BlasBackend{}, uni20::linalg::assign_product_op{}, output,
+                                           1.0, lhs_span, rhs_span);
+#if UNI20_HAS_BLIS_GEMM
+  ASSERT_EQ(attempt, uni20::linalg::KernelAttempt::success);
+  ASSERT_TRUE(output.constructed());
+  ASSERT_EQ(output->rows(), 2);
+  ASSERT_EQ(output->cols(), 2);
+  for (int i = 0; i < 2; ++i)
+    for (int j = 0; j < 2; ++j)
+      EXPECT_EQ(((*output)[i, j]), (lhs[i, j]));
+#else
+  ASSERT_EQ(attempt, uni20::linalg::KernelAttempt::unsupported_layout);
   EXPECT_FALSE(output.constructed());
+#endif
 }
 
 TEST(MatrixProductTest, BlasEmptyInnerDeclineLeavesWrongShapedOutputUntouched)

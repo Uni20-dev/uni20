@@ -34,11 +34,12 @@ void execute_syevd(MatrixDescriptor<Scalar> const& matrix, cuda::CudaBufferView<
   auto const job = op.compute_vectors ? CUSOLVER_EIG_MODE_VECTOR : CUSOLVER_EIG_MODE_NOVECTOR;
   auto const triangle = op.triangle == MatrixTriangle::Upper ? CUBLAS_FILL_MODE_UPPER : CUBLAS_FILL_MODE_LOWER;
   auto const n = matrix.rows;
-  auto const ld = matrix.leading_dimension;
 
   auto matrix_access = matrix.data.buffer().write_synchronized_with(execution.stream());
   auto values_access = values.buffer().write_synchronized_with(execution.stream());
-  auto* a = offset_pointer(matrix_access.data(), matrix.data.element_offset());
+  SolverMatrix work(matrix, offset_pointer(matrix_access.data(), matrix.data.element_offset()), execution.stream());
+  auto* a = work.data();
+  auto const ld = work.ld();
   auto* w = offset_pointer(values_access.data(), values.element_offset());
   int workspace_size = 0;
   if constexpr (std::same_as<Scalar, float>)
@@ -62,6 +63,7 @@ void execute_syevd(MatrixDescriptor<Scalar> const& matrix, cuda::CudaBufferView<
         cusolverDnDsyevd(handle, job, triangle, n, a, ld, w, workspace.data(), workspace_size, device_info.data()),
         "cusolverDnDsyevd", device);
 
+  work.copy_back();
   int info = 0;
   cuda::check(cudaMemcpyAsync(&info, device_info.data(), sizeof(info), cudaMemcpyDeviceToHost,
                               execution.stream().native_handle()),
@@ -105,7 +107,6 @@ KernelAttempt try_kernel(CusolverBackend, self_adjoint_eigh_op const& operation,
   CHECK(std::addressof(matrix_buffer) != std::addressof(values_view.buffer()),
         "cuSOLVER syevd workspace and eigenvalues must use distinct buffers");
   require_descriptor_range(values_view, static_cast<std::size_t>(descriptor->rows));
-  require_descriptor_range(descriptor->data, required_elements(*descriptor));
   execute_syevd(*descriptor, values_view, operation);
   return KernelAttempt::success;
 }
