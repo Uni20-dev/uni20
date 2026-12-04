@@ -108,7 +108,8 @@ KernelAttempt lu_factor(Matrix& s, std::span<std::size_t> pivots,
 }
 
 template <class Matrix, class Rhs>
-KernelAttempt lu_solve(Matrix const& as, std::span<std::size_t const> pivots, Rhs& bs, SolveInfo& info)
+KernelAttempt lu_solve(Matrix const& as, std::span<std::size_t const> pivots, Rhs& bs, SolveInfo& info,
+                       bool adjoint = false)
 {
   info = {};
   using S = typename Matrix::value_type;
@@ -119,6 +120,31 @@ KernelAttempt lu_solve(Matrix const& as, std::span<std::size_t const> pivots, Rh
   }
   auto n = pivots.size();
   auto count = std::size_t(bs.extent(1));
+  if (adjoint)
+  {
+    // P A = L U: solve U^H, then L^H, then undo the row swaps.
+    for (std::size_t col = 0; col < count; ++col)
+    {
+      for (std::size_t i = 0; i < n; ++i)
+      {
+        S value = bs[i, col];
+        for (std::size_t k = 0; k < i; ++k)
+          value -= uni20::conj(S(as[k, i])) * S(bs[k, col]);
+        bs[i, col] = value / uni20::conj(S(as[i, i]));
+      }
+      for (std::size_t i = n; i-- > 0;)
+      {
+        S value = bs[i, col];
+        for (std::size_t k = i + 1; k < n; ++k)
+          value -= uni20::conj(S(as[k, i])) * S(bs[k, col]);
+        bs[i, col] = value;
+      }
+    }
+    for (std::size_t i = n; i-- > 0;)
+      detail::cpu_reference::swap_rows(bs, i, pivots[i], count);
+    if (!detail::solve_matrix_is_finite(bs)) info.status = SolveStatus::nonfinite_result;
+    return KernelAttempt::success;
+  }
   for (std::size_t k = 0; k < n; ++k)
     detail::cpu_reference::swap_rows(bs, k, pivots[k], count);
   for (std::size_t col = 0; col < count; ++col)

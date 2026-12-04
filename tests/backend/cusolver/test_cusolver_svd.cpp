@@ -1,6 +1,7 @@
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/async/tbb_scheduler.hpp>
 #include <uni20/backend/cusolver/execution.hpp>
+#include <uni20/linalg/backends/cusolver/host_memory.hpp>
 #include <uni20/linalg/ops/svd.hpp>
 #include <uni20/storage/cuda_storage.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
@@ -12,7 +13,10 @@
 #include <cuda_runtime_api.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstddef>
+#include <memory>
+#include <thread>
 #include <vector>
 
 namespace
@@ -29,6 +33,37 @@ class CusolverSvdTest : public ::testing::Test {
 
     int device_count_ = 0;
 };
+
+TEST_F(CusolverSvdTest, SubmissionErrorDrainsPinnedHostReadback)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 1});
+  uni20::cuda::ScopedDevice device(0);
+  auto stream = resources.streams().acquire();
+  uni20::cuda::StreamAllocation<unsigned char> value(stream, 1,
+                                                     resources.device().capabilities().memory_pools_supported);
+  void* raw{};
+  ASSERT_EQ(cudaMallocHost(&raw, 1), cudaSuccess);
+  std::unique_ptr<unsigned char, decltype(&cudaFreeHost)> status(static_cast<unsigned char*>(raw), cudaFreeHost);
+  *status = 0;
+  uni20::cuda::Completion copied;
+  struct SubmissionError
+  {};
+  auto submit = [&] {
+    uni20::cuda::check(cudaMemsetAsync(value.data(), 17, 1, stream.native_handle()), "set diagnostic", 0);
+    // Keep the one-byte readback pending long enough to observe a missing drain on unwind.
+    auto delay_readback = [](void*) { std::this_thread::sleep_for(std::chrono::milliseconds{50}); };
+    uni20::cuda::check(cudaLaunchHostFunc(stream.native_handle(), delay_readback, nullptr), "delay pinned readback", 0);
+    uni20::cuda::check(cudaMemcpyAsync(status.get(), value.data(), 1, cudaMemcpyDeviceToHost, stream.native_handle()),
+                       "read pinned diagnostic", 0);
+    copied = stream.record_completion();
+    throw SubmissionError{};
+  };
+  EXPECT_THROW(uni20::linalg::detail::cusolver_backend::submit_with_host_memory(stream, submit), SubmissionError);
+  ASSERT_TRUE(copied);
+  EXPECT_TRUE(copied.ready());
+  copied.synchronize();
+  EXPECT_EQ(*status, 17);
+}
 
 struct CudaSvdOperands
 {

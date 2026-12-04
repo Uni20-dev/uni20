@@ -32,7 +32,7 @@ MPC. Without `UNI20_BACKEND_MPLAPACK`, scalar arithmetic, tensor storage,
 CPU QR least squares, square solves, reusable LU and log determinants remain
 available. The CPU LU family uses the same finite-precision and failure
 contracts as the MPLAPACK adapter; it also provides an explicitly selectable
-reference implementation. LU condition estimates, SVD and eigensystems still
+reference implementation for the LU condition estimator. SVD and eigensystems
 require their provider. Enabling `UNI20_BACKEND_MPLAPACK` selects the MPFR
 component automatically, alongside components for enabled fixed-precision families.
 To request only arbitrary-precision kernels, set `UNI20_ENABLE_FLOAT80=OFF`
@@ -248,10 +248,13 @@ fixed-type precision mismatches before consuming input or resizing outputs.
 QR/LQ produce reduced factors with orthogonal or unitary Q. Self-adjoint
 factorization reads only the selected triangle. SVD returns nonnegative singular
 values in descending order and `Vh`, the adjoint of V. Its full empty factors
-are identity matrices. General eigenvalues are unsorted; real conjugate pairs
-are unpacked into actual complex vector columns. Provider convergence failures
-use the same `LapackError` and error policy as native decompositions. Workspaces
-are not rollback buffers after a numerical failure.
+are identity matrices. General eigenvalues are unsorted. For real inputs,
+GEEV packs a conjugate pair of eigenvectors into two real columns. The adapter
+reconstructs both complex vectors even when the imaginary parts of their
+eigenvalues round to `+0, -0`. Repeated real roots with `+0, +0` keep their
+separate real columns. Provider convergence failures use the same `LapackError`
+and error policy as native decompositions. Workspaces are not rollback buffers
+after a numerical failure.
 
 Preserving calls leave inputs unchanged. Consuming calls keep the existing
 storage-transfer rules, including reduced SVD factors adopting input storage and
@@ -329,8 +332,8 @@ public frontends or weakening the existing tensor and async contracts.
 4. **Least squares and diagnostics.** [Full-column-rank least squares](least_squares.md)
    reuses provider QR with recoverable diagonal checks and residual norms.
    SVD minimum-norm solving now calls `R/Cgelss`, with epsilon as the default
-   relative cutoff and recoverable nonconvergence. `lu_rcond_with_info` calls
-   `R/Cgecon` using the original norms captured by LU. Both share the finite
+   relative cutoff and recoverable nonconvergence. `lu_rcond_with_info` uses
+   normal and adjoint solves and the original norms captured by LU. Both share the finite
    working-precision policy, ordinary `LapackBackend`, real/complex support
    and synchronous provider precision scopes. Further diagnostics follow the
    [numerical infrastructure plan](precision_numerics_plan.md).
