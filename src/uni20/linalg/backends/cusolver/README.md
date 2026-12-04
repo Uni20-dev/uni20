@@ -22,7 +22,8 @@ shared stream. The Q-only kernel forms its basis directly in the workspace.
 
 `linear_solve.hpp` and `lu.hpp` implement one-shot and reusable pivoted LU
 solves through Xgetrf and Xgetrs. Both check device matrices for nonfinite
-values and test the requested relative pivot threshold. See the
+values and test the requested relative pivot threshold. Condition estimation uses
+ordinary and adjoint Xgetrs solves on a device-resident probe column. See the
 [LU contract](../../../../../docs/linalg/lu.md).
 
 These operations select the operand device around the provider calls, since

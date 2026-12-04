@@ -104,7 +104,7 @@ convert it back at the operation precision.
 CUDA square solves and reusable LU factors use cuSOLVER Xgetrf and Xgetrs
 for single- and double-precision real and complex matrices. See
 [LU storage and pivot conventions](lu.md#ownership-and-permutation-convention).
-cuSOLVER has no direct GECON routine for a reciprocal condition estimate.
+The backend-neutral reciprocal condition estimator uses ordinary and adjoint Xgetrs solves with device-resident probes.
 
 The optional cuSOLVER backend provides blocking exact SVD through
 `cusolverDnSgesvd` and `cusolverDnDgesvd`. Its first operation accepts destructive

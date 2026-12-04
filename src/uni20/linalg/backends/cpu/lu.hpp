@@ -77,7 +77,7 @@ consteval auto kernel_accepts_types(CpuReferenceBackend, lu_solve_op const&, A&,
 /// \brief Apply row swaps and triangular substitution, converting runtime RHS values to factor precision.
 /// \pre Factors and pivots describe a successful LU and do not overlap the RHS.
 template <class A, class B, class... P>
-KernelAttempt try_kernel(CpuReferenceBackend, lu_solve_op const&, A& a, std::span<std::size_t const> pivots, B& b,
+KernelAttempt try_kernel(CpuReferenceBackend, lu_solve_op const& op, A& a, std::span<std::size_t const> pivots, B& b,
                          SolveInfo& info, P... precision)
 {
   detail::require_lu_solve_shape(a, pivots, b);
@@ -106,11 +106,11 @@ KernelAttempt try_kernel(CpuReferenceBackend, lu_solve_op const&, A& a, std::spa
       info.status = SolveStatus::nonfinite_result;
       return KernelAttempt::success;
     }
-    detail::cpu_reference::lu_solve(as, pivots, ws, info);
+    detail::cpu_reference::lu_solve(as, pivots, ws, info, op.adjoint);
     packed_detail::unpack(work, bs);
     return KernelAttempt::success;
   }
   else
-    return detail::cpu_reference::lu_solve(as, pivots, bs, info);
+    return detail::cpu_reference::lu_solve(as, pivots, bs, info, op.adjoint);
 }
 } // namespace uni20::linalg
