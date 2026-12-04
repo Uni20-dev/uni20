@@ -35,6 +35,11 @@ The key interpretation for uni20 is:
 - Synchronous host/device `cudaMemcpy` calls are blocking; asynchronous copies
   still become blocking if the API boundary immediately waits for the stream.
 
+The cuSOLVERDn handle retains NVIDIA's deterministic default. Fix the routine,
+its parameters, hardware and software for bitwise replay. A composite solver
+that also uses cuBLAS inherits its stream and workspace conditions.
+[CUDA provider reproducibility](../../architecture/reproducibility.md)
+
 ## Resource Model
 
 Uni20 has one canonical `DeviceResources` set per enrolled CUDA device. It owns

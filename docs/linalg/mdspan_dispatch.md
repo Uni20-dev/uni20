@@ -992,6 +992,13 @@ element sets must be mutually disjoint and disjoint from both inputs. Their
 bounding spans may overlap. A zero count does no work. A zero inner extent
 applies ordinary GEMM's beta scaling to every output slice.
 
+Each output matrix has its own accumulation. The host crossover uses the
+configured provider, scalar, dimensions, strides and thread settings. The
+chosen provider can still affect the result bits within each matrix. To replay
+a supported host batch with reference arithmetic, dispatch it with
+`PortableGemmBatchBackend{CpuReferenceBackend{}}`.
+[Provider reproducibility](../architecture/reproducibility.md)
+
 Row-major output swaps both the input matrices and their batch strides.
 Host BLAS lowers immediately accessible matrices once. A detected strided
 CBLAS routine can take batches of tightly packed matrices whose strides fit

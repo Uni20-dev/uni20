@@ -15,7 +15,8 @@ This note defines how Uni20 produces random tensor values, randomized-algorithm
 inputs and Monte Carlo streams. Every draw has an identity: a path in a tree
 from a run root down to the allocation or stream where values are generated.
 Uni20 guarantees that two draws share an identity only when the program asked
-for that, by reusing a seed. It does not promise bitwise reproducibility.
+for that, by reusing a seed. For the conditions under which the same draw
+replays bitwise, see the contract below.
 
 Related notes:
 
@@ -77,7 +78,9 @@ version, which can change until layer 4 is fixed (see
 given seed produces can change with it.
 
 **On request: bitwise the same values under a fixed configuration.** This
-follows the project's reproducibility policy (Uni20-dev/uni20#214). A
+follows the [project reproducibility policy](reproducibility.md). Today callers
+select explicit identities and placement. The automatic placement and label
+controls below belong to the distributed design. A
 configuration is the build, the machine and device types, the rank count and
 the storage layouts. Under the reproducible option, a fixed seed gives bitwise
 the same random values in every run of one configuration. The option pins the

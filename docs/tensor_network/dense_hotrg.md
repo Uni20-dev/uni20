@@ -6,6 +6,12 @@ direction and then the x direction, retaining at most `D` states on each fused
 leg. The Gram matrix, truncated SVD, contraction geometry, and transfer-matrix
 diagnostics are in `dense_hotrg.hpp`.
 
+For bitwise replay of `flow`, fix the execution device, Gram-cut driver,
+contraction providers and truncation parameters. The randomized cuts derive a
+sketch identity from the seed, round and direction. An exact `--gram-cut=svd`
+removes sketch dependence. Either choice inherits the replay conditions of its
+products and factorizations. [Bitwise reproducibility](../architecture/reproducibility.md)
+
 ## Scales and lattice geometry
 
 `vertex(model, q, K)` returns `scaled_tensor<R>`, representing

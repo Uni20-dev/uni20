@@ -6,6 +6,12 @@ LaTeX paper in [`../latex/tensor_contraction.tex`](../latex/tensor_contraction.t
 remains useful algorithmic background, but predates `TensorView`, `mdspec`, and
 operation-tag dispatch.
 
+Contraction results can vary between runs when the selected GEMM or cuTENSOR
+provider varies its accumulation order. The direct and looped planners select
+from the operand mappings and axes. To fix the arithmetic order for supported
+operands, pass `linalg::CpuReferenceBackend{}` or `linalg::CudaReferenceBackend{}`
+as the first argument to `linalg::contract`. [Bitwise reproducibility](../architecture/reproducibility.md)
+
 ## Implemented Contract
 
 The first operation is a fixed-output update:
