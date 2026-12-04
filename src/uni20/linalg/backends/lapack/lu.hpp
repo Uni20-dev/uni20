@@ -76,7 +76,7 @@ consteval auto kernel_accepts_types(LapackBackend, lu_solve_op const&, A&, std::
 /// \brief Apply GETRS without modifying the factors.
 /// \pre Factors and pivots describe a successful LU and do not overlap the RHS.
 template <class A, class B>
-KernelAttempt try_kernel(LapackBackend, lu_solve_op const&, A& a, std::span<std::size_t const> pivots, B& b,
+KernelAttempt try_kernel(LapackBackend, lu_solve_op const& op, A& a, std::span<std::size_t const> pivots, B& b,
                          SolveInfo& info)
 {
   detail::require_lu_solve_shape(a, pivots, b);
@@ -108,8 +108,8 @@ KernelAttempt try_kernel(LapackBackend, lu_solve_op const&, A& a, std::span<std:
   // GETRS's factor argument is input-only. The legacy provider declaration
   // lacks const; this cast is confined to that boundary, under a read lease.
   using S = typename A::value_type;
-  uni20::lapack::getrs('N', n, nrhs, const_cast<S*>(matrix->data), matrix->leading_dimension, provider_pivots.data(),
-                       rhs->data, rhs->leading_dimension);
+  uni20::lapack::getrs(op.adjoint ? (Complex<S> ? 'C' : 'T') : 'N', n, nrhs, const_cast<S*>(matrix->data),
+                       matrix->leading_dimension, provider_pivots.data(), rhs->data, rhs->leading_dimension);
   if (!detail::solve_matrix_is_finite(bs)) info.status = SolveStatus::nonfinite_result;
   return KernelAttempt::success;
 }

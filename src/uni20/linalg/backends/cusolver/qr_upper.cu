@@ -4,19 +4,30 @@
 
 namespace uni20::linalg::detail::cusolver_backend
 {
-template <class S> __global__ void extract_upper(S* r, int ldr, S const* a, int lda, int rows)
+template <int Components, class R>
+__global__ void extract_factor(R* out, int ldout, R const* in, int ldin, int rows, FactorCopy mode)
 {
   std::size_t const col = blockIdx.x;
-  for (std::size_t i = threadIdx.x; i < static_cast<std::size_t>(rows); i += blockDim.x)
-    r[col * ldr + i] = i <= col ? a[col * lda + i] : S{};
+  for (std::size_t row = threadIdx.x; row < static_cast<std::size_t>(rows); row += blockDim.x)
+  {
+    bool const transpose = mode != FactorCopy::upper;
+    auto const i = transpose ? col : row, j = transpose ? row : col;
+    for (int c = 0; c < Components; ++c)
+      out[Components * (col * ldout + row) + c] =
+          mode == FactorCopy::transpose || i <= j ? in[Components * (j * ldin + i) + c] : R{};
+  }
 }
 
-template <class S>
-void copy_upper_trapezoid(S* r, int ldr, S const* a, int lda, int rows, int cols, cudaStream_t stream, int device)
+template <int Components, class R>
+void copy_qr_factor(R* out, int ldout, R const* in, int ldin, int rows, int cols, FactorCopy mode, cudaStream_t stream,
+                    int device)
 {
-  extract_upper<<<cols, 128, 0, stream>>>(r, ldr, a, lda, rows);
-  cuda::check(cudaGetLastError(), "extract upper trapezoid of QR", device);
+  extract_factor<Components><<<cols, 128, 0, stream>>>(out, ldout, in, ldin, rows, mode);
+  cuda::check(cudaGetLastError(), "copy cuSOLVER factor", device);
 }
-template void copy_upper_trapezoid(float*, int, float const*, int, int, int, cudaStream_t, int);
-template void copy_upper_trapezoid(double*, int, double const*, int, int, int, cudaStream_t, int);
+
+template void copy_qr_factor<1>(float*, int, float const*, int, int, int, FactorCopy, cudaStream_t, int);
+template void copy_qr_factor<1>(double*, int, double const*, int, int, int, FactorCopy, cudaStream_t, int);
+template void copy_qr_factor<2>(float*, int, float const*, int, int, int, FactorCopy, cudaStream_t, int);
+template void copy_qr_factor<2>(double*, int, double const*, int, int, int, FactorCopy, cudaStream_t, int);
 } // namespace uni20::linalg::detail::cusolver_backend

@@ -131,7 +131,6 @@ struct norm_op
     static constexpr std::string_view name = "norm";
 };
 
-
 /// \brief Dense rank-two matrix norm operation tag.
 /// \details Complex one, infinity, and maximum-absolute-value norms use the
 ///          mathematical complex magnitude. A provider backend whose complex
@@ -175,6 +174,8 @@ struct lu_factor_op
 struct lu_solve_op
 {
     static constexpr std::string_view name = "lu_solve";
+    /// \brief Solve with the conjugate transpose of the original matrix.
+    bool adjoint = false;
 };
 
 /// \brief Reduced dense real QR factorization operation tag.
@@ -246,7 +247,6 @@ struct matrix_exponential_op
 {
     static constexpr std::string_view name = "matrix_exponential";
 };
-
 
 /// \brief Structured dense matrix initialization operation tag.
 struct matrix_set_op

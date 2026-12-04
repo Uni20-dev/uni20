@@ -71,6 +71,7 @@ minimum-norm solutions, epsilon-based rank decisions, original norms,
 conditioning, retained precision and extended exponents, with independent
 512-bit rational oracles for accuracy. Unsupported binary80 complex providers
 and disabled MPLAPACK cells remain visible in the coverage report.
+`CpuLuCondition` runs the same conditioning and precision cases with reference LU solves.
 
 1. **Correctness:** run the same deterministic mathematical problem across the
    case list, using exact analytic data or an independent higher-precision oracle.
