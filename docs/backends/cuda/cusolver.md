@@ -65,6 +65,10 @@ copies `devInfo` to host, and synchronizes that stream before returning. Keeping
 handles independent from streams lets a handle rotate onto whichever pool
 stream becomes idle next.
 
+For QR least squares the same slot lazily creates one companion cuBLAS handle.
+TRSM and residual GEMM bind that handle to the solver's leased stream. This
+allows one-stream device configurations and retains both handles across calls.
+
 cuSOLVER launches into the calling thread's current CUDA device. The backend
 therefore selects the operand device for the workspace query, the solver call,
 and the `devInfo` copy, rather than relying on the caller. A device scheduler

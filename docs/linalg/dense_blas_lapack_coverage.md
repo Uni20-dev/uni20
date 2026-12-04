@@ -104,6 +104,9 @@ CUDA square solves and reusable LU factors use cuSOLVER Xgetrf and Xgetrs
 for single- and double-precision real and complex matrices. See
 [LU storage and pivot conventions](lu.md#ownership-and-permutation-convention).
 cuSOLVER has no direct GECON routine for a reciprocal condition estimate.
+Full-column-rank CUDA least squares uses cuSOLVER Householder QR and reflector
+application, then cuBLAS TRSM. It returns a device solution and recomputes the
+residual norms against the original matrices. See [least squares](least_squares.md).
 
 The optional cuSOLVER backend provides blocking exact SVD through
 `cusolverDnSgesvd` and `cusolverDnDgesvd`. Its first operation accepts destructive

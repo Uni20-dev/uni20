@@ -76,7 +76,8 @@ HandleSlot::HandleSlot(int device) : device_(device)
 }
 
 HandleSlot::HandleSlot(HandleSlot&& other) noexcept
-    : device_(std::exchange(other.device_, -1)), handle_(std::exchange(other.handle_, nullptr))
+    : device_(std::exchange(other.device_, -1)), handle_(std::exchange(other.handle_, nullptr)),
+      blas_(std::move(other.blas_))
 {}
 
 HandleSlot& HandleSlot::operator=(HandleSlot&& other) noexcept
@@ -86,6 +87,7 @@ HandleSlot& HandleSlot::operator=(HandleSlot&& other) noexcept
     this->reset();
     device_ = std::exchange(other.device_, -1);
     handle_ = std::exchange(other.handle_, nullptr);
+    blas_ = std::move(other.blas_);
   }
   return *this;
 }
@@ -98,6 +100,13 @@ void HandleSlot::bind(cuda::Stream const& stream)
   CHECK_EQUAL(device_, stream.device());
   cuda::ScopedDevice guard(device_);
   check(cusolverDnSetStream(handle_, stream.native_handle()), "cusolverDnSetStream", device_);
+}
+
+cublasHandle_t HandleSlot::blas_handle(cuda::Stream const& stream)
+{
+  if (!blas_) blas_.emplace(device_);
+  blas_->bind(stream);
+  return blas_->native_handle();
 }
 
 void HandleSlot::reset() noexcept

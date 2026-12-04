@@ -25,6 +25,10 @@ solves through Xgetrf and Xgetrs. Both check device matrices for nonfinite
 values and test the requested relative pivot threshold. See the
 [LU contract](../../../../../docs/linalg/lu.md).
 
+`least_squares.hpp` applies compact Householder QR to full-column-rank
+systems, then solves the triangular system on the same stream. See the
+[least-squares contract](../../../../../docs/linalg/least_squares.md).
+
 These operations select the operand device around the provider calls, since
 cuSOLVER launches into the calling thread's current device.
 
