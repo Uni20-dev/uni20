@@ -149,8 +149,9 @@ ExecutionLease::~ExecutionLease() { this->release(); }
 
 void ExecutionLease::release() noexcept
 {
-  if (!handle_ || cuda::detail::fatal_error_latched(stream_.device())) return;
+  if (!handle_) return;
   CHECK(stream_);
+  if (cuda::detail::fatal_error_latched(stream_.device())) return;
 
   auto* payload = new (std::nothrow) DeferredHandleReturn{std::move(handle_)};
   if (payload == nullptr)
