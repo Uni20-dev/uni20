@@ -105,7 +105,9 @@ real and complex fp32/fp64 matrices. The provider kernel takes a destructive
 tall column-major workspace and supports independent reduced or full vector
 outputs. Preserving `svd` handles wide inputs by factoring their transpose.
 U, real singular values and V† remain on the operand device. The blocking
-adapter checks the device `devInfo` on the host before returning.
+adapter checks the device `devInfo` on the host before returning. One-sided
+`svd_left` and `svd_right` request only the chosen basis from `gesvd`, with
+reduced or full extent. The basis and spectrum stay on the original device.
 Exact singular values use `cusolverDn{S,D,C,Z}gesvd` with `jobu = jobvt = 'N'`
 for real and complex `float` and `double`. They accept tall column-major
 workspace or wide row-major workspace read as its transpose, and

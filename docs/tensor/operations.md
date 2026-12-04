@@ -203,7 +203,7 @@ host tensor and therefore requires a host-readable mdspan.
 
 Linear-algebra value operations with only a host provider require an explicit
 `to_host` transfer for CUDA operands.
-With cuSOLVER enabled, `svd`, `singular_values`, `truncated_svd`, and full or
+With cuSOLVER enabled, `svd`, `svd_left`, `svd_right`, `singular_values`, `truncated_svd`, and full or
 index-selected `eigh` support real and complex fp32/fp64 CUDA matrices.
 
 ### Output Shape

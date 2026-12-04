@@ -473,14 +473,12 @@ template <class MatrixTensor> [[nodiscard]] constexpr auto select_consuming_sing
 
 template <class MatrixTensor> [[nodiscard]] constexpr auto select_svd_left_backend(SvdVectorExtent extent)
 {
-  return select_backend_for<svd_value_tensor_t<MatrixTensor>, svd_matrix_tensor_t<MatrixTensor>,
-                            std::remove_cvref_t<MatrixTensor>>(svd_left_op{.left = extent});
+  return select_backend_for<MatrixTensor>(svd_left_op{.left = extent});
 }
 
 template <class MatrixTensor> [[nodiscard]] constexpr auto select_svd_right_backend(SvdVectorExtent extent)
 {
-  return select_backend_for<svd_value_tensor_t<MatrixTensor>, svd_matrix_tensor_t<MatrixTensor>,
-                            std::remove_cvref_t<MatrixTensor>>(svd_right_op{.right = extent});
+  return select_backend_for<MatrixTensor>(svd_right_op{.right = extent});
 }
 
 template <class MatrixTensor> [[nodiscard]] constexpr auto select_svd_backend(SvdOptions options)
@@ -791,14 +789,71 @@ template <class MatrixTensor>
                          std::forward<MatrixTensor>(matrix), requested);
 }
 
+#if UNI20_BACKEND_CUSOLVER
+namespace detail
+{
+template <class Side, KernelBackendSelector Selector, RankedTensorView<2> Matrix>
+auto cuda_svd_side(Selector&& selector, Matrix const& matrix, SvdVectorExtent extent, Precision p)
+{
+  constexpr bool left = std::same_as<Side, svd_left_op>;
+  using S = tensor_element_t<Matrix>;
+  using Factor = CudaMatrix<S, ColumnMajor>;
+  auto& resources = cuda_matrix_resources(matrix);
+  auto const m = matrix.extent(0), n = matrix.extent(1), k = std::min(m, n);
+  auto const count = extent == SvdVectorExtent::Reduced ? k : (left ? m : n);
+  CudaTensor<make_real_t<S>, 1> values(uninitialized, resources, k);
+  Factor factor(uninitialized, resources, left ? m : count, left ? count : n);
+  if (k == 0)
+  {
+    if (count) set_matrix(factor, S{1}, S{});
+  }
+  else if (m >= n)
+  {
+    Factor work(uninitialized, resources, m, n);
+    copy(work, matrix);
+    if constexpr (left)
+      dispatch_svd_left(selector, svd_left_op{extent}, values, factor, work, p);
+    else
+      dispatch_svd_right(selector, svd_right_op{extent}, values, factor, work, p);
+  }
+  else
+  {
+    // A^T = U' S Vh' gives U = Vh'^T and Vh = U'^T, also for complex matrices.
+    Factor work(uninitialized, resources, n, m);
+    copy(work, permute<1, 0>(matrix));
+    Factor transposed(uninitialized, resources, factor.extent(1), factor.extent(0));
+    if constexpr (left)
+      dispatch_svd_right(selector, svd_right_op{extent}, values, transposed, work, p);
+    else
+      dispatch_svd_left(selector, svd_left_op{extent}, values, transposed, work, p);
+    copy(factor, permute<1, 0>(transposed));
+  }
+  if constexpr (left)
+    return SvdLeftResult<Factor, decltype(values)>{std::move(factor), std::move(values)};
+  else
+    return SvdRightResult<decltype(values), Factor>{std::move(values), std::move(factor)};
+}
+} // namespace detail
+#endif
+
 /// \brief Preserve a matrix and return exact left singular vectors and singular values.
 template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_left(BackendSelector&& selector, MatrixTensor const& matrix,
                             SvdVectorExtent extent = SvdVectorExtent::Reduced, std::optional<Precision> requested = {})
 {
   auto const p = detail::decomposition_precision(matrix, requested);
-  auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
-  return detail::svd_left_from_work_matrix(std::forward<BackendSelector>(selector), std::move(matrix_work), extent, p);
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (detail::cuda_resident_singular_values<MatrixTensor>())
+  {
+    return detail::cuda_svd_side<svd_left_op>(selector, matrix, extent, p);
+  }
+  else
+#endif
+  {
+    auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
+    return detail::svd_left_from_work_matrix(std::forward<BackendSelector>(selector), std::move(matrix_work), extent,
+                                             p);
+  }
 }
 
 /// \brief Preserve a matrix and return exact left singular vectors and singular values.
@@ -807,9 +862,19 @@ template <uni20::RankedTensorView<2> MatrixTensor>
                             std::optional<Precision> requested = {})
 {
   auto const p = detail::decomposition_precision(matrix, requested);
-  auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
-  auto selector = detail::select_svd_left_backend<decltype(matrix_work)>(extent);
-  return detail::svd_left_from_work_matrix(std::move(selector), std::move(matrix_work), extent, p);
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (detail::cuda_resident_singular_values<MatrixTensor>())
+  {
+    auto selector = detail::select_svd_left_backend<MatrixTensor>(extent);
+    return detail::cuda_svd_side<svd_left_op>(selector, matrix, extent, p);
+  }
+  else
+#endif
+  {
+    auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
+    auto selector = detail::select_svd_left_backend<decltype(matrix_work)>(extent);
+    return detail::svd_left_from_work_matrix(std::move(selector), std::move(matrix_work), extent, p);
+  }
 }
 
 /// \brief Consume an owning matrix and return exact left singular vectors and singular values.
@@ -866,8 +931,18 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Matr
                              SvdVectorExtent extent = SvdVectorExtent::Reduced, std::optional<Precision> requested = {})
 {
   auto const p = detail::decomposition_precision(matrix, requested);
-  auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
-  return detail::svd_right_from_work_matrix(std::forward<BackendSelector>(selector), std::move(matrix_work), extent, p);
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (detail::cuda_resident_singular_values<MatrixTensor>())
+  {
+    return detail::cuda_svd_side<svd_right_op>(selector, matrix, extent, p);
+  }
+  else
+#endif
+  {
+    auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
+    return detail::svd_right_from_work_matrix(std::forward<BackendSelector>(selector), std::move(matrix_work), extent,
+                                              p);
+  }
 }
 
 /// \brief Preserve a matrix and return exact singular values and right singular vectors.
@@ -876,9 +951,19 @@ template <uni20::RankedTensorView<2> MatrixTensor>
                              std::optional<Precision> requested = {})
 {
   auto const p = detail::decomposition_precision(matrix, requested);
-  auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
-  auto selector = detail::select_svd_right_backend<decltype(matrix_work)>(extent);
-  return detail::svd_right_from_work_matrix(std::move(selector), std::move(matrix_work), extent, p);
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (detail::cuda_resident_singular_values<MatrixTensor>())
+  {
+    auto selector = detail::select_svd_right_backend<MatrixTensor>(extent);
+    return detail::cuda_svd_side<svd_right_op>(selector, matrix, extent, p);
+  }
+  else
+#endif
+  {
+    auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
+    auto selector = detail::select_svd_right_backend<decltype(matrix_work)>(extent);
+    return detail::svd_right_from_work_matrix(std::move(selector), std::move(matrix_work), extent, p);
+  }
 }
 
 /// \brief Consume an owning matrix and return exact singular values and right singular vectors.
