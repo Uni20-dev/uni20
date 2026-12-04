@@ -40,6 +40,8 @@ the mathematical problem and is treated as a correctness bug.
   charge-labelled states and repeatable factor/null-space materialization.
 - `block_tensor_contract.hpp`: returning and fixed-output adjacent pairwise
   sparse contraction over exact codomain/domain space values.
+- `block_tensor_pairs.hpp` provides positional bosonic leg-pair contractions
+  and partial traces over matching domain and codomain legs.
 - `symmetry.hpp`, `symmetryimpl.hpp`, `symmetryfactor.hpp`: symmetry
   declarations, implementations, and factor helpers.
 - `u1.hpp`: U(1) symmetry support.

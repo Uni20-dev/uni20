@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <uni20/mdspan/conjugate_accessor.hpp>
 #include <uni20/mdspan/permute.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
 
@@ -134,17 +135,33 @@ auto permute_key(BlockKey<CoordinateCount> const& source, std::array<std::size_t
   return BlockKey<CoordinateCount>{coordinates};
 }
 
+template <auto Permutation, class Span> auto permute_block_spec(Span span)
+{
+  if constexpr (PermutableMdspec<Span>)
+    return permute_mdspec<Permutation>(std::move(span));
+  else if constexpr (mdspan_needs_conjugation_v<Span>)
+    return uni20::conj(permute_block_spec<Permutation>(uni20::conj(span)));
+  else
+  {
+    // A generalized diagonal retains its component span under every axis permutation.
+    auto extents = [&]<std::size_t... I>(std::index_sequence<I...>) {
+      using Shape = uni20::extents<typename Span::index_type, Span::static_extent(Permutation[I])...>;
+      return Shape{span.extent(Permutation[I])...};
+    }(std::make_index_sequence<Span::rank()>{});
+    return make_diagonal_mdspan(extents, diagonal_components(span));
+  }
+}
+
 template <auto Permutation, TensorView Block>
-  requires(Permutation.size() == tensor_mdspec_t<Block>::rank() &&
-           (Permutation.size() == 0 || StridedTensorView<Block>))
+  requires(Permutation.size() == tensor_mdspec_t<Block>::rank())
 auto permute_block(Block block)
 {
   if constexpr (Permutation.size() == 0)
     return block;
   else
   {
-    auto mutable_mdspec = permute_mdspec<Permutation>(mdspec_of(block));
-    auto const_mdspec = permute_mdspec<Permutation>(mdspec_of(std::as_const(block)));
+    auto mutable_mdspec = permute_block_spec<Permutation>(mdspec_of(block));
+    auto const_mdspec = permute_block_spec<Permutation>(mdspec_of(std::as_const(block)));
     using selector_type = std::remove_cvref_t<decltype(block.backend_selector())>;
     return MdspecTensorView<decltype(mutable_mdspec), decltype(const_mdspec), tensor_storage_policy_t<Block>,
                             selector_type>{std::move(mutable_mdspec), std::move(const_mdspec),
@@ -235,6 +252,7 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     using const_block_type = decltype(make_read_only_block_view(std::declval<mutable_block_type const&>()));
     using allocation_context_binding_type = BlockTensorAllocationContextBinding<SourceTensor>;
 
+    static constexpr bool has_symmetric_exchange = SymmetricBlockTensorView<SourceTensor>;
     static constexpr std::size_t static_order = source_tensor_type::order();
     static constexpr std::size_t static_key_coordinate_count = source_tensor_type::key_coordinate_count();
     static constexpr std::size_t static_dense_block_order = source_tensor_type::dense_block_order();

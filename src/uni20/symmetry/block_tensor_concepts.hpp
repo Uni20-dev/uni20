@@ -68,6 +68,12 @@ concept BlockTensorView = requires(block_tensor_type_t<Tensor> const& tensor, st
   { tensor.block_by_ordinal(ordinal) } -> TensorView;
 };
 
+/// \brief Block tensor whose legs can be exchanged without specifying a braid path.
+template <class Tensor>
+concept SymmetricBlockTensorView = BlockTensorView<Tensor> && requires {
+  requires block_tensor_type_t<Tensor>::has_symmetric_exchange;
+};
+
 /// \brief BlockTensorView whose stored dense blocks support eventual mutation.
 template <class Tensor>
 concept MutableBlockTensorView =

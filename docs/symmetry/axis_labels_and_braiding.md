@@ -129,12 +129,14 @@ A2 = A.braid_to_boundary(1)
 contract(A2, boundary_axis, B, 0)
 ```
 
-The first C++ `BlockTensor` contraction implements the adjacent case only: the
-rightmost codomain factor of the left operand contracts with the leftmost
-domain factor of the right operand. `permute` and `repartition` expose other
-bosonic pairs at those boundaries explicitly.
-
-The exact API can change, but the semantic rule should not: if algebraic reordering is required, the user must request it explicitly.
+The C++ `contract_adjacent<N>` joins a codomain suffix to a domain prefix.
+For bosonic block tensors, `contract<AxisPair{i, j}, ...>` can bring any
+compatible pairs to this boundary through permutation and repartition views.
+The caller supplies flattened positions in each operand. A partial trace uses
+the same positions to close matched domain and codomain legs of one tensor.
+Both conveniences require symmetric exchange. Categories in which a crossing
+carries algebraic data require the caller to specify its path.
+[Positional contraction and partial trace](block_tensor.md#positional-contraction-and-partial-trace)
 
 This is essential for fermionic signs and non-Abelian R/F-move bookkeeping. A label change cannot stand in for a braid.
 

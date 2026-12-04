@@ -471,6 +471,44 @@ without stored dimension-one axes. This first BlockTensor overload requires
 immediate host blocks with the default mdspan accessor even though the dense
 operation itself uses normal backend dispatch.
 
+### Positional contraction and partial trace
+
+Include `<uni20/symmetry/block_tensor_pairs.hpp>`. Each operand numbers its legs
+from zero, with domain legs first and codomain legs second. For example, the
+HOTRG Gram joins the second domain legs and the second codomain legs of two
+rank-four factors. Both surviving domains and both surviving codomains retain
+their original orientation.
+
+```cpp
+auto gram = contract<AxisPair{1, 0}, AxisPair{3, 2}>(upper, lower);
+auto reduced = partial_trace<AxisPair{1, 3}>(gram);
+```
+
+Each result boundary lists the surviving left legs followed by the surviving
+right legs, preserving their order within each operand. Paired legs on opposite
+sides must have equal spaces. Paired legs on the same side must be explicit
+duals. Equality includes the space label. Each leg can occur once per operand.
+The planner uses borrowed permutation and repartition views to line up the
+pairs for `contract_adjacent<N>`. These views may allocate host metadata and
+share the numerical storage of their inputs. The fixed-output overload
+`contract<Pairs...>(out, left, right)` overwrites the supplied structure.
+
+For `partial_trace<Pairs...>(tensor)`, each pair names a domain leg and an equal
+codomain leg. Remaining domain and codomain legs stay in order. Only stored
+blocks with matching traced basis occurrences contribute, even when several
+occurrences carry the same charge. Within each contributing block the trace
+sums the paired dense diagonal without conjugating its values. A fully closed
+boundary yields a rank-zero block tensor. An output key with no contributing
+block is structurally zero.
+
+The partial trace uses the dense reduction backend for real and complex scalars.
+An explicit trailing `Precision` sets its working precision. Otherwise it uses
+the tensor’s logical default.
+
+Both operations require local synchronous block storage and symmetric exchange.
+The bosonic Abelian owner opts in, and its mapped views inherit this property.
+A category requiring an explicit braid path cannot use these overloads.
+
 `ParallelSeparateSparseBlockStorage` is the first lightweight parallel CPU
 policy. It uses the same immediate dense blocks as separate serial storage, but
 groups every contribution to one result block into one synchronous scheduler
