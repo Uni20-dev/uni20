@@ -43,6 +43,14 @@ the entire suite built. Record compiler/configuration details, actual failures,
 and skip counts, and identify unavailable configurations explicitly. Do not claim
 GPU, MPI, or macOS validation from a Linux CPU run.
 
+## Host CMake integration tests
+
+CTest label `cmake-host` selects eleven host integration tests covering parent
+projects, CLI configuration, BLAS discovery, and developer targets. They also
+carry the `cmake` label. Run them with `ctest -L '^cmake-host$'` in the build
+directory. The project-ci policy excludes this label on `polaron-cuda129`
+and `fracton-cuda129`. The `fracton-cuda135` profile and all CPU profiles retain it.
+
 ## Required CI checks on main
 
 The `protect_main` ruleset requires three checks:
