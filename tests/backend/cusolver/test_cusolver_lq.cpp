@@ -10,6 +10,33 @@ template <class S> class CusolverLq : public testing::Test {};
 using Scalars = testing::Types<float, double, uni20::complex<float>, uni20::complex<double>>;
 TYPED_TEST_SUITE(CusolverLq, Scalars);
 
+TEST(CusolverLqPlacement, ReplacesFactorsUsingIsolatedWorkspaceResources)
+{
+  int devices{};
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || devices < 2) GTEST_SKIP() << "Two CUDA devices required";
+  uni20::cuda::DeviceResources factor_resources({.device = uni20::cuda::Device::get(0), .stream_count = 1});
+  uni20::cuda::DeviceResources work_resources({.device = uni20::cuda::Device::get(1), .stream_count = 1});
+  DenseMatrix<double> a(2, 3);
+  for (int i = 0; i < 2; ++i)
+    for (int j = 0; j < 3; ++j)
+      a[i, j] = 1 + 3 * i + j;
+  auto work = to_device(a, work_resources);
+  CudaMatrix<double> l(factor_resources, 0, 0), q(factor_resources, 0, 0);
+
+  linalg::lq_factorization(linalg::CusolverBackend{}, l, q, work);
+
+  ASSERT_EQ(&l.storage().resources(), &work_resources);
+  ASSERT_EQ(&q.storage().resources(), &work_resources);
+  ASSERT_EQ(l.rows(), 2);
+  ASSERT_EQ(l.cols(), 2);
+  ASSERT_EQ(q.rows(), 2);
+  ASSERT_EQ(q.cols(), 3);
+  auto lh = to_host(l), qh = to_host(q);
+  for (int i = 0; i < 2; ++i)
+    for (int j = 0; j < 3; ++j)
+      EXPECT_NEAR((lh[i, 0] * qh[0, j] + lh[i, 1] * qh[1, j]), (a[i, j]), 64 * numeric_limits<double>::epsilon());
+}
+
 TYPED_TEST(CusolverLq, RectangularFactorsReconstructAndHaveOrthonormalRows)
 {
   int count{};
