@@ -162,7 +162,10 @@ leaf. Backends without this optional hook use their ordinary blocking
 For single-device matrices, `gemm` computes
 `C = alpha * A * B + beta * C`. CUDA storage tries cuBLAS first when enabled.
 It handles provider-compatible row-major, column-major and padded matrices,
-including a zero inner dimension. When the strides or conjugations cannot be
+including a zero inner dimension. With zero inner dimension, the adapter skips
+the cuBLAS handle and uses a CUDA stream to scale the output by beta. Zero beta
+fills it and unit beta leaves it untouched. This applies to batches as well.
+When the strides or conjugations cannot be
 expressed by a cuBLAS call, the CUDA reference kernel computes the product on
 the original device buffers. A failure after provider submission is terminal.
 
