@@ -77,6 +77,26 @@ TEST(TiledPermutation, MatchesReferenceForSignedOffsetPermutations)
   compare_permutations<6>(rng);
 }
 
+TEST(TiledPermutation, ShortCommonRunsAndDefaultPackingCrossover)
+{
+  Tensor<double, 3> input(7, 11, 137);
+  std::iota(&input[0, 0, 0], &input[0, 0, 0] + input.size(), 1.);
+  auto view = permute<0, 2, 1>(input);
+  Tensor<double, 3> got(uninitialized, view.extents()), expected(uninitialized, view.extents());
+  copy(CpuReferenceBackend{}, expected, view);
+  copy(CpuTilingBackend{}, got, view);
+  EXPECT_EQ(std::memcmp(&got[0, 0, 0], &expected[0, 0, 0], got.size() * sizeof(double)), 0);
+  Tensor<double, 3> small(2, 8, 128), output(2, 128, 8);
+  auto skinny = permute<0, 2, 1>(small);
+  std::vector<dispatch_diagnostics::event> events;
+  dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
+  copy(output, skinny);
+  copy(CpuTilingBackend{}, output, skinny);
+  ASSERT_EQ(events.size(), 2U);
+  EXPECT_EQ(events[0].selected_backend(), CpuReferenceBackend::name);
+  EXPECT_EQ(events[1].selected_backend(), CpuTilingBackend::name);
+}
+
 TEST(TiledPermutation, ScalarEmptyAndParallelTileEdges)
 {
   double src = 23, dst = 7;

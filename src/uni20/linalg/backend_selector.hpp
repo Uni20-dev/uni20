@@ -53,6 +53,8 @@ struct CusolverBackend
 /// \brief CUDA shared-memory tiled copy and arithmetic permutation kernels.
 struct CudaTilingBackend
 {
+    /// Storage defaults may defer short packing copies to the reference backend.
+    bool use_copy_crossover = false;
     static constexpr std::string_view name = "cuda_tiling";
     friend constexpr bool operator==(CudaTilingBackend const&, CudaTilingBackend const&) = default;
 };
@@ -67,6 +69,8 @@ struct CudaReferenceBackend
 /// \brief Backend for tiled, scheduler-parallel permutations on host storage.
 struct CpuTilingBackend
 {
+    /// Storage defaults may defer short packing copies to the reference backend.
+    bool use_copy_crossover = false;
     static constexpr std::string_view name = "cpu_tiling";
     friend constexpr bool operator==(CpuTilingBackend const&, CpuTilingBackend const&) = default;
 };
