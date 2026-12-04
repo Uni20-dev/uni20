@@ -421,6 +421,14 @@ cross-boundary movement remains an explicit `repartition`. A permutation may
 resort its logical key index and expose permuted `layout_stride` blocks, but it
 does not move payload.
 
+For synchronous host contraction, either operand may be a permutation, an
+edge repartition, or a composition of these views. The returning and fixed-output
+forms of `contract` and `contract_adjacent<N>` use those block descriptors
+directly. This includes packed and separate blocks and scheduler-batched output.
+Forming the view allocates host metadata for its key index and block descriptors
+and shares the owner's numerical payload. The dense backend can still pack a
+strided block for an individual contraction.
+
 An identity dense-axis mapping retains the original block descriptor and
 accessor, including compressed diagonal representation. `as_block_tensor_view`
 therefore provides an owned metadata descriptor for diagonal as well as ordinary

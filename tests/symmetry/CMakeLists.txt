@@ -19,6 +19,6 @@ add_test_module(symmetry
 )
 
 add_test_module(symmetry_tbb
-  SOURCES test_block_tensor_tbb.cpp
+  SOURCES test_block_tensor_tbb.cpp test_block_tensor_contract_views.cpp
   LIBS uni20_common uni20_core uni20_symmetry TBB::tbb
 )
