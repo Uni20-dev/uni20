@@ -765,6 +765,71 @@ TEST(LinalgGemmDispatchTest, ForcedBlasBackendRunsRepresentableTensorViews)
   EXPECT_DOUBLE_EQ((c[1, 1]), 154.0);
 }
 
+template <class S> void check_general_stride_gemm()
+{
+  using namespace uni20;
+  using mapping = layout_stride::mapping<extents_2d>;
+  mapping am(extents_2d{3, 4}, std::array<index_type, 2>{11, 2});
+  mapping bm(extents_2d{4, 2}, std::array<index_type, 2>{3, 14});
+  mapping cm(extents_2d{3, 2}, std::array<index_type, 2>{7, 2});
+  std::vector<S> av(am.required_span_size()), bv(bm.required_span_size()), cv(cm.required_span_size(), S(19));
+  mdspan<S, extents_2d, layout_stride> a(av.data(), am), c(cv.data(), cm);
+  mdspan<S const, extents_2d, layout_stride> b(bv.data(), bm);
+  for (int i = 0; i < 3; ++i)
+    for (int k = 0; k < 4; ++k)
+    {
+      a[i, k] = S(3 * i - k);
+      if constexpr (is_complex_v<S>) a[i, k] += S(0, k + 1);
+    }
+  for (int k = 0; k < 4; ++k)
+    for (int j = 0; j < 2; ++j)
+      bv[bm(k, j)] = S(2 * k + j);
+  auto lhs = uni20::conj(a);
+  auto expected = cv;
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 2; ++j)
+    {
+      S value = -c[i, j];
+      for (int k = 0; k < 4; ++k)
+        value += S(2) * lhs[i, k] * b[k, j];
+      expected[cm(i, j)] = value;
+    }
+  auto attempt = try_kernel(BlasBackend{}, uni20::linalg::gemm_op{}, c, S(2), lhs, b, S(-1));
+#if UNI20_HAS_BLIS_GEMM
+  EXPECT_EQ(attempt, KernelAttempt::success);
+#else
+  EXPECT_EQ(attempt, KernelAttempt::unsupported_layout);
+  EXPECT_TRUE(std::ranges::all_of(cv, [](S x) { return x == S(19); }));
+  EXPECT_EQ(try_kernel(CpuReferenceBackend{}, uni20::linalg::gemm_op{}, c, S(2), lhs, b, S(-1)),
+            KernelAttempt::success);
+#endif
+  EXPECT_EQ(cv, expected);
+
+  DenseMatrix<S> resized(1, 1);
+  auto assigned = try_kernel(BlasBackend{}, uni20::linalg::assign_product_op{}, resized, S(2), lhs, b);
+#if UNI20_HAS_BLIS_GEMM
+  ASSERT_EQ(assigned, KernelAttempt::success);
+  ASSERT_EQ(resized.rows(), 3);
+  ASSERT_EQ(resized.cols(), 2);
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 2; ++j)
+      EXPECT_EQ((resized[i, j]), expected[cm(i, j)] + S(19));
+#else
+  EXPECT_EQ(assigned, KernelAttempt::unsupported_layout);
+  EXPECT_EQ(resized.rows(), 1);
+  EXPECT_EQ(resized.cols(), 1);
+#endif
+}
+
+TEST(LinalgGemmDispatchTest, GeneralStrideInputsAndOutputPreservePadding)
+{
+  check_general_stride_gemm<float>();
+  check_general_stride_gemm<double>();
+  check_general_stride_gemm<uni20::cfloat>();
+  check_general_stride_gemm<uni20::cdouble>();
+}
+
+#if !UNI20_HAS_BLIS_GEMM
 TEST(LinalgGemmDispatchTest, ForcedBlasBackendDeclinesUnsupportedStrideBeforeSideEffects)
 {
   using strided_matrix = uni20::StridedTensor<double, 2>;
@@ -802,7 +867,9 @@ TEST(LinalgGemmDispatchTest, ForcedBlasBackendDeclinesUnsupportedStrideBeforeSid
   EXPECT_DOUBLE_EQ((c[1, 1]), -7.0);
 }
 
-TEST(LinalgGemmDispatchTest, BackendListFallsThroughWhenBlasDeclinesStride)
+#endif
+
+TEST(LinalgGemmDispatchTest, BackendListHandlesGeneralStride)
 {
   using strided_matrix = uni20::StridedTensor<double, 2>;
   strided_matrix a(strided_matrix::extents_type{2, 2}, std::array<uni20::index_type, 2>{2, 5});

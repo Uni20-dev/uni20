@@ -469,6 +469,13 @@ internally. Explicit outputs must have a distinct epoch queue from the input.
 Mutable async aliases are accepted as fixed-shape outputs and write through
 their bound descriptor.
 
+For full async `sum`, `norm`, and `inner_product` with a CUDA tensor result,
+a fresh result uses the input device (the left operand for an inner product).
+This also applies to an unconstructed explicit output. The CUDA reference
+backend waits for a stream by suspending the task, including when the caller
+supplies an already allocated output. A single stream suffices for allocation
+and reduction.
+
 For async `sum_host`, `inner_product_host`, and `norm_host` on CUDA tensors, install `TbbCudaScheduler`
 with the input device enrolled. Use `DebugCudaScheduler` for single-threaded
 testing and debugging.

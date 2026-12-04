@@ -88,6 +88,14 @@ template <TensorView InputTensor, std::size_t InputRank, std::size_t ReducedRank
   return reduction_output_extents(input, axes, std::make_index_sequence<InputRank - ReducedRank>{});
 }
 
+template <class Result, TensorView Input> auto make_scalar_result(Input const& input)
+{
+  if constexpr (SourceAllocationContext<tensor_storage_policy_t<Result>, Input>)
+    if (mdspec_of(input).data_descriptor())
+      return Result(uninitialized, source_allocation_context(input), typename Result::extents_type{});
+  return Result(uninitialized);
+}
+
 template <TensorView Input, std::size_t N, std::size_t K>
 auto make_sum_result(Input const& input, linalg::ReductionAxes<N, K> const& axes)
 {
@@ -398,7 +406,7 @@ template <class BackendSelector, class LhsTensor, class RhsTensor>
 {
   using result_type =
       ScalarTensor<tensor_element_t<LhsTensor>, detail::reduction_result_storage_t<LhsTensor, RhsTensor>>;
-  result_type result(uninitialized);
+  auto result = detail::make_scalar_result<result_type>(lhs);
   inner_product(std::forward<BackendSelector>(selector), result, lhs, rhs);
   return result;
 }
@@ -496,7 +504,7 @@ template <class BackendSelector, TensorView InputTensor>
 {
   using result_type =
       ScalarTensor<make_real_t<tensor_element_t<InputTensor>>, detail::reduction_result_storage_t<InputTensor>>;
-  result_type result(uninitialized);
+  auto result = detail::make_scalar_result<result_type>(input);
   norm(std::forward<BackendSelector>(selector), result, input);
   return result;
 }
