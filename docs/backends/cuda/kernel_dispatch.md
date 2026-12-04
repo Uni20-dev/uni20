@@ -157,6 +157,29 @@ task that suspends for the execution lease before invoking the prepared cuBLAS
 leaf. Backends without this optional hook use their ordinary blocking
 `try_kernel` implementation directly inside the dispatch coroutine.
 
+### Scalars and empty tensors
+
+A rank-zero tensor contains one element. A tensor with a zero extent contains
+zero elements and keeps its shape and device through synchronous and async
+copies. A host read of a device scalar uses an explicit copy.
+
+| Operation | Result for the edge shape |
+|---|---|
+| Copy, permutation, scale, add-scaled, axpby, conjugation and matrix fill | Empty outputs require no element accesses. On a scalar, elementwise functions operate once. |
+| Sum, Euclidean norm and inner product | An empty full reduction returns zero. The norm of a scalar is its magnitude. A scalar inner product conjugates its first operand. |
+| Sum over axes | A zero-length reduced axis gives zero in every surviving slice. A zero-length surviving axis gives an empty result. Reducing no axes copies the input. |
+| Maximum | The signed maximum of a scalar is its value. An empty input raises the same nonempty-input error as on the host. |
+| Matrix norms | One, infinity, maximum-absolute and Frobenius norms return zero when either extent is zero. |
+| GEMM, GEMV, batched GEMM and contraction | A zero contracted extent gives `beta * output`. Zero beta overwrites without reading old values. Empty output extents and an empty batch leave storage untouched. A rank-zero operand supplies its scalar value. |
+| Reduced QR, SVD and truncated SVD | For an input of shape `(m,n)` with a zero extent, the left and right factors have shapes `(m,0)` and `(0,n)`. The spectrum, retained rank and discarded weight are empty or zero as applicable. Full SVD supplies an identity basis on the nonempty side. |
+| Eigh, square LU and solves | A `(0,0)` matrix has empty eigenvalues, eigenvectors and pivots. A solve with a `(0,r)` RHS returns that shape. Square-only operations reject rectangular inputs, including `(0,n)` and `(m,0)` with a nonzero extent. |
+
+The `cuda_empty_shapes` tests compare the storage-selected CUDA result with the
+host. They also force each configured provider, checking the result on success
+and the original destination on a decline. Matrix decompositions use LAPACK
+as the host reference. Tensor-partitioned cuTensorNet QR and SVD require at
+least one axis on each side and preserve the ordered axes around a zero-length bond.
+
 ### GEMM provider coverage
 
 For single-device matrices, `gemm` computes
