@@ -6,6 +6,10 @@
  * \brief Destructive-workspace and value-producing dense general solves.
  */
 
+#include <uni20/config.hpp>
+#if UNI20_BACKEND_CUSOLVER
+#include <uni20/linalg/backends/cusolver/linear_solve.hpp>
+#endif
 #include <uni20/common/trace.hpp>
 #include <uni20/core/scalar_concepts.hpp>
 #include <uni20/linalg/backends/cpu/linear_solve.hpp>
@@ -149,7 +153,7 @@ void solve_inplace(CoefficientTensor&& coefficients, RhsTensor&& right_hand_side
 
 /// \brief Preserve inputs and return the dense solution through an explicit selector.
 /// \details Coefficients and right-hand sides are materialized into owning
-///          column-major host work matrices before destructive dispatch.
+///          column-major work matrices in their original storage domains before destructive dispatch.
 template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> CoefficientTensor,
           uni20::RankedTensorView<2> RhsTensor>
   requires uni20::RealOrComplex<uni20::tensor_element_t<CoefficientTensor>> &&
@@ -160,21 +164,21 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Coef
   auto p = requested ? *requested : common_default_precision(coefficients, right_hand_sides);
   require_precision<tensor_element_t<CoefficientTensor>>(p);
   detail::require_linear_solve_shape(coefficients, right_hand_sides);
-  auto coefficient_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(coefficients);
-  auto solution = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(right_hand_sides);
+  auto coefficient_work = uni20::make_tensor<uni20::ColumnMajor>(coefficients);
+  auto solution = uni20::make_tensor<uni20::ColumnMajor>(right_hand_sides);
   solve_inplace(std::forward<BackendSelector>(selector), coefficient_work, solution, p);
   uni20::detail::record_output_precision(solution, p);
   return solution;
 }
 
-/// \brief Preserve inputs and return an owning column-major host solution.
+/// \brief Preserve inputs and return an owning column-major solution on the RHS device or host.
 template <uni20::RankedTensorView<2> CoefficientTensor, uni20::RankedTensorView<2> RhsTensor>
   requires uni20::RealOrComplex<uni20::tensor_element_t<CoefficientTensor>> &&
            std::same_as<uni20::tensor_element_t<CoefficientTensor>, uni20::tensor_element_t<RhsTensor>>
 [[nodiscard]] auto solve(CoefficientTensor const& coefficients, RhsTensor const& right_hand_sides,
                          std::optional<Precision> requested = {})
 {
-  using work_type = decltype(uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(right_hand_sides));
+  using work_type = decltype(uni20::make_tensor<uni20::ColumnMajor>(right_hand_sides));
   auto selector = select_backend_for<work_type, work_type>(linear_solve_op{});
   return solve(selector, coefficients, right_hand_sides, requested);
 }
