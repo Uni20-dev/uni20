@@ -79,33 +79,37 @@ TYPED_TEST(CudaTiledPermutation, SignedOffsetTilesPreserveRepresentationsAndPadd
                             std::bit_cast<W>(R{-3.5}), std::bit_cast<W>(-std::numeric_limits<R>::infinity())};
   int device = this->devices > 1 ? 1 : 0;
   auto runtime = uni20::cuda::initialize({.device_ordinals = {device}});
-  Shape shape{37, 35, 3};
-  Mapping src_map{shape, {40, -1, 1501}}, dst_map{shape, {-1, 42, -1503}};
-  Tensor<S, 1> a(src_map.required_span_size() + 8), initial(dst_map.required_span_size() + 11);
-  for (index_type i = 0; i < a.extent(0); ++i)
-  {
-    std::array<W, sizeof(S) / sizeof(W)> repr{};
-    for (std::size_t j = 0; j < repr.size(); ++j)
-      repr[j] = patterns[(i + 2 * j) % patterns.size()];
-    std::memcpy(static_cast<void*>(&a[i]), repr.data(), sizeof(S));
-  }
-  fill(initial, S{19});
-  auto expected = initial;
-  mdspan<S const, Shape, layout_signed_stride> hs(&a[3], src_map);
-  mdspan<S, Shape, layout_signed_stride> hd(&expected[5], dst_map);
-  copy(CpuTilingBackend{}, hd, hs);
-  auto source = to_device(a, device);
-  auto in = signed_spec(std::as_const(source).mdspec(), src_map, 3);
-  auto check = [&](auto op) {
-    auto output = to_device(initial, device);
-    auto out = signed_spec(output.mdspec(), dst_map, 5);
-    dispatch_kernel(CudaTilingBackend{}, op, out, in);
-    auto result = to_host(output);
-    ASSERT_EQ(std::memcmp(&result[0], &expected[0], result.size() * sizeof(S)), 0);
+  auto compare = [&](Shape shape, Mapping src_map, Mapping dst_map) {
+    Tensor<S, 1> a(src_map.required_span_size() + 8), initial(dst_map.required_span_size() + 11);
+    for (index_type i = 0; i < a.extent(0); ++i)
+    {
+      std::array<W, sizeof(S) / sizeof(W)> repr{};
+      for (std::size_t j = 0; j < repr.size(); ++j)
+        repr[j] = patterns[(i + 2 * j) % patterns.size()];
+      std::memcpy(static_cast<void*>(&a[i]), repr.data(), sizeof(S));
+    }
+    fill(initial, S{19});
+    auto expected = initial;
+    mdspan<S const, Shape, layout_signed_stride> hs(&a[3], src_map);
+    mdspan<S, Shape, layout_signed_stride> hd(&expected[5], dst_map);
+    copy(CpuTilingBackend{}, hd, hs);
+    auto source = to_device(a, device);
+    auto in = signed_spec(std::as_const(source).mdspec(), src_map, 3);
+    auto check = [&](auto op) {
+      auto output = to_device(initial, device);
+      auto out = signed_spec(output.mdspec(), dst_map, 5);
+      dispatch_kernel(CudaTilingBackend{}, op, out, in);
+      auto result = to_host(output);
+      ASSERT_EQ(std::memcmp(&result[0], &expected[0], result.size() * sizeof(S)), 0);
+    };
+    check(copy_op{});
+    check(transform_op{scale{R{1}}});
+    check(transform_inplace_op{axpby{S{1}, S{0}}});
   };
-  check(copy_op{});
-  check(transform_op{scale{R{1}}});
-  check(transform_inplace_op{axpby{S{1}, S{0}}});
+  Shape partial{37, 35, 3};
+  compare(partial, Mapping{partial, {40, -1, 1501}}, Mapping{partial, {-1, 42, -1503}});
+  Shape packed{128, 256, 1};
+  compare(packed, Mapping{packed, {256, 1, 32768}}, Mapping{packed, {1, 128, 32768}});
 }
 
 TYPED_TEST(CudaTiledPermutation, WeightedSignedTilesMatchIndexedResults)
@@ -199,6 +203,48 @@ TYPED_TEST(CudaTiledPermutation, RankZeroAndZeroExtent)
   assign_transform(CudaTilingBackend{}, target, scale{make_real_t<S>{2}}, view);
   EXPECT_EQ(target.size(), 0U);
 }
+TYPED_TEST(CudaTiledPermutation, PackedRectanglesPreserveOperandOrderAndReadTheOldOutput)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  // Test both grouped blocks and a rectangular grid with fewer than four tiles on a side.
+  for (index_type rows : {64, 256})
+  {
+    constexpr index_type columns = 128;
+    DenseMatrix<S> host(columns, rows);
+    for (index_type i = 0; i < columns; ++i)
+      for (index_type j = 0; j < rows; ++j)
+      {
+        if constexpr (Complex<S>)
+          host[i, j] = S{R(i - 3 * j), R(j + 1)};
+        else
+          host[i, j] = R(i - 3 * j);
+      }
+    auto source = to_device(host, 0);
+    auto transposed = permute<1, 0>(source);
+    CudaMatrix<S> a(runtime.device_resources(0), rows, columns), b(runtime.device_resources(0), rows, columns);
+    CudaMatrix<S> out(runtime.device_resources(0), rows, columns);
+    fill(a, S{2});
+    fill(b, S{3});
+    auto verify = [&](auto expected) {
+      auto result = to_host(out);
+      for (index_type i = 0; i < rows; ++i)
+        for (index_type j = 0; j < columns; ++j)
+          ASSERT_EQ((result[i, j]), expected(host[j, i]));
+    };
+    fill(out, S{5});
+    transform_inplace(CudaTilingBackend{}, out, axpby{R{2}, R{-3}}, transposed);
+    verify([](S v) { return S{2} * v - S{15}; });
+    assign_transform(CudaTilingBackend{}, out, multiply_add{}, transposed, a, b);
+    verify([](S v) { return v * S{2} + S{3}; });
+    assign_transform(CudaTilingBackend{}, out, multiply_add{}, a, transposed, b);
+    verify([](S v) { return S{2} * v + S{3}; });
+    assign_transform(CudaTilingBackend{}, out, multiply_add{}, a, b, transposed);
+    verify([](S v) { return S{6} + v; });
+  }
+}
+
 TYPED_TEST(CudaTiledPermutation, MultiplyAddStagesOneOfTwoMismatchedInputs)
 {
   using S = TypeParam;
