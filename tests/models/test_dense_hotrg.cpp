@@ -35,6 +35,7 @@ TYPED_TEST(DenseHotrg, ExactTorusFromSpinConfigurations)
   using R = typename C::real_type;
   auto const p = C::precision();
   int contractions = 0;
+  int looped_contractions = 0;
   linalg::dispatch_diagnostics::scoped_sink const watch([&](auto const& event) {
     EXPECT_TRUE(event.succeeded());
     auto const selected = event.selected_backend();
@@ -47,6 +48,7 @@ TYPED_TEST(DenseHotrg, ExactTorusFromSpinConfigurations)
     if (event.operation == "contract")
     {
       ++contractions;
+      if (*selected == "looped_gemm_contraction") ++looped_contractions;
       EXPECT_NE(selected->find("gemm"), std::string_view::npos);
     }
   });
@@ -69,6 +71,7 @@ TYPED_TEST(DenseHotrg, ExactTorusFromSpinConfigurations)
   expect_error_at_most(record.unit_lnz, 2 * K + math::log(C::real(2)), 16 * C::epsilon());
   C::expect_precision(record.lnz.back());
   EXPECT_EQ(contractions, 12);
+  EXPECT_EQ(looped_contractions, 2); // One original-layout middle contraction per axis.
   EXPECT_FALSE(hotrg::ring_levels(record.T0).eigenvalues.empty());
   EXPECT_EQ(precision_of(record.T0), p);
   for (auto const& value : record.T0.storage())

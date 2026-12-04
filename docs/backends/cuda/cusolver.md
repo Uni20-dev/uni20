@@ -10,6 +10,13 @@ The generic host-execution and dispatch contract is defined in
 [CUDA Kernel Dispatch and Device Scheduling](kernel_dispatch.md). This note
 keeps the cuSOLVER-specific consequences.
 
+cuSOLVER accepts a direct user matrix when its storage, starting at the view
+offset, covers every pitched column including the final padding. A valid
+column-major view ending at its last logical element may be shorter. QR, exact
+SVD and self-adjoint eigensystems stage each such operand independently in
+compact same-device storage on the execution stream. In-place results and
+output factors are copied back column by column, preserving neighboring elements.
+
 ## Primary References
 
 - NVIDIA cuSOLVER documentation:

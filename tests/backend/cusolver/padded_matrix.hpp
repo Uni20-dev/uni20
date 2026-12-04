@@ -8,8 +8,7 @@ namespace cusolver_test
 {
 // A 3-by-3 column-major view into a flat buffer. The caller controls whether
 // storage after the last logical element includes the final column's padding.
-template <class Tensor>
-auto padded_square(Tensor& storage, uni20::index_type ld, std::size_t offset)
+template <class Tensor> auto padded_square(Tensor& storage, uni20::index_type ld, std::size_t offset)
 {
   auto base = storage.mdspec();
   using Base = decltype(base);

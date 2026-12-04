@@ -30,7 +30,7 @@ namespace uni20::linalg
 namespace detail::cuda_staging
 {
 
-using cuda_reference::active_strides_are_positive;
+using cuda_reference::active_strides_at_least;
 using cuda_reference::cuda_buffer_view;
 using cuda_reference::mapping_is_contiguous;
 
@@ -90,7 +90,7 @@ template <class OutputMdspan, class InputMdspan>
     if (output.extent(axis) == 0) empty = true;
   }
   if (empty) return {KernelAttempt::success, false};
-  if (!active_strides_are_positive(output) || !active_strides_are_positive(input))
+  if (!active_strides_at_least(output, 1) || !active_strides_at_least(input, 1))
     return {KernelAttempt::unsupported_layout, false};
   return {KernelAttempt::success, true};
 }
