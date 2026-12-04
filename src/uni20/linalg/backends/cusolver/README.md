@@ -15,13 +15,15 @@ The full and index-selected eigensystem adapters use `syevd` and `syevdx` for
 real symmetric matrices, and `heevd` and `heevdx` for complex Hermitian matrices.
 Both return ascending real eigenvalues and column eigenvectors on the input device.
 
-`qr.hpp` dispatches real float and double reduced QR. Full QR extracts the
-upper trapezoid between `geqrf` and `orgqr` and copies the reduced Q on their
-shared stream. The Q-only kernel forms its basis directly in the workspace.
+`qr.hpp` dispatches reduced QR and LQ for real and complex float and double. Full QR extracts the
+upper trapezoid between `geqrf` and `orgqr`/`ungqr` and copies the reduced Q on their
+shared stream. LQ factors a device copy of the plain transpose, then transposes
+the upper trapezoid and basis into the two output matrices. The Q-only kernel forms its basis directly in the workspace.
 
 `linear_solve.hpp` and `lu.hpp` implement one-shot and reusable pivoted LU
 solves through Xgetrf and Xgetrs. Both check device matrices for nonfinite
-values and test the requested relative pivot threshold. See the
+values and test the requested relative pivot threshold. Condition estimation uses
+ordinary and adjoint Xgetrs solves on a device-resident probe column. See the
 [LU contract](../../../../../docs/linalg/lu.md).
 
 These operations select the operand device around the provider calls, since
