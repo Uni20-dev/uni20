@@ -63,9 +63,11 @@ auto try_make_kernel_task(CudaReferenceBackend, copy_op const&, OutputMdspan& ou
 
 /// \brief Submit a tiled copy after acquiring a stream on the destination device.
 template <class Out, class In>
-auto try_make_kernel_task(CudaTilingBackend, copy_op const&, Out& out, In& in) -> KernelTaskAttempt<async::CudaTask>
+auto try_make_kernel_task(CudaTilingBackend backend, copy_op const&, Out& out,
+                          In& in) -> KernelTaskAttempt<async::CudaTask>
 {
-  return detail::cuda_reference::reference_task(detail::cuda_tiling::prepare(out, in, detail::cuda_tiling::Copy{}));
+  return detail::cuda_reference::reference_task(
+      detail::cuda_tiling::prepare(out, in, detail::cuda_tiling::Copy{backend.use_copy_crossover}));
 }
 
 namespace detail::cuda_staging

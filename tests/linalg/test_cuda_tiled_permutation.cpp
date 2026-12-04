@@ -1,3 +1,4 @@
+#include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/mdspan/layout_signed_stride.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/permute.hpp>
@@ -33,6 +34,40 @@ template <class S> class CudaTiledPermutation : public testing::Test {
 };
 using Scalars = testing::Types<float, double, cfloat, cdouble>;
 TYPED_TEST_SUITE(CudaTiledPermutation, Scalars);
+
+TEST(CudaTiledPacking, PartialGroupsAndDefaultCrossover)
+{
+  int devices = 0;
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || devices == 0) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  for (index_type width : {3, 7, 12, 24})
+  {
+    Tensor<double, 3> host(width, 5, 13);
+    for (index_type i = 0; i < host.size(); ++i)
+      (&host[0, 0, 0])[i] = static_cast<double>(i + 1);
+    auto input = to_device(host, 0);
+    auto view = permute<0, 2, 1>(input);
+    Tensor<double, 3, CudaStorage> output(uninitialized, view.extents());
+    for (bool use_default : {true, false})
+    {
+      std::vector<dispatch_diagnostics::event> events;
+      {
+        dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
+        if (use_default)
+          copy(output, view);
+        else
+          copy(CudaTilingBackend{}, output, view);
+      }
+      ASSERT_EQ(events.size(), 1U);
+      EXPECT_EQ(events.front().selected_backend(), use_default ? CudaReferenceBackend::name : CudaTilingBackend::name);
+      auto got = to_host(output);
+      for (index_type i = 0; i < width; ++i)
+        for (index_type j = 0; j < 5; ++j)
+          for (index_type k = 0; k < 13; ++k)
+            ASSERT_EQ((got[i, k, j]), (host[i, j, k]));
+    }
+  }
+}
 
 TYPED_TEST(CudaTiledPermutation, SignedOffsetTilesPreserveRepresentationsAndPadding)
 {

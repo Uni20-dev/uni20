@@ -369,7 +369,7 @@ struct HostStorage
 #if UNI20_BACKEND_BLAS || UNI20_HAS_MPLAPACK_MPREAL || UNI20_HAS_MPLAPACK_FLOAT80
                                    linalg::BlasBackend{},
 #endif
-                                   linalg::CpuTilingBackend{}, linalg::CpuReferenceBackend{}};
+                                   linalg::CpuTilingBackend{.use_copy_crossover = true}, linalg::CpuReferenceBackend{}};
     }
 };
 
