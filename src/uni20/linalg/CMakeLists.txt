@@ -14,6 +14,8 @@ endif()
 if(TARGET uni20_backend_cuda)
   target_sources(uni20_linalg PRIVATE
       backends/cuda/elementwise.cu
+      backends/cuda/contract.cu
+      backends/cuda/matrix.cu
       backends/cuda/gemm.cu
       backends/cuda/random_fill.cu
       backends/cuda/reduction.cu

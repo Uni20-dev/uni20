@@ -101,10 +101,14 @@ endif()
 if(TARGET uni20_backend_cuda)
   add_test_module(linalg_cuda
     SOURCES
+      test_cuda_async_contract_header.cpp
+      test_cuda_async_gemv_header.cpp
+      test_cuda_async_matrix_set_header.cpp
       test_cuda_block_tensor.cpp
       test_cuda_conjugate_inplace.cpp
       test_cuda_copy.cpp
       test_cuda_reference_gemm.cpp
+      test_cuda_reference_ops.cpp
       test_cuda_reductions.cpp
       test_cuda_transform.cpp
     LIBS uni20_linalg uni20_async uni20_backend_cuda uni20_symmetry TBB::tbb

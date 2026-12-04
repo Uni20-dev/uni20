@@ -6,6 +6,8 @@
  * \brief Dense matrix norm front ends over operation-tag dispatch.
  */
 
+#include <uni20/config.hpp>
+
 #include <uni20/core/scalar_concepts.hpp>
 #include <uni20/core/scalar_traits.hpp>
 #include <uni20/linalg/backends/cpu/matrix_norm.hpp>
@@ -15,6 +17,10 @@
 #include <uni20/mdspan/concepts.hpp>
 #include <uni20/tensor/concepts.hpp>
 #include <uni20/tensor/reductions.hpp>
+
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/backends/cuda/matrix_norm.hpp>
+#endif
 
 #include <concepts>
 #include <type_traits>
@@ -89,12 +95,18 @@ void matrix_norm(OutputTensor&& output, MatrixTensor const& matrix, MatrixNorm k
 ///          type. Use `matrix_norm_host` when a host C++ scalar is required.
 template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> MatrixTensor>
   requires uni20::RealOrComplex<uni20::tensor_element_t<MatrixTensor>> &&
-           requires(MatrixTensor const& matrix) { uni20::norm(matrix); }
+           uni20::detail::ReductionResultAvailable<make_real_t<tensor_element_t<MatrixTensor>>, MatrixTensor>
 [[nodiscard]] auto matrix_norm(BackendSelector&& selector, MatrixTensor const& matrix, MatrixNorm kind)
 {
-  // Reuse Tensor norm's established storage-preserving result type without evaluating it.
-  using result_type = decltype(uni20::norm(matrix));
-  result_type result(uni20::uninitialized);
+  using result_type = ScalarTensor<make_real_t<tensor_element_t<MatrixTensor>>,
+                                   uni20::detail::reduction_result_storage_t<MatrixTensor>>;
+  auto result = [&] {
+    if constexpr (uni20::detail::SourceAllocationContext<tensor_storage_policy_t<result_type>, MatrixTensor>)
+      if (mdspec_of(matrix).data_descriptor())
+        return result_type(uninitialized, uni20::detail::source_allocation_context(matrix),
+                           tensor_extents_t<result_type>{});
+    return result_type(uninitialized);
+  }();
   matrix_norm(std::forward<BackendSelector>(selector), result, matrix, kind);
   return result;
 }
@@ -102,7 +114,7 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Matr
 /// \brief Return a storage-preserving rank-zero Tensor matrix norm using storage policy.
 template <uni20::RankedTensorView<2> MatrixTensor>
   requires uni20::RealOrComplex<uni20::tensor_element_t<MatrixTensor>> &&
-           requires(MatrixTensor const& matrix) { uni20::norm(matrix); }
+           uni20::detail::ReductionResultAvailable<make_real_t<tensor_element_t<MatrixTensor>>, MatrixTensor>
 [[nodiscard]] auto matrix_norm(MatrixTensor const& matrix, MatrixNorm kind)
 {
   auto selector = select_backend(matrix_norm_op{.kind = kind}, matrix);

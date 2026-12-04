@@ -6,6 +6,12 @@
  * \brief Async Tensor wrapper for fixed-output matrix-vector multiplication.
  */
 
+#include <uni20/config.hpp>
+
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/backends/cuda/contract_task.hpp>
+#endif
+
 #include <uni20/async/async.hpp>
 #include <uni20/async/awaiters.hpp>
 #include <uni20/async/debug_scheduler.hpp>

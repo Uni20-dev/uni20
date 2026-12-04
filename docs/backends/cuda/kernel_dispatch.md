@@ -554,6 +554,26 @@ the complete operation state. An enum is appropriate only for a deliberately
 closed compiled lowering such as the current raw/conjugating pair; it must not
 be described as a generic executor for arbitrary accessor state.
 
+## Reference contraction and matrix operations
+
+The CUDA reference backend covers the following operations for `float`,
+`double`, `cfloat` and `cdouble` on same-device affine views. The buffer
+offset and the mapping's logical origin both participate in addressing
+reversed or padded views.
+
+| Operation | Device execution |
+|---|---|
+| `contract`, `gemv` | Each output element accumulates its own products. Contracted axes may be nonadjacent and either input may be conjugated. Zero alpha skips input reads and zero beta skips the old output. |
+| `matrix_norm` | Max-abs, induced one/infinity, and Frobenius norms write a real rank-zero tensor on the input device. One and infinity norms sum mathematical complex magnitudes. Frobenius uses the scaled CUDA sum-of-squares reduction. |
+| `matrix_norm_host` | The explicit host result copies one reduced scalar. |
+| `set_matrix` | The selected triangle or full rectangle receives the exact diagonal and off-diagonal bit patterns. |
+| `scale_columns` | Same-type forward views use the broadcast multiply kernel. Signed strides or real factors on complex columns use an indexed multiply. A real factor scales the two components independently. |
+
+Async contraction, GEMV, matrix norms and matrix set await their operand epochs
+before requesting a stream. A returned norm tensor acquires its allocation
+stream on the matrix's device and releases it before kernel submission.
+See the [lease order](../../async/kernel_authoring.md#lease-order).
+
 ## CUDA Graph Capture
 
 General CUDA Graph stream capture is unsupported in the initial runtime. The

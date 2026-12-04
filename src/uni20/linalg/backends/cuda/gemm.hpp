@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cstdlib>
 #include <optional>
+#include <uni20/linalg/backends/cuda/affine_layout.hpp>
 #include <uni20/linalg/backends/cuda/elementwise_arithmetic.hpp>
-#include <uni20/linalg/backends/cuda/gemm_kernel.hpp>
 #include <uni20/linalg/backends/cuda/mdspec_traits.hpp>
 #include <uni20/linalg/backends/cuda/product_output.hpp>
 #include <uni20/linalg/dispatch.hpp>
@@ -15,24 +15,11 @@ namespace uni20::linalg
 {
 namespace detail::cuda_reference
 {
-template <class M, class S>
-concept GemmMatrix =
-    RankedMdspecLike<M, 2> && AffineMdspecLike<M> && uni20::detail::StorageSpanMapping<typename M::mapping_type> &&
-    is_supported_cuda_mdspan<M> && std::same_as<typename M::value_type, S> &&
-    std::convertible_to<typename M::data_descriptor_type, cuda::CudaBufferView<S const>>;
-
 template <class C, class S, class A, class B>
 concept GemmOperands =
-    supports_elementwise_arithmetic<S> && GemmMatrix<C, S> && is_raw_mutable_cuda_mdspec<C> && MutableMdspecLike<C> &&
-    std::same_as<typename C::data_descriptor_type, cuda::CudaBufferView<S>> && GemmMatrix<A, S> && GemmMatrix<B, S>;
-
-template <class M> GemmStrides gemm_strides(M const& matrix)
-{
-  // A singleton axis never contributes to the physical index.
-  return {static_cast<std::ptrdiff_t>(matrix.mapping()(0, 0)),
-          matrix.extent(0) > 1 ? static_cast<std::ptrdiff_t>(matrix.stride(0)) : 0,
-          matrix.extent(1) > 1 ? static_cast<std::ptrdiff_t>(matrix.stride(1)) : 0};
-}
+    supports_elementwise_arithmetic<S> && AffineInput<C, S, 2> && is_raw_mutable_cuda_mdspec<C> &&
+    MutableMdspecLike<C> && std::same_as<typename C::data_descriptor_type, cuda::CudaBufferView<S>> &&
+    AffineInput<A, S, 2> && AffineInput<B, S, 2>;
 
 // Return whether a physical offset from the lowest addressed element belongs
 // to a strided rectangle. Reversing an axis preserves its set of addresses.

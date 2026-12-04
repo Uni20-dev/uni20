@@ -135,7 +135,7 @@ UNI20_HOST_DEVICE constexpr void accumulate_norm(NormPartial& partial, double ma
 /// \details Combines the three ranges as the reference BLAS `dnrm2` does.
 ///          Small values are ignored when any big value is present, because
 ///          their squares cannot change the result.
-[[nodiscard]] inline double finish_norm(NormPartial partial)
+[[nodiscard]] UNI20_HOST_DEVICE inline double finish_norm(NormPartial partial)
 {
   double scale = 1.0;
   double sum_of_squares = partial.medium;

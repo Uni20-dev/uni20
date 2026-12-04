@@ -6,6 +6,12 @@
  * \brief Fixed-output Tensor GEMV front end.
  */
 
+#include <uni20/config.hpp>
+
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/backends/cuda/contract.hpp>
+#endif
+
 #include <uni20/linalg/backends/cpu/gemv.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>

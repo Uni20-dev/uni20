@@ -1,3 +1,4 @@
+#include "matrix_kernels.hpp"
 #include "reduction_kernels.hpp"
 
 #include <uni20/backend/cuda/cuda_error.hpp>
@@ -174,7 +175,72 @@ void launch_unary(Real const* input, Plan const& plan, Partial* partials, cudaSt
   uni20::cuda::check(cudaGetLastError(), operation_name, device);
 }
 
+// A single block finishes the reference reduction directly in device output.
+// Each row or column sum has one owner, so its order is independent of scheduling.
+template <class R, std::size_t Components>
+__global__ void matrix_norm_kernel(MatrixLayout m, R const* input, R* out, MatrixNorm kind)
+{
+  auto element = [&](std::ptrdiff_t i, std::ptrdiff_t j) {
+    return element_components<Components>(input, m.strides(i, j));
+  };
+  if (kind == MatrixNorm::Frobenius)
+  {
+    __shared__ NormPartial shared[reduction_threads];
+    NormPartial local{};
+    for (std::ptrdiff_t n = threadIdx.x; n < m.rows * m.columns; n += blockDim.x)
+    {
+      auto p = element(n % m.rows, n / m.rows);
+      for (std::size_t c = 0; c < Components; ++c)
+        accumulate_norm(local, fabs(static_cast<double>(p[c])));
+    }
+    reduce_block(shared, local);
+    if (threadIdx.x == 0) *out = static_cast<R>(finish_norm(shared[0]));
+    return;
+  }
+  auto magnitude = [&](std::ptrdiff_t i, std::ptrdiff_t j) {
+    auto p = element(i, j);
+    if constexpr (Components == 1)
+      return fabs(static_cast<double>(p[0]));
+    else
+      return ::hypot(static_cast<double>(p[0]), static_cast<double>(p[1]));
+  };
+  __shared__ MaximumPartial shared[reduction_threads];
+  MaximumPartial local{};
+  if (kind == MatrixNorm::MaxAbs)
+  {
+    for (std::ptrdiff_t n = threadIdx.x; n < m.rows * m.columns; n += blockDim.x)
+      local = combine(local, MaximumPartial{magnitude(n % m.rows, n / m.rows)});
+  }
+  else
+  {
+    bool by_column = kind == MatrixNorm::One;
+    auto lines = by_column ? m.columns : m.rows, length = by_column ? m.rows : m.columns;
+    for (std::ptrdiff_t i = threadIdx.x; i < lines; i += blockDim.x)
+    {
+      SumComponent sum{};
+      for (std::ptrdiff_t j = 0; j < length; ++j)
+        accumulate_sum(sum, by_column ? magnitude(j, i) : magnitude(i, j));
+      local = combine(local, MaximumPartial{sum.sum + sum.correction});
+    }
+  }
+  reduce_block(shared, local);
+  if (threadIdx.x == 0) *out = static_cast<R>(shared[0].value);
+}
 } // namespace
+
+template <class R, std::size_t Components>
+void enqueue_matrix_norm(MatrixLayout layout, R const* input, R* out, MatrixNorm kind, cudaStream_t stream, int device)
+{
+  matrix_norm_kernel<R, Components><<<1, reduction_threads, 0, stream>>>(layout, input, out, kind);
+  cuda::check(cudaGetLastError(), "launch CUDA reference matrix norm", device);
+}
+#define UNI20_MATRIX_NORM(R, N)                                                                                        \
+  template void enqueue_matrix_norm<R, N>(MatrixLayout, R const*, R*, MatrixNorm, cudaStream_t, int)
+UNI20_MATRIX_NORM(float, 1);
+UNI20_MATRIX_NORM(float, 2);
+UNI20_MATRIX_NORM(double, 1);
+UNI20_MATRIX_NORM(double, 2);
+#undef UNI20_MATRIX_NORM
 
 template <class Real, std::size_t Components, class Plan>
 void enqueue_norm_partials(Real const* input, Plan const& plan, NormPartial* partials, cudaStream_t stream, int device)
