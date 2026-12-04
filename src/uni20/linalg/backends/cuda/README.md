@@ -68,6 +68,10 @@ device. Products and squares accumulate in `double`; the norm keeps the
 reference BLAS `dnrm2` small, medium and large sums of squares, so no square
 overflows or underflows.
 
+Full tensor-valued `sum`, `norm`, and `inner_product` use the same block partials.
+The final block writes the scalar on the input device. An empty input gives zero
+and a rank-zero input contributes its one value.
+
 The same planner drives full `sum_host` for real and complex elements and
 `maximum_host` for real elements. The blocks combine their partials in a fixed
 order, and only the final reduction result is copied to host memory. The
