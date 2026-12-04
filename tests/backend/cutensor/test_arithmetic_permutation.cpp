@@ -126,20 +126,20 @@ TEST_F(ArithmeticPermutation, IdentityCoefficientsPreserveBothComponents)
   EXPECT_EQ(try_kernel(CutensorBackend{}, identity, dst, src), KernelAttempt::unsupported_instance);
   std::vector<dispatch_diagnostics::event> events;
   dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
-  auto check = [&](auto operation) {
+  auto check = [&](auto backend, auto operation) {
     fill(output, S{19., -5.});
     events.clear();
     operation();
     ASSERT_FALSE(events.empty());
-    EXPECT_EQ(events.back().selected_backend(), "cuda_tiling");
+    EXPECT_EQ(events.back().selected_backend(), backend.name);
     auto got = to_host(output);
     for (int i = 0; i < 2; ++i)
       for (int j = 0; j < 3; ++j)
         EXPECT_EQ((std::bit_cast<Bits>(got[j, i])), (std::bit_cast<Bits>(input[i, j])));
   };
-  check([&] { assign_transform(output, scale{1.}, view); });
-  check([&] { transform_inplace(output, identity.function, view); });
-  check([&] { copy(output, view); });
+  check(CudaTilingBackend{}, [&] { assign_transform(output, scale{1.}, view); });
+  check(CudaTilingBackend{}, [&] { transform_inplace(output, identity.function, view); });
+  check(CudaReferenceBackend{}, [&] { copy(output, view); });
 }
 
 template <class S> class ComplexArithmeticPermutation : public ArithmeticPermutation {};
