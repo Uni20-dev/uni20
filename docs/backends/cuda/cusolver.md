@@ -1,10 +1,11 @@
 # CUDA/cuSOLVER Architecture Notes
 
-**Status:** the first native Tensor backend is implemented. It provides a
-blocking real `float`/`double` exact SVD for tall column-major CUDA matrices,
-blocking real and complex singular values, real symmetric eigensystems, and
-a device-resident BlockTensor sector bridge used by the first CUDA two-site
-DMRG sweep path.
+With cuSOLVER, `svd(matrix, options)` computes a blocking exact SVD for tall,
+square, and wide CUDA matrices with real or complex fp32/fp64 elements.
+`singular_values(matrix)` returns the real singular values on the input device.
+The backend solves real symmetric and complex Hermitian eigenproblems at both precisions.
+The CUDA two-site DMRG sweep uses a device-resident BlockTensor sector bridge
+for real fp32/fp64 tensors.
 
 The generic host-execution and dispatch contract is defined in
 [CUDA Kernel Dispatch and Device Scheduling](kernel_dispatch.md). This note
