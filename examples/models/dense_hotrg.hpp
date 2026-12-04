@@ -15,10 +15,9 @@
 //
 // The kernel is the step ALONG y; the step along x is the kernel on the axis-exchanged tensor.
 //
-// `contract` never packs an operand, so every contraction below is written as a matrix product
-// -- the surviving group leading or trailing, the summed group adjacent on both operands --
-// which is what reaches GEMM.  Every regrouping in between is a `permute<>` view materialized
-// as a column-major tensor (`detail::permuted`).
+// The contractions lower to GEMM. In the middle of the update, fixing the retained
+// isometry index gives a batch of matrix products that share the lower site tensor.
+// Other required regroupings materialize a permuted view in column-major storage.
 //
 // The step is written once for two places: host tensors of any real scalar type, and, in a build
 // with the CUDA, cuBLAS and cuSOLVER backends, CUDA tensors of float or double (`host_place`,
@@ -591,7 +590,8 @@ template <class Tensor4> [[nodiscard]] inline auto gram_y(Tensor4 const& t)
 // in the order ((Tu U) Td) U: chi^6, chi^7, chi^6 in time and chi^5 in memory.  U is real, so
 // the U^dagger of the left pair is U itself.
 template <class Tensor4, class Tensor3>
-[[nodiscard]] inline auto apply_isometry(Tensor4 const& upper, Tensor4 const& lower, Tensor3 const& iso)
+[[nodiscard]] inline auto apply_isometry(Tensor4 const& upper, Tensor4 const& lower, Tensor3 const& iso,
+                                         axis along = axis::y)
 {
   using R = typename Tensor4::value_type;
   auto const place = place_of(upper);
@@ -603,27 +603,26 @@ template <class Tensor4, class Tensor3>
   using std::array;
 
   auto const tu = detail::permuted<0, 2, 3, 1>(upper, p); // [u, r1, s, l1]
-  auto const td = detail::permuted<1, 0, 2, 3>(lower, p); // [l2, s, r2, d]
 
-  // H2[u, r1, k1, r2, d] = sum_{l2, s} H1 Td.  The scopes keep at most two chi^5 buffers alive
-  // at a time.  Each contraction output is written by a beta = 0 contraction before it is read.
+  // Keep H1 in its contraction output order. At fixed k1, (u,r1) are the rows,
+  // (s,l2) the contracted columns, and the same lower tensor supplies every RHS.
   auto const second = [&] {
-    // H1[u, r1, s, l2, k1] = sum_{l1} Tu U, regrouped as [u, r1, k1, l2, s]
-    auto const h1 = [&] {
-      auto first = place.template make<R>(p, mu, n, ms, n, k);
-      {
-        detail::lap const timer(spent().contract);
-        uni20::linalg::contract(first, uni20::scalar_at_precision<R>(1, p), tu, iso, array<axis_pair, 1>{{{3, 0}}},
-                                uni20::scalar_at_precision<R>(0, p), p);
-        wait_for(first);
-      }
-      return detail::permuted<0, 1, 4, 3, 2>(first, p);
-    }();
-    auto held = place.template make<R>(p, mu, n, k, n, md);
+    auto first = place.template make<R>(p, mu, n, ms, n, k); // H1[u,r1,s,l2,k1]
     {
       detail::lap const timer(spent().contract);
-      uni20::linalg::contract(held, uni20::scalar_at_precision<R>(1, p), h1, td, array<axis_pair, 2>{{{3, 0}, {4, 1}}},
+      uni20::linalg::contract(first, uni20::scalar_at_precision<R>(1, p), tu, iso, array<axis_pair, 1>{{{3, 0}}},
                               uni20::scalar_at_precision<R>(0, p), p);
+      wait_for(first);
+    }
+    auto held = place.template make<R>(p, mu, n, k, n, md); // H2[u,r1,k1,r2,d]
+    {
+      detail::lap const timer(spent().contract);
+      using namespace uni20::linalg;
+      auto gemm = select_backend(gemm_op{}, held, first, lower);
+      // Singleton axes may collapse the batch to one direct product.
+      auto strategies = backend_list{DirectGemmContractionBackend{gemm}, LoopedGemmContractionBackend{gemm}};
+      contract(strategies, held, uni20::scalar_at_precision<R>(1, p), first, lower,
+               array<axis_pair, 2>{{{2, 0}, {3, 1}}}, uni20::scalar_at_precision<R>(0, p), p);
       wait_for(held);
     }
     return held;
@@ -638,6 +637,8 @@ template <class Tensor4, class Tensor3>
                             uni20::scalar_at_precision<R>(0, p), p);
     wait_for(third);
   }
+  // Write the physical site order directly, including the x step's exchange back.
+  if (along == axis::x) return detail::permuted<0, 2, 1, 3>(third, p); // [k1, u, d, k2]
   return detail::permuted<2, 0, 3, 1>(third, p); // [u, k1, k2, d]
 }
 
@@ -987,7 +988,7 @@ template <class Tensor4>
 {
   using R = typename Tensor4::value_type;
   auto cut = cut_gram(gram_y(t), D, method, sketch, position);
-  step_result<R, place_type<Tensor4>> result{.T = apply_isometry(t, t, cut.U),
+  step_result<R, place_type<Tensor4>> result{.T = apply_isometry(t, t, cut.U, position.along),
                                              .U = std::move(cut.U),
                                              .S = std::move(cut.S),
                                              .discarded = cut.discarded,
@@ -1015,9 +1016,7 @@ template <class Tensor4>
                                        sketch_options const& sketch = {}, std::uint64_t round = 0)
 {
   if (along == axis::y) return detail::coarse_grain_y(t, D, method, sketch, {round, along});
-  auto result = detail::coarse_grain_y(exchange_axes(t), D, method, sketch, {round, along});
-  result.T = exchange_axes(result.T);
-  return result;
+  return detail::coarse_grain_y(exchange_axes(t), D, method, sketch, {round, along});
 }
 
 // ---------------------------------------------------------------------------------------------

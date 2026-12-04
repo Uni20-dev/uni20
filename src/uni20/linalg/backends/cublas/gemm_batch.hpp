@@ -55,8 +55,14 @@ KernelAttempt try_kernel(CublasBackend, gemm_batch_op batch, C& output, S alpha,
   auto const& plan = preparation.plan;
   if (!kernel_attempt_succeeded(preparation.attempt) || !plan.has_work) return preparation.attempt;
   if (plan.swapped_inputs) std::swap(batch.lhs_stride, batch.rhs_stride);
-  if (plan.inner == 0) batch.lhs_stride = batch.rhs_stride = 0;
   detail::cublas_backend::require_view_covers_batch(plan.output, batch.count, batch.output_stride);
+  if (plan.inner == 0)
+  {
+    if (beta != S{1})
+      detail::cublas_backend::scale_empty_products(plan, beta, plan.resources().streams().acquire(), batch.count,
+                                                   batch.output_stride);
+    return KernelAttempt::success;
+  }
   detail::cublas_backend::require_view_covers_batch(plan.lhs, batch.count, batch.lhs_stride);
   detail::cublas_backend::require_view_covers_batch(plan.rhs, batch.count, batch.rhs_stride);
 
@@ -70,7 +76,7 @@ KernelAttempt try_kernel(CublasBackend, gemm_batch_op batch, C& output, S alpha,
   cuda::ScopedDevice guard(plan.device);
   auto handle = execution.handle().native_handle();
   detail::cublas_backend::with_gemm_access(execution, plan, [&](auto c, auto a, auto b) {
-    if (k > 0 && batch.count > 1 && std::in_range<int>(batch.count))
+    if (batch.count > 1 && std::in_range<int>(batch.count))
     {
       bool const strided = detail::cublas_backend::can_use_strided_batch(batch, plan);
       if (strided || plan.resources().device().capabilities().memory_pools_supported)
