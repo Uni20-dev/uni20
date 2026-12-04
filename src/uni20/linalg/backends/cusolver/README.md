@@ -31,6 +31,9 @@ checks the toolkit capability and returns immediately readable eigenvalues
 and optional device eigenvectors. A strided matrix that ends at its last logical
 element can lack the final padding required by cuSOLVER. These adapters use a
 compact device workspace for each affected matrix and copy back requested vectors.
+Xstedc acquires its output and allocates all workspace before uploading the host
+diagonals. Once the first upload starts, it drains its stream before returning
+or propagating an exception, so callers can immediately reuse pinned spans.
 See the
 [dense provider coverage](../../../../../docs/linalg/dense_blas_lapack_coverage.md).
 

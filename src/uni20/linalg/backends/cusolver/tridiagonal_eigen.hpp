@@ -45,12 +45,6 @@ KernelAttempt try_kernel(CusolverBackend, symmetric_tridiagonal_eigen_op op, std
   bool pools = resources.device().capabilities().memory_pools_supported;
   auto params = make_parameters(device);
   StreamAllocation<R> d(stream, n, pools), e(stream, std::max<std::size_t>(1, off.size()), pools);
-  cuda::check(
-      cudaMemcpyAsync(d.data(), diagonal.data(), diagonal.size_bytes(), cudaMemcpyHostToDevice, stream.native_handle()),
-      "upload tridiagonal diagonal", device);
-  if (!off.empty())
-    cuda::check(cudaMemcpyAsync(e.data(), off.data(), off.size_bytes(), cudaMemcpyHostToDevice, stream.native_handle()),
-                "upload tridiagonal subdiagonal", device);
   std::optional<cuda::WriteAccess<R>> vw;
   R* z = nullptr;
   if (vd)
@@ -71,17 +65,37 @@ KernelAttempt try_kernel(CusolverBackend, symmetric_tridiagonal_eigen_op op, std
   StreamAllocation<std::byte> scratch(stream, db, pools);
   StreamAllocation<int> info(stream, 1, pools);
   std::vector<std::byte> host(hb);
-  cusolver::check(cusolverDnXstedc(handle, params.get(), comp, n, type, d.data(), e.data(), type, provider_z, ld, type,
-                                   scratch.data(), db, host.data(), hb, info.data()),
-                  "Xstedc", device);
-  int code = read_scalar(info.data(), stream);
-  ERROR_IF(code < 0, "cuSOLVER Xstedc reported an invalid argument", code);
-  ERROR_IF(code > 0, "cuSOLVER Xstedc failed to converge", code);
-  if (stage_z) copy_square(z, vd->leading_dimension, provider_z, ld, n, stream);
-  cuda::check(
-      cudaMemcpyAsync(diagonal.data(), d.data(), diagonal.size_bytes(), cudaMemcpyDeviceToHost, stream.native_handle()),
-      "copy tridiagonal eigenvalues", device);
-  stream.synchronize();
+  int code{};
+  // CUDA may still be reading pinned caller storage if a later upload or provider call throws.
+  // Keep the spans, host workspace and diagnostic alive until this stream has drained.
+  try
+  {
+    cuda::check(cudaMemcpyAsync(d.data(), diagonal.data(), diagonal.size_bytes(), cudaMemcpyHostToDevice,
+                                stream.native_handle()),
+                "upload tridiagonal diagonal", device);
+    if (!off.empty())
+      cuda::check(
+          cudaMemcpyAsync(e.data(), off.data(), off.size_bytes(), cudaMemcpyHostToDevice, stream.native_handle()),
+          "upload tridiagonal subdiagonal", device);
+    cusolver::check(cusolverDnXstedc(handle, params.get(), comp, n, type, d.data(), e.data(), type, provider_z, ld,
+                                     type, scratch.data(), db, host.data(), hb, info.data()),
+                    "Xstedc", device);
+    cuda::check(cudaMemcpyAsync(&code, info.data(), sizeof(code), cudaMemcpyDeviceToHost, stream.native_handle()),
+                "read cuSOLVER diagnostic", device);
+    stream.synchronize();
+    ERROR_IF(code < 0, "cuSOLVER Xstedc reported an invalid argument", code);
+    ERROR_IF(code > 0, "cuSOLVER Xstedc failed to converge", code);
+    if (stage_z) copy_square(z, vd->leading_dimension, provider_z, ld, n, stream);
+    cuda::check(cudaMemcpyAsync(diagonal.data(), d.data(), diagonal.size_bytes(), cudaMemcpyDeviceToHost,
+                                stream.native_handle()),
+                "copy tridiagonal eigenvalues", device);
+    stream.synchronize();
+  }
+  catch (...)
+  {
+    cuda::detail::check_cuda_cleanup(cudaStreamSynchronize(stream.native_handle()), "drain Xstedc host memory", device);
+    throw;
+  }
   if (vw) vw->release_after_synchronization();
   return KernelAttempt::success;
 #else

@@ -2,6 +2,7 @@
 #include <array>
 #include <cmath>
 #include <gtest/gtest.h>
+#include <memory>
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
 #include <uni20/linalg/ops/tridiagonal_eigen.hpp>
 #include <uni20/tensor/copy.hpp>
@@ -265,20 +266,25 @@ TYPED_TEST(CusolverTridiagonal, CopiesVectorsIntoATightlyBoundedPaddedView)
   int devices{};
   if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
-  std::array<R, 3> d{1, 2, 3};
-  std::array<R, 2> e{};
+  void* raw{};
+  ASSERT_EQ(cudaMallocHost(&raw, 5 * sizeof(R)), cudaSuccess);
+  std::unique_ptr<R, decltype(&cudaFreeHost)> pinned(static_cast<R*>(raw), cudaFreeHost);
+  std::span<R> d(pinned.get(), 3), e(pinned.get() + 3, 2);
+  std::ranges::copy(std::array<R, 3>{R{3}, R{1}, R{2}}, d.begin());
+  std::ranges::fill(e, R{});
   Tensor<R, 1> initial(15);
   std::fill_n(initial.storage().data(), initial.size(), R{7});
   auto v = to_device(initial, runtime.device_resources(0));
   auto vd = cusolver_test::padded_square(v, 5, 2);
-  ASSERT_EQ(try_kernel(CusolverBackend{}, symmetric_tridiagonal_eigen_op{true}, std::span<R>{d}, std::span<R>{e}, vd),
-            KernelAttempt::success);
+  ASSERT_EQ(try_kernel(CusolverBackend{}, symmetric_tridiagonal_eigen_op{true}, d, e, vd), KernelAttempt::success);
+  EXPECT_TRUE(std::ranges::equal(d, std::array<R, 3>{R{1}, R{2}, R{3}}));
   auto out = to_host(v);
+  std::array<int, 3> const expected_rows{1, 2, 0};
   for (int k = 0; k < 15; ++k)
     if (k < 2 || (k - 2) % 5 >= 3)
       EXPECT_EQ(out[k], R{7});
     else
-      EXPECT_EQ(std::abs(out[k]), R((k - 2) % 5 == (k - 2) / 5));
+      EXPECT_EQ(std::abs(out[k]), R((k - 2) % 5 == expected_rows[(k - 2) / 5]));
 }
 #endif
 } // namespace
