@@ -70,7 +70,9 @@ overflows or underflows.
 
 Full tensor-valued `sum`, `norm`, and `inner_product` use the same block partials.
 The final block writes the scalar on the input device. An empty input gives zero
-and a rank-zero input contributes its one value.
+and a rank-zero input contributes its one value. A rank-zero sum copies the
+scalar bit for bit, using the destination view's logical origin. Async
+device-result reductions acquire the execution stream through the scheduler.
 
 The same planner drives full `sum_host` for real and complex elements and
 `maximum_host` for real elements. The blocks combine their partials in a fixed
