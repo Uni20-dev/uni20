@@ -213,6 +213,18 @@ TEST(LuCondition, OverflowingNormDoesNotInvalidateFactors)
 }
 
 #if UNI20_HAS_MPLAPACK_MPREAL
+TEST(RankAwarePrecision, AlternatingProbeRoundsEachIndexAtLowPrecision)
+{
+  auto p = Precision::bits(4);
+  DenseMatrix<mpreal> x(65, 1, p);
+  condition_detail::set_probe(x, condition_detail::Probe::alternating, mpreal(1, p), 0);
+  for (int i = 0; i < 65; ++i)
+  {
+    auto value = mpreal(1, p) + mpreal(i, p) / mpreal(64, p);
+    EXPECT_EQ((x[i, 0]), i % 2 ? -value : value);
+  }
+}
+
 TEST(RankAwarePrecision, ExactInputsAndConversionBoundary)
 {
   auto p = Precision::bits(128), q = Precision::bits(256);
