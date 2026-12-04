@@ -81,6 +81,10 @@ if(UNI20_TEST_DEVELOPER_TARGETS)
   list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_BINARY_DIR}/modules")
 endif()
 if(UNI20_TEST_PYTHON)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    # The parent permits undefined feature switches in its own and vendor sources.
+    add_compile_options(-Wno-undef)
+  endif()
   set(UNI20_BUILD_TESTS ON CACHE BOOL "" FORCE)
   set(UNI20_BUILD_PYTHON ON CACHE BOOL "" FORCE)
 endif()
@@ -178,6 +182,17 @@ if(UNI20_TEST_DEVELOPER_TARGETS)
 endif()
 
 add_executable(uni20_consumer main.cpp)
+if(UNI20_TEST_PYTHON AND UNI20_TBB_SOURCE STREQUAL "fetched" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  # Compile a vendor-style optional macro in both the fetched library and its
+  # parent consumer. Only Uni20's own targets should enable -Wundef.
+  set(probe "${CMAKE_CURRENT_BINARY_DIR}/optional_macro.cpp")
+  file(WRITE "${probe}" "#if OPTIONAL_VENDOR_FEATURE\n#error Unexpected fixture feature\n#endif\n")
+  target_sources(tbb PRIVATE "${probe}")
+  target_sources(uni20_consumer PRIVATE "${probe}")
+  # Build the vendor probe even when the consumer has no oneTBB link dependency.
+  add_dependencies(uni20_consumer tbb)
+  set_source_files_properties("${probe}" TARGET_DIRECTORY tbb uni20_consumer PROPERTIES COMPILE_OPTIONS -Werror)
+endif()
 # This particular parent target also uses headers, even though the parent has
 # enabled scanning for any other targets it creates.
 set_property(TARGET uni20_consumer PROPERTY CXX_SCAN_FOR_MODULES OFF)

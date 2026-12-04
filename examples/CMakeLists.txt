@@ -1,3 +1,5 @@
+add_compile_options(${UNI20_PRIVATE_UNDEF_OPTIONS})
+
 function(uni20_add_example target source)
   add_executable(${target} ${source})
   target_link_libraries(${target} PRIVATE ${ARGN})

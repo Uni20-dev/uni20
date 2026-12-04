@@ -1,5 +1,6 @@
 #pragma once
 
+#include <uni20/config.hpp>
 #include <uni20/mdspan/format.hpp>
 
 #include <fmt/chrono.h>
@@ -1640,7 +1641,7 @@ inline uni20::presentation::output_policy diagnostic_presentation_policy(Formatt
   return policy;
 }
 
-#if TRACE_HAS_STACKTRACE
+#if UNI20_HAS_STACKTRACE
 inline uni20::presentation::stacktrace_format_options stacktrace_presentation_options(FormattingOptions const& opts)
 {
   return uni20::presentation::stacktrace_format_options{
@@ -1656,7 +1657,7 @@ inline uni20::presentation::stacktrace_format_options stacktrace_presentation_op
 
 inline void emit_stacktrace(FormattingOptions& opts, std::string_view style_kind, std::size_t skip_frames)
 {
-#if TRACE_HAS_STACKTRACE
+#if UNI20_HAS_STACKTRACE
   uni20::presentation::styled_text heading;
   opts.append_style(heading, "Stacktrace:", std::string(style_kind));
   heading.append("\n");
@@ -2102,7 +2103,7 @@ inline void append_diagnostic_context(uni20::presentation::styled_text& text, Fo
     text.append("\n");
   }
 
-#if TRACE_HAS_STACKTRACE
+#if UNI20_HAS_STACKTRACE
   if (error.stacktrace().has_value())
   {
     opts.append_style(text, "Stacktrace:", "ERROR");
@@ -2189,7 +2190,7 @@ template <class Exception>
   if constexpr (std::derived_from<error_type, uni20::diagnostic_error>)
   {
     error.set_source_location(where);
-#if TRACE_HAS_STACKTRACE
+#if UNI20_HAS_STACKTRACE
     error.set_stacktrace(std::stacktrace::current(1));
 #endif
   }
@@ -2198,7 +2199,7 @@ template <class Exception>
   if (opts.errors_abort())
   {
     auto text = detail::raised_error_text(opts, error, where);
-#if TRACE_HAS_STACKTRACE
+#if UNI20_HAS_STACKTRACE
     if constexpr (std::derived_from<error_type, uni20::diagnostic_error> && detail::HasDiagnosticReport<error_type>)
     {
       if (error.stacktrace().has_value())

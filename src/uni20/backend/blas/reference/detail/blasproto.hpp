@@ -29,17 +29,15 @@
 /// | COMPLEX          | `c`        | `complex64`    | `float32`      | `1`            |
 /// | COMPLEX*16       | `z`        | `complex128`   | `float64`      | `1`            |
 
+#include <uni20/config.hpp>
+
 #ifndef BLASCHAR
 #error "BLASCHAR must be defined before including blasproto.hpp"
-#endif
-
-#ifndef BLASTYPE
+#elif !defined(BLASTYPE)
 #error "BLASTYPE must be defined before including blasproto.hpp"
-#endif
-
-#ifndef BLASCOMPLEX
+#elif !defined(BLASCOMPLEX)
 #error "BLASCOMPLEX must be defined before including blasproto.hpp"
-#endif
+#else
 
 // Concatenation helpers
 /// \brief Internal macro that concatenates two tokens without macro expansion on \p x.
@@ -242,3 +240,5 @@ inline void syr2k(char uplo, char trans, blas_int n, blas_int k, BLASTYPE alpha,
 #undef UNI20_INTERNAL_BLAS_FN
 
 /// \}
+
+#endif // required instantiation macros

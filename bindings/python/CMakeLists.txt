@@ -56,6 +56,7 @@ endif()
 
 target_compile_options(
   uni20_python PRIVATE
+    ${UNI20_PRIVATE_UNDEF_OPTIONS}
     ${NB_WARNING_FLAGS}
 )
 
