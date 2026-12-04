@@ -1,4 +1,7 @@
 #include "operations.hpp"
+#if UNI20_HAS_BLIS_COPYM
+#include "copym_call.hpp"
+#endif
 #include <blis.h>
 #include <cstddef>
 #include <type_traits>
@@ -25,6 +28,23 @@ UNI20_BLIS_ROUTINES(double, double, d, syrk, syr2k);
 UNI20_BLIS_ROUTINES(complex<float>, scomplex, c, herk, her2k);
 UNI20_BLIS_ROUTINES(complex<double>, dcomplex, z, herk, her2k);
 #undef UNI20_BLIS_ROUTINES
+
+// Select the probed typed entry point by the vendor scalar type.
+#define UNI20_BLIS_TYPED_OVERLOAD(T, P, FN)                                                                            \
+  constexpr auto FN(T*) { return &bli_##P##FN; }
+#define UNI20_BLIS_TYPED(FN)                                                                                           \
+  UNI20_BLIS_TYPED_OVERLOAD(float, s, FN)                                                                              \
+  UNI20_BLIS_TYPED_OVERLOAD(double, d, FN)                                                                             \
+  UNI20_BLIS_TYPED_OVERLOAD(scomplex, c, FN)                                                                           \
+  UNI20_BLIS_TYPED_OVERLOAD(dcomplex, z, FN)
+#if UNI20_HAS_BLIS_GEMM
+UNI20_BLIS_TYPED(gemm)
+#endif
+#if UNI20_HAS_BLIS_COPYM
+UNI20_BLIS_TYPED(copym)
+#endif
+#undef UNI20_BLIS_TYPED
+#undef UNI20_BLIS_TYPED_OVERLOAD
 
 template <class T> auto native(T const* p)
 {
@@ -73,6 +93,27 @@ void Operations<T>::gemm(int threads, char ta, char tb, blas_int m, blas_int n, 
   Routines<T>::gemm(transpose(ta), transpose(tb), m, n, k, native(&alpha), native(a), 1, lda, native(b), 1, ldb,
                     native(&beta), native(c), 1, ldc, nullptr, &rt);
 }
+
+#if UNI20_HAS_BLIS_GEMM
+template <class T>
+void Operations<T>::strided_gemm(bool conj_a, bool conj_b, blas_int m, blas_int n, blas_int k, T alpha, T const* a,
+                                 blas_int rsa, blas_int csa, T const* b, blas_int rsb, blas_int csb, T beta, T* c,
+                                 blas_int rsc, blas_int csc)
+{
+  detail::serial_provider_call(blis::gemm(native(c)), conj_a ? BLIS_CONJ_NO_TRANSPOSE : BLIS_NO_TRANSPOSE,
+                               conj_b ? BLIS_CONJ_NO_TRANSPOSE : BLIS_NO_TRANSPOSE, m, n, k, native(&alpha), native(a),
+                               rsa, csa, native(b), rsb, csb, native(&beta), native(c), rsc, csc);
+}
+#endif
+
+#if UNI20_HAS_BLIS_COPYM
+template <class T>
+void Operations<T>::copy(blas_int m, blas_int n, T const* a, blas_int rsa, blas_int csa, T* b, blas_int rsb,
+                         blas_int csb)
+{
+  detail::serial_provider_call([&] { call_copym(copym(native(b)), m, n, native(a), rsa, csa, native(b), rsb, csb); });
+}
+#endif
 
 template <class T>
 void Operations<T>::gemv(int threads, char trans, blas_int m, blas_int n, T alpha, T const* a, blas_int lda, T const* x,

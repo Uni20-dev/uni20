@@ -3,6 +3,8 @@
 #include <uni20/linalg/async/copy.hpp>
 #include <uni20/linalg/async/reductions.hpp>
 #include <uni20/linalg/backends/cuda/reductions.hpp>
+#include <uni20/mdspan/layout_signed_stride.hpp>
+#include <uni20/tensor/async.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/copy_into.hpp>
 #include <uni20/tensor/mdspec_tensor_view.hpp>
@@ -244,6 +246,152 @@ TEST_F(CudaReductionTest, AsyncSumsSuspendUntilOneStreamIsAvailable)
     EXPECT_EQ(first_reader.get_wait(scheduler), 5);
     EXPECT_EQ(second_reader.get_wait(scheduler), 5);
   }
+}
+
+TEST_F(CudaReductionTest, DeviceScalarReductionsSuspendUntilTheOnlyStreamIsAvailable)
+{
+  using namespace uni20;
+  linalg::CudaReferenceBackend backend;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  async::DebugCudaScheduler scheduler(uni20::cuda::Device::get(0));
+  async::ScopedScheduler scoped(&scheduler);
+  Tensor<double, 1> host(2);
+  host[0] = 3;
+  host[1] = 4;
+  async::Async<CudaTensor<double, 1>> input = to_device(host, 0);
+  ScalarTensor<double> scalar;
+  scalar[] = -0.;
+  async::Async<CudaTensor<double, 0>> scalar_input = to_device(scalar, 0);
+  auto make_output = [&] {
+    return CudaTensor<double, 0>(uninitialized, runtime.device_resources(0), extents<index_type>{});
+  };
+  async::Async<CudaTensor<double, 0>> total = make_output(), magnitude = make_output(), dot = make_output(),
+                                      copied = make_output();
+
+  auto norm_alias = async::permute<>(magnitude);
+  auto held = runtime.device_resources(0).streams().acquire();
+  sum(backend, total, input);
+  norm(backend, norm_alias, input);
+  inner_product(backend, dot, input, input);
+  sum(backend, copied, scalar_input);
+  auto fresh_norm = norm(backend, input);
+  auto fresh_dot = inner_product(backend, input, input);
+  scheduler.run_all(async::ExternalWaitPolicy::allow);
+  EXPECT_EQ(scheduler.external_waits(), 6U);
+  held = {};
+  EXPECT_EQ(to_host(total.get_wait(scheduler))[], 7.);
+  EXPECT_EQ(to_host(magnitude.get_wait(scheduler))[], 5.);
+  EXPECT_EQ(to_host(dot.get_wait(scheduler))[], 25.);
+  EXPECT_EQ(bits(to_host(copied.get_wait(scheduler))[]), bits(-0.));
+  EXPECT_EQ(to_host(fresh_norm.get_wait(scheduler))[], 5.);
+  EXPECT_EQ(to_host(fresh_dot.get_wait(scheduler))[], 25.);
+}
+
+TEST_F(CudaReductionTest, EmptyAxisSumSuspendsUntilTheOnlyStreamIsAvailable)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  async::DebugCudaScheduler scheduler(uni20::cuda::Device::get(0));
+  async::ScopedScheduler scoped(&scheduler);
+  Tensor<double, 2> host(2, 3);
+  fill_test_values(host, 42);
+  async::Async<CudaTensor<double, 2>> output = to_device(host, 0);
+  async::Async<CudaTensor<double, 3>> input = to_device(Tensor<double, 3>(2, 0, 3), 0);
+  async::Async<CudaTensor<double, 2>> empty_output = to_device(Tensor<double, 2>(0, 3), 0);
+
+  auto held = runtime.device_resources(0).streams().acquire();
+  sum(linalg::CudaReferenceBackend{}, output, input, 1);
+  sum(linalg::CudaReferenceBackend{}, empty_output, input, 0);
+  auto filled = output.read();
+  auto empty = empty_output.read();
+  scheduler.run_all(async::ExternalWaitPolicy::allow);
+  EXPECT_FALSE(filled.await_ready());
+  EXPECT_TRUE(empty.await_ready());
+  EXPECT_EQ(scheduler.external_waits(), 1U);
+  held = {};
+  auto result = to_host(filled.get_wait(scheduler));
+  for (index_type i = 0; i < 2; ++i)
+    for (index_type j = 0; j < 3; ++j)
+      EXPECT_EQ((result[i, j]), 0.);
+}
+
+TEST_F(CudaReductionTest, SumOverNoAxesSuspendsUntilTheOnlyStreamIsAvailable)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  async::DebugCudaScheduler scheduler(uni20::cuda::Device::get(0));
+  async::ScopedScheduler scoped(&scheduler);
+  Tensor<double, 2> host(2, 3);
+  fill_test_values(host, 42);
+  host[0, 0] = -0.;
+  async::Async<CudaTensor<double, 2>> input = to_device(host, 0);
+  async::Async<CudaTensor<double, 2>> output = to_device(Tensor<double, 2>(2, 3), 0);
+
+  auto held = runtime.device_resources(0).streams().acquire();
+  // The public sum with no axis arguments requests a full reduction. Exercise an explicit empty axis list.
+  uni20::detail::schedule_async_sum(linalg::CudaReferenceBackend{}, output, input, linalg::make_reduction_axes<2>());
+  auto copied = output.read();
+  scheduler.run_all(async::ExternalWaitPolicy::allow);
+  EXPECT_FALSE(copied.await_ready());
+  EXPECT_EQ(scheduler.external_waits(), 1U);
+  held = {};
+  auto result = to_host(copied.get_wait(scheduler));
+  for (index_type i = 0; i < 2; ++i)
+    for (index_type j = 0; j < 3; ++j)
+      EXPECT_EQ(bits(result[i, j]), bits(host[i, j]));
+}
+
+TEST_F(CudaReductionTest, FreshExplicitAsyncScalarReductionsAllocateOnTheOperandDevice)
+{
+  using namespace uni20;
+  if (device_count_ < 2) GTEST_SKIP() << "requires two CUDA devices";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0, 1}, .default_device = 0, .streams_per_device = 1});
+  uni20::cuda::ScopedDevice current(0);
+  async::DebugCudaScheduler scheduler(uni20::cuda::Device::get(1));
+  async::ScopedScheduler scoped(&scheduler);
+  Tensor<double, 1> host(2);
+  host[0] = 3;
+  host[1] = 4;
+  async::Async<CudaTensor<double, 1>> input = to_device(host, 1);
+  async::Async<CudaTensor<double, 0>> magnitude, dot;
+  linalg::CudaReferenceBackend backend;
+  norm(backend, magnitude, input);
+  inner_product(backend, dot, input, input);
+  auto const& n = magnitude.get_wait(scheduler);
+  auto const& d = dot.get_wait(scheduler);
+  EXPECT_EQ(n.storage().device().ordinal(), 1);
+  EXPECT_EQ(d.storage().device().ordinal(), 1);
+  EXPECT_EQ(to_host(n)[], 5.);
+  EXPECT_EQ(to_host(d)[], 25.);
+}
+
+TEST_F(CudaReductionTest, RankZeroSumCopiesIntoASignedStrideScalarView)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  ScalarTensor<double> scalar;
+  scalar[] = -0.;
+  auto const input = to_device(scalar, 0);
+  Tensor<double, 1> host(3);
+  host[0] = 10.;
+  host[1] = 20.;
+  host[2] = 30.;
+  auto backing = to_device(host, 0);
+  auto scalar_at_one = [](auto base) {
+    using Base = decltype(base);
+    using E = extents<index_type>;
+    using Spec = mdspec<typename Base::element_type, E, layout_signed_stride, typename Base::accessor_type,
+                        typename Base::data_descriptor_type>;
+    return Spec{base.data_descriptor().offset_by(1), typename Spec::mapping_type{}, base.accessor()};
+  };
+  auto mutable_spec = scalar_at_one(backing.mdspec());
+  auto const_spec = scalar_at_one(std::as_const(backing).mdspec());
+  MdspecTensorView<decltype(mutable_spec), decltype(const_spec), CudaStorage> dest{mutable_spec, const_spec};
+  sum(linalg::CudaReferenceBackend{}, dest, input);
+  auto result = to_host(backing);
+  EXPECT_EQ(result[0], 10.);
+  EXPECT_EQ(bits(result[1]), bits(-0.));
+  EXPECT_EQ(result[2], 30.);
 }
 
 TEST_F(CudaReductionTest, FreshCopyAndHostReductionsSuspendOnOneStream)
@@ -674,4 +822,45 @@ TEST_F(CudaReductionTest, EmptyOperandsReduceToZero)
   EXPECT_EQ(uni20::inner_product_host(empty, empty), 0.0);
 }
 
+TEST_F(CudaReductionTest, DeviceScalarResultsUseTheInputDeviceAndMatchHostReductions)
+{
+  using namespace uni20;
+  linalg::CudaReferenceBackend backend;
+  int device = device_count_ - 1;
+  auto runtime = uni20::cuda::initialize(
+      {.device_ordinals = device ? std::vector{0, device} : std::vector{0}, .streams_per_device = 1});
+  uni20::cuda::ScopedDevice current(0);
+  for (auto rows : {0, 1, 521})
+  {
+    DenseMatrix<cdouble> x(rows, 3), y(rows, 3);
+    for (int j = 0; j < 3; ++j)
+      for (int i = 0; i < rows; ++i)
+      {
+        x[i, j] = cdouble{double(i % 11), double(j - 1)};
+        y[i, j] = cdouble{double(j + 2), double(i % 7 - 1)};
+      }
+    auto a = to_device(x, device), b = to_device(y, device);
+    auto n = norm(backend, a);
+    auto v = inner_product(backend, a, b);
+    auto total = sum(backend, a);
+    EXPECT_EQ(n.storage().device().ordinal(), device);
+    EXPECT_EQ(v.storage().device().ordinal(), device);
+    EXPECT_EQ(total.storage().device().ordinal(), device);
+    EXPECT_EQ(to_host(n)[], norm_host(backend, a));
+    EXPECT_EQ(to_host(v)[], inner_product_host(x, y));
+    EXPECT_EQ(to_host(total)[], sum_host(x));
+  }
+  CudaTensor<double, 3> empty(runtime.device_resources(device), 2, 0, 3);
+  auto empty_slices = to_host(sum(backend, empty, 1));
+  EXPECT_EQ(empty_slices.size(), 6);
+  for (index_type i = 0; i < 2; ++i)
+    for (index_type j = 0; j < 3; ++j)
+      EXPECT_EQ((empty_slices[i, j]), 0.);
+  EXPECT_EQ(sum(backend, empty, 0).size(), 0);
+  ScalarTensor<cdouble> scalar;
+  scalar[] = cdouble{3., 4.};
+  auto alias = to_device(scalar, device);
+  inner_product(backend, alias, alias, alias);
+  EXPECT_EQ(to_host(alias)[], cdouble(25.));
+}
 } // namespace

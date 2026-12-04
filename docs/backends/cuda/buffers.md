@@ -264,8 +264,8 @@ Releasing an access object independently:
 Successful completion publication does not call `cudaStreamSynchronize`. A
 later writer can be acquired as soon as all earlier read objects have released,
 even when their GPU work is still running. The writer's stream waits on the
-published reader completions. If event recording or publication fails during
-cleanup, the implementation synchronizes the retained stream before returning
+published reader completions. If event recording or appending a completion
+to the reader ledger fails during cleanup, the implementation synchronizes the retained stream before returning
 the live token rather than publishing a false dependency.
 
 `AccessCompletion` has the same failure contract. It attempts to record one

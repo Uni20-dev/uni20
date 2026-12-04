@@ -146,16 +146,28 @@ __global__ void __launch_bounds__(reduction_threads)
   if (threadIdx.x == 0) partials[blockIdx.x] = shared[0];
 }
 
-template <class Partial>
+template <std::size_t Components = 1, class Partial, class Result>
 __global__ void __launch_bounds__(reduction_threads)
-    combine_partials_kernel(Partial const* partials, std::size_t count, Partial* result)
+    combine_partials_kernel(Partial const* partials, std::size_t count, Result* result)
 {
   __shared__ Partial shared[reduction_threads];
   auto local = initial_partial<Partial>();
   for (std::size_t index = threadIdx.x; index < count; index += reduction_threads)
     local = combine(local, partials[index]);
   reduce_block(shared, local);
-  if (threadIdx.x == 0) result[0] = shared[0];
+  if (threadIdx.x != 0) return;
+  if constexpr (std::is_same_v<Result, Partial>)
+    *result = shared[0];
+  else if constexpr (std::is_same_v<Partial, NormPartial>)
+    *result = static_cast<Result>(finish_norm(shared[0]));
+  else if constexpr (std::is_same_v<Partial, InnerProductPartial>)
+  {
+    result[0] = static_cast<Result>(shared[0].real);
+    if constexpr (Components == 2) result[1] = static_cast<Result>(shared[0].imag);
+  }
+  else
+    for (std::size_t i = 0; i < Components; ++i)
+      result[i] = static_cast<Result>(shared[0].components[i].sum + shared[0].components[i].correction);
 }
 
 template <class Partial>
@@ -170,8 +182,8 @@ template <class Partial, class Real, std::size_t Components, class Plan>
 void launch_unary(Real const* input, Plan const& plan, Partial* partials, cudaStream_t stream, int device,
                   char const* operation_name)
 {
-  unary_partials_kernel<Partial, Real, Components><<<reduction_block_count(plan.element_count), reduction_threads, 0, stream>>>(
-      input, plan, partials);
+  unary_partials_kernel<Partial, Real, Components>
+      <<<reduction_block_count(plan.element_count), reduction_threads, 0, stream>>>(input, plan, partials);
   uni20::cuda::check(cudaGetLastError(), operation_name, device);
 }
 
@@ -245,8 +257,8 @@ UNI20_MATRIX_NORM(double, 2);
 template <class Real, std::size_t Components, class Plan>
 void enqueue_norm_partials(Real const* input, Plan const& plan, NormPartial* partials, cudaStream_t stream, int device)
 {
-  norm_partials_kernel<Real, Components><<<reduction_block_count(plan.element_count), reduction_threads, 0, stream>>>(
-      input, plan, partials);
+  norm_partials_kernel<Real, Components>
+      <<<reduction_block_count(plan.element_count), reduction_threads, 0, stream>>>(input, plan, partials);
   uni20::cuda::check(cudaGetLastError(), "launch CUDA reference norm", device);
 }
 
@@ -261,8 +273,7 @@ void enqueue_inner_product_partials(Real const* lhs, Real const* rhs, Plan const
                                     cudaStream_t stream, int device)
 {
   inner_product_partials_kernel<Real, Components>
-      <<<reduction_block_count(plan.element_count), reduction_threads, 0, stream>>>(
-          lhs, rhs, plan, partials);
+      <<<reduction_block_count(plan.element_count), reduction_threads, 0, stream>>>(lhs, rhs, plan, partials);
   uni20::cuda::check(cudaGetLastError(), "launch CUDA reference inner product", device);
 }
 
@@ -327,4 +338,22 @@ template void enqueue_maximum_partials<double, ReductionPlan64<1>>(double const*
 
 #undef UNI20_CUDA_REFERENCE_REDUCTIONS
 
+template <class Partial, class R, std::size_t Components>
+void enqueue_device_reduction(Partial const* data, std::size_t count, R* out, cudaStream_t stream, int device)
+{
+  combine_partials_kernel<Components><<<1, reduction_threads, 0, stream>>>(data, count, out);
+  uni20::cuda::check(cudaGetLastError(), "finish CUDA tensor reduction", device);
+}
+#define UNI20_DEVICE_REDUCTION(R)                                                                                      \
+  template void enqueue_device_reduction<NormPartial, R, 1>(NormPartial const*, std::size_t, R*, cudaStream_t, int);   \
+  template void enqueue_device_reduction<InnerProductPartial, R, 1>(InnerProductPartial const*, std::size_t, R*,       \
+                                                                    cudaStream_t, int);                                \
+  template void enqueue_device_reduction<InnerProductPartial, R, 2>(InnerProductPartial const*, std::size_t, R*,       \
+                                                                    cudaStream_t, int);                                \
+  template void enqueue_device_reduction<SumPartial<1>, R, 1>(SumPartial<1> const*, std::size_t, R*, cudaStream_t,     \
+                                                              int);                                                    \
+  template void enqueue_device_reduction<SumPartial<2>, R, 2>(SumPartial<2> const*, std::size_t, R*, cudaStream_t, int)
+UNI20_DEVICE_REDUCTION(float);
+UNI20_DEVICE_REDUCTION(double);
+#undef UNI20_DEVICE_REDUCTION
 } // namespace uni20::linalg::detail::cuda_reference

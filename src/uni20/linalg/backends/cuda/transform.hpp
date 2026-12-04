@@ -12,6 +12,7 @@
 #include <uni20/linalg/backends/cuda/elementwise_arithmetic.hpp>
 #include <uni20/linalg/backends/cuda/elementwise_scale.hpp>
 #include <uni20/linalg/backends/cuda/mdspec_traits.hpp>
+#include <uni20/linalg/backends/cuda/reference_job.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -382,20 +383,37 @@ void execute_stateless_unary(UnaryArithmeticPlan<Scalar> const& plan, Function f
   });
 }
 
-template <class Scalar> void execute_fill(FillPlan<Scalar> const& plan, Scalar value)
+template <class Scalar> struct FillJob : ReferenceJob
 {
-  execute_overwrite_transform(plan, [&](Scalar* output, auto const&, cudaStream_t stream, int device) {
-    if constexpr (supports_elementwise_arithmetic<Scalar>)
+    cuda::CudaBufferView<Scalar> output{};
+    LoweredElementwiseFillPlan plan{};
+    Scalar value{};
+
+    void submit(cuda::Stream const& stream) const
     {
-      plan.elementwise_plan.visit([&](auto const& elementwise_plan) {
-        enqueue_elementwise_fill(output, value, elementwise_plan, stream, device);
+      cuda::ScopedDevice guard(stream.device());
+      auto write = output.buffer().write_synchronized_with(stream);
+      auto* dest = write.data() + output.element_offset();
+      plan.visit([&](auto const& slice) {
+        enqueue_elementwise_fill(dest, value, slice, stream.native_handle(), stream.device());
       });
+      cuda::AccessCompletion(stream).release(write);
     }
-    else
-    {
-      PANIC("unsupported scalar reached CUDA reference elementwise fill");
-    }
-  });
+};
+
+template <class Output, class Value> auto prepare_fill_job(Output& output, Value value)
+{
+  auto fill = prepare_fill<Output, Value>(output);
+  FillJob<Value> job;
+  job.attempt = fill.attempt;
+  if (kernel_attempt_succeeded(fill.attempt) && fill.has_work)
+  {
+    job.output = output.data_descriptor();
+    job.resources = &job.output.buffer().resources();
+    job.plan = std::move(fill.elementwise_plan);
+    job.value = value;
+  }
+  return job;
 }
 
 template <class Scalar, class Factor> void execute_scale(ScalePlan<Scalar, Factor> const& plan)
@@ -503,10 +521,8 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<co
 template <class Value, class OutputMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_op<constant<Value>> const& operation, OutputMdspec& output)
 {
-  auto preparation = detail::cuda_reference::prepare_fill<OutputMdspec, Value>(output);
-  if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  detail::cuda_reference::execute_fill(preparation, operation.function.value);
-  return KernelAttempt::success;
+  namespace ref = detail::cuda_reference;
+  return ref::run_reference(ref::prepare_fill_job(output, operation.function.value));
 }
 
 /// \brief Report CUDA eligibility for a registered stateless unary transform.
