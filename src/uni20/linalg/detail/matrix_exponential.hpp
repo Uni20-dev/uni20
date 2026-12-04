@@ -99,14 +99,13 @@ template <class Matrix> void solve_graded_pade_system(Matrix const& denominator,
   {
     // D = V-U and B = 2U commute. Solving D^T Z = B^T avoids pivot-induced
     // fill on graded inputs when the other orientation needs no row swaps.
-    auto transposed = workspace(denominator);
-    copy(transposed, permute<1, 0>(denominator));
-    auto right = lu_factor_with_info(transposed, options);
+    auto right = lu_factor_with_info(permute<1, 0>(denominator), options);
     if (right.factor && !has_row_swaps(*right.factor))
     {
-      copy(transposed, permute<1, 0>(update));
-      lu_solve_inplace(*right.factor, transposed);
-      copy(update, permute<1, 0>(transposed));
+      auto transposed_update = workspace(update);
+      copy(transposed_update, permute<1, 0>(update));
+      lu_solve_inplace(*right.factor, transposed_update);
+      copy(update, permute<1, 0>(transposed_update));
       return;
     }
   }
