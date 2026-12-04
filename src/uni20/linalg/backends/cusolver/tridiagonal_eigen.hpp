@@ -1,6 +1,7 @@
 #pragma once
 #include "generic.hpp"
 #include "host_memory.hpp"
+#include <optional>
 #include <span>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -33,9 +34,13 @@ KernelAttempt try_kernel(CusolverBackend, symmetric_tridiagonal_eigen_op op, std
   }
   if (!n) return KernelAttempt::success;
 #if UNI20_CUSOLVER_HAS_XSTEDC
-  auto vd = op.compute_vectors ? try_matrix_descriptor(vectors) : std::nullopt;
-  if (op.compute_vectors && !vd) return KernelAttempt::unsupported_layout;
-  if (vd) require_descriptor_range(vd->data, required_elements(*vd));
+  std::optional<MatrixDescriptor<R>> vd;
+  if (op.compute_vectors)
+  {
+    vd = try_matrix_descriptor(vectors);
+    if (!vd) return KernelAttempt::unsupported_layout;
+    require_descriptor_range(vd->data, required_elements(*vd));
+  }
   auto vdata = vectors.data_descriptor();
   auto& resources = vdata ? vdata.buffer().resources() : cuda::device_resources();
   int device = resources.device().ordinal();
