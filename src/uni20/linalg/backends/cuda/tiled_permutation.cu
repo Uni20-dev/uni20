@@ -5,6 +5,7 @@
 #include <uni20/linalg/elementwise_functions.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 
 namespace uni20::linalg::detail::cuda_tiling
@@ -113,15 +114,17 @@ __global__ void transpose(unsigned char* dst, std::array<unsigned char const*, N
 template <class P, class Plan, class Apply, std::size_t N>
 __global__ void linear(unsigned char* dst, std::array<unsigned char const*, N> src, std::int64_t byte_stride,
                        uni20::detail::ElementwiseTileAxes<1 + N> axes, Plan outer, std::uint64_t chunks,
-                       std::uint64_t tasks, Apply apply)
+                       std::uint64_t planes, unsigned run_shift, std::uint64_t tasks, Apply apply)
 {
+  unsigned const lanes = 1u << run_shift;
   for (std::uint64_t id = blockIdx.x; id < tasks; id += gridDim.x)
   {
-    auto const j = static_cast<std::int64_t>((id % chunks) * blockDim.x + threadIdx.x);
-    if (j >= axes.column.extent) continue;
-    auto plane = id / chunks;
-    auto offsets = outer.offsets(plane % outer.element_count);
-    auto field = (plane / outer.element_count) * sizeof(P);
+    auto slot = id * (blockDim.x >> run_shift) + (threadIdx.x >> run_shift);
+    auto plane = chunks == 1 ? slot : slot / chunks;
+    auto const j = static_cast<std::int64_t>((chunks == 1 ? 0 : (slot % chunks) * lanes) + (threadIdx.x & (lanes - 1)));
+    if (plane >= planes || j >= axes.column.extent) continue;
+    auto offsets = outer.offsets(plane < outer.element_count ? plane : plane % outer.element_count);
+    auto field = plane < outer.element_count ? 0 : (plane / outer.element_count) * sizeof(P);
     auto offset = [&](std::size_t k) { return (offsets[k] + j * axes.column.strides[k]) * byte_stride; };
     [&]<std::size_t... K>(std::index_sequence<K...>) {
       apply(dst + field + offset(0), load_element<P>(src[K] + field + offset(1 + K))...);
@@ -140,10 +143,14 @@ void launch(void* dst, std::array<unsigned char const*, N> const& inputs, std::s
   if (axes.row.extent == 1)
   {
     constexpr unsigned threads = 256;
-    std::uint64_t const chunks = 1 + (axes.column.extent - 1) / threads;
-    auto const tasks = planes * chunks;
-    linear<P><<<std::min<std::uint64_t>(tasks, 65535), threads, 0, stream>>>(output, inputs, byte_stride, axes, outer,
-                                                                             chunks, tasks, apply);
+    // Pack independent short common-axis runs into one block. Padding to a
+    // power of two lets each lane locate its run with a shift and mask.
+    auto const lanes = std::bit_ceil(static_cast<unsigned>(std::min<std::int64_t>(axes.column.extent, threads)));
+    auto const runs_per_block = threads / lanes;
+    std::uint64_t const chunks = 1 + (axes.column.extent - 1) / lanes;
+    auto const tasks = 1 + (planes * chunks - 1) / runs_per_block;
+    linear<P><<<std::min<std::uint64_t>(tasks, 65535), threads, 0, stream>>>(
+        output, inputs, byte_stride, axes, outer, chunks, planes, std::countr_zero(lanes), tasks, apply);
   }
   else
   {

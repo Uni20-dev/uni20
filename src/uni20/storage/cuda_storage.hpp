@@ -357,16 +357,18 @@ struct CudaStorage
     [[nodiscard]] static constexpr auto backend_selector() noexcept -> backend_selector_type
     {
 #if UNI20_BACKEND_CUSOLVER && UNI20_BACKEND_CUBLAS
-      return backend_selector_type{linalg::CusolverBackend{}, linalg::CublasBackend{}, linalg::CudaTilingBackend{},
+      return backend_selector_type{linalg::CusolverBackend{}, linalg::CublasBackend{},
+                                   linalg::CudaTilingBackend{.use_copy_crossover = true},
                                    linalg::CudaReferenceBackend{}};
 #elif UNI20_BACKEND_CUSOLVER
-      return backend_selector_type{linalg::CusolverBackend{}, linalg::CudaTilingBackend{},
+      return backend_selector_type{linalg::CusolverBackend{}, linalg::CudaTilingBackend{.use_copy_crossover = true},
                                    linalg::CudaReferenceBackend{}};
 #elif UNI20_BACKEND_CUBLAS
-      return backend_selector_type{linalg::CublasBackend{}, linalg::CudaTilingBackend{},
+      return backend_selector_type{linalg::CublasBackend{}, linalg::CudaTilingBackend{.use_copy_crossover = true},
                                    linalg::CudaReferenceBackend{}};
 #else
-      return backend_selector_type{linalg::CudaTilingBackend{}, linalg::CudaReferenceBackend{}};
+      return backend_selector_type{linalg::CudaTilingBackend{.use_copy_crossover = true},
+                                   linalg::CudaReferenceBackend{}};
 #endif
     }
 

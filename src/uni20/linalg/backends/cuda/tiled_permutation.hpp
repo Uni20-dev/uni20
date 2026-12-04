@@ -5,7 +5,7 @@
  * \brief Stream-ordered tiled permutations of affine CUDA buffers.
  */
 
-#include <uni20/linalg/backends/cuda/elementwise_copy.hpp>
+#include <uni20/linalg/backends/cuda/copy.hpp>
 #include <uni20/linalg/backends/cuda/elementwise_scale.hpp>
 #include <uni20/linalg/backends/cuda/mdspec_traits.hpp>
 #include <uni20/linalg/backends/cuda/reference_job.hpp>
@@ -17,6 +17,8 @@
 #include <uni20/mdspan/permutation_axes.hpp>
 #include <uni20/tensor/cuda_access.hpp>
 
+#include <algorithm>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <tuple>
@@ -43,6 +45,7 @@ concept WeightedOperands =
 
 struct Copy
 {
+    bool use_crossover = false;
     template <class S, class P>
     void operator()(S* out, S const* in, TileAxes axes, P const& p, cudaStream_t stream, int device) const
     {
@@ -137,10 +140,28 @@ template <class Out, class In, class Operation> auto prepare(Out& out, In& in, O
     job.attempt = KernelAttempt::unsupported_layout;
     return job;
   }
+  auto const rank = compact.rank();
+  auto const elements = compact.element_count;
   if (!lower_tile_planes(compact, std::array{sizeof(typename In::value_type)}, job.axes, job.outer))
   {
     job.attempt = KernelAttempt::unsupported_layout;
     return job;
+  }
+  auto const& col = job.axes.column;
+  auto const& row = job.axes.row;
+  if constexpr (std::same_as<Operation, Copy> && StridedMdspecLike<Out> && StridedMdspecLike<In>)
+  {
+    // Packed short runs leave inactive lanes for non-power-of-two widths.
+    // Small transposes also underfill the 32 x 32 shared tile.
+    bool const short_run = row.extent == 1 && rank > 1 && col.extent <= 32 &&
+                           (!std::has_single_bit(static_cast<unsigned>(col.extent)) || elements <= 4096);
+    bool const small_tile = row.extent > 1 && std::max(col.extent, row.extent) <= 16;
+    if (op.use_crossover && (short_run || small_tile) && rank <= cuda_reference::elementwise_copy_maximum_rank &&
+        cuda_reference::active_strides_are_positive(out) && cuda_reference::active_strides_are_positive(in))
+    {
+      job.attempt = KernelAttempt::unsupported_instance;
+      return job;
+    }
   }
   auto dest = out.data_descriptor();
   auto source = in.data_descriptor();
@@ -220,9 +241,10 @@ consteval auto kernel_accepts_types(CudaTilingBackend, copy_op const&, Out&, In&
   return kernel_types_maybe;
 }
 
-template <class Out, class In> KernelAttempt try_kernel(CudaTilingBackend, copy_op const&, Out& out, In& in)
+template <class Out, class In> KernelAttempt try_kernel(CudaTilingBackend backend, copy_op const&, Out& out, In& in)
 {
-  return detail::cuda_reference::run_reference(detail::cuda_tiling::prepare(out, in, detail::cuda_tiling::Copy{}));
+  return detail::cuda_reference::run_reference(
+      detail::cuda_tiling::prepare(out, in, detail::cuda_tiling::Copy{backend.use_copy_crossover}));
 }
 
 /// \brief Accept scaled overwrites of affine CUDA views.
