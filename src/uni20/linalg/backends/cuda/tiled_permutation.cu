@@ -67,8 +67,8 @@ template <bool ReadsOutput, class Function> struct Arithmetic
 // One block covers a source-contiguous column of the tile on load and a
 // destination-contiguous row on store. The extra column breaks bank conflicts.
 template <class P, class Plan, class Apply>
-__global__ void transpose(unsigned char* dst, unsigned char const* src, std::size_t bytes, TileAxes axes, Plan outer,
-                          std::uint64_t nx, std::uint64_t ny, std::uint64_t tasks, Apply apply)
+__global__ void transpose(unsigned char* dst, unsigned char const* src, std::int64_t byte_stride, TileAxes axes,
+                          Plan outer, std::uint64_t nx, std::uint64_t ny, std::uint64_t tasks, Apply apply)
 {
   __shared__ P tile[edge][edge + 1];
   for (std::uint64_t id = blockIdx.x; id < tasks; id += gridDim.x)
@@ -84,22 +84,22 @@ __global__ void transpose(unsigned char* dst, unsigned char const* src, std::siz
       if (x + j < axes.columns && y + threadIdx.x < axes.rows)
       {
         auto offset = offsets[1] + (x + j) * axes.src_col + (y + threadIdx.x) * axes.src_row;
-        tile[j][threadIdx.x] = load_element<P>(input + offset * bytes);
+        tile[j][threadIdx.x] = load_element<P>(input + offset * byte_stride);
       }
     __syncthreads();
     for (int i = threadIdx.y; i < edge; i += block_rows)
       if (x + threadIdx.x < axes.columns && y + i < axes.rows)
       {
         auto offset = offsets[0] + (x + threadIdx.x) * axes.dst_col + (y + i) * axes.dst_row;
-        apply(output + offset * bytes, tile[threadIdx.x][i]);
+        apply(output + offset * byte_stride, tile[threadIdx.x][i]);
       }
     __syncthreads();
   }
 }
 
 template <class P, class Plan, class Apply>
-__global__ void linear(unsigned char* dst, unsigned char const* src, std::size_t bytes, TileAxes axes, Plan outer,
-                       std::uint64_t chunks, std::uint64_t tasks, Apply apply)
+__global__ void linear(unsigned char* dst, unsigned char const* src, std::int64_t byte_stride, TileAxes axes,
+                       Plan outer, std::uint64_t chunks, std::uint64_t tasks, Apply apply)
 {
   for (std::uint64_t id = blockIdx.x; id < tasks; id += gridDim.x)
   {
@@ -108,8 +108,8 @@ __global__ void linear(unsigned char* dst, unsigned char const* src, std::size_t
     auto plane = id / chunks;
     auto offsets = outer.offsets(plane % outer.element_count);
     auto field = (plane / outer.element_count) * sizeof(P);
-    P value = load_element<P>(src + (offsets[1] + j * axes.src_col) * bytes + field);
-    apply(dst + (offsets[0] + j * axes.dst_col) * bytes + field, value);
+    P value = load_element<P>(src + (offsets[1] + j * axes.src_col) * byte_stride + field);
+    apply(dst + (offsets[0] + j * axes.dst_col) * byte_stride + field, value);
   }
 }
 
@@ -119,15 +119,15 @@ void launch(void* dst, void const* src, std::size_t fields, TileAxes axes, Plan 
 {
   auto* output = static_cast<unsigned char*>(dst);
   auto const* input = static_cast<unsigned char const*>(src);
-  auto const bytes = fields * sizeof(P);
+  auto const byte_stride = static_cast<std::int64_t>(fields * sizeof(P));
   std::uint64_t const planes = fields * static_cast<std::uint64_t>(outer.element_count);
   if (axes.rows == 1)
   {
     constexpr unsigned threads = 256;
     std::uint64_t const chunks = 1 + (axes.columns - 1) / threads;
     auto const tasks = planes * chunks;
-    linear<P><<<std::min<std::uint64_t>(tasks, 65535), threads, 0, stream>>>(output, input, bytes, axes, outer, chunks,
-                                                                             tasks, apply);
+    linear<P><<<std::min<std::uint64_t>(tasks, 65535), threads, 0, stream>>>(output, input, byte_stride, axes, outer,
+                                                                             chunks, tasks, apply);
   }
   else
   {
@@ -135,7 +135,7 @@ void launch(void* dst, void const* src, std::size_t fields, TileAxes axes, Plan 
     std::uint64_t const ny = 1 + (axes.rows - 1) / edge;
     auto const tasks = planes * nx * ny;
     transpose<P><<<std::min<std::uint64_t>(tasks, 65535), dim3(edge, block_rows), 0, stream>>>(
-        output, input, bytes, axes, outer, nx, ny, tasks, apply);
+        output, input, byte_stride, axes, outer, nx, ny, tasks, apply);
   }
   cuda::check(cudaGetLastError(), "launch tiled CUDA permutation", device);
 }
