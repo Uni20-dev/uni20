@@ -29,7 +29,8 @@ if(UNI20_HAS_MPLAPACK_MPREAL)
   add_test_module(linalg_mpfr SOURCES test_mplapack_mpfr.cpp LIBS uni20_linalg uni20_async TBB::tbb)
 endif()
 
-add_test_module(tiled_permutation SOURCES test_tiled_permutation.cpp LIBS uni20_linalg uni20_async TBB::tbb)
+add_test_module(tiled_static_copy SOURCES test_tiled_static_copy.cpp LIBS uni20_linalg)
+add_test_module(tiled_permutation SOURCES test_tiled_permutation.cpp test_tiled_permutation_semantics.cpp LIBS uni20_linalg uni20_async TBB::tbb)
 
 add_test_module(linalg
   SOURCES
