@@ -2,6 +2,7 @@
 
 #include "eigenvectors.hpp"
 #include "generic.hpp"
+#include "host_memory.hpp"
 #include <span>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -92,24 +93,28 @@ KernelAttempt try_kernel(CusolverBackend, nonsymmetric_eigen_op op, A& a, std::s
                   "Xgeev_bufferSize", device);
   StreamAllocation<std::byte> scratch(stream, db, pools);
   std::vector<std::byte> host(hb);
-  cusolver::check(cusolverDnXgeev(handle, params.get(), CUSOLVER_EIG_MODE_NOVECTOR, job, n, type, ap, lda, wt, w.data(),
-                                  type, nullptr, 1, type, vr, ldvr, type, scratch.data(), db, host.data(), hb,
-                                  info.data()),
-                  "Xgeev", device);
-  int code = read_scalar(info.data(), stream);
-  ERROR_IF(code < 0, "cuSOLVER Xgeev reported an invalid argument", code);
-  ERROR_IF(code > 0, "cuSOLVER Xgeev failed to converge", code);
-  if constexpr (Complex<S>)
-  {
-    if (stage_vr) copy_square(vp, vd->leading_dimension, packed.data(), n, n, stream);
-  }
-  else if (vd)
-    unpack_real_eigenvectors(reinterpret_cast<R*>(vp), vd->leading_dimension, packed.data(),
-                             reinterpret_cast<R const*>(w.data()), n, stream.native_handle(), device);
-  cuda::check(
-      cudaMemcpyAsync(values.data(), w.data(), values.size_bytes(), cudaMemcpyDeviceToHost, stream.native_handle()),
-      "copy cuSOLVER eigenvalues", device);
-  stream.synchronize();
+  int code{};
+  submit_with_host_memory(stream, [&] {
+    cusolver::check(cusolverDnXgeev(handle, params.get(), CUSOLVER_EIG_MODE_NOVECTOR, job, n, type, ap, lda, wt,
+                                    w.data(), type, nullptr, 1, type, vr, ldvr, type, scratch.data(), db, host.data(),
+                                    hb, info.data()),
+                    "Xgeev", device);
+    cuda::check(cudaMemcpyAsync(&code, info.data(), sizeof(code), cudaMemcpyDeviceToHost, stream.native_handle()),
+                "read cuSOLVER diagnostic", device);
+    stream.synchronize();
+    ERROR_IF(code < 0, "cuSOLVER Xgeev reported an invalid argument", code);
+    ERROR_IF(code > 0, "cuSOLVER Xgeev failed to converge", code);
+    if constexpr (Complex<S>)
+    {
+      if (stage_vr) copy_square(vp, vd->leading_dimension, packed.data(), n, n, stream);
+    }
+    else if (vd)
+      unpack_real_eigenvectors(reinterpret_cast<R*>(vp), vd->leading_dimension, packed.data(),
+                               reinterpret_cast<R const*>(w.data()), n, stream.native_handle(), device);
+    cuda::check(
+        cudaMemcpyAsync(values.data(), w.data(), values.size_bytes(), cudaMemcpyDeviceToHost, stream.native_handle()),
+        "copy cuSOLVER eigenvalues", device);
+  });
   aw.release_after_synchronization();
   if (vw) vw->release_after_synchronization();
   return KernelAttempt::success;

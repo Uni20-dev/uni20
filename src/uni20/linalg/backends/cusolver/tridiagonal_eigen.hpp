@@ -1,5 +1,6 @@
 #pragma once
 #include "generic.hpp"
+#include "host_memory.hpp"
 #include <span>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -68,8 +69,7 @@ KernelAttempt try_kernel(CusolverBackend, symmetric_tridiagonal_eigen_op op, std
   int code{};
   // CUDA may still be reading pinned caller storage if a later upload or provider call throws.
   // Keep the spans, host workspace and diagnostic alive until this stream has drained.
-  try
-  {
+  submit_with_host_memory(stream, [&] {
     cuda::check(cudaMemcpyAsync(d.data(), diagonal.data(), diagonal.size_bytes(), cudaMemcpyHostToDevice,
                                 stream.native_handle()),
                 "upload tridiagonal diagonal", device);
@@ -89,13 +89,7 @@ KernelAttempt try_kernel(CusolverBackend, symmetric_tridiagonal_eigen_op op, std
     cuda::check(cudaMemcpyAsync(diagonal.data(), d.data(), diagonal.size_bytes(), cudaMemcpyDeviceToHost,
                                 stream.native_handle()),
                 "copy tridiagonal eigenvalues", device);
-    stream.synchronize();
-  }
-  catch (...)
-  {
-    cuda::detail::check_cuda_cleanup(cudaStreamSynchronize(stream.native_handle()), "drain Xstedc host memory", device);
-    throw;
-  }
+  });
   if (vw) vw->release_after_synchronization();
   return KernelAttempt::success;
 #else
