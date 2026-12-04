@@ -566,6 +566,7 @@ reversed or padded views.
 | `contract`, `gemv` | Each output element accumulates its own products. Contracted axes may be nonadjacent and either input may be conjugated. Zero alpha skips input reads and zero beta skips the old output. |
 | `matrix_norm` | Max-abs, induced one/infinity, and Frobenius norms write a real rank-zero tensor on the input device. One and infinity norms sum mathematical complex magnitudes. Frobenius uses the scaled CUDA sum-of-squares reduction. |
 | `matrix_norm_host` | The explicit host result copies one reduced scalar. |
+| `singular_value_decomposition` with a zero extent | The singular-value vector and reduced bases are empty. Each requested full basis is the identity on its output device. |
 | `set_matrix` | The selected triangle or full rectangle receives the exact diagonal and off-diagonal bit patterns. |
 | `scale_columns` | Same-type forward views use the broadcast multiply kernel. Signed strides or real factors on complex columns use an indexed multiply. A real factor scales the two components independently. |
 
