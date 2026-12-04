@@ -105,6 +105,8 @@ template <native_math::NativeReal R> R exponent_near_root(std::uint64_t n, R x)
   R fraction = 0;
   for (std::size_t i = 0; i < digits.size(); ++i)
     fraction = math::ldexp(fraction + R(product[i]), -16);
+  // The caller requires 0 < x < R(n) <= 2^63. Also, integral is floor(n times
+  // the truncated z0), with z0 < 1. Both integers and their difference fit int64_t.
   auto parts = math::modf(x);
   auto whole_difference = static_cast<std::int64_t>(parts.integer) - static_cast<std::int64_t>(integral);
   R delta = R(whole_difference) + (parts.fraction - fraction);
