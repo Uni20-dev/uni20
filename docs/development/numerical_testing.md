@@ -112,7 +112,8 @@ For example, give three U(1) sectors the scalar inner-product contributions
 `ParallelSeparateSparseBlockStorage` and run once with FIFO and once with
 reverse `DebugScheduler` batch order. Both binary64 results should have bits
 `0x3ff0000000000000` (one). A reverse-order fold of these same partials gives
-zero. This exercises the scheduler-independent final fold. A provider replay
+zero. Run the two regression cases in separate processes with
+`ctest --test-dir <build-dir> -R BlockTensorInnerProductReplay --output-on-failure`. A provider replay
 test should also exercise the provider's own preconditions, for example
 concurrent streams when testing a multi-stream cuBLAS route.
 [Reproducibility contract](../architecture/reproducibility.md)
