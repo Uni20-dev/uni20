@@ -182,6 +182,24 @@ TYPED_TEST(TiledPrecision, CopyAndArithmeticAtOperandPrecision)
   compare();
 }
 
+TEST(TiledPermutation, UnitBetaBorrowsMoveOnlyCoefficient)
+{
+  struct Factor
+  {
+      int value;
+      explicit Factor(int n) : value(n) {}
+      Factor(Factor&&) = default;
+      bool operator==(Factor const&) const = default;
+      double operator*(double element) const { return value * element; }
+  };
+  DenseMatrix<double> a(2, 3), b(3, 2);
+  a[1, 2] = 5;
+  b[2, 1] = 7;
+  auto view = permute<1, 0>(a);
+  transform_inplace(CpuTilingBackend{}, b, axpby{Factor{2}, Factor{1}}, view);
+  EXPECT_EQ((b[2, 1]), 17);
+}
+
 TEST(TiledPermutation, ZeroBetaOverwritesNaNsAndComplexProductsMatchHost)
 {
   using T = cdouble;

@@ -140,9 +140,11 @@ concept TiledOperands =
     AffineMdspanLike<host_read_mdspan_t<In>> && DefaultAccessorMdspanLike<host_write_mdspan_t<Out>> &&
     DefaultAccessorMdspanLike<host_read_mdspan_t<In>> &&
     !std::is_volatile_v<typename host_read_mdspan_t<In>::element_type> &&
-    !std::is_volatile_v<typename host_write_mdspan_t<Out>::element_type> && (Out::rank() == In::rank()) &&
-    std::same_as<typename Out::value_type, typename In::value_type> &&
-    std::is_copy_assignable_v<typename Out::value_type> && requires(host_write_mdspan_t<Out> const& output) {
+    !std::is_volatile_v<typename host_write_mdspan_t<Out>::element_type> &&
+    (host_write_mdspan_t<Out>::rank() == host_read_mdspan_t<In>::rank()) &&
+    std::same_as<typename host_write_mdspan_t<Out>::value_type, typename host_read_mdspan_t<In>::value_type> &&
+    std::is_copy_assignable_v<typename host_write_mdspan_t<Out>::value_type> &&
+    requires(host_write_mdspan_t<Out> const& output) {
       { output.mapping().is_unique() } -> std::convertible_to<bool>;
     };
 
@@ -162,7 +164,8 @@ template <class Out, class In, class Apply> KernelAttempt permute(Out& out, In& 
 template <class Out, class In, class F> KernelAttempt scaled(Out& out, In& in, F const& alpha)
 {
   if (alpha == F{1}) return permute(out, in, Copy{});
-  return permute(out, in, [&](auto& dst, auto const& src) { dst = alpha * src; });
+  auto multiply = scale<F const&>{alpha};
+  return permute(out, in, [&](auto& dst, auto const& src) { dst = multiply(src); });
 }
 } // namespace tiled_detail
 
@@ -181,10 +184,12 @@ template <class Out, class In> KernelAttempt try_kernel(CpuTilingBackend, copy_o
 
 /// \brief Accept a scaled permutation when the factor can scale a stored element.
 template <class F, class Out, class In>
-  requires tiled_detail::TiledOperands<Out, In> && requires(F f, typename Out::value_type& x) {
-    { f == F{1} } -> std::convertible_to<bool>;
-    x = f * x;
-  }
+  requires tiled_detail::TiledOperands<Out, In> &&
+           requires(F const& f, scale<F> const& multiply, typename host_write_mdspan_t<Out>::value_type& dst,
+                    typename host_read_mdspan_t<In>::value_type const& src) {
+             { f == F{1} } -> std::convertible_to<bool>;
+             dst = multiply(src);
+           }
 consteval auto kernel_accepts_types(CpuTilingBackend, transform_op<scale<F>> const&, Out&, In&)
 {
   return kernel_types_maybe;
@@ -199,7 +204,8 @@ KernelAttempt try_kernel(CpuTilingBackend, transform_op<scale<F>> const& op, Out
 /// \brief Accept scaled addition to an existing host tensor.
 template <class F, class Out, class In>
   requires tiled_detail::TiledOperands<Out, In> &&
-           requires(add_scaled<F> const& op, typename Out::value_type& x) { x = op(x, x); }
+           requires(add_scaled<F> const& op, typename host_write_mdspan_t<Out>::value_type& dst,
+                    typename host_read_mdspan_t<In>::value_type const& src) { dst = op(dst, src); }
 consteval auto kernel_accepts_types(CpuTilingBackend, transform_inplace_op<add_scaled<F>> const&, Out&, In&)
 {
   return kernel_types_maybe;
@@ -214,12 +220,14 @@ KernelAttempt try_kernel(CpuTilingBackend, transform_inplace_op<add_scaled<F>> c
 /// \brief Accept weighted permutations with a writable affine host destination.
 template <class F, class Out, class In>
   requires tiled_detail::TiledOperands<Out, In> &&
-           requires(F f, typename Out::value_type& x, axpby<F> const& op, add_scaled<F> const& add) {
+           requires(F const& f, typename host_write_mdspan_t<Out>::value_type& dst,
+                    typename host_read_mdspan_t<In>::value_type const& src, scale<F> const& multiply,
+                    axpby<F> const& op, add_scaled<F> const& add) {
              { f == F{0} } -> std::convertible_to<bool>;
              { f == F{1} } -> std::convertible_to<bool>;
-             x = f * x;
-             x = add(x, x);
-             x = op(x, x);
+             dst = multiply(src);
+             dst = add(dst, src);
+             dst = op(dst, src);
            }
 consteval auto kernel_accepts_types(CpuTilingBackend, transform_inplace_op<axpby<F>> const&, Out&, In&)
 {
@@ -231,7 +239,7 @@ KernelAttempt try_kernel(CpuTilingBackend, transform_inplace_op<axpby<F>> const&
 {
   auto const& [alpha, beta] = op.function;
   if (beta == F{0}) return tiled_detail::scaled(out, in, alpha);
-  if (beta == F{1}) return try_kernel(CpuTilingBackend{}, transform_inplace_op{add_scaled{alpha}}, out, in);
+  if (beta == F{1}) return try_kernel(CpuTilingBackend{}, transform_inplace_op{add_scaled<F const&>{alpha}}, out, in);
   return tiled_detail::permute(out, in, [&](auto& dst, auto const& src) { dst = op.function(dst, src); });
 }
 } // namespace uni20::linalg
