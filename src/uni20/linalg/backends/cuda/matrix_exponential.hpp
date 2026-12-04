@@ -12,6 +12,10 @@ namespace detail::cuda_reference
 template <class S> CudaMatrix<S> exponential_of_scaled_matrix(CudaMatrix<S> matrix);
 }
 
+// The composite Padé algorithm acquires CUDA streams synchronously for its workspaces and kernels.
+template <>
+inline constexpr bool kernel_requires_synchronous_dispatch<CudaReferenceBackend, matrix_exponential_op> = true;
+
 template <MutableRankedMdspecLike<2> Out, RankedMdspecLike<2> In, class Time>
 consteval auto kernel_accepts_types(CudaReferenceBackend, matrix_exponential_op, Out&, In&, Time const&)
 {
