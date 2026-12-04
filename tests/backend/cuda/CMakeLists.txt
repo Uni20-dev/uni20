@@ -13,3 +13,12 @@ add_test_module(cuda_tbb_scheduler
   SOURCES test_tbb_cuda_scheduler.cpp
   LIBS uni20_common uni20_async uni20_backend_cuda TBB::tbb
 )
+
+# Interpose the native calls only in the dedicated runtime executable. Other tests and consumers
+# link the unmodified CUDA runtime.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(uni20_cuda_runtime_tests PRIVATE test_cuda_completion_failures.cpp)
+  foreach(call IN ITEMS cudaEventCreateWithFlags cudaEventRecord cudaMallocAsync cudaFreeAsync cudaEventDestroy)
+    target_link_options(uni20_cuda_runtime_tests PRIVATE "LINKER:--wrap=${call}")
+  endforeach()
+endif()

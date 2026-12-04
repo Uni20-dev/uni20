@@ -493,16 +493,19 @@ TEST_F(CudaDeviceTest, DependenciesUseCompletionsAcrossIndependentStreams)
   EXPECT_EQ(pool.idle_stream_count(), 2);
 }
 
-TEST_F(CudaDeviceTest, CompletionMayBeDestroyedAfterWaitIsEnqueued)
+TEST_F(CudaDeviceTest, RerecordingAnEventPreservesAnEnqueuedWait)
 {
-  uni20::cuda::StreamPool pool({.device = 0, .stream_count = 2});
+  std::atomic<bool> consumer_completed = false;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 3});
+  auto& resources = runtime.device_resources(0);
+  auto& pool = resources.streams();
   auto producer = pool.acquire();
   auto consumer = pool.acquire();
+  auto independent = pool.acquire();
 
   uni20::test::CudaStreamGate producer_gate;
   producer_gate.close(producer.native_handle(), 0);
 
-  std::atomic<bool> consumer_completed = false;
   {
     auto completion = producer.record_completion();
     EXPECT_EQ(completion.device(), producer.device());
@@ -511,12 +514,23 @@ TEST_F(CudaDeviceTest, CompletionMayBeDestroyedAfterWaitIsEnqueued)
 
   uni20::cuda::check(cudaLaunchHostFunc(consumer.native_handle(), set_flag, &consumer_completed),
                      "cudaLaunchHostFunc consumer flag", 0);
-  EXPECT_TRUE(producer_gate.wait_entered());
+  ASSERT_EQ(resources.idle_completion_event_count(), 1u);
+  auto replacement = independent.record_completion();
+  EXPECT_EQ(resources.idle_completion_event_count(), 0u);
+  replacement.synchronize();
+  EXPECT_EQ(cudaStreamQuery(consumer.native_handle()), cudaErrorNotReady);
   EXPECT_FALSE(consumer_completed.load(std::memory_order_acquire));
 
+  // In the other direction the original wait can finish while the latest recording is still gated.
+  replacement = {};
+  uni20::test::CudaStreamGate replacement_gate;
+  replacement_gate.close(independent.native_handle(), 0);
+  replacement = independent.record_completion();
   producer_gate.open();
   consumer.synchronize();
   EXPECT_TRUE(consumer_completed.load(std::memory_order_acquire));
+  EXPECT_FALSE(replacement.ready());
+  replacement_gate.open();
 }
 
 TEST_F(CudaDeviceTest, CompletionSupportsCrossDeviceWait)
@@ -536,4 +550,29 @@ TEST_F(CudaDeviceTest, CompletionSupportsCrossDeviceWait)
   consumer.wait_on(completion);
   consumer.synchronize();
   EXPECT_TRUE(completion.ready());
+}
+
+TEST_F(CudaDeviceTest, LastReferenceReturnsEventAndOnlyIdleRetentionIsBounded)
+{
+  auto runtime = uni20::cuda::initialize(
+      {.device_ordinals = {0}, .streams_per_device = 1, .max_idle_completion_events_per_device = 1});
+  auto& resources = runtime.device_resources(0);
+  auto stream = resources.streams().acquire();
+  uni20::test::CudaStreamGate gate;
+  gate.close(stream.native_handle(), 0);
+  auto first = stream.record_completion();
+  auto copy = first;
+  first = {};
+  EXPECT_EQ(resources.idle_completion_event_count(), 0u);
+  auto second = stream.record_completion();
+  EXPECT_FALSE(second.ready());
+  copy = {};
+  EXPECT_EQ(resources.idle_completion_event_count(), 1u);
+  second = {};
+  EXPECT_EQ(resources.idle_completion_event_count(), 1u);
+  // A native default-stream producer on the same enrolled device takes the cached event.
+  auto native = uni20::cuda::Completion::record(0, nullptr);
+  EXPECT_EQ(resources.idle_completion_event_count(), 0u);
+  gate.open();
+  native.synchronize();
 }

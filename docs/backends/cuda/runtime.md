@@ -38,7 +38,8 @@ the global lookup, then drains provider work and streams, destroys provider
 resources, and destroys the per-device resource sets. Every CUDA Tensor,
 buffer, stream, provider lease, and CUDA task must already be gone. Shutdown
 with externally owned buffers still alive is a contract violation and aborts
-with a diagnostic.
+with a diagnostic. A completion token may outlive the guard because its shared
+state retains the event pool.
 
 An empty device list enrolls every visible CUDA device. An explicit list limits
 the installation to those devices. The configured default must be enrolled; if
@@ -135,29 +136,38 @@ share the same leased slot, and the slot is returned to the pool only after the
 last `Stream` reference is destroyed and all previously queued CUDA work has
 completed.
 
-`Stream::record_completion()` creates a non-timing CUDA event on the stream's
-own device, records the current stream tail, and returns an immutable shared
-`uni20::cuda::Completion` token. There is no public unrecorded-event state and
-no opportunity to associate an event with the wrong producer device.
-
-Consumers install dependencies in the direction that changes the stream:
+Each `DeviceResources` owns one pool of timing-disabled CUDA events. Its
+streams, all schedulers using those streams, and blocking calls on the same
+device share the pool. `Stream::record_completion()` records the current stream
+tail on its device and returns an immutable, reference-counted token.
+A consumer on the same or a different device can enqueue a wait:
 
 ```cpp
 Completion completion = producer.record_completion();
 consumer.wait_on(completion);
 ```
 
-The completion retains the producer device and its private event. A consumer
-stream may belong to another device because CUDA supports cross-device event
-waits. Once every delayed consumer has installed its wait or otherwise released
-the token, destroying the final `Completion` reference destroys the host event
-handle without waiting for device completion; CUDA retains any device-side
-state still needed by already-enqueued waits.
+Copies share one recording. The last reference returns the event to its pool
+from the releasing thread. An enqueued wait captures the recording current at
+submission, so the same event can immediately be recorded on another stream,
+even while the first producer is still running. Delayed consumers keep their
+token until they have submitted their wait.
+[CUDA event recording semantics](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__EVENT.html#group__CUDA__EVENT).
 
-Dependency events are allocated per completion initially. Add an event pool only
-if measurement shows that event creation and destruction are a material
-submission cost. Timing-capable events belong in a separate profiling API rather
-than dependency tracking.
+Acquisition takes an idle handle when available and creates one on the producer
+device if the cache is empty or contended. It never waits for another token or
+for GPU progress. `RuntimeConfig::max_idle_completion_events_per_device`
+defaults to 64 and bounds only retained idle handles. Zero disables retention.
+Returning an event to a full cache destroys it on the releasing thread. CUDA
+cleanup errors follow the runtime's nonthrowing fatal-diagnostic policy.
+
+For stream-ordered allocation, device copies and pageable host-to-device
+copies, `prepare_completion()` reserves the event and shared state before work
+starts. Recording the reservation publishes the dependency. If recording fails,
+the handle is discarded and the submitter synchronizes the affected stream
+before releasing its buffers. Native-stream callers using
+`Completion::record(device, stream)` share the installed device's pool. A
+native recording on an unenrolled device owns a one-shot event.
 
 ## Actually-Idle Stream Pool
 

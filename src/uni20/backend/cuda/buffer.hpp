@@ -165,13 +165,14 @@ template <typename T> class CudaAllocation {
     {
       void* raw_data = nullptr;
       ScopedDevice guard(resources_->device().ordinal());
+      auto pending = stream.prepare_completion();
       check(cudaMallocAsync(&raw_data, bytes, stream.native_handle()), "cudaMallocAsync",
             resources_->device().ordinal());
       data_ = static_cast<T*>(raw_data);
 
       try
       {
-        initial_completion_ = stream.record_completion();
+        initial_completion_ = std::move(pending).record(stream.native_handle());
       }
       catch (...)
       {
