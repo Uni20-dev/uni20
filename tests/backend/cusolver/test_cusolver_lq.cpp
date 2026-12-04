@@ -1,3 +1,4 @@
+#include "padded_matrix.hpp"
 #include <gtest/gtest.h>
 #include <uni20/linalg/ops/lq.hpp>
 #include <uni20/linalg/ops/qr.hpp>
@@ -79,4 +80,34 @@ TYPED_TEST(CusolverLq, RectangularFactorsReconstructAndHaveOrthonormalRows)
     }
   }
 }
+TYPED_TEST(CusolverLq, TransposeWorkspaceAcceptsTightlyBoundedMatrices)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  int devices{};
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& resources = runtime.device_resources(0);
+  Tensor<S, 1> host(15);
+  for (int i = 0; i < 3; ++i)
+    host[2 + 6 * i] = S(i + 1);
+  host[7] = S{2};
+  auto matrix = to_device(host, resources);
+  auto lower = to_device(host, resources);
+  auto basis = to_device(host, resources);
+  auto a = cusolver_test::padded_square(matrix, 5, 2);
+  auto l = cusolver_test::padded_square(lower, 5, 2);
+  auto q = cusolver_test::padded_square(basis, 5, 2);
+  ASSERT_EQ(try_kernel(linalg::CusolverBackend{}, linalg::lq_op{}, l, q, a), linalg::KernelAttempt::success);
+  auto lh = to_host(lower), qh = to_host(basis);
+  for (int j = 0; j < 3; ++j)
+    for (int i = 0; i < 3; ++i)
+    {
+      S value{};
+      for (int k = 0; k < 3; ++k)
+        value += lh[2 + 5 * k + i] * qh[2 + 5 * j + k];
+      EXPECT_LE(math::abs(value - host[2 + 5 * j + i]), R(64) * numeric_limits<R>::epsilon());
+    }
+}
+
 } // namespace

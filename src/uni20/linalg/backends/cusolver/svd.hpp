@@ -132,9 +132,9 @@ KernelAttempt try_svd(svd_op const& operation, Values& values, Left& left, Right
   if (matrix.extent(0) == 0 || matrix.extent(1) == 0) return KernelAttempt::unsupported_shape;
   if (matrix.extent(0) < matrix.extent(1)) return KernelAttempt::unsupported_shape;
 
-  auto matrix_descriptor = try_matrix_descriptor(matrix);
-  auto left_descriptor = try_matrix_descriptor(left);
-  auto right_descriptor = try_matrix_descriptor(right_adjoint);
+  auto matrix_descriptor = try_solver_matrix_descriptor(matrix);
+  auto left_descriptor = try_solver_matrix_descriptor(left);
+  auto right_descriptor = try_solver_matrix_descriptor(right_adjoint);
   if (!matrix_descriptor || !left_descriptor || !right_descriptor) return KernelAttempt::unsupported_layout;
   if (values.extent(0) > 1 && values.stride(0) != 1) return KernelAttempt::unsupported_layout;
 
@@ -167,9 +167,6 @@ KernelAttempt try_svd(svd_op const& operation, Values& values, Left& left, Right
         "cuSOLVER SVD output buffers must be distinct");
 
   require_descriptor_range(values_view, static_cast<std::size_t>(rank));
-  require_descriptor_range(matrix_descriptor->data, required_elements(*matrix_descriptor));
-  require_descriptor_range(left_descriptor->data, required_elements(*left_descriptor));
-  require_descriptor_range(right_descriptor->data, required_elements(*right_descriptor));
 
   return execute_svd(SvdPlan<scalar_type>{.singular_values = values_view,
                                           .left = *left_descriptor,
@@ -204,10 +201,11 @@ template <class Mdspec> [[nodiscard]] auto try_provider_matrix_descriptor(Mdspec
   if (!std::in_range<int>(matrix.rows) || !std::in_range<int>(matrix.cols) ||
       !std::in_range<int>(matrix.leading_dimension))
     return std::optional<MatrixDescriptor<scalar_type>>{};
-  return std::optional{MatrixDescriptor<scalar_type>{.data = matrix.data,
-                                                     .rows = static_cast<int>(matrix.rows),
-                                                     .columns = static_cast<int>(matrix.cols),
-                                                     .leading_dimension = static_cast<int>(matrix.leading_dimension)}};
+  MatrixDescriptor<scalar_type> descriptor{.data = matrix.data,
+                                           .rows = static_cast<int>(matrix.rows),
+                                           .columns = static_cast<int>(matrix.cols),
+                                           .leading_dimension = static_cast<int>(matrix.leading_dimension)};
+  return descriptor.has_full_columns() ? std::optional{descriptor} : std::nullopt;
 }
 
 template <CusolverSingularValueScalar Scalar> struct SingularValuesPlan
@@ -343,7 +341,6 @@ KernelAttempt try_singular_values(Values& values, Matrix& matrix)
         "cuSOLVER singular-value matrix workspace must not alias the value output buffer");
 
   require_descriptor_range(values_view, static_cast<std::size_t>(rank));
-  require_descriptor_range(matrix_descriptor->data, required_elements(*matrix_descriptor));
 
   return execute_singular_values(SingularValuesPlan<scalar_type>{.singular_values = values_view,
                                                                  .matrix = *matrix_descriptor,

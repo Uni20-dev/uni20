@@ -66,9 +66,8 @@ template <class A> KernelAttempt try_kernel(CusolverBackend, orthonormal_basis_o
   using namespace detail::cusolver_backend;
   if (work.extent(0) < work.extent(1)) return KernelAttempt::unsupported_shape;
   if (work.extent(1) == 0) return KernelAttempt::success;
-  auto a = try_matrix_descriptor(work);
+  auto a = try_solver_matrix_descriptor(work);
   if (!a) return KernelAttempt::unsupported_layout;
-  require_descriptor_range(a->data, required_elements(*a));
   auto execution = cusolver::execution_pool(a->data.buffer().resources()).acquire();
   auto access = a->data.buffer().write_synchronized_with(execution.stream());
   form_q(*a, execution, offset_pointer(access.data(), a->data.element_offset()), [](auto*) {}, [](auto*) {});
@@ -112,11 +111,15 @@ template <bool Transpose, class Q, class R, class A> KernelAttempt reduced_qr(Q&
   auto qd = try_matrix_descriptor(q);
   auto rd = try_matrix_descriptor(r);
   if (!a || !qd || !rd) return KernelAttempt::unsupported_layout;
+  if constexpr (Transpose)
+    require_descriptor_range(a->data, required_elements(*a)); // LQ transposes into compact provider workspace.
+  else if (!a->has_full_columns())
+    return KernelAttempt::unsupported_layout;
   auto& ab = a->data.buffer();
   auto& qb = qd->data.buffer();
   auto& rb = rd->data.buffer();
   if (qb.device() != ab.device() || rb.device() != ab.device()) return KernelAttempt::incompatible_devices;
-  for (auto const* desc : {&*a, &*qd, &*rd})
+  for (auto const* desc : {&*qd, &*rd})
     require_descriptor_range(desc->data, required_elements(*desc));
 
   auto const device = ab.device().ordinal();

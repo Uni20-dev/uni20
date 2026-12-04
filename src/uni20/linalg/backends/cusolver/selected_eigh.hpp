@@ -109,7 +109,7 @@ KernelAttempt try_kernel(CusolverBackend, selected_self_adjoint_eigh_op const& o
   CHECK(std::cmp_equal(vectors.extent(1), count));
   if (count == 0) return KernelAttempt::success;
 
-  auto a = try_matrix_descriptor(matrix);
+  auto a = try_solver_matrix_descriptor(matrix);
   auto z = try_matrix_descriptor(vectors);
   if (!a || !z || (count > 1 && values.stride(0) != 1)) return KernelAttempt::unsupported_layout;
   auto w = values.data_descriptor();
@@ -123,7 +123,6 @@ KernelAttempt try_kernel(CusolverBackend, selected_self_adjoint_eigh_op const& o
             std::addressof(matrix_buffer) != std::addressof(value_buffer) &&
             std::addressof(vector_buffer) != std::addressof(value_buffer),
         "cuSOLVER syevdx needs distinct buffers");
-  require_descriptor_range(a->data, required_elements(*a));
   require_descriptor_range(z->data, required_elements(*z));
   require_descriptor_range(w, count);
   execute_syevdx(*a, *z, w, op);

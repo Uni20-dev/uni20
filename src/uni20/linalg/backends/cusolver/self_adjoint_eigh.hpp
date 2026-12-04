@@ -95,7 +95,7 @@ KernelAttempt try_kernel(CusolverBackend, self_adjoint_eigh_op const& operation,
   CHECK_EQUAL(values.extent(0), matrix.extent(0));
   if (matrix.extent(0) == 0) return KernelAttempt::success;
 
-  auto descriptor = try_matrix_descriptor(matrix);
+  auto descriptor = try_solver_matrix_descriptor(matrix);
   if (!descriptor || (values.extent(0) > 1 && values.stride(0) != 1)) return KernelAttempt::unsupported_layout;
 
   auto values_view = values.data_descriptor();
@@ -105,7 +105,6 @@ KernelAttempt try_kernel(CusolverBackend, self_adjoint_eigh_op const& operation,
   CHECK(std::addressof(matrix_buffer) != std::addressof(values_view.buffer()),
         "cuSOLVER syevd workspace and eigenvalues must use distinct buffers");
   require_descriptor_range(values_view, static_cast<std::size_t>(descriptor->rows));
-  require_descriptor_range(descriptor->data, required_elements(*descriptor));
   execute_syevd(*descriptor, values_view, operation);
   return KernelAttempt::success;
 }
