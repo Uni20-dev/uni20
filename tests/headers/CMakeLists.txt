@@ -123,5 +123,9 @@ add_custom_target(uni20_compile_first_includes
   COMMAND ${CMAKE_COMMAND} -E cat "${manifest_file}"
   DEPENDS uni20_first_include_flags VERBATIM)
 add_custom_target(uni20_check_first_includes COMMAND ${check} VERBATIM)
+if(TARGET uni20_device_preprocess_flags)
+  # The CUDA C++20 pass over host C++23 headers uses the preprocessor.
+  add_dependencies(uni20_compile_first_includes uni20_check_first_includes)
+endif()
 add_test(NAME Headers.FirstInclude COMMAND ${check})
 set_tests_properties(Headers.FirstInclude PROPERTIES LABELS headers)

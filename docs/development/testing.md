@@ -106,7 +106,9 @@ The GCC 16 standard-mdspan CI profile runs
 `cmake --build build --target uni20_compile_first_includes` to catch incomplete
 types, include cycles, and missing declarations. The target compiles each
 eligible `.hpp` as host C++ and each `.cuh` as CUDA and prints the configuration
-manifest. Other profiles run the preprocessing check.
+manifest. In a CUDA build the target also runs the preprocessing check, including
+the CUDA compiler pass over CUDA-facing host headers. Other CI profiles run the
+preprocessing check.
 
 ## README example check
 
