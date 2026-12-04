@@ -6,6 +6,12 @@ explains how to use the fixed-output and destructive spectral interfaces.
 For preserving and consuming value operations such as `eigh`, `qr`, and `svd`,
 see the [Tensor operation inventory](../tensor/operations.md#dense-linear-algebra-support).
 
+A dense product, solve or factorization can return different result bits if the
+selected numerical provider changes its reduction order between calls. For replay,
+fix the backend and driver as well as the input. For spectral routines, this also
+fixes the choice of algorithm for resolving signs and degenerate subspaces.
+[Bitwise reproducibility](../architecture/reproducibility.md)
+
 ## Fixed Outputs and Backend Selection
 
 `gemm`, `gemv`, `set_matrix`, and `matrix_exponential` write existing storage;

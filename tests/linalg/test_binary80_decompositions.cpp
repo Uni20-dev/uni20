@@ -1,3 +1,5 @@
+#include "geev_conjugate_pair.hpp"
+
 #include <gtest/gtest.h>
 #include <uni20/core/math.hpp>
 #include <uni20/linalg/async/lq.hpp>
@@ -165,6 +167,11 @@ TYPED_TEST(Binary80Decomposition, SelectedTriangleAndEmptyFactors)
     EXPECT_EQ(qr(a).q.extent(1), 0);
     EXPECT_EQ(lq(a).q.extent(0), 0);
   }
+}
+
+TEST(Binary80Decomposition, UnpacksConjugateColumnsWhenImaginaryPartsRoundToZero)
+{
+  uni20::test::expect_geev_conjugate_columns(float80{1});
 }
 
 TEST(Binary80Decomposition, GeneralRealConjugatePairsAndValuesOnly)

@@ -4,6 +4,10 @@ if(UNI20_HAS_MPREAL)
   add_test_module(cpu_runtime_lu SOURCES test_cpu_runtime_lu.cpp LIBS uni20_linalg uni20_async TBB::tbb)
 endif()
 
+if(UNI20_BACKEND_BLAS OR UNI20_BACKEND_CUBLAS)
+  add_test_module(packed_contraction SOURCES test_packed_contraction.cpp LIBS uni20_linalg)
+endif()
+
 add_test_module(gemm_batch SOURCES test_gemm_batch.cpp LIBS uni20_linalg)
 add_test_module(omatcopy SOURCES test_omatcopy.cpp LIBS uni20_linalg)
 
@@ -30,6 +34,9 @@ if(UNI20_HAS_MPLAPACK_MPREAL)
 endif()
 
 add_test_module(matrix_exponential SOURCES cpu/test_matrix_exponential.cpp test_matrix_exponential.cpp LIBS uni20_linalg)
+
+add_test_module(tiled_static_copy SOURCES test_tiled_static_copy.cpp LIBS uni20_linalg)
+add_test_module(tiled_permutation SOURCES test_tiled_permutation.cpp test_tiled_permutation_semantics.cpp LIBS uni20_linalg uni20_async TBB::tbb)
 
 add_test_module(linalg
   SOURCES
@@ -100,6 +107,7 @@ if(UNI20_HAS_MPLAPACK_FLOAT128)
 endif()
 
 if(TARGET uni20_backend_cuda)
+  add_test_module(cuda_empty_shapes SOURCES test_cuda_empty_shapes.cpp LIBS uni20_linalg uni20_async)
   add_test_module(linalg_cuda
     SOURCES
       test_cuda_async_contract_header.cpp

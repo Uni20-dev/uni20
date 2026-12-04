@@ -13,7 +13,7 @@ selectors are introduced.
 | --- | --- | --- |
 | 1 | Full-column-rank QR least squares, recoverable status and residual norms | Initial synchronous implementation available |
 | 2 | SVD-based minimum-norm least squares and numerical rank | Synchronous GELSS implementation available |
-| 3 | Reciprocal condition estimates from reusable LU factors | Synchronous GECON implementation available |
+| 3 | Reciprocal condition estimates from reusable LU factors | Backend-neutral estimator using LU solves |
 | 4a | Dense LU refinement with distinct factor, working and residual precisions; backward error | Initial synchronous implementation available |
 | 4b | Mixed-precision GMRES and GMRES-based refinement, including matrix-free iMPS operators | Synchronous fixed right-preconditioned core available |
 | 5 | Extract right-half-plane complex log-Gamma and log-absolute Barnes G | Separate scalar-math work |
@@ -97,8 +97,8 @@ full-column rank is appropriate.
 ## 3. LU condition estimates
 
 [`lu_rcond_with_info`](lu.md#reciprocal-condition-estimates) estimates reciprocal
-conditioning in the one- or infinity-norm through GECON, including MPFR/MPC and
-supported binary80 providers. It avoids identity RHS columns and explicit
+conditioning in the one- or infinity-norm through normal and adjoint LU solves, including MPFR/MPC and
+binary80. It avoids identity RHS columns and explicit
 inverse construction. The result names its norm and uses factor precision.
 Estimates are diagnostics, not bounds or automatic rejection criteria.
 
@@ -108,10 +108,8 @@ A. The opt-out avoids this pass; callers can supply an original norm explicitly
 later. Overflow of a diagnostic norm does not invalidate the factors. Estimation
 reports an unavailable numerical result separately, preserving LU reuse.
 
-The current condition estimator requires a configured GECON provider. Native
-long-double CPU LU/solve remains available without MPLAPACK; a future CPU
-condition estimator would need transposed solves and a suitable inverse-norm
-algorithm. There is no silent inverse-construction or narrowing fallback.
+The CPU reference, LAPACK and cuSOLVER solve providers share the estimator.
+Native long double works with the CPU backend when MPLAPACK is disabled.
 Shared tests cover diagonal conditions, scaling, nontrivial pivoted factors,
 precision-sensitive data and improved accuracy. The runnable
 `rank_aware_numerics_example` covers both stages.

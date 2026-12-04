@@ -4,6 +4,36 @@ list(APPEND CMAKE_MODULE_PATH "${UNI20_SOURCE_DIR}/cmake")
 include(DetectBlasVendor)
 include(Uni20BlasExtensions)
 
+if(case STREQUAL "blis_copy_orientation")
+  # The packed calls work, but the provider loses signed zero when converting
+  # between general-stride storage orders. Only the opposite-order probe fails.
+  set(CMAKE_REQUIRED_INCLUDES "${CMAKE_CURRENT_BINARY_DIR}/include")
+  file(MAKE_DIRECTORY "${CMAKE_REQUIRED_INCLUDES}")
+  file(WRITE "${CMAKE_REQUIRED_INCLUDES}/blis.h" [=[
+#include <cstring>
+struct scomplex { float re, im; };
+struct dcomplex { double re, im; };
+enum { BLIS_NONUNIT_DIAG, BLIS_DENSE, BLIS_NO_TRANSPOSE };
+inline void bli_thread_set_ways(int,int,int,int,int) {}
+inline void bli_thread_set_num_threads(int) {}
+inline void bli_dcopym(int,int,int,int,int m,int n,double* a,int ar,int ac,double* b,int br,int bc)
+{
+  for (int j=0; j<n; ++j) for (int i=0; i<m; ++i) {
+    double* dst=b+i*br+j*bc;
+    std::memcpy(dst, a+i*ar+j*ac, sizeof(double));
+    if (ar==2 && bc==2 && *dst==0) *dst=0.0;
+  }
+}
+]=])
+  set(BLA_SIZEOF_INTEGER 4)
+  set(UNI20_OMATCOPY_MAX_EXTENT 1024)
+  _uni20_qualify_matrix_copy(BLIS d copy transpose)
+  if(NOT copy OR transpose)
+    message(FATAL_ERROR "Expected only same-order BLIS copies to preserve representations")
+  endif()
+  return()
+endif()
+
 if(case MATCHES "^mkl_layer_")
   string(REPLACE "mkl_layer_" "" layer "${case}")
   set(thread_setter "extern \"C\" int mkl_set_num_threads_local(int) { return 0; }")
@@ -190,11 +220,11 @@ endif()
 detect_blas_vendor()
 uni20_configure_blas_extensions()
 if(case STREQUAL "enabled")
-  if(NOT UNI20_HAS_EXACT_OMATCOPY OR NOT UNI20_EXACT_DOMATCOPY_N OR UNI20_EXACT_DOMATCOPY_T
-      OR UNI20_EXACT_SOMATCOPY_N OR UNI20_EXACT_SOMATCOPY_T OR UNI20_EXACT_COMATCOPY_N OR UNI20_EXACT_ZOMATCOPY_T)
+  if(NOT UNI20_HAS_EXACT_OMATCOPY OR NOT UNI20_EXACT_DMATCOPY_N OR UNI20_EXACT_DMATCOPY_T
+      OR UNI20_EXACT_SMATCOPY_N OR UNI20_EXACT_SMATCOPY_T OR UNI20_EXACT_CMATCOPY_N OR UNI20_EXACT_ZMATCOPY_T)
     message(FATAL_ERROR "Only linked, bit-exact omatcopy modes may be advertised")
   endif()
-elseif(case STREQUAL "disabled" AND (UNI20_HAS_EXACT_OMATCOPY OR UNI20_EXACT_DOMATCOPY_N))
+elseif(case STREQUAL "disabled" AND (UNI20_HAS_EXACT_OMATCOPY OR UNI20_EXACT_DMATCOPY_N))
   message(FATAL_ERROR "Disabled omatcopy was advertised")
 endif()
 if(case MATCHES "^headers_" AND NOT case STREQUAL "headers_conditional")

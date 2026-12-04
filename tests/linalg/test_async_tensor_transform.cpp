@@ -154,6 +154,35 @@ TEST(AsyncTensorTransformTest, ExplicitSelectorResizesExistingOutput)
   EXPECT_DOUBLE_EQ(result[2], 12.0);
 }
 
+TEST(AsyncTensorTransformTest, TiledScaleBatchesRunAfterPendingInput)
+{
+  struct RecordingScheduler : uni20::async::DebugScheduler
+  {
+      std::size_t work_items = 0;
+
+      void execute_batch_impl(uni20::async::LightweightTaskBatch const& batch) override
+      {
+        EXPECT_EQ(batch.isolation(), uni20::async::BatchIsolation::isolated);
+        work_items += batch.size();
+        for (auto i = batch.size(); i > 0; --i)
+          batch(i - 1);
+      }
+  } scheduler;
+  uni20::async::ScopedScheduler scoped(&scheduler);
+  async_vector_type input, output;
+  vector_type values(20001);
+  for (uni20::index_type i = 0; i < values.extent(0); ++i)
+    values[i] = double(i);
+  uni20::async::schedule(co_publish(input.write(), std::move(values)));
+  uni20::assign_transform(uni20::linalg::CpuTilingBackend{}, output, uni20::linalg::scale{3.0}, input);
+  EXPECT_EQ(scheduler.work_items, 0U);
+  auto const& result = output.get_wait(scheduler);
+  EXPECT_GT(scheduler.work_items, 1U);
+  ASSERT_EQ(result.extent(0), 20001);
+  for (uni20::index_type i = 0; i < result.extent(0); ++i)
+    ASSERT_EQ(result[i], 3.0 * double(i));
+}
+
 TEST(AsyncTensorTransformTest, UpdateReadsExistingOutputThroughSingleWriter)
 {
   uni20::async::DebugScheduler scheduler;

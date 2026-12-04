@@ -14,7 +14,8 @@ explicitly described as dispatched are supported linalg operations and lower
 through the [dense linalg layer](../../src/uni20/linalg/); the maintained Krylov
 path uses the subset required by its algorithms.
 
-Rank-two host copies can use oneMKL or OpenBLAS `?omatcopy`. Build-time probes
+Rank-two host copies can use typed BLIS/AOCL `bli_?copym` on positive-stride matrices
+or oneMKL/OpenBLAS `?omatcopy` on packed matrices. Build-time probes
 qualify each scalar and orientation for [bit-exact copy](mdspan_dispatch.md#bit-exact-host-matrix-copies).
 
 Uniform batches dispatch through `gemm_batch_op`. For all four native real and
@@ -103,7 +104,7 @@ convert it back at the operation precision.
 CUDA square solves and reusable LU factors use cuSOLVER Xgetrf and Xgetrs
 for single- and double-precision real and complex matrices. See
 [LU storage and pivot conventions](lu.md#ownership-and-permutation-convention).
-cuSOLVER has no direct GECON routine for a reciprocal condition estimate.
+The backend-neutral reciprocal condition estimator uses ordinary and adjoint Xgetrs solves with device-resident probes.
 
 The optional cuSOLVER backend provides blocking exact SVD through
 `cusolverDnSgesvd` and `cusolverDnDgesvd`. Its first operation accepts destructive
@@ -171,6 +172,13 @@ plans remain on the accessor-respecting CPU reference path for fixed scalars
 and exact runtime arithmetic. Finite runtime operations require a backend that
 converts values at the selected precision; unsupported layouts decline rather
 than silently executing reference arithmetic at the stored element precisions.
+
+For upstream BLIS and AOCL, CMake checks the typed `bli_*gemm` and `bli_*copym`
+interfaces separately for the four native scalar types. Host GEMM dispatch
+can use independent forward row and column strides for both inputs and the
+output. Unscaled matrix copy uses the same stride pairs after the scalar
+and storage orientation pass the representation probe. Copies require disjoint storage
+ranges and default accessors.
 
 CMake probes the selected BLAS library for grouped and strided CBLAS batch
 entry points across all four native BLAS types. These configuration results

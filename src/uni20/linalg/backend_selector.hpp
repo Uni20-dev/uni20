@@ -57,6 +57,15 @@ struct CudaReferenceBackend
     friend constexpr bool operator==(CudaReferenceBackend const&, CudaReferenceBackend const&) = default;
 };
 
+/// \brief Backend for tiled, scheduler-parallel permutations on host storage.
+struct CpuTilingBackend
+{
+    /// Storage defaults may defer short packing copies to the reference backend.
+    bool use_copy_crossover = false;
+    static constexpr std::string_view name = "cpu_tiling";
+    friend constexpr bool operator==(CpuTilingBackend const&, CpuTilingBackend const&) = default;
+};
+
 /// \brief Backend value for the reference host CPU dense linalg oracle.
 struct CpuReferenceBackend
 {
