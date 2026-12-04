@@ -6,9 +6,11 @@
 
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <type_traits>
 #include <vector>
@@ -234,6 +236,33 @@ TYPED_TEST(BlockTensorLinearTest, RejectsStructuralChangesBeforeModifyingOutput)
   EXPECT_THROW(add_inplace(output, relabelled), std::invalid_argument);
   EXPECT_DOUBLE_EQ(output.block(key00)[], 11.0);
 }
+
+namespace
+{
+void expect_three_sector_inner_product(async::DebugSchedulerOrder order)
+{
+  async::DebugScheduler scheduler({.order = order});
+  async::ScopedScheduler scoped(&scheduler);
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const space(sym,
+                         {{QNum::identity(sym), 1}, {make_qnum(sym, {{"N", 1}}), 1}, {make_qnum(sym, {{"N", 2}}), 1}});
+  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, ParallelSeparateSparseBlockStorage<>>;
+  Tensor::key_type const k0{{0, 0}}, k1{{1, 1}}, k2{{2, 2}};
+  Tensor lhs(sym, Domain{space}, Codomain{space}, {k0, k1, k2});
+  Tensor rhs(sym, Domain{space}, Codomain{space}, {k0, k1, k2});
+  lhs.block(k0)[0, 0] = 1e16;
+  lhs.block(k1)[0, 0] = -1e16;
+  lhs.block(k2)[0, 0] = 1.0;
+  for (auto const& key : {k0, k1, k2})
+    rhs.block(key)[0, 0] = 1.0;
+
+  // The compensated fold gives one in key order and zero in reverse key order.
+  EXPECT_EQ(std::bit_cast<std::uint64_t>(inner_product_host(lhs, rhs)), std::bit_cast<std::uint64_t>(1.0));
+}
+} // namespace
+
+TEST(BlockTensorInnerProductReplay, Fifo) { expect_three_sector_inner_product(async::DebugSchedulerOrder::fifo); }
+TEST(BlockTensorInnerProductReplay, Reverse) { expect_three_sector_inner_product(async::DebugSchedulerOrder::reverse); }
 
 TYPED_TEST(BlockTensorLinearTest, ComputesComplexInnerProductsAndNormsAcrossDenseBlocks)
 {

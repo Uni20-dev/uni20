@@ -23,6 +23,11 @@ scheduler that accepts the device. The same instance runs the host work before
 and after the CUDA child. Debug scheduling controls coroutine order on the
 driving thread. CUDA kernels still run asynchronously on their streams.
 
+For repeated numerical results, fix the order in which conflicting writes are
+enrolled. Store independently computed partials in predetermined slots and fold
+them in order. External wakeups can change when tasks become ready, and a debug
+scheduler still uses the selected numerical provider. [Bitwise reproducibility](../architecture/reproducibility.md)
+
 For example, `sum_host` on an async CUDA tensor returns a host scalar but
 submits a CUDA reduction. `cuda::initialize()` supplies the device resources.
 The application installs one scheduler for both the host and CUDA tasks.
