@@ -15,6 +15,7 @@
 #include <uni20/mdspan/mdspan.hpp>
 #include <uni20/mdspan/mdspec.hpp>
 #include <uni20/mdspan/strides.hpp>
+#include <uni20/tensor/output.hpp>
 
 #include <algorithm>
 #include <array>

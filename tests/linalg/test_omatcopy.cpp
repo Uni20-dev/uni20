@@ -62,7 +62,7 @@ template <class S> void check_copy_and_transpose(bool exact_copy, bool exact_tra
             if (!exact || !supported_layout)
             {
               EXPECT_EQ(try_kernel(BlasBackend{}, copy_op{}, dst, src),
-                        supported_layout ? KernelAttempt::unsupported_transform : KernelAttempt::unsupported_layout);
+                        supported_layout ? KernelAttempt::failed_correctness_probe : KernelAttempt::unsupported_layout);
               EXPECT_TRUE(std::ranges::all_of(output, [](S value) { return value == S(17); }));
             }
           }

@@ -72,7 +72,8 @@ template <class C, class A> KernelAttempt try_kernel(BlasBackend, copy_op const&
   bool const transpose = src->unit_stride_axis != dst->unit_stride_axis;
 #endif
   if (!detail::blas_backend::exact_matrix_copy<typename C::element_type>(transpose))
-    return KernelAttempt::unsupported_transform;
+    return KernelAttempt::failed_correctness_probe;
+
   // Provider copies require separate arrays. Disjoint views can share an allocation;
   // leave intersecting bounding spans to indexed copy, including self-copy.
   std::less<> before;

@@ -81,7 +81,7 @@ KernelAttempt prepare_inner_product(LhsMdspec const& lhs, RhsMdspec const& rhs, 
 
   auto const size = reduction_element_count(lhs);
   CHECK_EQUAL(size, reduction_element_count(rhs));
-  if (size > static_cast<std::size_t>(std::numeric_limits<int>::max())) return KernelAttempt::unsupported_instance;
+  if (size > static_cast<std::size_t>(std::numeric_limits<int>::max())) return KernelAttempt::unsupported_shape;
   auto const& lhs_descriptor = lhs.data_descriptor();
   auto const& rhs_descriptor = rhs.data_descriptor();
   if (lhs_descriptor.buffer().device() != rhs_descriptor.buffer().device()) return KernelAttempt::incompatible_devices;
@@ -116,7 +116,7 @@ template <class InputMdspec> KernelAttempt prepare_norm(InputMdspec const& input
   }
   if (!input.mapping().is_unique() || !input.mapping().is_exhaustive()) return KernelAttempt::unsupported_layout;
   auto const size = reduction_element_count(input);
-  if (size > static_cast<std::size_t>(std::numeric_limits<int>::max())) return KernelAttempt::unsupported_instance;
+  if (size > static_cast<std::size_t>(std::numeric_limits<int>::max())) return KernelAttempt::unsupported_shape;
   require_reduction_descriptor_range(input, size);
   count = static_cast<int>(size);
   return KernelAttempt::success;

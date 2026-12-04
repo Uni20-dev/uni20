@@ -395,6 +395,7 @@ template <class... Args> KernelAttempt try_kernel(TryKernelOnlyBackend, gemm_op 
 struct DecliningBackend
 {
     static constexpr std::string_view name = "declining";
+    KernelAttempt reason = KernelAttempt::unsupported_instance;
 };
 
 struct test_dispatch_op
@@ -407,7 +408,7 @@ struct test_dispatch_op
   return kernel_types_maybe;
 }
 
-KernelAttempt try_kernel(DecliningBackend, test_dispatch_op, int&) { return KernelAttempt::unsupported_instance; }
+KernelAttempt try_kernel(DecliningBackend backend, test_dispatch_op, int&) { return backend.reason; }
 
 struct MoveObservable
 {
@@ -526,6 +527,10 @@ struct uni20::linalg::backend_selector_override<uni20::linalg::gemm_op, selector
       return uni20::linalg::backend_list{selector_customization_test::Backend{}};
     }
 };
+
+template <>
+inline constexpr std::string_view uni20::linalg::kernel_api_version_requirement<DecliningBackend, test_dispatch_op> =
+    "test routine requires API 2, configured API 1";
 
 TEST(LinalgGemmDispatchTest, MissingOrNonViableTypeGateIsHardNo)
 {
@@ -668,6 +673,42 @@ TEST(LinalgGemmDispatchTest, TryAndCheckedDispatchDistinguishRuntimeDecline)
 #if UNI20_HAS_STACKTRACE
   EXPECT_NE(rendered_diagnostic.find("Stacktrace:"), std::string::npos);
 #endif
+}
+
+TEST(LinalgGemmDispatchTest, FailureReportDistinguishesProviderDeclines)
+{
+  int argument = 0;
+  using namespace uni20::linalg;
+  auto backends = backend_list{DecliningBackend{KernelAttempt::api_version_too_old},
+                               DecliningBackend{KernelAttempt::failed_correctness_probe},
+                               DecliningBackend{KernelAttempt::unsupported_layout},
+                               DecliningBackend{KernelAttempt::incompatible_devices}};
+  auto& options = trace::get_formatting_options();
+  bool const previous = options.errors_abort();
+  options.set_errors_abort(false);
+  std::optional<KernelDispatchError> captured;
+  try
+  {
+    dispatch_kernel(backends, test_dispatch_op{}, argument);
+  }
+  catch (KernelDispatchError const& error)
+  {
+    captured = error;
+  }
+  options.set_errors_abort(previous);
+  ASSERT_TRUE(captured);
+  auto const& attempts = captured->backend_attempts();
+  ASSERT_EQ(attempts.size(), 4U);
+  EXPECT_EQ(attempts[0].api_version_requirement, "test routine requires API 2, configured API 1");
+  for (std::size_t i = 1; i < attempts.size(); ++i)
+    EXPECT_TRUE(attempts[i].api_version_requirement.empty());
+  auto report = diagnostic_report(*captured);
+  auto text = uni20::presentation::render_plain(report, options.presentation_policy());
+  EXPECT_NE(text.find("provider API version too old"), std::string::npos);
+  EXPECT_NE(text.find("test routine requires API 2, configured API 1"), std::string::npos);
+  EXPECT_NE(text.find("provider routine failed correctness probe"), std::string::npos);
+  EXPECT_NE(text.find("unsupported layout"), std::string::npos);
+  EXPECT_NE(text.find("incompatible devices"), std::string::npos);
 }
 
 TEST(LinalgGemmDispatchDeathTest, CheckedDispatchRendersStructuredBackendReport)

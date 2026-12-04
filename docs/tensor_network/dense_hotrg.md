@@ -98,6 +98,17 @@ backends, so MPFR uses MPLAPACK for its contractions as well as its SVD and
 eigensystems. Tests require these provider selections; reference-loop execution
 cannot count as MPFR GEMM validation.
 
+In the middle of the isometry update, the contraction reads
+`H1[u,r,s,b,k]` and `T[s,b,q,d]` in their original column-major order
+and writes `H2[u,r,k,q,d]`. Fixing `k` gives one matrix product with rows
+`(u,r)`, columns `(q,d)` and contracted index `(s,b)`. The batch reuses
+the same right operand for every `k`. At uniform bond 64 this removes
+an 8 GiB fp64 copy of H1 and a 128 MiB copy of T per update. The update
+still needs two rank-five buffers at peak. In the x step, the final permutation
+writes the coarse tensor directly in physical site order, saving one rank-four
+copy per round. The lower tensor is consumed in its original order, so its
+`[l,u,r,d]` permutation can be released before the Gram cut.
+
 The Onsager diagnostic uses bounded exponentials and midpoint quadrature in
 the selected type. `--onsager-points=N` controls its discretization independently
 of arithmetic precision. Increasing `--bits` alone does not make the default
