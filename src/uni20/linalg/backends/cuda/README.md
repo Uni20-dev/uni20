@@ -99,6 +99,9 @@ Distinct-offset views into one CUDA buffer use a single exclusive access and
 rely on the C++ copy precondition that the operands do not destructively
 overlap. Nontrivial same-offset transformations decline.
 
+For an empty SVD workspace the CUDA reference backend returns empty reduced factors.
+A requested full basis on the nonempty side is the identity, written directly on its device.
+
 ## Related Documentation
 
 - [Linalg backend source map](../)
