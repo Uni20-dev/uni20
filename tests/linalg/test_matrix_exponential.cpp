@@ -55,6 +55,52 @@ TYPED_TEST(MatrixExponentialDispatch, EvaluatesJordanBlockAcrossPadeDegrees)
   });
 }
 
+template <class S, class Evaluate> void check_prescaled_nilpotents(Evaluate evaluate)
+{
+  for (bool lower : {false, true})
+  {
+    SCOPED_TRACE(lower ? "lower triangular" : "upper triangular");
+    for (int n : {2, 3})
+    {
+      SCOPED_TRACE(n);
+      S large{1e100};
+      if constexpr (Complex<S>)
+      {
+        if (n == 3) large += S{0., -2e99};
+      }
+      DenseMatrix<S> a(n, n);
+      a[lower ? 1 : 0, lower ? 0 : 1] = large;
+      if (n == 3) a[lower ? 2 : 1, lower ? 1 : 2] = S{2};
+      auto result = evaluate(a);
+      // A^3 = 0, so exp(A) = I + A + A^2/2.
+      for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j)
+        {
+          SCOPED_TRACE(::testing::Message() << "entry (" << i << ", " << j << ")");
+          S expected = i == j ? S{1} : a[i, j];
+          if ((lower ? i - j : j - i) == 2) expected = large;
+          if (i == j || expected == S{})
+            EXPECT_EQ((result[i, j]), expected);
+          else
+            EXPECT_LE(std::abs(result[i, j] - expected), 8 * numeric_limits<double>::epsilon() * std::abs(expected));
+        }
+    }
+  }
+}
+
+template <class S> class PrescaledNilpotentExponential : public testing::Test {};
+using PrescaledTypes = testing::Types<double, cdouble>;
+TYPED_TEST_SUITE(PrescaledNilpotentExponential, PrescaledTypes);
+
+TYPED_TEST(PrescaledNilpotentExponential, Host)
+{
+  check_prescaled_nilpotents<TypeParam>([](auto const& a) {
+    DenseMatrix<TypeParam> out(a.rows(), a.cols());
+    matrix_exponential(out, a, 1.);
+    return out;
+  });
+}
+
 #if UNI20_BACKEND_CUSOLVER
 template <class S> class CudaMatrixExponential : public testing::Test {};
 using DeviceTypes = testing::Types<float, double, cfloat, cdouble>;
@@ -70,6 +116,19 @@ TYPED_TEST(CudaMatrixExponential, MatchesAnalyticAndHostAcrossPadeDegrees)
     auto in = to_device(a, device);
     auto out = make_tensor_like(uninitialized, in, 2, 2);
     matrix_exponential(out, in, time);
+    return to_host(out);
+  });
+}
+
+TYPED_TEST(PrescaledNilpotentExponential, Cuda)
+{
+  int count{};
+  if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "requires a CUDA device";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  check_prescaled_nilpotents<TypeParam>([](auto const& a) {
+    auto in = to_device(a, 0);
+    auto out = make_tensor_like(uninitialized, in, a.rows(), a.cols());
+    matrix_exponential(out, in, 1.);
     return to_host(out);
   });
 }

@@ -124,8 +124,11 @@ underlying real scalar's precision and range.
 
 The shared Padé algorithm chooses degree 3, 5, 7, 9 or 13 from the one-norm.
 It solves `(V - U)Y = 2U` and forms the rational approximant `I + Y`.
-For a strictly triangular update `Y`, adding the identity gives an exact unit
-diagonal before repeated squaring, which could otherwise amplify diagonal roundoff.
+For strictly upper triangular input, the LU solve requires no row swaps and
+`Y` has an exactly zero diagonal. When large entries require prescaling to
+keep matrix powers in range, lower triangular input is evaluated using
+`exp(A) = transpose(exp(transpose(A)))`. A strictly lower triangular input
+therefore starts repeated squaring with an exact unit diagonal.
 GEMM, matrix norms and the LU solve dispatch in the input memory domain.
 With cuSOLVER enabled, CUDA accepts strided device matrices with matching
 fp32, fp64 or corresponding complex element types. Input and output must be

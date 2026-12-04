@@ -6,6 +6,8 @@
 #include <uni20/linalg/ops/matrix_norm.hpp>
 #include <uni20/linalg/ops/matrix_set.hpp>
 #include <uni20/tensor/allocate_like.hpp>
+#include <uni20/tensor/copy_into.hpp>
+#include <uni20/tensor/permute.hpp>
 #include <uni20/tensor/transform.hpp>
 
 #include <algorithm>
@@ -81,8 +83,8 @@ template <class Matrix> Matrix solve_pade(Matrix const& U, Matrix const& V)
   auto update = workspace(U);
   assign_transform(update, linalg::scale{S{2}}, U);
   solve_inplace(denominator, update);
-  // I + (V-U)^-1 (2U) keeps the identity exact for a strictly triangular update.
-  // A roundoff on that diagonal would double at each subsequent squaring.
+  // For strictly upper triangular input, LU needs no row swaps and the solved
+  // update has an exactly zero diagonal. Adding I preserves the unit diagonal.
   auto result = make_identity(U);
   transform_inplace(result, linalg::add{}, update);
   return result;
@@ -235,6 +237,21 @@ template <class Matrix> int compute_scaling_exponent(Matrix const& A4, Matrix co
   return static_cast<int>(uni20::math::ceil(exponent));
 }
 
+// For lower triangular A, exp(A) = exp(A^T)^T lets the Padé solve work
+// on an upper triangular denominator without row swaps.
+template <class Matrix> bool transpose_if_lower_triangular(Matrix& A)
+{
+  using S = tensor_element_t<Matrix>;
+  auto scratch = workspace(A);
+  copy(scratch, A);
+  set_matrix(scratch, S{}, S{}, MatrixRegion::Lower);
+  if (matrix_norm_host(scratch, MatrixNorm::MaxAbs) != make_real_t<S>{}) return false;
+
+  copy(scratch, permute<1, 0>(A));
+  A = std::move(scratch);
+  return true;
+}
+
 // Bound the sixth power before forming it, even when the one-norm itself overflows.
 template <class Matrix, class Log2MaxEntry> Matrix exponential(Matrix A, Log2MaxEntry log2_max_entry)
 {
@@ -255,6 +272,7 @@ template <class Matrix, class Log2MaxEntry> Matrix exponential(Matrix A, Log2Max
     Real const excess = log2_max_entry(A) - safe_power_log2;
     if (excess > Real{}) prescaling = static_cast<int>(math::ceil(excess));
   }
+  bool const transposed = prescaling && transpose_if_lower_triangular(A);
   if (prescaling) transform_inplace(A, linalg::scale{math::ldexp(Real{1}, -prescaling)});
 
   auto A2 = multiply(A, A);
@@ -278,6 +296,11 @@ template <class Matrix, class Log2MaxEntry> Matrix exponential(Matrix A, Log2Max
   {
     linalg::gemm(A, S{1}, result, result, S{0});
     std::swap(A, result);
+  }
+  if (transposed)
+  {
+    copy(A, permute<1, 0>(result));
+    return A;
   }
   return result;
 }
