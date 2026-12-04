@@ -13,6 +13,7 @@
 #include <uni20/tensor/access.hpp>
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdlib>
@@ -40,6 +41,54 @@ struct Copy
         dst = src;
     }
 };
+
+// Decode the first contiguous run of each batch once. Subsequent runs advance
+// by carrying through the outer coordinates, independent of the tile count.
+template <class T, std::size_t Rank>
+void copy_short_runs(T* dst, T const* src, multi_iteration_plan<2, Rank> const& plan, std::size_t width)
+{
+  auto const& axes = plan.dimensions;
+  auto const runs = plan.element_count / width;
+  auto const per_batch = std::max<std::size_t>(1, 65536 / (2 * width * sizeof(T)));
+  auto run = [&](std::size_t batch) {
+    auto index = batch * per_batch;
+    auto const count = std::min(per_batch, runs - index);
+    std::array<std::ptrdiff_t, Rank> coords{};
+    std::ptrdiff_t d = 0, s = 0;
+    for (std::size_t axis = axes.size(); axis-- > 0;)
+    {
+      auto const [extent, stride] = axes[axis];
+      coords[axis] = index % extent;
+      index /= extent;
+      d += coords[axis] * stride[0];
+      s += coords[axis] * stride[1];
+    }
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      std::memmove(dst + d, src + s, width * sizeof(T));
+      if (i + 1 == count) break;
+      for (std::size_t axis = axes.size(); axis-- > 0;)
+      {
+        auto const& [extent, stride] = axes[axis];
+        if (coords[axis] + 1 < extent)
+        {
+          ++coords[axis];
+          d += stride[0];
+          s += stride[1];
+          break;
+        }
+        d -= coords[axis] * stride[0];
+        s -= coords[axis] * stride[1];
+        coords[axis] = 0;
+      }
+    }
+  };
+  auto const batches = 1 + (runs - 1) / per_batch;
+  if (batches == 1)
+    run(0);
+  else
+    run_isolated_batches(batches, std::ref(run));
+}
 
 // The shared iteration plan has already removed singleton axes, fused axes that
 // are contiguous in both operands, and sorted by decreasing destination stride.
@@ -78,6 +127,14 @@ void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply ap
 
   auto const columns = static_cast<std::size_t>(col.extent);
   auto const rows = static_cast<std::size_t>(row.extent);
+  if constexpr (std::same_as<Apply, Copy> && std::is_trivially_copyable_v<T>)
+  {
+    if (rows == 1 && col.strides[0] == 1 && col.strides[1] == 1 && columns <= 256 / sizeof(T))
+    {
+      copy_short_runs(dst, src, plan, columns);
+      return;
+    }
+  }
   // Whole small planes avoid tile decoding on HOTRG permutations. Larger
   // transposes benefit from a shorter edge to keep both strides in cache.
   constexpr std::size_t small_plane_edge = std::clamp<std::size_t>(256 / sizeof(T), 4, 64);
@@ -152,6 +209,29 @@ concept TiledOperands =
       { output.mapping().is_unique() } -> std::convertible_to<bool>;
     };
 
+// The reference loop has lower setup cost for small TTGT packs. Test raw
+// geometry before taking host access, so a declined candidate has no effects.
+template <class Out, class In> bool prefer_reference_pack(Out const& out, In const& in)
+{
+  using T = typename Out::value_type;
+  if constexpr (StridedMdspecLike<Out> && StridedMdspecLike<In> && Out::rank() >= 3 &&
+                (std::same_as<T, float> || std::same_as<T, double> || std::same_as<T, cfloat> ||
+                 std::same_as<T, cdouble>))
+  {
+    auto const span = out.mapping().required_span_size();
+    if (span == 0 || span > 512 * 1024) return false;
+    for (std::size_t axis = 0; axis < Out::rank(); ++axis)
+    {
+      if (out.extent(axis) <= 1 || out.stride(axis) != 1) continue;
+      if (in.stride(axis) == 1) return span <= 4096 && out.extent(axis) < span;
+      if (out.extent(axis) > 32) return false;
+      for (std::size_t j = 0; j < In::rank(); ++j)
+        if (in.extent(j) > 1 && in.stride(j) == 1) return in.extent(j) <= 32;
+    }
+  }
+  return false;
+}
+
 template <class Out, class In, class Apply> KernelAttempt permute(Out& out, In& in, Apply apply)
 {
   auto output_access = acquire_host_write_access_sync(out);
@@ -181,8 +261,10 @@ consteval auto kernel_accepts_types(CpuTilingBackend, copy_op const&, Out&, In&)
   return kernel_types_maybe;
 }
 
-template <class Out, class In> KernelAttempt try_kernel(CpuTilingBackend, copy_op const&, Out& out, In& in)
+template <class Out, class In> KernelAttempt try_kernel(CpuTilingBackend backend, copy_op const&, Out& out, In& in)
 {
+  if (backend.use_copy_crossover && tiled_detail::prefer_reference_pack(out, in))
+    return KernelAttempt::unsupported_instance;
   return tiled_detail::permute(out, in, tiled_detail::Copy{});
 }
 

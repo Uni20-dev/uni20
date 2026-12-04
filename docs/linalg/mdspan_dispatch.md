@@ -950,6 +950,15 @@ can disable the extension while retaining ordinary BLAS.
 
 ### Tiled host permutations
 
+For small forward-strided packing copies, the host storage selector can prefer
+the CPU reference loop. The crossover covers a short common run in at most
+4096 elements and small transposed legs (both at most 32, destination span at
+most 524288 elements) for native float and double, real or complex, at rank
+three and above. These bounds come from TTGT packing measurements. An explicit
+`CpuTilingBackend{}` always requests the tiled kernel. Short contiguous runs
+in that kernel share one outer-coordinate decode per scheduler batch.
+
+
 Host storage tries `CpuTilingBackend` after the vendor providers and before
 `CpuReferenceBackend`. It accepts same-type copies, scaled assignments, scaled
 additions, and weighted updates of affine host views with ordinary accessors.
