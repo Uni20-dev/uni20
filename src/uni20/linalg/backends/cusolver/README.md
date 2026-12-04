@@ -21,6 +21,11 @@ upper trapezoid between `geqrf` and `orgqr`/`ungqr` and copies the reduced Q on 
 shared stream. LQ factors a device copy of the plain transpose, then transposes
 the upper trapezoid and basis into the two output matrices. The Q-only kernel forms its basis directly in the workspace.
 
+`linear_solve.hpp` and `lu.hpp` implement one-shot and reusable pivoted LU
+solves through Xgetrf and Xgetrs. Both check device matrices for nonfinite
+values and test the requested relative pivot threshold. See the
+[LU contract](../../../../../docs/linalg/lu.md).
+
 These operations select the operand device around the provider calls, since
 cuSOLVER launches into the calling thread's current device.
 

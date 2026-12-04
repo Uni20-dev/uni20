@@ -103,6 +103,11 @@ The direct host kernel also serves MPLAPACK binary128. The binary80 and MPFR
 adapters convert the column-major workspace to provider scalars, form Q and
 convert it back at the operation precision.
 
+CUDA square solves and reusable LU factors use cuSOLVER Xgetrf and Xgetrs
+for single- and double-precision real and complex matrices. See
+[LU storage and pivot conventions](lu.md#ownership-and-permutation-convention).
+cuSOLVER has no direct GECON routine for a reciprocal condition estimate.
+
 The optional cuSOLVER backend provides blocking exact SVD through
 `cusolverDnSgesvd` and `cusolverDnDgesvd`. Its first operation accepts destructive
 tall column-major CUDA-buffer matrices, real `float` or `double`, and reduced or

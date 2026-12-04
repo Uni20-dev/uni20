@@ -25,6 +25,12 @@ async::CudaTask co_gemm_submission(GemmPlan<Scalar> plan, Scalar alpha, Scalar b
 {
   auto& resources = plan.resources();
   co_await uni20::cuda::set_device(resources.device());
+  if (plan.inner == 0)
+  {
+    auto stream = co_await uni20::cuda::acquire_stream(resources.streams());
+    scale_empty_products(plan, beta, stream);
+    co_return;
+  }
   auto execution = co_await uni20::cublas::acquire_execution(uni20::cublas::execution_pool(resources));
   execute_gemm(execution, plan, alpha, beta);
   co_return;
@@ -46,6 +52,8 @@ auto try_make_gemm_task(OutputMdspan& output, Scalar const& alpha, LhsMdspan& lh
     return KernelTaskAttempt<async::CudaTask>{preparation.attempt};
   }
 
+  if (preparation.plan.inner == 0 && beta == Scalar{1})
+    return KernelTaskAttempt<async::CudaTask>{KernelAttempt::success};
   int const device = preparation.plan.device;
   auto task = co_gemm_submission(std::move(preparation.plan), alpha, beta);
   async::cuda_promise(task.handle()).bind_device(device);
