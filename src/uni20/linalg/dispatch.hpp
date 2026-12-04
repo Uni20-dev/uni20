@@ -222,8 +222,9 @@ concept NamedKernelDispatchEntity = requires {
 
 template <class... Backends, class Op, class... Args>
 std::vector<KernelBackendAttempt>
-make_kernel_backend_attempts(backend_list<Backends...> const&,
-                             std::span<std::optional<KernelAttempt> const> runtime_results, Op const&, Args&&...)
+make_kernel_backend_attempts(backend_list<Backends...> const& backends,
+                             std::span<std::optional<KernelAttempt> const> runtime_results, Op const& op,
+                             Args&&... args)
 {
   static_assert(NamedKernelDispatchEntity<Op>, "kernel operation tags must define a static name");
   static_assert((NamedKernelDispatchEntity<Backends> && ...), "kernel backends must define a static name");
@@ -232,7 +233,7 @@ make_kernel_backend_attempts(backend_list<Backends...> const&,
   std::vector<KernelBackendAttempt> attempts;
   attempts.reserve(sizeof...(Backends));
   std::size_t index = 0;
-  auto append_attempt = [&]<class Backend>() {
+  auto append_attempt = [&]<class Backend>(Backend const& backend) {
     constexpr auto acceptance = backend_type_acceptance<Backend, Op, Args...>();
     auto const result = runtime_results.empty() ? std::nullopt : runtime_results[index];
     attempts.push_back(KernelBackendAttempt{
@@ -243,9 +244,15 @@ make_kernel_backend_attempts(backend_list<Backends...> const&,
                                        ? kernel_api_version_requirement<Backend, Op>
                                        : std::string_view{},
     });
+    if constexpr (acceptance != KernelTypeAcceptance::no &&
+                  requires { kernel_operand_transfers(backend, op, args...); })
+    {
+      if (result == KernelAttempt::success)
+        attempts.back().operand_transfers = kernel_operand_transfers(backend, op, args...);
+    }
     ++index;
   };
-  (append_attempt.template operator()<Backends>(), ...);
+  std::apply([&](auto const&... backend) { (append_attempt(backend), ...); }, backends.entries);
   return attempts;
 }
 
@@ -305,9 +312,9 @@ bool try_dispatch_kernel_at(backend_list<Backends...> const& backends, Op const&
 }
 
 template <class... Backends, class Op, class... Args>
-void dispatch_backend_list(backend_list<Backends...> const& backends, Op const& op, Args&&... args)
+void dispatch_recorded_backend_list(bool diagnostics_enabled, backend_list<Backends...> const& backends, Op const& op,
+                                    Args&&... args)
 {
-  bool const diagnostics_enabled = dispatch_diagnostics::enabled();
   std::array<std::optional<KernelAttempt>, sizeof...(Backends)> runtime_results{};
   auto record_attempt = [&](std::size_t index, KernelAttempt attempt) { runtime_results[index] = attempt; };
   bool const succeeded = try_dispatch_kernel_at<0>(backends, op, record_attempt, args...);
@@ -333,6 +340,23 @@ void dispatch_backend_list(backend_list<Backends...> const& backends, Op const& 
 
   trace::raise(
       make_kernel_dispatch_error<KernelDispatchFailure::all_candidates_declined>(backends, results, op, args...));
+}
+
+template <class... Backends, class Op, class... Args>
+void dispatch_backend_list(backend_list<Backends...> const& backends, Op const& op, Args&&... args)
+{
+  bool const diagnostics_enabled = dispatch_diagnostics::enabled();
+  // A guaranteed fallback ends the walk. Only a diagnostic sink needs earlier declines.
+  if constexpr (((backend_type_acceptance<Backends, Op, Args...>() == KernelTypeAcceptance::yes) || ...))
+  {
+    if (!diagnostics_enabled)
+    {
+      auto ignore_attempt = [](std::size_t, KernelAttempt) {};
+      try_dispatch_kernel_at<0>(backends, op, ignore_attempt, std::forward<Args>(args)...);
+      return;
+    }
+  }
+  dispatch_recorded_backend_list(diagnostics_enabled, backends, op, std::forward<Args>(args)...);
 }
 } // namespace detail
 

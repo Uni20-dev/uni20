@@ -647,6 +647,34 @@ Fallback also may not change the mathematical object. Symmetry metadata, block-s
 metadata, local-space metadata, and leg orientation are part of the value. A
 symmetry-typed operation must not silently fall through to a dense implementation.
 
+### Host matrix layout repair
+
+Fixed-output host GEMM tries direct BLAS (including a qualified strided BLIS
+GEMM), then `LayoutRepair<BlasBackend>`, then CPU reference. An explicit
+`BlasBackend{}` requests its direct implementation. To include repair, pass
+`backend_list{BlasBackend{}, LayoutRepair<BlasBackend>{}}`. The operation's
+storage selector override still takes precedence.
+
+The repair kernel identifies matrices lacking a directly representable layout.
+It probes the prospective compact column-major operands together with the
+remaining direct operands using the same BLAS transform checks as direct GEMM.
+It gathers staged A and B through their accessors. A staged C is scattered on
+success and gathered first only for nonzero beta. Empty products and zero alpha
+use the existing fallback. The provider call uses the prepared plan once.
+
+The per-call scratch limit defaults to 256 MiB. Explicit selectors can set
+`LayoutRepair<BlasBackend>{.scratch_limit_bytes = bytes}`. The host pilot
+requires at least 512 multiply-accumulates and three multiply-accumulates per
+element transferred, counting each gather and scatter. These cutoffs reflect the
+one-thread OpenBLAS FP64 crossover at square order 8 for one gathered input and
+12 for three staged operands with nonzero beta. The uniform batch fallback can
+apply this policy per slice after the whole-batch candidates decline.
+[Measurements and decision](https://github.com/Uni20-dev/uni20/issues/304)
+
+A successful repair's diagnostic record lists the operand, logical byte count
+per transfer, and gather/scatter directions. A scratch cap decline returns
+`insufficient_resources` before allocating or touching elements.
+
 ## Diagnostics
 
 Backends and operation tags provide static names so diagnostics can report the ordered

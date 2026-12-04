@@ -124,12 +124,29 @@ void expect_each_candidate(Platform& platform, OutputTensor& output, Scalar alph
     }
   }();
   constexpr auto candidate_count = std::tuple_size_v<decltype(candidates.entries)>;
-  static_assert(candidate_count == Platform::expected_backend_candidates);
+  using repair = uni20::linalg::LayoutRepair<uni20::linalg::BlasBackend>;
+  constexpr auto repair_count = std::apply(
+      [](auto const&... backend) {
+        return (0u + ... + unsigned(std::same_as<std::remove_cvref_t<decltype(backend)>, repair>));
+      },
+      decltype(candidates.entries){});
+  static_assert(candidate_count == Platform::expected_backend_candidates + repair_count);
 
   std::size_t tested = 0;
   auto test_backend = [&](auto const& backend) {
     write_logical(platform, output, initial_output);
-    if constexpr (requires { platform.gemm(backend, output, alpha, lhs, rhs, beta); })
+    if constexpr (std::same_as<std::remove_cvref_t<decltype(backend)>, repair>)
+    {
+      // All conformance views here already have a provider-compatible unit-stride axis.
+      auto c = uni20::mdspec_of(output);
+      auto a = uni20::mdspec_of(lhs);
+      auto b = uni20::mdspec_of(rhs);
+      EXPECT_FALSE(uni20::linalg::try_dispatch_kernel(backend, uni20::linalg::gemm_op{}, c, alpha, a, b, beta));
+      EXPECT_EQ(read_logical(platform, output), initial_output);
+      ++tested;
+      return;
+    }
+    else if constexpr (requires { platform.gemm(backend, output, alpha, lhs, rhs, beta); })
     {
       platform.gemm(backend, output, alpha, lhs, rhs, beta);
     }

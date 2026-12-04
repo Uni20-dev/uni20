@@ -22,6 +22,10 @@
 #include <uni20/linalg/backends/blas/gemm.hpp>
 #endif
 
+#if UNI20_BACKEND_BLAS
+#include <uni20/linalg/backends/blas/layout_repair.hpp>
+#endif
+
 #if UNI20_BACKEND_CUDA
 #include <uni20/linalg/backends/cuda/gemm.hpp>
 #endif

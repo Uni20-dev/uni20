@@ -1159,3 +1159,128 @@ TEST(LinalgGemmDispatchTest, CpuReferenceContractsBeyondTheOutputIndexRange)
     EXPECT_DOUBLE_EQ((output[0, 0]), static_cast<double>(inner)) << "contracted extent " << inner;
   }
 }
+
+TEST(LayoutRepairGemm, CopiesOnlySelectedOperandsAndPreservesPadding)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  constexpr index_type n = 12;
+  constexpr double canary = -1234;
+  for (unsigned mask = 0; mask != 8; ++mask)
+    for (double beta : {0., -1.})
+    {
+      SCOPED_TRACE(::testing::Message() << "mask " << mask << " beta " << beta);
+      auto matrix = [&](unsigned bit) {
+        index_type stride = (mask & bit) ? 2 : 1;
+        StridedTensor<double, 2> value(extents_2d{n, n}, {stride, stride * n + 1});
+        std::ranges::fill(value.storage(), canary);
+        return value;
+      };
+      auto a = matrix(1), b = matrix(2), c = matrix(4);
+      auto expected = c;
+      for (index_type j = 0; j < n; ++j)
+        for (index_type i = 0; i < n; ++i)
+        {
+          a[i, j] = i - 2 * j;
+          b[i, j] = 3 * i + j;
+          c[i, j] = beta ? i + j : std::numeric_limits<double>::quiet_NaN();
+          expected[i, j] = beta * (i + j);
+        }
+      for (index_type j = 0; j < n; ++j)
+        for (index_type i = 0; i < n; ++i)
+          for (index_type k = 0; k < n; ++k)
+            expected[i, j] += 2 * a[i, k] * b[k, j];
+      dispatch_diagnostics::event event;
+      dispatch_diagnostics::scoped_sink sink([&](auto const& e) { event = e; });
+      // Exercise the repair directly even on BLIS builds, whose native strided GEMM has priority.
+      if (mask)
+        gemm(LayoutRepair<BlasBackend>{}, c, 2., a, b, beta);
+      else
+        gemm(c, 2., a, b, beta);
+      EXPECT_TRUE(std::ranges::equal(c.storage(), expected.storage()));
+      ASSERT_EQ(event.selected_backend(), mask ? "layout_repair_blas" : "blas");
+      std::size_t count = 0;
+      for (auto const& attempt : event.backend_attempts)
+      {
+        if (!mask && attempt.backend == "layout_repair_blas")
+        {
+          EXPECT_FALSE(attempt.runtime_result);
+        }
+        for (auto const& transfer : attempt.operand_transfers)
+        {
+          unsigned bit = transfer.operand == "A" ? 1 : transfer.operand == "B" ? 2 : 4;
+          EXPECT_TRUE(mask & bit);
+          EXPECT_EQ(transfer.bytes, n * n * sizeof(double));
+          EXPECT_EQ(transfer.gathered, bit != 4 || beta != 0);
+          EXPECT_EQ(transfer.scattered, bit == 4);
+          count |= bit;
+        }
+      }
+      EXPECT_EQ(count, mask);
+    }
+}
+
+TEST(LayoutRepairGemm, DefaultOrderAndMeasuredFloor)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  for (index_type n : {7, 8, 11, 12})
+  {
+    StridedTensor<double, 2> a(extents_2d{n, n}, {2, 2 * n});
+    DenseMatrix<double> b(n, n), c(n, n);
+    dispatch_diagnostics::event event;
+    dispatch_diagnostics::scoped_sink sink([&](auto const& e) { event = e; });
+    gemm(c, 1., a, b, 0.);
+    EXPECT_EQ(event.selected_backend(), UNI20_HAS_BLIS_GEMM ? "blas" : n < 8 ? "cpu_reference" : "layout_repair_blas");
+    auto output = a;
+    gemm(output, 1., a, a, 1.);
+    EXPECT_EQ(event.selected_backend(), UNI20_HAS_BLIS_GEMM ? "blas" : n < 12 ? "cpu_reference" : "layout_repair_blas");
+  }
+}
+
+TEST(LayoutRepairGemm, RefusedScratchDoesNotAcquireOrModifyOperands)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  constexpr index_type n = 12;
+  DenseMatrix<double> a(n, n), c(n, n);
+  host_gemm_test::AccessCounts counts;
+  host_gemm_test::DeferredMatrix output(c, counts);
+  StridedTensor<double, 2> b(extents_2d{n, n}, {2, 2 * n});
+  auto cs = output.mdspec();
+  auto as = std::as_const(a).mdspan();
+  auto bs = std::as_const(b).mdspan();
+  EXPECT_EQ(try_kernel(LayoutRepair<BlasBackend>{.scratch_limit_bytes = n * n * sizeof(double) - 1}, gemm_op{}, cs, 1.,
+                       as, bs, 0.),
+            KernelAttempt::insufficient_resources);
+  EXPECT_EQ(counts.writes, 0);
+  EXPECT_EQ(try_kernel(LayoutRepair<BlasBackend>{}, gemm_op{}, cs, 0., as, bs, 0.),
+            KernelAttempt::unsupported_instance);
+  EXPECT_EQ(counts.writes, 0);
+}
+
+TEST(LayoutRepairGemm, ValidatesProspectiveComplexTransformsBeforeCopy)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  using S = uni20::complex<double>;
+  constexpr index_type n = 12;
+  StridedTensor<S, 2> a(extents_2d{n, n}, {2, 2 * n});
+  DenseMatrix<S> b(n, n), c(n, n);
+  for (index_type i = 0; i < n; ++i)
+  {
+    a[i, i] = S(2, 3);
+    b[i, i] = S(1, -1);
+    c[i, i] = S(7, 0);
+  }
+  auto ca = uni20::conj(a.mdspan());
+  auto cb = uni20::conj(b.mdspan());
+  auto cs = c.mdspan();
+  auto bs = std::as_const(b).mdspan();
+  EXPECT_EQ(try_kernel(LayoutRepair<BlasBackend>{}, gemm_op{}, cs, S(1), ca, cb, S(0)),
+            KernelAttempt::unsupported_transform);
+  EXPECT_EQ((c[0, 0]), S(7, 0));
+  // The staged A gathers its logical conjugate once. B stays direct.
+  ASSERT_EQ(try_kernel(LayoutRepair<BlasBackend>{}, gemm_op{}, cs, S(1), ca, bs, S(0)), KernelAttempt::success);
+  EXPECT_EQ((c[0, 0]), S(-1, -5));
+}
