@@ -146,6 +146,51 @@ template <class S> class ComplexArithmeticPermutation : public ArithmeticPermuta
 using ComplexScalars = testing::Types<cfloat, cdouble>;
 TYPED_TEST_SUITE(ComplexArithmeticPermutation, ComplexScalars);
 
+TYPED_TEST(ComplexArithmeticPermutation, ConjugatedPermutationsUseReferenceArithmetic)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  RowMajorTensor<S, 2> input(2, 3), initial(3, 2);
+  for (int i = 0; i < 2; ++i)
+    for (int j = 0; j < 3; ++j)
+    {
+      input[i, j] = S{R(3 * i + j), R(2 + i - 3 * j)};
+      initial[j, i] = S{R(i - j), R(1 + i + j)};
+    }
+  auto device = to_device(input, 0);
+  S const alpha{1, -2}, beta{-3, 1};
+  auto check_view = [&](auto const& view) {
+    auto check = [&](auto operation, S weight) {
+      auto output = to_device(initial, 0);
+      std::vector<dispatch_diagnostics::event> events;
+      {
+        dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
+        operation(output, view);
+      }
+      ASSERT_FALSE(events.empty());
+      EXPECT_EQ(events.back().selected_backend(), CudaReferenceBackend::name);
+      auto result = to_host(output);
+      for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 3; ++j)
+          EXPECT_EQ((result[j, i]), (alpha * uni20::conj(input[i, j]) + weight * initial[j, i]));
+    };
+    check([&](auto& out, auto const& in) { assign_transform(out, scale{alpha}, in); }, S{});
+    for (S weight : {S{}, beta})
+      check([&](auto& out, auto const& in) { transform_inplace(out, axpby{alpha, weight}, in); }, weight);
+  };
+  auto conjugated = uni20::conj(device);
+  auto permuted = permute<1, 0>(device);
+  {
+    SCOPED_TRACE("permute(conj(input))");
+    check_view(permute<1, 0>(conjugated));
+  }
+  {
+    SCOPED_TRACE("conj(permute(input))");
+    check_view(uni20::conj(permuted));
+  }
+}
+
 TYPED_TEST(ComplexArithmeticPermutation, RealCoefficientsUseComponentwiseCudaArithmetic)
 {
   using S = TypeParam;

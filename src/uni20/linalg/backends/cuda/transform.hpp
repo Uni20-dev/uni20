@@ -778,8 +778,9 @@ KernelAttempt try_kernel(CudaReferenceBackend backend, transform_inplace_op<axpb
   auto plan = prepare_overwrite_transform(InplaceBinaryPlan<S>{}, out, in);
   if (!kernel_attempt_succeeded(plan.attempt)) return plan.attempt;
   execute_overwrite_transform(plan, [&](S* dest, auto const& src, cudaStream_t stream, int device) {
-    plan.elementwise_plan.visit(
-        [&](auto const& strides) { enqueue_elementwise_axpby(dest, src[0], op.function, strides, stream, device); });
+    plan.elementwise_plan.visit([&](auto const& strides) {
+      enqueue_elementwise_axpby(dest, src[0], axpby{alpha, beta}, strides, stream, device);
+    });
   });
   return KernelAttempt::success;
 }
