@@ -518,7 +518,7 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, copy_op const&,
     return kernel_types_no;
 }
 
-// Device-to-device copies publish their completion on the admitted destination stream.
+// Overload resolution: only device-to-device copies use deferred admission. Transfers involving host storage use blocking access.
 template <class Admission, uni20::MutableMdspecLike Out, uni20::MdspecLike In>
   requires(detail::cuda_reference::is_raw_cuda_mdspec<Out> && detail::cuda_reference::is_supported_cuda_mdspan<In>)
 auto prepare_kernel(Admission admission, CudaReferenceBackend, copy_op const&, Out& out, In& in) ->
