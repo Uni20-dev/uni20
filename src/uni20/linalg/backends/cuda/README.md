@@ -99,8 +99,7 @@ assumed to be available inside the precompiled library and therefore remain
 ineligible for this backend.
 
 The kernels publish stream completion through the same buffer ledgers as the
-runtime copy path. The reference elementwise kernels decline
-nonpositive strides on active axes for nontrivial work.
+runtime copy path.
 Distinct-offset views into one CUDA buffer use a single exclusive access and
 rely on the C++ copy precondition that the operands do not destructively
 overlap. Nontrivial same-offset transformations decline.
