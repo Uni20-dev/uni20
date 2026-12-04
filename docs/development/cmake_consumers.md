@@ -78,6 +78,8 @@ parent-project targets follow their own undefined-macro policy.
 
 - `uni20_core` provides scalar foundations, configured types, and build metadata.
 - `uni20_common` provides shared diagnostics, presentation, and terminal helpers.
+- `uni20_tbb` links oneTBB and checks its interface version at startup. For
+  example, link `uni20_async uni20_tbb` when using `TbbScheduler`.
 - Other components, such as `uni20_linalg`, may be linked as needed.
 - `uni20` is the aggregate library target.
 
@@ -158,6 +160,19 @@ requested dependency components remain available as named targets. A parent's
 earlier FetchContent declaration takes precedence over these declaration defaults.
 Warning options for compiling dependency sources are controlled separately by
 `UNI20_EXTERNAL_NO_WARN` and `UNI20_EXTERNAL_NO_WERROR`.
+
+When Uni20 fetches oneTBB, its runtime install component includes the scheduler
+and scalable allocator libraries in `CMAKE_INSTALL_LIBDIR`. Both are direct
+dependencies of `uni20_tbb` consumers. The shared libraries search their own
+directory in the build and install trees (`$ORIGIN` on Linux and
+`@loader_path` on macOS). With a system or parent-provided oneTBB, that
+provider controls allocator selection and installation.
+
+At process startup, or when a module is loaded, `uni20_tbb` compares
+`TBB_runtime_interface_version()` with the interface version of the headers
+used to build Uni20. An older runtime stops initialization with a diagnostic
+giving both versions and the loaded library path. This catches, for example,
+a runtime search path that selects an older oneTBB with the same SONAME.
 
 If the parent has already created `BLAS::BLAS` or `LAPACK::LAPACK`, it must set
 `BLA_SIZEOF_INTEGER` to the actual integer ABI of those targets before adding

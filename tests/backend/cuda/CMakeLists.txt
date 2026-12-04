@@ -11,5 +11,5 @@ set_target_properties(uni20_cuda_runtime_tests PROPERTIES
 
 add_test_module(cuda_tbb_scheduler
   SOURCES test_tbb_cuda_scheduler.cpp
-  LIBS uni20_common uni20_async uni20_backend_cuda TBB::tbb
+  LIBS uni20_common uni20_async uni20_backend_cuda uni20_tbb
 )

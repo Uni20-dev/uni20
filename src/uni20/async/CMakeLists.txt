@@ -1,6 +1,18 @@
 
 # src/uni20/async/CMakeLists.txt
 
+# Carry the startup check through static libraries to the final executable or module.
+add_library(uni20_tbb_runtime_check OBJECT tbb_runtime.cpp)
+set_target_properties(uni20_tbb_runtime_check PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(uni20_tbb_runtime_check PUBLIC TBB::tbb ${CMAKE_DL_LIBS})
+add_library(uni20_tbb INTERFACE)
+target_link_libraries(uni20_tbb INTERFACE uni20_tbb_runtime_check $<TARGET_OBJECTS:uni20_tbb_runtime_check>)
+
+if(UNI20_TBB_SOURCE STREQUAL "fetched")
+  target_compile_definitions(uni20_tbb_runtime_check PRIVATE UNI20_FETCHED_TBB)
+  target_link_libraries(uni20_tbb_runtime_check PUBLIC TBB::tbbmalloc)
+endif()
+
 if(UNI20_DEBUG_ASYNC_TASKS)
     find_package(Threads REQUIRED)
     add_library(uni20_async)

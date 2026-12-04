@@ -448,8 +448,12 @@ if(NOT UNI20_DOCS_WEB)
     DEFAULTS
       "TBB_TEST=OFF"
       "TBB_BUILD_TESTS=OFF"
+    SETTINGS
+      "TBBMALLOC_BUILD=ON"
   )
 
+  include(Uni20TbbRuntime)
+  uni20_configure_fetched_tbb_runtime()
   include(Uni20TbbSanitizers)
   uni20_configure_tbb_sanitizers()
 
