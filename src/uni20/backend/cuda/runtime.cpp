@@ -397,7 +397,6 @@ PreparedCompletion PreparedCompletion::for_native_stream(int device, cudaStream_
 #if defined(CUDA_API_PER_THREAD_DEFAULT_STREAM)
   if (stream == nullptr) stream = cudaStreamPerThread;
 #endif
-  // A native stream may belong to another CUDA context on the same device.
   return PreparedCompletion(device, stream, nullptr);
 }
 

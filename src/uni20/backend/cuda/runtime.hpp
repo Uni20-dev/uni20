@@ -113,7 +113,6 @@ class Completion {
     Completion() = default;
 
     /// \brief Record a one-shot event at the current tail of a native CUDA stream.
-    /// \pre For a non-primary stream context, make it current and keep it alive until the last token is released.
     /// \param device Device ordinal that owns `stream`.
     /// \param stream Native CUDA stream, including the default stream.
     [[nodiscard]] static Completion record(int device, cudaStream_t stream);
@@ -152,8 +151,7 @@ class PreparedCompletion {
     PreparedCompletion& operator=(PreparedCompletion&&) noexcept = default;
 
     /// \brief Reserve a one-shot event for a native stream, including the default stream.
-    /// \pre Keep the stream valid until recording. For a non-primary context, make it current for reservation and
-    ///      recording and keep it alive until the last token is released.
+    /// \pre Keep the stream valid until recording.
     [[nodiscard]] static PreparedCompletion for_native_stream(int device, cudaStream_t stream);
 
     /// \brief Record the reserved stream's tail after submission and return the immutable token.

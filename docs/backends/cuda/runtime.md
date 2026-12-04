@@ -46,6 +46,15 @@ the installation to those devices. The configured default must be enrolled; if
 it is omitted, the first enrolled device is the default. Initialization with no
 visible devices is valid, but default-device resource lookup then fails.
 
+### Primary CUDA contexts
+
+Uni20 uses the primary CUDA context of each enrolled device. When a host
+thread calls a Uni20 CUDA API, it must have its selected device's primary
+context current or have no current context and let the CUDA runtime select
+one. Native streams passed to Uni20 must belong to their owning device's
+primary context. Calling Uni20 with a non-primary context current has
+undefined behavior.
+
 ## Peer Access
 
 By default, initialization grants direct peer access between every ordered pair
@@ -161,12 +170,9 @@ defaults to 64 and bounds only retained idle handles. Zero disables retention.
 Returning an event to a full cache destroys it on the releasing thread. CUDA
 cleanup errors follow the runtime's nonthrowing fatal-diagnostic policy.
 
-Native streams on the same device can belong to different CUDA contexts.
-`Completion::record(device, stream)` creates a one-shot event in the stream's
-context, including for the native default stream. A caller using a non-primary
-context makes it current for recording and keeps it alive until the last token
-releases the event. Streams from a standalone `StreamPool` also use one-shot
-events.
+`Completion::record(device, stream)` creates a one-shot event for a native
+stream, including the default stream. The last token releases the event.
+Streams from a standalone `StreamPool` also use one-shot events.
 
 Record a reservation for `cudaStreamPerThread` on the host thread that
 reserved it. CUDA resolves this handle on the calling thread. Uni20 checks
