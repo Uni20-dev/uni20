@@ -18,6 +18,10 @@
 #include <uni20/tensor/output.hpp>
 #include <uni20/tensor/tensor.hpp>
 
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/backends/cuda/empty_svd.hpp>
+#endif
+
 #if UNI20_BACKEND_CUTENSORNET
 #include <uni20/linalg/backends/cutensornet/decomposition.hpp>
 #endif
