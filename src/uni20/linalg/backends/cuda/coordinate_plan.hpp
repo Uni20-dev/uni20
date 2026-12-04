@@ -3,7 +3,9 @@
 #include <uni20/mdspan/layout_blocked.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace uni20::linalg::detail::cuda_reference
 {

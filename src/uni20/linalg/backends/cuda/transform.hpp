@@ -517,7 +517,7 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<Fu
 {
   using namespace detail::cuda_reference;
   if constexpr (SupportedStatelessUnaryMdspecs<OutputMdspec, InputMdspec, Function> ||
-                (RegisteredStatelessUnary<Function> && CoordinateOperands<OutputMdspec, InputMdspec>))
+                CoordinateOperands<OutputMdspec, InputMdspec>)
     return kernel_types_maybe;
   else
     return kernel_types_no;

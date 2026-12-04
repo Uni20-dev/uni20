@@ -1,10 +1,11 @@
 #pragma once
 
+#include <uni20/core/compiler_attributes.hpp>
 #include <uni20/mdspan/extents.hpp>
 
 #include <algorithm>
 #include <cstddef>
-#include <utility>
+#include <limits>
 
 namespace uni20
 {
@@ -38,7 +39,8 @@ template <std::size_t TileRows, std::size_t TileColumns> struct layout_blocked
         using size_type = typename Extents::size_type;
         using rank_type = typename Extents::rank_type;
         static_assert(Extents::rank() == 2);
-        static_assert(std::in_range<index_type>(TileRows) && std::in_range<index_type>(TileColumns));
+        static_assert(TileRows <= std::size_t(std::numeric_limits<index_type>::max()) &&
+                      TileColumns <= std::size_t(std::numeric_limits<index_type>::max()));
 
         UNI20_HOST_DEVICE constexpr mapping() = default;
         UNI20_HOST_DEVICE explicit constexpr mapping(Extents shape) : shape_(shape) {}

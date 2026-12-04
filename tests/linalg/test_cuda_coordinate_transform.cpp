@@ -1,8 +1,14 @@
 #include <uni20/linalg/backends/cuda/transform.hpp>
 #include <uni20/tensor/copy.hpp>
+#include <uni20/tensor/mdspec_tensor_view.hpp>
 #include <uni20/tensor/transform.hpp>
 
 #include <gtest/gtest.h>
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <limits>
 
 namespace
 {
@@ -25,7 +31,8 @@ struct HostOnlyLayout
     template <class E> struct mapping : layout_blocked<2, 3>::mapping<E>
     {
         using layout_type = HostOnlyLayout;
-        using layout_blocked<2, 3>::template mapping<E>::mapping;
+        using Base = layout_blocked<2, 3>::mapping<E>;
+        using Base::Base;
         index_type operator()(index_type r, index_type c) const { return r * this->extents().extent(1) + c; }
     };
 };
@@ -92,6 +99,20 @@ TEST(CudaCoordinateTransform, IndependentBlockedAndPaddedOperands)
   result = to_host(storage);
   for (index_type i = 0; i < 104; ++i)
     ASSERT_EQ(result[i], expected[i]) << i;
+
+  Tensor<double, 2> matrix(5, 7);
+  for (index_type r = 0; r < 5; ++r)
+    for (index_type c = 0; c < 7; ++c)
+      matrix[r, c] = 7 * r + c;
+  auto canonical = to_device(matrix, 0);
+  auto read = mapped(std::as_const(storage), 3, dest);
+  MdspecTensorView<decltype(dst), decltype(read), CudaStorage> blocked{dst, read};
+  assign_transform(blocked, negate{}, canonical);
+  assign_transform(canonical, square{}, blocked);
+  auto squared = to_host(canonical);
+  for (index_type r = 0; r < 5; ++r)
+    for (index_type c = 0; c < 7; ++c)
+      EXPECT_EQ((squared[r, c]), (matrix[r, c] * matrix[r, c]));
 
   auto host_only = mapped(std::as_const(input), 0, HostOnlyLayout::mapping<Shape>{shape});
   EXPECT_EQ(probe_dispatch_kernel(CudaReferenceBackend{}, transform_op{square{}}, dst, host_only),

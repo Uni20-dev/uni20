@@ -4,7 +4,9 @@
 #include <uni20/linalg/backends/cuda/elementwise_arithmetic.hpp>
 #include <uni20/mdspan/concepts.hpp>
 
+#include <algorithm>
 #include <limits>
+#include <utility>
 #include <variant>
 
 namespace uni20::linalg::detail::cuda_reference
@@ -16,7 +18,7 @@ concept BlockedMatrix =
     MdspecLike<S> && is_blocked_layout<typename S::layout_type> &&
     std::same_as<typename S::mapping_type, typename S::layout_type::template mapping<typename S::extents_type>>;
 template <class S>
-concept CoordinateMatrix = BlockedMatrix<S> || RankedStridedMdspecLike<2, S>;
+concept CoordinateMatrix = BlockedMatrix<S> || RankedStridedMdspecLike<S, 2>;
 template <class... S>
 concept CoordinateMatrices = (CoordinateMatrix<S> && ...) && (BlockedMatrix<S> || ...);
 

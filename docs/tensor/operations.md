@@ -818,3 +818,8 @@ API for the operation.
 - [Async Buffers and Awaiters](../async/buffers_and_awaiters.md)
 - [Async Tensor Lifetime and Dispatch Draft](../async/tensor_lifetime_and_dispatch_draft.md)
 - [Tensor Dispatch and View Semantics Draft](dispatch_and_view_semantics_draft.md)
+
+CUDA matrix transforms with a raw pointer accessor can combine a compact
+`layout_blocked<TileRows, TileColumns>` operand with other blocked or
+forward-strided matrices. The reference backend registers negate, square,
+reciprocal, add, subtract, multiply and divide on these layouts.

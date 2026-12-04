@@ -116,13 +116,6 @@ Distinct-offset views into one CUDA buffer use a single exclusive access and
 rely on the C++ copy precondition that the operands do not destructively
 overlap. Nontrivial same-offset transformations decline.
 
-## Related Documentation
-
-- [Linalg backend source map](../)
-- [Complex arithmetic semantics](../../../../../docs/backends/cuda/kernel_dispatch.md#complex-arithmetic-semantics)
-- [CUDA backend guide](../../../../../docs/backends/cuda/)
-- [Tensor scalar and transfer design](../../../../../docs/tensor/scalar_tensors_and_transfer.md)
-
 ## Non-affine matrix transforms
 
 When a raw input or output uses `layout_blocked<R, C>`, the reference CUDA
@@ -134,3 +127,10 @@ only scalar mapping parameters. Extents, logical count and reachable offsets
 select the 32- or 64-bit representation. The affine-only path retains its
 output-primary ordering and coalescing. Other custom mappings require an
 explicit compiled lowering.
+
+## Related Documentation
+
+- [Linalg backend source map](../)
+- [Complex arithmetic semantics](../../../../../docs/backends/cuda/kernel_dispatch.md#complex-arithmetic-semantics)
+- [CUDA backend guide](../../../../../docs/backends/cuda/)
+- [Tensor scalar and transfer design](../../../../../docs/tensor/scalar_tensors_and_transfer.md)
