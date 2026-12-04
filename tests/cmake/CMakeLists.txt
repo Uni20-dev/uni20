@@ -36,7 +36,7 @@ if(UNI20_BUILD_CLI)
     add_test(NAME CMakeSubproject.cli_${cli_case}
       COMMAND "${CMAKE_COMMAND}" "-Dcli_case=${cli_case}" "-Dconfig=$<CONFIG>"
         -P "${CMAKE_CURRENT_BINARY_DIR}/run_cli.cmake")
-    set_tests_properties(CMakeSubproject.cli_${cli_case} PROPERTIES LABELS cmake TIMEOUT 180)
+    set_tests_properties(CMakeSubproject.cli_${cli_case} PROPERTIES LABELS "cmake;cmake-host" TIMEOUT 180)
   endforeach()
 endif()
 
@@ -137,6 +137,7 @@ set(blas_fixture_script "${CMAKE_CURRENT_SOURCE_DIR}/check_blas_extensions.cmake
 add_test(NAME CMakeSubproject.blas_extensions
   COMMAND "${CMAKE_COMMAND}" ${blas_fixture_args}
     "-Dgenerator=${blas_single_generator}" "-Dmake_program=${blas_single_program}" -P "${blas_fixture_script}")
+set_tests_properties(CMakeSubproject.blas_extensions PROPERTIES LABELS "cmake;cmake-host")
 foreach(case IN ITEMS multi_plain multi_config_auto multi_config_on)
   set(test_name "CMakeSubproject.blas_extensions_${case}")
   if(blas_fixture_ninja)
@@ -157,6 +158,8 @@ foreach(abi_case IN ITEMS matching conflicting imported imported_no_blas)
       "-Dconfig=$<CONFIG>" -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
   set_tests_properties(CMakeSubproject.parent_blas_${abi_case} PROPERTIES LABELS cmake TIMEOUT 300)
 endforeach()
+set_property(TEST CMakeSubproject.parent_blas_matching CMakeSubproject.parent_blas_imported
+  CMakeSubproject.parent_blas_imported_no_blas APPEND PROPERTY LABELS cmake-host)
 add_test(NAME CMakeSubproject.dependency_ownership
   COMMAND "${CMAKE_COMMAND}" --fresh
     -S "${CMAKE_CURRENT_SOURCE_DIR}/dependency_ownership"
@@ -172,7 +175,7 @@ foreach(mode IN ITEMS subdirectory fetchcontent)
   add_test(NAME CMakeSubproject.${mode}
     COMMAND "${CMAKE_COMMAND}" "-Dmode=${mode}" "-Dconfig=$<CONFIG>"
       -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
-  set_tests_properties(CMakeSubproject.${mode} PROPERTIES LABELS cmake TIMEOUT 300)
+  set_tests_properties(CMakeSubproject.${mode} PROPERTIES LABELS "cmake;cmake-host" TIMEOUT 300)
 endforeach()
 if(CMAKE_GENERATOR MATCHES "^Ninja")
   add_test(NAME CMakeSubproject.ipo_multiconfig
@@ -188,7 +191,7 @@ if(CMAKE_GENERATOR MATCHES "^Ninja")
   add_test(NAME CMakeSubproject.multiconfig
     COMMAND "${CMAKE_COMMAND}" -Dmode=subdirectory "-Dgenerator=Ninja Multi-Config"
       -Dconfig=RelWithDebInfo -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
-  set_tests_properties(CMakeSubproject.multiconfig PROPERTIES LABELS cmake TIMEOUT 300)
+  set_tests_properties(CMakeSubproject.multiconfig PROPERTIES LABELS "cmake;cmake-host" TIMEOUT 300)
 endif()
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
@@ -199,7 +202,7 @@ if(UNIX AND Python3_Interpreter_FOUND)
   add_test(NAME CMakeSubproject.developer_targets
     COMMAND "${CMAKE_COMMAND}" -Dmode=subdirectory -Ddeveloper_targets=ON
       "-Dconfig=$<CONFIG>" -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
-  set_tests_properties(CMakeSubproject.developer_targets PROPERTIES LABELS cmake TIMEOUT 300)
+  set_tests_properties(CMakeSubproject.developer_targets PROPERTIES LABELS "cmake;cmake-host" TIMEOUT 300)
 endif()
 if(UNI20_BUILD_PYTHON)
   add_test(NAME CMakeSubproject.python

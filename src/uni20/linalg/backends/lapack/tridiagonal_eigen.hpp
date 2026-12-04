@@ -6,6 +6,7 @@
  * \brief LAPACK backend for real symmetric tridiagonal eigensystems.
  */
 
+#include "common.hpp"
 #include <uni20/backend/blas/blas_int.hpp>
 #include <uni20/backend/lapack/lapack.hpp>
 #include <uni20/common/trace.hpp>
