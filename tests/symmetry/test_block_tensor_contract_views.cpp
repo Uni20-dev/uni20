@@ -26,7 +26,7 @@ template <class View> auto materialized(View const& view)
   using Owner =
       BlockTensor<double, typename View::domain_type, typename View::codomain_type, PackedSparseBlockStorage<>>;
   auto keys = view.stored_keys();
-  Owner result(view.symmetry(), view.domain(), view.codomain(), {keys.begin(), keys.end()});
+  Owner result(uninitialized, view.symmetry(), view.domain(), view.codomain(), {keys.begin(), keys.end()});
   for (auto key : keys)
   {
     auto source = view.block(key);
