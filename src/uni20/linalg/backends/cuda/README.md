@@ -68,6 +68,15 @@ device. Products and squares accumulate in `double`; the norm keeps the
 reference BLAS `dnrm2` small, medium and large sums of squares, so no square
 overflows or underflows.
 
+Full tensor-valued `sum`, `norm`, and `inner_product` use the same block partials.
+The final block writes the scalar on the input device. An empty input gives zero
+and a rank-zero input contributes its one value. A rank-zero sum copies the
+scalar bit for bit, using the destination view's logical origin. Direct and
+async device-result reductions share the same prepared kernel. A rank-zero
+sum and a sum over no axes use the device-copy path. A sum over a zero extent
+uses the constant-fill transform for the surviving slices. Each path acquires
+one execution stream through admission. An empty output needs no stream.
+
 The same planner drives full `sum_host` for real and complex elements and
 `maximum_host` for real elements. The blocks combine their partials in a fixed
 order, and only the final reduction result is copied to host memory. The
@@ -81,6 +90,13 @@ element through one exclusive CUDA access. Real and integer conjugation succeeds
 without acquiring a stream or launching because it is semantically the identity.
 Complex conjugation supports persistent `uni20::cfloat` and `uni20::cdouble`
 storage through CUDA execution proxies.
+
+Same-device copy and registered transforms accept read-only
+forward affine inputs with repeated offsets. For example, `repeat_first_axis`
+broadcasts a gapped source slice with a zero leading stride while retaining
+its physical storage span. A unit-scale assignment uses the same byte-copy
+path. The writable mapping must be unique. Active negative strides remain
+outside the reference elementwise contract.
 
 The CUDA reference backend explicitly registers stateless unary `negate`,
 `square`, and `reciprocal` transforms; stateful `scale<Factor>`; and stateless
@@ -100,12 +116,13 @@ eight compact axes per launch, using 32- or 64-bit indices as required;
 the existing host slice loop handles additional compact axes.
 
 The kernels publish stream completion through the same buffer ledgers as the
-runtime copy path. Nonpositive strides on active axes cleanly decline for
-nontrivial elementwise work; supporting a future negative-stride Uni20 layout
-requires descriptor rebasing and signed traversal rather than raw runtime copying.
+runtime copy path.
 Distinct-offset views into one CUDA buffer use a single exclusive access and
 rely on the C++ copy precondition that the operands do not destructively
 overlap. Nontrivial same-offset transformations decline.
+
+For an empty SVD workspace the CUDA reference backend returns empty reduced factors.
+A requested full basis on the nonempty side is the identity, written directly on its device.
 
 ## Related Documentation
 

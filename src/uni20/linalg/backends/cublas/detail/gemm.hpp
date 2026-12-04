@@ -7,6 +7,7 @@
  */
 
 #include <uni20/backend/cuda/buffer.hpp>
+#include <uni20/linalg/backends/cuda/gemm.hpp>
 #include <uni20/linalg/blas/mdspan_matrix.hpp>
 #include <uni20/linalg/cublas/gemm.hpp>
 #include <uni20/linalg/kernel_attempt.hpp>
@@ -271,6 +272,27 @@ void execute_gemm(uni20::cublas::ExecutionLease& execution, GemmPlan<Scalar> con
                    [&](auto c, auto a, auto b) { uni20::linalg::cublas::gemm(execution, c, alpha, a, b, beta); });
 }
 
+// The prepared output is column-major, including the transposed lowering of a
+// row-major destination. The reference zero-product path only touches that output.
+template <class Admission, class S>
+typename Admission::result_type admit_empty_products(Admission admission, GemmPlan<S> const& plan, S beta,
+                                                     std::size_t count = 1, std::size_t stride = 0)
+{
+  if (beta == S{1}) return admission.complete(KernelAttempt::success);
+  return admission(plan.resources().streams(), [plan, beta, count, stride](cuda::Stream const& stream) {
+    cuda_reference::ReferenceGemm<S> job{};
+    job.beta = beta;
+    job.layout.rows = plan.output.rows;
+    job.layout.columns = plan.output.cols;
+    job.layout.out = {0, 1, plan.output.leading_dimension};
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      job.out = plan.output.data.offset_by(i * stride);
+      cuda_reference::submit_reference_gemm(job, stream);
+    }
+  });
+}
+
 template <class Admission, uni20::cublas::CublasScalar Scalar, class OutputMdspan, class LhsMdspan, class RhsMdspan>
   requires GemmMdspans<Scalar, OutputMdspan, LhsMdspan, RhsMdspan>
 typename Admission::result_type admit_gemm(Admission admission, OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs,
@@ -283,6 +305,7 @@ typename Admission::result_type admit_gemm(Admission admission, OutputMdspan&& o
     return admission.complete(preparation.attempt);
   }
 
+  if (preparation.plan.inner == 0) return admit_empty_products(admission, preparation.plan, beta);
   auto& pool = uni20::cublas::execution_pool(preparation.plan.resources());
   return admission(pool, [plan = std::move(preparation.plan), alpha, beta](auto& execution) {
     execute_gemm(execution, plan, alpha, beta);

@@ -459,6 +459,13 @@ internally. Explicit outputs must have a distinct epoch queue from the input.
 Mutable async aliases are accepted as fixed-shape outputs and write through
 their bound descriptor.
 
+For full async `sum`, `norm`, and `inner_product` with a CUDA tensor result,
+a fresh result uses the input device (the left operand for an inner product).
+This also applies to an unconstructed explicit output. The CUDA reference
+backend waits for a stream by suspending the task, including when the caller
+supplies an already allocated output. A single stream suffices for allocation
+and reduction.
+
 For async `sum_host`, `inner_product_host`, and `norm_host` on CUDA tensors, install `TbbCudaScheduler`
 with the input device enrolled. Use `DebugCudaScheduler` for single-threaded
 testing and debugging.
@@ -636,10 +643,10 @@ Owning outputs record the operation precision; writes through structural views
 preserve the parent's default. See the [MPFR/MPC adapter](../linalg/mplapack_mpfr.md).
 
 For `CudaTensor`, `gemm`, `assign_product`, and `add_product` retain their
-Tensor epoch buffers while awaiting `co_dispatch_kernel`. The cuBLAS backend's
-`try_make_kernel_task` returns a nested `CudaTask` bound to the operand device. It
-inherits the compatible unified scheduler, awaits an idle cuBLAS handle and
-stream, and publishes CUDA buffer completion records before returning. Column-
+Tensor epoch buffers while awaiting `co_dispatch_kernel`. The shared admission
+task runs on the operand device and awaits the lease requested by the cuBLAS
+adapter. An ordinary GEMM needs a handle and stream. Scaling a zero-inner-dimension
+product only needs a stream. Both paths publish CUDA buffer completion records. Column-
 and row-major outputs are supported. A direct non-Async Tensor `gemm` uses the
 same operand preparation and provider leaf but may block during resource
 admission. Async `gemm` and `add_product` require an existing compatible output;

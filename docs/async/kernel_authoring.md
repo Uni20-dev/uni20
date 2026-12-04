@@ -282,7 +282,7 @@ the descriptor.
 the wrapper normalizes and validates them before scheduling, then moves the
 fixed-rank descriptor into the coroutine. The coroutine awaits the input,
 derives the required output extents, constructs or resizes an owning output,
-and invokes the synchronous reduction. A mutable async alias is a valid
+and awaits kernel dispatch. A mutable async alias is a valid
 fixed-shape output; the coroutine copies its bound descriptor under the writer
 and writes through that copy. Value-returning sums create a fresh independent
 result epoch, while `sum_host` creates `Async<Element>` and schedules the host

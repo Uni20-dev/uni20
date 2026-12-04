@@ -121,21 +121,6 @@ async::AsyncTask co_sum_host(BackendSelector const selector, async::WriteBuffer<
   co_return;
 }
 
-template <class BackendSelector, class ResultTensor, TensorView LhsTensor, TensorView RhsTensor>
-async::AsyncTask co_inner_product(BackendSelector const selector, async::WriteBuffer<ResultTensor> output,
-                                  async::ReadBuffer<LhsTensor> lhs, async::ReadBuffer<RhsTensor> rhs)
-{
-  auto output_storage = output.storage();
-  auto awaited = co_await async::all(output_storage, lhs, rhs);
-  auto& storage = std::get<0>(awaited);
-  auto const& lhs_value = std::get<1>(awaited);
-  auto const& rhs_value = std::get<2>(awaited);
-
-  auto result = uni20::inner_product(selector, lhs_value, rhs_value);
-  storage.emplace(std::move(result));
-  co_return;
-}
-
 template <class BackendSelector, TensorView LhsTensor, TensorView RhsTensor>
 async::AsyncTask co_inner_product_host(BackendSelector const selector,
                                        async::WriteBuffer<tensor_element_t<LhsTensor>> output,
@@ -152,20 +137,6 @@ async::AsyncTask co_inner_product_host(BackendSelector const selector,
   auto lhs_descriptor = mdspec_of(lhs_value);
   auto rhs_descriptor = mdspec_of(rhs_value);
   co_await linalg::co_dispatch_kernel(selector, linalg::inner_product_op{}, result, lhs_descriptor, rhs_descriptor);
-  storage.emplace(std::move(result));
-  co_return;
-}
-
-template <class BackendSelector, class ResultTensor, TensorView InputTensor>
-async::AsyncTask co_norm(BackendSelector const selector, async::WriteBuffer<ResultTensor> output,
-                         async::ReadBuffer<InputTensor> input)
-{
-  auto output_storage = output.storage();
-  auto awaited = co_await async::all(output_storage, input);
-  auto& storage = std::get<0>(awaited);
-  auto const& input_value = std::get<1>(awaited);
-
-  auto result = uni20::norm(selector, input_value);
   storage.emplace(std::move(result));
   co_return;
 }
@@ -187,46 +158,38 @@ async::AsyncTask co_norm_host(BackendSelector const selector,
   co_return;
 }
 
-template <class BackendSelector, AsyncTensorOutput OutputTensor, TensorView LhsTensor, TensorView RhsTensor>
-async::AsyncTask co_inner_product_output(BackendSelector const selector, async::WriteBuffer<OutputTensor> output,
-                                         async::ReadBuffer<LhsTensor> lhs, async::ReadBuffer<RhsTensor> rhs)
+template <class BackendSelector, class Op, AsyncTensorOutput OutputTensor, TensorView InputTensor, TensorView... Rest>
+async::AsyncTask co_scalar_reduction_output(BackendSelector selector, Op op, async::WriteBuffer<OutputTensor> output,
+                                            async::ReadBuffer<InputTensor> input, async::ReadBuffer<Rest>... rest)
 {
-  if constexpr (async::is_async_alias_v<OutputTensor>)
-  {
-    AsyncAliasWriteDescriptorAwaiter output_descriptor_awaiter(output);
-    auto awaited = co_await async::all(output_descriptor_awaiter, lhs, rhs);
-    auto output_value = std::get<0>(awaited);
-    uni20::inner_product(selector, output_value, std::get<1>(awaited), std::get<2>(awaited));
-  }
-  else
-  {
-    auto output_storage = output.storage();
-    auto awaited = co_await async::all(output_storage, lhs, rhs);
-    auto& output_value = prepare_async_scalar_output<OutputTensor>(std::get<0>(awaited));
-    uni20::inner_product(selector, output_value, std::get<1>(awaited), std::get<2>(awaited));
-  }
-  co_return;
-}
+  auto output_awaiter = mutable_async_tensor_awaiter(output);
+  auto awaited = co_await async::all(output_awaiter, input, rest...);
+  auto& dest = std::get<0>(awaited);
+  auto const& first = std::get<1>(awaited);
+  if constexpr (std::same_as<Op, linalg::inner_product_op>) require_reduction_extents(first, std::get<2>(awaited));
 
-template <class BackendSelector, AsyncTensorOutput OutputTensor, TensorView InputTensor>
-async::AsyncTask co_norm_output(BackendSelector const selector, async::WriteBuffer<OutputTensor> output,
-                                async::ReadBuffer<InputTensor> input)
-{
-  if constexpr (async::is_async_alias_v<OutputTensor>)
+  if constexpr (!async::is_async_alias_v<OutputTensor>)
   {
-    AsyncAliasWriteDescriptorAwaiter output_descriptor_awaiter(output);
-    auto awaited = co_await async::all(output_descriptor_awaiter, input);
-    auto output_value = std::get<0>(awaited);
-    uni20::norm(selector, output_value, std::get<1>(awaited));
+#if UNI20_BACKEND_CUDA
+    if constexpr (StreamAllocatableCudaTensor<OutputTensor>)
+    {
+      if (!dest.constructed())
+        co_await co_allocate_cuda_output(dest, tensor_extents_t<OutputTensor>{}, cuda_output_resources(dest, first));
+    }
+    else
+#endif
+      (void)prepare_async_scalar_output<OutputTensor>(dest);
+  }
+  decltype(auto) output_value = mutable_async_tensor_value<OutputTensor>(dest);
+  auto out = mdspec_of(output_value);
+  auto in = mdspec_of(first);
+  if constexpr (std::same_as<Op, linalg::inner_product_op>)
+  {
+    auto rhs = mdspec_of(std::get<2>(awaited));
+    co_await linalg::co_dispatch_kernel(selector, op, out, in, rhs);
   }
   else
-  {
-    auto output_storage = output.storage();
-    auto awaited = co_await async::all(output_storage, input);
-    auto& output_value = prepare_async_scalar_output<OutputTensor>(std::get<0>(awaited));
-    uni20::norm(selector, output_value, std::get<1>(awaited));
-  }
-  co_return;
+    co_await linalg::co_dispatch_kernel(selector, op, out, in);
 }
 
 template <class BackendSelector, AsyncTensorOutput OutputTensor, TensorView InputTensor, std::size_t InputRank,
@@ -259,7 +222,8 @@ template <class BackendSelector, TensorView LhsTensor, TensorView RhsTensor>
                                                                         std::declval<RhsTensor const&>()))>;
   async::Async<result_type> output;
   output.debug_name("inner_product.result");
-  auto task = co_inner_product(std::move(selector), output.write(), lhs.read(), rhs.read());
+  auto task = co_scalar_reduction_output(std::move(selector), linalg::inner_product_op{}, output.write(), lhs.read(),
+                                         rhs.read());
   task.debug_name("inner_product");
   async::schedule(std::move(task));
   return output;
@@ -283,7 +247,7 @@ template <class BackendSelector, TensorView InputTensor>
   using result_type = std::remove_cvref_t<decltype(uni20::norm(std::declval<InputTensor const&>()))>;
   async::Async<result_type> output;
   output.debug_name("norm.result");
-  auto task = co_norm(std::move(selector), output.write(), input.read());
+  auto task = co_scalar_reduction_output(std::move(selector), linalg::norm_op{}, output.write(), input.read());
   task.debug_name("norm");
   async::schedule(std::move(task));
   return output;
@@ -308,7 +272,8 @@ void schedule_async_inner_product_output(BackendSelector selector, async::Async<
   auto const* const output_queue = std::addressof(output.queue());
   ERROR_IF(output_queue == std::addressof(lhs.queue()) || output_queue == std::addressof(rhs.queue()),
            "async inner-product output must not share an epoch queue with an input");
-  auto task = co_inner_product_output(std::move(selector), output.write(), lhs.read(), rhs.read());
+  auto task = co_scalar_reduction_output(std::move(selector), linalg::inner_product_op{}, output.write(), lhs.read(),
+                                         rhs.read());
   task.debug_name("inner_product");
   async::schedule(std::move(task));
 }
@@ -318,7 +283,7 @@ void schedule_async_norm_output(BackendSelector selector, async::Async<OutputTen
                                 async::Async<InputTensor> const& input)
 {
   validate_async_reduction_aliasing(output, input);
-  auto task = co_norm_output(std::move(selector), output.write(), input.read());
+  auto task = co_scalar_reduction_output(std::move(selector), linalg::norm_op{}, output.write(), input.read());
   task.debug_name("norm");
   async::schedule(std::move(task));
 }

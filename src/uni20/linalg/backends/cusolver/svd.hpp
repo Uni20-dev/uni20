@@ -60,27 +60,25 @@ template <CusolverRealScalar Scalar> int query_workspace(cusolver::ExecutionLeas
 }
 
 template <CusolverRealScalar Scalar>
-void invoke_gesvd(cusolver::ExecutionLease& execution, SvdPlan<Scalar> const& plan, Scalar* matrix,
-                  Scalar* singular_values, Scalar* left, Scalar* right_adjoint, Scalar* workspace, int workspace_size,
-                  int* info)
+void invoke_gesvd(cusolver::ExecutionLease& execution, SvdPlan<Scalar> const& plan, SolverMatrix<Scalar> const& matrix,
+                  Scalar* singular_values, SolverMatrix<Scalar> const& left, SolverMatrix<Scalar> const& right_adjoint,
+                  Scalar* workspace, int workspace_size, int* info)
 {
   signed char const jobu = static_cast<signed char>(plan.left_extent == SvdVectorExtent::Full ? 'A' : 'S');
   signed char const jobvt = static_cast<signed char>(plan.right_extent == SvdVectorExtent::Full ? 'A' : 'S');
   auto handle = execution.handle().native_handle();
   if constexpr (std::same_as<Scalar, float>)
   {
-    cusolver::check(cusolverDnSgesvd(handle, jobu, jobvt, plan.matrix.rows, plan.matrix.columns, matrix,
-                                     plan.matrix.leading_dimension, singular_values, left, plan.left.leading_dimension,
-                                     right_adjoint, plan.right_adjoint.leading_dimension, workspace, workspace_size,
-                                     nullptr, info),
+    cusolver::check(cusolverDnSgesvd(handle, jobu, jobvt, plan.matrix.rows, plan.matrix.columns, matrix.data(),
+                                     matrix.ld(), singular_values, left.data(), left.ld(), right_adjoint.data(),
+                                     right_adjoint.ld(), workspace, workspace_size, nullptr, info),
                     "cusolverDnSgesvd", plan.device);
   }
   else
   {
-    cusolver::check(cusolverDnDgesvd(handle, jobu, jobvt, plan.matrix.rows, plan.matrix.columns, matrix,
-                                     plan.matrix.leading_dimension, singular_values, left, plan.left.leading_dimension,
-                                     right_adjoint, plan.right_adjoint.leading_dimension, workspace, workspace_size,
-                                     nullptr, info),
+    cusolver::check(cusolverDnDgesvd(handle, jobu, jobvt, plan.matrix.rows, plan.matrix.columns, matrix.data(),
+                                     matrix.ld(), singular_values, left.data(), left.ld(), right_adjoint.data(),
+                                     right_adjoint.ld(), workspace, workspace_size, nullptr, info),
                     "cusolverDnDgesvd", plan.device);
   }
 }
@@ -102,11 +100,17 @@ template <CusolverRealScalar Scalar> void execute_svd(cusolver::ExecutionLease& 
   auto matrix_access = plan.matrix.data.buffer().write_synchronized_with(execution.stream());
 
   auto* values = offset_pointer(values_access.data(), plan.singular_values.element_offset());
-  auto* left = offset_pointer(left_access.data(), plan.left.data.element_offset());
-  auto* right = offset_pointer(right_access.data(), plan.right_adjoint.data.element_offset());
-  auto* matrix = offset_pointer(matrix_access.data(), plan.matrix.data.element_offset());
+  SolverMatrix left(plan.left, offset_pointer(left_access.data(), plan.left.data.element_offset()), execution.stream(),
+                    MatrixAccess::output);
+  SolverMatrix right(plan.right_adjoint, offset_pointer(right_access.data(), plan.right_adjoint.data.element_offset()),
+                     execution.stream(), MatrixAccess::output);
+  SolverMatrix matrix(plan.matrix, offset_pointer(matrix_access.data(), plan.matrix.data.element_offset()),
+                      execution.stream());
   invoke_gesvd(execution, plan, matrix, values, left, right, workspace.data(), workspace_size, device_info.data());
 
+  left.copy_back();
+  right.copy_back();
+  matrix.copy_back();
   int info = 0;
   cuda::check(cudaMemcpyAsync(&info, device_info.data(), sizeof(info), cudaMemcpyDeviceToHost,
                               execution.stream().native_handle()),
@@ -167,9 +171,6 @@ typename Admission::result_type admit_svd(Admission admission, svd_op const& ope
         "cuSOLVER SVD output buffers must be distinct");
 
   require_descriptor_range(values_view, static_cast<std::size_t>(rank));
-  require_descriptor_range(matrix_descriptor->data, required_elements(*matrix_descriptor));
-  require_descriptor_range(left_descriptor->data, required_elements(*left_descriptor));
-  require_descriptor_range(right_descriptor->data, required_elements(*right_descriptor));
 
   auto plan = SvdPlan<scalar_type>{.singular_values = values_view,
                                    .left = *left_descriptor,
@@ -206,10 +207,11 @@ template <class Mdspec> [[nodiscard]] auto try_provider_matrix_descriptor(Mdspec
   if (!std::in_range<int>(matrix.rows) || !std::in_range<int>(matrix.cols) ||
       !std::in_range<int>(matrix.leading_dimension))
     return std::optional<MatrixDescriptor<scalar_type>>{};
-  return std::optional{MatrixDescriptor<scalar_type>{.data = matrix.data,
-                                                     .rows = static_cast<int>(matrix.rows),
-                                                     .columns = static_cast<int>(matrix.cols),
-                                                     .leading_dimension = static_cast<int>(matrix.leading_dimension)}};
+  MatrixDescriptor<scalar_type> descriptor{.data = matrix.data,
+                                           .rows = static_cast<int>(matrix.rows),
+                                           .columns = static_cast<int>(matrix.cols),
+                                           .leading_dimension = static_cast<int>(matrix.leading_dimension)};
+  return std::optional{descriptor};
 }
 
 template <CusolverSingularValueScalar Scalar> struct SingularValuesPlan
@@ -245,13 +247,12 @@ int query_singular_values_workspace(cusolver::ExecutionLease& execution, int row
 ///          elements on failure and is allocated by the caller.
 template <CusolverSingularValueScalar Scalar>
 void invoke_singular_values_gesvd(cusolver::ExecutionLease& execution, SingularValuesPlan<Scalar> const& plan,
-                                  Scalar* matrix, uni20::make_real_t<Scalar>* singular_values, Scalar* workspace,
-                                  int workspace_size, uni20::make_real_t<Scalar>* rwork, int* info)
+                                  Scalar* matrix, int ld, uni20::make_real_t<Scalar>* singular_values,
+                                  Scalar* workspace, int workspace_size, uni20::make_real_t<Scalar>* rwork, int* info)
 {
   signed char const job = 'N';
   int const rows = plan.matrix.rows;
   int const columns = plan.matrix.columns;
-  int const ld = plan.matrix.leading_dimension;
   int const ldu = std::max(1, rows);
   int const ldvt = std::max(1, columns);
   auto handle = execution.handle().native_handle();
@@ -304,10 +305,12 @@ void execute_singular_values(cusolver::ExecutionLease& execution, SingularValues
   auto matrix_access = plan.matrix.data.buffer().write_synchronized_with(execution.stream());
 
   auto* values = offset_pointer(values_access.data(), plan.singular_values.element_offset());
-  auto* matrix = offset_pointer(matrix_access.data(), plan.matrix.data.element_offset());
-  invoke_singular_values_gesvd(execution, plan, matrix, values, workspace.data(), workspace_size, rwork.data(),
-                               device_info.data());
+  SolverMatrix matrix(plan.matrix, offset_pointer(matrix_access.data(), plan.matrix.data.element_offset()),
+                      execution.stream());
+  invoke_singular_values_gesvd(execution, plan, matrix.data(), matrix.ld(), values, workspace.data(), workspace_size,
+                               rwork.data(), device_info.data());
 
+  matrix.copy_back();
   int info = 0;
   cuda::check(cudaMemcpyAsync(&info, device_info.data(), sizeof(info), cudaMemcpyDeviceToHost,
                               execution.stream().native_handle()),
@@ -344,7 +347,6 @@ typename Admission::result_type admit_singular_values(Admission admission, Value
         "cuSOLVER singular-value matrix workspace must not alias the value output buffer");
 
   require_descriptor_range(values_view, static_cast<std::size_t>(rank));
-  require_descriptor_range(matrix_descriptor->data, required_elements(*matrix_descriptor));
 
   auto plan = SingularValuesPlan<scalar_type>{.singular_values = values_view,
                                               .matrix = *matrix_descriptor,

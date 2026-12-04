@@ -142,27 +142,48 @@ full. Once admitted, it passes that stream to the allocator and waits for the
 device-to-host copy before publishing the scalar. This works with a single
 stream even when other sums are queued.
 
-The channel should not be carried by an ad-hoc backend selector. The same
-storage-selected numerical backend remains applicable to both entry points;
-the ordinary backend adapter uses blocking admission, while coroutine dispatch
-uses an optional task-producing customization for that backend and operation.
+Full tensor-valued reference reductions write the scalar on the device using
+the admitted stream. A rank-zero sum or a sum over no axes delegates to device
+copy. A partial sum over a zero extent delegates to constant fill when the
+output has elements. Both operations inherit the caller's admission policy.
 
-The per-call stream, handle, and workspace leases are operation-local and must
-not be stored in the backend selector. Ordinary `CublasBackend` GEMM prepares
-the operands, blocks for an execution lease, and submits the prepared call.
-Async fixed-output GEMM and matrix-product lowering instead call generic
-`co_dispatch_kernel`.
-`CublasBackend::try_make_kernel_task` prepares the same operands and returns a CUDA
-task that suspends for the execution lease before invoking the prepared cuBLAS
-leaf. Backends without this optional hook use their ordinary blocking
-`try_kernel` implementation directly inside the dispatch coroutine.
+The cuBLAS GEMM adapter requests an execution lease through `prepare_kernel`.
+Direct dispatch acquires it inline. Async GEMM and matrix products await it
+through `co_dispatch_kernel`. A zero inner dimension only requires a stream to
+scale the output. When `beta` is one, the operation completes immediately.
+
+### Scalars and empty tensors
+
+A rank-zero tensor contains one element. A tensor with a zero extent contains
+zero elements and keeps its shape and device through synchronous and async
+copies. A host read of a device scalar uses an explicit copy.
+
+| Operation | Result for the edge shape |
+|---|---|
+| Copy, permutation, scale, add-scaled, axpby, conjugation and matrix fill | Empty outputs require no element accesses. On a scalar, elementwise functions operate once. |
+| Sum, Euclidean norm and inner product | An empty full reduction returns zero. The norm of a scalar is its magnitude. A scalar inner product conjugates its first operand. |
+| Sum over axes | A zero-length reduced axis gives zero in every surviving slice. A zero-length surviving axis gives an empty result. Reducing no axes copies the input. |
+| Maximum | The signed maximum of a scalar is its value. An empty input raises the same nonempty-input error as on the host. |
+| Matrix norms | One, infinity, maximum-absolute and Frobenius norms return zero when either extent is zero. |
+| GEMM, GEMV, batched GEMM and contraction | A zero contracted extent gives `beta * output`. Zero beta overwrites without reading old values. Empty output extents and an empty batch leave storage untouched. A rank-zero operand supplies its scalar value. |
+| Reduced QR, SVD and truncated SVD | For an input of shape `(m,n)` with a zero extent, the left and right factors have shapes `(m,0)` and `(0,n)`. The spectrum, retained rank and discarded weight are empty or zero as applicable. Full SVD supplies an identity basis on the nonempty side. |
+| Eigh, square LU and solves | A `(0,0)` matrix has empty eigenvalues, eigenvectors and pivots. A solve with a `(0,r)` RHS returns that shape. Square-only operations reject rectangular inputs, including `(0,n)` and `(m,0)` with a nonzero extent. |
+
+The `cuda_empty_shapes` tests compare the storage-selected CUDA result with the
+host. They also force each configured provider, checking the result on success
+and the original destination on a decline. Matrix decompositions use LAPACK
+as the host reference. Tensor-partitioned cuTensorNet QR and SVD require at
+least one axis on each side and preserve the ordered axes around a zero-length bond.
 
 ### GEMM provider coverage
 
 For single-device matrices, `gemm` computes
 `C = alpha * A * B + beta * C`. CUDA storage tries cuBLAS first when enabled.
 It handles provider-compatible row-major, column-major and padded matrices,
-including a zero inner dimension. When the strides or conjugations cannot be
+including a zero inner dimension. With zero inner dimension, the adapter skips
+the cuBLAS handle and uses a CUDA stream to scale the output by beta. Zero beta
+fills it and unit beta leaves it untouched. This applies to batches as well.
+When the strides or conjugations cannot be
 expressed by a cuBLAS call, the CUDA reference kernel computes the product on
 the original device buffers. A failure after provider submission is terminal.
 
@@ -495,7 +516,7 @@ The precompiled CUDA reference copy backend currently uses these lowering forms:
 | Case | Lowering |
 |---|---|
 | Raw contiguous mappings with matching physical order | `cudaMemcpyAsync` or `cudaMemcpyPeerAsync` |
-| Same-device positive-strided mappings | Backend-neutral affine iteration plan lowered to a 32- or 64-bit CUDA payload; compact dimensions beyond eight become one launch per outer index |
+| Same-device forward affine mappings, including read-only broadcast inputs | Backend-neutral affine iteration plan lowered to a 32- or 64-bit CUDA payload; compact dimensions beyond eight become one launch per outer index |
 | Identity copy of a trivially copyable element | Elements moved as unsigned words of the element's alignment: fixed-width kernels up to four words, a word loop beyond |
 | Raw or conjugating CUDA input accessor | Explicitly compiled accessor lowering selected by the copy plan |
 | Named unary arithmetic transforms | Explicit registrations for `negate`, `square`, and `reciprocal` over one independently strided input |
@@ -503,6 +524,12 @@ The precompiled CUDA reference copy backend currently uses these lowering forms:
 | Named binary arithmetic transforms | Explicit registrations for `add`, `subtract`, `multiply`, and `divide` with three operand mappings |
 | Host and device mappings without one shared contiguous order; strided mappings on different devices | Clean decline, handled by the staging backends below |
 | Non-strided mapping or other stateful accessor composition | Clean decline |
+
+Same-device copies and registered transforms can read a non-unique affine
+mapping with nonnegative strides. A zero stride on an input axis reads the
+same element for every coordinate on that axis. All operands still have equal
+logical extents. A writable output must have a unique mapping. The existing
+column-scaling operation uses this rule to repeat a factor vector across rows.
 
 Two staging backends in `copy_staging.hpp` follow the reference backend and
 complete the copies it declines. Each holds the selector it dispatches its steps
@@ -566,6 +593,7 @@ reversed or padded views.
 | `contract`, `gemv` | Each output element accumulates its own products. Contracted axes may be nonadjacent and either input may be conjugated. Zero alpha skips input reads and zero beta skips the old output. |
 | `matrix_norm` | Max-abs, induced one/infinity, and Frobenius norms write a real rank-zero tensor on the input device. One and infinity norms sum mathematical complex magnitudes. Frobenius uses the scaled CUDA sum-of-squares reduction. |
 | `matrix_norm_host` | The explicit host result copies one reduced scalar. |
+| `singular_value_decomposition` with a zero extent | The singular-value vector and reduced bases are empty. Each requested full basis is the identity on its output device. |
 | `set_matrix` | The selected triangle or full rectangle receives the exact diagonal and off-diagonal bit patterns. |
 | `scale_columns` | Same-type forward views use the broadcast multiply kernel. Signed strides or real factors on complex columns use an indexed multiply. A real factor scales the two components independently. |
 

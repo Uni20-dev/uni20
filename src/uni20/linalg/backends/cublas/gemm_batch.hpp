@@ -56,8 +56,9 @@ typename Admission::result_type prepare_kernel(Admission admission, CublasBacken
   auto const& plan = preparation.plan;
   if (!kernel_attempt_succeeded(preparation.attempt) || !plan.has_work) return admission.complete(preparation.attempt);
   if (plan.swapped_inputs) std::swap(batch.lhs_stride, batch.rhs_stride);
-  if (plan.inner == 0) batch.lhs_stride = batch.rhs_stride = 0;
   detail::cublas_backend::require_view_covers_batch(plan.output, batch.count, batch.output_stride);
+  if (plan.inner == 0)
+    return detail::cublas_backend::admit_empty_products(admission, plan, beta, batch.count, batch.output_stride);
   detail::cublas_backend::require_view_covers_batch(plan.lhs, batch.count, batch.lhs_stride);
   detail::cublas_backend::require_view_covers_batch(plan.rhs, batch.count, batch.rhs_stride);
 
@@ -71,7 +72,7 @@ typename Admission::result_type prepare_kernel(Admission admission, CublasBacken
     cuda::ScopedDevice guard(plan.device);
     auto handle = execution.handle().native_handle();
     detail::cublas_backend::with_gemm_access(execution, plan, [&](auto c, auto a, auto b) {
-      if (k > 0 && batch.count > 1 && std::in_range<int>(batch.count))
+      if (batch.count > 1 && std::in_range<int>(batch.count))
       {
         bool const strided = detail::cublas_backend::can_use_strided_batch(batch, plan);
         if (strided || plan.resources().device().capabilities().memory_pools_supported)
