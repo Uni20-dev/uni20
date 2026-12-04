@@ -8,33 +8,37 @@ function(uni20_configure_fetched_tbb_runtime)
   else()
     set(_uni20_tbb_origin "$ORIGIN")
   endif()
-  # oneTBB compiles tbbmalloc as C++ and links it with the C driver. Mixed
-  # toolchains cannot consume one another's LTO objects.
-  get_target_property(_malloc_source tbbmalloc SOURCE_DIR)
-  get_directory_property(_c_id DIRECTORY "${_malloc_source}" DEFINITION CMAKE_C_COMPILER_ID)
-  get_directory_property(_c_version DIRECTORY "${_malloc_source}" DEFINITION CMAKE_C_COMPILER_VERSION)
-  if(NOT _c_id STREQUAL CMAKE_CXX_COMPILER_ID OR NOT _c_version VERSION_EQUAL CMAKE_CXX_COMPILER_VERSION)
-    set_property(TARGET tbbmalloc PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
-    foreach(_config IN LISTS CMAKE_CONFIGURATION_TYPES CMAKE_BUILD_TYPE)
-      string(TOUPPER "${_config}" _config)
-      set_property(TARGET tbbmalloc PROPERTY INTERPROCEDURAL_OPTIMIZATION_${_config} OFF)
-    endforeach()
+  set(_runtime_libraries tbb)
+  if(TARGET tbbmalloc)
+    list(APPEND _runtime_libraries tbbmalloc)
+    # oneTBB compiles tbbmalloc as C++ and links it with the C driver. Mixed
+    # toolchains cannot consume one another's LTO objects.
+    get_target_property(_malloc_source tbbmalloc SOURCE_DIR)
+    get_directory_property(_c_id DIRECTORY "${_malloc_source}" DEFINITION CMAKE_C_COMPILER_ID)
+    get_directory_property(_c_version DIRECTORY "${_malloc_source}" DEFINITION CMAKE_C_COMPILER_VERSION)
+    if(NOT _c_id STREQUAL CMAKE_CXX_COMPILER_ID OR NOT _c_version VERSION_EQUAL CMAKE_CXX_COMPILER_VERSION)
+      set_property(TARGET tbbmalloc PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
+      foreach(_config IN LISTS CMAKE_CONFIGURATION_TYPES CMAKE_BUILD_TYPE)
+        string(TOUPPER "${_config}" _config)
+        set_property(TARGET tbbmalloc PROPERTY INTERPROCEDURAL_OPTIMIZATION_${_config} OFF)
+      endforeach()
+    endif()
   endif()
 
   # Using the install path in both trees avoids CMake's build-time padding and
   # excludes inherited MKL directories from the loader search inside oneTBB.
-  set_target_properties(tbb tbbmalloc PROPERTIES
+  set_target_properties(${_runtime_libraries} PROPERTIES
     BUILD_WITH_INSTALL_RPATH ON
     INSTALL_RPATH "${_uni20_tbb_origin}"
     INSTALL_RPATH_USE_LINK_PATH OFF)
 
   # FetchContent normally excludes upstream install rules from the parent.
-  FetchContent_GetProperties(TBB SOURCE_DIR _uni20_tbb_source)
-  get_directory_property(_uni20_tbb_excluded DIRECTORY "${_uni20_tbb_source}" EXCLUDE_FROM_ALL)
+  FetchContent_GetProperties(TBB BINARY_DIR _uni20_tbb_binary)
+  get_directory_property(_uni20_tbb_excluded DIRECTORY "${_uni20_tbb_binary}" EXCLUDE_FROM_ALL)
   if(_uni20_tbb_excluded)
-    add_custom_target(uni20_tbb_runtime_libraries ALL DEPENDS tbb tbbmalloc)
+    add_custom_target(uni20_tbb_runtime_libraries ALL DEPENDS ${_runtime_libraries})
     include(GNUInstallDirs)
-    install(TARGETS tbb tbbmalloc
+    install(TARGETS ${_runtime_libraries}
       LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT runtime NAMELINK_COMPONENT devel
       ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT devel)
   endif()

@@ -161,18 +161,20 @@ earlier FetchContent declaration takes precedence over these declaration default
 Warning options for compiling dependency sources are controlled separately by
 `UNI20_EXTERNAL_NO_WARN` and `UNI20_EXTERNAL_NO_WERROR`.
 
-When Uni20 fetches oneTBB, its runtime install component includes the scheduler
-and scalable allocator libraries in `CMAKE_INSTALL_LIBDIR`. Both are direct
-dependencies of `uni20_tbb` consumers. The shared libraries search their own
-directory in the build and install trees (`$ORIGIN` on Linux and
-`@loader_path` on macOS). With a system or parent-provided oneTBB, that
-provider controls allocator selection and installation.
+When Uni20 builds oneTBB from source, its runtime install component includes the
+scheduler and, in builds without sanitizers, the scalable allocator in
+`CMAKE_INSTALL_LIBDIR`. Consumers of `uni20_tbb` link these libraries directly.
+The shared libraries search their own directory in the build and install trees
+(`$ORIGIN` on Linux and `@loader_path` on macOS). An existing parent target or
+an installed package, including one found through FetchContent, controls its
+own allocator selection and installation.
 
 At process startup, or when a module is loaded, `uni20_tbb` compares
 `TBB_runtime_interface_version()` with the interface version of the headers
-used to build Uni20. An older runtime stops initialization with a diagnostic
-giving both versions and the loaded library path. This catches, for example,
-a runtime search path that selects an older oneTBB with the same SONAME.
+used to build Uni20. If initialization reaches this check, an older runtime
+stops the process with a diagnostic giving both versions and the loaded
+library path. With immediate symbol binding (`-z now`), the dynamic loader
+can report a missing oneTBB symbol before the initializer runs.
 
 If the parent has already created `BLAS::BLAS` or `LAPACK::LAPACK`, it must set
 `BLA_SIZEOF_INTEGER` to the actual integer ABI of those targets before adding

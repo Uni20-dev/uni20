@@ -43,7 +43,11 @@ add_test_module(task_accounting
   LIBS uni20_async uni20_tbb
 )
 
-if(UNI20_TBB_SOURCE STREQUAL "fetched" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(UNI20_TBB_SOURCE STREQUAL "fetched" AND UNI20_SANITIZE_LIST)
+  add_executable(uni20_tbb_sanitizer_allocator_test test_tbb_sanitizer_allocator.cpp)
+  target_link_libraries(uni20_tbb_sanitizer_allocator_test PRIVATE uni20_tbb)
+  add_test(NAME TbbRuntime.SanitizerUsesStandardAllocator COMMAND uni20_tbb_sanitizer_allocator_test)
+elseif(UNI20_TBB_SOURCE STREQUAL "fetched" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   get_target_property(_tbb_type tbb TYPE)
   if(_tbb_type STREQUAL "SHARED_LIBRARY")
     add_executable(uni20_tbb_runtime_paths_test test_tbb_runtime_paths.cpp)

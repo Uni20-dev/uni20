@@ -8,8 +8,8 @@ target_link_libraries(uni20_tbb_runtime_check PUBLIC TBB::tbb ${CMAKE_DL_LIBS})
 add_library(uni20_tbb INTERFACE)
 target_link_libraries(uni20_tbb INTERFACE uni20_tbb_runtime_check $<TARGET_OBJECTS:uni20_tbb_runtime_check>)
 
-if(UNI20_TBB_SOURCE STREQUAL "fetched")
-  target_compile_definitions(uni20_tbb_runtime_check PRIVATE UNI20_FETCHED_TBB)
+if(UNI20_TBB_SOURCE STREQUAL "fetched" AND TARGET tbbmalloc)
+  target_compile_definitions(uni20_tbb_runtime_check PRIVATE UNI20_LINK_TBBMALLOC)
   target_link_libraries(uni20_tbb_runtime_check PUBLIC TBB::tbbmalloc)
 endif()
 

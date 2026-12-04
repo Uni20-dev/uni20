@@ -1,5 +1,5 @@
 #include <oneapi/tbb/version.h>
-#if defined(UNI20_FETCHED_TBB)
+#if defined(UNI20_LINK_TBBMALLOC)
 #include <oneapi/tbb/scalable_allocator.h>
 #endif
 
@@ -23,7 +23,7 @@ struct CheckTbbRuntime
                      TBB_INTERFACE_VERSION, loaded, found ? library.dli_fname : "(unknown library)");
         std::abort();
       }
-#if defined(UNI20_FETCHED_TBB)
+#if defined(UNI20_LINK_TBBMALLOC)
       // A strong reference keeps the matching allocator loaded even with --as-needed.
       scalable_free(nullptr);
 #endif
