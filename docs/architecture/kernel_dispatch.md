@@ -363,10 +363,14 @@ KernelAttempt::unsupported_transform
 KernelAttempt::incompatible_devices
 KernelAttempt::unavailable
 KernelAttempt::insufficient_resources
+KernelAttempt::scratch_limit_exceeded
 KernelAttempt::api_version_too_old
 KernelAttempt::failed_correctness_probe
 ```
 
+Use `scratch_limit_exceeded` when the required workspace exceeds the backend's per-call
+scratch cap and the backend declines before allocating memory or submitting work. Use
+`insufficient_resources` for other resource shortages.
 Use `api_version_too_old` when a known provider version requirement excludes the operation.
 Use `failed_correctness_probe` when the configured routine failed a numerical or
 representation check for the requested mode. An absent symbol or an untested

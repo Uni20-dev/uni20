@@ -9,6 +9,12 @@ set_target_properties(uni20_cuda_runtime_tests PROPERTIES
   CUDA_STANDARD_REQUIRED ON
 )
 
+# Inject host allocation failure only in this executable, on the calling test thread.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(uni20_cuda_runtime_tests PRIVATE test_cuda_reader_ledger.cpp)
+  target_link_options(uni20_cuda_runtime_tests PRIVATE "LINKER:--wrap=_Znwm" "LINKER:--wrap=cudaStreamSynchronize")
+endif()
+
 add_test_module(cuda_tbb_scheduler
   SOURCES test_tbb_cuda_scheduler.cpp
   LIBS uni20_common uni20_async uni20_backend_cuda uni20_tbb

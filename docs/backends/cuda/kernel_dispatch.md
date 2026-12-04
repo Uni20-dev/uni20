@@ -57,7 +57,7 @@ notation. Reference kernels use the default infinity handling of
 [`cuda::std::complex`](https://nvidia.github.io/cccl/unstable/libcudacxx/standard_api/numerics_library/complex.html).
 
 The reference backend is currently the only Uni20 CUDA backend with this
-guarantee. cuTENSOR, cuBLAS and cuSOLVER may use the plain complex product,
+guarantee. Tiled arithmetic, cuTENSOR, cuBLAS and cuSOLVER may use the plain complex product,
 which can give `(NaN, NaN)` for the same inputs. When an algorithm depends on
 recovery, select the reference backend explicitly for an operation it supports.
 
@@ -65,8 +65,6 @@ recovery, select the reference backend explicitly for an operation it supports.
 uni20::assign_transform(uni20::linalg::CudaReferenceBackend{}, out,
                         uni20::linalg::scale{alpha}, view);
 ```
-
-A future optimized CUDA backend could offer the same guarantee.
 
 ## Summary
 
@@ -156,6 +154,29 @@ Async fixed-output GEMM and matrix-product lowering instead call generic
 task that suspends for the execution lease before invoking the prepared cuBLAS
 leaf. Backends without this optional hook use their ordinary blocking
 `try_kernel` implementation directly inside the dispatch coroutine.
+
+### Scalars and empty tensors
+
+A rank-zero tensor contains one element. A tensor with a zero extent contains
+zero elements and keeps its shape and device through synchronous and async
+copies. A host read of a device scalar uses an explicit copy.
+
+| Operation | Result for the edge shape |
+|---|---|
+| Copy, permutation, scale, add-scaled, axpby, conjugation and matrix fill | Empty outputs require no element accesses. On a scalar, elementwise functions operate once. |
+| Sum, Euclidean norm and inner product | An empty full reduction returns zero. The norm of a scalar is its magnitude. A scalar inner product conjugates its first operand. |
+| Sum over axes | A zero-length reduced axis gives zero in every surviving slice. A zero-length surviving axis gives an empty result. Reducing no axes copies the input. |
+| Maximum | The signed maximum of a scalar is its value. An empty input raises the same nonempty-input error as on the host. |
+| Matrix norms | One, infinity, maximum-absolute and Frobenius norms return zero when either extent is zero. |
+| GEMM, GEMV, batched GEMM and contraction | A zero contracted extent gives `beta * output`. Zero beta overwrites without reading old values. Empty output extents and an empty batch leave storage untouched. A rank-zero operand supplies its scalar value. |
+| Reduced QR, SVD and truncated SVD | For an input of shape `(m,n)` with a zero extent, the left and right factors have shapes `(m,0)` and `(0,n)`. The spectrum, retained rank and discarded weight are empty or zero as applicable. Full SVD supplies an identity basis on the nonempty side. |
+| Eigh, square LU and solves | A `(0,0)` matrix has empty eigenvalues, eigenvectors and pivots. A solve with a `(0,r)` RHS returns that shape. Square-only operations reject rectangular inputs, including `(0,n)` and `(m,0)` with a nonzero extent. |
+
+The `cuda_empty_shapes` tests compare the storage-selected CUDA result with the
+host. They also force each configured provider, checking the result on success
+and the original destination on a decline. Matrix decompositions use LAPACK
+as the host reference. Tensor-partitioned cuTensorNet QR and SVD require at
+least one axis on each side and preserve the ordered axes around a zero-length bond.
 
 ### GEMM provider coverage
 
@@ -492,6 +513,29 @@ allocation identity and offset so the backend can order access, but the kernel
 receives the acquired pointer and the relevant execution metadata. Future file,
 MPI, or staged descriptors likewise remain in the control plane unless a
 specific kernel ABI requires lowered descriptor state.
+
+For a same-type copy between raw affine views on one CUDA device,
+`CudaTilingBackend` selects the source and destination axes with smallest
+absolute strides. When they differ, each block reads along the source axis into
+a padded 32-by-32 shared-memory tile and writes along the destination axis.
+When they coincide, independent runs share a 256-thread block. The number of
+lanes per run rounds its length up to a power of two, capped at 256. Contiguous
+matching-order copies use one device-to-device transfer. Reversed axes and
+interior descriptor offsets retain the mapping's logical origin. A scalar
+visits one element and an empty view submits no work.
+
+The CUDA storage selector can prefer reference copy for a forward-strided small
+transpose (both tile axes at most 16) or a short common run (at most 32 lanes,
+with padding or at most 4096 elements). The latter requires an outer plane.
+These preferences reflect TTGT measurements on GV100 and SM 120. Explicit
+`CudaTilingBackend{}` continues to submit the tiled operation. Signed mappings
+remain eligible for tiled execution.
+
+The same traversal accepts `scale`, `add_scaled` and `axpby` for FP32, FP64
+and their complex types. Unit alpha and zero beta select the byte copy.
+Zero beta skips the old destination and unit beta adds to it directly.
+cuTENSOR has first choice for eligible arithmetic permutations. The tiled
+backend precedes the reference backend for the remaining supported operations.
 
 The precompiled CUDA reference copy backend currently uses these lowering forms:
 

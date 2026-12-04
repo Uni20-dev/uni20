@@ -16,6 +16,7 @@
 #include <uni20/linalg/backends/cpu/contract.hpp>
 #include <uni20/linalg/backends/direct_gemm/contract.hpp>
 #include <uni20/linalg/backends/looped_gemm/contract.hpp>
+#include <uni20/linalg/backends/packed_gemm/contract.hpp>
 #include <uni20/linalg/contraction_axes.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -50,9 +51,19 @@ template <KernelBackendSelector ExecutionSelector, class... NativeBackends>
   auto fallback_selector = normalize_backend_selector(std::move(execution_selector));
   return std::apply(
       [&]<class... FallbackBackends>(FallbackBackends&&... fallback_backends) {
-        return backend_list{DirectGemmContractionBackend{std::move(direct_selector)}, native...,
-                            LoopedGemmContractionBackend{std::move(looped_selector)},
-                            std::forward<FallbackBackends>(fallback_backends)...};
+        auto entry = []<class B>(B&& backend) {
+#if UNI20_BACKEND_BLAS
+          if constexpr (std::same_as<std::remove_cvref_t<B>, CpuReferenceBackend> &&
+                        (std::same_as<std::remove_cvref_t<FallbackBackends>, BlasBackend> || ...))
+            return std::tuple{PackedGemmContractionBackend{BlasBackend{}}, std::forward<B>(backend)};
+          else
+#endif
+            return std::tuple{std::forward<B>(backend)};
+        };
+        auto entries = std::tuple_cat(std::tuple{DirectGemmContractionBackend{std::move(direct_selector)}, native...,
+                                                 LoopedGemmContractionBackend{std::move(looped_selector)}},
+                                      entry(std::forward<FallbackBackends>(fallback_backends))...);
+        return std::apply([](auto&&... backend) { return backend_list{std::move(backend)...}; }, std::move(entries));
       },
       std::move(fallback_selector.entries));
 }
@@ -81,6 +92,9 @@ struct backend_selector_default<contract_op<LhsRank, RhsRank, ContractedRank>, S
 #endif
 #if UNI20_BACKEND_CUBLAS
           LoopedGemmContractionBackend{CublasBackend{}},
+#if !UNI20_BACKEND_CUTENSOR
+          PackedGemmContractionBackend{CublasBackend{}},
+#endif
 #endif
           CudaReferenceBackend{}};
     }

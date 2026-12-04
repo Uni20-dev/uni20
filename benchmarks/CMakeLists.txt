@@ -7,6 +7,7 @@ add_executable(uni20_benchmarks
     benchmark_async_access.cpp
     benchmark_coroutine_overhead.cpp
     benchmark_linalg_dispatch.cpp
+    benchmark_tiled_permutation.cpp
     benchmark_tensor_tbb_scaling.cpp
 )
 

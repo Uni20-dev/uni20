@@ -24,11 +24,11 @@ std::size_t getrf(std::size_t n, std::span<complex160> a, std::vector<std::size_
 #endif
 /// \brief Solve from read-only binary80 LU factors and zero-based pivots.
 void getrs(std::size_t n, std::size_t nrhs, std::span<float80 const> a, std::span<std::size_t const> pivots,
-           std::span<float80> b);
+           std::span<float80> b, bool adjoint = false);
 #if UNI20_HAS_MPLAPACK_FLOAT80_COMPLEX
 /// \brief Complex binary80 counterpart of the solve-from-factors adapter.
 void getrs(std::size_t n, std::size_t nrhs, std::span<complex160 const> a, std::span<std::size_t const> pivots,
-           std::span<complex160> b);
+           std::span<complex160> b, bool adjoint = false);
 #endif
 /// \brief Overwrite a packed tall real matrix with its thin Householder Q.
 void orthonormal_basis(std::size_t m, std::size_t n, std::span<float80> a, Precision p);

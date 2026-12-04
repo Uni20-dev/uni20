@@ -1,4 +1,4 @@
-# CUDA Reference Linalg Backend
+# CUDA linalg kernels
 
 This directory contains generic CUDA runtime implementations of linalg
 operation tags. `CudaReferenceBackend` follows provider backends such as cuBLAS
@@ -17,7 +17,14 @@ allocation and execution. See the [GEMM dispatch contract](../../../../../docs/b
 `reduction.cu` implements the four matrix norms. See the
 [reference operation coverage](../../../../../docs/backends/cuda/kernel_dispatch.md#reference-contraction-and-matrix-operations).
 
-The `copy_op` implementation keeps runtime-copy fast paths for compatible raw
+`tiled_permutation.hpp` and `tiled_permutation.cu` implement
+`CudaTilingBackend` for same-device raw copies and weighted permutations.
+They share the host tiled backend's signed-stride axis selection. The CUDA
+kernel transposes a padded shared-memory tile when the fastest axes differ.
+It preserves object representations for a copy and uses the same stream and
+buffer completion ledger as the reference backend.
+
+The reference `copy_op` implementation keeps runtime-copy fast paths for compatible raw
 contiguous mappings. Other same-device positive-strided mappings, including
 padding and differing physical order, use the reference backend's elementwise
 CUDA kernel. An identity copy moves each element as unsigned words of its
@@ -67,6 +74,15 @@ count, so results are bitwise reproducible for the same input, shape and kind of
 device. Products and squares accumulate in `double`; the norm keeps the
 reference BLAS `dnrm2` small, medium and large sums of squares, so no square
 overflows or underflows.
+
+Full tensor-valued `sum`, `norm`, and `inner_product` use the same block partials.
+The final block writes the scalar on the input device. An empty input gives zero
+and a rank-zero input contributes its one value. A rank-zero sum copies the
+scalar bit for bit, using the destination view's logical origin. Async
+device-result reductions acquire the execution stream through the scheduler.
+This includes copying the input when the reduction axis list is empty and
+filling each surviving slice with zero when a reduced extent is zero.
+An empty output needs no stream.
 
 The same planner drives full `sum_host` for real and complex elements and
 `maximum_host` for real elements. The blocks combine their partials in a fixed

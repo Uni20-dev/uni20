@@ -5,6 +5,7 @@ heterogeneous-execution layers fit together.
 
 ## Current Contracts
 
+- [Bitwise reproducibility](reproducibility.md) describes fixed-configuration replay, provider settings and the caller’s choices.
 - [Architecture Overview](overview.md) is the concise map of implemented and
   planned layers.
 - [Kernel Dispatch](kernel_dispatch.md) is the canonical contract for operation
@@ -26,8 +27,8 @@ heterogeneous-execution layers fit together.
 - [Counter-Based Random Number Generation](random_number_generation.md) defines
   the reproducibility contract, the identity tree that derives Philox keys and
   counters, how identities attach to allocations in distributed and persistent
-  settings, and Monte Carlo streams. Only the Philox4x32-10 bijection is
-  implemented so far.
+  settings, and Monte Carlo streams. The single-process implementation includes
+  Philox identities, transforms, streams and dense fills.
 
 ## Exploratory Design
 
