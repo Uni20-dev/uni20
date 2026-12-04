@@ -8,6 +8,7 @@
 #include "async_errors.hpp"
 #include "async_node.hpp"
 #include "async_task_promise.hpp"
+#include "scheduler.hpp"
 #include "shared_storage.hpp"
 #include "task_registry.hpp"
 #include <atomic>

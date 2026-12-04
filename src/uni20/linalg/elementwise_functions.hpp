@@ -169,6 +169,17 @@ struct multiply
     }
 };
 
+/// \brief Compute x * y + z elementwise using ordinary scalar multiplication and addition.
+struct multiply_add
+{
+    template <class X, class Y, class Z>
+    [[nodiscard]] UNI20_HOST_DEVICE constexpr auto operator()(X x, Y y, Z z) const
+        noexcept(noexcept(x * y + z)) -> decltype(x * y + z)
+    {
+      return x * y + z;
+    }
+};
+
 /// \brief Return the quotient of two element values.
 struct divide
 {

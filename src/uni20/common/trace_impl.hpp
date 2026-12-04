@@ -1,5 +1,12 @@
 #pragma once
 
+#include "demangle.hpp"
+#include "diagnostic_error.hpp"
+#include "namedenum.hpp"
+#include "presentation.hpp"
+#include "presentation_mdspan.hpp"
+#include "presentation_stacktrace.hpp"
+#include "terminal.hpp"
 #include <uni20/config.hpp>
 #include <uni20/mdspan/format.hpp>
 
@@ -7,18 +14,33 @@
 #include <fmt/core.h>
 #include <fmt/format.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <concepts>
+#include <coroutine>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <functional>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <ranges>
+#include <source_location>
+#include <string>
+#include <string_view>
+#include <thread>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 // implementation of trace functions.
 // TODO: the formatting part, uncluding formatValue, could be moved to a public header
