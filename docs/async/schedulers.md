@@ -117,7 +117,9 @@ wakeup can still resume a suspended task. See [Lifetime and Quiescence](schedule
 
 `IAsyncScheduler::execute_batch(count, callable)` executes a synchronous batch
 of independent ordinary function calls. The free `execute_batch(...)` helper
-uses the active global scheduler. On successful return, every index in
+uses the explicitly installed global scheduler. With no scheduler installed,
+it executes each item on the calling thread, including during static initialization.
+On successful return, every index in
 `[0, count)` has been invoked exactly once and the callable is no longer
 borrowed by the scheduler.
 

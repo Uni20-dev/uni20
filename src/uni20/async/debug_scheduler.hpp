@@ -11,8 +11,10 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <thread>
 #include <uni20/common/display.hpp>
@@ -332,20 +334,23 @@ namespace detail
 {
 /// \brief Process-wide default debug scheduler instance.
 inline DebugScheduler DefaultScheduler;
-/// \brief Global scheduler pointer used by free `schedule(...)` helpers.
-inline IAsyncScheduler* global_scheduler = &DefaultScheduler;
+// An explicit installation is visible even during static initialization.
+inline constinit std::optional<IAsyncScheduler*> installed_scheduler;
 } // namespace detail
 
 /// \brief Sets the process-wide scheduler used by async helpers.
 /// \param sched Scheduler pointer to install.
-inline void set_global_scheduler(IAsyncScheduler* sched) { detail::global_scheduler = sched; }
+inline void set_global_scheduler(IAsyncScheduler* sched) { detail::installed_scheduler = sched; }
 
 /// \brief Returns the currently-installed process-wide scheduler.
 /// \return Pointer to the active scheduler.
-inline IAsyncScheduler* get_global_scheduler() { return detail::global_scheduler; }
+inline IAsyncScheduler* get_global_scheduler()
+{
+  return detail::installed_scheduler.value_or(&detail::DefaultScheduler);
+}
 
 /// \brief Restores the process-wide scheduler to the default debug scheduler.
-inline void reset_global_scheduler() { detail::global_scheduler = &detail::DefaultScheduler; }
+inline void reset_global_scheduler() { detail::installed_scheduler.reset(); }
 
 // ScopedScheduler is useful for testing; set the scheduler for the lifetime of a block
 /// \brief RAII helper that temporarily overrides the global scheduler.
@@ -353,23 +358,22 @@ class ScopedScheduler {
   public:
     /// \brief Install a temporary global scheduler until destruction.
     /// \param sched Scheduler pointer to activate.
-    explicit ScopedScheduler(IAsyncScheduler* sched)
+    explicit ScopedScheduler(IAsyncScheduler* sched) : old_(detail::installed_scheduler)
     {
-      old_ = get_global_scheduler();
       set_global_scheduler(sched);
     }
     /// \brief Restore the previous global scheduler.
-    ~ScopedScheduler() { set_global_scheduler(old_); }
+    ~ScopedScheduler() { detail::installed_scheduler = old_; }
 
   private:
-    IAsyncScheduler* old_;
+    std::optional<IAsyncScheduler*> old_;
 };
 
 /// \brief Schedule a task on the currently configured global scheduler.
 /// \param task Task to schedule.
 template <HostTask Task> void schedule(Task&& task) { get_global_scheduler()->schedule(std::move(task)); }
 
-/// \brief Execute a synchronous lightweight batch on the global scheduler.
+/// \brief Execute a synchronous batch on the installed scheduler, or on the caller if none is installed.
 /// \tparam Function Callable accepting one `std::size_t` index.
 /// \param size Number of work items.
 /// \param function Work-item callable borrowed until the call returns.
@@ -378,7 +382,11 @@ template <class Function>
   requires std::invocable<Function&, std::size_t>
 void execute_batch(std::size_t size, Function&& function, BatchIsolation isolation = BatchIsolation::none)
 {
-  get_global_scheduler()->execute_batch(size, std::forward<Function>(function), isolation);
+  if (auto* scheduler = detail::installed_scheduler.value_or(nullptr))
+    scheduler->execute_batch(size, std::forward<Function>(function), isolation);
+  else
+    for (std::size_t index = 0; index < size; ++index)
+      std::invoke(function, index);
 }
 
 /// \brief Schedule a CUDA task on the currently configured global scheduler.

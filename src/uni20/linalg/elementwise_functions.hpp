@@ -8,8 +8,11 @@
 
 #include <uni20/core/compiler_attributes.hpp>
 #include <uni20/core/math.hpp>
+#include <uni20/core/scalar_traits.hpp>
+#include <uni20/core/types.hpp>
 
 #include <cmath>
+#include <concepts>
 #include <type_traits>
 #include <utility>
 
@@ -83,6 +86,14 @@ template <class R> struct relative_inverse_sqrt
         return R{0};
     }
 };
+
+namespace detail
+{
+template <class Element, class Factor>
+concept UnitScaleIsCopy =
+    (std::floating_point<Element> || std::same_as<Element, cfloat> || std::same_as<Element, cdouble>) &&
+    (std::same_as<Factor, Element> || std::same_as<Factor, make_real_t<Element>>);
+} // namespace detail
 
 /// \brief Multiply one element value by a retained scalar factor.
 /// \details The factor is part of the operation payload carried through
