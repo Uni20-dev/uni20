@@ -492,10 +492,18 @@ For a same-type copy between raw affine views on one CUDA device,
 `CudaTilingBackend` selects the source and destination axes with smallest
 absolute strides. When they differ, each block reads along the source axis into
 a padded 32-by-32 shared-memory tile and writes along the destination axis.
-When they coincide, threads traverse the shared axis directly. Contiguous
+When they coincide, independent runs share a 256-thread block. The number of
+lanes per run rounds its length up to a power of two, capped at 256. Contiguous
 matching-order copies use one device-to-device transfer. Reversed axes and
 interior descriptor offsets retain the mapping's logical origin. A scalar
 visits one element and an empty view submits no work.
+
+The CUDA storage selector can prefer reference copy for a forward-strided small
+transpose (both tile axes at most 16) or a short common run (at most 32 lanes,
+with padding or at most 4096 elements). The latter requires an outer plane.
+These preferences reflect TTGT measurements on GV100 and SM 120. Explicit
+`CudaTilingBackend{}` continues to submit the tiled operation. Signed mappings
+remain eligible for tiled execution.
 
 The same traversal accepts `scale`, `add_scaled` and `axpby` for FP32, FP64
 and their complex types. Unit alpha and zero beta select the byte copy.
