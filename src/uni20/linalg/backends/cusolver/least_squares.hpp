@@ -105,8 +105,16 @@ LeastSquaresInfo solve_least_squares(cusolver::ExecutionLease& execution, bool p
     if (inspect(solution, n, nrhs, m).nonfinite) return {.status = LeastSquaresStatus::nonfinite_result};
 
     copy_columns(error.data(), m, bp, b.leading_dimension, m, nrhs, stream);
-    cublas::detail::gemm_call(blas, CUBLAS_OP_N, CUBLAS_OP_N, m, nrhs, n, one, ap, a->leading_dimension, solution, m,
-                              S{-1}, error.data(), m, device);
+    int lda = a->leading_dimension;
+    if (!a->has_full_columns())
+    {
+      // TRSM consumed the QR factors. Reuse that storage for the original matrix in A*X-B.
+      copy_columns(qr.data(), m, ap, lda, m, n, stream);
+      ap = qr.data();
+      lda = m;
+    }
+    cublas::detail::gemm_call(blas, CUBLAS_OP_N, CUBLAS_OP_N, m, nrhs, n, one, ap, lda, solution, m, S{-1},
+                              error.data(), m, device);
     residual = error.data();
     ldr = m;
   }

@@ -26,7 +26,9 @@ values and test the requested relative pivot threshold. See the
 [LU contract](../../../../../docs/linalg/lu.md).
 
 `least_squares.hpp` applies compact Householder QR to full-column-rank
-systems, then solves the triangular system on the same stream. See the
+systems, then solves the triangular system on the same stream. For residual
+GEMM, a tightly bounded coefficient matrix is copied into the spent QR
+workspace so the BLAS call has full pitched storage. See the
 [least-squares contract](../../../../../docs/linalg/least_squares.md).
 
 These operations select the operand device around the provider calls, since
