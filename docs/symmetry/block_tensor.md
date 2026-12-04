@@ -478,6 +478,15 @@ disjoint. Persistent and temporary tensors may therefore choose packed or
 separate allocation independently of whether their operations use scheduler
 batches.
 
+`max_abs_host(tensor)` returns the largest element modulus in any stored block.
+`sum_host(tensor)` returns the sum in the tensor's scalar field. Both reduce each
+block through its dense backend, then combine partials on the host in stored-key
+order. Packed CUDA blocks reduce on the device. Only a scalar reduction partial
+per stored block returns to the host. The sum uses separate compensated sums for the real and imaginary parts.
+Unstored blocks and off-diagonal entries of diagonal blocks contribute zero.
+Padding lies outside the logical blocks. An empty block set yields zero, and a
+NaN in either component propagates through the maximum.
+
 For `inner_product_host` and `norm_host`, the parallel policy computes indexed
 block partials and then folds them in key or storage-ordinal order. Worker
 completion order cannot change that fold. Individual block kernels inherit

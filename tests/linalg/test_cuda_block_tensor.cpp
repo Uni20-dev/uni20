@@ -1,6 +1,7 @@
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/async/tbb_scheduler.hpp>
 #include <uni20/backend/cuda/runtime.hpp>
+#include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/storage/cuda_storage.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
 #include <uni20/symmetry/block_tensor_concepts.hpp>
@@ -177,6 +178,50 @@ TEST_F(CudaBlockTensorTest, FixedLinearOperationsRemainCudaResident)
   }
 }
 
+TEST_F(CudaBlockTensorTest, MaxAbsAndSumReduceEachPackedCudaBlockOnDevice)
+{
+  using namespace uni20;
+  namespace diagnostics = linalg::dispatch_diagnostics;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const space(sym, {{QNum::identity(sym), 1}, {make_qnum(sym, {{"N", 1}}), 3}});
+  using Boundary = Domain<BlockSpace, BlockSpace>;
+  using Target = Codomain<BlockSpace, BlockSpace>;
+  using Blocks = BlockTensor<cdouble, Boundary, Target, PackedSparseBlockStorage<CudaStorage, 64>>;
+  using Key = Blocks::key_type;
+  Key first{{0, 0, 0, 0}}, last{{1, 1, 1, 1}};
+  Blocks blocks(sym, Boundary{space, space}, Target{space, space}, {first, last});
+  ASSERT_TRUE(blocks.storage().has_padding());
+  Tensor<cdouble, 4> reference(4, 4, 4, 4);
+  for (auto const& key : blocks.stored_keys())
+  {
+    auto output = blocks.block(key);
+    Tensor<cdouble, 4> payload(output.extents());
+    index_type offset = key == first ? 0 : 1;
+    for (index_type i = 0; i < payload.extent(0); ++i)
+      for (index_type j = 0; j < payload.extent(1); ++j)
+        for (index_type k = 0; k < payload.extent(2); ++k)
+          for (index_type l = 0; l < payload.extent(3); ++l)
+            reference[offset + i, offset + j, offset + k, offset + l] = payload[i, j, k, l] =
+                cdouble{double(2 * i - j + offset), double(k + 3 * l - offset)};
+    copy(output, payload);
+  }
+  auto const expected_max = max_abs_host(reference);
+  auto const expected_sum = sum_host(reference);
+  std::vector<diagnostics::event> events;
+  {
+    diagnostics::scoped_sink record([&](auto const& event) { events.push_back(event); });
+    EXPECT_DOUBLE_EQ(max_abs_host(blocks), expected_max);
+    EXPECT_EQ(sum_host(blocks), expected_sum);
+  }
+  ASSERT_EQ(events.size(), 2 * blocks.stored_block_count());
+  for (std::size_t i = 0; i < events.size(); ++i)
+  {
+    EXPECT_EQ(events[i].operation, i < blocks.stored_block_count() ? "max_abs" : "sum");
+    EXPECT_EQ(events[i].selected_backend(), linalg::CudaReferenceBackend::name);
+  }
+}
+
 TEST_F(CudaBlockTensorTest, AlignedPackedLinearOperationsKeepPaddingZero)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
@@ -204,6 +249,9 @@ TEST_F(CudaBlockTensorTest, AlignedPackedLinearOperationsKeepPaddingZero)
   EXPECT_TRUE(std::ranges::equal(device.storage().block_ends(), std::vector<std::size_t>{9, 20}));
   for (std::size_t ordinal = 0; ordinal < device.stored_block_count(); ++ordinal)
     uni20::copy(device.block_by_ordinal(ordinal), host.block_by_ordinal(ordinal));
+
+  EXPECT_EQ(uni20::max_abs_host(device), 13.);
+  EXPECT_EQ(uni20::sum_host(device), 91.);
 
 #if UNI20_BACKEND_CUBLAS
   EXPECT_DOUBLE_EQ(uni20::inner_product_host(device, device), 819.0);

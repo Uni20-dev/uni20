@@ -141,6 +141,56 @@ TYPED_TEST(BlockTensorLinearTest, AppliesLinearOperationsWithSparseZeroSemantics
     EXPECT_DOUBLE_EQ(output.block(key)[], 0.0);
 }
 
+TEST(BlockTensorLinearTest, MaxAbsAndSumMatchDenseReferenceAcrossPaddedStridedBlocks)
+{
+  Symmetry const sym{"N:U(1)"};
+  auto q = [&](int charge) { return make_qnum(sym, {{"N", charge}}); };
+  BlockSpace const rows(sym, {{q(0), 3}, {q(1), 1}, {q(2), 2}});
+  BlockSpace const cols(sym, {{q(0), 3}, {q(-1), 1}, {q(-2), 2}});
+  using Storage = ParallelPackedSparseBlockStorage<HostStorage, 64>;
+  using Blocks = BlockTensor<cdouble, Domain<BlockSpace, BlockSpace>, Codomain<>, Storage>;
+  using Key = Blocks::key_type;
+  Blocks blocks(sym, Domain{rows, cols}, Codomain<>{}, {Key{{2, 2}}, Key{{0, 0}}});
+  ASSERT_TRUE(blocks.storage().has_padding());
+  DenseMatrix<cdouble> reference(6, 6);
+  for (auto const& key : blocks.stored_keys())
+  {
+    auto block = blocks.block(key);
+    auto offset = key == Key{{0, 0}} ? 0 : 4;
+    for (index_type i = 0; i < block.extent(0); ++i)
+      for (index_type j = 0; j < block.extent(1); ++j)
+      {
+        cdouble value{double(offset + 2 * i - j), double(-offset - i - j)};
+        block[i, j] = reference[offset + i, offset + j] = value;
+      }
+  }
+  auto view = permute<1, 0>(blocks);
+  EXPECT_EQ(max_abs_host(view), max_abs_host(reference));
+  EXPECT_EQ(sum_host(view), sum_host(reference));
+
+  Blocks empty(sym, Domain{rows, cols}, Codomain<>{}, {});
+  EXPECT_EQ(max_abs_host(empty), 0.);
+  EXPECT_EQ(sum_host(empty), cdouble{});
+}
+
+TEST(BlockTensorLinearTest, SumCombinesCompensatedPartialsInCanonicalKeyOrder)
+{
+  Symmetry const sym{"N:U(1)"};
+  auto const q0 = QNum::identity(sym);
+  LocalSpace const space(sym, {q0, q0, q0});
+  using Blocks = BlockTensor<cdouble, Domain<LocalSpace>, Codomain<>, ParallelPackedSparseBlockStorage<>>;
+  using Key = Blocks::key_type;
+  Key first{{0}}, middle{{1}}, last{{2}};
+  Blocks blocks(sym, Domain{space}, Codomain<>{}, {first, last, middle});
+  // Combining real parts in construction order would overflow. Summing imaginary
+  // parts without compensation would discard the middle block's contribution.
+  double const large = std::numeric_limits<double>::max();
+  blocks.block(first)[] = {large, 0x1p60};
+  blocks.block(middle)[] = {-large, 1};
+  blocks.block(last)[] = {large, -0x1p60};
+  EXPECT_EQ(sum_host(blocks), (cdouble{large, 1}));
+}
+
 TEST(BlockTensorLinearTest, PreservesGeneralizedDiagonalOutputRepresentation)
 {
   Symmetry const sym{"N:U(1)"};
@@ -170,6 +220,8 @@ TEST(BlockTensorLinearTest, PreservesGeneralizedDiagonalOutputRepresentation)
   diagonal.diagonal_values(key)[0] = 2.0;
   diagonal.diagonal_values(key)[1] = 3.0;
 
+  EXPECT_EQ(max_abs_host(diagonal), 3.);
+  EXPECT_EQ(sum_host(diagonal), 5.);
   copy(diagonal_copy, diagonal);
   EXPECT_DOUBLE_EQ(diagonal_copy.diagonal_values(key)[0], 2.0);
   EXPECT_DOUBLE_EQ(diagonal_copy.diagonal_values(key)[1], 3.0);
@@ -353,6 +405,10 @@ TYPED_TEST(BlockTensorLinearTest, PropagatesNonFiniteBlockReductionValues)
 
   EXPECT_TRUE(std::isinf(inner_product_host(lhs, rhs)));
   EXPECT_TRUE(std::isinf(norm_host(lhs)));
+  EXPECT_TRUE(std::isinf(max_abs_host(lhs)));
+  lhs.block(key11)[] = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_TRUE(std::isnan(max_abs_host(lhs)));
+  EXPECT_TRUE(std::isnan(sum_host(lhs)));
 
   lhs.block(key00)[] = std::numeric_limits<double>::quiet_NaN();
   EXPECT_TRUE(std::isnan(norm_host(lhs)));
@@ -383,6 +439,8 @@ TEST(BlockTensorLinearTest, AsyncStorageSchedulesLinearUpdatesAndSupportsBlockin
   axpy(result, 2.0, lhs);
   scale(result, 0.5);
 
+  EXPECT_DOUBLE_EQ(max_abs_host(result), 5.5);
+  EXPECT_DOUBLE_EQ(sum_host(result), 13.5);
   EXPECT_DOUBLE_EQ(result.async_block(key00).get_wait(scheduler)[], 5.5);
   EXPECT_DOUBLE_EQ(result.async_block(key01).get_wait(scheduler)[], 3.5);
   EXPECT_DOUBLE_EQ(result.async_block(key10).get_wait(scheduler)[], 4.5);

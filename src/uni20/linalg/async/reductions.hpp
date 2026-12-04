@@ -28,6 +28,7 @@
 #include <concepts>
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <tuple>
 #include <utility>
 
@@ -148,10 +149,10 @@ async::AsyncTask co_inner_product_host(BackendSelector const selector,
   co_return;
 }
 
-template <class BackendSelector, TensorView InputTensor>
-async::AsyncTask co_norm_host(BackendSelector const selector,
-                              async::WriteBuffer<make_real_t<tensor_element_t<InputTensor>>> output,
-                              async::ReadBuffer<InputTensor> input)
+template <class BackendSelector, class Op, TensorView InputTensor>
+async::AsyncTask co_real_reduction_host(BackendSelector const selector, Op op,
+                                        async::WriteBuffer<make_real_t<tensor_element_t<InputTensor>>> output,
+                                        async::ReadBuffer<InputTensor> input)
 {
   auto output_storage = output.storage();
   auto awaited = co_await async::all(output_storage, input);
@@ -160,7 +161,7 @@ async::AsyncTask co_norm_host(BackendSelector const selector,
 
   make_real_t<tensor_element_t<InputTensor>> result{};
   auto descriptor = mdspec_of(input_value);
-  co_await linalg::co_dispatch_kernel(selector, linalg::norm_op{}, result, descriptor);
+  co_await linalg::co_dispatch_kernel(selector, op, result, descriptor);
   storage.emplace(std::move(result));
   co_return;
 }
@@ -248,26 +249,26 @@ template <class BackendSelector, TensorView LhsTensor, TensorView RhsTensor>
   return output;
 }
 
-template <class BackendSelector, TensorView InputTensor>
-[[nodiscard]] auto schedule_async_norm(BackendSelector selector, async::Async<InputTensor> const& input)
+template <class Op, class BackendSelector, TensorView InputTensor>
+[[nodiscard]] auto schedule_async_real_reduction(BackendSelector selector, async::Async<InputTensor> const& input)
 {
-  using result_type = std::remove_cvref_t<decltype(uni20::norm(std::declval<InputTensor const&>()))>;
+  using result_type = ScalarTensor<make_real_t<tensor_element_t<InputTensor>>, reduction_result_storage_t<InputTensor>>;
   async::Async<result_type> output;
-  output.debug_name("norm.result");
-  auto task = co_scalar_reduction_output(std::move(selector), linalg::norm_op{}, output.write(), input.read());
-  task.debug_name("norm");
+  output.debug_name(std::string(Op::name) + ".result");
+  auto task = co_scalar_reduction_output(std::move(selector), Op{}, output.write(), input.read());
+  task.debug_name(std::string(Op::name));
   async::schedule(std::move(task));
   return output;
 }
 
-template <class BackendSelector, TensorView InputTensor>
-[[nodiscard]] auto schedule_async_norm_host(BackendSelector selector, async::Async<InputTensor> const& input)
+template <class Op, class BackendSelector, TensorView InputTensor>
+[[nodiscard]] auto schedule_async_real_reduction_host(BackendSelector selector, async::Async<InputTensor> const& input)
 {
   using result_type = make_real_t<tensor_element_t<InputTensor>>;
   async::Async<result_type> output;
-  output.debug_name("norm_host.result");
-  auto task = co_norm_host(std::move(selector), output.write(), input.read());
-  task.debug_name("norm_host");
+  output.debug_name(std::string(Op::name) + "_host.result");
+  auto task = co_real_reduction_host(std::move(selector), Op{}, output.write(), input.read());
+  task.debug_name(std::string(Op::name) + "_host");
   async::schedule(std::move(task));
   return output;
 }
@@ -285,13 +286,13 @@ void schedule_async_inner_product_output(BackendSelector selector, async::Async<
   async::schedule(std::move(task));
 }
 
-template <class BackendSelector, AsyncTensorOutput OutputTensor, TensorView InputTensor>
-void schedule_async_norm_output(BackendSelector selector, async::Async<OutputTensor>& output,
-                                async::Async<InputTensor> const& input)
+template <class Op, class BackendSelector, AsyncTensorOutput OutputTensor, TensorView InputTensor>
+void schedule_async_real_reduction_output(BackendSelector selector, async::Async<OutputTensor>& output,
+                                          async::Async<InputTensor> const& input)
 {
   validate_async_reduction_aliasing(output, input);
-  auto task = co_scalar_reduction_output(std::move(selector), linalg::norm_op{}, output.write(), input.read());
-  task.debug_name("norm");
+  auto task = co_scalar_reduction_output(std::move(selector), Op{}, output.write(), input.read());
+  task.debug_name(std::string(Op::name));
   async::schedule(std::move(task));
 }
 
@@ -517,7 +518,7 @@ template <linalg::KernelBackendSelector BackendSelector, AsyncTensorOutput Outpu
            std::same_as<tensor_element_t<OutputTensor>, make_real_t<tensor_element_t<InputTensor>>>
 void norm(BackendSelector selector, async::Async<OutputTensor>& output, async::Async<InputTensor> const& input)
 {
-  detail::schedule_async_norm_output(std::move(selector), output, input);
+  detail::schedule_async_real_reduction_output<linalg::norm_op>(std::move(selector), output, input);
 }
 
 /// \brief Schedule a Euclidean norm into an explicit async scalar Tensor using storage policy.
@@ -528,7 +529,7 @@ template <AsyncTensorOutput OutputTensor, TensorView InputTensor>
 void norm(async::Async<OutputTensor>& output, async::Async<InputTensor> const& input)
 {
   auto selector = linalg::select_backend_for<OutputTensor, InputTensor>(linalg::norm_op{});
-  detail::schedule_async_norm_output(std::move(selector), output, input);
+  detail::schedule_async_real_reduction_output<linalg::norm_op>(std::move(selector), output, input);
 }
 
 /// \brief Return an async storage-preserving real Tensor norm through an explicit selector.
@@ -537,7 +538,7 @@ template <linalg::KernelBackendSelector BackendSelector, TensorView InputTensor>
            detail::ReductionResultAvailable<make_real_t<tensor_element_t<InputTensor>>, InputTensor>
 [[nodiscard]] auto norm(BackendSelector selector, async::Async<InputTensor> const& input)
 {
-  return detail::schedule_async_norm(std::move(selector), input);
+  return detail::schedule_async_real_reduction<linalg::norm_op>(std::move(selector), input);
 }
 
 /// \brief Return an async storage-preserving real Tensor norm using static Tensor policy.
@@ -547,7 +548,7 @@ template <TensorView InputTensor>
 [[nodiscard]] auto norm(async::Async<InputTensor> const& input)
 {
   auto selector = linalg::select_backend_for<InputTensor>(linalg::norm_op{});
-  return detail::schedule_async_norm(std::move(selector), input);
+  return detail::schedule_async_real_reduction<linalg::norm_op>(std::move(selector), input);
 }
 
 /// \brief Return a nonblocking async host C++ scalar norm through an explicit selector.
@@ -556,7 +557,7 @@ template <linalg::KernelBackendSelector BackendSelector, TensorView InputTensor>
   requires RealOrComplex<tensor_element_t<InputTensor>>
 [[nodiscard]] auto norm_host(BackendSelector selector, async::Async<InputTensor> const& input)
 {
-  return detail::schedule_async_norm_host(std::move(selector), input);
+  return detail::schedule_async_real_reduction_host<linalg::norm_op>(std::move(selector), input);
 }
 
 /// \brief Return a nonblocking async host C++ scalar norm using static Tensor policy.
@@ -566,7 +567,66 @@ template <TensorView InputTensor>
 [[nodiscard]] auto norm_host(async::Async<InputTensor> const& input)
 {
   auto selector = linalg::select_backend_for<InputTensor>(linalg::norm_op{});
-  return detail::schedule_async_norm_host(std::move(selector), input);
+  return detail::schedule_async_real_reduction_host<linalg::norm_op>(std::move(selector), input);
+}
+
+/// \brief Schedule a maximum modulus into an explicit async scalar Tensor.
+/// \pre The output must not share an epoch queue with the input.
+template <linalg::KernelBackendSelector BackendSelector, AsyncTensorOutput OutputTensor, TensorView InputTensor>
+  requires MutableScalarTensorView<OutputTensor> && RealOrComplex<tensor_element_t<InputTensor>> &&
+           std::same_as<tensor_element_t<OutputTensor>, make_real_t<tensor_element_t<InputTensor>>>
+void max_abs(BackendSelector selector, async::Async<OutputTensor>& output, async::Async<InputTensor> const& input)
+{
+  detail::schedule_async_real_reduction_output<linalg::max_abs_op>(std::move(selector), output, input);
+}
+
+/// \brief Schedule a maximum modulus into an explicit async scalar Tensor using storage policy.
+/// \pre The output must not share an epoch queue with the input.
+template <AsyncTensorOutput OutputTensor, TensorView InputTensor>
+  requires MutableScalarTensorView<OutputTensor> && RealOrComplex<tensor_element_t<InputTensor>> &&
+           std::same_as<tensor_element_t<OutputTensor>, make_real_t<tensor_element_t<InputTensor>>>
+void max_abs(async::Async<OutputTensor>& output, async::Async<InputTensor> const& input)
+{
+  auto selector = linalg::select_backend_for<OutputTensor, InputTensor>(linalg::max_abs_op{});
+  detail::schedule_async_real_reduction_output<linalg::max_abs_op>(std::move(selector), output, input);
+}
+
+/// \brief Return an async storage-preserving real Tensor maximum modulus through an explicit selector.
+template <linalg::KernelBackendSelector BackendSelector, TensorView InputTensor>
+  requires RealOrComplex<tensor_element_t<InputTensor>> &&
+           detail::ReductionResultAvailable<make_real_t<tensor_element_t<InputTensor>>, InputTensor>
+[[nodiscard]] auto max_abs(BackendSelector selector, async::Async<InputTensor> const& input)
+{
+  return detail::schedule_async_real_reduction<linalg::max_abs_op>(std::move(selector), input);
+}
+
+/// \brief Return an async storage-preserving real Tensor maximum modulus using static Tensor policy.
+template <TensorView InputTensor>
+  requires RealOrComplex<tensor_element_t<InputTensor>> &&
+           detail::ReductionResultAvailable<make_real_t<tensor_element_t<InputTensor>>, InputTensor>
+[[nodiscard]] auto max_abs(async::Async<InputTensor> const& input)
+{
+  auto selector = linalg::select_backend_for<InputTensor>(linalg::max_abs_op{});
+  return detail::schedule_async_real_reduction<linalg::max_abs_op>(std::move(selector), input);
+}
+
+/// \brief Return a nonblocking async host C++ scalar maximum modulus through an explicit selector.
+/// \pre CUDA submission requires a CUDA-aware scheduler that accepts the input device.
+template <linalg::KernelBackendSelector BackendSelector, TensorView InputTensor>
+  requires RealOrComplex<tensor_element_t<InputTensor>>
+[[nodiscard]] auto max_abs_host(BackendSelector selector, async::Async<InputTensor> const& input)
+{
+  return detail::schedule_async_real_reduction_host<linalg::max_abs_op>(std::move(selector), input);
+}
+
+/// \brief Return a nonblocking async host C++ scalar maximum modulus using static Tensor policy.
+/// \pre CUDA submission requires a CUDA-aware scheduler that accepts the input device.
+template <TensorView InputTensor>
+  requires RealOrComplex<tensor_element_t<InputTensor>>
+[[nodiscard]] auto max_abs_host(async::Async<InputTensor> const& input)
+{
+  auto selector = linalg::select_backend_for<InputTensor>(linalg::max_abs_op{});
+  return detail::schedule_async_real_reduction_host<linalg::max_abs_op>(std::move(selector), input);
 }
 
 } // namespace uni20

@@ -38,7 +38,7 @@ using uni20::index_type;
 namespace reference = uni20::linalg::detail::cuda_reference;
 
 // A strided view of a CUDA tensor's storage, usable wherever a tensor is.
-template <std::size_t Rank, class Tensor>
+template <std::size_t Rank, class Layout = uni20::layout_stride, class Tensor>
 auto cuda_strided_view(Tensor& tensor, std::array<index_type, Rank> const& extents,
                        std::array<index_type, Rank> const& strides, std::size_t offset = 0)
 {
@@ -47,12 +47,12 @@ auto cuda_strided_view(Tensor& tensor, std::array<index_type, Rank> const& exten
   using mutable_base_type = decltype(mutable_base);
   using const_base_type = decltype(const_base);
   using extents_type = uni20::dextents<index_type, Rank>;
-  using mapping_type = uni20::layout_stride::mapping<extents_type>;
+  using mapping_type = typename Layout::template mapping<extents_type>;
   using mutable_type =
-      uni20::mdspec<typename mutable_base_type::element_type, extents_type, uni20::layout_stride,
+      uni20::mdspec<typename mutable_base_type::element_type, extents_type, Layout,
                     typename mutable_base_type::accessor_type, typename mutable_base_type::data_descriptor_type>;
   using const_type =
-      uni20::mdspec<typename const_base_type::element_type, extents_type, uni20::layout_stride,
+      uni20::mdspec<typename const_base_type::element_type, extents_type, Layout,
                     typename const_base_type::accessor_type, typename const_base_type::data_descriptor_type>;
   mapping_type const mapping(extents_type(extents), strides);
   return uni20::MdspecTensorView<mutable_type, const_type, uni20::CudaStorage>{
@@ -189,6 +189,7 @@ TEST_F(CudaReductionTest, CanonicalScalarSupportsTransfersAndHostReductions)
   EXPECT_EQ(uni20::to_host(device)[], -7);
   EXPECT_EQ(uni20::sum_host(device), -7);
   EXPECT_EQ(uni20::maximum_host(device), -7);
+  EXPECT_EQ(uni20::max_abs_host(device), 7);
   EXPECT_EQ(uni20::norm_host(device), 7);
   EXPECT_EQ(uni20::inner_product_host(device, device), 49);
 
@@ -211,6 +212,7 @@ TEST_F(CudaReductionTest, CanonicalComplexScalarReducesToHost)
   auto const device_lhs = uni20::to_device(lhs, resources);
   auto const device_rhs = uni20::to_device(rhs, resources);
 
+  EXPECT_EQ(uni20::to_host(uni20::max_abs(device_lhs))[], 5.0);
   EXPECT_DOUBLE_EQ(uni20::norm_host(device_lhs), 5.0);
   EXPECT_EQ(uni20::inner_product_host(device_lhs, device_rhs), (complex_type{2.0, -11.0}));
 }
@@ -285,6 +287,28 @@ TEST_F(CudaReductionTest, DeviceScalarReductionsSuspendUntilTheOnlyStreamIsAvail
   EXPECT_EQ(bits(to_host(copied.get_wait(scheduler))[]), bits(-0.));
   EXPECT_EQ(to_host(fresh_norm.get_wait(scheduler))[], 5.);
   EXPECT_EQ(to_host(fresh_dot.get_wait(scheduler))[], 25.);
+}
+
+TEST_F(CudaReductionTest, MaxAbsWaitsForOneStreamForAllResultForms)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  async::DebugCudaScheduler scheduler(uni20::cuda::Device::get(0));
+  async::ScopedScheduler scoped(&scheduler);
+  Tensor<cfloat, 3> host(2, 2, 3);
+  host[1, 0, 2] = cfloat{-3, 4};
+  async::Async<CudaTensor<cfloat, 3>> input = to_device(host, 0);
+  async::Async<CudaTensor<float, 0>> output;
+  auto held = runtime.device_resources(0).streams().acquire();
+  max_abs(linalg::CudaReferenceBackend{}, output, input);
+  auto fresh = max_abs(input);
+  auto scalar = max_abs_host(input);
+  scheduler.run_all(async::ExternalWaitPolicy::allow);
+  EXPECT_EQ(scheduler.external_waits(), 3U);
+  held = {};
+  EXPECT_EQ(scalar.get_wait(scheduler), 5.f);
+  EXPECT_EQ(to_host(output.get_wait(scheduler))[], 5.f);
+  EXPECT_EQ(to_host(fresh.get_wait(scheduler))[], 5.f);
 }
 
 TEST_F(CudaReductionTest, EmptyAxisSumSuspendsUntilTheOnlyStreamIsAvailable)
@@ -448,10 +472,40 @@ TEST_F(CudaReductionTest, SignedMaximumReadsOnlyStridedElements)
   auto device = uni20::to_device(host, 0);
   auto first_row = cuda_strided_view(device, std::array<index_type, 1>{1030}, std::array<index_type, 1>{2});
   EXPECT_EQ(uni20::maximum_host(first_row), -2.0F);
+  EXPECT_EQ(uni20::max_abs_host(first_row), 8.0F);
 
   host[0, 775] = std::numeric_limits<float>::quiet_NaN();
   uni20::copy(device, host);
   EXPECT_TRUE(std::isnan(uni20::maximum_host(first_row)));
+}
+
+TEST_F(CudaReductionTest, MaxAbsReducesStridedComplexModuliAcrossBlocks)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  Tensor<cdouble, 1> host(2050);
+  auto inf = std::numeric_limits<double>::infinity();
+  auto nan = std::numeric_limits<double>::quiet_NaN();
+  host[0] = {nan, nan};
+  auto device = to_device(host, 0);
+  auto view = cuda_strided_view<4, layout_signed_stride>(device, {1, 1025, 1, 1}, {1, -2, 1, 1}, 1);
+  auto backend = linalg::CudaReferenceBackend{};
+  for (auto scale : {0x1p1018, 0x1p-1018})
+  {
+    host[2049] = {-3 * scale, 4 * scale};
+    copy(device, host);
+    auto result = max_abs_host(backend, view);
+    EXPECT_EQ(result, 5 * scale);
+    EXPECT_EQ(bits(to_host(max_abs(backend, view))[]), bits(result));
+    EXPECT_EQ(bits(max_abs_host(backend, view)), bits(result));
+  }
+  host[1] = {0, -inf};
+  copy(device, host);
+  EXPECT_EQ(max_abs_host(backend, view), inf);
+  host[2049] = {inf, nan};
+  copy(device, host);
+  EXPECT_TRUE(std::isnan(max_abs_host(backend, view)));
+  EXPECT_TRUE(std::isnan(to_host(max_abs(backend, view))[]));
 }
 
 template <class Scalar> void expect_compensated_sum()
@@ -841,6 +895,9 @@ TEST_F(CudaReductionTest, DeviceScalarResultsUseTheInputDeviceAndMatchHostReduct
       }
     auto a = to_device(x, device), b = to_device(y, device);
     auto n = norm(backend, a);
+    auto largest = max_abs(backend, a);
+    EXPECT_EQ(largest.storage().device().ordinal(), device);
+    EXPECT_DOUBLE_EQ(to_host(largest)[], max_abs_host(x));
     auto v = inner_product(backend, a, b);
     auto total = sum(backend, a);
     EXPECT_EQ(n.storage().device().ordinal(), device);
@@ -851,6 +908,7 @@ TEST_F(CudaReductionTest, DeviceScalarResultsUseTheInputDeviceAndMatchHostReduct
     EXPECT_EQ(to_host(total)[], sum_host(x));
   }
   CudaTensor<double, 3> empty(runtime.device_resources(device), 2, 0, 3);
+  EXPECT_EQ(max_abs_host(empty), 0.);
   auto empty_slices = to_host(sum(backend, empty, 1));
   EXPECT_EQ(empty_slices.size(), 6);
   for (index_type i = 0; i < 2; ++i)

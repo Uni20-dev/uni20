@@ -11,6 +11,7 @@
 #include <uni20/core/math.hpp>
 #include <uni20/core/scalar_concepts.hpp>
 #include <uni20/linalg/async/transform.hpp>
+#include <uni20/linalg/backends/cpu/detail/compensated_sum.hpp>
 #include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/mdspan/mdspec.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
@@ -295,13 +296,31 @@ void assign_scale_block(OutputBlock&& output, Scalar const& factor, InputBlock&&
     uni20::assign_transform(std::forward<OutputBlock>(output), linalg::scale{factor}, std::forward<InputBlock>(input));
 }
 
-template <class Block> [[nodiscard]] auto norm_block_host(Block&& block)
+// Each ordinal has a unique output slot, including under parallel block execution.
+template <class Result, BlockTensorView Tensor, class Reduce>
+auto stored_block_reductions(Tensor const& tensor, Reduce reduce)
 {
-  auto span = mdspec_of(block);
-  if constexpr (DiagonalMdspecLike<decltype(span)>)
-    return uni20::norm_host(block.backend_selector(), diagonal_components(span));
+  auto reduce_block = [&](auto const& block) {
+    auto span = mdspec_of(block);
+    if constexpr (DiagonalMdspecLike<decltype(span)>)
+      return reduce(block.backend_selector(), diagonal_components(span));
+    else
+      return reduce(block);
+  };
+  std::vector<Result> partials(tensor.stored_block_count());
+  if constexpr (AsyncBlockTensorView<Tensor>)
+  {
+    for (std::size_t ordinal = 0; ordinal < partials.size(); ++ordinal)
+    {
+      auto read = tensor.async_block_by_ordinal(ordinal).read();
+      partials[ordinal] = reduce_block(read.get_wait());
+    }
+  }
   else
-    return uni20::norm_host(std::forward<Block>(block));
+    execute_linear_block_batch(block_execution_policy_t<Tensor>{}, partials.size(), [&](std::size_t ordinal) {
+      partials[ordinal] = reduce_block(tensor.block_by_ordinal(ordinal));
+    });
+  return partials;
 }
 
 template <class OutputBlock, class LhsBlock, class RhsBlock>
@@ -842,6 +861,34 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
   return result;
 }
 
+/// \brief Return the largest modulus among stored block elements, or zero for an empty tensor.
+template <BlockTensorView Tensor>
+  requires RealOrComplex<block_tensor_value_t<Tensor>>
+[[nodiscard]] auto max_abs_host(Tensor const& tensor) -> make_real_t<block_tensor_value_t<Tensor>>
+{
+  using real_type = make_real_t<block_tensor_value_t<Tensor>>;
+  auto partials = detail::stored_block_reductions<real_type>(
+      tensor, [](auto const&... operands) { return uni20::max_abs_host(operands...); });
+  real_type largest{};
+  for (auto const& partial : partials)
+    if (math::isnan(partial) || partial >= largest) largest = partial;
+  return largest;
+}
+
+/// \brief Sum stored block elements, combining per-block sums in stored-key order.
+template <BlockTensorView Tensor>
+  requires RealOrComplex<block_tensor_value_t<Tensor>>
+[[nodiscard]] auto sum_host(Tensor const& tensor) -> block_tensor_value_t<Tensor>
+{
+  using value_type = block_tensor_value_t<Tensor>;
+  auto partials = detail::stored_block_reductions<value_type>(
+      tensor, [](auto const&... operands) { return uni20::sum_host(operands...); });
+  linalg::backends::cpu::detail::CompensatedSum<value_type> total;
+  for (auto const& partial : partials)
+    total.add(partial);
+  return total.value();
+}
+
 /// \brief Return the Euclidean BlockTensor norm as a host scalar.
 /// \details Legal but unstored blocks contribute zero. Per-block norms are
 ///          combined in canonical key order.
@@ -859,23 +906,8 @@ template <BlockTensorView Tensor>
   }
 #endif
   using real_type = make_real_t<block_tensor_value_t<Tensor>>;
-  std::vector<real_type> partials(tensor.stored_block_count());
-  if constexpr (!AsyncBlockTensorView<Tensor>)
-  {
-    detail::execute_linear_block_batch(detail::block_execution_policy_t<Tensor>{}, tensor.stored_block_count(),
-                                       [&](std::size_t ordinal) {
-                                         auto block = tensor.block_by_ordinal(ordinal);
-                                         partials[ordinal] = detail::norm_block_host(block);
-                                       });
-  }
-  else
-  {
-    for (std::size_t ordinal = 0; ordinal < tensor.stored_block_count(); ++ordinal)
-    {
-      auto read = tensor.async_block_by_ordinal(ordinal).read();
-      partials[ordinal] = detail::norm_block_host(read.get_wait());
-    }
-  }
+  auto partials = detail::stored_block_reductions<real_type>(
+      tensor, [](auto const&... operands) { return uni20::norm_host(operands...); });
 
   real_type scale{};
   real_type scaled_sum{};

@@ -541,4 +541,97 @@ template <TensorView InputTensor>
   return norm_host(selector, input);
 }
 
+/// \brief Compute an mdspan maximum modulus into a real rank-zero output.
+template <linalg::KernelBackendSelector BackendSelector, MutableRankedMdspanLike<0> OutputSpan, MdspanLike InputSpan>
+  requires RealOrComplex<typename std::remove_cvref_t<InputSpan>::value_type> &&
+           std::same_as<typename std::remove_cvref_t<OutputSpan>::value_type,
+                        make_real_t<typename std::remove_cvref_t<InputSpan>::value_type>>
+void max_abs(BackendSelector&& selector, OutputSpan&& output, InputSpan&& input)
+{
+  auto output_descriptor = std::forward<OutputSpan>(output);
+  auto input_descriptor = make_const_mdspan(input);
+  linalg::dispatch_kernel(std::forward<BackendSelector>(selector), linalg::max_abs_op{}, output_descriptor,
+                          input_descriptor);
+}
+
+/// \brief Return an mdspan maximum modulus as a host C++ scalar.
+template <linalg::KernelBackendSelector BackendSelector, MdspanLike InputSpan>
+  requires RealOrComplex<typename std::remove_cvref_t<InputSpan>::value_type>
+[[nodiscard]] auto max_abs_host(BackendSelector&& selector,
+                                InputSpan&& input) -> make_real_t<typename std::remove_cvref_t<InputSpan>::value_type>
+{
+  using result_type = make_real_t<typename std::remove_cvref_t<InputSpan>::value_type>;
+  result_type result{};
+  auto input_descriptor = make_const_mdspan(input);
+  linalg::dispatch_kernel(std::forward<BackendSelector>(selector), linalg::max_abs_op{}, result, input_descriptor);
+  return result;
+}
+
+/// \brief Compute a tensor view maximum modulus into an existing real scalar tensor.
+template <linalg::KernelBackendSelector BackendSelector, MutableScalarTensorView OutputTensor, TensorView InputTensor>
+  requires RealOrComplex<tensor_element_t<InputTensor>> &&
+           std::same_as<tensor_element_t<OutputTensor>, make_real_t<tensor_element_t<InputTensor>>>
+void max_abs(BackendSelector&& selector, OutputTensor&& output, InputTensor const& input)
+{
+  auto output_descriptor = mdspec_of(output);
+  auto input_descriptor = mdspec_of(input);
+  linalg::dispatch_kernel(std::forward<BackendSelector>(selector), linalg::max_abs_op{}, output_descriptor,
+                          input_descriptor);
+}
+
+/// \brief Compute a tensor view maximum modulus into an existing real scalar tensor using storage policy.
+template <MutableScalarTensorView OutputTensor, TensorView InputTensor>
+  requires RealOrComplex<tensor_element_t<InputTensor>> &&
+           std::same_as<tensor_element_t<OutputTensor>, make_real_t<tensor_element_t<InputTensor>>>
+void max_abs(OutputTensor&& output, InputTensor const& input)
+{
+  auto selector = linalg::select_backend(linalg::max_abs_op{}, output, input);
+  max_abs(selector, output, input);
+}
+
+/// \brief Return a storage-preserving real rank-zero Tensor maximum modulus.
+template <linalg::KernelBackendSelector BackendSelector, TensorView InputTensor>
+  requires RealOrComplex<tensor_element_t<InputTensor>> &&
+           detail::ReductionResultAvailable<make_real_t<tensor_element_t<InputTensor>>, InputTensor>
+[[nodiscard]] auto max_abs(BackendSelector&& selector, InputTensor const& input)
+{
+  using result_type =
+      ScalarTensor<make_real_t<tensor_element_t<InputTensor>>, detail::reduction_result_storage_t<InputTensor>>;
+  auto result = detail::make_scalar_result<result_type>(input);
+  max_abs(std::forward<BackendSelector>(selector), result, input);
+  return result;
+}
+
+/// \brief Return a storage-preserving real rank-zero Tensor maximum modulus using storage policy.
+template <TensorView InputTensor>
+  requires RealOrComplex<tensor_element_t<InputTensor>> &&
+           detail::ReductionResultAvailable<make_real_t<tensor_element_t<InputTensor>>, InputTensor>
+[[nodiscard]] auto max_abs(InputTensor const& input)
+{
+  auto selector = linalg::select_backend(linalg::max_abs_op{}, input);
+  return max_abs(selector, input);
+}
+
+/// \brief Return a Tensor maximum modulus as a host C++ scalar through an explicit selector.
+template <linalg::KernelBackendSelector BackendSelector, TensorView InputTensor>
+  requires RealOrComplex<tensor_element_t<InputTensor>>
+[[nodiscard]] auto max_abs_host(BackendSelector&& selector,
+                                InputTensor const& input) -> make_real_t<tensor_element_t<InputTensor>>
+{
+  using result_type = make_real_t<tensor_element_t<InputTensor>>;
+  result_type result{};
+  auto input_descriptor = mdspec_of(input);
+  linalg::dispatch_kernel(std::forward<BackendSelector>(selector), linalg::max_abs_op{}, result, input_descriptor);
+  return result;
+}
+
+/// \brief Return a Tensor maximum modulus as a host C++ scalar using storage policy.
+template <TensorView InputTensor>
+  requires RealOrComplex<tensor_element_t<InputTensor>>
+[[nodiscard]] auto max_abs_host(InputTensor const& input) -> make_real_t<tensor_element_t<InputTensor>>
+{
+  auto selector = linalg::select_backend(linalg::max_abs_op{}, input);
+  return max_abs_host(selector, input);
+}
+
 } // namespace uni20

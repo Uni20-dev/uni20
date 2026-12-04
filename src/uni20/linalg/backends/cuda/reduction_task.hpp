@@ -26,6 +26,8 @@ async::CudaTask co_unary_reduction(Output& output, Input const& input,
   using Scalar = typename Input::value_type;
   if constexpr (std::same_as<Op, norm_op>)
     output = reference_norm_of_plan<Scalar>(plan, input, stream);
+  else if constexpr (std::same_as<Op, max_abs_op>)
+    output = reference_max_abs_of_plan<Scalar>(plan, input, stream);
   else
     output = reference_sum_of_plan<Scalar>(plan, input, stream);
 }
@@ -34,7 +36,7 @@ template <class Op, class Output, class Input>
 auto make_unary_reduction_task(Output& output, Input& input) -> KernelTaskAttempt<async::CudaTask>
 {
   LoweredStridedElementwisePlan<1, reduction_maximum_rank> plan;
-  if (!try_lower_unary_reduction(input, plan))
+  if (!try_lower_unary_reduction<std::same_as<Op, max_abs_op>>(input, plan))
     return KernelTaskAttempt<async::CudaTask>{KernelAttempt::unsupported_layout};
   if (plan.element_count() == 0)
   {
@@ -73,6 +75,15 @@ auto try_make_kernel_task(CudaReferenceBackend, norm_op const&, uni20::make_real
                           Input& input)
 {
   return detail::cuda_reference::make_unary_reduction_task<norm_op>(output, input);
+}
+
+/// \brief Submit a maximum modulus once a stream becomes available on the input device.
+template <class Input>
+  requires detail::cuda_reference::RawCudaReductionMdspec<Input, typename Input::value_type, true>
+auto try_make_kernel_task(CudaReferenceBackend, max_abs_op const&,
+                          uni20::make_real_t<typename Input::value_type>& output, Input& input)
+{
+  return detail::cuda_reference::make_unary_reduction_task<max_abs_op>(output, input);
 }
 
 /// \brief Submit a reference inner product once a stream becomes available on the input device.
@@ -131,6 +142,13 @@ auto try_make_kernel_task(CudaReferenceBackend, norm_op const&, O& out, A& input
 {
   namespace ref = detail::cuda_reference;
   return ref::reference_task(ref::prepare_device_reduction<ref::NormPartial>(out, input));
+}
+
+template <MutableRankedMdspecLike<0> O, class A>
+auto try_make_kernel_task(CudaReferenceBackend, max_abs_op const&, O& out, A& input)
+{
+  namespace ref = detail::cuda_reference;
+  return ref::reference_task(ref::prepare_device_reduction<ref::MaxAbsPartial>(out, input));
 }
 
 template <MutableRankedMdspecLike<0> O, class A, class B>

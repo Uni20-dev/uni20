@@ -131,6 +131,12 @@ struct norm_op
     static constexpr std::string_view name = "norm";
 };
 
+/// \brief Largest element modulus over every tensor axis.
+struct max_abs_op
+{
+    static constexpr std::string_view name = "max_abs";
+};
+
 /// \brief Dense rank-two matrix norm operation tag.
 /// \details Complex one, infinity, and maximum-absolute-value norms use the
 ///          mathematical complex magnitude. A provider backend whose complex

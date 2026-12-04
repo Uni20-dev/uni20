@@ -38,6 +38,26 @@ UNI20_PRECISION_TEST(NumericalLinalg, CpuReductionsRetainIncrement)
   C::expect_precision(sum);
   C::expect_precision(inner);
   C::expect_precision(norm);
+
+  auto const expected = C::real(1) + C::gap();
+  a[0, 0] = C::is_complex ? C::scalar(C::real(0), -expected) : C::scalar(-expected, C::real(0));
+  a[1, 0] = C::scalar(1);
+  auto largest = max_abs_host(linalg::CpuReferenceBackend{}, a);
+  EXPECT_EQ(largest, expected);
+  C::expect_precision(largest);
+
+  if constexpr (!C::runtime)
+  {
+    // Squaring these components directly would overflow or underflow in their own field.
+    constexpr int exponent = numeric_limits<typename C::real_type>::max_exponent - 5;
+    a[1, 0] = C::scalar(0);
+    for (int e : {exponent, -exponent})
+    {
+      auto scale = C::power_of_two(e);
+      a[0, 0] = C::scalar(-3 * scale, 4 * scale);
+      EXPECT_EQ(max_abs_host(linalg::CpuReferenceBackend{}, a), (C::is_complex ? 5 : 3) * scale);
+    }
+  }
 }
 
 template <class C, class Backend> void check_product(Backend backend)

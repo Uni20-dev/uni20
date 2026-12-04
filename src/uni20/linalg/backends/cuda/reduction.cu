@@ -137,6 +137,17 @@ __global__ void __launch_bounds__(reduction_threads)
       for (std::size_t i = 0; i < Components; ++i)
         accumulate_sum(local.components[i], static_cast<double>(element[i]));
     }
+    else if constexpr (std::is_same_v<Partial, MaxAbsPartial>)
+    {
+      double const re = element[0];
+      double magnitude = fabs(re);
+      if constexpr (Components == 2)
+      {
+        double const im = element[1];
+        magnitude = isnan(re) || isnan(im) ? CUDART_NAN : hypot(re, im);
+      }
+      local = combine(local, MaxAbsPartial{magnitude});
+    }
     else
     {
       local = combine(local, MaximumPartial{static_cast<double>(element[0])});
@@ -160,6 +171,8 @@ __global__ void __launch_bounds__(reduction_threads)
     *result = shared[0];
   else if constexpr (std::is_same_v<Partial, NormPartial>)
     *result = static_cast<Result>(finish_norm(shared[0]));
+  else if constexpr (std::is_same_v<Partial, MaxAbsPartial>)
+    *result = static_cast<Result>(shared[0].value);
   else if constexpr (std::is_same_v<Partial, InnerProductPartial>)
   {
     result[0] = static_cast<Result>(shared[0].real);
@@ -285,6 +298,13 @@ void enqueue_sum_partials(Real const* input, Plan const& plan, SumPartial<Compon
                                                          "launch CUDA reference sum");
 }
 
+template <class Real, std::size_t Components, class Plan>
+void enqueue_max_abs_partials(Real const* input, Plan const& plan, MaxAbsPartial* partials, cudaStream_t stream,
+                              int device)
+{
+  launch_unary<MaxAbsPartial, Real, Components>(input, plan, partials, stream, device, "launch CUDA reference max_abs");
+}
+
 template <class Real, class Plan>
 void enqueue_maximum_partials(Real const* input, Plan const& plan, MaximumPartial* partials, cudaStream_t stream,
                               int device)
@@ -298,12 +318,15 @@ void enqueue_sum_combine(Partial const* partials, std::size_t count, Partial* re
   launch_combine(partials, count, result, stream, device, "launch CUDA reference sum combine");
 }
 
-void enqueue_maximum_combine(MaximumPartial const* partials, std::size_t count, MaximumPartial* result,
+template <bool Modulus>
+void enqueue_maximum_combine(MaximumState<Modulus> const* partials, std::size_t count, MaximumState<Modulus>* result,
                              cudaStream_t stream, int device)
 {
   launch_combine(partials, count, result, stream, device, "launch CUDA reference maximum combine");
 }
 
+template void enqueue_maximum_combine(MaximumPartial const*, std::size_t, MaximumPartial*, cudaStream_t, int);
+template void enqueue_maximum_combine(MaxAbsPartial const*, std::size_t, MaxAbsPartial*, cudaStream_t, int);
 template void enqueue_sum_combine(SumPartial<1> const*, std::size_t, SumPartial<1>*, cudaStream_t, int);
 template void enqueue_sum_combine(SumPartial<2> const*, std::size_t, SumPartial<2>*, cudaStream_t, int);
 template void enqueue_sum_combine(InnerProductPartial const*, std::size_t, InnerProductPartial*, cudaStream_t, int);
@@ -313,6 +336,10 @@ template void enqueue_sum_combine(InnerProductPartial const*, std::size_t, Inner
       Real const*, ReductionPlan32<1> const&, SumPartial<Components>*, cudaStream_t, int);                             \
   template void enqueue_sum_partials<Real, Components, ReductionPlan64<1>>(                                            \
       Real const*, ReductionPlan64<1> const&, SumPartial<Components>*, cudaStream_t, int);                             \
+  template void enqueue_max_abs_partials<Real, Components, ReductionPlan32<1>>(Real const*, ReductionPlan32<1> const&, \
+                                                                               MaxAbsPartial*, cudaStream_t, int);     \
+  template void enqueue_max_abs_partials<Real, Components, ReductionPlan64<1>>(Real const*, ReductionPlan64<1> const&, \
+                                                                               MaxAbsPartial*, cudaStream_t, int);     \
   template void enqueue_norm_partials<Real, Components, ReductionPlan32<1>>(Real const*, ReductionPlan32<1> const&,    \
                                                                             NormPartial*, cudaStream_t, int);          \
   template void enqueue_norm_partials<Real, Components, ReductionPlan64<1>>(Real const*, ReductionPlan64<1> const&,    \
@@ -345,6 +372,8 @@ void enqueue_device_reduction(Partial const* data, std::size_t count, R* out, cu
   uni20::cuda::check(cudaGetLastError(), "finish CUDA tensor reduction", device);
 }
 #define UNI20_DEVICE_REDUCTION(R)                                                                                      \
+  template void enqueue_device_reduction<MaxAbsPartial, R, 1>(MaxAbsPartial const*, std::size_t, R*, cudaStream_t,     \
+                                                              int);                                                    \
   template void enqueue_device_reduction<NormPartial, R, 1>(NormPartial const*, std::size_t, R*, cudaStream_t, int);   \
   template void enqueue_device_reduction<InnerProductPartial, R, 1>(InnerProductPartial const*, std::size_t, R*,       \
                                                                     cudaStream_t, int);                                \

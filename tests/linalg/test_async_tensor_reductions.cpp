@@ -152,6 +152,24 @@ TEST(AsyncTensorReductionTest, InnerProductAndNormConstructExplicitScalarOutputs
   EXPECT_NEAR(norm_output.get_wait(scheduler)[], std::sqrt(14.0), 1.0e-14);
 }
 
+TEST(AsyncTensorReductionTest, MaxAbsReturnsRealScalarsAndWritesExplicitOutput)
+{
+  using namespace uni20;
+  Tensor<cdouble, 1> values(2);
+  values[0] = {-3, 4};
+  values[1] = {0, -2};
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scoped(&scheduler);
+  async::Async<Tensor<cdouble, 1>> input = std::move(values);
+  async::Async<ScalarTensor<double>> out;
+  max_abs(out, input);
+  auto fresh = max_abs(input);
+  auto scalar = max_abs_host(input);
+  EXPECT_EQ(out.get_wait(scheduler)[], 5.);
+  EXPECT_EQ(fresh.get_wait(scheduler)[], 5.);
+  EXPECT_EQ(scalar.get_wait(scheduler), 5.);
+}
+
 TEST(AsyncTensorReductionTest, ComplexInnerProductRetainsConjugateLinearLeftSemantics)
 {
   using scalar_type = uni20::complex<double>;

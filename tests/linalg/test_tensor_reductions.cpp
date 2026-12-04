@@ -45,6 +45,59 @@ TEST(TensorReductionTest, MaximumUsesSignedOrderAndPropagatesNaN)
   EXPECT_THROW(static_cast<void>(uni20::maximum_host(uni20::Tensor<double, 1>(0))), std::runtime_error);
 }
 
+template <class Scalar, class... Dimensions> void expect_max_abs_at_rank(Dimensions... dimensions)
+{
+  using Real = uni20::make_real_t<Scalar>;
+  uni20::Tensor<Scalar, sizeof...(Dimensions)> input(dimensions...);
+  auto& last = input.storage().data()[input.size() - 1];
+  if constexpr (uni20::Complex<Scalar>)
+    last = Scalar{-3, 4};
+  else
+    last = Real{-5};
+  auto scalar = uni20::max_abs(input);
+  static_assert(std::same_as<decltype(scalar), uni20::ScalarTensor<Real>>);
+  EXPECT_EQ(scalar[], Real{5});
+  EXPECT_EQ(uni20::max_abs_host(input), Real{5});
+}
+
+TEST(TensorReductionTest, MaxAbsReducesRealAndComplexRanksZeroThroughFour)
+{
+  auto check = []<class Scalar> {
+    expect_max_abs_at_rank<Scalar>();
+    expect_max_abs_at_rank<Scalar>(3);
+    expect_max_abs_at_rank<Scalar>(2, 3);
+    expect_max_abs_at_rank<Scalar>(2, 3, 2);
+    expect_max_abs_at_rank<Scalar>(2, 1, 3, 2);
+  };
+  check.operator()<float>();
+  check.operator()<uni20::cdouble>();
+}
+
+TEST(TensorReductionTest, MaxAbsHonorsStridesScaleAndNonfiniteComponents)
+{
+  using namespace uni20;
+  DenseMatrix<cdouble> input(2, 2);
+  input[1, 0] = cdouble{std::numeric_limits<double>::quiet_NaN(), 0};
+  auto diagonal = diagonal_view<0, 1>(input);
+  ScalarTensor<double> out;
+  for (auto scale : {0x1p1018, 0x1p-1018})
+  {
+    diagonal[1] = cdouble{3 * scale, -4 * scale};
+    max_abs(out, diagonal);
+    EXPECT_EQ(out[], 5 * scale);
+  }
+  auto inf = std::numeric_limits<double>::infinity();
+  auto nan = std::numeric_limits<double>::quiet_NaN();
+  diagonal[0] = cdouble{0, -inf};
+  EXPECT_EQ(max_abs_host(diagonal), inf);
+  for (auto value : {cdouble{inf, nan}, cdouble{nan, inf}})
+  {
+    diagonal[1] = value;
+    EXPECT_TRUE(std::isnan(max_abs_host(diagonal)));
+  }
+  EXPECT_EQ(max_abs_host(Tensor<cdouble, 3>(2, 0, 1)), 0.);
+}
+
 TEST(TensorReductionTest, DiagonalViewPreservesSurvivorOrderAndInterleavedStrides)
 {
   uni20::Tensor<double, 3> input(2, 2, 3);

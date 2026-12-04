@@ -399,6 +399,50 @@ KernelAttempt try_kernel(CpuReferenceBackend, norm_op const&, Output& output, In
   });
 }
 
+/// \brief Report eligibility for a full maximum-modulus reduction with real output.
+template <class Output, uni20::HostReadableMdspec Input>
+  requires reduction_detail::HostOutput<Output>
+consteval auto kernel_accepts_types(CpuReferenceBackend const&, max_abs_op const&, Output&, Input&)
+{
+  using span_type = uni20::host_read_mdspan_t<Input>;
+  using scalar_type = typename span_type::value_type;
+  using output_type = reduction_detail::host_output_t<Output>;
+  if constexpr (RealOrComplex<scalar_type> && detail::reduction_value_is_readable<span_type>() &&
+                reduction_detail::output_is_supported<output_type, make_real_t<scalar_type>, 0>())
+    return kernel_types_yes;
+  else
+    return kernel_types_no;
+}
+
+/// \brief Reduce logical elements to their largest modulus, with zero for empty input.
+template <class Output, class Input>
+KernelAttempt try_kernel(CpuReferenceBackend, max_abs_op const&, Output& output, Input& input)
+{
+  auto access = acquire_host_read_access_sync(input);
+  auto span = access.mdspan();
+  using scalar_type = typename decltype(span)::value_type;
+  using real_type = make_real_t<scalar_type>;
+  auto magnitude = [](scalar_type const& value) -> real_type {
+    if constexpr (Complex<scalar_type>)
+    {
+      // hypot(infinity, NaN) is infinity, but either NaN component must propagate.
+      if (math::isnan(value.real())) return value.real();
+      if (math::isnan(value.imag())) return value.imag();
+    }
+    return math::abs(value);
+  };
+  auto accumulate = [&](real_type& largest, auto&& element) {
+    auto candidate = magnitude(static_cast<scalar_type>(element));
+    if (math::isnan(candidate) || candidate >= largest) largest = std::move(candidate);
+  };
+  return reduction_detail::with_host_output(output, [&](auto& dest) {
+    detail::reference_reduce_axes(
+        dest, all_reduction_axes<decltype(span)::rank()>(), [] { return real_type{}; }, accumulate, std::identity{},
+        span);
+    return KernelAttempt::success;
+  });
+}
+
 /// \brief Report whether the CPU can return the signed maximum as a host scalar.
 template <class Output, uni20::HostReadableMdspec Input>
 consteval auto kernel_accepts_types(CpuReferenceBackend const&, maximum_op const&, Output&, Input&)

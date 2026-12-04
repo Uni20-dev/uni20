@@ -81,13 +81,17 @@ struct InnerProductPartial
     double imag;
 };
 
-/// \brief Partial signed maximum of real elements.
-struct MaximumPartial
+/// \brief NaN-propagating maximum, initialized from the operation identity on device.
+template <bool Modulus> struct MaximumState
 {
     double value;
 };
 
-[[nodiscard]] UNI20_HOST_DEVICE constexpr MaximumPartial combine(MaximumPartial lhs, MaximumPartial rhs) noexcept
+using MaximumPartial = MaximumState<false>;
+using MaxAbsPartial = MaximumState<true>;
+
+template <bool Modulus>
+[[nodiscard]] UNI20_HOST_DEVICE constexpr auto combine(MaximumState<Modulus> lhs, MaximumState<Modulus> rhs) noexcept
 {
   if (rhs.value != rhs.value || lhs.value < rhs.value) return rhs;
   return lhs;
@@ -184,6 +188,11 @@ template <class Real, std::size_t Components, class Plan>
 void enqueue_sum_partials(Real const* input, Plan const& plan, SumPartial<Components>* partials, cudaStream_t stream,
                           int device);
 
+/// \brief Write one maximum-modulus partial per block.
+template <class Real, std::size_t Components, class Plan>
+void enqueue_max_abs_partials(Real const* input, Plan const& plan, MaxAbsPartial* partials, cudaStream_t stream,
+                              int device);
+
 /// \brief Write one signed-maximum partial per block.
 template <class Real, class Plan>
 void enqueue_maximum_partials(Real const* input, Plan const& plan, MaximumPartial* partials, cudaStream_t stream,
@@ -193,8 +202,9 @@ void enqueue_maximum_partials(Real const* input, Plan const& plan, MaximumPartia
 template <class Partial>
 void enqueue_sum_combine(Partial const* partials, std::size_t count, Partial* result, cudaStream_t stream, int device);
 
-/// \brief Combine signed-maximum partials in a fixed order.
-void enqueue_maximum_combine(MaximumPartial const* partials, std::size_t count, MaximumPartial* result,
+/// \brief Combine maximum partials in a fixed order.
+template <bool Modulus>
+void enqueue_maximum_combine(MaximumState<Modulus> const* partials, std::size_t count, MaximumState<Modulus>* result,
                              cudaStream_t stream, int device);
 
 /// \brief Write one inner-product partial per block for one launch over `plan`.

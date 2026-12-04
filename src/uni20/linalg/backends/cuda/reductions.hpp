@@ -48,9 +48,10 @@ concept ReductionHostScalarOutput = (!uni20::MdspecLike<Output>) && std::same_as
                                     requires(Output& output, Scalar value) { output = value; };
 
 /// \brief Strided CUDA buffer operand read through the raw pointer accessor.
-template <class Mdspec, class Scalar>
+template <class Mdspec, class Scalar, bool SignedStrides = false>
 concept RawCudaReductionMdspec =
-    CudaReductionScalar<Scalar> && uni20::StridedMdspecLike<Mdspec> && uni20::cuda::BufferMdspec<Mdspec> &&
+    CudaReductionScalar<Scalar> && uni20::AffineMdspecLike<Mdspec> &&
+    (SignedStrides || uni20::StridedMdspecLike<Mdspec>) && uni20::cuda::BufferMdspec<Mdspec> &&
     std::same_as<typename std::remove_cvref_t<Mdspec>::element_type, Scalar const> &&
     std::same_as<typename std::remove_cvref_t<Mdspec>::accessor_type, uni20::cuda::CudaPointerAccessor<Scalar const>>;
 
@@ -122,7 +123,7 @@ template <class Partial, class Scalar, class InputMdspec, class EnqueueSlice, cl
                                         InputMdspec const& input, uni20::cuda::Stream const& stream,
                                         EnqueueSlice enqueue_slice, EnqueueCombine enqueue_combine)
 {
-  static_assert(RawCudaReductionMdspec<InputMdspec, Scalar>);
+  static_assert(RawCudaReductionMdspec<InputMdspec, Scalar, std::same_as<Partial, MaxAbsPartial>>);
   using real_type = uni20::make_real_t<Scalar>;
   uni20::detail::validate_cuda_descriptor_range(input);
   auto const& descriptor = input.data_descriptor();
@@ -142,10 +143,10 @@ template <class Partial, class Scalar, class InputMdspec, class EnqueueSlice, cl
   return partial;
 }
 
-template <class InputMdspec>
+template <bool SignedStrides = false, class InputMdspec>
 bool try_lower_unary_reduction(InputMdspec const& input, LoweredStridedElementwisePlan<1, reduction_maximum_rank>& plan)
 {
-  return try_lower_strided_elementwise_plan<reduction_maximum_rank>(
+  return try_lower_strided_elementwise_plan<reduction_maximum_rank, SignedStrides>(
       make_multi_iteration_plan(std::tuple{input.mapping()}), plan);
 }
 
@@ -164,6 +165,20 @@ reference_norm_of_plan(LoweredStridedElementwisePlan<1, reduction_maximum_rank> 
       },
       enqueue_norm_combine);
   return static_cast<real_type>(finish_norm(partial));
+}
+
+template <class Scalar, class InputMdspec>
+make_real_t<Scalar> reference_max_abs_of_plan(LoweredStridedElementwisePlan<1, reduction_maximum_rank> const& plan,
+                                              InputMdspec const& input, cuda::Stream const& stream)
+{
+  using R = make_real_t<Scalar>;
+  auto const partial = reduce_unary_plan<MaxAbsPartial, Scalar>(
+      plan, input, stream,
+      [](auto data, auto const& kernel_plan, auto partials, auto stream, int device) {
+        enqueue_max_abs_partials<R, reduction_components<Scalar>>(data, kernel_plan, partials, stream, device);
+      },
+      enqueue_maximum_combine<true>);
+  return static_cast<R>(partial.value);
 }
 
 template <class Scalar, class InputMdspec>
@@ -211,23 +226,26 @@ template <class Scalar, class InputMdspec> KernelAttempt try_reference_maximum(S
       [](auto data, auto const& kernel_plan, auto partials, auto stream, int device) {
         enqueue_maximum_partials(data, kernel_plan, partials, stream, device);
       },
-      enqueue_maximum_combine);
+      enqueue_maximum_combine<false>);
   output = static_cast<Scalar>(partial.value);
   return KernelAttempt::success;
 }
 
-/// \brief Compute a Euclidean norm over any positive-strided layout.
-template <class Scalar, class InputMdspec>
-KernelAttempt try_reference_norm(uni20::make_real_t<Scalar>& output, InputMdspec const& input)
+/// \brief Compute a full reduction with real output over a strided layout.
+template <class Op, class Scalar, class InputMdspec>
+KernelAttempt try_reference_real_reduction(uni20::make_real_t<Scalar>& output, InputMdspec const& input)
 {
   LoweredStridedElementwisePlan<1, reduction_maximum_rank> plan;
-  if (!try_lower_unary_reduction(input, plan)) return KernelAttempt::unsupported_layout;
+  if (!try_lower_unary_reduction<std::same_as<Op, max_abs_op>>(input, plan)) return KernelAttempt::unsupported_layout;
   if (plan.element_count() == 0)
     output = {};
   else
   {
     auto stream = input.data_descriptor().buffer().resources().streams().acquire();
-    output = reference_norm_of_plan<Scalar>(plan, input, stream);
+    if constexpr (std::same_as<Op, max_abs_op>)
+      output = reference_max_abs_of_plan<Scalar>(plan, input, stream);
+    else
+      output = reference_norm_of_plan<Scalar>(plan, input, stream);
   }
   return KernelAttempt::success;
 }
@@ -294,7 +312,7 @@ concept DeviceScalarOutput =
 template <class Partial, class S, std::size_t N> struct DeviceReductionJob : ReferenceJob
 {
     using R = make_real_t<S>;
-    using Result = std::conditional_t<std::same_as<Partial, NormPartial>, R, S>;
+    using Result = std::conditional_t<std::same_as<Partial, NormPartial> || std::same_as<Partial, MaxAbsPartial>, R, S>;
     LoweredStridedElementwisePlan<N, reduction_maximum_rank> plan;
     std::array<cuda::CudaBufferView<S const>, N> inputs;
     cuda::CudaBufferView<Result> output;
@@ -323,6 +341,8 @@ template <class Partial, class S, std::size_t N> struct DeviceReductionJob : Ref
           enqueue_slices(plan, partials.data(), [&](auto const& slice, Partial* dst) {
             if constexpr (std::same_as<Partial, NormPartial>)
               enqueue_norm_partials<R, components>(left, slice, dst, stream.native_handle(), stream.device());
+            else if constexpr (std::same_as<Partial, MaxAbsPartial>)
+              enqueue_max_abs_partials<R, components>(left, slice, dst, stream.native_handle(), stream.device());
             else
               enqueue_sum_partials<R, components>(left, slice, dst, stream.native_handle(), stream.device());
           });
@@ -360,7 +380,7 @@ auto prepare_device_reduction(O& out, A const& first, Rest const&... rest)
       job.attempt = KernelAttempt::incompatible_devices;
       return job;
     }
-  if (!try_lower_strided_elementwise_plan<reduction_maximum_rank>(
+  if (!try_lower_strided_elementwise_plan<reduction_maximum_rank, std::same_as<Partial, MaxAbsPartial>>(
           make_multi_iteration_plan(std::tuple{first.mapping(), rest.mapping()...}), job.plan))
     job.attempt = KernelAttempt::unsupported_layout;
   else if (job.plan.element_count())
@@ -425,14 +445,15 @@ KernelAttempt try_kernel(CudaReferenceBackend, inner_product_op const&, Output& 
 }
 
 /// \brief Report reference eligibility for full CUDA norms with host or device scalar output.
-template <class Output, uni20::MdspecLike InputMdspec>
-consteval auto kernel_accepts_types(CudaReferenceBackend const&, norm_op const&, Output&, InputMdspec&)
+template <class Op, class Output, uni20::MdspecLike InputMdspec>
+  requires(std::same_as<Op, norm_op> || std::same_as<Op, max_abs_op>)
+consteval auto kernel_accepts_types(CudaReferenceBackend const&, Op const&, Output&, InputMdspec&)
 {
   using scalar_type = typename std::remove_cvref_t<InputMdspec>::value_type;
   if constexpr (detail::cuda_reference::CudaReductionScalar<scalar_type> &&
                 (detail::cuda_reference::ReductionHostScalarOutput<Output, uni20::make_real_t<scalar_type>> ||
                  detail::cuda_reference::DeviceScalarOutput<Output, make_real_t<scalar_type>>) &&
-                detail::cuda_reference::RawCudaReductionMdspec<InputMdspec, scalar_type>)
+                detail::cuda_reference::RawCudaReductionMdspec<InputMdspec, scalar_type, std::same_as<Op, max_abs_op>>)
     return kernel_types_maybe;
   else
     return kernel_types_no;
@@ -446,7 +467,15 @@ template <class Output, class InputMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, norm_op const&, Output& output, InputMdspec& input)
 {
   using scalar_type = typename std::remove_cvref_t<InputMdspec>::value_type;
-  return detail::cuda_reference::try_reference_norm<scalar_type>(output, input);
+  return detail::cuda_reference::try_reference_real_reduction<norm_op, scalar_type>(output, input);
+}
+
+/// \brief Compute the largest real or complex modulus with a deterministic reduction.
+template <class Output, class InputMdspec>
+KernelAttempt try_kernel(CudaReferenceBackend, max_abs_op const&, Output& output, InputMdspec& input)
+{
+  using scalar_type = typename InputMdspec::value_type;
+  return detail::cuda_reference::try_reference_real_reduction<max_abs_op, scalar_type>(output, input);
 }
 
 /// \brief Report eligibility for a full CUDA sum returning a host scalar.
@@ -486,6 +515,14 @@ KernelAttempt try_kernel(CudaReferenceBackend, norm_op const&, O& out, A& input)
 {
   namespace ref = detail::cuda_reference;
   return ref::run_reference(ref::prepare_device_reduction<ref::NormPartial>(out, input));
+}
+
+// Overload resolution: distinguish a device destination from the host scalar result.
+template <MutableRankedMdspecLike<0> O, class A>
+KernelAttempt try_kernel(CudaReferenceBackend, max_abs_op const&, O& out, A& input)
+{
+  namespace ref = detail::cuda_reference;
+  return ref::run_reference(ref::prepare_device_reduction<ref::MaxAbsPartial>(out, input));
 }
 
 // Overload resolution: distinguish a device destination from the host scalar result.
