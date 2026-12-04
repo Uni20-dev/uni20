@@ -35,16 +35,20 @@ void measure(benchmark::State& state, Backend backend, std::index_sequence<Axes.
 #define HOTRG_CASE(name, ...)                                                                                          \
   BENCHMARK_CAPTURE(measure, name##_reference, CpuReferenceBackend{}, (std::index_sequence<__VA_ARGS__>{}))            \
       ->Args({16, 1})                                                                                                  \
+      ->Args({64, 1})                                                                                                  \
       ->Args({32, 1})                                                                                                  \
       ->UseRealTime();                                                                                                 \
   BENCHMARK_CAPTURE(measure, name##_tiled, CpuTilingBackend{}, (std::index_sequence<__VA_ARGS__>{}))                   \
       ->Args({16, 1})                                                                                                  \
+      ->Args({64, 1})                                                                                                  \
       ->Args({32, 1})                                                                                                  \
+      ->Args({64, 4})                                                                                                  \
       ->Args({32, 4})                                                                                                  \
       ->UseRealTime()
 
 HOTRG_CASE(exchange_axes, 1, 0, 3, 2);
 HOTRG_CASE(gram_regroup, 1, 3, 0, 2);
+HOTRG_CASE(lower_regroup, 1, 0, 2, 3);
 HOTRG_CASE(h1_regroup, 0, 1, 4, 3, 2);
 HOTRG_CASE(h2_regroup, 2, 4, 0, 1, 3);
 #undef HOTRG_CASE
