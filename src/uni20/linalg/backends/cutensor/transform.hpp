@@ -56,12 +56,13 @@ typename Admission::result_type arithmetic_permutation(Admission admission, Out&
   auto plan = cutensor::prepare_permutation(resources, cutensor::data_type<F>(), a.layout(), d.layout(), mode);
   if (!plan.plan) return admission.complete(KernelAttempt::unsupported_instance);
 
-  return admission(resources.streams(), [src, dst, plan = std::move(plan), mode, alpha, beta](auto const& stream) {
+  return admission(resources.streams(), [src, dst, plan = std::move(plan), mode,
+                                         coefficients = Coefficients<F>{alpha, beta}](auto const& stream) {
     cuda::ScopedDevice guard(stream.device());
     auto write = dst.buffer().write_synchronized_with(stream);
     auto read = src.buffer().read_synchronized_with(stream);
-    cutensor::permute(plan, stream, &alpha, read.data() + src.element_offset(),
-                      mode == cutensor::PermutationMode::overwrite ? nullptr : &beta,
+    cutensor::permute(plan, stream, &coefficients.alpha, read.data() + src.element_offset(),
+                      mode == cutensor::PermutationMode::overwrite ? nullptr : &coefficients.beta,
                       write.data() + dst.element_offset());
     cuda::AccessCompletion completion(stream);
     completion.release(read);

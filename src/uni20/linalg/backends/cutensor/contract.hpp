@@ -85,7 +85,9 @@ template <class S> void submit(Submission<S> const& job, S alpha, S beta, cuda::
     workspace.emplace(buffer.resources(), job.contraction.workspace_bytes, stream);
     scratch.emplace(workspace->write_synchronized_with(stream));
   }
-  cutensor::execute(job.contraction, stream, &alpha, a, b, &beta, c, scratch ? scratch->data() : nullptr);
+  Coefficients<S> const coefficients{alpha, beta};
+  cutensor::execute(job.contraction, stream, &coefficients.alpha, a, b, &coefficients.beta, c,
+                    scratch ? scratch->data() : nullptr);
   cuda::AccessCompletion completion(stream);
   completion.release(out);
   if (lhs_access) completion.release(*lhs_access);

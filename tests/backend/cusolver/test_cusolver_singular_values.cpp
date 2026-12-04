@@ -1,4 +1,4 @@
-#include <uni20/async/debug_scheduler.hpp>
+#include <uni20/async/debug_cuda_scheduler.hpp>
 #include <uni20/linalg/async.hpp>
 #include <uni20/linalg/backends/cusolver/svd.hpp>
 #include <uni20/linalg/ops/svd.hpp>
@@ -348,7 +348,7 @@ TYPED_TEST(CusolverSingularValuesTest, AsyncFormsReturnDeviceValues)
   using matrix_type = uni20::CudaMatrix<scalar_type>;
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   auto& resources = runtime.device_resources(0);
-  uni20::async::DebugScheduler scheduler;
+  uni20::async::DebugCudaScheduler scheduler;
   uni20::async::ScopedScheduler scoped(&scheduler);
 
   for (Shape const shape : {Shape{6, 3}, Shape{3, 6}})

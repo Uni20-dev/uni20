@@ -7,6 +7,12 @@
 
 namespace uni20::linalg::detail::cutensor_backend
 {
+// cuTENSOR may load a complex host coefficient as one aligned vector.
+template <class S> struct alignas(sizeof(S)) Coefficients
+{
+    S alpha, beta;
+};
+
 template <class Spec, std::size_t Rank>
 concept RawOperand =
     RankedMdspecLike<Spec, Rank> && cuda_reference::is_raw_cuda_mdspec<Spec> &&

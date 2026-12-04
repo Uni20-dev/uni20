@@ -194,8 +194,9 @@ return admission(streams, [plan = std::move(plan)](cuda::Stream const& stream) {
 });
 ```
 
-Direct dispatch acquires the lease inline. Coroutine dispatch binds a child to the
-pool's device, suspends until admission and calls the same submitter. cuBLAS and
+Direct dispatch acquires the lease inline. Install a CUDA-aware scheduler such as
+`DebugCudaScheduler` or `TbbCudaScheduler` for asynchronous CUDA operations.
+Coroutine dispatch binds a child to the pool's device, suspends until admission and calls the same submitter. cuBLAS and
 cuSOLVER reserve the provider handle before the stream. Inside the submission,
 use the supplied lease for buffer access, workspace allocation and completion
 publication. A final checked scalar or solver-status readback can still wait on
