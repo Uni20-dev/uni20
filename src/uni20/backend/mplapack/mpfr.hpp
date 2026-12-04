@@ -32,10 +32,10 @@ std::size_t getrf(std::size_t n, std::span<mpreal> a, std::vector<std::size_t>& 
 std::size_t getrf(std::size_t n, std::span<mpcomplex> a, std::vector<std::size_t>& pivots, Precision p);
 /// \brief Solve from packed LU factors and zero-based pivots, overwriting the RHS array.
 void getrs(std::size_t n, std::size_t nrhs, std::span<mpreal const> a, std::span<std::size_t const> pivots,
-           std::span<mpreal> b, Precision p);
+           std::span<mpreal> b, Precision p, bool adjoint = false);
 /// \brief Complex counterpart of the packed real LU solve adapter.
 void getrs(std::size_t n, std::size_t nrhs, std::span<mpcomplex const> a, std::span<std::size_t const> pivots,
-           std::span<mpcomplex> b, Precision p);
+           std::span<mpcomplex> b, Precision p, bool adjoint = false);
 /// \brief Overwrite a packed tall real matrix with its thin Householder Q.
 void orthonormal_basis(std::size_t m, std::size_t n, std::span<mpreal> a, Precision p);
 
