@@ -59,8 +59,12 @@ void copy_short_runs(T* dst, T const* src, multi_iteration_plan<2, Rank> const& 
     for (std::size_t axis = axes.size(); axis-- > 0;)
     {
       auto const [extent, stride] = axes[axis];
-      coords[axis] = index % extent;
-      index /= extent;
+      coords[axis] = static_cast<std::ptrdiff_t>(index);
+      if (axis != 0)
+      {
+        coords[axis] = index % extent;
+        index /= extent;
+      }
       d += coords[axis] * stride[0];
       s += coords[axis] * stride[1];
     }
@@ -139,10 +143,14 @@ void execute(T* dst, std::array<T const*, N> sources, multi_iteration_plan<1 + N
       {
         --axis;
         auto const extent = static_cast<std::size_t>(axis->extent);
-        auto const index = static_cast<std::ptrdiff_t>(plane % extent);
+        auto index = static_cast<std::ptrdiff_t>(plane);
+        if (axis != axes.begin())
+        {
+          index = static_cast<std::ptrdiff_t>(plane % extent);
+          plane /= extent;
+        }
         for (std::size_t op = 0; op <= N; ++op)
           offsets[op] += index * axis->strides[op];
-        plane /= extent;
       }
       auto const n = std::min(width, columns - x);
       for (std::size_t i = 0; i < std::min(edge, rows - y); ++i)

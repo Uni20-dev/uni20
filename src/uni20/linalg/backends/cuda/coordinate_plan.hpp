@@ -22,12 +22,13 @@ template <class Index, std::size_t Rank, std::size_t Operands, class Mapping> st
     UNI20_HOST_DEVICE constexpr auto offsets(logical_index_type linear) const
     {
       std::array<Index, Rank> coord{};
-      for (std::size_t axis = Rank; axis > 0; --axis)
+      for (std::size_t axis = Rank; axis > 1; --axis)
       {
         auto extent = static_cast<logical_index_type>(extents[axis - 1]);
         coord[axis - 1] = static_cast<Index>(linear % extent);
         linear /= extent;
       }
+      if constexpr (Rank > 0) coord[0] = static_cast<Index>(linear);
       std::array<Index, Operands> result{};
       for (std::size_t i = 0; i < Operands; ++i)
         result[i] = mappings[i].offset(coord, extents);
