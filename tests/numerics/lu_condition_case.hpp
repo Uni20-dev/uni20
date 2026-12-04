@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <gtest/gtest.h>
 #include <uni20/linalg/ops/lu_rcond.hpp>
 
@@ -87,6 +88,19 @@ template <class Backend, class Place> void check_condition_probe_overflow(Backen
       auto invalid = lu_rcond_with_info(backend, factor, norm, bad);
       EXPECT_EQ(invalid.info.status, SolveStatus::nonfinite_result);
       EXPECT_FALSE(invalid.estimate);
+    }
+  }
+  for (auto [small, large, expected] : {std::array{1e-200, 1e300, 0.}, std::array{1e-160, 1e160, 1e-320}})
+  {
+    a[0, 0] = small;
+    a[1, 1] = large;
+    auto scaled = lu_factor(backend, place(a));
+    for (auto norm : {MatrixNorm::One, MatrixNorm::Infinity})
+    {
+      auto result = lu_rcond_with_info(backend, scaled, norm);
+      ASSERT_TRUE(result.info.succeeded());
+      ASSERT_TRUE(result.estimate);
+      EXPECT_DOUBLE_EQ(*result.estimate, expected);
     }
   }
   a[1, 1] = numeric_limits<double>::quiet_NaN();
