@@ -141,7 +141,7 @@ KernelAttempt try_kernel(CusolverBackend, linear_solve_op, A& a, B& b, SolveInfo
     info = {};
     return KernelAttempt::success;
   }
-  auto lhs = try_solver_matrix_descriptor(a), rhs = try_solver_matrix_descriptor(b);
+  auto lhs = try_matrix_descriptor(a), rhs = try_matrix_descriptor(b);
   if (!lhs || !rhs) return KernelAttempt::unsupported_layout;
   auto& ab = lhs->data.buffer();
   auto& bb = rhs->data.buffer();
@@ -152,9 +152,11 @@ KernelAttempt try_kernel(CusolverBackend, linear_solve_op, A& a, B& b, SolveInfo
   auto aw = ab.write_synchronized_with(stream);
   std::optional<cuda::WriteAccess<S>> bw;
   if (&ab != &bb) bw.emplace(bb.write_synchronized_with(stream));
-  auto* ap = aw.data() + lhs->data.element_offset();
-  auto* bp = (bw ? bw->data() : aw.data()) + rhs->data.element_offset();
-  auto const n = lhs->rows, ld = lhs->leading_dimension, cols = rhs->columns, ldb = rhs->leading_dimension;
+  SolverMatrix factors(*lhs, aw.data() + lhs->data.element_offset(), stream);
+  auto* ap = factors.data();
+  SolverMatrix solution(*rhs, (bw ? bw->data() : aw.data()) + rhs->data.element_offset(), stream);
+  auto* bp = solution.data();
+  auto const n = lhs->rows, ld = factors.ld(), cols = rhs->columns, ldb = solution.ld();
   auto initial = execution.inspect(ap, n, n, ld);
   if (initial.nonfinite || execution.inspect(bp, n, cols, ldb).nonfinite)
     info = {.status = SolveStatus::nonfinite_input};
@@ -166,6 +168,9 @@ KernelAttempt try_kernel(CusolverBackend, linear_solve_op, A& a, B& b, SolveInfo
     info = execution.factor(ap, n, ld, pivots.data(), initial, options.relative_pivot_tolerance, true);
     if (info.succeeded()) info = execution.solve(ap, n, ld, pivots.data(), bp, cols, ldb);
   }
+  factors.copy_back();
+  solution.copy_back();
+  if (factors.staged() || solution.staged()) stream.synchronize();
   aw.release_after_synchronization();
   if (bw) bw->release_after_synchronization();
   return KernelAttempt::success;
