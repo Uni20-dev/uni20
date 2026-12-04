@@ -100,7 +100,6 @@ KernelAttempt try_kernel(CusolverBackend, nonsymmetric_eigen_op op, A& a, std::s
   if (vw) vw->release_after_synchronization();
   return KernelAttempt::success;
 #else
-  // Xgeev first shipped in CUDA 12.6.
   return KernelAttempt::unsupported_instance;
 #endif
 }
