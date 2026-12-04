@@ -818,6 +818,34 @@ TEST_F(CublasExecutionTest, ComputesComplexConjugateTransposeGemm)
   check_complex_conjugate_transpose_gemm<uni20::cdouble>(device_);
 }
 
+TEST_F(CublasExecutionTest, AsyncZeroInnerProductOnlyNeedsAStream)
+{
+  using Matrix = uni20::CudaMatrix<double>;
+  using Async = uni20::async::Async<Matrix>;
+  auto runtime =
+      uni20::cuda::initialize({.device_ordinals = {device_}, .default_device = device_, .streams_per_device = 2});
+  auto& resources = runtime.device_resources(device_);
+  auto& pool = uni20::cublas::execution_pool(resources, 1);
+  Matrix seed(resources, 2, 3);
+  upload_tensor(seed, std::array{1., 2., 3., 4., 5., 6.});
+  Async a(Matrix(resources, 2, 0)), b(Matrix(resources, 0, 3)), output(std::move(seed));
+  uni20::async::DebugCudaScheduler scheduler(uni20::cuda::Device::get(device_));
+  uni20::async::ScopedScheduler scoped(&scheduler);
+  auto held = pool.acquire();
+  uni20::linalg::gemm(uni20::linalg::CublasBackend{}, output, 1., a, b, 0.);
+  auto read = output.read();
+  scheduler.run_all(uni20::async::ExternalWaitPolicy::allow);
+  resources.streams().synchronize();
+  scheduler.run_all(uni20::async::ExternalWaitPolicy::allow);
+  bool const finished = read.await_ready();
+  held.release();
+  EXPECT_TRUE(finished);
+  auto const& got = read.get_wait(scheduler);
+  ASSERT_EQ(got.extent(0), 2);
+  ASSERT_EQ(got.extent(1), 3);
+  EXPECT_EQ(download_tensor(got), std::vector<double>(6, 0.));
+}
+
 TEST_F(CublasExecutionTest, ZeroInnerExtentScalesOutputWithNullInputs)
 {
   uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(device_), .stream_count = 1});
