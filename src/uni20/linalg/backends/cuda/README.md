@@ -83,6 +83,13 @@ without acquiring a stream or launching because it is semantically the identity.
 Complex conjugation supports persistent `uni20::cfloat` and `uni20::cdouble`
 storage through CUDA execution proxies.
 
+Same-device copy and registered transforms accept read-only
+forward affine inputs with repeated offsets. For example, `repeat_first_axis`
+broadcasts a gapped source slice with a zero leading stride while retaining
+its physical storage span. A unit-scale assignment uses the same byte-copy
+path. The writable mapping must be unique. Active negative strides remain
+outside the reference elementwise contract.
+
 The CUDA reference backend explicitly registers stateless unary `negate`,
 `square`, and `reciprocal` transforms; stateful `scale<Factor>`; and stateless
 binary `add`, `subtract`, `multiply`, and `divide` transforms. Binary operations
@@ -92,12 +99,7 @@ assumed to be available inside the precompiled library and therefore remain
 ineligible for this backend.
 
 The kernels publish stream completion through the same buffer ledgers as the
-runtime copy path. Same-device copy and registered transforms accept read-only
-forward affine inputs with repeated offsets. For example, `repeat_first_axis`
-broadcasts a gapped source slice with a zero leading stride while retaining
-its physical storage span. A unit-scale assignment uses the same byte-copy
-path. The writable mapping must be unique. Active negative strides remain
-outside the reference elementwise contract.
+runtime copy path.
 Distinct-offset views into one CUDA buffer use a single exclusive access and
 rely on the C++ copy precondition that the operands do not destructively
 overlap. Nontrivial same-offset transformations decline.
