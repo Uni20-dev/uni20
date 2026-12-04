@@ -113,6 +113,22 @@ void ttgt_shapes(benchmark::internal::Benchmark* b)
   BENCHMARK_CAPTURE(fn, type##_storage_default, std::type_identity<type>{}, nullptr)->Apply(ttgt_shapes)
 TTGT_CASES(ttgt_cpu, double, CpuReferenceBackend, CpuTilingBackend);
 TTGT_CASES(ttgt_cpu, cdouble, CpuReferenceBackend, CpuTilingBackend);
+#if UNI20_BACKEND_CUDA
+template <class S, class Selector> void ttgt_cuda(benchmark::State& state, std::type_identity<S>, Selector selector)
+{
+  int count = 0;
+  if (cudaGetDeviceCount(&count) != cudaSuccess || count == 0)
+  {
+    state.SkipWithError("CUDA device unavailable");
+    return;
+  }
+  auto runtime = cuda::initialize({.device_ordinals = {0}});
+  auto& streams = runtime.device_resources(0).streams();
+  ttgt_packing<S, CudaStorage>(state, selector, [&] { streams.synchronize(); });
+}
+TTGT_CASES(ttgt_cuda, double, CudaReferenceBackend, CudaTilingBackend);
+TTGT_CASES(ttgt_cuda, cdouble, CudaReferenceBackend, CudaTilingBackend);
+#endif
 #undef TTGT_CASES
 
 // omatcopy accepts rank-two packed views. This grouped-leg transpose provides
