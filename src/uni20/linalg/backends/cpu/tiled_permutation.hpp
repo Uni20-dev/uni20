@@ -206,7 +206,13 @@ template <class Out, class In> bool prefer_reference_pack(Out const& out, In con
     for (std::size_t axis = 0; axis < Out::rank(); ++axis)
     {
       if (out.extent(axis) <= 1 || out.stride(axis) != 1) continue;
-      if (in.stride(axis) == 1) return span <= 4096 && out.extent(axis) < span;
+      if (in.stride(axis) == 1)
+      {
+        if (span > 4096) return false;
+        for (std::size_t j = 0; j < In::rank(); ++j)
+          if (in.extent(j) > 1 && in.stride(j) != out.stride(j)) return true;
+        return false;
+      }
       if (out.extent(axis) > 32) return false;
       for (std::size_t j = 0; j < In::rank(); ++j)
         if (in.extent(j) > 1 && in.stride(j) == 1) return in.extent(j) <= 32;
