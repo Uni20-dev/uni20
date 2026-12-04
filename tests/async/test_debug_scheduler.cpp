@@ -81,6 +81,23 @@ TEST(DebugSchedulerTest, LightweightBatchUsesConfiguredOrderExactlyOnce)
   EXPECT_EQ(visited, (std::vector<std::size_t>{4, 3, 2, 1, 0}));
 }
 
+TEST(DebugSchedulerTest, GlobalBatchUsesCallerWhenSchedulerIsCleared)
+{
+  using namespace uni20::async;
+  DebugScheduler scheduler({.order = DebugSchedulerOrder::reverse});
+  ScopedScheduler installed(&scheduler);
+  std::vector<std::size_t> visited;
+  auto record = [&](std::size_t index) { visited.push_back(index); };
+  {
+    ScopedScheduler cleared(nullptr);
+    execute_batch(3, record);
+    EXPECT_EQ(visited, (std::vector<std::size_t>{0, 1, 2}));
+  }
+  visited.clear();
+  execute_batch(3, record);
+  EXPECT_EQ(visited, (std::vector<std::size_t>{2, 1, 0}));
+}
+
 TEST(DebugSchedulerTest, EmptyLightweightBatchDoesNotInvokeCallable)
 {
   DebugScheduler scheduler;

@@ -972,12 +972,17 @@ multiply-add. It chooses the fastest output axis. When all inputs share it,
 the executor processes linear runs. Otherwise it tiles that axis against the
 fastest axis of the widest mismatched input. Equal element widths select the
 first mismatched input. Each remaining operand keeps its own strides.
-Outer axes retain decreasing destination-stride order. Large jobs run in
-isolated batches in the current scheduler after the host leases are ready.
+Outer axes retain decreasing destination-stride order. After all host leases
+are ready, large native scalar copies and native arithmetic may run as
+isolated batches on an installed scheduler. For weighted operations, the
+factor must also be a native arithmetic type. Class assignment and operations
+on user-defined elements or factors run on the calling thread. This preserves
+allocator confinement and thread-local settings such as the MPFR exponent range.
 
-The copy operation preserves the object representation of trivially copyable
-elements, including signaling NaNs and signed zero. Owning MPFR and MPC
-elements use scalar assignment to retain their value and precision. The
+The copy operation preserves the representation of scalar types and of complex
+float and double, including signaling NaNs and signed zero. Other class types
+use element assignment, which also supports potentially overlapping subobjects
+and preserves the value and precision of owning MPFR and MPC elements. The
 ordinary copy precondition permits self-copy and requires that the operands
 have no destructive overlap.
 
