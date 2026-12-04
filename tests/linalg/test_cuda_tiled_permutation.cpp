@@ -212,36 +212,40 @@ TYPED_TEST(CudaTiledPermutation, PackedRectanglesPreserveOperandOrderAndReadTheO
   for (index_type rows : {64, 256})
   {
     constexpr index_type columns = 128;
-    DenseMatrix<S> host(columns, rows);
-    for (index_type i = 0; i < columns; ++i)
-      for (index_type j = 0; j < rows; ++j)
+    DenseMatrix<S> host(columns, rows), host_a(rows, columns), host_b(rows, columns), initial(rows, columns);
+    for (index_type i = 0; i < rows; ++i)
+      for (index_type j = 0; j < columns; ++j)
       {
         if constexpr (Complex<S>)
-          host[i, j] = S{R(i - 3 * j), R(j + 1)};
+          host[j, i] = S{R(j - 3 * i), R(i + 1)};
         else
-          host[i, j] = R(i - 3 * j);
+          host[j, i] = R(j - 3 * i);
+        host_a[i, j] = S{R(i + 2 * j + 1)};
+        host_b[i, j] = S{R(3 * i - j + 2)};
+        initial[i, j] = S{R(i * columns + j)};
       }
     auto source = to_device(host, 0);
     auto transposed = permute<1, 0>(source);
-    CudaMatrix<S> a(runtime.device_resources(0), rows, columns), b(runtime.device_resources(0), rows, columns);
-    CudaMatrix<S> out(runtime.device_resources(0), rows, columns);
-    fill(a, S{2});
-    fill(b, S{3});
-    auto verify = [&](auto expected) {
-      auto result = to_host(out);
-      for (index_type i = 0; i < rows; ++i)
-        for (index_type j = 0; j < columns; ++j)
-          ASSERT_EQ((result[i, j]), expected(host[j, i]));
+    auto a = to_device(host_a, 0), b = to_device(host_b, 0), out = to_device(initial, 0);
+    auto verify = [](auto const& output, auto expected) {
+      auto result = to_host(output);
+      for (index_type i = 0; i < result.extent(0); ++i)
+        for (index_type j = 0; j < result.extent(1); ++j)
+          ASSERT_EQ((result[i, j]), expected(i, j)) << "at (" << i << ", " << j << ')';
     };
-    fill(out, S{5});
     transform_inplace(CudaTilingBackend{}, out, axpby{R{2}, R{-3}}, transposed);
-    verify([](S v) { return S{2} * v - S{15}; });
+    verify(out, [&](auto i, auto j) { return R{2} * host[j, i] - R{3} * initial[i, j]; });
     assign_transform(CudaTilingBackend{}, out, multiply_add{}, transposed, a, b);
-    verify([](S v) { return v * S{2} + S{3}; });
-    assign_transform(CudaTilingBackend{}, out, multiply_add{}, a, transposed, b);
-    verify([](S v) { return S{2} * v + S{3}; });
+    verify(out, [&](auto i, auto j) { return host[j, i] * host_a[i, j] + host_b[i, j]; });
+    assign_transform(CudaTilingBackend{}, out, multiply_add{}, b, transposed, a);
+    verify(out, [&](auto i, auto j) { return host_b[i, j] * host[j, i] + host_a[i, j]; });
     assign_transform(CudaTilingBackend{}, out, multiply_add{}, a, b, transposed);
-    verify([](S v) { return S{6} + v; });
+    verify(out, [&](auto i, auto j) { return host_a[i, j] * host_b[i, j] + host[j, i]; });
+
+    // Two transposed inputs require the general kernel even when every tile is full.
+    CudaMatrix<S> reverse_out(runtime.device_resources(0), columns, rows);
+    assign_transform(CudaTilingBackend{}, reverse_out, multiply_add{}, permute<1, 0>(a), source, permute<1, 0>(b));
+    verify(reverse_out, [&](auto i, auto j) { return host_a[j, i] * host[i, j] + host_b[j, i]; });
   }
 }
 
