@@ -150,6 +150,11 @@ This table records the ordinary default-build coverage for `s`, `d`, `c`, and
 | Lanczos exponential orthogonality-floor example | yes | yes | n/a | n/a | `KrylovExponentialOrthogonalityExample.Float` |
 | TDVP Matrix Market exponential probe example | n/a | n/a | yes | yes | `KrylovExponentialMatrixMarketProbeExample.TdvpFloat`, `KrylovExponentialMatrixMarketProbeExample.TdvpDouble` |
 
+Float80 and MPFR/MPC have no packed Schur decomposition and reordering
+path for restarted Arnoldi. Dense eigenpair and block SVD coverage for those
+scalars does not exercise the projected restart. See [the Arnoldi
+contract](algorithms.md#nonsymmetric-arnoldi).
+
 `DenseHostVectorOps` also has compile-time `KrylovMatrixFreeOperator` assertions
 for `s`, `d`, `c`, and `z`.
 
