@@ -87,7 +87,7 @@ A new push to a pull request cancels that pull request's previous CI run. Pushes
 to `main` are never cancelled or replaced by a later push. Each merge commit
 therefore gets a complete result of its own.
 
-## First-include preprocessing
+## Header self-containment
 
 `Headers.FirstInclude` preprocesses each configured source header as the first
 include in a separate translation unit. This catches a feature macro used
@@ -101,6 +101,12 @@ Run `cmake --build build --target uni20_check_first_includes` or
 Ninja and Makefile generators supply the compilation database. The manifest in
 `build/tests/headers/headers-<config>.txt` lists the language of each probe
 and the reason for each skipped header.
+
+The GCC 16 standard-mdspan CI profile runs
+`cmake --build build --target uni20_compile_first_includes` to catch incomplete
+types, include cycles, and missing declarations. The target compiles each
+eligible `.hpp` as host C++ and each `.cuh` as CUDA and prints the configuration
+manifest. Other profiles run the preprocessing check.
 
 ## README example check
 

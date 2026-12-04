@@ -144,6 +144,9 @@ jobs:
             -DUNI20_BLAS_VENDOR=OpenBLAS
           grep -qx '#define UNI20_USE_STD_EXTENTS 1' build/src/uni20/config.hpp
 
+      - name: Compile headers as first includes
+        run: cmake --build build --parallel 2 --target uni20_compile_first_includes
+
       - name: Build and test std::mdspan import
         run: |
           cmake --build build --parallel 2 --target uni20_mdspan_tests uni20_linalg_tests
