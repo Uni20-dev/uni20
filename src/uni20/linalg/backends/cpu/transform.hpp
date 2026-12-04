@@ -230,18 +230,17 @@ template <class Factor, class Out, class In>
 KernelAttempt try_kernel(CpuReferenceBackend backend, transform_op<scale<Factor>> const& op, Out& out, In& in)
 {
   using S = typename In::value_type;
-  if constexpr (std::same_as<S, typename Out::value_type> &&
-                (std::floating_point<S> || std::same_as<S, cfloat> || std::same_as<S, cdouble>))
+  using F = std::remove_cvref_t<Factor>;
+  if constexpr (std::same_as<S, typename Out::value_type> && detail::UnitScaleIsCopy<S, F>)
   {
-    if constexpr (std::same_as<Factor, S> || std::same_as<Factor, make_real_t<S>>)
-      if (op.function.factor == Factor{1})
-      {
-        if constexpr (detail::backend_type_acceptance<CpuReferenceBackend, copy_op, Out, In>() ==
-                      KernelTypeAcceptance::yes)
-          return try_kernel(backend, copy_op{}, out, in);
-        else
-          return detail::apply_host_transform<false>(transform_op{std::identity{}}, out, in);
-      }
+    if (op.function.factor == F{1})
+    {
+      if constexpr (detail::backend_type_acceptance<CpuReferenceBackend, copy_op, Out, In>() ==
+                    KernelTypeAcceptance::yes)
+        return try_kernel(backend, copy_op{}, out, in);
+      else
+        return detail::apply_host_transform<false>(transform_op{std::identity{}}, out, in);
+    }
   }
   return detail::apply_host_transform<false>(op, out, in);
 }

@@ -414,9 +414,12 @@ contract and are intentionally separate.
 
 On host storage, `CpuTilingBackend` handles same-type permutations with ordinary
 accessors for `copy`, `scale`, `add_scaled`, and `axpby`. Zero beta overwrites
-the destination without reading it. Unit alpha with zero beta takes the copy
-path, and unit beta adds directly to the old destination. A real factor on a
-complex element scales its components independently. See the
+the destination without reading it, and unit beta adds directly to the old
+destination. For a native floating-point element or a complex float or double,
+a unit factor of the same type or its real component type takes the copy path.
+Other combinations evaluate the product, including its conversions and precision
+rules. A real factor on a complex element scales its components independently.
+See the
 [tiled host permutation contract](../linalg/mdspan_dispatch.md#tiled-host-permutations).
 
 A three-input assignment can use `assign_transform(out, linalg::multiply_add{}, x, y, z)`
