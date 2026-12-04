@@ -84,6 +84,12 @@ cached plan with different pointers and coefficients. The provider decides which
 plans it retains. JIT is disabled.
 [NVIDIA plan cache guide](https://docs.nvidia.com/cuda/cutensor/latest/plan_cache.html)
 
+Uni20 does not request incremental autotuning. A cache hit alone is no
+evidence of timing-dependent selection, and plan reuse gives no general
+bitwise guarantee across runs. For supported contractions with a fixed inner
+loop, select `linalg::CudaReferenceBackend{}`. For a total sum returning a host
+scalar, use `sum_host`. [CUDA provider reproducibility](../../architecture/reproducibility.md)
+
 Synchronous contraction and reduction lease a device stream. Async calls prepare the
 same plan, then suspend until a stream is available. Input reads, output writes
 and workspace lifetime are ordered by the CUDA buffer completion ledger.

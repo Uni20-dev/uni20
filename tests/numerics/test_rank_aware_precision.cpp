@@ -76,19 +76,46 @@ UNI20_PRECISION_TEST(NumericalLinalg, ProviderSvdLeastSquares)
     ASSERT_TRUE(scaled.info.succeeded());
     expect_error_at_most((*scaled.solution)[0, 0], S(C::scalar(3) / C::real(5)), tolerance);
   }
+
+  for (index_type rows : {8, 1})
+  {
+    SCOPED_TRACE(::testing::Message() << rows << "x2 with zero RHS columns");
+    auto matrix = C::matrix(rows, 2), empty_rhs = C::matrix(rows, 0);
+    matrix[0, 0] = C::scalar(3);
+    matrix[0, 1] = C::scalar(rows == 8 ? 8 : 4);
+    if (rows == 8)
+    {
+      // Orthogonal columns with norms 5 and 10. MKL CGELSS touches B[1] on this input.
+      matrix[1, 0] = C::scalar(4);
+      matrix[1, 1] = C::scalar(-6);
+    }
+    auto result = linalg::svd_least_squares_with_info(linalg::LapackBackend{}, matrix, empty_rhs, C::precision(),
+                                                      {.return_singular_values = true});
+    ASSERT_TRUE(result.info.succeeded());
+    ASSERT_TRUE(result.solution);
+    EXPECT_EQ(result.solution->extent(0), 2);
+    EXPECT_EQ(result.solution->extent(1), 0);
+    EXPECT_TRUE(result.residual_norms.empty());
+    ASSERT_TRUE(result.diagnostics);
+    std::size_t const rank = rows == 8 ? 2 : 1;
+    EXPECT_EQ(result.diagnostics->rank, rank);
+    auto const& values = result.diagnostics->singular_values;
+    ASSERT_EQ(values.size(), rank);
+    expect_error_at_most(values.back(), C::real(5), R(tolerance * 5));
+    if (rank == 2) expect_error_at_most(values.front(), C::real(10), R(tolerance * 10));
+  }
 }
 
-UNI20_PRECISION_TEST(NumericalLinalg, ProviderLuCondition)
+template <class C, class Backend> void check_lu_condition_precision(Backend backend)
 {
-  using C = TypeParam;
   using R = typename C::real_type;
   auto a = C::matrix(2, 2);
   auto phase = C::scalar(1, 1);
   a[0, 0] = C::scalar(3) * phase;
   a[1, 1] = C::scalar(7) * phase;
-  auto f = linalg::lu_factor(linalg::LapackBackend{}, a, C::precision());
-  auto one = linalg::lu_rcond_with_info(linalg::LapackBackend{}, f);
-  auto inf = linalg::lu_rcond_with_info(linalg::LapackBackend{}, f, linalg::MatrixNorm::Infinity);
+  auto f = linalg::lu_factor(backend, a, C::precision());
+  auto one = linalg::lu_rcond_with_info(backend, f);
+  auto inf = linalg::lu_rcond_with_info(backend, f, linalg::MatrixNorm::Infinity);
   ASSERT_TRUE(one.info.succeeded());
   ASSERT_TRUE(inf.info.succeeded());
   ASSERT_TRUE(one.estimate);
@@ -113,9 +140,9 @@ UNI20_PRECISION_TEST(NumericalLinalg, ProviderLuCondition)
   // The factorization and retained norms must both keep a sub-double increment.
   a[0, 0] = C::scalar(1);
   a[1, 1] = C::scalar(C::real(1) + C::gap(), C::real(0));
-  auto gap = linalg::lu_factor(linalg::LapackBackend{}, a);
+  auto gap = linalg::lu_factor(backend, a);
   EXPECT_EQ(gap.norms()->one, C::real(1) + C::gap());
-  auto gap_estimate = linalg::lu_rcond(linalg::LapackBackend{}, gap);
+  auto gap_estimate = linalg::lu_rcond(backend, gap);
   expect_error_at_most(gap_estimate, R(C::real(1) / (C::real(1) + C::gap())), C::epsilon());
   EXPECT_LT(gap_estimate, C::real(1));
   if constexpr ([] {
@@ -128,8 +155,17 @@ UNI20_PRECISION_TEST(NumericalLinalg, ProviderLuCondition)
     auto scale = C::power_of_two(2000);
     a[0, 0] = C::scalar(3) * phase * scale;
     a[1, 1] = C::scalar(7) * phase * scale;
-    auto scaled = linalg::lu_factor(linalg::LapackBackend{}, a);
-    expect_error_at_most(linalg::lu_rcond(linalg::LapackBackend{}, scaled), *one.estimate, tolerance);
+    auto scaled = linalg::lu_factor(backend, a);
+    expect_error_at_most(linalg::lu_rcond(backend, scaled), *one.estimate, tolerance);
   }
+}
+UNI20_PRECISION_TEST(NumericalLinalg, ProviderLuCondition)
+{
+  check_lu_condition_precision<TypeParam>(linalg::LapackBackend{});
+}
+
+UNI20_PRECISION_TEST(NumericalLinalg, CpuLuCondition)
+{
+  check_lu_condition_precision<TypeParam>(linalg::CpuReferenceBackend{});
 }
 } // namespace uni20::test

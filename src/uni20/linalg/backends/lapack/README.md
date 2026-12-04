@@ -21,7 +21,10 @@ This directory contains LAPACK operation-tag backend adapters.
 - `tridiagonal_eigen.hpp`: symmetric tridiagonal eigenvalues and eigenvectors
   through `sterf` and `steqr`.
 - `nonsymmetric_eigen.hpp`: real and complex nonsymmetric eigensystems through
-  `geev`, including real conjugate-pair unpacking.
+  `geev`. For a conjugate pair with equal real parts, the real GEEV adapter
+  expands the packed columns into complex vectors even when the imaginary
+  parts round to `+0, -0`. Repeated real roots with `+0, +0` keep separate
+  real vectors.
 - `self_adjoint_eigh.hpp`: real symmetric and complex Hermitian eigensystems
   through `syev`/`heev`.
 - `qr.hpp`: reduced real or complex QR factorization through `geqrf` and `orgqr`/`ungqr`.

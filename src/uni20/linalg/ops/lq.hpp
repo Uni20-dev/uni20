@@ -14,9 +14,13 @@
 #include <uni20/linalg/decomposition_precision.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
+#if UNI20_BACKEND_CUSOLVER
+#include <uni20/linalg/backends/cusolver/qr.hpp>
+#endif
+#include <uni20/linalg/detail/prepare_factor_output.hpp>
+#include <uni20/tensor/allocate_like.hpp>
 #include <uni20/tensor/concepts.hpp>
 #include <uni20/tensor/copy.hpp>
-#include <uni20/tensor/output.hpp>
 #include <uni20/tensor/tensor.hpp>
 
 #include <algorithm>
@@ -45,8 +49,8 @@ void prepare_lq(LTensor& l, QTensor& q, MatrixTensor const& matrix_work)
   auto const rows = static_cast<uni20::index_type>(matrix_work.extent(0));
   auto const cols = static_cast<uni20::index_type>(matrix_work.extent(1));
   auto const rank = std::min(rows, cols);
-  uni20::prepare_output(l, lq_matrix_extents{rows, rank});
-  uni20::prepare_output(q, lq_matrix_extents{rank, cols});
+  prepare_factor_output(l, lq_matrix_extents{rows, rank}, matrix_work);
+  prepare_factor_output(q, lq_matrix_extents{rank, cols}, matrix_work);
 }
 
 template <KernelBackendSelector BackendSelector, uni20::MutableRankedTensorView<2> LTensor,
@@ -104,7 +108,8 @@ template <class LTensor, class QTensor> struct LqResult
 
 namespace detail
 {
-template <class MatrixTensor> using lq_matrix_tensor_t = uni20::Tensor<uni20::tensor_element_t<MatrixTensor>, 2>;
+template <class MatrixTensor>
+using lq_matrix_tensor_t = uni20::detail::materialized_tensor_t<uni20::ColumnMajor, MatrixTensor>;
 
 template <class MatrixTensor> consteval bool can_use_lq_storage_as_workspace()
 {
@@ -112,11 +117,12 @@ template <class MatrixTensor> consteval bool can_use_lq_storage_as_workspace()
 }
 
 template <KernelBackendSelector BackendSelector, uni20::OwningTensor MatrixTensor>
-  requires uni20::MutableRankedImmediateTensorView<MatrixTensor, 2>
+  requires uni20::MutableRankedTensorView<MatrixTensor, 2>
 [[nodiscard]] auto lq_from_work_matrix(BackendSelector&& selector, MatrixTensor matrix_work, Precision p)
 {
-  lq_matrix_tensor_t<MatrixTensor> l;
-  lq_matrix_tensor_t<MatrixTensor> q;
+  auto const rank = std::min(matrix_work.extent(0), matrix_work.extent(1));
+  auto l = make_tensor_like(uninitialized, matrix_work, p, matrix_work.extent(0), rank);
+  auto q = make_tensor_like(uninitialized, matrix_work, p, rank, matrix_work.extent(1));
   lq_factorization(std::forward<BackendSelector>(selector), l, q, matrix_work, p);
   return LqResult<decltype(l), decltype(q)>{.l = std::move(l), .q = std::move(q)};
 }
@@ -134,7 +140,7 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Matr
 [[nodiscard]] auto lq(BackendSelector&& selector, MatrixTensor const& matrix, std::optional<Precision> requested = {})
 {
   auto const p = detail::decomposition_precision(matrix, requested);
-  auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
+  auto matrix_work = uni20::make_tensor<uni20::ColumnMajor>(matrix);
   return detail::lq_from_work_matrix(std::forward<BackendSelector>(selector), std::move(matrix_work), p);
 }
 
@@ -144,13 +150,13 @@ template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto lq(MatrixTensor const& matrix, std::optional<Precision> requested = {})
 {
   auto const p = detail::decomposition_precision(matrix, requested);
-  auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
+  auto matrix_work = uni20::make_tensor<uni20::ColumnMajor>(matrix);
   auto selector = detail::select_lq_backend<decltype(matrix_work)>();
   return detail::lq_from_work_matrix(std::move(selector), std::move(matrix_work), p);
 }
 
 /// \brief Consume an owning real or complex matrix and return its reduced LQ factorization through an explicit
-/// selector. \details An exact column-major host tensor is moved directly into the
+/// selector. \details A canonical column-major tensor is moved directly into the
 ///          destructive workspace. Other owning tensor views are materialized.
 template <KernelBackendSelector BackendSelector, class MatrixTensor>
   requires uni20::OwningTensor<MatrixTensor> && uni20::MutableRankedTensorView<MatrixTensor, 2> &&
@@ -165,7 +171,7 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
   }
   else
   {
-    auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
+    auto matrix_work = uni20::make_tensor<uni20::ColumnMajor>(matrix);
     return detail::lq_from_work_matrix(std::forward<BackendSelector>(selector), std::move(matrix_work), p);
   }
 }
