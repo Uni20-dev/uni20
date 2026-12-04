@@ -92,9 +92,12 @@ assumed to be available inside the precompiled library and therefore remain
 ineligible for this backend.
 
 The kernels publish stream completion through the same buffer ledgers as the
-runtime copy path. Nonpositive strides on active axes cleanly decline for
-nontrivial elementwise work; supporting a future negative-stride Uni20 layout
-requires descriptor rebasing and signed traversal rather than raw runtime copying.
+runtime copy path. Same-device copy and registered transforms accept read-only
+forward affine inputs with repeated offsets. For example, `repeat_first_axis`
+broadcasts a gapped source slice with a zero leading stride while retaining
+its physical storage span. A unit-scale assignment uses the same byte-copy
+path. The writable mapping must be unique. Active negative strides remain
+outside the reference elementwise contract.
 Distinct-offset views into one CUDA buffer use a single exclusive access and
 rely on the C++ copy precondition that the operands do not destructively
 overlap. Nontrivial same-offset transformations decline.
