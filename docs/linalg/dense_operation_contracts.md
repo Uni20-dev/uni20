@@ -124,12 +124,19 @@ underlying real scalar's precision and range.
 
 The shared Padé algorithm chooses degree 3, 5, 7, 9 or 13 from the one-norm.
 It solves `(V - U)Y = 2U` and forms the rational approximant `I + Y`.
-For strictly upper triangular input, the LU solve requires no row swaps and
-`Y` has an exactly zero diagonal. The degree-13 branch evaluates lower
-triangular input using `exp(A) = transpose(exp(transpose(A)))`. The
-infinity-norms of the transposed fourth and sixth powers give the original
-powers' one-norms for choosing the number of squarings. Strictly lower
-triangular input therefore starts repeated squaring with an exact unit diagonal.
+For strictly upper triangular `A = time * input`, the entries on and below
+the diagonal are exactly zero. The LU solve needs no row swaps, so `Y` has
+a zero diagonal and `I + Y` has an exact unit diagonal. The degree-13 branch
+evaluates exactly lower triangular input using
+`exp(A) = transpose(exp(transpose(A)))`, with or without prescaling. Strictly
+lower triangular input therefore also starts repeated squaring with an exact
+unit diagonal. The infinity-norms of the transposed fourth and sixth powers
+give the original powers' one-norms for choosing the number of squarings.
+
+Strongly graded, nearly triangular inputs fall outside this guarantee. Even
+one tiny nonzero entry above the diagonal of an otherwise lower triangular
+matrix can affect accuracy, as tracked in [issue #333](https://github.com/Uni20-dev/uni20/issues/333).
+
 GEMM, matrix norms and the LU solve dispatch in the input memory domain.
 With cuSOLVER enabled, CUDA accepts strided device matrices with matching
 fp32, fp64 or corresponding complex element types. Input and output must be
