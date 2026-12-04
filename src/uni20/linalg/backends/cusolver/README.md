@@ -25,6 +25,12 @@ solves through Xgetrf and Xgetrs. Both check device matrices for nonfinite
 values and test the requested relative pivot threshold. See the
 [LU contract](../../../../../docs/linalg/lu.md).
 
+`nonsymmetric_eigen.hpp` uses Xgeev for real and complex float and double.
+`tridiagonal_eigen.hpp` uses Xstedc for real float and double. Each adapter
+checks the toolkit capability and returns immediately readable eigenvalues
+and optional device eigenvectors. See the
+[dense provider coverage](../../../../../docs/linalg/dense_blas_lapack_coverage.md).
+
 These operations select the operand device around the provider calls, since
 cuSOLVER launches into the calling thread's current device.
 

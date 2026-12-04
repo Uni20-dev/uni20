@@ -27,7 +27,8 @@ if(TARGET uni20_backend_cuda)
 endif()
 
 if(TARGET uni20_backend_cusolver)
-  target_sources(uni20_linalg PRIVATE backends/cusolver/qr_upper.cu backends/cusolver/lu_checks.cu)
+  target_sources(uni20_linalg PRIVATE backends/cusolver/qr_upper.cu backends/cusolver/lu_checks.cu
+      backends/cusolver/eigenvectors.cu)
 endif()
 
 target_include_directories(uni20_linalg

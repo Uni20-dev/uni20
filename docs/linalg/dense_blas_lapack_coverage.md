@@ -129,6 +129,19 @@ eigenvalues are ascending and the corresponding eigenvectors occupy columns
 of the work matrix when requested. Preserving `eigh` copies the input to
 column-major work on the same device and returns both tensors there.
 
+CUDA `nonsymmetric_eigen` uses cuSOLVER Xgeev (CUDA 12.6 onward) for real
+and complex float and double. Eigenvalues are returned through the caller's
+host span. Requested right eigenvectors stay on the input device. For real
+matrices the adapter expands cuSOLVER's packed conjugate pairs into complex
+columns. Xgeev requires each provider matrix to satisfy `n * ld < 2^31`.
+
+When cuSOLVER supplies Xstedc, CUDA `symmetric_tridiagonal_eigen` uploads the
+two input bands, returns ascending eigenvalues in the diagonal span, and
+writes any requested orthonormal vectors to the device. Configuration probes
+both symbols. A configured CUDA backend without the requested routine
+declines with `unsupported_instance`. The Hessenberg-to-Schur, dense Schur
+and Schur-reorder operations remain host-only through LAPACK.
+
 On the host, `eigh(matrix, EighDriver::DivideAndConquer)` selects
 `syevd`/`heevd`. The destructive `self_adjoint_eigh` also accepts
 `.driver = EighDriver::DivideAndConquer` in its options.
