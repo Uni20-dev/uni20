@@ -216,7 +216,7 @@ operations select from the workspace storage domain:
 
 | provider | scalars | implementation |
 | --- | --- | --- |
-| `CusolverBackend` | CUDA float32/64 and their complex types | Xgetrf and Xgetrs with same-device factors, pivots, and solutions. |
+| `CusolverBackend` | CUDA float32/64 and their complex types | Xgetrf and Xgetrs with same-device factors, pivots, and solutions. A direct matrix operand must have storage for all columns including final padding. |
 | `CpuReferenceBackend` | native real/complex, including configured float80/float128; mpreal and complex&lt;mpreal&gt; | Accessor-respecting partial-pivot LU and triangular substitution. Runtime values convert to finite working precision without MPLAPACK. |
 | `LapackBackend` | native LAPACK scalars; optional binary128 | GETRF and GETRS with direct compatible storage. |
 | `LapackBackend` | mpreal and complex&lt;mpreal&gt; | Optional finite-precision MPLAPACK MPFR/MPC GETRF and GETRS, with explicit provider packing. |
