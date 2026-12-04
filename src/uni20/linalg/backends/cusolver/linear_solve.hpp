@@ -91,12 +91,14 @@ template <DenseScalar S> class LuExecution {
       return {};
     }
 
-    SolveInfo solve(S const* a, int n, int ld, std::int64_t const* pivots, S* b, int cols, int ldb)
+    SolveInfo solve(S const* a, int n, int ld, std::int64_t const* pivots, S* b, int cols, int ldb,
+                    bool adjoint = false)
     {
       auto const& s = this->stream();
       constexpr auto type = data_type<S>();
-      cusolver::check(cusolverDnXgetrs(lease_.handle().native_handle(), params_.get(), CUBLAS_OP_N, n, cols, type, a,
-                                       ld, pivots, type, b, ldb, info_.data()),
+      cusolver::check(cusolverDnXgetrs(lease_.handle().native_handle(), params_.get(),
+                                       adjoint ? (Complex<S> ? CUBLAS_OP_C : CUBLAS_OP_T) : CUBLAS_OP_N, n, cols, type,
+                                       a, ld, pivots, type, b, ldb, info_.data()),
                       "Xgetrs", s.device());
       auto code = read_scalar(info_.data(), s);
       ERROR_IF(code != 0, "cuSOLVER Xgetrs failed", code);

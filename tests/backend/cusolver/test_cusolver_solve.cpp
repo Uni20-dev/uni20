@@ -1,3 +1,4 @@
+#include "../../numerics/lu_condition_case.hpp"
 #include "padded_matrix.hpp"
 #include <uni20/linalg/async/linear_solve.hpp>
 #include <uni20/linalg/ops/lu.hpp>
@@ -19,6 +20,14 @@ template <class S> class CusolverSolve : public testing::Test {
 using Scalars = testing::Types<float, double, cfloat, cdouble>;
 TYPED_TEST_SUITE(CusolverSolve, Scalars);
 
+TYPED_TEST(CusolverSolve, EstimatesBothNormsWithDeviceResidentProbes)
+{
+  int count{};
+  ASSERT_EQ(cudaGetDeviceCount(&count), cudaSuccess);
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {count - 1}, .streams_per_device = 1});
+  test::compare_condition_to_gecon<TypeParam>(
+      CusolverBackend{}, [&](auto const& a) { return to_device(a, runtime.device_resources(count - 1)); });
+}
 TYPED_TEST(CusolverSolve, PreservesInputsAndSolvesTwoRightHandSidesWithPivoting)
 {
   using S = TypeParam;
@@ -209,6 +218,15 @@ TEST(CusolverSolvePlacement, SolvesWithFactorsAndRightHandSidesInDisjointRowBloc
         EXPECT_EQ(result[n + ld * j + i], 1 + i + j);
       }
   }
+}
+
+TEST(CusolverCondition, OverflowingProbeAndNonfiniteInputsAreDistinct)
+{
+  int count{};
+  if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  test::check_condition_probe_overflow(CusolverBackend{},
+                                       [&](auto const& a) { return to_device(a, runtime.device_resources(0)); });
 }
 
 TEST(CusolverSolvePlacement, RejectsMixedDevicesAndSolvesOnANoncurrentDevice)

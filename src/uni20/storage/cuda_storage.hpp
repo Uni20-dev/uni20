@@ -321,6 +321,14 @@ struct CudaStorage
       return storage.device() == device;
     }
 
+    /// \brief Reuse storage on the requested device even when its allocation used a different resource set.
+    template <class ElementType>
+    [[nodiscard]] static bool storage_is_compatible(storage_t<ElementType> const& storage,
+                                                    context_type const& resources)
+    {
+      return storage_is_compatible(storage, resources.device());
+    }
+
     template <class ElementType>
     [[nodiscard]] static auto
     make_data_descriptor(storage_t<ElementType>& storage) noexcept -> cuda::CudaBufferView<ElementType>
