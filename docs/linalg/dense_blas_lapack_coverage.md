@@ -100,13 +100,12 @@ The direct host kernel also serves MPLAPACK binary128. The binary80 and MPFR
 adapters convert the column-major workspace to provider scalars, form Q and
 convert it back at the operation precision.
 
-The optional cuSOLVER backend provides blocking exact SVD through
-`cusolverDnSgesvd` and `cusolverDnDgesvd`. Its first operation accepts destructive
-tall column-major CUDA-buffer matrices, real `float` or `double`, and reduced or
-full left and right vectors. It acquires a device-local handle/stream lease,
-allocates stream-ordered workspace, checks `devInfo` on host, and synchronizes
-the operation stream before return. Complex scalars, wide matrices, other SVD
-forms, and asynchronous completion remain outside this checkpoint for factors.
+The optional cuSOLVER backend uses `cusolverDn{S,D,C,Z}gesvd` for exact SVD on
+real and complex fp32/fp64 matrices. The provider kernel takes a destructive
+tall column-major workspace and supports independent reduced or full vector
+outputs. Preserving `svd` handles wide inputs by factoring their transpose.
+U, real singular values and V† remain on the operand device. The blocking
+adapter checks the device `devInfo` on the host before returning.
 Exact singular values use `cusolverDn{S,D,C,Z}gesvd` with `jobu = jobvt = 'N'`
 for real and complex `float` and `double`. They accept tall column-major
 workspace or wide row-major workspace read as its transpose, and
@@ -118,9 +117,9 @@ QR and exact truncated SVD on CUDA for real and complex fp32/fp64 matrices and
 ordered tensor partitions. Its GESVD, GESVDJ and GESVDP drivers all use Uni20's
 full-spectrum rank selection and diagnostics. See [tensor SVD and QR](../backends/cuda/cutensornet.md#tensor-svd-and-qr).
 
-For real `float` and `double`, CUDA `self_adjoint_eigh` uses the blocking
-cuSOLVER `syevd` routines on square column-major work matrices. The
-eigenvalues are ascending and the corresponding eigenvectors occupy columns
+CUDA `self_adjoint_eigh` uses cuSOLVER `syevd` for real symmetric and `heevd`
+for complex Hermitian fp32/fp64 matrices in square column-major workspaces. The
+real eigenvalues are ascending and the corresponding eigenvectors occupy columns
 of the work matrix when requested. Preserving `eigh` copies the input to
 column-major work on the same device and returns both tensors there.
 
@@ -139,14 +138,14 @@ bounds exceed the configured LAPACK integer range before querying the provider.
 in ascending eigenvalue order. It returns `last - first` values and a matrix
 with that many eigenvector columns. Direct host LAPACK uses `syevr`/`heevr`
 for float32/64 and the configured MPLAPACK binary128 provider. CUDA uses
-`syevdx` for real float32/64 and keeps the result on the input device. The
+`syevdx` or `heevdx` for real or complex fp32/fp64 and keeps the result on the input device. The
 packed binary80 and MPFR/MPC eigensystem adapters cover the full solver.
 
 The explicit `svd_gesvdr` provider call computes compact leading singular triplets with cuSOLVER's own sketch. See [cuSOLVER randomized SVD](../backends/cuda/cusolver.md#randomized-svd).
 
 Explicit Jacobi decompositions are available with `eigh_jacobi(matrix, options,
-triangle)` and `svd_jacobi(matrix, options)` for CUDA-buffer matrices of real
-`float` or `double`. They preserve the input and return device-resident factors.
+triangle)` and `svd_jacobi(matrix, options)` for real or complex
+fp32/fp64 CUDA matrices. They preserve the input and return device-resident factors.
 Jacobi SVD returns reduced factors for square, tall, and wide matrices. Both
 calls block to return cuSOLVER's convergence status, internal residual norm,
 and sweep count. See [CUDA Jacobi decompositions](../backends/cuda/cusolver.md#jacobi-decompositions).

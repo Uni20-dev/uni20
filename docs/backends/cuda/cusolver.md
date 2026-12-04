@@ -238,18 +238,16 @@ time as sector SVD time.
 
 ## SVD Boundary
 
-The exact Tensor backend currently accepts four mutable CUDA-buffer mdspecs:
-the destructive input matrix, singular values, left vectors, and right-adjoint
-vectors. It supports real `float` and `double`, reduced or full vectors, tall
-column-major matrices, valid nonzero buffer offsets, and one CUDA device across
-all operands. Unsupported shapes or layouts decline before resource admission.
-The low-level factor kernel requires real inputs and tall column-major workspace.
+The exact SVD kernel takes a destructive tall column-major workspace, a real
+singular-value vector, and separate U and V† outputs on the same CUDA device.
+It supports real and complex fp32/fp64 with independent full or reduced bases.
+Each matrix operand can be a pitched view. If its allocation ends before the
+last column's padding, the adapter stages its logical elements in compact storage.
 
-`truncated_svd(matrix, policy)` accepts tall and wide real CUDA matrices. It
-copies logical inputs into column-major workspace when needed and factors the
-transpose of a wide matrix. Placement-dispatched prefix copies return
-right-sized U, singular values, and V† on the input device. cuSOLVER and the
-built-in CUDA copy kernels suffice.
+Both `svd(matrix, options)` and `truncated_svd(matrix, policy)` accept tall
+and wide CUDA matrices. For a wide input they factor its transpose and transpose
+the factors back in reverse order. The resulting U, real singular values, and
+V† stay on the input device. Truncation returns right-sized factors.
 
 The synchronous result always includes host truncation statistics. Computing
 them transfers the full vector of `min(rows, cols)` singular values, including
@@ -311,11 +309,12 @@ its side-specific identity null-space factor directly on CUDA.
 
 ## Jacobi Decompositions
 
-`eigh_jacobi` selects cuSOLVER `syevj` for a square real CUDA matrix.
+`eigh_jacobi` selects cuSOLVER `syevj` for real symmetric matrices and
+`heevj` for complex Hermitian matrices.
 `svd_jacobi` selects `gesvdj` and returns reduced factors, including for wide
-inputs. Both accept `float` and `double` and preserve their input. The selected
-triangle defines the symmetric matrix for `eigh_jacobi`. The returned eigenvalues
-are ascending and singular values are descending. The factorization runs on
+inputs. Both accept real and complex fp32/fp64 and preserve their input. The
+selected triangle defines the self-adjoint matrix for `eigh_jacobi`. Eigenvalues
+are real and ascending. Singular values are real and descending. The factorization runs on
 the input device with one cuSOLVER lease. The host receives the provider's
 status and stopping diagnostics.
 
@@ -391,8 +390,8 @@ synchronizes the execution stream before those allocations are released.
 ## Randomized SVD
 
 `svd_gesvdr(matrix, {.rank = k, .oversampling = p, .power_iterations = q})`
-preserves a real float or double CUDA matrix and returns compact U, singular values
-and the right adjoint on the input device. The two boolean options `left_vectors`
+preserves a real or complex fp32/fp64 CUDA matrix and returns compact U, real
+singular values and the right adjoint on the input device. The two boolean options `left_vectors`
 and `right_vectors` default to true and can be disabled independently. A disabled
 side has zero retained columns or rows. Rank zero returns empty factors. For
 positive rank the provider requires `k + p < min(m,n)`.

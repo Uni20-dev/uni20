@@ -31,10 +31,11 @@ template <class R> std::size_t gesvdr_vector_workspace(std::size_t n, bool wante
   return n * n;
 }
 
-template <CusolverRealScalar R>
-void execute_gesvdr(std::int64_t m, std::int64_t n, CudaGesvdrOptions opts, cuda::CudaBuffer<R>& work,
-                    cuda::CudaBuffer<R>& values, cuda::CudaBuffer<R>& left, cuda::CudaBuffer<R>& right)
+template <CusolverScalar S>
+void execute_gesvdr(std::int64_t m, std::int64_t n, CudaGesvdrOptions opts, cuda::CudaBuffer<S>& work,
+                    cuda::CudaBuffer<make_real_t<S>>& values, cuda::CudaBuffer<S>& left, cuda::CudaBuffer<S>& right)
 {
+  using R = make_real_t<S>;
   auto& resources = work.resources();
   auto const device = resources.device().ordinal();
   cuda::ScopedDevice guard(device);
@@ -48,14 +49,15 @@ void execute_gesvdr(std::int64_t m, std::int64_t n, CudaGesvdrOptions opts, cuda
 
   bool const pools = resources.device().capabilities().memory_pools_supported;
   StreamAllocation<R> s(stream, std::min(m, n), pools);
-  StreamAllocation<R> u(stream, gesvdr_vector_workspace<R>(m, opts.left_vectors), pools);
-  StreamAllocation<R> v(stream, gesvdr_vector_workspace<R>(n, opts.right_vectors), pools);
+  StreamAllocation<S> u(stream, gesvdr_vector_workspace<S>(m, opts.left_vectors), pools);
+  StreamAllocation<S> v(stream, gesvdr_vector_workspace<S>(n, opts.right_vectors), pools);
   auto a = work.write_synchronized_with(stream);
-  constexpr auto dtype = std::same_as<R, float> ? CUDA_R_32F : CUDA_R_64F;
+  constexpr auto dtype = select_by_scalar<S, CUDA_R_32F, CUDA_R_64F, CUDA_C_32F, CUDA_C_64F>;
+  constexpr auto real_type = std::same_as<R, float> ? CUDA_R_32F : CUDA_R_64F;
   auto invoke = [&](auto fn, auto... workspace) {
     return fn(handle, params.get(), opts.left_vectors ? 'S' : 'N', opts.right_vectors ? 'S' : 'N', m, n, opts.rank,
-              opts.oversampling, opts.power_iterations, dtype, a.data(), m, dtype, s.data(), dtype, u.data(), m, dtype,
-              v.data(), n, dtype, workspace...);
+              opts.oversampling, opts.power_iterations, dtype, a.data(), m, real_type, s.data(), dtype, u.data(), m,
+              dtype, v.data(), n, dtype, workspace...);
   };
   std::size_t device_bytes{}, host_bytes{};
   cusolver::check(invoke(cusolverDnXgesvdr_bufferSize, &device_bytes, &host_bytes), "Xgesvdr_bufferSize", device);
@@ -64,20 +66,20 @@ void execute_gesvdr(std::int64_t m, std::int64_t n, CudaGesvdrOptions opts, cuda
   std::vector<std::byte> host(host_bytes);
   cusolver::check(invoke(cusolverDnXgesvdr, scratch.data(), device_bytes, host.data(), host_bytes, info.data()),
                   "Xgesvdr", device);
-  int status{};
-  cuda::check(cudaMemcpyAsync(&status, info.data(), sizeof(status), cudaMemcpyDeviceToHost, stream.native_handle()),
-              "read Xgesvdr status", device);
-  auto compact = [&](cuda::CudaBuffer<R>& output, R const* source) {
+  auto compact = [&]<class T>(cuda::CudaBuffer<T>& output, T const* source) {
     auto access = output.write_synchronized_with(stream);
-    cuda::check(cudaMemcpyAsync(access.data(), source, output.size() * sizeof(R), cudaMemcpyDeviceToDevice,
+    cuda::check(cudaMemcpyAsync(access.data(), source, output.size() * sizeof(T), cudaMemcpyDeviceToDevice,
                                 stream.native_handle()),
                 "copy compact Xgesvdr factors", device);
     return access;
   };
   auto sw = compact(values, s.data());
-  std::optional<cuda::WriteAccess<R>> uw, vw;
+  std::optional<cuda::WriteAccess<S>> uw, vw;
   if (opts.left_vectors) uw.emplace(compact(left, u.data()));
   if (opts.right_vectors) vw.emplace(compact(right, v.data()));
+  int status{};
+  cuda::check(cudaMemcpyAsync(&status, info.data(), sizeof(status), cudaMemcpyDeviceToHost, stream.native_handle()),
+              "read Xgesvdr status", device);
   stream.synchronize();
   a.release_after_synchronization();
   sw.release_after_synchronization();
