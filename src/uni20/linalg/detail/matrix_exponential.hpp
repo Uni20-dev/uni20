@@ -272,8 +272,13 @@ template <class Matrix, class Log2MaxEntry> Matrix exponential(Matrix A, Log2Max
     rescale(A6, 6);
   }
   auto result = pade13(A, A2, A4, A6);
+  // The scaled input is dead after Padé evaluation. Reuse its allocation for squaring.
+  using S = tensor_element_t<Matrix>;
   for (int k = 0; k < prescaling + additional; ++k)
-    result = multiply(result, result);
+  {
+    linalg::gemm(A, S{1}, result, result, S{0});
+    std::swap(A, result);
+  }
   return result;
 }
 } // namespace uni20::linalg::detail::expm
