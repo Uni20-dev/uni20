@@ -10,7 +10,6 @@
 #include "async_errors.hpp"
 #include "async_node.hpp"
 #include "async_task.hpp"
-#include "scheduler.hpp"
 #include <atomic>
 #include <coroutine>
 #include <exception>
@@ -99,6 +98,11 @@ concept TaskFactoryAwaitable = requires(T a, TaskFactory factory) {
 
 /// \brief Forwarding awaiter that transfers one task ownership claim to an awaitable.
 template <TaskAwaitable A> struct TaskAwaiter;
+
+/// \brief Concept for buffers that can register explicit exception sinks.
+template <typename B>
+concept exception_sink_buffer =
+    requires(B& buffer, TaskPromiseBase& promise) { buffer.register_exception_sink(promise, true); };
 
 /// \brief Forwarding awaiter that transfers shared task ownership through a TaskFactory.
 template <TaskFactoryAwaitable A> struct TaskFactoryAwaiter;
@@ -1119,6 +1123,48 @@ inline TaskPromiseBase& TaskHandle::promise() const noexcept
 {
   DEBUG_PRECONDITION(promise_ != nullptr);
   return *promise_;
+}
+
+/// \brief Transforms lvalue awaitables into task-aware awaiters.
+/// \tparam A Awaitable type.
+/// \param a Awaitable object.
+/// \return Task-aware awaiter bound to this promise.
+template <TaskAwaitable A> inline auto TaskPromiseBase::await_transform(A& a) { return TaskAwaiter<A&>(a, *this); }
+
+/// \brief Transforms rvalue awaitables into task-aware awaiters.
+/// \details For a buffer, such as `buffer.transfer()`, the awaiter refers to the operand, and the
+///          owning `await_resume() &&` moves the reader or writer out. The buffer keeps its
+///          exception sink. Moving the whole buffer into the awaiter would end that sink with the
+///          `co_await` expression (#169). Any other awaitable is moved into the awaiter, so a
+///          named owning awaiter such as `co_await std::move(take)` releases its reader or writer
+///          when the expression ends, also when it throws.
+/// \tparam A Awaitable type.
+/// \param a Awaitable object.
+/// \return Task-aware awaiter bound to this promise.
+template <TaskAwaitable A> inline auto TaskPromiseBase::await_transform(A&& a)
+{
+  if constexpr (exception_sink_buffer<std::remove_cvref_t<A>>)
+    return TaskAwaiter<A&&>(std::forward<A>(a), *this);
+  else
+    return TaskAwaiter<A>(std::forward<A>(a), *this);
+}
+
+/// \brief Transforms lvalue awaitable factories into task-aware awaiters.
+/// \tparam A Awaitable-factory type.
+/// \param a Awaitable factory object.
+/// \return Task-aware awaiter bound to this promise.
+template <TaskFactoryAwaitable A> inline auto TaskPromiseBase::await_transform(A& a)
+{
+  return TaskFactoryAwaiter<A&>(a, *this);
+}
+
+/// \brief Transforms rvalue awaitable factories into task-aware awaiters.
+/// \tparam A Awaitable-factory type.
+/// \param a Awaitable factory object.
+/// \return Task-aware awaiter bound to this promise.
+template <TaskFactoryAwaitable A> inline auto TaskPromiseBase::await_transform(A&& a)
+{
+  return TaskFactoryAwaiter<std::remove_reference_t<A>>(std::move(a), *this);
 }
 
 } // namespace uni20::async

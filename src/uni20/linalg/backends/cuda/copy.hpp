@@ -105,7 +105,7 @@ template <class Mapping> [[nodiscard]] bool mapping_is_contiguous(Mapping const&
   return mapping.is_unique() && mapping.is_exhaustive();
 }
 
-template <class Mdspan> [[nodiscard]] bool active_strides_are_positive(Mdspan const& span)
+template <class Mdspan> [[nodiscard]] bool active_strides_at_least(Mdspan const& span, int minimum)
 {
   for (std::size_t axis = 0; axis < std::remove_cvref_t<Mdspan>::rank(); ++axis)
   {
@@ -113,7 +113,7 @@ template <class Mdspan> [[nodiscard]] bool active_strides_are_positive(Mdspan co
   }
   for (std::size_t axis = 0; axis < std::remove_cvref_t<Mdspan>::rank(); ++axis)
   {
-    if (span.extent(axis) > 1 && span.stride(axis) <= 0) return false;
+    if (span.extent(axis) > 1 && std::cmp_less(+span.stride(axis), minimum)) return false;
   }
   return true;
 }
@@ -164,7 +164,9 @@ template <class OutputMdspan, class InputMdspan>
     }
   }
 
-  if (!active_strides_are_positive(output) || !active_strides_are_positive(input))
+  constexpr bool device_read = is_cuda_mdspan<OutputMdspan> && is_cuda_mdspan<InputMdspan> &&
+                               std::is_const_v<typename InputMdspan::element_type>;
+  if (!active_strides_at_least(output, 1) || !active_strides_at_least(input, device_read ? 0 : 1))
   {
     plan.attempt = KernelAttempt::unsupported_layout;
     return plan;

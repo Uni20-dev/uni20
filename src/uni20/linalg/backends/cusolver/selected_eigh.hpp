@@ -20,7 +20,6 @@ void execute_syevdx(MatrixDescriptor<Scalar> const& matrix, MatrixDescriptor<Sca
   auto const range = CUSOLVER_EIG_RANGE_I;
   auto const triangle = op.triangle == MatrixTriangle::Upper ? CUBLAS_FILL_MODE_UPPER : CUBLAS_FILL_MODE_LOWER;
   auto const n = matrix.rows;
-  auto const ld = matrix.leading_dimension;
   auto const il = static_cast<int>(op.indices.first + 1);
   auto const iu = static_cast<int>(op.indices.last);
   auto const pool = resources.device().capabilities().memory_pools_supported;
@@ -30,7 +29,9 @@ void execute_syevdx(MatrixDescriptor<Scalar> const& matrix, MatrixDescriptor<Sca
   auto matrix_access = matrix.data.buffer().write_synchronized_with(execution.stream());
   auto vector_access = vectors.data.buffer().write_synchronized_with(execution.stream());
   auto value_access = values.buffer().write_synchronized_with(execution.stream());
-  auto* a = offset_pointer(matrix_access.data(), matrix.data.element_offset());
+  SolverMatrix work(matrix, offset_pointer(matrix_access.data(), matrix.data.element_offset()), execution.stream());
+  auto* a = work.data();
+  auto const ld = work.ld();
   auto* z = offset_pointer(vector_access.data(), vectors.data.element_offset());
   auto* w = offset_pointer(value_access.data(), values.element_offset());
 
@@ -65,6 +66,7 @@ void execute_syevdx(MatrixDescriptor<Scalar> const& matrix, MatrixDescriptor<Sca
                                 static_cast<std::size_t>(ld) * sizeof(Scalar),
                                 static_cast<std::size_t>(n) * sizeof(Scalar), count, cudaMemcpyDeviceToDevice, stream),
               "cudaMemcpy2DAsync cuSOLVER eigenvectors", device);
+  work.copy_back();
   int info = 0;
   cuda::check(cudaMemcpyAsync(&info, device_info.data(), sizeof(info), cudaMemcpyDeviceToHost, stream),
               "cudaMemcpyAsync cuSOLVER devInfo", device);
@@ -123,7 +125,6 @@ KernelAttempt try_kernel(CusolverBackend, selected_self_adjoint_eigh_op const& o
             std::addressof(matrix_buffer) != std::addressof(value_buffer) &&
             std::addressof(vector_buffer) != std::addressof(value_buffer),
         "cuSOLVER syevdx needs distinct buffers");
-  require_descriptor_range(a->data, required_elements(*a));
   require_descriptor_range(z->data, required_elements(*z));
   require_descriptor_range(w, count);
   execute_syevdx(*a, *z, w, op);

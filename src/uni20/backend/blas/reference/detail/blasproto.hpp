@@ -31,6 +31,12 @@
 
 #include <uni20/config.hpp>
 
+#include <uni20/backend/backend.hpp>
+#include <uni20/backend/blas/threading.hpp>
+#if UNI20_BACKEND_BLIS
+#include <uni20/backend/blas/blis/operations.hpp>
+#endif
+
 #ifndef BLASCHAR
 #error "BLASCHAR must be defined before including blasproto.hpp"
 #elif !defined(BLASTYPE)
