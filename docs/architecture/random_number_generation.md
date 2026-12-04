@@ -108,7 +108,8 @@ also makes reproducible choices: reduction order, library algorithm selection
 and scheduling. Uni20 documents each of its own functions that can vary. Where a
 reasonable reproducible route exists, the documentation recommends it: an
 option, an alternative function or a different algorithm. Otherwise a caller
-who needs bitwise results uses a different approach (Uni20-dev/uni20#214).
+who needs bitwise results selects another route under the
+[project reproducibility policy](reproducibility.md).
 
 **Not offered:** bitwise identical scaled or normal values, or results, across
 builds, compilers, compiler flags, math libraries, machines, devices, rank

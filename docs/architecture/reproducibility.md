@@ -2,7 +2,8 @@
 
 A caller should be able to repeat a numerical run and obtain the same result bits on a fixed
 configuration. A configuration fixes the executable and build flags, loaded numerical libraries,
-machine and device types, rank count and storage layouts. Start with the same inputs, including
+machine and device types, rank count, storage layouts and provider environment variables such as
+`MKL_CBWR`, `OPENBLAS_NUM_THREADS` and `CUBLAS_WORKSPACE_CONFIG`. Start with the same inputs, including
 initial output values for updates. Keep scalar precision and the floating-point environment fixed
 on every participating thread. Across configurations, use the accuracy contract of the individual
 operation. Some operations have a stronger contract, such as Philox words at a fixed address.
@@ -55,7 +56,13 @@ GEMM, GEMV, batches and LAPACK factorizations inherit the linked library's arith
 provider, driver, effective thread count and instruction-set path fixed. Uni20's native wrappers
 normally request one thread. BLIS and MKL synchronous BLAS calls can request a larger budget in an
 explicitly exclusive arena. A separately linked LAPACK library controls its internal calls.
-[Host BLAS threading](https://github.com/Uni20-dev/uni20/tree/main/src/uni20/backend/blas#host-blas-threading)
+[Host BLAS threading][host-blas-threading]
+
+<!-- Doxygen 1.9 resolves a cross-page section by its explicit anchor. -->
+<!--!
+[host-blas-threading]: #host-blas-threading
+-->
+[host-blas-threading]: ../../src/uni20/backend/blas/README.md#host-blas-threading
 
 - **oneMKL.** For a covered CPU routine, use the sequential threading layer and a supported
   Conditional Numerical Reproducibility branch, for example `MKL_CBWR=COMPATIBLE` before the first
@@ -80,24 +87,37 @@ explicitly exclusive arena. A separately linked LAPACK library controls its inte
 
 #### cuBLAS
 
-Concurrent active streams can cause cuBLAS to choose different internal workspaces and
-implementations. Uni20 leases handles exclusively and rebinds them to available streams. For
-conventional CUDA 12.9 cuBLAS, use one active stream on the device, or set
-`CUBLAS_WORKSPACE_CONFIG=:4096:8` before launch. At application startup, retain the guard returned
-by `cuda::initialize({.streams_per_device = 1})` to limit the Uni20 pool. Account for other CUDA
-work in the process as well. Keep toolkit, GPU architecture and SM count fixed. Uni20 leaves the
-default atomics setting in place. An application enabling optional atomic implementations for
-affected routines gives up that guarantee. Check the conditions for the installed toolkit and math
-mode.
-[NVIDIA cuBLAS reproducibility](https://docs.nvidia.com/cuda/archive/12.9.1/cublas/index.html#results-reproducibility)
+Concurrent streams can lead cuBLAS to choose different workspaces and implementations. Uni20
+leases each handle exclusively and can bind it to a different stream on the next call. For native
+arithmetic on CUDA 12.9.1 and 13.5, keep the toolkit version, GPU architecture and SM count fixed.
+Use one active stream on the device or set `CUBLAS_WORKSPACE_CONFIG=:4096:8` before launch. To
+limit Uni20's pool to one stream, retain the guard returned by
+`cuda::initialize({.streams_per_device = 1})` and account for other CUDA work on the device.
+Uni20 retains the default atomics setting. Enabling optional atomic implementations can change
+result bits for affected routines.
+[NVIDIA cuBLAS reproducibility, CUDA 12.9.1](https://docs.nvidia.com/cuda/archive/12.9.1/cublas/index.html#results-reproducibility)
+and [CUDA 13.5](https://docs.nvidia.com/cuda/cublas/#results-reproducibility)
+
+For native FP64 GEMM on CUDA 13.5, set `CUBLAS_EMULATE_DOUBLE_PRECISION=0` before launch.
+With fixed-point emulation enabled, an allocation failure can switch the computation to
+native arithmetic even on one stream. NVIDIA's remedy is a caller-supplied buffer sized for the
+emulated operation and attached with `cublasSetWorkspace`. Uni20 currently uses the provider's
+workspace pool. CUDA 13.5 also offers `CUBLAS_GEMM_AUTOTUNE` as a GEMM Ex algorithm that
+benchmarks candidates. Uni20's typed GEMM and batched GEMM calls do not request that search.
+[NVIDIA floating-point emulation](https://docs.nvidia.com/cuda/cublas/#floating-point-emulation)
+and [GEMM algorithm selection](https://docs.nvidia.com/cuda/cublas/#cublasgemmalgo-t)
 
 #### cuSOLVERDn
 
-NVIDIA documents deterministic results by default with fixed inputs, hardware and software. Uni20
-retains that handle mode and queries workspace for the requested routine. Pin the SVD, QR or
+CUDA 12.9.1 and 13.5 document deterministic results by default for fixed inputs, hardware and
+software. Uni20 retains that handle mode and queries workspace for the requested routine. CUDA
+13.5 controls solver emulation through the cuSOLVERDn handle's math mode. Its internal cuBLAS
+handles are unaffected by the cuBLAS emulation environment variables. Pin the SVD, QR or
 eigensolver driver and its parameters. Drivers may return different signs or bases in a repeated
 subspace. `svd_gesvdr` uses a provider-owned sketch.
-[NVIDIA cuSOLVER deterministic results](https://docs.nvidia.com/cuda/archive/12.9.1/cusolver/index.html#deterministic-results)
+[NVIDIA cuSOLVER deterministic results, CUDA 12.9.1](https://docs.nvidia.com/cuda/archive/12.9.1/cusolver/index.html#deterministic-results),
+[CUDA 13.5](https://docs.nvidia.com/cuda/cusolver/#deterministic-results) and
+[cuSOLVERDn emulation](https://docs.nvidia.com/cuda/cusolver/#floating-point-emulation)
 
 #### cuTENSOR
 
@@ -135,3 +155,12 @@ permits regrouping a floating-point reduction even with the same rank count.
 
 For a two-run test that detects a changed arithmetic order, see
 [testing bitwise replay](../development/numerical_testing.md).
+
+## Open questions
+
+Should Uni20 give each cuBLAS handle a fixed workspace so native cuBLAS calls can replay
+across concurrent streams without a process-wide workspace setting? `cublasSetStream` resets
+the handle to the default workspace pool, so `HandleSlot::bind` would need to call
+`cublasSetWorkspace` after each stream binding. Each handle would retain device memory for its
+workspace until its last operation completes. The memory cost scales with the handle count.
+[NVIDIA workspace lifetime and sizing](https://docs.nvidia.com/cuda/cublas/#cublassetworkspace)

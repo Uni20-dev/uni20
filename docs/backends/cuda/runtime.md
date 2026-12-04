@@ -17,8 +17,9 @@ kernels and async lowering.
 
 cuBLAS GEMM, batched GEMM, dot and norm can give different bits when several
 streams are active. A leased handle is exclusive per call and can bind to a
-different stream on the next call. Configure one active stream or the toolkit’s
-reproducible workspace setting when those results must replay.
+different stream on the next call. For native arithmetic, configure one active
+stream or the toolkit’s reproducible workspace setting. FP64 fixed-point emulation
+on CUDA 13.5 also needs enough workspace to avoid an allocation-dependent fallback.
 [CUDA provider settings](../../architecture/reproducibility.md)
 
 ## Process-Wide Initialization
