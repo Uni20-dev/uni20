@@ -1,3 +1,4 @@
+#include "padded_matrix.hpp"
 #include <uni20/linalg/async/linear_solve.hpp>
 #include <uni20/linalg/ops/lu.hpp>
 
@@ -105,6 +106,61 @@ TYPED_TEST(CusolverSolve, ReportsRejectedPivotsAndPreservesNonfiniteInputs)
   CudaMatrix<S> empty(2, 0);
   EXPECT_TRUE(solve_inplace_with_info(da, empty).succeeded());
 }
+TYPED_TEST(CusolverSolve, BottomRightSubviewFactorsAndSolvesPreserveSurroundingStorage)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& resources = runtime.device_resources(0);
+  // Rows and columns 1 through 3 of a 4-by-4 column-major allocation.
+  Tensor<S, 1> initial(16), rhs(16);
+  std::fill_n(initial.storage().data(), 16, S{17});
+  std::fill_n(rhs.storage().data(), 16, S{19});
+  for (int j = 0; j < 3; ++j)
+    for (int i = 0; i < 3; ++i)
+    {
+      initial[5 + i + j * 4] = S(i == j ? i + 1 : 0);
+      rhs[5 + i + j * 4] = S((i + 1) * (j + 2));
+    }
+  // A pivot distinguishes the packed factors from the input.
+  std::swap(initial[5], initial[6]);
+  std::swap(initial[9], initial[10]);
+  for (int j = 0; j < 3; ++j)
+    std::swap(rhs[5 + 4 * j], rhs[6 + 4 * j]);
+  auto const backend = CusolverBackend{};
+  for (bool reuse : {true, false})
+  {
+    auto a = to_device(initial, resources), b = to_device(rhs, resources);
+    auto ad = cusolver_test::padded_square(a, 4, 5);
+    auto bd = cusolver_test::padded_square(b, 4, 5);
+    SolveInfo info;
+    if (reuse)
+    {
+      CudaTensor<std::int64_t, 1> pivots(resources, 3);
+      auto pd = pivots.mdspec();
+      LuNorms<R> norms{};
+      ASSERT_EQ(try_kernel(backend, lu_factor_op{}, ad, pd, &norms, info, SolveOptions<R>{}), KernelAttempt::success);
+      ASSERT_TRUE(info.succeeded());
+      EXPECT_EQ(norms.one, R{3});
+      auto ac = cusolver_test::padded_square(std::as_const(a), 4, 5);
+      auto pc = std::as_const(pivots).mdspec();
+      ASSERT_EQ(try_kernel(backend, lu_solve_op{}, ac, pc, bd, info), KernelAttempt::success);
+    }
+    else
+    {
+      ASSERT_EQ(try_kernel(backend, linear_solve_op{}, ad, bd, info, SolveOptions<R>{}), KernelAttempt::success);
+    }
+    ASSERT_TRUE(info.succeeded());
+    auto packed = to_host(a), x = to_host(b);
+    for (int k = 0; k < 16; ++k)
+    {
+      int i = k % 4, j = k / 4;
+      EXPECT_EQ(packed[k], i && j ? S(i == j ? i : 0) : S{17});
+      EXPECT_EQ(x[k], i && j ? S(j + 1) : S{19});
+    }
+  }
+}
+
 TEST(CusolverSolvePlacement, RejectsMixedDevicesAndSolvesOnANoncurrentDevice)
 {
   int count{};

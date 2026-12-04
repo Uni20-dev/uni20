@@ -37,15 +37,15 @@ KernelAttempt try_kernel(CusolverBackend, lu_factor_op, A& a, P& pivots,
   auto pv = pivots.data_descriptor();
   auto& ab = matrix->data.buffer();
   if (ab.device() != pv.buffer().device()) return KernelAttempt::incompatible_devices;
-  require_descriptor_range(matrix->data, required_elements(*matrix));
   require_descriptor_range(pv, matrix->rows);
   cuda::ScopedDevice guard(ab.device().ordinal());
   LuExecution<S> execution(ab.resources());
   auto const& stream = execution.stream();
   auto aw = ab.write_synchronized_with(stream);
   auto pw = pv.buffer().write_synchronized_with(stream);
-  auto* ap = aw.data() + matrix->data.element_offset();
-  int n = matrix->rows, ld = matrix->leading_dimension;
+  SolverMatrix factors(*matrix, aw.data() + matrix->data.element_offset(), stream);
+  auto* ap = factors.data();
+  int n = matrix->rows, ld = factors.ld();
   auto scale = execution.inspect(ap, n, n, ld);
   if (scale.nonfinite)
     info = {.status = SolveStatus::nonfinite_input};
@@ -64,6 +64,8 @@ KernelAttempt try_kernel(CusolverBackend, lu_factor_op, A& a, P& pivots,
     }
     info = execution.factor(ap, n, ld, pw.data() + pv.element_offset(), scale, options.relative_pivot_tolerance, false);
   }
+  factors.copy_back();
+  if (factors.staged()) stream.synchronize();
   aw.release_after_synchronization();
   pw.release_after_synchronization();
   return KernelAttempt::success;
@@ -100,8 +102,6 @@ KernelAttempt try_kernel(CusolverBackend, lu_solve_op, A& a, P& pivots, B& b, So
   auto& ab = lhs->data.buffer();
   auto& bb = rhs->data.buffer();
   if (ab.device() != bb.device() || pv.buffer().device() != bb.device()) return KernelAttempt::incompatible_devices;
-  require_descriptor_range(lhs->data, required_elements(*lhs));
-  require_descriptor_range(rhs->data, required_elements(*rhs));
   require_descriptor_range(pv, lhs->rows);
   cuda::ScopedDevice guard(bb.device().ordinal());
   LuExecution<S> execution(bb.resources());
@@ -111,12 +111,16 @@ KernelAttempt try_kernel(CusolverBackend, lu_solve_op, A& a, P& pivots, B& b, So
   std::optional<cuda::ReadAccess<S>> ar;
   if (&bb != &ab) ar.emplace(ab.read_synchronized_with(stream));
   auto* ap = (ar ? ar->data() : bw.data()) + lhs->data.element_offset();
-  auto* bp = bw.data() + rhs->data.element_offset();
-  if (execution.inspect(bp, rhs->rows, rhs->columns, rhs->leading_dimension).nonfinite)
+  SolverMatrix factors(*lhs, ap, stream);
+  SolverMatrix solution(*rhs, bw.data() + rhs->data.element_offset(), stream);
+  auto* bp = solution.data();
+  if (execution.inspect(bp, rhs->rows, rhs->columns, solution.ld()).nonfinite)
     info = {.status = SolveStatus::nonfinite_input};
   else
-    info = execution.solve(ap, lhs->rows, lhs->leading_dimension, pr.data() + pv.element_offset(), bp, rhs->columns,
-                           rhs->leading_dimension);
+    info = execution.solve(factors.data(), lhs->rows, factors.ld(), pr.data() + pv.element_offset(), bp, rhs->columns,
+                           solution.ld());
+  solution.copy_back();
+  if (solution.staged()) stream.synchronize();
   bw.release_after_synchronization();
   pr.release_after_synchronization();
   if (ar) ar->release_after_synchronization();

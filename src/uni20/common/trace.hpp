@@ -3,39 +3,15 @@
 #include <uni20/config.hpp>
 
 #include "demangle.hpp"
-#include "diagnostic_error.hpp"
 #include "floating_eq.hpp"
-#include "namedenum.hpp"
-#include "presentation.hpp"
-#include "presentation_mdspan.hpp"
-#include "presentation_stacktrace.hpp"
-#include "terminal.hpp"
 
-#include <algorithm>
 #include <atomic>
-#include <cctype>
-#include <chrono>
-#include <complex>
-#include <concepts>
-#include <coroutine>
-#include <cstdio>
-#include <exception>
-#include <fmt/chrono.h>
-#include <fmt/core.h>
-#include <functional>
-#include <map>
-#include <source_location>
+#include <cstddef>
+#include <fmt/format.h>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <type_traits>
 #include <utility>
-#include <vector>
-
-// Check for stacktrace support (C++23 and GCC 13+ or Clang+libc++)
-#if UNI20_HAS_STACKTRACE
-#include <stacktrace>
-#endif
 
 #ifndef TRACE_DISABLE
 #define TRACE_DISABLE 0

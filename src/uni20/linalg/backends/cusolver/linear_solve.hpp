@@ -146,17 +146,17 @@ KernelAttempt try_kernel(CusolverBackend, linear_solve_op, A& a, B& b, SolveInfo
   auto& ab = lhs->data.buffer();
   auto& bb = rhs->data.buffer();
   if (ab.device() != bb.device()) return KernelAttempt::incompatible_devices;
-  require_descriptor_range(lhs->data, required_elements(*lhs));
-  require_descriptor_range(rhs->data, required_elements(*rhs));
   cuda::ScopedDevice guard(ab.device().ordinal());
   LuExecution<S> execution(ab.resources());
   auto const& stream = execution.stream();
   auto aw = ab.write_synchronized_with(stream);
   std::optional<cuda::WriteAccess<S>> bw;
   if (&ab != &bb) bw.emplace(bb.write_synchronized_with(stream));
-  auto* ap = aw.data() + lhs->data.element_offset();
-  auto* bp = (bw ? bw->data() : aw.data()) + rhs->data.element_offset();
-  auto const n = lhs->rows, ld = lhs->leading_dimension, cols = rhs->columns, ldb = rhs->leading_dimension;
+  SolverMatrix factors(*lhs, aw.data() + lhs->data.element_offset(), stream);
+  auto* ap = factors.data();
+  SolverMatrix solution(*rhs, (bw ? bw->data() : aw.data()) + rhs->data.element_offset(), stream);
+  auto* bp = solution.data();
+  auto const n = lhs->rows, ld = factors.ld(), cols = rhs->columns, ldb = solution.ld();
   auto initial = execution.inspect(ap, n, n, ld);
   if (initial.nonfinite || execution.inspect(bp, n, cols, ldb).nonfinite)
     info = {.status = SolveStatus::nonfinite_input};
@@ -168,6 +168,9 @@ KernelAttempt try_kernel(CusolverBackend, linear_solve_op, A& a, B& b, SolveInfo
     info = execution.factor(ap, n, ld, pivots.data(), initial, options.relative_pivot_tolerance, true);
     if (info.succeeded()) info = execution.solve(ap, n, ld, pivots.data(), bp, cols, ldb);
   }
+  factors.copy_back();
+  solution.copy_back();
+  if (factors.staged() || solution.staged()) stream.synchronize();
   aw.release_after_synchronization();
   if (bw) bw->release_after_synchronization();
   return KernelAttempt::success;
