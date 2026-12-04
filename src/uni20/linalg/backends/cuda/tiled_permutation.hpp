@@ -5,7 +5,7 @@
  * \brief Stream-ordered tiled permutations of affine CUDA buffers.
  */
 
-#include <uni20/linalg/backends/cuda/copy.hpp>
+#include <uni20/linalg/backends/cuda/elementwise_copy.hpp>
 #include <uni20/linalg/backends/cuda/elementwise_scale.hpp>
 #include <uni20/linalg/backends/cuda/mdspec_traits.hpp>
 #include <uni20/linalg/backends/cuda/reference_job.hpp>
@@ -157,7 +157,7 @@ template <class Out, class In, class Operation> auto prepare(Out& out, In& in, O
                            (!std::has_single_bit(static_cast<unsigned>(col.extent)) || elements <= 4096);
     bool const small_tile = row.extent > 1 && std::max(col.extent, row.extent) <= 16;
     if (op.use_crossover && (short_run || small_tile) && rank <= cuda_reference::elementwise_copy_maximum_rank &&
-        cuda_reference::active_strides_are_positive(out) && cuda_reference::active_strides_are_positive(in))
+        in.mapping().is_unique())
     {
       job.attempt = KernelAttempt::unsupported_instance;
       return job;
