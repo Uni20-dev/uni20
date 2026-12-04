@@ -445,10 +445,10 @@ transform_inplace(out, linalg::axpby{alpha, beta}, a);
 
 The last form computes `alpha * a + beta * out`. With zero beta it overwrites
 the destination without reading its elements. With unit alpha as well, a
-same-type CUDA assignment copies the element bytes. With unit beta,
-`axpby` and `add_scaled` add directly to the destination using the CUDA
-reference kernel. Real-typed factors on complex tensors scale the two components
-independently. When the coefficient and element types match and the axis order
+same-type CUDA assignment copies the element bytes. On one device,
+`CudaTilingBackend` handles raw affine views, including reversed strides.
+With unit beta, `axpby` and `add_scaled` add directly to the destination.
+Real-typed factors on complex tensors scale the two components independently. When the coefficient and element types match and the axis order
 changes, cuTENSOR can fuse scaling with permutation for both real and complex tensors.
 
 See [CUDA complex arithmetic semantics](../backends/cuda/kernel_dispatch.md#complex-arithmetic-semantics)
@@ -522,8 +522,8 @@ workspaces, and Schur reordering indices.
 | `slogdet`, `slogdet_with_info` | Signed or complex-phase logarithmic determinant of a matrix or completed LU. | Matrix form factors once; factor form reduces in O(n). Singular returns phase zero and negative-infinite log magnitude. | Synchronous only. |
 | `least_squares_with_info`, `least_squares` | Full-column-rank QR fit of rectangular `A * X` to `B`. | Preserves inputs; returns an owning solution and recoverable diagnostics/residual norms, or a strict solution. See [least squares](../linalg/least_squares.md). | Synchronous only. |
 | `svd_least_squares_with_info`, `svd_least_squares` | Minimum-norm solve for tall, wide or rank-deficient matrices through GELSS. | Preserves inputs; returns rank, epsilon-based relative cutoff, residual norms and optional singular values. Nonconvergence is recoverable. | Synchronous only. |
-| `qr_factorization`, `lq_factorization` | Reduced real or complex QR or LQ using a destructive matrix workspace. | Factor outputs may resize; the matrix workspace is overwritten. | No direct wrapper; use async `qr` or `lq`. |
-| `qr(matrix)`, `lq(matrix)` | Preserve or consume a real or complex matrix and return owning reduced factors. | Preserving calls materialize column-major host work. Consuming calls use an exact column-major host tensor directly as destructive workspace and otherwise materialize. QR returns `Q: m x k`, `R: k x n`; LQ returns `L: m x k`, `Q: k x n`, where `k = min(m,n)`. | Preserving and consuming forms return two independent Async outputs. |
+| `qr_factorization`, `lq_factorization` | Reduced real or complex QR or LQ using a destructive matrix workspace. | The operation overwrites the workspace and may resize factor outputs. It replaces owning CUDA factors on another device using the workspace's `DeviceResources`. | No direct wrapper; use async `qr` or `lq`. |
+| `qr(matrix)`, `lq(matrix)` | Preserve or consume a real or complex matrix and return owning reduced factors. | Preserving calls copy the input into column-major workspace. Consuming calls reuse a canonical owning column-major tensor as workspace and copy other inputs. With cuSOLVER, CUDA inputs of real or complex `float` or `double` keep the workspace and both factors on the input device. QR returns `Q: m x k`, `R: k x n`; LQ returns `L: m x k`, `Q: k x n`, where `k = min(m,n)`. | Preserving and consuming forms return two independent Async outputs. |
 | `matrix_exponential` | Compute into a fixed rank-two output. | Caller supplies compatible output. | Implemented for Async input and output; `time` may be immediate or Async. |
 | `self_adjoint_eigh` | Destructive LAPACK-style workspace operation. | Matrix workspace is overwritten; eigenvalue output may resize. | No direct wrapper. |
 | `eigh(matrix)` | Preserving value operation returning eigenvalues and eigenvectors. | Materializes work storage and returns two owners. | Implemented; returns two independent Async outputs. |

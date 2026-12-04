@@ -113,12 +113,27 @@ void ttgt_shapes(benchmark::internal::Benchmark* b)
   BENCHMARK_CAPTURE(fn, type##_storage_default, std::type_identity<type>{}, nullptr)->Apply(ttgt_shapes)
 TTGT_CASES(ttgt_cpu, double, CpuReferenceBackend, CpuTilingBackend);
 TTGT_CASES(ttgt_cpu, cdouble, CpuReferenceBackend, CpuTilingBackend);
+#if UNI20_BACKEND_CUDA
+template <class S, class Selector> void ttgt_cuda(benchmark::State& state, std::type_identity<S>, Selector selector)
+{
+  int count = 0;
+  if (cudaGetDeviceCount(&count) != cudaSuccess || count == 0)
+  {
+    state.SkipWithError("CUDA device unavailable");
+    return;
+  }
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& streams = runtime.device_resources(0).streams();
+  ttgt_packing<S, CudaStorage>(state, selector, [&] { streams.synchronize(); });
+}
+TTGT_CASES(ttgt_cuda, double, CudaReferenceBackend, CudaTilingBackend);
+TTGT_CASES(ttgt_cuda, cdouble, CudaReferenceBackend, CudaTilingBackend);
+#endif
 #undef TTGT_CASES
 
-// omatcopy accepts rank-two packed views. This grouped-leg transpose provides
-// the direct three-way comparison at the same matrix dimensions.
+// Use the same packed transpose for the reference, tiled, and qualified BLAS copies.
 using Transpose = std::index_sequence<1, 0>;
-#if UNI20_EXACT_DOMATCOPY_T
+#if UNI20_EXACT_DMATCOPY_T && !UNI20_HAS_BLIS_COPYM
 constexpr int small_matrix = std::min(256, UNI20_OMATCOPY_MAX_EXTENT);
 constexpr int large_matrix = std::min(1024, UNI20_OMATCOPY_MAX_EXTENT);
 #else
@@ -134,8 +149,12 @@ BENCHMARK_CAPTURE(measure, matrix_tiled, CpuTilingBackend{}, Transpose{})
     ->Args({large_matrix, 1})
     ->Args({large_matrix, 4})
     ->UseRealTime();
-#if UNI20_EXACT_DOMATCOPY_T
+#if UNI20_EXACT_DMATCOPY_T
+#if UNI20_HAS_BLIS_COPYM
+BENCHMARK_CAPTURE(measure, matrix_blis_copym, BlasBackend{}, Transpose{})
+#else
 BENCHMARK_CAPTURE(measure, matrix_omatcopy, BlasBackend{}, Transpose{})
+#endif
     ->Args({small_matrix, 1})
     ->Args({large_matrix, 1})
     ->UseRealTime();

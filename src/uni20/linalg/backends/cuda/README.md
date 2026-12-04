@@ -1,4 +1,4 @@
-# CUDA Reference Linalg Backend
+# CUDA linalg kernels
 
 This directory contains generic CUDA runtime implementations of linalg
 operation tags. `CudaReferenceBackend` follows provider backends such as cuBLAS
@@ -17,7 +17,14 @@ allocation and execution. See the [GEMM dispatch contract](../../../../../docs/b
 `reduction.cu` implements the four matrix norms. See the
 [reference operation coverage](../../../../../docs/backends/cuda/kernel_dispatch.md#reference-contraction-and-matrix-operations).
 
-The `copy_op` implementation keeps runtime-copy fast paths for compatible raw
+`tiled_permutation.hpp` and `tiled_permutation.cu` implement
+`CudaTilingBackend` for same-device raw copies and weighted permutations.
+They share the host tiled backend's signed-stride axis selection. The CUDA
+kernel transposes a padded shared-memory tile when the fastest axes differ.
+It preserves object representations for a copy and uses the same stream and
+buffer completion ledger as the reference backend.
+
+The reference `copy_op` implementation keeps runtime-copy fast paths for compatible raw
 contiguous mappings. Other same-device positive-strided mappings, including
 padding and differing physical order, use the reference backend's elementwise
 CUDA kernel. An identity copy moves each element as unsigned words of its
