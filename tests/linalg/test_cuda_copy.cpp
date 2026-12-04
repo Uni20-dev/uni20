@@ -3,10 +3,12 @@
 #include <uni20/common/trace.hpp>
 #include <uni20/linalg/async.hpp>
 #include <uni20/mdspan/generated_layout.hpp>
+#include <uni20/mdspan/repeat_axis.hpp>
 #include <uni20/tensor/async.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/mdspec_tensor_view.hpp>
 #include <uni20/tensor/tensor.hpp>
+#include <uni20/tensor/transform.hpp>
 
 #include "../backend/cuda/test_cuda_stream_gate.hpp"
 
@@ -15,7 +17,9 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
+#include <cmath>
 #include <concepts>
 #include <cstdint>
 #include <cstring>
@@ -501,16 +505,18 @@ TEST(CudaCopyPlanningTest, ElementwisePlanDeclinesOppositeStrideDirections)
   EXPECT_FALSE(uni20::linalg::detail::cuda_reference::try_make_elementwise_plan(output, input, plan));
 }
 
-TEST(CudaCopyPlanningTest, NonpositiveActiveStridesDecline)
+TEST(CudaCopyPlanningTest, RepeatedInputAcceptsZeroButNotNegativeActiveStrides)
 {
-  using uni20::linalg::detail::cuda_reference::active_strides_are_positive;
+  using uni20::linalg::detail::cuda_reference::active_strides_at_least;
 
-  EXPECT_TRUE(active_strides_are_positive(StrideProbe<1>{.extents_ = {3}, .strides_ = {1}}));
-  EXPECT_FALSE(active_strides_are_positive(StrideProbe<1>{.extents_ = {3}, .strides_ = {0}}));
-  EXPECT_FALSE(active_strides_are_positive(StrideProbe<1>{.extents_ = {3}, .strides_ = {-1}}));
-  EXPECT_TRUE(active_strides_are_positive(StrideProbe<1>{.extents_ = {1}, .strides_ = {-1}}));
-  EXPECT_TRUE(active_strides_are_positive(StrideProbe<1>{.extents_ = {0}, .strides_ = {-1}}));
-  EXPECT_TRUE(active_strides_are_positive(StrideProbe<2>{.extents_ = {0, 3}, .strides_ = {1, -1}}));
+  EXPECT_TRUE(active_strides_at_least(StrideProbe<1>{.extents_ = {3}, .strides_ = {1}}, 1));
+  EXPECT_FALSE(active_strides_at_least(StrideProbe<1>{.extents_ = {3}, .strides_ = {0}}, 1));
+  EXPECT_FALSE(active_strides_at_least(StrideProbe<1>{.extents_ = {3}, .strides_ = {-1}}, 1));
+  EXPECT_TRUE(active_strides_at_least(StrideProbe<1>{.extents_ = {1}, .strides_ = {-1}}, 1));
+  EXPECT_TRUE(active_strides_at_least(StrideProbe<1>{.extents_ = {0}, .strides_ = {-1}}, 1));
+  EXPECT_TRUE(active_strides_at_least(StrideProbe<2>{.extents_ = {0, 3}, .strides_ = {1, -1}}, 1));
+  EXPECT_TRUE(active_strides_at_least(StrideProbe<1>{.extents_ = {3}, .strides_ = {0}}, 0));
+  EXPECT_FALSE(active_strides_at_least(StrideProbe<1>{.extents_ = {3}, .strides_ = {-1}}, 0));
 }
 
 TEST_F(CudaCopyTest, PageableHostRoundTripUsesExplicitTransferFunctions)
@@ -1608,4 +1614,65 @@ TEST_F(CudaCopyTest, AsyncCopyRejectsOutputInputEpochAliasing)
   EXPECT_THROW(uni20::copy(tensor, tensor), std::runtime_error);
 }
 
+TEST_F(CudaCopyTest, RepeatedReadOnlySliceCopiesBitsAndScalesIntoPaddedRows)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  Tensor<double, 1> host(14);
+  for (index_type i = 0; i < 14; ++i)
+    host[i] = i + 1;
+  host[2] = std::bit_cast<double>(UINT64_C(0x7ff0000000001234));
+  host[8] = -0.0;
+  auto storage = to_device(host, 0);
+  auto source = cuda_strided_view<1>(storage, {3}, {3}, 2);
+  auto input = uni20::detail::repeat_first_axis(std::as_const(source).mdspec(), dextents<index_type, 2>{2, 3});
+  ASSERT_EQ(input.stride(0), 0);
+  ASSERT_FALSE(input.mapping().is_unique());
+  CudaTensor<double, 1> result(runtime.device_resources(0), 15);
+  auto target = cuda_strided_view<2>(result, {2, 3}, {1, 4}, 1);
+  auto output = target.mdspec();
+  auto check = [&](auto op) {
+    fill(result, -9.);
+    dispatch_kernel(CudaReferenceBackend{}, op, output, input);
+    auto back = to_host(result);
+    for (index_type k = 0; k < 15; ++k)
+    {
+      bool active = k >= 1 && k <= 10 && (k - 1) % 4 < 2;
+      double expected = active ? host[2 + 3 * ((k - 1) / 4)] : -9.;
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(back[k]), std::bit_cast<std::uint64_t>(expected)) << k;
+    }
+  };
+  check(copy_op{});
+  check(transform_op{scale{1.}});
+  dispatch_kernel(CudaReferenceBackend{}, transform_op{scale{2.}}, output, input);
+  auto scaled = to_host(result);
+  EXPECT_EQ(scaled[5], 12.);
+  EXPECT_EQ(scaled[6], 12.);
+  EXPECT_TRUE(std::signbit(scaled[9]));
+  EXPECT_TRUE(std::signbit(scaled[10]));
+
+  using Out = decltype(output);
+  using Repeat = typename decltype(input)::layout_type;
+  using InvalidOutput = mdspec<double, typename decltype(input)::extents_type, Repeat, typename Out::accessor_type,
+                               typename Out::data_descriptor_type>;
+  InvalidOutput repeated_output{output.data_descriptor(), input.mapping(), output.accessor()};
+  EXPECT_EQ(try_kernel(CudaReferenceBackend{}, copy_op{}, repeated_output, input), KernelAttempt::unsupported_layout);
+  EXPECT_EQ(try_kernel(CudaReferenceBackend{}, transform_op{scale{2.}}, repeated_output, input),
+            KernelAttempt::unsupported_layout);
+}
+
+TEST_F(CudaCopyTest, EmptyRepeatedScalarConsumesNoStream)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  auto& device = runtime.device_resources(0);
+  CudaTensor<float, 0> scalar(device, extents<index_type>{});
+  CudaTensor<float, 1> empty(device, 0);
+  auto in = detail::repeat_first_axis(std::as_const(scalar).mdspec(), empty.extents());
+  auto out = empty.mdspec();
+  auto lease = device.streams().acquire();
+  EXPECT_EQ(linalg::try_kernel(linalg::CudaReferenceBackend{}, linalg::copy_op{}, out, in),
+            linalg::KernelAttempt::success);
+}
 } // namespace

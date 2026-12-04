@@ -386,7 +386,10 @@ void execute_batch(std::size_t size, Function&& function, BatchIsolation isolati
     scheduler->execute_batch(size, std::forward<Function>(function), isolation);
   else
     for (std::size_t index = 0; index < size; ++index)
-      std::invoke(function, index);
+    {
+      auto item_index = index;
+      std::invoke(function, item_index);
+    }
 }
 
 /// \brief Schedule a CUDA task on the currently configured global scheduler.
