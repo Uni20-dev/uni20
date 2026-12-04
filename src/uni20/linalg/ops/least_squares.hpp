@@ -7,6 +7,7 @@
 #include <uni20/linalg/backends/cpu/least_squares.hpp>
 #include <uni20/linalg/backends/lapack/least_squares.hpp>
 #if UNI20_BACKEND_CUSOLVER
+#include <uni20/linalg/backends/cuda/mdspec_traits.hpp>
 #include <uni20/linalg/backends/cusolver/least_squares.hpp>
 #endif
 #include <uni20/tensor/allocate_like.hpp>
@@ -54,7 +55,7 @@ template <KernelBackendSelector Backend, RankedTensorView<2> A, RankedTensorView
     using Accessor = typename D::accessor_type;
     if constexpr (std::same_as<uni20::detail::materialized_storage_t<Accessor>, CudaStorage> &&
                   !(std::same_as<typename D::layout_type, ColumnMajor> &&
-                    std::same_as<Accessor, cuda::CudaPointerAccessor<typename D::element_type>>))
+                    detail::cuda_reference::RawCudaAccessorTraits<Accessor>::is_raw))
       return make_tensor<ColumnMajor>(matrix);
     else
 #endif
