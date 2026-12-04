@@ -14,6 +14,7 @@
 #include <uni20/tensor/access.hpp>
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdlib>
@@ -44,21 +45,14 @@ struct Copy
 
 // The shared iteration plan has already removed singleton axes, fused axes that
 // are contiguous in both operands, and sorted by decreasing destination stride.
-template <class T, class Apply, std::size_t Rank>
-void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply apply)
+template <class T, std::size_t N, class Apply, std::size_t Rank>
+void execute(T* dst, std::array<T const*, N> sources, multi_iteration_plan<1 + N, Rank>& plan, Apply apply)
 {
   if (plan.empty()) return;
-  dst += plan.base_offsets[0];
-  src += plan.base_offsets[1];
   auto& axes = plan.dimensions;
-  if (axes.empty())
-  {
-    apply(*dst, *src);
-    return;
-  }
-
-  auto const [col, row] = uni20::detail::take_permutation_axes(axes);
-
+  std::array<std::size_t, N> widths;
+  widths.fill(sizeof(T));
+  auto const [col, row, selected] = uni20::detail::take_elementwise_axes(axes, widths);
   auto const columns = static_cast<std::size_t>(col.extent);
   auto const rows = static_cast<std::size_t>(row.extent);
   // Whole small planes avoid tile decoding on HOTRG permutations. Larger
@@ -66,7 +60,7 @@ void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply ap
   constexpr std::size_t small_plane_edge = std::clamp<std::size_t>(256 / sizeof(T), 4, 64);
   constexpr std::size_t cache_edge = std::clamp<std::size_t>(128 / sizeof(T), 4, 64);
   auto const edge = std::max(columns, rows) <= small_plane_edge ? small_plane_edge : cache_edge;
-  constexpr std::size_t grain = std::max<std::size_t>(1, 65536 / (2 * sizeof(T)));
+  constexpr std::size_t grain = std::max<std::size_t>(1, 65536 / ((1 + N) * sizeof(T)));
   auto const width = row.extent == 1 ? grain : edge;
   auto const col_tiles = 1 + (columns - 1) / width;
   auto const row_tiles = 1 + (rows - 1) / edge;
@@ -82,35 +76,37 @@ void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply ap
       auto const x = (tile % col_tiles) * width;
       auto const y = ((tile / col_tiles) % row_tiles) * edge;
       auto plane = tile / col_tiles / row_tiles;
-      std::ptrdiff_t d = std::ptrdiff_t(x) * col.strides[0] + std::ptrdiff_t(y) * row.strides[0];
-      std::ptrdiff_t s = std::ptrdiff_t(x) * col.strides[1] + std::ptrdiff_t(y) * row.strides[1];
+      auto offsets = plan.base_offsets;
+      for (std::size_t op = 0; op <= N; ++op)
+        offsets[op] += std::ptrdiff_t(x) * col.strides[op] + std::ptrdiff_t(y) * row.strides[op];
       for (auto axis = axes.end(); axis != axes.begin();)
       {
         --axis;
         auto const extent = static_cast<std::size_t>(axis->extent);
         auto const index = static_cast<std::ptrdiff_t>(plane % extent);
-        d += index * axis->strides[0];
-        s += index * axis->strides[1];
+        for (std::size_t op = 0; op <= N; ++op)
+          offsets[op] += index * axis->strides[op];
         plane /= extent;
       }
       auto const n = std::min(width, columns - x);
       for (std::size_t i = 0; i < std::min(edge, rows - y); ++i)
       {
-        auto* out = dst + (d + std::ptrdiff_t(i) * row.strides[0]);
-        auto const* in = src + (s + std::ptrdiff_t(i) * row.strides[1]);
-        if (col.strides[0] == 1 && col.strides[1] == 1)
-        {
-          if constexpr (std::same_as<Apply, Copy> && std::is_trivially_copyable_v<T>)
-            std::memmove(out, in, n * sizeof(T));
-          else
-            for (std::size_t j = 0; j < n; ++j)
-              apply(out[j], in[j]);
-        }
-        else
-        {
+        auto* out = dst + offsets[0];
+        [&]<std::size_t... K>(std::index_sequence<K...>) {
+          if constexpr (N == 1 && std::same_as<Apply, Copy> && std::is_trivially_copyable_v<T>)
+          {
+            if (col.strides[0] == 1 && col.strides[1] == 1)
+            {
+              std::memmove(out, sources[0] + offsets[1], n * sizeof(T));
+              return;
+            }
+          }
           for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(n); ++j)
-            apply(out[j * col.strides[0]], in[j * col.strides[1]]);
-        }
+            apply(out[j * col.strides[0]], sources[K][offsets[1 + K] + j * col.strides[1 + K]]...);
+        }(std::make_index_sequence<N>{});
+        if (i + 1 < std::min(edge, rows - y))
+          for (std::size_t op = 0; op <= N; ++op)
+            offsets[op] += row.strides[op];
       }
     }
   };
@@ -135,17 +131,27 @@ concept TiledOperands =
       { output.mapping().is_unique() } -> std::convertible_to<bool>;
     };
 
-template <class Out, class In, class Apply> KernelAttempt permute(Out& out, In& in, Apply apply)
+template <class Apply, class Out, class... In> KernelAttempt transform(Apply apply, Out& out, In&... in)
 {
   auto output_access = acquire_host_write_access_sync(out);
-  auto input_access = acquire_host_read_access_sync(in);
+  auto input_accesses = std::tuple{acquire_host_read_access_sync(in)...};
   auto output = output_access.mdspan();
-  auto input = input_access.mdspan();
   if (!output.mapping().is_unique()) return KernelAttempt::unsupported_layout;
-  auto plan = make_multi_iteration_plan(std::tuple{output.mapping(), input.mapping()});
-  if (!plan.representable) return KernelAttempt::unsupported_layout;
-  execute(output.data_handle(), input.data_handle(), plan, apply);
-  return KernelAttempt::success;
+  return std::apply(
+      [&](auto&... access) {
+        auto plan = make_multi_iteration_plan(std::tuple{output.mapping(), access.mdspan().mapping()...});
+        if (!plan.representable) return KernelAttempt::unsupported_layout;
+        using T = typename decltype(output)::value_type;
+        execute(output.data_handle(), std::array<T const*, sizeof...(In)>{access.mdspan().data_handle()...}, plan,
+                apply);
+        return KernelAttempt::success;
+      },
+      input_accesses);
+}
+
+template <class Out, class In, class Apply> KernelAttempt permute(Out& out, In& in, Apply apply)
+{
+  return transform(apply, out, in);
 }
 
 template <class Out, class In, class F> KernelAttempt scaled(Out& out, In& in, F const& alpha)
@@ -155,6 +161,28 @@ template <class Out, class In, class F> KernelAttempt scaled(Out& out, In& in, F
   return permute(out, in, [&](auto& dst, auto const& src) { dst = multiply(src); });
 }
 } // namespace tiled_detail
+
+// A closed set of pure element functions may run concurrently in disjoint tiles.
+template <class F, class Out, class... In>
+  requires(tiled_detail::TiledOperands<Out, In> && ...) &&
+          (((std::same_as<F, negate> || std::same_as<F, square> || std::same_as<F, reciprocal>) &&
+            sizeof...(In) == 1) ||
+           ((std::same_as<F, add> || std::same_as<F, subtract> || std::same_as<F, multiply> ||
+             std::same_as<F, divide>) &&
+            sizeof...(In) == 2) ||
+           (std::same_as<F, multiply_add> && sizeof...(In) == 3)) &&
+          requires(F f, typename host_write_mdspan_t<Out>::value_type& dst,
+                   typename host_read_mdspan_t<In>::value_type const&... v) { dst = f(v...); }
+consteval auto kernel_accepts_types(CpuTilingBackend, transform_op<F> const&, Out&, In&...)
+{
+  return kernel_types_maybe;
+}
+
+template <class F, class Out, class... In>
+KernelAttempt try_kernel(CpuTilingBackend, transform_op<F> const& op, Out& out, In&... in)
+{
+  return tiled_detail::transform([&](auto& dst, auto const&... v) { dst = op.function(v...); }, out, in...);
+}
 
 /// \brief Accept bit-preserving copies between affine host views of the same element type.
 template <class Out, class In>

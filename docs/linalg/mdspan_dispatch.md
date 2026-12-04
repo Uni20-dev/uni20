@@ -957,11 +957,14 @@ The output mapping must be unique. Custom accessors keep their indexed
 semantics through the reference backend.
 
 The shared iteration plan accounts for each view's origin, normalizes reversed
-output strides, and merges axes contiguous in both operands. The tiled kernel
-chooses each operand's smallest absolute stride. A shared fast axis produces
-linear runs. Different fast axes form a rectangular transpose tile. Remaining
-axes run from largest destination stride to smallest. Large permutations run
-as isolated batches in the current scheduler after both host leases are ready.
+output strides, and coalesces axes only when every operand allows it. The same executor runs
+copies, unary negate/square/reciprocal, binary arithmetic and three-input
+multiply-add. It chooses the fastest output axis. When all inputs share it,
+the executor processes linear runs. Otherwise it tiles that axis against the
+fastest axis of the widest mismatched input. Equal element widths select the
+first mismatched input. Each remaining operand keeps its own strides.
+Outer axes retain decreasing destination-stride order. Large jobs run in
+isolated batches in the current scheduler after the host leases are ready.
 
 The copy operation preserves the object representation of trivially copyable
 elements, including signaling NaNs and signed zero. Owning MPFR and MPC

@@ -4,6 +4,7 @@
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/mdspan/layout_signed_stride.hpp>
 #include <uni20/tensor/copy.hpp>
+#include <uni20/tensor/permute.hpp>
 #include <uni20/tensor/transform.hpp>
 
 #include <gtest/gtest.h>
@@ -237,5 +238,47 @@ TEST(TiledPermutation, RealFactorsAndUnitBetaOnComplexData)
   using Out = decltype(b.mdspan());
   static_assert(probe_dispatch_kernel_types<CpuTilingBackend, copy_op, Out, decltype(conjugated)>() ==
                 KernelTypeAcceptance::no);
+}
+TEST(TiledElementwise, WidestMismatchedInputSelectsRowAndStableTiesChooseFirst)
+{
+  static_vector<extent_strides<4>, 3> axes;
+  axes.emplace_back(3, std::array<std::ptrdiff_t, 4>{24, 1, 9, 24});
+  axes.emplace_back(4, std::array<std::ptrdiff_t, 4>{6, 3, 1, 6});
+  axes.emplace_back(6, std::array<std::ptrdiff_t, 4>{1, 12, 4, 1});
+  auto choose = [&](std::array<std::size_t, 3> bytes) {
+    auto remaining = axes;
+    auto result = uni20::detail::take_elementwise_axes(remaining, bytes);
+    EXPECT_EQ(remaining.size(), 1U);
+    EXPECT_EQ(result.column.extent, 6);
+    return result;
+  };
+  auto second = choose({4, 8, 16});
+  EXPECT_EQ(second.input, 1U);
+  EXPECT_EQ(second.row.extent, 4);
+  auto tie = choose({8, 8, 16});
+  EXPECT_EQ(tie.input, 0U);
+  EXPECT_EQ(tie.row.extent, 3);
+  auto aligned = axes;
+  for (auto& axis : aligned)
+    axis.strides.fill(axis.strides[0]);
+  EXPECT_EQ(uni20::detail::take_elementwise_axes(aligned, std::array<std::size_t, 3>{4, 8, 16}).row.extent, 1);
+}
+
+TEST(TiledElementwise, MultiplyAddMapsAllInputsOnPartialTiles)
+{
+  constexpr index_type n = 37;
+  Tensor<double, 3> x(n, n, n), y(n, n, n), out(n, n, n);
+  for (index_type i = 0; i < n; ++i)
+    for (index_type j = 0; j < n; ++j)
+      for (index_type k = 0; k < n; ++k)
+      {
+        x[i, j, k] = i - 3 * j + 5 * k;
+        y[i, j, k] = 7 * i + 2 * j - k;
+      }
+  assign_transform(CpuTilingBackend{}, out, multiply_add{}, x, permute<1, 2, 0>(y), permute<2, 0, 1>(x));
+  for (index_type i = 0; i < n; ++i)
+    for (index_type j = 0; j < n; ++j)
+      for (index_type k = 0; k < n; ++k)
+        ASSERT_EQ((out[i, j, k]), (x[i, j, k] * y[k, i, j] + x[j, k, i]));
 }
 } // namespace

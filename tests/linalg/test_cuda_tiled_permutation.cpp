@@ -1,5 +1,6 @@
 #include <uni20/mdspan/layout_signed_stride.hpp>
 #include <uni20/tensor/copy.hpp>
+#include <uni20/tensor/permute.hpp>
 #include <uni20/tensor/transform.hpp>
 
 #include <gtest/gtest.h>
@@ -162,5 +163,39 @@ TYPED_TEST(CudaTiledPermutation, RankZeroAndZeroExtent)
   copy(CudaTilingBackend{}, target, view);
   assign_transform(CudaTilingBackend{}, target, scale{make_real_t<S>{2}}, view);
   EXPECT_EQ(target.size(), 0U);
+}
+TYPED_TEST(CudaTiledPermutation, MultiplyAddStagesOneOfTwoMismatchedInputs)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  constexpr index_type n = 37;
+  Tensor<S, 3> a(n, n, n), b(n, n, n);
+  for (index_type i = 0; i < n; ++i)
+    for (index_type j = 0; j < n; ++j)
+      for (index_type k = 0; k < n; ++k)
+      {
+        if constexpr (Complex<S>)
+        {
+          a[i, j, k] = S{R(i - j), R(k)};
+          b[i, j, k] = S{R(k - j), R(i)};
+        }
+        else
+        {
+          a[i, j, k] = S(i - j + 2 * k);
+          b[i, j, k] = S(3 * k - j + i);
+        }
+      }
+  auto x = to_device(a, 0), y = to_device(b, 0);
+  CudaTensor<S, 3> out(runtime.device_resources(0), n, n, n);
+  assign_transform(CudaTilingBackend{}, out, multiply_add{}, x, permute<1, 2, 0>(y), permute<2, 0, 1>(x));
+  auto got = to_host(out);
+  for (index_type i = 0; i < n; ++i)
+    for (index_type j = 0; j < n; ++j)
+      for (index_type k = 0; k < n; ++k)
+        ASSERT_EQ((got[i, j, k]), (a[i, j, k] * b[k, i, j] + a[j, k, i]));
+  assign_transform(CudaTilingBackend{}, out, multiply_add{}, x, x, y);
+  got = to_host(out);
+  EXPECT_EQ((got[1, 3, 5]), (a[1, 3, 5] * a[1, 3, 5] + b[1, 3, 5]));
 }
 } // namespace

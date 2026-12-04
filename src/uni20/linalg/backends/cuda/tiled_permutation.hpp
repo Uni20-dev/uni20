@@ -10,6 +10,7 @@
 #include <uni20/linalg/backends/cuda/mdspec_traits.hpp>
 #include <uni20/linalg/backends/cuda/reference_job.hpp>
 #include <uni20/linalg/backends/cuda/tiled_permutation_kernel.hpp>
+#include <uni20/linalg/backends/cuda/transform.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -95,6 +96,30 @@ template <class S, class Operation> struct Job : cuda_reference::ReferenceJob
     }
 };
 
+template <bool UseLinearKernel = false, std::size_t N, std::size_t Rank>
+bool lower_tile_planes(multi_iteration_plan<N, Rank>& compact, std::array<std::size_t, N - 1> widths,
+                       uni20::detail::ElementwiseTileAxes<N>& axes,
+                       cuda_reference::LoweredStridedElementwisePlan<N, outer_rank>& outer)
+{
+  if (!compact.representable) return false;
+  if (!compact.empty())
+  {
+    axes = uni20::detail::take_elementwise_axes(compact.dimensions, widths);
+    if constexpr (UseLinearKernel)
+    {
+      if (axes.row.extent == 1)
+      {
+        if (axes.column.extent > 1) compact.dimensions.push_back(axes.column);
+        return cuda_reference::try_lower_strided_elementwise_plan<outer_rank>(compact, outer);
+      }
+    }
+    // Preserve full reachable ranges for index-width selection after removing the two tile axes.
+    compact.element_count /= axes.column.extent;
+    compact.element_count /= axes.row.extent;
+  }
+  return cuda_reference::try_lower_strided_elementwise_plan<outer_rank, true>(compact, outer);
+}
+
 template <class Out, class In, class Operation> auto prepare(Out& out, In& in, Operation op)
 {
   Job<typename Out::value_type, Operation> job{};
@@ -112,13 +137,7 @@ template <class Out, class In, class Operation> auto prepare(Out& out, In& in, O
     job.attempt = KernelAttempt::unsupported_layout;
     return job;
   }
-  auto [col, row] = uni20::detail::take_permutation_axes(compact.dimensions);
-  job.axes = {col.extent, row.extent, col.strides[0], col.strides[1], row.strides[0], row.strides[1]};
-  // Only the outer planes are decoded by the elementwise plan. Preserve the
-  // original reachable offsets when selecting its 32- or 64-bit representation.
-  compact.element_count /= col.extent;
-  compact.element_count /= row.extent;
-  if (!cuda_reference::try_lower_strided_elementwise_plan<outer_rank, true>(compact, job.outer))
+  if (!lower_tile_planes(compact, std::array{sizeof(typename In::value_type)}, job.axes, job.outer))
   {
     job.attempt = KernelAttempt::unsupported_layout;
     return job;
@@ -139,10 +158,59 @@ template <class Out, class In, class Operation> auto prepare(Out& out, In& in, O
   job.resources = &job.output->resources();
   return job;
 }
+template <std::size_t N> struct TiledTraversal
+{
+    uni20::detail::ElementwiseTileAxes<N> axes;
+    cuda_reference::LoweredStridedElementwisePlan<N, outer_rank> outer;
+    std::size_t element_count() const
+    {
+      return axes.row.extent == 1 ? outer.element_count()
+                                  : outer.element_count() * axes.column.extent * axes.row.extent;
+    }
+};
+
+template <std::size_t MaximumRank, class Out, class... In>
+bool try_make_elementwise_transform_plan(Out const& out, TiledTraversal<1 + sizeof...(In)>& traversal, In const&... in)
+{
+  auto compact = make_multi_iteration_plan(std::tuple{out.mapping(), in.mapping()...});
+  return lower_tile_planes<true>(compact, std::array{sizeof(typename In::value_type)...}, traversal.axes,
+                                 traversal.outer);
+}
+
 } // namespace uni20::linalg::detail::cuda_tiling
 
 namespace uni20::linalg
 {
+/// \brief Select the shared CUDA tile traversal for registered affine arithmetic.
+template <class F, class Out, class... In>
+  requires detail::cuda_reference::RawCudaOverwriteMdspecs<Out, In...> &&
+           detail::cuda_reference::supports_elementwise_arithmetic<typename Out::value_type> &&
+           ((detail::cuda_reference::RegisteredStatelessUnary<F> && sizeof...(In) == 1) ||
+            (detail::cuda_reference::RegisteredStatelessBinary<F> && sizeof...(In) == 2) ||
+            (std::same_as<F, multiply_add> && sizeof...(In) == 3))
+consteval auto kernel_accepts_types(CudaTilingBackend, transform_op<F> const&, Out&, In&...)
+{
+  return kernel_types_maybe;
+}
+
+template <class F, class Out, class... In>
+KernelAttempt try_kernel(CudaTilingBackend, transform_op<F> const& op, Out& out, In&... in)
+{
+  using namespace detail::cuda_reference;
+  using S = typename Out::value_type;
+  using Traversal = detail::cuda_tiling::TiledTraversal<1 + sizeof...(In)>;
+  auto plan = prepare_overwrite_transform(
+      OverwriteTransformPlan<S, sizeof...(In), elementwise_arithmetic_maximum_rank, Traversal>{}, out, in...);
+  if (!kernel_attempt_succeeded(plan.attempt) || !plan.has_work) return plan.attempt;
+  auto const& traversal = plan.elementwise_plan;
+  execute_overwrite_transform(plan, [&](S* dst, auto const& src, cudaStream_t stream, int device) {
+    traversal.outer.visit([&](auto const& outer) {
+      detail::cuda_tiling::enqueue_transform(dst, src, op.function, traversal.axes, outer, stream, device);
+    });
+  });
+  return KernelAttempt::success;
+}
+
 /// \brief Accept byte-preserving copies between same-type affine CUDA views.
 template <class Out, class In>
   requires detail::cuda_tiling::TileOperands<Out, In> &&
