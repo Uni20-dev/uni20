@@ -122,7 +122,7 @@ template <class S, class Selector> void ttgt_cuda(benchmark::State& state, std::
     state.SkipWithError("CUDA device unavailable");
     return;
   }
-  auto runtime = cuda::initialize({.device_ordinals = {0}});
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
   auto& streams = runtime.device_resources(0).streams();
   ttgt_packing<S, CudaStorage>(state, selector, [&] { streams.synchronize(); });
 }
