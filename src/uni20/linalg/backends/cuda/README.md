@@ -110,11 +110,27 @@ eight compact axes per launch, using 32- or 64-bit indices as required;
 the existing host slice loop handles additional compact axes.
 
 The kernels publish stream completion through the same buffer ledgers as the
-runtime copy path. The reference elementwise kernels decline
-nonpositive strides on active axes for nontrivial work.
-Distinct-offset views into one CUDA buffer use a single exclusive access and
-rely on the C++ copy precondition that the operands do not destructively
-overlap. Nontrivial same-offset transformations decline.
+runtime copy path.
+
+For forward affine arithmetic, each input of type `cfloat` or `cdouble` may
+use the conjugating wrapper around the CUDA pointer accessor. The compiled
+kernel observes each input independently, including repeated views of the
+same buffer with different conjugations. Scale, add-scaled and axpby retain
+their factors. Stores use the writable CUDA pointer accessor's complex proxy.
+Blocked matrix execution uses raw inputs.
+
+### Aliases and allocation access
+
+| Operands | CUDA behavior |
+|---|---|
+| Repeated inputs with any supported offsets | One shared read guard per distinct input buffer. |
+| Input and output in one buffer at different offsets | The caller guarantees disjoint views. Both pointers use the output's single write guard. |
+| Nonempty transform with a separate input at the output's offset | Declines before acquiring a stream or buffer access, including unit scale and explicit updates with a separate same-offset input. |
+| Exact update of the destination | Use `transform_inplace`. Its function receives the previous destination value through the write guard. |
+| Exact runtime identity copy | Succeeds without a transfer when both descriptors represent the same contiguous element order. |
+
+A single stream completion is published to the guards used by the arithmetic
+launch. Empty operations have no elements to alias and need no device work.
 
 ## Non-affine matrix transforms
 

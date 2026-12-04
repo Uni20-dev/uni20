@@ -562,11 +562,17 @@ access and rely on the C++ copy precondition that the operands do not
 destructively overlap. A nontrivial same-offset transformation is proven to
 overlap and declines.
 
-The plan and overwrite executor are arity-generic. Current compiled
-instantiations cover one-input copy, unary arithmetic, and scale plus binary
-arithmetic. Unary update, ternary, and further fixed-arity operations should
-build on the same plan rather than introducing operation-specific layout
-algorithms.
+The affine arithmetic executor accepts unary negate, square, reciprocal and
+scale, binary add, subtract, multiply and divide, and ternary multiply-add.
+Update forms include in-place scale, binary arithmetic, add-scaled and axpby.
+Each complex input can independently lower a conjugating CUDA view to a
+conjugated device load. The output uses the writable pointer accessor.
+Different-offset views into the destination buffer carry a disjointness
+precondition. An arithmetic transform declines a separate nonempty input at
+the destination offset, including unit scale. Use `transform_inplace` to read
+and update the destination through its one write guard. Repeated input-only
+buffers each supply one read guard. See the
+[CUDA alias contract](../../../src/uni20/linalg/backends/cuda/README.md#aliases-and-allocation-access).
 
 Device-callability alone cannot make an arbitrary external accessor available
 to a precompiled library kernel. Generalization requires either a typed

@@ -137,11 +137,6 @@ template <class Out, class In, class Operation> auto prepare(Out& out, In& in, O
     job.attempt = KernelAttempt::unsupported_layout;
     return job;
   }
-  if (!lower_tile_planes(compact, std::array{sizeof(typename In::value_type)}, job.axes, job.outer))
-  {
-    job.attempt = KernelAttempt::unsupported_layout;
-    return job;
-  }
   auto dest = out.data_descriptor();
   auto source = in.data_descriptor();
   job.output = &dest.buffer();
@@ -155,6 +150,23 @@ template <class Out, class In, class Operation> auto prepare(Out& out, In& in, O
   job.input_offset = source.element_offset();
   uni20::detail::validate_cuda_mapping_range(out.mapping().required_span_size(), job.output_offset, job.output->size());
   uni20::detail::validate_cuda_mapping_range(in.mapping().required_span_size(), job.input_offset, job.input->size());
+  if (job.output == job.input && job.output_offset == job.input_offset)
+  {
+    if constexpr (std::same_as<Operation, Copy>)
+    {
+      // The raw copy is an identity exactly when all logical coordinates address the same slot.
+      if (compact.base_offsets[0] == compact.base_offsets[1] &&
+          std::ranges::all_of(compact.dimensions, [](auto const& axis) { return axis.strides[0] == axis.strides[1]; }))
+        return job;
+    }
+    job.attempt = KernelAttempt::unsupported_instance;
+    return job;
+  }
+  if (!lower_tile_planes(compact, std::array{sizeof(typename In::value_type)}, job.axes, job.outer))
+  {
+    job.attempt = KernelAttempt::unsupported_layout;
+    return job;
+  }
   job.resources = &job.output->resources();
   return job;
 }
@@ -183,11 +195,12 @@ namespace uni20::linalg
 {
 /// \brief Select the shared CUDA tile traversal for registered affine arithmetic.
 template <class F, class Out, class... In>
-  requires detail::cuda_reference::RawCudaOverwriteMdspecs<Out, In...> &&
-           detail::cuda_reference::supports_elementwise_arithmetic<typename Out::value_type> &&
-           ((detail::cuda_reference::RegisteredStatelessUnary<F> && sizeof...(In) == 1) ||
-            (detail::cuda_reference::RegisteredStatelessBinary<F> && sizeof...(In) == 2) ||
-            (std::same_as<F, multiply_add> && sizeof...(In) == 3))
+  requires(detail::cuda_reference::RawCudaOverwriteBuffers<Out, In...> &&
+           detail::cuda_reference::ElementwiseLayout<Out> && (detail::cuda_reference::ElementwiseLayout<In> && ...)) &&
+          detail::cuda_reference::supports_elementwise_arithmetic<typename Out::value_type> &&
+          ((detail::cuda_reference::RegisteredStatelessUnary<F> && sizeof...(In) == 1) ||
+           (detail::cuda_reference::RegisteredStatelessBinary<F> && sizeof...(In) == 2) ||
+           (std::same_as<F, multiply_add> && sizeof...(In) == 3))
 consteval auto kernel_accepts_types(CudaTilingBackend, transform_op<F> const&, Out&, In&...)
 {
   return kernel_types_maybe;

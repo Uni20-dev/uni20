@@ -42,54 +42,63 @@ concept ElementwiseLayout =
     uni20::StridedMdspecLike<Spec> ||
     (std::remove_cvref_t<Spec>::rank() == 0 && std::integral<typename std::remove_cvref_t<Spec>::offset_type>);
 
+template <class S>
+concept ArithmeticCudaInput =
+    is_raw_const_cuda_mdspec<S> || (is_conjugated_cuda_mdspan<S> && (std::same_as<transform_scalar_t<S>, cfloat> ||
+                                                                     std::same_as<transform_scalar_t<S>, cdouble>));
+
 template <class OutputMdspec, class... InputMdspecs>
-concept RawCudaOverwriteBuffers =
+concept ArithmeticCudaBuffers =
     uni20::MutableMdspecLike<OutputMdspec> && (uni20::MdspecLike<InputMdspecs> && ...) &&
-    is_raw_mutable_cuda_mdspec<OutputMdspec> && (is_raw_const_cuda_mdspec<InputMdspecs> && ...) &&
+    is_raw_mutable_cuda_mdspec<OutputMdspec> && (ArithmeticCudaInput<InputMdspecs> && ...) &&
     uni20::detail::StorageSpanMapping<typename std::remove_cvref_t<OutputMdspec>::mapping_type> &&
     (uni20::detail::StorageSpanMapping<typename std::remove_cvref_t<InputMdspecs>::mapping_type> && ...) &&
     ((std::remove_cvref_t<OutputMdspec>::rank() == std::remove_cvref_t<InputMdspecs>::rank()) && ...) &&
     (std::same_as<transform_scalar_t<OutputMdspec>, transform_scalar_t<InputMdspecs>> && ...);
 
 template <class Out, class... In>
-concept RawCudaOverwriteMdspecs =
-    RawCudaOverwriteBuffers<Out, In...> && ElementwiseLayout<Out> && (ElementwiseLayout<In> && ...);
+concept RawCudaOverwriteBuffers = ArithmeticCudaBuffers<Out, In...> && (is_raw_const_cuda_mdspec<In> && ...);
+
+template <class Out, class... In>
+concept AffineArithmeticOperands =
+    ArithmeticCudaBuffers<Out, In...> && ElementwiseLayout<Out> && (ElementwiseLayout<In> && ...);
+
 template <class Out, class... In>
 concept CoordinateOperands = RawCudaOverwriteBuffers<Out, In...> && CoordinateMatrices<Out, In...> &&
                              supports_elementwise_arithmetic<transform_scalar_t<Out>>;
 
 template <class OutputMdspec, class Value>
-concept SupportedFillMdspec = RawCudaOverwriteMdspecs<OutputMdspec> &&
+concept SupportedFillMdspec = AffineArithmeticOperands<OutputMdspec> &&
                               std::same_as<transform_scalar_t<OutputMdspec>, std::remove_cvref_t<Value>> &&
                               supports_elementwise_arithmetic<transform_scalar_t<OutputMdspec>>;
 
 template <class OutputMdspec, class InputMdspec, class Function>
 concept SupportedStatelessUnaryMdspecs =
-    RawCudaOverwriteMdspecs<OutputMdspec, InputMdspec> && RegisteredStatelessUnary<Function> &&
+    AffineArithmeticOperands<OutputMdspec, InputMdspec> && RegisteredStatelessUnary<Function> &&
     supports_elementwise_arithmetic<transform_scalar_t<OutputMdspec>>;
 
 template <class OutputMdspec, class InputMdspec, class Factor>
 concept SupportedScaleMdspecs =
-    RawCudaOverwriteMdspecs<OutputMdspec, InputMdspec> &&
+    AffineArithmeticOperands<OutputMdspec, InputMdspec> &&
     supports_elementwise_scale<transform_scalar_t<OutputMdspec>, std::remove_cvref_t<Factor>>;
 
 template <class OutputMdspec, class LhsMdspec, class RhsMdspec, class Function>
-concept SupportedBinaryMdspecs = RawCudaOverwriteMdspecs<OutputMdspec, LhsMdspec, RhsMdspec> &&
+concept SupportedBinaryMdspecs = AffineArithmeticOperands<OutputMdspec, LhsMdspec, RhsMdspec> &&
                                  CompiledBinaryTransform<Function, transform_scalar_t<OutputMdspec>>;
 
 template <class OutputMdspec, class Factor>
 concept SupportedInplaceScaleMdspec =
-    RawCudaOverwriteMdspecs<OutputMdspec> &&
+    AffineArithmeticOperands<OutputMdspec> &&
     supports_elementwise_scale<transform_scalar_t<OutputMdspec>, std::remove_cvref_t<Factor>>;
 
 template <class OutputMdspec, class InputMdspec, class Function>
 concept SupportedInplaceStatelessBinaryMdspecs =
-    RawCudaOverwriteMdspecs<OutputMdspec, InputMdspec> && RegisteredStatelessBinary<Function> &&
+    AffineArithmeticOperands<OutputMdspec, InputMdspec> && RegisteredStatelessBinary<Function> &&
     supports_elementwise_arithmetic<transform_scalar_t<OutputMdspec>>;
 
 template <class OutputMdspec, class InputMdspec, class Factor>
 concept SupportedAddScaledMdspecs =
-    RawCudaOverwriteMdspecs<OutputMdspec, InputMdspec> &&
+    AffineArithmeticOperands<OutputMdspec, InputMdspec> &&
     supports_elementwise_scale<transform_scalar_t<OutputMdspec>, std::remove_cvref_t<Factor>>;
 
 template <class Scalar, std::size_t InputCount, std::size_t MaximumRank,
@@ -159,7 +168,7 @@ template <class Mdspec> [[nodiscard]] auto required_span_size(Mdspec const& mdsp
 }
 
 template <class Plan, class OutputMdspec, class... InputMdspecs>
-  requires RawCudaOverwriteBuffers<OutputMdspec, InputMdspecs...> && (Plan::input_count == sizeof...(InputMdspecs))
+  requires ArithmeticCudaBuffers<OutputMdspec, InputMdspecs...> && (Plan::input_count == sizeof...(InputMdspecs))
 [[nodiscard]] auto prepare_overwrite_transform(Plan plan, OutputMdspec& output, InputMdspecs&... inputs)
 {
   using output_type = std::remove_cvref_t<OutputMdspec>;
@@ -313,9 +322,35 @@ template <class Function, class OutputMdspec, class LhsMdspec, class RhsMdspec>
   return prepare_overwrite_transform(BinaryArithmeticPlan<scalar_type>{}, output, lhs, rhs);
 }
 
+// Hold one guard per distinct buffer through submission and completion publication.
+template <class Buffer, std::size_t N, class Write, class Read, class Submit>
+void with_transform_buffer_access(Buffer& output, std::array<Buffer const*, N> const& inputs, Write write, Read read,
+                                  Submit submit)
+{
+  auto writer = write(output);
+  std::array<std::optional<std::invoke_result_t<Read, Buffer const&>>, N> readers;
+  using scalar_type = std::remove_pointer_t<decltype(writer.data())>;
+  std::array<scalar_type const*, N> bases{};
+  for (std::size_t i = 0; i < N; ++i)
+  {
+    if (inputs[i] == std::addressof(output))
+    {
+      bases[i] = writer.data();
+      continue;
+    }
+    std::size_t prior = 0;
+    while (prior < i && inputs[prior] != inputs[i])
+      ++prior;
+    if (prior == i)
+      bases[i] = readers[i].emplace(read(*inputs[i])).data();
+    else
+      bases[i] = bases[prior];
+  }
+  submit(writer, readers, bases);
+}
+
 template <class Plan, class Launch> void execute_overwrite_transform(Plan const& plan, Launch&& launch)
 {
-  using scalar_type = typename Plan::scalar_type;
   CHECK(kernel_attempt_succeeded(plan.attempt));
   if (!plan.has_work) return;
   CHECK(plan.output_buffer != nullptr);
@@ -327,42 +362,18 @@ template <class Plan, class Launch> void execute_overwrite_transform(Plan const&
   CHECK_EQUAL(stream.device(), device);
   uni20::cuda::ScopedDevice guard(device);
 
-  auto output_access = plan.output_buffer->write_synchronized_with(stream);
-  auto* output = output_access.data() + plan.output_offset;
-  std::array<std::optional<uni20::cuda::ReadAccess<scalar_type>>, Plan::input_count> input_accesses;
-  std::array<scalar_type const*, Plan::input_count> input_data{};
-
-  for (std::size_t input = 0; input < Plan::input_count; ++input)
-  {
-    auto const* input_buffer = plan.input_buffers[input];
-    if (input_buffer == plan.output_buffer)
-    {
-      input_data[input] = output_access.data() + plan.input_offsets[input];
-      continue;
-    }
-
-    std::size_t prior = 0;
-    for (; prior < input; ++prior)
-      if (plan.input_buffers[prior] == input_buffer) break;
-
-    if (prior == input)
-    {
-      input_accesses[input].emplace(input_buffer->read_synchronized_with(stream));
-      input_data[input] = input_accesses[input]->data() + plan.input_offsets[input];
-    }
-    else
-    {
-      CHECK(input_accesses[prior].has_value());
-      input_data[input] = input_accesses[prior]->data() + plan.input_offsets[input];
-    }
-  }
-
-  std::forward<Launch>(launch)(output, input_data, stream.native_handle(), device);
-
-  uni20::cuda::AccessCompletion completion(stream);
-  completion.release(output_access);
-  for (auto& input_access : input_accesses)
-    if (input_access) completion.release(*input_access);
+  with_transform_buffer_access(
+      *plan.output_buffer, plan.input_buffers, [&](auto& buffer) { return buffer.write_synchronized_with(stream); },
+      [&](auto const& buffer) { return buffer.read_synchronized_with(stream); },
+      [&](auto& writer, auto& readers, auto input_data) {
+        for (std::size_t i = 0; i < Plan::input_count; ++i)
+          input_data[i] += plan.input_offsets[i];
+        std::forward<Launch>(launch)(writer.data() + plan.output_offset, input_data, stream.native_handle(), device);
+        uni20::cuda::AccessCompletion completion(stream);
+        completion.release(writer);
+        for (auto& reader : readers)
+          if (reader) completion.release(*reader);
+      });
 }
 
 template <class Scalar, RegisteredStatelessUnary Function>
@@ -474,6 +485,24 @@ template <class Scalar, class Factor> void execute_add_scaled(AddScaledPlan<Scal
   });
 }
 
+// The host proves that each input is either a raw CUDA view or its known
+// conjugating wrapper. Only an accessor selection bit crosses the launch boundary.
+template <bool ReadsOutput, class F, class Out, class... In>
+KernelAttempt run_conjugating_transform(F function, Out& out, In&... in)
+{
+  using S = transform_scalar_t<Out>;
+  auto plan = prepare_overwrite_transform(
+      OverwriteTransformPlan<S, sizeof...(In), elementwise_arithmetic_maximum_rank>{}, out, in...);
+  if (!kernel_attempt_succeeded(plan.attempt)) return plan.attempt;
+  constexpr std::array conjugated{is_conjugated_cuda_mdspan<In>...};
+  execute_overwrite_transform(plan, [&](S* dst, auto const& inputs, cudaStream_t stream, int device) {
+    plan.elementwise_plan.visit([&](auto const& payload) {
+      enqueue_conjugating_transform<ReadsOutput>(dst, inputs, conjugated, function, payload, stream, device);
+    });
+  });
+  return KernelAttempt::success;
+}
+
 template <class F, class Out, class... In> KernelAttempt run_coordinate_transform(F function, Out& out, In&... in)
 {
   using S = transform_scalar_t<Out>;
@@ -528,7 +557,9 @@ template <class Function, class OutputMdspec, class InputMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_op<Function> const& operation, OutputMdspec& output,
                          InputMdspec& input)
 {
-  if constexpr (detail::cuda_reference::CoordinateMatrices<OutputMdspec, InputMdspec>)
+  if constexpr (detail::cuda_reference::is_conjugated_cuda_mdspan<InputMdspec>)
+    return detail::cuda_reference::run_conjugating_transform<false>(operation.function, output, input);
+  else if constexpr (detail::cuda_reference::CoordinateMatrices<OutputMdspec, InputMdspec>)
     return detail::cuda_reference::run_coordinate_transform(operation.function, output, input);
   else
   {
@@ -560,8 +591,13 @@ KernelAttempt try_kernel(CudaReferenceBackend, transform_op<scale<Factor>> const
     auto const& src = input.data_descriptor();
     auto const& dst = output.data_descriptor();
     if (src && dst && src.buffer().device() != dst.buffer().device()) return KernelAttempt::incompatible_devices;
+    if (src && dst && std::addressof(src.buffer()) == std::addressof(dst.buffer()) &&
+        src.element_offset() == dst.element_offset() && output.mapping().required_span_size() != 0)
+      return KernelAttempt::unsupported_instance;
     return try_kernel(CudaReferenceBackend{}, copy_op{}, output, input);
   }
+  if constexpr (detail::cuda_reference::is_conjugated_cuda_mdspan<InputMdspec>)
+    return detail::cuda_reference::run_conjugating_transform<false>(operation.function, output, input);
   auto preparation = detail::cuda_reference::prepare_scale(output, input, operation.function.factor);
   if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
   detail::cuda_reference::execute_scale(preparation);
@@ -587,7 +623,10 @@ template <class Function, class OutputMdspec, class LhsMdspec, class RhsMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_op<Function> const& operation, OutputMdspec& output,
                          LhsMdspec& lhs, RhsMdspec& rhs)
 {
-  if constexpr (detail::cuda_reference::CoordinateMatrices<OutputMdspec, LhsMdspec, RhsMdspec>)
+  if constexpr (detail::cuda_reference::is_conjugated_cuda_mdspan<LhsMdspec> ||
+                detail::cuda_reference::is_conjugated_cuda_mdspan<RhsMdspec>)
+    return detail::cuda_reference::run_conjugating_transform<false>(operation.function, output, lhs, rhs);
+  else if constexpr (detail::cuda_reference::CoordinateMatrices<OutputMdspec, LhsMdspec, RhsMdspec>)
     return detail::cuda_reference::run_coordinate_transform(operation.function, output, lhs, rhs);
   else
   {
@@ -603,7 +642,7 @@ template <class Out, class X, class Y, class Z>
 consteval auto kernel_accepts_types(CudaReferenceBackend, transform_op<multiply_add> const&, Out&, X&, Y&, Z&)
 {
   using namespace detail::cuda_reference;
-  if constexpr (RawCudaOverwriteMdspecs<Out, X, Y, Z> && supports_elementwise_arithmetic<transform_scalar_t<Out>>)
+  if constexpr (AffineArithmeticOperands<Out, X, Y, Z> && supports_elementwise_arithmetic<transform_scalar_t<Out>>)
     return kernel_types_maybe;
   else
     return kernel_types_no;
@@ -613,6 +652,8 @@ template <class Out, class X, class Y, class Z>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_op<multiply_add> const&, Out& out, X& x, Y& y, Z& z)
 {
   using namespace detail::cuda_reference;
+  if constexpr (is_conjugated_cuda_mdspan<X> || is_conjugated_cuda_mdspan<Y> || is_conjugated_cuda_mdspan<Z>)
+    return run_conjugating_transform<false>(multiply_add{}, out, x, y, z);
   using S = transform_scalar_t<Out>;
   auto plan =
       prepare_overwrite_transform(OverwriteTransformPlan<S, 3, elementwise_arithmetic_maximum_rank>{}, out, x, y, z);
@@ -664,6 +705,8 @@ template <class Function, class OutputMdspec, class InputMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_inplace_op<Function> const& operation, OutputMdspec& output,
                          InputMdspec& input)
 {
+  if constexpr (detail::cuda_reference::is_conjugated_cuda_mdspan<InputMdspec>)
+    return detail::cuda_reference::run_conjugating_transform<true>(operation.function, output, input);
   auto preparation = detail::cuda_reference::prepare_inplace_stateless_binary<Function>(output, input);
   if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
   detail::cuda_reference::execute_inplace_stateless_binary(preparation, operation.function);
@@ -686,6 +729,8 @@ template <class Factor, class OutputMdspec, class InputMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_inplace_op<add_scaled<Factor>> const& operation,
                          OutputMdspec& output, InputMdspec& input)
 {
+  if constexpr (detail::cuda_reference::is_conjugated_cuda_mdspan<InputMdspec>)
+    return detail::cuda_reference::run_conjugating_transform<true>(operation.function, output, input);
   auto preparation = detail::cuda_reference::prepare_add_scaled(output, input, operation.function.factor);
   if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
   detail::cuda_reference::execute_add_scaled(preparation);
@@ -708,6 +753,7 @@ KernelAttempt try_kernel(CudaReferenceBackend backend, transform_inplace_op<axpb
   if (beta == Factor{}) return try_kernel(backend, transform_op{scale{alpha}}, out, in);
   if (beta == Factor{1}) return try_kernel(backend, transform_inplace_op{add_scaled{alpha}}, out, in);
   using namespace detail::cuda_reference;
+  if constexpr (is_conjugated_cuda_mdspan<In>) return run_conjugating_transform<true>(op.function, out, in);
   using S = typename Out::value_type;
   auto plan = prepare_overwrite_transform(InplaceBinaryPlan<S>{}, out, in);
   if (!kernel_attempt_succeeded(plan.attempt)) return plan.attempt;

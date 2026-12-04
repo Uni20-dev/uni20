@@ -771,4 +771,131 @@ TEST_F(CudaTransformTest, AsyncMultiplyAddConsumesPendingEpochBeforeDownload)
   for (index_type i = 0; i < 3; ++i)
     EXPECT_EQ(got[i], (2 * host[i]) * (2 * host[i]) + 2 * host[i]);
 }
+TEST(CudaTransformPlanningTest, AcquiresOneStrongestGuardPerDistinctBuffer)
+{
+  using namespace uni20::linalg::detail::cuda_reference;
+  struct Buffer
+  {
+      int writes = 0;
+      mutable int reads = 0;
+      int storage{};
+  } out, x, y;
+  struct Read
+  {
+      int const* ptr;
+      int const* data() const { return ptr; }
+  };
+  struct Write
+  {
+      int* ptr;
+      int* data() const { return ptr; }
+  };
+  std::array<Buffer const*, 5> inputs{&x, &out, &x, &y, &out};
+  with_transform_buffer_access(
+      out, inputs,
+      [](Buffer& b) {
+        ++b.writes;
+        return Write{&b.storage};
+      },
+      [](Buffer const& b) {
+        ++b.reads;
+        return Read{&b.storage};
+      },
+      [&](auto& writer, auto& readers, auto const& bases) {
+        EXPECT_EQ(writer.data(), &out.storage);
+        EXPECT_EQ(std::count_if(readers.begin(), readers.end(), [](auto const& r) { return r.has_value(); }), 2);
+        for (std::size_t i = 0; i < inputs.size(); ++i)
+          EXPECT_EQ(bases[i], &inputs[i]->storage);
+      });
+  EXPECT_EQ(out.writes, 1);
+  EXPECT_EQ(out.reads, 0);
+  EXPECT_EQ(x.writes, 0);
+  EXPECT_EQ(x.reads, 1);
+  EXPECT_EQ(y.writes, 0);
+  EXPECT_EQ(y.reads, 1);
+}
+
+TEST_F(CudaTransformTest, ConjugatedInputsRespectIndependentLayoutsAndComplexCoefficients)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  using S = cdouble;
+  Tensor<S, 1> host(64);
+  for (index_type i = 0; i < 64; ++i)
+    host[i] = S(double(i - 11), double(3 - i));
+  auto allocation = to_device(host, 0);
+  auto other = to_device(host, 0);
+  auto dst = make_strided_mdspec(allocation, 1, extents_type{2, 3}, {1, 5});
+  auto x = make_strided_mdspec(std::as_const(allocation), 27, extents_type{2, 3}, {4, 1});
+  auto y = make_strided_mdspec(std::as_const(other), 3, extents_type{2, 3}, {1, 6});
+  auto cx = uni20::conj(x), cy = uni20::conj(y);
+  auto expected = host;
+  auto check = [&](auto operation, auto&& at, auto&... input) {
+    dispatch_kernel(CudaReferenceBackend{}, operation, dst, input...);
+    for (index_type r = 0; r < 2; ++r)
+      for (index_type c = 0; c < 3; ++c)
+      {
+        auto i = 1 + r + 5 * c;
+        expected[i] = at(expected[i], host[27 + 4 * r + c], host[3 + r + 6 * c]);
+      }
+    auto got = to_host(allocation);
+    for (index_type i = 0; i < 64; ++i)
+      ASSERT_EQ(got[i], expected[i]) << i;
+  };
+  S const factor{-2, 3};
+  check(transform_op{scale{factor}}, [&](S, S x, S) { return factor * uni20::conj(x); }, cx);
+  check(transform_op{square{}}, [](S, S, S y) { return uni20::conj(y) * uni20::conj(y); }, cy);
+  check(transform_op{multiply_add{}}, [](S, S x, S y) { return uni20::conj(y) * x + uni20::conj(x); }, cy, x, cx);
+  check(transform_inplace_op{axpby{factor, S{2}}}, [&](S d, S x, S) { return factor * uni20::conj(x) + S{2} * d; }, cx);
+  check(transform_inplace_op{add_scaled{0.5}}, [](S d, S, S y) { return d + 0.5 * uni20::conj(y); }, cy);
+  check(transform_op{subtract{}}, [](S, S x, S y) { return x - uni20::conj(y); }, x, cy);
+}
+
+TEST_F(CudaTransformTest, SeparateSameOffsetDeclinesAndExplicitUpdateOwnsTheDestination)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  ScalarTensor<cfloat> host;
+  host[] = cfloat{3, -4};
+  auto scalar = to_device(host, 0);
+  auto dst = scalar.mdspec();
+  auto input = std::as_const(scalar).mdspec();
+  auto conjugated = uni20::conj(input);
+  // A derived pointer accessor still presents a different execution type.
+  struct Unregistered : uni20::cuda::CudaPointerAccessor<cfloat const>
+  {};
+  using In = decltype(input);
+  using Custom = mdspec<cfloat const, typename In::extents_type, typename In::layout_type, Unregistered,
+                        typename In::data_descriptor_type>;
+  Custom custom{input.data_descriptor(), input.mapping(), Unregistered{}};
+  EXPECT_EQ(probe_dispatch_kernel(CudaReferenceBackend{}, transform_op{scale{2.f}}, dst, custom),
+            KernelTypeAcceptance::no);
+  EXPECT_EQ(probe_dispatch_kernel(CudaReferenceBackend{}, transform_op{std::identity{}}, dst, conjugated),
+            KernelTypeAcceptance::no);
+  {
+    auto held = runtime.device_resources(0).streams().acquire();
+    EXPECT_EQ(try_kernel(CudaTilingBackend{}, transform_op{scale{1.f}}, dst, input),
+              KernelAttempt::unsupported_instance);
+    EXPECT_EQ(try_kernel(CudaTilingBackend{}, copy_op{}, dst, input), KernelAttempt::success);
+    EXPECT_EQ(try_kernel(CudaReferenceBackend{}, transform_op{scale{1.f}}, dst, input),
+              KernelAttempt::unsupported_instance);
+    EXPECT_EQ(try_kernel(CudaReferenceBackend{}, transform_op{square{}}, dst, conjugated),
+              KernelAttempt::unsupported_instance);
+    EXPECT_EQ(try_kernel(CudaReferenceBackend{}, transform_inplace_op{add{}}, dst, conjugated),
+              KernelAttempt::unsupported_instance);
+  }
+  CudaTensor<cfloat, 0> out(runtime.device_resources(0), extents<index_type>{});
+  assign_transform(CudaReferenceBackend{}, out, scale{2.f}, uni20::conj(scalar));
+  EXPECT_EQ(to_host(out)[], 2.f * uni20::conj(host[]));
+  transform_inplace(CudaReferenceBackend{}, scalar, scale{-2.f});
+  EXPECT_EQ(to_host(scalar)[], -2.f * host[]);
+  CudaTensor<cfloat, 1> empty(runtime.device_resources(0), 0), empty_out(runtime.device_resources(0), 0);
+  auto empty_input = uni20::conj(std::as_const(empty).mdspec());
+  auto empty_dst = empty_out.mdspec();
+  auto held = runtime.device_resources(0).streams().acquire();
+  EXPECT_EQ(try_kernel(CudaReferenceBackend{}, transform_op{scale{2.f}}, empty_dst, empty_input),
+            KernelAttempt::success);
+}
 } // namespace
