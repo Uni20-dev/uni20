@@ -64,6 +64,9 @@ concept AffineArithmeticOperands =
     ArithmeticCudaBuffers<Out, In...> && ElementwiseLayout<Out> && (ElementwiseLayout<In> && ...);
 
 template <class Out, class... In>
+concept RawCudaOverwriteMdspecs = AffineArithmeticOperands<Out, In...> && (is_raw_const_cuda_mdspec<In> && ...);
+
+template <class Out, class... In>
 concept CoordinateOperands = RawCudaOverwriteBuffers<Out, In...> && CoordinateMatrices<Out, In...> &&
                              supports_elementwise_arithmetic<transform_scalar_t<Out>>;
 

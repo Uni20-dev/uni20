@@ -17,6 +17,7 @@
 #include <uni20/mdspan/permutation_axes.hpp>
 #include <uni20/tensor/cuda_access.hpp>
 
+#include <algorithm>
 #include <concepts>
 #include <cstddef>
 #include <tuple>
@@ -195,12 +196,11 @@ namespace uni20::linalg
 {
 /// \brief Select the shared CUDA tile traversal for registered affine arithmetic.
 template <class F, class Out, class... In>
-  requires(detail::cuda_reference::RawCudaOverwriteBuffers<Out, In...> &&
-           detail::cuda_reference::ElementwiseLayout<Out> && (detail::cuda_reference::ElementwiseLayout<In> && ...)) &&
-          detail::cuda_reference::supports_elementwise_arithmetic<typename Out::value_type> &&
-          ((detail::cuda_reference::RegisteredStatelessUnary<F> && sizeof...(In) == 1) ||
-           (detail::cuda_reference::RegisteredStatelessBinary<F> && sizeof...(In) == 2) ||
-           (std::same_as<F, multiply_add> && sizeof...(In) == 3))
+  requires detail::cuda_reference::RawCudaOverwriteMdspecs<Out, In...> &&
+           detail::cuda_reference::supports_elementwise_arithmetic<typename Out::value_type> &&
+           ((detail::cuda_reference::RegisteredStatelessUnary<F> && sizeof...(In) == 1) ||
+            (detail::cuda_reference::RegisteredStatelessBinary<F> && sizeof...(In) == 2) ||
+            (std::same_as<F, multiply_add> && sizeof...(In) == 3))
 consteval auto kernel_accepts_types(CudaTilingBackend, transform_op<F> const&, Out&, In&...)
 {
   return kernel_types_maybe;

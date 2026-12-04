@@ -127,7 +127,7 @@ Blocked matrix execution uses raw inputs.
 | Input and output in one buffer at different offsets | The caller guarantees disjoint views. Both pointers use the output's single write guard. |
 | Nonempty transform with a separate input at the output's offset | Declines before acquiring a stream or buffer access, including unit scale and explicit updates with a separate same-offset input. |
 | Exact update of the destination | Use `transform_inplace`. Its function receives the previous destination value through the write guard. |
-| Exact runtime identity copy | Succeeds without a transfer when both descriptors represent the same contiguous element order. |
+| Exact identity copy | The reference runtime copy accepts identical contiguous order. Tiled copy also recognizes identical affine offsets at every coordinate. Both return without a transfer. |
 
 A single stream completion is published to the guards used by the arithmetic
 launch. Empty operations have no elements to alias and need no device work.
