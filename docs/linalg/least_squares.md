@@ -167,8 +167,10 @@ and can report nonfinite input or SVD nonconvergence.
 
 ### SVD providers and dispatch
 
-`LapackBackend` calls `gelss`/`Rgelss`/`Cgelss`. It packs column-major input and
-padded RHS work internally; callers always supply ordinary `m x nrhs` B.
+`LapackBackend` calls `gelss`/`Rgelss`/`Cgelss`. Callers supply an
+`m x nrhs` right-hand side. The backend packs it into `max(m,n)` rows.
+For a rank-only solve it passes `nrhs = 0` and supplies one writable scratch
+column because some providers access that column during the factorization.
 Coverage is native float32/64, configured binary128, MPFR/MPC, and binary80
 subject to its complex-provider restriction. The raw complex GELSS wrappers
 also cover native float32/64 and binary128. This slice has no CPU-reference SVD

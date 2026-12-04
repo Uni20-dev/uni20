@@ -384,6 +384,25 @@ class CudaBuffer {
                                                                       : allocation_->data() + allocation_offset_;
     }
 
+    // Readers are independent. Swap out completed entries so a failing query
+    // leaves every outstanding completion intact, including during compaction.
+    void prune_reader_completions() const
+    {
+      auto& readers = reader_completions_;
+      for (std::size_t i = 0; i < readers.size();)
+      {
+        if (readers[i].ready())
+        {
+          std::swap(readers[i], readers.back());
+          readers.pop_back();
+        }
+        else
+        {
+          ++i;
+        }
+      }
+    }
+
     void acquire_read_access(Stream const& stream) const
     {
       CHECK(stream, "cannot synchronize CUDA buffer access with an empty stream", this->data());
@@ -422,7 +441,7 @@ class CudaBuffer {
               "cannot acquire CUDA write access while another access is live", this->data(), live_read_accesses_,
               live_write_access_);
         writer_completion = writer_completion_;
-        std::erase_if(reader_completions_, [](Completion const& completion) { return completion.ready(); });
+        this->prune_reader_completions();
         reader_completions = reader_completions_;
         live_write_access_ = true;
       }
@@ -467,7 +486,7 @@ class CudaBuffer {
       }
       catch (...)
       {
-        this->release_blocking_read_access();
+        this->retire_read_access();
         throw;
       }
     }
@@ -506,7 +525,7 @@ class CudaBuffer {
       }
     }
 
-    void release_blocking_read_access() const noexcept
+    void retire_read_access() const noexcept
     {
       std::lock_guard lock(state_mutex_);
       CHECK(live_read_accesses_ > 0);
@@ -522,19 +541,23 @@ class CudaBuffer {
       live_write_access_ = false;
     }
 
-    void release_read_access(Stream const& stream) const noexcept
+    void release_read_access(Stream const& stream, Completion completion = {}) const noexcept
     {
       try
       {
-        Completion completion = stream.record_completion();
-        this->release_read_access(std::move(completion));
-        return;
+        if (!completion) completion = stream.record_completion();
+        std::lock_guard lock(state_mutex_);
+        CHECK(live_read_accesses_ > 0);
+        if (reader_completions_.size() == reader_completions_.capacity()) this->prune_reader_completions();
+        reader_completions_.push_back(std::move(completion));
+        --live_read_accesses_;
       }
       catch (...)
       {
+        // Keep the reader live until its stream has finished using the pointer.
         detail::synchronize_after_failed_publication(stream, "publish CUDA buffer reader completion");
+        this->retire_read_access();
       }
-      this->release_read_access(Completion{});
     }
 
     void release_write_access(Stream const& stream) const noexcept
@@ -551,22 +574,6 @@ class CudaBuffer {
       }
 
       this->release_write_access(Completion{});
-    }
-
-    void release_read_access(Completion completion) const noexcept
-    {
-      std::lock_guard lock(state_mutex_);
-      CHECK(live_read_accesses_ > 0);
-      if (completion)
-      {
-        if (reader_completions_.size() == reader_completions_.capacity())
-        {
-          std::erase_if(reader_completions_,
-                        [](Completion const& reader_completion) { return reader_completion.ready(); });
-        }
-        reader_completions_.push_back(std::move(completion));
-      }
-      --live_read_accesses_;
     }
 
     void release_write_access(Completion completion) const noexcept
@@ -619,8 +626,7 @@ class CudaBuffer {
         std::lock_guard lock(state_mutex_);
         if (reader_completions_.size() == reader_completions_.capacity())
         {
-          std::erase_if(reader_completions_,
-                        [](Completion const& reader_completion) { return reader_completion.ready(); });
+          this->prune_reader_completions();
         }
         reader_completions_.push_back(std::move(completion));
         return;
@@ -853,7 +859,7 @@ template <typename T> class ReadAccess {
     {
       if (storage_ == nullptr) return;
       CHECK(completion);
-      storage_->release_read_access(std::move(completion));
+      storage_->release_read_access(stream_, std::move(completion));
       storage_ = nullptr;
       stream_ = {};
     }
@@ -862,7 +868,7 @@ template <typename T> class ReadAccess {
     void release_after_synchronization() noexcept
     {
       if (storage_ == nullptr) return;
-      storage_->release_read_access(Completion{});
+      storage_->retire_read_access();
       storage_ = nullptr;
       stream_ = {};
     }
@@ -1247,7 +1253,7 @@ template <typename T> class BlockingReadAccess {
     void release() noexcept
     {
       if (storage_ == nullptr) return;
-      storage_->release_blocking_read_access();
+      storage_->retire_read_access();
       storage_ = nullptr;
     }
 

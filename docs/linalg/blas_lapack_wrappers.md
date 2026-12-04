@@ -60,6 +60,11 @@ The synchronous mdspan GEMM and GEMV wrappers accept a final
 See the [host BLAS threading policy](../../src/uni20/backend/blas/README.md#host-blas-threading)
 for exclusive arenas and provider-specific behavior.
 
+GEMM, GEMV and LAPACK results can vary with provider scheduling or algorithm
+selection. The default one-thread budget removes one source of variation.
+For oneMKL's documented replay conditions, the threading layer also matters.
+[Host BLAS and LAPACK reproducibility](../architecture/reproducibility.md)
+
 The new mdspan layer owns view interpretation:
 
 - rank, scalar, mutability, and host-addressability concepts;

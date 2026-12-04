@@ -12,8 +12,8 @@ using namespace uni20::linalg;
 
 namespace
 {
-static_assert(
-    std::same_as<HostStorage::backend_selector_type, backend_list<LapackBackend, BlasBackend, CpuReferenceBackend>>);
+static_assert(std::same_as<HostStorage::backend_selector_type,
+                           backend_list<LapackBackend, BlasBackend, CpuTilingBackend, CpuReferenceBackend>>);
 using ComplexDescriptor = decltype(mdspec_of(std::declval<DenseMatrix<complex160>&>()));
 using ConstComplexDescriptor = decltype(mdspec_of(std::declval<DenseMatrix<complex160> const&>()));
 constexpr auto complex_lu_acceptance =

@@ -552,6 +552,19 @@ TEST(BlasTensorContractionTest, LoopedGemmOffsetsDeferredHostDescriptors)
       }
 }
 
+TEST(BlasTensorContractionTest, LoopedPlanPreservesAvailableLeadingDimensionProjection)
+{
+  using tensor = uni20::StridedTensor<double, 3>;
+  tensor lhs(tensor::extents_type{2, 5, 3}, std::array<uni20::index_type, 3>{1, 9, 2});
+  tensor output(tensor::extents_type{2, 5, 4}, std::array<uni20::index_type, 3>{1, 4, 21});
+  uni20::DenseMatrix<double> rhs(3, 4);
+  auto axes = uni20::linalg::make_contraction_axes<3, 2>(std::array{std::pair<std::size_t, std::size_t>{2, 0}});
+  auto plan = uni20::linalg::try_make_looped_contraction_gemm_plan(output.mdspan(), lhs.mdspan(), rhs.mdspan(), axes);
+  ASSERT_TRUE(plan);
+  EXPECT_EQ(plan->gemm.lhs.strides, (std::array<uni20::index_type, 2>{1, 2}));
+  EXPECT_EQ(plan->batch.count, 5U);
+}
+
 TEST(BlasTensorContractionTest, HotrgMiddleAtBond64PlansOneBatchWithoutStorage)
 {
   // Deferred descriptors without backing storage make this a metadata-only test.

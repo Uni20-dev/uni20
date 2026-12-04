@@ -1,5 +1,6 @@
 #pragma once
 
+#include "host_memory.hpp"
 #include <uni20/linalg/backends/cusolver/workspace.hpp>
 
 #include <algorithm>
@@ -64,23 +65,25 @@ void execute_gesvdr(std::int64_t m, std::int64_t n, CudaGesvdrOptions opts, cuda
   StreamAllocation<std::byte> scratch(stream, device_bytes, pools);
   StreamAllocation<int> info(stream, 1, pools);
   std::vector<std::byte> host(host_bytes);
-  cusolver::check(invoke(cusolverDnXgesvdr, scratch.data(), device_bytes, host.data(), host_bytes, info.data()),
-                  "Xgesvdr", device);
-  auto compact = [&]<class T>(cuda::CudaBuffer<T>& output, T const* source) {
-    auto access = output.write_synchronized_with(stream);
-    cuda::check(cudaMemcpyAsync(access.data(), source, output.size() * sizeof(T), cudaMemcpyDeviceToDevice,
-                                stream.native_handle()),
-                "copy compact Xgesvdr factors", device);
-    return access;
-  };
-  auto sw = compact(values, s.data());
+  auto sw = values.write_synchronized_with(stream);
   std::optional<cuda::WriteAccess<S>> uw, vw;
-  if (opts.left_vectors) uw.emplace(compact(left, u.data()));
-  if (opts.right_vectors) vw.emplace(compact(right, v.data()));
+  if (opts.left_vectors) uw.emplace(left.write_synchronized_with(stream));
+  if (opts.right_vectors) vw.emplace(right.write_synchronized_with(stream));
+  auto compact = [&]<class T>(cuda::WriteAccess<T> const& output, T const* source) {
+    cuda::check(
+        cudaMemcpyAsync(output.data(), source, output.size_bytes(), cudaMemcpyDeviceToDevice, stream.native_handle()),
+        "copy compact Xgesvdr factors", device);
+  };
   int status{};
-  cuda::check(cudaMemcpyAsync(&status, info.data(), sizeof(status), cudaMemcpyDeviceToHost, stream.native_handle()),
-              "read Xgesvdr status", device);
-  stream.synchronize();
+  submit_with_host_memory(stream, [&] {
+    cusolver::check(invoke(cusolverDnXgesvdr, scratch.data(), device_bytes, host.data(), host_bytes, info.data()),
+                    "Xgesvdr", device);
+    compact(sw, s.data());
+    if (uw) compact(*uw, u.data());
+    if (vw) compact(*vw, v.data());
+    cuda::check(cudaMemcpyAsync(&status, info.data(), sizeof(status), cudaMemcpyDeviceToHost, stream.native_handle()),
+                "read Xgesvdr status", device);
+  });
   a.release_after_synchronization();
   sw.release_after_synchronization();
   if (uw) uw->release_after_synchronization();
