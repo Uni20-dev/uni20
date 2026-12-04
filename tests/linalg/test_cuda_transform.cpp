@@ -415,6 +415,13 @@ TEST_F(CudaTransformTest, PaddedScalarSpanStartsBeforeTheLogicalOrigin)
   uni20::CudaTensor<double, 0> negated(runtime.device_resources(0), scalar_shape{});
   uni20::assign_transform(backend, negated, uni20::linalg::negate{}, padded);
   EXPECT_DOUBLE_EQ(uni20::to_host(negated)[], -7.0);
+
+  uni20::copy(uni20::linalg::CudaTilingBackend{}, padded, negated);
+  auto const copied = uni20::to_host(storage);
+  EXPECT_DOUBLE_EQ(copied[0], 43.0);
+  EXPECT_DOUBLE_EQ(copied[1], -7.0);
+  uni20::assign_transform(uni20::linalg::CudaTilingBackend{}, negated, uni20::linalg::scale{3.0}, padded);
+  EXPECT_DOUBLE_EQ(uni20::to_host(negated)[], -21.0);
 }
 
 TEST_F(CudaTransformTest, UpdatesScaleAddAndAxpyInPlace)
