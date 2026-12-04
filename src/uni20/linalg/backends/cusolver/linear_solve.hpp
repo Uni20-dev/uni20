@@ -143,13 +143,11 @@ KernelAttempt try_kernel(CusolverBackend, linear_solve_op, A& a, B& b, SolveInfo
     info = {};
     return KernelAttempt::success;
   }
-  auto lhs = try_matrix_descriptor(a), rhs = try_matrix_descriptor(b);
+  auto lhs = try_solver_matrix_descriptor(a), rhs = try_solver_matrix_descriptor(b);
   if (!lhs || !rhs) return KernelAttempt::unsupported_layout;
   auto& ab = lhs->data.buffer();
   auto& bb = rhs->data.buffer();
   if (ab.device() != bb.device()) return KernelAttempt::incompatible_devices;
-  require_descriptor_range(lhs->data, required_elements(*lhs));
-  require_descriptor_range(rhs->data, required_elements(*rhs));
   cuda::ScopedDevice guard(ab.device().ordinal());
   LuExecution<S> execution(ab.resources());
   auto const& stream = execution.stream();

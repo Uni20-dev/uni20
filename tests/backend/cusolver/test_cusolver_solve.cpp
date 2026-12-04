@@ -1,4 +1,5 @@
 #include "../../numerics/lu_condition_case.hpp"
+#include "padded_matrix.hpp"
 #include <uni20/linalg/async/linear_solve.hpp>
 #include <uni20/linalg/ops/lu.hpp>
 
@@ -114,6 +115,41 @@ TYPED_TEST(CusolverSolve, ReportsRejectedPivotsAndPreservesNonfiniteInputs)
   CudaMatrix<S> empty(2, 0);
   EXPECT_TRUE(solve_inplace_with_info(da, empty).succeeded());
 }
+TYPED_TEST(CusolverSolve, DeclinesIncompletePitchedFactorsAndRightHandSidesBeforeMutation)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& resources = runtime.device_resources(0);
+  Tensor<S, 1> initial(15);
+  std::fill_n(initial.storage().data(), initial.size(), S{7});
+  auto storage = to_device(initial, resources);
+  auto tight = cusolver_test::padded_square(storage, 5, 2);
+  auto tight_const = cusolver_test::padded_square(std::as_const(storage), 5, 2);
+  CudaMatrix<S> compact(resources, 3, 3);
+  CudaTensor<std::int64_t, 1> pivots(resources, 3);
+  auto a = compact.mdspec();
+  auto ac = std::as_const(compact).mdspec();
+  auto p = pivots.mdspec();
+  auto pc = std::as_const(pivots).mdspec();
+  SolveInfo info{.status = SolveStatus::small_pivot, .pivot = 7};
+  LuNorms<R> norms{R{2}, R{3}};
+  auto const decline = KernelAttempt::unsupported_layout;
+  auto const backend = CusolverBackend{};
+  EXPECT_EQ(try_kernel(backend, lu_factor_op{}, tight, p, &norms, info, SolveOptions<R>{}), decline);
+  EXPECT_EQ(try_kernel(backend, lu_solve_op{}, tight_const, pc, a, info), decline);
+  EXPECT_EQ(try_kernel(backend, lu_solve_op{}, ac, pc, tight, info), decline);
+  EXPECT_EQ(try_kernel(backend, linear_solve_op{}, tight, a, info, SolveOptions<R>{}), decline);
+  EXPECT_EQ(try_kernel(backend, linear_solve_op{}, a, tight, info, SolveOptions<R>{}), decline);
+  EXPECT_EQ(info.status, SolveStatus::small_pivot);
+  EXPECT_EQ(info.pivot, 7U);
+  EXPECT_EQ(norms.one, R{2});
+  EXPECT_EQ(norms.infinity, R{3});
+  auto out = to_host(storage);
+  for (index_type i = 0; i < initial.size(); ++i)
+    EXPECT_EQ(out[i], initial[i]);
+}
+
 TEST(CusolverSolvePlacement, RejectsMixedDevicesAndSolvesOnANoncurrentDevice)
 {
   int count{};

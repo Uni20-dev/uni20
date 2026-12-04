@@ -32,12 +32,11 @@ KernelAttempt try_kernel(CusolverBackend, lu_factor_op, A& a, P& pivots,
     if (norms) *norms = {};
     return KernelAttempt::success;
   }
-  auto matrix = try_matrix_descriptor(a);
+  auto matrix = try_solver_matrix_descriptor(a);
   if (!matrix || pivots.stride(0) != 1) return KernelAttempt::unsupported_layout;
   auto pv = pivots.data_descriptor();
   auto& ab = matrix->data.buffer();
   if (ab.device() != pv.buffer().device()) return KernelAttempt::incompatible_devices;
-  require_descriptor_range(matrix->data, required_elements(*matrix));
   require_descriptor_range(pv, matrix->rows);
   cuda::ScopedDevice guard(ab.device().ordinal());
   LuExecution<S> execution(ab.resources());
@@ -93,15 +92,13 @@ KernelAttempt try_kernel(CusolverBackend, lu_solve_op op, A& a, P& pivots, B& b,
     info = {};
     return KernelAttempt::success;
   }
-  auto lhs = try_matrix_descriptor(a);
-  auto rhs = try_matrix_descriptor(b);
+  auto lhs = try_solver_matrix_descriptor(a);
+  auto rhs = try_solver_matrix_descriptor(b);
   if (!lhs || !rhs || pivots.stride(0) != 1) return KernelAttempt::unsupported_layout;
   auto pv = pivots.data_descriptor();
   auto& ab = lhs->data.buffer();
   auto& bb = rhs->data.buffer();
   if (ab.device() != bb.device() || pv.buffer().device() != bb.device()) return KernelAttempt::incompatible_devices;
-  require_descriptor_range(lhs->data, required_elements(*lhs));
-  require_descriptor_range(rhs->data, required_elements(*rhs));
   require_descriptor_range(pv, lhs->rows);
   cuda::ScopedDevice guard(bb.device().ordinal());
   LuExecution<S> execution(bb.resources());
