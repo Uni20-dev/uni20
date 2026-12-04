@@ -1,0 +1,268 @@
+#include "../../examples/models/u1_hotrg.hpp"
+#include "../../examples/models/u1_hotrg_reference.hpp"
+#include "../numerics/precision_cases.hpp"
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+namespace
+{
+namespace hotrg = uni20::examples::u1_hotrg;
+namespace reference = uni20::examples::u1_hotrg::reference;
+using namespace uni20;
+using namespace uni20::test;
+using hotrg::idx;
+
+// The element types uni20::block_svd has a provider for.
+using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, PrecisionCase<PrecisionKind::float64, false>
+#if UNI20_HAS_MPLAPACK_FLOAT128
+                             ,
+                             PrecisionCase<PrecisionKind::float128, false>
+#endif
+                             >;
+template <class C> class U1Hotrg : public PrecisionTest<C> {};
+TYPED_TEST_SUITE(U1Hotrg, Cases);
+
+// The XY vertex at T = 0.893 with Fourier window M.
+template <class C> auto vertex(int M) { return hotrg::xy_vertex(typename C::real_type(C::real(1000) / 893), M); }
+
+// The largest |a - b| over two dense arrays of one shape, over the largest |b|.
+template <class R> R relative_distance(reference::dense_site<R> const& a, reference::dense_site<R> const& b)
+{
+  using math::abs;
+  EXPECT_EQ(a.n, b.n);
+  R worst = R(0), scale = R(0);
+  for (idx i = 0; i < b.data.size(); ++i)
+  {
+    worst = std::max(worst, R(abs(R(a.data[i] - b.data[i]))));
+    scale = std::max(scale, R(abs(b.data[i])));
+  }
+  return worst / scale;
+}
+
+TYPED_TEST(U1Hotrg, VertexCarriesBesselWeights)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  int const M = 2;
+  R const beta = C::real(1000) / 893;
+  auto const t = hotrg::xy_vertex(beta, M);
+
+  // Every block obeys q_u + q_l = q_r + q_d, and all 85 solutions with |q| <= 2 are stored.
+  auto const charges = hotrg::charges_of(t.domain().template space<0>());
+  for (auto const& key : t.stored_keys())
+    EXPECT_EQ(charges[key.coordinate(0)] + charges[key.coordinate(1)],
+              charges[key.coordinate(2)] + charges[key.coordinate(3)]);
+  EXPECT_EQ(t.stored_block_count(), 85u);
+
+  R sum = C::real(0);
+  for (int n = -M; n <= M; ++n)
+    sum += hotrg::bessel_i(n, beta);
+  expect_error_at_most(hotrg::torus_trace(t), R(sum * sum), R(64 * C::epsilon() * sum * sum));
+
+  // I_{n-1}(x) - I_{n+1}(x) = (2 n / x) I_n(x), and sum_n I_n(x) = exp(x).
+  for (int n = 1; n <= 3; ++n)
+    expect_error_at_most(R(hotrg::bessel_i(n - 1, beta) - hotrg::bessel_i(n + 1, beta)),
+                         R(2 * n * hotrg::bessel_i(n, beta) / beta), R(64 * C::epsilon()));
+  R series = hotrg::bessel_i(0, beta);
+  for (int n = 1; n <= 40; ++n)
+    series += 2 * hotrg::bessel_i(n, beta);
+  expect_error_at_most(series, R(math::exp(beta)), R(64 * C::epsilon()));
+  C::expect_precision(hotrg::torus_trace(t));
+}
+
+TYPED_TEST(U1Hotrg, GramMatchesItsDefinition)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const t = vertex<C>(2);
+  auto const theta = hotrg::gram_y(t);
+  R const distance = relative_distance(reference::to_dense_reference(theta),
+                                       reference::gram_reference(reference::to_dense_reference(t)));
+  EXPECT_TRUE(distance <= 64 * C::epsilon()) << format_scalar(distance);
+
+  // After one truncated step the tensor has sectors of more than one state and unequal faces.
+  auto const coarse = hotrg::step_y(t, hotrg::cut_rule{.kind = hotrg::cut_kind::conjugate_pairs, .total = 9}).tensor;
+  R const coarse_distance = relative_distance(reference::to_dense_reference(hotrg::gram_y(coarse)),
+                                              reference::gram_reference(reference::to_dense_reference(coarse)));
+  EXPECT_TRUE(coarse_distance <= 256 * C::epsilon()) << format_scalar(coarse_distance);
+}
+
+TYPED_TEST(U1Hotrg, UntruncatedStepAndRoundKeepTheTorus)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const t = vertex<C>(2);
+  auto const d = reference::to_dense_reference(t);
+
+  // A rule with no bound keeps every state, so the isometry is a change of basis.
+  auto const full = hotrg::step_y(t, hotrg::cut_rule{});
+  EXPECT_EQ(full.cut.bond(), d.n[1] * d.n[1]);
+  EXPECT_TRUE(full.cut.discarded <= 64 * C::epsilon()) << format_scalar(full.cut.discarded);
+  R const column = reference::column_torus_reference(d);
+  expect_error_at_most(hotrg::torus_trace(full.tensor), column, R(256 * C::epsilon() * column));
+
+  auto unit = vertex<C>(2);
+  auto const record = hotrg::flow(unit, hotrg::cut_schedule{}, 1);
+  R const expected = math::log(reference::square_torus_reference(d)) / 4;
+  expect_error_at_most(record.lnz.back(), expected, R(256 * C::epsilon()));
+  C::expect_precision(record.lnz.back());
+}
+
+TYPED_TEST(U1Hotrg, CutRulesChooseTheStatesTheyDescribe)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const t = vertex<C>(2);
+  auto const full = hotrg::step_y(t, hotrg::cut_rule{});
+
+  // Explicit D_q: the leading states of each listed sector and nothing else.
+  hotrg::cut_rule counts;
+  counts.sector_counts = {{0, 3}, {1, 2}, {-1, 2}, {2, 1}, {-2, 1}};
+  auto const explicit_cut = hotrg::step_y(t, counts);
+  EXPECT_EQ(explicit_cut.cut.kept, counts.sector_counts);
+  R kept = C::real(0);
+  for (auto const& [q, count] : counts.sector_counts)
+    for (idx k = 0; k < count; ++k)
+      kept += full.cut.spectrum.at(q)[k];
+  expect_error_at_most(explicit_cut.cut.discarded, R(1 - kept / full.cut.trace), R(256 * C::epsilon()));
+  EXPECT_TRUE(hotrg::torus_trace(explicit_cut.tensor) < hotrg::torus_trace(full.tensor));
+
+  // The pairs rule keeps D_q = D_-q and at most D states; the global rule exactly D.
+  hotrg::cut_rule const pairs{.kind = hotrg::cut_kind::conjugate_pairs, .total = 9};
+  hotrg::cut_rule const global{.kind = hotrg::cut_kind::global, .total = 9};
+  auto const first = hotrg::step_y(t, pairs);
+  auto const second_pairs = hotrg::step_x(first.tensor, pairs);
+  EXPECT_LE(second_pairs.cut.bond(), 9u);
+  for (auto const& [q, count] : second_pairs.cut.kept)
+  {
+    ASSERT_EQ(second_pairs.cut.kept.count(-q), 1u);
+    EXPECT_EQ(second_pairs.cut.kept.at(-q), count);
+  }
+  EXPECT_EQ(hotrg::step_x(first.tensor, global).cut.bond(), 9u);
+
+  // A largest charge.
+  hotrg::cut_rule bounded = pairs;
+  bounded.max_charge = 1;
+  for (auto const& [q, count] : hotrg::step_y(t, bounded).cut.kept)
+  {
+    EXPECT_TRUE(q >= -1 && q <= 1);
+    EXPECT_GT(count, 0u);
+  }
+}
+
+TYPED_TEST(U1Hotrg, ExplicitCountsReplayAFlow)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  hotrg::cut_schedule pairs;
+  pairs.rule = {.kind = hotrg::cut_kind::conjugate_pairs, .total = 9};
+  auto a = vertex<C>(2);
+  auto const first = hotrg::flow(a, pairs, 3);
+  ASSERT_EQ(first.lnz.size(), 3u);
+
+  // The D_q of every move, fed back as explicit counts under a rule that would keep one state.
+  hotrg::cut_schedule replay;
+  replay.rule = {.kind = hotrg::cut_kind::global, .total = 1};
+  for (idx r = 0; r < first.lnz.size(); ++r)
+  {
+    replay.moves.push_back(first.cut_y[r].kept);
+    replay.moves.push_back(first.cut_x[r].kept);
+  }
+  auto b = vertex<C>(2);
+  auto const second = hotrg::flow(b, replay, 3);
+  for (idx r = 0; r < first.lnz.size(); ++r)
+  {
+    EXPECT_EQ(second.cut_y[r].kept, first.cut_y[r].kept);
+    EXPECT_EQ(second.cut_x[r].kept, first.cut_x[r].kept);
+    expect_error_at_most(second.lnz[r], first.lnz[r], R(16 * C::epsilon()));
+    // Kept +q and -q Gram eigenvalues are partners.
+    EXPECT_TRUE(first.cut_y[r].conjugate_asymmetry <= math::sqrt(C::epsilon()));
+    EXPECT_TRUE(first.cut_x[r].conjugate_asymmetry <= math::sqrt(C::epsilon()));
+    EXPECT_TRUE(first.cut_x[r].discarded >= 0 && first.cut_x[r].discarded < 1);
+  }
+}
+
+TYPED_TEST(U1Hotrg, OneTensorRingSumsToTheTrace)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  hotrg::cut_schedule pairs;
+  pairs.rule = {.kind = hotrg::cut_kind::conjugate_pairs, .total = 7};
+  auto coarse = vertex<C>(2);
+  (void)hotrg::flow(coarse, pairs, 2);
+
+  auto sum_of = [](hotrg::ring_result<R> const& ring) {
+    R sum = R(0);
+    for (auto const& [q, values] : ring.eigenvalues)
+      for (auto const& value : values)
+        sum += value;
+    return sum;
+  };
+  auto const periodic = hotrg::ring_levels(coarse);
+  R const trace = hotrg::torus_trace(coarse);
+  expect_error_at_most(sum_of(periodic), trace, R(256 * C::epsilon() * trace));
+  EXPECT_TRUE(periodic.imaginary <= math::sqrt(C::epsilon()));
+
+  // With (-1)^q on the closing bond the levels sum to the signed trace, and the twisted
+  // charge-0 sector lies below the periodic vacuum.
+  auto const twisted = hotrg::ring_levels(coarse, true);
+  expect_error_at_most(sum_of(twisted), reference::twisted_trace_reference(coarse), R(256 * C::epsilon() * trace));
+  EXPECT_TRUE(twisted.eigenvalues.at(0).front() < periodic.eigenvalues.at(0).front());
+}
+
+TYPED_TEST(U1Hotrg, BlockRingsMatchDenseReferenceSectors)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using math::abs;
+  hotrg::cut_schedule pairs;
+  pairs.rule = {.kind = hotrg::cut_kind::conjugate_pairs, .total = 7};
+  auto coarse = vertex<C>(2);
+  (void)hotrg::flow(coarse, pairs, 2);
+
+  // Arnoldi stops at a residual of epsilon^(3/4); the levels are compared at epsilon^(1/2).
+  R const tolerance = math::sqrt(C::epsilon());
+  for (int blocks : {2, 3})
+    for (auto const& [charge, twist] :
+         std::vector<std::pair<int, bool>>{{0, false}, {1, false}, {2, false}, {0, true}, {1, true}})
+    {
+      auto const dense = reference::ring_levels_reference(coarse, blocks, charge, twist);
+      auto const ring = hotrg::block_ring_levels(coarse, blocks, charge, twist, hotrg::ring_options{.count = 2});
+      ASSERT_EQ(ring.eigenvalues.size(), 2u);
+      ASSERT_GE(dense.size(), 2u);
+      EXPECT_EQ(ring.dimension, dense.size());
+      // A level whose translation eigenvalue is not real is an exactly degenerate pair: every
+      // level of the pi-twisted odd-charge sectors on a ring of two.  The solver starts from
+      // one vector and returns such a pair once or twice, so the second level read is the
+      // second dense level or the first one that differs from the leading.
+      idx next = 1;
+      while (next + 1 < dense.size() && abs(R(dense[next] - dense[0])) <= tolerance * abs(dense[0]))
+        ++next;
+      R const scale = abs(dense[0]);
+      EXPECT_TRUE(abs(R(ring.eigenvalues[0] - dense[0])) <= tolerance * scale)
+          << "blocks " << blocks << " charge " << charge << " twist " << twist << ": "
+          << format_scalar(ring.eigenvalues[0]) << " against " << format_scalar(dense[0]);
+      EXPECT_TRUE(abs(R(ring.eigenvalues[1] - dense[1])) <= tolerance * scale ||
+                  abs(R(ring.eigenvalues[1] - dense[next])) <= tolerance * scale)
+          << "blocks " << blocks << " charge " << charge << " twist " << twist << ": "
+          << format_scalar(ring.eigenvalues[1]) << " against " << format_scalar(dense[1]) << " or "
+          << format_scalar(dense[next]);
+      EXPECT_TRUE(ring.residual <= tolerance);
+    }
+}
+
+TYPED_TEST(U1Hotrg, RejectsInputsItCannotServe)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  EXPECT_THROW((void)hotrg::xy_vertex(R(C::real(1)), -1), std::invalid_argument);
+
+  auto t = vertex<C>(1);
+  hotrg::cut_rule nothing;
+  nothing.sector_counts = {{7, 1}}; // no state of the fused pair carries charge 7
+  EXPECT_THROW((void)hotrg::step_y(t, nothing), std::invalid_argument);
+  EXPECT_THROW((void)hotrg::flow(t, hotrg::cut_schedule{}, -1), std::invalid_argument);
+  EXPECT_THROW((void)hotrg::block_ring_levels(t, 4, 0), std::invalid_argument);
+}
+} // namespace
