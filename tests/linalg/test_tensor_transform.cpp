@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -72,6 +73,21 @@ TEST(TensorTransformTest, CpuReferenceDispatchSupportsVariadicMixedStridedMappin
   for (uni20::index_type row = 0; row < 3; ++row)
     for (uni20::index_type column = 0; column < 4; ++column)
       EXPECT_DOUBLE_EQ((output[row, column]), (lhs[row, column] - rhs[row, column] + 2.0 * bias[row, column]));
+}
+
+TEST(TensorTransformTest, AxpbyUsesBothCoefficientsAndOverwritesAtZeroBeta)
+{
+  using S = uni20::cdouble;
+  uni20::DenseMatrix<S> input(2, 2), output(2, 2);
+  input[0, 1] = S{-3., 4.};
+  output[1, 0] = S{1., -2.};
+  auto view = uni20::permute<1, 0>(input);
+  uni20::transform_inplace(output, uni20::linalg::axpby{-2., 3.}, view);
+  EXPECT_EQ((output[1, 0]), (S{9., -14.}));
+  input[1, 0] = S{std::bit_cast<double>(UINT64_C(0x7ff00000000abcde)), -0.};
+  uni20::transform_inplace(output, uni20::linalg::axpby{S{1}, S{}}, view);
+  using Bits = std::array<std::uint64_t, 2>;
+  EXPECT_EQ((std::bit_cast<Bits>(output[0, 1])), (std::bit_cast<Bits>(input[1, 0])));
 }
 
 TEST(TensorTransformTest, TensorOverwriteResizesAndReadsGeneratedInput)

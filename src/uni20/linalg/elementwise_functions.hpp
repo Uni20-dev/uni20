@@ -121,6 +121,21 @@ template <class Factor> struct add_scaled
 /// \brief Deduce an add-scaled operation that owns a decayed factor value.
 template <class Factor> add_scaled(Factor) -> add_scaled<std::decay_t<Factor>>;
 
+/// \brief Form alpha * input + beta * output in an elementwise update.
+/// \details A zero beta in transform_inplace overwrites the destination without reading it.
+template <class Factor> struct axpby
+{
+    Factor alpha;
+    Factor beta;
+
+    template <class Output, class Input>
+    [[nodiscard]] UNI20_HOST_DEVICE constexpr auto
+    operator()(Output output, Input input) const -> decltype(alpha * input + beta * output)
+    {
+      return alpha * input + beta * output;
+    }
+};
+
 /// \brief Return the sum of two element values.
 struct add
 {

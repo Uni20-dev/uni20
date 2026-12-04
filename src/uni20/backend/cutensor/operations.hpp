@@ -67,4 +67,18 @@ void execute(Plan const& plan, cuda::Stream const& stream, void const* alpha, vo
 /// \brief Enqueue the prepared reduction on the caller's stream.
 void reduce(Plan const& plan, cuda::Stream const& stream, void const* one, void const* input, void const* zero,
             void* output, void* workspace);
+
+enum class PermutationMode
+{
+  overwrite,
+  accumulate
+};
+
+/// \brief Prepare a scaled permutation or a weighted sum with the destination on the shared device handle.
+[[nodiscard]] Plan prepare_permutation(cuda::DeviceResources& resources, cutensorDataType_t type, TensorLayout input,
+                                       TensorLayout output, PermutationMode mode);
+
+/// \brief Launch a scaled permutation. A null beta selects the overwrite plan.
+void permute(Plan const& plan, cuda::Stream const& stream, void const* alpha, void const* input, void const* beta,
+             void* output);
 } // namespace uni20::cutensor

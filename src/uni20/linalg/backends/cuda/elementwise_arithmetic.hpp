@@ -100,4 +100,7 @@ template <class Scalar, class Factor>
 void enqueue_elementwise_add_scaled(Scalar* output, Scalar const* input, Factor factor,
                                     ElementwiseInplaceBinaryPlan64 const& plan, cudaStream_t stream, int device);
 
+template <class Scalar, class Factor, class Plan>
+void enqueue_elementwise_axpby(Scalar* output, Scalar const* input, axpby<Factor> op, Plan const& plan,
+                               cudaStream_t stream, int device);
 } // namespace uni20::linalg::detail::cuda_reference

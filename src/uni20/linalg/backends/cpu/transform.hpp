@@ -7,8 +7,10 @@
  */
 
 #include <uni20/common/trace.hpp>
+#include <uni20/linalg/backends/cpu/copy.hpp>
 #include <uni20/linalg/backends/cpu/strided_transform.hpp>
 #include <uni20/linalg/dispatch.hpp>
+#include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/mdspan/concepts.hpp>
 #include <uni20/tensor/access.hpp>
@@ -163,6 +165,21 @@ void reference_transform(Operation const& operation, OutputMdspan& output, Input
   }
 }
 
+template <bool ReadsOutput, class Operation, class Output, class... Inputs>
+KernelAttempt apply_host_transform(Operation const& operation, Output& output, Inputs&... inputs)
+{
+  auto output_access = acquire_host_write_access_sync(output);
+  auto input_accesses = std::tuple{acquire_host_read_access_sync(inputs)...};
+  return std::apply(
+      [&](auto&... input_access) {
+        auto output_span = output_access.mdspan();
+        check_transform_extents(output_span, input_access.mdspan()...);
+        reference_transform<ReadsOutput>(operation, output_span, input_access.mdspan()...);
+        return KernelAttempt::success;
+      },
+      input_accesses);
+}
+
 } // namespace detail
 
 /// \brief Report eligibility for host-accessible mdspec overwrite transforms.
@@ -184,16 +201,7 @@ template <class Function, class OutputMdspan, class... InputMdspans>
 KernelAttempt try_kernel(CpuReferenceBackend, transform_op<Function> const& operation, OutputMdspan& output,
                          InputMdspans&... inputs)
 {
-  auto output_access = acquire_host_write_access_sync(output);
-  auto input_accesses = std::tuple{acquire_host_read_access_sync(inputs)...};
-  return std::apply(
-      [&](auto&... input_access) {
-        auto output_span = output_access.mdspan();
-        detail::check_transform_extents(output_span, input_access.mdspan()...);
-        detail::reference_transform<false>(operation, output_span, input_access.mdspan()...);
-        return KernelAttempt::success;
-      },
-      input_accesses);
+  return detail::apply_host_transform<false>(operation, output, inputs...);
 }
 
 /// \brief Report eligibility for host-accessible mdspec update transforms.
@@ -215,16 +223,36 @@ template <class Function, class OutputMdspan, class... InputMdspans>
 KernelAttempt try_kernel(CpuReferenceBackend, transform_inplace_op<Function> const& operation, OutputMdspan& output,
                          InputMdspans&... inputs)
 {
-  auto output_access = acquire_host_write_access_sync(output);
-  auto input_accesses = std::tuple{acquire_host_read_access_sync(inputs)...};
-  return std::apply(
-      [&](auto&... input_access) {
-        auto output_span = output_access.mdspan();
-        detail::check_transform_extents(output_span, input_access.mdspan()...);
-        detail::reference_transform<true>(operation, output_span, input_access.mdspan()...);
-        return KernelAttempt::success;
-      },
-      input_accesses);
+  return detail::apply_host_transform<true>(operation, output, inputs...);
+}
+
+template <class Factor, class Out, class In>
+KernelAttempt try_kernel(CpuReferenceBackend backend, transform_op<scale<Factor>> const& op, Out& out, In& in)
+{
+  using S = typename In::value_type;
+  if constexpr (std::same_as<S, typename Out::value_type> &&
+                (std::floating_point<S> || std::same_as<S, cfloat> || std::same_as<S, cdouble>))
+  {
+    if constexpr (std::same_as<Factor, S> || std::same_as<Factor, make_real_t<S>>)
+      if (op.function.factor == Factor{1})
+      {
+        if constexpr (detail::backend_type_acceptance<CpuReferenceBackend, copy_op, Out, In>() ==
+                      KernelTypeAcceptance::yes)
+          return try_kernel(backend, copy_op{}, out, in);
+        else
+          return detail::apply_host_transform<false>(transform_op{std::identity{}}, out, in);
+      }
+  }
+  return detail::apply_host_transform<false>(op, out, in);
+}
+
+template <class Factor, class Out, class In>
+KernelAttempt try_kernel(CpuReferenceBackend backend, transform_inplace_op<axpby<Factor>> const& op, Out& out, In& in)
+{
+  if (op.function.beta == Factor{0}) return try_kernel(backend, transform_op{scale{op.function.alpha}}, out, in);
+  if (op.function.beta == Factor{1})
+    return try_kernel(backend, transform_inplace_op{add_scaled{op.function.alpha}}, out, in);
+  return detail::apply_host_transform<true>(op, out, in);
 }
 
 } // namespace uni20::linalg

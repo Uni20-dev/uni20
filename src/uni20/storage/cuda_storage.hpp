@@ -11,6 +11,7 @@
 #include <uni20/common/initialization.hpp>
 #include <uni20/linalg/backend_selector.hpp>
 #include <uni20/linalg/backends/cuda/staging_backends.hpp>
+#include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/mdspan/concepts.hpp>
 #include <uni20/storage/cuda_accessor.hpp>
@@ -431,15 +432,25 @@ template <> struct backend_selector_default<copy_op, CudaStorage>
     }
 };
 #if UNI20_BACKEND_CUTENSOR
-template <std::size_t N, std::size_t K> struct backend_selector_default<sum_reduction_op<N, K>, CudaStorage>
+namespace detail
 {
-    template <class... Backends>
-    static constexpr auto select(sum_reduction_op<N, K> const&, backend_list<Backends...> backends)
+struct PreferCutensor
+{
+    template <class Operation, class... Backends>
+    static constexpr auto select(Operation const&, backend_list<Backends...> backends)
     {
       return std::apply([](auto... backend) { return backend_list{CutensorBackend{}, backend...}; },
                         std::move(backends.entries));
     }
 };
+} // namespace detail
+template <std::size_t N, std::size_t K>
+struct backend_selector_default<sum_reduction_op<N, K>, CudaStorage> : detail::PreferCutensor
+{};
+template <class F> struct backend_selector_default<transform_op<scale<F>>, CudaStorage> : detail::PreferCutensor
+{};
+template <class F> struct backend_selector_default<transform_inplace_op<axpby<F>>, CudaStorage> : detail::PreferCutensor
+{};
 #endif
 } // namespace linalg
 

@@ -29,12 +29,17 @@ check_cxx_source_compiles([=[
     auto volatile contract = &cutensorContract;
     auto volatile create_reduction = &cutensorCreateReduction;
     auto volatile reduce = &cutensorReduce;
-    return !create_plan || !create_op || !contract || !create_reduction || !reduce;
+    auto volatile create_permutation = &cutensorCreatePermutation;
+    auto volatile permute = &cutensorPermute;
+    auto volatile create_binary = &cutensorCreateElementwiseBinary;
+    auto volatile binary = &cutensorElementwiseBinaryExecute;
+    return !create_plan || !create_op || !contract || !create_reduction || !reduce ||
+           !create_permutation || !permute || !create_binary || !binary;
   }
 ]=] UNI20_CUTENSOR_DENSE_OPERATIONS)
 cmake_pop_check_state()
 if(NOT UNI20_CUTENSOR_DENSE_OPERATIONS)
-  message(FATAL_ERROR "The selected cuTENSOR library lacks the required 2.x contraction and reduction API: ${CUTENSOR_LIBRARY}")
+  message(FATAL_ERROR "The selected cuTENSOR library lacks the required 2.x dense operations API: ${CUTENSOR_LIBRARY}")
 endif()
 message(STATUS "cuTENSOR ${CUTENSOR_MAJOR}.${CUTENSOR_MINOR}.${CUTENSOR_PATCH}: ${CUTENSOR_LIBRARY}")
 

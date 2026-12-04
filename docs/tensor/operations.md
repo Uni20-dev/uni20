@@ -412,6 +412,29 @@ kernels. This initial CUDA set preserves the input element type. Comparisons and
 complex-to-real functions such as magnitude require a heterogeneous output
 contract and are intentionally separate.
 
+Scaled assignments and weighted updates on CUDA use one coefficient type for
+both factors, either the element type or its real component type.
+
+```cpp
+auto a = permute<1, 0>(input);
+assign_transform(out, linalg::scale{alpha}, a);
+transform_inplace(out, linalg::add_scaled{alpha}, a);
+transform_inplace(out, linalg::axpby{alpha, beta}, a);
+```
+
+The last form computes `alpha * a + beta * out`. With zero beta it overwrites
+the destination without reading its elements. With unit alpha as well, a
+same-type CUDA assignment copies the element bytes. With unit beta,
+`axpby` and `add_scaled` add directly to the destination using the CUDA
+reference kernel. Real-typed factors on complex tensors scale the two components
+independently. When the coefficient and element types match and the axis order
+changes, cuTENSOR can fuse scaling with permutation for both real and complex tensors.
+
+See [CUDA complex arithmetic semantics](../backends/cuda/kernel_dispatch.md#complex-arithmetic-semantics)
+for infinity recovery and explicit backend selection, and
+[cuTENSOR arithmetic permutations](../backends/cuda/cutensor.md#arithmetic-permutations)
+for provider eligibility.
+
 The Async overloads keep the same argument order and require every Tensor
 operand to be `Async<T>`. The callable is not itself an async operand: it is
 decayed into the operation value and retained by the coroutine. Overwrite may

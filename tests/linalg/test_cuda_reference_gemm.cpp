@@ -71,6 +71,24 @@ TEST_F(CudaReferenceGemm, DefaultFallbackUsesOriginalStridesAndOffset)
     EXPECT_EQ(got[i], expected[i]);
 }
 
+template <class S> class CudaComplexGemm : public CudaReferenceGemm {};
+using GemmComplexTypes = testing::Types<cfloat, cdouble>;
+TYPED_TEST_SUITE(CudaComplexGemm, GemmComplexTypes);
+
+TYPED_TEST(CudaComplexGemm, RecoversInfinitiesInComplexProduct)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto const inf = std::numeric_limits<R>::infinity();
+  DenseMatrix<S> a(1, 1), b(1, 1);
+  a[0, 0] = S{2, 1};
+  b[0, 0] = S{inf, std::numeric_limits<R>::quiet_NaN()};
+  CudaMatrix<S> out(1, 1);
+  gemm(CudaReferenceBackend{}, out, S{1}, to_device(a, 0), to_device(b, 0), S{});
+  EXPECT_EQ((to_host(out)[0, 0]), (S{inf, inf}));
+}
+
 TEST_F(CudaReferenceGemm, ConjugateOnlyAndDeferredAssignment)
 {
   using S = cdouble;

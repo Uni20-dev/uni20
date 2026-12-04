@@ -97,5 +97,6 @@ overlap. Nontrivial same-offset transformations decline.
 ## Related Documentation
 
 - [Linalg backend source map](../)
+- [Complex arithmetic semantics](../../../../../docs/backends/cuda/kernel_dispatch.md#complex-arithmetic-semantics)
 - [CUDA backend guide](../../../../../docs/backends/cuda/)
 - [Tensor scalar and transfer design](../../../../../docs/tensor/scalar_tensors_and_transfer.md)
