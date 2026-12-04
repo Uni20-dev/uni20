@@ -852,6 +852,27 @@ TEST_F(CudaTransformTest, ConjugatedInputsRespectIndependentLayoutsAndComplexCoe
   check(transform_op{subtract{}}, [](S, S x, S y) { return x - uni20::conj(y); }, x, cy);
 }
 
+TEST_F(CudaTransformTest, ConjugatedInputWithQualifiedFactors)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  Tensor<cfloat, 1> host(1);
+  host[0] = cfloat{3, -4};
+  auto input = to_device(host, 0);
+  CudaTensor<cfloat, 1> output(runtime.device_resources(0), 1);
+  auto src = uni20::conj(std::as_const(input).mdspec());
+  auto dst = output.mdspec();
+
+  float const alpha = 2;
+  dispatch_kernel(CudaReferenceBackend{}, transform_op{scale<float const>{alpha}}, dst, src);
+  EXPECT_EQ(to_host(output)[0], (cfloat{6, 8}));
+  dispatch_kernel(CudaReferenceBackend{}, transform_inplace_op{add_scaled<float const&>{alpha}}, dst, src);
+  EXPECT_EQ(to_host(output)[0], (cfloat{12, 16}));
+  dispatch_kernel(CudaReferenceBackend{}, transform_inplace_op{axpby<cfloat const>{{0, 1}, {2, 0}}}, dst, src);
+  EXPECT_EQ(to_host(output)[0], (cfloat{20, 35}));
+}
+
 TEST_F(CudaTransformTest, SeparateSameOffsetDeclinesAndExplicitUpdateOwnsTheDestination)
 {
   using namespace uni20;
