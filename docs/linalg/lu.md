@@ -17,8 +17,8 @@ auto determinant = slogdet(factors); // O(n), no further factorization.
 The matrix must be square. A right-hand side is a rank-two matrix, with one
 column per right-hand side and the same scalar type and row count as the factors.
 Inputs may be row-major or logical accessor views: factorization materializes
-their values into host storage. This initial API has no asynchronous, device,
-rectangular, transposed-solve or equilibration variant. Separate
+their values into column-major storage on the input device or host. CUDA factors
+and RHS operands for a solve must belong to the same device. Separate
 [three-precision LU refinement](lu_refinement.md) composes these factors/solves
 with independent working and residual arithmetic.
 The runnable `lu_log_determinant_example` illustrates factor reuse and diagnostics.
@@ -26,14 +26,16 @@ The runnable `lu_log_determinant_example` illustrates factor reuse and diagnosti
 ## Ownership and permutation convention
 
 `LuFactorization<Scalar>` exists only after successful factorization. It owns
-its data; copies are independent. Its accessors are read-only:
+its data. Host factors can be copied independently. CUDA factors are move-only.
 
 - `order()` gives the matrix order.
 - `packed()` returns the owning column-major matrix by const reference. The
   strict lower triangle stores L, whose unit diagonal is implicit. The upper
   triangle, including its diagonal, stores U.
-- `pivots()` gives zero-based row swaps in elimination order: at step `k`,
+- On the host, `pivots()` gives zero-based row swaps in elimination order: at step `k`,
   exchange rows `k` and `pivots()[k]`. Applying these swaps to A gives **P A = L U**.
+- CUDA factors retain the native pivot array on the device for repeated solves.
+  Call `pivots_host()` to transfer the swaps and convert them to the same zero-based convention.
 - `norms()` returns optional original one- and infinity-norms, measured after
   conversion to factor precision; capture is enabled by default.
 - `precision()` gives the factors' working precision for both fixed and runtime
@@ -80,6 +82,11 @@ leave a partially changed RHS. **Every RHS failure leaves the factor object
 unchanged and reusable.** Nothing is retried automatically at a new precision.
 A numerical failure is a completed dispatch attempt, so backend fallback does
 not run on modified factorization or RHS workspaces.
+
+CUDA factorization returns the original norms immediately when requested.
+Only scalar diagnostics cross to the host during factorization or a solve.
+The cuSOLVER API has no GECON equivalent, so reciprocal condition estimates
+remain available through the host providers.
 
 ## Reciprocal condition estimates
 
@@ -205,10 +212,11 @@ factor precision. There is no implicit precision escalation or exact-rational
 LU in this API.
 
 Every frontend accepts an optional first backend selector. Default preserving
-operations select from the materialized host workspace:
+operations select from the workspace storage domain:
 
 | provider | scalars | implementation |
 | --- | --- | --- |
+| `CusolverBackend` | CUDA float32/64 and their complex types | Xgetrf and Xgetrs with same-device factors, pivots, and solutions. |
 | `CpuReferenceBackend` | native real/complex, including configured float80/float128; mpreal and complex&lt;mpreal&gt; | Accessor-respecting partial-pivot LU and triangular substitution. Runtime values convert to finite working precision without MPLAPACK. |
 | `LapackBackend` | native LAPACK scalars; optional binary128 | GETRF and GETRS with direct compatible storage. |
 | `LapackBackend` | mpreal and complex&lt;mpreal&gt; | Optional finite-precision MPLAPACK MPFR/MPC GETRF and GETRS, with explicit provider packing. |
