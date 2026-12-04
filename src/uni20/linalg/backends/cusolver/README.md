@@ -16,9 +16,10 @@ The `self_adjoint_eigh.hpp` adapter uses `syevd` for real `float` and
 device. It returns eigenvalues in ascending order and can overwrite the work
 matrix with the corresponding eigenvectors.
 
-`qr.hpp` dispatches real float and double reduced QR. Full QR extracts the
-upper trapezoid between `geqrf` and `orgqr` and copies the reduced Q on their
-shared stream. The Q-only kernel forms its basis directly in the workspace.
+`qr.hpp` dispatches reduced QR and LQ for real and complex float and double. Full QR extracts the
+upper trapezoid between `geqrf` and `orgqr`/`ungqr` and copies the reduced Q on their
+shared stream. LQ factors a device copy of the plain transpose, then transposes
+the upper trapezoid and basis into the two output matrices. The Q-only kernel forms its basis directly in the workspace.
 
 `linear_solve.hpp` and `lu.hpp` implement one-shot and reusable pivoted LU
 solves through Xgetrf and Xgetrs. Both check device matrices for nonfinite
