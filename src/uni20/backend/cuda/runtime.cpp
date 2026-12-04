@@ -26,6 +26,14 @@ namespace
 
 std::atomic<Runtime*> active_runtime = nullptr;
 
+unsigned long long per_thread_stream_id(int device)
+{
+  ScopedDevice guard(device);
+  unsigned long long id{};
+  check(cudaStreamGetId(cudaStreamPerThread, &id), "cudaStreamGetId", device);
+  return id;
+}
+
 [[noreturn]] void cleanup_failure(cudaError_t status, char const* operation, int device)
 {
   PANIC("CUDA cleanup operation failed", operation, device, cudaGetErrorName(status), cudaGetErrorString(status));
@@ -379,24 +387,33 @@ Completion::Completion(std::shared_ptr<State> state) : state_(std::move(state)) 
 
 Completion Completion::record(int device, cudaStream_t stream)
 {
-  return PreparedCompletion::for_native_stream(device, stream).record();
+  auto state = std::make_shared<State>(device, nullptr);
+  state->record(stream);
+  return Completion(std::move(state));
 }
 
 PreparedCompletion PreparedCompletion::for_native_stream(int device, cudaStream_t stream)
 {
+#if defined(CUDA_API_PER_THREAD_DEFAULT_STREAM)
+  if (stream == nullptr) stream = cudaStreamPerThread;
+#endif
   // A native stream may belong to another CUDA context on the same device.
   return PreparedCompletion(device, stream, nullptr);
 }
 
 PreparedCompletion::PreparedCompletion(int device, cudaStream_t stream,
                                        std::shared_ptr<detail::CompletionEventPool> pool)
-    : stream_(stream), state_(std::make_shared<Completion::State>(device, std::move(pool)))
+    : stream_(stream), per_thread_stream_id_(stream == cudaStreamPerThread ? per_thread_stream_id(device) : 0),
+      state_(std::make_shared<Completion::State>(device, std::move(pool)))
 {}
 
 Completion PreparedCompletion::record() &&
 {
   CHECK(state_ != nullptr);
   auto state = std::move(state_);
+  if (stream_ == cudaStreamPerThread && per_thread_stream_id(state->device()) != per_thread_stream_id_)
+    throw std::logic_error(
+        "a CUDA per-thread default stream reservation must be recorded on its originating host thread");
   state->record(stream_);
   return Completion(std::move(state));
 }

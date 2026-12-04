@@ -168,6 +168,14 @@ context makes it current for recording and keeps it alive until the last token
 releases the event. Streams from a standalone `StreamPool` also use one-shot
 events.
 
+Record a reservation for `cudaStreamPerThread` on the host thread that
+reserved it. CUDA resolves this handle on the calling thread. Uni20 checks
+the CUDA stream ID before recording and throws `std::logic_error` if it has
+changed. The same rule applies to a null handle when the Uni20 CUDA runtime
+is built in per-thread default stream mode. An explicit stream handle can be
+handed to another thread for recording while the caller keeps the stream alive.
+[CUDA default-stream behavior](https://docs.nvidia.com/cuda/cuda-runtime-api/stream-sync-behavior.html).
+
 Stream-ordered allocation and device-to-device copies reserve an event with
 `stream.prepare_completion()` before submitting work. Pageable host-to-device
 copies reserve a one-shot event for the native default stream with

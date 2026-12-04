@@ -157,11 +157,13 @@ class PreparedCompletion {
     [[nodiscard]] static PreparedCompletion for_native_stream(int device, cudaStream_t stream);
 
     /// \brief Record the reserved stream's tail after submission and return the immutable token.
+    /// \throws std::logic_error If a per-thread default stream reservation is recorded on a different host thread.
     [[nodiscard]] Completion record() &&;
 
   private:
     PreparedCompletion(int device, cudaStream_t stream, std::shared_ptr<detail::CompletionEventPool> pool);
     cudaStream_t stream_;
+    unsigned long long per_thread_stream_id_;
     std::shared_ptr<Completion::State> state_;
     friend class Stream::State;
 };

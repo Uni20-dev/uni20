@@ -17,8 +17,11 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <future>
+#include <stdexcept>
 #include <thread>
 #include <type_traits>
+#include <utility>
 
 namespace
 {
@@ -578,6 +581,54 @@ TEST_F(CudaDeviceTest, LastReferenceReturnsEventAndOnlyIdleRetentionIsBounded)
   EXPECT_EQ(resources.idle_completion_event_count(), 1u);
   gate.open();
   native.synchronize();
+}
+
+TEST_F(CudaDeviceTest, PerThreadReservationRejectsRecordingOnAnotherThread)
+{
+  uni20::cuda::ScopedDevice device(0);
+  auto check_handoff = [](cudaStream_t producer) {
+    auto pending = uni20::cuda::PreparedCompletion::for_native_stream(0, producer);
+    auto same_thread = uni20::cuda::PreparedCompletion::for_native_stream(0, producer);
+    uni20::test::CudaStreamGate gate;
+    gate.close(cudaStreamPerThread, 0);
+    auto reference = std::move(same_thread).record();
+    ASSERT_TRUE(gate.wait_entered());
+    EXPECT_FALSE(reference.ready());
+
+    auto handoff = std::async(std::launch::async, [pending = std::move(pending)]() mutable {
+      uni20::cuda::ScopedDevice device(0);
+      auto token = std::move(pending).record();
+      uni20::cuda::check(cudaStreamSynchronize(cudaStreamPerThread), "drain recording thread's stream", 0);
+      EXPECT_FALSE(token.ready()) << "published the recording thread's stream tail while the producer was blocked";
+    });
+    EXPECT_THROW(handoff.get(), std::logic_error);
+    EXPECT_FALSE(reference.ready());
+    gate.open();
+    reference.synchronize();
+  };
+  check_handoff(cudaStreamPerThread);
+#if defined(CUDA_API_PER_THREAD_DEFAULT_STREAM)
+  check_handoff(nullptr);
+#endif
+}
+
+TEST_F(CudaDeviceTest, ExplicitStreamReservationsCanBeRecordedOnAnotherThread)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  auto stream = runtime.device_resources(0).streams().acquire();
+  auto native = uni20::cuda::PreparedCompletion::for_native_stream(0, stream.native_handle());
+  auto leased = stream.prepare_completion();
+  uni20::test::CudaStreamGate gate;
+  gate.close(stream.native_handle(), 0);
+  auto handoff = std::async(std::launch::async, [native = std::move(native), leased = std::move(leased)]() mutable {
+    return std::pair{std::move(native).record(), std::move(leased).record()};
+  });
+  auto [native_tail, leased_tail] = handoff.get();
+  EXPECT_FALSE(native_tail.ready());
+  EXPECT_FALSE(leased_tail.ready());
+  gate.open();
+  native_tail.synchronize();
+  leased_tail.synchronize();
 }
 
 TEST_F(CudaDeviceTest, NativeContextEventsStayOutOfTheDevicePool)
