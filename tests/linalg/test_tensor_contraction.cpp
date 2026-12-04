@@ -284,7 +284,7 @@ TEST(CpuTensorContractionTest, EmptyContractedExtentProducesScaledZeroProduct)
       EXPECT_DOUBLE_EQ((output[row, column]), 14.0);
 }
 
-TEST(CpuTensorContractionTest, NoUnitStrideOperandFallsThroughToCpuReferenceBackend)
+TEST(CpuTensorContractionTest, NoUnitStrideOperandReachesGemmDispatch)
 {
   namespace diagnostics = uni20::linalg::dispatch_diagnostics;
   std::vector<diagnostics::event> events;
@@ -305,10 +305,12 @@ TEST(CpuTensorContractionTest, NoUnitStrideOperandFallsThroughToCpuReferenceBack
 
   EXPECT_DOUBLE_EQ((output[0, 0]), 23.0);
   EXPECT_DOUBLE_EQ((output[1, 0]), 59.0);
-  ASSERT_EQ(events.size(), 1);
-  EXPECT_EQ(events[0].operation, "contract");
-  ASSERT_TRUE(events[0].selected_backend().has_value());
-  EXPECT_EQ(*events[0].selected_backend(), "cpu_reference");
+  auto selected = [&](std::string_view op) {
+    auto it = std::ranges::find(events, op, &diagnostics::event::operation);
+    return it == events.end() ? std::optional<std::string_view>{} : it->selected_backend();
+  };
+  EXPECT_EQ(selected("contract"), "direct_gemm_contraction");
+  EXPECT_EQ(selected("gemm"), UNI20_HAS_BLIS_GEMM ? "blas" : "cpu_reference");
 }
 
 TEST(CpuTensorContractionTest, ZeroCoefficientsSkipUnusedReads)
