@@ -43,6 +43,14 @@ the entire suite built. Record compiler/configuration details, actual failures,
 and skip counts, and identify unavailable configurations explicitly. Do not claim
 GPU, MPI, or macOS validation from a Linux CPU run.
 
+## Host CMake integration tests
+
+CTest label `cmake-host` selects eleven host integration tests covering parent
+projects, CLI configuration, BLAS discovery, and developer targets. They also
+carry the `cmake` label. Run them with `ctest -L '^cmake-host$'` in the build
+directory. The project-ci policy excludes this label on `polaron-cuda129`
+and `fracton-cuda129`. The `fracton-cuda135` profile and all CPU profiles retain it.
+
 ## Required CI checks on main
 
 The `protect_main` ruleset requires three checks:
@@ -58,7 +66,10 @@ The Docs PR workflow runs for every pull request, including one stacked on
 another PR's branch. The CI workflow runs only for pull requests based on
 `main`.
 Add each new CI job to the aggregate job's `needs` list so its failures reach
-the required check.
+the required check. Give each new build job the same `timeout-minutes` as the
+others. Its `Install build dependencies` step gets a 15-minute limit, so a
+stalled package mirror fails quickly instead of holding the job for GitHub's
+six-hour default.
 
 Every PR targeting main starts the CI workflow. The build jobs skip a PR when
 every changed path is a root Markdown or LaTeX file, or a documentation page,
@@ -87,7 +98,7 @@ A new push to a pull request cancels that pull request's previous CI run. Pushes
 to `main` are never cancelled or replaced by a later push. Each merge commit
 therefore gets a complete result of its own.
 
-## First-include preprocessing
+## Header self-containment
 
 `Headers.FirstInclude` preprocesses each configured source header as the first
 include in a separate translation unit. This catches a feature macro used
@@ -101,6 +112,14 @@ Run `cmake --build build --target uni20_check_first_includes` or
 Ninja and Makefile generators supply the compilation database. The manifest in
 `build/tests/headers/headers-<config>.txt` lists the language of each probe
 and the reason for each skipped header.
+
+The GCC 16 standard-mdspan CI profile runs
+`cmake --build build --target uni20_compile_first_includes` to catch incomplete
+types, include cycles, and missing declarations. The target compiles each
+eligible `.hpp` as host C++ and each `.cuh` as CUDA and prints the configuration
+manifest. In a CUDA build the target also runs the preprocessing check, including
+the CUDA compiler pass over CUDA-facing host headers. Other CI profiles run the
+preprocessing check.
 
 ## README example check
 

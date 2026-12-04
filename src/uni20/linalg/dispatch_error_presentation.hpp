@@ -49,8 +49,12 @@ inline void append_backend_attempts(presentation::report_builder& report, std::s
 
   for (auto const& attempt : attempts)
   {
-    table.row(attempt.backend, kernel_type_acceptance_name(attempt.type_acceptance),
-              backend_runtime_result_name(attempt));
+    auto const result = backend_runtime_result_name(attempt);
+    if (attempt.api_version_requirement.empty())
+      table.row(attempt.backend, kernel_type_acceptance_name(attempt.type_acceptance), result);
+    else
+      table.row(attempt.backend, kernel_type_acceptance_name(attempt.type_acceptance),
+                fmt::format("{} ({})", result, attempt.api_version_requirement));
   }
 }
 } // namespace detail
