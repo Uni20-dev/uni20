@@ -503,7 +503,12 @@ block is structurally zero.
 
 The partial trace uses the dense reduction backend for real and complex scalars.
 An explicit trailing `Precision` sets its working precision. Otherwise it uses
-the tensor’s logical default.
+the tensor’s logical default. Packed CUDA operands keep the result and reduction
+workspaces on the input device. A nonempty trace that retains dense axes
+uses cuTENSOR for its partial sum. A fully closed trace can also use the CUDA
+reference backend. For the HOTRG strip `T[u, x; x, d]`, the result of
+`partial_trace<AxisPair{1, 2}>(T)` has boundary `(u) -> (d)` and sums over
+the stored sector and degeneracy index of `x` on that device.
 
 Both operations require local synchronous block storage and symmetric exchange.
 The bosonic Abelian owner opts in, and its mapped views inherit this property.

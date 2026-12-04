@@ -1,5 +1,12 @@
 # tests/symmetry/CMakeLists.txt
 
+if(TARGET uni20_backend_cuda)
+  add_test_module(block_tensor_cuda_pairs
+    SOURCES test_block_tensor_cuda_pairs.cpp
+    LIBS uni20_symmetry
+  )
+endif()
+
 add_test_module(block_tensor_precision
   SOURCES test_block_tensor_precision.cpp
   LIBS uni20_symmetry uni20_linalg uni20_async TBB::tbb

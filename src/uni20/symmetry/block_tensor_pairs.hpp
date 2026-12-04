@@ -315,6 +315,8 @@ void add_trace_block(Output& out, Block const& source, bool first, Precision p)
     }(std::make_index_sequence<Pairs.size()>{});
     auto reduce = [&](auto& dest) {
       auto span = mdspec_of(dest);
+      auto selector = linalg::select_backend(
+          linalg::sum_reduction_op<decltype(diag)::rank(), Pairs.size()>{.axes = axes}, dest, source);
       if constexpr (has_runtime_precision_v<S>)
       {
         // A zero-length sum has no input element from which to inherit precision.
@@ -325,10 +327,10 @@ void add_trace_block(Output& out, Block const& source, bool first, Precision p)
             return;
           }
         auto rounded = transform_view(convert, diag);
-        dispatch_sum(out.backend_selector(), span, rounded, axes);
+        dispatch_sum(selector, span, rounded, axes);
       }
       else
-        dispatch_sum(out.backend_selector(), span, diag, axes);
+        dispatch_sum(selector, span, diag, axes);
     };
     if (first)
       reduce(out);
