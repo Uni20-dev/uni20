@@ -16,6 +16,7 @@
 #include <uni20/tensor/output.hpp>
 
 #if UNI20_BACKEND_CUDA
+#include <uni20/linalg/backends/cuda/tiled_permutation.hpp>
 #include <uni20/linalg/backends/cuda/copy_staging.hpp>
 #include <uni20/storage/cuda_storage.hpp>
 #include <uni20/storage/host_storage.hpp>
