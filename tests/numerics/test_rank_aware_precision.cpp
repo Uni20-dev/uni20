@@ -76,6 +76,34 @@ UNI20_PRECISION_TEST(NumericalLinalg, ProviderSvdLeastSquares)
     ASSERT_TRUE(scaled.info.succeeded());
     expect_error_at_most((*scaled.solution)[0, 0], S(C::scalar(3) / C::real(5)), tolerance);
   }
+
+  for (index_type rows : {8, 1})
+  {
+    SCOPED_TRACE(::testing::Message() << rows << "x2 with zero RHS columns");
+    auto matrix = C::matrix(rows, 2), empty_rhs = C::matrix(rows, 0);
+    matrix[0, 0] = C::scalar(3);
+    matrix[0, 1] = C::scalar(rows == 8 ? 8 : 4);
+    if (rows == 8)
+    {
+      // Orthogonal columns with norms 5 and 10. MKL CGELSS touches B[1] on this input.
+      matrix[1, 0] = C::scalar(4);
+      matrix[1, 1] = C::scalar(-6);
+    }
+    auto result = linalg::svd_least_squares_with_info(linalg::LapackBackend{}, matrix, empty_rhs, C::precision(),
+                                                      {.return_singular_values = true});
+    ASSERT_TRUE(result.info.succeeded());
+    ASSERT_TRUE(result.solution);
+    EXPECT_EQ(result.solution->extent(0), 2);
+    EXPECT_EQ(result.solution->extent(1), 0);
+    EXPECT_TRUE(result.residual_norms.empty());
+    ASSERT_TRUE(result.diagnostics);
+    std::size_t const rank = rows == 8 ? 2 : 1;
+    EXPECT_EQ(result.diagnostics->rank, rank);
+    auto const& values = result.diagnostics->singular_values;
+    ASSERT_EQ(values.size(), rank);
+    expect_error_at_most(values.back(), C::real(5), R(tolerance * 5));
+    if (rank == 2) expect_error_at_most(values.front(), C::real(10), R(tolerance * 10));
+  }
 }
 
 UNI20_PRECISION_TEST(NumericalLinalg, ProviderLuCondition)
