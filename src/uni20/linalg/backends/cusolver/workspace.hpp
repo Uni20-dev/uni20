@@ -48,6 +48,15 @@ template <class Scalar> struct MatrixDescriptor
     int rows = 0;
     int columns = 0;
     int leading_dimension = 0;
+
+    // cuSOLVER matrix arguments include the padding after the last column.
+    [[nodiscard]] bool has_full_columns() const
+    {
+      if (rows == 0 || columns == 0) return true;
+      auto const offset = data.element_offset();
+      auto const capacity = data.buffer().size();
+      return offset <= capacity && std::size_t(leading_dimension) <= (capacity - offset) / std::size_t(columns);
+    }
 };
 
 template <class Mdspec> [[nodiscard]] auto try_matrix_descriptor(Mdspec& span)
@@ -72,6 +81,14 @@ template <class Mdspec> [[nodiscard]] auto try_matrix_descriptor(Mdspec& span)
                                                      .rows = static_cast<int>(matrix.rows),
                                                      .columns = static_cast<int>(matrix.cols),
                                                      .leading_dimension = static_cast<int>(matrix.leading_dimension)}};
+}
+
+// Use the ordinary descriptor for logical copies and Uni20 CUDA kernels.
+template <class Mdspec> [[nodiscard]] auto try_solver_matrix_descriptor(Mdspec& span)
+{
+  auto matrix = try_matrix_descriptor(span);
+  if (matrix && !matrix->has_full_columns()) matrix.reset();
+  return matrix;
 }
 
 template <class Scalar> [[nodiscard]] std::size_t required_elements(MatrixDescriptor<Scalar> const& matrix)
