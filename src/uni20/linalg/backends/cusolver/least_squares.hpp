@@ -170,8 +170,13 @@ KernelAttempt try_kernel(CusolverBackend, least_squares_op, X& x, A& a, B& b,
   }
   auto bd = try_matrix_descriptor(b);
   bool nonempty = a.extent(1) != 0;
-  auto ad = nonempty ? try_matrix_descriptor(a) : std::nullopt;
-  auto xd = nonempty ? try_matrix_descriptor(x) : std::nullopt;
+  std::optional<MatrixDescriptor<S const>> ad;
+  std::optional<MatrixDescriptor<S>> xd;
+  if (nonempty)
+  {
+    ad = try_matrix_descriptor(a);
+    xd = try_matrix_descriptor(x);
+  }
   if (!bd || (nonempty && (!ad || !xd))) return KernelAttempt::unsupported_layout;
   auto& bb = bd->data.buffer();
   if (nonempty && (ad->data.buffer().device() != bb.device() || xd->data.buffer().device() != bb.device()))
