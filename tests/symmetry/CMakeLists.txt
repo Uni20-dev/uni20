@@ -22,3 +22,10 @@ add_test_module(symmetry_tbb
   SOURCES test_block_tensor_tbb.cpp test_block_tensor_contract_views.cpp
   LIBS uni20_common uni20_core uni20_symmetry TBB::tbb
 )
+
+if(TARGET uni20_backend_cuda)
+  add_test_module(block_tensor_cuda_views
+    SOURCES test_block_tensor_cuda_views.cpp
+    LIBS uni20_symmetry
+  )
+endif()
