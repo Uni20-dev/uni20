@@ -21,19 +21,26 @@ INSTANTIATE_TEST_SUITE_P(Shapes, EmptyMatrix, testing::Values(std::pair{0, 3}, s
 
 template <class Op, class Test> void each_selector(Op op, Test test)
 {
-  test(select_backend_for_storage<CudaStorage>(op), true);
-  test(CudaReferenceBackend{}, false);
+  {
+    SCOPED_TRACE("default CUDA selector");
+    test(select_backend_for_storage<CudaStorage>(op), true);
+  }
+  auto forced = [&](auto backend) {
+    SCOPED_TRACE(backend.name);
+    test(backend, false);
+  };
+  forced(CudaReferenceBackend{});
 #if UNI20_BACKEND_CUBLAS
-  test(CublasBackend{}, false);
+  forced(CublasBackend{});
 #endif
 #if UNI20_BACKEND_CUTENSOR
-  test(CutensorBackend{}, false);
+  forced(CutensorBackend{});
 #endif
 #if UNI20_BACKEND_CUSOLVER
-  test(CusolverBackend{}, false);
+  forced(CusolverBackend{});
 #endif
 #if UNI20_BACKEND_CUTENSORNET
-  test(CutensornetBackend{}, false);
+  forced(CutensornetBackend{});
 #endif
 }
 template <class B, class Op, class... Args> bool attempt(B backend, Op op, Args&&... args)
@@ -83,7 +90,6 @@ void check(Op op, Out const& initial, Call call, In const&... input)
   ASSERT_TRUE(run(CpuReferenceBackend{}, expected, input...));
   auto inputs = std::tuple{place(input)...};
   each_selector(op, [&](auto backend, bool required) {
-    SCOPED_TRACE(testing::internal::GetTypeName<decltype(backend)>());
     auto output = place(initial);
     auto accepted = std::apply([&](auto const&... in) { return run(backend, output, in...); }, inputs);
     if (required)
