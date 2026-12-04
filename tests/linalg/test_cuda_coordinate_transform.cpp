@@ -48,6 +48,14 @@ TEST(CudaCoordinatePlan, CompactEdgeTilesAndLastOperandSelectIndexWidth)
   for (index_type r = 0; r < 3; ++r)
     for (index_type c = 0; c < 5; ++c)
       EXPECT_EQ(tiles(r, c), offsets[r * 5 + c]);
+  layout_blocked<4, 1>::mapping<Shape> one_tile_row{Shape{3, 5}};
+  EXPECT_TRUE(one_tile_row.is_strided());
+  EXPECT_EQ(one_tile_row.stride(0), 1);
+  EXPECT_EQ(one_tile_row.stride(1), 3);
+  layout_blocked<2, 8>::mapping<Shape> one_tile_column{shape};
+  EXPECT_TRUE(one_tile_column.is_strided());
+  EXPECT_EQ(one_tile_column.stride(0), 5);
+  EXPECT_EQ(one_tile_column.stride(1), 1);
   Shape small{2, 2};
   auto make = [&](index_type s) {
     double value{};

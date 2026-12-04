@@ -4,6 +4,7 @@
 #include <uni20/mdspan/extents.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <limits>
 
@@ -56,13 +57,22 @@ template <std::size_t TileRows, std::size_t TileColumns> struct layout_blocked
         }
         UNI20_HOST_DEVICE static constexpr bool is_always_unique() noexcept { return true; }
         UNI20_HOST_DEVICE static constexpr bool is_always_exhaustive() noexcept { return true; }
-        UNI20_HOST_DEVICE static constexpr bool is_always_strided() noexcept { return false; }
+        UNI20_HOST_DEVICE static constexpr bool is_always_strided() noexcept { return TileRows == 1; }
         UNI20_HOST_DEVICE constexpr bool is_unique() const noexcept { return true; }
         UNI20_HOST_DEVICE constexpr bool is_exhaustive() const noexcept { return true; }
         UNI20_HOST_DEVICE constexpr bool is_strided() const noexcept
         {
           return shape_.extent(0) <= 1 || shape_.extent(1) <= index_type(TileColumns) || TileRows == 1 ||
                  (TileColumns == 1 && shape_.extent(0) <= index_type(TileRows));
+        }
+        /// \brief Return the axis stride when this matrix has an affine representation.
+        /// \pre The mapping is strided and axis is zero or one.
+        UNI20_HOST_DEVICE constexpr index_type stride(rank_type axis) const noexcept
+        {
+          assert(axis < 2 && this->is_strided());
+          if (TileColumns == 1 && shape_.extent(0) <= index_type(TileRows) && shape_.extent(1) > 1)
+            return axis == 0 ? 1 : shape_.extent(0);
+          return axis == 0 ? shape_.extent(1) : 1;
         }
         friend UNI20_HOST_DEVICE constexpr bool operator==(mapping const&, mapping const&) = default;
 
