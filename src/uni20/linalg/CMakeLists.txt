@@ -15,6 +15,7 @@ endif()
 if(TARGET uni20_backend_cuda)
   target_sources(uni20_linalg PRIVATE
       backends/cuda/elementwise.cu
+      backends/cuda/tiled_permutation.cu
       backends/cuda/contract.cu
       backends/cuda/condition_probe.cu
       backends/cuda/matrix.cu
@@ -29,7 +30,8 @@ if(TARGET uni20_backend_cuda)
 endif()
 
 if(TARGET uni20_backend_cusolver)
-  target_sources(uni20_linalg PRIVATE backends/cusolver/qr_upper.cu backends/cusolver/lu_checks.cu)
+  target_sources(uni20_linalg PRIVATE backends/cusolver/qr_upper.cu backends/cusolver/lu_checks.cu
+      backends/cusolver/eigenvectors.cu)
 endif()
 
 target_include_directories(uni20_linalg

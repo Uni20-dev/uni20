@@ -26,6 +26,18 @@ values and test the requested relative pivot threshold. Condition estimation use
 ordinary and adjoint Xgetrs solves on a device-resident probe column. See the
 [LU contract](../../../../../docs/linalg/lu.md).
 
+`nonsymmetric_eigen.hpp` uses Xgeev for real and complex float and double.
+`tridiagonal_eigen.hpp` uses Xstedc for real float and double. Each adapter
+checks the toolkit capability and returns immediately readable eigenvalues
+and optional device eigenvectors. A strided matrix that ends at its last logical
+element can lack the final padding required by cuSOLVER. These adapters use a
+compact device workspace for each affected matrix and copy back requested vectors.
+Xgeev and Xstedc keep host workspace, diagnostics and caller spans alive until
+the solver stream finishes, including on exceptional exits. Xstedc acquires its
+output and allocates all workspace before uploading the host diagonals.
+See the
+[dense provider coverage](../../../../../docs/linalg/dense_blas_lapack_coverage.md).
+
 These operations select the operand device around the provider calls, since
 cuSOLVER launches into the calling thread's current device.
 
