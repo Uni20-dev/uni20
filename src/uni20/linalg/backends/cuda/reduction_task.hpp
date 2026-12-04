@@ -3,12 +3,14 @@
 /**
  * \file reduction_task.hpp
  * \ingroup linalg
- * \brief Coroutine dispatch for CUDA reductions returning host scalars.
+ * \brief Coroutine dispatch for CUDA reductions returning host or device scalars.
  */
 
 #include <uni20/backend/cuda/task_awaiters.hpp>
 #include <uni20/linalg/async/kernel_task.hpp>
+#include <uni20/linalg/backends/cuda/copy_task.hpp>
 #include <uni20/linalg/backends/cuda/reductions.hpp>
+#include <uni20/linalg/backends/cuda/reference_task.hpp>
 
 namespace uni20::linalg
 {
@@ -91,5 +93,38 @@ auto try_make_kernel_task(CudaReferenceBackend, inner_product_op const&, Scalar&
   auto task = ref::co_inner_product_submission(output, lhs, rhs, std::move(plan));
   async::cuda_promise(task.handle()).bind_device(lhs.data_descriptor().buffer().device().ordinal());
   return KernelTaskAttempt<async::CudaTask>{std::move(task)};
+}
+
+// The device-result overloads share the blocking paths' preparation and submission.
+template <MutableRankedMdspecLike<0> O, class A, std::size_t N>
+auto try_make_kernel_task(CudaReferenceBackend, sum_reduction_op<N, N> const& op, O& out, A& input)
+{
+  namespace ref = detail::cuda_reference;
+  CHECK(reduction_axes_are_valid(op.axes));
+  if constexpr (N == 0)
+  {
+    auto dest = ref::forward_scalar_destination(out);
+    return ref::try_make_copy_task(dest, input);
+  }
+  else
+  {
+    using Partial = ref::SumPartial<ref::reduction_components<typename A::value_type>>;
+    return ref::reference_task(ref::prepare_device_reduction<Partial>(out, input));
+  }
+}
+
+template <MutableRankedMdspecLike<0> O, class A>
+auto try_make_kernel_task(CudaReferenceBackend, norm_op const&, O& out, A& input)
+{
+  namespace ref = detail::cuda_reference;
+  return ref::reference_task(ref::prepare_device_reduction<ref::NormPartial>(out, input));
+}
+
+template <MutableRankedMdspecLike<0> O, class A, class B>
+auto try_make_kernel_task(CudaReferenceBackend, inner_product_op const&, O& out, A& lhs, B& rhs)
+{
+  namespace ref = detail::cuda_reference;
+  CHECK(lhs.extents() == rhs.extents(), "inner product requires matching shapes");
+  return ref::reference_task(ref::prepare_device_reduction<ref::InnerProductPartial>(out, lhs, rhs));
 }
 } // namespace uni20::linalg
