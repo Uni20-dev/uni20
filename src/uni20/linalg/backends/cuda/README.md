@@ -110,8 +110,7 @@ eight compact axes per launch, using 32- or 64-bit indices as required;
 the existing host slice loop handles additional compact axes.
 
 The kernels publish stream completion through the same buffer ledgers as the
-runtime copy path. The reference elementwise kernels decline
-nonpositive strides on active axes for nontrivial work.
+runtime copy path.
 Distinct-offset views into one CUDA buffer use a single exclusive access and
 rely on the C++ copy precondition that the operands do not destructively
 overlap. Nontrivial same-offset transformations decline.
