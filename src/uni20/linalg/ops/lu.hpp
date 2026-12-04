@@ -209,6 +209,26 @@ template <class... Args>
   return std::move(*result.factor);
 }
 
+namespace detail
+{
+template <KernelBackendSelector Backend, RealOrComplex S, class Storage, MutableRankedTensorView<2> B>
+  requires std::same_as<S, tensor_element_t<B>>
+[[nodiscard]] SolveInfo apply_lu_solve(lu_solve_op op, Backend&& backend, LuFactorization<S, Storage> const& factor,
+                                       B&& b)
+{
+  ERROR_IF(factor.order() != std::size_t(b.extent(0)), "LU solve RHS row count mismatch");
+  auto ad = mdspec_of(factor.packed());
+  auto bd = mdspec_of(b);
+  SolveInfo info;
+  auto p = factor.precision();
+  auto pv = detail::LuFactorAccess::pivots(factor);
+  detail::dispatch_at_precision<S>(std::forward<Backend>(backend), op, p, ad, pv, bd, info);
+  if (info.succeeded() && factor.order() != 0 && b.extent(1) != 0) uni20::detail::record_output_precision(b, p);
+  return info;
+}
+
+} // namespace detail
+
 /// \brief Solve in an existing RHS workspace, preserving the factors on every outcome.
 /// \details Finite RHS values convert to the factors' precision, regardless of
 ///          their construction default. Nonfinite input preserves the RHS; later
@@ -219,15 +239,7 @@ template <KernelBackendSelector Backend, RealOrComplex S, class Storage, Mutable
   requires std::same_as<S, tensor_element_t<B>>
 [[nodiscard]] SolveInfo lu_solve_inplace_with_info(Backend&& backend, LuFactorization<S, Storage> const& factor, B&& b)
 {
-  ERROR_IF(factor.order() != std::size_t(b.extent(0)), "LU solve RHS row count mismatch");
-  auto ad = mdspec_of(factor.packed());
-  auto bd = mdspec_of(b);
-  SolveInfo info;
-  auto p = factor.precision();
-  auto pv = detail::LuFactorAccess::pivots(factor);
-  detail::dispatch_at_precision<S>(std::forward<Backend>(backend), lu_solve_op{}, p, ad, pv, bd, info);
-  if (info.succeeded() && factor.order() != 0 && b.extent(1) != 0) uni20::detail::record_output_precision(b, p);
-  return info;
+  return detail::apply_lu_solve(lu_solve_op{}, std::forward<Backend>(backend), factor, b);
 }
 
 /// \brief Solve in place using the factors' and RHS storage-selected backends.

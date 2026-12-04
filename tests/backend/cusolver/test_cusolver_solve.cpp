@@ -1,3 +1,4 @@
+#include "../../numerics/lu_condition_case.hpp"
 #include <uni20/linalg/async/linear_solve.hpp>
 #include <uni20/linalg/ops/lu.hpp>
 
@@ -18,6 +19,14 @@ template <class S> class CusolverSolve : public testing::Test {
 using Scalars = testing::Types<float, double, cfloat, cdouble>;
 TYPED_TEST_SUITE(CusolverSolve, Scalars);
 
+TYPED_TEST(CusolverSolve, EstimatesBothNormsWithDeviceResidentProbes)
+{
+  int count{};
+  ASSERT_EQ(cudaGetDeviceCount(&count), cudaSuccess);
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {count - 1}, .streams_per_device = 1});
+  test::compare_condition_to_gecon<TypeParam>(
+      CusolverBackend{}, [&](auto const& a) { return to_device(a, runtime.device_resources(count - 1)); });
+}
 TYPED_TEST(CusolverSolve, PreservesInputsAndSolvesTwoRightHandSidesWithPivoting)
 {
   using S = TypeParam;

@@ -85,8 +85,7 @@ not run on modified factorization or RHS workspaces.
 
 CUDA factorization returns the original norms immediately when requested.
 Only scalar diagnostics cross to the host during factorization or a solve.
-The cuSOLVER API has no GECON equivalent, so reciprocal condition estimates
-remain available through the host providers.
+CUDA condition estimation reuses Xgetrs with the same device-resident factors and pivots.
 
 ## Reciprocal condition estimates
 
@@ -101,18 +100,19 @@ auto rcond_inf = lu_rcond(factors, MatrixNorm::Infinity); // Strict convenience.
 ```
 
 `LuConditionResult<Real>` holds `info`, the selected `norm`, and optional
-`estimate`. It estimates `1 / (norm(A) * norm(inv(A)))` using GECON without
-forming the inverse. The default is the induced one-norm; infinity-norm is the
-other supported choice. Complex entries use mathematical magnitude, not
-`abs(real) + abs(imag)`. Results use factor precision. No separate precision
-argument is needed: a higher-precision estimate of lower-precision factors
-would not repair those factors.
+`estimate`. It estimates `1 / (norm(A) * norm(inv(A)))` with Higham’s one-norm estimator.
+It applies the inverse and its adjoint through LU solves, and interchanges them
+for the infinity-norm. The default is the one-norm. Vector norms use
+mathematical complex magnitude. All arithmetic uses factor precision.
 
-A small estimate suggests sensitivity to perturbations; it is not a forward or
-backward error bound, a pivot rejection rule, or a convergence test. Zero can
-be a successful estimate, including provider underflow or a condition too poor
-for its safe triangular solves. Empty factors have reciprocal condition one.
-The application owns any decision to recompute at higher precision.
+The estimator starts with a uniform vector, tries up to four coordinate
+vectors, and checks a final alternating vector. Its workspace is one column
+on the factor device. On CUDA only scalar diagnostics, vector norms and
+maximizing indices cross to the host. The matrix inverse is never formed.
+
+A small estimate indicates sensitivity to perturbations. Applications choose
+their own error tolerances. A zero original norm or a reciprocal that
+underflows gives zero. Empty factors have reciprocal condition one.
 
 The original norms are accumulated together in a column traversal before LU
 overwrites A, after conversion to the operation precision. Capture costs O(n²)
@@ -125,7 +125,7 @@ auto estimate = lu_rcond_with_info(factors, MatrixNorm::One, original_one_norm);
 ```
 
 The supplied norm must describe the original A **at factor precision**, in the
-requested norm; it is converted to that precision by the backend. Calling the
+requested norm; it is converted to that precision before estimation. Calling the
 retained-norm overload when capture was disabled is an ordinary error. A
 nonfinite original norm or condition result reports `nonfinite_result`, with
 no estimate. **Norm overflow never invalidates otherwise usable factors.**
@@ -134,13 +134,10 @@ determinants remain available. A later condition-estimation failure preserves
 the factor object. Negative supplied norms and unsupported norm choices are
 ordinary errors.
 
-`LapackBackend` provides GECON for native float32/64, configured binary128,
-MPFR/MPC and binary80 with its existing complex-provider restriction. Any
-successful Uni20 LU may supply the factors, including CPU-produced factors
-when GECON supports that scalar. This slice has no CPU-reference condition
-estimator. With MPLAPACK disabled, native long-double LU/solves remain available
-but condition estimates for that type do not; dispatch reports unavailable
-support, without narrowing or explicitly constructing an inverse as a fallback.
+An explicit backend selector chooses the LU solve provider. The vector norm
+uses the workspace's storage policy. CPU reference solves support native
+long double and configured wider scalars independently of MPLAPACK. CUDA
+uses cuSOLVER for real and complex float and double.
 
 Direct `lu_rcond_op{norm}` dispatch takes `(estimate, packed_factors,
 original_norm, SolveInfo&)`, followed by finite precision for runtime scalars.

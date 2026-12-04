@@ -81,7 +81,7 @@ consteval auto kernel_accepts_types(CusolverBackend, lu_solve_op, A&, P&, B&, So
 }
 
 template <class A, class P, class B>
-KernelAttempt try_kernel(CusolverBackend, lu_solve_op, A& a, P& pivots, B& b, SolveInfo& info)
+KernelAttempt try_kernel(CusolverBackend, lu_solve_op op, A& a, P& pivots, B& b, SolveInfo& info)
 {
   using namespace detail::cusolver_backend;
   using S = typename B::value_type;
@@ -116,7 +116,7 @@ KernelAttempt try_kernel(CusolverBackend, lu_solve_op, A& a, P& pivots, B& b, So
     info = {.status = SolveStatus::nonfinite_input};
   else
     info = execution.solve(ap, lhs->rows, lhs->leading_dimension, pr.data() + pv.element_offset(), bp, rhs->columns,
-                           rhs->leading_dimension);
+                           rhs->leading_dimension, op.adjoint);
   bw.release_after_synchronization();
   pr.release_after_synchronization();
   if (ar) ar->release_after_synchronization();

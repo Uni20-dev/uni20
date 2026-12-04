@@ -78,17 +78,16 @@ UNI20_PRECISION_TEST(NumericalLinalg, ProviderSvdLeastSquares)
   }
 }
 
-UNI20_PRECISION_TEST(NumericalLinalg, ProviderLuCondition)
+template <class C, class Backend> void check_lu_condition_precision(Backend backend)
 {
-  using C = TypeParam;
   using R = typename C::real_type;
   auto a = C::matrix(2, 2);
   auto phase = C::scalar(1, 1);
   a[0, 0] = C::scalar(3) * phase;
   a[1, 1] = C::scalar(7) * phase;
-  auto f = linalg::lu_factor(linalg::LapackBackend{}, a, C::precision());
-  auto one = linalg::lu_rcond_with_info(linalg::LapackBackend{}, f);
-  auto inf = linalg::lu_rcond_with_info(linalg::LapackBackend{}, f, linalg::MatrixNorm::Infinity);
+  auto f = linalg::lu_factor(backend, a, C::precision());
+  auto one = linalg::lu_rcond_with_info(backend, f);
+  auto inf = linalg::lu_rcond_with_info(backend, f, linalg::MatrixNorm::Infinity);
   ASSERT_TRUE(one.info.succeeded());
   ASSERT_TRUE(inf.info.succeeded());
   ASSERT_TRUE(one.estimate);
@@ -113,9 +112,9 @@ UNI20_PRECISION_TEST(NumericalLinalg, ProviderLuCondition)
   // The factorization and retained norms must both keep a sub-double increment.
   a[0, 0] = C::scalar(1);
   a[1, 1] = C::scalar(C::real(1) + C::gap(), C::real(0));
-  auto gap = linalg::lu_factor(linalg::LapackBackend{}, a);
+  auto gap = linalg::lu_factor(backend, a);
   EXPECT_EQ(gap.norms()->one, C::real(1) + C::gap());
-  auto gap_estimate = linalg::lu_rcond(linalg::LapackBackend{}, gap);
+  auto gap_estimate = linalg::lu_rcond(backend, gap);
   expect_error_at_most(gap_estimate, R(C::real(1) / (C::real(1) + C::gap())), C::epsilon());
   EXPECT_LT(gap_estimate, C::real(1));
   if constexpr ([] {
@@ -128,8 +127,17 @@ UNI20_PRECISION_TEST(NumericalLinalg, ProviderLuCondition)
     auto scale = C::power_of_two(2000);
     a[0, 0] = C::scalar(3) * phase * scale;
     a[1, 1] = C::scalar(7) * phase * scale;
-    auto scaled = linalg::lu_factor(linalg::LapackBackend{}, a);
-    expect_error_at_most(linalg::lu_rcond(linalg::LapackBackend{}, scaled), *one.estimate, tolerance);
+    auto scaled = linalg::lu_factor(backend, a);
+    expect_error_at_most(linalg::lu_rcond(backend, scaled), *one.estimate, tolerance);
   }
+}
+UNI20_PRECISION_TEST(NumericalLinalg, ProviderLuCondition)
+{
+  check_lu_condition_precision<TypeParam>(linalg::LapackBackend{});
+}
+
+UNI20_PRECISION_TEST(NumericalLinalg, CpuLuCondition)
+{
+  check_lu_condition_precision<TypeParam>(linalg::CpuReferenceBackend{});
 }
 } // namespace uni20::test

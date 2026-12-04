@@ -1,3 +1,4 @@
+#include "../numerics/lu_condition_case.hpp"
 #include <uni20/common/gtest.hpp>
 #include <uni20/linalg/ops/lu_rcond.hpp>
 #include <uni20/linalg/ops/svd_least_squares.hpp>
@@ -272,4 +273,27 @@ TEST(SvdLeastSquares, NonconvergencePublishesOnlyDiagnosticsAndNeverFallsBack)
   EXPECT_FALSE(r.solution);
   EXPECT_FALSE(r.diagnostics);
   EXPECT_TRUE(r.residual_norms.empty());
+}
+
+TEST(LuCondition, NormalAndAdjointEstimatesAgainstGecon)
+{
+  auto host = [](auto const& a) { return a; };
+  test::compare_condition_to_gecon<double>(LapackBackend{}, host);
+  test::compare_condition_to_gecon<cdouble>(LapackBackend{}, host);
+  test::compare_condition_to_gecon<cdouble>(CpuReferenceBackend{}, host);
+}
+TEST(LuCondition, UniformScaleAtBothEndsOfTheExponentRange)
+{
+  for (double scale : {1e-300, 1e300})
+  {
+    DenseMatrix<double> a(2, 2);
+    a[0, 0] = scale;
+    a[1, 1] = 2 * scale;
+    EXPECT_NEAR(lu_rcond(lu_factor(a)), 0.5, 8 * numeric_limits<double>::epsilon());
+  }
+  DenseMatrix<long double> wide(2, 2);
+  wide[0, 0] = 1;
+  wide[1, 1] = 7;
+  EXPECT_NEAR(lu_rcond(CpuReferenceBackend{}, lu_factor(CpuReferenceBackend{}, wide)), 1.L / 7,
+              8 * numeric_limits<long double>::epsilon());
 }
