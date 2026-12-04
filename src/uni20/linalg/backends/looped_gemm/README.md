@@ -16,9 +16,8 @@ mdspecs must provide a descriptor `offset_by` operation; this preserves the
 storage and resource identity needed by host, CUDA, and future execution-domain
 acquisition.
 
-Every projected matrix must still expose a unit-stride axis. Slicing does not
-materialize or pack a tensor that lacks one; such instances cleanly decline to
-the next contraction backend.
+The retained GEMM selector decides whether it can execute the projected strides.
+Slicing preserves the underlying storage.
 
 ## Related Documentation
 
