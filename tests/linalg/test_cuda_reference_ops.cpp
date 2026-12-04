@@ -311,26 +311,31 @@ TEST_F(CudaReferenceOps, AsyncWaitsForStreamAndKeepsNormOnDevice)
   EXPECT_EQ(host.read().get_wait(scheduler), 4.);
   EXPECT_EQ(to_host(device.read().get_wait(scheduler))[], 3.);
 }
-TEST_F(CudaReferenceOps, EmptySvdCompletesRequestedBasesOnDevice)
+TYPED_TEST(CudaReferenceScalars, EmptySvdCompletesRequestedBasesOnDevice)
 {
+  using S = TypeParam;
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
   for (auto [m, n] : {std::pair{0, 3}, std::pair{3, 0}, std::pair{0, 0}})
   {
     for (auto extent : {SvdVectorExtent::Reduced, SvdVectorExtent::Full})
     {
-      CudaMatrix<cdouble> a(m, n), u(m, extent == SvdVectorExtent::Full ? m : 0),
+      CudaMatrix<S> a(m, n), u(m, extent == SvdVectorExtent::Full ? m : 0),
           v(extent == SvdVectorExtent::Full ? n : 0, n);
-      CudaTensor<double, 1> s(0);
-      fill(u, cdouble{-3, 2});
-      fill(v, cdouble{-4, 1});
-      singular_value_decomposition(CudaReferenceBackend{}, s, u, v, a, {.left = extent, .right = extent});
-      for (auto const* factor : {&u, &v})
-      {
-        auto x = to_host(*factor);
-        for (index_type i = 0; i < x.extent(0); ++i)
-          for (index_type j = 0; j < x.extent(1); ++j)
-            EXPECT_EQ((x[i, j]), cdouble(i == j));
-      }
+      CudaTensor<make_real_t<S>, 1> s(0);
+      auto check = [&](auto... selector) {
+        fill(u, S{-3});
+        fill(v, S{-4});
+        singular_value_decomposition(selector..., s, u, v, a, {.left = extent, .right = extent});
+        for (auto const* factor : {&u, &v})
+        {
+          auto x = to_host(*factor);
+          for (index_type i = 0; i < x.extent(0); ++i)
+            for (index_type j = 0; j < x.extent(1); ++j)
+              EXPECT_EQ((x[i, j]), S(i == j));
+        }
+      };
+      check(CudaReferenceBackend{});
+      check();
     }
   }
 }
