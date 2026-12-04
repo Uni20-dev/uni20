@@ -105,7 +105,7 @@ void HandleSlot::bind(cuda::Stream const& stream)
 
 void HandleSlot::reset() noexcept
 {
-  if (handle_ == nullptr) return;
+  if (handle_ == nullptr || cuda::detail::fatal_error_latched(device_)) return;
   try
   {
     cuda::ScopedDevice guard(device_);
@@ -149,7 +149,7 @@ ExecutionLease::~ExecutionLease() { this->release(); }
 
 void ExecutionLease::release() noexcept
 {
-  if (!handle_) return;
+  if (!handle_ || cuda::detail::fatal_error_latched(stream_.device())) return;
   CHECK(stream_);
 
   auto* payload = new (std::nothrow) DeferredHandleReturn{std::move(handle_)};
@@ -171,6 +171,8 @@ void ExecutionLease::release() noexcept
   {
     cuda::ScopedDevice guard(stream_.device());
     status = cudaLaunchHostFunc(stream_.native_handle(), &return_handle_callback, payload);
+    if (status != cudaSuccess)
+      cuda::detail::report_if_fatal(status, "cudaLaunchHostFunc cuBLAS handle return", stream_.device());
   }
   catch (...)
   {
@@ -191,6 +193,8 @@ ExecutionPool::ExecutionPool(cuda::StreamPool& streams, std::size_t handle_count
         streams.size());
 }
 
+ExecutionPool::~ExecutionPool() { cuda::detail::hold_for_fatal_report(this->device()); }
+
 std::optional<ExecutionLease> ExecutionPool::try_acquire()
 {
   auto handle = handles_.try_acquire();
@@ -202,7 +206,7 @@ std::optional<ExecutionLease> ExecutionPool::try_acquire()
 
 ExecutionLease ExecutionPool::acquire()
 {
-  auto handle = handles_.acquire();
+  auto handle = streams_->acquire_from(handles_);
   auto stream = streams_->acquire();
   return this->make_lease(std::move(handle), std::move(stream));
 }

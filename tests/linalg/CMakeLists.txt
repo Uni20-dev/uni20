@@ -119,6 +119,16 @@ if(TARGET uni20_backend_cuda)
     CUDA_STANDARD_REQUIRED ON
   )
 
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Inject a real kernel fault at the reduction wait and open a stream gate
+    # at the first pending query. Wrappers belong only to this executable.
+    target_sources(uni20_linalg_cuda_tests PRIVATE test_cuda_fatal.cpp test_cuda_fatal_kernel.cu)
+    if(TARGET uni20_backend_cutensornet)
+      target_link_libraries(uni20_linalg_cuda_tests PRIVATE uni20_backend_cutensornet)
+    endif()
+    target_link_options(uni20_linalg_cuda_tests PRIVATE "LINKER:--wrap=cudaStreamSynchronize" "LINKER:--wrap=cudaEventQuery")
+  endif()
+
   # User copy-selector overrides change selection for every TU that sees them,
   # so they get their own executable.
   add_test_module(linalg_cuda_copy_override

@@ -466,26 +466,36 @@ route tensor storage through an allocator policy. That broader direction is in
 
 ## Error Reporting
 
-Checked CUDA runtime calls raise `uni20::cuda::CudaRuntimeError`, which carries:
+A device assertion, illegal address, launch failure or uncorrectable ECC error
+requires a fresh process. The first Uni20 checked call to observe a fatal CUDA
+status prints its symbolic name and numeric code, the observing operation, the
+source file and line, and the device ordinal when known. An asynchronous fault
+can surface at a later call. Uni20 flushes the diagnostic to standard error,
+runs the registered host hook once, then calls `std::abort()`. This also applies
+in exception-enabled builds. [CUDA runtime error definitions](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html)
 
-- the CUDA status and symbolic name;
-- the operation that failed;
-- the CUDA runtime description;
-- the device ordinal when known;
-- Uni20 source-location and stacktrace context.
+Install an optional hook with `uni20::cuda::set_fatal_error_hook` from
+`<uni20/backend/cuda/cuda_error.hpp>`. It takes a `noexcept` function pointer
+accepting `uni20::cuda::FatalError const&`. Pass `nullptr` to clear it. The hook
+runs on the observing thread, which may already hold a library lock. Use
+host-only state. Return promptly and avoid CUDA calls and dependencies on a
+scheduler or thread that may itself be reporting the fault.
 
-`diagnostic_report(CudaRuntimeError const&)` renders the failure through Uni20's
-presentation layer. Native C++ mode aborts with that diagnostic; Python mode can
-preserve the structured exception.
+A blocking stream or provider-handle acquisition that finds its pool exhausted
+records events at the device pool's stream tails. The calling thread checks
+those events and retries acquisition, yielding between passes. This can detect
+a fault that occurs after the first query returns `cudaErrorNotReady`, even if
+CUDA suppresses the resource-return host function. An immediate acquisition
+requires no event record or query. Coroutine suspension alone does not start
+an observer. [CUDA host functions](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__EXECUTION.html)
 
-RAII cleanup failures and invalid stream-pool state transitions are logic failures and
-remain fail-fast `CHECK`/`PANIC` paths. Destructors cannot safely switch into the
-recoverable exception policy.
-
-`cudaLaunchHostFunc` is not guaranteed to run after a CUDA context error. A
-future CUDA completion/error service must therefore treat a poisoned context as
-terminal for its stream pool and propagate failure to affected async outputs;
-it must not wait forever for a pool-return callback.
+Allocation failure, invalid launch configuration and invalid arguments retain
+the operation's normal error handling. The checked-call exception
+`uni20::cuda::CudaRuntimeError` carries the status, operation and device for
+`diagnostic_report`. Provider capability declines remain local to dispatch. Cleanup detects fatal statuses before unwinding or attempting a
+fallback. While the report is in progress, cleanup skips CUDA event publication,
+event destruction, lease-return submission and allocation reclamation on the
+failed device. Other cleanup failures retain their existing fail-fast policy.
 
 ## Next Layer
 

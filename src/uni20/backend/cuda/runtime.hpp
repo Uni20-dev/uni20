@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -180,9 +181,22 @@ class StreamPool {
     [[nodiscard]] std::optional<Stream> try_acquire();
 
     /// \brief Block until one actually idle stream can be leased.
-    /// \details Pool-return CUDA callbacks notify blocked callers directly;
-    ///          no scheduler participation is required.
+    /// \details A contending caller checks stream completion events for deferred CUDA failures.
     [[nodiscard]] Stream acquire();
+
+    /// \brief Acquire a stream-dependent resource, observing this device's work while waiting.
+    template <class Pool> [[nodiscard]] auto acquire_from(Pool& pool) const
+    {
+      auto lease = pool.try_acquire();
+      if (!lease)
+      {
+        this->wait_for_capacity([&] {
+          lease = pool.try_acquire();
+          return lease.has_value();
+        });
+      }
+      return std::move(*lease);
+    }
 
     /// \brief Register an internal awaiter unless a stream is immediately available.
     [[nodiscard]] std::optional<Stream> acquire_or_enqueue(detail::StreamWaiter& waiter) noexcept;
@@ -206,6 +220,8 @@ class StreamPool {
     void synchronize();
 
   private:
+    void wait_for_capacity(std::function<bool()> const& reserve) const;
+
     class Impl;
     std::unique_ptr<Impl> impl_;
 

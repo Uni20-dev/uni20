@@ -31,17 +31,6 @@ namespace uni20::async
 namespace detail
 {
 
-[[noreturn]] inline void cuda_arena_observer_failure(cudaError_t status, char const* operation, int device)
-{
-  PANIC("CUDA arena observer operation failed", operation, device, cudaGetErrorName(status),
-        cudaGetErrorString(status));
-}
-
-inline void check_cuda_arena_observer(cudaError_t status, char const* operation, int device) noexcept
-{
-  if (status != cudaSuccess) cuda_arena_observer_failure(status, operation, device);
-}
-
 /// \brief Establishes one CUDA device while a thread participates in a TBB arena.
 class CudaArenaObserver final : public oneapi::tbb::task_scheduler_observer {
   public:
@@ -77,9 +66,9 @@ class CudaArenaObserver final : public oneapi::tbb::task_scheduler_observer {
     void on_scheduler_entry(bool) noexcept override
     {
       int previous_device = -1;
-      check_cuda_arena_observer(cudaGetDevice(&previous_device), "cudaGetDevice on arena entry", device_);
+      cuda::detail::check_cleanup(cudaGetDevice(&previous_device), "cudaGetDevice on arena entry", device_);
       selection_stack().push_back(Selection{this, previous_device});
-      check_cuda_arena_observer(cudaSetDevice(device_), "cudaSetDevice on arena entry", device_);
+      cuda::detail::check_cleanup(cudaSetDevice(device_), "cudaSetDevice on arena entry", device_);
     }
 
     void on_scheduler_exit(bool) noexcept override
@@ -89,7 +78,8 @@ class CudaArenaObserver final : public oneapi::tbb::task_scheduler_observer {
       CHECK_EQUAL(stack.back().observer, this);
       int const previous_device = stack.back().previous_device;
       stack.pop_back();
-      check_cuda_arena_observer(cudaSetDevice(previous_device), "cudaSetDevice on arena exit", previous_device);
+      if (!cuda::detail::fatal_error_latched(device_) && !cuda::detail::fatal_error_latched(previous_device))
+        cuda::detail::check_cleanup(cudaSetDevice(previous_device), "cudaSetDevice on arena exit", previous_device);
     }
 
     int device_;
@@ -99,7 +89,7 @@ inline void verify_tbb_cuda_device(int expected_device)
 {
 #if UNI20_ASYNC_DEBUG
   int current_device = -1;
-  check_cuda_arena_observer(cudaGetDevice(&current_device), "cudaGetDevice before coroutine resume", expected_device);
+  cuda::detail::check_cleanup(cudaGetDevice(&current_device), "cudaGetDevice before coroutine resume", expected_device);
   DEBUG_CHECK_EQUAL(current_device, expected_device);
 #else
   static_cast<void>(expected_device);

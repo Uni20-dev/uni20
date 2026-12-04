@@ -99,6 +99,7 @@ class ExecutionPool {
   public:
     /// \brief Construct `handle_count` cuBLAS handles for the stream pool's device.
     ExecutionPool(cuda::StreamPool& streams, std::size_t handle_count);
+    ~ExecutionPool();
     ExecutionPool(ExecutionPool const&) = delete;
     ExecutionPool& operator=(ExecutionPool const&) = delete;
     ExecutionPool(ExecutionPool&&) = delete;
