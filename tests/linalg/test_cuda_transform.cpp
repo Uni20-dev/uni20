@@ -1,4 +1,7 @@
+#include <uni20/async/debug_cuda_scheduler.hpp>
 #include <uni20/backend/cuda/runtime.hpp>
+#include <uni20/linalg/async/copy.hpp>
+#include <uni20/linalg/async/transform.hpp>
 #include <uni20/linalg/backends/cuda/conjugate_inplace.hpp>
 #include <uni20/linalg/backends/cuda/copy.hpp>
 #include <uni20/linalg/backends/cuda/transform.hpp>
@@ -688,4 +691,84 @@ TEST_F(CudaTransformTest, SameOffsetOverwriteDeclinesBeforeAccess)
   EXPECT_TRUE(plan.has_work);
 }
 
+
+TEST_F(CudaTransformTest, MultiplyAddUsesFourMappingsAndSharesRepeatedAllocations)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  Tensor<double, 1> host(48);
+  for (index_type i = 0; i < host.extent(0); ++i) host[i] = double(i + 1);
+  auto dst_store = to_device(host, 0);
+  auto inputs = to_device(host, 0);
+  extents_type shape{2, 3};
+  auto dst = make_strided_mdspec(dst_store, 2, shape, {1, 4});
+  auto x = make_strided_mdspec(std::as_const(inputs), 1, shape, {5, 1});
+  auto y = make_strided_mdspec(std::as_const(dst_store), 20, shape, {8, 2});
+  auto z = make_strided_mdspec(std::as_const(inputs), 12, shape, {1, 5});
+  dispatch_kernel(CudaReferenceBackend{}, transform_op{multiply_add{}}, dst, x, y, z);
+  auto expected = host;
+  for (index_type row = 0; row < 2; ++row)
+    for (index_type col = 0; col < 3; ++col)
+      expected[2 + row + 4 * col] = host[1 + row * 5 + col] * host[20 + row * 8 + col * 2] + host[12 + row + 5 * col];
+  auto got = to_host(dst_store);
+  for (index_type i = 0; i < host.extent(0); ++i)
+    EXPECT_EQ(got[i], expected[i]) << i;
+}
+
+TEST_F(CudaTransformTest, MultiplyAddOverwritesComplexScalarAndEmptyTensor)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& device = runtime.device_resources(0);
+  ScalarTensor<cdouble> host;
+  host[] = cdouble{2, -1};
+  auto x = to_device(host, 0);
+  CudaTensor<cdouble, 0> result(device, extents<index_type>{});
+  fill(result, cdouble{std::numeric_limits<double>::quiet_NaN(), 0});
+  assign_transform(result, linalg::multiply_add{}, x, x, x);
+  EXPECT_EQ(to_host(result)[], (cdouble{5, -5}));
+  CudaMatrix<float> empty(device, 3, 0), out(device, 3, 0);
+  assign_transform(out, linalg::multiply_add{}, empty, empty, empty);
+  EXPECT_EQ(out.size(), 0U);
+}
+
+TEST(CudaTransformPlanningTest, LastMultiplyAddOperandCanRequireWideOffsets)
+{
+  using namespace uni20;
+  using namespace uni20::linalg::detail::cuda_reference;
+  using Map = layout_stride::mapping<extents_type>;
+  extents_type shape{2, 2};
+  auto run = [&](index_type stride) {
+    double value{};
+    mdspan dense(&value, Map{shape, std::array<index_type, 2>{1, 2}});
+    mdspan last(&value, Map{shape, std::array<index_type, 2>{1, stride}});
+    LoweredStridedElementwisePlan<4, 8> plan;
+    EXPECT_TRUE(try_make_elementwise_transform_plan<8>(dense, plan, dense, dense, last));
+    plan.visit([&](auto const& payload) { EXPECT_EQ(payload.offsets(3)[3], stride + 1); });
+    return plan.index_kind;
+  };
+  index_type limit = std::numeric_limits<std::int32_t>::max();
+  EXPECT_EQ(run(limit - 1), ElementwiseIndexKind::index_32);
+  EXPECT_EQ(run(limit), ElementwiseIndexKind::index_64);
+}
+
+TEST_F(CudaTransformTest, AsyncMultiplyAddConsumesPendingEpochBeforeDownload)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  async::DebugCudaScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  Tensor<float, 1> host(3);
+  for (index_type i = 0; i < 3; ++i)
+    host[i] = float(i + 1);
+  async::Async<CudaTensor<float, 1>> input = to_device(host, 0);
+  async::Async<CudaTensor<float, 1>> out;
+  transform_inplace(input, linalg::scale{2.0f});
+  assign_transform(out, linalg::multiply_add{}, input, input, input);
+  auto result = to_host(out);
+  auto const& got = result.get_wait(scheduler);
+  for (index_type i = 0; i < 3; ++i)
+    EXPECT_EQ(got[i], (2 * host[i]) * (2 * host[i]) + 2 * host[i]);
+}
 } // namespace
