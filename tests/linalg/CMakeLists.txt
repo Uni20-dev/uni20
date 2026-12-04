@@ -29,9 +29,10 @@ if(UNI20_HAS_MPLAPACK_MPREAL)
   add_test_module(linalg_mpfr SOURCES test_mplapack_mpfr.cpp LIBS uni20_linalg uni20_async TBB::tbb)
 endif()
 
+add_test_module(matrix_exponential SOURCES cpu/test_matrix_exponential.cpp test_matrix_exponential.cpp LIBS uni20_linalg)
+
 add_test_module(linalg
   SOURCES
-    cpu/test_matrix_exponential.cpp
     test_async_dispatch.cpp
     test_async_fixed_output_ops.cpp
     test_async_initialization.cpp

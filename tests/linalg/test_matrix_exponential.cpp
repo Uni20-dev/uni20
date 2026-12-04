@@ -1,0 +1,97 @@
+#include <gtest/gtest.h>
+#include <uni20/linalg/ops/matrix_exponential.hpp>
+#include <uni20/tensor/allocate_like.hpp>
+#include <uni20/tensor/copy.hpp>
+
+#include <cmath>
+#include <limits>
+
+namespace
+{
+using namespace uni20;
+using namespace uni20::linalg;
+
+template <class S, class Evaluate> void check_pade_degrees(Evaluate evaluate)
+{
+  using R = make_real_t<S>;
+  // A Jordan block has exp(zI + N) = exp(z)(I + N), since N squared is zero.
+  // Its one-norm after multiplication by time is exactly the chosen norm.
+  DenseMatrix<S> a(2, 2);
+  a[0, 0] = a[1, 1] = S{-0.5};
+  a[0, 1] = S{0.5};
+  for (R norm : {R{0}, R(0.01), R(0.1), R(0.5), R(1.5), R(4), R(32)})
+  {
+    SCOPED_TRACE(norm);
+    S const time = [&] {
+      if constexpr (Complex<S>)
+        return S{R{}, norm};
+      else
+        return norm;
+    }();
+    auto got = evaluate(a, time);
+    S const diagonal = std::exp(S{-0.5} * time);
+    auto reference = backends::cpu::matrix_exponential(a, time);
+    for (int i = 0; i < 2; ++i)
+      for (int j = 0; j < 2; ++j)
+      {
+        S expected = i == j ? diagonal : (i < j ? S{0.5} * time * diagonal : S{});
+        R tolerance = R{64} * numeric_limits<R>::epsilon() * std::max(std::abs(expected), std::abs(diagonal));
+        EXPECT_LE(std::abs(got[i, j] - expected), tolerance);
+        EXPECT_LE(std::abs(got[i, j] - reference[i, j]), tolerance);
+      }
+  }
+}
+
+template <class S> class MatrixExponentialDispatch : public testing::Test {};
+using HostTypes = testing::Types<float, double, long double, cfloat, cdouble, complex<long double>>;
+TYPED_TEST_SUITE(MatrixExponentialDispatch, HostTypes);
+
+TYPED_TEST(MatrixExponentialDispatch, EvaluatesJordanBlockAcrossPadeDegrees)
+{
+  check_pade_degrees<TypeParam>([](auto const& a, auto time) {
+    DenseMatrix<TypeParam> out(2, 2);
+    matrix_exponential(out, a, time);
+    return out;
+  });
+}
+
+#if UNI20_BACKEND_CUSOLVER
+template <class S> class CudaMatrixExponential : public testing::Test {};
+using DeviceTypes = testing::Types<float, double, cfloat, cdouble>;
+TYPED_TEST_SUITE(CudaMatrixExponential, DeviceTypes);
+
+TYPED_TEST(CudaMatrixExponential, MatchesAnalyticAndHostAcrossPadeDegrees)
+{
+  int count{};
+  if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "requires a CUDA device";
+  auto const device = count - 1;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {device}});
+  check_pade_degrees<TypeParam>([&](auto const& a, auto time) {
+    auto in = to_device(a, device);
+    auto out = make_tensor_like(uninitialized, in, 2, 2);
+    matrix_exponential(out, in, time);
+    return to_host(out);
+  });
+}
+
+TEST(CudaMatrixExponentialBoundaries, PrescalesLargeFiniteEntriesAndRejectsNonfiniteInput)
+{
+  int count{};
+  if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "requires a CUDA device";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  DenseMatrix<double> a(2, 2);
+  a[0, 1] = 0x1p200; // Nilpotent, so exp(A) is exactly I+A.
+  auto device = to_device(a, 0);
+  auto out = make_tensor_like(uninitialized, device, 2, 2);
+  matrix_exponential(out, device, 1.);
+  auto result = to_host(out);
+  EXPECT_DOUBLE_EQ((result[0, 0]), 1.);
+  EXPECT_DOUBLE_EQ((result[0, 1]), (a[0, 1]));
+  EXPECT_DOUBLE_EQ((result[1, 0]), 0.);
+  EXPECT_DOUBLE_EQ((result[1, 1]), 1.);
+  a[0, 1] = std::numeric_limits<double>::quiet_NaN();
+  device = to_device(a, 0);
+  EXPECT_THROW(matrix_exponential(out, device, 1.), std::overflow_error);
+}
+#endif
+} // namespace

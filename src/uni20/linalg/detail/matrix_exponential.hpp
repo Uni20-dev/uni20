@@ -1,0 +1,279 @@
+#pragma once
+
+#include <uni20/core/math.hpp>
+#include <uni20/linalg/ops/gemm.hpp>
+#include <uni20/linalg/ops/linear_solve.hpp>
+#include <uni20/linalg/ops/matrix_norm.hpp>
+#include <uni20/linalg/ops/matrix_set.hpp>
+#include <uni20/tensor/allocate_like.hpp>
+#include <uni20/tensor/transform.hpp>
+
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <stdexcept>
+#include <utility>
+
+namespace uni20::linalg::detail::expm
+{
+constexpr std::array<double, 5> kThetaBounds{
+    1.495585217958292e-2, // theta_3
+    2.539398330063230e-1, // theta_5
+    9.504178996162932e-1, // theta_7
+    2.097847961257068,    // theta_9
+    5.371920351148152     // theta_13
+};
+
+template <typename Scalar, typename Integer> constexpr Scalar exact_integer(Integer value)
+{
+  return static_cast<Scalar>(value);
+}
+
+template <class Matrix> Matrix workspace(Matrix const& a)
+{
+  return make_tensor_like(uninitialized, a, a.extent(0), a.extent(1));
+}
+
+template <class Matrix> Matrix make_identity(Matrix const& a)
+{
+  using Scalar = tensor_element_t<Matrix>;
+  auto result = workspace(a);
+  set_matrix(result, Scalar{1}, Scalar{});
+  return result;
+}
+
+template <class Matrix> Matrix multiply(Matrix const& lhs, Matrix const& rhs)
+{
+  using Scalar = tensor_element_t<Matrix>;
+  auto result = workspace(lhs);
+  linalg::gemm(result, Scalar{1}, lhs, rhs, Scalar{0});
+  return result;
+}
+
+template <class Matrix, class Function> Matrix binary_transform(Matrix const& lhs, Matrix const& rhs, Function function)
+{
+  auto result = workspace(lhs);
+  assign_transform(result, function, lhs, rhs);
+  return result;
+}
+
+template <class Matrix> Matrix add(Matrix const& lhs, Matrix const& rhs)
+{
+  return binary_transform(lhs, rhs, linalg::add{});
+}
+
+template <class Matrix>
+Matrix linear_combination(Matrix const& like,
+                          std::initializer_list<std::pair<Matrix const*, tensor_element_t<Matrix>>> terms)
+{
+  auto result = workspace(like);
+  auto term = terms.begin();
+  assign_transform(result, linalg::scale{term->second}, *term->first);
+  for (++term; term != terms.end(); ++term)
+    transform_inplace(result, linalg::add_scaled{term->second}, *term->first);
+  return result;
+}
+
+template <class Matrix> Matrix solve_pade(Matrix const& U, Matrix const& V)
+{
+  using S = tensor_element_t<Matrix>;
+  Matrix denominator = binary_transform(V, U, linalg::subtract{});
+  auto update = workspace(U);
+  assign_transform(update, linalg::scale{S{2}}, U);
+  solve_inplace(denominator, update);
+  // I + (V-U)^-1 (2U) keeps the identity exact for a strictly triangular update.
+  // A roundoff on that diagonal would double at each subsequent squaring.
+  auto result = make_identity(U);
+  transform_inplace(result, linalg::add{}, update);
+  return result;
+}
+
+template <class Matrix> Matrix pade3(Matrix const& A)
+{
+  using Scalar = tensor_element_t<Matrix>;
+  std::array<Scalar, 4> const b{exact_integer<Scalar>(120), exact_integer<Scalar>(60), exact_integer<Scalar>(12),
+                                exact_integer<Scalar>(1)};
+  Matrix const identity = make_identity(A);
+  Matrix const A2 = multiply(A, A);
+
+  Matrix const tmp = linear_combination(A, {{&A2, b[3]}, {&identity, b[1]}});
+  Matrix const U = multiply(A, tmp);
+
+  Matrix const V = linear_combination(A, {{&A2, b[2]}, {&identity, b[0]}});
+
+  return solve_pade(U, V);
+}
+
+template <class Matrix> Matrix pade5(Matrix const& A)
+{
+  using Scalar = tensor_element_t<Matrix>;
+  std::array<Scalar, 6> const b{exact_integer<Scalar>(30240), exact_integer<Scalar>(15120), exact_integer<Scalar>(3360),
+                                exact_integer<Scalar>(420),   exact_integer<Scalar>(30),    exact_integer<Scalar>(1)};
+  Matrix const identity = make_identity(A);
+  Matrix const A2 = multiply(A, A);
+  Matrix const A4 = multiply(A2, A2);
+
+  Matrix const tmp = linear_combination(A, {{&A4, b[5]}, {&A2, b[3]}, {&identity, b[1]}});
+  Matrix const U = multiply(A, tmp);
+
+  Matrix const V = linear_combination(A, {{&A4, b[4]}, {&A2, b[2]}, {&identity, b[0]}});
+
+  return solve_pade(U, V);
+}
+
+template <class Matrix> Matrix pade7(Matrix const& A)
+{
+  using Scalar = tensor_element_t<Matrix>;
+  std::array<Scalar, 8> const b{exact_integer<Scalar>(17297280), exact_integer<Scalar>(8648640),
+                                exact_integer<Scalar>(1995840),  exact_integer<Scalar>(277200),
+                                exact_integer<Scalar>(25200),    exact_integer<Scalar>(1512),
+                                exact_integer<Scalar>(56),       exact_integer<Scalar>(1)};
+  Matrix const identity = make_identity(A);
+  Matrix const A2 = multiply(A, A);
+  Matrix const A4 = multiply(A2, A2);
+  Matrix const A6 = multiply(A4, A2);
+
+  Matrix const tmp = linear_combination(A, {{&A6, b[7]}, {&A4, b[5]}, {&A2, b[3]}, {&identity, b[1]}});
+  Matrix const U = multiply(A, tmp);
+
+  Matrix const V = linear_combination(A, {{&A6, b[6]}, {&A4, b[4]}, {&A2, b[2]}, {&identity, b[0]}});
+
+  return solve_pade(U, V);
+}
+
+template <class Matrix> Matrix pade9(Matrix const& A)
+{
+  using Scalar = tensor_element_t<Matrix>;
+  std::array<Scalar, 10> const b{exact_integer<Scalar>(17643225600LL),
+                                 exact_integer<Scalar>(8821612800LL),
+                                 exact_integer<Scalar>(2075673600),
+                                 exact_integer<Scalar>(302702400),
+                                 exact_integer<Scalar>(30270240),
+                                 exact_integer<Scalar>(2162160),
+                                 exact_integer<Scalar>(110880),
+                                 exact_integer<Scalar>(3960),
+                                 exact_integer<Scalar>(90),
+                                 exact_integer<Scalar>(1)};
+  Matrix const identity = make_identity(A);
+  Matrix const A2 = multiply(A, A);
+  Matrix const A4 = multiply(A2, A2);
+  Matrix const A6 = multiply(A4, A2);
+  Matrix const A8 = multiply(A6, A2);
+
+  Matrix const tmp = linear_combination(A, {{&A8, b[9]}, {&A6, b[7]}, {&A4, b[5]}, {&A2, b[3]}, {&identity, b[1]}});
+  Matrix const U = multiply(A, tmp);
+
+  Matrix const V = linear_combination(A, {{&A8, b[8]}, {&A6, b[6]}, {&A4, b[4]}, {&A2, b[2]}, {&identity, b[0]}});
+
+  return solve_pade(U, V);
+}
+
+template <class Matrix> Matrix pade13(Matrix const& A, Matrix const& A2, Matrix const& A4, Matrix const& A6)
+{
+  using Scalar = tensor_element_t<Matrix>;
+  std::array<Scalar, 14> const b{exact_integer<Scalar>(64764752532480000LL),
+                                 exact_integer<Scalar>(32382376266240000LL),
+                                 exact_integer<Scalar>(7771770303897600LL),
+                                 exact_integer<Scalar>(1187353796428800LL),
+                                 exact_integer<Scalar>(129060195264000LL),
+                                 exact_integer<Scalar>(10559470521600LL),
+                                 exact_integer<Scalar>(670442572800LL),
+                                 exact_integer<Scalar>(33522128640LL),
+                                 exact_integer<Scalar>(1323241920),
+                                 exact_integer<Scalar>(40840800),
+                                 exact_integer<Scalar>(960960),
+                                 exact_integer<Scalar>(16380),
+                                 exact_integer<Scalar>(182),
+                                 exact_integer<Scalar>(1)};
+
+  Matrix const identity = make_identity(A);
+
+  Matrix const first = linear_combination(A, {{&A6, b[13]}, {&A4, b[11]}, {&A2, b[9]}});
+  Matrix tmp = multiply(A6, first);
+  Matrix const second = linear_combination(A, {{&A6, b[7]}, {&A4, b[5]}, {&A2, b[3]}, {&identity, b[1]}});
+  tmp = add(tmp, second);
+  Matrix const U = multiply(A, tmp);
+
+  Matrix const third = linear_combination(A, {{&A6, b[12]}, {&A4, b[10]}, {&A2, b[8]}});
+  Matrix V = multiply(A6, third);
+  Matrix const fourth = linear_combination(A, {{&A6, b[6]}, {&A4, b[4]}, {&A2, b[2]}, {&identity, b[0]}});
+  V = add(V, fourth);
+
+  return solve_pade(U, V);
+}
+
+template <class Matrix> int compute_scaling_exponent(Matrix const& A4, Matrix const& A6)
+{
+  using Real = make_real_t<tensor_element_t<Matrix>>;
+
+  Real const norm4 = matrix_norm_host(A4, MatrixNorm::One);
+  Real const norm6 = matrix_norm_host(A6, MatrixNorm::One);
+  if (!uni20::isfinite(norm4) || !uni20::isfinite(norm6))
+  {
+    throw std::overflow_error("matrix powers overflowed while computing matrix_exponential scaling");
+  }
+
+  Real const d4 = uni20::math::pow(norm4, Real{0.25});
+  Real const d6 = uni20::math::pow(norm6, Real{1} / Real{6});
+  Real const eta = std::max(d4, d6);
+  if (eta == Real{})
+  {
+    return 0;
+  }
+
+  Real const ratio = eta / static_cast<Real>(kThetaBounds.back());
+  if (ratio <= Real{1})
+  {
+    return 0;
+  }
+
+  Real const exponent = uni20::math::log2(ratio);
+  if (exponent <= Real{})
+  {
+    return 0;
+  }
+  return static_cast<int>(uni20::math::ceil(exponent));
+}
+
+// Bound the sixth power before forming it, even when the one-norm itself overflows.
+template <class Matrix, class Log2MaxEntry> Matrix exponential(Matrix A, Log2MaxEntry log2_max_entry)
+{
+  using Real = make_real_t<tensor_element_t<Matrix>>;
+  Real const normA = matrix_norm_host(A, MatrixNorm::One);
+  if (normA == Real{}) return make_identity(A);
+  if (normA <= static_cast<Real>(kThetaBounds[0])) return pade3(A);
+  if (normA <= static_cast<Real>(kThetaBounds[1])) return pade5(A);
+  if (normA <= static_cast<Real>(kThetaBounds[2])) return pade7(A);
+  if (normA <= static_cast<Real>(kThetaBounds[3])) return pade9(A);
+
+  Real const dimension = static_cast<Real>(A.extent(0));
+  Real const safe_power_log2 = Real{-1} + math::log2(numeric_limits<Real>::max()) / Real{6} - math::log2(dimension);
+  int prescaling = 0;
+  // The one-norm bounds every entry. On ordinary inputs it already proves powers fit.
+  if (!uni20::isfinite(normA) || math::log2(normA) > safe_power_log2)
+  {
+    Real const excess = log2_max_entry(A) - safe_power_log2;
+    if (excess > Real{}) prescaling = static_cast<int>(math::ceil(excess));
+  }
+  if (prescaling) transform_inplace(A, linalg::scale{math::ldexp(Real{1}, -prescaling)});
+
+  auto A2 = multiply(A, A);
+  auto A4 = multiply(A2, A2);
+  auto A6 = multiply(A4, A2);
+  int const additional = compute_scaling_exponent(A4, A6);
+  if (additional)
+  {
+    auto rescale = [&](auto& power, int degree) {
+      transform_inplace(power, linalg::scale{math::ldexp(Real{1}, -additional * degree)});
+    };
+    rescale(A, 1);
+    rescale(A2, 2);
+    rescale(A4, 4);
+    rescale(A6, 6);
+  }
+  auto result = pade13(A, A2, A4, A6);
+  for (int k = 0; k < prescaling + additional; ++k)
+    result = multiply(result, result);
+  return result;
+}
+} // namespace uni20::linalg::detail::expm

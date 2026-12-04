@@ -122,7 +122,16 @@ whose entries have zero imaginary parts. The 3x3 path uses Rodrigues' formula
 when its rotation angle is representable. These computations retain the
 underlying real scalar's precision and range.
 
-Other inputs use adaptive Padé scaling and squaring. At very large norms,
+The shared Padé algorithm chooses degree 3, 5, 7, 9 or 13 from the one-norm,
+solves `(V-U)X = V+U` for the rational approximant, then squares as needed.
+GEMM, matrix norms and the LU solve dispatch in the input memory domain.
+With cuSOLVER enabled, CUDA accepts strided device matrices with matching
+fp32, fp64 or corresponding complex element types. Input and output must be
+on the same device. A real matrix with complex time requires complex input
+storage on CUDA. Work matrices stay on that device. Norms and LU status are
+read on the host for control flow.
+
+CUDA uses the general Padé algorithm for all matrix orders. At very large norms,
 repeated squaring can amplify roundoff in both magnitude and phase, even when
 the exact exponential is unitary. The general path therefore has no guarantee
 of unitarity or phase accuracy for arbitrarily large skew-Hermitian inputs.

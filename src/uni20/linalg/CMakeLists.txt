@@ -27,6 +27,7 @@ if(TARGET uni20_backend_cuda)
 endif()
 
 if(TARGET uni20_backend_cusolver)
+  target_sources(uni20_linalg PRIVATE backends/cuda/matrix_exponential.cpp)
   target_sources(uni20_linalg PRIVATE backends/cusolver/qr_upper.cu backends/cusolver/lu_checks.cu)
 endif()
 
