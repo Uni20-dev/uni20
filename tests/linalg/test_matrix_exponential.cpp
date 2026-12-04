@@ -3,6 +3,7 @@
 #include <uni20/tensor/allocate_like.hpp>
 #include <uni20/tensor/copy.hpp>
 
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -88,17 +89,64 @@ template <class S, class Evaluate> void check_prescaled_nilpotents(Evaluate eval
   }
 }
 
+template <class Matrix> auto exponential_at_unit_time(Matrix const& a)
+{
+  auto out = make_tensor_like(uninitialized, a, a.rows(), a.cols());
+  matrix_exponential(out, a, 1.);
+  return out;
+}
+
+template <class Evaluate> void check_unprescaled_lower_triangular(Evaluate evaluate)
+{
+  auto check_chain = [&]<class S>(S c) {
+    SCOPED_TRACE(::testing::Message() << "subdiagonal " << c);
+    DenseMatrix<S> a(5, 5);
+    for (int i = 1; i < 5; ++i)
+      a[i, i - 1] = c;
+    // A^5 is zero. Subdiagonal k of the exponential is c^k/k!.
+    std::array<S, 5> series{S{1}};
+    for (int k = 1; k < 5; ++k)
+      series[k] = series[k - 1] * c / make_real_t<S>(k);
+    auto result = evaluate(a);
+    for (int i = 0; i < 5; ++i)
+      for (int j = 0; j < 5; ++j)
+      {
+        SCOPED_TRACE(::testing::Message() << "entry (" << i << ", " << j << ")");
+        if (i <= j)
+          EXPECT_EQ((result[i, j]), i == j ? S{1} : S{});
+        else
+        {
+          auto const expected = series[i - j];
+          EXPECT_LE(std::abs(result[i, j] - expected),
+                    8 * numeric_limits<make_real_t<S>>::epsilon() * std::abs(expected));
+        }
+      }
+  };
+  check_chain(1e6);
+  check_chain(1e9);
+  check_chain(cdouble{1e9, -2.5e8});
+
+  // The fourth power has one-norm 625 and infinity-norm 1250. Using the latter
+  // for the original matrix adds one squaring and rounds the isolated scalar to 1.
+  DenseMatrix<double> a(7, 7);
+  a[2, 0] = a[2, 1] = a[3, 2] = a[4, 3] = a[5, 4] = 5.;
+  a[6, 6] = -0x1.8p-54;
+  auto result = evaluate(a);
+  EXPECT_EQ((result[6, 6]), std::nextafter(1., 0.));
+}
+
+TEST(UnprescaledLowerTriangularExponential, Host)
+{
+  check_unprescaled_lower_triangular([](auto const& a) { return exponential_at_unit_time(a); });
+}
+
 template <class S> class PrescaledNilpotentExponential : public testing::Test {};
 using PrescaledTypes = testing::Types<double, cdouble>;
 TYPED_TEST_SUITE(PrescaledNilpotentExponential, PrescaledTypes);
 
 TYPED_TEST(PrescaledNilpotentExponential, Host)
 {
-  check_prescaled_nilpotents<TypeParam>([](auto const& a) {
-    DenseMatrix<TypeParam> out(a.rows(), a.cols());
-    matrix_exponential(out, a, 1.);
-    return out;
-  });
+  check_prescaled_nilpotents<TypeParam>([](auto const& a) { return exponential_at_unit_time(a); });
 }
 
 #if UNI20_BACKEND_CUSOLVER
@@ -125,12 +173,16 @@ TYPED_TEST(PrescaledNilpotentExponential, Cuda)
   int count{};
   if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "requires a CUDA device";
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
-  check_prescaled_nilpotents<TypeParam>([](auto const& a) {
-    auto in = to_device(a, 0);
-    auto out = make_tensor_like(uninitialized, in, a.rows(), a.cols());
-    matrix_exponential(out, in, 1.);
-    return to_host(out);
-  });
+  check_prescaled_nilpotents<TypeParam>(
+      [](auto const& a) { return to_host(exponential_at_unit_time(to_device(a, 0))); });
+}
+
+TEST(UnprescaledLowerTriangularExponential, Cuda)
+{
+  int count{};
+  if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "requires a CUDA device";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  check_unprescaled_lower_triangular([](auto const& a) { return to_host(exponential_at_unit_time(to_device(a, 0))); });
 }
 
 TEST(CudaMatrixExponentialBoundaries, PrescalesLargeFiniteEntriesAndRejectsNonfiniteInput)

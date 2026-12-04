@@ -204,12 +204,12 @@ template <class Matrix> Matrix pade13(Matrix const& A, Matrix const& A2, Matrix 
   return solve_pade(U, V);
 }
 
-template <class Matrix> int compute_scaling_exponent(Matrix const& A4, Matrix const& A6)
+template <class Matrix> int compute_scaling_exponent(Matrix const& A4, Matrix const& A6, MatrixNorm norm)
 {
   using Real = make_real_t<tensor_element_t<Matrix>>;
 
-  Real const norm4 = matrix_norm_host(A4, MatrixNorm::One);
-  Real const norm6 = matrix_norm_host(A6, MatrixNorm::One);
+  Real const norm4 = matrix_norm_host(A4, norm);
+  Real const norm6 = matrix_norm_host(A6, norm);
   if (!uni20::isfinite(norm4) || !uni20::isfinite(norm6))
   {
     throw std::overflow_error("matrix powers overflowed while computing matrix_exponential scaling");
@@ -272,13 +272,14 @@ template <class Matrix, class Log2MaxEntry> Matrix exponential(Matrix A, Log2Max
     Real const excess = log2_max_entry(A) - safe_power_log2;
     if (excess > Real{}) prescaling = static_cast<int>(math::ceil(excess));
   }
-  bool const transposed = prescaling && transpose_if_lower_triangular(A);
+  bool const transposed = transpose_if_lower_triangular(A);
   if (prescaling) transform_inplace(A, linalg::scale{math::ldexp(Real{1}, -prescaling)});
 
   auto A2 = multiply(A, A);
   auto A4 = multiply(A2, A2);
   auto A6 = multiply(A4, A2);
-  int const additional = compute_scaling_exponent(A4, A6);
+  // The infinity-norm of each transposed power equals the one-norm of the original power.
+  int const additional = compute_scaling_exponent(A4, A6, transposed ? MatrixNorm::Infinity : MatrixNorm::One);
   if (additional)
   {
     auto rescale = [&](auto& power, int degree) {
