@@ -337,6 +337,12 @@ storage selects the backend list. With only generated operands, the host
 reference backend is the fallback. Each kernel still decides whether it
 understands the generated accessor.
 
+Host reference reductions visit indices in a fixed order for a given layout.
+On CUDA, a full `sum_host` uses fixed block partials. Tensor-valued sums may
+use cuTENSOR, and contiguous inner products and norms may use cuBLAS. Those
+provider paths have their own replay conditions, including concurrent stream
+use. The same conditions apply to async overloads. [Reduction order and provider settings](../architecture/reproducibility.md)
+
 ## Core Tensor Operation Support
 
 In the tables below, "Not implemented" means there is no public overload that
