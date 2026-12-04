@@ -10,7 +10,7 @@
  */
 
 #include <uni20/core/scalar_concepts.hpp>
-#include <uni20/linalg/backends/lapack/qr.hpp>
+#include <uni20/linalg/backends/lapack/qr_layout_repair.hpp>
 #include <uni20/linalg/decomposition_precision.hpp>
 #include <uni20/linalg/detail/decomposition_partition.hpp>
 #include <uni20/linalg/dispatch.hpp>

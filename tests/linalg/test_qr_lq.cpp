@@ -220,3 +220,96 @@ TEST(QrLqTest, ZeroRankReturnsReducedEmptyFactors)
 }
 
 } // namespace
+
+TEST(QrLayoutRepair, RestoresTallAndWideWorkspacesAndWritesStridedFactors)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  using S = uni20::complex<double>;
+  using Matrix = StridedTensor<S, 2>;
+  S const canary{-987, 345};
+  for (auto [rows, cols] : {std::pair{5, 3}, std::pair{3, 5}})
+  {
+    int rank = std::min(rows, cols);
+    auto make = [&](int m, int n) {
+      Matrix a(typename Matrix::extents_type{m, n}, {2, 2 * m + 3});
+      std::ranges::fill(a.storage(), canary);
+      return a;
+    };
+    auto work = make(rows, cols), q = make(rows, rank), r = make(rank, cols);
+    DenseMatrix<S> control(rows, cols), expected_q(rows, rank), expected_r(rank, cols);
+    for (int j = 0; j < cols; ++j)
+      for (int i = 0; i < rows; ++i)
+        work[i, j] = control[i, j] = S(i == j ? 8 : i - j, 1 + i * j);
+    qr_factorization(LapackBackend{}, expected_q, expected_r, control);
+    auto expected_work = work, q_with_padding = q, r_with_padding = r;
+    for (int j = 0; j < cols; ++j)
+      for (int i = 0; i < rows; ++i)
+        expected_work[i, j] = control[i, j];
+    for (int j = 0; j < rank; ++j)
+      for (int i = 0; i < rows; ++i)
+        q_with_padding[i, j] = expected_q[i, j];
+    for (int j = 0; j < cols; ++j)
+      for (int i = 0; i < rank; ++i)
+        r_with_padding[i, j] = expected_r[i, j];
+
+    dispatch_diagnostics::event event;
+    dispatch_diagnostics::scoped_sink sink([&](auto const& e) { event = e; });
+    qr_factorization(q, r, work);
+    ASSERT_EQ(event.selected_backend(), "layout_repair_lapack");
+    auto const& attempt = event.backend_attempts.at(1);
+    ASSERT_EQ(event.backend_attempts.at(0).runtime_result, KernelAttempt::unsupported_layout);
+    ASSERT_EQ(attempt.operand_transfers.size(), 1u);
+    auto const& transfer = attempt.operand_transfers.front();
+    EXPECT_EQ(transfer.operand, "workspace");
+    EXPECT_EQ(transfer.bytes, rows * cols * sizeof(S));
+    EXPECT_TRUE(transfer.gathered);
+    EXPECT_TRUE(transfer.scattered);
+    EXPECT_TRUE(std::ranges::equal(work.storage(), expected_work.storage()));
+    EXPECT_TRUE(std::ranges::equal(q.storage(), q_with_padding.storage()));
+    EXPECT_TRUE(std::ranges::equal(r.storage(), r_with_padding.storage()));
+  }
+}
+
+TEST(QrLayoutRepair, SmallRowMajorWorkSucceedsAndScratchCapDeclinesWithoutWrites)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  DenseMatrix<double, RowMajor> work(2, 3);
+  initialize_matrix(work);
+  auto original = work;
+  DenseMatrix<double> q(2, 2), r(2, 3);
+  fill(q, 7.);
+  fill(r, 9.);
+  auto qs = q.mdspan(), rs = r.mdspan();
+  auto ws = work.mdspan();
+  EXPECT_EQ(try_kernel(LayoutRepair<LapackBackend>{.scratch_limit_bytes = 6 * sizeof(double) - 1}, qr_op{}, qs, rs, ws),
+            KernelAttempt::insufficient_resources);
+  EXPECT_TRUE(std::ranges::equal(work.storage(), original.storage()));
+  EXPECT_TRUE(std::ranges::all_of(q.storage(), [](double x) { return x == 7.; }));
+  EXPECT_TRUE(std::ranges::all_of(r.storage(), [](double x) { return x == 9.; }));
+  qr_factorization(LayoutRepair<LapackBackend>{.scratch_limit_bytes = 6 * sizeof(double)}, q, r, work);
+  expect_qr(original, q, r, 1e-12);
+}
+
+TEST(QrLayoutRepair, PaddedColumnMajorAndPreservingQrUseDirectLapack)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  StridedTensor<double, 2> work(dextents<index_type, 2>(4, 3), {1, 6});
+  initialize_matrix(work);
+  DenseMatrix<double> q, r;
+  dispatch_diagnostics::event event;
+  dispatch_diagnostics::scoped_sink sink([&](auto const& e) {
+    if (e.operation == qr_op::name) event = e;
+  });
+  qr_factorization(q, r, work);
+  EXPECT_EQ(event.selected_backend(), "lapack");
+  ASSERT_FALSE(event.backend_attempts.at(1).runtime_result);
+  DenseMatrix<double, RowMajor> original(3, 2);
+  initialize_matrix(original);
+  auto preserving = qr(original);
+  EXPECT_EQ(event.selected_backend(), "lapack");
+  EXPECT_FALSE(event.backend_attempts.at(1).runtime_result);
+  expect_qr(original, preserving.q, preserving.r, 1e-12);
+}
