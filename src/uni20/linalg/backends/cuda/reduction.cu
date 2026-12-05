@@ -7,6 +7,7 @@
 #include <cuda_runtime.h>
 #include <math_constants.h>
 
+#include <algorithm>
 #include <cstddef>
 
 namespace uni20::linalg::detail::cuda_reference
@@ -146,6 +147,31 @@ __global__ void __launch_bounds__(reduction_threads)
   if (threadIdx.x == 0) partials[blockIdx.x] = shared[0];
 }
 
+// A block owns a complete output slice. Grid-stride iteration over slices
+// bounds the grid without making the sum depend on block completion order.
+template <class R, std::size_t Components, std::size_t Capacity>
+__global__ void __launch_bounds__(reduction_threads)
+    partial_sum_kernel(PartialSumPlan<Capacity> plan, R const* input, R* output)
+{
+  __shared__ SumPartial<Components> shared[reduction_threads];
+  for (std::uint64_t slice = blockIdx.x; slice < plan.surviving.element_count; slice += gridDim.x)
+  {
+    auto const offsets = plan.surviving.offsets(slice);
+    SumPartial<Components> local{};
+    for (std::uint64_t i = threadIdx.x; i < plan.reduced.element_count; i += reduction_threads)
+    {
+      auto const* value = element_components<Components>(input, offsets[1] + plan.reduced.offsets(i)[0]);
+      for (std::size_t c = 0; c < Components; ++c)
+        accumulate_sum(local.components[c], value[c]);
+    }
+    reduce_block(shared, local);
+    if (threadIdx.x == 0)
+      for (std::size_t c = 0; c < Components; ++c)
+        output[Components * offsets[0] + c] = static_cast<R>(shared[0].components[c].value());
+    __syncthreads();
+  }
+}
+
 template <std::size_t Components = 1, class Partial, class Result>
 __global__ void __launch_bounds__(reduction_threads)
     combine_partials_kernel(Partial const* partials, std::size_t count, Result* result)
@@ -167,7 +193,7 @@ __global__ void __launch_bounds__(reduction_threads)
   }
   else
     for (std::size_t i = 0; i < Components; ++i)
-      result[i] = static_cast<Result>(shared[0].components[i].sum + shared[0].components[i].correction);
+      result[i] = static_cast<Result>(shared[0].components[i].value());
 }
 
 template <class Partial>
@@ -240,6 +266,16 @@ __global__ void matrix_norm_kernel(MatrixLayout m, R const* input, R* out, Matri
 }
 } // namespace
 
+template <class R, std::size_t Components, std::size_t Capacity>
+void enqueue_partial_sum(PartialSumPlan<Capacity> const& plan, R const* input, R* output, cudaStream_t stream,
+                         int device)
+{
+  auto blocks =
+      static_cast<unsigned int>(std::min<std::uint64_t>(plan.surviving.element_count, reduction_maximum_blocks));
+  partial_sum_kernel<R, Components><<<blocks, reduction_threads, 0, stream>>>(plan, input, output);
+  cuda::check(cudaGetLastError(), "launch CUDA reference partial sum", device);
+}
+
 template <class R, std::size_t Components>
 void enqueue_matrix_norm(MatrixLayout layout, R const* input, R* out, MatrixNorm kind, cudaStream_t stream, int device)
 {
@@ -309,6 +345,10 @@ template void enqueue_sum_combine(SumPartial<2> const*, std::size_t, SumPartial<
 template void enqueue_sum_combine(InnerProductPartial const*, std::size_t, InnerProductPartial*, cudaStream_t, int);
 
 #define UNI20_CUDA_REFERENCE_REDUCTIONS(Real, Components)                                                              \
+  template void enqueue_partial_sum<Real, Components>(PartialSumPlan<reduction_maximum_rank> const&, Real const*,      \
+                                                      Real*, cudaStream_t, int);                                       \
+  template void enqueue_partial_sum<Real, Components>(PartialSumPlan<partial_sum_maximum_rank> const&, Real const*,    \
+                                                      Real*, cudaStream_t, int);                                       \
   template void enqueue_sum_partials<Real, Components, ReductionPlan32<1>>(                                            \
       Real const*, ReductionPlan32<1> const&, SumPartial<Components>*, cudaStream_t, int);                             \
   template void enqueue_sum_partials<Real, Components, ReductionPlan64<1>>(                                            \

@@ -3,6 +3,7 @@
 #include <uni20/linalg/async/copy.hpp>
 #include <uni20/linalg/async/reductions.hpp>
 #include <uni20/linalg/backends/cuda/reductions.hpp>
+#include <uni20/mdspan/diagonal_view.hpp>
 #include <uni20/mdspan/layout_signed_stride.hpp>
 #include <uni20/tensor/async.hpp>
 #include <uni20/tensor/copy.hpp>
@@ -10,6 +11,7 @@
 #include <uni20/tensor/mdspec_tensor_view.hpp>
 #include <uni20/tensor/reductions.hpp>
 #include <uni20/tensor/tensor.hpp>
+#include <uni20/tensor/transform.hpp>
 
 #include <cuda_runtime_api.h>
 #include <gtest/gtest.h>
@@ -287,7 +289,117 @@ TEST_F(CudaReductionTest, DeviceScalarReductionsSuspendUntilTheOnlyStreamIsAvail
   EXPECT_EQ(to_host(fresh_dot.get_wait(scheduler))[], 25.);
 }
 
-TEST_F(CudaReductionTest, EmptyAxisSumSuspendsUntilTheOnlyStreamIsAvailable)
+TEST_F(CudaReductionTest, PartialSumOverPaddedAxesWritesOnlyItsOutputSlice)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  auto check = []<class S>() {
+    Tensor<S, 1> host(14000);
+    fill(host, S{-500});
+    constexpr std::array<index_type, 4> shape{3, 4, 257, 2}, strides{4600, 520, 2, 2200};
+    auto input = host_strided_view(host, shape, strides, 2);
+    S expected[4][2]{};
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 4; ++j)
+        for (int k = 0; k < 257; ++k)
+          for (int l = 0; l < 2; ++l)
+          {
+            using R = make_real_t<S>;
+            auto real = static_cast<R>(3 * i + 7 * j + k % 11 - 5 * l);
+            S value(real);
+            if constexpr (Complex<S>) value.imag(static_cast<R>(2 * i - 3 * j - k % 13 + 4 * l));
+            input[i, j, k, l] = value;
+            expected[j][l] += value;
+          }
+    auto device = to_device(host, 0);
+    auto source = cuda_strided_view(device, shape, strides, 2);
+    // The input uses even offsets and the output uses odd offsets in the same allocation.
+    auto dest = cuda_strided_view<2>(device, {4, 2}, {4, 22}, 3);
+    sum(linalg::CudaReferenceBackend{}, dest, source, -2, 0);
+    for (int j = 0; j < 4; ++j)
+      for (int l = 0; l < 2; ++l)
+        host[3 + 4 * j + 22 * l] = expected[j][l];
+    auto got = to_host(device);
+    for (index_type i = 0; i < host.extent(0); ++i)
+      ASSERT_EQ(got[i], host[i]) << i;
+  };
+  check.template operator()<float>();
+  check.template operator()<double>();
+  check.template operator()<cfloat>();
+  check.template operator()<cdouble>();
+}
+
+TEST_F(CudaReductionTest, PartialSumCompensatesAndRepeatsAcrossGridStrides)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  // More slices than grid blocks and more terms than threads per block.
+  constexpr index_type slices = 1027;
+  Tensor<cdouble, 2> host(513, slices);
+  for (index_type i = 0; i < slices; ++i)
+  {
+    host[0, i] = cdouble{0x1p65, -0x1p65};
+    host[256, i] = cdouble{double(i + 1), -double(2 * i + 1)};
+    host[512, i] = -host[0, i];
+  }
+  host[0, 0] = cdouble{std::numeric_limits<double>::infinity(), 0.};
+  host[512, 0] = cdouble{0., 0.};
+  auto in = to_device(host, 0);
+  auto first = to_host(sum(linalg::CudaReferenceBackend{}, in, 0));
+  auto again = to_host(sum(linalg::CudaReferenceBackend{}, in, 0));
+  for (index_type i = 0; i < slices; ++i)
+  {
+    EXPECT_EQ(first[i].real(), i ? double(i + 1) : std::numeric_limits<double>::infinity());
+    EXPECT_EQ(first[i].imag(), -double(2 * i + 1));
+    EXPECT_EQ(bits(first[i].real()), bits(again[i].real()));
+    EXPECT_EQ(bits(first[i].imag()), bits(again[i].imag()));
+  }
+}
+
+TEST_F(CudaReductionTest, PartialSumTracesOnlyThePairedDiagonal)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  Tensor<double, 4> host(2, 3, 3, 4);
+  fill(host, -500.);
+  for (int i = 0; i < 2; ++i)
+    for (int j = 0; j < 4; ++j)
+      for (int x = 0; x < 3; ++x)
+        host[i, x, x, j] = 10 * i + x + j;
+  auto input = to_device(host, 0);
+  auto diagonal = uni20::detail::diagonal_mdspec<1, 2>(std::as_const(input).mdspec());
+  CudaMatrix<double> output(runtime.device_resources(0), 2, 4);
+  auto dest = output.mdspec();
+  uni20::detail::dispatch_sum(linalg::CudaReferenceBackend{}, dest, diagonal, linalg::make_reduction_axes<3>(2));
+  auto got = to_host(output);
+  for (int i = 0; i < 2; ++i)
+    for (int j = 0; j < 4; ++j)
+      EXPECT_EQ((got[i, j]), 30 * i + 3 + 3 * j);
+}
+
+TEST_F(CudaReductionTest, PartialSumOverNinePaddedAxes)
+{
+  using namespace uni20;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  std::array<index_type, 10> shape{}, strides{};
+  shape.fill(2);
+  index_type span = 1, next_stride = 1;
+  for (auto& stride : strides)
+  {
+    stride = next_stride;
+    span += stride;
+    next_stride *= 3;
+  }
+  Tensor<double, 1> host(span);
+  fill(host, 1.);
+  auto device = to_device(host, 0);
+  auto source = cuda_strided_view(device, shape, strides);
+  auto got = to_host(sum(linalg::CudaReferenceBackend{}, source, 0, 1, 2, 3, 5, 6, 7, 8, 9));
+  EXPECT_EQ(got[0], 512.);
+  EXPECT_EQ(got[1], 512.);
+}
+
+TEST_F(CudaReductionTest, PartialSumsSuspendUntilTheOnlyStreamIsAvailable)
 {
   using namespace uni20;
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
@@ -299,16 +411,24 @@ TEST_F(CudaReductionTest, EmptyAxisSumSuspendsUntilTheOnlyStreamIsAvailable)
   async::Async<CudaTensor<double, 3>> input = to_device(Tensor<double, 3>(2, 0, 3), 0);
   async::Async<CudaTensor<double, 2>> empty_output = to_device(Tensor<double, 2>(0, 3), 0);
 
+  async::Async<CudaTensor<double, 2>> nonempty = to_device(host, 0);
+  async::Async<CudaTensor<double, 1>> totals = to_device(Tensor<double, 1>(2), 0);
   auto held = runtime.device_resources(0).streams().acquire();
   sum(linalg::CudaReferenceBackend{}, output, input, 1);
   sum(linalg::CudaReferenceBackend{}, empty_output, input, 0);
+  sum(linalg::CudaReferenceBackend{}, totals, nonempty, 1);
+  auto sums = totals.read();
   auto filled = output.read();
   auto empty = empty_output.read();
   scheduler.run_all(async::ExternalWaitPolicy::allow);
   EXPECT_FALSE(filled.await_ready());
   EXPECT_TRUE(empty.await_ready());
-  EXPECT_EQ(scheduler.external_waits(), 1U);
+  EXPECT_FALSE(sums.await_ready());
+  EXPECT_EQ(scheduler.external_waits(), 2U);
   held = {};
+  auto actual = to_host(sums.get_wait(scheduler));
+  for (index_type i = 0; i < 2; ++i)
+    expect_close(actual[i], host[i, 0] + host[i, 1] + host[i, 2]);
   auto result = to_host(filled.get_wait(scheduler));
   for (index_type i = 0; i < 2; ++i)
     for (index_type j = 0; j < 3; ++j)
