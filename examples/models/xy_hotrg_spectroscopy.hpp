@@ -8,7 +8,7 @@ namespace uni20::examples::xy_hotrg
 namespace hotrg = uni20::examples::u1_hotrg;
 using hotrg::idx;
 
-template <class R> R missing() { return numeric_limits<R>::quiet_NaN(); }
+template <class R> R missing() { return uni20::numeric_limits<R>::quiet_NaN(); }
 
 // Near degeneracy the relative gap retains digits lost by subtracting two logs.
 // Away from degeneracy, separate logs also accommodate an unrepresentable ratio.
@@ -144,7 +144,7 @@ template <class R> zero<R> zero_of(std::vector<R> const& x, std::vector<R> const
     return sum;
   };
   R low = x[i], high = x[i + 1];
-  for (int step = 0; step < numeric_limits<R>::digits() + 2; ++step)
+  for (int step = 0; step < uni20::numeric_limits<R>::digits() + 2; ++step)
   {
     R const middle = low + (high - low) / R(2);
     if (middle == low || middle == high) break;

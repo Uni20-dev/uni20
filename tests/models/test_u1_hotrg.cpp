@@ -85,11 +85,11 @@ TEST(U1HotrgNormalization, SubnormalVertexCanBeNormalized)
 {
   // The scaled M=0 weight is about 1/(2 pi beta). Its reciprocal overflows
   // here even though the physical logarithm and normalized tensor are finite.
-  double const beta = numeric_limits<double>::max() / 4;
+  double const beta = uni20::numeric_limits<double>::max() / 4;
   auto [t, log_prefactor] = hotrg::xy_vertex(beta, 0);
   double const weight = hotrg::torus_trace(t);
   ASSERT_GT(weight, 0.);
-  ASSERT_LT(weight, 1 / numeric_limits<double>::max());
+  ASSERT_LT(weight, 1 / uni20::numeric_limits<double>::max());
   auto record = hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, 0);
   EXPECT_DOUBLE_EQ(record.unit_lnz, 2 * beta);
   EXPECT_DOUBLE_EQ(hotrg::torus_trace(t), 1.);

@@ -203,7 +203,7 @@ int run_checks(outputs& out)
     check(sampled.changes == 1 && sampled.linear == 3 && sampled.quadratic == 3 &&
               between(grid, std::vector<double>{4, 5, 6}, sampled.below, sampled.linear) == 6,
           "crossing at the last grid temperature", sampled.linear);
-    double const x = scaling_dimension(1.0, numeric_limits<double>::denorm_min(), 1);
+    double const x = scaling_dimension(1.0, uni20::numeric_limits<double>::denorm_min(), 1);
     check(std::abs(x - 1074.0 * std::log(2.0) / (2.0 * uni20::pi<double>)) < 3e-14,
           "finite scaling dimension when the eigenvalue ratio overflows", x);
   }

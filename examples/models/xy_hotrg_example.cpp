@@ -184,7 +184,7 @@ template <class R> std::vector<R> temperature_grid(options const& o)
   if (!(high > low)) throw std::invalid_argument("--t-max must exceed --t-min at the selected precision");
   std::vector<R> grid{low};
   // Include an endpoint rounded a few ulps beyond high, without adding another grid point.
-  R const tolerance = std::min(step / R(4), numeric_limits<R>::epsilon() * high * R(4));
+  R const tolerance = std::min(step / R(4), uni20::numeric_limits<R>::epsilon() * high * R(4));
   while (grid.back() < high)
   {
     R const next = low + R(grid.size()) * step;
