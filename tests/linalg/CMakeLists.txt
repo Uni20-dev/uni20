@@ -123,6 +123,7 @@ if(TARGET uni20_backend_cuda)
       test_cuda_broadcast_transform.cpp
       test_cuda_coordinate_transform.cpp
       test_cuda_transform.cpp
+      test_cuda_scalar_transform.cpp
     LIBS uni20_linalg uni20_async uni20_backend_cuda uni20_symmetry uni20_tbb
   )
   target_sources(uni20_linalg_cuda_tests PRIVATE test_cuda_descriptor_compile.cu)
