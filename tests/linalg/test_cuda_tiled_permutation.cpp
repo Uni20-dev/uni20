@@ -6,8 +6,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cstdint>
 #include <cstring>
 
 namespace
@@ -17,9 +19,9 @@ using namespace uni20::linalg;
 using Shape = dextents<index_type, 3>;
 using Mapping = layout_signed_stride::mapping<Shape>;
 
-template <class Base, class Map> auto signed_spec(Base base, Map map, std::size_t offset)
+template <class Base, class Map> auto mapped_spec(Base base, Map map, std::size_t offset)
 {
-  using Spec = mdspec<typename Base::element_type, typename Map::extents_type, layout_signed_stride,
+  using Spec = mdspec<typename Base::element_type, typename Map::extents_type, typename Map::layout_type,
                       typename Base::accessor_type, typename Base::data_descriptor_type>;
   return Spec{base.data_descriptor().offset_by(offset), map, base.accessor()};
 }
@@ -79,8 +81,13 @@ TYPED_TEST(CudaTiledPermutation, SignedOffsetTilesPreserveRepresentationsAndPadd
                             std::bit_cast<W>(R{-3.5}), std::bit_cast<W>(-std::numeric_limits<R>::infinity())};
   int device = this->devices > 1 ? 1 : 0;
   auto runtime = uni20::cuda::initialize({.device_ordinals = {device}});
-  auto compare = [&](Shape shape, Mapping src_map, Mapping dst_map) {
-    Tensor<S, 1> a(src_map.required_span_size() + 8), initial(dst_map.required_span_size() + 11);
+  using Strides = std::array<index_type, 3>;
+  auto compare = [&](char const* name, Shape shape, Strides src_strides, Strides dst_strides) {
+    SCOPED_TRACE(name);
+    Mapping src_map{shape, src_strides}, dst_map{shape, dst_strides};
+    // Back the last row or column with guard storage so misaddressed edge tiles can be compared.
+    auto const guard = std::max(shape.extent(0), shape.extent(1));
+    Tensor<S, 1> a(3 + src_map.required_span_size() + guard), initial(5 + dst_map.required_span_size() + guard);
     for (index_type i = 0; i < a.extent(0); ++i)
     {
       std::array<W, sizeof(S) / sizeof(W)> repr{};
@@ -94,10 +101,10 @@ TYPED_TEST(CudaTiledPermutation, SignedOffsetTilesPreserveRepresentationsAndPadd
     mdspan<S, Shape, layout_signed_stride> hd(&expected[5], dst_map);
     copy(CpuTilingBackend{}, hd, hs);
     auto source = to_device(a, device);
-    auto in = signed_spec(std::as_const(source).mdspec(), src_map, 3);
+    auto in = mapped_spec(std::as_const(source).mdspec(), src_map, 3);
     auto check = [&](auto op) {
       auto output = to_device(initial, device);
-      auto out = signed_spec(output.mdspec(), dst_map, 5);
+      auto out = mapped_spec(output.mdspec(), dst_map, 5);
       dispatch_kernel(CudaTilingBackend{}, op, out, in);
       auto result = to_host(output);
       ASSERT_EQ(std::memcmp(&result[0], &expected[0], result.size() * sizeof(S)), 0);
@@ -106,10 +113,38 @@ TYPED_TEST(CudaTiledPermutation, SignedOffsetTilesPreserveRepresentationsAndPadd
     check(transform_op{scale{R{1}}});
     check(transform_inplace_op{axpby{S{1}, S{0}}});
   };
-  Shape partial{37, 35, 3};
-  compare(partial, Mapping{partial, {40, -1, 1501}}, Mapping{partial, {-1, 42, -1503}});
-  Shape packed{128, 256, 1};
-  compare(packed, Mapping{packed, {256, 1, 32768}}, Mapping{packed, {1, 128, 32768}});
+  compare("partial signed planes", Shape{37, 35, 3}, {40, -1, 1501}, {-1, 42, -1503});
+  compare("packed rectangle", Shape{128, 256, 1}, {256, 1, 0}, {1, 128, 0});
+  compare("partial output-fast axis", Shape{63, 128, 1}, {128, 1, 0}, {1, 63, 0});
+  compare("partial input-fast axis", Shape{64, 127, 1}, {127, 1, 0}, {1, 64, 0});
+  compare("padded outer planes", Shape{64, 128, 3}, {128, 1, 8192 + 32}, {1, 64, 8192 + 64});
+  compare("one reversed axis", Shape{128, 256, 1}, {256, -1, 0}, {1, 128, 0});
+}
+
+template <class Word> using CudaTiledFieldCopy = CudaTiledPermutation<Word>;
+using WordTypes = testing::Types<std::uint32_t, std::uint64_t>;
+TYPED_TEST_SUITE(CudaTiledFieldCopy, WordTypes);
+
+TYPED_TEST(CudaTiledFieldCopy, TransposesEveryWordOfEachElement)
+{
+  using Word = TypeParam;
+  using Record = std::array<Word, 3>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  constexpr index_type rows = 64, cols = 128;
+  Tensor<Record, 2> input(cols, rows), initial(rows, cols);
+  for (index_type i = 0; i < rows; ++i)
+    for (index_type j = 0; j < cols; ++j)
+    {
+      Word n = static_cast<Word>(3 * (i * cols + j));
+      input[j, i] = {n + 1, n + 2, n + 3};
+      initial[i, j] = {};
+    }
+  auto source = to_device(input, 0), output = to_device(initial, 0);
+  copy(CudaTilingBackend{}, output, permute<1, 0>(source));
+  auto result = to_host(output);
+  for (index_type i = 0; i < rows; ++i)
+    for (index_type j = 0; j < cols; ++j)
+      ASSERT_EQ((result[i, j]), (input[j, i])) << i << ", " << j;
 }
 
 TYPED_TEST(CudaTiledPermutation, WeightedSignedTilesMatchIndexedResults)
@@ -130,11 +165,11 @@ TYPED_TEST(CudaTiledPermutation, WeightedSignedTilesMatchIndexedResults)
   }
   fill(initial, S{7});
   auto source = to_device(a, 0);
-  auto in = signed_spec(std::as_const(source).mdspec(), src_map, 1);
+  auto in = mapped_spec(std::as_const(source).mdspec(), src_map, 1);
   auto check = [&](auto alpha, auto beta) {
     auto expected = initial;
     auto output = to_device(initial, 0);
-    auto out = signed_spec(output.mdspec(), dst_map, 2);
+    auto out = mapped_spec(output.mdspec(), dst_map, 2);
     mdspan<S const, Shape, layout_signed_stride> hs(&a[1], src_map);
     mdspan<S, Shape, layout_signed_stride> hd(&expected[2], dst_map);
     auto op = axpby{alpha, beta};
@@ -173,8 +208,8 @@ TEST(CudaTiledHighRank, ReversedOuterSlicesUseTheirLogicalOrigin)
     host[i] = static_cast<int>(i);
   auto input = to_device(host, 0);
   CudaTensor<int, 1> output(runtime.device_resources(0), host.extent(0));
-  auto src = signed_spec(std::as_const(input).mdspec(), Map{Extents(extents), src_strides}, 0);
-  auto dst = signed_spec(output.mdspec(), Map{Extents(extents), dst_strides}, 0);
+  auto src = mapped_spec(std::as_const(input).mdspec(), Map{Extents(extents), src_strides}, 0);
+  auto dst = mapped_spec(output.mdspec(), Map{Extents(extents), dst_strides}, 0);
   dispatch_kernel(CudaTilingBackend{}, copy_op{}, dst, src);
   auto result = to_host(output);
   for (int i = 0; i < host.extent(0); ++i)
@@ -246,6 +281,57 @@ TYPED_TEST(CudaTiledPermutation, PackedRectanglesPreserveOperandOrderAndReadTheO
     CudaMatrix<S> reverse_out(runtime.device_resources(0), columns, rows);
     assign_transform(CudaTilingBackend{}, reverse_out, multiply_add{}, permute<1, 0>(a), source, permute<1, 0>(b));
     verify(reverse_out, [&](auto i, auto j) { return host_a[j, i] * host[i, j] + host_b[j, i]; });
+  }
+}
+
+TYPED_TEST(CudaTiledPermutation, FullTilesRespectEachOperandsPitch)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  using E = dextents<index_type, 2>;
+  using Map = layout_stride::mapping<E>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  constexpr index_type rows = 64, cols = 128, padding = 32;
+  E const shape{rows, cols};
+  Tensor<S, 1> host((rows + padding) * cols);
+  for (index_type i = 0; i < host.extent(0); ++i)
+  {
+    if constexpr (Complex<S>)
+      host[i] = S{R(i % 251 - 100), R(i % 47 - 20)};
+    else
+      host[i] = R(i % 251 - 100);
+  }
+  auto storage = to_device(host, 0);
+  auto input = std::as_const(storage).mdspec();
+
+  // Only x is transposed. Give exactly one operand a pitch in each run.
+  using Pitches = std::array<index_type, 4>;
+  for (auto [out_pitch, x_pitch, y_pitch, z_pitch] :
+       {Pitches{rows + padding, cols, rows, rows}, Pitches{rows, cols + padding, rows, rows},
+        Pitches{rows, cols, rows + padding, rows}, Pitches{rows, cols, rows, rows + padding}})
+  {
+    SCOPED_TRACE(::testing::Message() << "pitches (out, x, y, z): " << out_pitch << ", " << x_pitch << ", " << y_pitch
+                                      << ", " << z_pitch);
+    auto x = mapped_spec(input, Map{shape, std::array{x_pitch, index_type{1}}}, 0);
+    auto y = mapped_spec(input, Map{shape, std::array{index_type{1}, y_pitch}}, 0);
+    auto z = mapped_spec(input, Map{shape, std::array{index_type{1}, z_pitch}}, 0);
+    auto check = [&](auto op, auto expected_at, auto&... inputs) {
+      Tensor<S, 1> expected(out_pitch * cols);
+      fill(expected, S{-101});
+      auto output = to_device(expected, 0);
+      auto out = mapped_spec(output.mdspec(), Map{shape, std::array{index_type{1}, out_pitch}}, 0);
+      dispatch_kernel(CudaTilingBackend{}, op, out, inputs...);
+      for (index_type j = 0; j < cols; ++j)
+        for (index_type i = 0; i < rows; ++i)
+          expected[i + j * out_pitch] = expected_at(i, j);
+      auto got = to_host(output);
+      for (index_type k = 0; k < expected.extent(0); ++k)
+        ASSERT_EQ(got[k], expected[k]) << "physical output offset " << k;
+    };
+    if (y_pitch == rows && z_pitch == rows) check(copy_op{}, [&](auto i, auto j) { return host[i * x_pitch + j]; }, x);
+    check(
+        transform_op{multiply_add{}},
+        [&](auto i, auto j) { return host[i * x_pitch + j] * host[i + j * y_pitch] + host[i + j * z_pitch]; }, x, y, z);
   }
 }
 
