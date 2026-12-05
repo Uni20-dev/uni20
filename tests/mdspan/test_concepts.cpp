@@ -142,6 +142,7 @@ struct SpanDescriptorWithoutSubscript
     using reference = typename storage_span::reference;
 
     static constexpr std::size_t rank() noexcept { return extents_type::rank(); }
+    static constexpr std::size_t static_extent(std::size_t axis) noexcept { return extents_type::static_extent(axis); }
 
     extents_type const& extents() const;
     index_type extent(std::size_t axis) const;
@@ -158,6 +159,16 @@ struct CompleteSpanFacade : SpanDescriptorWithoutSubscript
 struct MissingExtentSpan : CompleteSpanFacade
 {
     index_type extent(std::size_t axis) const = delete;
+};
+
+struct MissingStaticExtentSpan : CompleteSpanFacade
+{
+    static std::size_t static_extent(std::size_t) = delete;
+};
+
+struct RuntimeStaticExtentSpan : CompleteSpanFacade
+{
+    static std::size_t static_extent(std::size_t axis) noexcept { return extents_type::static_extent(axis); }
 };
 
 struct ClaimedStridedSpanWithoutStride : CompleteSpanFacade
@@ -196,6 +207,8 @@ static_assert(!MdspanLike<SpanDescriptorWithoutSubscript>);
 static_assert(MdspanLike<CompleteSpanFacade>);
 static_assert(MutableMdspanLike<CompleteSpanFacade>);
 static_assert(!MdspanLike<MissingExtentSpan>);
+static_assert(!MdspecLike<MissingStaticExtentSpan>);
+static_assert(!MdspanLike<RuntimeStaticExtentSpan>);
 static_assert(!StridedMdspanLike<ClaimedStridedSpanWithoutStride>);
 
 struct NotSpanLike
