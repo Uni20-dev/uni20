@@ -18,8 +18,9 @@ function(uni20_fetched_tbb_settings out)
 endfunction()
 
 # Keep the fetched scheduler and its runtime libraries together.
-function(uni20_configure_fetched_tbb_runtime)
+function(uni20_configure_fetched_tbb_runtime binding_targets_out)
   if(NOT UNI20_TBB_SOURCE STREQUAL "fetched")
+    set(${binding_targets_out} "" PARENT_SCOPE)
     return()
   endif()
   # oneTBB loads these siblings on demand. Its hwloc detection determines
@@ -31,6 +32,7 @@ function(uni20_configure_fetched_tbb_runtime)
       list(APPEND _binding_libraries ${_binding})
     endif()
   endforeach()
+  set(${binding_targets_out} "${_binding_libraries}" PARENT_SCOPE)
   if(_binding_libraries AND ("address" IN_LIST UNI20_SANITIZE_LIST OR "thread" IN_LIST UNI20_SANITIZE_LIST
                              OR "memory" IN_LIST UNI20_SANITIZE_LIST))
     # oneTBB's glibc loader uses RTLD_DEEPBIND unless it detects a sanitizer.

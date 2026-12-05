@@ -166,13 +166,14 @@ by template identity instead. The ordinary scalar tests check the resulting
 exact and approximate numerical behavior. See the related
 [GCC discussion of constexpr address comparisons and sanitizer null checks](https://gcc.gnu.org/pipermail/gcc-patches/2025-July/688787.html).
 
-The compiled oneTBB scheduling runtime (`TBB::tbb`) is excluded from address,
-undefined-behavior and thread instrumentation because of known provider
-incompatibilities. In particular, the instrumented resumable-task teardown in
+Uni20 excludes the compiled oneTBB scheduler (`TBB::tbb`) and its fetched NUMA
+binding libraries from address, undefined-behavior and thread instrumentation.
+TSan cannot observe the scheduler's handoff of affinity data to the binding
+library when only the binding is instrumented. The instrumented resumable-task teardown in
 oneTBB 2022.3 binds a reference through a null `thread_data` pointer. This boundary
 predates that reproducer and does not claim that oneTBB has passed sanitizer validation.
-The exclusion is private to the actual build target: Uni20, application code
-and inline oneTBB code compiled in those consumers retain their checks.
+The exclusion is private to the provider targets. Uni20, application code and
+inline oneTBB code compiled in those consumers retain their checks.
 Imported oneTBB libraries are left unchanged; their instrumentation is determined
 by whoever built them.
 For ASan/TSan builds, the fetched provider keeps its thread-backed resumable-task

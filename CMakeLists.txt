@@ -452,9 +452,9 @@ if(NOT UNI20_DOCS_WEB)
     SETTINGS ${_uni20_tbb_settings}
   )
 
-  uni20_configure_fetched_tbb_runtime()
+  uni20_configure_fetched_tbb_runtime(_uni20_tbb_bindings)
   include(Uni20TbbSanitizers)
-  uni20_configure_tbb_sanitizers()
+  uni20_configure_tbb_sanitizers(${_uni20_tbb_bindings})
 
   # Optionally fetch GoogleTest for unit testing
   if(UNI20_BUILD_TESTS)
