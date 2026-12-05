@@ -321,23 +321,11 @@ template <class Partial, class S, std::size_t N> struct DeviceReductionJob : Ref
     }
 };
 
-// Fold the scalar mapping's sole offset into the buffer view. A rank-zero sum
-// can then use the ordinary forward copy and preserve the input bit for bit.
-template <MutableRankedMdspecLike<0> O> auto forward_scalar_destination(O& out)
-{
-  using E = typename O::extents_type;
-  using Spec =
-      mdspec<typename O::element_type, E, layout_right, typename O::accessor_type, typename O::data_descriptor_type>;
-  uni20::detail::validate_cuda_descriptor_range(out);
-  return Spec{out.data_descriptor().offset_by(uni20::detail::mapping_origin(out.mapping())),
-              typename Spec::mapping_type{out.extents()}, out.accessor()};
-}
-
 template <class Partial, class O, class A, class... Rest>
 auto prepare_device_reduction(O& out, A const& first, Rest const&... rest)
 {
   DeviceReductionJob<Partial, typename A::value_type, 1 + sizeof...(Rest)> job;
-  job.output = forward_scalar_destination(out).data_descriptor();
+  job.output = forward_scalar_mdspec(out).data_descriptor();
   job.resources = &job.output.buffer().resources();
   job.inputs = {first.data_descriptor(), rest.data_descriptor()...};
   for (auto const& input : job.inputs)
@@ -495,7 +483,7 @@ typename Admission::result_type prepare_kernel(Admission admission, CudaReferenc
   namespace ref = detail::cuda_reference;
   if constexpr (N == 0)
   {
-    auto dest = ref::forward_scalar_destination(out);
+    auto dest = ref::forward_scalar_mdspec(out);
     return prepare_kernel(admission, CudaReferenceBackend{}, copy_op{}, dest, input);
   }
   else

@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <uni20/mdspan/conjugate_accessor.hpp>
 #include <uni20/mdspan/permute.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
 
@@ -134,17 +135,33 @@ auto permute_key(BlockKey<CoordinateCount> const& source, std::array<std::size_t
   return BlockKey<CoordinateCount>{coordinates};
 }
 
+template <auto Permutation, class Span> auto permute_block_spec(Span span)
+{
+  if constexpr (PermutableMdspec<Span>)
+    return permute_mdspec<Permutation>(std::move(span));
+  else if constexpr (mdspan_needs_conjugation_v<Span>)
+    return uni20::conj(permute_block_spec<Permutation>(uni20::conj(span)));
+  else
+  {
+    // A generalized diagonal retains its component span under every axis permutation.
+    auto extents = [&]<std::size_t... I>(std::index_sequence<I...>) {
+      using Shape = uni20::extents<typename Span::index_type, Span::static_extent(Permutation[I])...>;
+      return Shape{span.extent(Permutation[I])...};
+    }(std::make_index_sequence<Span::rank()>{});
+    return make_diagonal_mdspan(extents, diagonal_components(span));
+  }
+}
+
 template <auto Permutation, TensorView Block>
-  requires(Permutation.size() == tensor_mdspec_t<Block>::rank() &&
-           (Permutation.size() == 0 || StridedTensorView<Block>))
+  requires(Permutation.size() == tensor_mdspec_t<Block>::rank())
 auto permute_block(Block block)
 {
   if constexpr (Permutation.size() == 0)
     return block;
   else
   {
-    auto mutable_mdspec = permute_mdspec<Permutation>(mdspec_of(block));
-    auto const_mdspec = permute_mdspec<Permutation>(mdspec_of(std::as_const(block)));
+    auto mutable_mdspec = permute_block_spec<Permutation>(mdspec_of(block));
+    auto const_mdspec = permute_block_spec<Permutation>(mdspec_of(std::as_const(block)));
     using selector_type = std::remove_cvref_t<decltype(block.backend_selector())>;
     return MdspecTensorView<decltype(mutable_mdspec), decltype(const_mdspec), tensor_storage_policy_t<Block>,
                             selector_type>{std::move(mutable_mdspec), std::move(const_mdspec),
@@ -160,16 +177,6 @@ template <TensorView Block> auto make_read_only_block_view(Block const& block)
   using selector_type = std::remove_cvref_t<decltype(block.backend_selector())>;
   return MdspecTensorView<mdspec_type, mdspec_type, storage_policy, selector_type>{
       const_mdspec, const_mdspec, durable_precision_source(block), block.backend_selector()};
-}
-
-// An identity map preserves the original mapping/accessor, including compressed
-// diagonal blocks which cannot be represented by a layout_stride descriptor.
-template <auto Permutation, TensorView Block> auto map_block(Block block)
-{
-  if constexpr (Permutation == make_identity_axis_permutation<std::tuple_size_v<decltype(Permutation)>>())
-    return block;
-  else
-    return permute_block<Permutation>(std::move(block));
 }
 
 template <class SourceTensor, class = void> class BlockTensorAllocationContextBinding {
@@ -193,14 +200,6 @@ class BlockTensorAllocationContextBinding<
     context_type* context_;
 };
 
-/// \brief Shared implementation of a zero-copy BlockTensor metadata and axis view.
-/// \details The transformed boundary and permutations must describe a bijection
-///          of the source factors. The view retains direct dense-block
-///          descriptors and the ultimate leaf-allocation context, so a
-///          temporary intermediate mapped view need not outlive it and an empty
-///          view still retains placement identity. Replacing or structurally
-///          modifying the ultimate payload owner invalidates every view over
-///          that payload and context.
 // The precision binding of a BlockTensor, or of a mapped view over one. A BlockTensor is not a
 // dense tensor view, so descriptor_precision_source, which deduces through tensor_element_t,
 // does not apply to it.
@@ -214,7 +213,59 @@ template <class Source>
     return {};
 }
 
-template <class SourceTensor, class DomainType, class CodomainType, auto KeyPermutation, auto DensePermutation>
+enum class BlockViewOperation
+{
+  Permute,
+  Repartition,
+  Adjoint,
+  Conjugate
+};
+
+// Bosonic U(1) recouples each source key by permuting its dense axes with unit coefficient.
+// The source boundary and key are available here for a category with per-block phases.
+template <BlockViewOperation Operation, auto Permutation, class Source, TensorView Block>
+  requires(Operation != BlockViewOperation::Conjugate)
+auto recouple_mapped_block(Source const&, typename Source::key_type const&, Block block)
+{
+  if constexpr (Permutation == make_identity_axis_permutation<Permutation.size()>())
+    return block;
+  else
+    return permute_block<Permutation>(std::move(block));
+}
+
+template <TensorView Block> auto conjugate_block_values(Block const& block)
+{
+  auto spec = uni20::conj(mdspec_of(block));
+  using selector_type = std::remove_cvref_t<decltype(block.backend_selector())>;
+  return MdspecTensorView<decltype(spec), decltype(spec), tensor_storage_policy_t<Block>, selector_type>{
+      spec, spec, durable_precision_source(block), block.backend_selector()};
+}
+
+template <BlockViewOperation Operation, auto Permutation, class Source, TensorView Block>
+auto transform_mapped_block(Source const& source, typename Source::key_type const& key, Block block)
+{
+  if constexpr (Operation == BlockViewOperation::Conjugate)
+    return conjugate_block_values(block);
+  else
+  {
+    auto mapped = recouple_mapped_block<Operation, Permutation>(source, key, std::move(block));
+    if constexpr (Operation == BlockViewOperation::Adjoint && Complex<typename Source::value_type>)
+      return conjugate_block_values(mapped);
+    else
+      return mapped;
+  }
+}
+
+/// \brief Shared implementation of a zero-copy BlockTensor metadata and axis view.
+/// \details The transformed boundary and permutations must describe a bijection
+///          of the source factors. The view retains direct dense-block
+///          descriptors and the ultimate leaf-allocation context, so a
+///          temporary intermediate mapped view need not outlive it and an empty
+///          view still retains placement identity. Replacing or structurally
+///          modifying the ultimate payload owner invalidates every view over
+///          that payload and context.
+template <class SourceTensor, class DomainType, class CodomainType, auto KeyPermutation, auto DensePermutation,
+          BlockViewOperation Operation = BlockViewOperation::Permute>
 class BlockTensorMappedView : public detail::precision_source<typename std::remove_cvref_t<SourceTensor>::value_type> {
   public:
     using source_type = SourceTensor;
@@ -231,7 +282,9 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     using codomain_type = CodomainType;
     using source_mutable_access_block_type =
         decltype(std::declval<SourceTensor&>().block_by_ordinal(std::size_t{}));
-    using mutable_block_type = decltype(map_block<DensePermutation>(std::declval<source_mutable_access_block_type>()));
+    using mutable_block_type = decltype(transform_mapped_block<Operation, DensePermutation>(
+        std::declval<SourceTensor&>(), std::declval<key_type const&>(),
+        std::declval<source_mutable_access_block_type>()));
     using const_block_type = decltype(make_read_only_block_view(std::declval<mutable_block_type const&>()));
     using allocation_context_binding_type = BlockTensorAllocationContextBinding<SourceTensor>;
 
@@ -240,8 +293,7 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     static constexpr std::size_t static_dense_block_order = source_tensor_type::dense_block_order();
 
   private:
-    static constexpr bool source_blocks_writable =
-        !std::is_const_v<typename std::remove_cvref_t<source_mutable_access_block_type>::element_type>;
+    static constexpr bool blocks_writable = !std::is_const_v<typename mutable_block_type::element_type>;
 
     static_assert(IsDomain<domain_type>::value);
     static_assert(IsCodomain<codomain_type>::value);
@@ -329,7 +381,7 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
 
     /// \brief Find a writable transformed block view.
     auto find_block(key_type const& key) -> std::optional<mutable_block_type>
-      requires source_blocks_writable
+      requires blocks_writable
     {
       auto const found = this->ordinal(key);
       if (!found) return std::nullopt;
@@ -347,7 +399,7 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     /// \brief Return a writable transformed block view.
     /// \throws std::out_of_range If the transformed key is not stored.
     auto block(key_type const& key) -> mutable_block_type
-      requires source_blocks_writable
+      requires blocks_writable
     {
       auto const found = this->find_block(key);
       if (!found) throw std::out_of_range("mapped BlockTensor block key is not stored");
@@ -368,7 +420,7 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     /// \return Transformed block descriptor.
     /// \throws std::out_of_range If \p ordinal is not a stored-block position.
     auto block_by_ordinal(std::size_t ordinal) -> mutable_block_type
-      requires source_blocks_writable
+      requires blocks_writable
     {
       if (ordinal >= keys_.size()) throw std::out_of_range("mapped BlockTensor block ordinal is out of range");
       return blocks_[ordinal];
@@ -409,11 +461,12 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
 
     void build_key_index(SourceTensor& source)
     {
+      auto const source_keys = source.stored_keys();
       std::vector<KeyBinding> bindings;
       bindings.reserve(source.stored_block_count());
       for (std::size_t ordinal = 0; ordinal < source.stored_block_count(); ++ordinal)
       {
-        bindings.push_back({permute_key(source.stored_keys()[ordinal], KeyPermutation), ordinal});
+        bindings.push_back({permute_key(source_keys[ordinal], KeyPermutation), ordinal});
       }
       std::ranges::sort(bindings, {}, &KeyBinding::key);
 
@@ -423,7 +476,8 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
       {
         keys_.push_back(binding.key);
         auto source_block = source.block_by_ordinal(binding.source_ordinal);
-        blocks_.push_back(map_block<DensePermutation>(std::move(source_block)));
+        blocks_.push_back(transform_mapped_block<Operation, DensePermutation>(
+            source, source_keys[binding.source_ordinal], std::move(source_block)));
       }
     }
 

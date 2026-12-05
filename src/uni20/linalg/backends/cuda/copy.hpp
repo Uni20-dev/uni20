@@ -18,6 +18,7 @@
 #include <uni20/mdspan/iteration_plan.hpp>
 #include <uni20/storage/cuda_storage.hpp>
 #include <uni20/tensor/concepts.hpp>
+#include <uni20/tensor/cuda_access.hpp>
 
 #include <cuda_runtime_api.h>
 
@@ -78,6 +79,18 @@ concept SupportedCopyMdspans =
     ((is_raw_cuda_mdspec<OutputMdspan> &&
       (is_supported_cuda_mdspan<InputMdspan> || is_supported_host_mdspan<InputMdspan>)) ||
      (is_raw_host_mdspan<OutputMdspan> && is_supported_cuda_mdspan<InputMdspan>));
+
+// Fold a scalar mapping's sole offset into its buffer view, retaining the accessor for copy dispatch.
+template <RankedMdspecLike<0> S>
+  requires is_supported_cuda_mdspan<S>
+auto forward_scalar_mdspec(S const& scalar)
+{
+  using Spec = mdspec<typename S::element_type, typename S::extents_type, layout_right, typename S::accessor_type,
+                      typename S::data_descriptor_type>;
+  uni20::detail::validate_cuda_descriptor_range(scalar);
+  return Spec{scalar.data_descriptor().offset_by(uni20::detail::mapping_origin(scalar.mapping())),
+              typename Spec::mapping_type{scalar.extents()}, scalar.accessor()};
+}
 
 template <class Scalar> struct CopyPlan
 {

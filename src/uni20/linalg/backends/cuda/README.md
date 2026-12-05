@@ -133,6 +133,26 @@ overlap. Nontrivial same-offset transformations decline.
 For an empty SVD workspace the CUDA reference backend returns empty reduced factors.
 A requested full basis on the nonempty side is the identity, written directly on its device.
 
+For forward affine arithmetic, each input of type `cfloat` or `cdouble` may
+use the conjugating wrapper around the CUDA pointer accessor. The compiled
+kernel observes each input independently, including repeated views of the
+same buffer with different conjugations. Scale, add-scaled and axpby retain
+their factors. Stores use the writable CUDA pointer accessor's complex proxy.
+Blocked matrix execution uses raw inputs.
+
+### Aliases and allocation access
+
+| Operands | CUDA behavior |
+|---|---|
+| Repeated inputs with any supported offsets | One shared read guard per distinct input buffer. |
+| Input and output in one buffer at different offsets | The caller guarantees disjoint views. Both pointers use the output's single write guard. |
+| Nonempty transform with a separate input at the output's offset | Declines before acquiring a stream or buffer access, including unit scale and explicit updates with a separate same-offset input. |
+| Exact update of the destination | Use `transform_inplace`. Its function receives the previous destination value through the write guard. |
+| Exact identity copy | The reference runtime copy accepts identical contiguous order. Tiled copy also recognizes identical affine offsets at every coordinate. Both return without a transfer. |
+
+A single stream completion is published to the guards used by the arithmetic
+launch. Empty operations have no elements to alias and need no device work.
+
 ## Non-affine matrix transforms
 
 When a raw input or output uses `layout_blocked<R, C>`, the reference CUDA

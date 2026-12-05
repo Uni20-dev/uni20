@@ -2,6 +2,7 @@
 #include <uni20/linalg/async/matrix_product.hpp>
 #include <uni20/linalg/async/reductions.hpp>
 #include <uni20/linalg/async/transform.hpp>
+#include <uni20/mdspan/layout_signed_stride.hpp>
 #include <uni20/tensor/copy.hpp>
 #if UNI20_BACKEND_CUSOLVER
 #include <uni20/linalg/async/self_adjoint_eigh.hpp>
@@ -83,6 +84,46 @@ TEST_F(CudaKernelAdmission, PublicReferenceTransformAndReductionWaitForOperandPo
   EXPECT_EQ(new_values[0], 12);
   EXPECT_EQ(new_values[1], 2);
   EXPECT_EQ(scalar.get_wait(scheduler), 1);
+}
+
+TEST_F(CudaKernelAdmission, ConjugatedScalarCopyAndSharedBufferUpdateWaitForOperandPool)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  auto& resources = runtime.device_resources(0);
+  Tensor<cfloat, 1> host(2);
+  host[0] = {11, -4};
+  host[1] = {2, 3};
+  auto storage = to_device(host, resources);
+  using Shape = extents<index_type>;
+  CudaTensor<cfloat, 0> copied(uninitialized, resources, Shape{});
+  auto copy_out = copied.mdspec();
+  auto scalar_at = [](auto base, std::size_t offset) {
+    using Base = decltype(base);
+    using Spec = mdspec<typename Base::element_type, Shape, layout_signed_stride, typename Base::accessor_type,
+                        typename Base::data_descriptor_type>;
+    return Spec{base.data_descriptor().offset_by(offset), typename Spec::mapping_type{}, base.accessor()};
+  };
+  auto input = uni20::conj(scalar_at(std::as_const(storage).mdspec(), 1));
+  static_assert(!StridedMdspecLike<decltype(input)>);
+  auto update_out = scalar_at(storage.mdspec(), 0);
+
+  async::DebugCudaScheduler scheduler;
+  async::ScopedScheduler scoped(&scheduler);
+  auto held = resources.streams().acquire();
+  async::Async<bool> copy_done, update_done;
+  async::schedule(dispatch_and_signal(copy_done.write(), CudaReferenceBackend{},
+                                      transform_inplace_op{axpby{cfloat{1}, cfloat{0}}}, copy_out, input));
+  async::schedule(dispatch_and_signal(update_done.write(), CudaReferenceBackend{},
+                                      transform_inplace_op{axpby{cfloat{-2}, cfloat{3}}}, update_out, input));
+  check_progress(scheduler);
+  EXPECT_EQ(scheduler.external_waits(), 2U);
+  held = {};
+  EXPECT_TRUE(copy_done.get_wait(scheduler));
+  EXPECT_TRUE(update_done.get_wait(scheduler));
+  EXPECT_EQ(to_host(copied)[], (cfloat{2, -3}));
+  auto values = to_host(storage);
+  EXPECT_EQ(values[0], (cfloat{29, -6}));
+  EXPECT_EQ(values[1], host[1]);
 }
 
 TEST_F(CudaKernelAdmission, DefaultTiledTransformsWaitForOperandPool)
