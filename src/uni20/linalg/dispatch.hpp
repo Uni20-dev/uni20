@@ -222,9 +222,9 @@ concept NamedKernelDispatchEntity = requires {
 
 template <class... Backends, class Op, class... Args>
 std::vector<KernelBackendAttempt>
-make_kernel_backend_attempts(backend_list<Backends...> const& backends,
-                             std::span<std::optional<KernelAttempt> const> runtime_results, Op const& op,
-                             Args&&... args)
+make_kernel_backend_attempts(backend_list<Backends...> const&,
+                             std::span<std::optional<KernelAttempt> const> runtime_results,
+                             std::vector<KernelOperandTransfer> transfers, Op const&, Args&&...)
 {
   static_assert(NamedKernelDispatchEntity<Op>, "kernel operation tags must define a static name");
   static_assert((NamedKernelDispatchEntity<Backends> && ...), "kernel backends must define a static name");
@@ -233,7 +233,7 @@ make_kernel_backend_attempts(backend_list<Backends...> const& backends,
   std::vector<KernelBackendAttempt> attempts;
   attempts.reserve(sizeof...(Backends));
   std::size_t index = 0;
-  auto append_attempt = [&]<class Backend>(Backend const& backend) {
+  auto append_attempt = [&]<class Backend>() {
     constexpr auto acceptance = backend_type_acceptance<Backend, Op, Args...>();
     auto const result = runtime_results.empty() ? std::nullopt : runtime_results[index];
     attempts.push_back(KernelBackendAttempt{
@@ -244,27 +244,22 @@ make_kernel_backend_attempts(backend_list<Backends...> const& backends,
                                        ? kernel_api_version_requirement<Backend, Op>
                                        : std::string_view{},
     });
-    if constexpr (acceptance != KernelTypeAcceptance::no &&
-                  requires { kernel_operand_transfers(backend, op, args...); })
-    {
-      if (result == KernelAttempt::success)
-        attempts.back().operand_transfers = kernel_operand_transfers(backend, op, args...);
-    }
+    if (result == KernelAttempt::success) attempts.back().operand_transfers = std::move(transfers);
     ++index;
   };
-  std::apply([&](auto const&... backend) { (append_attempt(backend), ...); }, backends.entries);
+  (append_attempt.template operator()<Backends>(), ...);
   return attempts;
 }
 
 template <class... Backends, class Op, class... Args>
 dispatch_diagnostics::event
 make_kernel_dispatch_diagnostic(backend_list<Backends...> const& backends,
-                                std::span<std::optional<KernelAttempt> const> runtime_results, Op const& op,
-                                Args&&... args)
+                                std::span<std::optional<KernelAttempt> const> runtime_results,
+                                std::vector<KernelOperandTransfer> transfers, Op const& op, Args&&... args)
 {
   return dispatch_diagnostics::event{
       .operation = std::string(std::remove_cvref_t<Op>::name),
-      .backend_attempts = make_kernel_backend_attempts(backends, runtime_results, op, args...),
+      .backend_attempts = make_kernel_backend_attempts(backends, runtime_results, std::move(transfers), op, args...),
   };
 }
 
@@ -273,13 +268,21 @@ KernelDispatchError make_kernel_dispatch_error(backend_list<Backends...> const& 
                                                std::span<std::optional<KernelAttempt> const> runtime_results,
                                                Op const& op, Args&&... args)
 {
-  auto diagnostic = make_kernel_dispatch_diagnostic(backends, runtime_results, op, args...);
+  auto diagnostic = make_kernel_dispatch_diagnostic(backends, runtime_results, {}, op, args...);
   return KernelDispatchError(std::move(diagnostic.operation), Failure, std::move(diagnostic.backend_attempts));
+}
+
+// Repair kernels may overload this call to describe the operand copies they actually perform.
+template <class Backend, class Op, class... Args>
+KernelAttempt try_kernel_with_transfers(Backend const& backend, Op const& op, std::vector<KernelOperandTransfer>*,
+                                        Args&... args)
+{
+  return try_kernel(backend, op, args...);
 }
 
 template <std::size_t Index, class... Backends, class Op, class RecordAttempt, class... Args>
 bool try_dispatch_kernel_at(backend_list<Backends...> const& backends, Op const& op, RecordAttempt& record_attempt,
-                            Args&&... args)
+                            std::vector<KernelOperandTransfer>* transfers, Args&&... args)
 {
   if constexpr (Index == sizeof...(Backends))
   {
@@ -292,14 +295,16 @@ bool try_dispatch_kernel_at(backend_list<Backends...> const& backends, Op const&
 
     if constexpr (acceptance == KernelTypeAcceptance::yes)
     {
-      KernelAttempt const attempt = try_kernel(std::get<Index>(backends.entries), op, args...);
+      KernelAttempt const attempt =
+          try_kernel_with_transfers(std::get<Index>(backends.entries), op, transfers, args...);
       record_attempt(Index, attempt);
       CHECK(kernel_attempt_succeeded(attempt));
       return true;
     }
     else if constexpr (acceptance == KernelTypeAcceptance::maybe)
     {
-      KernelAttempt const attempt = try_kernel(std::get<Index>(backends.entries), op, args...);
+      KernelAttempt const attempt =
+          try_kernel_with_transfers(std::get<Index>(backends.entries), op, transfers, args...);
       record_attempt(Index, attempt);
       if (kernel_attempt_succeeded(attempt))
       {
@@ -307,7 +312,7 @@ bool try_dispatch_kernel_at(backend_list<Backends...> const& backends, Op const&
       }
     }
 
-    return try_dispatch_kernel_at<Index + 1>(backends, op, record_attempt, args...);
+    return try_dispatch_kernel_at<Index + 1>(backends, op, record_attempt, transfers, args...);
   }
 }
 
@@ -317,14 +322,16 @@ void dispatch_recorded_backend_list(bool diagnostics_enabled, backend_list<Backe
 {
   std::array<std::optional<KernelAttempt>, sizeof...(Backends)> runtime_results{};
   auto record_attempt = [&](std::size_t index, KernelAttempt attempt) { runtime_results[index] = attempt; };
-  bool const succeeded = try_dispatch_kernel_at<0>(backends, op, record_attempt, args...);
+  std::vector<KernelOperandTransfer> transfers;
+  bool const succeeded =
+      try_dispatch_kernel_at<0>(backends, op, record_attempt, diagnostics_enabled ? &transfers : nullptr, args...);
   auto const results = std::span<std::optional<KernelAttempt> const>(runtime_results);
 
   if (succeeded)
   {
     if (diagnostics_enabled)
     {
-      auto diagnostic = make_kernel_dispatch_diagnostic(backends, results, op, args...);
+      auto diagnostic = make_kernel_dispatch_diagnostic(backends, results, std::move(transfers), op, args...);
       dispatch_diagnostics::detail::emit(diagnostic);
     }
     return;
@@ -332,7 +339,7 @@ void dispatch_recorded_backend_list(bool diagnostics_enabled, backend_list<Backe
 
   if (diagnostics_enabled)
   {
-    auto diagnostic = make_kernel_dispatch_diagnostic(backends, results, op, args...);
+    auto diagnostic = make_kernel_dispatch_diagnostic(backends, results, {}, op, args...);
     dispatch_diagnostics::detail::emit(diagnostic);
     trace::raise(KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::all_candidates_declined,
                                      std::move(diagnostic.backend_attempts)));
@@ -352,7 +359,7 @@ void dispatch_backend_list(backend_list<Backends...> const& backends, Op const& 
     if (!diagnostics_enabled)
     {
       auto ignore_attempt = [](std::size_t, KernelAttempt) {};
-      try_dispatch_kernel_at<0>(backends, op, ignore_attempt, std::forward<Args>(args)...);
+      try_dispatch_kernel_at<0>(backends, op, ignore_attempt, nullptr, std::forward<Args>(args)...);
       return;
     }
   }
@@ -381,15 +388,16 @@ bool try_dispatch_kernel(BackendSelector&& selector, Op op, Args&&... args)
     constexpr auto backend_count = std::tuple_size_v<decltype(backends.entries)>;
     std::array<std::optional<KernelAttempt>, backend_count> runtime_results{};
     auto record_attempt = [&](std::size_t index, KernelAttempt attempt) { runtime_results[index] = attempt; };
-    bool const succeeded = detail::try_dispatch_kernel_at<0>(backends, op, record_attempt, args...);
+    std::vector<KernelOperandTransfer> transfers;
+    bool const succeeded = detail::try_dispatch_kernel_at<0>(backends, op, record_attempt, &transfers, args...);
     auto diagnostic = detail::make_kernel_dispatch_diagnostic(
-        backends, std::span<std::optional<KernelAttempt> const>(runtime_results), op, args...);
+        backends, std::span<std::optional<KernelAttempt> const>(runtime_results), std::move(transfers), op, args...);
     dispatch_diagnostics::detail::emit(diagnostic);
     return succeeded;
   }
 
   auto ignore_attempt = [](std::size_t, KernelAttempt) {};
-  return detail::try_dispatch_kernel_at<0>(backends, op, ignore_attempt, args...);
+  return detail::try_dispatch_kernel_at<0>(backends, op, ignore_attempt, nullptr, args...);
 }
 
 /// \brief Normalize a selector and dispatch or report that every eligible backend declined.
@@ -418,7 +426,7 @@ void dynamic_dispatch_kernel(BackendSelector&& selector, Op op, Args&&... args)
     if (dispatch_diagnostics::enabled())
     {
       auto diagnostic = detail::make_kernel_dispatch_diagnostic(
-          backends, std::span<std::optional<KernelAttempt> const>{}, op, args...);
+          backends, std::span<std::optional<KernelAttempt> const>{}, {}, op, args...);
       dispatch_diagnostics::detail::emit(diagnostic);
       trace::raise(KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::no_eligible_backend,
                                        std::move(diagnostic.backend_attempts)));

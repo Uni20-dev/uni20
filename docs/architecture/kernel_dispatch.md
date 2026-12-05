@@ -671,8 +671,8 @@ one-thread OpenBLAS FP64 crossover at square order 8 for one gathered input and
 apply this policy per slice after the whole-batch candidates decline.
 [Measurements and decision](https://github.com/Uni20-dev/uni20/issues/304)
 
-A successful repair's diagnostic record lists the operand, logical byte count
-per transfer, and gather/scatter directions. A scratch cap decline returns
+A successful repair records each staged operand, the logical byte count per
+transfer, and the gather/scatter directions from the executed plan. A scratch cap decline returns
 `insufficient_resources` before allocating or touching elements.
 
 ## Diagnostics

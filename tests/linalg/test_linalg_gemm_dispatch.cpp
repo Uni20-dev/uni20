@@ -3,6 +3,7 @@
 #include <uni20/linalg/ops/gemm.hpp>
 #include <uni20/mdspan/mdspan.hpp>
 #include <uni20/mdspan/transform_view.hpp>
+#include <uni20/tensor/generated.hpp>
 #include <uni20/tensor/tensor.hpp>
 
 #include "gemm_conformance.hpp"
@@ -1157,6 +1158,49 @@ TEST(LinalgGemmDispatchTest, CpuReferenceContractsBeyondTheOutputIndexRange)
 
     uni20::linalg::gemm(uni20::linalg::CpuReferenceBackend{}, output, 1.0, lhs, rhs, 0.0);
     EXPECT_DOUBLE_EQ((output[0, 0]), static_cast<double>(inner)) << "contracted extent " << inner;
+  }
+}
+
+TEST(LayoutRepairGemm, GeneratedIdentityFallsBackToCpuReference)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  DenseMatrix<double> input(2, 2), output(2, 2);
+  input[0, 1] = 2.;
+  input[1, 0] = -3.;
+  dispatch_diagnostics::event event;
+  dispatch_diagnostics::scoped_sink sink([&](auto const& e) { event = e; });
+  gemm(output, 1., eye<double>(2, 2), input, 0.);
+  EXPECT_EQ(event.selected_backend(), "cpu_reference");
+  EXPECT_TRUE(std::ranges::equal(output.storage(), input.storage()));
+}
+
+TEST(LayoutRepairGemm, RecordsOutputTransfersWhenBetaAliasesOutput)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  constexpr index_type n = 8;
+  DenseMatrix<double> a(n, n), b(n, n);
+  StridedTensor<double, 2> c(extents_2d{n, n}, {2, 17});
+  std::ranges::fill(a.storage(), 1.);
+  std::ranges::fill(b.storage(), -0.125);
+  auto as = mdspec_of(std::as_const(a));
+  auto bs = mdspec_of(std::as_const(b));
+  auto cs = mdspec_of(c);
+  dispatch_diagnostics::event event;
+  dispatch_diagnostics::scoped_sink sink([&](auto const& e) { event = e; });
+  for (double initial : {0., 1.})
+  {
+    SCOPED_TRACE(initial);
+    c[0, 0] = initial;
+    dispatch_kernel(LayoutRepair<BlasBackend>{}, gemm_op{}, cs, 1., as, bs, c[0, 0]);
+    ASSERT_EQ((c[0, 0]), initial - 1.);
+    ASSERT_EQ(event.selected_backend(), "layout_repair_blas");
+    auto const& transfers = event.backend_attempts.front().operand_transfers;
+    ASSERT_EQ(transfers.size(), 1u);
+    EXPECT_EQ(transfers.front().operand, "C");
+    EXPECT_EQ(transfers.front().gathered, initial != 0.);
+    EXPECT_TRUE(transfers.front().scattered);
   }
 }
 

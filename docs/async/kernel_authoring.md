@@ -176,7 +176,10 @@ attempt. Define operand roles from the operation's contract, validate the full
 prospective provider call and scratch budget, then acquire access and copy.
 Invoke the provider leaf directly. Host GEMM holds all operand guards until the
 final scatter and completes as an ordinary blocking kernel under coroutine
-dispatch. Exceptions after commitment propagate to the calling task.
+dispatch. A repair kernel can overload `try_kernel_with_transfers` to report
+the staged operands from its admitted plan. A null transfer pointer disables
+recording. Only a successful attempt contributes records to the diagnostic.
+Exceptions after commitment propagate to the calling task.
 
 A device implementation needs one admission covering the gathers, provider
 call, and scatters. Its transfer and compute routines must accept the held
