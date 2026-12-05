@@ -10,6 +10,38 @@ namespace
 using namespace uni20;
 using namespace uni20::linalg;
 
+TEST(CusolverPaddedMatrices, SeparatesOnlyIntersectingDirectProviderArrays)
+{
+  int devices{};
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& resources = runtime.device_resources(0);
+  using namespace uni20::linalg::detail::cusolver_backend;
+  auto check = [&](int capacity, int a_offset, int b_offset, bool stage_a, bool stage_b) {
+    SCOPED_TRACE(testing::Message() << capacity << " elements, offsets " << a_offset << " and " << b_offset);
+    CudaTensor<double, 1> buffer(resources, capacity);
+    auto a_view = cusolver_test::padded_square(std::as_const(buffer), 6, a_offset);
+    auto b_view = cusolver_test::padded_square(buffer, 6, b_offset);
+    auto a = try_matrix_descriptor(a_view);
+    auto b = try_matrix_descriptor(b_view);
+    ASSERT_TRUE(a && b);
+    auto stream = resources.streams().acquire();
+    auto access = buffer.storage().write_synchronized_with(stream);
+    double const* ap = access.data() + a_offset;
+    SolverMatrix factors(*a, ap, stream);
+    SolverMatrix rhs(*b, access.data() + b_offset, stream, factors);
+    EXPECT_EQ(factors.staged(), stage_a);
+    EXPECT_EQ(rhs.staged(), stage_b);
+    EXPECT_EQ(rhs.ld(), stage_b ? 3 : 6);
+    stream.synchronize();
+    access.release_after_synchronization();
+  };
+  check(24, 0, 3, false, true); // The two row blocks interleave.
+  check(24, 3, 0, false, true);
+  check(36, 0, 18, false, false); // The pitched ranges meet at a column boundary.
+  check(18, 3, 0, true, false);   // The tight factor matrix already occupies separate workspace.
+}
+
 TEST(CusolverPaddedMatrices, TightSubmatricesMatchCompactDecompositionsAndPreservePadding)
 {
   int devices{};

@@ -168,6 +168,29 @@ data epoch. Such a wrapper may perform more layout-dependent planning before
 scheduling, but that is a different operand contract and must not be assumed
 for `Async<Tensor>`.
 
+### Operation-specific layout repair
+
+Implement a layout repair as a kernel of `LayoutRepair<Provider>` beside the
+provider's direct kernel. Give the wrapper its own type probe and runtime
+attempt. Define operand roles from the operation's contract, validate the full
+prospective provider call and scratch budget, then acquire access and copy.
+Invoke the provider leaf directly. Host GEMM holds all operand guards until the
+final scatter and completes as an ordinary blocking kernel under coroutine
+dispatch. A repair kernel can overload `try_kernel_with_transfers` to report
+the staged operands from its admitted plan. A null transfer pointer disables
+recording. Only a successful attempt contributes records to the diagnostic.
+Exceptions after commitment propagate to the calling task.
+
+Destructive host QR holds the workspace and both factor-output guards through
+the logical workspace scatter. Q and R use the provider’s indexed writes. The
+preserving and consuming async QR wrappers prepare a column-major workspace
+after their operand epochs become ready and take the direct LAPACK path.
+
+A device implementation needs one admission covering the gathers, provider
+call, and scatters. Its transfer and compute routines must accept the held
+lease. Protect scratch, handles, and output epochs through completion of the
+last transfer. See [host layout repair](../architecture/kernel_dispatch.md#host-matrix-layout-repair).
+
 ### Lease order
 
 Await all operand epochs (`ReadBuffer` and `WriteBuffer`) before requesting a

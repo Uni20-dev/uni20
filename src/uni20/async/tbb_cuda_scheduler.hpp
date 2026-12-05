@@ -31,15 +31,12 @@ namespace uni20::async
 namespace detail
 {
 
-[[noreturn]] inline void cuda_arena_observer_failure(cudaError_t status, char const* operation, int device)
+inline void check_cuda_arena_observer(cudaError_t status, char const* operation, int device,
+                                      std::source_location where = std::source_location::current()) noexcept
 {
-  PANIC("CUDA arena observer operation failed", operation, device, cudaGetErrorName(status),
-        cudaGetErrorString(status));
-}
-
-inline void check_cuda_arena_observer(cudaError_t status, char const* operation, int device) noexcept
-{
-  if (status != cudaSuccess) cuda_arena_observer_failure(status, operation, device);
+  if (status == cudaSuccess) return;
+  cuda::detail::report_if_fatal(status, operation, device, where);
+  PANIC("CUDA arena observer operation failed", operation, device, cudaGetErrorName(status), cudaGetErrorString(status));
 }
 
 /// \brief Establishes one CUDA device while a thread participates in a TBB arena.
@@ -89,7 +86,8 @@ class CudaArenaObserver final : public oneapi::tbb::task_scheduler_observer {
       CHECK_EQUAL(stack.back().observer, this);
       int const previous_device = stack.back().previous_device;
       stack.pop_back();
-      check_cuda_arena_observer(cudaSetDevice(previous_device), "cudaSetDevice on arena exit", previous_device);
+      if (!cuda::detail::fatal_error_latched(device_) && !cuda::detail::fatal_error_latched(previous_device))
+        check_cuda_arena_observer(cudaSetDevice(previous_device), "cudaSetDevice on arena exit", previous_device);
     }
 
     int device_;

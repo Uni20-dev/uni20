@@ -39,13 +39,14 @@ void HandleSlot::bind(cuda::Stream const& stream)
 
 void HandleSlot::reset() noexcept
 {
-  if (handle_ == nullptr) return;
+  if (handle_ == nullptr || cuda::detail::fatal_error_latched(device_)) return;
   try
   {
     cuda::ScopedDevice guard(device_);
     cublasStatus_t const status = cublasDestroy(handle_);
     if (status != CUBLAS_STATUS_SUCCESS)
     {
+      cuda::detail::check_provider_context("cublasDestroy", device_);
       PANIC("cuBLAS cleanup operation failed", "cublasDestroy", device_, status_name(status));
     }
   }

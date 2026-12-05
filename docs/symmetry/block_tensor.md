@@ -611,7 +611,14 @@ therefore remain on the source device, including for an empty decomposition or
 when the runtime default device differs. The retained context must outlive the
 decomposition and every materialized tensor that uses it.
 
-The initial API follows this value-oriented form:
+Host `block_svd` accepts a scalar when the configured dense SVD kernels accept
+its column-major sector matrices. The packed MPLAPACK providers extend this
+set to real binary80 and MPFR/MPC, and to complex binary80 when its provider is
+configured. The source block tensor supplies the working precision for every
+sector, including structural zeros. Materialized factors carry this precision
+even when the selection is empty.
+
+The factorization and selection calls are:
 
 ```cpp
 auto decomposition = block_svd(tensor);

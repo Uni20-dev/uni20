@@ -47,28 +47,15 @@ struct CudaBufferRange
 namespace detail
 {
 
-[[noreturn]] inline void cuda_cleanup_failure(cudaError_t status, char const* operation, int device)
-{
-  PANIC("CUDA cleanup operation failed", operation, device, cudaGetErrorName(status), cudaGetErrorString(status));
-}
-
-inline void check_cuda_cleanup(cudaError_t status, char const* operation, int device) noexcept
-{
-  if (status != cudaSuccess)
-  {
-    cuda_cleanup_failure(status, operation, device);
-  }
-}
-
 class BufferCleanupDeviceGuard {
   public:
-    explicit BufferCleanupDeviceGuard(int device) noexcept
+    explicit BufferCleanupDeviceGuard(int device) noexcept : device_(device)
     {
-      check_cuda_cleanup(cudaGetDevice(&previous_device_), "cudaGetDevice", device);
+      check_cleanup(cudaGetDevice(&previous_device_), "cudaGetDevice", device);
       restore_ = previous_device_ != device;
       if (restore_)
       {
-        check_cuda_cleanup(cudaSetDevice(device), "cudaSetDevice", device);
+        check_cleanup(cudaSetDevice(device), "cudaSetDevice", device);
       }
     }
 
@@ -77,19 +64,21 @@ class BufferCleanupDeviceGuard {
 
     ~BufferCleanupDeviceGuard()
     {
-      if (restore_)
+      if (restore_ && !fatal_error_latched(device_) && !fatal_error_latched(previous_device_))
       {
-        check_cuda_cleanup(cudaSetDevice(previous_device_), "cudaSetDevice restore", previous_device_);
+        check_cleanup(cudaSetDevice(previous_device_), "cudaSetDevice restore", previous_device_);
       }
     }
 
   private:
+    int device_;
     int previous_device_ = -1;
     bool restore_ = false;
 };
 
 inline void synchronize_after_failed_publication(Stream const& stream, char const* operation) noexcept
 {
+  if (fatal_error_latched(stream.device())) return;
   try
   {
     stream.synchronize();
@@ -103,10 +92,12 @@ inline void synchronize_after_failed_publication(Stream const& stream, char cons
 
 inline void synchronize_after_failed_publication(cudaStream_t stream, int device, char const* operation) noexcept
 {
+  if (fatal_error_latched(device)) return;
   BufferCleanupDeviceGuard guard(device);
   cudaError_t const status = cudaStreamSynchronize(stream);
   if (status != cudaSuccess)
   {
+    report_if_fatal(status, operation, device);
     PANIC("CUDA buffer completion publication failed and stream synchronization also failed", operation, device,
           cudaGetErrorName(status), cudaGetErrorString(status));
   }
@@ -177,8 +168,9 @@ template <typename T> class CudaAllocation {
       catch (...)
       {
         synchronize_after_failed_publication(stream, "publish CUDA async allocation completion");
-        check_cuda_cleanup(cudaFreeAsync(data_, stream.native_handle()),
-                           "cudaFreeAsync after cudaMallocAsync publication failure", resources_->device().ordinal());
+        if (!fatal_error_latched(stream.device()))
+          check_cleanup(cudaFreeAsync(data_, stream.native_handle()),
+                        "cudaFreeAsync after cudaMallocAsync publication failure", resources_->device().ordinal());
         synchronize_after_failed_publication(stream, "free CUDA async allocation after publication failure");
         data_ = nullptr;
         size_ = 0;
@@ -544,6 +536,7 @@ class CudaBuffer {
 
     void release_read_access(Stream const& stream, Completion completion = {}) const noexcept
     {
+      if (detail::fatal_error_latched(stream.device())) return this->retire_read_access();
       try
       {
         if (!completion) completion = stream.record_completion();
@@ -563,6 +556,7 @@ class CudaBuffer {
 
     void release_write_access(Stream const& stream) const noexcept
     {
+      if (detail::fatal_error_latched(stream.device())) return this->release_write_access(Completion{});
       try
       {
         Completion completion = stream.record_completion();
@@ -621,6 +615,7 @@ class CudaBuffer {
 
     void publish_owning_read_completion(Stream const& stream) const noexcept
     {
+      if (detail::fatal_error_latched(stream.device())) return;
       try
       {
         Completion completion = stream.record_completion();
@@ -1016,6 +1011,7 @@ template <typename T> class PartitionedReadAccess {
     void release() noexcept
     {
       if (storage_ == nullptr) return;
+      if (detail::fatal_error_latched(stream_.device())) return this->release_after_synchronization();
       try
       {
         this->release_with_completion(stream_.record_completion());
@@ -1108,6 +1104,7 @@ template <typename T> class PartitionedWriteAccess {
     void release() noexcept
     {
       if (storage_ == nullptr) return;
+      if (detail::fatal_error_latched(stream_.device())) return this->release_after_synchronization();
       try
       {
         this->release_with_completion(stream_.record_completion());
@@ -1173,6 +1170,7 @@ class AccessCompletion {
     /// \brief Record the current stream tail, synchronizing only if publication fails.
     explicit AccessCompletion(Stream const& stream) noexcept
     {
+      if (detail::fatal_error_latched(stream.device())) return;
       try
       {
         completion_ = stream.record_completion();

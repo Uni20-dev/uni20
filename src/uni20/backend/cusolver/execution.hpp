@@ -85,6 +85,7 @@ class ExecutionLease {
 class ExecutionPool {
   public:
     ExecutionPool(cuda::StreamPool& streams, std::size_t handle_count);
+    ~ExecutionPool();
     ExecutionPool(ExecutionPool const&) = delete;
     ExecutionPool& operator=(ExecutionPool const&) = delete;
     ExecutionPool(ExecutionPool&&) = delete;
