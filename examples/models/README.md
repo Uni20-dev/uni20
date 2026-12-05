@@ -360,7 +360,8 @@ replaced by the charge-conserving morphism `T : (u, l) -> (r, d)`, a
 `BlockTensor` in `PackedSparseBlockStorage<>` with block index order
 `[u, l, r, d]`. The vertex carries charges `-M .. M` with weights
 `sqrt(I_n(beta))`, the Fourier window of `exp(beta cos(theta))`; the coarse
-bonds carry whatever charges the cut keeps.
+bonds carry whatever charges the cut keeps. Build the executable with
+`UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
 
 ```bash
 ./build/examples/xy_hotrg_example                    # T = 0.893, window 2, bond 9, 4 rounds
@@ -368,11 +369,26 @@ bonds carry whatever charges the cut keeps.
 ./build/examples/xy_hotrg_example --rule=global --max-charge=2
 ./build/examples/xy_hotrg_example --locate --window=4 --bond=32 --rounds=5
 ./build/examples/xy_hotrg_example --check
+./build/examples/xy_hotrg_example --format=csv --record=flow.json
+./build/examples/xy_hotrg_example --locate --rings=1,2 --format=named-json --output=scan.json
 ```
 
 The default run prints, round by round, the kept bond dimensions along both
 axes, the discarded weight of both cuts, `ln Z / N`, and two scaling dimensions
-read from the coarse tensor's transfer matrix.
+read from the coarse tensor's transfer matrix. The `log2_width` column gives the
+number of completed rounds. On a ring of `m` tensors the circumference in original
+lattice spacings is `m × 2^log2_width`.
+
+The shared CLI accepts both `--bond 32` and `--bond=32`. Use `--help` for
+options and `--build-info` for the build configuration. CSV, TSV and single-table
+JSON export the main flow, crossings or check results. Terminal and named JSON
+support successive tables. `--record=FILE` adds a named-JSON export containing the
+cuts, normalized Gram spectra, transfer eigenvalues and requested multi-tensor
+rings in flow mode. In locate mode it holds the frozen counts, readings at each
+temperature, timings and crossings. Each table has a schema with stable column
+IDs. Native real values are round-trip decimal strings in JSON. An unavailable
+level or crossing is `null` in JSON and an empty field in CSV or TSV. Use
+`--overwrite` to replace an existing result file.
 
 One step along y is three block-tensor stages:
 
@@ -384,9 +400,17 @@ One step along y is three block-tensor stages:
   `materialize_svd` gives the isometry `W : (k) -> (l1, l2)`.
 - **Update.** `((W Tu) Td) W^T` by `contract` and `contract_adjacent`.
 
+The executable uses packed host blocks in both CPU-only and CUDA-enabled
+builds. Its Gram has two dense axes on each side of the morphism. The current
+CUDA `block_svd` accepts one dense axis per side. A device-resident cut needs
+the multi-axis sector assembly and factor splitting tracked in
+[#340](https://github.com/Uni20-dev/uni20/issues/340).
+
 The step along x is the step along y of the axis-exchanged tensor. Each step
-divides by the largest modulus, and the flow keeps `ln Z` per site as the dense
-engine does.
+divides by the block Frobenius norm from `norm_host`. This scale is invariant
+under unitary changes of basis within a charge sector. The physical partition
+function comes from closing the opposite legs and restoring the accumulated
+log scales.
 
 `contract` and `contract_adjacent` take a permuted or bent view as it is, and
 the result is the same as with an owning copy, but the speed is not. Of the
@@ -499,11 +523,12 @@ failure:
   two and three tensors against dense sectors diagonalized whole, with and
   without the projection on zero ring momentum.
 
-The vertex multiplies one root per leg, so it stays representable to lower
-temperatures than the product of the four weights would: to `T` of about 0.003
-in fp64, where the product overflows below 0.0056. Below that the element
-itself overflows and the example refuses the temperature. A flow takes at most
-60 rounds, the widths `2^n` being 64-bit integers.
+The vertex uses Uni20's scaled modified Bessel sequence for orders `0…M`.
+Each stored leg weight is the square root of `exp(-β) I_n(β)`. Four legs remove
+a common factor of `exp(2β)` per site, so the flow restores `2β` directly in
+`ln Z / N`. Low temperatures can therefore be used even when the physical
+vertex would overflow. Vertex weights, spectroscopy and crossing interpolation
+use the selected scalar precision, including parsing the temperature grid.
 
 The dense arrays these checks compare against are in
 `u1_hotrg_reference.hpp`. They leave the symmetry-aware path and are used for
