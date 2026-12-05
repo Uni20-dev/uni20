@@ -168,6 +168,13 @@ The transformed path supports the following eigenvalue maps:
 
 ### Nonsymmetric Arnoldi
 
+Restarted Arnoldi forms a projected Schur decomposition and reorders its
+retained blocks. The real and complex restart paths need `gees` and `trexc`.
+The packed binary80 and MPFR/MPC adapters expose dense SVD and nonsymmetric
+eigenpairs, but have no Schur reordering kernel. Those precisions can factorize
+the host charge sectors in HOTRG. Its restarted transfer eigensolve still
+requires a scalar with the projected Schur routines.
+
 | entry point | `s` | `d` | `c` | `z` | description |
 | --- | --- | --- | --- | --- | --- |
 | `real_nonsymmetric_arnoldi_standard` | yes | yes | n/a | n/a | Full-projection real Arnoldi solve. |
