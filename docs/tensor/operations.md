@@ -438,8 +438,14 @@ CUDA matrix transforms with a raw pointer accessor can combine a compact
 forward-strided matrices. The reference backend registers negate, square,
 reciprocal, add, subtract, multiply and divide on these layouts.
 
-Scaled assignments and weighted updates on CUDA use one coefficient type for
-both factors, either the element type or its real component type.
+The elementwise operations `scale<Factor>`, `add_scaled<Factor>`, and
+`axpby<Factor>` own their coefficients. `Factor` must be an unqualified value
+type. Constructing an operation from a mutable or const lvalue deduces the
+unqualified type and copies its value into the operation. Move-only coefficients
+can be moved into an operation when the selected backend supports their arithmetic.
+
+On CUDA, the coefficient type is either the element type or its real component
+type. Both coefficients of `axpby` have the same type.
 
 ```cpp
 auto a = permute<1, 0>(input);
@@ -455,7 +461,9 @@ preserve the real component and negate the imaginary component, including the
 sign of zero. Rank-zero views copy the element at each mapping’s logical origin.
 On one device,
 `CudaTilingBackend` handles raw affine views, including reversed strides.
-With unit beta, `axpby` and `add_scaled` add directly to the destination.
+The `add_scaled` callable returns `out + alpha * input`. The tiled host
+kernel evaluates `out += alpha * input` for both `add_scaled` and unit-beta
+`axpby`, reading the input by const reference.
 Real-typed factors on complex tensors scale the two components independently. When the coefficient and element types match and the axis order
 changes, cuTENSOR can fuse scaling with permutation for both real and complex tensors.
 

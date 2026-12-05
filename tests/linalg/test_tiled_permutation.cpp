@@ -159,6 +159,7 @@ TYPED_TEST(TiledRepresentation, CopyUnitScaleAndZeroBetaPreserveBits)
   check([&] { copy(CpuTilingBackend{}, b, view); });
   check([&] { assign_transform(CpuTilingBackend{}, b, scale{T{1}}, view); });
   check([&] { transform_inplace(CpuTilingBackend{}, b, axpby{T{1}, T{0}}, view); });
+  check([&] { transform_inplace(CpuReferenceBackend{}, b, axpby{T{1}, T{0}}, view); });
 }
 
 using test::ScalarPrecisionContext;
@@ -197,13 +198,24 @@ TYPED_TEST(TiledPrecision, CopyAndArithmeticAtOperandPrecision)
   copy(CpuReferenceBackend{}, expected, view);
   copy(CpuTilingBackend{}, b, view);
   compare();
-  auto op = axpby{C::scalar(2, -1), C::scalar(-3, 2)};
+  auto alpha = C::scalar(2, -1);
+  assign_transform(CpuReferenceBackend{}, expected, scale{alpha}, view);
+  assign_transform(CpuTilingBackend{}, b, scale{alpha}, view);
+  compare();
+  auto accumulate = axpby{C::real(2), C::real(1)};
+  transform_inplace(CpuReferenceBackend{}, expected, accumulate, view);
+  transform_inplace(CpuTilingBackend{}, b, accumulate, view);
+  compare();
+  transform_inplace(CpuReferenceBackend{}, expected, add_scaled{alpha}, view);
+  transform_inplace(CpuTilingBackend{}, b, add_scaled{alpha}, view);
+  compare();
+  auto op = axpby{alpha, C::scalar(-3, 2)};
   transform_inplace(CpuReferenceBackend{}, expected, op, view);
   transform_inplace(CpuTilingBackend{}, b, op, view);
   compare();
 }
 
-TEST(TiledPermutation, UnitBetaBorrowsMoveOnlyCoefficient)
+TEST(TiledPermutation, UsesMoveOnlyCoefficientsForScaleAndAxpby)
 {
   struct Factor
   {
@@ -215,10 +227,21 @@ TEST(TiledPermutation, UnitBetaBorrowsMoveOnlyCoefficient)
   };
   DenseMatrix<double> a(2, 3), b(3, 2);
   a[1, 2] = 5;
-  b[2, 1] = 7;
   auto view = permute<1, 0>(a);
-  transform_inplace(CpuTilingBackend{}, b, axpby{Factor{2}, Factor{1}}, view);
-  EXPECT_EQ((b[2, 1]), 17);
+  auto check = [&](auto... backend) {
+    assign_transform(backend..., b, scale{Factor{3}}, view);
+    EXPECT_EQ((b[2, 1]), 15);
+    b[2, 1] = std::numeric_limits<double>::quiet_NaN();
+    transform_inplace(backend..., b, axpby{Factor{2}, Factor{0}}, view);
+    EXPECT_EQ((b[2, 1]), 10);
+    transform_inplace(backend..., b, axpby{Factor{3}, Factor{1}}, view);
+    EXPECT_EQ((b[2, 1]), 25);
+    transform_inplace(backend..., b, axpby{Factor{-1}, Factor{3}}, view);
+    EXPECT_EQ((b[2, 1]), 70);
+  };
+  check();
+  check(CpuReferenceBackend{});
+  check(CpuTilingBackend{});
 }
 
 TEST(TiledPermutation, ZeroBetaOverwritesNaNsAndComplexProductsMatchHost)
