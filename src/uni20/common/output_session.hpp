@@ -22,6 +22,9 @@
 
 namespace uni20
 {
+/// \brief Compare output filenames before creation, including hard links when both files exist.
+[[nodiscard]] bool output_paths_alias(std::filesystem::path const& first, std::filesystem::path const& second);
+
 enum class output_format
 {
   terminal,

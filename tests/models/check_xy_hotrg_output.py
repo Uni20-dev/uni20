@@ -8,11 +8,11 @@ import subprocess
 import sys
 import tempfile
 
-binary = sys.argv[1]
+binary = Path(sys.argv[1]).resolve()
 
 
-def run(*args, success=True):
-    p = subprocess.run([binary, *args], capture_output=True, text=True, timeout=90)
+def run(*args, success=True, cwd=None):
+    p = subprocess.run([binary, *args], cwd=cwd, capture_output=True, text=True, timeout=90)
     assert (p.returncode == 0) == success, (p.args, p.stdout, p.stderr)
     return p.stdout
 
@@ -33,8 +33,14 @@ with tempfile.TemporaryDirectory() as tmp:
     run("--help", "--record", str(record))
     assert not record.exists()
 
-    run("--window=0", "--rounds=1", "--output", str(record), "--write-counts", str(record), success=False)
-    assert not record.exists()
+    for destinations in (
+        ("--output", record, "--write-counts", record),
+        ("--record", "flow.json", "--write-counts", record),
+        ("--export", "csv:flow.json", "--write-counts", "./flow.json"),
+        ("--output", "./flow.json", "--export", "csv:flow.json", "--overwrite"),
+    ):
+        run("--window=0", "--rounds=1", *destinations, cwd=tmp, success=False)
+        assert not record.exists(), destinations
 
     # The CSV receives one table while the record receives all the spectra.
     output = run("--window", "0", "--bond", "1", "--temperature", "0.001",

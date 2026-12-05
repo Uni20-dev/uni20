@@ -86,11 +86,8 @@ int main(int argc, char** argv)
     if (!record.empty()) output.exports.push_back("named-json:" + record);
     if (!o.write_counts.empty())
     {
-      namespace fs = std::filesystem;
-      auto const counts_path = fs::weakly_canonical(o.write_counts);
-      auto check_destination = [&](fs::path const& path) {
-        std::error_code ec;
-        if (counts_path == fs::weakly_canonical(path) || fs::equivalent(counts_path, path, ec))
+      auto check_destination = [&](std::filesystem::path const& path) {
+        if (uni20::output_paths_alias(o.write_counts, path))
           throw std::invalid_argument("--write-counts and result output must use different files");
       };
       if (!output.path.empty()) check_destination(output.path);
