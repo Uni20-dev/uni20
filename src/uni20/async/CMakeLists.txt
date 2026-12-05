@@ -4,6 +4,9 @@
 # Carry the startup check through static libraries to the final executable or module.
 add_library(uni20_tbb_runtime_check OBJECT tbb_runtime.cpp)
 set_target_properties(uni20_tbb_runtime_check PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# A parent can build oneTBB without marking its headers as system includes.
+target_include_directories(uni20_tbb_runtime_check SYSTEM PRIVATE
+  "$<TARGET_PROPERTY:TBB::tbb,INTERFACE_INCLUDE_DIRECTORIES>")
 target_link_libraries(uni20_tbb_runtime_check PUBLIC TBB::tbb ${CMAKE_DL_LIBS})
 add_library(uni20_tbb INTERFACE)
 target_link_libraries(uni20_tbb INTERFACE uni20_tbb_runtime_check $<TARGET_OBJECTS:uni20_tbb_runtime_check>)
