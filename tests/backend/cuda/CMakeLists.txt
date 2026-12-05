@@ -17,7 +17,7 @@ endif()
 
 add_test_module(cuda_tbb_scheduler
   SOURCES test_tbb_cuda_scheduler.cpp
-  LIBS uni20_common uni20_async uni20_backend_cuda TBB::tbb
+  LIBS uni20_common uni20_async uni20_backend_cuda uni20_tbb
 )
 
 # Interpose the native calls only in the dedicated runtime executable. Other tests and consumers
