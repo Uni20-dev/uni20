@@ -179,11 +179,13 @@ For ASan/TSan builds, the fetched provider keeps its thread-backed resumable-tas
 implementation even without instrumentation, avoiding a switch to
 `makecontext`/`swapcontext`, which ASan does not fully support.
 
-With any `UNI20_SANITIZE` setting enabled, Uni20 builds and installs the fetched
-scheduler alone. It uses a separate build output directory so oneTBB falls back
-to the system allocator even when an earlier build produced `tbbmalloc`. This
-lets ASan track allocations made by oneTBB containers and tasks. When staging a
-sanitizer installation, use a prefix without a previous sibling `tbbmalloc`.
+With any `UNI20_SANITIZE` setting enabled, Uni20 builds the fetched scheduler
+and its available NUMA binding libraries in a separate output directory.
+For ASan, TSan and MSan, the scheduler loads those libraries without glibc's
+`RTLD_DEEPBIND`, which interferes with sanitizer interception.
+Uni20 omits `tbbmalloc` so ASan can track allocations made by oneTBB containers
+and tasks through the system allocator. When staging a sanitizer installation,
+use a prefix without a previous sibling `tbbmalloc`.
 
 `UNI20_DEBUG_DAG` deliberately retains `NodeInfo` metadata for process-lifetime
 diagnostics. This is an accepted diagnostic allocation policy, not ownership of

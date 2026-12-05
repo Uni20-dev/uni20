@@ -1,14 +1,29 @@
-# Keep the allocator and scheduler built by Uni20 in the same runtime directory.
+# Keep the fetched scheduler and its runtime libraries together.
 function(uni20_configure_fetched_tbb_runtime)
   if(NOT UNI20_TBB_SOURCE STREQUAL "fetched")
     return()
+  endif()
+  # oneTBB loads these siblings on demand. Its hwloc detection determines
+  # which variants exist, and a scheduler-only consumer also needs them built.
+  set(_binding_libraries)
+  foreach(_binding IN ITEMS tbbbind tbbbind_2_0 tbbbind_2_5)
+    if(TARGET ${_binding} AND TARGET TBB::${_binding})
+      add_dependencies(tbb ${_binding})
+      list(APPEND _binding_libraries ${_binding})
+    endif()
+  endforeach()
+  if(_binding_libraries AND ("address" IN_LIST UNI20_SANITIZE_LIST OR "thread" IN_LIST UNI20_SANITIZE_LIST
+                             OR "memory" IN_LIST UNI20_SANITIZE_LIST))
+    # oneTBB's glibc loader uses RTLD_DEEPBIND unless it detects a sanitizer.
+    # ASan, TSan and MSan reject that flag even in an uninstrumented scheduler.
+    target_compile_definitions(tbb PRIVATE __TBB_USE_SANITIZERS=1)
   endif()
   get_property(_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
   if(UNI20_SANITIZE_LIST AND CMAKE_BUILD_TYPE AND NOT _multi_config)
     # Single-config oneTBB puts its isolated path in LIBRARY_OUTPUT_DIRECTORY.
     # An inherited per-config property otherwise overrides that path.
     string(TOUPPER "${CMAKE_BUILD_TYPE}" _config)
-    set_property(TARGET tbb PROPERTY "LIBRARY_OUTPUT_DIRECTORY_${_config}")
+    set_property(TARGET tbb ${_binding_libraries} PROPERTY "LIBRARY_OUTPUT_DIRECTORY_${_config}")
   endif()
   if(APPLE)
     set(_uni20_tbb_origin "@loader_path")
@@ -45,7 +60,7 @@ function(uni20_configure_fetched_tbb_runtime)
   if(_uni20_tbb_excluded)
     add_custom_target(uni20_tbb_runtime_libraries ALL DEPENDS ${_runtime_libraries})
     include(GNUInstallDirs)
-    install(TARGETS ${_runtime_libraries}
+    install(TARGETS ${_runtime_libraries} ${_binding_libraries}
       LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT runtime NAMELINK_COMPONENT devel
       ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT devel)
   endif()
