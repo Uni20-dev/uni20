@@ -3,8 +3,13 @@
 #include <uni20/tensor/async.hpp>
 #include <uni20/tensor/tensor.hpp>
 
+#if UNI20_BACKEND_CUSOLVER
+#include <uni20/async/debug_cuda_scheduler.hpp>
+#endif
+
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <initializer_list>
@@ -142,6 +147,54 @@ TEST(AsyncFixedOutputOpsTest, MatrixExponentialAwaitsTimeAndUsesFixedOutput)
 
   EXPECT_NEAR((output.get_wait(scheduler)[0, 0]), std::exp(1.0), 1.0e-14);
 }
+
+#if UNI20_BACKEND_CUSOLVER
+TEST(AsyncFixedOutputOpsTest, CudaMatrixExponentialDeclinesWhileRunnableNormHoldsOnlyStream)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  int devices{};
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "requires CUDA";
+  ErrorModeGuard const error_mode;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  async::DebugCudaScheduler scheduler({.order = async::DebugSchedulerOrder::fifo});
+  async::ScopedScheduler scoped(&scheduler);
+  auto& resources = runtime.device_resources(0);
+  DenseMatrix<double> host(2, 2);
+  host[0, 0] = 3.;
+  async::Async<CudaMatrix<double>> norm_input = to_device(host, resources);
+  async::Async<CudaMatrix<double>> exp_input = to_device(host, resources);
+  async::Async<CudaMatrix<double>> output = CudaMatrix<double>(resources, 2, 2);
+
+  auto& pool = resources.streams();
+  auto held = pool.acquire();
+  auto norm = matrix_norm_host(norm_input, MatrixNorm::One);
+  scheduler.run_all(async::ExternalWaitPolicy::allow);
+  EXPECT_EQ(scheduler.external_waits(), 1u);
+
+  // FIFO places the exponential before the norm that receives the returned lease.
+  matrix_exponential(output, exp_input, 1.);
+  held = {};
+  pool.synchronize();
+  EXPECT_EQ(pool.leased_stream_count(), 1u);
+  try
+  {
+    (void)output.get_wait(scheduler);
+    ADD_FAILURE() << "expected the asynchronous CUDA exponential to decline";
+  }
+  catch (KernelDispatchError const& error)
+  {
+    EXPECT_EQ(error.operation(), "matrix_exponential");
+    EXPECT_EQ(error.failure(), KernelDispatchFailure::all_candidates_declined);
+    auto const& attempts = error.backend_attempts();
+    auto const it = std::ranges::find(attempts, "cuda_reference", &KernelBackendAttempt::backend);
+    ASSERT_NE(it, attempts.end());
+    ASSERT_TRUE(it->runtime_result);
+    EXPECT_EQ(kernel_attempt_name(*it->runtime_result), "requires synchronous dispatch");
+  }
+  EXPECT_DOUBLE_EQ(norm.get_wait(scheduler), 3.);
+}
+#endif
 
 TEST(AsyncFixedOutputOpsTest, RejectsFixedOutputQueueAliasBeforeEnrollment)
 {
