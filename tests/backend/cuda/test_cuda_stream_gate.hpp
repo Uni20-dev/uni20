@@ -1,5 +1,7 @@
 #pragma once
 
+#include "test_cuda_driver_entry_point.hpp"
+
 #include <uni20/backend/cuda/cuda_error.hpp>
 #include <uni20/backend/cuda/runtime.hpp>
 
@@ -130,27 +132,10 @@ class CudaStreamGate {
       }
     }
 
-    template <class Function> [[nodiscard]] static Function load(char const* symbol)
-    {
-      void* function = nullptr;
-      cudaDriverEntryPointQueryResult status = cudaDriverEntryPointSymbolNotFound;
-#if CUDART_VERSION >= 12050
-      uni20::cuda::check(cudaGetDriverEntryPointByVersion(symbol, &function, 12000, cudaEnableDefault, &status),
-                         symbol);
-#else
-      uni20::cuda::check(cudaGetDriverEntryPoint(symbol, &function, cudaEnableDefault, &status), symbol);
-#endif
-      if (status != cudaDriverEntryPointSuccess || function == nullptr)
-      {
-        throw std::runtime_error(std::string("CUDA driver entry point unavailable: ") + symbol);
-      }
-      return reinterpret_cast<Function>(function);
-    }
-
     [[nodiscard]] static DriverApi const& driver()
     {
-      static DriverApi const api{load<stream_value_function>("cuStreamWaitValue32"),
-                                 load<stream_value_function>("cuStreamWriteValue32")};
+      static DriverApi const api{cuda_driver_entry_point<stream_value_function>("cuStreamWaitValue32"),
+                                 cuda_driver_entry_point<stream_value_function>("cuStreamWriteValue32")};
       return api;
     }
 
