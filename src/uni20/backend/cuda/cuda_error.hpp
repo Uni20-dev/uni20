@@ -42,7 +42,7 @@ void report_if_fatal(cudaError_t status, std::string_view operation, std::option
                      std::source_location where = std::source_location::current()) noexcept;
 /// True during the report and hook for the failed device (all devices if unknown).
 [[nodiscard]] bool fatal_error_latched(int device) noexcept;
-// Keep callback-owned pool state alive during terminal teardown until abort.
+// Keep storage referenced by pending CUDA work alive during a terminal report.
 void hold_for_fatal_report(int device) noexcept;
 /// Check a runtime operation that cannot throw during cleanup.
 void check_cleanup(cudaError_t status, char const* operation, int device,
