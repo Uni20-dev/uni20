@@ -1,8 +1,8 @@
 # src/uni20/linalg/backends/cusolver
 
 This directory implements the blocking exact SVD operation-tag adapter in
-`svd.hpp`, using cuSOLVER `gesvd` on CUDA-buffer descriptors. The current slice
-supports real `float` and `double`, nonempty matrices with rows >= columns,
+`svd.hpp`, using cuSOLVER `gesvd` on CUDA-buffer descriptors. It supports
+real and complex fp32/fp64, nonempty matrices with rows >= columns,
 column-major provider-compatible storage, and separate factor outputs.
 Unsupported shapes, layouts, or overwrite modes are declined before execution.
 
@@ -11,10 +11,9 @@ The same file implements values-only `singular_values_op` for real and complex
 It accepts tall column-major workspace or wide row-major workspace read as its
 tall transpose, and returns immediately for empty matrices.
 
-The `self_adjoint_eigh.hpp` adapter uses `syevd` for real `float` and
-`double` with column-major CUDA work and contiguous eigenvalues on the same
-device. It returns eigenvalues in ascending order and can overwrite the work
-matrix with the corresponding eigenvectors.
+The full and index-selected eigensystem adapters use `syevd` and `syevdx` for
+real symmetric matrices, and `heevd` and `heevdx` for complex Hermitian matrices.
+Both return ascending real eigenvalues and column eigenvectors on the input device.
 
 `qr.hpp` dispatches reduced QR and LQ for real and complex float and double. Full QR extracts the
 upper trapezoid between `geqrf` and `orgqr`/`ungqr` and copies the reduced Q on their

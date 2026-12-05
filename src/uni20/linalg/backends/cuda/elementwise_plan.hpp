@@ -59,9 +59,13 @@ struct StridedElementwisePlan
       auto result = base_offsets;
       for (std::size_t dimension = 0; dimension < compact_rank; ++dimension)
       {
-        auto const extent = extents[dimension];
-        auto const coordinate = logical_index % extent;
-        logical_index /= extent;
+        auto coordinate = logical_index;
+        if (dimension + 1 < compact_rank)
+        {
+          auto const extent = extents[dimension];
+          coordinate = logical_index % extent;
+          logical_index /= extent;
+        }
         for (std::size_t operand = 0; operand < OperandCount; ++operand)
         {
           auto const stride = strides[dimension][operand];

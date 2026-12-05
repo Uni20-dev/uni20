@@ -40,6 +40,9 @@ namespace detail
 /// Check an error before an exception, cleanup fallback, or provider decline can mask it.
 void report_if_fatal(cudaError_t status, std::string_view operation, std::optional<int> device,
                      std::source_location where = std::source_location::current()) noexcept;
+/// Check the provider's current CUDA context before reporting a failed provider call.
+void check_provider_context(std::string_view operation, int device,
+                            std::source_location where = std::source_location::current()) noexcept;
 /// True during the report and hook for the failed device (all devices if unknown).
 [[nodiscard]] bool fatal_error_latched(int device) noexcept;
 // Keep storage referenced by pending CUDA work alive during a terminal report.

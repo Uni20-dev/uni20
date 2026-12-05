@@ -4,9 +4,11 @@
 #include <uni20/linalg/async/reductions.hpp>
 #include <uni20/tensor/copy.hpp>
 #if UNI20_BACKEND_CUBLAS
+#include <uni20/backend/cublas/cublas_error.hpp>
 #include <uni20/backend/cublas/execution.hpp>
 #endif
 #if UNI20_BACKEND_CUSOLVER
+#include <uni20/backend/cusolver/cusolver_error.hpp>
 #include <uni20/backend/cusolver/execution.hpp>
 #endif
 
@@ -204,6 +206,20 @@ TEST_F(CudaFatalTest, ContendedAcquisitionDetectsWorkSubmittedAfterTheSnapshot)
 }
 
 #if UNI20_BACKEND_CUBLAS || UNI20_BACKEND_CUSOLVER
+// Let the assertion complete before checking the provider result so the first
+// Uni20 check sees the failed context regardless of host/device scheduling.
+void fail_device_in_abort_mode()
+{
+  alarm(15);
+  if (!trace::get_formatting_options().errors_abort()) std::_Exit(19);
+  cuda::set_fatal_error_hook(report_hook);
+  if (cudaSetDevice(0) != cudaSuccess) std::_Exit(20);
+  auto const launch = launch_fatal_test_kernel(nullptr, true, 1);
+  if (launch != cudaSuccess && launch != cudaErrorAssert) std::_Exit(21);
+  if (cudaStreamSynchronize(nullptr) != cudaErrorAssert) std::_Exit(22);
+  (void)cudaGetLastError();
+}
+
 template <class Pool> void fault_while_waiting_for_handle()
 {
   arm_child();
@@ -215,6 +231,18 @@ template <class Pool> void fault_while_waiting_for_handle()
 #endif
 
 #if UNI20_BACKEND_CUBLAS
+TEST_F(CudaFatalTest, CublasFailureReportsDeviceAssertionInDefaultAbortMode)
+{
+  auto child = [] {
+    fail_device_in_abort_mode();
+    cublasHandle_t handle{};
+    cublas::check(cublasCreate(&handle), "cublasCreate", 0);
+  };
+  EXPECT_EXIT(child(), testing::KilledBySignal(SIGABRT),
+              "cudaErrorAssert \\(710\\), device 0, observed by cublasCreate at "
+              ".*test_cuda_fatal.cpp:[0-9]+.*Aborting.\nfatal hook completed");
+}
+
 TEST_F(CudaFatalTest, BlockedCublasHandleObservesFaultWithSpareStream)
 {
   EXPECT_EXIT(fault_while_waiting_for_handle<cublas::ExecutionPool>(), testing::KilledBySignal(SIGABRT),
@@ -223,6 +251,18 @@ TEST_F(CudaFatalTest, BlockedCublasHandleObservesFaultWithSpareStream)
 #endif
 
 #if UNI20_BACKEND_CUSOLVER
+TEST_F(CudaFatalTest, CusolverFailureReportsDeviceAssertionInDefaultAbortMode)
+{
+  auto child = [] {
+    fail_device_in_abort_mode();
+    cusolverDnHandle_t handle{};
+    cusolver::check(cusolverDnCreate(&handle), "cusolverDnCreate", 0);
+  };
+  EXPECT_EXIT(child(), testing::KilledBySignal(SIGABRT),
+              "cudaErrorAssert \\(710\\), device 0, observed by cusolverDnCreate at "
+              ".*test_cuda_fatal.cpp:[0-9]+.*Aborting.\nfatal hook completed");
+}
+
 TEST_F(CudaFatalTest, BlockedCusolverHandleObservesFaultWithSpareStream)
 {
   EXPECT_EXIT(fault_while_waiting_for_handle<cusolver::ExecutionPool>(), testing::KilledBySignal(SIGABRT),
@@ -272,6 +312,28 @@ TEST_F(CudaFatalTest, RecoverableErrorsAllowSubsequentWork)
         if (error.status() != status) std::_Exit(16);
       }
     }
+#if UNI20_BACKEND_CUBLAS
+    try
+    {
+      cublas::check(CUBLAS_STATUS_ALLOC_FAILED, "recoverable cuBLAS failure", 0);
+      std::_Exit(23);
+    }
+    catch (cublas::CublasError const& error)
+    {
+      if (error.status() != CUBLAS_STATUS_ALLOC_FAILED) std::_Exit(24);
+    }
+#endif
+#if UNI20_BACKEND_CUSOLVER
+    try
+    {
+      cusolver::check(CUSOLVER_STATUS_INTERNAL_ERROR, "recoverable cuSOLVER failure", 0);
+      std::_Exit(25);
+    }
+    catch (cusolver::CusolverError const& error)
+    {
+      if (error.status() != CUSOLVER_STATUS_INTERNAL_ERROR) std::_Exit(26);
+    }
+#endif
     cuda::check(launch_fatal_test_kernel(nullptr, false, 1), "healthy launch", 0);
     cuda::check(cudaStreamSynchronize(nullptr), "healthy stream", 0);
     std::_Exit(0);

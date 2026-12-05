@@ -46,6 +46,7 @@ void HandleSlot::reset() noexcept
     cublasStatus_t const status = cublasDestroy(handle_);
     if (status != CUBLAS_STATUS_SUCCESS)
     {
+      cuda::detail::check_provider_context("cublasDestroy", device_);
       PANIC("cuBLAS cleanup operation failed", "cublasDestroy", device_, status_name(status));
     }
   }

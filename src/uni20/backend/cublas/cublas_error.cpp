@@ -1,6 +1,7 @@
 #include <uni20/backend/cublas/cublas_error.hpp>
 
 #include <uni20/backend/cublas/cublas_error_presentation.hpp>
+#include <uni20/backend/cuda/cuda_error.hpp>
 #include <uni20/common/trace.hpp>
 
 #include <fmt/core.h>
@@ -46,6 +47,7 @@ CublasError::CublasError(cublasStatus_t status, std::string operation, int devic
 
 [[noreturn]] void raise_error(cublasStatus_t status, std::string_view operation, int device, std::source_location where)
 {
+  cuda::detail::check_provider_context(operation, device, where);
   trace::raise(CublasError(status, std::string(operation), device), where);
 }
 

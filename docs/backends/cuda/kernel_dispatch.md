@@ -539,6 +539,19 @@ with ties resolved in input order. The block stages that input, loads the
 remaining inputs at their independent offsets, and writes in destination order.
 The full reachable ranges of all operands select the outer plan's index width.
 
+When the plan reduces to one packed matrix transpose made of complete 32-by-32
+tiles, the kernel computes addresses directly from the matrix dimensions.
+The output and each unstaged input must have the same packed order. If both
+tile counts are multiples of four, consecutive blocks traverse a 4-by-4 group
+of tiles. Partial tiles, pitched rows, additional outer planes and other
+affine stride patterns use the general tile executor.
+
+The `uni20_cuda_tiled_bandwidth` benchmark reports CUDA-event time and logical
+GB/s for device-to-device copy, a contiguous copy kernel, tiled copy, weighted
+transpose and three-input multiply-add. It rotates through disjoint regions
+of a buffer sized to exceed L2. Run it with `--profile` under Nsight Compute
+and `--profile-from-start off` to capture one launch per kernel, scalar and size.
+
 The signed permutation traversal accepts `scale`, `add_scaled` and `axpby` for FP32, FP64
 and their complex types. Unit alpha and zero beta select the byte copy.
 Zero beta skips the old destination and unit beta adds to it directly.
@@ -671,10 +684,12 @@ parallel collection of CUDA kernels.
 ## Error Propagation
 
 Recoverable provider and CUDA errors follow the leaf backend's checked-call
-or dispatch-decline policy. A checked call that observes a sticky CUDA error
+or dispatch-decline policy. A checked CUDA runtime call that observes a sticky error
 reports the original status and aborts the process after the optional host hook.
-A blocking caller contending for a stream or handle checks completion events
-independently of the pool-return callback. [CUDA runtime error reporting](runtime.md#error-reporting)
+Before raising a cuBLAS or cuSOLVER error, Uni20 checks the bound CUDA context
+for a terminal status. A blocking caller contending for a stream or handle checks
+completion events independently of the pool-return callback. A suspended coroutine
+relies on that callback and can remain pending until another caller detects the fault. [CUDA runtime error reporting](runtime.md#error-reporting)
 
 Diagnostics should include:
 
@@ -722,3 +737,5 @@ report goes directly to standard error before the hook runs.
 - Which provider/routine families permit handle release at host-call return?
 - Should CPU-intensive providers eventually receive a separate bounded lane
   within the device scheduler?
+- How should a terminal context fault be detected when every stream or handle
+  waiter is suspended and CUDA suppresses the return callback? [CUDA sync audit #138](https://github.com/Uni20-dev/uni20/issues/138)

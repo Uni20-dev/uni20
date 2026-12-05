@@ -505,12 +505,18 @@ route tensor storage through an allocator policy. That broader direction is in
 ## Error Reporting
 
 A device assertion, illegal address, launch failure or uncorrectable ECC error
-requires a fresh process. The first Uni20 checked call to observe a fatal CUDA
+requires a fresh process. The first checked CUDA runtime call to observe a fatal
 status prints its symbolic name and numeric code, the observing operation, the
 source file and line, and the device ordinal when known. An asynchronous fault
 can surface at a later call. Uni20 flushes the diagnostic to standard error,
 runs the registered host hook once, then calls `std::abort()`. This also applies
 in exception-enabled builds. [CUDA runtime error definitions](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html)
+
+A failed cuBLAS or cuSOLVER call can return a provider status such as an allocation
+failure after a device assertion. Before reporting the provider error, Uni20 queries
+a stream on the bound device without waiting. If the runtime exposes a terminal
+status, the fatal report identifies the provider operation and its call site.
+Otherwise the original provider diagnostic applies. [CUDA stream queries](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__STREAM.html)
 
 Install an optional hook with `uni20::cuda::set_fatal_error_hook` from
 `<uni20/backend/cuda/cuda_error.hpp>`. It takes a `noexcept` function pointer
@@ -524,8 +530,9 @@ records events at the device pool's stream tails. The calling thread checks
 those events and retries acquisition, yielding between passes. This can detect
 a fault that occurs after the first query returns `cudaErrorNotReady`, even if
 CUDA suppresses the resource-return host function. An immediate acquisition
-requires no event record or query. Coroutine suspension alone does not start
-an observer. [CUDA host functions](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__EXECUTION.html)
+requires no event record or query. A suspended coroutine can remain pending if
+the fault suppresses the return callback and no other caller observes the failed
+device. [CUDA host functions](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__EXECUTION.html)
 
 Allocation failure, invalid launch configuration and invalid arguments retain
 the operation's normal error handling. The checked-call exception

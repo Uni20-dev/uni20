@@ -112,6 +112,21 @@ void detail::hold_for_fatal_report(int device) noexcept
       first_error.wait(first_error.load());
 }
 
+void detail::check_provider_context(std::string_view operation, int device, std::source_location where) noexcept
+{
+  hold_for_fatal_report(device);
+  int current = -1;
+  auto status = cudaGetDevice(&current);
+  if (status == cudaSuccess)
+  {
+    if (current != device) return;
+    // A provider can consume the thread's last error and return only its own status.
+    // Query a stream on the bound device without waiting for outstanding work.
+    status = cudaStreamQuery(cudaStreamPerThread);
+  }
+  report_if_fatal(status, operation, device, where);
+}
+
 void detail::check_cleanup(cudaError_t status, char const* operation, int device, std::source_location where) noexcept
 {
   if (status == cudaSuccess) return;

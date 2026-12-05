@@ -117,7 +117,10 @@ void HandleSlot::reset() noexcept
     cuda::ScopedDevice guard(device_);
     auto const status = cusolverDnDestroy(handle_);
     if (status != CUSOLVER_STATUS_SUCCESS)
+    {
+      cuda::detail::check_provider_context("cusolverDnDestroy", device_);
       PANIC("cuSOLVER cleanup operation failed", "cusolverDnDestroy", device_, status_name(status));
+    }
   }
   catch (...)
   {
