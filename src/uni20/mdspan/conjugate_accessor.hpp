@@ -210,4 +210,13 @@ template <MdspecLike Span>
       span.data_descriptor(), span.mapping(), std::move(accessor)};
 }
 
+/// \brief Borrow the stored diagonal components with the same conjugation as the logical view.
+template <MdspecLike Span>
+  requires mdspan_needs_conjugation_v<Span> && DiagonalMdspecLike<decltype(uni20::conj(std::declval<Span const&>()))>
+[[nodiscard]] constexpr auto diagonal_components(Span const& span)
+{
+  auto const underlying = uni20::conj(span);
+  return uni20::conj(diagonal_components(underlying));
+}
+
 } // namespace uni20

@@ -6,6 +6,7 @@
  * \brief cuSOLVER handle slots and dynamically paired stream execution leases.
  */
 
+#include <uni20/backend/cublas/execution.hpp>
 #include <uni20/backend/cuda/resource_pool.hpp>
 #include <uni20/backend/cuda/runtime.hpp>
 
@@ -30,6 +31,9 @@ class HandleSlot {
     [[nodiscard]] int device() const noexcept { return device_; }
     [[nodiscard]] cusolverDnHandle_t native_handle() const noexcept { return handle_; }
 
+    /// \brief Obtain the lazy companion BLAS handle on the current solver stream.
+    cublasHandle_t blas_handle(cuda::Stream const& stream);
+
     /// \brief Bind one operation stream to the exclusively leased handle.
     void bind(cuda::Stream const& stream);
 
@@ -38,6 +42,7 @@ class HandleSlot {
 
     int device_ = -1;
     cusolverDnHandle_t handle_ = nullptr;
+    std::optional<cublas::HandleSlot> blas_;
 };
 
 /// \brief Move-only pairing of one cuSOLVER handle slot and one idle stream.
@@ -75,6 +80,7 @@ class ExecutionLease {
 class ExecutionPool {
   public:
     ExecutionPool(cuda::StreamPool& streams, std::size_t handle_count);
+    ~ExecutionPool();
     ExecutionPool(ExecutionPool const&) = delete;
     ExecutionPool& operator=(ExecutionPool const&) = delete;
     ExecutionPool(ExecutionPool&&) = delete;

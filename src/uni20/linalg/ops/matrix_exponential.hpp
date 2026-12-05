@@ -7,6 +7,9 @@
  */
 
 #include <uni20/linalg/backends/cpu/matrix_exponential.hpp>
+#if UNI20_BACKEND_CUSOLVER
+#include <uni20/linalg/backends/cuda/matrix_exponential.hpp>
+#endif
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/tensor/concepts.hpp>
@@ -21,7 +24,8 @@ namespace uni20::linalg
 ///          its old values are ignored. This is the matrix exponential, not entrywise
 ///          exponentiation. The CPU backend accepts real or complex time and promotes
 ///          a real input to a complex result for complex time; output elements must be
-///          assignable from the computed result type.
+///          assignable from the computed result type. The CUDA path requires cuSOLVER, matching
+///          native scalar types and strided operands on the same device.
 /// \note The current CPU backend materializes the input before writing the output.
 ///       This implementation detail does not establish an aliasing contract for other
 ///       backends or Async overloads; Async input and output require distinct queues.

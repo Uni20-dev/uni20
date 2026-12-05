@@ -30,8 +30,11 @@ if(UNI20_BACKEND_CUDA)
   target_link_libraries(uni20_backend INTERFACE uni20_backend_cuda)
 endif()
 
-if(UNI20_BACKEND_CUBLAS)
+if(UNI20_BACKEND_CUBLAS OR UNI20_BACKEND_CUSOLVER)
   add_subdirectory(cublas)
+endif()
+
+if(UNI20_BACKEND_CUBLAS)
   target_link_libraries(uni20_backend INTERFACE uni20_backend_cublas)
 endif()
 

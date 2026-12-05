@@ -3,14 +3,13 @@
 /**
  * \file jacobi.hpp
  * \ingroup linalg
- * \brief Blocking cuSOLVER Jacobi solvers for contiguous real CUDA work and factors.
+ * \brief Blocking cuSOLVER Jacobi solvers for contiguous CUDA work and factors.
  */
 
 #include <uni20/linalg/backends/cusolver/workspace.hpp>
 #include <uni20/linalg/jacobi_options.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 
-#include <array>
 #include <memory>
 #include <tuple>
 
@@ -40,7 +39,7 @@ struct GesvdjParameters
 };
 
 /// \brief Run a Jacobi provider call with private, same-device work and factor buffers.
-template <class Parameters, CusolverRealScalar Scalar, class Query, class Solve, class... Outputs>
+template <class Parameters, CusolverScalar Scalar, class Query, class Solve, class... Outputs>
 [[nodiscard]] JacobiConvergence run_jacobi(CudaJacobiOptions options, Query query, Solve solve,
                                            cuda::CudaBuffer<Scalar>& work, Outputs&... outputs)
 {
@@ -61,10 +60,10 @@ template <class Parameters, CusolverRealScalar Scalar, class Query, class Solve,
     cusolver::check(Parameters::set_max_sweeps(raw, *options.maximum_sweeps), "set cuSOLVER Jacobi sweep limit",
                     device);
 
-  auto access = std::array{work.write_synchronized_with(stream), outputs.write_synchronized_with(stream)...};
+  auto access = std::tuple{work.write_synchronized_with(stream), outputs.write_synchronized_with(stream)...};
   int workspace_size = 0;
-  auto const query_status =
-      std::apply([&](auto&... buffers) { return query(handle, raw, &workspace_size, buffers.data()...); }, access);
+  auto const query_status = std::apply(
+      [&](auto&... buffers) { return query(handle, raw, &workspace_size, solver_pointer(buffers.data())...); }, access);
   cusolver::check(query_status, "query cuSOLVER Jacobi workspace", device);
   CHECK(workspace_size >= 0, workspace_size);
 
@@ -76,7 +75,8 @@ template <class Parameters, CusolverRealScalar Scalar, class Query, class Solve,
   {
     auto const status = std::apply(
         [&](auto&... buffers) {
-          return solve(handle, raw, workspace.data(), workspace_size, device_info.data(), buffers.data()...);
+          return solve(handle, raw, solver_pointer(workspace.data()), workspace_size, device_info.data(),
+                       solver_pointer(buffers.data())...);
         },
         access);
     cusolver::check(status, "run cuSOLVER Jacobi decomposition", device);
@@ -91,8 +91,7 @@ template <class Parameters, CusolverRealScalar Scalar, class Query, class Solve,
     (void)cudaStreamSynchronize(stream.native_handle());
     throw;
   }
-  for (auto& buffer : access)
-    buffer.release_after_synchronization();
+  std::apply([](auto&... buffer) { (buffer.release_after_synchronization(), ...); }, access);
 
   ERROR_IF(info < 0, "cuSOLVER Jacobi decomposition reported an invalid parameter", -info);
   JacobiConvergence result{.converged = info == 0};
@@ -101,39 +100,46 @@ template <class Parameters, CusolverRealScalar Scalar, class Query, class Solve,
   return result;
 }
 
-template <CusolverRealScalar Scalar>
+template <CusolverScalar Scalar>
 [[nodiscard]] JacobiConvergence execute_syevj(int n, MatrixTriangle triangle, CudaJacobiOptions options,
-                                              cuda::CudaBuffer<Scalar>& matrix, cuda::CudaBuffer<Scalar>& values)
+                                              cuda::CudaBuffer<Scalar>& matrix,
+                                              cuda::CudaBuffer<make_real_t<Scalar>>& values)
 {
-  constexpr auto query = real_routine<Scalar, cusolverDnSsyevj_bufferSize, cusolverDnDsyevj_bufferSize>;
-  constexpr auto solve = real_routine<Scalar, cusolverDnSsyevj, cusolverDnDsyevj>;
+  constexpr auto query = select_by_scalar<Scalar, cusolverDnSsyevj_bufferSize, cusolverDnDsyevj_bufferSize,
+                                        cusolverDnCheevj_bufferSize, cusolverDnZheevj_bufferSize>;
+  constexpr auto solve = select_by_scalar<Scalar, cusolverDnSsyevj, cusolverDnDsyevj, cusolverDnCheevj, cusolverDnZheevj>;
   auto const fill = triangle == MatrixTriangle::Upper ? CUBLAS_FILL_MODE_UPPER : CUBLAS_FILL_MODE_LOWER;
   return run_jacobi<SyevjParameters>(
       options,
-      [=](cusolverDnHandle_t handle, syevjInfo_t params, int* size, Scalar* a, Scalar* w) {
+      [=](cusolverDnHandle_t handle, syevjInfo_t params, int* size, auto* a, make_real_t<Scalar>* w) {
         return query(handle, CUSOLVER_EIG_MODE_VECTOR, fill, n, a, n, w, size, params);
       },
-      [=](cusolverDnHandle_t handle, syevjInfo_t params, Scalar* work, int size, int* info, Scalar* a, Scalar* w) {
+      [=](cusolverDnHandle_t handle, syevjInfo_t params, auto* work, int size, int* info, auto* a,
+          make_real_t<Scalar>* w) {
         return solve(handle, CUSOLVER_EIG_MODE_VECTOR, fill, n, a, n, w, work, size, info, params);
       },
       matrix, values);
 }
 
-template <CusolverRealScalar Scalar>
+template <CusolverScalar Scalar>
 [[nodiscard]] JacobiConvergence execute_gesvdj(int rows, int cols, CudaJacobiOptions options,
-                                               cuda::CudaBuffer<Scalar>& matrix, cuda::CudaBuffer<Scalar>& values,
+                                               cuda::CudaBuffer<Scalar>& matrix,
+                                               cuda::CudaBuffer<make_real_t<Scalar>>& values,
                                                cuda::CudaBuffer<Scalar>& left, cuda::CudaBuffer<Scalar>& right)
 {
-  constexpr auto query = real_routine<Scalar, cusolverDnSgesvdj_bufferSize, cusolverDnDgesvdj_bufferSize>;
-  constexpr auto solve = real_routine<Scalar, cusolverDnSgesvdj, cusolverDnDgesvdj>;
+  constexpr auto query = select_by_scalar<Scalar, cusolverDnSgesvdj_bufferSize, cusolverDnDgesvdj_bufferSize,
+                                        cusolverDnCgesvdj_bufferSize, cusolverDnZgesvdj_bufferSize>;
+  constexpr auto solve =
+      select_by_scalar<Scalar, cusolverDnSgesvdj, cusolverDnDgesvdj, cusolverDnCgesvdj, cusolverDnZgesvdj>;
   constexpr int economy = 1;
   return run_jacobi<GesvdjParameters>(
       options,
-      [=](cusolverDnHandle_t handle, gesvdjInfo_t params, int* size, Scalar* a, Scalar* s, Scalar* u, Scalar* v) {
+      [=](cusolverDnHandle_t handle, gesvdjInfo_t params, int* size, auto* a, make_real_t<Scalar>* s, auto* u,
+          auto* v) {
         return query(handle, CUSOLVER_EIG_MODE_VECTOR, economy, rows, cols, a, rows, s, u, rows, v, cols, size, params);
       },
-      [=](cusolverDnHandle_t handle, gesvdjInfo_t params, Scalar* work, int size, int* info, Scalar* a, Scalar* s,
-          Scalar* u, Scalar* v) {
+      [=](cusolverDnHandle_t handle, gesvdjInfo_t params, auto* work, int size, int* info, auto* a,
+          make_real_t<Scalar>* s, auto* u, auto* v) {
         return solve(handle, CUSOLVER_EIG_MODE_VECTOR, economy, rows, cols, a, rows, s, u, rows, v, cols, work, size,
                      info, params);
       },

@@ -11,12 +11,15 @@
 #include <uni20/backend/cuda/stream_allocation.hpp>
 #include <uni20/backend/cusolver/cusolver_error.hpp>
 #include <uni20/backend/cusolver/execution.hpp>
+#include <uni20/core/scalar_traits.hpp>
 #include <uni20/linalg/blas/mdspan_matrix.hpp>
 #include <uni20/storage/cuda_accessor.hpp>
 #include <uni20/storage/cuda_storage.hpp>
 
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
+#include <cuComplex.h>
 #include <limits>
 #include <optional>
 #include <type_traits>
@@ -27,6 +30,33 @@ namespace uni20::linalg::detail::cusolver_backend
 
 template <class Scalar>
 concept CusolverRealScalar = std::same_as<Scalar, float> || std::same_as<Scalar, double>;
+
+template <class S>
+concept CusolverScalar = CusolverRealScalar<S> || std::same_as<S, cfloat> || std::same_as<S, cdouble>;
+
+template <CusolverScalar S, auto Single, auto Double, auto ComplexSingle, auto ComplexDouble>
+inline constexpr auto select_by_scalar = [] {
+  if constexpr (std::same_as<S, float>)
+    return Single;
+  else if constexpr (std::same_as<S, double>)
+    return Double;
+  else if constexpr (std::same_as<S, cfloat>)
+    return ComplexSingle;
+  else
+    return ComplexDouble;
+}();
+
+template <CusolverScalar S> auto* solver_pointer(S* p)
+{
+  if constexpr (Complex<S>)
+  {
+    using Native = std::conditional_t<std::same_as<S, cfloat>, cuComplex, cuDoubleComplex>;
+    static_assert(sizeof(S) == sizeof(Native));
+    return reinterpret_cast<Native*>(p);
+  }
+  else
+    return p;
+}
 
 template <class Scalar, auto Single, auto Double>
 inline constexpr auto real_routine = [] {
@@ -58,6 +88,17 @@ template <class Scalar> struct MatrixDescriptor
       return offset <= capacity && std::size_t(leading_dimension) <= (capacity - offset) / std::size_t(columns);
     }
 };
+
+// cuSOLVER sees nonempty column-major operands as ld * columns arrays, including padding.
+template <class A, class B>
+[[nodiscard]] bool provider_footprints_overlap(MatrixDescriptor<A> const& a, MatrixDescriptor<B> const& b)
+{
+  if (static_cast<void const*>(&a.data.buffer()) != &b.data.buffer()) return false;
+  auto const a_offset = a.data.element_offset();
+  auto const b_offset = b.data.element_offset();
+  if (a_offset <= b_offset) return b_offset - a_offset < std::uint64_t(a.leading_dimension) * a.columns;
+  return a_offset - b_offset < std::uint64_t(b.leading_dimension) * b.columns;
+}
 
 template <class Mdspec> [[nodiscard]] auto try_matrix_descriptor(Mdspec& span)
 {
@@ -117,17 +158,15 @@ template <class S> class SolverMatrix {
   public:
     SolverMatrix(MatrixDescriptor<S> const& matrix, S* origin, cuda::Stream const& stream,
                  MatrixAccess access = MatrixAccess::input_output)
-        : matrix_(matrix), origin_(origin), stream_(stream),
-          packed_(stream, matrix.has_full_columns() ? 0 : std::size_t(matrix.rows) * matrix.columns,
-                  matrix.data.buffer().device().capabilities().memory_pools_supported)
-    {
-      if (this->staged())
-      {
-        require_descriptor_range(matrix.data, required_elements(matrix));
-        if (access == MatrixAccess::input_output)
-          this->copy(packed_.data(), matrix.rows, origin, matrix.leading_dimension);
-      }
-    }
+        : SolverMatrix(matrix, origin, stream, access, false)
+    {}
+
+    // Prepare an in/out operand that the provider will use alongside an existing operand.
+    template <class T>
+    SolverMatrix(MatrixDescriptor<S> const& matrix, S* origin, cuda::Stream const& stream, SolverMatrix<T> const& other)
+        : SolverMatrix(matrix, origin, stream, MatrixAccess::input_output,
+                       !other.staged() && provider_footprints_overlap(matrix, other.matrix_))
+    {}
 
     [[nodiscard]] bool staged() const { return packed_.data() != nullptr; }
     [[nodiscard]] S* data() const { return this->staged() ? packed_.data() : origin_; }
@@ -139,6 +178,21 @@ template <class S> class SolverMatrix {
     }
 
   private:
+    template <class> friend class SolverMatrix;
+    SolverMatrix(MatrixDescriptor<S> const& matrix, S* origin, cuda::Stream const& stream, MatrixAccess access,
+                 bool force_staging)
+        : matrix_(matrix), origin_(origin), stream_(stream),
+          packed_(stream, !force_staging && matrix.has_full_columns() ? 0 : std::size_t(matrix.rows) * matrix.columns,
+                  matrix.data.buffer().device().capabilities().memory_pools_supported)
+    {
+      if (this->staged())
+      {
+        require_descriptor_range(matrix.data, required_elements(matrix));
+        if (access == MatrixAccess::input_output)
+          this->copy(packed_.data(), matrix.rows, origin, matrix.leading_dimension);
+      }
+    }
+
     using Value = std::remove_const_t<S>;
     void copy(Value* dst, int dst_ld, Value const* src, int src_ld) const
     {

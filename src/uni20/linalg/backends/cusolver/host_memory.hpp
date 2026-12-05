@@ -1,6 +1,7 @@
 #pragma once
 
-#include <uni20/backend/cuda/buffer.hpp>
+#include <uni20/backend/cuda/cuda_error.hpp>
+#include <uni20/backend/cuda/runtime.hpp>
 
 namespace uni20::linalg::detail::cusolver_backend
 {
@@ -15,8 +16,10 @@ template <class Submit> void submit_with_host_memory(cuda::Stream const& stream,
   }
   catch (...)
   {
-    cuda::detail::check_cuda_cleanup(cudaStreamSynchronize(stream.native_handle()), "drain cuSOLVER host memory",
-                                     stream.device());
+    // Borrowed host storage must stay alive if a terminal fault prevents the drain.
+    cuda::detail::hold_for_fatal_report(stream.device());
+    cuda::detail::check_cleanup(cudaStreamSynchronize(stream.native_handle()), "drain cuSOLVER host memory",
+                                stream.device());
     throw;
   }
 }

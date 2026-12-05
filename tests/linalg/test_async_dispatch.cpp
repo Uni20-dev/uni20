@@ -165,5 +165,26 @@ TEST(AsyncDispatchTest, DeferredTaskFailureIsTerminal)
   EXPECT_THROW((void)output.get_wait(scheduler), std::runtime_error);
 }
 
+struct SyncOnlyTestOp : AsyncDispatchTestOp {};
+} // namespace test_async_dispatch
+
+template <>
+inline constexpr bool kernel_requires_synchronous_dispatch<test_async_dispatch::BlockingTestBackend,
+                                                          test_async_dispatch::SyncOnlyTestOp> = true;
+
+namespace test_async_dispatch
+{
+TEST(AsyncDispatchTest, SynchronousOnlyCandidateRemainsCallableAndAllowsAsyncFallback)
+{
+  int value = 0;
+  SyncOnlyTestOp op;
+  dispatch_kernel(BlockingTestBackend{}, op, value);
+  EXPECT_EQ(value, 17);
+
+  async::DebugScheduler scheduler;
+  scheduler.schedule(co_dispatch_kernel(backend_list{BlockingTestBackend{}, DeferredTaskBackend{}}, op, value));
+  scheduler.run_all();
+  EXPECT_EQ(value, 29);
+}
 } // namespace test_async_dispatch
 } // namespace uni20::linalg

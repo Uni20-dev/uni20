@@ -73,7 +73,15 @@ class Handle {
     mutable detail::OwnerThread<detail::NativeHandle> owner_;
 };
 
-using HandlePool = cuda::ResourcePool<Handle>;
+/// \brief Device-local handle pool whose blocking callers observe CUDA failures.
+class HandlePool : public cuda::ResourcePool<Handle> {
+  public:
+    explicit HandlePool(cuda::DeviceResources& resources);
+    [[nodiscard]] lease_type acquire() { return streams_.acquire_from(*this); }
+
+  private:
+    cuda::StreamPool& streams_;
+};
 /// \brief Return the lazy handle pool owned by these device resources.
 /// \details Use pool.acquire() for synchronous code or co_await cuda::acquire_resource(pool) in a CudaTask.
 [[nodiscard]] HandlePool& handle_pool(cuda::DeviceResources& resources);

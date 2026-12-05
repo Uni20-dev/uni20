@@ -415,6 +415,54 @@ TEST_F(CudaTransformTest, PaddedScalarSpanStartsBeforeTheLogicalOrigin)
   uni20::CudaTensor<double, 0> negated(runtime.device_resources(0), scalar_shape{});
   uni20::assign_transform(backend, negated, uni20::linalg::negate{}, padded);
   EXPECT_DOUBLE_EQ(uni20::to_host(negated)[], -7.0);
+
+  uni20::copy(uni20::linalg::CudaTilingBackend{}, padded, negated);
+  auto const copied = uni20::to_host(storage);
+  EXPECT_DOUBLE_EQ(copied[0], 43.0);
+  EXPECT_DOUBLE_EQ(copied[1], -7.0);
+  uni20::assign_transform(uni20::linalg::CudaTilingBackend{}, negated, uni20::linalg::scale{3.0}, padded);
+  EXPECT_DOUBLE_EQ(uni20::to_host(negated)[], -21.0);
+}
+
+TEST_F(CudaTransformTest, ScalesRankZeroInputsWithNonStridedMappings)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  Tensor<double, 1> host(2);
+  host[0] = 3;
+  host[1] = -7;
+  auto storage = to_device(host, 0);
+  using Shape = extents<index_type>;
+  CudaTensor<double, 0> output(runtime.device_resources(0), Shape{});
+  auto dst = output.mdspec();
+  auto base = std::as_const(storage).mdspec();
+
+  auto check = [&](auto mapping, double value) {
+    using Layout = typename decltype(mapping)::layout_type;
+    using Base = decltype(base);
+    using Input =
+        mdspec<double const, Shape, Layout, typename Base::accessor_type, typename Base::data_descriptor_type>;
+    Input src{base.data_descriptor(), mapping, base.accessor()};
+    static_assert(!StridedMdspecLike<Input>);
+    static_assert(
+        probe_dispatch_kernel_types<CudaReferenceBackend, transform_op<scale<double>>, decltype(dst), Input>() ==
+        KernelTypeAcceptance::maybe);
+    static_assert(probe_dispatch_kernel_types<CudaReferenceBackend, transform_inplace_op<axpby<double>>, decltype(dst),
+                                              Input>() == KernelTypeAcceptance::maybe);
+    for (double alpha : {2., 1.})
+    {
+      dispatch_kernel(CudaReferenceBackend{}, transform_op{scale{alpha}}, dst, src);
+      EXPECT_EQ(to_host(output)[], alpha * value);
+    }
+    for (double alpha : {3., 1.})
+    {
+      dispatch_kernel(CudaReferenceBackend{}, transform_inplace_op{axpby{alpha, 0.}}, dst, src);
+      EXPECT_EQ(to_host(output)[], alpha * value);
+    }
+  };
+  check(PaddedScalarLayout::mapping<Shape>{}, -7.);
+  check(layout_signed_stride::mapping<Shape>{}, 3.);
 }
 
 TEST_F(CudaTransformTest, UpdatesScaleAddAndAxpyInPlace)

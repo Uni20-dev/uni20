@@ -1,7 +1,7 @@
-add_test_module(log_barnes_g SOURCES test_log_barnes_g.cpp LIBS uni20_core uni20_async TBB::tbb)
+add_test_module(log_barnes_g SOURCES test_log_barnes_g.cpp LIBS uni20_core uni20_async uni20_tbb)
 # tests/core/CMakeLists.txt
 
-add_test_module(complex_log_gamma SOURCES test_complex_log_gamma.cpp LIBS uni20_core uni20_async TBB::tbb)
+add_test_module(complex_log_gamma SOURCES test_complex_log_gamma.cpp LIBS uni20_core uni20_async uni20_tbb)
 add_test_module(finite_quadrature SOURCES test_finite_quadrature.cpp LIBS uni20_core)
 
 if(UNI20_HAS_MPREAL)
@@ -13,11 +13,11 @@ if(UNI20_HAS_MPREAL)
     target_compile_options(uni20_mpfr_ubsan_compile PRIVATE -fsanitize=undefined)
   endif()
   add_test_module(mpfr_conversion SOURCES test_mpreal_native_conversion.cpp LIBS uni20_core)
-  add_test_module(mpfr SOURCES test_mpreal.cpp test_mpreal_elementary.cpp test_mpreal_utilities.cpp test_mpreal_special.cpp test_mpreal_extensions.cpp test_exact_rational.cpp test_scaled_rational.cpp LIBS uni20_core uni20_async TBB::tbb)
+  add_test_module(mpfr SOURCES test_mpreal.cpp test_mpreal_elementary.cpp test_mpreal_utilities.cpp test_mpreal_special.cpp test_mpreal_extensions.cpp test_exact_rational.cpp test_scaled_rational.cpp LIBS uni20_core uni20_async uni20_tbb)
 endif()
 
 if(UNI20_HAS_MPREAL)
-  add_test_module(mpc SOURCES test_mpcomplex.cpp LIBS uni20_core uni20_async TBB::tbb)
+  add_test_module(mpc SOURCES test_mpcomplex.cpp LIBS uni20_core uni20_async uni20_tbb)
 endif()
 
 add_test_module(core

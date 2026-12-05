@@ -94,6 +94,11 @@ template <uni20::LapackComplexReal Real, typename Vector> struct ComplexSchurCom
 
 namespace detail
 {
+struct CompleteArnoldiExpansion
+{
+    constexpr bool operator()(auto const&) const { return false; }
+};
+
 #if defined(__cpp_lib_constexpr_cmath)
 template <uni20::Real Scalar> constexpr Scalar nonsymmetric_convergence_floor()
 #else
@@ -484,10 +489,11 @@ uni20::make_real_t<Scalar> projected_departure_from_normality(uni20::DenseMatrix
 /// \param max_steps Maximum number of Arnoldi steps.
 /// \param breakdown_tolerance Absolute residual norm threshold for happy breakdown.
 /// \return Arnoldi factorization.
-template <uni20::RealOrComplex Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops>
+template <uni20::RealOrComplex Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops,
+          class Stop = detail::CompleteArnoldiExpansion>
 ArnoldiFactorization<Scalar, Vector>
 arnoldi_factorize(Ops& ops, Vector const& initial, int max_steps,
-                  uni20::make_real_t<Scalar> breakdown_tolerance = uni20::make_real_t<Scalar>{})
+                  uni20::make_real_t<Scalar> breakdown_tolerance = uni20::make_real_t<Scalar>{}, Stop stop = {})
 {
   validate_matrix_free_dimensions(ops, initial, "arnoldi_factorize");
   if (max_steps <= 0)
@@ -534,6 +540,7 @@ arnoldi_factorize(Ops& ops, Vector const& initial, int max_steps,
         static_cast<Scalar>(beta);
     ops.scal(residual, Scalar{1} / static_cast<Scalar>(beta));
     factorization.basis.push_back(std::move(residual));
+    if (step + 1 < max_steps && stop(factorization)) break;
   }
 
   return factorization;
@@ -783,6 +790,35 @@ std::vector<std::size_t> select_nonsymmetric_ritz_indices(std::vector<uni20::com
 
 namespace detail
 {
+template <uni20::Real Real>
+auto arnoldi_early_check(NonsymmetricEigenParams<Real> const& params,
+                         std::optional<ArnoldiRitzExtraction<Real>>& accepted)
+{
+  return [&](auto const& factorization) {
+    // After a restart every new column follows the actual retained Schur block.
+    if (!params.early_convergence_check || (factorization.step_count == factorization.op_count &&
+                                            static_cast<std::size_t>(factorization.step_count) <
+                                                2 * static_cast<std::size_t>(params.eigenvalue_count) + 1))
+      return false;
+    auto ritz = [&] {
+      using Scalar = tensor_element_t<decltype(factorization.hessenberg)>;
+      if constexpr (uni20::Complex<Scalar>)
+        return extract_complex_arnoldi_ritz(factorization, params.complex_pair_tolerance);
+      else
+        return extract_arnoldi_ritz(factorization, params.complex_pair_tolerance);
+    }();
+    auto wanted = select_nonsymmetric_ritz_indices(ritz.ritz_values, params);
+    Real const tolerance =
+        params.tolerance > Real{} ? params.tolerance : Real{100} * uni20::numeric_limits<Real>::epsilon();
+    if (!std::ranges::all_of(wanted, [&](auto i) {
+          return nonsymmetric_ritz_converged(ritz.ritz_values[i], ritz.residual_bounds[i], tolerance);
+        }))
+      return false;
+    accepted.emplace(std::move(ritz));
+    return true;
+  };
+}
+
 template <uni20::Complex Scalar> std::vector<std::size_t> all_ritz_indices(std::vector<Scalar> const& values)
 {
   std::vector<std::size_t> indices(values.size());
@@ -983,10 +1019,11 @@ compress_real_schur_arnoldi_restart(Ops& ops, ArnoldiFactorization<Scalar, Vecto
 /// \param target_step_count Desired projected dimension after expansion.
 /// \param breakdown_tolerance Absolute residual norm threshold for happy breakdown.
 /// \return Expanded Arnoldi relation.
-template <uni20::LapackReal Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops>
+template <uni20::LapackReal Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops,
+          class Stop = detail::CompleteArnoldiExpansion>
 ArnoldiFactorization<Scalar, Vector>
 expand_real_schur_arnoldi_restart(Ops& ops, RealSchurCompressedArnoldiFactorization<Scalar, Vector> const& compressed,
-                                  std::size_t target_step_count, Scalar breakdown_tolerance = Scalar{})
+                                  std::size_t target_step_count, Scalar breakdown_tolerance = Scalar{}, Stop stop = {})
 {
   std::size_t const retained_count = compressed.basis.size();
   if (retained_count == 0)
@@ -1075,6 +1112,7 @@ expand_real_schur_arnoldi_restart(Ops& ops, RealSchurCompressedArnoldiFactorizat
     factorization.hessenberg[step + 1, step] = beta;
     ops.scal(residual, Scalar{1} / beta);
     factorization.basis.push_back(std::move(residual));
+    if (step + 1 < target_step_count && stop(factorization)) break;
   }
 
   return factorization;
@@ -1194,11 +1232,12 @@ compress_complex_schur_arnoldi_restart(Ops& ops,
 /// \param target_step_count Desired projected dimension after expansion.
 /// \param breakdown_tolerance Absolute residual norm threshold for happy breakdown.
 /// \return Expanded Arnoldi relation.
-template <uni20::LapackComplexReal Real, typename Vector, KrylovMatrixFreeOperator<Vector, uni20::complex<Real>> Ops>
+template <uni20::LapackComplexReal Real, typename Vector, KrylovMatrixFreeOperator<Vector, uni20::complex<Real>> Ops,
+          class Stop = detail::CompleteArnoldiExpansion>
 ArnoldiFactorization<uni20::complex<Real>, Vector>
 expand_complex_schur_arnoldi_restart(Ops& ops,
                                      ComplexSchurCompressedArnoldiFactorization<Real, Vector> const& compressed,
-                                     std::size_t target_step_count, Real breakdown_tolerance = Real{})
+                                     std::size_t target_step_count, Real breakdown_tolerance = Real{}, Stop stop = {})
 {
   using Complex = uni20::complex<Real>;
 
@@ -1289,6 +1328,7 @@ expand_complex_schur_arnoldi_restart(Ops& ops,
     factorization.hessenberg[step + 1, step] = beta;
     ops.scal(residual, Complex{1} / beta);
     factorization.basis.push_back(std::move(residual));
+    if (step + 1 < target_step_count && stop(factorization)) break;
   }
 
   return factorization;
@@ -1389,13 +1429,17 @@ NonsymmetricEigenResult<Real, Vector> complex_nonsymmetric_arnoldi_standard(Ops&
   }
 
   int const initial_steps = std::min(basis_limit, params.max_iterations);
-  ArnoldiFactorization<Complex, Vector> factorization = arnoldi_factorize<Complex>(ops, initial, initial_steps);
+  std::optional<ArnoldiRitzExtraction<Real>> early_ritz;
+  auto stop = detail::arnoldi_early_check(params, early_ritz);
+  ArnoldiFactorization<Complex, Vector> factorization =
+      arnoldi_factorize<Complex>(ops, initial, initial_steps, Real{}, stop);
   int matvec_count = factorization.op_count;
   int restart_count = 0;
 
   while (true)
   {
-    ArnoldiRitzExtraction<Real> ritz = extract_complex_arnoldi_ritz(factorization, params.complex_pair_tolerance);
+    auto ritz = early_ritz ? std::move(*early_ritz)
+                           : extract_complex_arnoldi_ritz(factorization, params.complex_pair_tolerance);
     bool const undersized_projection = ritz.ritz_values.size() < static_cast<std::size_t>(params.eigenvalue_count);
     std::vector<std::size_t> const selected = undersized_projection
                                                   ? detail::all_ritz_indices(ritz.ritz_values)
@@ -1448,7 +1492,7 @@ NonsymmetricEigenResult<Real, Vector> complex_nonsymmetric_arnoldi_standard(Ops&
       return make_final_result();
     }
     std::size_t const target_step_count = compressed.basis.size() + expansion_count;
-    factorization = expand_complex_schur_arnoldi_restart<Real>(ops, compressed, target_step_count);
+    factorization = expand_complex_schur_arnoldi_restart<Real>(ops, compressed, target_step_count, Real{}, stop);
     matvec_count += factorization.op_count;
   }
 }
@@ -1507,13 +1551,17 @@ real_nonsymmetric_arnoldi_restarted_standard(Ops& ops, Vector const& initial,
   }
 
   int const initial_steps = std::min(basis_limit, params.max_iterations);
-  ArnoldiFactorization<Scalar, Vector> factorization = arnoldi_factorize<Scalar>(ops, initial, initial_steps);
+  std::optional<ArnoldiRitzExtraction<Scalar>> early_ritz;
+  auto stop = detail::arnoldi_early_check(params, early_ritz);
+  ArnoldiFactorization<Scalar, Vector> factorization =
+      arnoldi_factorize<Scalar>(ops, initial, initial_steps, Scalar{}, stop);
   int matvec_count = factorization.op_count;
   int restart_count = 0;
 
   while (true)
   {
-    ArnoldiRitzExtraction<Scalar> ritz = extract_arnoldi_ritz(factorization, params.complex_pair_tolerance);
+    auto ritz =
+        early_ritz ? std::move(*early_ritz) : extract_arnoldi_ritz(factorization, params.complex_pair_tolerance);
     bool const undersized_projection = ritz.ritz_values.size() < static_cast<std::size_t>(params.eigenvalue_count);
     std::vector<std::size_t> const selected = undersized_projection
                                                   ? detail::all_ritz_indices(ritz.ritz_values)
@@ -1566,7 +1614,7 @@ real_nonsymmetric_arnoldi_restarted_standard(Ops& ops, Vector const& initial,
       return make_final_result();
     }
     std::size_t const target_step_count = compressed.basis.size() + expansion_count;
-    factorization = expand_real_schur_arnoldi_restart<Scalar>(ops, compressed, target_step_count);
+    factorization = expand_real_schur_arnoldi_restart<Scalar>(ops, compressed, target_step_count, Scalar{}, stop);
     matvec_count += factorization.op_count;
   }
 }

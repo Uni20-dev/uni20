@@ -55,7 +55,7 @@ void schedule_async_matrix_exponential(BackendSelector selector, async::Async<Ou
 } // namespace detail
 
 /// \brief Schedule fixed-output matrix exponentiation through an explicit selector.
-/// \details Tensor operands are asynchronous; `time` may be an immediate or Async scalar.
+/// \details The CPU backend accepts an immediate or Async time. The CUDA backend requires synchronous dispatch.
 /// \pre The output is constructed, has a distinct epoch queue from the input, and has compatible square shape.
 template <KernelBackendSelector BackendSelector, uni20::AsyncTensorOutput OutputTensor,
           uni20::RankedTensorView<2> InputTensor, class TimeScalar>

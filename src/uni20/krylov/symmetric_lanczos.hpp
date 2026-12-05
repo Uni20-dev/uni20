@@ -1078,6 +1078,9 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
     Vector residual = ops.allocate_like(basis.front());
     ops.set_zero(residual);
 
+    auto const first_check =
+        cycle == 0 ? 2 * static_cast<std::size_t>(params.eigenvalue_count) + 1 : diagonal.size() + 1;
+    TridiagonalEigensystem<Real> projected_for_result;
     while (diagonal.size() < ncv)
     {
       std::size_t const step = diagonal.size();
@@ -1107,9 +1110,19 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
       cycle_happy_breakdown = detail::symmetric_happy_breakdown(beta, params, breakdown_scale);
       residual = std::move(w);
       residual_norm = beta;
-      if (diagonal.size() == ncv || cycle_happy_breakdown)
+      bool const end_of_cycle = diagonal.size() == ncv || cycle_happy_breakdown;
+      if (end_of_cycle || (params.early_convergence_check && diagonal.size() >= first_check))
       {
-        break;
+        projected_for_result = symmetric_tridiagonal_eigensystem(diagonal, subdiagonal, true);
+        if (end_of_cycle) break;
+        auto const wanted = detail::select_symmetric_ritz_indices(projected_for_result.eigenvalues, params);
+        auto const bounds = detail::symmetric_ritz_residual_bounds(beta, projected_for_result);
+        Real const tolerance =
+            params.tolerance > Real{} ? params.tolerance : Real{100} * uni20::numeric_limits<Real>::epsilon();
+        if (std::ranges::all_of(wanted, [&](auto i) {
+              return detail::symmetric_ritz_converged(projected_for_result.eigenvalues[i], bounds[i], tolerance);
+            }))
+          break;
       }
 
       ops.scal(residual, Scalar{1} / static_cast<Scalar>(beta));
@@ -1117,7 +1130,6 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
       basis.push_back(std::move(residual));
     }
 
-    auto projected_for_result = symmetric_tridiagonal_eigensystem(diagonal, subdiagonal, true);
     std::vector<Real> residual_bounds = detail::symmetric_ritz_residual_bounds(residual_norm, projected_for_result);
     if (diagnostics.has_value())
     {

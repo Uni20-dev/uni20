@@ -1,4 +1,5 @@
 #include <uni20/async/async.hpp>
+#include <uni20/async/debug_cuda_scheduler.hpp>
 #include <uni20/async/tbb_cuda_scheduler.hpp>
 #include <uni20/backend/cuda/task_awaiters.hpp>
 
@@ -109,6 +110,44 @@ class TbbCudaSchedulerTest : public ::testing::Test {
     int original_device_ = -1;
     int target_device_ = -1;
 };
+
+TEST_F(TbbCudaSchedulerTest, CompletionSurvivesBothSchedulersAndDeviceResources)
+{
+  uni20::cuda::Completion retained;
+  {
+    auto runtime = uni20::cuda::initialize({.device_ordinals = {target_device_}, .streams_per_device = 2});
+    auto& resources = runtime.device_resources(target_device_);
+    TbbCudaScheduler first, second;
+    auto record = [](uni20::cuda::DeviceResources& device, uni20::cuda::Completion& token,
+                     WriteBuffer<bool> done) static -> CudaTask {
+      {
+        auto stream = co_await uni20::cuda::acquire_stream(device.streams());
+        token = stream.record_completion();
+      }
+      co_await done = true;
+    };
+    auto submit = [&](auto& scheduler) {
+      Async<bool> done;
+      scheduler.schedule(record(resources, retained, done.write()), target_device_);
+      return done.get_wait(scheduler);
+    };
+    ASSERT_TRUE(submit(first));
+    ASSERT_TRUE(retained);
+    retained = {};
+    EXPECT_EQ(resources.idle_completion_event_count(), 1u);
+    uni20::async::DebugCudaScheduler debug;
+    ASSERT_TRUE(submit(debug));
+    EXPECT_EQ(resources.idle_completion_event_count(), 0u);
+    retained = {};
+    EXPECT_EQ(resources.idle_completion_event_count(), 1u);
+    ASSERT_TRUE(submit(second));
+    EXPECT_EQ(resources.idle_completion_event_count(), 0u);
+  }
+  ASSERT_TRUE(retained);
+  EXPECT_EQ(retained.device(), target_device_);
+  retained.synchronize();
+  EXPECT_TRUE(retained.ready());
+}
 
 TEST_F(TbbCudaSchedulerTest, RunsOnBoundDeviceAndRestoresCallingThread)
 {

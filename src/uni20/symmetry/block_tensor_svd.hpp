@@ -16,6 +16,7 @@
 #include <uni20/symmetry/block_tensor.hpp>
 #include <uni20/symmetry/block_tensor_concepts.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
+#include <uni20/symmetry/block_tensor_precision.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/mdspec_tensor_view.hpp>
 #include <uni20/tensor/tensor.hpp>
@@ -43,6 +44,25 @@ namespace uni20
 
 namespace detail
 {
+// Probe the same selector, descriptors and precision argument as the preserving host SVD.
+template <RealOrComplex S> consteval bool has_host_sector_svd()
+{
+  using matrix = ColumnMajorTensor<S, 2>;
+  using values = ColumnMajorTensor<make_real_t<S>, 1>;
+  using selector = decltype(linalg::detail::select_svd_backend<matrix>({}));
+  using a = decltype(mdspec_of(std::declval<matrix&>()));
+  using v = decltype(mdspec_of(std::declval<values&>()));
+  if constexpr (has_runtime_precision_v<S>)
+    return linalg::probe_dispatch_kernel_types<selector, linalg::svd_op, v&, a&, a&, a&, Precision>() !=
+           linalg::KernelTypeAcceptance::no;
+  else
+    return linalg::probe_dispatch_kernel_types<selector, linalg::svd_op, v&, a&, a&, a&>() !=
+           linalg::KernelTypeAcceptance::no;
+}
+
+template <class S>
+concept HostSectorSvdScalar = RealOrComplex<S> && has_host_sector_svd<S>();
+
 template <class Context> class BlockSvdAllocationContextBinding {
   public:
     explicit BlockSvdAllocationContextBinding(Context& context) noexcept : context_(std::addressof(context)) {}
@@ -422,7 +442,7 @@ template <class Exact> [[nodiscard]] auto retain_host_svd_result(Exact exact)
 /// \tparam MatrixTensor Owning storage type retained for left and right provider factors.
 /// \tparam SingularValueTensor Owning storage type retained for provider singular values.
 /// \tparam AllocationContext Optional allocation context retained for factor materialization.
-template <uni20::LapackScalar Scalar, class DomainType, class CodomainType, class BlockExecutionPolicy,
+template <uni20::RealOrComplex Scalar, class DomainType, class CodomainType, class BlockExecutionPolicy,
           class MatrixTensor = ColumnMajorTensor<Scalar, 2>,
           class SingularValueTensor = ColumnMajorTensor<uni20::make_real_t<Scalar>, 1>, class AllocationContext = void>
 class BlockSvdDecomposition {
@@ -458,10 +478,10 @@ class BlockSvdDecomposition {
 
     /// \brief Construct a completed decomposition from sector provider results.
     BlockSvdDecomposition(Symmetry symmetry, domain_type domain, codomain_type codomain, linalg::SvdOptions options,
-                          std::vector<Sector> sectors)
+                          std::vector<Sector> sectors, Precision p)
       requires std::same_as<allocation_context_type, void>
         : symmetry_(symmetry), domain_(std::move(domain)), codomain_(std::move(codomain)), options_(options),
-          sectors_(std::move(sectors))
+          sectors_(std::move(sectors)), precision_(p)
     {
       this->build_spectrum();
     }
@@ -472,7 +492,7 @@ class BlockSvdDecomposition {
                           std::vector<Sector> sectors, Context& allocation_context)
       requires(!std::same_as<Context, void>) && std::same_as<Context, allocation_context_type>
         : symmetry_(symmetry), domain_(std::move(domain)), codomain_(std::move(codomain)), options_(options),
-          sectors_(std::move(sectors)), allocation_context_(allocation_context)
+          sectors_(std::move(sectors)), precision_(native_precision<Scalar>()), allocation_context_(allocation_context)
     {
       this->build_spectrum();
     }
@@ -518,6 +538,9 @@ class BlockSvdDecomposition {
     /// \brief Return exact-SVD vector extent options used by every sector.
     auto options() const noexcept -> linalg::SvdOptions { return options_; }
 
+    /// \brief Working precision inherited by every materialized factor.
+    Precision working_precision() const noexcept { return precision_; }
+
     /// \brief Return charge sectors in canonical charge order.
     auto sectors() const noexcept -> std::span<Sector const> { return sectors_; }
 
@@ -558,6 +581,7 @@ class BlockSvdDecomposition {
     codomain_type codomain_;
     linalg::SvdOptions options_;
     std::vector<Sector> sectors_;
+    Precision precision_;
     std::vector<BlockSvdState<real_type>> spectrum_;
     [[no_unique_address]] detail::BlockSvdAllocationContextBinding<allocation_context_type> allocation_context_;
 };
@@ -579,7 +603,7 @@ class BlockSvdDecomposition {
 /// \param batch_event Event identifying the sector-factorization batch.
 /// \return Reusable per-charge decomposition and globally ordered spectrum.
 template <ImmediateBlockTensorView Tensor, class Measurements, class Event, class Factorizer>
-  requires uni20::LapackScalar<block_tensor_value_t<Tensor>> && performance::BatchMeasurementPolicy<Measurements, Event>
+  requires uni20::RealOrComplex<block_tensor_value_t<Tensor>> && performance::BatchMeasurementPolicy<Measurements, Event>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options, Measurements& measurements,
                              Event batch_event, Factorizer&& factorizer)
 {
@@ -648,12 +672,13 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
   }
 
   std::vector<std::optional<sector_type>> sector_results(sector_inputs.size());
+  auto const p = precision_of(tensor);
   auto factorize_sector = [&](std::size_t sector) {
     auto& domain = sector_inputs[sector].domain;
     auto& codomain = sector_inputs[sector].codomain;
     // Missing stored blocks remain zero in the assembled sector.
     ColumnMajorTensor<scalar_type, 2> matrix(static_cast<uni20::index_type>(codomain.flattened_extent),
-                                             static_cast<uni20::index_type>(domain.flattened_extent));
+                                             static_cast<uni20::index_type>(domain.flattened_extent), p);
     std::vector<typename decomposition_type::source_key_type> stored_source_keys;
     for (auto const& domain_fragment : domain.fragments)
     {
@@ -717,12 +742,12 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
   for (auto& sector : sector_results)
     sectors.push_back(std::move(sector).value());
 
-  return decomposition_type{tensor.symmetry(), tensor.domain(), tensor.codomain(), options, std::move(sectors)};
+  return decomposition_type{tensor.symmetry(), tensor.domain(), tensor.codomain(), options, std::move(sectors), p};
 }
 
 /// \brief Factorize an immediate BlockTensorView with performance measurements.
 template <ImmediateBlockTensorView Tensor, class Measurements, class Event>
-  requires uni20::LapackScalar<block_tensor_value_t<Tensor>> && performance::BatchMeasurementPolicy<Measurements, Event>
+  requires detail::HostSectorSvdScalar<block_tensor_value_t<Tensor>> && performance::BatchMeasurementPolicy<Measurements, Event>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options, Measurements& measurements,
                              Event batch_event)
 {
@@ -739,7 +764,7 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event>
 /// \param options Dense provider driver and singular-vector extents.
 /// \return Reusable per-charge decomposition and globally ordered spectrum.
 template <ImmediateBlockTensorView Tensor>
-  requires uni20::LapackScalar<block_tensor_value_t<Tensor>>
+  requires detail::HostSectorSvdScalar<block_tensor_value_t<Tensor>>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options = {})
 {
   performance::NoMeasurements measurements;
@@ -1194,7 +1219,7 @@ auto make_left_singular_vectors(Decomposition const& decomposition, BlockSvdSele
                          std::move(keys), decomposition.allocation_context());
     else
       return output_type(uninitialized, decomposition.symmetry(), Domain{plan.bond_space}, decomposition.codomain(),
-                         std::move(keys));
+                         std::move(keys), decomposition.working_precision());
   }();
   for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
   {
@@ -1289,7 +1314,7 @@ auto make_right_singular_vectors_adjoint(Decomposition const& decomposition,
                          std::move(keys), decomposition.allocation_context());
     else
       return output_type(uninitialized, decomposition.symmetry(), decomposition.domain(), Codomain{plan.bond_space},
-                         std::move(keys));
+                         std::move(keys), decomposition.working_precision());
   }();
   for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
   {
@@ -1370,7 +1395,7 @@ auto make_block_singular_values(Decomposition const& decomposition, BlockSvdSele
   }
 
   output_type result(uninitialized, decomposition.symmetry(), Domain{plan.bond_space}, Codomain{plan.bond_space},
-                     std::move(keys));
+                     std::move(keys), decomposition.working_precision());
   for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
   {
     if (!plan.bond_coordinates[sector]) continue;

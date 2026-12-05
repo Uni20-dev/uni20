@@ -112,7 +112,7 @@ KernelAttempt try_kernel(CusolverBackend, lu_solve_op op, A& a, P& pivots, B& b,
   if (&bb != &ab) ar.emplace(ab.read_synchronized_with(stream));
   auto* ap = (ar ? ar->data() : bw.data()) + lhs->data.element_offset();
   SolverMatrix factors(*lhs, ap, stream);
-  SolverMatrix solution(*rhs, bw.data() + rhs->data.element_offset(), stream);
+  SolverMatrix solution(*rhs, bw.data() + rhs->data.element_offset(), stream, factors);
   auto* bp = solution.data();
   if (execution.inspect(bp, rhs->rows, rhs->columns, solution.ld()).nonfinite)
     info = {.status = SolveStatus::nonfinite_input};

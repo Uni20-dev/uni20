@@ -1,5 +1,7 @@
 #include "execution.hpp"
 
+#include <uni20/backend/cuda/cuda_error.hpp>
+
 #include <memory>
 #include <numeric>
 #include <stdexcept>
@@ -36,6 +38,7 @@ detail::NativeHandle::NativeHandle(int device) : device_(device)
 
 detail::NativeHandle::~NativeHandle()
 {
+  if (cuda::detail::fatal_error_latched(device_.device())) return;
   auto const status = cutensornetDestroy(handle_);
   CHECK(status == CUTENSORNET_STATUS_SUCCESS, "cutensornetDestroy", static_cast<int>(status));
 }
@@ -65,9 +68,11 @@ std::size_t Handle::tensor_storage_bytes(std::span<std::int64_t const> extents, 
   });
 }
 
-HandlePool& handle_pool(cuda::DeviceResources& resources)
-{
-  return resources.provider_resource<HandlePool>(resources.max_cutensornet_handles(),
-                                                 [device = resources.device().ordinal()] { return Handle(device); });
-}
+HandlePool::HandlePool(cuda::DeviceResources& resources)
+    : ResourcePool(resources.max_cutensornet_handles(),
+                   [device = resources.device().ordinal()] { return Handle(device); }),
+      streams_(resources.streams())
+{}
+
+HandlePool& handle_pool(cuda::DeviceResources& resources) { return resources.provider_resource<HandlePool>(resources); }
 } // namespace uni20::cutensornet

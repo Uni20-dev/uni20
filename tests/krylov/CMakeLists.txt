@@ -6,6 +6,7 @@ set(_uni20_krylov_test_sources
     test_dense_subspace.cpp
     test_known_matrices.cpp
     test_krylov_exponential.cpp
+    test_early_convergence.cpp
     test_gmres.cpp
     test_gmres_diagnostics.cpp
     test_gmres_refinement.cpp

@@ -135,7 +135,10 @@ Diagnostics follow the ordinary output-by-reference kernel convention.
 - cuSOLVER uses Xgetrf and Xgetrs for real or complex float32/64 on one CUDA
   device. Preserving solves materialize column-major work on that device.
   Destructive solves accept column-major workspaces with optional column
-  padding. They check both inputs before mutation and return scalar diagnostics
+  padding. When disjoint factors and right-hand sides share an allocation,
+  Xgetrs uses compact device storage for the right-hand side if the two
+  provider arrays would overlap through their column padding.
+  Destructive solves check both inputs before mutation and return scalar diagnostics
   after synchronizing the leased stream. Factors, pivots and solutions stay on the GPU.
 - LAPACK uses `unchecked::getrf`, inspects the provider result and LU pivots,
   then calls `getrs`. Standard real/complex LAPACK types and configured
