@@ -360,7 +360,7 @@ struct HostStorage
 #if UNI20_BACKEND_BLAS || UNI20_HAS_MPLAPACK_MPREAL || UNI20_HAS_MPLAPACK_FLOAT80
                                                        linalg::BlasBackend,
 #endif
-                                                       linalg::CpuReferenceBackend>;
+                                                       linalg::CpuTilingBackend, linalg::CpuReferenceBackend>;
 
     /// \brief Return the default ordered linalg backends for pageable host storage.
     [[nodiscard]] static constexpr auto backend_selector() noexcept -> backend_selector_type
@@ -369,7 +369,7 @@ struct HostStorage
 #if UNI20_BACKEND_BLAS || UNI20_HAS_MPLAPACK_MPREAL || UNI20_HAS_MPLAPACK_FLOAT80
                                    linalg::BlasBackend{},
 #endif
-                                   linalg::CpuReferenceBackend{}};
+                                   linalg::CpuTilingBackend{.use_copy_crossover = true}, linalg::CpuReferenceBackend{}};
     }
 };
 

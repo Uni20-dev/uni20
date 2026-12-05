@@ -23,6 +23,8 @@ Vendor extension targets inherit `uni20_interface_blas`. The BLIS extension
 exports its native headers for both upstream BLIS and AOCL-BLAS. Header, ABI
 and optional-entry-point checks live in `cmake/Uni20BlasExtensions.cmake`.
 
+<a id="host-blas-threading"></a>
+
 ## Host BLAS threading
 
 With a detected vendor extension enabled, native BLAS calls request one thread by default. This lets the scheduler run

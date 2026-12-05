@@ -9,6 +9,10 @@
  *          require finite precision. Owning results record the selected default.
  */
 
+#include <uni20/config.hpp>
+#if UNI20_BACKEND_CUSOLVER
+#include <uni20/linalg/backends/cusolver/nonsymmetric_eigen.hpp>
+#endif
 #include <uni20/linalg/backends/lapack/nonsymmetric_eigen.hpp>
 #include <uni20/linalg/decomposition_precision.hpp>
 #include <uni20/linalg/dispatch.hpp>
@@ -31,7 +35,7 @@ namespace uni20::linalg
 ///      vectors use `uni20::complex<make_real_t<matrix_scalar>>`, even for real input.
 ///      Requested vector output is `n x n`. Work and output storage must not overlap;
 ///      no output is resized.
-/// \note LAPACK convergence failure uses Uni20's error policy; modified workspaces
+/// \note Provider convergence failure uses Uni20's error policy; modified workspaces
 ///       are not rolled back and no partial-result API is provided.
 /// \note `compute_right_vectors`: If false, vector elements are unchanged and their dimensions
 ///       are ignored; a tensor of a supported type is still required.
