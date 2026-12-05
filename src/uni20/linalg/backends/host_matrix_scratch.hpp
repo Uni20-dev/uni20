@@ -5,8 +5,10 @@
  * \brief Compact column-major scratch for host provider layout repair.
  */
 
+#include <uni20/backend/blas/blas_int.hpp>
 #include <uni20/linalg/backends/cpu/copy.hpp>
 #include <uni20/mdspan/mdspan.hpp>
+#include <uni20/mdspan/mdspec.hpp>
 #include <uni20/storage/host_storage.hpp>
 
 #include <cstddef>
@@ -18,18 +20,30 @@ using ScratchExtents =
     dextents<std::conditional_t<std::is_signed_v<typename Matrix::index_type>, std::ptrdiff_t, std::size_t>, 2>;
 
 // Charge a compact allocation without overflowing either the product or the running total.
-template <class Matrix> bool charge(Matrix const& matrix, std::size_t& remaining)
+template <class Matrix> KernelAttempt admit_matrix(Matrix const& matrix, std::size_t& remaining)
 {
+  if (!matrix.mapping().is_unique()) return KernelAttempt::unsupported_layout;
+  if (!::uni20::blas::is_valid_blas_int(::uni20::blas::try_blas_int(matrix.extent(0))) ||
+      !::uni20::blas::is_valid_blas_int(::uni20::blas::try_blas_int(matrix.extent(1))))
+    return KernelAttempt::unsupported_shape;
   auto const rows = static_cast<std::size_t>(matrix.extent(0));
   auto const cols = static_cast<std::size_t>(matrix.extent(1));
-  if (rows && cols > remaining / sizeof(typename Matrix::value_type) / rows) return false;
+  if (rows && cols > remaining / sizeof(typename Matrix::value_type) / rows)
+    return KernelAttempt::scratch_limit_exceeded;
   remaining -= rows * cols * sizeof(typename Matrix::value_type);
-  return true;
+  return KernelAttempt::success;
 }
 
 template <class Matrix> auto compact_mapping(Matrix const& matrix)
 {
   return layout_left::mapping<ScratchExtents<Matrix>>(ScratchExtents<Matrix>(matrix.extent(0), matrix.extent(1)));
+}
+
+template <class Matrix> auto compact_descriptor(Matrix const& matrix)
+{
+  using Scalar = typename Matrix::value_type;
+  using Probe = mdspec<Scalar, ScratchExtents<Matrix>, layout_left, default_accessor<Scalar>, std::nullptr_t>;
+  return Probe(nullptr, compact_mapping(matrix), {});
 }
 
 // Scratch is allocated only after the complete operation plan has passed its provider probe and budget.

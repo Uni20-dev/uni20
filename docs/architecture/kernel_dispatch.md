@@ -683,6 +683,19 @@ transfer, and the gather/scatter directions from the executed plan. If the stage
 operands exceed the per-call scratch cap, the kernel returns `scratch_limit_exceeded`
 before allocating or touching elements.
 
+Destructive host QR tries LAPACK followed by `LayoutRepair<LapackBackend>`.
+LAPACK accepts column-major workspace, including supported padded and singleton
+views. For a unique row-major or general-stride workspace that LAPACK declines,
+repair validates its prospective compact mapping and gathers that workspace.
+The LAPACK QR implementation writes Q and R through their existing accessors.
+On success, repair copies every logical workspace element back, including the
+trailing columns of a wide matrix. Gaps and padding are outside the copy. The
+cap covers the extra matrix only. LAPACK's ordinary algorithm workspace has
+its existing lifetime. QR has no GEMM-style cost floor because this repair
+provides a factorization for a layout that otherwise exhausts native host dispatch.
+The preserving `qr(input)` overload already constructs a column-major work
+matrix and uses direct LAPACK.
+
 ## Diagnostics
 
 Backends and operation tags provide static names so diagnostics can report the ordered
