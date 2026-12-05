@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Uni20 try_kernel declarations for duplicated static eligibility."""
+"""Check Uni20 kernel execution declarations for duplicated static eligibility."""
 
 from pathlib import Path
 import re
@@ -9,7 +9,7 @@ import subprocess
 # Work on declarations in tracked C++ sources, without requiring a configured
 # build (the device and multiprecision providers may all be disabled locally).
 TRIVIA = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|(?<!\w)'(?:\\.|[^'\\\n])*'""", re.DOTALL)
-DECL = re.compile(r"\b(?:KernelAttempt|auto)\s+try_kernel\s*\(")
+DECL = re.compile(r"\b(?:KernelAttempt|auto|typename\s+\w+::result_type)\s+(?:try_kernel|prepare_kernel)\s*\(")
 MARKER = re.compile(r"^\s*// Overload resolution:\s*\S")
 CPP = {".h", ".hpp", ".cuh", ".cpp", ".cc", ".cu"}
 REQUIRES_EXPR = re.compile(r"\brequires\s*(?:\([^{};]*\)\s*)?\{(?:[^{}]|\{[^{}]*\})*\}")
@@ -49,7 +49,7 @@ def constrained_parameters(parameters, value_types):
 
 
 def violations(source, value_types):
-    if "try_kernel" not in source:
+    if "try_kernel" not in source and "prepare_kernel" not in source:
         return
     code = TRIVIA.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), source)
     for decl in DECL.finditer(code):

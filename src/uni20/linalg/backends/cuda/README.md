@@ -80,11 +80,11 @@ overflows or underflows.
 Full tensor-valued `sum`, `norm`, and `inner_product` use the same block partials.
 The final block writes the scalar on the input device. An empty input gives zero
 and a rank-zero input contributes its one value. A rank-zero sum copies the
-scalar bit for bit, using the destination view's logical origin. Async
-device-result reductions acquire the execution stream through the scheduler.
-This includes copying the input when the reduction axis list is empty and
-filling each surviving slice with zero when a reduced extent is zero.
-An empty output needs no stream.
+scalar bit for bit, using the destination view's logical origin. Direct and
+async device-result reductions share the same prepared kernel. A rank-zero
+sum and a sum over no axes use the device-copy path. A sum over a zero extent
+uses the constant-fill transform for the surviving slices. Each path acquires
+one execution stream through admission. An empty output needs no stream.
 
 For a partial `sum(input, axes...)`, one block computes each output element
 directly on the device. Threads traverse the reduced axes in a fixed order and
@@ -96,9 +96,8 @@ The same planner drives full `sum_host` for real and complex elements and
 `maximum_host` for real elements. The blocks combine their partials in a fixed
 order, and only the final reduction result is copied to host memory. The
 largest entry uses signed order and propagates NaNs. Both paths accept the
-positive-strided mappings of paired-axis diagonal views. The async sum in
-`reduction_task.hpp` awaits the execution stream and uses it for workspace
-allocation and the scalar transfer.
+positive-strided mappings of paired-axis diagonal views. A prepared reduction requests the operand stream and uses it for workspace
+allocation, the kernels and the scalar transfer.
 
 Copy is the first one-input overwrite instantiation. `conjugate_inplace_op` is
 the first zero-input update instantiation: it reads and writes each output

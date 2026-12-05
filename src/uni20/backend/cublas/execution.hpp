@@ -19,10 +19,13 @@ namespace uni20::cuda
 class DeviceResources;
 }
 
+namespace uni20::cuda::detail
+{
+template <class Pool, class Slot> class ExecutionAcquireAwaiter;
+}
+
 namespace uni20::cublas
 {
-
-class ExecutionAcquireAwaiter;
 
 /// \brief One expensive reusable cuBLAS handle and its handle-local state.
 class HandleSlot {
@@ -86,7 +89,6 @@ class ExecutionLease {
     cuda::Stream stream_;
 
     friend class ExecutionPool;
-    friend class ExecutionAcquireAwaiter;
 };
 
 /// \brief Device-local cuBLAS handle pool combined with a shared idle-stream pool.
@@ -123,10 +125,11 @@ class ExecutionPool {
   private:
     [[nodiscard]] ExecutionLease make_lease(cuda::ResourceLease<HandleSlot> handle, cuda::Stream stream);
 
+    friend class cuda::detail::ExecutionAcquireAwaiter<ExecutionPool, HandleSlot>;
+
     cuda::StreamPool* streams_;
     cuda::ResourcePool<HandleSlot> handles_;
 
-    friend class ExecutionAcquireAwaiter;
 };
 
 /// \brief Return the lazily constructed cuBLAS execution pool for one CUDA device.

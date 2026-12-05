@@ -132,22 +132,6 @@ auto execute_norm(uni20::cublas::ExecutionLease& execution, InputMdspec const& i
   return result;
 }
 
-template <class Scalar, class InputMdspec>
-KernelAttempt try_norm(uni20::make_real_t<Scalar>& output, InputMdspec const& input)
-{
-  int count = 0;
-  auto const attempt = prepare_norm(input, count);
-  if (!kernel_attempt_succeeded(attempt)) return attempt;
-  if (count == 0)
-    output = {};
-  else
-  {
-    auto execution = uni20::cublas::execution_pool(input.data_descriptor().buffer().resources()).acquire();
-    output = execute_norm(execution, input, count);
-  }
-  return KernelAttempt::success;
-}
-
 } // namespace detail::cublas_backend
 
 /// \brief Report cuBLAS eligibility for a full CUDA inner product returning a host scalar.
@@ -167,20 +151,22 @@ consteval auto kernel_accepts_types(CublasBackend const&, inner_product_op const
 }
 
 /// \brief Compute a full CUDA inner product through cuBLAS.
-template <class Output, class LhsMdspec, class RhsMdspec>
-KernelAttempt try_kernel(CublasBackend, inner_product_op const&, Output& output, LhsMdspec& lhs, RhsMdspec& rhs)
+template <class Admission, class Output, class LhsMdspec, class RhsMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CublasBackend, inner_product_op const&,
+                                               Output& output, LhsMdspec& lhs, RhsMdspec& rhs)
 {
   int count = 0;
   auto const attempt = detail::cublas_backend::prepare_inner_product(lhs, rhs, count);
-  if (!kernel_attempt_succeeded(attempt)) return attempt;
+  if (!kernel_attempt_succeeded(attempt)) return admission.complete(attempt);
   if (count == 0)
-    output = {};
-  else
   {
-    auto execution = uni20::cublas::execution_pool(lhs.data_descriptor().buffer().resources()).acquire();
-    output = detail::cublas_backend::execute_inner_product(execution, lhs, rhs, count);
+    output = {};
+    return admission.complete(KernelAttempt::success);
   }
-  return KernelAttempt::success;
+  return admission(uni20::cublas::execution_pool(lhs.data_descriptor().buffer().resources()),
+                   [&output, lhs, rhs, count](auto& execution) {
+                     output = detail::cublas_backend::execute_inner_product(execution, lhs, rhs, count);
+                   });
 }
 
 /// \brief Report cuBLAS eligibility for a full CUDA norm returning a host scalar.
@@ -196,11 +182,22 @@ consteval auto kernel_accepts_types(CublasBackend const&, norm_op const&, Output
 }
 
 /// \brief Compute a full CUDA Euclidean norm through cuBLAS.
-template <class Output, class InputMdspec>
-KernelAttempt try_kernel(CublasBackend, norm_op const&, Output& output, InputMdspec& input)
+template <class Admission, class Output, class InputMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CublasBackend, norm_op const&, Output& output,
+                                               InputMdspec& input)
 {
-  using scalar_type = typename std::remove_cvref_t<InputMdspec>::value_type;
-  return detail::cublas_backend::try_norm<scalar_type>(output, input);
+  int count = 0;
+  auto attempt = detail::cublas_backend::prepare_norm(input, count);
+  if (!kernel_attempt_succeeded(attempt)) return admission.complete(attempt);
+  if (count == 0)
+  {
+    output = {};
+    return admission.complete(KernelAttempt::success);
+  }
+  return admission(uni20::cublas::execution_pool(input.data_descriptor().buffer().resources()),
+                   [&output, input, count](auto& execution) {
+                     output = detail::cublas_backend::execute_norm(execution, input, count);
+                   });
 }
 
 } // namespace uni20::linalg

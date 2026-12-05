@@ -85,7 +85,8 @@ void fill(View output, Identity leaf, Transform transform, std::uint64_t origin 
   plan.output_offset = descriptor.element_offset();
   plan.has_work = true;
   plan.attempt = linalg::KernelAttempt::success;
-  backend::execute_overwrite_transform(plan, [&](auto* storage, auto const&, cudaStream_t stream, int device) {
+  auto lease = plan.output_buffer->resources().streams().acquire();
+  backend::execute_overwrite_transform(plan, lease, [&](auto* storage, auto const&, cudaStream_t stream, int device) {
     backend::enqueue_random_fill(storage, leaf, transform, origin, plan.elementwise_plan, stream, device);
   });
 }

@@ -18,7 +18,6 @@
 #include <uni20/linalg/async/dispatch.hpp>
 #if UNI20_BACKEND_CUDA
 #include <uni20/linalg/async/detail/cuda_output.hpp>
-#include <uni20/linalg/backends/cuda/matrix_norm_task.hpp>
 #endif
 
 #include <memory>

@@ -188,50 +188,36 @@ Scalar reference_sum_of_plan(LoweredStridedElementwisePlan<1, reduction_maximum_
     return real;
 }
 
-template <class Scalar, class InputMdspec> KernelAttempt try_reference_sum(Scalar& output, InputMdspec const& input)
+template <class Admission, class Op, class Output, class Input>
+auto admit_unary_reduction(Admission admission, Op, Output& output, Input const& input) ->
+    typename Admission::result_type
 {
+  using Scalar = typename Input::value_type;
   LoweredStridedElementwisePlan<1, reduction_maximum_rank> plan;
-  if (!try_lower_unary_reduction(input, plan)) return KernelAttempt::unsupported_layout;
+  if (!try_lower_unary_reduction(input, plan)) return admission.complete(KernelAttempt::unsupported_layout);
+  if constexpr (std::same_as<Op, maximum_op>) ERROR_IF(plan.element_count() == 0, "maximum requires a nonempty tensor");
   if (plan.element_count() == 0)
   {
-    output = Scalar{};
-    return KernelAttempt::success;
-  }
-  auto stream = input.data_descriptor().buffer().resources().streams().acquire();
-  output = reference_sum_of_plan<Scalar>(plan, input, stream);
-  return KernelAttempt::success;
-}
-
-template <class Scalar, class InputMdspec> KernelAttempt try_reference_maximum(Scalar& output, InputMdspec const& input)
-{
-  LoweredStridedElementwisePlan<1, reduction_maximum_rank> plan;
-  if (!try_lower_unary_reduction(input, plan)) return KernelAttempt::unsupported_layout;
-  ERROR_IF(plan.element_count() == 0, "maximum requires a nonempty tensor");
-  auto stream = input.data_descriptor().buffer().resources().streams().acquire();
-  auto const partial = reduce_unary_plan<MaximumPartial, Scalar>(
-      plan, input, stream,
-      [](auto data, auto const& kernel_plan, auto partials, auto stream, int device) {
-        enqueue_maximum_partials(data, kernel_plan, partials, stream, device);
-      },
-      enqueue_maximum_combine);
-  output = static_cast<Scalar>(partial.value);
-  return KernelAttempt::success;
-}
-
-/// \brief Compute a Euclidean norm over any positive-strided layout.
-template <class Scalar, class InputMdspec>
-KernelAttempt try_reference_norm(uni20::make_real_t<Scalar>& output, InputMdspec const& input)
-{
-  LoweredStridedElementwisePlan<1, reduction_maximum_rank> plan;
-  if (!try_lower_unary_reduction(input, plan)) return KernelAttempt::unsupported_layout;
-  if (plan.element_count() == 0)
     output = {};
-  else
-  {
-    auto stream = input.data_descriptor().buffer().resources().streams().acquire();
-    output = reference_norm_of_plan<Scalar>(plan, input, stream);
+    return admission.complete(KernelAttempt::success);
   }
-  return KernelAttempt::success;
+  auto& pool = input.data_descriptor().buffer().resources().streams();
+  return admission(pool, [plan = std::move(plan), input, &output](auto& stream) {
+    if constexpr (std::same_as<Op, norm_op>)
+      output = reference_norm_of_plan<Scalar>(plan, input, stream);
+    else if constexpr (std::same_as<Op, maximum_op>)
+    {
+      auto const partial = reduce_unary_plan<MaximumPartial, Scalar>(
+          plan, input, stream,
+          [](auto data, auto const& kernel_plan, auto partials, auto stream, int device) {
+            enqueue_maximum_partials(data, kernel_plan, partials, stream, device);
+          },
+          enqueue_maximum_combine);
+      output = static_cast<Scalar>(partial.value);
+    }
+    else
+      output = reference_sum_of_plan<Scalar>(plan, input, stream);
+  });
 }
 
 /// \brief Compute `sum(conj(lhs) * rhs)` over a lowered plan of both mappings.
@@ -378,11 +364,9 @@ template <class S, std::size_t Capacity> struct PartialSumJob : ReferenceJob
     PartialSumPlan<Capacity> plan{};
     cuda::CudaBufferView<S const> input{};
     cuda::CudaBufferView<S> output{};
-    std::optional<FillJob<S>> zero_fill{};
 
     void submit(cuda::Stream const& stream) const
     {
-      if (zero_fill) return zero_fill->submit(stream);
       using R = make_real_t<S>;
       cuda::ScopedDevice guard(stream.device());
       auto write = output.buffer().write_synchronized_with(stream);
@@ -405,25 +389,13 @@ template <class S, std::size_t Capacity> struct PartialSumJob : ReferenceJob
 };
 
 template <class O, class A, std::size_t N, std::size_t K>
-auto prepare_partial_sum(sum_reduction_op<N, K> const& op, O& out, A& in)
+auto prepare_nonempty_partial_sum(sum_reduction_op<N, K> const& op, O& out, A& in)
 {
   using S = typename A::value_type;
   constexpr auto capacity =
       std::max(N - K, K) <= reduction_maximum_rank ? reduction_maximum_rank : partial_sum_maximum_rank;
   using Job = PartialSumJob<S, capacity>;
-  for (std::size_t i = 0; i < N - K; ++i)
-    if (out.extent(i) != in.extent(op.axes.surviving[i])) return Job{{KernelAttempt::unsupported_shape}};
-  if (out.empty()) return Job{};
-  if (in.data_descriptor() && in.data_descriptor().buffer().device() != out.data_descriptor().buffer().device())
-    return Job{{KernelAttempt::incompatible_devices}};
   Job job;
-  if (in.empty())
-  {
-    job.zero_fill.emplace(prepare_fill_job(out, S{}));
-    job.resources = job.zero_fill->resources;
-    job.attempt = job.zero_fill->attempt;
-    return job;
-  }
   uni20::detail::validate_cuda_descriptor_range(in);
   uni20::detail::validate_cuda_descriptor_range(out);
   if (!out.mapping().is_unique()) return Job{{KernelAttempt::unsupported_layout}};
@@ -465,21 +437,23 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, inner_product_o
 ///          the operands, and any element count. Results are bitwise
 ///          reproducible for the same input, shape and kind of device.
 ///          Declines operands on different devices.
-template <class Output, class LhsMdspec, class RhsMdspec>
-KernelAttempt try_kernel(CudaReferenceBackend, inner_product_op const&, Output& output, LhsMdspec& lhs, RhsMdspec& rhs)
+template <class Admission, class Output, class LhsMdspec, class RhsMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend, inner_product_op const&,
+                                               Output& output, LhsMdspec& lhs, RhsMdspec& rhs)
 {
   namespace ref = detail::cuda_reference;
   ref::LoweredStridedElementwisePlan<2, ref::reduction_maximum_rank> plan;
   auto const attempt = ref::prepare_inner_product(lhs, rhs, plan);
-  if (!kernel_attempt_succeeded(attempt)) return attempt;
-  if (plan.element_count() == 0)
-    output = {};
-  else
+  if (!kernel_attempt_succeeded(attempt)) return admission.complete(attempt);
+  if (!plan.element_count())
   {
-    auto stream = lhs.data_descriptor().buffer().resources().streams().acquire();
-    output = ref::reference_inner_product_of_plan<Output>(plan, lhs, rhs, stream);
+    output = {};
+    return admission.complete(KernelAttempt::success);
   }
-  return KernelAttempt::success;
+  auto& pool = lhs.data_descriptor().buffer().resources().streams();
+  return admission(pool, [plan = std::move(plan), lhs, rhs, &output](auto& stream) {
+    output = ref::reference_inner_product_of_plan<Output>(plan, lhs, rhs, stream);
+  });
 }
 
 /// \brief Report reference eligibility for full CUDA norms with host or device scalar output.
@@ -500,11 +474,11 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, norm_op const&,
 /// \details Accepts any positive-strided layout and any element count. Results
 ///          are bitwise reproducible for the same input, shape and kind of
 ///          device.
-template <class Output, class InputMdspec>
-KernelAttempt try_kernel(CudaReferenceBackend, norm_op const&, Output& output, InputMdspec& input)
+template <class Admission, class Output, class InputMdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend, norm_op const&,
+                                               Output& output, InputMdspec& input)
 {
-  using scalar_type = typename std::remove_cvref_t<InputMdspec>::value_type;
-  return detail::cuda_reference::try_reference_norm<scalar_type>(output, input);
+  return detail::cuda_reference::admit_unary_reduction(admission, norm_op{}, output, input);
 }
 
 /// \brief Report eligibility for a full CUDA sum returning a host scalar.
@@ -516,12 +490,13 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, sum_reduction_o
 
 /// \brief Return a strided CUDA sum as a host scalar.
 /// \details Each component uses Neumaier compensation in double precision throughout the fixed reduction tree.
-template <class Scalar, class Input, std::size_t Rank>
-KernelAttempt try_kernel(CudaReferenceBackend, sum_reduction_op<Rank, Rank> const& operation, Scalar& output,
-                         Input& input)
+template <class Admission, class Scalar, class Input, std::size_t Rank>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend,
+                                               sum_reduction_op<Rank, Rank> const& operation, Scalar& output,
+                                               Input& input)
 {
   CHECK(reduction_axes_are_valid(operation.axes));
-  return detail::cuda_reference::try_reference_sum(output, input);
+  return detail::cuda_reference::admit_unary_reduction(admission, operation, output, input);
 }
 
 /// \brief Report eligibility for a signed CUDA maximum returning a host scalar.
@@ -532,27 +507,30 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, maximum_op cons
 }
 
 /// \brief Return the largest real entry of a strided CUDA buffer.
-template <class Scalar, class Input>
-KernelAttempt try_kernel(CudaReferenceBackend, maximum_op const&, Scalar& output, Input& input)
+template <class Admission, class Scalar, class Input>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend, maximum_op const&,
+                                               Scalar& output, Input& input)
 {
-  return detail::cuda_reference::try_reference_maximum(output, input);
+  return detail::cuda_reference::admit_unary_reduction(admission, maximum_op{}, output, input);
 }
 
 // Overload resolution: distinguish a device destination from the host scalar result.
-template <MutableRankedMdspecLike<0> O, class A>
-KernelAttempt try_kernel(CudaReferenceBackend, norm_op const&, O& out, A& input)
+template <class Admission, MutableRankedMdspecLike<0> O, class A>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend, norm_op const&, O& out,
+                                               A& input)
 {
   namespace ref = detail::cuda_reference;
-  return ref::run_reference(ref::prepare_device_reduction<ref::NormPartial>(out, input));
+  return ref::admit_reference(admission, ref::prepare_device_reduction<ref::NormPartial>(out, input));
 }
 
 // Overload resolution: distinguish a device destination from the host scalar result.
-template <MutableRankedMdspecLike<0> O, class A, class B>
-KernelAttempt try_kernel(CudaReferenceBackend, inner_product_op const&, O& out, A& a, B& b)
+template <class Admission, MutableRankedMdspecLike<0> O, class A, class B>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend, inner_product_op const&,
+                                               O& out, A& a, B& b)
 {
   CHECK(a.extents() == b.extents(), "inner product requires matching shapes");
   namespace ref = detail::cuda_reference;
-  return ref::run_reference(ref::prepare_device_reduction<ref::InnerProductPartial>(out, a, b));
+  return ref::admit_reference(admission, ref::prepare_device_reduction<ref::InnerProductPartial>(out, a, b));
 }
 
 template <class O, class A, std::size_t N>
@@ -564,20 +542,21 @@ consteval auto kernel_accepts_types(CudaReferenceBackend, sum_reduction_op<N, N>
 }
 
 // Overload resolution: distinguish a device destination from the host scalar result.
-template <MutableRankedMdspecLike<0> O, class A, std::size_t N>
-KernelAttempt try_kernel(CudaReferenceBackend, sum_reduction_op<N, N> const& op, O& out, A& input)
+template <class Admission, MutableRankedMdspecLike<0> O, class A, std::size_t N>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend,
+                                               sum_reduction_op<N, N> const& op, O& out, A& input)
 {
   CHECK(reduction_axes_are_valid(op.axes));
   namespace ref = detail::cuda_reference;
   if constexpr (N == 0)
   {
     auto dest = ref::forward_scalar_mdspec(out);
-    return try_kernel(CudaReferenceBackend{}, copy_op{}, dest, input);
+    return prepare_kernel(admission, CudaReferenceBackend{}, copy_op{}, dest, input);
   }
   else
   {
     using Partial = ref::SumPartial<ref::reduction_components<typename A::value_type>>;
-    return ref::run_reference(ref::prepare_device_reduction<Partial>(out, input));
+    return ref::admit_reference(admission, ref::prepare_device_reduction<Partial>(out, input));
   }
 }
 
@@ -591,15 +570,24 @@ consteval auto kernel_accepts_types(CudaReferenceBackend, sum_reduction_op<N, K>
 }
 
 // Overload resolution: partial and full sums have different output ranks.
-template <class O, class A, std::size_t N, std::size_t K>
+template <class Admission, class O, class A, std::size_t N, std::size_t K>
   requires(K < N)
-KernelAttempt try_kernel(CudaReferenceBackend backend, sum_reduction_op<N, K> const& op, O& out, A& in)
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend backend,
+                                               sum_reduction_op<N, K> const& op, O& out, A& in)
 {
   CHECK(reduction_axes_are_valid(op.axes));
-  namespace ref = detail::cuda_reference;
   if constexpr (K == 0)
-    return try_kernel(backend, copy_op{}, out, in);
+    return prepare_kernel(admission, backend, copy_op{}, out, in);
   else
-    return ref::run_reference(ref::prepare_partial_sum(op, out, in));
+  {
+    for (std::size_t i = 0; i < N - K; ++i)
+      if (out.extent(i) != in.extent(op.axes.surviving[i])) return admission.complete(KernelAttempt::unsupported_shape);
+    if (out.empty()) return admission.complete(KernelAttempt::success);
+    if (in.data_descriptor() && in.data_descriptor().buffer().device() != out.data_descriptor().buffer().device())
+      return admission.complete(KernelAttempt::incompatible_devices);
+    if (in.empty()) return prepare_kernel(admission, backend, transform_op{constant{typename A::value_type{}}}, out);
+    namespace ref = detail::cuda_reference;
+    return ref::admit_reference(admission, ref::prepare_nonempty_partial_sum(op, out, in));
+  }
 }
 } // namespace uni20::linalg

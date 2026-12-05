@@ -8,12 +8,12 @@ namespace detail::cusolver_backend
 {
 
 template <CusolverScalar Scalar>
-void execute_syevdx(MatrixDescriptor<Scalar> const& matrix, MatrixDescriptor<Scalar> const& vectors,
-                    cuda::CudaBufferView<make_real_t<Scalar>> values, selected_self_adjoint_eigh_op const& op)
+void execute_syevdx(cusolver::ExecutionLease& execution, MatrixDescriptor<Scalar> const& matrix,
+                    MatrixDescriptor<Scalar> const& vectors, cuda::CudaBufferView<make_real_t<Scalar>> values,
+                    selected_self_adjoint_eigh_op const& op)
 {
   auto& resources = matrix.data.buffer().resources();
   auto const device = resources.device().ordinal();
-  auto execution = cusolver::execution_pool(resources).acquire();
   cuda::ScopedDevice device_guard(device);
   auto handle = execution.handle().native_handle();
   auto const job = CUSOLVER_EIG_MODE_VECTOR;
@@ -90,9 +90,10 @@ consteval auto kernel_accepts_types(CusolverBackend const&, selected_self_adjoin
 }
 
 /// \brief Compute compact selected eigenpairs on the operand device.
-template <class Values, class Vectors, class Matrix>
-KernelAttempt try_kernel(CusolverBackend, selected_self_adjoint_eigh_op const& op, Values& values, Vectors& vectors,
-                         Matrix& matrix)
+template <class Admission, class Values, class Vectors, class Matrix>
+typename Admission::result_type prepare_kernel(Admission admission, CusolverBackend,
+                                               selected_self_adjoint_eigh_op const& op, Values& values,
+                                               Vectors& vectors, Matrix& matrix)
 {
   using namespace detail::cusolver_backend;
   auto const n = static_cast<std::size_t>(matrix.extent(0));
@@ -103,26 +104,27 @@ KernelAttempt try_kernel(CusolverBackend, selected_self_adjoint_eigh_op const& o
   CHECK(std::cmp_equal(values.extent(0), count));
   CHECK(std::cmp_equal(vectors.extent(0), n));
   CHECK(std::cmp_equal(vectors.extent(1), count));
-  if (count == 0) return KernelAttempt::success;
+  if (count == 0) return admission.complete(KernelAttempt::success);
 
   auto a = try_matrix_descriptor(matrix);
   auto z = try_matrix_descriptor(vectors);
-  if (!a || !z || (count > 1 && values.stride(0) != 1)) return KernelAttempt::unsupported_layout;
+  if (!a || !z || (count > 1 && values.stride(0) != 1)) return admission.complete(KernelAttempt::unsupported_layout);
   auto w = values.data_descriptor();
   auto& matrix_buffer = a->data.buffer();
   auto& vector_buffer = z->data.buffer();
   auto& value_buffer = w.buffer();
   auto const device = matrix_buffer.device().ordinal();
   if (vector_buffer.device().ordinal() != device || value_buffer.device().ordinal() != device)
-    return KernelAttempt::incompatible_devices;
+    return admission.complete(KernelAttempt::incompatible_devices);
   CHECK(std::addressof(matrix_buffer) != std::addressof(vector_buffer) &&
             std::addressof(matrix_buffer) != static_cast<void const*>(std::addressof(value_buffer)) &&
             std::addressof(vector_buffer) != static_cast<void const*>(std::addressof(value_buffer)),
         "cuSOLVER syevdx needs distinct buffers");
   require_descriptor_range(z->data, required_elements(*z));
   require_descriptor_range(w, count);
-  execute_syevdx(*a, *z, w, op);
-  return KernelAttempt::success;
+  return admission(
+      cusolver::execution_pool(matrix_buffer.resources()),
+      [matrix = *a, vectors = *z, w, op](auto& execution) { execute_syevdx(execution, matrix, vectors, w, op); });
 }
 
 } // namespace uni20::linalg

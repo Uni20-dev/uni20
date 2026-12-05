@@ -27,6 +27,13 @@ class KernelConstraints(unittest.TestCase):
         self.assertEqual(findings("template<class T>\nauto try_kernel(B, T) -> KernelAttempt\n  requires Good<T>;"), [2])
         self.assertEqual(findings("KernelAttempt try_kernel(B, std::integral auto x);"), [1])
 
+    def test_prepared_execution_preserves_the_type_gate(self):
+        for declaration in ("typename A::result_type prepare_kernel(A, B, Op, T&);",
+                            "auto prepare_kernel(A, B, Op, T&) -> typename A::result_type;"):
+            with self.subTest(declaration=declaration):
+                self.assertEqual(findings("template <class A, Scalar T>\n" + declaration), [2])
+                self.assertFalse(findings("template <class A, class T>\n" + declaration))
+
     def test_ordinary_parameters_and_value_dependent_body(self):
         self.assertFalse(findings("""
 template <std::size_t N, Mode mode, class T, T value, class... Args>

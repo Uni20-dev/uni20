@@ -5,6 +5,8 @@ linear-algebra operations over `Async<Tensor>` values.
 
 ## Contents
 
+The [CUDA helpers](cuda/) provide execution-lease admission and solver workspace preparation.
+
 - `conjugate_inplace.hpp`: fixed-storage eager conjugation through one writer epoch.
 - `concepts.hpp`: shared async Tensor-output and immediate-or-Async scalar capabilities.
 - `contract.hpp`: fixed-output pairwise contraction with immediate or Async scale values.

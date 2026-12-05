@@ -202,6 +202,38 @@ on the leased stream enqueue device dependencies. An output-preparation task
 acquires its allocation stream after the operand epochs are ready, allocates
 the output, and releases the lease before the execution task requests its own.
 
+### CUDA kernel admission
+
+A single-stream kernel defines an ordinary `prepare_kernel(admission, backend, op, args...)`.
+Lower the operands and check eligibility before taking any resources. For a clean
+decline or an empty result, return `admission.complete(attempt)`. For work,
+give admission the operand's stream pool or its provider execution pool and a
+callable that owns the prepared plan.
+
+```cpp
+auto& streams = plan.output.buffer().resources().streams();
+return admission(streams, [plan = std::move(plan)](cuda::Stream const& stream) {
+  submit(plan, stream);
+});
+```
+
+Direct dispatch acquires the lease inline. Install a CUDA-aware scheduler such as
+`DebugCudaScheduler` or `TbbCudaScheduler` for asynchronous CUDA operations.
+Coroutine dispatch binds a child to the pool's device, suspends until admission and calls the same submitter. cuBLAS and
+cuSOLVER reserve the provider handle before the stream. Inside the submission,
+use the supplied lease for buffer access, workspace allocation and completion
+publication. A final checked scalar or solver-status readback can still wait on
+the device. The caller's epochs retain its operands until the child returns.
+Copy preparation-local data into the callable. A failure during submission
+propagates to the caller and commits the backend choice.
+
+Use a custom task for peer staging, which allocates on the destination device
+and runs two nested copies. Pageable host transfers retain their host-buffer
+lifetime rules. Multi-device operations and cuTensorNet's owner-thread
+submissions have their own scheduling requirements. A host-driven solver that
+reads pivots, convergence, or a spectrum before choosing another operation must
+release any outer execution lease before dispatching a child that needs it.
+
 ## Output Semantics
 
 Async `gemm`, `assign_product`, `add_product`, `solve`, and `solve_inplace`
@@ -273,7 +305,7 @@ the descriptor.
 the wrapper normalizes and validates them before scheduling, then moves the
 fixed-rank descriptor into the coroutine. The coroutine awaits the input,
 derives the required output extents, constructs or resizes an owning output,
-and invokes the synchronous reduction. A mutable async alias is a valid
+and awaits kernel dispatch. A mutable async alias is a valid
 fixed-shape output; the coroutine copies its bound descriptor under the writer
 and writes through that copy. Value-returning sums create a fresh independent
 result epoch, while `sum_host` creates `Async<Element>` and schedules the host
@@ -414,6 +446,6 @@ updates, or produces a differently typed result.
 Keep operation-specific Tensor wrappers explicit because output construction,
 mutation, and multi-output exception routing differ materially between
 algorithms. Once the wrapper has awaited its values and normalized stable mdspec
-operands, use generic `co_dispatch_kernel`. Blocking backends require no
-coroutine wrapper; individual backend/operation pairs add `try_make_kernel_task`
-only when resource admission or execution must suspend.
+operands, use generic `co_dispatch_kernel`. CPU kernels may use their ordinary entry point.
+A single-lease CUDA backend uses prepared admission. A backend that needs a
+different scheduling protocol supplies its own task factory.

@@ -104,13 +104,12 @@ template <class Mdspec>
   }
 }
 
-template <class Scalar> void execute_conjugate_inplace(ConjugatePlan<Scalar> const& plan)
+template <class Scalar> void execute_conjugate_inplace(ConjugatePlan<Scalar> const& plan, cuda::Stream const& stream)
 {
   CHECK(kernel_attempt_succeeded(plan.attempt));
   if (!plan.has_work) return;
   CHECK(plan.buffer != nullptr);
 
-  auto stream = plan.buffer->resources().streams().acquire();
   int const device = plan.buffer->device().ordinal();
   CHECK_EQUAL(stream.device(), device);
   uni20::cuda::ScopedDevice guard(device);
@@ -138,17 +137,6 @@ template <uni20::MutableMdspecLike Mdspec> consteval auto conjugate_acceptance()
     return kernel_types_no;
 }
 
-/// \brief Conjugate a supported CUDA mdspec through one exclusive access.
-template <class Mdspec>
-  requires SupportedConjugateMdspec<Mdspec>
-KernelAttempt conjugate_inplace(Mdspec& mdspec)
-{
-  auto preparation = prepare_conjugate_inplace(mdspec);
-  if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  execute_conjugate_inplace(preparation);
-  return KernelAttempt::success;
-}
-
 } // namespace detail::cuda_reference
 
 /// \brief Report CUDA in-place conjugation eligibility for a normalized mdspec.
@@ -163,10 +151,16 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, conjugate_inpla
 }
 
 /// \brief Perform in-place conjugation on a normalized CUDA mdspec.
-template <class Mdspec>
-KernelAttempt try_kernel(CudaReferenceBackend, conjugate_inplace_op const&, Mdspec& mdspec)
+template <class Admission, class Mdspec>
+typename Admission::result_type prepare_kernel(Admission admission, CudaReferenceBackend, conjugate_inplace_op const&,
+                                               Mdspec& mdspec)
 {
-  return detail::cuda_reference::conjugate_inplace(mdspec);
+  auto plan = detail::cuda_reference::prepare_conjugate_inplace(mdspec);
+  if (!kernel_attempt_succeeded(plan.attempt) || !plan.has_work) return admission.complete(plan.attempt);
+  auto& streams = plan.buffer->resources().streams();
+  return admission(streams, [plan = std::move(plan)](auto const& stream) {
+    detail::cuda_reference::execute_conjugate_inplace(plan, stream);
+  });
 }
 
 } // namespace uni20::linalg

@@ -24,12 +24,11 @@ concept CusolverEighMdspecs =
     RawWritableCudaMdspec<Matrix, typename std::remove_cvref_t<Matrix>::element_type, 2>;
 
 template <CusolverScalar Scalar>
-void execute_syevd(MatrixDescriptor<Scalar> const& matrix, cuda::CudaBufferView<make_real_t<Scalar>> values,
-                   self_adjoint_eigh_op const& op)
+void execute_syevd(cusolver::ExecutionLease& execution, MatrixDescriptor<Scalar> const& matrix,
+                   cuda::CudaBufferView<make_real_t<Scalar>> values, self_adjoint_eigh_op const& op)
 {
   auto& resources = matrix.data.buffer().resources();
   auto const device = resources.device().ordinal();
-  auto execution = cusolver::execution_pool(resources).acquire();
   cuda::ScopedDevice device_guard(device);
   auto handle = execution.handle().native_handle();
   auto const job = op.compute_vectors ? CUSOLVER_EIG_MODE_VECTOR : CUSOLVER_EIG_MODE_NOVECTOR;
@@ -83,27 +82,31 @@ consteval auto kernel_accepts_types(CusolverBackend const&, self_adjoint_eigh_op
 }
 
 /// \brief Compute a self-adjoint eigensystem in column-major CUDA workspace.
-template <class Values, class Matrix>
-KernelAttempt try_kernel(CusolverBackend, self_adjoint_eigh_op const& operation, Values& values, Matrix& matrix)
+template <class Admission, class Values, class Matrix>
+typename Admission::result_type prepare_kernel(Admission admission, CusolverBackend,
+                                               self_adjoint_eigh_op const& operation, Values& values, Matrix& matrix)
 {
-  if (operation.driver != EighDriver::Default) return KernelAttempt::unsupported_instance;
+  if (operation.driver != EighDriver::Default) return admission.complete(KernelAttempt::unsupported_instance);
   using namespace detail::cusolver_backend;
   CHECK_EQUAL(matrix.extent(0), matrix.extent(1));
   CHECK_EQUAL(values.extent(0), matrix.extent(0));
-  if (matrix.extent(0) == 0) return KernelAttempt::success;
+  if (matrix.extent(0) == 0) return admission.complete(KernelAttempt::success);
 
   auto descriptor = try_matrix_descriptor(matrix);
-  if (!descriptor || (values.extent(0) > 1 && values.stride(0) != 1)) return KernelAttempt::unsupported_layout;
+  if (!descriptor || (values.extent(0) > 1 && values.stride(0) != 1))
+    return admission.complete(KernelAttempt::unsupported_layout);
 
   auto values_view = values.data_descriptor();
   auto& matrix_buffer = descriptor->data.buffer();
   if (values_view.buffer().device().ordinal() != matrix_buffer.device().ordinal())
-    return KernelAttempt::incompatible_devices;
+    return admission.complete(KernelAttempt::incompatible_devices);
   CHECK(std::addressof(matrix_buffer) != static_cast<void const*>(std::addressof(values_view.buffer())),
         "cuSOLVER syevd workspace and eigenvalues must use distinct buffers");
   require_descriptor_range(values_view, static_cast<std::size_t>(descriptor->rows));
-  execute_syevd(*descriptor, values_view, operation);
-  return KernelAttempt::success;
+  return admission(cusolver::execution_pool(matrix_buffer.resources()),
+                   [matrix = *descriptor, values_view, operation](auto& execution) {
+                     execute_syevd(execution, matrix, values_view, operation);
+                   });
 }
 
 } // namespace uni20::linalg

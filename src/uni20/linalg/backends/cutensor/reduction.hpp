@@ -131,17 +131,18 @@ consteval auto kernel_accepts_types(CutensorBackend, sum_reduction_op<N, K> cons
   else
     return kernel_types_no;
 }
-template <std::size_t N, std::size_t K, class Out, class In>
-KernelAttempt try_kernel(CutensorBackend, sum_reduction_op<N, K> const& op, Out& out, In& in)
+template <class Admission, std::size_t N, std::size_t K, class Out, class In>
+typename Admission::result_type prepare_kernel(Admission admission, CutensorBackend, sum_reduction_op<N, K> const& op,
+                                               Out& out, In& in)
 {
   using namespace detail::cutensor_backend;
   auto validation = validate_sum(op, out, in);
-  if (validation != KernelAttempt::success) return validation;
-  if constexpr (K == 0) return try_kernel(CudaReferenceBackend{}, copy_op{}, out, in);
+  if (validation != KernelAttempt::success) return admission.complete(validation);
+  if constexpr (K == 0) return prepare_kernel(admission, CudaReferenceBackend{}, copy_op{}, out, in);
   SumSubmission<typename Out::value_type> job{out.data_descriptor(), in.data_descriptor()};
   auto result = prepare(job, op, out, in);
-  if (result == KernelAttempt::success && job.has_work())
-    submit(job, job.output.buffer().resources().streams().acquire());
-  return result;
+  if (result != KernelAttempt::success || !job.has_work()) return admission.complete(result);
+  auto& streams = job.output.buffer().resources().streams();
+  return admission(streams, [job = std::move(job)](auto const& stream) { submit(job, stream); });
 }
 } // namespace uni20::linalg

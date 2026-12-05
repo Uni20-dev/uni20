@@ -309,12 +309,13 @@ admitted type domain.
 
 #### Expressing the accepted type domain
 
-Put static eligibility in `kernel_accepts_types`. Once the probe admits the
-argument types, `try_kernel` can use ordinary template parameters. A `maybe`
+Put static eligibility in `kernel_accepts_types`. Both synchronous and coroutine
+dispatch check it before invoking a backend. An implementation of `try_kernel`
+or `prepare_kernel` can therefore use ordinary template parameters. A `maybe`
 implementation can still decline on instance properties such as strides or
-device placement. If multiple execution overloads match the admitted call,
-retain the constraint that selects the implementation and identify the
-distinction in a `// Overload resolution:` comment before its declaration.
+device placement. When the execution overloads need a constraint to distinguish
+them, identify the distinction in a `// Overload resolution:` comment before
+the declaration.
 Run `python3 scripts/check-kernel-constraints.py` from the repository root
 to check these declarations.
 
@@ -394,6 +395,17 @@ separate recoverable status output: for example, `linear_solve_op` writes
 singular matrix. The backend handled the operation, and dispatch must not retry
 another backend on the overwritten workspaces. See [square linear
 solves](../linalg/linear_solve.md) for that operation's numerical contract.
+
+### Prepared CUDA kernels
+
+A CUDA backend can implement `prepare_kernel(admission, backend, op, args...)`
+once for both dispatch entry points. After validation, it either returns
+`admission.complete(attempt)` or supplies an execution pool and a callable that
+submits with the acquired lease. The ordinary adapter returns a `KernelAttempt`.
+The coroutine adapter returns a `KernelTaskAttempt<CudaTask>`. Both use the same
+type gate, lowering, submission body and completion rules. The pool identifies
+the device and whether the operation needs a stream or a paired provider handle
+and stream. See [CUDA kernel admission](../async/kernel_authoring.md#cuda-kernel-admission).
 
 ### Optional coroutine attempt
 

@@ -64,18 +64,19 @@ template <CusolverQrMatrix A> consteval auto kernel_accepts_types(CusolverBacken
   return kernel_types_maybe;
 }
 
-template <class A> KernelAttempt try_kernel(CusolverBackend, orthonormal_basis_op, A& work)
+template <class Admission, class A>
+typename Admission::result_type prepare_kernel(Admission admission, CusolverBackend, orthonormal_basis_op, A& work)
 {
   using namespace detail::cusolver_backend;
-  if (work.extent(0) < work.extent(1)) return KernelAttempt::unsupported_shape;
-  if (work.extent(1) == 0) return KernelAttempt::success;
+  if (work.extent(0) < work.extent(1)) return admission.complete(KernelAttempt::unsupported_shape);
+  if (work.extent(1) == 0) return admission.complete(KernelAttempt::success);
   auto a = try_matrix_descriptor(work);
-  if (!a) return KernelAttempt::unsupported_layout;
-  auto execution = cusolver::execution_pool(a->data.buffer().resources()).acquire();
-  auto access = a->data.buffer().write_synchronized_with(execution.stream());
-  form_q(*a, execution, offset_pointer(access.data(), a->data.element_offset()), [](auto*, int) {}, [](auto*, int) {});
-  access.release_after_synchronization();
-  return KernelAttempt::success;
+  if (!a) return admission.complete(KernelAttempt::unsupported_layout);
+  return admission(cusolver::execution_pool(a->data.buffer().resources()), [a = *a](auto& execution) {
+    auto access = a.data.buffer().write_synchronized_with(execution.stream());
+    form_q(a, execution, offset_pointer(access.data(), a.data.element_offset()), [](auto*, int) {}, [](auto*, int) {});
+    access.release_after_synchronization();
+  });
 }
 
 template <class Q, class R, class A>
@@ -99,9 +100,9 @@ consteval auto kernel_accepts_types(CusolverBackend, lq_op, L&, Q&, A&)
 
 namespace detail::cusolver_backend
 {
-template <bool Transpose, class Q, class R, class A> KernelAttempt reduced_qr(Q& q, R& r, A& work)
+template <bool Transpose, class Admission, class Q, class R, class A>
+typename Admission::result_type prepare_reduced_qr(Admission admission, Q& q, R& r, A& work)
 {
-
   using S = typename A::value_type;
   auto const k = std::min(work.extent(0), work.extent(1));
   constexpr int row = Transpose ? 1 : 0, col = 1 - row;
@@ -109,80 +110,83 @@ template <bool Transpose, class Q, class R, class A> KernelAttempt reduced_qr(Q&
   CHECK_EQUAL(q.extent(col), k);
   CHECK_EQUAL(r.extent(row), k);
   CHECK_EQUAL(r.extent(col), work.extent(col));
-  if (k == 0) return KernelAttempt::success;
+  if (k == 0) return admission.complete(KernelAttempt::success);
   auto a = try_matrix_descriptor(work);
   auto qd = try_matrix_descriptor(q);
   auto rd = try_matrix_descriptor(r);
-  if (!a || !qd || !rd) return KernelAttempt::unsupported_layout;
+  if (!a || !qd || !rd) return admission.complete(KernelAttempt::unsupported_layout);
   if constexpr (Transpose)
     require_descriptor_range(a->data, required_elements(*a)); // LQ transposes into compact provider workspace.
   auto& ab = a->data.buffer();
   auto& qb = qd->data.buffer();
   auto& rb = rd->data.buffer();
-  if (qb.device() != ab.device() || rb.device() != ab.device()) return KernelAttempt::incompatible_devices;
+  if (qb.device() != ab.device() || rb.device() != ab.device())
+    return admission.complete(KernelAttempt::incompatible_devices);
   for (auto const* desc : {&*qd, &*rd})
     require_descriptor_range(desc->data, required_elements(*desc));
 
   auto const device = ab.device().ordinal();
-  cuda::ScopedDevice guard(device);
-  auto execution = cusolver::execution_pool(ab.resources()).acquire();
-  auto const& stream = execution.stream();
-  // Disjoint views may share a buffer. Acquire each completion ledger just once.
-  std::array<std::optional<cuda::WriteAccess<S>>, 3> writes;
-  auto acquire = [&](auto const& desc) -> S* {
-    auto& buffer = desc.data.buffer();
-    for (auto& write : writes)
+  return admission(cusolver::execution_pool(ab.resources()), [a = *a, qd = *qd, rd = *rd, device](auto& execution) {
+    cuda::ScopedDevice guard(device);
+    auto const& stream = execution.stream();
+    // Disjoint views may share a buffer. Acquire each completion ledger just once.
+    std::array<std::optional<cuda::WriteAccess<S>>, 3> writes;
+    auto acquire = [&](auto const& desc) -> S* {
+      auto& buffer = desc.data.buffer();
+      for (auto& write : writes)
+      {
+        if (!write) write.emplace(buffer.write_synchronized_with(stream));
+        if (&write->storage() == &buffer) return offset_pointer(write->data(), desc.data.element_offset());
+      }
+      throw std::logic_error("QR has at most three buffers");
+    };
+    S* matrix = acquire(a);
+    S* qp = acquire(qd);
+    S* rp = acquire(rd);
+    auto copy_factor = [&](S* out, MatrixDescriptor<S> const& dest, S const* in, int ld, FactorCopy mode) {
+      using Real = make_real_t<S>;
+      copy_qr_factor<Complex<S> ? 2 : 1>(reinterpret_cast<Real*>(out), dest.leading_dimension,
+                                         reinterpret_cast<Real const*>(in), ld, dest.rows, dest.columns, mode,
+                                         stream.native_handle(), device);
+    };
+    if constexpr (Transpose)
     {
-      if (!write) write.emplace(buffer.write_synchronized_with(stream));
-      if (&write->storage() == &buffer) return offset_pointer(write->data(), desc.data.element_offset());
+      // A^T = Q_t R_t gives A = R_t^T Q_t^T, including for complex A.
+      MatrixDescriptor<S> at{a.data, a.columns, a.rows, a.columns};
+      StreamAllocation<S> scratch(stream, required_elements(at),
+                                  a.data.buffer().device().capabilities().memory_pools_supported);
+      copy_factor(scratch.data(), at, matrix, a.leading_dimension, FactorCopy::transpose);
+      form_q(
+          at, execution, scratch.data(),
+          [&](S const* packed, int ld) { copy_factor(rp, rd, packed, ld, FactorCopy::transpose_upper); },
+          [&](S const* basis, int ld) { copy_factor(qp, qd, basis, ld, FactorCopy::transpose); });
     }
-    throw std::logic_error("QR has at most three buffers");
-  };
-  S* matrix = acquire(*a);
-  S* qp = acquire(*qd);
-  S* rp = acquire(*rd);
-  auto copy_factor = [&](S* out, MatrixDescriptor<S> const& dest, S const* in, int ld, FactorCopy mode) {
-    using Real = make_real_t<S>;
-    copy_qr_factor<Complex<S> ? 2 : 1>(reinterpret_cast<Real*>(out), dest.leading_dimension,
-                                       reinterpret_cast<Real const*>(in), ld, dest.rows, dest.columns, mode,
-                                       stream.native_handle(), device);
-  };
-  if constexpr (Transpose)
-  {
-    // A^T = Q_t R_t gives A = R_t^T Q_t^T, including for complex A.
-    MatrixDescriptor<S> at{a->data, a->columns, a->rows, a->columns};
-    StreamAllocation<S> scratch(stream, required_elements(at), ab.device().capabilities().memory_pools_supported);
-    copy_factor(scratch.data(), at, matrix, a->leading_dimension, FactorCopy::transpose);
-    form_q(
-        at, execution, scratch.data(),
-        [&](S const* packed, int ld) { copy_factor(rp, *rd, packed, ld, FactorCopy::transpose_upper); },
-        [&](S const* basis, int ld) { copy_factor(qp, *qd, basis, ld, FactorCopy::transpose); });
-  }
-  else
-  {
-    form_q(
-        *a, execution, matrix,
-        [&](S const* packed, int ld) { copy_factor(rp, *rd, packed, ld, FactorCopy::upper); },
-        [&](S const* basis, int ld) {
-          cuda::check(cudaMemcpy2DAsync(qp, sizeof(S) * qd->leading_dimension, basis, sizeof(S) * ld,
-                                        sizeof(S) * qd->rows, qd->columns, cudaMemcpyDeviceToDevice,
-                                        stream.native_handle()),
-                      "copy reduced QR basis", device);
-        });
-  }
-  for (auto& write : writes)
-    if (write) write->release_after_synchronization();
-  return KernelAttempt::success;
+    else
+    {
+      form_q(
+          a, execution, matrix, [&](S const* packed, int ld) { copy_factor(rp, rd, packed, ld, FactorCopy::upper); },
+          [&](S const* basis, int ld) {
+            cuda::check(cudaMemcpy2DAsync(qp, sizeof(S) * qd.leading_dimension, basis, sizeof(S) * ld,
+                                          sizeof(S) * qd.rows, qd.columns, cudaMemcpyDeviceToDevice,
+                                          stream.native_handle()),
+                        "copy reduced QR basis", device);
+          });
+    }
+    for (auto& write : writes)
+      if (write) write->release_after_synchronization();
+  });
 }
 } // namespace detail::cusolver_backend
 
-template <class Q, class R, class A> KernelAttempt try_kernel(CusolverBackend, qr_op, Q& q, R& r, A& work)
+template <class Admission, class Q, class R, class A>
+typename Admission::result_type prepare_kernel(Admission admission, CusolverBackend, qr_op, Q& q, R& r, A& work)
 {
-  return detail::cusolver_backend::reduced_qr<false>(q, r, work);
+  return detail::cusolver_backend::prepare_reduced_qr<false>(admission, q, r, work);
 }
 
-template <class L, class Q, class A> KernelAttempt try_kernel(CusolverBackend, lq_op, L& l, Q& q, A& work)
+template <class Admission, class L, class Q, class A>
+typename Admission::result_type prepare_kernel(Admission admission, CusolverBackend, lq_op, L& l, Q& q, A& work)
 {
-  return detail::cusolver_backend::reduced_qr<true>(q, l, work);
+  return detail::cusolver_backend::prepare_reduced_qr<true>(admission, q, l, work);
 }
 } // namespace uni20::linalg

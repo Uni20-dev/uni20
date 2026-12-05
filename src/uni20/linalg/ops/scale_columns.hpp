@@ -23,7 +23,11 @@ consteval auto kernel_accepts_types(Backend const&, scale_columns_op, M& matrix,
   return KernelAcceptance<detail::backend_type_acceptance<Backend, transform_inplace_op<multiply>, M, Rows>()>{};
 }
 
+// Overload resolution: prefer a prepared column-scaling kernel when the backend provides one.
 template <class Backend, class M, class V>
+  requires(!requires(Backend const& backend, M& matrix, V& factors) {
+    prepare_kernel(BlockingKernelAdmission{}, backend, scale_columns_op{}, matrix, factors);
+  })
 KernelAttempt try_kernel(Backend const& backend, scale_columns_op, M& matrix, V& factors)
 {
   auto rows = uni20::detail::repeat_first_axis(factors, matrix.extents());

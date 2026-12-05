@@ -796,6 +796,13 @@ template <class MatrixTensor>
 #if UNI20_BACKEND_CUSOLVER
 namespace detail
 {
+template <class Side> auto cuda_svd_factor_shape(index_type rows, index_type cols, SvdVectorExtent extent)
+{
+  constexpr bool left = std::same_as<Side, svd_left_op>;
+  auto const count = extent == SvdVectorExtent::Reduced ? std::min(rows, cols) : (left ? rows : cols);
+  return dextents<index_type, 2>{left ? rows : count, left ? count : cols};
+}
+
 template <class Side, KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 auto cuda_svd_side(Selector&& selector, Matrix const& matrix, SvdVectorExtent extent, Precision p)
 {
@@ -804,12 +811,12 @@ auto cuda_svd_side(Selector&& selector, Matrix const& matrix, SvdVectorExtent ex
   using Factor = CudaMatrix<S, ColumnMajor>;
   auto& resources = cuda_matrix_resources(matrix);
   auto const m = matrix.extent(0), n = matrix.extent(1), k = std::min(m, n);
-  auto const count = extent == SvdVectorExtent::Reduced ? k : (left ? m : n);
+  auto const shape = cuda_svd_factor_shape<Side>(m, n, extent);
   CudaTensor<make_real_t<S>, 1> values(uninitialized, resources, k);
-  Factor factor(uninitialized, resources, left ? m : count, left ? count : n);
+  Factor factor(uninitialized, resources, shape);
   if (k == 0)
   {
-    if (count) set_matrix(factor, S{1}, S{});
+    if (factor.size()) set_matrix(factor, S{1}, S{});
   }
   else if (m >= n)
   {

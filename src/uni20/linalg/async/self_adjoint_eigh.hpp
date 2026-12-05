@@ -13,6 +13,9 @@
 #include <uni20/async/async.hpp>
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/linalg/ops/self_adjoint_eigh.hpp>
+#if UNI20_BACKEND_CUSOLVER
+#include <uni20/linalg/async/cuda/matrix_work.hpp>
+#endif
 
 #include <type_traits>
 #include <utility>
@@ -39,6 +42,28 @@ template <class Result> [[nodiscard]] constexpr auto select_async_eigh_backend(M
       self_adjoint_eigh_op{.compute_vectors = true, .triangle = triangle});
 }
 
+#if UNI20_BACKEND_CUSOLVER
+template <class Selector, class EigenvalueTensor, class EigenvectorTensor, class MatrixTensor>
+async::AsyncTask co_cuda_eigh(Selector const& selector, async::shared_storage<EigenvalueTensor>& eigenvalue_storage,
+                              async::shared_storage<EigenvectorTensor>& eigenvector_storage,
+                              MatrixTensor const& matrix_value, MatrixTriangle triangle,
+                              std::optional<Precision> requested)
+{
+  auto p = decomposition_precision(matrix_value, requested);
+  auto n = matrix_value.extent(0);
+  ERROR_IF(n != matrix_value.extent(1), "self-adjoint eigensystem requires a square matrix");
+  auto& resources = mdspec_of(matrix_value).data_descriptor().buffer().resources();
+  co_await uni20::detail::co_allocate_cuda_output(eigenvalue_storage, tensor_extents_t<EigenvalueTensor>{n}, resources);
+  co_await co_copy_cuda_matrix(eigenvector_storage, matrix_value);
+  auto values = mdspec_of(*eigenvalue_storage);
+  auto vectors = mdspec_of(*eigenvector_storage);
+  co_await co_dispatch_kernel(selector, self_adjoint_eigh_op{.compute_vectors = true, .triangle = triangle}, values,
+                              vectors);
+  uni20::detail::record_output_precision(*eigenvalue_storage, p);
+  uni20::detail::record_output_precision(*eigenvector_storage, p);
+}
+#endif
+
 template <KernelBackendSelector BackendSelector, class EigenvalueTensor, class EigenvectorTensor,
           uni20::RankedTensorView<2> MatrixTensor>
 async::AsyncTask co_preserving_eigh(BackendSelector const selector, async::WriteBuffer<EigenvalueTensor> eigenvalues,
@@ -52,9 +77,16 @@ async::AsyncTask co_preserving_eigh(BackendSelector const selector, async::Write
   auto& eigenvector_storage = co_await eigenvector_storage_awaiter;
   auto const& matrix_value = co_await matrix;
 
-  auto result = uni20::linalg::eigh(selector, matrix_value, triangle, requested);
-  eigenvalue_storage.emplace(std::move(result.eigenvalues));
-  eigenvector_storage.emplace(std::move(result.eigenvectors));
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (cuda_resident_eigh<MatrixTensor>())
+    co_await co_cuda_eigh(selector, eigenvalue_storage, eigenvector_storage, matrix_value, triangle, requested);
+  else
+#endif
+  {
+    auto result = uni20::linalg::eigh(selector, matrix_value, triangle, requested);
+    eigenvalue_storage.emplace(std::move(result.eigenvalues));
+    eigenvector_storage.emplace(std::move(result.eigenvectors));
+  }
   co_return;
 }
 
@@ -74,9 +106,16 @@ async::AsyncTask co_consuming_eigh(BackendSelector const selector, async::WriteB
   // published to all three epochs before any dependent reader can resume.
   auto matrix_value = co_await matrix.take();
 
-  auto result = uni20::linalg::eigh(selector, std::move(matrix_value), triangle, requested);
-  eigenvalue_storage.emplace(std::move(result.eigenvalues));
-  eigenvector_storage.emplace(std::move(result.eigenvectors));
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (cuda_resident_eigh<MatrixTensor>())
+    co_await co_cuda_eigh(selector, eigenvalue_storage, eigenvector_storage, matrix_value, triangle, requested);
+  else
+#endif
+  {
+    auto result = uni20::linalg::eigh(selector, std::move(matrix_value), triangle, requested);
+    eigenvalue_storage.emplace(std::move(result.eigenvalues));
+    eigenvector_storage.emplace(std::move(result.eigenvectors));
+  }
   co_return;
 }
 

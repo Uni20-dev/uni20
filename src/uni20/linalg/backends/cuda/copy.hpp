@@ -454,19 +454,21 @@ template <class Scalar> void enqueue_device_copy(CopyPlan<Scalar> const& plan, u
   input.release_with_completion(std::move(completion));
 }
 
-template <class Scalar> void execute_blocking_copy(CopyPlan<Scalar> const& plan)
+template <class Admission, class Scalar>
+typename Admission::result_type admit_device_copy(Admission admission, CopyPlan<Scalar> plan)
+{
+  if (!kernel_attempt_succeeded(plan.attempt) || !plan.has_work) return admission.complete(plan.attempt);
+  auto& streams = plan.output_buffer->resources().streams();
+  return admission(streams,
+                   [plan = std::move(plan)](cuda::Stream const& stream) { enqueue_device_copy(plan, stream); });
+}
+
+template <class Scalar> void execute_host_copy(CopyPlan<Scalar> const& plan)
 {
   CHECK(kernel_attempt_succeeded(plan.attempt));
   if (!plan.has_work) return;
 
   std::size_t const bytes = plan.element_count * sizeof(Scalar);
-  if (plan.direction == CopyDirection::device_to_device)
-  {
-    auto stream = plan.output_buffer->resources().streams().acquire();
-    enqueue_device_copy(plan, stream);
-    return;
-  }
-
   if (plan.direction == CopyDirection::host_to_device)
   {
     int const device = plan.output_buffer->device().ordinal();
@@ -527,7 +529,10 @@ KernelAttempt copy(OutputMdspan&& output, InputMdspan&& input)
 {
   auto preparation = prepare_copy(output, input);
   if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  execute_blocking_copy(preparation);
+  if constexpr (is_raw_cuda_mdspec<OutputMdspan> && is_supported_cuda_mdspan<InputMdspan>)
+    return admit_device_copy(BlockingKernelAdmission{}, std::move(preparation));
+  else
+    execute_host_copy(preparation);
   return KernelAttempt::success;
 }
 } // namespace detail::cuda_reference
@@ -541,6 +546,16 @@ consteval auto kernel_accepts_types(CudaReferenceBackend const&, copy_op const&,
     return kernel_types_maybe;
   else
     return kernel_types_no;
+}
+
+// Overload resolution: only device-to-device copies use deferred admission. Transfers involving host storage use blocking access.
+template <class Admission, uni20::MutableMdspecLike Out, uni20::MdspecLike In>
+  requires(detail::cuda_reference::is_raw_cuda_mdspec<Out> && detail::cuda_reference::is_supported_cuda_mdspan<In>)
+auto prepare_kernel(Admission admission, CudaReferenceBackend, copy_op const&, Out& out, In& in) ->
+    typename Admission::result_type
+{
+  namespace ref = detail::cuda_reference;
+  return ref::admit_device_copy(admission, ref::prepare_copy(out, in));
 }
 
 /// \brief Perform a CUDA copy from normalized mdspecs.

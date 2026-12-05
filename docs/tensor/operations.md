@@ -361,12 +361,12 @@ contracts described later in this guide.
 | `reshape_inplace(x, ...)` | Replace a canonical owning tensor mapping at the same compile-time rank. | Keeps the allocation; existing copied descriptors keep their old mapping. | Implemented; publishes the mapping change through one writer epoch. |
 | `reshape(x, ...)` | Return an owning reshaped value. | Canonical lvalue copies; canonical owning rvalue may transfer; deferred non-owning and generated inputs materialize before owning reshape. | Preserving and consuming forms return an independent Async owner; the consuming form may transfer the input allocation. |
 | `copy(out, in)` | Overwrite while observing input accessor semantics. Matching contiguous host/CUDA transfers use the CUDA runtime; other host/CUDA layouts stage through one contiguous transfer. Same-device positive-strided CUDA mappings of any rank use 32- or 64-bit logical-index elementwise execution, and strided copies between devices stage through the destination device. | Resizes a resizable output or validates a fixed output. CUDA strided copy supports jointly compacted differing layouts, padding, and buffer-view offsets; non-strided or unregistered accessor lowerings decline. | Implemented for host and CUDA Tensor operands. CUDA-to-CUDA submission is nonblocking; pageable host transfers execute their blocking CUDA call in the scheduled task. An empty context-bound output still needs input placement or prior construction. |
-| `assign_transform(out, function, inputs...)` | Nullary or variadic elementwise overwrite through backend dispatch. With no input, the callable generates every output value. The CUDA reference backend registers same-element-type unary and binary arithmetic function objects plus stateful `linalg::scale<Factor>` for positive-strided raw CUDA operands. | A nullary overwrite requires fixed output shape. Other forms resize a resizable output to the first input or validate a fixed output. | Implemented for all-Async Tensor operands. The callable is immediate state owned by the coroutine. |
-| `fill(out, value)` | Constant nullary overwrite; the old output value is never read. | Requires fixed output shape and preserves storage. | Implemented for synchronous and Async host tensors. Async fill takes one write epoch. |
-| `transform_inplace(out, function, inputs...)` | Variadic elementwise update with the old output as the callable's first argument. | Output shape is fixed and the output appears once as a read/write operand. | Implemented for all-Async Tensor operands with one output writer and distinct input readers. |
+| `assign_transform(out, function, inputs...)` | Nullary or variadic elementwise overwrite through backend dispatch. With no input, the callable generates every output value. The CUDA reference backend registers same-element-type unary and binary arithmetic function objects plus stateful `linalg::scale<Factor>` for positive-strided raw CUDA operands. | A nullary overwrite requires fixed output shape. Other forms resize a resizable output to the first input or validate a fixed output. | Implemented for all-Async Tensor operands. The callable is immediate state owned by the coroutine. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
+| `fill(out, value)` | Constant nullary overwrite; the old output value is never read. | Requires fixed output shape and preserves storage. | Async fill takes one write epoch. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
+| `transform_inplace(out, function, inputs...)` | Variadic elementwise update with the old output as the callable's first argument. | Output shape is fixed and the output appears once as a read/write operand. | Implemented for all-Async Tensor operands with one output writer and distinct input readers. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
 | `make_tensor(view)` | Materialize a readable tensor or mdspan as an owning tensor in its storage domain. | Allocates an inferred runtime-extents owner; CUDA sources stay on their device. | Implemented for `Async<TensorView>`; returns an independent async owner. |
 | `to_host`, `to_device` | Materialize at an explicit pageable-host or CUDA placement boundary. | Returns an owning canonical-layout Tensor in the requested domain. | Implemented for Async input. `to_device` requires explicit device resources or an enrolled device; pageable transfer blocks only its scheduled task. |
-| `conjugate_inplace(x)` | Eager element mutation. CPU accessors are evaluated directly; positive-strided CUDA `cfloat` and `cdouble` storage uses the CUDA reference elementwise executor. Real and integer values return as a no-op. | Reuses existing storage and takes one exclusive execution-domain access when work is required. | Implemented through one writer epoch. |
+| `conjugate_inplace(x)` | Eager element mutation. CPU accessors are evaluated directly; positive-strided CUDA `cfloat` and `cdouble` storage uses the CUDA reference elementwise executor. Real and integer values return as a no-op. | Reuses existing storage and takes one exclusive execution-domain access when work is required. | Implemented through one writer epoch. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
 | `sum(input)` | Full reduction returning a same-element-type `ScalarTensor`. | Allocates a rank-zero result in the selected storage domain; an explicit scalar output is also supported. | Implemented; returns `Async<ScalarTensor>` or writes an explicit async scalar output. |
 | `sum(input, axes...)` | Remove one or more runtime-selected axes; negative axes are accepted. | Allocates rank `R - sizeof...(axes)`, preserves canonical input layout, and retains surviving-axis order. CUDA reference and cuTENSOR both accept positive-strided device inputs and outputs. Explicit outputs may resize. | Implemented; returns an async storage-preserving result or writes an explicit async output. |
 | `sum_host(input)` | Full sum returning a C++ scalar. | The CPU path writes the scalar directly. CUDA supports `float`, `double`, `cfloat`, and `cdouble` with a positive-strided pointer mapping. It uses component-wise Neumaier summation in `double` throughout a fixed reduction tree and transfers a single result. | Returns `Async<Element>`. CUDA submission requires a CUDA-aware scheduler for the input device. |
@@ -483,6 +483,29 @@ internally. Explicit outputs must have a distinct epoch queue from the input.
 Mutable async aliases are accepted as fixed-shape outputs and write through
 their bound descriptor.
 
+### Async CUDA Scheduling
+
+Async `assign_transform`, `transform_inplace`, `fill`, and `conjugate_inplace`
+submit CUDA work through the current scheduler. The same applies to preserving
+and consuming async `qr`, `lq`, `eigh`, `singular_values`, `svd_left`, and `svd_right` on CUDA tensors. Before calling
+these operations, install a `DebugCudaScheduler` for single-threaded execution
+or a `TbbCudaScheduler` with the operand device enrolled, using
+`async::ScopedScheduler`. The default `DebugScheduler` accepts only host tasks
+and aborts if asked to schedule a CUDA task.
+
+Reduced QR and LQ allocate both factors on the operand device. They await each
+allocation stream, the workspace copy when needed, and cuSOLVER admission.
+A consuming call reuses a canonical column-major workspace. Explicit cuTensorNet
+QR requires synchronous dispatch because the provider acquires its owner-thread
+handle and stream synchronously.
+
+Async `solve`, `solve_inplace`, full `svd`, and the exact decomposition stage
+of `truncated_svd` still call their synchronous CUDA implementations on the
+scheduler thread. A stream or provider lease held by a suspended task on that
+scheduler can prevent progress. Run these operations outside the scheduler
+when they would contend with another task on the same pool. CUDA
+`matrix_exponential` already requires synchronous dispatch.
+
 For full async `sum`, `norm`, and `inner_product` with a CUDA tensor result,
 a fresh result uses the input device (the left operand for an inner product).
 This also applies to an unconstructed explicit output. The CUDA reference
@@ -534,12 +557,12 @@ workspaces, and Schur reordering indices.
 | `qr(matrix)`, `lq(matrix)` | Preserve or consume a real or complex matrix and return owning reduced factors. | Preserving calls copy the input into column-major workspace. Consuming calls reuse a canonical owning column-major tensor as workspace and copy other inputs. With cuSOLVER, CUDA inputs of real or complex `float` or `double` keep the workspace and both factors on the input device. QR returns `Q: m x k`, `R: k x n`; LQ returns `L: m x k`, `Q: k x n`, where `k = min(m,n)`. | Preserving and consuming forms return two independent Async outputs. |
 | `matrix_exponential` | Compute into a fixed rank-two output. | Caller supplies compatible output. | CPU supports Async input and output with immediate or Async time. CUDA requires synchronous dispatch. |
 | `self_adjoint_eigh` | Destructive LAPACK-style workspace operation. | Matrix workspace is overwritten; eigenvalue output may resize. | No direct wrapper. |
-| `eigh(matrix)` | Preserving value operation returning eigenvalues and eigenvectors. | Materializes work storage and returns two owners. | Implemented; returns two independent Async outputs. |
-| `eigh(std::move(matrix))` | Consuming value operation. | May transfer a compatible owning allocation to eigenvectors. | Implemented for `Async<OwningTensor>&&`; consumes the stored value on success. |
+| `eigh(matrix)` | Preserving value operation returning eigenvalues and eigenvectors. | Materializes work storage and returns two owners. | Implemented; returns two independent Async outputs. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
+| `eigh(std::move(matrix))` | Consuming value operation. | May transfer a compatible owning allocation to eigenvectors. | Implemented for `Async<OwningTensor>&&`; consumes the stored value on success. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
 | `singular_value_decomposition` | Destructive exact SVD workspace operation. | Matrix workspace is overwritten; `U`, `s`, and `Vh` outputs may resize. | No direct wrapper; use async `singular_values` or `svd`. |
-| `singular_values(matrix)` | Exact singular values only. | Preserving form materializes work storage; consuming form may destroy a compatible owning input in place. CUDA-buffer inputs of real or complex `float`/`double` keep work on their device and return a `CudaTensor` there when cuSOLVER is built. | Preserving and consuming forms return one independent Async output. |
-| `svd_left(matrix)` | Exact left singular vectors and singular values. | Reduced by default; full left extent is optional. A consuming reduced call may adopt the input allocation through `JOBU='O'`. | Preserving and consuming forms return two independent Async outputs. |
-| `svd_right(matrix)` | Exact singular values and `Vh`. | Reduced by default; full right extent is optional. A consuming reduced call may adopt the input allocation through `JOBVT='O'`. | Preserving and consuming forms return two independent Async outputs. |
+| `singular_values(matrix)` | Exact singular values only. | Preserving form materializes work storage; consuming form may destroy a compatible owning input in place. CUDA-buffer inputs of real or complex `float`/`double` keep work on their device and return a `CudaTensor` there when cuSOLVER is built. | Preserving and consuming forms return one independent Async output. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
+| `svd_left(matrix)` | Exact left singular vectors and singular values. | Reduced by default; full left extent is optional. A consuming reduced call may adopt the input allocation through `JOBU='O'`. | Preserving and consuming forms return two independent Async outputs. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
+| `svd_right(matrix)` | Exact singular values and `Vh`. | Reduced by default; full right extent is optional. A consuming reduced call may adopt the input allocation through `JOBVT='O'`. | Preserving and consuming forms return two independent Async outputs. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
 | `svd(matrix)` | Exact `U`, `s`, and `Vh`. | Preserving form materializes work storage. Consuming form may adopt one reduced factor, preserving a padded leading dimension; left/right full extents remain independent. | Preserving and consuming forms return three independent Async outputs. |
 | `truncated_svd(matrix, policy)` | Truncated reduced `U`, `s`, and `Vh` plus `SvdTruncationInfo`. | Applies minimum/maximum rank, absolute singular-value, normalized squared singular-value, and discarded-weight criteria. Rank zero is valid. Consuming exact-SVD workspace reuse is permitted, but returned factors are right-sized owners. | On CUDA, extent-only cuts publish factors independently of the host statistics. Value-based cuts await the spectrum for the retained rank. |
 | `nonsymmetric_eigen` | LAPACK-style nonsymmetric eigensystem. | Destructive matrix workspace and caller-provided outputs. | No value API yet; no application-level async wrapper. |
@@ -667,10 +690,10 @@ Owning outputs record the operation precision; writes through structural views
 preserve the parent's default. See the [MPFR/MPC adapter](../linalg/mplapack_mpfr.md).
 
 For `CudaTensor`, `gemm`, `assign_product`, and `add_product` retain their
-Tensor epoch buffers while awaiting `co_dispatch_kernel`. The cuBLAS backend's
-`try_make_kernel_task` returns a nested `CudaTask` bound to the operand device. It
-inherits the compatible unified scheduler, awaits an idle cuBLAS handle and
-stream, and publishes CUDA buffer completion records before returning. Column-
+Tensor epoch buffers while awaiting `co_dispatch_kernel`. The shared admission
+task runs on the operand device and awaits the lease requested by the cuBLAS
+adapter. An ordinary GEMM needs a handle and stream. Scaling a zero-inner-dimension
+product only needs a stream. Both paths publish CUDA buffer completion records. Column-
 and row-major outputs are supported. A direct non-Async Tensor `gemm` uses the
 same operand preparation and provider leaf but may block during resource
 admission. Async `gemm` and `add_product` require an existing compatible output;

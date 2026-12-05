@@ -1,6 +1,6 @@
 # src/uni20/linalg/backends/cusolver
 
-This directory implements the blocking exact SVD operation-tag adapter in
+This directory implements the exact SVD operation-tag adapter in
 `svd.hpp`, using cuSOLVER `gesvd` on CUDA-buffer descriptors. It supports
 real and complex fp32/fp64, nonempty matrices with rows >= columns,
 column-major provider-compatible storage, and separate factor outputs.
@@ -47,11 +47,10 @@ workspace so the BLAS call has full pitched storage. See the
 These operations select the operand device around the provider calls, since
 cuSOLVER launches into the calling thread's current device.
 
-Execution acquires buffer access on the cuSOLVER stream and synchronizes before
-returning, including checking the device convergence status. This is a blocking
-adapter, not a coroutine-native provider task. See the
-[cuSOLVER architecture](../../../../../docs/backends/cuda/cusolver.md) for the
-execution and ownership model.
+Direct calls acquire a provider handle and stream inline. Coroutine dispatch
+suspends until both are available on the operand device. The submission acquires
+buffer access on that stream and checks the final convergence status before
+returning. See the [cuSOLVER architecture](../../../../../docs/backends/cuda/cusolver.md).
 
 ## Notes
 

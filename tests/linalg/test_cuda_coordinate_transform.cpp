@@ -1,3 +1,6 @@
+#include "cuda_async_header_test.hpp"
+
+#include <uni20/linalg/async/transform.hpp>
 #include <uni20/linalg/backends/cuda/transform.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/mdspec_tensor_view.hpp>
@@ -69,6 +72,28 @@ TEST(CudaCoordinatePlan, CompactEdgeTilesAndLastOperandSelectIndexWidth)
   index_type limit = std::numeric_limits<std::int32_t>::max();
   EXPECT_EQ(make(limit - 1), 0U);
   EXPECT_EQ(make(limit), 1U);
+}
+
+using test::CudaAsyncHeader;
+
+TEST_F(CudaAsyncHeader, BlockedTransformWaitsForSoleStream)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  Shape shape{3, 5};
+  layout_blocked<2, 2>::mapping<Shape> map{shape};
+  Tensor<double, 1> host(map.required_span_size());
+  for (index_type i = 0; i < host.extent(0); ++i)
+    host[i] = double(i + 1);
+  auto storage = to_device(host, 0);
+  auto write = mapped(storage, 0, map);
+  auto read = mapped(std::as_const(storage), 0, map);
+  using View = MdspecTensorView<decltype(write), decltype(read), CudaStorage>;
+  async::Async<View> input = View{write, read};
+  async::Async<CudaMatrix<double>> output = CudaMatrix<double>(uninitialized, runtime.device_resources(0), shape);
+  auto result = run_with_held_stream(output, [&] { assign_transform(output, add{}, input, input); });
+  for (index_type r = 0; r < shape.extent(0); ++r)
+    for (index_type c = 0; c < shape.extent(1); ++c)
+      EXPECT_EQ((result[r, c]), 2 * host[map(r, c)]);
 }
 
 TEST(CudaCoordinateTransform, IndependentBlockedAndPaddedOperands)

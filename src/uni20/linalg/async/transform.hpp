@@ -11,6 +11,10 @@
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/common/trace.hpp>
 #include <uni20/linalg/async/detail/output.hpp>
+#include <uni20/linalg/async/dispatch.hpp>
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/async/detail/cuda_output.hpp>
+#endif
 #include <uni20/tensor/output.hpp>
 #include <uni20/tensor/transform.hpp>
 
@@ -62,18 +66,14 @@ template <AsyncTensorOutput OutputTensor, TensorView FirstInputTensor>
   }
 }
 
-template <class BackendSelector, class Function, AsyncTensorOutput OutputTensor, class Awaited, std::size_t... Input>
-void invoke_async_assign_transform(BackendSelector const& selector, linalg::transform_op<Function>& operation,
-                                   OutputTensor& output, Awaited& awaited, std::index_sequence<Input...>)
+template <class BackendSelector, class Operation, class Output, class Awaited, std::size_t... I>
+async::AsyncTask co_dispatch_transform(BackendSelector const& selector, Operation& operation, Output& output,
+                                       Awaited& awaited, std::index_sequence<I...>)
 {
-  uni20::assign_transform(selector, output, std::move(operation.function), std::get<Input + 1>(awaited)...);
-}
-
-template <class BackendSelector, class Function, AsyncTensorOutput OutputTensor, class Awaited, std::size_t... Input>
-void invoke_async_transform_inplace(BackendSelector const& selector, linalg::transform_inplace_op<Function>& operation,
-                                    OutputTensor& output, Awaited& awaited, std::index_sequence<Input...>)
-{
-  uni20::transform_inplace(selector, output, std::move(operation.function), std::get<Input + 1>(awaited)...);
+  require_transform_extents(output, std::get<I + 1>(awaited)...);
+  auto out = mdspec_of(output);
+  [[maybe_unused]] auto inputs = std::tuple{mdspec_of(std::as_const(std::get<I + 1>(awaited)))...};
+  co_await linalg::co_dispatch_kernel(selector, std::move(operation), out, std::get<I>(inputs)...);
 }
 
 template <class BackendSelector, AsyncTensorOutput OutputTensor, class Function, TensorView... InputTensors>
@@ -87,17 +87,31 @@ async::AsyncTask co_assign_transform(BackendSelector const selector, async::Writ
     auto awaited = co_await async::all(output_descriptor, inputs...);
     auto mutable_output = std::get<0>(awaited);
     require_output(mutable_output, std::get<1>(awaited).extents());
-    invoke_async_assign_transform(selector, operation, mutable_output, awaited,
-                                  std::index_sequence_for<InputTensors...>{});
+    co_await co_dispatch_transform(selector, operation, mutable_output, awaited,
+                                   std::index_sequence_for<InputTensors...>{});
   }
   else
   {
     auto output_storage = output.storage();
     auto awaited = co_await async::all(output_storage, inputs...);
     auto& storage = std::get<0>(awaited);
-    auto& output_value = prepare_async_assign_transform_output(storage, std::get<1>(awaited));
-    invoke_async_assign_transform(selector, operation, output_value, awaited,
-                                  std::index_sequence_for<InputTensors...>{});
+    std::apply([](auto&, auto const& first, auto const&... rest) { require_transform_extents(first, rest...); },
+               awaited);
+    auto const& first = std::get<1>(awaited);
+#if UNI20_BACKEND_CUDA
+    if constexpr (StreamAllocatableCudaTensor<OutputTensor>)
+    {
+      auto extents = convert_tensor_extents<tensor_extents_t<OutputTensor>>(first.extents());
+      if (!storage.constructed() || !tensor_extents_equal(storage->extents(), extents))
+        co_await co_allocate_cuda_output(storage, extents, cuda_output_resources(storage, first));
+    }
+    else
+#endif
+    {
+      auto& value = prepare_async_assign_transform_output(storage, first);
+      prepare_output(value, first.extents());
+    }
+    co_await co_dispatch_transform(selector, operation, *storage, awaited, std::index_sequence_for<InputTensors...>{});
   }
   co_return;
 }
@@ -112,7 +126,7 @@ async::AsyncTask co_transform_inplace(BackendSelector const selector, async::Wri
     AsyncAliasWriteDescriptorAwaiter output_descriptor(output);
     auto awaited = co_await async::all(output_descriptor, inputs...);
     auto mutable_output = std::get<0>(awaited);
-    invoke_async_transform_inplace(selector, operation, mutable_output, awaited,
+    co_await co_dispatch_transform(selector, operation, mutable_output, awaited,
                                    std::index_sequence_for<InputTensors...>{});
   }
   else
@@ -121,7 +135,7 @@ async::AsyncTask co_transform_inplace(BackendSelector const selector, async::Wri
     auto awaited = co_await async::all(output_storage, inputs...);
     auto& storage = std::get<0>(awaited);
     if (!storage.constructed()) throw async::buffer_write_uninitialized{};
-    invoke_async_transform_inplace(selector, operation, *storage, awaited, std::index_sequence_for<InputTensors...>{});
+    co_await co_dispatch_transform(selector, operation, *storage, awaited, std::index_sequence_for<InputTensors...>{});
   }
   co_return;
 }
@@ -135,7 +149,7 @@ async::AsyncTask co_assign_transform_existing(BackendSelector const selector, as
     AsyncAliasWriteDescriptorAwaiter output_descriptor(output);
     auto awaited = co_await async::all(output_descriptor);
     auto mutable_output = std::get<0>(awaited);
-    uni20::assign_transform(selector, mutable_output, std::move(operation.function));
+    co_await co_dispatch_transform(selector, operation, mutable_output, awaited, std::index_sequence<>{});
   }
   else
   {
@@ -143,7 +157,7 @@ async::AsyncTask co_assign_transform_existing(BackendSelector const selector, as
     auto awaited = co_await async::all(output_storage);
     auto& storage = std::get<0>(awaited);
     if (!storage.constructed()) throw async::buffer_write_uninitialized{};
-    uni20::assign_transform(selector, *storage, std::move(operation.function));
+    co_await co_dispatch_transform(selector, operation, *storage, awaited, std::index_sequence<>{});
   }
   co_return;
 }
@@ -215,7 +229,7 @@ template <AsyncTensorOutput OutputTensor, class Value> void fill(async::Async<Ou
 
 /// \brief Schedule a variadic elementwise overwrite with an explicit backend selector.
 /// \details Every Tensor operand is asynchronous. The callable is owned by the
-///          coroutine and invoked as const by the selected synchronous backend.
+///          coroutine and invoked as const by the selected backend.
 ///          An unconstructed output is initialized when its Tensor type can be
 ///          constructed from the first input's extents.
 /// \pre The output must not share an epoch queue with any input.

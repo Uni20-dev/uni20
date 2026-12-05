@@ -20,6 +20,9 @@ struct CutensornetBackend
     friend constexpr bool operator==(CutensornetBackend const&, CutensornetBackend const&) = default;
 };
 
+// QR leases the owner-thread handle and stream synchronously.
+template <> inline constexpr bool kernel_requires_synchronous_dispatch<CutensornetBackend, qr_op> = true;
+
 namespace detail::cutensornet_backend
 {
 template <class S>

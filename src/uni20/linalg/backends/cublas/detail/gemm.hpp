@@ -274,42 +274,42 @@ void execute_gemm(uni20::cublas::ExecutionLease& execution, GemmPlan<Scalar> con
 
 // The prepared output is column-major, including the transposed lowering of a
 // row-major destination. The reference zero-product path only touches that output.
-template <class S>
-void scale_empty_products(GemmPlan<S> const& plan, S beta, cuda::Stream const& stream, std::size_t count = 1,
-                          std::size_t stride = 0)
+template <class Admission, class S>
+typename Admission::result_type admit_empty_products(Admission admission, GemmPlan<S> const& plan, S beta,
+                                                     std::size_t count = 1, std::size_t stride = 0)
 {
-  cuda_reference::ReferenceGemm<S> job{};
-  job.beta = beta;
-  job.layout.rows = plan.output.rows;
-  job.layout.columns = plan.output.cols;
-  job.layout.out = {0, 1, plan.output.leading_dimension};
-  for (std::size_t i = 0; i < count; ++i)
-  {
-    job.out = plan.output.data.offset_by(i * stride);
-    cuda_reference::submit_reference_gemm(job, stream);
-  }
+  if (beta == S{1}) return admission.complete(KernelAttempt::success);
+  return admission(plan.resources().streams(), [plan, beta, count, stride](cuda::Stream const& stream) {
+    cuda_reference::ReferenceGemm<S> job{};
+    job.beta = beta;
+    job.layout.rows = plan.output.rows;
+    job.layout.columns = plan.output.cols;
+    job.layout.out = {0, 1, plan.output.leading_dimension};
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      job.out = plan.output.data.offset_by(i * stride);
+      cuda_reference::submit_reference_gemm(job, stream);
+    }
+  });
 }
 
-template <uni20::cublas::CublasScalar Scalar, class OutputMdspan, class LhsMdspan, class RhsMdspan>
+template <class Admission, uni20::cublas::CublasScalar Scalar, class OutputMdspan, class LhsMdspan, class RhsMdspan>
   requires GemmMdspans<Scalar, OutputMdspan, LhsMdspan, RhsMdspan>
-KernelAttempt try_gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs, Scalar beta)
+typename Admission::result_type admit_gemm(Admission admission, OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs,
+                                           RhsMdspan&& rhs, Scalar beta)
 {
   auto preparation = prepare_gemm<Scalar>(std::forward<OutputMdspan>(output), std::forward<LhsMdspan>(lhs),
                                           std::forward<RhsMdspan>(rhs));
   if (!kernel_attempt_succeeded(preparation.attempt) || !preparation.plan.has_work)
   {
-    return preparation.attempt;
+    return admission.complete(preparation.attempt);
   }
 
-  if (preparation.plan.inner == 0)
-  {
-    if (beta != Scalar{1})
-      scale_empty_products(preparation.plan, beta, preparation.plan.resources().streams().acquire());
-    return KernelAttempt::success;
-  }
-  auto execution = uni20::cublas::execution_pool(preparation.plan.resources()).acquire();
-  execute_gemm(execution, preparation.plan, alpha, beta);
-  return KernelAttempt::success;
+  if (preparation.plan.inner == 0) return admit_empty_products(admission, preparation.plan, beta);
+  auto& pool = uni20::cublas::execution_pool(preparation.plan.resources());
+  return admission(pool, [plan = std::move(preparation.plan), alpha, beta](auto& execution) {
+    execute_gemm(execution, plan, alpha, beta);
+  });
 }
 
 } // namespace uni20::linalg::detail::cublas_backend

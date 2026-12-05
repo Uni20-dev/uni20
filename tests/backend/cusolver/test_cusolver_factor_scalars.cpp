@@ -1,5 +1,6 @@
 #include "padded_matrix.hpp"
 #include <gtest/gtest.h>
+#include <uni20/async/debug_cuda_scheduler.hpp>
 #include <uni20/linalg/async/svd.hpp>
 #include <uni20/linalg/ops/cuda_gesvdr.hpp>
 #include <uni20/linalg/ops/cuda_jacobi.hpp>
@@ -198,7 +199,7 @@ TEST(CusolverFactorScalarsAsync, DefaultSelectorUsesDeviceForPreservedAndConsume
   int devices{};
   if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
-  async::DebugScheduler scheduler;
+  async::DebugCudaScheduler scheduler;
   async::ScopedScheduler scoped(&scheduler);
   DenseMatrix<cdouble> a(2, 3);
   a[0, 1] = cdouble{2, 1};
@@ -214,6 +215,32 @@ TEST(CusolverFactorScalarsAsync, DefaultSelectorUsesDeviceForPreservedAndConsume
     EXPECT_NEAR(to_host(r.singular_values.get_wait(scheduler))[0], ref.singular_values[0], 1e-12);
     auto [u, s, vh] = consume ? svd(std::move(matrix)) : svd(matrix);
     check_svd(a, to_host(u.get_wait(scheduler)), to_host(s.get_wait(scheduler)), to_host(vh.get_wait(scheduler)));
+  }
+}
+
+TEST(CusolverFactorScalarsAsync, OneSidedEmptyMatrixReturnsFullIdentityBasis)
+{
+  int devices{};
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& resources = runtime.device_resources(0);
+  async::DebugCudaScheduler scheduler;
+  async::ScopedScheduler scoped(&scheduler);
+  async::Async<CudaMatrix<double>> tall = CudaMatrix<double>(uninitialized, resources, 3, 0);
+  async::Async<CudaMatrix<double>> wide = CudaMatrix<double>(uninitialized, resources, 0, 3);
+  auto left = svd_left(tall, SvdVectorExtent::Full);
+  auto right = svd_right(wide, SvdVectorExtent::Full);
+  EXPECT_EQ(left.singular_values.get_wait(scheduler).size(), 0);
+  EXPECT_EQ(right.singular_values.get_wait(scheduler).size(), 0);
+  auto u = to_host(left.left_singular_vectors.get_wait(scheduler));
+  auto vh = to_host(right.right_singular_vectors_adjoint.get_wait(scheduler));
+  for (auto const* basis : {&u, &vh})
+  {
+    ASSERT_EQ(basis->rows(), 3);
+    ASSERT_EQ(basis->cols(), 3);
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 3; ++j)
+        EXPECT_DOUBLE_EQ(((*basis)[i, j]), i == j ? 1. : 0.);
   }
 }
 

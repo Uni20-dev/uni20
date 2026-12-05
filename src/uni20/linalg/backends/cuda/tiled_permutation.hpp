@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 namespace uni20::linalg::detail::cuda_tiling
 {
@@ -226,22 +227,24 @@ consteval auto kernel_accepts_types(CudaTilingBackend, transform_op<F> const&, O
   return kernel_types_maybe;
 }
 
-template <class F, class Out, class... In>
-KernelAttempt try_kernel(CudaTilingBackend, transform_op<F> const& op, Out& out, In&... in)
+template <class Admission, class F, class Out, class... In>
+typename Admission::result_type prepare_kernel(Admission admission, CudaTilingBackend, transform_op<F> const& op,
+                                               Out& out, In&... in)
 {
   using namespace detail::cuda_reference;
   using S = typename Out::value_type;
   using Traversal = detail::cuda_tiling::TiledTraversal<1 + sizeof...(In)>;
   auto plan = prepare_overwrite_transform(
       OverwriteTransformPlan<S, sizeof...(In), elementwise_arithmetic_maximum_rank, Traversal>{}, out, in...);
-  if (!kernel_attempt_succeeded(plan.attempt) || !plan.has_work) return plan.attempt;
-  auto const& traversal = plan.elementwise_plan;
-  execute_overwrite_transform(plan, [&](S* dst, auto const& src, cudaStream_t stream, int device) {
-    traversal.outer.visit([&](auto const& outer) {
-      detail::cuda_tiling::enqueue_transform(dst, src, op.function, traversal.axes, outer, stream, device);
-    });
-  });
-  return KernelAttempt::success;
+  return admit_transform(
+      admission, std::move(plan), [function = op.function](auto const& prepared, cuda::Stream const& lease) {
+        auto const& traversal = prepared.elementwise_plan;
+        execute_overwrite_transform(prepared, lease, [&](S* dst, auto const& src, cudaStream_t stream, int device) {
+          traversal.outer.visit([&](auto const& outer) {
+            detail::cuda_tiling::enqueue_transform(dst, src, function, traversal.axes, outer, stream, device);
+          });
+        });
+      });
 }
 
 /// \brief Accept byte-preserving copies between same-type affine CUDA views.
@@ -253,10 +256,12 @@ consteval auto kernel_accepts_types(CudaTilingBackend, copy_op const&, Out&, In&
   return kernel_types_maybe;
 }
 
-template <class Out, class In> KernelAttempt try_kernel(CudaTilingBackend backend, copy_op const&, Out& out, In& in)
+template <class Admission, class Out, class In>
+typename Admission::result_type prepare_kernel(Admission admission, CudaTilingBackend backend, copy_op const&, Out& out,
+                                               In& in)
 {
-  return detail::cuda_reference::run_reference(
-      detail::cuda_tiling::prepare(out, in, detail::cuda_tiling::Copy{backend.use_copy_crossover}));
+  return detail::cuda_reference::admit_reference(
+      admission, detail::cuda_tiling::prepare(out, in, detail::cuda_tiling::Copy{backend.use_copy_crossover}));
 }
 
 /// \brief Accept scaled overwrites of affine CUDA views.
@@ -283,20 +288,24 @@ consteval auto kernel_accepts_types(CudaTilingBackend, transform_inplace_op<axpb
   return kernel_types_maybe;
 }
 
-template <class Out, class In, class F>
-KernelAttempt try_kernel(CudaTilingBackend, transform_inplace_op<axpby<F>> const& op, Out& out, In& in)
+template <class Admission, class Out, class In, class F>
+typename Admission::result_type prepare_kernel(Admission admission, CudaTilingBackend,
+                                               transform_inplace_op<axpby<F>> const& op, Out& out, In& in)
 {
-  return detail::cuda_reference::run_reference(
+  return detail::cuda_reference::admit_reference(
+      admission,
       detail::cuda_tiling::prepare(out, in, detail::cuda_tiling::Weighted<F>{op.function.alpha, op.function.beta}));
 }
-template <class Out, class In, class F>
-KernelAttempt try_kernel(CudaTilingBackend backend, transform_op<scale<F>> const& op, Out& out, In& in)
+template <class Admission, class Out, class In, class F>
+typename Admission::result_type prepare_kernel(Admission admission, CudaTilingBackend backend,
+                                               transform_op<scale<F>> const& op, Out& out, In& in)
 {
-  return try_kernel(backend, transform_inplace_op{axpby{op.function.factor, F{}}}, out, in);
+  return prepare_kernel(admission, backend, transform_inplace_op{axpby{op.function.factor, F{}}}, out, in);
 }
-template <class Out, class In, class F>
-KernelAttempt try_kernel(CudaTilingBackend backend, transform_inplace_op<add_scaled<F>> const& op, Out& out, In& in)
+template <class Admission, class Out, class In, class F>
+typename Admission::result_type prepare_kernel(Admission admission, CudaTilingBackend backend,
+                                               transform_inplace_op<add_scaled<F>> const& op, Out& out, In& in)
 {
-  return try_kernel(backend, transform_inplace_op{axpby{op.function.factor, F{1}}}, out, in);
+  return prepare_kernel(admission, backend, transform_inplace_op{axpby{op.function.factor, F{1}}}, out, in);
 }
 } // namespace uni20::linalg

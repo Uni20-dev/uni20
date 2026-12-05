@@ -1,4 +1,5 @@
-#include <uni20/linalg/ops/svd.hpp>
+#include <uni20/async/debug_cuda_scheduler.hpp>
+#include <uni20/linalg/async/svd.hpp>
 
 #include <gtest/gtest.h>
 
@@ -41,6 +42,8 @@ TEST(CusolverSvdTransfers, OnlySolverStatusCrossesTheHostBoundary)
   int devices{};
   if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices) GTEST_SKIP() << "CUDA device unavailable";
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  async::DebugCudaScheduler scheduler;
+  async::ScopedScheduler scoped(&scheduler);
   for (bool wide : {false, true})
   {
     DenseMatrix<cdouble> input(wide ? 3 : 5, wide ? 5 : 3);
@@ -52,6 +55,18 @@ TEST(CusolverSvdTransfers, OnlySolverStatusCrossesTheHostBoundary)
     EXPECT_LE(transfers.download, sizeof(int));
     transfers = {};
     auto right = linalg::svd_right(device);
+    EXPECT_EQ(transfers.upload, 0u);
+    EXPECT_LE(transfers.download, sizeof(int));
+
+    async::Async<CudaMatrix<cdouble>> async_input = to_device(input, 0);
+    transfers = {};
+    auto async_left = linalg::svd_left(async_input);
+    (void)async_left.left_singular_vectors.get_wait(scheduler);
+    EXPECT_EQ(transfers.upload, 0u);
+    EXPECT_LE(transfers.download, sizeof(int));
+    transfers = {};
+    auto async_right = linalg::svd_right(std::move(async_input));
+    (void)async_right.right_singular_vectors_adjoint.get_wait(scheduler);
     EXPECT_EQ(transfers.upload, 0u);
     EXPECT_LE(transfers.download, sizeof(int));
   }

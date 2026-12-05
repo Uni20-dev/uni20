@@ -117,11 +117,13 @@ if(TARGET uni20_backend_cuda)
       test_cuda_block_tensor.cpp
       test_cuda_conjugate_inplace.cpp
       test_cuda_copy.cpp
+      test_cuda_kernel_admission.cpp
       test_cuda_reference_gemm.cpp
       test_cuda_reference_ops.cpp
       test_cuda_reductions.cpp
       test_cuda_coordinate_transform.cpp
       test_cuda_transform.cpp
+      test_cuda_scalar_transform.cpp
     LIBS uni20_linalg uni20_async uni20_backend_cuda uni20_symmetry uni20_tbb
   )
   target_sources(uni20_linalg_cuda_tests PRIVATE test_cuda_descriptor_compile.cu)
@@ -139,6 +141,27 @@ if(TARGET uni20_backend_cuda)
     endif()
     target_link_options(uni20_linalg_cuda_tests PRIVATE "LINKER:--wrap=cudaStreamSynchronize" "LINKER:--wrap=cudaEventQuery")
   endif()
+
+  if(TARGET uni20_backend_cusolver)
+    add_test_module(cuda_async_qr_lq
+      SOURCES test_cuda_async_qr_lq.cpp
+      LIBS uni20_linalg uni20_async uni20_backend_cuda
+      DISCOVERY_ARGS PROPERTIES TIMEOUT 45
+    )
+  endif()
+
+  # The work-matrix and public async-copy headers instantiate the same peer-copy dispatcher.
+  # Link both orders so a blocking definition cannot hide behind the other translation unit.
+  set(peer_copy_sources test_cuda_peer_copy_matrix_work.cpp test_cuda_peer_copy_async.cpp)
+  foreach(first IN ITEMS matrix_work async_copy)
+    add_test_module(cuda_peer_copy_${first}_first
+      SOURCES ${peer_copy_sources}
+      LIBS uni20_linalg uni20_async uni20_backend_cuda
+      DISCOVERY_ARGS TEST_PREFIX "${first}_first." PROPERTIES TIMEOUT 60
+    )
+    set_target_properties(uni20_cuda_peer_copy_${first}_first_tests PROPERTIES UNITY_BUILD OFF)
+    list(REVERSE peer_copy_sources)
+  endforeach()
 
   # User copy-selector overrides change selection for every TU that sees them,
   # so they get their own executable.

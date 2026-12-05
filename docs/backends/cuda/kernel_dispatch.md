@@ -5,8 +5,8 @@
 implemented. Scoped process-wide resource initialization and canonical
 per-device resources are implemented; scheduler enrollment into that runtime,
 general CUDA Tensor kernel coverage, and live coroutine scheduler migration are
-not yet implemented. Generic stream/provider-resource awaiters and non-blocking
-async Tensor-to-cuBLAS matrix-product lowering are implemented.
+not yet implemented. CUDA reference, cuBLAS, cuSOLVER and cuTENSOR kernels can share one preparation
+and submission body across direct and coroutine dispatch.
 
 This note defines how Uni20 kernel dispatch should interact with CUDA
 execution. It distinguishes a logical CUDA device activation from the physical
@@ -140,20 +140,15 @@ full. Once admitted, it passes that stream to the allocator and waits for the
 device-to-host copy before publishing the scalar. This works with a single
 stream even when other sums are queued.
 
-The channel should not be carried by an ad-hoc backend selector. The same
-storage-selected numerical backend remains applicable to both entry points;
-the ordinary backend adapter uses blocking admission, while coroutine dispatch
-uses an optional task-producing customization for that backend and operation.
+Full tensor-valued reference reductions write the scalar on the device using
+the admitted stream. A rank-zero sum or a sum over no axes delegates to device
+copy. A partial sum over a zero extent delegates to constant fill when the
+output has elements. Both operations inherit the caller's admission policy.
 
-The per-call stream, handle, and workspace leases are operation-local and must
-not be stored in the backend selector. Ordinary `CublasBackend` GEMM prepares
-the operands, blocks for an execution lease, and submits the prepared call.
-Async fixed-output GEMM and matrix-product lowering instead call generic
-`co_dispatch_kernel`.
-`CublasBackend::try_make_kernel_task` prepares the same operands and returns a CUDA
-task that suspends for the execution lease before invoking the prepared cuBLAS
-leaf. Backends without this optional hook use their ordinary blocking
-`try_kernel` implementation directly inside the dispatch coroutine.
+The cuBLAS GEMM adapter requests an execution lease through `prepare_kernel`.
+Direct dispatch acquires it inline. Async GEMM and matrix products await it
+through `co_dispatch_kernel`. A zero inner dimension only requires a stream to
+scale the output. When `beta` is one, the operation completes immediately.
 
 ### Scalars and empty tensors
 
@@ -538,6 +533,8 @@ kernel. Otherwise the widest mismatched input supplies the second tile axis,
 with ties resolved in input order. The block stages that input, loads the
 remaining inputs at their independent offsets, and writes in destination order.
 The full reachable ranges of all operands select the outer plan's index width.
+Async dispatch prepares the traversal before waiting for a stream from the
+output buffer's pool. Other tasks can run while the transform waits.
 
 When the plan reduces to one packed matrix transpose made of complete 32-by-32
 tiles, the kernel computes addresses directly from the matrix dimensions.
