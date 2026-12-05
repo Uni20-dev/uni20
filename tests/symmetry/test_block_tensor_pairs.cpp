@@ -20,23 +20,17 @@ static_assert(!Contracts<Matrix, Matrix, AxisPair{0, 0}> && !Contracts<Matrix, M
 static_assert(!Contracts<Matrix, Matrix, AxisPair{1, 0}, AxisPair{1, 0}>);
 static_assert(!Traces<Matrix, AxisPair{1, 0}> && !Traces<Matrix, AxisPair{0, 2}>);
 
-// A diagonal descriptor can expose static extents solely through its extents_type.
-template <class Span> struct ExtentsOnlyDiagonal : Span
-{
-  private:
-    using Span::static_extent;
-};
-
 TEST(BlockTensorPairs, CompressedPermutationPreservesStaticExtentsAndStorage)
 {
   double values[] = {3, 5};
   auto components = mdspan<double, extents<index_type, 2>>{values, 2};
-  auto diagonal = make_diagonal_mdspan(extents<index_type, 2, dynamic_extent>{3}, components);
-  ExtentsOnlyDiagonal<decltype(diagonal)> source{diagonal};
+  auto source = make_diagonal_mdspan(extents<index_type, 2, dynamic_extent>{3}, components);
   static_assert(DiagonalMdspecLike<decltype(source)>);
+  static_assert(decltype(source)::static_extent(0) == 2 && decltype(source)::static_extent(1) == dynamic_extent);
   auto result = detail::permute_block_spec<std::array<std::size_t, 2>{1, 0}>(source);
   static_assert(decltype(result)::static_extent(0) == dynamic_extent && decltype(result)::static_extent(1) == 2);
   EXPECT_EQ(result.extent(0), 3);
+  EXPECT_EQ(result.extent(1), 2);
   EXPECT_EQ(diagonal_components(result).data_handle(), values);
 }
 
