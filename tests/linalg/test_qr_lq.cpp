@@ -298,7 +298,7 @@ TEST(QrLayoutRepair, SmallRowMajorWorkSucceedsAndScratchCapDeclinesWithoutWrites
   auto qs = q.mdspan(), rs = r.mdspan();
   auto ws = work.mdspan();
   EXPECT_EQ(try_kernel(LayoutRepair<LapackBackend>{.scratch_limit_bytes = 6 * sizeof(double) - 1}, qr_op{}, qs, rs, ws),
-            KernelAttempt::insufficient_resources);
+            KernelAttempt::scratch_limit_exceeded);
   EXPECT_TRUE(std::ranges::equal(work.storage(), original.storage()));
   EXPECT_TRUE(std::ranges::all_of(q.storage(), [](double x) { return x == 7.; }));
   EXPECT_TRUE(std::ranges::all_of(r.storage(), [](double x) { return x == 9.; }));

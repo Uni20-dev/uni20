@@ -1296,7 +1296,7 @@ TEST(LayoutRepairGemm, RefusedScratchDoesNotAcquireOrModifyOperands)
   auto bs = std::as_const(b).mdspan();
   EXPECT_EQ(try_kernel(LayoutRepair<BlasBackend>{.scratch_limit_bytes = n * n * sizeof(double) - 1}, gemm_op{}, cs, 1.,
                        as, bs, 0.),
-            KernelAttempt::insufficient_resources);
+            KernelAttempt::scratch_limit_exceeded);
   EXPECT_EQ(counts.writes, 0);
   EXPECT_EQ(try_kernel(LayoutRepair<BlasBackend>{}, gemm_op{}, cs, 0., as, bs, 0.),
             KernelAttempt::unsupported_instance);

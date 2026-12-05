@@ -29,7 +29,7 @@ template <class Matrix> KernelAttempt admit_matrix(Matrix const& matrix, std::si
   auto const rows = static_cast<std::size_t>(matrix.extent(0));
   auto const cols = static_cast<std::size_t>(matrix.extent(1));
   if (rows && cols > remaining / sizeof(typename Matrix::value_type) / rows)
-    return KernelAttempt::insufficient_resources;
+    return KernelAttempt::scratch_limit_exceeded;
   remaining -= rows * cols * sizeof(typename Matrix::value_type);
   return KernelAttempt::success;
 }

@@ -679,8 +679,9 @@ apply this policy per slice after the whole-batch candidates decline.
 [Measurements and decision](https://github.com/Uni20-dev/uni20/issues/304)
 
 A successful repair records each staged operand, the logical byte count per
-transfer, and the gather/scatter directions from the executed plan. A scratch cap decline returns
-`insufficient_resources` before allocating or touching elements.
+transfer, and the gather/scatter directions from the executed plan. If the staged
+operands exceed the per-call scratch cap, the kernel returns `scratch_limit_exceeded`
+before allocating or touching elements.
 
 Destructive host QR tries LAPACK followed by `LayoutRepair<LapackBackend>`.
 LAPACK accepts column-major workspace, including supported padded and singleton
