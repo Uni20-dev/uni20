@@ -34,7 +34,8 @@ consteval auto kernel_accepts_types(LayoutRepair<LapackBackend>, qr_op, Q&, R&, 
 }
 
 template <class Q, class R, class Matrix>
-KernelAttempt try_kernel(LayoutRepair<LapackBackend> repair, qr_op, Q& q, R& r, Matrix& matrix)
+KernelAttempt try_kernel_with_transfers(LayoutRepair<LapackBackend> repair, qr_op,
+                                        std::vector<KernelOperandTransfer>* transfers, Q& q, R& r, Matrix& matrix)
 {
   lapack_detail::check_qr_shapes(q, r, matrix);
   if (!matrix.extent(0) || !matrix.extent(1) || blas::try_lapack_matrix_metadata(matrix))
@@ -51,16 +52,19 @@ KernelAttempt try_kernel(LayoutRepair<LapackBackend> repair, qr_op, Q& q, R& r, 
         auto const result = lapack_detail::try_qr(qs, rs, packed);
         CHECK(kernel_attempt_succeeded(result));
         detail::cpu_reference::copy(work, packed);
+        if (transfers)
+          transfers->push_back(
+              {"workspace",
+               static_cast<std::size_t>(work.extent(0)) * work.extent(1) * sizeof(typename Matrix::value_type), true,
+               true});
         return KernelAttempt::success;
       },
       q, r, matrix);
 }
 
 template <class Q, class R, class Matrix>
-auto kernel_operand_transfers(LayoutRepair<LapackBackend>, qr_op, Q&, R&, Matrix& work)
+KernelAttempt try_kernel(LayoutRepair<LapackBackend> repair, qr_op op, Q& q, R& r, Matrix& matrix)
 {
-  return std::vector<KernelOperandTransfer>{
-      {"workspace", static_cast<std::size_t>(work.extent(0)) * work.extent(1) * sizeof(typename Matrix::value_type),
-       true, true}};
+  return try_kernel_with_transfers(repair, op, nullptr, q, r, matrix);
 }
 } // namespace uni20::linalg

@@ -85,7 +85,9 @@ consteval auto kernel_accepts_types(LayoutRepair<BlasBackend>, gemm_op, C&, S, A
 }
 
 template <class C, class S, class A, class B>
-[[gnu::noinline]] KernelAttempt try_kernel(LayoutRepair<BlasBackend> repair, gemm_op, C& c, S alpha, A& a, B& b, S beta)
+[[gnu::noinline]] KernelAttempt try_kernel_with_transfers(LayoutRepair<BlasBackend> repair, gemm_op,
+                                                          std::vector<KernelOperandTransfer>* transfers, C& c, S alpha,
+                                                          A& a, B& b, S beta)
 {
   using namespace detail::blas_backend;
   CHECK_EQUAL(a.extent(1), b.extent(0));
@@ -128,25 +130,24 @@ template <class C, class S, class A, class B>
                                  rhs_role.staged() ? packed_b.data_handle() : rhs_span.data_handle());
   blas::detail::execute_gemm(plan, alpha, beta);
   if (output_role.scatter) detail::cpu_reference::copy(output_span, packed_c);
+  if (transfers)
+  {
+    auto append = [&](auto const& matrix, std::string_view name, RepairOperand const& role) {
+      if (role.staged())
+        transfers->push_back({name, static_cast<std::size_t>(matrix.extent(0)) * matrix.extent(1) * sizeof(S),
+                              role.gather, role.scatter});
+    };
+    append(a, "A", lhs_role);
+    append(b, "B", rhs_role);
+    append(c, "C", output_role);
+  }
   return KernelAttempt::success;
 }
 
-// Fixed-output GEMM leaves the mappings and beta intact. The diagnostic walk can describe the same roles
-// after success without storing transient plan data on selectors or execution threads.
 template <class C, class S, class A, class B>
-auto kernel_operand_transfers(LayoutRepair<BlasBackend>, gemm_op, C& c, S, A& a, B& b, S beta)
+KernelAttempt try_kernel(LayoutRepair<BlasBackend> repair, gemm_op op, C& c, S alpha, A& a, B& b, S beta)
 {
-  std::vector<KernelOperandTransfer> transfers;
-  auto [output, lhs, rhs] = detail::blas_backend::gemm_repair_operands(c, a, b, beta);
-  auto append = [&](auto const& matrix, std::string_view name, detail::blas_backend::RepairOperand const& role) {
-    if (role.staged())
-      transfers.push_back(
-          {name, static_cast<std::size_t>(matrix.extent(0)) * matrix.extent(1) * sizeof(S), role.gather, role.scatter});
-  };
-  append(a, "A", lhs);
-  append(b, "B", rhs);
-  append(c, "C", output);
-  return transfers;
+  return try_kernel_with_transfers(repair, op, nullptr, c, alpha, a, b, beta);
 }
 } // namespace uni20::linalg
 

@@ -42,6 +42,11 @@ The key interpretation for uni20 is:
 - Synchronous host/device `cudaMemcpy` calls are blocking; asynchronous copies
   still become blocking if the API boundary immediately waits for the stream.
 
+The cuSOLVERDn handle retains NVIDIA's deterministic default. Fix the routine,
+its parameters, hardware and software for bitwise replay. A composite solver
+that also uses cuBLAS inherits its stream and workspace conditions.
+[CUDA provider reproducibility](../../architecture/reproducibility.md)
+
 ## Resource Model
 
 Uni20 has one canonical `DeviceResources` set per enrolled CUDA device. It owns
@@ -71,6 +76,10 @@ actually-idle stream. The first blocking backend allocates workspace with
 copies `devInfo` to host, and synchronizes that stream before returning. Keeping
 handles independent from streams lets a handle rotate onto whichever pool
 stream becomes idle next.
+
+For QR least squares the same slot lazily creates one companion cuBLAS handle.
+TRSM and residual GEMM bind that handle to the solver's leased stream. This
+allows one-stream device configurations and retains both handles across calls.
 
 cuSOLVER launches into the calling thread's current CUDA device. The backend
 therefore selects the operand device for the workspace query, the solver call,
@@ -396,6 +405,11 @@ and the right adjoint on the input device. The two boolean options `left_vectors
 and `right_vectors` default to true and can be disabled independently. A disabled
 side has zero retained columns or rows. Rank zero returns empty factors. For
 positive rank the provider requires `k + p < min(m,n)`.
+
+The adapter acquires the output buffers before calling Xgesvdr. It copies the
+compact factors and then reads the status word. The host workspace and status
+word stay alive until the solver stream finishes, including when submission
+or a copy throws.
 
 cuSOLVER chooses its own sketch. Use `randomized_truncated_svd` to replay a Uni20
 Philox identity. The provider adapter acquires one stream, queries host and device

@@ -110,7 +110,7 @@ template <class Scalar> std::size_t getrf_impl(std::size_t n, std::span<Scalar> 
 
 template <class Scalar>
 void getrs_impl(std::size_t n, std::size_t nrhs, std::span<Scalar const> a, std::span<std::size_t const> pivots,
-                std::span<Scalar> b)
+                std::span<Scalar> b, bool adjoint)
 {
   require_size(a.size(), n, n);
   require_size(b.size(), n, nrhs);
@@ -125,11 +125,11 @@ void getrs_impl(std::size_t n, std::size_t nrhs, std::span<Scalar const> a, std:
   auto av = pack(a), bv = pack(std::span<Scalar const>(b));
   mplapackint info = 0;
   if constexpr (std::same_as<Scalar, float80>)
-    Rgetrs("N", pn, prhs, av.data(), std::max<mplapackint>(1, pn), pv.data(), bv.data(), std::max<mplapackint>(1, pn),
-           info);
+    Rgetrs(adjoint ? "T" : "N", pn, prhs, av.data(), std::max<mplapackint>(1, pn), pv.data(), bv.data(),
+           std::max<mplapackint>(1, pn), info);
   else
-    Cgetrs("N", pn, prhs, av.data(), std::max<mplapackint>(1, pn), pv.data(), bv.data(), std::max<mplapackint>(1, pn),
-           info);
+    Cgetrs(adjoint ? "C" : "N", pn, prhs, av.data(), std::max<mplapackint>(1, pn), pv.data(), bv.data(),
+           std::max<mplapackint>(1, pn), info);
   require_success(info);
   unpack(bv, b);
 }
@@ -211,15 +211,15 @@ std::size_t getrf(std::size_t n, std::span<complex160> a, std::vector<std::size_
 }
 #endif
 void getrs(std::size_t n, std::size_t nrhs, std::span<float80 const> a, std::span<std::size_t const> pivots,
-           std::span<float80> b)
+           std::span<float80> b, bool adjoint)
 {
-  getrs_impl(n, nrhs, a, pivots, b);
+  getrs_impl(n, nrhs, a, pivots, b, adjoint);
 }
 #if UNI20_HAS_MPLAPACK_FLOAT80_COMPLEX
 void getrs(std::size_t n, std::size_t nrhs, std::span<complex160 const> a, std::span<std::size_t const> pivots,
-           std::span<complex160> b)
+           std::span<complex160> b, bool adjoint)
 {
-  getrs_impl(n, nrhs, a, pivots, b);
+  getrs_impl(n, nrhs, a, pivots, b, adjoint);
 }
 #endif
 void orthonormal_basis(std::size_t m, std::size_t n, std::span<float80> a, Precision p)

@@ -22,10 +22,10 @@
 #if UNI20_BACKEND_CUSOLVER
 #include <uni20/linalg/backends/cusolver/qr.hpp>
 #endif
+#include <uni20/linalg/detail/prepare_factor_output.hpp>
 #include <uni20/tensor/allocate_like.hpp>
 #include <uni20/tensor/concepts.hpp>
 #include <uni20/tensor/copy.hpp>
-#include <uni20/tensor/output.hpp>
 #include <uni20/tensor/tensor.hpp>
 
 #include <algorithm>
@@ -54,22 +54,8 @@ void prepare_qr(QTensor& q, RTensor& r, MatrixTensor const& matrix_work)
   auto const rows = static_cast<uni20::index_type>(matrix_work.extent(0));
   auto const cols = static_cast<uni20::index_type>(matrix_work.extent(1));
   auto const rank = std::min(rows, cols);
-  auto prepare = [&](auto& output, qr_matrix_extents shape) {
-    if constexpr (requires {
-                    prepare_output(output, shape, mdspec_of(matrix_work).data_descriptor().buffer().device());
-                  })
-    {
-      auto desc = mdspec_of(matrix_work).data_descriptor();
-      if (desc)
-      {
-        prepare_output(output, shape, desc.buffer().device());
-        return;
-      }
-    }
-    prepare_output(output, shape);
-  };
-  prepare(q, qr_matrix_extents{rows, rank});
-  prepare(r, qr_matrix_extents{rank, cols});
+  prepare_factor_output(q, qr_matrix_extents{rows, rank}, matrix_work);
+  prepare_factor_output(r, qr_matrix_extents{rank, cols}, matrix_work);
 }
 
 template <KernelBackendSelector BackendSelector, uni20::MutableRankedTensorView<2> QTensor,
