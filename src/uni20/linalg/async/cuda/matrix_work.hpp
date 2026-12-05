@@ -2,6 +2,7 @@
 
 #include <uni20/linalg/async/detail/cuda_output.hpp>
 #include <uni20/linalg/async/dispatch.hpp>
+#include <uni20/linalg/backends/cuda/copy_task.hpp>
 #include <uni20/tensor/copy.hpp>
 
 namespace uni20::linalg::detail
