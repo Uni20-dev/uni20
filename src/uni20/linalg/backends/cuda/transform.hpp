@@ -623,7 +623,7 @@ KernelAttempt try_kernel(CudaReferenceBackend, transform_op<scale<Factor>> const
     }
   }
   if constexpr (detail::cuda_reference::is_conjugated_cuda_mdspan<InputMdspec>)
-    return detail::cuda_reference::run_conjugating_transform<false>(scale{operation.function.factor}, output, input);
+    return detail::cuda_reference::run_conjugating_transform<false>(operation.function, output, input);
   auto preparation = detail::cuda_reference::prepare_scale(output, input, operation.function.factor);
   if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
   detail::cuda_reference::execute_scale(preparation);
@@ -756,8 +756,7 @@ KernelAttempt try_kernel(CudaReferenceBackend, transform_inplace_op<add_scaled<F
                          OutputMdspec& output, InputMdspec& input)
 {
   if constexpr (detail::cuda_reference::is_conjugated_cuda_mdspan<InputMdspec>)
-    return detail::cuda_reference::run_conjugating_transform<true>(add_scaled{operation.function.factor}, output,
-                                                                   input);
+    return detail::cuda_reference::run_conjugating_transform<true>(operation.function, output, input);
   auto preparation = detail::cuda_reference::prepare_add_scaled(output, input, operation.function.factor);
   if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
   detail::cuda_reference::execute_add_scaled(preparation);
@@ -776,17 +775,17 @@ consteval auto kernel_accepts_types(CudaReferenceBackend, transform_inplace_op<a
 template <class Factor, class Out, class In>
 KernelAttempt try_kernel(CudaReferenceBackend backend, transform_inplace_op<axpby<Factor>> const& op, Out& out, In& in)
 {
-  auto const [alpha, beta] = op.function;
+  auto const& [alpha, beta] = op.function;
   if (beta == Factor{}) return try_kernel(backend, transform_op{scale{alpha}}, out, in);
   if (beta == Factor{1}) return try_kernel(backend, transform_inplace_op{add_scaled{alpha}}, out, in);
   using namespace detail::cuda_reference;
-  if constexpr (is_conjugated_cuda_mdspan<In>) return run_conjugating_transform<true>(axpby{alpha, beta}, out, in);
+  if constexpr (is_conjugated_cuda_mdspan<In>) return run_conjugating_transform<true>(op.function, out, in);
   using S = typename Out::value_type;
   auto plan = prepare_overwrite_transform(InplaceBinaryPlan<S>{}, out, in);
   if (!kernel_attempt_succeeded(plan.attempt)) return plan.attempt;
   execute_overwrite_transform(plan, [&](S* dest, auto const& src, cudaStream_t stream, int device) {
     plan.elementwise_plan.visit([&](auto const& strides) {
-      enqueue_elementwise_axpby(dest, src[0], axpby{alpha, beta}, strides, stream, device);
+      enqueue_elementwise_axpby(dest, src[0], op.function, strides, stream, device);
     });
   });
   return KernelAttempt::success;

@@ -60,6 +60,37 @@ TEST(TiledPermutation, FloatingUnitRoundsIntegerInput)
   EXPECT_EQ(output, rounded);
 }
 
+TEST(TiledPermutation, FractionalCoefficientConvertsAfterAccumulation)
+{
+  int const input = 3;
+  int output = 0;
+  VectorSpan<int const> src(&input, 1);
+  VectorSpan<int> dst(&output, 1);
+  using Out = decltype(dst);
+  using In = decltype(src);
+  static_assert(probe_dispatch_kernel_types<CpuTilingBackend, transform_op<scale<double>>, Out, In>() ==
+                KernelTypeAcceptance::maybe);
+  static_assert(probe_dispatch_kernel_types<CpuTilingBackend, transform_inplace_op<axpby<double>>, Out, In>() ==
+                KernelTypeAcceptance::maybe);
+  using RealOut = VectorSpan<double>;
+  using RealIn = VectorSpan<double const>;
+  static_assert(probe_dispatch_kernel_types<CpuTilingBackend, transform_op<scale<cdouble>>, RealOut, RealIn>() ==
+                KernelTypeAcceptance::no);
+  static_assert(probe_dispatch_kernel_types<CpuTilingBackend, transform_inplace_op<add_scaled<cdouble>>, RealOut,
+                                            RealIn>() == KernelTypeAcceptance::no);
+  static_assert(probe_dispatch_kernel_types<CpuTilingBackend, transform_inplace_op<axpby<cdouble>>, RealOut, RealIn>() ==
+                KernelTypeAcceptance::no);
+
+  assign_transform(CpuTilingBackend{}, dst, scale{0.5}, src);
+  EXPECT_EQ(output, 1);
+  output = -2;
+  transform_inplace(CpuTilingBackend{}, dst, axpby{0.5, 1.0}, src);
+  EXPECT_EQ(output, 0);
+  output = -2;
+  transform_inplace(CpuTilingBackend{}, dst, add_scaled{0.5}, src);
+  EXPECT_EQ(output, 0);
+}
+
 TEST(TiledPermutation, AllocatorAwareAssignmentStaysOnCaller)
 {
   BatchCounter scheduler;

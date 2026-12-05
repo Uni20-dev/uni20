@@ -226,31 +226,43 @@ KernelAttempt try_kernel(CpuReferenceBackend, transform_inplace_op<Function> con
   return detail::apply_host_transform<true>(operation, output, inputs...);
 }
 
+namespace detail
+{
+template <class Factor, class Out, class In>
+KernelAttempt apply_host_scale(CpuReferenceBackend backend, Factor const& alpha, Out& out, In& in)
+{
+  using S = typename In::value_type;
+  if constexpr (std::same_as<S, typename Out::value_type> && UnitScaleIsCopy<S, Factor>)
+  {
+    if (alpha == Factor{1})
+    {
+      if constexpr (backend_type_acceptance<CpuReferenceBackend, copy_op, Out, In>() == KernelTypeAcceptance::yes)
+        return try_kernel(backend, copy_op{}, out, in);
+      else
+        return apply_host_transform<false>(transform_op{std::identity{}}, out, in);
+    }
+  }
+  auto multiply = [&alpha](auto&& input) -> decltype(auto) { return alpha * input; };
+  return apply_host_transform<false>(transform_op{multiply}, out, in);
+}
+} // namespace detail
+
 template <class Factor, class Out, class In>
 KernelAttempt try_kernel(CpuReferenceBackend backend, transform_op<scale<Factor>> const& op, Out& out, In& in)
 {
-  using S = typename In::value_type;
-  using F = std::remove_cvref_t<Factor>;
-  if constexpr (std::same_as<S, typename Out::value_type> && detail::UnitScaleIsCopy<S, F>)
-  {
-    if (op.function.factor == F{1})
-    {
-      if constexpr (detail::backend_type_acceptance<CpuReferenceBackend, copy_op, Out, In>() ==
-                    KernelTypeAcceptance::yes)
-        return try_kernel(backend, copy_op{}, out, in);
-      else
-        return detail::apply_host_transform<false>(transform_op{std::identity{}}, out, in);
-    }
-  }
-  return detail::apply_host_transform<false>(op, out, in);
+  return detail::apply_host_scale(backend, op.function.factor, out, in);
 }
 
 template <class Factor, class Out, class In>
 KernelAttempt try_kernel(CpuReferenceBackend backend, transform_inplace_op<axpby<Factor>> const& op, Out& out, In& in)
 {
-  if (op.function.beta == Factor{0}) return try_kernel(backend, transform_op{scale{op.function.alpha}}, out, in);
-  if (op.function.beta == Factor{1})
-    return try_kernel(backend, transform_inplace_op{add_scaled{op.function.alpha}}, out, in);
+  auto const& [alpha, beta] = op.function;
+  if (beta == Factor{0}) return detail::apply_host_scale(backend, alpha, out, in);
+  if (beta == Factor{1})
+  {
+    auto add = [&alpha](auto&& current, auto&& input) -> decltype(auto) { return current + alpha * input; };
+    return detail::apply_host_transform<true>(transform_inplace_op{add}, out, in);
+  }
   return detail::apply_host_transform<true>(op, out, in);
 }
 
