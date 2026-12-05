@@ -10,7 +10,7 @@ namespace detail::cutensor_backend
 // The permutation plan reads its input with CUTENSOR_OP_IDENTITY and multiplies in the element type.
 template <class Out, class In, class F>
 concept PermutationOperands =
-    cuda_reference::is_raw_const_cuda_mdspec<In> && cuda_reference::SupportedScaleMdspecs<Out, In, F> &&
+    cuda_reference::SupportedScaleMdspecs<Out, In, F> && cuda_reference::is_raw_const_cuda_mdspec<In> &&
     (Out::rank() >= 2) && std::same_as<F, typename Out::value_type>;
 
 template <class Out, class In, class F> consteval auto permutation_acceptance()
