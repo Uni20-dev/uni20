@@ -430,7 +430,10 @@ contract then applies to the prepared operands. Preparation and execution
 follow the [async operand and execution lease order](../async/kernel_authoring.md#lease-order).
 
 Backends without `try_make_kernel_task` are invoked through their ordinary `try_kernel`
-implementation on the current scheduler thread.
+implementation on the current scheduler thread. A backend/operation pair can specialize
+`kernel_requires_synchronous_dispatch<Backend, Op>` to `true` when its execution requires
+a synchronous caller. Coroutine dispatch records `requires synchronous dispatch` for
+that candidate and continues with the next backend.
 
 ## Type probing and candidate filtering
 
@@ -542,7 +545,7 @@ For each eligible backend:
    prepared replaceable output.
 3. A completed success terminates the walk.
 4. A deferred success awaits the task and then terminates the walk.
-5. If no task customization exists, the coroutine calls ordinary `try_kernel`.
+5. If no task customization exists, an async-eligible candidate uses ordinary `try_kernel`.
 
 Operation arguments are stable lvalues owned by the calling coroutine. This avoids
 copying arbitrary tensor views and keeps type probing and invocation consistent.
@@ -650,6 +653,48 @@ operation, failure is terminal. The dispatcher must not continue to a later back
 Fallback also may not change the mathematical object. Symmetry metadata, block-space
 metadata, local-space metadata, and leg orientation are part of the value. A
 symmetry-typed operation must not silently fall through to a dense implementation.
+
+### Host matrix layout repair
+
+Fixed-output host GEMM tries direct BLAS (including a qualified strided BLIS
+GEMM), then `LayoutRepair<BlasBackend>`, then CPU reference. An explicit
+`BlasBackend{}` requests its direct implementation. To include repair, pass
+`backend_list{BlasBackend{}, LayoutRepair<BlasBackend>{}}`. The operation's
+storage selector override still takes precedence.
+
+The repair kernel identifies matrices lacking a directly representable layout.
+It probes the prospective compact column-major operands together with the
+remaining direct operands using the same BLAS transform checks as direct GEMM.
+It gathers staged A and B through their accessors. A staged C is scattered on
+success and gathered first only for nonzero beta. Empty products and zero alpha
+use the existing fallback. The provider call uses the prepared plan once.
+
+The per-call scratch limit defaults to 256 MiB. Explicit selectors can set
+`LayoutRepair<BlasBackend>{.scratch_limit_bytes = bytes}`. The host pilot
+requires at least 512 multiply-accumulates and three multiply-accumulates per
+element transferred, counting each gather and scatter. These cutoffs reflect the
+one-thread OpenBLAS FP64 crossover at square order 8 for one gathered input and
+12 for three staged operands with nonzero beta. The uniform batch fallback can
+apply this policy per slice after the whole-batch candidates decline.
+[Measurements and decision](https://github.com/Uni20-dev/uni20/issues/304)
+
+A successful repair records each staged operand, the logical byte count per
+transfer, and the gather/scatter directions from the executed plan. If the staged
+operands exceed the per-call scratch cap, the kernel returns `scratch_limit_exceeded`
+before allocating or touching elements.
+
+Destructive host QR tries LAPACK followed by `LayoutRepair<LapackBackend>`.
+LAPACK accepts column-major workspace, including supported padded and singleton
+views. For a unique row-major or general-stride workspace that LAPACK declines,
+repair validates its prospective compact mapping and gathers that workspace.
+The LAPACK QR implementation writes Q and R through their existing accessors.
+On success, repair copies every logical workspace element back, including the
+trailing columns of a wide matrix. Gaps and padding are outside the copy. The
+cap covers the extra matrix only. LAPACK's ordinary algorithm workspace has
+its existing lifetime. QR has no GEMM-style cost floor because this repair
+provides a factorization for a layout that otherwise exhausts native host dispatch.
+The preserving `qr(input)` overload already constructs a column-major work
+matrix and uses direct LAPACK.
 
 ## Diagnostics
 

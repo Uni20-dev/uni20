@@ -28,14 +28,13 @@ template <class T> class StreamAllocation {
     StreamAllocation& operator=(StreamAllocation const&) = delete;
     ~StreamAllocation() noexcept
     {
-      if (data_ == nullptr) return;
+      if (data_ == nullptr || detail::fatal_error_latched(stream_->device())) return;
       try
       {
         cuda::ScopedDevice guard(stream_->device());
         auto const status = stream_ordered_ ? cudaFreeAsync(data_, stream_->native_handle()) : cudaFree(data_);
-        if (status != cudaSuccess)
-          PANIC("CUDA workspace cleanup failed", stream_->device(), cudaGetErrorName(status),
-                cudaGetErrorString(status));
+        detail::check_cleanup(status, stream_ordered_ ? "cudaFreeAsync CUDA workspace" : "cudaFree CUDA workspace",
+                              stream_->device());
       }
       catch (...)
       {

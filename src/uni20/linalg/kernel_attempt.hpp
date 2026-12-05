@@ -36,7 +36,8 @@ enum class KernelAttempt
   insufficient_resources,
   scratch_limit_exceeded,
   api_version_too_old,
-  failed_correctness_probe
+  failed_correctness_probe,
+  requires_synchronous_dispatch
 };
 
 /// \brief Return whether a backend performed the operation.
@@ -69,6 +70,8 @@ constexpr std::string_view kernel_attempt_name(KernelAttempt attempt) noexcept
       return "per-call scratch limit exceeded";
     case KernelAttempt::api_version_too_old:
       return "provider API version too old";
+    case KernelAttempt::requires_synchronous_dispatch:
+      return "requires synchronous dispatch";
     case KernelAttempt::failed_correctness_probe:
       return "provider routine failed correctness probe";
   }

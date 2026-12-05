@@ -203,8 +203,8 @@ host tensor and therefore requires a host-readable mdspan.
 
 Linear-algebra value operations with only a host provider require an explicit
 `to_host` transfer for CUDA operands.
-With cuSOLVER enabled, `singular_values` and real fp32/fp64 `truncated_svd`
-support CUDA inputs.
+With cuSOLVER enabled, `svd`, `svd_left`, `svd_right`, `singular_values`, `truncated_svd`, and full or
+index-selected `eigh` support real and complex fp32/fp64 CUDA matrices.
 
 ### Output Shape
 
@@ -368,7 +368,7 @@ contracts described later in this guide.
 | `to_host`, `to_device` | Materialize at an explicit pageable-host or CUDA placement boundary. | Returns an owning canonical-layout Tensor in the requested domain. | Implemented for Async input. `to_device` requires explicit device resources or an enrolled device; pageable transfer blocks only its scheduled task. |
 | `conjugate_inplace(x)` | Eager element mutation. CPU accessors are evaluated directly; positive-strided CUDA `cfloat` and `cdouble` storage uses the CUDA reference elementwise executor. Real and integer values return as a no-op. | Reuses existing storage and takes one exclusive execution-domain access when work is required. | Implemented through one writer epoch. |
 | `sum(input)` | Full reduction returning a same-element-type `ScalarTensor`. | Allocates a rank-zero result in the selected storage domain; an explicit scalar output is also supported. | Implemented; returns `Async<ScalarTensor>` or writes an explicit async scalar output. |
-| `sum(input, axes...)` | Remove one or more runtime-selected axes; negative axes are accepted. | Allocates rank `R - sizeof...(axes)`, preserves canonical input layout, and retains surviving-axis order. cuTENSOR accepts device-resident inputs and outputs. Explicit outputs may resize. | Implemented; returns an async storage-preserving result or writes an explicit async output. |
+| `sum(input, axes...)` | Remove one or more runtime-selected axes; negative axes are accepted. | Allocates rank `R - sizeof...(axes)`, preserves canonical input layout, and retains surviving-axis order. CUDA reference and cuTENSOR both accept positive-strided device inputs and outputs. Explicit outputs may resize. | Implemented; returns an async storage-preserving result or writes an explicit async output. |
 | `sum_host(input)` | Full sum returning a C++ scalar. | The CPU path writes the scalar directly. CUDA supports `float`, `double`, `cfloat`, and `cdouble` with a positive-strided pointer mapping. It uses component-wise Neumaier summation in `double` throughout a fixed reduction tree and transfers a single result. | Returns `Async<Element>`. CUDA submission requires a CUDA-aware scheduler for the input device. |
 | `maximum_host(input)` | Largest signed real entry as a C++ scalar. Requires a nonempty input. NaNs propagate. | CPU and deterministic CUDA reduction. CUDA supports positive-strided `float` and `double` with the default pointer accessor. | Synchronous API. |
 | `diagonal_view<A, B, ...>(input)` | Borrow a dense view with one shared index per axis pair, up to the smaller extent. | Preserves the source storage and accessor. See [Trace As A Dense Reduction Primitive](../linalg/trace_reduction.md). | Synchronous tensor view. |
@@ -449,8 +449,11 @@ transform_inplace(out, linalg::axpby{alpha, beta}, a);
 ```
 
 The last form computes `alpha * a + beta * out`. With zero beta it overwrites
-the destination without reading its elements. With unit alpha as well, a
-same-type CUDA assignment copies the element bytes. On one device,
+the destination without reading its elements. On CUDA, unit scale and unit-alpha,
+zero-beta `axpby` copy a raw input bit for bit. For a conjugated input they
+preserve the real component and negate the imaginary component, including the
+sign of zero. Rank-zero views copy the element at each mapping’s logical origin.
+On one device,
 `CudaTilingBackend` handles raw affine views, including reversed strides.
 With unit beta, `axpby` and `add_scaled` add directly to the destination.
 Real-typed factors on complex tensors scale the two components independently. When the coefficient and element types match and the axis order
@@ -529,7 +532,7 @@ workspaces, and Schur reordering indices.
 | `svd_least_squares_with_info`, `svd_least_squares` | Minimum-norm solve for tall, wide or rank-deficient matrices through GELSS. | Preserves inputs; returns rank, epsilon-based relative cutoff, residual norms and optional singular values. Nonconvergence is recoverable. | Synchronous only. |
 | `qr_factorization`, `lq_factorization` | Reduced real or complex QR or LQ using a destructive matrix workspace. | The operation overwrites the workspace and may resize factor outputs. It replaces owning CUDA factors on another device using the workspace's `DeviceResources`. | No direct wrapper; use async `qr` or `lq`. |
 | `qr(matrix)`, `lq(matrix)` | Preserve or consume a real or complex matrix and return owning reduced factors. | Preserving calls copy the input into column-major workspace. Consuming calls reuse a canonical owning column-major tensor as workspace and copy other inputs. With cuSOLVER, CUDA inputs of real or complex `float` or `double` keep the workspace and both factors on the input device. QR returns `Q: m x k`, `R: k x n`; LQ returns `L: m x k`, `Q: k x n`, where `k = min(m,n)`. | Preserving and consuming forms return two independent Async outputs. |
-| `matrix_exponential` | Compute into a fixed rank-two output. | Caller supplies compatible output. | Implemented for Async input and output; `time` may be immediate or Async. |
+| `matrix_exponential` | Compute into a fixed rank-two output. | Caller supplies compatible output. | CPU supports Async input and output with immediate or Async time. CUDA requires synchronous dispatch. |
 | `self_adjoint_eigh` | Destructive LAPACK-style workspace operation. | Matrix workspace is overwritten; eigenvalue output may resize. | No direct wrapper. |
 | `eigh(matrix)` | Preserving value operation returning eigenvalues and eigenvectors. | Materializes work storage and returns two owners. | Implemented; returns two independent Async outputs. |
 | `eigh(std::move(matrix))` | Consuming value operation. | May transfer a compatible owning allocation to eigenvectors. | Implemented for `Async<OwningTensor>&&`; consumes the stored value on success. |
@@ -544,7 +547,7 @@ workspaces, and Schur reordering indices.
 | `reorder_schur` | Reorder an existing Schur form. | In-place mutation of Schur form and optionally vectors. | No value API yet; no application-level async wrapper. |
 | `symmetric_tridiagonal_eigen` | Tridiagonal eigensystem over caller-provided spans and tensor output. | LAPACK-style mutable work/output buffers. | No value API yet; no application-level async wrapper. |
 
-For real `float` and `double` CUDA inputs, `truncated_svd` keeps all three factors on
+For real and complex fp32/fp64 CUDA inputs, `truncated_svd` keeps all three factors on
 the input device. It transfers the full singular-value vector for the host statistics,
 including when only an extent bound was requested. The synchronous call returns those
 statistics by value. See the [cuSOLVER SVD boundary](../backends/cuda/cusolver.md#svd-boundary).

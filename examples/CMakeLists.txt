@@ -5,7 +5,7 @@ function(uni20_add_example target source)
   target_link_libraries(${target} PRIVATE ${ARGN})
 endfunction()
 
-uni20_add_example(task_accounting_example async/task_accounting_example.cpp uni20_async TBB::tbb)
+uni20_add_example(task_accounting_example async/task_accounting_example.cpp uni20_async uni20_tbb)
 add_test(NAME TaskAccountingExample COMMAND task_accounting_example)
 
 uni20_add_example(gmres_transfer_example krylov/gmres_transfer_example.cpp uni20_krylov)
@@ -48,7 +48,7 @@ endif()
 if(UNI20_HAS_MPLAPACK_MPREAL)
   uni20_add_example(mplapack_mpfr_example common/mplapack_mpfr_example.cpp uni20_linalg)
   add_test(NAME MplapackMpfrExample COMMAND mplapack_mpfr_example)
-  uni20_add_example(mplapack_precision_example async/mplapack_precision_example.cpp uni20_linalg uni20_async TBB::tbb)
+  uni20_add_example(mplapack_precision_example async/mplapack_precision_example.cpp uni20_linalg uni20_async uni20_tbb)
   add_test(NAME MplapackPrecisionExample COMMAND mplapack_precision_example)
 endif()
 
@@ -176,8 +176,32 @@ else()
   set_tests_properties(IsingHotrgRejectCuda PROPERTIES WILL_FAIL TRUE)
 endif()
 
+uni20_add_example(xy_hotrg_example models/xy_hotrg_example.cpp uni20_symmetry uni20_linalg uni20_krylov)
+add_test(NAME XyHotrgExample COMMAND xy_hotrg_example --check)
+add_test(NAME XyHotrgFlowExample COMMAND xy_hotrg_example --window=2 --bond=9 --rounds=3)
+add_test(NAME XyHotrgGlobalRule COMMAND xy_hotrg_example --window=2 --bond=9 --rounds=2 --rule=global --max-charge=2)
+add_test(NAME XyHotrgLocate
+         COMMAND xy_hotrg_example --locate --window=2 --bond=9 --rounds=3 --t-min=0.890 --t-max=0.898 --t-step=0.004)
+add_test(NAME XyHotrgLocateFloat32
+         COMMAND xy_hotrg_example --locate --precision=fp32 --window=2 --bond=9 --rounds=2 --rings=1,2
+                 --t-min=0.890 --t-max=0.898 --t-step=0.004)
+if(UNI20_HAS_MPLAPACK_FLOAT128)
+  add_test(NAME XyHotrgLocateFloat128
+           COMMAND xy_hotrg_example --locate --precision=fp128 --window=2 --bond=9 --rounds=2 --rings=1,2
+                   --t-min=0.890 --t-max=0.898 --t-step=0.004)
+endif()
+add_test(NAME XyHotrgRejectPrecision COMMAND xy_hotrg_example --locate --precision=fp80)
+set_tests_properties(XyHotrgRejectPrecision PROPERTIES WILL_FAIL TRUE)
+# The vertex takes its roots before the product, so a low temperature does not overflow it.
+add_test(NAME XyHotrgLowTemperature COMMAND xy_hotrg_example --temperature=0.005 --window=0 --bond=1 --rounds=2)
+# Widths are 64-bit integers; more rounds than they hold, and a ring size given twice, are refused.
+add_test(NAME XyHotrgLongFlow COMMAND xy_hotrg_example --window=0 --bond=1 --rounds=40)
+add_test(NAME XyHotrgRejectRounds COMMAND xy_hotrg_example --window=0 --bond=1 --rounds=61)
+add_test(NAME XyHotrgRejectRings COMMAND xy_hotrg_example --locate --rings=1,1)
+set_tests_properties(XyHotrgRejectRounds XyHotrgRejectRings PROPERTIES WILL_FAIL TRUE)
+
 uni20_add_example(spin_half_heisenberg_dmrg_example models/spin_half_heisenberg_dmrg_example.cpp uni20_models
-                  TBB::tbb)
+                  uni20_tbb)
 add_test(NAME SpinHalfHeisenbergDmrgExample COMMAND spin_half_heisenberg_dmrg_example --check)
 add_test(NAME SpinHalfHeisenbergDmrgComplexExample
          COMMAND spin_half_heisenberg_dmrg_example --scalar=complex --check)
@@ -363,7 +387,7 @@ uni20_add_example(async_tensor_matrix_product_example async/async_tensor_matrix_
                   uni20_linalg uni20_async)
 add_test(NAME AsyncTensorMatrixProductExample COMMAND async_tensor_matrix_product_example)
 uni20_add_example(async_tbb_matrix_product_batch_example async/async_tbb_matrix_product_batch_example.cpp fmt::fmt
-                  uni20_linalg uni20_async TBB::tbb)
+                  uni20_linalg uni20_async uni20_tbb)
 add_test(NAME AsyncTbbMatrixProductBatchExample
     COMMAND async_tbb_matrix_product_batch_example
         --size=16 --products=6 --threads=3 --backend=cpu --precision=fp64)
@@ -378,16 +402,16 @@ if(UNI20_HAS_FLOAT128)
           --size=12 --products=4 --threads=3 --backend=auto --precision=fp128)
 endif()
 uni20_add_example(async_tbb_reduction_example async/async_tbb_reduction_example.cpp fmt::fmt uni20_common uni20_async
-                  TBB::tbb)
-uni20_add_example(async_ad_stress_example async/async_ad_stress_example.cpp fmt::fmt uni20_common uni20_async TBB::tbb)
+                  uni20_tbb)
+uni20_add_example(async_ad_stress_example async/async_ad_stress_example.cpp fmt::fmt uni20_common uni20_async uni20_tbb)
 add_test(NAME AsyncAdStressExample.Smoke
     COMMAND async_ad_stress_example
         --threads=2 --iterations=1 --depth=3 --dead-branches=4 --failing-branches=1 --seed=1234)
-uni20_add_example(async_fib_example async/async_fib_example.cpp fmt::fmt uni20_common uni20_async TBB::tbb)
+uni20_add_example(async_fib_example async/async_fib_example.cpp fmt::fmt uni20_common uni20_async uni20_tbb)
 uni20_add_example(async_dag_debug_example async/async_dag_debug_example.cpp fmt::fmt uni20_common uni20_async)
 uni20_add_example(async_dag_gallery_example async/async_dag_gallery_example.cpp fmt::fmt uni20_common uni20_async)
 uni20_add_example(async_dag_deadlock_tbb_example async/async_dag_deadlock_tbb_example.cpp fmt::fmt uni20_common
-                  uni20_async TBB::tbb)
+                  uni20_async uni20_tbb)
 uni20_add_example(async_diagnostics_guide_example async/async_diagnostics_guide_example.cpp fmt::fmt uni20_common
                   uni20_async)
 uni20_add_example(async_coroutine_failure_example async/async_coroutine_failure_example.cpp fmt::fmt uni20_common

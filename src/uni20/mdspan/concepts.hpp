@@ -178,6 +178,14 @@ namespace detail
 
 template <class S> using span_type_t = std::remove_cvref_t<S>;
 
+template <class S, std::size_t... Axis> consteval bool span_has_static_extents(std::index_sequence<Axis...>)
+{
+  return requires {
+    requires std::same_as<std::index_sequence<S::static_extent(Axis)...>,
+                          std::index_sequence<S::extents_type::static_extent(Axis)...>>;
+  };
+}
+
 template <class S, std::size_t... Axis> consteval bool span_has_ranked_subscript(std::index_sequence<Axis...>)
 {
   using span_type = span_type_t<S>;
@@ -209,6 +217,7 @@ concept SpanMetadata =
       typename span_type_t<S>::reference;
       typename std::integral_constant<std::size_t, span_type_t<S>::rank()>;
 
+      { span_type_t<S>::static_extent(axis) } noexcept -> std::same_as<std::size_t>;
       { span.extents() } -> std::convertible_to<typename span_type_t<S>::extents_type>;
       { span.extent(axis) } -> std::convertible_to<typename span_type_t<S>::index_type>;
       { span.mapping() } -> std::convertible_to<typename span_type_t<S>::mapping_type>;
@@ -221,7 +230,8 @@ concept SpanMetadata =
     std::same_as<typename span_type_t<S>::offset_type, mapping_offset_t<typename span_type_t<S>::mapping_type>> &&
     MappingAccessor<typename span_type_t<S>::accessor_type, typename span_type_t<S>::mapping_type> &&
     std::same_as<typename span_type_t<S>::reference, typename span_type_t<S>::accessor_type::reference> &&
-    (span_type_t<S>::rank() == span_type_t<S>::extents_type::rank());
+    (span_type_t<S>::rank() == span_type_t<S>::extents_type::rank()) &&
+    span_has_static_extents<span_type_t<S>>(std::make_index_sequence<span_type_t<S>::rank()>{});
 
 template <class S>
 concept SpanDescriptor = SpanMetadata<S> && requires(span_type_t<S> const& span) {
@@ -239,7 +249,7 @@ concept MdspecDescriptor = SpanMetadata<S> && requires(span_type_t<S> const& spa
 /// \concept MdspanLike
 /// \brief A readable type implementing the mdspan observers and multidimensional subscript contract.
 /// \details In addition to the standard mdspan descriptor aliases, a model
-///          exposes its static rank, extents, mapping, accessor, data handle,
+///          exposes its static rank, static and runtime extents, mapping, accessor, data handle,
 ///          and an `operator[]` accepting one index per rank whose result is
 ///          exactly `reference`. Its `offset_type` is the result of its mapping.
 ///          Import a standard mdspan with `uni20::mdspan{view}`.

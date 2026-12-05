@@ -13,12 +13,27 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 namespace uni20::linalg::detail::cuda_reference
 {
 
 /// \brief Maximum compact rank of one reduction launch; outer dimensions become host loops.
 inline constexpr std::size_t reduction_maximum_rank = 8;
+
+// Each compact axis spans at least two elements, so a representable tensor
+// cannot have more non-singleton axes than there are value bits in ptrdiff_t.
+inline constexpr std::size_t partial_sum_maximum_rank = std::numeric_limits<std::ptrdiff_t>::digits;
+
+template <std::size_t Capacity> struct PartialSumPlan
+{
+    StridedElementwisePlan64<2, Capacity> surviving; // (output offset, input slice offset)
+    StridedElementwisePlan64<1, Capacity> reduced;   // within one input slice
+};
+
+template <class R, std::size_t Components, std::size_t Capacity>
+void enqueue_partial_sum(PartialSumPlan<Capacity> const& plan, R const* input, R* output, cudaStream_t stream,
+                         int device);
 
 /// \brief Threads per block for every reduction launch.
 inline constexpr unsigned int reduction_threads = 256;
@@ -65,7 +80,7 @@ struct SumComponent
     double sum;
     double correction;
 
-    [[nodiscard]] constexpr double value() const noexcept { return sum + correction; }
+    [[nodiscard]] UNI20_HOST_DEVICE constexpr double value() const noexcept { return sum + correction; }
 };
 
 /// \brief Partial sum with a separate correction for each scalar component.

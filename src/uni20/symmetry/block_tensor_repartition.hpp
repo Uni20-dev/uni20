@@ -150,7 +150,8 @@ struct RepartitionViewTraits
         make_filtered_axis_permutation<source_tensor_type, factor_permutation, false>();
     static constexpr auto dense_permutation =
         make_filtered_axis_permutation<source_tensor_type, factor_permutation, true>();
-    using type = BlockTensorMappedView<SourceTensor, domain_type, codomain_type, key_permutation, dense_permutation>;
+    using type = BlockTensorMappedView<SourceTensor, domain_type, codomain_type, key_permutation, dense_permutation,
+                                       BlockViewOperation::Repartition>;
 };
 
 } // namespace detail

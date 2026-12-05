@@ -26,9 +26,11 @@
 
 #include <cuda_runtime_api.h>
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <optional>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -335,23 +337,11 @@ template <class Partial, class S, std::size_t N> struct DeviceReductionJob : Ref
     }
 };
 
-// Fold the scalar mapping's sole offset into the buffer view. A rank-zero sum
-// can then use the ordinary forward copy and preserve the input bit for bit.
-template <MutableRankedMdspecLike<0> O> auto forward_scalar_destination(O& out)
-{
-  using E = typename O::extents_type;
-  using Spec =
-      mdspec<typename O::element_type, E, layout_right, typename O::accessor_type, typename O::data_descriptor_type>;
-  uni20::detail::validate_cuda_descriptor_range(out);
-  return Spec{out.data_descriptor().offset_by(uni20::detail::mapping_origin(out.mapping())),
-              typename Spec::mapping_type{out.extents()}, out.accessor()};
-}
-
 template <class Partial, class O, class A, class... Rest>
 auto prepare_device_reduction(O& out, A const& first, Rest const&... rest)
 {
   DeviceReductionJob<Partial, typename A::value_type, 1 + sizeof...(Rest)> job;
-  job.output = forward_scalar_destination(out).data_descriptor();
+  job.output = forward_scalar_mdspec(out).data_descriptor();
   job.resources = &job.output.buffer().resources();
   job.inputs = {first.data_descriptor(), rest.data_descriptor()...};
   for (auto const& input : job.inputs)
@@ -371,16 +361,84 @@ auto prepare_device_reduction(O& out, A const& first, Rest const&... rest)
   return job;
 }
 
-template <class O, class A, std::size_t N, std::size_t K>
-auto prepare_partial_sum_fill(sum_reduction_op<N, K> const& op, O& out, A& in) -> FillJob<typename A::value_type>
+// Validate the unmerged element count before multiplying adjacent extents.
+// The compact axes retain the same count and reachable offsets.
+template <std::size_t Operands, std::size_t Rank, std::size_t Capacity>
+bool lower_partial_sum_axes(multi_iteration_plan<Operands, Rank>& axes,
+                            StridedElementwisePlan64<Operands, Capacity>& result)
 {
+  uni20::detail::finish_iteration_plan(axes);
+  if (!axes.representable || !std::in_range<std::ptrdiff_t>(axes.element_count)) return false;
+  merge_strides_right(axes.dimensions);
+  return elementwise_plan_detail::try_lower(axes, result, 0);
+}
+
+template <class S, std::size_t Capacity> struct PartialSumJob : ReferenceJob
+{
+    PartialSumPlan<Capacity> plan{};
+    cuda::CudaBufferView<S const> input{};
+    cuda::CudaBufferView<S> output{};
+    std::optional<FillJob<S>> zero_fill{};
+
+    void submit(cuda::Stream const& stream) const
+    {
+      if (zero_fill) return zero_fill->submit(stream);
+      using R = make_real_t<S>;
+      cuda::ScopedDevice guard(stream.device());
+      auto write = output.buffer().write_synchronized_with(stream);
+      // Disjoint slices can belong to the same allocation. One write lease
+      // covers both in that case.
+      std::optional<cuda::ReadAccess<S>> read;
+      S const* source = write.data();
+      if (&input.buffer() != &output.buffer())
+      {
+        read.emplace(input.buffer().read_synchronized_with(stream));
+        source = read->data();
+      }
+      enqueue_partial_sum<R, reduction_components<S>>(plan, reinterpret_cast<R const*>(source + input.element_offset()),
+                                                      reinterpret_cast<R*>(write.data() + output.element_offset()),
+                                                      stream.native_handle(), stream.device());
+      cuda::AccessCompletion completion(stream);
+      completion.release(write);
+      if (read) completion.release(*read);
+    }
+};
+
+template <class O, class A, std::size_t N, std::size_t K>
+auto prepare_partial_sum(sum_reduction_op<N, K> const& op, O& out, A& in)
+{
+  using S = typename A::value_type;
+  constexpr auto capacity =
+      std::max(N - K, K) <= reduction_maximum_rank ? reduction_maximum_rank : partial_sum_maximum_rank;
+  using Job = PartialSumJob<S, capacity>;
   for (std::size_t i = 0; i < N - K; ++i)
-    if (out.extent(i) != in.extent(op.axes.surviving[i])) return {{KernelAttempt::unsupported_shape}};
-  if (!in.empty()) return {{KernelAttempt::unsupported_shape}};
-  if (out.empty()) return {};
+    if (out.extent(i) != in.extent(op.axes.surviving[i])) return Job{{KernelAttempt::unsupported_shape}};
+  if (out.empty()) return Job{};
   if (in.data_descriptor() && in.data_descriptor().buffer().device() != out.data_descriptor().buffer().device())
-    return {{KernelAttempt::incompatible_devices}};
-  return prepare_fill_job(out, typename A::value_type{});
+    return Job{{KernelAttempt::incompatible_devices}};
+  Job job;
+  if (in.empty())
+  {
+    job.zero_fill.emplace(prepare_fill_job(out, S{}));
+    job.resources = job.zero_fill->resources;
+    job.attempt = job.zero_fill->attempt;
+    return job;
+  }
+  uni20::detail::validate_cuda_descriptor_range(in);
+  uni20::detail::validate_cuda_descriptor_range(out);
+  if (!out.mapping().is_unique()) return Job{{KernelAttempt::unsupported_layout}};
+  multi_iteration_plan<2, N - K> surviving;
+  for (std::size_t i = 0; i < N - K; ++i)
+    surviving.dimensions.emplace_back(out.extent(i), out.stride(i), in.stride(op.axes.surviving[i]));
+  multi_iteration_plan<1, K> reduced;
+  for (auto axis : op.axes.reduced)
+    reduced.dimensions.emplace_back(in.extent(axis), in.stride(axis));
+  if (!lower_partial_sum_axes(surviving, job.plan.surviving) || !lower_partial_sum_axes(reduced, job.plan.reduced))
+    return Job{{KernelAttempt::unsupported_layout}};
+  job.input = in.data_descriptor().offset_by(uni20::detail::mapping_origin(in.mapping()));
+  job.output = out.data_descriptor().offset_by(uni20::detail::mapping_origin(out.mapping()));
+  job.resources = &job.output.buffer().resources();
+  return job;
 }
 } // namespace detail::cuda_reference
 
@@ -513,7 +571,7 @@ KernelAttempt try_kernel(CudaReferenceBackend, sum_reduction_op<N, N> const& op,
   namespace ref = detail::cuda_reference;
   if constexpr (N == 0)
   {
-    auto dest = ref::forward_scalar_destination(out);
+    auto dest = ref::forward_scalar_mdspec(out);
     return try_kernel(CudaReferenceBackend{}, copy_op{}, dest, input);
   }
   else
@@ -523,7 +581,7 @@ KernelAttempt try_kernel(CudaReferenceBackend, sum_reduction_op<N, N> const& op,
   }
 }
 
-/// \brief Copy a sum over no axes or fill the surviving slices of an empty CUDA tensor.
+/// \brief Report reference eligibility for a CUDA sum with surviving axes.
 template <class O, class A, std::size_t N, std::size_t K>
   requires(K < N) && detail::cuda_reference::RawCudaReductionMdspec<A, typename A::value_type> && (A::rank() == N) &&
           MutableRankedMdspecLike<O, N - K> && detail::cuda_reference::SupportedFillMdspec<O, typename A::value_type>
@@ -542,6 +600,6 @@ KernelAttempt try_kernel(CudaReferenceBackend backend, sum_reduction_op<N, K> co
   if constexpr (K == 0)
     return try_kernel(backend, copy_op{}, out, in);
   else
-    return ref::run_reference(ref::prepare_partial_sum_fill(op, out, in));
+    return ref::run_reference(ref::prepare_partial_sum(op, out, in));
 }
 } // namespace uni20::linalg

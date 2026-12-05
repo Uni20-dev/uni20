@@ -114,8 +114,16 @@ consteval auto pairwise_contracted_space_types_match(std::index_sequence<Axis...
           ...);
 }
 
+template <class Left, class Right, std::size_t Count = 1>
+concept AdjacentContractionSources =
+    PairwiseContractionSources<Left, Right> && Count > 0 &&
+    Count <= block_tensor_codomain_t<Left>::size() && Count <= block_tensor_domain_t<Right>::size() &&
+    pairwise_contracted_space_types_match<block_tensor_codomain_t<Left>, block_tensor_domain_t<Right>,
+                                          block_tensor_codomain_t<Left>::size() - Count>(
+        std::make_index_sequence<Count>{});
+
 template <class LeftTensor, class RightTensor, std::size_t ContractedCount = 1>
-  requires PairwiseContractionSources<LeftTensor, RightTensor>
+  requires AdjacentContractionSources<LeftTensor, RightTensor, ContractedCount>
 struct PairwiseContractionTraits
 {
     using left_type = std::remove_cvref_t<LeftTensor>;
@@ -123,13 +131,6 @@ struct PairwiseContractionTraits
     static constexpr std::size_t contracted_count = ContractedCount;
     static constexpr std::size_t left_codomain_size = left_type::codomain_type::size();
     static constexpr std::size_t right_domain_size = right_type::domain_type::size();
-    static_assert(contracted_count > 0);
-    static_assert(contracted_count <= left_codomain_size);
-    static_assert(contracted_count <= right_domain_size);
-    static_assert(
-        pairwise_contracted_space_types_match<typename left_type::codomain_type, typename right_type::domain_type,
-                                              left_codomain_size - contracted_count>(
-            std::make_index_sequence<contracted_count>{}));
     static constexpr std::size_t contracted_key_count =
         boundary_key_coordinate_count<typename left_type::codomain_type, left_codomain_size - contracted_count>(
             std::make_index_sequence<contracted_count>{});
@@ -590,9 +591,7 @@ void zero_unbound_pairwise_output_blocks(OutputTensor& output, Bindings const& b
 /// \throws std::invalid_argument If symmetries or any paired space values differ.
 template <std::size_t ContractedCount, class OutputStorage = detail::DefaultPairwiseContractionStorage,
           class LeftTensor, class RightTensor>
-  requires detail::PairwiseContractionSources<LeftTensor, RightTensor> && (ContractedCount > 0) &&
-           (ContractedCount <= std::remove_cvref_t<LeftTensor>::codomain_type::size()) &&
-           (ContractedCount <= std::remove_cvref_t<RightTensor>::domain_type::size()) &&
+  requires detail::AdjacentContractionSources<LeftTensor, RightTensor, ContractedCount> &&
            detail::LocalContractionSource<LeftTensor> && detail::LocalContractionSource<RightTensor> &&
            detail::LocalContractionOutput<
                detail::selected_pairwise_storage_t<OutputStorage, detail::default_pairwise_storage_t<LeftTensor>>,
@@ -634,9 +633,7 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
 /// \pre Output numerical storage does not overlap either input.
 /// \throws std::invalid_argument If inputs or fixed output are incompatible.
 template <std::size_t ContractedCount, class OutputTensor, class LeftTensor, class RightTensor>
-  requires detail::PairwiseContractionSources<LeftTensor, RightTensor> && (ContractedCount > 0) &&
-           (ContractedCount <= std::remove_cvref_t<LeftTensor>::codomain_type::size()) &&
-           (ContractedCount <= std::remove_cvref_t<RightTensor>::domain_type::size()) &&
+  requires detail::AdjacentContractionSources<LeftTensor, RightTensor, ContractedCount> &&
            detail::LocalContractionSource<LeftTensor> && detail::LocalContractionSource<RightTensor> &&
            detail::LocalFixedPairwiseContractionOutput<OutputTensor, LeftTensor, RightTensor, ContractedCount>
 void contract_adjacent(OutputTensor& output, LeftTensor const& left, RightTensor const& right,
@@ -675,7 +672,7 @@ void contract_adjacent(OutputTensor& output, LeftTensor const& left, RightTensor
 /// \throws std::invalid_argument If symmetries or contracted space values differ.
 template <std::size_t LeftAxis, std::size_t RightAxis, class OutputStorage = detail::DefaultPairwiseContractionStorage,
           class LeftTensor, class RightTensor>
-  requires detail::PairwiseContractionSources<LeftTensor, RightTensor> && detail::LocalContractionSource<LeftTensor> &&
+  requires detail::AdjacentContractionSources<LeftTensor, RightTensor> && detail::LocalContractionSource<LeftTensor> &&
            detail::LocalContractionSource<RightTensor> &&
            detail::LocalContractionOutput<
                detail::selected_pairwise_storage_t<OutputStorage, detail::default_pairwise_storage_t<LeftTensor>>,
@@ -723,7 +720,7 @@ auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Pr
 /// \throws std::invalid_argument If input spaces are incompatible, the output
 ///         is an input object, or its fixed structure cannot represent the result.
 template <std::size_t LeftAxis, std::size_t RightAxis, class OutputTensor, class LeftTensor, class RightTensor>
-  requires detail::PairwiseContractionSources<LeftTensor, RightTensor> && detail::LocalContractionSource<LeftTensor> &&
+  requires detail::AdjacentContractionSources<LeftTensor, RightTensor> && detail::LocalContractionSource<LeftTensor> &&
            detail::LocalContractionSource<RightTensor> &&
            detail::LocalFixedPairwiseContractionOutput<OutputTensor, LeftTensor, RightTensor> &&
            (LeftAxis == std::remove_cvref_t<LeftTensor>::order() - 1) && (RightAxis == 0)
@@ -767,7 +764,7 @@ void contract(OutputTensor& output, LeftTensor const& left, RightTensor const& r
 /// \throws std::invalid_argument If symmetries or contracted space values differ.
 template <std::size_t LeftAxis, std::size_t RightAxis, class OutputStorage = detail::DefaultPairwiseContractionStorage,
           class LeftTensor, class RightTensor>
-  requires detail::PairwiseContractionSources<LeftTensor, RightTensor> &&
+  requires detail::AdjacentContractionSources<LeftTensor, RightTensor> &&
            detail::AsyncMatrixContractionSource<LeftTensor> && detail::AsyncMatrixContractionSource<RightTensor> &&
            detail::AsyncMatrixContractionOutput<
                detail::selected_pairwise_storage_t<OutputStorage,
@@ -824,7 +821,7 @@ auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Pr
 /// \throws std::invalid_argument If input spaces are incompatible, the output
 ///         is an input object, or its fixed structure cannot represent the result.
 template <std::size_t LeftAxis, std::size_t RightAxis, class OutputTensor, class LeftTensor, class RightTensor>
-  requires detail::PairwiseContractionSources<LeftTensor, RightTensor> &&
+  requires detail::AdjacentContractionSources<LeftTensor, RightTensor> &&
            detail::AsyncMatrixContractionSource<LeftTensor> && detail::AsyncMatrixContractionSource<RightTensor> &&
            detail::AsyncMatrixFixedPairwiseContractionOutput<OutputTensor, LeftTensor, RightTensor> &&
            (detail::is_async_matrix_product_geometry<detail::PairwiseContractionTraits<LeftTensor, RightTensor>>()) &&

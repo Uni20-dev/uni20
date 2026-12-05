@@ -7,6 +7,7 @@
  */
 
 #include <concepts>
+#include <cstddef>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
@@ -27,6 +28,23 @@ struct BlasBackend
 {
     static constexpr std::string_view name = "blas";
     friend constexpr bool operator==(BlasBackend const&, BlasBackend const&) = default;
+};
+
+/// \brief Operation-specific kernels that stage operands for a named provider.
+template <class Provider> struct LayoutRepair;
+
+template <> struct LayoutRepair<BlasBackend>
+{
+    static constexpr std::string_view name = "layout_repair_blas";
+    std::size_t scratch_limit_bytes = 256u * 1024u * 1024u;
+    friend constexpr bool operator==(LayoutRepair const&, LayoutRepair const&) = default;
+};
+
+template <> struct LayoutRepair<LapackBackend>
+{
+    static constexpr std::string_view name = "layout_repair_lapack";
+    std::size_t scratch_limit_bytes = 256u * 1024u * 1024u;
+    friend constexpr bool operator==(LayoutRepair const&, LayoutRepair const&) = default;
 };
 
 /// \brief Backend value for cuBLAS dense linalg kernels.

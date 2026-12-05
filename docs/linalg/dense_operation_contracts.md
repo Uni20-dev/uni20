@@ -128,7 +128,32 @@ whose entries have zero imaginary parts. The 3x3 path uses Rodrigues' formula
 when its rotation angle is representable. These computations retain the
 underlying real scalar's precision and range.
 
-Other inputs use adaptive Padé scaling and squaring. At very large norms,
+The shared Padé algorithm chooses degree 3, 5, 7, 9 or 13 from the one-norm.
+It solves `(V - U)Y = 2U` and forms the rational approximant `I + Y`.
+For strictly upper triangular `A = time * input`, the entries on and below
+the diagonal are exactly zero. The LU solve needs no row swaps, so `Y` has
+a zero diagonal and `I + Y` has an exact unit diagonal. The degree-13 branch
+evaluates exactly lower triangular input using
+`exp(A) = transpose(exp(transpose(A)))`, with or without prescaling. Strictly
+lower triangular input therefore also starts repeated squaring with an exact
+unit diagonal. The infinity-norms of the transposed fourth and sixth powers
+give the original powers' one-norms for choosing the number of squarings.
+
+Strongly graded, nearly triangular inputs fall outside this guarantee. Even
+one tiny nonzero entry above the diagonal of an otherwise lower triangular
+matrix can affect accuracy, as tracked in [issue #333](https://github.com/Uni20-dev/uni20/issues/333).
+
+GEMM, matrix norms and the LU solve dispatch in the input memory domain.
+With cuSOLVER enabled, CUDA accepts strided device matrices with matching
+fp32, fp64 or corresponding complex element types. Input and output must be
+on the same device. CUDA matrix exponentiation requires synchronous dispatch.
+An Async CUDA exponential reports `requires synchronous dispatch` on its output
+before allocating workspace or acquiring a stream. The host Async path accepts
+immediate or Async time. A real matrix with complex time requires complex input
+storage on CUDA. Work matrices stay on that device. Norms and LU status are
+read on the host for control flow.
+
+CUDA uses the general Padé algorithm for all matrix orders. At very large norms,
 repeated squaring can amplify roundoff in both magnitude and phase, even when
 the exact exponential is unitary. The general path therefore has no guarantee
 of unitarity or phase accuracy for arbitrarily large skew-Hermitian inputs.

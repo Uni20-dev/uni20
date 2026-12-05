@@ -27,6 +27,8 @@ should use these abstractions instead of raw threads or ad hoc synchronization.
 - `tbb_cuda_scheduler.hpp`: unified oneTBB scheduler with one host arena and one
   worker-only arena per enrolled CUDA device. Device-arena observers establish
   and restore the required device around every CUDA activation.
+- `tbb_runtime.cpp`: checks the loaded oneTBB interface at startup for
+  consumers of the `uni20_tbb` CMake target.
 - `tbb_task_submission.hpp`: internal task-group registration and non-blocking
   arena-admission helper shared by host and CUDA TBB schedulers.
 - `scheduler.hpp`, `debug_scheduler.hpp`, `tbb_scheduler.hpp`,

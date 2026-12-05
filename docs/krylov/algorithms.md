@@ -168,6 +168,13 @@ The transformed path supports the following eigenvalue maps:
 
 ### Nonsymmetric Arnoldi
 
+Restarted Arnoldi forms a projected Schur decomposition and reorders its
+retained blocks. The real and complex restart paths need `gees` and `trexc`.
+The packed binary80 and MPFR/MPC adapters expose dense SVD and nonsymmetric
+eigenpairs, but have no Schur reordering kernel. Those precisions can factorize
+the host charge sectors in HOTRG. Its restarted transfer eigensolve still
+requires a scalar with the projected Schur routines.
+
 | entry point | `s` | `d` | `c` | `z` | description |
 | --- | --- | --- | --- | --- | --- |
 | `real_nonsymmetric_arnoldi_standard` | yes | yes | n/a | n/a | Full-projection real Arnoldi solve. |
@@ -309,6 +316,7 @@ benchmarking repository rather than in core Uni20.
 | `breakdown_tolerance` | `0` | native symmetric paths | Internal invariant-subspace threshold; zero selects `10 * epsilon` scaled by the local action/recurrence scale. |
 | `spectrum` | `LargestMagnitude` | all symmetric paths | Wanted part of the spectrum. |
 | `compute_eigenvectors` | `true` | all symmetric paths | Whether to return Ritz vector approximations. |
+| `early_convergence_check` | `false` | restarted native paths | Check wanted Ritz residuals after each eligible expansion step. |
 | `diagnostics` | `None` | all symmetric paths | Optional projected-problem and restart diagnostics. |
 
 Supported symmetric selectors are `LargestMagnitude`, `SmallestMagnitude`,
@@ -347,6 +355,7 @@ map converged Ritz values and residual diagnostics back to the original problem.
 | `spectrum` | `LargestMagnitude` | all nonsymmetric paths | Wanted part of the spectrum. |
 | `compute_eigenvectors` | `true` | all nonsymmetric paths | Whether to return right Ritz vector approximations. |
 | `real_policy` | `RequireRealEigenpairs` | real nonsymmetric paths | Policy for selected complex Ritz values in real arithmetic. |
+| `early_convergence_check` | `false` | restarted native paths | Check wanted Ritz residuals after each eligible expansion step. |
 | `diagnostics` | `None` | all nonsymmetric paths | Optional projected-problem and restart diagnostics. |
 
 Supported nonsymmetric selectors are `LargestMagnitude`, `SmallestMagnitude`,
@@ -395,6 +404,18 @@ Restarted native solvers require:
 ```text
 nev <= nkeep < ncv <= problem_dimension
 ```
+
+With `early_convergence_check` enabled, restarted Arnoldi and Lanczos first
+check at projected dimension `2 * eigenvalue_count + 1`. After a restart,
+they check after the first new column beyond the retained basis. Breakdown,
+the cycle boundary and the iteration budget retain their usual checks.
+Diagnostics report the stopping dimension in `final_projected_dimension`.
+
+An early check trades an extra small projected eigensolve for potential
+matvec savings. A converged Ritz pair can precede a more desirable eigenvalue
+whose component in the start vector is weak. A single-vector start can also
+resolve only one direction of an exactly degenerate eigenspace. Early stopping
+can therefore miss wanted levels or their multiplicities.
 
 ## Internal Tuning Parameters
 

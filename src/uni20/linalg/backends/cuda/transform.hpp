@@ -613,7 +613,14 @@ KernelAttempt try_kernel(CudaReferenceBackend, transform_op<scale<Factor>> const
     if (src && dst && std::addressof(src.buffer()) == std::addressof(dst.buffer()) &&
         src.element_offset() == dst.element_offset() && output.mapping().required_span_size() != 0)
       return KernelAttempt::unsupported_instance;
-    return try_kernel(CudaReferenceBackend{}, copy_op{}, output, input);
+    if constexpr (detail::cuda_reference::SupportedCopyMdspans<OutputMdspec, InputMdspec>)
+      return try_kernel(CudaReferenceBackend{}, copy_op{}, output, input);
+    else
+    {
+      auto scalar_output = detail::cuda_reference::forward_scalar_mdspec(output);
+      auto scalar_input = detail::cuda_reference::forward_scalar_mdspec(input);
+      return try_kernel(CudaReferenceBackend{}, copy_op{}, scalar_output, scalar_input);
+    }
   }
   if constexpr (detail::cuda_reference::is_conjugated_cuda_mdspan<InputMdspec>)
     return detail::cuda_reference::run_conjugating_transform<false>(scale{operation.function.factor}, output, input);

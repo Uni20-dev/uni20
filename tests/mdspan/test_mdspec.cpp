@@ -76,6 +76,10 @@ struct IndependentMdspecFacade
     using reference = typename mdspec_type::reference;
 
     [[nodiscard]] static constexpr std::size_t rank() noexcept { return extents_type::rank(); }
+    [[nodiscard]] static constexpr std::size_t static_extent(std::size_t axis) noexcept
+    {
+      return extents_type::static_extent(axis);
+    }
     [[nodiscard]] static constexpr bool is_always_strided() noexcept { return true; }
 
     [[nodiscard]] extents_type const& extents() const;
@@ -90,6 +94,24 @@ struct MissingDataDescriptorObserver : IndependentMdspecFacade
 {
     data_descriptor_type const& data_descriptor() const = delete;
 };
+
+struct InconsistentStaticExtent : IndependentMdspecFacade
+{
+    static constexpr std::size_t static_extent(std::size_t axis) noexcept
+    {
+      return axis == 0 ? uni20::dynamic_extent : 1;
+    }
+};
+
+using MixedShape = uni20::extents<int, 3, uni20::dynamic_extent>;
+using MixedSpec = uni20::mdspec<int, MixedShape, uni20::layout_right, uni20::default_accessor<int>, RegionDescriptor>;
+
+template <uni20::MdspecLike S> using ShapeFromObservers = uni20::extents<int, S::static_extent(0), S::static_extent(1)>;
+
+static_assert(std::same_as<ShapeFromObservers<uni20::mdspan<int, MixedShape>>, MixedShape>);
+static_assert(std::same_as<ShapeFromObservers<MixedSpec>, MixedShape>);
+static_assert(!uni20::MdspecLike<InconsistentStaticExtent>);
+static_assert(uni20::MdspecLike<uni20::mdspan<int, uni20::extents<int>>>);
 
 static_assert(uni20::AccessorPolicy<StatefulAccessor>);
 static_assert(uni20::MdspecLike<mdspec_type>);

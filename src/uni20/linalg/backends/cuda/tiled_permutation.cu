@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <type_traits>
+#include <utility>
 
 namespace uni20::linalg::detail::cuda_tiling
 {
@@ -14,6 +16,7 @@ namespace
 {
 constexpr int edge = 32;
 constexpr int block_rows = 8;
+constexpr unsigned tile_group = 4;
 
 template <class R, int Components> struct Packet
 {
@@ -65,6 +68,59 @@ template <bool ReadsOutput, class Function> struct Arithmetic
       store_element(dest, result);
     }
 };
+
+// Full two-dimensional permutations can use the known packed address formulas.
+// The outer-plan representation already covers every operand's reachable offset.
+template <class P, std::size_t Staged, class Index, class Apply, std::size_t N>
+__global__ void packed_transpose(unsigned char* dst, std::array<unsigned char const*, N> src, Index columns, Index rows,
+                                 Apply apply)
+{
+  __shared__ P tile[edge][edge + 1];
+  // Consecutive blocks visit neighbouring input and output tiles within a group.
+  unsigned x_tile = blockIdx.y, y_tile = blockIdx.z;
+  if (gridDim.x > 1)
+  {
+    x_tile = x_tile * tile_group + blockIdx.x % tile_group;
+    y_tile = y_tile * tile_group + blockIdx.x / tile_group;
+  }
+  Index const x = static_cast<Index>(x_tile * edge);
+  Index const y = static_cast<Index>(y_tile * edge);
+  constexpr std::int64_t bytes = sizeof(P);
+  auto const lane = static_cast<Index>(threadIdx.x);
+#pragma unroll
+  for (int j = 0; j < edge; j += block_rows)
+  {
+    Index const offset = (x + Index(threadIdx.y) + j) * rows + y + lane;
+    tile[threadIdx.y + j][threadIdx.x] = load_element<P>(src[Staged] + std::int64_t(offset) * bytes);
+  }
+  __syncthreads();
+#pragma unroll
+  for (int i = 0; i < edge; i += block_rows)
+  {
+    Index const offset = (y + Index(threadIdx.y) + i) * columns + x + lane;
+    auto load = [&](auto k) {
+      if constexpr (decltype(k)::value == Staged)
+        return tile[threadIdx.x][threadIdx.y + i];
+      else
+        return load_element<P>(src[k] + std::int64_t(offset) * bytes);
+    };
+    [&]<std::size_t... K>(std::index_sequence<K...>) {
+      apply(dst + std::int64_t(offset) * bytes, load(std::integral_constant<std::size_t, K>{})...);
+    }(std::make_index_sequence<N>{});
+  }
+}
+
+template <std::size_t N> bool packed_plane(uni20::detail::ElementwiseTileAxes<N> const& axes)
+{
+  for (std::size_t k = 0; k < N; ++k)
+  {
+    bool const transposed = k == axes.input + 1;
+    if (axes.column.strides[k] != (transposed ? axes.row.extent : 1) ||
+        axes.row.strides[k] != (transposed ? 1 : axes.column.extent))
+      return false;
+  }
+  return true;
+}
 
 // One block covers a source-contiguous column of the tile on load and a
 // destination-contiguous row on store. The extra column breaks bank conflicts.
@@ -158,10 +214,25 @@ void launch(void* dst, std::array<unsigned char const*, N> const& inputs, std::s
     std::uint64_t const ny = 1 + (axes.row.extent - 1) / edge;
     auto limit = [](std::uint64_t count) { return static_cast<unsigned>(std::min<std::uint64_t>(count, 65535)); };
     dim3 const grid(limit(nx), limit(ny), limit(planes));
+    bool const packed = outer.compact_rank == 0 && fields == 1 && nx <= 65535 && ny <= 65535 &&
+                        axes.column.extent % edge == 0 && axes.row.extent % edge == 0 && packed_plane(axes);
     // A fixed input index keeps all operand strides and base offsets in registers.
     [&]<std::size_t... K>(std::index_sequence<K...>) {
       auto submit = [&]<std::size_t Input>() {
-        if (N == 1 || Input == axes.input)
+        if (N != 1 && Input != axes.input) return;
+        if (packed)
+        {
+          using Index = typename Plan::offset_type;
+          auto src = inputs;
+          for (std::size_t i = 0; i < N; ++i)
+            src[i] += std::int64_t(outer.base_offsets[i + 1]) * byte_stride;
+          auto const group = (nx % tile_group == 0 && ny % tile_group == 0) ? tile_group : 1u;
+          dim3 const packed_grid(group * group, static_cast<unsigned>(nx / group), static_cast<unsigned>(ny / group));
+          packed_transpose<P, Input><<<packed_grid, dim3(edge, block_rows), 0, stream>>>(
+              output + std::int64_t(outer.base_offsets[0]) * byte_stride, src, static_cast<Index>(axes.column.extent),
+              static_cast<Index>(axes.row.extent), apply);
+        }
+        else
           transpose<P, Input><<<grid, dim3(edge, block_rows), 0, stream>>>(output, inputs, byte_stride, axes, outer, nx,
                                                                            ny, planes, apply);
       };

@@ -24,4 +24,7 @@ void inspect_matrix(S const* a, int rows, int columns, int ld, MatrixRange<make_
 template <class S>
 void inspect_pivots(S const* a, int n, int ld, MatrixRange<make_real_t<S>> scale, make_real_t<S> tolerance,
                     bool reject_overflow, int* first_small, cudaStream_t stream, int device);
+template <class S>
+void inspect_qr_diagonal(S const* a, int n, int ld, make_real_t<S> scale, make_real_t<S> tolerance, int* first,
+                         cudaStream_t stream, int device);
 } // namespace uni20::linalg::detail::cusolver_backend

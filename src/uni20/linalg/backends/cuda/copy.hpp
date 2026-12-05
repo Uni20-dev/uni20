@@ -18,6 +18,7 @@
 #include <uni20/mdspan/iteration_plan.hpp>
 #include <uni20/storage/cuda_storage.hpp>
 #include <uni20/tensor/concepts.hpp>
+#include <uni20/tensor/cuda_access.hpp>
 
 #include <cuda_runtime_api.h>
 
@@ -78,6 +79,18 @@ concept SupportedCopyMdspans =
     ((is_raw_cuda_mdspec<OutputMdspan> &&
       (is_supported_cuda_mdspan<InputMdspan> || is_supported_host_mdspan<InputMdspan>)) ||
      (is_raw_host_mdspan<OutputMdspan> && is_supported_cuda_mdspan<InputMdspan>));
+
+// Fold a scalar mapping's sole offset into its buffer view, retaining the accessor for copy dispatch.
+template <RankedMdspecLike<0> S>
+  requires is_supported_cuda_mdspan<S>
+auto forward_scalar_mdspec(S const& scalar)
+{
+  using Spec = mdspec<typename S::element_type, typename S::extents_type, layout_right, typename S::accessor_type,
+                      typename S::data_descriptor_type>;
+  uni20::detail::validate_cuda_descriptor_range(scalar);
+  return Spec{scalar.data_descriptor().offset_by(uni20::detail::mapping_origin(scalar.mapping())),
+              typename Spec::mapping_type{scalar.extents()}, scalar.accessor()};
+}
 
 template <class Scalar> struct CopyPlan
 {
@@ -410,21 +423,35 @@ template <class Scalar> void enqueue_device_copy(CopyPlan<Scalar> const& plan, u
     }
   };
 
+  auto pending = stream.prepare_completion();
+  auto publish = [&] {
+    try
+    {
+      return std::move(pending).record();
+    }
+    catch (...)
+    {
+      uni20::cuda::detail::synchronize_after_failed_publication(stream, "publish CUDA device copy completion");
+      throw;
+    }
+  };
+
   if (plan.output_buffer == plan.input_buffer)
   {
     // C++ copy requires non-destructive overlap. One exclusive buffer access
     // retains and orders both pointers when disjoint views share an allocation.
     auto access = plan.output_buffer->write_synchronized_with(stream);
     enqueue(access.data() + plan.output_offset, access.data() + plan.input_offset);
+    access.release_with_completion(publish());
     return;
   }
 
   auto output = plan.output_buffer->write_synchronized_with(stream);
   auto input = plan.input_buffer->read_synchronized_with(stream);
   enqueue(output.data() + plan.output_offset, input.data() + plan.input_offset);
-  uni20::cuda::AccessCompletion completion(stream);
-  completion.release(output);
-  completion.release(input);
+  auto completion = publish();
+  output.release_with_completion(completion);
+  input.release_with_completion(std::move(completion));
 }
 
 template <class Scalar> void execute_blocking_copy(CopyPlan<Scalar> const& plan)
@@ -442,8 +469,9 @@ template <class Scalar> void execute_blocking_copy(CopyPlan<Scalar> const& plan)
 
   if (plan.direction == CopyDirection::host_to_device)
   {
-    auto output = plan.output_buffer->blocking_write_access();
     int const device = plan.output_buffer->device().ordinal();
+    auto pending = uni20::cuda::PreparedCompletion::for_native_stream(device, nullptr);
+    auto output = plan.output_buffer->blocking_write_access();
     uni20::cuda::ScopedDevice guard(device);
     uni20::cuda::check(cudaMemcpy(output.data() + plan.output_offset, plan.input_host, bytes, cudaMemcpyHostToDevice),
                        "cudaMemcpy host-to-device", device);
@@ -452,7 +480,7 @@ template <class Scalar> void execute_blocking_copy(CopyPlan<Scalar> const& plan)
     // tail so later non-blocking streams observe the destination dependency.
     try
     {
-      output.release_with_completion(uni20::cuda::Completion::record(device, nullptr));
+      output.release_with_completion(std::move(pending).record());
     }
     catch (...)
     {

@@ -73,8 +73,8 @@ establishes the device on whichever oneTBB worker or application thread is
 currently participating in its arena. Streams, provider handles, workspaces,
 and memory resources belong to the canonical per-device `DeviceResources` and
 are leased explicitly; they do not belong permanently to physical workers.
-Completion events are created and recorded on their producer streams rather
-than leased from a pool.
+Streams leased from `DeviceResources` record completion events from its pool.
+A caller recording on a native CUDA stream uses a one-shot event.
 
 CUDA leaf-kernel dispatch remains an ordinary, non-suspending C++ call:
 
@@ -230,11 +230,11 @@ This is conceptual structure, not a required concrete aggregate. In
 particular, the retained CUDA primary context and error-monitoring service may
 need separate lifetime wrappers.
 
-Each submission initially allocates its own non-timing completion event.
-`Stream::record_completion()` guarantees that the event is created on the
-producer stream's device, and `Stream::wait_on()` permits same- or cross-device
-consumers. Introduce event pooling only if measurements show that allocation is
-a material cost.
+Each submission records a timing-disabled completion on the producer device.
+Schedulers and blocking calls that lease a stream from the same
+`DeviceResources` share its event pool. Consumer streams can install same- or
+cross-device waits. The last token reference returns a pooled event for reuse. See
+[stream and completion ownership](runtime.md#stream-and-completion-ownership).
 
 The device ordinal comes from Tensor storage/location policy. A kernel with
 multiple device operands must either validate that they share a device or be an
@@ -539,6 +539,19 @@ with ties resolved in input order. The block stages that input, loads the
 remaining inputs at their independent offsets, and writes in destination order.
 The full reachable ranges of all operands select the outer plan's index width.
 
+When the plan reduces to one packed matrix transpose made of complete 32-by-32
+tiles, the kernel computes addresses directly from the matrix dimensions.
+The output and each unstaged input must have the same packed order. If both
+tile counts are multiples of four, consecutive blocks traverse a 4-by-4 group
+of tiles. Partial tiles, pitched rows, additional outer planes and other
+affine stride patterns use the general tile executor.
+
+The `uni20_cuda_tiled_bandwidth` benchmark reports CUDA-event time and logical
+GB/s for device-to-device copy, a contiguous copy kernel, tiled copy, weighted
+transpose and three-input multiply-add. It rotates through disjoint regions
+of a buffer sized to exceed L2. Run it with `--profile` under Nsight Compute
+and `--profile-from-start off` to capture one launch per kernel, scalar and size.
+
 The signed permutation traversal accepts `scale`, `add_scaled` and `axpby` for FP32, FP64
 and their complex types. Unit alpha and zero beta select the byte copy.
 Zero beta skips the old destination and unit beta adds to it directly.
@@ -678,13 +691,13 @@ parallel collection of CUDA kernels.
 
 ## Error Propagation
 
-Immediate provider and CUDA API errors occur inside the leaf backend attempt.
-They fail the requesting async outputs through the normal structured exception
-path.
-
-Deferred execution errors are detected at a later CUDA synchronization or
-completion-service boundary. They must fail every affected output epoch and
-mark a poisoned device context terminal when recovery is impossible.
+Recoverable provider and CUDA errors follow the leaf backend's checked-call
+or dispatch-decline policy. A checked CUDA runtime call that observes a sticky error
+reports the original status and aborts the process after the optional host hook.
+Before raising a cuBLAS or cuSOLVER error, Uni20 checks the bound CUDA context
+for a terminal status. A blocking caller contending for a stream or handle checks
+completion events independently of the pool-return callback. A suspended coroutine
+relies on that callback and can remain pending until another caller detects the fault. [CUDA runtime error reporting](runtime.md#error-reporting)
 
 Diagnostics should include:
 
@@ -696,8 +709,8 @@ Diagnostics should include:
 - structured vendor and CUDA status;
 - source location and stack information where available.
 
-Rendering uses Uni20's presentation layer. Runtime layers retain structured
-diagnostic data rather than preformatting one terminal-only string.
+The presentation layer renders structured, recoverable failures. The fatal CUDA
+report goes directly to standard error before the hook runs.
 
 ## Next Implementation Order
 
@@ -729,5 +742,5 @@ diagnostic data rather than preformatting one terminal-only string.
 - Which provider/routine families permit handle release at host-call return?
 - Should CPU-intensive providers eventually receive a separate bounded lane
   within the device scheduler?
-- Which completion mechanism detects terminal CUDA context failure when a
-  `cudaLaunchHostFunc` callback cannot run?
+- How should a terminal context fault be detected when every stream or handle
+  waiter is suspended and CUDA suppresses the return callback? [CUDA sync audit #138](https://github.com/Uni20-dev/uni20/issues/138)

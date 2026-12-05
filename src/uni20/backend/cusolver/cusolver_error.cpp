@@ -1,5 +1,6 @@
 #include <uni20/backend/cusolver/cusolver_error.hpp>
 
+#include <uni20/backend/cuda/cuda_error.hpp>
 #include <uni20/common/trace.hpp>
 
 #include <fmt/core.h>
@@ -53,6 +54,7 @@ CusolverError::CusolverError(cusolverStatus_t status, std::string operation, int
 [[noreturn]] void raise_error(cusolverStatus_t status, std::string_view operation, int device,
                               std::source_location where)
 {
+  cuda::detail::check_provider_context(operation, device, where);
   trace::raise(CusolverError(status, std::string(operation), device), where);
 }
 

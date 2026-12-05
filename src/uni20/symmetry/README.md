@@ -32,6 +32,7 @@ the mathematical problem and is treated as a correctness bug.
   descriptor metadata for composable zero-copy borrowed views.
 - `block_tensor_permute.hpp`: zero-copy bosonic permutations within domain and
   codomain.
+- `block_tensor_adjoint.hpp`: lazy bosonic adjoint and numerical conjugation views.
 - `block_tensor_repartition.hpp`: zero-copy bosonic left/right wire-bending
   views with transformed logical keys and strided dense blocks.
 - `block_tensor_linear.hpp`: structure-preserving copy, zero, scaling,

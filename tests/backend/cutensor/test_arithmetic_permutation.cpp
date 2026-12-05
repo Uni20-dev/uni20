@@ -6,11 +6,18 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace
 {
 using namespace uni20;
 using namespace uni20::linalg;
+
+using MatrixOutput = decltype(std::declval<CudaMatrix<double>&>().mdspec());
+static_assert(probe_dispatch_kernel_types<CutensorBackend, transform_op<scale<double>>, MatrixOutput, double>() ==
+              KernelTypeAcceptance::no);
+static_assert(probe_dispatch_kernel_types<CutensorBackend, transform_inplace_op<axpby<double>>, MatrixOutput, double>() ==
+              KernelTypeAcceptance::no);
 
 class ArithmeticPermutation : public testing::Test {
   protected:

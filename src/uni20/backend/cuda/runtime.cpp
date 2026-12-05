@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <condition_variable>
 #include <cstddef>
 #include <iterator>
 #include <memory>
@@ -15,6 +14,7 @@
 #include <optional>
 #include <ranges>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -26,17 +26,14 @@ namespace
 
 std::atomic<Runtime*> active_runtime = nullptr;
 
-[[noreturn]] void cleanup_failure(cudaError_t status, char const* operation, int device)
-{
-  PANIC("CUDA cleanup operation failed", operation, device, cudaGetErrorName(status), cudaGetErrorString(status));
-}
+using detail::check_cleanup;
 
-void check_cleanup(cudaError_t status, char const* operation, int device) noexcept
+unsigned long long per_thread_stream_id(int device)
 {
-  if (status != cudaSuccess)
-  {
-    cleanup_failure(status, operation, device);
-  }
+  ScopedDevice guard(device);
+  unsigned long long id{};
+  check(cudaStreamGetId(cudaStreamPerThread, &id), "cudaStreamGetId", device);
+  return id;
 }
 
 class CleanupDeviceGuard {
@@ -56,7 +53,7 @@ class CleanupDeviceGuard {
 
     ~CleanupDeviceGuard()
     {
-      if (restore_)
+      if (restore_ && !detail::fatal_error_latched(device_) && !detail::fatal_error_latched(previous_device_))
       {
         check_cleanup(cudaSetDevice(previous_device_), "cudaSetDevice restore", previous_device_);
       }
@@ -83,37 +80,101 @@ ScopedDevice::ScopedDevice(int device) : device_(device), previous_device_(-1), 
 
 ScopedDevice::~ScopedDevice()
 {
-  if (restore_)
+  if (restore_ && !detail::fatal_error_latched(device_) && !detail::fatal_error_latched(previous_device_))
   {
     check_cleanup(cudaSetDevice(previous_device_), "cudaSetDevice restore", previous_device_);
   }
 }
 
+// Only idle handles occupy slots. An outstanding token retains the pool independently
+// of the submitting resources. Neither acquiring nor recycling queries GPU readiness.
+class detail::CompletionEventPool {
+  public:
+    CompletionEventPool(int device, std::size_t max_idle) : device_(device), idle_(max_idle) {}
+
+    [[nodiscard]] cudaEvent_t acquire()
+    {
+      {
+        std::unique_lock lock(mutex_, std::try_to_lock);
+        if (lock && idle_count_ != 0) return idle_[--idle_count_];
+      }
+      return create(device_);
+    }
+
+    static cudaEvent_t create(int device)
+    {
+      ScopedDevice guard(device);
+      cudaEvent_t event{};
+      check(cudaEventCreateWithFlags(&event, cudaEventDisableTiming), "cudaEventCreateWithFlags", device);
+      return event;
+    }
+
+    void release(cudaEvent_t event) noexcept
+    {
+      {
+        std::lock_guard lock(mutex_);
+        if (idle_count_ < idle_.size())
+        {
+          idle_[idle_count_++] = event;
+          return;
+        }
+      }
+      // Destruction is legal on the releasing thread, even when another device is current.
+      check_cleanup(cudaEventDestroy(event), "cudaEventDestroy", device_);
+    }
+
+    [[nodiscard]] std::size_t idle_count() const noexcept
+    {
+      std::lock_guard lock(mutex_);
+      return idle_count_;
+    }
+
+    ~CompletionEventPool()
+    {
+      if (fatal_error_latched(device_)) return;
+      for (std::size_t i = 0; i < idle_count_; ++i)
+        check_cleanup(cudaEventDestroy(idle_[i]), "cudaEventDestroy", device_);
+    }
+
+  private:
+    int device_;
+    mutable std::mutex mutex_;
+    std::vector<cudaEvent_t> idle_;
+    std::size_t idle_count_ = 0;
+};
+
 class Completion::State {
   public:
-    explicit State(int device) : device_(device)
-    {
-      ScopedDevice guard(device_);
-      check(cudaEventCreateWithFlags(&event_, cudaEventDisableTiming), "cudaEventCreateWithFlags", device_);
-    }
+    State(int device, std::shared_ptr<detail::CompletionEventPool> pool)
+        : device_(device), pool_(std::move(pool)),
+          event_(pool_ ? pool_->acquire() : detail::CompletionEventPool::create(device))
+    {}
 
     State(State const&) = delete;
     State& operator=(State const&) = delete;
 
     ~State()
     {
-      CleanupDeviceGuard guard(device_);
-      check_cleanup(cudaEventDestroy(event_), "cudaEventDestroy", device_);
+      if (detail::fatal_error_latched(device_)) return;
+      if (pool_)
+        pool_->release(event_);
+      else
+        check_cleanup(cudaEventDestroy(event_), "cudaEventDestroy", device_);
     }
 
     [[nodiscard]] int device() const noexcept { return device_; }
     [[nodiscard]] cudaEvent_t native_handle() const noexcept { return event_; }
 
-    void record(int stream_device, cudaStream_t stream) const
+    void record(cudaStream_t stream)
     {
-      CHECK_EQUAL(device_, stream_device);
       ScopedDevice guard(device_);
-      check(cudaEventRecord(event_, stream), "cudaEventRecord", device_);
+      auto const status = cudaEventRecord(event_, stream);
+      if (status != cudaSuccess)
+      {
+        // The failed recording was never published. Destroy its handle on unwind.
+        pool_.reset();
+        check(status, "cudaEventRecord", device_);
+      }
     }
 
     [[nodiscard]] bool ready() const
@@ -136,7 +197,8 @@ class Completion::State {
 
   private:
     int device_;
-    cudaEvent_t event_ = nullptr;
+    std::shared_ptr<detail::CompletionEventPool> pool_;
+    cudaEvent_t event_;
 };
 
 namespace detail
@@ -157,6 +219,7 @@ class AllocationReclaimer {
 
     ~AllocationReclaimer()
     {
+      if (detail::fatal_error_latched(device_)) return;
       CleanupDeviceGuard guard(device_);
       check_cleanup(cudaStreamSynchronize(stream_), "cudaStreamSynchronize allocation reclaimer", device_);
       check_cleanup(cudaStreamDestroy(stream_), "cudaStreamDestroy allocation reclaimer", device_);
@@ -164,6 +227,7 @@ class AllocationReclaimer {
 
     void defer_after(std::span<Completion const> completions) noexcept
     {
+      if (detail::fatal_error_latched(device_)) return;
       std::lock_guard lock(mutex_);
       CleanupDeviceGuard guard(device_);
       for (Completion const& completion : completions)
@@ -176,6 +240,7 @@ class AllocationReclaimer {
 
     void release_async(void* allocation) noexcept
     {
+      if (detail::fatal_error_latched(device_)) return;
       CHECK(allocation != nullptr);
       std::lock_guard lock(mutex_);
       CleanupDeviceGuard guard(device_);
@@ -184,6 +249,7 @@ class AllocationReclaimer {
 
     void synchronize() noexcept
     {
+      if (detail::fatal_error_latched(device_)) return;
       std::lock_guard lock(mutex_);
       CleanupDeviceGuard guard(device_);
       check_cleanup(cudaStreamSynchronize(stream_), "cudaStreamSynchronize allocation reclaimer", device_);
@@ -247,7 +313,7 @@ class StreamResource {
 
     void reset() noexcept
     {
-      if (stream_ == nullptr)
+      if (stream_ == nullptr || detail::fatal_error_latched(device_))
       {
         return;
       }
@@ -270,7 +336,7 @@ class Stream::State {
     [[nodiscard]] int device() const noexcept;
     [[nodiscard]] cudaStream_t native_handle() const noexcept;
     void synchronize() const;
-    [[nodiscard]] Completion record_completion() const;
+    [[nodiscard]] PreparedCompletion prepare_completion() const;
     void wait_on(Completion const& completion) const;
 
   private:
@@ -298,11 +364,13 @@ void Stream::synchronize() const
   state_->synchronize();
 }
 
-Completion Stream::record_completion() const
+PreparedCompletion Stream::prepare_completion() const
 {
   CHECK(state_ != nullptr);
-  return state_->record_completion();
+  return state_->prepare_completion();
 }
+
+Completion Stream::record_completion() const { return this->prepare_completion().record(); }
 
 void Stream::wait_on(Completion const& completion) const
 {
@@ -314,8 +382,33 @@ Completion::Completion(std::shared_ptr<State> state) : state_(std::move(state)) 
 
 Completion Completion::record(int device, cudaStream_t stream)
 {
-  auto state = std::make_shared<State>(device);
-  state->record(device, stream);
+  auto state = std::make_shared<State>(device, nullptr);
+  state->record(stream);
+  return Completion(std::move(state));
+}
+
+PreparedCompletion PreparedCompletion::for_native_stream(int device, cudaStream_t stream)
+{
+#if defined(CUDA_API_PER_THREAD_DEFAULT_STREAM)
+  if (stream == nullptr) stream = cudaStreamPerThread;
+#endif
+  return PreparedCompletion(device, stream, nullptr);
+}
+
+PreparedCompletion::PreparedCompletion(int device, cudaStream_t stream,
+                                       std::shared_ptr<detail::CompletionEventPool> pool)
+    : stream_(stream), per_thread_stream_id_(stream == cudaStreamPerThread ? per_thread_stream_id(device) : 0),
+      state_(std::make_shared<Completion::State>(device, std::move(pool)))
+{}
+
+Completion PreparedCompletion::record() &&
+{
+  CHECK(state_ != nullptr);
+  auto state = std::move(state_);
+  if (stream_ == cudaStreamPerThread && per_thread_stream_id(state->device()) != per_thread_stream_id_)
+    throw std::logic_error(
+        "a CUDA per-thread default stream reservation must be recorded on its originating host thread");
+  state->record(stream_);
   return Completion(std::move(state));
 }
 
@@ -356,7 +449,8 @@ class StreamPool::Impl {
         std::size_t slot;
     };
 
-    explicit Impl(Config config) : device_(config.device)
+    Impl(Config config, std::shared_ptr<detail::CompletionEventPool> events)
+        : device_(config.device), events_(std::move(events))
     {
       CHECK(config.device >= 0, config.device);
       CHECK(config.stream_count > 0, config.stream_count);
@@ -374,10 +468,10 @@ class StreamPool::Impl {
 
     ~Impl()
     {
+      detail::hold_for_fatal_report(device_);
       {
         std::lock_guard lock(mutex_);
         stopping_ = true;
-        available_.notify_all();
         CHECK(waiter_head_ == nullptr, "destroying CUDA stream pool with queued waiters");
         CHECK(std::ranges::none_of(slots_, [](Slot const& slot) { return slot.state == SlotState::leased; }),
               "destroying CUDA stream pool with active leases");
@@ -407,18 +501,21 @@ class StreamPool::Impl {
       return static_cast<std::size_t>(std::distance(slots_.begin(), found));
     }
 
-    [[nodiscard]] std::size_t acquire()
+    void wait_for_capacity(std::function<bool()> const& reserve) const
     {
-      std::unique_lock lock(mutex_);
-      available_.wait(lock, [this] {
-        return stopping_ || std::ranges::any_of(slots_, [](Slot const& slot) { return slot.state == SlotState::idle; });
-      });
-      CHECK(!stopping_);
-
-      auto const found = std::ranges::find_if(slots_, [](Slot const& slot) { return slot.state == SlotState::idle; });
-      CHECK(found != slots_.end());
-      found->state = SlotState::leased;
-      return static_cast<std::size_t>(std::distance(slots_.begin(), found));
+      // A context error can suppress every pending pool-return host function.
+      // Only a contending host caller needs these events. Never hold a pool
+      // lock across a CUDA call: a healthy callback may need it to return a slot.
+      std::vector<Completion> tails;
+      tails.reserve(slots_.size());
+      for (auto const& slot : slots_)
+        tails.push_back(Completion::record(device_, slot.stream.native_handle()));
+      while (!reserve())
+      {
+        for (auto const& tail : tails)
+          (void)tail.ready();
+        std::this_thread::yield();
+      }
     }
 
     [[nodiscard]] std::optional<std::size_t> acquire_or_enqueue(detail::StreamWaiter& waiter) noexcept
@@ -456,6 +553,7 @@ class StreamPool::Impl {
 
     void release_when_idle(std::size_t slot) noexcept
     {
+      if (detail::fatal_error_latched(device_)) return;
       StreamResource& selected = this->stream(slot);
       auto* payload = new (std::nothrow) ReturnPayload{this, slot};
       if (payload == nullptr)
@@ -477,6 +575,7 @@ class StreamPool::Impl {
       cudaError_t const status = cudaLaunchHostFunc(selected.native_handle(), &Impl::return_stream_callback, payload);
       if (status != cudaSuccess)
       {
+        detail::report_if_fatal(status, "cudaLaunchHostFunc stream-pool return", device_);
         delete payload;
         this->synchronize_and_mark_idle(slot, selected);
         check_cleanup(status, "cudaLaunchHostFunc stream-pool return", device_);
@@ -506,6 +605,7 @@ class StreamPool::Impl {
 
     [[nodiscard]] int device() const noexcept { return device_; }
     [[nodiscard]] std::size_t size() const noexcept { return slots_.size(); }
+    [[nodiscard]] auto const& events() const noexcept { return events_; }
 
   private:
     void synchronize_and_mark_idle(std::size_t slot, StreamResource& selected) noexcept
@@ -518,7 +618,6 @@ class StreamPool::Impl {
       CHECK(slot < slots_.size(), slot, slots_.size());
       CHECK(slots_[slot].state == SlotState::leased || slots_[slot].state == SlotState::pending, slot);
       slots_[slot].state = SlotState::idle;
-      available_.notify_one();
     }
 
     static void CUDART_CB return_stream_callback(void* raw_payload) noexcept
@@ -541,7 +640,6 @@ class StreamPool::Impl {
         if (waiter_head_ == nullptr)
         {
           slots_[slot].state = SlotState::idle;
-          available_.notify_one();
           return;
         }
 
@@ -564,15 +662,19 @@ class StreamPool::Impl {
     }
 
     int device_;
+    std::shared_ptr<detail::CompletionEventPool> events_;
     mutable std::mutex mutex_;
-    std::condition_variable available_;
     std::vector<Slot> slots_;
     detail::StreamWaiter* waiter_head_ = nullptr;
     detail::StreamWaiter* waiter_tail_ = nullptr;
     bool stopping_ = false;
 };
 
-StreamPool::StreamPool(Config config) : impl_(std::make_unique<Impl>(config)) {}
+StreamPool::StreamPool(Config config) : StreamPool(config, {}) {}
+
+StreamPool::StreamPool(Config config, std::shared_ptr<detail::CompletionEventPool> events)
+    : impl_(std::make_unique<Impl>(config, std::move(events)))
+{}
 
 StreamPool::~StreamPool() = default;
 
@@ -594,19 +696,9 @@ std::optional<Stream> StreamPool::try_acquire()
   }
 }
 
-Stream StreamPool::acquire()
-{
-  std::size_t const slot = impl_->acquire();
-  try
-  {
-    return Stream(std::make_shared<Stream::State>(*impl_, slot));
-  }
-  catch (...)
-  {
-    impl_->release_leased_without_work(slot);
-    throw;
-  }
-}
+Stream StreamPool::acquire() { return this->acquire_from(*this); }
+
+void StreamPool::wait_for_capacity(std::function<bool()> const& reserve) const { impl_->wait_for_capacity(reserve); }
 
 std::optional<Stream> StreamPool::acquire_or_enqueue(detail::StreamWaiter& waiter) noexcept
 {
@@ -650,10 +742,9 @@ cudaStream_t Stream::State::native_handle() const noexcept { return pool_->strea
 
 void Stream::State::synchronize() const { pool_->stream(slot_).synchronize(); }
 
-Completion Stream::State::record_completion() const
+PreparedCompletion Stream::State::prepare_completion() const
 {
-  StreamResource const& selected = pool_->stream(slot_);
-  return Completion::record(selected.device(), selected.native_handle());
+  return PreparedCompletion(pool_->device(), this->native_handle(), pool_->events());
 }
 
 void Stream::State::wait_on(Completion const& completion) const
@@ -667,14 +758,17 @@ void Stream::State::wait_on(Completion const& completion) const
 
 DeviceResources::DeviceResources(Config config)
     : device_(config.device), max_cutensornet_handles_(config.max_cutensornet_handles),
-      streams_({.device = config.device.ordinal(),
-                .stream_count = config.stream_count,
-                .stream_flags = config.stream_flags}),
+      completion_events_(
+          std::make_shared<detail::CompletionEventPool>(config.device.ordinal(), config.max_idle_completion_events)),
+      streams_(
+          {.device = config.device.ordinal(), .stream_count = config.stream_count, .stream_flags = config.stream_flags},
+          completion_events_),
       allocation_reclaimer_(std::make_unique<detail::AllocationReclaimer>(config.device.ordinal(), config.stream_flags))
 {}
 
 DeviceResources::~DeviceResources() noexcept
 {
+  detail::hold_for_fatal_report(device_.ordinal());
   try
   {
     streams_.synchronize();
@@ -701,6 +795,8 @@ DeviceResources::~DeviceResources() noexcept
               device_.ordinal());
 }
 
+std::size_t DeviceResources::idle_completion_event_count() const noexcept { return completion_events_->idle_count(); }
+
 void DeviceResources::unregister_allocation() noexcept
 {
   auto const previous = live_allocation_count_.fetch_sub(1, std::memory_order_acq_rel);
@@ -714,6 +810,7 @@ void DeviceResources::defer_allocation_release_after(std::span<Completion const>
 
 void DeviceResources::release_allocation(void* allocation, bool blocking) noexcept
 {
+  if (detail::fatal_error_latched(device_.ordinal())) return;
   CHECK(allocation != nullptr);
   if (device_.capabilities().memory_pools_supported)
   {
@@ -766,7 +863,8 @@ Runtime::Runtime(RuntimeConfig config, construction_key)
         DeviceResources::Config{.device = device,
                                 .stream_count = config.streams_per_device,
                                 .stream_flags = config.stream_flags,
-                                .max_cutensornet_handles = config.max_cutensornet_handles_per_device}));
+                                .max_cutensornet_handles = config.max_cutensornet_handles_per_device,
+                                .max_idle_completion_events = config.max_idle_completion_events_per_device}));
   }
 
   if (config.default_device)
@@ -843,8 +941,10 @@ void Runtime::grant_peer_access(PeerAccessPolicy policy)
 
 auto Runtime::try_grant_peer_access(PeerGrant& grant, bool memory_pools_supported) -> std::optional<PeerGrantFailure>
 {
-  // Failures return their status rather than raising: best-effort grants must not abort.
-  auto failed = [](cudaError_t status, char const* operation, int device) {
+  // Recoverable failures can decline a best-effort grant.
+  auto failed = [](cudaError_t status, char const* operation, int device,
+                   std::source_location where = std::source_location::current()) {
+    detail::report_if_fatal(status, operation, device, where);
     (void)cudaGetLastError();
     return std::optional<PeerGrantFailure>{
         PeerGrantFailure{.status = status, .operation = operation, .device = device}};
@@ -882,13 +982,13 @@ auto Runtime::try_grant_peer_access(PeerGrant& grant, bool memory_pools_supporte
 
 void Runtime::revoke_peer_grant(PeerGrant const& grant) noexcept
 {
-  if (grant.pool != nullptr)
+  if (grant.pool != nullptr && !detail::fatal_error_latched(grant.owner))
   {
     cudaMemAccessDesc const access{.location = {.type = cudaMemLocationTypeDevice, .id = grant.accessor},
                                    .flags = grant.previous_pool_access};
     check_cleanup(cudaMemPoolSetAccess(grant.pool, &access, 1), "cudaMemPoolSetAccess revoke", grant.owner);
   }
-  if (grant.enabled_device_access)
+  if (grant.enabled_device_access && !detail::fatal_error_latched(grant.accessor))
   {
     CleanupDeviceGuard guard(grant.accessor);
     check_cleanup(cudaDeviceDisablePeerAccess(grant.owner), "cudaDeviceDisablePeerAccess", grant.accessor);
