@@ -65,7 +65,7 @@ KernelAttempt prepare_repair_operand(RepairOperand& operand, Matrix const& matri
   if (!::uni20::blas::is_valid_blas_int(::uni20::blas::try_blas_int(matrix.extent(0))) ||
       !::uni20::blas::is_valid_blas_int(::uni20::blas::try_blas_int(matrix.extent(1))))
     return KernelAttempt::unsupported_shape;
-  if (!layout_repair::charge(matrix, remaining)) return KernelAttempt::insufficient_resources;
+  if (!layout_repair::charge(matrix, remaining)) return KernelAttempt::scratch_limit_exceeded;
   operand.metadata = compact_metadata(matrix);
   return KernelAttempt::success;
 }
