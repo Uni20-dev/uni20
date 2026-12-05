@@ -399,6 +399,17 @@ library. We roll our own view adaptors so we own the lowering.
 - **Runtime part.** A lazy per-operand **op-state** and the per-block scalars. The
   op-state defers the actual data transpose/conjugate to the kernel.
 
+For bosonic U(1), `adjoint(A)` presents `A : X -> Y` as a borrowed morphism
+from `Y` to `X`. Order and explicit duality within each side are preserved.
+Each source block passes through the bosonic recoupling hook with its original
+key. Its unit factor preserves the mapped block descriptor. Complex values are
+conjugated through the dense accessor. Numerical `conj(A)` retains the original
+boundary and keys and changes only the values on read. Composed views retain the
+owner's payload, placement and precision bindings. The adjoint of a rectangular
+compressed diagonal exchanges its extents. For complex blocks, both views
+expose the same stored diagonal through a read-only, conjugated component span.
+Scaling and contraction can therefore skip the structural zeros.
+
 The implemented bosonic edge-repartition slice bends only a leftmost or
 rightmost factor. It owns a transformed canonical key index which maps to the
 source tensor's unchanged physical block bindings. The view stores direct

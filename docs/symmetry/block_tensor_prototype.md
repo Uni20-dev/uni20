@@ -251,6 +251,14 @@ moved to an edge with `permute` and then bent explicitly with `repartition`.
 boundary, key, and block-descriptor metadata into a value-retained borrowed
 view without changing axis order or copying numerical payload.
 
+`adjoint(t)` exchanges the domain and codomain, preserving order and explicit
+duality within each side. The mapped key and dense axes follow the new boundary.
+`conj(t)` keeps the original boundary and key order. Both operations borrow the
+numerical blocks. Complex values are conjugated on access, and a second
+conjugation cancels the first. A real adjoint can retain writable access from a
+mutable source. Numerical conjugation and complex adjoints expose read-only
+blocks. Both views can serve as inputs to host block contraction.
+
 For bosonic U(1), the per-block bend factor is one. Non-abelian, fermionic, or
 braided extensions may add pivotal, `1j`, recoupling, or exchange factors to
 the transformed block metadata and kernel lowering. They must not silently
@@ -922,7 +930,7 @@ The first prototype deliberately defers:
 
 - non-abelian fusion multiplicities and coupling descriptors;
 - recoupling, braiding, and category-dependent block factors;
-- lazy transpose, conjugate, adjoint, scaled, and non-bosonic repartition views;
+- lazy categorical transpose, scaled views, and non-bosonic boundary transformations;
 - mixed CPU/GPU, packed async, multi-device CUDA, and MPI storage;
 - replicated immutable block tensors;
 - coalescing and placement policies beyond canonical packed host storage;
