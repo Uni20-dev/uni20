@@ -1,3 +1,22 @@
+function(uni20_fetched_tbb_settings out)
+  set(_settings TBBMALLOC_BUILD=ON)
+  if(UNI20_SANITIZE_LIST)
+    # oneTBB searches beside the scheduler. Isolate it from optional libraries
+    # left by earlier builds in the same tree.
+    string(JOIN "_" _output_base ${TBB_OUTPUT_DIR_BASE} uni20_sanitized)
+    set(_settings TBBMALLOC_BUILD=OFF)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+       AND "leak" IN_LIST UNI20_SANITIZE_LIST AND NOT "address" IN_LIST UNI20_SANITIZE_LIST)
+      # GCC's standalone LSan can hang during hwloc plugin initialization.
+      # Use oneTBB's fallback topology when hwloc would be autodetected.
+      list(APPEND _settings TBB_DISABLE_HWLOC_AUTOMATIC_SEARCH=ON)
+      string(APPEND _output_base "_lsan")
+    endif()
+    list(APPEND _settings "TBB_OUTPUT_DIR_BASE=${_output_base}")
+  endif()
+  set(${out} "${_settings}" PARENT_SCOPE)
+endfunction()
+
 # Keep the fetched scheduler and its runtime libraries together.
 function(uni20_configure_fetched_tbb_runtime)
   if(NOT UNI20_TBB_SOURCE STREQUAL "fetched")

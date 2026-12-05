@@ -71,7 +71,11 @@ add_test(NAME CMakeSubproject.tbb_source_subdir
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check_tbb_runtime_install.cmake")
 set_tests_properties(CMakeSubproject.tbb_source_subdir PROPERTIES LABELS cmake TIMEOUT 60)
 
-foreach(case IN ITEMS find_package_args find_package_always sanitizer_output)
+set(tbb_cases find_package_args find_package_always sanitizer_output)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  list(APPEND tbb_cases lsan_output)
+endif()
+foreach(case IN LISTS tbb_cases)
   add_test(NAME CMakeSubproject.tbb_${case}
     COMMAND "${CMAKE_COMMAND}" --fresh -G "${CMAKE_GENERATOR}"
       -S "${CMAKE_CURRENT_SOURCE_DIR}/tbb_fetchcontent"

@@ -187,6 +187,14 @@ Uni20 omits `tbbmalloc` so ASan can track allocations made by oneTBB containers
 and tasks through the system allocator. When staging a sanitizer installation,
 use a prefix without a previous sibling `tbbmalloc`.
 
+On Linux, GCC's standalone LeakSanitizer can hang when hwloc initializes its
+plugins. When `UNI20_SANITIZE` includes `leak` without `address`, GCC builds
+of fetched oneTBB disable automatic hwloc discovery and use a separate scheduler
+directory. With automatic discovery disabled, oneTBB reports its single fallback
+node unless a parent explicitly supplies an hwloc target or library. Stage the
+standalone LSan runtime in a clean prefix to keep earlier bindings out of its
+library search path.
+
 `UNI20_DEBUG_DAG` deliberately retains `NodeInfo` metadata for process-lifetime
 diagnostics. This is an accepted diagnostic allocation policy, not ownership of
 the calculation's result payload. When leak-checking with DAG diagnostics

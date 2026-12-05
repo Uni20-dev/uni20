@@ -171,9 +171,11 @@ For NUMA discovery, building the fetched scheduler also builds each binding
 library that oneTBB configures for the available hwloc, such as `tbbbind_2_5`
 for hwloc 2.5 and later. The `runtime` component installs these libraries beside
 the scheduler, which loads one on demand. Without a usable binding library,
-oneTBB reports a single fallback node. An existing parent target or an installed
-package, including one found through FetchContent, controls its own runtime
-libraries and installation.
+oneTBB reports a single fallback node. Linux GCC builds using standalone LSan
+disable automatic hwloc discovery to avoid a hang during topology initialization
+(see [sanitizer boundaries](testing.md#sanitizer-boundaries)). An existing
+parent oneTBB target or an installed package, including one found through
+FetchContent, controls its own runtime libraries and installation.
 
 At process startup, or when a module is loaded, `uni20_tbb` compares
 `TBB_runtime_interface_version()` with the interface version of the headers
