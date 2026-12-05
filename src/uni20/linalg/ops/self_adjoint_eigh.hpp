@@ -109,7 +109,7 @@ template <class MatrixTensor> consteval bool cuda_resident_eigh()
 {
   if constexpr (std::same_as<uni20::tensor_storage_policy_t<MatrixTensor>, uni20::CudaStorage>)
     return uni20::cuda::BufferMdspec<uni20::tensor_mdspec_t<MatrixTensor>> &&
-           cusolver_backend::CusolverRealScalar<uni20::tensor_element_t<MatrixTensor>>;
+           cusolver_backend::CusolverScalar<uni20::tensor_element_t<MatrixTensor>>;
   else
     return false;
 }
@@ -121,7 +121,7 @@ template <KernelBackendSelector Selector, uni20::RankedTensorView<2> MatrixTenso
   using scalar = uni20::tensor_element_t<MatrixTensor>;
   auto& resources = uni20::mdspec_of(matrix).data_descriptor().buffer().resources();
   auto const n = matrix.extent(0);
-  uni20::CudaTensor<scalar, 1> eigenvalues(uni20::uninitialized, resources, n);
+  uni20::CudaTensor<make_real_t<scalar>, 1> eigenvalues(uni20::uninitialized, resources, n);
   uni20::CudaMatrix<scalar, uni20::ColumnMajor> eigenvectors(uni20::uninitialized, resources, n, n);
   if (n != 0) uni20::copy(eigenvectors, matrix);
   self_adjoint_eigh(std::forward<Selector>(selector), eigenvalues, eigenvectors,
@@ -286,7 +286,7 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Matr
 /// \brief Preserve a matrix and return its complete self-adjoint eigensystem.
 /// \details This explicit value operation materializes a column-major work
 ///          matrix through `copy_op`, then calls the destructive in-place
-///          eigensolver with eigenvectors enabled. Real float and double CUDA
+///          eigensolver with eigenvectors enabled. Real and complex float and double CUDA
 ///          matrices use cuSOLVER and return both results on the input device.
 template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto eigh(MatrixTensor const& matrix, MatrixTriangle triangle = MatrixTriangle::Upper,
@@ -325,7 +325,7 @@ template <uni20::RankedTensorView<2> MatrixTensor>
 /// \brief Preserve a matrix and compute the eigenpairs in a half-open index range.
 /// \details Eigenvalues are ordered from smallest to largest. For [first,last),
 ///          the outputs have last-first values and that many eigenvector columns.
-///          CUDA inputs use real float or double and results stay on the input device.
+///          Real and complex fp32/fp64 CUDA inputs return both outputs on the input device.
 template <KernelBackendSelector Selector, uni20::RankedTensorView<2> Matrix>
 [[nodiscard]] auto eigh(Selector&& selector, Matrix const& matrix, EigenvalueIndexRange indices,
                         MatrixTriangle triangle = MatrixTriangle::Upper, std::optional<Precision> requested = {})
@@ -343,8 +343,8 @@ template <KernelBackendSelector Selector, uni20::RankedTensorView<2> Matrix>
     auto z = uni20::mdspec_of(vectors);
     auto a = uni20::mdspec_of(work);
     detail::dispatch_at_precision<scalar>(std::forward<Selector>(selector),
-                                          selected_self_adjoint_eigh_op{.indices = indices, .triangle = triangle},
-                                          p, w, z, a);
+                                          selected_self_adjoint_eigh_op{.indices = indices, .triangle = triangle}, p, w,
+                                          z, a);
   };
 
 #if UNI20_BACKEND_CUSOLVER
@@ -387,8 +387,8 @@ template <uni20::RankedTensorView<2> Matrix>
 #else
   using storage = uni20::HostStorage;
 #endif
-  auto selector = select_backend_for_storage<storage>(
-      selected_self_adjoint_eigh_op{.indices = indices, .triangle = triangle});
+  auto selector =
+      select_backend_for_storage<storage>(selected_self_adjoint_eigh_op{.indices = indices, .triangle = triangle});
   return eigh(std::move(selector), matrix, indices, triangle, requested);
 }
 

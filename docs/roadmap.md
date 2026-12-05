@@ -329,8 +329,7 @@ motivate these constraints.
 
 - Bring up one operation at a time through the same capability and runtime
   attempt mechanism used by host kernels.
-- Extend the implemented blocking real tall-matrix cuSOLVER exact SVD with wide
-  and complex lowering, then add an asynchronous completion boundary.
+- Add an asynchronous completion boundary to the blocking cuSOLVER exact SVD.
 - Use the current `Async<CudaTensor>` matrix-product path as the non-blocking
   correctness baseline. Keep resource admission in the CUDA coroutine and
   provider submission in the non-suspending backend leaf.

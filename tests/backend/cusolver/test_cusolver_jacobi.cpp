@@ -16,8 +16,8 @@ bool has_cuda_device()
 }
 
 template <class Scalar> class CusolverJacobiTest : public testing::Test {};
-using RealScalars = testing::Types<float, double>;
-TYPED_TEST_SUITE(CusolverJacobiTest, RealScalars);
+using Scalars = testing::Types<float, double, uni20::cfloat, uni20::cdouble>;
+TYPED_TEST_SUITE(CusolverJacobiTest, Scalars);
 
 TYPED_TEST(CusolverJacobiTest, EighPreservesDeviceInputAndUsesChosenTriangle)
 {
@@ -26,12 +26,15 @@ TYPED_TEST(CusolverJacobiTest, EighPreservesDeviceInputAndUsesChosenTriangle)
   auto& resources = runtime.device_resources(0);
 
   using Scalar = TypeParam;
-  constexpr auto epsilon = std::numeric_limits<Scalar>::epsilon();
+  constexpr auto epsilon = uni20::numeric_limits<uni20::make_real_t<Scalar>>::epsilon();
   uni20::DenseMatrix<Scalar> input(3, 3);
   input[0, 0] = 3;
   input[1, 1] = 3;
   input[2, 2] = -1;
-  input[1, 0] = 1;
+  if constexpr (uni20::Complex<Scalar>)
+    input[1, 0] = Scalar{0, 1};
+  else
+    input[1, 0] = 1;
   input[0, 1] = 99;
 
   auto device_input = uni20::to_device(input, resources);
@@ -55,8 +58,8 @@ TYPED_TEST(CusolverJacobiTest, EighPreservesDeviceInputAndUsesChosenTriangle)
       EXPECT_EQ((preserved[row, col]), (input[row, col]));
       Scalar product = 0;
       for (uni20::index_type k = 0; k < 3; ++k)
-        product += (row >= k ? input[row, k] : input[k, row]) * vectors[k, col];
-      EXPECT_NEAR(product, (vectors[row, col] * values[col]), 16 * epsilon);
+        product += (row >= k ? input[row, k] : uni20::conj(input[k, row])) * vectors[k, col];
+      EXPECT_LE(std::abs(product - vectors[row, col] * values[col]), 16 * epsilon);
     }
 }
 
@@ -67,7 +70,7 @@ TYPED_TEST(CusolverJacobiTest, ReducedSvdReconstructsTallAndWideMatrices)
   auto& resources = runtime.device_resources(0);
 
   using Scalar = TypeParam;
-  constexpr auto epsilon = std::numeric_limits<Scalar>::epsilon();
+  constexpr auto epsilon = uni20::numeric_limits<uni20::make_real_t<Scalar>>::epsilon();
   for (bool wide : {false, true})
   {
     uni20::index_type const rows = wide ? 2 : 3;
@@ -101,7 +104,7 @@ TYPED_TEST(CusolverJacobiTest, ReducedSvdReconstructsTallAndWideMatrices)
         Scalar product = 0;
         for (uni20::index_type k = 0; k < 2; ++k)
           product += u[row, k] * s[k] * vh[k, col];
-        EXPECT_NEAR(product, (input[row, col]), 64 * epsilon);
+        EXPECT_LE(std::abs(product - input[row, col]), 64 * epsilon);
       }
   }
 }
