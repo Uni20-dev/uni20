@@ -30,7 +30,8 @@ original order. `sum(input)` produces a rank-zero tensor. Both allocate on the
 input device and accept an explicit output on that device. cuTENSOR reduces
 the original strided input, including a borrowed `permute` view. A zero-length
 summed axis produces zeros at the logical output positions. A zero-length
-surviving axis produces an empty result.
+surviving axis produces an empty result. For a rank-zero input, the sum copies
+the selected scalar bit for bit, including when either view starts at an offset.
 
 cuTENSOR accumulates at the input's real precision and chooses its own summation
 order. For complex inputs, an extra length-two mode keeps the real and imaginary

@@ -25,13 +25,20 @@ auto try_make_kernel_task(CutensorBackend, sum_reduction_op<N, K> const& op, Out
   using namespace detail::cutensor_backend;
   auto validation = validate_sum(op, out, in);
   if (validation != KernelAttempt::success) return KernelTaskAttempt<async::CudaTask>{validation};
-  if constexpr (K == 0) return try_make_kernel_task(CudaReferenceBackend{}, copy_op{}, out, in);
-  SumSubmission<typename Out::value_type> job{out.data_descriptor(), in.data_descriptor()};
-  auto result = prepare(job, op, out, in);
-  if (result != KernelAttempt::success || !job.has_work()) return KernelTaskAttempt<async::CudaTask>{result};
-  int const device = job.output.buffer().device().ordinal();
-  auto task = co_submit(std::move(job));
-  async::cuda_promise(task.handle()).bind_device(device);
-  return KernelTaskAttempt<async::CudaTask>{std::move(task)};
+  if constexpr (K == 0)
+  {
+    auto [dest, source] = identity_sum_operands(out, in);
+    return try_make_kernel_task(CudaReferenceBackend{}, copy_op{}, dest, source);
+  }
+  else
+  {
+    SumSubmission<typename Out::value_type> job{out.data_descriptor(), in.data_descriptor()};
+    auto result = prepare(job, op, out, in);
+    if (result != KernelAttempt::success || !job.has_work()) return KernelTaskAttempt<async::CudaTask>{result};
+    int const device = job.output.buffer().device().ordinal();
+    auto task = co_submit(std::move(job));
+    async::cuda_promise(task.handle()).bind_device(device);
+    return KernelTaskAttempt<async::CudaTask>{std::move(task)};
+  }
 }
 } // namespace uni20::linalg
