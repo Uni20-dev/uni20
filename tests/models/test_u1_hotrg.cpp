@@ -46,8 +46,9 @@ TYPED_TEST(U1Hotrg, VertexCarriesBesselWeights)
   using C = TypeParam;
   using R = typename C::real_type;
   int const M = 2;
-  R const beta = C::real(1000) / 893;
-  auto const t = hotrg::xy_vertex(beta, M);
+  R const beta = C::real(1);
+  auto const [t, log_prefactor] = hotrg::xy_vertex(beta, M);
+  expect_equal(log_prefactor, C::real(2));
 
   // Every block obeys q_u + q_l = q_r + q_d, and all 85 solutions with |q| <= 2 are stored.
   auto const charges = hotrg::charges_of(t.domain().template space<0>());
@@ -56,45 +57,64 @@ TYPED_TEST(U1Hotrg, VertexCarriesBesselWeights)
               charges[key.coordinate(2)] + charges[key.coordinate(3)]);
   EXPECT_EQ(t.stored_block_count(), 85u);
 
-  R sum = C::real(0);
-  for (int n = -M; n <= M; ++n)
-    sum += hotrg::bessel_i(n, beta);
-  expect_error_at_most(hotrg::torus_trace(t), sum * sum, 64 * C::epsilon() * sum * sum);
-
-  // I_{n-1}(x) - I_{n+1}(x) = (2 n / x) I_n(x), and sum_n I_n(x) = exp(x).
-  for (int n = 1; n <= 3; ++n)
-    expect_error_at_most(hotrg::bessel_i(n - 1, beta) - hotrg::bessel_i(n + 1, beta),
-                         2 * n * hotrg::bessel_i(n, beta) / beta, 64 * C::epsilon());
-  R series = hotrg::bessel_i(0, beta);
-  for (int n = 1; n <= 40; ++n)
-    series += 2 * hotrg::bessel_i(n, beta);
-  expect_error_at_most(series, math::exp(beta), 64 * C::epsilon());
-  C::expect_precision(hotrg::torus_trace(t));
+  // Square of the sum of the five Fourier coefficients. Reference coefficients were
+  // integrated as exp(cos(theta)-1) cos(n theta) on [0, pi] at 90 decimal digits.
+  R const expected = parse_real<R>("0.96325979022065837663059556556080604882817385127124403626522790678");
+  expect_error_at_most(hotrg::torus_trace(t), expected, 16 * C::epsilon());
 }
 
-TYPED_TEST(U1Hotrg, VertexTakesItsRootsBeforeTheProduct)
+TYPED_TEST(U1Hotrg, ColdChargeZeroVertexKeepsPhysicalLogZAtEverySize)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  // I_0(beta)^4 overflows fp32 at beta = 30 and fp64 at beta = 200, where the element I_0(beta)^2
-  // is still representable.  Where the element overflows too, the vertex is refused.
-  for (int inverse_temperature : {30, 200})
-  {
-    R const beta = C::real(inverse_temperature);
-    R const weight = hotrg::bessel_i(0, beta);
-    R const element = weight * weight;
-    if (element - element == R(0))
-      expect_error_at_most(hotrg::torus_trace(hotrg::xy_vertex(beta, 0)), element, 64 * C::epsilon() * element);
-    else
-      EXPECT_THROW((void)hotrg::xy_vertex(beta, 0), std::invalid_argument);
-  }
+  // M=0 gives Z^(1/N) = I_0(beta)^2. At beta=12000 even binary128 overflows
+  // in I_0. Integrate exp(-2 beta sin^2(theta/2)) over [0, pi] / pi at 90
+  // decimal digits, then square for the stored tensor and restore 2 beta in log Z/N.
+  R const scaled = parse_real<R>("0.00001326318824938214127024334107933064900963301047594880576503912853");
+  R const physical = parse_real<R>("23988.76948183902198140488674926808283309018753979809831689399723");
+  auto [t, log_prefactor] = hotrg::xy_vertex(C::real(12000), 0);
+  expect_equal(log_prefactor, C::real(24000));
+  expect_error_at_most(hotrg::torus_trace(t), scaled, 16 * C::epsilon() * scaled);
+  auto record = hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, 3);
+  expect_error_at_most(record.unit_lnz, physical, 2 * C::epsilon() * physical);
+  for (auto const& lnz : record.lnz)
+    expect_error_at_most(lnz, physical, 2 * C::epsilon() * physical);
+}
+
+TEST(U1HotrgNormalization, SubnormalVertexCanBeNormalized)
+{
+  // The scaled M=0 weight is about 1/(2 pi beta). Its reciprocal overflows
+  // here even though the physical logarithm and normalized tensor are finite.
+  double const beta = numeric_limits<double>::max() / 4;
+  auto [t, log_prefactor] = hotrg::xy_vertex(beta, 0);
+  double const weight = hotrg::torus_trace(t);
+  ASSERT_GT(weight, 0.);
+  ASSERT_LT(weight, 1 / numeric_limits<double>::max());
+  auto record = hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, 0);
+  EXPECT_DOUBLE_EQ(record.unit_lnz, 2 * beta);
+  EXPECT_DOUBLE_EQ(hotrg::torus_trace(t), 1.);
+}
+
+TYPED_TEST(U1Hotrg, PhysicalLogZMatchesEnumeratedChargeLoops)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  // Enumerating the 3^8 edge assignments of the 2x2 periodic lattice at M=1
+  // gives 1,8,56,32,18 conserved configurations with 0,2,4,6,8 nonzero edges.
+  // With k occupied edges the weight is I_0(1)^(8-k) I_1(1)^k. The reference
+  // uses Fourier quadrature for both weights and is rounded only at the test precision.
+  R const physical = parse_real<R>("0.87910054207714484292607581714483675630186535805946822294733609093");
+  auto [t, log_prefactor] = hotrg::xy_vertex(C::real(1), 1);
+  auto record = hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, 1);
+  expect_error_at_most(record.lnz.at(0), physical, 64 * C::epsilon());
+  expect_error_at_most(uni20::norm_host(t), C::real(1), 16 * C::epsilon());
 }
 
 TYPED_TEST(U1Hotrg, GramMatchesItsDefinition)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const t = vertex<C>(2);
+  auto const t = vertex<C>(2).tensor;
   auto const theta = hotrg::gram_y(t);
   R const distance = relative_distance(reference::to_dense_reference(theta),
                                        reference::gram_reference(reference::to_dense_reference(t)));
@@ -111,7 +131,7 @@ TYPED_TEST(U1Hotrg, UntruncatedStepAndRoundKeepTheTorus)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const t = vertex<C>(2);
+  auto const t = vertex<C>(2).tensor;
   auto const d = reference::to_dense_reference(t);
 
   // A rule with no bound keeps every state, so the isometry is a change of basis.
@@ -121,9 +141,15 @@ TYPED_TEST(U1Hotrg, UntruncatedStepAndRoundKeepTheTorus)
   R const column = reference::column_torus_reference(d);
   expect_error_at_most(hotrg::torus_trace(full.tensor), column, 256 * C::epsilon() * column);
 
-  auto unit = vertex<C>(2);
-  auto const record = hotrg::flow(unit, hotrg::cut_schedule{}, 1);
-  R const expected = math::log(reference::square_torus_reference(d)) / 4;
+  auto [unit, log_prefactor] = vertex<C>(2);
+  auto const record = hotrg::flow(unit, log_prefactor, hotrg::cut_schedule{}, 1);
+  R const log_input_norm = math::log(uni20::norm_host(t));
+  expect_error_at_most(record.initial_log_scale, log_prefactor + log_input_norm, 32 * C::epsilon());
+  // The first half step contracts two normalized copies. A full cut changes
+  // basis on the fused faces and preserves the Frobenius norm of that pair.
+  R const log_y = math::log(uni20::norm_host(full.tensor)) - 2 * log_input_norm;
+  expect_error_at_most(record.log_norm_y.at(0), log_y, 128 * C::epsilon());
+  R const expected = log_prefactor + math::log(reference::square_torus_reference(d)) / 4;
   expect_error_at_most(record.lnz.back(), expected, 256 * C::epsilon());
   C::expect_precision(record.lnz.back());
 }
@@ -132,7 +158,7 @@ TYPED_TEST(U1Hotrg, CutRulesChooseTheStatesTheyDescribe)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const t = vertex<C>(2);
+  auto const t = vertex<C>(2).tensor;
   auto const full = hotrg::step_y(t, hotrg::cut_rule{});
 
   // Explicit D_q: the leading states of each listed sector and nothing else.
@@ -170,13 +196,25 @@ TYPED_TEST(U1Hotrg, CutRulesChooseTheStatesTheyDescribe)
   }
 }
 
+TYPED_TEST(U1Hotrg, DiscardedWeightIncludesTinyTailsAndOmittedSectors)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const tail = C::epsilon() * C::epsilon();
+  hotrg::cut_record<R> cut;
+  cut.spectrum = {{0, {C::real(1), tail}}, {1, {tail}}};
+  cut.trace = C::real(1) + 2 * tail;
+  hotrg::detail::tally(cut, hotrg::cut_rule{.sector_counts = {{0, 1}}});
+  expect_equal(cut.discarded, 2 * tail);
+}
+
 TYPED_TEST(U1Hotrg, ExplicitCountsReplayAFlow)
 {
   using C = TypeParam;
   hotrg::cut_schedule pairs;
   pairs.rule = {.kind = hotrg::cut_kind::conjugate_pairs, .total = 9};
-  auto a = vertex<C>(2);
-  auto const first = hotrg::flow(a, pairs, 3);
+  auto [a, log_a] = vertex<C>(2);
+  auto const first = hotrg::flow(a, log_a, pairs, 3);
   ASSERT_EQ(first.lnz.size(), 3u);
 
   // The D_q of every move, fed back as explicit counts under a rule that would keep one state.
@@ -187,8 +225,8 @@ TYPED_TEST(U1Hotrg, ExplicitCountsReplayAFlow)
     replay.moves.push_back(first.cut_y[r].kept);
     replay.moves.push_back(first.cut_x[r].kept);
   }
-  auto b = vertex<C>(2);
-  auto const second = hotrg::flow(b, replay, 3);
+  auto [b, log_b] = vertex<C>(2);
+  auto const second = hotrg::flow(b, log_b, replay, 3);
   for (idx r = 0; r < first.lnz.size(); ++r)
   {
     EXPECT_EQ(second.cut_y[r].kept, first.cut_y[r].kept);
@@ -207,8 +245,8 @@ TYPED_TEST(U1Hotrg, OneTensorRingSumsToTheTrace)
   using R = typename C::real_type;
   hotrg::cut_schedule pairs;
   pairs.rule = {.kind = hotrg::cut_kind::conjugate_pairs, .total = 7};
-  auto coarse = vertex<C>(2);
-  (void)hotrg::flow(coarse, pairs, 2);
+  auto [coarse, log_prefactor] = vertex<C>(2);
+  (void)hotrg::flow(coarse, log_prefactor, pairs, 2);
 
   auto sum_of = [](hotrg::ring_result<R> const& ring) {
     R sum = R(0);
@@ -236,8 +274,8 @@ TYPED_TEST(U1Hotrg, BlockRingsMatchDenseReferenceSectors)
   using math::abs;
   hotrg::cut_schedule pairs;
   pairs.rule = {.kind = hotrg::cut_kind::conjugate_pairs, .total = 7};
-  auto coarse = vertex<C>(2);
-  (void)hotrg::flow(coarse, pairs, 2);
+  auto [coarse, log_prefactor] = vertex<C>(2);
+  (void)hotrg::flow(coarse, log_prefactor, pairs, 2);
 
   // Arnoldi stops at a residual of epsilon^(3/4); the levels are compared at epsilon^(1/2).
   R const tolerance = math::sqrt(C::epsilon());
@@ -312,8 +350,8 @@ TYPED_TEST(U1Hotrg, TranslationCommutesWithTheRing)
   using R = typename C::real_type;
   hotrg::cut_schedule pairs;
   pairs.rule = {.kind = hotrg::cut_kind::conjugate_pairs, .total = 7};
-  auto coarse = vertex<C>(2);
-  (void)hotrg::flow(coarse, pairs, 2);
+  auto [coarse, log_prefactor] = vertex<C>(2);
+  (void)hotrg::flow(coarse, log_prefactor, pairs, 2);
   auto const p = hotrg::detail::precision_of(coarse);
   auto const& vertical = coarse.codomain().template space<1>();
 
@@ -357,8 +395,8 @@ TYPED_TEST(U1Hotrg, ZeroMomentumLevelsMatchDenseReference)
   using math::abs;
   hotrg::cut_schedule pairs;
   pairs.rule = {.kind = hotrg::cut_kind::conjugate_pairs, .total = 7};
-  auto coarse = vertex<C>(2);
-  (void)hotrg::flow(coarse, pairs, 2);
+  auto [coarse, log_prefactor] = vertex<C>(2);
+  (void)hotrg::flow(coarse, log_prefactor, pairs, 2);
 
   // No level of the zero-momentum sector is doubled, so three levels are compared one by one.
   R const tolerance = math::sqrt(C::epsilon());
@@ -386,11 +424,15 @@ TYPED_TEST(U1Hotrg, RejectsInputsItCannotServe)
   using C = TypeParam;
   EXPECT_THROW((void)hotrg::xy_vertex(C::real(1), -1), std::invalid_argument);
 
-  auto t = vertex<C>(1);
+  auto [t, log_prefactor] = vertex<C>(1);
   hotrg::cut_rule nothing;
   nothing.sector_counts = {{7, 1}}; // no state of the fused pair carries charge 7
   EXPECT_THROW((void)hotrg::step_y(t, nothing), std::invalid_argument);
-  EXPECT_THROW((void)hotrg::flow(t, hotrg::cut_schedule{}, -1), std::invalid_argument);
+  EXPECT_THROW((void)hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, -1), std::invalid_argument);
   EXPECT_THROW((void)hotrg::block_ring_levels(t, 4, 0), std::invalid_argument);
+  uni20::scale(t, C::real(0));
+  EXPECT_THROW((void)hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, 0), std::invalid_argument);
+  t.block(t.stored_keys().front())[0, 0, 0, 0] = C::real(1) / C::real(0);
+  EXPECT_THROW((void)hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, 0), std::invalid_argument);
 }
 } // namespace

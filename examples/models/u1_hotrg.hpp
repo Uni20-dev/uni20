@@ -36,13 +36,13 @@
 #include <uni20/krylov/block_tensor_vector.hpp>
 #include <uni20/krylov/nonsymmetric_arnoldi.hpp>
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
+#include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
 #include <uni20/symmetry/block_tensor_svd.hpp>
 #include <uni20/symmetry/u1.hpp>
-#include <uni20/tensor/permute.hpp>
 
 #include <algorithm>
 #include <array>
@@ -181,92 +181,26 @@ template <class View> [[nodiscard]] auto owned(View const& view, uni20::Precisio
   return out;
 }
 
-/// \brief The reversed morphism of a real tensor: A : X -> Y becomes A^T : Y -> X.
-/// \details Uni20 has no block adjoint yet; this makes one permuted dense copy per block, its
-///          codomain axes ahead of its domain axes.  Elements are real, so no conjugation is
-///          involved.
-template <class Tensor> [[nodiscard]] auto adjoint(Tensor const& t)
-{
-  using R = typename Tensor::value_type;
-  constexpr std::size_t nd = Tensor::domain_type::size();
-  constexpr std::size_t nc = Tensor::codomain_type::size();
-  constexpr std::size_t n = nd + nc;
-  static_assert(Tensor::key_coordinate_count() == n && Tensor::dense_block_order() == n,
-                "adjoint: every leg must carry a block coordinate and a dense axis");
-
-  auto domain = [&]<std::size_t... I>(std::index_sequence<I...>) {
-    return uni20::Domain{t.codomain().template space<I>()...};
-  }(std::make_index_sequence<nc>{});
-  auto codomain = [&]<std::size_t... I>(std::index_sequence<I...>) {
-    return uni20::Codomain{t.domain().template space<I>()...};
-  }(std::make_index_sequence<nd>{});
-
-  auto rotated = [](auto const& in) {
-    auto out = in;
-    for (std::size_t i = 0; i < nc; ++i)
-      out[i] = in[nd + i];
-    for (std::size_t j = 0; j < nd; ++j)
-      out[nc + j] = in[j];
-    return out;
-  };
-
-  using Out = uni20::BlockTensor<R, decltype(domain), decltype(codomain), storage>;
-  using Key = typename Out::key_type;
-  std::vector<Key> keys;
-  for (auto const& key : t.stored_keys())
-    keys.emplace_back(rotated(detail::coordinates_of<decltype(key), n>(key)));
-  std::sort(keys.begin(), keys.end(), [](Key const& a, Key const& b) {
-    return detail::coordinates_of<Key, n>(a) < detail::coordinates_of<Key, n>(b);
-  });
-
-  Out out(t.symmetry(), domain, codomain, std::move(keys), detail::precision_of(t));
-  for (auto const& key : t.stored_keys())
-  {
-    auto source = t.block(key);
-    auto target = out.block(Key{rotated(detail::coordinates_of<decltype(key), n>(key))});
-    // Output axis j is source axis (j + nd) mod n.
-    [&]<std::size_t... J>(std::index_sequence<J...>) {
-      uni20::copy(target, uni20::permute<((J + nd) % n)...>(source));
-    }(std::make_index_sequence<n>{});
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------------------------------------
 // the XY vertex
 // ---------------------------------------------------------------------------------------------
 
-/// \brief Modified Bessel function I_n(x) of integer order, by its power series.
-template <uni20::Real R> [[nodiscard]] R bessel_i(int n, R const& x)
+/// \brief A site tensor and the logarithmic factor removed from each vertex.
+template <uni20::Real R> struct scaled_vertex
 {
-  n = n < 0 ? -n : n;
-  R const half = x / R(2);
-  R term = R(1);
-  R order = R(1);
-  for (int k = 1; k <= n; ++k)
-  {
-    term *= half / order;
-    order += R(1);
-  }
-  R sum = term;
-  R lower = R(1), upper = R(1 + n);
-  for (int k = 1; k < 4000; ++k)
-  {
-    term *= half * half / (lower * upper);
-    sum += term;
-    if (sum + term == sum) break;
-    lower += R(1);
-    upper += R(1);
-  }
-  return sum;
-}
+    site_tensor<R> tensor;
+    R log_prefactor;
+};
 
-/// \brief The charge-basis vertex of the XY model, charges -M .. M on every face.
-/// \details T[u, l, r, d] = sqrt(I_u I_l I_r I_d) delta(u + l - r - d), with I_n = I_n(beta) the
-///          Fourier weights of exp(beta cos(theta)).  M truncates the Fourier window.
-template <uni20::Real R> [[nodiscard]] site_tensor<R> xy_vertex(R const& beta, int M)
+/// \brief The XY vertex with Fourier charges -M .. M and finite inverse temperature beta >= 0.
+/// \details Each face contributes sqrt(exp(-beta) I_n(beta)); conservation requires
+///          q_u + q_l = q_r + q_d. The physical vertex is exp(log_prefactor) times the tensor.
+template <uni20::Real R> [[nodiscard]] scaled_vertex<R> xy_vertex(R const& beta, int M)
 {
   detail::require(M >= 0, "xy_vertex: the Fourier window must be non-negative");
+  R const log_prefactor = R(2) * beta;
+  detail::require(beta >= R(0) && uni20::isfinite(log_prefactor),
+                  "xy_vertex: beta must be non-negative with a finite vertex log prefactor");
   uni20::Symmetry const symmetry{std::string(charge_name) + ":U(1)"};
   std::vector<uni20::BlockSector> sectors;
   for (int n = -M; n <= M; ++n)
@@ -285,24 +219,18 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> xy_vertex(R const& beta, i
 
   auto const cv = charges_of(vertical), ch = charges_of(horizontal);
   using uni20::math::sqrt;
-  // One root per |charge|.  The product of the four weights can overflow where the element,
-  // the product of their roots, is still representable.  x - x is zero for finite x only.
-  std::vector<R> root;
-  for (int n = 0; n <= M; ++n)
-  {
-    R const weight = bessel_i(n, beta);
-    detail::require(weight - weight == R(0), "xy_vertex: the Bessel weights overflow at this temperature");
-    root.push_back(sqrt(weight));
-  }
+  std::vector<R> root(static_cast<std::size_t>(M) + 1);
+  uni20::math::bessel_i_scaled_sequence(M, beta, root);
+  for (R& weight : root)
+    weight = sqrt(weight);
   auto root_of = [&](int charge) -> R const& { return root[static_cast<std::size_t>(charge < 0 ? -charge : charge)]; };
   for (auto const& key : t.stored_keys())
   {
     R const element = root_of(cv[key.coordinate(0)]) * root_of(ch[key.coordinate(1)]) * root_of(ch[key.coordinate(2)]) *
                       root_of(cv[key.coordinate(3)]);
-    detail::require(element - element == R(0), "xy_vertex: the vertex overflows at this temperature");
     t.block(key)[0, 0, 0, 0] = element;
   }
-  return t;
+  return {std::move(t), log_prefactor};
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -322,22 +250,6 @@ template <uni20::Real R> [[nodiscard]] R torus_trace(site_tensor<R> const& t)
         sum += block[i, j, j, i];
   }
   return sum;
-}
-
-/// \brief The largest modulus among the elements.
-template <uni20::Real R> [[nodiscard]] R max_modulus(site_tensor<R> const& t)
-{
-  using uni20::math::abs;
-  R largest = R(0);
-  for (auto const& key : t.stored_keys())
-  {
-    auto const block = t.block(key);
-    detail::for_each_index<4>(detail::extents_of<decltype(block), 4>(block), [&](auto const& index) {
-      R const modulus = abs(detail::element(block, index));
-      if (modulus > largest) largest = modulus;
-    });
-  }
-  return largest;
 }
 
 /// \brief Exchange the two lattice axes: T'[l, u, d, r] = T[u, l, r, d].
@@ -366,9 +278,9 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> gram_y(site_tensor<R> cons
 
   auto const d_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(t);        // (u, l, d̄) -> (r)
   auto const x = owned(repartition<MorphismSide::Domain, BoundaryEnd::Left>(d_bent), p); // (l, d̄) -> (ū, r)
-  auto const x_adjoint = adjoint(x);                                                     // (ū, r) -> (l, d̄)
+  auto const x_adjoint = owned(uni20::adjoint(x), p);                                    // (ū, r) -> (l, d̄)
   auto const upper = uni20::contract_adjacent<2>(x, x_adjoint);                          // (l1, s̄) -> (l1', s̄')
-  auto const t_adjoint = adjoint(t);                                                     // (r, d) -> (u, l)
+  auto const t_adjoint = owned(uni20::adjoint(t), p);                                    // (r, d) -> (u, l)
   auto const lower = uni20::contract_adjacent<2>(t, t_adjoint);                          // (s, l2) -> (s', l2')
 
   auto const a1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(upper); // (l1) -> (l1', s̄', s)
@@ -533,14 +445,15 @@ template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule)
 {
   record.kept = counts_for(record.spectrum, rule);
   require(!record.kept.empty(), "cut: the rule keeps no state");
-  R kept_sum = R(0);
-  for (auto const& [q, count] : record.kept)
+  R discarded_sum = R(0);
+  for (auto const& [q, values] : record.spectrum)
   {
-    auto const& values = record.spectrum.at(q);
-    for (idx k = 0; k < count; ++k)
-      kept_sum += values[k];
+    auto const kept = record.kept.find(q);
+    idx const first_discarded = kept == record.kept.end() ? 0 : kept->second;
+    for (idx k = first_discarded; k < values.size(); ++k)
+      discarded_sum += values[k];
   }
-  record.discarded = (record.trace - kept_sum) / record.trace;
+  record.discarded = discarded_sum / record.trace;
   for (auto const& [q, count] : record.kept)
   {
     auto const partner = record.spectrum.find(-q);
@@ -589,7 +502,7 @@ template <uni20::Real R, class Isometry>
 [[nodiscard]] site_tensor<R> apply_isometry(site_tensor<R> const& upper, site_tensor<R> const& lower, Isometry const& w)
 {
   auto const p = detail::precision_of(upper);
-  auto const w_adjoint = adjoint(w);                    // (r1, r2) -> (k2)
+  auto const w_adjoint = owned(uni20::adjoint(w), p);   // (r1, r2) -> (k2)
   auto const w_swapped = uni20::permute<0, 2, 1>(w);    // (k1) -> (l2, l1)
   auto const tu = uni20::permute<1, 0, 2, 3>(upper);    // (l1, u) -> (r1, s)
   auto const h1 = uni20::contract<2, 0>(w_swapped, tu); // (k1, u) -> (l2, r1, s)
@@ -649,42 +562,57 @@ template <uni20::Real R> struct flow_record
     std::vector<cut_record<R>> cut_y = {}, cut_x = {};
     std::vector<R> lnz = {}; ///< log Z per original lattice site.
     std::vector<double> seconds = {};
-    R initial_log_scale = R(0);
+    R initial_log_scale = R(0); ///< Vertex log prefactor plus the log norm of the input tensor.
     R unit_lnz = R(0);
 };
 
-/// \brief Coarse-grain a site tensor in place, keeping the removed scales as logarithms.
-/// \details One round is a step along y and a step along x, each followed by division by the
-///          largest modulus, as in the dense engine.  The observer receives the record and the
-///          normalized tensor after every round.
+namespace detail
+{
+template <uni20::Real R> [[nodiscard]] R normalize(site_tensor<R>& t)
+{
+  R const norm = uni20::norm_host(t);
+  require(norm > R(0) && uni20::isfinite(norm), "flow: each tensor must have a positive finite Frobenius norm");
+  R factor = R(1) / norm;
+  if (!uni20::isfinite(factor))
+  {
+    // A subnormal norm can have an unrepresentable reciprocal.
+    R const root = uni20::math::sqrt(norm);
+    uni20::scale(t, R(1) / root);
+    factor = root / norm;
+  }
+  uni20::scale(t, factor);
+  return uni20::math::log(norm);
+}
+} // namespace detail
+
+/// \brief Coarse-grain the tensor in place and report physical log Z per original site.
+/// \details Normalize by the Frobenius norm initially and after each half step. The observer
+///          receives the record and the normalized coarse tensor after every round.
+/// \param log_prefactor Logarithmic factor removed from one original site, as returned by xy_vertex.
 template <uni20::Real R, class Observer = std::nullptr_t>
   requires uni20::LapackScalar<R>
-[[nodiscard]] flow_record<R> flow(site_tensor<R>& t, cut_schedule const& schedule, int rounds,
+[[nodiscard]] flow_record<R> flow(site_tensor<R>& t, R const& log_prefactor, cut_schedule const& schedule, int rounds,
                                   Observer observe = nullptr)
 {
   using uni20::math::log;
   detail::require(rounds >= 0, "flow: a nonnegative number of rounds is required");
-  R const norm = max_modulus(t);
-  detail::require(norm > R(0), "flow: the input tensor is zero");
-  uni20::scale(t, R(1) / norm);
+  detail::require(uni20::isfinite(log_prefactor), "flow: a finite vertex log prefactor is required");
   flow_record<R> record;
-  record.initial_log_scale = log(norm);
+  record.initial_log_scale = log_prefactor + detail::normalize(t);
   record.unit_lnz = record.initial_log_scale + log(torus_trace(t));
   R sum = record.initial_log_scale, weight = R(1);
   for (int round = 0; round < rounds; ++round)
   {
     auto const start = std::chrono::steady_clock::now();
     auto along_y = step_y(t, schedule.at(2 * static_cast<std::size_t>(round)));
-    R const norm_y = max_modulus(along_y.tensor);
-    uni20::scale(along_y.tensor, R(1) / norm_y);
+    R const log_norm_y = detail::normalize(along_y.tensor);
     auto along_x = step_x(along_y.tensor, schedule.at(2 * static_cast<std::size_t>(round) + 1));
-    R const norm_x = max_modulus(along_x.tensor);
-    uni20::scale(along_x.tensor, R(1) / norm_x);
+    R const log_norm_x = detail::normalize(along_x.tensor);
     t = std::move(along_x.tensor);
 
     record.log2_width.push_back(round + 1);
-    record.log_norm_y.push_back(log(norm_y));
-    record.log_norm_x.push_back(log(norm_x));
+    record.log_norm_y.push_back(log_norm_y);
+    record.log_norm_x.push_back(log_norm_x);
     weight /= R(4);
     sum += weight * (R(2) * record.log_norm_y.back() + record.log_norm_x.back());
     record.lnz.push_back(sum + weight * log(torus_trace(t)));
