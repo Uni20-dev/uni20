@@ -1,7 +1,8 @@
 # Native special functions and constants
 
 `<uni20/core/math.hpp>` exposes `math::beta`, `math::zeta`, `math::expint`,
-`math::upper_gamma`, `math::airy_ai`, `math::lgamma`, `math::lgamma_sign`, `math::bessel_j`, and `math::bessel_y`
+`math::upper_gamma`, `math::airy_ai`, `math::lgamma`, `math::lgamma_sign`, `math::bessel_j`, `math::bessel_y`,
+`math::bessel_i`, `math::bessel_i_scaled`, and `math::bessel_i_scaled_sequence`
 for native real types when a suitable provider or Uni20 implementation is
 available. These paths add no library dependency and do not use Boost or
 MPFR to evaluate native arguments.

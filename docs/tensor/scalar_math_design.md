@@ -41,6 +41,7 @@ providing a name does not synthesize a missing scalar operation.
 | `conj` | Conjugate complex values; preserve the type of real and integral values |
 | `tgamma`, `erf`, `erfc` | Native or MPFR provider evaluation |
 | `lgamma`, `lgamma_sign`, `bessel_j`, `bessel_y` | MPFR or detected native providers; native log-Gamma is reentrant and native Bessel absolute order must fit `int` |
+| `bessel_i`, `bessel_i_scaled`, `bessel_i_scaled_sequence` | Integer-order modified Bessel I for native reals and MPFR. The scaled forms include the factor exp(−abs(x)). The sequence fills orders zero through the requested nonnegative order. |
 | `beta` | MPFR, advertised standard-library providers, or native Gamma-ratio fallback including binary128; native arguments must be positive and of the same type |
 | `zeta` | Native Euler–Maclaurin evaluation and reflection at every configured precision, or MPFR |
 | `expint` | Native series/continued-fraction/asymptotic implementation at every configured precision, or MPFR |

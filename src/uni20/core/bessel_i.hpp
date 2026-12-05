@@ -253,35 +253,16 @@ template <MathInteger I, Real R> R value(I order, R const& x, bool scaled)
   R result = positive_order(n, math::abs(x), scaled);
   return (n % 2 && math::signbit(x)) ? -result : result;
 }
-} // namespace uni20::detail::modified_bessel
 
-namespace uni20::math
+template <MathInteger I, Real R> void scaled_sequence(I last, R x, std::span<std::type_identity_t<R>> out)
 {
-/// \brief Integer-order modified Bessel function of the first kind.
-template <detail::MathInteger I, Real R> R bessel_i(I n, R const& x)
-{
-  return detail::modified_bessel::value(n, x, false);
-}
-
-/// \brief Evaluate exp(-abs(x)) times I_n(x) directly.
-template <detail::MathInteger I, Real R> R bessel_i_scaled(I n, R const& x)
-{
-  return detail::modified_bessel::value(n, x, true);
-}
-
-/// \brief Fill out[0..n] with exponentially scaled modified Bessel values.
-/// \throws std::invalid_argument If n is negative or the destination is too short.
-template <detail::MathInteger I, Real R>
-void bessel_i_scaled_sequence(I last, R x, std::span<std::type_identity_t<R>> out)
-{
-  auto const order = detail::math_integer(last);
+  auto const order = math_integer(last);
   if (order < 0 || static_cast<std::uint64_t>(order) >= out.size())
     throw std::invalid_argument("bessel_i_scaled_sequence needs n >= 0 and n+1 output elements");
   auto const n = static_cast<std::uint64_t>(order);
   out = out.first(n + 1);
   auto const a = math::abs(x);
-  using namespace uni20::detail::modified_bessel;
-  if (!isfinite(a) || a == R(0) || use_large_argument(n, a))
+  if (!math::isfinite(a) || a == R(0) || use_large_argument(n, a))
   {
     for (std::size_t k = 0; k < out.size(); ++k)
       out[k] = positive_order(k, a, true);
@@ -301,24 +282,52 @@ void bessel_i_scaled_sequence(I last, R x, std::span<std::type_identity_t<R>> ou
     for (std::size_t k = 1; k < out.size(); k += 2)
       out[k] = -out[k];
 }
+} // namespace uni20::detail::modified_bessel
+
+namespace uni20::detail::scalar_math
+{
+template <bool Scaled> struct bessel_i_fn
+{
+    template <MathInteger I, Real R> R operator()(I n, R const& x) const
+    {
+      return modified_bessel::value(n, x, Scaled);
+    }
 #if UNI20_HAS_MPREAL
-/// \brief Round the argument to finite precision p before evaluating I_n.
-template <detail::MathInteger I> mpreal bessel_i(I n, mpreal const& x, Precision p)
-{
-  (void)p.bit_count();
-  return bessel_i(n, x.at(p));
-}
-/// \brief Round the argument to finite precision p before evaluating the scaled I_n.
-template <detail::MathInteger I> mpreal bessel_i_scaled(I n, mpreal const& x, Precision p)
-{
-  (void)p.bit_count();
-  return bessel_i_scaled(n, x.at(p));
-}
-/// \brief Fill the scaled sequence at the selected finite precision.
-template <detail::MathInteger I> void bessel_i_scaled_sequence(I n, mpreal const& x, std::span<mpreal> out, Precision p)
-{
-  (void)p.bit_count();
-  bessel_i_scaled_sequence(n, x.at(p), out);
-}
+    template <MathInteger I> mpreal operator()(I n, mpreal const& x, Precision p) const
+    {
+      (void)p.bit_count();
+      return (*this)(n, x.at(p));
+    }
 #endif
+};
+
+struct bessel_i_scaled_sequence_fn
+{
+    template <MathInteger I, Real R> void operator()(I n, R const& x, std::span<std::type_identity_t<R>> out) const
+    {
+      modified_bessel::scaled_sequence(n, x, out);
+    }
+#if UNI20_HAS_MPREAL
+    template <MathInteger I> void operator()(I n, mpreal const& x, std::span<mpreal> out, Precision p) const
+    {
+      (void)p.bit_count();
+      (*this)(n, x.at(p), out);
+    }
+#endif
+};
+} // namespace uni20::detail::scalar_math
+
+namespace uni20::math
+{
+/// \brief Integer-order modified Bessel function of the first kind, with order first.
+/// \details An optional trailing precision evaluates an mpreal argument at that finite precision.
+inline constexpr detail::scalar_math::bessel_i_fn<false> bessel_i{};
+
+/// \brief Evaluate exp(-abs(x)) times I_n(x) directly, optionally at explicit finite mpreal precision.
+inline constexpr detail::scalar_math::bessel_i_fn<true> bessel_i_scaled{};
+
+/// \brief Fill out[0..n] with exponentially scaled modified Bessel values.
+/// \details An optional trailing precision sets the working precision for an mpreal sequence.
+/// \throws std::invalid_argument If n is negative or the destination is too short.
+inline constexpr detail::scalar_math::bessel_i_scaled_sequence_fn bessel_i_scaled_sequence{};
 } // namespace uni20::math

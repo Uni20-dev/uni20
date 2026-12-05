@@ -1,9 +1,19 @@
 #include "precision_registry.hpp"
 
 #include <array>
+#include <functional>
 
 namespace uni20::test
 {
+TEST(ModifiedBessel, OperationsCanBePassedToInvoke)
+{
+  EXPECT_EQ(std::invoke(math::bessel_i, 0, 0.), 1.);
+  EXPECT_EQ(std::invoke(math::bessel_i_scaled, 0, 0.), 1.);
+  std::array<double, 3> values{-1., -1., -1.};
+  std::invoke(math::bessel_i_scaled_sequence, 1, 0., values);
+  EXPECT_EQ(values, (std::array{1., 0., -1.}));
+}
+
 UNI20_PRECISION_TEST(NumericalScalar, ModifiedBesselIdentities)
 {
   using C = TypeParam;
@@ -78,9 +88,10 @@ TEST(ModifiedBessel, ExactAndExplicitPrecision)
   EXPECT_TRUE(math::bessel_i(0, zero).is_exact());
   EXPECT_THROW(math::bessel_i(2, exact), std::logic_error);
   EXPECT_THROW(math::bessel_i_scaled(2, exact, Precision::exact()), std::logic_error);
-  EXPECT_EQ(math::bessel_i(3, exact, p), math::bessel_i(3, exact.at(p)));
+  EXPECT_EQ(std::invoke(math::bessel_i, 3, exact, p), math::bessel_i(3, exact.at(p)));
+  EXPECT_EQ(std::invoke(math::bessel_i_scaled, 3, exact, p), math::bessel_i_scaled(3, exact.at(p)));
   std::array<mpreal, 4> sequence;
-  math::bessel_i_scaled_sequence(3, exact, sequence, p);
+  std::invoke(math::bessel_i_scaled_sequence, 3, exact, sequence, p);
   EXPECT_EQ(sequence[3].precision(), p);
   EXPECT_LE(math::abs(sequence[3] - math::bessel_i_scaled(3, exact, p)), numeric_limits<mpreal>::epsilon(p));
 }
