@@ -109,6 +109,10 @@ for single- and double-precision real and complex matrices. See
 [LU storage and pivot conventions](lu.md#ownership-and-permutation-convention).
 The backend-neutral reciprocal condition estimator uses ordinary and adjoint Xgetrs solves with device-resident probes.
 
+Full-column-rank CUDA least squares uses cuSOLVER Householder QR and reflector
+application, then cuBLAS TRSM. It returns a device solution and recomputes the
+residual norms against the original matrices. See [least squares](least_squares.md).
+
 The optional cuSOLVER backend provides blocking exact SVD through
 `cusolverDnSgesvd` and `cusolverDnDgesvd`. Its first operation accepts destructive
 tall column-major CUDA-buffer matrices, real `float` or `double`, and reduced or
