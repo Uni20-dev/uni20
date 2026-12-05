@@ -192,6 +192,13 @@ if(UNI20_HAS_MPLAPACK_FLOAT128)
 endif()
 add_test(NAME XyHotrgRejectPrecision COMMAND xy_hotrg_example --locate --precision=fp80)
 set_tests_properties(XyHotrgRejectPrecision PROPERTIES WILL_FAIL TRUE)
+# The vertex takes its roots before the product, so a low temperature does not overflow it.
+add_test(NAME XyHotrgLowTemperature COMMAND xy_hotrg_example --temperature=0.005 --window=0 --bond=1 --rounds=2)
+# Widths are 64-bit integers; more rounds than they hold, and a ring size given twice, are refused.
+add_test(NAME XyHotrgLongFlow COMMAND xy_hotrg_example --window=0 --bond=1 --rounds=40)
+add_test(NAME XyHotrgRejectRounds COMMAND xy_hotrg_example --window=0 --bond=1 --rounds=61)
+add_test(NAME XyHotrgRejectRings COMMAND xy_hotrg_example --locate --rings=1,1)
+set_tests_properties(XyHotrgRejectRounds XyHotrgRejectRings PROPERTIES WILL_FAIL TRUE)
 
 uni20_add_example(spin_half_heisenberg_dmrg_example models/spin_half_heisenberg_dmrg_example.cpp uni20_models
                   TBB::tbb)

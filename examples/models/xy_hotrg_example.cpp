@@ -24,6 +24,8 @@
 //
 // --block-rings adds to the record the leading levels of the rings of two or three coarse tensors,
 // read in one charge sector by Uni20's restarted Arnoldi solver; --krylov-dimension sets its basis.
+// Those levels are the ones of zero ring momentum, except in the pi-twisted charge-1 sector, which
+// has none.
 //
 // --locate finds the Berezinskii-Kosterlitz-Thouless temperature by level spectroscopy (Ueda and
 // Oshikawa, Phys. Rev. B 104, 165132).  On a ring of m coarse tensors, circumference C = m L, with
@@ -43,7 +45,9 @@
 //
 //   A  the vertex, the Gram and the update against dense reference loops over the definition
 //   B  the cut rules
-//   C  the rings: the twist, and two and three tensors by Arnoldi against dense reference sectors
+//   C  the rings: the twist, and two and three tensors by Arnoldi against dense reference sectors,
+//      with and without the projection on zero ring momentum; the record of a flow whose rings
+//      have levels without a scaling dimension
 
 #include "u1_hotrg.hpp"
 #include "u1_hotrg_reference.hpp"
@@ -51,11 +55,14 @@
 #include <uni20/core/scalar_precision.hpp>
 #include <uni20/core/types.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
@@ -69,6 +76,11 @@ using hotrg::idx;
 
 namespace
 {
+
+// The width after n rounds is 2^n and a ring of three has circumference 3 * 2^n.
+constexpr int max_rounds = 60;
+
+long long width_of(int log2_width) { return 1LL << log2_width; }
 
 struct options
 {
@@ -205,10 +217,19 @@ options parse(int argc, char** argv)
   }
   if (o.window < 0 || o.bond == 0 || !(o.temperature > 0.0) || o.rounds < 0)
     throw std::invalid_argument("--window >= 0, --bond > 0, --temperature > 0 and --rounds >= 0 are required");
+  if (o.rounds > max_rounds)
+    throw std::invalid_argument("--rounds is at most " + std::to_string(max_rounds) +
+                                ": the width 2^n and the circumference are kept in 64-bit integers");
   for (int m : o.block_rings)
     if (m != 2 && m != 3) throw std::invalid_argument("--block-rings takes 2 and 3");
   for (int m : o.rings)
     if (m < 1 || m > 3) throw std::invalid_argument("--rings takes 1, 2 and 3");
+  auto repeated = [](std::vector<int> sizes) {
+    std::sort(sizes.begin(), sizes.end());
+    return std::adjacent_find(sizes.begin(), sizes.end()) != sizes.end();
+  };
+  if (repeated(o.block_rings) || repeated(o.rings))
+    throw std::invalid_argument("--rings and --block-rings take each ring size once");
   if (o.locate && (!(o.t_step > 0.0) || !(o.t_max > o.t_min) || !(o.t_ref > 0.0) || !(o.t_min > 0.0)))
     throw std::invalid_argument("--locate needs 0 < --t-min < --t-max, --t-step > 0 and --t-ref > 0");
   return o;
@@ -249,7 +270,10 @@ std::string counts_text(std::map<int, idx> const& counts)
 // The scaling dimensions the level spectroscopy reads on a ring of `blocks` tensors,
 // X = (m / 2 pi) ln(lam_0 / lam) against the periodic charge-0 vacuum lam_0: one level of each
 // periodic sector of charge 0, 1, 2, two of the pi-twisted charge-0 sector, one of the twisted
-// charge-1 sector.  The logarithm is taken in the element type and then rounded to double.
+// charge-1 sector.  On two and three tensors the first four sectors are read at zero ring
+// momentum, where these levels are and where no level is doubled; the twisted charge-1 sector
+// has no such levels and is read whole.  The logarithm is taken in the element type and then
+// rounded to double.
 struct sector_levels
 {
     std::vector<double> p0 = {}, p1 = {}, p2 = {}, t0 = {}, t1 = {};
@@ -270,7 +294,7 @@ sector_levels read_sectors(hotrg::site_tensor<R> const& t, int blocks,
       auto const found = ring.eigenvalues.find(q);
       std::vector<R> levels = found == ring.eigenvalues.end() ? std::vector<R>{} : found->second;
       std::sort(levels.begin(), levels.end(),
-                [](R const& x, R const& y) { return R(uni20::math::abs(x)) > R(uni20::math::abs(y)); });
+                [](R const& x, R const& y) { return uni20::math::abs(x) > uni20::math::abs(y); });
       if (levels.size() > count) levels.resize(count);
       return levels;
     };
@@ -283,8 +307,10 @@ sector_levels read_sectors(hotrg::site_tensor<R> const& t, int blocks,
   else
   {
     auto read = [&](int q, bool twist, idx count) {
+      auto const momentum = twist && q % 2 != 0 ? hotrg::ring_momentum::any : hotrg::ring_momentum::zero;
       auto const spectrum = hotrg::block_ring_levels(
-          t, blocks, q, twist, hotrg::ring_options{.count = count, .krylov_dimension = krylov_dimension});
+          t, blocks, q, twist,
+          hotrg::ring_options{.count = count, .krylov_dimension = krylov_dimension, .momentum = momentum});
       out.residual = std::max(out.residual, static_cast<double>(spectrum.residual));
       out.applications += spectrum.applications;
       return spectrum.eigenvalues;
@@ -300,9 +326,8 @@ sector_levels read_sectors(hotrg::site_tensor<R> const& t, int blocks,
     for (auto const& lam : levels)
     {
       bool const positive = !p0.empty() && p0[0] > R(0) && lam > R(0);
-      x.push_back(positive
-                      ? blocks / (2.0 * std::numbers::pi) * static_cast<double>(R(uni20::math::log(R(p0[0] / lam))))
-                      : std::nan(""));
+      x.push_back(positive ? blocks / (2.0 * std::numbers::pi) * static_cast<double>(uni20::math::log(p0[0] / lam))
+                           : std::nan(""));
     }
     return x;
   };
@@ -314,6 +339,16 @@ sector_levels read_sectors(hotrg::site_tensor<R> const& t, int blocks,
   return out;
 }
 
+// A JSON number, or null where the value is not finite.  JSON has no NaN, and a level whose
+// eigenvalue is not positive has no scaling dimension.
+void json_number(std::FILE* out, double value)
+{
+  if (std::isfinite(value))
+    std::fprintf(out, "%.17g", value);
+  else
+    std::fprintf(out, "null");
+}
+
 void write_record(std::string const& path, options const& o, hotrg::flow_record<double> const& record,
                   std::vector<hotrg::ring_result<double>> const& rings,
                   std::map<int, std::vector<sector_levels>> const& block_rings)
@@ -321,8 +356,11 @@ void write_record(std::string const& path, options const& o, hotrg::flow_record<
   std::FILE* out = std::fopen(path.c_str(), "w");
   if (out == nullptr) throw std::invalid_argument("cannot write the record " + path);
   auto cut = [&](char axis, hotrg::cut_record<double> const& c, bool last) {
-    std::fprintf(out, "  {\"axis\": \"%c\", \"bond\": %zu, \"discarded\": %.17g, \"trace\": %.17g, \"kept\": {", axis,
-                 c.bond(), c.discarded, c.trace);
+    std::fprintf(out, "  {\"axis\": \"%c\", \"bond\": %zu, \"discarded\": ", axis, c.bond());
+    json_number(out, c.discarded);
+    std::fprintf(out, ", \"trace\": ");
+    json_number(out, c.trace);
+    std::fprintf(out, ", \"kept\": {");
     bool first = true;
     for (auto const& [q, count] : c.kept)
     {
@@ -335,7 +373,10 @@ void write_record(std::string const& path, options const& o, hotrg::flow_record<
     {
       std::fprintf(out, "%s\"%d\": [", first ? "" : ", ", q);
       for (idx i = 0; i < values.size(); ++i)
-        std::fprintf(out, "%s%.17g", i == 0 ? "" : ", ", values[i] / c.trace);
+      {
+        std::fprintf(out, "%s", i == 0 ? "" : ", ");
+        json_number(out, values[i] / c.trace);
+      }
       std::fprintf(out, "]");
       first = false;
     }
@@ -343,7 +384,9 @@ void write_record(std::string const& path, options const& o, hotrg::flow_record<
   };
   std::fprintf(out, "{\"window\": %d, \"bond\": %zu, \"temperature\": %.17g, \"rule\": \"%s\",\n", o.window, o.bond,
                o.temperature, o.kind == hotrg::cut_kind::global ? "global" : "pairs");
-  std::fprintf(out, " \"unit_lnz\": %.17g,\n \"moves\": [\n", record.unit_lnz);
+  std::fprintf(out, " \"unit_lnz\": ");
+  json_number(out, record.unit_lnz);
+  std::fprintf(out, ",\n \"moves\": [\n");
   for (idx r = 0; r < record.lnz.size(); ++r)
   {
     cut('y', record.cut_y[r], false);
@@ -352,13 +395,18 @@ void write_record(std::string const& path, options const& o, hotrg::flow_record<
   std::fprintf(out, " ],\n \"rounds\": [\n");
   for (idx r = 0; r < record.lnz.size(); ++r)
   {
-    std::fprintf(out, "  {\"L\": %d, \"lnz\": %.17g, \"ring\": {", 1 << record.log2_width[r], record.lnz[r]);
+    std::fprintf(out, "  {\"L\": %lld, \"lnz\": ", width_of(record.log2_width[r]));
+    json_number(out, record.lnz[r]);
+    std::fprintf(out, ", \"ring\": {");
     bool first = true;
     for (auto const& [q, values] : rings[r].eigenvalues)
     {
       std::fprintf(out, "%s\"%d\": [", first ? "" : ", ", q);
       for (idx i = 0; i < values.size(); ++i)
-        std::fprintf(out, "%s%.17g", i == 0 ? "" : ", ", values[i]);
+      {
+        std::fprintf(out, "%s", i == 0 ? "" : ", ");
+        json_number(out, values[i]);
+      }
       std::fprintf(out, "]");
       first = false;
     }
@@ -372,7 +420,10 @@ void write_record(std::string const& path, options const& o, hotrg::flow_record<
         auto list = [&](char const* name, std::vector<double> const& values, bool last) {
           std::fprintf(out, "\"%s\": [", name);
           for (idx i = 0; i < values.size(); ++i)
-            std::fprintf(out, "%s%.17g", i == 0 ? "" : ", ", values[i]);
+          {
+            std::fprintf(out, "%s", i == 0 ? "" : ", ");
+            json_number(out, values[i]);
+          }
           std::fprintf(out, "]%s", last ? "" : ", ");
         };
         std::fprintf(out, "%s\"%d\": {", first ? "" : ", ", m);
@@ -381,7 +432,9 @@ void write_record(std::string const& path, options const& o, hotrg::flow_record<
         list("p2", levels[r].p2, false);
         list("t0", levels[r].t0, false);
         list("t1", levels[r].t1, false);
-        std::fprintf(out, "\"residual\": %.3e}", levels[r].residual);
+        std::fprintf(out, "\"residual\": ");
+        json_number(out, levels[r].residual);
+        std::fprintf(out, "}");
         first = false;
       }
       std::fprintf(out, "}");
@@ -420,7 +473,7 @@ int run(options const& o)
       if (found == ring.end() || found->second.size() <= level || !(found->second[level] > 0.0)) return std::nan("");
       return std::log(top / found->second[level]) / two_pi;
     };
-    std::printf("%6d %4zu %4zu %11.3e %11.3e %19.15f %9.5f %9.5f %8.2f\n", 1 << rec.log2_width.back(),
+    std::printf("%6lld %4zu %4zu %11.3e %11.3e %19.15f %9.5f %9.5f %8.2f\n", width_of(rec.log2_width.back()),
                 rec.cut_y.back().bond(), rec.cut_x.back().bond(), rec.cut_y.back().discarded,
                 rec.cut_x.back().discarded, rec.lnz.back(), x_of(0, 1), x_of(1, 0), rec.seconds.back());
     std::fflush(stdout);
@@ -524,7 +577,7 @@ int run_locate(options const& o, uni20::Precision p)
   dynamic.rule.max_charge = o.max_charge;
   // The temperature is the double the grid holds, taken exactly into the element type.
   auto beta_of = [&](double temperature) {
-    return R(uni20::scalar_at_precision<R>(1, p) / uni20::scalar_at_precision<R>(temperature, p));
+    return uni20::scalar_at_precision<R>(1, p) / uni20::scalar_at_precision<R>(temperature, p);
   };
   if (!o.counts.empty()) dynamic.moves = read_counts(o.counts);
   if (!o.counts.empty() && dynamic.moves.size() < 2 * static_cast<idx>(o.rounds))
@@ -547,8 +600,8 @@ int run_locate(options const& o, uni20::Precision p)
       if (!o.counts.empty() && cut.kept != dynamic.moves[move])
         throw std::runtime_error("move " + std::to_string(move) + " cannot realise the D_q of --counts");
       frozen.moves.push_back(cut.kept);
-      std::printf("%4zu%c %5d %5zu %12.4e  %s\n", move, axis == 0 ? 'y' : 'x', 1 << chosen.log2_width[r], cut.bond(),
-                  static_cast<double>(cut.discarded), counts_text(cut.kept).c_str());
+      std::printf("%4zu%c %5lld %5zu %12.4e  %s\n", move, axis == 0 ? 'y' : 'x', width_of(chosen.log2_width[r]),
+                  cut.bond(), static_cast<double>(cut.discarded), counts_text(cut.kept).c_str());
     }
   if (!o.write_counts.empty())
   {
@@ -618,7 +671,8 @@ int run_locate(options const& o, uni20::Precision p)
   // separatrix; V' is the upper level of the twisted pair.
   struct located
   {
-      int m, length;
+      int m;
+      long long length;
       zero crossing, invariant;
       double w, v, x1, split;
   };
@@ -639,7 +693,7 @@ int run_locate(options const& o, uni20::Precision p)
         invariant[i] = y0 * y0 - y1 * y1;
       }
       located row{.m = m,
-                  .length = 1 << (r + 1),
+                  .length = width_of(static_cast<int>(r) + 1),
                   .crossing = zero_of(grid, difference),
                   .invariant = zero_of(grid, invariant),
                   .w = std::nan(""),
@@ -654,7 +708,7 @@ int run_locate(options const& o, uni20::Precision p)
         row.x1 = between(grid, line.x1, i, row.crossing.linear);
         row.split = between(grid, line.v2, i, row.crossing.linear) - row.v;
       }
-      std::printf("%2d %5d %5d %3d %11.7f %11.7f %9.5f %9.5f %9.5f %9.5f %11.7f %11.7f\n", m, row.length,
+      std::printf("%2d %5lld %5lld %3d %11.7f %11.7f %9.5f %9.5f %9.5f %9.5f %11.7f %11.7f\n", m, row.length,
                   m * row.length, row.crossing.changes, row.crossing.linear, row.crossing.quadratic, row.w, row.v,
                   row.x1, row.split, row.invariant.linear, row.invariant.quadratic);
       table.push_back(row);
@@ -668,13 +722,13 @@ int run_locate(options const& o, uni20::Precision p)
     auto list = [&](std::vector<double> const& values) {
       std::fprintf(out, "[");
       for (idx i = 0; i < values.size(); ++i)
-        std::isnan(values[i]) ? std::fprintf(out, "%snull", i == 0 ? "" : ", ")
-                              : std::fprintf(out, "%s%.17g", i == 0 ? "" : ", ", values[i]);
+      {
+        std::fprintf(out, "%s", i == 0 ? "" : ", ");
+        json_number(out, values[i]);
+      }
       std::fprintf(out, "]");
     };
-    auto number_or_null = [&](double value) {
-      std::isnan(value) ? std::fprintf(out, "null") : std::fprintf(out, "%.17g", value);
-    };
+    auto number_or_null = [&](double value) { json_number(out, value); };
     std::fprintf(out,
                  "{\"model\": \"2D XY\", \"precision\": \"%s\", \"window\": %d, \"bond\": %zu, \"rule\": \"%s\", "
                  "\"t_ref\": %.17g,\n",
@@ -708,8 +762,8 @@ int run_locate(options const& o, uni20::Precision p)
     for (auto const& [m, lines] : readings)
       for (idx r = 0; r < rounds; ++r)
       {
-        std::fprintf(out, "%s  {\"m\": %d, \"L\": %d, \"C\": %d,\n   \"W\": ", first_reading ? "" : ",\n", m,
-                     1 << (r + 1), m * (1 << (r + 1)));
+        std::fprintf(out, "%s  {\"m\": %d, \"L\": %lld, \"C\": %lld,\n   \"W\": ", first_reading ? "" : ",\n", m,
+                     width_of(static_cast<int>(r) + 1), m * width_of(static_cast<int>(r) + 1));
         list(lines[r].w);
         std::fprintf(out, ",\n   \"V\": ");
         list(lines[r].v);
@@ -726,8 +780,8 @@ int run_locate(options const& o, uni20::Precision p)
     for (idx i = 0; i < table.size(); ++i)
     {
       auto const& row = table[i];
-      std::fprintf(out, "  {\"m\": %d, \"L\": %d, \"C\": %d, \"sign_changes\": %d, \"T_linear\": ", row.m, row.length,
-                   row.m * row.length, row.crossing.changes);
+      std::fprintf(out, "  {\"m\": %d, \"L\": %lld, \"C\": %lld, \"sign_changes\": %d, \"T_linear\": ", row.m,
+                   row.length, row.m * row.length, row.crossing.changes);
       number_or_null(row.crossing.linear);
       std::fprintf(out, ", \"T_quadratic\": ");
       number_or_null(row.crossing.quadratic);
@@ -921,7 +975,59 @@ int run_checks()
                        std::abs(dense[0]));
       }
     check(worst < 1e-9, "rings of 2 and 3 tensors: Arnoldi = dense reference, 5 sectors, 2 levels", worst);
+
+    // At zero ring momentum no level is doubled, so the comparison is level by level.
+    double worst_zero = 0.0;
+    for (int blocks : {2, 3})
+      for (auto const& [q, twist] : std::vector<std::pair<int, bool>>{{0, false}, {1, false}, {2, false}, {0, true}})
+      {
+        auto const dense = reference::ring_levels_reference(coarse, blocks, q, twist, true);
+        auto const krylov = hotrg::block_ring_levels(
+            coarse, blocks, q, twist, hotrg::ring_options{.count = 3, .momentum = hotrg::ring_momentum::zero});
+        residual = std::max(residual, krylov.residual);
+        for (idx level = 0; level < 3; ++level)
+          worst_zero = std::max(worst_zero, std::abs(krylov.eigenvalues[level] - dense[level]) / std::abs(dense[0]));
+      }
+    check(worst_zero < 1e-9, "the same at zero ring momentum: 4 sectors, 3 levels, each once", worst_zero);
     check(residual < 1e-10, "Arnoldi residuals", residual);
+
+    // A level whose eigenvalue is not positive has no scaling dimension.  Far above the
+    // transition the rings have such levels, and the record must hold null there, not nan.
+    {
+      options hot;
+      hot.window = 3;
+      hot.bond = 12;
+      hot.temperature = 1.5;
+      hot.rounds = 3;
+      hot.block_rings = {2, 3};
+      hotrg::cut_schedule schedule;
+      schedule.rule.kind = hot.kind;
+      schedule.rule.total = hot.bond;
+      auto t = hotrg::xy_vertex(1.0 / hot.temperature, hot.window);
+      std::vector<hotrg::ring_result<double>> rings;
+      std::map<int, std::vector<sector_levels>> block_rings;
+      double missing = 0.0;
+      auto const record = hotrg::flow(t, schedule, hot.rounds, [&](auto const&, auto const& tensor) {
+        rings.push_back(hotrg::ring_levels(tensor));
+        for (int m : hot.block_rings)
+        {
+          auto const levels = read_sectors(tensor, m);
+          for (auto const* sector : {&levels.p0, &levels.p1, &levels.p2, &levels.t0, &levels.t1})
+            for (double x : *sector)
+              if (std::isnan(x)) missing += 1.0;
+          block_rings[m].push_back(levels);
+        }
+      });
+      auto const path = std::filesystem::temp_directory_path() / "xy_hotrg_example_check_record.json";
+      write_record(path.string(), hot, record, rings, block_rings);
+      std::ifstream in(path);
+      std::string const text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      in.close();
+      std::filesystem::remove(path);
+      bool const clean = text.find("nan") == std::string::npos && text.find("inf") == std::string::npos;
+      check(missing > 0.0 && clean && text.find("null") != std::string::npos,
+            "the record holds null where a level has no scaling dimension", missing);
+    }
 
     // The zero finder on f(x) = (x - 0.33)(x + 2), a parabola: the quadratic estimate is exact.
     std::vector<double> x, f;

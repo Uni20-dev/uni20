@@ -164,6 +164,12 @@ template <class Key, std::size_t N> [[nodiscard]] auto coordinates_of(Key const&
 } // namespace detail
 
 /// \brief Copy a borrowed view into an owning tensor with the view's boundary and stored keys.
+/// \details contract and contract_adjacent take a permuted or bent view as it is and give the
+///          same result, but not at the same speed.  Timed operand by operand at bonds 32 and 48,
+///          a view is slower than a copy at eight of the thirteen places where this engine
+///          prepares an operand: 2 to 3 times in the flow for each operand of the Gram, 30 to 85
+///          times in the update, and up to 40 times in the ring of three.  Those eight are
+///          copied.  The other five are left as views, where a view costs the same or less.
 template <class View> [[nodiscard]] auto owned(View const& view, uni20::Precision p)
 {
   using R = typename View::value_type;
@@ -236,14 +242,21 @@ template <uni20::Real R> [[nodiscard]] R bessel_i(int n, R const& x)
   n = n < 0 ? -n : n;
   R const half = x / R(2);
   R term = R(1);
+  R order = R(1);
   for (int k = 1; k <= n; ++k)
-    term *= half / R(k);
+  {
+    term *= half / order;
+    order += R(1);
+  }
   R sum = term;
+  R lower = R(1), upper = R(1 + n);
   for (int k = 1; k < 4000; ++k)
   {
-    term *= half * half / (R(k) * R(k + n));
+    term *= half * half / (lower * upper);
     sum += term;
     if (sum + term == sum) break;
+    lower += R(1);
+    upper += R(1);
   }
   return sum;
 }
@@ -272,11 +285,22 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> xy_vertex(R const& beta, i
 
   auto const cv = charges_of(vertical), ch = charges_of(horizontal);
   using uni20::math::sqrt;
+  // One root per |charge|.  The product of the four weights can overflow where the element,
+  // the product of their roots, is still representable.  x - x is zero for finite x only.
+  std::vector<R> root;
+  for (int n = 0; n <= M; ++n)
+  {
+    R const weight = bessel_i(n, beta);
+    detail::require(weight - weight == R(0), "xy_vertex: the Bessel weights overflow at this temperature");
+    root.push_back(sqrt(weight));
+  }
+  auto root_of = [&](int charge) -> R const& { return root[static_cast<std::size_t>(charge < 0 ? -charge : charge)]; };
   for (auto const& key : t.stored_keys())
   {
-    R const weight = bessel_i(cv[key.coordinate(0)], beta) * bessel_i(ch[key.coordinate(1)], beta) *
-                     bessel_i(ch[key.coordinate(2)], beta) * bessel_i(cv[key.coordinate(3)], beta);
-    t.block(key)[0, 0, 0, 0] = sqrt(weight);
+    R const element = root_of(cv[key.coordinate(0)]) * root_of(ch[key.coordinate(1)]) * root_of(ch[key.coordinate(2)]) *
+                      root_of(cv[key.coordinate(3)]);
+    detail::require(element - element == R(0), "xy_vertex: the vertex overflows at this temperature");
+    t.block(key)[0, 0, 0, 0] = element;
   }
   return t;
 }
@@ -309,7 +333,8 @@ template <uni20::Real R> [[nodiscard]] R max_modulus(site_tensor<R> const& t)
   {
     auto const block = t.block(key);
     detail::for_each_index<4>(detail::extents_of<decltype(block), 4>(block), [&](auto const& index) {
-      largest = std::max(largest, R(abs(R(detail::element(block, index)))));
+      R const modulus = abs(detail::element(block, index));
+      if (modulus > largest) largest = modulus;
     });
   }
   return largest;
@@ -478,7 +503,7 @@ template <uni20::Real R>
   });
 
   // A tie narrower than the rounding of the element type cannot be told from one.
-  R const tie = std::max(real<R>(rule.tie, p), R(R(8) * uni20::numeric_limits<R>::epsilon(p)));
+  R const tie = std::max(real<R>(rule.tie, p), R(8) * uni20::numeric_limits<R>::epsilon(p));
   idx total = 0;
   std::size_t first = 0;
   while (first < units.size())
@@ -525,8 +550,7 @@ template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule)
     {
       R const larger = std::max(plus[k], partner->second[k]);
       R const smaller = std::min(plus[k], partner->second[k]);
-      if (larger > R(0))
-        record.conjugate_asymmetry = std::max(record.conjugate_asymmetry, R((larger - smaller) / larger));
+      if (larger > R(0)) record.conjugate_asymmetry = std::max(record.conjugate_asymmetry, (larger - smaller) / larger);
     }
   }
 }
@@ -565,13 +589,14 @@ template <uni20::Real R, class Isometry>
 [[nodiscard]] site_tensor<R> apply_isometry(site_tensor<R> const& upper, site_tensor<R> const& lower, Isometry const& w)
 {
   auto const p = detail::precision_of(upper);
-  auto const w_adjoint = adjoint(w);                            // (r1, r2) -> (k2)
-  auto const w_swapped = owned(uni20::permute<0, 2, 1>(w), p);  // (k1) -> (l2, l1)
-  auto const tu = owned(uni20::permute<1, 0, 2, 3>(upper), p);  // (l1, u) -> (r1, s)
-  auto const h1 = uni20::contract<2, 0>(w_swapped, tu);         // (k1, u) -> (l2, r1, s)
+  auto const w_adjoint = adjoint(w);                    // (r1, r2) -> (k2)
+  auto const w_swapped = uni20::permute<0, 2, 1>(w);    // (k1) -> (l2, l1)
+  auto const tu = uni20::permute<1, 0, 2, 3>(upper);    // (l1, u) -> (r1, s)
+  auto const h1 = uni20::contract<2, 0>(w_swapped, tu); // (k1, u) -> (l2, r1, s)
+  // Copied, not left as a view: on the view this contraction is 30 to 85 times slower.
   auto const h1p = owned(uni20::permute<0, 1, 3, 4, 2>(h1), p); // (k1, u) -> (r1, s, l2)
   auto const h2 = uni20::contract_adjacent<2>(h1p, lower);      // (k1, u) -> (r1, r2, d)
-  auto const h2p = owned(uni20::permute<0, 1, 4, 2, 3>(h2), p); // (k1, u) -> (d, r1, r2)
+  auto const h2p = uni20::permute<0, 1, 4, 2, 3>(h2);           // (k1, u) -> (d, r1, r2)
   auto const h3 = uni20::contract_adjacent<2>(h2p, w_adjoint);  // (k1, u) -> (d, k2)
   return owned(uni20::permute<1, 0, 3, 2>(h3), p);              // (u, k1) -> (k2, d)
 }
@@ -641,7 +666,7 @@ template <uni20::Real R, class Observer = std::nullptr_t>
   detail::require(rounds >= 0, "flow: a nonnegative number of rounds is required");
   R const norm = max_modulus(t);
   detail::require(norm > R(0), "flow: the input tensor is zero");
-  uni20::scale(t, R(R(1) / norm));
+  uni20::scale(t, R(1) / norm);
   flow_record<R> record;
   record.initial_log_scale = log(norm);
   record.unit_lnz = record.initial_log_scale + log(torus_trace(t));
@@ -651,10 +676,10 @@ template <uni20::Real R, class Observer = std::nullptr_t>
     auto const start = std::chrono::steady_clock::now();
     auto along_y = step_y(t, schedule.at(2 * static_cast<std::size_t>(round)));
     R const norm_y = max_modulus(along_y.tensor);
-    uni20::scale(along_y.tensor, R(R(1) / norm_y));
+    uni20::scale(along_y.tensor, R(1) / norm_y);
     auto along_x = step_x(along_y.tensor, schedule.at(2 * static_cast<std::size_t>(round) + 1));
     R const norm_x = max_modulus(along_x.tensor);
-    uni20::scale(along_x.tensor, R(R(1) / norm_x));
+    uni20::scale(along_x.tensor, R(1) / norm_x);
     t = std::move(along_x.tensor);
 
     record.log2_width.push_back(round + 1);
@@ -722,9 +747,9 @@ template <uni20::Real R> [[nodiscard]] ring_result<R> ring_levels(site_tensor<R>
     auto& levels = result.eigenvalues[charge_of(vertical[sector].q)];
     for (complex const& value : values)
     {
-      levels.push_back(R(value.real()));
-      largest = std::max(largest, R(abs(R(value.real()))));
-      worst = std::max(worst, R(abs(R(value.imag()))));
+      levels.push_back(value.real());
+      largest = std::max(largest, abs(value.real()));
+      worst = std::max(worst, abs(value.imag()));
     }
     std::sort(levels.begin(), levels.end(), [](R const& x, R const& y) { return x > y; });
   }
@@ -743,12 +768,13 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> twisted(site_tensor<R> con
 {
   auto out = owned(t, detail::precision_of(t));
   auto const charges = charges_of(out.codomain().template space<0>());
+  R const minus_one = R(-1);
   for (auto const& key : out.stored_keys())
   {
     if (charges[key.coordinate(2)] % 2 == 0) continue;
     auto block = out.block(key);
     detail::for_each_index<4>(detail::extents_of<decltype(block), 4>(block),
-                              [&](auto const& index) { detail::element(block, index) *= R(-1); });
+                              [&](auto const& index) { detail::element(block, index) *= minus_one; });
   }
   return out;
 }
@@ -814,7 +840,7 @@ void ring_apply(ring_state2<R>& out, site_tensor<R> const& t, site_tensor<R> con
   auto const p = detail::precision_of(v);
   auto const x = uni20::contract<3, 0>(t, v);                                                 // (u1, a, d2) -> (b, c)
   auto const x_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(x);              // (b̄, u1, a, d2) -> (c)
-  auto const x_ready = owned(uni20::permute<2, 3, 0, 1, 4>(x_bent), p);                       // (a, d2, b̄, u1) -> (c)
+  auto const x_ready = uni20::permute<2, 3, 0, 1, 4>(x_bent);                                 // (a, d2, b̄, u1) -> (c)
   auto const last = owned(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (u2) -> (a, d2, b̄)
   auto const w = uni20::contract_adjacent<3>(last, x_ready);                                  // (u2, u1) -> (c)
   detail::assign_blocks(out, uni20::permute<1, 0, 2>(w));
@@ -823,6 +849,11 @@ void ring_apply(ring_state2<R>& out, site_tensor<R> const& t, site_tensor<R> con
 // The ring of three tensors applied to a state, the third tensor closing the ring:
 //
 //   out[u1, u2, u3] = sum T[u1, a ; b, d1] T[u2, b ; e, d2] Tc[u3, e ; a, d3] v[d1, d2, d3]
+//
+// Three operands are copied into owning tensors before they are contracted, although contract
+// takes the views and gives the same result.  At bond 32 the middle contraction is about forty
+// times slower when either of its operands is a view, and the closing one 2.6 times.  The
+// operand of the last contraction is left as a view, which is the faster way there.
 template <uni20::Real R>
 void ring_apply(ring_state3<R>& out, site_tensor<R> const& t, site_tensor<R> const& closing, ring_state3<R> const& v)
 {
@@ -836,34 +867,99 @@ void ring_apply(ring_state3<R>& out, site_tensor<R> const& t, site_tensor<R> con
   auto const middle = owned(repartition<MorphismSide::Domain, BoundaryEnd::Right>(t), p); // (u2) -> (e, d2, b̄)
   auto const y = uni20::contract_adjacent<2>(middle, x_ready);                            // (u2, u1, a, d3) -> (e, c)
   auto const y_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(y);          // (ē, u2, u1, a, d3) -> (c)
-  auto const y_ready = owned(uni20::permute<3, 4, 0, 1, 2, 5>(y_bent), p);                // (a, d3, ē, u2, u1) -> (c)
+  auto const y_ready = uni20::permute<3, 4, 0, 1, 2, 5>(y_bent);                          // (a, d3, ē, u2, u1) -> (c)
   auto const last = owned(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (u3) -> (a, d3, ē)
   auto const w = uni20::contract_adjacent<3>(last, y_ready);                                  // (u3, u2, u1) -> (c)
   detail::assign_blocks(out, uni20::permute<2, 1, 0, 3>(w));
 }
 
+/// \brief The translation of a ring by one tensor: (S v)[x1, ..., xm] = s(x1) v[x2, ..., xm, x1].
+/// \details s is 1, and with the twist (-1)^q of x1: the leg that moves across the closing bond
+///          takes the bond's sign.  S commutes with the ring applied by ring_apply, and S^m is 1,
+///          or (-1)^charge with the twist.  `out` and `v` must be different states.
+template <class State> void ring_translate(State& out, State const& v, bool twist)
+{
+  constexpr std::size_t n = State::dense_block_order();
+  if constexpr (State::domain_type::size() == 2)
+    detail::assign_blocks(out, uni20::permute<1, 0, 2>(v));
+  else
+    detail::assign_blocks(out, uni20::permute<2, 0, 1, 3>(v));
+  if (!twist) return;
+  using R = typename State::value_type;
+  auto const charges = charges_of(out.domain().template space<0>());
+  R const minus_one = detail::real<R>(-1, detail::precision_of(out));
+  for (auto const& key : out.stored_keys())
+  {
+    if (charges[key.coordinate(0)] % 2 == 0) continue;
+    auto block = out.block(key);
+    detail::for_each_index<n>(detail::extents_of<decltype(block), n>(block),
+                              [&](auto const& index) { detail::element(block, index) *= minus_one; });
+  }
+}
+
+/// \brief The part of a ring state with zero ring momentum: P_0 v = (1/m) sum_j S^j v.
+/// \details A projector where S^m = 1: in every periodic sector, and with the twist in the
+///          sectors of even charge.  `out` and `v` must be different states.
+template <class State> void ring_project(State& out, State const& v, bool twist)
+{
+  constexpr std::size_t m = State::domain_type::size();
+  constexpr std::size_t n = State::dense_block_order();
+  using R = typename State::value_type;
+  auto const p = detail::precision_of(v);
+  auto add = [&](State const& term) {
+    for (auto const& key : out.stored_keys())
+    {
+      auto target = out.block(key);
+      auto const source = term.block(key);
+      detail::for_each_index<n>(detail::extents_of<decltype(target), n>(target), [&](auto const& index) {
+        detail::element(target, index) += detail::element(source, index);
+      });
+    }
+  };
+  detail::assign_blocks(out, v);
+  auto once = owned(v, p);
+  ring_translate(once, v, twist);
+  add(once);
+  if constexpr (m == 3)
+  {
+    auto twice = owned(v, p);
+    ring_translate(twice, once, twist);
+    add(twice);
+  }
+  uni20::scale(out, detail::real<R>(1, p) / detail::real<R>(static_cast<double>(m), p));
+}
+
+/// \brief Which levels of a ring sector are read.
+enum class ring_momentum
+{
+  any,  ///< Every level; an exactly degenerate pair is returned once or twice.
+  zero, ///< The levels of zero ring momentum only, each of them once.
+};
+
 /// \brief How far the Arnoldi iteration of a ring goes.
 /// \details The solver tests convergence when its basis is full and then restarts.  The leading
 ///          levels of a ring are well separated, so a small basis that is tested often spends
 ///          fewer ring applications than the solver's default of max(20, 6 count + 8): at bond
-///          32 a basis of 8 takes 0.4 of the time of the default, with the same levels.
+///          32 a basis of 8 takes about half the time of the default, with the same levels.
 struct ring_options
 {
     idx count = 2;              ///< Number of leading eigenvalues wanted.
     idx krylov_dimension = 8;   ///< Krylov dimension between restarts; 0 takes the solver's default.
     int max_applications = 600; ///< Largest number of ring applications.
     double tolerance = 0.0;     ///< Ritz residual over the eigenvalue at which to stop; 0 takes epsilon^(3/4).
+    ring_momentum momentum = ring_momentum::any; ///< Read every level, or those of zero ring momentum.
 };
 
 /// \brief The leading eigenvalues of one charge sector of a ring.
-/// \details The leading eigenvalue of a sector is reliable; the multiplicity of the levels below
-///          it is not.  The ring commutes with the translation S of its m tensors, where S^m is
-///          1, or (-1)^q with the twist, and every level whose S eigenvalue is not real is an
-///          exactly degenerate pair: every level of the pi-twisted odd-charge sectors on a ring
-///          of two, and every level of nonzero ring momentum on a ring of three.  The solver
-///          starts from one vector and returns such a pair once or twice, as rounding decides.
-///          Read a level below the leading one only where it is known to be single, as the two
-///          leading levels of the pi-twisted charge-0 sector are near the XY transition.
+/// \details The ring commutes with the translation S of its m tensors (ring_translate), where
+///          S^m is 1, or (-1)^q with the twist, and every level whose S eigenvalue is not real
+///          is an exactly degenerate pair: every level of the pi-twisted odd-charge sectors on a
+///          ring of two, and every level of nonzero ring momentum on a ring of three.  The
+///          solver starts from one vector and returns such a pair once or twice, as rounding
+///          decides, so with ring_momentum::any only the leading level of a sector is reliable.
+///          With ring_momentum::zero the iteration stays in the sector S = 1, where the levels
+///          the level spectroscopy reads are, and returns each of its levels once.  That sector
+///          exists where S^m = 1: not with the twist at odd charge.
 template <uni20::Real R> struct ring_spectrum
 {
     std::vector<R> eigenvalues = {}; ///< Real parts, in descending order of modulus.
@@ -878,7 +974,8 @@ template <uni20::Real R> struct ring_spectrum
 /// \details The transfer matrix of a periodic strip `blocks` coarse tensors wide, applied to a
 ///          block-tensor state through block contractions and diagonalized by Uni20's restarted
 ///          real Arnoldi solver from a fixed starting vector.  With `twist` the ring closes with
-///          (-1)^q on its last bond.
+///          (-1)^q on its last bond.  `options.momentum` selects every level or the levels of
+///          zero ring momentum; a sector without such levels returns none.
 template <uni20::Real R>
   requires uni20::LapackReal<R>
 [[nodiscard]] ring_spectrum<R> block_ring_levels(site_tensor<R> const& t, int blocks, int charge, bool twist = false,
@@ -891,6 +988,9 @@ template <uni20::Real R>
                       t.domain().template space<1>() == t.codomain().template space<0>(),
                   "block_ring_levels: opposite faces differ");
   detail::require(options.max_applications > 0, "block_ring_levels: a positive number of applications is required");
+  bool const project = options.momentum == ring_momentum::zero;
+  detail::require(!project || !twist || charge % 2 == 0,
+                  "block_ring_levels: with the twist a sector of odd charge has no zero-momentum levels");
   auto const p = detail::precision_of(t);
   auto const closing = twist ? twisted(t) : owned(t, p);
   auto const& vertical = t.codomain().template space<1>();
@@ -910,9 +1010,19 @@ template <uni20::Real R>
       });
     }
     if (out.dimension == 0 || options.count == 0) return out;
+    // With the projection the operator is P_0 M, so the Krylov space stays in the sector.
+    auto scratch = owned(start, p);
+    if (project)
+    {
+      ring_project(start, scratch, twist);
+      if (!(uni20::norm_host(start) > R(0))) return out;
+    }
 
-    uni20::krylov::BlockTensorMatrixFreeOps ops(
-        start, [&](State& output, State const& input) { ring_apply(output, t, closing, input); });
+    uni20::krylov::BlockTensorMatrixFreeOps ops(start, [&](State& output, State const& input) {
+      if (!project) return ring_apply(output, t, closing, input);
+      ring_apply(scratch, t, closing, input);
+      ring_project(output, scratch, twist);
+    });
     uni20::krylov::NonsymmetricEigenParams<R> params;
     params.eigenvalue_count = static_cast<int>(std::min(options.count, out.dimension));
     // Room for the wanted eigenvalues and two more directions, within the sector.
@@ -921,15 +1031,12 @@ template <uni20::Real R>
           static_cast<int>(std::min(std::max(options.krylov_dimension, options.count + 2), out.dimension));
     params.max_iterations = std::max(options.max_applications, params.eigenvalue_count);
     R const unit = uni20::numeric_limits<R>::epsilon(p);
-    params.tolerance =
-        options.tolerance > 0.0 ? detail::real<R>(options.tolerance, p) : R(sqrt(unit) * sqrt(sqrt(unit)));
+    params.tolerance = options.tolerance > 0.0 ? detail::real<R>(options.tolerance, p) : sqrt(unit) * sqrt(sqrt(unit));
     params.spectrum = uni20::krylov::SpectrumPart::LargestMagnitude;
     params.compute_eigenvectors = false;
     auto const result = uni20::krylov::real_nonsymmetric_arnoldi_restarted_standard<R>(ops, start, params);
 
-    auto modulus = [](uni20::complex<R> const& z) {
-      return R(sqrt(R(z.real()) * R(z.real()) + R(z.imag()) * R(z.imag())));
-    };
+    auto modulus = [](uni20::complex<R> const& z) { return sqrt(z.real() * z.real() + z.imag() * z.imag()); };
     std::vector<std::size_t> order(result.eigenvalues.size());
     for (std::size_t i = 0; i < order.size(); ++i)
       order[i] = i;
@@ -942,10 +1049,10 @@ template <uni20::Real R>
     R const top = modulus(result.eigenvalues[order[0]]);
     for (std::size_t i : order)
     {
-      out.eigenvalues.push_back(R(result.eigenvalues[i].real()));
+      out.eigenvalues.push_back(result.eigenvalues[i].real());
       if (!(top > R(0))) continue;
-      out.residual = std::max(out.residual, R(result.residual_bounds[i] / top));
-      out.imaginary = std::max(out.imaginary, R(abs(R(result.eigenvalues[i].imag())) / top));
+      out.residual = std::max(out.residual, result.residual_bounds[i] / top);
+      out.imaginary = std::max(out.imaginary, abs(result.eigenvalues[i].imag()) / top);
     }
     return out;
   };

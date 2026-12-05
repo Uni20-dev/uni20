@@ -378,7 +378,7 @@ One step along y is three block-tensor stages:
 
 - **Gram.** The Gram of the fused left pair, `theta : (l1, l2) -> (l1', l2')`,
   is three `contract_adjacent<2>` of bent and permuted views (`repartition`,
-  `permute`).
+  `permute`), which `contract_adjacent` takes as they are.
 - **Cut.** `block_svd(theta)` gives the spectrum per charge of the pair, a
   `cut_rule` chooses the states, and `make_svd_selection` with
   `materialize_svd` gives the isometry `W : (k) -> (l1, l2)`.
@@ -387,6 +387,14 @@ One step along y is three block-tensor stages:
 The step along x is the step along y of the axis-exchanged tensor. Each step
 divides by the largest modulus, and the flow keeps `ln Z` per site as the dense
 engine does.
+
+`contract` and `contract_adjacent` take a permuted or bent view as it is, and
+the result is the same as with an owning copy, but the speed is not. Of the
+thirteen places where the engine prepares an operand, eight copy it and five
+leave the view. Timed one place at a time at bonds 32 and 48, a view in place of
+the copy makes the flow 2 to 3 times slower for each operand of the Gram and
+30 to 85 times slower in the update, and the ring of three up to 40 times
+slower; at the five other places the view costs the same or less.
 
 ### The cut rule
 
@@ -412,7 +420,8 @@ contractions, and its leading eigenvalues in one charge sector are found by the
 restarted real Arnoldi solver of `uni20/krylov` through
 `BlockTensorMatrixFreeOps`. The solver tests convergence when its basis is
 full, so the reader uses a basis of 8 (`--krylov-dimension`), which at bond 32
-takes 0.4 of the time of the solver's default of 20 and gives the same levels.
+takes about half the time of the solver's default of 20 and gives the same
+levels.
 Both readers can put the U(1) rotation by pi, `(-1)^q`, on the closing bond,
 which is the pi-twisted boundary condition. On a ring of `m` tensors after `k`
 rounds the circumference is `C = m 2^k` and
@@ -428,15 +437,23 @@ Two limits of these readers:
   `D = 64`, and the charge-0 level at `X = 1` reads 0.81 to 0.88 at `D = 32`
   and 1.01 to 1.03 at `D = 48`.
 - **The rings of two and three tensors have exactly degenerate pairs.** The
-  ring commutes with the translation of its tensors, and a level whose
-  translation eigenvalue is not real is a pair: every level of the pi-twisted
-  sectors of odd charge on a ring of two, and every level of nonzero ring
-  momentum, in every sector, on a ring of three. The Arnoldi solver starts
-  from one vector and returns such a pair once or twice, as rounding decides,
-  so below the leading level of a sector the position of a level in the
-  returned list is reliable only where the levels are single. The levels
-  `--locate` reads (`W`, `V`, the level above `V`, and the charge-1 level)
-  are single.
+  ring commutes with the translation `S` of its tensors (`ring_translate`),
+  and a level whose translation eigenvalue is not real is a pair: every level
+  of the pi-twisted sectors of odd charge on a ring of two, and every level of
+  nonzero ring momentum, in every sector, on a ring of three. The Arnoldi
+  solver starts from one vector and returns such a pair once or twice, as
+  rounding decides.
+
+The reader therefore has two modes. With `ring_momentum::any` it reads a whole
+charge sector, and only the leading level is reliable. With
+`ring_momentum::zero` the operator is `P_0 M`, where
+`P_0 = (1/m) (1 + S + ... + S^(m-1))` projects on zero ring momentum, so the
+iteration stays in that sector and returns each of its levels once. With the
+twist the leg that crosses the closing bond takes the bond's sign, so `S^m` is
+`(-1)^q` and the sector exists at even charge only. The levels `--locate` reads
+(`W`, `V`, the level above `V`, and the charge-1 level) have zero momentum, and
+the example reads them in that mode; it reads the pi-twisted charge-1 sector
+whole.
 
 ### Locating the transition
 
@@ -462,7 +479,7 @@ interpolation reads as follows; Ueda and Oshikawa give `0.892943(2)`.
 
 `C = 12` and `C = 24` are settled in `D`; `C = 96` is not settled at `D = 96`.
 One temperature, with five rounds and the rings of one, two and three tensors,
-takes about 20 s at `D = 32` on one core of an Apple M-series processor.
+takes about 28 s at `D = 32` and 150 s at `D = 48` on a Xeon Gold 6238.
 
 ### Element types and checks
 
@@ -479,7 +496,14 @@ failure:
   dense loops over the definition, to the 2 x 2 torus;
 - each cut rule, and a flow replayed from its own `D_q`;
 - the one-tensor ring against the trace, periodic and twisted, and the rings of
-  two and three tensors against dense sectors diagonalized whole.
+  two and three tensors against dense sectors diagonalized whole, with and
+  without the projection on zero ring momentum.
+
+The vertex multiplies one root per leg, so it stays representable to lower
+temperatures than the product of the four weights would: to `T` of about 0.003
+in fp64, where the product overflows below 0.0056. Below that the element
+itself overflows and the example refuses the temperature. A flow takes at most
+60 rounds, the widths `2^n` being 64-bit integers.
 
 The dense arrays these checks compare against are in
 `u1_hotrg_reference.hpp`. They leave the symmetry-aware path and are used for

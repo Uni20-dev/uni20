@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <span>
 #include <vector>
 
@@ -159,9 +160,13 @@ template <uni20::Real R> [[nodiscard]] R twisted_trace_reference(site_tensor<R> 
 /// \details The transfer matrix of a periodic strip `blocks` tensors wide, with (-1)^q on the
 ///          closing bond when `twist` is set, assembled element by element over the states of
 ///          the given total charge and diagonalized whole.  Real parts, in descending order of
-///          modulus.  Leaves the symmetry-aware path; for small bonds only.
+///          modulus.  With `zero_momentum` the matrix is P_0 M, with P_0 = (1/m) sum_j S^j and
+///          (S v)[x1, ..., xm] = s(x1) v[x2, ..., xm, x1] built as a signed permutation of the
+///          states: its nonzero eigenvalues are the levels of zero ring momentum.  Leaves the
+///          symmetry-aware path; for small bonds only.
 template <uni20::Real R>
-[[nodiscard]] std::vector<R> ring_levels_reference(site_tensor<R> const& t, int blocks, int charge, bool twist)
+[[nodiscard]] std::vector<R> ring_levels_reference(site_tensor<R> const& t, int blocks, int charge, bool twist,
+                                                   bool zero_momentum = false)
 {
   using uni20::math::abs;
   auto const p = detail::precision_of(t);
@@ -217,14 +222,53 @@ template <uni20::Real R>
       ring[row, column] = trace;
     }
 
+  if (zero_momentum)
+  {
+    std::map<std::vector<idx>, uni20::index_type> position;
+    for (uni20::index_type row = 0; row < m; ++row)
+      position[states[static_cast<idx>(row)]] = row;
+    std::vector<uni20::index_type> shifted(states.size());
+    std::vector<R> sign(states.size(), R(1));
+    for (idx row = 0; row < states.size(); ++row)
+    {
+      auto moved = states[row];
+      std::rotate(moved.begin(), moved.begin() + 1, moved.end());
+      shifted[row] = position.at(moved);
+      if (twist && vertical[states[row][0]] % 2 != 0) sign[row] = R(-1);
+    }
+    // (S A)[row, column] = sign[row] A[shifted[row], column]; the sum over the powers of S.
+    uni20::Tensor<R, 2> power(m, m, p), next(m, m, p), sum(m, m, p);
+    for (uni20::index_type row = 0; row < m; ++row)
+      for (uni20::index_type column = 0; column < m; ++column)
+      {
+        power[row, column] = ring[row, column];
+        sum[row, column] = ring[row, column];
+      }
+    for (int j = 1; j < blocks; ++j)
+    {
+      for (uni20::index_type row = 0; row < m; ++row)
+        for (uni20::index_type column = 0; column < m; ++column)
+          next[row, column] = sign[static_cast<idx>(row)] * power[shifted[static_cast<idx>(row)], column];
+      for (uni20::index_type row = 0; row < m; ++row)
+        for (uni20::index_type column = 0; column < m; ++column)
+        {
+          power[row, column] = next[row, column];
+          sum[row, column] += next[row, column];
+        }
+    }
+    for (uni20::index_type row = 0; row < m; ++row)
+      for (uni20::index_type column = 0; column < m; ++column)
+        ring[row, column] = sum[row, column] / R(blocks);
+  }
+
   using complex = uni20::complex<R>;
   std::vector<complex> values(states.size(), complex(R(0)));
   uni20::Tensor<complex, 2> unused(1, 1, p);
   uni20::linalg::nonsymmetric_eigen(ring, std::span<complex>(values), unused, false, p);
   std::vector<R> out;
   for (auto const& value : values)
-    out.push_back(R(value.real()));
-  std::sort(out.begin(), out.end(), [](R const& x, R const& y) { return R(abs(x)) > R(abs(y)); });
+    out.push_back(value.real());
+  std::sort(out.begin(), out.end(), [](R const& x, R const& y) { return abs(x) > abs(y); });
   return out;
 }
 
