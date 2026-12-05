@@ -2,7 +2,7 @@
 
 add_test_module(block_tensor_precision
   SOURCES test_block_tensor_precision.cpp
-  LIBS uni20_symmetry uni20_linalg uni20_async TBB::tbb
+  LIBS uni20_symmetry uni20_linalg uni20_async uni20_tbb
 )
 
 add_test_module(symmetry
@@ -20,5 +20,5 @@ add_test_module(symmetry
 
 add_test_module(symmetry_tbb
   SOURCES test_block_tensor_tbb.cpp test_block_tensor_contract_views.cpp
-  LIBS uni20_common uni20_core uni20_symmetry TBB::tbb
+  LIBS uni20_common uni20_core uni20_symmetry uni20_tbb
 )

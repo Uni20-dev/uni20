@@ -117,3 +117,7 @@ library or the built-in fallback selected at configure time.
 - [Tensor dispatch and view semantics](../../../docs/tensor/dispatch_and_view_semantics_draft.md)
 - [BLAS/LAPACK mdspan wrappers](../../../docs/linalg/blas_lapack_wrappers.md)
 - [Mdspan linear algebra dispatch](../../../docs/linalg/mdspan_dispatch.md)
+
+`layout_blocked<R, C>` stores rank-two matrices as row-major tiles of up to R rows
+and C columns. Tiles also run in row-major order. Partial edge tiles use only
+their logical elements, so the storage span equals the matrix element count.

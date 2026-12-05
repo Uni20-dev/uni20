@@ -437,7 +437,13 @@ if(NOT UNI20_DOCS_WEB)
     include(Uni20CLI)
   endif()
 
-  # oneTBB
+  set(_uni20_tbb_settings TBBMALLOC_BUILD=ON)
+  if(UNI20_SANITIZE_LIST)
+    # oneTBB looks for the allocator beside the scheduler at runtime. Keep a
+    # sanitizer build clear of allocator files left by an earlier configure.
+    string(JOIN "_" _uni20_tbb_output_base ${TBB_OUTPUT_DIR_BASE} uni20_sanitized)
+    set(_uni20_tbb_settings TBBMALLOC_BUILD=OFF "TBB_OUTPUT_DIR_BASE=${_uni20_tbb_output_base}")
+  endif()
   uni20_add_dependency(
     NAME TBB
     VERSION 2022.3
@@ -448,8 +454,11 @@ if(NOT UNI20_DOCS_WEB)
     DEFAULTS
       "TBB_TEST=OFF"
       "TBB_BUILD_TESTS=OFF"
+    SETTINGS ${_uni20_tbb_settings}
   )
 
+  include(Uni20TbbRuntime)
+  uni20_configure_fetched_tbb_runtime()
   include(Uni20TbbSanitizers)
   uni20_configure_tbb_sanitizers()
 
@@ -506,6 +515,13 @@ if(NOT UNI20_DOCS_WEB)
     endif()
     if(UNI20_BACKEND_CUSOLVER)
       target_link_libraries(uni20_deps INTERFACE CUDA::cusolver)
+      include(CheckCXXSymbolExists)
+      include(CMakePushCheckState)
+      cmake_push_check_state(RESET)
+      set(CMAKE_REQUIRED_LIBRARIES CUDA::cusolver)
+      check_cxx_symbol_exists(cusolverDnXgeev "cusolverDn.h" UNI20_CUSOLVER_HAS_XGEEV)
+      check_cxx_symbol_exists(cusolverDnXstedc "cusolverDn.h" UNI20_CUSOLVER_HAS_XSTEDC)
+      cmake_pop_check_state()
     endif()
   endif()
   if(UNI20_HAS_MPREAL)

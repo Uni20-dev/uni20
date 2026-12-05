@@ -156,10 +156,11 @@ factors, and installed sites preserve an explicit leaf allocation context. The
 CUDA test exercises this on a non-default enrolled device when two devices are
 available.
 
-The native cuSOLVER Tensor SVD backend supports blocking real tall-matrix
-factorizations. Its CUDA BlockTensor bridge assembles charge-sector matrices on
-the device and launches independent sector factorizations from scheduler
-participants. Wide sectors are transposed and their factors restored on-device.
+The blocking cuSOLVER Tensor SVD supports tall, square, and wide CUDA matrices
+with real or complex fp32/fp64 elements. The CUDA BlockTensor bridge assembles
+real fp32/fp64 charge-sector matrices on the device and launches independent
+sector factorizations from scheduler participants. Wide sectors are transposed
+and their factors restored on-device.
 U, S, and Vh remain resident; only compact singular-value arrays are copied to
 the host for global selection. Selected U/Vh columns are gathered directly into
 resident site storage, with the singular values applied by a CUDA transform on
