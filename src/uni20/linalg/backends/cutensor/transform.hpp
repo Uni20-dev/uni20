@@ -43,12 +43,12 @@ KernelAttempt arithmetic_permutation(Out& out, In& in, F alpha, F beta)
   for (std::size_t i = 0; i < Out::rank(); ++i)
     if (out.extent(i) != in.extent(i)) return KernelAttempt::unsupported_shape;
   if (has_empty_extent(out)) return KernelAttempt::unsupported_shape;
-  auto const& src = in.data_descriptor();
-  auto const& dst = out.data_descriptor();
+  auto src = in.data_descriptor();
+  auto dst = out.data_descriptor();
   if (src.buffer().device() != dst.buffer().device()) return KernelAttempt::incompatible_devices;
   if (&src.buffer() == &dst.buffer()) return KernelAttempt::unsupported_instance;
   Layout<In::rank()> a, d;
-  if (!a.lower(in) || !d.lower(out) || !changes_axis_order(a, d)) return KernelAttempt::unsupported_layout;
+  if (!a.lower(in, src) || !d.lower(out, dst) || !changes_axis_order(a, d)) return KernelAttempt::unsupported_layout;
   std::iota(a.modes.begin(), a.modes.end(), 0);
   d.modes = a.modes;
   auto mode = beta == F{} ? cutensor::PermutationMode::overwrite : cutensor::PermutationMode::accumulate;

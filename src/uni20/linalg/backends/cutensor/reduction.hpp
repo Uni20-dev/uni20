@@ -76,15 +76,15 @@ KernelAttempt prepare(SumSubmission<S>& job, sum_reduction_op<N, K> const& op, O
   }
   Layout<In::rank()> a;
   Layout<Out::rank()> d;
-  if (!a.lower(input) || !d.lower(output)) return KernelAttempt::unsupported_layout;
+  if (!a.lower(input, job.input) || !d.lower(output, job.output)) return KernelAttempt::unsupported_layout;
   std::iota(a.modes.begin(), a.modes.end(), 0);
   std::ranges::copy(op.axes.surviving, d.modes.begin());
   if (&job.input.buffer() == &job.output.buffer())
   {
     auto src = job.input.element_offset(), dst = job.output.element_offset();
     // cuTENSOR requires the written range to be disjoint from the input.
-    if (src < dst + static_cast<std::size_t>(output.mapping().required_span_size()) &&
-        dst < src + static_cast<std::size_t>(input.mapping().required_span_size()))
+    auto const output_span = Out::rank() == 0 ? 1 : static_cast<std::size_t>(output.mapping().required_span_size());
+    if (src < dst + output_span && dst < src + static_cast<std::size_t>(input.mapping().required_span_size()))
       return KernelAttempt::unsupported_instance;
   }
   if constexpr (Complex<S>)

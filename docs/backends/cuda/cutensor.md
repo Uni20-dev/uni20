@@ -12,10 +12,13 @@ with both CUDA 12 and CUDA 13 packages.
 
 For contractions, `CutensorBackend{}` accepts same-type `float`, `double`, `complex<float>`,
 and `complex<double>` CUDA buffers on a common device, with raw CUDA pointer
-accessors and unique forward-strided mappings. The adapter labels the original
+accessors. Positive-rank operands use unique forward-strided mappings. The adapter labels the original
 operand axes and uses the requested output strides. The surviving left modes
 precede the surviving right modes. Contracted modes may be interleaved in
-either input. All three tensors stay in their device buffers.
+either input. Rank-zero contraction operands and full-sum outputs can have
+padding before their logical scalar. The provider address and alignment include
+both the buffer-view offset and the scalar mapping’s origin. All three
+contraction operands stay in their device buffers.
 
 The native computation uses FP32 or FP64 at the corresponding scalar precision.
 An empty output needs no work. A zero coefficient on the product or an empty

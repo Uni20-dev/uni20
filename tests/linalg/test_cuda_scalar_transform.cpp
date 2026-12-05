@@ -1,3 +1,4 @@
+#include "cuda_padded_scalar_view.hpp"
 #include "cuda_transform_test.hpp"
 
 #include <uni20/linalg/backends/cuda/tiled_permutation.hpp>
@@ -17,20 +18,7 @@
 namespace
 {
 using uni20::test::cuda_transform::CudaTransformTest;
-
-struct PaddedScalarLayout
-{
-    template <class Extents> struct mapping : uni20::layout_signed_stride::mapping<Extents>
-    {
-        static_assert(Extents::rank() == 0);
-        using layout_type = PaddedScalarLayout;
-
-        UNI20_HOST_DEVICE constexpr uni20::index_type operator()() const noexcept { return 1; }
-        static constexpr std::size_t required_span_size() noexcept { return 2; }
-        static constexpr bool is_always_exhaustive() noexcept { return false; }
-        static constexpr bool is_exhaustive() noexcept { return false; }
-    };
-};
+using uni20::test::PaddedScalarLayout;
 
 TEST_F(CudaTransformTest, PaddedScalarSpanStartsBeforeTheLogicalOrigin)
 {
@@ -41,15 +29,7 @@ TEST_F(CudaTransformTest, PaddedScalarSpanStartsBeforeTheLogicalOrigin)
   auto storage = uni20::to_device(host, 0);
 
   using scalar_shape = uni20::extents<uni20::index_type>;
-  auto padded_descriptor = [](auto const& base) {
-    using Base = std::remove_cvref_t<decltype(base)>;
-    using Spec = uni20::mdspec<typename Base::element_type, scalar_shape, PaddedScalarLayout,
-                               typename Base::accessor_type, typename Base::data_descriptor_type>;
-    return Spec{base.data_descriptor(), PaddedScalarLayout::mapping<scalar_shape>{}, base.accessor()};
-  };
-  auto writable = padded_descriptor(storage.mdspec());
-  auto readable = padded_descriptor(std::as_const(storage).mdspec());
-  uni20::MdspecTensorView<decltype(writable), decltype(readable), uni20::CudaStorage> padded{writable, readable};
+  auto padded = uni20::test::padded_scalar_view(storage);
 
   uni20::linalg::CudaReferenceBackend backend;
   uni20::fill(backend, padded, 7.0);
