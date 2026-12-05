@@ -155,13 +155,13 @@ template <class Scalar> class CusolverSingularValuesTest : public ::testing::Tes
 using SingularValueScalars = ::testing::Types<float, double, uni20::complex<float>, uni20::complex<double>>;
 TYPED_TEST_SUITE(CusolverSingularValuesTest, SingularValueScalars);
 
-template <class R> class CusolverTruncatedSvdTest : public CusolverSingularValuesTest<R> {};
-using FactorScalars = ::testing::Types<float, double>;
-TYPED_TEST_SUITE(CusolverTruncatedSvdTest, FactorScalars);
+template <class S> class CusolverTruncatedSvdTest : public CusolverSingularValuesTest<S> {};
+TYPED_TEST_SUITE(CusolverTruncatedSvdTest, SingularValueScalars);
 
 TYPED_TEST(CusolverTruncatedSvdTest, MatchesHostRankStatisticsAndSingularSubspaces)
 {
-  using R = TypeParam;
+  using S = TypeParam;
+  using R = uni20::make_real_t<S>;
   using Policy = uni20::linalg::SvdTruncationPolicy<R>;
   int const device = cuda_device_count() > 1 ? 1 : 0;
   auto runtime = uni20::cuda::initialize({.device_ordinals = device ? std::vector<int>{0, 1} : std::vector<int>{0}});
@@ -169,7 +169,7 @@ TYPED_TEST(CusolverTruncatedSvdTest, MatchesHostRankStatisticsAndSingularSubspac
   {
     SCOPED_TRACE(describe(shape, "row-major"));
     auto const host =
-        make_known_matrix<R, uni20::RowMajor>(shape, known_singular_values(std::min(shape.rows, shape.cols)));
+        make_known_matrix<S, uni20::RowMajor>(shape, known_singular_values(std::min(shape.rows, shape.cols)));
     auto const input = uni20::to_device(host, device);
     for (auto policy :
          {Policy{}, Policy{.maximum_retained_extent = 2}, Policy{.singular_value_cutoff = R{2}},
@@ -217,14 +217,14 @@ TYPED_TEST(CusolverTruncatedSvdTest, MatchesHostRankStatisticsAndSingularSubspac
       for (uni20::index_type j = 0; j < k; ++j)
       {
         EXPECT_NEAR(s[j], ref.singular_values[j], tol);
-        // Distinct values identify each singular subspace up to a common sign for both vectors.
-        R left_overlap{}, right_overlap{};
+        // A phase on U appears conjugated in the corresponding row of Vh.
+        S left_overlap{}, right_overlap{};
         for (uni20::index_type i = 0; i < shape.rows; ++i)
-          left_overlap += u[i, j] * ref.left_singular_vectors[i, j];
+          left_overlap += u[i, j] * uni20::conj(ref.left_singular_vectors[i, j]);
         for (uni20::index_type i = 0; i < shape.cols; ++i)
-          right_overlap += vh[j, i] * ref.right_singular_vectors_adjoint[j, i];
+          right_overlap += vh[j, i] * uni20::conj(ref.right_singular_vectors_adjoint[j, i]);
         EXPECT_NEAR(std::abs(left_overlap), 1, tol);
-        EXPECT_NEAR(right_overlap, left_overlap, tol);
+        EXPECT_LE(std::abs(right_overlap - uni20::conj(left_overlap)), tol);
       }
     }
     expect_unchanged(host, input);
@@ -244,17 +244,18 @@ class BatchedScheduler : public uni20::async::DebugScheduler {
 
 TYPED_TEST(CusolverTruncatedSvdTest, AsyncExtentOnlyFactorsDoNotDependOnHostStatistics)
 {
-  using R = TypeParam;
+  using S = TypeParam;
+  using R = uni20::make_real_t<S>;
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
   BatchedScheduler scheduler;
   uni20::async::ScopedScheduler scoped(&scheduler);
-  uni20::DenseMatrix<R> host(3, 2);
+  uni20::DenseMatrix<S> host(3, 2);
   host[0, 0] = 4;
   host[1, 1] = 2;
   using Policy = uni20::linalg::SvdTruncationPolicy<R>;
   for (auto policy : {Policy{.maximum_retained_extent = 1}, Policy{.singular_value_cutoff = R{3}}})
   {
-    uni20::async::Async<uni20::CudaMatrix<R>> matrix = uni20::to_device(host, 0);
+    uni20::async::Async<uni20::CudaMatrix<S>> matrix = uni20::to_device(host, 0);
     auto result = policy.singular_value_cutoff ? uni20::linalg::truncated_svd(matrix, policy)
                                                : uni20::linalg::truncated_svd(std::move(matrix), policy);
     auto left = result.left_singular_vectors.read();

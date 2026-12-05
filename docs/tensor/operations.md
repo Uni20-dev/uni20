@@ -203,8 +203,8 @@ host tensor and therefore requires a host-readable mdspan.
 
 Linear-algebra value operations with only a host provider require an explicit
 `to_host` transfer for CUDA operands.
-With cuSOLVER enabled, `singular_values` and real fp32/fp64 `truncated_svd`
-support CUDA inputs.
+With cuSOLVER enabled, `svd`, `singular_values`, `truncated_svd`, and full or
+index-selected `eigh` support real and complex fp32/fp64 CUDA matrices.
 
 ### Output Shape
 
@@ -433,6 +433,11 @@ to compute `x * y + z` in one traversal. The CUDA reference backend accepts
 same-type real or complex FP32 and FP64 tensors. The expression permits the
 compiler's usual floating-point contraction.
 
+CUDA matrix transforms with a raw pointer accessor can combine a compact
+`layout_blocked<TileRows, TileColumns>` operand with other blocked or
+forward-strided matrices. The reference backend registers negate, square,
+reciprocal, add, subtract, multiply and divide on these layouts.
+
 Scaled assignments and weighted updates on CUDA use one coefficient type for
 both factors, either the element type or its real component type.
 
@@ -549,7 +554,7 @@ workspaces, and Schur reordering indices.
 | `reorder_schur` | Reorder an existing Schur form. | In-place mutation of Schur form and optionally vectors. | No value API yet; no application-level async wrapper. |
 | `symmetric_tridiagonal_eigen` | Tridiagonal eigensystem over caller-provided spans and tensor output. | LAPACK-style mutable work/output buffers. | No value API yet; no application-level async wrapper. |
 
-For real `float` and `double` CUDA inputs, `truncated_svd` keeps all three factors on
+For real and complex fp32/fp64 CUDA inputs, `truncated_svd` keeps all three factors on
 the input device. It transfers the full singular-value vector for the host statistics,
 including when only an extent bound was requested. The synchronous call returns those
 statistics by value. See the [cuSOLVER SVD boundary](../backends/cuda/cusolver.md#svd-boundary).

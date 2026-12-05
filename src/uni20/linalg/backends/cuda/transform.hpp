@@ -7,6 +7,7 @@
  */
 
 #include <uni20/backend/cuda/buffer.hpp>
+#include <uni20/linalg/backends/cuda/coordinate_transform.hpp>
 #include <uni20/linalg/backends/cuda/copy.hpp>
 #include <uni20/linalg/backends/cuda/elementwise_arithmetic.hpp>
 #include <uni20/linalg/backends/cuda/elementwise_scale.hpp>
@@ -42,14 +43,20 @@ concept ElementwiseLayout =
     (std::remove_cvref_t<Spec>::rank() == 0 && std::integral<typename std::remove_cvref_t<Spec>::offset_type>);
 
 template <class OutputMdspec, class... InputMdspecs>
-concept RawCudaOverwriteMdspecs =
+concept RawCudaOverwriteBuffers =
     uni20::MutableMdspecLike<OutputMdspec> && (uni20::MdspecLike<InputMdspecs> && ...) &&
     is_raw_mutable_cuda_mdspec<OutputMdspec> && (is_raw_const_cuda_mdspec<InputMdspecs> && ...) &&
     uni20::detail::StorageSpanMapping<typename std::remove_cvref_t<OutputMdspec>::mapping_type> &&
     (uni20::detail::StorageSpanMapping<typename std::remove_cvref_t<InputMdspecs>::mapping_type> && ...) &&
     ((std::remove_cvref_t<OutputMdspec>::rank() == std::remove_cvref_t<InputMdspecs>::rank()) && ...) &&
-    (std::same_as<transform_scalar_t<OutputMdspec>, transform_scalar_t<InputMdspecs>> && ...) &&
-    ElementwiseLayout<OutputMdspec> && (ElementwiseLayout<InputMdspecs> && ...);
+    (std::same_as<transform_scalar_t<OutputMdspec>, transform_scalar_t<InputMdspecs>> && ...);
+
+template <class Out, class... In>
+concept RawCudaOverwriteMdspecs =
+    RawCudaOverwriteBuffers<Out, In...> && ElementwiseLayout<Out> && (ElementwiseLayout<In> && ...);
+template <class Out, class... In>
+concept CoordinateOperands = RawCudaOverwriteBuffers<Out, In...> && CoordinateMatrices<Out, In...> &&
+                             supports_elementwise_arithmetic<transform_scalar_t<Out>>;
 
 template <class OutputMdspec, class Value>
 concept SupportedFillMdspec = RawCudaOverwriteMdspecs<OutputMdspec> &&
@@ -152,7 +159,7 @@ template <class Mdspec> [[nodiscard]] auto required_span_size(Mdspec const& mdsp
 }
 
 template <class Plan, class OutputMdspec, class... InputMdspecs>
-  requires RawCudaOverwriteMdspecs<OutputMdspec, InputMdspecs...> && (Plan::input_count == sizeof...(InputMdspecs))
+  requires RawCudaOverwriteBuffers<OutputMdspec, InputMdspecs...> && (Plan::input_count == sizeof...(InputMdspecs))
 [[nodiscard]] auto prepare_overwrite_transform(Plan plan, OutputMdspec& output, InputMdspecs&... inputs)
 {
   using output_type = std::remove_cvref_t<OutputMdspec>;
@@ -480,6 +487,20 @@ void execute_add_scaled(AddScaledPlan<Scalar, Factor> const& plan, cuda::Stream 
   });
 }
 
+template <class Admission, class F, class Out, class... In>
+typename Admission::result_type admit_coordinate_transform(Admission admission, F function, Out& out, In&... in)
+{
+  using S = transform_scalar_t<Out>;
+  using Plan = OverwriteTransformPlan<S, sizeof...(In), 2, LoweredCoordinatePlan<1 + sizeof...(In)>>;
+  auto plan = prepare_overwrite_transform(Plan{}, out, in...);
+  return admit_transform(admission, std::move(plan), [function](auto const& prepared, cuda::Stream const& lease) {
+    execute_overwrite_transform(prepared, lease, [&](S* dst, auto const& inputs, cudaStream_t stream, int device) {
+      prepared.elementwise_plan.visit(
+          [&](auto const& payload) { enqueue_coordinate_transform(dst, inputs, function, payload, stream, device); });
+    });
+  });
+}
+
 } // namespace detail::cuda_reference
 
 /// \brief Report CUDA eligibility for a retained-value fill transform.
@@ -510,7 +531,9 @@ template <detail::cuda_reference::RegisteredStatelessUnary Function, uni20::Muta
 consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<Function> const&, OutputMdspec&,
                                     InputMdspec&)
 {
-  if constexpr (detail::cuda_reference::SupportedStatelessUnaryMdspecs<OutputMdspec, InputMdspec, Function>)
+  using namespace detail::cuda_reference;
+  if constexpr (SupportedStatelessUnaryMdspecs<OutputMdspec, InputMdspec, Function> ||
+                CoordinateOperands<OutputMdspec, InputMdspec>)
     return kernel_types_maybe;
   else
     return kernel_types_no;
@@ -522,11 +545,16 @@ typename Admission::result_type prepare_kernel(Admission admission, CudaReferenc
                                                transform_op<Function> const& operation, OutputMdspec& output,
                                                InputMdspec& input)
 {
-  auto preparation = detail::cuda_reference::prepare_stateless_unary<Function>(output, input);
-  return detail::cuda_reference::admit_transform(
-      admission, std::move(preparation), [function = operation.function](auto const& plan, cuda::Stream const& stream) {
-        detail::cuda_reference::execute_stateless_unary(plan, function, stream);
-      });
+  if constexpr (detail::cuda_reference::CoordinateMatrices<OutputMdspec, InputMdspec>)
+    return detail::cuda_reference::admit_coordinate_transform(admission, operation.function, output, input);
+  else
+  {
+    auto preparation = detail::cuda_reference::prepare_stateless_unary<Function>(output, input);
+    return detail::cuda_reference::admit_transform(
+        admission, std::move(preparation), [function = operation.function](auto const& plan, cuda::Stream const& stream) {
+          detail::cuda_reference::execute_stateless_unary(plan, function, stream);
+        });
+  }
 }
 
 /// \brief Report CUDA eligibility for a registered unary scale transform.
@@ -566,7 +594,9 @@ template <class Function, uni20::MutableMdspecLike OutputMdspec, uni20::MdspecLi
 consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<Function> const&, OutputMdspec&,
                                     LhsMdspec&, RhsMdspec&)
 {
-  if constexpr (detail::cuda_reference::SupportedBinaryMdspecs<OutputMdspec, LhsMdspec, RhsMdspec, Function>)
+  using namespace detail::cuda_reference;
+  if constexpr (SupportedBinaryMdspecs<OutputMdspec, LhsMdspec, RhsMdspec, Function> ||
+                (RegisteredStatelessBinary<Function> && CoordinateOperands<OutputMdspec, LhsMdspec, RhsMdspec>))
     return kernel_types_maybe;
   else
     return kernel_types_no;
@@ -578,11 +608,16 @@ typename Admission::result_type prepare_kernel(Admission admission, CudaReferenc
                                                transform_op<Function> const& operation, OutputMdspec& output,
                                                LhsMdspec& lhs, RhsMdspec& rhs)
 {
-  auto preparation = detail::cuda_reference::prepare_binary<Function>(output, lhs, rhs);
-  return detail::cuda_reference::admit_transform(
-      admission, std::move(preparation), [function = operation.function](auto const& plan, cuda::Stream const& stream) {
-        detail::cuda_reference::execute_binary(plan, function, stream);
-      });
+  if constexpr (detail::cuda_reference::CoordinateMatrices<OutputMdspec, LhsMdspec, RhsMdspec>)
+    return detail::cuda_reference::admit_coordinate_transform(admission, operation.function, output, lhs, rhs);
+  else
+  {
+    auto preparation = detail::cuda_reference::prepare_binary<Function>(output, lhs, rhs);
+    return detail::cuda_reference::admit_transform(
+        admission, std::move(preparation), [function = operation.function](auto const& plan, cuda::Stream const& stream) {
+          detail::cuda_reference::execute_binary(plan, function, stream);
+        });
+  }
 }
 
 /// \brief Accept multiply-add on three independently mapped CUDA inputs.

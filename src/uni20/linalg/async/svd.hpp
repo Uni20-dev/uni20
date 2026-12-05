@@ -132,8 +132,7 @@ template <class Result, class MatrixTensor>
   }
   else
   {
-    using work_type = svd_matrix_tensor_t<MatrixTensor>;
-    return select_svd_backend<work_type>(options);
+    return select_svd_backend<typename Result::left_singular_vector_tensor_type>(options);
   }
 }
 
@@ -597,8 +596,8 @@ template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd(async::Async<MatrixTensor> const& matrix, SvdOptions options = {},
                        std::optional<Precision> requested = {})
 {
-  using work_type = detail::svd_matrix_tensor_t<MatrixTensor>;
-  auto selector = detail::select_svd_backend<work_type>(options);
+  using result_type = detail::preserving_svd_result_t<MatrixTensor>;
+  auto selector = detail::select_svd_backend<typename result_type::left_singular_vector_tensor_type>(options);
   return detail::schedule_preserving_svd(std::move(selector), matrix, options, requested);
 }
 
