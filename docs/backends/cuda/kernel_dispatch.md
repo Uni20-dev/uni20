@@ -683,13 +683,13 @@ parallel collection of CUDA kernels.
 
 ## Error Propagation
 
-Immediate provider and CUDA API errors occur inside the leaf backend attempt.
-They fail the requesting async outputs through the normal structured exception
-path.
-
-Deferred execution errors are detected at a later CUDA synchronization or
-completion-service boundary. They must fail every affected output epoch and
-mark a poisoned device context terminal when recovery is impossible.
+Recoverable provider and CUDA errors follow the leaf backend's checked-call
+or dispatch-decline policy. A checked CUDA runtime call that observes a sticky error
+reports the original status and aborts the process after the optional host hook.
+Before raising a cuBLAS or cuSOLVER error, Uni20 checks the bound CUDA context
+for a terminal status. A blocking caller contending for a stream or handle checks
+completion events independently of the pool-return callback. A suspended coroutine
+relies on that callback and can remain pending until another caller detects the fault. [CUDA runtime error reporting](runtime.md#error-reporting)
 
 Diagnostics should include:
 
@@ -701,8 +701,8 @@ Diagnostics should include:
 - structured vendor and CUDA status;
 - source location and stack information where available.
 
-Rendering uses Uni20's presentation layer. Runtime layers retain structured
-diagnostic data rather than preformatting one terminal-only string.
+The presentation layer renders structured, recoverable failures. The fatal CUDA
+report goes directly to standard error before the hook runs.
 
 ## Next Implementation Order
 
@@ -737,5 +737,5 @@ diagnostic data rather than preformatting one terminal-only string.
 - Which provider/routine families permit handle release at host-call return?
 - Should CPU-intensive providers eventually receive a separate bounded lane
   within the device scheduler?
-- Which completion mechanism detects terminal CUDA context failure when a
-  `cudaLaunchHostFunc` callback cannot run?
+- How should a terminal context fault be detected when every stream or handle
+  waiter is suspended and CUDA suppresses the return callback? [CUDA sync audit #138](https://github.com/Uni20-dev/uni20/issues/138)
