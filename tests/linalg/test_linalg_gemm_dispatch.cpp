@@ -165,6 +165,7 @@ template <class Scalar> class NonStridedMdspan {
     NonStridedMdspan(data_handle_type data, index_type rows, index_type cols) : span_(data, rows, cols) {}
 
     static constexpr std::size_t rank() noexcept { return 2; }
+    static constexpr std::size_t static_extent(std::size_t axis) noexcept { return extents_type::static_extent(axis); }
     static constexpr bool is_always_strided() noexcept { return false; }
 
     [[nodiscard]] auto extents() const noexcept -> extents_type const& { return span_.extents(); }
