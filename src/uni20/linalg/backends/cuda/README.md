@@ -134,6 +134,18 @@ overlap. Nontrivial same-offset transformations decline.
 For an empty SVD workspace the CUDA reference backend returns empty reduced factors.
 A requested full basis on the nonempty side is the identity, written directly on its device.
 
+## Non-affine matrix transforms
+
+When a raw input or output uses `layout_blocked<R, C>`, the reference CUDA
+backend runs registered stateless unary and binary arithmetic by logical
+coordinate. Each operand maps the same row and column independently on the
+device. Dense, padded forward-affine and differently blocked operands can
+participate. The output must be unique. The compact device payload stores
+only scalar mapping parameters. Extents, logical count and reachable offsets
+select the 32- or 64-bit representation. The affine-only path retains its
+output-primary ordering and coalescing. Other custom mappings require an
+explicit compiled lowering.
+
 ## Related Documentation
 
 - [Linalg backend source map](../)

@@ -13,6 +13,7 @@
 #include <uni20/linalg/backends/cusolver/jacobi.hpp>
 #include <uni20/linalg/ops/self_adjoint_eigh.hpp>
 #include <uni20/linalg/ops/svd.hpp>
+#include <uni20/tensor/conjugate_inplace.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -43,8 +44,8 @@ template <class Index> [[nodiscard]] int cuda_jacobi_dimension(Index value)
 
 } // namespace detail
 
-/// \brief Compute a real symmetric eigensystem with cuSOLVER Jacobi.
-/// \details The chosen input triangle defines the symmetric matrix. The result holds
+/// \brief Compute a self-adjoint eigensystem with cuSOLVER Jacobi.
+/// \details The chosen input triangle defines the Hermitian matrix. The result holds
 ///          ascending eigenvalues and column eigenvectors on the original CUDA device.
 ///          The call blocks for convergence diagnostics and preserves the input.
 ///          At the sweep limit the approximate factors are returned with \c converged false.
@@ -53,7 +54,7 @@ template <detail::CudaJacobiMatrix Matrix>
                                MatrixTriangle triangle = MatrixTriangle::Upper)
 {
   using Scalar = uni20::tensor_element_t<Matrix>;
-  using Values = uni20::CudaTensor<Scalar, 1>;
+  using Values = uni20::CudaTensor<make_real_t<Scalar>, 1>;
   using Vectors = uni20::CudaMatrix<Scalar, uni20::ColumnMajor>;
   using Factors = SelfAdjointEighResult<Values, Vectors>;
 
@@ -73,7 +74,7 @@ template <detail::CudaJacobiMatrix Matrix>
   return CudaJacobiResult<Factors>{{std::move(values), std::move(vectors)}, convergence};
 }
 
-/// \brief Compute a reduced real SVD with cuSOLVER Jacobi.
+/// \brief Compute a reduced SVD with cuSOLVER Jacobi.
 /// \details The factors contain the left vectors, descending singular values, and the
 ///          right adjoint on the original CUDA device. The call blocks for convergence
 ///          diagnostics and preserves the input. At the sweep limit the approximate
@@ -82,7 +83,7 @@ template <detail::CudaJacobiMatrix Matrix>
 [[nodiscard]] auto svd_jacobi(Matrix const& matrix, CudaJacobiOptions options = {})
 {
   using Scalar = uni20::tensor_element_t<Matrix>;
-  using Values = uni20::CudaTensor<Scalar, 1>;
+  using Values = uni20::CudaTensor<make_real_t<Scalar>, 1>;
   using Vectors = uni20::CudaMatrix<Scalar, uni20::ColumnMajor>;
   using RightAdjoint = uni20::CudaMatrix<Scalar, uni20::RowMajor>;
   using Factors = SvdResult<Vectors, Values, RightAdjoint>;
@@ -104,7 +105,8 @@ template <detail::CudaJacobiMatrix Matrix>
                                                            left.storage(), right.storage());
   }
 
-  // For real scalars, column-major V and row-major V^T have the same storage.
+  // Columns of conjugated V are rows of its adjoint.
+  if constexpr (Complex<Scalar>) uni20::conjugate_inplace(right);
   auto right_adjoint =
       RightAdjoint::adopt_storage(typename RightAdjoint::mapping_type{typename RightAdjoint::extents_type{k, cols}},
                                   std::move(right).release_storage());

@@ -14,6 +14,7 @@ endif()
 
 if(TARGET uni20_backend_cuda)
   target_sources(uni20_linalg PRIVATE
+      backends/cuda/coordinate_transform.cu
       backends/cuda/elementwise.cu
       backends/cuda/tiled_permutation.cu
       backends/cuda/contract.cu
