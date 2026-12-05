@@ -73,8 +73,8 @@ establishes the device on whichever oneTBB worker or application thread is
 currently participating in its arena. Streams, provider handles, workspaces,
 and memory resources belong to the canonical per-device `DeviceResources` and
 are leased explicitly; they do not belong permanently to physical workers.
-Completion events are created and recorded on their producer streams rather
-than leased from a pool.
+Streams leased from `DeviceResources` record completion events from its pool.
+A caller recording on a native CUDA stream uses a one-shot event.
 
 CUDA leaf-kernel dispatch remains an ordinary, non-suspending C++ call:
 
@@ -230,11 +230,11 @@ This is conceptual structure, not a required concrete aggregate. In
 particular, the retained CUDA primary context and error-monitoring service may
 need separate lifetime wrappers.
 
-Each submission initially allocates its own non-timing completion event.
-`Stream::record_completion()` guarantees that the event is created on the
-producer stream's device, and `Stream::wait_on()` permits same- or cross-device
-consumers. Introduce event pooling only if measurements show that allocation is
-a material cost.
+Each submission records a timing-disabled completion on the producer device.
+Schedulers and blocking calls that lease a stream from the same
+`DeviceResources` share its event pool. Consumer streams can install same- or
+cross-device waits. The last token reference returns a pooled event for reuse. See
+[stream and completion ownership](runtime.md#stream-and-completion-ownership).
 
 The device ordinal comes from Tensor storage/location policy. A kernel with
 multiple device operands must either validate that they share a device or be an

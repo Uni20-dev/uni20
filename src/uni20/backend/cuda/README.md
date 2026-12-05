@@ -57,9 +57,10 @@ and eventual pointer accessor live in
   waiters. Provider-specific awaiters may impose a documented resource order,
   such as cuBLAS handle before stream, and pass the completed execution lease to
   a non-suspending backend leaf.
-- `Stream::record_completion()` creates and records the private event on the
-  producer stream's device. Consumers install same- or cross-device dependencies
-  with `stream.wait_on(completion)`.
+- `Stream::record_completion()` records an event from the producer device's
+  shared completion pool. Consumers install same- or cross-device dependencies
+  with `stream.wait_on(completion)`. The last token reference returns the event
+  to the pool, including when a completion outlives the scheduler.
 - Backends submitting one operation through several buffer accesses use one
   `AccessCompletion` to publish the operation-tail event to every participating
   ledger. Operations that already synchronize their stream release their guards

@@ -46,4 +46,7 @@ if(TARGET uni20_backend_cuda)
   add_executable(uni20_cuda_tiled_bandwidth benchmark_cuda_tiled_bandwidth.cu)
   set_target_properties(uni20_cuda_tiled_bandwidth PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON)
   target_link_libraries(uni20_cuda_tiled_bandwidth PRIVATE uni20_linalg)
+
+  add_executable(uni20_cuda_completion_benchmarks benchmark_cuda_completion.cpp)
+  target_link_libraries(uni20_cuda_completion_benchmarks PRIVATE uni20_backend_cuda benchmark::benchmark_main)
 endif()
