@@ -433,6 +433,11 @@ to compute `x * y + z` in one traversal. The CUDA reference backend accepts
 same-type real or complex FP32 and FP64 tensors. The expression permits the
 compiler's usual floating-point contraction.
 
+CUDA matrix transforms with a raw pointer accessor can combine a compact
+`layout_blocked<TileRows, TileColumns>` operand with other blocked or
+forward-strided matrices. The reference backend registers negate, square,
+reciprocal, add, subtract, multiply and divide on these layouts.
+
 Scaled assignments and weighted updates on CUDA use one coefficient type for
 both factors, either the element type or its real component type.
 
