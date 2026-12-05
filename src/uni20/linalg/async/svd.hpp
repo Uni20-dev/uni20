@@ -96,8 +96,7 @@ template <class Result, class MatrixTensor>
   }
   else
   {
-    using work_type = svd_matrix_tensor_t<MatrixTensor>;
-    return select_svd_left_backend<work_type>(extent);
+    return select_svd_left_backend<typename Result::left_singular_vector_tensor_type>(extent);
   }
 }
 
@@ -112,8 +111,7 @@ template <class Result, class MatrixTensor>
   }
   else
   {
-    using work_type = svd_matrix_tensor_t<MatrixTensor>;
-    return select_svd_right_backend<work_type>(extent);
+    return select_svd_right_backend<typename Result::right_singular_vector_adjoint_tensor_type>(extent);
   }
 }
 
@@ -462,8 +460,8 @@ template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_left(async::Async<MatrixTensor> const& matrix, SvdVectorExtent extent = SvdVectorExtent::Reduced,
                             std::optional<Precision> requested = {})
 {
-  using work_type = detail::svd_matrix_tensor_t<MatrixTensor>;
-  auto selector = detail::select_svd_left_backend<work_type>(extent);
+  using result_type = detail::preserving_svd_left_result_t<MatrixTensor>;
+  auto selector = detail::select_svd_left_backend<typename result_type::left_singular_vector_tensor_type>(extent);
   return detail::schedule_preserving_svd_left(std::move(selector), matrix, extent, requested);
 }
 
@@ -500,8 +498,9 @@ template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_right(async::Async<MatrixTensor> const& matrix,
                              SvdVectorExtent extent = SvdVectorExtent::Reduced, std::optional<Precision> requested = {})
 {
-  using work_type = detail::svd_matrix_tensor_t<MatrixTensor>;
-  auto selector = detail::select_svd_right_backend<work_type>(extent);
+  using result_type = detail::preserving_svd_right_result_t<MatrixTensor>;
+  auto selector =
+      detail::select_svd_right_backend<typename result_type::right_singular_vector_adjoint_tensor_type>(extent);
   return detail::schedule_preserving_svd_right(std::move(selector), matrix, extent, requested);
 }
 

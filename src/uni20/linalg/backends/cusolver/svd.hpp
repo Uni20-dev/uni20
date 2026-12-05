@@ -36,10 +36,9 @@ concept CusolverSvdMdspecs =
 template <CusolverScalar Scalar> struct SvdPlan
 {
     cuda::CudaBufferView<make_real_t<Scalar>> singular_values;
-    MatrixDescriptor<Scalar> left;
-    MatrixDescriptor<Scalar> right_adjoint;
+    std::optional<MatrixDescriptor<Scalar>> left{};
+    std::optional<MatrixDescriptor<Scalar>> right_adjoint{};
     MatrixDescriptor<Scalar> matrix;
-    int rank = 0;
     SvdVectorExtent left_extent = SvdVectorExtent::Reduced;
     SvdVectorExtent right_extent = SvdVectorExtent::Reduced;
     int device = -1;
@@ -48,7 +47,7 @@ template <CusolverScalar Scalar> struct SvdPlan
 template <CusolverScalar Scalar> int query_workspace(cusolver::ExecutionLease& execution, int rows, int columns)
 {
   constexpr auto query = select_by_scalar<Scalar, cusolverDnSgesvd_bufferSize, cusolverDnDgesvd_bufferSize,
-                                        cusolverDnCgesvd_bufferSize, cusolverDnZgesvd_bufferSize>;
+                                          cusolverDnCgesvd_bufferSize, cusolverDnZgesvd_bufferSize>;
   int size = 0;
   cusolver::check(query(execution.handle().native_handle(), rows, columns, &size), "gesvd_bufferSize",
                   execution.handle().device());
@@ -68,6 +67,40 @@ void invoke_gesvd(cusolver::ExecutionLease& execution, signed char jobu, signed 
                   "gesvd", execution.handle().device());
 }
 
+// JOB='N' leaves the corresponding pointer unreferenced. Only acquire and stage
+// a buffer for a requested vector side.
+template <CusolverScalar S> class SvdOutput {
+  public:
+    SvdOutput(std::optional<MatrixDescriptor<S>> const& descriptor, cuda::Stream const& stream)
+    {
+      if (descriptor)
+      {
+        auto const& data = descriptor->data;
+        access_.emplace(data.buffer().write_synchronized_with(stream));
+        matrix_.emplace(*descriptor, offset_pointer(access_->data(), data.element_offset()), stream,
+                        MatrixAccess::output);
+      }
+    }
+    [[nodiscard]] S* data() const { return matrix_ ? matrix_->data() : nullptr; }
+    [[nodiscard]] int ld() const { return matrix_ ? matrix_->ld() : 1; }
+    [[nodiscard]] char job(SvdVectorExtent extent) const
+    {
+      return matrix_ ? (extent == SvdVectorExtent::Full ? 'A' : 'S') : 'N';
+    }
+    void copy_back() const
+    {
+      if (matrix_) matrix_->copy_back();
+    }
+    void release()
+    {
+      if (access_) access_->release_after_synchronization();
+    }
+
+  private:
+    std::optional<cuda::WriteAccess<S>> access_;
+    std::optional<SolverMatrix<S>> matrix_;
+};
+
 template <CusolverScalar Scalar> KernelAttempt execute_svd(SvdPlan<Scalar> const& plan)
 {
   auto& resources = plan.matrix.data.buffer().resources();
@@ -81,21 +114,14 @@ template <CusolverScalar Scalar> KernelAttempt execute_svd(SvdPlan<Scalar> const
   StreamAllocation<int> device_info(execution.stream(), 1, memory_pools_supported);
 
   auto values_access = plan.singular_values.buffer().write_synchronized_with(execution.stream());
-  auto left_access = plan.left.data.buffer().write_synchronized_with(execution.stream());
-  auto right_access = plan.right_adjoint.data.buffer().write_synchronized_with(execution.stream());
+  SvdOutput left(plan.left, execution.stream()), right(plan.right_adjoint, execution.stream());
   auto matrix_access = plan.matrix.data.buffer().write_synchronized_with(execution.stream());
-
   auto* values = offset_pointer(values_access.data(), plan.singular_values.element_offset());
-  SolverMatrix left(plan.left, offset_pointer(left_access.data(), plan.left.data.element_offset()), execution.stream(),
-                    MatrixAccess::output);
-  SolverMatrix right(plan.right_adjoint, offset_pointer(right_access.data(), plan.right_adjoint.data.element_offset()),
-                     execution.stream(), MatrixAccess::output);
   SolverMatrix matrix(plan.matrix, offset_pointer(matrix_access.data(), plan.matrix.data.element_offset()),
                       execution.stream());
-  invoke_gesvd(execution, plan.left_extent == SvdVectorExtent::Full ? 'A' : 'S',
-               plan.right_extent == SvdVectorExtent::Full ? 'A' : 'S', plan.matrix.rows, plan.matrix.columns,
-               matrix.data(), matrix.ld(), values, left.data(), left.ld(), right.data(), right.ld(), workspace.data(),
-               workspace_size, nullptr, device_info.data());
+  invoke_gesvd(execution, left.job(plan.left_extent), right.job(plan.right_extent), plan.matrix.rows,
+               plan.matrix.columns, matrix.data(), matrix.ld(), values, left.data(), left.ld(), right.data(),
+               right.ld(), workspace.data(), workspace_size, nullptr, device_info.data());
 
   left.copy_back();
   right.copy_back();
@@ -106,8 +132,8 @@ template <CusolverScalar Scalar> KernelAttempt execute_svd(SvdPlan<Scalar> const
               "cudaMemcpyAsync cuSOLVER devInfo", plan.device);
   execution.stream().synchronize();
   matrix_access.release_after_synchronization();
-  right_access.release_after_synchronization();
-  left_access.release_after_synchronization();
+  right.release();
+  left.release();
   values_access.release_after_synchronization();
   ERROR_IF(info < 0, "cuSOLVER gesvd reported an invalid parameter", -info);
   ERROR_IF(info > 0, "cuSOLVER gesvd failed to converge", info);
@@ -166,7 +192,6 @@ KernelAttempt try_svd(svd_op const& operation, Values& values, Left& left, Right
                                           .left = *left_descriptor,
                                           .right_adjoint = *right_descriptor,
                                           .matrix = *matrix_descriptor,
-                                          .rank = rank,
                                           .left_extent = operation.left,
                                           .right_extent = operation.right,
                                           .device = device});
@@ -275,6 +300,42 @@ KernelAttempt try_singular_values(Values& values, Matrix& matrix)
                                                                  .device = device});
 }
 
+template <class Op, class Values, class Factor, class Matrix>
+KernelAttempt try_one_sided_svd(Op const& op, Values& values, Factor& factor, Matrix& matrix)
+{
+  if (op.overwrite_input) return KernelAttempt::unsupported_instance;
+  if (!matrix.extent(1) || matrix.extent(0) < matrix.extent(1)) return KernelAttempt::unsupported_shape;
+  auto a = try_matrix_descriptor(matrix);
+  auto f = try_matrix_descriptor(factor);
+  if (!a || !f || (values.extent(0) > 1 && values.stride(0) != 1)) return KernelAttempt::unsupported_layout;
+  auto w = values.data_descriptor();
+  int const device = a->data.buffer().device().ordinal();
+  if (f->data.buffer().device().ordinal() != device || w.buffer().device().ordinal() != device)
+    return KernelAttempt::incompatible_devices;
+  void const* value_buffer = std::addressof(w.buffer());
+  CHECK(value_buffer != std::addressof(a->data.buffer()) && value_buffer != std::addressof(f->data.buffer()) &&
+            std::addressof(a->data.buffer()) != std::addressof(f->data.buffer()),
+        "cuSOLVER SVD requires separate buffers");
+  CHECK_EQUAL(values.extent(0), a->columns);
+  require_descriptor_range(w, a->columns);
+  SvdPlan<typename Matrix::element_type> plan{.singular_values = w, .matrix = *a, .device = device};
+  if constexpr (std::same_as<Op, svd_left_op>)
+  {
+    CHECK_EQUAL(f->rows, a->rows);
+    CHECK_EQUAL(f->columns, op.left == SvdVectorExtent::Full ? a->rows : a->columns);
+    plan.left = *f;
+    plan.left_extent = op.left;
+  }
+  else
+  {
+    CHECK_EQUAL(f->rows, a->columns);
+    CHECK_EQUAL(f->columns, a->columns);
+    plan.right_adjoint = *f;
+    plan.right_extent = op.right;
+  }
+  return execute_svd(plan);
+}
+
 } // namespace detail::cusolver_backend
 
 /// \brief Report cuSOLVER eligibility for a CUDA-buffer exact SVD.
@@ -294,6 +355,36 @@ KernelAttempt try_kernel(CusolverBackend, svd_op const& operation, Values& value
                          Matrix& matrix)
 {
   return detail::cusolver_backend::try_svd(operation, values, left, right, matrix);
+}
+
+template <MutableRankedStridedMdspecLike<1> V, MutableRankedStridedMdspecLike<2> F, MutableRankedStridedMdspecLike<2> A>
+consteval auto kernel_accepts_types(CusolverBackend, svd_left_op, V&, F&, A&)
+{
+  if constexpr (detail::cusolver_backend::CusolverSvdMdspecs<V, F, F, A>)
+    return kernel_types_maybe;
+  else
+    return kernel_types_no;
+}
+
+template <class V, class F, class A>
+KernelAttempt try_kernel(CusolverBackend, svd_left_op op, V& values, F& factor, A& work)
+{
+  return detail::cusolver_backend::try_one_sided_svd(op, values, factor, work);
+}
+
+template <MutableRankedStridedMdspecLike<1> V, MutableRankedStridedMdspecLike<2> F, MutableRankedStridedMdspecLike<2> A>
+consteval auto kernel_accepts_types(CusolverBackend, svd_right_op, V&, F&, A&)
+{
+  if constexpr (detail::cusolver_backend::CusolverSvdMdspecs<V, F, F, A>)
+    return kernel_types_maybe;
+  else
+    return kernel_types_no;
+}
+
+template <class V, class F, class A>
+KernelAttempt try_kernel(CusolverBackend, svd_right_op op, V& values, F& factor, A& work)
+{
+  return detail::cusolver_backend::try_one_sided_svd(op, values, factor, work);
 }
 
 /// \brief Report cuSOLVER eligibility for CUDA-buffer exact singular values.

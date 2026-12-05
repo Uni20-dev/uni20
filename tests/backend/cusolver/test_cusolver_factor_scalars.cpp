@@ -137,6 +137,62 @@ TYPED_TEST(CusolverFactorScalars, EmptyShapesKeepRequestedBasesAndRealSpectra)
   }
 }
 
+TYPED_TEST(CusolverFactorScalars, OneSidedReturnsOnlyTheRequestedDeviceBasis)
+{
+  using S = TypeParam;
+  using R = make_real_t<S>;
+  auto runtime = uni20::cuda::initialize();
+  int devices = 0;
+  ASSERT_EQ(cudaGetDeviceCount(&devices), cudaSuccess);
+  int const device = devices - 1;
+  for (auto [m, n] : {std::pair{3, 5}, {5, 3}, {1, 4}, {4, 1}, {0, 3}, {3, 0}, {0, 0}})
+  {
+    DenseMatrix<S> a(m, n);
+    for (int i = 0; i < m; ++i)
+      for (int j = 0; j < n; ++j)
+        a[i, j] = entry<S>(i == j ? 6 - i : 1, 2 * i - j);
+    auto const d = to_device(a, device);
+    for (auto extent : {SvdVectorExtent::Reduced, SvdVectorExtent::Full})
+    {
+      auto [u, ls] = svd_left(d, extent);
+      auto [rs, vh] = svd_right(d, extent);
+      static_assert(std::same_as<decltype(ls), CudaTensor<R, 1>> && std::same_as<decltype(rs), CudaTensor<R, 1>>);
+      for (auto const* f : {&u, &vh})
+        EXPECT_EQ(f->storage().device().ordinal(), device);
+      for (auto const* v : {&ls, &rs})
+        EXPECT_EQ(v->storage().device().ordinal(), device);
+      auto const k = std::min(m, n);
+      ASSERT_EQ(u.cols(), extent == SvdVectorExtent::Full ? m : k);
+      ASSERT_EQ(vh.rows(), extent == SvdVectorExtent::Full ? n : k);
+      auto hu = to_host(u), hv = to_host(vh);
+      auto sl = to_host(ls), sr = to_host(rs);
+      auto ref = svd(a, {.left = extent, .right = extent});
+      for (int j = 0; j < k; ++j)
+      {
+        R tol = 128 * numeric_limits<R>::epsilon();
+        EXPECT_NEAR(sl[j], ref.singular_values[j], tol * ref.singular_values[0]);
+        EXPECT_NEAR(sr[j], ref.singular_values[j], tol * ref.singular_values[0]);
+        S dl{}, dr{};
+        for (int i = 0; i < m; ++i)
+          dl += uni20::conj(ref.left_singular_vectors[i, j]) * hu[i, j];
+        for (int i = 0; i < n; ++i)
+          dr += uni20::conj(ref.right_singular_vectors_adjoint[j, i]) * hv[j, i];
+        EXPECT_NEAR(std::abs(dl), 1, tol);
+        EXPECT_NEAR(std::abs(dr), 1, tol);
+      }
+      if (!k)
+      {
+        for (int i = 0; i < hu.rows(); ++i)
+          for (int j = 0; j < hu.cols(); ++j)
+            EXPECT_EQ((hu[i, j]), S(i == j));
+        for (int i = 0; i < hv.rows(); ++i)
+          for (int j = 0; j < hv.cols(); ++j)
+            EXPECT_EQ((hv[i, j]), S(i == j));
+      }
+    }
+  }
+}
+
 TEST(CusolverFactorScalarsAsync, DefaultSelectorUsesDeviceForPreservedAndConsumedInputs)
 {
   int devices{};
@@ -151,6 +207,11 @@ TEST(CusolverFactorScalarsAsync, DefaultSelectorUsesDeviceForPreservedAndConsume
   {
     auto device = to_device(a, 0);
     async::Async<decltype(device)> matrix(std::move(device));
+    auto l = consume ? svd_left(async::Async<decltype(device)>(to_device(a, 0))) : svd_left(matrix);
+    auto r = consume ? svd_right(async::Async<decltype(device)>(to_device(a, 0))) : svd_right(matrix);
+    auto ref = svd(a);
+    EXPECT_NEAR(to_host(l.singular_values.get_wait(scheduler))[0], ref.singular_values[0], 1e-12);
+    EXPECT_NEAR(to_host(r.singular_values.get_wait(scheduler))[0], ref.singular_values[0], 1e-12);
     auto [u, s, vh] = consume ? svd(std::move(matrix)) : svd(matrix);
     check_svd(a, to_host(u.get_wait(scheduler)), to_host(s.get_wait(scheduler)), to_host(vh.get_wait(scheduler)));
   }
