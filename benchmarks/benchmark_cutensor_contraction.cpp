@@ -1,5 +1,6 @@
 #include <uni20/linalg/ops/contract.hpp>
 #include <uni20/linalg/ops/gemm_batch.hpp>
+#include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/tensor.hpp>
 #include <uni20/tensor/transform.hpp>
 
@@ -81,6 +82,63 @@ void HotrgMiddle(benchmark::State& state, MiddleBackend backend)
   else
     measure(state, device, [&] { contract(LoopedGemmContractionBackend{CublasBackend{}}, c, 1., a, b, axes, 0.); });
 }
+// Materializations of the column-major operands surrounding the HOTRG middle contraction.
+enum class PermutationOperation
+{
+  copy,
+  scale,
+  weighted
+};
+
+template <PermutationOperation Op, class Backend, std::size_t... Axis>
+void HotrgPermutation(benchmark::State& state, Backend backend, std::index_sequence<Axis...>)
+{
+  auto n = state.range(0);
+  auto elements = (std::size_t{1} * ... * ((void)Axis, static_cast<std::size_t>(n)));
+  if (!has_space(state, 2 * elements * sizeof(double))) return;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto& device = runtime.device_resources(0);
+  CudaTensor<double, sizeof...(Axis), ColumnMajor> a(device, ((void)Axis, n)...), b(device, ((void)Axis, n)...);
+  fill(a, 0.5);
+  fill(b, 1.);
+  auto view = permute<Axis...>(a);
+  measure(state, device, [&] {
+    if constexpr (Op == PermutationOperation::copy)
+      copy(backend, b, view);
+    else if constexpr (Op == PermutationOperation::scale)
+      assign_transform(backend, b, scale{2.}, view);
+    else
+      transform_inplace(backend, b, axpby{2., 0.25}, view);
+  });
+  state.SetBytesProcessed(state.iterations() * elements * sizeof(double) *
+                          (Op == PermutationOperation::weighted ? 3 : 2));
+}
+
+template <class Axes, class Backend> void register_permutations(std::string shape, Backend backend)
+{
+  auto add = [&]<PermutationOperation Op>(char const* name) {
+    benchmark::RegisterBenchmark(("HotrgPermutation/" + shape + "/" + name + "/" + std::string(Backend::name)).c_str(),
+                                 [backend](benchmark::State& state) { HotrgPermutation<Op>(state, backend, Axes{}); })
+        ->Arg(32)
+        ->Arg(64)
+        ->UseRealTime();
+  };
+  if constexpr (!std::same_as<Backend, CutensorBackend>) add.template operator()<PermutationOperation::copy>("copy");
+  add.template operator()<PermutationOperation::scale>("scale");
+  add.template operator()<PermutationOperation::weighted>("axpby");
+}
+[[maybe_unused]] bool const registered_permutations = [] {
+  auto add = []<class Axes>(char const* shape) {
+    register_permutations<Axes>(shape, CudaReferenceBackend{});
+    register_permutations<Axes>(shape, CudaTilingBackend{});
+    register_permutations<Axes>(shape, CutensorBackend{});
+  };
+  add.template operator()<std::index_sequence<0, 1, 4, 3, 2>>("H1");
+  add.template operator()<std::index_sequence<1, 0, 2, 3>>("T");
+  add.template operator()<std::index_sequence<2, 4, 0, 1, 3>>("H2");
+  return true;
+}();
+
 BENCHMARK_CAPTURE(Adjacent, direct_cublas, DirectGemmContractionBackend{CublasBackend{}})
     ->Arg(64)
     ->Arg(256)

@@ -29,9 +29,8 @@ enum class ElementwiseIndexKind
 };
 
 /// \brief Device-ready affine elementwise plan.
-/// \details Dimensions are stored innermost first. Offset arithmetic is signed
-///          even though the initial CUDA lowering accepts only nonnegative
-///          strides and offsets.
+/// \details Dimensions are stored innermost first. Offset arithmetic supports reversed
+///          traversal from a nonnegative logical origin.
 /// \tparam OperandCount Number of operands, with the writable output first.
 /// \tparam MaximumRank Maximum compact rank represented in the kernel payload.
 /// \tparam LogicalIndex Unsigned type used for logical linear indices.
@@ -60,9 +59,13 @@ struct StridedElementwisePlan
       auto result = base_offsets;
       for (std::size_t dimension = 0; dimension < compact_rank; ++dimension)
       {
-        auto const extent = extents[dimension];
-        auto const coordinate = logical_index % extent;
-        logical_index /= extent;
+        auto coordinate = logical_index;
+        if (dimension + 1 < compact_rank)
+        {
+          auto const extent = extents[dimension];
+          coordinate = logical_index % extent;
+          logical_index /= extent;
+        }
         for (std::size_t operand = 0; operand < OperandCount; ++operand)
         {
           auto const stride = strides[dimension][operand];
@@ -167,7 +170,8 @@ template <class Target, class Source> [[nodiscard]] constexpr bool in_range(Sour
 /// \brief Lower the innermost `source.rank() - host_loop_rank` dimensions into a kernel payload.
 /// \details Offsets are checked against every reachable offset, so each
 ///          host-loop slice also fits the payload's offset type.
-template <class LogicalIndex, class Offset, std::size_t OperandCount, std::size_t MaximumRank, std::size_t SourceRank>
+template <bool SignedStrides = false, class LogicalIndex, class Offset, std::size_t OperandCount,
+          std::size_t MaximumRank, std::size_t SourceRank>
 [[nodiscard]] bool try_lower(multi_iteration_plan<OperandCount, SourceRank> const& source,
                              StridedElementwisePlan<OperandCount, MaximumRank, LogicalIndex, Offset>& destination,
                              std::size_t host_loop_rank)
@@ -207,7 +211,7 @@ template <class LogicalIndex, class Offset, std::size_t OperandCount, std::size_
     for (std::size_t operand = 0; operand < OperandCount; ++operand)
     {
       auto const stride = source_dimension.strides[operand];
-      if (stride < 0 || !in_range<Offset>(stride)) return false;
+      if ((!SignedStrides && stride < 0) || !in_range<Offset>(stride)) return false;
       destination.strides[device_dimension][operand] = static_cast<Offset>(stride);
     }
   }
@@ -218,13 +222,13 @@ template <class LogicalIndex, class Offset, std::size_t OperandCount, std::size_
 } // namespace elementwise_plan_detail
 
 /// \brief Lower a backend-neutral affine plan to a CUDA 32- or 64-bit payload.
-/// \details The CUDA payload requires nonnegative reachable offsets and strides after axis normalization.
+/// \details Reachable offsets must be nonnegative. Set SignedStrides for kernels supporting reversed traversal.
 ///          Dimensions beyond `MaximumRank` become host-loop dimensions.
 /// \tparam MaximumRank Maximum compact rank of one kernel launch.
 /// \param source Backend-neutral compact iteration plan.
 /// \param destination Selected CUDA payload.
 /// \return True when the plan can be represented by the CUDA executor.
-template <std::size_t MaximumRank, std::size_t OperandCount, std::size_t SourceRank>
+template <std::size_t MaximumRank, bool SignedStrides = false, std::size_t OperandCount, std::size_t SourceRank>
 [[nodiscard]] bool
 try_lower_strided_elementwise_plan(multi_iteration_plan<OperandCount, SourceRank> const& source,
                                    LoweredStridedElementwisePlan<OperandCount, MaximumRank>& destination)
@@ -237,14 +241,14 @@ try_lower_strided_elementwise_plan(multi_iteration_plan<OperandCount, SourceRank
     HostLoopDimension<OperandCount> loop{.extent = static_cast<std::int64_t>(source_dimension.extent)};
     for (std::size_t operand = 0; operand < OperandCount; ++operand)
     {
-      if (source_dimension.strides[operand] < 0) return false;
+      if (!SignedStrides && source_dimension.strides[operand] < 0) return false;
       loop.strides[operand] = static_cast<std::int64_t>(source_dimension.strides[operand]);
     }
     destination.host_loop_dimensions.push_back(loop);
   }
 
   StridedElementwisePlan32<OperandCount, MaximumRank> plan_32;
-  if (elementwise_plan_detail::try_lower(source, plan_32, host_loop_rank))
+  if (elementwise_plan_detail::try_lower<SignedStrides>(source, plan_32, host_loop_rank))
   {
     destination.index_kind = ElementwiseIndexKind::index_32;
     destination.plan_32 = plan_32;
@@ -252,7 +256,7 @@ try_lower_strided_elementwise_plan(multi_iteration_plan<OperandCount, SourceRank
   }
 
   StridedElementwisePlan64<OperandCount, MaximumRank> plan_64;
-  if (!elementwise_plan_detail::try_lower(source, plan_64, host_loop_rank)) return false;
+  if (!elementwise_plan_detail::try_lower<SignedStrides>(source, plan_64, host_loop_rank)) return false;
   destination.index_kind = ElementwiseIndexKind::index_64;
   destination.plan_64 = plan_64;
   return true;

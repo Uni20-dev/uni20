@@ -96,6 +96,38 @@ TEST(TiledPermutation, CustomCoefficientStaysOnCallerForNativeElements)
   EXPECT_TRUE(std::ranges::all_of(outputs, [](double x) { return x == 12.; }));
 }
 
+// Even a trivially copyable value can overload the arithmetic used by a named operation.
+struct Element
+{
+    int value;
+    Element operator+(Element other) const { return {value + other.value}; }
+    Element operator*(Element other) const { return {value * other.value}; }
+    bool operator==(Element const&) const = default;
+};
+
+template <class T> void check_named_operations(std::size_t expected_submissions)
+{
+  BatchCounter scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  constexpr index_type count = 20001;
+  std::vector<T> x(count, T{2}), y(count, T{3}), z(count, T{4}), output(count);
+  VectorSpan<T const> a(x.data(), count), b(y.data(), count), c(z.data(), count);
+  VectorSpan<T> dst(output.data(), count);
+  auto check = [&](auto op, T expected, auto&... inputs) {
+    scheduler.submissions = 0;
+    assign_transform(CpuTilingBackend{}, dst, op, inputs...);
+    EXPECT_EQ(scheduler.submissions, expected_submissions);
+    EXPECT_TRUE(std::ranges::all_of(output, [&](T const& result) { return result == expected; }));
+  };
+  check(square{}, T{4}, a);
+  check(add{}, T{5}, a, b);
+  check(multiply_add{}, T{10}, a, b, c);
+}
+
+TEST(TiledElementwise, NativeArithmeticUsesWorkersForEveryArity) { check_named_operations<int>(1); }
+
+TEST(TiledElementwise, OverloadedArithmeticStaysOnCallerForEveryArity) { check_named_operations<Element>(0); }
+
 #if UNI20_HAS_MPREAL
 TEST(TiledPermutation, FinitePrecisionUnitRoundsExactAndRejectsMixedPrecision)
 {
@@ -137,9 +169,15 @@ TEST(TiledPermutation, ScalingUsesCallerMpfrExponentRangeForEveryTile)
       }
   } restore;
   ASSERT_EQ(mpfr_set_emax(4), 0);
+  auto check_overflow = [&] {
+    EXPECT_EQ(scheduler.submissions, 0u);
+    EXPECT_TRUE(std::ranges::all_of(outputs, [](auto const& x) { return mpfr_inf_p(x.native_handle()); }));
+  };
   assign_transform(CpuTilingBackend{}, dst, scale{mpreal(4, p)}, src);
-  EXPECT_EQ(scheduler.submissions, 0u);
-  EXPECT_TRUE(std::ranges::all_of(outputs, [](auto const& x) { return mpfr_inf_p(x.native_handle()); }));
+  check_overflow();
+  std::ranges::fill(outputs, mpreal(0, p));
+  assign_transform(CpuTilingBackend{}, dst, multiply_add{}, src, src, src);
+  check_overflow();
 }
 #endif
 } // namespace

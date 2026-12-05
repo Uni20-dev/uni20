@@ -7,6 +7,7 @@
  */
 
 #include <uni20/backend/cuda/buffer.hpp>
+#include <uni20/linalg/backends/cuda/coordinate_transform.hpp>
 #include <uni20/linalg/backends/cuda/copy.hpp>
 #include <uni20/linalg/backends/cuda/elementwise_arithmetic.hpp>
 #include <uni20/linalg/backends/cuda/elementwise_scale.hpp>
@@ -43,14 +44,20 @@ concept ElementwiseLayout =
     (std::remove_cvref_t<Spec>::rank() == 0 && std::integral<typename std::remove_cvref_t<Spec>::offset_type>);
 
 template <class OutputMdspec, class... InputMdspecs>
-concept RawCudaOverwriteMdspecs =
+concept RawCudaOverwriteBuffers =
     uni20::MutableMdspecLike<OutputMdspec> && (uni20::MdspecLike<InputMdspecs> && ...) &&
     is_raw_mutable_cuda_mdspec<OutputMdspec> && (is_raw_const_cuda_mdspec<InputMdspecs> && ...) &&
     uni20::detail::StorageSpanMapping<typename std::remove_cvref_t<OutputMdspec>::mapping_type> &&
     (uni20::detail::StorageSpanMapping<typename std::remove_cvref_t<InputMdspecs>::mapping_type> && ...) &&
     ((std::remove_cvref_t<OutputMdspec>::rank() == std::remove_cvref_t<InputMdspecs>::rank()) && ...) &&
-    (std::same_as<transform_scalar_t<OutputMdspec>, transform_scalar_t<InputMdspecs>> && ...) &&
-    ElementwiseLayout<OutputMdspec> && (ElementwiseLayout<InputMdspecs> && ...);
+    (std::same_as<transform_scalar_t<OutputMdspec>, transform_scalar_t<InputMdspecs>> && ...);
+
+template <class Out, class... In>
+concept RawCudaOverwriteMdspecs =
+    RawCudaOverwriteBuffers<Out, In...> && ElementwiseLayout<Out> && (ElementwiseLayout<In> && ...);
+template <class Out, class... In>
+concept CoordinateOperands = RawCudaOverwriteBuffers<Out, In...> && CoordinateMatrices<Out, In...> &&
+                             supports_elementwise_arithmetic<transform_scalar_t<Out>>;
 
 template <class OutputMdspec, class Value>
 concept SupportedFillMdspec = RawCudaOverwriteMdspecs<OutputMdspec> &&
@@ -86,7 +93,9 @@ concept SupportedAddScaledMdspecs =
     RawCudaOverwriteMdspecs<OutputMdspec, InputMdspec> &&
     supports_elementwise_scale<transform_scalar_t<OutputMdspec>, std::remove_cvref_t<Factor>>;
 
-template <class Scalar, std::size_t InputCount, std::size_t MaximumRank> struct OverwriteTransformPlan
+template <class Scalar, std::size_t InputCount, std::size_t MaximumRank,
+          class Traversal = LoweredStridedElementwisePlan<InputCount + 1, MaximumRank>>
+struct OverwriteTransformPlan
 {
     using scalar_type = Scalar;
     static constexpr std::size_t input_count = InputCount;
@@ -97,7 +106,7 @@ template <class Scalar, std::size_t InputCount, std::size_t MaximumRank> struct 
     std::array<uni20::cuda::CudaBuffer<Scalar> const*, InputCount> input_buffers{};
     std::size_t output_offset = 0;
     std::array<std::size_t, InputCount> input_offsets{};
-    LoweredStridedElementwisePlan<InputCount + 1, MaximumRank> elementwise_plan;
+    Traversal elementwise_plan;
     bool has_work = false;
 };
 
@@ -151,7 +160,7 @@ template <class Mdspec> [[nodiscard]] auto required_span_size(Mdspec const& mdsp
 }
 
 template <class Plan, class OutputMdspec, class... InputMdspecs>
-  requires RawCudaOverwriteMdspecs<OutputMdspec, InputMdspecs...> && (Plan::input_count == sizeof...(InputMdspecs))
+  requires RawCudaOverwriteBuffers<OutputMdspec, InputMdspecs...> && (Plan::input_count == sizeof...(InputMdspecs))
 [[nodiscard]] auto prepare_overwrite_transform(Plan plan, OutputMdspec& output, InputMdspecs&... inputs)
 {
   using output_type = std::remove_cvref_t<OutputMdspec>;
@@ -483,6 +492,19 @@ template <class Scalar, class Factor> void execute_add_scaled(AddScaledPlan<Scal
   });
 }
 
+template <class F, class Out, class... In> KernelAttempt run_coordinate_transform(F function, Out& out, In&... in)
+{
+  using S = transform_scalar_t<Out>;
+  using Plan = OverwriteTransformPlan<S, sizeof...(In), 2, LoweredCoordinatePlan<1 + sizeof...(In)>>;
+  auto plan = prepare_overwrite_transform(Plan{}, out, in...);
+  if (!kernel_attempt_succeeded(plan.attempt)) return plan.attempt;
+  execute_overwrite_transform(plan, [&](S* dst, auto const& inputs, cudaStream_t stream, int device) {
+    plan.elementwise_plan.visit(
+        [&](auto const& payload) { enqueue_coordinate_transform(dst, inputs, function, payload, stream, device); });
+  });
+  return KernelAttempt::success;
+}
+
 } // namespace detail::cuda_reference
 
 /// \brief Report CUDA eligibility for a retained-value fill transform.
@@ -509,7 +531,9 @@ template <detail::cuda_reference::RegisteredStatelessUnary Function, uni20::Muta
 consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<Function> const&, OutputMdspec&,
                                     InputMdspec&)
 {
-  if constexpr (detail::cuda_reference::SupportedStatelessUnaryMdspecs<OutputMdspec, InputMdspec, Function>)
+  using namespace detail::cuda_reference;
+  if constexpr (SupportedStatelessUnaryMdspecs<OutputMdspec, InputMdspec, Function> ||
+                CoordinateOperands<OutputMdspec, InputMdspec>)
     return kernel_types_maybe;
   else
     return kernel_types_no;
@@ -520,10 +544,15 @@ template <class Function, class OutputMdspec, class InputMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_op<Function> const& operation, OutputMdspec& output,
                          InputMdspec& input)
 {
-  auto preparation = detail::cuda_reference::prepare_stateless_unary<Function>(output, input);
-  if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  detail::cuda_reference::execute_stateless_unary(preparation, operation.function);
-  return KernelAttempt::success;
+  if constexpr (detail::cuda_reference::CoordinateMatrices<OutputMdspec, InputMdspec>)
+    return detail::cuda_reference::run_coordinate_transform(operation.function, output, input);
+  else
+  {
+    auto preparation = detail::cuda_reference::prepare_stateless_unary<Function>(output, input);
+    if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
+    detail::cuda_reference::execute_stateless_unary(preparation, operation.function);
+    return KernelAttempt::success;
+  }
 }
 
 /// \brief Report CUDA eligibility for a registered unary scale transform.
@@ -561,7 +590,9 @@ template <class Function, uni20::MutableMdspecLike OutputMdspec, uni20::MdspecLi
 consteval auto kernel_accepts_types(CudaReferenceBackend const&, transform_op<Function> const&, OutputMdspec&,
                                     LhsMdspec&, RhsMdspec&)
 {
-  if constexpr (detail::cuda_reference::SupportedBinaryMdspecs<OutputMdspec, LhsMdspec, RhsMdspec, Function>)
+  using namespace detail::cuda_reference;
+  if constexpr (SupportedBinaryMdspecs<OutputMdspec, LhsMdspec, RhsMdspec, Function> ||
+                (RegisteredStatelessBinary<Function> && CoordinateOperands<OutputMdspec, LhsMdspec, RhsMdspec>))
     return kernel_types_maybe;
   else
     return kernel_types_no;
@@ -572,10 +603,15 @@ template <class Function, class OutputMdspec, class LhsMdspec, class RhsMdspec>
 KernelAttempt try_kernel(CudaReferenceBackend, transform_op<Function> const& operation, OutputMdspec& output,
                          LhsMdspec& lhs, RhsMdspec& rhs)
 {
-  auto preparation = detail::cuda_reference::prepare_binary<Function>(output, lhs, rhs);
-  if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
-  detail::cuda_reference::execute_binary(preparation, operation.function);
-  return KernelAttempt::success;
+  if constexpr (detail::cuda_reference::CoordinateMatrices<OutputMdspec, LhsMdspec, RhsMdspec>)
+    return detail::cuda_reference::run_coordinate_transform(operation.function, output, lhs, rhs);
+  else
+  {
+    auto preparation = detail::cuda_reference::prepare_binary<Function>(output, lhs, rhs);
+    if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
+    detail::cuda_reference::execute_binary(preparation, operation.function);
+    return KernelAttempt::success;
+  }
 }
 
 /// \brief Accept multiply-add on three independently mapped CUDA inputs.

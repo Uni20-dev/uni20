@@ -11,6 +11,7 @@
 #include <uni20/backend/cuda/stream_allocation.hpp>
 #include <uni20/backend/cusolver/cusolver_error.hpp>
 #include <uni20/backend/cusolver/execution.hpp>
+#include <uni20/core/scalar_traits.hpp>
 #include <uni20/linalg/blas/mdspan_matrix.hpp>
 #include <uni20/storage/cuda_accessor.hpp>
 #include <uni20/storage/cuda_storage.hpp>
@@ -18,6 +19,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cuComplex.h>
 #include <limits>
 #include <optional>
 #include <type_traits>
@@ -28,6 +30,33 @@ namespace uni20::linalg::detail::cusolver_backend
 
 template <class Scalar>
 concept CusolverRealScalar = std::same_as<Scalar, float> || std::same_as<Scalar, double>;
+
+template <class S>
+concept CusolverScalar = CusolverRealScalar<S> || std::same_as<S, cfloat> || std::same_as<S, cdouble>;
+
+template <CusolverScalar S, auto Single, auto Double, auto ComplexSingle, auto ComplexDouble>
+inline constexpr auto select_by_scalar = [] {
+  if constexpr (std::same_as<S, float>)
+    return Single;
+  else if constexpr (std::same_as<S, double>)
+    return Double;
+  else if constexpr (std::same_as<S, cfloat>)
+    return ComplexSingle;
+  else
+    return ComplexDouble;
+}();
+
+template <CusolverScalar S> auto* solver_pointer(S* p)
+{
+  if constexpr (Complex<S>)
+  {
+    using Native = std::conditional_t<std::same_as<S, cfloat>, cuComplex, cuDoubleComplex>;
+    static_assert(sizeof(S) == sizeof(Native));
+    return reinterpret_cast<Native*>(p);
+  }
+  else
+    return p;
+}
 
 template <class Scalar, auto Single, auto Double>
 inline constexpr auto real_routine = [] {

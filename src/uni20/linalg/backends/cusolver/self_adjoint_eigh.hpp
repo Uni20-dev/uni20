@@ -3,7 +3,7 @@
 /**
  * \file self_adjoint_eigh.hpp
  * \ingroup linalg
- * \brief Blocking cuSOLVER symmetric eigensolver over CUDA-buffer mdspec operands.
+ * \brief Blocking cuSOLVER self-adjoint eigensolver over CUDA-buffer mdspec operands.
  */
 
 #include <uni20/linalg/backends/cusolver/workspace.hpp>
@@ -18,12 +18,13 @@ namespace detail::cusolver_backend
 {
 
 template <class Values, class Matrix>
-concept CusolverEighMdspecs = CusolverRealScalar<typename std::remove_cvref_t<Matrix>::element_type> &&
-                              RawWritableCudaMdspec<Values, typename std::remove_cvref_t<Matrix>::element_type, 1> &&
-                              RawWritableCudaMdspec<Matrix, typename std::remove_cvref_t<Matrix>::element_type, 2>;
+concept CusolverEighMdspecs =
+    CusolverScalar<typename std::remove_cvref_t<Matrix>::element_type> &&
+    RawWritableCudaMdspec<Values, make_real_t<typename std::remove_cvref_t<Matrix>::element_type>, 1> &&
+    RawWritableCudaMdspec<Matrix, typename std::remove_cvref_t<Matrix>::element_type, 2>;
 
-template <CusolverRealScalar Scalar>
-void execute_syevd(MatrixDescriptor<Scalar> const& matrix, cuda::CudaBufferView<Scalar> values,
+template <CusolverScalar Scalar>
+void execute_syevd(MatrixDescriptor<Scalar> const& matrix, cuda::CudaBufferView<make_real_t<Scalar>> values,
                    self_adjoint_eigh_op const& op)
 {
   auto& resources = matrix.data.buffer().resources();
@@ -38,30 +39,24 @@ void execute_syevd(MatrixDescriptor<Scalar> const& matrix, cuda::CudaBufferView<
   auto matrix_access = matrix.data.buffer().write_synchronized_with(execution.stream());
   auto values_access = values.buffer().write_synchronized_with(execution.stream());
   SolverMatrix work(matrix, offset_pointer(matrix_access.data(), matrix.data.element_offset()), execution.stream());
-  auto* a = work.data();
+  auto* a = solver_pointer(work.data());
   auto const ld = work.ld();
   auto* w = offset_pointer(values_access.data(), values.element_offset());
   int workspace_size = 0;
-  if constexpr (std::same_as<Scalar, float>)
-    cusolver::check(cusolverDnSsyevd_bufferSize(handle, job, triangle, n, a, ld, w, &workspace_size),
-                    "cusolverDnSsyevd_bufferSize", device);
-  else
-    cusolver::check(cusolverDnDsyevd_bufferSize(handle, job, triangle, n, a, ld, w, &workspace_size),
-                    "cusolverDnDsyevd_bufferSize", device);
+  constexpr auto query = select_by_scalar<Scalar, cusolverDnSsyevd_bufferSize, cusolverDnDsyevd_bufferSize,
+                                        cusolverDnCheevd_bufferSize, cusolverDnZheevd_bufferSize>;
+  cusolver::check(query(handle, job, triangle, n, a, ld, w, &workspace_size), "syevd_bufferSize / heevd_bufferSize",
+                  device);
   CHECK(workspace_size >= 0, workspace_size);
 
   bool const memory_pools_supported = resources.device().capabilities().memory_pools_supported;
   StreamAllocation<Scalar> workspace(execution.stream(), static_cast<std::size_t>(workspace_size),
                                      memory_pools_supported);
   StreamAllocation<int> device_info(execution.stream(), 1, memory_pools_supported);
-  if constexpr (std::same_as<Scalar, float>)
-    cusolver::check(
-        cusolverDnSsyevd(handle, job, triangle, n, a, ld, w, workspace.data(), workspace_size, device_info.data()),
-        "cusolverDnSsyevd", device);
-  else
-    cusolver::check(
-        cusolverDnDsyevd(handle, job, triangle, n, a, ld, w, workspace.data(), workspace_size, device_info.data()),
-        "cusolverDnDsyevd", device);
+  constexpr auto solve = select_by_scalar<Scalar, cusolverDnSsyevd, cusolverDnDsyevd, cusolverDnCheevd, cusolverDnZheevd>;
+  cusolver::check(
+      solve(handle, job, triangle, n, a, ld, w, solver_pointer(workspace.data()), workspace_size, device_info.data()),
+      "syevd / heevd", device);
 
   work.copy_back();
   int info = 0;
@@ -77,7 +72,7 @@ void execute_syevd(MatrixDescriptor<Scalar> const& matrix, cuda::CudaBufferView<
 
 } // namespace detail::cusolver_backend
 
-/// \brief Report cuSOLVER eligibility for CUDA-buffer symmetric eigensystems.
+/// \brief Report cuSOLVER eligibility for CUDA-buffer self-adjoint eigensystems.
 template <uni20::MutableRankedStridedMdspecLike<1> Values, uni20::MutableRankedStridedMdspecLike<2> Matrix>
 consteval auto kernel_accepts_types(CusolverBackend const&, self_adjoint_eigh_op const&, Values&, Matrix&)
 {
@@ -87,7 +82,7 @@ consteval auto kernel_accepts_types(CusolverBackend const&, self_adjoint_eigh_op
     return kernel_types_no;
 }
 
-/// \brief Compute a symmetric eigensystem in real, column-major CUDA workspace.
+/// \brief Compute a self-adjoint eigensystem in column-major CUDA workspace.
 template <class Values, class Matrix>
 KernelAttempt try_kernel(CusolverBackend, self_adjoint_eigh_op const& operation, Values& values, Matrix& matrix)
 {
@@ -104,7 +99,7 @@ KernelAttempt try_kernel(CusolverBackend, self_adjoint_eigh_op const& operation,
   auto& matrix_buffer = descriptor->data.buffer();
   if (values_view.buffer().device().ordinal() != matrix_buffer.device().ordinal())
     return KernelAttempt::incompatible_devices;
-  CHECK(std::addressof(matrix_buffer) != std::addressof(values_view.buffer()),
+  CHECK(std::addressof(matrix_buffer) != static_cast<void const*>(std::addressof(values_view.buffer())),
         "cuSOLVER syevd workspace and eigenvalues must use distinct buffers");
   require_descriptor_range(values_view, static_cast<std::size_t>(descriptor->rows));
   execute_syevd(*descriptor, values_view, operation);

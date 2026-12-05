@@ -1,4 +1,4 @@
-# CUDA Reference Linalg Backend
+# CUDA linalg kernels
 
 This directory contains generic CUDA runtime implementations of linalg
 operation tags. `CudaReferenceBackend` follows provider backends such as cuBLAS
@@ -17,7 +17,16 @@ allocation and execution. See the [GEMM dispatch contract](../../../../../docs/b
 `reduction.cu` implements the four matrix norms. See the
 [reference operation coverage](../../../../../docs/backends/cuda/kernel_dispatch.md#reference-contraction-and-matrix-operations).
 
-The `copy_op` implementation keeps runtime-copy fast paths for compatible raw
+`tiled_permutation.hpp` and `tiled_permutation.cu` implement
+`CudaTilingBackend` for same-device raw copies and weighted permutations.
+They share the host tiled backend's signed-stride axis selection. The CUDA
+kernel stages the widest mismatched input in a padded shared-memory tile.
+The same tile loop runs registered unary and binary arithmetic and three-input
+multiply-add on forward affine views. A shared fastest axis uses linear traversal.
+It preserves object representations for a copy and uses the same stream and
+buffer completion ledger as the reference backend.
+
+The reference `copy_op` implementation keeps runtime-copy fast paths for compatible raw
 contiguous mappings. Other same-device positive-strided mappings, including
 padding and differing physical order, use the reference backend's elementwise
 CUDA kernel. An identity copy moves each element as unsigned words of its
@@ -124,6 +133,18 @@ overlap. Nontrivial same-offset transformations decline.
 
 For an empty SVD workspace the CUDA reference backend returns empty reduced factors.
 A requested full basis on the nonempty side is the identity, written directly on its device.
+
+## Non-affine matrix transforms
+
+When a raw input or output uses `layout_blocked<R, C>`, the reference CUDA
+backend runs registered stateless unary and binary arithmetic by logical
+coordinate. Each operand maps the same row and column independently on the
+device. Dense, padded forward-affine and differently blocked operands can
+participate. The output must be unique. The compact device payload stores
+only scalar mapping parameters. Extents, logical count and reachable offsets
+select the 32- or 64-bit representation. The affine-only path retains its
+output-primary ordering and coalescing. Other custom mappings require an
+explicit compiled lowering.
 
 ## Related Documentation
 
