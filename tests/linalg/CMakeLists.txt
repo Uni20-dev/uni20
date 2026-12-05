@@ -142,6 +142,14 @@ if(TARGET uni20_backend_cuda)
     target_link_options(uni20_linalg_cuda_tests PRIVATE "LINKER:--wrap=cudaStreamSynchronize" "LINKER:--wrap=cudaEventQuery")
   endif()
 
+  if(TARGET uni20_backend_cusolver)
+    add_test_module(cuda_async_qr_lq
+      SOURCES test_cuda_async_qr_lq.cpp
+      LIBS uni20_linalg uni20_async uni20_backend_cuda
+      DISCOVERY_ARGS PROPERTIES TIMEOUT 45
+    )
+  endif()
+
   # The work-matrix and public async-copy headers instantiate the same peer-copy dispatcher.
   # Link both orders so a blocking definition cannot hide behind the other translation unit.
   set(peer_copy_sources test_cuda_peer_copy_matrix_work.cpp test_cuda_peer_copy_async.cpp)

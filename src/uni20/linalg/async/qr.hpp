@@ -13,6 +13,9 @@
 #include <uni20/async/async.hpp>
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/linalg/ops/qr.hpp>
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/async/cuda/reduced_qr.hpp>
+#endif
 
 #include <type_traits>
 #include <utility>
@@ -42,9 +45,16 @@ async::AsyncTask co_preserving_qr(BackendSelector const selector, async::WriteBu
   auto& r_storage = co_await r_storage_awaiter;
   auto const& matrix_value = co_await matrix;
 
-  auto result = uni20::linalg::qr(selector, matrix_value, requested);
-  q_storage.emplace(std::move(result.q));
-  r_storage.emplace(std::move(result.r));
+#if UNI20_BACKEND_CUDA
+  if constexpr (CudaQrOperands<QTensor, MatrixTensor>)
+    co_await co_cuda_reduced_qr(selector, qr_op{}, q_storage, r_storage, matrix_value, requested);
+  else
+#endif
+  {
+    auto result = uni20::linalg::qr(selector, matrix_value, requested);
+    q_storage.emplace(std::move(result.q));
+    r_storage.emplace(std::move(result.r));
+  }
   co_return;
 }
 
@@ -63,9 +73,16 @@ async::AsyncTask co_consuming_qr(BackendSelector const selector, async::WriteBuf
   // published to the input and both independent result epochs.
   auto matrix_value = co_await matrix.take();
 
-  auto result = uni20::linalg::qr(selector, std::move(matrix_value), requested);
-  q_storage.emplace(std::move(result.q));
-  r_storage.emplace(std::move(result.r));
+#if UNI20_BACKEND_CUDA
+  if constexpr (CudaQrOperands<QTensor, MatrixTensor>)
+    co_await co_cuda_reduced_qr(selector, qr_op{}, q_storage, r_storage, matrix_value, requested);
+  else
+#endif
+  {
+    auto result = uni20::linalg::qr(selector, std::move(matrix_value), requested);
+    q_storage.emplace(std::move(result.q));
+    r_storage.emplace(std::move(result.r));
+  }
   co_return;
 }
 

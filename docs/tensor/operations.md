@@ -487,11 +487,24 @@ their bound descriptor.
 
 Async `assign_transform`, `transform_inplace`, `fill`, and `conjugate_inplace`
 submit CUDA work through the current scheduler. The same applies to preserving
-and consuming async `eigh`, `singular_values`, `svd_left`, and `svd_right` on CUDA tensors. Before calling
+and consuming async `qr`, `lq`, `eigh`, `singular_values`, `svd_left`, and `svd_right` on CUDA tensors. Before calling
 these operations, install a `DebugCudaScheduler` for single-threaded execution
 or a `TbbCudaScheduler` with the operand device enrolled, using
 `async::ScopedScheduler`. The default `DebugScheduler` accepts only host tasks
 and aborts if asked to schedule a CUDA task.
+
+Reduced QR and LQ allocate both factors on the operand device. They await each
+allocation stream, the workspace copy when needed, and cuSOLVER admission.
+A consuming call reuses a canonical column-major workspace. Explicit cuTensorNet
+QR requires synchronous dispatch because the provider acquires its owner-thread
+handle and stream synchronously.
+
+Async `solve`, `solve_inplace`, full `svd`, and the exact decomposition stage
+of `truncated_svd` still call their synchronous CUDA implementations on the
+scheduler thread. A stream or provider lease held by a suspended task on that
+scheduler can prevent progress. Run these operations outside the scheduler
+when they would contend with another task on the same pool. CUDA
+`matrix_exponential` already requires synchronous dispatch.
 
 For full async `sum`, `norm`, and `inner_product` with a CUDA tensor result,
 a fresh result uses the input device (the left operand for an inner product).
