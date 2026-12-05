@@ -287,7 +287,10 @@ attribute or export names, and the unmapped default uses canonical field IDs.
 
 Files use exclusive creation unless overwrite is explicit. Preflight rejects
 aliases by path, symlink, hard link, shared stream buffer and redirected stdout
-before opening new destinations. Once a destination has opened, `file`, `stream`
+before opening new destinations. Use `output_paths_alias(a, b)` to check an
+application-owned output against a session filename. Relative and absolute
+spellings of the same path compare equal even before the file exists.
+Once a destination has opened, `file`, `stream`
 and `standard_output` preflight each new registration; a rejected addition is
 not retained and consumes no destination ID. Existing outputs can continue and
 finish after the caller catches that error. Initial registrations are checked

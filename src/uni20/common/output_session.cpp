@@ -99,6 +99,14 @@ void table_sink::finish(presentation::table_metadata const& summary)
 }
 } // namespace output_detail
 
+bool output_paths_alias(std::filesystem::path const& first, std::filesystem::path const& second)
+{
+  namespace fs = std::filesystem;
+  std::error_code error;
+  return fs::weakly_canonical(fs::absolute(first)) == fs::weakly_canonical(fs::absolute(second)) ||
+         fs::equivalent(first, second, error);
+}
+
 std::size_t output_session::file(std::filesystem::path path, output_format format, output_destination_options options)
 {
   if (finished_) throw std::logic_error("output session is finished");
@@ -174,14 +182,9 @@ void output_session::preflight() const
     {
       auto const& b = *outputs_[j];
       if (b.suppressed) continue;
-      bool alias = a.stream && b.stream && a.stream->rdbuf() == b.stream->rdbuf();
-      if (!a.path.empty() && !b.path.empty())
-      {
-        std::error_code error;
-        alias = alias || std::filesystem::weakly_canonical(a.path) == std::filesystem::weakly_canonical(b.path) ||
-                std::filesystem::equivalent(a.path, b.path, error);
-      }
-      if (alias) throw std::invalid_argument("output destinations alias: " + a.name + " and " + b.name);
+      bool const same_stream = a.stream && b.stream && a.stream->rdbuf() == b.stream->rdbuf();
+      if (same_stream || (!a.path.empty() && !b.path.empty() && output_paths_alias(a.path, b.path)))
+        throw std::invalid_argument("output destinations alias: " + a.name + " and " + b.name);
     }
   }
 }

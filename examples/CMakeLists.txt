@@ -176,29 +176,39 @@ else()
   set_tests_properties(IsingHotrgRejectCuda PROPERTIES WILL_FAIL TRUE)
 endif()
 
-uni20_add_example(xy_hotrg_example models/xy_hotrg_example.cpp uni20_symmetry uni20_linalg uni20_krylov)
-add_test(NAME XyHotrgExample COMMAND xy_hotrg_example --check)
-add_test(NAME XyHotrgFlowExample COMMAND xy_hotrg_example --window=2 --bond=9 --rounds=3)
-add_test(NAME XyHotrgGlobalRule COMMAND xy_hotrg_example --window=2 --bond=9 --rounds=2 --rule=global --max-charge=2)
-add_test(NAME XyHotrgLocate
-         COMMAND xy_hotrg_example --locate --window=2 --bond=9 --rounds=3 --t-min=0.890 --t-max=0.898 --t-step=0.004)
-add_test(NAME XyHotrgLocateFloat32
-         COMMAND xy_hotrg_example --locate --precision=fp32 --window=2 --bond=9 --rounds=2 --rings=1,2
-                 --t-min=0.890 --t-max=0.898 --t-step=0.004)
-if(UNI20_HAS_MPLAPACK_FLOAT128)
-  add_test(NAME XyHotrgLocateFloat128
-           COMMAND xy_hotrg_example --locate --precision=fp128 --window=2 --bond=9 --rounds=2 --rings=1,2
+if(UNI20_BUILD_CLI)
+  uni20_add_example(xy_hotrg_example models/xy_hotrg_example.cpp uni20_symmetry uni20_linalg uni20_krylov uni20_cli)
+  target_sources(xy_hotrg_example PRIVATE models/xy_hotrg_cli.cpp models/xy_hotrg_checks.cpp)
+  uni20_target_provenance(xy_hotrg_example HEADER xy_hotrg_revision.hpp NAMESPACE xy_hotrg_build SOURCE_DIR "${PROJECT_SOURCE_DIR}")
+  add_test(NAME XyHotrgExample COMMAND xy_hotrg_example --check)
+  find_program(UNI20_TEST_PYTHON NAMES python3)
+  if(UNI20_TEST_PYTHON)
+    add_test(NAME XyHotrgOutput COMMAND "${UNI20_TEST_PYTHON}"
+      "${PROJECT_SOURCE_DIR}/tests/models/check_xy_hotrg_output.py" "$<TARGET_FILE:xy_hotrg_example>"
+      $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT128}>:--fp128>)
+  endif()
+  add_test(NAME XyHotrgFlowExample COMMAND xy_hotrg_example --window=2 --bond=9 --rounds=3)
+  add_test(NAME XyHotrgGlobalRule COMMAND xy_hotrg_example --window=2 --bond=9 --rounds=2 --rule=global --max-charge=2)
+  add_test(NAME XyHotrgLocate
+           COMMAND xy_hotrg_example --locate --window=2 --bond=9 --rounds=3 --t-min=0.890 --t-max=0.898 --t-step=0.004)
+  add_test(NAME XyHotrgLocateFloat32
+           COMMAND xy_hotrg_example --locate --precision=fp32 --window=2 --bond=9 --rounds=2 --rings=1,2
                    --t-min=0.890 --t-max=0.898 --t-step=0.004)
+  if(UNI20_HAS_MPLAPACK_FLOAT128)
+    add_test(NAME XyHotrgLocateFloat128
+             COMMAND xy_hotrg_example --locate --precision=fp128 --window=2 --bond=9 --rounds=2 --rings=1,2
+                     --t-min=0.890 --t-max=0.898 --t-step=0.004)
+  endif()
+  add_test(NAME XyHotrgRejectPrecision COMMAND xy_hotrg_example --locate --precision=fp80)
+  set_tests_properties(XyHotrgRejectPrecision PROPERTIES WILL_FAIL TRUE)
+  # The unscaled vertex would overflow at this temperature.
+  add_test(NAME XyHotrgLowTemperature COMMAND xy_hotrg_example --temperature=0.0001 --window=0 --bond=1 --rounds=2)
+  # The width is reported logarithmically.
+  add_test(NAME XyHotrgLongFlow COMMAND xy_hotrg_example --window=0 --bond=1 --rounds=80)
+  add_test(NAME XyHotrgRejectRounds COMMAND xy_hotrg_example --window=0 --bond=1 --rounds=-1)
+  add_test(NAME XyHotrgRejectRings COMMAND xy_hotrg_example --locate --rings=1,1)
+  set_tests_properties(XyHotrgRejectRounds XyHotrgRejectRings PROPERTIES WILL_FAIL TRUE)
 endif()
-add_test(NAME XyHotrgRejectPrecision COMMAND xy_hotrg_example --locate --precision=fp80)
-set_tests_properties(XyHotrgRejectPrecision PROPERTIES WILL_FAIL TRUE)
-# The vertex takes its roots before the product, so a low temperature does not overflow it.
-add_test(NAME XyHotrgLowTemperature COMMAND xy_hotrg_example --temperature=0.005 --window=0 --bond=1 --rounds=2)
-# Widths are 64-bit integers; more rounds than they hold, and a ring size given twice, are refused.
-add_test(NAME XyHotrgLongFlow COMMAND xy_hotrg_example --window=0 --bond=1 --rounds=40)
-add_test(NAME XyHotrgRejectRounds COMMAND xy_hotrg_example --window=0 --bond=1 --rounds=61)
-add_test(NAME XyHotrgRejectRings COMMAND xy_hotrg_example --locate --rings=1,1)
-set_tests_properties(XyHotrgRejectRounds XyHotrgRejectRings PROPERTIES WILL_FAIL TRUE)
 
 uni20_add_example(spin_half_heisenberg_dmrg_example models/spin_half_heisenberg_dmrg_example.cpp uni20_models
                   uni20_tbb)
