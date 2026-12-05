@@ -1,7 +1,7 @@
-add_test_module(contraction_precision SOURCES test_contraction_precision.cpp LIBS uni20_linalg uni20_async TBB::tbb)
+add_test_module(contraction_precision SOURCES test_contraction_precision.cpp LIBS uni20_linalg uni20_async uni20_tbb)
 
 if(UNI20_HAS_MPREAL)
-  add_test_module(cpu_runtime_lu SOURCES test_cpu_runtime_lu.cpp LIBS uni20_linalg uni20_async TBB::tbb)
+  add_test_module(cpu_runtime_lu SOURCES test_cpu_runtime_lu.cpp LIBS uni20_linalg uni20_async uni20_tbb)
 endif()
 
 if(UNI20_BACKEND_BLAS OR UNI20_BACKEND_CUBLAS)
@@ -21,7 +21,7 @@ add_test_module(rank_aware SOURCES test_rank_aware.cpp LIBS uni20_linalg)
 
 add_test_module(least_squares SOURCES test_least_squares.cpp LIBS uni20_linalg)
 
-add_test_module(linalg_decompositions SOURCES test_mpfr_decompositions.cpp LIBS uni20_linalg uni20_async TBB::tbb)
+add_test_module(linalg_decompositions SOURCES test_mpfr_decompositions.cpp LIBS uni20_linalg uni20_async uni20_tbb)
 
 add_test_module(lu SOURCES test_lu.cpp LIBS uni20_linalg)
 
@@ -30,15 +30,16 @@ if(UNI20_HAS_MPLAPACK_FLOAT80)
 endif()
 
 if(UNI20_HAS_MPLAPACK_MPREAL)
-  add_test_module(linalg_mpfr SOURCES test_mplapack_mpfr.cpp LIBS uni20_linalg uni20_async TBB::tbb)
+  add_test_module(linalg_mpfr SOURCES test_mplapack_mpfr.cpp LIBS uni20_linalg uni20_async uni20_tbb)
 endif()
 
+add_test_module(matrix_exponential SOURCES cpu/test_matrix_exponential.cpp test_matrix_exponential.cpp LIBS uni20_linalg)
+
 add_test_module(tiled_static_copy SOURCES test_tiled_static_copy.cpp LIBS uni20_linalg)
-add_test_module(tiled_permutation SOURCES test_tiled_permutation.cpp test_tiled_permutation_semantics.cpp LIBS uni20_linalg uni20_async TBB::tbb)
+add_test_module(tiled_permutation SOURCES test_tiled_permutation.cpp test_tiled_permutation_semantics.cpp LIBS uni20_linalg uni20_async uni20_tbb)
 
 add_test_module(linalg
   SOURCES
-    cpu/test_matrix_exponential.cpp
     test_async_dispatch.cpp
     test_async_fixed_output_ops.cpp
     test_async_initialization.cpp
@@ -121,7 +122,7 @@ if(TARGET uni20_backend_cuda)
       test_cuda_reductions.cpp
       test_cuda_coordinate_transform.cpp
       test_cuda_transform.cpp
-    LIBS uni20_linalg uni20_async uni20_backend_cuda uni20_symmetry TBB::tbb
+    LIBS uni20_linalg uni20_async uni20_backend_cuda uni20_symmetry uni20_tbb
   )
   target_sources(uni20_linalg_cuda_tests PRIVATE test_cuda_descriptor_compile.cu)
   set_target_properties(uni20_linalg_cuda_tests PROPERTIES
@@ -133,6 +134,6 @@ if(TARGET uni20_backend_cuda)
   # so they get their own executable.
   add_test_module(linalg_cuda_copy_override
     SOURCES test_cuda_copy_override.cpp
-    LIBS uni20_linalg uni20_async uni20_backend_cuda TBB::tbb
+    LIBS uni20_linalg uni20_async uni20_backend_cuda uni20_tbb
   )
 endif()

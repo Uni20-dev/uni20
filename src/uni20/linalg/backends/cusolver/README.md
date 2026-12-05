@@ -1,8 +1,8 @@
 # src/uni20/linalg/backends/cusolver
 
 This directory implements the blocking exact SVD operation-tag adapter in
-`svd.hpp`, using cuSOLVER `gesvd` on CUDA-buffer descriptors. The current slice
-supports real `float` and `double`, nonempty matrices with rows >= columns,
+`svd.hpp`, using cuSOLVER `gesvd` on CUDA-buffer descriptors. It supports
+real and complex fp32/fp64, nonempty matrices with rows >= columns,
 column-major provider-compatible storage, and separate factor outputs.
 Unsupported shapes, layouts, or overwrite modes are declined before execution.
 
@@ -11,10 +11,9 @@ The same file implements values-only `singular_values_op` for real and complex
 It accepts tall column-major workspace or wide row-major workspace read as its
 tall transpose, and returns immediately for empty matrices.
 
-The `self_adjoint_eigh.hpp` adapter uses `syevd` for real `float` and
-`double` with column-major CUDA work and contiguous eigenvalues on the same
-device. It returns eigenvalues in ascending order and can overwrite the work
-matrix with the corresponding eigenvectors.
+The full and index-selected eigensystem adapters use `syevd` and `syevdx` for
+real symmetric matrices, and `heevd` and `heevdx` for complex Hermitian matrices.
+Both return ascending real eigenvalues and column eigenvectors on the input device.
 
 `qr.hpp` dispatches reduced QR and LQ for real and complex float and double. Full QR extracts the
 upper trapezoid between `geqrf` and `orgqr`/`ungqr` and copies the reduced Q on their
@@ -26,6 +25,24 @@ solves through Xgetrf and Xgetrs. Both check device matrices for nonfinite
 values and test the requested relative pivot threshold. Condition estimation uses
 ordinary and adjoint Xgetrs solves on a device-resident probe column. See the
 [LU contract](../../../../../docs/linalg/lu.md).
+
+`nonsymmetric_eigen.hpp` uses Xgeev for real and complex float and double.
+`tridiagonal_eigen.hpp` uses Xstedc for real float and double. Each adapter
+checks the toolkit capability and returns immediately readable eigenvalues
+and optional device eigenvectors. A strided matrix that ends at its last logical
+element can lack the final padding required by cuSOLVER. These adapters use a
+compact device workspace for each affected matrix and copy back requested vectors.
+Xgeev and Xstedc keep host workspace, diagnostics and caller spans alive until
+the solver stream finishes, including on exceptional exits. Xstedc acquires its
+output and allocates all workspace before uploading the host diagonals.
+See the
+[dense provider coverage](../../../../../docs/linalg/dense_blas_lapack_coverage.md).
+
+`least_squares.hpp` applies compact Householder QR to full-column-rank
+systems, then solves the triangular system on the same stream. For residual
+GEMM, a tightly bounded coefficient matrix is copied into the spent QR
+workspace so the BLAS call has full pitched storage. See the
+[least-squares contract](../../../../../docs/linalg/least_squares.md).
 
 These operations select the operand device around the provider calls, since
 cuSOLVER launches into the calling thread's current device.

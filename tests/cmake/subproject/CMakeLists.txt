@@ -91,6 +91,11 @@ endif()
 
 if(UNI20_INTEGRATION_MODE STREQUAL "fetchcontent")
   include(FetchContent)
+  if(FETCHCONTENT_SOURCE_DIR_TBB)
+    # Exercise a source-built parent target whose headers are ordinary includes.
+    FetchContent_Declare(TBB SOURCE_DIR "${FETCHCONTENT_SOURCE_DIR_TBB}")
+    FetchContent_MakeAvailable(TBB)
+  endif()
   set(FETCHCONTENT_SOURCE_DIR_UNI20 "${UNI20_SOURCE_DIR}")
   FetchContent_Declare(uni20 SOURCE_DIR "${UNI20_SOURCE_DIR}" SYSTEM)
   FetchContent_MakeAvailable(uni20)
@@ -182,6 +187,9 @@ if(UNI20_TEST_DEVELOPER_TARGETS)
 endif()
 
 add_executable(uni20_consumer main.cpp)
+if(UNI20_INTEGRATION_MODE STREQUAL "fetchcontent")
+  target_link_libraries(uni20_consumer PRIVATE uni20_async uni20_tbb)
+endif()
 if(UNI20_TEST_PYTHON AND UNI20_TBB_SOURCE STREQUAL "fetched" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   # Compile a vendor-style optional macro in both the fetched library and its
   # parent consumer. Only Uni20's own targets should enable -Wundef.

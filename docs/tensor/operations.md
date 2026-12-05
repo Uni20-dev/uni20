@@ -203,8 +203,8 @@ host tensor and therefore requires a host-readable mdspan.
 
 Linear-algebra value operations with only a host provider require an explicit
 `to_host` transfer for CUDA operands.
-With cuSOLVER enabled, `singular_values` and real fp32/fp64 `truncated_svd`
-support CUDA inputs.
+With cuSOLVER enabled, `svd`, `svd_left`, `svd_right`, `singular_values`, `truncated_svd`, and full or
+index-selected `eigh` support real and complex fp32/fp64 CUDA matrices.
 
 ### Output Shape
 
@@ -529,7 +529,7 @@ workspaces, and Schur reordering indices.
 | `svd_least_squares_with_info`, `svd_least_squares` | Minimum-norm solve for tall, wide or rank-deficient matrices through GELSS. | Preserves inputs; returns rank, epsilon-based relative cutoff, residual norms and optional singular values. Nonconvergence is recoverable. | Synchronous only. |
 | `qr_factorization`, `lq_factorization` | Reduced real or complex QR or LQ using a destructive matrix workspace. | The operation overwrites the workspace and may resize factor outputs. It replaces owning CUDA factors on another device using the workspace's `DeviceResources`. | No direct wrapper; use async `qr` or `lq`. |
 | `qr(matrix)`, `lq(matrix)` | Preserve or consume a real or complex matrix and return owning reduced factors. | Preserving calls copy the input into column-major workspace. Consuming calls reuse a canonical owning column-major tensor as workspace and copy other inputs. With cuSOLVER, CUDA inputs of real or complex `float` or `double` keep the workspace and both factors on the input device. QR returns `Q: m x k`, `R: k x n`; LQ returns `L: m x k`, `Q: k x n`, where `k = min(m,n)`. | Preserving and consuming forms return two independent Async outputs. |
-| `matrix_exponential` | Compute into a fixed rank-two output. | Caller supplies compatible output. | Implemented for Async input and output; `time` may be immediate or Async. |
+| `matrix_exponential` | Compute into a fixed rank-two output. | Caller supplies compatible output. | CPU supports Async input and output with immediate or Async time. CUDA requires synchronous dispatch. |
 | `self_adjoint_eigh` | Destructive LAPACK-style workspace operation. | Matrix workspace is overwritten; eigenvalue output may resize. | No direct wrapper. |
 | `eigh(matrix)` | Preserving value operation returning eigenvalues and eigenvectors. | Materializes work storage and returns two owners. | Implemented; returns two independent Async outputs. |
 | `eigh(std::move(matrix))` | Consuming value operation. | May transfer a compatible owning allocation to eigenvectors. | Implemented for `Async<OwningTensor>&&`; consumes the stored value on success. |
@@ -544,7 +544,7 @@ workspaces, and Schur reordering indices.
 | `reorder_schur` | Reorder an existing Schur form. | In-place mutation of Schur form and optionally vectors. | No value API yet; no application-level async wrapper. |
 | `symmetric_tridiagonal_eigen` | Tridiagonal eigensystem over caller-provided spans and tensor output. | LAPACK-style mutable work/output buffers. | No value API yet; no application-level async wrapper. |
 
-For real `float` and `double` CUDA inputs, `truncated_svd` keeps all three factors on
+For real and complex fp32/fp64 CUDA inputs, `truncated_svd` keeps all three factors on
 the input device. It transfers the full singular-value vector for the host statistics,
 including when only an extent bound was requested. The synchronous call returns those
 statistics by value. See the [cuSOLVER SVD boundary](../backends/cuda/cusolver.md#svd-boundary).
