@@ -580,7 +580,8 @@ typename Admission::result_type prepare_kernel(Admission admission, CudaReferenc
     auto const& dst = output.data_descriptor();
     if (src && dst && src.buffer().device() != dst.buffer().device())
       return admission.complete(KernelAttempt::incompatible_devices);
-    return prepare_kernel(admission, CudaReferenceBackend{}, copy_op{}, output, input);
+    if constexpr (detail::cuda_reference::SupportedCopyMdspans<OutputMdspec, InputMdspec>)
+      return prepare_kernel(admission, CudaReferenceBackend{}, copy_op{}, output, input);
   }
   auto preparation = detail::cuda_reference::prepare_scale(output, input, operation.function.factor);
   return detail::cuda_reference::admit_transform(

@@ -5,7 +5,7 @@ function(uni20_add_example target source)
   target_link_libraries(${target} PRIVATE ${ARGN})
 endfunction()
 
-uni20_add_example(task_accounting_example async/task_accounting_example.cpp uni20_async TBB::tbb)
+uni20_add_example(task_accounting_example async/task_accounting_example.cpp uni20_async uni20_tbb)
 add_test(NAME TaskAccountingExample COMMAND task_accounting_example)
 
 uni20_add_example(gmres_transfer_example krylov/gmres_transfer_example.cpp uni20_krylov)
@@ -48,7 +48,7 @@ endif()
 if(UNI20_HAS_MPLAPACK_MPREAL)
   uni20_add_example(mplapack_mpfr_example common/mplapack_mpfr_example.cpp uni20_linalg)
   add_test(NAME MplapackMpfrExample COMMAND mplapack_mpfr_example)
-  uni20_add_example(mplapack_precision_example async/mplapack_precision_example.cpp uni20_linalg uni20_async TBB::tbb)
+  uni20_add_example(mplapack_precision_example async/mplapack_precision_example.cpp uni20_linalg uni20_async uni20_tbb)
   add_test(NAME MplapackPrecisionExample COMMAND mplapack_precision_example)
 endif()
 
@@ -177,7 +177,7 @@ else()
 endif()
 
 uni20_add_example(spin_half_heisenberg_dmrg_example models/spin_half_heisenberg_dmrg_example.cpp uni20_models
-                  TBB::tbb)
+                  uni20_tbb)
 add_test(NAME SpinHalfHeisenbergDmrgExample COMMAND spin_half_heisenberg_dmrg_example --check)
 add_test(NAME SpinHalfHeisenbergDmrgComplexExample
          COMMAND spin_half_heisenberg_dmrg_example --scalar=complex --check)
@@ -363,7 +363,7 @@ uni20_add_example(async_tensor_matrix_product_example async/async_tensor_matrix_
                   uni20_linalg uni20_async)
 add_test(NAME AsyncTensorMatrixProductExample COMMAND async_tensor_matrix_product_example)
 uni20_add_example(async_tbb_matrix_product_batch_example async/async_tbb_matrix_product_batch_example.cpp fmt::fmt
-                  uni20_linalg uni20_async TBB::tbb)
+                  uni20_linalg uni20_async uni20_tbb)
 add_test(NAME AsyncTbbMatrixProductBatchExample
     COMMAND async_tbb_matrix_product_batch_example
         --size=16 --products=6 --threads=3 --backend=cpu --precision=fp64)
@@ -378,16 +378,16 @@ if(UNI20_HAS_FLOAT128)
           --size=12 --products=4 --threads=3 --backend=auto --precision=fp128)
 endif()
 uni20_add_example(async_tbb_reduction_example async/async_tbb_reduction_example.cpp fmt::fmt uni20_common uni20_async
-                  TBB::tbb)
-uni20_add_example(async_ad_stress_example async/async_ad_stress_example.cpp fmt::fmt uni20_common uni20_async TBB::tbb)
+                  uni20_tbb)
+uni20_add_example(async_ad_stress_example async/async_ad_stress_example.cpp fmt::fmt uni20_common uni20_async uni20_tbb)
 add_test(NAME AsyncAdStressExample.Smoke
     COMMAND async_ad_stress_example
         --threads=2 --iterations=1 --depth=3 --dead-branches=4 --failing-branches=1 --seed=1234)
-uni20_add_example(async_fib_example async/async_fib_example.cpp fmt::fmt uni20_common uni20_async TBB::tbb)
+uni20_add_example(async_fib_example async/async_fib_example.cpp fmt::fmt uni20_common uni20_async uni20_tbb)
 uni20_add_example(async_dag_debug_example async/async_dag_debug_example.cpp fmt::fmt uni20_common uni20_async)
 uni20_add_example(async_dag_gallery_example async/async_dag_gallery_example.cpp fmt::fmt uni20_common uni20_async)
 uni20_add_example(async_dag_deadlock_tbb_example async/async_dag_deadlock_tbb_example.cpp fmt::fmt uni20_common
-                  uni20_async TBB::tbb)
+                  uni20_async uni20_tbb)
 uni20_add_example(async_diagnostics_guide_example async/async_diagnostics_guide_example.cpp fmt::fmt uni20_common
                   uni20_async)
 uni20_add_example(async_coroutine_failure_example async/async_coroutine_failure_example.cpp fmt::fmt uni20_common

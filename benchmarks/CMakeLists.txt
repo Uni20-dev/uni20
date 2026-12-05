@@ -14,7 +14,7 @@ add_executable(uni20_benchmarks
 target_link_libraries(uni20_benchmarks
     PRIVATE uni20_common
             benchmark::benchmark
-            TBB::tbb
+            uni20_tbb
             uni20_async
             uni20_linalg
 )
@@ -32,7 +32,7 @@ if(TARGET uni20_backend_blas)
       benchmark_blas_gemm_batch.cpp
       benchmark_block_sector_batch.cpp
   )
-  target_link_libraries(uni20_blas_batch_benchmarks PRIVATE uni20_linalg uni20_symmetry uni20_async TBB::tbb benchmark::benchmark_main)
+  target_link_libraries(uni20_blas_batch_benchmarks PRIVATE uni20_linalg uni20_symmetry uni20_async uni20_tbb benchmark::benchmark_main)
 endif()
 
 add_subdirectory(task_accounting)
