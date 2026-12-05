@@ -576,7 +576,8 @@ KernelAttempt try_kernel(CudaReferenceBackend, transform_op<scale<Factor>> const
     auto const& src = input.data_descriptor();
     auto const& dst = output.data_descriptor();
     if (src && dst && src.buffer().device() != dst.buffer().device()) return KernelAttempt::incompatible_devices;
-    return try_kernel(CudaReferenceBackend{}, copy_op{}, output, input);
+    if constexpr (detail::cuda_reference::SupportedCopyMdspans<OutputMdspec, InputMdspec>)
+      return try_kernel(CudaReferenceBackend{}, copy_op{}, output, input);
   }
   auto preparation = detail::cuda_reference::prepare_scale(output, input, operation.function.factor);
   if (!kernel_attempt_succeeded(preparation.attempt)) return preparation.attempt;
