@@ -60,6 +60,35 @@ TEST(TiledPermutation, FloatingUnitRoundsIntegerInput)
   EXPECT_EQ(output, rounded);
 }
 
+TEST(TiledPermutation, WeightedArithmeticUsesLocalElementValues)
+{
+  struct Value
+  {
+      int n;
+      Value operator+(Value rhs) const { return {n + rhs.n}; }
+  };
+  struct Factor
+  {
+      int n;
+      bool operator==(Factor const&) const = default;
+      Value operator*(Value& element) const
+      {
+        element.n *= n;
+        return element;
+      }
+  };
+
+  Value const input{4};
+  Value output{0};
+  VectorSpan<Value const> src(&input, 1);
+  VectorSpan<Value> dst(&output, 1);
+  assign_transform(CpuTilingBackend{}, dst, scale{Factor{3}}, src);
+  EXPECT_EQ(output.n, 12);
+  transform_inplace(CpuTilingBackend{}, dst, axpby{Factor{2}, Factor{1}}, src);
+  EXPECT_EQ(output.n, 20);
+  EXPECT_EQ(input.n, 4);
+}
+
 TEST(TiledPermutation, AllocatorAwareAssignmentStaysOnCaller)
 {
   BatchCounter scheduler;

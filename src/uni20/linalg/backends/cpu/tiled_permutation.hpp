@@ -265,6 +265,7 @@ template <class Out, class In, class F> KernelAttempt scaled(Out& out, In& in, F
 {
   if constexpr (detail::UnitScaleIsCopy<typename In::value_type, F>)
     if (alpha == F{1}) return transform(Copy{}, out, in);
+  // scale evaluates overloaded multiplication on a mutable element copy.
   return transform<F>([&alpha](auto& dst, auto src) { dst = alpha * src; }, out, in);
 }
 } // namespace tiled_detail
@@ -363,6 +364,7 @@ KernelAttempt try_kernel(CpuTilingBackend, transform_inplace_op<axpby<F>> const&
   if (beta == F{1})
     return tiled_detail::transform<F>(
         [&alpha](auto& dst, auto src) {
+          // Evaluate the sum on local values as add_scaled does.
           auto current = dst;
           dst = current + alpha * src;
         },

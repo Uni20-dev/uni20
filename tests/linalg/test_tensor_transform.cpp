@@ -49,9 +49,9 @@ TEST(TensorTransformTest, CoefficientOperationsOwnDeducedLvalues)
   static_assert(std::same_as<decltype(update), axpby<float>>);
   alpha = 7;
   beta = 11;
-  EXPECT_FLOAT_EQ(multiply(4.f), 8.f);
-  EXPECT_FLOAT_EQ(add(1.f, 4.f), 9.f);
-  EXPECT_FLOAT_EQ(update(1.f, 4.f), 11.f);
+  EXPECT_EQ(multiply(4.f), 8.f);
+  EXPECT_EQ(add(1.f, 4.f), 9.f);
+  EXPECT_EQ(update(1.f, 4.f), 11.f);
 }
 
 struct affine_transform
