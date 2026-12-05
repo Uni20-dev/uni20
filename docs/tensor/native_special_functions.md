@@ -341,6 +341,9 @@ A larger output keeps its suffix. A negative final order or a short span throws
 
 For small arguments the implementation sums the positive defining series.
 For intermediate arguments it runs Miller's backward recurrence in ratios.
+Both scalar calls and sequence prefixes carry guard precision through the
+ratios, normalization and product. Binary32 uses binary64, the other native
+types use two significand words, and MPFR uses 80 extra bits.
 The identity $e^x=I_0(x)+2\sum_{k>0} I_k(x)$ normalizes the sequence without
 forming $e^x$. The ordinary function combines the binary exponent of its
 Miller product with the exponential factor before rounding to the final range.
@@ -351,9 +354,7 @@ exponentiation. Near its zero, it computes the distance from the saddle root
 using the integer order and 256 fractional bits of the root.
 
 For arguments above one, one Miller sweep covers the prefix that needs it.
-The binary32 sweep stores and accumulates its ratios in binary64. MPFR uses
-guard bits before rounding the entries to the requested precision. Beyond the
-Miller region, the sequence evaluates endpoints in blocks of up to 64 orders
+Beyond the Miller region, the sequence evaluates endpoints in blocks of up to 64 orders
 and applies the positive backward recurrence within each block. This bounds
 the number of recurrence steps contributing rounding error to each output.
 The scaling factor is common to all orders. [NIST DLMF recurrence](https://dlmf.nist.gov/10.29.E1).

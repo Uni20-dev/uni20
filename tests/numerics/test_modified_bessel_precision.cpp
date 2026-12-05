@@ -69,6 +69,22 @@ TEST(ModifiedBessel, Binary64SaddleExponent)
   EXPECT_NEAR(actual / reference, 1., 16 * numeric_limits<double>::epsilon());
 }
 
+TEST(ModifiedBessel, Binary64MillerScalarAndPrefix)
+{
+  // Independent 110-decimal-digit values at the exact binary64 input.
+  constexpr double x = 8192. / 5;
+  double const tolerance = 128 * numeric_limits<double>::epsilon();
+  EXPECT_NEAR(math::bessel_i(2048, x) / 1.43955035889224131381420186676677e205, 1., tolerance);
+  std::vector<double> out(2050);
+  math::bessel_i_scaled_sequence(2049, x, out);
+  EXPECT_NEAR(out[1566] / 5.42630606268137145301438800881017e-308, 1., tolerance);
+  // In units of the least subnormal these entries are 0.9821 and 0.4119.
+  EXPECT_EQ(out[1609], std::numeric_limits<double>::denorm_min());
+  EXPECT_EQ(out[1610], 0.);
+  EXPECT_EQ(math::bessel_i_scaled(1609, x), out[1609]);
+  EXPECT_EQ(math::bessel_i_scaled(1610, x), out[1610]);
+}
+
 TEST(ModifiedBessel, HighArgumentScaledSequence)
 {
   // For integer k, DLMF 10.32.3 gives the scaled Fourier integral of
@@ -141,6 +157,41 @@ mpreal i_series(unsigned n, mpreal const& x)
     if (next == sum) return sum;
     sum = std::move(next);
   }
+}
+
+template <Real R> void check_miller_cutoff(unsigned cutoff, R const& x, bool scaled, unsigned prefix_order)
+{
+  auto const p = precision_of(x);
+  auto const oracle_precision = Precision::bits(p.bit_count() + 256);
+  auto widen_input = [&](R const& v) {
+    if constexpr (has_runtime_precision_v<R>)
+      return v.at(oracle_precision);
+    else
+      return widen(v).at(oracle_precision);
+  };
+  auto high = widen_input(x);
+  auto scale = math::exp(-high);
+  auto epsilon = widen_input(numeric_limits<R>::epsilon(x));
+  auto check = [&](unsigned n, R const& actual, bool is_scaled) {
+    EXPECT_EQ(precision_of(actual), p);
+    auto expected = i_series(n, high);
+    if (is_scaled) expected *= scale;
+    auto error = math::abs(widen_input(actual) / expected - 1) / epsilon;
+    EXPECT_LE(error, 128) << "order=" << n << " bits=" << p.bit_count() << " scaled=" << is_scaled;
+  };
+  for (auto n : {cutoff - 1, cutoff, cutoff + 1})
+    check(n, scaled ? math::bessel_i_scaled(n, x) : math::bessel_i(n, x), scaled);
+  std::vector<R> out(cutoff + 2);
+  math::bessel_i_scaled_sequence(cutoff + 1, x, out);
+  check(prefix_order, out[prefix_order], true);
+}
+
+TEST(ModifiedBessel, ThousandBitMillerCutoff)
+{
+  auto const p = Precision::bits(1000);
+  auto log_argument = (1500 * math::log(mpreal(2, Precision::bits(1500)))).at(p);
+  for (auto const& x : {mpreal(512, p) / 25, log_argument})
+    check_miller_cutoff(8000, x, true, 8000);
 }
 } // namespace
 TEST(ModifiedBessel, ScaledSequenceAtMpfrExponentFloor)
@@ -218,6 +269,18 @@ UNI20_PRECISION_TEST(NumericalScalar, ModifiedBesselAccuracy)
           << "n=" << n << " x=" << argument << " scaled=" << scaled << " relative error=" << relative;
     }
   }
+  // Round each rational in the tested type before evaluating its reference.
+  if constexpr (C::kind == PrecisionKind::float32)
+    check_miller_cutoff(2048, C::real(4096) / 3, false, 300);
+  else if constexpr (C::kind == PrecisionKind::float64)
+    check_miller_cutoff(2048, C::real(8192) / 5, false, 1566);
+  else if constexpr (C::kind == PrecisionKind::float80)
+    check_miller_cutoff(2048, C::real(512) / 25, false, 1900);
+  else if constexpr (C::kind == PrecisionKind::float128)
+    check_miller_cutoff(2048, C::real(512) / 5, false, 1900);
+  else
+    check_miller_cutoff(2048, C::real(2048) / 25, true, 2048);
+
   if constexpr (!C::runtime && C::digits() >= 64)
   {
     // Both orders share an exactly representable x near the saddle root.

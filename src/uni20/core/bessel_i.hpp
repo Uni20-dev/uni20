@@ -207,12 +207,46 @@ template <Real R> bool use_large_argument(std::uint64_t n, R const& x)
   return x > R(2) * order * order && x > R(numeric_limits<R>::digits(x) + 8);
 }
 
-// Miller's recurrence in ratios. tail is (I_k + I_{k+1} + ...)/I_k.
-// At k=0 its normalized denominator is 2*tail-1. Store only requested ratios.
-template <Real R> R miller(std::uint64_t n, R const& x, bool scaled, std::span<R> sequence)
+// Split a guarded product without dropping its low word when the binary exponent changes.
+template <class W> auto miller_frexp(W const& value)
 {
-  R const one = scalar_at_precision<R>(1, precision_of(x));
-  auto const bits = numeric_limits<R>::digits(x) + 8;
+  if constexpr (Real<W>)
+    return math::frexp(value);
+  else
+  {
+    int exponent;
+    std::frexp(value.hi, &exponent);
+    return frexp_result<W>{value.scaled(-exponent), exponent};
+  }
+}
+
+// Miller's recurrence in ratios. tail is (I_k + I_{k+1} + ...)/I_k.
+// Ratios, normalization and the full product share guard precision. Rounding
+// a ratio to the output type at every order can accumulate a systematic error.
+template <class W, Real X, Real R>
+R miller_sweep(std::uint64_t n, X const& x, bool scaled, std::span<R> sequence, Precision output_precision)
+{
+  auto word = [](W const& v) -> decltype(auto) {
+    if constexpr (Real<W>)
+      return (v);
+    else
+      return v.rounded();
+  };
+  auto narrow = [output_precision](X const& v) { return scalar_at_precision<R>(v, output_precision); };
+  // MPFR entries can hold their own guarded ratios until consumed.
+  std::vector<W> storage;
+  std::span<W> ratios;
+  if constexpr (std::same_as<W, R>)
+    ratios = sequence;
+  else
+  {
+    storage.resize(sequence.size());
+    ratios = storage;
+  }
+
+  W const one = scalar_at_precision<X>(1, precision_of(x));
+  W const argument(x);
+  auto const bits = numeric_limits<X>::digits(x) + 8;
   // The generating function bounds the normalized positive-order tail by
   // exp(x*(cosh(s)-1)-m*s). Taking s=min(1,sqrt(bits/x)) gives this cutoff.
   auto const tail_order = static_cast<std::uint64_t>(
@@ -220,35 +254,45 @@ template <Real R> R miller(std::uint64_t n, R const& x, bool scaled, std::span<R
   // Leave the whole guard interval above the highest requested order too.
   // A cutoff adequate for the normalization can still corrupt tiny I_n/I_0.
   auto const start = n + tail_order + bits;
-  R ratio = R(0), tail = one, fraction = one;
+  W ratio = X(0), tail = one, fraction = one;
   std::int64_t exponent = 0;
   for (auto k = start; k > 0; --k)
   {
-    ratio = one / (R(2) * R(k) / x + ratio);
-    tail = math::fma(ratio, tail, one);
+    if constexpr (Real<W>)
+    {
+      ratio = one / (X(2 * k) / argument + ratio);
+      tail = math::fma(ratio, tail, one);
+    }
+    else
+    {
+      // The native Miller cutoff bounds x and k far below overflow.
+      // Multiplying through by x saves a two-word division here.
+      ratio = argument / (W(X(2 * k)) + argument * ratio);
+      tail = ratio * tail + one;
+    }
     if (k <= n)
     {
       if (!sequence.empty())
-        sequence[k] = ratio;
+        ratios[k] = ratio;
       else
       {
-        auto product = math::frexp(fraction * ratio);
+        auto product = miller_frexp(fraction * ratio);
         fraction = product.fraction;
         exponent += product.exponent;
       }
     }
   }
-  R const zero_order = one / (R(2) * tail - one);
+  W const zero_order = one / (W(X(2)) * tail - one);
   if (!sequence.empty())
   {
-    sequence[0] = zero_order;
+    sequence[0] = narrow(word(zero_order));
     fraction = zero_order;
     for (std::size_t k = 1; k < sequence.size(); ++k)
     {
-      auto product = math::frexp(fraction * sequence[k]);
+      auto product = miller_frexp(fraction * ratios[k]);
       fraction = product.fraction;
       exponent += product.exponent;
-      sequence[k] = math::ldexp(fraction, exponent);
+      sequence[k] = narrow(math::ldexp(word(fraction), exponent));
       if (sequence[k] == R(0))
       {
         std::fill(sequence.begin() + k + 1, sequence.end(), sequence[k]);
@@ -257,8 +301,19 @@ template <Real R> R miller(std::uint64_t n, R const& x, bool scaled, std::span<R
     }
     return sequence.back();
   }
-  fraction *= zero_order;
-  return scaled ? math::ldexp(fraction, exponent) : restore_exponential(fraction, exponent, x);
+  auto const significand = word(fraction * zero_order);
+  return narrow(scaled ? math::ldexp(significand, exponent) : restore_exponential(significand, exponent, x));
+}
+
+template <Real R> R miller(std::uint64_t n, R const& x, bool scaled, std::span<R> sequence)
+{
+  auto p = precision_of(x);
+  if constexpr (has_runtime_precision_v<R>)
+    return miller_sweep<R>(n, x.at(Precision::bits(p.bit_count() + 80)), scaled, sequence, p);
+  else if constexpr (std::same_as<R, float>)
+    return miller_sweep<double>(n, static_cast<double>(x), scaled, sequence, p);
+  else
+    return miller_sweep<guarded::two_word<R>>(n, x, scaled, sequence, p);
 }
 
 template <Real R> std::uint64_t miller_order_limit(R const& x)
@@ -355,23 +410,7 @@ template <Real R> void scaled_sequence(std::uint64_t n, R const& x, std::span<R>
   if (!use_large_argument(last, x))
   {
     auto prefix = out.first(last + 1);
-    if constexpr (std::same_as<R, float>)
-    {
-      std::vector<double> work(prefix.size());
-      miller<double>(last, x, true, work);
-      std::copy(work.begin(), work.end(), prefix.begin());
-    }
-    else if constexpr (has_runtime_precision_v<R>)
-    {
-      auto p = precision_of(x);
-      // Guard the normalization and accumulated products before rounding
-      // each entry back to the caller's working precision.
-      miller(last, x.at(Precision::bits(p.bit_count() + 80)), true, prefix);
-      for (R& entry : prefix)
-        entry = entry.at(p);
-    }
-    else
-      miller(last, x, true, prefix);
+    miller(last, x, true, prefix);
     first = prefix.size();
   }
   scaled_blocks(first, x, out);
