@@ -86,6 +86,12 @@ This includes copying the input when the reduction axis list is empty and
 filling each surviving slice with zero when a reduced extent is zero.
 An empty output needs no stream.
 
+For a partial `sum(input, axes...)`, one block computes each output element
+directly on the device. Threads traverse the reduced axes in a fixed order and
+combine component-wise Neumaier sums in `double` through a fixed tree. The
+kernel uses the strides of both views, including padded or permuted layouts
+and synthetic diagonals. It needs no intermediate tensor or device workspace.
+
 The same planner drives full `sum_host` for real and complex elements and
 `maximum_host` for real elements. The blocks combine their partials in a fixed
 order, and only the final reduction result is copied to host memory. The
