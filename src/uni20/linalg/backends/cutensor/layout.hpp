@@ -18,7 +18,8 @@ template <std::size_t Rank> struct Layout
     std::array<std::int32_t, Rank> modes{};
     std::uint32_t alignment{};
 
-    template <class Spec> bool lower(Spec const& spec)
+    // Return the view addressed by the native plan. Scalar mappings can start inside their storage span.
+    template <class Spec, class S> bool lower(Spec const& spec, cuda::CudaBufferView<S>& native_view)
     {
       if (!spec.mapping().is_unique()) return false;
       if constexpr (Rank > 0)
@@ -33,7 +34,12 @@ template <std::size_t Rank> struct Layout
       auto const& view = spec.data_descriptor();
       auto const offset = view.element_offset();
       uni20::detail::validate_cuda_mapping_range(spec.mapping().required_span_size(), offset, view.buffer().size());
-      auto const byte_offset = (view.buffer().allocation_offset() + offset) * sizeof(typename Spec::value_type);
+      if constexpr (Rank == 0)
+        native_view = view.offset_by(uni20::detail::mapping_origin(spec.mapping()));
+      else
+        native_view = view;
+      auto const byte_offset =
+          (view.buffer().allocation_offset() + native_view.element_offset()) * sizeof(typename Spec::value_type);
       alignment = std::gcd(CudaStorage::allocation_alignment, byte_offset);
       return true;
     }
