@@ -139,9 +139,18 @@ lower triangular input therefore also starts repeated squaring with an exact
 unit diagonal. The infinity-norms of the transposed fourth and sixth powers
 give the original powers' one-norms for choosing the number of squarings.
 
-Strongly graded, nearly triangular inputs fall outside this guarantee. Even
-one tiny nonzero entry above the diagonal of an otherwise lower triangular
-matrix can affect accuracy, as tracked in [issue #333](https://github.com/Uni20-dev/uni20/issues/333).
+For general degree-13 input, if the LU of the Padé denominator swaps rows,
+the algorithm also factors its transpose. If that factorization succeeds
+without swaps, it solves the transposed system and transposes the update back.
+The denominator and right-hand side commute in exact arithmetic. This choice
+can keep pivot-induced errors in small entries from growing during squaring.
+
+Binary64 host and CUDA regression cases cover graded bidiagonal chains with a
+nonzero corner, their transposes, and signed dense matrices with large lower
+entries and tiny upper entries. The exact unit-diagonal property above applies
+to strictly triangular input. Dense rank-one cancellation and strongly graded
+tridiagonal matrices with reciprocal off-diagonals remain outside the accuracy
+guarantee. See the [measurements and scope decision](https://github.com/Uni20-dev/uni20/issues/333).
 
 GEMM, matrix norms and the LU solve dispatch in the input memory domain.
 With cuSOLVER enabled, CUDA accepts strided device matrices with matching
@@ -150,7 +159,7 @@ on the same device. CUDA matrix exponentiation requires synchronous dispatch.
 An Async CUDA exponential reports `requires synchronous dispatch` on its output
 before allocating workspace or acquiring a stream. The host Async path accepts
 immediate or Async time. A real matrix with complex time requires complex input
-storage on CUDA. Work matrices stay on that device. Norms and LU status are
+storage on CUDA. Work matrices stay on that device. Norms, LU status and the degree-13 pivot sequences are
 read on the host for control flow.
 
 CUDA uses the general Padé algorithm for all matrix orders. At very large norms,

@@ -32,6 +32,8 @@ enum class PrecisionProbe
   MathConstantsAccuracy,
   LogGammaAccuracy,
   BesselAccuracy,
+  ModifiedBesselIdentities,
+  ModifiedBesselAccuracy,
   MpfrSpecialIdentities,
   MpfrSpecialAccuracy,
   MpfrExtensionsStableArithmetic,
@@ -144,6 +146,8 @@ inline constexpr std::array precision_probes{
     ProbeDescription{"NumericalScalar", "MathConstantsAccuracy", "scalar_constants"},
     ProbeDescription{"NumericalScalar", "LogGammaAccuracy", "scalar_math"},
     ProbeDescription{"NumericalScalar", "BesselAccuracy", "scalar_math"},
+    ProbeDescription{"NumericalScalar", "ModifiedBesselIdentities", "scalar_math"},
+    ProbeDescription{"NumericalScalar", "ModifiedBesselAccuracy", "scalar_math"},
     ProbeDescription{"NumericalScalar", "MpfrSpecialIdentities", "scalar_math"},
     ProbeDescription{"NumericalScalar", "MpfrSpecialAccuracy", "scalar_math"},
     ProbeDescription{"NumericalScalar", "MpfrExtensionsStableArithmetic", "scalar_math"},
@@ -302,7 +306,7 @@ template <class C> constexpr ProbeCoverage probe_coverage(PrecisionProbe probe)
           probe == FusedArithmeticRoundsOnce || probe == UtilitiesBoundarySemantics ||
           probe == UtilityAccuracyImprovesWithPrecision)
         return {"not_applicable", "elementary and utility expansion covers real scalars"};
-    if (probe == FiniteQuadratureIdentities || probe == FiniteQuadratureAccuracy ||
+    if (probe == ModifiedBesselIdentities || probe == ModifiedBesselAccuracy || probe == FiniteQuadratureIdentities || probe == FiniteQuadratureAccuracy ||
         probe == FiniteQuadratureSampleReuse || probe == AiryIdentities || probe == AiryAccuracy ||
         probe == UpperGammaIdentities || probe == UpperGammaAccuracy || probe == ZetaIdentities ||
         probe == ZetaAccuracy || probe == ExpintIdentities || probe == ExpintAccuracy || probe == DilogIdentities ||
@@ -416,6 +420,7 @@ template <class C> constexpr ProbeCoverage probe_coverage(PrecisionProbe probe)
       case ExponentialExtensionAccuracy:
       case ExponentialExtensionPortableAccuracy:
       case LogGammaAccuracy:
+      case ModifiedBesselAccuracy:
       case BesselAccuracy:
       case UtilityAccuracyImprovesWithPrecision:
       case ElementaryAccuracyImprovesWithPrecision:

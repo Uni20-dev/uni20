@@ -59,7 +59,9 @@ the CUDA copy kernel preserves signed zero, signaling NaN payloads and
 both components of complex values.
 
 For real and complex tensors, cuTENSOR can fuse scaling with a change in axis
-order when the coefficient type matches the element type. It uses
+order when the input has a raw CUDA pointer accessor and the coefficient type
+matches the element type. A conjugated input uses the CUDA reference kernel,
+which conjugates each load before applying the coefficients. cuTENSOR uses
 `cutensorPermute` for overwrite and `cutensorElementwiseBinaryExecute` for
 accumulation. The tiled kernel handles real-typed factors on complex tensors
 componentwise. It also handles a zero input factor, so the product still

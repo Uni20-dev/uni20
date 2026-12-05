@@ -78,6 +78,15 @@ template <MutableRankedStridedMdspanLike<2> Matrix, class SaveR> KernelAttempt f
   return KernelAttempt::success;
 }
 
+template <class Q, class R, class Matrix> void check_qr_shapes(Q const& q, R const& r, Matrix const& matrix_work)
+{
+  auto const rank_size = static_cast<std::size_t>(std::min(matrix_work.extent(0), matrix_work.extent(1)));
+  CHECK_EQUAL(q.extent(0), matrix_work.extent(0));
+  CHECK_EQUAL(static_cast<std::size_t>(q.extent(1)), rank_size);
+  CHECK_EQUAL(static_cast<std::size_t>(r.extent(0)), rank_size);
+  CHECK_EQUAL(r.extent(1), matrix_work.extent(1));
+}
+
 template <uni20::MutableRankedMdspanLike<2> QMdspan, uni20::MutableRankedMdspanLike<2> RMdspan,
           uni20::MutableRankedStridedMdspanLike<2> MatrixMdspan>
 KernelAttempt try_qr(QMdspan& q, RMdspan& r, MatrixMdspan& matrix_work)
@@ -90,10 +99,7 @@ KernelAttempt try_qr(QMdspan& q, RMdspan& r, MatrixMdspan& matrix_work)
   std::size_t const rows_size = static_cast<std::size_t>(matrix_work.extent(0));
   std::size_t const cols_size = static_cast<std::size_t>(matrix_work.extent(1));
   std::size_t const rank_size = std::min(rows_size, cols_size);
-  CHECK_EQUAL(q.extent(0), matrix_work.extent(0));
-  CHECK_EQUAL(static_cast<std::size_t>(q.extent(1)), rank_size);
-  CHECK_EQUAL(static_cast<std::size_t>(r.extent(0)), rank_size);
-  CHECK_EQUAL(r.extent(1), matrix_work.extent(1));
+  check_qr_shapes(q, r, matrix_work);
 
   auto const attempt = form_q(matrix_work, [&] {
     for (std::size_t row = 0; row < rank_size; ++row)

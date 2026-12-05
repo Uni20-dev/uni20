@@ -160,6 +160,11 @@ concrete `mdspec` class when a structural constraint is sufficient.
 2. an unresolved structural model exposing mdspan metadata plus
    `data_descriptor_type` and `data_descriptor()`.
 
+Both forms expose `S::static_extent(axis)` as a constant expression for every
+valid axis, just as `std::mdspan` does. It returns the fixed extent or
+`uni20::dynamic_extent`, matching `S::extents_type::static_extent(axis)`.
+A rank-zero descriptor has the observer and no valid axis to query.
+
 Both forms derive `offset_type` from their mapping. Import a supported standard mdspan with
 `uni20::mdspan{view}` before passing it to a Uni20 operation.
 

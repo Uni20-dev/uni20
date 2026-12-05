@@ -114,6 +114,8 @@ template <uni20::Real Scalar> struct NonsymmetricEigenParams
     bool compute_eigenvectors = true;
     RealNonsymmetricPolicy real_policy = RealNonsymmetricPolicy::RequireRealEigenpairs;
     KrylovDiagnosticsLevel diagnostics = KrylovDiagnosticsLevel::None;
+    /// \brief Test wanted Ritz residuals during expansion of a restarted cycle.
+    bool early_convergence_check = false;
 };
 
 /// \brief Optional diagnostic state for nonsymmetric Arnoldi solves.
@@ -176,6 +178,8 @@ template <uni20::Real Scalar> struct SymmetricEigenParams
     SpectrumPart spectrum = SpectrumPart::LargestMagnitude;
     bool compute_eigenvectors = true;
     KrylovDiagnosticsLevel diagnostics = KrylovDiagnosticsLevel::None;
+    /// \brief Test wanted Ritz residuals during expansion of a restarted cycle.
+    bool early_convergence_check = false;
 };
 
 /// \brief Return the default symmetric/Hermitian Krylov subspace dimension.

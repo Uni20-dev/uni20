@@ -89,6 +89,8 @@ template <class R> struct relative_inverse_sqrt
 
 namespace detail
 {
+template <class F> concept CoefficientValue = std::is_object_v<F> && std::same_as<F, std::remove_cvref_t<F>>;
+
 template <class Element, class Factor>
 concept UnitScaleIsCopy =
     (std::floating_point<Element> || std::same_as<Element, cfloat> || std::same_as<Element, cdouble>) &&
@@ -99,7 +101,7 @@ concept UnitScaleIsCopy =
 /// \details The factor is part of the operation payload carried through
 ///          dispatch. Precompiled backends explicitly register supported
 ///          factor and element-type combinations.
-template <class Factor> struct scale
+template <detail::CoefficientValue Factor> struct scale
 {
     Factor factor;
 
@@ -117,7 +119,7 @@ template <class Factor> scale(Factor) -> scale<std::decay_t<Factor>>;
 /// \brief Add one retained scalar multiple to an existing element value.
 /// \details The first argument is the existing output value and the second is
 ///          the input value, giving `output + factor * input`.
-template <class Factor> struct add_scaled
+template <detail::CoefficientValue Factor> struct add_scaled
 {
     Factor factor;
 
@@ -134,7 +136,7 @@ template <class Factor> add_scaled(Factor) -> add_scaled<std::decay_t<Factor>>;
 
 /// \brief Form alpha * input + beta * output in an elementwise update.
 /// \details A zero beta in transform_inplace overwrites the destination without reading it.
-template <class Factor> struct axpby
+template <detail::CoefficientValue Factor> struct axpby
 {
     Factor alpha;
     Factor beta;

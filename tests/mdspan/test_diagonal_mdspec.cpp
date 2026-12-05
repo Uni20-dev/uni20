@@ -1,3 +1,4 @@
+#include <uni20/mdspan/conjugate_accessor.hpp>
 #include <uni20/mdspan/diagonal_accessor.hpp>
 #include <uni20/mdspan/diagonal_view.hpp>
 
@@ -60,6 +61,25 @@ TEST(DiagonalMdspecTest, PresentsStridedComponentsAsAFullLogicalTensor)
   static_assert(std::same_as<decltype(const_components)::layout_type, layout_signed_stride>);
   static_assert(!MutableMdspecLike<decltype(const_components)>);
   EXPECT_DOUBLE_EQ(const_components[1], 25.0);
+}
+
+TEST(DiagonalMdspecTest, ConjugationPreservesReversedComponentMapping)
+{
+  using S = complex<double>;
+  using Shape = extents<int, 2>;
+  layout_signed_stride::mapping<Shape> mapping{Shape{}, std::array{-2}};
+  std::array<S, 3> storage{S(1, 2), S{}, S(3, 4)};
+  mdspan<S, Shape, layout_signed_stride> stored{storage.data(), mapping};
+  auto diagonal = make_diagonal_mdspan(extents<int, 2, 3>{}, stored);
+
+  auto components = diagonal_components(conj(diagonal));
+  static_assert(!MutableMdspanLike<decltype(components)>);
+  static_assert(HostAccessibleAccessor<decltype(components)::accessor_type>);
+  static_assert(!CudaAccessibleAccessor<decltype(components)::accessor_type>);
+  EXPECT_EQ(components.data_handle(), storage.data());
+  EXPECT_EQ(components.stride(0), -2);
+  EXPECT_EQ(components[0], S(3, -4));
+  EXPECT_EQ(components[1], S(1, -2));
 }
 
 TEST(DiagonalMdspecTest, RejectsTheWrongNumberOfComponents)

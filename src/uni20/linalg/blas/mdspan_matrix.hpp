@@ -239,8 +239,8 @@ constexpr MatrixTransform storage_transform(MdspanMatrixStage<Scalar, Handle> co
 
 /// \brief Return the provider-ready writable operand for a staged mdspan matrix.
 template <class Scalar, class Handle>
-constexpr auto blas_writable_matrix(MdspanMatrixStage<Scalar, Handle> const& stage)
-    -> BlasWritableMatrix<Scalar, Handle>
+constexpr auto
+blas_writable_matrix(MdspanMatrixStage<Scalar, Handle> const& stage) -> BlasWritableMatrix<Scalar, Handle>
 {
   if (stage.unit_stride_axis == 0)
   {
@@ -252,8 +252,8 @@ constexpr auto blas_writable_matrix(MdspanMatrixStage<Scalar, Handle> const& sta
 
 /// \brief Return the provider-ready readable operand for a staged mdspan matrix.
 template <class Scalar, class Handle>
-constexpr auto blas_readable_matrix(MdspanMatrixStage<Scalar, Handle> const& stage)
-    -> BlasReadableMatrix<Scalar, Handle>
+constexpr auto
+blas_readable_matrix(MdspanMatrixStage<Scalar, Handle> const& stage) -> BlasReadableMatrix<Scalar, Handle>
 {
   MatrixTransform transform = storage_transform(stage);
   if (stage.needs_conjugation)
@@ -272,8 +272,9 @@ constexpr auto blas_readable_matrix(MdspanMatrixStage<Scalar, Handle> const& sta
 /// \brief Try to lower a mutable mdspan directly to a writable provider operand.
 template <class Mdspan>
   requires detail::blas_writable_mdspan<Mdspan, 2>
-auto try_blas_writable_matrix(Mdspan const& span) -> std::optional<
-    BlasWritableMatrix<std::remove_cv_t<typename Mdspan::element_type>, typename Mdspan::data_handle_type>>
+auto try_blas_writable_matrix(Mdspan const& span)
+    -> std::optional<
+        BlasWritableMatrix<std::remove_cv_t<typename Mdspan::element_type>, typename Mdspan::data_handle_type>>
 {
   auto stage = try_mdspan_matrix_stage(span);
   if (!stage)
@@ -286,8 +287,9 @@ auto try_blas_writable_matrix(Mdspan const& span) -> std::optional<
 /// \brief Try to lower an mdspan directly to a readable provider operand.
 template <class Mdspan>
   requires detail::blas_readable_mdspan<Mdspan, 2>
-auto try_blas_readable_matrix(Mdspan const& span) -> std::optional<
-    BlasReadableMatrix<std::remove_cv_t<typename Mdspan::element_type>, typename Mdspan::data_handle_type>>
+auto try_blas_readable_matrix(Mdspan const& span)
+    -> std::optional<
+        BlasReadableMatrix<std::remove_cv_t<typename Mdspan::element_type>, typename Mdspan::data_handle_type>>
 {
   auto stage = try_mdspan_matrix_stage(span);
   if (!stage)
@@ -297,12 +299,11 @@ auto try_blas_readable_matrix(Mdspan const& span) -> std::optional<
   return blas_readable_matrix(*stage);
 }
 
-/// \brief Try to lower an mdspan to the strict column-major shape expected by LAPACK.
-template <detail::lapack_writable_mdspan Mdspan>
-auto try_lapack_writable_matrix(Mdspan const& span) -> std::optional<
-    BlasWritableMatrix<std::remove_cv_t<typename Mdspan::element_type>, typename Mdspan::data_handle_type>>
+/// \brief Check LAPACK column-major layout using descriptor metadata before acquiring a handle.
+template <uni20::RankedStridedMdspecLike<2> Matrix>
+auto try_lapack_matrix_metadata(Matrix const& span) -> std::optional<MdspanMatrixMetadata>
 {
-  auto stage = try_mdspan_matrix_stage(span);
+  auto stage = try_mdspan_matrix_metadata(span);
   if (!stage || stage->needs_conjugation)
   {
     return std::nullopt;
@@ -316,7 +317,18 @@ auto try_lapack_writable_matrix(Mdspan const& span) -> std::optional<
     stage->unit_stride_axis = 0;
     stage->nonunit_stride = detail::minimum_leading_dimension(stage->extent0);
   }
-  return blas_writable_matrix(*stage);
+  return stage;
+}
+
+/// \brief Try to lower an mdspan to the strict column-major shape expected by LAPACK.
+template <detail::lapack_writable_mdspan Mdspan>
+auto try_lapack_writable_matrix(Mdspan const& span)
+    -> std::optional<
+        BlasWritableMatrix<std::remove_cv_t<typename Mdspan::element_type>, typename Mdspan::data_handle_type>>
+{
+  auto metadata = try_lapack_matrix_metadata(span);
+  if (!metadata) return std::nullopt;
+  return blas_writable_matrix(detail::make_mdspan_matrix_stage(span, *metadata));
 }
 
 } // namespace uni20::linalg::blas

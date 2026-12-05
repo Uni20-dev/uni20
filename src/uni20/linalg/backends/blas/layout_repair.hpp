@@ -49,24 +49,13 @@ template <class C, class A, class B, class S> auto gemm_repair_operands(C const&
                     repair_operand(b, true, false)};
 }
 
-template <class Matrix> auto compact_metadata(Matrix const& matrix)
-{
-  using Scalar = typename Matrix::value_type;
-  using Probe =
-      mdspec<Scalar, layout_repair::ScratchExtents<Matrix>, layout_left, default_accessor<Scalar>, std::nullptr_t>;
-  return blas::try_mdspan_matrix_metadata(Probe(nullptr, layout_repair::compact_mapping(matrix), {}));
-}
-
 template <class Matrix>
 KernelAttempt prepare_repair_operand(RepairOperand& operand, Matrix const& matrix, std::size_t& remaining)
 {
   if (!operand.staged()) return KernelAttempt::success;
-  if (!matrix.mapping().is_unique()) return KernelAttempt::unsupported_layout;
-  if (!::uni20::blas::is_valid_blas_int(::uni20::blas::try_blas_int(matrix.extent(0))) ||
-      !::uni20::blas::is_valid_blas_int(::uni20::blas::try_blas_int(matrix.extent(1))))
-    return KernelAttempt::unsupported_shape;
-  if (!layout_repair::charge(matrix, remaining)) return KernelAttempt::scratch_limit_exceeded;
-  operand.metadata = compact_metadata(matrix);
+  auto const admission = layout_repair::admit_matrix(matrix, remaining);
+  if (admission != KernelAttempt::success) return admission;
+  operand.metadata = blas::try_mdspan_matrix_metadata(layout_repair::compact_descriptor(matrix));
   return KernelAttempt::success;
 }
 

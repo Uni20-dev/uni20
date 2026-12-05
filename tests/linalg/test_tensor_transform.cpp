@@ -13,10 +13,46 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace
 {
+
+template <template <class> class Operation, class F>
+concept CanNameCoefficientOperation = requires { typename Operation<F>; };
+
+template <template <class> class Operation>
+constexpr bool requires_value_coefficient =
+    CanNameCoefficientOperation<Operation, float> && !CanNameCoefficientOperation<Operation, float const> &&
+    !CanNameCoefficientOperation<Operation, float volatile> && !CanNameCoefficientOperation<Operation, float&> &&
+    !CanNameCoefficientOperation<Operation, float const&> && !CanNameCoefficientOperation<Operation, float&&>;
+
+static_assert(requires_value_coefficient<uni20::linalg::scale>);
+static_assert(requires_value_coefficient<uni20::linalg::add_scaled>);
+static_assert(requires_value_coefficient<uni20::linalg::axpby>);
+
+TEST(TensorTransformTest, CoefficientOperationsOwnDeducedLvalues)
+{
+  using namespace uni20::linalg;
+  float alpha = 2, beta = 3;
+  auto const& const_alpha = std::as_const(alpha);
+  auto const& const_beta = std::as_const(beta);
+  auto multiply = scale{alpha};
+  auto add = add_scaled{const_alpha};
+  auto update = axpby{alpha, const_beta};
+  static_assert(std::same_as<decltype(multiply), decltype(scale{const_alpha})>);
+  static_assert(std::same_as<decltype(add), decltype(add_scaled{alpha})>);
+  static_assert(std::same_as<decltype(update), decltype(axpby{const_alpha, beta})>);
+  static_assert(std::same_as<decltype(multiply), scale<float>>);
+  static_assert(std::same_as<decltype(add), add_scaled<float>>);
+  static_assert(std::same_as<decltype(update), axpby<float>>);
+  alpha = 7;
+  beta = 11;
+  EXPECT_EQ(multiply(4.f), 8.f);
+  EXPECT_EQ(add(1.f, 4.f), 9.f);
+  EXPECT_EQ(update(1.f, 4.f), 11.f);
+}
 
 struct affine_transform
 {

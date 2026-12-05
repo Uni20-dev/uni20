@@ -113,7 +113,7 @@ auto try_make_kernel_task(CudaReferenceBackend, sum_reduction_op<N, N> const& op
   }
 }
 
-/// \brief Await a stream for an identity copy or a partial sum over an empty dimension.
+/// \brief Await a stream for an identity copy or a partial sum with device output.
 template <class O, class A, std::size_t N, std::size_t K>
   requires(K < N)
 auto try_make_kernel_task(CudaReferenceBackend backend, sum_reduction_op<N, K> const& op, O& out, A& in)
@@ -123,7 +123,7 @@ auto try_make_kernel_task(CudaReferenceBackend backend, sum_reduction_op<N, K> c
   if constexpr (K == 0)
     return try_make_kernel_task(backend, copy_op{}, out, in);
   else
-    return ref::reference_task(ref::prepare_partial_sum_fill(op, out, in));
+    return ref::reference_task(ref::prepare_partial_sum(op, out, in));
 }
 
 template <MutableRankedMdspecLike<0> O, class A>

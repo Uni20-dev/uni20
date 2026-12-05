@@ -368,7 +368,7 @@ contracts described later in this guide.
 | `to_host`, `to_device` | Materialize at an explicit pageable-host or CUDA placement boundary. | Returns an owning canonical-layout Tensor in the requested domain. | Implemented for Async input. `to_device` requires explicit device resources or an enrolled device; pageable transfer blocks only its scheduled task. |
 | `conjugate_inplace(x)` | Eager element mutation. CPU accessors are evaluated directly; positive-strided CUDA `cfloat` and `cdouble` storage uses the CUDA reference elementwise executor. Real and integer values return as a no-op. | Reuses existing storage and takes one exclusive execution-domain access when work is required. | Implemented through one writer epoch. |
 | `sum(input)` | Full reduction returning a same-element-type `ScalarTensor`. | Allocates a rank-zero result in the selected storage domain; an explicit scalar output is also supported. | Implemented; returns `Async<ScalarTensor>` or writes an explicit async scalar output. |
-| `sum(input, axes...)` | Remove one or more runtime-selected axes; negative axes are accepted. | Allocates rank `R - sizeof...(axes)`, preserves canonical input layout, and retains surviving-axis order. cuTENSOR accepts device-resident inputs and outputs. Explicit outputs may resize. | Implemented; returns an async storage-preserving result or writes an explicit async output. |
+| `sum(input, axes...)` | Remove one or more runtime-selected axes; negative axes are accepted. | Allocates rank `R - sizeof...(axes)`, preserves canonical input layout, and retains surviving-axis order. CUDA reference and cuTENSOR both accept positive-strided device inputs and outputs. Explicit outputs may resize. | Implemented; returns an async storage-preserving result or writes an explicit async output. |
 | `sum_host(input)` | Full sum returning a C++ scalar. | The CPU path writes the scalar directly. CUDA supports `float`, `double`, `cfloat`, and `cdouble` with a positive-strided pointer mapping. It uses component-wise Neumaier summation in `double` throughout a fixed reduction tree and transfers a single result. | Returns `Async<Element>`. CUDA submission requires a CUDA-aware scheduler for the input device. |
 | `maximum_host(input)` | Largest signed real entry as a C++ scalar. Requires a nonempty input. NaNs propagate. | CPU and deterministic CUDA reduction. CUDA supports positive-strided `float` and `double` with the default pointer accessor. | Synchronous API. |
 | `diagonal_view<A, B, ...>(input)` | Borrow a dense view with one shared index per axis pair, up to the smaller extent. | Preserves the source storage and accessor. See [Trace As A Dense Reduction Primitive](../linalg/trace_reduction.md). | Synchronous tensor view. |
@@ -438,8 +438,14 @@ CUDA matrix transforms with a raw pointer accessor can combine a compact
 forward-strided matrices. The reference backend registers negate, square,
 reciprocal, add, subtract, multiply and divide on these layouts.
 
-Scaled assignments and weighted updates on CUDA use one coefficient type for
-both factors, either the element type or its real component type.
+The elementwise operations `scale<Factor>`, `add_scaled<Factor>`, and
+`axpby<Factor>` own their coefficients. `Factor` must be an unqualified value
+type. Constructing an operation from a mutable or const lvalue deduces the
+unqualified type and copies its value into the operation. Move-only coefficients
+can be moved into an operation when the selected backend supports their arithmetic.
+
+On CUDA, the coefficient type is either the element type or its real component
+type. Both coefficients of `axpby` have the same type.
 
 ```cpp
 auto a = permute<1, 0>(input);
@@ -449,10 +455,15 @@ transform_inplace(out, linalg::axpby{alpha, beta}, a);
 ```
 
 The last form computes `alpha * a + beta * out`. With zero beta it overwrites
-the destination without reading its elements. With unit alpha as well, a
-same-type CUDA assignment copies the element bytes. On one device,
+the destination without reading its elements. On CUDA, unit scale and unit-alpha,
+zero-beta `axpby` copy a raw input bit for bit. For a conjugated input they
+preserve the real component and negate the imaginary component, including the
+sign of zero. Rank-zero views copy the element at each mapping’s logical origin.
+On one device,
 `CudaTilingBackend` handles raw affine views, including reversed strides.
-With unit beta, `axpby` and `add_scaled` add directly to the destination.
+The `add_scaled` callable returns `out + alpha * input`. The tiled host
+kernel evaluates `out += alpha * input` for both `add_scaled` and unit-beta
+`axpby`, reading the input by const reference.
 Real-typed factors on complex tensors scale the two components independently. When the coefficient and element types match and the axis order
 changes, cuTENSOR can fuse scaling with permutation for both real and complex tensors.
 

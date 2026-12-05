@@ -40,6 +40,13 @@ template <> struct LayoutRepair<BlasBackend>
     friend constexpr bool operator==(LayoutRepair const&, LayoutRepair const&) = default;
 };
 
+template <> struct LayoutRepair<LapackBackend>
+{
+    static constexpr std::string_view name = "layout_repair_lapack";
+    std::size_t scratch_limit_bytes = 256u * 1024u * 1024u;
+    friend constexpr bool operator==(LayoutRepair const&, LayoutRepair const&) = default;
+};
+
 /// \brief Backend value for cuBLAS dense linalg kernels.
 struct CublasBackend
 {

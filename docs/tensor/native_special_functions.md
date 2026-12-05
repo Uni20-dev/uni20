@@ -1,7 +1,8 @@
 # Native special functions and constants
 
 `<uni20/core/math.hpp>` exposes `math::beta`, `math::zeta`, `math::expint`,
-`math::upper_gamma`, `math::airy_ai`, `math::lgamma`, `math::lgamma_sign`, `math::bessel_j`, and `math::bessel_y`
+`math::upper_gamma`, `math::airy_ai`, `math::lgamma`, `math::lgamma_sign`, `math::bessel_j`, `math::bessel_y`,
+`math::bessel_i`, `math::bessel_i_scaled`, and `math::bessel_i_scaled_sequence`
 for native real types when a suitable provider or Uni20 implementation is
 available. These paths add no library dependency and do not use Boost or
 MPFR to evaluate native arguments.
@@ -318,6 +319,50 @@ The MPFR specializations remain precision-aware descriptors, including
 approximate operand. Integral and complex constant types are
 not provided. Constants are validated against wider MPFR values in the shared
 precision matrix, including binary128 where configured.
+
+## Modified Bessel functions of integer order
+
+`math::bessel_i(n, x)` evaluates $I_n(x)$ and `math::bessel_i_scaled(n, x)`
+evaluates $e^{-|x|} I_n(x)$. Both accept a checked signed-64-bit integer order.
+Negative orders give the same value as their magnitude. At a negative
+argument, odd orders change sign. At zero the zeroth order is one and higher
+orders are zero, with negative zero preserved for odd orders. NaN propagates.
+At either infinity the magnitude is infinite for the ordinary function and
+zero for the scaled function.
+
+```cpp
+std::array<double, 33> weights;
+uni20::math::bessel_i_scaled_sequence(32, 10000.0, weights);
+```
+
+The sequence fills orders zero through the nonnegative final order, inclusive.
+A larger output keeps its suffix. A negative final order or a short span throws
+`std::invalid_argument`.
+
+For small arguments the implementation sums the positive defining series.
+For intermediate arguments it runs Miller's backward recurrence in ratios.
+Both scalar calls and sequence prefixes carry guard precision through the
+ratios, normalization and product. Binary32 uses binary64, the other native
+types use two significand words, and MPFR uses 80 extra bits.
+The identity $e^x=I_0(x)+2\sum_{k>0} I_k(x)$ normalizes the sequence without
+forming $e^x$. The ordinary function combines the binary exponent of its
+Miller product with the exponential factor before rounding to the final range.
+Fixed-order large-argument and uniform large-order expansions keep scalar
+evaluation practical for large arguments and 64-bit orders. The native
+large-order path carries the saddle exponent in two words through
+exponentiation. Near its zero, it computes the distance from the saddle root
+using the integer order and 256 fractional bits of the root.
+
+For arguments above one, one Miller sweep covers the prefix that needs it.
+Beyond the Miller region, the sequence evaluates endpoints in blocks of up to 64 orders
+and applies the positive backward recurrence within each block. This bounds
+the number of recurrence steps contributing rounding error to each output.
+The scaling factor is common to all orders. [NIST DLMF recurrence](https://dlmf.nist.gov/10.29.E1).
+
+[NIST DLMF defining series](https://dlmf.nist.gov/10.25.E2),
+[normalization](https://dlmf.nist.gov/10.35.E2),
+[large argument](https://dlmf.nist.gov/10.40.E1) and
+[large order](https://dlmf.nist.gov/10.41.E3).
 
 ## Log-Gamma and Bessel providers
 

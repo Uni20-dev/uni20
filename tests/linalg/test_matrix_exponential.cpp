@@ -135,6 +135,70 @@ template <class Evaluate> void check_unprescaled_lower_triangular(Evaluate evalu
   EXPECT_EQ((result[6, 6]), std::nextafter(1., 0.));
 }
 
+template <class Evaluate> void check_graded_exponentials(Evaluate evaluate)
+{
+  for (auto [n, c] : {std::pair{5, 1e6}, {5, 1e9}, {10, 1e9}, {20, 1e12}})
+    for (bool transpose : {false, true})
+    {
+      SCOPED_TRACE(::testing::Message() << "n=" << n << " c=" << c << " transposed=" << transpose);
+      DenseMatrix<double> a(n, n);
+      auto next = [&](int j) { return (j + (transpose ? n - 1 : 1)) % n; };
+      for (int j = 0; j < n; ++j)
+        a[next(j), j] = (transpose ? j == 0 : j == n - 1) ? 1e-300 : c;
+      auto exp = evaluate(a);
+      // Each column follows a single path. Every full turn contributes an
+      // additional factor 1e-300*c^(n-1) <= 1e-72 before factorial division.
+      for (int j = 0; j < n; ++j)
+      {
+        int i = j;
+        double expected = 1.;
+        for (int k = 0; k < n; ++k)
+        {
+          EXPECT_NEAR((exp[i, j] / expected), 1., 1e-12) << "entry " << i << ", " << j;
+          expected *= a[next(i), i] / (k + 1);
+          i = next(i);
+        }
+      }
+    }
+
+  // MPFR scaled Taylor references agree at 110 and 220 decimal digits.
+  // Retain the tiny upper entries as well as the large signed lower entries.
+  for (bool transpose : {false, true})
+  {
+    DenseMatrix<double> a(8, 8);
+    for (int i = 0; i < 8; ++i)
+      for (int j = 0; j < 8; ++j)
+      {
+        auto& value = a[transpose ? j : i, transpose ? i : j];
+        if (i == j) value = i / 8. - 0.5;
+        if (i > j) value = ((i + j / 2) % 2 ? -1. : 1.) * (1 + (i + 2 * j) % 5) * 2.5e5;
+        if (i < j) value = (j % 2 ? -1. : 1.) * (1 + (i + j) % 3) * 1e-90;
+      }
+    auto out = evaluate(a);
+    EXPECT_NEAR((out[0, 0] / 0.60653065971263342), 1., 1e-11);
+    EXPECT_NEAR((out[transpose ? 7 : 0, transpose ? 0 : 7] / -1.9393388683555838e-90), 1., 1e-11);
+    EXPECT_NEAR((out[transpose ? 0 : 7, transpose ? 7 : 0] / -1.3714285346443841e37), 1., 1e-11);
+  }
+
+  // Both orientations pivot on this diagonal similarity of a bounded matrix.
+  // An unconditional right solve loses more than 0.5% in the dominant entry.
+  DenseMatrix<double> dense(8, 8);
+  constexpr std::array<int, 8> order{2, 7, 0, 4, 6, 1, 5, 3};
+  for (int i = 0; i < 8; ++i)
+    for (int j = 0; j < 8; ++j)
+    {
+      double value = ((3 * i + 5 * j + 2 * i * j) % 11 - 5 + (i == j ? i + 1 : 0)) / 16.;
+      dense[i, j] = std::ldexp(value, 16 * (order[i] - order[j]));
+    }
+  auto out = evaluate(dense);
+  EXPECT_NEAR((out[1, 2] / -1.1967762716876692e32), 1., 1e-7);
+}
+
+TEST(GradedMatrixExponential, Host)
+{
+  check_graded_exponentials([](auto const& a) { return exponential_at_unit_time(a); });
+}
+
 TEST(UnprescaledLowerTriangularExponential, Host)
 {
   check_unprescaled_lower_triangular([](auto const& a) { return exponential_at_unit_time(a); });
@@ -175,6 +239,14 @@ TYPED_TEST(PrescaledNilpotentExponential, Cuda)
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
   check_prescaled_nilpotents<TypeParam>(
       [](auto const& a) { return to_host(exponential_at_unit_time(to_device(a, 0))); });
+}
+
+TEST(GradedMatrixExponential, Cuda)
+{
+  int count{};
+  if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "requires a CUDA device";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  check_graded_exponentials([](auto const& a) { return to_host(exponential_at_unit_time(to_device(a, 0))); });
 }
 
 TEST(UnprescaledLowerTriangularExponential, Cuda)

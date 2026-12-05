@@ -399,6 +399,17 @@ library. We roll our own view adaptors so we own the lowering.
 - **Runtime part.** A lazy per-operand **op-state** and the per-block scalars. The
   op-state defers the actual data transpose/conjugate to the kernel.
 
+For bosonic U(1), `adjoint(A)` presents `A : X -> Y` as a borrowed morphism
+from `Y` to `X`. Order and explicit duality within each side are preserved.
+Each source block passes through the bosonic recoupling hook with its original
+key. Its unit factor preserves the mapped block descriptor. Complex values are
+conjugated through the dense accessor. Numerical `conj(A)` retains the original
+boundary and keys and changes only the values on read. Composed views retain the
+owner's payload, placement and precision bindings. The adjoint of a rectangular
+compressed diagonal exchanges its extents. For complex blocks, both views
+expose the same stored diagonal through a read-only, conjugated component span.
+Scaling and contraction can therefore skip the structural zeros.
+
 The implemented bosonic edge-repartition slice bends only a leftmost or
 rightmost factor. It owns a transformed canonical key index which maps to the
 source tensor's unchanged physical block bindings. The view stores direct
@@ -420,6 +431,14 @@ flattened domain-then-codomain positions, labels move with their factors, and
 cross-boundary movement remains an explicit `repartition`. A permutation may
 resort its logical key index and expose permuted `layout_stride` blocks, but it
 does not move payload.
+
+For synchronous host contraction, either operand may be a permutation, an
+edge repartition, or a composition of these views. The returning and fixed-output
+forms of `contract` and `contract_adjacent<N>` use those block descriptors
+directly. This includes packed and separate blocks and scheduler-batched output.
+Forming the view allocates host metadata for its key index and block descriptors
+and shares the owner's numerical payload. The dense backend can still pack a
+strided block for an individual contraction.
 
 An identity dense-axis mapping retains the original block descriptor and
 accessor, including compressed diagonal representation. `as_block_tensor_view`
@@ -611,7 +630,14 @@ therefore remain on the source device, including for an empty decomposition or
 when the runtime default device differs. The retained context must outlive the
 decomposition and every materialized tensor that uses it.
 
-The initial API follows this value-oriented form:
+Host `block_svd` accepts a scalar when the configured dense SVD kernels accept
+its column-major sector matrices. The packed MPLAPACK providers extend this
+set to real binary80 and MPFR/MPC, and to complex binary80 when its provider is
+configured. The source block tensor supplies the working precision for every
+sector, including structural zeros. Materialized factors carry this precision
+even when the selection is empty.
+
+The factorization and selection calls are:
 
 ```cpp
 auto decomposition = block_svd(tensor);
