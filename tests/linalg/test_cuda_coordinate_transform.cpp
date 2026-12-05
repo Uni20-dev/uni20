@@ -1,4 +1,5 @@
 #include <uni20/linalg/backends/cuda/transform.hpp>
+#include <uni20/mdspan/repeat_axis.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/mdspec_tensor_view.hpp>
 #include <uni20/tensor/transform.hpp>
@@ -130,5 +131,37 @@ TEST(CudaCoordinateTransform, IndependentBlockedAndPaddedOperands)
   auto empty = mapped(storage, 0, layout_blocked<2, 3>::mapping<Shape>{Shape{0, 7}});
   auto empty_src = mapped(std::as_const(input), 0, layout_blocked<3, 2>::mapping<Shape>{Shape{0, 7}});
   EXPECT_EQ(try_kernel(CudaReferenceBackend{}, transform_op{square{}}, empty, empty_src), KernelAttempt::success);
+}
+
+TEST(CudaCoordinateTransform, BlockedOutputReadsBroadcastAtBothRegisteredArities)
+{
+  int devices = 0;
+  if (cudaGetDeviceCount(&devices) != cudaSuccess || devices == 0) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  Shape shape{5, 7};
+  layout_blocked<2, 3>::mapping<Shape> tiles{shape};
+  Tensor<double, 1> factors(7), values(35);
+  for (index_type c = 0; c < 7; ++c)
+    factors[c] = c - 3;
+  for (index_type i = 0; i < 35; ++i)
+    values[i] = 2 * i + 1;
+  auto x = to_device(factors, 0), y = to_device(values, 0);
+  CudaTensor<double, 1> storage(runtime.device_resources(0), 35);
+  auto out = mapped(storage, 0, tiles);
+  auto repeated = uni20::detail::repeat_first_axis(std::as_const(x).mdspec(), shape);
+  auto matrix = mapped(std::as_const(y), 0, layout_right::mapping<Shape>{shape});
+  dispatch_kernel(CudaReferenceBackend{}, transform_op{negate{}}, out, repeated);
+  auto unary = to_host(storage);
+  dispatch_kernel(CudaReferenceBackend{}, transform_op{subtract{}}, out, repeated, matrix);
+  auto binary = to_host(storage);
+  for (index_type r = 0; r < 5; ++r)
+    for (index_type c = 0; c < 7; ++c)
+    {
+      EXPECT_EQ(unary[tiles(r, c)], -factors[c]);
+      EXPECT_EQ(binary[tiles(r, c)], factors[c] - values[7 * r + c]);
+    }
+  EXPECT_EQ(
+      probe_dispatch_kernel(CudaReferenceBackend{}, transform_op{multiply_add{}}, out, repeated, matrix, repeated),
+      KernelTypeAcceptance::no);
 }
 } // namespace

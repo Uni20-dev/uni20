@@ -558,7 +558,7 @@ Zero beta skips the old destination and unit beta adds to it directly.
 cuTENSOR has first choice for eligible arithmetic permutations. The tiled
 backend precedes the reference backend for the remaining supported operations.
 
-The precompiled CUDA reference copy backend currently uses these lowering forms:
+The precompiled CUDA reference backend uses the following copy and transform lowerings.
 
 | Case | Lowering |
 |---|---|
@@ -566,11 +566,16 @@ The precompiled CUDA reference copy backend currently uses these lowering forms:
 | Same-device forward affine mappings, including read-only broadcast inputs | Backend-neutral affine iteration plan lowered to a 32- or 64-bit CUDA payload; compact dimensions beyond eight become one launch per outer index |
 | Identity copy of a trivially copyable element | Elements moved as unsigned words of the element's alignment: fixed-width kernels up to four words, a word loop beyond |
 | Raw or conjugating CUDA input accessor | Explicitly compiled accessor lowering selected by the copy plan |
+| Nullary fill | A retained constant overwrites each element of a unique affine output. |
 | Named unary arithmetic transforms | Explicit registrations for `negate`, `square`, and `reciprocal` over one independently strided input |
 | Stateful unary `linalg::scale<Factor>` transform | Explicitly registered factor payload and one independently strided input |
 | Named binary arithmetic transforms | Explicit registrations for `add`, `subtract`, `multiply`, and `divide` with three operand mappings |
+| Binary spectral weight `relative_inverse_sqrt` | Real FP32 and FP64 overwrite kernels retain the relative cutoff and accept a broadcast reference value. |
+| Ternary `multiply_add` | Three independently mapped inputs supply `x * y + z` in one launch per compact slice. |
+| Affine updates | In-place scale and conjugation use the destination alone. Binary arithmetic, add-scaled and axpby take one separate input. |
+| Raw rank-two operands with a `layout_blocked<R, C>` mapping | Stateless unary and binary arithmetic map logical row and column independently for each operand. Other operands may be blocked or forward affine, including read-only broadcasts. |
 | Host and device mappings without one shared contiguous order; strided mappings on different devices | Clean decline, handled by the staging backends below |
-| Non-strided mapping or other stateful accessor composition | Clean decline |
+| Other non-affine mappings or unregistered accessor compositions | Clean decline |
 
 Same-device copies and registered transforms can read a non-unique affine
 mapping with nonnegative strides. A zero stride on an input axis reads the
@@ -607,13 +612,10 @@ The strided executor covers canonical layout conversion, padded mappings,
 nonzero `CudaBufferView` offsets, rank-zero scalars, and empty tensors. Its
 compact dimensions are stored innermost first and decoded into independent
 input and output offsets. It therefore does not require input and output
-physical order to match. It requires a unique output mapping and positive
-strides on every active axis. Negative-stride mappings remain valid candidates
-for future Uni20 layout policies, but this precompiled executor cleanly declines
-them. Distinct-offset views into one buffer resolve through one exclusive buffer
-access and rely on the C++ copy precondition that the operands do not
-destructively overlap. A nontrivial same-offset transformation is proven to
-overlap and declines.
+physical order to match. The reference traversal requires a unique output
+and permits zero strides on read-only inputs for unary, binary and ternary
+overwrites and for updates with a separate input. A rank-zero mapping contributes its single integral origin offset, even if
+it has no stride interface. An empty conforming shape requires no GPU work.
 
 The affine arithmetic executor accepts unary negate, square, reciprocal and
 scale, binary add, subtract, multiply and divide, and ternary multiply-add.
@@ -720,12 +722,9 @@ report goes directly to standard error before the hook runs.
    accounting, cancellation, exceptions, waits, and quiescence.
 4. Define cancellation and runtime-shutdown behavior for queued resource
    waiters.
-5. Extend the CUDA reference executor beyond positive-strided copy with
-   registered stateful accessor lowerings, non-strided mapping support, and
-   fill kernels.
-6. Implement one host-intensive cuSOLVER operation on the same device scheduler
+5. Implement one host-intensive cuSOLVER operation on the same device scheduler
    and profile whether a separate provider lane is justified.
-7. Validate multi-device isolation and explicit migration between two device
+6. Validate multi-device isolation and explicit migration between two device
    resource sets.
 
 ## Open Questions
