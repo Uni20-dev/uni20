@@ -73,8 +73,8 @@ establishes the device on whichever oneTBB worker or application thread is
 currently participating in its arena. Streams, provider handles, workspaces,
 and memory resources belong to the canonical per-device `DeviceResources` and
 are leased explicitly; they do not belong permanently to physical workers.
-Completion events are created and recorded on their producer streams rather
-than leased from a pool.
+Streams leased from `DeviceResources` record completion events from its pool.
+A caller recording on a native CUDA stream uses a one-shot event.
 
 CUDA leaf-kernel dispatch remains an ordinary, non-suspending C++ call:
 
@@ -225,11 +225,11 @@ This is conceptual structure, not a required concrete aggregate. In
 particular, the retained CUDA primary context and error-monitoring service may
 need separate lifetime wrappers.
 
-Each submission initially allocates its own non-timing completion event.
-`Stream::record_completion()` guarantees that the event is created on the
-producer stream's device, and `Stream::wait_on()` permits same- or cross-device
-consumers. Introduce event pooling only if measurements show that allocation is
-a material cost.
+Each submission records a timing-disabled completion on the producer device.
+Schedulers and blocking calls that lease a stream from the same
+`DeviceResources` share its event pool. Consumer streams can install same- or
+cross-device waits. The last token reference returns a pooled event for reuse. See
+[stream and completion ownership](runtime.md#stream-and-completion-ownership).
 
 The device ordinal comes from Tensor storage/location policy. A kernel with
 multiple device operands must either validate that they share a device or be an
@@ -526,7 +526,17 @@ These preferences reflect TTGT measurements on GV100 and SM 120. Explicit
 `CudaTilingBackend{}` continues to submit the tiled operation. Signed mappings
 remain eligible for tiled execution.
 
-The same traversal accepts `scale`, `add_scaled` and `axpby` for FP32, FP64
+For raw forward affine operands, the same executor handles unary negate,
+square and reciprocal, binary add, subtract, multiply and divide, and ternary
+multiply-add. Arithmetic with a shared fastest axis uses the reference linear
+kernel. Otherwise the widest mismatched input supplies the second tile axis,
+with ties resolved in input order. The block stages that input, loads the
+remaining inputs at their independent offsets, and writes in destination order.
+The full reachable ranges of all operands select the outer plan's index width.
+Async dispatch prepares the traversal before waiting for a stream from the
+output buffer's pool. Other tasks can run while the transform waits.
+
+The signed permutation traversal accepts `scale`, `add_scaled` and `axpby` for FP32, FP64
 and their complex types. Unit alpha and zero beta select the byte copy.
 Zero beta skips the old destination and unit beta adds to it directly.
 cuTENSOR has first choice for eligible arithmetic permutations. The tiled

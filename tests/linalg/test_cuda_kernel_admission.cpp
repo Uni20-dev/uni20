@@ -85,6 +85,46 @@ TEST_F(CudaKernelAdmission, PublicReferenceTransformAndReductionWaitForOperandPo
   EXPECT_EQ(scalar.get_wait(scheduler), 1);
 }
 
+TEST_F(CudaKernelAdmission, DefaultTiledTransformsWaitForOperandPool)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 1});
+  Tensor<double, 1> host(2);
+  host[0] = 3;
+  host[1] = -2;
+  using Vector = CudaTensor<double, 1>;
+  async::Async<Vector> input = to_device(host, resources);
+  async::Async<Vector> negated = Vector(uninitialized, resources, 2);
+  async::Async<Vector> doubled = Vector(uninitialized, resources, 2);
+  async::Async<Vector> fused = Vector(uninitialized, resources, 2);
+
+  async::DebugCudaScheduler scheduler;
+  async::ScopedScheduler scoped(&scheduler);
+  auto held = resources.streams().acquire();
+  assign_transform(negated, negate{}, input);
+  assign_transform(doubled, add{}, input, input);
+  assign_transform(fused, multiply_add{}, input, input, input);
+  auto unary = negated.read();
+  auto binary = doubled.read();
+  auto ternary = fused.read();
+  check_progress(scheduler);
+  EXPECT_EQ(scheduler.external_waits(), 3U);
+  EXPECT_FALSE(unary.await_ready());
+  EXPECT_FALSE(binary.await_ready());
+  EXPECT_FALSE(ternary.await_ready());
+
+  held = {};
+  auto negated_values = to_host(unary.get_wait(scheduler));
+  auto doubled_values = to_host(binary.get_wait(scheduler));
+  auto fused_values = to_host(ternary.get_wait(scheduler));
+  for (index_type i = 0; i < 2; ++i)
+  {
+    EXPECT_EQ(negated_values[i], -host[i]);
+    EXPECT_EQ(doubled_values[i], host[i] + host[i]);
+    EXPECT_EQ(fused_values[i], host[i] * host[i] + host[i]);
+  }
+}
+
 TEST_F(CudaKernelAdmission, TiledCopyAndScaleWaitForOperandPool)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});

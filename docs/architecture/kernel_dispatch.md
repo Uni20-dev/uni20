@@ -441,7 +441,10 @@ contract then applies to the prepared operands. Preparation and execution
 follow the [async operand and execution lease order](../async/kernel_authoring.md#lease-order).
 
 Backends without `try_make_kernel_task` are invoked through their ordinary `try_kernel`
-implementation on the current scheduler thread.
+implementation on the current scheduler thread. A backend/operation pair can specialize
+`kernel_requires_synchronous_dispatch<Backend, Op>` to `true` when its execution requires
+a synchronous caller. Coroutine dispatch records `requires synchronous dispatch` for
+that candidate and continues with the next backend.
 
 ## Type probing and candidate filtering
 
@@ -553,7 +556,7 @@ For each eligible backend:
    prepared replaceable output.
 3. A completed success terminates the walk.
 4. A deferred success awaits the task and then terminates the walk.
-5. If no task customization exists, the coroutine calls ordinary `try_kernel`.
+5. If no task customization exists, an async-eligible candidate uses ordinary `try_kernel`.
 
 Operation arguments are stable lvalues owned by the calling coroutine. This avoids
 copying arbitrary tensor views and keeps type probing and invocation consistent.

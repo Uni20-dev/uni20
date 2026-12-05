@@ -86,6 +86,24 @@ __global__ void pivot_kernel(S const* a, int n, int ld, MatrixRange<make_real_t<
   __syncthreads();
   if (threadIdx.x == 0) *out = first;
 }
+// Return the first rejected QR diagonal. Its scalar value distinguishes zero,
+// a small magnitude and magnitude overflow on the exceptional path.
+template <class S>
+__global__ void qr_diagonal_kernel(S const* a, int n, int ld, make_real_t<S> scale, make_real_t<S> tolerance, int* out)
+{
+  __shared__ int first;
+  if (threadIdx.x == 0) first = n;
+  __syncthreads();
+  for (std::size_t i = threadIdx.x; i < static_cast<std::size_t>(n); i += blockDim.x)
+  {
+    auto v = entry_range(a, i * ld + i);
+    auto magnitude = v.scale * v.unit;
+    if (!::isfinite(magnitude) || magnitude == 0 || (tolerance != 0 && magnitude / scale <= tolerance))
+      atomicMin(&first, static_cast<int>(i));
+  }
+  __syncthreads();
+  if (threadIdx.x == 0) *out = first;
+}
 } // namespace
 
 template <class S>
@@ -107,7 +125,16 @@ void inspect_pivots(S const* a, int n, int ld, MatrixRange<make_real_t<S>> scale
   cuda::check(cudaGetLastError(), "inspect cuSOLVER pivots", device);
 }
 
+template <class S>
+void inspect_qr_diagonal(S const* a, int n, int ld, make_real_t<S> scale, make_real_t<S> tolerance, int* first,
+                         cudaStream_t stream, int device)
+{
+  qr_diagonal_kernel<<<1, threads, 0, stream>>>(a, n, ld, scale, tolerance, first);
+  cuda::check(cudaGetLastError(), "inspect cuSOLVER QR diagonal", device);
+}
+
 #define UNI20_LU_CHECKS(S, R)                                                                                          \
+  template void inspect_qr_diagonal(S const*, int, int, R, R, int*, cudaStream_t, int);                                \
   template void inspect_matrix(S const*, int, int, int, MatrixRange<R>*, cudaStream_t, int);                           \
   template void inspect_pivots(S const*, int, int, MatrixRange<R>, R, bool, int*, cudaStream_t, int)
 UNI20_LU_CHECKS(float, float);

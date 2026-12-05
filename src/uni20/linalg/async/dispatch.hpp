@@ -57,7 +57,11 @@ async::AsyncTask co_dispatch_kernel_at(backend_list<Backends...> const& backends
     using backend_type = std::tuple_element_t<Index, std::tuple<Backends...>>;
     constexpr auto acceptance = backend_type_acceptance<backend_type, Op, Args&...>();
 
-    if constexpr (acceptance != KernelTypeAcceptance::no)
+    if constexpr (acceptance != KernelTypeAcceptance::no && kernel_requires_synchronous_dispatch<backend_type, Op>)
+    {
+      runtime_results[Index] = KernelAttempt::requires_synchronous_dispatch;
+    }
+    else if constexpr (acceptance != KernelTypeAcceptance::no)
     {
       KernelAttempt attempt;
       if constexpr (backend_has_kernel_task_factory<backend_type, Op, Args&...>())
@@ -104,7 +108,8 @@ async::AsyncTask co_dispatch_kernel_at(backend_list<Backends...> const& backends
 ///          returns a `KernelTaskAttempt` whose concrete task is awaited
 ///          before dispatch completes. A backend without that customization is
 ///          invoked through its ordinary `try_kernel` implementation on the
-///          current scheduler thread. Runtime declines submit no work and
+///          current scheduler thread. Synchronous-only candidates decline before invocation.
+///          Runtime declines submit no work and
 ///          permit fallback; an operation-declared replaceable output may
 ///          remain provisionally prepared for the next backend.
 ///          Before calling a task factory, dispatch awaits any optional task from

@@ -27,6 +27,9 @@
 namespace uni20::linalg
 {
 
+/// \brief Set to true for a backend/operation pair that can run only under synchronous dispatch.
+template <class Backend, class Op> inline constexpr bool kernel_requires_synchronous_dispatch = false;
+
 namespace detail
 {
 template <class T> using kernel_type_probe_arg_t = std::remove_reference_t<T>&;
