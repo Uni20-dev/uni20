@@ -44,14 +44,6 @@ template <class Out, class In, class F>
 concept WeightedOperands =
     TileOperands<Out, In> && cuda_reference::supports_elementwise_scale<typename Out::value_type, F>;
 
-template <class F, class Out, class... In>
-concept TransformOperands =
-    cuda_reference::RawCudaOverwriteMdspecs<Out, In...> &&
-    cuda_reference::supports_elementwise_arithmetic<typename Out::value_type> &&
-    ((cuda_reference::RegisteredStatelessUnary<F> && sizeof...(In) == 1) ||
-     (cuda_reference::RegisteredStatelessBinary<F> && sizeof...(In) == 2) ||
-     (std::same_as<F, multiply_add> && sizeof...(In) == 3));
-
 struct Copy
 {
     bool use_crossover = false;
@@ -213,15 +205,17 @@ namespace uni20::linalg
 {
 /// \brief Select the shared CUDA tile traversal for registered affine arithmetic.
 template <class F, class Out, class... In>
-  requires detail::cuda_tiling::TransformOperands<F, Out, In...>
+  requires detail::cuda_reference::RawCudaOverwriteMdspecs<Out, In...> &&
+           detail::cuda_reference::supports_elementwise_arithmetic<typename Out::value_type> &&
+           ((detail::cuda_reference::RegisteredStatelessUnary<F> && sizeof...(In) == 1) ||
+            (detail::cuda_reference::RegisteredStatelessBinary<F> && sizeof...(In) == 2) ||
+            (std::same_as<F, multiply_add> && sizeof...(In) == 3))
 consteval auto kernel_accepts_types(CudaTilingBackend, transform_op<F> const&, Out&, In&...)
 {
   return kernel_types_maybe;
 }
 
-// Overload resolution: scale uses the weighted tile kernel and its own operand constraints.
 template <class Admission, class F, class Out, class... In>
-  requires detail::cuda_tiling::TransformOperands<F, Out, In...>
 typename Admission::result_type prepare_kernel(Admission admission, CudaTilingBackend, transform_op<F> const& op,
                                                Out& out, In&... in)
 {

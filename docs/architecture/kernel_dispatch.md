@@ -309,12 +309,13 @@ admitted type domain.
 
 #### Expressing the accepted type domain
 
-Put static eligibility in `kernel_accepts_types`. Once the probe admits the
-argument types, `try_kernel` can use ordinary template parameters. A `maybe`
+Put static eligibility in `kernel_accepts_types`. Both synchronous and coroutine
+dispatch check it before invoking a backend. An implementation of `try_kernel`
+or `prepare_kernel` can therefore use ordinary template parameters. A `maybe`
 implementation can still decline on instance properties such as strides or
-device placement. If multiple execution overloads match the admitted call,
-retain the constraint that selects the implementation and identify the
-distinction in a `// Overload resolution:` comment before its declaration.
+device placement. When the execution overloads need a constraint to distinguish
+them, identify the distinction in a `// Overload resolution:` comment before
+the declaration.
 Run `python3 scripts/check-kernel-constraints.py` from the repository root
 to check these declarations.
 
