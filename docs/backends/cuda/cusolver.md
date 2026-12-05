@@ -258,6 +258,11 @@ Both `svd(matrix, options)` and `truncated_svd(matrix, policy)` accept tall
 and wide CUDA matrices. For a wide input they factor its transpose and transpose
 the factors back in reverse order. The resulting U, real singular values, and
 V† stay on the input device. Truncation returns right-sized factors.
+`svd_left` and `svd_right` also keep their requested basis and singular values
+on the device. Each uses a single vector-producing job in `gesvd`. The
+unrequested side uses job `N` and requires no factor allocation. For a wide
+input, the requested left basis comes from the right factor of the transpose
+and the requested right adjoint comes from its left factor.
 
 The synchronous result always includes host truncation statistics. Computing
 them transfers the full vector of `min(rows, cols)` singular values, including

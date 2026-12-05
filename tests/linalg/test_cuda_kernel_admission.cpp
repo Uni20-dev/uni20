@@ -219,22 +219,75 @@ TEST_F(CudaKernelAdmission, CusolverWaitsForHandleBeforeReservingAnAvailableStre
   host[0, 0] = 7;
   auto work = to_device(host, resources);
   CudaTensor<double, 1> result(uninitialized, resources, 1);
+  auto svd_work = to_device(host, resources);
+  CudaMatrix<double> svd_factor(uninitialized, resources, 1, 1);
+  CudaTensor<double, 1> spectrum(uninitialized, resources, 1);
+  auto svd_matrix = mdspec_of(svd_work);
+  auto factor = mdspec_of(svd_factor);
+  auto singular_values = mdspec_of(spectrum);
   auto matrix = mdspec_of(work);
   auto values = mdspec_of(result);
   async::DebugCudaScheduler scheduler;
   async::ScopedScheduler scoped(&scheduler);
   auto held = solver.acquire();
-  async::Async<bool> completed;
+  async::Async<bool> completed, svd_completed;
   async::schedule(dispatch_and_signal(completed.write(), CusolverBackend{},
                                       self_adjoint_eigh_op{.compute_vectors = false}, values, matrix));
+  async::schedule(dispatch_and_signal(svd_completed.write(), CusolverBackend{}, svd_right_op{SvdVectorExtent::Reduced},
+                                      singular_values, factor, svd_matrix));
   check_progress(scheduler);
+  EXPECT_EQ(scheduler.external_waits(), 2U);
   auto free = resources.streams().try_acquire();
   EXPECT_TRUE(free.has_value());
   free.reset();
   held = {};
   EXPECT_TRUE(completed.get_wait(scheduler));
+  EXPECT_TRUE(svd_completed.get_wait(scheduler));
+  EXPECT_DOUBLE_EQ(to_host(spectrum)[0], 7);
   auto got = to_host(result);
   EXPECT_DOUBLE_EQ(got[0], 7);
+}
+
+TEST_F(CudaKernelAdmission, OneSidedSvdWaitsForSoleStreamAndReturnsDeviceFactors)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 1});
+  DenseMatrix<cdouble> host(2, 3);
+  cdouble const i{0, 1};
+  host[0, 0] = 1;
+  host[0, 1] = i;
+  host[1, 0] = i;
+  host[1, 1] = -1;
+  async::Async<CudaMatrix<cdouble>> input = to_device(host, resources);
+  async::Async<CudaMatrix<cdouble>> disposable = to_device(host, resources);
+  async::DebugCudaScheduler scheduler;
+  async::ScopedScheduler scoped(&scheduler);
+  auto held = resources.streams().acquire();
+  auto left = svd_left(input);
+  auto right = svd_right(std::move(disposable), SvdVectorExtent::Full);
+  auto u = left.left_singular_vectors.read();
+  auto vh = right.right_singular_vectors_adjoint.read();
+  check_progress(scheduler);
+  EXPECT_EQ(scheduler.external_waits(), 2U);
+  EXPECT_FALSE(u.await_ready());
+  EXPECT_FALSE(vh.await_ready());
+  held = {};
+
+  auto const& left_device = u.get_wait(scheduler);
+  auto const& right_device = vh.get_wait(scheduler);
+  EXPECT_EQ(&left_device.storage().resources(), &resources);
+  EXPECT_EQ(&right_device.storage().resources(), &resources);
+  auto left_basis = to_host(left_device);
+  auto right_basis = to_host(right_device);
+  ASSERT_EQ(left_basis.cols(), 2);
+  ASSERT_EQ(right_basis.rows(), 3);
+  auto left_values = to_host(left.singular_values.get_wait(scheduler));
+  auto right_values = to_host(right.singular_values.get_wait(scheduler));
+  EXPECT_NEAR(left_values[0], 2., 1e-12);
+  EXPECT_NEAR(right_values[0], 2., 1e-12);
+  // Relative phases distinguish a plain transpose from a conjugate transpose.
+  EXPECT_NEAR((std::abs(left_basis[1, 0] - i * left_basis[0, 0])), 0., 1e-12);
+  EXPECT_NEAR((std::abs(right_basis[0, 1] - i * right_basis[0, 0])), 0., 1e-12);
 }
 
 TEST_F(CudaKernelAdmission, CusolverLeafAndAllocatingOperationsWaitForSoleStream)

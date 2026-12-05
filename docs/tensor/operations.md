@@ -203,7 +203,7 @@ host tensor and therefore requires a host-readable mdspan.
 
 Linear-algebra value operations with only a host provider require an explicit
 `to_host` transfer for CUDA operands.
-With cuSOLVER enabled, `svd`, `singular_values`, `truncated_svd`, and full or
+With cuSOLVER enabled, `svd`, `svd_left`, `svd_right`, `singular_values`, `truncated_svd`, and full or
 index-selected `eigh` support real and complex fp32/fp64 CUDA matrices.
 
 ### Output Shape
@@ -484,7 +484,7 @@ their bound descriptor.
 
 Async `assign_transform`, `transform_inplace`, `fill`, and `conjugate_inplace`
 submit CUDA work through the current scheduler. The same applies to preserving
-and consuming async `eigh` and `singular_values` on CUDA tensors. Before calling
+and consuming async `eigh`, `singular_values`, `svd_left`, and `svd_right` on CUDA tensors. Before calling
 these operations, install a `DebugCudaScheduler` for single-threaded execution
 or a `TbbCudaScheduler` with the operand device enrolled, using
 `async::ScopedScheduler`. The default `DebugScheduler` accepts only host tasks
@@ -545,8 +545,8 @@ workspaces, and Schur reordering indices.
 | `eigh(std::move(matrix))` | Consuming value operation. | May transfer a compatible owning allocation to eigenvectors. | Implemented for `Async<OwningTensor>&&`; consumes the stored value on success. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
 | `singular_value_decomposition` | Destructive exact SVD workspace operation. | Matrix workspace is overwritten; `U`, `s`, and `Vh` outputs may resize. | No direct wrapper; use async `singular_values` or `svd`. |
 | `singular_values(matrix)` | Exact singular values only. | Preserving form materializes work storage; consuming form may destroy a compatible owning input in place. CUDA-buffer inputs of real or complex `float`/`double` keep work on their device and return a `CudaTensor` there when cuSOLVER is built. | Preserving and consuming forms return one independent Async output. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
-| `svd_left(matrix)` | Exact left singular vectors and singular values. | Reduced by default; full left extent is optional. A consuming reduced call may adopt the input allocation through `JOBU='O'`. | Preserving and consuming forms return two independent Async outputs. |
-| `svd_right(matrix)` | Exact singular values and `Vh`. | Reduced by default; full right extent is optional. A consuming reduced call may adopt the input allocation through `JOBVT='O'`. | Preserving and consuming forms return two independent Async outputs. |
+| `svd_left(matrix)` | Exact left singular vectors and singular values. | Reduced by default; full left extent is optional. A consuming reduced call may adopt the input allocation through `JOBU='O'`. | Preserving and consuming forms return two independent Async outputs. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
+| `svd_right(matrix)` | Exact singular values and `Vh`. | Reduced by default; full right extent is optional. A consuming reduced call may adopt the input allocation through `JOBVT='O'`. | Preserving and consuming forms return two independent Async outputs. CUDA execution requires a [CUDA-aware scheduler](#async-cuda-scheduling). |
 | `svd(matrix)` | Exact `U`, `s`, and `Vh`. | Preserving form materializes work storage. Consuming form may adopt one reduced factor, preserving a padded leading dimension; left/right full extents remain independent. | Preserving and consuming forms return three independent Async outputs. |
 | `truncated_svd(matrix, policy)` | Truncated reduced `U`, `s`, and `Vh` plus `SvdTruncationInfo`. | Applies minimum/maximum rank, absolute singular-value, normalized squared singular-value, and discarded-weight criteria. Rank zero is valid. Consuming exact-SVD workspace reuse is permitted, but returned factors are right-sized owners. | On CUDA, extent-only cuts publish factors independently of the host statistics. Value-based cuts await the spectrum for the retained rank. |
 | `nonsymmetric_eigen` | LAPACK-style nonsymmetric eigensystem. | Destructive matrix workspace and caller-provided outputs. | No value API yet; no application-level async wrapper. |

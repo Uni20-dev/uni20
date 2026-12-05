@@ -99,8 +99,7 @@ template <class Result, class MatrixTensor>
   }
   else
   {
-    using work_type = svd_matrix_tensor_t<MatrixTensor>;
-    return select_svd_left_backend<work_type>(extent);
+    return select_svd_left_backend<typename Result::left_singular_vector_tensor_type>(extent);
   }
 }
 
@@ -115,8 +114,7 @@ template <class Result, class MatrixTensor>
   }
   else
   {
-    using work_type = svd_matrix_tensor_t<MatrixTensor>;
-    return select_svd_right_backend<work_type>(extent);
+    return select_svd_right_backend<typename Result::right_singular_vector_adjoint_tensor_type>(extent);
   }
 }
 
@@ -174,6 +172,58 @@ async::AsyncTask co_cuda_singular_values(Selector const& selector, async::shared
   else
     co_await co_singular_values_from_copy<CudaMatrix<S, RowMajor>>(selector, values, matrix);
 }
+
+template <class Side, class Selector, class Values, class Factor, class Matrix>
+async::AsyncTask co_cuda_svd_factor(Selector const& selector, Values& values, async::shared_storage<Factor>& factor,
+                                    Matrix const& matrix, SvdVectorExtent extent, cuda::DeviceResources& resources)
+{
+  auto const shape = cuda_svd_factor_shape<Side>(matrix.extent(0), matrix.extent(1), extent);
+  co_await uni20::detail::co_allocate_cuda_output(factor, shape, resources);
+  auto output = mdspec_of(*factor);
+  if (values.size() == 0)
+  {
+    if (factor->size())
+    {
+      using S = tensor_element_t<Factor>;
+      S const diagonal{1}, off_diagonal{};
+      co_await co_dispatch_kernel(select_backend_for<Factor>(matrix_set_op{}), matrix_set_op{}, output, diagonal,
+                                  off_diagonal);
+    }
+    co_return;
+  }
+
+  auto work = async::make_unconstructed_shared_storage<Factor>();
+  co_await co_copy_cuda_matrix(work, matrix);
+  auto singular_values = mdspec_of(values);
+  auto workspace = mdspec_of(*work);
+  co_await co_dispatch_kernel(selector, Side{extent}, singular_values, output, workspace);
+}
+
+template <class Side, class Selector, class Values, class Factor, class Matrix>
+async::AsyncTask co_cuda_svd_side(Selector const& selector, async::shared_storage<Values>& values,
+                                  async::shared_storage<Factor>& factor, Matrix const& matrix, SvdVectorExtent extent,
+                                  std::optional<Precision> requested)
+{
+  auto const p = decomposition_precision(matrix, requested);
+  auto& resources = cuda_matrix_resources(matrix);
+  auto const rows = matrix.extent(0), cols = matrix.extent(1);
+  co_await uni20::detail::co_allocate_cuda_output(values, tensor_extents_t<Values>{std::min(rows, cols)}, resources);
+  if (rows < cols && rows != 0)
+  {
+    // Factor the plain transpose and transpose the opposite basis back, including for complex inputs.
+    using Opposite = std::conditional_t<std::same_as<Side, svd_left_op>, svd_right_op, svd_left_op>;
+    auto opposite = async::make_unconstructed_shared_storage<Factor>();
+    auto transposed = permute<1, 0>(matrix);
+    co_await co_cuda_svd_factor<Opposite>(selector, *values, opposite, transposed, extent, resources);
+    co_await co_copy_cuda_matrix(factor, permute<1, 0>(std::as_const(*opposite)));
+  }
+  else
+  {
+    co_await co_cuda_svd_factor<Side>(selector, *values, factor, matrix, extent, resources);
+  }
+  uni20::detail::record_output_precision(*values, p);
+  uni20::detail::record_output_precision(*factor, p);
+}
 #endif
 
 template <KernelBackendSelector BackendSelector, class SingularValueTensor, uni20::RankedTensorView<2> MatrixTensor>
@@ -225,9 +275,17 @@ co_preserving_svd_left(BackendSelector const selector, async::WriteBuffer<LeftTe
   auto& singular_value_storage = co_await singular_value_storage_awaiter;
   auto const& matrix_value = co_await matrix;
 
-  auto result = uni20::linalg::svd_left(selector, matrix_value, extent, requested);
-  left_storage.emplace(std::move(result.left_singular_vectors));
-  singular_value_storage.emplace(std::move(result.singular_values));
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (cuda_resident_singular_values<MatrixTensor>())
+    co_await co_cuda_svd_side<svd_left_op>(selector, singular_value_storage, left_storage, matrix_value, extent,
+                                          requested);
+  else
+#endif
+  {
+    auto result = uni20::linalg::svd_left(selector, matrix_value, extent, requested);
+    left_storage.emplace(std::move(result.left_singular_vectors));
+    singular_value_storage.emplace(std::move(result.singular_values));
+  }
   co_return;
 }
 
@@ -245,9 +303,17 @@ co_consuming_svd_left(BackendSelector const selector, async::WriteBuffer<LeftTen
   auto& singular_value_storage = co_await singular_value_storage_awaiter;
   auto matrix_value = co_await matrix.take();
 
-  auto result = uni20::linalg::svd_left(selector, std::move(matrix_value), extent, requested);
-  left_storage.emplace(std::move(result.left_singular_vectors));
-  singular_value_storage.emplace(std::move(result.singular_values));
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (cuda_resident_singular_values<MatrixTensor>())
+    co_await co_cuda_svd_side<svd_left_op>(selector, singular_value_storage, left_storage, matrix_value, extent,
+                                          requested);
+  else
+#endif
+  {
+    auto result = uni20::linalg::svd_left(selector, std::move(matrix_value), extent, requested);
+    left_storage.emplace(std::move(result.left_singular_vectors));
+    singular_value_storage.emplace(std::move(result.singular_values));
+  }
   co_return;
 }
 
@@ -265,9 +331,17 @@ async::AsyncTask co_preserving_svd_right(BackendSelector const selector,
   auto& right_storage = co_await right_storage_awaiter;
   auto const& matrix_value = co_await matrix;
 
-  auto result = uni20::linalg::svd_right(selector, matrix_value, extent, requested);
-  singular_value_storage.emplace(std::move(result.singular_values));
-  right_storage.emplace(std::move(result.right_singular_vectors_adjoint));
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (cuda_resident_singular_values<MatrixTensor>())
+    co_await co_cuda_svd_side<svd_right_op>(selector, singular_value_storage, right_storage, matrix_value, extent,
+                                           requested);
+  else
+#endif
+  {
+    auto result = uni20::linalg::svd_right(selector, matrix_value, extent, requested);
+    singular_value_storage.emplace(std::move(result.singular_values));
+    right_storage.emplace(std::move(result.right_singular_vectors_adjoint));
+  }
   co_return;
 }
 
@@ -286,9 +360,17 @@ async::AsyncTask co_consuming_svd_right(BackendSelector const selector,
   auto& right_storage = co_await right_storage_awaiter;
   auto matrix_value = co_await matrix.take();
 
-  auto result = uni20::linalg::svd_right(selector, std::move(matrix_value), extent, requested);
-  singular_value_storage.emplace(std::move(result.singular_values));
-  right_storage.emplace(std::move(result.right_singular_vectors_adjoint));
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (cuda_resident_singular_values<MatrixTensor>())
+    co_await co_cuda_svd_side<svd_right_op>(selector, singular_value_storage, right_storage, matrix_value, extent,
+                                           requested);
+  else
+#endif
+  {
+    auto result = uni20::linalg::svd_right(selector, std::move(matrix_value), extent, requested);
+    singular_value_storage.emplace(std::move(result.singular_values));
+    right_storage.emplace(std::move(result.right_singular_vectors_adjoint));
+  }
   co_return;
 }
 
@@ -515,8 +597,8 @@ template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_left(async::Async<MatrixTensor> const& matrix, SvdVectorExtent extent = SvdVectorExtent::Reduced,
                             std::optional<Precision> requested = {})
 {
-  using work_type = detail::svd_matrix_tensor_t<MatrixTensor>;
-  auto selector = detail::select_svd_left_backend<work_type>(extent);
+  using result_type = detail::preserving_svd_left_result_t<MatrixTensor>;
+  auto selector = detail::select_svd_left_backend<typename result_type::left_singular_vector_tensor_type>(extent);
   return detail::schedule_preserving_svd_left(std::move(selector), matrix, extent, requested);
 }
 
@@ -553,8 +635,9 @@ template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_right(async::Async<MatrixTensor> const& matrix,
                              SvdVectorExtent extent = SvdVectorExtent::Reduced, std::optional<Precision> requested = {})
 {
-  using work_type = detail::svd_matrix_tensor_t<MatrixTensor>;
-  auto selector = detail::select_svd_right_backend<work_type>(extent);
+  using result_type = detail::preserving_svd_right_result_t<MatrixTensor>;
+  auto selector =
+      detail::select_svd_right_backend<typename result_type::right_singular_vector_adjoint_tensor_type>(extent);
   return detail::schedule_preserving_svd_right(std::move(selector), matrix, extent, requested);
 }
 
