@@ -1,9 +1,11 @@
 # MPFR special functions and elementary extensions
 
 Include `<uni20/core/math.hpp>` and enable `UNI20_ENABLE_MPREAL`. The real
-functions below accept `mpreal` through both `uni20::name(...)` and the generic
-`uni20::math::name(...)` interface. They require MPFR 4.2 or newer, the same
-minimum as the numerical utilities. This surface does not add MPC overloads.
+functions below accept `mpreal` through the generic `uni20::math::name(...)`
+interface. MPFR provider wrappers are also available as `uni20::name(...)`.
+The three modified Bessel I operations use the shared scalar algorithms through
+`uni20::math`. They require MPFR 4.2 or newer, the same minimum as the numerical
+utilities. This surface does not add MPC overloads.
 
 Native float32/64/80/128 use their native implementations for `tgamma`, `erf`
 and `erfc`. `lgamma`, `lgamma_sign`, `bessel_j`, and `bessel_y` also have

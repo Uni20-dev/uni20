@@ -26,6 +26,7 @@
 #include <cmath>
 #include <complex>
 #include <numeric>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -200,6 +201,21 @@ template <Scalar S, class Value>
     return S(value);
 }
 
+// These composed algorithms use the scalar operations below. Their definitions
+// follow the callable objects, so direct inclusion of either header works.
+namespace detail::modified_bessel
+{
+template <MathInteger I, Real R> R bessel_i(I n, R const& x);
+template <MathInteger I, Real R> R bessel_i_scaled(I n, R const& x);
+template <MathInteger I, Real R> void bessel_i_scaled_sequence(I n, R x, std::span<std::type_identity_t<R>> out);
+#if UNI20_HAS_MPREAL
+template <MathInteger I, std::same_as<mpreal> R> mpreal bessel_i(I n, R const& x, Precision p);
+template <MathInteger I, std::same_as<mpreal> R> mpreal bessel_i_scaled(I n, R const& x, Precision p);
+template <MathInteger I, std::same_as<mpreal> R>
+void bessel_i_scaled_sequence(I n, R const& x, std::span<mpreal> out, Precision p);
+#endif
+} // namespace detail::modified_bessel
+
 namespace detail::scalar_math
 {
 template <class T>
@@ -346,6 +362,32 @@ UNI20_SCALAR_MATH_DISPATCH_TO(upper_gamma, native_math, preserves_real_precision
 UNI20_SCALAR_MATH_DISPATCH_TO(zeta, native_math, preserves_real_precision)
 UNI20_SCALAR_MATH_DISPATCH_TO(expint, native_math, preserves_real_precision)
 UNI20_SCALAR_MATH_DISPATCH_TO(dilog_real, native_math, preserves_real_precision)
+namespace bessel_i_adl
+{
+using modified_bessel::bessel_i;
+}
+namespace bessel_i_scaled_adl
+{
+using modified_bessel::bessel_i_scaled;
+}
+namespace bessel_i_scaled_sequence_adl
+{
+using modified_bessel::bessel_i_scaled_sequence;
+}
+UNI20_SCALAR_MATH_DISPATCH_ADL_ONLY(bessel_i)
+UNI20_SCALAR_MATH_DISPATCH_ADL_ONLY(bessel_i_scaled)
+UNI20_SCALAR_MATH_ADL(bessel_i_scaled_sequence)
+struct bessel_i_scaled_sequence_fn
+{
+    // Convert writable ranges to spans before the const-reference lookup.
+    template <class I, class R, class... P>
+    constexpr auto operator()(I const& n, R const& x, std::span<std::type_identity_t<R>> out, P const&... p) const
+        noexcept(noexcept(bessel_i_scaled_sequence_adl::call(n, x, out, p...)))
+            -> decltype(bessel_i_scaled_sequence_adl::call(n, x, out, p...))
+    {
+      return bessel_i_scaled_sequence_adl::call(n, x, out, p...);
+    }
+};
 UNI20_SCALAR_MATH_DISPATCH_TO(bessel_j, native_math, preserves_real_precision)
 UNI20_SCALAR_MATH_DISPATCH_TO(bessel_y, native_math, preserves_real_precision)
 UNI20_SCALAR_MATH_DISPATCH_TO(airy_ai, native_math, preserves_real_precision)
@@ -608,6 +650,13 @@ inline constexpr detail::scalar_math::expint_fn expint{};
 /// \details Native real arguments use a bounded series with real continuation on x>1.
 ///          Signed zeros are preserved; both infinite arguments give negative infinity.
 inline constexpr detail::scalar_math::dilog_real_fn dilog_real{};
+/// \brief Integer-order modified Bessel function of the first kind.
+inline constexpr detail::scalar_math::bessel_i_fn bessel_i{};
+/// \brief Evaluate exp(-abs(x)) times I_n(x) directly.
+inline constexpr detail::scalar_math::bessel_i_scaled_fn bessel_i_scaled{};
+/// \brief Fill out[0..n] with exponentially scaled modified Bessel values.
+/// \throws std::invalid_argument If n is negative or the destination is too short.
+inline constexpr detail::scalar_math::bessel_i_scaled_sequence_fn bessel_i_scaled_sequence{};
 /// \brief Integer-order Bessel function of the first kind, with order first.
 /// \details Native absolute orders must fit int; other scalar providers retain their own limits.
 /// \throws std::out_of_range if the order cannot be represented by the selected provider.

@@ -345,8 +345,19 @@ The identity $e^x=I_0(x)+2\sum_{k>0} I_k(x)$ normalizes the sequence without
 forming $e^x$. The ordinary function combines the binary exponent of its
 Miller product with the exponential factor before rounding to the final range.
 Fixed-order large-argument and uniform large-order expansions keep scalar
-evaluation practical for large arguments and 64-bit orders. The sequence uses
-the same backward sweep across all requested orders in the Miller region.
+evaluation practical for large arguments and 64-bit orders. The native
+large-order path carries the saddle exponent in two words through
+exponentiation. Near its zero, it computes the distance from the saddle root
+using the integer order and 256 fractional bits of the root.
+
+For arguments above one, one Miller sweep covers the prefix that needs it.
+The binary32 sweep stores and accumulates its ratios in binary64. MPFR uses
+guard bits before rounding the entries to the requested precision. Beyond the
+Miller region, the sequence evaluates endpoints in blocks of up to 64 orders
+and applies the positive backward recurrence within each block. This bounds
+the number of recurrence steps contributing rounding error to each output.
+The scaling factor is common to all orders. [NIST DLMF recurrence](https://dlmf.nist.gov/10.29.E1).
+
 [NIST DLMF defining series](https://dlmf.nist.gov/10.25.E2),
 [normalization](https://dlmf.nist.gov/10.35.E2),
 [large argument](https://dlmf.nist.gov/10.40.E1) and

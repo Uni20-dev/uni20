@@ -7,6 +7,8 @@ namespace uni20::test
 {
 TEST(ModifiedBessel, OperationsCanBePassedToInvoke)
 {
+  static_assert(!std::invocable<decltype(math::bessel_i), int, double, Precision>);
+  static_assert(!std::invocable<decltype(math::bessel_i_scaled_sequence), int, double, std::span<double const>>);
   EXPECT_EQ(std::invoke(math::bessel_i, 0, 0.), 1.);
   EXPECT_EQ(std::invoke(math::bessel_i_scaled, 0, 0.), 1.);
   std::array<double, 3> values{-1., -1., -1.};
@@ -57,6 +59,30 @@ UNI20_PRECISION_TEST(NumericalScalar, ModifiedBesselIdentities)
       expect_error_at_most(sum, one, 32 * C::epsilon());
     }
   }
+}
+
+TEST(ModifiedBessel, Binary64SaddleExponent)
+{
+  // Independent defining series at 85 decimal digits, rounded to binary64.
+  constexpr double reference = 3.2932993806434885429191381674011661e-298;
+  double actual = math::bessel_i(2089, 1044.5);
+  EXPECT_NEAR(actual / reference, 1., 16 * numeric_limits<double>::epsilon());
+}
+
+TEST(ModifiedBessel, HighArgumentScaledSequence)
+{
+  // For integer k, DLMF 10.32.3 gives the scaled Fourier integral of
+  // exp(-2*x*sin(theta/2)^2)*cos(k*theta)/pi. These values use 85-digit
+  // quadrature with y=sqrt(x)*theta in [0,32]; the omitted tail is <1e-90.
+  std::vector<float> floats(25001);
+  math::bessel_i_scaled_sequence(25000, 1e9f, floats);
+  for (auto [k, expected] :
+       {std::pair{0, 1.2615662611677758068e-5}, {12500, 1.1667580593902325741e-5}, {25000, 9.2298159349293226819e-6}})
+    EXPECT_NEAR(floats[k] / expected, 1., 8 * numeric_limits<float>::epsilon()) << k;
+
+  std::vector<double> doubles(80001);
+  math::bessel_i_scaled_sequence(80000, 1e10, doubles);
+  EXPECT_NEAR(doubles.back() / 2.8969155276096322459e-6, 1., 16 * numeric_limits<double>::epsilon());
 }
 
 TEST(ModifiedBessel, ExtremeBinary32ArgumentAndOrder)
@@ -117,12 +143,40 @@ mpreal i_series(unsigned n, mpreal const& x)
   }
 }
 } // namespace
+TEST(ModifiedBessel, ScaledSequenceAtMpfrExponentFloor)
+{
+  auto p = Precision::bits(128);
+  auto x = mpreal(2, p), high = x.at(Precision::bits(256));
+  // Two blocks straddle the exponent floor. Their upper endpoint rounds
+  // either to zero or to the smallest positive MPFR value.
+  for (auto [emin, k] : {std::pair{-20000, 2085}, {-20276, 2109}})
+  {
+    auto expected = (i_series(k, high) * math::exp(-high)).at(p);
+    struct RestoreRange
+    {
+        mpfr_exp_t saved = mpfr_get_emin();
+        mpfr_flags_t flags = mpfr_flags_save();
+        ~RestoreRange()
+        {
+          mpfr_set_emin(saved);
+          mpfr_flags_restore(flags, MPFR_FLAGS_ALL);
+        }
+    } restore;
+    ASSERT_EQ(mpfr_set_emin(emin), 0);
+    std::vector<mpreal> out(2112);
+    math::bessel_i_scaled_sequence(2111, x, out);
+    EXPECT_EQ(precision_of(out.back()), p);
+    EXPECT_LE(math::abs(out[k] / expected - 1), 16 * numeric_limits<mpreal>::epsilon(p));
+    EXPECT_EQ(out.back(), emin == -20000 ? mpreal(0, p) : math::next_up(mpreal(0, p)));
+  }
+}
+
 UNI20_PRECISION_TEST(NumericalScalar, ModifiedBesselAccuracy)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   this->RecordProperty("backend", "scalar_math");
-  for (auto [n, argument] : {std::pair{3, 1},
+  for (auto [n, argument] : {std::pair{3, 1.0},
                              {7, 35},
                              {2, 200},
                              {31, 10000},
@@ -130,9 +184,15 @@ UNI20_PRECISION_TEST(NumericalScalar, ModifiedBesselAccuracy)
                              {170, 90},
                              {1500, 720},
                              {2048, 10000},
-                             {2100, 2200}})
+                             {2100, 2200},
+                             {2089, 1044.5},
+                             {2100, 4524.3125},
+                             {2100, 10},
+                             {3000, 94.875},
+                             {5000, 500},
+                             {10000, 3162.25}})
   {
-    auto x = C::real(argument);
+    auto x = scalar_at_precision<R>(argument, C::precision());
     auto high = widen(x).at(Precision::bits(C::digits() + 128));
     auto reference = i_series(n, high);
     for (bool scaled : {false, true})
@@ -154,8 +214,22 @@ UNI20_PRECISION_TEST(NumericalScalar, ModifiedBesselAccuracy)
         }
       }
       auto relative = math::abs(widen(actual).at(precision_of(high)) / expected - 1);
-      EXPECT_TRUE(relative < widen(C::epsilon()).at(precision_of(high)) * (n > 2048 ? 8192 : 128))
+      EXPECT_TRUE(relative < widen(C::epsilon()).at(precision_of(high)) * 128)
           << "n=" << n << " x=" << argument << " scaled=" << scaled << " relative error=" << relative;
+    }
+  }
+  if constexpr (!C::runtime && C::digits() >= 64)
+  {
+    // Both orders share an exactly representable x near the saddle root.
+    // DLMF 10.41.3 at 140 decimals including U1 and U2 (next term O(n^-3)).
+    auto x = scalar_at_precision<R>(6112729121634759755ULL, C::precision());
+    for (auto [n, reference] :
+         {std::pair{std::numeric_limits<std::int64_t>::min(), "8.05946686887335400996233256453688293615458333283e-11"},
+          {std::numeric_limits<std::int64_t>::max(), "2.67497746574908899564432063989170940767879505939e-10"}})
+    {
+      auto expected = mpreal(reference, Precision::bits(200));
+      auto actual = widen(math::bessel_i(n, x)).at(precision_of(expected));
+      EXPECT_LE(math::abs(actual / expected - 1), 16 * widen(C::epsilon()).at(precision_of(expected))) << n;
     }
   }
 }
