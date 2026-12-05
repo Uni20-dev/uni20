@@ -64,7 +64,7 @@ add_test(NAME CMakeSubproject.existing_target_versions
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check_existing_targets.cmake")
 set_tests_properties(CMakeSubproject.existing_target_versions PROPERTIES LABELS cmake TIMEOUT 120)
 
-foreach(case IN ITEMS source_subdir find_package_args find_package_always)
+foreach(case IN ITEMS source_subdir find_package_args find_package_always sanitizer_output)
   add_test(NAME CMakeSubproject.tbb_${case}
     COMMAND "${CMAKE_COMMAND}" --fresh -G "${CMAKE_GENERATOR}"
       -S "${CMAKE_CURRENT_SOURCE_DIR}/tbb_fetchcontent"

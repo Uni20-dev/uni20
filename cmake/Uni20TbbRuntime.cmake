@@ -3,6 +3,13 @@ function(uni20_configure_fetched_tbb_runtime)
   if(NOT UNI20_TBB_SOURCE STREQUAL "fetched")
     return()
   endif()
+  get_property(_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+  if(UNI20_SANITIZE_LIST AND CMAKE_BUILD_TYPE AND NOT _multi_config)
+    # Single-config oneTBB puts its isolated path in LIBRARY_OUTPUT_DIRECTORY.
+    # An inherited per-config property otherwise overrides that path.
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" _config)
+    set_property(TARGET tbb PROPERTY "LIBRARY_OUTPUT_DIRECTORY_${_config}")
+  endif()
   if(APPLE)
     set(_uni20_tbb_origin "@loader_path")
   else()
