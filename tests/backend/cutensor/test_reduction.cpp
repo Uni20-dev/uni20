@@ -1,12 +1,16 @@
 #include <uni20/async/debug_cuda_scheduler.hpp>
 #include <uni20/linalg/async/copy.hpp>
 #include <uni20/linalg/async/reductions.hpp>
+#include <uni20/mdspan/layout_signed_stride.hpp>
 #include <uni20/tensor/copy.hpp>
+#include <uni20/tensor/mdspec_tensor_view.hpp>
 
 #include <gtest/gtest.h>
 
 #include <bit>
+#include <cstdint>
 #include <limits>
+#include <utility>
 
 namespace
 {
@@ -71,6 +75,49 @@ TYPED_TEST(CutensorReductionScalars, MaterializedPermutationAndInterleavedSums)
   EXPECT_EQ(to_host(full)[], partial[0] + partial[1]);
   auto identity = sum(CutensorBackend{}, full);
   EXPECT_EQ(to_host(identity)[], partial[0] + partial[1]);
+}
+
+TEST_F(CutensorReduction, RankZeroSumCopiesIntoASignedStrideScalarView)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  Tensor<double, 1> host(3);
+  host[0] = 10.;
+  host[1] = 20.;
+  host[2] = 30.;
+  auto scalar_view = [](auto& backing) {
+    auto at_one = [](auto spec) {
+      using Base = decltype(spec);
+      using Scalar = mdspec<typename Base::element_type, extents<index_type>, layout_signed_stride,
+                            typename Base::accessor_type, typename Base::data_descriptor_type>;
+      return Scalar{spec.data_descriptor().offset_by(1), typename Scalar::mapping_type{}, spec.accessor()};
+    };
+    auto out = at_one(backing.mdspec());
+    auto in = at_one(std::as_const(backing).mdspec());
+    return MdspecTensorView<decltype(out), decltype(in), CudaStorage>{out, in};
+  };
+  auto check = [](auto const& backing) {
+    auto values = to_host(backing);
+    EXPECT_EQ(values[0], 10.);
+    EXPECT_EQ(std::bit_cast<std::uint64_t>(values[1]), std::bit_cast<std::uint64_t>(-0.));
+    EXPECT_EQ(values[2], 30.);
+  };
+
+  ScalarTensor<double> scalar;
+  scalar[] = -0.;
+  auto input = to_device(scalar, 0);
+  auto backing = to_device(host, 0);
+  auto dest = scalar_view(backing);
+  sum(dest, input);
+  check(backing);
+
+  async::DebugCudaScheduler scheduler;
+  async::ScopedScheduler scoped(&scheduler);
+  auto async_backing = to_device(host, 0);
+  async::Async<decltype(dest)> async_dest = scalar_view(async_backing);
+  async::Async<decltype(dest)> async_input = dest;
+  sum(async_dest, async_input);
+  (void)async_dest.get_wait(scheduler);
+  check(async_backing);
 }
 
 TEST_F(CutensorReduction, PermutationPreservesComplexComponents)

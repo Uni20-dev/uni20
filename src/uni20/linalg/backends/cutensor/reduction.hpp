@@ -4,6 +4,8 @@
 #include <uni20/linalg/backends/cuda/transform.hpp>
 #include <uni20/linalg/backends/cutensor/layout.hpp>
 
+#include <utility>
+
 namespace uni20::linalg
 {
 namespace detail::cutensor_backend
@@ -12,6 +14,15 @@ template <class Out, class In, std::size_t N, std::size_t K>
 concept SumOperands = RawOperand<Out, N - K> && RawOperand<In, N> && cuda_reference::is_raw_mutable_cuda_mdspec<Out> &&
                       MutableMdspecLike<Out> && cutensor::SupportedScalar<typename Out::value_type> &&
                       std::same_as<typename Out::value_type, typename In::value_type>;
+
+// With no reduced axes the sum is a copy. The CUDA copy accepts forward mappings.
+template <class Out, class In> auto identity_sum_operands(Out& out, In& in)
+{
+  if constexpr (In::rank() == 0)
+    return std::pair{cuda_reference::forward_scalar_mdspec(out), cuda_reference::forward_scalar_mdspec(in)};
+  else
+    return std::pair<Out&, In&>{out, in};
+}
 
 template <class S> struct SumSubmission
 {
@@ -137,11 +148,18 @@ KernelAttempt try_kernel(CutensorBackend, sum_reduction_op<N, K> const& op, Out&
   using namespace detail::cutensor_backend;
   auto validation = validate_sum(op, out, in);
   if (validation != KernelAttempt::success) return validation;
-  if constexpr (K == 0) return try_kernel(CudaReferenceBackend{}, copy_op{}, out, in);
-  SumSubmission<typename Out::value_type> job{out.data_descriptor(), in.data_descriptor()};
-  auto result = prepare(job, op, out, in);
-  if (result == KernelAttempt::success && job.has_work())
-    submit(job, job.output.buffer().resources().streams().acquire());
-  return result;
+  if constexpr (K == 0)
+  {
+    auto [dest, source] = identity_sum_operands(out, in);
+    return try_kernel(CudaReferenceBackend{}, copy_op{}, dest, source);
+  }
+  else
+  {
+    SumSubmission<typename Out::value_type> job{out.data_descriptor(), in.data_descriptor()};
+    auto result = prepare(job, op, out, in);
+    if (result == KernelAttempt::success && job.has_work())
+      submit(job, job.output.buffer().resources().streams().acquire());
+    return result;
+  }
 }
 } // namespace uni20::linalg
