@@ -20,7 +20,10 @@ function(uni20_configure_tbb_sanitizers)
   message(STATUS "Disabling sanitizer instrumentation for the oneTBB implementation (${UNI20_SANITIZE})")
   # Source properties set here would not reach oneTBB's directory. PRIVATE
   # target options apply there without disabling checks in linked consumers.
-  target_compile_options("${_tbb_target}" PRIVATE -fno-sanitize=all)
+  # Scheduler-to-binding handoffs cross this same implementation boundary.
+  foreach(_target IN ITEMS "${_tbb_target}" ${ARGN})
+    target_compile_options("${_target}" PRIVATE -fno-sanitize=all)
+  endforeach()
   if("address" IN_LIST UNI20_SANITIZE_LIST OR "thread" IN_LIST UNI20_SANITIZE_LIST)
     # Disabling instrumentation also disables the compiler's sanitizer macros.
     # Preserve oneTBB's sanitizer-selected coroutine implementation: switching

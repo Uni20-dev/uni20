@@ -166,24 +166,35 @@ by template identity instead. The ordinary scalar tests check the resulting
 exact and approximate numerical behavior. See the related
 [GCC discussion of constexpr address comparisons and sanitizer null checks](https://gcc.gnu.org/pipermail/gcc-patches/2025-July/688787.html).
 
-The compiled oneTBB scheduling runtime (`TBB::tbb`) is excluded from address,
-undefined-behavior and thread instrumentation because of known provider
-incompatibilities. In particular, the instrumented resumable-task teardown in
+Uni20 excludes the compiled oneTBB scheduler (`TBB::tbb`) and its fetched NUMA
+binding libraries from address, undefined-behavior and thread instrumentation.
+TSan cannot observe the scheduler's handoff of affinity data to the binding
+library when only the binding is instrumented. The instrumented resumable-task teardown in
 oneTBB 2022.3 binds a reference through a null `thread_data` pointer. This boundary
 predates that reproducer and does not claim that oneTBB has passed sanitizer validation.
-The exclusion is private to the actual build target: Uni20, application code
-and inline oneTBB code compiled in those consumers retain their checks.
+The exclusion is private to the provider targets. Uni20, application code and
+inline oneTBB code compiled in those consumers retain their checks.
 Imported oneTBB libraries are left unchanged; their instrumentation is determined
 by whoever built them.
 For ASan/TSan builds, the fetched provider keeps its thread-backed resumable-task
 implementation even without instrumentation, avoiding a switch to
 `makecontext`/`swapcontext`, which ASan does not fully support.
 
-With any `UNI20_SANITIZE` setting enabled, Uni20 builds and installs the fetched
-scheduler alone. It uses a separate build output directory so oneTBB falls back
-to the system allocator even when an earlier build produced `tbbmalloc`. This
-lets ASan track allocations made by oneTBB containers and tasks. When staging a
-sanitizer installation, use a prefix without a previous sibling `tbbmalloc`.
+With any `UNI20_SANITIZE` setting enabled, Uni20 builds the fetched scheduler
+and its available NUMA binding libraries in a separate output directory.
+For ASan, TSan, MSan and LSan, the scheduler loads those libraries without
+glibc's `RTLD_DEEPBIND` so their calls use the sanitizer interceptors.
+Uni20 omits `tbbmalloc` so ASan can track allocations made by oneTBB containers
+and tasks through the system allocator. When staging a sanitizer installation,
+use a prefix without a previous sibling `tbbmalloc`.
+
+On Linux, GCC's standalone LeakSanitizer can hang when hwloc initializes its
+plugins. When `UNI20_SANITIZE` includes `leak` without `address`, GCC builds
+of fetched oneTBB disable automatic hwloc discovery and use a separate scheduler
+directory. With automatic discovery disabled, oneTBB reports its single fallback
+node unless a parent explicitly supplies an hwloc target or library. Stage the
+standalone LSan runtime in a clean prefix to keep earlier bindings out of its
+library search path.
 
 `UNI20_DEBUG_DAG` deliberately retains `NodeInfo` metadata for process-lifetime
 diagnostics. This is an accepted diagnostic allocation policy, not ownership of

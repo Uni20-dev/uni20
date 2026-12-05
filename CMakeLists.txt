@@ -437,13 +437,8 @@ if(NOT UNI20_DOCS_WEB)
     include(Uni20CLI)
   endif()
 
-  set(_uni20_tbb_settings TBBMALLOC_BUILD=ON)
-  if(UNI20_SANITIZE_LIST)
-    # oneTBB looks for the allocator beside the scheduler at runtime. Keep a
-    # sanitizer build clear of allocator files left by an earlier configure.
-    string(JOIN "_" _uni20_tbb_output_base ${TBB_OUTPUT_DIR_BASE} uni20_sanitized)
-    set(_uni20_tbb_settings TBBMALLOC_BUILD=OFF "TBB_OUTPUT_DIR_BASE=${_uni20_tbb_output_base}")
-  endif()
+  include(Uni20TbbRuntime)
+  uni20_fetched_tbb_settings(_uni20_tbb_settings)
   uni20_add_dependency(
     NAME TBB
     VERSION 2022.3
@@ -457,10 +452,9 @@ if(NOT UNI20_DOCS_WEB)
     SETTINGS ${_uni20_tbb_settings}
   )
 
-  include(Uni20TbbRuntime)
-  uni20_configure_fetched_tbb_runtime()
+  uni20_configure_fetched_tbb_runtime(_uni20_tbb_bindings)
   include(Uni20TbbSanitizers)
-  uni20_configure_tbb_sanitizers()
+  uni20_configure_tbb_sanitizers(${_uni20_tbb_bindings})
 
   # Optionally fetch GoogleTest for unit testing
   if(UNI20_BUILD_TESTS)

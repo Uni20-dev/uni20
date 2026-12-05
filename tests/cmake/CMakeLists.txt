@@ -64,7 +64,18 @@ add_test(NAME CMakeSubproject.existing_target_versions
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check_existing_targets.cmake")
 set_tests_properties(CMakeSubproject.existing_target_versions PROPERTIES LABELS cmake TIMEOUT 120)
 
-foreach(case IN ITEMS source_subdir find_package_args find_package_always sanitizer_output)
+add_test(NAME CMakeSubproject.tbb_source_subdir
+  COMMAND "${CMAKE_COMMAND}" "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    "-Dtest_binary_dir=${CMAKE_CURRENT_BINARY_DIR}/tbb_source_subdir"
+    "-Dgenerator=${CMAKE_GENERATOR}" "-Dcompiler=${CMAKE_CXX_COMPILER}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check_tbb_runtime_install.cmake")
+set_tests_properties(CMakeSubproject.tbb_source_subdir PROPERTIES LABELS cmake TIMEOUT 60)
+
+set(tbb_cases find_package_args find_package_always sanitizer_output)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+  list(APPEND tbb_cases lsan_output)
+endif()
+foreach(case IN LISTS tbb_cases)
   add_test(NAME CMakeSubproject.tbb_${case}
     COMMAND "${CMAKE_COMMAND}" --fresh -G "${CMAKE_GENERATOR}"
       -S "${CMAKE_CURRENT_SOURCE_DIR}/tbb_fetchcontent"
