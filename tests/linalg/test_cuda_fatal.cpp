@@ -274,12 +274,14 @@ TEST_F(CudaFatalTest, BlockedCusolverHandleObservesFaultWithSpareStream)
 TEST_F(CudaFatalTest, BlockedCutensornetHandleObservesDeviceFault)
 {
   auto child = [] {
-    arm_child();
+    // Creating the first cuTensorNet handle can JIT-compile with a cold CUDA cache.
+    alarm(60);
     auto runtime = cuda::initialize({.device_ordinals = {0}, .max_cutensornet_handles_per_device = 1});
     auto& resources = runtime.device_resources(0);
     auto& pool = cutensornet::handle_pool(resources);
     auto held = pool.acquire();
     auto stream = resources.streams().acquire();
+    arm_child();
     fault_while_waiting(pool, stream, stream);
   };
   EXPECT_EXIT(child(), testing::KilledBySignal(SIGABRT),
