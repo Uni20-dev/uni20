@@ -119,6 +119,7 @@ if(TARGET uni20_backend_cuda)
       test_cuda_reference_gemm.cpp
       test_cuda_reference_ops.cpp
       test_cuda_reductions.cpp
+      test_cuda_broadcast_transform.cpp
       test_cuda_coordinate_transform.cpp
       test_cuda_transform.cpp
     LIBS uni20_linalg uni20_async uni20_backend_cuda uni20_symmetry TBB::tbb
