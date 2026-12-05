@@ -1,8 +1,11 @@
 #include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
+#include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 
 #include <gtest/gtest.h>
+
+#include <limits>
 
 namespace
 {
@@ -78,20 +81,81 @@ TYPED_TEST(BlockAdjoint, RectangularCompressedDiagonalRetainsItsComponents)
   using Matrix = BlockTensor<S, Domain<BlockSpace>, Codomain<BlockSpace>, PackedDiagonalBlockStorage<>>;
   BlockKey<2> key{{0, 0}};
   Matrix a(sym, Domain{row}, Codomain{col}, {key});
-  a.diagonal_values(key)[1] = sample<S>(1, 1);
   auto dagger = adjoint(a);
+  auto conjugate = conj(a);
+  a.diagonal_values(key)[0] = sample<S>(0, 0);
+  a.diagonal_values(key)[1] = sample<S>(1, 0);
+  auto check_components = [&](auto const& view) {
+    static_assert(DiagonalBlockTensorView<decltype(view)>);
+    auto components = diagonal_components(view.block(key).mdspan());
+    static_assert(!MutableMdspanLike<decltype(components)>);
+    ASSERT_EQ(components.extent(0), 2);
+    EXPECT_EQ(components.data_handle(), a.diagonal_values(key).data());
+    Matrix copied(sym, view.domain(), view.codomain(), {key});
+    copy(copied, view);
+    for (int i = 0; i < 2; ++i)
+    {
+      auto const expected = uni20::conj(sample<S>(i, 0));
+      EXPECT_EQ(components[i], expected);
+      EXPECT_EQ(copied.diagonal_values(key)[i], expected);
+    }
+  };
+  check_components(dagger);
+  check_components(conjugate);
   auto block = dagger.block(key);
   EXPECT_EQ(block.extent(0), 4);
   EXPECT_EQ(block.extent(1), 2);
   EXPECT_EQ(block.mdspan().data_handle().data, a.diagonal_values(key).data());
   EXPECT_EQ(S(block[3, 1]), S{});
-  EXPECT_EQ(S(block[1, 1]), uni20::conj(sample<S>(1, 1)));
+  EXPECT_EQ(S(block[1, 1]), uni20::conj(sample<S>(1, 0)));
   auto restored = adjoint(dagger);
-  EXPECT_EQ((restored.block(key)[1, 1]), sample<S>(1, 1));
+  EXPECT_EQ((restored.block(key)[1, 1]), sample<S>(1, 0));
   auto product = contract<1, 0>(dagger, a);
   auto gram = product.block(key);
-  EXPECT_EQ((gram[1, 1]), uni20::conj(sample<S>(1, 1)) * sample<S>(1, 1));
+  EXPECT_EQ((gram[1, 1]), uni20::conj(sample<S>(1, 0)) * sample<S>(1, 0));
   EXPECT_EQ((gram[3, 1]), S{});
+}
+
+TEST(BlockAdjointDiagonal, NonfiniteScalingAndContractionPreserveStructuralZeros)
+{
+  using S = complex<double>;
+  using Diagonal = BlockTensor<S, Domain<BlockSpace>, Codomain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  using Dense = BlockTensor<S, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  Symmetry sym{"N:U(1)"};
+  auto q = QNum::identity(sym);
+  BlockSpace row(sym, {{q, 2}}, "row"), col(sym, {{q, 3}}, "col");
+  BlockKey<2> key{{0, 0}};
+  Diagonal a(sym, Domain{row}, Codomain{col}, {key});
+  a.diagonal_values(key)[0] = S(1, 2);
+  a.diagonal_values(key)[1] = S(3, 4);
+  auto const infinity = std::numeric_limits<double>::infinity();
+
+  auto check_structural_zeros = [](auto const& block) {
+    for (index_type i = 0; i < block.extent(0); ++i)
+      for (index_type j = 0; j < block.extent(1); ++j)
+        if (i != j)
+        {
+          EXPECT_EQ((block[i, j]), S{}) << i << ", " << j;
+        }
+  };
+  auto check_scaled = [&](auto const& view) {
+    Dense out(sym, view.domain(), view.codomain(), {key});
+    assign_scale(out, S(infinity, 0), view);
+    auto block = out.block(key);
+    check_structural_zeros(block);
+    EXPECT_EQ((block[1, 1]), S(infinity, -infinity));
+  };
+  check_scaled(adjoint(a));
+  check_scaled(conj(a));
+
+  a.diagonal_values(key)[0] = S(infinity, 2);
+  auto product = contract_adjacent<1>(adjoint(a), conj(a));
+  auto block = product.block(key);
+  ASSERT_EQ(block.extent(0), 3);
+  ASSERT_EQ(block.extent(1), 3);
+  check_structural_zeros(block);
+  EXPECT_EQ((block[2, 2]), S{});
+  EXPECT_EQ((block[1, 1]), S(-7, -24)); // (3 - 4i)^2
 }
 
 TEST(BlockAdjointScalar, ConjugatesTheSingleCoefficient)

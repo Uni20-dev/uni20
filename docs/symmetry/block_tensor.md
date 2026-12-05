@@ -405,8 +405,10 @@ Each source block passes through the bosonic recoupling hook with its original
 key. Its unit factor preserves the mapped block descriptor. Complex values are
 conjugated through the dense accessor. Numerical `conj(A)` retains the original
 boundary and keys and changes only the values on read. Composed views retain the
-owner's payload, placement and precision bindings. A rectangular compressed
-diagonal exchanges its extents and retains its component span.
+owner's payload, placement and precision bindings. The adjoint of a rectangular
+compressed diagonal exchanges its extents. For complex blocks, both views
+expose the same stored diagonal through a read-only, conjugated component span.
+Scaling and contraction can therefore skip the structural zeros.
 
 The implemented bosonic edge-repartition slice bends only a leftmost or
 rightmost factor. It owns a transformed canonical key index which maps to the
