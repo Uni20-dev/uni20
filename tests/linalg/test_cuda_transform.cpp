@@ -18,7 +18,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
+#include <limits>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -463,6 +465,56 @@ TEST_F(CudaTransformTest, ScalesRankZeroInputsWithNonStridedMappings)
   };
   check(PaddedScalarLayout::mapping<Shape>{}, -7.);
   check(layout_signed_stride::mapping<Shape>{}, 3.);
+}
+
+TEST_F(CudaTransformTest, RankZeroUnitScaleCopiesRawAndConjugatedComponents)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  using Shape = extents<index_type>;
+  using Bits = std::array<std::uint64_t, 2>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto scalar = [](auto const& base, auto mapping) {
+    using Base = std::remove_cvref_t<decltype(base)>;
+    using Spec = mdspec<typename Base::element_type, Shape, typename decltype(mapping)::layout_type,
+                        typename Base::accessor_type, typename Base::data_descriptor_type>;
+    return Spec{base.data_descriptor().offset_by(1), mapping, base.accessor()};
+  };
+  cdouble const sentinel{17, 23};
+  auto check = [&](auto input_mapping, auto output_mapping, cdouble value) {
+    Tensor<cdouble, 1> host(4);
+    fill(host, sentinel);
+    auto output = to_device(host, 0);
+    host[1 + input_mapping()] = value;
+    auto input = to_device(host, 0);
+    auto raw = scalar(std::as_const(input).mdspec(), input_mapping);
+    auto conjugated = uni20::conj(raw);
+    auto dst = scalar(output.mdspec(), output_mapping);
+    auto alias = scalar(std::as_const(output).mdspec(), input_mapping);
+    EXPECT_EQ(try_kernel(CudaReferenceBackend{}, transform_op{scale{cdouble{1}}}, dst, alias),
+              KernelAttempt::unsupported_instance);
+    auto check_op = [&](auto op, auto& src, cdouble expected) {
+      fill(output, sentinel);
+      dispatch_kernel(CudaReferenceBackend{}, op, dst, src);
+      auto got = to_host(output);
+      for (index_type i = 0; i < 4; ++i)
+        EXPECT_EQ(std::bit_cast<Bits>(got[i]), std::bit_cast<Bits>(i == 1 + output_mapping() ? expected : sentinel));
+    };
+    auto check_both_inputs = [&](auto op) {
+      check_op(op, raw, value);
+      check_op(op, conjugated, uni20::conj(value));
+    };
+    check_both_inputs(transform_op{scale{cdouble{1}}});
+    check_both_inputs(transform_inplace_op{axpby{cdouble{1}, cdouble{0}}});
+  };
+  layout_signed_stride::mapping<Shape> signed_stride;
+  PaddedScalarLayout::mapping<Shape> padded;
+  for (cdouble value : {cdouble{std::numeric_limits<double>::infinity(), 2.}, cdouble{-0., 0.},
+                        cdouble{0., -0.}})
+  {
+    check(signed_stride, padded, value);
+    check(padded, signed_stride, value);
+  }
 }
 
 TEST_F(CudaTransformTest, UpdatesScaleAddAndAxpyInPlace)
