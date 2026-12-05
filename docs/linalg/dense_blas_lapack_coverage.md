@@ -109,6 +109,10 @@ for single- and double-precision real and complex matrices. See
 [LU storage and pivot conventions](lu.md#ownership-and-permutation-convention).
 The backend-neutral reciprocal condition estimator uses ordinary and adjoint Xgetrs solves with device-resident probes.
 
+Full-column-rank CUDA least squares uses cuSOLVER Householder QR and reflector
+application, then cuBLAS TRSM. It returns a device solution and recomputes the
+residual norms against the original matrices. See [least squares](least_squares.md).
+
 The optional cuSOLVER backend uses `cusolverDn{S,D,C,Z}gesvd` for exact SVD on
 real and complex fp32/fp64 matrices. The provider kernel takes a destructive
 tall column-major workspace and supports independent reduced or full vector
@@ -165,6 +169,10 @@ with that many eigenvector columns. Direct host LAPACK uses `syevr`/`heevr`
 for float32/64 and the configured MPLAPACK binary128 provider. CUDA uses
 `syevdx` or `heevdx` for real or complex fp32/fp64 and keeps the result on the input device. The
 packed binary80 and MPFR/MPC eigensystem adapters cover the full solver.
+
+The matrix exponential uses the same dispatched LU solve for its Padé denominator.
+See the [matrix exponential contract](dense_operation_contracts.md#matrix-exponential)
+for scalar and placement coverage.
 
 The explicit `svd_gesvdr` provider call computes compact leading singular triplets with cuSOLVER's own sketch. See [cuSOLVER randomized SVD](../backends/cuda/cusolver.md#randomized-svd).
 

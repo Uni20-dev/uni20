@@ -6,16 +6,21 @@
 #include <uni20/common/presentation.hpp>
 #include <uni20/common/trace.hpp>
 
+#include "test_cuda_driver_entry_point.hpp"
 #include "test_cuda_peer_kernel.hpp"
 #include "test_cuda_stream_gate.hpp"
 
+#include <cudaTypedefs.h>
 #include <gtest/gtest.h>
 
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <future>
+#include <stdexcept>
 #include <thread>
 #include <type_traits>
+#include <utility>
 
 namespace
 {
@@ -493,16 +498,19 @@ TEST_F(CudaDeviceTest, DependenciesUseCompletionsAcrossIndependentStreams)
   EXPECT_EQ(pool.idle_stream_count(), 2);
 }
 
-TEST_F(CudaDeviceTest, CompletionMayBeDestroyedAfterWaitIsEnqueued)
+TEST_F(CudaDeviceTest, RerecordingAnEventPreservesAnEnqueuedWait)
 {
-  uni20::cuda::StreamPool pool({.device = 0, .stream_count = 2});
+  std::atomic<bool> consumer_completed = false;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 3});
+  auto& resources = runtime.device_resources(0);
+  auto& pool = resources.streams();
   auto producer = pool.acquire();
   auto consumer = pool.acquire();
+  auto independent = pool.acquire();
 
   uni20::test::CudaStreamGate producer_gate;
   producer_gate.close(producer.native_handle(), 0);
 
-  std::atomic<bool> consumer_completed = false;
   {
     auto completion = producer.record_completion();
     EXPECT_EQ(completion.device(), producer.device());
@@ -511,12 +519,23 @@ TEST_F(CudaDeviceTest, CompletionMayBeDestroyedAfterWaitIsEnqueued)
 
   uni20::cuda::check(cudaLaunchHostFunc(consumer.native_handle(), set_flag, &consumer_completed),
                      "cudaLaunchHostFunc consumer flag", 0);
-  EXPECT_TRUE(producer_gate.wait_entered());
+  ASSERT_EQ(resources.idle_completion_event_count(), 1u);
+  auto replacement = independent.record_completion();
+  EXPECT_EQ(resources.idle_completion_event_count(), 0u);
+  replacement.synchronize();
+  EXPECT_EQ(cudaStreamQuery(consumer.native_handle()), cudaErrorNotReady);
   EXPECT_FALSE(consumer_completed.load(std::memory_order_acquire));
 
+  // In the other direction the original wait can finish while the latest recording is still gated.
+  replacement = {};
+  uni20::test::CudaStreamGate replacement_gate;
+  replacement_gate.close(independent.native_handle(), 0);
+  replacement = independent.record_completion();
   producer_gate.open();
   consumer.synchronize();
   EXPECT_TRUE(consumer_completed.load(std::memory_order_acquire));
+  EXPECT_FALSE(replacement.ready());
+  replacement_gate.open();
 }
 
 TEST_F(CudaDeviceTest, CompletionSupportsCrossDeviceWait)
@@ -536,4 +555,96 @@ TEST_F(CudaDeviceTest, CompletionSupportsCrossDeviceWait)
   consumer.wait_on(completion);
   consumer.synchronize();
   EXPECT_TRUE(completion.ready());
+}
+
+TEST_F(CudaDeviceTest, LastReferenceReturnsEventAndOnlyIdleRetentionIsBounded)
+{
+  auto runtime = uni20::cuda::initialize(
+      {.device_ordinals = {0}, .streams_per_device = 1, .max_idle_completion_events_per_device = 1});
+  auto& resources = runtime.device_resources(0);
+  auto stream = resources.streams().acquire();
+  uni20::test::CudaStreamGate gate;
+  gate.close(stream.native_handle(), 0);
+  auto first = stream.record_completion();
+  auto copy = first;
+  first = {};
+  EXPECT_EQ(resources.idle_completion_event_count(), 0u);
+  auto second = stream.record_completion();
+  EXPECT_FALSE(second.ready());
+  copy = {};
+  EXPECT_EQ(resources.idle_completion_event_count(), 1u);
+  second = {};
+  EXPECT_EQ(resources.idle_completion_event_count(), 1u);
+  // The native default stream leaves the cached event available to the leased stream.
+  auto native = uni20::cuda::Completion::record(0, nullptr);
+  EXPECT_EQ(resources.idle_completion_event_count(), 1u);
+  gate.open();
+  native.synchronize();
+}
+
+TEST_F(CudaDeviceTest, PerThreadReservationRejectsRecordingOnAnotherThread)
+{
+  uni20::cuda::ScopedDevice device(0);
+  auto check_handoff = [](cudaStream_t producer) {
+    auto pending = uni20::cuda::PreparedCompletion::for_native_stream(0, producer);
+    auto same_thread = uni20::cuda::PreparedCompletion::for_native_stream(0, producer);
+    uni20::test::CudaStreamGate gate;
+    gate.close(cudaStreamPerThread, 0);
+    auto reference = std::move(same_thread).record();
+    ASSERT_TRUE(gate.wait_entered());
+    EXPECT_FALSE(reference.ready());
+
+    auto handoff = std::async(std::launch::async, [pending = std::move(pending)]() mutable {
+      uni20::cuda::ScopedDevice device(0);
+      auto token = std::move(pending).record();
+      uni20::cuda::check(cudaStreamSynchronize(cudaStreamPerThread), "drain recording thread's stream", 0);
+      EXPECT_FALSE(token.ready()) << "published the recording thread's stream tail while the producer was blocked";
+    });
+    EXPECT_THROW(handoff.get(), std::logic_error);
+    EXPECT_FALSE(reference.ready());
+    gate.open();
+    reference.synchronize();
+  };
+  check_handoff(cudaStreamPerThread);
+#if defined(CUDA_API_PER_THREAD_DEFAULT_STREAM)
+  check_handoff(nullptr);
+#endif
+}
+
+TEST_F(CudaDeviceTest, ExplicitStreamReservationsCanBeRecordedOnAnotherThread)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  auto stream = runtime.device_resources(0).streams().acquire();
+  auto native = uni20::cuda::PreparedCompletion::for_native_stream(0, stream.native_handle());
+  auto leased = stream.prepare_completion();
+  uni20::test::CudaStreamGate gate;
+  gate.close(stream.native_handle(), 0);
+  auto handoff = std::async(std::launch::async, [native = std::move(native), leased = std::move(leased)]() mutable {
+    return std::pair{std::move(native).record(), std::move(leased).record()};
+  });
+  auto [native_tail, leased_tail] = handoff.get();
+  EXPECT_FALSE(native_tail.ready());
+  EXPECT_FALSE(leased_tail.ready());
+  gate.open();
+  native_tail.synchronize();
+  leased_tail.synchronize();
+}
+
+TEST_F(CudaDeviceTest, NativeRecordingWithNoCurrentContextUsesAOneShotEvent)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  auto& resources = runtime.device_resources(0);
+  auto stream = resources.streams().acquire();
+  auto get_current = uni20::test::cuda_driver_entry_point<PFN_cuCtxGetCurrent_v4000>("cuCtxGetCurrent");
+
+  std::async(std::launch::async, [get_current, native = stream.native_handle()] {
+    CUcontext current{};
+    ASSERT_EQ(get_current(&current), CUDA_SUCCESS);
+    ASSERT_EQ(current, nullptr);
+    uni20::cuda::Completion::record(0, native).synchronize();
+  }).get();
+  EXPECT_EQ(resources.idle_completion_event_count(), 0u);
+
+  stream.record_completion().synchronize();
+  EXPECT_EQ(resources.idle_completion_event_count(), 1u);
 }
