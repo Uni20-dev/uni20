@@ -28,6 +28,7 @@ namespace uni20::cuda
 {
 
 class Completion;
+class PreparedCompletion;
 class DeviceResources;
 class StreamPool;
 template <typename T>
@@ -37,6 +38,8 @@ class CudaBuffer;
 namespace detail
 {
 class AllocationReclaimer;
+class CompletionEventPool;
+inline constexpr std::size_t default_idle_completion_events = 64;
 class StreamWaiter;
 template <typename T> class CudaAllocation;
 } // namespace detail
@@ -86,6 +89,10 @@ class Stream {
     /// \brief Wait on all work currently queued in this stream.
     void synchronize() const;
 
+    /// \brief Reserve an event for this stream before submitting work.
+    /// \pre Keep the stream lease until the reservation is recorded.
+    [[nodiscard]] PreparedCompletion prepare_completion() const;
+
     /// \brief Record and return an immutable completion for the current stream tail.
     [[nodiscard]] Completion record_completion() const;
 
@@ -106,7 +113,7 @@ class Completion {
   public:
     Completion() = default;
 
-    /// \brief Record a completion at the current tail of a native CUDA stream.
+    /// \brief Record a one-shot event at the current tail of a native CUDA stream.
     /// \param device Device ordinal that owns `stream`.
     /// \param stream Native CUDA stream, including the default stream.
     [[nodiscard]] static Completion record(int device, cudaStream_t stream);
@@ -130,9 +137,34 @@ class Completion {
 
     std::shared_ptr<State> state_;
 
+    friend class PreparedCompletion;
     friend class Stream;
     friend class Stream::State;
     friend class detail::AllocationReclaimer;
+};
+
+/// \brief An unpublished completion with its event and shared state already allocated.
+/// \details Consume it once to capture the designated stream tail. Destroying an unused reservation
+///          releases the event without publishing a dependency.
+class PreparedCompletion {
+  public:
+    PreparedCompletion(PreparedCompletion&&) noexcept = default;
+    PreparedCompletion& operator=(PreparedCompletion&&) noexcept = default;
+
+    /// \brief Reserve a one-shot event for a native stream, including the default stream.
+    /// \pre Keep the stream valid until recording.
+    [[nodiscard]] static PreparedCompletion for_native_stream(int device, cudaStream_t stream);
+
+    /// \brief Record the reserved stream's tail after submission and return the immutable token.
+    /// \throws std::logic_error If a per-thread default stream reservation is recorded on a different host thread.
+    [[nodiscard]] Completion record() &&;
+
+  private:
+    PreparedCompletion(int device, cudaStream_t stream, std::shared_ptr<detail::CompletionEventPool> pool);
+    cudaStream_t stream_;
+    unsigned long long per_thread_stream_id_;
+    std::shared_ptr<Completion::State> state_;
+    friend class Stream::State;
 };
 
 namespace detail
@@ -220,10 +252,12 @@ class StreamPool {
     void synchronize();
 
   private:
+    StreamPool(Config config, std::shared_ptr<detail::CompletionEventPool> events);
     void wait_for_capacity(std::function<bool()> const& reserve) const;
 
     class Impl;
     std::unique_ptr<Impl> impl_;
+    friend class DeviceResources;
 
     friend class Stream::State;
 };
@@ -244,6 +278,7 @@ class DeviceResources {
         std::size_t stream_count;
         unsigned int stream_flags = cudaStreamNonBlocking;
         std::optional<std::size_t> max_cutensornet_handles{};
+        std::size_t max_idle_completion_events = detail::default_idle_completion_events;
     };
 
     /// \brief Create isolated resources for one CUDA device.
@@ -262,6 +297,9 @@ class DeviceResources {
     {
       return max_cutensornet_handles_;
     }
+
+    /// \brief Number of released CUDA events currently available for reuse.
+    [[nodiscard]] std::size_t idle_completion_event_count() const noexcept;
 
     /// \brief Return the device's actually-idle stream pool.
     [[nodiscard]] StreamPool& streams() noexcept { return streams_; }
@@ -315,6 +353,7 @@ class DeviceResources {
 
     Device device_;
     std::optional<std::size_t> max_cutensornet_handles_;
+    std::shared_ptr<detail::CompletionEventPool> completion_events_;
     StreamPool streams_;
     std::unique_ptr<detail::AllocationReclaimer> allocation_reclaimer_;
     std::mutex provider_resources_mutex_;
@@ -359,6 +398,8 @@ struct RuntimeConfig
     PeerAccessPolicy peer_access_policy = PeerAccessPolicy::best_effort;
     /// Positive capacity of each device's cuTensorNet handle pool. No limit by default.
     std::optional<std::size_t> max_cutensornet_handles_per_device{};
+    /// Maximum released completion events retained per device. Live completions may always grow beyond this count.
+    std::size_t max_idle_completion_events_per_device = detail::default_idle_completion_events;
 };
 
 /// \brief Scoped owner of the process-wide CUDA resource installation.

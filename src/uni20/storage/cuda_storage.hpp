@@ -173,14 +173,16 @@ struct CudaStorage
     using context_type = cuda::DeviceResources;
     using accessor_factory_type = cuda::CudaAccessorFactory;
 #if UNI20_BACKEND_CUSOLVER && UNI20_BACKEND_CUBLAS
-    using backend_selector_type =
-        linalg::backend_list<linalg::CusolverBackend, linalg::CublasBackend, linalg::CudaReferenceBackend>;
+    using backend_selector_type = linalg::backend_list<linalg::CusolverBackend, linalg::CublasBackend,
+                                                       linalg::CudaTilingBackend, linalg::CudaReferenceBackend>;
 #elif UNI20_BACKEND_CUSOLVER
-    using backend_selector_type = linalg::backend_list<linalg::CusolverBackend, linalg::CudaReferenceBackend>;
+    using backend_selector_type =
+        linalg::backend_list<linalg::CusolverBackend, linalg::CudaTilingBackend, linalg::CudaReferenceBackend>;
 #elif UNI20_BACKEND_CUBLAS
-    using backend_selector_type = linalg::backend_list<linalg::CublasBackend, linalg::CudaReferenceBackend>;
+    using backend_selector_type =
+        linalg::backend_list<linalg::CublasBackend, linalg::CudaTilingBackend, linalg::CudaReferenceBackend>;
 #else
-    using backend_selector_type = linalg::backend_list<linalg::CudaReferenceBackend>;
+    using backend_selector_type = linalg::backend_list<linalg::CudaTilingBackend, linalg::CudaReferenceBackend>;
 #endif
 
     template <class ElementType> using storage_t = cuda::CudaBuffer<ElementType>;
@@ -321,6 +323,14 @@ struct CudaStorage
       return storage.device() == device;
     }
 
+    /// \brief Reuse storage on the requested device even when its allocation used a different resource set.
+    template <class ElementType>
+    [[nodiscard]] static bool storage_is_compatible(storage_t<ElementType> const& storage,
+                                                    context_type const& resources)
+    {
+      return storage_is_compatible(storage, resources.device());
+    }
+
     template <class ElementType>
     [[nodiscard]] static auto
     make_data_descriptor(storage_t<ElementType>& storage) noexcept -> cuda::CudaBufferView<ElementType>
@@ -355,13 +365,18 @@ struct CudaStorage
     [[nodiscard]] static constexpr auto backend_selector() noexcept -> backend_selector_type
     {
 #if UNI20_BACKEND_CUSOLVER && UNI20_BACKEND_CUBLAS
-      return backend_selector_type{linalg::CusolverBackend{}, linalg::CublasBackend{}, linalg::CudaReferenceBackend{}};
+      return backend_selector_type{linalg::CusolverBackend{}, linalg::CublasBackend{},
+                                   linalg::CudaTilingBackend{.use_copy_crossover = true},
+                                   linalg::CudaReferenceBackend{}};
 #elif UNI20_BACKEND_CUSOLVER
-      return backend_selector_type{linalg::CusolverBackend{}, linalg::CudaReferenceBackend{}};
+      return backend_selector_type{linalg::CusolverBackend{}, linalg::CudaTilingBackend{.use_copy_crossover = true},
+                                   linalg::CudaReferenceBackend{}};
 #elif UNI20_BACKEND_CUBLAS
-      return backend_selector_type{linalg::CublasBackend{}, linalg::CudaReferenceBackend{}};
+      return backend_selector_type{linalg::CublasBackend{}, linalg::CudaTilingBackend{.use_copy_crossover = true},
+                                   linalg::CudaReferenceBackend{}};
 #else
-      return backend_selector_type{linalg::CudaReferenceBackend{}};
+      return backend_selector_type{linalg::CudaTilingBackend{.use_copy_crossover = true},
+                                   linalg::CudaReferenceBackend{}};
 #endif
     }
 

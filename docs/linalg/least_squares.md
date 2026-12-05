@@ -2,9 +2,9 @@
 
 Include `<uni20/linalg/ops/least_squares.hpp>` or `<uni20/linalg/linalg.hpp>`.
 The full-column-rank QR interface minimizes `||A X - B||_2` independently for each RHS
-column. `A` is `m x n` with `m >= n`, `B` is `m x nrhs`, and the owning host
+column. `A` is `m x n` with `m >= n`, `B` is `m x nrhs`, and the owning
 solution is `n x nrhs`. Both inputs are preserved, including their precision
-defaults. Real and complex inputs use the same API and must have matching scalar
+defaults. The solution uses the coefficient matrix's memory domain. Real and complex inputs use the same API and must have matching scalar
 types. Row-major and host-readable semantic views are read through their accessors.
 
 ```cpp
@@ -18,7 +18,7 @@ if (attempt.info.succeeded()) {
 auto x = least_squares(a, b); // Strict convenience: numerical failure is terminal.
 ```
 
-`least_squares_with_info` returns `LeastSquaresResult<Scalar>` with `info`, an
+`least_squares_with_info` returns `LeastSquaresResult<Scalar, Storage>` with `info`, an
 optional `solution`, and `residual_norms`. The solution is present exactly on
 success; failures return an empty residual vector. A successful least-squares
 fit can have a large residual. The application decides whether it is useful.
@@ -33,7 +33,7 @@ auto reference = least_squares_with_info(CpuReferenceBackend{}, a, b, p);
 ```
 
 All overloads accept an optional first backend selector. Default dispatch uses
-the ordinary host-result selector. Fixed scalars require their native precision;
+the input storage policy. Fixed scalars require their native precision;
 runtime scalars require finite precision. Without an explicit request, input
 defaults must agree when both are finite; exact defaults are neutral. All-exact
 inputs require an explicit finite request. Backends convert actual inputs and
@@ -45,18 +45,26 @@ precision. No process-global precision or error policy is changed.
 | --- | --- |
 | `CpuReferenceBackend` | Givens QR and triangular substitution, native real/complex scalars and configured MPFR/MPC. Native long double needs no MPLAPACK. |
 | `LapackBackend` | Existing LAPACK/MPLAPACK reduced QR, `Q^H B`, then scalar-generic triangular substitution. Its scalar coverage exactly follows QR, including the binary80 complex-provider restriction. |
+| `CusolverBackend` | Real and complex float and double on CUDA. `geqrf` factors A, `ormqr`/`unmqr` applies the adjoint reflectors to B, and cuBLAS `trsm` solves the triangular system. |
 
-Both backends pack logical inputs into column-major workspaces. Triangular
+The host backends pack logical inputs into column-major workspaces. Triangular
 substitution and residual evaluation traverse those workspaces by column;
 row-major input support does not require a separate numerical implementation.
 Layout-specific optimizations should follow demonstrated workload needs. Residual
 evaluation reuses one length-`m` scratch vector across RHS columns.
 
-The current provider path materializes reduced Q and projects B into a separate
+The LAPACK path materializes reduced Q and projects B into a separate
 `n x nrhs` workspace. It does not call `gels` or form normal equations. Applying
 packed Householder reflectors directly is a possible future optimization. An
 explicitly requested unavailable provider fails dispatch rather than silently
 using CPU arithmetic.
+
+The CUDA path materializes row-major or transformed CUDA views on the device.
+It returns a device solution and immediately readable host residual norms.
+The residual calculation uses the original A and B, including for a square
+system. A cuSOLVER slot supplies a reusable companion cuBLAS handle on its
+leased stream for the triangular solve and residual GEMM. This works with
+`UNI20_BACKEND_CUSOLVER` alone.
 
 ## Numerical outcomes and diagonal policy
 
@@ -167,8 +175,10 @@ and can report nonfinite input or SVD nonconvergence.
 
 ### SVD providers and dispatch
 
-`LapackBackend` calls `gelss`/`Rgelss`/`Cgelss`. It packs column-major input and
-padded RHS work internally; callers always supply ordinary `m x nrhs` B.
+`LapackBackend` calls `gelss`/`Rgelss`/`Cgelss`. Callers supply an
+`m x nrhs` right-hand side. The backend packs it into `max(m,n)` rows.
+For a rank-only solve it passes `nrhs = 0` and supplies one writable scratch
+column because some providers access that column during the factorization.
 Coverage is native float32/64, configured binary128, MPFR/MPC, and binary80
 subject to its complex-provider restriction. The raw complex GELSS wrappers
 also cover native float32/64 and binary128. This slice has no CPU-reference SVD

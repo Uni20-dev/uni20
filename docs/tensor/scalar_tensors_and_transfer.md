@@ -104,8 +104,9 @@ auto magnitude = uni20::norm(x);
 ```
 
 The result remains in the selected storage and execution domain. For example,
-a future CUDA reduction may leave one scalar in device storage so that a
-subsequent device kernel can consume it without a device-to-host transfer.
+the CUDA reference backend writes the full sum, norm or inner product on the
+input device. A subsequent kernel can consume it directly. Empty inputs give
+zero. A rank-zero input contributes its single stored value.
 
 The result element type follows the mathematical operation:
 

@@ -337,6 +337,12 @@ storage selects the backend list. With only generated operands, the host
 reference backend is the fallback. Each kernel still decides whether it
 understands the generated accessor.
 
+Host reference reductions visit indices in a fixed order for a given layout.
+On CUDA, a full `sum_host` uses fixed block partials. Tensor-valued sums may
+use cuTENSOR, and contiguous inner products and norms may use cuBLAS. Those
+provider paths have their own replay conditions, including concurrent stream
+use. The same conditions apply to async overloads. [Reduction order and provider settings](../architecture/reproducibility.md)
+
 ## Core Tensor Operation Support
 
 In the tables below, "Not implemented" means there is no public overload that
@@ -412,6 +418,16 @@ kernels. This initial CUDA set preserves the input element type. Comparisons and
 complex-to-real functions such as magnitude require a heterogeneous output
 contract and are intentionally separate.
 
+On host storage, `CpuTilingBackend` handles same-type permutations with ordinary
+accessors for `copy`, `scale`, `add_scaled`, and `axpby`. Zero beta overwrites
+the destination without reading it, and unit beta adds directly to the old
+destination. For a native floating-point element or a complex float or double,
+a unit factor of the same type or its real component type takes the copy path.
+Other combinations evaluate the product, including its conversions and precision
+rules. A real factor on a complex element scales its components independently.
+See the
+[tiled host permutation contract](../linalg/mdspan_dispatch.md#tiled-host-permutations).
+
 A three-input assignment can use `assign_transform(out, linalg::multiply_add{}, x, y, z)`
 to compute `x * y + z` in one traversal. The CUDA reference backend accepts
 same-type real or complex FP32 and FP64 tensors. The expression permits the
@@ -429,10 +445,10 @@ transform_inplace(out, linalg::axpby{alpha, beta}, a);
 
 The last form computes `alpha * a + beta * out`. With zero beta it overwrites
 the destination without reading its elements. With unit alpha as well, a
-same-type CUDA assignment copies the element bytes. With unit beta,
-`axpby` and `add_scaled` add directly to the destination using the CUDA
-reference kernel. Real-typed factors on complex tensors scale the two components
-independently. When the coefficient and element types match and the axis order
+same-type CUDA assignment copies the element bytes. On one device,
+`CudaTilingBackend` handles raw affine views, including reversed strides.
+With unit beta, `axpby` and `add_scaled` add directly to the destination.
+Real-typed factors on complex tensors scale the two components independently. When the coefficient and element types match and the axis order
 changes, cuTENSOR can fuse scaling with permutation for both real and complex tensors.
 
 See [CUDA complex arithmetic semantics](../backends/cuda/kernel_dispatch.md#complex-arithmetic-semantics)
@@ -458,6 +474,13 @@ readable. A value-returning sum creates an independent result epoch;
 internally. Explicit outputs must have a distinct epoch queue from the input.
 Mutable async aliases are accepted as fixed-shape outputs and write through
 their bound descriptor.
+
+For full async `sum`, `norm`, and `inner_product` with a CUDA tensor result,
+a fresh result uses the input device (the left operand for an inner product).
+This also applies to an unconstructed explicit output. The CUDA reference
+backend waits for a stream by suspending the task, including when the caller
+supplies an already allocated output. A single stream suffices for allocation
+and reduction.
 
 For async `sum_host`, `inner_product_host`, and `norm_host` on CUDA tensors, install `TbbCudaScheduler`
 with the input device enrolled. Use `DebugCudaScheduler` for single-threaded
@@ -494,14 +517,14 @@ workspaces, and Schur reordering indices.
 | `solve_inplace_with_info` | Solve `A * X = B` with recoverable numerical diagnostics and optional real-scalar pivot tolerance. | Returns `SolveInfo`; `B` is a valid solution only on success. Workspaces may change on numerical failure, but dispatch must not retry another backend. See [square solves](../linalg/linear_solve.md). | Synchronous only; no async diagnostic-returning overload yet. |
 | `solve` | Preserve `A` and `B` and return `X`. | Materializes owning column-major host work matrices before destructive dispatch. | Implemented; returns an independent async solution. |
 | `lu_factor`, `lu_factor_with_info` | Preserve a square matrix and return reusable packed LU with zero-based row swaps. | Owns read-only column-major host factors; the recoverable result contains factors only on success. See [LU](../linalg/lu.md). | Synchronous only. |
-| `lu_rcond`, `lu_rcond_with_info` | One-/infinity-norm reciprocal condition estimate from reusable LU through GECON. | Uses factor precision and original norms captured by default, with opt-out and explicit-norm override. Preserves factors on every outcome. | Synchronous only. |
+| `lu_rcond`, `lu_rcond_with_info` | One-/infinity-norm reciprocal condition estimate from normal and adjoint solves with reusable LU factors. | Uses factor precision and original norms captured by default, with opt-out and explicit-norm override. Preserves factors on every outcome. | Synchronous only. |
 | `lu_solve`, `lu_solve_inplace`, `lu_solve_inplace_with_info` | Reuse completed factors for one or more RHS columns. | Factors remain unchanged on success or failure. Preserving solves return an owner; in-place forms overwrite the RHS. Factor precision determines solve precision. | Synchronous only. |
 | `slogdet`, `slogdet_with_info` | Signed or complex-phase logarithmic determinant of a matrix or completed LU. | Matrix form factors once; factor form reduces in O(n). Singular returns phase zero and negative-infinite log magnitude. | Synchronous only. |
 | `least_squares_with_info`, `least_squares` | Full-column-rank QR fit of rectangular `A * X` to `B`. | Preserves inputs; returns an owning solution and recoverable diagnostics/residual norms, or a strict solution. See [least squares](../linalg/least_squares.md). | Synchronous only. |
 | `svd_least_squares_with_info`, `svd_least_squares` | Minimum-norm solve for tall, wide or rank-deficient matrices through GELSS. | Preserves inputs; returns rank, epsilon-based relative cutoff, residual norms and optional singular values. Nonconvergence is recoverable. | Synchronous only. |
-| `qr_factorization`, `lq_factorization` | Reduced real or complex QR or LQ using a destructive matrix workspace. | Factor outputs may resize; the matrix workspace is overwritten. | No direct wrapper; use async `qr` or `lq`. |
-| `qr(matrix)`, `lq(matrix)` | Preserve or consume a real or complex matrix and return owning reduced factors. | Preserving calls materialize column-major host work. Consuming calls use an exact column-major host tensor directly as destructive workspace and otherwise materialize. QR returns `Q: m x k`, `R: k x n`; LQ returns `L: m x k`, `Q: k x n`, where `k = min(m,n)`. | Preserving and consuming forms return two independent Async outputs. |
-| `matrix_exponential` | Compute into a fixed rank-two output. | Caller supplies compatible output. | Implemented for Async input and output; `time` may be immediate or Async. |
+| `qr_factorization`, `lq_factorization` | Reduced real or complex QR or LQ using a destructive matrix workspace. | The operation overwrites the workspace and may resize factor outputs. It replaces owning CUDA factors on another device using the workspace's `DeviceResources`. | No direct wrapper; use async `qr` or `lq`. |
+| `qr(matrix)`, `lq(matrix)` | Preserve or consume a real or complex matrix and return owning reduced factors. | Preserving calls copy the input into column-major workspace. Consuming calls reuse a canonical owning column-major tensor as workspace and copy other inputs. With cuSOLVER, CUDA inputs of real or complex `float` or `double` keep the workspace and both factors on the input device. QR returns `Q: m x k`, `R: k x n`; LQ returns `L: m x k`, `Q: k x n`, where `k = min(m,n)`. | Preserving and consuming forms return two independent Async outputs. |
+| `matrix_exponential` | Compute into a fixed rank-two output. | Caller supplies compatible output. | CPU supports Async input and output with immediate or Async time. CUDA requires synchronous dispatch. |
 | `self_adjoint_eigh` | Destructive LAPACK-style workspace operation. | Matrix workspace is overwritten; eigenvalue output may resize. | No direct wrapper. |
 | `eigh(matrix)` | Preserving value operation returning eigenvalues and eigenvectors. | Materializes work storage and returns two owners. | Implemented; returns two independent Async outputs. |
 | `eigh(std::move(matrix))` | Consuming value operation. | May transfer a compatible owning allocation to eigenvectors. | Implemented for `Async<OwningTensor>&&`; consumes the stored value on success. |

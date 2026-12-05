@@ -4,7 +4,10 @@
 #include <gtest/gtest.h>
 
 #include "deferred_host_tensor.hpp"
+#include "geev_conjugate_pair.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -186,6 +189,58 @@ TEST(LinalgDenseOpsDispatchTest, NonsymmetricEigenUnpacksRealConjugatePairs)
   EXPECT_NEAR(eigenvalues[1].real(), 1.0, 1.0e-14);
   EXPECT_NEAR(std::abs(eigenvalues[0].imag()), 2.0, 1.0e-14);
   EXPECT_EQ(eigenvalues[1], uni20::conj(eigenvalues[0]));
+}
+
+template <class Real> class LapackGeneralEigen : public testing::Test {};
+using NativeReals = testing::Types<float, double>;
+TYPED_TEST_SUITE(LapackGeneralEigen, NativeReals);
+
+TYPED_TEST(LapackGeneralEigen, UnpacksConjugateColumnsWhenImaginaryPartsRoundToZero)
+{
+  uni20::test::expect_geev_conjugate_columns(TypeParam{1});
+}
+
+TYPED_TEST(LapackGeneralEigen, RepeatedRealRootsKeepSeparateRealColumns)
+{
+  using R = TypeParam;
+  using C = uni20::complex<R>;
+  uni20::DenseMatrix<R> a(2, 2);
+  a[0, 0] = a[1, 1] = R{1};
+  std::array<C, 2> w;
+  uni20::DenseMatrix<C> v(2, 2);
+  uni20::linalg::nonsymmetric_eigen(uni20::linalg::LapackBackend{}, a, std::span<C>{w}, v, true);
+  for (int j = 0; j < 2; ++j)
+  {
+    EXPECT_EQ(w[j], C{1});
+    EXPECT_FALSE(std::signbit(w[j].imag()));
+    EXPECT_EQ((v[0, j].imag()), R{0});
+    EXPECT_EQ((v[1, j].imag()), R{0});
+    EXPECT_NEAR((std::norm(v[0, j]) + std::norm(v[1, j])), R{1}, R{8} * uni20::numeric_limits<R>::epsilon());
+  }
+  EXPECT_NE((v[0, 0] * v[1, 1] - v[0, 1] * v[1, 0]), C{});
+}
+
+TYPED_TEST(LapackGeneralEigen, ComplexInputReturnsIndependentColumnsForConjugateRoots)
+{
+  using R = TypeParam;
+  using C = uni20::complex<R>;
+  C const i{0, 1};
+  uni20::DenseMatrix<C> a(2, 2);
+  a[0, 0] = i;
+  a[0, 1] = R{2};
+  a[1, 1] = -i;
+  std::array<C, 2> w;
+  uni20::DenseMatrix<C> v(2, 2);
+  uni20::linalg::nonsymmetric_eigen(uni20::linalg::LapackBackend{}, a, std::span<C>{w}, v, true);
+  EXPECT_TRUE(std::ranges::find(w, i) != w.end());
+  EXPECT_TRUE(std::ranges::find(w, -i) != w.end());
+  R const tolerance = R{16} * uni20::numeric_limits<R>::epsilon();
+  for (int j = 0; j < 2; ++j)
+  {
+    EXPECT_NEAR((std::norm(v[0, j]) + std::norm(v[1, j])), R{1}, tolerance);
+    EXPECT_LE((std::abs(i * v[0, j] + R{2} * v[1, j] - w[j] * v[0, j])), tolerance);
+    EXPECT_LE((std::abs((-i - w[j]) * v[1, j])), tolerance);
+  }
 }
 
 TEST(LinalgDenseOpsDispatchTest, SchurAndReorderOperateOnDenseMatrices)

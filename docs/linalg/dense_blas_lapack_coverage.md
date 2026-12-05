@@ -92,9 +92,12 @@ synchronized before return. Packed BlockTensor tests cover nonzero descriptor
 offsets. General strided reductions and accessor transformations remain for a
 CUDA reference reduction backend.
 
-On CUDA, `qr` and `qr_factorization` compute reduced Q and R for real fp32/fp64
-inputs with cuSOLVER `geqrf` and `orgqr`. The destructive kernel takes
+On CUDA, `qr` and `qr_factorization` compute reduced Q and R for real and complex
+fp32/fp64 inputs with cuSOLVER `geqrf` and `orgqr`/`ungqr`. The destructive kernel takes
 column-major work and outputs on the same device, including wide work matrices.
+CUDA `lq` and `lq_factorization` apply the same routines to the transpose.
+Transposing the upper trapezoid and the reduced basis gives lower-trapezoidal L
+and a Q with orthonormal rows. Both factors stay on the input device.
 `orthonormal_basis` selects the Q-only kernel on tall or square inputs. Both
 the LAPACK and cuSOLVER kernels form Q in the workspace and skip extracting R.
 The direct host kernel also serves MPLAPACK binary128. The binary80 and MPFR
@@ -104,7 +107,11 @@ convert it back at the operation precision.
 CUDA square solves and reusable LU factors use cuSOLVER Xgetrf and Xgetrs
 for single- and double-precision real and complex matrices. See
 [LU storage and pivot conventions](lu.md#ownership-and-permutation-convention).
-cuSOLVER has no direct GECON routine for a reciprocal condition estimate.
+The backend-neutral reciprocal condition estimator uses ordinary and adjoint Xgetrs solves with device-resident probes.
+
+Full-column-rank CUDA least squares uses cuSOLVER Householder QR and reflector
+application, then cuBLAS TRSM. It returns a device solution and recomputes the
+residual norms against the original matrices. See [least squares](least_squares.md).
 
 The optional cuSOLVER backend provides blocking exact SVD through
 `cusolverDnSgesvd` and `cusolverDnDgesvd`. Its first operation accepts destructive
@@ -130,6 +137,22 @@ eigenvalues are ascending and the corresponding eigenvectors occupy columns
 of the work matrix when requested. Preserving `eigh` copies the input to
 column-major work on the same device and returns both tensors there.
 
+CUDA `nonsymmetric_eigen` uses cuSOLVER Xgeev (CUDA 12.6 Update 2 onward) for real
+and complex float and double. Eigenvalues are returned through the caller's
+host span. Requested right eigenvectors stay on the input device. For real
+matrices the adapter expands cuSOLVER's packed conjugate pairs into complex
+columns. Disjoint views of one buffer may hold the input and the eigenvectors.
+If their pitched arrays would overlap in Xgeev, the adapter computes the
+eigenvectors in compact device storage and copies back the logical columns.
+The adapter requires each provider matrix to satisfy `n * ld < 2^31`.
+
+CUDA `symmetric_tridiagonal_eigen` uses cuSOLVER Xstedc (CUDA 13.2 Update 1
+onward). It uploads the two input bands, returns ascending eigenvalues in the diagonal span, and
+writes any requested orthonormal vectors to the device. Configuration probes
+both symbols. A configured CUDA backend without the requested routine
+declines with `api_version_too_old`. The Hessenberg-to-Schur, dense Schur
+and Schur-reorder operations remain host-only through LAPACK.
+
 On the host, `eigh(matrix, EighDriver::DivideAndConquer)` selects
 `syevd`/`heevd`. The destructive `self_adjoint_eigh` also accepts
 `.driver = EighDriver::DivideAndConquer` in its options.
@@ -147,6 +170,10 @@ with that many eigenvector columns. Direct host LAPACK uses `syevr`/`heevr`
 for float32/64 and the configured MPLAPACK binary128 provider. CUDA uses
 `syevdx` for real float32/64 and keeps the result on the input device. The
 packed binary80 and MPFR/MPC eigensystem adapters cover the full solver.
+
+The matrix exponential uses the same dispatched LU solve for its Padé denominator.
+See the [matrix exponential contract](dense_operation_contracts.md#matrix-exponential)
+for scalar and placement coverage.
 
 The explicit `svd_gesvdr` provider call computes compact leading singular triplets with cuSOLVER's own sketch. See [cuSOLVER randomized SVD](../backends/cuda/cusolver.md#randomized-svd).
 
