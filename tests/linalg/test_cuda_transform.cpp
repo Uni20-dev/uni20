@@ -945,7 +945,7 @@ TEST_F(CudaTransformTest, ConjugatedInputsRespectIndependentLayoutsAndComplexCoe
   check(transform_op{subtract{}}, [](S, S x, S y) { return x - uni20::conj(y); }, x, cy);
 }
 
-TEST_F(CudaTransformTest, ConjugatedInputWithQualifiedFactors)
+TEST_F(CudaTransformTest, LvalueCoefficientsOnRawAndConjugatedInputs)
 {
   using namespace uni20;
   using namespace uni20::linalg;
@@ -954,36 +954,25 @@ TEST_F(CudaTransformTest, ConjugatedInputWithQualifiedFactors)
   host[0] = cfloat{3, -4};
   auto input = to_device(host, 0);
   CudaTensor<cfloat, 1> output(runtime.device_resources(0), 1);
-  auto src = uni20::conj(std::as_const(input).mdspec());
+  auto raw = std::as_const(input).mdspec();
+  auto conjugated = uni20::conj(raw);
   auto dst = output.mdspec();
 
-  float const alpha = 2;
-  dispatch_kernel(CudaReferenceBackend{}, transform_op{scale<float const>{alpha}}, dst, src);
-  EXPECT_EQ(to_host(output)[0], (cfloat{6, 8}));
-  dispatch_kernel(CudaReferenceBackend{}, transform_inplace_op{add_scaled<float const&>{alpha}}, dst, src);
-  EXPECT_EQ(to_host(output)[0], (cfloat{12, 16}));
-  dispatch_kernel(CudaReferenceBackend{}, transform_inplace_op{axpby<cfloat const>{{0, 1}, {2, 0}}}, dst, src);
-  EXPECT_EQ(to_host(output)[0], (cfloat{20, 35}));
-}
-
-TEST_F(CudaTransformTest, RawAxpbyWithQualifiedFactors)
-{
-  using namespace uni20;
-  using namespace uni20::linalg;
-  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
-  auto& device = runtime.device_resources(0);
-  cfloat const x{2, 3}, y{-5, 1}, alpha{1, -2}, beta{-3, 1};
-  CudaTensor<cfloat, 1> input(device, 1), output(device, 1);
-  fill(input, x);
-  auto src = std::as_const(input).mdspec();
-  auto dst = output.mdspec();
-  auto check = [&](auto weights) {
-    fill(output, y);
-    dispatch_kernel(CudaReferenceBackend{}, transform_inplace_op{weights}, dst, src);
+  auto check = [&](auto& src, cfloat x, auto& factor, auto& alpha, auto& beta) {
+    dispatch_kernel(CudaReferenceBackend{}, transform_op{scale{factor}}, dst, src);
+    EXPECT_EQ(to_host(output)[0], factor * x);
+    dispatch_kernel(CudaReferenceBackend{}, transform_inplace_op{add_scaled{factor}}, dst, src);
+    auto const y = factor * x + factor * x;
+    EXPECT_EQ(to_host(output)[0], y);
+    dispatch_kernel(CudaReferenceBackend{}, transform_inplace_op{axpby{alpha, beta}}, dst, src);
     EXPECT_EQ(to_host(output)[0], alpha * x + beta * y);
   };
-  check(axpby<cfloat const>{alpha, beta});
-  check(axpby<cfloat const&>{alpha, beta});
+  float factor = 2;
+  cfloat alpha{1, -2}, beta{-3, 1};
+  check(raw, host[0], factor, alpha, beta);
+  check(conjugated, uni20::conj(host[0]), factor, alpha, beta);
+  check(raw, host[0], std::as_const(factor), std::as_const(alpha), std::as_const(beta));
+  check(conjugated, uni20::conj(host[0]), std::as_const(factor), std::as_const(alpha), std::as_const(beta));
 }
 
 TEST_F(CudaTransformTest, SeparateSameOffsetDeclinesAndExplicitUpdateOwnsTheDestination)

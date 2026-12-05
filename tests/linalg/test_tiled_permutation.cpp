@@ -203,7 +203,7 @@ TYPED_TEST(TiledPrecision, CopyAndArithmeticAtOperandPrecision)
   compare();
 }
 
-TEST(TiledPermutation, UnitBetaBorrowsMoveOnlyCoefficient)
+TEST(TiledPermutation, UsesMoveOnlyCoefficientsForScaleAndAxpby)
 {
   struct Factor
   {
@@ -215,10 +215,13 @@ TEST(TiledPermutation, UnitBetaBorrowsMoveOnlyCoefficient)
   };
   DenseMatrix<double> a(2, 3), b(3, 2);
   a[1, 2] = 5;
-  b[2, 1] = 7;
   auto view = permute<1, 0>(a);
-  transform_inplace(CpuTilingBackend{}, b, axpby{Factor{2}, Factor{1}}, view);
-  EXPECT_EQ((b[2, 1]), 17);
+  assign_transform(CpuTilingBackend{}, b, scale{Factor{3}}, view);
+  EXPECT_EQ((b[2, 1]), 15);
+  transform_inplace(CpuTilingBackend{}, b, axpby{Factor{2}, Factor{0}}, view);
+  EXPECT_EQ((b[2, 1]), 10);
+  transform_inplace(CpuTilingBackend{}, b, axpby{Factor{3}, Factor{1}}, view);
+  EXPECT_EQ((b[2, 1]), 25);
 }
 
 TEST(TiledPermutation, ZeroBetaOverwritesNaNsAndComplexProductsMatchHost)

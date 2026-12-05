@@ -438,8 +438,14 @@ CUDA matrix transforms with a raw pointer accessor can combine a compact
 forward-strided matrices. The reference backend registers negate, square,
 reciprocal, add, subtract, multiply and divide on these layouts.
 
-Scaled assignments and weighted updates on CUDA use one coefficient type for
-both factors, either the element type or its real component type.
+The elementwise operations `scale<Factor>`, `add_scaled<Factor>`, and
+`axpby<Factor>` own their coefficients. `Factor` must be an unqualified value
+type. Constructing an operation from a mutable or const lvalue deduces the
+unqualified type and copies its value into the operation. Move-only coefficients
+can be moved into an operation when the selected backend supports their arithmetic.
+
+On CUDA, the coefficient type is either the element type or its real component
+type. Both coefficients of `axpby` have the same type.
 
 ```cpp
 auto a = permute<1, 0>(input);

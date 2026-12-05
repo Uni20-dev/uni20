@@ -265,8 +265,7 @@ template <class Out, class In, class F> KernelAttempt scaled(Out& out, In& in, F
 {
   if constexpr (detail::UnitScaleIsCopy<typename In::value_type, F>)
     if (alpha == F{1}) return transform(Copy{}, out, in);
-  auto multiply = scale<F const&>{alpha};
-  return transform<F>([&](auto& dst, auto const& src) { dst = multiply(src); }, out, in);
+  return transform<F>([&alpha](auto& dst, auto src) { dst = alpha * src; }, out, in);
 }
 } // namespace tiled_detail
 
@@ -361,7 +360,13 @@ KernelAttempt try_kernel(CpuTilingBackend, transform_inplace_op<axpby<F>> const&
 {
   auto const& [alpha, beta] = op.function;
   if (beta == F{0}) return tiled_detail::scaled(out, in, alpha);
-  if (beta == F{1}) return try_kernel(CpuTilingBackend{}, transform_inplace_op{add_scaled<F const&>{alpha}}, out, in);
+  if (beta == F{1})
+    return tiled_detail::transform<F>(
+        [&alpha](auto& dst, auto src) {
+          auto current = dst;
+          dst = current + alpha * src;
+        },
+        out, in);
   return tiled_detail::transform<F>([&](auto& dst, auto const& src) { dst = op.function(dst, src); }, out, in);
 }
 } // namespace uni20::linalg
