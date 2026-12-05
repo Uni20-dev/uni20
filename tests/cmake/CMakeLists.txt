@@ -72,7 +72,7 @@ add_test(NAME CMakeSubproject.tbb_source_subdir
 set_tests_properties(CMakeSubproject.tbb_source_subdir PROPERTIES LABELS cmake TIMEOUT 60)
 
 set(tbb_cases find_package_args find_package_always sanitizer_output)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
   list(APPEND tbb_cases lsan_output)
 endif()
 foreach(case IN LISTS tbb_cases)

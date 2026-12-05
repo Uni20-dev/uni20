@@ -34,9 +34,9 @@ function(uni20_configure_fetched_tbb_runtime binding_targets_out)
   endforeach()
   set(${binding_targets_out} "${_binding_libraries}" PARENT_SCOPE)
   if(_binding_libraries AND ("address" IN_LIST UNI20_SANITIZE_LIST OR "thread" IN_LIST UNI20_SANITIZE_LIST
-                             OR "memory" IN_LIST UNI20_SANITIZE_LIST))
+                             OR "memory" IN_LIST UNI20_SANITIZE_LIST OR "leak" IN_LIST UNI20_SANITIZE_LIST))
     # oneTBB's glibc loader uses RTLD_DEEPBIND unless it detects a sanitizer.
-    # ASan, TSan and MSan reject that flag even in an uninstrumented scheduler.
+    # Deep binding can bypass the sanitizer's allocator inside the binding library.
     target_compile_definitions(tbb PRIVATE __TBB_USE_SANITIZERS=1)
   endif()
   get_property(_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)

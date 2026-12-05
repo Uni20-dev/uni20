@@ -182,8 +182,8 @@ implementation even without instrumentation, avoiding a switch to
 
 With any `UNI20_SANITIZE` setting enabled, Uni20 builds the fetched scheduler
 and its available NUMA binding libraries in a separate output directory.
-For ASan, TSan and MSan, the scheduler loads those libraries without glibc's
-`RTLD_DEEPBIND`, which interferes with sanitizer interception.
+For ASan, TSan, MSan and LSan, the scheduler loads those libraries without
+glibc's `RTLD_DEEPBIND` so their calls use the sanitizer interceptors.
 Uni20 omits `tbbmalloc` so ASan can track allocations made by oneTBB containers
 and tasks through the system allocator. When staging a sanitizer installation,
 use a prefix without a previous sibling `tbbmalloc`.
