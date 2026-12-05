@@ -449,8 +449,11 @@ transform_inplace(out, linalg::axpby{alpha, beta}, a);
 ```
 
 The last form computes `alpha * a + beta * out`. With zero beta it overwrites
-the destination without reading its elements. With unit alpha as well, a
-same-type CUDA assignment copies the element bytes. On one device,
+the destination without reading its elements. On CUDA, unit scale and unit-alpha,
+zero-beta `axpby` copy a raw input bit for bit. For a conjugated input they
+preserve the real component and negate the imaginary component, including the
+sign of zero. Rank-zero views copy the element at each mapping’s logical origin.
+On one device,
 `CudaTilingBackend` handles raw affine views, including reversed strides.
 With unit beta, `axpby` and `add_scaled` add directly to the destination.
 Real-typed factors on complex tensors scale the two components independently. When the coefficient and element types match and the axis order

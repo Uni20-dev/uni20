@@ -12,6 +12,7 @@
 
 #include <cuda_runtime_api.h>
 
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <type_traits>
@@ -109,4 +110,9 @@ void enqueue_elementwise_add_scaled(Scalar* output, Scalar const* input, Factor 
 template <class Scalar, class Factor, class Plan>
 void enqueue_elementwise_axpby(Scalar* output, Scalar const* input, axpby<Factor> op, Plan const& plan,
                                cudaStream_t stream, int device);
+
+template <bool ReadsOutput, class S, std::size_t N, class F, class Plan>
+void enqueue_conjugating_transform(S* output, std::array<S const*, N> const& inputs,
+                                   std::array<bool, N> const& conjugated, F function, Plan const& plan,
+                                   cudaStream_t stream, int device);
 } // namespace uni20::linalg::detail::cuda_reference

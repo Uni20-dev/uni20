@@ -103,7 +103,7 @@ auto try_make_kernel_task(CudaReferenceBackend, sum_reduction_op<N, N> const& op
   CHECK(reduction_axes_are_valid(op.axes));
   if constexpr (N == 0)
   {
-    auto dest = ref::forward_scalar_destination(out);
+    auto dest = ref::forward_scalar_mdspec(out);
     return ref::try_make_copy_task(dest, input);
   }
   else
