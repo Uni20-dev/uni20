@@ -20,7 +20,9 @@ allocation and execution. See the [GEMM dispatch contract](../../../../../docs/b
 `tiled_permutation.hpp` and `tiled_permutation.cu` implement
 `CudaTilingBackend` for same-device raw copies and weighted permutations.
 They share the host tiled backend's signed-stride axis selection. The CUDA
-kernel transposes a padded shared-memory tile when the fastest axes differ.
+kernel stages the widest mismatched input in a padded shared-memory tile.
+The same tile loop runs registered unary and binary arithmetic and three-input
+multiply-add on forward affine views. A shared fastest axis uses linear traversal.
 It preserves object representations for a copy and uses the same stream and
 buffer completion ledger as the reference backend.
 

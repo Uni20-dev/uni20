@@ -86,7 +86,9 @@ concept SupportedAddScaledMdspecs =
     RawCudaOverwriteMdspecs<OutputMdspec, InputMdspec> &&
     supports_elementwise_scale<transform_scalar_t<OutputMdspec>, std::remove_cvref_t<Factor>>;
 
-template <class Scalar, std::size_t InputCount, std::size_t MaximumRank> struct OverwriteTransformPlan
+template <class Scalar, std::size_t InputCount, std::size_t MaximumRank,
+          class Traversal = LoweredStridedElementwisePlan<InputCount + 1, MaximumRank>>
+struct OverwriteTransformPlan
 {
     using scalar_type = Scalar;
     static constexpr std::size_t input_count = InputCount;
@@ -97,7 +99,7 @@ template <class Scalar, std::size_t InputCount, std::size_t MaximumRank> struct 
     std::array<uni20::cuda::CudaBuffer<Scalar> const*, InputCount> input_buffers{};
     std::size_t output_offset = 0;
     std::array<std::size_t, InputCount> input_offsets{};
-    LoweredStridedElementwisePlan<InputCount + 1, MaximumRank> elementwise_plan;
+    Traversal elementwise_plan;
     bool has_work = false;
 };
 

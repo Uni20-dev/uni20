@@ -975,14 +975,18 @@ The output mapping must be unique. Custom accessors keep their indexed
 semantics through the reference backend.
 
 The shared iteration plan accounts for each view's origin, normalizes reversed
-output strides, and merges axes contiguous in both operands. The tiled kernel
-chooses each operand's smallest absolute stride. A shared fast axis produces
-linear runs. Different fast axes form a rectangular transpose tile. Remaining
-axes run from largest destination stride to smallest. After both host leases
-are ready, large native scalar copies and native arithmetic may run as isolated
-batches on an installed scheduler. Class assignment and arithmetic involving a
-user-defined element or factor run on the caller, preserving allocator and
-thread-local precision environments.
+output strides, and coalesces axes only when every operand allows it. The same executor runs
+copies, unary negate/square/reciprocal, binary arithmetic and three-input
+multiply-add. It chooses the fastest output axis. When all inputs share it,
+the executor processes linear runs. Otherwise it tiles that axis against the
+fastest axis of the widest mismatched input. Equal element widths select the
+first mismatched input. Each remaining operand keeps its own strides.
+Outer axes retain decreasing destination-stride order. After all host leases
+are ready, large native scalar copies and native arithmetic may run as
+isolated batches on an installed scheduler. For weighted operations, the
+factor must also be a native arithmetic type. Class assignment and operations
+on user-defined elements or factors run on the calling thread. This preserves
+allocator confinement and thread-local settings such as the MPFR exponent range.
 
 The copy operation preserves the representation of scalar types and of complex
 float and double, including signaling NaNs and signed zero. Other class types

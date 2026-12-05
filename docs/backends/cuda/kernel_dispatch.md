@@ -531,7 +531,15 @@ These preferences reflect TTGT measurements on GV100 and SM 120. Explicit
 `CudaTilingBackend{}` continues to submit the tiled operation. Signed mappings
 remain eligible for tiled execution.
 
-The same traversal accepts `scale`, `add_scaled` and `axpby` for FP32, FP64
+For raw forward affine operands, the same executor handles unary negate,
+square and reciprocal, binary add, subtract, multiply and divide, and ternary
+multiply-add. Arithmetic with a shared fastest axis uses the reference linear
+kernel. Otherwise the widest mismatched input supplies the second tile axis,
+with ties resolved in input order. The block stages that input, loads the
+remaining inputs at their independent offsets, and writes in destination order.
+The full reachable ranges of all operands select the outer plan's index width.
+
+The signed permutation traversal accepts `scale`, `add_scaled` and `axpby` for FP32, FP64
 and their complex types. Unit alpha and zero beta select the byte copy.
 Zero beta skips the old destination and unit beta adds to it directly.
 cuTENSOR has first choice for eligible arithmetic permutations. The tiled
