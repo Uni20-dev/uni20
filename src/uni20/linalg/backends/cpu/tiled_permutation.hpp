@@ -102,28 +102,22 @@ void copy_short_runs(T* dst, T const* src, multi_iteration_plan<2, Rank> const& 
 
 // The shared iteration plan has already removed singleton axes, fused axes that
 // are contiguous in both operands, and sorted by decreasing destination stride.
-template <class Factor, class T, class Apply, std::size_t Rank>
-void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply apply)
+template <class Factor, class T, std::size_t N, class Apply, std::size_t Rank>
+void execute(T* dst, std::array<T const*, N> sources, multi_iteration_plan<1 + N, Rank>& plan, Apply apply)
 {
   if (plan.empty()) return;
-  dst += plan.base_offsets[0];
-  src += plan.base_offsets[1];
   auto& axes = plan.dimensions;
-  if (axes.empty())
-  {
-    apply(*dst, *src);
-    return;
-  }
-
-  auto const [col, row] = uni20::detail::take_permutation_axes(axes);
-
+  std::array<std::size_t, N> widths;
+  widths.fill(sizeof(T));
+  auto const [col, row, selected] = uni20::detail::take_elementwise_axes(axes, widths);
   auto const columns = static_cast<std::size_t>(col.extent);
   auto const rows = static_cast<std::size_t>(row.extent);
-  if constexpr (std::same_as<Apply, Copy> && BytewiseCopyable<T>)
+  constexpr bool byte_copy = N == 1 && std::same_as<Apply, Copy> && BytewiseCopyable<T>;
+  if constexpr (byte_copy)
   {
     if (rows == 1 && col.strides[0] == 1 && col.strides[1] == 1 && columns <= 256 / sizeof(T))
     {
-      copy_short_runs(dst, src, plan, columns);
+      copy_short_runs(dst + plan.base_offsets[0], sources[0] + plan.base_offsets[1], plan, columns);
       return;
     }
   }
@@ -132,7 +126,7 @@ void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply ap
   constexpr std::size_t small_plane_edge = std::clamp<std::size_t>(256 / sizeof(T), 4, 64);
   constexpr std::size_t cache_edge = std::clamp<std::size_t>(128 / sizeof(T), 4, 64);
   auto const edge = std::max(columns, rows) <= small_plane_edge ? small_plane_edge : cache_edge;
-  constexpr std::size_t grain = std::max<std::size_t>(1, 65536 / (2 * sizeof(T)));
+  constexpr std::size_t grain = std::max<std::size_t>(1, 65536 / ((1 + N) * sizeof(T)));
   auto const width = row.extent == 1 ? grain : edge;
   auto const col_tiles = 1 + (columns - 1) / width;
   auto const row_tiles = 1 + (rows - 1) / edge;
@@ -148,43 +142,45 @@ void execute(T* dst, T const* src, multi_iteration_plan<2, Rank>& plan, Apply ap
       auto const x = (tile % col_tiles) * width;
       auto const y = ((tile / col_tiles) % row_tiles) * edge;
       auto plane = tile / col_tiles / row_tiles;
-      std::ptrdiff_t d = std::ptrdiff_t(x) * col.strides[0] + std::ptrdiff_t(y) * row.strides[0];
-      std::ptrdiff_t s = std::ptrdiff_t(x) * col.strides[1] + std::ptrdiff_t(y) * row.strides[1];
+      auto offsets = plan.base_offsets;
+      for (std::size_t op = 0; op <= N; ++op)
+        offsets[op] += std::ptrdiff_t(x) * col.strides[op] + std::ptrdiff_t(y) * row.strides[op];
       for (auto axis = axes.end(); axis != axes.begin();)
       {
         --axis;
         auto const extent = static_cast<std::size_t>(axis->extent);
         auto const index = static_cast<std::ptrdiff_t>(plane % extent);
-        d += index * axis->strides[0];
-        s += index * axis->strides[1];
+        for (std::size_t op = 0; op <= N; ++op)
+          offsets[op] += index * axis->strides[op];
         plane /= extent;
       }
       auto const n = std::min(width, columns - x);
       for (std::size_t i = 0; i < std::min(edge, rows - y); ++i)
       {
-        auto* out = dst + (d + std::ptrdiff_t(i) * row.strides[0]);
-        auto const* in = src + (s + std::ptrdiff_t(i) * row.strides[1]);
-        if (col.strides[0] == 1 && col.strides[1] == 1)
-        {
-          if constexpr (std::same_as<Apply, Copy> && BytewiseCopyable<T>)
-            std::memmove(out, in, n * sizeof(T));
-          else
-            for (std::size_t j = 0; j < n; ++j)
-              apply(out[j], in[j]);
-        }
-        else
-        {
+        auto* out = dst + offsets[0];
+        [&]<std::size_t... K>(std::index_sequence<K...>) {
+          if constexpr (byte_copy)
+          {
+            if (col.strides[0] == 1 && col.strides[1] == 1)
+            {
+              std::memmove(out, sources[0] + offsets[1], n * sizeof(T));
+              return;
+            }
+          }
           for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(n); ++j)
-            apply(out[j * col.strides[0]], in[j * col.strides[1]]);
-        }
+            apply(out[j * col.strides[0]], sources[K][offsets[1 + K] + j * col.strides[1 + K]]...);
+        }(std::make_index_sequence<N>{});
+        if (i + 1 < std::min(edge, rows - y))
+          for (std::size_t op = 0; op <= N; ++op)
+            offsets[op] += row.strides[op];
       }
     }
   };
   auto const batches = 1 + (tiles - 1) / tiles_per_batch;
   // User-defined assignment and arithmetic can depend on caller-local state,
   // including allocator confinement and the MPFR exponent range.
-  if constexpr ((std::same_as<Apply, Copy> && BytewiseCopyable<T>) ||
-                (NativeArithmetic<T> && NativeArithmetic<std::remove_cvref_t<Factor>>))
+  constexpr bool native_or_no_factor = std::is_void_v<Factor> || NativeArithmetic<std::remove_cvref_t<Factor>>;
+  if constexpr (byte_copy || (NativeArithmetic<T> && native_or_no_factor))
   {
     if (batches > 1)
     {
@@ -239,27 +235,54 @@ template <class Out, class In> bool prefer_reference_pack(Out const& out, In con
   return false;
 }
 
-template <class Factor = void, class Out, class In, class Apply> KernelAttempt permute(Out& out, In& in, Apply apply)
+template <class Factor = void, class Apply, class Out, class... In> KernelAttempt transform(Apply apply, Out& out, In&... in)
 {
   auto output_access = acquire_host_write_access_sync(out);
-  auto input_access = acquire_host_read_access_sync(in);
+  auto input_accesses = std::tuple{acquire_host_read_access_sync(in)...};
   auto output = output_access.mdspan();
-  auto input = input_access.mdspan();
   if (!output.mapping().is_unique()) return KernelAttempt::unsupported_layout;
-  auto plan = make_multi_iteration_plan(std::tuple{output.mapping(), input.mapping()});
-  if (!plan.representable) return KernelAttempt::unsupported_layout;
-  execute<Factor>(output.data_handle(), input.data_handle(), plan, apply);
-  return KernelAttempt::success;
+  return std::apply(
+      [&](auto&... access) {
+        auto plan = make_multi_iteration_plan(std::tuple{output.mapping(), access.mdspan().mapping()...});
+        if (!plan.representable) return KernelAttempt::unsupported_layout;
+        using T = typename decltype(output)::value_type;
+        execute<Factor>(output.data_handle(), std::array<T const*, sizeof...(In)>{access.mdspan().data_handle()...}, plan,
+                apply);
+        return KernelAttempt::success;
+      },
+      input_accesses);
 }
 
 template <class Out, class In, class F> KernelAttempt scaled(Out& out, In& in, F const& alpha)
 {
   if constexpr (detail::UnitScaleIsCopy<typename In::value_type, F>)
-    if (alpha == F{1}) return permute(out, in, Copy{});
+    if (alpha == F{1}) return transform(Copy{}, out, in);
   auto multiply = scale<F const&>{alpha};
-  return permute<F>(out, in, [&](auto& dst, auto const& src) { dst = multiply(src); });
+  return transform<F>([&](auto& dst, auto const& src) { dst = multiply(src); }, out, in);
 }
 } // namespace tiled_detail
+
+// The named operations can also invoke user-defined arithmetic on the caller.
+template <class F, class Out, class... In>
+  requires(tiled_detail::TiledOperands<Out, In> && ...) &&
+          (((std::same_as<F, negate> || std::same_as<F, square> || std::same_as<F, reciprocal>) &&
+            sizeof...(In) == 1) ||
+           ((std::same_as<F, add> || std::same_as<F, subtract> || std::same_as<F, multiply> ||
+             std::same_as<F, divide>) &&
+            sizeof...(In) == 2) ||
+           (std::same_as<F, multiply_add> && sizeof...(In) == 3)) &&
+          requires(F f, typename host_write_mdspan_t<Out>::value_type& dst,
+                   typename host_read_mdspan_t<In>::value_type const&... v) { dst = f(v...); }
+consteval auto kernel_accepts_types(CpuTilingBackend, transform_op<F> const&, Out&, In&...)
+{
+  return kernel_types_maybe;
+}
+
+template <class F, class Out, class... In>
+KernelAttempt try_kernel(CpuTilingBackend, transform_op<F> const& op, Out& out, In&... in)
+{
+  return tiled_detail::transform([&](auto& dst, auto const&... v) { dst = op.function(v...); }, out, in...);
+}
 
 /// \brief Accept bit-preserving copies between affine host views of the same element type.
 template <class Out, class In>
@@ -273,7 +296,7 @@ template <class Out, class In> KernelAttempt try_kernel(CpuTilingBackend backend
 {
   if (backend.use_copy_crossover && tiled_detail::prefer_reference_pack(out, in))
     return KernelAttempt::unsupported_instance;
-  return tiled_detail::permute(out, in, tiled_detail::Copy{});
+  return tiled_detail::transform(tiled_detail::Copy{}, out, in);
 }
 
 /// \brief Accept a scaled permutation when the factor can scale a stored element.
@@ -305,7 +328,7 @@ consteval auto kernel_accepts_types(CpuTilingBackend, transform_inplace_op<add_s
 template <class F, class Out, class In>
 KernelAttempt try_kernel(CpuTilingBackend, transform_inplace_op<add_scaled<F>> const& op, Out& out, In& in)
 {
-  return tiled_detail::permute<F>(out, in, [&](auto& dst, auto const& src) { dst = op.function(dst, src); });
+  return tiled_detail::transform<F>([&](auto& dst, auto const& src) { dst = op.function(dst, src); }, out, in);
 }
 
 /// \brief Accept weighted permutations with a writable affine host destination.
@@ -331,6 +354,6 @@ KernelAttempt try_kernel(CpuTilingBackend, transform_inplace_op<axpby<F>> const&
   auto const& [alpha, beta] = op.function;
   if (beta == F{0}) return tiled_detail::scaled(out, in, alpha);
   if (beta == F{1}) return try_kernel(CpuTilingBackend{}, transform_inplace_op{add_scaled<F const&>{alpha}}, out, in);
-  return tiled_detail::permute<F>(out, in, [&](auto& dst, auto const& src) { dst = op.function(dst, src); });
+  return tiled_detail::transform<F>([&](auto& dst, auto const& src) { dst = op.function(dst, src); }, out, in);
 }
 } // namespace uni20::linalg

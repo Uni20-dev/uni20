@@ -6,6 +6,10 @@
  * \brief Real symmetric tridiagonal eigensystem operation.
  */
 
+#include <uni20/config.hpp>
+#if UNI20_BACKEND_CUSOLVER
+#include <uni20/linalg/backends/cusolver/tridiagonal_eigen.hpp>
+#endif
 #include <uni20/linalg/backends/lapack/tridiagonal_eigen.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -26,7 +30,7 @@ namespace uni20::linalg
 /// \pre For `n = diagonal.size()`, subdiagonal length is `n - 1` (zero when `n == 0`).
 ///      Requested vectors have shape `n x n` and the same real scalar type. The spans
 ///      and requested vector storage must not overlap. No output is resized.
-/// \note Empty input is a no-op. LAPACK convergence failure uses Uni20's error policy;
+/// \note Empty input is a no-op. Provider convergence failure uses Uni20's error policy;
 ///       modified workspaces are not rolled back and no partial-result API is provided.
 /// \note `compute_vectors`: If false, vector elements are unchanged and their dimensions
 ///       are ignored; a tensor of a supported type must still be supplied.
@@ -40,7 +44,7 @@ void symmetric_tridiagonal_eigen(BackendSelector&& selector, std::span<Scalar> d
                   eigenvector_descriptor);
 }
 
-/// \brief Apply the destructive `symmetric_tridiagonal_eigen` contract using host tensor backend policy.
+/// \brief Apply the destructive `symmetric_tridiagonal_eigen` contract using tensor storage policy.
 template <uni20::LapackReal Scalar, uni20::MutableRankedTensorView<2> EigenvectorTensor>
 void symmetric_tridiagonal_eigen(std::span<Scalar> diagonal, std::span<Scalar> subdiagonal,
                                  EigenvectorTensor&& eigenvectors, bool compute_vectors)
