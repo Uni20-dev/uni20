@@ -60,33 +60,35 @@ TEST(TiledPermutation, FloatingUnitRoundsIntegerInput)
   EXPECT_EQ(output, rounded);
 }
 
-TEST(TiledPermutation, WeightedArithmeticUsesLocalElementValues)
+TEST(TiledPermutation, FractionalCoefficientConvertsAfterAccumulation)
 {
-  struct Value
-  {
-      int n;
-      Value operator+(Value rhs) const { return {n + rhs.n}; }
-  };
-  struct Factor
-  {
-      int n;
-      bool operator==(Factor const&) const = default;
-      Value operator*(Value& element) const
-      {
-        element.n *= n;
-        return element;
-      }
-  };
+  int const input = 3;
+  int output = 0;
+  VectorSpan<int const> src(&input, 1);
+  VectorSpan<int> dst(&output, 1);
+  using Out = decltype(dst);
+  using In = decltype(src);
+  static_assert(probe_dispatch_kernel_types<CpuTilingBackend, transform_op<scale<double>>, Out, In>() ==
+                KernelTypeAcceptance::maybe);
+  static_assert(probe_dispatch_kernel_types<CpuTilingBackend, transform_inplace_op<axpby<double>>, Out, In>() ==
+                KernelTypeAcceptance::maybe);
+  using RealOut = VectorSpan<double>;
+  using RealIn = VectorSpan<double const>;
+  static_assert(probe_dispatch_kernel_types<CpuTilingBackend, transform_op<scale<cdouble>>, RealOut, RealIn>() ==
+                KernelTypeAcceptance::no);
+  static_assert(probe_dispatch_kernel_types<CpuTilingBackend, transform_inplace_op<add_scaled<cdouble>>, RealOut,
+                                            RealIn>() == KernelTypeAcceptance::no);
+  static_assert(probe_dispatch_kernel_types<CpuTilingBackend, transform_inplace_op<axpby<cdouble>>, RealOut, RealIn>() ==
+                KernelTypeAcceptance::no);
 
-  Value const input{4};
-  Value output{0};
-  VectorSpan<Value const> src(&input, 1);
-  VectorSpan<Value> dst(&output, 1);
-  assign_transform(CpuTilingBackend{}, dst, scale{Factor{3}}, src);
-  EXPECT_EQ(output.n, 12);
-  transform_inplace(CpuTilingBackend{}, dst, axpby{Factor{2}, Factor{1}}, src);
-  EXPECT_EQ(output.n, 20);
-  EXPECT_EQ(input.n, 4);
+  assign_transform(CpuTilingBackend{}, dst, scale{0.5}, src);
+  EXPECT_EQ(output, 1);
+  output = -2;
+  transform_inplace(CpuTilingBackend{}, dst, axpby{0.5, 1.0}, src);
+  EXPECT_EQ(output, 0);
+  output = -2;
+  transform_inplace(CpuTilingBackend{}, dst, add_scaled{0.5}, src);
+  EXPECT_EQ(output, 0);
 }
 
 TEST(TiledPermutation, AllocatorAwareAssignmentStaysOnCaller)

@@ -461,7 +461,9 @@ preserve the real component and negate the imaginary component, including the
 sign of zero. Rank-zero views copy the element at each mapping’s logical origin.
 On one device,
 `CudaTilingBackend` handles raw affine views, including reversed strides.
-With unit beta, `axpby` and `add_scaled` add directly to the destination.
+The `add_scaled` callable returns `out + alpha * input`. The tiled host
+kernel evaluates `out += alpha * input` for both `add_scaled` and unit-beta
+`axpby`, reading the input by const reference.
 Real-typed factors on complex tensors scale the two components independently. When the coefficient and element types match and the axis order
 changes, cuTENSOR can fuse scaling with permutation for both real and complex tensors.
 

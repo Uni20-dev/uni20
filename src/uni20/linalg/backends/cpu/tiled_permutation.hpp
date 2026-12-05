@@ -265,8 +265,12 @@ template <class Out, class In, class F> KernelAttempt scaled(Out& out, In& in, F
 {
   if constexpr (detail::UnitScaleIsCopy<typename In::value_type, F>)
     if (alpha == F{1}) return transform(Copy{}, out, in);
-  // scale evaluates overloaded multiplication on a mutable element copy.
-  return transform<F>([&alpha](auto& dst, auto src) { dst = alpha * src; }, out, in);
+  return transform<F>([&alpha](auto& dst, auto const& src) { dst = alpha * src; }, out, in);
+}
+
+template <class Out, class In, class F> KernelAttempt accumulate_scaled(Out& out, In& in, F const& alpha)
+{
+  return transform<F>([&alpha](auto& dst, auto const& src) { dst += alpha * src; }, out, in);
 }
 } // namespace tiled_detail
 
@@ -310,8 +314,8 @@ template <class Out, class In> KernelAttempt try_kernel(CpuTilingBackend backend
 /// \brief Accept a scaled permutation when the factor can scale a stored element.
 template <class F, class Out, class In>
   requires tiled_detail::TiledOperands<Out, In> &&
-           requires(scale<F> const& multiply, typename host_write_mdspan_t<Out>::value_type& dst,
-                    typename host_read_mdspan_t<In>::value_type const& src) { dst = multiply(src); }
+           requires(F const& alpha, typename host_write_mdspan_t<Out>::value_type& dst,
+                    typename host_read_mdspan_t<In>::value_type const& src) { dst = alpha * src; }
 consteval auto kernel_accepts_types(CpuTilingBackend, transform_op<scale<F>> const&, Out&, In&)
 {
   return kernel_types_maybe;
@@ -326,8 +330,8 @@ KernelAttempt try_kernel(CpuTilingBackend, transform_op<scale<F>> const& op, Out
 /// \brief Accept scaled addition to an existing host tensor.
 template <class F, class Out, class In>
   requires tiled_detail::TiledOperands<Out, In> &&
-           requires(add_scaled<F> const& op, typename host_write_mdspan_t<Out>::value_type& dst,
-                    typename host_read_mdspan_t<In>::value_type const& src) { dst = op(dst, src); }
+           requires(F const& alpha, typename host_write_mdspan_t<Out>::value_type& dst,
+                    typename host_read_mdspan_t<In>::value_type const& src) { dst += alpha * src; }
 consteval auto kernel_accepts_types(CpuTilingBackend, transform_inplace_op<add_scaled<F>> const&, Out&, In&)
 {
   return kernel_types_maybe;
@@ -336,19 +340,18 @@ consteval auto kernel_accepts_types(CpuTilingBackend, transform_inplace_op<add_s
 template <class F, class Out, class In>
 KernelAttempt try_kernel(CpuTilingBackend, transform_inplace_op<add_scaled<F>> const& op, Out& out, In& in)
 {
-  return tiled_detail::transform<F>([&](auto& dst, auto const& src) { dst = op.function(dst, src); }, out, in);
+  return tiled_detail::accumulate_scaled(out, in, op.function.factor);
 }
 
 /// \brief Accept weighted permutations with a writable affine host destination.
 template <class F, class Out, class In>
   requires tiled_detail::TiledOperands<Out, In> &&
            requires(F const& f, typename host_write_mdspan_t<Out>::value_type& dst,
-                    typename host_read_mdspan_t<In>::value_type const& src, scale<F> const& multiply,
-                    axpby<F> const& op, add_scaled<F> const& add) {
+                    typename host_read_mdspan_t<In>::value_type const& src, axpby<F> const& op) {
              { f == F{0} } -> std::convertible_to<bool>;
              { f == F{1} } -> std::convertible_to<bool>;
-             dst = multiply(src);
-             dst = add(dst, src);
+             dst = f * src;
+             dst += f * src;
              dst = op(dst, src);
            }
 consteval auto kernel_accepts_types(CpuTilingBackend, transform_inplace_op<axpby<F>> const&, Out&, In&)
@@ -361,14 +364,7 @@ KernelAttempt try_kernel(CpuTilingBackend, transform_inplace_op<axpby<F>> const&
 {
   auto const& [alpha, beta] = op.function;
   if (beta == F{0}) return tiled_detail::scaled(out, in, alpha);
-  if (beta == F{1})
-    return tiled_detail::transform<F>(
-        [&alpha](auto& dst, auto src) {
-          // Evaluate the sum on local values as add_scaled does.
-          auto current = dst;
-          dst = current + alpha * src;
-        },
-        out, in);
+  if (beta == F{1}) return tiled_detail::accumulate_scaled(out, in, alpha);
   return tiled_detail::transform<F>([&](auto& dst, auto const& src) { dst = op.function(dst, src); }, out, in);
 }
 } // namespace uni20::linalg

@@ -971,6 +971,10 @@ in that kernel share one outer-coordinate decode per scheduler batch.
 Host storage tries `CpuTilingBackend` after the vendor providers and before
 `CpuReferenceBackend`. It accepts same-type copies, scaled assignments, scaled
 additions, and weighted updates of affine host views with ordinary accessors.
+Scaled assignment reads the source element by const reference and evaluates
+`dst = alpha * src`. Scaled addition and unit-beta updates evaluate
+`dst += alpha * src`. The tiled type probes check these expressions on the
+actual coefficient and element types.
 The output mapping must be unique. Custom accessors keep their indexed
 semantics through the reference backend.
 
