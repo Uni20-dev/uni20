@@ -3,6 +3,7 @@
 #include <uni20/core/math.hpp>
 #include <uni20/linalg/ops/gemm.hpp>
 #include <uni20/linalg/ops/linear_solve.hpp>
+#include <uni20/linalg/ops/lu.hpp>
 #include <uni20/linalg/ops/matrix_norm.hpp>
 #include <uni20/linalg/ops/matrix_set.hpp>
 #include <uni20/tensor/allocate_like.hpp>
@@ -76,13 +77,51 @@ Matrix linear_combination(Matrix const& like,
   return result;
 }
 
-template <class Matrix> Matrix solve_pade(Matrix const& U, Matrix const& V)
+template <class Factor> bool has_row_swaps(Factor const& factor)
+{
+  auto const pivots = [&] {
+    if constexpr (requires { factor.pivots(); })
+      return factor.pivots();
+    else
+      return factor.pivots_host();
+  }();
+  for (std::size_t i = 0; i < pivots.size(); ++i)
+    if (pivots[i] != i) return true;
+  return false;
+}
+
+template <class Matrix> void solve_graded_pade_system(Matrix const& denominator, Matrix& update)
+{
+  using Real = make_real_t<tensor_element_t<Matrix>>;
+  LuOptions<Real> const options{.retain_norms = false};
+  auto left = lu_factor(denominator, options);
+  if (has_row_swaps(left))
+  {
+    // D = V-U and B = 2U commute. Solving D^T Z = B^T avoids pivot-induced
+    // fill on graded inputs when the other orientation needs no row swaps.
+    auto right = lu_factor_with_info(permute<1, 0>(denominator), options);
+    if (right.factor && !has_row_swaps(*right.factor))
+    {
+      auto transposed_update = workspace(update);
+      copy(transposed_update, permute<1, 0>(update));
+      lu_solve_inplace(*right.factor, transposed_update);
+      copy(update, permute<1, 0>(transposed_update));
+      return;
+    }
+  }
+  lu_solve_inplace(left, update);
+}
+
+template <class Matrix> Matrix solve_pade(Matrix const& U, Matrix const& V, bool choose_orientation = false)
 {
   using S = tensor_element_t<Matrix>;
   Matrix denominator = binary_transform(V, U, linalg::subtract{});
   auto update = workspace(U);
   assign_transform(update, linalg::scale{S{2}}, U);
-  solve_inplace(denominator, update);
+  if (choose_orientation)
+    solve_graded_pade_system(denominator, update);
+  else
+    solve_inplace(denominator, update);
   // For strictly upper triangular input, LU needs no row swaps and the solved
   // update has an exactly zero diagonal. Adding I preserves the unit diagonal.
   auto result = make_identity(U);
@@ -201,7 +240,7 @@ template <class Matrix> Matrix pade13(Matrix const& A, Matrix const& A2, Matrix 
   Matrix const fourth = linear_combination(A, {{&A6, b[6]}, {&A4, b[4]}, {&A2, b[2]}, {&identity, b[0]}});
   V = add(V, fourth);
 
-  return solve_pade(U, V);
+  return solve_pade(U, V, true);
 }
 
 template <class Matrix> int compute_scaling_exponent(Matrix const& A4, Matrix const& A6, MatrixNorm norm)
