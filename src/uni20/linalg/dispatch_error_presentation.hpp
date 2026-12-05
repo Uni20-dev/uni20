@@ -50,7 +50,17 @@ inline void append_backend_attempts(presentation::report_builder& report, std::s
   for (auto const& attempt : attempts)
   {
     auto const result = backend_runtime_result_name(attempt);
-    if (attempt.api_version_requirement.empty())
+    if (!attempt.operand_transfers.empty())
+    {
+      auto description = std::string(result);
+      for (auto const& transfer : attempt.operand_transfers)
+      {
+        auto direction = transfer.gathered ? (transfer.scattered ? "gather/scatter" : "gather") : "scatter";
+        description += fmt::format(", {} {} ({} bytes)", direction, transfer.operand, transfer.bytes);
+      }
+      table.row(attempt.backend, kernel_type_acceptance_name(attempt.type_acceptance), description);
+    }
+    else if (attempt.api_version_requirement.empty())
       table.row(attempt.backend, kernel_type_acceptance_name(attempt.type_acceptance), result);
     else
       table.row(attempt.backend, kernel_type_acceptance_name(attempt.type_acceptance),

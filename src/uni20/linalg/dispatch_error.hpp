@@ -9,6 +9,7 @@
 #include <uni20/common/diagnostic_error.hpp>
 #include <uni20/linalg/kernel_attempt.hpp>
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -50,6 +51,15 @@ enum class KernelDispatchFailure
 /// \details Specializations refer to static text identifying the required and configured API versions.
 template <class Backend, class Operation> inline constexpr std::string_view kernel_api_version_requirement{};
 
+/// \brief Logical bytes per gather or scatter for one staged operand.
+struct KernelOperandTransfer
+{
+    std::string_view operand;
+    std::size_t bytes;
+    bool gathered;
+    bool scattered;
+};
+
 /// \brief Describe one backend's role in a failed dispatch walk.
 struct KernelBackendAttempt
 {
@@ -57,6 +67,7 @@ struct KernelBackendAttempt
     KernelTypeAcceptance type_acceptance = KernelTypeAcceptance::no;
     std::optional<KernelAttempt> runtime_result = std::nullopt;
     std::string_view api_version_requirement = {};
+    std::vector<KernelOperandTransfer> operand_transfers = {};
 };
 
 namespace detail
