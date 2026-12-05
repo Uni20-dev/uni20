@@ -1,6 +1,7 @@
 #pragma once
 
 #include <uni20/mdspan/layout_signed_stride.hpp>
+#include <uni20/mdspan/mdspec.hpp>
 #include <uni20/storage/cuda_storage.hpp>
 #include <uni20/tensor/mdspec_tensor_view.hpp>
 
