@@ -406,10 +406,12 @@ dense-block descriptors rather than a reference to an intermediate mapped view,
 so mapped permutations and repartitions compose without copying payload. A
 mappable storage's leaf-allocation context is retained separately from those
 descriptors, so an empty mapped view still carries CUDA device or future
-placement identity needed to allocate compatible results. A
-moved dense axis is a `layout_stride` permutation over the same data handle. Its
-numerical factor is one; later categorical factors belong beside that
-key/binding metadata rather than in rewritten payload values. Existing payload
+placement identity needed to allocate compatible results. When `permute` or
+`repartition` reorders dense axes, an ordinary dense block uses a
+`layout_stride` descriptor over the same data handle. A compressed diagonal
+block uses a diagonal descriptor with permuted extents and borrows the same
+stored diagonal components. The bosonic bend has unit numerical factor.
+Later categorical factors belong in the key/binding metadata. Existing payload
 elements may be mutated through a writable view, but replacing or structurally
 modifying the ultimate payload owner invalidates every borrowed view over that
 payload.
@@ -417,9 +419,8 @@ payload.
 The same mapped-view implementation now provides `permute<Axis...>` for
 bosonic factor exchanges within domain and codomain. Axis positions are
 flattened domain-then-codomain positions, labels move with their factors, and
-cross-boundary movement remains an explicit `repartition`. A permutation may
-resort its logical key index and expose permuted `layout_stride` blocks, but it
-does not move payload.
+cross-boundary movement remains an explicit `repartition`. The permutation
+reorders its logical key index when the exchanged factors change the key order.
 
 For synchronous host contraction, either operand may be a permutation, an
 edge repartition, or a composition of these views. The returning and fixed-output
