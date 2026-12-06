@@ -1,8 +1,7 @@
 # Performance Measurements
 
-Uni20 performance measurements are explicit, type-selected instrumentation.
-Ordinary operations do not consult a global profiler, a thread-local sink, an
-environment variable, or a nullable callback in their hot paths.
+Uni20 algorithms select their timing instrumentation through a measurement
+policy. The default policy compiles out the timing calls.
 
 For backend selection, call counts and stack attribution, use a separate
 [kernel dispatch profile](../architecture/kernel_dispatch.md#profiling-dispatches).
@@ -11,6 +10,12 @@ that should omit the dispatch observer check.
 
 The shared vocabulary is defined in
 [`performance_measurements.hpp`](../../src/uni20/common/performance_measurements.hpp).
+
+`UNI20_ENABLE_DISPATCH_DIAGNOSTICS=ON` is the default. With this setting,
+dispatch checks whether an observer is active. The scheduler also checks for a
+profiling hook on coroutine resumption, direct transfer between tasks, and
+synchronous batch execution, even when the environment profile is off. The
+benchmark setting above compiles out all of these checks.
 
 ## Measurement Levels
 
@@ -22,10 +27,9 @@ The shared vocabulary is defined in
 | `coarse` | Two host clock reads per measured phase | Operation and phase attribution |
 | `detailed` | Coarse timing plus per-item storage and clock reads | Load balance, overlap, and scheduler-tail investigations |
 
-`NoMeasurements` is the disabled policy. Instrumented algorithms select it with
-`if constexpr`, so an optimized ordinary instantiation contains no clock read,
-counter, atomic operation, virtual call, nullable-recorder branch, or profiling
-state in a hot object.
+`NoMeasurements` is the disabled timing policy. Instrumented algorithms use
+`if constexpr` so the timing policy adds no clock reads, counters, atomic
+operations, virtual calls, recorder checks, or profiling state.
 
 `DurationMeasurements<Event, EventCount>` records count, total, minimum,
 maximum, and mean inclusive host wall duration for a fixed event enum. It is not

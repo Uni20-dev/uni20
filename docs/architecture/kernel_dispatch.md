@@ -747,7 +747,10 @@ Set `UNI20_DISPATCH_PROFILE` in the environment before starting the program:
 
 `caller` and `stack` require a build with C++23 stacktrace support.
 Symbol information and inlining determine the functions and source lines that
-can be recovered. A synchronous stack can reach the algorithm that called
+can be recovered. For example, a GNU demangler can leave a constrained Clang
+template's name mangled. The source location can still identify the call when
+line information is available. The full stack retains the original symbol.
+A synchronous stack can reach the algorithm that called
 dispatch. An asynchronous stack describes the thread executing the coroutine.
 The caller summary stops at recognized coroutine and scheduler execution
 boundaries. When the capture ends there, it can show the nearest identifiable
@@ -761,12 +764,16 @@ process exit. Collection starts during library initialization and ends when
 the exit report begins. Dispatches from global constructors or destructors
 outside that interval depend on static initialization order and can be absent.
 Set `UNI20_DISPATCH_PROFILE_OUTPUT` to `terminal:path` for a text
-report or `named-json:path` for machine-readable tables. The program's scientific
-output continues to use its own destinations. For example:
+report or `named-json:path` for machine-readable tables. Choose a fresh path
+for each run. The profiler creates the file at normal process exit. If the
+path already exists, it writes a diagnostic to stderr, preserves the existing
+file, and leaves the program's exit status alone. This also protects a
+scientific output file created during the run.
 
 ```sh
+profile_dir=$(mktemp -d)
 UNI20_DISPATCH_PROFILE=caller \
-UNI20_DISPATCH_PROFILE_OUTPUT=named-json:xy-profile.json \
+UNI20_DISPATCH_PROFILE_OUTPUT="named-json:$profile_dir/xy-profile.json" \
 ./examples/xy_hotrg_example --window=2 --bond=9 --rounds=1
 ```
 

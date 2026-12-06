@@ -246,8 +246,11 @@ or scheduler frames remain, the label omits the call site. Concrete `co_await`
 edges use the same rules.
 
 The registry captures the native frames before selecting a label. It walks
-outward through registry and submission wrappers, and stops at a recognized
-coroutine resume or thread-entry boundary. On creation, a visible
+outward through registry and submission wrappers. A recognizable coroutine
+body can identify an application's `co_await`. For an internal coroutine, the
+walk stops there, even when optimization has inlined the scheduler's resume
+function. The function driving the scheduler may be waiting on a different
+task. Undecoded symbols remain available in the tooltip. On creation, a visible
 `get_return_object` call provides a landmark for looking past the coroutine
 factory to its caller. With only function names,
 the registry keeps the nearest identifiable application function because the
