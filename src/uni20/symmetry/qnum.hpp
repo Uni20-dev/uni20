@@ -487,7 +487,7 @@ inline auto format_sector(QNum const& q, factor_heading heading, label_notation 
 }
 
 /// \brief Parse sector headings, then shared factor notation, then string field layout.
-template <class StringFormatter> struct sector_formatter : label_formatter<StringFormatter>
+template <class StringFormatter> struct sector_formatter : StringFormatter
 {
     template <class ParseContext> constexpr auto parse(ParseContext& ctx)
     {
@@ -495,16 +495,18 @@ template <class StringFormatter> struct sector_formatter : label_formatter<Strin
         heading_ = factor_heading::values;
       else
         heading_ = parse_factor_heading(ctx, factor_heading::labels);
-      return label_formatter<StringFormatter>::parse(ctx);
+      notation_ = parse_label_notation(ctx);
+      return StringFormatter::parse(ctx);
     }
 
     template <class FormatContext> auto format(QNum const& q, FormatContext& ctx) const
     {
-      return StringFormatter::format(format_sector(q, heading_, this->notation_), ctx);
+      return StringFormatter::format(format_sector(q, heading_, notation_), ctx);
     }
 
   private:
     factor_heading heading_ = factor_heading::labels;
+    label_notation notation_ = label_notation::decimal;
 };
 } // namespace detail
 

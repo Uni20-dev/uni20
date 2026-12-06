@@ -252,6 +252,12 @@ Width and alignment apply once to the complete sector. For example,
 of 16 display columns. With libstdc++ 13, `std::format` measures narrow strings
 in bytes. Use `fmt::format` for column-aligned Unicode output on that library.
 
+Inside a range or tuple, individual charges print as numbers, for example
+`[-0.5, 2]`. Complete `QNum` and `Symmetry` entries are quoted so that commas
+within each entry remain distinguishable from commas between entries.
+An explicit range element format gives the compact spelling. For example,
+`fmt::format("{::}", sectors)` produces `[N=0,Q=0, N=1,Q=2]`.
+
 ### QNumList
 
 `QNumList` is a mutable ordered quantum-number container with one important

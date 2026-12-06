@@ -1,11 +1,14 @@
 #include <uni20/symmetry/qnum.hpp>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <format>
 #include <stdexcept>
+#include <utility>
 
 using namespace uni20;
 
@@ -173,6 +176,27 @@ TEST(QNumListTest, ClearPreservesTypedEmptyList)
   EXPECT_EQ(list.symmetry(), sym);
   list.push_back(make_qnum(sym, {{"N", -1}}));
   EXPECT_EQ(u1_component(list[0], "N"), U1{-1});
+}
+
+TEST(QNumTest, FormatsNumericalRangeAndTupleElementsWithoutQuotes)
+{
+  std::array const halves{half_int{-0.5}, half_int{2}};
+  std::pair const charges{U1{-1.5}, Z(3)(half_int{0.5})};
+  EXPECT_EQ(fmt::format("{}", halves), "[-0.5, 2]");
+  EXPECT_EQ(fmt::format("{::r}", halves), "[-1/2, 2]");
+  EXPECT_EQ(fmt::format("{}", charges), "(-1.5, 0.5)");
+  Symmetry const sym{"N:U(1),Q:Z(3)"};
+  std::pair const labels{sym, QNum::identity(sym)};
+  EXPECT_EQ(fmt::format("{}", labels), R"labels(("N:U(1),Q:Z(3)", "N=0,Q=0"))labels");
+  std::array const sectors{QNum::identity(sym), make_qnum(sym, {{"N", 1}, {"Q", Z(3)(2)}})};
+  EXPECT_EQ(fmt::format("{::}", sectors), "[N=0,Q=0, N=1,Q=2]");
+#if defined(__cpp_lib_format_ranges) && __cpp_lib_format_ranges >= 202207L
+  EXPECT_EQ(std::format("{}", halves), "[-0.5, 2]");
+  EXPECT_EQ(std::format("{::r}", halves), "[-1/2, 2]");
+  EXPECT_EQ(std::format("{}", charges), "(-1.5, 0.5)");
+  EXPECT_EQ(std::format("{}", labels), R"labels(("N:U(1),Q:Z(3)", "N=0,Q=0"))labels");
+  EXPECT_EQ(std::format("{::}", sectors), "[N=0,Q=0, N=1,Q=2]");
+#endif
 }
 
 TEST(QNumTest, FormatsNamedSectorAsOneField)
