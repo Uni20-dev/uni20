@@ -7,6 +7,7 @@
 
 #include <uni20/common/trace.hpp>
 #include <uni20/symmetry/u1.hpp>
+#include <uni20/symmetry/zn.hpp>
 
 #include <cctype>
 #include <cstdint>
@@ -29,6 +30,14 @@ inline constexpr std::uint64_t qnum_out_of_line_mask = std::uint64_t{1} << 63;
 
 /// \brief Largest `QNum` code that can be stored directly in the tagged payload.
 inline constexpr std::uint64_t qnum_inline_code_max = qnum_out_of_line_mask - 1;
+
+/// \brief Register the built-in symmetry factors: `U(1)` and the family `Z(N)`.
+inline void register_builtin_symmetry_factors()
+{
+  static_cast<void>(u1_factor());
+  static auto const families_registered = (register_symmetry_factor_family(&zn_factor_family), true);
+  static_cast<void>(families_registered);
+}
 
 /// \brief Describe one named factor of a direct-product symmetry.
 struct SymmetryFactorSpec
@@ -108,7 +117,7 @@ class SymmetryImpl {
     }
 
     /// \brief Parse a string specification and return the canonical symmetry instance.
-    /// \param spec Comma-separated list such as `"N:U(1),Sz:U(1)"`.
+    /// \param spec Comma-separated list such as `"N:U(1),Sz:U(1)"` or `"N:U(1),Q:Z(3)"`.
     /// \return Canonical process-global `SymmetryImpl` instance.
     static auto parse(std::string_view spec) -> SymmetryImpl const*
     {

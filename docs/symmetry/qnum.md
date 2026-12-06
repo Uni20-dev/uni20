@@ -21,8 +21,9 @@ The implemented layer contains:
 - `DenseSpace` is an immutable symmetry-neutral dense extent.
 - `Space` and `SymmetrySpace` describe their common contracts.
 - `Domain<...>` and `Codomain<...>` are ordered morphism-boundary values.
-- `U1` is the first value-level quantum-number type and currently the only
-  implemented symmetry factor.
+- `U1` is the first value-level quantum-number type.
+- `Z(N)` is the cyclic symmetry factor of any order: U(1) integer charges taken
+  modulo N.
 
 The relevant headers are:
 
@@ -37,6 +38,7 @@ The relevant headers are:
 - `src/uni20/symmetry/symmetry.hpp`
 - `src/uni20/symmetry/qnum.hpp`
 - `src/uni20/symmetry/u1.hpp`
+- `src/uni20/symmetry/zn.hpp`
 
 ## Implemented API
 
@@ -49,6 +51,8 @@ using namespace uni20;
 
 Symmetry particle{"N:U(1)"};
 Symmetry full{"N:U(1),Sz:U(1)"};
+Symmetry clock{"Q:Z(3)"};
+Symmetry mixed{"N:U(1),P:Z(2)"};
 ```
 
 Current properties:
@@ -112,6 +116,41 @@ basic_half_int<std::int16_t> small{spin};
 
 These constructors do not introduce mixed-storage binary arithmetic overloads;
 convert operands to a common storage type before using such operations.
+
+### Z(N)
+
+`Z(N)` is the cyclic group of order N, for any N from 2 to 2^62. It is written
+as a factor type in a symmetry specification, with N in decimal and no sign,
+space or leading zero:
+
+```cpp
+Symmetry clock{"Q:Z(3)"};
+Symmetry parity{"P:Z(2)"};
+```
+
+Its irreps are the U(1) integer charges taken modulo N, and they are read and
+written as `U1` values through the same two functions as a U(1) component:
+
+```cpp
+auto const q = make_qnum(clock, {{"Q", 5}});  // the residue 2
+auto const r = u1_component(q, "Q");          // U1{2}
+```
+
+- `make_qnum` reduces the value modulo N, so `5`, `2` and `-1` name the same
+  Z(3) charge. A half-integer value throws `std::invalid_argument`.
+- `u1_component` returns the residue in `0, ..., N-1`.
+- Fusion is addition modulo N, the dual of `a` is `N - a` modulo N, and the
+  quantum dimension and degree are 1.
+- A charge prints as its residue.
+
+Code written for a U(1) component therefore runs on a `Z(N)` component when only
+the symmetry specification changes. Arithmetic on the `U1` values themselves is
+not reduced: reduce through `make_qnum`, or add the `QNum` values.
+
+There is no value type or traits specialization per order. One runtime factor
+(`detail::ZnFactor`) exists per order, created the first time a specification
+names it and kept for the lifetime of the process. `Z(1)`, `Z(0)` and names such
+as `Z(03)` or `Z(-3)` are refused.
 
 ### QNum
 
@@ -315,6 +354,8 @@ natural display order:
 This ordering is useful both for debugging output and for canonical sorting in
 `QNumList` and canonical block ordering in `BlockSpace`.
 
+For `Z(N)`, the local code is the residue, so the order is `0, 1, ..., N-1`.
+
 ## Coercion by Named Components
 
 Component names are used to align related symmetries.
@@ -329,9 +370,14 @@ Examples:
 This is intended to make block bookkeeping practical when related spaces carry
 slightly different direct-product labels.
 
+Components of the same name must be the same factor. Coercing a `Z(3)` component
+onto a `Z(4)` component, or a `U(1)` component onto a `Z(N)` component, throws
+`std::invalid_argument`; reducing a U(1) charge modulo N is not done implicitly.
+
 ## Near-Term Extension Points
 
-The current code is deliberately U(1)-first. The intended growth path is:
+The current code is deliberately Abelian-first: `U(1)` and `Z(N)`. The intended
+growth path is:
 
 ### Additional factor types
 
@@ -341,6 +387,11 @@ current internal adapter layer already points in that direction:
 - value-level factor type, analogous to `U1`
 - internal `SymmetryFactor<T>` adapter
 - string construction through the factor registry
+
+A parametrized factor such as `Z(N)` has no single type name to register.
+It registers a family instead (`register_symmetry_factor_family`): a function
+that the registry asks about a type name it does not know, and that returns the
+factor for a name of its own form.
 
 ### General fusion output
 
@@ -456,7 +507,7 @@ The symmetry headers reference this document directly so that API changes are
 more likely to prompt a doc update in the same patch. If you change the public
 surface of `Symmetry`, `QNum`, `QNumList`, `BlockSpace`,
 `IrregularSpace`, `LocalSpace`, `QNumSpace`, `DenseSpace`, `Domain`,
-`Codomain`, or `U1`, update both:
+`Codomain`, `U1`, or `Z(N)`, update both:
 
 - this file
 - the relevant header comments in `src/uni20/symmetry/`

@@ -44,6 +44,7 @@ the mathematical problem and is treated as a correctness bug.
 - `symmetry.hpp`, `symmetryimpl.hpp`, `symmetryfactor.hpp`: symmetry
   declarations, implementations, and factor helpers.
 - `u1.hpp`: U(1) symmetry support.
+- `zn.hpp`: Z(N) symmetry support, as U(1) integer charges modulo N.
 - `block_space.hpp`: immutable coalesced block spaces and explicit
   local-to-block regularization.
 
