@@ -169,14 +169,12 @@ template <> struct SymmetryFactorTraits<uni20::U1>
 /// \return Process-global U(1) factor adapter.
 inline auto u1_factor() -> SymmetryFactor<uni20::U1> const&
 {
-  static SymmetryFactor<uni20::U1> factor;
-  static auto const* registered = register_symmetry_factor(&factor);
+  // Kept for the lifetime of the process, like the registry and the symmetries that point to it.
+  static auto const* const factor = new SymmetryFactor<uni20::U1>;
+  static auto const* const registered = register_symmetry_factor(factor);
   static_cast<void>(registered);
-  return factor;
+  return *factor;
 }
-
-/// \brief Register the built-in symmetry factors needed by the first implementation.
-inline void register_builtin_symmetry_factors() { static_cast<void>(u1_factor()); }
 
 } // namespace uni20::detail
 

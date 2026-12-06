@@ -6,7 +6,7 @@ add_test_module(block_tensor_precision
 )
 
 add_test_module(symmetry
-  SOURCES test_qnum.cpp test_u1.cpp test_block_space.cpp test_space.cpp test_morphism_boundary.cpp
+  SOURCES test_qnum.cpp test_u1.cpp test_zn.cpp test_block_space.cpp test_space.cpp test_morphism_boundary.cpp
           test_block_tensor.cpp
           test_block_tensor_high_order.cpp
           test_block_tensor_linear.cpp
@@ -19,6 +19,12 @@ add_test_module(symmetry
           test_dual_space.cpp
   LIBS uni20_common uni20_core uni20_symmetry
 )
+
+# The factor registries must outlive static destruction. The check needs a process of its own,
+# so that its exit handler is registered before the registries are first used.
+add_executable(uni20_symmetry_late_lookup_test test_symmetry_late_lookup.cpp)
+target_link_libraries(uni20_symmetry_late_lookup_test PRIVATE uni20_symmetry)
+add_test(NAME SymmetryLifetime.FactorLookupDuringStaticDestruction COMMAND uni20_symmetry_late_lookup_test)
 
 add_test_module(symmetry_tbb
   SOURCES test_block_tensor_tbb.cpp test_block_tensor_contract_views.cpp
