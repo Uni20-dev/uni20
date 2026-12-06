@@ -11,6 +11,7 @@ documentation tooling guides.
 - [Doxygen](doxygen.md)
 - [Build Information](build_information.md)
 - [Performance Measurements](performance_measurements.md)
+- [Tutorial: Profile a batch of matrix products](dispatch_profiling_tutorial.md)
 - [Using Git and VS Code (Traditional Chinese)](git_and_vscode_zh_tw.md)
 
 Run `python3 scripts/check-docs.py` after adding, moving, or renaming

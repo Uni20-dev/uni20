@@ -1,13 +1,13 @@
 # Performance Measurements
 
-Uni20 performance measurements are explicit, type-selected instrumentation.
-Ordinary operations do not consult a global profiler, a thread-local sink, an
-environment variable, or a nullable callback in their hot paths.
+Uni20 algorithms select their timing instrumentation through a measurement
+policy. The default policy compiles out the timing calls.
 
 For backend selection, call counts and stack attribution, use a separate
 [kernel dispatch profile](../architecture/kernel_dispatch.md#profiling-dispatches).
 Set `UNI20_ENABLE_DISPATCH_DIAGNOSTICS=OFF` when building benchmark binaries
-that should omit the dispatch observer check.
+that should omit the dispatch observer check. For a worked comparison of CPU
+reference and BLAS timings, see [Profile a batch of matrix products](dispatch_profiling_tutorial.md).
 
 The shared vocabulary is defined in
 [`performance_measurements.hpp`](../../src/uni20/common/performance_measurements.hpp).
