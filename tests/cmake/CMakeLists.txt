@@ -198,6 +198,13 @@ foreach(mode IN ITEMS subdirectory fetchcontent)
       -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
   set_tests_properties(CMakeSubproject.${mode} PROPERTIES LABELS "cmake;cmake-host" TIMEOUT 300)
 endforeach()
+find_program(_uni20_test_make NAMES gmake make NO_CACHE)
+if(_uni20_test_make)
+  add_test(NAME CMakeSubproject.dispatch_diagnostics_off_make
+    COMMAND "${CMAKE_COMMAND}" -Dmode=subdirectory "-Ddispatch_test_make=${_uni20_test_make}"
+      "-Dconfig=$<CONFIG>" -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
+  set_tests_properties(CMakeSubproject.dispatch_diagnostics_off_make PROPERTIES LABELS "cmake;cmake-host" TIMEOUT 300)
+endif()
 if(CMAKE_GENERATOR MATCHES "^Ninja")
   add_test(NAME CMakeSubproject.ipo_multiconfig
     COMMAND "${CMAKE_COMMAND}" -Dipo_case=enabled "-Dgenerator=Ninja Multi-Config"

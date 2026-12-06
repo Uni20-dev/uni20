@@ -58,8 +58,10 @@ TYPED_TEST(ArithmeticPermutationScalars, ScaledOverwriteAndUpdatesMatchHost)
     operation(host, host_view);
     events.clear();
     operation(output, view);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     ASSERT_FALSE(events.empty());
     EXPECT_EQ(events.back().selected_backend(), "cutensor");
+#endif
     auto got = to_host(output);
     for (int k = 0; k < 4; ++k)
       for (int i = 0; i < 2; ++i)
@@ -99,8 +101,10 @@ TYPED_TEST(ArithmeticPermutationScalars, UnitBetaAddsToUnscaledNonfiniteDestinat
     ASSERT_EQ((host[1, 0]), expected);
     events.clear();
     transform_inplace(output, op, view);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     ASSERT_FALSE(events.empty());
     EXPECT_EQ(events.back().selected_backend(), "cuda_tiling");
+#endif
     auto got = to_host(output);
     EXPECT_EQ((got[1, 0]), expected);
     EXPECT_EQ((got[0, 1]), (host[0, 1]));
@@ -137,8 +141,10 @@ TEST_F(ArithmeticPermutation, IdentityCoefficientsPreserveBothComponents)
     fill(output, S{19., -5.});
     events.clear();
     operation();
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     ASSERT_FALSE(events.empty());
     EXPECT_EQ(events.back().selected_backend(), backend.name);
+#endif
     auto got = to_host(output);
     for (int i = 0; i < 2; ++i)
       for (int j = 0; j < 3; ++j)
@@ -175,8 +181,10 @@ TYPED_TEST(ComplexArithmeticPermutation, ConjugatedPermutationsUseReferenceArith
         dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
         operation(output, view);
       }
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
       ASSERT_FALSE(events.empty());
       EXPECT_EQ(events.back().selected_backend(), CudaReferenceBackend::name);
+#endif
       auto result = to_host(output);
       for (int i = 0; i < 2; ++i)
         for (int j = 0; j < 3; ++j)
@@ -222,8 +230,10 @@ TYPED_TEST(ComplexArithmeticPermutation, RealCoefficientsUseComponentwiseCudaAri
     ASSERT_EQ((host[0, 1]), expected_at_01);
     events.clear();
     operation(output, view);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     ASSERT_FALSE(events.empty());
     EXPECT_EQ(events.back().selected_backend(), "cuda_tiling");
+#endif
     auto got = to_host(output);
     EXPECT_EQ((got[1, 0]), (host[1, 0]));
     EXPECT_EQ((got[0, 1]), (host[0, 1]));
@@ -269,8 +279,10 @@ TYPED_TEST(ComplexArithmeticPermutation, ComplexInfinityRecoveryDependsOnBackend
       apply(reference, device_in, CudaReferenceBackend{});
       events.clear();
       apply(out, device_in);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
       ASSERT_FALSE(events.empty());
       EXPECT_EQ(events.back().selected_backend(), permuted ? "cutensor" : "cuda_tiling");
+#endif
       auto recovered = to_host(reference);
       auto got = to_host(out);
       for (int i = 0; i < 2; ++i)
@@ -342,11 +354,15 @@ TEST_F(ArithmeticPermutation, SameOrderAndZeroInputFactorUseCudaTiling)
   dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
   fill(output, 4.);
   transform_inplace(output, axpby{2., -3.}, device);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_FALSE(events.empty());
   EXPECT_EQ(events.back().selected_backend(), "cuda_tiling");
+#endif
   EXPECT_EQ((to_host(output)[1, 1]), -6.);
   assign_transform(output, scale{0.}, permute<1, 0>(device));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   EXPECT_EQ(events.back().selected_backend(), "cuda_tiling");
+#endif
   EXPECT_TRUE((std::isnan(to_host(output)[1, 0])));
 }
 } // namespace

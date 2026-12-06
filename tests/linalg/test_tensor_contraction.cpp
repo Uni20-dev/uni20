@@ -305,12 +305,14 @@ TEST(CpuTensorContractionTest, NoUnitStrideOperandReachesGemmDispatch)
 
   EXPECT_DOUBLE_EQ((output[0, 0]), 23.0);
   EXPECT_DOUBLE_EQ((output[1, 0]), 59.0);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   auto selected = [&](std::string_view op) {
     auto it = std::ranges::find(events, op, &diagnostics::event::operation);
     return it == events.end() ? std::optional<std::string_view>{} : it->selected_backend();
   };
   EXPECT_EQ(selected("contract"), "direct_gemm_contraction");
   EXPECT_EQ(selected("gemm"), UNI20_HAS_BLIS_GEMM ? "blas" : "cpu_reference");
+#endif
 }
 
 TEST(CpuTensorContractionTest, ZeroCoefficientsSkipUnusedReads)

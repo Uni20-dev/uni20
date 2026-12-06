@@ -81,7 +81,7 @@ template <uni20::BlockTensorView Tensor> void expect_cuda_blocks_on_device(Tenso
   }
 }
 
-auto selected_backend(std::vector<uni20::linalg::dispatch_diagnostics::event> const& events,
+[[maybe_unused]] auto selected_backend(std::vector<uni20::linalg::dispatch_diagnostics::event> const& events,
                       std::string_view operation) -> std::string_view
 {
   auto const found = std::ranges::find_if(
@@ -150,8 +150,10 @@ TEST_F(CudaRabcContractionTest, PreparedRightFirstContractionStaysInCudaStorage)
   uni20::linalg::dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
   prepared(device_output, device_a, device_b, device_c);
 
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   EXPECT_EQ(selected_backend(events, "contract"), "direct_gemm_contraction");
   EXPECT_EQ(selected_backend(events, "gemm"), "cublas");
+#endif
   EXPECT_EQ(device_output.storage().buffer().device().ordinal(), 0);
 
   auto actual = make_matrix_blocks<host_storage>(symmetry, space);

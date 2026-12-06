@@ -7,6 +7,9 @@
 
 #include <uni20/config.hpp>
 
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+#include "task_activation.hpp"
+#endif
 #include "async_errors.hpp"
 #include "async_node.hpp"
 #include "async_task.hpp"
@@ -23,6 +26,14 @@
 
 namespace uni20::async
 {
+
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+namespace detail
+{
+struct ObserveTaskHandle
+{};
+} // namespace detail
+#endif
 
 class TaskFactory;
 class EpochContext;
@@ -390,6 +401,19 @@ class TaskPromiseBase {
       return cancel_on_resume_.load(std::memory_order_acquire);
     }
 
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+    /// \brief Read the executing frame identity without suspending or transferring ownership.
+    auto await_transform(detail::ObserveTaskHandle) noexcept
+    {
+      struct HandleAwaiter : std::suspend_never
+      {
+          TaskHandle handle;
+          TaskHandle await_resume() const noexcept { return handle; }
+      };
+      return HandleAwaiter{{}, this->self()};
+    }
+#endif
+
     /// \brief Transform an awaiter to transfer one task ownership claim.
     template <TaskAwaitable A> auto await_transform(A& a);
     template <TaskAwaitable A> auto await_transform(A&& a);
@@ -450,7 +474,14 @@ class TaskPromiseBase {
     }
 
     /// \brief Record that a coroutine has transitioned into a runnable/running state.
-    static void note_running(TaskHandle handle) noexcept { TaskRegistry::mark_running(handle.coroutine()); }
+    static void note_running(TaskHandle handle) noexcept
+    {
+      TaskRegistry::mark_running(handle.coroutine());
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      if (auto path = detail::task_dispatch_path.load(std::memory_order_acquire))
+        detail::current_activation().dispatch_path = path(handle);
+#endif
+    }
 
     /// \brief Record that a coroutine has suspended and is waiting for resumption.
     static void note_suspended(TaskHandle handle) noexcept { TaskRegistry::mark_suspended(handle.coroutine()); }
@@ -485,7 +516,17 @@ class TaskPromiseBase {
     /// \brief Resume a coroutine handle while recording the running transition.
     static void resume_and_track(TaskHandle handle)
     {
-      note_running(handle);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      if (UNI20_DEBUG_DAG || detail::task_dispatch_path.load(std::memory_order_relaxed))
+      {
+        // A synchronous scheduler call may run an independent coroutine on the same stack.
+        detail::ScopedTaskActivation const activation({});
+        note_running(handle);
+        handle.coroutine().resume();
+        return;
+      }
+#endif
+      TaskRegistry::mark_running(handle.coroutine());
       handle.coroutine().resume();
     }
 
@@ -847,6 +888,9 @@ inline void TaskPromiseBase::prepare_nested_route(TaskHandle parent, TaskHandle 
   CHECK(parent);
   CHECK(child);
   CHECK(parent.promise().scheduler(), "nested task parent has no scheduler route");
+#if UNI20_DEBUG_DAG && UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+  TaskRegistry::record_parent(child.coroutine(), parent.coroutine());
+#endif
 
   if (!child.promise().scheduler())
   {

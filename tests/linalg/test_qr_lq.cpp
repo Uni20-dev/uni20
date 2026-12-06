@@ -248,6 +248,7 @@ TEST(QrLayoutRepair, RestoresTallAndWideWorkspacesAndWritesStridedFactors)
     dispatch_diagnostics::event event;
     dispatch_diagnostics::scoped_sink sink([&](auto const& e) { event = e; });
     qr_factorization(q, r, work);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     ASSERT_EQ(event.selected_backend(), "layout_repair_lapack");
     auto const& attempt = event.backend_attempts.at(1);
     ASSERT_EQ(event.backend_attempts.at(0).runtime_result, KernelAttempt::unsupported_layout);
@@ -257,6 +258,7 @@ TEST(QrLayoutRepair, RestoresTallAndWideWorkspacesAndWritesStridedFactors)
     EXPECT_EQ(transfer.bytes, rows * cols * sizeof(S));
     EXPECT_TRUE(transfer.gathered);
     EXPECT_TRUE(transfer.scattered);
+#endif
     // The first rank columns contain Q. Any trailing columns retain the R from this same factorization.
     for (int j = 0; j < cols; ++j)
       for (int i = 0; i < rows; ++i)
@@ -318,12 +320,16 @@ TEST(QrLayoutRepair, PaddedColumnMajorAndPreservingQrUseDirectLapack)
     if (e.operation == qr_op::name) event = e;
   });
   qr_factorization(q, r, work);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   EXPECT_EQ(event.selected_backend(), "lapack");
   ASSERT_FALSE(event.backend_attempts.at(1).runtime_result);
+#endif
   DenseMatrix<double, RowMajor> original(3, 2);
   initialize_matrix(original);
   auto preserving = qr(original);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   EXPECT_EQ(event.selected_backend(), "lapack");
   EXPECT_FALSE(event.backend_attempts.at(1).runtime_result);
+#endif
   expect_qr(original, preserving.q, preserving.r, 1e-12);
 }

@@ -77,7 +77,7 @@ TEST(KernelDispatchDiagnosticsTest, DisabledByDefaultAndScopedSinkRestoresState)
   std::vector<diagnostics::event> events;
   {
     diagnostics::scoped_sink capture([&](diagnostics::event const& diagnostic) { events.push_back(diagnostic); });
-    EXPECT_TRUE(diagnostics::enabled());
+    EXPECT_EQ(diagnostics::enabled(), bool(UNI20_ENABLE_DISPATCH_DIAGNOSTICS));
 
     int value = 4;
     auto const backends =
@@ -87,6 +87,11 @@ TEST(KernelDispatchDiagnosticsTest, DisabledByDefaultAndScopedSinkRestoresState)
   }
 
   EXPECT_FALSE(diagnostics::enabled());
+  if constexpr (!UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
+  {
+    EXPECT_TRUE(events.empty());
+    return;
+  }
   ASSERT_EQ(events.size(), 1);
   EXPECT_EQ(events[0].operation, "diagnostic_test");
   EXPECT_TRUE(events[0].succeeded());
@@ -112,6 +117,11 @@ TEST(KernelDispatchDiagnosticsTest, CheckedDispatchEmitsSelectedBackendReport)
   int value = 8;
   uni20::linalg::dispatch_kernel(backend_list{declining_backend{}, accepting_backend{}}, diagnostic_test_op{}, value);
 
+  if constexpr (!UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
+  {
+    EXPECT_TRUE(events.empty());
+    return;
+  }
   ASSERT_EQ(events.size(), 1);
   ASSERT_TRUE(events[0].selected_backend().has_value());
   EXPECT_EQ(*events[0].selected_backend(), "accepting");

@@ -112,9 +112,11 @@ TYPED_TEST(MpfrBackendDispatch, DefaultSelectionUsesBlasAndLapackFamilies)
     EXPECT_EQ((reused[i, 0]), (b[i, 0]));
     EXPECT_EQ((x[i, 0].precision()), p);
   }
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   std::vector<std::pair<std::string, std::string>> const expected{
       {"gemm", "blas"}, {"linear_solve", "lapack"}, {"lu_factor", "lapack"}, {"lu_solve", "lapack"}};
   EXPECT_EQ(selected, expected);
+#endif
 }
 
 TYPED_TEST(MpfrBackendDispatch, ExplicitFamiliesWorkThroughAsync)
