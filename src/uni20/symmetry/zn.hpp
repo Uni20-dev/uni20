@@ -1,19 +1,22 @@
 /**
  * \file zn.hpp
- * \brief Defines the `Z(N)` symmetry factor: U(1) integer charges taken modulo N.
+ * \brief Defines `ZN`, the value-level quantum number type of a cyclic factor `Z(N)`, and the factor itself.
  *
  * \details See `docs/symmetry/qnum.md` for the role of `Z(N)` inside the current `Symmetry`/`QNum` design.
  */
 
 #pragma once
 
+#include <uni20/common/half_int.hpp>
 #include <uni20/symmetry/symmetryfactor.hpp>
-#include <uni20/symmetry/u1.hpp>
 
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
+#include <format>
+#include <functional>
 #include <mutex>
-#include <optional>
+#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -24,54 +27,225 @@ namespace uni20::detail
 {
 
 /// \brief Largest supported order of a cyclic factor.
-/// \details A residue below this bound doubles without overflow as a `half_int`, and two residues
-///          add without overflow as packed codes.
-inline constexpr std::uint64_t zn_modulus_max = std::uint64_t{1} << 62;
+/// \details A charge is stored as twice its value modulo 2N.  Up to this order the sum of two such
+///          values, and every factor-local code, stay in range.
+inline constexpr std::uint64_t zn_order_max = std::uint64_t{1} << 61;
+
+/// \brief Throw for an order that no cyclic factor has.
+/// \param order Rejected order.
+[[noreturn]] inline void throw_invalid_zn_order(std::uint64_t order)
+{
+  throw std::invalid_argument("the order of a Z(N) symmetry factor must be at least 2 and at most 2^61: Z(" +
+                              std::to_string(order) + ")");
+}
+
+/// \brief Throw for two cyclic charges that do not belong to one group.
+/// \param lhs Order of the left charge.
+/// \param rhs Order of the right charge.
+[[noreturn]] inline void throw_zn_order_mismatch(std::uint64_t lhs, std::uint64_t rhs)
+{
+  throw std::invalid_argument("cyclic charges of different orders do not combine: Z(" + std::to_string(lhs) +
+                              ") and Z(" + std::to_string(rhs) + ")");
+}
+
+/// \brief Check the order of a cyclic factor.
+/// \throws std::invalid_argument If `order` is below 2 or above `zn_order_max`.
+/// \param order Order N of the group.
+/// \return The same order.
+constexpr auto checked_zn_order(std::uint64_t order) -> std::uint64_t
+{
+  if (order < 2 || order > zn_order_max)
+  {
+    throw_invalid_zn_order(order);
+  }
+  return order;
+}
+
+/// \brief Reduce twice a charge modulo 2N.
+/// \param twice Twice a charge of either sign.
+/// \param order Order N of the group.
+/// \return Twice the residue, in 0, ..., 2N-1.
+constexpr auto zn_reduce_twice(half_int::value_type twice, std::uint64_t order) -> std::uint64_t
+{
+  auto const period = static_cast<half_int::value_type>(2 * order);
+  auto const remainder = twice % period;
+  return static_cast<std::uint64_t>(remainder < 0 ? remainder + period : remainder);
+}
+
+/// \brief Return the factor-local code of a cyclic charge.
+/// \details Codes follow the cyclic distance from the identity.  At one distance the negative
+///          representative comes first, so the charges in code order are 0, -1/2, +1/2, -1, +1, ...,
+///          written as residues 0, N-1/2, 1/2, N-1, 1, ...  The charge N/2 is its own dual, appears
+///          once, and has the last code 2N-1.
+/// \param twice Twice the residue, in 0, ..., 2N-1.
+/// \param order Order N of the group.
+/// \return Packed factor-local code in 0, ..., 2N-1.
+constexpr auto zn_code_from_twice(std::uint64_t twice, std::uint64_t order) -> std::uint64_t
+{
+  if (twice == 0)
+  {
+    return 0;
+  }
+  if (twice < order)
+  {
+    return 2 * twice;
+  }
+  return 2 * (2 * order - twice) - 1;
+}
+
+/// \brief Return twice the residue of a factor-local code.
+/// \param code Packed factor-local code in 0, ..., 2N-1.
+/// \param order Order N of the group.
+/// \return Twice the residue, in 0, ..., 2N-1.
+constexpr auto zn_twice_from_code(std::uint64_t code, std::uint64_t order) -> std::uint64_t
+{
+  if (code % 2 == 0)
+  {
+    return code / 2;
+  }
+  return 2 * order - (code + 1) / 2;
+}
+
+} // namespace uni20::detail
+
+namespace uni20
+{
+
+/// \brief Value-level quantum number type representing one irrep of a cyclic factor `Z(N)`.
+/// \details A charge is an integer or a half-integer taken modulo N, so a factor of order N has the
+///          2N charges 0, 1/2, 1, ..., N-1/2.  A value carries its order, and values of different
+///          orders do not combine.  `Z(N)(n)` is the usual way to write one.
+class ZN {
+  public:
+    /// \brief Construct a charge of a cyclic factor.
+    /// \throws std::invalid_argument If `order` is below 2 or above `detail::zn_order_max`.
+    /// \param order Order N of the group.
+    /// \param value Charge of either sign, reduced modulo N.
+    constexpr ZN(std::uint64_t order, half_int value)
+        : order_(detail::checked_zn_order(order)), twice_(detail::zn_reduce_twice(value.twice(), order_))
+    {}
+
+    /// \brief Return the order of the group.
+    /// \return The order N.
+    constexpr auto order() const -> std::uint64_t { return order_; }
+
+    /// \brief Return the stored charge.
+    /// \return The residue, an integer or half-integer in 0, ..., N-1/2.
+    constexpr auto value() const -> half_int { return from_twice(static_cast<half_int::value_type>(twice_)); }
+
+    /// \brief Compare two cyclic charges for the same order and residue.
+    /// \param other Other cyclic charge.
+    /// \return `true` if both order and residue match.
+    constexpr auto operator==(ZN const& other) const -> bool = default;
+
+  private:
+    std::uint64_t order_;
+    std::uint64_t twice_;
+};
+
+/// \brief The cyclic group of a given order, as the maker of its charges.
+/// \details `Z(3)(1)` is the charge 1 of `Z(3)`, and `Z(3)(half_int{0.5})` its charge 1/2.  The
+///          spelling follows the factor type `Z(3)` of a symmetry specification.
+class Z {
+  public:
+    /// \brief Name the cyclic group of a given order.
+    /// \throws std::invalid_argument If `order` is below 2 or above `detail::zn_order_max`.
+    /// \param order Order N of the group.
+    constexpr explicit Z(std::uint64_t order) : order_(detail::checked_zn_order(order)) {}
+
+    /// \brief Return the order of the group.
+    /// \return The order N.
+    constexpr auto order() const -> std::uint64_t { return order_; }
+
+    /// \brief Make a charge of this group.
+    /// \param value Charge of either sign, reduced modulo N.
+    /// \return The cyclic charge with this order.
+    constexpr auto operator()(half_int value) const -> ZN { return ZN{order_, value}; }
+
+  private:
+    std::uint64_t order_;
+};
+
+/// \brief Return the dual cyclic irrep.
+/// \param value Cyclic irrep to dualize.
+/// \return Cyclic irrep with the negated charge, modulo N.
+inline constexpr auto dual(ZN value) -> ZN { return ZN{value.order(), -value.value()}; }
+
+/// \brief Add two cyclic irreps of one order.
+/// \throws std::invalid_argument If the orders differ.
+/// \param lhs Left cyclic irrep.
+/// \param rhs Right cyclic irrep.
+/// \return Cyclic irrep with the summed charge, modulo N.
+inline constexpr auto operator+(ZN lhs, ZN rhs) -> ZN
+{
+  if (lhs.order() != rhs.order())
+  {
+    detail::throw_zn_order_mismatch(lhs.order(), rhs.order());
+  }
+  return ZN{lhs.order(), lhs.value() + rhs.value()};
+}
+
+/// \brief Subtract two cyclic irreps of one order.
+/// \throws std::invalid_argument If the orders differ.
+/// \param lhs Left cyclic irrep.
+/// \param rhs Right cyclic irrep.
+/// \return Cyclic irrep with the subtracted charge, modulo N.
+inline constexpr auto operator-(ZN lhs, ZN rhs) -> ZN { return lhs + dual(rhs); }
+
+/// \brief Format a cyclic irrep as its residue in decimal half-integer form.
+/// \param value Cyclic irrep to format.
+/// \return Decimal half-integer string of the residue.
+inline auto to_string(ZN value) -> std::string { return uni20::to_string(value.value()); }
+
+/// \brief Stream a cyclic irrep as its residue in decimal half-integer form.
+/// \param out Output stream.
+/// \param value Cyclic irrep to stream.
+/// \return Output stream.
+inline auto operator<<(std::ostream& out, ZN value) -> std::ostream&
+{
+  out << to_string(value);
+  return out;
+}
+
+} // namespace uni20
+
+namespace uni20::detail
+{
 
 /// \brief Symmetry factor for the cyclic group Z_N.
-/// \details The irreps are the U(1) integer charges taken modulo N.  The factor-local code of an
-///          irrep is its residue 0, ..., N-1, so the identity is 0 and the canonical order is the
-///          order of the residues.  Values are read and written as `U1`: a value is reduced
-///          modulo N when it is encoded, and a code decodes to its residue.
+/// \details The irreps are the integer and half-integer charges taken modulo N.  The factor-local
+///          codes 0, ..., 2N-1 follow the cyclic distance from the identity; see `zn_code_from_twice`.
 class ZnFactor final : public SymmetryFactorBase {
   public:
     /// \brief Construct the factor of a given order.
-    /// \param modulus Order N of the group.
-    /// \throws std::invalid_argument If `modulus` is below 2 or above `zn_modulus_max`.
-    explicit ZnFactor(std::uint64_t modulus) : modulus_(modulus), type_name_("Z(" + std::to_string(modulus) + ")")
-    {
-      if (modulus < 2 || modulus > zn_modulus_max)
-      {
-        throw std::invalid_argument("the order of a Z(N) symmetry factor must be at least 2 and at most 2^62: " +
-                                    type_name_);
-      }
-    }
+    /// \throws std::invalid_argument If `order` is below 2 or above `zn_order_max`.
+    /// \param order Order N of the group.
+    explicit ZnFactor(std::uint64_t order)
+        : order_(checked_zn_order(order)), type_name_("Z(" + std::to_string(order) + ")")
+    {}
 
     /// \brief Return the order of the group.
-    /// \return The modulus N.
-    auto modulus() const -> std::uint64_t { return modulus_; }
+    /// \return The order N.
+    auto order() const -> std::uint64_t { return order_; }
 
-    /// \brief Encode a U(1) charge as its residue modulo N.
-    /// \param value Integral U(1) charge of either sign.
-    /// \return Packed factor-local code, the residue in 0, ..., N-1.
-    /// \throws std::invalid_argument If `value` is a half-integer.
-    auto encode(U1 value) const -> std::uint64_t
+    /// \brief Encode a cyclic charge into its packed factor-local representation.
+    /// \throws std::invalid_argument If `value` has another order.
+    /// \param value Cyclic charge of this order.
+    /// \return Packed factor-local code.
+    auto encode(ZN const& value) const -> std::uint64_t
     {
-      auto const charge = value.value();
-      if (!charge.is_integral())
+      if (value.order() != order_)
       {
-        throw std::invalid_argument("a " + type_name_ + " charge must be an integer: " + to_string(value));
+        throw_zn_order_mismatch(value.order(), order_);
       }
-      auto const modulus = static_cast<half_int::value_type>(modulus_);
-      auto const remainder = charge.to_int() % modulus;
-      return static_cast<std::uint64_t>(remainder < 0 ? remainder + modulus : remainder);
+      return zn_code_from_twice(static_cast<std::uint64_t>(value.value().twice()), order_);
     }
 
-    /// \brief Decode a packed factor-local code into its residue.
+    /// \brief Decode a packed factor-local code into a cyclic charge.
+    /// \throws std::invalid_argument If `code` is not a code of this factor.
     /// \param code Packed factor-local code.
-    /// \return The residue as a U(1) charge in 0, ..., N-1.
-    /// \throws std::invalid_argument If `code` is not a residue modulo N.
-    auto decode(std::uint64_t code) const -> U1 { return U1{static_cast<half_int::value_type>(this->residue(code))}; }
+    /// \return Cyclic charge of this order.
+    auto decode(std::uint64_t code) const -> ZN { return ZN{order_, this->charge(this->twice(code))}; }
 
     /// \brief Return the canonical type name used in symmetry specifications.
     /// \return `Z(N)` with N in decimal.
@@ -79,11 +253,11 @@ class ZnFactor final : public SymmetryFactorBase {
 
     /// \brief Return the dual irrep of a packed factor-local code.
     /// \param code Packed factor-local code.
-    /// \return Packed factor-local code of the negated residue.
+    /// \return Packed factor-local code of the negated charge.
     auto dual_code(std::uint64_t code) const -> std::uint64_t override
     {
-      auto const value = this->residue(code);
-      return value == 0 ? 0 : modulus_ - value;
+      auto const twice = this->twice(code);
+      return zn_code_from_twice(twice == 0 ? 0 : 2 * order_ - twice, order_);
     }
 
     /// \brief Return the quantum dimension of a packed factor-local irrep.
@@ -91,7 +265,7 @@ class ZnFactor final : public SymmetryFactorBase {
     /// \return Quantum dimension, always `1.0`.
     auto qdim_code(std::uint64_t code) const -> double override
     {
-      static_cast<void>(this->residue(code));
+      static_cast<void>(this->twice(code));
       return 1.0;
     }
 
@@ -100,70 +274,78 @@ class ZnFactor final : public SymmetryFactorBase {
     /// \return Integral degree, always `1`.
     auto degree_code(std::uint64_t code) const -> int override
     {
-      static_cast<void>(this->residue(code));
+      static_cast<void>(this->twice(code));
       return 1;
     }
 
     /// \brief Add two packed factor-local codes modulo N.
     /// \param lhs Left packed factor-local code.
     /// \param rhs Right packed factor-local code.
-    /// \return Packed factor-local code of the sum of the residues modulo N.
+    /// \return Packed factor-local code of the sum of the charges modulo N.
     auto add_codes(std::uint64_t lhs, std::uint64_t rhs) const -> std::uint64_t override
     {
-      return (this->residue(lhs) + this->residue(rhs)) % modulus_;
+      return zn_code_from_twice((this->twice(lhs) + this->twice(rhs)) % (2 * order_), order_);
     }
 
     /// \brief Format a packed factor-local irrep code.
     /// \param code Packed factor-local code.
-    /// \return The residue in decimal.
-    auto format_code(std::uint64_t code) const -> std::string override { return std::to_string(this->residue(code)); }
+    /// \return The residue in decimal half-integer form.
+    auto format_code(std::uint64_t code) const -> std::string override
+    {
+      return uni20::to_string(this->charge(this->twice(code)));
+    }
 
   private:
-    /// \brief Check that a code is a residue modulo N.
+    /// \brief Return twice the residue of a code of this factor.
+    /// \throws std::invalid_argument If `code` is 2N or more.
     /// \param code Packed factor-local code.
-    /// \return The same code.
-    /// \throws std::invalid_argument If `code` is N or more.
-    auto residue(std::uint64_t code) const -> std::uint64_t
+    /// \return Twice the residue, in 0, ..., 2N-1.
+    auto twice(std::uint64_t code) const -> std::uint64_t
     {
-      if (code >= modulus_)
+      if (code >= 2 * order_)
       {
         throw std::invalid_argument("not a " + type_name_ + " charge code: " + std::to_string(code));
       }
-      return code;
+      return zn_twice_from_code(code, order_);
     }
 
-    std::uint64_t modulus_;
+    /// \brief Return the charge with a given doubled residue.
+    /// \param twice Twice the residue, in 0, ..., 2N-1.
+    /// \return The residue as a half-integer.
+    static auto charge(std::uint64_t twice) -> half_int { return from_twice(static_cast<half_int::value_type>(twice)); }
+
+    std::uint64_t order_;
     std::string type_name_;
 };
 
 /// \brief Return the canonical `Z(N)` symmetry-factor instance of a given order.
 /// \details One instance exists per order.  Like the canonical symmetries, the instances are kept
 ///          for the lifetime of the process, including during static destruction.
-/// \param modulus Order N of the group.
+/// \throws std::invalid_argument If `order` is below 2 or above `zn_order_max`.
+/// \param order Order N of the group.
 /// \return Process-global factor for that order.
-/// \throws std::invalid_argument If `modulus` is below 2 or above `zn_modulus_max`.
-inline auto zn_factor(std::uint64_t modulus) -> ZnFactor const&
+inline auto zn_factor(std::uint64_t order) -> ZnFactor const&
 {
-  static std::mutex mutex;
+  static auto* const mutex = new std::mutex;
   static auto* const factors = new std::unordered_map<std::uint64_t, ZnFactor const*>;
 
-  std::lock_guard<std::mutex> lock(mutex);
-  if (auto const it = factors->find(modulus); it != factors->end())
+  std::lock_guard<std::mutex> lock(*mutex);
+  if (auto const it = factors->find(order); it != factors->end())
   {
     return *it->second;
   }
-  auto const* factor = new ZnFactor(modulus);
-  factors->emplace(modulus, factor);
+  auto const* factor = new ZnFactor(order);
+  factors->emplace(order, factor);
   return *factor;
 }
 
 /// \brief Resolve a factor type name of the form `Z(N)`.
 /// \details The form is `Z(` followed by the order in decimal without sign, space or leading zero,
 ///          and `)`.  This is the factor family registered for the cyclic groups.
+/// \throws std::invalid_argument If the name starts with `Z(` and is not of that form, or the
+///         order is below 2 or above `zn_order_max`.
 /// \param type_name Factor type name from a symmetry specification.
 /// \return The factor of that order, or `nullptr` if the name does not start with `Z(`.
-/// \throws std::invalid_argument If the name starts with `Z(` and is not of that form, or the
-///         order is below 2 or above `zn_modulus_max`.
 inline auto zn_factor_family(std::string_view type_name) -> SymmetryFactorBase const*
 {
   constexpr std::string_view prefix = "Z(";
@@ -185,48 +367,34 @@ inline auto zn_factor_family(std::string_view type_name) -> SymmetryFactorBase c
     throw malformed();
   }
 
-  std::uint64_t modulus = 0;
-  auto const [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), modulus);
+  std::uint64_t order = 0;
+  auto const [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), order);
   if (error != std::errc{} || end != digits.data() + digits.size())
   {
     throw malformed();
   }
-  return &zn_factor(modulus);
-}
-
-/// \brief Encode a `U1` value for a factor whose irreps are U(1) charges.
-/// \param factor Symmetry factor of the component.
-/// \param value Charge to encode: as it stands for U(1), reduced modulo N for `Z(N)`.
-/// \return Packed factor-local code, or no value if the factor takes no `U1` value.
-inline auto encode_u1_value(SymmetryFactorBase const* factor, U1 value) -> std::optional<std::uint64_t>
-{
-  if (auto const* u1 = dynamic_cast<SymmetryFactor<U1> const*>(factor); u1 != nullptr)
-  {
-    return u1->encode(value);
-  }
-  if (auto const* zn = dynamic_cast<ZnFactor const*>(factor); zn != nullptr)
-  {
-    return zn->encode(value);
-  }
-  return std::nullopt;
-}
-
-/// \brief Decode a packed factor-local code of a factor whose irreps are U(1) charges.
-/// \param factor Symmetry factor of the component.
-/// \param code Packed factor-local code.
-/// \return The charge for U(1), the residue in 0, ..., N-1 for `Z(N)`, or no value if the factor
-///         has no `U1` value.
-inline auto decode_u1_value(SymmetryFactorBase const* factor, std::uint64_t code) -> std::optional<U1>
-{
-  if (auto const* u1 = dynamic_cast<SymmetryFactor<U1> const*>(factor); u1 != nullptr)
-  {
-    return u1->decode(code);
-  }
-  if (auto const* zn = dynamic_cast<ZnFactor const*>(factor); zn != nullptr)
-  {
-    return zn->decode(code);
-  }
-  return std::nullopt;
+  return &zn_factor(order);
 }
 
 } // namespace uni20::detail
+
+template <typename CharT> struct std::formatter<uni20::ZN, CharT>
+{
+    constexpr auto parse(std::basic_format_parse_context<CharT>& ctx) { return ctx.begin(); }
+
+    template <typename FormatContext> auto format(uni20::ZN const& value, FormatContext& ctx) const
+    {
+      return std::format_to(ctx.out(), "{}", uni20::to_string(value));
+    }
+};
+
+template <> struct std::hash<uni20::ZN>
+{
+    /// \brief Hash a cyclic irrep by its order and its stored charge.
+    /// \param value Cyclic irrep to hash.
+    /// \return Hash of the order combined with the hash of the charge.
+    auto operator()(uni20::ZN const& value) const noexcept -> std::size_t
+    {
+      return std::hash<std::uint64_t>{}(value.order()) ^ (std::hash<uni20::half_int>{}(value.value()) << 1);
+    }
+};

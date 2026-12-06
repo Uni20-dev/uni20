@@ -49,7 +49,7 @@ struct SymmetryFactorSpec
 /// \brief Internal canonicalized description of a direct-product symmetry.
 ///
 /// \internal
-/// The first implementation supports only named U(1) factors. Canonicalization is
+/// The implementation supports named `U(1)` and `Z(N)` factors. Canonicalization is
 /// process-local and retains the intern map and its `SymmetryImpl` instances for
 /// the lifetime of the process.
 /// \endinternal
@@ -274,8 +274,9 @@ class SymmetryImpl {
     /// \return Process-global mutex for canonicalization.
     static auto intern_mutex() -> std::mutex&
     {
-      static std::mutex mutex;
-      return mutex;
+      // Kept alive like the map it protects: a destroyed mutex cannot be locked on every platform.
+      static auto* const mutex = new std::mutex;
+      return *mutex;
     }
 
     /// \brief Return whether the triangular number `value * (value + 1) / 2` fits in `limit`.

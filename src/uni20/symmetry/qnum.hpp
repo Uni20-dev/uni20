@@ -19,10 +19,15 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace uni20
 {
+
+/// \brief Value of one named component in `make_qnum`: a `U1` charge or a `ZN` charge.
+/// \details An integer converts to a `U1` charge, so `{"N", 1}` names a U(1) value.
+using QNumComponentValue = std::variant<U1, ZN>;
 
 /// \brief One irrep label together with the symmetry context needed to interpret it.
 /// \details `QNum` is the packed runtime label used by the tensor code. See `docs/symmetry/qnum.md`.
@@ -78,9 +83,10 @@ class QNum {
     friend auto qdim(QNum const&) -> double;
     friend auto degree(QNum const&) -> int;
     friend auto to_string(QNum const&) -> std::string;
-    friend auto make_qnum(Symmetry, std::initializer_list<std::pair<std::string_view, U1>>) -> QNum;
+    friend auto make_qnum(Symmetry, std::initializer_list<std::pair<std::string_view, QNumComponentValue>>) -> QNum;
     friend auto coerce(QNum const&, Symmetry) -> QNum;
     friend auto u1_component(QNum const&, std::string_view) -> U1;
+    friend auto zn_component(QNum const&, std::string_view) -> ZN;
     friend auto operator+(QNum const&, QNum const&) -> QNum;
 
     /// \brief Throw if this quantum number is invalid.
@@ -195,12 +201,62 @@ class QNumList {
     std::vector<QNum> values_;
 };
 
-/// \brief Construct a packed `QNum` from named U(1) component values.
-/// \details A value given to a `Z(N)` component is reduced modulo N, and must be an integer.
+namespace detail
+{
+
+/// \brief Throw for a value whose type does not belong to the component it is given to.
+/// \param component Named factor of the symmetry.
+/// \param value_type Factor type of the value, such as `U(1)` or `Z(3)`.
+[[noreturn]] inline void throw_component_value_mismatch(SymmetryFactorSpec const& component,
+                                                        std::string const& value_type)
+{
+  throw std::invalid_argument("symmetry component " + component.name + " is " +
+                              std::string{component.factor->type_name()} + " and does not take a " + value_type +
+                              " value");
+}
+
+/// \brief Encode a `U1` value for a named component.
+/// \throws std::invalid_argument If the component is not a U(1) factor.
+/// \param component Named factor of the symmetry.
+/// \param value U(1) charge.
+/// \return Packed factor-local code.
+inline auto encode_component_value(SymmetryFactorSpec const& component, U1 const& value) -> std::uint64_t
+{
+  auto const* factor = dynamic_cast<SymmetryFactor<U1> const*>(component.factor);
+  if (factor == nullptr)
+  {
+    throw_component_value_mismatch(component, "U(1)");
+  }
+  return factor->encode(value);
+}
+
+/// \brief Encode a `ZN` value for a named component.
+/// \throws std::invalid_argument If the component is not the cyclic factor of the value's order.
+/// \param component Named factor of the symmetry.
+/// \param value Cyclic charge.
+/// \return Packed factor-local code.
+inline auto encode_component_value(SymmetryFactorSpec const& component, ZN const& value) -> std::uint64_t
+{
+  auto const* factor = dynamic_cast<ZnFactor const*>(component.factor);
+  if (factor == nullptr || factor->order() != value.order())
+  {
+    throw_component_value_mismatch(component, "Z(" + std::to_string(value.order()) + ")");
+  }
+  return factor->encode(value);
+}
+
+} // namespace detail
+
+/// \brief Construct a packed `QNum` from named component values.
+/// \details A U(1) component takes a `U1` value, or an integer, and a `Z(N)` component takes a `ZN`
+///          value of the same order, written `Z(N)(n)`.
+/// \throws std::invalid_argument If a name is unknown or repeated, or a value does not belong to the
+///         factor of its component.
 /// \param sym Target symmetry.
 /// \param values Named component assignments. Missing components default to the identity.
 /// \return Packed quantum number in the requested symmetry.
-inline auto make_qnum(Symmetry sym, std::initializer_list<std::pair<std::string_view, U1>> values) -> QNum
+inline auto make_qnum(Symmetry sym, std::initializer_list<std::pair<std::string_view, QNumComponentValue>> values)
+    -> QNum
 {
   auto const* impl = sym.impl();
   std::vector<std::uint64_t> codes(impl->factor_count(), 0);
@@ -219,13 +275,9 @@ inline auto make_qnum(Symmetry sym, std::initializer_list<std::pair<std::string_
     }
     seen[*index] = true;
 
-    auto const& factor = impl->factors()[*index];
-    auto const code = detail::encode_u1_value(factor.factor, value);
-    if (!code.has_value())
-    {
-      throw std::invalid_argument("make_qnum(U1) used with a symmetry component that is neither U(1) nor Z(N)");
-    }
-    codes[*index] = *code;
+    auto const& component = impl->factors()[*index];
+    codes[*index] =
+        std::visit([&](auto const& typed) { return detail::encode_component_value(component, typed); }, value);
   }
 
   return QNum(sym, impl->pack(codes));
@@ -280,10 +332,11 @@ inline auto degree(QNum const& q) -> int
   return result;
 }
 
-/// \brief Read one named U(1) or `Z(N)` component from a quantum number.
+/// \brief Read one named U(1) component from a quantum number.
+/// \throws std::invalid_argument If the name is unknown or the component is not a U(1) factor.
 /// \param q Quantum number to decode.
 /// \param name Name of the requested symmetry component.
-/// \return U(1) charge for that component; for a `Z(N)` component, its residue in 0, ..., N-1.
+/// \return U(1) charge for that component.
 inline auto u1_component(QNum const& q, std::string_view name) -> U1
 {
   auto const* impl = q.sym_;
@@ -294,13 +347,39 @@ inline auto u1_component(QNum const& q, std::string_view name) -> U1
   }
 
   auto const& factor = impl->factors()[*index];
-  auto const codes = impl->unpack(q.code_);
-  auto const value = detail::decode_u1_value(factor.factor, codes[*index]);
-  if (!value.has_value())
+  auto const* typed_factor = dynamic_cast<detail::SymmetryFactor<U1> const*>(factor.factor);
+  if (typed_factor == nullptr)
   {
-    throw std::invalid_argument("requested a U(1) value from a factor that is neither U(1) nor Z(N)");
+    throw std::invalid_argument("requested U(1) component from a non-U(1) factor");
   }
-  return *value;
+
+  auto const codes = impl->unpack(q.code_);
+  return typed_factor->decode(codes[*index]);
+}
+
+/// \brief Read one named `Z(N)` component from a quantum number.
+/// \throws std::invalid_argument If the name is unknown or the component is not a `Z(N)` factor.
+/// \param q Quantum number to decode.
+/// \param name Name of the requested symmetry component.
+/// \return Cyclic charge for that component, carrying the order of its factor.
+inline auto zn_component(QNum const& q, std::string_view name) -> ZN
+{
+  auto const* impl = q.sym_;
+  auto const index = impl->find_factor(name);
+  if (!index.has_value())
+  {
+    throw std::invalid_argument("unknown symmetry component name: " + std::string{name});
+  }
+
+  auto const& factor = impl->factors()[*index];
+  auto const* typed_factor = dynamic_cast<detail::ZnFactor const*>(factor.factor);
+  if (typed_factor == nullptr)
+  {
+    throw std::invalid_argument("requested Z(N) component from a non-Z(N) factor");
+  }
+
+  auto const codes = impl->unpack(q.code_);
+  return typed_factor->decode(codes[*index]);
 }
 
 /// \brief Coerce a quantum number into a related symmetry by named components.

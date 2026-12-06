@@ -107,11 +107,13 @@ template <typename Q> class SymmetryFactor final : public SymmetryFactorBase {
 };
 
 /// \brief Return the process-local symmetry factor registry.
+/// \details The registry is kept for the lifetime of the process, including during static
+///          destruction, so a symmetry specification still parses in an exit handler.
 /// \return Mapping from canonical factor type names to concrete factor adapters.
 inline auto symmetry_factor_registry() -> std::unordered_map<std::string, SymmetryFactorBase const*>&
 {
-  static std::unordered_map<std::string, SymmetryFactorBase const*> registry;
-  return registry;
+  static auto* const registry = new std::unordered_map<std::string, SymmetryFactorBase const*>;
+  return *registry;
 }
 
 /// \brief Register a concrete symmetry factor adapter in the process-local registry.
@@ -132,11 +134,12 @@ inline auto register_symmetry_factor(SymmetryFactorBase const* factor) -> Symmet
 using SymmetryFactorFamily = auto (*)(std::string_view type_name) -> SymmetryFactorBase const*;
 
 /// \brief Return the process-local list of symmetry factor families.
+/// \details Like the factor registry, the list is kept for the lifetime of the process.
 /// \return Families in the order they were registered.
 inline auto symmetry_factor_family_registry() -> std::vector<SymmetryFactorFamily>&
 {
-  static std::vector<SymmetryFactorFamily> registry;
-  return registry;
+  static auto* const registry = new std::vector<SymmetryFactorFamily>;
+  return *registry;
 }
 
 /// \brief Register a symmetry factor family.
@@ -154,9 +157,9 @@ inline void register_symmetry_factor_family(SymmetryFactorFamily family)
 
 /// \brief Look up a symmetry factor by its canonical type name.
 /// \details A name that is not in the registry is offered to the registered families in turn.
+/// \throws std::invalid_argument If no registered factor or family has that name.
 /// \param type_name Canonical factor type string.
 /// \return Registered factor adapter, or the factor a family resolves the name to.
-/// \throws std::invalid_argument If no registered factor or family has that name.
 inline auto find_symmetry_factor(std::string_view type_name) -> SymmetryFactorBase const*
 {
   auto const it = symmetry_factor_registry().find(std::string{type_name});

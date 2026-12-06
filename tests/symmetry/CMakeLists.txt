@@ -20,6 +20,12 @@ add_test_module(symmetry
   LIBS uni20_common uni20_core uni20_symmetry
 )
 
+# The factor registries must outlive static destruction. The check needs a process of its own,
+# so that its exit handler is registered before the registries are first used.
+add_executable(uni20_symmetry_late_lookup_test test_symmetry_late_lookup.cpp)
+target_link_libraries(uni20_symmetry_late_lookup_test PRIVATE uni20_symmetry)
+add_test(NAME SymmetryLifetime.FactorLookupDuringStaticDestruction COMMAND uni20_symmetry_late_lookup_test)
+
 add_test_module(symmetry_tbb
   SOURCES test_block_tensor_tbb.cpp test_block_tensor_contract_views.cpp
   LIBS uni20_common uni20_core uni20_symmetry uni20_tbb

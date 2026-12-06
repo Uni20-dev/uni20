@@ -25,8 +25,7 @@ namespace uni20
 {
 
 /// \brief Value-level quantum number type representing one U(1) irrep.
-/// \details `U1` is the first concrete value-level factor type in the symmetry system.  A `Z(N)`
-///          component is read and written through `U1` values too; see `zn.hpp`.
+/// \details `U1` is the first concrete value-level factor type in the symmetry system.
 class U1 {
   public:
     /// \brief Construct the scalar U(1) irrep.
@@ -170,10 +169,11 @@ template <> struct SymmetryFactorTraits<uni20::U1>
 /// \return Process-global U(1) factor adapter.
 inline auto u1_factor() -> SymmetryFactor<uni20::U1> const&
 {
-  static SymmetryFactor<uni20::U1> factor;
-  static auto const* registered = register_symmetry_factor(&factor);
+  // Kept for the lifetime of the process, like the registry and the symmetries that point to it.
+  static auto const* const factor = new SymmetryFactor<uni20::U1>;
+  static auto const* const registered = register_symmetry_factor(factor);
   static_cast<void>(registered);
-  return factor;
+  return *factor;
 }
 
 } // namespace uni20::detail

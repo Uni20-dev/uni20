@@ -21,9 +21,9 @@ The implemented layer contains:
 - `DenseSpace` is an immutable symmetry-neutral dense extent.
 - `Space` and `SymmetrySpace` describe their common contracts.
 - `Domain<...>` and `Codomain<...>` are ordered morphism-boundary values.
-- `U1` is the first value-level quantum-number type.
-- `Z(N)` is the cyclic symmetry factor of any order: U(1) integer charges taken
-  modulo N.
+- `U1` is the value-level quantum-number type of a U(1) factor.
+- `ZN` is the value-level quantum-number type of a cyclic factor `Z(N)` of any
+  order: integer and half-integer charges taken modulo N.
 
 The relevant headers are:
 
@@ -65,6 +65,9 @@ Current properties:
   process lifetime, including during static destruction. Storage grows with
   distinct canonical symmetry definitions, not with repeated use of one
   definition; there is no reference-counting or shutdown cleanup.
+- The factor registries, the canonical factors, and the mutexes on the lookup
+  path have the same lifetime, so a specification still parses in an exit
+  handler.
 
 `Symmetry` also exposes:
 
@@ -119,7 +122,7 @@ convert operands to a common storage type before using such operations.
 
 ### Z(N)
 
-`Z(N)` is the cyclic group of order N, for any N from 2 to 2^62. It is written
+`Z(N)` is the cyclic group of order N, for any N from 2 to 2^61. It is written
 as a factor type in a symmetry specification, with N in decimal and no sign,
 space or leading zero:
 
@@ -128,29 +131,57 @@ Symmetry clock{"Q:Z(3)"};
 Symmetry parity{"P:Z(2)"};
 ```
 
-Its irreps are the U(1) integer charges taken modulo N, and they are read and
-written as `U1` values through the same two functions as a U(1) component:
+`ZN` is the value-level irrep type for one `Z(N)` factor. A value carries the
+order of its group, and `Z(N)(n)` writes the charge `n` of `Z(N)`:
 
 ```cpp
-auto const q = make_qnum(clock, {{"Q", 5}});  // the residue 2
-auto const r = u1_component(q, "Q");          // U1{2}
+ZN a = Z(3)(1);
+ZN b = Z(3)(5);                // the same charge as Z(3)(2)
+ZN c = Z(3)(half_int{0.5});    // the half-integer charge 1/2
+ZN d{3, -1};                   // order first: the same charge as Z(3)(2)
 ```
 
-- `make_qnum` reduces the value modulo N, so `5`, `2` and `-1` name the same
-  Z(3) charge. A half-integer value throws `std::invalid_argument`.
-- `u1_component` returns the residue in `0, ..., N-1`.
-- Fusion is addition modulo N, the dual of `a` is `N - a` modulo N, and the
+A charge is an integer or a half-integer taken modulo N, as for U(1), so a
+factor of order N has the 2N charges `0, 1/2, 1, ..., N-1/2`. The half-integer
+charges label projective representations, for example when a larger group such
+as a dihedral group is restricted to its rotation subgroup. A space that holds
+only integer charges never meets them.
+
+Implemented operations:
+
+- `order()` and `value()`, the residue in `0, ..., N-1/2` as a `half_int`
+- `dual(ZN)`, the charge `N - q` modulo N
+- `operator+` and `operator-`, modulo N; values of different orders throw
+  `std::invalid_argument`
+- `to_string(ZN)`, the residue in decimal half-integer form such as `2.5`
+- stream output, `std::format`, and `std::hash`
+
+A `Z(N)` component of a quantum number is written with a `ZN` value of the same
+order and read back with `zn_component`:
+
+```cpp
+Symmetry sym{"N:U(1),Q:Z(3)"};
+auto const q = make_qnum(sym, {{"N", 1}, {"Q", Z(3)(2)}});
+auto const r = zn_component(q + q, "Q");  // Z(3)(1)
+```
+
+Because the value carries its order, adding the extracted values gives the same
+charge as adding the quantum numbers: `zn_component(q, "Q") + zn_component(q, "Q")`
+is also `Z(3)(1)`. `make_qnum` throws `std::invalid_argument` for a `U1` value,
+an integer, or a `ZN` value of another order on a `Z(N)` component, and
+`u1_component` throws for a `Z(N)` component.
+
+- Fusion is addition modulo N, the dual of `q` is `N - q` modulo N, and the
   quantum dimension and degree are 1.
 - A charge prints as its residue.
-
-Code written for a U(1) component therefore runs on a `Z(N)` component when only
-the symmetry specification changes. Arithmetic on the `U1` values themselves is
-not reduced: reduce through `make_qnum`, or add the `QNum` values.
 
 There is no value type or traits specialization per order. One runtime factor
 (`detail::ZnFactor`) exists per order, created the first time a specification
 names it and kept for the lifetime of the process. `Z(1)`, `Z(0)` and names such
 as `Z(03)` or `Z(-3)` are refused.
+
+Restricting a U(1) charge to a cyclic subgroup is not part of `coerce`; see
+"Coercion by Named Components".
 
 ### QNum
 
@@ -160,6 +191,10 @@ as `Z(03)` or `Z(-3)` are refused.
 Symmetry sym{"N:U(1),Sz:U(1)"};
 QNum q = make_qnum(sym, {{"N", U1{1}}, {"Sz", U1{half_int{0.5}}}});
 ```
+
+Each named component takes a value of its own factor type: a `U1` value, or an
+integer that converts to one, for a U(1) component, and a `ZN` value of the same
+order for a `Z(N)` component.
 
 Implemented operations:
 
@@ -173,13 +208,13 @@ Implemented operations:
 - `degree(q)`
 - `to_string(q)` producing comma-separated named components such as
   `N=1,Sz=0.5`
-- `u1_component(q, "N")`
+- `u1_component(q, "N")` for a U(1) component and `zn_component(q, "Q")` for a
+  `Z(N)` component
 - `coerce(q, target_symmetry)` for named-component coercion
 - `operator+` as the unique-fusion shortcut for currently implemented abelian
   factors
 
-For the current U(1) implementation, missing component assignments in
-`make_qnum(...)` default to the identity.
+Missing component assignments in `make_qnum(...)` default to the identity.
 
 ### QNumList
 
@@ -354,7 +389,22 @@ natural display order:
 This ordering is useful both for debugging output and for canonical sorting in
 `QNumList` and canonical block ordering in `BlockSpace`.
 
-For `Z(N)`, the local code is the residue, so the order is `0, 1, ..., N-1`.
+For `Z(N)`, the local encoding follows the same idea on a circle: the codes
+`0, ..., 2N-1` are ordered by the cyclic distance from the identity, so that a
+small charge and its dual sort next to the identity for any N. At one distance
+the negative representative comes first, and the charge `N/2`, which is its own
+dual, appears once and last. Written as residues, `Z(3)` is ordered
+
+- `0`
+- `5/2`
+- `1/2`
+- `2`
+- `1`
+- `3/2`
+
+and its integer charges alone are ordered `0, 2, 1`. For `Z(4)` the integer
+charges are ordered `0, 3, 1, 2`. This is the opposite sign order to U(1), which
+puts `+1/2` before `-1/2`.
 
 ## Coercion by Named Components
 
@@ -384,7 +434,7 @@ growth path is:
 New symmetry factors should be addable without editing `Symmetry` itself. The
 current internal adapter layer already points in that direction:
 
-- value-level factor type, analogous to `U1`
+- value-level factor type, analogous to `U1` and `ZN`
 - internal `SymmetryFactor<T>` adapter
 - string construction through the factor registry
 

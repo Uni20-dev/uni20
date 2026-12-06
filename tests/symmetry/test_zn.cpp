@@ -8,11 +8,15 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
+#include <functional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -22,8 +26,25 @@ namespace
 
 using namespace uni20;
 
-// The residue of a named Z(N) component, as an integer.
-auto residue(QNum const& q, std::string_view name) -> std::int64_t { return u1_component(q, name).value().to_int(); }
+// The charge k/2, from its doubled value k.
+auto halves(std::int64_t twice) -> half_int { return from_twice(static_cast<half_int::value_type>(twice)); }
+
+// Twice the residue of a named Z(N) component, so that half-integer charges compare as integers.
+auto twice_residue(QNum const& q, std::string_view name) -> std::int64_t
+{
+  return zn_component(q, name).value().twice();
+}
+
+// Cyclic charges are usable in constant expressions.
+static_assert(Z(3)(5) == Z(3)(2));
+static_assert(Z(3)(-1).value() == half_int{2});
+static_assert(dual(Z(3)(1)) == Z(3)(2));
+static_assert(Z(3)(2) + Z(3)(2) == Z(3)(1));
+static_assert(Z(3)(1) - Z(3)(2) == Z(3)(2));
+static_assert(Z(4)(2).order() == 4);
+
+// The residue of a named Z(N) component that holds an integer charge.
+auto residue(QNum const& q, std::string_view name) -> std::int64_t { return zn_component(q, name).value().to_int(); }
 
 TEST(ZnTest, ParsesAnyOrderAndKeepsOneFactorPerOrder)
 {
@@ -38,42 +59,146 @@ TEST(ZnTest, ParsesAnyOrderAndKeepsOneFactorPerOrder)
 
   EXPECT_EQ(&detail::zn_factor(3), &detail::zn_factor(3));
   EXPECT_NE(&detail::zn_factor(3), &detail::zn_factor(4));
-  EXPECT_EQ(detail::zn_factor(3).modulus(), 3u);
+  EXPECT_EQ(detail::zn_factor(3).order(), 3u);
   EXPECT_EQ(detail::zn_factor(3).type_name(), "Z(3)");
 }
 
 TEST(ZnTest, RefusesNamesThatAreNotAnOrderOfAtLeastTwo)
 {
   for (auto const* kind : {"Z(1)", "Z(0)", "Z()", "Z(3", "Z(-3)", "Z(+3)", "Z(03)", "Z( 3)", "Z(3) x", "Z(3.0)",
-                           "Z(three)", "Z(99999999999999999999999)", "Z(4611686018427387905)"})
+                           "Z(three)", "Z(99999999999999999999999)", "Z(2305843009213693953)"})
   {
     EXPECT_THROW(static_cast<void>(Symmetry{std::string{"Q:"} + kind}), std::invalid_argument) << kind;
   }
   // Names of another form are not offered to the family at all.
   EXPECT_THROW(static_cast<void>(Symmetry{"Q:z(3)"}), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(Symmetry{"Q:Z3"}), std::invalid_argument);
-  // The largest order is 2^62.
-  EXPECT_NO_THROW(static_cast<void>(Symmetry{"Q:Z(4611686018427387904)"}));
+  // The largest order is 2^61.
+  EXPECT_NO_THROW(static_cast<void>(Symmetry{"Q:Z(2305843009213693952)"}));
 }
 
-TEST(ZnTest, ChargesAreU1IntegersTakenModuloN)
+TEST(ZnValueTest, CarriesItsOrderAndReducesModuloN)
 {
+  auto const two = Z(3)(2);
+  EXPECT_EQ(two.order(), 3u);
+  EXPECT_EQ(two.value(), half_int{2});
+  EXPECT_EQ(two, (ZN{3, 2}));
+
+  EXPECT_EQ(Z(3)(5), two);
+  EXPECT_EQ(Z(3)(-1), two);
+  EXPECT_EQ(Z(3)(-3), Z(3)(0));
+  EXPECT_EQ(Z(3)(halves(7)), Z(3)(halves(1)));
+  EXPECT_EQ(Z(3)(halves(-1)), Z(3)(halves(5)));
+  EXPECT_EQ(Z(3)(halves(-1)).value(), halves(5));
+
+  // The same residue in another group is another charge.
+  EXPECT_NE(Z(3)(1), Z(4)(1));
+
+  EXPECT_EQ(to_string(two), "2");
+  EXPECT_EQ(to_string(Z(3)(halves(5))), "2.5");
+  EXPECT_EQ(std::format("{}", Z(3)(halves(5))), "2.5");
+  std::ostringstream out;
+  out << Z(3)(halves(1));
+  EXPECT_EQ(out.str(), "0.5");
+  EXPECT_EQ(std::hash<ZN>{}(Z(3)(5)), std::hash<ZN>{}(two));
+}
+
+TEST(ZnValueTest, RefusesAnOrderOutsideTwoToTwoToTheSixtyOne)
+{
+  EXPECT_THROW(static_cast<void>(Z(0)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(Z(1)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(ZN(1, 0)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(Z((std::uint64_t{1} << 61) + 1)), std::invalid_argument);
+
+  auto const largest = Z(std::uint64_t{1} << 61);
+  EXPECT_EQ(dual(largest(1)) + largest(1), largest(0));
+  EXPECT_EQ(dual(largest(halves(1))) + largest(halves(1)), largest(0));
+
+  // The factor of the largest order: its last code is the charge N/2, and the two codes before it
+  // are the charges on either side of that one.
+  std::uint64_t const order = std::uint64_t{1} << 61;
+  auto const& factor = detail::zn_factor(order);
+  std::uint64_t const last = 2 * order - 1;
+  auto const antipode = largest(halves(std::int64_t{1} << 61));
+  EXPECT_EQ(factor.decode(last), antipode);
+  EXPECT_EQ(factor.encode(antipode), last);
+  EXPECT_EQ(factor.dual_code(last), last);
+  EXPECT_EQ(factor.add_codes(last, last), 0u);
+  EXPECT_EQ(factor.dual_code(last - 1), last - 2);
+  EXPECT_EQ(factor.add_codes(last - 1, last - 2), 0u);
+  EXPECT_EQ(factor.add_codes(last, 1), last - 1);
+  EXPECT_EQ(factor.decode(last - 1), antipode - largest(halves(1)));
+  EXPECT_THROW(static_cast<void>(factor.decode(last + 1)), std::invalid_argument);
+}
+
+TEST(ZnValueTest, HalfIntegerChargesOfZ3FuseModuloThree)
+{
+  auto const half = Z(3)(halves(1));
+  EXPECT_EQ(half + half, Z(3)(1));
+  EXPECT_EQ(dual(half), Z(3)(halves(5)));
+  EXPECT_EQ(half + Z(3)(halves(5)), Z(3)(0));
+  EXPECT_EQ(Z(3)(1) - half, half);
+
+  // The same three statements on packed quantum numbers.
   Symmetry const sym{"Q:Z(3)"};
+  auto const q_half = make_qnum(sym, {{"Q", half}});
+  EXPECT_EQ(q_half + q_half, make_qnum(sym, {{"Q", Z(3)(1)}}));
+  EXPECT_EQ(dual(q_half), make_qnum(sym, {{"Q", Z(3)(halves(5))}}));
+  EXPECT_TRUE(is_identity(q_half + make_qnum(sym, {{"Q", Z(3)(halves(5))}})));
+  EXPECT_EQ(to_string(q_half), "Q=0.5");
+  EXPECT_EQ(to_string(dual(q_half)), "Q=2.5");
+}
 
-  EXPECT_EQ(make_qnum(sym, {{"Q", 5}}), make_qnum(sym, {{"Q", 2}}));
-  EXPECT_EQ(make_qnum(sym, {{"Q", -1}}), make_qnum(sym, {{"Q", 2}}));
-  EXPECT_EQ(make_qnum(sym, {{"Q", -3}}), make_qnum(sym, {{"Q", 0}}));
-  EXPECT_TRUE(is_identity(make_qnum(sym, {{"Q", 3}})));
-  EXPECT_EQ(u1_component(make_qnum(sym, {{"Q", -4}}), "Q"), U1{2});
-  EXPECT_EQ(to_string(make_qnum(sym, {{"Q", 7}})), "Q=1");
+TEST(ZnValueTest, ValuesOfDifferentOrdersDoNotCombine)
+{
+  EXPECT_THROW(static_cast<void>(Z(3)(1) + Z(4)(1)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(Z(3)(1) - Z(4)(1)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(detail::zn_factor(3).encode(Z(4)(1))), std::invalid_argument);
+}
 
-  // The code is the residue, so the canonical order is 0, 1, ..., N-1.
-  for (int value = 0; value < 3; ++value)
-    EXPECT_EQ(make_qnum(sym, {{"Q", value}}).raw_code(), static_cast<std::uint64_t>(value));
+TEST(ZnTest, CodesFollowTheCyclicDistanceFromTheIdentity)
+{
+  // Raw-code order for Z(3) and Z(4), as doubled residues.  At one distance the negative
+  // representative comes first, and the charge N/2, its own dual, appears once and last.
+  auto const decoded = [](std::uint64_t order) {
+    std::vector<std::int64_t> out;
+    for (std::uint64_t code = 0; code < 2 * order; ++code)
+      out.push_back(detail::zn_factor(order).decode(code).value().twice());
+    return out;
+  };
+  EXPECT_EQ(decoded(3), (std::vector<std::int64_t>{0, 5, 1, 4, 2, 3}));       // 0, 5/2, 1/2, 2, 1, 3/2
+  EXPECT_EQ(decoded(4), (std::vector<std::int64_t>{0, 7, 1, 6, 2, 5, 3, 4})); // 0, 7/2, 1/2, 3, 1, 5/2, 3/2, 2
 
-  EXPECT_THROW(static_cast<void>(make_qnum(sym, {{"Q", U1{half_int{0.5}}}})), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(detail::zn_factor(3).decode(3)), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(detail::zn_factor(3).add_codes(1, 3)), std::invalid_argument);
+  // With one factor the packed code is the factor-local code.
+  Symmetry const sym{"Q:Z(3)"};
+  EXPECT_EQ(make_qnum(sym, {{"Q", Z(3)(0)}}).raw_code(), 0u);
+  EXPECT_EQ(make_qnum(sym, {{"Q", Z(3)(2)}}).raw_code(), 3u);
+  EXPECT_EQ(make_qnum(sym, {{"Q", Z(3)(1)}}).raw_code(), 4u);
+  EXPECT_EQ(make_qnum(sym, {{"Q", Z(3)(halves(3))}}).raw_code(), 5u);
+
+  for (std::uint64_t const order : {2u, 3u, 4u, 7u, 12u})
+  {
+    auto const& factor = detail::zn_factor(order);
+    std::set<std::int64_t> seen;
+    std::int64_t previous_distance = 0;
+    for (std::uint64_t code = 0; code < 2 * order; ++code)
+    {
+      auto const value = factor.decode(code);
+      EXPECT_EQ(factor.encode(value), code);
+      EXPECT_TRUE(seen.insert(value.value().twice()).second);
+
+      auto const twice = value.value().twice();
+      auto const distance = std::min(twice, 2 * static_cast<std::int64_t>(order) - twice);
+      EXPECT_GE(distance, previous_distance);
+      previous_distance = distance;
+    }
+    EXPECT_EQ(seen.size(), 2 * order);
+    EXPECT_EQ(previous_distance, static_cast<std::int64_t>(order));
+
+    EXPECT_THROW(static_cast<void>(factor.decode(2 * order)), std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(factor.add_codes(1, 2 * order)), std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(factor.dual_code(2 * order)), std::invalid_argument);
+  }
 }
 
 TEST(ZnTest, GroupLawsHoldForSeveralOrders)
@@ -81,35 +206,63 @@ TEST(ZnTest, GroupLawsHoldForSeveralOrders)
   for (int const order : {2, 3, 4, 7, 12})
   {
     Symmetry const sym{"Q:Z(" + std::to_string(order) + ")"};
-    auto const charge = [&](int value) { return make_qnum(sym, {{"Q", value}}); };
+    auto const group = Z(static_cast<std::uint64_t>(order));
+    // The charge a/2, for a = 0, ..., 2N-1.
+    auto const charge = [&](int a) { return make_qnum(sym, {{"Q", group(halves(a))}}); };
+    int const period = 2 * order;
 
-    for (int a = 0; a < order; ++a)
+    for (int a = 0; a < period; ++a)
     {
       EXPECT_EQ(charge(a) + charge(0), charge(a));
       EXPECT_TRUE(is_identity(charge(a) + dual(charge(a))));
-      EXPECT_EQ(residue(dual(charge(a)), "Q"), (order - a) % order);
+      EXPECT_EQ(twice_residue(dual(charge(a)), "Q"), (period - a) % period);
       EXPECT_DOUBLE_EQ(qdim(charge(a)), 1.0);
       EXPECT_EQ(degree(charge(a)), 1);
-      for (int b = 0; b < order; ++b)
+      for (int b = 0; b < period; ++b)
       {
-        EXPECT_EQ(residue(charge(a) + charge(b), "Q"), (a + b) % order);
+        EXPECT_EQ(twice_residue(charge(a) + charge(b), "Q"), (a + b) % period);
         EXPECT_EQ(charge(a) + charge(b), charge(b) + charge(a));
-        for (int c = 0; c < order; ++c)
+        for (int c = 0; c < period; ++c)
           EXPECT_EQ((charge(a) + charge(b)) + charge(c), charge(a) + (charge(b) + charge(c)));
       }
     }
   }
 }
 
-TEST(ZnTest, EveryChargeOfZ2IsItsOwnDual)
+TEST(ZnTest, ExtractedValuesAddLikePackedCharges)
+{
+  Symmetry const sym{"Q:Z(3)"};
+  auto const two = make_qnum(sym, {{"Q", Z(3)(2)}});
+
+  // 2 + 2 = 1 in Z(3), whether the packed charges or the extracted values are added.
+  EXPECT_EQ(zn_component(two + two, "Q"), Z(3)(1));
+  EXPECT_EQ(zn_component(two, "Q") + zn_component(two, "Q"), Z(3)(1));
+
+  for (int a = 0; a < 6; ++a)
+    for (int b = 0; b < 6; ++b)
+    {
+      auto const qa = make_qnum(sym, {{"Q", Z(3)(halves(a))}});
+      auto const qb = make_qnum(sym, {{"Q", Z(3)(halves(b))}});
+      EXPECT_EQ(zn_component(qa + qb, "Q"), zn_component(qa, "Q") + zn_component(qb, "Q"));
+      EXPECT_EQ(zn_component(dual(qa), "Q"), dual(zn_component(qa, "Q")));
+      EXPECT_EQ(make_qnum(sym, {{"Q", zn_component(qa, "Q")}}), qa);
+    }
+}
+
+TEST(ZnTest, IntegerChargesOfZ2AreTheirOwnDuals)
 {
   Symmetry const parity{"P:Z(2)"};
   for (int value : {0, 1})
   {
-    auto const q = make_qnum(parity, {{"P", value}});
+    auto const q = make_qnum(parity, {{"P", Z(2)(value)}});
     EXPECT_EQ(dual(q), q);
   }
-  EXPECT_TRUE(is_identity(make_qnum(parity, {{"P", 1}}) + make_qnum(parity, {{"P", 1}})));
+  EXPECT_TRUE(is_identity(make_qnum(parity, {{"P", Z(2)(1)}}) + make_qnum(parity, {{"P", Z(2)(1)}})));
+
+  // The two half-integer charges are each other's duals, and each squares to the charge 1.
+  auto const half = make_qnum(parity, {{"P", Z(2)(halves(1))}});
+  EXPECT_EQ(dual(half), make_qnum(parity, {{"P", Z(2)(halves(3))}}));
+  EXPECT_EQ(half + half, make_qnum(parity, {{"P", Z(2)(1)}}));
 }
 
 TEST(ZnTest, MixesWithU1AndWithAnotherOrderInOneSymmetry)
@@ -117,30 +270,53 @@ TEST(ZnTest, MixesWithU1AndWithAnotherOrderInOneSymmetry)
   Symmetry const sym{"N:U(1),Q:Z(3),P:Z(2)"};
   EXPECT_EQ(to_string(sym), "N:U(1),Q:Z(3),P:Z(2)");
 
-  auto const q1 = make_qnum(sym, {{"N", U1{half_int{1.5}}}, {"Q", 2}, {"P", 1}});
-  auto const q2 = make_qnum(sym, {{"N", -2}, {"Q", 2}, {"P", 1}});
+  auto const q1 = make_qnum(sym, {{"N", U1{half_int{1.5}}}, {"Q", Z(3)(2)}, {"P", Z(2)(1)}});
+  auto const q2 = make_qnum(sym, {{"N", -2}, {"Q", Z(3)(2)}, {"P", Z(2)(1)}});
   auto const sum = q1 + q2;
 
   EXPECT_EQ(u1_component(sum, "N"), U1{half_int{-0.5}});
-  EXPECT_EQ(residue(sum, "Q"), 1);
-  EXPECT_EQ(residue(sum, "P"), 0);
+  EXPECT_EQ(zn_component(sum, "Q"), Z(3)(1));
+  EXPECT_EQ(zn_component(sum, "P"), Z(2)(0));
   EXPECT_EQ(to_string(q1), "N=1.5,Q=2,P=1");
 
   auto const conjugate = dual(q1);
   EXPECT_EQ(u1_component(conjugate, "N"), U1{half_int{-1.5}});
-  EXPECT_EQ(residue(conjugate, "Q"), 1);
-  EXPECT_EQ(residue(conjugate, "P"), 1);
+  EXPECT_EQ(zn_component(conjugate, "Q"), Z(3)(1));
+  EXPECT_EQ(zn_component(conjugate, "P"), Z(2)(1));
   EXPECT_TRUE(is_identity(q1 + conjugate));
+
+  // A component that is not named is the identity of its factor.
+  auto const only_q = make_qnum(sym, {{"Q", Z(3)(halves(1))}});
+  EXPECT_EQ(u1_component(only_q, "N"), U1{0});
+  EXPECT_EQ(zn_component(only_q, "P"), Z(2)(0));
+  EXPECT_EQ(to_string(only_q), "N=0,Q=0.5,P=0");
+}
+
+TEST(ZnTest, AValueMustBelongToTheFactorOfItsComponent)
+{
+  Symmetry const sym{"N:U(1),Q:Z(3)"};
+
+  // A U(1) value, or the integer that converts to one, is not a Z(3) charge.
+  EXPECT_THROW(static_cast<void>(make_qnum(sym, {{"Q", 1}})), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(make_qnum(sym, {{"Q", U1{1}}})), std::invalid_argument);
+  // A cyclic charge is not a U(1) charge, and a Z(4) charge is not a Z(3) charge.
+  EXPECT_THROW(static_cast<void>(make_qnum(sym, {{"N", Z(3)(1)}})), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(make_qnum(sym, {{"Q", Z(4)(1)}})), std::invalid_argument);
+
+  auto const q = make_qnum(sym, {{"N", 1}, {"Q", Z(3)(1)}});
+  EXPECT_THROW(static_cast<void>(u1_component(q, "Q")), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(zn_component(q, "N")), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(zn_component(q, "R")), std::invalid_argument);
 }
 
 TEST(ZnTest, CoercionAlignsEqualOrdersAndRefusesOthers)
 {
   Symmetry const clock{"Q:Z(3)"};
   Symmetry const full{"N:U(1),Q:Z(3)"};
-  auto const two = make_qnum(clock, {{"Q", 2}});
+  auto const two = make_qnum(clock, {{"Q", Z(3)(2)}});
 
   auto const lifted = coerce(two, full);
-  EXPECT_EQ(residue(lifted, "Q"), 2);
+  EXPECT_EQ(zn_component(lifted, "Q"), Z(3)(2));
   EXPECT_EQ(u1_component(lifted, "N"), U1{0});
   EXPECT_EQ(coerce(lifted, clock), two);
 
@@ -169,7 +345,7 @@ auto z3_leg(Symmetry const& sym, std::array<std::size_t, 3> const& dims, std::st
 {
   std::vector<BlockSector> sectors;
   for (int value = 0; value < 3; ++value)
-    sectors.push_back({make_qnum(sym, {{"Q", value}}), dims[static_cast<std::size_t>(value)]});
+    sectors.push_back({make_qnum(sym, {{"Q", Z(3)(value)}}), dims[static_cast<std::size_t>(value)]});
   return Leg(sym, sectors, label);
 }
 
@@ -337,6 +513,62 @@ TEST(ZnBlockTensorTest, BlockSvdLabelsStatesByResidueAndKeepsTheNorm)
   double const norm = norm_host(t);
   EXPECT_NEAR(sum_of_squares, norm * norm, 1e-13 * norm * norm);
   EXPECT_EQ(charges, (std::set<std::int64_t>{0, 1, 2}));
+}
+
+TEST(ZnBlockTensorTest, HalfIntegerLegsFuseIntoIntegerSectors)
+{
+  Symmetry const sym{"Q:Z(3)"};
+  auto const leg = [&](std::array<int, 3> const& twice_charges, std::array<std::size_t, 3> const& dims,
+                       std::string const& label) {
+    std::vector<BlockSector> sectors;
+    for (std::size_t i = 0; i < 3; ++i)
+      sectors.push_back({make_qnum(sym, {{"Q", Z(3)(halves(twice_charges[i]))}}), dims[i]});
+    return Leg(sym, sectors, label);
+  };
+
+  // T : (a, b) -> (c) with the charges 1/2, 3/2, 5/2 on a and b, and 0, 1, 2 on c.
+  using Tensor = BlockTensor<double, Domain<Leg, Leg>, Codomain<Leg>, PackedSparseBlockStorage<>>;
+  using Complete = BlockTensor<double, Domain<Leg, Leg>, Codomain<Leg>, PackedCompleteBlockStorage<>>;
+  auto const domain = Domain{leg({1, 3, 5}, {2, 1, 2}, "a"), leg({1, 3, 5}, {1, 2, 1}, "b")};
+  auto const codomain = Codomain{leg({0, 2, 4}, {2, 2, 1}, "c")};
+  auto keys = Complete(sym, domain, codomain).legal_block_keys();
+  Tensor t(sym, domain, codomain, std::move(keys));
+
+  // Every pair of half-integer charges has exactly one integer sum modulo 3.
+  EXPECT_EQ(t.stored_block_count(), 9u);
+  std::uint64_t seed = 0x9E3779B97F4A7C15ull;
+  for (auto const& key : t.stored_keys())
+  {
+    auto const qa = twice_residue(t.domain().template space<0>()[key.coordinate(0)].q, "Q");
+    auto const qb = twice_residue(t.domain().template space<1>()[key.coordinate(1)].q, "Q");
+    auto const qc = twice_residue(t.codomain().template space<0>()[key.coordinate(2)].q, "Q");
+    EXPECT_EQ(qa % 2, 1);
+    EXPECT_EQ(qb % 2, 1);
+    EXPECT_EQ((qa + qb) % 6, qc);
+
+    auto block = t.block(key);
+    for (index_type i = 0; i < block.extent(0); ++i)
+      for (index_type j = 0; j < block.extent(1); ++j)
+        for (index_type k = 0; k < block.extent(2); ++k)
+        {
+          seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+          block[i, j, k] = static_cast<double>(seed >> 11) * 0x1.0p-53 - 0.5;
+        }
+  }
+
+  // The singular vectors carry the integer charges of the fused pair.
+  auto const decomposition = block_svd(t);
+  double sum_of_squares = 0.0;
+  std::set<std::int64_t> charges;
+  for (auto const& state : decomposition.spectrum())
+  {
+    sum_of_squares += state.singular_value * state.singular_value;
+    charges.insert(twice_residue(state.id.sector, "Q"));
+  }
+  double const norm = norm_host(t);
+  EXPECT_GT(norm, 0.1);
+  EXPECT_NEAR(sum_of_squares, norm * norm, 1e-13 * norm * norm);
+  EXPECT_EQ(charges, (std::set<std::int64_t>{0, 2, 4}));
 }
 
 } // namespace
