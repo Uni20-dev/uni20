@@ -4,6 +4,7 @@
 #include <xy_hotrg_revision.hpp>
 
 #include <algorithm>
+#include <fstream>
 
 namespace xy = uni20::examples::xy_hotrg;
 namespace cli = uni20::cli;
@@ -20,7 +21,7 @@ int main(int argc, char** argv)
                 "Single-table formats export the flow, the crossings, or the checks. Use named-json for all tables."}};
   xy::options o;
   cli::output_options output;
-  std::string record;
+  std::string record, counts_path;
   CLI::App app;
   cli::configure(app, program);
   auto* flow = app.add_option_group("Flow");
@@ -39,7 +40,7 @@ int main(int argc, char** argv)
       ->capture_default_str();
   flow->add_option("--max-charge", o.max_charge, "Largest retained absolute charge")->check(CLI::NonNegativeNumber);
   flow->add_option("--counts", o.counts, "Read sector counts, one line per directional move");
-  flow->add_option("--write-counts", o.write_counts, "Write replayable sector counts");
+  flow->add_option("--write-counts", counts_path, "Write replayable sector counts to a new file");
   cli::add_count_option(*flow, "--levels", o.levels, "Final one-tensor levels per displayed charge")
       ->capture_default_str();
   flow->add_option("--block-rings", o.block_rings, "Also read these multi-tensor rings")
@@ -84,12 +85,28 @@ int main(int argc, char** argv)
         throw std::invalid_argument("each ring size may be requested only once");
     }
     if (!record.empty()) output.exports.push_back("named-json:" + record);
-    if (!o.write_counts.empty())
+    std::ofstream counts;
+    if (!counts_path.empty())
     {
+      if (!o.check)
+      {
+        counts.open(counts_path, std::ios::out | std::ios::noreplace);
+        if (!counts) throw std::runtime_error("cannot create counts file: " + counts_path);
+        counts.exceptions(std::ios::failbit | std::ios::badbit);
+      }
       auto check_destination = [&](std::filesystem::path const& path) {
-        if (uni20::output_paths_alias(o.write_counts, path))
-          throw std::invalid_argument("--write-counts and result output must use different files");
+        if (uni20::output_paths_alias(counts_path, path))
+        {
+          // Undo the exclusive creation if another option resolves to the new counts file.
+          if (counts.is_open())
+          {
+            counts.close();
+            std::filesystem::remove(counts_path);
+          }
+          throw std::invalid_argument("--write-counts must use a separate file from " + path.string());
+        }
       };
+      if (!o.check && !o.counts.empty()) check_destination(o.counts);
       if (!output.path.empty()) check_destination(output.path);
       for (auto const& spec : output.exports)
         check_destination(spec.substr(spec.find(':') + 1));
@@ -117,7 +134,7 @@ int main(int argc, char** argv)
         metadata.add("model", "temperature", o.temperature);
     }
     auto session = output.session(run.snapshot());
-    xy::outputs out{session};
+    xy::outputs out{session, counts};
     // output_options registers the primary destination followed by the requested exports.
     auto route = [&](std::size_t id, std::string_view format) {
       if (format == "terminal" || format == "named-json") out.multi.push_back(id);

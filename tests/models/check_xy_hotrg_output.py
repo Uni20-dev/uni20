@@ -42,6 +42,31 @@ with tempfile.TemporaryDirectory() as tmp:
         run("--window=0", "--rounds=1", *destinations, cwd=tmp, success=False)
         assert not record.exists(), destinations
 
+    args = ("--window=0", "--rounds=1")
+    counts = Path(tmp) / "counts"
+    counts.symlink_to(record)
+    run(*args, "--record", record, "--write-counts", counts, success=False)
+    assert counts.is_symlink() and not record.exists()
+    counts.unlink()
+
+    record.symlink_to(counts)
+    run(*args, "--record", record, "--overwrite", "--write-counts", counts, success=False)
+    assert record.is_symlink() and not counts.exists()
+    record.unlink()
+
+    with counts.open("w") as stdout:
+        p = subprocess.run([binary, *args, "--format=named-json", "--write-counts", counts],
+                           stdout=stdout, stderr=subprocess.PIPE, timeout=90)
+    assert p.returncode == 2 and counts.read_bytes() == b"", p.stderr
+    counts.unlink()
+
+    run(*args, "--quiet", "--write-counts", counts)
+    assert counts.read_text().splitlines() == ["0:1", "0:1"]
+    run(*args, "--quiet", "--counts", counts)
+    counts.write_text("existing counts\n")
+    run(*args, "--record", record, "--write-counts", counts, "--overwrite", success=False)
+    assert counts.read_text() == "existing counts\n" and not record.exists()
+
     # The CSV receives one table while the record receives all the spectra.
     output = run("--window", "0", "--bond", "1", "--temperature", "0.001",
                  "--rounds", "2", "--format", "csv", "--record", str(record))
@@ -62,8 +87,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert any(row["twisted"] and row["dimension"] is None for row in rows(hot["block_rings"]))
 
     grid_args = ["--locate", "--rings", "1", "--window=0", "--bond=1", "--rounds=1"]
+    scan_counts = Path(tmp) / "frozen.counts"
     scan = tables(json.loads(run(*grid_args, "--t-min=0.890", "--t-max=0.898", "--t-step=0.004",
-                                 "--format=named-json")))
+                                 "--format=named-json", "--write-counts", scan_counts)))
+    assert scan_counts.read_text().splitlines() == ["0:1", "0:1"]
     assert len(rows(scan["readings"])) == len(rows(scan["scan_times"])) == 3
     crossing, = rows(scan["crossings"])
     assert crossing["crossings"] == 0 and crossing["T_linear"] is None

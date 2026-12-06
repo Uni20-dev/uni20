@@ -67,12 +67,9 @@ std::string counts_text(std::map<int, idx> const& counts)
   return out;
 }
 
-void write_counts(std::string const& path, std::vector<std::map<int, idx>> const& moves)
+void write_counts(std::ofstream& file, std::vector<std::map<int, idx>> const& moves)
 {
-  if (path.empty()) return;
-  std::ofstream file;
-  file.exceptions(std::ios::failbit | std::ios::badbit);
-  file.open(path);
+  if (!file.is_open()) return;
   for (auto const& move : moves)
     file << counts_text(move) << '\n';
   file.close();
@@ -127,7 +124,7 @@ template <class R> int run_flow(options const& o, outputs& out)
                 rec.seconds.back());
     for (auto const& [axis, cut] : {std::pair{"y", &y}, std::pair{"x", &x}})
     {
-      if (!o.write_counts.empty()) moves.push_back(cut->kept);
+      if (out.counts.is_open()) moves.push_back(cut->kept);
       if (out.records.empty()) continue;
       cuts.append(width, axis, cut->trace, cut->discarded, counts_text(cut->kept));
       for (auto const& [q, values] : cut->spectrum)
@@ -173,7 +170,7 @@ template <class R> int run_flow(options const& o, outputs& out)
   emit(ring_levels, "ring_eigenvalues", out.records);
   if (o.rounds && o.levels) emit(final_levels, "final_levels", out.multi);
   if (!o.block_rings.empty()) emit(multi_ring, "block_rings", out.multi);
-  write_counts(o.write_counts, moves);
+  write_counts(out.counts, moves);
   return 0;
 }
 
@@ -221,7 +218,7 @@ template <class R> int locate(options const& o, outputs& out)
     }
   });
   chosen.finish();
-  write_counts(o.write_counts, frozen.moves);
+  write_counts(out.counts, frozen.moves);
 
   struct series
   {

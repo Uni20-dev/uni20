@@ -432,6 +432,7 @@ slower; at the five other places the view costs the same or less.
 Every cut reports its `D_q` and its discarded weight, the dropped Gram
 eigenvalue sum over the trace. `--write-counts=FILE` writes the `D_q` of a flow
 in the format `--counts` reads, so a flow can be replayed with the same map.
+The counts file must be new, even when `--overwrite` is used for result files.
 
 ### Reading the spectrum
 

@@ -3,6 +3,7 @@
 
 #include <uni20/common/output_session.hpp>
 
+#include <iosfwd>
 #include <optional>
 #include <string>
 #include <vector>
@@ -17,7 +18,7 @@ struct options
     int rounds = 4;
     std::string rule = "pairs";
     std::optional<int> max_charge = {};
-    std::string counts = {}, write_counts = {};
+    std::string counts = {};
     std::size_t levels = 4;
     std::vector<int> block_rings = {};
     bool locate = false;
@@ -33,6 +34,7 @@ struct options
 struct outputs
 {
     output_session& session;
+    std::ofstream& counts;
     std::vector<std::size_t> multi = {};
     std::vector<std::size_t> records = {};
 
