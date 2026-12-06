@@ -179,14 +179,31 @@ TEST(QNumTest, FormatsNamedSectorAsOneField)
 {
   auto const q = make_qnum(Symmetry{"N:U(1),Q:Z(3)"}, {{"N", U1{-1.5}}, {"Q", Z(3)(half_int{0.5})}});
   EXPECT_EQ(fmt::format("{}", q), "N=-1.5,Q=0.5");
+  EXPECT_EQ(std::format("{:labels}", q), to_string(q));
   EXPECT_EQ(fmt::format("{:labels:r}", q), "N=-3/2,Q=1/2");
-  EXPECT_EQ(fmt::format("{:types}", q), "U(1)=-1.5,Z(3)=0.5");
-  EXPECT_EQ(std::format("{:both:r}", q), "N:U(1)=-3/2,Q:Z(3)=1/2");
+  EXPECT_EQ(fmt::format("{:types}", q), "N:U(1)=-1.5,Q:Z(3)=0.5");
+  EXPECT_EQ(std::format("{:types:r}", q), "N:U(1)=-3/2,Q:Z(3)=1/2");
   EXPECT_EQ(std::format("{:p}", q), "N=−1½,Q=½");
   EXPECT_EQ(fmt::format("{:values:p:>8}", q), "   −1½,½");
   EXPECT_EQ(fmt::format("{:values}", q), "-1.5,0.5");
   EXPECT_EQ(fmt::format("{:values:r:>{}}", q, 10), "  -3/2,1/2");
-  EXPECT_THROW((void)fmt::format(fmt::runtime("{:both:unknown}"), q), fmt::format_error);
+  EXPECT_THROW((void)fmt::format(fmt::runtime("{:types:unknown}"), q), fmt::format_error);
+  EXPECT_THROW((void)std::vformat("{:both}", std::make_format_args(q)), std::format_error);
   EXPECT_EQ(std::format("{:>14}", q), "  N=-1.5,Q=0.5");
   EXPECT_THROW((void)fmt::format("{}", QNum{}), std::logic_error);
+}
+
+TEST(SymmetryTest, FormatsCanonicalSpecificationOrFactorLabels)
+{
+  Symmetry const sym{" N : U(1) , Q : Z(3) "};
+  EXPECT_EQ(fmt::format("{}", sym), "N:U(1),Q:Z(3)");
+  EXPECT_EQ(std::format("{}", sym), to_string(sym));
+  EXPECT_EQ(fmt::format("{:types}", sym), to_string(sym));
+  EXPECT_EQ(Symmetry::parse(std::format("{:types}", sym)), sym);
+  EXPECT_EQ(std::format("{:labels}", sym), "N,Q");
+  EXPECT_EQ(fmt::format("{:labels:>{}}", sym, 6), "   N,Q");
+  EXPECT_EQ(std::format("{:>15}", sym), "  N:U(1),Q:Z(3)");
+  EXPECT_THROW((void)fmt::format(fmt::runtime("{:both}"), sym), fmt::format_error);
+  EXPECT_THROW((void)std::vformat("{:values}", std::make_format_args(sym)), std::format_error);
+  EXPECT_THROW((void)fmt::format("{}", Symmetry{}), std::logic_error);
 }

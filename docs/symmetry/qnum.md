@@ -55,6 +55,11 @@ Symmetry clock{"Q:Z(3)"};
 Symmetry mixed{"N:U(1),P:Z(2)"};
 ```
 
+For a `Symmetry`, `fmt::format("{}", sym)`, `std::format("{:types}", sym)`,
+and `to_string(sym)` all return the canonical specification, for example
+`N:U(1),Q:Z(3)`. Use `{:labels}` to print only the factor labels, `N,Q`, in
+declaration order. String alignment applies to the whole specification or label list.
+
 Current properties:
 
 - Parsing is whitespace-tolerant and canonicalizes to a shared internal
@@ -232,10 +237,9 @@ labels for the same pair of charges.
 | Format | Output |
 | --- | --- |
 | `{}` or `{:labels}` | `N=-1.5,Q=0.5` |
-| `{:types}` | `U(1)=-1.5,Z(3)=0.5` |
-| `{:both}` | `N:U(1)=-1.5,Q:Z(3)=0.5` |
+| `{:types}` | `N:U(1)=-1.5,Q:Z(3)=0.5` |
 | `{:values}` | `-1.5,0.5` |
-| `{:both:r}` | `N:U(1)=-3/2,Q:Z(3)=1/2` |
+| `{:types:r}` | `N:U(1)=-3/2,Q:Z(3)=1/2` |
 | `{:values:p}` | `−1½,½` |
 
 The heading choice, notation (`r` or `p`), and ordinary string field options
@@ -243,8 +247,10 @@ are optional and appear in that order, separated by colons. Each factor renders
 its complete label using the shared notation. A typed factor can customize
 `format_label(value, notation)` or supply a fixed spelling through `to_string(value)`.
 A compound spelling such as `1;2` stays together in either case.
-Width and alignment apply once to the complete sector, so `{:values:p:>16}`
-places both charges in one right-aligned field.
+Width and alignment apply once to the complete sector. For example,
+`fmt::format("{:values:p:>16}", q)` right-aligns both charges in one field
+of 16 display columns. With libstdc++ 13, `std::format` measures narrow strings
+in bytes. Use `fmt::format` for column-aligned Unicode output on that library.
 
 ### QNumList
 

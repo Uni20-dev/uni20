@@ -460,14 +460,6 @@ inline auto operator+(QNum const& lhs, QNum const& rhs) -> QNum
 
 namespace detail
 {
-enum class factor_heading
-{
-  labels,
-  types,
-  both,
-  values
-};
-
 /// \brief Join complete factor labels into a sector and apply the requested headings.
 inline auto format_sector(QNum const& q, factor_heading heading, label_notation notation) -> std::string
 {
@@ -479,10 +471,16 @@ inline auto format_sector(QNum const& q, factor_heading heading, label_notation 
   {
     auto const& spec = impl->factors()[i];
     if (i != 0) result += ',';
-    if (heading == factor_heading::labels || heading == factor_heading::both) result += spec.name;
-    if (heading == factor_heading::both) result += ':';
-    if (heading == factor_heading::types || heading == factor_heading::both) result += spec.factor->type_name();
-    if (heading != factor_heading::values) result += '=';
+    if (heading != factor_heading::values)
+    {
+      result += spec.name;
+      if (heading == factor_heading::types)
+      {
+        result += ':';
+        result += spec.factor->type_name();
+      }
+      result += '=';
+    }
     result += spec.factor->format_code(codes[i], notation);
   }
   return result;
@@ -495,12 +493,8 @@ template <class StringFormatter> struct sector_formatter : label_formatter<Strin
     {
       if (take_label_option(ctx, "values"))
         heading_ = factor_heading::values;
-      else if (take_label_option(ctx, "types"))
-        heading_ = factor_heading::types;
-      else if (take_label_option(ctx, "both"))
-        heading_ = factor_heading::both;
-      else if (take_label_option(ctx, "labels"))
-        heading_ = factor_heading::labels;
+      else
+        heading_ = parse_factor_heading(ctx, factor_heading::labels);
       return label_formatter<StringFormatter>::parse(ctx);
     }
 
