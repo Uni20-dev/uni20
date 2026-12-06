@@ -76,7 +76,7 @@ cat "$out/auto-counts.txt"
 | `assign_product` | `cpu_reference` | `blas` | 8 |
 | `transform` | `cpu_reference` | `cpu_reference` | 8 |
 
-Both runs dispatched the same number of products. Automatic selection sent all eight to BLAS. The eight transforms come from `make_rhs`, which fills each right-hand matrix before the execution timer starts. This is why the process-wide profile includes a kernel that contributes nothing to the `run_all` interval. The evidence points to the product backend as the source of the improvement. To investigate scheduler parallelism next, hold `--backend=auto` and the BLAS thread count fixed and vary `--threads` in the benchmark build.
+Both runs dispatched the same number of products. Automatic selection sent all eight to BLAS. The eight transforms come from `make_rhs`, which fills each right-hand matrix before the execution timer starts. This is why the process-wide profile includes a kernel that contributes nothing to the `run_all` interval. The evidence points to the product backend as the source of the improvement. The DAG below lets us test a separate hypothesis about scheduler parallelism.
 
 ## Find a caller and inspect its stack
 
@@ -123,9 +123,39 @@ rows task_values "$out/dag.json" | jq -s 'map(select(.role == "read"))
 
 In the sample report there are eight tasks with one product call each. Task 2 read nodes `8`, `9` and `24` and wrote node `0`. The last query found that all eight tasks read node `24`, identifying the shared scalar `alpha`. The other two reads belong to the input matrices, and each task writes its own output. IDs can change between runs. Use the joins above to follow the IDs in your report.
 
+### Can the eight products run in parallel?
+
+Look at the output nodes as well as the shared input. Each product writes a distinct node, and none of those nodes appears among the products' reads. Once the publisher supplies `alpha`, all eight products can run independently. The publisher itself dispatches no kernel and has no task row in this profile. With `--threads=1` the scheduler can execute only one product at a time. Keep BLAS single-threaded and give TBB more runners to test how much of that parallelism is usable.
+
+```bash
+rows task_values "$out/dag.json" | jq -s '
+  map(select(.role == "write").node_id) as $written
+  | map(select(.role == "read").node_id) as $read
+  | {distinct_outputs: ($written | unique | length), outputs_read_by_products: [$written[] | select(IN($read[]))]}'
+for threads in 1 2 4; do
+  "$bench" --size=256 --products=8 --precision=fp64 --backend=auto --threads="$threads" \
+    > "$out/threads-$threads.txt" && grep -E 'TBB concurrency|run_all ' "$out/threads-$threads.txt"
+done
+```
+
+The query gives `distinct_outputs: 8` and `outputs_read_by_products: []`. In a separate sweep on the same machine, with one warm-up per setting and seven timed runs per setting in rotating order, median `run_all` was **6.44 ms** at one runner, **5.49 ms** at two and **3.25 ms** at four. All 24 batches validated. DAG profiles at each setting showed the same eight BLAS calls and the same dependency pattern. The graph establishes that eight products are eligible to overlap. The measured gain at four runners was about 2×. The report has no task start or finish times from which to measure actual overlap.
+
+### What changes when the tasks depend on each other?
+
+The [DAG gallery](../../examples/async/async_dag_gallery_example.cpp) squares eight inputs and then sums the results using a binary tree. Its coroutines use scalar arithmetic directly, so their dependencies are visible in the scheduler's Graphviz snapshot. Build the gallery in the DAG configuration. Its first reduction snapshot captures the tasks before the scheduler starts the arithmetic. The final command renders the graph if you have Graphviz installed.
+
+```bash
+cmake --build "$root/dag" --parallel 3 --target async_dag_gallery_example
+"$root/dag/examples/async_dag_gallery_example" "$out/gallery"
+graph="$out/gallery/async-dag-gallery-reduction-01-constructed.dot"
+dot -Tsvg "$graph" -o "$out/reduction.svg"
+```
+
+Trace `square task[0]` through its output to `sum L0[0]`, then `sum L1[0]`, then `sum L2[0]`. Each sum needs two inputs. One branch can advance as soon as its pair is ready. There are **15 arithmetic tasks** (8 squares and 4 + 2 + 1 sums), but even with unlimited runners the result still requires **four tasks in sequence** along a leaf-to-root path. If each task cost one time unit and scheduling were free, the best possible speedup over serial execution would be 15/4 = 3.75×. This is a bound for that cost model. The gallery uses a debug scheduler to expose the graph and prints the resulting sum, `204`. [Reading the DAG snapshots](../async/dag_debug_examples.md)
+
 ## Locate repeated calls in XY HOTRG
 
-A synchronous algorithm can reach the same backend from several source lines. One round of the square-lattice XY example constructs a Gram matrix to choose a smaller basis and applies that basis to the tensor. Each block contraction can issue a dense matrix multiplication. Use the same `rows` function to rank the individual call sites by frequency.
+The XY example runs these CPU contractions synchronously. Its DAG-enabled dispatch report has no task or value rows for this workload. Caller attribution can still distinguish source lines that reach the same backend. One round of the square-lattice XY example constructs a Gram matrix to choose a smaller basis and applies that basis to the tensor. Each block contraction can issue a dense matrix multiplication. Use the same `rows` function to rank the individual call sites by frequency.
 
 ```bash
 UNI20_DISPATCH_PROFILE=caller UNI20_DISPATCH_PROFILE_OUTPUT="named-json:$out/xy.json" \
