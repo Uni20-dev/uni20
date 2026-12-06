@@ -2,10 +2,21 @@
 
 namespace uni20::diagnostics
 {
+namespace
+{
+bool is_itanium_symbol(std::string_view signature) noexcept
+{
+  return signature.starts_with("_Z") || signature.starts_with("__Z");
+}
+} // namespace
+
 // A demangled function can have a templated return type and parameters from
 // completely different namespaces. Classify the callable itself.
 std::string stacktrace_function_name(std::string_view signature)
 {
+  // Some unwinders return an unresolved Itanium symbol for constrained templates.
+  if (is_itanium_symbol(signature)) return {};
+
   std::string name;
   std::size_t depth = 0;
   for (std::size_t i = 0; i < signature.size(); ++i)
@@ -39,6 +50,15 @@ std::string stacktrace_function_name(std::string_view signature)
   return name;
 }
 
+bool is_stacktrace_coroutine_body(std::string_view signature) noexcept
+{
+  if (signature.contains(" [clone .actor]") || signature.contains(" [clone .resume]")) return true;
+  if (!is_itanium_symbol(signature)) return false;
+  // A compiler may attach further suffixes to the raw resume entry, e.g. .actor.cold or .resume.llvm.N.
+  return signature.ends_with(".actor") || signature.contains(".actor.") || signature.ends_with(".resume") ||
+         signature.contains(".resume.");
+}
+
 bool is_stacktrace_execution_boundary(std::string_view name, std::string_view file) noexcept
 {
   // Stop at the actual resume/worker entry. Scheduling wrappers on the submission stack
@@ -47,7 +67,8 @@ bool is_stacktrace_execution_boundary(std::string_view name, std::string_view fi
       (name == "resume" && file.contains("/include/c++/") &&
        (file.ends_with("/coroutine") || file.ends_with("/__coroutine/coroutine_handle.h"))) ||
       name == "uni20::async::TaskPromiseBase::resume_and_track" || name == "uni20::async::BasicTask::resume" ||
-      name == "uni20::async::DebugScheduler::resume_task" || name.starts_with("tbb::detail::r1::task_dispatcher::") ||
+      name == "uni20::async::DebugScheduler::resume_task" || name == "uni20::async::DebugScheduler::run" ||
+      name == "uni20::async::DebugScheduler::run_all" || name.starts_with("tbb::detail::r1::task_dispatcher::") ||
       name.starts_with("tbb::detail::r1::market::process"))
     return true;
 
@@ -64,7 +85,9 @@ bool is_stacktrace_runtime_frame(std::string_view name, std::string_view file) n
 {
   // Installed user and Uni20 algorithm headers can also be under /usr/include.
   if (file.contains("/include/c++/") || file.contains("/oneapi/tbb/") || file.contains("/uni20/async/") ||
-      file.contains("/uni20/common/stacktrace_frame."))
+      file.contains("/uni20/common/stacktrace_frame.") || file.ends_with("/uni20/linalg/dispatch_profile.cpp") ||
+      file.ends_with("/uni20/linalg/dispatch_diagnostics.cpp") ||
+      file.ends_with("/uni20/linalg/dispatch_diagnostics.hpp"))
     return true;
 
   constexpr std::string_view anonymous_scope = "(anonymous namespace)::";

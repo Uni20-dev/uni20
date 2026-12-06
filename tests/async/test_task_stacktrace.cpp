@@ -7,6 +7,9 @@ namespace
 using uni20::async::detail::select_task_frame;
 using uni20::diagnostics::stacktrace_frame;
 
+// Clang's resume entry for template<std::integral T> application::task application::step(T).
+constexpr char constrained_resume[] = "_ZN11application4stepITkSt8integraliEENS_4taskET_.resume";
+
 TEST(TaskStacktrace, NamedAlgorithmSurvivesLibraryOnlyLineInformation)
 {
   std::array const schedule{stacktrace_frame{"uni20::async::DebugScheduler::schedule_host()", "", 0},
@@ -61,5 +64,56 @@ TEST(TaskStacktrace, CannotRecoverTheSubmitterFromAWorkerStack)
   EXPECT_EQ(select_task_frame(startup, false), nullptr);
   std::array const user_start{stacktrace_frame{"start_thread", "/usr/include/my_solver/pool.hpp", 34}};
   EXPECT_EQ(select_task_frame(user_start, false), &user_start[0]);
+}
+
+TEST(TaskStacktrace, UnresolvedSymbolsDoNotDisplaceSourceOrApplicationSymbols)
+{
+  // GNU's demangler can leave Clang's constrained constructors and awaitables in Itanium form.
+  std::array const creation{stacktrace_frame{"_ZN5uni205async5AsyncIiEC2EvQnt16is_async_alias_vIT_E", "", 0},
+                            stacktrace_frame{"main", "", 0}};
+  EXPECT_EQ(select_task_frame(creation, false), nullptr);
+  EXPECT_EQ(select_task_frame(creation, true), nullptr);
+
+  std::array const awaiting{
+      stacktrace_frame{"_ZN5uni205async15TaskPromiseBase22suspend_task_awaitableITkNS0_13TaskAwaitableENS0_"
+                       "10ReadBufferIiEEEEDaNS0_10TaskHandleERT_",
+                       "", 0},
+      stacktrace_frame{"(anonymous namespace)::sum(ReadBuffer<int>) [clone .resume]", "", 0}};
+  EXPECT_EQ(select_task_frame(awaiting, false), &awaiting[1]);
+
+  std::array const located{stacktrace_frame{constrained_resume, "/usr/include/solver/step.hpp", 24}};
+  EXPECT_EQ(select_task_frame(located, false), &located[0]);
+  EXPECT_TRUE(uni20::diagnostics::stacktrace_function_name(located[0].function).empty());
+  std::array const observer{stacktrace_frame{"", "/opt/include/uni20/linalg/dispatch_diagnostics.hpp", 120},
+                            stacktrace_frame{"", "/build/uni20/linalg/dispatch_profile.cpp", 80}, located[0]};
+  EXPECT_EQ(select_task_frame(observer, false), &observer[2]);
+}
+
+TEST(TaskStacktrace, InternalCoroutineBodiesEndTheTaskEvenWithEveryResumeWrapperInlined)
+{
+  std::array const unresolved_or_internal_bodies{
+      stacktrace_frame{"uni20::async::async_binary_op<int>(int)::{lambda(auto:1)#1}::operator()<int>(int) "
+                       "[clone .actor] [clone .lto_priv.0]",
+                       "", 0},
+      stacktrace_frame{"operator() [clone .resume]", "/opt/include/uni20/async/async_ops.hpp", 205},
+      stacktrace_frame{constrained_resume, "", 0}};
+  for (auto const& body : unresolved_or_internal_bodies)
+  {
+    std::array const trace{body, stacktrace_frame{"(anonymous namespace)::wait_for_control(Async<int>&)", "", 0}};
+    EXPECT_EQ(select_task_frame(trace, false), nullptr) << body.function;
+    EXPECT_EQ(select_task_frame(trace, true), nullptr) << body.function;
+  }
+
+  // Some line tables drop the clone suffix, leaving only the dispatch loop as a recognizable boundary.
+  std::array const loop{stacktrace_frame{"operator()", "/opt/include/uni20/async/async_ops.hpp", 205},
+                        stacktrace_frame{"uni20::async::DebugScheduler::run()", "", 0},
+                        stacktrace_frame{"(anonymous namespace)::wait_for_control(Async<int>&)", "", 0}};
+  EXPECT_EQ(select_task_frame(loop, false), nullptr);
+
+  // When the parent coroutine creates a task, its executing body can immediately follow an inlined child factory.
+  std::array const application{stacktrace_frame{"uni20::async::AsyncTaskPromise::get_return_object()", "", 0},
+                               stacktrace_frame{"app::solve() [clone .actor]", "solve.cpp", 24},
+                               stacktrace_frame{"(anonymous namespace)::wait_for_control(Async<int>&)", "", 0}};
+  EXPECT_EQ(select_task_frame(application, true), &application[1]);
 }
 } // namespace

@@ -1,6 +1,11 @@
+#include <uni20/common/performance_measurements.hpp>
 #include <uni20/linalg/dispatch.hpp>
+#include <uni20/linalg/ops/contract.hpp>
+#include <uni20/tensor/tensor.hpp>
 
+#include <array>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <string_view>
 
@@ -47,11 +52,32 @@ struct dispatch_on_release
       dispatch_kernel(backend{}, leaf{}, value);
     }
 };
+
+// Bind the public operation directly so that its enclosing frames include the
+// real precision lowering and measurement wrappers before this application site.
+[[gnu::noinline]] double evaluate_profile_contraction()
+{
+  using matrix = uni20::DenseMatrix<double>;
+  matrix input(1, 1), output(1, 1);
+  input[0, 0] = 2;
+  std::array<std::pair<std::size_t, std::size_t>, 1> const axes{{{1, 0}}};
+  auto operation = &contract<CpuReferenceBackend, matrix&, matrix, matrix, 1>;
+  uni20::performance::NoMeasurements measurements;
+  uni20::performance::measure_duration(measurements, 0,
+                                       std::bind_front(operation, CpuReferenceBackend{}, std::ref(output), 1.,
+                                                       std::cref(input), std::cref(input), axes, 0., std::nullopt));
+  return output[0, 0];
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
   using namespace uni20::linalg;
+  if (argc == 2 && std::string_view(argv[1]) == "--public-contraction")
+  {
+    if (evaluate_profile_contraction() != 4.) return 1;
+    return 0;
+  }
   int value = 0;
   trace::get_formatting_options().set_errors_abort(false);
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS

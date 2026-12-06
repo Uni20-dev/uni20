@@ -14,8 +14,11 @@ struct stacktrace_frame
     std::uint_least32_t line = 0;
 };
 
-/// \brief Extract the callable name from a stacktrace description for display and classification.
+/// \brief Extract the callable name for display and classification, or an empty string for an undecoded symbol.
 std::string stacktrace_function_name(std::string_view signature);
+
+/// \brief Recognize GCC and Clang coroutine resume clones in the original stacktrace description.
+bool is_stacktrace_coroutine_body(std::string_view signature) noexcept;
 
 /// \brief Recognize implementation frames that may sit between a capture and an application frame.
 bool is_stacktrace_runtime_frame(std::string_view name, std::string_view file) noexcept;

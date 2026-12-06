@@ -19,6 +19,12 @@ inline diagnostics::stacktrace_frame const* select_task_frame(std::span<diagnost
     if (name == "main") return has_line ? &frame : nullptr;
     if (diagnostics::is_stacktrace_execution_boundary(name, frame.file)) break;
 
+    bool const internal = diagnostics::is_stacktrace_runtime_frame(name, frame.file);
+    bool const identifiable = !name.empty() || has_line;
+    // The resume entry executes the task. Older frames belong to whoever ran it,
+    // even if the scheduler's resume wrappers have all been inlined.
+    if (diagnostics::is_stacktrace_coroutine_body(frame.function)) return !internal && identifiable ? &frame : nullptr;
+
     if (task_creation && (name == "get_return_object" || name.ends_with("::get_return_object")))
     {
       // With line information the next frame commonly identifies the coroutine definition.
@@ -31,9 +37,9 @@ inline diagnostics::stacktrace_frame const* select_task_frame(std::span<diagnost
       skip_coroutine_factory = false;
       // Without line information the factory may have been inlined. Keep an enclosing
       // application symbol rather than skipping it in search of a more distant name.
-      if (has_line || diagnostics::is_stacktrace_runtime_frame(name, frame.file)) continue;
+      if (has_line || internal) continue;
     }
-    if (diagnostics::is_stacktrace_runtime_frame(name, frame.file) || (name.empty() && !has_line)) continue;
+    if (internal || !identifiable) continue;
     return &frame;
   }
   return nullptr;

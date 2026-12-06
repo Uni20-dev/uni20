@@ -79,10 +79,13 @@ bool operation_frame(std::string_view name, std::string_view file)
   auto const scope = name.rfind("::");
   auto const function = scope == name.npos ? name : name.substr(scope + 2);
   if (function == "try_kernel" || function == "try_make_kernel_task") return true;
-  if (name.starts_with("uni20::linalg::detail::") || name.starts_with("uni20::detail::")) return true;
+  if (name.starts_with("uni20::linalg::detail::") || name.starts_with("uni20::detail::") ||
+      name.starts_with("uni20::performance::"))
+    return true;
   if (!file.empty())
     return file.contains("/uni20/linalg/ops/") || file.contains("/uni20/linalg/backends/") ||
-           file.contains("/uni20/linalg/dispatch.hpp") || file.contains("/uni20/linalg/async/") ||
+           file.ends_with("/uni20/linalg/precision.hpp") || file.ends_with("/uni20/linalg/dispatch.hpp") ||
+           file.ends_with("/uni20/common/performance_measurements.hpp") || file.contains("/uni20/linalg/async/") ||
            file.contains("/uni20/tensor/") || file.contains("/uni20/symmetry/block_tensor");
   // Without line information, these namespaces contain the public operation front ends.
   return name.starts_with("uni20::linalg::") || (name.starts_with("uni20::") && !name.substr(7).contains("::"));
@@ -97,15 +100,21 @@ template <class Resolve> std::string caller_site(trace_type const& trace, Resolv
     auto name = diagnostics::stacktrace_function_name(frame.function);
     // Frames beyond a task resume can belong to a worker or an unrelated waiting application.
     if (diagnostics::is_stacktrace_execution_boundary(name, frame.file)) break;
-    if (diagnostics::is_stacktrace_runtime_frame(name, frame.file)) continue;
-    bool const named = !name.empty();
-    bool const operation = operation_frame(name, frame.file);
-    if (!frame.file.empty() && frame.line)
-      name = name.empty() ? fmt::format("{}:{}", frame.file, frame.line)
-                          : fmt::format("{} ({}:{})", name, frame.file, frame.line);
-    if (name.empty()) continue;
-    if (named && !operation) return name;
-    if (fallback.empty()) fallback = std::move(name);
+    if (!diagnostics::is_stacktrace_runtime_frame(name, frame.file))
+    {
+      bool const operation = operation_frame(name, frame.file);
+      if (!frame.file.empty() && frame.line)
+        name = name.empty() ? fmt::format("{}:{}", frame.file, frame.line)
+                            : fmt::format("{} ({}:{})", name, frame.file, frame.line);
+      if (!name.empty())
+      {
+        if (!operation) return name;
+        if (fallback.empty()) fallback = std::move(name);
+      }
+    }
+    // An application coroutine may identify its own caller site above. Its caller on this
+    // native stack is the resumer, even when inlining removes every scheduler frame.
+    if (diagnostics::is_stacktrace_coroutine_body(frame.function)) break;
   }
   return fallback.empty() ? "<unknown>" : fallback;
 }

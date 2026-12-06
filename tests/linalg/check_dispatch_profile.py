@@ -11,7 +11,7 @@ probe = Path(sys.argv[1]).resolve()
 diagnostics, stacktrace = (arg == "1" for arg in sys.argv[2:])
 
 
-def run(mode=None, output=None, *args, stdout=subprocess.PIPE):
+def run(mode=None, output=None, *args, stdout=subprocess.PIPE, expected=b"2\n"):
     env = os.environ.copy()
     env.pop("UNI20_DISPATCH_PROFILE", None)
     env.pop("UNI20_DISPATCH_PROFILE_OUTPUT", None)
@@ -22,7 +22,7 @@ def run(mode=None, output=None, *args, stdout=subprocess.PIPE):
     result = subprocess.run([probe, *args], env=env, stdout=stdout, stderr=subprocess.PIPE, timeout=30)
     assert result.returncode == 0, result.stderr
     if stdout == subprocess.PIPE:
-        assert result.stdout == b"2\n", result.stdout
+        assert result.stdout == expected, result.stdout
     return result.stderr.decode()
 
 
@@ -98,3 +98,23 @@ with tempfile.TemporaryDirectory() as directory:
                 assert indices == list(range(len(indices))), (stack_id, indices)
         else:
             assert "stacks" not in tables, tables.keys()
+
+    if stacktrace:
+        assert not run("stack", dest, "--public-contraction", expected=b"")
+        tables = report_tables(path)
+        path.unlink()
+        row, = tables["dispatches"]
+        assert (row["operation"], row["backend"], int(row["calls"])) == ("contract", "cpu_reference", 1), row
+        # Exercise the attribution on platforms where the native unwinder resolves this
+        # application frame. A stripped binary can legitimately provide no symbol for it.
+        site = "evaluate_profile_contraction"
+        frames = tables["stacks"]
+        if any(frame["function"].removeprefix("(anonymous namespace)::") in (site, site + "()")
+               for frame in frames):
+            assert site in row["caller"], row
+        elif any(frame["function"] == "main" for frame in frames):
+            # In optimized builds the unwinder may only retain main's call to the fixture.
+            assert row["caller"] == "main" or "dispatch_profile_probe.cpp:" in row["caller"], row
+        assert not run("caller", dest, "--public-contraction", expected=b"")
+        caller_row, = report_tables(path)["dispatches"]
+        assert row["caller"] == caller_row["caller"], (row, caller_row)
