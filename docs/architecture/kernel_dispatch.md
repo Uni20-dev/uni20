@@ -749,6 +749,12 @@ Set `UNI20_DISPATCH_PROFILE` in the environment before starting the program:
 Symbol information and inlining determine the functions and source lines that
 can be recovered. A synchronous stack can reach the algorithm that called
 dispatch. An asynchronous stack describes the thread executing the coroutine.
+The caller summary stops at recognized coroutine and scheduler execution
+boundaries. When the capture ends there, it can show the nearest identifiable
+operation wrapper or `<unknown>`. Full stacks retain the outer frames,
+including an application thread that happened to be waiting for other work.
+The [stack-frame probe](../../examples/common/#inspecting-stacktrace-frames)
+shows what the local unwinder resolves on the application and worker threads.
 
 The default destination is a presentation-layer report on stderr at normal
 process exit. Collection starts during library initialization and ends when

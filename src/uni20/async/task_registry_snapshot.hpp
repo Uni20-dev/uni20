@@ -26,6 +26,9 @@ struct TaskRegistryGraphProvenance
     std::string location{};
     std::string function{};
     std::string stacktrace{};
+
+    /// \brief Best available file and line or enclosing function for a compact report.
+    std::string const& display_site() const noexcept { return location.empty() ? function : location; }
 };
 
 /// \brief Stable task and async value IDs for work performed inside a running coroutine.

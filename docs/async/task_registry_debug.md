@@ -239,8 +239,30 @@ lifetime.
 When stacktrace support is available, task and epoch labels include compact
 source locations such as `created_at=examples/foo.cpp:31`,
 `scheduled_at=examples/foo.cpp:42`, and `awaiting_at=examples/foo.cpp:57`.
-Concrete `co_await` edges can also show the source line where the dependency was
-observed. Full stacktraces are kept out of visible labels and emitted as Graphviz
+With function symbols alone the label uses `created_in`, `scheduled_in`, or
+`awaiting_in`. For example, an optimized reduction gallery can identify
+`reduction_gallery` even when only libc has line information. If only startup
+or scheduler frames remain, the label omits the call site. Concrete `co_await`
+edges use the same rules.
+
+The registry captures the native frames before selecting a label. It walks
+outward through registry and submission wrappers, and stops at a recognized
+coroutine resume or thread-entry boundary. On creation, a visible
+`get_return_object` call provides a landmark for looking past the coroutine
+factory to its caller. With only function names,
+the registry keeps the nearest identifiable application function because the
+factory may have been inlined. An installed application header can
+supply that caller's location. Inlining, missing symbols and unrecognized
+runtime wrappers can change which frame is identifiable.
+
+The [stack-frame probe](../../examples/common/#inspecting-stacktrace-frames)
+prints the raw frames around a known function on the application thread and
+on a oneTBB worker. CMake checks whether the toolchain can compile and link
+`std::stacktrace`. Frame selection uses the running program's own capture
+because a configure-time executable has different callers, symbols, and
+optimization settings.
+
+Full stacktraces are kept out of visible labels and emitted as Graphviz
 tooltips. DOT tooltip lines are wrapped to 100 display cells because xdot does
 not wrap its Pango tooltip labels itself. The number of frames serialized into
 snapshots and DOT tooltips is controlled by `TaskRegistry::StacktraceOptions`,

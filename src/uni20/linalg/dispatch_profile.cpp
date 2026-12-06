@@ -17,6 +17,7 @@
 
 #if UNI20_HAS_STACKTRACE
 #include <stacktrace>
+#include <uni20/common/stacktrace_frame.hpp>
 #endif
 #endif
 
@@ -71,58 +72,6 @@ struct summary_row
 };
 
 #if UNI20_HAS_STACKTRACE
-// A demangled function can have a templated return type and parameters from
-// completely different namespaces. Classify the callable itself.
-std::string compact_name(std::string_view signature)
-{
-  std::string name;
-  std::size_t depth = 0;
-  for (std::size_t i = 0; i < signature.size(); ++i)
-  {
-    char const c = signature[i];
-    if (!depth && name.ends_with("operator") && signature.substr(i).starts_with("()"))
-    {
-      name += "()";
-      ++i;
-    }
-    else if (!depth && c == '<' && (name.ends_with("operator") || name.ends_with("operator<")))
-      name += c;
-    else if (c == '<')
-      ++depth;
-    else if (depth != 0)
-      depth -= (c == '>');
-    else if (c == ' ')
-      name.clear(); // Discard a return type.
-    else if (signature.substr(i).starts_with("(anonymous namespace)"))
-    {
-      name += "(anonymous namespace)";
-      i += std::string_view("(anonymous namespace)").size() - 1;
-    }
-    else if (signature.substr(i).starts_with("decltype(auto)"))
-      i += std::string_view("decltype(auto)").size() - 1;
-    else if (c == '(')
-      break;
-    else
-      name += c;
-  }
-  return name;
-}
-
-struct frame_info
-{
-    std::string function;
-    std::string file;
-    std::uint_least32_t line;
-};
-
-bool runtime_frame(std::string_view name, std::string_view file)
-{
-  if (name.starts_with("std::") || name.starts_with("__") || name == "_start") return true;
-  if (file.contains("/include/c++/") || file.contains("/sysdeps/")) return true;
-  return name.starts_with("uni20::linalg::dispatch_diagnostics::") || name.starts_with("uni20::async::") ||
-         name.starts_with("uni20::run_context::");
-}
-
 // Retain the nearest operation wrapper as a fallback if unwinding stops before
 // an algorithm frame. Installed application headers are valid caller locations.
 bool operation_frame(std::string_view name, std::string_view file)
@@ -145,14 +94,17 @@ template <class Resolve> std::string caller_site(trace_type const& trace, Resolv
   for (auto const& entry : trace)
   {
     auto const& frame = resolve(entry);
-    auto name = compact_name(frame.function);
-    if (runtime_frame(name, frame.file)) continue;
+    auto name = diagnostics::stacktrace_function_name(frame.function);
+    // Frames beyond a task resume can belong to a worker or an unrelated waiting application.
+    if (diagnostics::is_stacktrace_execution_boundary(name, frame.file)) break;
+    if (diagnostics::is_stacktrace_runtime_frame(name, frame.file)) continue;
+    bool const named = !name.empty();
     bool const operation = operation_frame(name, frame.file);
     if (!frame.file.empty() && frame.line)
       name = name.empty() ? fmt::format("{}:{}", frame.file, frame.line)
                           : fmt::format("{} ({}:{})", name, frame.file, frame.line);
     if (name.empty()) continue;
-    if (!operation) return name;
+    if (named && !operation) return name;
     if (fallback.empty()) fallback = std::move(name);
   }
   return fallback.empty() ? "<unknown>" : fallback;
@@ -185,8 +137,8 @@ void write_report(collector& state)
   std::map<summary_row, dispatch_counts> rows;
 #if UNI20_HAS_STACKTRACE
   std::map<trace_type, std::size_t> stacks;
-  std::map<std::stacktrace_entry, frame_info> frames;
-  auto resolve = [&](std::stacktrace_entry const& entry) -> frame_info const& {
+  std::map<std::stacktrace_entry, diagnostics::stacktrace_frame> frames;
+  auto resolve = [&](std::stacktrace_entry const& entry) -> diagnostics::stacktrace_frame const& {
     auto [it, inserted] = frames.try_emplace(entry);
     if (inserted) it->second = {entry.description(), entry.source_file(), entry.source_line()};
     return it->second;
