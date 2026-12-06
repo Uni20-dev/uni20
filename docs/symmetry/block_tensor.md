@@ -417,10 +417,12 @@ dense-block descriptors rather than a reference to an intermediate mapped view,
 so mapped permutations and repartitions compose without copying payload. A
 mappable storage's leaf-allocation context is retained separately from those
 descriptors, so an empty mapped view still carries CUDA device or future
-placement identity needed to allocate compatible results. A
-moved dense axis is a `layout_stride` permutation over the same data handle. Its
-numerical factor is one; later categorical factors belong beside that
-key/binding metadata rather than in rewritten payload values. Existing payload
+placement identity needed to allocate compatible results. When `permute` or
+`repartition` reorders dense axes, an ordinary dense block uses a
+`layout_stride` descriptor over the same data handle. A compressed diagonal
+block uses a diagonal descriptor with permuted extents and borrows the same
+stored diagonal components. The bosonic bend has unit numerical factor.
+Later categorical factors belong in the key/binding metadata. Existing payload
 elements may be mutated through a writable view, but replacing or structurally
 modifying the ultimate payload owner invalidates every borrowed view over that
 payload.
@@ -428,9 +430,8 @@ payload.
 The same mapped-view implementation now provides `permute<Axis...>` for
 bosonic factor exchanges within domain and codomain. Axis positions are
 flattened domain-then-codomain positions, labels move with their factors, and
-cross-boundary movement remains an explicit `repartition`. A permutation may
-resort its logical key index and expose permuted `layout_stride` blocks, but it
-does not move payload.
+cross-boundary movement remains an explicit `repartition`. The permutation
+reorders its logical key index when the exchanged factors change the key order.
 
 For synchronous host contraction, either operand may be a permutation, an
 edge repartition, or a composition of these views. The returning and fixed-output
@@ -481,6 +482,51 @@ axis; coordinate-only spaces produce an outer product or scalar accumulation
 without stored dimension-one axes. This first BlockTensor overload requires
 immediate host blocks with the default mdspan accessor even though the dense
 operation itself uses normal backend dispatch.
+
+### Positional contraction and partial trace
+
+Positional contraction and partial trace assume the bosonic symmetric category
+of Uni20’s current block tensors. Exchanging legs contributes a factor of one.
+Both operations use local synchronous block storage.
+
+Include `<uni20/symmetry/block_tensor_pairs.hpp>`. Positional contraction and
+partial trace each require at least one axis pair. Each operand numbers its legs
+from zero, with domain legs first and codomain legs second. For example, the
+HOTRG Gram joins the second domain legs and the second codomain legs of two
+rank-four factors. Both surviving domains and both surviving codomains retain
+their original orientation.
+
+```cpp
+auto gram = contract<AxisPair{1, 0}, AxisPair{3, 2}>(upper, lower);
+auto reduced = partial_trace<AxisPair{1, 3}>(gram);
+```
+
+Each result boundary lists the surviving left legs followed by the surviving
+right legs, preserving their order within each operand. Paired legs on opposite
+sides must have equal spaces. Paired legs on the same side must be explicit
+duals. Equality includes the space label. Each leg can occur once per operand.
+The planner uses borrowed permutation and repartition views to line up the
+pairs for `contract_adjacent<N>`. These views may allocate host metadata and
+share the numerical storage of their inputs. The fixed-output overload
+`contract<Pairs...>(out, left, right)` overwrites the supplied structure.
+
+For `partial_trace<Pairs...>(tensor)`, each pair names a domain leg and an equal
+codomain leg. Remaining domain and codomain legs stay in order. Only stored
+blocks with matching traced basis occurrences contribute, even when several
+occurrences carry the same charge. Within each contributing block the trace
+sums the paired dense diagonal without conjugating its values. A fully closed
+boundary yields a rank-zero block tensor. An output key with no contributing
+block is structurally zero.
+
+The partial trace uses the dense reduction backend for real and complex scalars.
+An explicit trailing `Precision` sets its working precision. Otherwise it uses
+the tensor’s logical default. Packed CUDA operands keep the result and reduction
+workspaces on the input device. cuTENSOR supports both partial and fully closed
+traces. The CUDA reference backend supports fully closed traces and, with
+[the reference partial-sum kernel](https://github.com/Uni20-dev/uni20/pull/353),
+nonempty traces that retain dense axes. For the HOTRG strip `T[u, x; x, d]`, the result of
+`partial_trace<AxisPair{1, 2}>(T)` has boundary `(u) -> (d)` and sums over
+the stored sector and degeneracy index of `x` on that device.
 
 `ParallelSeparateSparseBlockStorage` is the first lightweight parallel CPU
 policy. It uses the same immediate dense blocks as separate serial storage, but
