@@ -32,6 +32,7 @@ class QNum {
     QNum() = default;
 
     /// \brief Construct from a symmetry handle and a 63-bit inline packed code.
+    /// \throws std::invalid_argument If a trivial symmetry is given a nonzero inline code.
     /// \param sym Symmetry context.
     /// \param code Inline packed irrep code. Bit 63 is reserved for an out-of-line representation.
     explicit QNum(Symmetry sym, std::uint64_t code) : sym_(sym.impl()), code_(code)
@@ -39,6 +40,10 @@ class QNum {
       if (code_ > detail::qnum_inline_code_max)
       {
         throw std::overflow_error("QNum code uses the reserved out-of-line tag bit");
+      }
+      if (code_ != 0 && sym_->factor_count() == 0)
+      {
+        throw std::invalid_argument("the trivial symmetry has only quantum number code zero");
       }
     }
 
@@ -376,24 +381,32 @@ inline auto operator+(QNum const& lhs, QNum const& rhs) -> QNum
   return QNum(lhs.symmetry(), impl->pack(out_codes));
 }
 
-/// \brief Format a quantum number as comma-separated named components.
-/// \param q Quantum number to format.
-/// \return Human-readable string form.
-inline auto to_string(QNum const& q) -> std::string
+/// \brief Visit the named fields of a quantum number in symmetry specification order.
+/// \details The visitor receives a component name and its formatted value separately, suitable for
+///          a column heading and cell. U(1) values use decimal half-integers. A trivial charge has
+///          zero fields. Both strings are valid for the duration of the call to the visitor.
+template <class Visitor> void for_each_formatted_component(QNum const& q, Visitor&& visit)
 {
-  auto const* impl = q.sym_;
-  auto const codes = impl->unpack(q.code_);
-  std::string result;
+  auto const* impl = q.symmetry().impl();
+  auto const codes = impl->unpack(q.raw_code());
   for (std::size_t i = 0; i < codes.size(); ++i)
   {
-    if (!result.empty())
-    {
-      result += ',';
-    }
-    result += impl->factors()[i].name;
-    result += '=';
-    result += impl->factors()[i].factor->format_code(codes[i]);
+    auto const& component = impl->factors()[i];
+    visit(component.name, component.factor->format_code(codes[i]));
   }
+}
+
+/// \brief Format a quantum number as comma-separated named components, or `()` for the trivial charge.
+inline auto to_string(QNum const& q) -> std::string
+{
+  std::string result;
+  for_each_formatted_component(q, [&](std::string_view name, std::string_view value) {
+    if (!result.empty()) result += ',';
+    result += name;
+    result += '=';
+    result += value;
+  });
+  if (result.empty()) return "()";
   return result;
 }
 

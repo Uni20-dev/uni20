@@ -4,6 +4,10 @@
 
 #include <cstdint>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 using namespace uni20;
 
@@ -15,6 +19,58 @@ TEST(SymmetryTest, ParseCanonicalizesSpacing)
   EXPECT_EQ(sym_a, sym_b);
   EXPECT_EQ(sym_a.factor_count(), 2);
   EXPECT_EQ(to_string(sym_a), "N:U(1),Sz:U(1)");
+}
+
+TEST(SymmetryTest, TrivialIsTheCanonicalEmptyProduct)
+{
+  auto const sym = Symmetry::trivial();
+  EXPECT_TRUE(sym.valid());
+  EXPECT_NE(sym, Symmetry{});
+  EXPECT_EQ(sym.factor_count(), 0u);
+  EXPECT_TRUE(sym.factors().empty());
+  EXPECT_EQ(to_string(sym), "trivial");
+  EXPECT_EQ(Symmetry::parse(to_string(sym)), sym);
+  EXPECT_EQ(Symmetry{" trivial "}, sym);
+  EXPECT_THROW(static_cast<void>(Symmetry{" "}), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(Symmetry{"N:U(1),trivial"}), std::invalid_argument);
+  EXPECT_NE(Symmetry{"trivial:U(1)"}, sym);
+}
+
+TEST(QNumTest, TrivialSymmetryHasExactlyOneCharge)
+{
+  auto const sym = Symmetry::trivial();
+  auto const q = make_qnum(sym, {});
+  EXPECT_TRUE(is_identity(q));
+  EXPECT_EQ(q, QNum(sym, 0));
+  EXPECT_EQ(q, QNum::identity(sym));
+  EXPECT_EQ(q + q, q);
+  EXPECT_EQ(dual(q), q);
+  EXPECT_EQ(degree(q), 1);
+  EXPECT_DOUBLE_EQ(qdim(q), 1.0);
+  EXPECT_EQ(to_string(q), "()");
+  EXPECT_THROW(static_cast<void>(QNum(sym, 1)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(QNum(sym, std::uint64_t{1} << 63)), std::overflow_error);
+  EXPECT_THROW(static_cast<void>(make_qnum(sym, {{"N", 0}})), std::invalid_argument);
+
+  Symmetry const particle{"N:U(1)"};
+  EXPECT_EQ(coerce(q, particle), QNum::identity(particle));
+  EXPECT_EQ(coerce(QNum::identity(particle), sym), q);
+  EXPECT_THROW(static_cast<void>(coerce(make_qnum(particle, {{"N", 1}}), sym)), std::invalid_argument);
+}
+
+TEST(QNumTest, TabularComponentsHaveSeparateNamesAndDecimalValues)
+{
+  using Field = std::pair<std::string, std::string>;
+  std::vector<Field> fields;
+  auto const collect = [&](std::string_view name, std::string_view value) { fields.emplace_back(name, value); };
+  for_each_formatted_component(QNum::identity(Symmetry::trivial()), collect);
+  EXPECT_TRUE(fields.empty());
+
+  Symmetry const sym{"N:U(1),Sz:U(1)"};
+  auto const q = make_qnum(sym, {{"Sz", U1{-0.5}}, {"N", 2}});
+  for_each_formatted_component(q, collect);
+  EXPECT_EQ(fields, (std::vector<Field>{{"N", "2"}, {"Sz", "-0.5"}}));
+  EXPECT_EQ(to_string(q), "N=2,Sz=-0.5");
 }
 
 TEST(QNumTest, U1EncodingUsesCanonicalDisplayOrder)

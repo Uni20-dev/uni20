@@ -47,6 +47,7 @@ The relevant headers are:
 ```cpp
 using namespace uni20;
 
+auto trivial = Symmetry::trivial();
 Symmetry particle{"N:U(1)"};
 Symmetry full{"N:U(1),Sz:U(1)"};
 ```
@@ -69,6 +70,16 @@ Current properties:
 - `factors()`
 - `to_string()`
 - `Symmetry::parse(...)`
+
+The canonical spelling `trivial` denotes the empty direct product.
+`Symmetry::parse("trivial")` and `Symmetry::trivial()` return the same valid
+handle. A default-constructed `Symmetry{}` is uninitialized.
+
+A trivial symmetry has zero factors and one quantum number, the empty tuple
+`()`, with packed code zero, degree one, and quantum dimension one. It is its
+own dual and fuses with itself to give the same charge. A local space with
+three states carrying `()` coalesces into one sector of dimension three. An
+empty local space has zero sectors and retains its symmetry.
 
 ### U1
 
@@ -291,6 +302,18 @@ Convenience conversions are:
 These helpers are intended to support explicit sparse-to-coalesced transitions
 without making coalescing automatic. `BlockSpace` itself is always regular, so
 there is no `regularize(BlockSpace)` operation.
+
+## Displaying quantum numbers
+
+For a whole-sector display use `to_string(q)`. For a table with a separate
+column per component, take the column names from `sym.factors()` and emit each
+row with `for_each_formatted_component(q, visitor)`. The visitor receives the
+name and the bare value in the same order. For example, the column `Sz` can
+contain `-0.5`, which gnuplot can read directly. An energy table for a trivial
+symmetry has just the energy column. If the table instead has a single
+`Sector` column, its value is `()`. The
+[block-SVD example](../../examples/symmetry/block_tensor_svd_truncation_example.cpp)
+shows how to write a spectrum with numeric charge columns.
 
 ## Encoding and Ordering
 
