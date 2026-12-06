@@ -315,7 +315,7 @@ Presentation controls also apply to terminal task-registry reports:
 - `UNI20_COLOR` and `NO_COLOR` control ANSI styles
 - `UNI20_GLYPHS` selects emoji, Unicode, or ASCII semantic glyphs
 - `UNI20_CHARSET` selects UTF-8 preservation or ASCII fallback
-- `UNI20_FALLBACK_TERMINAL_WIDTH` is the CMake-configured width for redirected output (132 by default)
+- `UNI20_FALLBACK_TERMINAL_WIDTH` sets the width for terminals that cannot report their size (default 132). Redirected reports wrap only at an explicit width
 
 ## Fast Troubleshooting
 

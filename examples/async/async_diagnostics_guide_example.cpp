@@ -200,7 +200,8 @@ struct ParseResult
 [[nodiscard]] presentation::output_policy output_policy(Options const& options)
 {
   auto policy = presentation::terminal_policy(stdout);
-  policy.wrap_width = options.width.value_or(static_cast<std::size_t>(terminal::columns()));
+  auto const width = options.width.value_or(static_cast<std::size_t>(terminal::columns()));
+  if (width > 0) policy.wrap_width = width;
   if (options.glyphs) policy.glyphs = *options.glyphs;
   if (options.charset) policy.charset = *options.charset;
   if (options.color) policy.color = *options.color;
@@ -243,10 +244,11 @@ void emit(presentation::report_builder const& report, presentation::output_polic
 #endif
 
   presentation::report_builder report("Uni20 async diagnostics");
+  auto const width = output_policy(options).wrap_width;
   report.status(presentation::semantic_glyph::info, "build capability and runtime configuration");
   report.field("compiler", compiler_name())
       .field("build assertions", build_assertions)
-      .field("effective output width", options.width.value_or(static_cast<std::size_t>(terminal::columns())))
+      .field("effective output width", width ? std::to_string(*width) : "unbounded")
       .field("configured fallback width", UNI20_FALLBACK_TERMINAL_WIDTH);
 
   report.table("Build capabilities")
@@ -290,8 +292,7 @@ void emit(presentation::report_builder const& report, presentation::output_polic
       .row("UNI20_DEBUG_ASYNC_TASKS=ON", "Enable task and epoch registry instrumentation")
       .row("UNI20_DEBUG_DAG=ON", "Enable dependency capture; this also enables task instrumentation")
       .row("UNI20_ENABLE_STACKTRACE=ON", "Require the detected C++23 std::stacktrace provider")
-      .row("UNI20_FALLBACK_TERMINAL_WIDTH=132",
-           "Set the width used only when COLUMNS and terminal-size detection are unavailable");
+      .row("UNI20_FALLBACK_TERMINAL_WIDTH=132", "Set the fallback width for a terminal that does not report its size");
   return report;
 }
 
@@ -301,7 +302,7 @@ void emit(presentation::report_builder const& report, presentation::output_polic
   report.table("Presentation environment")
       .column("variable", presentation::table_alignment::left)
       .column("examples and effect", presentation::table_alignment::left)
-      .row("COLUMNS", "132; overrides detected wrapping width")
+      .row("COLUMNS", "A positive value sets wrapping width for any destination")
       .row("UNI20_COLOR", "auto, always, never")
       .row("NO_COLOR", "disable automatic color using the common terminal convention")
       .row("UNI20_GLYPHS", "emoji, unicode, ascii")

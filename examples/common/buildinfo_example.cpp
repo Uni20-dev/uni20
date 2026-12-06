@@ -23,14 +23,10 @@ namespace presentation = uni20::presentation;
   return policy;
 }
 
-[[nodiscard]] std::size_t terminal_width()
+[[nodiscard]] std::size_t value_width_for(std::size_t width, std::size_t prefix)
 {
-  int const columns = terminal::columns();
-  if (columns > 0)
-  {
-    return static_cast<std::size_t>(columns);
-  }
-  return 100;
+  if (width == 0) return 0;
+  return std::max<std::size_t>(width > prefix ? width - prefix : 0, 16);
 }
 
 void append_rule(presentation::styled_text& text, std::size_t width, presentation::semantic_glyph glyph,
@@ -188,6 +184,7 @@ void append_field(presentation::styled_text& text, std::string_view key, std::st
     longest_key = std::max(longest_key, presentation::display_width(entry.key, policy));
   }
 
+  if (width == 0) return longest_key;
   std::size_t const maximum_key_width = width > 64 ? width / 2 : width / 3;
   return std::min(longest_key, std::max<std::size_t>(14, maximum_key_width));
 }
@@ -199,8 +196,7 @@ void append_entries(presentation::styled_text& text, std::string_view title,
   std::size_t constexpr minimum_value_width = 16;
   std::size_t const key_width = key_width_for(entries, width, policy);
   std::size_t const prefix_width = field_prefix_width(key_width, policy);
-  std::size_t const value_width =
-      width > prefix_width + minimum_value_width ? width - prefix_width : minimum_value_width;
+  std::size_t const value_width = value_width_for(width, prefix_width);
 
   text.append("\n")
       .append(title, style("Yellow;Bold"))
@@ -221,8 +217,8 @@ void append_entries(presentation::styled_text& text, std::string_view title,
     append_field(text, entry.key, entry.value, key_width, value_width, policy);
     if (!entry.help.empty())
     {
-      std::size_t const detail_indent = width > prefix_width + minimum_value_width ? prefix_width : 6;
-      std::size_t const help_width = width > detail_indent + 2 ? width - detail_indent - 2 : minimum_value_width;
+      std::size_t const detail_indent = width == 0 || width > prefix_width + minimum_value_width ? prefix_width : 6;
+      std::size_t const help_width = value_width_for(width, detail_indent + 2);
       auto const help_lines = wrapped(entry.help, help_width, policy);
       auto const help_prefix = std::string(detail_indent, ' ');
       for (auto const& line : help_lines)
@@ -236,17 +232,15 @@ void append_entries(presentation::styled_text& text, std::string_view title,
 [[nodiscard]] presentation::styled_text buildinfo_report(presentation::output_policy const& policy)
 {
   auto const info = uni20::build_info::current();
-  std::size_t const width = std::max<std::size_t>(terminal_width(), 40);
+  auto const width = static_cast<std::size_t>(terminal::columns());
 
   presentation::styled_text text;
   text.append("Uni20 build information\n", style("Green;Bold"));
-  append_rule(text, width, presentation::semantic_glyph::box_horizontal, style("LightBlue"));
+  append_rule(text, width ? width : 40, presentation::semantic_glyph::box_horizontal, style("LightBlue"));
 
   std::size_t constexpr key_width = 22;
-  std::size_t constexpr minimum_value_width = 16;
   std::size_t const prefix_width = field_prefix_width(key_width, policy);
-  std::size_t const value_width =
-      width > prefix_width + minimum_value_width ? width - prefix_width : minimum_value_width;
+  std::size_t const value_width = value_width_for(width, prefix_width);
 
   append_field(text, "generator", info.generator, key_width, value_width, policy);
   append_field(text, "build type", info.build_type, key_width, value_width, policy);
