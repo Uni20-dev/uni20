@@ -742,14 +742,17 @@ Set `UNI20_DISPATCH_PROFILE` in the environment before starting the program:
 | --- | --- |
 | Unset or `off` | Automatic profiling is disabled. An application can still install its own diagnostic sink in a diagnostics-enabled build. |
 | `counts` | Count calls by dispatch path, operation and selected backend. No stack capture. |
-| `caller` | Also group by the nearest identifiable application or algorithm frame. |
+| `caller` | Also identify the nearest recognizable application or algorithm frame. A Uni20 algorithm such as a Krylov routine can be the caller. |
 | `stack` | Also retain each distinct captured stack and reference it by ID in the summary. |
 
 `caller` and `stack` require a build with C++23 stacktrace support.
 Symbol information and inlining determine the functions and source lines that
 can be recovered. For example, a GNU demangler can leave a constrained Clang
 template's name mangled. The source location can still identify the call when
-line information is available. The full stack retains the original symbol.
+line information is available. The caller is a best-effort label for navigating
+the profile. Use `stack` to see the enclosing application when the label names
+a Uni20 routine. Stack output omits recognizable profiling machinery at the
+head and preserves the remaining frames in order, including unresolved symbols.
 A synchronous stack can reach the algorithm that called
 dispatch. An asynchronous stack describes the thread executing the coroutine.
 The caller summary stops at recognized coroutine and scheduler execution
@@ -759,16 +762,36 @@ including an application thread that happened to be waiting for other work.
 The [stack-frame probe](../../examples/common/#inspecting-stacktrace-frames)
 shows what the local unwinder resolves on the application and worker threads.
 
-The default destination is a presentation-layer report on stderr at normal
-process exit. Collection starts during library initialization and ends when
-the exit report begins. Dispatches from global constructors or destructors
-outside that interval depend on static initialization order and can be absent.
-Set `UNI20_DISPATCH_PROFILE_OUTPUT` to `terminal:path` for a text
-report or `named-json:path` for machine-readable tables. Choose a fresh path
-for each run. The profiler creates the file at normal process exit. If the
-path already exists, it writes a diagnostic to stderr, preserves the existing
-file, and leaves the program's exit status alone. This also protects a
-scientific output file created during the run.
+Choose the output with `UNI20_DISPATCH_PROFILE_OUTPUT`. All file destinations
+require a fresh path. If the file already exists, the profiler preserves it
+and reports the failure on stderr.
+
+| Destination | When data becomes available |
+| --- | --- |
+| Unset, `terminal:path`, or `named-json:path` | A grouped report at normal process exit, on stderr by default. Abnormal termination can lose the report. |
+| `jsonl:path` | An append-only JSON Lines log. The profiler creates the file at startup and flushes one self-contained record after each dispatch walk. A reader can inspect the file while the application runs. |
+
+Use the live log for a long run or a suspected hang. Each record contains
+`path`, `operation` and `backend`. The `caller` mode adds the compact caller.
+The `stack` mode also includes an ordered `stack` array with function, file
+and line for each frame. With DAG debugging, records for an identified task
+also carry its `task_id`, `read_node_ids` and `write_node_ids`. A dispatch
+record marks the end of backend selection. A device operation can still be in flight.
+
+```sh
+profile_dir=$(mktemp -d)
+UNI20_DISPATCH_PROFILE=stack \
+UNI20_DISPATCH_PROFILE_OUTPUT="jsonl:$profile_dir/xy.jsonl" \
+./examples/xy_hotrg_example --window=2 --bond=9 --rounds=1
+```
+
+After a crash or kill, read through the last newline and ignore any unfinished
+line. The profiler flushes to the operating system without requesting durable
+storage on every dispatch. Stack symbolization and per-record I/O add overhead
+to this profiling run. Collection starts during library initialization, so
+dispatches during static initialization or destruction depend on ordering.
+
+For grouped machine-readable tables, run the example with:
 
 ```sh
 profile_dir=$(mktemp -d)
@@ -783,7 +806,7 @@ called inside the contraction. Its count and the parent contraction's count
 describe related work. A backend of `<none>` records an exhausted walk.
 The `caller` field appears in caller and stack modes. In stack mode, join
 `dispatches.stack_id` to the `stacks` table for the frames in call order,
-starting at frame zero. A null stack ID means that the stack capture returned no frames.
+starting at frame zero. A null stack ID means there are no frames to display.
 The programmatic `dispatch_diagnostics::scoped_sink`
 can observe individual backend attempts while the process also collects a
 profile.

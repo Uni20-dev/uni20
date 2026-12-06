@@ -105,6 +105,12 @@ int main(int argc, char** argv)
     dispatch_diagnostics::set_sink([keep = std::make_shared<dispatch_on_release>()](auto const&) {});
     dispatch_diagnostics::set_sink([keep = std::make_shared<dispatch_on_release>()](auto const&) {});
   }
+  else if (argc == 2 && std::string_view(argv[1]) == "--wait-after-dispatch")
+  {
+    std::puts("ready");
+    std::fflush(stdout);
+    std::getchar();
+  }
   else if (argc == 2)
   {
     auto* scientific = std::fopen(argv[1], "wx");

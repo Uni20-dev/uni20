@@ -27,6 +27,12 @@ with tempfile.TemporaryDirectory() as directory:
         "outer": 1, "outer -> queued": 1, waiting: 1, f"{waiting} -> direct": 1,
         "outer -> batch": 1, "outer -> batch -> direct": 1, "producer": 2, "pump": 1, "detached": 1,
     }, paths
+    log = Path(directory) / "events.jsonl"
+    live = subprocess.run([sys.argv[1]], env=dict(env, UNI20_DISPATCH_PROFILE_OUTPUT=f"jsonl:{log}"),
+                          capture_output=True, text=True, check=True, timeout=30)
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    assert sorted(event["path"] for event in events) == sorted(path for path, count in paths.items()
+                                                                for _ in range(count)), events
     if dag:
         owner, input_node, output_node = map(int, run.stdout.split())
         tasks = tables["tasks"]
@@ -36,3 +42,11 @@ with tempfile.TemporaryDirectory() as directory:
         assert sorted(observed) == sorted((row_id, 1) for row_id in dispatch_ids), observed
         values = {(row["role"], int(row["node_id"])) for row in tables["task_values"] if int(row["task_id"]) == owner}
         assert values == {("read", input_node), ("write", output_node)}, values
+        live_owner, live_input, live_output = map(int, live.stdout.split())
+        owned = [event for event in events if event.get("task_id") == str(live_owner)]
+        assert sorted(event["path"] for event in owned) == sorted(row["path"] for row in tables["dispatches"]
+                                                                 if int(row["dispatch_id"]) in dispatch_ids), owned
+        assert {node for event in owned for node in event["read_node_ids"]} == {str(live_input)}, owned
+        assert {node for event in owned for node in event["write_node_ids"]} == {str(live_output)}, owned
+    else:
+        assert all("task_id" not in event for event in events), events

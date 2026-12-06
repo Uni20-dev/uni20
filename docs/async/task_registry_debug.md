@@ -280,6 +280,12 @@ set programmatically with `TaskRegistry::set_stacktrace_options(...)` or reset
 from environment defaults with `TaskRegistry::reset_stacktrace_options()`.
 Set `max_frames=0` to keep compact locations while omitting full stacktrace text;
 set it to `std::numeric_limits<std::size_t>::max()` for uncapped traces.
+If a label names an unhelpful location, set `UNI20_DEBUG_DAG_STACKTRACE_FRAMES=all`
+to inspect the event's full captured stack in its tooltip. For a task that ran
+a kernel, `UNI20_DISPATCH_PROFILE=stack` and `UNI20_DISPATCH_PROFILE_OUTPUT=jsonl:path`
+also record each dispatch stack during execution. Match the log's `task_id`
+to the task in the graph. The tooltip captures the creation, scheduling or
+await event, while the log captures the dispatch.
 This provenance is best-effort and compiler/debug-info dependent. Without
 stacktrace support, DAG structure and diagnostics still work; the provenance
 fields are simply empty and omitted from DOT labels.

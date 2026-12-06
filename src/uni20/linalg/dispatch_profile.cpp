@@ -8,12 +8,16 @@
 #include "dispatch_diagnostics.hpp"
 #include <uni20/common/output_session.hpp>
 
+#include <algorithm>
 #include <compare>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <mutex>
 #include <set>
+#include <sstream>
 #include <tuple>
+#include <vector>
 
 #if UNI20_HAS_STACKTRACE
 #include <stacktrace>
@@ -72,6 +76,16 @@ struct summary_row
 };
 
 #if UNI20_HAS_STACKTRACE
+bool profile_capture_frame(diagnostics::stacktrace_frame const& frame)
+{
+  auto const name = diagnostics::stacktrace_function_name(frame.function);
+  return frame.file.ends_with("/uni20/linalg/dispatch_profile.cpp") ||
+         frame.file.ends_with("/uni20/linalg/dispatch_diagnostics.cpp") ||
+         name.starts_with("uni20::linalg::dispatch_diagnostics::") ||
+         (name.starts_with("std::") && name.ends_with("::basic_stacktrace::current")) ||
+         (name == "current" && frame.file.ends_with("/stacktrace"));
+}
+
 // Retain the nearest operation wrapper as a fallback if unwinding stops before
 // an algorithm frame. Installed application headers are valid caller locations.
 bool operation_frame(std::string_view name, std::string_view file)
@@ -84,14 +98,34 @@ bool operation_frame(std::string_view name, std::string_view file)
     return true;
   if (!file.empty())
     return file.contains("/uni20/linalg/ops/") || file.contains("/uni20/linalg/backends/") ||
-           file.ends_with("/uni20/linalg/precision.hpp") || file.ends_with("/uni20/linalg/dispatch.hpp") ||
+           file.contains("/uni20/linalg/detail/") || file.ends_with("/uni20/linalg/precision.hpp") ||
+           file.ends_with("/uni20/linalg/dispatch.hpp") ||
            file.ends_with("/uni20/common/performance_measurements.hpp") || file.contains("/uni20/linalg/async/") ||
            file.contains("/uni20/tensor/") || file.contains("/uni20/symmetry/block_tensor");
   // Without line information, these namespaces contain the public operation front ends.
   return name.starts_with("uni20::linalg::") || (name.starts_with("uni20::") && !name.substr(7).contains("::"));
 }
 
-template <class Resolve> std::string caller_site(trace_type const& trace, Resolve& resolve)
+struct frame_cache
+{
+    std::map<std::stacktrace_entry, diagnostics::stacktrace_frame> frames{};
+
+    diagnostics::stacktrace_frame const& operator()(std::stacktrace_entry const& entry)
+    {
+      auto [it, inserted] = frames.try_emplace(entry);
+      if (inserted) it->second = {entry.description(), entry.source_file(), entry.source_line()};
+      return it->second;
+    }
+};
+
+auto reported_frames(trace_type const& trace, frame_cache& resolve)
+{
+  auto first =
+      std::ranges::find_if_not(trace, [&](auto const& entry) { return profile_capture_frame(resolve(entry)); });
+  return std::ranges::subrange(first, trace.end());
+}
+
+std::string caller_site(trace_type const& trace, frame_cache& resolve)
 {
   std::string fallback;
   for (auto const& entry : trace)
@@ -132,6 +166,10 @@ struct collector
 {
     mode level;
     output_session output;
+    std::optional<std::ofstream> log{};
+#if UNI20_HAS_STACKTRACE
+    frame_cache resolve{};
+#endif
     std::map<sampled_dispatch, dispatch_counts> samples{};
 #if UNI20_DEBUG_DAG
     std::set<std::tuple<std::size_t, TaskRegistryGraphRole, std::uint64_t>> task_values{};
@@ -141,17 +179,68 @@ struct collector
 constinit std::mutex profile_mutex;
 constinit collector* active = nullptr; // Owned until finish_profile detaches it under profile_mutex.
 
+void write_event(collector& state, event const& diagnostic, std::string_view path, trace_type const& trace)
+{
+  namespace json = presentation::data_table_detail;
+  // Assemble the whole record before touching the file. A formatting error must not spoil the next line.
+  std::ostringstream record;
+  record.exceptions(std::ios::badbit | std::ios::failbit);
+  record << "{\"path\":";
+  json::write_json_string(record, path);
+  record << ",\"operation\":";
+  json::write_json_string(record, diagnostic.operation);
+  record << ",\"backend\":";
+  json::write_json_string(record, diagnostic.selected_backend().value_or("<none>"));
+#if UNI20_HAS_STACKTRACE
+  if (state.level != mode::counts)
+  {
+    record << ",\"caller\":";
+    json::write_json_string(record, caller_site(trace, state.resolve));
+    if (state.level == mode::stack)
+    {
+      record << ",\"stack\":[";
+      bool first = true;
+      for (auto const& entry : reported_frames(trace, state.resolve))
+      {
+        if (!std::exchange(first, false)) record << ',';
+        auto const& frame = state.resolve(entry);
+        record << "{\"function\":";
+        json::write_json_string(record, frame.function);
+        record << ",\"file\":";
+        json::write_json_string(record, frame.file);
+        record << fmt::format(",\"line\":{}}}", frame.line);
+      }
+      record << ']';
+    }
+  }
+#else
+  (void)trace;
+#endif
+#if UNI20_DEBUG_DAG
+  if (diagnostic.task)
+  {
+    auto const& task = *diagnostic.task;
+    record << fmt::format(",\"task_id\":\"{}\",\"read_node_ids\":[", task.task_id);
+    auto write_ids = [&](auto const& ids) {
+      for (std::size_t i = 0; i < ids.size(); ++i)
+        record << fmt::format("{}\"{}\"", i ? "," : "", ids[i]);
+      record << ']';
+    };
+    write_ids(task.read_node_ids);
+    record << ",\"write_node_ids\":[";
+    write_ids(task.write_node_ids);
+  }
+#endif
+  record << "}\n";
+  *state.log << record.view() << std::flush;
+}
+
 void write_report(collector& state)
 {
   std::map<summary_row, dispatch_counts> rows;
 #if UNI20_HAS_STACKTRACE
-  std::map<trace_type, std::size_t> stacks;
-  std::map<std::stacktrace_entry, diagnostics::stacktrace_frame> frames;
-  auto resolve = [&](std::stacktrace_entry const& entry) -> diagnostics::stacktrace_frame const& {
-    auto [it, inserted] = frames.try_emplace(entry);
-    if (inserted) it->second = {entry.description(), entry.source_file(), entry.source_line()};
-    return it->second;
-  };
+  std::map<std::vector<std::stacktrace_entry>, std::size_t> stacks;
+  auto& resolve = state.resolve;
 #endif
   for (auto const& [sample, count] : state.samples)
   {
@@ -160,8 +249,12 @@ void write_report(collector& state)
     if (state.level != mode::counts)
     {
       row.caller = caller_site(sample.trace, resolve);
-      if (state.level == mode::stack && !sample.trace.empty())
-        row.stack_id = stacks.try_emplace(sample.trace, stacks.size() + 1).first->second;
+      if (state.level == mode::stack)
+      {
+        auto const frames = reported_frames(sample.trace, resolve);
+        if (!frames.empty())
+          row.stack_id = stacks.try_emplace(std::vector(frames.begin(), frames.end()), stacks.size() + 1).first->second;
+      }
     }
 #endif
     auto& total = rows[std::move(row)];
@@ -278,7 +371,10 @@ void finish_profile() noexcept
   if (!completed) return;
   try
   {
-    write_report(*completed);
+    if (completed->log)
+      completed->log->close();
+    else
+      write_report(*completed);
   }
   catch (output_error const& error)
   {
@@ -318,13 +414,18 @@ bool start_profile(std::string_view requested)
     auto const separator = destination.find(':');
     auto const format = destination.substr(0, separator);
     if (separator == destination.npos || separator + 1 == destination.size() ||
-        (format != "terminal" && format != "named-json"))
-      throw std::invalid_argument("UNI20_DISPATCH_PROFILE_OUTPUT expects terminal:path or named-json:path");
-    state->output.file(std::string(destination.substr(separator + 1)),
-                       format == "terminal" ? output_format::terminal : output_format::named_json);
+        (format != "terminal" && format != "named-json" && format != "jsonl"))
+      throw std::invalid_argument("UNI20_DISPATCH_PROFILE_OUTPUT expects terminal:path, named-json:path or jsonl:path");
+    std::string const path(destination.substr(separator + 1));
+    if (format == "jsonl")
+    {
+      auto& log = state->log.emplace(path, std::ios::out | std::ios::noreplace);
+      if (!log) throw std::runtime_error("could not create dispatch log " + path);
+      log.exceptions(std::ios::badbit | std::ios::failbit);
+    }
+    else
+      state->output.file(path, format == "terminal" ? output_format::terminal : output_format::named_json);
   }
-  // Open the report only at exit. The application may create a scientific
-  // result at this same path during the run; exclusive creation then preserves it.
   if (std::atexit(finish_profile) != 0) throw std::runtime_error("could not register the profile report");
   std::lock_guard lock(profile_mutex);
   active = state.release();
@@ -366,11 +467,16 @@ void record_profile(event const& diagnostic, std::string_view dispatch_path) noe
   try
   {
     std::lock_guard lock(profile_mutex);
-    if (!active) return;
+    if (!active || (active->log && !active->log->good())) return;
     trace_type trace;
 #if UNI20_HAS_STACKTRACE
     if (active->level != mode::counts) trace = std::stacktrace::current();
 #endif
+    if (active->log)
+    {
+      write_event(*active, diagnostic, dispatch_path, trace);
+      return;
+    }
     auto& count = active->samples[{{std::string(dispatch_path), diagnostic.operation,
                                     std::string(diagnostic.selected_backend().value_or("<none>"))},
                                    std::move(trace)}];
