@@ -508,33 +508,51 @@ sector, so a finite product of `M` charges uses exactly the ranks `0, ..., M-1`.
 Single-factor codes retain the local encoding. Every result, including
 `dual(q)`, must fit the inline range of `2^63` ranks.
 
-Uni20 selected **scaled Euclidean shell encoding** for product charges.
-The shell encoder is a prototype. The current `ChargePacking` implementation
-uses bounded Cantor pairing and provides a speed baseline.
+Uni20 prefers **scaled max-norm (box) shells** for product charges. They give
+consecutive ranks in a deterministic order and cover a large range of charges
+on every axis. The box encoder is a prototype. The current `ChargePacking`
+implementation uses bounded Cantor pairing.
 
-#### Scaled Euclidean shell encoding
+#### Scaled box shells
 
 Each symmetry type supplies a positive compile-time integer denominator
-`d_i`. If `n_i` is the integer coordinate in local charge steps, the
-coordinate in charge units is `n_i / d_i`. For U(1), `n_i = 2q_i` and
-`d_i = 2`, so the charges `+½` and `−½` contribute the same squared radius
-`1/4`. Their local codes, 1 and 2, distinguish them within that shell.
-An integer-step axis with denominator 1 contributes `n_i²`.
+`d_i`. An integer coordinate `n_i` in local charge steps represents
+`n_i / d_i` in charge units. Enumerate tuples by increasing largest absolute
+coordinate, `R = max_i (abs(n_i) / d_i)`, then by local codes from the last
+declared factor back to the first. For U(1), `n_i = 2q_i` and `d_i = 2`, so
+`+½` and `−½` enter the same shell, with local codes 1 and 2 respectively.
 
-Enumerate tuples by increasing squared radius `Σ (n_i / d_i)²`. Multiplying
-by the square of a common denominator gives an integer shell index and
-preserves the ordering. The rank counts the tuples in earlier shells plus
-the position within the current shell. The prototype breaks ties by comparing
-local codes from the last declared factor back to the first. Finite factors
-contribute only their legal charges. Cache the shell counts per symmetry and
-grow the table as larger radii are encountered.
+The number of tuples through radius `R` is the product of the numbers of
+legal labels on each axis. A half-integer U(1) axis contributes
+`2 floor(2R) + 1` labels. For `Z(N)` this count is capped at `2N`.
+Successive boxes give the start and size of each shell. Encoding and decoding
+can therefore use integer arithmetic without building a radius-dependent
+table or synchronizing its growth. With mixed scales or finite bounds, the
+decoder can locate the shell by searching the monotone box counts.
 
-The reason for choosing shells is the range of charges that fit inline in
-**every direction**. For four independent half-integer U(1) factors, the
-largest complete shell has radius **18,487.36** in charge units. With
-left-to-right bounded Cantor pairing it has radius **76.013**. For example,
-Cantor needs 81 bits for `(−250, −250, −250, −250)`, while the shell rank
-fits in 43 bits.
+For four half-integer U(1) factors, a box of half-width `R` contains
+`(4R + 1)⁴` tuples when `R` is a multiple of ½. The largest complete box
+that fits in 63 bits extends to **±13,776.5 on every axis**. It contains
+every charge in the Euclidean ball of that radius, so it covers about 75%
+of the radius available with exact Euclidean ordering.
+
+#### Scaled Euclidean shells
+
+Euclidean shells order tuples by squared radius `Σ (n_i / d_i)²`. This
+minimizes the mean squared charge among all choices of a given number of
+sectors. The distinction matters even for small charges. Box order visits
+`(2, 2, 2, 2)` before `(3, 0, 0, 0)`. Their Euclidean radii are 4 and 3,
+so Euclidean order visits the single charge of 3 first.
+
+For four half-integer U(1) factors, Euclidean ordering fits a complete
+ball of radius **18,487.36** in 63 bits. The prototype counts the tuples at
+each squared radius in integer half-step units. At that radius, even one
+64-bit cumulative count per squared radius would take about 10.2 GiB.
+Growing the table on demand would reduce the cost for small charges and
+require coordinating updates on the shared symmetry. Bounded Cantor covers
+every direction through radius **76.013**. For the particular tuple
+`(−250, −250, −250, −250)`, the box, Euclidean, and Cantor ranks require
+40, 43, and 81 bits respectively.
 
 #### Bounded Cantor pairing
 
@@ -566,13 +584,19 @@ successive diagonals in a rectangle increase, plateau, and decrease. This
 gives a direct formula for each pairing and its inverse, with fixed work per
 additional factor and no radius-dependent table.
 
-For 20,000 tuples of `Z(97) × U(1) × Z(101) × U(1)` with local codes
-from 0 through 100, bounded Cantor took about **6.5 ns to encode and 21 ns
-to decode**. The shell prototype took **67 ns and 161 ns**, respectively,
-with its count table populated. These are median timings on one Intel Alder
-Lake core with GCC 13 at `-O2`. The cost difference matters on paths that
-decode charges. A cache lookup keyed by the symmetry and packed code can
-compare the keys directly.
+#### Measured encoding costs
+
+The three encoders processed the same 20,000 four-U(1) tuples with local codes
+from 0 through 100. The table gives median times on one Intel Alder Lake core
+with GCC 13 at `-O2`. Decode includes allocating the result vector. The box
+prototype specializes four factors, and the Euclidean prototype starts with
+its count table populated.
+
+| Encoding | Encode | Decode |
+| --- | ---: | ---: |
+| Bounded Cantor | 6 ns | 27 ns |
+| Scaled box shells | 15 ns | 31 ns |
+| Scaled Euclidean shells | 65 ns | 163 ns |
 
 ## Coercion by Named Components
 
