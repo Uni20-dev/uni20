@@ -83,7 +83,7 @@ struct ReadAccessorWithIntOffset : uni20::default_accessor<double const>
     data_handle_type offset(data_handle_type data, offset_type offset) const { return data + offset.value; }
 };
 
-[[nodiscard]] auto selected_backend(std::vector<uni20::linalg::dispatch_diagnostics::event> const& events,
+[[maybe_unused, nodiscard]] auto selected_backend(std::vector<uni20::linalg::dispatch_diagnostics::event> const& events,
                                     std::string_view operation) -> std::optional<std::string_view>
 {
   for (auto const& event : events)
@@ -93,7 +93,7 @@ struct ReadAccessorWithIntOffset : uni20::default_accessor<double const>
   return std::nullopt;
 }
 
-[[nodiscard]] auto operation_count(std::vector<uni20::linalg::dispatch_diagnostics::event> const& events,
+[[maybe_unused, nodiscard]] auto operation_count(std::vector<uni20::linalg::dispatch_diagnostics::event> const& events,
                                    std::string_view operation) -> std::size_t
 {
   return static_cast<std::size_t>(
@@ -162,9 +162,11 @@ TEST(BlasTensorContractionTest, DefaultSelectorUsesDirectBackendAndOneBlasGemm)
     }
   }
 
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_EQ(events.size(), 2);
   EXPECT_EQ(selected_backend(events, "contract"), "direct_gemm_contraction");
   EXPECT_EQ(selected_backend(events, "gemm"), "blas");
+#endif
 }
 
 TEST(BlasTensorContractionTest, PreservesSupportedConjugatingAccessorSemantics)
@@ -322,8 +324,10 @@ TEST(BlasTensorContractionTest, ZeroContractedExtentFallsThroughWithoutLosingBet
   for (uni20::index_type row = 0; row < 2; ++row)
     for (uni20::index_type column = 0; column < 3; ++column)
       EXPECT_DOUBLE_EQ((output[row, column]), 14.0);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_EQ(events.size(), 1);
   EXPECT_EQ(selected_backend(events, "contract"), "cpu_reference");
+#endif
 }
 
 TEST(BlasTensorContractionTest, NonmergeableGroupDeclinesWithoutModifyingOutput)
@@ -376,7 +380,9 @@ TEST(BlasTensorContractionTest, LoopedProjectionUsesTheSourceMappingOffsetAndRes
     std::array<double, 8> const expected{2, 6, 6, 12, 10, 18, 14, 24};
     for (std::size_t i = 0; i != expected.size(); ++i)
       EXPECT_EQ(output.data()[i], expected[i]);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     EXPECT_EQ(selected_backend(events, "contract"), expected_backend);
+#endif
   };
   check.template operator()<ReadAccessor>("cpu_reference");
   check.template operator()<ReadAccessorWithIntOffset>("looped_gemm_contraction");
@@ -411,9 +417,11 @@ TEST(BlasTensorContractionTest, SingletonAxisDoesNotForceLoopedContraction)
       EXPECT_DOUBLE_EQ((output[i, 0, n]), expected);
     }
 
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_EQ(events.size(), 2);
   EXPECT_EQ(selected_backend(events, "contract"), "direct_gemm_contraction");
   EXPECT_EQ(selected_backend(events, "gemm"), "blas");
+#endif
 }
 
 TEST(BlasTensorContractionTest, ResidualMGroupUsesLoopedGemm)
@@ -450,9 +458,11 @@ TEST(BlasTensorContractionTest, ResidualMGroupUsesLoopedGemm)
     }
   }
 
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_EQ(events.size(), 2);
   EXPECT_EQ(selected_backend(events, "contract"), "looped_gemm_contraction");
   EXPECT_EQ(selected_backend(events, "gemm_batch"), "blas");
+#endif
 }
 
 TEST(BlasTensorContractionTest, ResidualNGroupUsesOriginalBetaForEverySlice)
@@ -494,9 +504,11 @@ TEST(BlasTensorContractionTest, ResidualNGroupUsesOriginalBetaForEverySlice)
     }
   }
 
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_EQ(events.size(), 2);
   EXPECT_EQ(selected_backend(events, "contract"), "looped_gemm_contraction");
   EXPECT_EQ(selected_backend(events, "gemm_batch"), "blas");
+#endif
 }
 
 TEST(BlasTensorContractionTest, LoopedGemmOffsetsDeferredHostDescriptors)
@@ -610,8 +622,10 @@ TEST(BlasTensorContractionTest, HotrgMiddleBatchAgreesWithReference)
   uni20::linalg::contract(data.output, 2., data.lhs, data.rhs, data.axes, 3.);
   for (uni20::index_type i = 0; i < data.output.size(); ++i)
     EXPECT_EQ(data.output.data()[i], data.expected.data()[i]) << "output element " << i;
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   EXPECT_EQ(operation_count(events, "gemm_batch"), 1);
   EXPECT_EQ(selected_backend(events, "gemm_batch"), "blas");
+#endif
 }
 
 TEST(BlasTensorContractionTest, ResidualGroupsOnBothSidesSubmitDisjointBatches)
@@ -636,8 +650,10 @@ TEST(BlasTensorContractionTest, ResidualGroupsOnBothSidesSubmitDisjointBatches)
   std::vector<diagnostics::event> events;
   diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
   uni20::linalg::contract(output, 2., lhs, rhs, axes, 3.);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   EXPECT_EQ(operation_count(events, "gemm_batch"), 2);
   EXPECT_EQ(selected_backend(events, "gemm_batch"), "blas");
+#endif
   for (uni20::index_type i = 0; i < output.size(); ++i)
     EXPECT_EQ(output.data()[i], expected.data()[i]) << "output element " << i;
 }

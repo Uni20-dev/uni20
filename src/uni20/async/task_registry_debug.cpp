@@ -1,5 +1,8 @@
 #include "epoch_context.hpp"
 #include "task_registry.hpp"
+#if UNI20_DEBUG_DAG && UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+#include "task_activation.hpp"
+#endif
 #include "task_registry_presentation.hpp"
 #include <uni20/common/display.hpp>
 #include <uni20/common/presentation.hpp>
@@ -576,6 +579,10 @@ struct TaskDebugInfo
     std::string display_name{};
     std::string waiting_on{};
     std::string failure{};
+#if UNI20_DEBUG_DAG && UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+    void* parent_address{};
+    void* operation_owner{};
+#endif
     std::vector<NodeInfo const*> read_dependencies{};
     std::vector<NodeInfo const*> write_dependencies{};
     std::vector<TaskNodeDependency> await_dependencies{};
@@ -1144,7 +1151,17 @@ class TaskRegistryImpl {
 
     void leak_task(std::coroutine_handle<> h) { this->set_state(h, TaskState::Leaked); }
 
-    void mark_running(std::coroutine_handle<> h) { this->set_state(h, TaskState::Running); }
+    void mark_running(std::coroutine_handle<> h)
+    {
+      auto id = this->set_state(h, TaskState::Running);
+#if UNI20_DEBUG_DAG && UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      auto& slot = uni20::async::detail::current_activation();
+      slot.address = h.address();
+      slot.id = id;
+#else
+      static_cast<void>(id);
+#endif
+    }
 
     void mark_suspended(std::coroutine_handle<> h) { this->set_state(h, TaskState::Suspended); }
 
@@ -1213,6 +1230,62 @@ class TaskRegistryImpl {
                                 graphviz_path);
       }
     }
+
+#if UNI20_DEBUG_DAG && UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+    void record_parent(std::coroutine_handle<> child, std::coroutine_handle<> parent)
+    {
+      std::lock_guard lock(mutex_);
+      auto it = tasks_.find(child.address());
+      auto owner = tasks_.find(parent.address());
+      if (it == tasks_.end() || owner == tasks_.end()) return;
+      it->second.parent_address = parent.address();
+      it->second.operation_owner = owner->second.operation_owner;
+    }
+
+    // Dispatch helpers accept descriptors. The operation coroutine owns the
+    // original buffer arguments. An implementation task can await other values
+    // (workspace, staging, or a scheduler gate) while it executes that operation.
+    auto owner_of(uni20::async::detail::TaskActivation activation)
+    {
+      auto task = tasks_.find(activation.address);
+      if (task == tasks_.end() || task->second.id != activation.id) return tasks_.end();
+      if (task->second.operation_owner) return tasks_.find(task->second.operation_owner);
+      auto awaited = tasks_.end();
+      for (;;)
+      {
+        auto const& info = task->second;
+        if (!info.read_dependencies.empty() || !info.write_dependencies.empty()) return task;
+        if (awaited == tasks_.end() && !info.await_dependencies.empty()) awaited = task;
+        auto parent = tasks_.find(info.parent_address);
+        if (parent == tasks_.end()) return awaited == tasks_.end() ? task : awaited;
+        task = parent;
+      }
+    }
+
+    void begin_operation(uni20::async::detail::TaskActivation activation)
+    {
+      std::lock_guard lock(mutex_);
+      auto owner = this->owner_of(activation);
+      if (owner != tasks_.end()) tasks_.at(activation.address).operation_owner = owner->first;
+    }
+
+    std::optional<uni20::TaskRegistryOperationOrigin> operation_origin(uni20::async::detail::TaskActivation activation)
+    {
+      std::lock_guard lock(mutex_);
+      auto task = this->owner_of(activation);
+      if (task == tasks_.end()) return std::nullopt;
+      auto const& info = task->second;
+      uni20::TaskRegistryOperationOrigin origin{.task_id = info.id};
+      for (auto const* node : info.read_dependencies)
+        origin.read_node_ids.push_back(node->global_index());
+      for (auto const* node : info.write_dependencies)
+        origin.write_node_ids.push_back(node->global_index());
+      for (auto const& dep : info.await_dependencies)
+        append_unique_value(dep.role == EpochTaskRole::Reader ? origin.read_node_ids : origin.write_node_ids,
+                            dep.node->global_index());
+      return origin;
+    }
+#endif
 
     void record_task_scheduled(std::coroutine_handle<> h)
     {
@@ -1717,12 +1790,12 @@ class TaskRegistryImpl {
     }
 
   private:
-    void set_state(std::coroutine_handle<> h, TaskState state)
+    std::size_t set_state(std::coroutine_handle<> h, TaskState state)
     {
-      if (!h) return;
+      if (!h) return 0;
       std::lock_guard lock(mutex_);
       auto it = tasks_.find(h.address());
-      if (it == tasks_.end()) return;
+      if (it == tasks_.end()) return 0;
       auto const now = std::chrono::system_clock::now();
 #if UNI20_HAS_STACKTRACE
       auto const trace = std::stacktrace::current(2);
@@ -1730,6 +1803,7 @@ class TaskRegistryImpl {
 #else
       this->update_state_locked(it->second, state, now);
 #endif
+      return it->second.id;
     }
 
     void update_state_locked(TaskDebugInfo& info, TaskState state, std::chrono::system_clock::time_point timestamp
@@ -1982,6 +2056,25 @@ void TaskRegistry::register_task(std::coroutine_handle<> h) { TaskRegistryImpl::
 void TaskRegistry::destroy_task(std::coroutine_handle<> h) { TaskRegistryImpl::instance().destroy_task(h); }
 
 void TaskRegistry::leak_task(std::coroutine_handle<> h) { TaskRegistryImpl::instance().leak_task(h); }
+
+#if UNI20_DEBUG_DAG && UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+void TaskRegistry::record_parent(std::coroutine_handle<> child, std::coroutine_handle<> parent)
+{
+  TaskRegistryImpl::instance().record_parent(child, parent);
+}
+
+void TaskRegistry::begin_operation()
+{
+  TaskRegistryImpl::instance().begin_operation(async::detail::current_activation());
+}
+
+std::optional<TaskRegistryOperationOrigin> TaskRegistry::current_operation_origin()
+{
+  auto const activation = async::detail::current_activation();
+  if (!activation.address) return std::nullopt;
+  return TaskRegistryImpl::instance().operation_origin(activation);
+}
+#endif
 
 void TaskRegistry::mark_running(std::coroutine_handle<> h) { TaskRegistryImpl::instance().mark_running(h); }
 

@@ -28,6 +28,14 @@ struct TaskRegistryGraphProvenance
     std::string stacktrace{};
 };
 
+/// \brief Stable task and async value IDs for work performed inside a running coroutine.
+struct TaskRegistryOperationOrigin
+{
+    std::size_t task_id{};
+    std::vector<std::uint64_t> read_node_ids{};
+    std::vector<std::uint64_t> write_node_ids{};
+};
+
 /// \brief Runtime controls for formatting captured task-registry stacktraces.
 struct TaskRegistryStacktraceOptions
 {

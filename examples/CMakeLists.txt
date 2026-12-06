@@ -253,16 +253,16 @@ endif()
 add_test(NAME KernelDispatchExample.OrderedFallback COMMAND kernel_dispatch_example)
 add_test(NAME KernelDispatchExample.ErrorReporting COMMAND kernel_dispatch_error_example)
 add_test(NAME KernelDispatchExample.TensorGemmFp32
-    COMMAND gemm_dispatch_example --precision=fp32 --diagnostics=on)
+    COMMAND gemm_dispatch_example --precision=fp32)
 add_test(NAME KernelDispatchExample.TensorGemmFp64
-    COMMAND gemm_dispatch_example --precision=fp64 --diagnostics=on)
+    COMMAND gemm_dispatch_example --precision=fp64)
 if(UNI20_HAS_FLOAT80)
   add_test(NAME KernelDispatchExample.TensorGemmFp80
-      COMMAND gemm_dispatch_example --precision=fp80 --diagnostics=on)
+      COMMAND gemm_dispatch_example --precision=fp80)
 endif()
 if(UNI20_HAS_MPLAPACK_FLOAT128)
   add_test(NAME KernelDispatchExample.TensorGemmFp128
-      COMMAND gemm_dispatch_example --precision=fp128 --diagnostics=on)
+      COMMAND gemm_dispatch_example --precision=fp128)
 endif()
 
 uni20_add_example(krylov_matrix_market_example krylov/krylov_matrix_market_example.cpp fmt::fmt uni20_common

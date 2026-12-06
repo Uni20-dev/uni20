@@ -70,8 +70,8 @@ TYPED_TEST(DenseHotrg, ExactTorusFromSpinConfigurations)
   expect_error_at_most(record.lnz.back(), expected, 128 * C::epsilon());
   expect_error_at_most(record.unit_lnz, 2 * K + math::log(C::real(2)), 16 * C::epsilon());
   C::expect_precision(record.lnz.back());
-  EXPECT_EQ(contractions, 12);
-  EXPECT_EQ(looped_contractions, 2); // One original-layout middle contraction per axis.
+  EXPECT_EQ(contractions, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 12 : 0);
+  EXPECT_EQ(looped_contractions, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0); // One original-layout middle contraction per axis.
   EXPECT_FALSE(hotrg::ring_levels(record.T0).eigenvalues.empty());
   EXPECT_EQ(precision_of(record.T0), p);
   for (auto const& value : record.T0.storage())

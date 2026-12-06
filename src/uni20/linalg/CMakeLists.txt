@@ -2,7 +2,16 @@ add_library(uni20_linalg STATIC
     backends/cpu/matrix_exponential.cpp
     backends/cpu/tiled_permutation.cpp
     dispatch_diagnostics.cpp
+    dispatch_profile.cpp
 )
+
+# A benchmark executable may inline all of dispatch and pull no objects from the
+# linalg archive. Carry its one-time capability diagnostic to the final link.
+if(NOT UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
+  add_library(uni20_dispatch_profile_startup OBJECT dispatch_profile_startup.cpp)
+  set_target_properties(uni20_dispatch_profile_startup PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  target_link_libraries(uni20_linalg INTERFACE $<TARGET_OBJECTS:uni20_dispatch_profile_startup>)
+endif()
 
 if(UNI20_HAS_EXACT_OMATCOPY)
   target_sources(uni20_linalg PRIVATE backends/blas/copy.cpp)

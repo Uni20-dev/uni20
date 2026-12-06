@@ -4,6 +4,11 @@ Uni20 performance measurements are explicit, type-selected instrumentation.
 Ordinary operations do not consult a global profiler, a thread-local sink, an
 environment variable, or a nullable callback in their hot paths.
 
+For backend selection, call counts and stack attribution, use a separate
+[kernel dispatch profile](../architecture/kernel_dispatch.md#profiling-dispatches).
+Set `UNI20_ENABLE_DISPATCH_DIAGNOSTICS=OFF` when building benchmark binaries
+that should omit the dispatch observer check.
+
 The shared vocabulary is defined in
 [`performance_measurements.hpp`](../../src/uni20/common/performance_measurements.hpp).
 

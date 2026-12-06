@@ -719,6 +719,79 @@ A failed dispatch records, for each configured backend:
 Diagnostics are observational. Enabling them must not change candidate order,
 acceptance, execution, or fallback behavior.
 
+### Profiling dispatches
+
+A dispatch profile counts completed backend walks across the process, including
+walks that exhausted their candidates. Use it to find which operations ran, which
+backend handled each operation, and where the calls originated. For elapsed time,
+use a separate benchmark run with the same compiler, optimization settings, and
+providers. Device execution can continue after a backend has returned.
+
+`UNI20_ENABLE_DISPATCH_DIAGNOSTICS` defaults to `ON`. A build with this option
+set to `OFF` compiles out the runtime sink check, task-resume and batch profiling hooks,
+and their storage. With diagnostics compiled in, dispatch checks for an active
+observer. Coroutine resumption and synchronous batch submission check for an observation hook. An active profiler
+restores the dispatch path on each resumption or direct transfer between tasks.
+Ordinary dispatch errors still identify their candidate backends. Enable the
+option for a profiling build and retain debug symbols to improve file and line
+resolution with optimization enabled.
+
+Set `UNI20_DISPATCH_PROFILE` in the environment before starting the program:
+
+| Value | Report |
+| --- | --- |
+| Unset or `off` | Automatic profiling is disabled. An application can still install its own diagnostic sink in a diagnostics-enabled build. |
+| `counts` | Count calls by dispatch path, operation and selected backend. No stack capture. |
+| `caller` | Also group by the nearest identifiable application or algorithm frame. |
+| `stack` | Also retain each distinct captured stack and reference it by ID in the summary. |
+
+`caller` and `stack` require a build with C++23 stacktrace support.
+Symbol information and inlining determine the functions and source lines that
+can be recovered. A synchronous stack can reach the algorithm that called
+dispatch. An asynchronous stack describes the thread executing the coroutine.
+
+The default destination is a presentation-layer report on stderr at normal
+process exit. Collection starts during library initialization and ends when
+the exit report begins. Dispatches from global constructors or destructors
+outside that interval depend on static initialization order and can be absent.
+Set `UNI20_DISPATCH_PROFILE_OUTPUT` to `terminal:path` for a text
+report or `named-json:path` for machine-readable tables. The program's scientific
+output continues to use its own destinations. For example:
+
+```sh
+UNI20_DISPATCH_PROFILE=caller \
+UNI20_DISPATCH_PROFILE_OUTPUT=named-json:xy-profile.json \
+./examples/xy_hotrg_example --window=2 --bond=9 --rounds=1
+```
+
+In the named-JSON document, `dispatches` contains `path`, `operation`,
+`backend` and `calls`. A path such as `contract -> gemm` describes the GEMM
+called inside the contraction. Its count and the parent contraction's count
+describe related work. A backend of `<none>` records an exhausted walk.
+The `caller` field appears in caller and stack modes. In stack mode, join
+`dispatches.stack_id` to the `stacks` table for the frames in call order,
+starting at frame zero. A null stack ID means that the stack capture returned no frames.
+The programmatic `dispatch_diagnostics::scoped_sink`
+can observe individual backend attempts while the process also collects a
+profile.
+
+Nested paths follow directly awaited provider tasks across suspension and worker
+migration. Synchronous scheduler batch items inherit the submitting operation
+and its path on every runner. An independently scheduled task starts its own path, including when
+a scheduler runs it to satisfy a wait inside another kernel. A program using a
+oneTBB scheduler links Uni20's `uni20_tbb` target, which installs suspend-aware
+storage for the executing stack.
+
+With `UNI20_DEBUG_DAG=ON`, the report adds a numeric `dispatch_id` to each
+summary row. When an operation runs inside a Uni20 task, the `tasks` table
+joins that row to the DAG's `task_id` and gives its call count. The
+`task_values` table lists each observed read or write dependency of that task
+by its DAG `node_id`. The IDs are copied while the task is live and remain
+usable in the report after the scheduler has destroyed the coroutine. For
+example, the async GEMM task owns the input and output buffer dependencies
+even when an awaited provider helper runs the kernel. A programmatic sink sees
+the same IDs in `dispatch_diagnostics::event::task` in a DAG diagnostics build.
+
 ## Backend authoring checklist
 
 When adding a kernel to a backend:
