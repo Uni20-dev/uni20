@@ -381,18 +381,17 @@ inline auto operator+(QNum const& lhs, QNum const& rhs) -> QNum
   return QNum(lhs.symmetry(), impl->pack(out_codes));
 }
 
-/// \brief Visit the named fields of a quantum number in symmetry specification order.
-/// \details The visitor receives a component name and its formatted value separately, suitable for
-///          a column heading and cell. U(1) values use decimal half-integers. A trivial charge has
-///          zero fields. Both strings are valid for the duration of the call to the visitor.
-template <class Visitor> void for_each_formatted_component(QNum const& q, Visitor&& visit)
+/// \brief Visit each named symmetry factor and its complete irrep label in specification order.
+/// \details A factor with a compound label still produces one visit. The trivial symmetry produces
+///          zero visits. Both strings are valid for the duration of the call to the visitor.
+template <class Visitor> void for_each_formatted_factor(QNum const& q, Visitor&& visit)
 {
   auto const* impl = q.symmetry().impl();
   auto const codes = impl->unpack(q.raw_code());
   for (std::size_t i = 0; i < codes.size(); ++i)
   {
-    auto const& component = impl->factors()[i];
-    visit(component.name, component.factor->format_code(codes[i]));
+    auto const& spec = impl->factors()[i];
+    visit(spec.name, spec.factor->format_code(codes[i]));
   }
 }
 
@@ -400,7 +399,7 @@ template <class Visitor> void for_each_formatted_component(QNum const& q, Visito
 inline auto to_string(QNum const& q) -> std::string
 {
   std::string result;
-  for_each_formatted_component(q, [&](std::string_view name, std::string_view value) {
+  for_each_formatted_factor(q, [&](std::string_view name, std::string_view value) {
     if (!result.empty()) result += ',';
     result += name;
     result += '=';

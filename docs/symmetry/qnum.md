@@ -305,13 +305,15 @@ there is no `regularize(BlockSpace)` operation.
 
 ## Displaying quantum numbers
 
-For a whole-sector display use `to_string(q)`. For a table with a separate
-column per component, take the column names from `sym.factors()` and emit each
-row with `for_each_formatted_component(q, visitor)`. The visitor receives the
-name and the bare value in the same order. For example, the column `Sz` can
-contain `-0.5`, which gnuplot can read directly. An energy table for a trivial
-symmetry has just the energy column. If the table instead has a single
-`Sector` column, its value is `()`. The
+Use `to_string(q)` to print a whole sector, for example `N=2,Sz=-0.5` or `()`.
+
+For a table with one column per symmetry factor, take the column names from
+`sym.factors()` and write rows with `for_each_formatted_factor(q, visitor)`.
+Each visit supplies the factor name and its complete label. A U(1) column such
+as `Sz` contains bare numbers such as `-0.5` that gnuplot can read directly.
+A compound label such as `1;2` occupies one cell. A reader can split the cell
+when a plot needs an individual component. The trivial symmetry contributes
+zero factor columns, so an energy table can consist of just the energy. The
 [block-SVD example](../../examples/symmetry/block_tensor_svd_truncation_example.cpp)
 shows how to write a spectrum with numeric charge columns.
 

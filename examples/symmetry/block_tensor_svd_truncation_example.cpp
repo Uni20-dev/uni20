@@ -73,13 +73,13 @@ int main()
   auto const& kept_bond = kept_factors.singular_values.domain().template space<0>();
 
   std::cout << "# sector-global BlockTensor SVD\n# ";
-  for (auto const& component : symmetry.factors())
-    std::cout << component.name << '\t';
+  for (auto const& factor : symmetry.factors())
+    std::cout << factor.name << '\t';
   std::cout << "local_index\tsingular_value\n";
   for (auto const& state : decomposition.spectrum())
   {
-    for_each_formatted_component(state.id.sector,
-                                 [](std::string_view, std::string_view value) { std::cout << value << '\t'; });
+    for_each_formatted_factor(state.id.sector,
+                              [](std::string_view, std::string_view label) { std::cout << label << '\t'; });
     std::cout << state.id.index << '\t' << state.singular_value << '\n';
   }
   std::cout << "# kept states: " << kept.truncation().retained_rank << '\n';

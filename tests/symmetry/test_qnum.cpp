@@ -58,17 +58,17 @@ TEST(QNumTest, TrivialSymmetryHasExactlyOneCharge)
   EXPECT_THROW(static_cast<void>(coerce(make_qnum(particle, {{"N", 1}}), sym)), std::invalid_argument);
 }
 
-TEST(QNumTest, TabularComponentsHaveSeparateNamesAndDecimalValues)
+TEST(QNumTest, TabularFactorLabelsHaveSeparateNamesAndValues)
 {
   using Field = std::pair<std::string, std::string>;
   std::vector<Field> fields;
   auto const collect = [&](std::string_view name, std::string_view value) { fields.emplace_back(name, value); };
-  for_each_formatted_component(QNum::identity(Symmetry::trivial()), collect);
+  for_each_formatted_factor(QNum::identity(Symmetry::trivial()), collect);
   EXPECT_TRUE(fields.empty());
 
   Symmetry const sym{"N:U(1),Sz:U(1)"};
   auto const q = make_qnum(sym, {{"Sz", U1{-0.5}}, {"N", 2}});
-  for_each_formatted_component(q, collect);
+  for_each_formatted_factor(q, collect);
   EXPECT_EQ(fields, (std::vector<Field>{{"N", "2"}, {"Sz", "-0.5"}}));
   EXPECT_EQ(to_string(q), "N=2,Sz=-0.5");
 }
