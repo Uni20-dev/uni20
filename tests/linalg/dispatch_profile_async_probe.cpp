@@ -33,7 +33,10 @@ struct pump
 {
     static constexpr std::string_view name = "pump";
 };
-struct batch_op { static constexpr std::string_view name = "batch"; };
+struct batch_op
+{
+    static constexpr std::string_view name = "batch";
+};
 
 struct detached
 {
@@ -111,7 +114,7 @@ KernelTaskAttempt<AsyncTask> try_make_kernel_task(backend const& b, outer, int& 
   return KernelTaskAttempt<AsyncTask>{provider_task(b, value)};
 }
 
-consteval auto kernel_accepts_types(backend const&, pump, DebugScheduler&) { return kernel_types_yes; }
+[[maybe_unused]] consteval auto kernel_accepts_types(backend const&, pump, DebugScheduler&) { return kernel_types_yes; }
 KernelAttempt try_kernel(backend const&, pump, DebugScheduler& scheduler)
 {
   scheduler.run_all();
