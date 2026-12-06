@@ -125,6 +125,12 @@ report.table("Solver")
 
 Strict ASCII modes perform a small deterministic fallback pass for common non-language symbols such as smart quotes, dashes, ellipsis, arrows, check/cross/warning symbols, simple math signs, and box drawing. Human-language text is not transliterated. For example, Chinese text is preserved under `text_charset::utf8`, escaped under `text_charset::ascii_escape`, and replaced under `text_charset::ascii_replace`.
 
+When a value has a meaningful ASCII spelling, a producer can supply it with
+`styled_text::append_with_ascii_fallback(utf8_text, fallback_text, style)`.
+Both strict ASCII modes select the fallback before measuring or wrapping the
+text. Quantum-number report cells use this for exact fractions such as
+`−1½` and `-3/2`. See [charge labels in presentation tables](../symmetry/qnum.md#charge-labels-in-presentation-tables).
+
 ## Width And Layout
 
 Layout helpers operate after glyph and charset fallback:

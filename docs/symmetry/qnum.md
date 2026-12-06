@@ -258,6 +258,27 @@ within each entry remain distinguishable from commas between entries.
 An explicit range element format gives the compact spelling. For example,
 `fmt::format("{::}", sectors)` produces `[N=0,Q=0, N=1,Q=2]`.
 
+#### Charge labels in presentation tables
+
+`report_table::row(q)` writes the default decimal label. Use
+`presentation::pretty_charge(q)` for a cell that selects its spelling when
+the report is rendered. For a charge of minus three halves, UTF-8 output
+shows `Sz=−1½` and either strict ASCII mode shows `Sz=-3/2`.
+
+```cpp
+#include <uni20/symmetry/qnum_presentation.hpp>
+
+namespace p = uni20::presentation;
+p::report_builder report;
+auto q = uni20::make_qnum(uni20::Symmetry{"Sz:U(1)"}, {{"Sz", uni20::U1{-1.5}}});
+report.table("Sectors").column("Sz", p::table_alignment::right)
+    .row(p::pretty_charge(q, uni20::factor_heading::values));
+```
+
+The heading choices are `labels` (default), `types`, and `values`.
+The cell owns both unpadded spellings. Each destination selects one before
+it measures column widths, so the same report can be rendered more than once.
+
 ### QNumList
 
 `QNumList` is a mutable ordered quantum-number container with one important

@@ -513,7 +513,7 @@ template <class StringFormatter> struct sector_formatter : StringFormatter
 /// \brief Format a quantum number as comma-separated named factors.
 inline auto to_string(QNum const& q) -> std::string
 {
-  return detail::format_sector(q, detail::factor_heading::labels, label_notation::decimal);
+  return detail::format_sector(q, factor_heading::labels, label_notation::decimal);
 }
 
 } // namespace uni20

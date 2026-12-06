@@ -102,8 +102,7 @@ class Symmetry {
 /// \return Canonical string spelling of the symmetry.
 inline auto to_string(Symmetry const& symmetry) -> std::string { return symmetry.to_string(); }
 
-namespace detail
-{
+/// \brief Choose which factor identifiers accompany the charges of a sector.
 enum class factor_heading
 {
   labels,
@@ -111,6 +110,8 @@ enum class factor_heading
   values
 };
 
+namespace detail
+{
 /// \brief Parse the heading options shared by symmetry specifications and quantum numbers.
 template <class ParseContext>
 constexpr auto parse_factor_heading(ParseContext& ctx, factor_heading fallback) -> factor_heading

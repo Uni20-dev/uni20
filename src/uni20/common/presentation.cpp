@@ -1167,6 +1167,12 @@ styled_text& styled_text::append(std::string_view text, terminal::TerminalStyle 
   return *this;
 }
 
+styled_text& styled_text::append_with_ascii_fallback(std::string text, std::string fallback, terminal::TerminalStyle style)
+{
+  spans_.push_back(styled_text_span{std::move(text), std::move(style), std::move(fallback)});
+  return *this;
+}
+
 styled_text& styled_text::append(semantic_glyph glyph, terminal::TerminalStyle style)
 {
   spans_.push_back(semantic_glyph_span{glyph, std::move(style)});
@@ -1293,7 +1299,7 @@ std::string render(styled_text const& text, output_policy const& policy)
   {
     if (auto const* text_span = std::get_if<styled_text_span>(&span))
     {
-      out += render_span_text(text_span->text, text_span->style, policy);
+      out += render_span_text(text_span->spelling(policy.charset), text_span->style, policy);
     }
     else if (auto const* glyph_span = std::get_if<semantic_glyph_span>(&span))
     {
@@ -2545,7 +2551,7 @@ void append_rendered_units(std::vector<styled_unit>& units, std::string rendered
   {
     if (auto const* text_span = std::get_if<styled_text_span>(&span))
     {
-      append_rendered_units(units, render_text(text_span->text, policy), text_span->style);
+      append_rendered_units(units, render_text(text_span->spelling(policy.charset), policy), text_span->style);
     }
     else if (auto const* glyph_span = std::get_if<semantic_glyph_span>(&span))
     {
