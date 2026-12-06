@@ -252,8 +252,14 @@ coroutine resume or thread-entry boundary. On creation, a visible
 factory to its caller. With only function names,
 the registry keeps the nearest identifiable application function because the
 factory may have been inlined. An installed application header can
-supply that caller's location. Inlining, missing symbols and unrecognized
-runtime wrappers can change which frame is identifiable.
+supply that caller's location.
+
+A source line belongs to the selected native frame. For example, with GCC 13
+and `-O2 -g`, inlining removed `reduction_gallery` from the scheduling trace.
+The label then pointed to the line in `main` that calls the whole gallery.
+In a separate diagnostic build, adding `-DCMAKE_CXX_FLAGS=-fno-inline` with
+`RelWithDebInfo` and LTO disabled recovered the individual creation and
+scheduling lines. Keep the original optimization settings for timing runs.
 
 The [stack-frame probe](../../examples/common/#inspecting-stacktrace-frames)
 prints the raw frames around a known function on the application thread and
