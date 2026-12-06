@@ -80,9 +80,31 @@ Current properties:
 
 - `valid()`
 - `factor_count()`
+- `is_finite()` and `charge_count()` for the cardinality of the charge set
 - `factors()`
 - `to_string()`
 - `Symmetry::parse(...)`
+
+A finite symmetry has a finite number of distinct charge labels. The empty
+product has one, parity has two, and `Z(N)` has `2N`, including half-integer
+charges. Direct products multiply these counts. Any product containing U(1)
+has infinitely many charges.
+
+```cpp
+Symmetry sym{"Q:Z(3),P:Parity"};
+if (auto n = sym.charge_count()) {
+  for (std::uint64_t i = 0; i < *n; ++i) {
+    auto q = QNum(sym, i);  // visits the twelve distinct charges in canonical order
+  }
+}
+```
+
+`charge_count()` returns an optional `std::uint64_t`. An infinite symmetry
+returns `std::nullopt`. A finite count above `UINT64_MAX` throws
+`std::overflow_error` on that query. `is_finite()` and representable charges
+remain available. Enumeration of an entire product through `QNum(sym, i)`
+requires its largest rank to fit the 63-bit inline representation.
+`degree(q)` and `qdim(q)` describe one charge.
 
 ### U1
 
@@ -478,6 +500,30 @@ and its integer charges alone are ordered `0, 1, 2`. For `Z(4)` the integer
 charges are ordered `0, 1, 3, 2`. The code of a cyclic charge is the U(1) code
 of its representative in `(-N/2, N/2]`, so a U(1) charge with `|q| < N/2` keeps
 its code when it is reduced modulo N.
+
+### Direct products
+
+Product codes rank the complete tuple by the sum of its component grades.
+One half-step from zero adds one to the grade in U(1). In `Z(N)`, count
+half-steps along the shortest path around the cycle. Even parity has grade zero
+and odd parity has grade one. The grade only defines a display order. At a tie,
+compare local codes from the last declared factor back to the first. This keeps
+the positive representative first at a given cyclic distance.
+
+For `Q:Z(3),P:Parity`, the twelve codes are consecutive. The table uses signed
+representatives for the cyclic charges.
+
+| Grade | Charges in code order | Codes |
+| --- | --- | --- |
+| 0 | `(0,+)` | 0 |
+| 1 | `(+½,+), (−½,+), (0,−)` | 1–3 |
+| 2 | `(+1,+), (−1,+), (+½,−), (−½,−)` | 4–7 |
+| 3 | `(3/2,+), (+1,−), (−1,−)` | 8–10 |
+| 4 | `(3/2,−)` | 11 |
+
+These ranks replace recursive Cantor pairing for product symmetries. A raw
+product code from that earlier encoding can denote a different charge under
+this ordering. Single-factor codes retain their original meaning.
 
 ## Coercion by Named Components
 

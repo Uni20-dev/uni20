@@ -13,7 +13,9 @@
 
 #include <fmt/format.h>
 
+#include <cstdint>
 #include <format>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -46,6 +48,13 @@ class Symmetry {
     /// \brief Return whether this handle refers to a valid symmetry.
     /// \return `true` if this handle refers to canonical symmetry state.
     auto valid() const -> bool { return impl_ != nullptr; }
+
+    /// \brief Whether this symmetry has finitely many distinct charge labels.
+    auto is_finite() const -> bool { return this->impl()->packing().is_finite(); }
+
+    /// \brief Number of distinct charges, or no value for an infinite symmetry.
+    /// \throws std::overflow_error If the finite cardinality exceeds the range of a uint64_t.
+    auto charge_count() const -> std::optional<std::uint64_t> { return this->impl()->packing().charge_count(); }
 
     /// \brief Return the number of direct-product factors.
     /// \return Number of named factors.

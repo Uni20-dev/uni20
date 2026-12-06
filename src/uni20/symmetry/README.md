@@ -7,6 +7,8 @@ the mathematical problem and is treated as a correctness bug.
 ## Contents
 
 - `qnum.hpp`: quantum-number value types.
+- `charge_packing.hpp` and `charge_packing.cpp` provide finite charge counts and
+  dense graded ranks for product symmetries.
 - `block_sector.hpp`: shared `(QNum, dimension)` block records.
 - `space.hpp`: common `Space` and `SymmetrySpace` concepts.
 - `dual_space.hpp`: generic `Dual<S>` basis adaptor and `DualSpace` concept.

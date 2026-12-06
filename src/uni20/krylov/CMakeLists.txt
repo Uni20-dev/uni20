@@ -9,4 +9,5 @@ target_link_libraries(uni20_krylov
     INTERFACE
         uni20_deps
         uni20_linalg
+        uni20_symmetry
 )

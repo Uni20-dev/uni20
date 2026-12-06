@@ -221,6 +221,8 @@ namespace uni20::detail
 ///          codes 0, ..., 2N-1 follow the cyclic distance from the identity; see `zn_code_from_twice`.
 class ZnFactor final : public SymmetryFactorBase {
   public:
+    auto charge_count() const -> std::optional<std::uint64_t> override { return 2 * order_; }
+
     /// \brief Construct the factor of a given order.
     /// \throws std::invalid_argument If `order` is below 2 or above `zn_order_max`.
     /// \param order Order N of the group.

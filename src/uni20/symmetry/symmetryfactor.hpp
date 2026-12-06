@@ -8,6 +8,7 @@
 #include <uni20/common/label_format.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -21,6 +22,9 @@ namespace uni20::detail
 class SymmetryFactorBase {
   public:
     virtual ~SymmetryFactorBase() = default;
+
+    /// \brief Number of factor-local charges, or no value for an infinite charge set.
+    virtual auto charge_count() const -> std::optional<std::uint64_t> = 0;
 
     /// \brief Return the canonical type name used in symmetry specifications.
     /// \return Canonical factor type string.
@@ -63,6 +67,8 @@ template <typename Q> struct SymmetryFactorTraits;
 /// \tparam Q Concrete factor value type.
 template <typename Q> class SymmetryFactor final : public SymmetryFactorBase {
   public:
+    auto charge_count() const -> std::optional<std::uint64_t> override { return SymmetryFactorTraits<Q>::charge_count(); }
+
     /// \brief Encode a concrete factor value into its packed factor-local representation.
     /// \param value Concrete factor value.
     /// \return Packed factor-local code.
