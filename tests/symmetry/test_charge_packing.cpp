@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <numeric>
 #include <optional>
 #include <vector>
 
@@ -47,7 +46,10 @@ TEST(ChargeCount, FiniteCountOverflowIsIndependentOfCodeOverflow)
   EXPECT_TRUE(huge.is_finite());
   EXPECT_THROW((void)huge.charge_count(), std::overflow_error);
   EXPECT_EQ(make_qnum(huge, {{"P", Parity{-1}}}).raw_code(), 3u);
-  EXPECT_TRUE(is_identity(QNum(huge, last_inline) + dual(QNum(huge, last_inline))));
+  auto const near_end = QNum(huge, last_inline - 1);
+  EXPECT_TRUE(is_identity(near_end + dual(near_end)));
+  // The adjacent local cyclic code in the dual ranks four positions above the inline maximum.
+  EXPECT_THROW((void)dual(QNum(huge, last_inline)), std::overflow_error);
   EXPECT_THROW((void)make_qnum(huge, {{"Q", zn_component(q, "Q")}, {"P", Parity{-1}}, {"R", Parity{-1}}}),
                std::overflow_error);
   Symmetry const infinite{"Q:Z(2305843009213693952),P:Parity,R:Parity,N:U(1)"};
@@ -55,11 +57,11 @@ TEST(ChargeCount, FiniteCountOverflowIsIndependentOfCodeOverflow)
   EXPECT_EQ(infinite.charge_count(), std::nullopt);
 }
 
-TEST(ChargePacking, ThreefoldAndParityHaveTheAgreedTwelveCodes)
+TEST(ChargePacking, ThreefoldAndParityHaveTwelveConsecutiveCodes)
 {
   Symmetry const sym{"Q:Z(3),P:Parity"};
-  std::array const twice{0, 1, -1, 0, 2, -2, 1, -1, 3, 2, -2, 3};
-  std::array const signs{1, 1, 1, -1, 1, 1, -1, -1, 1, -1, -1, -1};
+  std::array const twice{0, 1, 0, -1, 1, 2, -1, -2, 2, 3, -2, 3};
+  std::array const signs{1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, -1};
   for (Word i = 0; i < twice.size(); ++i)
   {
     auto const z = Z(3)(from_twice(twice[i]));
@@ -71,94 +73,107 @@ TEST(ChargePacking, ThreefoldAndParityHaveTheAgreedTwelveCodes)
   EXPECT_THROW((void)QNum(sym, twice.size()), std::invalid_argument);
 }
 
-// Enumerate a Cartesian box independently of the counting algorithm; restrict infinite
-// factors to complete shells. The ordering key is total steps, then reversed local codes.
-void check_order(std::string_view spec, Codes const& widths, Word max_grade)
+// Enumerate each finite prefix explicitly and sort the next set of pairs by
+// diagonal, then by the right coordinate. The sorted index is the next prefix rank.
+TEST(ChargePacking, EnumeratesBoundedProductsWithoutGaps)
 {
-  Symmetry const sym{spec};
-  auto const* impl = sym.impl();
-  auto grade_sum = [](Codes const& codes) {
-    return std::accumulate(codes.begin(), codes.end(), Word{0}, [](Word sum, Word c) { return sum + (c + 1) / 2; });
-  };
-  std::vector<Codes> states(1);
-  for (Word n : widths)
+  for (Codes const& widths : std::vector<Codes>{{1, 7}, {8, 1}, {2, 3}, {7, 3}, {3, 7}, {6, 2, 5, 1}, {2, 4, 3, 6}})
   {
-    std::vector<Codes> expanded;
-    for (auto const& prefix : states)
-      for (Word c = 0; c < n; ++c)
+    std::vector<std::optional<Word>> counts(widths.begin(), widths.end());
+    detail::ChargePacking const packing{counts};
+    std::vector<Codes> states(1);
+    for (auto width : widths)
+    {
+      std::vector<std::pair<Word, Word>> pairs;
+      for (Word x = 0; x < states.size(); ++x)
+        for (Word y = 0; y < width; ++y) pairs.emplace_back(x + y, y);
+      std::ranges::sort(pairs);
+      std::vector<Codes> next;
+      for (auto [diagonal, y] : pairs)
       {
-        auto s = prefix;
-        s.push_back(c);
-        if (grade_sum(s) <= max_grade) expanded.push_back(std::move(s));
+        next.push_back(states[diagonal - y]);
+        next.back().push_back(y);
       }
-    states = std::move(expanded);
+      states = std::move(next);
+    }
+    ASSERT_EQ(packing.charge_count(), states.size());
+    EXPECT_FALSE(packing.contains(states.size()));
+    for (Word i = 0; i < states.size(); ++i)
+    {
+      ASSERT_EQ(packing.pack(states[i]), i);
+      ASSERT_EQ(packing.unpack(i), states[i]);
+    }
   }
-  std::ranges::sort(states, [&](Codes const& a, Codes const& b) {
-    auto const da = grade_sum(a), db = grade_sum(b);
-    if (da != db) return da < db;
-    return std::lexicographical_compare(a.rbegin(), a.rend(), b.rbegin(), b.rend());
-  });
-  for (Word i = 0; i < states.size(); ++i)
+}
+
+TEST(ChargePacking, UnboundedFactorsRetainRecursiveCantorCodes)
+{
+  auto const* impl = Symmetry{"A:U(1),B:U(1),C:U(1),D:U(1)"}.impl();
+  for (Word n = 0; n < 100; ++n)
   {
-    ASSERT_EQ(impl->pack(states[i]), i) << spec;
-    ASSERT_EQ(impl->unpack(i), states[i]) << spec;
+    Codes const codes{n, 99 - n, n / 3, n % 7};
+    Word rank = codes.front();
+    for (std::size_t i = 1; i < codes.size(); ++i)
+    {
+      Word const diagonal = rank + codes[i];
+      rank = diagonal * (diagonal + 1) / 2 + codes[i];
+    }
+    EXPECT_EQ(impl->pack(codes), rank);
+    EXPECT_EQ(impl->unpack(rank), codes);
   }
+  EXPECT_THROW((void)impl->pack(Codes{1000, 1000, 1000, 1000}), std::overflow_error);
 }
 
-TEST(ChargePacking, RanksEveryTupleInFiniteAndMixedProducts)
+TEST(ChargePacking, RoundsLargeTriangularBoundariesExactlyInBothCorners)
 {
-  check_order("A:Parity,B:Parity", {2, 2}, 2);
-  check_order("A:Parity,B:Z(7)", {2, 14}, 8);
-  check_order("A:Z(3),B:Z(4),C:Parity", {6, 8, 2}, 8);
-  check_order("A:U(1),B:Z(3),C:Parity,D:U(1)", {17, 6, 2, 17}, 8);
-  check_order("A:Parity,B:U(1)", {2, 133}, 66);
-  check_order("A:U(1),B:Parity", {133, 2}, 66);
+  auto const* plane = Symmetry{"A:U(1),B:U(1)"}.impl();
+  Word const side = (Word{1} << 32) - 1;
+  Word const start = side * (side + 1) / 2;
+  EXPECT_EQ(plane->unpack(start - 1), (Codes{0, side - 1}));
+  EXPECT_EQ(plane->unpack(start), (Codes{side, 0}));
+  EXPECT_EQ(plane->unpack(start + 1), (Codes{side - 1, 1}));
+  EXPECT_EQ(plane->pack(plane->unpack(last_inline)), last_inline);
+  EXPECT_THROW((void)plane->pack(Codes{side + 1, 0}), std::overflow_error);
+
+  Word const width = Word{1} << 31;
+  Word const last = width * width - 1;
+  detail::ChargePacking const square{std::array<std::optional<Word>, 2>{width, width}};
+  Word const d = width - 2;
+  Word const corner = last - d * (d + 1) / 2;
+  for (Word rank : {corner - 1, corner, corner + 1, last})
+    EXPECT_EQ(square.pack(square.unpack(rank)), rank);
+  EXPECT_EQ(square.unpack(corner), (Codes{1, width - 1}));
 }
 
-TEST(ChargePacking, CountsLargeShellsWithoutATableProportionalToRadius)
+TEST(ChargePacking, LargeChargeWithFiniteSpectatorsUsesOnlyTheirWidths)
 {
-  Symmetry const sym{"A:U(1),B:U(1),C:U(1)"};
-  // A ball of radius s in Z^3 contains 1 + 6s + 12 choose(s,2) + 8 choose(s,3).
-  Word const s = 1000000;
-  Word const start = 1 + 6 * s + 6 * s * (s - 1) + 4 * (s * (s - 1) * (s - 2) / 3);
-  auto const first = make_qnum(sym, {{"A", U1{from_twice(static_cast<std::int64_t>(s + 1))}}});
-  EXPECT_EQ(first.raw_code(), start);
-  EXPECT_EQ(QNum(sym, start), dual(dual(first)));
-  for (auto const* spec : {"A:U(1),B:Parity,C:Z(3)", "A:Z(97),B:U(1),C:Z(101),D:U(1)"})
-  {
-    Symmetry const mixed{spec};
-    auto const* impl = mixed.impl();
-    for (Word rank : {Word{3214567238}, Word{1} << 58, last_inline})
-      EXPECT_EQ(impl->pack(impl->unpack(rank)), rank);
-  }
-}
-
-TEST(ChargePacking, FiniteSpectatorsHaveAnExactLargeChargeRank)
-{
-  // Each Z(2) factor has four states of mean grade one. The U(1) interval
-  // at each point of this finite product has width 2*(r-1-spectator_grade)+1.
   std::string spec = "A:U(1)";
   for (unsigned i = 0; i < 12; ++i)
     spec += ",Q" + std::to_string(i) + ":Z(2)";
-  Symmetry const sym{spec};
-  Word const r = Word{1} << 36;
-  Word const expected = (Word{1} << 24) * (2 * r - 25);
-  auto const q = make_qnum(sym, {{"A", U1{from_twice(static_cast<std::int64_t>(r))}}});
-  EXPECT_EQ(q.raw_code(), expected);
-  EXPECT_EQ(u1_component(QNum(sym, expected), "A"), U1{from_twice(static_cast<std::int64_t>(r))});
+  auto const* impl = Symmetry{spec}.impl();
+  Codes codes(13);
+  codes.front() = Word{1} << 36;
+  // At each step the rectangle has width four. Pairing a large x with
+  // zero gives 4*x-6, once the first three diagonals have been traversed.
+  Word const multiplicity = Word{1} << 24;
+  Word const expected = multiplicity * codes.front() - 2 * (multiplicity - 1);
+  EXPECT_EQ(impl->pack(codes), expected);
+  EXPECT_EQ(impl->unpack(expected), codes);
 }
 
-TEST(ChargePacking, ManyParityFactorsOrderByNumberOfOddCharges)
+TEST(ChargePacking, CountOverflowPreservesTheInlineRangeInEitherAxisOrder)
 {
-  std::string spec;
-  for (unsigned i = 0; i < 80; ++i)
-    spec += (i ? "," : "") + std::string{"P"} + std::to_string(i) + ":Parity";
-  Symmetry const many{spec};
+  for (auto const* spec : {"A:Parity,B:U(1)", "A:U(1),B:Parity", "A:Z(65536),B:U(1),C:Z(64)"})
+  {
+    auto const* impl = Symmetry{spec}.impl();
+    for (Word rank : {Word{0}, Word{1}, Word{3}, last_inline - 1, last_inline})
+      ASSERT_EQ(impl->pack(impl->unpack(rank)), rank);
+  }
+  std::vector<std::optional<Word>> const parities(80, 2);
+  detail::ChargePacking const many{parities};
   EXPECT_TRUE(many.is_finite());
   EXPECT_THROW((void)many.charge_count(), std::overflow_error);
-  Codes single(80);
-  single.back() = 1;
-  EXPECT_EQ(many.impl()->pack(single), 80u);
-  EXPECT_EQ(many.impl()->pack(many.impl()->unpack(last_inline)), last_inline);
+  EXPECT_EQ(many.pack(many.unpack(last_inline)), last_inline);
 }
+
 } // namespace

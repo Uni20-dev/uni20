@@ -503,27 +503,38 @@ its code when it is reduced modulo N.
 
 ### Direct products
 
-Product codes rank the complete tuple by the sum of its component grades.
-One half-step from zero adds one to the grade in U(1). In `Z(N)`, count
-half-steps along the shortest path around the cycle. Even parity has grade zero
-and odd parity has grade one. The grade only defines a display order. At a tie,
-compare local codes from the last declared factor back to the first. This keeps
-the positive representative first at a given cyclic distance.
+The identity has code zero. Each subsequent integer names one more distinct
+sector, so a finite product of `M` charges uses exactly the ranks `0, ..., M-1`.
+The inline representation currently stores the first `2^63` ranks.
 
-For `Q:Z(3),P:Parity`, the twelve codes are consecutive. The table uses signed
+To combine two local codes `x` and `y`, visit diagonals in increasing order of
+`x+y`. Within a diagonal visit smaller `y` first. Skip coordinates outside
+either factor’s charge count. For three or more factors, pair the rank of the
+prefix with the next local code, in declaration order. This gives a stable
+sort order and requires only the local codes and the factor counts. Each
+factor chooses its own local encoding. For example, total-spin labels could
+simply use `2j` for `j = 0, ½, 1, …`.
+
+For `Q:Z(3),P:Parity`, the cyclic factor has six local codes and parity has
+two. The diagonal lengths are 1, 2, 2, 2, 2, 2, 1. The table uses signed
 representatives for the cyclic charges.
 
-| Grade | Charges in code order | Codes |
+| Local code sum | Charges in code order | Codes |
 | --- | --- | --- |
 | 0 | `(0,+)` | 0 |
-| 1 | `(+½,+), (−½,+), (0,−)` | 1–3 |
-| 2 | `(+1,+), (−1,+), (+½,−), (−½,−)` | 4–7 |
-| 3 | `(3/2,+), (+1,−), (−1,−)` | 8–10 |
-| 4 | `(3/2,−)` | 11 |
+| 1 | `(+½,+), (0,−)` | 1–2 |
+| 2 | `(−½,+), (+½,−)` | 3–4 |
+| 3 | `(+1,+), (−½,−)` | 5–6 |
+| 4 | `(−1,+), (+1,−)` | 7–8 |
+| 5 | `(3/2,+), (−1,−)` | 9–10 |
+| 6 | `(3/2,−)` | 11 |
 
-These ranks replace recursive Cantor pairing for product symmetries. A raw
-product code from that earlier encoding can denote a different charge under
-this ordering. Single-factor codes retain their original meaning.
+Products of unbounded factors retain the original recursive Cantor codes
+exactly. With bounded factors, omitting invalid coordinates can change a raw
+product code. Single-factor codes retain their original meaning. Recursive
+pairing can exhaust the inline range even when every component fits. Four
+U(1) factors with local code 1,000 each are one example. Operations such as
+`dual(q)` also require the result to fit.
 
 ## Coercion by Named Components
 

@@ -1,15 +1,15 @@
 /**
  * \file charge_packing.hpp
- * \brief Dense, graded integer ranks for products of Abelian charge labels.
+ * \brief Dense integer ranks for products of charge labels.
  */
 
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace uni20::detail
@@ -18,9 +18,7 @@ namespace uni20::detail
 inline constexpr std::uint64_t qnum_out_of_line_mask = std::uint64_t{1} << 63;
 inline constexpr std::uint64_t qnum_inline_code_max = qnum_out_of_line_mask - 1;
 
-/// \brief Rank by total elementary charge steps, then by factor-local codes from right to left.
-/// \details Each current factor has codes 0, +1 step, -1 step, ... . A finite factor has
-///          one state at its antipode. Parity is the two-state case.
+/// \brief Fold local codes from left to right with Cantor pairing, omitting out-of-range tuples.
 class ChargePacking {
   public:
     explicit ChargePacking(std::span<std::optional<std::uint64_t> const> factor_counts);
@@ -32,12 +30,17 @@ class ChargePacking {
     auto unpack(std::uint64_t code) const -> std::vector<std::uint64_t>;
 
   private:
-    auto ball(std::size_t factors, std::int64_t radius) const -> std::uint64_t;
-    auto preceding(std::size_t prefix, std::int64_t shell, std::uint64_t local) const -> std::uint64_t;
-    // Zero denotes an unbounded factor. Finite entries are the distance to the antipode.
-    std::vector<std::uint64_t> bounds_;
-    static constexpr std::size_t cached_radius = 63;
-    std::vector<std::array<std::uint64_t, cached_radius + 1>> prefix_balls_;
+    // The lengths of the diagonals of a rectangle grow, stay constant, then shrink.
+    struct Pair {
+        Pair(std::uint64_t left_width, std::uint64_t right_width);
+        auto pack(std::uint64_t x, std::uint64_t y) const -> std::uint64_t;
+        auto unpack(std::uint64_t rank) const -> std::pair<std::uint64_t, std::uint64_t>;
+
+        std::uint64_t left, right;
+        std::uint64_t growing_end, shrinking_begin;
+    };
+    std::size_t factor_count_;
+    std::vector<Pair> pairs_;
     bool finite_ = true;
     std::optional<std::uint64_t> count_ = 1;
     std::uint64_t inline_count_ = 1;
