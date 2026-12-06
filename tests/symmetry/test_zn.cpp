@@ -127,7 +127,8 @@ TEST(ZnValueTest, RefusesAnOrderOutsideTwoToTwoToTheSixtyOne)
   EXPECT_EQ(factor.dual_code(last - 1), last - 2);
   EXPECT_EQ(factor.add_codes(last - 1, last - 2), 0u);
   EXPECT_EQ(factor.add_codes(last, 1), last - 1);
-  EXPECT_EQ(factor.decode(last - 1), antipode - largest(halves(1)));
+  EXPECT_EQ(factor.decode(last - 1), antipode + largest(halves(1)));
+  EXPECT_EQ(factor.decode(last - 2), antipode - largest(halves(1)));
   EXPECT_THROW(static_cast<void>(factor.decode(last + 1)), std::invalid_argument);
 }
 
@@ -158,22 +159,22 @@ TEST(ZnValueTest, ValuesOfDifferentOrdersDoNotCombine)
 
 TEST(ZnTest, CodesFollowTheCyclicDistanceFromTheIdentity)
 {
-  // Raw-code order for Z(3) and Z(4), as doubled residues.  At one distance the negative
-  // representative comes first, and the charge N/2, its own dual, appears once and last.
+  // Raw-code order for Z(3) and Z(4), as doubled residues.  At one distance the positive
+  // representative comes first, as for U(1), and the charge N/2, its own dual, appears once and last.
   auto const decoded = [](std::uint64_t order) {
     std::vector<std::int64_t> out;
     for (std::uint64_t code = 0; code < 2 * order; ++code)
       out.push_back(detail::zn_factor(order).decode(code).value().twice());
     return out;
   };
-  EXPECT_EQ(decoded(3), (std::vector<std::int64_t>{0, 5, 1, 4, 2, 3}));       // 0, 5/2, 1/2, 2, 1, 3/2
-  EXPECT_EQ(decoded(4), (std::vector<std::int64_t>{0, 7, 1, 6, 2, 5, 3, 4})); // 0, 7/2, 1/2, 3, 1, 5/2, 3/2, 2
+  EXPECT_EQ(decoded(3), (std::vector<std::int64_t>{0, 1, 5, 2, 4, 3}));       // 0, 1/2, 5/2, 1, 2, 3/2
+  EXPECT_EQ(decoded(4), (std::vector<std::int64_t>{0, 1, 7, 2, 6, 3, 5, 4})); // 0, 1/2, 7/2, 1, 3, 3/2, 5/2, 2
 
   // With one factor the packed code is the factor-local code.
   Symmetry const sym{"Q:Z(3)"};
   EXPECT_EQ(make_qnum(sym, {{"Q", Z(3)(0)}}).raw_code(), 0u);
-  EXPECT_EQ(make_qnum(sym, {{"Q", Z(3)(2)}}).raw_code(), 3u);
-  EXPECT_EQ(make_qnum(sym, {{"Q", Z(3)(1)}}).raw_code(), 4u);
+  EXPECT_EQ(make_qnum(sym, {{"Q", Z(3)(1)}}).raw_code(), 3u);
+  EXPECT_EQ(make_qnum(sym, {{"Q", Z(3)(2)}}).raw_code(), 4u);
   EXPECT_EQ(make_qnum(sym, {{"Q", Z(3)(halves(3))}}).raw_code(), 5u);
 
   for (std::uint64_t const order : {2u, 3u, 4u, 7u, 12u})
@@ -188,9 +189,14 @@ TEST(ZnTest, CodesFollowTheCyclicDistanceFromTheIdentity)
       EXPECT_TRUE(seen.insert(value.value().twice()).second);
 
       auto const twice = value.value().twice();
-      auto const distance = std::min(twice, 2 * static_cast<std::int64_t>(order) - twice);
+      auto const period = 2 * static_cast<std::int64_t>(order);
+      auto const distance = std::min(twice, period - twice);
       EXPECT_GE(distance, previous_distance);
       previous_distance = distance;
+
+      // The code is the U(1) code of the representative in (-N/2, N/2].
+      auto const centred = 2 * twice <= period ? twice : twice - period;
+      EXPECT_EQ(code, detail::u1_factor().encode(U1{halves(centred)}));
     }
     EXPECT_EQ(seen.size(), 2 * order);
     EXPECT_EQ(previous_distance, static_cast<std::int64_t>(order));

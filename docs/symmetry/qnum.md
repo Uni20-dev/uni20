@@ -391,20 +391,22 @@ This ordering is useful both for debugging output and for canonical sorting in
 
 For `Z(N)`, the local encoding follows the same idea on a circle: the codes
 `0, ..., 2N-1` are ordered by the cyclic distance from the identity, so that a
-small charge and its dual sort next to the identity for any N. At one distance
-the negative representative comes first, and the charge `N/2`, which is its own
-dual, appears once and last. Written as residues, `Z(3)` is ordered
+small charge and its dual sort next to the identity for any N. The sign
+convention is that of U(1): at one distance the positive representative comes
+first, then its dual, and the charge `N/2`, which is its own dual, appears once
+and last. Written as residues, `Z(3)` is ordered
 
 - `0`
-- `5/2`
 - `1/2`
-- `2`
+- `5/2`
 - `1`
+- `2`
 - `3/2`
 
-and its integer charges alone are ordered `0, 2, 1`. For `Z(4)` the integer
-charges are ordered `0, 3, 1, 2`. This is the opposite sign order to U(1), which
-puts `+1/2` before `-1/2`.
+and its integer charges alone are ordered `0, 1, 2`. For `Z(4)` the integer
+charges are ordered `0, 1, 3, 2`. The code of a cyclic charge is the U(1) code
+of its representative in `(-N/2, N/2]`, so a U(1) charge with `|q| < N/2` keeps
+its code when it is reduced modulo N.
 
 ## Coercion by Named Components
 

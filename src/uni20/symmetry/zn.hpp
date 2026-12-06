@@ -73,10 +73,11 @@ constexpr auto zn_reduce_twice(half_int::value_type twice, std::uint64_t order) 
 }
 
 /// \brief Return the factor-local code of a cyclic charge.
-/// \details Codes follow the cyclic distance from the identity.  At one distance the negative
-///          representative comes first, so the charges in code order are 0, -1/2, +1/2, -1, +1, ...,
-///          written as residues 0, N-1/2, 1/2, N-1, 1, ...  The charge N/2 is its own dual, appears
-///          once, and has the last code 2N-1.
+/// \details Codes follow the cyclic distance from the identity, with the sign convention of U(1):
+///          at one distance the positive representative comes first, so the charges in code order
+///          are 0, +1/2, -1/2, +1, -1, ..., written as residues 0, 1/2, N-1/2, 1, N-1, ...  The
+///          charge N/2 is its own dual, appears once, and has the last code 2N-1.  The code of a
+///          cyclic charge is thereby the U(1) code of its representative in (-N/2, N/2].
 /// \param twice Twice the residue, in 0, ..., 2N-1.
 /// \param order Order N of the group.
 /// \return Packed factor-local code in 0, ..., 2N-1.
@@ -86,11 +87,11 @@ constexpr auto zn_code_from_twice(std::uint64_t twice, std::uint64_t order) -> s
   {
     return 0;
   }
-  if (twice < order)
+  if (twice <= order)
   {
-    return 2 * twice;
+    return 2 * twice - 1;
   }
-  return 2 * (2 * order - twice) - 1;
+  return 2 * (2 * order - twice);
 }
 
 /// \brief Return twice the residue of a factor-local code.
@@ -99,11 +100,11 @@ constexpr auto zn_code_from_twice(std::uint64_t twice, std::uint64_t order) -> s
 /// \return Twice the residue, in 0, ..., 2N-1.
 constexpr auto zn_twice_from_code(std::uint64_t code, std::uint64_t order) -> std::uint64_t
 {
-  if (code % 2 == 0)
+  if (code % 2 == 1)
   {
-    return code / 2;
+    return (code + 1) / 2;
   }
-  return 2 * order - (code + 1) / 2;
+  return code == 0 ? 0 : 2 * order - code / 2;
 }
 
 } // namespace uni20::detail
