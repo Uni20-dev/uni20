@@ -56,7 +56,7 @@ class SymmetryImpl {
   public:
     /// \brief Construct a symmetry implementation from factor specifications.
     /// \param factors Named direct-product factors in canonical order.
-    explicit SymmetryImpl(std::vector<SymmetryFactorSpec> factors) : factors_(std::move(factors)), packing_(factor_counts(factors_))
+    explicit SymmetryImpl(std::vector<SymmetryFactorSpec> factors) : factors_(std::move(factors)), packing_(packing_axes(factors_))
     {
       for (std::size_t i = 0; i < factors_.size(); ++i)
       {
@@ -174,11 +174,11 @@ class SymmetryImpl {
     auto unpack(std::uint64_t code) const -> std::vector<std::uint64_t> { return packing_.unpack(code); }
 
   private:
-    static auto factor_counts(std::span<SymmetryFactorSpec const> factors) -> std::vector<std::optional<std::uint64_t>>
+    static auto packing_axes(std::span<SymmetryFactorSpec const> factors) -> std::vector<ChargeAxis>
     {
-      std::vector<std::optional<std::uint64_t>> result;
+      std::vector<ChargeAxis> result;
       result.reserve(factors.size());
-      for (auto const& spec : factors) result.push_back(spec.factor->charge_count());
+      for (auto const& spec : factors) result.push_back(spec.factor->packing_axis());
       return result;
     }
 

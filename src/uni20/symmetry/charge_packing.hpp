@@ -5,11 +5,9 @@
 
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <utility>
 #include <vector>
 
 namespace uni20::detail
@@ -18,10 +16,21 @@ namespace uni20::detail
 inline constexpr std::uint64_t qnum_out_of_line_mask = std::uint64_t{1} << 63;
 inline constexpr std::uint64_t qnum_inline_code_max = qnum_out_of_line_mask - 1;
 
-/// \brief Fold local codes from left to right with Cantor pairing, omitting out-of-range tuples.
+/// \brief Number of consecutive local codes introduced at each positive magnitude step.
+enum class ChargeSteps : unsigned { nonnegative = 1, signed_pairs = 2 };
+
+/// \brief Local codes start at the identity. Each magnitude step spans 1/denominator charge units.
+/// \details A finite count clips the last step, including a cyclic factor's unpaired antipode.
+struct ChargeAxis {
+    std::optional<std::uint64_t> count;
+    ChargeSteps steps;
+    std::uint32_t denominator;
+};
+
+/// \brief Rank product charges by their scaled maximum magnitude, then by local codes in reverse declaration order.
 class ChargePacking {
   public:
-    explicit ChargePacking(std::span<std::optional<std::uint64_t> const> factor_counts);
+    explicit ChargePacking(std::span<ChargeAxis const> axes);
 
     auto is_finite() const -> bool { return finite_; }
     auto charge_count() const -> std::optional<std::uint64_t>;
@@ -30,17 +39,31 @@ class ChargePacking {
     auto unpack(std::uint64_t code) const -> std::vector<std::uint64_t>;
 
   private:
-    // The lengths of the diagonals of a rectangle grow, stay constant, then shrink.
-    struct Pair {
-        Pair(std::uint64_t left_width, std::uint64_t right_width);
-        auto pack(std::uint64_t x, std::uint64_t y) const -> std::uint64_t;
-        auto unpack(std::uint64_t rank) const -> std::pair<std::uint64_t, std::uint64_t>;
-
-        std::uint64_t left, right;
-        std::uint64_t growing_end, shrinking_begin;
+    struct Radius {
+        std::uint64_t numerator;
+        std::uint32_t denominator;
+        auto operator<(Radius other) const -> bool;
     };
-    std::size_t factor_count_;
-    std::vector<Pair> pairs_;
+
+    struct Widths {
+        std::uint64_t inner, outer; // Local codes strictly inside and through the radius.
+    };
+
+    struct Axis {
+        std::uint64_t limit;
+        ChargeSteps steps;
+        std::uint32_t denominator;
+
+        auto magnitude(std::uint64_t code) const -> std::uint64_t;
+        auto widths(Radius radius) const -> Widths;
+    };
+
+    auto volume(Radius radius) const -> std::uint64_t;
+    auto shell(std::uint64_t rank) const -> Radius;
+
+    std::vector<Axis> axes_;
+    std::vector<Radius> grid_ends_;
+    std::uint64_t uniform_box_count_ = 0;
     bool finite_ = true;
     std::optional<std::uint64_t> count_ = 1;
     std::uint64_t inline_count_ = 1;

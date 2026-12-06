@@ -1,6 +1,7 @@
 #include <uni20/symmetry/charge_packing.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -11,10 +12,9 @@ namespace
 {
 using Word = std::uint64_t;
 using Wide = __uint128_t;
+constexpr auto word_max = std::numeric_limits<Word>::max();
 
-auto triangular(Word n) -> Wide { return Wide{n} * (Wide{n} + 1) / 2; }
-
-auto inline_count(Wide count) -> Word { return static_cast<Word>(std::min<Wide>(count, qnum_out_of_line_mask)); }
+auto capped(Wide value, Word limit) -> Word { return static_cast<Word>(std::min<Wide>(value, limit)); }
 
 auto checked_rank(Wide rank) -> Word
 {
@@ -23,75 +23,77 @@ auto checked_rank(Wide rank) -> Word
   return static_cast<Word>(rank);
 }
 
-// For an inline rank the diagonal is below 2^32. Floating point gives a
-// starting estimate; the two triangle comparisons settle exact boundaries.
-auto unpack_triangle(Word rank) -> std::pair<Word, Word>
+auto isqrt(Word n) -> Word
 {
-  auto diagonal = static_cast<Word>((std::sqrt(8.0 * static_cast<double>(rank) + 1.0) - 1.0) / 2.0);
-  if (triangular(diagonal) > rank) --diagonal;
-  else if (triangular(diagonal + 1) <= rank) ++diagonal;
-  Word const y = rank - static_cast<Word>(triangular(diagonal));
-  return {diagonal - y, y};
+  auto root = static_cast<Word>(std::sqrt(static_cast<double>(n)));
+  if (root * root > n) --root;
+  else if ((root + 1) * (root + 1) <= n) ++root;
+  return root;
 }
 } // namespace
 
-ChargePacking::Pair::Pair(Word left_width, Word right_width) : left(left_width), right(right_width)
+auto ChargePacking::Radius::operator<(Radius other) const -> bool
 {
-  auto const width = std::min(left, right);
-  growing_end = inline_count(triangular(width));
-  shrinking_begin = inline_count(Wide{left} * right - triangular(width - 1));
+  if (denominator == other.denominator) return numerator < other.numerator;
+  return Wide{numerator} * other.denominator < Wide{other.numerator} * denominator;
 }
 
-auto ChargePacking::Pair::pack(Word x, Word y) const -> Word
+auto ChargePacking::Axis::magnitude(Word code) const -> Word
 {
-  Word const diagonal = x + y;
-  Word const width = std::min(left, right);
-  if (diagonal < width) return checked_rank(triangular(diagonal) + y);
-  if (diagonal < std::max(left, right))
+  return steps == ChargeSteps::signed_pairs ? (code + 1) / 2 : code;
+}
+
+auto ChargePacking::Axis::widths(Radius radius) const -> Widths
+{
+  // Only positive radii reach here. A boundary introduces one or two codes,
+  // subject to the factor's finite width. Between steps the two boxes coincide.
+  Word const stride = static_cast<unsigned>(steps);
+  Wide step = radius.numerator;
+  bool on_grid = true;
+  if (denominator != radius.denominator)
   {
-    Word const first_y = diagonal < left ? 0 : diagonal - left + 1;
-    return checked_rank(growing_end + Wide{diagonal - width} * width + (y - first_y));
+    Wide const scaled = step * denominator;
+    step = scaled / radius.denominator;
+    on_grid = scaled % radius.denominator == 0;
   }
-  // Reflection in both axes reverses the enumeration. Count the final
-  // triangular region from the opposite corner.
-  Word const rx = left - 1 - x, ry = right - 1 - y;
-  return checked_rank(Wide{left} * right - 1 - (triangular(rx + ry) + ry));
+  Wide const outer = 1 + step * stride;
+  return {capped(on_grid ? outer - stride : outer, limit), capped(outer, limit)};
 }
 
-auto ChargePacking::Pair::unpack(Word rank) const -> std::pair<Word, Word>
+ChargePacking::ChargePacking(std::span<ChargeAxis const> axes)
 {
-  if (rank < growing_end) return unpack_triangle(rank);
-  if (rank < shrinking_begin)
+  axes_.reserve(axes.size());
+  bool uniform = axes.size() >= 2 && axes.size() <= 4;
+  Word min_width = qnum_out_of_line_mask;
+  for (auto const& axis : axes)
   {
-    Word const width = std::min(left, right);
-    Word const offset = rank - growing_end;
-    Word const diagonal = width + offset / width;
-    Word const first_y = diagonal < left ? 0 : diagonal - left + 1;
-    Word const y = first_y + offset % width;
-    return {diagonal - y, y};
-  }
-  auto const reflected = static_cast<Word>(Wide{left} * right - 1 - rank);
-  auto const [rx, ry] = unpack_triangle(reflected);
-  return {left - 1 - rx, right - 1 - ry};
-}
-
-ChargePacking::ChargePacking(std::span<std::optional<Word> const> counts) : factor_count_(counts.size())
-{
-  if (!counts.empty()) pairs_.reserve(counts.size() - 1);
-  for (std::size_t i = 0; i < counts.size(); ++i)
-  {
-    auto const count = counts[i];
-    if (count == 0) throw std::invalid_argument("a symmetry factor must contain its identity");
-    // Each pair rank is at least either coordinate. An axis wider than the
-    // inline range can therefore be clipped here without changing any inline rank.
-    Word const width = inline_count(count.value_or(qnum_out_of_line_mask));
-    if (i != 0) pairs_.emplace_back(inline_count_, width);
-    inline_count_ = inline_count(Wide{inline_count_} * width);
-    if (!count) finite_ = false;
-    if (!count || (count_ && *count_ > std::numeric_limits<Word>::max() / *count))
+    if (axis.count == 0 || axis.denominator == 0)
+      throw std::invalid_argument("charge axes require an identity and a positive scale denominator");
+    if (!axis.count) finite_ = false;
+    if (!axis.count || (count_ && *count_ > word_max / *axis.count))
       count_.reset();
     else if (count_)
-      *count_ *= *count;
+      *count_ *= *axis.count;
+
+    Word const limit = std::min(axis.count.value_or(qnum_out_of_line_mask), qnum_out_of_line_mask);
+    auto const& normalized = axes_.emplace_back(limit, axis.steps, axis.denominator);
+    inline_count_ = capped(Wide{inline_count_} * limit, qnum_out_of_line_mask);
+    auto const last = normalized.magnitude(limit - 1);
+    auto grid = std::ranges::find(grid_ends_, axis.denominator, &Radius::denominator);
+    if (grid == grid_ends_.end()) grid_ends_.push_back({last, axis.denominator});
+    else grid->numerator = std::max(grid->numerator, last);
+
+    uniform = uniform && axis.steps == ChargeSteps::signed_pairs && axis.denominator == axes.front().denominator;
+    min_width = std::min(min_width, limit);
+  }
+  if (uniform)
+  {
+    // Signed axes have odd width up to the first clipped shell.
+    Word const width = (min_width - 1) | Word{1};
+    uniform_box_count_ = capped(Wide{width} * width, qnum_out_of_line_mask);
+    if (axes.size() == 3) uniform_box_count_ = capped(Wide{uniform_box_count_} * width, qnum_out_of_line_mask);
+    if (axes.size() == 4)
+      uniform_box_count_ = capped(Wide{uniform_box_count_} * uniform_box_count_, qnum_out_of_line_mask);
   }
 }
 
@@ -101,29 +103,144 @@ auto ChargePacking::charge_count() const -> std::optional<Word>
   return count_;
 }
 
+auto ChargePacking::volume(Radius radius) const -> Word
+{
+  Word volume = 1;
+  for (auto const& axis : axes_)
+    volume = capped(Wide{volume} * axis.widths(radius).outer, qnum_out_of_line_mask);
+  return volume;
+}
+
+auto ChargePacking::shell(Word rank) const -> Radius
+{
+  if (rank < uniform_box_count_)
+  {
+    Word root;
+    if (axes_.size() == 3)
+    {
+      root = static_cast<Word>(std::cbrt(static_cast<double>(rank)));
+      auto cube = [](Word x) { return x * x * x; };
+      if (cube(root) > rank) --root;
+      else if (cube(root + 1) <= rank) ++root;
+    }
+    else
+    {
+      root = isqrt(rank);
+      if (axes_.size() == 4) root = isqrt(root);
+    }
+    return {(root + 1) / 2, axes_.front().denominator};
+  }
+
+  // The shell starts on at least one axis grid. Search distinct grids in their
+  // own integer steps so even relatively prime denominators need no common scale.
+  std::optional<Radius> first;
+  for (auto end : grid_ends_)
+  {
+    Word const last = std::min(end.numerator, rank);
+    if (last == 0) continue;
+    Word low = 1, high = 1;
+    while (high < last && this->volume({high, end.denominator}) <= rank)
+    {
+      low = high + 1;
+      high = std::min(2 * high, last);
+    }
+    if (high == last && this->volume({high, end.denominator}) <= rank) continue;
+    while (low < high)
+    {
+      Word const mid = low + (high - low) / 2;
+      if (this->volume({mid, end.denominator}) <= rank) low = mid + 1;
+      else high = mid;
+    }
+    Radius const candidate{low, end.denominator};
+    if (!first || candidate < *first) first = candidate;
+  }
+  return first.value();
+}
+
 auto ChargePacking::pack(std::span<Word const> codes) const -> Word
 {
-  if (codes.size() != factor_count_) throw std::invalid_argument("wrong number of factor codes for symmetry packing");
-  if (codes.empty()) return 0;
-  // Factor encoders establish their local ranges before calling the product packer.
-  Word rank = checked_rank(codes.front());
-  for (std::size_t i = 0; i < pairs_.size(); ++i)
-    rank = pairs_[i].pack(rank, checked_rank(codes[i + 1]));
-  return rank;
+  if (codes.size() != axes_.size()) throw std::invalid_argument("wrong number of factor codes for symmetry packing");
+  if (codes.size() <= 1) return codes.empty() ? 0 : checked_rank(codes.front());
+  Radius radius{0, axes_.front().denominator};
+  for (std::size_t i = 0; i < codes.size(); ++i)
+  {
+    // Component encoders already establish their local ranges. A tuple's
+    // rank is at least each of its local codes.
+    Radius const local{axes_[i].magnitude(checked_rank(codes[i])), axes_[i].denominator};
+    if (radius < local) radius = local;
+  }
+  if (radius.numerator == 0) return 0;
+
+  Word outer = 1, inner = 1;
+  Word rectangle_rank = 0, earlier_inner = 0;
+  for (std::size_t i = 0; i < codes.size(); ++i)
+  {
+    auto const widths = axes_[i].widths(radius);
+    Word const code = codes[i];
+    rectangle_rank = checked_rank(rectangle_rank + Wide{code} * outer);
+    Word const next_inner = checked_rank(Wide{inner} * widths.inner);
+    earlier_inner = code < widths.inner ? code * inner + earlier_inner : next_inner;
+    inner = next_inner;
+    outer = capped(Wide{outer} * widths.outer, qnum_out_of_line_mask);
+  }
+  // All inner tuples precede this shell. The rectangle rank already includes
+  // the inner tuples lexicographically before this tuple.
+  return checked_rank(Wide{rectangle_rank} + (inner - earlier_inner));
 }
 
 auto ChargePacking::unpack(Word rank) const -> std::vector<Word>
 {
   if (!this->contains(rank)) throw std::invalid_argument("charge code outside this symmetry");
-  std::vector<Word> codes(factor_count_);
-  if (codes.empty()) return codes;
-  for (std::size_t i = pairs_.size(); i-- > 0;)
+  std::vector<Word> codes(axes_.size());
+  if (rank == 0) return codes;
+  if (codes.size() == 1)
   {
-    auto const [prefix, local] = pairs_[i].unpack(rank);
-    codes[i + 1] = local;
-    rank = prefix;
+    codes.front() = rank;
+    return codes;
   }
-  codes[0] = rank;
+
+  auto const radius = this->shell(rank);
+  struct Prefix {
+      Word inner, outer, inner_width;
+  };
+  std::array<Prefix, 8> local;
+  std::vector<Prefix> extra;
+  if (codes.size() > local.size()) extra.resize(codes.size());
+  auto prefixes = extra.empty() ? std::span{local}.first(codes.size()) : std::span{extra};
+  Word inner = 1, outer = 1;
+  for (std::size_t i = 0; i < codes.size(); ++i)
+  {
+    auto const widths = axes_[i].widths(radius);
+    prefixes[i] = {inner, outer, widths.inner};
+    inner *= widths.inner; // The complete inner box fits before rank.
+    // Leave room to subtract an inline inner count from a saturated prefix.
+    outer = capped(Wide{outer} * widths.outer, word_max);
+  }
+
+  Word offset = rank - inner;
+  bool on_boundary = false;
+  for (std::size_t i = codes.size() - 1; i > 0; --i)
+  {
+    auto const& prefix = prefixes[i];
+    Word stride = prefix.outer, start = 0;
+    if (!on_boundary)
+    {
+      // An interior digit requires the lower coordinates to reach the shell.
+      // A boundary digit admits the entire lower rectangle.
+      Word const border = prefix.outer - prefix.inner;
+      Wide const split = Wide{prefix.inner_width} * border;
+      if (offset < split) stride = border;
+      else
+      {
+        offset -= static_cast<Word>(split);
+        start = prefix.inner_width;
+        on_boundary = true;
+      }
+    }
+    codes[i] = start + offset / stride;
+    offset %= stride;
+  }
+  codes.front() = offset + (on_boundary ? 0 : prefixes.front().inner_width);
   return codes;
 }
 } // namespace uni20::detail

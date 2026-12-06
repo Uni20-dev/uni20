@@ -86,7 +86,7 @@ namespace detail
 {
 template <> struct SymmetryFactorTraits<Parity>
 {
-    static constexpr auto charge_count() -> std::optional<std::uint64_t> { return 2; }
+    static constexpr auto packing_axis() -> ChargeAxis { return {2, ChargeSteps::nonnegative, 1}; }
 
     static constexpr auto type_name() -> std::string_view { return "Parity"; }
     static constexpr auto encode(Parity value) -> std::uint64_t { return value.value() == 1 ? 0 : 1; }

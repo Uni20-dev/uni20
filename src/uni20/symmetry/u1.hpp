@@ -128,7 +128,7 @@ namespace uni20::detail
 /// \brief Internal codec for the value-level `U1` type.
 template <> struct SymmetryFactorTraits<uni20::U1>
 {
-    static constexpr auto charge_count() -> std::optional<std::uint64_t> { return std::nullopt; }
+    static constexpr auto packing_axis() -> ChargeAxis { return {std::nullopt, ChargeSteps::signed_pairs, 2}; }
 
     /// \brief Return the canonical symmetry-factor type name.
     /// \return Canonical factor type string.

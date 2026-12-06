@@ -508,27 +508,44 @@ sector, so a finite product of `M` charges uses exactly the ranks `0, ..., M-1`.
 Single-factor codes retain the local encoding. Every result, including
 `dual(q)`, must fit the inline range of `2^63` ranks.
 
-Uni20 prefers **scaled max-norm (box) shells** for product charges. They give
-consecutive ranks in a deterministic order and cover a large range of charges
-on every axis. The box encoder is a prototype. The current `ChargePacking`
-implementation uses bounded Cantor pairing.
+Uni20 encodes product charges in **scaled max-norm (box) shells**. Changing
+from recursive Cantor pairing changes the raw codes of multi-factor charges,
+including products containing only U(1) factors.
 
 #### Scaled box shells
 
-Each symmetry type supplies a positive compile-time integer denominator
-`d_i`. An integer coordinate `n_i` in local charge steps represents
-`n_i / d_i` in charge units. Enumerate tuples by increasing largest absolute
-coordinate, `R = max_i (abs(n_i) / d_i)`, then by local codes from the last
-declared factor back to the first. For U(1), `n_i = 2q_i` and `d_i = 2`, so
-`+½` and `−½` enter the same shell, with local codes 1 and 2 respectively.
+Each factor type supplies a positive integer scale denominator `d`. A local
+magnitude of `m` steps represents a radius of `m/d` in charge units. The
+radius of a tuple is the largest of its component radii. Within a shell,
+compare the local codes starting with the **last declared factor** and working
+back to the first.
 
-The number of tuples through radius `R` is the product of the numbers of
-legal labels on each axis. A half-integer U(1) axis contributes
-`2 floor(2R) + 1` labels. For `Z(N)` this count is capped at `2N`.
-Successive boxes give the start and size of each shell. Encoding and decoding
-can therefore use integer arithmetic without building a radius-dependent
-table or synchronizing its growth. With mixed scales or finite bounds, the
-decoder can locate the shell by searching the monotone box counts.
+| Factor | Magnitudes in local-code order | Scale denominator |
+| --- | --- | ---: |
+| U(1) | 0, 1, 1, 2, 2, … | 2 |
+| Z(N) | 0, 1, 1, …, N−1, N−1, N | 2 |
+| Parity | 0 (even), 1 (odd) | 1 |
+
+For `Q:Z(3),P:Parity`, the twelve ranks have the following order. Cyclic
+charges use their signed representatives. The positive antipode occurs once
+for each parity.
+
+| Radius | Charges in code order | Codes |
+| ---: | --- | --- |
+| 0 | `(0,+)` | 0 |
+| ½ | `(+½,+), (−½,+)` | 1–2 |
+| 1 | `(+1,+), (−1,+), (0,−), (+½,−), (−½,−), (+1,−), (−1,−)` | 3–9 |
+| 3/2 | `(+3/2,+), (+3/2,−)` | 10–11 |
+
+The product of the axis widths counts all tuples through a given radius.
+A U(1) axis contributes `2 floor(2R) + 1` labels and a cyclic axis caps that
+width at `2N`. Encoding counts the strictly smaller box, then the tuples that
+precede the charge within its shell. Decoding finds the enclosing shell and
+recovers the local codes from the last factor back to the first. On two to
+four signed axes of equal scale, an integer-corrected root gives the shell
+directly until a finite bound clips the box. The general case searches box
+counts on each distinct scale. Both operations use immutable per-symmetry
+metadata. No table grows with radius.
 
 For four half-integer U(1) factors, a box of half-width `R` contains
 `(4R + 1)⁴` tuples when `R` is a multiple of ½. The largest complete box
@@ -556,6 +573,7 @@ every direction through radius **76.013**. For the particular tuple
 
 #### Bounded Cantor pairing
 
+The source retains bounded Cantor pairing as a tested reference encoding.
 To combine two local codes `x` and `y`, visit diagonals in increasing order of
 `x+y`. Within a diagonal visit smaller `y` first. Skip coordinates outside
 either factor’s charge count. For three or more factors, pair the rank of the
@@ -564,21 +582,7 @@ sort order and requires only the local codes and the factor counts. Each
 factor chooses its own local encoding. For example, total-spin labels could
 simply use `2j` for `j = 0, ½, 1, …`.
 
-For `Q:Z(3),P:Parity`, the cyclic factor has six local codes and parity has
-two. The diagonal lengths are 1, 2, 2, 2, 2, 2, 1. The table uses signed
-representatives for the cyclic charges.
-
-| Local code sum | Charges in code order | Codes |
-| --- | --- | --- |
-| 0 | `(0,+)` | 0 |
-| 1 | `(+½,+), (0,−)` | 1–2 |
-| 2 | `(−½,+), (+½,−)` | 3–4 |
-| 3 | `(+1,+), (−½,−)` | 5–6 |
-| 4 | `(−1,+), (+1,−)` | 7–8 |
-| 5 | `(3/2,+), (−1,−)` | 9–10 |
-| 6 | `(3/2,−)` | 11 |
-
-Products of unbounded factors retain the original recursive Cantor codes
+Under this alternative, products of unbounded factors retain the original recursive Cantor codes
 exactly. Bounded factors close gaps in that enumeration. The lengths of
 successive diagonals in a rectangle increase, plateau, and decrease. This
 gives a direct formula for each pairing and its inverse, with fixed work per
@@ -586,16 +590,14 @@ additional factor and no radius-dependent table.
 
 #### Measured encoding costs
 
-The three encoders processed the same 20,000 four-U(1) tuples with local codes
+The encoders processed the same 20,000 four-U(1) tuples with local codes
 from 0 through 100. The table gives median times on one Intel Alder Lake core
-with GCC 13 at `-O2`. Decode includes allocating the result vector. The box
-prototype specializes four factors, and the Euclidean prototype starts with
-its count table populated.
+with GCC 13 at `-O2`. Decode includes allocating the result vector. The Euclidean prototype starts with its count table populated.
 
 | Encoding | Encode | Decode |
 | --- | ---: | ---: |
 | Bounded Cantor | 6 ns | 27 ns |
-| Scaled box shells | 15 ns | 31 ns |
+| Scaled box shells (current encoder) | 26 ns | 44 ns |
 | Scaled Euclidean shells | 65 ns | 163 ns |
 
 ## Coercion by Named Components
