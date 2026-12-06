@@ -10,9 +10,12 @@
 
 #include <uni20/symmetry/symmetry.hpp>
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <initializer_list>
 #include <stdexcept>
@@ -455,31 +458,79 @@ inline auto operator+(QNum const& lhs, QNum const& rhs) -> QNum
   return QNum(lhs.symmetry(), impl->pack(out_codes));
 }
 
-/// \brief Format a quantum number as comma-separated named components.
-/// \param q Quantum number to format.
-/// \return Human-readable string form.
-inline auto to_string(QNum const& q) -> std::string
+namespace detail
 {
-  auto const* impl = q.sym_;
-  auto const codes = impl->unpack(q.code_);
+enum class factor_heading
+{
+  labels,
+  types,
+  both,
+  values
+};
+
+/// \brief Join complete factor labels into a sector and apply the requested headings.
+inline auto format_sector(QNum const& q, factor_heading heading, label_notation notation) -> std::string
+{
+  auto const* impl = q.symmetry().impl();
+  auto const codes = impl->unpack(q.raw_code());
+  if (codes.empty()) return "()";
   std::string result;
   for (std::size_t i = 0; i < codes.size(); ++i)
   {
-    if (!result.empty())
-    {
-      result += ',';
-    }
-    result += impl->factors()[i].name;
-    result += '=';
-    result += impl->factors()[i].factor->format_code(codes[i]);
+    auto const& spec = impl->factors()[i];
+    if (i != 0) result += ',';
+    if (heading == factor_heading::labels || heading == factor_heading::both) result += spec.name;
+    if (heading == factor_heading::both) result += ':';
+    if (heading == factor_heading::types || heading == factor_heading::both) result += spec.factor->type_name();
+    if (heading != factor_heading::values) result += '=';
+    result += spec.factor->format_code(codes[i], notation);
   }
   return result;
 }
 
+/// \brief Parse sector headings, then shared factor notation, then string field layout.
+template <class StringFormatter> struct sector_formatter : label_formatter<StringFormatter>
+{
+    template <class ParseContext> constexpr auto parse(ParseContext& ctx)
+    {
+      if (take_label_option(ctx, "values"))
+        heading_ = factor_heading::values;
+      else if (take_label_option(ctx, "types"))
+        heading_ = factor_heading::types;
+      else if (take_label_option(ctx, "both"))
+        heading_ = factor_heading::both;
+      else if (take_label_option(ctx, "labels"))
+        heading_ = factor_heading::labels;
+      return label_formatter<StringFormatter>::parse(ctx);
+    }
+
+    template <class FormatContext> auto format(QNum const& q, FormatContext& ctx) const
+    {
+      return StringFormatter::format(format_sector(q, heading_, this->notation_), ctx);
+    }
+
+  private:
+    factor_heading heading_ = factor_heading::labels;
+};
+} // namespace detail
+
+/// \brief Format a quantum number as comma-separated named factors.
+inline auto to_string(QNum const& q) -> std::string
+{
+  return detail::format_sector(q, detail::factor_heading::labels, label_notation::decimal);
+}
+
 } // namespace uni20
+
+/// \brief Format a sector with shared heading and notation options.
+template <> struct fmt::formatter<uni20::QNum> : uni20::detail::sector_formatter<fmt::formatter<std::string_view>>
+{};
 
 namespace std
 {
+template <> struct formatter<uni20::QNum, char> : uni20::detail::sector_formatter<formatter<std::string_view>>
+{};
+
 template <> struct hash<uni20::QNum>
 {
     /// \brief Hash a packed quantum number by its symmetry context and raw code.

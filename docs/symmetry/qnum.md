@@ -216,6 +216,36 @@ Implemented operations:
 
 Missing component assignments in `make_qnum(...)` default to the identity.
 
+#### Formatting charge labels
+
+`fmt::format` and `std::format` accept the same narrow-character format
+strings for a U(1) charge, a cyclic charge, and a `half_int`. For example,
+a `Z(3)` residue of five halves prints as `2.5` with `{}`, `5/2` with
+`{:r}`, and `2½` with `{:p}`. The decimal form is convenient for plotting.
+See [scalar formatting](../tensor/scalar_policy.md#scalar-formatting) for
+alignment examples.
+
+For a whole sector, choose which identifiers to display for every factor.
+For the specification `N:U(1),Q:Z(3)`, these formats produce the following
+labels for the same pair of charges.
+
+| Format | Output |
+| --- | --- |
+| `{}` or `{:labels}` | `N=-1.5,Q=0.5` |
+| `{:types}` | `U(1)=-1.5,Z(3)=0.5` |
+| `{:both}` | `N:U(1)=-1.5,Q:Z(3)=0.5` |
+| `{:values}` | `-1.5,0.5` |
+| `{:both:r}` | `N:U(1)=-3/2,Q:Z(3)=1/2` |
+| `{:values:p}` | `−1½,½` |
+
+The heading choice, notation (`r` or `p`), and ordinary string field options
+are optional and appear in that order, separated by colons. Each factor renders
+its complete label using the shared notation. A typed factor can customize
+`format_label(value, notation)` or supply a fixed spelling through `to_string(value)`.
+A compound spelling such as `1;2` stays together in either case.
+Width and alignment apply once to the complete sector, so `{:values:p:>16}`
+places both charges in one right-aligned field.
+
 ### QNumList
 
 `QNumList` is a mutable ordered quantum-number container with one important

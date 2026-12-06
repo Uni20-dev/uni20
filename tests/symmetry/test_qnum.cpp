@@ -1,8 +1,10 @@
 #include <uni20/symmetry/qnum.hpp>
 
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <format>
 #include <stdexcept>
 
 using namespace uni20;
@@ -171,4 +173,20 @@ TEST(QNumListTest, ClearPreservesTypedEmptyList)
   EXPECT_EQ(list.symmetry(), sym);
   list.push_back(make_qnum(sym, {{"N", -1}}));
   EXPECT_EQ(u1_component(list[0], "N"), U1{-1});
+}
+
+TEST(QNumTest, FormatsNamedSectorAsOneField)
+{
+  auto const q = make_qnum(Symmetry{"N:U(1),Q:Z(3)"}, {{"N", U1{-1.5}}, {"Q", Z(3)(half_int{0.5})}});
+  EXPECT_EQ(fmt::format("{}", q), "N=-1.5,Q=0.5");
+  EXPECT_EQ(fmt::format("{:labels:r}", q), "N=-3/2,Q=1/2");
+  EXPECT_EQ(fmt::format("{:types}", q), "U(1)=-1.5,Z(3)=0.5");
+  EXPECT_EQ(std::format("{:both:r}", q), "N:U(1)=-3/2,Q:Z(3)=1/2");
+  EXPECT_EQ(std::format("{:p}", q), "N=−1½,Q=½");
+  EXPECT_EQ(fmt::format("{:values:p:>8}", q), "   −1½,½");
+  EXPECT_EQ(fmt::format("{:values}", q), "-1.5,0.5");
+  EXPECT_EQ(fmt::format("{:values:r:>{}}", q, 10), "  -3/2,1/2");
+  EXPECT_THROW((void)fmt::format(fmt::runtime("{:both:unknown}"), q), fmt::format_error);
+  EXPECT_EQ(std::format("{:>14}", q), "  N=-1.5,Q=0.5");
+  EXPECT_THROW((void)fmt::format("{}", QNum{}), std::logic_error);
 }
