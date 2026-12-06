@@ -6,6 +6,7 @@
 #pragma once
 
 #include <uni20/common/trace.hpp>
+#include <uni20/symmetry/parity.hpp>
 #include <uni20/symmetry/u1.hpp>
 #include <uni20/symmetry/zn.hpp>
 
@@ -31,10 +32,13 @@ inline constexpr std::uint64_t qnum_out_of_line_mask = std::uint64_t{1} << 63;
 /// \brief Largest `QNum` code that can be stored directly in the tagged payload.
 inline constexpr std::uint64_t qnum_inline_code_max = qnum_out_of_line_mask - 1;
 
-/// \brief Register the built-in symmetry factors: `U(1)` and the family `Z(N)`.
+/// \brief Register the built-in U(1), parity, and cyclic symmetry factors.
 inline void register_builtin_symmetry_factors()
 {
   static_cast<void>(u1_factor());
+  static auto const* const parity = new SymmetryFactor<Parity>;
+  static auto const* const registered_parity = register_symmetry_factor(parity);
+  static_cast<void>(registered_parity);
   static auto const families_registered = (register_symmetry_factor_family(&zn_factor_family), true);
   static_cast<void>(families_registered);
 }
@@ -49,7 +53,7 @@ struct SymmetryFactorSpec
 /// \brief Internal canonicalized description of a direct-product symmetry.
 ///
 /// \internal
-/// The implementation supports named `U(1)` and `Z(N)` factors. Canonicalization is
+/// The implementation supports named `U(1)`, `Parity`, and `Z(N)` factors. Canonicalization is
 /// process-local and retains the intern map and its `SymmetryImpl` instances for
 /// the lifetime of the process.
 /// \endinternal

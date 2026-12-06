@@ -22,6 +22,7 @@ The implemented layer contains:
 - `Space` and `SymmetrySpace` describe their common contracts.
 - `Domain<...>` and `Codomain<...>` are ordered morphism-boundary values.
 - `U1` is the value-level quantum-number type of a U(1) factor.
+- `Parity` represents the even and odd characters of ordinary bosonic parity.
 - `ZN` is the value-level quantum-number type of a cyclic factor `Z(N)` of any
   order: integer and half-integer charges taken modulo N.
 
@@ -33,6 +34,7 @@ The relevant headers are:
 - `src/uni20/symmetry/irregular_space.hpp`
 - `src/uni20/symmetry/local_space.hpp`
 - `src/uni20/symmetry/morphism_boundary.hpp`
+- `src/uni20/symmetry/parity.hpp`
 - `src/uni20/symmetry/qnum_space.hpp`
 - `src/uni20/symmetry/space.hpp`
 - `src/uni20/symmetry/symmetry.hpp`
@@ -52,7 +54,7 @@ using namespace uni20;
 Symmetry particle{"N:U(1)"};
 Symmetry full{"N:U(1),Sz:U(1)"};
 Symmetry clock{"Q:Z(3)"};
-Symmetry mixed{"N:U(1),P:Z(2)"};
+Symmetry mixed{"N:U(1),P:Parity"};
 ```
 
 For a `Symmetry`, `fmt::format("{}", sym)`, `std::format("{:types}", sym)`,
@@ -133,7 +135,7 @@ space or leading zero:
 
 ```cpp
 Symmetry clock{"Q:Z(3)"};
-Symmetry parity{"P:Z(2)"};
+Symmetry twofold{"Q:Z(2)"};
 ```
 
 `ZN` is the value-level irrep type for one `Z(N)` factor. A value carries the
@@ -188,6 +190,33 @@ as `Z(03)` or `Z(-3)` are refused.
 Restricting a U(1) charge to a cyclic subgroup is not part of `coerce`; see
 "Coercion by Named Components".
 
+### Parity
+
+`Parity{+1}` is the even charge and `Parity{-1}` is the odd charge.
+`Parity{}` is even. Both charges are self-dual and have degree and quantum
+dimension one. Fusion multiplies their characters, so two odd charges fuse to
+even. Exchanging two odd tensor legs preserves their amplitude. The local
+codes are 0 for even and 1 for odd, so even sorts first in a single-factor space.
+
+```cpp
+Symmetry sym{"N:U(1),P:Parity"};
+auto q = make_qnum(sym, {{"N", U1{0.5}}, {"P", Parity{-1}}});
+auto p = parity_component(q, "P");    // Parity{-1}
+auto square = p + p;                  // Parity{+1}
+```
+
+`fmt::format` and `std::format` accept these spellings for a parity charge.
+
+| Format | Even | Odd |
+| --- | --- | --- |
+| `{}` or `{:r}` | `1` | `-1` |
+| `{:+}` | `+1` | `-1` |
+| `{:p}` | `+` | `-` |
+
+For a whole quantum number, `fmt::format("{:p}", q)` gives `N=½,P=-`.
+For a numeric parity column with an explicit positive sign, format the
+individual charge, for example `fmt::format("{:+}", parity_component(q, "P"))`.
+
 ### QNum
 
 `QNum` is the packed irrep label used by the tensor code:
@@ -198,8 +227,8 @@ QNum q = make_qnum(sym, {{"N", U1{1}}, {"Sz", U1{half_int{0.5}}}});
 ```
 
 Each named component takes a value of its own factor type: a `U1` value, or an
-integer that converts to one, for a U(1) component, and a `ZN` value of the same
-order for a `Z(N)` component.
+integer that converts to one, for a U(1) component, a `ZN` value of the same
+order for a `Z(N)` component, or an explicit `Parity{+1}` or `Parity{-1}` for parity.
 
 Implemented operations:
 
@@ -213,8 +242,8 @@ Implemented operations:
 - `degree(q)`
 - `to_string(q)` producing comma-separated named components such as
   `N=1,Sz=0.5`
-- `u1_component(q, "N")` for a U(1) component and `zn_component(q, "Q")` for a
-  `Z(N)` component
+- `u1_component(q, "N")`, `zn_component(q, "Q")`, and `parity_component(q, "P")`
+  to read a named charge of the corresponding factor
 - `coerce(q, target_symmetry)` for named-component coercion
 - `operator+` as the unique-fusion shortcut for currently implemented abelian
   factors
@@ -470,8 +499,7 @@ onto a `Z(4)` component, or a `U(1)` component onto a `Z(N)` component, throws
 
 ## Near-Term Extension Points
 
-The current code is deliberately Abelian-first: `U(1)` and `Z(N)`. The intended
-growth path is:
+The built-in Abelian factors are `U(1)`, `Z(N)`, and `Parity`.
 
 ### Additional factor types
 
