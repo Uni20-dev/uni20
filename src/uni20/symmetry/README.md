@@ -7,6 +7,9 @@ the mathematical problem and is treated as a correctness bug.
 ## Contents
 
 - `qnum.hpp`: quantum-number value types.
+- `charge_packing.hpp` and `charge_packing.cpp` provide finite charge counts and
+  consecutive product codes ordered by scaled box shells. The bounded Cantor
+  implementation is retained for comparison. See [Encoding and Ordering](../../../docs/symmetry/qnum.md#encoding-and-ordering).
 - `block_sector.hpp`: shared `(QNum, dimension)` block records.
 - `space.hpp`: common `Space` and `SymmetrySpace` concepts.
 - `dual_space.hpp`: generic `Dual<S>` basis adaptor and `DualSpace` concept.
