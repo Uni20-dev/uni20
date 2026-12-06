@@ -87,7 +87,7 @@ TEST(TerminalUtilsTest, ToggleUsesDefaultForUnknownToken)
   EXPECT_FALSE(terminal::toggle("maybe", false));
 }
 
-TEST(TerminalUtilsTest, ColumnsUsesConfiguredFallbackForRedirectedFile)
+TEST(TerminalUtilsTest, ColumnsLeavesRedirectedFileUnbounded)
 {
   EnvVarGuard columns("COLUMNS");
   columns.unset();
@@ -95,12 +95,12 @@ TEST(TerminalUtilsTest, ColumnsUsesConfiguredFallbackForRedirectedFile)
   ASSERT_NE(file, nullptr);
 
   EXPECT_FALSE(terminal::is_a_terminal(file));
-  EXPECT_EQ(terminal::columns(file), UNI20_FALLBACK_TERMINAL_WIDTH);
+  EXPECT_EQ(terminal::columns(file), 0);
 
   std::fclose(file);
 }
 
-TEST(TerminalUtilsTest, ColumnsEnvironmentOverridesRedirectedFileFallback)
+TEST(TerminalUtilsTest, ColumnsEnvironmentSetsRedirectedFileWidth)
 {
   EnvVarGuard columns("COLUMNS", "137");
   std::FILE* const file = std::tmpfile();
@@ -117,7 +117,7 @@ TEST(TerminalUtilsTest, ColumnsRejectsMalformedEnvironmentOverride)
   std::FILE* const file = std::tmpfile();
   ASSERT_NE(file, nullptr);
 
-  EXPECT_EQ(terminal::columns(file), UNI20_FALLBACK_TERMINAL_WIDTH);
+  EXPECT_EQ(terminal::columns(file), 0);
 
   std::fclose(file);
 }

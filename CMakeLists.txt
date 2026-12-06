@@ -148,7 +148,7 @@ option(UNI20_ENABLE_COVERAGE      "Enable code coverage instrumentation" OFF)
 option(UNI20_DEBUG_ASYNC_TASKS    "Enable AsyncTask debug instrumentation" ${_uni20_debug_default})
 option(UNI20_DOCS_WEB             "Enable web-oriented Doxygen configuration for deployment" OFF)
 set(UNI20_FALLBACK_TERMINAL_WIDTH 132 CACHE STRING
-    "Terminal width used when COLUMNS and operating-system terminal detection are unavailable")
+    "Width used for a terminal that does not report its size when COLUMNS is unset")
 if(NOT UNI20_FALLBACK_TERMINAL_WIDTH MATCHES "^[1-9][0-9]*$")
   message(FATAL_ERROR "UNI20_FALLBACK_TERMINAL_WIDTH must be a positive integer")
 endif()
