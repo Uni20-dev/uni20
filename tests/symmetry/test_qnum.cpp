@@ -1,9 +1,15 @@
 #include <uni20/symmetry/qnum.hpp>
+#include <uni20/symmetry/qnum_presentation.hpp>
 
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
+#include <format>
 #include <stdexcept>
+#include <utility>
 
 using namespace uni20;
 
@@ -171,4 +177,109 @@ TEST(QNumListTest, ClearPreservesTypedEmptyList)
   EXPECT_EQ(list.symmetry(), sym);
   list.push_back(make_qnum(sym, {{"N", -1}}));
   EXPECT_EQ(u1_component(list[0], "N"), U1{-1});
+}
+
+TEST(QNumTest, FormatsNumericalRangeAndTupleElementsWithoutQuotes)
+{
+  std::array const halves{half_int{-0.5}, half_int{2}};
+  std::pair const charges{U1{-1.5}, Z(3)(half_int{0.5})};
+  EXPECT_EQ(fmt::format("{}", halves), "[-0.5, 2]");
+  EXPECT_EQ(fmt::format("{::r}", halves), "[-1/2, 2]");
+  EXPECT_EQ(fmt::format("{}", charges), "(-1.5, 0.5)");
+  Symmetry const sym{"N:U(1),Q:Z(3)"};
+  std::pair const labels{sym, QNum::identity(sym)};
+  EXPECT_EQ(fmt::format("{}", labels), R"labels(("N:U(1),Q:Z(3)", "N=0,Q=0"))labels");
+  std::array const sectors{QNum::identity(sym), make_qnum(sym, {{"N", 1}, {"Q", Z(3)(2)}})};
+  EXPECT_EQ(fmt::format("{::}", sectors), "[N=0,Q=0, N=1,Q=2]");
+#if defined(__cpp_lib_format_ranges) && __cpp_lib_format_ranges >= 202207L
+  EXPECT_EQ(std::format("{}", halves), "[-0.5, 2]");
+  EXPECT_EQ(std::format("{::r}", halves), "[-1/2, 2]");
+  EXPECT_EQ(std::format("{}", charges), "(-1.5, 0.5)");
+  EXPECT_EQ(std::format("{}", labels), R"labels(("N:U(1),Q:Z(3)", "N=0,Q=0"))labels");
+  EXPECT_EQ(std::format("{::}", sectors), "[N=0,Q=0, N=1,Q=2]");
+#endif
+}
+
+TEST(QNumTest, FormatsNamedSectorAsOneField)
+{
+  auto const q = make_qnum(Symmetry{"N:U(1),Q:Z(3)"}, {{"N", U1{-1.5}}, {"Q", Z(3)(half_int{0.5})}});
+  EXPECT_EQ(fmt::format("{}", q), "N=-1.5,Q=0.5");
+  EXPECT_EQ(std::format("{:labels}", q), to_string(q));
+  EXPECT_EQ(fmt::format("{:labels:r}", q), "N=-3/2,Q=1/2");
+  EXPECT_EQ(fmt::format("{:types}", q), "N:U(1)=-1.5,Q:Z(3)=0.5");
+  EXPECT_EQ(std::format("{:types:r}", q), "N:U(1)=-3/2,Q:Z(3)=1/2");
+  EXPECT_EQ(std::format("{:p}", q), "N=−1½,Q=½");
+  EXPECT_EQ(fmt::format("{:values:p:>8}", q), "   −1½,½");
+  EXPECT_EQ(fmt::format("{:values}", q), "-1.5,0.5");
+  EXPECT_EQ(fmt::format("{:values:r:>{}}", q, 10), "  -3/2,1/2");
+  EXPECT_THROW((void)fmt::format(fmt::runtime("{:types:unknown}"), q), fmt::format_error);
+  EXPECT_THROW((void)std::vformat("{:both}", std::make_format_args(q)), std::format_error);
+  EXPECT_EQ(std::format("{:>14}", q), "  N=-1.5,Q=0.5");
+  EXPECT_THROW((void)fmt::format("{}", QNum{}), std::logic_error);
+}
+
+TEST(SymmetryTest, FormatsCanonicalSpecificationOrFactorLabels)
+{
+  Symmetry const sym{" N : U(1) , Q : Z(3) "};
+  EXPECT_EQ(fmt::format("{}", sym), "N:U(1),Q:Z(3)");
+  EXPECT_EQ(std::format("{}", sym), to_string(sym));
+  EXPECT_EQ(fmt::format("{:types}", sym), to_string(sym));
+  EXPECT_EQ(Symmetry::parse(std::format("{:types}", sym)), sym);
+  EXPECT_EQ(std::format("{:labels}", sym), "N,Q");
+  EXPECT_EQ(fmt::format("{:labels:>{}}", sym, 6), "   N,Q");
+  EXPECT_EQ(std::format("{:>15}", sym), "  N:U(1),Q:Z(3)");
+  EXPECT_THROW((void)fmt::format(fmt::runtime("{:both}"), sym), fmt::format_error);
+  EXPECT_THROW((void)std::vformat("{:values}", std::make_format_args(sym)), std::format_error);
+  EXPECT_THROW((void)fmt::format("{}", Symmetry{}), std::logic_error);
+}
+
+TEST(QNumPresentation, RendersTheSameReportUsingTheDestinationCharsetAndWidths)
+{
+  namespace p = uni20::presentation;
+  p::report_builder report;
+  auto& table = report.table("Sectors").column("charge", p::table_alignment::right).column("id");
+  {
+    Symmetry const sym{"S:U(1),Q:Z(3)"};
+    auto const q = make_qnum(sym, {{"S", U1{-1.5}}, {"Q", Z(3)(half_int{2.5})}});
+    table.row(p::pretty_charge(q, factor_heading::values), "a")
+        .row(p::pretty_charge(QNum::identity(sym), factor_heading::values), "b");
+  }
+
+  // Literal cells independently establish the expected widths and padding for each destination.
+  auto expected = [](std::string_view charges, p::output_policy const& policy) {
+    p::report_builder reference;
+    reference.table("Sectors").column("charge", p::table_alignment::right).column("id")
+        .row(charges, "a").row("0,0", "b");
+    return p::render_plain(reference, policy);
+  };
+  for (auto charset : {p::text_charset::ascii_replace, p::text_charset::ascii_escape, p::text_charset::utf8})
+  {
+    auto policy = p::plain_policy();
+    policy.charset = charset;
+    policy.glyphs = p::glyph_set::ascii;
+    for (auto width : {p::ambiguous_width::narrow, p::ambiguous_width::wide})
+    {
+      policy.ambiguous = width;
+      auto const charges = charset == p::text_charset::utf8 ? "−1½,2½" : "-3/2,5/2";
+      EXPECT_EQ(p::render_plain(report, policy), expected(charges, policy));
+    }
+  }
+}
+
+TEST(QNumPresentation, PreservesHeadingsAndDefaultDecimalCells)
+{
+  namespace p = uni20::presentation;
+  auto const q = make_qnum(Symmetry{"Sz:U(1)"}, {{"Sz", U1{-1.5}}});
+  p::report_builder report;
+  report.table("Sector")
+      .column("default").column("labels").column("types")
+      .row(q, p::pretty_charge(q), p::pretty_charge(q, factor_heading::types));
+
+  auto check = [&](p::output_policy const& policy, std::string_view labels, std::string_view types) {
+    p::report_builder reference;
+    reference.table("Sector").column("default").column("labels").column("types").row("Sz=-1.5", labels, types);
+    EXPECT_EQ(p::render_plain(report, policy), p::render_plain(reference, policy));
+  };
+  check(p::plain_policy(), "Sz=−1½", "Sz:U(1)=−1½");
+  check(p::strict_ascii_policy(), "Sz=-3/2", "Sz:U(1)=-3/2");
 }

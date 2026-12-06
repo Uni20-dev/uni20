@@ -198,6 +198,9 @@ inline constexpr auto operator-(ZN lhs, ZN rhs) -> ZN { return lhs + dual(rhs); 
 /// \return Decimal half-integer string of the residue.
 inline auto to_string(ZN value) -> std::string { return uni20::to_string(value.value()); }
 
+/// \brief Apply the half-integer format specifiers to the charge value.
+inline auto format_as(ZN value) -> half_int { return value.value(); }
+
 /// \brief Stream a cyclic irrep as its residue in decimal half-integer form.
 /// \param out Output stream.
 /// \param value Cyclic irrep to stream.
@@ -291,9 +294,9 @@ class ZnFactor final : public SymmetryFactorBase {
     /// \brief Format a packed factor-local irrep code.
     /// \param code Packed factor-local code.
     /// \return The residue in decimal half-integer form.
-    auto format_code(std::uint64_t code) const -> std::string override
+    auto format_code(std::uint64_t code, label_notation notation) const -> std::string override
     {
-      return uni20::to_string(this->charge(this->twice(code)));
+      return uni20::format_label(this->charge(this->twice(code)), notation);
     }
 
   private:
@@ -379,13 +382,11 @@ inline auto zn_factor_family(std::string_view type_name) -> SymmetryFactorBase c
 
 } // namespace uni20::detail
 
-template <typename CharT> struct std::formatter<uni20::ZN, CharT>
+template <typename CharT> struct std::formatter<uni20::ZN, CharT> : std::formatter<uni20::half_int, CharT>
 {
-    constexpr auto parse(std::basic_format_parse_context<CharT>& ctx) { return ctx.begin(); }
-
     template <typename FormatContext> auto format(uni20::ZN const& value, FormatContext& ctx) const
     {
-      return std::format_to(ctx.out(), "{}", uni20::to_string(value));
+      return std::formatter<uni20::half_int, CharT>::format(value.value(), ctx);
     }
 };
 

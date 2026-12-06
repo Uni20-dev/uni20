@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include <uni20/common/label_format.hpp>
+
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -47,8 +49,10 @@ class SymmetryFactorBase {
 
     /// \brief Format a packed factor-local irrep code.
     /// \param code Packed factor-local code.
-    /// \return Human-readable string form.
-    virtual auto format_code(std::uint64_t code) const -> std::string = 0;
+    /// \param notation Shared presentation for numerical parts of this factor's label.
+    /// \return Complete factor-local label.
+    virtual auto format_code(std::uint64_t code,
+                             label_notation notation = label_notation::decimal) const -> std::string = 0;
 };
 
 /// \brief Traits that teach `SymmetryFactor<T>` how to encode and decode one concrete factor type.
@@ -102,8 +106,16 @@ template <typename Q> class SymmetryFactor final : public SymmetryFactorBase {
 
     /// \brief Format a packed factor-local irrep code.
     /// \param code Packed factor-local code.
-    /// \return Human-readable string form.
-    auto format_code(std::uint64_t code) const -> std::string override { return to_string(this->decode(code)); }
+    /// \param notation Shared presentation for numerical parts of this factor's label.
+    /// \return Complete factor-local label.
+    auto format_code(std::uint64_t code, label_notation notation) const -> std::string override
+    {
+      auto const value = this->decode(code);
+      if constexpr (requires { format_label(value, notation); })
+        return format_label(value, notation);
+      else
+        return to_string(value);
+    }
 };
 
 /// \brief Return the process-local symmetry factor registry.

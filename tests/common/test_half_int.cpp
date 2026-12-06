@@ -38,6 +38,26 @@ template <typename T> class HalfIntParsing : public ::testing::Test {};
 using ParserStorage = ::testing::Types<std::int8_t, std::int64_t>;
 TYPED_TEST_SUITE(HalfIntParsing, ParserStorage);
 
+TYPED_TEST(HalfIntParsing, FormatsDecimalFractionAndUnicodeExactly)
+{
+  using T = TypeParam;
+  auto const negative = uni20::from_twice(T{-3});
+  EXPECT_EQ(fmt::format("{}", negative), "-1.5");
+  EXPECT_EQ(fmt::format("{:r}", negative), "-3/2");
+  EXPECT_EQ(fmt::format("{:p}", negative), "−1½");
+  EXPECT_EQ(std::format("{:r:>6}", negative), "  -3/2");
+  EXPECT_EQ(fmt::format("{:p:>5}", negative), "  −1½");
+  EXPECT_EQ(fmt::format("{:p}", uni20::from_twice(T{-1})), "−½");
+  EXPECT_EQ(std::format("{:p}", uni20::from_twice(T{1})), "½");
+  EXPECT_EQ(fmt::format("{:r}", uni20::from_twice(T{-4})), "-2");
+  EXPECT_EQ(fmt::format("{:p}", uni20::from_twice(T{0})), "0");
+  EXPECT_EQ(fmt::format("{:r>5}", uni20::from_twice(T{1})), "rr0.5");
+  auto const largest = std::numeric_limits<T>::max();
+  auto const smallest = std::numeric_limits<T>::lowest();
+  EXPECT_EQ(fmt::format("{:r}", uni20::from_twice(largest)), std::to_string(largest) + "/2");
+  EXPECT_EQ(std::format("{:p}", uni20::from_twice(smallest)), "−" + std::to_string(-(smallest / 2)));
+}
+
 TYPED_TEST(HalfIntParsing, NumericLimitsDescribeExactHalfIntegerRange)
 {
   using T = TypeParam;

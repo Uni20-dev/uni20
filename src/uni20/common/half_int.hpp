@@ -5,8 +5,11 @@
 
 #pragma once
 
+#include <uni20/common/label_format.hpp>
 #include <uni20/common/trace.hpp>
 #include <uni20/core/numeric_limits.hpp>
+
+#include <fmt/format.h>
 
 #include <charconv>
 #include <cmath>
@@ -486,6 +489,19 @@ template <std::signed_integral T> inline auto to_string(basic_half_int<T> value)
   return fractional;
 }
 
+/// \brief Render a half-integer exactly in the selected notation.
+template <std::signed_integral T> auto format_label(basic_half_int<T> value, label_notation notation) -> std::string
+{
+  if (notation == label_notation::decimal) return to_string(value);
+  if (notation == label_notation::fraction) return to_string_fraction(value);
+
+  auto const whole = value.twice() / 2;
+  std::string result = value.twice() < 0 ? "−" : "";
+  if (whole != 0 || value.is_integral()) result += std::to_string(whole < 0 ? -whole : whole);
+  if (!value.is_integral()) result += "½";
+  return result;
+}
+
 /// \brief Return `(-1)^x` for an integral exponent.
 /// \tparam T Integral exponent type.
 /// \param value Integral exponent.
@@ -554,6 +570,15 @@ template <std::signed_integral T, typename CharT> struct std::formatter<uni20::b
       return std::format_to(ctx.out(), "{}", uni20::to_string(value));
     }
 };
+
+/// \brief Format exact half-integers with decimal, fractional, or Unicode notation.
+template <std::signed_integral T>
+struct fmt::formatter<uni20::basic_half_int<T>> : uni20::detail::label_formatter<fmt::formatter<std::string_view>>
+{};
+
+template <std::signed_integral T>
+struct std::formatter<uni20::basic_half_int<T>, char> : uni20::detail::label_formatter<std::formatter<std::string_view>>
+{};
 
 template <std::signed_integral T> struct std::hash<uni20::basic_half_int<T>>
 {

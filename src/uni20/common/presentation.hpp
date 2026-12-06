@@ -201,6 +201,13 @@ struct styled_text_span
 {
     std::string text;
     terminal::TerminalStyle style;
+    std::optional<std::string> ascii_fallback = std::nullopt;
+
+    /// \brief Select the spelling before charset conversion and column layout.
+    [[nodiscard]] std::string const& spelling(text_charset charset) const noexcept
+    {
+      return charset != text_charset::utf8 && ascii_fallback ? *ascii_fallback : text;
+    }
 };
 
 /// \brief A semantic glyph token carrying style metadata but no rendered spelling.
@@ -220,6 +227,11 @@ class styled_text {
     /// \param style Style metadata associated with the span.
     /// \return Reference to this object for chaining.
     styled_text& append(std::string_view text, terminal::TerminalStyle style = {});
+
+    /// \brief Append two spellings of the same value. Both ASCII policies select the fallback.
+    /// \details The span owns both strings. The renderer applies its ordinary charset conversion
+    ///          to the selected spelling, including any user-supplied names it contains.
+    styled_text& append_with_ascii_fallback(std::string text, std::string fallback, terminal::TerminalStyle style = {});
 
     /// \brief Append a semantic glyph token.
     /// \param glyph Semantic glyph to render according to policy.
