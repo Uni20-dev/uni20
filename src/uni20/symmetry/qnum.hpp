@@ -28,9 +28,9 @@
 namespace uni20
 {
 
-/// \brief Value of one named component in `make_qnum`: a `U1` charge or a `ZN` charge.
+/// \brief Value of one named component in `make_qnum`: a `U1`, `ZN`, or `Parity` charge.
 /// \details An integer converts to a `U1` charge, so `{"N", 1}` names a U(1) value.
-using QNumComponentValue = std::variant<U1, ZN>;
+using QNumComponentValue = std::variant<U1, ZN, Parity>;
 
 /// \brief One irrep label together with the symmetry context needed to interpret it.
 /// \details `QNum` is the packed runtime label used by the tensor code. See `docs/symmetry/qnum.md`.
@@ -88,8 +88,6 @@ class QNum {
     friend auto to_string(QNum const&) -> std::string;
     friend auto make_qnum(Symmetry, std::initializer_list<std::pair<std::string_view, QNumComponentValue>>) -> QNum;
     friend auto coerce(QNum const&, Symmetry) -> QNum;
-    friend auto u1_component(QNum const&, std::string_view) -> U1;
-    friend auto zn_component(QNum const&, std::string_view) -> ZN;
     friend auto operator+(QNum const&, QNum const&) -> QNum;
 
     /// \brief Throw if this quantum number is invalid.
@@ -218,18 +216,12 @@ namespace detail
                               " value");
 }
 
-/// \brief Encode a `U1` value for a named component.
-/// \throws std::invalid_argument If the component is not a U(1) factor.
-/// \param component Named factor of the symmetry.
-/// \param value U(1) charge.
-/// \return Packed factor-local code.
-inline auto encode_component_value(SymmetryFactorSpec const& component, U1 const& value) -> std::uint64_t
+/// \brief Encode a value belonging to a fixed symmetry factor such as U(1) or parity.
+template <class Q>
+inline auto encode_component_value(SymmetryFactorSpec const& component, Q const& value) -> std::uint64_t
 {
-  auto const* factor = dynamic_cast<SymmetryFactor<U1> const*>(component.factor);
-  if (factor == nullptr)
-  {
-    throw_component_value_mismatch(component, "U(1)");
-  }
+  auto const* factor = dynamic_cast<SymmetryFactor<Q> const*>(component.factor);
+  if (factor == nullptr) throw_component_value_mismatch(component, std::string{SymmetryFactorTraits<Q>::type_name()});
   return factor->encode(value);
 }
 
@@ -251,8 +243,8 @@ inline auto encode_component_value(SymmetryFactorSpec const& component, ZN const
 } // namespace detail
 
 /// \brief Construct a packed `QNum` from named component values.
-/// \details A U(1) component takes a `U1` value, or an integer, and a `Z(N)` component takes a `ZN`
-///          value of the same order, written `Z(N)(n)`.
+/// \details A U(1) component takes a `U1` or an integer. Cyclic and parity components take
+///          `Z(N)(n)` of the same order and `Parity{+1}` or `Parity{-1}`, respectively.
 /// \throws std::invalid_argument If a name is unknown or repeated, or a value does not belong to the
 ///         factor of its component.
 /// \param sym Target symmetry.
@@ -335,6 +327,22 @@ inline auto degree(QNum const& q) -> int
   return result;
 }
 
+namespace detail
+{
+/// \brief Read a factor-local code through the adapter matching the named component.
+template <class Factor> auto decode_component(QNum const& q, std::string_view name, std::string_view type)
+{
+  auto const* impl = q.symmetry().impl();
+  auto const index = impl->find_factor(name);
+  if (!index) throw std::invalid_argument("unknown symmetry component name: " + std::string{name});
+  auto const* factor = dynamic_cast<Factor const*>(impl->factors()[*index].factor);
+  if (factor == nullptr)
+    throw std::invalid_argument("requested " + std::string{type} + " component from a non-" + std::string{type} +
+                                " factor");
+  return factor->decode(impl->unpack(q.raw_code())[*index]);
+}
+} // namespace detail
+
 /// \brief Read one named U(1) component from a quantum number.
 /// \throws std::invalid_argument If the name is unknown or the component is not a U(1) factor.
 /// \param q Quantum number to decode.
@@ -342,22 +350,7 @@ inline auto degree(QNum const& q) -> int
 /// \return U(1) charge for that component.
 inline auto u1_component(QNum const& q, std::string_view name) -> U1
 {
-  auto const* impl = q.sym_;
-  auto const index = impl->find_factor(name);
-  if (!index.has_value())
-  {
-    throw std::invalid_argument("unknown symmetry component name: " + std::string{name});
-  }
-
-  auto const& factor = impl->factors()[*index];
-  auto const* typed_factor = dynamic_cast<detail::SymmetryFactor<U1> const*>(factor.factor);
-  if (typed_factor == nullptr)
-  {
-    throw std::invalid_argument("requested U(1) component from a non-U(1) factor");
-  }
-
-  auto const codes = impl->unpack(q.code_);
-  return typed_factor->decode(codes[*index]);
+  return detail::decode_component<detail::SymmetryFactor<U1>>(q, name, "U(1)");
 }
 
 /// \brief Read one named `Z(N)` component from a quantum number.
@@ -367,22 +360,14 @@ inline auto u1_component(QNum const& q, std::string_view name) -> U1
 /// \return Cyclic charge for that component, carrying the order of its factor.
 inline auto zn_component(QNum const& q, std::string_view name) -> ZN
 {
-  auto const* impl = q.sym_;
-  auto const index = impl->find_factor(name);
-  if (!index.has_value())
-  {
-    throw std::invalid_argument("unknown symmetry component name: " + std::string{name});
-  }
+  return detail::decode_component<detail::ZnFactor>(q, name, "Z(N)");
+}
 
-  auto const& factor = impl->factors()[*index];
-  auto const* typed_factor = dynamic_cast<detail::ZnFactor const*>(factor.factor);
-  if (typed_factor == nullptr)
-  {
-    throw std::invalid_argument("requested Z(N) component from a non-Z(N) factor");
-  }
-
-  auto const codes = impl->unpack(q.code_);
-  return typed_factor->decode(codes[*index]);
+/// \brief Read one named parity charge.
+/// \throws std::invalid_argument If the name is unknown or the component is not a parity factor.
+inline auto parity_component(QNum const& q, std::string_view name) -> Parity
+{
+  return detail::decode_component<detail::SymmetryFactor<Parity>>(q, name, "Parity");
 }
 
 /// \brief Coerce a quantum number into a related symmetry by named components.
