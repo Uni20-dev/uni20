@@ -505,7 +505,38 @@ its code when it is reduced modulo N.
 
 The identity has code zero. Each subsequent integer names one more distinct
 sector, so a finite product of `M` charges uses exactly the ranks `0, ..., M-1`.
-The inline representation currently stores the first `2^63` ranks.
+Single-factor codes retain the local encoding. Every result, including
+`dual(q)`, must fit the inline range of `2^63` ranks.
+
+Uni20 selected **scaled Euclidean shell encoding** for product charges.
+The shell encoder is a prototype. The current `ChargePacking` implementation
+uses bounded Cantor pairing and provides a speed baseline.
+
+#### Scaled Euclidean shell encoding
+
+Each symmetry type supplies a positive compile-time integer denominator
+`d_i`. If `n_i` is the integer coordinate in local charge steps, the
+coordinate in charge units is `n_i / d_i`. For U(1), `n_i = 2q_i` and
+`d_i = 2`, so the charges `+½` and `−½` contribute the same squared radius
+`1/4`. Their local codes, 1 and 2, distinguish them within that shell.
+An integer-step axis with denominator 1 contributes `n_i²`.
+
+Enumerate tuples by increasing squared radius `Σ (n_i / d_i)²`. Multiplying
+by the square of a common denominator gives an integer shell index and
+preserves the ordering. The rank counts the tuples in earlier shells plus
+the position within the current shell. The prototype breaks ties by comparing
+local codes from the last declared factor back to the first. Finite factors
+contribute only their legal charges. Cache the shell counts per symmetry and
+grow the table as larger radii are encountered.
+
+The reason for choosing shells is the range of charges that fit inline in
+**every direction**. For four independent half-integer U(1) factors, the
+largest complete shell has radius **18,487.36** in charge units. With
+left-to-right bounded Cantor pairing it has radius **76.013**. For example,
+Cantor needs 81 bits for `(−250, −250, −250, −250)`, while the shell rank
+fits in 43 bits.
+
+#### Bounded Cantor pairing
 
 To combine two local codes `x` and `y`, visit diagonals in increasing order of
 `x+y`. Within a diagonal visit smaller `y` first. Skip coordinates outside
@@ -530,11 +561,18 @@ representatives for the cyclic charges.
 | 6 | `(3/2,−)` | 11 |
 
 Products of unbounded factors retain the original recursive Cantor codes
-exactly. With bounded factors, omitting invalid coordinates can change a raw
-product code. Single-factor codes retain their original meaning. Recursive
-pairing can exhaust the inline range even when every component fits. Four
-U(1) factors with local code 1,000 each are one example. Operations such as
-`dual(q)` also require the result to fit.
+exactly. Bounded factors close gaps in that enumeration. The lengths of
+successive diagonals in a rectangle increase, plateau, and decrease. This
+gives a direct formula for each pairing and its inverse, with fixed work per
+additional factor and no radius-dependent table.
+
+For 20,000 tuples of `Z(97) × U(1) × Z(101) × U(1)` with local codes
+from 0 through 100, bounded Cantor took about **6.5 ns to encode and 21 ns
+to decode**. The shell prototype took **67 ns and 161 ns**, respectively,
+with its count table populated. These are median timings on one Intel Alder
+Lake core with GCC 13 at `-O2`. The cost difference matters on paths that
+decode charges. A cache lookup keyed by the symmetry and packed code can
+compare the keys directly.
 
 ## Coercion by Named Components
 
