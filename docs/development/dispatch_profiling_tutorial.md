@@ -101,7 +101,9 @@ rows stacks "$out/stack.json" | jq -r --argjson id "$sid" \
   'select(.stack_id == $id) | [.frame, .function, .file, .line] | @tsv'
 ```
 
-Read the stack from frame zero outward. A null `stack_id` means that the runtime captured no frames. In the sample run the product stack contained `co_dispatch_kernel`, coroutine resumption, oneTBB, and the example's `run` function at `scheduler.run_all()`. The native stack captured the thread executing the product. The call that *submitted* the product took place earlier. Optimization and available symbols affect the frame names and source lines you see.
+In the GCC 13 sample, `caller` grouped all eight BLAS products under `co_dispatch_kernel`, the coroutine executing the product. The example's call to `assign_product` had already returned when the scheduler resumed that coroutine. Caller attribution stops at the resumption boundary.
+
+Read the full `stack` from frame zero outward. After `co_dispatch_kernel` and coroutine resumption, the sample shows oneTBB's `local_wait_for_all` and the example's `run` function at `scheduler.run_all()`. These frames show how the application thread came to execute the work. Optimization and available symbols can change the labels. A null `stack_id` means the runtime captured no frames.
 
 ## Find the owning task and its inputs
 
