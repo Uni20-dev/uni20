@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace uni20::detail
 {
@@ -106,11 +107,13 @@ template <typename Q> class SymmetryFactor final : public SymmetryFactorBase {
 };
 
 /// \brief Return the process-local symmetry factor registry.
+/// \details The registry is kept for the lifetime of the process, including during static
+///          destruction, so a symmetry specification still parses in an exit handler.
 /// \return Mapping from canonical factor type names to concrete factor adapters.
 inline auto symmetry_factor_registry() -> std::unordered_map<std::string, SymmetryFactorBase const*>&
 {
-  static std::unordered_map<std::string, SymmetryFactorBase const*> registry;
-  return registry;
+  static auto* const registry = new std::unordered_map<std::string, SymmetryFactorBase const*>;
+  return *registry;
 }
 
 /// \brief Register a concrete symmetry factor adapter in the process-local registry.
@@ -122,17 +125,56 @@ inline auto register_symmetry_factor(SymmetryFactorBase const* factor) -> Symmet
   return factor;
 }
 
-/// \brief Look up a registered symmetry factor by its canonical type name.
+/// \brief Resolver of a parametrized family of symmetry factors, such as `Z(N)`.
+/// \details A family is asked about a factor type name that is not in the registry.  It returns
+///          the factor for a name of its own form, creating that factor on first use; `nullptr` for
+///          a name that is not of its form; and throws `std::invalid_argument` for a name of its
+///          form with an invalid parameter.  A family owns its factors for the lifetime of the
+///          process and is safe to call from several threads.
+using SymmetryFactorFamily = auto (*)(std::string_view type_name) -> SymmetryFactorBase const*;
+
+/// \brief Return the process-local list of symmetry factor families.
+/// \details Like the factor registry, the list is kept for the lifetime of the process.
+/// \return Families in the order they were registered.
+inline auto symmetry_factor_family_registry() -> std::vector<SymmetryFactorFamily>&
+{
+  static auto* const registry = new std::vector<SymmetryFactorFamily>;
+  return *registry;
+}
+
+/// \brief Register a symmetry factor family.
+/// \details Registering a family that is already registered has no effect.
+/// \param family Resolver of the family's factor type names.
+inline void register_symmetry_factor_family(SymmetryFactorFamily family)
+{
+  auto& registry = symmetry_factor_family_registry();
+  for (auto const registered : registry)
+  {
+    if (registered == family) return;
+  }
+  registry.push_back(family);
+}
+
+/// \brief Look up a symmetry factor by its canonical type name.
+/// \details A name that is not in the registry is offered to the registered families in turn.
+/// \throws std::invalid_argument If no registered factor or family has that name.
 /// \param type_name Canonical factor type string.
-/// \return Registered factor adapter.
+/// \return Registered factor adapter, or the factor a family resolves the name to.
 inline auto find_symmetry_factor(std::string_view type_name) -> SymmetryFactorBase const*
 {
   auto const it = symmetry_factor_registry().find(std::string{type_name});
-  if (it == symmetry_factor_registry().end())
+  if (it != symmetry_factor_registry().end())
   {
-    throw std::invalid_argument("unsupported symmetry factor type: " + std::string{type_name});
+    return it->second;
   }
-  return it->second;
+  for (auto const family : symmetry_factor_family_registry())
+  {
+    if (auto const* factor = family(type_name); factor != nullptr)
+    {
+      return factor;
+    }
+  }
+  throw std::invalid_argument("unsupported symmetry factor type: " + std::string{type_name});
 }
 
 } // namespace uni20::detail

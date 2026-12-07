@@ -21,8 +21,9 @@ The implemented layer contains:
 - `DenseSpace` is an immutable symmetry-neutral dense extent.
 - `Space` and `SymmetrySpace` describe their common contracts.
 - `Domain<...>` and `Codomain<...>` are ordered morphism-boundary values.
-- `U1` is the first value-level quantum-number type and currently the only
-  implemented symmetry factor.
+- `U1` is the value-level quantum-number type of a U(1) factor.
+- `ZN` is the value-level quantum-number type of a cyclic factor `Z(N)` of any
+  order: integer and half-integer charges taken modulo N.
 
 The relevant headers are:
 
@@ -37,6 +38,7 @@ The relevant headers are:
 - `src/uni20/symmetry/symmetry.hpp`
 - `src/uni20/symmetry/qnum.hpp`
 - `src/uni20/symmetry/u1.hpp`
+- `src/uni20/symmetry/zn.hpp`
 
 ## Implemented API
 
@@ -50,6 +52,8 @@ using namespace uni20;
 auto trivial = Symmetry::trivial();
 Symmetry particle{"N:U(1)"};
 Symmetry full{"N:U(1),Sz:U(1)"};
+Symmetry clock{"Q:Z(3)"};
+Symmetry mixed{"N:U(1),P:Z(2)"};
 ```
 
 Current properties:
@@ -62,6 +66,9 @@ Current properties:
   process lifetime, including during static destruction. Storage grows with
   distinct canonical symmetry definitions, not with repeated use of one
   definition; there is no reference-counting or shutdown cleanup.
+- The factor registries, the canonical factors, and the mutexes on the lookup
+  path have the same lifetime, so a specification still parses in an exit
+  handler.
 
 `Symmetry` also exposes:
 
@@ -124,6 +131,70 @@ basic_half_int<std::int16_t> small{spin};
 These constructors do not introduce mixed-storage binary arithmetic overloads;
 convert operands to a common storage type before using such operations.
 
+### Z(N)
+
+`Z(N)` is the cyclic group of order N, for any N from 1 to 2^61. It is written
+as a factor type in a symmetry specification, with N in decimal and no sign,
+space or leading zero:
+
+```cpp
+Symmetry clock{"Q:Z(3)"};
+Symmetry parity{"P:Z(2)"};
+```
+
+`ZN` is the value-level irrep type for one `Z(N)` factor. A value carries the
+order of its group, and `Z(N)(n)` writes the charge `n` of `Z(N)`:
+
+```cpp
+ZN a = Z(3)(1);
+ZN b = Z(3)(5);                // the same charge as Z(3)(2)
+ZN c = Z(3)(half_int{0.5});    // the half-integer charge 1/2
+ZN d{3, -1};                   // order first: the same charge as Z(3)(2)
+```
+
+A charge is an integer or a half-integer taken modulo N, as for U(1), so a
+factor of order N has the 2N charges `0, 1/2, 1, ..., N-1/2`. The half-integer
+charges label projective representations, for example when a larger group such
+as a dihedral group is restricted to its rotation subgroup. A space that holds
+only integer charges never meets them.
+
+Implemented operations:
+
+- `order()` and `value()`, the residue in `0, ..., N-1/2` as a `half_int`
+- `dual(ZN)`, the charge `N - q` modulo N
+- `operator+` and `operator-`, modulo N; values of different orders throw
+  `std::invalid_argument`
+- `to_string(ZN)`, the residue in decimal half-integer form such as `2.5`
+- stream output, `std::format`, and `std::hash`
+
+A `Z(N)` component of a quantum number is written with a `ZN` value of the same
+order and read back with `zn_component`:
+
+```cpp
+Symmetry sym{"N:U(1),Q:Z(3)"};
+auto const q = make_qnum(sym, {{"N", 1}, {"Q", Z(3)(2)}});
+auto const r = zn_component(q + q, "Q");  // Z(3)(1)
+```
+
+Because the value carries its order, adding the extracted values gives the same
+charge as adding the quantum numbers: `zn_component(q, "Q") + zn_component(q, "Q")`
+is also `Z(3)(1)`. `make_qnum` throws `std::invalid_argument` for a `U1` value,
+an integer, or a `ZN` value of another order on a `Z(N)` component, and
+`u1_component` throws for a `Z(N)` component.
+
+- Fusion is addition modulo N, the dual of `q` is `N - q` modulo N, and the
+  quantum dimension and degree are 1.
+- A charge prints as its residue.
+
+There is no value type or traits specialization per order. One runtime factor
+(`detail::ZnFactor`) exists per order, created the first time a specification
+names it and kept for the lifetime of the process. `Z(0)` and names such as
+`Z(03)` or `Z(-3)` are refused. `Z(1)` is allowed: its integer charges are all
+the identity, and it has the one further charge `1/2`.
+
+Restricting a U(1) charge to a cyclic subgroup is not part of `coerce`; see
+"Coercion by Named Components".
+
 ### QNum
 
 `QNum` is the packed irrep label used by the tensor code:
@@ -132,6 +203,10 @@ convert operands to a common storage type before using such operations.
 Symmetry sym{"N:U(1),Sz:U(1)"};
 QNum q = make_qnum(sym, {{"N", U1{1}}, {"Sz", U1{half_int{0.5}}}});
 ```
+
+Each named component takes a value of its own factor type: a `U1` value, or an
+integer that converts to one, for a U(1) component, and a `ZN` value of the same
+order for a `Z(N)` component.
 
 Implemented operations:
 
@@ -145,13 +220,13 @@ Implemented operations:
 - `degree(q)`
 - `to_string(q)` producing comma-separated named components such as
   `N=1,Sz=0.5`
-- `u1_component(q, "N")`
+- `u1_component(q, "N")` for a U(1) component and `zn_component(q, "Q")` for a
+  `Z(N)` component
 - `coerce(q, target_symmetry)` for named-component coercion
 - `operator+` as the unique-fusion shortcut for currently implemented abelian
   factors
 
-For the current U(1) implementation, missing component assignments in
-`make_qnum(...)` default to the identity.
+Missing component assignments in `make_qnum(...)` default to the identity.
 
 ### QNumList
 
@@ -340,6 +415,25 @@ natural display order:
 This ordering is useful both for debugging output and for canonical sorting in
 `QNumList` and canonical block ordering in `BlockSpace`.
 
+For `Z(N)`, the local encoding follows the same idea on a circle: the codes
+`0, ..., 2N-1` are ordered by the cyclic distance from the identity, so that a
+small charge and its dual sort next to the identity for any N. The sign
+convention is that of U(1): at one distance the positive representative comes
+first, then its dual, and the charge `N/2`, which is its own dual, appears once
+and last. Written as residues, `Z(3)` is ordered
+
+- `0`
+- `1/2`
+- `5/2`
+- `1`
+- `2`
+- `3/2`
+
+and its integer charges alone are ordered `0, 1, 2`. For `Z(4)` the integer
+charges are ordered `0, 1, 3, 2`. The code of a cyclic charge is the U(1) code
+of its representative in `(-N/2, N/2]`, so a U(1) charge with `|q| < N/2` keeps
+its code when it is reduced modulo N.
+
 ## Coercion by Named Components
 
 Component names are used to align related symmetries.
@@ -354,18 +448,28 @@ Examples:
 This is intended to make block bookkeeping practical when related spaces carry
 slightly different direct-product labels.
 
+Components of the same name must be the same factor. Coercing a `Z(3)` component
+onto a `Z(4)` component, or a `U(1)` component onto a `Z(N)` component, throws
+`std::invalid_argument`; reducing a U(1) charge modulo N is not done implicitly.
+
 ## Near-Term Extension Points
 
-The current code is deliberately U(1)-first. The intended growth path is:
+The current code is deliberately Abelian-first: `U(1)` and `Z(N)`. The intended
+growth path is:
 
 ### Additional factor types
 
 New symmetry factors should be addable without editing `Symmetry` itself. The
 current internal adapter layer already points in that direction:
 
-- value-level factor type, analogous to `U1`
+- value-level factor type, analogous to `U1` and `ZN`
 - internal `SymmetryFactor<T>` adapter
 - string construction through the factor registry
+
+A parametrized factor such as `Z(N)` has no single type name to register.
+It registers a family instead (`register_symmetry_factor_family`): a function
+that the registry asks about a type name it does not know, and that returns the
+factor for a name of its own form.
 
 ### General fusion output
 
@@ -481,7 +585,7 @@ The symmetry headers reference this document directly so that API changes are
 more likely to prompt a doc update in the same patch. If you change the public
 surface of `Symmetry`, `QNum`, `QNumList`, `BlockSpace`,
 `IrregularSpace`, `LocalSpace`, `QNumSpace`, `DenseSpace`, `Domain`,
-`Codomain`, or `U1`, update both:
+`Codomain`, `U1`, or `Z(N)`, update both:
 
 - this file
 - the relevant header comments in `src/uni20/symmetry/`
