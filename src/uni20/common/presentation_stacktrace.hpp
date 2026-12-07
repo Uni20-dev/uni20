@@ -11,6 +11,7 @@
 
 #if UNI20_HAS_STACKTRACE
 #include <stacktrace>
+#include <uni20/common/stacktrace_frame.hpp>
 
 #include <algorithm>
 #include <fmt/core.h>
@@ -49,7 +50,7 @@ inline styled_text format_stacktrace(std::stacktrace const& stacktrace, output_p
   for (auto const& frame : stacktrace)
   {
     bool const is_last = frame_index + 1 == frame_count;
-    std::string description = frame.description();
+    std::string description = diagnostics::display_stacktrace_signature(frame.description());
     if (description.empty())
     {
       description = "(unknown)";

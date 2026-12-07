@@ -12,6 +12,7 @@
 #include <limits>
 #include <mutex>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -486,6 +487,24 @@ TEST(TaskRegistryDebugTest, GraphvizTooltipsEscapeMarkupForXdot)
   EXPECT_NE(dot.find("tooltip=\"task creation:&#10;"), std::string::npos);
   EXPECT_NE(dot.find(std::string(100, 'x') + "&#10;" + std::string(5, 'x')), std::string::npos);
   EXPECT_EQ(dot.find("std::vector<int>"), std::string::npos);
+}
+
+TEST(TaskRegistryDebugTest, ProvenanceViewsAbbreviateExtentsWithoutChangingTheCapturedSymbol)
+{
+  TaskRegistry::GraphSnapshot snapshot;
+  auto& task = snapshot.tasks.emplace_back();
+  task.id = 7;
+  task.state = "suspended";
+  auto const symbol = "kernel(uni20::extents<long, " + std::to_string(std::dynamic_extent) + "ul>)";
+  task.creation_site.function = symbol;
+
+  EXPECT_EQ(uni20::detail::task_registry_task_source(task), "created: kernel(uni20::dextents<long, 1>)");
+  auto const dot = TaskRegistry::graphviz_dot(snapshot);
+  EXPECT_NE(dot.find("kernel(uni20::dextents&lt;long, 1&gt;)"), std::string::npos);
+  EXPECT_EQ(task.creation_site.function, symbol);
+
+  task.creation_site.location = "kernel.cpp:15";
+  EXPECT_EQ(uni20::detail::task_registry_task_source(task), "created: kernel.cpp:15");
 }
 
 TEST(TaskRegistryDebugTest, SnapshotReportUsesPresentationDocument)

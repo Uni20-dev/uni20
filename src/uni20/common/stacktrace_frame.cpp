@@ -1,5 +1,8 @@
 #include "stacktrace_frame.hpp"
 
+#include <charconv>
+#include <span>
+
 namespace uni20::diagnostics
 {
 namespace
@@ -8,7 +11,98 @@ bool is_itanium_symbol(std::string_view signature) noexcept
 {
   return signature.starts_with("_Z") || signature.starts_with("__Z");
 }
+
+std::string_view trim(std::string_view text)
+{
+  auto first = text.find_first_not_of(" \t");
+  if (first == text.npos) return {};
+  return text.substr(first, text.find_last_not_of(" \t") - first + 1);
+}
+
+// The index of an extents specialization is an integral type. Each remaining
+// argument in a demangled specialization is a size_t literal or dynamic_extent.
+std::string display_extents(std::string_view arguments)
+{
+  auto comma = arguments.find(',');
+  if (comma == arguments.npos) return {};
+  auto const index = trim(arguments.substr(0, comma));
+  if (index.empty()) return {};
+
+  std::size_t rank = 0;
+  std::size_t dynamic = 0;
+  std::string dimensions;
+  do
+  {
+    arguments.remove_prefix(comma + 1);
+    comma = arguments.find(',');
+    auto arg = trim(arguments.substr(0, comma));
+    if (arg.empty()) return {};
+    bool sentinel = arg == "dynamic_extent" || arg == "std::dynamic_extent" || arg == "uni20::dynamic_extent";
+    if (!sentinel)
+    {
+      std::size_t extent{};
+      auto const [end, error] = std::from_chars(arg.data(), arg.data() + arg.size(), extent);
+      if (error != std::errc{}) return {};
+      auto suffix = arg.substr(static_cast<std::size_t>(end - arg.data()));
+      arg.remove_suffix(suffix.size());
+      if (suffix.starts_with('u') || suffix.starts_with('U'))
+        suffix.remove_prefix(1);
+      else if (suffix.ends_with('u') || suffix.ends_with('U'))
+        suffix.remove_suffix(1);
+      if (!suffix.empty() && suffix != "l" && suffix != "L" && suffix != "ll" && suffix != "LL") return {};
+      sentinel = extent == std::dynamic_extent;
+    }
+    dimensions += ", ";
+    dimensions += sentinel ? "dynamic_extent" : arg;
+    dynamic += sentinel;
+    ++rank;
+  }
+  while (comma != arguments.npos);
+
+  if (!dynamic) return {};
+  if (dynamic == rank) return "dextents<" + std::string(index) + ", " + std::to_string(rank) + ">";
+  return "extents<" + std::string(index) + dimensions + ">";
+}
 } // namespace
+
+std::string display_stacktrace_signature(std::string_view signature)
+{
+  if (!signature.contains("extents")) return std::string(signature);
+
+  std::string result;
+  std::size_t copied = 0;
+  for (std::size_t pos = 0; (pos = signature.find_first_of("<'\"", pos)) != signature.npos; ++pos)
+  {
+    if (signature[pos] != '<')
+    {
+      auto const quote = signature[pos];
+      while (++pos < signature.size() && signature[pos] != quote)
+        if (signature[pos] == '\\' && pos + 1 < signature.size()) ++pos;
+      if (pos == signature.size()) break;
+      continue;
+    }
+    auto before = signature.substr(0, pos);
+    while (before.ends_with(' ') || before.ends_with('\t'))
+      before.remove_suffix(1);
+    if (!before.ends_with("::extents")) continue;
+    auto const boundary = before.find_last_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789$:");
+    auto qualified = before.substr(boundary == before.npos ? 0 : boundary + 1);
+    if (qualified.starts_with("::")) qualified.remove_prefix(2);
+    if (qualified != "uni20::extents" && qualified != "std::extents" && qualified != "std::__1::extents") continue;
+
+    auto close = signature.find_first_of("<>", pos + 1);
+    if (close == signature.npos || signature[close] != '>') continue;
+    auto spelling = display_extents(signature.substr(pos + 1, close - pos - 1));
+    if (spelling.empty()) continue;
+    auto const start = before.size() - std::string_view("extents").size();
+    result.append(signature.substr(copied, start - copied));
+    result += spelling;
+    copied = close + 1;
+    pos = close;
+  }
+  result += signature.substr(copied);
+  return result;
+}
 
 // A demangled function can have a templated return type and parameters from
 // completely different namespaces. Classify the callable itself.
