@@ -60,8 +60,10 @@ TEST(CudaTiledPacking, PartialGroupsAndDefaultCrossover)
         else
           copy(CudaTilingBackend{}, output, view);
       }
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
       ASSERT_EQ(events.size(), 1U);
       EXPECT_EQ(events.front().selected_backend(), use_default ? CudaReferenceBackend::name : CudaTilingBackend::name);
+#endif
       auto got = to_host(output);
       for (index_type i = 0; i < width; ++i)
         for (index_type j = 0; j < 5; ++j)

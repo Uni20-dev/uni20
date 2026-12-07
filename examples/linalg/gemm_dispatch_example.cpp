@@ -19,7 +19,7 @@ namespace
 struct Options
 {
     uni20::ScalarPrecision precision = uni20::ScalarPrecision::fp64;
-    bool diagnostics = true;
+    bool diagnostics = UNI20_ENABLE_DISPATCH_DIAGNOSTICS;
     bool show_help = false;
 };
 
@@ -82,7 +82,8 @@ void print_usage(char const* program)
   fmt::print("Usage: {} [--precision={}] [--diagnostics=on|off]\n", program,
              uni20::configured_scalar_precision_choices());
   fmt::print("  --precision       scalar type used by Tensor and GEMM; default fp64\n");
-  fmt::print("  --diagnostics     emit the ordered runtime backend walk; default on\n");
+  fmt::print("  --diagnostics     emit the ordered runtime backend walk; build default {}\n",
+             UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? "on" : "off");
 }
 
 template <class Matrix, class Scalar> void fill_matrix(Matrix& matrix, std::initializer_list<Scalar> values)
@@ -201,6 +202,8 @@ int main(int argc, char** argv)
     }
 
     if (!options.diagnostics) return run_selected_precision(options);
+    if constexpr (!UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
+      throw std::invalid_argument("--diagnostics=on requires UNI20_ENABLE_DISPATCH_DIAGNOSTICS=ON");
 
     uni20::linalg::dispatch_diagnostics::scoped_sink diagnostics(
         [](uni20::linalg::dispatch_diagnostics::event const& diagnostic) {

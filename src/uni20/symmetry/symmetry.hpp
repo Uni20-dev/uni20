@@ -30,8 +30,11 @@ class Symmetry {
     /// \brief Construct an invalid symmetry handle.
     Symmetry() = default;
 
+    /// \brief Return the zero-factor symmetry, whose only quantum number is the identity.
+    static auto trivial() -> Symmetry { return Symmetry{detail::SymmetryImpl::intern({})}; }
+
     /// \brief Construct a symmetry from its string specification.
-    /// \param spec String specification such as `"N:U(1),Sz:U(1)"`.
+    /// \param spec String specification such as `"trivial"` or `"N:U(1),Sz:U(1)"`.
     explicit Symmetry(std::string_view spec) : impl_(detail::SymmetryImpl::parse(spec)) {}
 
     /// \brief Construct from a canonical implementation pointer.
@@ -102,8 +105,7 @@ class Symmetry {
 /// \return Canonical string spelling of the symmetry.
 inline auto to_string(Symmetry const& symmetry) -> std::string { return symmetry.to_string(); }
 
-namespace detail
-{
+/// \brief Choose which factor identifiers accompany the charges of a sector.
 enum class factor_heading
 {
   labels,
@@ -111,6 +113,8 @@ enum class factor_heading
   values
 };
 
+namespace detail
+{
 /// \brief Parse the heading options shared by symmetry specifications and quantum numbers.
 template <class ParseContext>
 constexpr auto parse_factor_heading(ParseContext& ctx, factor_heading fallback) -> factor_heading

@@ -92,9 +92,11 @@ TEST(TiledPermutation, ShortCommonRunsAndDefaultPackingCrossover)
   dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
   copy(output, skinny);
   copy(CpuTilingBackend{}, output, skinny);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_EQ(events.size(), 2U);
   EXPECT_EQ(events[0].selected_backend(), CpuReferenceBackend::name);
   EXPECT_EQ(events[1].selected_backend(), CpuTilingBackend::name);
+#endif
 }
 
 TEST(TiledPermutation, ScalarEmptyAndParallelTileEdges)
@@ -273,8 +275,10 @@ TEST(TiledPermutation, RealFactorsAndUnitBetaOnComplexData)
   std::vector<dispatch_diagnostics::event> events;
   dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
   transform_inplace(b, axpby{2., 1.}, view);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_EQ(events.size(), 1U);
   EXPECT_EQ(events.front().selected_backend(), CpuTilingBackend::name);
+#endif
   EXPECT_EQ((b[2, 1]), (expected[2, 1]));
   EXPECT_EQ((b[2, 1]), T(std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()));
   auto conjugated = conj(a.mdspan());

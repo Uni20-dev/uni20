@@ -7,6 +7,7 @@ the mathematical problem and is treated as a correctness bug.
 ## Contents
 
 - `qnum.hpp`: quantum-number value types.
+- `qnum_presentation.hpp`: pretty charge labels for UTF-8 and ASCII reports.
 - `block_sector.hpp`: shared `(QNum, dimension)` block records.
 - `space.hpp`: common `Space` and `SymmetrySpace` concepts.
 - `dual_space.hpp`: generic `Dual<S>` basis adaptor and `DualSpace` concept.

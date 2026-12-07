@@ -17,3 +17,47 @@
 
 See the [examples index](../), [Build Information](../../docs/development/build_information.md),
 and [Trace Macros](../../docs/diagnostics/trace_macros.md).
+
+## Inspecting stacktrace frames
+
+`stacktrace_frame_probe` captures the same named call site on the application
+thread and inside a oneTBB task. It prints every captured frame, youngest
+first, including entries whose symbol or file is unknown. Line zero means that
+the source line was unavailable. Run it with the build type and compiler flags
+of the program you want to profile.
+
+```sh
+cmake -S . -B build-profile -DCMAKE_BUILD_TYPE=RelWithDebInfo -DUNI20_BUILD_EXAMPLES=ON
+cmake --build build-profile --target stacktrace_frame_probe
+./build-profile/examples/stacktrace_frame_probe
+```
+
+The application's marker is `frame_probe::stacktrace_probe_marker`. Look for its
+frame index, then for `application_callsite` among the older frames. Compare the
+rest of the two stacks to see which frames the runtime supplies below the call
+site. This identifies a boundary in a capture that contains a recognizable
+marker. Changing the call path, optimization, or symbol information can change
+the recovered frames. A worker stack ends in its scheduler and thread entry
+points. The thread that submitted the task has its own stack.
+
+When C++23 stacktrace support is unavailable or disabled, the Linux and macOS
+probe tries native `backtrace` with `dladdr`. The native report includes the
+program counter, exported symbol, image path and image load address. It marks
+when it reaches its 256-frame capture limit. Retain the matching executable
+and debug symbols for source-line lookup. The probe reports when neither
+capture method is available.
+
+To check the application-thread capture using only the system C++23 toolchain
+on macOS, compile the same file directly. Exporting symbols makes the marker
+visible to the native lookup.
+
+```sh
+c++ -std=c++23 -O2 -g -Wl,-export_dynamic examples/common/stacktrace_frame_probe.cpp -o stacktrace_frame_probe
+./stacktrace_frame_probe
+```
+
+On Linux use `-rdynamic` for exported symbols and append `-ldl` for the
+native lookup. For a libstdc++ installation that supplies C++23 stacktrace
+symbols in a separate library, append `-lstdc++exp`. When sharing a capture,
+include the compiler and standard library, build type, and whether the binary
+was stripped.

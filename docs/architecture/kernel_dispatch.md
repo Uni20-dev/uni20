@@ -719,6 +719,133 @@ A failed dispatch records, for each configured backend:
 Diagnostics are observational. Enabling them must not change candidate order,
 acceptance, execution, or fallback behavior.
 
+### Profiling dispatches
+
+For a runnable example that combines dispatch counts, source locations, async
+task IDs and benchmark timings, see [Profile a batch of matrix products](../development/dispatch_profiling_tutorial.md).
+
+A dispatch profile counts completed backend walks across the process, including
+walks that exhausted their candidates. Use it to find which operations ran, which
+backend handled each operation, and where the calls originated. For elapsed time,
+use a separate benchmark run with the same compiler, optimization settings, and
+providers. Device execution can continue after a backend has returned.
+
+`UNI20_ENABLE_DISPATCH_DIAGNOSTICS` defaults to `ON`. A build with this option
+set to `OFF` compiles out the runtime sink check, task-resume and batch profiling hooks,
+and their storage. With diagnostics compiled in, dispatch checks for an active
+observer. Coroutine resumption and synchronous batch submission check for an observation hook. An active profiler
+restores the dispatch path on each resumption or direct transfer between tasks.
+Ordinary dispatch errors still identify their candidate backends. Enable the
+option for a profiling build and retain debug symbols to improve file and line
+resolution with optimization enabled.
+
+Set `UNI20_DISPATCH_PROFILE` in the environment before starting the program:
+
+| Value | Report |
+| --- | --- |
+| Unset or `off` | Automatic profiling is disabled. An application can still install its own diagnostic sink in a diagnostics-enabled build. |
+| `counts` | Count calls by dispatch path, operation and selected backend. No stack capture. |
+| `caller` | Also identify the nearest recognizable application or algorithm frame. A Uni20 algorithm such as a Krylov routine can be the caller. |
+| `stack` | Also retain each distinct captured stack and reference it by ID in the summary. |
+
+`caller` and `stack` require a build with C++23 stacktrace support.
+Symbol information and inlining determine the functions and source lines that
+can be recovered. For example, a GNU demangler can leave a constrained Clang
+template's name mangled. The source location can still identify the call when
+line information is available. The caller is a best-effort label for navigating
+the profile. Use `stack` to see the enclosing application when the label names
+a Uni20 routine. Stack output omits recognizable profiling machinery at the
+head and preserves the remaining frames in order, including unresolved symbols.
+A synchronous stack can reach the algorithm that called
+dispatch. An asynchronous stack describes the thread executing the coroutine.
+The caller summary stops at recognized coroutine and scheduler execution
+boundaries. When the capture ends there, it can show the nearest identifiable
+operation wrapper or `<unknown>`. Full stacks retain the outer frames,
+including an application thread that happened to be waiting for other work.
+The [stack-frame probe](../../examples/common/#inspecting-stacktrace-frames)
+shows what the local unwinder resolves on the application and worker threads.
+
+Choose the output with `UNI20_DISPATCH_PROFILE_OUTPUT`. All file destinations
+require a fresh path. If the file already exists, the profiler preserves it
+and reports the failure on stderr.
+
+| Destination | When data becomes available |
+| --- | --- |
+| Unset, `terminal:path`, or `named-json:path` | A grouped report at normal process exit, on stderr by default. Abnormal termination can lose the report. |
+| `jsonl:path` | An append-only JSON Lines log. The profiler creates the file at startup and flushes one record after each dispatch walk. A reader can inspect the file while the application runs. |
+
+For a long run or a suspected hang, use `counts` to log each dispatch's
+`path`, `operation` and `backend`, or `caller` to include its compact caller.
+In `stack` mode each event includes its caller and a file-local `stack_id`.
+The first event for each ID includes an ordered `stack` array with the
+function, file and line of each frame. Later events reuse the ID and omit
+the array. A null ID means no frames were captured. Read from the start of
+the file to build the ID lookup. Every complete line can be decoded as soon
+as it arrives, including the last complete event before a crash.
+
+The live log grows by one line per dispatch. In one GCC 13 Debug build, a
+round of the XY example below produced 13,909 dispatches from 53 stacks.
+The stack log used 5.2 MB. Repeating the frames on every line would have
+used 676 MB. For a long run where only aggregate counts and stacks are
+needed, `stack` with `named-json:path` writes the grouped report at exit.
+With DAG debugging, records for an identified task
+also carry its `task_id`, `read_node_ids` and `write_node_ids`. A dispatch
+record marks the end of backend selection. A device operation can still be in flight.
+
+```sh
+profile_dir=$(mktemp -d)
+UNI20_DISPATCH_PROFILE=caller \
+UNI20_DISPATCH_PROFILE_OUTPUT="jsonl:$profile_dir/xy.jsonl" \
+./examples/xy_hotrg_example --window=2 --bond=9 --rounds=1
+```
+
+After a crash or kill, read through the last newline and ignore any unfinished
+line. Each complete record is visible to other readers before the profiler
+returns. A file write error stops logging for the rest of the run. Normal
+shutdown preserves the same complete lines and any unfinished tail, even if
+disk space becomes available again. The profiler does not request durable
+storage on every dispatch. Stack symbolization and per-record I/O add overhead
+to this profiling run. Collection starts during library initialization, so
+dispatches during static initialization or destruction depend on ordering.
+
+For grouped machine-readable tables, run the example with:
+
+```sh
+profile_dir=$(mktemp -d)
+UNI20_DISPATCH_PROFILE=caller \
+UNI20_DISPATCH_PROFILE_OUTPUT="named-json:$profile_dir/xy-profile.json" \
+./examples/xy_hotrg_example --window=2 --bond=9 --rounds=1
+```
+
+In the named-JSON document, `dispatches` contains `path`, `operation`,
+`backend` and `calls`. A path such as `contract -> gemm` describes the GEMM
+called inside the contraction. Its count and the parent contraction's count
+describe related work. A backend of `<none>` records an exhausted walk.
+The `caller` field appears in caller and stack modes. In stack mode, join
+`dispatches.stack_id` to the `stacks` table for the frames in call order,
+starting at frame zero. A null stack ID means there are no frames to display.
+The programmatic `dispatch_diagnostics::scoped_sink`
+can observe individual backend attempts while the process also collects a
+profile.
+
+Nested paths follow directly awaited provider tasks across suspension and worker
+migration. Synchronous scheduler batch items inherit the submitting operation
+and its path on every runner. An independently scheduled task starts its own path, including when
+a scheduler runs it to satisfy a wait inside another kernel. A program using a
+oneTBB scheduler links Uni20's `uni20_tbb` target. The first diagnostic
+lookup on an application thread attaches it to oneTBB's suspend-aware storage,
+so scopes already open when the thread enters an arena keep their context on return.
+
+With `UNI20_DEBUG_DAG=ON`, the report adds a numeric `dispatch_id` to each
+summary row. When an operation runs inside a Uni20 task, the `tasks` table
+joins that row to the DAG's `task_id` and gives its call count. The
+`task_values` table lists each observed read or write dependency of that task
+by its DAG `node_id`. The IDs are copied while the task is live and remain
+usable in the report after the scheduler has destroyed the coroutine. For
+example, the async GEMM task owns the input and output buffer dependencies
+even when an awaited provider helper runs the kernel. A programmatic sink sees
+the same IDs in `dispatch_diagnostics::event::task` in a DAG diagnostics build.
+
 ## Backend authoring checklist
 
 When adding a kernel to a backend:

@@ -3,6 +3,9 @@
 
 # Carry the startup check through static libraries to the final executable or module.
 add_library(uni20_tbb_runtime_check OBJECT tbb_runtime.cpp)
+if(UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
+  target_compile_definitions(uni20_tbb_runtime_check PRIVATE UNI20_TBB_PROFILE_CONTEXT=1)
+endif()
 set_target_properties(uni20_tbb_runtime_check PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # A parent can build oneTBB without marking its headers as system includes.
 target_include_directories(uni20_tbb_runtime_check SYSTEM PRIVATE

@@ -56,7 +56,9 @@ template <class Storage, class Provider, class S> void gram()
     diag::scoped_sink capture([&](auto const& e) { events.push_back(e); });
     contract(packed, c, S{2}, a, a, axes, S{});
   }
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   EXPECT_EQ(std::ranges::count(events, "copy", &diag::event::operation), 1);
+#endif
   expect_values(c, expected);
 
   if constexpr (std::same_as<Storage, HostStorage> || !UNI20_BACKEND_CUTENSOR)
@@ -66,8 +68,10 @@ template <class Storage, class Provider, class S> void gram()
       diag::scoped_sink capture([&](auto const& e) { events.push_back(e); });
       contract(c, S{2}, a, a, axes, S{});
     }
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     ASSERT_FALSE(events.empty());
     EXPECT_EQ(events.back().selected_backend(), packed.name);
+#endif
     expect_values(c, expected);
   }
 
@@ -78,10 +82,12 @@ template <class Storage, class Provider, class S> void gram()
     diag::scoped_sink capture([&](auto const& e) { events.push_back(e); });
     contract(limited, c, S{2}, a, a, axes, S{});
   }
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_EQ(events.size(), 1u);
   ASSERT_EQ(events[0].backend_attempts.size(), 2u);
   EXPECT_EQ(events[0].backend_attempts.front().runtime_result, KernelAttempt::scratch_limit_exceeded);
   EXPECT_EQ(events[0].selected_backend(), Reference::name);
+#endif
   expect_values(c, expected);
 
   // Alternating free axes force a scratch destination. Compare its physical
@@ -111,7 +117,9 @@ template <class Storage, class Provider, class S> void gram()
       diag::scoped_sink capture([&](auto const& e) { events.push_back(e); });
       contract(packed, c, S{1}, conj(a), a, axes, S{});
     }
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     EXPECT_EQ(std::ranges::count(events, "copy", &diag::event::operation), 2);
+#endif
     expect_values(c, expected);
   }
 }
@@ -138,7 +146,9 @@ template <class Storage, class Provider> void one_sided()
       diag::scoped_sink capture([&](auto const& e) { events.push_back(e); });
       contract(packed, c, 2., lhs, rhs, axes, 3.);
     }
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     EXPECT_EQ(std::ranges::count(events, "copy", &diag::event::operation), 1);
+#endif
     expect_values(c, expected);
   };
   using Pair = std::pair<std::size_t, std::size_t>;
@@ -234,8 +244,10 @@ TEST(PackedContraction, ForcedProviderDeclinesBeforeAnyCopy)
     EXPECT_FALSE(try_dispatch_kernel(backend, op, out, 1., lhs, lhs, 2.));
   }
   EXPECT_TRUE(probed);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_EQ(events.size(), 1u);
   EXPECT_EQ(events.front().backend_attempts.front().runtime_result, KernelAttempt::unavailable);
+#endif
   expect_values(c, original);
 }
 #endif

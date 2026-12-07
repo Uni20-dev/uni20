@@ -135,13 +135,17 @@ The graph is a point-in-time scheduler and dependency snapshot:
 | `arg write` | Coarse constructor-time dependency from a `WriteBuffer` parameter. |
 | `co_await read` | Fine-grained read dependency observed when the coroutine actually awaited the buffer. |
 | `co_await write` | Fine-grained write dependency observed when the coroutine awaited/acquired a writer. |
-| `created_at` | Best-effort source line where a task or epoch was created, shown only when stacktrace support is available. |
-| `scheduled_at` | Best-effort source line where a task was first submitted to a scheduler. |
-| `awaiting_at` | Best-effort source line for the most recent concrete `co_await` site on a suspended task. |
+| `created_at` / `created_in` | Source line or enclosing function for task or epoch creation. |
+| `scheduled_at` / `scheduled_in` | Source line or enclosing function for the task's first submission to a scheduler. |
+| `awaiting_at` / `awaiting_in` | Source line or enclosing function for the most recent concrete `co_await` on a suspended task. |
 | `epochs` | Association between a value node and an epoch context. |
 | `next` | Link from one epoch generation to the next generation of the same async value. |
 | `await read` | A reader task is currently queued on that epoch. |
 | `await write` | A writer task is currently queued on that epoch. |
+
+With stacktrace support, the registry shows the best available source line
+(`_at`) or function name (`_in`). A node can have neither when the stack
+contains only runtime frames. The tooltip gives the captured stack.
 
 Color conventions:
 

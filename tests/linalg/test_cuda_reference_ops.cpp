@@ -191,7 +191,7 @@ TEST_F(CudaReferenceOps, ConjugatedOuterProductAndFullContraction)
     dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
     contract(inner, S{1}, uni20::conj(a), b, inner_axes, S{});
   }
-#if !UNI20_BACKEND_CUBLAS && !UNI20_BACKEND_CUTENSOR
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS && !UNI20_BACKEND_CUBLAS && !UNI20_BACKEND_CUTENSOR
   ASSERT_FALSE(events.empty());
   EXPECT_EQ(events.back().selected_backend(), "cuda_reference");
 #endif

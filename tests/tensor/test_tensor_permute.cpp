@@ -122,7 +122,9 @@ TEST(TensorPermuteTest, PackedRankSixGramUsesDirectGemm)
   });
   uni20::linalg::contract(result, 1.0, packed, packed, std::array<axis_pair, 4>{{{2, 2}, {3, 3}, {4, 4}, {5, 5}}}, 0.0);
 
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   EXPECT_EQ(backend, "direct_gemm_contraction");
+#endif
   // These small integer products and sums are exactly representable in double.
   for (uni20::index_type a = 0; a < n; ++a)
     for (uni20::index_type b = 0; b < n; ++b)

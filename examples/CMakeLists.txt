@@ -80,6 +80,13 @@ add_test(NAME NativeExponentialMathExample COMMAND native_exponential_math_examp
 uni20_add_example(buildinfo_example common/buildinfo_example.cpp fmt::fmt uni20_core uni20_common)
 uni20_add_example(gtest_floating_eq_example common/gtest_floating_eq_example.cpp gtest fmt::fmt uni20_common)
 uni20_add_example(trace_example common/trace_example.cpp fmt::fmt uni20_common)
+uni20_add_example(stacktrace_frame_probe common/stacktrace_frame_probe.cpp uni20_common uni20_tbb)
+target_compile_definitions(stacktrace_frame_probe PRIVATE UNI20_FRAME_PROBE_WITH_TBB=1)
+add_test(NAME StacktraceFrameProbe COMMAND stacktrace_frame_probe)
+if(NOT UNI20_ENABLE_STACKTRACE)
+  set_target_properties(stacktrace_frame_probe PROPERTIES ENABLE_EXPORTS ON)
+  target_link_libraries(stacktrace_frame_probe PRIVATE ${CMAKE_DL_LIBS})
+endif()
 
 uni20_add_example(mdspan_example mdspan/mdspan_example.cpp fmt::fmt uni20_common)
 
@@ -253,16 +260,16 @@ endif()
 add_test(NAME KernelDispatchExample.OrderedFallback COMMAND kernel_dispatch_example)
 add_test(NAME KernelDispatchExample.ErrorReporting COMMAND kernel_dispatch_error_example)
 add_test(NAME KernelDispatchExample.TensorGemmFp32
-    COMMAND gemm_dispatch_example --precision=fp32 --diagnostics=on)
+    COMMAND gemm_dispatch_example --precision=fp32)
 add_test(NAME KernelDispatchExample.TensorGemmFp64
-    COMMAND gemm_dispatch_example --precision=fp64 --diagnostics=on)
+    COMMAND gemm_dispatch_example --precision=fp64)
 if(UNI20_HAS_FLOAT80)
   add_test(NAME KernelDispatchExample.TensorGemmFp80
-      COMMAND gemm_dispatch_example --precision=fp80 --diagnostics=on)
+      COMMAND gemm_dispatch_example --precision=fp80)
 endif()
 if(UNI20_HAS_MPLAPACK_FLOAT128)
   add_test(NAME KernelDispatchExample.TensorGemmFp128
-      COMMAND gemm_dispatch_example --precision=fp128 --diagnostics=on)
+      COMMAND gemm_dispatch_example --precision=fp128)
 endif()
 
 uni20_add_example(krylov_matrix_market_example krylov/krylov_matrix_market_example.cpp fmt::fmt uni20_common
