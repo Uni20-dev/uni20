@@ -60,7 +60,8 @@ callable as:
 operation(output, input);
 ```
 
-It performs these structural operations:
+Under the target [codomain-first convention](../symmetry/conventions.md),
+`LocalTwoSiteEffectiveHamiltonian` applies the operator in the following order.
 
 1. At the right end, bend the right physical input and then the left physical input into the codomain.
 2. Permute the three outputs into (dual left physical, dual right physical, right bond) order.
@@ -90,7 +91,7 @@ reconstructs the original center to numerical tolerance.
 left environment + two MPO sites + center + right environment
 ```
 
-The environment convention is:
+In the target convention, the planner uses the following environment boundary and key.
 
 ```text
 Domain<bra bond, MPO auxiliary> -> Codomain<ket bond>

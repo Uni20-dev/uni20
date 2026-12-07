@@ -81,8 +81,8 @@ If labels are attached to axes, then a permutation moves labels with the axes:
 
 ```python
 A.labels == ["out", "phys", "bond-7"]
-B = A.permute([0, 2, 1])
-B.labels == ["out", "bond-7", "phys"]
+permuted = A.permute([0, 2, 1])
+permuted.labels == ["out", "bond-7", "phys"]
 ```
 
 This is safe because labels describe the axes after the operation. They are not used to decide what the permutation means.

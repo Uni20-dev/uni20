@@ -35,7 +35,7 @@ finite-chain boundary states explicitly and calls this primitive.
 
 ## Directional Updates
 
-An MPS site uses:
+In the target codomain-first convention, an MPS site has the following boundary and key.
 
 ```text
 Domain<left bond, physical> -> Codomain<right bond>
@@ -73,7 +73,7 @@ complex bra semantics are not bypassed by a raw provider call.
 
 ## Sparse Planning
 
-The left planner joins stored keys as follows:
+The table gives the target codomain-first key order for a left update.
 
 | Operand | Required coordinates |
 | --- | --- |
@@ -83,8 +83,8 @@ The left planner joins stored keys as follows:
 | Ket site | `(ket-right, ket-left, ket-physical)` |
 | Output environment | `(ket-right, bra-right, aux-right)` |
 
-The right planner performs the reverse join, matching the incoming environment
-to the sites' right bonds and the MPO's right auxiliary, and produces
+In the target order, the reverse join matches the incoming environment to the
+sites' right bonds and the MPO's right auxiliary. Its output key is
 `(ket-left, bra-left, aux-left)`.
 
 Only stored input combinations participate. Reachable output keys are sorted
