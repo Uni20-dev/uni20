@@ -1074,8 +1074,8 @@ template <BlockTensorView Tensor, class Measurements, class Event>
   sectors.reserve(sector_results.size());
   for (auto& sector : sector_results)
     sectors.push_back(std::move(sector).value());
-  return decomposition_type{tensor.symmetry(), tensor.codomain(), tensor.domain(), options, std::move(sectors),
-                            resources};
+  return decomposition_type{tensor.symmetry(), tensor.codomain(),  tensor.domain(),
+                            options,           std::move(sectors), resources};
 }
 
 /// \brief Factorize a packed CUDA BlockTensor without measurements.
@@ -1201,14 +1201,16 @@ auto make_left_singular_vectors(Decomposition const& decomposition, BlockSvdSele
     if (!plan.bond_coordinates[sector]) continue;
     for (auto const& fragment : decomposition.sectors()[sector].codomain_fragments)
     {
-      auto const coordinates = concatenate_coordinates(fragment.coordinates, std::array{*plan.bond_coordinates[sector]});
+      auto const coordinates =
+          concatenate_coordinates(fragment.coordinates, std::array{*plan.bond_coordinates[sector]});
       keys.emplace_back(coordinates);
     }
   }
 
   auto result = [&] {
     if constexpr (requires {
-                    output_type(uninitialized, decomposition.symmetry(), decomposition.codomain(), Domain{plan.bond_space}, keys, decomposition.allocation_context());
+                    output_type(uninitialized, decomposition.symmetry(), decomposition.codomain(),
+                                Domain{plan.bond_space}, keys, decomposition.allocation_context());
                   })
       return output_type(uninitialized, decomposition.symmetry(), decomposition.codomain(), Domain{plan.bond_space},
                          std::move(keys), decomposition.allocation_context());
@@ -1222,7 +1224,8 @@ auto make_left_singular_vectors(Decomposition const& decomposition, BlockSvdSele
     auto const& source = decomposition.sectors()[sector];
     for (auto const& fragment : source.codomain_fragments)
     {
-      auto const coordinates = concatenate_coordinates(fragment.coordinates, std::array{*plan.bond_coordinates[sector]});
+      auto const coordinates =
+          concatenate_coordinates(fragment.coordinates, std::array{*plan.bond_coordinates[sector]});
       auto block = result.block(key_type{coordinates});
       if constexpr (ImmediateTensorView<typename Decomposition::matrix_type>)
       {
@@ -1295,14 +1298,16 @@ auto make_right_singular_vectors_adjoint(Decomposition const& decomposition,
     if (!plan.bond_coordinates[sector]) continue;
     for (auto const& fragment : decomposition.sectors()[sector].domain_fragments)
     {
-      auto const coordinates = concatenate_coordinates(std::array{*plan.bond_coordinates[sector]}, fragment.coordinates);
+      auto const coordinates =
+          concatenate_coordinates(std::array{*plan.bond_coordinates[sector]}, fragment.coordinates);
       keys.emplace_back(coordinates);
     }
   }
 
   auto result = [&] {
     if constexpr (requires {
-                    output_type(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, decomposition.domain(), keys, decomposition.allocation_context());
+                    output_type(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space},
+                                decomposition.domain(), keys, decomposition.allocation_context());
                   })
       return output_type(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, decomposition.domain(),
                          std::move(keys), decomposition.allocation_context());
@@ -1316,7 +1321,8 @@ auto make_right_singular_vectors_adjoint(Decomposition const& decomposition,
     auto const& source = decomposition.sectors()[sector];
     for (auto const& fragment : source.domain_fragments)
     {
-      auto const coordinates = concatenate_coordinates(std::array{*plan.bond_coordinates[sector]}, fragment.coordinates);
+      auto const coordinates =
+          concatenate_coordinates(std::array{*plan.bond_coordinates[sector]}, fragment.coordinates);
       auto block = result.block(key_type{coordinates});
       if constexpr (ImmediateTensorView<typename Decomposition::matrix_type>)
       {

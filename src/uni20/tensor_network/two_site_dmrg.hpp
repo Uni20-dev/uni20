@@ -241,19 +241,19 @@ template <BlockTensorStorage OutputStorage, bool StoreAllLegalBlocks, BlockTenso
                                 block_tensor_type_t<Input>::dense_block_order()>
 [[nodiscard]] auto materialize_local_block_tensor(Input const& input)
 {
-  using output_type = BlockTensor<block_tensor_value_t<Input>, block_tensor_domain_t<Input>,
-                                  block_tensor_codomain_t<Input>, OutputStorage>;
+  using output_type = BlockTensor<block_tensor_value_t<Input>, block_tensor_codomain_t<Input>,
+                                  block_tensor_domain_t<Input>, OutputStorage>;
   auto output = [&] {
     if constexpr (CompleteBlockStorage<OutputStorage>)
     {
       if constexpr (requires {
-                      output_type(uninitialized, input.symmetry(), input.domain(), input.codomain(),
+                      output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(),
                                   input.allocation_context());
                     })
-        return output_type(uninitialized, input.symmetry(), input.domain(), input.codomain(),
+        return output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(),
                            input.allocation_context());
       else
-        return output_type(uninitialized, input.symmetry(), input.domain(), input.codomain());
+        return output_type(uninitialized, input.symmetry(), input.codomain(), input.domain());
     }
     else
     {
@@ -265,13 +265,13 @@ template <BlockTensorStorage OutputStorage, bool StoreAllLegalBlocks, BlockTenso
           return std::vector<key_type>(input.stored_keys().begin(), input.stored_keys().end());
       }();
       if constexpr (requires {
-                      output_type(uninitialized, input.symmetry(), input.domain(), input.codomain(), keys,
+                      output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(), keys,
                                   input.allocation_context());
                     })
-        return output_type(uninitialized, input.symmetry(), input.domain(), input.codomain(), std::move(keys),
+        return output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(), std::move(keys),
                            input.allocation_context());
       else
-        return output_type(uninitialized, input.symmetry(), input.domain(), input.codomain(), std::move(keys));
+        return output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(), std::move(keys));
     }
   }();
   using value_type = block_tensor_value_t<Input>;
@@ -554,7 +554,7 @@ optimize_two_site_dmrg_bond(MpsChain& mps, MpoChain const& mpo,
     auto installed =
         performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::factor_materialization, [&] {
           return replace_two_site_from_svd(mps, first_site, decomposition, selection, direction,
-                                           {.bond_label = mps.site(first_site).codomain().template space<0>().label()});
+                                           {.bond_label = mps.site(first_site).domain().template space<0>().label()});
         });
 
     performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::environment_update, [&] {

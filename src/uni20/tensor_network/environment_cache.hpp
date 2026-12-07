@@ -82,21 +82,21 @@ class MpoEnvironmentCache {
         auto const& site = mps_->site(0);
         if constexpr (requires { site.allocation_context(); })
           return make_identity_mpo_environment<value_type, EnvironmentStorage>(
-              site.domain().template space<0>(), mpo_->site(0).domain().template space<0>(), left_auxiliary_index,
+              site.codomain().template space<0>(), mpo_->site(0).domain().template space<0>(), left_auxiliary_index,
               site.allocation_context());
         else
           return make_identity_mpo_environment<value_type, EnvironmentStorage>(
-              site.domain().template space<0>(), mpo_->site(0).domain().template space<0>(), left_auxiliary_index);
+              site.codomain().template space<0>(), mpo_->site(0).domain().template space<0>(), left_auxiliary_index);
       }());
       right_[this->size()].emplace([&] {
         auto const& site = mps_->site(this->size() - 1);
         if constexpr (requires { site.allocation_context(); })
           return make_identity_mpo_environment<value_type, EnvironmentStorage>(
-              site.codomain().template space<0>(), mpo_->site(this->size() - 1).codomain().template space<0>(),
+              site.domain().template space<0>(), mpo_->site(this->size() - 1).codomain().template space<0>(),
               right_auxiliary_index, site.allocation_context());
         else
           return make_identity_mpo_environment<value_type, EnvironmentStorage>(
-              site.codomain().template space<0>(), mpo_->site(this->size() - 1).codomain().template space<0>(),
+              site.domain().template space<0>(), mpo_->site(this->size() - 1).codomain().template space<0>(),
               right_auxiliary_index);
       }());
     }
@@ -201,7 +201,7 @@ class MpoEnvironmentCache {
         throw std::invalid_argument("MPO environment cache requires one symmetry");
       for (std::size_t index = 0; index < mps_->size(); ++index)
       {
-        auto const& physical = mps_->site(index).domain().template space<1>();
+        auto const& physical = mps_->site(index).codomain().template space<1>();
         if (physical != mpo_->site(index).domain().template space<1>() ||
             physical != mpo_->site(index).codomain().template space<1>())
         {

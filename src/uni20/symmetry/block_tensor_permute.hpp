@@ -67,7 +67,7 @@ template <auto FactorPermutation, class Tensor> auto make_permuted_codomain(Tens
 {
   using tensor_type = std::remove_cvref_t<Tensor>;
   return make_permuted_codomain_impl<FactorPermutation>(tensor,
-                                                      std::make_index_sequence<tensor_type::codomain_type::size()>{});
+                                                        std::make_index_sequence<tensor_type::codomain_type::size()>{});
 }
 
 template <auto FactorPermutation, class Tensor, std::size_t... I>
@@ -91,7 +91,7 @@ template <auto FactorPermutation, class Tensor> auto make_permuted_domain(Tensor
 {
   using tensor_type = std::remove_cvref_t<Tensor>;
   return make_permuted_domain_impl<FactorPermutation>(tensor,
-                                                        std::make_index_sequence<tensor_type::domain_type::size()>{});
+                                                      std::make_index_sequence<tensor_type::domain_type::size()>{});
 }
 
 template <class SourceTensor, std::size_t... Axis>
@@ -100,9 +100,9 @@ struct PermutationViewTraits
 {
     using source_tensor_type = std::remove_const_t<SourceTensor>;
     static constexpr std::array<std::size_t, source_tensor_type::order()> factor_permutation{Axis...};
-    using codomain_type = decltype(make_permuted_codomain<factor_permutation>(std::declval<source_tensor_type const&>()));
-    using domain_type =
-        decltype(make_permuted_domain<factor_permutation>(std::declval<source_tensor_type const&>()));
+    using codomain_type =
+        decltype(make_permuted_codomain<factor_permutation>(std::declval<source_tensor_type const&>()));
+    using domain_type = decltype(make_permuted_domain<factor_permutation>(std::declval<source_tensor_type const&>()));
     static constexpr auto key_permutation =
         make_filtered_axis_permutation<source_tensor_type, factor_permutation, false>();
     static constexpr auto dense_permutation =

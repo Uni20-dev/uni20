@@ -92,12 +92,12 @@ template <class Result> void initialize_identity_environment(Result& result)
 
 template <class Tensor>
 concept EnvironmentMatrixView =
-    BlockTensorView<Tensor> && (block_tensor_domain_t<Tensor>::size() == 2) &&
-    (block_tensor_codomain_t<Tensor>::size() == 1) && (block_tensor_type_t<Tensor>::key_coordinate_count() == 3) &&
+    BlockTensorView<Tensor> && (block_tensor_codomain_t<Tensor>::size() == 2) &&
+    (block_tensor_domain_t<Tensor>::size() == 1) && (block_tensor_type_t<Tensor>::key_coordinate_count() == 3) &&
     (block_tensor_type_t<Tensor>::dense_block_order() == 2) &&
-    EnvironmentBondSpace<environment_domain_space_t<Tensor, 0>> &&
-    EnvironmentDiscreteSpace<environment_domain_space_t<Tensor, 1>> &&
-    EnvironmentBondSpace<environment_codomain_space_t<Tensor, 0>>;
+    EnvironmentBondSpace<environment_codomain_space_t<Tensor, 0>> &&
+    EnvironmentDiscreteSpace<environment_codomain_space_t<Tensor, 1>> &&
+    EnvironmentBondSpace<environment_domain_space_t<Tensor, 0>>;
 
 template <class Tensor>
 concept EnvironmentMpoView =
@@ -117,19 +117,19 @@ concept CompatibleEnvironmentUpdateScalars =
 
 template <class Environment, class BraSite, class Mpo, class KetSite>
 concept CompatibleLeftEnvironmentUpdateSpaces =
-    std::same_as<environment_domain_space_t<Environment, 0>, environment_domain_space_t<BraSite, 0>> &&
-    std::same_as<environment_domain_space_t<Environment, 1>, environment_domain_space_t<Mpo, 0>> &&
-    std::same_as<environment_codomain_space_t<Environment, 0>, environment_domain_space_t<KetSite, 0>> &&
-    std::same_as<environment_domain_space_t<BraSite, 1>, environment_codomain_space_t<Mpo, 1>> &&
-    std::same_as<environment_domain_space_t<KetSite, 1>, environment_domain_space_t<Mpo, 1>>;
+    std::same_as<environment_codomain_space_t<Environment, 0>, environment_codomain_space_t<BraSite, 0>> &&
+    std::same_as<environment_codomain_space_t<Environment, 1>, environment_domain_space_t<Mpo, 0>> &&
+    std::same_as<environment_domain_space_t<Environment, 0>, environment_codomain_space_t<KetSite, 0>> &&
+    std::same_as<environment_codomain_space_t<BraSite, 1>, environment_codomain_space_t<Mpo, 1>> &&
+    std::same_as<environment_codomain_space_t<KetSite, 1>, environment_domain_space_t<Mpo, 1>>;
 
 template <class Environment, class BraSite, class Mpo, class KetSite>
 concept CompatibleRightEnvironmentUpdateSpaces =
-    std::same_as<environment_domain_space_t<Environment, 0>, environment_codomain_space_t<BraSite, 0>> &&
-    std::same_as<environment_domain_space_t<Environment, 1>, environment_codomain_space_t<Mpo, 0>> &&
-    std::same_as<environment_codomain_space_t<Environment, 0>, environment_codomain_space_t<KetSite, 0>> &&
-    std::same_as<environment_domain_space_t<BraSite, 1>, environment_codomain_space_t<Mpo, 1>> &&
-    std::same_as<environment_domain_space_t<KetSite, 1>, environment_domain_space_t<Mpo, 1>>;
+    std::same_as<environment_codomain_space_t<Environment, 0>, environment_domain_space_t<BraSite, 0>> &&
+    std::same_as<environment_codomain_space_t<Environment, 1>, environment_codomain_space_t<Mpo, 0>> &&
+    std::same_as<environment_domain_space_t<Environment, 0>, environment_domain_space_t<KetSite, 0>> &&
+    std::same_as<environment_codomain_space_t<BraSite, 1>, environment_codomain_space_t<Mpo, 1>> &&
+    std::same_as<environment_codomain_space_t<KetSite, 1>, environment_domain_space_t<Mpo, 1>>;
 
 enum class EnvironmentUpdateDirection
 {
@@ -167,7 +167,7 @@ auto make_environment_update_plan(Environment const& environment, BraSite const&
     for (std::size_t mpo_ordinal = 0; mpo_ordinal < mpo.stored_block_count(); ++mpo_ordinal)
     {
       auto const& mpo_key = mpo.stored_keys()[mpo_ordinal];
-      constexpr std::size_t mpo_auxiliary = Direction == EnvironmentUpdateDirection::left ? 0 : 2;
+      constexpr std::size_t mpo_auxiliary = Direction == EnvironmentUpdateDirection::left ? 2 : 0;
       if (environment_key.coordinate(1) != mpo_key.coordinate(mpo_auxiliary)) continue;
 
       for (std::size_t bra_ordinal = 0; bra_ordinal < bra_site.stored_block_count(); ++bra_ordinal)
@@ -175,20 +175,20 @@ auto make_environment_update_plan(Environment const& environment, BraSite const&
         auto const& bra_key = bra_site.stored_keys()[bra_ordinal];
         constexpr std::size_t site_bond = Direction == EnvironmentUpdateDirection::left ? 0 : 2;
         if (environment_key.coordinate(0) != bra_key.coordinate(site_bond) ||
-            mpo_key.coordinate(3) != bra_key.coordinate(1))
+            mpo_key.coordinate(1) != bra_key.coordinate(1))
           continue;
 
         for (std::size_t ket_ordinal = 0; ket_ordinal < ket_site.stored_block_count(); ++ket_ordinal)
         {
           auto const& ket_key = ket_site.stored_keys()[ket_ordinal];
           if (environment_key.coordinate(2) != ket_key.coordinate(site_bond) ||
-              mpo_key.coordinate(1) != ket_key.coordinate(1))
+              mpo_key.coordinate(3) != ket_key.coordinate(1))
             continue;
 
           BlockKey<3> const output_key =
               Direction == EnvironmentUpdateDirection::left
-                  ? BlockKey<3>{{bra_key.coordinate(2), mpo_key.coordinate(2), ket_key.coordinate(2)}}
-                  : BlockKey<3>{{bra_key.coordinate(0), mpo_key.coordinate(0), ket_key.coordinate(0)}};
+                  ? BlockKey<3>{{bra_key.coordinate(2), mpo_key.coordinate(0), ket_key.coordinate(2)}}
+                  : BlockKey<3>{{bra_key.coordinate(0), mpo_key.coordinate(2), ket_key.coordinate(0)}};
           result.terms.push_back({.output_key = output_key,
                                   .environment_ordinal = environment_ordinal,
                                   .bra_site_ordinal = bra_ordinal,
@@ -305,19 +305,19 @@ void validate_environment_update(Environment const& environment, BraSite const& 
   bool compatible = false;
   if constexpr (Direction == EnvironmentUpdateDirection::left)
   {
-    compatible = environment.domain().template space<0>() == bra_site.domain().template space<0>() &&
-                 environment.domain().template space<1>() == mpo.domain().template space<0>() &&
-                 environment.codomain().template space<0>() == ket_site.domain().template space<0>() &&
-                 bra_site.domain().template space<1>() == mpo.codomain().template space<1>() &&
-                 ket_site.domain().template space<1>() == mpo.domain().template space<1>();
+    compatible = environment.codomain().template space<0>() == bra_site.codomain().template space<0>() &&
+                 environment.codomain().template space<1>() == mpo.domain().template space<0>() &&
+                 environment.domain().template space<0>() == ket_site.codomain().template space<0>() &&
+                 bra_site.codomain().template space<1>() == mpo.codomain().template space<1>() &&
+                 ket_site.codomain().template space<1>() == mpo.domain().template space<1>();
   }
   else
   {
-    compatible = environment.domain().template space<0>() == bra_site.codomain().template space<0>() &&
-                 environment.domain().template space<1>() == mpo.codomain().template space<0>() &&
-                 environment.codomain().template space<0>() == ket_site.codomain().template space<0>() &&
-                 bra_site.domain().template space<1>() == mpo.codomain().template space<1>() &&
-                 ket_site.domain().template space<1>() == mpo.domain().template space<1>();
+    compatible = environment.codomain().template space<0>() == bra_site.domain().template space<0>() &&
+                 environment.codomain().template space<1>() == mpo.codomain().template space<0>() &&
+                 environment.domain().template space<0>() == ket_site.domain().template space<0>() &&
+                 bra_site.codomain().template space<1>() == mpo.codomain().template space<1>() &&
+                 ket_site.codomain().template space<1>() == mpo.domain().template space<1>();
   }
   if (!compatible)
     throw std::invalid_argument("MPO environment update has incompatible environment, site, or MPO spaces");
@@ -350,7 +350,7 @@ template <typename Value, SparseBlockStorage Storage = SeparateSparseBlockStorag
 
   using result_type = MpoEnvironment<Value, BlockSpace, LocalSpace, BlockSpace, Storage>;
   auto keys = detail::make_identity_environment_keys<result_type>(bond, auxiliary_index);
-  result_type result(uninitialized, bond.symmetry(), Domain{bond, auxiliary}, Codomain{bond}, std::move(keys));
+  result_type result(uninitialized, bond.symmetry(), Codomain{bond, auxiliary}, Domain{bond}, std::move(keys));
   detail::initialize_identity_environment(result);
   return result;
 }
@@ -372,7 +372,7 @@ template <typename Value, SparseBlockStorage Storage = SeparateSparseBlockStorag
                        keys,
                    Context& context) {
                  MpoEnvironment<Value, BlockSpace, LocalSpace, BlockSpace, Storage>(
-                     uninitialized, bond.symmetry(), Domain{bond, auxiliary}, Codomain{bond}, std::move(keys), context);
+                     uninitialized, bond.symmetry(), Codomain{bond, auxiliary}, Domain{bond}, std::move(keys), context);
                }
 [[nodiscard]] auto
 make_identity_mpo_environment(BlockSpace const& bond, LocalSpace const& auxiliary, std::size_t auxiliary_index,
@@ -387,7 +387,7 @@ make_identity_mpo_environment(BlockSpace const& bond, LocalSpace const& auxiliar
 
   using result_type = MpoEnvironment<Value, BlockSpace, LocalSpace, BlockSpace, Storage>;
   auto keys = detail::make_identity_environment_keys<result_type>(bond, auxiliary_index);
-  result_type result(uninitialized, bond.symmetry(), Domain{bond, auxiliary}, Codomain{bond}, std::move(keys), context);
+  result_type result(uninitialized, bond.symmetry(), Codomain{bond, auxiliary}, Domain{bond}, std::move(keys), context);
   detail::initialize_identity_environment(result);
   return result;
 }
@@ -408,9 +408,9 @@ template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>, detai
 [[nodiscard]] auto extend_left_environment(Environment const& environment, BraSite const& bra_site, Mpo const& mpo,
                                            KetSite const& ket_site)
 {
-  using bra_bond_type = typename block_tensor_codomain_t<BraSite>::template space_type<0>;
+  using bra_bond_type = typename block_tensor_domain_t<BraSite>::template space_type<0>;
   using auxiliary_type = typename block_tensor_codomain_t<Mpo>::template space_type<0>;
-  using ket_bond_type = typename block_tensor_codomain_t<KetSite>::template space_type<0>;
+  using ket_bond_type = typename block_tensor_domain_t<KetSite>::template space_type<0>;
   using scalar_type = block_tensor_value_t<Environment>;
   using result_type = MpoEnvironment<scalar_type, bra_bond_type, auxiliary_type, ket_bond_type, OutputStorage>;
 
@@ -418,16 +418,16 @@ template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>, detai
   auto plan = detail::make_environment_update_plan<detail::EnvironmentUpdateDirection::left>(environment, bra_site, mpo,
                                                                                              ket_site);
   auto result = [&] {
-    auto domain = Domain{bra_site.codomain().template space<0>(), mpo.codomain().template space<0>()};
-    auto codomain = Codomain{ket_site.codomain().template space<0>()};
+    auto codomain = Codomain{bra_site.domain().template space<0>(), mpo.codomain().template space<0>()};
+    auto domain = Domain{ket_site.domain().template space<0>()};
     if constexpr (requires {
-                    result_type(environment.symmetry(), domain, codomain, plan.output_keys,
+                    result_type(environment.symmetry(), codomain, domain, plan.output_keys,
                                 environment.allocation_context());
                   })
-      return result_type(environment.symmetry(), std::move(domain), std::move(codomain), std::move(plan.output_keys),
+      return result_type(environment.symmetry(), std::move(codomain), std::move(domain), std::move(plan.output_keys),
                          environment.allocation_context());
     else
-      return result_type(environment.symmetry(), std::move(domain), std::move(codomain), std::move(plan.output_keys));
+      return result_type(environment.symmetry(), std::move(codomain), std::move(domain), std::move(plan.output_keys));
   }();
   detail::execute_environment_update<detail::EnvironmentUpdateDirection::left>(result, plan, environment, bra_site, mpo,
                                                                                ket_site);
@@ -461,9 +461,9 @@ template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>, detai
 [[nodiscard]] auto extend_right_environment(Environment const& environment, BraSite const& bra_site, Mpo const& mpo,
                                             KetSite const& ket_site)
 {
-  using bra_bond_type = typename block_tensor_domain_t<BraSite>::template space_type<0>;
+  using bra_bond_type = typename block_tensor_codomain_t<BraSite>::template space_type<0>;
   using auxiliary_type = typename block_tensor_domain_t<Mpo>::template space_type<0>;
-  using ket_bond_type = typename block_tensor_domain_t<KetSite>::template space_type<0>;
+  using ket_bond_type = typename block_tensor_codomain_t<KetSite>::template space_type<0>;
   using scalar_type = block_tensor_value_t<Environment>;
   using result_type = MpoEnvironment<scalar_type, bra_bond_type, auxiliary_type, ket_bond_type, OutputStorage>;
 
@@ -471,16 +471,16 @@ template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>, detai
   auto plan = detail::make_environment_update_plan<detail::EnvironmentUpdateDirection::right>(environment, bra_site,
                                                                                               mpo, ket_site);
   auto result = [&] {
-    auto domain = Domain{bra_site.domain().template space<0>(), mpo.domain().template space<0>()};
-    auto codomain = Codomain{ket_site.domain().template space<0>()};
+    auto codomain = Codomain{bra_site.codomain().template space<0>(), mpo.domain().template space<0>()};
+    auto domain = Domain{ket_site.codomain().template space<0>()};
     if constexpr (requires {
-                    result_type(environment.symmetry(), domain, codomain, plan.output_keys,
+                    result_type(environment.symmetry(), codomain, domain, plan.output_keys,
                                 environment.allocation_context());
                   })
-      return result_type(environment.symmetry(), std::move(domain), std::move(codomain), std::move(plan.output_keys),
+      return result_type(environment.symmetry(), std::move(codomain), std::move(domain), std::move(plan.output_keys),
                          environment.allocation_context());
     else
-      return result_type(environment.symmetry(), std::move(domain), std::move(codomain), std::move(plan.output_keys));
+      return result_type(environment.symmetry(), std::move(codomain), std::move(domain), std::move(plan.output_keys));
   }();
   detail::execute_environment_update<detail::EnvironmentUpdateDirection::right>(result, plan, environment, bra_site,
                                                                                 mpo, ket_site);

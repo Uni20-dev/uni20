@@ -85,8 +85,8 @@ auto make_pairwise_contraction_domain(LeftTensor const& left, RightTensor const&
 {
   using left_type = std::remove_cvref_t<LeftTensor>;
   constexpr std::size_t left_domain_size = left_type::domain_type::size();
-  return domain_from_tuple(std::tuple_cat(
-      tuple_slice<0, left_domain_size - ContractedCount>(left.domain().spaces()), right.domain().spaces()));
+  return domain_from_tuple(std::tuple_cat(tuple_slice<0, left_domain_size - ContractedCount>(left.domain().spaces()),
+                                          right.domain().spaces()));
 }
 
 template <class Boundary, std::size_t First, std::size_t... Axis>
@@ -114,8 +114,8 @@ consteval auto pairwise_contracted_space_types_match(std::index_sequence<Axis...
 
 template <class Left, class Right, std::size_t Count = 1>
 concept AdjacentContractionSources =
-    PairwiseContractionSources<Left, Right> &&
-    Count <= block_tensor_domain_t<Left>::size() && Count <= block_tensor_codomain_t<Right>::size() &&
+    PairwiseContractionSources<Left, Right> && Count <= block_tensor_domain_t<Left>::size() &&
+    Count <= block_tensor_codomain_t<Right>::size() &&
     pairwise_contracted_space_types_match<block_tensor_domain_t<Left>, block_tensor_codomain_t<Right>,
                                           block_tensor_domain_t<Left>::size() - Count>(
         std::make_index_sequence<Count>{});
@@ -148,10 +148,10 @@ struct PairwiseContractionTraits
     static constexpr std::size_t result_key_count =
         left_type::key_coordinate_count() + right_type::key_coordinate_count() - 2 * contracted_key_count;
     using result_key_type = BlockKey<result_key_count>;
-    using codomain_type = decltype(make_pairwise_contraction_codomain<contracted_count>(std::declval<left_type const&>(),
-                                                                                    std::declval<right_type const&>()));
-    using domain_type = decltype(make_pairwise_contraction_domain<contracted_count>(
+    using codomain_type = decltype(make_pairwise_contraction_codomain<contracted_count>(
         std::declval<left_type const&>(), std::declval<right_type const&>()));
+    using domain_type = decltype(make_pairwise_contraction_domain<contracted_count>(std::declval<left_type const&>(),
+                                                                                    std::declval<right_type const&>()));
 
     static_assert(BoundaryBlockShape<codomain_type>::key_coordinate_count +
                       BoundaryBlockShape<domain_type>::key_coordinate_count ==
@@ -351,7 +351,8 @@ template <class Traits> consteval auto make_pairwise_output_dense_permutation()
       permutation[output++] = axis;
   };
   append(0, left_codomain_count);
-  append(left_codomain_count + right_codomain_external, left_codomain_count + right_codomain_external + left_domain_external);
+  append(left_codomain_count + right_codomain_external,
+         left_codomain_count + right_codomain_external + left_domain_external);
   append(left_codomain_count, left_codomain_count + right_codomain_external);
   append(left_codomain_count + right_codomain_external + left_domain_external, result_count);
   if (output != result_count) throw "invalid pairwise contraction output permutation";
@@ -610,8 +611,8 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
   auto result_domain = detail::make_pairwise_contraction_domain<ContractedCount>(left, right);
   using result_type =
       BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type, selected_output_storage>;
-  auto result = detail::make_pairwise_contraction_result<result_type>(
-      left, left.symmetry(), std::move(result_codomain), std::move(result_domain), std::move(result_keys));
+  auto result = detail::make_pairwise_contraction_result<result_type>(left, left.symmetry(), std::move(result_codomain),
+                                                                      std::move(result_domain), std::move(result_keys));
   auto bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, result, worklist);
   if constexpr (CompleteBlockStorage<selected_output_storage>)
     detail::zero_unbound_pairwise_output_blocks(result, bindings, p);

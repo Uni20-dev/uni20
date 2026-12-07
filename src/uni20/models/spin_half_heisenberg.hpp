@@ -106,7 +106,7 @@ void append_mpo_coefficient(std::vector<MpoCoefficient<Scalar>>& coefficients, s
 {
   if (value == Scalar{}) return;
   coefficients.push_back(
-      {.key = typename MpoCoefficient<Scalar>::site_type::key_type{{left, ket, right, bra}}, .value = value});
+      {.key = typename MpoCoefficient<Scalar>::site_type::key_type{{right, bra, left, ket}}, .value = value});
 }
 
 template <RealOrComplex Scalar>
@@ -145,7 +145,7 @@ auto make_mpo_site(SpinHalfU1Site const& local, LocalSpace const& left, LocalSpa
   for (auto const& coefficient : coefficients)
     keys.push_back(coefficient.key);
 
-  site_type result(local.symmetry, Domain{left, local.space}, Codomain{right, local.space}, std::move(keys));
+  site_type result(local.symmetry, Codomain{right, local.space}, Domain{left, local.space}, std::move(keys));
   for (auto const& coefficient : coefficients)
     result.block(coefficient.key)[] = coefficient.value;
   return result;
@@ -245,9 +245,9 @@ template <RealOrComplex Scalar = double, BlockTensorStorage Storage = PackedSpar
     typename site_type::key_type const key{{0, SpinHalfU1Site::coordinate(state), 0}};
     site_type value = [&]() -> site_type {
       if constexpr (SparseBlockStorage<Storage>)
-        return site_type(local.symmetry, Domain{bonds[site], local.space}, Codomain{bonds[site + 1]}, {key});
+        return site_type(local.symmetry, Codomain{bonds[site], local.space}, Domain{bonds[site + 1]}, {key});
       else
-        return site_type(local.symmetry, Domain{bonds[site], local.space}, Codomain{bonds[site + 1]});
+        return site_type(local.symmetry, Codomain{bonds[site], local.space}, Domain{bonds[site + 1]});
     }();
     value.block(key)[0, 0] = Scalar{1};
     sites.push_back(std::move(value));

@@ -27,8 +27,8 @@ namespace detail
 template <class Tensor> struct IsBlockTensorValue : std::false_type
 {};
 
-template <typename Scalar, class DomainType, class CodomainType, BlockTensorStorage Storage>
-struct IsBlockTensorValue<BlockTensor<Scalar, DomainType, CodomainType, Storage>> : std::true_type
+template <typename Scalar, class CodomainType, class DomainType, BlockTensorStorage Storage>
+struct IsBlockTensorValue<BlockTensor<Scalar, CodomainType, DomainType, Storage>> : std::true_type
 {};
 
 template <class View, class Tensor>
@@ -43,7 +43,7 @@ concept CompatibleBlockVector =
 
 /// \brief Krylov vector algebra for one exact owning BlockTensor structure.
 /// \details The prototype supplied at construction fixes the vector space:
-///          symmetry, domain, codomain, stored-key pattern, scalar type, and
+///          symmetry, codomain, domain, stored-key pattern, scalar type, and
 ///          storage policy. \c allocate_like reproduces that structure without
 ///          flattening it. An operator-specific adapter may derive from or
 ///          contain this class and add \c matvec.
@@ -107,11 +107,11 @@ template <class Tensor> class BlockTensorVectorOps {
       }
       else if constexpr (CompleteBlockStorage<typename tensor_type::storage_policy>)
       {
-        return tensor_type(uninitialized, symmetry_, domain_, codomain_);
+        return tensor_type(uninitialized, symmetry_, codomain_, domain_);
       }
       else
       {
-        return tensor_type(uninitialized, symmetry_, domain_, codomain_, stored_keys_);
+        return tensor_type(uninitialized, symmetry_, codomain_, domain_, stored_keys_);
       }
     }
 
@@ -124,16 +124,16 @@ template <class Tensor> class BlockTensorVectorOps {
       if constexpr (CompleteBlockStorage<typename tensor_type::storage_policy>)
       {
         if constexpr (requires { view.allocation_context(); })
-          return tensor_type(uninitialized, symmetry_, domain_, codomain_, view.allocation_context());
+          return tensor_type(uninitialized, symmetry_, codomain_, domain_, view.allocation_context());
         else
-          return tensor_type(uninitialized, symmetry_, domain_, codomain_);
+          return tensor_type(uninitialized, symmetry_, codomain_, domain_);
       }
       else
       {
         if constexpr (requires { view.allocation_context(); })
-          return tensor_type(uninitialized, symmetry_, domain_, codomain_, stored_keys_, view.allocation_context());
+          return tensor_type(uninitialized, symmetry_, codomain_, domain_, stored_keys_, view.allocation_context());
         else
-          return tensor_type(uninitialized, symmetry_, domain_, codomain_, stored_keys_);
+          return tensor_type(uninitialized, symmetry_, codomain_, domain_, stored_keys_);
       }
     }
 

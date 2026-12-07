@@ -101,8 +101,8 @@ template <class Boundary, class Function> void for_each_boundary_space(Boundary 
 }
 
 template <std::size_t KeyCoordinateCount, class CodomainType, class DomainType>
-auto boundary_factor_sizes(CodomainType const& codomain, DomainType const& domain)
-    -> std::array<std::size_t, KeyCoordinateCount>
+auto boundary_factor_sizes(CodomainType const& codomain,
+                           DomainType const& domain) -> std::array<std::size_t, KeyCoordinateCount>
 {
   std::array<std::size_t, KeyCoordinateCount> sizes{};
   std::size_t key_axis = 0;

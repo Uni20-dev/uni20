@@ -21,7 +21,7 @@ auto make_site(uni20::Symmetry symmetry, uni20::BlockSpace const& left, uni20::L
                uni20::BlockSpace const& right, double value) -> Site
 {
   typename Site::key_type const key{{0, 0, 0}};
-  Site result(symmetry, uni20::Domain{left, physical}, uni20::Codomain{right}, {key});
+  Site result(symmetry, uni20::Codomain{left, physical}, uni20::Domain{right}, {key});
   auto block = result.block(key);
   using index_type = typename decltype(block)::index_type;
   for (index_type row = 0; row < block.extent(0); ++row)
@@ -36,7 +36,7 @@ auto make_mpo_site(uni20::Symmetry symmetry, uni20::LocalSpace const& left, uni2
                    uni20::LocalSpace const& right, double value) -> MpoSite
 {
   typename MpoSite::key_type const key{{0, 0, 0, 0}};
-  MpoSite result(symmetry, uni20::Domain{left, physical}, uni20::Codomain{right, physical}, {key});
+  MpoSite result(symmetry, uni20::Codomain{right, physical}, uni20::Domain{left, physical}, {key});
   result.block(key)[] = value;
   return result;
 }
@@ -82,8 +82,8 @@ TEST(FiniteChainTest, ValidatesConnectivityAndReplacesAnInternalBondTogether)
 
   EXPECT_EQ(mps.revision(0), 1);
   EXPECT_EQ(mps.revision(1), 1);
-  EXPECT_EQ(mps.site(0).codomain().template space<0>(), enlarged);
-  EXPECT_EQ(mps.site(1).domain().template space<0>(), enlarged);
+  EXPECT_EQ(mps.site(0).domain().template space<0>(), enlarged);
+  EXPECT_EQ(mps.site(1).codomain().template space<0>(), enlarged);
   EXPECT_EQ(mps.site(0).block_by_ordinal(0).extent(1), 2);
   EXPECT_EQ(mps.site(1).block_by_ordinal(0).extent(0), 2);
 

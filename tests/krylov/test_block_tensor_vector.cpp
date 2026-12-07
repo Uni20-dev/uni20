@@ -18,7 +18,7 @@ namespace
 
 using Storage = uni20::SeparateSparseBlockStorage<>;
 using Tensor =
-    uni20::BlockTensor<double, uni20::Domain<uni20::BlockSpace>, uni20::Codomain<uni20::BlockSpace>, Storage>;
+    uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>, uni20::Domain<uni20::BlockSpace>, Storage>;
 using Key = typename Tensor::key_type;
 
 struct U1BlockDiagonalMatvec
@@ -44,7 +44,7 @@ static_assert(CanBindBlockSpace<decltype(uni20::as_block_tensor_view(std::declva
 
 auto make_prototype(uni20::Symmetry const& symmetry, uni20::BlockSpace const& space) -> Tensor
 {
-  return Tensor(symmetry, uni20::Domain{space}, uni20::Codomain{space}, {Key{{0, 0}}, Key{{1, 1}}});
+  return Tensor(symmetry, uni20::Codomain{space}, uni20::Domain{space}, {Key{{0, 0}}, Key{{1, 1}}});
 }
 
 void fill(Tensor& tensor, double value)
@@ -93,7 +93,7 @@ TEST(BlockTensorVectorOpsTest, FreezesStructureAndAllocatesWithoutDenseProjectio
   Tensor relabelled = make_prototype(symmetry, relabelled_space);
   EXPECT_THROW(static_cast<void>(ops.vector_dimension(relabelled)), std::invalid_argument);
 
-  Tensor different_pattern(symmetry, uni20::Domain{space}, uni20::Codomain{space}, {Key{{0, 0}}});
+  Tensor different_pattern(symmetry, uni20::Codomain{space}, uni20::Domain{space}, {Key{{0, 0}}});
   EXPECT_THROW(static_cast<void>(ops.vector_dimension(different_pattern)), std::invalid_argument);
 }
 
@@ -103,10 +103,10 @@ TEST(BlockTensorVectorOpsTest, CountsCompressedDiagonalDegreesOfFreedom)
   auto const q0 = uni20::QNum::identity(symmetry);
   auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const space(symmetry, {{q0, 3}, {q1, 2}}, "diagonal-state");
-  using DiagonalTensor = uni20::BlockTensor<double, uni20::Domain<uni20::BlockSpace>,
-                                            uni20::Codomain<uni20::BlockSpace>, uni20::PackedDiagonalBlockStorage<>>;
+  using DiagonalTensor = uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>,
+                                            uni20::Domain<uni20::BlockSpace>, uni20::PackedDiagonalBlockStorage<>>;
   using DiagonalKey = typename DiagonalTensor::key_type;
-  DiagonalTensor prototype(symmetry, uni20::Domain{space}, uni20::Codomain{space},
+  DiagonalTensor prototype(symmetry, uni20::Codomain{space}, uni20::Domain{space},
                            {DiagonalKey{{0, 0}}, DiagonalKey{{1, 1}}});
 
   uni20::krylov::BlockTensorVectorOps<DiagonalTensor> ops(prototype);
@@ -127,9 +127,9 @@ TEST(BlockTensorVectorOpsTest, AllocatesCompletePackedVectorsFromTheirBoundaries
   auto const q0 = uni20::QNum::identity(symmetry);
   auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const space(symmetry, {{q0, 2}, {q1, 1}}, "state");
-  using CompleteTensor = uni20::BlockTensor<double, uni20::Domain<uni20::BlockSpace>,
-                                            uni20::Codomain<uni20::BlockSpace>, uni20::PackedCompleteBlockStorage<>>;
-  CompleteTensor prototype(symmetry, uni20::Domain{space}, uni20::Codomain{space});
+  using CompleteTensor = uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>,
+                                            uni20::Domain<uni20::BlockSpace>, uni20::PackedCompleteBlockStorage<>>;
+  CompleteTensor prototype(symmetry, uni20::Codomain{space}, uni20::Domain{space});
   uni20::krylov::BlockTensorVectorOps<CompleteTensor> ops(prototype);
   prototype.block_by_ordinal(0)[0, 0] = 7.0;
 
@@ -183,7 +183,7 @@ TYPED_TEST_SUITE(BlockPrototypeContextTest, ContextStorageTypes);
 TYPED_TEST(BlockPrototypeContextTest, RetainsContextThroughTemporaryViewsIncludingEmptySpaces)
 {
   uni20::Symmetry const symmetry{"N:U(1)"};
-  using T = uni20::BlockTensor<double, uni20::Domain<uni20::BlockSpace>, uni20::Codomain<uni20::BlockSpace>, TypeParam>;
+  using T = uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>, uni20::Domain<uni20::BlockSpace>, TypeParam>;
   for (bool empty : {false, true})
   {
     auto const q0 = uni20::QNum::identity(symmetry);
@@ -192,12 +192,12 @@ TYPED_TEST(BlockPrototypeContextTest, RetainsContextThroughTemporaryViewsIncludi
     AllocationContext allocation;
     auto prototype = [&] {
       if constexpr (uni20::CompleteBlockStorage<TypeParam>)
-        return T(symmetry, uni20::Domain{space}, uni20::Codomain{space}, allocation);
+        return T(symmetry, uni20::Codomain{space}, uni20::Domain{space}, allocation);
       else
       {
         std::vector<typename T::key_type> keys;
         if (!empty) keys.push_back(typename T::key_type{{0, 0}});
-        return T(symmetry, uni20::Domain{space}, uni20::Codomain{space}, keys, allocation);
+        return T(symmetry, uni20::Codomain{space}, uni20::Domain{space}, keys, allocation);
       }
     }();
     uni20::krylov::BlockTensorVectorOps<T> ops(prototype);
@@ -232,7 +232,7 @@ TEST(BlockTensorVectorOpsTest, RunsU1BlockTensorThroughSymmetricLanczos)
   Tensor matrix = make_prototype(symmetry, space);
   fill_diagonal_operator(matrix);
   U1BlockDiagonalOps ops(initial, U1BlockDiagonalMatvec{.matrix = &matrix});
-  Tensor wrong_output(symmetry, uni20::Domain{space}, uni20::Codomain{space}, {Key{{0, 0}}});
+  Tensor wrong_output(symmetry, uni20::Codomain{space}, uni20::Domain{space}, {Key{{0, 0}}});
   EXPECT_THROW(ops.matvec(wrong_output, initial), std::invalid_argument);
 
   uni20::krylov::SymmetricEigenParams<double> params;

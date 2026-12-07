@@ -1,4 +1,5 @@
 #include <uni20/async/debug_scheduler.hpp>
+#include <uni20/core/types.hpp>
 #include <uni20/krylov/block_tensor_vector.hpp>
 #include <uni20/krylov/symmetric_lanczos.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
@@ -14,6 +15,7 @@
 #include <concepts>
 #include <ranges>
 #include <stdexcept>
+#include <utility>
 
 namespace
 {
@@ -35,8 +37,8 @@ using MpoSite =
     uni20::tensor_network::MpoSite<double, uni20::LocalSpace, uni20::LocalSpace, uni20::LocalSpace, uni20::LocalSpace>;
 using ScalarEnvironment = uni20::tensor_network::ScalarEnvironment<double>;
 
-static_assert(std::same_as<typename MpsSite::domain_type, uni20::Domain<uni20::BlockSpace, uni20::LocalSpace>>);
-static_assert(std::same_as<typename MpsSite::codomain_type, uni20::Codomain<uni20::BlockSpace>>);
+static_assert(std::same_as<typename MpsSite::codomain_type, uni20::Codomain<uni20::BlockSpace, uni20::LocalSpace>>);
+static_assert(std::same_as<typename MpsSite::domain_type, uni20::Domain<uni20::BlockSpace>>);
 static_assert(std::same_as<typename MpoSite::domain_type, uni20::Domain<uni20::LocalSpace, uni20::LocalSpace>>);
 static_assert(std::same_as<typename MpoSite::codomain_type, uni20::Codomain<uni20::LocalSpace, uni20::LocalSpace>>);
 static_assert(ScalarEnvironment::order() == 0);
@@ -47,7 +49,7 @@ auto make_center(uni20::Symmetry const& symmetry, uni20::BlockSpace const& left_
                  uni20::LocalSpace const& left_physical, uni20::LocalSpace const& right_physical,
                  uni20::BlockSpace const& right_bond) -> Center
 {
-  return Center(symmetry, uni20::Domain{left_bond, left_physical, right_physical}, uni20::Codomain{right_bond},
+  return Center(symmetry, uni20::Codomain{left_bond, left_physical, right_physical}, uni20::Domain{right_bond},
                 {CenterKey{{0, 0, 1, 0}}, CenterKey{{0, 1, 0, 0}}});
 }
 
@@ -56,12 +58,12 @@ auto make_heisenberg_hamiltonian(uni20::Symmetry const& symmetry, uni20::LocalSp
 {
   HamiltonianKey const up_up{{0, 0, 0, 0}};
   HamiltonianKey const up_down{{0, 1, 0, 1}};
-  HamiltonianKey const up_down_to_down_up{{0, 1, 1, 0}};
-  HamiltonianKey const down_up_to_up_down{{1, 0, 0, 1}};
+  HamiltonianKey const up_down_to_down_up{{1, 0, 0, 1}};
+  HamiltonianKey const down_up_to_up_down{{0, 1, 1, 0}};
   HamiltonianKey const down_up{{1, 0, 1, 0}};
   HamiltonianKey const down_down{{1, 1, 1, 1}};
-  Hamiltonian result(symmetry, uni20::Domain{uni20::dual(left_physical), uni20::dual(right_physical)},
-                     uni20::Codomain{uni20::dual(left_physical), uni20::dual(right_physical)},
+  Hamiltonian result(symmetry, uni20::Codomain{left_physical, right_physical},
+                     uni20::Domain{left_physical, right_physical},
                      {up_up, up_down, up_down_to_down_up, down_up_to_up_down, down_up, down_down});
   result.block(up_up)[] = 0.25;
   result.block(up_down)[] = -0.25;
@@ -70,6 +72,40 @@ auto make_heisenberg_hamiltonian(uni20::Symmetry const& symmetry, uni20::LocalSp
   result.block(down_up)[] = -0.25;
   result.block(down_down)[] = 0.25;
   return result;
+}
+
+TEST(TwoSiteDmrgSlice, LocalOperatorUsesOutputPhysicalIndicesFirst)
+{
+  using Scalar = uni20::complex<double>;
+  using ComplexCenter = uni20::tensor_network::TwoSiteCenter<Scalar, uni20::BlockSpace, uni20::LocalSpace,
+                                                             uni20::LocalSpace, uni20::BlockSpace, Storage>;
+  using Operator = uni20::tensor_network::TwoSiteLocalOperator<Scalar, uni20::LocalSpace, uni20::LocalSpace>;
+  uni20::Symmetry const symmetry{"N:U(1)"};
+  auto const zero = uni20::QNum::identity(symmetry);
+  auto const one = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::BlockSpace const left(symmetry, {{zero, 2}}, "left"), right(symmetry, {{one, 3}}, "right");
+  uni20::LocalSpace const p(symmetry, {zero, one}, "p"), q(symmetry, {zero, one}, "q");
+  CenterKey const pq{{0, 0, 1, 0}}, qp{{0, 1, 0, 0}};
+  HamiltonianKey const pq_from_qp{{0, 1, 1, 0}}, qp_from_pq{{1, 0, 0, 1}};
+  Operator op(symmetry, uni20::Codomain{p, q}, uni20::Domain{p, q}, {pq_from_qp, qp_from_pq});
+  op.block(pq_from_qp)[] = Scalar(2, 3);
+  op.block(qp_from_pq)[] = Scalar(2, -3);
+  ComplexCenter input(symmetry, uni20::Codomain{left, p, q}, uni20::Domain{right}, {pq, qp});
+  ComplexCenter output(symmetry, input.codomain(), input.domain(), {pq, qp});
+  for (int i = 0; i < 2; ++i)
+    for (int j = 0; j < 3; ++j)
+    {
+      input.block(pq)[i, j] = Scalar(i + 1, j + 2);
+      input.block(qp)[i, j] = Scalar(2 * j + i, -1);
+    }
+  uni20::tensor_network::LocalTwoSiteEffectiveHamiltonian apply(std::move(op));
+  apply(output, input);
+  for (int i = 0; i < 2; ++i)
+    for (int j = 0; j < 3; ++j)
+    {
+      EXPECT_EQ((output.block(pq)[i, j]), (Scalar(2, 3) * input.block(qp)[i, j]));
+      EXPECT_EQ((output.block(qp)[i, j]), (Scalar(2, -3) * input.block(pq)[i, j]));
+    }
 }
 
 TEST(TwoSiteDmrgSlice, FindsAndFactorizesU1HeisenbergGroundState)
@@ -118,7 +154,7 @@ TEST(TwoSiteDmrgSlice, FindsAndFactorizesU1HeisenbergGroundState)
   EXPECT_NEAR(ops.inner_product(ground, h_ground), -0.75, 1.0e-12);
   EXPECT_TRUE(std::ranges::equal(ground.stored_keys(), initial.stored_keys()));
 
-  auto matrix_view = uni20::repartition<uni20::MorphismSide::Domain, uni20::BoundaryEnd::Right>(ground);
+  auto matrix_view = uni20::repartition<uni20::MorphismSide::Codomain, uni20::BoundaryEnd::Right>(ground);
   auto decomposition = uni20::block_svd(matrix_view);
   auto selection = uni20::select_svd_states(decomposition.spectrum());
   auto factors = uni20::materialize_svd(decomposition, selection, {.bond_label = "schmidt"});
@@ -126,11 +162,10 @@ TEST(TwoSiteDmrgSlice, FindsAndFactorizesU1HeisenbergGroundState)
   for (auto const& state : decomposition.spectrum())
     EXPECT_NEAR(state.singular_value, std::sqrt(0.5), 1.0e-12);
 
-  auto right_times_values =
-      uni20::contract_adjacent<1>(factors.right_singular_vectors_adjoint, factors.singular_values);
-  auto reconstructed_matrix = uni20::contract_adjacent<1>(right_times_values, factors.left_singular_vectors);
+  auto values_times_right = uni20::contract(factors.singular_values, factors.right_singular_vectors_adjoint);
+  auto reconstructed_matrix = uni20::contract(factors.left_singular_vectors, values_times_right);
   auto reconstructed_center =
-      uni20::repartition<uni20::MorphismSide::Codomain, uni20::BoundaryEnd::Right>(reconstructed_matrix);
+      uni20::repartition<uni20::MorphismSide::Domain, uni20::BoundaryEnd::Right>(reconstructed_matrix);
   Center reconstruction_error = ops.allocate_like(ground);
   uni20::copy(reconstruction_error, reconstructed_center);
   uni20::axpy(reconstruction_error, -1.0, ground);
@@ -157,30 +192,30 @@ TEST(TwoSiteDmrgSlice, CompilesMpoAndEnvironmentsIntoSparseEffectiveHamiltonianP
   initial.block(CenterKey{{0, 0, 1, 0}})[0, 0] = 1.0;
   initial.block(CenterKey{{0, 1, 0, 0}})[0, 0] = 0.0;
 
-  Environment left_environment(symmetry, uni20::Domain{left_bond, left_auxiliary}, uni20::Codomain{left_bond},
+  Environment left_environment(symmetry, uni20::Codomain{left_bond, left_auxiliary}, uni20::Domain{left_bond},
                                {EnvironmentKey{{0, 0, 0}}});
-  Environment right_environment(symmetry, uni20::Domain{right_bond, right_auxiliary}, uni20::Codomain{right_bond},
+  Environment right_environment(symmetry, uni20::Codomain{right_bond, right_auxiliary}, uni20::Domain{right_bond},
                                 {EnvironmentKey{{0, 0, 0}}});
   left_environment.block(EnvironmentKey{{0, 0, 0}})[0, 0] = 1.0;
   right_environment.block(EnvironmentKey{{0, 0, 0}})[0, 0] = 1.0;
 
-  Mpo first_mpo(symmetry, uni20::Domain{left_auxiliary, left_physical},
-                uni20::Codomain{middle_auxiliary, left_physical},
-                {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 0, 1, 1}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{0, 1, 2, 0}}});
+  Mpo first_mpo(symmetry, uni20::Codomain{middle_auxiliary, left_physical},
+                uni20::Domain{left_auxiliary, left_physical},
+                {MpoKey{{0, 0, 0, 0}}, MpoKey{{1, 1, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{2, 0, 0, 1}}});
   first_mpo.block(MpoKey{{0, 0, 0, 0}})[] = 0.5;
   first_mpo.block(MpoKey{{0, 1, 0, 1}})[] = -0.5;
-  first_mpo.block(MpoKey{{0, 0, 1, 1}})[] = 0.5;
-  first_mpo.block(MpoKey{{0, 1, 2, 0}})[] = 0.5;
+  first_mpo.block(MpoKey{{1, 1, 0, 0}})[] = 0.5;
+  first_mpo.block(MpoKey{{2, 0, 0, 1}})[] = 0.5;
 
-  Mpo second_mpo(symmetry, uni20::Domain{middle_auxiliary, right_physical},
-                 uni20::Codomain{right_auxiliary, right_physical},
-                 {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{1, 1, 0, 0}}, MpoKey{{2, 0, 0, 1}}});
+  Mpo second_mpo(symmetry, uni20::Codomain{right_auxiliary, right_physical},
+                 uni20::Domain{middle_auxiliary, right_physical},
+                 {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{0, 0, 1, 1}}, MpoKey{{0, 1, 2, 0}}});
   second_mpo.block(MpoKey{{0, 0, 0, 0}})[] = 0.5;
   second_mpo.block(MpoKey{{0, 1, 0, 1}})[] = -0.5;
-  second_mpo.block(MpoKey{{1, 1, 0, 0}})[] = 1.0;
-  second_mpo.block(MpoKey{{2, 0, 0, 1}})[] = 1.0;
+  second_mpo.block(MpoKey{{0, 0, 1, 1}})[] = 1.0;
+  second_mpo.block(MpoKey{{0, 1, 2, 0}})[] = 1.0;
 
-  Center incomplete(symmetry, uni20::Domain{left_bond, left_physical, right_physical}, uni20::Codomain{right_bond},
+  Center incomplete(symmetry, uni20::Codomain{left_bond, left_physical, right_physical}, uni20::Domain{right_bond},
                     {CenterKey{{0, 0, 1, 0}}});
   EXPECT_THROW((static_cast<void>(uni20::tensor_network::make_two_site_effective_hamiltonian(
                    incomplete, left_environment, first_mpo, second_mpo, right_environment))),
@@ -221,7 +256,7 @@ TEST(TwoSiteDmrgSlice, AppliesDenseEnvironmentBlocksAsATimesBTimesCTranspose)
   uni20::LocalSpace const right_auxiliary(symmetry, {q0}, "right-mpo-bond");
 
   CenterKey const center_key{{0, 0, 0, 0}};
-  Center input(symmetry, uni20::Domain{left_bond, left_physical, right_physical}, uni20::Codomain{right_bond},
+  Center input(symmetry, uni20::Codomain{left_bond, left_physical, right_physical}, uni20::Domain{right_bond},
                {center_key});
   auto input_block = input.block(center_key);
   input_block[0, 0] = 5.0;
@@ -230,9 +265,9 @@ TEST(TwoSiteDmrgSlice, AppliesDenseEnvironmentBlocksAsATimesBTimesCTranspose)
   input_block[1, 1] = 8.0;
 
   EnvironmentKey const environment_key{{0, 0, 0}};
-  Environment left_environment(symmetry, uni20::Domain{left_bond, left_auxiliary}, uni20::Codomain{left_bond},
+  Environment left_environment(symmetry, uni20::Codomain{left_bond, left_auxiliary}, uni20::Domain{left_bond},
                                {environment_key});
-  Environment right_environment(symmetry, uni20::Domain{right_bond, right_auxiliary}, uni20::Codomain{right_bond},
+  Environment right_environment(symmetry, uni20::Codomain{right_bond, right_auxiliary}, uni20::Domain{right_bond},
                                 {environment_key});
   auto left_block = left_environment.block(environment_key);
   left_block[0, 0] = 1.0;
@@ -246,10 +281,10 @@ TEST(TwoSiteDmrgSlice, AppliesDenseEnvironmentBlocksAsATimesBTimesCTranspose)
   right_block[1, 1] = 12.0;
 
   MpoKey const mpo_key{{0, 0, 0, 0}};
-  Mpo first_mpo(symmetry, uni20::Domain{left_auxiliary, left_physical},
-                uni20::Codomain{middle_auxiliary, left_physical}, {mpo_key});
-  Mpo second_mpo(symmetry, uni20::Domain{middle_auxiliary, right_physical},
-                 uni20::Codomain{right_auxiliary, right_physical}, {mpo_key});
+  Mpo first_mpo(symmetry, uni20::Codomain{middle_auxiliary, left_physical},
+                uni20::Domain{left_auxiliary, left_physical}, {mpo_key});
+  Mpo second_mpo(symmetry, uni20::Codomain{right_auxiliary, right_physical},
+                 uni20::Domain{middle_auxiliary, right_physical}, {mpo_key});
   first_mpo.block(mpo_key)[] = 2.0;
   second_mpo.block(mpo_key)[] = 1.0;
 
@@ -258,7 +293,7 @@ TEST(TwoSiteDmrgSlice, AppliesDenseEnvironmentBlocksAsATimesBTimesCTranspose)
   using ParallelCenter =
       uni20::tensor_network::TwoSiteCenter<double, uni20::BlockSpace, uni20::LocalSpace, uni20::LocalSpace,
                                            uni20::BlockSpace, uni20::ParallelSeparateSparseBlockStorage<>>;
-  ParallelCenter output(symmetry, uni20::Domain{left_bond, left_physical, right_physical}, uni20::Codomain{right_bond},
+  ParallelCenter output(symmetry, uni20::Codomain{left_bond, left_physical, right_physical}, uni20::Domain{right_bond},
                         {typename ParallelCenter::key_type{{0, 0, 0, 0}}});
   uni20::async::DebugScheduler scheduler;
   uni20::async::ScopedScheduler use_scheduler(&scheduler);

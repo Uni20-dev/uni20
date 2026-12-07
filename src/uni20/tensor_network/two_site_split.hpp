@@ -88,28 +88,28 @@ using split_codomain_space_t = typename block_tensor_codomain_t<Tensor>::templat
 
 template <class Tensor>
 concept TwoSiteSvdCenter =
-    BlockTensorView<Tensor> && (block_tensor_domain_t<Tensor>::size() == 3) &&
-    (block_tensor_codomain_t<Tensor>::size() == 1) && (block_tensor_type_t<Tensor>::key_coordinate_count() == 4) &&
-    (block_tensor_type_t<Tensor>::dense_block_order() == 2) && SplitBondSpace<split_domain_space_t<Tensor, 0>> &&
-    SplitPhysicalSpace<split_domain_space_t<Tensor, 1>> && SplitPhysicalSpace<split_domain_space_t<Tensor, 2>> &&
-    SplitBondSpace<split_codomain_space_t<Tensor, 0>>;
+    BlockTensorView<Tensor> && (block_tensor_codomain_t<Tensor>::size() == 3) &&
+    (block_tensor_domain_t<Tensor>::size() == 1) && (block_tensor_type_t<Tensor>::key_coordinate_count() == 4) &&
+    (block_tensor_type_t<Tensor>::dense_block_order() == 2) && SplitBondSpace<split_codomain_space_t<Tensor, 0>> &&
+    SplitPhysicalSpace<split_codomain_space_t<Tensor, 1>> && SplitPhysicalSpace<split_codomain_space_t<Tensor, 2>> &&
+    SplitBondSpace<split_domain_space_t<Tensor, 0>>;
 
 template <SparseBlockStorage OutputStorage, BlockTensorView Source>
 auto materialize_block_tensor_copy(Source const& source)
 {
-  using output_type = BlockTensor<block_tensor_value_t<Source>, block_tensor_domain_t<Source>,
-                                  block_tensor_codomain_t<Source>, OutputStorage>;
+  using output_type = BlockTensor<block_tensor_value_t<Source>, block_tensor_codomain_t<Source>,
+                                  block_tensor_domain_t<Source>, OutputStorage>;
   using key_type = typename output_type::key_type;
   std::vector<key_type> keys(source.stored_keys().begin(), source.stored_keys().end());
   auto result = [&] {
     if constexpr (requires {
-                    output_type(uninitialized, source.symmetry(), source.domain(), source.codomain(), keys,
+                    output_type(uninitialized, source.symmetry(), source.codomain(), source.domain(), keys,
                                 source.allocation_context());
                   })
-      return output_type(uninitialized, source.symmetry(), source.domain(), source.codomain(), std::move(keys),
+      return output_type(uninitialized, source.symmetry(), source.codomain(), source.domain(), std::move(keys),
                          source.allocation_context());
     else
-      return output_type(uninitialized, source.symmetry(), source.domain(), source.codomain(), std::move(keys));
+      return output_type(uninitialized, source.symmetry(), source.codomain(), source.domain(), std::move(keys));
   }();
   for (std::size_t ordinal = 0; ordinal < result.stored_block_count(); ++ordinal)
   {
@@ -124,9 +124,9 @@ auto materialize_block_tensor_copy(Source const& source)
 
 /// \brief Factorize a canonical two-site MPS center by its internal cut with performance measurements.
 /// \details The input boundary is
-///          `Domain<left bond, left physical, right physical> -> Codomain<right bond>`.
+///          `(left bond, left physical, right physical) <- (right bond)`.
 ///          A zero-copy repartition presents the matrix boundary
-///          `Domain<left bond, left physical> -> Codomain<right bond, Dual<right physical>>`
+///          `(left bond, left physical) <- (right bond, dual(right physical))`
 ///          to the staged block-SVD implementation.
 /// \param center Two-site center supported by the selected block-SVD implementation.
 /// \param options Dense SVD vector options applied independently by charge.
@@ -138,7 +138,7 @@ template <detail::TwoSiteSvdCenter Center, class Measurements, class Event>
 [[nodiscard]] auto decompose_two_site_center(Center const& center, linalg::SvdOptions options,
                                              Measurements& measurements, Event batch_event)
 {
-  auto matrix = repartition<MorphismSide::Domain, BoundaryEnd::Right>(center);
+  auto matrix = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(center);
   return block_svd(matrix, options, measurements, batch_event);
 }
 
@@ -157,7 +157,7 @@ template <detail::TwoSiteSvdCenter Center>
 
 /// \brief Materialize selected SVD states as a directional pair of owning MPS sites.
 /// \details Uni20 reconstructs the repartitioned center as
-///          `right_singular_vectors_adjoint * singular_values * left_singular_vectors`.
+///          `left_singular_vectors * singular_values * right_singular_vectors_adjoint`.
 ///          A left-to-right split absorbs the singular values into the second
 ///          site; a right-to-left split absorbs them into the first site.
 /// \tparam OutputStorage Sparse local storage for both returned sites.
@@ -181,24 +181,13 @@ template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>, class
   if (direction != MpsSweepDirection::left_to_right && direction != MpsSweepDirection::right_to_left)
     throw std::invalid_argument("two-site MPS split has an invalid sweep direction");
 
-  bool const absorb_left = direction == MpsSweepDirection::left_to_right;
-  bool const absorb_right = direction == MpsSweepDirection::right_to_left;
+  bool const absorb_left = direction == MpsSweepDirection::right_to_left;
+  bool const absorb_right = direction == MpsSweepDirection::left_to_right;
   auto factors = uni20::detail::materialize_svd_with_absorption(decomposition, selection, std::move(options),
                                                                 absorb_left, absorb_right);
-  if (direction == MpsSweepDirection::left_to_right)
-  {
-    auto first_site = detail::materialize_block_tensor_copy<OutputStorage>(factors.right_singular_vectors_adjoint);
-    auto second_view = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(factors.left_singular_vectors);
-    auto second_site = detail::materialize_block_tensor_copy<OutputStorage>(second_view);
-    return TwoSiteMpsSplit{.first_site = std::move(first_site),
-                           .second_site = std::move(second_site),
-                           .singular_values = std::move(factors.singular_values),
-                           .truncation = std::move(factors.truncation),
-                           .direction = direction};
-  }
 
-  auto first_site = detail::materialize_block_tensor_copy<OutputStorage>(factors.right_singular_vectors_adjoint);
-  auto second_view = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(factors.left_singular_vectors);
+  auto first_site = detail::materialize_block_tensor_copy<OutputStorage>(factors.left_singular_vectors);
+  auto second_view = repartition<MorphismSide::Domain, BoundaryEnd::Right>(factors.right_singular_vectors_adjoint);
   auto second_site = detail::materialize_block_tensor_copy<OutputStorage>(second_view);
   return TwoSiteMpsSplit{.first_site = std::move(first_site),
                          .second_site = std::move(second_site),

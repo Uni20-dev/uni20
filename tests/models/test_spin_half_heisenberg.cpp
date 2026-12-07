@@ -64,19 +64,19 @@ TEST(SpinHalfHeisenbergModelTest, BuildsNormalizedNeelProductMpsWithCumulativeCh
     auto const& value = mps.site(site);
     ASSERT_EQ(value.stored_block_count(), 1);
     EXPECT_DOUBLE_EQ((value.block_by_ordinal(0)[0, 0]), 1.0);
-    EXPECT_EQ(value.domain().template space<1>(), local.space);
+    EXPECT_EQ(value.codomain().template space<1>(), local.space);
     EXPECT_EQ(value.stored_keys()[0].coordinate(1), site % 2 == 0 ? 0 : 1);
-    EXPECT_EQ(value.domain().template space<0>().label(), "neel-mps-bond-" + std::to_string(site));
-    EXPECT_EQ(value.codomain().template space<0>().label(), "neel-mps-bond-" + std::to_string(site + 1));
+    EXPECT_EQ(value.codomain().template space<0>().label(), "neel-mps-bond-" + std::to_string(site));
+    EXPECT_EQ(value.domain().template space<0>().label(), "neel-mps-bond-" + std::to_string(site + 1));
   }
-  EXPECT_EQ(mps.site(0).domain().template space<0>()[0].q, q0);
-  EXPECT_EQ(mps.site(0).codomain().template space<0>()[0].q, local.up);
-  EXPECT_EQ(mps.site(1).codomain().template space<0>()[0].q, q0);
-  EXPECT_EQ(mps.site(3).codomain().template space<0>()[0].q, q0);
+  EXPECT_EQ(mps.site(0).codomain().template space<0>()[0].q, q0);
+  EXPECT_EQ(mps.site(0).domain().template space<0>()[0].q, local.up);
+  EXPECT_EQ(mps.site(1).domain().template space<0>()[0].q, q0);
+  EXPECT_EQ(mps.site(3).domain().template space<0>()[0].q, q0);
 
   auto const down_first = uni20::models::make_neel_product_mps(3, local, uni20::models::SpinHalfState::down);
   EXPECT_EQ(down_first.site(0).stored_keys()[0].coordinate(1), 1);
-  EXPECT_EQ(down_first.site(2).codomain().template space<0>()[0].q, local.down);
+  EXPECT_EQ(down_first.site(2).domain().template space<0>()[0].q, local.down);
   EXPECT_THROW(static_cast<void>(uni20::models::make_neel_product_mps(0, local)), std::invalid_argument);
 }
 

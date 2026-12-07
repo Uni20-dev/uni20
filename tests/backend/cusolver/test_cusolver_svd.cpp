@@ -226,7 +226,7 @@ TEST_F(CusolverSvdTest, WideBlockSvdDeclinesDivideAndConquer)
   uni20::BlockSpace const domain(symmetry, {{q0, 3}}, "domain");
   uni20::BlockSpace const codomain(symmetry, {{q0, 2}}, "codomain");
   matrix_type matrix(symmetry, uni20::Codomain{codomain}, uni20::Domain{domain});
-  uni20::ColumnMajorTensor<double, 2> block(3, 2);
+  uni20::ColumnMajorTensor<double, 2> block(2, 3);
   block[0, 0] = 3.0;
   block[1, 1] = 2.0;
   uni20::copy(matrix.block_by_ordinal(0), block);

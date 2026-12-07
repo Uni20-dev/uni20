@@ -5,6 +5,13 @@ symmetry, dense linalg, and Krylov layers. It does not define a second tensor
 container: MPS sites, MPO sites, local operators, and optimization centers are
 aliases over `BlockTensor` with canonical morphism boundaries.
 
+An MPS site maps its right bond to its left bond and physical output. Two adjacent
+sites compose directly into a center with outputs `(left, p1, p2)` and input
+`right`. Across the bond between the sites, the SVD gives the first site from
+`U` and the second from `V†`. The sweep direction determines which site absorbs
+the singular values. An MPO environment maps the ket bond to the bra bond and
+auxiliary factor. Its dense blocks have bra rows and ket columns.
+
 Current entry points:
 
 - `site_types.hpp`: canonical `MpsSite`, `MpoSite`, `MpoEnvironment`,
