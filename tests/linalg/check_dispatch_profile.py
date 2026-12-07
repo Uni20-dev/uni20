@@ -2,6 +2,7 @@
 from collections import Counter
 import json
 import os
+import re
 from pathlib import Path
 import selectors
 import signal
@@ -15,6 +16,7 @@ diagnostics, stacktrace = (arg == "1" for arg in sys.argv[2:])
 
 def run(mode=None, output=None, *args, stdout=subprocess.PIPE, expected=b"2\n"):
     env = os.environ.copy()
+    env.pop("COLUMNS", None)  # Inspect complete signatures in redirected terminal reports.
     env.pop("UNI20_DISPATCH_PROFILE", None)
     env.pop("UNI20_DISPATCH_PROFILE_OUTPUT", None)
     if mode is not None:
@@ -207,3 +209,16 @@ with tempfile.TemporaryDirectory() as directory:
                     assert "dispatch_diagnostics::detail::record_profile(" not in live_frames[0]["function"]
             else:
                 assert not {"stack_id", "stack"}.intersection(event), event
+
+        # Unwinder support and optimization determine which signatures survive in this fixture.
+        # Compare the actual outputs when a dynamic matrix specialization was resolved.
+        sentinel = 2 * sys.maxsize + 1
+        matrix_shape = re.compile(rf"::extents<long, {sentinel}[uUlL]*, {sentinel}[uUlL]*>")
+        if any("linalg::contract<" in f["function"] and "extents<long" in f["function"] for f in frames):
+            assert any(matrix_shape.search(f["function"]) for f in frames), frames
+            assert any(matrix_shape.search(f["function"]) for f in live_frames), live_frames
+            terminal = Path(directory) / "stack.txt"
+            assert not run("stack", f"terminal:{terminal}", "--public-contraction", expected=b"")
+            displayed = terminal.read_text()
+            assert "dextents<long, 2>" in displayed
+            assert not matrix_shape.search(displayed)

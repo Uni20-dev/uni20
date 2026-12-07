@@ -1,6 +1,7 @@
 #include <uni20/common/presentation.hpp>
 #include <uni20/common/presentation_mdspan.hpp>
 #include <uni20/common/presentation_stacktrace.hpp>
+#include <uni20/common/stacktrace_frame.hpp>
 #include <uni20/mdspan/mdspan.hpp>
 
 #include "env_var_guard.hpp"
@@ -11,6 +12,7 @@
 #include <array>
 #include <complex>
 #include <limits>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -296,6 +298,33 @@ TEST(PresentationLayout, PadsClipsTruncatesAndWrapsByDisplayCells)
   ASSERT_EQ(lines.size(), 2U);
   EXPECT_EQ(lines[0], "alpha");
   EXPECT_EQ(lines[1], "beta");
+}
+
+TEST(PresentationStacktrace, AbbreviatesDynamicExtentsInNestedFrameTypes)
+{
+  using uni20::diagnostics::display_stacktrace_signature;
+  auto const sentinel = std::to_string(std::dynamic_extent);
+  auto const raw = "void f(uni20::mdspan<double, uni20::extents<long, " + sentinel + "ul, " + sentinel +
+                   "ul>, uni20::layout_stride>, std::extents<unsigned long, 3u, " + sentinel +
+                   "ULL> const&) [clone .isra.0]";
+  EXPECT_EQ(display_stacktrace_signature(raw),
+            "void f(uni20::mdspan<double, uni20::dextents<long, 2>, uni20::layout_stride>, "
+            "std::extents<unsigned long, 3, dynamic_extent> const&) [clone .isra.0]");
+  EXPECT_EQ(display_stacktrace_signature("::std::__1::extents< int, " + sentinel + " >"),
+            "::std::__1::dextents<int, 1>");
+  EXPECT_EQ(display_stacktrace_signature("uni20::extents<long, 0, std::dynamic_extent>"),
+            "uni20::extents<long, 0, dynamic_extent>");
+}
+
+TEST(PresentationStacktrace, PreservesOtherTemplateArgumentsAndUnrecognizedText)
+{
+  using uni20::diagnostics::display_stacktrace_signature;
+  auto const sentinel = std::to_string(std::dynamic_extent) + "ul";
+  std::string const raw = "f<" + sentinel + ", vendor::extents<int, " + sentinel + ">, vendor::uni20::extents<int, " +
+                          sentinel + ">, uni20::extents<int>, std::extents<int, 4ul>, std::extents<int, " + sentinel +
+                          ", Unknown>, \"uni20::extents<int, " + sentinel + ">\">()";
+  EXPECT_EQ(display_stacktrace_signature(raw), raw);
+  EXPECT_EQ(display_stacktrace_signature("std::extents<int, " + sentinel), "std::extents<int, " + sentinel);
 }
 
 #if UNI20_HAS_STACKTRACE

@@ -2,11 +2,18 @@
 
 > This document defines the reproducible environment, coding rules, and documentation standards for Uni20.
 > It serves both human developers and automated agents (e.g., Codex, Copilot Workspace, ChatGPT Code Interpreter).
-> **Agents must execute the “Mandatory Environment Setup” section before running CMake.**
+> **In a fresh hosted container, agents run the “Environment Setup” section before running CMake.**
+> On an existing development machine, use the installed toolchain instead.
 
 ---
 
-## 1. Mandatory Environment Setup (must run before CMake)
+## 1. Environment Setup (fresh hosted containers)
+
+Run this block only in a fresh hosted container that lacks the toolchain, such as a
+cloud agent sandbox or a CI image. Typical developer and user installs have no root
+or `apt` access. On those machines use the compilers and libraries already installed,
+with the checkout's local configuration (for example `.codex/instructions.local.md`),
+and let CMake fetch any missing optional dependencies.
 
 ```bash
 sudo apt-get update -y && \
@@ -27,7 +34,7 @@ sudo apt-get install -y \
 * Uni20 requires fmt 11.1 or newer. CMake fetches the pinned fmt source when no
   compatible system installation is available. Ubuntu 24.04's `libfmt-dev`
   9.1 package is below the supported minimum.
-* Codex-like agents should always execute this block before attempting a build.
+* Hosted agents should run this block before their first build in a fresh container.
 
 **Optional packages**
 

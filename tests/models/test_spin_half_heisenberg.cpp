@@ -1,5 +1,6 @@
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/models/spin_half_heisenberg.hpp>
+#include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/tensor_network/environment_cache.hpp>
 #include <uni20/tensor_network/two_site_dmrg.hpp>
 
@@ -173,6 +174,34 @@ TEST(SpinHalfHeisenbergModelTest, SupportsComplexStorageWithRealCouplings)
   EXPECT_NEAR(expectation.imag(), 0.0, 1.0e-14);
 }
 
+TEST(SpinHalfHeisenbergModelTest, AppliesExchangeAndALeftSiteFieldInTheNeelBasis)
+{
+  using Storage = uni20::PackedCompleteBlockStorage<>;
+  using uni20::models::SpinHalfState;
+  auto const local = uni20::models::make_spin_half_u1_site();
+  auto const neel_up = uni20::models::make_neel_product_mps(2, local, SpinHalfState::up);
+  auto const neel_down = uni20::models::make_neel_product_mps(2, local, SpinHalfState::down);
+  auto const up_down = uni20::tensor_network::detail::make_two_site_center<Storage>(neel_up.site(0), neel_up.site(1));
+  auto const down_up =
+      uni20::tensor_network::detail::make_two_site_center<Storage>(neel_down.site(0), neel_down.site(1));
+
+  auto const with_field = uni20::models::make_spin_half_heisenberg_mpo(2, local, 1.0, 1.0);
+  auto mpo = uni20::models::make_spin_half_heisenberg_mpo(2, local, 1.0, 0.0);
+  mpo.replace_site(0, with_field.site(0));
+  uni20::tensor_network::MpoEnvironmentCache cache(neel_up, mpo, 0, 0);
+  auto h = uni20::tensor_network::make_two_site_effective_hamiltonian(
+      up_down, cache.left_environment(0), mpo.site(0), mpo.site(1), cache.right_environment(2));
+
+  // In (|up down>, |down up>), S1.S2 + S1z has diagonal (1/4, -3/4) and exchange 1/2.
+  auto input = up_down.allocate_like();
+  uni20::axpy(input, 2.0, up_down);
+  uni20::axpy(input, 3.0, down_up);
+  auto output = input.allocate_like();
+  h(output, input);
+  EXPECT_DOUBLE_EQ(uni20::inner_product_host(up_down, output), 2.0);
+  EXPECT_DOUBLE_EQ(uni20::inner_product_host(down_up, output), -1.25);
+}
+
 TEST(SpinHalfHeisenbergModelTest, ConvergesAnUntruncatedLengthFourDmrgRun)
 {
   using environment_storage = uni20::ParallelPackedSparseBlockStorage<>;
@@ -195,6 +224,8 @@ TEST(SpinHalfHeisenbergModelTest, ConvergesAnUntruncatedLengthFourDmrgRun)
   ASSERT_GE(result.sweeps.size(), 2);
   ASSERT_LE(result.sweeps.size(), options.maximum_sweeps);
   double const exact_energy = -(3.0 + 2.0 * std::sqrt(3.0)) / 4.0;
+  // The last two sweeps reach opposite ends of the open chain.
+  EXPECT_NEAR(result.sweeps[result.sweeps.size() - 2].terminal_local_energy, exact_energy, 1.0e-12);
   EXPECT_NEAR(result.sweeps.back().terminal_local_energy, exact_energy, 1.0e-12);
   EXPECT_TRUE(result.sweeps.back().terminal_energy_is_global);
   EXPECT_TRUE(result.sweeps.back().energy_change.has_value());

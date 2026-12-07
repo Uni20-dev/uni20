@@ -3,6 +3,7 @@ import csv
 from decimal import Decimal
 import io
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -80,6 +81,38 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(rows(data["cuts"])) == len(rows(data["gram_spectrum"])) == 4
     assert all(row["x_q1"] is None for row in rows(data["flow"]))
     assert abs(Decimal(data["flow"]["summary"]["unit_lnz"]) - exact) < Decimal("1e-11")
+
+    # Truncated fp64 flow with nonzero U(1) charges. Counts are indexed by charge
+    # so that a change in how the table spells or orders sectors is immaterial.
+    finite = tables(json.loads(run("--window=2", "--bond=9", "--rounds=3", "--temperature=0.9",
+                                   "--precision=fp64", "--format=named-json")))
+    flow = rows(finite["flow"])
+    assert [row["log2_width"] for row in flow] == [1, 2, 3]
+    for row, expected in zip(flow, (1.0891950664558023, 0.8219028113982265, 0.7605487710910014)):
+        assert math.isclose(float(row["lnz_per_site"]), expected, rel_tol=0, abs_tol=1e-10), row
+    sectors = {-2: 1, -1: 2, 0: 3, 1: 2, 2: 1}
+    cuts = rows(finite["cuts"])
+    assert [(row["log2_width"], row["axis"]) for row in cuts] == [
+        (1, "y"), (1, "x"), (2, "y"), (2, "x"), (3, "y"), (3, "x")]
+    for row in cuts:
+        counts_by_charge = dict(map(int, pair.split(":")) for pair in row["counts"].split())
+        expected = {**sectors, 0: 2} if (row["log2_width"], row["axis"]) == (1, "x") else sectors
+        assert counts_by_charge == expected, row
+
+    # On the three-tensor ring W - V changes sign between 0.89 and 0.91.
+    # Freeze the cut at 0.9, as in a spectroscopy scan.
+    locate = tables(json.loads(run("--locate", "--window=2", "--bond=9", "--rounds=1", "--rings=3",
+                                   "--precision=fp64", "--t-ref=0.9", "--t-min=0.87", "--t-max=0.91",
+                                   "--t-step=0.02", "--format=named-json")))
+    readings = rows(locate["readings"])
+    assert len(readings) == 3
+    for row, temperature in zip(readings, (0.87, 0.89, 0.91)):
+        assert math.isclose(float(row["temperature"]), temperature, rel_tol=0, abs_tol=1e-14), row
+    assert [float(row["W"]) < float(row["V"]) for row in readings] == [True, True, False]
+    crossing, = rows(locate["crossings"])
+    assert (crossing["m"], crossing["log2_width"], crossing["crossings"]) == (3, 1, 1)
+    for column, expected in (("T_linear", 0.8903027104502456), ("T_quadratic", 0.8903020406390807)):
+        assert math.isclose(float(crossing[column]), expected, rel_tol=0, abs_tol=1e-9), crossing
 
     # A nonpositive transfer eigenvalue has no dimension even when the sector exists.
     hot = tables(json.loads(run("--window=3", "--bond=12", "--temperature=1.5", "--rounds=3",
