@@ -5,6 +5,7 @@
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
 #include <uni20/symmetry/block_tensor_svd.hpp>
+#include <uni20/tensor_network/environment.hpp>
 #include <uni20/tensor_network/site_types.hpp>
 #include <uni20/tensor_network/two_site_effective_hamiltonian.hpp>
 
@@ -241,6 +242,50 @@ TEST(TwoSiteDmrgSlice, CompilesMpoAndEnvironmentsIntoSparseEffectiveHamiltonianP
   ASSERT_EQ(eigensystem.eigenvalues.size(), 1);
   EXPECT_NEAR(eigensystem.eigenvalues[0], -0.75, 1.0e-12);
   EXPECT_NEAR(ops.norm(eigensystem.eigenvectors[0]), 1.0, 1.0e-12);
+}
+
+TEST(TwoSiteDmrgSlice, SparseMpoPlanPreservesDirectedExchangeCoefficients)
+{
+  using Scalar = uni20::complex<double>;
+  using ComplexCenter = uni20::tensor_network::TwoSiteCenter<Scalar, uni20::BlockSpace, uni20::LocalSpace,
+                                                             uni20::LocalSpace, uni20::BlockSpace, Storage>;
+  using ComplexMpo = uni20::tensor_network::MpoSite<Scalar, uni20::LocalSpace, uni20::LocalSpace, uni20::LocalSpace,
+                                                    uni20::LocalSpace>;
+  uni20::Symmetry const symmetry{"N:U(1)"};
+  auto const zero = uni20::QNum::identity(symmetry);
+  auto const one = uni20::make_qnum(symmetry, {{"N", 1}});
+  auto const minus_one = uni20::make_qnum(symmetry, {{"N", -1}});
+  uni20::BlockSpace const left(symmetry, {{zero, 1}}, "left"), right(symmetry, {{one, 1}}, "right");
+  uni20::LocalSpace const p(symmetry, {zero, one}, "p"), q(symmetry, {zero, one}, "q");
+  uni20::LocalSpace const edge(symmetry, {zero}, "edge"), middle(symmetry, {minus_one, one}, "middle");
+
+  MpoKey const raise_p{{0, 1, 0, 0}}, lower_p{{1, 0, 0, 1}};
+  MpoKey const lower_q{{0, 0, 0, 1}}, raise_q{{0, 1, 1, 0}};
+  ComplexMpo first(symmetry, uni20::Codomain{middle, p}, uni20::Domain{edge, p}, {raise_p, lower_p});
+  ComplexMpo second(symmetry, uni20::Codomain{edge, q}, uni20::Domain{middle, q}, {lower_q, raise_q});
+  first.block(raise_p)[] = Scalar(2, 3);
+  first.block(lower_p)[] = Scalar(2, -3);
+  second.block(lower_q)[] = 1;
+  second.block(raise_q)[] = 1;
+
+  CenterKey const ket01{{0, 0, 1, 0}}, ket10{{0, 1, 0, 0}};
+  ComplexCenter input(symmetry, uni20::Codomain{left, p, q}, uni20::Domain{right}, {ket01, ket10});
+  ComplexCenter output(symmetry, input.codomain(), input.domain(), {ket01, ket10});
+  auto left_env = uni20::tensor_network::make_identity_mpo_environment<Scalar>(left, edge, 0);
+  auto right_env = uni20::tensor_network::make_identity_mpo_environment<Scalar>(right, edge, 0);
+  auto apply = uni20::tensor_network::make_two_site_effective_hamiltonian(input, left_env, first, second, right_env);
+
+  input.block(ket01)[0, 0] = 1;
+  input.block(ket10)[0, 0] = 0;
+  apply(output, input);
+  EXPECT_EQ((output.block(ket01)[0, 0]), Scalar(0));
+  EXPECT_EQ((output.block(ket10)[0, 0]), Scalar(2, 3));
+
+  input.block(ket01)[0, 0] = 0;
+  input.block(ket10)[0, 0] = 1;
+  apply(output, input);
+  EXPECT_EQ((output.block(ket01)[0, 0]), Scalar(2, -3));
+  EXPECT_EQ((output.block(ket10)[0, 0]), Scalar(0));
 }
 
 TEST(TwoSiteDmrgSlice, AppliesDenseEnvironmentBlocksAsATimesBTimesCTranspose)
