@@ -14,6 +14,9 @@ struct stacktrace_frame
     std::uint_least32_t line = 0;
 };
 
+/// \brief Abbreviate dynamic dimensions of qualified extents types in a demangled signature for display.
+std::string display_stacktrace_signature(std::string_view signature);
+
 /// \brief Extract the callable name for display and classification, or an empty string for an undecoded symbol.
 std::string stacktrace_function_name(std::string_view signature);
 

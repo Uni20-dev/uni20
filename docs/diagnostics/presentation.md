@@ -17,6 +17,12 @@ display width with continuation lines aligned beneath the frame description.
 `stacktrace_format_options` controls indentation and span styles without
 choosing the final glyph or color policy.
 
+Human-readable stack frames abbreviate demangled Uni20 and standard extents types.
+For example, a rank-four type with four dynamic axes prints as `uni20::dextents<long, 4>`.
+A mixed shape prints as `uni20::extents<long, 3, dynamic_extent>`. Static axes,
+layouts and accessors remain visible. Task diagnostics and terminal dispatch profiles
+use the same spelling.
+
 ## Output Policy
 
 `output_policy` controls rendering:

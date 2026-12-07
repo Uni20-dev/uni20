@@ -81,9 +81,11 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install documentation tools
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y doxygen graphviz
+        timeout-minutes: 25
+        run: >-
+          scripts/ci-apt-install.sh
+          doxygen
+          graphviz
 
       - name: Configure documentation build
         run: cmake -S . -B build -DUNI20_DOCS_WEB=ON
