@@ -122,7 +122,7 @@ convert operands to a common storage type before using such operations.
 
 ### Z(N)
 
-`Z(N)` is the cyclic group of order N, for any N from 2 to 2^61. It is written
+`Z(N)` is the cyclic group of order N, for any N from 1 to 2^61. It is written
 as a factor type in a symmetry specification, with N in decimal and no sign,
 space or leading zero:
 
@@ -177,8 +177,9 @@ an integer, or a `ZN` value of another order on a `Z(N)` component, and
 
 There is no value type or traits specialization per order. One runtime factor
 (`detail::ZnFactor`) exists per order, created the first time a specification
-names it and kept for the lifetime of the process. `Z(1)`, `Z(0)` and names such
-as `Z(03)` or `Z(-3)` are refused.
+names it and kept for the lifetime of the process. `Z(0)` and names such as
+`Z(03)` or `Z(-3)` are refused. `Z(1)` is allowed: its integer charges are all
+the identity, and it has the one further charge `1/2`.
 
 Restricting a U(1) charge to a cyclic subgroup is not part of `coerce`; see
 "Coercion by Named Components".

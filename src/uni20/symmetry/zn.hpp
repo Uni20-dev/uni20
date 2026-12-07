@@ -35,7 +35,7 @@ inline constexpr std::uint64_t zn_order_max = std::uint64_t{1} << 61;
 /// \param order Rejected order.
 [[noreturn]] inline void throw_invalid_zn_order(std::uint64_t order)
 {
-  throw std::invalid_argument("the order of a Z(N) symmetry factor must be at least 2 and at most 2^61: Z(" +
+  throw std::invalid_argument("the order of a Z(N) symmetry factor must be at least 1 and at most 2^61: Z(" +
                               std::to_string(order) + ")");
 }
 
@@ -49,12 +49,12 @@ inline constexpr std::uint64_t zn_order_max = std::uint64_t{1} << 61;
 }
 
 /// \brief Check the order of a cyclic factor.
-/// \throws std::invalid_argument If `order` is below 2 or above `zn_order_max`.
+/// \throws std::invalid_argument If `order` is 0 or above `zn_order_max`.
 /// \param order Order N of the group.
 /// \return The same order.
 constexpr auto checked_zn_order(std::uint64_t order) -> std::uint64_t
 {
-  if (order < 2 || order > zn_order_max)
+  if (order == 0 || order > zn_order_max)
   {
     throw_invalid_zn_order(order);
   }
@@ -114,12 +114,12 @@ namespace uni20
 
 /// \brief Value-level quantum number type representing one irrep of a cyclic factor `Z(N)`.
 /// \details A charge is an integer or a half-integer taken modulo N, so a factor of order N has the
-///          2N charges 0, 1/2, 1, ..., N-1/2.  A value carries its order, and values of different
-///          orders do not combine.  `Z(N)(n)` is the usual way to write one.
+///          2N charges 0, 1/2, 1, ..., N-1/2; `Z(1)` has the two charges 0 and 1/2.  A value carries its order, and
+///          values of different orders do not combine.  `Z(N)(n)` is the usual way to write one.
 class ZN {
   public:
     /// \brief Construct a charge of a cyclic factor.
-    /// \throws std::invalid_argument If `order` is below 2 or above `detail::zn_order_max`.
+    /// \throws std::invalid_argument If `order` is 0 or above `detail::zn_order_max`.
     /// \param order Order N of the group.
     /// \param value Charge of either sign, reduced modulo N.
     constexpr ZN(std::uint64_t order, half_int value)
@@ -150,7 +150,7 @@ class ZN {
 class Z {
   public:
     /// \brief Name the cyclic group of a given order.
-    /// \throws std::invalid_argument If `order` is below 2 or above `detail::zn_order_max`.
+    /// \throws std::invalid_argument If `order` is 0 or above `detail::zn_order_max`.
     /// \param order Order N of the group.
     constexpr explicit Z(std::uint64_t order) : order_(detail::checked_zn_order(order)) {}
 
@@ -219,7 +219,7 @@ namespace uni20::detail
 class ZnFactor final : public SymmetryFactorBase {
   public:
     /// \brief Construct the factor of a given order.
-    /// \throws std::invalid_argument If `order` is below 2 or above `zn_order_max`.
+    /// \throws std::invalid_argument If `order` is 0 or above `zn_order_max`.
     /// \param order Order N of the group.
     explicit ZnFactor(std::uint64_t order)
         : order_(checked_zn_order(order)), type_name_("Z(" + std::to_string(order) + ")")
@@ -322,7 +322,7 @@ class ZnFactor final : public SymmetryFactorBase {
 /// \brief Return the canonical `Z(N)` symmetry-factor instance of a given order.
 /// \details One instance exists per order.  Like the canonical symmetries, the instances are kept
 ///          for the lifetime of the process, including during static destruction.
-/// \throws std::invalid_argument If `order` is below 2 or above `zn_order_max`.
+/// \throws std::invalid_argument If `order` is 0 or above `zn_order_max`.
 /// \param order Order N of the group.
 /// \return Process-global factor for that order.
 inline auto zn_factor(std::uint64_t order) -> ZnFactor const&
@@ -344,7 +344,7 @@ inline auto zn_factor(std::uint64_t order) -> ZnFactor const&
 /// \details The form is `Z(` followed by the order in decimal without sign, space or leading zero,
 ///          and `)`.  This is the factor family registered for the cyclic groups.
 /// \throws std::invalid_argument If the name starts with `Z(` and is not of that form, or the
-///         order is below 2 or above `zn_order_max`.
+///         order is 0 or above `zn_order_max`.
 /// \param type_name Factor type name from a symmetry specification.
 /// \return The factor of that order, or `nullptr` if the name does not start with `Z(`.
 inline auto zn_factor_family(std::string_view type_name) -> SymmetryFactorBase const*
