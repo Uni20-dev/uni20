@@ -143,7 +143,8 @@ void append_tooltip_provenance(std::string& tooltip, std::string_view name, Grap
   if (!tooltip.empty()) tooltip += "\n\n";
   tooltip += fmt::format("{}:", name);
   if (!provenance.location.empty()) tooltip += fmt::format("\nlocation: {}", provenance.location);
-  if (!provenance.function.empty()) tooltip += fmt::format("\nfunction: {}", provenance.function);
+  if (!provenance.function.empty())
+    tooltip += fmt::format("\nfunction: {}", uni20::diagnostics::display_stacktrace_signature(provenance.function));
   if (!provenance.stacktrace.empty()) tooltip += fmt::format("\nstacktrace:\n{}", provenance.stacktrace);
 }
 
@@ -441,10 +442,8 @@ std::string format_stacktrace(std::span<uni20::diagnostics::stacktrace_frame con
       continue;
     }
     if (!out.empty()) out += "\n";
-    if (frame.line > 0)
-      out += fmt::format("{} ({}:{})", frame.function, frame.file, frame.line);
-    else
-      out += frame.function;
+    out += uni20::diagnostics::display_stacktrace_signature(frame.function);
+    if (frame.line > 0) out += fmt::format(" ({}:{})", frame.file, frame.line);
     ++emitted;
   }
   if (skipped_by_limit > 0)

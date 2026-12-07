@@ -205,6 +205,7 @@ struct collector
 {
     mode level;
     output_session output;
+    output_format grouped_format = output_format::terminal;
     std::optional<presentation::jsonl_writer> log{};
 #if UNI20_HAS_STACKTRACE
     frame_cache resolve{};
@@ -334,7 +335,12 @@ void write_report(collector& state)
       for (std::size_t i = 0; i < trace.size(); ++i)
       {
         auto const& frame = resolve(trace[i]);
-        table.append(stack.id, i, frame.function, frame.file, frame.line);
+        auto const& signature = frame.function;
+        table.append(stack.id, i,
+                     state.grouped_format == output_format::terminal
+                         ? diagnostics::display_stacktrace_signature(signature)
+                         : signature,
+                     frame.file, frame.line);
       }
     table.finish();
   }
@@ -446,7 +452,10 @@ bool start_profile(std::string_view requested)
     if (format == "jsonl")
       state->log.emplace(path);
     else
-      state->output.file(path, format == "terminal" ? output_format::terminal : output_format::named_json);
+    {
+      state->grouped_format = format == "terminal" ? output_format::terminal : output_format::named_json;
+      state->output.file(path, state->grouped_format);
+    }
   }
   if (std::atexit(finish_profile) != 0) throw std::runtime_error("could not register the profile report");
   std::lock_guard lock(profile_mutex);

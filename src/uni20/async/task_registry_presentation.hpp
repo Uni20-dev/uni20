@@ -9,6 +9,7 @@
 #include "task_registry_snapshot.hpp"
 
 #include <uni20/common/presentation.hpp>
+#include <uni20/common/stacktrace_frame.hpp>
 #include <uni20/config.hpp>
 
 #include <algorithm>
@@ -60,12 +61,17 @@ template <typename Value> [[nodiscard]] std::string task_registry_join_ids(std::
   return result;
 }
 
+inline std::string format_task_registry_site(TaskRegistryGraphProvenance const& site)
+{
+  return site.location.empty() ? diagnostics::display_stacktrace_signature(site.function) : site.location;
+}
+
 [[nodiscard]] inline std::string task_registry_task_source(TaskRegistryGraphTask const& task)
 {
-  if (task.state == "suspended" && !task.last_await_site.display_site().empty())
-    return "await: " + task.last_await_site.display_site();
-  if (!task.schedule_site.display_site().empty()) return "scheduled: " + task.schedule_site.display_site();
-  if (!task.creation_site.display_site().empty()) return "created: " + task.creation_site.display_site();
+  if (task.state == "suspended")
+    if (auto site = format_task_registry_site(task.last_await_site); !site.empty()) return "await: " + site;
+  if (auto site = format_task_registry_site(task.schedule_site); !site.empty()) return "scheduled: " + site;
+  if (auto site = format_task_registry_site(task.creation_site); !site.empty()) return "created: " + site;
   if (!task.creation_timestamp.empty()) return task.creation_timestamp;
   return "-";
 }
@@ -203,9 +209,8 @@ template <typename Value> [[nodiscard]] std::string task_registry_join_ids(std::
       auto const phase = epoch.snapshot_available ? epoch.phase : "snapshot unavailable";
       auto const value = epoch.has_node ? fmt::format("data {}", epoch.node_id) : "-";
       auto const next = epoch.has_next_epoch ? fmt::format("epoch {}", epoch.next_epoch_id) : "-";
-      auto const created = !epoch.creation_site.display_site().empty()
-                               ? epoch.creation_site.display_site()
-                               : (!epoch.creation_timestamp.empty() ? epoch.creation_timestamp : "-");
+      auto created = detail::format_task_registry_site(epoch.creation_site);
+      if (created.empty()) created = epoch.creation_timestamp.empty() ? "-" : epoch.creation_timestamp;
       table.row(epoch_label, phase, value, detail::task_registry_join_ids(epoch.reader_task_ids),
                 detail::task_registry_join_ids(epoch.writer_task_ids), next, created);
     }
