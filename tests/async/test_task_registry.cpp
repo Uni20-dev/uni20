@@ -268,6 +268,9 @@ TEST(TaskRegistryDebugDeathTest, GraphvizDotHighlightsDependencyCycle)
 
 TEST(TaskRegistryDebugTest, DumpShowsTaskStateAndTransitions)
 {
+  // Match the logical fields in captured stderr independently of the caller's terminal width.
+  EnvVarGuard columns("COLUMNS");
+  columns.unset();
   auto task = make_suspended_task();
   auto const snapshot = TaskRegistry::snapshot();
   ASSERT_EQ(snapshot.tasks.size(), 1U);
@@ -390,6 +393,17 @@ TEST(TaskRegistryDebugTest, GraphvizDotShowsOptionalDebugLabels)
   sched.run_all();
 
   EXPECT_EQ(output.read().get_wait(sched), 3);
+}
+
+TEST(TaskRegistryDebugTest, SymbolOnlyGraphLabelShowsEnclosingFunction)
+{
+  TaskRegistry::GraphSnapshot snapshot;
+  uni20::TaskRegistryGraphTask task;
+  task.schedule_site.function = "reduction_gallery";
+  snapshot.tasks.push_back(task);
+  auto const dot = TaskRegistry::graphviz_dot(snapshot);
+  EXPECT_NE(dot.find("scheduled_in=reduction_gallery"), std::string::npos);
+  EXPECT_EQ(dot.find("scheduled_at="), std::string::npos);
 }
 
 TEST(TaskRegistryDebugTest, GraphSnapshotCarriesOptionalStacktraceProvenance)

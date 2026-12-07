@@ -436,7 +436,7 @@ template <class Tensor> auto download_tensor(Tensor const& tensor) -> std::vecto
   return values;
 }
 
-[[nodiscard]] auto selected_backend(std::vector<uni20::linalg::dispatch_diagnostics::event> const& events,
+[[maybe_unused, nodiscard]] auto selected_backend(std::vector<uni20::linalg::dispatch_diagnostics::event> const& events,
                                     std::string_view operation) -> std::optional<std::string_view>
 {
   for (auto const& event : events)
@@ -921,8 +921,10 @@ TEST_F(CublasExecutionTest, DefaultTensorContractionRetainsCudaGemmSelector)
   uni20::linalg::contract(output, 1.0, lhs, rhs, axes, 0.0);
 
   EXPECT_EQ(download_tensor(output), (std::vector<double>{58, 139, 64, 154}));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   EXPECT_EQ(selected_backend(events, "contract"), "direct_gemm_contraction");
   EXPECT_EQ(selected_backend(events, "gemm"), "cublas");
+#endif
 }
 
 TEST_F(CublasExecutionTest, OperationDispatchAcceptsNormalizedMdspecsRatherThanTensorViews)
@@ -1434,8 +1436,10 @@ TEST_F(CublasExecutionTest, HotrgMiddleUsesOneCublasBatchWithInterleavedOutput)
   diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
   uni20::linalg::contract(uni20::linalg::LoopedGemmContractionBackend{uni20::linalg::CublasBackend{}}, output, 2., lhs,
                           rhs, data.axes, 3.);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   EXPECT_EQ(selected_backend(events, "gemm_batch"), "cublas");
   EXPECT_EQ(events.size(), 2);
+#endif
   EXPECT_TRUE(std::ranges::equal(download_tensor(output), values(data.expected)));
 }
 

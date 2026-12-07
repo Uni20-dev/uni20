@@ -48,7 +48,7 @@ TYPED_TEST(ExactMatrixProduct, RationalProductAndAccumulationSelectCpu)
   EXPECT_EQ(out.default_precision(), exact);
   for (auto const& value : out.storage())
     EXPECT_TRUE(value.is_exact());
-  EXPECT_EQ(calls, 2);
+  EXPECT_EQ(calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
 }
 
 TYPED_TEST(ExactMatrixProduct, NoReadCasesAndEmptyInnerDimension)

@@ -59,8 +59,10 @@ TYPED_TEST(CutensorTest, InterleavedAxesUseOriginalLayoutsAndReusePlans)
     std::vector<dispatch_diagnostics::event> events;
     dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
     contract(out, alpha, da, db, axes, beta);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     ASSERT_FALSE(events.empty());
     EXPECT_EQ(events.back().selected_backend(), "cutensor");
+#endif
     auto got = to_host(out);
     for (int i = 0; i < 3; ++i)
       for (int j = 0; j < 5; ++j)

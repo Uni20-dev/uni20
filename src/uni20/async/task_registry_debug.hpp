@@ -8,11 +8,13 @@
 #include "task_registry_snapshot.hpp"
 
 #include <uni20/common/nifty_counter.hpp>
+#include <uni20/config.hpp>
 
 #include <coroutine>
 #include <cstdio>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -116,6 +118,15 @@ class TaskRegistryDebug {
     /// \param originating_failure Whether this coroutine originated rather than propagated the exception.
     static void record_unhandled_exception(std::coroutine_handle<> h, std::exception_ptr exception,
                                            bool originating_failure) noexcept;
+#if UNI20_DEBUG_DAG && UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+    /// \brief Remember which suspended coroutine directly awaits the child.
+    static void record_parent(std::coroutine_handle<> child, std::coroutine_handle<> parent);
+    /// \brief Bind a dispatch coroutine and its implementation children to the owning operation.
+    static void begin_operation();
+    /// \brief Copy the closest task's DAG dependencies while its coroutine is live.
+    static std::optional<TaskRegistryOperationOrigin> current_operation_origin();
+#endif
+
     /// \brief Records the call stack where a coroutine was submitted to a scheduler.
     /// \param h Coroutine handle being scheduled.
     static void record_task_scheduled(std::coroutine_handle<> h);

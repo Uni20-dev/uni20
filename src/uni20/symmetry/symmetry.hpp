@@ -30,8 +30,11 @@ class Symmetry {
     /// \brief Construct an invalid symmetry handle.
     Symmetry() = default;
 
+    /// \brief Return the zero-factor symmetry, whose only quantum number is the identity.
+    static auto trivial() -> Symmetry { return Symmetry{detail::SymmetryImpl::intern({})}; }
+
     /// \brief Construct a symmetry from its string specification.
-    /// \param spec String specification such as `"N:U(1),Sz:U(1)"`.
+    /// \param spec String specification such as `"trivial"` or `"N:U(1),Sz:U(1)"`.
     explicit Symmetry(std::string_view spec) : impl_(detail::SymmetryImpl::parse(spec)) {}
 
     /// \brief Construct from a canonical implementation pointer.

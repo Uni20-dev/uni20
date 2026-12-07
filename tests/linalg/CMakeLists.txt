@@ -1,3 +1,19 @@
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_executable(uni20_dispatch_profile_probe dispatch_profile_probe.cpp)
+target_link_libraries(uni20_dispatch_profile_probe PRIVATE uni20_linalg)
+add_test(NAME DispatchProfile.Environment
+  COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/check_dispatch_profile.py"
+    "$<TARGET_FILE:uni20_dispatch_profile_probe>"
+    "$<BOOL:${UNI20_ENABLE_DISPATCH_DIAGNOSTICS}>" "$<BOOL:${UNI20_ENABLE_STACKTRACE}>")
+
+if(UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
+  add_executable(uni20_async_dispatch_profile_probe dispatch_profile_async_probe.cpp)
+  target_link_libraries(uni20_async_dispatch_profile_probe PRIVATE uni20_linalg uni20_async uni20_tbb)
+  add_test(NAME DispatchProfile.AsyncTaskAttribution
+    COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/check_async_dispatch_profile.py"
+      "$<TARGET_FILE:uni20_async_dispatch_profile_probe>" "$<BOOL:${UNI20_DEBUG_DAG}>")
+endif()
+
 add_test_module(contraction_precision SOURCES test_contraction_precision.cpp LIBS uni20_linalg uni20_async uni20_tbb)
 
 if(UNI20_HAS_MPREAL)

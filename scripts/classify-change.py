@@ -9,8 +9,13 @@ import sys
 
 
 def documentation_path(path):
+    # Markdown is documentation wherever it lives. The root README's compiled
+    # snippets are checked separately, and the Docs PR workflow validates the
+    # links and Doxygen input of every page.
+    if path.suffix == ".md":
+        return True
     if path.parent == PurePosixPath("."):
-        return path.suffix in {".md", ".tex"}
+        return path.suffix == ".tex"
     return path.parts[0] == "docs" and path.suffix in {
         ".md", ".tex", ".bib", ".pdf", ".png", ".jpg", ".jpeg", ".svg",
     }

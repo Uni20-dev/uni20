@@ -73,6 +73,38 @@ using ImmediateSvdStorageTypes = ::testing::Types<SeparateSparseBlockStorage<>, 
                                                   PackedSparseBlockStorage<>, ParallelPackedSparseBlockStorage<>>;
 TYPED_TEST_SUITE(BlockTensorSvdStorageTest, ImmediateSvdStorageTypes);
 
+TEST(BlockTensorSvd, TrivialSymmetryPreservesStateMultiplicityInASingleSector)
+{
+  auto const symmetry = Symmetry::trivial();
+  auto const q = QNum::identity(symmetry);
+  EXPECT_TRUE(to_block_space(LocalSpace(symmetry)).empty());
+  auto const leg = to_block_space(LocalSpace(symmetry, {q, q}));
+  ASSERT_EQ(leg.size(), 1u);
+  EXPECT_EQ(leg[0].dim, 2u);
+
+  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Matrix matrix(symmetry, Domain{leg}, Codomain{leg});
+  ASSERT_EQ(matrix.stored_block_count(), 1u);
+  auto block = matrix.block_by_ordinal(0);
+  block[0, 1] = 2;
+  block[1, 0] = 3;
+  auto const squared = contract_adjacent<1>(matrix, matrix);
+  ASSERT_EQ(squared.stored_block_count(), 1u);
+  auto const product = squared.block_by_ordinal(0);
+  EXPECT_DOUBLE_EQ((product[0, 0]), 6.0);
+  EXPECT_DOUBLE_EQ((product[0, 1]), 0.0);
+  EXPECT_DOUBLE_EQ((product[1, 0]), 0.0);
+  EXPECT_DOUBLE_EQ((product[1, 1]), 6.0);
+
+  auto const decomposition = block_svd(matrix);
+  auto const spectrum = decomposition.spectrum();
+  ASSERT_EQ(spectrum.size(), 2u);
+  EXPECT_EQ(spectrum[0].id.sector, q);
+  EXPECT_EQ(spectrum[1].id.sector, q);
+  EXPECT_DOUBLE_EQ(spectrum[0].singular_value, 3.0);
+  EXPECT_DOUBLE_EQ(spectrum[1].singular_value, 2.0);
+}
+
 TYPED_TEST(BlockTensorSvdStorageTest, FactorizesEveryImmediateLocalStoragePolicy)
 {
   Symmetry const symmetry{"N:U(1)"};

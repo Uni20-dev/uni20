@@ -72,12 +72,13 @@ stalled package mirror fails quickly instead of holding the job for GitHub's
 six-hour default.
 
 Every PR targeting main starts the CI workflow. The build jobs skip a PR when
-every changed path is a root Markdown or LaTeX file, or a documentation page,
-bibliography, PDF, or illustration under `docs/`. A change to a compiled
-README snippet runs the builds. Changes under `.github/`, `cmake/`,
-`scripts/`, `src/`, `tests/`, or `examples/` also run the builds, including
-changes to Markdown in those directories. Pushes to main and manual runs
-always run the full matrix.
+every changed path is a Markdown file anywhere in the repository, a root LaTeX
+file, or a documentation page, bibliography, PDF, or illustration under
+`docs/`. A README next to the code in `src/` or `examples/` therefore no longer
+starts the builds. The Docs PR workflow still checks every page. A change to a
+compiled root README snippet runs the builds. Any other change under
+`.github/`, `cmake/`, `scripts/`, `src/`, `tests/`, or `examples/` runs them
+too. Pushes to main and manual runs always run the full matrix.
 
 CI runs the base branch's copy of the standalone classifier. Other CI
 providers can extract the same script and call it against a working tree or

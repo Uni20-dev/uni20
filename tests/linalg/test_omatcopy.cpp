@@ -69,9 +69,11 @@ template <class S> void check_copy_and_transpose(bool exact_copy, bool exact_tra
           std::vector<dispatch_diagnostics::event> events;
           dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
           copy(select_backend_for_storage<HostStorage>(copy_op{}), dst, src);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
           ASSERT_EQ(events.size(), 1U);
           EXPECT_EQ(events.front().selected_backend(),
                     (exact && supported_layout) ? BlasBackend::name : CpuTilingBackend::name);
+#endif
           EXPECT_EQ(std::memcmp(output.data(), expected.data(), output.size() * sizeof(S)), 0);
         }
 }
@@ -94,7 +96,7 @@ TEST(OmatcopyTest, ExtentLimitAppliesToEitherAxis)
     std::vector<double> input(m * n), output(m * n, 17);
     auto src = view(std::as_const(input).data(), a);
     auto dst = view(output.data(), b);
-    bool const in_range = m <= limit && n <= limit;
+    [[maybe_unused]] bool const in_range = m <= limit && n <= limit;
 #if !UNI20_HAS_BLIS_COPYM && (UNI20_EXACT_DMATCOPY_N || UNI20_EXACT_DMATCOPY_T)
     if (!in_range)
     {
@@ -105,10 +107,12 @@ TEST(OmatcopyTest, ExtentLimitAppliesToEitherAxis)
     std::vector<dispatch_diagnostics::event> events;
     dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
     copy(select_backend_for_storage<HostStorage>(copy_op{}), dst, src);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     ASSERT_EQ(events.size(), 1U);
     EXPECT_EQ(events.front().selected_backend(), ((UNI20_HAS_BLIS_COPYM || in_range) && UNI20_EXACT_DMATCOPY_T)
                                                      ? BlasBackend::name
                                                      : CpuTilingBackend::name);
+#endif
     EXPECT_TRUE(std::ranges::all_of(output, [](double x) { return x == 0; }));
   }
 }

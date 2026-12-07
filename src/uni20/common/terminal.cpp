@@ -493,6 +493,7 @@ int rows() { return rows(stdout); }
 int columns(std::FILE* stream)
 {
   if (auto const configured = positive_environment_integer("COLUMNS")) return *configured;
+  if (!is_a_terminal(stream)) return 0;
 #ifdef TIOCGWINSZ
   if (auto const detected = detected_terminal_size(stream); detected && detected->ws_col > 0) return detected->ws_col;
 #endif

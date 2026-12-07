@@ -26,6 +26,17 @@ struct TaskRegistryGraphProvenance
     std::string location{};
     std::string function{};
     std::string stacktrace{};
+
+    /// \brief Best available file and line or enclosing function for a compact report.
+    std::string const& display_site() const noexcept { return location.empty() ? function : location; }
+};
+
+/// \brief Stable task and async value IDs for work performed inside a running coroutine.
+struct TaskRegistryOperationOrigin
+{
+    std::size_t task_id{};
+    std::vector<std::uint64_t> read_node_ids{};
+    std::vector<std::uint64_t> write_node_ids{};
 };
 
 /// \brief Runtime controls for formatting captured task-registry stacktraces.

@@ -225,6 +225,15 @@ if(UNI20_TEST_PARENT_BLAS STREQUAL "matching")
 endif()
 enable_testing()
 add_test(NAME consumer_runs COMMAND uni20_consumer)
+if(NOT UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
+  # A targeted build must link the startup diagnostic even if the consumer
+  # otherwise uses no symbols from the linalg archive.
+  target_link_libraries(uni20_consumer PRIVATE uni20_linalg)
+  add_test(NAME consumer_dispatch_off_runs COMMAND uni20_consumer)
+  set_tests_properties(consumer_dispatch_off_runs PROPERTIES
+    ENVIRONMENT "UNI20_DISPATCH_PROFILE=counts"
+    PASS_REGULAR_EXPRESSION "UNI20_DISPATCH_PROFILE requires UNI20_ENABLE_DISPATCH_DIAGNOSTICS=ON")
+endif()
 if(TARGET uni20_consumer_cuda_libraries)
   add_test(NAME consumer_cuda_libraries_runs COMMAND uni20_consumer_cuda_libraries)
 endif()

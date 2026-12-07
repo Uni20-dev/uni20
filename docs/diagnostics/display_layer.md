@@ -570,8 +570,9 @@ Display should not format a table and then rely on generic whole-string
 wrapping. Wrapping belongs to cells, messages, and preview metadata before the
 final line is emitted.
 
-For plain redirected output, width may come from `COLUMNS`, an explicit policy,
-or a conservative default. The caller should be able to override it.
+Redirected output wraps only when a width is set through `COLUMNS` or an explicit policy.
+With no table width, fit and shared streaming columns grow as wider values arrive.
+Explicit fixed-width columns still follow their declared width.
 
 ## Examples
 

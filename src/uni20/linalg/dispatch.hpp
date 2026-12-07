@@ -9,6 +9,9 @@
 #include <uni20/common/trace.hpp>
 #include <uni20/linalg/backend_selector.hpp>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
+#if UNI20_DEBUG_DAG && UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+#include <uni20/async/task_registry.hpp>
+#endif
 #include <uni20/linalg/dispatch_error.hpp>
 #include <uni20/linalg/dispatch_error_presentation.hpp>
 
@@ -263,6 +266,9 @@ make_kernel_dispatch_diagnostic(backend_list<Backends...> const& backends,
   return dispatch_diagnostics::event{
       .operation = std::string(std::remove_cvref_t<Op>::name),
       .backend_attempts = make_kernel_backend_attempts(backends, runtime_results, std::move(transfers), op, args...),
+#if UNI20_DEBUG_DAG && UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      .task = TaskRegistry::current_operation_origin(),
+#endif
   };
 }
 
@@ -319,9 +325,8 @@ bool try_dispatch_kernel_at(backend_list<Backends...> const& backends, Op const&
   }
 }
 
-template <class... Backends, class Op, class... Args>
-void dispatch_recorded_backend_list(bool diagnostics_enabled, backend_list<Backends...> const& backends, Op const& op,
-                                    Args&&... args)
+template <bool diagnostics_enabled, class... Backends, class Op, class... Args>
+void dispatch_recorded_backend_list(backend_list<Backends...> const& backends, Op const& op, Args&&... args)
 {
   std::array<std::optional<KernelAttempt>, sizeof...(Backends)> runtime_results{};
   auto record_attempt = [&](std::size_t index, KernelAttempt attempt) { runtime_results[index] = attempt; };
@@ -332,18 +337,18 @@ void dispatch_recorded_backend_list(bool diagnostics_enabled, backend_list<Backe
 
   if (succeeded)
   {
-    if (diagnostics_enabled)
+    if constexpr (diagnostics_enabled)
     {
       auto diagnostic = make_kernel_dispatch_diagnostic(backends, results, std::move(transfers), op, args...);
-      dispatch_diagnostics::detail::emit(diagnostic);
+      dispatch_diagnostics::detail::emit(diagnostic, dispatch_diagnostics::detail::current_path());
     }
     return;
   }
 
-  if (diagnostics_enabled)
+  if constexpr (diagnostics_enabled)
   {
     auto diagnostic = make_kernel_dispatch_diagnostic(backends, results, {}, op, args...);
-    dispatch_diagnostics::detail::emit(diagnostic);
+    dispatch_diagnostics::detail::emit(diagnostic, dispatch_diagnostics::detail::current_path());
     trace::raise(KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::all_candidates_declined,
                                      std::move(diagnostic.backend_attempts)));
   }
@@ -355,18 +360,23 @@ void dispatch_recorded_backend_list(bool diagnostics_enabled, backend_list<Backe
 template <class... Backends, class Op, class... Args>
 void dispatch_backend_list(backend_list<Backends...> const& backends, Op const& op, Args&&... args)
 {
-  bool const diagnostics_enabled = dispatch_diagnostics::enabled();
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+  if (dispatch_diagnostics::enabled())
+  {
+    auto const path = dispatch_diagnostics::detail::nested_path(op.name);
+    dispatch_diagnostics::detail::scoped_path const scope(path);
+    dispatch_recorded_backend_list<true>(backends, op, std::forward<Args>(args)...);
+    return;
+  }
+#endif
   // A guaranteed fallback ends the walk. Only a diagnostic sink needs earlier declines.
   if constexpr (((backend_type_acceptance<Backends, Op, Args...>() == KernelTypeAcceptance::yes) || ...))
   {
-    if (!diagnostics_enabled)
-    {
-      auto ignore_attempt = [](std::size_t, KernelAttempt) {};
-      try_dispatch_kernel_at<0>(backends, op, ignore_attempt, nullptr, std::forward<Args>(args)...);
-      return;
-    }
+    auto ignore_attempt = [](std::size_t, KernelAttempt) {};
+    try_dispatch_kernel_at<0>(backends, op, ignore_attempt, nullptr, std::forward<Args>(args)...);
   }
-  dispatch_recorded_backend_list(diagnostics_enabled, backends, op, std::forward<Args>(args)...);
+  else
+    dispatch_recorded_backend_list<false>(backends, op, std::forward<Args>(args)...);
 }
 } // namespace detail
 
@@ -386,8 +396,11 @@ template <class BackendSelector, class Op, class... Args>
 bool try_dispatch_kernel(BackendSelector&& selector, Op op, Args&&... args)
 {
   auto backends = normalize_backend_selector(std::forward<BackendSelector>(selector));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   if (dispatch_diagnostics::enabled())
   {
+    auto const path = dispatch_diagnostics::detail::nested_path(op.name);
+    dispatch_diagnostics::detail::scoped_path const scope(path);
     constexpr auto backend_count = std::tuple_size_v<decltype(backends.entries)>;
     std::array<std::optional<KernelAttempt>, backend_count> runtime_results{};
     auto record_attempt = [&](std::size_t index, KernelAttempt attempt) { runtime_results[index] = attempt; };
@@ -395,9 +408,10 @@ bool try_dispatch_kernel(BackendSelector&& selector, Op op, Args&&... args)
     bool const succeeded = detail::try_dispatch_kernel_at<0>(backends, op, record_attempt, &transfers, args...);
     auto diagnostic = detail::make_kernel_dispatch_diagnostic(
         backends, std::span<std::optional<KernelAttempt> const>(runtime_results), std::move(transfers), op, args...);
-    dispatch_diagnostics::detail::emit(diagnostic);
+    dispatch_diagnostics::detail::emit(diagnostic, dispatch_diagnostics::detail::current_path());
     return succeeded;
   }
+#endif
 
   auto ignore_attempt = [](std::size_t, KernelAttempt) {};
   return detail::try_dispatch_kernel_at<0>(backends, op, ignore_attempt, nullptr, args...);
@@ -426,14 +440,17 @@ void dynamic_dispatch_kernel(BackendSelector&& selector, Op op, Args&&... args)
   auto backends = normalize_backend_selector(std::forward<BackendSelector>(selector));
   if constexpr (!detail::KernelDispatchTypesAccepted<backends_type, Op, Args...>)
   {
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     if (dispatch_diagnostics::enabled())
     {
+      auto const path = dispatch_diagnostics::detail::nested_path(op.name);
       auto diagnostic = detail::make_kernel_dispatch_diagnostic(
           backends, std::span<std::optional<KernelAttempt> const>{}, {}, op, args...);
-      dispatch_diagnostics::detail::emit(diagnostic);
+      dispatch_diagnostics::detail::emit(diagnostic, path);
       trace::raise(KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::no_eligible_backend,
                                        std::move(diagnostic.backend_attempts)));
     }
+#endif
     trace::raise(detail::make_kernel_dispatch_error<KernelDispatchFailure::no_eligible_backend>(
         backends, std::span<std::optional<KernelAttempt> const>{}, op, args...));
   }
