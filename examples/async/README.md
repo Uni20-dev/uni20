@@ -24,6 +24,8 @@ diagnostics.
   overwrite and update through normal kernel dispatch.
 - `async_tbb_matrix_product_batch_example.cpp`: configurable parallel Tensor
   GEMM batch with scheduler concurrency, backend, and precision selection.
+  [Profile this batch](../../docs/development/dispatch_profiling_tutorial.md) to compare
+  backend timings and trace each product to its task.
 - `async_tbb_reduction_example.cpp`: paused construction and parallel TBB
   execution of a map/reduction tree.
 - `async_fib_example.cpp`: recursively scheduled Fibonacci DAG on TBB.

@@ -721,6 +721,9 @@ acceptance, execution, or fallback behavior.
 
 ### Profiling dispatches
 
+For a runnable example that combines dispatch counts, source locations, async
+task IDs and benchmark timings, see [Profile a batch of matrix products](../development/dispatch_profiling_tutorial.md).
+
 A dispatch profile counts completed backend walks across the process, including
 walks that exhausted their candidates. Use it to find which operations ran, which
 backend handled each operation, and where the calls originated. For elapsed time,
