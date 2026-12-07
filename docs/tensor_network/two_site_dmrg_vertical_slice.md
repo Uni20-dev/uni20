@@ -45,9 +45,11 @@ The target center has key `(left bond, left physical, right physical, right bond
 Codomain<left bond, left physical, right physical> <- Domain<right bond>
 ```
 
-The local operator maps the two input physical spaces to the two output
-physical spaces. Its key is `(out₁, out₂, in₁, in₂)`. All four are ordinary
-physical spaces. For a fixed pair of bond indices, its action is
+In the target convention, the local operator maps the two input physical spaces
+to the two output physical spaces. Its key is `(out₁, out₂, in₁, in₂)`. All
+four are ordinary physical spaces. Today's `TwoSiteLocalOperator` is
+`Domain<Dual<Left>, Dual<Right>> -> Codomain<Dual<Left>, Dual<Right>>`, with
+key `(in₁, in₂, out₁, out₂)`. For a fixed pair of bond indices, its action is
 
 ```text
 Y[l,p′,q′; r] = sum_{p,q} H[p′,q′; p,q] C[l,p,q; r].
