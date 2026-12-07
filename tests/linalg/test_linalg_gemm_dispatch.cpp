@@ -1172,7 +1172,9 @@ TEST(LayoutRepairGemm, GeneratedIdentityFallsBackToCpuReference)
   dispatch_diagnostics::event event;
   dispatch_diagnostics::scoped_sink sink([&](auto const& e) { event = e; });
   gemm(output, 1., eye<double>(2, 2), input, 0.);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   EXPECT_EQ(event.selected_backend(), "cpu_reference");
+#endif
   EXPECT_TRUE(std::ranges::equal(output.storage(), input.storage()));
 }
 
@@ -1196,12 +1198,14 @@ TEST(LayoutRepairGemm, RecordsOutputTransfersWhenBetaAliasesOutput)
     c[0, 0] = initial;
     dispatch_kernel(LayoutRepair<BlasBackend>{}, gemm_op{}, cs, 1., as, bs, c[0, 0]);
     ASSERT_EQ((c[0, 0]), initial - 1.);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     ASSERT_EQ(event.selected_backend(), "layout_repair_blas");
     auto const& transfers = event.backend_attempts.front().operand_transfers;
     ASSERT_EQ(transfers.size(), 1u);
     EXPECT_EQ(transfers.front().operand, "C");
     EXPECT_EQ(transfers.front().gathered, initial != 0.);
     EXPECT_TRUE(transfers.front().scattered);
+#endif
   }
 }
 
@@ -1243,6 +1247,7 @@ TEST(LayoutRepairGemm, CopiesOnlySelectedOperandsAndPreservesPadding)
       else
         gemm(c, 2., a, b, beta);
       EXPECT_TRUE(std::ranges::equal(c.storage(), expected.storage()));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
       ASSERT_EQ(event.selected_backend(), mask ? "layout_repair_blas" : "blas");
       std::size_t count = 0;
       for (auto const& attempt : event.backend_attempts)
@@ -1262,9 +1267,11 @@ TEST(LayoutRepairGemm, CopiesOnlySelectedOperandsAndPreservesPadding)
         }
       }
       EXPECT_EQ(count, mask);
+#endif
     }
 }
 
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
 TEST(LayoutRepairGemm, DefaultOrderAndMeasuredFloor)
 {
   using namespace uni20;
@@ -1282,6 +1289,7 @@ TEST(LayoutRepairGemm, DefaultOrderAndMeasuredFloor)
     EXPECT_EQ(event.selected_backend(), UNI20_HAS_BLIS_GEMM ? "blas" : n < 12 ? "cpu_reference" : "layout_repair_blas");
   }
 }
+#endif
 
 TEST(LayoutRepairGemm, RefusedScratchDoesNotAcquireOrModifyOperands)
 {

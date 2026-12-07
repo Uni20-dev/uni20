@@ -181,7 +181,7 @@ TYPED_TEST(MpfrBlockContraction, SparseWorklistAccumulatesAtOnePrecision)
     EXPECT_EQ((result.block(g.k00)[0, 0]), expected);
     C::expect_precision(S(result.block(g.k00)[0, 0]));
     EXPECT_EQ(precision_of(result), p);
-    EXPECT_EQ(count.calls, 2);
+    EXPECT_EQ(count.calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
     M fixed(uninitialized, g.sym, Domain{g.two}, Codomain{g.two}, {g.k00, g.k11}, q);
     contract_adjacent<2>(fixed, a, b);
     EXPECT_EQ((fixed.block(g.k00)[0, 0]), expected);
@@ -193,7 +193,7 @@ TYPED_TEST(MpfrBlockContraction, SparseWorklistAccumulatesAtOnePrecision)
     EXPECT_EQ((complete.block(g.k00)[0, 0]), expected);
     EXPECT_EQ((complete.block(g.k11)[0, 0]), S{0});
     EXPECT_EQ((complete.block(g.k11)[0, 0].precision()), p);
-    EXPECT_EQ(count.calls, 6);
+    EXPECT_EQ(count.calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 6 : 0);
 
     b.default_precision(q);
     fixed.block(g.k11)[0, 0] = S{7};
@@ -205,7 +205,7 @@ TYPED_TEST(MpfrBlockContraction, SparseWorklistAccumulatesAtOnePrecision)
     EXPECT_EQ((fixed.block(g.k00)[0, 0]), expected.at(q));
     EXPECT_EQ((fixed.block(g.k00)[0, 0].precision()), q);
     EXPECT_EQ(precision_of(fixed), p);
-    EXPECT_EQ(count.calls, 8);
+    EXPECT_EQ(count.calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 8 : 0);
   };
   check.template operator()<PackedSparseBlockStorage<>>();
   check.template operator()<SeparateSparseBlockStorage<>>();
@@ -240,13 +240,13 @@ TYPED_TEST(MpfrBlockContraction, AsyncBlocksCaptureLogicalPrecisionAndAwaitValue
   EXPECT_EQ((value[0, 0]), expected);
   EXPECT_EQ(value.default_precision(), p);
   EXPECT_EQ(precision_of(out), p);
-  EXPECT_EQ(count.calls, 1);
+  EXPECT_EQ(count.calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
   contract<1, 0>(out, a, b, q);
   auto const& rounded = out.async_block(g.k00).get_wait(scheduler);
   EXPECT_EQ((rounded[0, 0]), expected.at(q));
   EXPECT_EQ(precision_of(out), q);
   EXPECT_EQ((rounded[0, 0].precision()), q);
-  EXPECT_EQ(count.calls, 2);
+  EXPECT_EQ(count.calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
   M fixed(uninitialized, g.sym, Domain{g.two}, Codomain{g.two}, {g.k00, g.k11}, q);
   contract<1, 0>(fixed, a, b, p);
   auto const& zero = fixed.async_block(g.k11).get_wait(scheduler);
@@ -254,7 +254,7 @@ TYPED_TEST(MpfrBlockContraction, AsyncBlocksCaptureLogicalPrecisionAndAwaitValue
   EXPECT_EQ((zero[0, 0].precision()), p);
   EXPECT_EQ(zero.default_precision(), p);
   EXPECT_EQ((fixed.async_block(g.k00).get_wait(scheduler)[0, 0]), expected);
-  EXPECT_EQ(count.calls, 3);
+  EXPECT_EQ(count.calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 3 : 0);
 }
 #endif
 } // namespace

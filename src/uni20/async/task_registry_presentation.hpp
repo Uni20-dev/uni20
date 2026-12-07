@@ -62,10 +62,10 @@ template <typename Value> [[nodiscard]] std::string task_registry_join_ids(std::
 
 [[nodiscard]] inline std::string task_registry_task_source(TaskRegistryGraphTask const& task)
 {
-  if (task.state == "suspended" && !task.last_await_site.location.empty())
-    return "await: " + task.last_await_site.location;
-  if (!task.schedule_site.location.empty()) return "scheduled: " + task.schedule_site.location;
-  if (!task.creation_site.location.empty()) return "created: " + task.creation_site.location;
+  if (task.state == "suspended" && !task.last_await_site.display_site().empty())
+    return "await: " + task.last_await_site.display_site();
+  if (!task.schedule_site.display_site().empty()) return "scheduled: " + task.schedule_site.display_site();
+  if (!task.creation_site.display_site().empty()) return "created: " + task.creation_site.display_site();
   if (!task.creation_timestamp.empty()) return task.creation_timestamp;
   return "-";
 }
@@ -203,8 +203,8 @@ template <typename Value> [[nodiscard]] std::string task_registry_join_ids(std::
       auto const phase = epoch.snapshot_available ? epoch.phase : "snapshot unavailable";
       auto const value = epoch.has_node ? fmt::format("data {}", epoch.node_id) : "-";
       auto const next = epoch.has_next_epoch ? fmt::format("epoch {}", epoch.next_epoch_id) : "-";
-      auto const created = !epoch.creation_site.location.empty()
-                               ? epoch.creation_site.location
+      auto const created = !epoch.creation_site.display_site().empty()
+                               ? epoch.creation_site.display_site()
                                : (!epoch.creation_timestamp.empty() ? epoch.creation_timestamp : "-");
       table.row(epoch_label, phase, value, detail::task_registry_join_ids(epoch.reader_task_ids),
                 detail::task_registry_join_ids(epoch.writer_task_ids), next, created);

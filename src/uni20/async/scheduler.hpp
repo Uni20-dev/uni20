@@ -108,6 +108,20 @@ class IAsyncScheduler : public virtual IScheduler {
       requires std::invocable<Function&, std::size_t>
     void execute_batch(std::size_t size, Function&& function, BatchIsolation isolation = BatchIsolation::none)
     {
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      if (UNI20_DEBUG_DAG || detail::task_dispatch_path.load(std::memory_order_relaxed))
+      {
+        // All items have joined before execute_batch returns, so the caller and
+        // its dispatch path remain live on every runner.
+        auto const owner = detail::current_activation();
+        auto run = [&](std::size_t index) {
+          detail::ScopedTaskActivation const activation(owner);
+          std::invoke(function, index);
+        };
+        this->execute_batch_impl(LightweightTaskBatch::bind(size, run, isolation));
+        return;
+      }
+#endif
       auto batch = LightweightTaskBatch::bind(size, function, isolation);
       this->execute_batch_impl(batch);
     }

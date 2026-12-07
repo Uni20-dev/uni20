@@ -131,6 +131,7 @@ option(UNI20_ENABLE_WARNINGS      "Enable compiler warnings" ON)
 # responsible for enabling it on both the libraries and their final link targets.
 option(UNI20_ENABLE_LTO           "Automatically enable LTO/IPO for optimized Uni20 builds" ${PROJECT_IS_TOP_LEVEL})
 option(UNI20_BUILD_ASM            "Build stand-alone assembly dumps for snippets in asm/" ${PROJECT_IS_TOP_LEVEL})
+option(UNI20_ENABLE_DISPATCH_DIAGNOSTICS "Compile runtime kernel-dispatch observation and profiling" ON)
 option(UNI20_DEBUG_DAG            "Enable DAG debug info (for Async buffer tracking and visualization)" ${_uni20_debug_default})
 uni20_detect_stacktrace()
 option(UNI20_ENABLE_STACKTRACE    "Enable C++23 <stacktrace> support when available" ${UNI20_STACKTRACE_AVAILABLE})

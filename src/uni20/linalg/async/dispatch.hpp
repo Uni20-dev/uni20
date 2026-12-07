@@ -9,6 +9,7 @@
 #include <uni20/async/async_task.hpp>
 #include <uni20/linalg/async/kernel_task.hpp>
 #include <uni20/linalg/dispatch.hpp>
+#include <uni20/linalg/dispatch_profile.hpp>
 
 #include <array>
 #include <optional>
@@ -38,10 +39,19 @@ template <class Backend, class Op, class... Args> consteval bool backend_has_ker
   return false;
 }
 
+struct async_dispatch_observation
+{
+    std::vector<KernelOperandTransfer> transfers{};
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+    std::optional<dispatch_diagnostics::detail::coroutine_path> scope{};
+    [[nodiscard]] std::string_view path() const { return scope ? scope->path() : std::string_view{}; }
+#endif
+};
+
 template <std::size_t Index, class... Backends, class Op, std::size_t ResultCount, class... Args>
 async::AsyncTask co_dispatch_kernel_at(backend_list<Backends...> const& backends, Op const& op,
                                        std::array<std::optional<KernelAttempt>, ResultCount>& runtime_results,
-                                       std::vector<KernelOperandTransfer>* transfers, bool& succeeded, Args&... args)
+                                       async_dispatch_observation* observation, bool& succeeded, Args&... args)
 {
   static_assert(ResultCount == sizeof...(Backends));
   if constexpr (Index == sizeof...(Backends))
@@ -76,7 +86,16 @@ async::AsyncTask co_dispatch_kernel_at(backend_list<Backends...> const& backends
       }
       else
       {
-        attempt = try_kernel_with_transfers(std::get<Index>(backends.entries), op, transfers, args...);
+        auto const& backend = std::get<Index>(backends.entries);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+        if (observation)
+        {
+          dispatch_diagnostics::detail::scoped_path const scope(observation->path());
+          attempt = try_kernel_with_transfers(backend, op, &observation->transfers, args...);
+        }
+        else
+#endif
+          attempt = try_kernel_with_transfers(backend, op, nullptr, args...);
         runtime_results[Index] = attempt;
       }
 
@@ -92,7 +111,7 @@ async::AsyncTask co_dispatch_kernel_at(backend_list<Backends...> const& backends
       }
     }
 
-    co_await co_dispatch_kernel_at<Index + 1>(backends, op, runtime_results, transfers, succeeded, args...);
+    co_await co_dispatch_kernel_at<Index + 1>(backends, op, runtime_results, observation, succeeded, args...);
   }
 }
 
@@ -119,31 +138,48 @@ async::AsyncTask co_dispatch_kernel(BackendSelector selector, Op op, Args&... ar
   auto backends = normalize_backend_selector(std::move(selector));
   constexpr auto backend_count = std::tuple_size_v<decltype(backends.entries)>;
   std::array<std::optional<KernelAttempt>, backend_count> runtime_results{};
-  bool const diagnostics_enabled = dispatch_diagnostics::enabled();
-  std::vector<KernelOperandTransfer> transfers;
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+  std::optional<detail::async_dispatch_observation> storage;
+  if (dispatch_diagnostics::enabled())
+  {
+    storage.emplace();
+#if UNI20_DEBUG_DAG
+    TaskRegistry::begin_operation();
+#endif
+    if (dispatch_diagnostics::detail::profile_enabled())
+      storage->scope.emplace(co_await async::detail::ObserveTaskHandle{}, op.name);
+  }
+  auto* observation = storage ? &*storage : nullptr;
+#else
+  constexpr detail::async_dispatch_observation* observation = nullptr;
+#endif
   bool succeeded = false;
 
-  co_await detail::co_dispatch_kernel_at<0>(backends, op, runtime_results, diagnostics_enabled ? &transfers : nullptr,
-                                            succeeded, args...);
+  co_await detail::co_dispatch_kernel_at<0>(backends, op, runtime_results, observation, succeeded, args...);
 
   auto const results = std::span<std::optional<KernelAttempt> const>(runtime_results);
   if (succeeded)
   {
-    if (diagnostics_enabled)
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+    if (observation)
     {
-      auto diagnostic = detail::make_kernel_dispatch_diagnostic(backends, results, std::move(transfers), op, args...);
-      dispatch_diagnostics::detail::emit(diagnostic);
+      auto diagnostic =
+          detail::make_kernel_dispatch_diagnostic(backends, results, std::move(observation->transfers), op, args...);
+      dispatch_diagnostics::detail::emit(diagnostic, observation->path());
     }
+#endif
     co_return;
   }
 
-  if (diagnostics_enabled)
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+  if (observation)
   {
     auto diagnostic = detail::make_kernel_dispatch_diagnostic(backends, results, {}, op, args...);
-    dispatch_diagnostics::detail::emit(diagnostic);
+    dispatch_diagnostics::detail::emit(diagnostic, observation->path());
     trace::raise(KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::all_candidates_declined,
                                      std::move(diagnostic.backend_attempts)));
   }
+#endif
 
   trace::raise(detail::make_kernel_dispatch_error<KernelDispatchFailure::all_candidates_declined>(backends, results, op,
                                                                                                   args...));
