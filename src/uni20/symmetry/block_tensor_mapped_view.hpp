@@ -145,7 +145,8 @@ template <auto Permutation, class Span> auto permute_block_spec(Span span)
   {
     // A generalized diagonal retains its component span under every axis permutation.
     auto extents = [&]<std::size_t... I>(std::index_sequence<I...>) {
-      using Shape = uni20::extents<typename Span::index_type, Span::static_extent(Permutation[I])...>;
+      using SourceExtents = typename Span::extents_type;
+      using Shape = uni20::extents<typename Span::index_type, SourceExtents::static_extent(Permutation[I])...>;
       return Shape{span.extent(Permutation[I])...};
     }(std::make_index_sequence<Span::rank()>{});
     return make_diagonal_mdspan(extents, diagonal_components(span));
