@@ -309,9 +309,9 @@ correct: CUDA documents that a device-to-host `cudaMemcpy` returns only once the
 copy has completed, and the buffer's `cudaFreeAsync` is enqueued later. The
 sanitizer orders an access before a free only through explicit stream
 synchronization or events, so it doesn't count the completed synchronous copy.
-Earlier versions give the same report when the option is set explicitly. See
-[issue #358](https://github.com/Uni20-dev/uni20/issues/358) for a standalone
-reproducer.
+Compute Sanitizer 2025.2.1 gives the same report when the option is set
+explicitly. [Issue #358](https://github.com/Uni20-dev/uni20/issues/358) has a
+standalone reproducer.
 
 Set `UNI20_CUDA_SANITIZER_COMPAT=1` when running Uni20 under Compute Sanitizer:
 
