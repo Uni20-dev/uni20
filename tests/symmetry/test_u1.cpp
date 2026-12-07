@@ -35,6 +35,8 @@ TEST(U1Test, FormattingSupportsDecimalFractionStreamAndStdFormat)
   out << value;
   EXPECT_EQ(out.str(), "2.5");
   EXPECT_EQ(std::format("{}", value), "2.5");
+  EXPECT_EQ(fmt::format("{:r}", value), "5/2");
+  EXPECT_EQ(std::format("{:p}", value), "2½");
 }
 
 TEST(U1Test, HashingAndCanonicalEncodingSupportContainersAndDisplayOrder)

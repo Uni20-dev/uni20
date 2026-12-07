@@ -736,6 +736,22 @@ TEST(PresentationRenderers, TerminalColorIsPolicyControlled)
   EXPECT_EQ(presentation::render_plain(text, policy), "red");
 }
 
+TEST(PresentationStyles, CharsetFallbackSelectsTextBeforeStylingAndWrapping)
+{
+  presentation::styled_text text;
+  text.append_with_ascii_fallback("½", "1/2", terminal::TerminalStyle("Red"));
+  auto policy = base_policy();
+  policy.color = presentation::color_mode::always;
+  EXPECT_EQ(presentation::render(text, policy), "\033[31m½\033[0m");
+
+  policy.charset = presentation::text_charset::ascii_replace;
+  EXPECT_EQ(presentation::render(text, policy), "\033[31m1/2\033[0m");
+  auto const lines = presentation::wrap_text(text, 2, policy);
+  ASSERT_EQ(lines.size(), 2u);
+  EXPECT_EQ(presentation::render(lines[0], policy), "\033[31m1/\033[0m");
+  EXPECT_EQ(presentation::render(lines[1], policy), "\033[31m2\033[0m");
+}
+
 TEST(PresentationStyles, CallableStyleBuildsPolicyAwareStyledText)
 {
   auto const red_bold = presentation::style("Red;Bold");

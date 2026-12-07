@@ -56,6 +56,11 @@ Symmetry clock{"Q:Z(3)"};
 Symmetry mixed{"N:U(1),P:Z(2)"};
 ```
 
+For a `Symmetry`, `fmt::format("{}", sym)`, `std::format("{:types}", sym)`,
+and `to_string(sym)` all return the canonical specification, for example
+`N:U(1),Q:Z(3)`. Use `{:labels}` to print only the factor labels, `N,Q`, in
+declaration order. String alignment applies to the whole specification or label list.
+
 Current properties:
 
 - Parsing is whitespace-tolerant and canonicalizes to a shared internal
@@ -227,6 +232,64 @@ Implemented operations:
   factors
 
 Missing component assignments in `make_qnum(...)` default to the identity.
+
+#### Formatting charge labels
+
+`fmt::format` and `std::format` accept the same narrow-character format
+strings for a U(1) charge, a cyclic charge, and a `half_int`. For example,
+a `Z(3)` residue of five halves prints as `2.5` with `{}`, `5/2` with
+`{:r}`, and `2½` with `{:p}`. The decimal form is convenient for plotting.
+See [scalar formatting](../tensor/scalar_policy.md#scalar-formatting) for
+alignment examples.
+
+For a whole sector, choose which identifiers to display for every factor.
+For the specification `N:U(1),Q:Z(3)`, these formats produce the following
+labels for the same pair of charges.
+
+| Format | Output |
+| --- | --- |
+| `{}` or `{:labels}` | `N=-1.5,Q=0.5` |
+| `{:types}` | `N:U(1)=-1.5,Q:Z(3)=0.5` |
+| `{:values}` | `-1.5,0.5` |
+| `{:types:r}` | `N:U(1)=-3/2,Q:Z(3)=1/2` |
+| `{:values:p}` | `−1½,½` |
+
+The heading choice, notation (`r` or `p`), and ordinary string field options
+are optional and appear in that order, separated by colons. Each factor renders
+its complete label using the shared notation. A typed factor can customize
+`format_label(value, notation)` or supply a fixed spelling through `to_string(value)`.
+A compound spelling such as `1;2` stays together in either case.
+Width and alignment apply once to the complete sector. For example,
+`fmt::format("{:values:p:>16}", q)` right-aligns both charges in one field
+of 16 display columns. With libstdc++ 13, `std::format` measures narrow strings
+in bytes. Use `fmt::format` for column-aligned Unicode output on that library.
+
+Inside a range or tuple, individual charges print as numbers, for example
+`[-0.5, 2]`. Complete `QNum` and `Symmetry` entries are quoted so that commas
+within each entry remain distinguishable from commas between entries.
+An explicit range element format gives the compact spelling. For example,
+`fmt::format("{::}", sectors)` produces `[N=0,Q=0, N=1,Q=2]`.
+
+#### Charge labels in presentation tables
+
+`report_table::row(q)` writes the default decimal label. Use
+`presentation::pretty_charge(q)` for a cell that selects its spelling when
+the report is rendered. For a charge of minus three halves, UTF-8 output
+shows `Sz=−1½` and either strict ASCII mode shows `Sz=-3/2`.
+
+```cpp
+#include <uni20/symmetry/qnum_presentation.hpp>
+
+namespace p = uni20::presentation;
+p::report_builder report;
+auto q = uni20::make_qnum(uni20::Symmetry{"Sz:U(1)"}, {{"Sz", uni20::U1{-1.5}}});
+report.table("Sectors").column("Sz", p::table_alignment::right)
+    .row(p::pretty_charge(q, uni20::factor_heading::values));
+```
+
+The heading choices are `labels` (default), `types`, and `values`.
+The cell owns both unpadded spellings. Each destination selects one before
+it measures column widths, so the same report can be rendered more than once.
 
 ### QNumList
 

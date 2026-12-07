@@ -96,6 +96,15 @@ inline constexpr auto operator-(U1 lhs, U1 rhs) -> U1 { return U1{lhs.value() - 
 /// \return Decimal half-integer string.
 inline auto to_string(U1 value) -> std::string { return uni20::to_string(value.value()); }
 
+/// \brief Render this U(1) charge using the selected notation.
+inline auto format_label(U1 value, label_notation notation) -> std::string
+{
+  return format_label(value.value(), notation);
+}
+
+/// \brief Apply the half-integer format specifiers to the charge value.
+inline auto format_as(U1 value) -> half_int { return value.value(); }
+
 /// \brief Format a U(1) irrep in fractional `n/2` form.
 /// \param value U(1) irrep to format.
 /// \return Fractional string.
@@ -178,13 +187,11 @@ inline auto u1_factor() -> SymmetryFactor<uni20::U1> const&
 
 } // namespace uni20::detail
 
-template <typename CharT> struct std::formatter<uni20::U1, CharT>
+template <typename CharT> struct std::formatter<uni20::U1, CharT> : std::formatter<uni20::half_int, CharT>
 {
-    constexpr auto parse(std::basic_format_parse_context<CharT>& ctx) { return ctx.begin(); }
-
     template <typename FormatContext> auto format(uni20::U1 const& value, FormatContext& ctx) const
     {
-      return std::format_to(ctx.out(), "{}", uni20::to_string(value));
+      return std::formatter<uni20::half_int, CharT>::format(value.value(), ctx);
     }
 };
 

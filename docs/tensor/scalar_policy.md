@@ -458,6 +458,13 @@ current metadata string-map export does not. See
 [run contexts](../diagnostics/run_context_usage.md) for the conversion and export
 contracts. `format_real(mpreal)` remains available for explicit textual output.
 
+For `half_int` and the other `basic_half_int<T>` types, narrow-character
+`fmt::format` and `std::format` support three exact displays. For a spin of
+minus three halves, `{}` gives `-1.5`, `{:r}` gives `-3/2`, and `{:p}` gives
+`−1½`. Integer values have no denominator or fractional suffix. Put string
+alignment after the notation, as in `{:r:>8}`, to right-align the fraction in
+a field of width eight.
+
 Trace precision is independently configurable for float32, float64, and
 float128 values. The global environment variables are
 `UNI20_FP_PRECISION_FLOAT32`, `UNI20_FP_PRECISION_FLOAT64`, and

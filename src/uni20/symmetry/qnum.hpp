@@ -10,9 +10,12 @@
 
 #include <uni20/symmetry/symmetry.hpp>
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <initializer_list>
 #include <stdexcept>
@@ -460,38 +463,90 @@ inline auto operator+(QNum const& lhs, QNum const& rhs) -> QNum
   return QNum(lhs.symmetry(), impl->pack(out_codes));
 }
 
+namespace detail
+{
+template <class Visitor> void for_each_factor_code(QNum const& q, Visitor&& visit)
+{
+  auto const* impl = q.symmetry().impl();
+  auto const codes = impl->unpack(q.raw_code());
+  for (std::size_t i = 0; i < codes.size(); ++i) visit(impl->factors()[i], codes[i]);
+}
+
+/// \brief Join complete factor labels into a sector and apply the requested headings.
+inline auto format_sector(QNum const& q, factor_heading heading, label_notation notation) -> std::string
+{
+  std::string result;
+  bool first = true;
+  for_each_factor_code(q, [&](auto const& spec, std::uint64_t code) {
+    if (!first) result += ',';
+    first = false;
+    if (heading != factor_heading::values)
+    {
+      result += spec.name;
+      if (heading == factor_heading::types)
+      {
+        result += ':';
+        result += spec.factor->type_name();
+      }
+      result += '=';
+    }
+    result += spec.factor->format_code(code, notation);
+  });
+  if (first) return "()";
+  return result;
+}
+
+/// \brief Parse sector headings, then shared factor notation, then string field layout.
+template <class StringFormatter> struct sector_formatter : StringFormatter
+{
+    template <class ParseContext> constexpr auto parse(ParseContext& ctx)
+    {
+      if (take_label_option(ctx, "values"))
+        heading_ = factor_heading::values;
+      else
+        heading_ = parse_factor_heading(ctx, factor_heading::labels);
+      notation_ = parse_label_notation(ctx);
+      return StringFormatter::parse(ctx);
+    }
+
+    template <class FormatContext> auto format(QNum const& q, FormatContext& ctx) const
+    {
+      return StringFormatter::format(format_sector(q, heading_, notation_), ctx);
+    }
+
+  private:
+    factor_heading heading_ = factor_heading::labels;
+    label_notation notation_ = label_notation::decimal;
+};
+} // namespace detail
+
 /// \brief Visit each named symmetry factor and its complete irrep label in specification order.
 /// \details A factor with a compound label still produces one visit. The trivial symmetry produces
 ///          zero visits. Both strings are valid for the duration of the call to the visitor.
 template <class Visitor> void for_each_formatted_factor(QNum const& q, Visitor&& visit)
 {
-  auto const* impl = q.symmetry().impl();
-  auto const codes = impl->unpack(q.raw_code());
-  for (std::size_t i = 0; i < codes.size(); ++i)
-  {
-    auto const& spec = impl->factors()[i];
-    visit(spec.name, spec.factor->format_code(codes[i]));
-  }
+  detail::for_each_factor_code(q, [&](auto const& spec, std::uint64_t code) {
+    visit(spec.name, spec.factor->format_code(code));
+  });
 }
 
-/// \brief Format a quantum number as comma-separated named components, or `()` for the trivial charge.
+/// \brief Format a quantum number as comma-separated named factors.
 inline auto to_string(QNum const& q) -> std::string
 {
-  std::string result;
-  for_each_formatted_factor(q, [&](std::string_view name, std::string_view value) {
-    if (!result.empty()) result += ',';
-    result += name;
-    result += '=';
-    result += value;
-  });
-  if (result.empty()) return "()";
-  return result;
+  return detail::format_sector(q, factor_heading::labels, label_notation::decimal);
 }
 
 } // namespace uni20
 
+/// \brief Format a sector with shared heading and notation options.
+template <> struct fmt::formatter<uni20::QNum> : uni20::detail::sector_formatter<fmt::formatter<std::string_view>>
+{};
+
 namespace std
 {
+template <> struct formatter<uni20::QNum, char> : uni20::detail::sector_formatter<formatter<std::string_view>>
+{};
+
 template <> struct hash<uni20::QNum>
 {
     /// \brief Hash a packed quantum number by its symmetry context and raw code.

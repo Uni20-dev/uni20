@@ -99,6 +99,8 @@ TEST(ZnValueTest, CarriesItsOrderAndReducesModuloN)
   EXPECT_EQ(to_string(two), "2");
   EXPECT_EQ(to_string(Z(3)(halves(5))), "2.5");
   EXPECT_EQ(std::format("{}", Z(3)(halves(5))), "2.5");
+  EXPECT_EQ(fmt::format("{:p}", Z(3)(halves(-1))), "2½");
+  EXPECT_EQ(std::format("{:r}", Z(3)(halves(-1))), "5/2");
   std::ostringstream out;
   out << Z(3)(halves(1));
   EXPECT_EQ(out.str(), "0.5");
