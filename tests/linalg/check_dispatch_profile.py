@@ -214,7 +214,8 @@ with tempfile.TemporaryDirectory() as directory:
         # Compare the actual outputs when a dynamic matrix specialization was resolved.
         sentinel = 2 * sys.maxsize + 1
         matrix_shape = re.compile(rf"::extents<long, {sentinel}[uUlL]*, {sentinel}[uUlL]*>")
-        if any(matrix_shape.search(f["function"]) for f in frames):
+        if any("linalg::contract<" in f["function"] and "extents<long" in f["function"] for f in frames):
+            assert any(matrix_shape.search(f["function"]) for f in frames), frames
             assert any(matrix_shape.search(f["function"]) for f in live_frames), live_frames
             terminal = Path(directory) / "stack.txt"
             assert not run("stack", f"terminal:{terminal}", "--public-contraction", expected=b"")
