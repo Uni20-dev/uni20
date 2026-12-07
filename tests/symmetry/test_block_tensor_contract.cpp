@@ -67,12 +67,12 @@ TYPED_TEST(BlockTensorContractionTest, ContractsDenseBlockAxisAsMatrixMultiplica
   BlockSpace const bond(sym, {{q0, 3}}, "bond");
   BlockSpace const columns(sym, {{q0, 2}}, "columns");
 
-  using Left = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, typename TypeParam::left_storage>;
-  using Right = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, typename TypeParam::right_storage>;
+  using Left = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, typename TypeParam::left_storage>;
+  using Right = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, typename TypeParam::right_storage>;
   typename Left::key_type const left_key{{0, 0}};
   typename Right::key_type const right_key{{0, 0}};
-  Left left(sym, Domain{rows}, Codomain{bond}, {left_key});
-  Right right(sym, Domain{bond}, Codomain{columns}, {right_key});
+  Left left(sym, Codomain{rows}, Domain{bond}, {left_key});
+  Right right(sym, Codomain{bond}, Domain{columns}, {right_key});
 
   auto left_block = left.block(left_key);
   left_block[0, 0] = 1.0;
@@ -91,13 +91,13 @@ TYPED_TEST(BlockTensorContractionTest, ContractsDenseBlockAxisAsMatrixMultiplica
 
   auto result = contract<1, 0>(left, right);
   using Result = decltype(result);
-  static_assert(std::same_as<typename Result::domain_type, Domain<BlockSpace>>);
   static_assert(std::same_as<typename Result::codomain_type, Codomain<BlockSpace>>);
+  static_assert(std::same_as<typename Result::domain_type, Domain<BlockSpace>>);
   static_assert(std::same_as<typename Result::storage_policy, PackedSparseBlockStorage<>>);
   typename Result::key_type const result_key{{0, 0}};
   ASSERT_EQ(result.stored_block_count(), 1);
-  EXPECT_EQ(result.domain().template space<0>(), rows);
-  EXPECT_EQ(result.codomain().template space<0>(), columns);
+  EXPECT_EQ(result.codomain().template space<0>(), rows);
+  EXPECT_EQ(result.domain().template space<0>(), columns);
   auto block = result.block(result_key);
   EXPECT_DOUBLE_EQ((block[0, 0]), 58.0);
   EXPECT_DOUBLE_EQ((block[0, 1]), 64.0);
@@ -117,11 +117,11 @@ TEST(BlockTensorContractionTest, CompleteResultStoresAndZerosEveryLegalBlock)
   BlockSpace const external(sym, {{q0, 1}, {q1, 1}}, "external");
   BlockSpace const bond(sym, {{q0, 1}}, "bond");
 
-  using Left = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
-  using Right = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Left = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Right = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   typename Left::key_type const q0_key{{0, 0}};
-  Left left(sym, Domain{external}, Codomain{bond}, {q0_key});
-  Right right(sym, Domain{bond}, Codomain{external}, {q0_key});
+  Left left(sym, Codomain{external}, Domain{bond}, {q0_key});
+  Right right(sym, Codomain{bond}, Domain{external}, {q0_key});
   left.block(q0_key)[0, 0] = 2.0;
   right.block(q0_key)[0, 0] = 3.0;
 
@@ -144,13 +144,13 @@ TYPED_TEST(BlockTensorContractionTest, ContractsAdjacentFactorGroupWithMultipleD
   BlockSpace const columns(sym, {{q0, 2}}, "columns");
 
   using Left =
-      BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace, BlockSpace>, typename TypeParam::left_storage>;
+      BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace, BlockSpace>, typename TypeParam::left_storage>;
   using Right =
-      BlockTensor<double, Domain<BlockSpace, BlockSpace>, Codomain<BlockSpace>, typename TypeParam::right_storage>;
+      BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace>, typename TypeParam::right_storage>;
   typename Left::key_type const left_key{{0, 0, 0}};
   typename Right::key_type const right_key{{0, 0, 0}};
-  Left left(sym, Domain{rows}, Codomain{first_bond, second_bond}, {left_key});
-  Right right(sym, Domain{first_bond, second_bond}, Codomain{columns}, {right_key});
+  Left left(sym, Codomain{rows}, Domain{first_bond, second_bond}, {left_key});
+  Right right(sym, Codomain{first_bond, second_bond}, Domain{columns}, {right_key});
 
   auto left_block = left.block(left_key);
   auto right_block = right.block(right_key);
@@ -163,10 +163,10 @@ TYPED_TEST(BlockTensorContractionTest, ContractsAdjacentFactorGroupWithMultipleD
           right_block[first, second, column] = static_cast<double>(10 * first + 3 * second + column + 1);
       }
 
-  auto result = contract_adjacent<2>(left, right);
+  auto result = contract(left, right);
   using Result = decltype(result);
-  static_assert(std::same_as<typename Result::domain_type, Domain<BlockSpace>>);
   static_assert(std::same_as<typename Result::codomain_type, Codomain<BlockSpace>>);
+  static_assert(std::same_as<typename Result::domain_type, Domain<BlockSpace>>);
   typename Result::key_type const result_key{{0, 0}};
   auto result_block = result.block(result_key);
   for (std::size_t row = 0; row < 2; ++row)
@@ -179,10 +179,39 @@ TYPED_TEST(BlockTensorContractionTest, ContractsAdjacentFactorGroupWithMultipleD
       EXPECT_DOUBLE_EQ((result_block[row, column]), expected);
     }
 
-  Result fixed(sym, Domain{rows}, Codomain{columns}, {result_key});
+  Result fixed(sym, Codomain{rows}, Domain{columns}, {result_key});
   fixed.block(result_key)[0, 0] = -1.0;
-  contract_adjacent<2>(fixed, left, right);
+  contract(fixed, left, right);
   EXPECT_DOUBLE_EQ((fixed.block(result_key)[0, 0]), (result_block[0, 0]));
+}
+
+TEST(BlockTensorContractionTest, CompositionOverTheTensorUnitFormsAnOuterProduct)
+{
+  Symmetry const symmetry{"N:U(1)"};
+  auto const neutral = QNum::identity(symmetry);
+  BlockSpace const rows(symmetry, {{neutral, 2}}, "rows");
+  BlockSpace const columns(symmetry, {{neutral, 3}}, "columns");
+  using Storage = PackedCompleteBlockStorage<>;
+  using Column = BlockTensor<double, Codomain<BlockSpace>, Domain<>, Storage>;
+  using Row = BlockTensor<double, Codomain<>, Domain<BlockSpace>, Storage>;
+  Column column(symmetry, Codomain{rows}, Domain<>{});
+  Row row(symmetry, Codomain<>{}, Domain{columns});
+  column.block({})[0] = 2;
+  column.block({})[1] = -3;
+  row.block({})[0] = 1;
+  row.block({})[1] = 4;
+  row.block({})[2] = -2;
+  auto matrix = contract(column, row);
+  EXPECT_EQ(matrix.codomain(), Codomain{rows});
+  EXPECT_EQ(matrix.domain(), Domain{columns});
+  for (std::size_t i = 0; i < 2; ++i)
+    for (std::size_t j = 0; j < 3; ++j)
+      EXPECT_EQ((matrix.block({})[i, j]), column.block({})[i] * row.block({})[j]);
+
+  using Scalar = BlockTensor<double, Codomain<>, Domain<>, Storage>;
+  Scalar scalar(symmetry, Codomain<>{}, Domain<>{});
+  scalar.block({})[] = -3;
+  EXPECT_EQ(contract(scalar, scalar).block({})[], 9);
 }
 
 TEST(BlockTensorContractionTest, ContractsRealDiagonalBlocksWithComplexDenseBlocks)
@@ -192,13 +221,13 @@ TEST(BlockTensorContractionTest, ContractsRealDiagonalBlocksWithComplexDenseBloc
   BlockSpace const rows(sym, {{q0, 2}}, "rows");
   BlockSpace const bond(sym, {{q0, 2}}, "bond");
   BlockSpace const columns(sym, {{q0, 2}}, "columns");
-  using Diagonal = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  using Diagonal = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
   using Scalar = uni20::complex<double>;
-  using Dense = BlockTensor<Scalar, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Dense = BlockTensor<Scalar, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   typename Diagonal::key_type const diagonal_key{{0, 0}};
   typename Dense::key_type const dense_key{{0, 0}};
-  Diagonal diagonal(sym, Domain{rows}, Codomain{bond}, {diagonal_key});
-  Dense dense(sym, Domain{bond}, Codomain{columns}, {dense_key});
+  Diagonal diagonal(sym, Codomain{rows}, Domain{bond}, {diagonal_key});
+  Dense dense(sym, Codomain{bond}, Domain{columns}, {dense_key});
   auto diagonal_values = diagonal.diagonal_values(diagonal_key);
   diagonal_values[0] = 2.0;
   diagonal_values[1] = 3.0;
@@ -226,12 +255,12 @@ TYPED_TEST(BlockTensorContractionTest, DoesNotCreateBlocksFromMismatchedSectors)
   BlockSpace const external(sym, {{q0, 1}, {q1, 1}}, "external");
   BlockSpace const bond(sym, {{q0, 1}, {q1, 1}}, "bond");
 
-  using Left = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, typename TypeParam::left_storage>;
-  using Right = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, typename TypeParam::right_storage>;
+  using Left = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, typename TypeParam::left_storage>;
+  using Right = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, typename TypeParam::right_storage>;
   typename Left::key_type const q0_block{{0, 0}};
   typename Right::key_type const q1_block{{1, 1}};
-  Left left(sym, Domain{external}, Codomain{bond}, {q0_block});
-  Right right(sym, Domain{bond}, Codomain{external}, {q1_block});
+  Left left(sym, Codomain{external}, Domain{bond}, {q0_block});
+  Right right(sym, Codomain{bond}, Domain{external}, {q1_block});
   left.block(q0_block)[0, 0] = 2.0;
   right.block(q1_block)[0, 0] = 3.0;
 
@@ -247,14 +276,14 @@ TYPED_TEST(BlockTensorContractionTest, SumsRepeatedLocalOccurrencesIntoRankZeroR
   auto const q0 = QNum::identity(sym);
   LocalSpace const bond(sym, {q0, q0}, "bond");
 
-  using Left = BlockTensor<double, Domain<>, Codomain<LocalSpace>, typename TypeParam::left_storage>;
-  using Right = BlockTensor<double, Domain<LocalSpace>, Codomain<>, typename TypeParam::right_storage>;
+  using Left = BlockTensor<double, Codomain<>, Domain<LocalSpace>, typename TypeParam::left_storage>;
+  using Right = BlockTensor<double, Codomain<LocalSpace>, Domain<>, typename TypeParam::right_storage>;
   typename Left::key_type const left0{{0}};
   typename Left::key_type const left1{{1}};
   typename Right::key_type const right0{{0}};
   typename Right::key_type const right1{{1}};
-  Left left(sym, Domain<>{}, Codomain{bond}, {left0, left1});
-  Right right(sym, Domain{bond}, Codomain<>{}, {right0, right1});
+  Left left(sym, Codomain<>{}, Domain{bond}, {left0, left1});
+  Right right(sym, Codomain{bond}, Domain<>{}, {right0, right1});
   left.block(left0)[] = 2.0;
   left.block(left1)[] = 3.0;
   right.block(right0)[] = 5.0;
@@ -274,37 +303,37 @@ TYPED_TEST(BlockTensorContractionTest, PreservesPlanarExternalBoundaryAndRequire
 {
   Symmetry const sym{"N:U(1)"};
   auto const q0 = QNum::identity(sym);
-  LocalSpace const left_domain(sym, {q0, q0}, "left-domain");
+  LocalSpace const left_codomain(sym, {q0, q0}, "left-codomain");
   LocalSpace const left_output(sym, {q0}, "left-output");
   LocalSpace const bond(sym, {q0, q0}, "bond");
-  LocalSpace const right_domain(sym, {q0, q0}, "right-domain");
+  LocalSpace const right_codomain(sym, {q0, q0}, "right-codomain");
   LocalSpace const right_output(sym, {q0}, "right-output");
 
   using Left =
-      BlockTensor<double, Domain<LocalSpace>, Codomain<LocalSpace, LocalSpace>, typename TypeParam::left_storage>;
+      BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace, LocalSpace>, typename TypeParam::left_storage>;
   using Right =
-      BlockTensor<double, Domain<LocalSpace, LocalSpace>, Codomain<LocalSpace>, typename TypeParam::right_storage>;
+      BlockTensor<double, Codomain<LocalSpace, LocalSpace>, Domain<LocalSpace>, typename TypeParam::right_storage>;
   typename Left::key_type const left_key{{1, 0, 1}};
   typename Right::key_type const right_key{{1, 1, 0}};
-  Left left(sym, Domain{left_domain}, Codomain{left_output, bond}, {left_key});
-  Right right(sym, Domain{bond, right_domain}, Codomain{right_output}, {right_key});
+  Left left(sym, Codomain{left_codomain}, Domain{left_output, bond}, {left_key});
+  Right right(sym, Codomain{bond, right_codomain}, Domain{right_output}, {right_key});
   left.block(left_key)[] = 2.0;
   right.block(right_key)[] = 4.0;
 
   auto result = contract<2, 0>(left, right);
   using Result = decltype(result);
-  static_assert(std::same_as<typename Result::domain_type, Domain<LocalSpace, LocalSpace>>);
   static_assert(std::same_as<typename Result::codomain_type, Codomain<LocalSpace, LocalSpace>>);
+  static_assert(std::same_as<typename Result::domain_type, Domain<LocalSpace, LocalSpace>>);
   typename Result::key_type const result_key{{1, 1, 0, 0}};
   ASSERT_EQ(result.stored_block_count(), 1);
-  EXPECT_EQ(result.domain().template space<0>(), left_domain);
-  EXPECT_EQ(result.domain().template space<1>(), right_domain);
-  EXPECT_EQ(result.codomain().template space<0>(), left_output);
-  EXPECT_EQ(result.codomain().template space<1>(), right_output);
+  EXPECT_EQ(result.codomain().template space<0>(), left_codomain);
+  EXPECT_EQ(result.codomain().template space<1>(), right_codomain);
+  EXPECT_EQ(result.domain().template space<0>(), left_output);
+  EXPECT_EQ(result.domain().template space<1>(), right_output);
   EXPECT_DOUBLE_EQ(result.block(result_key)[], 8.0);
 
   LocalSpace const mismatched_bond(sym, {q0, q0}, "other-bond");
-  Right mismatched(sym, Domain{mismatched_bond, right_domain}, Codomain{right_output}, {right_key});
+  Right mismatched(sym, Codomain{mismatched_bond, right_codomain}, Domain{right_output}, {right_key});
   EXPECT_THROW((contract<2, 0>(left, mismatched)), std::invalid_argument);
 }
 
@@ -317,23 +346,23 @@ TYPED_TEST(BlockTensorContractionTest, ContractsAPairExposedByExplicitPermutatio
   LocalSpace const retained(sym, {q0}, "retained");
 
   using Left =
-      BlockTensor<double, Domain<LocalSpace>, Codomain<LocalSpace, LocalSpace>, typename TypeParam::left_storage>;
-  using Right = BlockTensor<double, Domain<LocalSpace>, Codomain<>, typename TypeParam::right_storage>;
+      BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace, LocalSpace>, typename TypeParam::left_storage>;
+  using Right = BlockTensor<double, Codomain<LocalSpace>, Domain<>, typename TypeParam::right_storage>;
   typename Left::key_type const left_key{{0, 0, 0}};
   typename Right::key_type const right_key{{0}};
-  Left left(sym, Domain{input}, Codomain{bond, retained}, {left_key});
-  Right right(sym, Domain{bond}, Codomain<>{}, {right_key});
+  Left left(sym, Codomain{input}, Domain{bond, retained}, {left_key});
+  Right right(sym, Codomain{bond}, Domain<>{}, {right_key});
   left.block(left_key)[] = 3.0;
   right.block(right_key)[] = 5.0;
 
   auto exposed = permute<0, 2, 1>(left);
   auto result = contract<2, 0>(exposed, right);
   using Result = decltype(result);
-  static_assert(std::same_as<typename Result::domain_type, Domain<LocalSpace>>);
   static_assert(std::same_as<typename Result::codomain_type, Codomain<LocalSpace>>);
+  static_assert(std::same_as<typename Result::domain_type, Domain<LocalSpace>>);
   typename Result::key_type const result_key{{0, 0}};
-  EXPECT_EQ(result.domain().template space<0>(), input);
-  EXPECT_EQ(result.codomain().template space<0>(), retained);
+  EXPECT_EQ(result.codomain().template space<0>(), input);
+  EXPECT_EQ(result.domain().template space<0>(), retained);
   EXPECT_DOUBLE_EQ(result.block(result_key)[], 15.0);
 }
 
@@ -341,20 +370,20 @@ TYPED_TEST(BlockTensorContractionTest, PlacesExternalDenseAxesInResultBoundaryOr
 {
   Symmetry const sym{"N:U(1)"};
   auto const q0 = QNum::identity(sym);
-  BlockSpace const left_domain(sym, {{q0, 2}}, "left-domain");
+  BlockSpace const left_codomain(sym, {{q0, 2}}, "left-codomain");
   BlockSpace const left_output(sym, {{q0, 2}}, "left-output");
   BlockSpace const bond(sym, {{q0, 2}}, "bond");
-  BlockSpace const right_domain(sym, {{q0, 2}}, "right-domain");
+  BlockSpace const right_codomain(sym, {{q0, 2}}, "right-codomain");
   BlockSpace const right_output(sym, {{q0, 2}}, "right-output");
 
   using Left =
-      BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace, BlockSpace>, typename TypeParam::left_storage>;
+      BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace, BlockSpace>, typename TypeParam::left_storage>;
   using Right =
-      BlockTensor<double, Domain<BlockSpace, BlockSpace>, Codomain<BlockSpace>, typename TypeParam::right_storage>;
+      BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace>, typename TypeParam::right_storage>;
   typename Left::key_type const left_key{{0, 0, 0}};
   typename Right::key_type const right_key{{0, 0, 0}};
-  Left left(sym, Domain{left_domain}, Codomain{left_output, bond}, {left_key});
-  Right right(sym, Domain{bond, right_domain}, Codomain{right_output}, {right_key});
+  Left left(sym, Codomain{left_codomain}, Domain{left_output, bond}, {left_key});
+  Right right(sym, Codomain{bond, right_codomain}, Domain{right_output}, {right_key});
 
   auto left_block = left.block(left_key);
   auto right_block = right.block(right_key);
@@ -369,8 +398,8 @@ TYPED_TEST(BlockTensorContractionTest, PlacesExternalDenseAxesInResultBoundaryOr
 
   auto result = contract<2, 0>(left, right);
   using Result = decltype(result);
-  static_assert(std::same_as<typename Result::domain_type, Domain<BlockSpace, BlockSpace>>);
   static_assert(std::same_as<typename Result::codomain_type, Codomain<BlockSpace, BlockSpace>>);
+  static_assert(std::same_as<typename Result::domain_type, Domain<BlockSpace, BlockSpace>>);
   typename Result::key_type const result_key{{0, 0, 0, 0}};
   auto block = result.block(result_key);
   for (std::size_t m = 0; m < 2; ++m)
@@ -391,12 +420,12 @@ TEST(BlockTensorContractionTest, SupportsComplexRankZeroAccumulation)
   Symmetry const sym{"N:U(1)"};
   auto const q0 = QNum::identity(sym);
   LocalSpace const bond(sym, {q0, q0}, "bond");
-  using Left = BlockTensor<Scalar, Domain<>, Codomain<LocalSpace>, PackedSparseBlockStorage<>>;
-  using Right = BlockTensor<Scalar, Domain<LocalSpace>, Codomain<>, PackedSparseBlockStorage<>>;
+  using Left = BlockTensor<Scalar, Codomain<>, Domain<LocalSpace>, PackedSparseBlockStorage<>>;
+  using Right = BlockTensor<Scalar, Codomain<LocalSpace>, Domain<>, PackedSparseBlockStorage<>>;
   typename Left::key_type const key0{{0}};
   typename Left::key_type const key1{{1}};
-  Left left(sym, Domain<>{}, Codomain{bond}, {key0, key1});
-  Right right(sym, Domain{bond}, Codomain<>{}, {key0, key1});
+  Left left(sym, Codomain<>{}, Domain{bond}, {key0, key1});
+  Right right(sym, Codomain{bond}, Domain<>{}, {key0, key1});
   left.block(key0)[] = Scalar{1.0, 2.0};
   left.block(key1)[] = Scalar{2.0, -1.0};
   right.block(key0)[] = Scalar{3.0, -1.0};
@@ -415,8 +444,8 @@ TEST(BlockTensorContractionTest, ParallelSeparateStorageBatchesByOutputBlock)
   LocalSpace const bond(sym, {q0, q0, q1, q1}, "bond");
   using InputStorage = SeparateSparseBlockStorage<>;
   using OutputStorage = ParallelSeparateSparseBlockStorage<>;
-  using Left = BlockTensor<double, Domain<BlockSpace>, Codomain<LocalSpace>, InputStorage>;
-  using Right = BlockTensor<double, Domain<LocalSpace>, Codomain<BlockSpace>, InputStorage>;
+  using Left = BlockTensor<double, Codomain<BlockSpace>, Domain<LocalSpace>, InputStorage>;
+  using Right = BlockTensor<double, Codomain<LocalSpace>, Domain<BlockSpace>, InputStorage>;
   typename Left::key_type const key00{{0, 0}};
   typename Left::key_type const key01{{0, 1}};
   typename Left::key_type const key12{{1, 2}};
@@ -425,8 +454,8 @@ TEST(BlockTensorContractionTest, ParallelSeparateStorageBatchesByOutputBlock)
   typename Right::key_type const right_key10{{1, 0}};
   typename Right::key_type const right_key21{{2, 1}};
   typename Right::key_type const right_key31{{3, 1}};
-  Left left(sym, Domain{external}, Codomain{bond}, {key00, key01, key12, key13});
-  Right right(sym, Domain{bond}, Codomain{external}, {right_key00, right_key10, right_key21, right_key31});
+  Left left(sym, Codomain{external}, Domain{bond}, {key00, key01, key12, key13});
+  Right right(sym, Codomain{bond}, Domain{external}, {right_key00, right_key10, right_key21, right_key31});
 
   left.block(key00)[0] = 2.0;
   left.block(key01)[0] = 3.0;
@@ -455,13 +484,13 @@ TEST(BlockTensorContractionTest, OverwritesFixedOutputAndPreflightsItsSparseStru
   auto const q1 = make_qnum(sym, {{"N", 1}});
   BlockSpace const external(sym, {{q0, 1}, {q1, 1}}, "external");
   BlockSpace const bond(sym, {{q0, 1}, {q1, 1}}, "bond");
-  using Input = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, SeparateSparseBlockStorage<>>;
-  using Output = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, ParallelSeparateSparseBlockStorage<>>;
+  using Input = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, SeparateSparseBlockStorage<>>;
+  using Output = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, ParallelSeparateSparseBlockStorage<>>;
   typename Input::key_type const key0{{0, 0}};
   typename Input::key_type const key1{{1, 1}};
-  Input left(sym, Domain{external}, Codomain{bond}, {key0});
-  Input right(sym, Domain{bond}, Codomain{external}, {key0});
-  Output output(sym, Domain{external}, Codomain{external}, {key0, key1});
+  Input left(sym, Codomain{external}, Domain{bond}, {key0});
+  Input right(sym, Codomain{bond}, Domain{external}, {key0});
+  Output output(sym, Codomain{external}, Domain{external}, {key0, key1});
   left.block(key0)[0, 0] = 2.0;
   right.block(key0)[0, 0] = 3.0;
   output.block(key0)[0, 0] = 17.0;
@@ -476,14 +505,14 @@ TEST(BlockTensorContractionTest, OverwritesFixedOutputAndPreflightsItsSparseStru
   EXPECT_EQ(scheduler.batch_calls, 2);
   EXPECT_EQ(scheduler.batch_sizes, (std::vector<std::size_t>{1, 1}));
 
-  Output exact(sym, Domain{external}, Codomain{external}, {key0});
+  Output exact(sym, Codomain{external}, Domain{external}, {key0});
   exact.block(key0)[0, 0] = 29.0;
   contract<1, 0>(exact, left, right);
   EXPECT_DOUBLE_EQ((exact.block(key0)[0, 0]), 6.0);
   EXPECT_EQ(scheduler.batch_calls, 3);
   EXPECT_EQ(scheduler.batch_sizes, (std::vector<std::size_t>{1, 1, 1}));
 
-  Output incomplete(sym, Domain{external}, Codomain{external}, {key1});
+  Output incomplete(sym, Codomain{external}, Domain{external}, {key1});
   incomplete.block(key1)[0, 0] = 23.0;
   EXPECT_THROW((contract<1, 0>(incomplete, left, right)), std::invalid_argument);
   EXPECT_DOUBLE_EQ((incomplete.block(key1)[0, 0]), 23.0);
@@ -499,11 +528,11 @@ TEST(BlockTensorContractionTest, AsyncStorageSchedulesOneMatrixProductPerDenseBl
   BlockSpace const bond(sym, {{q0, 3}}, "bond");
   BlockSpace const columns(sym, {{q0, 2}}, "columns");
   using Storage = AsyncSeparateSparseBlockStorage<>;
-  using Left = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, Storage>;
-  using Right = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, Storage>;
+  using Left = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, Storage>;
+  using Right = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, Storage>;
   typename Left::key_type const key{{0, 0}};
-  Left left(sym, Domain{rows}, Codomain{bond}, {key});
-  Right right(sym, Domain{bond}, Codomain{columns}, {key});
+  Left left(sym, Codomain{rows}, Domain{bond}, {key});
+  Right right(sym, Codomain{bond}, Domain{columns}, {key});
   auto& left_block = left.async_block(key).unsafe_value_ref();
   auto& right_block = right.async_block(key).unsafe_value_ref();
   left_block[0, 0] = 1.0;
@@ -537,11 +566,11 @@ TEST(BlockTensorContractionTest, AsyncStorageOverwritesFixedOutputInEpochOrder)
   BlockSpace const rows(sym, {{q0, 1}}, "rows");
   BlockSpace const bond(sym, {{q0, 1}}, "bond");
   using Storage = AsyncSeparateSparseBlockStorage<>;
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, Storage>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, Storage>;
   typename Tensor::key_type const key{{0, 0}};
-  Tensor left(sym, Domain{rows}, Codomain{bond}, {key});
-  Tensor right(sym, Domain{bond}, Codomain{rows}, {key});
-  Tensor output(sym, Domain{rows}, Codomain{rows}, {key});
+  Tensor left(sym, Codomain{rows}, Domain{bond}, {key});
+  Tensor right(sym, Codomain{bond}, Domain{rows}, {key});
+  Tensor output(sym, Codomain{rows}, Domain{rows}, {key});
   left.async_block(key).unsafe_value_ref()[0, 0] = 5.0;
   right.async_block(key).unsafe_value_ref()[0, 0] = 7.0;
   output.async_block(key).unsafe_value_ref()[0, 0] = 11.0;
@@ -561,12 +590,12 @@ TEST(BlockTensorContractionTest, AsyncBlocksProgressIndependentlyAcrossOutputSec
   BlockSpace const external(sym, {{q0, 1}, {q1, 1}}, "external");
   BlockSpace const bond(sym, {{q0, 1}, {q1, 1}}, "bond");
   using Storage = AsyncSeparateSparseBlockStorage<>;
-  using Left = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, Storage>;
-  using Right = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, Storage>;
+  using Left = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, Storage>;
+  using Right = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, Storage>;
   typename Left::key_type const key0{{0, 0}};
   typename Left::key_type const key1{{1, 1}};
-  Left left(sym, Domain{external}, Codomain{bond}, {key0, key1});
-  Right right(sym, Domain{bond}, Codomain{external}, {key0, key1});
+  Left left(sym, Codomain{external}, Domain{bond}, {key0, key1});
+  Right right(sym, Codomain{bond}, Domain{external}, {key0, key1});
   left.async_block(key0).unsafe_value_ref()[0, 0] = 2.0;
   right.async_block(key0).unsafe_value_ref()[0, 0] = 3.0;
   right.async_block(key1).unsafe_value_ref()[0, 0] = 7.0;
@@ -603,12 +632,12 @@ TEST(BlockTensorContractionTest, AsyncInputFailurePropagatesOnlyToDependentOutpu
   BlockSpace const external(sym, {{q0, 1}, {q1, 1}}, "external");
   BlockSpace const bond(sym, {{q0, 1}, {q1, 1}}, "bond");
   using Storage = AsyncSeparateSparseBlockStorage<>;
-  using Left = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, Storage>;
-  using Right = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, Storage>;
+  using Left = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, Storage>;
+  using Right = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, Storage>;
   typename Left::key_type const key0{{0, 0}};
   typename Left::key_type const key1{{1, 1}};
-  Left left(sym, Domain{external}, Codomain{bond}, {key0, key1});
-  Right right(sym, Domain{bond}, Codomain{external}, {key0, key1});
+  Left left(sym, Codomain{external}, Domain{bond}, {key0, key1});
+  Right right(sym, Codomain{bond}, Domain{external}, {key0, key1});
   left.async_block(key0).unsafe_value_ref()[0, 0] = 2.0;
   right.async_block(key0).unsafe_value_ref()[0, 0] = 3.0;
   right.async_block(key1).unsafe_value_ref()[0, 0] = 7.0;

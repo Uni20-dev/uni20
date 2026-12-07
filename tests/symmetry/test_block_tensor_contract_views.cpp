@@ -24,9 +24,9 @@ template <class Tensor> void fill_blocks(Tensor& tensor, double next)
 template <class View> auto materialized(View const& view)
 {
   using Owner =
-      BlockTensor<double, typename View::domain_type, typename View::codomain_type, PackedSparseBlockStorage<>>;
+      BlockTensor<double, typename View::codomain_type, typename View::domain_type, PackedSparseBlockStorage<>>;
   auto keys = view.stored_keys();
-  Owner result(uninitialized, view.symmetry(), view.domain(), view.codomain(), {keys.begin(), keys.end()});
+  Owner result(uninitialized, view.symmetry(), view.codomain(), view.domain(), {keys.begin(), keys.end()});
   for (auto key : keys)
   {
     auto source = view.block(key);
@@ -38,8 +38,8 @@ template <class View> auto materialized(View const& view)
 
 void expect_same_blocks(auto const& actual, auto const& reference)
 {
-  ASSERT_EQ(actual.domain(), reference.domain());
   ASSERT_EQ(actual.codomain(), reference.codomain());
+  ASSERT_EQ(actual.domain(), reference.domain());
   ASSERT_FALSE(reference.stored_keys().empty());
   ASSERT_TRUE(std::ranges::equal(actual.stored_keys(), reference.stored_keys()));
   for (auto key : reference.stored_keys())
@@ -55,12 +55,12 @@ template <class Storage> class BlockViewContract : public ::testing::Test {
   protected:
     Symmetry sym{"N:U(1)"};
     BlockSpace leg{sym, {{QNum::identity(sym), 2}, {make_qnum(sym, {{"N", 1}}), 3}}, "leg"};
-    using Tree = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace, BlockSpace>, Storage>;
-    using Fork = BlockTensor<double, Domain<BlockSpace, BlockSpace>, Codomain<BlockSpace>, Storage>;
+    using Tree = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace, BlockSpace>, Storage>;
+    using Fork = BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace>, Storage>;
     Tree tree{
-        sym, Domain{leg}, Codomain{leg, leg}, {BlockKey<3>{{0, 0, 0}}, BlockKey<3>{{1, 0, 1}}, BlockKey<3>{{1, 1, 0}}}};
+        sym, Codomain{leg}, Domain{leg, leg}, {BlockKey<3>{{0, 0, 0}}, BlockKey<3>{{1, 0, 1}}, BlockKey<3>{{1, 1, 0}}}};
     Fork fork{
-        sym, Domain{leg, leg}, Codomain{leg}, {BlockKey<3>{{0, 0, 0}}, BlockKey<3>{{0, 1, 1}}, BlockKey<3>{{1, 0, 1}}}};
+        sym, Codomain{leg, leg}, Domain{leg}, {BlockKey<3>{{0, 0, 0}}, BlockKey<3>{{0, 1, 1}}, BlockKey<3>{{1, 0, 1}}}};
 
     void SetUp() override
     {
@@ -96,36 +96,36 @@ TYPED_TEST(BlockViewContract, StridedPermutationsOnEitherOrBothOperands)
   expect_same_blocks(fixed, expected);
 }
 
-TYPED_TEST(BlockViewContract, ContractsBothEndsOfDomainAndCodomainBends)
+TYPED_TEST(BlockViewContract, ContractsBothEndsOfCodomainAndDomainBends)
 {
   auto check = [](auto const& left, auto const& right) {
     auto expected = contract<2, 0>(materialized(left), materialized(right));
     expect_same_blocks(contract<2, 0>(left, right), expected);
   };
-  check(repartition<MorphismSide::Domain, BoundaryEnd::Left>(this->fork),
-        repartition<MorphismSide::Codomain, BoundaryEnd::Right>(this->tree));
-  check(repartition<MorphismSide::Domain, BoundaryEnd::Right>(this->fork),
-        repartition<MorphismSide::Codomain, BoundaryEnd::Left>(this->tree));
-  check(permute<0, 2, 1>(repartition<MorphismSide::Domain, BoundaryEnd::Left>(this->fork)),
-        repartition<MorphismSide::Codomain, BoundaryEnd::Left>(this->tree));
+  check(repartition<MorphismSide::Codomain, BoundaryEnd::Left>(this->fork),
+        repartition<MorphismSide::Domain, BoundaryEnd::Right>(this->tree));
+  check(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(this->fork),
+        repartition<MorphismSide::Domain, BoundaryEnd::Left>(this->tree));
+  check(permute<0, 2, 1>(repartition<MorphismSide::Codomain, BoundaryEnd::Left>(this->fork)),
+        repartition<MorphismSide::Domain, BoundaryEnd::Left>(this->tree));
 }
 
 TYPED_TEST(BlockViewContract, HotrgGramContractsTwoBendPermuteBendViews)
 {
   auto leg = this->leg;
   auto d = dual(leg);
-  using Upper = BlockTensor<double, decltype(Domain{leg, d}), decltype(Codomain{leg, d}), TypeParam>;
-  using Lower = BlockTensor<double, decltype(Domain{leg, leg}), decltype(Codomain{leg, leg}), TypeParam>;
-  Upper upper(this->sym, Domain{leg, d}, Codomain{leg, d},
+  using Upper = BlockTensor<double, decltype(Codomain{leg, d}), decltype(Domain{leg, d}), TypeParam>;
+  using Lower = BlockTensor<double, decltype(Codomain{leg, leg}), decltype(Domain{leg, leg}), TypeParam>;
+  Upper upper(this->sym, Codomain{leg, d}, Domain{leg, d},
               {BlockKey<4>{{0, 0, 0, 0}}, BlockKey<4>{{0, 1, 0, 1}}, BlockKey<4>{{1, 1, 1, 1}}});
-  Lower lower(this->sym, Domain{leg, leg}, Codomain{leg, leg},
+  Lower lower(this->sym, Codomain{leg, leg}, Domain{leg, leg},
               {BlockKey<4>{{0, 0, 0, 0}}, BlockKey<4>{{1, 0, 1, 0}}, BlockKey<4>{{1, 1, 1, 1}}});
   fill_blocks(upper, 1);
   fill_blocks(lower, 11);
 
   auto bend = [](auto const& tensor) {
-    auto first = repartition<MorphismSide::Domain, BoundaryEnd::Right>(tensor);
-    return repartition<MorphismSide::Codomain, BoundaryEnd::Right>(permute<0, 3, 2, 1>(first));
+    auto first = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(tensor);
+    return repartition<MorphismSide::Domain, BoundaryEnd::Right>(permute<0, 3, 2, 1>(first));
   };
   auto a = bend(upper);
   auto b = bend(lower);
