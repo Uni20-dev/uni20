@@ -9,7 +9,8 @@ MpoEnvironment<Scalar, BraBond, Auxiliary, KetBond, Storage>
 ```
 
 with the following target [boundary and key order](../symmetry/conventions.md).
-The current implementation stores the domain first.
+Today's `MpoEnvironment` is `Domain<bra bond, MPO auxiliary> -> Codomain<ket bond>`,
+which keeps the same key.
 
 ```text
 Codomain<bra bond, MPO auxiliary> <- Domain<ket bond>
