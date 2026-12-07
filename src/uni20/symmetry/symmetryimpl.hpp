@@ -115,6 +115,7 @@ class SymmetryImpl {
       register_builtin_symmetry_factors();
 
       auto trimmed = trim(spec);
+      if (trimmed == trivial_name) return intern({});
       if (trimmed.empty())
       {
         throw std::invalid_argument("symmetry specification must not be empty");
@@ -218,6 +219,8 @@ class SymmetryImpl {
     }
 
   private:
+    static constexpr char trivial_name[] = "trivial";
+
     /// \brief Trim leading and trailing ASCII whitespace from a string view.
     /// \param text Input text view.
     /// \return Trimmed view into the original string.
@@ -239,6 +242,7 @@ class SymmetryImpl {
     /// \return Canonical comma-separated string form.
     static auto build_canonical_string(std::span<SymmetryFactorSpec const> factors) -> std::string
     {
+      if (factors.empty()) return trivial_name;
       std::ostringstream out;
       for (std::size_t i = 0; i < factors.size(); ++i)
       {

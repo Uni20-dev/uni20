@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 using namespace uni20;
 
@@ -71,16 +72,19 @@ int main()
 
   auto const& kept_bond = kept_factors.singular_values.domain().template space<0>();
 
-  std::cout << "sector-global BlockTensor SVD\n";
-  std::cout << "  spectrum:\n";
+  std::cout << "# sector-global BlockTensor SVD\n# ";
+  for (auto const& factor : symmetry.factors())
+    std::cout << factor.name << '\t';
+  std::cout << "local_index\tsingular_value\n";
   for (auto const& state : decomposition.spectrum())
   {
-    std::cout << "    q=" << uni20::to_string(state.id.sector) << ", local-index=" << state.id.index
-              << ", singular-value=" << state.singular_value << '\n';
+    for_each_formatted_factor(state.id.sector,
+                              [](std::string_view, std::string_view label) { std::cout << label << '\t'; });
+    std::cout << state.id.index << '\t' << state.singular_value << '\n';
   }
-  std::cout << "  kept states: " << kept.truncation().retained_rank << '\n';
-  std::cout << "  kept bond sectors: " << kept_bond.size() << '\n';
-  std::cout << "  discarded states: " << discarded.truncation().retained_rank << '\n';
-  std::cout << "  discarded weight: " << kept.truncation().discarded_weight << '\n';
-  std::cout << "  independent bond labels: " << kept_bond.label() << ", " << discarded_bond.label() << '\n';
+  std::cout << "# kept states: " << kept.truncation().retained_rank << '\n';
+  std::cout << "# kept bond sectors: " << kept_bond.size() << '\n';
+  std::cout << "# discarded states: " << discarded.truncation().retained_rank << '\n';
+  std::cout << "# discarded weight: " << kept.truncation().discarded_weight << '\n';
+  std::cout << "# independent bond labels: " << kept_bond.label() << ", " << discarded_bond.label() << '\n';
 }

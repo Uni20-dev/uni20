@@ -43,8 +43,9 @@ verifies the known `(+1,-1)` and `(0,0)` amplitudes.
 singular states spread across two U(1) charge sectors. It factorizes each
 sector once, applies a global maximum-rank policy, and independently
 materializes the kept and complementary factors with distinct bond labels. The
-example prints the globally ordered charge-labelled spectrum and verifies the
-discarded weight.
+example prints a tab-separated spectrum with columns `N`, `local_index`, and
+`singular_value`, and verifies the discarded weight. Redirect its output to
+`spectrum.dat` and use `plot 'spectrum.dat' using 1:3 with points` in gnuplot.
 
 ## SVD Null Space
 
