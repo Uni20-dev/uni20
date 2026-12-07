@@ -22,8 +22,8 @@ namespace uni20
 /// \brief Morphism side from which `repartition` bends one edge leg.
 enum class MorphismSide
 {
-  Domain,
-  Codomain
+  Codomain,
+  Domain
 };
 
 /// \brief Planar boundary end at which `repartition` bends one leg.
@@ -36,37 +36,11 @@ enum class BoundaryEnd
 namespace detail
 {
 
-template <MorphismSide Side, BoundaryEnd End, class Tensor> auto make_repartitioned_domain(Tensor const& tensor)
-{
-  using tensor_type = std::remove_cvref_t<Tensor>;
-  constexpr std::size_t domain_size = tensor_type::domain_type::size();
-  constexpr std::size_t codomain_size = tensor_type::codomain_type::size();
-  auto const domain_spaces = tensor.domain().spaces();
-
-  if constexpr (Side == MorphismSide::Domain)
-  {
-    if constexpr (End == BoundaryEnd::Left)
-      return domain_from_tuple(tuple_slice<1, domain_size - 1>(domain_spaces));
-    else
-      return domain_from_tuple(tuple_slice<0, domain_size - 1>(domain_spaces));
-  }
-  else
-  {
-    auto const codomain_spaces = tensor.codomain().spaces();
-    constexpr std::size_t moved_index = End == BoundaryEnd::Left ? 0 : codomain_size - 1;
-    auto moved = dual(std::get<moved_index>(codomain_spaces));
-    if constexpr (End == BoundaryEnd::Left)
-      return domain_from_tuple(std::tuple_cat(std::tuple{std::move(moved)}, domain_spaces));
-    else
-      return domain_from_tuple(std::tuple_cat(domain_spaces, std::tuple{std::move(moved)}));
-  }
-}
-
 template <MorphismSide Side, BoundaryEnd End, class Tensor> auto make_repartitioned_codomain(Tensor const& tensor)
 {
   using tensor_type = std::remove_cvref_t<Tensor>;
-  constexpr std::size_t domain_size = tensor_type::domain_type::size();
   constexpr std::size_t codomain_size = tensor_type::codomain_type::size();
+  constexpr std::size_t domain_size = tensor_type::domain_type::size();
   auto const codomain_spaces = tensor.codomain().spaces();
 
   if constexpr (Side == MorphismSide::Codomain)
@@ -88,19 +62,45 @@ template <MorphismSide Side, BoundaryEnd End, class Tensor> auto make_repartitio
   }
 }
 
+template <MorphismSide Side, BoundaryEnd End, class Tensor> auto make_repartitioned_domain(Tensor const& tensor)
+{
+  using tensor_type = std::remove_cvref_t<Tensor>;
+  constexpr std::size_t codomain_size = tensor_type::codomain_type::size();
+  constexpr std::size_t domain_size = tensor_type::domain_type::size();
+  auto const domain_spaces = tensor.domain().spaces();
+
+  if constexpr (Side == MorphismSide::Domain)
+  {
+    if constexpr (End == BoundaryEnd::Left)
+      return domain_from_tuple(tuple_slice<1, domain_size - 1>(domain_spaces));
+    else
+      return domain_from_tuple(tuple_slice<0, domain_size - 1>(domain_spaces));
+  }
+  else
+  {
+    auto const codomain_spaces = tensor.codomain().spaces();
+    constexpr std::size_t moved_index = End == BoundaryEnd::Left ? 0 : codomain_size - 1;
+    auto moved = dual(std::get<moved_index>(codomain_spaces));
+    if constexpr (End == BoundaryEnd::Left)
+      return domain_from_tuple(std::tuple_cat(std::tuple{std::move(moved)}, domain_spaces));
+    else
+      return domain_from_tuple(std::tuple_cat(domain_spaces, std::tuple{std::move(moved)}));
+  }
+}
+
 template <class Tensor, MorphismSide Side>
 concept RepartitionSourceHasLeg =
     BlockTensorView<Tensor> &&
-    ((Side == MorphismSide::Domain && std::remove_cvref_t<Tensor>::domain_type::size() > 0) ||
-     (Side == MorphismSide::Codomain && std::remove_cvref_t<Tensor>::codomain_type::size() > 0));
+    ((Side == MorphismSide::Codomain && std::remove_cvref_t<Tensor>::codomain_type::size() > 0) ||
+     (Side == MorphismSide::Domain && std::remove_cvref_t<Tensor>::domain_type::size() > 0));
 
 template <MorphismSide Side, BoundaryEnd End, class Tensor>
   requires RepartitionSourceHasLeg<Tensor, Side>
 consteval auto make_repartition_factor_permutation()
 {
   using tensor_type = std::remove_cvref_t<Tensor>;
-  constexpr std::size_t domain_size = tensor_type::domain_type::size();
   constexpr std::size_t codomain_size = tensor_type::codomain_type::size();
+  constexpr std::size_t domain_size = tensor_type::domain_type::size();
   constexpr std::size_t order = tensor_type::order();
   std::array<std::size_t, order> permutation{};
   std::size_t output = 0;
@@ -109,32 +109,32 @@ consteval auto make_repartition_factor_permutation()
       permutation[output++] = axis;
   };
 
-  if constexpr (Side == MorphismSide::Domain && End == BoundaryEnd::Left)
+  if constexpr (Side == MorphismSide::Codomain && End == BoundaryEnd::Left)
   {
-    append(1, domain_size);
+    append(1, codomain_size);
     permutation[output++] = 0;
-    append(domain_size, order);
+    append(codomain_size, order);
   }
-  else if constexpr (Side == MorphismSide::Domain && End == BoundaryEnd::Right)
+  else if constexpr (Side == MorphismSide::Codomain && End == BoundaryEnd::Right)
   {
-    append(0, domain_size - 1);
-    append(domain_size, order);
-    permutation[output++] = domain_size - 1;
+    append(0, codomain_size - 1);
+    append(codomain_size, order);
+    permutation[output++] = codomain_size - 1;
   }
-  else if constexpr (Side == MorphismSide::Codomain && End == BoundaryEnd::Left)
+  else if constexpr (Side == MorphismSide::Domain && End == BoundaryEnd::Left)
   {
-    permutation[output++] = domain_size;
-    append(0, domain_size);
-    append(domain_size + 1, order);
+    permutation[output++] = codomain_size;
+    append(0, codomain_size);
+    append(codomain_size + 1, order);
   }
   else
   {
-    append(0, domain_size);
+    append(0, codomain_size);
     permutation[output++] = order - 1;
-    append(domain_size, order - 1);
+    append(codomain_size, order - 1);
   }
 
-  if (output != order || codomain_size + domain_size != order) throw "invalid repartition factor permutation";
+  if (output != order || domain_size + codomain_size != order) throw "invalid repartition factor permutation";
   return permutation;
 }
 
@@ -143,14 +143,14 @@ template <class SourceTensor, MorphismSide Side, BoundaryEnd End>
 struct RepartitionViewTraits
 {
     using source_tensor_type = std::remove_const_t<SourceTensor>;
-    using domain_type = decltype(make_repartitioned_domain<Side, End>(std::declval<source_tensor_type const&>()));
     using codomain_type = decltype(make_repartitioned_codomain<Side, End>(std::declval<source_tensor_type const&>()));
+    using domain_type = decltype(make_repartitioned_domain<Side, End>(std::declval<source_tensor_type const&>()));
     static constexpr auto factor_permutation = make_repartition_factor_permutation<Side, End, source_tensor_type>();
     static constexpr auto key_permutation =
         make_filtered_axis_permutation<source_tensor_type, factor_permutation, false>();
     static constexpr auto dense_permutation =
         make_filtered_axis_permutation<source_tensor_type, factor_permutation, true>();
-    using type = BlockTensorMappedView<SourceTensor, domain_type, codomain_type, key_permutation, dense_permutation,
+    using type = BlockTensorMappedView<SourceTensor, codomain_type, domain_type, key_permutation, dense_permutation,
                                        BlockViewOperation::Repartition>;
 };
 
@@ -187,8 +187,8 @@ template <MorphismSide Side, BoundaryEnd End, class Tensor>
 auto repartition(Tensor& tensor) -> BlockTensorRepartitionView<Tensor, Side, End>
 {
   using view_type = BlockTensorRepartitionView<Tensor, Side, End>;
-  return view_type(tensor, detail::make_repartitioned_domain<Side, End>(tensor),
-                   detail::make_repartitioned_codomain<Side, End>(tensor));
+  return view_type(tensor, detail::make_repartitioned_codomain<Side, End>(tensor),
+                   detail::make_repartitioned_domain<Side, End>(tensor));
 }
 
 /// \brief Repartition a temporary borrowed BlockTensor view without retaining the intermediate view.
@@ -197,8 +197,8 @@ template <MorphismSide Side, BoundaryEnd End, BorrowedBlockTensorView Tensor>
 auto repartition(Tensor&& tensor)
 {
   using view_type = BlockTensorRepartitionView<Tensor, Side, End>;
-  return view_type(tensor, detail::make_repartitioned_domain<Side, End>(tensor),
-                   detail::make_repartitioned_codomain<Side, End>(tensor));
+  return view_type(tensor, detail::make_repartitioned_codomain<Side, End>(tensor),
+                   detail::make_repartitioned_domain<Side, End>(tensor));
 }
 
 template <MorphismSide Side, BoundaryEnd End, class Tensor>

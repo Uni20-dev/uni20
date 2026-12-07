@@ -37,10 +37,10 @@ TYPED_TEST(HighOrderBlockTensorTest, ContractsFourLegTensorsAndPreservesSixLegVi
   BlockSpace const d(sym, {{q0, 2}}, "d");
   BlockSpace const e(sym, {{q0, 2}, {q1, 1}}, "e");
   BlockSpace const f(sym, {{q0, 2}}, "f");
-  using Tensor = BlockTensor<double, Domain<BlockSpace, BlockSpace>, Codomain<BlockSpace, BlockSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor left(sym, Domain{a, b}, Codomain{c, bond}, {Key{{0, 0, 0, 0}}, Key{{1, 0, 0, 1}}});
-  Tensor right(sym, Domain{bond, d}, Codomain{e, f}, {Key{{0, 0, 0, 0}}, Key{{1, 0, 1, 0}}});
+  Tensor left(sym, Codomain{a, b}, Domain{c, bond}, {Key{{0, 0, 0, 0}}, Key{{1, 0, 0, 1}}});
+  Tensor right(sym, Codomain{bond, d}, Domain{e, f}, {Key{{0, 0, 0, 0}}, Key{{1, 0, 1, 0}}});
   for (std::size_t sector = 0; sector < 2; ++sector)
   {
     auto lhs = left.block(Key{{sector, 0, 0, sector}});
@@ -59,29 +59,29 @@ TYPED_TEST(HighOrderBlockTensorTest, ContractsFourLegTensorsAndPreservesSixLegVi
   static_assert(Result::order() == 6);
   static_assert(Result::dense_block_order() == 6);
   ASSERT_EQ(result.stored_block_count(), 2);
-  EXPECT_EQ(result.domain(), (Domain{a, b, d}));
-  EXPECT_EQ(result.codomain(), (Codomain{c, e, f}));
+  EXPECT_EQ(result.codomain(), (Codomain{a, b, d}));
+  EXPECT_EQ(result.domain(), (Domain{c, e, f}));
   EXPECT_FALSE(result.is_legal(ResultKey{{0, 0, 0, 0, 1, 0}}));
 
   // Reorder nontrivial, unequal extents on both sides and materialize the view.
   auto view = permute<2, 1, 0, 4, 5, 3>(result);
   using Copy =
-      BlockTensor<double, typename decltype(view)::domain_type, typename decltype(view)::codomain_type, TypeParam>;
-  Copy copied(sym, view.domain(), view.codomain(),
+      BlockTensor<double, typename decltype(view)::codomain_type, typename decltype(view)::domain_type, TypeParam>;
+  Copy copied(sym, view.codomain(), view.domain(),
               std::vector<ResultKey>(view.stored_keys().begin(), view.stored_keys().end()));
   copy(copied, view);
-  auto bent = repartition<MorphismSide::Domain, BoundaryEnd::Right>(view);
-  auto restored = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(bent);
-  static_assert(decltype(bent)::domain_type::size() == 2);
-  static_assert(decltype(bent)::codomain_type::size() == 4);
-  EXPECT_EQ(bent.codomain().template space<3>(), dual(a));
-  EXPECT_EQ(restored.domain(), view.domain());
+  auto bent = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(view);
+  auto restored = repartition<MorphismSide::Domain, BoundaryEnd::Right>(bent);
+  static_assert(decltype(bent)::codomain_type::size() == 2);
+  static_assert(decltype(bent)::domain_type::size() == 4);
+  EXPECT_EQ(bent.domain().template space<3>(), dual(a));
   EXPECT_EQ(restored.codomain(), view.codomain());
+  EXPECT_EQ(restored.domain(), view.domain());
 
   // Also exercise the fixed-output path with complete storage.
   using Complete =
-      BlockTensor<double, typename Result::domain_type, typename Result::codomain_type, PackedCompleteBlockStorage<>>;
-  Complete fixed(sym, result.domain(), result.codomain());
+      BlockTensor<double, typename Result::codomain_type, typename Result::domain_type, PackedCompleteBlockStorage<>>;
+  Complete fixed(sym, result.codomain(), result.domain());
   contract<3, 0>(fixed, left, right);
   for (std::size_t sector = 0; sector < 2; ++sector)
   {
@@ -122,13 +122,13 @@ TYPED_TEST(HighOrderBlockTensorTest, GroupedContractionSeparatesOrderKeysAndDens
   LocalSpace const local(sym, {q0, q0}, "repeated-local-charge");
   QNumSpace const fixed(q1, "fixed-charge");
   using Left =
-      BlockTensor<double, Domain<BlockSpace, QNumSpace, Dual<QNumSpace>>, Codomain<LocalSpace, BlockSpace>, TypeParam>;
+      BlockTensor<double, Codomain<BlockSpace, QNumSpace, Dual<QNumSpace>>, Domain<LocalSpace, BlockSpace>, TypeParam>;
   using Right =
-      BlockTensor<double, Domain<LocalSpace, BlockSpace>, Codomain<BlockSpace, QNumSpace, Dual<QNumSpace>>, TypeParam>;
+      BlockTensor<double, Codomain<LocalSpace, BlockSpace>, Domain<BlockSpace, QNumSpace, Dual<QNumSpace>>, TypeParam>;
   using Key = typename Left::key_type;
-  Left left(sym, Domain{rows, fixed, dual(fixed)}, Codomain{local, bond},
+  Left left(sym, Codomain{rows, fixed, dual(fixed)}, Domain{local, bond},
             {Key{{0, 0, 0}}, Key{{0, 1, 0}}, Key{{1, 0, 1}}, Key{{1, 1, 1}}});
-  Right right(sym, Domain{local, bond}, Codomain{columns, fixed, dual(fixed)},
+  Right right(sym, Codomain{local, bond}, Domain{columns, fixed, dual(fixed)},
               {Key{{0, 0, 0}}, Key{{1, 0, 0}}, Key{{0, 1, 1}}, Key{{1, 1, 1}}});
   static_assert(Left::order() == 5 && Left::key_coordinate_count() == 3 && Left::dense_block_order() == 2);
   for (std::size_t sector = 0; sector < 2; ++sector)
@@ -144,8 +144,8 @@ TYPED_TEST(HighOrderBlockTensorTest, GroupedContractionSeparatesOrderKeysAndDens
   using Result = decltype(result);
   static_assert(Result::order() == 6 && Result::key_coordinate_count() == 2 && Result::dense_block_order() == 2);
   ASSERT_EQ(result.stored_block_count(), 2);
-  EXPECT_EQ(result.domain(), left.domain());
-  EXPECT_EQ(result.codomain(), right.codomain());
+  EXPECT_EQ(result.codomain(), left.codomain());
+  EXPECT_EQ(result.domain(), right.domain());
   for (std::size_t sector = 0; sector < 2; ++sector)
   {
     auto output = result.block(typename Result::key_type{{sector, sector}});
@@ -169,26 +169,26 @@ TYPED_TEST_SUITE(HighOrderBlockSvdTest, Orientations);
 
 TYPED_TEST(HighOrderBlockSvdTest, ReconstructsMultipleChargeFragmentsWithFiveLegFactors)
 {
-  constexpr bool four_domain = TypeParam::value;
+  constexpr bool four_codomain = TypeParam::value;
   Symmetry const sym{"N:U(1)"};
   auto const q0 = QNum::identity(sym);
   auto const q1 = make_qnum(sym, {{"N", 1}});
   BlockSpace const charged(sym, {{q0, 1}, {q1, 2}}, "charged");
   BlockSpace const neutral(sym, {{q0, 2}}, "neutral");
-  auto domain = [&] {
-    if constexpr (four_domain)
-      return Domain{charged, charged, neutral, neutral};
-    else
-      return Domain{charged, neutral};
-  }();
   auto codomain = [&] {
-    if constexpr (four_domain)
-      return Codomain{charged, neutral};
-    else
+    if constexpr (four_codomain)
       return Codomain{charged, charged, neutral, neutral};
+    else
+      return Codomain{charged, neutral};
   }();
-  using Tensor = BlockTensor<double, decltype(domain), decltype(codomain), PackedCompleteBlockStorage<>>;
-  Tensor tensor(sym, domain, codomain);
+  auto domain = [&] {
+    if constexpr (four_codomain)
+      return Domain{charged, neutral};
+    else
+      return Domain{charged, charged, neutral, neutral};
+  }();
+  using Tensor = BlockTensor<double, decltype(codomain), decltype(domain), PackedCompleteBlockStorage<>>;
+  Tensor tensor(sym, codomain, domain);
   ASSERT_EQ(tensor.stored_block_count(), 3);
   for (std::size_t ordinal = 0; ordinal < tensor.stored_block_count(); ++ordinal)
   {
@@ -204,20 +204,20 @@ TYPED_TEST(HighOrderBlockSvdTest, ReconstructsMultipleChargeFragmentsWithFiveLeg
   auto factors = materialize_svd(decomposition, select_svd_states(decomposition.spectrum()));
   using Left = decltype(factors.left_singular_vectors);
   using Right = decltype(factors.right_singular_vectors_adjoint);
-  static_assert(Left::order() == (four_domain ? 3 : 5));
-  static_assert(Right::order() == (four_domain ? 5 : 3));
-  EXPECT_EQ(factors.left_singular_vectors.codomain(), tensor.codomain());
-  EXPECT_EQ(factors.right_singular_vectors_adjoint.domain(), tensor.domain());
-  auto const& singular_bond = factors.singular_values.domain().template space<0>();
+  static_assert(Left::order() == (four_codomain ? 3 : 5));
+  static_assert(Right::order() == (four_codomain ? 5 : 3));
+  EXPECT_EQ(factors.left_singular_vectors.domain(), tensor.domain());
+  EXPECT_EQ(factors.right_singular_vectors_adjoint.codomain(), tensor.codomain());
+  auto const& singular_bond = factors.singular_values.codomain().template space<0>();
   ASSERT_EQ(singular_bond.size(), 2);
   for (auto const& sector : decomposition.sectors())
   {
     if (sector.charge == q1)
     {
-      if constexpr (four_domain)
-        EXPECT_EQ(sector.domain_fragments.size(), 2);
-      else
+      if constexpr (four_codomain)
         EXPECT_EQ(sector.codomain_fragments.size(), 2);
+      else
+        EXPECT_EQ(sector.domain_fragments.size(), 2);
     }
     auto const found = std::ranges::find_if(singular_bond, [&](auto const& entry) { return entry.q == sector.charge; });
     ASSERT_NE(found, singular_bond.end());
@@ -236,7 +236,7 @@ TYPED_TEST(HighOrderBlockSvdTest, ReconstructsMultipleChargeFragmentsWithFiveLeg
           double reconstructed = 0.0;
           for (index_type s = 0; s < static_cast<index_type>(values.size()); ++s)
           {
-            if constexpr (four_domain)
+            if constexpr (four_codomain)
               reconstructed += lhs[s, e, f] * values[s] * rhs[a, b, c, d, s];
             else
               reconstructed += lhs[s, c, d, e, f] * values[s] * rhs[a, b, s];
@@ -244,7 +244,7 @@ TYPED_TEST(HighOrderBlockSvdTest, ReconstructsMultipleChargeFragmentsWithFiveLeg
           EXPECT_NEAR(reconstructed, (original[a, b, c, d, e, f]), 1.0e-11);
         });
       };
-      if constexpr (four_domain)
+      if constexpr (four_codomain)
         check(typename Left::key_type{{bond, key.coordinate(4), key.coordinate(5)}},
               typename Right::key_type{
                   {key.coordinate(0), key.coordinate(1), key.coordinate(2), key.coordinate(3), bond}});
@@ -264,11 +264,11 @@ TEST(HighOrderBlockTensorTest, ConstructsOrderNineTensorWithChargedFixedFactor)
   BlockSpace const leg(sym, {{q0, 1}, {q1, 1}}, "leg");
   QNumSpace const charge(q1, "charge");
   using Tensor =
-      BlockTensor<double, Domain<BlockSpace, BlockSpace, BlockSpace, BlockSpace>,
-                  Codomain<BlockSpace, BlockSpace, BlockSpace, BlockSpace, QNumSpace>, PackedSparseBlockStorage<>>;
+      BlockTensor<double, Codomain<BlockSpace, BlockSpace, BlockSpace, BlockSpace>,
+                  Domain<BlockSpace, BlockSpace, BlockSpace, BlockSpace, QNumSpace>, PackedSparseBlockStorage<>>;
   using Key = Tensor::key_type;
   Key const key{{1, 0, 0, 0, 0, 0, 0, 0}};
-  Tensor tensor(sym, Domain{leg, leg, leg, leg}, Codomain{leg, leg, leg, leg, charge}, {key});
+  Tensor tensor(sym, Codomain{leg, leg, leg, leg}, Domain{leg, leg, leg, leg, charge}, {key});
   static_assert(Tensor::order() == 9 && Tensor::key_coordinate_count() == 8 && Tensor::dense_block_order() == 8);
   EXPECT_FALSE(tensor.is_legal(Key{}));
   tensor.block(key)[0, 0, 0, 0, 0, 0, 0, 0] = 42.0;
@@ -282,11 +282,11 @@ TEST(HighOrderBlockTensorTest, AsyncContractionRetainsMatrixGeometryAtHigherTens
   BlockSpace const leg(sym, {{q1, 2}}, "leg");
   QNumSpace const fixed(q1, "fixed");
   using Storage = AsyncSeparateSparseBlockStorage<>;
-  using Left = BlockTensor<double, Domain<BlockSpace, QNumSpace, Dual<QNumSpace>>, Codomain<BlockSpace>, Storage>;
-  using Right = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace, QNumSpace, Dual<QNumSpace>>, Storage>;
+  using Left = BlockTensor<double, Codomain<BlockSpace, QNumSpace, Dual<QNumSpace>>, Domain<BlockSpace>, Storage>;
+  using Right = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace, QNumSpace, Dual<QNumSpace>>, Storage>;
   Left::key_type const key{{0, 0}};
-  Left left(sym, Domain{leg, fixed, dual(fixed)}, Codomain{leg}, {key});
-  Right right(sym, Domain{leg}, Codomain{leg, fixed, dual(fixed)}, {key});
+  Left left(sym, Codomain{leg, fixed, dual(fixed)}, Domain{leg}, {key});
+  Right right(sym, Codomain{leg}, Domain{leg, fixed, dual(fixed)}, {key});
   // Initialize before any epochs are enrolled, as in the ordinary async matrix tests.
   auto& lhs = left.async_block(key).unsafe_value_ref();
   auto& rhs = right.async_block(key).unsafe_value_ref();
@@ -300,8 +300,8 @@ TEST(HighOrderBlockTensorTest, AsyncContractionRetainsMatrixGeometryAtHigherTens
   auto result = contract<3, 0>(left, right);
   static_assert(decltype(result)::order() == 6 && decltype(result)::dense_block_order() == 2);
   static_assert(std::same_as<typename decltype(result)::storage_policy, Storage>);
-  EXPECT_EQ(result.domain(), left.domain());
-  EXPECT_EQ(result.codomain(), right.codomain());
+  EXPECT_EQ(result.codomain(), left.codomain());
+  EXPECT_EQ(result.domain(), right.domain());
   auto const& block = result.async_block(key).get_wait(scheduler);
   EXPECT_DOUBLE_EQ((block[0, 0]), 3.0);
   EXPECT_DOUBLE_EQ((block[1, 1]), 8.0);

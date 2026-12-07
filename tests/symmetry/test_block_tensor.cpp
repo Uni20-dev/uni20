@@ -69,9 +69,9 @@ static_assert(std::same_as<SeparateSparseBlockStorage<>::backend_selector_type, 
 static_assert(std::same_as<PackedSparseBlockStorage<>::backend_selector_type, HostStorage::backend_selector_type>);
 
 using ImmediateConceptTensor =
-    BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, SeparateSparseBlockStorage<>>;
+    BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, SeparateSparseBlockStorage<>>;
 using AsyncConceptTensor =
-    BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, AsyncSeparateSparseBlockStorage<>>;
+    BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, AsyncSeparateSparseBlockStorage<>>;
 static_assert(BlockTensorView<ImmediateConceptTensor>);
 static_assert(MutableBlockTensorView<ImmediateConceptTensor>);
 static_assert(ImmediateBlockTensorView<ImmediateConceptTensor>);
@@ -114,9 +114,9 @@ TYPED_TEST(SparseBlockTensorTest, ShapeConstructionZeroInitializesOnlyStoredBloc
   auto const q0 = QNum::identity(sym);
   auto const q1 = make_qnum(sym, {{"N", 1}});
   BlockSpace const space(sym, {{q0, 2}, {q1, 3}});
-  using Tensor = BlockTensor<complex<double>, Domain<BlockSpace>, Codomain<BlockSpace>, TypeParam>;
+  using Tensor = BlockTensor<complex<double>, Codomain<BlockSpace>, Domain<BlockSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain{space}, Codomain{space}, {Key{{1, 1}}});
+  Tensor tensor(sym, Codomain{space}, Domain{space}, {Key{{1, 1}}});
 
   EXPECT_EQ(tensor.stored_block_count(), 1);
   EXPECT_FALSE(tensor.contains(Key{{0, 0}}));
@@ -125,7 +125,7 @@ TYPED_TEST(SparseBlockTensorTest, ShapeConstructionZeroInitializesOnlyStoredBloc
     for (index_type column = 0; column < block.extent(1); ++column)
       EXPECT_EQ((block[row, column]), complex<double>{});
 
-  Tensor output(uninitialized, sym, Domain{space}, Codomain{space}, {Key{{1, 1}}});
+  Tensor output(uninitialized, sym, Codomain{space}, Domain{space}, {Key{{1, 1}}});
   auto output_block = output.block(Key{{1, 1}});
   for (index_type row = 0; row < output_block.extent(0); ++row)
     for (index_type column = 0; column < output_block.extent(1); ++column)
@@ -139,8 +139,8 @@ TYPED_TEST(CompleteBlockTensorTest, ShapeAndAllocateLikeConstructionInitializeZe
 {
   Symmetry const sym{"N:U(1)"};
   BlockSpace const space(sym, {{QNum::identity(sym), 2}});
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, TypeParam>;
-  Tensor tensor(sym, Domain{space}, Codomain{space});
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, TypeParam>;
+  Tensor tensor(sym, Codomain{space}, Domain{space});
   auto block = tensor.block_by_ordinal(0);
   for (index_type row = 0; row < 2; ++row)
     for (index_type column = 0; column < 2; ++column)
@@ -155,8 +155,8 @@ TYPED_TEST(CompleteBlockTensorTest, ShapeAndAllocateLikeConstructionInitializeZe
       EXPECT_DOUBLE_EQ((zero.block_by_ordinal(0)[row, column]), 0.0);
 
   auto output = tensor.allocate_like(uninitialized);
-  EXPECT_EQ(output.domain(), tensor.domain());
   EXPECT_EQ(output.codomain(), tensor.codomain());
+  EXPECT_EQ(output.domain(), tensor.domain());
   EXPECT_TRUE(std::ranges::equal(output.stored_keys(), tensor.stored_keys()));
   for (index_type row = 0; row < 2; ++row)
     for (index_type column = 0; column < 2; ++column)
@@ -165,10 +165,10 @@ TYPED_TEST(CompleteBlockTensorTest, ShapeAndAllocateLikeConstructionInitializeZe
       EXPECT_DOUBLE_EQ((tensor.block_by_ordinal(0)[row, column]), 7.0);
     }
 
-  using ScalarTensor = BlockTensor<double, Domain<>, Codomain<>, TypeParam>;
-  ScalarTensor scalar(sym, Domain<>{}, Codomain<>{});
+  using ScalarTensor = BlockTensor<double, Codomain<>, Domain<>, TypeParam>;
+  ScalarTensor scalar(sym, Codomain<>{}, Domain<>{});
   EXPECT_DOUBLE_EQ(scalar.block_by_ordinal(0)[], 0.0);
-  ScalarTensor scratch(uninitialized, sym, Domain<>{}, Codomain<>{});
+  ScalarTensor scratch(uninitialized, sym, Codomain<>{}, Domain<>{});
   scratch.block_by_ordinal(0)[] = 4.0;
   EXPECT_DOUBLE_EQ(scratch.block_by_ordinal(0)[], 4.0);
 }
@@ -208,13 +208,13 @@ TYPED_TEST(BlockInitializationPolicyTest, ExplicitTagReachesTheLeafAllocation)
 {
   Symmetry const sym{"N:U(1)"};
   BlockSpace const space(sym, {{QNum::identity(sym), 2}});
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
   InitializationRecordingStorage::allocations.clear();
-  Tensor zero(sym, Domain{space}, Codomain{space}, {Key{{0, 0}}});
+  Tensor zero(sym, Codomain{space}, Domain{space}, {Key{{0, 0}}});
   EXPECT_EQ(InitializationRecordingStorage::allocations, (std::vector{StorageInitialization::Zero}));
   InitializationRecordingStorage::allocations.clear();
-  Tensor output(uninitialized, sym, Domain{space}, Codomain{space}, {Key{{0, 0}}});
+  Tensor output(uninitialized, sym, Codomain{space}, Domain{space}, {Key{{0, 0}}});
   EXPECT_EQ(InitializationRecordingStorage::allocations, (std::vector{StorageInitialization::Uninitialized}));
 }
 
@@ -222,9 +222,9 @@ TEST(BlockTensorTest, PackedAllocateLikeUsesTheRequestedInitializationOnce)
 {
   Symmetry const sym{"N:U(1)"};
   BlockSpace const space(sym, {{QNum::identity(sym), 2}});
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>,
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>,
                              PackedCompleteBlockStorage<InitializationRecordingStorage>>;
-  Tensor prototype(sym, Domain{space}, Codomain{space});
+  Tensor prototype(sym, Codomain{space}, Domain{space});
   InitializationRecordingStorage::allocations.clear();
   auto zero = prototype.allocate_like();
   EXPECT_EQ(InitializationRecordingStorage::allocations, (std::vector{StorageInitialization::Zero}));
@@ -241,9 +241,9 @@ TYPED_TEST(CompleteBlockTensorTest, DerivesCanonicalLegalKeysAndPackedOffsets)
   BlockSpace const rows(sym, {{q0, 2}, {q1, 3}}, "rows");
   BlockSpace const columns(sym, {{q0, 4}, {q1, 5}}, "columns");
 
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain{rows}, Codomain{columns});
+  Tensor tensor(sym, Codomain{rows}, Domain{columns});
 
   EXPECT_EQ(tensor.stored_block_count(), 2);
   EXPECT_EQ(tensor.legal_block_count(), 2);
@@ -265,16 +265,16 @@ TYPED_TEST(CompleteBlockTensorTest, RepresentsScalarUnitsAndEmptyLegalKeySets)
   {
     SCOPED_TRACE(to_string(sym));
 
-    using ScalarTensor = BlockTensor<double, Domain<>, Codomain<>, TypeParam>;
-    ScalarTensor scalar(sym, Domain<>{}, Codomain<>{});
+    using ScalarTensor = BlockTensor<double, Codomain<>, Domain<>, TypeParam>;
+    ScalarTensor scalar(sym, Codomain<>{}, Domain<>{});
     ASSERT_EQ(scalar.stored_block_count(), 1);
     EXPECT_TRUE(scalar.has_all_legal_blocks());
     scalar.block_by_ordinal(0)[] = 1.0;
     EXPECT_DOUBLE_EQ(scalar.block_by_ordinal(0)[], 1.0);
 
     BlockSpace const empty(sym, {}, "empty");
-    using EmptyTensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, TypeParam>;
-    EmptyTensor tensor(sym, Domain{empty}, Codomain{empty});
+    using EmptyTensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, TypeParam>;
+    EmptyTensor tensor(sym, Codomain{empty}, Domain{empty});
     EXPECT_EQ(tensor.stored_block_count(), 0);
     EXPECT_EQ(tensor.legal_block_count(), 0);
     EXPECT_TRUE(tensor.has_all_legal_blocks());
@@ -300,9 +300,9 @@ TYPED_TEST(SparseBlockTensorTest, OrderTwoBlockSpacesCanonicalizeKeysAndExposeDe
                            },
                            "column");
 
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain{rows}, Codomain{columns}, {Key{{1, 1}}, Key{{0, 0}}});
+  Tensor tensor(sym, Codomain{rows}, Domain{columns}, {Key{{1, 1}}, Key{{0, 0}}});
 
   static_assert(Tensor::order() == 2);
   static_assert(Tensor::key_coordinate_count() == 2);
@@ -346,9 +346,9 @@ TYPED_TEST(SparseBlockTensorTest, OrderTwoBlockSpacesCanonicalizeKeysAndExposeDe
 TYPED_TEST(SparseBlockTensorTest, OrderZeroTensorUnitHasOneLegalScalarBlock)
 {
   Symmetry const sym{"N:U(1)"};
-  using Tensor = BlockTensor<double, Domain<>, Codomain<>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<>, Domain<>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain<>{}, Codomain<>{}, {Key{}});
+  Tensor tensor(sym, Codomain<>{}, Domain<>{}, {Key{}});
 
   static_assert(Tensor::order() == 0);
   static_assert(Tensor::key_coordinate_count() == 0);
@@ -363,7 +363,7 @@ TYPED_TEST(SparseBlockTensorTest, OrderZeroTensorUnitHasOneLegalScalarBlock)
   scalar[] = 2.5;
   EXPECT_DOUBLE_EQ(tensor.block(Key{})[], 2.5);
 
-  Tensor structural_zero(sym, Domain<>{}, Codomain<>{}, {});
+  Tensor structural_zero(sym, Codomain<>{}, Domain<>{}, {});
   EXPECT_EQ(structural_zero.legal_block_count(), 1);
   EXPECT_EQ(structural_zero.stored_block_count(), 0);
   EXPECT_FALSE(structural_zero.has_all_legal_blocks());
@@ -376,25 +376,25 @@ TYPED_TEST(SparseBlockTensorTest, OrderOneTensorStoresOnlyIdentityChargeOccurren
   auto const q1 = make_qnum(sym, {{"N", 1}});
   LocalSpace const basis(sym, {q0, q1, q0}, "basis");
 
-  using DomainTensor = BlockTensor<double, Domain<LocalSpace>, Codomain<>, TypeParam>;
-  using DomainKey = typename DomainTensor::key_type;
-  DomainTensor domain_vector(sym, Domain{basis}, Codomain<>{}, {DomainKey{{2}}, DomainKey{{0}}});
-
-  static_assert(DomainTensor::order() == 1);
-  static_assert(DomainTensor::key_coordinate_count() == 1);
-  static_assert(DomainTensor::dense_block_order() == 0);
-  EXPECT_EQ(domain_vector.legal_block_count(), 2);
-  EXPECT_TRUE(domain_vector.is_legal(DomainKey{{0}}));
-  EXPECT_FALSE(domain_vector.is_legal(DomainKey{{1}}));
-  EXPECT_TRUE(domain_vector.is_legal(DomainKey{{2}}));
-
-  using CodomainTensor = BlockTensor<double, Domain<>, Codomain<LocalSpace>, TypeParam>;
+  using CodomainTensor = BlockTensor<double, Codomain<LocalSpace>, Domain<>, TypeParam>;
   using CodomainKey = typename CodomainTensor::key_type;
-  CodomainTensor codomain_vector(sym, Domain<>{}, Codomain{basis}, {CodomainKey{{0}}, CodomainKey{{2}}});
+  CodomainTensor codomain_vector(sym, Codomain{basis}, Domain<>{}, {CodomainKey{{2}}, CodomainKey{{0}}});
+
+  static_assert(CodomainTensor::order() == 1);
+  static_assert(CodomainTensor::key_coordinate_count() == 1);
+  static_assert(CodomainTensor::dense_block_order() == 0);
   EXPECT_EQ(codomain_vector.legal_block_count(), 2);
   EXPECT_TRUE(codomain_vector.is_legal(CodomainKey{{0}}));
   EXPECT_FALSE(codomain_vector.is_legal(CodomainKey{{1}}));
   EXPECT_TRUE(codomain_vector.is_legal(CodomainKey{{2}}));
+
+  using DomainTensor = BlockTensor<double, Codomain<>, Domain<LocalSpace>, TypeParam>;
+  using DomainKey = typename DomainTensor::key_type;
+  DomainTensor domain_vector(sym, Codomain<>{}, Domain{basis}, {DomainKey{{0}}, DomainKey{{2}}});
+  EXPECT_EQ(domain_vector.legal_block_count(), 2);
+  EXPECT_TRUE(domain_vector.is_legal(DomainKey{{0}}));
+  EXPECT_FALSE(domain_vector.is_legal(DomainKey{{1}}));
+  EXPECT_TRUE(domain_vector.is_legal(DomainKey{{2}}));
 }
 
 TYPED_TEST(SparseBlockTensorTest, OrderOneFixedIrrepIsLegalOnlyWhenItIsIdentity)
@@ -403,10 +403,10 @@ TYPED_TEST(SparseBlockTensorTest, OrderOneFixedIrrepIsLegalOnlyWhenItIsIdentity)
   QNumSpace const identity(QNum::identity(sym), "identity");
   QNumSpace const charged(make_qnum(sym, {{"N", 1}}), "charged");
 
-  using Tensor = BlockTensor<double, Domain<QNumSpace>, Codomain<>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<QNumSpace>, Domain<>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor identity_tensor(sym, Domain{identity}, Codomain<>{}, {Key{}});
-  Tensor charged_zero(sym, Domain{charged}, Codomain<>{}, {});
+  Tensor identity_tensor(sym, Codomain{identity}, Domain<>{}, {Key{}});
+  Tensor charged_zero(sym, Codomain{charged}, Domain<>{}, {});
 
   static_assert(Tensor::key_coordinate_count() == 0);
   static_assert(Tensor::dense_block_order() == 0);
@@ -414,7 +414,7 @@ TYPED_TEST(SparseBlockTensorTest, OrderOneFixedIrrepIsLegalOnlyWhenItIsIdentity)
   EXPECT_TRUE(identity_tensor.is_legal(Key{}));
   EXPECT_EQ(charged_zero.legal_block_count(), 0);
   EXPECT_FALSE(charged_zero.is_legal(Key{}));
-  EXPECT_THROW((Tensor(sym, Domain{charged}, Codomain<>{}, {Key{}})), std::invalid_argument);
+  EXPECT_THROW((Tensor(sym, Codomain{charged}, Domain<>{}, {Key{}})), std::invalid_argument);
 }
 
 TYPED_TEST(SparseBlockTensorTest, OrderTwoLocalSpacesKeepRepeatedChargeStatesDistinct)
@@ -424,9 +424,9 @@ TYPED_TEST(SparseBlockTensorTest, OrderTwoLocalSpacesKeepRepeatedChargeStatesDis
   LocalSpace const input(sym, {q0, q0}, "input");
   LocalSpace const output(sym, {q0, q0}, "output");
 
-  using Tensor = BlockTensor<double, Domain<LocalSpace>, Codomain<LocalSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain{input}, Codomain{output}, {Key{{1, 0}}, Key{{0, 0}}});
+  Tensor tensor(sym, Codomain{input}, Domain{output}, {Key{{1, 0}}, Key{{0, 0}}});
 
   static_assert(Tensor::order() == 2);
   static_assert(Tensor::key_coordinate_count() == 2);
@@ -454,9 +454,9 @@ TYPED_TEST(SparseBlockTensorTest, EmptyBoundaryFactorHasNoLegalOrStoredBlocks)
   BlockSpace const empty(sym, "empty");
   LocalSpace const scalar(sym, {make_qnum(sym, {{"N", 0}})}, "scalar");
 
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<LocalSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<LocalSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain{empty}, Codomain{scalar}, {});
+  Tensor tensor(sym, Codomain{empty}, Domain{scalar}, {});
 
   EXPECT_EQ(tensor.legal_block_count(), 0);
   EXPECT_EQ(tensor.stored_block_count(), 0);
@@ -472,9 +472,9 @@ TYPED_TEST(SparseBlockTensorTest, OrderTwoQNumSpacesUseOneCoordinateFreeScalarBl
   QNumSpace const input(make_qnum(sym, {{"N", 1}}), "input-irrep");
   QNumSpace const output(make_qnum(sym, {{"N", 1}}), "output-irrep");
 
-  using Tensor = BlockTensor<double, Domain<QNumSpace>, Codomain<QNumSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<QNumSpace>, Domain<QNumSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain{input}, Codomain{output}, {Key{}});
+  Tensor tensor(sym, Codomain{input}, Domain{output}, {Key{}});
 
   static_assert(Tensor::order() == 2);
   static_assert(Tensor::key_coordinate_count() == 0);
@@ -510,9 +510,9 @@ TYPED_TEST(SparseBlockTensorTest, QNumSpaceFixedChargeParticipatesWithoutAKeyCoo
                        },
                        "bra");
 
-  using Tensor = BlockTensor<double, Domain<LocalSpace, QNumSpace>, Codomain<LocalSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<LocalSpace, QNumSpace>, Domain<LocalSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain{ket, transform}, Codomain{bra}, {Key{{1, 2}}, Key{{0, 1}}});
+  Tensor tensor(sym, Codomain{ket, transform}, Domain{bra}, {Key{{1, 2}}, Key{{0, 1}}});
 
   static_assert(Tensor::order() == 3);
   static_assert(Tensor::key_coordinate_count() == 2);
@@ -546,9 +546,9 @@ TYPED_TEST(SparseBlockTensorTest, OrderThreeMpsLikeTensorMayOmitLegalBlocks)
                          },
                          "right");
 
-  using Tensor = BlockTensor<double, Domain<BlockSpace, LocalSpace>, Codomain<BlockSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace, LocalSpace>, Domain<BlockSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain{left, physical}, Codomain{right}, {Key{{1, 1, 2}}, Key{{0, 1, 1}}});
+  Tensor tensor(sym, Codomain{left, physical}, Domain{right}, {Key{{1, 1, 2}}, Key{{0, 1, 1}}});
 
   static_assert(Tensor::order() == 3);
   static_assert(Tensor::key_coordinate_count() == 3);
@@ -573,7 +573,7 @@ TYPED_TEST(SparseBlockTensorTest, OrderThreeMpsLikeTensorMayOmitLegalBlocks)
   EXPECT_DOUBLE_EQ(stored_value, -2.25);
 }
 
-TYPED_TEST(SparseBlockTensorTest, OrderFourMpoLikeTensorUsesDomainCodomainSelectionRule)
+TYPED_TEST(SparseBlockTensorTest, OrderFourMpoLikeTensorUsesCodomainDomainSelectionRule)
 {
   Symmetry const sym{"N:U(1)"};
   LocalSpace const left(sym,
@@ -601,9 +601,9 @@ TYPED_TEST(SparseBlockTensorTest, OrderFourMpoLikeTensorUsesDomainCodomainSelect
                        },
                        "bra");
 
-  using Tensor = BlockTensor<double, Domain<LocalSpace, LocalSpace>, Codomain<LocalSpace, LocalSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<LocalSpace, LocalSpace>, Domain<LocalSpace, LocalSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain{left, ket}, Codomain{right, bra}, {Key{{0, 1, 0, 1}}, Key{{0, 0, 0, 0}}});
+  Tensor tensor(sym, Codomain{left, ket}, Domain{right, bra}, {Key{{0, 1, 0, 1}}, Key{{0, 0, 0, 0}}});
 
   static_assert(Tensor::order() == 4);
   static_assert(Tensor::key_coordinate_count() == 4);
@@ -642,15 +642,15 @@ TEST(BlockTensorTest, RejectsDuplicateIllegalAndMismatchedKeys)
   BlockSpace const columns(sym, {{make_qnum(sym, {{"N", 0}}), 3}});
   BlockSpace const other_columns(other_sym, {{make_qnum(other_sym, {{"Sz", 0}}), 3}});
 
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, SeparateSparseBlockStorage<>>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, SeparateSparseBlockStorage<>>;
   using Key = typename Tensor::key_type;
 
-  auto make_duplicate = [&] { return Tensor(sym, Domain{rows}, Codomain{columns}, {Key{{0, 0}}, Key{{0, 0}}}); };
+  auto make_duplicate = [&] { return Tensor(sym, Codomain{rows}, Domain{columns}, {Key{{0, 0}}, Key{{0, 0}}}); };
   auto make_illegal = [&] {
     BlockSpace charged_columns(sym, {{make_qnum(sym, {{"N", 1}}), 3}});
-    return Tensor(sym, Domain{rows}, Codomain{charged_columns}, {Key{{0, 0}}});
+    return Tensor(sym, Codomain{rows}, Domain{charged_columns}, {Key{{0, 0}}});
   };
-  auto make_mismatched = [&] { return Tensor(sym, Domain{rows}, Codomain{other_columns}, {}); };
+  auto make_mismatched = [&] { return Tensor(sym, Codomain{rows}, Domain{other_columns}, {}); };
 
   EXPECT_THROW(static_cast<void>(make_duplicate()), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(make_illegal()), std::invalid_argument);
@@ -674,9 +674,9 @@ TEST(BlockTensorTest, PackedStorageUsesOneContiguousBufferAndCanonicalOffsets)
                                   {make_qnum(sym, {{"N", 2}}), 6},
                               });
 
-  using Tensor = BlockTensor<double, Domain<BlockSpace, LocalSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace, LocalSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain{left, physical}, Codomain{right}, {Key{{1, 1, 2}}, Key{{0, 1, 1}}});
+  Tensor tensor(sym, Codomain{left, physical}, Domain{right}, {Key{{1, 1, 2}}, Key{{0, 1, 1}}});
 
   auto const offsets = tensor.storage().offsets();
   ASSERT_EQ(offsets.size(), 3);
@@ -703,9 +703,9 @@ TEST(BlockTensorTest, AlignedPackedStoragePadsBlockStartsWithinOneBuffer)
                                 });
 
   using Storage = ParallelPackedSparseBlockStorage<HostStorage, 64>;
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, Storage>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, Storage>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain{rows}, Codomain{columns}, {Key{{0, 0}}, Key{{1, 1}}});
+  Tensor tensor(sym, Codomain{rows}, Domain{columns}, {Key{{0, 0}}, Key{{1, 1}}});
 
   auto const offsets = tensor.storage().offsets();
   ASSERT_EQ(offsets.size(), 3);
@@ -717,7 +717,7 @@ TEST(BlockTensorTest, AlignedPackedStoragePadsBlockStartsWithinOneBuffer)
   EXPECT_TRUE(std::ranges::equal(tensor.storage().block_ends(), std::array<std::size_t, 2>{9, 20}));
   for (std::size_t offset = 9; offset < 16; ++offset)
     EXPECT_DOUBLE_EQ(tensor.storage().buffer().data()[offset], 0.0);
-  Tensor scratch(uninitialized, sym, Domain{rows}, Codomain{columns}, {Key{{0, 0}}, Key{{1, 1}}});
+  Tensor scratch(uninitialized, sym, Codomain{rows}, Domain{columns}, {Key{{0, 0}}, Key{{1, 1}}});
   auto scratch_copy = scratch.allocate_like(uninitialized);
   for (std::size_t offset = 9; offset < 16; ++offset)
   {
@@ -734,10 +734,10 @@ TEST(BlockTensorTest, AsyncSeparateStorageReturnsMdspecWithStableBlockEpochIdent
   auto const q0 = QNum::identity(sym);
   BlockSpace const rows(sym, {{q0, 2}}, "rows");
   BlockSpace const columns(sym, {{q0, 3}}, "columns");
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, AsyncSeparateSparseBlockStorage<>>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, AsyncSeparateSparseBlockStorage<>>;
   using Key = typename Tensor::key_type;
   Key const key{{0, 0}};
-  Tensor tensor(sym, Domain{rows}, Codomain{columns}, {key});
+  Tensor tensor(sym, Codomain{rows}, Domain{columns}, {key});
 
   auto descriptor = tensor.block(key);
   auto const const_descriptor = std::as_const(tensor).block(key);
@@ -767,10 +767,10 @@ TEST(BlockTensorTest, PackedDiagonalStorageRepresentsRectangularBlocksWithoutStr
   auto const q0 = QNum::identity(sym);
   BlockSpace const rows(sym, {{q0, 2}}, "rows");
   BlockSpace const columns(sym, {{q0, 4}}, "columns");
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
   using Key = Tensor::key_type;
   Key const key{{0, 0}};
-  Tensor tensor(sym, Domain{rows}, Codomain{columns}, {key});
+  Tensor tensor(sym, Codomain{rows}, Domain{columns}, {key});
 
   static_assert(DiagonalBlockStorage<typename Tensor::storage_policy>);
   static_assert(MutableImmediateBlockTensorView<Tensor>);
@@ -799,10 +799,10 @@ TEST(BlockTensorTest, PackedDiagonalStorageRepresentsRankThreeCopyBlocks)
   BlockSpace const second(sym, {{q0, 3}}, "second");
   BlockSpace const third(sym, {{q0, 4}}, "third");
   using Tensor =
-      BlockTensor<double, Domain<BlockSpace, BlockSpace>, Codomain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+      BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
   using Key = Tensor::key_type;
   Key const key{{0, 0, 0}};
-  Tensor tensor(sym, Domain{first, second}, Codomain{third}, {key});
+  Tensor tensor(sym, Codomain{first, second}, Domain{third}, {key});
   auto values = tensor.diagonal_values_by_ordinal(0);
   ASSERT_EQ(values.size(), 2);
   values[0] = 5.0;
@@ -825,20 +825,20 @@ TEST(BlockTensorTest, RejectsExtentsWhichCannotFormADenseBlock)
   {
     Symmetry const sym{"N:U(1)"};
     auto const q0 = make_qnum(sym, {{"N", 0}});
-    using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, SeparateSparseBlockStorage<>>;
+    using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, SeparateSparseBlockStorage<>>;
     using Key = typename Tensor::key_type;
 
     std::size_t const maximum_index_extent = static_cast<std::size_t>(std::numeric_limits<index_type>::max());
     BlockSpace const scalar_column(sym, {{q0, 1}});
     BlockSpace const oversized_row(sym, {{q0, maximum_index_extent + 1}});
     auto make_oversized_extent = [&] {
-      return Tensor(sym, Domain{oversized_row}, Codomain{scalar_column}, {Key{{0, 0}}});
+      return Tensor(sym, Codomain{oversized_row}, Domain{scalar_column}, {Key{{0, 0}}});
     };
     EXPECT_THROW(static_cast<void>(make_oversized_extent()), std::length_error);
 
     BlockSpace const huge_row(sym, {{q0, maximum_index_extent}});
     BlockSpace const three_column(sym, {{q0, 3}});
-    auto make_overflowing_block = [&] { return Tensor(sym, Domain{huge_row}, Codomain{three_column}, {Key{{0, 0}}}); };
+    auto make_overflowing_block = [&] { return Tensor(sym, Codomain{huge_row}, Domain{three_column}, {Key{{0, 0}}}); };
     EXPECT_THROW(static_cast<void>(make_overflowing_block()), std::length_error);
   }
 }

@@ -37,32 +37,32 @@ template <std::size_t Offset, std::size_t Count, class Tuple> auto tuple_slice(T
   return tuple_slice_impl<Offset>(tuple, std::make_index_sequence<Count>{});
 }
 
-template <class Tuple> auto domain_from_tuple(Tuple&& tuple)
-{
-  return std::apply([](auto&&... spaces) { return Domain{std::forward<decltype(spaces)>(spaces)...}; },
-                    std::forward<Tuple>(tuple));
-}
-
 template <class Tuple> auto codomain_from_tuple(Tuple&& tuple)
 {
   return std::apply([](auto&&... spaces) { return Codomain{std::forward<decltype(spaces)>(spaces)...}; },
                     std::forward<Tuple>(tuple));
 }
 
+template <class Tuple> auto domain_from_tuple(Tuple&& tuple)
+{
+  return std::apply([](auto&&... spaces) { return Domain{std::forward<decltype(spaces)>(spaces)...}; },
+                    std::forward<Tuple>(tuple));
+}
+
 template <class Tensor, std::size_t Axis,
-          bool DomainAxis = Axis<std::remove_cvref_t<Tensor>::domain_type::size()> struct TensorAxisSpace;
+          bool CodomainAxis = Axis<std::remove_cvref_t<Tensor>::codomain_type::size()> struct TensorAxisSpace;
 
 template <class Tensor, std::size_t Axis> struct TensorAxisSpace<Tensor, Axis, true>
 {
     using tensor_type = std::remove_cvref_t<Tensor>;
-    using type = typename tensor_type::domain_type::template space_type<Axis>;
+    using type = typename tensor_type::codomain_type::template space_type<Axis>;
 };
 
 template <class Tensor, std::size_t Axis> struct TensorAxisSpace<Tensor, Axis, false>
 {
     using tensor_type = std::remove_cvref_t<Tensor>;
-    static constexpr std::size_t codomain_axis = Axis - tensor_type::domain_type::size();
-    using type = typename tensor_type::codomain_type::template space_type<codomain_axis>;
+    static constexpr std::size_t domain_axis = Axis - tensor_type::codomain_type::size();
+    using type = typename tensor_type::domain_type::template space_type<domain_axis>;
 };
 
 template <class Tensor, std::size_t Axis> using tensor_axis_space_t = typename TensorAxisSpace<Tensor, Axis>::type;
@@ -264,7 +264,7 @@ auto transform_mapped_block(Source const& source, typename Source::key_type cons
 ///          view still retains placement identity. Replacing or structurally
 ///          modifying the ultimate payload owner invalidates every view over
 ///          that payload and context.
-template <class SourceTensor, class DomainType, class CodomainType, auto KeyPermutation, auto DensePermutation,
+template <class SourceTensor, class CodomainType, class DomainType, auto KeyPermutation, auto DensePermutation,
           BlockViewOperation Operation = BlockViewOperation::Permute>
 class BlockTensorMappedView : public detail::precision_source<typename std::remove_cvref_t<SourceTensor>::value_type> {
   public:
@@ -278,8 +278,8 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     using storage_type = typename source_tensor_type::storage_type;
     using backend_selector_type = typename source_tensor_type::backend_selector_type;
     using key_type = typename source_tensor_type::key_type;
-    using domain_type = DomainType;
     using codomain_type = CodomainType;
+    using domain_type = DomainType;
     using source_mutable_access_block_type =
         decltype(std::declval<SourceTensor&>().block_by_ordinal(std::size_t{}));
     using mutable_block_type = decltype(transform_mapped_block<Operation, DensePermutation>(
@@ -295,14 +295,14 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
   private:
     static constexpr bool blocks_writable = !std::is_const_v<typename mutable_block_type::element_type>;
 
-    static_assert(IsDomain<domain_type>::value);
     static_assert(IsCodomain<codomain_type>::value);
-    static_assert(domain_type::size() + codomain_type::size() == static_order);
-    static_assert(BoundaryBlockShape<domain_type>::key_coordinate_count +
-                      BoundaryBlockShape<codomain_type>::key_coordinate_count ==
+    static_assert(IsDomain<domain_type>::value);
+    static_assert(codomain_type::size() + domain_type::size() == static_order);
+    static_assert(BoundaryBlockShape<codomain_type>::key_coordinate_count +
+                      BoundaryBlockShape<domain_type>::key_coordinate_count ==
                   static_key_coordinate_count);
-    static_assert(BoundaryBlockShape<domain_type>::dense_block_order +
-                      BoundaryBlockShape<codomain_type>::dense_block_order ==
+    static_assert(BoundaryBlockShape<codomain_type>::dense_block_order +
+                      BoundaryBlockShape<domain_type>::dense_block_order ==
                   static_dense_block_order);
     static_assert(std::tuple_size_v<decltype(KeyPermutation)> == static_key_coordinate_count);
     static_assert(std::tuple_size_v<decltype(DensePermutation)> == static_dense_block_order);
@@ -312,11 +312,11 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
   public:
     /// \brief Construct transformed metadata over an existing tensor value.
     /// \param source Tensor whose payload storage remains authoritative.
-    /// \param domain Transformed ordered domain.
     /// \param codomain Transformed ordered codomain.
-    explicit BlockTensorMappedView(SourceTensor& source, domain_type domain, codomain_type codomain)
+    /// \param domain Transformed ordered domain.
+    explicit BlockTensorMappedView(SourceTensor& source, codomain_type codomain, domain_type domain)
         : precision_source_type(block_tensor_precision_source(source)), symmetry_(source.symmetry()),
-          domain_(std::move(domain)), codomain_(std::move(codomain)), allocation_context_(source)
+          codomain_(std::move(codomain)), domain_(std::move(domain)), allocation_context_(source)
     {
       this->build_key_index(source);
     }
@@ -339,11 +339,11 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     /// \brief Return the explicit symmetry context.
     auto symmetry() const -> Symmetry { return symmetry_; }
 
-    /// \brief Return the transformed ordered domain.
-    auto domain() const -> domain_type const& { return domain_; }
-
     /// \brief Return the transformed ordered codomain.
     auto codomain() const -> codomain_type const& { return codomain_; }
+
+    /// \brief Return the transformed ordered domain.
+    auto domain() const -> domain_type const& { return domain_; }
 
     /// \brief Return the unchanged logical tensor order.
     static constexpr auto order() noexcept -> std::size_t { return static_order; }
@@ -367,13 +367,23 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
       return count;
     }
 
+    /// \brief Enumerate legal keys in the boundary order of this view.
+    auto legal_block_keys() const -> std::vector<key_type>
+    {
+      std::vector<key_type> keys;
+      this->for_each_possible_key([&](key_type const& key) {
+        if (this->is_legal(key)) keys.push_back(key);
+      });
+      return keys;
+    }
+
     /// \brief Return whether every transformed legal block is stored.
     auto has_all_legal_blocks() const -> bool { return this->stored_block_count() == this->legal_block_count(); }
 
     /// \brief Return whether a transformed key satisfies charge conservation.
     auto is_legal(key_type const& key) const -> bool
     {
-      return is_legal_block_key(this->symmetry(), domain_, codomain_, key);
+      return is_legal_block_key(this->symmetry(), codomain_, domain_, key);
     }
 
     /// \brief Return whether a transformed key has a source block binding.
@@ -483,7 +493,7 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
 
     template <class Function> void for_each_possible_key(Function&& function) const
     {
-      auto const sizes = boundary_factor_sizes<static_key_coordinate_count>(domain_, codomain_);
+      auto const sizes = boundary_factor_sizes<static_key_coordinate_count>(codomain_, domain_);
       if (std::ranges::find(sizes, std::size_t{0}) != sizes.end()) return;
 
       if constexpr (static_key_coordinate_count == 0)
@@ -516,8 +526,8 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     }
 
     Symmetry symmetry_;
-    domain_type domain_;
     codomain_type codomain_;
+    domain_type domain_;
     [[no_unique_address]] allocation_context_binding_type allocation_context_;
     std::vector<key_type> keys_;
     std::vector<mutable_block_type> blocks_;

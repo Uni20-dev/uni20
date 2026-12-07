@@ -32,24 +32,24 @@ TYPED_TEST(BlockTensorPermutationTest, PermutesBoundaryTypesLabelsAndDenseAxesWi
   QNumSpace const output_left(q2, "output-left");
   QNumSpace const output_right(q1, "output-right");
 
-  using Tensor = BlockTensor<double, Domain<BlockSpace, BlockSpace>, Codomain<QNumSpace, QNumSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<QNumSpace, QNumSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
   Key const key{{0, 0}};
-  Tensor tensor(sym, Domain{left, right}, Codomain{output_left, output_right}, {key});
+  Tensor tensor(sym, Codomain{left, right}, Domain{output_left, output_right}, {key});
   auto source = tensor.block(key);
   source[1, 2] = 12.0;
 
   auto view = permute<1, 0, 3, 2>(tensor);
   using View = decltype(view);
   static_assert(BorrowedBlockTensorView<View>);
-  static_assert(std::same_as<typename View::domain_type, Domain<BlockSpace, BlockSpace>>);
-  static_assert(std::same_as<typename View::codomain_type, Codomain<QNumSpace, QNumSpace>>);
+  static_assert(std::same_as<typename View::codomain_type, Codomain<BlockSpace, BlockSpace>>);
+  static_assert(std::same_as<typename View::domain_type, Domain<QNumSpace, QNumSpace>>);
   static_assert(!requires(Tensor& candidate) { permute<2, 1, 0, 3>(candidate); });
 
-  EXPECT_EQ(view.domain().template space<0>().label(), "right");
-  EXPECT_EQ(view.domain().template space<1>().label(), "left");
-  EXPECT_EQ(view.codomain().template space<0>().label(), "output-right");
-  EXPECT_EQ(view.codomain().template space<1>().label(), "output-left");
+  EXPECT_EQ(view.codomain().template space<0>().label(), "right");
+  EXPECT_EQ(view.codomain().template space<1>().label(), "left");
+  EXPECT_EQ(view.domain().template space<0>().label(), "output-right");
+  EXPECT_EQ(view.domain().template space<1>().label(), "output-left");
   EXPECT_TRUE(view.is_legal(key));
 
   auto block = view.block(key);
@@ -61,10 +61,10 @@ TYPED_TEST(BlockTensorPermutationTest, PermutesBoundaryTypesLabelsAndDenseAxesWi
   EXPECT_DOUBLE_EQ((block[2, 1]), 12.0);
 
   auto restored = permute<1, 0, 3, 2>(view);
-  static_assert(std::same_as<typename decltype(restored)::domain_type, typename Tensor::domain_type>);
   static_assert(std::same_as<typename decltype(restored)::codomain_type, typename Tensor::codomain_type>);
-  EXPECT_EQ(restored.domain(), tensor.domain());
+  static_assert(std::same_as<typename decltype(restored)::domain_type, typename Tensor::domain_type>);
   EXPECT_EQ(restored.codomain(), tensor.codomain());
+  EXPECT_EQ(restored.domain(), tensor.domain());
   EXPECT_EQ(restored.block(key).mdspan().data_handle(), source.mdspan().data_handle());
 }
 
@@ -72,16 +72,16 @@ TYPED_TEST(BlockTensorPermutationTest, ResortsLogicalKeysWhileKeepingPhysicalBin
 {
   Symmetry const sym{"N:U(1)"};
   auto const q0 = QNum::identity(sym);
-  LocalSpace const domain_left(sym, {q0}, "domain-left");
-  LocalSpace const domain_right(sym, {q0, q0}, "domain-right");
-  LocalSpace const codomain_left(sym, {q0, q0}, "codomain-left");
-  LocalSpace const codomain_right(sym, {q0}, "codomain-right");
+  LocalSpace const codomain_left(sym, {q0}, "codomain-left");
+  LocalSpace const codomain_right(sym, {q0, q0}, "codomain-right");
+  LocalSpace const domain_left(sym, {q0, q0}, "domain-left");
+  LocalSpace const domain_right(sym, {q0}, "domain-right");
 
-  using Tensor = BlockTensor<double, Domain<LocalSpace, LocalSpace>, Codomain<LocalSpace, LocalSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<LocalSpace, LocalSpace>, Domain<LocalSpace, LocalSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
   Key const first_source{{0, 0, 1, 0}};
   Key const second_source{{0, 1, 0, 0}};
-  Tensor tensor(sym, Domain{domain_left, domain_right}, Codomain{codomain_left, codomain_right},
+  Tensor tensor(sym, Codomain{codomain_left, codomain_right}, Domain{domain_left, domain_right},
                 {first_source, second_source});
   tensor.block(first_source)[] = 10.0;
   tensor.block(second_source)[] = 20.0;
@@ -103,15 +103,15 @@ TYPED_TEST(BlockTensorPermutationTest, ResortsLogicalKeysWhileKeepingPhysicalBin
 TYPED_TEST(BlockTensorPermutationTest, TensorUnitPermutationIsIdentityView)
 {
   Symmetry const sym{"N:U(1)"};
-  using Tensor = BlockTensor<double, Domain<>, Codomain<>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<>, Domain<>, TypeParam>;
   using Key = typename Tensor::key_type;
-  Tensor tensor(sym, Domain<>{}, Codomain<>{}, {Key{}});
+  Tensor tensor(sym, Codomain<>{}, Domain<>{}, {Key{}});
   tensor.block(Key{})[] = 3.0;
 
   auto view = permute<>(tensor);
   static_assert(decltype(view)::order() == 0);
-  EXPECT_EQ(view.domain(), tensor.domain());
   EXPECT_EQ(view.codomain(), tensor.codomain());
+  EXPECT_EQ(view.domain(), tensor.domain());
   EXPECT_EQ(view.block(Key{}).mdspan().data_handle(), tensor.block(Key{}).mdspan().data_handle());
   EXPECT_DOUBLE_EQ(view.block(Key{})[], 3.0);
 }
@@ -122,17 +122,17 @@ TYPED_TEST(BlockTensorPermutationTest, MaterializesBorrowedIdentityMetadataWitho
   auto const q0 = QNum::identity(sym);
   BlockSpace const rows(sym, {{q0, 2}}, "rows");
   BlockSpace const columns(sym, {{q0, 3}}, "columns");
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
   Key const key{{0, 0}};
-  Tensor tensor(sym, Domain{rows}, Codomain{columns}, {key});
+  Tensor tensor(sym, Codomain{rows}, Domain{columns}, {key});
   tensor.block(key)[1, 2] = 7.0;
 
   auto view = as_block_tensor_view(std::as_const(tensor));
   static_assert(BorrowedBlockTensorView<decltype(view)>);
   static_assert(!MutableBlockTensorView<decltype(view)>);
-  EXPECT_EQ(view.domain(), tensor.domain());
   EXPECT_EQ(view.codomain(), tensor.codomain());
+  EXPECT_EQ(view.domain(), tensor.domain());
   ASSERT_EQ(view.stored_keys().size(), tensor.stored_keys().size());
   EXPECT_EQ(view.stored_keys()[0], tensor.stored_keys()[0]);
   EXPECT_EQ(view.block(key).mdspan().data_handle(), tensor.block(key).mdspan().data_handle());
@@ -151,30 +151,30 @@ TYPED_TEST(BlockTensorPermutationTest, PermutationAndRepartitionBendAnInteriorFa
   LocalSpace const right(sym, {q0}, "right");
   LocalSpace const output(sym, {q0}, "output");
 
-  using Tensor = BlockTensor<double, Domain<LocalSpace, LocalSpace, LocalSpace>, Codomain<LocalSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<LocalSpace, LocalSpace, LocalSpace>, Domain<LocalSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
   Key const source_key{{0, 1, 0, 0}};
-  Tensor tensor(sym, Domain{left, moved, right}, Codomain{output}, {source_key});
+  Tensor tensor(sym, Codomain{left, moved, right}, Domain{output}, {source_key});
   tensor.block(source_key)[] = 6.0;
   auto* const address = tensor.block(source_key).mdspan().data_handle();
 
-  auto bent = repartition<MorphismSide::Domain, BoundaryEnd::Right>(permute<0, 2, 1, 3>(tensor));
+  auto bent = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(permute<0, 2, 1, 3>(tensor));
   using Bent = decltype(bent);
   static_assert(BorrowedBlockTensorView<Bent>);
-  static_assert(std::same_as<typename Bent::domain_type, Domain<LocalSpace, LocalSpace>>);
-  static_assert(std::same_as<typename Bent::codomain_type, Codomain<LocalSpace, Dual<LocalSpace>>>);
+  static_assert(std::same_as<typename Bent::codomain_type, Codomain<LocalSpace, LocalSpace>>);
+  static_assert(std::same_as<typename Bent::domain_type, Domain<LocalSpace, Dual<LocalSpace>>>);
   Key const bent_key{{0, 0, 0, 1}};
-  EXPECT_EQ(bent.domain().template space<0>().label(), "left");
-  EXPECT_EQ(bent.domain().template space<1>().label(), "right");
-  EXPECT_EQ(bent.codomain().template space<0>().label(), "output");
-  EXPECT_EQ(bent.codomain().template space<1>().label(), "moved");
+  EXPECT_EQ(bent.codomain().template space<0>().label(), "left");
+  EXPECT_EQ(bent.codomain().template space<1>().label(), "right");
+  EXPECT_EQ(bent.domain().template space<0>().label(), "output");
+  EXPECT_EQ(bent.domain().template space<1>().label(), "moved");
   EXPECT_EQ(bent.block(bent_key).mdspan().data_handle(), address);
   bent.block(bent_key)[] = 7.0;
   EXPECT_DOUBLE_EQ(tensor.block(source_key)[], 7.0);
 
-  auto restored = permute<0, 2, 1, 3>(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(bent));
-  EXPECT_EQ(restored.domain(), tensor.domain());
+  auto restored = permute<0, 2, 1, 3>(repartition<MorphismSide::Domain, BoundaryEnd::Right>(bent));
   EXPECT_EQ(restored.codomain(), tensor.codomain());
+  EXPECT_EQ(restored.domain(), tensor.domain());
   EXPECT_EQ(restored.block(source_key).mdspan().data_handle(), address);
   EXPECT_DOUBLE_EQ(restored.block(source_key)[], 7.0);
 }
@@ -185,11 +185,11 @@ TEST(BlockTensorPermutationTest, AsyncMdspecPermutationPreservesEpochIdentityAnd
   auto const q0 = QNum::identity(sym);
   BlockSpace const first(sym, {{q0, 2}}, "first");
   BlockSpace const second(sym, {{q0, 3}}, "second");
-  using Tensor = BlockTensor<double, Domain<BlockSpace, BlockSpace>, Codomain<>, AsyncSeparateSparseBlockStorage<>>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<>, AsyncSeparateSparseBlockStorage<>>;
   using Key = typename Tensor::key_type;
   static_assert(!CanSwapTwoAxesAsRvalue<Tensor>);
   Key const key{{0, 0}};
-  Tensor tensor(sym, Domain{first, second}, Codomain<>{}, {key});
+  Tensor tensor(sym, Codomain{first, second}, Domain<>{}, {key});
   auto source = tensor.block(key);
 
   auto view = permute<1, 0>(permute<1, 0>(permute<1, 0>(tensor)));
@@ -207,9 +207,9 @@ TEST(BlockTensorPermutationTest, IdentityViewPreservesCompressedDiagonalMapping)
 {
   Symmetry const sym{"N:U(1)"};
   BlockSpace const space(sym, {{QNum::identity(sym), 3}}, "diagonal");
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
   Tensor::key_type const key{{0, 0}};
-  Tensor tensor(sym, Domain{space}, Codomain{space}, {key});
+  Tensor tensor(sym, Codomain{space}, Domain{space}, {key});
   tensor.diagonal_values(key)[1] = 7.0;
   auto view = [&] {
     auto temporary = as_block_tensor_view(std::as_const(tensor));
@@ -228,9 +228,9 @@ TEST(BlockTensorPermutationTest, IdentityViewPreservesCompressedDiagonalMapping)
 TEST(BlockTensorPermutationTest, AsyncRankZeroPermutationPreservesScalarEpochIdentity)
 {
   Symmetry const sym{"N:U(1)"};
-  using Tensor = BlockTensor<double, Domain<>, Codomain<>, AsyncSeparateSparseBlockStorage<>>;
+  using Tensor = BlockTensor<double, Codomain<>, Domain<>, AsyncSeparateSparseBlockStorage<>>;
   Tensor::key_type const key{};
-  Tensor tensor(sym, Domain<>{}, Codomain<>{}, {key});
+  Tensor tensor(sym, Codomain<>{}, Domain<>{}, {key});
 
   auto view = permute<>(tensor);
   auto block = view.block(key);
