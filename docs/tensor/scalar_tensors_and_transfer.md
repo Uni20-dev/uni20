@@ -278,8 +278,9 @@ run on the device's dedicated transfer stream, not the legacy default stream.
 Each one is stream-ordered against the CUDA buffer's completion ledger and
 publishes its completion there, then waits on the host for that completion.
 Both directions therefore return only when the copy has finished: the host
-result is readable, or the host source may be reused. Transfers on one device
-run one at a time. They are not a stream-capture path.
+result is readable, or the host source may be reused. The copies on one device
+run one at a time, but a transfer does not hold the stream while it waits for
+its own buffer's pending work. Host transfers are not a stream-capture path.
 Operands that do not share one contiguous element order, such as a row-major
 host tensor and a column-major device tensor, or strided views on either side,
 move through one contiguous transfer with layout changes on each side

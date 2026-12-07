@@ -92,10 +92,11 @@ and eventual pointer accessor live in
   `OwningReadAccess<T>` contains the buffer itself rather than pointing back to
   another owner, so the access state remains valid when moved into a Tensor
   lease.
-- Pageable host transfers run on the device's single-stream
-  `transfer_streams()` pool. Each one is stream-ordered against the buffer
-  ledger, publishes its completion there, and waits for it on the host before
-  returning; it never takes an operation-stream lease.
+- Pageable host transfers copy on the device's single-stream
+  `transfer_streams()` pool. Each one waits on the host for the buffer's
+  ledger, then leases the stream, publishes its completion to the ledger and
+  waits for it before returning. The copy takes no operation-stream lease;
+  allocating a `to_device` result and staging a layout change still do.
 - Synchronous runtime calls made by callers use `buffer.blocking_read_access()`
   and `buffer.blocking_write_access()`. These guards host-wait for the current
   completion ledger, expose the device pointer only for a synchronous CUDA

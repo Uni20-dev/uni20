@@ -313,10 +313,11 @@ class DeviceResources {
     [[nodiscard]] StreamPool const& streams() const noexcept { return streams_; }
 
     /// \brief Return the single-stream pool reserved for pageable host transfers.
-    /// \details Blocking host-device copies lease this stream instead of using the
-    ///          legacy default stream or an operation-stream slot. Each transfer
-    ///          records its completion in the buffer ledger and waits for it before
-    ///          returning the lease, so transfers on one device run one at a time.
+    /// \details Blocking host-device copies run on this stream instead of the legacy
+    ///          default stream, and the copy takes no operation-stream slot. A transfer
+    ///          waits on the host for the buffer's ledger before it leases the stream.
+    ///          It then records its completion in the ledger and waits for it before
+    ///          returning the lease, so copies on one device run one at a time.
     [[nodiscard]] StreamPool& transfer_streams() noexcept { return transfer_streams_; }
     [[nodiscard]] StreamPool const& transfer_streams() const noexcept { return transfer_streams_; }
 

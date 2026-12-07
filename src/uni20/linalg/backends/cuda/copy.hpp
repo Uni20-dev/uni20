@@ -521,8 +521,31 @@ template <class Scalar> void execute_blocking_copy(CopyPlan<Scalar> const& plan)
   // completion before the caller may reuse or read the host range.
   auto& resources = plan.direction == CopyDirection::host_to_device ? plan.output_buffer->resources()
                                                                     : plan.input_buffer->resources();
+
+  // Wait on the host for the buffer's current ledger before leasing. The
+  // device has one transfer stream, so holding it across that wait would
+  // queue every other transfer behind this buffer's producers.
+  if (plan.direction == CopyDirection::host_to_device)
+  {
+    auto const drained = plan.output_buffer->blocking_write_access();
+  }
+  else
+  {
+    auto const drained = plan.input_buffer->blocking_read_access();
+  }
+
   auto stream = resources.transfer_streams().acquire();
-  enqueue_host_copy(plan, stream).synchronize();
+  auto const completion = enqueue_host_copy(plan, stream);
+  try
+  {
+    completion.synchronize();
+  }
+  catch (...)
+  {
+    // Do not unwind into the host range's owner while the copy may still touch it.
+    uni20::cuda::detail::synchronize_after_failed_publication(stream, "wait for CUDA host transfer");
+    throw;
+  }
   // The copy was the stream's last work, so the lease returns without a host-function round trip.
   std::move(stream).release_after_host_wait();
 

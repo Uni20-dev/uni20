@@ -279,19 +279,30 @@ when it is called.
 ## Host Transfers
 
 Pageable host transfers (`to_host`, `to_device`, and `copy` between host and
-CUDA storage) run on a dedicated transfer stream owned by each device resource
-set, `transfer_streams()`. They use neither the legacy default stream nor an
-operation-stream slot. A transfer leases that stream and takes a synchronized
-read or write access on the CUDA buffer. It then enqueues `cudaMemcpyAsync` and
-publishes the recorded completion to the buffer's ledger, so later writers and
-allocation release wait on the copy explicitly. Finally the host waits for the
-completion before returning, because a pageable `cudaMemcpyAsync` may return
-before it has read or written the host memory. The lease is returned only after
-that wait, so transfers on one device run one at a time. Because the stream is
-then drained, the lease returns through `Stream::release_after_host_wait()`
-without the host-function round trip of an ordinary pool return. A transfer never waits
-for an operation-stream lease, so it cannot deadlock against a task that holds
-one.
+CUDA storage) copy on a dedicated transfer stream owned by each device resource
+set, `transfer_streams()`, not on the legacy default stream. A transfer has
+four steps:
+
+1. It waits on the host for the buffer's current ledger. The transfer stream
+   is not held during this wait, so a transfer whose buffer is ready never
+   queues behind another buffer's producers.
+2. It leases the transfer stream and takes a synchronized read or write access
+   on the CUDA buffer.
+3. It enqueues `cudaMemcpyAsync` and publishes the recorded completion to the
+   buffer's ledger, so later writers and allocation release wait on the copy
+   explicitly.
+4. It waits on the host for that completion, because a pageable
+   `cudaMemcpyAsync` may return before it has read or written the host memory.
+
+The lease is returned only after step 4, so the copies themselves run one at
+a time on each device. Because the stream is then drained, the lease returns
+through `Stream::release_after_host_wait()` without the host-function round
+trip of an ordinary pool return.
+
+The copy step takes no operation-stream lease. Two transfers still take one
+elsewhere: `to_device` allocates its result on an operation stream, and a copy
+that changes layout stages through a device buffer and a device copy. Those
+steps wait like any other allocation or operation when the pool is exhausted.
 
 Pinned host storage and a completion awaiter will provide a genuinely
 non-blocking host-transfer path later.
