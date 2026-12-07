@@ -2,8 +2,7 @@
 
 These are the target conventions for [the codomain-first migration](https://github.com/Uni20-dev/uni20/issues/382).
 The implementation at the start of the migration takes the domain first. Code
-examples on this page describe the target API. The choice of arrow for printed
-boundaries remains open. Dense `Tensor` has no morphism boundary.
+examples on this page describe the target API. Dense `Tensor` has no morphism boundary.
 
 ## Type, indices, and matrix view
 
@@ -12,6 +11,10 @@ A map from inputs `W₁ ⊗ … ⊗ Wₙ` to outputs `V₁ ⊗ … ⊗ Vₘ` has
 `t[v₁,…,vₘ, w₁,…,wₙ]`. In equations below a semicolon marks the split.
 Each side retains its own left-to-right order. In bra-ket notation the coefficient
 multiplies `|v₁…vₘ⟩⟨w₁…wₙ|`.
+
+Printed boundaries use `(V…) <- (W…)`, with the outputs on the left and the
+inputs on the right. For example, a map from `W1 ⊗ W2` to `V` prints its
+boundary as `(V) <- (W1, W2)`.
 
 The sector matrix has output rows and input columns. For a single-sector map
 from three input states to two output states, the matrix is 2 × 3. Entry
