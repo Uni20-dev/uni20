@@ -15,7 +15,7 @@ Codomain<bra bond, MPO auxiliary> <- Domain<ket bond>
 key = (bra bond, MPO auxiliary, ket bond)
 ```
 
-Its stored dense block has bra-bond rows and ket-bond columns in both conventions. A legal but unstored block is zero. Environment
+Its stored dense block has bra-bond rows and ket-bond columns. A legal but unstored block is zero. Environment
 updates join stored MPS, MPO, and environment keys and allocate only the
 reachable result blocks.
 
