@@ -268,6 +268,9 @@ TEST(TaskRegistryDebugDeathTest, GraphvizDotHighlightsDependencyCycle)
 
 TEST(TaskRegistryDebugTest, DumpShowsTaskStateAndTransitions)
 {
+  // Match the logical fields in captured stderr independently of the caller's terminal width.
+  EnvVarGuard columns("COLUMNS");
+  columns.unset();
   auto task = make_suspended_task();
   auto const snapshot = TaskRegistry::snapshot();
   ASSERT_EQ(snapshot.tasks.size(), 1U);
