@@ -25,12 +25,12 @@ using host_storage = uni20::PackedCompleteBlockStorage<>;
 using cuda_storage = uni20::PackedCompleteBlockStorage<uni20::CudaStorage>;
 using parallel_cuda_storage = uni20::ParallelPackedCompleteBlockStorage<uni20::CudaStorage>;
 using aligned_cuda_storage = uni20::PackedCompleteBlockStorage<uni20::CudaStorage, 64>;
-using domain_type = uni20::Domain<uni20::BlockSpace>;
 using codomain_type = uni20::Codomain<uni20::BlockSpace>;
-using host_tensor = uni20::BlockTensor<double, domain_type, codomain_type, host_storage>;
-using cuda_tensor = uni20::BlockTensor<double, domain_type, codomain_type, cuda_storage>;
-using parallel_cuda_tensor = uni20::BlockTensor<double, domain_type, codomain_type, parallel_cuda_storage>;
-using aligned_cuda_tensor = uni20::BlockTensor<double, domain_type, codomain_type, aligned_cuda_storage>;
+using domain_type = uni20::Domain<uni20::BlockSpace>;
+using host_tensor = uni20::BlockTensor<double, codomain_type, domain_type, host_storage>;
+using cuda_tensor = uni20::BlockTensor<double, codomain_type, domain_type, cuda_storage>;
+using parallel_cuda_tensor = uni20::BlockTensor<double, codomain_type, domain_type, parallel_cuda_storage>;
+using aligned_cuda_tensor = uni20::BlockTensor<double, codomain_type, domain_type, aligned_cuda_storage>;
 
 static_assert(uni20::BlockTensorStorageFor<cuda_storage, double, 2, 2>);
 static_assert(uni20::BlockTensorStorageFor<parallel_cuda_storage, double, 2, 2>);
@@ -74,7 +74,7 @@ TEST_F(CudaBlockTensorTest, PackedBlocksRoundTripAndAllocateLikePreservesPlaceme
   uni20::BlockSpace const rows(symmetry, {{q0, 2}, {q1, 3}}, "rows");
   uni20::BlockSpace const columns(symmetry, {{q0, 4}, {q1, 5}}, "columns");
 
-  host_tensor host(symmetry, domain_type{rows}, codomain_type{columns});
+  host_tensor host(symmetry, codomain_type{rows}, domain_type{columns});
   double value = 1.0;
   for (std::size_t ordinal = 0; ordinal < host.stored_block_count(); ++ordinal)
   {
@@ -84,7 +84,7 @@ TEST_F(CudaBlockTensorTest, PackedBlocksRoundTripAndAllocateLikePreservesPlaceme
         block[row, column] = value++;
   }
 
-  cuda_tensor device(symmetry, domain_type{rows}, codomain_type{columns});
+  cuda_tensor device(symmetry, codomain_type{rows}, domain_type{columns});
   ASSERT_EQ(device.stored_block_count(), host.stored_block_count());
   EXPECT_EQ(device.storage().buffer().device().ordinal(), 0);
   ASSERT_EQ(device.storage().buffer().buffer_count(), device.stored_block_count());
@@ -106,7 +106,7 @@ TEST_F(CudaBlockTensorTest, PackedBlocksRoundTripAndAllocateLikePreservesPlaceme
   EXPECT_TRUE(allocated.storage().buffer().buffer(0).shares_allocation_with(allocated.storage().buffer().buffer(1)));
   EXPECT_FALSE(allocated.storage().buffer().buffer(0).shares_allocation_with(device.storage().buffer().buffer(0)));
 
-  host_tensor result(symmetry, domain_type{rows}, codomain_type{columns});
+  host_tensor result(symmetry, codomain_type{rows}, domain_type{columns});
   for (std::size_t ordinal = 0; ordinal < device.stored_block_count(); ++ordinal)
   {
     auto output = result.block_by_ordinal(ordinal);
@@ -135,7 +135,7 @@ TEST_F(CudaBlockTensorTest, FixedLinearOperationsRemainCudaResident)
   uni20::BlockSpace const rows(symmetry, {{q0, 2}, {q1, 3}}, "rows");
   uni20::BlockSpace const columns(symmetry, {{q0, 4}, {q1, 5}}, "columns");
 
-  host_tensor host_input(symmetry, domain_type{rows}, codomain_type{columns});
+  host_tensor host_input(symmetry, codomain_type{rows}, domain_type{columns});
   double value = 1.0;
   for (std::size_t ordinal = 0; ordinal < host_input.stored_block_count(); ++ordinal)
   {
@@ -145,8 +145,8 @@ TEST_F(CudaBlockTensorTest, FixedLinearOperationsRemainCudaResident)
         block[row, column] = value++;
   }
 
-  cuda_tensor input(symmetry, domain_type{rows}, codomain_type{columns});
-  cuda_tensor output(symmetry, domain_type{rows}, codomain_type{columns});
+  cuda_tensor input(symmetry, codomain_type{rows}, domain_type{columns});
+  cuda_tensor output(symmetry, codomain_type{rows}, domain_type{columns});
   for (std::size_t ordinal = 0; ordinal < input.stored_block_count(); ++ordinal)
   {
     auto device_block = input.block_by_ordinal(ordinal);
@@ -159,7 +159,7 @@ TEST_F(CudaBlockTensorTest, FixedLinearOperationsRemainCudaResident)
   uni20::scale(output, 2.0);
   uni20::axpy(output, -0.5, input);
 
-  host_tensor actual(symmetry, domain_type{rows}, codomain_type{columns});
+  host_tensor actual(symmetry, codomain_type{rows}, domain_type{columns});
   for (std::size_t ordinal = 0; ordinal < actual.stored_block_count(); ++ordinal)
   {
     auto host_block = actual.block_by_ordinal(ordinal);
@@ -188,7 +188,7 @@ TEST_F(CudaBlockTensorTest, AlignedPackedLinearOperationsKeepPaddingZero)
   uni20::BlockSpace const rows(symmetry, {{q0, 3}, {q1, 2}}, "rows");
   uni20::BlockSpace const columns(symmetry, {{q0, 3}, {q1, 2}}, "columns");
 
-  host_tensor host(symmetry, domain_type{rows}, codomain_type{columns});
+  host_tensor host(symmetry, codomain_type{rows}, domain_type{columns});
   double value = 1.0;
   for (std::size_t ordinal = 0; ordinal < host.stored_block_count(); ++ordinal)
   {
@@ -198,7 +198,7 @@ TEST_F(CudaBlockTensorTest, AlignedPackedLinearOperationsKeepPaddingZero)
         block[row, column] = value++;
   }
 
-  aligned_cuda_tensor device(symmetry, domain_type{rows}, codomain_type{columns});
+  aligned_cuda_tensor device(symmetry, codomain_type{rows}, domain_type{columns});
   ASSERT_TRUE(device.storage().has_padding());
   EXPECT_TRUE(std::ranges::equal(device.storage().offsets(), std::vector<std::size_t>{0, 16, 20}));
   EXPECT_TRUE(std::ranges::equal(device.storage().block_ends(), std::vector<std::size_t>{9, 20}));
@@ -252,7 +252,7 @@ TEST_F(CudaBlockTensorTest, NonfiniteScaledPayloadsKeepAlignedPaddingZero)
   auto const q0 = uni20::QNum::identity(symmetry);
   auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const space(symmetry, {{q0, 3}, {q1, 2}}, "space");
-  host_tensor host(symmetry, domain_type{space}, codomain_type{space});
+  host_tensor host(symmetry, codomain_type{space}, domain_type{space});
   for (std::size_t ordinal = 0; ordinal < host.stored_block_count(); ++ordinal)
   {
     auto block = host.block_by_ordinal(ordinal);
@@ -284,8 +284,8 @@ TEST_F(CudaBlockTensorTest, NonfiniteScaledPayloadsKeepAlignedPaddingZero)
   };
 
   double const infinity = std::numeric_limits<double>::infinity();
-  aligned_cuda_tensor input(symmetry, domain_type{space}, codomain_type{space});
-  aligned_cuda_tensor output(symmetry, domain_type{space}, codomain_type{space});
+  aligned_cuda_tensor input(symmetry, codomain_type{space}, domain_type{space});
+  aligned_cuda_tensor output(symmetry, codomain_type{space}, domain_type{space});
   copy_payload_to_device(input);
   copy_payload_to_device(output);
 
@@ -316,7 +316,7 @@ TEST_F(CudaBlockTensorTest, ParallelPackedLinearOperationsDispatchFromSchedulerB
   uni20::BlockSpace const rows(symmetry, {{q0, 2}, {q1, 3}}, "rows");
   uni20::BlockSpace const columns(symmetry, {{q0, 4}, {q1, 5}}, "columns");
 
-  host_tensor host_input(symmetry, domain_type{rows}, codomain_type{columns});
+  host_tensor host_input(symmetry, codomain_type{rows}, domain_type{columns});
   double value = 1.0;
   for (std::size_t ordinal = 0; ordinal < host_input.stored_block_count(); ++ordinal)
   {
@@ -326,8 +326,8 @@ TEST_F(CudaBlockTensorTest, ParallelPackedLinearOperationsDispatchFromSchedulerB
         block[row, column] = value++;
   }
 
-  parallel_cuda_tensor input(symmetry, domain_type{rows}, codomain_type{columns});
-  parallel_cuda_tensor output(symmetry, domain_type{rows}, codomain_type{columns});
+  parallel_cuda_tensor input(symmetry, codomain_type{rows}, domain_type{columns});
+  parallel_cuda_tensor output(symmetry, codomain_type{rows}, domain_type{columns});
   for (std::size_t ordinal = 0; ordinal < input.stored_block_count(); ++ordinal)
     uni20::copy(input.block_by_ordinal(ordinal), host_input.block_by_ordinal(ordinal));
 
@@ -336,7 +336,7 @@ TEST_F(CudaBlockTensorTest, ParallelPackedLinearOperationsDispatchFromSchedulerB
   uni20::scale(output, 2.0);
   uni20::axpy(output, -0.5, input);
 
-  host_tensor actual(symmetry, domain_type{rows}, codomain_type{columns});
+  host_tensor actual(symmetry, codomain_type{rows}, domain_type{columns});
   for (std::size_t ordinal = 0; ordinal < actual.stored_block_count(); ++ordinal)
     uni20::copy(actual.block_by_ordinal(ordinal), output.block_by_ordinal(ordinal));
 
@@ -360,11 +360,11 @@ TEST_F(CudaBlockTensorTest, PermutedViewReducesAgainstPackedTensor)
   auto const q1 = make_qnum(sym, {{"N", 1}});
   BlockSpace const charged(sym, {{q0, 2}, {q1, 2}}, "charged");
   BlockSpace const neutral(sym, {{q0, 2}}, "neutral");
-  using DomainType = Domain<BlockSpace, BlockSpace, BlockSpace, BlockSpace>;
-  using CodomainType = Codomain<BlockSpace, BlockSpace>;
-  using Host = BlockTensor<double, DomainType, CodomainType, host_storage>;
-  using Device = BlockTensor<double, DomainType, CodomainType, cuda_storage>;
-  Host host(sym, DomainType{charged, neutral, neutral, neutral}, CodomainType{charged, neutral});
+  using CodomainType = Codomain<BlockSpace, BlockSpace, BlockSpace, BlockSpace>;
+  using DomainType = Domain<BlockSpace, BlockSpace>;
+  using Host = BlockTensor<double, CodomainType, DomainType, host_storage>;
+  using Device = BlockTensor<double, CodomainType, DomainType, cuda_storage>;
+  Host host(sym, CodomainType{charged, neutral, neutral, neutral}, DomainType{charged, neutral});
   for (std::size_t sector = 0; sector < 2; ++sector)
   {
     auto block = host.block(Host::key_type{{sector, 0, 0, 0, sector, 0}});
@@ -377,14 +377,14 @@ TEST_F(CudaBlockTensorTest, PermutedViewReducesAgainstPackedTensor)
                 block[a, b, c, d, e, f] =
                     static_cast<double>(1 + a + 2 * b + 3 * c + 5 * d + 7 * e + 11 * f + 13 * sector);
   }
-  Device device(sym, host.domain(), host.codomain(), runtime.device_resources(0));
+  Device device(sym, host.codomain(), host.domain(), runtime.device_resources(0));
   for (std::size_t ordinal = 0; ordinal < host.stored_block_count(); ++ordinal)
     uni20::copy(device.block_by_ordinal(ordinal), host.block_by_ordinal(ordinal));
 
   // The permuted view's blocks are strided in a different order from the
   // packed tensor's, which cuBLAS cannot reduce.
   auto view = permute<0, 3, 2, 1, 4, 5>(device);
-  Device reordered(sym, view.domain(), view.codomain(), runtime.device_resources(0));
+  Device reordered(sym, view.codomain(), view.domain(), runtime.device_resources(0));
   uni20::copy(reordered, view);
   double const sum_of_squares = uni20::inner_product_host(host, host);
   EXPECT_DOUBLE_EQ(uni20::inner_product_host(view, reordered), sum_of_squares);
@@ -401,11 +401,11 @@ TEST_F(CudaBlockTensorTest, SixLegPermutationPreservesDenseAxesAndChargeSectors)
   auto const q1 = make_qnum(sym, {{"N", 1}});
   BlockSpace const charged(sym, {{q0, 2}, {q1, 2}}, "charged");
   BlockSpace const neutral(sym, {{q0, 2}}, "neutral");
-  using DomainType = Domain<BlockSpace, BlockSpace, BlockSpace, BlockSpace>;
-  using CodomainType = Codomain<BlockSpace, BlockSpace>;
-  using Host = BlockTensor<double, DomainType, CodomainType, host_storage>;
-  using Device = BlockTensor<double, DomainType, CodomainType, cuda_storage>;
-  Host host(sym, DomainType{charged, neutral, neutral, neutral}, CodomainType{charged, neutral});
+  using CodomainType = Codomain<BlockSpace, BlockSpace, BlockSpace, BlockSpace>;
+  using DomainType = Domain<BlockSpace, BlockSpace>;
+  using Host = BlockTensor<double, CodomainType, DomainType, host_storage>;
+  using Device = BlockTensor<double, CodomainType, DomainType, cuda_storage>;
+  Host host(sym, CodomainType{charged, neutral, neutral, neutral}, DomainType{charged, neutral});
   for (std::size_t sector = 0; sector < 2; ++sector)
   {
     auto block = host.block(Host::key_type{{sector, 0, 0, 0, sector, 0}});
@@ -418,15 +418,15 @@ TEST_F(CudaBlockTensorTest, SixLegPermutationPreservesDenseAxesAndChargeSectors)
                 block[a, b, c, d, e, f] = static_cast<double>(1 + a + 2 * b + 3 * c + 5 * d + 7 * e + 11 * f +
                                                               (a + c) * (e + f) + 13 * sector);
   }
-  Device device(sym, host.domain(), host.codomain(), runtime.device_resources(0));
+  Device device(sym, host.codomain(), host.domain(), runtime.device_resources(0));
   for (std::size_t ordinal = 0; ordinal < host.stored_block_count(); ++ordinal)
     uni20::copy(device.block_by_ordinal(ordinal), host.block_by_ordinal(ordinal));
 
   // Materialize a noncontiguous six-axis view on the device before reading it back.
   auto view = permute<0, 3, 2, 1, 4, 5>(device);
-  Device reordered(sym, view.domain(), view.codomain(), runtime.device_resources(0));
+  Device reordered(sym, view.codomain(), view.domain(), runtime.device_resources(0));
   uni20::copy(reordered, view);
-  Host roundtrip(sym, view.domain(), view.codomain());
+  Host roundtrip(sym, view.codomain(), view.domain());
   for (std::size_t ordinal = 0; ordinal < roundtrip.stored_block_count(); ++ordinal)
     uni20::copy(roundtrip.block_by_ordinal(ordinal), reordered.block_by_ordinal(ordinal));
   ASSERT_TRUE(std::ranges::equal(roundtrip.stored_keys(), host.stored_keys()));
@@ -458,11 +458,11 @@ TEST_F(CudaBlockTensorTest, SixLegMatrixBlockSvdMaterializesFiveLegCudaFactors)
   LocalSpace const local(sym, {q0, q0}, "repeated-local-charge");
   QNumSpace const fixed(q1, "fixed");
   QNumSpace const identity(q0, "identity");
-  using DomainType = Domain<BlockSpace, QNumSpace, Dual<QNumSpace>, LocalSpace>;
-  using CodomainType = Codomain<BlockSpace, QNumSpace>;
-  using Host = BlockTensor<double, DomainType, CodomainType, host_storage>;
-  using Device = BlockTensor<double, DomainType, CodomainType, cuda_storage>;
-  Host host(sym, DomainType{rows, fixed, dual(fixed), local}, CodomainType{columns, identity});
+  using CodomainType = Codomain<BlockSpace, QNumSpace, Dual<QNumSpace>, LocalSpace>;
+  using DomainType = Domain<BlockSpace, QNumSpace>;
+  using Host = BlockTensor<double, CodomainType, DomainType, host_storage>;
+  using Device = BlockTensor<double, CodomainType, DomainType, cuda_storage>;
+  Host host(sym, CodomainType{rows, fixed, dual(fixed), local}, DomainType{columns, identity});
   ASSERT_EQ(host.stored_block_count(), 4);
   for (std::size_t ordinal = 0; ordinal < host.stored_block_count(); ++ordinal)
   {
@@ -471,7 +471,7 @@ TEST_F(CudaBlockTensorTest, SixLegMatrixBlockSvdMaterializesFiveLegCudaFactors)
       for (index_type j = 0; j < 3; ++j)
         block[i, j] = static_cast<double>(1 + i + 2 * j + 3 * i * j + 7 * ordinal);
   }
-  Device device(sym, host.domain(), host.codomain(), runtime.device_resources(0));
+  Device device(sym, host.codomain(), host.domain(), runtime.device_resources(0));
   static_assert(Device::order() == 6 && Device::dense_block_order() == 2);
   for (std::size_t ordinal = 0; ordinal < host.stored_block_count(); ++ordinal)
     uni20::copy(device.block_by_ordinal(ordinal), host.block_by_ordinal(ordinal));
@@ -480,11 +480,11 @@ TEST_F(CudaBlockTensorTest, SixLegMatrixBlockSvdMaterializesFiveLegCudaFactors)
   auto factors = materialize_svd(decomposition, select_svd_states(decomposition.spectrum()));
   using Left = decltype(factors.left_singular_vectors);
   using Right = decltype(factors.right_singular_vectors_adjoint);
-  static_assert(Left::order() == 3 && Right::order() == 5);
+  static_assert(Left::order() == 5 && Right::order() == 3);
   static_assert(std::same_as<typename Right::storage_policy, PackedSparseBlockStorage<CudaStorage>>);
   EXPECT_EQ(&factors.right_singular_vectors_adjoint.allocation_context(), &runtime.device_resources(0));
   EXPECT_EQ(factors.right_singular_vectors_adjoint.storage().buffer().device().ordinal(), 0);
-  auto const& bond = factors.singular_values.domain().template space<0>();
+  auto const& bond = factors.singular_values.codomain().template space<0>();
   ASSERT_EQ(bond.size(), 2);
   for (std::size_t sector = 0; sector < 2; ++sector)
   {
@@ -492,19 +492,19 @@ TEST_F(CudaBlockTensorTest, SixLegMatrixBlockSvdMaterializesFiveLegCudaFactors)
     ASSERT_NE(found, bond.end());
     auto const s = static_cast<std::size_t>(found - bond.begin());
     auto values = factors.singular_values.diagonal_values(typename decltype(factors.singular_values)::key_type{{s, s}});
-    Tensor<double, 2> lhs(static_cast<index_type>(values.size()), 3);
-    uni20::copy(lhs, factors.left_singular_vectors.block(Left::key_type{{s, sector}}));
+    Tensor<double, 2> rhs(static_cast<index_type>(values.size()), 3);
+    uni20::copy(rhs, factors.right_singular_vectors_adjoint.block(Right::key_type{{s, sector}}));
     for (std::size_t state = 0; state < 2; ++state)
     {
-      Tensor<double, 2> rhs(2, static_cast<index_type>(values.size()));
-      uni20::copy(rhs, factors.right_singular_vectors_adjoint.block(Right::key_type{{sector, state, s}}));
+      Tensor<double, 2> lhs(2, static_cast<index_type>(values.size()));
+      uni20::copy(lhs, factors.left_singular_vectors.block(Left::key_type{{sector, state, s}}));
       auto original = host.block(Host::key_type{{sector, state, sector}});
       for (index_type i = 0; i < 2; ++i)
         for (index_type j = 0; j < 3; ++j)
         {
           double reconstructed = 0.0;
-          for (index_type k = 0; k < lhs.extent(0); ++k)
-            reconstructed += lhs[k, j] * values[k] * rhs[i, k];
+          for (index_type k = 0; k < rhs.extent(0); ++k)
+            reconstructed += lhs[i, k] * values[k] * rhs[k, j];
           EXPECT_NEAR(reconstructed, (original[i, j]), 1.0e-11);
         }
     }

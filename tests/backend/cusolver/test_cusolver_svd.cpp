@@ -174,8 +174,8 @@ TEST_F(CusolverSvdTest, ParallelPackedBlockSvdDispatchesIndependentChargeSectors
   using cuda_storage = uni20::ParallelPackedCompleteBlockStorage<uni20::CudaStorage>;
   using domain_type = uni20::Domain<uni20::BlockSpace>;
   using codomain_type = uni20::Codomain<uni20::BlockSpace>;
-  using host_tensor = uni20::BlockTensor<double, domain_type, codomain_type, host_storage>;
-  using cuda_tensor = uni20::BlockTensor<double, domain_type, codomain_type, cuda_storage>;
+  using host_tensor = uni20::BlockTensor<double, codomain_type, domain_type, host_storage>;
+  using cuda_tensor = uni20::BlockTensor<double, codomain_type, domain_type, cuda_storage>;
 
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 4});
   uni20::async::TbbScheduler scheduler{4};
@@ -186,7 +186,7 @@ TEST_F(CusolverSvdTest, ParallelPackedBlockSvdDispatchesIndependentChargeSectors
   uni20::BlockSpace const domain_space(symmetry, {{q0, 2}, {q1, 2}}, "domain");
   uni20::BlockSpace const codomain_space(symmetry, {{q0, 3}, {q1, 4}}, "codomain");
 
-  host_tensor host(symmetry, domain_type{domain_space}, codomain_type{codomain_space});
+  host_tensor host(symmetry, codomain_type{codomain_space}, domain_type{domain_space});
   for (std::size_t ordinal = 0; ordinal < host.stored_block_count(); ++ordinal)
   {
     auto block = host.block_by_ordinal(ordinal);
@@ -198,7 +198,7 @@ TEST_F(CusolverSvdTest, ParallelPackedBlockSvdDispatchesIndependentChargeSectors
     block[1, 1] = 2.0 * scale;
   }
 
-  cuda_tensor device(symmetry, domain_type{domain_space}, codomain_type{codomain_space});
+  cuda_tensor device(symmetry, codomain_type{codomain_space}, domain_type{domain_space});
   for (std::size_t ordinal = 0; ordinal < host.stored_block_count(); ++ordinal)
   {
     auto device_block = device.block_by_ordinal(ordinal);
@@ -219,13 +219,13 @@ TEST_F(CusolverSvdTest, WideBlockSvdDeclinesDivideAndConquer)
 {
   using storage = uni20::PackedCompleteBlockStorage<uni20::CudaStorage>;
   using matrix_type =
-      uni20::BlockTensor<double, uni20::Domain<uni20::BlockSpace>, uni20::Codomain<uni20::BlockSpace>, storage>;
+      uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>, uni20::Domain<uni20::BlockSpace>, storage>;
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   uni20::Symmetry const symmetry{"N:U(1)"};
   auto const q0 = uni20::QNum::identity(symmetry);
   uni20::BlockSpace const domain(symmetry, {{q0, 3}}, "domain");
   uni20::BlockSpace const codomain(symmetry, {{q0, 2}}, "codomain");
-  matrix_type matrix(symmetry, uni20::Domain{domain}, uni20::Codomain{codomain});
+  matrix_type matrix(symmetry, uni20::Codomain{codomain}, uni20::Domain{domain});
   uni20::ColumnMajorTensor<double, 2> block(3, 2);
   block[0, 0] = 3.0;
   block[1, 1] = 2.0;
@@ -243,7 +243,7 @@ TEST_F(CusolverSvdTest, FullRightNullSpaceRetainsUnmatchedDomainCharge)
   using storage = uni20::PackedCompleteBlockStorage<uni20::CudaStorage>;
   using domain_type = uni20::Domain<uni20::BlockSpace>;
   using codomain_type = uni20::Codomain<uni20::BlockSpace>;
-  using matrix_type = uni20::BlockTensor<double, domain_type, codomain_type, storage>;
+  using matrix_type = uni20::BlockTensor<double, codomain_type, domain_type, storage>;
 
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   uni20::Symmetry const symmetry{"N:U(1)"};
@@ -251,7 +251,7 @@ TEST_F(CusolverSvdTest, FullRightNullSpaceRetainsUnmatchedDomainCharge)
   auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const domain_space(symmetry, {{q0, 1}, {q1, 2}}, "domain");
   uni20::BlockSpace const codomain_space(symmetry, {{q0, 1}}, "codomain");
-  matrix_type matrix(symmetry, domain_type{domain_space}, codomain_type{codomain_space});
+  matrix_type matrix(symmetry, codomain_type{codomain_space}, domain_type{domain_space});
 
   uni20::ColumnMajorTensor<double, 2> host_block(1, 1);
   host_block[0, 0] = 2.0;
@@ -263,7 +263,7 @@ TEST_F(CusolverSvdTest, FullRightNullSpaceRetainsUnmatchedDomainCharge)
   ASSERT_EQ(selection.state_ids().size(), 2U);
   auto null_vectors = uni20::materialize_right_singular_vectors_adjoint(decomposition, selection);
   using null_key_type = typename decltype(null_vectors)::key_type;
-  auto device_vectors = null_vectors.block(null_key_type{{1, 0}});
+  auto device_vectors = null_vectors.block(null_key_type{{0, 1}});
   uni20::ColumnMajorTensor<double, 2> host_vectors(2, 2);
   uni20::copy(host_vectors, device_vectors);
 
@@ -277,7 +277,7 @@ TEST_F(CusolverSvdTest, FullLeftNullSpaceRetainsUnmatchedCodomainCharge)
   using storage = uni20::PackedCompleteBlockStorage<uni20::CudaStorage>;
   using domain_type = uni20::Domain<uni20::BlockSpace>;
   using codomain_type = uni20::Codomain<uni20::BlockSpace>;
-  using matrix_type = uni20::BlockTensor<double, domain_type, codomain_type, storage>;
+  using matrix_type = uni20::BlockTensor<double, codomain_type, domain_type, storage>;
 
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   uni20::Symmetry const symmetry{"N:U(1)"};
@@ -285,7 +285,7 @@ TEST_F(CusolverSvdTest, FullLeftNullSpaceRetainsUnmatchedCodomainCharge)
   auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const domain_space(symmetry, {{q0, 1}}, "domain");
   uni20::BlockSpace const codomain_space(symmetry, {{q0, 1}, {q1, 2}}, "codomain");
-  matrix_type matrix(symmetry, domain_type{domain_space}, codomain_type{codomain_space});
+  matrix_type matrix(symmetry, codomain_type{codomain_space}, domain_type{domain_space});
 
   uni20::ColumnMajorTensor<double, 2> host_block(1, 1);
   host_block[0, 0] = 2.0;
@@ -297,7 +297,7 @@ TEST_F(CusolverSvdTest, FullLeftNullSpaceRetainsUnmatchedCodomainCharge)
   ASSERT_EQ(selection.state_ids().size(), 2U);
   auto null_vectors = uni20::materialize_left_singular_vectors(decomposition, selection);
   using null_key_type = typename decltype(null_vectors)::key_type;
-  auto device_vectors = null_vectors.block(null_key_type{{0, 1}});
+  auto device_vectors = null_vectors.block(null_key_type{{1, 0}});
   uni20::ColumnMajorTensor<double, 2> host_vectors(2, 2);
   uni20::copy(host_vectors, device_vectors);
 
