@@ -112,6 +112,11 @@ generic measurement levels, batch fields, and overhead contract are in
 `optimize_two_site_dmrg_bond()` applies this sequence to adjacent sites `i`
 and `i+1`:
 
+In [codomain-first coordinates](../symmetry/conventions.md) the center is
+`C[r; l,p,q] = Σₘ site_i+1[r; m,q] site_i[m; l,p]`. To expose the adjacent
+seam, move `m` to the last input of the second site, contract it with the
+output of the first, then reorder the free inputs from `(q,l,p)` to `(l,p,q)`.
+
 1. Contract the two current MPS sites over their shared bond directly in the
    selected local leaf memory domain. A complete policy allocates every
    symmetry-legal center block and zeros blocks without a contribution. A

@@ -986,6 +986,10 @@ site type.
 
 ### 7.1 Per-sector block SVD: implemented
 
+The timings below and the earlier measurements on this page use the original
+domain-first implementation. The [codomain-first design](../symmetry/conventions.md)
+assembles each sector with output rows and input columns.
+
 Charge-sector SVDs are mathematically independent. The implementation:
 
 1. Build the canonical list of matched domain/codomain sectors.

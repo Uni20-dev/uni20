@@ -70,6 +70,9 @@ Run-dependent rounding can change a tolerance comparison and the iteration
 count. Fix those operations and the solver parameters to replay an iteration
 history. [Bitwise reproducibility](../architecture/reproducibility.md)
 
+The [codomain-first convention](../symmetry/conventions.md) orders the legs of
+each block vector. Krylov basis-vector order is independent of that choice.
+
 `BlockTensorVectorOps<Tensor>` adapts one owning sparse `BlockTensor` structure
 to this vector boundary. Its constructor freezes the exact symmetry, domain,
 codomain, stored-key pattern, scalar type, and storage policy. `allocate_like`

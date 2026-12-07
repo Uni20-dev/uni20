@@ -10,6 +10,9 @@ and [MPO Environment Updates](environment_updates.md). The remaining work must
 recover the integration branch's resident CUDA, MPI placement, and full sweep
 behavior without mechanically copying its external bridge architecture.
 
+The historical row/column assignments below belong to those prototypes. The
+[typed BlockTensor convention](../symmetry/conventions.md) puts output legs first.
+
 ## Scope
 
 - `MpsSiteTensor` stores one site as dense row-major matrices, one matrix per

@@ -8,15 +8,16 @@ An MPO environment is a symmetry-preserving three-leg tensor:
 MpoEnvironment<Scalar, BraBond, Auxiliary, KetBond, Storage>
 ```
 
-with boundary and key order:
+with the following target [boundary and key order](../symmetry/conventions.md).
+The current implementation stores the domain first.
 
 ```text
 Domain<bra bond, MPO auxiliary> -> Codomain<ket bond>
-key = (bra bond, MPO auxiliary, ket bond)
+key = (ket bond, bra bond, MPO auxiliary)
 ```
 
-Its stored dense block is a matrix whose axes are `(bra bond multiplicity,
-ket bond multiplicity)`. A legal but unstored block is zero. Environment
+Its stored dense block is a matrix whose axes are `(ket bond multiplicity,
+bra bond multiplicity)`. A legal but unstored block is zero. Environment
 updates join stored MPS, MPO, and environment keys and allocate only the
 reachable result blocks.
 
@@ -38,7 +39,7 @@ An MPS site uses:
 
 ```text
 Domain<left bond, physical> -> Codomain<right bond>
-key = (left bond, physical, right bond)
+key = (right bond, left bond, physical)
 ```
 
 An MPO site uses:
@@ -46,7 +47,7 @@ An MPO site uses:
 ```text
 Domain<left auxiliary, ket physical>
   -> Codomain<right auxiliary, bra physical>
-key = (left auxiliary, ket, right auxiliary, bra)
+key = (right auxiliary, bra, left auxiliary, ket)
 ```
 
 The primary update overloads accept distinct bra and ket sites. The
@@ -57,13 +58,13 @@ For dense blocks `A` (bra site), `B` (ket site), and `E` (incoming
 environment), the left update evaluates:
 
 ```text
-E_right += w * conj(A)^T * E_left * B
+E_right += w * B * E_left * adjoint(A)
 ```
 
 The right update evaluates:
 
 ```text
-E_left += w * conj(A) * E_right * B^T
+E_left += w * transpose(B) * E_right * conj(A)
 ```
 
 Here `w` is one scalar stored MPO block. Transpose notation describes the
@@ -76,15 +77,15 @@ The left planner joins stored keys as follows:
 
 | Operand | Required coordinates |
 | --- | --- |
-| Incoming environment | `(bra-left, aux-left, ket-left)` |
-| Bra site | `(bra-left, bra-physical, bra-right)` |
-| MPO site | `(aux-left, ket-physical, aux-right, bra-physical)` |
-| Ket site | `(ket-left, ket-physical, ket-right)` |
-| Output environment | `(bra-right, aux-right, ket-right)` |
+| Incoming environment | `(ket-left, bra-left, aux-left)` |
+| Bra site | `(bra-right, bra-left, bra-physical)` |
+| MPO site | `(aux-right, bra-physical, aux-left, ket-physical)` |
+| Ket site | `(ket-right, ket-left, ket-physical)` |
+| Output environment | `(ket-right, bra-right, aux-right)` |
 
 The right planner performs the reverse join, matching the incoming environment
 to the sites' right bonds and the MPO's right auxiliary, and produces
-`(bra-left, aux-left, ket-left)`.
+`(ket-left, bra-left, aux-left)`.
 
 Only stored input combinations participate. Reachable output keys are sorted
 and deduplicated before the result is allocated. Terms are then grouped by

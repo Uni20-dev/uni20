@@ -1,5 +1,7 @@
 # Bosonic Abelian BlockTensor Prototype
 
+Signatures, key coordinates and contraction examples on this page use the target [codomain-first convention](conventions.md). The current implementation still takes the domain first.
+
 **Status:** active design contract with immediate host storage, packed CUDA
 storage, and the first async sparse host slice implemented. It defines the
 remaining bosonic abelian vertical slice. The broader
@@ -82,8 +84,8 @@ Host block constructors accept a trailing `Precision`, including sparse,
 complete, diagonal, and per-block async storage:
 
 ```cpp
-Matrix a(symmetry, domain, codomain, stored_keys, p);                // zeros at p
-Matrix scratch(uninitialized, symmetry, domain, codomain, stored_keys, p);
+Matrix a(symmetry, codomain, domain, stored_keys, p);                // zeros at p
+Matrix scratch(uninitialized, symmetry, codomain, domain, stored_keys, p);
 a.default_precision(q);                                           // metadata only
 ```
 
@@ -153,8 +155,8 @@ The initial owning type is:
 ```cpp
 template<
     class T,
-    class DomainType,
     class CodomainType,
+    class DomainType,
     BlockTensorStorage Storage>
 class BlockTensor;
 ```
@@ -242,7 +244,7 @@ allocation and provider planning. Owning tensor rvalues remain rejected because
 destroying the owner would invalidate the numerical payload and allocation
 context.
 
-`permute<Axis...>(tensor)` uses flattened domain-then-codomain positions and
+`permute<Axis...>(tensor)` uses flattened codomain-then-domain positions and
 gives the source factor at every output position. The first bosonic operation
 permutes within domain and codomain only. Moving a factor across the boundary
 is not a permutation: use `repartition`. A non-edge factor can therefore be
@@ -288,8 +290,8 @@ initial representation may contain a fixed-size array of the selected factor
 indices, but callers must not depend on that representation. A later coupling
 or fusion descriptor must be addable without changing operation-level code.
 
-Coordinates are ordered first by the domain factors from left to right, then
-by the codomain factors from left to right, skipping factors that do not have a
+Coordinates are ordered first by the codomain factors from left to right, then
+by the domain factors from left to right, skipping factors that do not have a
 block coordinate. Lexicographic key ordering compares those coordinates in that
 order. A future coupling descriptor follows the factor coordinates and
 participates only after they compare equal. This order is part of the logical
@@ -297,7 +299,8 @@ key contract even when storage uses a different lookup or memory arrangement.
 
 Dense-block axes follow the same boundary order while independently skipping
 factors without numerical multiplicity. Thus an MPS block for
-`BlockSpace × LocalSpace -> BlockSpace` is a matrix, while a four-`LocalSpace`
+`BlockSpace × LocalSpace -> BlockSpace` is a matrix with right-bond rows and
+left-bond columns, while a four-`LocalSpace`
 MPO block is a rank-zero mdspan backed by one scalar. The dense mdspan extents
 are derived entirely from the key and boundary spaces. Block records do not
 independently own a second, potentially inconsistent copy of those extents.
@@ -560,7 +563,7 @@ A later sparse builder will collect keys and optional initial values before
 allocating:
 
 ```cpp
-auto builder = make_block_tensor_builder<T>(symmetry, domain, codomain);
+auto builder = make_block_tensor_builder<T>(symmetry, codomain, domain);
 builder.add_block(key);
 auto tensor = std::move(builder).build(storage_configuration);
 ```
@@ -574,10 +577,10 @@ For the implemented slice, the sparse constructor accepts the complete stored
 key list directly and performs the same validation before allocating:
 
 ```cpp
-using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>,
+using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>,
                            PackedSparseBlockStorage<>>;
-Matrix zero(symmetry, Domain{rows}, Codomain{columns}, keys);
-Matrix output(uninitialized, symmetry, Domain{rows}, Codomain{columns}, keys);
+Matrix zero(symmetry, Codomain{rows}, Domain{columns}, keys);
+Matrix output(uninitialized, symmetry, Codomain{rows}, Domain{columns}, keys);
 auto another_zero = zero.allocate_like();
 auto scratch = zero.allocate_like(uninitialized);
 ```
@@ -731,7 +734,7 @@ operation callable. It validates input and output membership before every
 apply, while the callable supplies the actual Hamiltonian or environment
 contraction.
 
-### Implemented morphism operations
+### Morphism operations
 
 The first `permute<Axis...>` and `repartition<Side, End>` operations return
 zero-copy borrowed views. Both transform boundary values, canonical logical
@@ -749,14 +752,14 @@ auto result = contract<left_axis, right_axis>(left, right);
 contract<left_axis, right_axis>(output, left, right);
 ```
 
-It contracts only the rightmost codomain factor of `left` with the leftmost
-domain factor of `right`; the explicit axes must name those adjacent factors.
+It contracts only the last domain factor of `left` with the first
+codomain factor of `right`; the explicit axes must name those adjacent factors.
 The two space values must be exactly equal, including labels and explicit
 duality. The result boundary is:
 
 ```text
-domain   = left.domain + right.domain_without_first
-codomain = left.codomain_without_last + right.codomain
+codomain = left.codomain + right.codomain_without_first
+domain   = left.domain_without_last + right.domain
 ```
 
 For a coordinate-bearing contracted space, only blocks with the same basis or
@@ -789,8 +792,8 @@ auto result = contract_adjacent<count>(left, right);
 contract_adjacent<count>(output, left, right);
 ```
 
-It contracts the last `count` codomain factors of `left` with the first
-`count` domain factors of `right`. Every paired space value must be exactly
+It contracts the last `count` domain factors of `left` with the first
+`count` codomain factors of `right`. Every paired space value must be exactly
 equal. All paired block coordinates are matched together and all paired dense
 degeneracy axes are passed to one ordinary dense tensor contraction. The
 single-factor `contract<left_axis, right_axis>` interface remains the explicit
@@ -952,9 +955,8 @@ paired-null triplets, together with side-specific full null spaces. Missing
 stored blocks remain explicit zero submatrices in the sector assembly metadata.
 Convenience helpers may compose those stages, but must not construct a full
 `BlockTensor` and subsequently mutate its block structure to truncate it.
-In particular, a two-site tensor whose natural contraction result has a 3/1
-boundary may be zero-copy repartitioned to 2/2 and passed directly to
-`block_svd`; the fallback does not require a new owning intermediate.
+A two-site center has one output and three inputs. A right-end bend of its last
+input gives two outputs and two inputs. `block_svd` accepts this view directly.
 
 ## 14. Required Prototype Tests
 

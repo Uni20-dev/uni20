@@ -1,5 +1,7 @@
 # BlockTensor: Symmetric Block-Sparse Tensor Design
 
+The type signatures, indices, and operand order below follow the target [BlockTensor convention](conventions.md). The domain-first implementation is being migrated.
+
 **Status:** central active design for the future symmetry-aware `BlockTensor`;
 not current implemented API behavior.
 
@@ -163,24 +165,24 @@ aliases are:
 template<class T, CompleteBlockStorage Storage>
 using AMatrix = BlockTensor<
     T,
-    Domain<BlockSpace, LocalSpace>,
     Codomain<BlockSpace>,
+    Domain<BlockSpace, LocalSpace>,
     Storage>;
 
 // MPO site: left auxiliary tensor ket -> right auxiliary tensor bra
 template<class T, SparseBlockStorage Storage>
 using MpoSite = BlockTensor<
     T,
-    Domain<LocalSpace, LocalSpace>,
     Codomain<LocalSpace, LocalSpace>,
+    Domain<LocalSpace, LocalSpace>,
     Storage>;
 
 // Irreducible tensor operator carrying one explicit operator irrep
 template<class T, BlockTensorStorage Storage>
 using IrreducibleOperator = BlockTensor<
     T,
-    Domain<BlockSpace, QNumSpace>,
     Codomain<BlockSpace>,
+    Domain<BlockSpace, QNumSpace>,
     Storage>;
 ```
 
@@ -229,8 +231,8 @@ batched/bundled symmetric tensors.
 ```cpp
 template <
     class T,
-    class DomainType,
     class CodomainType,
+    class DomainType,
     BlockTensorStorage Storage>
 class BlockTensor;
 ```
@@ -400,7 +402,9 @@ library. We roll our own view adaptors so we own the lowering.
   op-state defers the actual data transpose/conjugate to the kernel.
 
 For bosonic U(1), `adjoint(A)` presents `A : X -> Y` as a borrowed morphism
-from `Y` to `X`. Order and explicit duality within each side are preserved.
+from `Y` to `X`. The diagram reflects across a horizontal line and its wire
+arrows reverse. A planar transpose instead rotates the diagram 180°. The adjoint preserves order
+and explicit duality within each side.
 Each source block passes through the bosonic recoupling hook with its original
 key. Its unit factor preserves the mapped block descriptor. Complex values are
 conjugated through the dense accessor. Numerical `conj(A)` retains the original
@@ -427,7 +431,7 @@ payload.
 
 The same mapped-view implementation now provides `permute<Axis...>` for
 bosonic factor exchanges within domain and codomain. Axis positions are
-flattened domain-then-codomain positions, labels move with their factors, and
+flattened codomain-then-domain positions, labels move with their factors, and
 cross-boundary movement remains an explicit `repartition`. A permutation may
 resort its logical key index and expose permuted `layout_stride` blocks, but it
 does not move payload.
@@ -470,8 +474,8 @@ block takes `s_C = 1` and folds the rest into its data; accumulation into an exi
 `C` with a fixed convention uses the full ratio.
 
 The first synchronous host `contract<left_axis, right_axis>` path implements
-one adjacent pair: the rightmost codomain factor of the left operand and the
-leftmost domain factor of the right operand. It requires exact space equality,
+one adjacent pair. In the target convention these are the last input of the
+left operand and the first output of the right operand. It requires exact space equality,
 matches logical sector or local-state coordinates, constructs only sparse
 result blocks with stored contributions, and invokes ordinary dense kernel
 dispatch for each dense block product. The returned block
@@ -534,13 +538,14 @@ the block's coupling data. Six seams keep all four cases additive rather than a
 rewrite:
 
 1. **Block key is an opaque, extensible structure** — not a flat `QNum` tuple. Now:
-   `key = (sector index per leg)`. A `CouplingDescriptor` slot is *empty* for
+   `key = (index per coordinate-bearing leg)`, with outputs before inputs. A `CouplingDescriptor` slot is *empty* for
    abelian, a single μ index for three-leg multiplicity, a fusion tree beyond three
    legs. The
    container's block map keys on `(sector tuple, coupling)`, so multiplicity adds
    *blocks* without a structural change. Do not bake "one block per sector tuple."
 2. **Selection rule = a `Symmetry` fusion query**, not a hardcoded charge sum.
-   Express legality as `dim Hom(q_0 ⊗ … ⊗ q_{n-1} → 1)`. Abelian returns 0 or 1 (and
+   Take the charges in all-out cyclic order and evaluate
+   `dim Hom(q_0 ⊗ … ⊗ q_{n-1} → 1)`. Abelian returns 0 or 1 (and
    *is* the charge-balance check); non-abelian returns the coupling multiplicity. The
    rule lives on the existing `Symmetry` handle.
 3. **Permute / transpose / adjoint route through a recoupling hook** — even when it
@@ -673,10 +678,15 @@ as artificial paired triplets.
 For a tensor `A : X -> Y`, materializing paired states produces:
 
 ```text
-right singular vectors adjoint : X -> B
-singular values                : labelled diagonal values on B
-left singular vectors          : B -> Y
+U  (left singular vectors)          : B -> Y
+S  (diagonal singular values)       : B -> B
+V† (right singular vectors adjoint) : X -> B
+A_selected = U * S * V†
 ```
+
+Keeping every nonzero singular value reconstructs `A`. A partial selection
+reconstructs its contribution. Each sector has output rows and input columns,
+so the dense factors already have the orientation required by this product.
 
 The singular values are an ordinary rank-two `BlockTensor` from the selected
 bond space to itself, using `PackedDiagonalBlockStorage`. Each retained charge
@@ -717,7 +727,7 @@ metadata.
 - Two-level: lightweight `mdspan` dense-block leaf (one device, no cross-device
   slicing) + block-sparse container of `layout_stride` views over shared buffers,
   on the buffer-with-subviews + completion-token foundation.
-- `BlockTensor<T, DomainType, CodomainType, Storage>`; boundary order and
+- `BlockTensor<T, CodomainType, DomainType, Storage>`; boundary order and
   decomposition kinds are compile-time, while concrete space values and their
   labels are runtime metadata. A runtime-order Python-facing tensor is a later,
   separate class behind the same dispatch.

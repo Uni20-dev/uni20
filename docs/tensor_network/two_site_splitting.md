@@ -25,23 +25,26 @@ materialize other selected or null-space factors before changing the MPS.
 
 ## Matrix Boundary
 
-A canonical two-site center has boundary:
+In the target [codomain-first convention](../symmetry/conventions.md), the
+canonical center has keys `(right bond, left bond, left physical, right physical)`
+and the following boundary.
 
 ```text
 Domain<left bond, left physical, right physical>
     -> Codomain<right bond>
 ```
 
-`decompose_two_site_center()` creates a zero-copy repartition view:
+A right-end bend moves the last input to the last output, producing the
+zero-copy view used by `decompose_two_site_center()`.
 
 ```text
 Domain<left bond, left physical>
     -> Codomain<right bond, Dual<right physical>>
 ```
 
-and passes that view to `block_svd()`. The decomposition assembles and
-factorizes one dense matrix independently per conserved charge, then
-materializes the selected factors with their charge and boundary metadata.
+`block_svd()` assembles and factorizes one dense matrix per conserved charge.
+After selection, materialization attaches the bond space and boundary metadata
+to the retained factors.
 
 ## Factor Orientation
 
@@ -49,9 +52,7 @@ For the morphism convention used by the block-SVD API, the selected matrix is
 reconstructed as:
 
 ```text
-right_singular_vectors_adjoint
-    * singular_values
-    * left_singular_vectors
+C_selected = U * S * V†
 ```
 
 The names describe the provider SVD factors. Their tensor-network roles after
@@ -59,23 +60,24 @@ the center repartition are:
 
 | Factor | MPS role |
 | --- | --- |
-| `right_singular_vectors_adjoint` | Left site, before absorption |
-| `left_singular_vectors` | Right site, after bending the right physical leg back to the domain |
+| `V† = right_singular_vectors_adjoint` | Left site, before absorption |
+| `U = left_singular_vectors` | Right site, after bending the right physical leg back to the domain |
 
 The sweep direction determines where the diagonal tensor is absorbed:
 
 ```text
 left_to_right:
-    first  = right_adjoint
-    second = repartition(singular_values * left)
+    first  = V†
+    second = bend(U * S)
 
 right_to_left:
-    first  = right_adjoint * singular_values
-    second = repartition(left)
+    first  = S * V†
+    second = bend(U)
 ```
 
-Thus the site left behind by the sweep is the selected isometry and the site in
-the direction of travel carries the canonical center.
+Here `bend` returns the last output (dual right physical) to the right end
+of the domain. The site left behind by the sweep is the selected isometry.
+The site in the direction of travel carries the canonical center.
 
 ## Materialization And Installation
 

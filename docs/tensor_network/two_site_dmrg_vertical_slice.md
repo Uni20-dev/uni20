@@ -14,7 +14,7 @@ TwoSiteCenter BlockTensor
     -> mapped physical-leg bends and grouped BlockTensor contraction
     -> BlockTensorMatrixFreeOps
     -> symmetric_lanczos_standard
-    -> zero-copy 3/1 to 2/2 repartition
+    -> right-end bend from one output and three inputs to two of each
     -> block_svd decomposition
     -> state selection
     -> left / diagonal singular-value / right-adjoint materialization
@@ -39,7 +39,8 @@ TwoSiteLocalOperator<Scalar, LeftPhysical, RightPhysical, Storage>
 ScalarEnvironment<Scalar, Storage>
 ```
 
-The two-site center uses:
+In the target [codomain-first convention](../symmetry/conventions.md), the
+center has keys `(right bond, left bond, left physical, right physical)` and the following map.
 
 ```text
 Domain<left bond, left physical, right physical>
@@ -48,7 +49,7 @@ Domain<left bond, left physical, right physical>
 
 The local operator uses explicit dual physical factors on both sides. Its
 input factors therefore compare exactly with physical factors bent from the
-center codomain.
+center domain into its codomain.
 
 ## Effective-Hamiltonian Apply
 
@@ -61,10 +62,10 @@ operation(output, input);
 
 It performs these structural operations:
 
-1. Bend both center physical factors from domain to codomain.
-2. Permute the bent factors into left-then-right physical order.
-3. Call `contract_adjacent<2>` to contract both physical factors with the
-   operator in one sparse worklist.
+1. At the right end, bend the right physical input and then the left physical input into the codomain.
+2. Permute the three outputs into (dual left physical, dual right physical, right bond) order.
+3. Call `contract_adjacent<2>(op, bent_center)` to join the two inputs of the
+   operator to the first two outputs of the center.
 4. Permute and bend the output factors back to the canonical center boundary.
 5. Copy into the fixed output structure required by Krylov.
 
@@ -78,7 +79,7 @@ The integration test uses two legal center blocks, corresponding to
 `|up,down>` and `|down,up>`. Lanczos finds the singlet energy `-3/4` and a
 normalized antisymmetric vector. Repartitioning that vector to a matrix gives
 two charge sectors with singular value `1/sqrt(2)` in each. Contracting the
-materialized right-adjoint, diagonal singular-value, and left factors
+materialized factors in the order `U * S * V†`
 reconstructs the original center to numerical tolerance.
 
 ## MPO And Environment Planner
@@ -93,16 +94,15 @@ The environment convention is:
 
 ```text
 Domain<bra bond, MPO auxiliary> -> Codomain<ket bond>
-key = (bra bond, MPO auxiliary, ket bond)
+key = (ket bond, bra bond, MPO auxiliary)
 ```
 
-Together with the MPO key order `(left auxiliary, ket, right auxiliary,
-bra)`, this lets construction join stored logical keys into terms:
+The MPO key is `(right auxiliary, bra, left auxiliary, ket)`. Each center
+block has right-bond rows and left-bond columns. With environment blocks
+`E[ket,bra]`, a joined term in these coordinates reads
 
 ```text
-R(output center block) += alpha * A(left environment block)
-                                * B(input center block)
-                                * transpose(C(right environment block))
+R += alpha * transpose(E_right) * B * E_left
 ```
 
 The prototype freezes the center boundary and stored-key pattern at
@@ -121,6 +121,10 @@ MPO coefficient blocks remain immediately host-readable because construction
 snapshots their scalar values into the sparse `f` plan. Center and environment
 blocks need only model `BlockTensorView`; they may expose immediate mdspans or
 descriptor-backed CUDA mdspecs.
+
+For the backend expression `A * B * transpose(C)`, the target bindings are
+`A = transpose(E_right)` and `C = transpose(E_left)`. The phase-2 core
+swap must also update the coordinate joins.
 
 The current backend is right-first. Effective-Hamiltonian construction
 prepares each distinct `(B_b,C_c)` group, the output order, and reusable
@@ -162,7 +166,7 @@ real fp32/fp64 charge-sector matrices on the device and launches independent
 sector factorizations from scheduler participants. Wide sectors are transposed
 and their factors restored on-device.
 U, S, and Vh remain resident; only compact singular-value arrays are copied to
-the host for global selection. Selected U/Vh columns are gathered directly into
+the host for global selection. Selected U columns and Vh rows are gathered directly into
 resident site storage, with the singular values applied by a CUDA transform on
 the factor selected by the sweep direction.
 

@@ -13,6 +13,10 @@ Every site remains an ordinary symmetry-preserving `BlockTensor`. The chain
 owner adds ordering, exact connectivity, and a controlled mutation boundary; it
 does not introduce another numerical tensor container.
 
+Chain positions run from left to right. In the target [boundary convention](../symmetry/conventions.md),
+an MPS site has its right bond at output 0 and its left bond at input 0.
+The right bond of site `i` therefore feeds the first input of site `i+1`.
+
 ## Chain Invariants
 
 Both owners require a nonempty chain and one shared `Symmetry`. Adjacent MPS

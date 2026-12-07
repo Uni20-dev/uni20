@@ -1,5 +1,7 @@
 # Spaces, Duals, and Tensor Morphisms
 
+The index and composition examples use the target [codomain-first convention](conventions.md). The core migration is pending.
+
 **Status:** canonical design for symmetry-aware tensor spaces and
 `BlockTensor`. `BlockSpace`, `IrregularSpace`, `LocalSpace`, `QNumSpace`,
 `DenseSpace`, `Space`, `SymmetrySpace`, `Dual<S>`, `Domain`, and `Codomain`
@@ -255,8 +257,8 @@ Dualizing a tensor product reverses order. One canonical all-out ordering for
 `A : X_0 tensor ... tensor X_(m-1) -> Y_0 tensor ... tensor Y_(n-1)` is:
 
 ```text
-Dual<X_(m-1)> tensor ... tensor Dual<X_0>
-    tensor Y_0 tensor ... tensor Y_(n-1).
+Y_0 tensor ... tensor Y_(n-1)
+    tensor Dual<X_(m-1)> tensor ... tensor Dual<X_0>.
 ```
 
 For bosonic U(1), a block is legal when:
@@ -325,7 +327,7 @@ B : Y -> Z
 then:
 
 ```text
-compose(B, A) : X -> Z.
+contract(B, A) = B * A : X -> Z.
 ```
 
 Partial contraction is tensor product with identities followed by composition.
@@ -333,11 +335,12 @@ The implementation need not materialize identity tensors: a checked planner
 proves the composition, preserves the external boundary, and lowers it to
 block worklists and dense kernels.
 
-The implemented first host operation is the adjacent pair
-`contract<left_axis, right_axis>(left, right)`. It requires the rightmost
-codomain space of `left` and leftmost domain space of `right` to be exactly
-equal. It retains `left.domain`, then the uncontracted part of `right.domain`,
-and retains the uncontracted part of `left.codomain`, then `right.codomain`.
+The adjacent pair in `contract<left_axis, right_axis>(left, right)` joins the
+last input of `left` to the first output of `right`. Their space values must
+match exactly. The outputs are those of `left` followed by the remaining
+outputs of `right`. The inputs are the remaining inputs of `left` followed by
+those of `right`. Grouped contraction extends this rule to adjacent pairs in
+the same order.
 Stored blocks are paired by the contracted basis occurrence before dense block
 kernels run. Missing sparse blocks remain exact zero; no symmetry metadata is
 flattened or reconstructed from dense indices.
@@ -367,8 +370,8 @@ types, not by a flat list of co-prefixed leg kinds or another boundary wrapper:
 ```cpp
 template <
     class T,
-    class DomainType,
     class CodomainType,
+    class DomainType,
     BlockTensorStorage Storage>
 class BlockTensor;
 ```
@@ -379,15 +382,15 @@ Illustrative U(1) spellings are:
 template<class T, CompleteBlockStorage Storage>
 using AMatrix = BlockTensor<
     T,
-    Domain<BlockSpace, LocalSpace>,
     Codomain<BlockSpace>,
+    Domain<BlockSpace, LocalSpace>,
     Storage>;
 
 template<class T, SparseBlockStorage Storage>
 using MpoSite = BlockTensor<
     T,
-    Domain<LocalSpace, LocalSpace>,
     Codomain<LocalSpace, LocalSpace>,
+    Domain<LocalSpace, LocalSpace>,
     Storage>;
 ```
 
@@ -404,8 +407,8 @@ BlockKey = (selection index per coordinate-bearing boundary occurrence,
             CouplingDescriptor)
 ```
 
-Boundary coordinates occur in domain-left-to-right order followed by
-codomain-left-to-right order. `BlockSpace`, `IrregularSpace`, and `LocalSpace`
+Boundary coordinates follow the outputs from left to right, then the inputs
+from left to right. `BlockSpace`, `IrregularSpace`, and `LocalSpace`
 contribute coordinates; fixed `QNumSpace` and `DenseSpace` factors do not.
 Their deterministic lexicographic order is part of logical block identity; a
 storage layout may arrange the corresponding data differently. The coupling
@@ -425,13 +428,15 @@ For an SVD of `A : X -> Y`, Uni20 creates a bond space `B` and returns factors
 whose corresponding bond occurrences carry equal copies of `B`:
 
 ```text
-V : X -> B
-S : B -> B
-U : B -> Y
+U  : B -> Y
+S  : B -> B
+V† : X -> B
+A = U * S * V†
 ```
 
-The decomposition chooses `B`'s sector structure and label. Truncation changes
-that newly produced structure before the result is exposed. The same rule
+This equality uses the full nonzero spectrum. For a partial selection the
+product gives the retained contribution and the selected states determine
+the dimensions of the labelled bond space. The same rule
 applies to QR, LQ, polar decomposition, and DMRG bond truncation.
 
 Unlike a global identity token, the value contract is naturally copyable,
