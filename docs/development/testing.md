@@ -67,17 +67,26 @@ another PR's branch. The CI workflow runs only for pull requests based on
 `main`.
 Add each new CI job to the aggregate job's `needs` list so its failures reach
 the required check. Give each new build job the same `timeout-minutes` as the
-others. Its `Install build dependencies` step gets a 15-minute limit, so a
-stalled package mirror fails quickly instead of holding the job for GitHub's
-six-hour default.
+others. Install its packages with `scripts/ci-apt-install.sh PACKAGE...`
+in a step limited to 25 minutes, as the existing jobs and the documentation
+workflows do.
+
+- **Each attempt has its own time limits:** two minutes for `apt-get update`
+  and six minutes for the install.
+- **A failed or stalled attempt is retried**, up to three attempts, after
+  repairing any interrupted `dpkg` state. A stalled package mirror therefore
+  costs a few minutes inside the running job instead of failing it.
+- **The step limit** still ends a broken mirror long before GitHub's six-hour
+  default.
 
 Every PR targeting main starts the CI workflow. The build jobs skip a PR when
-every changed path is a root Markdown or LaTeX file, or a documentation page,
-bibliography, PDF, or illustration under `docs/`. A change to a compiled
-README snippet runs the builds. Changes under `.github/`, `cmake/`,
-`scripts/`, `src/`, `tests/`, or `examples/` also run the builds, including
-changes to Markdown in those directories. Pushes to main and manual runs
-always run the full matrix.
+every changed path is a Markdown file anywhere in the repository, a root LaTeX
+file, or a documentation page, bibliography, PDF, or illustration under
+`docs/`. A README next to the code in `src/` or `examples/` therefore no longer
+starts the builds. The Docs PR workflow still checks every page. A change to a
+compiled root README snippet runs the builds. Any other change under
+`.github/`, `cmake/`, `scripts/`, `src/`, `tests/`, or `examples/` runs them
+too. Pushes to main and manual runs always run the full matrix.
 
 CI runs the base branch's copy of the standalone classifier. Other CI
 providers can extract the same script and call it against a working tree or

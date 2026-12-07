@@ -303,7 +303,9 @@ The best-effort path avoids indefinite waits on registry and epoch locks; if a l
 is busy, the DOT output marks that part of the snapshot as unavailable.
 
 Use `TaskRegistry::snapshot()` when program code wants structured task, epoch, and
-async-value records. `TaskRegistry::diagnose_snapshot(snapshot)` derives blocked
+async-value records. In provenance records, `function` preserves the captured symbol
+and `stacktrace` contains display text with abbreviated extents.
+`TaskRegistry::diagnose_snapshot(snapshot)` derives blocked
 task, missing-writer, and dependency-cycle annotations from that immutable snapshot.
 `task_registry_report(snapshot, diagnostics)` produces a presentation-native
 terminal/plain-text report from the same records; it does not require parsing DOT.

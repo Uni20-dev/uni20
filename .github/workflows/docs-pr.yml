@@ -34,9 +34,13 @@ jobs:
           python3 scripts/check-kernel-constraints.py
 
       - name: Install documentation tools
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y cmake ninja-build doxygen graphviz
+        timeout-minutes: 25
+        run: >-
+          scripts/ci-apt-install.sh
+          cmake
+          ninja-build
+          doxygen
+          graphviz
 
       - name: Configure documentation build
         run: cmake -S . -B build -G Ninja -DUNI20_DOCS_WEB=ON
