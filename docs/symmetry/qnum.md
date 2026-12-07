@@ -526,11 +526,14 @@ and generic `Dual<S>` adaptor provide the two independent orientation axes:
 - a concrete space versus `Dual<S>`;
 - membership in an ordered `Domain<...>` versus `Codomain<...>`.
 
-The [BlockTensor convention](conventions.md) orders output occurrences before
-input occurrences in a key. The encoding of an individual quantum number is
-independent of its leg position. Both axes are represented explicitly. Each boundary retains concrete or dual
+Both axes are represented explicitly. Each boundary retains concrete or dual
 space types and ordered values. Space structure is exposed read-only, while
 `set_label<I>(...)` changes one leg label without replacing its space.
+
+The target [BlockTensor convention](conventions.md) orders output occurrences
+before input occurrences in a key. Today's keys list domain occurrences
+first. The encoding of an individual quantum number is independent of its leg
+position.
 `Domain<>` and `Codomain<>` represent the tensor unit.
 
 The earlier `conjugate<T>` / `co<T>` direction-wrapper proposal conflated these
