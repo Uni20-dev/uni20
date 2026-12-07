@@ -454,12 +454,59 @@ template <class Scalar> void enqueue_device_copy(CopyPlan<Scalar> const& plan, u
   input.release_with_completion(std::move(completion));
 }
 
+/// \brief Enqueue a contiguous pageable host transfer on `stream` and publish it to the buffer ledger.
+/// \details The returned completion covers the copy. The caller must keep the host
+///          range alive and unmodified until that completion is ready: pageable
+///          `cudaMemcpyAsync` may return before it has read or written the host memory.
+template <class Scalar>
+[[nodiscard]] uni20::cuda::Completion enqueue_host_copy(CopyPlan<Scalar> const& plan, uni20::cuda::Stream const& stream)
+{
+  CHECK(plan.direction != CopyDirection::device_to_device);
+  std::size_t const bytes = plan.element_count * sizeof(Scalar);
+  int const device = stream.device();
+  uni20::cuda::ScopedDevice guard(device);
+  auto pending = stream.prepare_completion();
+  auto publish = [&] {
+    try
+    {
+      return std::move(pending).record();
+    }
+    catch (...)
+    {
+      uni20::cuda::detail::synchronize_after_failed_publication(stream, "publish CUDA host transfer completion");
+      throw;
+    }
+  };
+
+  if (plan.direction == CopyDirection::host_to_device)
+  {
+    CHECK(plan.output_buffer != nullptr && plan.input_host != nullptr);
+    CHECK_EQUAL(device, plan.output_buffer->device().ordinal());
+    auto output = plan.output_buffer->write_synchronized_with(stream);
+    uni20::cuda::check(cudaMemcpyAsync(output.data() + plan.output_offset, plan.input_host, bytes,
+                                       cudaMemcpyHostToDevice, stream.native_handle()),
+                       "cudaMemcpyAsync host-to-device", device);
+    auto completion = publish();
+    output.release_with_completion(completion);
+    return completion;
+  }
+
+  CHECK(plan.input_buffer != nullptr && plan.output_host != nullptr);
+  CHECK_EQUAL(device, plan.input_buffer->device().ordinal());
+  auto input = plan.input_buffer->read_synchronized_with(stream);
+  uni20::cuda::check(cudaMemcpyAsync(plan.output_host, input.data() + plan.input_offset, bytes, cudaMemcpyDeviceToHost,
+                                     stream.native_handle()),
+                     "cudaMemcpyAsync device-to-host", device);
+  auto completion = publish();
+  input.release_with_completion(completion);
+  return completion;
+}
+
 template <class Scalar> void execute_blocking_copy(CopyPlan<Scalar> const& plan)
 {
   CHECK(kernel_attempt_succeeded(plan.attempt));
   if (!plan.has_work) return;
 
-  std::size_t const bytes = plan.element_count * sizeof(Scalar);
   if (plan.direction == CopyDirection::device_to_device)
   {
     auto stream = plan.output_buffer->resources().streams().acquire();
@@ -467,41 +514,16 @@ template <class Scalar> void execute_blocking_copy(CopyPlan<Scalar> const& plan)
     return;
   }
 
-  if (plan.direction == CopyDirection::host_to_device)
-  {
-    int const device = plan.output_buffer->device().ordinal();
-    auto pending = uni20::cuda::PreparedCompletion::for_native_stream(device, nullptr);
-    auto output = plan.output_buffer->blocking_write_access();
-    uni20::cuda::ScopedDevice guard(device);
-    uni20::cuda::check(cudaMemcpy(output.data() + plan.output_offset, plan.input_host, bytes, cudaMemcpyHostToDevice),
-                       "cudaMemcpy host-to-device", device);
-    // Pageable H2D cudaMemcpy finishes consuming the host source after staging,
-    // but its default-stream DMA may remain outstanding. Publish that stream
-    // tail so later non-blocking streams observe the destination dependency.
-    try
-    {
-      output.release_with_completion(std::move(pending).record());
-    }
-    catch (...)
-    {
-      uni20::cuda::detail::synchronize_after_failed_publication(nullptr, device,
-                                                                "publish pageable host-to-device completion");
-      throw;
-    }
-    return;
-  }
+  // Pageable host transfers use the device's dedicated transfer stream rather
+  // than the legacy default stream. The copy is stream-ordered against the
+  // buffer ledger and publishes its completion there, so later writers and
+  // allocation release wait on it explicitly. The host then waits for that
+  // completion before the caller may reuse or read the host range.
+  auto& resources = plan.direction == CopyDirection::host_to_device ? plan.output_buffer->resources()
+                                                                    : plan.input_buffer->resources();
+  auto stream = resources.transfer_streams().acquire();
+  enqueue_host_copy(plan, stream).synchronize();
 
-  {
-    auto input = plan.input_buffer->blocking_read_access();
-    int const device = plan.input_buffer->device().ordinal();
-    uni20::cuda::ScopedDevice guard(device);
-    uni20::cuda::check(cudaMemcpy(plan.output_host, input.data() + plan.input_offset, bytes, cudaMemcpyDeviceToHost),
-                       "cudaMemcpy device-to-host", device);
-    // The copy finished before cudaMemcpy returned, but Compute Sanitizer only
-    // orders it before a later cudaFreeAsync through explicit synchronization.
-    if (plan.input_buffer->resources().sanitizer_compat())
-      uni20::cuda::check(cudaStreamSynchronize(nullptr), "cudaStreamSynchronize for Compute Sanitizer", device);
-  }
   if constexpr (uni20::is_complex_v<Scalar>)
   {
     if (plan.conjugate_host_output)

@@ -189,11 +189,12 @@ is built in per-thread default stream mode. An explicit stream handle can be
 handed to another thread for recording while the caller keeps the stream alive.
 [CUDA default-stream behavior](https://docs.nvidia.com/cuda/cuda-runtime-api/stream-sync-behavior.html).
 
-Stream-ordered allocation and device-to-device copies reserve an event with
-`stream.prepare_completion()` before submitting work. Pageable host-to-device
-copies reserve a one-shot event for the native default stream with
-`PreparedCompletion::for_native_stream(device, nullptr)`. In both cases,
-`std::move(pending).record()` publishes the reserved stream's tail. If
+Stream-ordered allocation, device-to-device copies and pageable host transfers
+reserve an event with `stream.prepare_completion()` before submitting work.
+Code that submits to a native stream, including the default stream, reserves a
+one-shot event with `PreparedCompletion::for_native_stream(device, stream)`.
+In both cases, `std::move(pending).record()` publishes the reserved stream's
+tail. If
 recording fails, the submitter discards the event and synchronizes the stream
 before releasing its buffers.
 
@@ -443,7 +444,8 @@ validated disjoint partition may give several logical buffers shared ownership
 of one allocation. Each logical buffer retains an independent completion
 ledger. Physical allocation uses `cudaMallocAsync` when the device supports
 stream-ordered memory pools and otherwise falls back to `cudaMalloc`. The
-resource set also owns a dedicated reclamation stream. The resource set must
+resource set also owns a dedicated reclamation stream and a single-stream
+transfer pool, `transfer_streams()`, for pageable host transfers. The resource set must
 outlive its buffers and every active stream handle acquired from its stream
 pool.
 

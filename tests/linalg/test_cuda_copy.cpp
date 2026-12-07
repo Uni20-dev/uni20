@@ -23,6 +23,7 @@
 #include <concepts>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -531,15 +532,50 @@ TEST_F(CudaCopyTest, PageableHostRoundTripUsesExplicitTransferFunctions)
   expect_matrix(result);
 }
 
-TEST_F(CudaCopyTest, SanitizerCompatKeepsPageableDeviceToHostCopiesExact)
+TEST_F(CudaCopyTest, PageableHostTransfersDoNotWaitForTheLegacyDefaultStream)
 {
-  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2, .sanitizer_compat = true});
-  ASSERT_TRUE(runtime.device_resources(0).sanitizer_compat());
-  auto host = make_matrix();
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto const host = make_matrix();
+  uni20::test::CudaStreamGate gate;
+  {
+    uni20::cuda::ScopedDevice device(0);
+    gate.close(nullptr, 0);
+  }
+  bool const entered = gate.wait_entered();
+  if (!entered) gate.open();
+  ASSERT_TRUE(entered);
 
-  auto device = uni20::to_device(host, 0);
-  auto result = uni20::to_host(device);
+  // A synchronous cudaMemcpy would queue behind the gate on the legacy default stream.
+  auto round_trip = std::async(std::launch::async, [&] {
+    auto device = uni20::to_device(host, 0);
+    return uni20::to_host(device);
+  });
+  bool const finished = round_trip.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+  gate.open();
+  auto const result = round_trip.get();
+  EXPECT_TRUE(finished) << "pageable host transfers waited for the legacy default stream";
+  expect_matrix(result);
+}
 
+TEST_F(CudaCopyTest, PageableHostTransfersDoNotLeaseAnOperationStream)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  auto& resources = runtime.device_resources(0);
+  EXPECT_EQ(resources.transfer_streams().size(), 1u);
+  auto const host = make_matrix();
+  cuda_matrix_type device(resources, 2, 3);
+  host_matrix_type result(2, 3);
+  resources.streams().synchronize();
+
+  auto held = resources.streams().acquire();
+  auto round_trip = std::async(std::launch::async, [&] {
+    uni20::copy(device, host);
+    uni20::copy(result, device);
+  });
+  bool const finished = round_trip.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+  held = {};
+  round_trip.get();
+  EXPECT_TRUE(finished) << "pageable host transfers waited for an operation-stream lease";
   expect_matrix(result);
 }
 
