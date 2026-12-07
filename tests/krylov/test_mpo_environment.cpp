@@ -1,4 +1,3 @@
-#include <uni20/core/math.hpp>
 #include <uni20/core/types.hpp>
 #include <uni20/tensor_network/environment.hpp>
 
@@ -89,7 +88,7 @@ TEST(MpoEnvironmentTest, UpdatesU1HeisenbergProductStateFromBothBoundaries)
   EXPECT_NEAR((right_final.block_by_ordinal(0)[0, 0]), -0.25, 1.0e-14);
 }
 
-TEST(MpoEnvironmentTest, ConjugatesDistinctComplexBraSite)
+TEST(MpoEnvironmentTest, ContractsMpoOutputWithBraAndInputWithKet)
 {
   using value_type = uni20::complex<double>;
   using Site = uni20::tensor_network::MpsSite<value_type, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace>;
@@ -99,29 +98,28 @@ TEST(MpoEnvironmentTest, ConjugatesDistinctComplexBraSite)
   auto const q0 = uni20::QNum::identity(symmetry);
   uni20::BlockSpace const left_bond(symmetry, {{q0, 1}}, "left");
   uni20::BlockSpace const right_bond(symmetry, {{q0, 1}}, "right");
-  uni20::LocalSpace const physical(symmetry, {q0}, "physical");
+  uni20::LocalSpace const physical(symmetry, {q0, q0}, "physical");
   uni20::LocalSpace const auxiliary(symmetry, {q0}, "auxiliary");
-  typename Site::key_type const site_key{{0, 0, 0}};
-  typename Mpo::key_type const mpo_key{{0, 0, 0, 0}};
-  Site bra(symmetry, uni20::Codomain{left_bond, physical}, uni20::Domain{right_bond}, {site_key});
-  Site ket(symmetry, uni20::Codomain{left_bond, physical}, uni20::Domain{right_bond}, {site_key});
+  typename Site::key_type const bra_key{{0, 1, 0}}, ket_key{{0, 0, 0}};
+  typename Mpo::key_type const mpo_key{{0, 1, 0, 0}};
+  Site bra(symmetry, uni20::Codomain{left_bond, physical}, uni20::Domain{right_bond}, {bra_key});
+  Site ket(symmetry, uni20::Codomain{left_bond, physical}, uni20::Domain{right_bond}, {ket_key});
   Mpo mpo(symmetry, uni20::Codomain{auxiliary, physical}, uni20::Domain{auxiliary, physical}, {mpo_key});
-  value_type const bra_value{1.0, 2.0};
-  value_type const ket_value{3.0, -4.0};
-  value_type const coefficient{2.0, 1.0};
-  bra.block(site_key)[0, 0] = bra_value;
-  ket.block(site_key)[0, 0] = ket_value;
-  mpo.block(mpo_key)[] = coefficient;
+  bra.block(bra_key)[0, 0] = value_type(1, 1);
+  ket.block(ket_key)[0, 0] = value_type(0, 3);
+  mpo.block(mpo_key)[] = value_type(3, -2);
 
   auto left = uni20::tensor_network::make_identity_mpo_environment<value_type>(left_bond, auxiliary, 0);
+  left.block_by_ordinal(0)[0, 0] = 7;
   auto left_result = uni20::tensor_network::extend_left_environment(left, bra, mpo, ket);
   auto right = uni20::tensor_network::make_identity_mpo_environment<value_type>(right_bond, auxiliary, 0);
+  right.block_by_ordinal(0)[0, 0] = 7;
   auto right_result = uni20::tensor_network::extend_right_environment(right, bra, mpo, ket);
-  value_type const expected = uni20::conj(bra_value) * coefficient * ket_value;
-  EXPECT_NEAR((left_result.block_by_ordinal(0)[0, 0].real()), expected.real(), 1.0e-13);
-  EXPECT_NEAR((left_result.block_by_ordinal(0)[0, 0].imag()), expected.imag(), 1.0e-13);
-  EXPECT_NEAR((right_result.block_by_ordinal(0)[0, 0].real()), expected.real(), 1.0e-13);
-  EXPECT_NEAR((right_result.block_by_ordinal(0)[0, 0].imag()), expected.imag(), 1.0e-13);
+  // conj(1 + i) * 7 * (3 - 2i) * 3i = 105 + 21i.
+  ASSERT_EQ(left_result.stored_block_count(), 1);
+  ASSERT_EQ(right_result.stored_block_count(), 1);
+  EXPECT_EQ((left_result.block_by_ordinal(0)[0, 0]), value_type(105, 21));
+  EXPECT_EQ((right_result.block_by_ordinal(0)[0, 0]), value_type(105, 21));
 }
 
 TEST(MpoEnvironmentTest, AccumulatesMultiplePhysicalPathsIntoOneOutputBlock)
