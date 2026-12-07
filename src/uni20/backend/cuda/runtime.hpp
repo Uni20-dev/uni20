@@ -100,6 +100,13 @@ class Stream {
     /// \details The producer completion may belong to a different CUDA device.
     void wait_on(Completion const& completion) const;
 
+    /// \brief Release this handle, returning its slot at once when the stream has no pending work.
+    /// \details Ordinary destruction returns the slot through a host function at the stream tail.
+    ///          A submitter that has already waited on the host for everything it enqueued can
+    ///          skip that round trip. If other handles share the lease, or the stream still has
+    ///          pending work, this behaves like ordinary destruction.
+    void release_after_host_wait() && noexcept;
+
   private:
     explicit Stream(std::shared_ptr<State> state) noexcept;
 

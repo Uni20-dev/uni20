@@ -523,6 +523,8 @@ template <class Scalar> void execute_blocking_copy(CopyPlan<Scalar> const& plan)
                                                                     : plan.input_buffer->resources();
   auto stream = resources.transfer_streams().acquire();
   enqueue_host_copy(plan, stream).synchronize();
+  // The copy was the stream's last work, so the lease returns without a host-function round trip.
+  std::move(stream).release_after_host_wait();
 
   if constexpr (uni20::is_complex_v<Scalar>)
   {

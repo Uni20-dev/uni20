@@ -225,6 +225,11 @@ Destroying the final `Stream` handle performs the following transition:
 3. When the host function runs, mark the slot `idle`.
 
 The host function performs no CUDA calls. It only updates pool bookkeeping.
+A submitter that has already waited on the host for everything it enqueued can
+call `std::move(stream).release_after_host_wait()`. When `cudaStreamQuery`
+reports no pending work and no other handle shares the lease, the slot becomes
+`idle` at once, skipping the host function. Otherwise the call behaves like
+ordinary destruction. Pageable host transfers use it.
 An exhausted non-blocking acquisition queues an intrusive FIFO waiter. The pool
 callback publishes the newly available stream and reschedules the owning task
 through the scheduler recorded by its coroutine promise; it does not resume

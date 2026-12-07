@@ -338,10 +338,12 @@ class Stream::State {
     void synchronize() const;
     [[nodiscard]] PreparedCompletion prepare_completion() const;
     void wait_on(Completion const& completion) const;
+    void return_at_once_if_drained() noexcept;
 
   private:
     StreamPool::Impl* pool_;
     std::size_t slot_;
+    bool drained_ = false;
 };
 
 Stream::Stream(std::shared_ptr<State> state) noexcept : state_(std::move(state)) {}
@@ -730,10 +732,26 @@ void StreamPool::synchronize() { impl_->synchronize(); }
 
 Stream::State::~State()
 {
-  if (pool_ != nullptr)
-  {
+  if (pool_ == nullptr) return;
+  if (drained_)
+    pool_->release_leased_without_work(slot_);
+  else
     pool_->release_when_idle(slot_);
-  }
+}
+
+void Stream::State::return_at_once_if_drained() noexcept
+{
+  StreamResource const& selected = pool_->stream(slot_);
+  if (detail::fatal_error_latched(selected.device())) return;
+  CleanupDeviceGuard guard(selected.device());
+  // Any other status, including a device error, takes the ordinary return path, which reports it.
+  drained_ = cudaStreamQuery(selected.native_handle()) == cudaSuccess;
+}
+
+void Stream::release_after_host_wait() && noexcept
+{
+  if (state_ != nullptr && state_.use_count() == 1) state_->return_at_once_if_drained();
+  state_.reset();
 }
 
 int Stream::State::device() const noexcept { return pool_->stream(slot_).device(); }

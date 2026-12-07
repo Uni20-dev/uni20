@@ -287,7 +287,9 @@ publishes the recorded completion to the buffer's ledger, so later writers and
 allocation release wait on the copy explicitly. Finally the host waits for the
 completion before returning, because a pageable `cudaMemcpyAsync` may return
 before it has read or written the host memory. The lease is returned only after
-that wait, so transfers on one device run one at a time. A transfer never waits
+that wait, so transfers on one device run one at a time. Because the stream is
+then drained, the lease returns through `Stream::release_after_host_wait()`
+without the host-function round trip of an ordinary pool return. A transfer never waits
 for an operation-stream lease, so it cannot deadlock against a task that holds
 one.
 
