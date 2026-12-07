@@ -117,7 +117,9 @@ information to identify device memory. At minimum that means a storage/backend
 domain and likely a device ordinal or equivalent placement record. Dense MPI
 distribution is not a near-term requirement for dense tensors; dense tensors are
 expected to be local to one node, while block/MPI distribution belongs to
-`BlockTensor` storage policy.
+`BlockTensor` storage policy. Dense tensors carry ordinary array axes. The
+[BlockTensor boundary convention](../symmetry/conventions.md) determines which
+axes a symmetry-aware worklist presents to a dense kernel.
 
 ### TensorRef
 

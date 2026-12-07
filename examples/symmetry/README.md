@@ -1,5 +1,7 @@
 # Symmetry Examples
 
+The executables currently use domain-first indices. The [migration convention](../../docs/symmetry/conventions.md) gives the target key order and operand order for these examples.
+
 ## Construction And Storage
 
 `block_tensor_example.cpp` constructs the supported sparse `BlockTensor`

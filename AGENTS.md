@@ -264,9 +264,10 @@ These primitives enforce *causal consistency*: all reads and writes occur in dep
   Production U(1) DMRG paths must reject unsupported block-sparse operations
   rather than silently using a symmetry-erasing dense implementation.
 * Every block-sparse operation must validate and/or construct blocks through
-  the applicable selection rule. For the first U(1) MPS prototype:
-  `ThreeLegBlockMatrix` uses `q_column = q_row + q_local`, local operator
-  coefficients use `q_bra = q_ket + q_operator`, and sparse MPO entries use
+  the applicable selection rule. For the MPSKit site orientation
+  `(left bond, physical) ← right bond`, a U(1) block obeys
+  `q_left + q_physical = q_right`. Local operator coefficients use
+  `q_bra = q_ket + q_operator`, and sparse MPO entries use
   `q_left_virtual + q_ket = q_right_virtual + q_bra`.
 * TensorContraction worklists generated from symmetry-aware tensors must carry
   logical block keys and placement metadata. If a temporary dense bridge is

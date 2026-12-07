@@ -78,22 +78,35 @@ are maps between tensor products of spaces.
 
 For a tensor \(A\), write
 \[
-  A : X_1 \otimes X_2 \otimes \cdots \otimes X_m
+  A : W_1 \otimes W_2 \otimes \cdots \otimes W_n
       \longrightarrow
-      Y_1 \otimes Y_2 \otimes \cdots \otimes Y_n .
+      V_1 \otimes V_2 \otimes \cdots \otimes V_m .
 \]
 Equivalently,
 \[
   A \in \Hom_{\catC}
-       (X_1 \otimes \cdots \otimes X_m,
-        Y_1 \otimes \cdots \otimes Y_n).
+       (W_1 \otimes \cdots \otimes W_n,
+        V_1 \otimes \cdots \otimes V_m).
 \]
 
-The distinction between domain and codomain is not optional.  A
-contraction pairs a space with a compatible dual space.  For ordinary
-finite-dimensional vector spaces, this distinction can be flattened
-away by choosing bases, but tensor-network code with symmetries should
-not erase it.
+In the \href{https://github.com/Uni20-dev/uni20/blob/main/docs/symmetry/conventions.md}{target Uni20 convention},
+\(A[v_1,\ldots,v_m;w_1,\ldots,w_n]\) has output rows and input columns.
+TensorKit numbers the same legs starting at one; Uni20 starts at zero.
+The implementation preceding the migration takes the domain first.
+The following diagram shows two primal inputs and two primal outputs:
+\[
+  \begin{array}{c}
+    w_1 \hspace{1.5em} w_2 \\
+    \downarrow \hspace{1.8em} \downarrow \\
+    \boxed{\qquad A\qquad} \\
+    \downarrow \hspace{1.8em} \downarrow \\
+    v_1 \hspace{1.5em} v_2
+  \end{array}
+\]
+Dual wires point up. Starting at the bottom left, the counter-clockwise
+all-out order is \((V_1,\ldots,V_m,W_n^*,\ldots,W_1^*)\).
+Inputs keep their original order as indices. A bend at either end moves the
+wire to the same end on the other side and toggles its duality.
 
 \subsection{Strict and Symmetric Cases}
 
@@ -186,18 +199,11 @@ ordinary permutation.  In a braided category they differ by \(R\)-moves.
 Whether a braid is needed is not a property of one tensor in isolation.
 It depends on the larger expression.
 
-For example, suppose tensor \(A\) has outgoing boundary order
-\[
-  [a,b]
-\]
-and tensor \(B\) has incoming boundary order
-\[
-  [a^\ast,b^\ast].
-\]
-Contracting \(a\) with \(a^\ast\) and \(b\) with \(b^\ast\) may be
-planar in one embedding.  Contracting \(a\) with \(b^\ast\) and \(b\)
-with \(a^\ast\) requires a crossing unless the tensors are embedded
-differently or explicit braids have been inserted.
+For example, let \(R\) have two outputs \((a,b)\) matching the two inputs
+of \(L\). Place \(R\) above \(L\). Straight wires join equal space
+values in order and give \(\texttt{contract}(L,R)=LR\). In all-out
+notation the inputs of \(L\) contribute dual objects. Exchanging the two
+wires in this drawing requires an explicit crossing.
 
 The individual tensors only know their local boundary orders.  The
 network or contraction planner must decide whether the pairings are
@@ -293,9 +299,10 @@ to produce numerically shaped data.
 
 \subsection{Dual Compatibility Invariant}
 
-A contraction can only pair compatible dual spaces.  In the simplest
-case this means \(V\) with \(V^\ast\).  With symmetries it also means
-compatible charge sectors, degeneracies, and orientations.
+In an all-out diagram, an evaluation pairs \(V\) with \(V^*\).
+At a composition seam the input has already changed orientation in that
+diagram. The stored input and output space values must therefore match
+directly, including explicit duality, sector dimensions and labels.
 
 Equal total dimension is not sufficient.  Equal label string is not
 sufficient.
@@ -397,9 +404,9 @@ For an SVD of
 \]
 the decomposition
 \[
-  A = U S V
+  A = U S V^{\dagger}
 \]
-creates an intermediate space \(B\).  The singular-value object \(S\)
+creates an intermediate space \(B\), with \(U:B\to Y\) and \(V^{\dagger}:X\to B\).  The singular-value object \(S\)
 is an endomorphism of \(B\):
 \[
   S : B \to B.
@@ -431,7 +438,7 @@ Operation & Dense interpretation & General categorical interpretation \\
 \midrule
 \texttt{relabel} & rename a leg space & compatibility metadata only \\
 \texttt{permute} & reorder axes & may require braid or recoupling \\
-\texttt{transpose} & swap matrix axes & cyclic/domain-codomain move, if valid \\
+\texttt{transpose} & swap matrix axes & rotate the diagram by \(180^\circ\) \\
 \texttt{reshape} & reinterpret shape & usually not meaningful for spaces \\
 \texttt{contract} & sum over axes & compose compatible morphisms \\
 \texttt{trace} & sum diagonal & categorical trace may need twist/sign \\
@@ -449,8 +456,9 @@ At least four operations should be distinct:
   \item[\texttt{relabel}] Change semantic leg labels only.
   \item[\texttt{repartition}] Move the domain/codomain boundary without
         changing the cyclic order, when categorically valid.
-  \item[\texttt{transpose}] Perform a cyclic reorder that introduces no
-        crossing.
+  \item[\texttt{transpose}] Rotate the diagram by \(180^\circ\). The adjoint instead
+        reflects across a horizontal line, reverses the wire arrows, and
+        conjugates the coefficients.
   \item[\texttt{braid}] Exchange adjacent strands using an \(R\)-move.
 \end{description}
 
@@ -496,8 +504,11 @@ TensorKit distinguishes several index manipulations:
         crossings and needs information about over/under order.
   \item[\texttt{permute}] A restricted operation for sector types with
         symmetric braiding, where over/under crossings are equivalent.
-  \item[\texttt{transpose}] Cyclic permutations that do not introduce
-        crossings.
+  \item[\texttt{transpose}] With an explicit output/input index pair, the
+        operation can perform a cyclic rearrangement such as a left-end bend.
+        Plain \texttt{transpose(t)} rotates the diagram by \(180^\circ\).
+        The background of \href{https://github.com/Uni20-dev/uni20/issues/348}{issue 348}
+        uses the older cyclic-reordering terminology.
   \item[\texttt{repartition}] Moving the boundary between domain and
         codomain without arbitrary reordering.
 \end{description}
@@ -544,8 +555,8 @@ b0   = BlockSpace(SU2, [(j(0), 1)], "bond-0")
 b1   = BlockSpace(SU2, [(j(0), 1), (j(1), 1)], "bond-1")
 
 A = Tensor(
-    codomain=[b1],
-    domain=[b0, phys],
+    codomain=[b0, phys],
+    domain=[b1],
     fusion_tree=...
 )
 \end{verbatim}
@@ -557,8 +568,12 @@ diagnostics and compatibility checks.
 \subsection{Contraction by Explicit Legs}
 
 \begin{verbatim}
-C = contract(A, B, pairs=[(A.codomain[0], B.domain[0])])
+C = contract(L, R, pairs=[(L.domain[-1], R.codomain[0])])
 \end{verbatim}
+
+Here \(R\) is above and to the right of \(L\). For a group of \(k\) pairs,
+match the last \(k\) inputs of \(L\) with the first \(k\) outputs of \(R\).
+On each side of the result the free legs of \(L\) precede the free legs of \(R\).
 
 This operation checks:
 
@@ -574,19 +589,20 @@ This operation checks:
 
 \begin{verbatim}
 N = PlanarNetwork()
-N.add_tensor("A", A)
-N.add_tensor("B", B)
-N.connect(("A", 0), ("B", 1))
+N.add_tensor("L", L)  # L[v; a,x]
+N.add_tensor("R", R)  # R[x,f; w]
+N.connect(("L", 2), ("R", 0))
 
 plan = N.compile(boundary=[...])
 C = plan.evaluate()
 \end{verbatim}
 
-If a crossing is needed, compilation fails unless it is present in the
-diagram or explicitly authorized:
+The joined network has two adjacent free outputs, \(v\) and \(f\), in
+that order on the lower boundary. To request the opposite order, draw a
+crossing on those two free strands before compiling:
 
 \begin{verbatim}
-N.braid(("A", 1), ("B", 0), over=True)
+N.braid(("L", 0), ("R", 1), over=True)  # v crosses over f
 \end{verbatim}
 
 \subsection{Einsum-Like Syntax as a Front End}
@@ -594,7 +610,7 @@ N.braid(("A", 1), ("B", 0), over=True)
 An einsum-like expression can still exist:
 
 \begin{verbatim}
-C = einsum("lir,rjs->lijs", A, B)
+C = einsum("vax,xfw->vfaw", L, R)  # C[v,f; a,w]
 \end{verbatim}
 
 but this should be a notation parser.  It should produce a contraction
@@ -646,7 +662,7 @@ same extent but different labels:
 \[
   V = \mathbb{C}^{32}, \qquad W = \mathbb{C}^{32}.
 \]
-Contraction of \(V\) with \(W^\ast\) should fail unless an explicit
+Composition of an input \(V\) with an output \(W\) should fail unless an explicit
 isomorphism is supplied.  This catches many MPS bond-index mistakes
 that dense tensor libraries silently allow.
 
@@ -654,7 +670,7 @@ that dense tensor libraries silently allow.
 
 SVD should create a new bond space \(B\).  The singular-value object
 should be an endomorphism \(B \to B\).  Tests should verify that the
-two sides of \(S\) carry equal bond-space values and that \(U S V\)
+two sides of \(S\) carry equal bond-space values and that \(U S V^{\dagger}\)
 reconstructs the original tensor with the expected boundary.
 
 \subsection{Relabel Compatibility Tests}
@@ -703,7 +719,7 @@ but it should not preserve unsafe semantics.
         perform a permutation, braid, recoupling, or structural
         conversion.
   \item Rowrank-style positional decomposition should be replaced by
-        explicit left/right leg groups.
+        an ordered codomain (output rows) and domain (input columns).
   \item Block access should be expert-level and described as reduced
         basis access, not ordinary ndarray slicing.
 \end{itemize}

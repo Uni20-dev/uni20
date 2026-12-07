@@ -45,7 +45,10 @@ space, with the operator irrep as a second domain factor:
 ket_space tensor operator_irrep -> bra_space
 ```
 
-but the prototype used a dedicated class rather than a generic tensor
+The target [BlockTensor index order](../symmetry/conventions.md) for this map
+is `(bra, ket, operator irrep)`. A fixed operator irrep adds no key coordinate.
+
+The prototype used a dedicated class rather than a generic tensor
 instantiation. This follows the independent concrete-space/`Dual<S>` and
 `Domain`/`Codomain` model in
 [Spaces, Duals, and Tensor Morphisms](../symmetry/spaces_duals_and_morphisms.md);

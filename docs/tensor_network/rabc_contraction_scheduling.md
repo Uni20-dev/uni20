@@ -40,6 +40,12 @@ Y_bc = B_b * transpose(C_c)
 R_r += f_rabc * A_a * Y_bc
 ```
 
+The DMRG caller binds `A = E_left` and `C = E_right` in both the current
+layout and the [codomain-first convention](../symmetry/conventions.md).
+A center block has left-bond rows and right-bond columns. Both environment
+blocks have bra rows and ket columns, so a term is `E_left * B * transpose(E_right)`.
+The right transpose contracts the ket column and preserves the complex coefficient.
+
 Every `Y_bc` is formed once per application. For a fixed effective Hamiltonian,
 `prepare_rabc_contract` validates the block structures, derives the grouping
 and output order, and allocates every intermediate before the Krylov loop.
@@ -69,8 +75,7 @@ where:
 - `B` is the input two-site center vector.
 - `R` is the output two-site center vector.
 - `B` and `R` have the same block spaces and the same block layout.
-- `A` is the left environment.
-- `C` is the right environment.
+- In the TensorContraction bridge described below, `A` is the left environment and `C` is the right environment.
 
 The important scheduling problem is not only the local matrix multiply order.
 It is deciding where each block lives, which intermediates are worth

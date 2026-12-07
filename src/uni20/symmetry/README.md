@@ -4,6 +4,9 @@ This directory contains quantum-number and block-sparse symmetry infrastructure.
 These types define which sectors and blocks exist; losing this metadata changes
 the mathematical problem and is treated as a correctness bug.
 
+The [boundary convention](../../../docs/symmetry/conventions.md) specifies the target
+type, key and dense-axis order for the core migration.
+
 ## Contents
 
 - `qnum.hpp`: quantum-number value types.
@@ -41,7 +44,7 @@ the mathematical problem and is treated as a correctness bug.
 - `block_tensor_svd.hpp`: staged host block SVD with globally selected
   charge-labelled states and repeatable factor/null-space materialization.
 - `block_tensor_contract.hpp`: returning and fixed-output adjacent pairwise
-  sparse contraction over exact codomain/domain space values.
+  sparse contraction over exactly equal boundary spaces.
 - `symmetry.hpp`, `symmetryimpl.hpp`, `symmetryfactor.hpp`: symmetry
   declarations, implementations, and factor helpers.
 - `u1.hpp`: U(1) symmetry support.
