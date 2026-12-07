@@ -20,13 +20,17 @@ using presentation::table_alignment;
 
 [[nodiscard]] std::FILE* file_for_stream(stream destination) { return destination == stream::out ? stdout : stderr; }
 
+void use_destination_width(presentation::output_policy& policy)
+{
+  if (policy.wrap_width) return;
+  if (auto const columns = terminal::columns(policy.output_stream); columns > 0)
+    policy.wrap_width = static_cast<std::size_t>(columns);
+}
+
 [[nodiscard]] presentation::output_policy display_policy(std::FILE* file)
 {
   auto policy = presentation::terminal_policy(file);
-  if (auto const columns = terminal::columns(file); columns > 0)
-  {
-    policy.wrap_width = static_cast<std::size_t>(columns);
-  }
+  use_destination_width(policy);
   return policy;
 }
 
@@ -78,11 +82,6 @@ void emit_preformatted(presentation::styled_text text, stream destination, bool 
 [[nodiscard]] std::string spaces(std::size_t count) { return std::string(count, ' '); }
 
 [[nodiscard]] std::string repeat(char value, std::size_t count) { return std::string(count, value); }
-
-[[nodiscard]] std::size_t effective_wrap_width(presentation::output_policy const& policy)
-{
-  return policy.wrap_width.value_or(static_cast<std::size_t>(terminal::columns(policy.output_stream)));
-}
 
 [[nodiscard]] table_alignment default_column_alignment(column_format const& cell_format)
 {
@@ -264,8 +263,8 @@ struct wrapped_cell_line
 [[nodiscard]] std::vector<wrapped_cell_line> wrap_streaming_cell(formatted_cell const& cell, std::size_t width,
                                                                  presentation::output_policy const& policy)
 {
-  auto const raw_lines = cell.keep_together ? std::vector<presentation::styled_text>{cell.text}
-                                           : wrap_cell(cell.text, width, policy);
+  auto const raw_lines =
+      cell.keep_together ? std::vector<presentation::styled_text>{cell.text} : wrap_cell(cell.text, width, policy);
   std::vector<wrapped_cell_line> lines;
   lines.reserve(raw_lines.size());
   lines.push_back(wrapped_cell_line{.text = raw_lines.front(),
@@ -499,9 +498,9 @@ void streaming_table::resolve_widths()
     throw std::logic_error("display streaming table requires at least one column");
   }
 
-  auto const table_width = effective_wrap_width(policy_);
+  auto const table_width = policy_.wrap_width;
   auto const separator_width = columns_.size() > 1 ? (columns_.size() - 1) * 2 : 0;
-  if (table_width <= separator_width)
+  if (table_width && *table_width <= separator_width)
   {
     vertical_fallback_ = true;
     return;
@@ -541,7 +540,8 @@ void streaming_table::resolve_widths()
     }
   }
 
-  if (fixed_total + fit_total + share_minimum_total + separator_width > table_width)
+  if (!table_width) return;
+  if (fixed_total + fit_total + share_minimum_total + separator_width > *table_width)
   {
     vertical_fallback_ = true;
     return;
@@ -549,7 +549,7 @@ void streaming_table::resolve_widths()
 
   if (share_weight_total == 0) return;
 
-  auto remaining = table_width - separator_width - fixed_total - fit_total - share_minimum_total;
+  auto remaining = *table_width - separator_width - fixed_total - fit_total - share_minimum_total;
   std::size_t distributed = 0;
   std::size_t last_share = columns_.size();
   for (std::size_t i = 0; i != columns_.size(); ++i)
@@ -568,7 +568,15 @@ void streaming_table::expand_fit_columns(std::vector<formatted_cell> const& cell
   if (vertical_fallback_) return;
 
   auto const separator_width = columns_.size() > 1 ? (columns_.size() - 1) * 2 : 0;
-  auto const table_width = effective_wrap_width(policy_);
+  if (!policy_.wrap_width)
+  {
+    // With no width budget, both fit and shared columns grow to the data seen so far.
+    for (std::size_t i = 0; i < cells.size(); ++i)
+      if (columns_[i].width.mode != column_width_mode::fixed)
+        widths_[i] = std::max(widths_[i], presentation::display_width(cells[i].text, policy_));
+    return;
+  }
+  auto const table_width = *policy_.wrap_width;
 
   auto used_width = [&]() {
     std::size_t total = separator_width;
@@ -663,11 +671,14 @@ void streaming_table::emit_rows(std::vector<formatted_cell> const& cells, std::s
     {
       presentation::styled_text title;
       title.append(title_, terminal::TerminalStyle(std::string_view("Cyan;Bold")));
-      for (auto const& line :
-           wrap_streaming_cell(formatted_cell{.text = std::move(title)}, effective_wrap_width(policy_), policy_))
+      if (policy_.wrap_width)
       {
-        text.append(line.text).append("\n");
+        for (auto const& line :
+             wrap_streaming_cell(formatted_cell{.text = std::move(title)}, *policy_.wrap_width, policy_))
+          text.append(line.text).append("\n");
       }
+      else
+        text.append(title).append("\n");
     }
     if (!vertical_fallback_)
     {
@@ -717,14 +728,18 @@ void streaming_table::emit_rows(std::vector<formatted_cell> const& cells, std::s
     for (auto const& column : columns_)
       key_width = std::max(key_width, presentation::display_width(column.heading, policy_));
 
-    auto const table_width = effective_wrap_width(policy_);
+    auto const table_width = policy_.wrap_width.value_or(0);
     auto const marker_width = presentation::display_width(continuation_marker(), policy_);
     auto const value_width =
         table_width > key_width + marker_width + 1 ? table_width - key_width - marker_width - 1 : std::size_t{1};
     for (std::size_t i = 0; i != columns_.size(); ++i)
     {
-      auto const wrapped = cells[i].keep_together ? std::vector<presentation::styled_text>{cells[i].text}
-                                                 : wrap_cell(cells[i].text, value_width, policy_);
+      auto const wrapped =
+          cells[i].keep_together
+              ? std::vector<presentation::styled_text>{cells[i].text}
+              : wrap_cell(cells[i].text,
+                          policy_.wrap_width ? value_width : presentation::display_width(cells[i].text, policy_),
+                          policy_);
       text.append(presentation::pad_right(columns_[i].heading + ":", key_width + 1, policy_),
                   terminal::TerminalStyle(std::string_view("LightGray;Bold")))
           .append(" ")
@@ -800,6 +815,7 @@ streaming_table& streaming_table::output(sink destination, presentation::output_
 {
   this->ensure_can_change_schema();
   output_ = std::move(destination);
+  use_destination_width(policy);
   policy_ = std::move(policy);
   return *this;
 }

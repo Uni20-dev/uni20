@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "data_table.hpp"
+#include "json.hpp"
 
 namespace uni20::presentation
 {
@@ -31,9 +32,6 @@ struct json_output
       return *this;
     }
 };
-
-// Validates UTF-8 and escapes JSON syntax/control bytes without changing numerical text.
-void write_json_string(std::ostream& out, std::string_view value);
 
 template <typename T> void write_json_value(json_output& out, T const& value)
 {

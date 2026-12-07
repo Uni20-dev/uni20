@@ -10,7 +10,10 @@ add_library(uni20_linalg STATIC
 if(NOT UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
   add_library(uni20_dispatch_profile_startup OBJECT dispatch_profile_startup.cpp)
   set_target_properties(uni20_dispatch_profile_startup PROPERTIES POSITION_INDEPENDENT_CODE ON)
-  target_link_libraries(uni20_linalg INTERFACE $<TARGET_OBJECTS:uni20_dispatch_profile_startup>)
+  target_link_libraries(uni20_linalg INTERFACE
+      uni20_dispatch_profile_startup
+      $<TARGET_OBJECTS:uni20_dispatch_profile_startup>
+  )
 endif()
 
 if(UNI20_HAS_EXACT_OMATCOPY)

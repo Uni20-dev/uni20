@@ -3,6 +3,8 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
+import selectors
+import signal
 import subprocess
 import sys
 import tempfile
@@ -11,7 +13,7 @@ probe = Path(sys.argv[1]).resolve()
 diagnostics, stacktrace = (arg == "1" for arg in sys.argv[2:])
 
 
-def run(mode=None, output=None, *args, stdout=subprocess.PIPE):
+def run(mode=None, output=None, *args, stdout=subprocess.PIPE, expected=b"2\n"):
     env = os.environ.copy()
     env.pop("UNI20_DISPATCH_PROFILE", None)
     env.pop("UNI20_DISPATCH_PROFILE_OUTPUT", None)
@@ -22,7 +24,7 @@ def run(mode=None, output=None, *args, stdout=subprocess.PIPE):
     result = subprocess.run([probe, *args], env=env, stdout=stdout, stderr=subprocess.PIPE, timeout=30)
     assert result.returncode == 0, result.stderr
     if stdout == subprocess.PIPE:
-        assert result.stdout == b"2\n", result.stdout
+        assert result.stdout == expected, result.stdout
     return result.stderr.decode()
 
 
@@ -37,6 +39,20 @@ def report_tables(path):
     return tables
 
 
+def check_stack_definitions(events):
+    seen = set()
+    for event in events:
+        assert event["caller"]
+        stack_id = event["stack_id"]
+        if stack_id is None or stack_id in seen:
+            assert "stack" not in event
+        else:
+            assert type(stack_id) is int and stack_id > 0
+            frames = event["stack"]
+            assert frames and all(f.keys() == {"function", "file", "line"} for f in frames)
+            seen.add(stack_id)
+
+
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory) / "profile.json"
     dest = f"named-json:{path}"
@@ -47,6 +63,8 @@ with tempfile.TemporaryDirectory() as directory:
     if not diagnostics:
         message = run("counts", dest)
         assert "UNI20_DISPATCH_PROFILE" in message, message
+        assert not path.exists()
+        assert "UNI20_DISPATCH_PROFILE" in run("counts", f"jsonl:{path}")
         assert not path.exists()
         sys.exit(0)
 
@@ -69,6 +87,49 @@ with tempfile.TemporaryDirectory() as directory:
     path.unlink()
 
     assert "outer" in run("counts")
+    # The parent can read every completed walk while the child is still running.
+    log = Path(directory) / "events.jsonl"
+    live = f"jsonl:{log}"
+    for mode in (("counts", "stack") if stacktrace else ("counts",)):
+        log.unlink(missing_ok=True)
+        env = dict(os.environ, UNI20_DISPATCH_PROFILE=mode, UNI20_DISPATCH_PROFILE_OUTPUT=live)
+        with subprocess.Popen([probe, "--wait-after-dispatch"], env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                with selectors.DefaultSelector() as ready:
+                    ready.register(child.stdout, selectors.EVENT_READ)
+                    assert ready.select(30), "timed out waiting for dispatch"
+                assert child.stdout.readline() == b"ready\n"
+                before_kill = log.read_bytes()
+                assert before_kill.endswith(b"\n")
+                events = [json.loads(line) for line in before_kill.splitlines()]
+                assert [e["path"] for e in events] == ["outer -> leaf", "outer"] * 2 + ["leaf"] * 33
+                assert [e["backend"] for e in events] == ["probe"] * 4 + ["<none>"] + ["probe"] * 32
+                if mode == "stack":
+                    check_stack_definitions(events)
+                    repeated = [e["stack_id"] for e in events[-32:] if e["stack_id"] is not None]
+                    if repeated:
+                        assert len(set(repeated)) < len(repeated), repeated
+                else:
+                    assert all(not {"caller", "stack_id", "stack"}.intersection(e) for e in events), events
+            finally:
+                child.kill()
+                child.wait(timeout=10)
+            assert child.returncode == -signal.SIGKILL, child.returncode
+        assert log.read_bytes() == before_kill
+        assert "UNI20_DISPATCH_PROFILE" in run("counts", live)
+        assert log.read_bytes() == before_kill
+
+    # A write failure must not replay the partial record at the next event or at close.
+    limited = Path(directory) / "limited.jsonl"
+    for mode in (("counts", "caller", "stack") if stacktrace else ("counts",)):
+        message = run(mode, f"jsonl:{limited}", "--short-write", limited, expected=b"")
+        assert message.count("could not record dispatch") == 1, message
+        first, tail = limited.read_bytes().split(b"\n", 1)
+        assert json.loads(first)["operation"] == "leaf"
+        assert tail == b"{", tail
+        limited.unlink()
+
     for mode in ("counts", "caller", "stack"):
         message = run(mode, dest)
         if mode != "counts" and not stacktrace:
@@ -94,7 +155,55 @@ with tempfile.TemporaryDirectory() as directory:
             referenced = {row["stack_id"] for row in dispatches if row["stack_id"] is not None}
             assert referenced == {frame["stack_id"] for frame in frames}
             for stack_id in referenced:
-                indices = sorted(int(frame["frame"]) for frame in frames if frame["stack_id"] == stack_id)
+                stack = [frame for frame in frames if frame["stack_id"] == stack_id]
+                indices = [int(frame["frame"]) for frame in stack]
                 assert indices == list(range(len(indices))), (stack_id, indices)
+                assert "dispatch_diagnostics::detail::record_profile(" not in stack[0]["function"], stack[0]
+                assert "dispatch_diagnostics::detail::emit(" not in stack[0]["function"], stack[0]
         else:
             assert "stacks" not in tables, tables.keys()
+
+    if stacktrace:
+        # An invalid first event must leave the stack definition available to the next valid one.
+        log.unlink()
+        message = run("stack", live, "--stack-labels", b"\xff", "first", "second", expected=b"")
+        assert "invalid UTF-8" in message, message
+        surviving = [json.loads(line) for line in log.read_bytes().splitlines()]
+        assert [event["path"] for event in surviving] == ["first", "second"]
+        check_stack_definitions(surviving)
+
+        assert not run("stack", dest, "--public-contraction", expected=b"")
+        tables = report_tables(path)
+        path.unlink()
+        row, = tables["dispatches"]
+        assert (row["operation"], row["backend"], int(row["calls"])) == ("contract", "cpu_reference", 1), row
+        # Exercise the attribution on platforms where the native unwinder resolves this
+        # application frame. A stripped binary can legitimately provide no symbol for it.
+        site = "evaluate_profile_contraction"
+        frames = tables["stacks"]
+        if any(frame["function"].removeprefix("(anonymous namespace)::") in (site, site + "()")
+               for frame in frames):
+            assert site in row["caller"], row
+        elif any(frame["function"] == "main" for frame in frames):
+            # In optimized builds the unwinder may only retain main's call to the fixture.
+            assert row["caller"] == "main" or "dispatch_profile_probe.cpp:" in row["caller"], row
+        assert not run("caller", dest, "--public-contraction", expected=b"")
+        caller_row, = report_tables(path)["dispatches"]
+        assert row["caller"] == caller_row["caller"], (row, caller_row)
+
+        for mode in ("caller", "stack"):
+            log.unlink()
+            assert not run(mode, live, "--public-contraction", expected=b"")
+            event, = [json.loads(line) for line in log.read_text().splitlines()]
+            assert event["caller"] == row["caller"], event
+            assert event["operation"] == "contract" and event["backend"] == "cpu_reference", event
+            if mode == "stack":
+                live_frames = event["stack"] if event["stack_id"] is not None else []
+                assert all(frame.keys() == {"function", "file", "line"} for frame in live_frames)
+                for marker in (site, "main"):
+                    if any(marker in frame["function"] for frame in frames):
+                        assert any(marker in frame["function"] for frame in live_frames), live_frames
+                if live_frames:
+                    assert "dispatch_diagnostics::detail::record_profile(" not in live_frames[0]["function"]
+            else:
+                assert not {"stack_id", "stack"}.intersection(event), event

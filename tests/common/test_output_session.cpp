@@ -1,6 +1,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <sstream>
+#include <uni20/common/json.hpp>
 #include <uni20/common/output_session.hpp>
 #include <unistd.h>
 
@@ -63,6 +64,34 @@ struct directory
     }
 };
 } // namespace
+
+TEST(JsonLines, PublishesCompleteRecordsAndDiscardsEncodingFailures)
+{
+  directory temp;
+  auto const path = temp.path / "events.jsonl";
+  p::jsonl_writer log(path);
+  auto const emit_string = [](std::ostream& out) { p::write_json_string(out, "first\nsecond"); };
+  log.write_record(emit_string);
+  EXPECT_THROW((void)p::jsonl_writer{path}, std::system_error);
+  EXPECT_THROW(log.write_record([](std::ostream& out) {
+    out << "{";
+    throw std::runtime_error("failed encoding");
+  }), std::runtime_error);
+  EXPECT_THROW(log.write_record([](std::ostream& out) { out << " \t"; }), std::invalid_argument);
+  EXPECT_THROW(log.write_record([](std::ostream& out) { out << "{\n}"; }), std::invalid_argument);
+  EXPECT_THROW(log.write_record([](std::ostream& out) { out << "1\r2"; }), std::invalid_argument);
+  log.write_record([](std::ostream& out) { out << "null"; });
+
+  // A separate reader sees both complete lines before close.
+  std::ifstream reader(path);
+  std::ostringstream contents;
+  contents << reader.rdbuf();
+  EXPECT_EQ(contents.str(), "\"first\\u000asecond\"\nnull\n");
+  log.close();
+  EXPECT_FALSE(log.is_open());
+  EXPECT_NO_THROW(log.close());
+  EXPECT_THROW(log.write_record(emit_string), std::logic_error);
+}
 
 TEST(OutputSession, RetainedReplayProjectionAndStrictTsv)
 {

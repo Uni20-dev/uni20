@@ -34,12 +34,13 @@ int rows();
 int rows(std::FILE* stream);
 
 /// \brief Return the output terminal column count.
-/// \return `COLUMNS`, the detected terminal width, or `UNI20_FALLBACK_TERMINAL_WIDTH`.
+/// \return A positive width for a terminal or an explicit `COLUMNS` setting, otherwise zero.
 int columns();
 
 /// \brief Return the terminal column count associated with a C stream.
 /// \param stream Stream whose file descriptor should be queried.
-/// \return `COLUMNS`, the detected terminal width, or `UNI20_FALLBACK_TERMINAL_WIDTH`.
+/// \return A positive `COLUMNS` override, the terminal width (using the configured fallback if unknown),
+///         or zero for a redirected or null stream.
 int columns(std::FILE* stream);
 
 /// \brief Test whether a C output stream refers to a terminal.

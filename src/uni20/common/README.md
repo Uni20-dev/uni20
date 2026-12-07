@@ -17,6 +17,7 @@ or symmetry layers.
   when available.
 - `data_table.hpp`: owning typed result tables, checked insertion, deferred
   display formatting, report snapshots, CSV/TSV export and optional row retention.
+- `json.hpp`: JSON string escaping and a JSON Lines writer for live event logs.
 - `data_table_json.hpp`, `data_table_sinks.hpp`: typed JSON export and synchronous
   terminal/file adapters with replay, projection and explicit finalization.
 - `program.hpp`: parser-independent application identity, banners and help documents.

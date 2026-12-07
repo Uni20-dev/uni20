@@ -6,17 +6,21 @@
 
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
 #include "dispatch_diagnostics.hpp"
+#include <uni20/common/json.hpp>
 #include <uni20/common/output_session.hpp>
 
+#include <algorithm>
 #include <compare>
 #include <iostream>
 #include <map>
 #include <mutex>
 #include <set>
 #include <tuple>
+#include <vector>
 
 #if UNI20_HAS_STACKTRACE
 #include <stacktrace>
+#include <uni20/common/stacktrace_frame.hpp>
 #endif
 #endif
 
@@ -71,56 +75,14 @@ struct summary_row
 };
 
 #if UNI20_HAS_STACKTRACE
-// A demangled function can have a templated return type and parameters from
-// completely different namespaces. Classify the callable itself.
-std::string compact_name(std::string_view signature)
+bool profile_capture_frame(diagnostics::stacktrace_frame const& frame)
 {
-  std::string name;
-  std::size_t depth = 0;
-  for (std::size_t i = 0; i < signature.size(); ++i)
-  {
-    char const c = signature[i];
-    if (!depth && name.ends_with("operator") && signature.substr(i).starts_with("()"))
-    {
-      name += "()";
-      ++i;
-    }
-    else if (!depth && c == '<' && (name.ends_with("operator") || name.ends_with("operator<")))
-      name += c;
-    else if (c == '<')
-      ++depth;
-    else if (depth != 0)
-      depth -= (c == '>');
-    else if (c == ' ')
-      name.clear(); // Discard a return type.
-    else if (signature.substr(i).starts_with("(anonymous namespace)"))
-    {
-      name += "(anonymous namespace)";
-      i += std::string_view("(anonymous namespace)").size() - 1;
-    }
-    else if (signature.substr(i).starts_with("decltype(auto)"))
-      i += std::string_view("decltype(auto)").size() - 1;
-    else if (c == '(')
-      break;
-    else
-      name += c;
-  }
-  return name;
-}
-
-struct frame_info
-{
-    std::string function;
-    std::string file;
-    std::uint_least32_t line;
-};
-
-bool runtime_frame(std::string_view name, std::string_view file)
-{
-  if (name.starts_with("std::") || name.starts_with("__") || name == "_start") return true;
-  if (file.contains("/include/c++/") || file.contains("/sysdeps/")) return true;
-  return name.starts_with("uni20::linalg::dispatch_diagnostics::") || name.starts_with("uni20::async::") ||
-         name.starts_with("uni20::run_context::");
+  auto const name = diagnostics::stacktrace_function_name(frame.function);
+  return frame.file.ends_with("/uni20/linalg/dispatch_profile.cpp") ||
+         frame.file.ends_with("/uni20/linalg/dispatch_diagnostics.cpp") ||
+         name.starts_with("uni20::linalg::dispatch_diagnostics::") ||
+         (name.starts_with("std::") && name.ends_with("::basic_stacktrace::current")) ||
+         (name == "current" && frame.file.ends_with("/stacktrace"));
 }
 
 // Retain the nearest operation wrapper as a fallback if unwinding stops before
@@ -130,30 +92,102 @@ bool operation_frame(std::string_view name, std::string_view file)
   auto const scope = name.rfind("::");
   auto const function = scope == name.npos ? name : name.substr(scope + 2);
   if (function == "try_kernel" || function == "try_make_kernel_task") return true;
-  if (name.starts_with("uni20::linalg::detail::") || name.starts_with("uni20::detail::")) return true;
+  if (name.starts_with("uni20::linalg::detail::") || name.starts_with("uni20::detail::") ||
+      name.starts_with("uni20::performance::"))
+    return true;
   if (!file.empty())
     return file.contains("/uni20/linalg/ops/") || file.contains("/uni20/linalg/backends/") ||
-           file.contains("/uni20/linalg/dispatch.hpp") || file.contains("/uni20/linalg/async/") ||
+           file.contains("/uni20/linalg/detail/") || file.ends_with("/uni20/linalg/precision.hpp") ||
+           file.ends_with("/uni20/linalg/dispatch.hpp") ||
+           file.ends_with("/uni20/common/performance_measurements.hpp") || file.contains("/uni20/linalg/async/") ||
            file.contains("/uni20/tensor/") || file.contains("/uni20/symmetry/block_tensor");
   // Without line information, these namespaces contain the public operation front ends.
   return name.starts_with("uni20::linalg::") || (name.starts_with("uni20::") && !name.substr(7).contains("::"));
 }
 
-template <class Resolve> std::string caller_site(trace_type const& trace, Resolve& resolve)
+struct frame_cache
+{
+    std::map<std::stacktrace_entry, diagnostics::stacktrace_frame> frames{};
+
+    diagnostics::stacktrace_frame const& operator()(std::stacktrace_entry const& entry)
+    {
+      auto [it, inserted] = frames.try_emplace(entry);
+      if (inserted) it->second = {entry.description(), entry.source_file(), entry.source_line()};
+      return it->second;
+    }
+};
+
+auto reported_frames(trace_type const& trace, frame_cache& resolve)
+{
+  auto first =
+      std::ranges::find_if_not(trace, [&](auto const& entry) { return profile_capture_frame(resolve(entry)); });
+  return std::ranges::subrange(first, trace.end());
+}
+
+struct stack_entry
+{
+    std::size_t id;
+    bool logged = false;
+};
+using stack_table = std::map<std::vector<std::stacktrace_entry>, stack_entry>;
+
+stack_table::value_type* intern_stack(stack_table& stacks, trace_type const& trace, frame_cache& resolve)
+{
+  auto const frames = reported_frames(trace, resolve);
+  if (frames.empty()) return nullptr;
+  auto const entry = stacks.try_emplace(std::vector(frames.begin(), frames.end()), stacks.size() + 1).first;
+  return &*entry;
+}
+
+void write_stack_fields(std::ostream& record, stack_table::value_type const* stack, frame_cache& resolve)
+{
+  if (!stack)
+  {
+    record << ",\"stack_id\":null";
+    return;
+  }
+  record << ",\"stack_id\":" << stack->second.id;
+  if (stack->second.logged) return;
+
+  record << ",\"stack\":[";
+  bool first = true;
+  for (auto const& entry : stack->first)
+  {
+    if (!std::exchange(first, false)) record << ',';
+    auto const& frame = resolve(entry);
+    record << "{\"function\":";
+    presentation::write_json_string(record, frame.function);
+    record << ",\"file\":";
+    presentation::write_json_string(record, frame.file);
+    record << fmt::format(",\"line\":{}}}", frame.line);
+  }
+  record << ']';
+}
+
+std::string caller_site(trace_type const& trace, frame_cache& resolve)
 {
   std::string fallback;
   for (auto const& entry : trace)
   {
     auto const& frame = resolve(entry);
-    auto name = compact_name(frame.function);
-    if (runtime_frame(name, frame.file)) continue;
-    bool const operation = operation_frame(name, frame.file);
-    if (!frame.file.empty() && frame.line)
-      name = name.empty() ? fmt::format("{}:{}", frame.file, frame.line)
-                          : fmt::format("{} ({}:{})", name, frame.file, frame.line);
-    if (name.empty()) continue;
-    if (!operation) return name;
-    if (fallback.empty()) fallback = std::move(name);
+    auto name = diagnostics::stacktrace_function_name(frame.function);
+    // Frames beyond a task resume can belong to a worker or an unrelated waiting application.
+    if (diagnostics::is_stacktrace_execution_boundary(name, frame.file)) break;
+    if (!diagnostics::is_stacktrace_runtime_frame(name, frame.file))
+    {
+      bool const operation = operation_frame(name, frame.file);
+      if (!frame.file.empty() && frame.line)
+        name = name.empty() ? fmt::format("{}:{}", frame.file, frame.line)
+                            : fmt::format("{} ({}:{})", name, frame.file, frame.line);
+      if (!name.empty())
+      {
+        if (!operation) return name;
+        if (fallback.empty()) fallback = std::move(name);
+      }
+    }
+    // An application coroutine may identify its own caller site above. Its caller on this
+    // native stack is the resumer, even when inlining removes every scheduler frame.
+    if (diagnostics::is_stacktrace_coroutine_body(frame.function)) break;
   }
   return fallback.empty() ? "<unknown>" : fallback;
 }
@@ -171,6 +205,11 @@ struct collector
 {
     mode level;
     output_session output;
+    std::optional<presentation::jsonl_writer> log{};
+#if UNI20_HAS_STACKTRACE
+    frame_cache resolve{};
+    stack_table stacks{};
+#endif
     std::map<sampled_dispatch, dispatch_counts> samples{};
 #if UNI20_DEBUG_DAG
     std::set<std::tuple<std::size_t, TaskRegistryGraphRole, std::uint64_t>> task_values{};
@@ -180,17 +219,56 @@ struct collector
 constinit std::mutex profile_mutex;
 constinit collector* active = nullptr; // Owned until finish_profile detaches it under profile_mutex.
 
+void write_event(collector& state, event const& diagnostic, std::string_view path, trace_type const& trace)
+{
+#if UNI20_HAS_STACKTRACE
+  auto* stack = state.level == mode::stack ? intern_stack(state.stacks, trace, state.resolve) : nullptr;
+#endif
+  state.log->write_record([&](std::ostream& record) {
+    record << "{\"path\":";
+    presentation::write_json_string(record, path);
+    record << ",\"operation\":";
+    presentation::write_json_string(record, diagnostic.operation);
+    record << ",\"backend\":";
+    presentation::write_json_string(record, diagnostic.selected_backend().value_or("<none>"));
+#if UNI20_HAS_STACKTRACE
+    if (state.level != mode::counts)
+    {
+      record << ",\"caller\":";
+      presentation::write_json_string(record, caller_site(trace, state.resolve));
+      if (state.level == mode::stack) write_stack_fields(record, stack, state.resolve);
+    }
+#else
+    (void)trace;
+#endif
+#if UNI20_DEBUG_DAG
+    if (diagnostic.task)
+    {
+      auto const& task = *diagnostic.task;
+      record << fmt::format(",\"task_id\":\"{}\",\"read_node_ids\":[", task.task_id);
+      auto write_ids = [&](auto const& ids) {
+        for (std::size_t i = 0; i < ids.size(); ++i)
+          record << fmt::format("{}\"{}\"", i ? "," : "", ids[i]);
+        record << ']';
+      };
+      write_ids(task.read_node_ids);
+      record << ",\"write_node_ids\":[";
+      write_ids(task.write_node_ids);
+    }
+#endif
+    record << '}';
+  });
+#if UNI20_HAS_STACKTRACE
+  // A later event may omit the frames only after their defining line has been written.
+  if (stack) stack->second.logged = true;
+#endif
+}
+
 void write_report(collector& state)
 {
   std::map<summary_row, dispatch_counts> rows;
 #if UNI20_HAS_STACKTRACE
-  std::map<trace_type, std::size_t> stacks;
-  std::map<std::stacktrace_entry, frame_info> frames;
-  auto resolve = [&](std::stacktrace_entry const& entry) -> frame_info const& {
-    auto [it, inserted] = frames.try_emplace(entry);
-    if (inserted) it->second = {entry.description(), entry.source_file(), entry.source_line()};
-    return it->second;
-  };
+  auto& resolve = state.resolve;
 #endif
   for (auto const& [sample, count] : state.samples)
   {
@@ -199,8 +277,10 @@ void write_report(collector& state)
     if (state.level != mode::counts)
     {
       row.caller = caller_site(sample.trace, resolve);
-      if (state.level == mode::stack && !sample.trace.empty())
-        row.stack_id = stacks.try_emplace(sample.trace, stacks.size() + 1).first->second;
+      if (state.level == mode::stack)
+      {
+        if (auto* stack = intern_stack(state.stacks, sample.trace, resolve)) row.stack_id = stack->second.id;
+      }
     }
 #endif
     auto& total = rows[std::move(row)];
@@ -250,11 +330,11 @@ void write_report(collector& state)
         data_column<std::size_t>("stack_id"), data_column<std::size_t>("frame"), data_column<std::string>("function"),
         data_column<std::string>("file"), data_column<std::uint_least32_t>("line"));
     state.output.attach(table, "stacks");
-    for (auto const& [trace, id] : stacks)
+    for (auto const& [trace, stack] : state.stacks)
       for (std::size_t i = 0; i < trace.size(); ++i)
       {
         auto const& frame = resolve(trace[i]);
-        table.append(id, i, frame.function, frame.file, frame.line);
+        table.append(stack.id, i, frame.function, frame.file, frame.line);
       }
     table.finish();
   }
@@ -317,7 +397,10 @@ void finish_profile() noexcept
   if (!completed) return;
   try
   {
-    write_report(*completed);
+    if (completed->log)
+      completed->log->close();
+    else
+      write_report(*completed);
   }
   catch (output_error const& error)
   {
@@ -344,7 +427,7 @@ bool start_profile(std::string_view requested)
 #if !UNI20_HAS_STACKTRACE
   if (level != mode::counts) throw std::invalid_argument("caller and stack require C++ stacktrace support");
 #endif
-  auto state = std::make_unique<collector>(collector{level, output_session{}});
+  auto state = std::make_unique<collector>(level, output_session{});
   auto const destination = environment("UNI20_DISPATCH_PROFILE_OUTPUT");
   if (destination.empty())
   {
@@ -357,13 +440,14 @@ bool start_profile(std::string_view requested)
     auto const separator = destination.find(':');
     auto const format = destination.substr(0, separator);
     if (separator == destination.npos || separator + 1 == destination.size() ||
-        (format != "terminal" && format != "named-json"))
-      throw std::invalid_argument("UNI20_DISPATCH_PROFILE_OUTPUT expects terminal:path or named-json:path");
-    state->output.file(std::string(destination.substr(separator + 1)),
-                       format == "terminal" ? output_format::terminal : output_format::named_json);
+        (format != "terminal" && format != "named-json" && format != "jsonl"))
+      throw std::invalid_argument("UNI20_DISPATCH_PROFILE_OUTPUT expects terminal:path, named-json:path or jsonl:path");
+    std::string const path(destination.substr(separator + 1));
+    if (format == "jsonl")
+      state->log.emplace(path);
+    else
+      state->output.file(path, format == "terminal" ? output_format::terminal : output_format::named_json);
   }
-  // Open the report only at exit. The application may create a scientific
-  // result at this same path during the run; exclusive creation then preserves it.
   if (std::atexit(finish_profile) != 0) throw std::runtime_error("could not register the profile report");
   std::lock_guard lock(profile_mutex);
   active = state.release();
@@ -405,11 +489,16 @@ void record_profile(event const& diagnostic, std::string_view dispatch_path) noe
   try
   {
     std::lock_guard lock(profile_mutex);
-    if (!active) return;
+    if (!active || (active->log && !active->log->is_open())) return;
     trace_type trace;
 #if UNI20_HAS_STACKTRACE
     if (active->level != mode::counts) trace = std::stacktrace::current();
 #endif
+    if (active->log)
+    {
+      write_event(*active, diagnostic, dispatch_path, trace);
+      return;
+    }
     auto& count = active->samples[{{std::string(dispatch_path), diagnostic.operation,
                                     std::string(diagnostic.selected_backend().value_or("<none>"))},
                                    std::move(trace)}];

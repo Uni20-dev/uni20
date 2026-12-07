@@ -4,6 +4,7 @@
 #include "task_activation.hpp"
 #endif
 #include "task_registry_presentation.hpp"
+#include "task_stacktrace.hpp"
 #include <uni20/common/display.hpp>
 #include <uni20/common/presentation.hpp>
 #include <uni20/config.hpp>
@@ -27,6 +28,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #if UNI20_HAS_STACKTRACE
 #include <stacktrace>
 #endif
@@ -129,7 +131,10 @@ bool has_provenance(GraphProvenance const& provenance) noexcept
 
 void append_label_provenance(std::string& label, std::string_view name, GraphProvenance const& provenance)
 {
-  if (!provenance.location.empty()) label += fmt::format("\n{}={}", name, provenance.location);
+  if (!provenance.location.empty())
+    label += fmt::format("\n{}_at={}", name, provenance.location);
+  else if (!provenance.function.empty())
+    label += fmt::format("\n{}_in={}", name, uni20::diagnostics::stacktrace_function_name(provenance.function));
 }
 
 void append_tooltip_provenance(std::string& tooltip, std::string_view name, GraphProvenance const& provenance)
@@ -406,40 +411,6 @@ DumpMode runtime_dump_mode() noexcept
 }
 
 #if UNI20_HAS_STACKTRACE
-bool contains_text(std::string_view text, std::string_view needle) noexcept
-{
-  return text.find(needle) != std::string_view::npos;
-}
-
-bool is_internal_source_file(std::string_view file) noexcept
-{
-  return contains_text(file, "/src/uni20/async/") || contains_text(file, "/src/uni20/common/") ||
-         contains_text(file, "/usr/include/") || contains_text(file, "/opt/gcc-") ||
-         contains_text(file, "/include/c++/");
-}
-
-bool is_internal_description(std::string_view description) noexcept
-{
-  constexpr std::string_view anonymous_namespace = "(anonymous namespace)::";
-  if (description.starts_with(anonymous_namespace)) description.remove_prefix(anonymous_namespace.size());
-
-  // Parameter types are user code, even when they are Uni20 buffers or standard-library types.
-  auto const parameter_list = description.find('(');
-  auto const callable = description.substr(0, parameter_list);
-  return contains_text(callable, "uni20::TaskRegistry") || contains_text(callable, "TaskRegistryImpl") ||
-         contains_text(callable, "TaskPromiseBase") || contains_text(callable, "AsyncTaskPromise") ||
-         contains_text(callable, "CudaTaskPromise") || contains_text(callable, "BasicTask") ||
-         contains_text(callable, "TaskAwaiter") || contains_text(callable, "TaskFactoryAwaiter") ||
-         contains_text(callable, "AllAwaiter") || contains_text(callable, "ReadBuffer<") ||
-         contains_text(callable, "WriteBuffer<") || contains_text(callable, "ReadMaybeAwaiter") ||
-         contains_text(callable, "ReadOrCancelAwaiter") || contains_text(callable, "StorageAwaiter") ||
-         contains_text(callable, "TakeAwaiter") || contains_text(callable, "OwningReadAwaiter") ||
-         contains_text(callable, "OwningWriteAwaiter") || contains_text(callable, "DebugScheduler::") ||
-         contains_text(callable, "TbbScheduler::") || contains_text(callable, "TbbNumaScheduler::") ||
-         contains_text(callable, "TbbCudaScheduler::") || contains_text(callable, "uni20::async::schedule") ||
-         contains_text(callable, "std::") || contains_text(callable, "__gnu_cxx::");
-}
-
 std::string shorten_source_file(std::string file)
 {
   for (std::string_view marker : {"/examples/", "/tests/", "/src/"})
@@ -450,74 +421,30 @@ std::string shorten_source_file(std::string file)
   return file;
 }
 
-std::optional<std::stacktrace_entry> source_frame(std::stacktrace const& trace, bool skip_internal,
-                                                  std::size_t skip_user_frames)
-{
-  for (auto const& frame : trace)
-  {
-    auto const file = frame.source_file();
-    if (file.empty() || frame.source_line() == 0) continue;
-    auto const description = frame.description();
-    if (skip_internal && (is_internal_source_file(file) || is_internal_description(description))) continue;
-    if (skip_user_frames > 0)
-    {
-      --skip_user_frames;
-      continue;
-    }
-    return frame;
-  }
-  return std::nullopt;
-}
-
-std::optional<std::stacktrace_entry> named_frame(std::stacktrace const& trace, bool skip_internal,
-                                                 std::size_t skip_user_frames)
-{
-  for (auto const& frame : trace)
-  {
-    auto const description = frame.description();
-    if (description.empty()) continue;
-    auto const file = frame.source_file();
-    if (skip_internal && (is_internal_source_file(file) || is_internal_description(description))) continue;
-    if (skip_user_frames > 0)
-    {
-      --skip_user_frames;
-      continue;
-    }
-    return frame;
-  }
-  return std::nullopt;
-}
-
-bool stacktrace_frame_enabled(std::stacktrace_entry const& frame, StacktraceOptions const& options)
-{
-  if (options.include_internal_frames) return true;
-  return !is_internal_source_file(frame.source_file()) && !is_internal_description(frame.description());
-}
-
-std::string format_stacktrace_frame(std::stacktrace_entry const& frame)
-{
-  if (frame.source_line() > 0)
-    return fmt::format("{} ({}:{})", frame.description(), frame.source_file(), frame.source_line());
-  return frame.description();
-}
-
-std::string format_stacktrace(std::stacktrace const& trace, StacktraceOptions const& options)
+std::string format_stacktrace(std::span<uni20::diagnostics::stacktrace_frame const> frames,
+                              StacktraceOptions const& options)
 {
   std::string out;
   if (options.max_frames == 0) return out;
 
   std::size_t emitted = 0;
   std::size_t skipped_by_limit = 0;
-  for (auto const& frame : trace)
+  for (auto const& frame : frames)
   {
-    if (!stacktrace_frame_enabled(frame, options)) continue;
+    if (!options.include_internal_frames &&
+        uni20::diagnostics::is_stacktrace_runtime_frame(uni20::diagnostics::stacktrace_function_name(frame.function),
+                                                        frame.file))
+      continue;
     if (emitted >= options.max_frames)
     {
       ++skipped_by_limit;
       continue;
     }
     if (!out.empty()) out += "\n";
-    out += format_stacktrace_frame(frame);
+    if (frame.line > 0)
+      out += fmt::format("{} ({}:{})", frame.function, frame.file, frame.line);
+    else
+      out += frame.function;
     ++emitted;
   }
   if (skipped_by_limit > 0)
@@ -529,32 +456,21 @@ std::string format_stacktrace(std::stacktrace const& trace, StacktraceOptions co
 }
 
 GraphProvenance summarize_stacktrace(std::stacktrace const& trace, StacktraceOptions const& options,
-                                     std::size_t skip_user_frames = 0)
+                                     bool task_creation = false)
 {
+  std::vector<uni20::diagnostics::stacktrace_frame> frames;
+  frames.reserve(trace.size());
+  for (auto const& entry : trace)
+    frames.push_back({entry.description(), entry.source_file(), entry.source_line()});
+
   GraphProvenance provenance;
-  if (trace.empty()) return provenance;
-
-  auto frame = source_frame(trace, true, skip_user_frames);
-  if (!frame && skip_user_frames > 0) frame = source_frame(trace, true, 0);
-  if (!frame) frame = source_frame(trace, false, skip_user_frames);
-  if (!frame && skip_user_frames > 0) frame = source_frame(trace, false, 0);
-  if (!frame) frame = named_frame(trace, true, skip_user_frames);
-  if (!frame && skip_user_frames > 0) frame = named_frame(trace, true, 0);
-  if (!frame) frame = named_frame(trace, false, skip_user_frames);
-  if (!frame && skip_user_frames > 0) frame = named_frame(trace, false, 0);
-
-  if (frame)
+  if (auto const* frame = uni20::async::detail::select_task_frame(frames, task_creation))
   {
-    auto const file = frame->source_file();
-    if (!file.empty() && frame->source_line() > 0)
-      provenance.location = fmt::format("{}:{}", shorten_source_file(file), frame->source_line());
-    else if (!file.empty())
-      provenance.location = shorten_source_file(file);
-    else
-      provenance.location = frame->description();
-    provenance.function = frame->description();
+    if (!frame->file.empty() && frame->line != 0)
+      provenance.location = fmt::format("{}:{}", shorten_source_file(frame->file), frame->line);
+    provenance.function = frame->function;
   }
-  provenance.stacktrace = format_stacktrace(trace, options);
+  provenance.stacktrace = format_stacktrace(frames, options);
   return provenance;
 }
 
@@ -977,7 +893,7 @@ std::string render_graphviz(GraphSnapshot const& snapshot, GraphDiagnostics cons
     auto label = epoch.snapshot_available
                      ? fmt::format("epoch {}\ngen={}\nphase={}", epoch.id, epoch.generation, epoch.phase)
                      : fmt::format("epoch {}\nsnapshot unavailable\nlock busy", epoch.id);
-    append_label_provenance(label, "created_at", epoch.creation_site);
+    append_label_provenance(label, "created", epoch.creation_site);
     if (contains_value(diagnostics.missing_writer_epoch_ids, epoch.id)) label += "\ndiagnostic: missing writer";
     std::string tooltip;
     append_tooltip_provenance(tooltip, "epoch creation", epoch.creation_site);
@@ -998,12 +914,12 @@ std::string render_graphviz(GraphSnapshot const& snapshot, GraphDiagnostics cons
                                                   task.transition_count, task.address)
                                     : fmt::format("{}\ntask {}\n{}\ntransitions={}\nptr={}", task.label, task.id,
                                                   task.state, task.transition_count, task.address);
-    append_label_provenance(label, "created_at", task.creation_site);
-    append_label_provenance(label, "scheduled_at", task.schedule_site);
+    append_label_provenance(label, "created", task.creation_site);
+    append_label_provenance(label, "scheduled", task.schedule_site);
     if (task.state == "suspended")
-      append_label_provenance(label, "awaiting_at", task.last_await_site);
+      append_label_provenance(label, "awaiting", task.last_await_site);
     else
-      append_label_provenance(label, "last_await_at", task.last_await_site);
+      append_label_provenance(label, "last_await", task.last_await_site);
     if (contains_value(diagnostics.blocked_read_task_ids, task.id)) label += "\nblocked: read";
     if (contains_value(diagnostics.blocked_write_task_ids, task.id)) label += "\nblocked: write";
     if (contains_value(diagnostics.cycle_task_ids, task.id)) label += "\ndiagnostic: dependency cycle";
@@ -1071,7 +987,10 @@ std::string render_graphviz(GraphSnapshot const& snapshot, GraphDiagnostics cons
                               contains_value(diagnostics.cycle_task_ids, task.id);
       auto edge_label =
           dependency.role == GraphRole::Reader ? std::string("co_await read") : std::string("co_await write");
-      if (!dependency.await_site.location.empty()) edge_label += "\nat " + dependency.await_site.location;
+      if (!dependency.await_site.location.empty())
+        edge_label += "\nat " + dependency.await_site.location;
+      else if (!dependency.await_site.function.empty())
+        edge_label += "\nin " + uni20::diagnostics::stacktrace_function_name(dependency.await_site.function);
       std::string tooltip;
       append_tooltip_provenance(tooltip, "await dependency", dependency.await_site);
       auto const extra_attrs = tooltip_attribute(tooltip);
@@ -1133,7 +1052,7 @@ class TaskRegistryImpl {
         it->second.id = next_task_id_++;
         it->second.creation_timestamp = now;
 #if UNI20_HAS_STACKTRACE
-        auto const trace = std::stacktrace::current(2);
+        auto const trace = std::stacktrace::current();
         it->second.creation_trace = trace;
         this->update_state_locked(it->second, TaskState::Constructed, now, trace);
 #else
@@ -1188,7 +1107,7 @@ class TaskRegistryImpl {
           it->second.failure = std::move(failure);
           auto const now = std::chrono::system_clock::now();
 #if UNI20_HAS_STACKTRACE
-          auto const trace = std::stacktrace::current(2);
+          auto const trace = std::stacktrace::current();
           this->update_state_locked(it->second, TaskState::Failed, now, trace);
 #else
           this->update_state_locked(it->second, TaskState::Failed, now);
@@ -1291,7 +1210,7 @@ class TaskRegistryImpl {
     {
       if (!h) return;
 #if UNI20_HAS_STACKTRACE
-      auto const trace = std::stacktrace::current(1);
+      auto const trace = std::stacktrace::current();
 #endif
       std::lock_guard lock(mutex_);
       auto it = tasks_.find(h.address());
@@ -1318,7 +1237,7 @@ class TaskRegistryImpl {
     {
       if (!h || !node) return;
 #if UNI20_HAS_STACKTRACE
-      auto const trace = std::stacktrace::current(1);
+      auto const trace = std::stacktrace::current();
 #endif
       std::lock_guard lock(mutex_);
       auto it = tasks_.find(h.address());
@@ -1373,7 +1292,7 @@ class TaskRegistryImpl {
         it->second.info.id = next_epoch_id_++;
         it->second.info.creation_timestamp = std::chrono::system_clock::now();
 #if UNI20_HAS_STACKTRACE
-        it->second.info.creation_trace = std::stacktrace::current(2);
+        it->second.info.creation_trace = std::stacktrace::current();
 #endif
       }
     }
@@ -1544,7 +1463,7 @@ class TaskRegistryImpl {
         task.waiting_on = info.waiting_on;
         task.failure = info.failure;
 #if UNI20_HAS_STACKTRACE
-        task.creation_site = summarize_stacktrace(info.creation_trace, stacktrace_options, 1);
+        task.creation_site = summarize_stacktrace(info.creation_trace, stacktrace_options, true);
         task.schedule_site = summarize_stacktrace(info.schedule_trace, stacktrace_options);
         task.last_transition_site = summarize_stacktrace(info.last_state_change_trace, stacktrace_options);
         task.last_await_site = summarize_stacktrace(info.last_await_trace, stacktrace_options);
@@ -1798,7 +1717,7 @@ class TaskRegistryImpl {
       if (it == tasks_.end()) return 0;
       auto const now = std::chrono::system_clock::now();
 #if UNI20_HAS_STACKTRACE
-      auto const trace = std::stacktrace::current(2);
+      auto const trace = std::stacktrace::current();
       this->update_state_locked(it->second, state, now, trace);
 #else
       this->update_state_locked(it->second, state, now);

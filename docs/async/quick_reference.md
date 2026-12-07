@@ -228,11 +228,14 @@ Use `TaskRegistry::graphviz_dot()` or `TaskRegistry::dump_graphviz()` to capture
 current task/epoch/value graph. With `UNI20_DEBUG_DAG=ON`, coroutine
 `ReadBuffer`/`WriteBuffer` parameters become coarse dependency edges before the task
 runs, and concrete buffer `co_await` sites add finer dependency edges.
-With stacktrace support, DOT labels also include best-effort `created_at`,
-`scheduled_at`, and `awaiting_at` source locations, with full traces in tooltips.
-Without stacktrace support, the same DAG structure is emitted without provenance.
-Use `TaskRegistry::set_stacktrace_options(...)` to control how many frames are
-serialized; `max_frames=0` keeps source-location labels but omits full trace text.
+With stacktrace support, DOT labels use `created_at`, `scheduled_at`, and
+`awaiting_at` for source locations. When only an enclosing function can be
+identified, they use `created_in`, `scheduled_in`, or `awaiting_in`. The
+registry omits a call-site label if it cannot identify a caller. Full traces
+are available in tooltips. Use `TaskRegistry::set_stacktrace_options(...)` to
+control how many frames appear there. Setting `max_frames=0` preserves compact
+labels and omits the full trace text. Without stacktrace support the registry
+still emits the DAG structure.
 
 Use `TaskRegistry::snapshot()` for structured records, then
 `TaskRegistry::diagnose_snapshot(snapshot)` for blocked-task, missing-writer, and
@@ -315,7 +318,7 @@ Presentation controls also apply to terminal task-registry reports:
 - `UNI20_COLOR` and `NO_COLOR` control ANSI styles
 - `UNI20_GLYPHS` selects emoji, Unicode, or ASCII semantic glyphs
 - `UNI20_CHARSET` selects UTF-8 preservation or ASCII fallback
-- `UNI20_FALLBACK_TERMINAL_WIDTH` is the CMake-configured width for redirected output (132 by default)
+- `UNI20_FALLBACK_TERMINAL_WIDTH` sets the width for terminals that cannot report their size (default 132). Redirected reports wrap only at an explicit width
 
 ## Fast Troubleshooting
 
