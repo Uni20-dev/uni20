@@ -215,6 +215,59 @@ if(UNI20_BUILD_CLI)
   add_test(NAME XyHotrgRejectRounds COMMAND xy_hotrg_example --window=0 --bond=1 --rounds=-1)
   add_test(NAME XyHotrgRejectRings COMMAND xy_hotrg_example --locate --rings=1,1)
   set_tests_properties(XyHotrgRejectRounds XyHotrgRejectRings PROPERTIES WILL_FAIL TRUE)
+
+  uni20_add_example(ising_trg_example models/ising_trg_example.cpp uni20_linalg uni20_cli)
+  target_sources(ising_trg_example PRIVATE models/ising_trg_cli.cpp models/ising_trg_checks.cpp)
+  uni20_target_provenance(ising_trg_example HEADER ising_trg_revision.hpp NAMESPACE ising_trg_build SOURCE_DIR "${PROJECT_SOURCE_DIR}")
+  add_test(NAME IsingTrgExample COMMAND ising_trg_example --check)
+  if(UNI20_TEST_PYTHON)
+    add_test(NAME IsingTrgOutput COMMAND "${UNI20_TEST_PYTHON}"
+      "${PROJECT_SOURCE_DIR}/tests/models/check_ising_trg_output.py" "$<TARGET_FILE:ising_trg_example>")
+  endif()
+  add_test(NAME IsingTrgFlowExample COMMAND ising_trg_example --bond=8 --steps=12)
+  add_test(NAME IsingTrgDcSvdFlow COMMAND ising_trg_example --svd=dc-svd --bond=8 --steps=12)
+  add_test(NAME IsingTrgLowTemperature
+           COMMAND ising_trg_example --temperature=0.004 --bond=1 --steps=2 --onsager-points=16)
+  add_test(NAME IsingTrgVeryLowTemperature
+           COMMAND ising_trg_example --temperature=0.0001 --bond=4 --steps=4 --onsager-points=16)
+  add_test(NAME IsingTrgLongFlow COMMAND ising_trg_example --bond=1 --steps=1100 --onsager-points=16)
+  add_test(NAME IsingTrgFloat32 COMMAND ising_trg_example --precision=fp32 --bond=4 --steps=2 --onsager-points=16)
+  if(UNI20_HAS_MPLAPACK_FLOAT80)
+    add_test(NAME IsingTrgFloat80
+             COMMAND ising_trg_example --precision=fp80 --bond=4 --steps=2 --onsager-points=16)
+    # binary80 has only the default SVD driver.
+    add_test(NAME IsingTrgRejectDcFloat80
+             COMMAND ising_trg_example --precision=fp80 --svd=dc-svd --bond=4 --steps=1)
+    set_tests_properties(IsingTrgRejectDcFloat80 PROPERTIES WILL_FAIL TRUE)
+  endif()
+  if(UNI20_HAS_MPLAPACK_FLOAT128)
+    add_test(NAME IsingTrgFloat128
+             COMMAND ising_trg_example --precision=fp128 --bond=4 --steps=2 --onsager-points=16)
+  endif()
+  if(UNI20_HAS_MPLAPACK_MPREAL)
+    foreach(bits IN ITEMS 128 256)
+      add_test(NAME IsingTrgMpreal${bits}
+               COMMAND ising_trg_example --precision=mpreal --bits=${bits} --bond=4 --steps=2 --onsager-points=16)
+    endforeach()
+  endif()
+  add_test(NAME IsingTrgRejectFixedBits COMMAND ising_trg_example --precision=fp64 --bits=128)
+  add_test(NAME IsingTrgRejectSteps COMMAND ising_trg_example --bond=4 --steps=-1)
+  add_test(NAME IsingTrgRejectTemperature COMMAND ising_trg_example --bond=4 --steps=1 --temperature=0)
+  set_tests_properties(IsingTrgRejectFixedBits IsingTrgRejectSteps IsingTrgRejectTemperature PROPERTIES WILL_FAIL TRUE)
+  if(UNI20_BACKEND_CUDA AND UNI20_BACKEND_CUBLAS AND UNI20_BACKEND_CUSOLVER)
+    add_test(NAME IsingTrgCudaCheck COMMAND ising_trg_example --execution=cuda --check)
+    add_test(NAME IsingTrgCudaFlow COMMAND ising_trg_example --execution=cuda --bond=8 --steps=12)
+    add_test(NAME IsingTrgCudaFloat32
+             COMMAND ising_trg_example --execution=cuda --precision=fp32 --bond=4 --steps=4 --onsager-points=16)
+    # The example exits with 77 when a CUDA device is not available, which CTest reports as skipped.
+    set_tests_properties(IsingTrgCudaCheck IsingTrgCudaFlow IsingTrgCudaFloat32 PROPERTIES SKIP_RETURN_CODE 77)
+    # The divide-and-conquer driver has only a host implementation.
+    add_test(NAME IsingTrgRejectCudaDc COMMAND ising_trg_example --execution=cuda --svd=dc-svd --bond=4 --steps=1)
+    set_tests_properties(IsingTrgRejectCudaDc PROPERTIES WILL_FAIL TRUE)
+  else()
+    add_test(NAME IsingTrgRejectCuda COMMAND ising_trg_example --execution=cuda --bond=4 --steps=1)
+    set_tests_properties(IsingTrgRejectCuda PROPERTIES WILL_FAIL TRUE)
+  endif()
 endif()
 
 uni20_add_example(spin_half_heisenberg_dmrg_example models/spin_half_heisenberg_dmrg_example.cpp uni20_models
