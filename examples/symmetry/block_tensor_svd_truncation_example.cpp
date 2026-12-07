@@ -40,11 +40,11 @@ int main()
   BlockSpace const input(symmetry, {{q0, 2}, {q1, 1}}, "input");
   BlockSpace const output(symmetry, {{q0, 2}, {q1, 2}}, "output");
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = Matrix::key_type;
   Key const q0_key{{0, 0}};
   Key const q1_key{{1, 1}};
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, {q0_key, q1_key});
+  Matrix matrix(symmetry, Codomain{output}, Domain{input}, {q0_key, q1_key});
   uni20::fill(matrix.block(q0_key), 0.0);
   uni20::fill(matrix.block(q1_key), 0.0);
   matrix.block(q0_key)[0, 0] = 4.0;

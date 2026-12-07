@@ -204,10 +204,10 @@ TYPED_TEST(HighOrderBlockSvdTest, ReconstructsMultipleChargeFragmentsWithFiveLeg
   auto factors = materialize_svd(decomposition, select_svd_states(decomposition.spectrum()));
   using Left = decltype(factors.left_singular_vectors);
   using Right = decltype(factors.right_singular_vectors_adjoint);
-  static_assert(Left::order() == (four_codomain ? 3 : 5));
-  static_assert(Right::order() == (four_codomain ? 5 : 3));
-  EXPECT_EQ(factors.left_singular_vectors.domain(), tensor.domain());
-  EXPECT_EQ(factors.right_singular_vectors_adjoint.codomain(), tensor.codomain());
+  static_assert(Left::order() == (four_codomain ? 5 : 3));
+  static_assert(Right::order() == (four_codomain ? 3 : 5));
+  EXPECT_EQ(factors.left_singular_vectors.codomain(), tensor.codomain());
+  EXPECT_EQ(factors.right_singular_vectors_adjoint.domain(), tensor.domain());
   auto const& singular_bond = factors.singular_values.codomain().template space<0>();
   ASSERT_EQ(singular_bond.size(), 2);
   for (auto const& sector : decomposition.sectors())
@@ -237,21 +237,21 @@ TYPED_TEST(HighOrderBlockSvdTest, ReconstructsMultipleChargeFragmentsWithFiveLeg
           for (index_type s = 0; s < static_cast<index_type>(values.size()); ++s)
           {
             if constexpr (four_codomain)
-              reconstructed += lhs[s, e, f] * values[s] * rhs[a, b, c, d, s];
+              reconstructed += lhs[a, b, c, d, s] * values[s] * rhs[s, e, f];
             else
-              reconstructed += lhs[s, c, d, e, f] * values[s] * rhs[a, b, s];
+              reconstructed += lhs[a, b, s] * values[s] * rhs[s, c, d, e, f];
           }
           EXPECT_NEAR(reconstructed, (original[a, b, c, d, e, f]), 1.0e-11);
         });
       };
       if constexpr (four_codomain)
-        check(typename Left::key_type{{bond, key.coordinate(4), key.coordinate(5)}},
-              typename Right::key_type{
-                  {key.coordinate(0), key.coordinate(1), key.coordinate(2), key.coordinate(3), bond}});
-      else
         check(
-            typename Left::key_type{{bond, key.coordinate(2), key.coordinate(3), key.coordinate(4), key.coordinate(5)}},
-            typename Right::key_type{{key.coordinate(0), key.coordinate(1), bond}});
+            typename Left::key_type{{key.coordinate(0), key.coordinate(1), key.coordinate(2), key.coordinate(3), bond}},
+            typename Right::key_type{{bond, key.coordinate(4), key.coordinate(5)}});
+      else
+        check(typename Left::key_type{{key.coordinate(0), key.coordinate(1), bond}},
+              typename Right::key_type{
+                  {bond, key.coordinate(2), key.coordinate(3), key.coordinate(4), key.coordinate(5)}});
     }
   }
 }

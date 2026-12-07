@@ -16,10 +16,10 @@ int main()
   BlockSpace const input(symmetry, {{q0, 3}}, "input");
   BlockSpace const output(symmetry, {{q0, 2}}, "output");
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = Matrix::key_type;
   Key const key{{0, 0}};
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, {key});
+  Matrix matrix(symmetry, Codomain{output}, Domain{input}, {key});
   uni20::fill(matrix.block(key), 0.0);
   matrix.block(key)[0, 0] = 1.0;
   matrix.block(key)[1, 1] = 2.0;
@@ -39,16 +39,16 @@ int main()
   using NullKey = typename decltype(null_vectors)::key_type;
   auto null_vector = null_vectors.block(NullKey{{0, 0}});
   double maximum_residual = 0.0;
-  for (uni20::index_type row = 0; row < matrix.block(key).extent(1); ++row)
+  for (uni20::index_type row = 0; row < matrix.block(key).extent(0); ++row)
   {
     double image = 0.0;
-    for (uni20::index_type column = 0; column < matrix.block(key).extent(0); ++column)
-      image += matrix.block(key)[column, row] * null_vector[column, 0];
+    for (uni20::index_type column = 0; column < matrix.block(key).extent(1); ++column)
+      image += matrix.block(key)[row, column] * null_vector[0, column];
     maximum_residual = std::max(maximum_residual, std::abs(image));
   }
   double squared_norm = 0.0;
-  for (uni20::index_type column = 0; column < null_vector.extent(0); ++column)
-    squared_norm += null_vector[column, 0] * null_vector[column, 0];
+  for (uni20::index_type column = 0; column < null_vector.extent(1); ++column)
+    squared_norm += null_vector[0, column] * null_vector[0, column];
   if (maximum_residual > 1.0e-12 || std::abs(squared_norm - 1.0) > 1.0e-12)
   {
     throw std::runtime_error("materialized right null vector is invalid");

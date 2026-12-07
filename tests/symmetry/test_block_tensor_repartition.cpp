@@ -60,8 +60,8 @@ TYPED_TEST(BlockTensorRepartitionTest, RightBendResortsLogicalKeysWithoutMovingS
   bent.block(first_bent_key)[] = 21.0;
   EXPECT_DOUBLE_EQ(tensor.block(second_source_key)[], 21.0);
 
-  auto restored = repartition<MorphismSide::Domain, BoundaryEnd::Right>(
-      repartition<MorphismSide::Codomain, BoundaryEnd::Right>(
+  auto restored =
+      repartition<MorphismSide::Domain, BoundaryEnd::Right>(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(
           repartition<MorphismSide::Domain, BoundaryEnd::Right>(bent)));
   static_assert(std::same_as<typename decltype(restored)::codomain_type, typename Tensor::codomain_type>);
   static_assert(std::same_as<typename decltype(restored)::domain_type, typename Tensor::domain_type>);
