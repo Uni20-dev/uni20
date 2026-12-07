@@ -26,13 +26,12 @@ struct TaskActivation
 
 // A TBB-linked application supplies suspend-aware storage. Ordinary serial
 // programs use their thread's stack without acquiring a scheduler dependency.
-inline constinit std::atomic<TaskActivation* (*)() noexcept> scheduler_activation{};
+inline constinit std::atomic<TaskActivation& (*)() noexcept> scheduler_activation{};
 inline constinit std::atomic<std::string_view (*)(TaskHandle const&)> task_dispatch_path{};
 
 inline TaskActivation& current_activation() noexcept
 {
-  if (auto lookup = scheduler_activation.load(std::memory_order_acquire))
-    if (auto* slot = lookup()) return *slot;
+  if (auto lookup = scheduler_activation.load(std::memory_order_acquire)) return lookup();
   static thread_local TaskActivation slot;
   return slot;
 }

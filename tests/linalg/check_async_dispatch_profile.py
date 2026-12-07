@@ -34,6 +34,9 @@ with tempfile.TemporaryDirectory() as directory:
     assert sorted(event["path"] for event in events) == sorted(path for path, count in paths.items()
                                                                 for _ in range(count)), events
     if dag:
+        detached, pump = events[:2]
+        assert detached["path"] == "detached" and "task_id" in detached, detached
+        assert pump["path"] == "pump" and "task_id" not in pump, pump
         owner, input_node, output_node = map(int, run.stdout.split())
         tasks = tables["tasks"]
         dispatch_ids = {int(row["dispatch_id"]) for row in tables["dispatches"]

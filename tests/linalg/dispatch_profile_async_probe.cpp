@@ -68,6 +68,12 @@ AsyncTask publish(backend b, WriteBuffer<int> output)
   (co_await output) = value;
 }
 
+KernelAttempt try_kernel(backend const& b, detached, int& value)
+{
+  b.scheduler.execute_batch(1, [&](std::size_t) { ++value; });
+  return KernelAttempt::success;
+}
+
 KernelAttempt try_kernel(backend const& b, waiting, int& value)
 {
   // A single-worker arena must suspend this stack to run the independent producer.
@@ -160,6 +166,11 @@ int main(int argc, char** argv)
     dispatch_kernel(b, queued{}, value);
     return value == 2 && observed == std::vector<std::string>{"queued", "detached"} ? 0 : 7;
   }
+  // Make the application's first arena entry inside a DebugScheduler task, while
+  // both its resume scope and the enclosing synchronous dispatch are active.
+  DebugScheduler independent;
+  independent.schedule(run_detached(b));
+  dispatch_kernel(b, pump{}, independent);
   auto task = operation(b, input.read(), output.write());
 #if UNI20_DEBUG_DAG
   task.debug_name("operation");
@@ -196,7 +207,4 @@ int main(int argc, char** argv)
   std::printf("%zu %llu %llu\n", owner->id, static_cast<unsigned long long>(read->id),
               static_cast<unsigned long long>(write->id));
 #endif
-  DebugScheduler independent;
-  independent.schedule(run_detached(b));
-  dispatch_kernel(b, pump{}, independent);
 }
