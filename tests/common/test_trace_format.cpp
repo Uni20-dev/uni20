@@ -241,7 +241,7 @@ TEST(TraceFormatting, PlainFileModeSuppressesAutoColor)
   EXPECT_FALSE(contains_ansi(opts.format_style("ERROR", "ERROR")));
 }
 
-TEST(TraceFormatting, PlainFileUsesConfiguredFallbackWidth)
+TEST(TraceFormatting, PlainFileHasNoAutomaticWrapWidth)
 {
   EnvVarGuard columns("COLUMNS");
   columns.unset();
@@ -251,7 +251,7 @@ TEST(TraceFormatting, PlainFileUsesConfiguredFallbackWidth)
   auto opts = trace::get_formatting_options("trace-format-plain-file-width");
   opts.set_output_stream(file.get());
 
-  EXPECT_EQ(opts.terminal_width, UNI20_FALLBACK_TERMINAL_WIDTH);
+  EXPECT_EQ(opts.terminal_width, 0);
 }
 
 TEST(TraceFormatting, TraceLineUsesPresentationCharsetPolicy)

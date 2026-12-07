@@ -401,8 +401,8 @@ Default output and service settings can be configured with environment variables
   line breaks so `xdot` can display wrapped C++ templates and references correctly
 
 Presentation output queries the actual destination stream. A terminal uses its
-detected width; redirected output uses `UNI20_FALLBACK_TERMINAL_WIDTH` (132 by
-default) unless `COLUMNS` overrides it. `UNI20_COLOR`, `NO_COLOR`,
+detected width, with a 132-column fallback if the terminal size is unavailable.
+Redirected dumps have no automatic wrapping width. A positive `COLUMNS` overrides either default. `UNI20_COLOR`, `NO_COLOR`,
 `UNI20_GLYPHS`, and `UNI20_CHARSET` provide the normal presentation controls.
 
 ## APIs
