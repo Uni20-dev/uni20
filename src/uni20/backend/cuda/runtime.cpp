@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstddef>
+#include <cstdlib>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -14,6 +16,7 @@
 #include <optional>
 #include <ranges>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -203,6 +206,22 @@ class Completion::State {
 
 namespace detail
 {
+
+bool parse_sanitizer_compat(char const* value)
+{
+  if (value == nullptr) return false;
+  auto const is_space = [](unsigned char c) { return std::isspace(c) != 0; };
+  std::string text(value);
+  text.erase(text.begin(), std::ranges::find_if_not(text, is_space));
+  text.erase(std::find_if_not(text.rbegin(), text.rend(), is_space).base(), text.end());
+  std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (text.empty() || text == "0" || text == "off" || text == "false" || text == "no") return false;
+  if (text == "1" || text == "on" || text == "true" || text == "yes") return true;
+  throw std::invalid_argument("UNI20_CUDA_SANITIZER_COMPAT must be 1, on, true, yes, 0, off, false or no, not '" +
+                              std::string(value) + "'");
+}
+
+bool sanitizer_compat_from_environment() { return parse_sanitizer_compat(std::getenv("UNI20_CUDA_SANITIZER_COMPAT")); }
 
 // Device-local stream that orders allocation release after buffer accesses.
 class AllocationReclaimer {
@@ -763,7 +782,9 @@ DeviceResources::DeviceResources(Config config)
       streams_(
           {.device = config.device.ordinal(), .stream_count = config.stream_count, .stream_flags = config.stream_flags},
           completion_events_),
-      allocation_reclaimer_(std::make_unique<detail::AllocationReclaimer>(config.device.ordinal(), config.stream_flags))
+      allocation_reclaimer_(
+          std::make_unique<detail::AllocationReclaimer>(config.device.ordinal(), config.stream_flags)),
+      sanitizer_compat_(config.sanitizer_compat)
 {}
 
 DeviceResources::~DeviceResources() noexcept
@@ -839,6 +860,8 @@ Runtime::Runtime(RuntimeConfig config, construction_key)
   CHECK(active_runtime.load(std::memory_order_acquire) == nullptr, "a process-wide CUDA runtime is already installed");
   CHECK(config.streams_per_device > 0, config.streams_per_device);
   if (config.max_cutensornet_handles_per_device == 0) throw std::invalid_argument("cuTensorNet handle limit must be positive");
+  bool const sanitizer_compat =
+      config.sanitizer_compat ? *config.sanitizer_compat : detail::sanitizer_compat_from_environment();
 
   std::vector<Device> devices;
   if (config.device_ordinals.empty())
@@ -864,7 +887,8 @@ Runtime::Runtime(RuntimeConfig config, construction_key)
                                 .stream_count = config.streams_per_device,
                                 .stream_flags = config.stream_flags,
                                 .max_cutensornet_handles = config.max_cutensornet_handles_per_device,
-                                .max_idle_completion_events = config.max_idle_completion_events_per_device}));
+                                .max_idle_completion_events = config.max_idle_completion_events_per_device,
+                                .sanitizer_compat = sanitizer_compat}));
   }
 
   if (config.default_device)

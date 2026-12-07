@@ -42,6 +42,15 @@ class CompletionEventPool;
 inline constexpr std::size_t default_idle_completion_events = 64;
 class StreamWaiter;
 template <typename T> class CudaAllocation;
+
+/// \brief Parse a `UNI20_CUDA_SANITIZER_COMPAT` value.
+/// \details Accepts `1`, `on`, `true`, `yes` and `0`, `off`, `false`, `no`, ignoring case and
+///          surrounding space. A null or empty value is off. Any other value throws
+///          `std::invalid_argument`.
+[[nodiscard]] bool parse_sanitizer_compat(char const* value);
+
+/// \brief Read `UNI20_CUDA_SANITIZER_COMPAT` from the environment.
+[[nodiscard]] bool sanitizer_compat_from_environment();
 } // namespace detail
 
 /// \brief Temporarily select one CUDA device and restore the previous device on destruction.
@@ -279,6 +288,7 @@ class DeviceResources {
         unsigned int stream_flags = cudaStreamNonBlocking;
         std::optional<std::size_t> max_cutensornet_handles{};
         std::size_t max_idle_completion_events = detail::default_idle_completion_events;
+        bool sanitizer_compat = false;
     };
 
     /// \brief Create isolated resources for one CUDA device.
@@ -300,6 +310,10 @@ class DeviceResources {
 
     /// \brief Number of released CUDA events currently available for reuse.
     [[nodiscard]] std::size_t idle_completion_event_count() const noexcept;
+
+    /// \brief Whether blocking transfers add synchronization for Compute Sanitizer.
+    /// \details See `RuntimeConfig::sanitizer_compat`.
+    [[nodiscard]] bool sanitizer_compat() const noexcept { return sanitizer_compat_; }
 
     /// \brief Return the device's actually-idle stream pool.
     [[nodiscard]] StreamPool& streams() noexcept { return streams_; }
@@ -359,6 +373,7 @@ class DeviceResources {
     std::mutex provider_resources_mutex_;
     std::unordered_map<std::type_index, std::unique_ptr<ProviderResourceBase>> provider_resources_;
     std::atomic<std::size_t> live_allocation_count_ = 0;
+    bool sanitizer_compat_ = false;
 
     template <typename T>
       requires std::is_trivially_copyable_v<T>
@@ -400,6 +415,12 @@ struct RuntimeConfig
     std::optional<std::size_t> max_cutensornet_handles_per_device{};
     /// Maximum released completion events retained per device. Live completions may always grow beyond this count.
     std::size_t max_idle_completion_events_per_device = detail::default_idle_completion_events;
+    /// Add synchronization that Compute Sanitizer can see after blocking device-to-host copies.
+    /// Compute Sanitizer 2025.4 and later reports such a copy, followed by the release of its
+    /// buffer, as a potential use-after-free, although the copy finished before `cudaMemcpy`
+    /// returned. Off by default. When unset, `initialize()` reads
+    /// `UNI20_CUDA_SANITIZER_COMPAT` (see `detail::parse_sanitizer_compat()`).
+    std::optional<bool> sanitizer_compat{};
 };
 
 /// \brief Scoped owner of the process-wide CUDA resource installation.

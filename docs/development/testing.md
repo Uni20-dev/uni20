@@ -155,6 +155,9 @@ README example belong to the normal C++ build and test jobs.
 
 ## Sanitizer boundaries
 
+For NVIDIA Compute Sanitizer runs, set `UNI20_CUDA_SANITIZER_COMPAT=1`. See
+[Compute Sanitizer memcheck](../backends/cuda/buffers.md#compute-sanitizer-memcheck).
+
 Use `-DUNI20_SANITIZE=address,undefined` to instrument Uni20. Commas and
 semicolons are both accepted, including mixed lists. Quote semicolon-separated
 arguments in a shell, for example `'-DUNI20_SANITIZE=address;undefined'`.

@@ -497,6 +497,10 @@ template <class Scalar> void execute_blocking_copy(CopyPlan<Scalar> const& plan)
     uni20::cuda::ScopedDevice guard(device);
     uni20::cuda::check(cudaMemcpy(plan.output_host, input.data() + plan.input_offset, bytes, cudaMemcpyDeviceToHost),
                        "cudaMemcpy device-to-host", device);
+    // The copy finished before cudaMemcpy returned, but Compute Sanitizer only
+    // orders it before a later cudaFreeAsync through explicit synchronization.
+    if (plan.input_buffer->resources().sanitizer_compat())
+      uni20::cuda::check(cudaStreamSynchronize(nullptr), "cudaStreamSynchronize for Compute Sanitizer", device);
   }
   if constexpr (uni20::is_complex_v<Scalar>)
   {

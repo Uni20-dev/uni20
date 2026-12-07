@@ -101,7 +101,10 @@ and eventual pointer accessor live in
   path. Pageable host-to-device transfer records the remaining default-stream
   DMA through `BlockingWriteAccess::release_with_completion()` because host
   staging may finish before the device copy. These guards are not the path for
-  non-blocking `Async<CudaTensor>` operations.
+  non-blocking `Async<CudaTensor>` operations. With
+  `RuntimeConfig::sanitizer_compat` (or `UNI20_CUDA_SANITIZER_COMPAT=1`),
+  blocking device-to-host copies also synchronize the default stream so
+  Compute Sanitizer sees them complete before the buffer is released.
 - A buffer's state mutex protects only its own completion snapshots and
   publication. It is not held while a backend or provider call executes, and
   independent buffers do not contend on it.

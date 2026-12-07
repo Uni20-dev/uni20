@@ -531,6 +531,18 @@ TEST_F(CudaCopyTest, PageableHostRoundTripUsesExplicitTransferFunctions)
   expect_matrix(result);
 }
 
+TEST_F(CudaCopyTest, SanitizerCompatKeepsPageableDeviceToHostCopiesExact)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2, .sanitizer_compat = true});
+  ASSERT_TRUE(runtime.device_resources(0).sanitizer_compat());
+  auto host = make_matrix();
+
+  auto device = uni20::to_device(host, 0);
+  auto result = uni20::to_host(device);
+
+  expect_matrix(result);
+}
+
 #if UNI20_HAS_FLOAT128
 TEST_F(CudaCopyTest, Binary128StorageZerosAndRoundTripsRealAndComplex)
 {

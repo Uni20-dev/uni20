@@ -299,6 +299,37 @@ uses must finish their device access before release. Pinned host storage and a
 completion awaiter will provide a separate genuinely non-blocking host-transfer
 path later.
 
+### Compute Sanitizer Memcheck
+
+Compute Sanitizer 2025.4 and later track races on stream-ordered allocations
+by default (`--track-stream-ordered-races all`). Memcheck then reports a
+blocking device-to-host copy from a buffer that is later released as
+`Use-after-free ... potentially accessed after it is free'd`. The read is
+correct: CUDA documents that a device-to-host `cudaMemcpy` returns only once the
+copy has completed, and the buffer's `cudaFreeAsync` is enqueued later. The
+sanitizer orders an access before a free only through explicit stream
+synchronization or events, so it doesn't count the completed synchronous copy.
+Earlier versions give the same report when the option is set explicitly. See
+[issue #358](https://github.com/Uni20-dev/uni20/issues/358) for a standalone
+reproducer.
+
+Set `UNI20_CUDA_SANITIZER_COMPAT=1` when running Uni20 under Compute Sanitizer:
+
+```sh
+UNI20_CUDA_SANITIZER_COMPAT=1 compute-sanitizer --tool memcheck \
+  build/tests/backend/cusolver/uni20_cusolver_tests
+```
+
+Blocking device-to-host copies then call `cudaStreamSynchronize` on the default
+stream after `cudaMemcpy`. The copy is already complete, so the call adds
+nothing for correctness. It can wait for other default-stream work, which only
+affects timing. The switch is off by default and doesn't change results.
+
+`initialize()` reads the variable when `RuntimeConfig::sanitizer_compat` is
+unset; an explicit value takes precedence. It accepts `1`, `on`, `true`, `yes`,
+`0`, `off`, `false` and `no`, ignoring case. An empty value is off, and any
+other value makes `initialize()` throw `std::invalid_argument`.
+
 ## Streams On Another Device
 
 An access object may be synchronized with a stream from another device when the

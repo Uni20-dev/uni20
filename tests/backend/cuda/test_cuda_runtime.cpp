@@ -6,6 +6,7 @@
 #include <uni20/common/presentation.hpp>
 #include <uni20/common/trace.hpp>
 
+#include "../../common/env_var_guard.hpp"
 #include "test_cuda_driver_entry_point.hpp"
 #include "test_cuda_peer_kernel.hpp"
 #include "test_cuda_stream_gate.hpp"
@@ -647,4 +648,42 @@ TEST_F(CudaDeviceTest, NativeRecordingWithNoCurrentContextUsesAOneShotEvent)
 
   stream.record_completion().synchronize();
   EXPECT_EQ(resources.idle_completion_event_count(), 1u);
+}
+
+TEST(CudaSanitizerCompat, ParsesSwitchValues)
+{
+  using uni20::cuda::detail::parse_sanitizer_compat;
+  EXPECT_FALSE(parse_sanitizer_compat(nullptr));
+  EXPECT_FALSE(parse_sanitizer_compat(""));
+  EXPECT_FALSE(parse_sanitizer_compat("  "));
+  for (char const* value : {"1", "on", "true", "yes", " TRUE ", "Yes"})
+    EXPECT_TRUE(parse_sanitizer_compat(value)) << value;
+  for (char const* value : {"0", "off", "false", "no", " Off "})
+    EXPECT_FALSE(parse_sanitizer_compat(value)) << value;
+  for (char const* value : {"2", "y", "enable", "true1"})
+    EXPECT_THROW((void)parse_sanitizer_compat(value), std::invalid_argument) << value;
+}
+
+TEST_F(CudaDeviceTest, SanitizerCompatPrefersConfigurationOverEnvironment)
+{
+  uni20::test::EnvVarGuard variable("UNI20_CUDA_SANITIZER_COMPAT");
+  variable.unset();
+  {
+    auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+    EXPECT_FALSE(runtime.device_resources(0).sanitizer_compat());
+  }
+  variable.set("on");
+  {
+    auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+    EXPECT_TRUE(runtime.device_resources(0).sanitizer_compat());
+  }
+  {
+    auto runtime =
+        uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1, .sanitizer_compat = false});
+    EXPECT_FALSE(runtime.device_resources(0).sanitizer_compat());
+  }
+  variable.set("maybe");
+  EXPECT_THROW((void)uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1}), std::invalid_argument);
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1, .sanitizer_compat = true});
+  EXPECT_TRUE(runtime.device_resources(0).sanitizer_compat());
 }
