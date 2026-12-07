@@ -16,6 +16,7 @@ endif()
 
 add_library(uni20_common STATIC
     data_table.cpp
+    json.cpp
     display.cpp
     presentation.cpp
     program.cpp

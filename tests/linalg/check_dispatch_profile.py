@@ -98,6 +98,16 @@ with tempfile.TemporaryDirectory() as directory:
     assert "UNI20_DISPATCH_PROFILE" in run("counts", live)
     assert log.read_bytes() == before_kill
 
+    # A write failure must not replay the partial record at the next event or at close.
+    limited = Path(directory) / "limited.jsonl"
+    for mode in (("counts", "caller", "stack") if stacktrace else ("counts",)):
+        message = run(mode, f"jsonl:{limited}", "--short-write", limited, expected=b"")
+        assert message.count("could not record dispatch") == 1, message
+        first, tail = limited.read_bytes().split(b"\n", 1)
+        assert json.loads(first)["operation"] == "leaf"
+        assert tail == b"{", tail
+        limited.unlink()
+
     for mode in ("counts", "caller", "stack"):
         message = run(mode, dest)
         if mode != "counts" and not stacktrace:

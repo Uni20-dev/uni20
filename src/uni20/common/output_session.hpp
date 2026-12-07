@@ -132,7 +132,7 @@ class table_sink {
         {
           if (d.tables.size() > 1) *d.stream << ',';
           *d.stream << "{\"name\":";
-          presentation::data_table_detail::write_json_string(*d.stream, name_);
+          presentation::write_json_string(*d.stream, name_);
           *d.stream << ",\"data\":";
         }
         if (is_commented(d.format) && d.options.preamble)

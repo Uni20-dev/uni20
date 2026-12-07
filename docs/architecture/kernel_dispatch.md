@@ -786,7 +786,10 @@ UNI20_DISPATCH_PROFILE_OUTPUT="jsonl:$profile_dir/xy.jsonl" \
 ```
 
 After a crash or kill, read through the last newline and ignore any unfinished
-line. The profiler flushes to the operating system without requesting durable
+line. Each complete record is visible to other readers before the profiler
+returns. A file write error stops logging for the rest of the run. Normal
+shutdown preserves the same complete lines and any unfinished tail, even if
+disk space becomes available again. The profiler does not request durable
 storage on every dispatch. Stack symbolization and per-record I/O add overhead
 to this profiling run. Collection starts during library initialization, so
 dispatches during static initialization or destruction depend on ordering.

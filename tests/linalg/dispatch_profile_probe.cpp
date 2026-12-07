@@ -4,10 +4,13 @@
 #include <uni20/tensor/tensor.hpp>
 
 #include <array>
+#include <csignal>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string_view>
+#include <sys/resource.h>
 
 namespace
 {
@@ -43,6 +46,24 @@ KernelAttempt try_kernel(backend selector, outer, int& value)
   dispatch_kernel(selector, leaf{}, value);
   return KernelAttempt::success;
 }
+
+// Leave room for one byte of the second record, then allow writes again
+// before the next dispatch and normal shutdown.
+int exercise_short_write(char const* path)
+{
+  int value = 0;
+  dispatch_kernel(backend{}, leaf{}, value);
+  rlimit original{};
+  if (::getrlimit(RLIMIT_FSIZE, &original) != 0 || std::signal(SIGXFSZ, SIG_IGN) == SIG_ERR) return 1;
+  auto limit = original;
+  limit.rlim_cur = std::filesystem::file_size(path) + 1;
+  if (::setrlimit(RLIMIT_FSIZE, &limit) != 0) return 1;
+  dispatch_kernel(backend{}, leaf{}, value);
+  if (::setrlimit(RLIMIT_FSIZE, &original) != 0) return 1;
+  dispatch_kernel(backend{}, leaf{}, value);
+  return value == 3 ? 0 : 1;
+}
+
 // A registered observer can own an object that uses Uni20 during destruction.
 struct dispatch_on_release
 {
@@ -73,6 +94,7 @@ struct dispatch_on_release
 int main(int argc, char** argv)
 {
   using namespace uni20::linalg;
+  if (argc == 3 && std::string_view(argv[1]) == "--short-write") return exercise_short_write(argv[2]);
   if (argc == 2 && std::string_view(argv[1]) == "--public-contraction")
   {
     if (evaluate_profile_contraction() != 4.) return 1;

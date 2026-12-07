@@ -6,16 +6,15 @@
 
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
 #include "dispatch_diagnostics.hpp"
+#include <uni20/common/json.hpp>
 #include <uni20/common/output_session.hpp>
 
 #include <algorithm>
 #include <compare>
-#include <fstream>
 #include <iostream>
 #include <map>
 #include <mutex>
 #include <set>
-#include <sstream>
 #include <tuple>
 #include <vector>
 
@@ -166,7 +165,7 @@ struct collector
 {
     mode level;
     output_session output;
-    std::optional<std::ofstream> log{};
+    std::optional<presentation::jsonl_writer> log{};
 #if UNI20_HAS_STACKTRACE
     frame_cache resolve{};
 #endif
@@ -179,23 +178,20 @@ struct collector
 constinit std::mutex profile_mutex;
 constinit collector* active = nullptr; // Owned until finish_profile detaches it under profile_mutex.
 
-void write_event(collector& state, event const& diagnostic, std::string_view path, trace_type const& trace)
+void write_event(std::ostream& record, [[maybe_unused]] collector& state, event const& diagnostic,
+                 std::string_view path, trace_type const& trace)
 {
-  namespace json = presentation::data_table_detail;
-  // Assemble the whole record before touching the file. A formatting error must not spoil the next line.
-  std::ostringstream record;
-  record.exceptions(std::ios::badbit | std::ios::failbit);
   record << "{\"path\":";
-  json::write_json_string(record, path);
+  presentation::write_json_string(record, path);
   record << ",\"operation\":";
-  json::write_json_string(record, diagnostic.operation);
+  presentation::write_json_string(record, diagnostic.operation);
   record << ",\"backend\":";
-  json::write_json_string(record, diagnostic.selected_backend().value_or("<none>"));
+  presentation::write_json_string(record, diagnostic.selected_backend().value_or("<none>"));
 #if UNI20_HAS_STACKTRACE
   if (state.level != mode::counts)
   {
     record << ",\"caller\":";
-    json::write_json_string(record, caller_site(trace, state.resolve));
+    presentation::write_json_string(record, caller_site(trace, state.resolve));
     if (state.level == mode::stack)
     {
       record << ",\"stack\":[";
@@ -205,9 +201,9 @@ void write_event(collector& state, event const& diagnostic, std::string_view pat
         if (!std::exchange(first, false)) record << ',';
         auto const& frame = state.resolve(entry);
         record << "{\"function\":";
-        json::write_json_string(record, frame.function);
+        presentation::write_json_string(record, frame.function);
         record << ",\"file\":";
-        json::write_json_string(record, frame.file);
+        presentation::write_json_string(record, frame.file);
         record << fmt::format(",\"line\":{}}}", frame.line);
       }
       record << ']';
@@ -231,8 +227,7 @@ void write_event(collector& state, event const& diagnostic, std::string_view pat
     write_ids(task.write_node_ids);
   }
 #endif
-  record << "}\n";
-  *state.log << record.view() << std::flush;
+  record << '}';
 }
 
 void write_report(collector& state)
@@ -401,7 +396,7 @@ bool start_profile(std::string_view requested)
 #if !UNI20_HAS_STACKTRACE
   if (level != mode::counts) throw std::invalid_argument("caller and stack require C++ stacktrace support");
 #endif
-  auto state = std::make_unique<collector>(collector{level, output_session{}});
+  auto state = std::make_unique<collector>(level, output_session{});
   auto const destination = environment("UNI20_DISPATCH_PROFILE_OUTPUT");
   if (destination.empty())
   {
@@ -418,11 +413,7 @@ bool start_profile(std::string_view requested)
       throw std::invalid_argument("UNI20_DISPATCH_PROFILE_OUTPUT expects terminal:path, named-json:path or jsonl:path");
     std::string const path(destination.substr(separator + 1));
     if (format == "jsonl")
-    {
-      auto& log = state->log.emplace(path, std::ios::out | std::ios::noreplace);
-      if (!log) throw std::runtime_error("could not create dispatch log " + path);
-      log.exceptions(std::ios::badbit | std::ios::failbit);
-    }
+      state->log.emplace(path);
     else
       state->output.file(path, format == "terminal" ? output_format::terminal : output_format::named_json);
   }
@@ -467,14 +458,15 @@ void record_profile(event const& diagnostic, std::string_view dispatch_path) noe
   try
   {
     std::lock_guard lock(profile_mutex);
-    if (!active || (active->log && !active->log->good())) return;
+    if (!active || (active->log && !active->log->is_open())) return;
     trace_type trace;
 #if UNI20_HAS_STACKTRACE
     if (active->level != mode::counts) trace = std::stacktrace::current();
 #endif
     if (active->log)
     {
-      write_event(*active, diagnostic, dispatch_path, trace);
+      active->log->write_record(
+          [&](std::ostream& record) { write_event(record, *active, diagnostic, dispatch_path, trace); });
       return;
     }
     auto& count = active->samples[{{std::string(dispatch_path), diagnostic.operation,
