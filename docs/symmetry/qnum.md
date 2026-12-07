@@ -538,10 +538,10 @@ axes and is no longer the intended design. Moving a leg between domain and
 codomain is an explicit wire-bending operation that toggles object duality.
 See [Spaces, Duals, and Tensor Morphisms](spaces_duals_and_morphisms.md).
 
-The first U(1) three-leg tensor can therefore be modeled as a morphism such as:
+The target U(1) MPS site has the following morphism boundary.
 
 ```text
-left_bond tensor local_space -> right_bond
+(left_bond, local_space) <- (right_bond)
 ```
 
 This does not require direction variants of `BlockSpace` or `QNumList`.

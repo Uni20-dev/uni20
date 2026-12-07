@@ -14,8 +14,8 @@ owner adds ordering, exact connectivity, and a controlled mutation boundary; it
 does not introduce another numerical tensor container.
 
 Chain positions run from left to right. In the target [boundary convention](../symmetry/conventions.md),
-an MPS site has its right bond at output 0 and its left bond at input 0.
-The right bond of site `i` therefore feeds the first input of site `i+1`.
+the right bond of site `i` is its sole input. It matches the first output
+(the left bond) of site `i+1`; the physical legs remain in chain order.
 
 ## Chain Invariants
 

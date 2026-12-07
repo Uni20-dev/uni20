@@ -12,12 +12,11 @@ with the following target [boundary and key order](../symmetry/conventions.md).
 The current implementation stores the domain first.
 
 ```text
-Domain<bra bond, MPO auxiliary> -> Codomain<ket bond>
-key = (ket bond, bra bond, MPO auxiliary)
+Codomain<bra bond, MPO auxiliary> <- Domain<ket bond>
+key = (bra bond, MPO auxiliary, ket bond)
 ```
 
-Its stored dense block is a matrix whose axes are `(ket bond multiplicity,
-bra bond multiplicity)`. A legal but unstored block is zero. Environment
+Its stored dense block has bra-bond rows and ket-bond columns in both conventions. A legal but unstored block is zero. Environment
 updates join stored MPS, MPO, and environment keys and allocate only the
 reachable result blocks.
 
@@ -38,15 +37,14 @@ finite-chain boundary states explicitly and calls this primitive.
 In the target codomain-first convention, an MPS site has the following boundary and key.
 
 ```text
-Domain<left bond, physical> -> Codomain<right bond>
-key = (right bond, left bond, physical)
+Codomain<left bond, physical> <- Domain<right bond>
+key = (left bond, physical, right bond)
 ```
 
 An MPO site uses:
 
 ```text
-Domain<left auxiliary, ket physical>
-  -> Codomain<right auxiliary, bra physical>
+Codomain<right auxiliary, bra physical> <- Domain<left auxiliary, ket physical>
 key = (right auxiliary, bra, left auxiliary, ket)
 ```
 
@@ -58,18 +56,18 @@ For dense blocks `A` (bra site), `B` (ket site), and `E` (incoming
 environment), the left update evaluates:
 
 ```text
-E_right += w * B * E_left * adjoint(A)
+E_right += w * adjoint(A) * E_left * B
 ```
 
 The right update evaluates:
 
 ```text
-E_left += w * transpose(B) * E_right * conj(A)
+E_left += w * conj(A) * E_right * transpose(B)
 ```
 
-Here `w` is one scalar stored MPO block. Transpose notation describes the
-contracted dense axes; conjugation is supplied by Uni20's lazy accessor, so
-complex bra semantics are not bypassed by a raw provider call.
+Here `w` is one scalar MPO coefficient. Both updates conjugate the bra site
+exactly once. In the right update, `transpose(B)` exchanges the ket site's
+two bond indices and preserves its complex coefficients.
 
 ## Sparse Planning
 
@@ -77,15 +75,15 @@ The table gives the target codomain-first key order for a left update.
 
 | Operand | Required coordinates |
 | --- | --- |
-| Incoming environment | `(ket-left, bra-left, aux-left)` |
-| Bra site | `(bra-right, bra-left, bra-physical)` |
+| Incoming environment | `(bra-left, aux-left, ket-left)` |
+| Bra site | `(bra-left, bra-physical, bra-right)` |
 | MPO site | `(aux-right, bra-physical, aux-left, ket-physical)` |
-| Ket site | `(ket-right, ket-left, ket-physical)` |
-| Output environment | `(ket-right, bra-right, aux-right)` |
+| Ket site | `(ket-left, ket-physical, ket-right)` |
+| Output environment | `(bra-right, aux-right, ket-right)` |
 
 In the target order, the reverse join matches the incoming environment to the
 sites' right bonds and the MPO's right auxiliary. Its output key is
-`(ket-left, bra-left, aux-left)`.
+`(bra-left, aux-left, ket-left)`.
 
 Only stored input combinations participate. Reachable output keys are sorted
 and deduplicated before the result is allocated. Terms are then grouped by

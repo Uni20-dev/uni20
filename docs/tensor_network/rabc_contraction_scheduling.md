@@ -40,10 +40,11 @@ Y_bc = B_b * transpose(C_c)
 R_r += f_rabc * A_a * Y_bc
 ```
 
-The current DMRG caller uses left-environment blocks for `A` and right-environment
-blocks for `C`. In the [codomain-first migration](../symmetry/conventions.md)
-center rows are the right bond. The corresponding bindings are `A = transpose(E_right)`
-and `C = transpose(E_left)`, giving `transpose(E_right) * B * E_left`.
+The DMRG caller binds `A = E_left` and `C = E_right` in both the current
+layout and the [codomain-first convention](../symmetry/conventions.md).
+A center block has left-bond rows and right-bond columns. Both environment
+blocks have bra rows and ket columns, so a term is `E_left * B * transpose(E_right)`.
+The right transpose contracts the ket column and preserves the complex coefficient.
 
 Every `Y_bc` is formed once per application. For a fixed effective Hamiltonian,
 `prepare_rabc_contract` validates the block structures, derives the grouping

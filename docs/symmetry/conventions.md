@@ -17,8 +17,9 @@ inputs on the right. For example, a map from `W1 ⊗ W2` to `V` prints its
 boundary as `(V) <- (W1, W2)`.
 
 The sector matrix has output rows and input columns. For a single-sector map
-from three input states to two output states, the matrix is 2 × 3. Entry
-`t[1,2]` is the amplitude for input state 2 to give output state 1. Dense blocks use column-major order with the first
+from three input states to two output states, the matrix is 2 × 3. With
+zero-based indices, `t[1,2]` is the amplitude from the third input state to
+the second output state. Dense blocks use column-major order with the first
 dense axis fastest. Block keys traverse the same ordered legs, recording only
 legs that contribute a key coordinate. A leg can contribute a key coordinate
 without contributing a dense axis. [Space representations](block_tensor_prototype.md)
@@ -41,6 +42,24 @@ In general the outputs are `L.codomain + R.codomain[N:]` and the inputs are
 `L.domain[:n−N] + R.domain`, where `n` is the number of inputs of `L`.
 Drawing `R` above and to the right of `L` exposes this seam without a crossing.
 Partial composition is a Uni20 extension to TensorKit's full matrix product.
+
+## MPS sites, centers, and environments
+
+Uni20 uses the MPSKit orientation for a site, `(left, physical) ← right`.
+At fixed physical state its block has left-bond rows and right-bond columns.
+The right input of one site matches the first output of its right neighbor, so
+`contract_adjacent<1>(site_i, site_i_plus_1)` gives the center directly.
+
+```text
+C[l,p,q; r] = Σₘ A[l,p; m] B[m,q; r]
+```
+
+An environment has boundary `(bra bond, MPO auxiliary) ← ket bond`. Its block
+at fixed auxiliary state has bra rows and ket columns. These three tensors
+keep their pre-migration flat order. An MPO site has key
+`(right auxiliary, bra, left auxiliary, ket)`, and a two-site local operator
+has key `(out₁, out₂, in₁, in₂)`.
+[Orientation decision](https://github.com/Uni20-dev/uni20/issues/382#issuecomment-7491349873) · [MPSKit site tensors](https://github.com/QuantumKitHub/MPSKit.jl/blob/main/src/states/abstractmps.jl)
 
 ## Drawing, cyclic order, and bends
 
@@ -77,7 +96,9 @@ Each row and its inverse preserve the cyclic list up to rotation. To move an
 interior leg, first bring it to an end with a permutation. For ordinary
 bosonic exchange the coefficient is one. A braided category needs the actual
 crossing. Right-end bends correspond to TensorKit's `repartition` with one
-fewer or one more output. Left-end bends correspond to a cyclic `transpose`.
+fewer or one more output. TensorKit's `transpose(t, (p₁, p₂))` can specify
+a cyclic rearrangement such as a left-end bend, while plain `transpose(t)`
+rotates the diagram by 180°. The background to issue #348 uses “transpose” for the more general cyclic rearrangement.
 Left and right bends can have different pivotal, Frobenius–Schur or twist
 factors in other categories. [TensorKit index manipulations](https://github.com/QuantumKitHub/TensorKit.jl/blob/main/docs/src/man/indexmanipulations.md) · [Categorical bends](https://github.com/Uni20-dev/uni20/issues/348)
 

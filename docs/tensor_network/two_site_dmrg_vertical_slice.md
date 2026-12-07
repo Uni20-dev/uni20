@@ -5,16 +5,16 @@
 ## Scope
 
 The first pure-Uni20 DMRG-shaped path solves a length-two spin-half Heisenberg
-problem in the total-charge-one sector. It combines existing general
-components rather than introducing a dense DMRG-specific vector:
+problem in the total-charge-one sector. The target [codomain-first convention](../symmetry/conventions.md) expresses the
+calculation with these operations.
 
 ```text
 TwoSiteCenter BlockTensor
     -> output-first local effective-Hamiltonian apply
-    -> mapped physical-leg bends and grouped BlockTensor contraction
+    -> physical-leg permutations and grouped BlockTensor contraction
     -> BlockTensorMatrixFreeOps
     -> symmetric_lanczos_standard
-    -> right-end bend from one output and three inputs to two of each
+    -> right-end bend from three outputs and one input to two of each
     -> block_svd decomposition
     -> state selection
     -> left / diagonal singular-value / right-adjoint materialization
@@ -39,40 +39,31 @@ TwoSiteLocalOperator<Scalar, LeftPhysical, RightPhysical, Storage>
 ScalarEnvironment<Scalar, Storage>
 ```
 
-In the target [codomain-first convention](../symmetry/conventions.md), the
-center has keys `(right bond, left bond, left physical, right physical)` and the following map.
+The target center has key `(left bond, left physical, right physical, right bond)`.
 
 ```text
-Domain<left bond, left physical, right physical>
-    -> Codomain<right bond>
+Codomain<left bond, left physical, right physical> <- Domain<right bond>
 ```
 
-The local operator uses explicit dual physical factors on both sides. Its
-input factors therefore compare exactly with physical factors bent from the
-center domain into its codomain.
+The local operator maps the two input physical spaces to the two output
+physical spaces. Its key is `(out₁, out₂, in₁, in₂)`. All four are ordinary
+physical spaces. For a fixed pair of bond indices, its action is
+
+```text
+Y[l,p′,q′; r] = sum_{p,q} H[p′,q′; p,q] C[l,p,q; r].
+```
 
 ## Effective-Hamiltonian Apply
 
-`LocalTwoSiteEffectiveHamiltonian` owns an immutable local Hamiltonian and is
-callable as:
+`LocalTwoSiteEffectiveHamiltonian` owns the local Hamiltonian and implements
+the Krylov call `operation(output, input)`. The target application has three steps.
 
-```cpp
-operation(output, input);
-```
+1. Permute the center outputs from `(l,p,q)` to `(p,q,l)`.
+2. Compute `contract_adjacent<2>(op, center_view)`, giving `(p′,q′,l) ← r`.
+3. Permute the outputs back to `(l,p′,q′)` and copy into the fixed destination.
 
-Under the target [codomain-first convention](../symmetry/conventions.md),
-`LocalTwoSiteEffectiveHamiltonian` applies the operator in the following order.
-
-1. At the right end, bend the right physical input and then the left physical input into the codomain.
-2. Permute the three outputs into (dual left physical, dual right physical, right bond) order.
-3. Call `contract_adjacent<2>(op, bent_center)` to join the two inputs of the
-   operator to the first two outputs of the center.
-4. Permute and bend the output factors back to the canonical center boundary.
-5. Copy into the fixed output structure required by Krylov.
-
-Permutation and repartition are borrowed views. Only the owning grouped
-contraction result allocates new blocks. The operation does not alter the input
-or Hamiltonian and does not change the output's block structure.
+The permutations borrow the center and result blocks. The grouped contraction
+allocates the result blocks.
 
 ## Verified Result
 
@@ -94,16 +85,16 @@ left environment + two MPO sites + center + right environment
 In the target convention, the planner uses the following environment boundary and key.
 
 ```text
-Domain<bra bond, MPO auxiliary> -> Codomain<ket bond>
-key = (ket bond, bra bond, MPO auxiliary)
+Codomain<bra bond, MPO auxiliary> <- Domain<ket bond>
+key = (bra bond, MPO auxiliary, ket bond)
 ```
 
 The MPO key is `(right auxiliary, bra, left auxiliary, ket)`. Each center
-block has right-bond rows and left-bond columns. With environment blocks
-`E[ket,bra]`, a joined term in these coordinates reads
+block has left-bond rows and right-bond columns. With environment blocks
+`E[bra,ket]`, a joined term in these coordinates reads
 
 ```text
-R += alpha * transpose(E_right) * B * E_left
+R += alpha * E_left * B * transpose(E_right)
 ```
 
 The prototype freezes the center boundary and stored-key pattern at
@@ -123,9 +114,8 @@ snapshots their scalar values into the sparse `f` plan. Center and environment
 blocks need only model `BlockTensorView`; they may expose immediate mdspans or
 descriptor-backed CUDA mdspecs.
 
-For the backend expression `A * B * transpose(C)`, the target bindings are
-`A = transpose(E_right)` and `C = transpose(E_left)`. The phase-2 core
-swap must also update the coordinate joins.
+For the backend expression `A * B * transpose(C)`, the bindings are
+`A = E_left` and `C = E_right`. Only the MPO key coordinates change in this join.
 
 The current backend is right-first. Effective-Hamiltonian construction
 prepares each distinct `(B_b,C_c)` group, the output order, and reusable

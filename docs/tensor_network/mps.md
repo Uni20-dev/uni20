@@ -10,8 +10,9 @@ and [MPO Environment Updates](environment_updates.md). The remaining work must
 recover the integration branch's resident CUDA, MPI placement, and full sweep
 behavior without mechanically copying its external bridge architecture.
 
-The historical row/column assignments below belong to those prototypes. The
-[typed BlockTensor convention](../symmetry/conventions.md) puts output legs first.
+The [typed MPS site](../symmetry/conventions.md) has boundary
+`(left bond, physical) ← right bond`. Its block for a fixed physical state
+has left-bond rows and right-bond columns, as in the prototype below.
 
 ## Scope
 

@@ -179,14 +179,14 @@ explicit structural conversion.
 A symmetry-aware tensor is a morphism
 \[
   A :
-  X_0 \otimes \cdots \otimes X_{m-1}
+  W_0 \otimes \cdots \otimes W_{n-1}
   \longrightarrow
-  Y_0 \otimes \cdots \otimes Y_{n-1}.
+  V_0 \otimes \cdots \otimes V_{m-1}.
 \]
 Its local boundary is the ordered pair
 \[
-  \bigl(\Codomain[Y_0,\ldots,Y_{n-1}],\;
-        \Domain[X_0,\ldots,X_{m-1}]\bigr).
+  \bigl(\Codomain[V_0,\ldots,V_{m-1}],\;
+        \Domain[W_0,\ldots,W_{n-1}]\bigr).
 \]
 
 The target \href{https://github.com/Uni20-dev/uni20/blob/main/docs/symmetry/conventions.md}{codomain-first convention}
@@ -233,19 +233,19 @@ leg outward:
 Dualizing a tensor product reverses order.  One canonical all-out
 ordering is
 \[
-  Y_0\otimes\cdots\otimes Y_{n-1}
-  \otimes \dual{X}_{m-1}\otimes\cdots\otimes\dual{X}_0.
+  V_0\otimes\cdots\otimes V_{m-1}
+  \otimes \dual{W}_{n-1}\otimes\cdots\otimes\dual{W}_0.
 \]
 
 For bosonic U(1), a block is legal when
 \[
-  \sum_j q(Y_j)-\sum_i q(X_i)=0.
+  \sum_j q(V_j)-\sum_i q(W_i)=0.
 \]
 For an MPS site
 \[
-  A:L\otimes P\longrightarrow R,
+  A:(L\otimes P)\longleftarrow R,
 \]
-this is the familiar
+the two outputs share the charge of the right input. A fixed physical state has left-bond rows and right-bond columns, with
 \[
   q_R=q_L+q_P.
 \]
@@ -324,8 +324,8 @@ class BlockTensor;
 template<class T, CompleteBlockStorage Storage>
 using AMatrix = BlockTensor<
     T,
-    Codomain<BlockSpace>,
-    Domain<BlockSpace, LocalSpace>,
+    Codomain<BlockSpace, LocalSpace>,
+    Domain<BlockSpace>,
     Storage>;
 
 template<class T, SparseBlockStorage Storage>

@@ -299,8 +299,8 @@ key contract even when storage uses a different lookup or memory arrangement.
 
 Dense-block axes follow the same boundary order while independently skipping
 factors without numerical multiplicity. Thus an MPS block for
-`BlockSpace × LocalSpace -> BlockSpace` is a matrix with right-bond rows and
-left-bond columns, while a four-`LocalSpace`
+`(BlockSpace × LocalSpace) ← BlockSpace` is a matrix with left-bond rows and
+right-bond columns, while a four-`LocalSpace`
 MPO block is a rank-zero mdspan backed by one scalar. The dense mdspan extents
 are derived entirely from the key and boundary spaces. Block records do not
 independently own a second, potentially inconsistent copy of those extents.
@@ -890,6 +890,12 @@ TwoSiteLocalOperator<Scalar, LeftPhysical, RightPhysical, Storage>
 ScalarEnvironment<Scalar, Storage>
 ```
 
+The target `MpsSite` has boundary `(left bond, physical) ← right bond`.
+The two-site center has three outputs `(left bond, p₁, p₂)` and the right
+bond as input. For either tensor the dense rows are left-bond states and
+the columns are right-bond states. An `MpoEnvironment` has boundary
+`(bra bond, auxiliary) ← ket bond` and dense axes `(bra bond, ket bond)`.
+
 The `MpoSite` domain order is `(left auxiliary, ket)` and its codomain order is
 `(right auxiliary, bra)`. All four factors are `LocalSpace`, so each stored MPO
 block is scalar and the stored block pattern is inherently sparse.
@@ -898,9 +904,10 @@ An `MPO` is a chain of `MpoSite` values. It validates exact equality of each
 site's right auxiliary space with the next site's left auxiliary space. The
 chain is a separate owner and is not another spelling of one `BlockTensor`.
 
-The first `LocalTwoSiteEffectiveHamiltonian` applies a local operator to a fixed
-`TwoSiteCenter` through mapped physical-leg bends and
-`contract_adjacent<2>`. It supplies the output-first callable required by
+In target coordinates, `LocalTwoSiteEffectiveHamiltonian` permutes the center's
+two physical outputs to the front and applies the local operator with
+`contract_adjacent<2>(op, physical_first)`. It restores canonical output
+order by permutation. It supplies the output-first callable required by
 `krylov::BlockTensorMatrixFreeOps`. The general `TwoSiteEffectiveHamiltonian`
 joins two `MpoSite` values and two `MpoEnvironment` values into a fixed-center
 R/A/B/C coefficient plan. It snapshots and coalesces the sparse
@@ -955,8 +962,9 @@ paired-null triplets, together with side-specific full null spaces. Missing
 stored blocks remain explicit zero submatrices in the sector assembly metadata.
 Convenience helpers may compose those stages, but must not construct a full
 `BlockTensor` and subsequently mutate its block structure to truncate it.
-A two-site center has one output and three inputs. A right-end bend of its last
-input gives two outputs and two inputs. `block_svd` accepts this view directly.
+A two-site center has three outputs and one input. A right-end bend of its last
+physical output gives the matrix boundary `(l,p₁) ← (r,dual(p₂))`. `block_svd`
+accepts this view directly. Its left singular vectors give the left-canonical site.
 
 ## 14. Required Prototype Tests
 

@@ -161,12 +161,12 @@ be changed. Exact equality includes both structure and label. Worked tensor
 aliases are:
 
 ```cpp
-// MPS A-tensor: left_bond tensor physical -> right_bond
+// MPS site: (left_bond, physical) <- right_bond
 template<class T, CompleteBlockStorage Storage>
 using AMatrix = BlockTensor<
     T,
-    Codomain<BlockSpace>,
-    Domain<BlockSpace, LocalSpace>,
+    Codomain<BlockSpace, LocalSpace>,
+    Domain<BlockSpace>,
     Storage>;
 
 // MPO site: left auxiliary tensor ket -> right auxiliary tensor bra

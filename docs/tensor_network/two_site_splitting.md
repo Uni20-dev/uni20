@@ -25,59 +25,39 @@ materialize other selected or null-space factors before changing the MPS.
 
 ## Matrix Boundary
 
-In the target [codomain-first convention](../symmetry/conventions.md), the
-canonical center has keys `(right bond, left bond, left physical, right physical)`
-and the following boundary.
+The [codomain-first center](../symmetry/conventions.md) has key
+`(left bond, left physical, right physical, right bond)`. To expose the SVD
+cut, bend its last output (right physical, `q`) to the right end of the domain.
 
 ```text
-Domain<left bond, left physical, right physical>
-    -> Codomain<right bond>
+center:      (l, p, q) ← (r)
+matrix view: (l, p)    ← (r, dual(q))
 ```
 
-A right-end bend moves the last input to the last output, producing the
-zero-copy view used by `decompose_two_site_center()`.
-
-```text
-Domain<left bond, left physical>
-    -> Codomain<right bond, Dual<right physical>>
-```
-
-`block_svd()` assembles and factorizes one dense matrix per conserved charge.
-After selection, materialization attaches the bond space and boundary metadata
-to the retained factors.
+The bend is a borrowed view. `block_svd()` factorizes one matrix per conserved
+charge with `(l,p)` on the row side and `(r,dual(q))` on the column side.
 
 ## Factor Orientation
 
-For the morphism convention used by the block-SVD API, the selected matrix is
-reconstructed as:
+For a selected bond space `b`, `U * S * V†` reconstructs the retained part
+of each sector matrix.
+
+| Factor | Boundary | MPS role |
+| --- | --- | --- |
+| `U = left_singular_vectors` | `(l,p) ← b` | Left site, with `U† U = I` on the selected bond |
+| `S = singular_values` | `b ← b` | Schmidt values to absorb in the direction of travel |
+| `V† = right_singular_vectors_adjoint` | `b ← (r,dual(q))` | Right site after bending the last input back to the codomain, with `V† V = I` on the selected bond before the bend |
+
+Here `bend` returns `dual(q)` to the right end of the codomain as `q`.
+It gives the right site the boundary `(b,q) ← r`.
 
 ```text
-C_selected = U * S * V†
+left_to_right: first = U      second = bend(S * V†)
+right_to_left: first = U * S  second = bend(V†)
 ```
 
-The names describe the provider SVD factors. Their tensor-network roles after
-the center repartition are:
-
-| Factor | MPS role |
-| --- | --- |
-| `V† = right_singular_vectors_adjoint` | Left site, before absorption |
-| `U = left_singular_vectors` | Right site, after bending the right physical leg back to the domain |
-
-The sweep direction determines where the diagonal tensor is absorbed:
-
-```text
-left_to_right:
-    first  = V†
-    second = bend(U * S)
-
-right_to_left:
-    first  = S * V†
-    second = bend(U)
-```
-
-Here `bend` returns the last output (dual right physical) to the right end
-of the domain. The site left behind by the sweep is the selected isometry.
-The site in the direction of travel carries the canonical center.
+The site left behind by the sweep is the selected isometry. The site in the
+direction of travel carries the singular values.
 
 ## Materialization And Installation
 

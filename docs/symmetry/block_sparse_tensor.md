@@ -71,9 +71,9 @@ kinds carry different sparsity:
 - **DenseSpace** — an ordinary dense index where neither block-sparsity nor a
   selection rule applies. Mostly relevant for the dense-tensor degenerate case.
 
-An MPS site maps a left bond and a physical state to a right bond. Its target
-key is `(right bond, left bond, physical state)`. Each selected state has a
-dense matrix with right-bond rows and left-bond columns. [Boundary and index conventions](conventions.md)
+An MPS site has boundary `(left bond, physical state) ← right bond` and
+key `(left bond, physical state, right bond)`. Each selected state has a
+dense matrix with left-bond rows and right-bond columns. [Boundary and index conventions](conventions.md)
 
 ### Selection rule is part of the type
 

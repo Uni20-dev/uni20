@@ -78,33 +78,33 @@ are maps between tensor products of spaces.
 
 For a tensor \(A\), write
 \[
-  A : X_1 \otimes X_2 \otimes \cdots \otimes X_m
+  A : W_1 \otimes W_2 \otimes \cdots \otimes W_n
       \longrightarrow
-      Y_1 \otimes Y_2 \otimes \cdots \otimes Y_n .
+      V_1 \otimes V_2 \otimes \cdots \otimes V_m .
 \]
 Equivalently,
 \[
   A \in \Hom_{\catC}
-       (X_1 \otimes \cdots \otimes X_m,
-        Y_1 \otimes \cdots \otimes Y_n).
+       (W_1 \otimes \cdots \otimes W_n,
+        V_1 \otimes \cdots \otimes V_m).
 \]
 
 In the \href{https://github.com/Uni20-dev/uni20/blob/main/docs/symmetry/conventions.md}{target Uni20 convention},
-\(A[y_1,\ldots,y_n;x_1,\ldots,x_m]\) has output rows and input columns.
+\(A[v_1,\ldots,v_m;w_1,\ldots,w_n]\) has output rows and input columns.
 TensorKit numbers the same legs starting at one; Uni20 starts at zero.
 The implementation preceding the migration takes the domain first.
 The following diagram shows two primal inputs and two primal outputs:
 \[
   \begin{array}{c}
-    x_1 \hspace{1.5em} x_2 \\
+    w_1 \hspace{1.5em} w_2 \\
     \downarrow \hspace{1.8em} \downarrow \\
     \boxed{\qquad A\qquad} \\
     \downarrow \hspace{1.8em} \downarrow \\
-    y_1 \hspace{1.5em} y_2
+    v_1 \hspace{1.5em} v_2
   \end{array}
 \]
 Dual wires point up. Starting at the bottom left, the counter-clockwise
-all-out order is \((Y_1,\ldots,Y_n,X_m^*,\ldots,X_1^*)\).
+all-out order is \((V_1,\ldots,V_m,W_n^*,\ldots,W_1^*)\).
 Inputs keep their original order as indices. A bend at either end moves the
 wire to the same end on the other side and toggles its duality.
 
@@ -504,8 +504,11 @@ TensorKit distinguishes several index manipulations:
         crossings and needs information about over/under order.
   \item[\texttt{permute}] A restricted operation for sector types with
         symmetric braiding, where over/under crossings are equivalent.
-  \item[\texttt{transpose}] Cyclic permutations that do not introduce
-        crossings.
+  \item[\texttt{transpose}] With an explicit output/input index pair, the
+        operation can perform a cyclic rearrangement such as a left-end bend.
+        Plain \texttt{transpose(t)} rotates the diagram by \(180^\circ\).
+        The background of \href{https://github.com/Uni20-dev/uni20/issues/348}{issue 348}
+        uses the older cyclic-reordering terminology.
   \item[\texttt{repartition}] Moving the boundary between domain and
         codomain without arbitrary reordering.
 \end{description}
@@ -552,8 +555,8 @@ b0   = BlockSpace(SU2, [(j(0), 1)], "bond-0")
 b1   = BlockSpace(SU2, [(j(0), 1), (j(1), 1)], "bond-1")
 
 A = Tensor(
-    codomain=[b1],
-    domain=[b0, phys],
+    codomain=[b0, phys],
+    domain=[b1],
     fusion_tree=...
 )
 \end{verbatim}
@@ -594,11 +597,12 @@ plan = N.compile(boundary=[...])
 C = plan.evaluate()
 \end{verbatim}
 
-If a crossing is needed, compilation fails unless it is present in the
-diagram or explicitly authorized:
+The joined network has two adjacent free outputs, \(v\) and \(f\), in
+that order on the lower boundary. To request the opposite order, draw a
+crossing on those two free strands before compiling:
 
 \begin{verbatim}
-N.braid(("L", 1), ("R", 1), over=True)
+N.braid(("L", 0), ("R", 1), over=True)  # v crosses over f
 \end{verbatim}
 
 \subsection{Einsum-Like Syntax as a Front End}

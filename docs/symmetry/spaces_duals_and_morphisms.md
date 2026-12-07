@@ -190,16 +190,16 @@ fictitious symmetry charge. A zero extent is valid.
 A symmetry-aware tensor is a morphism
 
 ```text
-A : X_0 tensor ... tensor X_(m-1)
+A : W_0 tensor ... tensor W_(n-1)
       ->
-    Y_0 tensor ... tensor Y_(n-1)
+    V_0 tensor ... tensor V_(m-1)
 ```
 
-with an ordered domain and ordered codomain:
+An MPS site instantiates these ordered boundaries as follows.
 
 ```cpp
-auto domain = Domain{left_bond, physical};
-auto codomain = Codomain{right_bond};
+auto codomain = Codomain{left_bond, physical};
+auto domain = Domain{right_bond};
 ```
 
 `Domain<Spaces...>` and `Codomain<Spaces...>` are distinct heterogeneous value
@@ -209,8 +209,8 @@ structure and labels, are runtime metadata. `space<I>()` and `spaces()` expose
 that structure read-only. A leg label may be changed explicitly:
 
 ```cpp
-domain.set_label<0>("bond-7");
-codomain.set_label<0>("bond-8");
+codomain.set_label<0>("bond-7");
+domain.set_label<0>("bond-8");
 ```
 
 This is the only boundary mutation currently provided. It cannot replace a
@@ -254,11 +254,11 @@ If `X` is already dual, duality is involutive. Effective outward duality is the
 exclusive-or of morphism side and explicit duality.
 
 Dualizing a tensor product reverses order. One canonical all-out ordering for
-`A : X_0 tensor ... tensor X_(m-1) -> Y_0 tensor ... tensor Y_(n-1)` is:
+`A : W_0 tensor ... tensor W_(n-1) -> V_0 tensor ... tensor V_(m-1)` is:
 
 ```text
-Y_0 tensor ... tensor Y_(n-1)
-    tensor Dual<X_(m-1)> tensor ... tensor Dual<X_0>.
+V_0 tensor ... tensor V_(m-1)
+    tensor Dual<W_(n-1)> tensor ... tensor Dual<W_0>.
 ```
 
 For bosonic U(1), a block is legal when:
@@ -267,7 +267,7 @@ For bosonic U(1), a block is legal when:
 sum(codomain charges) - sum(domain charges) = 0.
 ```
 
-For `A : left_bond tensor physical -> right_bond`, this gives:
+For an MPS site `A : (left_bond, physical) ← right_bond`, the condition becomes
 
 ```text
 q_right = q_left + q_physical.
@@ -382,8 +382,8 @@ Illustrative U(1) spellings are:
 template<class T, CompleteBlockStorage Storage>
 using AMatrix = BlockTensor<
     T,
-    Codomain<BlockSpace>,
-    Domain<BlockSpace, LocalSpace>,
+    Codomain<BlockSpace, LocalSpace>,
+    Domain<BlockSpace>,
     Storage>;
 
 template<class T, SparseBlockStorage Storage>
