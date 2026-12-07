@@ -1,5 +1,9 @@
 set(build_dir "@CMAKE_CURRENT_BINARY_DIR@/${mode}")
-if(generator)
+if(dispatch_test_make)
+  string(APPEND build_dir "-dispatch-off-make")
+  set(generator "Unix Makefiles")
+  set(dispatch_args "-DCMAKE_MAKE_PROGRAM=${dispatch_test_make}" -DUNI20_ENABLE_DISPATCH_DIAGNOSTICS=OFF)
+elseif(generator)
   string(APPEND build_dir "-multiconfig")
 else()
   set(generator "@CMAKE_GENERATOR@")
@@ -55,6 +59,7 @@ execute_process(COMMAND "@CMAKE_COMMAND@" --fresh
   "-DCMAKE_BUILD_TYPE=${config}"
   ${cuda_args}
 @UNI20_SUBPROJECT_TEST_ARGS@
+  ${dispatch_args}
   RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error
 )
 if(abi_case STREQUAL "conflicting")
@@ -82,4 +87,4 @@ if(python_tests)
     --output-on-failure --no-tests=error -R "^python[.]bindings[.]")
 endif()
 run_checked(COMMAND "@CMAKE_CTEST_COMMAND@" --test-dir "${build_dir}" -C "${config}"
-  --output-on-failure --no-tests=error -R "^consumer(_cuda_libraries)?_runs$")
+  --output-on-failure --no-tests=error -R "^consumer(_cuda_libraries|_dispatch_off)?_runs$")

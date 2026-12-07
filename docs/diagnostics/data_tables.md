@@ -408,6 +408,30 @@ JSON forbids bare NaN/infinity tokens and
 does not guarantee that consumers retain extended numeric precision; see
 [RFC 8259, numbers](https://www.rfc-editor.org/rfc/rfc8259#section-6).
 
+### JSON Lines event logs
+
+Use `presentation::jsonl_writer` from `<uni20/common/json.hpp>` to publish
+independent events while a program runs. The writer exclusively creates a
+new file. Pass an encoder for one compact JSON value to `write_record`.
+
+```cpp
+uni20::presentation::jsonl_writer events("events.jsonl");
+events.write_record([](std::ostream& out) {
+  out << R"({"operation":)";
+  uni20::presentation::write_json_string(out, "contract");
+  out << '}';
+});
+events.close();
+```
+
+The writer assembles the value in memory and supplies the terminating
+newline. An encoding exception leaves the file untouched. A file write
+error closes the writer. Readers can process through the last newline and
+ignore an unfinished final line. Records are visible through the operating
+system's file cache. The writer does not request durability across power loss.
+Callers sharing a writer must serialize their calls. Typed table snapshots and
+named JSON reports retain their existing document formats.
+
 ### Labels and Rich Output
 
 Keep a plain label independent of its machine identifier. Later allow a

@@ -777,7 +777,7 @@ int run_checks(bool on_device)
   exact_tori();
   clock_is_potts_at_q3();
   onsager();
-  every_contraction_in_gemm();
+  if constexpr (UNI20_ENABLE_DISPATCH_DIAGNOSTICS) every_contraction_in_gemm();
   transfer_matrix_against_the_exact_strip();
   truncated_flow_against_the_exact_strip();
   inputs_at_the_edge();

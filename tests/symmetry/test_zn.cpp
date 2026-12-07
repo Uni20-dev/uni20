@@ -42,6 +42,7 @@ static_assert(dual(Z(3)(1)) == Z(3)(2));
 static_assert(Z(3)(2) + Z(3)(2) == Z(3)(1));
 static_assert(Z(3)(1) - Z(3)(2) == Z(3)(2));
 static_assert(Z(4)(2).order() == 4);
+static_assert(Z(1)(3) == Z(1)(0));
 
 // The residue of a named Z(N) component that holds an integer charge.
 auto residue(QNum const& q, std::string_view name) -> std::int64_t { return zn_component(q, name).value().to_int(); }
@@ -63,17 +64,18 @@ TEST(ZnTest, ParsesAnyOrderAndKeepsOneFactorPerOrder)
   EXPECT_EQ(detail::zn_factor(3).type_name(), "Z(3)");
 }
 
-TEST(ZnTest, RefusesNamesThatAreNotAnOrderOfAtLeastTwo)
+TEST(ZnTest, RefusesNamesThatAreNotAPositiveOrder)
 {
-  for (auto const* kind : {"Z(1)", "Z(0)", "Z()", "Z(3", "Z(-3)", "Z(+3)", "Z(03)", "Z( 3)", "Z(3) x", "Z(3.0)",
-                           "Z(three)", "Z(99999999999999999999999)", "Z(2305843009213693953)"})
+  for (auto const* kind : {"Z(0)", "Z()", "Z(3", "Z(-3)", "Z(+3)", "Z(03)", "Z( 3)", "Z(3) x", "Z(3.0)", "Z(three)",
+                           "Z(99999999999999999999999)", "Z(2305843009213693953)"})
   {
     EXPECT_THROW(static_cast<void>(Symmetry{std::string{"Q:"} + kind}), std::invalid_argument) << kind;
   }
   // Names of another form are not offered to the family at all.
   EXPECT_THROW(static_cast<void>(Symmetry{"Q:z(3)"}), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(Symmetry{"Q:Z3"}), std::invalid_argument);
-  // The largest order is 2^61.
+  // The orders run from 1 to 2^61.
+  EXPECT_NO_THROW(static_cast<void>(Symmetry{"Q:Z(1)"}));
   EXPECT_NO_THROW(static_cast<void>(Symmetry{"Q:Z(2305843009213693952)"}));
 }
 
@@ -105,11 +107,10 @@ TEST(ZnValueTest, CarriesItsOrderAndReducesModuloN)
   EXPECT_EQ(std::hash<ZN>{}(Z(3)(5)), std::hash<ZN>{}(two));
 }
 
-TEST(ZnValueTest, RefusesAnOrderOutsideTwoToTwoToTheSixtyOne)
+TEST(ZnValueTest, RefusesAnOrderOutsideOneToTwoToTheSixtyOne)
 {
   EXPECT_THROW(static_cast<void>(Z(0)), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(Z(1)), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(ZN(1, 0)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(ZN(0, 0)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(Z((std::uint64_t{1} << 61) + 1)), std::invalid_argument);
 
   auto const largest = Z(std::uint64_t{1} << 61);
@@ -179,7 +180,7 @@ TEST(ZnTest, CodesFollowTheCyclicDistanceFromTheIdentity)
   EXPECT_EQ(make_qnum(sym, {{"Q", Z(3)(2)}}).raw_code(), 4u);
   EXPECT_EQ(make_qnum(sym, {{"Q", Z(3)(halves(3))}}).raw_code(), 5u);
 
-  for (std::uint64_t const order : {2u, 3u, 4u, 7u, 12u})
+  for (std::uint64_t const order : {1u, 2u, 3u, 4u, 7u, 12u})
   {
     auto const& factor = detail::zn_factor(order);
     std::set<std::int64_t> seen;
@@ -211,7 +212,7 @@ TEST(ZnTest, CodesFollowTheCyclicDistanceFromTheIdentity)
 
 TEST(ZnTest, GroupLawsHoldForSeveralOrders)
 {
-  for (int const order : {2, 3, 4, 7, 12})
+  for (int const order : {1, 2, 3, 4, 7, 12})
   {
     Symmetry const sym{"Q:Z(" + std::to_string(order) + ")"};
     auto const group = Z(static_cast<std::uint64_t>(order));
@@ -235,6 +236,32 @@ TEST(ZnTest, GroupLawsHoldForSeveralOrders)
       }
     }
   }
+}
+
+TEST(ZnTest, OrderOneHasTheChargesZeroAndOneHalf)
+{
+  // Every integer charge of Z(1) is the identity; the charge 1/2 is the projective label.
+  Symmetry const sym{"Q:Z(1)"};
+  auto const zero = make_qnum(sym, {{"Q", Z(1)(0)}});
+  auto const half = make_qnum(sym, {{"Q", Z(1)(halves(1))}});
+
+  EXPECT_TRUE(is_identity(zero));
+  EXPECT_EQ(zero.raw_code(), 0u);
+  EXPECT_EQ(half.raw_code(), 1u);
+  EXPECT_EQ(dual(half), half);
+  EXPECT_TRUE(is_identity(half + half));
+  EXPECT_EQ(to_string(half), "Q=0.5");
+
+  EXPECT_EQ(Z(1)(5), Z(1)(0));
+  EXPECT_EQ(Z(1)(halves(-1)), Z(1)(halves(1)));
+  EXPECT_EQ(zn_component(half, "Q"), Z(1)(halves(1)));
+  EXPECT_THROW(static_cast<void>(detail::zn_factor(1).decode(2)), std::invalid_argument);
+
+  // Beside other factors.
+  Symmetry const mixed{"N:U(1),Q:Z(1),P:Z(2)"};
+  auto const q = make_qnum(mixed, {{"N", 1}, {"Q", Z(1)(halves(1))}, {"P", Z(2)(1)}});
+  EXPECT_TRUE(is_identity(q + dual(q)));
+  EXPECT_EQ(to_string(q), "N=1,Q=0.5,P=1");
 }
 
 TEST(ZnTest, ExtractedValuesAddLikePackedCharges)

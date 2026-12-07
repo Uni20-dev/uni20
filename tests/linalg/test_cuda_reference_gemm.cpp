@@ -54,8 +54,10 @@ TEST_F(CudaReferenceGemm, DefaultFallbackUsesOriginalStridesAndOffset)
   std::vector<dispatch_diagnostics::event> events;
   dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
   dispatch_kernel(selector, gemm_op{}, c, 2., a, b, -3.);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_FALSE(events.empty());
   EXPECT_EQ(events.back().selected_backend(), "cuda_reference");
+#endif
   auto got = to_host(dest);
   auto expected = host;
   for (int i = 0; i < 2; ++i)

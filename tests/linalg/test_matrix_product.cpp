@@ -68,10 +68,12 @@ TEST(MatrixProductTest, AssignProductResizesAndUsesDefaultSelector)
 
   check_reference_product<double>();
 
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_EQ(events.size(), 1);
   EXPECT_EQ(events[0].operation, "assign_product");
   EXPECT_TRUE(events[0].succeeded());
   EXPECT_TRUE(events[0].selected_backend().has_value());
+#endif
 }
 
 TEST(MatrixProductTest, AssignProductRetainsMatchingOutputStorage)
@@ -103,8 +105,10 @@ TEST(MatrixProductTest, GemmWithZeroBetaRetainsFixedOutputDispatchIdentity)
 
   uni20::linalg::gemm(output, 1, lhs, rhs, 0);
 
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_EQ(events.size(), 1);
   EXPECT_EQ(events[0].operation, "gemm");
+#endif
   EXPECT_DOUBLE_EQ((output[0, 0]), 6.0);
 }
 

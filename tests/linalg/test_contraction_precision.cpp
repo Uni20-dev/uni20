@@ -118,8 +118,8 @@ TYPED_TEST(MpfrContraction, DirectGemmRetainsSubDoubleIncrementsAndIgnoresOldOut
   EXPECT_EQ((out[0, 0]), uni20::conj(input));
   C::expect_precision(S(out[0, 0]));
   EXPECT_EQ(out.default_precision(), p);
-  EXPECT_EQ(counts.direct, 1);
-  EXPECT_EQ(counts.blas, 1);
+  EXPECT_EQ(counts.direct, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
+  EXPECT_EQ(counts.blas, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
 }
 
 TYPED_TEST(MpfrContraction, ExplicitPrecisionOverridesDefaultsAndRoundsInputs)
@@ -147,7 +147,7 @@ TYPED_TEST(MpfrContraction, ExplicitPrecisionOverridesDefaultsAndRoundsInputs)
   EXPECT_EQ((out[0, 0].precision()), q);
   EXPECT_EQ(a.default_precision(), p);
   EXPECT_NE((a[0, 0]), S{1});
-  EXPECT_EQ(counts.blas, 2);
+  EXPECT_EQ(counts.blas, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
 }
 
 TYPED_TEST(MpfrContraction, LoopedGemmForwardsPrecisionAndBetaToEverySlice)
@@ -181,8 +181,8 @@ TYPED_TEST(MpfrContraction, LoopedGemmForwardsPrecisionAndBetaToEverySlice)
         EXPECT_EQ((out[i, j, n]), expected);
         C::expect_precision(S(out[i, j, n]));
       }
-  EXPECT_EQ(counts.looped, 1);
-  EXPECT_EQ(counts.blas, 2);
+  EXPECT_EQ(counts.looped, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
+  EXPECT_EQ(counts.blas, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
 }
 
 TYPED_TEST(MpfrContraction, AsyncUsesPrecisionAfterAwaitingInputs)
@@ -211,12 +211,12 @@ TYPED_TEST(MpfrContraction, AsyncUsesPrecisionAfterAwaitingInputs)
   auto const& result = out.get_wait(scheduler);
   EXPECT_EQ((result[0, 0]), expected);
   EXPECT_EQ(result.default_precision(), p);
-  EXPECT_EQ(counts.blas, 1);
+  EXPECT_EQ(counts.blas, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
   linalg::contract(out, 1, a, b, matrix_axes, 0, Precision::bits(32));
   auto const& rounded = out.get_wait(scheduler);
   EXPECT_EQ((rounded[0, 0]), scalar_at_precision<S>(expected, Precision::bits(32)));
   EXPECT_EQ(rounded.default_precision(), Precision::bits(32));
-  EXPECT_EQ(counts.blas, 2);
+  EXPECT_EQ(counts.blas, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
 }
 #endif
 } // namespace

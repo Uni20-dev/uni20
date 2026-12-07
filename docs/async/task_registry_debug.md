@@ -239,8 +239,39 @@ lifetime.
 When stacktrace support is available, task and epoch labels include compact
 source locations such as `created_at=examples/foo.cpp:31`,
 `scheduled_at=examples/foo.cpp:42`, and `awaiting_at=examples/foo.cpp:57`.
-Concrete `co_await` edges can also show the source line where the dependency was
-observed. Full stacktraces are kept out of visible labels and emitted as Graphviz
+With function symbols alone the label uses `created_in`, `scheduled_in`, or
+`awaiting_in`. For example, an optimized reduction gallery can identify
+`reduction_gallery` even when only libc has line information. If only startup
+or scheduler frames remain, the label omits the call site. Concrete `co_await`
+edges use the same rules.
+
+The registry captures the native frames before selecting a label. It walks
+outward through registry and submission wrappers. A recognizable coroutine
+body can identify an application's `co_await`. For an internal coroutine, the
+walk stops there, even when optimization has inlined the scheduler's resume
+function. The function driving the scheduler may be waiting on a different
+task. Undecoded symbols remain available in the tooltip. On creation, a visible
+`get_return_object` call provides a landmark for looking past the coroutine
+factory to its caller. With only function names,
+the registry keeps the nearest identifiable application function because the
+factory may have been inlined. An installed application header can
+supply that caller's location.
+
+A source line belongs to the selected native frame. For example, with GCC 13
+and `-O2 -g`, inlining removed `reduction_gallery` from the scheduling trace.
+The label then pointed to the line in `main` that calls the whole gallery.
+In a separate diagnostic build, adding `-DCMAKE_CXX_FLAGS=-fno-inline` with
+`RelWithDebInfo` and LTO disabled recovered the individual creation and
+scheduling lines. Keep the original optimization settings for timing runs.
+
+The [stack-frame probe](../../examples/common/#inspecting-stacktrace-frames)
+prints the raw frames around a known function on the application thread and
+on a oneTBB worker. CMake checks whether the toolchain can compile and link
+`std::stacktrace`. Frame selection uses the running program's own capture
+because a configure-time executable has different callers, symbols, and
+optimization settings.
+
+Full stacktraces are kept out of visible labels and emitted as Graphviz
 tooltips. DOT tooltip lines are wrapped to 100 display cells because xdot does
 not wrap its Pango tooltip labels itself. The number of frames serialized into
 snapshots and DOT tooltips is controlled by `TaskRegistry::StacktraceOptions`,
@@ -249,6 +280,12 @@ set programmatically with `TaskRegistry::set_stacktrace_options(...)` or reset
 from environment defaults with `TaskRegistry::reset_stacktrace_options()`.
 Set `max_frames=0` to keep compact locations while omitting full stacktrace text;
 set it to `std::numeric_limits<std::size_t>::max()` for uncapped traces.
+If a label names an unhelpful location, set `UNI20_DEBUG_DAG_STACKTRACE_FRAMES=all`
+to inspect the event's full captured stack in its tooltip. For a task that ran
+a kernel, `UNI20_DISPATCH_PROFILE=stack` and `UNI20_DISPATCH_PROFILE_OUTPUT=jsonl:path`
+also record each dispatch stack during execution. Match the log's `task_id`
+to the task in the graph. The tooltip captures the creation, scheduling or
+await event, while the log captures the dispatch.
 This provenance is best-effort and compiler/debug-info dependent. Without
 stacktrace support, DAG structure and diagnostics still work; the provenance
 fields are simply empty and omitted from DOT labels.
@@ -401,8 +438,8 @@ Default output and service settings can be configured with environment variables
   line breaks so `xdot` can display wrapped C++ templates and references correctly
 
 Presentation output queries the actual destination stream. A terminal uses its
-detected width; redirected output uses `UNI20_FALLBACK_TERMINAL_WIDTH` (132 by
-default) unless `COLUMNS` overrides it. `UNI20_COLOR`, `NO_COLOR`,
+detected width, with a 132-column fallback if the terminal size is unavailable.
+Redirected dumps have no automatic wrapping width. A positive `COLUMNS` overrides either default. `UNI20_COLOR`, `NO_COLOR`,
 `UNI20_GLYPHS`, and `UNI20_CHARSET` provide the normal presentation controls.
 
 ## APIs

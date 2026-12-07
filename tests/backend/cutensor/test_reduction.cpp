@@ -61,8 +61,10 @@ TYPED_TEST(CutensorReductionScalars, MaterializedPermutationAndInterleavedSums)
           EXPECT_EQ((got[k, i, j]), (host[i, j, k]));
     events.clear();
     auto reduced = sum(view, -1, 0);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     ASSERT_FALSE(events.empty());
     EXPECT_EQ(events.back().selected_backend(), "cutensor");
+#endif
     auto values = to_host(reduced);
     ASSERT_EQ(values.extent(0), 2);
     EXPECT_EQ(values[0], partial[0]);

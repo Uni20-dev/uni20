@@ -449,17 +449,21 @@ inline auto operator+(QNum const& lhs, QNum const& rhs) -> QNum
 
 namespace detail
 {
-/// \brief Join complete factor labels into a sector and apply the requested headings.
-inline auto format_sector(QNum const& q, factor_heading heading, label_notation notation) -> std::string
+template <class Visitor> void for_each_factor_code(QNum const& q, Visitor&& visit)
 {
   auto const* impl = q.symmetry().impl();
   auto const codes = impl->unpack(q.raw_code());
-  if (codes.empty()) return "()";
+  for (std::size_t i = 0; i < codes.size(); ++i) visit(impl->factors()[i], codes[i]);
+}
+
+/// \brief Join complete factor labels into a sector and apply the requested headings.
+inline auto format_sector(QNum const& q, factor_heading heading, label_notation notation) -> std::string
+{
   std::string result;
-  for (std::size_t i = 0; i < codes.size(); ++i)
-  {
-    auto const& spec = impl->factors()[i];
-    if (i != 0) result += ',';
+  bool first = true;
+  for_each_factor_code(q, [&](auto const& spec, std::uint64_t code) {
+    if (!first) result += ',';
+    first = false;
     if (heading != factor_heading::values)
     {
       result += spec.name;
@@ -470,8 +474,9 @@ inline auto format_sector(QNum const& q, factor_heading heading, label_notation 
       }
       result += '=';
     }
-    result += spec.factor->format_code(codes[i], notation);
-  }
+    result += spec.factor->format_code(code, notation);
+  });
+  if (first) return "()";
   return result;
 }
 
@@ -499,10 +504,20 @@ template <class StringFormatter> struct sector_formatter : StringFormatter
 };
 } // namespace detail
 
+/// \brief Visit each named symmetry factor and its complete irrep label in specification order.
+/// \details A factor with a compound label still produces one visit. The trivial symmetry produces
+///          zero visits. Both strings are valid for the duration of the call to the visitor.
+template <class Visitor> void for_each_formatted_factor(QNum const& q, Visitor&& visit)
+{
+  detail::for_each_factor_code(q, [&](auto const& spec, std::uint64_t code) {
+    visit(spec.name, spec.factor->format_code(code));
+  });
+}
+
 /// \brief Format a quantum number as comma-separated named factors.
 inline auto to_string(QNum const& q) -> std::string
 {
-  return detail::format_sector(q, detail::factor_heading::labels, label_notation::decimal);
+  return detail::format_sector(q, factor_heading::labels, label_notation::decimal);
 }
 
 } // namespace uni20

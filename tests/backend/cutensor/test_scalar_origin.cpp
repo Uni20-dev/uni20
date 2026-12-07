@@ -42,8 +42,10 @@ void expect_cutensor(auto run)
   std::vector<dispatch_diagnostics::event> events;
   dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
   run();
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_FALSE(events.empty());
   EXPECT_EQ(events.back().selected_backend(), "cutensor");
+#endif
 }
 
 class CutensorScalarOrigin : public testing::Test {

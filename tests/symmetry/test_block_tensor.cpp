@@ -261,24 +261,27 @@ TYPED_TEST(CompleteBlockTensorTest, DerivesCanonicalLegalKeysAndPackedOffsets)
 
 TYPED_TEST(CompleteBlockTensorTest, RepresentsScalarUnitsAndEmptyLegalKeySets)
 {
-  Symmetry const sym{"N:U(1)"};
+  for (auto const sym : {Symmetry::trivial(), Symmetry{"N:U(1)"}})
+  {
+    SCOPED_TRACE(to_string(sym));
 
-  using ScalarTensor = BlockTensor<double, Domain<>, Codomain<>, TypeParam>;
-  ScalarTensor scalar(sym, Domain<>{}, Codomain<>{});
-  ASSERT_EQ(scalar.stored_block_count(), 1);
-  EXPECT_TRUE(scalar.has_all_legal_blocks());
-  scalar.block_by_ordinal(0)[] = 1.0;
-  EXPECT_DOUBLE_EQ(scalar.block_by_ordinal(0)[], 1.0);
+    using ScalarTensor = BlockTensor<double, Domain<>, Codomain<>, TypeParam>;
+    ScalarTensor scalar(sym, Domain<>{}, Codomain<>{});
+    ASSERT_EQ(scalar.stored_block_count(), 1);
+    EXPECT_TRUE(scalar.has_all_legal_blocks());
+    scalar.block_by_ordinal(0)[] = 1.0;
+    EXPECT_DOUBLE_EQ(scalar.block_by_ordinal(0)[], 1.0);
 
-  BlockSpace const empty(sym, {}, "empty");
-  using EmptyTensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, TypeParam>;
-  EmptyTensor tensor(sym, Domain{empty}, Codomain{empty});
-  EXPECT_EQ(tensor.stored_block_count(), 0);
-  EXPECT_EQ(tensor.legal_block_count(), 0);
-  EXPECT_TRUE(tensor.has_all_legal_blocks());
-  ASSERT_EQ(tensor.storage().offsets().size(), 1);
-  EXPECT_EQ(tensor.storage().offsets()[0], 0);
-  EXPECT_EQ(tensor.storage().buffer().size(), 0);
+    BlockSpace const empty(sym, {}, "empty");
+    using EmptyTensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, TypeParam>;
+    EmptyTensor tensor(sym, Domain{empty}, Codomain{empty});
+    EXPECT_EQ(tensor.stored_block_count(), 0);
+    EXPECT_EQ(tensor.legal_block_count(), 0);
+    EXPECT_TRUE(tensor.has_all_legal_blocks());
+    ASSERT_EQ(tensor.storage().offsets().size(), 1);
+    EXPECT_EQ(tensor.storage().offsets()[0], 0);
+    EXPECT_EQ(tensor.storage().buffer().size(), 0);
+  }
 }
 
 TYPED_TEST(SparseBlockTensorTest, OrderTwoBlockSpacesCanonicalizeKeysAndExposeDenseBlocks)

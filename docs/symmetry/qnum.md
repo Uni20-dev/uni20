@@ -51,6 +51,7 @@ The relevant headers are:
 ```cpp
 using namespace uni20;
 
+auto trivial = Symmetry::trivial();
 Symmetry particle{"N:U(1)"};
 Symmetry full{"N:U(1),Sz:U(1)"};
 Symmetry clock{"Q:Z(3)"};
@@ -106,6 +107,16 @@ remain available. Enumeration of an entire product through `QNum(sym, i)`
 requires its largest rank to fit the 63-bit inline representation.
 `degree(q)` and `qdim(q)` describe one charge.
 
+The canonical spelling `trivial` denotes the empty direct product.
+`Symmetry::parse("trivial")` and `Symmetry::trivial()` return the same valid
+handle. A default-constructed `Symmetry{}` is uninitialized.
+
+A trivial symmetry has zero factors and one quantum number, the empty tuple
+`()`, with packed code zero, degree one, and quantum dimension one. It is its
+own dual and fuses with itself to give the same charge. A local space with
+three states carrying `()` coalesces into one sector of dimension three. An
+empty local space has zero sectors and retains its symmetry.
+
 ### U1
 
 `U1` is the value-level irrep type for one U(1) factor:
@@ -151,7 +162,7 @@ convert operands to a common storage type before using such operations.
 
 ### Z(N)
 
-`Z(N)` is the cyclic group of order N, for any N from 2 to 2^61. It is written
+`Z(N)` is the cyclic group of order N, for any N from 1 to 2^61. It is written
 as a factor type in a symmetry specification, with N in decimal and no sign,
 space or leading zero:
 
@@ -206,8 +217,9 @@ an integer, or a `ZN` value of another order on a `Z(N)` component, and
 
 There is no value type or traits specialization per order. One runtime factor
 (`detail::ZnFactor`) exists per order, created the first time a specification
-names it and kept for the lifetime of the process. `Z(1)`, `Z(0)` and names such
-as `Z(03)` or `Z(-3)` are refused.
+names it and kept for the lifetime of the process. `Z(0)` and names such as
+`Z(03)` or `Z(-3)` are refused. `Z(1)` is allowed: its integer charges are all
+the identity, and it has the one further charge `1/2`.
 
 Restricting a U(1) charge to a cyclic subgroup is not part of `coerce`; see
 "Coercion by Named Components".
@@ -308,6 +320,27 @@ Inside a range or tuple, individual charges print as numbers, for example
 within each entry remain distinguishable from commas between entries.
 An explicit range element format gives the compact spelling. For example,
 `fmt::format("{::}", sectors)` produces `[N=0,Q=0, N=1,Q=2]`.
+
+#### Charge labels in presentation tables
+
+`report_table::row(q)` writes the default decimal label. Use
+`presentation::pretty_charge(q)` for a cell that selects its spelling when
+the report is rendered. For a charge of minus three halves, UTF-8 output
+shows `Sz=−1½` and either strict ASCII mode shows `Sz=-3/2`.
+
+```cpp
+#include <uni20/symmetry/qnum_presentation.hpp>
+
+namespace p = uni20::presentation;
+p::report_builder report;
+auto q = uni20::make_qnum(uni20::Symmetry{"Sz:U(1)"}, {{"Sz", uni20::U1{-1.5}}});
+report.table("Sectors").column("Sz", p::table_alignment::right)
+    .row(p::pretty_charge(q, uni20::factor_heading::values));
+```
+
+The heading choices are `labels` (default), `types`, and `values`.
+The cell owns both unpadded spellings. Each destination selects one before
+it measures column widths, so the same report can be rendered more than once.
 
 ### QNumList
 
@@ -458,6 +491,20 @@ Convenience conversions are:
 These helpers are intended to support explicit sparse-to-coalesced transitions
 without making coalescing automatic. `BlockSpace` itself is always regular, so
 there is no `regularize(BlockSpace)` operation.
+
+## Displaying quantum numbers
+
+Use `to_string(q)` to print a whole sector, for example `N=2,Sz=-0.5` or `()`.
+
+For a table with one column per symmetry factor, take the column names from
+`sym.factors()` and write rows with `for_each_formatted_factor(q, visitor)`.
+Each visit supplies the factor name and its complete label. A U(1) column such
+as `Sz` contains bare numbers such as `-0.5` that gnuplot can read directly.
+A compound label such as `1;2` occupies one cell. A reader can split the cell
+when a plot needs an individual component. The trivial symmetry contributes
+zero factor columns, so an energy table can consist of just the energy. The
+[block-SVD example](../../examples/symmetry/block_tensor_svd_truncation_example.cpp)
+shows how to write a spectrum with numeric charge columns.
 
 ## Encoding and Ordering
 

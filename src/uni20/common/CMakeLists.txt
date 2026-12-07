@@ -16,10 +16,12 @@ endif()
 
 add_library(uni20_common STATIC
     data_table.cpp
+    json.cpp
     display.cpp
     presentation.cpp
     program.cpp
     run_context.cpp
+    stacktrace_frame.cpp
     output_session.cpp
     terminal.cpp
 )

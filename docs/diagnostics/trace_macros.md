@@ -413,7 +413,7 @@ Normal trace output never writes side files. Abort diagnostics (`CHECK*`, `PRECO
 | `UNI20_GLYPHS` | `emoji` | `unicode`, `emoji`, `ascii` | Select semantic glyph spelling for all presentation output, including trace. |
 | `UNI20_CHARSET` | `utf8` | `utf8`, `escape`, `replace` | Select fallback for non-ASCII text in all presentation output, including trace. `utf-8`, `ascii_escape`, and `ascii_replace` aliases are accepted. |
 | `UNI20_COLOR` | `auto` | `auto`, `yes`, `always`, `no`, `never`, plus boolean aliases | Control ANSI style emission globally. |
-| `COLUMNS` | destination width or configured fallback | positive integer | Override detected terminal width for trace layout and wrapping. |
+| `COLUMNS` | terminal width or unbounded | positive integer | Override detected terminal width for trace layout and wrapping. |
 | `UNI20_TRACE_DUMP` | enabled | `never`, `no`, `off`, `false`, `0` disable | Control full mdspan/tensor dump files for abort diagnostics that elide preview output. |
 | `UNI20_TRACE_DUMP_DIR` | system temp dir under `uni20-trace` | directory path | Directory for full mdspan/tensor dump files written by abort diagnostics. |
 
@@ -422,8 +422,9 @@ Set `NO_COLOR` to any non-empty value to disable automatic color output by defau
 or `UNI20_COLOR=no` overrides `NO_COLOR`.
 
 Width detection follows the selected `UNI20_TRACEFILE` destination. A terminal
-stream uses its detected columns; a regular file uses the CMake cache setting
-`UNI20_FALLBACK_TERMINAL_WIDTH` (132 by default). `COLUMNS` overrides both.
+uses its detected columns, with `UNI20_FALLBACK_TERMINAL_WIDTH` (132 by default)
+when its size is unavailable. Files and pipes are unwrapped by default. A positive
+`COLUMNS` sets the width for any destination.
 
 ### Color Style Keys
 

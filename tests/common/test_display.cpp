@@ -62,6 +62,29 @@ void expect_no_trailing_spaces(std::string const& text)
 
 } // namespace
 
+TEST(DisplaySink, RedirectedMessagesAndTablesWrapOnlyAtAnExplicitWidth)
+{
+  uni20::test::EnvVarGuard columns("COLUMNS");
+  columns.unset();
+  std::string const value(200, 'x');
+  auto capture = [&] {
+    testing::internal::CaptureStderr();
+    presentation::styled_text message;
+    message.append(value);
+    display::emit(message, display::stream::err);
+    auto table = display::table("Log", display::stream::err);
+    table.column("id", display::width::fit()).column("value", display::width::share());
+    table.row("first", value);
+    table.row("second", value + "tail");
+    return testing::internal::GetCapturedStderr();
+  };
+  auto const unbounded = capture();
+  EXPECT_TRUE(unbounded.starts_with(value + "\n"));
+  EXPECT_NE(unbounded.find(value + "tail"), std::string::npos);
+  columns.set("40");
+  EXPECT_EQ(capture().find(value), std::string::npos);
+}
+
 TEST(DisplaySink, StatusHelpersEmitSemanticStyledText)
 {
   std::vector<display::event> events;

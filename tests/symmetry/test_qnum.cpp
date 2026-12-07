@@ -1,4 +1,5 @@
 #include <uni20/symmetry/qnum.hpp>
+#include <uni20/symmetry/qnum_presentation.hpp>
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -8,7 +9,10 @@
 #include <cstdint>
 #include <format>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 using namespace uni20;
 
@@ -20,6 +24,58 @@ TEST(SymmetryTest, ParseCanonicalizesSpacing)
   EXPECT_EQ(sym_a, sym_b);
   EXPECT_EQ(sym_a.factor_count(), 2);
   EXPECT_EQ(to_string(sym_a), "N:U(1),Sz:U(1)");
+}
+
+TEST(SymmetryTest, TrivialIsTheCanonicalEmptyProduct)
+{
+  auto const sym = Symmetry::trivial();
+  EXPECT_TRUE(sym.valid());
+  EXPECT_NE(sym, Symmetry{});
+  EXPECT_EQ(sym.factor_count(), 0u);
+  EXPECT_TRUE(sym.factors().empty());
+  EXPECT_EQ(to_string(sym), "trivial");
+  EXPECT_EQ(Symmetry::parse(to_string(sym)), sym);
+  EXPECT_EQ(Symmetry{" trivial "}, sym);
+  EXPECT_THROW(static_cast<void>(Symmetry{" "}), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(Symmetry{"N:U(1),trivial"}), std::invalid_argument);
+  EXPECT_NE(Symmetry{"trivial:U(1)"}, sym);
+}
+
+TEST(QNumTest, TrivialSymmetryHasExactlyOneCharge)
+{
+  auto const sym = Symmetry::trivial();
+  auto const q = make_qnum(sym, {});
+  EXPECT_TRUE(is_identity(q));
+  EXPECT_EQ(q, QNum(sym, 0));
+  EXPECT_EQ(q, QNum::identity(sym));
+  EXPECT_EQ(q + q, q);
+  EXPECT_EQ(dual(q), q);
+  EXPECT_EQ(degree(q), 1);
+  EXPECT_DOUBLE_EQ(qdim(q), 1.0);
+  EXPECT_EQ(to_string(q), "()");
+  EXPECT_THROW(static_cast<void>(QNum(sym, 1)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(QNum(sym, std::uint64_t{1} << 63)), std::overflow_error);
+  EXPECT_THROW(static_cast<void>(make_qnum(sym, {{"N", 0}})), std::invalid_argument);
+
+  Symmetry const particle{"N:U(1)"};
+  EXPECT_EQ(coerce(q, particle), QNum::identity(particle));
+  EXPECT_EQ(coerce(QNum::identity(particle), sym), q);
+  EXPECT_THROW(static_cast<void>(coerce(make_qnum(particle, {{"N", 1}}), sym)), std::invalid_argument);
+}
+
+TEST(QNumTest, TabularFactorLabelsHaveSeparateNamesAndValues)
+{
+  using Field = std::pair<std::string, std::string>;
+  std::vector<Field> fields;
+  auto const collect = [&](std::string_view name, std::string_view value) { fields.emplace_back(name, value); };
+  for_each_formatted_factor(QNum::identity(Symmetry::trivial()), collect);
+  EXPECT_TRUE(fields.empty());
+
+  Symmetry const sym{"N:U(1),Sz:U(1)"};
+  auto const q = make_qnum(sym, {{"Sz", U1{-0.5}}, {"N", 2}});
+  for_each_formatted_factor(q, collect);
+  EXPECT_EQ(fields, (std::vector<Field>{{"N", "2"}, {"Sz", "-0.5"}}));
+  EXPECT_EQ(to_string(q), "N=2,Sz=-0.5");
 }
 
 TEST(QNumTest, U1EncodingUsesCanonicalDisplayOrder)
@@ -231,4 +287,55 @@ TEST(SymmetryTest, FormatsCanonicalSpecificationOrFactorLabels)
   EXPECT_THROW((void)fmt::format(fmt::runtime("{:both}"), sym), fmt::format_error);
   EXPECT_THROW((void)std::vformat("{:values}", std::make_format_args(sym)), std::format_error);
   EXPECT_THROW((void)fmt::format("{}", Symmetry{}), std::logic_error);
+}
+
+TEST(QNumPresentation, RendersTheSameReportUsingTheDestinationCharsetAndWidths)
+{
+  namespace p = uni20::presentation;
+  p::report_builder report;
+  auto& table = report.table("Sectors").column("charge", p::table_alignment::right).column("id");
+  {
+    Symmetry const sym{"S:U(1),Q:Z(3)"};
+    auto const q = make_qnum(sym, {{"S", U1{-1.5}}, {"Q", Z(3)(half_int{2.5})}});
+    table.row(p::pretty_charge(q, factor_heading::values), "a")
+        .row(p::pretty_charge(QNum::identity(sym), factor_heading::values), "b");
+  }
+
+  // Literal cells independently establish the expected widths and padding for each destination.
+  auto expected = [](std::string_view charges, p::output_policy const& policy) {
+    p::report_builder reference;
+    reference.table("Sectors").column("charge", p::table_alignment::right).column("id")
+        .row(charges, "a").row("0,0", "b");
+    return p::render_plain(reference, policy);
+  };
+  for (auto charset : {p::text_charset::ascii_replace, p::text_charset::ascii_escape, p::text_charset::utf8})
+  {
+    auto policy = p::plain_policy();
+    policy.charset = charset;
+    policy.glyphs = p::glyph_set::ascii;
+    for (auto width : {p::ambiguous_width::narrow, p::ambiguous_width::wide})
+    {
+      policy.ambiguous = width;
+      auto const charges = charset == p::text_charset::utf8 ? "−1½,2½" : "-3/2,5/2";
+      EXPECT_EQ(p::render_plain(report, policy), expected(charges, policy));
+    }
+  }
+}
+
+TEST(QNumPresentation, PreservesHeadingsAndDefaultDecimalCells)
+{
+  namespace p = uni20::presentation;
+  auto const q = make_qnum(Symmetry{"Sz:U(1)"}, {{"Sz", U1{-1.5}}});
+  p::report_builder report;
+  report.table("Sector")
+      .column("default").column("labels").column("types")
+      .row(q, p::pretty_charge(q), p::pretty_charge(q, factor_heading::types));
+
+  auto check = [&](p::output_policy const& policy, std::string_view labels, std::string_view types) {
+    p::report_builder reference;
+    reference.table("Sector").column("default").column("labels").column("types").row("Sz=-1.5", labels, types);
+    EXPECT_EQ(p::render_plain(report, policy), p::render_plain(reference, policy));
+  };
+  check(p::plain_policy(), "Sz=−1½", "Sz:U(1)=−1½");
+  check(p::strict_ascii_policy(), "Sz=-3/2", "Sz:U(1)=-3/2");
 }

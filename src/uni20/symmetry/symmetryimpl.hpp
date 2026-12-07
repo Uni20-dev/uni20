@@ -123,6 +123,7 @@ class SymmetryImpl {
       register_builtin_symmetry_factors();
 
       auto trimmed = trim(spec);
+      if (trimmed == trivial_name) return intern({});
       if (trimmed.empty())
       {
         throw std::invalid_argument("symmetry specification must not be empty");
@@ -174,6 +175,8 @@ class SymmetryImpl {
     auto unpack(std::uint64_t code) const -> std::vector<std::uint64_t> { return packing_.unpack(code); }
 
   private:
+    static constexpr char trivial_name[] = "trivial";
+
     static auto packing_axes(std::span<SymmetryFactorSpec const> factors) -> std::vector<ChargeAxis>
     {
       std::vector<ChargeAxis> result;
@@ -203,6 +206,7 @@ class SymmetryImpl {
     /// \return Canonical comma-separated string form.
     static auto build_canonical_string(std::span<SymmetryFactorSpec const> factors) -> std::string
     {
+      if (factors.empty()) return trivial_name;
       std::ostringstream out;
       for (std::size_t i = 0; i < factors.size(); ++i)
       {
