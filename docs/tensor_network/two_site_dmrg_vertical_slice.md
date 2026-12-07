@@ -73,8 +73,9 @@ The integration test uses two legal center blocks, corresponding to
 `|up,down>` and `|down,up>`. Lanczos finds the singlet energy `-3/4` and a
 normalized antisymmetric vector. Repartitioning that vector to a matrix gives
 two charge sectors with singular value `1/sqrt(2)` in each. Contracting the
-materialized factors in the order `U * S * V†`
-reconstructs the original center to numerical tolerance.
+materialized right-adjoint, singular-value and left factors, in that order,
+reconstructs the original center to numerical tolerance. In the target
+convention the same reconstruction is `U * S * V†`.
 
 ## MPO And Environment Planner
 
