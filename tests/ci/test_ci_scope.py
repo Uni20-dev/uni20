@@ -15,11 +15,13 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts/classify-change.py"
 class CiScope(unittest.TestCase):
     def test_path_policy(self):
         allowed = runpy.run_path(str(SCRIPT))["documentation_path"]
-        for path in ("AGENTS.md", "notes.tex", "docs/getting_started.md", "docs/latex/paper.pdf", "docs/branding/logo.png"):
+        for path in ("AGENTS.md", "notes.tex", "docs/getting_started.md", "docs/latex/paper.pdf", "docs/branding/logo.png",
+                     ".github/guide.md", "src/README.md", "src/uni20/symmetry/README.md", "examples/models/README.md",
+                     "tests/README.md", "scripts/guide.md", "cmake/README.md"):
             with self.subTest(path=path):
                 self.assertTrue(allowed(PurePosixPath(path)))
-        for path in (".github/guide.md", "src/README.md", "examples/demo.tex", "tests/README.md",
-                     "scripts/guide.md", "cmake/README.md", "docs/CMakeLists.txt", "docs/tool.py", "unknown/data"):
+        for path in ("examples/demo.tex", "src/figure.pdf", "examples/plot.png", "docs/CMakeLists.txt", "docs/tool.py",
+                     "unknown/data"):
             with self.subTest(path=path):
                 self.assertFalse(allowed(PurePosixPath(path)))
 
