@@ -771,16 +771,21 @@ and reports the failure on stderr.
 | Unset, `terminal:path`, or `named-json:path` | A grouped report at normal process exit, on stderr by default. Abnormal termination can lose the report. |
 | `jsonl:path` | An append-only JSON Lines log. The profiler creates the file at startup and flushes one self-contained record after each dispatch walk. A reader can inspect the file while the application runs. |
 
-Use the live log for a long run or a suspected hang. Each record contains
-`path`, `operation` and `backend`. The `caller` mode adds the compact caller.
-The `stack` mode also includes an ordered `stack` array with function, file
-and line for each frame. With DAG debugging, records for an identified task
+For a long run or a suspected hang, use `counts` to log each dispatch's
+`path`, `operation` and `backend`, or `caller` to include its compact caller.
+Reserve live `stack` logs for short runs. Each record repeats the function,
+file and line of every captured frame. For example, one round of the XY run
+below produced 13,909 records in a GCC 13 Release build. Its log occupied
+111 MB with full stacks and 1.7 MB in `caller` mode. For full stacks over a
+long run that can report at normal exit, `stack` with `named-json:path` stores
+each distinct stack once (340 kB for the same run).
+With DAG debugging, records for an identified task
 also carry its `task_id`, `read_node_ids` and `write_node_ids`. A dispatch
 record marks the end of backend selection. A device operation can still be in flight.
 
 ```sh
 profile_dir=$(mktemp -d)
-UNI20_DISPATCH_PROFILE=stack \
+UNI20_DISPATCH_PROFILE=caller \
 UNI20_DISPATCH_PROFILE_OUTPUT="jsonl:$profile_dir/xy.jsonl" \
 ./examples/xy_hotrg_example --window=2 --bond=9 --rounds=1
 ```
@@ -818,8 +823,9 @@ Nested paths follow directly awaited provider tasks across suspension and worker
 migration. Synchronous scheduler batch items inherit the submitting operation
 and its path on every runner. An independently scheduled task starts its own path, including when
 a scheduler runs it to satisfy a wait inside another kernel. A program using a
-oneTBB scheduler links Uni20's `uni20_tbb` target, which installs suspend-aware
-storage for the executing stack.
+oneTBB scheduler links Uni20's `uni20_tbb` target. The first diagnostic
+lookup on an application thread attaches it to oneTBB's suspend-aware storage,
+so scopes already open when the thread enters an arena keep their context on return.
 
 With `UNI20_DEBUG_DAG=ON`, the report adds a numeric `dispatch_id` to each
 summary row. When an operation runs inside a Uni20 task, the `tasks` table
