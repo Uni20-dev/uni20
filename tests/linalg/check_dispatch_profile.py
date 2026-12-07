@@ -39,6 +39,20 @@ def report_tables(path):
     return tables
 
 
+def check_stack_definitions(events):
+    seen = set()
+    for event in events:
+        assert event["caller"]
+        stack_id = event["stack_id"]
+        if stack_id is None or stack_id in seen:
+            assert "stack" not in event
+        else:
+            assert type(stack_id) is int and stack_id > 0
+            frames = event["stack"]
+            assert frames and all(f.keys() == {"function", "file", "line"} for f in frames)
+            seen.add(stack_id)
+
+
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory) / "profile.json"
     dest = f"named-json:{path}"
@@ -76,27 +90,35 @@ with tempfile.TemporaryDirectory() as directory:
     # The parent can read every completed walk while the child is still running.
     log = Path(directory) / "events.jsonl"
     live = f"jsonl:{log}"
-    env = dict(os.environ, UNI20_DISPATCH_PROFILE="counts", UNI20_DISPATCH_PROFILE_OUTPUT=live)
-    with subprocess.Popen([probe, "--wait-after-dispatch"], env=env, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
-        try:
-            with selectors.DefaultSelector() as ready:
-                ready.register(child.stdout, selectors.EVENT_READ)
-                assert ready.select(30), "timed out waiting for dispatch"
-            assert child.stdout.readline() == b"ready\n"
-            before_kill = log.read_bytes()
-            assert before_kill.endswith(b"\n")
-            events = [json.loads(line) for line in before_kill.splitlines()]
-            assert [event["path"] for event in events] == ["outer -> leaf", "outer"] * 2 + ["leaf"], events
-            assert [event["backend"] for event in events] == ["probe"] * 4 + ["<none>"], events
-            assert all("caller" not in event and "stack" not in event for event in events), events
-        finally:
-            child.kill()
-            child.wait(timeout=10)
-        assert child.returncode == -signal.SIGKILL, child.returncode
-    assert log.read_bytes() == before_kill
-    assert "UNI20_DISPATCH_PROFILE" in run("counts", live)
-    assert log.read_bytes() == before_kill
+    for mode in (("counts", "stack") if stacktrace else ("counts",)):
+        log.unlink(missing_ok=True)
+        env = dict(os.environ, UNI20_DISPATCH_PROFILE=mode, UNI20_DISPATCH_PROFILE_OUTPUT=live)
+        with subprocess.Popen([probe, "--wait-after-dispatch"], env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                with selectors.DefaultSelector() as ready:
+                    ready.register(child.stdout, selectors.EVENT_READ)
+                    assert ready.select(30), "timed out waiting for dispatch"
+                assert child.stdout.readline() == b"ready\n"
+                before_kill = log.read_bytes()
+                assert before_kill.endswith(b"\n")
+                events = [json.loads(line) for line in before_kill.splitlines()]
+                assert [e["path"] for e in events] == ["outer -> leaf", "outer"] * 2 + ["leaf"] * 33
+                assert [e["backend"] for e in events] == ["probe"] * 4 + ["<none>"] + ["probe"] * 32
+                if mode == "stack":
+                    check_stack_definitions(events)
+                    repeated = [e["stack_id"] for e in events[-32:] if e["stack_id"] is not None]
+                    if repeated:
+                        assert len(set(repeated)) < len(repeated), repeated
+                else:
+                    assert all(not {"caller", "stack_id", "stack"}.intersection(e) for e in events), events
+            finally:
+                child.kill()
+                child.wait(timeout=10)
+            assert child.returncode == -signal.SIGKILL, child.returncode
+        assert log.read_bytes() == before_kill
+        assert "UNI20_DISPATCH_PROFILE" in run("counts", live)
+        assert log.read_bytes() == before_kill
 
     # A write failure must not replay the partial record at the next event or at close.
     limited = Path(directory) / "limited.jsonl"
@@ -142,6 +164,14 @@ with tempfile.TemporaryDirectory() as directory:
             assert "stacks" not in tables, tables.keys()
 
     if stacktrace:
+        # An invalid first event must leave the stack definition available to the next valid one.
+        log.unlink()
+        message = run("stack", live, "--stack-labels", b"\xff", "first", "second", expected=b"")
+        assert "invalid UTF-8" in message, message
+        surviving = [json.loads(line) for line in log.read_bytes().splitlines()]
+        assert [event["path"] for event in surviving] == ["first", "second"]
+        check_stack_definitions(surviving)
+
         assert not run("stack", dest, "--public-contraction", expected=b"")
         tables = report_tables(path)
         path.unlink()
@@ -168,7 +198,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert event["caller"] == row["caller"], event
             assert event["operation"] == "contract" and event["backend"] == "cpu_reference", event
             if mode == "stack":
-                live_frames = event["stack"]
+                live_frames = event["stack"] if event["stack_id"] is not None else []
                 assert all(frame.keys() == {"function", "file", "line"} for frame in live_frames)
                 for marker in (site, "main"):
                     if any(marker in frame["function"] for frame in frames):
@@ -176,4 +206,4 @@ with tempfile.TemporaryDirectory() as directory:
                 if live_frames:
                     assert "dispatch_diagnostics::detail::record_profile(" not in live_frames[0]["function"]
             else:
-                assert "stack" not in event, event
+                assert not {"stack_id", "stack"}.intersection(event), event

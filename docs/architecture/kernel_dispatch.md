@@ -769,16 +769,22 @@ and reports the failure on stderr.
 | Destination | When data becomes available |
 | --- | --- |
 | Unset, `terminal:path`, or `named-json:path` | A grouped report at normal process exit, on stderr by default. Abnormal termination can lose the report. |
-| `jsonl:path` | An append-only JSON Lines log. The profiler creates the file at startup and flushes one self-contained record after each dispatch walk. A reader can inspect the file while the application runs. |
+| `jsonl:path` | An append-only JSON Lines log. The profiler creates the file at startup and flushes one record after each dispatch walk. A reader can inspect the file while the application runs. |
 
 For a long run or a suspected hang, use `counts` to log each dispatch's
 `path`, `operation` and `backend`, or `caller` to include its compact caller.
-Reserve live `stack` logs for short runs. Each record repeats the function,
-file and line of every captured frame. For example, one round of the XY run
-below produced 13,909 records in a GCC 13 Release build. Its log occupied
-111 MB with full stacks and 1.7 MB in `caller` mode. For full stacks over a
-long run that can report at normal exit, `stack` with `named-json:path` stores
-each distinct stack once (340 kB for the same run).
+In `stack` mode each event includes its caller and a file-local `stack_id`.
+The first event for each ID includes an ordered `stack` array with the
+function, file and line of each frame. Later events reuse the ID and omit
+the array. A null ID means no frames were captured. Read from the start of
+the file to build the ID lookup. Every complete line can be decoded as soon
+as it arrives, including the last complete event before a crash.
+
+The live log grows by one line per dispatch. In one GCC 13 Debug build, a
+round of the XY example below produced 13,909 dispatches from 53 stacks.
+The stack log used 5.2 MB. Repeating the frames on every line would have
+used 676 MB. For a long run where only aggregate counts and stacks are
+needed, `stack` with `named-json:path` writes the grouped report at exit.
 With DAG debugging, records for an identified task
 also carry its `task_id`, `read_node_ids` and `write_node_ids`. A dispatch
 record marks the end of backend selection. A device operation can still be in flight.

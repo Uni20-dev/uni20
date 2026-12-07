@@ -124,6 +124,46 @@ auto reported_frames(trace_type const& trace, frame_cache& resolve)
   return std::ranges::subrange(first, trace.end());
 }
 
+struct stack_entry
+{
+    std::size_t id;
+    bool logged = false;
+};
+using stack_table = std::map<std::vector<std::stacktrace_entry>, stack_entry>;
+
+stack_table::value_type* intern_stack(stack_table& stacks, trace_type const& trace, frame_cache& resolve)
+{
+  auto const frames = reported_frames(trace, resolve);
+  if (frames.empty()) return nullptr;
+  auto const entry = stacks.try_emplace(std::vector(frames.begin(), frames.end()), stacks.size() + 1).first;
+  return &*entry;
+}
+
+void write_stack_fields(std::ostream& record, stack_table::value_type const* stack, frame_cache& resolve)
+{
+  if (!stack)
+  {
+    record << ",\"stack_id\":null";
+    return;
+  }
+  record << ",\"stack_id\":" << stack->second.id;
+  if (stack->second.logged) return;
+
+  record << ",\"stack\":[";
+  bool first = true;
+  for (auto const& entry : stack->first)
+  {
+    if (!std::exchange(first, false)) record << ',';
+    auto const& frame = resolve(entry);
+    record << "{\"function\":";
+    presentation::write_json_string(record, frame.function);
+    record << ",\"file\":";
+    presentation::write_json_string(record, frame.file);
+    record << fmt::format(",\"line\":{}}}", frame.line);
+  }
+  record << ']';
+}
+
 std::string caller_site(trace_type const& trace, frame_cache& resolve)
 {
   std::string fallback;
@@ -168,6 +208,7 @@ struct collector
     std::optional<presentation::jsonl_writer> log{};
 #if UNI20_HAS_STACKTRACE
     frame_cache resolve{};
+    stack_table stacks{};
 #endif
     std::map<sampled_dispatch, dispatch_counts> samples{};
 #if UNI20_DEBUG_DAG
@@ -178,63 +219,55 @@ struct collector
 constinit std::mutex profile_mutex;
 constinit collector* active = nullptr; // Owned until finish_profile detaches it under profile_mutex.
 
-void write_event(std::ostream& record, [[maybe_unused]] collector& state, event const& diagnostic,
-                 std::string_view path, trace_type const& trace)
+void write_event(collector& state, event const& diagnostic, std::string_view path, trace_type const& trace)
 {
-  record << "{\"path\":";
-  presentation::write_json_string(record, path);
-  record << ",\"operation\":";
-  presentation::write_json_string(record, diagnostic.operation);
-  record << ",\"backend\":";
-  presentation::write_json_string(record, diagnostic.selected_backend().value_or("<none>"));
 #if UNI20_HAS_STACKTRACE
-  if (state.level != mode::counts)
-  {
-    record << ",\"caller\":";
-    presentation::write_json_string(record, caller_site(trace, state.resolve));
-    if (state.level == mode::stack)
+  auto* stack = state.level == mode::stack ? intern_stack(state.stacks, trace, state.resolve) : nullptr;
+#endif
+  state.log->write_record([&](std::ostream& record) {
+    record << "{\"path\":";
+    presentation::write_json_string(record, path);
+    record << ",\"operation\":";
+    presentation::write_json_string(record, diagnostic.operation);
+    record << ",\"backend\":";
+    presentation::write_json_string(record, diagnostic.selected_backend().value_or("<none>"));
+#if UNI20_HAS_STACKTRACE
+    if (state.level != mode::counts)
     {
-      record << ",\"stack\":[";
-      bool first = true;
-      for (auto const& entry : reported_frames(trace, state.resolve))
-      {
-        if (!std::exchange(first, false)) record << ',';
-        auto const& frame = state.resolve(entry);
-        record << "{\"function\":";
-        presentation::write_json_string(record, frame.function);
-        record << ",\"file\":";
-        presentation::write_json_string(record, frame.file);
-        record << fmt::format(",\"line\":{}}}", frame.line);
-      }
-      record << ']';
+      record << ",\"caller\":";
+      presentation::write_json_string(record, caller_site(trace, state.resolve));
+      if (state.level == mode::stack) write_stack_fields(record, stack, state.resolve);
     }
-  }
 #else
-  (void)trace;
+    (void)trace;
 #endif
 #if UNI20_DEBUG_DAG
-  if (diagnostic.task)
-  {
-    auto const& task = *diagnostic.task;
-    record << fmt::format(",\"task_id\":\"{}\",\"read_node_ids\":[", task.task_id);
-    auto write_ids = [&](auto const& ids) {
-      for (std::size_t i = 0; i < ids.size(); ++i)
-        record << fmt::format("{}\"{}\"", i ? "," : "", ids[i]);
-      record << ']';
-    };
-    write_ids(task.read_node_ids);
-    record << ",\"write_node_ids\":[";
-    write_ids(task.write_node_ids);
-  }
+    if (diagnostic.task)
+    {
+      auto const& task = *diagnostic.task;
+      record << fmt::format(",\"task_id\":\"{}\",\"read_node_ids\":[", task.task_id);
+      auto write_ids = [&](auto const& ids) {
+        for (std::size_t i = 0; i < ids.size(); ++i)
+          record << fmt::format("{}\"{}\"", i ? "," : "", ids[i]);
+        record << ']';
+      };
+      write_ids(task.read_node_ids);
+      record << ",\"write_node_ids\":[";
+      write_ids(task.write_node_ids);
+    }
 #endif
-  record << '}';
+    record << '}';
+  });
+#if UNI20_HAS_STACKTRACE
+  // A later event may omit the frames only after their defining line has been written.
+  if (stack) stack->second.logged = true;
+#endif
 }
 
 void write_report(collector& state)
 {
   std::map<summary_row, dispatch_counts> rows;
 #if UNI20_HAS_STACKTRACE
-  std::map<std::vector<std::stacktrace_entry>, std::size_t> stacks;
   auto& resolve = state.resolve;
 #endif
   for (auto const& [sample, count] : state.samples)
@@ -246,9 +279,7 @@ void write_report(collector& state)
       row.caller = caller_site(sample.trace, resolve);
       if (state.level == mode::stack)
       {
-        auto const frames = reported_frames(sample.trace, resolve);
-        if (!frames.empty())
-          row.stack_id = stacks.try_emplace(std::vector(frames.begin(), frames.end()), stacks.size() + 1).first->second;
+        if (auto* stack = intern_stack(state.stacks, sample.trace, resolve)) row.stack_id = stack->second.id;
       }
     }
 #endif
@@ -299,11 +330,11 @@ void write_report(collector& state)
         data_column<std::size_t>("stack_id"), data_column<std::size_t>("frame"), data_column<std::string>("function"),
         data_column<std::string>("file"), data_column<std::uint_least32_t>("line"));
     state.output.attach(table, "stacks");
-    for (auto const& [trace, id] : stacks)
+    for (auto const& [trace, stack] : state.stacks)
       for (std::size_t i = 0; i < trace.size(); ++i)
       {
         auto const& frame = resolve(trace[i]);
-        table.append(id, i, frame.function, frame.file, frame.line);
+        table.append(stack.id, i, frame.function, frame.file, frame.line);
       }
     table.finish();
   }
@@ -465,8 +496,7 @@ void record_profile(event const& diagnostic, std::string_view dispatch_path) noe
 #endif
     if (active->log)
     {
-      active->log->write_record(
-          [&](std::ostream& record) { write_event(record, *active, diagnostic, dispatch_path, trace); });
+      write_event(*active, diagnostic, dispatch_path, trace);
       return;
     }
     auto& count = active->samples[{{std::string(dispatch_path), diagnostic.operation,

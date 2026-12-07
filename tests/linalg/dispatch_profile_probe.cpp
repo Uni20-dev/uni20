@@ -26,6 +26,11 @@ struct leaf
     static constexpr std::string_view name = "leaf";
 };
 
+struct labeled_leaf : leaf
+{
+    static inline std::string_view name;
+};
+
 struct backend
 {
     static constexpr std::string_view name = "probe";
@@ -95,6 +100,16 @@ int main(int argc, char** argv)
 {
   using namespace uni20::linalg;
   if (argc == 3 && std::string_view(argv[1]) == "--short-write") return exercise_short_write(argv[2]);
+  if (argc > 2 && std::string_view(argv[1]) == "--stack-labels")
+  {
+    int value = 0;
+    for (int i = 2; i < argc; ++i)
+    {
+      labeled_leaf::name = argv[i];
+      dispatch_kernel(backend{}, labeled_leaf{}, value);
+    }
+    return value == argc - 2 ? 0 : 1;
+  }
   if (argc == 2 && std::string_view(argv[1]) == "--public-contraction")
   {
     if (evaluate_profile_contraction() != 4.) return 1;
@@ -129,6 +144,8 @@ int main(int argc, char** argv)
   }
   else if (argc == 2 && std::string_view(argv[1]) == "--wait-after-dispatch")
   {
+    // Repeated dispatches from one call site exercise first-use stack definitions.
+    while (value < 34) dispatch_kernel(backend{}, leaf{}, value);
     std::puts("ready");
     std::fflush(stdout);
     std::getchar();
