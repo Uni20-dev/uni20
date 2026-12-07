@@ -65,14 +65,14 @@ template <uni20::Real R> [[nodiscard]] dense_site<R> to_dense_reference(site_ten
   for (auto const& key : t.stored_keys())
   {
     auto const block = t.block(key);
-    for (idx i = 0; i < static_cast<idx>(block.extent(0)); ++i)
-      for (idx j = 0; j < static_cast<idx>(block.extent(1)); ++j)
-        for (idx k = 0; k < static_cast<idx>(block.extent(2)); ++k)
-          for (idx m = 0; m < static_cast<idx>(block.extent(3)); ++m)
-            out.at(off[0][key.coordinate(0)] + i, off[1][key.coordinate(1)] + j, off[2][key.coordinate(2)] + k,
-                   off[3][key.coordinate(3)] + m) =
-                block[static_cast<uni20::index_type>(i), static_cast<uni20::index_type>(j),
-                      static_cast<uni20::index_type>(k), static_cast<uni20::index_type>(m)];
+    for (idx i = 0; i < static_cast<idx>(block.extent(2)); ++i)
+      for (idx j = 0; j < static_cast<idx>(block.extent(3)); ++j)
+        for (idx k = 0; k < static_cast<idx>(block.extent(0)); ++k)
+          for (idx m = 0; m < static_cast<idx>(block.extent(1)); ++m)
+            out.at(off[0][key.coordinate(2)] + i, off[1][key.coordinate(3)] + j, off[2][key.coordinate(0)] + k,
+                   off[3][key.coordinate(1)] + m) =
+                block[static_cast<uni20::index_type>(k), static_cast<uni20::index_type>(m),
+                      static_cast<uni20::index_type>(i), static_cast<uni20::index_type>(j)];
   }
   return out;
 }
