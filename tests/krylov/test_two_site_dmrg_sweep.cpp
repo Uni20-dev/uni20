@@ -1,5 +1,7 @@
 #include <uni20/tensor_network/two_site_dmrg.hpp>
 
+#include <uni20/tensor/reshape.hpp>
+
 #include <gtest/gtest.h>
 
 #include <array>
@@ -99,6 +101,61 @@ auto make_scalar_mpo_site(uni20::Symmetry symmetry, uni20::LocalSpace const& lef
   MpoSite result(symmetry, uni20::Domain{left, physical}, uni20::Codomain{right, physical}, {MpoKey{{0, 0, 0, 0}}});
   result.block_by_ordinal(0)[] = 1.0;
   return result;
+}
+
+template <std::size_t Left, std::size_t Bond, std::size_t Right>
+void expect_two_site_amplitudes(double const (&first)[Left][Bond], double const (&second)[Bond][Right],
+                                double const (&expected)[Left][Right])
+{
+  using Storage = uni20::PackedCompleteBlockStorage<>;
+  using CompleteSite =
+      uni20::tensor_network::MpsSite<double, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace, Storage>;
+  uni20::Symmetry const symmetry{"N:U(1)"};
+  auto const neutral = uni20::QNum::identity(symmetry);
+  uni20::BlockSpace const left_edge(symmetry, {{neutral, 1}}, "left edge");
+  uni20::BlockSpace const bond(symmetry, {{neutral, Bond}}, "shared bond");
+  uni20::BlockSpace const right_edge(symmetry, {{neutral, 1}}, "right edge");
+  uni20::LocalSpace const left_spin(symmetry, std::vector(Left, neutral), "left spin");
+  uni20::LocalSpace const right_spin(symmetry, std::vector(Right, neutral), "right spin");
+  CompleteSite left(symmetry, uni20::Domain{left_edge, left_spin}, uni20::Codomain{bond});
+  CompleteSite right(symmetry, uni20::Domain{bond, right_spin}, uni20::Codomain{right_edge});
+
+  // Each site has one block per physical state. Its sole non-unit dense axis is the shared bond.
+  for (std::size_t spin = 0; spin < Left; ++spin)
+  {
+    auto block = left.block_by_ordinal(spin);
+    auto amplitudes = uni20::reshape_view_left(block, Bond);
+    for (std::size_t k = 0; k < Bond; ++k)
+      amplitudes[k] = first[spin][k];
+  }
+  for (std::size_t spin = 0; spin < Right; ++spin)
+  {
+    auto block = right.block_by_ordinal(spin);
+    auto amplitudes = uni20::reshape_view_left(block, Bond);
+    for (std::size_t k = 0; k < Bond; ++k)
+      amplitudes[k] = second[k][spin];
+  }
+
+  auto center = uni20::tensor_network::detail::make_two_site_center<Storage>(left, right);
+  ASSERT_EQ(center.domain().template space<0>(), left_edge);
+  ASSERT_EQ(center.domain().template space<1>(), left_spin);
+  ASSERT_EQ(center.domain().template space<2>(), right_spin);
+  ASSERT_EQ(center.codomain().template space<0>(), right_edge);
+  ASSERT_EQ(center.stored_block_count(), Left * Right);
+  // Only the two physical occurrences vary in the sorted keys, in site order.
+  for (std::size_t l = 0; l < Left; ++l)
+    for (std::size_t r = 0; r < Right; ++r)
+      EXPECT_DOUBLE_EQ((center.block_by_ordinal(l * Right + r)[0, 0]), expected[l][r]);
+}
+
+TEST(TwoSiteDmrgSweepTest, ComposesRectangularSiteAmplitudesInPhysicalOrder)
+{
+  double const a[2][3] = {{1, 2, -1}, {-2, 0, 3}};
+  double const b[3][2] = {{0, 2}, {1, -1}, {4, 0}};
+  double const ab[2][2] = {{-2, 0}, {12, -4}};
+  double const ba[3][3] = {{-4, 0, 6}, {3, 2, -4}, {4, 8, -4}};
+  expect_two_site_amplitudes(a, b, ab);
+  expect_two_site_amplitudes(b, a, ba);
 }
 
 TEST(TwoSiteDmrgSweepTest, FindsTheHeisenbergGroundStateAndRefreshesTheCompletedSide)
