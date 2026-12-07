@@ -1,8 +1,8 @@
 # BlockTensor boundary and index conventions
 
-These are the target conventions for [the codomain-first migration](https://github.com/Uni20-dev/uni20/issues/382).
-The implementation at the start of the migration takes the domain first. Code
-examples on this page describe the target API. Dense `Tensor` has no morphism boundary.
+These are the conventions that `BlockTensor` implements. They were adopted in
+[the codomain-first migration](https://github.com/Uni20-dev/uni20/issues/382);
+earlier code took the domain first. Dense `Tensor` has no morphism boundary.
 
 ## Type, indices, and matrix view
 
@@ -56,7 +56,7 @@ C[l,p,q; r] = Σₘ A[l,p; m] B[m,q; r]
 
 An environment has boundary `(bra bond, MPO auxiliary) ← ket bond`. Its block
 at fixed auxiliary state has bra rows and ket columns. These three tensors
-keep their pre-migration flat order. An MPO site has key
+have the same flat key order as before the migration. An MPO site has key
 `(right auxiliary, bra, left auxiliary, ket)`, and a two-site local operator
 has key `(out₁, out₂, in₁, in₂)`.
 [Orientation decision](https://github.com/Uni20-dev/uni20/issues/382#issuecomment-7491349873) · [MPSKit site tensors](https://github.com/QuantumKitHub/MPSKit.jl/blob/main/src/states/abstractmps.jl)

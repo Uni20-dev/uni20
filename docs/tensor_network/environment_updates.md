@@ -8,8 +8,7 @@ An MPO environment is a symmetry-preserving three-leg tensor:
 MpoEnvironment<Scalar, BraBond, Auxiliary, KetBond, Storage>
 ```
 
-with the following target [boundary and key order](../symmetry/conventions.md).
-The current implementation stores the domain first.
+with the following [boundary and key order](../symmetry/conventions.md).
 
 ```text
 Codomain<bra bond, MPO auxiliary> <- Domain<ket bond>
@@ -34,7 +33,7 @@ finite-chain boundary states explicitly and calls this primitive.
 
 ## Directional Updates
 
-In the target codomain-first convention, an MPS site has the following boundary and key.
+An MPS site has the following boundary and key.
 
 ```text
 Codomain<left bond, physical> <- Domain<right bond>
@@ -71,7 +70,7 @@ two bond indices and preserves its complex coefficients.
 
 ## Sparse Planning
 
-The table gives the target codomain-first key order for a left update.
+The table gives the key order for a left update.
 
 | Operand | Required coordinates |
 | --- | --- |
@@ -81,7 +80,7 @@ The table gives the target codomain-first key order for a left update.
 | Ket site | `(ket-left, ket-physical, ket-right)` |
 | Output environment | `(bra-right, aux-right, ket-right)` |
 
-In the target order, the reverse join matches the incoming environment to the
+The reverse join matches the incoming environment to the
 sites' right bonds and the MPO's right auxiliary. Its output key is
 `(bra-left, aux-left, ket-left)`.
 

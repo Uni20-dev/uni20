@@ -25,13 +25,7 @@ materialize other selected or null-space factors before changing the MPS.
 
 ## Matrix Boundary
 
-This section and the next describe the target convention from
-[#382](https://github.com/Uni20-dev/uni20/issues/382). Today's sites are still
-domain-first: `materialize_two_site_mps_split()` builds the left site from
-`right_singular_vectors_adjoint` and the right site from
-`bend(left_singular_vectors)`.
-
-The target [codomain-first center](../symmetry/conventions.md) has key
+The [codomain-first center](../symmetry/conventions.md) has key
 `(left bond, left physical, right physical, right bond)`. To expose the SVD
 cut, bend its last output (right physical, `q`) to the right end of the domain.
 

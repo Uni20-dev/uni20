@@ -1,6 +1,6 @@
 # Symmetry Examples
 
-The executables currently use domain-first indices. The [migration convention](../../docs/symmetry/conventions.md) gives the target key order and operand order for these examples.
+The executables use codomain-first indices. The [boundary convention](../../docs/symmetry/conventions.md) gives the key order and operand order for these examples.
 
 ## Construction And Storage
 

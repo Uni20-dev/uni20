@@ -1,6 +1,6 @@
 # Spaces, Duals, and Tensor Morphisms
 
-The index and composition examples use the target [codomain-first convention](conventions.md). The core migration is pending.
+The index and composition examples use the implemented [codomain-first convention](conventions.md).
 
 **Status:** canonical design for symmetry-aware tensor spaces and
 `BlockTensor`. `BlockSpace`, `IrregularSpace`, `LocalSpace`, `QNumSpace`,

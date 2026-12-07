@@ -99,7 +99,7 @@ composition accepts two leg occurrences.
 
 The implemented bosonic `permute<Axis...>` and `repartition` operations use the
 corresponding zero-copy transformation rule. `permute` accepts canonical
-flattened codomain-then-domain positions in the [target convention](conventions.md).
+flattened codomain-then-domain positions, as the [boundary convention](conventions.md) defines them.
 It exchanges factors only within each morphism side. `repartition` explicitly bends an edge factor between sides.
 Both permute logical key coordinates and dense mdspan axes while retaining each
 payload address. Braiding will use the same logical-to-physical binding seam and
@@ -131,7 +131,7 @@ A2 = A.braid_to_boundary(1)
 contract(A2, boundary_axis, B, 0)
 ```
 
-For an adjacent pair in the target C++ interface, the last input of the left
+For an adjacent pair in the C++ interface, the last input of the left
 operand contracts with the first output of the right operand. `permute` and
 `repartition` can bring other bosonic pairs to those positions.
 

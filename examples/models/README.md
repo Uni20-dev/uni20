@@ -357,8 +357,8 @@ speedup can be much smaller than the speedup of the cut.
 U(1) block tensors. The algorithm lives in the example-local header
 `u1_hotrg.hpp`: the dense engine of `dense_hotrg.hpp` with the site tensor
 replaced by the charge-conserving morphism `T : (u, l) -> (r, d)`, a
-`BlockTensor` in `PackedSparseBlockStorage<>`. The target [codomain-first order](../../docs/symmetry/conventions.md)
-is `[r, d, u, l]`. The executable currently uses `[u, l, r, d]`. The vertex carries charges `-M .. M` with weights
+`BlockTensor` in `PackedSparseBlockStorage<>`. Its [codomain-first block order](../../docs/symmetry/conventions.md)
+is `[r, d, u, l]`. The vertex carries charges `-M .. M` with weights
 `sqrt(I_n(beta))`, the Fourier window of `exp(beta cos(theta))`; the coarse
 bonds carry whatever charges the cut keeps. Build the executable with
 `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
@@ -400,7 +400,7 @@ One step along y is three block-tensor stages:
   `materialize_svd` gives the isometry `W : (k) -> (l1, l2)`.
 - **Update.** Join the two sites on their vertical bond. Project the fused left and
   right bonds with the cut isometry and its transpose (the example is real).
-  With `W : k → (l₁,l₂)`, the target update in output-first indices is
+  With `W : k → (l₁,l₂)`, the update in output-first indices is
 
   ```text
   T′[kR,d; u,kL] = Σ W†[kR; r1,r2] Tlower[r2,d; s,l2] Tupper[r1,s; u,l1] W[l1,l2; kL]

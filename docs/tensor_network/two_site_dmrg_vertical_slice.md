@@ -5,8 +5,8 @@
 ## Scope
 
 The first pure-Uni20 DMRG-shaped path solves a length-two spin-half Heisenberg
-problem in the total-charge-one sector. The target [codomain-first convention](../symmetry/conventions.md) expresses the
-calculation with these operations.
+problem in the total-charge-one sector. In the [codomain-first convention](../symmetry/conventions.md), the
+calculation uses these operations.
 
 ```text
 TwoSiteCenter BlockTensor
@@ -39,17 +39,17 @@ TwoSiteLocalOperator<Scalar, LeftPhysical, RightPhysical, Storage>
 ScalarEnvironment<Scalar, Storage>
 ```
 
-The target center has key `(left bond, left physical, right physical, right bond)`.
+The center has key `(left bond, left physical, right physical, right bond)`.
 
 ```text
 Codomain<left bond, left physical, right physical> <- Domain<right bond>
 ```
 
-In the target convention, the local operator maps the two input physical spaces
-to the two output physical spaces. Its key is `(out₁, out₂, in₁, in₂)`. All
-four are ordinary physical spaces. Today's `TwoSiteLocalOperator` is
-`Domain<Dual<Left>, Dual<Right>> -> Codomain<Dual<Left>, Dual<Right>>`, with
-key `(in₁, in₂, out₁, out₂)`. For a fixed pair of bond indices, its action is
+The local operator maps the two input physical spaces to the two output
+physical spaces. Its key is `(out₁, out₂, in₁, in₂)`. All four are ordinary
+physical spaces: `TwoSiteLocalOperator` is
+`Codomain<Left, Right> <- Domain<Left, Right>`, with no `Dual<>` factors. For
+a fixed pair of bond indices, its action is
 
 ```text
 Y[l,p′,q′; r] = sum_{p,q} H[p′,q′; p,q] C[l,p,q; r].
@@ -58,7 +58,7 @@ Y[l,p′,q′; r] = sum_{p,q} H[p′,q′; p,q] C[l,p,q; r].
 ## Effective-Hamiltonian Apply
 
 `LocalTwoSiteEffectiveHamiltonian` owns the local Hamiltonian and implements
-the Krylov call `operation(output, input)`. The target application has three steps.
+the Krylov call `operation(output, input)`. The application has three steps.
 
 1. Permute the center outputs from `(l,p,q)` to `(p,q,l)`.
 2. Compute `contract_adjacent<2>(op, center_view)`, giving `(p′,q′,l) ← r`.
@@ -73,9 +73,8 @@ The integration test uses two legal center blocks, corresponding to
 `|up,down>` and `|down,up>`. Lanczos finds the singlet energy `-3/4` and a
 normalized antisymmetric vector. Repartitioning that vector to a matrix gives
 two charge sectors with singular value `1/sqrt(2)` in each. Contracting the
-materialized right-adjoint, singular-value and left factors, in that order,
-reconstructs the original center to numerical tolerance. In the target
-convention the same reconstruction is `U * S * V†`.
+materialized factors in the order `U * S * V†` reconstructs the original
+center to numerical tolerance.
 
 ## MPO And Environment Planner
 
@@ -85,7 +84,7 @@ convention the same reconstruction is `U * S * V†`.
 left environment + two MPO sites + center + right environment
 ```
 
-In the target convention, the planner uses the following environment boundary and key.
+The planner uses the following environment boundary and key.
 
 ```text
 Codomain<bra bond, MPO auxiliary> <- Domain<ket bond>

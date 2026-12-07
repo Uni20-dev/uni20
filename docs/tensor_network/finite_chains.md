@@ -13,7 +13,7 @@ Every site remains an ordinary symmetry-preserving `BlockTensor`. The chain
 owner adds ordering, exact connectivity, and a controlled mutation boundary; it
 does not introduce another numerical tensor container.
 
-Chain positions run from left to right. In the target [boundary convention](../symmetry/conventions.md),
+Chain positions run from left to right. In the [boundary convention](../symmetry/conventions.md),
 the right bond of site `i` is its sole input. It matches the first output
 (the left bond) of site `i+1`; the physical legs remain in chain order.
 
