@@ -70,6 +70,22 @@ def check_stack_definitions(events):
             seen.add(stack_id)
 
 
+def check_wrapping_columns(text, floor=10):
+    """Check that a column which wraps a value on a terminal keeps a usable width."""
+    lines = text.splitlines()
+    rules = [i for i, line in enumerate(lines) if line.strip() and set(line) <= {"-", " "}]
+    for n, rule in enumerate(rules):
+        spans = [(m.start(), m.end()) for m in re.finditer(r"-+", lines[rule])]
+        end = rules[n + 1] - 2 if n + 1 < len(rules) else len(lines)
+        for row in lines[rule + 1:end]:
+            # Only the leftmost continuation is located exactly; earlier cells hold no wide marker.
+            marker = row.find("\u27a1")
+            if marker < 0:
+                continue
+            start, stop = next(span for span in spans if span[0] <= marker < span[1])
+            assert stop - start >= floor, (row, lines[rule])
+
+
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory) / "profile.json"
     dest = f"named-json:{path}"
@@ -193,6 +209,7 @@ with tempfile.TemporaryDirectory() as directory:
         report = run(mode, columns=120)
         assert not any(line.startswith(("path:", "function:", "caller:")) for line in report.splitlines()), report
         check_aligned(report)
+        check_wrapping_columns(report)
         if mode == "stack":
             assert "Kernel dispatch stacks" in report, report
 

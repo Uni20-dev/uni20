@@ -554,17 +554,20 @@ void streaming_table::resolve_widths()
 
   auto remaining = *table_width - separator_width - fixed_total - fit_total - share_minimum_total;
 
-  // Within the budget, a fit column with a natural width starts at it if the slack allows, before
-  // shared columns take any. The columns that need least go first, so that as many as possible
-  // start wide enough for every value; a column that does not fit wraps its long values.
+  // Within the budget, fit columns with a natural width take slack before shared columns do, and
+  // share it max-min fairly. Taken smallest need first, a column that needs no more than an equal
+  // share of what is left starts at its natural width; the columns that need more divide the rest
+  // equally and wrap their long values.
   std::vector<std::size_t> natural;
   for (std::size_t i = 0; i != columns_.size(); ++i)
     if (columns_[i].width.mode == column_width_mode::fit && columns_[i].width.natural > widths_[i])
       natural.push_back(i);
-  std::ranges::stable_sort(natural, {}, [&](std::size_t i) { return columns_[i].width.natural - widths_[i]; });
-  for (auto const i : natural)
+  auto const need = [&](std::size_t i) { return columns_[i].width.natural - widths_[i]; };
+  std::ranges::stable_sort(natural, {}, need);
+  for (std::size_t k = 0; k != natural.size(); ++k)
   {
-    auto const extra = std::min(remaining, columns_[i].width.natural - widths_[i]);
+    auto const i = natural[k];
+    auto const extra = std::min(need(i), remaining / (natural.size() - k));
     widths_[i] += extra;
     remaining -= extra;
   }

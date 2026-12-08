@@ -279,6 +279,26 @@ TEST(DisplayStreamingTable, FitNaturalWidthWithinTheBudgetKeepsRowsAligned)
   EXPECT_EQ(split_lines(render_ascii(events[1])), std::vector<std::string>{"outer -> leaf  b"});
 }
 
+TEST(DisplayStreamingTable, FitNaturalWidthsThatDoNotFitShareTheSlackEqually)
+{
+  std::vector<display::event> events;
+  display::scoped_sink capture([&](display::event const& event) { events.push_back(event); });
+
+  // 50 cells less 4 of separators and 3 of headings leave 43. The short column takes the 4 it
+  // needs, and the two long ones divide the other 39 instead of the first taking all of it.
+  auto table = display::table("");
+  table.wrap_width(50)
+      .column("s", display::width::fit(1, 5), presentation::table_alignment::left)
+      .column("a", display::width::fit(1, 40), presentation::table_alignment::left)
+      .column("b", display::width::fit(1, 40), presentation::table_alignment::left);
+  table.row("short", "x", "y");
+
+  ASSERT_EQ(events.size(), 1U);
+  auto const lines = split_lines(render_ascii(events[0]));
+  ASSERT_GE(lines.size(), 2U);
+  EXPECT_EQ(lines[1], std::string(5, '-') + "  " + std::string(20, '-') + "  " + std::string(21, '-'));
+}
+
 TEST(DisplayStreamingTable, FitNaturalWidthBeyondTheBudgetWrapsWithinItsCell)
 {
   std::vector<display::event> events;

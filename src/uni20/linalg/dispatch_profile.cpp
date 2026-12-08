@@ -305,7 +305,9 @@ void write_report(collector& state)
     std::size_t cells = presentation::display_width(name, policy);
     for (auto const& row : rows)
       cells = std::max(cells, presentation::display_width(value(row), policy));
-    return data_column<std::string>(std::string(name)).width(display::width::fit(1, cells));
+    // A column that has to wrap on a terminal keeps the sink's usual 10-cell floor.
+    return data_column<std::string>(std::string(name))
+        .width(display::width::fit(std::min<std::size_t>(cells, 10), cells));
   };
   auto dispatch_column = [&](std::string_view name, std::string dispatch_key::* member) {
     return text_column(name, rows,
