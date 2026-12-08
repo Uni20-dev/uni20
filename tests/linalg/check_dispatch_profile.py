@@ -14,11 +14,14 @@ probe = Path(sys.argv[1]).resolve()
 diagnostics, stacktrace = (arg == "1" for arg in sys.argv[2:])
 
 
-def run(mode=None, output=None, *args, stdout=subprocess.PIPE, expected=b"2\n", columns=None):
+def run(mode=None, output=None, *args, stdout=subprocess.PIPE, expected=b"2\n", columns=None, charset=None):
     env = os.environ.copy()
     env.pop("COLUMNS", None)  # Inspect complete signatures in redirected terminal reports.
+    env.pop("UNI20_CHARSET", None)
     if columns is not None:
         env["COLUMNS"] = str(columns)
+    if charset is not None:
+        env["UNI20_CHARSET"] = charset
     env.pop("UNI20_DISPATCH_PROFILE", None)
     env.pop("UNI20_DISPATCH_PROFILE_OUTPUT", None)
     if mode is not None:
@@ -212,6 +215,13 @@ with tempfile.TemporaryDirectory() as directory:
         check_wrapping_columns(report)
         if mode == "stack":
             assert "Kernel dispatch stacks" in report, report
+    # Text columns are measured as the destination renders them. Under UNI20_CHARSET=escape the
+    # label "é" prints as a six-cell escape, so its column must be at least that wide.
+    for columns in (None, 120):
+        report = run("counts", None, "--stack-labels", "a", "\u00e9", expected=b"", columns=columns,
+                     charset="escape")
+        assert "\\u00E9" in report, report
+        check_aligned(report)
 
     if stacktrace:
         # An invalid first event must leave the stack definition available to the next valid one.

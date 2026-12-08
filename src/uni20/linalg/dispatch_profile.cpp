@@ -209,6 +209,8 @@ struct collector
     mode level;
     output_session output;
     output_format grouped_format = output_format::terminal;
+    // The policy a terminal report renders with, so that its text columns are measured the same way.
+    presentation::output_policy text_policy = presentation::plain_policy();
     std::optional<presentation::jsonl_writer> log{};
 #if UNI20_HAS_STACKTRACE
     frame_cache resolve{};
@@ -300,8 +302,8 @@ void write_report(collector& state)
   // Every row is known before the report is written, and a streaming table cannot widen rows it
   // has already written, so each text column asks to start as wide as its longest value. Within a
   // terminal's width a column that does not fit, such as a long caller, wraps its values instead.
-  auto text_column = [](std::string_view name, auto const& rows, auto value) {
-    auto const policy = presentation::plain_policy();
+  auto text_column = [&state](std::string_view name, auto const& rows, auto value) {
+    auto const& policy = state.text_policy;
     std::size_t cells = presentation::display_width(name, policy);
     for (auto const& row : rows)
       cells = std::max(cells, presentation::display_width(value(row), policy));
@@ -473,8 +475,9 @@ bool start_profile(std::string_view requested)
   if (destination.empty())
   {
     static std::ios_base::Init streams;
+    state->text_policy = presentation::terminal_policy(stderr);
     state->output.stream("stderr", std::shared_ptr<std::ostream>(&std::cerr, [](auto*) {}), output_format::terminal,
-                         {.human_policy = presentation::terminal_policy(stderr)});
+                         {.human_policy = state->text_policy});
   }
   else
   {
