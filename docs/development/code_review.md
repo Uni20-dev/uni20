@@ -10,6 +10,10 @@ Independent AI review is useful for substantial changes, but a model approval is
 not proof. Compilers, tests, sanitizers, reference calculations, and explicit
 contracts provide the primary evidence.
 
+The review bot reports a pull request's review and CI state through labels,
+and a maintainer holds a pull request with `status:blocked`. See
+[Issue and pull request labels](labels.md).
+
 ## Platform Scope
 
 Follow the [platform policy in AGENTS.md](../../AGENTS.md#23-platform-scope).

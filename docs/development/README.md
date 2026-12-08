@@ -7,6 +7,7 @@ documentation tooling guides.
 - [Numerical precision validation](numerical_testing.md)
 - [Using Uni20 from another CMake project](cmake_consumers.md)
 - [Reviewing Changes](code_review.md)
+- [Issue and pull request labels](labels.md)
 - [Agent-Assisted Development](agent_assisted_development.md)
 - [Doxygen](doxygen.md)
 - [Build Information](build_information.md)
