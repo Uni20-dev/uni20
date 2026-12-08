@@ -259,7 +259,7 @@ template <RealOrComplex Scalar = double, BlockTensorStorage Storage = PackedSpar
 /// \details The Hamiltonian is
 ///          `exchange * sum_i S_i.S_(i+1) + longitudinal_field * sum_i S_i^z`.
 ///          Interior auxiliaries use `[start, pending S-, pending S+, pending
-///          Sz, finish]` with charges `[0,-1,+1,0,0]`. Both boundary
+///          Sz, finish]` with charges `[0,+1,-1,0,0]`. Both boundary
 ///          auxiliaries contain only the scalar charge, so boundary index zero
 ///          is the complete open-chain contraction.
 /// \tparam Scalar Real or complex MPO element type.
