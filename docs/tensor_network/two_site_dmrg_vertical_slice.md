@@ -5,16 +5,16 @@
 ## Scope
 
 The first pure-Uni20 DMRG-shaped path solves a length-two spin-half Heisenberg
-problem in the total-charge-one sector. It combines existing general
-components rather than introducing a dense DMRG-specific vector:
+problem in the total-charge-one sector. The target [codomain-first convention](../symmetry/conventions.md) expresses the
+calculation with these operations.
 
 ```text
 TwoSiteCenter BlockTensor
     -> output-first local effective-Hamiltonian apply
-    -> mapped physical-leg bends and grouped BlockTensor contraction
+    -> physical-leg permutations and grouped BlockTensor contraction
     -> BlockTensorMatrixFreeOps
     -> symmetric_lanczos_standard
-    -> zero-copy 3/1 to 2/2 repartition
+    -> right-end bend from three outputs and one input to two of each
     -> block_svd decomposition
     -> state selection
     -> left / diagonal singular-value / right-adjoint materialization
@@ -39,38 +39,33 @@ TwoSiteLocalOperator<Scalar, LeftPhysical, RightPhysical, Storage>
 ScalarEnvironment<Scalar, Storage>
 ```
 
-The two-site center uses:
+The target center has key `(left bond, left physical, right physical, right bond)`.
 
 ```text
-Domain<left bond, left physical, right physical>
-    -> Codomain<right bond>
+Codomain<left bond, left physical, right physical> <- Domain<right bond>
 ```
 
-The local operator uses explicit dual physical factors on both sides. Its
-input factors therefore compare exactly with physical factors bent from the
-center codomain.
+In the target convention, the local operator maps the two input physical spaces
+to the two output physical spaces. Its key is `(out₁, out₂, in₁, in₂)`. All
+four are ordinary physical spaces. Today's `TwoSiteLocalOperator` is
+`Domain<Dual<Left>, Dual<Right>> -> Codomain<Dual<Left>, Dual<Right>>`, with
+key `(in₁, in₂, out₁, out₂)`. For a fixed pair of bond indices, its action is
+
+```text
+Y[l,p′,q′; r] = sum_{p,q} H[p′,q′; p,q] C[l,p,q; r].
+```
 
 ## Effective-Hamiltonian Apply
 
-`LocalTwoSiteEffectiveHamiltonian` owns an immutable local Hamiltonian and is
-callable as:
+`LocalTwoSiteEffectiveHamiltonian` owns the local Hamiltonian and implements
+the Krylov call `operation(output, input)`. The target application has three steps.
 
-```cpp
-operation(output, input);
-```
+1. Permute the center outputs from `(l,p,q)` to `(p,q,l)`.
+2. Compute `contract_adjacent<2>(op, center_view)`, giving `(p′,q′,l) ← r`.
+3. Permute the outputs back to `(l,p′,q′)` and copy into the fixed destination.
 
-It performs these structural operations:
-
-1. Bend both center physical factors from domain to codomain.
-2. Permute the bent factors into left-then-right physical order.
-3. Call `contract_adjacent<2>` to contract both physical factors with the
-   operator in one sparse worklist.
-4. Permute and bend the output factors back to the canonical center boundary.
-5. Copy into the fixed output structure required by Krylov.
-
-Permutation and repartition are borrowed views. Only the owning grouped
-contraction result allocates new blocks. The operation does not alter the input
-or Hamiltonian and does not change the output's block structure.
+The permutations borrow the center and result blocks. The grouped contraction
+allocates the result blocks.
 
 ## Verified Result
 
@@ -78,8 +73,9 @@ The integration test uses two legal center blocks, corresponding to
 `|up,down>` and `|down,up>`. Lanczos finds the singlet energy `-3/4` and a
 normalized antisymmetric vector. Repartitioning that vector to a matrix gives
 two charge sectors with singular value `1/sqrt(2)` in each. Contracting the
-materialized right-adjoint, diagonal singular-value, and left factors
-reconstructs the original center to numerical tolerance.
+materialized right-adjoint, singular-value and left factors, in that order,
+reconstructs the original center to numerical tolerance. In the target
+convention the same reconstruction is `U * S * V†`.
 
 ## MPO And Environment Planner
 
@@ -89,20 +85,19 @@ reconstructs the original center to numerical tolerance.
 left environment + two MPO sites + center + right environment
 ```
 
-The environment convention is:
+In the target convention, the planner uses the following environment boundary and key.
 
 ```text
-Domain<bra bond, MPO auxiliary> -> Codomain<ket bond>
+Codomain<bra bond, MPO auxiliary> <- Domain<ket bond>
 key = (bra bond, MPO auxiliary, ket bond)
 ```
 
-Together with the MPO key order `(left auxiliary, ket, right auxiliary,
-bra)`, this lets construction join stored logical keys into terms:
+The MPO key is `(right auxiliary, bra, left auxiliary, ket)`. Each center
+block has left-bond rows and right-bond columns. With environment blocks
+`E[bra,ket]`, a joined term in these coordinates reads
 
 ```text
-R(output center block) += alpha * A(left environment block)
-                                * B(input center block)
-                                * transpose(C(right environment block))
+R += alpha * E_left * B * transpose(E_right)
 ```
 
 The prototype freezes the center boundary and stored-key pattern at
@@ -121,6 +116,9 @@ MPO coefficient blocks remain immediately host-readable because construction
 snapshots their scalar values into the sparse `f` plan. Center and environment
 blocks need only model `BlockTensorView`; they may expose immediate mdspans or
 descriptor-backed CUDA mdspecs.
+
+For the backend expression `A * B * transpose(C)`, the bindings are
+`A = E_left` and `C = E_right`. Only the MPO key coordinates change in this join.
 
 The current backend is right-first. Effective-Hamiltonian construction
 prepares each distinct `(B_b,C_c)` group, the output order, and reusable
@@ -162,7 +160,7 @@ real fp32/fp64 charge-sector matrices on the device and launches independent
 sector factorizations from scheduler participants. Wide sectors are transposed
 and their factors restored on-device.
 U, S, and Vh remain resident; only compact singular-value arrays are copied to
-the host for global selection. Selected U/Vh columns are gathered directly into
+the host for global selection. Selected U columns and Vh rows are gathered directly into
 resident site storage, with the singular values applied by a CUDA transform on
 the factor selected by the sweep direction.
 

@@ -20,7 +20,9 @@ This is fragile even for ordinary dense tensors. It becomes mathematically unten
 
 ## Core Rule
 
-Integer axis positions are canonical.
+Integer axis positions are canonical. In the examples below, `A` has one
+output and two inputs. Its last input and the first output of `B` both carry
+the space label `bond-7`.
 
 Labels are semantic leg metadata. They describe axes and validate intended
 compatibility, but they do not decide which axis an operation acts on.
@@ -28,7 +30,7 @@ compatibility, but they do not decide which axis an operation acts on.
 Consequences:
 
 - `extent(2)` is canonical.
-- `permute([1, 0, 2])` is canonical.
+- `permute([0, 2, 1])` is canonical.
 - `contract(A, 2, B, 0)` is canonical.
 - `label="right"` is attached to the space value carried by that leg occurrence.
 - Labels move with axes under permutation.
@@ -48,14 +50,14 @@ Labels provide compatibility checks. A contraction specifies explicit axis
 numbers and may additionally assert expected labels:
 
 ```python
-contract(A, 2, B, 0, expect=("right", "left"))
+contract(A, 2, B, 0, expect=("bond-7", "bond-7"))
 ```
 
 This means:
 
 - contract axis 2 of `A` with axis 0 of `B`;
-- `A` axis 2 must carry the expected `"right"` label;
-- `B` axis 0 must carry the expected `"left"` label;
+- `A` axis 2 must carry the expected `"bond-7"` label;
+- `B` axis 0 must carry the expected `"bond-7"` label;
 - if either assertion fails, report an error before doing the contraction.
 
 The label check catches wrong-axis bugs without making labels the addressing mechanism.
@@ -68,7 +70,7 @@ operation may explicitly ignore labels.
 A more object-oriented spelling could be:
 
 ```python
-contract(A.axis(2).expect("right"), B.axis(0).expect("left"))
+contract(A.axis(2).expect("bond-7"), B.axis(0).expect("bond-7"))
 ```
 
 The key point is that the user still names the axis position.
@@ -78,9 +80,9 @@ The key point is that the user still names the axis position.
 If labels are attached to axes, then a permutation moves labels with the axes:
 
 ```python
-A.labels == ["left", "phys", "right"]
-B = A.permute([1, 0, 2])
-B.labels == ["phys", "left", "right"]
+A.labels == ["out", "phys", "bond-7"]
+permuted = A.permute([0, 2, 1])
+permuted.labels == ["out", "bond-7", "phys"]
 ```
 
 This is safe because labels describe the axes after the operation. They are not used to decide what the permutation means.
@@ -97,8 +99,8 @@ composition accepts two leg occurrences.
 
 The implemented bosonic `permute<Axis...>` and `repartition` operations use the
 corresponding zero-copy transformation rule. `permute` accepts canonical
-flattened domain-then-codomain positions but exchanges factors only within each
-morphism side. `repartition` explicitly bends an edge factor between sides.
+flattened codomain-then-domain positions in the [target convention](conventions.md).
+It exchanges factors only within each morphism side. `repartition` explicitly bends an edge factor between sides.
 Both permute logical key coordinates and dense mdspan axes while retaining each
 payload address. Braiding will use the same logical-to-physical binding seam and
 add its category-defined exchange factor; it must not use labels or rewrite
@@ -129,10 +131,9 @@ A2 = A.braid_to_boundary(1)
 contract(A2, boundary_axis, B, 0)
 ```
 
-The first C++ `BlockTensor` contraction implements the adjacent case only: the
-rightmost codomain factor of the left operand contracts with the leftmost
-domain factor of the right operand. `permute` and `repartition` expose other
-bosonic pairs at those boundaries explicitly.
+For an adjacent pair in the target C++ interface, the last input of the left
+operand contracts with the first output of the right operand. `permute` and
+`repartition` can bring other bosonic pairs to those positions.
 
 The exact API can change, but the semantic rule should not: if algebraic reordering is required, the user must request it explicitly.
 
@@ -153,11 +154,18 @@ Useful diagnostics include:
 A simple terminal sketch is already valuable:
 
 ```text
-       +---+       +---+
-i ---> | A |-- a ->| B |----> j
-       +---+       +---+
-         |           |
-         b           c
+             w
+             ↓
+           ┌───┐
+           │ B │
+           └─┬─┘
+       p     ↓ bond-7
+       ↓     │
+     ┌─┴─────┴─┐
+     │    A    │
+     └────┬────┘
+          ↓
+         out
 ```
 
 Unicode, color, Markdown, HTML, and Jupyter renderers can improve the presentation, but the data model should remain semantic: nodes, axes, labels, directions, and operations.
@@ -171,16 +179,16 @@ without recreating the ambiguity this design is trying to avoid.
 Recommended Python style:
 
 ```python
-L, P, R = 0, 1, 2
-A.extent(P)
-A = A.permute([P, L, R])
-contract(A, 2, B, 0, expect=("right", "left"))
+OUT, PHYS, BOND = 0, 1, 2
+A.extent(PHYS)
+permuted = A.permute([OUT, BOND, PHYS])
+contract(A, BOND, B, 0, expect=("bond-7", "bond-7"))
 ```
 
 An `einsum`-style layer may use labels inside a single expression:
 
 ```python
-einsum("lir,rjs->lijs", A, B)
+einsum("vpx,xw->vpw", A, B)
 ```
 
 Those labels are local to the expression. They should not become persistent tensor state that silently drives later contractions.
@@ -190,20 +198,20 @@ Those labels are local to the expression. They should not become persistent tens
 C++ has more room for stronger axis handles or tag objects:
 
 ```cpp
-struct left_axis {};
-struct phys_axis {};
-struct right_axis {};
+struct output_axis {};
+struct physical_axis {};
+struct bond_axis {};
 
-extent<phys_axis>(A);
-permute<phys_axis, left_axis, right_axis>(A);
+extent<physical_axis>(A);
+permute<output_axis, bond_axis, physical_axis>(A);
 ```
 
 or runtime handles:
 
 ```cpp
-auto right = A.axis(2).expect("right");
-auto left = B.axis(0).expect("left");
-contract(A, right, B, left);
+auto input = A.axis(2).expect("bond-7");
+auto output = B.axis(0).expect("bond-7");
+contract(A, input, B, output);
 ```
 
 These mechanisms are acceptable only if they remain unambiguous handles to canonical axes. They must not introduce a second independent leg ordering.

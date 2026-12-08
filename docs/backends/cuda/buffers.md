@@ -276,28 +276,68 @@ Use `buffer.synchronize()` only when the host genuinely needs all currently
 published work involving that buffer to finish. No access object may be live
 when it is called.
 
+## Host Transfers
+
+Pageable host transfers (`to_host`, `to_device`, and `copy` between host and
+CUDA storage) copy on a dedicated transfer stream owned by each device resource
+set, `transfer_streams()`, not on the legacy default stream. A transfer has
+four steps:
+
+1. It waits on the host for the buffer's current ledger. The transfer stream
+   is not held during this wait, so a transfer whose buffer is ready never
+   queues behind another buffer's producers.
+2. It leases the transfer stream and takes a synchronized read or write access
+   on the CUDA buffer.
+3. It enqueues `cudaMemcpyAsync` and publishes the recorded completion to the
+   buffer's ledger, so later writers and allocation release wait on the copy
+   explicitly.
+4. It waits on the host for that completion, because a pageable
+   `cudaMemcpyAsync` may return before it has read or written the host memory.
+
+The lease is returned only after step 4, so the copies themselves run one at
+a time on each device. Because the stream is then drained, the lease returns
+through `Stream::release_after_host_wait()` without the host-function round
+trip of an ordinary pool return.
+
+The copy step takes no operation-stream lease. Two transfers still take one
+elsewhere: `to_device` allocates its result on an operation stream, and a copy
+that changes layout stages through a device buffer and a device copy. Those
+steps wait like any other allocation or operation when the pool is exhausted.
+
+Pinned host storage and a completion awaiter will provide a genuinely
+non-blocking host-transfer path later.
+
 ## Blocking Host Access
 
-Pageable host transfers use `blocking_read_access()` and
-`blocking_write_access()` rather than acquiring a stream. Construction claims
-the same reader or writer token described above and waits on the host for the
-relevant completion ledger. The guarded CUDA runtime operation must finish
-before the access object is released. Release returns the live token but records
-no event because there is no outstanding device work to publish.
+`blocking_read_access()` and `blocking_write_access()` expose a device pointer
+for a synchronous CUDA runtime call made by the caller, for example through
+`acquire_cuda_read_access_sync()`. Construction claims the same reader or writer
+token described above and waits on the host for the relevant completion ledger.
+The guarded CUDA runtime operation must finish before the access object is
+released. Release returns the live token but records no event because there is
+no outstanding device work to publish.
 
-These guards are intended for synchronous calls such as pageable-host
-`cudaMemcpy`. CUDA issues synchronous copies through the default stream and may
-block or synchronize for reasons beyond the dependencies recorded in one
-buffer's ledger. Callers must therefore treat pageable host transfer as a broad
-blocking boundary rather than rely on ledger-local concurrency. It is not a
-CUDA stream-capture path. Pageable host-to-device `cudaMemcpy` may return after
-host staging but before its device DMA completes. That path records the default
-stream tail and passes the completion to
-`BlockingWriteAccess::release_with_completion()`, preserving the outstanding
-destination dependency without synchronizing the device. Other blocking guard
-uses must finish their device access before release. Pinned host storage and a
-completion awaiter will provide a separate genuinely non-blocking host-transfer
-path later.
+Synchronous `cudaMemcpy` runs on the default stream and may block or
+synchronize for reasons beyond the dependencies recorded in one buffer's
+ledger. Treat such a call as a broad blocking boundary rather than rely on
+ledger-local concurrency; it is not a CUDA stream-capture path. A pageable
+host-to-device `cudaMemcpy` may return after host staging but before its device
+DMA completes. Record the default stream's tail and pass the completion to
+`BlockingWriteAccess::release_with_completion()` to preserve that dependency.
+Other blocking guard uses must finish their device access before release.
+
+### Compute Sanitizer Memcheck
+
+Compute Sanitizer 2025.4 and later track races on stream-ordered allocations
+by default (`--track-stream-ordered-races all`). They order an access before a
+`cudaFreeAsync` only through explicit stream synchronization or events. Host
+transfers publish their completions to the buffer ledger, and allocation
+release waits on them, so memcheck does not report them. A synchronous
+`cudaMemcpy` from a device buffer through a blocking guard is different. When
+the buffer is later released, memcheck reports the copy as
+`Use-after-free ... potentially accessed after it is free'd`, although the copy
+finished before `cudaMemcpy` returned. See
+[issue #358](https://github.com/Uni20-dev/uni20/issues/358).
 
 ## Streams On Another Device
 
