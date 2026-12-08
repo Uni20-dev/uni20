@@ -5,13 +5,15 @@
 An MPO environment is a symmetry-preserving three-leg tensor:
 
 ```cpp
-MpoEnvironment<Scalar, BraBond, Auxiliary, KetBond, Storage>
+MpoEnvironment<Scalar, BraBond, Dual<Auxiliary>, KetBond, Storage>
 ```
 
 with the following [boundary and key order](../symmetry/conventions.md).
+Its auxiliary factor is the dual of the MPO auxiliary, and it obeys
+`q_bra = q_ket + q_aux`. Left and right environments share this type.
 
 ```text
-Codomain<bra bond, MPO auxiliary> <- Domain<ket bond>
+Codomain<bra bond, dual(MPO auxiliary)> <- Domain<ket bond>
 key = (bra bond, MPO auxiliary, ket bond)
 ```
 
@@ -43,8 +45,8 @@ key = (left bond, physical, right bond)
 An MPO site uses:
 
 ```text
-Codomain<right auxiliary, bra physical> <- Domain<left auxiliary, ket physical>
-key = (right auxiliary, bra, left auxiliary, ket)
+Codomain<left auxiliary, bra physical> <- Domain<ket physical, right auxiliary>
+key = (left auxiliary, bra, ket, right auxiliary)
 ```
 
 The primary update overloads accept distinct bra and ket sites. The
@@ -76,7 +78,7 @@ The table gives the key order for a left update.
 | --- | --- |
 | Incoming environment | `(bra-left, aux-left, ket-left)` |
 | Bra site | `(bra-left, bra-physical, bra-right)` |
-| MPO site | `(aux-right, bra-physical, aux-left, ket-physical)` |
+| MPO site | `(aux-left, bra-physical, ket-physical, aux-right)` |
 | Ket site | `(ket-left, ket-physical, ket-right)` |
 | Output environment | `(bra-right, aux-right, ket-right)` |
 

@@ -894,10 +894,10 @@ ScalarEnvironment<Scalar, Storage>
 The two-site center has three outputs `(left bond, p₁, p₂)` and the right
 bond as input. For either tensor the dense rows are left-bond states and
 the columns are right-bond states. An `MpoEnvironment` has boundary
-`(bra bond, auxiliary) ← ket bond` and dense axes `(bra bond, ket bond)`.
+`(bra bond, dual(auxiliary)) ← ket bond` and dense axes `(bra bond, ket bond)`.
 
-The `MpoSite` domain order is `(left auxiliary, ket)` and its codomain order is
-`(right auxiliary, bra)`. All four factors are `LocalSpace`, so each stored MPO
+The `MpoSite` codomain order is `(left auxiliary, bra)` and its domain order is
+`(ket, right auxiliary)`. All four factors are `LocalSpace`, so each stored MPO
 block is scalar and the stored block pattern is inherently sparse.
 
 An `MPO` is a chain of `MpoSite` values. It validates exact equality of each

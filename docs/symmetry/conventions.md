@@ -54,12 +54,24 @@ The right input of one site matches the first output of its right neighbor, so
 C[l,p,q; r] = Σₘ A[l,p; m] B[m,q; r]
 ```
 
-An environment has boundary `(bra bond, MPO auxiliary) ← ket bond`. Its block
-at fixed auxiliary state has bra rows and ket columns. These three tensors
-have the same flat key order as before the migration. An MPO site has key
-`(right auxiliary, bra, left auxiliary, ket)`, and a two-site local operator
-has key `(out₁, out₂, in₁, in₂)`.
-[Orientation decision](https://github.com/Uni20-dev/uni20/issues/382#issuecomment-7491349873) · [MPSKit site tensors](https://github.com/QuantumKitHub/MPSKit.jl/blob/main/src/states/abstractmps.jl)
+An MPO site follows MPSKit's `W ⊗ S ← N ⊗ E`: it has boundary
+`(left auxiliary, physical out) ← (physical in, right auxiliary)` and key
+`(left auxiliary, bra, ket, right auxiliary)`. Its auxiliary legs run right to
+left, like the MPS bonds, and for U(1) it obeys
+`q_left_aux + q_out = q_in + q_right_aux`. A two-site local operator has key
+`(out₁, out₂, in₁, in₂)`.
+
+An environment has boundary `(bra bond, dual(MPO auxiliary)) ← ket bond`, the
+same for the left and right environments, and obeys `q_bra = q_ket + q_aux`.
+Its block at fixed auxiliary state has bra rows and ket columns. Sites,
+centers and environments have the same flat key order as before the
+migration.
+
+The left boundary of an MPS or MPO is the vacuum. The right boundary carries
+the irrep of the state (`ψ : R → P₁ ⊗ … ⊗ P_N`) or of the operator
+(`O : P^⊗N ⊗ R → P^⊗N`, an irreducible tensor operator). Neither needs a dual.
+Today's environment cache supports the vacuum at both MPO boundaries.
+[Orientation decision](https://github.com/Uni20-dev/uni20/issues/382#issuecomment-7491349873) · [MPO and boundary conventions](https://github.com/Uni20-dev/uni20/issues/388) · [MPSKit site tensors](https://github.com/QuantumKitHub/MPSKit.jl/blob/main/src/states/abstractmps.jl)
 
 ## Drawing, cyclic order, and bends
 
@@ -74,6 +86,28 @@ point down and arrows on dual wires point up.
            └───┬───┬───┬───┘
             v₁ ↓ v₂ ↓ v₃ ↓
 ```
+
+A diagram may instead run diagonally, from top right to bottom left. Inputs
+then sit on the top or right of a box and outputs on the bottom or left, as in
+the matrix reading `y = M x`. Inputs read along the top edge from left to
+right and then down the right edge; outputs read down the left edge and then
+along the bottom edge from left to right. The first legs of both sides meet at
+the top-left corner and the last legs at the bottom-right corner. Here
+`t : (v₁, v₂, v₃, v₄) ← (w₁, w₂, w₃, w₄)`:
+
+```text
+                w₁ ↓   w₂ ↓
+              ┌────┴──────┴────┐
+       v₁ ←───┤                ├───← w₃
+              │       t        │
+       v₂ ←───┤                ├───← w₄
+              └────┬──────┬────┘
+                v₃ ↓   v₄ ↓
+```
+
+Both layouts number the legs the same way and give the same cyclic order, so
+a diagram generator can offer either. In the diagonal layout the adjoint is
+the reflection across the top-left to bottom-right diagonal.
 
 Starting at the bottom left and walking counter-clockwise gives the all-out
 cyclic list `(v₁,…,vₘ, w̄ₙ,…,w̄₁)`. The reversal occurs in this walk.

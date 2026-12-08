@@ -87,11 +87,11 @@ left environment + two MPO sites + center + right environment
 The planner uses the following environment boundary and key.
 
 ```text
-Codomain<bra bond, MPO auxiliary> <- Domain<ket bond>
+Codomain<bra bond, dual(MPO auxiliary)> <- Domain<ket bond>
 key = (bra bond, MPO auxiliary, ket bond)
 ```
 
-The MPO key is `(right auxiliary, bra, left auxiliary, ket)`. Each center
+The MPO key is `(left auxiliary, bra, ket, right auxiliary)`. Each center
 block has left-bond rows and right-bond columns. With environment blocks
 `E[bra,ket]`, a joined term in these coordinates reads
 
