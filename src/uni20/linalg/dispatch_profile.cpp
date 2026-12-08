@@ -6,8 +6,10 @@
 
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
 #include "dispatch_diagnostics.hpp"
+#include <uni20/common/display.hpp>
 #include <uni20/common/json.hpp>
 #include <uni20/common/output_session.hpp>
+#include <uni20/common/presentation.hpp>
 
 #include <algorithm>
 #include <compare>
@@ -15,6 +17,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -294,14 +297,27 @@ void write_report(collector& state)
 
   using presentation::data_column;
   using presentation::make_data_table;
+  // Every row is known before the report is written. A streaming terminal table cannot widen the
+  // rows it has already written, so each text column starts as wide as its longest value.
+  auto text_column = [](std::string_view name, auto const& rows, auto value) {
+    auto const policy = presentation::plain_policy();
+    std::size_t cells = presentation::display_width(name, policy);
+    for (auto const& row : rows)
+      cells = std::max(cells, presentation::display_width(value(row), policy));
+    return data_column<std::string>(std::string(name)).width(display::width::fit(cells));
+  };
+  auto dispatch_column = [&](std::string_view name, std::string dispatch_key::* member) {
+    return text_column(name, rows,
+                       [member](auto const& entry) -> std::string_view { return entry.first.dispatch.*member; });
+  };
   auto summary = [&](auto extra_values, auto... extra_columns) {
     auto table = make_data_table(
         "Kernel dispatch profile", presentation::data_table_options{.retain = presentation::retention::none},
 #if UNI20_DEBUG_DAG
         data_column<std::size_t>("dispatch_id"),
 #endif
-        data_column<std::string>("path"), data_column<std::string>("operation"), data_column<std::string>("backend"),
-        data_column<std::size_t>("calls"), extra_columns...);
+        dispatch_column("path", &dispatch_key::path), dispatch_column("operation", &dispatch_key::operation),
+        dispatch_column("backend", &dispatch_key::backend), data_column<std::size_t>("calls"), extra_columns...);
     state.output.attach(table, "dispatches");
 #if UNI20_DEBUG_DAG
     std::size_t dispatch_id = 0;
@@ -320,29 +336,45 @@ void write_report(collector& state)
   };
   if (state.level == mode::counts) summary([](summary_row const&) { return std::tuple{}; });
 #if UNI20_HAS_STACKTRACE
-  else if (state.level == mode::caller)
-    summary([](summary_row const& row) { return std::tie(row.caller); }, data_column<std::string>("caller"));
   else
   {
-    summary([](summary_row const& row) { return std::tie(row.caller, row.stack_id); },
-            data_column<std::string>("caller"), data_column<std::optional<std::size_t>>("stack_id"));
-    auto table = make_data_table(
-        "Kernel dispatch stacks", presentation::data_table_options{.retain = presentation::retention::none},
-        data_column<std::size_t>("stack_id"), data_column<std::size_t>("frame"), data_column<std::string>("function"),
-        data_column<std::string>("file"), data_column<std::uint_least32_t>("line"));
-    state.output.attach(table, "stacks");
-    for (auto const& [trace, stack] : state.stacks)
-      for (std::size_t i = 0; i < trace.size(); ++i)
+    auto caller_column =
+        text_column("caller", rows, [](auto const& entry) -> std::string_view { return entry.first.caller; });
+    if (state.level == mode::caller)
+      summary([](summary_row const& row) { return std::tie(row.caller); }, caller_column);
+    else
+    {
+      summary([](summary_row const& row) { return std::tie(row.caller, row.stack_id); }, caller_column,
+              data_column<std::optional<std::size_t>>("stack_id"));
+      struct frame_row
       {
-        auto const& frame = resolve(trace[i]);
-        auto const& signature = frame.function;
-        table.append(stack.id, i,
-                     state.grouped_format == output_format::terminal
-                         ? diagnostics::display_stacktrace_signature(signature)
-                         : signature,
-                     frame.file, frame.line);
-      }
-    table.finish();
+          std::size_t stack_id, frame;
+          std::string function, file;
+          std::uint_least32_t line;
+      };
+      std::vector<frame_row> frames;
+      for (auto const& [trace, stack] : state.stacks)
+        for (std::size_t i = 0; i < trace.size(); ++i)
+        {
+          auto const& frame = resolve(trace[i]);
+          auto const& signature = frame.function;
+          frames.push_back({stack.id, i,
+                            state.grouped_format == output_format::terminal
+                                ? diagnostics::display_stacktrace_signature(signature)
+                                : signature,
+                            frame.file, frame.line});
+        }
+      auto table = make_data_table(
+          "Kernel dispatch stacks", presentation::data_table_options{.retain = presentation::retention::none},
+          data_column<std::size_t>("stack_id"), data_column<std::size_t>("frame"),
+          text_column("function", frames, [](frame_row const& row) -> std::string_view { return row.function; }),
+          text_column("file", frames, [](frame_row const& row) -> std::string_view { return row.file; }),
+          data_column<std::uint_least32_t>("line"));
+      state.output.attach(table, "stacks");
+      for (auto const& row : frames)
+        table.append(row.stack_id, row.frame, row.function, row.file, row.line);
+      table.finish();
+    }
   }
 #endif
 #if UNI20_DEBUG_DAG

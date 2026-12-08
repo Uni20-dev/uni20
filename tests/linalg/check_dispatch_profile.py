@@ -41,6 +41,19 @@ def report_tables(path):
     return tables
 
 
+def check_aligned(text):
+    """Check that no cell of a terminal report runs into the next column."""
+    lines = text.splitlines()
+    rules = [i for i, line in enumerate(lines) if line.strip() and set(line) <= {"-", " "}]
+    assert rules, text
+    for n, rule in enumerate(rules):
+        spans = [(m.start(), m.end()) for m in re.finditer(r"-+", lines[rule])]
+        end = rules[n + 1] - 2 if n + 1 < len(rules) else len(lines)
+        for row in lines[rule + 1:end]:
+            for (_, stop), (start, _) in zip(spans, spans[1:]):
+                assert not row[stop:start].strip(), (row, lines[rule])
+
+
 def check_stack_definitions(events):
     seen = set()
     for event in events:
@@ -164,6 +177,13 @@ with tempfile.TemporaryDirectory() as directory:
                 assert "dispatch_diagnostics::detail::emit(" not in stack[0]["function"], stack[0]
         else:
             assert "stacks" not in tables, tables.keys()
+
+    # A streaming terminal report cannot widen rows it has written, so each text column starts as
+    # wide as its longest value. "outer -> leaf" is longer than the default column width.
+    for mode in (("counts", "caller", "stack") if stacktrace else ("counts",)):
+        terminal = Path(directory) / f"aligned-{mode}.txt"
+        assert not run(mode, f"terminal:{terminal}")
+        check_aligned(terminal.read_text())
 
     if stacktrace:
         # An invalid first event must leave the stack definition available to the next valid one.

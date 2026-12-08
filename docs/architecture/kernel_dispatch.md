@@ -824,7 +824,8 @@ describe related work. A backend of `<none>` records an exhausted walk.
 The `caller` field appears in caller and stack modes. In stack mode, join
 `dispatches.stack_id` to the `stacks` table for the frames in call order,
 starting at frame zero. Terminal reports abbreviate dynamic extents in frame
-signatures. Named JSON and JSONL retain the original symbols from the unwinder.
+signatures, and size each text column to its longest value so that rows stay
+aligned. Named JSON and JSONL retain the original symbols from the unwinder.
 A null stack ID means there are no frames to display.
 The programmatic `dispatch_diagnostics::scoped_sink`
 can observe individual backend attempts while the process also collects a
