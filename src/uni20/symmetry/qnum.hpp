@@ -40,7 +40,8 @@ class QNum {
     QNum() = default;
 
     /// \brief Construct from a symmetry handle and a 63-bit inline packed code.
-    /// \throws std::invalid_argument If a trivial symmetry is given a nonzero inline code.
+    /// \throws std::invalid_argument If the code lies outside a finite charge set.
+    /// \throws std::overflow_error If the code uses the reserved high bit.
     /// \param sym Symmetry context.
     /// \param code Inline packed irrep code. Bit 63 is reserved for an out-of-line representation.
     explicit QNum(Symmetry sym, std::uint64_t code) : sym_(sym.impl()), code_(code)
@@ -49,10 +50,8 @@ class QNum {
       {
         throw std::overflow_error("QNum code uses the reserved out-of-line tag bit");
       }
-      if (code_ != 0 && sym_->factor_count() == 0)
-      {
-        throw std::invalid_argument("the trivial symmetry has only quantum number code zero");
-      }
+
+      if (!sym_->packing().contains(code_)) throw std::invalid_argument("charge code outside this symmetry");
     }
 
     /// \brief Return whether the quantum number carries a valid symmetry context.
