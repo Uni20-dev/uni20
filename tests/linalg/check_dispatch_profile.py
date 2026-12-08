@@ -17,7 +17,9 @@ diagnostics, stacktrace = (arg == "1" for arg in sys.argv[2:])
 def run(mode=None, output=None, *args, stdout=subprocess.PIPE, expected=b"2\n", columns=None, charset=None):
     env = os.environ.copy()
     env.pop("COLUMNS", None)  # Inspect complete signatures in redirected terminal reports.
-    env.pop("UNI20_CHARSET", None)
+    # The checks parse rendered reports, so they need the default charset, glyphs and colours.
+    for name in ("UNI20_CHARSET", "UNI20_GLYPHS", "UNI20_COLOR"):
+        env.pop(name, None)
     if columns is not None:
         env["COLUMNS"] = str(columns)
     if charset is not None:
