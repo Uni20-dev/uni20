@@ -68,7 +68,7 @@ right and outputs across the bottom from left to right. Arrows on primal wires
 point down and arrows on dual wires point up.
 
 ```text
-            w₁ ↓       w₂ ↓
+            w₁ ↓    w₂ ↓
            ┌───┴───────┴───┐
            │       t       │
            └───┬───┬───┬───┘
