@@ -51,8 +51,11 @@ template <uni20::Real R> struct dense_site
   return out;
 }
 
-/// \brief Expand a site tensor to the dense array [u, l, r, d]; blocks it does not store are zero.
-/// \details Leaves the symmetry-aware path: the result carries no sector structure.
+/// \brief Expand a site tensor to the dense engine's array [u, l, r, d] of its mirror image.
+/// \details The site tensor's right leg r becomes the dense l and its left leg l the dense r, so
+///          the dense left pair is the right pair that the block engine truncates.  Blocks the
+///          tensor does not store are zero.  Leaves the symmetry-aware path: the result carries
+///          no sector structure.
 template <uni20::Real R> [[nodiscard]] dense_site<R> to_dense_reference(site_tensor<R> const& t)
 {
   std::array<std::vector<idx>, 4> const off{
@@ -77,7 +80,7 @@ template <uni20::Real R> [[nodiscard]] dense_site<R> to_dense_reference(site_ten
   return out;
 }
 
-/// \brief The Gram of the fused left pair of two tensors stacked along y, by its definition:
+/// \brief The Gram of the fused dense left pair of two tensors stacked along y, by its definition:
 ///        theta[l1, l2, m1, m2] = sum T[u, l1, r, s] T[u, m1, r, s'] T[s, l2, r2, e] T[s', m2, r2, e].
 template <uni20::Real R> [[nodiscard]] dense_site<R> gram_reference(dense_site<R> const& d)
 {
