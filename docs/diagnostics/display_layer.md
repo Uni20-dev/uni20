@@ -271,11 +271,13 @@ Long text values should wrap inside that row only. They should not permanently
 expand the column, and they should not force future rows to wrap merely to
 preserve alignment with an outlier row.
 
-A destination without a width budget, such as a file, never wraps. A column that
-grows there leaves the rows already written narrower. A table whose values are
-known in advance can give a fit column a natural width,
-`display::width::fit(minimum, natural)`. Without a budget the column starts at
-that width. With a budget the natural width is ignored.
+A column that grows leaves the rows already written narrower. A table whose
+values are known in advance can give a fit column a natural width,
+`display::width::fit(minimum, natural)`, usually the widest value. Without a
+width budget, such as in a file, the column starts at that width. With a budget
+it starts there if the space allows, taking it before shared columns do. The
+columns that need the least extra space go first. A column that does not fit
+starts narrower and wraps its long values.
 
 This means one long status message may produce:
 

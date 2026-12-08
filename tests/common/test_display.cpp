@@ -258,7 +258,28 @@ TEST(DisplayStreamingTable, FitNaturalWidthKeepsUnboundedRowsAligned)
   EXPECT_EQ(split_lines(render_ascii(events[1])), std::vector<std::string>{"outer -> leaf  2"});
 }
 
-TEST(DisplayStreamingTable, FitNaturalWidthIsIgnoredWithAWidthBudget)
+TEST(DisplayStreamingTable, FitNaturalWidthWithinTheBudgetKeepsRowsAligned)
+{
+  std::vector<display::event> events;
+  display::scoped_sink capture([&](display::event const& event) { events.push_back(event); });
+
+  // Within the budget the column starts at its natural width, ahead of the shared column.
+  auto table = display::table("");
+  table.wrap_width(40)
+      .column("path", display::width::fit(1, 13), presentation::table_alignment::left)
+      .column("note", display::width::share(), presentation::table_alignment::left);
+  table.row("leaf", "a");
+  table.row("outer -> leaf", "b");
+
+  ASSERT_EQ(events.size(), 2U);
+  auto const first = split_lines(render_ascii(events[0]));
+  ASSERT_EQ(first.size(), 3U);
+  EXPECT_TRUE(first[1].starts_with("-------------  -"));
+  EXPECT_EQ(first[2], "leaf           a");
+  EXPECT_EQ(split_lines(render_ascii(events[1])), std::vector<std::string>{"outer -> leaf  b"});
+}
+
+TEST(DisplayStreamingTable, FitNaturalWidthBeyondTheBudgetWrapsWithinItsCell)
 {
   std::vector<display::event> events;
   display::scoped_sink capture([&](display::event const& event) { events.push_back(event); });

@@ -491,9 +491,10 @@ CSV/TSV/JSON adapters flush their borrowed stream at finish, but do not close it
 the owner must check close errors. The terminal adapter uses
 `display::streaming_table`. A column's `.width(...)` sets its terminal width
 with a display width, such as `display::width::fixed(30)` or
-`display::width::fit(24)`. `display::width::fit(1, n)` starts a column at `n`
-cells when the destination has no width budget, for a table whose widest value
-is known before it is written. Without a width, a real column uses the fit minimum of
+`display::width::fit(24)`. `display::width::fit(1, n)` asks a column to start
+at `n` cells, for a table whose widest value is known before it is written. On
+a terminal the column starts narrower if the width does not allow `n`. Without a
+width, a real column uses the fit minimum of
 the display format that matches its numeric format (`display::format::general`,
 `scientific` or `fixed` with the same digit count), with room for the type's
 widest exponent: two digits for `float`, three for `double`, four for

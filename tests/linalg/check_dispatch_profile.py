@@ -186,12 +186,15 @@ with tempfile.TemporaryDirectory() as directory:
         terminal = Path(directory) / f"aligned-{mode}.txt"
         assert not run(mode, f"terminal:{terminal}")
         check_aligned(terminal.read_text())
-    # With a width budget the long values wrap within their cells. Their widths must not add up
-    # to more than the budget and turn a table into vertical records.
-    if stacktrace:
-        report = run("stack", columns=120)
-        assert "Kernel dispatch stacks" in report, report
-        assert not any(line.startswith(("function:", "caller:")) for line in report.splitlines()), report
+    # Within a terminal's width the columns that fit start at their longest value, and a column
+    # that does not, such as a long frame signature, wraps within its cells. The table must stay
+    # aligned and must not become vertical records.
+    for mode in (("counts", "caller", "stack") if stacktrace else ("counts",)):
+        report = run(mode, columns=120)
+        assert not any(line.startswith(("path:", "function:", "caller:")) for line in report.splitlines()), report
+        check_aligned(report)
+        if mode == "stack":
+            assert "Kernel dispatch stacks" in report, report
 
     if stacktrace:
         # An invalid first event must leave the stack definition available to the next valid one.

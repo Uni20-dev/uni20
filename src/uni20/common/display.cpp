@@ -552,9 +552,25 @@ void streaming_table::resolve_widths()
     return;
   }
 
+  auto remaining = *table_width - separator_width - fixed_total - fit_total - share_minimum_total;
+
+  // Within the budget, a fit column with a natural width starts at it if the slack allows, before
+  // shared columns take any. The columns that need least go first, so that as many as possible
+  // start wide enough for every value; a column that does not fit wraps its long values.
+  std::vector<std::size_t> natural;
+  for (std::size_t i = 0; i != columns_.size(); ++i)
+    if (columns_[i].width.mode == column_width_mode::fit && columns_[i].width.natural > widths_[i])
+      natural.push_back(i);
+  std::ranges::stable_sort(natural, {}, [&](std::size_t i) { return columns_[i].width.natural - widths_[i]; });
+  for (auto const i : natural)
+  {
+    auto const extra = std::min(remaining, columns_[i].width.natural - widths_[i]);
+    widths_[i] += extra;
+    remaining -= extra;
+  }
+
   if (share_weight_total == 0) return;
 
-  auto remaining = *table_width - separator_width - fixed_total - fit_total - share_minimum_total;
   std::size_t distributed = 0;
   std::size_t last_share = columns_.size();
   for (std::size_t i = 0; i != columns_.size(); ++i)

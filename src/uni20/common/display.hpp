@@ -58,11 +58,11 @@ namespace width
 /// \details Fit columns do not receive terminal slack during initial layout.
 ///          When a later row needs more room, they grow by using unused space
 ///          or by shrinking shared-width columns toward their minimum widths.
-///          A destination without a width budget, such as a file, never wraps, so a column
-///          that grows there leaves the rows already written narrower. A caller that knows
-///          its values in advance can pass their widest display width as `natural`: without
-///          a budget the column starts at that width, and with a budget it is ignored and long
-///          values wrap within their cells.
+///          A column that grows leaves the rows already written narrower. A caller that knows
+///          its values in advance can pass their widest display width as `natural`. Without a
+///          width budget, such as in a file, the column starts at that width. With a budget it
+///          starts there if the space allows, taking it before shared columns, the columns that
+///          need least first; otherwise it starts narrower and wraps its long values.
 [[nodiscard]] column_width fit(std::size_t minimum = 1, std::size_t natural = 0);
 } // namespace width
 
