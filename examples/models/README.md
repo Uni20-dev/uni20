@@ -356,9 +356,12 @@ speedup can be much smaller than the speedup of the cut.
 `xy_hotrg_example.cpp` coarse-grains the square-lattice XY model with HOTRG on
 U(1) block tensors. The algorithm lives in the example-local header
 `u1_hotrg.hpp`: the dense engine of `dense_hotrg.hpp` with the site tensor
-replaced by the charge-conserving morphism `T : (u, l) -> (r, d)`, a
-`BlockTensor` in `PackedSparseBlockStorage<>`. Its [codomain-first block order](../../docs/symmetry/conventions.md)
-is `[r, d, u, l]`. The vertex carries charges `-M .. M` with weights
+replaced by the charge-conserving morphism `T : (l, d) ← (u, r)`, a
+`BlockTensor` in `PackedSparseBlockStorage<>`. Its inputs are on the top and
+right and its outputs on the left and bottom, as in the
+[drawing convention](../../docs/symmetry/conventions.md) and the MPO site, so a
+row of the lattice is an MPO. Its codomain-first block order is
+`[l, d, u, r]`. The vertex carries charges `-M .. M` with weights
 `sqrt(I_n(beta))`, the Fourier window of `exp(beta cos(theta))`; the coarse
 bonds carry whatever charges the cut keeps. Build the executable with
 `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
@@ -390,23 +393,27 @@ IDs. Native real values are round-trip decimal strings in JSON. An unavailable
 level or crossing is `null` in JSON and an empty field in CSV or TSV. Use
 `--overwrite` to replace an existing result file.
 
-One step along y is three block-tensor stages:
+One step along y is three block-tensor stages. The engine is the mirror image
+of `dense_hotrg.hpp`'s: it takes the isometry from the right pair, whose legs
+are inputs. The XY vertex is symmetric under the mirror, so the two engines
+agree.
 
-- **Gram.** The Gram of the fused left pair, `theta : (l1, l2) -> (l1', l2')`,
+- **Gram.** The Gram of the fused right pair, `theta : (r1′, r2′) ← (r1, r2)`,
   is three `contract_adjacent<2>` of bent and permuted views (`repartition`,
   `permute`), which `contract_adjacent` takes as they are.
 - **Cut.** `block_svd(theta)` gives the spectrum per charge of the pair, a
   `cut_rule` chooses the states, and `make_svd_selection` with
-  `materialize_svd` gives the isometry `W : (k) -> (l1, l2)`.
-- **Update.** Join the two sites on their vertical bond. Project the fused left and
-  right bonds with the cut isometry and its transpose (the example is real).
-  With `W : k → (l₁,l₂)`, the update in output-first indices is
+  `materialize_svd` gives the isometry `W : (r1, r2) ← (k)`.
+- **Update.** Join the two sites on their vertical bond. Project the fused right
+  and left bonds with the cut isometry and its transpose (the example is real).
+  In output-first indices the update is
 
   ```text
-  T′[kR,d; u,kL] = Σ W†[kR; r1,r2] Tlower[r2,d; s,l2] Tupper[r1,s; u,l1] W[l1,l2; kL]
+  T′[kL,d; u,kR] = Σ W†[kL; l1,l2] Tlower[l2,d; s,r2] Tupper[l1,s; u,r1] W[r1,r2; kR]
   ```
 
-  The sum runs over the vertical bond `s` and the four horizontal legs.
+  The sum runs over the vertical bond `s` and the four horizontal legs. `kL`
+  and `kR` are the new left and right bonds.
 
 The executable uses packed host blocks in both CPU-only and CUDA-enabled
 builds. Its Gram has two dense axes on each side of the morphism. The current
