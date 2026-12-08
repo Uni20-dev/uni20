@@ -14,9 +14,11 @@ probe = Path(sys.argv[1]).resolve()
 diagnostics, stacktrace = (arg == "1" for arg in sys.argv[2:])
 
 
-def run(mode=None, output=None, *args, stdout=subprocess.PIPE, expected=b"2\n"):
+def run(mode=None, output=None, *args, stdout=subprocess.PIPE, expected=b"2\n", columns=None):
     env = os.environ.copy()
     env.pop("COLUMNS", None)  # Inspect complete signatures in redirected terminal reports.
+    if columns is not None:
+        env["COLUMNS"] = str(columns)
     env.pop("UNI20_DISPATCH_PROFILE", None)
     env.pop("UNI20_DISPATCH_PROFILE_OUTPUT", None)
     if mode is not None:
@@ -184,6 +186,12 @@ with tempfile.TemporaryDirectory() as directory:
         terminal = Path(directory) / f"aligned-{mode}.txt"
         assert not run(mode, f"terminal:{terminal}")
         check_aligned(terminal.read_text())
+    # With a width budget the long values wrap within their cells. Their widths must not add up
+    # to more than the budget and turn a table into vertical records.
+    if stacktrace:
+        report = run("stack", columns=120)
+        assert "Kernel dispatch stacks" in report, report
+        assert not any(line.startswith(("function:", "caller:")) for line in report.splitlines()), report
 
     if stacktrace:
         # An invalid first event must leave the stack definition available to the next valid one.

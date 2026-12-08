@@ -41,6 +41,8 @@ struct column_width
     column_width_mode mode = column_width_mode::share;
     std::size_t value = 1;
     std::size_t minimum = 1;
+    /// \brief Starting width of a fit column when the destination has no width budget; 0 for none.
+    std::size_t natural = 0;
 };
 
 namespace width
@@ -56,7 +58,12 @@ namespace width
 /// \details Fit columns do not receive terminal slack during initial layout.
 ///          When a later row needs more room, they grow by using unused space
 ///          or by shrinking shared-width columns toward their minimum widths.
-[[nodiscard]] column_width fit(std::size_t minimum = 1);
+///          A destination without a width budget, such as a file, never wraps, so a column
+///          that grows there leaves the rows already written narrower. A caller that knows
+///          its values in advance can pass their widest display width as `natural`: without
+///          a budget the column starts at that width, and with a budget it is ignored and long
+///          values wrap within their cells.
+[[nodiscard]] column_width fit(std::size_t minimum = 1, std::size_t natural = 0);
 } // namespace width
 
 /// \brief Semantic value type expected by a streaming table column.

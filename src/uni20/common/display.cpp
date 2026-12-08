@@ -311,9 +311,12 @@ column_width share(std::size_t weight, std::size_t minimum)
                       .minimum = std::max<std::size_t>(minimum, 1)};
 }
 
-column_width fit(std::size_t minimum)
+column_width fit(std::size_t minimum, std::size_t natural)
 {
-  return column_width{.mode = column_width_mode::fit, .value = 1, .minimum = std::max<std::size_t>(minimum, 1)};
+  return column_width{.mode = column_width_mode::fit,
+                      .value = 1,
+                      .minimum = std::max<std::size_t>(minimum, 1),
+                      .natural = natural};
 }
 } // namespace width
 
@@ -534,6 +537,8 @@ void streaming_table::resolve_widths()
       {
         auto const heading_width = presentation::display_width(column.heading, policy_);
         widths_[i] = std::max({std::size_t{1}, column.width.minimum, heading_width});
+        // Nothing wraps without a width budget, so start at the natural width if one is given.
+        if (!table_width) widths_[i] = std::max(widths_[i], column.width.natural);
         fit_total += widths_[i];
         break;
       }

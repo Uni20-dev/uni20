@@ -297,14 +297,15 @@ void write_report(collector& state)
 
   using presentation::data_column;
   using presentation::make_data_table;
-  // Every row is known before the report is written. A streaming terminal table cannot widen the
-  // rows it has already written, so each text column starts as wide as its longest value.
+  // Every row is known before the report is written. Without a width budget nothing wraps, and a
+  // streaming table cannot widen rows it has already written, so each text column starts as wide
+  // as its longest value. With a budget, long values wrap within their cells instead.
   auto text_column = [](std::string_view name, auto const& rows, auto value) {
     auto const policy = presentation::plain_policy();
     std::size_t cells = presentation::display_width(name, policy);
     for (auto const& row : rows)
       cells = std::max(cells, presentation::display_width(value(row), policy));
-    return data_column<std::string>(std::string(name)).width(display::width::fit(cells));
+    return data_column<std::string>(std::string(name)).width(display::width::fit(1, cells));
   };
   auto dispatch_column = [&](std::string_view name, std::string dispatch_key::* member) {
     return text_column(name, rows,
