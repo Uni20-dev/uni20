@@ -92,15 +92,21 @@ and eventual pointer accessor live in
   `OwningReadAccess<T>` contains the buffer itself rather than pointing back to
   another owner, so the access state remains valid when moved into a Tensor
   lease.
-- Pageable host transfers use `buffer.blocking_read_access()` and
-  `buffer.blocking_write_access()`. These guards host-wait for the current
+- Pageable host transfers copy on the device's single-stream
+  `transfer_streams()` pool. Each one waits on the host for the buffer's
+  ledger, then leases the stream, publishes its completion to the ledger and
+  waits for it before returning. The copy takes no operation-stream lease;
+  allocating a `to_device` result and staging a layout change still do.
+- Synchronous runtime calls made by callers use `buffer.blocking_read_access()`
+  and `buffer.blocking_write_access()`. These guards host-wait for the current
   completion ledger, expose the device pointer only for a synchronous CUDA
   runtime call, and ordinarily publish no event when released. Synchronous
   `cudaMemcpy` uses CUDA's default-stream path and may synchronize beyond one
   buffer's ledger, so this is a broad blocking boundary and not a stream-capture
-  path. Pageable host-to-device transfer records the remaining default-stream
-  DMA through `BlockingWriteAccess::release_with_completion()` because host
-  staging may finish before the device copy. These guards are not the path for
+  path. A caller's pageable host-to-device `cudaMemcpy` should record the
+  remaining default-stream DMA through
+  `BlockingWriteAccess::release_with_completion()` because host staging may
+  finish before the device copy. These guards are not the path for
   non-blocking `Async<CudaTensor>` operations.
 - A buffer's state mutex protects only its own completion snapshots and
   publication. It is not held while a backend or provider call executes, and

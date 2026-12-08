@@ -23,6 +23,7 @@
 #include <concepts>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -528,6 +529,90 @@ TEST_F(CudaCopyTest, PageableHostRoundTripUsesExplicitTransferFunctions)
   auto result = uni20::to_host(device);
 
   EXPECT_EQ(device.storage().device().ordinal(), 0);
+  expect_matrix(result);
+}
+
+TEST_F(CudaCopyTest, PageableHostTransfersDoNotWaitForTheLegacyDefaultStream)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto const host = make_matrix();
+  uni20::test::CudaStreamGate gate;
+  {
+    uni20::cuda::ScopedDevice device(0);
+    gate.close(nullptr, 0);
+  }
+  bool const entered = gate.wait_entered();
+  if (!entered) gate.open();
+  ASSERT_TRUE(entered);
+
+  // A synchronous cudaMemcpy would queue behind the gate on the legacy default stream.
+  auto round_trip = std::async(std::launch::async, [&] {
+    auto device = uni20::to_device(host, 0);
+    return uni20::to_host(device);
+  });
+  bool const finished = round_trip.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+  gate.open();
+  auto const result = round_trip.get();
+  EXPECT_TRUE(finished) << "pageable host transfers waited for the legacy default stream";
+  expect_matrix(result);
+}
+
+TEST_F(CudaCopyTest, ReadyPageableTransferDoesNotWaitForAnotherBuffersProducer)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto& resources = runtime.device_resources(0);
+  auto const host = make_matrix();
+  auto gated = uni20::to_device(host, 0);
+  auto ready = uni20::to_device(host, 0);
+  resources.streams().synchronize();
+
+  uni20::test::CudaStreamGate gate;
+  {
+    auto stream = resources.streams().acquire();
+    auto writer = gated.storage().write_synchronized_with(stream);
+    uni20::cuda::ScopedDevice device(0);
+    gate.close(stream.native_handle(), 0);
+  }
+  bool const entered = gate.wait_entered();
+  if (!entered) gate.open();
+  ASSERT_TRUE(entered);
+
+  // This transfer waits for the gated writer. It must not hold the device's transfer stream meanwhile.
+  auto waiting = std::async(std::launch::async, [&] { return uni20::to_host(gated); });
+  EXPECT_EQ(waiting.wait_for(std::chrono::milliseconds(200)), std::future_status::timeout);
+
+  auto independent = std::async(std::launch::async, [&] {
+    host_matrix_type round_trip(2, 3);
+    uni20::copy(ready, host);
+    uni20::copy(round_trip, ready);
+    return round_trip;
+  });
+  bool const finished = independent.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+  gate.open();
+  EXPECT_TRUE(finished) << "a ready transfer waited for another buffer's pending writer";
+  expect_matrix(independent.get());
+  expect_matrix(waiting.get());
+}
+
+TEST_F(CudaCopyTest, PageableHostTransfersDoNotLeaseAnOperationStream)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  auto& resources = runtime.device_resources(0);
+  EXPECT_EQ(resources.transfer_streams().size(), 1u);
+  auto const host = make_matrix();
+  cuda_matrix_type device(resources, 2, 3);
+  host_matrix_type result(2, 3);
+  resources.streams().synchronize();
+
+  auto held = resources.streams().acquire();
+  auto round_trip = std::async(std::launch::async, [&] {
+    uni20::copy(device, host);
+    uni20::copy(result, device);
+  });
+  bool const finished = round_trip.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+  held = {};
+  round_trip.get();
+  EXPECT_TRUE(finished) << "pageable host transfers waited for an operation-stream lease";
   expect_matrix(result);
 }
 

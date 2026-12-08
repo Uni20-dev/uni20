@@ -189,11 +189,12 @@ is built in per-thread default stream mode. An explicit stream handle can be
 handed to another thread for recording while the caller keeps the stream alive.
 [CUDA default-stream behavior](https://docs.nvidia.com/cuda/cuda-runtime-api/stream-sync-behavior.html).
 
-Stream-ordered allocation and device-to-device copies reserve an event with
-`stream.prepare_completion()` before submitting work. Pageable host-to-device
-copies reserve a one-shot event for the native default stream with
-`PreparedCompletion::for_native_stream(device, nullptr)`. In both cases,
-`std::move(pending).record()` publishes the reserved stream's tail. If
+Stream-ordered allocation, device-to-device copies and pageable host transfers
+reserve an event with `stream.prepare_completion()` before submitting work.
+Code that submits to a native stream, including the default stream, reserves a
+one-shot event with `PreparedCompletion::for_native_stream(device, stream)`.
+In both cases, `std::move(pending).record()` publishes the reserved stream's
+tail. If
 recording fails, the submitter discards the event and synchronizes the stream
 before releasing its buffers.
 
@@ -224,6 +225,11 @@ Destroying the final `Stream` handle performs the following transition:
 3. When the host function runs, mark the slot `idle`.
 
 The host function performs no CUDA calls. It only updates pool bookkeeping.
+A submitter that has already waited on the host for everything it enqueued can
+call `std::move(stream).release_after_host_wait()`. When `cudaStreamQuery`
+reports no pending work and no other handle shares the lease, the slot becomes
+`idle` at once, skipping the host function. Otherwise the call behaves like
+ordinary destruction. Pageable host transfers use it.
 An exhausted non-blocking acquisition queues an intrusive FIFO waiter. The pool
 callback publishes the newly available stream and reschedules the owning task
 through the scheduler recorded by its coroutine promise; it does not resume
@@ -443,7 +449,8 @@ validated disjoint partition may give several logical buffers shared ownership
 of one allocation. Each logical buffer retains an independent completion
 ledger. Physical allocation uses `cudaMallocAsync` when the device supports
 stream-ordered memory pools and otherwise falls back to `cudaMalloc`. The
-resource set also owns a dedicated reclamation stream. The resource set must
+resource set also owns a dedicated reclamation stream and a single-stream
+transfer pool, `transfer_streams()`, for pageable host transfers. The resource set must
 outlive its buffers and every active stream handle acquired from its stream
 pool.
 

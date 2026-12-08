@@ -648,3 +648,39 @@ TEST_F(CudaDeviceTest, NativeRecordingWithNoCurrentContextUsesAOneShotEvent)
   stream.record_completion().synchronize();
   EXPECT_EQ(resources.idle_completion_event_count(), 1u);
 }
+
+TEST_F(CudaDeviceTest, DrainedLeaseReturnsAtOnceAndBusyOrSharedLeasesTakeTheOrdinaryPath)
+{
+  uni20::cuda::StreamPool pool({.device = 0, .stream_count = 1});
+  {
+    auto stream = pool.acquire();
+    stream.record_completion().synchronize();
+    std::move(stream).release_after_host_wait();
+  }
+  EXPECT_EQ(pool.idle_stream_count(), 1u);
+  EXPECT_EQ(pool.pending_stream_count(), 0u);
+
+  uni20::test::CudaStreamGate gate;
+  {
+    auto stream = pool.acquire();
+    uni20::cuda::ScopedDevice device(0);
+    gate.close(stream.native_handle(), 0);
+    bool const entered = gate.wait_entered();
+    if (!entered) gate.open();
+    ASSERT_TRUE(entered);
+    std::move(stream).release_after_host_wait();
+  }
+  EXPECT_EQ(pool.pending_stream_count(), 1u);
+  gate.open();
+  pool.synchronize();
+  EXPECT_EQ(pool.idle_stream_count(), 1u);
+
+  {
+    auto stream = pool.acquire();
+    auto shared = stream;
+    std::move(stream).release_after_host_wait();
+    EXPECT_EQ(pool.leased_stream_count(), 1u);
+  }
+  pool.synchronize();
+  EXPECT_EQ(pool.idle_stream_count(), 1u);
+}
