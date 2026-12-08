@@ -124,7 +124,8 @@ template <TensorView InputTensor>
 }
 
 /// \brief Materialize a tensor in an explicit CUDA device resource domain.
-/// \details Pageable host inputs use blocking `cudaMemcpy`. CUDA inputs enqueue
+/// \details Pageable host inputs transfer on the device's transfer stream and
+///          return once the copy has completed. CUDA inputs enqueue
 ///          a device or peer copy whose completion is retained by the result's
 ///          CUDA buffer ledger.
 template <TensorView InputTensor>

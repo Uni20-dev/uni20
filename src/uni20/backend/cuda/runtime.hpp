@@ -100,6 +100,13 @@ class Stream {
     /// \details The producer completion may belong to a different CUDA device.
     void wait_on(Completion const& completion) const;
 
+    /// \brief Release this handle, returning its slot at once when the stream has no pending work.
+    /// \details Ordinary destruction returns the slot through a host function at the stream tail.
+    ///          A submitter that has already waited on the host for everything it enqueued can
+    ///          skip that round trip. If other handles share the lease, or the stream still has
+    ///          pending work, this behaves like ordinary destruction.
+    void release_after_host_wait() && noexcept;
+
   private:
     explicit Stream(std::shared_ptr<State> state) noexcept;
 
@@ -305,6 +312,15 @@ class DeviceResources {
     [[nodiscard]] StreamPool& streams() noexcept { return streams_; }
     [[nodiscard]] StreamPool const& streams() const noexcept { return streams_; }
 
+    /// \brief Return the single-stream pool reserved for pageable host transfers.
+    /// \details Blocking host-device copies run on this stream instead of the legacy
+    ///          default stream, and the copy takes no operation-stream slot. A transfer
+    ///          waits on the host for the buffer's ledger before it leases the stream.
+    ///          It then records its completion in the ledger and waits for it before
+    ///          returning the lease, so copies on one device run one at a time.
+    [[nodiscard]] StreamPool& transfer_streams() noexcept { return transfer_streams_; }
+    [[nodiscard]] StreamPool const& transfer_streams() const noexcept { return transfer_streams_; }
+
     /// \brief Return the resource-owned instance of one provider resource type.
     /// \details The resource is constructed on first use and retained until
     ///          shutdown. A device owns at most one instance of each concrete
@@ -355,6 +371,7 @@ class DeviceResources {
     std::optional<std::size_t> max_cutensornet_handles_;
     std::shared_ptr<detail::CompletionEventPool> completion_events_;
     StreamPool streams_;
+    StreamPool transfer_streams_;
     std::unique_ptr<detail::AllocationReclaimer> allocation_reclaimer_;
     std::mutex provider_resources_mutex_;
     std::unordered_map<std::type_index, std::unique_ptr<ProviderResourceBase>> provider_resources_;

@@ -48,6 +48,7 @@ type, key and dense-axis order.
 - `symmetry.hpp`, `symmetryimpl.hpp`, `symmetryfactor.hpp`: symmetry
   declarations, implementations, and factor helpers.
 - `u1.hpp`: U(1) symmetry support.
+- `parity.hpp` provides the even and odd charges of ordinary bosonic parity.
 - `zn.hpp`: Z(N) symmetry support: the `ZN` value type and the cyclic factor,
   with integer and half-integer charges modulo N.
 - `block_space.hpp`: immutable coalesced block spaces and explicit
