@@ -26,7 +26,7 @@ using Center = uni20::tensor_network::TwoSiteCenter<double, uni20::BlockSpace, u
                                                     uni20::BlockSpace, Storage>;
 using Hamiltonian = uni20::tensor_network::TwoSiteLocalOperator<double, uni20::LocalSpace, uni20::LocalSpace>;
 using Environment =
-    uni20::tensor_network::MpoEnvironment<double, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace>;
+    uni20::tensor_network::MpoEnvironment<double, uni20::BlockSpace, uni20::Dual<uni20::LocalSpace>, uni20::BlockSpace>;
 using Mpo = uni20::tensor_network::MpoSite<double, uni20::LocalSpace, uni20::LocalSpace, uni20::LocalSpace,
                                            uni20::LocalSpace, uni20::PackedSparseBlockStorage<>>;
 using CenterKey = typename Center::key_type;
@@ -34,14 +34,15 @@ using HamiltonianKey = typename Hamiltonian::key_type;
 using EnvironmentKey = typename Environment::key_type;
 using MpoKey = typename Mpo::key_type;
 using MpsSite = uni20::tensor_network::MpsSite<double, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace>;
+using DualAuxiliary = uni20::Dual<uni20::LocalSpace>;
 using MpoSite =
-    uni20::tensor_network::MpoSite<double, uni20::LocalSpace, uni20::LocalSpace, uni20::LocalSpace, uni20::LocalSpace>;
+    uni20::tensor_network::MpoSite<double, DualAuxiliary, uni20::LocalSpace, uni20::LocalSpace, DualAuxiliary>;
 using ScalarEnvironment = uni20::tensor_network::ScalarEnvironment<double>;
 
 static_assert(std::same_as<typename MpsSite::codomain_type, uni20::Codomain<uni20::BlockSpace, uni20::LocalSpace>>);
 static_assert(std::same_as<typename MpsSite::domain_type, uni20::Domain<uni20::BlockSpace>>);
-static_assert(std::same_as<typename MpoSite::domain_type, uni20::Domain<uni20::LocalSpace, uni20::LocalSpace>>);
-static_assert(std::same_as<typename MpoSite::codomain_type, uni20::Codomain<uni20::LocalSpace, uni20::LocalSpace>>);
+static_assert(std::same_as<typename MpoSite::domain_type, uni20::Domain<uni20::LocalSpace, DualAuxiliary>>);
+static_assert(std::same_as<typename MpoSite::codomain_type, uni20::Codomain<DualAuxiliary, uni20::LocalSpace>>);
 static_assert(ScalarEnvironment::order() == 0);
 static_assert(Environment::dense_block_order() == 2);
 static_assert(Mpo::dense_block_order() == 0);
@@ -186,35 +187,35 @@ TEST(TwoSiteDmrgSlice, CompilesMpoAndEnvironmentsIntoSparseEffectiveHamiltonianP
   uni20::LocalSpace const left_physical(symmetry, {q0, q1}, "left-physical");
   uni20::LocalSpace const right_physical(symmetry, {q0, q1}, "right-physical");
   uni20::LocalSpace const left_auxiliary(symmetry, {q0}, "left-mpo-bond");
-  uni20::LocalSpace const middle_auxiliary(symmetry, {q0, qminus1, q1}, "middle-mpo-bond");
+  uni20::LocalSpace const middle_auxiliary(symmetry, {q0, q1, qminus1}, "middle-mpo-bond");
   uni20::LocalSpace const right_auxiliary(symmetry, {q0}, "right-mpo-bond");
 
   Center initial = make_center(symmetry, left_bond, left_physical, right_physical, right_bond);
   initial.block(CenterKey{{0, 0, 1, 0}})[0, 0] = 1.0;
   initial.block(CenterKey{{0, 1, 0, 0}})[0, 0] = 0.0;
 
-  Environment left_environment(symmetry, uni20::Codomain{left_bond, left_auxiliary}, uni20::Domain{left_bond},
-                               {EnvironmentKey{{0, 0, 0}}});
-  Environment right_environment(symmetry, uni20::Codomain{right_bond, right_auxiliary}, uni20::Domain{right_bond},
-                                {EnvironmentKey{{0, 0, 0}}});
+  Environment left_environment(symmetry, uni20::Codomain{left_bond, uni20::dual(left_auxiliary)},
+                               uni20::Domain{left_bond}, {EnvironmentKey{{0, 0, 0}}});
+  Environment right_environment(symmetry, uni20::Codomain{right_bond, uni20::dual(right_auxiliary)},
+                                uni20::Domain{right_bond}, {EnvironmentKey{{0, 0, 0}}});
   left_environment.block(EnvironmentKey{{0, 0, 0}})[0, 0] = 1.0;
   right_environment.block(EnvironmentKey{{0, 0, 0}})[0, 0] = 1.0;
 
-  Mpo first_mpo(symmetry, uni20::Codomain{middle_auxiliary, left_physical},
-                uni20::Domain{left_auxiliary, left_physical},
-                {MpoKey{{0, 0, 0, 0}}, MpoKey{{1, 1, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{2, 0, 0, 1}}});
+  Mpo first_mpo(symmetry, uni20::Codomain{left_auxiliary, left_physical},
+                uni20::Domain{left_physical, middle_auxiliary},
+                {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{0, 1, 1, 0}}, MpoKey{{0, 0, 1, 2}}});
   first_mpo.block(MpoKey{{0, 0, 0, 0}})[] = 0.5;
-  first_mpo.block(MpoKey{{0, 1, 0, 1}})[] = -0.5;
-  first_mpo.block(MpoKey{{1, 1, 0, 0}})[] = 0.5;
-  first_mpo.block(MpoKey{{2, 0, 0, 1}})[] = 0.5;
+  first_mpo.block(MpoKey{{0, 1, 1, 0}})[] = -0.5;
+  first_mpo.block(MpoKey{{0, 1, 0, 1}})[] = 0.5;
+  first_mpo.block(MpoKey{{0, 0, 1, 2}})[] = 0.5;
 
-  Mpo second_mpo(symmetry, uni20::Codomain{right_auxiliary, right_physical},
-                 uni20::Domain{middle_auxiliary, right_physical},
-                 {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{0, 0, 1, 1}}, MpoKey{{0, 1, 2, 0}}});
+  Mpo second_mpo(symmetry, uni20::Codomain{middle_auxiliary, right_physical},
+                 uni20::Domain{right_physical, right_auxiliary},
+                 {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 1, 0}}, MpoKey{{1, 0, 1, 0}}, MpoKey{{2, 1, 0, 0}}});
   second_mpo.block(MpoKey{{0, 0, 0, 0}})[] = 0.5;
-  second_mpo.block(MpoKey{{0, 1, 0, 1}})[] = -0.5;
-  second_mpo.block(MpoKey{{0, 0, 1, 1}})[] = 1.0;
-  second_mpo.block(MpoKey{{0, 1, 2, 0}})[] = 1.0;
+  second_mpo.block(MpoKey{{0, 1, 1, 0}})[] = -0.5;
+  second_mpo.block(MpoKey{{1, 0, 1, 0}})[] = 1.0;
+  second_mpo.block(MpoKey{{2, 1, 0, 0}})[] = 1.0;
 
   Center incomplete(symmetry, uni20::Codomain{left_bond, left_physical, right_physical}, uni20::Domain{right_bond},
                     {CenterKey{{0, 0, 1, 0}}});
@@ -257,12 +258,12 @@ TEST(TwoSiteDmrgSlice, SparseMpoPlanPreservesDirectedExchangeCoefficients)
   auto const minus_one = uni20::make_qnum(symmetry, {{"N", -1}});
   uni20::BlockSpace const left(symmetry, {{zero, 1}}, "left"), right(symmetry, {{one, 1}}, "right");
   uni20::LocalSpace const p(symmetry, {zero, one}, "p"), q(symmetry, {zero, one}, "q");
-  uni20::LocalSpace const edge(symmetry, {zero}, "edge"), middle(symmetry, {minus_one, one}, "middle");
+  uni20::LocalSpace const edge(symmetry, {zero}, "edge"), middle(symmetry, {one, minus_one}, "middle");
 
-  MpoKey const raise_p{{0, 1, 0, 0}}, lower_p{{1, 0, 0, 1}};
-  MpoKey const lower_q{{0, 0, 0, 1}}, raise_q{{0, 1, 1, 0}};
-  ComplexMpo first(symmetry, uni20::Codomain{middle, p}, uni20::Domain{edge, p}, {raise_p, lower_p});
-  ComplexMpo second(symmetry, uni20::Codomain{edge, q}, uni20::Domain{middle, q}, {lower_q, raise_q});
+  MpoKey const raise_p{{0, 1, 0, 0}}, lower_p{{0, 0, 1, 1}};
+  MpoKey const lower_q{{0, 0, 1, 0}}, raise_q{{1, 1, 0, 0}};
+  ComplexMpo first(symmetry, uni20::Codomain{edge, p}, uni20::Domain{p, middle}, {raise_p, lower_p});
+  ComplexMpo second(symmetry, uni20::Codomain{middle, q}, uni20::Domain{q, edge}, {lower_q, raise_q});
   first.block(raise_p)[] = Scalar(2, 3);
   first.block(lower_p)[] = Scalar(2, -3);
   second.block(lower_q)[] = 1;
@@ -310,10 +311,10 @@ TEST(TwoSiteDmrgSlice, AppliesDenseEnvironmentBlocksAsATimesBTimesCTranspose)
   input_block[1, 1] = 8.0;
 
   EnvironmentKey const environment_key{{0, 0, 0}};
-  Environment left_environment(symmetry, uni20::Codomain{left_bond, left_auxiliary}, uni20::Domain{left_bond},
-                               {environment_key});
-  Environment right_environment(symmetry, uni20::Codomain{right_bond, right_auxiliary}, uni20::Domain{right_bond},
-                                {environment_key});
+  Environment left_environment(symmetry, uni20::Codomain{left_bond, uni20::dual(left_auxiliary)},
+                               uni20::Domain{left_bond}, {environment_key});
+  Environment right_environment(symmetry, uni20::Codomain{right_bond, uni20::dual(right_auxiliary)},
+                                uni20::Domain{right_bond}, {environment_key});
   auto left_block = left_environment.block(environment_key);
   left_block[0, 0] = 1.0;
   left_block[0, 1] = 2.0;
@@ -326,10 +327,10 @@ TEST(TwoSiteDmrgSlice, AppliesDenseEnvironmentBlocksAsATimesBTimesCTranspose)
   right_block[1, 1] = 12.0;
 
   MpoKey const mpo_key{{0, 0, 0, 0}};
-  Mpo first_mpo(symmetry, uni20::Codomain{middle_auxiliary, left_physical},
-                uni20::Domain{left_auxiliary, left_physical}, {mpo_key});
-  Mpo second_mpo(symmetry, uni20::Codomain{right_auxiliary, right_physical},
-                 uni20::Domain{middle_auxiliary, right_physical}, {mpo_key});
+  Mpo first_mpo(symmetry, uni20::Codomain{left_auxiliary, left_physical},
+                uni20::Domain{left_physical, middle_auxiliary}, {mpo_key});
+  Mpo second_mpo(symmetry, uni20::Codomain{middle_auxiliary, right_physical},
+                 uni20::Domain{right_physical, right_auxiliary}, {mpo_key});
   first_mpo.block(mpo_key)[] = 2.0;
   second_mpo.block(mpo_key)[] = 1.0;
 

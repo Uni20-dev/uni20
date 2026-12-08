@@ -36,7 +36,7 @@ auto make_mpo_site(uni20::Symmetry symmetry, uni20::LocalSpace const& left, uni2
                    uni20::LocalSpace const& right, double value) -> MpoSite
 {
   typename MpoSite::key_type const key{{0, 0, 0, 0}};
-  MpoSite result(symmetry, uni20::Codomain{right, physical}, uni20::Domain{left, physical}, {key});
+  MpoSite result(symmetry, uni20::Codomain{left, physical}, uni20::Domain{physical, right}, {key});
   result.block(key)[] = value;
   return result;
 }
