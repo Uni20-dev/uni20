@@ -7,6 +7,9 @@
 #pragma once
 
 #include <uni20/symmetry/block_tensor.hpp>
+#include <uni20/symmetry/dual_space.hpp>
+
+#include <utility>
 
 namespace uni20::tensor_network
 {
@@ -16,16 +19,33 @@ template <typename Scalar, class LeftBond, class Physical, class RightBond,
           BlockTensorStorage Storage = SeparateSparseBlockStorage<>>
 using MpsSite = BlockTensor<Scalar, Codomain<LeftBond, Physical>, Domain<RightBond>, Storage>;
 
-/// \brief One MPO site with input physical and left auxiliary domain factors.
-template <typename Scalar, class LeftAuxiliary, class InputPhysical, class RightAuxiliary, class OutputPhysical,
+/// \brief One MPO site with (left auxiliary, physical output) <- (physical input, right auxiliary).
+template <typename Scalar, class LeftAuxiliary, class OutputPhysical, class InputPhysical, class RightAuxiliary,
           BlockTensorStorage Storage = SeparateSparseBlockStorage<>>
 using MpoSite =
-    BlockTensor<Scalar, Codomain<RightAuxiliary, OutputPhysical>, Domain<LeftAuxiliary, InputPhysical>, Storage>;
+    BlockTensor<Scalar, Codomain<LeftAuxiliary, OutputPhysical>, Domain<InputPhysical, RightAuxiliary>, Storage>;
 
 /// \brief Left or right MPO environment with `(bra bond, auxiliary, ket bond)` key order.
 template <typename Scalar, class BraBond, class Auxiliary, class KetBond,
           BlockTensorStorage Storage = SeparateSparseBlockStorage<>>
 using MpoEnvironment = BlockTensor<Scalar, Codomain<BraBond, Auxiliary>, Domain<KetBond>, Storage>;
+
+namespace detail
+{
+
+// Each environment stores the dual of the MPO auxiliary in the same basis order.
+template <Space Auxiliary> using environment_auxiliary_t = decltype(dual(std::declval<Auxiliary const&>()));
+
+template <Space Auxiliary>
+bool matches_mpo_auxiliary(environment_auxiliary_t<Auxiliary> const& stored, Auxiliary const& mpo)
+{
+  if constexpr (DualSpace<Auxiliary>)
+    return stored == mpo.base();
+  else
+    return stored.base() == mpo;
+}
+
+} // namespace detail
 
 /// \brief Two adjacent MPS sites combined into one optimization center.
 template <typename Scalar, class LeftBond, class LeftPhysical, class RightPhysical, class RightBond,

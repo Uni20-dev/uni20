@@ -150,7 +150,7 @@ class FiniteMpo {
     using auxiliary_space_type = Auxiliary;
     using physical_space_type = Physical;
     using storage_policy = Storage;
-    using site_type = MpoSite<Scalar, Auxiliary, Physical, Auxiliary, Physical, Storage>;
+    using site_type = MpoSite<Scalar, Auxiliary, Physical, Physical, Auxiliary, Storage>;
 
     /// \brief Construct a nonempty chain and validate every shared auxiliary.
     /// \param sites Ordered MPO sites from left to right.
@@ -207,7 +207,7 @@ class FiniteMpo {
         if (sites_[index].symmetry() != chain_symmetry)
           throw std::invalid_argument("FiniteMpo sites must share one symmetry");
         if (index + 1 < sites_.size() &&
-            sites_[index].codomain().template space<0>() != sites_[index + 1].domain().template space<0>())
+            sites_[index].domain().template space<1>() != sites_[index + 1].codomain().template space<0>())
         {
           throw std::invalid_argument("FiniteMpo adjacent auxiliary spaces must compare exactly equal");
         }

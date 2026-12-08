@@ -177,16 +177,17 @@ TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsO
   using environment_storage = uni20::PackedCompleteBlockStorage<uni20::CudaStorage>;
   using center_type = uni20::tensor_network::TwoSiteCenter<double, uni20::BlockSpace, uni20::LocalSpace,
                                                            uni20::LocalSpace, uni20::BlockSpace, center_storage>;
-  using environment_type = uni20::tensor_network::MpoEnvironment<double, uni20::BlockSpace, uni20::LocalSpace,
-                                                                 uni20::BlockSpace, environment_storage>;
+  using environment_type =
+      uni20::tensor_network::MpoEnvironment<double, uni20::BlockSpace, uni20::Dual<uni20::LocalSpace>,
+                                            uni20::BlockSpace, environment_storage>;
   using mpo_type = uni20::tensor_network::MpoSite<double, uni20::LocalSpace, uni20::LocalSpace, uni20::LocalSpace,
                                                   uni20::LocalSpace, uni20::PackedSparseBlockStorage<>>;
   using host_center_type =
       uni20::tensor_network::TwoSiteCenter<double, uni20::BlockSpace, uni20::LocalSpace, uni20::LocalSpace,
                                            uni20::BlockSpace, uni20::PackedCompleteBlockStorage<>>;
   using host_environment_type =
-      uni20::tensor_network::MpoEnvironment<double, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace,
-                                            uni20::PackedCompleteBlockStorage<>>;
+      uni20::tensor_network::MpoEnvironment<double, uni20::BlockSpace, uni20::Dual<uni20::LocalSpace>,
+                                            uni20::BlockSpace, uni20::PackedCompleteBlockStorage<>>;
 
   uni20::Symmetry const symmetry{"N:U(1)"};
   auto const q0 = uni20::QNum::identity(symmetry);
@@ -206,8 +207,10 @@ TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsO
   host_initial_block[0, 1] = 1.0;
   host_initial_block[1, 1] = 1.0;
 
-  host_environment_type host_left(symmetry, uni20::Codomain{left_bond, left_auxiliary}, uni20::Domain{left_bond});
-  host_environment_type host_right(symmetry, uni20::Codomain{right_bond, right_auxiliary}, uni20::Domain{right_bond});
+  host_environment_type host_left(symmetry, uni20::Codomain{left_bond, uni20::dual(left_auxiliary)},
+                                  uni20::Domain{left_bond});
+  host_environment_type host_right(symmetry, uni20::Codomain{right_bond, uni20::dual(right_auxiliary)},
+                                   uni20::Domain{right_bond});
   auto host_left_block = host_left.block_by_ordinal(0);
   host_left_block[0, 0] = 1.0;
   host_left_block[1, 0] = 0.0;
@@ -221,10 +224,10 @@ TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsO
 
   using mpo_key = typename mpo_type::key_type;
   mpo_key const key{{0, 0, 0, 0}};
-  mpo_type first_mpo(symmetry, uni20::Codomain{middle_auxiliary, left_physical},
-                     uni20::Domain{left_auxiliary, left_physical}, {key});
-  mpo_type second_mpo(symmetry, uni20::Codomain{right_auxiliary, right_physical},
-                      uni20::Domain{middle_auxiliary, right_physical}, {key});
+  mpo_type first_mpo(symmetry, uni20::Codomain{left_auxiliary, left_physical},
+                     uni20::Domain{left_physical, middle_auxiliary}, {key});
+  mpo_type second_mpo(symmetry, uni20::Codomain{middle_auxiliary, right_physical},
+                      uni20::Domain{right_physical, right_auxiliary}, {key});
   first_mpo.block(key)[] = 1.0;
   second_mpo.block(key)[] = 1.0;
 
@@ -435,7 +438,7 @@ TEST_F(CudaRabcContractionTest, TwoSiteDmrgStepKeepsStateAndEnvironmentsOnCuda)
   uni20::BlockSpace const right_bond(symmetry, {{q1, 1}}, "right-boundary");
   uni20::LocalSpace const physical(symmetry, {q0, q1}, "physical");
   uni20::LocalSpace const left_auxiliary(symmetry, {q0}, "left-mpo");
-  uni20::LocalSpace const middle_auxiliary(symmetry, {q0, qminus1, q1}, "middle-mpo");
+  uni20::LocalSpace const middle_auxiliary(symmetry, {q0, q1, qminus1}, "middle-mpo");
   uni20::LocalSpace const right_auxiliary(symmetry, {q0}, "right-mpo");
 
   host_site_type host_first_site(symmetry, uni20::Codomain{left_bond, physical}, uni20::Domain{middle_bond},
@@ -454,21 +457,21 @@ TEST_F(CudaRabcContractionTest, TwoSiteDmrgStepKeepsStateAndEnvironmentsOnCuda)
   sites.push_back(std::move(second_site));
   mps_type mps(std::move(sites));
 
-  mpo_site_type first_mpo(symmetry, uni20::Codomain{middle_auxiliary, physical},
-                          uni20::Domain{left_auxiliary, physical},
-                          {mpo_key{{0, 0, 0, 0}}, mpo_key{{1, 1, 0, 0}}, mpo_key{{0, 1, 0, 1}}, mpo_key{{2, 0, 0, 1}}});
+  mpo_site_type first_mpo(symmetry, uni20::Codomain{left_auxiliary, physical},
+                          uni20::Domain{physical, middle_auxiliary},
+                          {mpo_key{{0, 0, 0, 0}}, mpo_key{{0, 1, 0, 1}}, mpo_key{{0, 1, 1, 0}}, mpo_key{{0, 0, 1, 2}}});
   first_mpo.block(mpo_key{{0, 0, 0, 0}})[] = 0.5;
-  first_mpo.block(mpo_key{{0, 1, 0, 1}})[] = -0.5;
-  first_mpo.block(mpo_key{{1, 1, 0, 0}})[] = 0.5;
-  first_mpo.block(mpo_key{{2, 0, 0, 1}})[] = 0.5;
+  first_mpo.block(mpo_key{{0, 1, 1, 0}})[] = -0.5;
+  first_mpo.block(mpo_key{{0, 1, 0, 1}})[] = 0.5;
+  first_mpo.block(mpo_key{{0, 0, 1, 2}})[] = 0.5;
 
   mpo_site_type second_mpo(
-      symmetry, uni20::Codomain{right_auxiliary, physical}, uni20::Domain{middle_auxiliary, physical},
-      {mpo_key{{0, 0, 0, 0}}, mpo_key{{0, 1, 0, 1}}, mpo_key{{0, 0, 1, 1}}, mpo_key{{0, 1, 2, 0}}});
+      symmetry, uni20::Codomain{middle_auxiliary, physical}, uni20::Domain{physical, right_auxiliary},
+      {mpo_key{{0, 0, 0, 0}}, mpo_key{{0, 1, 1, 0}}, mpo_key{{1, 0, 1, 0}}, mpo_key{{2, 1, 0, 0}}});
   second_mpo.block(mpo_key{{0, 0, 0, 0}})[] = 0.5;
-  second_mpo.block(mpo_key{{0, 1, 0, 1}})[] = -0.5;
-  second_mpo.block(mpo_key{{0, 0, 1, 1}})[] = 1.0;
-  second_mpo.block(mpo_key{{0, 1, 2, 0}})[] = 1.0;
+  second_mpo.block(mpo_key{{0, 1, 1, 0}})[] = -0.5;
+  second_mpo.block(mpo_key{{1, 0, 1, 0}})[] = 1.0;
+  second_mpo.block(mpo_key{{2, 1, 0, 0}})[] = 1.0;
   mpo_type mpo(std::vector<mpo_site_type>{std::move(first_mpo), std::move(second_mpo)});
 
   uni20::tensor_network::MpoEnvironmentCache<mps_type, mpo_type, environment_storage> cache(mps, mpo, 0, 0);
@@ -546,8 +549,8 @@ TEST_F(CudaRabcContractionTest, DirectionalDmrgSweepsKeepMpsAndEnvironmentBlocks
   mpo_sites.reserve(3);
   for (std::size_t site = 0; site < 3; ++site)
   {
-    mpo_site_type mpo_site(symmetry, uni20::Codomain{auxiliaries[site + 1], physical},
-                           uni20::Domain{auxiliaries[site], physical}, {mpo_key{{0, 0, 0, 0}}});
+    mpo_site_type mpo_site(symmetry, uni20::Codomain{auxiliaries[site], physical},
+                           uni20::Domain{physical, auxiliaries[site + 1]}, {mpo_key{{0, 0, 0, 0}}});
     mpo_site.block_by_ordinal(0)[] = 1.0;
     mpo_sites.push_back(std::move(mpo_site));
   }

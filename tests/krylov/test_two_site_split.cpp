@@ -78,16 +78,16 @@ auto make_initial_mps(SplitSpaces const& spaces) -> Mps
 
 auto make_identity_mpo(SplitSpaces const& spaces) -> Mpo
 {
-  MpoSite first(spaces.symmetry, uni20::Codomain{spaces.middle_auxiliary, spaces.left_physical},
-                uni20::Domain{spaces.left_auxiliary, spaces.left_physical},
-                {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}});
-  MpoSite second(spaces.symmetry, uni20::Codomain{spaces.right_auxiliary, spaces.right_physical},
-                 uni20::Domain{spaces.middle_auxiliary, spaces.right_physical},
-                 {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}});
+  MpoSite first(spaces.symmetry, uni20::Codomain{spaces.left_auxiliary, spaces.left_physical},
+                uni20::Domain{spaces.left_physical, spaces.middle_auxiliary},
+                {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 1, 0}}});
+  MpoSite second(spaces.symmetry, uni20::Codomain{spaces.middle_auxiliary, spaces.right_physical},
+                 uni20::Domain{spaces.right_physical, spaces.right_auxiliary},
+                 {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 1, 0}}});
   first.block(MpoKey{{0, 0, 0, 0}})[] = 1.0;
-  first.block(MpoKey{{0, 1, 0, 1}})[] = 1.0;
+  first.block(MpoKey{{0, 1, 1, 0}})[] = 1.0;
   second.block(MpoKey{{0, 0, 0, 0}})[] = 1.0;
-  second.block(MpoKey{{0, 1, 0, 1}})[] = 1.0;
+  second.block(MpoKey{{0, 1, 1, 0}})[] = 1.0;
   return Mpo(std::vector<MpoSite>{std::move(first), std::move(second)});
 }
 

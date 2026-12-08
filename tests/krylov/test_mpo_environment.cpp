@@ -46,11 +46,11 @@ TEST(MpoEnvironmentTest, UpdatesU1HeisenbergProductStateFromBothBoundaries)
   auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
   auto const qminus1 = uni20::make_qnum(symmetry, {{"N", -1}});
   uni20::BlockSpace const left_bond(symmetry, {{q0, 1}}, "left-boundary");
-  uni20::BlockSpace const middle_bond(symmetry, {{q0, 1}}, "middle-bond");
+  uni20::BlockSpace const middle_bond(symmetry, {{q0, 1}, {q1, 1}}, "middle-bond");
   uni20::BlockSpace const right_bond(symmetry, {{q1, 1}}, "right-boundary");
   uni20::LocalSpace const physical(symmetry, {q0, q1}, "physical");
   uni20::LocalSpace const left_auxiliary(symmetry, {q0}, "left-MPO-bond");
-  uni20::LocalSpace const middle_auxiliary(symmetry, {q0, qminus1, q1}, "middle-MPO-bond");
+  uni20::LocalSpace const middle_auxiliary(symmetry, {q0, q1, qminus1}, "middle-MPO-bond");
   uni20::LocalSpace const right_auxiliary(symmetry, {q0}, "right-MPO-bond");
 
   RealSite first_site(symmetry, uni20::Codomain{left_bond, physical}, uni20::Domain{middle_bond}, {SiteKey{{0, 0, 0}}});
@@ -59,19 +59,19 @@ TEST(MpoEnvironmentTest, UpdatesU1HeisenbergProductStateFromBothBoundaries)
   first_site.block(SiteKey{{0, 0, 0}})[0, 0] = 1.0;
   second_site.block(SiteKey{{0, 1, 0}})[0, 0] = 1.0;
 
-  RealMpo first_mpo(symmetry, uni20::Codomain{middle_auxiliary, physical}, uni20::Domain{left_auxiliary, physical},
-                    {MpoKey{{0, 0, 0, 0}}, MpoKey{{1, 1, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{2, 0, 0, 1}}});
+  RealMpo first_mpo(symmetry, uni20::Codomain{left_auxiliary, physical}, uni20::Domain{physical, middle_auxiliary},
+                    {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{0, 1, 1, 0}}, MpoKey{{0, 0, 1, 2}}});
   first_mpo.block(MpoKey{{0, 0, 0, 0}})[] = 0.5;
-  first_mpo.block(MpoKey{{0, 1, 0, 1}})[] = -0.5;
-  first_mpo.block(MpoKey{{1, 1, 0, 0}})[] = 0.5;
-  first_mpo.block(MpoKey{{2, 0, 0, 1}})[] = 0.5;
+  first_mpo.block(MpoKey{{0, 1, 1, 0}})[] = -0.5;
+  first_mpo.block(MpoKey{{0, 1, 0, 1}})[] = 0.5;
+  first_mpo.block(MpoKey{{0, 0, 1, 2}})[] = 0.5;
 
-  RealMpo second_mpo(symmetry, uni20::Codomain{right_auxiliary, physical}, uni20::Domain{middle_auxiliary, physical},
-                     {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{0, 0, 1, 1}}, MpoKey{{0, 1, 2, 0}}});
+  RealMpo second_mpo(symmetry, uni20::Codomain{middle_auxiliary, physical}, uni20::Domain{physical, right_auxiliary},
+                     {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 1, 0}}, MpoKey{{1, 0, 1, 0}}, MpoKey{{2, 1, 0, 0}}});
   second_mpo.block(MpoKey{{0, 0, 0, 0}})[] = 0.5;
-  second_mpo.block(MpoKey{{0, 1, 0, 1}})[] = -0.5;
-  second_mpo.block(MpoKey{{0, 0, 1, 1}})[] = 1.0;
-  second_mpo.block(MpoKey{{0, 1, 2, 0}})[] = 1.0;
+  second_mpo.block(MpoKey{{0, 1, 1, 0}})[] = -0.5;
+  second_mpo.block(MpoKey{{1, 0, 1, 0}})[] = 1.0;
+  second_mpo.block(MpoKey{{2, 1, 0, 0}})[] = 1.0;
 
   auto left = uni20::tensor_network::make_identity_mpo_environment<double>(left_bond, left_auxiliary, 0);
   auto left_middle = uni20::tensor_network::extend_left_environment(left, first_site, first_mpo);
@@ -86,6 +86,23 @@ TEST(MpoEnvironmentTest, UpdatesU1HeisenbergProductStateFromBothBoundaries)
   auto right_final = uni20::tensor_network::extend_right_environment(right_middle, first_site, first_mpo);
   ASSERT_EQ(right_final.stored_block_count(), 1);
   EXPECT_NEAR((right_final.block_by_ordinal(0)[0, 0]), -0.25, 1.0e-14);
+
+  // The matrix element <1,0|H|0,1> carries charge +1 on the middle MPO bond.
+  SiteKey const bra_first_key{{0, 1, 1}}, bra_second_key{{1, 0, 0}};
+  RealSite bra_first(symmetry, first_site.codomain(), first_site.domain(), {bra_first_key});
+  RealSite bra_second(symmetry, second_site.codomain(), second_site.domain(), {bra_second_key});
+  bra_first.block(bra_first_key)[0, 0] = 1.0;
+  bra_second.block(bra_second_key)[0, 0] = 1.0;
+
+  auto from_left = uni20::tensor_network::extend_left_environment(left, bra_first, first_mpo, first_site);
+  auto from_right = uni20::tensor_network::extend_right_environment(right, bra_second, second_mpo, second_site);
+  typename decltype(from_left)::key_type const exchange_key{{1, 1, 0}};
+  ASSERT_EQ(from_left.stored_block_count(), 1);
+  ASSERT_EQ(from_right.stored_block_count(), 1);
+  EXPECT_EQ(from_left.codomain().template space<1>().base(), middle_auxiliary);
+  EXPECT_EQ(from_right.codomain().template space<1>()[1], qminus1);
+  EXPECT_DOUBLE_EQ((from_left.block(exchange_key)[0, 0]), 0.5);
+  EXPECT_DOUBLE_EQ((from_right.block(exchange_key)[0, 0]), 1.0);
 }
 
 TEST(MpoEnvironmentTest, ContractsMpoOutputWithBraAndInputWithKet)
@@ -104,7 +121,7 @@ TEST(MpoEnvironmentTest, ContractsMpoOutputWithBraAndInputWithKet)
   typename Mpo::key_type const mpo_key{{0, 1, 0, 0}};
   Site bra(symmetry, uni20::Codomain{left_bond, physical}, uni20::Domain{right_bond}, {bra_key});
   Site ket(symmetry, uni20::Codomain{left_bond, physical}, uni20::Domain{right_bond}, {ket_key});
-  Mpo mpo(symmetry, uni20::Codomain{auxiliary, physical}, uni20::Domain{auxiliary, physical}, {mpo_key});
+  Mpo mpo(symmetry, uni20::Codomain{auxiliary, physical}, uni20::Domain{physical, auxiliary}, {mpo_key});
   bra.block(bra_key)[0, 0] = value_type(1, 1);
   ket.block(ket_key)[0, 0] = value_type(0, 3);
   mpo.block(mpo_key)[] = value_type(3, -2);
@@ -133,10 +150,10 @@ TEST(MpoEnvironmentTest, AccumulatesMultiplePhysicalPathsIntoOneOutputBlock)
   SiteKey const first_site_key{{0, 0, 0}};
   SiteKey const second_site_key{{0, 1, 0}};
   MpoKey const first_mpo_key{{0, 0, 0, 0}};
-  MpoKey const second_mpo_key{{0, 1, 0, 1}};
+  MpoKey const second_mpo_key{{0, 1, 1, 0}};
   RealSite site(symmetry, uni20::Codomain{left_bond, physical}, uni20::Domain{right_bond},
                 {first_site_key, second_site_key});
-  RealMpo mpo(symmetry, uni20::Codomain{auxiliary, physical}, uni20::Domain{auxiliary, physical},
+  RealMpo mpo(symmetry, uni20::Codomain{auxiliary, physical}, uni20::Domain{physical, auxiliary},
               {first_mpo_key, second_mpo_key});
   site.block(first_site_key)[0, 0] = 2.0;
   site.block(second_site_key)[0, 0] = 3.0;
@@ -161,7 +178,7 @@ TEST(MpoEnvironmentTest, PreservesDenseBondGeometryInBothDirections)
   MpoKey const mpo_key{{0, 0, 0, 0}};
   RealSite bra(symmetry, uni20::Codomain{left_bond, physical}, uni20::Domain{right_bond}, {site_key});
   RealSite ket(symmetry, uni20::Codomain{left_bond, physical}, uni20::Domain{right_bond}, {site_key});
-  RealMpo mpo(symmetry, uni20::Codomain{auxiliary, physical}, uni20::Domain{auxiliary, physical}, {mpo_key});
+  RealMpo mpo(symmetry, uni20::Codomain{auxiliary, physical}, uni20::Domain{physical, auxiliary}, {mpo_key});
   auto bra_block = bra.block(site_key);
   auto ket_block = ket.block(site_key);
   for (std::size_t row = 0; row < 2; ++row)

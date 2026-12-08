@@ -118,18 +118,20 @@ concept CompatibleEnvironmentUpdateScalars =
 template <class Environment, class BraSite, class Mpo, class KetSite>
 concept CompatibleLeftEnvironmentUpdateSpaces =
     std::same_as<environment_codomain_space_t<Environment, 0>, environment_codomain_space_t<BraSite, 0>> &&
-    std::same_as<environment_codomain_space_t<Environment, 1>, environment_domain_space_t<Mpo, 0>> &&
+    std::same_as<environment_codomain_space_t<Environment, 1>,
+                 environment_auxiliary_t<environment_codomain_space_t<Mpo, 0>>> &&
     std::same_as<environment_domain_space_t<Environment, 0>, environment_codomain_space_t<KetSite, 0>> &&
     std::same_as<environment_codomain_space_t<BraSite, 1>, environment_codomain_space_t<Mpo, 1>> &&
-    std::same_as<environment_codomain_space_t<KetSite, 1>, environment_domain_space_t<Mpo, 1>>;
+    std::same_as<environment_codomain_space_t<KetSite, 1>, environment_domain_space_t<Mpo, 0>>;
 
 template <class Environment, class BraSite, class Mpo, class KetSite>
 concept CompatibleRightEnvironmentUpdateSpaces =
     std::same_as<environment_codomain_space_t<Environment, 0>, environment_domain_space_t<BraSite, 0>> &&
-    std::same_as<environment_codomain_space_t<Environment, 1>, environment_codomain_space_t<Mpo, 0>> &&
+    std::same_as<environment_codomain_space_t<Environment, 1>,
+                 environment_auxiliary_t<environment_domain_space_t<Mpo, 1>>> &&
     std::same_as<environment_domain_space_t<Environment, 0>, environment_domain_space_t<KetSite, 0>> &&
     std::same_as<environment_codomain_space_t<BraSite, 1>, environment_codomain_space_t<Mpo, 1>> &&
-    std::same_as<environment_codomain_space_t<KetSite, 1>, environment_domain_space_t<Mpo, 1>>;
+    std::same_as<environment_codomain_space_t<KetSite, 1>, environment_domain_space_t<Mpo, 0>>;
 
 enum class EnvironmentUpdateDirection
 {
@@ -167,7 +169,7 @@ auto make_environment_update_plan(Environment const& environment, BraSite const&
     for (std::size_t mpo_ordinal = 0; mpo_ordinal < mpo.stored_block_count(); ++mpo_ordinal)
     {
       auto const& mpo_key = mpo.stored_keys()[mpo_ordinal];
-      constexpr std::size_t mpo_auxiliary = Direction == EnvironmentUpdateDirection::left ? 2 : 0;
+      constexpr std::size_t mpo_auxiliary = Direction == EnvironmentUpdateDirection::left ? 0 : 3;
       if (environment_key.coordinate(1) != mpo_key.coordinate(mpo_auxiliary)) continue;
 
       for (std::size_t bra_ordinal = 0; bra_ordinal < bra_site.stored_block_count(); ++bra_ordinal)
@@ -182,13 +184,13 @@ auto make_environment_update_plan(Environment const& environment, BraSite const&
         {
           auto const& ket_key = ket_site.stored_keys()[ket_ordinal];
           if (environment_key.coordinate(2) != ket_key.coordinate(site_bond) ||
-              mpo_key.coordinate(3) != ket_key.coordinate(1))
+              mpo_key.coordinate(2) != ket_key.coordinate(1))
             continue;
 
           BlockKey<3> const output_key =
               Direction == EnvironmentUpdateDirection::left
-                  ? BlockKey<3>{{bra_key.coordinate(2), mpo_key.coordinate(0), ket_key.coordinate(2)}}
-                  : BlockKey<3>{{bra_key.coordinate(0), mpo_key.coordinate(2), ket_key.coordinate(0)}};
+                  ? BlockKey<3>{{bra_key.coordinate(2), mpo_key.coordinate(3), ket_key.coordinate(2)}}
+                  : BlockKey<3>{{bra_key.coordinate(0), mpo_key.coordinate(0), ket_key.coordinate(0)}};
           result.terms.push_back({.output_key = output_key,
                                   .environment_ordinal = environment_ordinal,
                                   .bra_site_ordinal = bra_ordinal,
@@ -305,19 +307,20 @@ void validate_environment_update(Environment const& environment, BraSite const& 
   bool compatible = false;
   if constexpr (Direction == EnvironmentUpdateDirection::left)
   {
-    compatible = environment.codomain().template space<0>() == bra_site.codomain().template space<0>() &&
-                 environment.codomain().template space<1>() == mpo.domain().template space<0>() &&
-                 environment.domain().template space<0>() == ket_site.codomain().template space<0>() &&
-                 bra_site.codomain().template space<1>() == mpo.codomain().template space<1>() &&
-                 ket_site.codomain().template space<1>() == mpo.domain().template space<1>();
+    compatible =
+        environment.codomain().template space<0>() == bra_site.codomain().template space<0>() &&
+        matches_mpo_auxiliary(environment.codomain().template space<1>(), mpo.codomain().template space<0>()) &&
+        environment.domain().template space<0>() == ket_site.codomain().template space<0>() &&
+        bra_site.codomain().template space<1>() == mpo.codomain().template space<1>() &&
+        ket_site.codomain().template space<1>() == mpo.domain().template space<0>();
   }
   else
   {
     compatible = environment.codomain().template space<0>() == bra_site.domain().template space<0>() &&
-                 environment.codomain().template space<1>() == mpo.codomain().template space<0>() &&
+                 matches_mpo_auxiliary(environment.codomain().template space<1>(), mpo.domain().template space<1>()) &&
                  environment.domain().template space<0>() == ket_site.domain().template space<0>() &&
                  bra_site.codomain().template space<1>() == mpo.codomain().template space<1>() &&
-                 ket_site.codomain().template space<1>() == mpo.domain().template space<1>();
+                 ket_site.codomain().template space<1>() == mpo.domain().template space<0>();
   }
   if (!compatible)
     throw std::invalid_argument("MPO environment update has incompatible environment, site, or MPO spaces");
@@ -339,7 +342,7 @@ template <typename Value, SparseBlockStorage Storage = SeparateSparseBlockStorag
   requires Scalar<Value> && detail::EnvironmentStorageFor<Storage, Value>
 [[nodiscard]] auto make_identity_mpo_environment(BlockSpace const& bond, LocalSpace const& auxiliary,
                                                  std::size_t auxiliary_index)
-    -> MpoEnvironment<Value, BlockSpace, LocalSpace, BlockSpace, Storage>
+    -> MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>
 {
   if (bond.symmetry() != auxiliary.symmetry())
     throw std::invalid_argument("identity MPO environment spaces require one symmetry");
@@ -348,9 +351,9 @@ template <typename Value, SparseBlockStorage Storage = SeparateSparseBlockStorag
   if (!is_identity(auxiliary[auxiliary_index]))
     throw std::invalid_argument("identity MPO environment requires an identity-charge auxiliary state");
 
-  using result_type = MpoEnvironment<Value, BlockSpace, LocalSpace, BlockSpace, Storage>;
+  using result_type = MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>;
   auto keys = detail::make_identity_environment_keys<result_type>(bond, auxiliary_index);
-  result_type result(uninitialized, bond.symmetry(), Codomain{bond, auxiliary}, Domain{bond}, std::move(keys));
+  result_type result(uninitialized, bond.symmetry(), Codomain{bond, dual(auxiliary)}, Domain{bond}, std::move(keys));
   detail::initialize_identity_environment(result);
   return result;
 }
@@ -366,17 +369,18 @@ template <typename Value, SparseBlockStorage Storage = SeparateSparseBlockStorag
 ///         or the selected auxiliary state is not the identity charge.
 template <typename Value, SparseBlockStorage Storage = SeparateSparseBlockStorage<>, class Context>
   requires Scalar<Value> && detail::EnvironmentStorageFor<Storage, Value> &&
-               requires(
-                   BlockSpace const& bond, LocalSpace const& auxiliary,
-                   std::vector<typename MpoEnvironment<Value, BlockSpace, LocalSpace, BlockSpace, Storage>::key_type>
-                       keys,
-                   Context& context) {
-                 MpoEnvironment<Value, BlockSpace, LocalSpace, BlockSpace, Storage>(
-                     uninitialized, bond.symmetry(), Codomain{bond, auxiliary}, Domain{bond}, std::move(keys), context);
+               requires(BlockSpace const& bond, LocalSpace const& auxiliary,
+                        std::vector<
+                            typename MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>::key_type>
+                            keys,
+                        Context& context) {
+                 MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>(
+                     uninitialized, bond.symmetry(), Codomain{bond, dual(auxiliary)}, Domain{bond}, std::move(keys),
+                     context);
                }
-[[nodiscard]] auto
-make_identity_mpo_environment(BlockSpace const& bond, LocalSpace const& auxiliary, std::size_t auxiliary_index,
-                              Context& context) -> MpoEnvironment<Value, BlockSpace, LocalSpace, BlockSpace, Storage>
+[[nodiscard]] auto make_identity_mpo_environment(BlockSpace const& bond, LocalSpace const& auxiliary,
+                                                 std::size_t auxiliary_index, Context& context)
+    -> MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>
 {
   if (bond.symmetry() != auxiliary.symmetry())
     throw std::invalid_argument("identity MPO environment spaces require one symmetry");
@@ -385,9 +389,10 @@ make_identity_mpo_environment(BlockSpace const& bond, LocalSpace const& auxiliar
   if (!is_identity(auxiliary[auxiliary_index]))
     throw std::invalid_argument("identity MPO environment requires an identity-charge auxiliary state");
 
-  using result_type = MpoEnvironment<Value, BlockSpace, LocalSpace, BlockSpace, Storage>;
+  using result_type = MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>;
   auto keys = detail::make_identity_environment_keys<result_type>(bond, auxiliary_index);
-  result_type result(uninitialized, bond.symmetry(), Codomain{bond, auxiliary}, Domain{bond}, std::move(keys), context);
+  result_type result(uninitialized, bond.symmetry(), Codomain{bond, dual(auxiliary)}, Domain{bond}, std::move(keys),
+                     context);
   detail::initialize_identity_environment(result);
   return result;
 }
@@ -409,16 +414,17 @@ template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>, detai
                                            KetSite const& ket_site)
 {
   using bra_bond_type = typename block_tensor_domain_t<BraSite>::template space_type<0>;
-  using auxiliary_type = typename block_tensor_codomain_t<Mpo>::template space_type<0>;
+  using auxiliary_type = typename block_tensor_domain_t<Mpo>::template space_type<1>;
   using ket_bond_type = typename block_tensor_domain_t<KetSite>::template space_type<0>;
   using scalar_type = block_tensor_value_t<Environment>;
-  using result_type = MpoEnvironment<scalar_type, bra_bond_type, auxiliary_type, ket_bond_type, OutputStorage>;
+  using result_type = MpoEnvironment<scalar_type, bra_bond_type, detail::environment_auxiliary_t<auxiliary_type>,
+                                     ket_bond_type, OutputStorage>;
 
   detail::validate_environment_update<detail::EnvironmentUpdateDirection::left>(environment, bra_site, mpo, ket_site);
   auto plan = detail::make_environment_update_plan<detail::EnvironmentUpdateDirection::left>(environment, bra_site, mpo,
                                                                                              ket_site);
   auto result = [&] {
-    auto codomain = Codomain{bra_site.domain().template space<0>(), mpo.codomain().template space<0>()};
+    auto codomain = Codomain{bra_site.domain().template space<0>(), dual(mpo.domain().template space<1>())};
     auto domain = Domain{ket_site.domain().template space<0>()};
     if constexpr (requires {
                     result_type(environment.symmetry(), codomain, domain, plan.output_keys,
@@ -462,16 +468,17 @@ template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>, detai
                                             KetSite const& ket_site)
 {
   using bra_bond_type = typename block_tensor_codomain_t<BraSite>::template space_type<0>;
-  using auxiliary_type = typename block_tensor_domain_t<Mpo>::template space_type<0>;
+  using auxiliary_type = typename block_tensor_codomain_t<Mpo>::template space_type<0>;
   using ket_bond_type = typename block_tensor_codomain_t<KetSite>::template space_type<0>;
   using scalar_type = block_tensor_value_t<Environment>;
-  using result_type = MpoEnvironment<scalar_type, bra_bond_type, auxiliary_type, ket_bond_type, OutputStorage>;
+  using result_type = MpoEnvironment<scalar_type, bra_bond_type, detail::environment_auxiliary_t<auxiliary_type>,
+                                     ket_bond_type, OutputStorage>;
 
   detail::validate_environment_update<detail::EnvironmentUpdateDirection::right>(environment, bra_site, mpo, ket_site);
   auto plan = detail::make_environment_update_plan<detail::EnvironmentUpdateDirection::right>(environment, bra_site,
                                                                                               mpo, ket_site);
   auto result = [&] {
-    auto codomain = Codomain{bra_site.codomain().template space<0>(), mpo.domain().template space<0>()};
+    auto codomain = Codomain{bra_site.codomain().template space<0>(), dual(mpo.codomain().template space<0>())};
     auto domain = Domain{ket_site.codomain().template space<0>()};
     if constexpr (requires {
                     result_type(environment.symmetry(), codomain, domain, plan.output_keys,

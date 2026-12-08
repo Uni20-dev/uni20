@@ -10,6 +10,7 @@
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/tensor_network/rabc_contraction.hpp>
+#include <uni20/tensor_network/site_types.hpp>
 
 #include <algorithm>
 #include <array>
@@ -126,7 +127,7 @@ LocalTwoSiteEffectiveHamiltonian(Hamiltonian) -> LocalTwoSiteEffectiveHamiltonia
 ///          must outlive this operation object.
 /// \tparam Center Fixed two-site center structure used to compile block ordinals.
 /// \tparam LeftEnvironment Left `(bra bond, auxiliary, ket bond)` environment.
-/// \tparam FirstMpo Left MPO site with `(left auxiliary, ket, right auxiliary, bra)` key order.
+/// \tparam FirstMpo Left MPO site with `(left auxiliary, physical output, physical input, right auxiliary)` key order.
 /// \tparam SecondMpo Right MPO site with the same key convention.
 /// \tparam RightEnvironment Right `(bra bond, auxiliary, ket bond)` environment.
 template <detail::MpoEffectiveCenter Center, detail::MpoEffectiveEnvironment LeftEnvironment,
@@ -152,20 +153,22 @@ class TwoSiteEffectiveHamiltonian {
                                typename codomain_type::template space_type<0>>);
     static_assert(std::same_as<typename left_environment_type::codomain_type::template space_type<0>,
                                typename codomain_type::template space_type<0>>);
-    static_assert(std::same_as<typename left_environment_type::codomain_type::template space_type<1>,
-                               typename first_mpo_type::domain_type::template space_type<0>>);
-    static_assert(std::same_as<typename first_mpo_type::domain_type::template space_type<1>,
+    static_assert(
+        std::same_as<typename left_environment_type::codomain_type::template space_type<1>,
+                     detail::environment_auxiliary_t<typename first_mpo_type::codomain_type::template space_type<0>>>);
+    static_assert(std::same_as<typename first_mpo_type::domain_type::template space_type<0>,
                                typename codomain_type::template space_type<1>>);
     static_assert(std::same_as<typename first_mpo_type::codomain_type::template space_type<1>,
                                typename codomain_type::template space_type<1>>);
-    static_assert(std::same_as<typename first_mpo_type::codomain_type::template space_type<0>,
-                               typename second_mpo_type::domain_type::template space_type<0>>);
-    static_assert(std::same_as<typename second_mpo_type::domain_type::template space_type<1>,
+    static_assert(std::same_as<typename first_mpo_type::domain_type::template space_type<1>,
+                               typename second_mpo_type::codomain_type::template space_type<0>>);
+    static_assert(std::same_as<typename second_mpo_type::domain_type::template space_type<0>,
                                typename codomain_type::template space_type<2>>);
     static_assert(std::same_as<typename second_mpo_type::codomain_type::template space_type<1>,
                                typename codomain_type::template space_type<2>>);
-    static_assert(std::same_as<typename second_mpo_type::codomain_type::template space_type<0>,
-                               typename right_environment_type::codomain_type::template space_type<1>>);
+    static_assert(
+        std::same_as<detail::environment_auxiliary_t<typename second_mpo_type::domain_type::template space_type<1>>,
+                     typename right_environment_type::codomain_type::template space_type<1>>);
     static_assert(std::same_as<typename right_environment_type::codomain_type::template space_type<0>,
                                typename domain_type::template space_type<0>>);
     static_assert(std::same_as<typename right_environment_type::domain_type::template space_type<0>,
@@ -242,13 +245,15 @@ class TwoSiteEffectiveHamiltonian {
 
       if (left_environment_.domain().template space<0>() != prototype.codomain().template space<0>() ||
           left_environment_.codomain().template space<0>() != prototype.codomain().template space<0>() ||
-          left_environment_.codomain().template space<1>() != first_mpo.domain().template space<0>() ||
-          first_mpo.domain().template space<1>() != prototype.codomain().template space<1>() ||
+          !detail::matches_mpo_auxiliary(left_environment_.codomain().template space<1>(),
+                                         first_mpo.codomain().template space<0>()) ||
+          first_mpo.domain().template space<0>() != prototype.codomain().template space<1>() ||
           first_mpo.codomain().template space<1>() != prototype.codomain().template space<1>() ||
-          first_mpo.codomain().template space<0>() != second_mpo.domain().template space<0>() ||
-          second_mpo.domain().template space<1>() != prototype.codomain().template space<2>() ||
+          first_mpo.domain().template space<1>() != second_mpo.codomain().template space<0>() ||
+          second_mpo.domain().template space<0>() != prototype.codomain().template space<2>() ||
           second_mpo.codomain().template space<1>() != prototype.codomain().template space<2>() ||
-          second_mpo.codomain().template space<0>() != right_environment_.codomain().template space<1>() ||
+          !detail::matches_mpo_auxiliary(right_environment_.codomain().template space<1>(),
+                                         second_mpo.domain().template space<1>()) ||
           right_environment_.codomain().template space<0>() != prototype.domain().template space<0>() ||
           right_environment_.domain().template space<0>() != prototype.domain().template space<0>())
       {
@@ -275,13 +280,13 @@ class TwoSiteEffectiveHamiltonian {
       for (std::size_t ordinal = 0; ordinal < first_mpo.stored_block_count(); ++ordinal)
       {
         auto const& key = first_mpo.stored_keys()[ordinal];
-        first_by_left_auxiliary_and_input[{key.coordinate(2), key.coordinate(3)}].push_back(ordinal);
+        first_by_left_auxiliary_and_input[{key.coordinate(0), key.coordinate(2)}].push_back(ordinal);
       }
       std::map<coordinate_pair, std::vector<std::size_t>> second_by_left_auxiliary_and_input;
       for (std::size_t ordinal = 0; ordinal < second_mpo.stored_block_count(); ++ordinal)
       {
         auto const& key = second_mpo.stored_keys()[ordinal];
-        second_by_left_auxiliary_and_input[{key.coordinate(2), key.coordinate(3)}].push_back(ordinal);
+        second_by_left_auxiliary_and_input[{key.coordinate(0), key.coordinate(2)}].push_back(ordinal);
       }
       std::map<coordinate_pair, std::vector<std::size_t>> right_by_auxiliary_and_input_bond;
       for (std::size_t ordinal = 0; ordinal < right_environment_.stored_block_count(); ++ordinal)
@@ -306,13 +311,13 @@ class TwoSiteEffectiveHamiltonian {
           {
             auto const& first_key = first_mpo.stored_keys()[first];
             auto const second_match =
-                second_by_left_auxiliary_and_input.find({first_key.coordinate(0), input_key.coordinate(2)});
+                second_by_left_auxiliary_and_input.find({first_key.coordinate(3), input_key.coordinate(2)});
             if (second_match == second_by_left_auxiliary_and_input.end()) continue;
             for (std::size_t const second : second_match->second)
             {
               auto const& second_key = second_mpo.stored_keys()[second];
               auto const right_match =
-                  right_by_auxiliary_and_input_bond.find({second_key.coordinate(0), input_key.coordinate(3)});
+                  right_by_auxiliary_and_input_bond.find({second_key.coordinate(3), input_key.coordinate(3)});
               if (right_match == right_by_auxiliary_and_input_bond.end()) continue;
               scalar_type const coefficient =
                   first_mpo.block_by_ordinal(first)[] * second_mpo.block_by_ordinal(second)[];

@@ -116,20 +116,20 @@ TEST(SpinHalfHeisenbergModelTest, BuildsReducedBoundaryHeisenbergMpo)
   auto const mpo = uni20::models::make_spin_half_heisenberg_mpo(4, local, 1.5, 0.25);
 
   ASSERT_EQ(mpo.size(), 4);
-  EXPECT_EQ(mpo.site(0).domain().template space<0>().size(), 1);
-  EXPECT_EQ(mpo.site(0).codomain().template space<0>().size(), 5);
-  EXPECT_EQ(mpo.site(1).domain().template space<0>().size(), 5);
+  EXPECT_EQ(mpo.site(0).codomain().template space<0>().size(), 1);
+  EXPECT_EQ(mpo.site(0).domain().template space<1>().size(), 5);
   EXPECT_EQ(mpo.site(1).codomain().template space<0>().size(), 5);
-  EXPECT_EQ(mpo.site(3).codomain().template space<0>().size(), 1);
+  EXPECT_EQ(mpo.site(1).domain().template space<1>().size(), 5);
+  EXPECT_EQ(mpo.site(3).domain().template space<1>().size(), 1);
   for (std::size_t site = 0; site < mpo.size(); ++site)
   {
-    EXPECT_EQ(mpo.site(site).domain().template space<1>(), local.space);
+    EXPECT_EQ(mpo.site(site).domain().template space<0>(), local.space);
     EXPECT_EQ(mpo.site(site).codomain().template space<1>(), local.space);
   }
 
-  auto const& bulk_auxiliary = mpo.site(1).domain().template space<0>();
-  EXPECT_EQ(uni20::u1_component(bulk_auxiliary[1], "Sz"), uni20::U1{-1});
-  EXPECT_EQ(uni20::u1_component(bulk_auxiliary[2], "Sz"), uni20::U1{1});
+  auto const& bulk_auxiliary = mpo.site(1).codomain().template space<0>();
+  EXPECT_EQ(uni20::u1_component(bulk_auxiliary[1], "Sz"), uni20::U1{1});
+  EXPECT_EQ(uni20::u1_component(bulk_auxiliary[2], "Sz"), uni20::U1{-1});
   EXPECT_TRUE(uni20::is_identity(bulk_auxiliary[0]));
   EXPECT_TRUE(uni20::is_identity(bulk_auxiliary[3]));
   EXPECT_TRUE(uni20::is_identity(bulk_auxiliary[4]));

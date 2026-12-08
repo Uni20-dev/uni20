@@ -51,7 +51,7 @@ struct HeisenbergSpaces
     uni20::BlockSpace right{symmetry, {{q1, 1}}, "right-boundary"};
     uni20::LocalSpace physical{symmetry, {q0, q1}, "physical"};
     uni20::LocalSpace left_auxiliary{symmetry, {q0}, "left-mpo"};
-    uni20::LocalSpace middle_auxiliary{symmetry, {q0, qminus1, q1}, "middle-mpo"};
+    uni20::LocalSpace middle_auxiliary{symmetry, {q0, q1, qminus1}, "middle-mpo"};
     uni20::LocalSpace right_auxiliary{symmetry, {q0}, "right-mpo"};
 };
 
@@ -69,21 +69,21 @@ auto make_heisenberg_mps(HeisenbergSpaces const& spaces) -> Mps
 
 auto make_heisenberg_mpo(HeisenbergSpaces const& spaces) -> Mpo
 {
-  MpoSite first(spaces.symmetry, uni20::Codomain{spaces.middle_auxiliary, spaces.physical},
-                uni20::Domain{spaces.left_auxiliary, spaces.physical},
-                {MpoKey{{0, 0, 0, 0}}, MpoKey{{1, 1, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{2, 0, 0, 1}}});
+  MpoSite first(spaces.symmetry, uni20::Codomain{spaces.left_auxiliary, spaces.physical},
+                uni20::Domain{spaces.physical, spaces.middle_auxiliary},
+                {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{0, 1, 1, 0}}, MpoKey{{0, 0, 1, 2}}});
   first.block(MpoKey{{0, 0, 0, 0}})[] = 0.5;
-  first.block(MpoKey{{0, 1, 0, 1}})[] = -0.5;
-  first.block(MpoKey{{1, 1, 0, 0}})[] = 0.5;
-  first.block(MpoKey{{2, 0, 0, 1}})[] = 0.5;
+  first.block(MpoKey{{0, 1, 1, 0}})[] = -0.5;
+  first.block(MpoKey{{0, 1, 0, 1}})[] = 0.5;
+  first.block(MpoKey{{0, 0, 1, 2}})[] = 0.5;
 
-  MpoSite second(spaces.symmetry, uni20::Codomain{spaces.right_auxiliary, spaces.physical},
-                 uni20::Domain{spaces.middle_auxiliary, spaces.physical},
-                 {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{0, 0, 1, 1}}, MpoKey{{0, 1, 2, 0}}});
+  MpoSite second(spaces.symmetry, uni20::Codomain{spaces.middle_auxiliary, spaces.physical},
+                 uni20::Domain{spaces.physical, spaces.right_auxiliary},
+                 {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 1, 0}}, MpoKey{{1, 0, 1, 0}}, MpoKey{{2, 1, 0, 0}}});
   second.block(MpoKey{{0, 0, 0, 0}})[] = 0.5;
-  second.block(MpoKey{{0, 1, 0, 1}})[] = -0.5;
-  second.block(MpoKey{{0, 0, 1, 1}})[] = 1.0;
-  second.block(MpoKey{{0, 1, 2, 0}})[] = 1.0;
+  second.block(MpoKey{{0, 1, 1, 0}})[] = -0.5;
+  second.block(MpoKey{{1, 0, 1, 0}})[] = 1.0;
+  second.block(MpoKey{{2, 1, 0, 0}})[] = 1.0;
   return Mpo(std::vector<MpoSite>{std::move(first), std::move(second)});
 }
 
@@ -98,7 +98,7 @@ auto make_scalar_site(uni20::Symmetry symmetry, uni20::BlockSpace const& left, u
 auto make_scalar_mpo_site(uni20::Symmetry symmetry, uni20::LocalSpace const& left, uni20::LocalSpace const& physical,
                           uni20::LocalSpace const& right) -> MpoSite
 {
-  MpoSite result(symmetry, uni20::Codomain{right, physical}, uni20::Domain{left, physical}, {MpoKey{{0, 0, 0, 0}}});
+  MpoSite result(symmetry, uni20::Codomain{left, physical}, uni20::Domain{physical, right}, {MpoKey{{0, 0, 0, 0}}});
   result.block_by_ordinal(0)[] = 1.0;
   return result;
 }

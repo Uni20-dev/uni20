@@ -82,10 +82,10 @@ int main()
 
   using MpoSite =
       BlockTensor<double, Codomain<LocalSpace, LocalSpace>, Domain<LocalSpace, LocalSpace>, PackedSparseBlockStorage<>>;
-  MpoSite mpo_site(sym, Codomain{auxiliary, physical}, Domain{auxiliary, physical},
-                   {MpoSite::key_type{{0, 0, 0, 0}}, MpoSite::key_type{{0, 1, 0, 1}}});
+  MpoSite mpo_site(sym, Codomain{auxiliary, physical}, Domain{physical, auxiliary},
+                   {MpoSite::key_type{{0, 0, 0, 0}}, MpoSite::key_type{{0, 1, 1, 0}}});
   mpo_site.block(MpoSite::key_type{{0, 0, 0, 0}})[] = 0.0;
-  mpo_site.block(MpoSite::key_type{{0, 1, 0, 1}})[] = 3.0;
+  mpo_site.block(MpoSite::key_type{{0, 1, 1, 0}})[] = 3.0;
 
   print_summary("matrix", matrix);
   print_summary("matrix squared", matrix_squared);
