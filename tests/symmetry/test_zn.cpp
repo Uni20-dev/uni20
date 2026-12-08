@@ -162,8 +162,8 @@ TEST(ZnValueTest, ValuesOfDifferentOrdersDoNotCombine)
 
 TEST(ZnTest, CodesFollowTheCyclicDistanceFromTheIdentity)
 {
-  // Raw-code order for Z(3) and Z(4), as doubled residues.  At one distance the positive
-  // representative comes first, as for U(1), and the charge N/2, its own dual, appears once and last.
+  // Raw-code order for Z(3) and Z(4), as doubled residues.  At one distance the residue at most N/2
+  // comes first, then its dual, and the charge N/2, its own dual, appears once and last.
   auto const decoded = [](std::uint64_t order) {
     std::vector<std::int64_t> out;
     for (std::uint64_t code = 0; code < 2 * order; ++code)
@@ -185,6 +185,7 @@ TEST(ZnTest, CodesFollowTheCyclicDistanceFromTheIdentity)
     auto const& factor = detail::zn_factor(order);
     std::set<std::int64_t> seen;
     std::int64_t previous_distance = 0;
+    std::int64_t previous_twice = 0;
     for (std::uint64_t code = 0; code < 2 * order; ++code)
     {
       auto const value = factor.decode(code);
@@ -195,11 +196,19 @@ TEST(ZnTest, CodesFollowTheCyclicDistanceFromTheIdentity)
       auto const period = 2 * static_cast<std::int64_t>(order);
       auto const distance = std::min(twice, period - twice);
       EXPECT_GE(distance, previous_distance);
-      previous_distance = distance;
 
-      // The code is the U(1) code of the representative in (-N/2, N/2].
-      auto const centred = 2 * twice <= period ? twice : twice - period;
-      EXPECT_EQ(code, detail::u1_factor().encode(U1{halves(centred)}));
+      // The first charge at a distance is the residue at most N/2; a second one is its dual.
+      if (code > 0 && distance == previous_distance)
+      {
+        EXPECT_EQ(previous_twice, distance);
+        EXPECT_EQ(twice, period - distance);
+      }
+      else
+      {
+        EXPECT_EQ(twice, distance);
+      }
+      previous_distance = distance;
+      previous_twice = twice;
     }
     EXPECT_EQ(seen.size(), 2 * order);
     EXPECT_EQ(previous_distance, static_cast<std::int64_t>(order));

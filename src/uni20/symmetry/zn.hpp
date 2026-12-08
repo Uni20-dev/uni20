@@ -73,11 +73,10 @@ constexpr auto zn_reduce_twice(half_int::value_type twice, std::uint64_t order) 
 }
 
 /// \brief Return the factor-local code of a cyclic charge.
-/// \details Codes follow the cyclic distance from the identity, with the sign convention of U(1):
-///          at one distance the positive representative comes first, so the charges in code order
-///          are 0, +1/2, -1/2, +1, -1, ..., written as residues 0, 1/2, N-1/2, 1, N-1, ...  The
-///          charge N/2 is its own dual, appears once, and has the last code 2N-1.  The code of a
-///          cyclic charge is thereby the U(1) code of its representative in (-N/2, N/2].
+/// \details Codes follow the cyclic distance from the identity.  At one distance the residue q at
+///          most N/2 comes first and its dual N-q second, so the charges in code order are the
+///          residues 0, 1/2, N-1/2, 1, N-1, ...  The charge N/2 is its own dual, appears once, and
+///          has the last code 2N-1.
 /// \param twice Twice the residue, in 0, ..., 2N-1.
 /// \param order Order N of the group.
 /// \return Packed factor-local code in 0, ..., 2N-1.
