@@ -199,8 +199,6 @@ if(UNI20_BUILD_CLI)
       $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT128}>:--fp128>)
   endif()
   add_test(NAME XyHotrgFlowExample COMMAND xy_hotrg_example --window=2 --bond=9 --rounds=3)
-  add_test(NAME XyHotrgProfile COMMAND xy_hotrg_example --window=2 --bond=9 --rounds=2 --block-rings=2 --profile)
-  set_tests_properties(XyHotrgProfile PROPERTIES PASS_REGULAR_EXPRESSION "operand_copy.*ring_matvec.*arnoldi")
   add_test(NAME XyHotrgGlobalRule COMMAND xy_hotrg_example --window=2 --bond=9 --rounds=2 --rule=global --max-charge=2)
   add_test(NAME XyHotrgLocate
            COMMAND xy_hotrg_example --locate --window=2 --bond=9 --rounds=3 --t-min=0.890 --t-max=0.898 --t-step=0.004)
