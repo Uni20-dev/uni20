@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -67,16 +68,16 @@ TEST(ZnTest, ParsesAnyOrderAndKeepsOneFactorPerOrder)
 TEST(ZnTest, RefusesNamesThatAreNotAPositiveOrder)
 {
   for (auto const* kind : {"Z(0)", "Z()", "Z(3", "Z(-3)", "Z(+3)", "Z(03)", "Z( 3)", "Z(3) x", "Z(3.0)", "Z(three)",
-                           "Z(99999999999999999999999)", "Z(2305843009213693953)"})
+                           "Z(99999999999999999999999)", "Z(4611686018427387905)"})
   {
     EXPECT_THROW(static_cast<void>(Symmetry{std::string{"Q:"} + kind}), std::invalid_argument) << kind;
   }
   // Names of another form are not offered to the family at all.
   EXPECT_THROW(static_cast<void>(Symmetry{"Q:z(3)"}), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(Symmetry{"Q:Z3"}), std::invalid_argument);
-  // The orders run from 1 to 2^61.
+  // The orders run from 1 to 2^62.
   EXPECT_NO_THROW(static_cast<void>(Symmetry{"Q:Z(1)"}));
-  EXPECT_NO_THROW(static_cast<void>(Symmetry{"Q:Z(2305843009213693952)"}));
+  EXPECT_NO_THROW(static_cast<void>(Symmetry{"Q:Z(4611686018427387904)"}));
 }
 
 TEST(ZnValueTest, CarriesItsOrderAndReducesModuloN)
@@ -107,22 +108,33 @@ TEST(ZnValueTest, CarriesItsOrderAndReducesModuloN)
   EXPECT_EQ(std::hash<ZN>{}(Z(3)(5)), std::hash<ZN>{}(two));
 }
 
-TEST(ZnValueTest, RefusesAnOrderOutsideOneToTwoToTheSixtyOne)
+TEST(ZnValueTest, RefusesAnOrderOutsideOneToTwoToTheSixtyTwo)
 {
   EXPECT_THROW(static_cast<void>(Z(0)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(ZN(0, 0)), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(Z((std::uint64_t{1} << 61) + 1)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(Z((std::uint64_t{1} << 62) + 1)), std::invalid_argument);
 
-  auto const largest = Z(std::uint64_t{1} << 61);
+  auto const largest = Z(std::uint64_t{1} << 62);
   EXPECT_EQ(dual(largest(1)) + largest(1), largest(0));
   EXPECT_EQ(dual(largest(halves(1))) + largest(halves(1)), largest(0));
 
+  // The largest stored values: twice the residue N - 1/2 is 2N - 1, and their sum, 4N - 2, is the
+  // largest intermediate of any addition.  The most negative doubled charge reduces to 0.
+  auto const top = largest(halves(-1));
+  EXPECT_EQ(top.twice(), (std::uint64_t{1} << 63) - 1);
+  EXPECT_EQ(top + top, largest(-1));
+  EXPECT_EQ(top - top, largest(0));
+  EXPECT_EQ(dual(top), largest(halves(1)));
+  EXPECT_EQ(largest(halves(std::numeric_limits<std::int64_t>::min())), largest(0));
+  EXPECT_EQ(largest(halves(std::numeric_limits<std::int64_t>::min() + 1)), largest(halves(1)));
+
   // The factor of the largest order: its last code is the charge N/2, and the two codes before it
   // are the charges on either side of that one.
-  std::uint64_t const order = std::uint64_t{1} << 61;
+  std::uint64_t const order = std::uint64_t{1} << 62;
   auto const& factor = detail::zn_factor(order);
   std::uint64_t const last = 2 * order - 1;
-  auto const antipode = largest(halves(std::int64_t{1} << 61));
+  auto const antipode = largest(halves(std::int64_t{1} << 62));
+  EXPECT_EQ(make_qnum(Symmetry{"Q:Z(4611686018427387904)"}, {{"Q", antipode}}).raw_code(), last);
   EXPECT_EQ(factor.decode(last), antipode);
   EXPECT_EQ(factor.encode(antipode), last);
   EXPECT_EQ(factor.dual_code(last), last);
@@ -190,6 +202,7 @@ TEST(ZnTest, CodesFollowTheCyclicDistanceFromTheIdentity)
     {
       auto const value = factor.decode(code);
       EXPECT_EQ(factor.encode(value), code);
+      EXPECT_EQ(factor.dual_code(code), factor.encode(dual(value)));
       EXPECT_TRUE(seen.insert(value.value().twice()).second);
 
       auto const twice = value.value().twice();

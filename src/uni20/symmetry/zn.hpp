@@ -27,15 +27,17 @@ namespace uni20::detail
 {
 
 /// \brief Largest supported order of a cyclic factor.
-/// \details A charge is stored as twice its value modulo 2N.  Up to this order the sum of two such
-///          values, and every factor-local code, stay in range.
-inline constexpr std::uint64_t zn_order_max = std::uint64_t{1} << 61;
+/// \details A charge is stored as twice its residue, an unsigned value below 2N, and the arithmetic
+///          works on that value.  Up to this order the sum of two stored values, at most 4N-2, fits
+///          in 64 bits, so no operation needs an overflow check.  Every factor-local code, at most
+///          2N-1, and every residue read as a `half_int` stay in range too.
+inline constexpr std::uint64_t zn_order_max = std::uint64_t{1} << 62;
 
 /// \brief Throw for an order that no cyclic factor has.
 /// \param order Rejected order.
 [[noreturn]] inline void throw_invalid_zn_order(std::uint64_t order)
 {
-  throw std::invalid_argument("the order of a Z(N) symmetry factor must be at least 1 and at most 2^61: Z(" +
+  throw std::invalid_argument("the order of a Z(N) symmetry factor must be at least 1 and at most 2^62: Z(" +
                               std::to_string(order) + ")");
 }
 
@@ -67,9 +69,34 @@ constexpr auto checked_zn_order(std::uint64_t order) -> std::uint64_t
 /// \return Twice the residue, in 0, ..., 2N-1.
 constexpr auto zn_reduce_twice(half_int::value_type twice, std::uint64_t order) -> std::uint64_t
 {
-  auto const period = static_cast<half_int::value_type>(2 * order);
-  auto const remainder = twice % period;
-  return static_cast<std::uint64_t>(remainder < 0 ? remainder + period : remainder);
+  auto const period = 2 * order;
+  if (twice >= 0)
+  {
+    return static_cast<std::uint64_t>(twice) % period;
+  }
+  // -(twice + 1) is representable for every negative twice, the most negative included.
+  return period - 1 - static_cast<std::uint64_t>(-(twice + 1)) % period;
+}
+
+/// \brief Add two doubled residues modulo 2N.
+/// \param lhs Twice a residue, in 0, ..., 2N-1.
+/// \param rhs Twice a residue, in 0, ..., 2N-1.
+/// \param order Order N of the group, at most `zn_order_max`.
+/// \return Twice the residue of the sum, in 0, ..., 2N-1.
+constexpr auto zn_add_twice(std::uint64_t lhs, std::uint64_t rhs, std::uint64_t order) -> std::uint64_t
+{
+  auto const period = 2 * order;
+  auto const sum = lhs + rhs;
+  return sum < period ? sum : sum - period;
+}
+
+/// \brief Return the doubled residue of the dual charge.
+/// \param twice Twice a residue, in 0, ..., 2N-1.
+/// \param order Order N of the group.
+/// \return Twice the residue of the dual, in 0, ..., 2N-1.
+constexpr auto zn_dual_twice(std::uint64_t twice, std::uint64_t order) -> std::uint64_t
+{
+  return twice == 0 ? 0 : 2 * order - twice;
 }
 
 /// \brief Return the factor-local code of a cyclic charge.
@@ -91,6 +118,21 @@ constexpr auto zn_code_from_twice(std::uint64_t twice, std::uint64_t order) -> s
     return 2 * twice - 1;
   }
   return 2 * (2 * order - twice);
+}
+
+/// \brief Return the factor-local code of the dual charge, without decoding.
+/// \details In code order the charges with codes 2t-1 and 2t are duals of each other.  The identity,
+///          code 0, and the charge N/2, code 2N-1, are their own duals.
+/// \param code Packed factor-local code in 0, ..., 2N-1.
+/// \param order Order N of the group.
+/// \return Packed factor-local code of the dual charge.
+constexpr auto zn_dual_code(std::uint64_t code, std::uint64_t order) -> std::uint64_t
+{
+  if (code == 0 || code == 2 * order - 1)
+  {
+    return code;
+  }
+  return code % 2 == 1 ? code + 1 : code - 1;
 }
 
 /// \brief Return twice the residue of a factor-local code.
@@ -133,12 +175,25 @@ class ZN {
     /// \return The residue, an integer or half-integer in 0, ..., N-1/2.
     constexpr auto value() const -> half_int { return from_twice(static_cast<half_int::value_type>(twice_)); }
 
+    /// \brief Return twice the stored residue.
+    /// \return Twice the residue, in 0, ..., 2N-1.
+    constexpr auto twice() const -> std::uint64_t { return twice_; }
+
     /// \brief Compare two cyclic charges for the same order and residue.
     /// \param other Other cyclic charge.
     /// \return `true` if both order and residue match.
     constexpr auto operator==(ZN const& other) const -> bool = default;
 
+    friend constexpr auto dual(ZN value) -> ZN;
+    friend constexpr auto operator+(ZN lhs, ZN rhs) -> ZN;
+
   private:
+    struct reduced_twice
+    {};
+
+    /// \brief Construct a charge from a doubled residue already in 0, ..., 2N-1.
+    constexpr ZN(std::uint64_t order, std::uint64_t twice, reduced_twice) : order_(order), twice_(twice) {}
+
     std::uint64_t order_;
     std::uint64_t twice_;
 };
@@ -169,20 +224,23 @@ class Z {
 /// \brief Return the dual cyclic irrep.
 /// \param value Cyclic irrep to dualize.
 /// \return Cyclic irrep with the negated charge, modulo N.
-inline constexpr auto dual(ZN value) -> ZN { return ZN{value.order(), -value.value()}; }
+constexpr auto dual(ZN value) -> ZN
+{
+  return ZN{value.order_, detail::zn_dual_twice(value.twice_, value.order_), ZN::reduced_twice{}};
+}
 
 /// \brief Add two cyclic irreps of one order.
 /// \throws std::invalid_argument If the orders differ.
 /// \param lhs Left cyclic irrep.
 /// \param rhs Right cyclic irrep.
 /// \return Cyclic irrep with the summed charge, modulo N.
-inline constexpr auto operator+(ZN lhs, ZN rhs) -> ZN
+constexpr auto operator+(ZN lhs, ZN rhs) -> ZN
 {
-  if (lhs.order() != rhs.order())
+  if (lhs.order_ != rhs.order_)
   {
-    detail::throw_zn_order_mismatch(lhs.order(), rhs.order());
+    detail::throw_zn_order_mismatch(lhs.order_, rhs.order_);
   }
-  return ZN{lhs.order(), lhs.value() + rhs.value()};
+  return ZN{lhs.order_, detail::zn_add_twice(lhs.twice_, rhs.twice_, lhs.order_), ZN::reduced_twice{}};
 }
 
 /// \brief Subtract two cyclic irreps of one order.
@@ -243,7 +301,7 @@ class ZnFactor final : public SymmetryFactorBase {
       {
         throw_zn_order_mismatch(value.order(), order_);
       }
-      return zn_code_from_twice(static_cast<std::uint64_t>(value.value().twice()), order_);
+      return zn_code_from_twice(value.twice(), order_);
     }
 
     /// \brief Decode a packed factor-local code into a cyclic charge.
@@ -261,8 +319,7 @@ class ZnFactor final : public SymmetryFactorBase {
     /// \return Packed factor-local code of the negated charge.
     auto dual_code(std::uint64_t code) const -> std::uint64_t override
     {
-      auto const twice = this->twice(code);
-      return zn_code_from_twice(twice == 0 ? 0 : 2 * order_ - twice, order_);
+      return zn_dual_code(this->checked_code(code), order_);
     }
 
     /// \brief Return the quantum dimension of a packed factor-local irrep.
@@ -289,7 +346,7 @@ class ZnFactor final : public SymmetryFactorBase {
     /// \return Packed factor-local code of the sum of the charges modulo N.
     auto add_codes(std::uint64_t lhs, std::uint64_t rhs) const -> std::uint64_t override
     {
-      return zn_code_from_twice((this->twice(lhs) + this->twice(rhs)) % (2 * order_), order_);
+      return zn_code_from_twice(zn_add_twice(this->twice(lhs), this->twice(rhs), order_), order_);
     }
 
     /// \brief Format a packed factor-local irrep code.
@@ -307,11 +364,20 @@ class ZnFactor final : public SymmetryFactorBase {
     /// \return Twice the residue, in 0, ..., 2N-1.
     auto twice(std::uint64_t code) const -> std::uint64_t
     {
+      return zn_twice_from_code(this->checked_code(code), order_);
+    }
+
+    /// \brief Check that a code belongs to this factor.
+    /// \throws std::invalid_argument If `code` is 2N or more.
+    /// \param code Packed factor-local code.
+    /// \return The same code.
+    auto checked_code(std::uint64_t code) const -> std::uint64_t
+    {
       if (code >= 2 * order_)
       {
         throw std::invalid_argument("not a " + type_name_ + " charge code: " + std::to_string(code));
       }
-      return zn_twice_from_code(code, order_);
+      return code;
     }
 
     /// \brief Return the charge with a given doubled residue.
@@ -398,6 +464,6 @@ template <> struct std::hash<uni20::ZN>
     /// \return Hash of the order combined with the hash of the charge.
     auto operator()(uni20::ZN const& value) const noexcept -> std::size_t
     {
-      return std::hash<std::uint64_t>{}(value.order()) ^ (std::hash<uni20::half_int>{}(value.value()) << 1);
+      return std::hash<std::uint64_t>{}(value.order()) ^ (std::hash<std::uint64_t>{}(value.twice()) << 1);
     }
 };

@@ -162,7 +162,7 @@ convert operands to a common storage type before using such operations.
 
 ### Z(N)
 
-`Z(N)` is the cyclic group of order N, for any N from 1 to 2^61. It is written
+`Z(N)` is the cyclic group of order N, for any N from 1 to 2^62. It is written
 as a factor type in a symmetry specification, with N in decimal and no sign,
 space or leading zero:
 
