@@ -10,6 +10,9 @@ type, key and dense-axis order for the core migration.
 ## Contents
 
 - `qnum.hpp`: quantum-number value types.
+- `charge_packing.hpp` and `charge_packing.cpp` provide finite charge counts and
+  consecutive product codes ordered by scaled box shells. The bounded Cantor
+  implementation is retained for comparison. See [Encoding and Ordering](../../../docs/symmetry/qnum.md#encoding-and-ordering).
 - `qnum_presentation.hpp`: pretty charge labels for UTF-8 and ASCII reports.
 - `block_sector.hpp`: shared `(QNum, dimension)` block records.
 - `space.hpp`: common `Space` and `SymmetrySpace` concepts.

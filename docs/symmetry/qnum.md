@@ -81,9 +81,31 @@ Current properties:
 
 - `valid()`
 - `factor_count()`
+- `is_finite()` and `charge_count()` for the cardinality of the charge set
 - `factors()`
 - `to_string()`
 - `Symmetry::parse(...)`
+
+A finite symmetry has a finite number of distinct charge labels. The empty
+product has one, parity has two, and `Z(N)` has `2N`, including half-integer
+charges. Direct products multiply these counts. Any product containing U(1)
+has infinitely many charges.
+
+```cpp
+Symmetry sym{"Q:Z(3),P:Parity"};
+if (auto n = sym.charge_count()) {
+  for (std::uint64_t i = 0; i < *n; ++i) {
+    auto q = QNum(sym, i);  // visits the twelve distinct charges in canonical order
+  }
+}
+```
+
+`charge_count()` returns an optional `std::uint64_t`. An infinite symmetry
+returns `std::nullopt`. A finite count above `UINT64_MAX` throws
+`std::overflow_error` on that query. `is_finite()` and representable charges
+remain available. Enumeration of an entire product through `QNum(sym, i)`
+requires its largest rank to fit the 63-bit inline representation.
+`degree(q)` and `qdim(q)` describe one charge.
 
 The canonical spelling `trivial` denotes the empty direct product.
 `Symmetry::parse("trivial")` and `Symmetry::trivial()` return the same valid
@@ -525,6 +547,105 @@ and its integer charges alone are ordered `0, 1, 2`. For `Z(4)` the integer
 charges are ordered `0, 1, 3, 2`. The code of a cyclic charge is the U(1) code
 of its representative in `(-N/2, N/2]`, so a U(1) charge with `|q| < N/2` keeps
 its code when it is reduced modulo N.
+
+### Direct products
+
+The identity has code zero. Each subsequent integer names one more distinct
+sector, so a finite product of `M` charges uses exactly the ranks `0, ..., M-1`.
+Single-factor codes retain the local encoding. Every result, including
+`dual(q)`, must fit the inline range of `2^63` ranks.
+
+Uni20 encodes product charges in **scaled max-norm (box) shells**. Changing
+from recursive Cantor pairing changes the raw codes of multi-factor charges,
+including products containing only U(1) factors.
+
+#### Scaled box shells
+
+Each factor type supplies a positive integer scale denominator `d`. A local
+magnitude of `m` steps represents a radius of `m/d` in charge units. The
+radius of a tuple is the largest of its component radii. Within a shell,
+compare the local codes starting with the **last declared factor** and working
+back to the first.
+
+| Factor | Magnitudes in local-code order | Scale denominator |
+| --- | --- | ---: |
+| U(1) | 0, 1, 1, 2, 2, … | 2 |
+| Z(N) | 0, 1, 1, …, N−1, N−1, N | 2 |
+| Parity | 0 (even), 1 (odd) | 1 |
+
+For `Q:Z(3),P:Parity`, the twelve ranks have the following order. Cyclic
+charges use their signed representatives. The positive antipode occurs once
+for each parity.
+
+| Radius | Charges in code order | Codes |
+| ---: | --- | --- |
+| 0 | `(0,+)` | 0 |
+| ½ | `(+½,+), (−½,+)` | 1–2 |
+| 1 | `(+1,+), (−1,+), (0,−), (+½,−), (−½,−), (+1,−), (−1,−)` | 3–9 |
+| 3/2 | `(+3/2,+), (+3/2,−)` | 10–11 |
+
+The product of the axis widths counts all tuples through a given radius.
+A U(1) axis contributes `2 floor(2R) + 1` labels and a cyclic axis caps that
+width at `2N`. Encoding counts the strictly smaller box, then the tuples that
+precede the charge within its shell. Decoding finds the enclosing shell and
+recovers the local codes from the last factor back to the first. On two to
+four signed axes of equal scale, an integer-corrected root gives the shell
+directly until a finite bound clips the box. The general case searches box
+counts on each distinct scale. Both operations use immutable per-symmetry
+metadata. No table grows with radius.
+
+For four half-integer U(1) factors, a box of half-width `R` contains
+`(4R + 1)⁴` tuples when `R` is a multiple of ½. The largest complete box
+that fits in 63 bits extends to **±13,776.5 on every axis**. It contains
+every charge in the Euclidean ball of that radius, so it covers about 75%
+of the radius available with exact Euclidean ordering.
+
+#### Scaled Euclidean shells
+
+Euclidean shells order tuples by squared radius `Σ (n_i / d_i)²`. This
+minimizes the mean squared charge among all choices of a given number of
+sectors. The distinction matters even for small charges. Box order visits
+`(2, 2, 2, 2)` before `(3, 0, 0, 0)`. Their Euclidean radii are 4 and 3,
+so Euclidean order visits the single charge of 3 first.
+
+For four half-integer U(1) factors, Euclidean ordering fits a complete
+ball of radius **18,487.36** in 63 bits. The prototype counts the tuples at
+each squared radius in integer half-step units. At that radius, even one
+64-bit cumulative count per squared radius would take about 10.2 GiB.
+Growing the table on demand would reduce the cost for small charges and
+require coordinating updates on the shared symmetry. Bounded Cantor covers
+every direction through radius **76.013**. For the particular tuple
+`(−250, −250, −250, −250)`, the box, Euclidean, and Cantor ranks require
+40, 43, and 81 bits respectively.
+
+#### Bounded Cantor pairing
+
+The source retains bounded Cantor pairing as a tested reference encoding.
+To combine two local codes `x` and `y`, visit diagonals in increasing order of
+`x+y`. Within a diagonal visit smaller `y` first. Skip coordinates outside
+either factor’s charge count. For three or more factors, pair the rank of the
+prefix with the next local code, in declaration order. This gives a stable
+sort order and requires only the local codes and the factor counts. Each
+factor chooses its own local encoding. For example, total-spin labels could
+simply use `2j` for `j = 0, ½, 1, …`.
+
+Under this alternative, products of unbounded factors retain the original recursive Cantor codes
+exactly. Bounded factors close gaps in that enumeration. The lengths of
+successive diagonals in a rectangle increase, plateau, and decrease. This
+gives a direct formula for each pairing and its inverse, with fixed work per
+additional factor and no radius-dependent table.
+
+#### Measured encoding costs
+
+The encoders processed the same 20,000 four-U(1) tuples with local codes
+from 0 through 100. The table gives median times on one Intel Alder Lake core
+with GCC 13 at `-O2`. Decode includes allocating the result vector. The Euclidean prototype starts with its count table populated.
+
+| Encoding | Encode | Decode |
+| --- | ---: | ---: |
+| Bounded Cantor | 6 ns | 27 ns |
+| Scaled box shells (current encoder) | 26 ns | 44 ns |
+| Scaled Euclidean shells | 65 ns | 163 ns |
 
 ## Coercion by Named Components
 

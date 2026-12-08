@@ -112,7 +112,8 @@ TEST(QNumTest, ReservesHighBitForOutOfLineRepresentation)
 TEST(QNumTest, DirectProductPackingAlsoReservesHighBit)
 {
   Symmetry const sym{"N:U(1),Sz:U(1)"};
-  constexpr auto component_twice = (std::int64_t{1} << 30) + 1;
+  // The inner square alone contains (2 * component_twice - 1)^2 tuples.
+  constexpr auto component_twice = std::int64_t{1} << 31;
   auto const component = U1{from_twice(component_twice)};
 
   EXPECT_THROW(static_cast<void>(make_qnum(sym, {{"N", component}, {"Sz", component}})), std::overflow_error);
