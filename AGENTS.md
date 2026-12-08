@@ -106,6 +106,10 @@ pre-populate the CMake FetchContent sources instead.
   violated, prefer fixing or validating that earlier boundary; use downstream
   checks only when they provide justified invariant diagnostics, not as new
   normal-operation failure modes.
+* The review bot merges `main` into a pull request branch that is behind before
+  it reviews a new head. Fetch and fast-forward a local pull request branch
+  before pushing to it, and never force-push over the bot's merge commit. See
+  `docs/development/labels.md`.
 * See `docs/development/agent_assisted_development.md` and
   `docs/development/code_review.md` for the current workflow and review
   guidance.

@@ -11,7 +11,8 @@ not proof. Compilers, tests, sanitizers, reference calculations, and explicit
 contracts provide the primary evidence.
 
 The review bot reports a pull request's review and CI state through labels,
-and a maintainer holds a pull request with `status:blocked`. See
+and a maintainer holds a pull request with `status:blocked`. Before it reviews
+a new head, the bot merges `main` into a branch that is behind. See
 [Issue and pull request labels](labels.md).
 
 ## Platform Scope
