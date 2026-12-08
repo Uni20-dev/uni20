@@ -2,7 +2,10 @@
 #include "xy_hotrg_spectroscopy.hpp"
 #include <uni20/core/scalar_io.hpp>
 
+#include <algorithm>
 #include <charconv>
+#include <chrono>
+#include <format>
 #include <fstream>
 #include <sstream>
 
@@ -298,15 +301,51 @@ template <class R> int locate(options const& o, outputs& out)
   crossings.finish();
   return 0;
 }
+
+// The engine phases, with the copies the engine makes and the time spent outside every phase.
+void report_profile(hotrg_profile::totals const& totals, double wall_seconds, outputs& out)
+{
+  std::size_t name_width = 0;
+  for (auto const name : hotrg_profile::phase_names)
+    name_width = std::max(name_width, name.size());
+  auto table = make_data_table(
+      "Engine profile", data_column<std::string>("phase").width(uni20::display::width::fit(name_width)),
+      data_column<double>("exclusive_seconds").fixed(4), data_column<double>("inclusive_seconds").fixed(4),
+      data_column<idx>("calls"), data_column<idx>("bytes"));
+  double attributed = 0.0;
+  for (std::size_t i = 0; i < hotrg_profile::phase_count; ++i)
+  {
+    table.append(std::string(hotrg_profile::phase_names[i]), totals.exclusive_seconds[i], totals.inclusive_seconds[i],
+                 static_cast<idx>(totals.calls[i]), static_cast<idx>(totals.bytes[i]));
+    attributed += totals.exclusive_seconds[i];
+  }
+  p::table_metadata summary{{"operands", hotrg::view_operands ? "views" : "copies"},
+                            {"wall_seconds", std::format("{:.6f}", wall_seconds)},
+                            {"unattributed_seconds", std::format("{:.6f}", wall_seconds - attributed)}};
+  out.additional(table, "profile", out.multi);
+  table.finish(std::move(summary));
+}
 } // namespace
 
 int calculate(options const& o, outputs& out)
 {
   auto run = [&]<class R>() { return o.locate ? locate<R>(o, out) : run_flow<R>(o, out); };
-  if (o.precision == "fp32") return run.template operator()<float>();
+  auto dispatch = [&] {
+    if (o.precision == "fp32") return run.template operator()<float>();
 #if UNI20_HAS_MPLAPACK_FLOAT128
-  if (o.precision == "fp128") return run.template operator()<float128>();
+    if (o.precision == "fp128") return run.template operator()<float128>();
 #endif
-  return run.template operator()<double>();
+    return run.template operator()<double>();
+  };
+  if (!o.profile) return dispatch();
+  hotrg_profile::totals totals;
+  auto const start = std::chrono::steady_clock::now();
+  int result = 0;
+  {
+    hotrg_profile::collection const collecting(totals);
+    result = dispatch();
+  }
+  report_profile(totals, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), out);
+  return result;
 }
 } // namespace uni20::examples::xy_hotrg
