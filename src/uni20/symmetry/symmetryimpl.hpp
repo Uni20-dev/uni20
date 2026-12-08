@@ -6,6 +6,8 @@
 #pragma once
 
 #include <uni20/common/trace.hpp>
+#include <uni20/symmetry/charge_packing.hpp>
+#include <uni20/symmetry/parity.hpp>
 #include <uni20/symmetry/u1.hpp>
 #include <uni20/symmetry/zn.hpp>
 
@@ -25,16 +27,13 @@
 namespace uni20::detail
 {
 
-/// \brief Tag reserved for a future process-local out-of-line `QNum` representation.
-inline constexpr std::uint64_t qnum_out_of_line_mask = std::uint64_t{1} << 63;
-
-/// \brief Largest `QNum` code that can be stored directly in the tagged payload.
-inline constexpr std::uint64_t qnum_inline_code_max = qnum_out_of_line_mask - 1;
-
-/// \brief Register the built-in symmetry factors: `U(1)` and the family `Z(N)`.
+/// \brief Register the built-in U(1), parity, and cyclic symmetry factors.
 inline void register_builtin_symmetry_factors()
 {
   static_cast<void>(u1_factor());
+  static auto const* const parity = new SymmetryFactor<Parity>;
+  static auto const* const registered_parity = register_symmetry_factor(parity);
+  static_cast<void>(registered_parity);
   static auto const families_registered = (register_symmetry_factor_family(&zn_factor_family), true);
   static_cast<void>(families_registered);
 }
@@ -49,7 +48,7 @@ struct SymmetryFactorSpec
 /// \brief Internal canonicalized description of a direct-product symmetry.
 ///
 /// \internal
-/// The implementation supports named `U(1)` and `Z(N)` factors. Canonicalization is
+/// The implementation supports named `U(1)`, `Parity`, and `Z(N)` factors. Canonicalization is
 /// process-local and retains the intern map and its `SymmetryImpl` instances for
 /// the lifetime of the process.
 /// \endinternal
@@ -57,7 +56,7 @@ class SymmetryImpl {
   public:
     /// \brief Construct a symmetry implementation from factor specifications.
     /// \param factors Named direct-product factors in canonical order.
-    explicit SymmetryImpl(std::vector<SymmetryFactorSpec> factors) : factors_(std::move(factors))
+    explicit SymmetryImpl(std::vector<SymmetryFactorSpec> factors) : factors_(std::move(factors)), packing_(packing_axes(factors_))
     {
       for (std::size_t i = 0; i < factors_.size(); ++i)
       {
@@ -171,64 +170,20 @@ class SymmetryImpl {
       return intern(std::move(factors));
     }
 
-    /// \brief Pack factor-local irrep codes into one `uint64_t`.
-    /// \param factor_codes One packed local code per direct-product factor.
-    /// \return Combined packed `QNum` code.
-    auto pack(std::span<std::uint64_t const> factor_codes) const -> std::uint64_t
-    {
-      if (factor_codes.size() != factors_.size())
-      {
-        throw std::invalid_argument("wrong number of factor codes for symmetry packing");
-      }
-      if (factor_codes.empty())
-      {
-        return 0;
-      }
-
-      std::uint64_t combined = factor_codes.front();
-      if (combined > qnum_inline_code_max)
-      {
-        throw std::overflow_error("quantum number code requires the reserved out-of-line representation");
-      }
-      for (std::size_t i = 1; i < factor_codes.size(); ++i)
-      {
-        combined = cantor_pair(combined, factor_codes[i]);
-      }
-      return combined;
-    }
-
-    /// \brief Unpack a combined code into per-factor local irrep codes.
-    /// \param code Combined packed `QNum` code.
-    /// \return One packed local code per direct-product factor.
-    auto unpack(std::uint64_t code) const -> std::vector<std::uint64_t>
-    {
-      if (code > qnum_inline_code_max)
-      {
-        throw std::invalid_argument("cannot unpack a tagged out-of-line quantum number as an inline code");
-      }
-      if (factors_.empty())
-      {
-        return {};
-      }
-      if (factors_.size() == 1)
-      {
-        return {code};
-      }
-
-      std::vector<std::uint64_t> codes(factors_.size());
-      auto current = code;
-      for (std::size_t i = factors_.size(); i-- > 1;)
-      {
-        auto const [left, right] = cantor_unpair(current);
-        codes[i] = right;
-        current = left;
-      }
-      codes[0] = current;
-      return codes;
-    }
+    auto const& packing() const { return packing_; }
+    auto pack(std::span<std::uint64_t const> codes) const -> std::uint64_t { return packing_.pack(codes); }
+    auto unpack(std::uint64_t code) const -> std::vector<std::uint64_t> { return packing_.unpack(code); }
 
   private:
     static constexpr char trivial_name[] = "trivial";
+
+    static auto packing_axes(std::span<SymmetryFactorSpec const> factors) -> std::vector<ChargeAxis>
+    {
+      std::vector<ChargeAxis> result;
+      result.reserve(factors.size());
+      for (auto const& spec : factors) result.push_back(spec.factor->packing_axis());
+      return result;
+    }
 
     /// \brief Trim leading and trailing ASCII whitespace from a string view.
     /// \param text Input text view.
@@ -283,78 +238,8 @@ class SymmetryImpl {
       return *mutex;
     }
 
-    /// \brief Return whether the triangular number `value * (value + 1) / 2` fits in `limit`.
-    /// \param value Triangular index to test.
-    /// \param limit Upper bound to compare against.
-    /// \return `true` if the triangular number is less than or equal to `limit`.
-    static auto triangular_leq(std::uint64_t value, std::uint64_t limit) -> bool
-    {
-      auto const left = (value % 2U == 0U) ? value / 2 : value / 2 + 1;
-      auto const right = (value % 2U == 0U) ? value + 1 : value;
-      if (left == 0)
-      {
-        return true;
-      }
-      return left <= limit / right;
-    }
-
-    /// \brief Compute a triangular number exactly in `uint64_t`.
-    /// \param value Triangular index.
-    /// \return `value * (value + 1) / 2`.
-    static auto triangular(std::uint64_t value) -> std::uint64_t
-    {
-      auto const left = (value % 2U == 0U) ? value / 2 : value / 2 + 1;
-      auto const right = (value % 2U == 0U) ? value + 1 : value;
-      return left * right;
-    }
-
-    /// \brief Cantor-pair two packed factor codes.
-    /// \param left Left input.
-    /// \param right Right input.
-    /// \return Combined packed code.
-    static auto cantor_pair(std::uint64_t left, std::uint64_t right) -> std::uint64_t
-    {
-      if (left > qnum_inline_code_max || right > qnum_inline_code_max || left > qnum_inline_code_max - right)
-      {
-        throw std::overflow_error("quantum number code requires the reserved out-of-line representation");
-      }
-
-      auto const sum = left + right;
-      if (!triangular_leq(sum, qnum_inline_code_max - right))
-      {
-        throw std::overflow_error("quantum number code requires the reserved out-of-line representation");
-      }
-      return triangular(sum) + right;
-    }
-
-    /// \brief Invert the Cantor pairing function.
-    /// \param code Paired code.
-    /// \return Original left and right codes.
-    static auto cantor_unpair(std::uint64_t code) -> std::pair<std::uint64_t, std::uint64_t>
-    {
-      std::uint64_t lo = 0;
-      std::uint64_t hi = code;
-      while (lo < hi)
-      {
-        auto const mid = lo + (hi - lo + 1) / 2;
-        if (triangular_leq(mid, code))
-        {
-          lo = mid;
-        }
-        else
-        {
-          hi = mid - 1;
-        }
-      }
-
-      auto const sum = lo;
-      auto const triangle = triangular(sum);
-      auto const right = code - triangle;
-      auto const left = sum - right;
-      return {left, right};
-    }
-
     std::vector<SymmetryFactorSpec> factors_;
+    ChargePacking packing_;
     std::unordered_map<std::string, std::size_t> index_by_name_;
     std::string canonical_string_;
 };

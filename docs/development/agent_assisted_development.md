@@ -179,7 +179,8 @@ the tensor and linalg dispatch layers.
 
 ## Future Automation
 
-Issue labels, machine-readable audit schemas, risk classifiers, guidance
-manifests, and headless runners should be added only when a concrete workflow
-needs them. They are not prerequisites for effective agent-assisted development
+[Issue and pull request labels](labels.md) classify work and report review and
+CI state; they are not risk labels. Machine-readable audit schemas, risk
+classifiers, guidance manifests, and headless runners should be added only when
+a concrete workflow needs them. They are not prerequisites for effective agent-assisted development
 and should not become parallel sources of repository policy.

@@ -155,6 +155,12 @@ README example belong to the normal C++ build and test jobs.
 
 ## Sanitizer boundaries
 
+For NVIDIA Compute Sanitizer, see
+[Compute Sanitizer memcheck](../backends/cuda/buffers.md#compute-sanitizer-memcheck).
+GoogleTest death tests stalled under Compute Sanitizer 2026.4.0 on Fracton, so
+exclude them with `--gtest_filter`. For example, use `-CudaFatalTest.*` for
+`uni20_linalg_cuda_tests`.
+
 Use `-DUNI20_SANITIZE=address,undefined` to instrument Uni20. Commas and
 semicolons are both accepted, including mixed lists. Quote semicolon-separated
 arguments in a shell, for example `'-DUNI20_SANITIZE=address;undefined'`.

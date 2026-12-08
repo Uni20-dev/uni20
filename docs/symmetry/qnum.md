@@ -22,6 +22,7 @@ The implemented layer contains:
 - `Space` and `SymmetrySpace` describe their common contracts.
 - `Domain<...>` and `Codomain<...>` are ordered morphism-boundary values.
 - `U1` is the value-level quantum-number type of a U(1) factor.
+- `Parity` represents the even and odd characters of ordinary bosonic parity.
 - `ZN` is the value-level quantum-number type of a cyclic factor `Z(N)` of any
   order: integer and half-integer charges taken modulo N.
 
@@ -33,6 +34,7 @@ The relevant headers are:
 - `src/uni20/symmetry/irregular_space.hpp`
 - `src/uni20/symmetry/local_space.hpp`
 - `src/uni20/symmetry/morphism_boundary.hpp`
+- `src/uni20/symmetry/parity.hpp`
 - `src/uni20/symmetry/qnum_space.hpp`
 - `src/uni20/symmetry/space.hpp`
 - `src/uni20/symmetry/symmetry.hpp`
@@ -53,7 +55,7 @@ auto trivial = Symmetry::trivial();
 Symmetry particle{"N:U(1)"};
 Symmetry full{"N:U(1),Sz:U(1)"};
 Symmetry clock{"Q:Z(3)"};
-Symmetry mixed{"N:U(1),P:Z(2)"};
+Symmetry mixed{"N:U(1),P:Parity"};
 ```
 
 For a `Symmetry`, `fmt::format("{}", sym)`, `std::format("{:types}", sym)`,
@@ -79,9 +81,31 @@ Current properties:
 
 - `valid()`
 - `factor_count()`
+- `is_finite()` and `charge_count()` for the cardinality of the charge set
 - `factors()`
 - `to_string()`
 - `Symmetry::parse(...)`
+
+A finite symmetry has a finite number of distinct charge labels. The empty
+product has one, parity has two, and `Z(N)` has `2N`, including half-integer
+charges. Direct products multiply these counts. Any product containing U(1)
+has infinitely many charges.
+
+```cpp
+Symmetry sym{"Q:Z(3),P:Parity"};
+if (auto n = sym.charge_count()) {
+  for (std::uint64_t i = 0; i < *n; ++i) {
+    auto q = QNum(sym, i);  // visits the twelve distinct charges in canonical order
+  }
+}
+```
+
+`charge_count()` returns an optional `std::uint64_t`. An infinite symmetry
+returns `std::nullopt`. A finite count above `UINT64_MAX` throws
+`std::overflow_error` on that query. `is_finite()` and representable charges
+remain available. Enumeration of an entire product through `QNum(sym, i)`
+requires its largest rank to fit the 63-bit inline representation.
+`degree(q)` and `qdim(q)` describe one charge.
 
 The canonical spelling `trivial` denotes the empty direct product.
 `Symmetry::parse("trivial")` and `Symmetry::trivial()` return the same valid
@@ -144,7 +168,7 @@ space or leading zero:
 
 ```cpp
 Symmetry clock{"Q:Z(3)"};
-Symmetry parity{"P:Z(2)"};
+Symmetry twofold{"Q:Z(2)"};
 ```
 
 `ZN` is the value-level irrep type for one `Z(N)` factor. A value carries the
@@ -200,6 +224,33 @@ the identity, and it has the one further charge `1/2`.
 Restricting a U(1) charge to a cyclic subgroup is not part of `coerce`; see
 "Coercion by Named Components".
 
+### Parity
+
+`Parity{+1}` is the even charge and `Parity{-1}` is the odd charge.
+`Parity{}` is even. Both charges are self-dual and have degree and quantum
+dimension one. Fusion multiplies their characters, so two odd charges fuse to
+even. Exchanging two odd tensor legs preserves their amplitude. The local
+codes are 0 for even and 1 for odd, so even sorts first in a single-factor space.
+
+```cpp
+Symmetry sym{"N:U(1),P:Parity"};
+auto q = make_qnum(sym, {{"N", U1{0.5}}, {"P", Parity{-1}}});
+auto p = parity_component(q, "P");    // Parity{-1}
+auto square = p + p;                  // Parity{+1}
+```
+
+`fmt::format` and `std::format` accept these spellings for a parity charge.
+
+| Format | Even | Odd |
+| --- | --- | --- |
+| `{}` or `{:r}` | `1` | `-1` |
+| `{:+}` | `+1` | `-1` |
+| `{:p}` | `+` | `-` |
+
+For a whole quantum number, `fmt::format("{:p}", q)` gives `N=½,P=-`.
+For a numeric parity column with an explicit positive sign, format the
+individual charge, for example `fmt::format("{:+}", parity_component(q, "P"))`.
+
 ### QNum
 
 `QNum` is the packed irrep label used by the tensor code:
@@ -210,8 +261,8 @@ QNum q = make_qnum(sym, {{"N", U1{1}}, {"Sz", U1{half_int{0.5}}}});
 ```
 
 Each named component takes a value of its own factor type: a `U1` value, or an
-integer that converts to one, for a U(1) component, and a `ZN` value of the same
-order for a `Z(N)` component.
+integer that converts to one, for a U(1) component, a `ZN` value of the same
+order for a `Z(N)` component, or an explicit `Parity{+1}` or `Parity{-1}` for parity.
 
 Implemented operations:
 
@@ -225,8 +276,8 @@ Implemented operations:
 - `degree(q)`
 - `to_string(q)` producing comma-separated named components such as
   `N=1,Sz=0.5`
-- `u1_component(q, "N")` for a U(1) component and `zn_component(q, "Q")` for a
-  `Z(N)` component
+- `u1_component(q, "N")`, `zn_component(q, "Q")`, and `parity_component(q, "P")`
+  to read a named charge of the corresponding factor
 - `coerce(q, target_symmetry)` for named-component coercion
 - `operator+` as the unique-fusion shortcut for currently implemented abelian
   factors
@@ -497,6 +548,105 @@ charges are ordered `0, 1, 3, 2`. The code of a cyclic charge is the U(1) code
 of its representative in `(-N/2, N/2]`, so a U(1) charge with `|q| < N/2` keeps
 its code when it is reduced modulo N.
 
+### Direct products
+
+The identity has code zero. Each subsequent integer names one more distinct
+sector, so a finite product of `M` charges uses exactly the ranks `0, ..., M-1`.
+Single-factor codes retain the local encoding. Every result, including
+`dual(q)`, must fit the inline range of `2^63` ranks.
+
+Uni20 encodes product charges in **scaled max-norm (box) shells**. Changing
+from recursive Cantor pairing changes the raw codes of multi-factor charges,
+including products containing only U(1) factors.
+
+#### Scaled box shells
+
+Each factor type supplies a positive integer scale denominator `d`. A local
+magnitude of `m` steps represents a radius of `m/d` in charge units. The
+radius of a tuple is the largest of its component radii. Within a shell,
+compare the local codes starting with the **last declared factor** and working
+back to the first.
+
+| Factor | Magnitudes in local-code order | Scale denominator |
+| --- | --- | ---: |
+| U(1) | 0, 1, 1, 2, 2, … | 2 |
+| Z(N) | 0, 1, 1, …, N−1, N−1, N | 2 |
+| Parity | 0 (even), 1 (odd) | 1 |
+
+For `Q:Z(3),P:Parity`, the twelve ranks have the following order. Cyclic
+charges use their signed representatives. The positive antipode occurs once
+for each parity.
+
+| Radius | Charges in code order | Codes |
+| ---: | --- | --- |
+| 0 | `(0,+)` | 0 |
+| ½ | `(+½,+), (−½,+)` | 1–2 |
+| 1 | `(+1,+), (−1,+), (0,−), (+½,−), (−½,−), (+1,−), (−1,−)` | 3–9 |
+| 3/2 | `(+3/2,+), (+3/2,−)` | 10–11 |
+
+The product of the axis widths counts all tuples through a given radius.
+A U(1) axis contributes `2 floor(2R) + 1` labels and a cyclic axis caps that
+width at `2N`. Encoding counts the strictly smaller box, then the tuples that
+precede the charge within its shell. Decoding finds the enclosing shell and
+recovers the local codes from the last factor back to the first. On two to
+four signed axes of equal scale, an integer-corrected root gives the shell
+directly until a finite bound clips the box. The general case searches box
+counts on each distinct scale. Both operations use immutable per-symmetry
+metadata. No table grows with radius.
+
+For four half-integer U(1) factors, a box of half-width `R` contains
+`(4R + 1)⁴` tuples when `R` is a multiple of ½. The largest complete box
+that fits in 63 bits extends to **±13,776.5 on every axis**. It contains
+every charge in the Euclidean ball of that radius, so it covers about 75%
+of the radius available with exact Euclidean ordering.
+
+#### Scaled Euclidean shells
+
+Euclidean shells order tuples by squared radius `Σ (n_i / d_i)²`. This
+minimizes the mean squared charge among all choices of a given number of
+sectors. The distinction matters even for small charges. Box order visits
+`(2, 2, 2, 2)` before `(3, 0, 0, 0)`. Their Euclidean radii are 4 and 3,
+so Euclidean order visits the single charge of 3 first.
+
+For four half-integer U(1) factors, Euclidean ordering fits a complete
+ball of radius **18,487.36** in 63 bits. The prototype counts the tuples at
+each squared radius in integer half-step units. At that radius, even one
+64-bit cumulative count per squared radius would take about 10.2 GiB.
+Growing the table on demand would reduce the cost for small charges and
+require coordinating updates on the shared symmetry. Bounded Cantor covers
+every direction through radius **76.013**. For the particular tuple
+`(−250, −250, −250, −250)`, the box, Euclidean, and Cantor ranks require
+40, 43, and 81 bits respectively.
+
+#### Bounded Cantor pairing
+
+The source retains bounded Cantor pairing as a tested reference encoding.
+To combine two local codes `x` and `y`, visit diagonals in increasing order of
+`x+y`. Within a diagonal visit smaller `y` first. Skip coordinates outside
+either factor’s charge count. For three or more factors, pair the rank of the
+prefix with the next local code, in declaration order. This gives a stable
+sort order and requires only the local codes and the factor counts. Each
+factor chooses its own local encoding. For example, total-spin labels could
+simply use `2j` for `j = 0, ½, 1, …`.
+
+Under this alternative, products of unbounded factors retain the original recursive Cantor codes
+exactly. Bounded factors close gaps in that enumeration. The lengths of
+successive diagonals in a rectangle increase, plateau, and decrease. This
+gives a direct formula for each pairing and its inverse, with fixed work per
+additional factor and no radius-dependent table.
+
+#### Measured encoding costs
+
+The encoders processed the same 20,000 four-U(1) tuples with local codes
+from 0 through 100. The table gives median times on one Intel Alder Lake core
+with GCC 13 at `-O2`. Decode includes allocating the result vector. The Euclidean prototype starts with its count table populated.
+
+| Encoding | Encode | Decode |
+| --- | ---: | ---: |
+| Bounded Cantor | 6 ns | 27 ns |
+| Scaled box shells (current encoder) | 26 ns | 44 ns |
+| Scaled Euclidean shells | 65 ns | 163 ns |
+
 ## Coercion by Named Components
 
 Component names are used to align related symmetries.
@@ -517,8 +667,7 @@ onto a `Z(4)` component, or a `U(1)` component onto a `Z(N)` component, throws
 
 ## Near-Term Extension Points
 
-The current code is deliberately Abelian-first: `U(1)` and `Z(N)`. The intended
-growth path is:
+The built-in Abelian factors are `U(1)`, `Z(N)`, and `Parity`.
 
 ### Additional factor types
 
@@ -592,6 +741,11 @@ and generic `Dual<S>` adaptor provide the two independent orientation axes:
 Both axes are represented explicitly. Each boundary retains concrete or dual
 space types and ordered values. Space structure is exposed read-only, while
 `set_label<I>(...)` changes one leg label without replacing its space.
+
+The target [BlockTensor convention](conventions.md) orders output occurrences
+before input occurrences in a key. Today's keys list domain occurrences
+first. The encoding of an individual quantum number is independent of its leg
+position.
 `Domain<>` and `Codomain<>` represent the tensor unit.
 
 The earlier `conjugate<T>` / `co<T>` direction-wrapper proposal conflated these
@@ -599,10 +753,10 @@ axes and is no longer the intended design. Moving a leg between domain and
 codomain is an explicit wire-bending operation that toggles object duality.
 See [Spaces, Duals, and Tensor Morphisms](spaces_duals_and_morphisms.md).
 
-The first U(1) three-leg tensor can therefore be modeled as a morphism such as:
+The target U(1) MPS site has the following morphism boundary.
 
 ```text
-left_bond tensor local_space -> right_bond
+(left_bond, local_space) <- (right_bond)
 ```
 
 This does not require direction variants of `BlockSpace` or `QNumList`.

@@ -1,0 +1,133 @@
+/**
+ * \file parity.hpp
+ * \ingroup symmetry
+ * \brief Ordinary bosonic parity with characters +1 and -1.
+ */
+
+#pragma once
+
+#include <uni20/common/label_format.hpp>
+#include <uni20/symmetry/symmetryfactor.hpp>
+
+#include <fmt/format.h>
+
+#include <compare>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <functional>
+#include <ostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace uni20
+{
+/// \brief Irrep of ordinary parity. The even charge is the identity and both charges are self-dual.
+class Parity {
+  public:
+    /// \brief Construct the even charge.
+    constexpr Parity() = default;
+
+    /// \brief Construct from the character +1 (even) or -1 (odd).
+    /// \throws std::invalid_argument If the sign is any other integer.
+    template <std::integral I> explicit constexpr Parity(I sign)
+    {
+      if (sign == 1) return;
+      if constexpr (std::signed_integral<I>)
+      {
+        if (sign == -1)
+        {
+          odd_ = true;
+          return;
+        }
+      }
+      throw std::invalid_argument("parity must be +1 or -1");
+    }
+
+    /// \brief Return the character as a signed integer.
+    constexpr auto value() const -> int { return odd_ ? -1 : 1; }
+
+    /// \brief Order the even sector before the odd sector.
+    constexpr auto operator<=>(Parity const&) const = default;
+
+  private:
+    bool odd_ = false;
+};
+
+/// \brief Return the self-dual parity charge.
+constexpr auto dual(Parity p) -> Parity { return p; }
+
+/// \brief Both parity irreps are one-dimensional.
+constexpr auto degree(Parity) -> int { return 1; }
+/// \brief Both parity charges have unit quantum dimension.
+constexpr auto qdim(Parity) -> double { return 1.0; }
+
+/// \brief Fuse the charges by multiplying their characters.
+constexpr auto operator+(Parity lhs, Parity rhs) -> Parity { return Parity{lhs.value() * rhs.value()}; }
+
+/// \brief Fuse with the dual of the right-hand charge.
+constexpr auto operator-(Parity lhs, Parity rhs) -> Parity { return lhs + dual(rhs); }
+
+/// \brief Return the integer spelling of the character.
+inline auto to_string(Parity value) -> std::string { return value.value() == 1 ? "1" : "-1"; }
+
+/// \brief Pretty notation uses bare signs. Decimal and fractional notation use integers.
+inline auto format_label(Parity value, label_notation notation) -> std::string
+{
+  if (notation == label_notation::pretty) return value.value() == 1 ? "+" : "-";
+  return to_string(value);
+}
+
+inline auto operator<<(std::ostream& out, Parity value) -> std::ostream& { return out << to_string(value); }
+
+namespace detail
+{
+template <> struct SymmetryFactorTraits<Parity>
+{
+    static constexpr auto packing_axis() -> ChargeAxis { return {2, ChargeSteps::nonnegative, 1}; }
+
+    static constexpr auto type_name() -> std::string_view { return "Parity"; }
+    static constexpr auto encode(Parity value) -> std::uint64_t { return value.value() == 1 ? 0 : 1; }
+
+    /// \brief Decode the even (0) or odd (1) sector.
+    static constexpr auto decode(std::uint64_t code) -> Parity
+    {
+      if (code > 1) throw std::invalid_argument("parity charge code must be zero or one");
+      return Parity{code == 0 ? 1 : -1};
+    }
+};
+
+template <class StringFormatter> struct parity_formatter : label_formatter<StringFormatter>
+{
+    template <class ParseContext> constexpr auto parse(ParseContext& ctx)
+    {
+      show_plus_ = take_label_option(ctx, "+");
+      return label_formatter<StringFormatter>::parse(ctx);
+    }
+
+    template <class FormatContext> auto format(Parity value, FormatContext& ctx) const
+    {
+      if (show_plus_ && value.value() == 1 && this->notation_ != label_notation::pretty)
+        return StringFormatter::format("+1", ctx);
+      return label_formatter<StringFormatter>::format(value, ctx);
+    }
+
+  private:
+    bool show_plus_ = false;
+};
+} // namespace detail
+} // namespace uni20
+
+template <> struct fmt::formatter<uni20::Parity> : uni20::detail::parity_formatter<fmt::formatter<std::string_view>>
+{};
+
+template <>
+struct std::formatter<uni20::Parity, char> : uni20::detail::parity_formatter<std::formatter<std::string_view>>
+{};
+
+template <> struct std::hash<uni20::Parity>
+{
+    auto operator()(uni20::Parity value) const noexcept -> std::size_t { return std::hash<int>{}(value.value()); }
+};

@@ -179,16 +179,20 @@ explicit structural conversion.
 A symmetry-aware tensor is a morphism
 \[
   A :
-  X_0 \otimes \cdots \otimes X_{m-1}
+  W_0 \otimes \cdots \otimes W_{n-1}
   \longrightarrow
-  Y_0 \otimes \cdots \otimes Y_{n-1}.
+  V_0 \otimes \cdots \otimes V_{m-1}.
 \]
 Its local boundary is the ordered pair
 \[
-  \Domain[X_0,\ldots,X_{m-1}],
-  \qquad
-  \Codomain[Y_0,\ldots,Y_{n-1}].
+  \bigl(\Codomain[V_0,\ldots,V_{m-1}],\;
+        \Domain[W_0,\ldots,W_{n-1}]\bigr).
 \]
+
+The target \href{https://github.com/Uni20-dev/uni20/blob/main/docs/symmetry/conventions.md}{codomain-first convention}
+places output indices before input indices. A block has output rows and input
+columns, with the first dense axis varying fastest. Code before the migration
+stores the domain first.
 
 The implemented \texttt{Domain<Spaces...>} and
 \texttt{Codomain<Spaces...>} templates are distinct heterogeneous value
@@ -229,19 +233,19 @@ leg outward:
 Dualizing a tensor product reverses order.  One canonical all-out
 ordering is
 \[
-  \dual{X}_{m-1}\otimes\cdots\otimes\dual{X}_0
-  \otimes Y_0\otimes\cdots\otimes Y_{n-1}.
+  V_0\otimes\cdots\otimes V_{m-1}
+  \otimes \dual{W}_{n-1}\otimes\cdots\otimes\dual{W}_0.
 \]
 
 For bosonic U(1), a block is legal when
 \[
-  \sum_j q(Y_j)-\sum_i q(X_i)=0.
+  \sum_j q(V_j)-\sum_i q(W_i)=0.
 \]
 For an MPS site
 \[
-  A:L\otimes P\longrightarrow R,
+  A:(L\otimes P)\longleftarrow R,
 \]
-this is the familiar
+the two outputs share the charge of the right input. A fixed physical state has left-bond rows and right-bond columns, with
 \[
   q_R=q_L+q_P.
 \]
@@ -287,13 +291,17 @@ Full contraction is morphism composition:
   B\circ A:X\longrightarrow Z.
 \]
 
+With \(A\) above \(B\), \texttt{contract(B,A)} applies \(A\) first.
 Ordinary composition checks exact equality of the joined space
 values, including labels.  A named conversion may instead accept
 structurally compatible spaces and introduce an explicit isomorphism.
 
 Partial contraction is tensor product with identities followed by
 composition.  A checked planner proves this construction and lowers it
-without materializing identity tensors.  Axis positions and explicit
+without materializing identity tensors. The last \(k\) inputs of the left
+operand meet the first \(k\) outputs of the right operand in the same order.
+The free outputs of the left operand precede those of the right, as do the
+free inputs. Axis positions and explicit
 contraction pairs determine which occurrences are joined; labels
 validate the intended pairing but do not address or reorder axes.
 
@@ -308,23 +316,23 @@ An illustrative static interface is:
 \begin{verbatim}
 template <
     class T,
-    class DomainType,
     class CodomainType,
+    class DomainType,
     BlockTensorStorage Storage>
 class BlockTensor;
 
 template<class T, CompleteBlockStorage Storage>
 using AMatrix = BlockTensor<
     T,
-    Domain<BlockSpace, LocalSpace>,
-    Codomain<BlockSpace>,
+    Codomain<BlockSpace, LocalSpace>,
+    Domain<BlockSpace>,
     Storage>;
 
 template<class T, SparseBlockStorage Storage>
 using MpoSite = BlockTensor<
     T,
-    Domain<LocalSpace, LocalSpace>,
     Codomain<LocalSpace, LocalSpace>,
+    Domain<LocalSpace, LocalSpace>,
     Storage>;
 \end{verbatim}
 
@@ -337,7 +345,7 @@ A block key remains extensible:
 \[
   \mathsf{BlockKey}
   =
-  (\text{sector index per boundary occurrence},
+  (\text{index per coordinate-bearing leg},
    \mathsf{CouplingDescriptor}).
 \]
 The coupling descriptor is empty for multiplicity-free U(1), but may
@@ -376,15 +384,16 @@ For
 \]
 an SVD may use
 \[
-  V:X\longrightarrow B,\qquad
+  V^{\dagger}:X\longrightarrow B,\qquad
   S:B\longrightarrow B,\qquad
   U:B\longrightarrow Y,
 \]
 \[
-  A=U\circ S\circ V.
+  A=U\circ S\circ V^{\dagger}.
 \]
 
-The decomposition constructs one bond-space value \(B\), chooses its
+The full spectrum reconstructs the original map. A partial selection yields
+the retained contribution. The decomposition constructs one bond-space value \(B\), chooses its
 sector structure and label, and places equal copies on the
 corresponding factor occurrences.  Truncation determines \(B\)'s final
 structure before the result is exposed.  QR, LQ, polar decomposition,

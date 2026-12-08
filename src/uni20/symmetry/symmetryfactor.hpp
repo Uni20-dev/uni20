@@ -6,8 +6,10 @@
 #pragma once
 
 #include <uni20/common/label_format.hpp>
+#include <uni20/symmetry/charge_packing.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -21,6 +23,9 @@ namespace uni20::detail
 class SymmetryFactorBase {
   public:
     virtual ~SymmetryFactorBase() = default;
+
+    /// \brief Local charge count, code order, and scale used for product packing.
+    virtual auto packing_axis() const -> ChargeAxis = 0;
 
     /// \brief Return the canonical type name used in symmetry specifications.
     /// \return Canonical factor type string.
@@ -63,6 +68,8 @@ template <typename Q> struct SymmetryFactorTraits;
 /// \tparam Q Concrete factor value type.
 template <typename Q> class SymmetryFactor final : public SymmetryFactorBase {
   public:
+    auto packing_axis() const -> ChargeAxis override { return SymmetryFactorTraits<Q>::packing_axis(); }
+
     /// \brief Encode a concrete factor value into its packed factor-local representation.
     /// \param value Concrete factor value.
     /// \return Packed factor-local code.

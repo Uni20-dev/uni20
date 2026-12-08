@@ -14,9 +14,9 @@ using namespace uni20;
 
 auto lookup_works() -> bool
 {
-  Symmetry const sym{"N:U(1),Q:Z(3)"};
-  auto const q = make_qnum(sym, {{"N", 1}, {"Q", Z(3)(2)}});
-  return to_string(sym) == "N:U(1),Q:Z(3)" && to_string(q + q) == "N=2,Q=1" && is_identity(q + dual(q));
+  Symmetry const sym{"N:U(1),Q:Z(3),P:Parity"};
+  auto const q = make_qnum(sym, {{"N", 1}, {"Q", Z(3)(2)}, {"P", Parity{-1}}});
+  return to_string(sym) == "N:U(1),Q:Z(3),P:Parity" && to_string(q + q) == "N=2,Q=1,P=1" && is_identity(q + dual(q));
 }
 
 void late_lookup()

@@ -71,13 +71,13 @@ kinds carry different sparsity:
 - **DenseSpace** — an ordinary dense index where neither block-sparsity nor a
   selection rule applies. Mostly relevant for the dense-tensor degenerate case.
 
-The current DMRG tensor is a three-leg prototype `A(i, s, j)`: `i`/`j` are
-BlockSpace virtual bonds and `s` is a LocalSpace physical index. Each selected
-`s` block stores a dense matrix over the two bond-degeneracy axes.
+An MPS site has boundary `(left bond, physical state) ← right bond` and
+key `(left bond, physical state, right bond)`. Each selected state has a
+dense matrix with left-bond rows and right-bond columns. [Boundary and index conventions](conventions.md)
 
 ### Selection rule is part of the type
 
-The selection rule (U(1): `q_column = q_row + q_local`; `q_bra = q_ket +
+The selection rule (U(1): `q_right = q_left + q_physical`; `q_bra = q_ket +
 q_operator`; `q_left_virtual + q_ket = q_right_virtual + q_bra`) defines which
 sector combinations are nonzero. It is a property of the tensor type, not an
 optimization. There is **no dense fallback** on a symmetry-typed path: dense

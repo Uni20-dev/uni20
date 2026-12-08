@@ -274,12 +274,13 @@ Their semantic requirements are:
 - ordinary tensor indexing never performs transfer implicitly.
 
 `HostStorage` is pageable host memory. Transfers between it and `CudaStorage`
-therefore use blocking `cudaMemcpy`: device-to-host returns only when the host
-result is readable, while host-to-device returns once CUDA has staged the host
-source and records the remaining default-stream DMA in the destination buffer's
-completion ledger. CUDA issues these synchronous copies through the default
-stream and may synchronize work beyond the individual buffer ledger; they are
-not valid as a transparent stream-capture path.
+run on the device's dedicated transfer stream, not the legacy default stream.
+Each one is stream-ordered against the CUDA buffer's completion ledger and
+publishes its completion there, then waits on the host for that completion.
+Both directions therefore return only when the copy has finished: the host
+result is readable, or the host source may be reused. The copies on one device
+run one at a time, but a transfer does not hold the stream while it waits for
+its own buffer's pending work. Host transfers are not a stream-capture path.
 Operands that do not share one contiguous element order, such as a row-major
 host tensor and a column-major device tensor, or strided views on either side,
 move through one contiguous transfer with layout changes on each side

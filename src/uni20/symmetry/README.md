@@ -4,9 +4,15 @@ This directory contains quantum-number and block-sparse symmetry infrastructure.
 These types define which sectors and blocks exist; losing this metadata changes
 the mathematical problem and is treated as a correctness bug.
 
+The [boundary convention](../../../docs/symmetry/conventions.md) specifies the target
+type, key and dense-axis order for the core migration.
+
 ## Contents
 
 - `qnum.hpp`: quantum-number value types.
+- `charge_packing.hpp` and `charge_packing.cpp` provide finite charge counts and
+  consecutive product codes ordered by scaled box shells. The bounded Cantor
+  implementation is retained for comparison. See [Encoding and Ordering](../../../docs/symmetry/qnum.md#encoding-and-ordering).
 - `qnum_presentation.hpp`: pretty charge labels for UTF-8 and ASCII reports.
 - `block_sector.hpp`: shared `(QNum, dimension)` block records.
 - `space.hpp`: common `Space` and `SymmetrySpace` concepts.
@@ -41,10 +47,11 @@ the mathematical problem and is treated as a correctness bug.
 - `block_tensor_svd.hpp`: staged host block SVD with globally selected
   charge-labelled states and repeatable factor/null-space materialization.
 - `block_tensor_contract.hpp`: returning and fixed-output adjacent pairwise
-  sparse contraction over exact codomain/domain space values.
+  sparse contraction over exactly equal boundary spaces.
 - `symmetry.hpp`, `symmetryimpl.hpp`, `symmetryfactor.hpp`: symmetry
   declarations, implementations, and factor helpers.
 - `u1.hpp`: U(1) symmetry support.
+- `parity.hpp` provides the even and odd charges of ordinary bosonic parity.
 - `zn.hpp`: Z(N) symmetry support: the `ZN` value type and the cyclic factor,
   with integer and half-integer charges modulo N.
 - `block_space.hpp`: immutable coalesced block spaces and explicit
