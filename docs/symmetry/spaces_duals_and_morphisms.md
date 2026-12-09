@@ -12,9 +12,8 @@ This note defines how Uni20 represents the mathematical boundary of a
 symmetry-aware tensor. It refines the categorical model in
 [BlockTensor](block_tensor.md) and
 [Axis Labels, Contraction, and Braiding](axis_labels_and_braiding.md). The
-long-form companion paper,
-[Spaces, Duals, Morphisms, and BlockTensor](../latex/block-tensor-spaces-and-morphisms.tex),
-builds on the earlier planar-network design paper.
+mathematics is set out in the long-form reference,
+[The Mathematics of BlockTensor](../latex/block-tensor-mathematics.pdf).
 
 The central decisions are:
 

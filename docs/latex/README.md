@@ -3,17 +3,21 @@
 This directory stores long-form source documents and rendered artifacts that do
 not fit the ordinary Markdown reference set.
 
-- `planar-tensor-network-design.tex` establishes the ordered planar-network
-  model, explicit braiding, and interface invariants.
-- `block-tensor-spaces-and-morphisms.tex` refines that model for `BlockTensor`.
-  In particular, it replaces the earlier paper's `Space`/`CoSpace` spelling
-  with concrete `Space` models, generic `Dual<S>` object duality, and
-  independent `Domain`/`Codomain` morphism side.
+- `block-tensor-mathematics.tex` and `block-tensor-mathematics.pdf` are the
+  mathematical reference for `BlockTensor`. The paper defines sectors, spaces,
+  maps and blocks, the operations on maps and the rules they obey, three ways of
+  drawing diagrams, and the conventions for tensor-network objects. It is
+  current for the bosonic Abelian symmetries implemented today, and it outlines
+  the planned symmetry classes. It replaces the earlier papers
+  `planar-tensor-network-design` and `block-tensor-spaces-and-morphisms`.
 - `tensor_contraction.tex` and `tensor_contraction.pdf` preserve a November 2025
   background paper on the earlier contraction design.
 
-The paper is historical background. Its source paths, Tensor vocabulary, and
-kernel layering predate the current Tensor and operation-tag dispatcher. Use
+The contraction paper is historical background. Its source paths, Tensor
+vocabulary, and kernel layering predate the current Tensor and operation-tag
+dispatcher. Use
 [Tensor Operations](../tensor/operations.md),
 [Kernel Dispatch](../architecture/kernel_dispatch.md), and the
 [documentation index](../) for current contracts.
+
+Rebuild a PDF with `latexmk -pdf <name>.tex` and commit it with its source.
