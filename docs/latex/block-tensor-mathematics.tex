@@ -1767,45 +1767,52 @@ tensor's own cut or is fixed by the kind of tensor.  A and B are the two
 readings of Section~\ref{sec:statesoperators}.  The options need not exclude
 each other, because any two of them differ by one scalar for each block.
 
-\subsection{Prefactors and forms}
+\subsection{Prefactors and two kinds of storage}
 \label{sec:prefactors}
 
 Each option above fixes one scale for every tensor.  The plan under study for
-Uni20 instead separates the stored numbers of a block from its scale.  None
-of it is implemented: today every factor is one.
+Uni20 instead separates the stored numbers of a block from its scale, and
+lets the kind of storage decide the normalization.  None of it is
+implemented: today every factor is one.
 
 \begin{definition}[Prefactor]
 A block is stored as an array \(A_k\) and a scalar \(p_k\), its
-\emph{prefactor}.  The reference block of Section~\ref{sec:generalblocks} is
-\(t_k=p_k\,A_k\).
+\emph{prefactor}.  The block is \(p_k\,A_k\), in the normalization that
+belongs to the kind of storage.
 \end{definition}
 
-\begin{definition}[Form]
-A \emph{form} is a rule that gives a prefactor \(f(k)\) for every block key.
-A tensor is \emph{in the form} \(f\) when \(p_k=\lambda f(k)\) for all of its
-blocks, with one number \(\lambda\).
+\begin{definition}[Two kinds of storage]
 \begin{description}[nosep]
-  \item[Isometric form.]  \(f=1\).  The arrays are the reference blocks.
-  \item[Orthonormal form.]  \(f=1/\sqrt{d_c}\).  The arrays are the
-        orthonormal blocks.
-  \item[Isotopic form.]  \(f=D^{1/4}/\sqrt{d_c}\).
+  \item[Prefactor storage.]  Every block has a prefactor of its own.  The
+        normalization is isometric relative to the cut of the tensor, so
+        \(p_kA_k\) is the reference block of
+        Section~\ref{sec:generalblocks}.
+  \item[Orthonormal storage.]  The prefactor is fixed at one.  The arrays are
+        the amplitudes of the tensor as a state
+        (Section~\ref{sec:statesoperators}).  For each cut they are the
+        orthonormal blocks, up to a phase for each block.
 \end{description}
 \end{definition}
 
-A scale of Section~\ref{sec:normoptions} is now a form, and each tensor can be
-in a form of its own.  With unique fusion the three forms are the same.
+Orthonormal storage can be implemented as prefactor storage in which every
+prefactor is the constant one.  With unique fusion the two normalizations are
+the same.  The two kinds exist for different consumers.  A prefactor for each
+block makes many operations free, and it prevents a sum or an inner product
+over all the stored numbers at once, because the blocks no longer share one
+scale.  Orthonormal storage gives that up in exchange: all its blocks share
+one scale, by construction.
 
 \paragraph{Diagonal operations.}
 An operation is \emph{diagonal} when it takes each block to one block times a
-number.  It then changes keys and prefactors, and it does not touch an array.
-The following are diagonal.
+number.  On prefactor storage it changes keys and prefactors, and it does not
+touch an array.  The following are diagonal.
 \begin{itemize}[nosep]
   \item Multiplying a tensor by a number.
   \item The adjoint and the conjugate.  The conjugation of the array is
         deferred to the kernel that reads it.
-  \item A change of form.
-  \item A bend at the right end, without outer multiplicity
-        (Section~\ref{sec:twoends}).
+  \item A change of normalization.
+  \item A bend at the right end (Section~\ref{sec:twoends}).  With outer
+        multiplicity this needs suitable vertex bases, discussed below.
   \item For a symmetry with unique fusion, every bend, permutation and braid.
         The signs of fermions, the phases of a 3-cocycle and the braiding
         phases of Abelian anyons are all prefactors.
@@ -1814,10 +1821,9 @@ The following are diagonal.
 \paragraph{Operations that mix blocks.}
 An \(F\)-move is not diagonal.  It occurs in a bend at the left end of a
 tensor with more than three legs, and in a general permutation or braid when
-fusion is not unique.  With outer multiplicity a bend at the right end also
-mixes the blocks that differ in one vertex label.  A mixing operation is a
-sparse matrix over the block keys, so one scalar for each block cannot hold
-it.  It still needs no new dense kernel.
+fusion is not unique.  A mixing operation is a sparse matrix over the block
+keys, so one scalar for each block cannot hold it.  It still needs no new
+dense kernel.
 \begin{itemize}[nosep]
   \item When a contraction consumes the result, the matrix is multiplied into
         the coefficients of the contraction.  Each matrix product still has
@@ -1826,60 +1832,59 @@ it.  It still needs no new dense kernel.
         sum of scaled arrays of the same shape.
 \end{itemize}
 
-\paragraph{Contractions.}
+\paragraph{Contractions and mixed storage.}
 A contraction lowers to matrix products
 \(A^{C}_{k}\mathrel{+}=\alpha\,A^{L}_{k'}A^{R}_{k''}\), with
 \[
   \alpha \;=\; (\text{coefficient of the pattern for reference blocks})
-     \times\frac{p^{L}_{k'}\;p^{R}_{k''}}{p^{C}_{k}} .
+     \times\frac{p^{L}_{k'}\;p^{R}_{k''}}{p^{C}_{k}} ,
 \]
-The operands can be in any forms, and the result can be given any form, at no
-cost.  For a composition across the cut of two tensors in the isometric form,
-with the result in that form, \(\alpha=1\).  With all three in the
-orthonormal form, \(\alpha=1/\sqrt{d_c}\).
-
-\paragraph{Consumers that need a form.}
-Some operations cannot absorb an arbitrary prefactor for each block.
+where an operand in orthonormal storage counts with the prefactor
+\(1/\sqrt{d_c}\) and its phase.  The operands can be of either kind, and the
+result can be of either kind, at no cost.  In general an operation on tensors
+of different kinds works wherever it is defined.  The difference between
+their normalizations is one scalar for each block, and the operation applies
+it as a shift of the prefactor.
 
 \begin{center}
 \small
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.33\textwidth}
-                   >{\raggedright\arraybackslash}p{0.59\textwidth}@{}}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.24\textwidth}
+                   >{\raggedright\arraybackslash}p{0.33\textwidth}
+                   >{\raggedright\arraybackslash}p{0.33\textwidth}@{}}
 \toprule
-Operation & What it needs \\
+Operation & Prefactor storage & Orthonormal storage \\
 \midrule
-A contraction, lowered to matrix products & Nothing. \\
-A sum of two tensors, as one call on packed storage
-  & The two tensors in the same form. \\
-An inner product or a norm, as one call on packed storage
-  & Both tensors in the orthonormal form.  In the isometric form it is one
-    call for each coupled sector, with the weight \(d_c\).  With arbitrary
-    prefactors it is one call for each block. \\
-A decomposition of a sector matrix
-  & Prefactors of one size throughout the matrix.  A phase for each row or
-    each column is harmless: it passes to the factors as their prefactors. \\
-Reading or writing a coefficient & The form of the interface, below. \\
+Contraction & \(\alpha\) absorbs the prefactors & \(\alpha\) absorbs
+  \(1/\sqrt{d_c}\) \\
+Sum of two tensors & One call for each block, with a coefficient for each
+  & One call on packed storage \\
+Inner product, norm & One call for each block, with the weight
+  \(d_c\,\overline{p_k}\,p'_k\) & One call on packed storage \\
+Decomposition across the cut & The prefactors are applied while the sector
+  matrix is assembled
+  & One scalar \(1/\sqrt{d_c}\) for a whole sector matrix; the phases pass to
+    the factors \\
+Bend at the right end & New keys and prefactors & Nothing changes \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-\paragraph{The orthonormal form does not depend on the cut.}
+\paragraph{Orthonormal storage does not depend on the cut.}
 Figure~\ref{fig:spine} draws the two standard trees of a tensor as one tree
 with a spine.  A bend at the right end moves the cut along the spine and
-changes nothing else.
+changes nothing else.  The amplitudes of the tensor as a state refer to the
+tree, and not to the cut.
 
 \begin{proposition}[One set of arrays for every cut]
-Without outer multiplicity, the arrays of a tensor in the orthonormal form
-are the same for every cut that bends at the right end can reach.  The keys
-are regrouped into other sector matrices, and each block acquires a phase.
+The arrays and the keys of a tensor in orthonormal storage are the same for
+every cut that bends at the right end can reach.  The cut decides how the
+keys are grouped into sector matrices, and it decides the scalar that relates
+each array to the reference block for that cut.
 \end{proposition}
 
-This follows from the state form of Section~\ref{sec:statesoperators}.  The
-isometric form belongs to one cut.  After a bend to a cut with coupled sector
-\(c'\), arrays that were isometric for the coupled sector \(c\) have the
-prefactors \(\sqrt{d_c/d_{c'}}\).  In general, arrays that are isometric for
-a marked edge of the spine with sector \(e\) are the orthonormal arrays
-divided by \(\sqrt{d_e}\), up to phases.  Options A, B and D are three
+That scalar is \(1/\sqrt{d_c}\) and a phase.  In general, arrays that are
+isometric for a marked edge of the spine with sector \(e\) are the orthonormal
+arrays divided by \(\sqrt{d_e}\), up to phases.  Options A, B and D are three
 choices of the marked edge: the present cut; the empty cut beyond an end of
 the spine, where the sector is the unit; and an edge fixed by the kind of
 tensor.
@@ -1902,44 +1907,43 @@ tensor.
 \end{tikzpicture}
 \caption{The standard trees of a tensor \((a_1,a_2,a_3)\from(b_1,b_2)\),
 drawn as one tree.  The cut is the edge of the spine that carries the coupled
-sector \(c\).  A bend at the right end moves the cut to the next edge.  The
-orthonormal arrays belong to the tree, and not to the cut.}
+sector \(c\).  A bend at the right end moves the cut to the next edge.
+Orthonormal storage belongs to the tree, and not to the cut.}
 \label{fig:spine}
 \end{figure}
 
 One set of arrays therefore serves the left-canonical cut
 \((l,s)\from(r)\) of a site, its right-canonical cut
 \((l)\from(r,\dual{s})\), and the cut \((l,s_1)\from(r,\dual{s_2})\) across
-which a two-site tensor is decomposed.  For each cut the sector matrices are
-assembled from the stored arrays, with the one scalar \(1/\sqrt{d_c}\) for a
-whole matrix.  This was checked on dense SU(2) arrays: the inner product as
-one sum over the stored numbers, both canonical conditions of a site, and the
-singular values of a two-site tensor across the bent cut.
+which a two-site tensor is decomposed.  This was checked on dense SU(2)
+arrays: the inner product as one sum over the stored numbers, both canonical
+conditions of a site, and the singular values of a two-site tensor across the
+bent cut.
 
-\paragraph{Which form for which tensor.}
-The forms divide the tensors of an algorithm as follows.
+\paragraph{Which storage for which tensor.}
+The two kinds divide the tensors of an algorithm as follows.
 \begin{itemize}[nosep]
-  \item \emph{Operators and isometries} are in the isometric form.  The
-        identity is stored as ones.  The factors \(U\) and \(V\) of a
-        decomposition are stored as the factorization returns them, with
-        orthonormal columns, and the singular values are the Schmidt
-        coefficients.  These tensors are consumed by contractions and
-        decompositions, so they never need another form.
-  \item \emph{Vectors} are in the orthonormal form.  They are the tensors
-        that an iterative solver adds, scales and takes inner products of.
-        Each of those is one call on packed storage, and a Hermitian map is a
+  \item \emph{Operators and isometries} use prefactor storage.  The identity
+        is stored as ones.  The factors \(U\) and \(V\) of a decomposition
+        are stored as the factorization returns them, with orthonormal
+        columns, and the singular values are the Schmidt coefficients.  These
+        tensors are consumed by contractions and decompositions.
+  \item \emph{Vectors} use orthonormal storage.  They are the tensors that an
+        iterative solver adds, scales and takes inner products of.  Each of
+        those is one call on packed storage, and a Hermitian map is a
         Hermitian matrix on the stored numbers.
-  \item The matrix products between them reconcile the forms in \(\alpha\).
-        An effective operator applied to a vector reads operators in the
-        isometric form and writes its result in the orthonormal form.
+  \item The matrix products between them reconcile the two in \(\alpha\).
+        An effective operator applied to a vector reads operators in
+        prefactor storage and writes its result in orthonormal storage.
 \end{itemize}
-This is the sense in which the normalization can differ for states and for
+This is the sense in which the normalization differs for states and for
 operators.
 
 \begin{convention}[Interface, proposed]
-Numbers enter and leave a tensor in the isometric form relative to its own
-cut.  The identity has blocks that are identity matrices.  A local operator
-\(O:(P')\from(P,k)\) is given by its reduced matrix elements, defined by
+Numbers enter and leave a tensor in the isometric normalization relative to
+its own cut.  The identity has blocks that are identity matrices.  A local
+operator \(O:(P')\from(P,k)\) is given by its reduced matrix elements, defined
+by
 \[
   \langle j'm'|\,O^{k}_{q}\,|jm\rangle \;=\;
   \langle j'\|O^{k}\|j\rangle\;\langle j\,m;\,k\,q\,|\,j'\,m'\rangle .
@@ -1948,21 +1952,20 @@ cut.  The identity has blocks that are identity matrices.  A local operator
 
 This is the convention of MPToolkit, with the same coupling order and the
 same scale.  For example \(\langle j\|S\|j\rangle=\sqrt{j(j+1)}\) for the spin
-operator.  Another form is available at the boundary as one scalar for each
-block.  Constructing a tensor from numbers in some form sets its prefactors
-and copies nothing more.
+operator.  Another normalization is available at the boundary as one scalar
+for each block.  Constructing a tensor in prefactor storage from numbers in
+some normalization sets its prefactors and copies nothing more.
 
-\paragraph{Where the form is recorded.}
-The form can be a property of the \code{Storage} parameter of the tensor.  A
-storage policy fixes the record that is kept for each block, and different
-policies can serve different kinds of tensor and different forms.  When a
-policy fixes the form, the fast paths are chosen at compile time: two tensors
-with an orthonormal packed policy and equal layouts take the single-call
-reductions that exist today for packed storage on a device.  Otherwise the
-prefactors are compared, and a sum or an inner product that finds them
-unequal goes block by block.  A view carries its prefactors as numbers,
+\paragraph{The \code{Storage} parameter.}
+The kind of storage is selected by the \code{Storage} parameter of the
+tensor, so both kinds, and further ones, can exist side by side.  A storage
+policy fixes the record that is kept for each block.  The fast paths follow
+from the policy at compile time: two tensors in orthonormal packed storage
+with equal layouts take the single-call reductions that exist today for
+packed storage on a device.  A view carries its prefactors as numbers,
 computed when the view is formed.  A contraction already accepts operands of
-different storage policies, and the forms add one factor to \(\alpha\).
+different storage policies, and the normalizations add one factor to
+\(\alpha\).
 
 \paragraph{The type of a prefactor.}
 A prefactor is a number stored in the record of its block.  It is metadata on
@@ -1975,39 +1978,93 @@ each such factor into the arrays at every operation, and rounds in the
 element type each time.  An exact type, such as a sign times the square root
 of a rational number, is possible and is not required.
 
+\paragraph{Complex symbols.}
+Prefactors and coefficients are built from the symbols of the symmetry.  The
+element type of a tensor must therefore be able to hold the symbols that an
+operation applies.  A planar operation applies \(F\)-symbols, dimensions and
+indicators.  A permutation or a braid applies \(R\)-symbols as well.  The
+\(F\)-symbols of the Fibonacci and Ising models are real and their
+\(R\)-symbols are complex, so their planar operations work on real tensors,
+and a braid needs a complex tensor.  A symmetry whose \(F\)-symbols are
+complex needs complex tensors throughout.  In C++ this is a constraint on the
+element type, stated for each operation by the symmetry class.
+
 \paragraph{Outer multiplicity.}
 With outer multiplicity the keys carry vertex labels
 (Section~\ref{sec:generalblocks}).  The storage does not change: a block
 still has one scalar prefactor.  What changes is the class of some
 operations.  A bend at the right end, and an exchange of the two legs of one
 vertex, act on one vertex label by a unitary matrix.  In vertex bases that
-make this matrix diagonal, or a permutation with phases, the operation is
-still diagonal.  The symmetric and the antisymmetric vertex of \(A_4\) or of
-SU(3) are such bases: each bend and each exchange at that vertex is a sign.
-In other bases the operation mixes the blocks that differ in that label, and
-it is handled like an \(F\)-move.  A multiplicity-free symmetry has no labels
-and pays nothing for this.  Outer multiplicity must be supported.  If it
-turns out to need a record that a multiplicity-free symmetry does not, it can
-have a class of its own with its own storage policies.  That is acceptable,
-and less desirable than one mechanism for both.
+make this matrix a permutation with phases, the operation is still diagonal.
+In other bases it mixes the blocks that differ in that label, and it is
+handled like an \(F\)-move.  A multiplicity-free symmetry has no labels and
+pays nothing for this.
 
-\begin{remark}[What the plan settles, and what stays open]
-If the plan holds, the options are no longer exclusive.  The reference and
-the interface are option A.  Vectors are stored as option B.  Options C and D
-are forms in which a tensor can be read or written, and they need no code
-paths of their own.  No form makes a bend cheaper: a bend at the right end is
-diagonal in every form, and a bend at the left end mixes blocks in every
-form.  So the isotopic form gains nothing for two-dimensional algorithms
-beyond its formulas.  The following stay open.
+\begin{proposition}[Vertex bases for bends at the right end]
+The bases of the vertex spaces can be chosen so that every matrix
+\(B^{ab}_{c}\) of Section~\ref{sec:kappa} is a permutation matrix with phases.
+A bend at the right end then takes each block to one block times a number,
+with or without outer multiplicity.  The permutation is the identity, unless
+\(a=c\) and \(b\) is self-dual with \(\kappa_b=-1\).  In that case the vertex
+labels are exchanged in pairs.
+\end{proposition}
+
+\begin{proof}[Sketch]
+Let unitary matrices \(U\) and \(W\) change the bases of the spaces of
+\(X^{ab}_{c}\) and of \(X^{c\dual{b}}_{a}\).  Then \(B^{ab}_{c}\) becomes
+\(W^{\mathsf{T}}B^{ab}_{c}\,U\).  Bending the leg back gives the transpose:
+\(B^{c\dual{b}}_{a}=\kappa_b\,(B^{ab}_{c})^{\mathsf{T}}\) for a self-dual
+\(b\), and the same with a phase otherwise.  If the two spaces differ, choose
+\(W\) to make \(B^{ab}_{c}\) the identity; then \(B^{c\dual{b}}_{a}\) is a
+phase.  They are the same space only if \(a=c\) and \(b=\dual{b}\).  Then
+\(W=U\), and \(B^{ab}_{a}\) is symmetric for \(\kappa_b=1\) and antisymmetric
+for \(\kappa_b=-1\).  A symmetric unitary matrix has the form
+\(VV^{\mathsf{T}}\) with \(V\) unitary, and \(U=\overline{V}\) makes it the
+identity.  An antisymmetric unitary matrix is brought in the same way to a
+direct sum of blocks
+\(\bigl(\begin{smallmatrix}0&1\\-1&0\end{smallmatrix}\bigr)\).
+\end{proof}
+
+When the vertices are real, as for SU(2), \(A_4\) and SU(3), the bases can
+stay real, and the phases are then signs.  The signs cannot all be removed.
+With Clebsch--Gordan vertices SU(2) has \(B^{ab}_{c}=(-1)^{a+b-c}\), and at a
+vertex with \(a=c\) the sign \((-1)^{b}\) is the same in every real basis.
+It is the sign in the adjoint of a tensor operator of odd rank.  For \(A_4\)
+the antisymmetric and the symmetric vertex are such a basis, with
+\(B^{33}_{3}=\mathrm{diag}(-1,+1)\); in that basis the bend at the left end
+and the exchange are the same matrix.  The proposition was checked on these
+two examples.  It concerns bends at the right end.  Whether the bends at the
+left end and the exchanges at a vertex can be made diagonal in the same bases
+for every symmetry is not settled, and the plan does not depend on it.
+
+\begin{remark}[The positions of the plan, and what stays open]
+The plan takes the following positions.
+\begin{itemize}[nosep]
+  \item The reference and the interface are isometric relative to the cut,
+        which is option A.  The identity is stored as ones.
+  \item Vectors use orthonormal storage, which is option B.  It is a kind of
+        storage of its own, with the prefactor fixed at one.
+  \item An operation on tensors of different kinds works wherever it is
+        defined, with an implicit shift of the prefactors.
+  \item A prefactor is a stored floating-point number with a type of its own.
+  \item A symmetry with complex symbols forces complex tensors.
+  \item Outer multiplicity is to be supported, preferably by the same
+        mechanism.  If it needs a record that a multiplicity-free symmetry
+        does not, it can have a class of its own with its own storage
+        policies.  That is acceptable and less desirable.
+\end{itemize}
+Options C and D are then normalizations in which a tensor can be read or
+written, and they need no code paths of their own.  No normalization makes a
+bend cheaper: a bend at the right end is diagonal in all of them, and a bend
+at the left end mixes blocks in all of them.  So the isotopic scale gains
+nothing for two-dimensional algorithms beyond its formulas.
+
+Two questions stay open.
 \begin{enumerate}[nosep]
-  \item What a consumer does with a tensor in a form that it cannot use:
-        convert it with one scaling pass, or refuse.
-  \item The form of the result of each operation when the caller does not
-        choose one.
-  \item Whether every symmetry with outer multiplicity has vertex bases in
-        which a bend at the right end is diagonal.  The examples here do.
-  \item Symmetries with complex symbols.  Their prefactors are complex, so
-        their tensors must be complex.
+  \item The kind of storage of the result of each operation, when the caller
+        does not choose one.
+  \item How C++ states the constraint that complex symbols place on the
+        element type.
 \end{enumerate}
 \end{remark}
 
