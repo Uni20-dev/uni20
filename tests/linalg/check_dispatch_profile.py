@@ -14,9 +14,16 @@ probe = Path(sys.argv[1]).resolve()
 diagnostics, stacktrace = (arg == "1" for arg in sys.argv[2:])
 
 
-def run(mode=None, output=None, *args, stdout=subprocess.PIPE, expected=b"2\n"):
+def run(mode=None, output=None, *args, stdout=subprocess.PIPE, expected=b"2\n", columns=None, charset=None):
     env = os.environ.copy()
     env.pop("COLUMNS", None)  # Inspect complete signatures in redirected terminal reports.
+    # The checks parse rendered reports, so they need the default charset, glyphs and colours.
+    for name in ("UNI20_CHARSET", "UNI20_GLYPHS", "UNI20_COLOR"):
+        env.pop(name, None)
+    if columns is not None:
+        env["COLUMNS"] = str(columns)
+    if charset is not None:
+        env["UNI20_CHARSET"] = charset
     env.pop("UNI20_DISPATCH_PROFILE", None)
     env.pop("UNI20_DISPATCH_PROFILE_OUTPUT", None)
     if mode is not None:
@@ -41,6 +48,19 @@ def report_tables(path):
     return tables
 
 
+def check_aligned(text):
+    """Check that no cell of a terminal report runs into the next column."""
+    lines = text.splitlines()
+    rules = [i for i, line in enumerate(lines) if line.strip() and set(line) <= {"-", " "}]
+    assert rules, text
+    for n, rule in enumerate(rules):
+        spans = [(m.start(), m.end()) for m in re.finditer(r"-+", lines[rule])]
+        end = rules[n + 1] - 2 if n + 1 < len(rules) else len(lines)
+        for row in lines[rule + 1:end]:
+            for (_, stop), (start, _) in zip(spans, spans[1:]):
+                assert not row[stop:start].strip(), (row, lines[rule])
+
+
 def check_stack_definitions(events):
     seen = set()
     for event in events:
@@ -53,6 +73,22 @@ def check_stack_definitions(events):
             frames = event["stack"]
             assert frames and all(f.keys() == {"function", "file", "line"} for f in frames)
             seen.add(stack_id)
+
+
+def check_wrapping_columns(text, floor=10):
+    """Check that a column which wraps a value on a terminal keeps a usable width."""
+    lines = text.splitlines()
+    rules = [i for i, line in enumerate(lines) if line.strip() and set(line) <= {"-", " "}]
+    for n, rule in enumerate(rules):
+        spans = [(m.start(), m.end()) for m in re.finditer(r"-+", lines[rule])]
+        end = rules[n + 1] - 2 if n + 1 < len(rules) else len(lines)
+        for row in lines[rule + 1:end]:
+            # Only the leftmost continuation is located exactly; earlier cells hold no wide marker.
+            marker = row.find("\u27a1")
+            if marker < 0:
+                continue
+            start, stop = next(span for span in spans if span[0] <= marker < span[1])
+            assert stop - start >= floor, (row, lines[rule])
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -164,6 +200,30 @@ with tempfile.TemporaryDirectory() as directory:
                 assert "dispatch_diagnostics::detail::emit(" not in stack[0]["function"], stack[0]
         else:
             assert "stacks" not in tables, tables.keys()
+
+    # A streaming terminal report cannot widen rows it has written, so each text column starts as
+    # wide as its longest value. "outer -> leaf" is longer than the default column width.
+    for mode in (("counts", "caller", "stack") if stacktrace else ("counts",)):
+        terminal = Path(directory) / f"aligned-{mode}.txt"
+        assert not run(mode, f"terminal:{terminal}")
+        check_aligned(terminal.read_text())
+    # Within a terminal's width the columns that fit start at their longest value, and a column
+    # that does not, such as a long frame signature, wraps within its cells. The table must stay
+    # aligned and must not become vertical records.
+    for mode in (("counts", "caller", "stack") if stacktrace else ("counts",)):
+        report = run(mode, columns=120)
+        assert not any(line.startswith(("path:", "function:", "caller:")) for line in report.splitlines()), report
+        check_aligned(report)
+        check_wrapping_columns(report)
+        if mode == "stack":
+            assert "Kernel dispatch stacks" in report, report
+    # Text columns are measured as the destination renders them. Under UNI20_CHARSET=escape the
+    # label "é" prints as a six-cell escape, so its column must be at least that wide.
+    for columns in (None, 120):
+        report = run("counts", None, "--stack-labels", "a", "\u00e9", expected=b"", columns=columns,
+                     charset="escape")
+        assert "\\u00E9" in report, report
+        check_aligned(report)
 
     if stacktrace:
         # An invalid first event must leave the stack definition available to the next valid one.

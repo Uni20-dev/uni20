@@ -311,9 +311,12 @@ column_width share(std::size_t weight, std::size_t minimum)
                       .minimum = std::max<std::size_t>(minimum, 1)};
 }
 
-column_width fit(std::size_t minimum)
+column_width fit(std::size_t minimum, std::size_t natural)
 {
-  return column_width{.mode = column_width_mode::fit, .value = 1, .minimum = std::max<std::size_t>(minimum, 1)};
+  return column_width{.mode = column_width_mode::fit,
+                      .value = 1,
+                      .minimum = std::max<std::size_t>(minimum, 1),
+                      .natural = natural};
 }
 } // namespace width
 
@@ -534,6 +537,8 @@ void streaming_table::resolve_widths()
       {
         auto const heading_width = presentation::display_width(column.heading, policy_);
         widths_[i] = std::max({std::size_t{1}, column.width.minimum, heading_width});
+        // Nothing wraps without a width budget, so start at the natural width if one is given.
+        if (!table_width) widths_[i] = std::max(widths_[i], column.width.natural);
         fit_total += widths_[i];
         break;
       }
@@ -547,9 +552,28 @@ void streaming_table::resolve_widths()
     return;
   }
 
+  auto remaining = *table_width - separator_width - fixed_total - fit_total - share_minimum_total;
+
+  // Within the budget, fit columns with a natural width take slack before shared columns do, and
+  // share it max-min fairly. Taken smallest need first, a column that needs no more than an equal
+  // share of what is left starts at its natural width; the columns that need more divide the rest
+  // equally and wrap their long values.
+  std::vector<std::size_t> natural;
+  for (std::size_t i = 0; i != columns_.size(); ++i)
+    if (columns_[i].width.mode == column_width_mode::fit && columns_[i].width.natural > widths_[i])
+      natural.push_back(i);
+  auto const need = [&](std::size_t i) { return columns_[i].width.natural - widths_[i]; };
+  std::ranges::stable_sort(natural, {}, need);
+  for (std::size_t k = 0; k != natural.size(); ++k)
+  {
+    auto const i = natural[k];
+    auto const extra = std::min(need(i), remaining / (natural.size() - k));
+    widths_[i] += extra;
+    remaining -= extra;
+  }
+
   if (share_weight_total == 0) return;
 
-  auto remaining = *table_width - separator_width - fixed_total - fit_total - share_minimum_total;
   std::size_t distributed = 0;
   std::size_t last_share = columns_.size();
   for (std::size_t i = 0; i != columns_.size(); ++i)
