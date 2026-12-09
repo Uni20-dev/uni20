@@ -7,8 +7,11 @@ not fit the ordinary Markdown reference set.
   mathematical reference for `BlockTensor`. The paper defines sectors, spaces,
   maps and blocks, the operations on maps and the rules they obey, three ways of
   drawing diagrams, and the conventions for tensor-network objects. It is
-  current for the bosonic Abelian symmetries implemented today, and it outlines
-  the planned symmetry classes. It replaces the earlier papers
+  current for the bosonic Abelian symmetries implemented today. For the planned
+  symmetry classes it defines the fusion and braiding data, works through
+  examples, and compares the options for block storage and normalization; that
+  part is proposed, and the general operation coefficients are still planned.
+  It replaces the earlier papers
   `planar-tensor-network-design` and `block-tensor-spaces-and-morphisms`.
 - `tensor_contraction.tex` and `tensor_contraction.pdf` preserve a November 2025
   background paper on the earlier contraction design.

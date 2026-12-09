@@ -70,8 +70,11 @@ It defines a \code{BlockTensor} as a map between ordered tensor products of
 spaces, and it defines what each operation does to such a map.  The algebra is
 the definition.  A diagram is a rendering of the algebra, and three renderings
 are described.  This version is complete for the symmetries that Uni20
-implements today, which are bosonic and Abelian.  The parts on non-Abelian,
-fermionic and braided symmetries are outlined and marked as planned.
+implements today, which are bosonic and Abelian.  For non-Abelian, fermionic
+and braided symmetries it defines the data, works through examples, and
+compares the options for storing and normalizing their tensors.  That
+material is proposed.  The general coefficients of the operations are still
+planned.
 \end{abstract}
 
 \tableofcontents
@@ -117,8 +120,8 @@ two legs has coefficient one.
 Parts~\ref{part:foundations}, \ref{part:operations} and
 \ref{part:networks} state each definition for a general symmetry when that
 costs nothing, and give the coefficients for the bosonic Abelian case.  The
-general coefficients need the data introduced in
-Part~\ref{part:classes}, which is planned.
+general coefficients need the data defined in Part~\ref{part:classes}.  They
+are planned.
 
 \subsection{How the parts are organised}
 
@@ -128,7 +131,7 @@ Part~\ref{part:classes}, which is planned.
 Part & Content & Standing \\
 \midrule
 \ref{part:foundations} & Sectors, spaces, maps and blocks & Normative \\
-\ref{part:classes} & Symmetry classes and their data & Planned; outline only \\
+\ref{part:classes} & Symmetry classes and their data & Proposed; normalization open \\
 \ref{part:operations} & Operations on maps & Normative for bosonic Abelian \\
 \ref{part:diagrams} & Three diagram renderings & Informative \\
 \ref{part:networks} & Conventions for tensor-network objects & Normative \\
@@ -214,6 +217,7 @@ sector.
 \section{Sectors and spaces}
 
 \subsection{Sectors}
+\label{sec:sectors}
 
 A symmetry supplies a set of \emph{sectors}.  For a group symmetry the sectors
 are the irreducible representations.  Part~\ref{part:classes} extends the
@@ -232,9 +236,10 @@ vocabulary to fermions and anyons.  The following data is used throughout.
 
 \begin{definition}[Abelian symmetry]
 A symmetry is \emph{Abelian} when every product \(a\otimes b\) is a single
-sector.  The sectors then form an Abelian group.  This document writes that
-group additively: the fusion of \(a\) and \(b\) is \(a+b\), the unit is \(0\),
-and \(\dual{a}=-a\).  Every quantum dimension is one.
+sector and \(a\otimes b=b\otimes a\).  The sectors then form an Abelian
+group.  This document writes that group additively: the fusion of \(a\) and
+\(b\) is \(a+b\), the unit is \(0\), and \(\dual{a}=-a\).  Every quantum
+dimension is one.
 \end{definition}
 
 \subsection{The symmetries implemented today}
@@ -417,7 +422,7 @@ decomposition act on sector matrices
 For a non-Abelian symmetry a key also carries a \emph{coupling descriptor},
 which names a basis vector of
 \(\Hom(b_1\otimes\cdots\otimes b_n,\,a_1\otimes\cdots\otimes a_m)\).  The
-descriptor is empty today.  Part~\ref{part:classes} defines it.
+descriptor is empty today.  Section~\ref{sec:generalblocks} defines it.
 \end{remark}
 
 % ===========================================================================
@@ -425,80 +430,1365 @@ descriptor is empty today.  Part~\ref{part:classes} defines it.
 \label{part:classes}
 % ===========================================================================
 
-\status{planned; this part is an outline}
+\status{proposed; nothing in this part is implemented yet.  The definitions
+follow TensorKit}
 
-\section{Outline of the symmetry classes}
+\section{The data of a symmetry}
+\label{sec:data}
 
-A symmetry class is described by independent capabilities.  It is not one
-ladder from Abelian to non-Abelian (\issue{346}).
+Section~\ref{sec:sectors} listed the sectors, the unit, the duals, the fusion
+multiplicities \(N_{ab}^{c}\) and the quantum dimensions \(d_a\).  A general
+symmetry has more data.  This section defines it, following
+TensorKit~\cite{TensorKit}; Kitaev~\cite{Kitaev} gives the theory.  The
+symmetries considered are \emph{unitary}: every map has an adjoint, and
+\(\langle s,t\rangle=\tr(s^{\dagger}\circ t)\) is a positive inner product.
+Symmetries without a positive inner product, such as the Yang--Lee model, are
+not treated.
 
+\subsection{Vertices}
+\label{sec:vertices}
+
+For sectors \(a\), \(b\) and \(c\), the maps \((a,b)\from(c)\) form a vector
+space of dimension \(N_{ab}^{c}\).
+
+\begin{definition}[Vertices]
+A choice of basis
+\[
+  X^{ab}_{c,\mu}:(a,b)\from(c),\qquad \mu=1,\ldots,N_{ab}^{c},
+\]
+for every triple of sectors gives the \emph{splitting vertices}.  Their
+adjoints \((X^{ab}_{c,\mu})^{\dagger}:(c)\from(a,b)\) are the \emph{fusion
+vertices}.  The index \(\mu\) is the \emph{vertex label}.  It is needed only
+when \(N_{ab}^{c}>1\), which is called \emph{outer multiplicity}.
+\end{definition}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \begin{scope}
+    \draw[leg] (0,1.2) node[lbl,above]{\(c\)} -- (0,0);
+    \draw[leg] (0,0) -- (-0.7,-1.2) node[lbl,below]{\(a\)};
+    \draw[leg] (0,0) -- (0.7,-1.2) node[lbl,below]{\(b\)};
+    \fill (0,0) circle[radius=1.6pt] node[lbl,right=2pt]{\(\mu\)};
+    \node[note] at (0,-2.1) {\(X^{ab}_{c,\mu}:(a,b)\from(c)\)};
+  \end{scope}
+  \begin{scope}[xshift=5.5cm]
+    \draw[leg] (-0.7,1.2) node[lbl,above]{\(a\)} -- (0,0);
+    \draw[leg] (0.7,1.2) node[lbl,above]{\(b\)} -- (0,0);
+    \draw[leg] (0,0) -- (0,-1.2) node[lbl,below]{\(c\)};
+    \fill (0,0) circle[radius=1.6pt] node[lbl,right=2pt]{\(\mu\)};
+    \node[note] at (0,-2.1) {\((X^{ab}_{c,\mu})^{\dagger}:(c)\from(a,b)\)};
+  \end{scope}
+\end{tikzpicture}
+\caption{A splitting vertex and a fusion vertex, in the vertical rendering.}
+\label{fig:vertex}
+\end{figure}
+
+\begin{convention}[Reference normalization]
+In this part the vertices are isometric and complete:
+\[
+  (X^{ab}_{c,\mu})^{\dagger}\circ X^{ab}_{c',\mu'}
+     \;=\;\delta_{cc'}\,\delta_{\mu\mu'}\,\id_c,
+  \qquad
+  \sum_{c,\mu}X^{ab}_{c,\mu}\circ(X^{ab}_{c,\mu})^{\dagger}\;=\;\id_{a\otimes b}.
+\]
+A vertex with the unit as one of its outputs is an identity map.
+Section~\ref{sec:normalization} compares this normalization with others.
+\end{convention}
+
+For a group, a vertex is the array of Clebsch--Gordan coefficients,
+\(X^{ab}_{c}[m_a,m_b;m_c]=\langle a\,m_a;b\,m_b\,|\,c\,m_c\rangle\).
+
+The fusion multiplicities satisfy \(N_{a\unit}^{b}=N_{\unit a}^{b}=\delta_{ab}\)
+and \(N_{ab}^{\unit}=\delta_{b,\dual{a}}\), and they are associative:
+\(\sum_e N_{ab}^{e}N_{ec}^{d}=\sum_f N_{bc}^{f}N_{af}^{d}\).  The quantum
+dimension is the trace of the identity, \(d_a=\tr(\id_a)\).  It obeys
+\(d_ad_b=\sum_c N_{ab}^{c}d_c\) and \(d_{\dual{a}}=d_a\ge 1\).
+
+\subsection{The associator}
+\label{sec:fsymbols}
+
+A sector \(d\) can be split into \(a\otimes b\otimes c\) in two ways:
+\begin{align*}
+  X^{abc}_{d,(e\mu\nu)} &\;=\; (X^{ab}_{e,\mu}\otimes\id_c)\circ X^{ec}_{d,\nu},\\
+  \tilde{X}^{abc}_{d,(f\kappa\lambda)} &\;=\;
+      (\id_a\otimes X^{bc}_{f,\kappa})\circ X^{af}_{d,\lambda}.
+\end{align*}
+Each family is a basis of the maps \((a,b,c)\from(d)\).
+
+\begin{definition}[\(F\)-symbols]
+The \(F\)-symbols are the entries of the change of basis,
+\[
+  X^{abc}_{d,(e\mu\nu)} \;=\; \sum_{f,\kappa,\lambda}
+     \bigl[F^{abc}_{d}\bigr]^{(f\kappa\lambda)}_{(e\mu\nu)}\;
+     \tilde{X}^{abc}_{d,(f\kappa\lambda)} .
+\]
+\end{definition}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \begin{scope}
+    \draw[leg] (0.5,1.6) node[lbl,above]{\(d\)} -- (0.5,0.7);
+    \draw[leg] (0.5,0.7) -- node[lbl,left,pos=0.4]{\(e\)} (-0.2,-0.3);
+    \draw[leg] (0.5,0.7) -- (1.5,-1.3) node[lbl,below]{\(c\)};
+    \draw[leg] (-0.2,-0.3) -- (-0.9,-1.3) node[lbl,below]{\(a\)};
+    \draw[leg] (-0.2,-0.3) -- (0.5,-1.3) node[lbl,below]{\(b\)};
+    \fill (0.5,0.7) circle[radius=1.6pt] node[lbl,right=2pt]{\(\nu\)};
+    \fill (-0.2,-0.3) circle[radius=1.6pt] node[lbl,left=2pt]{\(\mu\)};
+  \end{scope}
+  \node at (3.6,0.1) {\(=\;\displaystyle\sum_{f,\kappa,\lambda}
+     \bigl[F^{abc}_{d}\bigr]^{(f\kappa\lambda)}_{(e\mu\nu)}\)};
+  \begin{scope}[xshift=6.6cm]
+    \draw[leg] (0.1,1.6) node[lbl,above]{\(d\)} -- (0.1,0.7);
+    \draw[leg] (0.1,0.7) -- node[lbl,right,pos=0.4]{\(f\)} (0.8,-0.3);
+    \draw[leg] (0.1,0.7) -- (-0.9,-1.3) node[lbl,below]{\(a\)};
+    \draw[leg] (0.8,-0.3) -- (0.1,-1.3) node[lbl,below]{\(b\)};
+    \draw[leg] (0.8,-0.3) -- (1.5,-1.3) node[lbl,below]{\(c\)};
+    \fill (0.1,0.7) circle[radius=1.6pt] node[lbl,left=2pt]{\(\lambda\)};
+    \fill (0.8,-0.3) circle[radius=1.6pt] node[lbl,right=2pt]{\(\kappa\)};
+  \end{scope}
+\end{tikzpicture}
+\caption{The \(F\)-move.  Both trees split \(d\) into \(a\), \(b\) and \(c\).}
+\label{fig:fmove}
+\end{figure}
+
+For fixed \(a\), \(b\), \(c\) and \(d\), \(F^{abc}_{d}\) is a unitary matrix.
+It is trivial when one of \(a\), \(b\), \(c\) is the unit.  The \(F\)-symbols
+obey the \emph{pentagon equation}.  Without vertex labels it reads
+\[
+  \bigl[F^{fcd}_{e}\bigr]^{h}_{g}\bigl[F^{abh}_{e}\bigr]^{i}_{f}
+  \;=\;\sum_{j}\bigl[F^{abc}_{g}\bigr]^{j}_{f}\bigl[F^{ajd}_{e}\bigr]^{i}_{g}
+        \bigl[F^{bcd}_{i}\bigr]^{h}_{j} .
+\]
+For a group, an \(F\)-move is a recoupling, and the \(F\)-symbols are the
+\(6j\) symbols up to a normalization (Section~\ref{sec:su2}).
+
+\begin{definition}[Trivial associator]
+The associator is \emph{trivial} when the vertices can be chosen so that every
+allowed \(F\)-symbol is one.
+\end{definition}
+
+\subsection{Duals and bends}
+\label{sec:kappa}
+
+\begin{definition}[Frobenius--Schur indicator]
+The single entry of \(F^{a\dual{a}a}_{a}\) between unit sectors is
+\[
+  \bigl[F^{a\dual{a}a}_{a}\bigr]^{\unit}_{\unit} \;=\; \frac{\kappa_a}{d_a},
+\]
+with \(\kappa_a\) a phase.  When \(a=\dual{a}\), \(\kappa_a=\pm 1\) does not
+depend on the choice of vertices.  It is the \emph{Frobenius--Schur
+indicator}.
+\end{definition}
+
+For a group, \(\kappa_a=+1\) for a real representation and \(\kappa_a=-1\) for
+a quaternionic one, such as a half-integer spin.
+
+Bending one leg of a vertex (Section~\ref{sec:bends}) gives a multiple of
+another vertex.  With outer multiplicity it gives a combination of the
+vertices for the same sectors.
+Bending the second output of \(X^{ab}_{c,\mu}\) to the input side gives a map
+\((a)\from(c,\dual{b})\):
+\[
+  \text{bend}\bigl(X^{ab}_{c,\mu}\bigr)\;=\;
+  \sqrt{\frac{d_c}{d_a}}\;\sum_{\nu}\bigl[B^{ab}_{c}\bigr]^{\nu}_{\mu}\,
+  (X^{c\dual{b}}_{a,\nu})^{\dagger},
+  \qquad
+  \bigl[B^{ab}_{c}\bigr]^{\nu}_{\mu}
+   =\sqrt{\frac{d_ad_b}{d_c}}\,\bigl[F^{ab\dual{b}}_{a}\bigr]^{\unit}_{(c\mu\nu)} .
+\]
+The matrix \(B^{ab}_{c}\) is unitary.  The bent leg is the dual of \(b\), and
+it is read as the sector \(\dual{b}\) through a fixed isomorphism
+(Section~\ref{sec:dualleg}).  Bending the first output to the left is
+similar, with a unitary matrix \(A^{ab}_{c}\) that is built from
+\(F^{\dual{a}ab}_{b}\) and \(\kappa_{\dual{a}}\), and the factor
+\(\sqrt{d_c/d_b}\).
+
+\begin{remark}
+The factor \(\sqrt{d_c/d_a}\) follows from norms.  A bend preserves
+\(\tr(t^{\dagger}\circ t)\).  An isometric vertex \(X^{ab}_{c}\) has
+\(\tr(X^{\dagger}\circ X)=d_c\), and the fusion vertex on the right has
+\(d_a\).  In the reference normalization a bend therefore changes the stored
+numbers whenever \(d_a\ne d_c\).
+\end{remark}
+
+\subsection{Braiding}
+\label{sec:rsymbols}
+
+A braiding is a family of invertible maps
+\(\tau_{a,b}:(b,a)\from(a,b)\) that exchange two neighbouring legs,
+compatible with fusion.  It can exist only if \(N_{ab}^{c}=N_{ba}^{c}\).
+
+\begin{definition}[\(R\)-symbols]
+\[
+  \tau_{a,b}\circ X^{ab}_{c,\mu} \;=\;
+  \sum_{\nu}\bigl[R^{ab}_{c}\bigr]^{\nu}_{\mu}\,X^{ba}_{c,\nu} .
+\]
+\end{definition}
+
+Each \(R^{ab}_{c}\) is a unitary matrix, and a phase when there is no outer
+multiplicity.  The \(R\)-symbols obey the \emph{hexagon equations}.  Without
+vertex labels the first one reads
+\[
+  R^{ca}_{e}\,\bigl[F^{acb}_{d}\bigr]^{f}_{e}\,R^{cb}_{f}
+  \;=\;\sum_{g}\bigl[F^{cab}_{d}\bigr]^{g}_{e}\,R^{cg}_{d}\,
+        \bigl[F^{abc}_{d}\bigr]^{f}_{g},
+\]
+and the second is the same with every \(R^{xy}_{z}\) replaced by
+\(\overline{R^{yx}_{z}}\).
+
+\begin{definition}[Twist]
+The \emph{twist} of a sector is the phase
+\(\theta_a=\sum_{b,\mu}\frac{d_b}{d_a}\bigl[R^{aa}_{b}\bigr]^{\mu}_{\mu}\).
+\end{definition}
+
+Exchanging two legs twice is governed by the twists:
+\(R^{ba}_{c}R^{ab}_{c}=\theta_c/(\theta_a\theta_b)\).  For a self-dual sector,
+\(\theta_a\kappa_aR^{aa}_{\unit}=1\).
+
+\begin{definition}[Symmetric braiding]
+A braiding is \emph{symmetric} when
+\(\tau_{b,a}\circ\tau_{a,b}=\id\) for all sectors, that is when
+\(\theta_c=\theta_a\theta_b\) whenever \(N_{ab}^{c}>0\).  Then every twist is
+\(\pm 1\).  A symmetric braiding is \emph{bosonic} when every twist is \(+1\)
+and \emph{fermionic} otherwise.
+\end{definition}
+
+\subsection{The freedom in the vertices}
+\label{sec:gauge}
+
+The vertices are a choice.  Any unitary change of basis
+\(X^{ab}_{c,\mu}\mapsto\sum_\nu[u^{ab}_{c}]^{\nu}_{\mu}X^{ab}_{c,\nu}\) gives
+another valid set, with different \(F\)- and \(R\)-symbols.  Without outer
+multiplicity each \(u^{ab}_{c}\) is a phase.  The quantities \(N_{ab}^{c}\),
+\(d_a\), \(\theta_a\), and \(\kappa_a\) for self-dual \(a\), do not change.
+
+The stored numbers of a tensor depend on the vertices.  A symmetry in Uni20
+therefore fixes its vertices once, as part of its definition, together with
+the \(F\)- and \(R\)-symbols that belong to them.  For a group this is a
+phase convention for the Clebsch--Gordan coefficients.
+
+\section{Capabilities}
+\label{sec:capabilities}
+
+The data of Section~\ref{sec:data} varies along independent directions.  A
+symmetry is not placed on one ladder from Abelian to non-Abelian
+(\issue{346}).
+
+\begin{definition}[Fusion styles]
+A symmetry has one of three fusion styles.
 \begin{description}[nosep]
-  \item[Fusion.]  Unique, as for an Abelian group; multiplicity-free, as for
-        SU(2); or with outer multiplicity, \(N_{ab}^{c}>1\).
-  \item[Associator.]  Trivial, or given by \(F\)-symbols.
-  \item[Braiding.]  None, so that only planar operations exist; symmetric and
-        bosonic; symmetric and fermionic; or general.
-  \item[Pivotal and dagger data.]  Quantum dimensions \(d_a\),
-        Frobenius--Schur indicators \(\kappa_a\) and twists \(\theta_a\).
+  \item[Unique.]  Every product \(a\otimes b\) is one sector.  All \(d_a=1\).
+  \item[Multiplicity-free.]  A product can contain several sectors, each at
+        most once: \(N_{ab}^{c}\le 1\).
+  \item[Generic.]  Some \(N_{ab}^{c}>1\).
 \end{description}
+\end{definition}
 
-Two facts make the order of the legs part of a tensor in these classes.
-For a non-Abelian symmetry, a basis for a tensor with several legs depends on
-the order in which the legs are fused.  The bases
-\(((a\otimes b)\otimes c)\to d\) and \((a\otimes(b\otimes c))\to d\) differ,
-and an \(F\)-move relates them.  For a symmetry with a braiding, exchanging
-two legs applies an \(R\)-move, \(R_{a,b}:a\otimes b\to b\otimes a\), which
-for fermions is a sign.  Neither is a change of labels.
+\begin{definition}[Braiding styles]
+A symmetry has one of four braiding styles.
+\begin{description}[nosep]
+  \item[None.]  No braiding is given.  Only planar operations exist.
+  \item[Bosonic.]  Symmetric, with every twist \(+1\).
+  \item[Fermionic.]  Symmetric, with some twist \(-1\).
+  \item[General.]  Not symmetric.  A crossing has two forms, one the inverse
+        of the other.
+\end{description}
+\end{definition}
 
-The part will give one worked data card for each example below: its sectors,
-fusion rules and symbols, the blocks of a three-leg and a four-leg tensor, and
-what each operation costs.
+These are the fusion and braiding styles of TensorKit~\cite{TensorKit}.  Two
+further properties are consequences, and do not change the kind of data that
+is stored.
+
+\begin{itemize}[nosep]
+  \item \emph{A trivial associator.}  The recoupling factors are all one, so
+        they can be skipped.  The blocks are the same either way.
+  \item \emph{Integer dimensions.}  Every symmetry with a symmetric braiding
+        has them (Section~\ref{sec:overlap}).
+\end{itemize}
 
 \begin{center}
 \small
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.19\textwidth}
-                   >{\raggedright\arraybackslash}p{0.15\textwidth}
-                   >{\raggedright\arraybackslash}p{0.12\textwidth}
-                   >{\raggedright\arraybackslash}p{0.13\textwidth}
-                   >{\raggedright\arraybackslash}p{0.27\textwidth}@{}}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.26\textwidth}
+                   >{\raggedright\arraybackslash}p{0.44\textwidth}@{}}
 \toprule
-Example & Fusion & Associator & Braiding & Why it is included \\
+Style & What a block key carries & What a recoupling does \\
 \midrule
-No symmetry & Trivial & Trivial & Bosonic & The baseline \\
-U(1), \(\mathbb{Z}_N\) & Unique & Trivial & Bosonic & Implemented today \\
-Parity and fermion parity & Unique & Trivial & Bosonic, fermionic
-  & The same fusion with a different exchange rule and twist \\
-\(\mathbb{Z}_N\) with a 3-cocycle & Unique & Nontrivial & General, or none
-  & Abelian fusion does not make \(F\) trivial; the smallest case with no
-    braiding is twisted \(\mathbb{Z}_3\) \\
-SU(2) & Multiplicity-free & \(6j\) symbols & Bosonic
-  & The first non-Abelian scope (\issue{352}) \\
-\(A_4\) & Outer multiplicity & Matrix-valued & Bosonic
-  & \(3\otimes 3=1\oplus 1'\oplus 1''\oplus 3\oplus 3\) \\
-Fibonacci, Ising, SU(2)\(_k\) & Multiplicity-free & Nontrivial & General
-  & Quantum dimensions that are not integers \\
-SU(3)\(_3\) & Outer multiplicity & Matrix-valued & General
-  & \(8\otimes 8=1\oplus 10\oplus\dual{10}\oplus 8\oplus 8\) with braiding \\
+Unique fusion & One sector for each leg
+  & Multiplies a block by a phase; by one if the associator is trivial \\
+Multiplicity-free & The coupled sector and the internal sectors of two trees
+  & Mixes the blocks that differ in those sectors \\
+Generic & Also a vertex label for each vertex
+  & Mixes the blocks that differ in sectors or labels \\
+\midrule
+No braiding & & Only planar operations exist \\
+Bosonic & & \code{permute}; \(R\)-symbols can be chosen as \(\pm 1\) \\
+Fermionic & & \code{permute}, with signs; a trace across a crossing carries
+  a twist \\
+General & & \code{braid}, which says which strand is in front \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-Two further sections will lay out options where no single answer is settled.
+\begin{convention}[Products]
+A sector of a product symmetry is a tuple of sectors of the factors.  Fusion
+multiplicities, quantum dimensions, \(F\)-symbols and \(R\)-symbols multiply
+across the factors.  The styles combine as follows.
+\begin{itemize}[nosep]
+  \item The fusion of the product is generic if any factor is generic.  It is
+        unique only if every factor is unique.
+  \item The product has no braiding if any factor has none.  Otherwise it is
+        general if any factor is general, else fermionic if any factor is
+        fermionic, else bosonic.
+\end{itemize}
+\end{convention}
+
+\begin{remark}[Symmetries with no braiding]
+A symmetry with no braiding is a complete symmetry for a one-dimensional
+problem.  Every planar operation of Section~\ref{sec:planar} exists for it,
+and an algorithm on a chain that never crosses legs needs nothing else.  Uni20
+already separates the planar operations from \code{permute}, so this style
+costs nothing beyond refusing \code{permute} and \code{braid}.  TensorKit has
+the same style, with a planar index notation
+(Appendix~\ref{app:dictionaries}).  A symmetry that has a braiding can also
+be used with this style, when its braiding is not wanted.
+\end{remark}
+
+\begin{remark}[Proposal for \issue{346} and \issue{347}]
+The two issues ask how a symmetry states what it is, and how a tensor type
+refuses a symmetry that it cannot represent.
+\begin{enumerate}[nosep]
+  \item \emph{Capabilities.}  A symmetry \emph{supplies} a fusion style and
+        a braiding style.  The data of Section~\ref{sec:data} is a function
+        of sectors that the symmetry provides.  A tensor holds none of it.
+  \item \emph{Factors and products.}  Each factor declares its two styles.
+        A product combines them by the rule above.
+  \item \emph{Requirements.}  A tensor type \emph{requires} data.  Its block
+        keys must be able to hold the coupling data of the symmetry, and each
+        operation needs certain symbols: the planar operations need \(N\),
+        \(F\), \(d\) and \(\kappa\), which every symmetry supplies;
+        \code{permute} needs a symmetric braiding; \code{braid} needs a
+        braiding.
+  \item \emph{Admission.}  A symmetry is admitted when it supplies what the
+        tensor type requires.  The tensor type of today requires unique
+        fusion, a trivial associator and a bosonic braiding.  It must refuse
+        any other symmetry with an error that names what is missing.  It must
+        never treat a fermionic or a braided symmetry as bosonic.
+  \item \emph{When the check runs.}  A symmetry value is built at run time.
+        If the class of a tensor is part of its type, an operation that the
+        class lacks does not exist for that type, and the check that a
+        symmetry value fits the class runs when a space or a tensor is
+        constructed.  How this is spelled in C++ is left to \issue{346}.
+  \item \emph{Labels.}  The canonical form of a sector label never changes
+        the styles of a symmetry.
+\end{enumerate}
+\end{remark}
+
+\section{Worked examples}
+\label{sec:examples}
+
+Each example lists its sectors and data, then says what the blocks of a
+tensor look like and what the operations cost.  The data of the Fibonacci,
+Ising and twisted \(\mathbb{Z}_N\) examples was checked numerically against
+the pentagon and hexagon equations, and the SU(2) formulas against explicit
+Clebsch--Gordan coefficients.
+
+\subsection{No symmetry}
+
+There is one sector, the unit.  Every space is a multiple of it, which is a
+\code{DenseSpace}.  A tensor has one block, and every operation is an
+operation on that array.  The braiding is bosonic: exchanging legs is a
+permutation of axes.
+
+\subsection{U(1) and \texorpdfstring{\(\mathbb{Z}_N\)}{Z\_N}}
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Sectors & Charges \(q\); fusion \(q_1+q_2\); dual \(-q\) \\
+Dimensions & \(d_q=1\) \\
+Symbols & \(F=1\), \(R=1\), \(\theta=1\), \(\kappa=1\) \\
+Style & Unique fusion, trivial associator, bosonic \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+This is the class implemented today.  A tensor \((l,s)\from(r)\) has one
+block for each triple of charges with \(q_l+q_s=q_r\).  A tensor
+\((\alpha,s')\from(s,\beta)\) has one block for each quadruple with
+\(q_\alpha+q_{s'}=q_s+q_\beta\).  Every operation acts block by block with
+coefficient one.
+
+Uni20 lets a \code{Z(N)} factor carry half-integer charges, which makes
+\(2N\) sectors with the fusion of \(\mathbb{Z}_{2N}\).  On a half-integer
+sector the generator, applied \(N\) times, is \(-1\).  Such sectors occur for
+half-integer spins.
+
+\subsection{Parity and fermion parity}
+\label{sec:fermions}
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & Parity & Fermion parity \\
+\midrule
+Sectors & even, odd & even, odd \\
+Fusion & odd \(\otimes\) odd \(=\) even & odd \(\otimes\) odd \(=\) even \\
+\(F\), \(d\), \(\kappa\) & \(1\) & \(1\) \\
+\(R\) for two odd sectors & \(+1\) & \(-1\) \\
+\(\theta\) of the odd sector & \(+1\) & \(-1\) \\
+Style & Bosonic & Fermionic \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The two have the same sectors, the same fusion and the same blocks.  They
+differ only where legs cross.
+\begin{itemize}[nosep]
+  \item Every planar operation is the same for both, with no signs.
+  \item \code{permute} multiplies a block by \(-1\) for every crossing of two
+        odd legs.
+  \item A trace whose loop crosses itself carries the twist.  For fermion
+        parity it is the supertrace.  The planar trace is the ordinary trace.
+\end{itemize}
+The quantum dimensions are positive, so that the inner product is positive.
+Fermion number is the product of U(1) with fermion parity, restricted to the
+sectors whose parity is the charge modulo two.
+
+\subsection{\texorpdfstring{\(\mathbb{Z}_N\)}{Z\_N} with a 3-cocycle}
+\label{sec:cocycle}
+
+Abelian fusion does not make the associator trivial.  For the sectors
+\(a\in\{0,\ldots,N-1\}\) with fusion by addition modulo \(N\), every
+associator is equivalent to one of
+\[
+  F^{abc}_{a+b+c} \;=\;
+  \exp\!\Bigl(\frac{2\pi i\,p}{N^2}\;a\,\bigl(b+c-[b+c]_N\bigr)\Bigr),
+  \qquad p=0,\ldots,N-1,
+\]
+where \([x]_N\) is \(x\) reduced modulo \(N\).  A braiding exists only for
+\(p=0\) and for \(2p=N\).
+
+\begin{center}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Example & Associator & Braidings & Data for the sector \(1\) \\
+\midrule
+Semion: \(N=2\), \(p=1\) & \(F^{111}_{1}=-1\) & Two, both general
+  & \(\kappa_1=-1\); \(R^{11}_{0}=\theta_1=\pm i\) \\
+\(N=3\), \(p=1\) & Nontrivial & None~\cite{Bonderson} & \\
+\(N=4\), \(p=2\) & Nontrivial & Four, all general
+  & \(\theta_1\) is an odd power of \(e^{i\pi/4}\) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The two braidings of the semion are mirror images of each other.  The blocks
+are those of \(\mathbb{Z}_N\): one for each legal key.  A recoupling
+multiplies a block by a phase.  Twisted \(\mathbb{Z}_3\) is the simplest
+example with no braiding at all.  A second kind of example with
+unique fusion and no braiding is the elements of a non-Abelian group, with the
+group product as fusion: then \(a\otimes b\) and \(b\otimes a\) differ.
+
+\subsection{SU(2)}
+\label{sec:su2}
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Sectors & Spins \(j=0,\tfrac12,1,\ldots\); every \(j\) is self-dual \\
+Fusion & \(j_1\otimes j_2=|j_1-j_2|\oplus\cdots\oplus(j_1+j_2)\) \\
+Dimensions & \(d_j=2j+1\) \\
+\(F\) & \(\bigl[F^{j_1j_2j_3}_{j}\bigr]^{j_{23}}_{j_{12}}
+  =(-1)^{j_1+j_2+j_3+j}\sqrt{(2j_{12}+1)(2j_{23}+1)}\,
+  \Bigl\{\begin{smallmatrix}j_1&j_2&j_{12}\\ j_3&j&j_{23}\end{smallmatrix}\Bigr\}\) \\
+\(R\) & \(R^{j_1j_2}_{j}=(-1)^{j_1+j_2-j}\) \\
+\(\kappa\), \(\theta\) & \(\kappa_j=(-1)^{2j}\), \(\theta_j=1\) \\
+Style & Multiplicity-free, bosonic \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The vertices are the Clebsch--Gordan coefficients.  For three spins
+\(\tfrac12\) coupled to \(\tfrac12\), with rows \(j_{12}=0,1\) and columns
+\(j_{23}=0,1\),
+\[
+  F^{\frac12\frac12\frac12}_{\frac12} \;=\;
+  \begin{pmatrix} -\tfrac12 & \tfrac{\sqrt3}{2}\\[2pt]
+                  \tfrac{\sqrt3}{2} & \tfrac12 \end{pmatrix}.
+\]
+
+\textbf{Blocks.}  The \(2j+1\) states of a sector are never stored.  A
+tensor \((l,s)\from(r)\) has one block for each triple \((j_l,j_s,j_r)\)
+allowed by the triangle rule.  Its entries are reduced matrix elements, and
+its size is given by the degeneracies alone.  A tensor
+\((\alpha,s')\from(s,\beta)\) has one block for each
+\((j_\alpha,j_{s'},j_s,j_\beta)\) \emph{and} each coupled spin \(J\) that
+occurs both in \(j_\alpha\otimes j_{s'}\) and in \(j_s\otimes j_\beta\).
+The coupled spin is the coupling descriptor
+(Section~\ref{sec:generalblocks}).
+
+\textbf{Operations.}
+\begin{itemize}[nosep]
+  \item Composition is a matrix product for each coupled spin.
+  \item A bend at the right end multiplies each block by the square root of
+        a ratio of dimensions and a sign (Section~\ref{sec:kappa}).  A bend
+        at the left end does the same for a three-leg tensor.  For a tensor
+        with more legs it also recouples (Section~\ref{sec:twoends}).
+  \item \code{permute} recouples: it mixes the blocks with different coupled
+        or internal spins, with \(6j\) symbols.
+  \item A decomposition is taken for each coupled spin \(J\).  Its singular
+        values enter norms and truncation with the weight \(2J+1\).
+\end{itemize}
+
+Half-integer spins have \(\kappa=-1\): the singlet of two spins \(\tfrac12\)
+is antisymmetric, \(R^{\frac12\frac12}_{0}=-1\).  The spin symmetry of
+spinful fermions is the product of SU(2) with fermion parity, restricted to
+the sectors in which the half-integer spins are odd.  It has
+\(\theta_j=(-1)^{2j}\).
+
+\subsection{\texorpdfstring{\(A_4\)}{A4}: outer multiplicity}
+\label{sec:a4}
+
+\(A_4\) is the group of even permutations of four objects, and the rotation
+group of a tetrahedron.
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Sectors & \(1\), \(1'\), \(1''\), \(3\); duals \(\dual{(1')}=1''\),
+          \(\dual{3}=3\) \\
+Fusion & \(1'\otimes 1'=1''\), \(1'\otimes 1''=1\), \(x\otimes 3=3\) for
+         \(x=1',1''\) \\
+       & \(3\otimes 3=1\oplus 1'\oplus 1''\oplus 3\oplus 3\) \\
+Dimensions & \(1\), \(1\), \(1\), \(3\) \\
+\(\kappa\), \(\theta\) & \(\kappa_3=+1\), all \(\theta=1\) \\
+Style & Generic fusion, bosonic \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The product \(3\otimes 3\) contains \(3\) twice, so the maps
+\((3,3)\from(3)\) form a two-dimensional space and need a vertex label
+\(\mu=1,2\).  One natural basis takes one vertex symmetric and one
+antisymmetric under exchange of the two outputs, because the symmetric square
+of \(3\) is \(1\oplus1'\oplus1''\oplus3\) and the antisymmetric square is
+\(3\).  In that basis
+\[
+  R^{33}_{3}\;=\;\begin{pmatrix}+1&0\\0&-1\end{pmatrix}.
+\]
+Any unitary mixture of the two vertices is an equally valid basis, in which
+\(R^{33}_{3}\) is not diagonal.  This is the freedom of
+Section~\ref{sec:gauge}, now a \(2\times 2\) unitary.
+
+\textbf{Blocks.}  A tensor \((3,3)\from(3)\) has two blocks for the one
+triple of sectors.  \(F\)-symbols and \(R\)-symbols are matrices in the
+vertex labels, so a recoupling or a \code{permute} mixes blocks that differ
+only in a label.  SU(3) is the continuous example: \(8\otimes 8\) contains
+\(8\) twice.
+
+\subsection{Fibonacci and Ising anyons}
+\label{sec:anyons}
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & Fibonacci & Ising \\
+\midrule
+Sectors & \(1\), \(\tau\) & \(1\), \(\sigma\), \(\psi\) \\
+Fusion & \(\tau\otimes\tau=1\oplus\tau\)
+       & \(\sigma\otimes\sigma=1\oplus\psi\), \(\sigma\otimes\psi=\sigma\),
+         \(\psi\otimes\psi=1\) \\
+Dimensions & \(d_\tau=\varphi=\tfrac{1+\sqrt5}{2}\)
+           & \(d_\sigma=\sqrt2\), \(d_\psi=1\) \\
+\(F\) & \(F^{\tau\tau\tau}_{\tau}=
+   \Bigl(\begin{smallmatrix}\varphi^{-1}&\varphi^{-1/2}\\
+        \varphi^{-1/2}&-\varphi^{-1}\end{smallmatrix}\Bigr)\)
+      & \(F^{\sigma\sigma\sigma}_{\sigma}=\tfrac{1}{\sqrt2}
+   \Bigl(\begin{smallmatrix}1&1\\1&-1\end{smallmatrix}\Bigr)\),
+        \(F^{\sigma\psi\sigma}_{\psi}=F^{\psi\sigma\psi}_{\sigma}=-1\) \\
+\(R\) & \(R^{\tau\tau}_{1}=e^{4\pi i/5}\), \(R^{\tau\tau}_{\tau}=e^{-3\pi i/5}\)
+      & \(R^{\sigma\sigma}_{1}=e^{-i\pi/8}\),
+        \(R^{\sigma\sigma}_{\psi}=e^{3\pi i/8}\),
+        \(R^{\sigma\psi}_{\sigma}=-i\), \(R^{\psi\psi}_{1}=-1\) \\
+\(\theta\) & \(\theta_\tau=e^{-4\pi i/5}\)
+           & \(\theta_\sigma=e^{i\pi/8}\), \(\theta_\psi=-1\) \\
+\(\kappa\) & \(+1\) & \(+1\) \\
+Style & Multiplicity-free, general & Multiplicity-free, general \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The rows and columns of the \(F\)-matrices are ordered \(1,\tau\) and
+\(1,\psi\).  The mirror image of a model has the complex conjugate symbols
+and twists.  The \(F\)-symbols here are real, so only the \(R\)-symbols and
+the twists change.  Bonderson~\cite{Bonderson} tabulates the Fibonacci model
+in its mirror-image form.
+
+A sector with a quantum dimension that is not an integer has no states of its
+own: there is no vector space of dimension \(\varphi\).  The only numbers
+that exist are the coefficients of fusion trees.  The number of trees that
+fuse \(n\) sectors \(\tau\) to the unit grows as the Fibonacci numbers.
+
+A chain of such sectors, like the golden chain~\cite{GoldenChain}, is a
+one-dimensional problem.  It needs the \(F\)-symbols and the planar
+operations only.  The braiding enters only when legs cross.
+
+SU(2)\(_k\) is a family of such models.  Its sectors are the spins
+\(j\le k/2\), with
+\(j_1\otimes j_2=|j_1-j_2|\oplus\cdots\oplus\min(j_1+j_2,\,k-j_1-j_2)\),
+\[
+  d_j=\frac{\sin\bigl((2j+1)\pi/(k+2)\bigr)}{\sin\bigl(\pi/(k+2)\bigr)},
+  \qquad
+  \theta_j=\exp\!\Bigl(\frac{2\pi i\,j(j+1)}{k+2}\Bigr),
+  \qquad
+  \kappa_j=(-1)^{2j},
+\]
+and \(F\)-symbols that are deformed \(6j\) symbols~\cite{Bonderson}.  As
+\(k\to\infty\) the fusion rules and the dimensions become those of SU(2).
+The integer spins of SU(2)\(_3\) are the Fibonacci model in its mirror-image
+form, with \(\theta_1=e^{4\pi i/5}\).  SU(2)\(_2\) has the fusion rules of
+the Ising model and is a different symmetry: it has \(\kappa_{1/2}=-1\) and
+\(\theta_{1/2}=e^{3\pi i/8}\).  SU(2)\(_1\) is the semion.
+
+\subsection{\texorpdfstring{SU(3)\(_3\)}{SU(3)\_3}: outer multiplicity with a
+general braiding}
+\label{sec:su3}
+
+SU(3)\(_k\) has the sectors \((\lambda_1,\lambda_2)\) with
+\(\lambda_1+\lambda_2\le k\).  At level 2, \(8\otimes 8=1\oplus 8\).  Level 3
+is the lowest level at which \(8\otimes 8\) contains \(8\) twice.  Four of the
+ten sectors of SU(3)\(_3\) close under fusion:
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Sectors & \(1=(0,0)\), \(10=(3,0)\), \(\dual{10}=(0,3)\), \(8=(1,1)\) \\
+Fusion & \(10\otimes 10=\dual{10}\), \(10\otimes\dual{10}=1\),
+         \(10\otimes 8=8\) \\
+       & \(8\otimes 8=1\oplus 10\oplus\dual{10}\oplus 8\oplus 8\) \\
+Dimensions & \(1\), \(1\), \(1\), \(3\) \\
+Twists & \(\theta_8=-1\), the others \(+1\) \\
+Style & Generic fusion, general braiding \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+These are the fusion rules and the dimensions of \(A_4\), with \(10\),
+\(\dual{10}\) and \(8\) in the places of \(1'\), \(1''\) and \(3\).  The
+symmetry is nevertheless different.  Exchanging two sectors \(8\) twice in
+the channel \(8\) gives \(\theta_8/\theta_8^2=-1\), so the braiding is not
+symmetric.  The fusion rules alone do not determine the class.  The \(F\)- and
+\(R\)-symbols of SU(3)\(_k\), with their vertex labels, can be computed by
+the method of~\cite{ArdonneSlingerland}.
+
+\section{How the classes overlap}
+\label{sec:overlap}
+
+The fusion style and the braiding style are independent.  Every combination
+occurs.
+
+\begin{center}
+\small
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.22\textwidth}
+                   >{\raggedright\arraybackslash}p{0.16\textwidth}
+                   >{\raggedright\arraybackslash}p{0.17\textwidth}
+                   >{\raggedright\arraybackslash}p{0.18\textwidth}@{}}
+\toprule
+ & No braiding & Bosonic & Fermionic & General \\
+\midrule
+Unique & Twisted \(\mathbb{Z}_3\); the elements of a non-Abelian group
+  & U(1), \(\mathbb{Z}_N\), Parity & Fermion parity
+  & Semion; \(\mathbb{Z}_4\) with \(p=2\) \\
+Multiplicity-free & SU(2) \(\times\) twisted \(\mathbb{Z}_3\) & SU(2)
+  & SU(2) \(\times\) fermion parity
+  & Fibonacci, Ising, SU(2)\(_k\) for \(k\ge 2\) \\
+Generic & \(A_4\times\) twisted \(\mathbb{Z}_3\) & \(A_4\), SU(3)
+  & \(A_4\times\) fermion parity & SU(3)\(_3\) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The other properties of a symmetry are tied to these two.
+
+\begin{itemize}
+  \item \emph{Unique fusion.}  The sectors form a group under fusion, and
+        every \(d_a=1\).  The associator is a 3-cocycle of that group.  The
+        group need not be Abelian.  A braiding can exist only if it is.
+  \item \emph{Any other fusion.}  Some \(d_a>1\).  The associator is never
+        trivial, because
+        \([F^{a\dual{a}a}_{a}]^{\unit}_{\unit}=\kappa_a/d_a\).
+  \item \emph{A symmetric braiding.}  The symmetry is then the representation
+        theory of a group, or of a group with a central element of order two
+        that acts as \(-1\) on the fermionic
+        sectors~\cite{Deligne,DoplicherRoberts}.  Three things follow.  Every
+        \(d_a\) is an integer.  Each sector is a vector space of dimension
+        \(d_a\), and each vertex is an array of Clebsch--Gordan coefficients.
+        With unique fusion the associator is trivial.
+  \item \emph{A dimension that is not an integer.}  The braiding is general,
+        or there is none.  The converse fails: the semion, and the four
+        sectors of SU(3)\(_3\) in Section~\ref{sec:su3}, have integer
+        dimensions and a general braiding.
+\end{itemize}
+
+The fusion rules do not determine the class.  Parity and fermion parity have
+the same fusion and different braidings.  \(\mathbb{Z}_2\) and the semion have
+the same fusion and different associators.  \(A_4\) and the four sectors of
+SU(3)\(_3\) have the same fusion and the same dimensions.  A symmetry
+therefore declares its styles.  They are not derived from its fusion rules.
+
+\begin{remark}[Abelian]
+Part~\ref{part:foundations} calls a symmetry Abelian when its fusion is unique
+and commutative.  The class implemented today is \emph{bosonic Abelian}:
+unique fusion with a bosonic braiding, and therefore a trivial associator.
+Fermion parity and the semion are Abelian and are not bosonic.
+\end{remark}
+
+The examples of Section~\ref{sec:examples} are summarized below.
+
+\begin{center}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\textwidth}
+                   >{\raggedright\arraybackslash}p{0.17\textwidth}
+                   >{\raggedright\arraybackslash}p{0.2\textwidth}
+                   >{\raggedright\arraybackslash}p{0.24\textwidth}@{}}
+\toprule
+Example & Fusion & Associator & Braiding \\
+\midrule
+No symmetry & Unique & Trivial & Bosonic \\
+U(1), \(\mathbb{Z}_N\), Parity & Unique & Trivial & Bosonic \\
+Fermion parity & Unique & Trivial & Fermionic \\
+\(\mathbb{Z}_N\) with a 3-cocycle, \(p\ne 0\) & Unique & A phase
+  & General if \(2p=N\), else none \\
+SU(2) & Multiplicity-free & \(6j\) symbols & Bosonic \\
+SU(2) \(\times\) fermion parity & Multiplicity-free & \(6j\) symbols
+  & Fermionic \\
+\(A_4\), SU(3) & Generic & Matrices in the vertex labels & Bosonic \\
+Fibonacci, Ising, SU(2)\(_k\) for \(k\ge 2\) & Multiplicity-free & Tabulated
+  & General \\
+SU(3)\(_3\) & Generic & Matrices in the vertex labels & General \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Blocks in a general symmetry}
+\label{sec:generalblocks}
+
+\subsection{Trees}
+
+Vertices compose into trees.
+
+\begin{definition}[Standard tree]
+For sectors \(a_1,\ldots,a_m\) and a sector \(c\), a \emph{standard splitting
+tree} is the map \((a_1,\ldots,a_m)\from(c)\)
+\[
+  X_{\alpha} \;=\;
+  \bigl(X^{a_1a_2}_{e_2,\mu_2}\otimes\id\bigr)\circ
+  \bigl(X^{e_2a_3}_{e_3,\mu_3}\otimes\id\bigr)\circ\cdots\circ
+  X^{e_{m-1}a_m}_{c,\mu_m} ,
+\]
+where each \(\id\) acts on the sectors that the vertex does not touch.  The
+\(e_i\) are the \emph{internal sectors}.  The index \(\alpha\) stands for the
+internal sectors and the vertex labels together.  For \(m=1\) the tree is
+\(\id_{a_1}\) and \(c=a_1\).  For \(m=0\) the tree is the number one and
+\(c=\unit\).  The adjoint \(X_{\alpha}^{\dagger}:(c)\from(a_1,\ldots,a_m)\) is
+a \emph{standard fusion tree}.
+\end{definition}
+
+The tree fuses the sectors from the left: first \(a_1\) with \(a_2\), then
+the result with \(a_3\), and so on.  In the reference normalization the
+standard trees for given \(a_1,\ldots,a_m\) are isometric and complete,
+\[
+  X_{\alpha}^{\dagger}\circ X_{\alpha'}
+     \;=\;\delta_{cc'}\,\delta_{\alpha\alpha'}\,\id_c,
+  \qquad
+  \sum_{c,\alpha}X_{\alpha}\circ X_{\alpha}^{\dagger}\;=\;\id .
+\]
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  % fusion tree of the inputs
+  \draw[leg] (-0.6,3.1) node[lbl,above]{\(b_1\)} -- (0.2,2.2);
+  \draw[leg] (1.0,3.1) node[lbl,above]{\(b_2\)} -- (0.2,2.2);
+  \fill (0.2,2.2) circle[radius=1.6pt] node[lbl,right=2pt]{\(\mu'_2\)};
+  % coupled sector
+  \draw[leg] (0.2,2.2) -- node[lbl,left]{\(c\)} (0.2,1.0);
+  % splitting tree of the outputs
+  \fill (0.2,1.0) circle[radius=1.6pt] node[lbl,right=2pt]{\(\mu_3\)};
+  \draw[leg] (0.2,1.0) -- node[lbl,left,pos=0.45]{\(e_2\)} (-0.5,0.1);
+  \draw[leg] (0.2,1.0) -- (1.6,-0.8) node[lbl,below]{\(a_3\)};
+  \fill (-0.5,0.1) circle[radius=1.6pt] node[lbl,left=2pt]{\(\mu_2\)};
+  \draw[leg] (-0.5,0.1) -- (-1.2,-0.8) node[lbl,below]{\(a_1\)};
+  \draw[leg] (-0.5,0.1) -- (0.2,-0.8) node[lbl,below]{\(a_2\)};
+  \draw[densely dotted, line width=0.4pt] (-2.2,1.6) -- (2.6,1.6);
+  \node[note,anchor=west] at (2.8,2.4) {\(X_{\beta}^{\dagger}\): the fusion tree\\ of the inputs};
+  \node[note,anchor=west] at (2.8,0.3) {\(X_{\alpha}\): the splitting tree\\ of the outputs};
+  \node[note,anchor=east] at (-2.3,1.6) {the cut};
+\end{tikzpicture}
+\caption{The basis map \(X_{\alpha}\circ X_{\beta}^{\dagger}\) for sectors
+\((a_1,a_2,a_3)\from(b_1,b_2)\).  Its coupling descriptor is
+\((c;\,e_2;\,\mu_2,\mu_3;\,\mu'_2)\).}
+\label{fig:treepair}
+\end{figure}
+
+\subsection{Block keys and blocks}
+
+\begin{proposition}[Tree-pair basis]
+Let the outputs carry sectors \(a_1,\ldots,a_m\) and the inputs carry sectors
+\(b_1,\ldots,b_n\).  The maps
+\[
+  X_{\alpha}\circ X_{\beta}^{\dagger}\;:\;(a_1,\ldots,a_m)\from(b_1,\ldots,b_n),
+\]
+for every sector \(c\) and every pair of a standard splitting tree
+\(X_\alpha\) of the outputs and a standard splitting tree \(X_\beta\) of the
+inputs with that \(c\), are a basis of the maps between these sectors.  They
+are orthogonal, with
+\(\langle X_{\alpha}X_{\beta}^{\dagger},X_{\alpha}X_{\beta}^{\dagger}\rangle=d_c\).
+\end{proposition}
+
+\begin{definition}[Coupling descriptor]
+The \emph{coupling descriptor} of a basis map is the coupled sector \(c\),
+the internal sectors of both trees, and the vertex labels of both trees.  A
+block key is one key coordinate for each leg, as in Section~\ref{sec:blocks},
+and one coupling descriptor.  The block of a key holds the coefficients of
+its basis map,
+\[
+  t \;=\; \sum_{\text{keys}}\;\sum_{i,j}\;
+     t^{\text{key}}[i_1,\ldots,i_m;\,j_1,\ldots,j_n]\;\;
+     |i_1\cdots i_m\rangle\langle j_1\cdots j_n|
+     \otimes X_{\alpha}\circ X_{\beta}^{\dagger},
+\]
+where \(i\) and \(j\) are the degeneracy indices of the legs.
+\end{definition}
+
+A block has one dense axis for each leg that has one, as it does today.  The
+\(d_a\) states of a sector are never stored.  The number of blocks for given
+sectors of the legs is \(\sum_c N^{c}_{a_1\cdots a_m}N^{c}_{b_1\cdots b_n}\),
+where \(N^{c}_{a_1\cdots a_m}\) is the number of standard trees.
+
+\begin{center}
+\small
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.68\textwidth}@{}}
+\toprule
+Fusion style & Content of the descriptor \\
+\midrule
+Unique & Nothing.  The legs determine every sector of both trees. \\
+Multiplicity-free & The coupled sector, and \(\max(m-2,0)+\max(n-2,0)\)
+  internal sectors.  The coupled sector is determined by the legs when
+  \(m\le 1\) or \(n\le 1\). \\
+Generic & Also \(\max(m-1,0)+\max(n-1,0)\) vertex labels. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{definition}[Sector matrix, general]
+The blocks whose descriptor has the coupled sector \(c\) form one matrix
+\(t_c\).  A row is named by the sectors of the outputs, a tree \(\alpha\) and
+the degeneracy indices of the outputs.  A column is named by the same data
+for the inputs.
+\end{definition}
+
+In the reference normalization the sector matrices behave as in the Abelian
+case, with one change: a sum over sectors carries the weight \(d_c\).
+\begin{align*}
+  (L\circ R)_c &= L_c\,R_c, &
+  (t^{\dagger})_c &= (t_c)^{\dagger}, &
+  (\id)_c &= 1, \\
+  \|t\|^2 &= \sum_c d_c\,\|t_c\|_F^2, &
+  \langle s,t\rangle &= \sum_c d_c\,\tr\bigl(s_c^{\dagger}t_c\bigr), &
+  \tr t &= \sum_c d_c\,\tr t_c .
+\end{align*}
+Here \(\|\cdot\|_F\) is the Frobenius norm of a matrix.
+
+\begin{example}[Two spins \(\tfrac12\)]
+\label{ex:twospins}
+Let \(s\) be the space of one spin \(\tfrac12\).  An operator on two spins is
+\(h:(s,s)\from(s,s)\).  Its dense form has 16 coefficients.  Every leg has
+the sector \(\tfrac12\), and the coupled sector is \(J=0\) or \(J=1\).  So
+\(h\) has two blocks, each one number: \(h=h_0P_0+h_1P_1\), where
+\(P_J=X^{\frac12\frac12}_{J}\circ(X^{\frac12\frac12}_{J})^{\dagger}\) projects
+on total spin \(J\).
+\begin{center}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Operator & \(h_0\) & \(h_1\) \\
+\midrule
+Identity & \(1\) & \(1\) \\
+\(\vec{S}_1\cdot\vec{S}_2\) & \(-\tfrac34\) & \(\tfrac14\) \\
+Exchange of the two spins & \(-1\) & \(1\) \\
+\bottomrule
+\end{tabular}
+\end{center}
+Composition multiplies the blocks: \((\vec{S}_1\cdot\vec{S}_2)^2\) has the
+blocks \(\tfrac{9}{16}\) and \(\tfrac{1}{16}\).  The norm is
+\(\|h\|^2=|h_0|^2+3|h_1|^2\), which gives
+\(\|\vec{S}_1\cdot\vec{S}_2\|^2=\tfrac34\).
+\end{example}
+
+\begin{example}[The same operators across another cut]
+\label{ex:othercut}
+Bend the first input of \(h\) to the left end of the outputs, and the last
+output to the right end of the inputs.  The result is
+\(h':(\dual{s},s)\from(s,\dual{s})\).  The cyclic word has not changed.  The
+legs of the first spin are now the outputs, and the legs of the second spin
+are the inputs.  The coupled sector \(k\) is the spin that the operator
+transfers from one site to the other (Figure~\ref{fig:channels}).
+\begin{center}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Operator & \(|h'_0|\) & \(|h'_1|\) \\
+\midrule
+Identity & \(2\) & \(0\) \\
+\(\vec{S}_1\cdot\vec{S}_2\) & \(0\) & \(\tfrac12\) \\
+Exchange of the two spins & \(1\) & \(1\) \\
+\bottomrule
+\end{tabular}
+\end{center}
+The identity transfers no spin, and \(\vec{S}_1\cdot\vec{S}_2\) transfers spin
+one.  The norm is unchanged: \(|h'_0|^2+3|h'_1|^2\) is \(4\), \(\tfrac34\) and
+\(4\).  The two sets of blocks are related by
+\[
+  \sqrt{d_k}\;h'_k \;=\; \sum_{J}U_{kJ}\,\sqrt{d_J}\;h_J ,
+  \qquad
+  |U| \;=\; \begin{pmatrix}\tfrac12&\tfrac{\sqrt3}{2}\\[2pt]
+                           \tfrac{\sqrt3}{2}&\tfrac12\end{pmatrix},
+\]
+where \(U\) is a unitary matrix.  Its entries are those of
+\(F^{\frac12\frac12\frac12}_{\frac12}\) in Section~\ref{sec:su2}, up to signs
+that depend on the convention for dual legs.  The stored numbers of a tensor
+therefore depend on its cut.  Of the two bends, the one at the right end only
+rescales the two blocks.  The one at the left end mixes them
+(Section~\ref{sec:twoends}).
+\end{example}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \begin{scope}
+    \draw[leg] (-0.6,1.5) node[lbl,above]{\(s_1\)} -- (0,0.6);
+    \draw[leg] (0.6,1.5) node[lbl,above]{\(s_2\)} -- (0,0.6);
+    \draw[leg] (0,0.6) -- node[lbl,right]{\(J\)} (0,-0.6);
+    \draw[leg] (0,-0.6) -- (-0.6,-1.5) node[lbl,below]{\(s_1'\)};
+    \draw[leg] (0,-0.6) -- (0.6,-1.5) node[lbl,below]{\(s_2'\)};
+    \fill (0,0.6) circle[radius=1.6pt];
+    \fill (0,-0.6) circle[radius=1.6pt];
+    \node[note] at (0,-2.4) {\((s_1',s_2')\from(s_1,s_2)\)};
+  \end{scope}
+  \begin{scope}[xshift=6cm]
+    \draw[leg] (-0.8,1.5) node[lbl,above]{\(s_1\)} -- (-0.8,0);
+    \draw[leg] (-0.8,0) -- (-0.8,-1.5) node[lbl,below]{\(s_1'\)};
+    \draw[leg] (0.8,1.5) node[lbl,above]{\(s_2\)} -- (0.8,0);
+    \draw[leg] (0.8,0) -- (0.8,-1.5) node[lbl,below]{\(s_2'\)};
+    \draw[leg] (0.8,0) -- node[lbl,above]{\(k\)} (-0.8,0);
+    \fill (-0.8,0) circle[radius=1.6pt];
+    \fill (0.8,0) circle[radius=1.6pt];
+    \node[note] at (0,-2.4) {\((\dual{s_1},s_1')\from(s_2,\dual{s_2'})\)};
+  \end{scope}
+\end{tikzpicture}
+\caption{Two cuts of one two-site operator.  Left: the coupled sector is the
+total spin \(J\) of the two sites.  Right: after two bends, the coupled sector
+is the spin \(k\) that the operator transfers between the sites.  This is the
+form of a matrix product operator, where \(k\) is the sector of the auxiliary
+bond.}
+\label{fig:channels}
+\end{figure}
+
+\begin{example}[Outer multiplicity]
+For \(A_4\), let every leg be the sector \(3\).  A tensor \((3,3)\from(3)\)
+has one vertex and two blocks, \(\mu=1,2\).  A tensor \((3,3)\from(3,3)\) has
+one block for each of the coupled sectors \(1\), \(1'\) and \(1''\), and four
+blocks for the coupled sector \(3\), one for each pair \((\mu,\mu')\).  Its
+sector matrix \(t_3\) is \(2\times 2\).  The seven blocks span the
+seven-dimensional space of such maps.  For SU(3) a tensor \((8,8)\from(8)\)
+likewise has two blocks.  Its two vertices can be taken as the antisymmetric
+coupling \(f_{abc}\) and the symmetric coupling \(d_{abc}\).
+\end{example}
+
+\subsection{The two ends}
+\label{sec:twoends}
+
+The standard trees fuse from the left, and this makes the two ends of a
+tensor behave differently.
+\begin{itemize}[nosep]
+  \item A bend at the right end moves the last leg of one tree to the end of
+        the other tree.  Each basis map goes to one basis map.  Each block is
+        multiplied by \(\sqrt{d_c/d_{c'}}\) and a phase, where \(c\) and
+        \(c'\) are the coupled sectors before and after.  With outer
+        multiplicity the phase is a unitary matrix in one vertex label.
+  \item A bend at the left end removes the first leg of a tree.  For a
+        tensor with three legs it is again a factor and a phase.  For a
+        tensor with more legs both trees are re-associated with \(F\)-moves,
+        and the blocks mix.
+\end{itemize}
+Trees that fuse from the right would exchange the two ends.  The choice of
+the standard tree therefore decides which bends are cheap.  With the trees
+used here, and without outer multiplicity, a bend at the right end can remain
+a view of the stored blocks with one scalar for each block.  A bend at the
+left end must compute new blocks (\issue{348}).
+
+\subsection{Dual legs}
+\label{sec:dualleg}
+
+A leg can be a dual space \(\dual{V}\).  Its key coordinate names a sector
+\(a\) of \(V\), and the leg carries the sector \(\dual{a}\) in the selection
+rule and in the trees.  The dual of the space \(a\) and the space
+\(\dual{a}\) are isomorphic.  They are not the same object, so the tree basis
+uses one fixed unitary isomorphism \(Z_a\) between them for each sector.
+
+\begin{convention}[Dual legs]
+The trees are built on the sectors that the legs carry.  A dual leg is joined
+to its tree through \(Z_a\).  The dual of a dual is the original space,
+\(\dual{(\dual{V})}=V\), with no isomorphism left over.
+\end{convention}
+
+For a self-dual sector with \(\kappa_a=-1\), such as a half-integer spin, no
+isomorphism between \(a\) and its dual is compatible with the bends at both
+ends: a wire with a zigzag would be \(-1\) times the straight wire.  Uni20
+therefore never replaces \(\dual{V}\) by an isomorphic space that is not a
+dual.  A leg that has been bent is a dual leg, and its type says so.  The
+indicator \(\kappa_a\) then enters only the coefficients of the bends, where
+it distinguishes a bend at the left end from a bend at the right end
+(Section~\ref{sec:bends}).  Part~\ref{part:operations} will give those
+coefficients.
+
+\subsection{Representations in use elsewhere}
+\label{sec:representation}
+
+Three ways to store a tensor of a non-Abelian symmetry are in use.
 
 \begin{description}
-  \item[Normalization of the coupling tensors.]  Four conventions are
-        compared.  One preserves the identity, as Clebsch--Gordan
-        coefficients do.  One preserves the norm, as Wigner \(3j\) symbols do.
-        One is the isotopic convention of the anyon literature.  One is
-        isometric relative to the cut.  They differ in which operations carry
-        factors of \(d_a\), and the choice need not be the same for states
-        and for operators.
-  \item[Representation of non-Abelian blocks.]  The candidates are pairs of
-        fusion trees with \(F\) and \(R\) symbols, and three-leg
-        Wigner--Eckart tensors with product and tensor coefficients.  Explicit
-        Clebsch--Gordan tensors are not stored: they serve only to define the
-        higher symbols \(F\), \(R\) and \(9j\).
+  \item[Tree pairs relative to the cut.]  This is the form defined above, and
+        the form of TensorKit~\cite{TensorKit}.  The stored blocks are the
+        sector matrices.  Composition, the adjoint and the decompositions
+        need no coefficients.  Every other operation rescales or recouples
+        the blocks.
+  \item[A coupling fixed by the kind of tensor.]
+        MPToolkit~\cite{McCulloch2007} stores every tensor as an irreducible
+        tensor operator, with reduced matrix elements
+        \(\langle j'\|T^{k}\|j\rangle\).  A site of a matrix product operator
+        is a matrix of such operators, so its coupling descriptor is the
+        sector \(k\) that each one carries.  That is the right-hand form of
+        Figure~\ref{fig:channels}, with the two physical legs at one vertex
+        and the two auxiliary legs at the other.  The tree-pair form of
+        \(W:(\alpha,s')\from(s,\beta)\) is the left-hand one.  Each pattern
+        of a network has a coefficient of its own: a product of operators, a
+        tensor product, an adjoint.  The patterns of a chain need \(6j\) and
+        \(9j\) symbols.
+  \item[Explicit Clebsch--Gordan tensors.]  QSpace~\cite{QSpace} stores,
+        with each block of reduced elements, the array of Clebsch--Gordan
+        coefficients that it multiplies, and contracts both.  Later work
+        contracts each pair of such arrays once and tabulates the result, so
+        that the arrays themselves are no longer used~\cite{XSymbols}.
 \end{description}
+
+\begin{convention}[No Clebsch--Gordan storage]
+Uni20 does not store Clebsch--Gordan tensors, and no operation contracts
+them.  They serve only to define and to test the symbols \(F\) and \(R\) and
+the coefficients derived from them, such as the \(9j\) symbol.
+\end{convention}
+
+The reasons are these.  A Clebsch--Gordan array is determined by the block
+key, so it holds no information.  Its size is the product of the \(d_a\) of
+the legs, which grows exponentially with the number of legs, and outer
+multiplicity adds further arrays.  Every operation would contract these
+arrays, where one tabulated coefficient does the same work.  And a symmetry
+with a dimension that is not an integer has no such arrays at all.
+
+The two remaining forms are not exclusive.  The first is a rule for what the
+stored numbers mean.  The second is a way to execute a fixed pattern: the
+recoupling of the whole pattern is one coefficient for each combination of
+blocks, and the pattern lowers to a list of scaled matrix products
+(Section~\ref{sec:admissible}).
+
+\begin{remark}[Proposal for \issue{349}]
+The issue asks four questions about the data model of a block.
+\begin{enumerate}[nosep]
+  \item \emph{Basis.}  The stored numbers refer to standard trees relative to
+        the tensor's own cut.  A bend, a permutation and a braid produce the
+        blocks for the standard trees of the new boundary.  A bend at the
+        right end rescales each block; the others recouple.
+  \item \emph{Keys.}  A key is the key coordinates of the legs followed by
+        the coupling descriptor.  With an empty descriptor it is the key of
+        today.  Keys are ordered by a rule that depends only on the boundary
+        and the symmetry, so every process derives the same block identities.
+  \item \emph{Block shape.}  A vertex label is a key coordinate.  It is not a
+        dense axis, and a block keeps the shape it has today.  An axis for
+        the labels of a vertex is a possible later optimization for
+        symmetries with large multiplicities.
+  \item \emph{Coefficients.}  Every coefficient that an operation applies is
+        one number for a combination of block keys.  A matrix in the vertex
+        labels becomes several combinations of keys.  The lowering of today,
+        a list of dense kernels each with one scalar, is therefore kept.
+\end{enumerate}
+\end{remark}
+
+\section{Normalization}
+\label{sec:normalization}
+
+\status{options are compared; the choice is open}
+
+Section~\ref{sec:generalblocks} defined the blocks with isometric trees.
+Other normalizations are in use.  This section says what the choice is, where
+each option puts its factors, and what the options mean for states and for
+operators.
+
+\subsection{What the choice is}
+
+A normalization assigns a positive scale to every basis map
+\(X_{\alpha}\circ X_{\beta}^{\dagger}\).  It changes the stored numbers and
+nothing else.
+\begin{itemize}[nosep]
+  \item The \(F\)-symbols and \(R\)-symbols do not change.  Both trees of an
+        \(F\)-move have the same legs and the same coupled sector, so they
+        are scaled alike.
+  \item The phases of the vertices (Section~\ref{sec:gauge}) and the
+        indicators \(\kappa_a\) are a separate matter.
+  \item With unique fusion every \(d_a=1\), and all the options agree.  The
+        implementation of today is not affected.
+\end{itemize}
+
+\begin{definition}[Three scales]
+Let \(t^{\mathrm{I}}\) be a block in the reference normalization, with
+coupled sector \(c\).  Let \(D\) be the product of \(d_a\) over the sectors
+of all the legs of the tensor, outputs and inputs.
+\begin{description}[nosep]
+  \item[Isometric.]  The block is \(t^{\mathrm{I}}\).  The basis maps
+        \(X_{\alpha}X_{\beta}^{\dagger}\) are partial isometries.
+  \item[Orthonormal.]  The block is
+        \(t^{\mathrm{N}}=\sqrt{d_c}\;t^{\mathrm{I}}\).  The basis maps
+        \(X_{\alpha}X_{\beta}^{\dagger}/\sqrt{d_c}\) have norm one.
+  \item[Isotopic.]  The block is
+        \(t^{\mathrm{T}}=\sqrt{d_c}\,D^{-1/4}\,t^{\mathrm{I}}\).  The basis
+        maps are trees of rescaled vertices,
+        \((d_ad_b/d_c)^{1/4}X^{ab}_{c}\).
+\end{description}
+\end{definition}
+
+For a group, the isometric vertex is the array of Clebsch--Gordan
+coefficients.  The orthonormal vertex has the normalization of the Wigner
+\(3j\) symbol.  The isotopic vertex is the convention of the anyon
+literature~\cite{Bonderson,Eliens}, chosen so that a diagram can be deformed
+freely.
+
+\begin{center}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\textwidth}
+                   >{\raggedright\arraybackslash}p{0.19\textwidth}
+                   >{\raggedright\arraybackslash}p{0.19\textwidth}
+                   >{\raggedright\arraybackslash}p{0.25\textwidth}@{}}
+\toprule
+ & Isometric & Orthonormal & Isotopic \\
+\midrule
+\(\tr(X^{\dagger}X)\) for a vertex \(X^{ab}_{c}\)
+  & \(d_c\) & \(1\) & \(\sqrt{d_ad_bd_c}\) \\
+Weight of \(|t|^2\) in \(\|t\|^2\) & \(d_c\) & \(1\) & \(\sqrt{D}\) \\
+Composition \((L\circ R)_c\) & \(L_cR_c\) & \(L_cR_c/\sqrt{d_c}\)
+  & Each product of blocks is weighted by \(\sqrt{d_{b_1}\cdots d_{b_n}/d_c}\)
+    for the joined sectors \(b_i\) \\
+Block of the identity & \(1\) & \(\sqrt{d_c}\)
+  & \(\sqrt{d_c/(d_{a_1}\cdots d_{a_m})}\); one for a single leg \\
+Adjoint & \((t_c)^{\dagger}\) & \((t_c)^{\dagger}\) & \((t_c)^{\dagger}\) \\
+A bend that changes the coupled sector from \(c\) to \(c'\)
+  & A unitary matrix with entries scaled by \(\sqrt{d_c/d_{c'}}\)
+  & A unitary matrix & A unitary matrix \\
+\(F\)-move or \(R\)-move on one side of the cut
+  & Unitary & Unitary & Unitary \\
+Singular value decomposition of \(t_c\)
+  & \(U\) and \(V\) have orthonormal columns; the singular values are the
+    Schmidt coefficients
+  & \(U\), \(V\) and the singular values each carry \(\sqrt{d_c}\)
+  & Rows and columns are rescaled before, and the factors after \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Every entry is a scalar for a combination of block keys.  No option needs a
+dense kernel that the others do not.  The options differ in what the stored
+numbers mean, and in which operations can use the stored blocks unchanged.
+
+\begin{example}[One vertex in the three scales]
+For SU(2) take the fusion vertex
+\(T=(X^{ak}_{c})^{\dagger}:(c)\from(a,k)\) with \(a=\tfrac12\), \(k=1\) and
+\(c=\tfrac32\).  Bending \(k\) to the right end of the outputs gives
+\(T':(c,\dual{k})\from(a)\), with coupled sector \(a\).
+\begin{center}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & Isometric & Orthonormal & Isotopic \\
+\midrule
+Block of \(T\) & \(1\) & \(2\) & \((2/3)^{1/4}\approx 0.904\) \\
+\(|\)Block of \(T'|\) & \(\sqrt2\) & \(2\) & \(0.904\) \\
+\bottomrule
+\end{tabular}
+\end{center}
+The norm \(\|T\|^2=d_c=4\) is the same in every column and for both cuts.
+\end{example}
+
+\subsection{States and operators}
+\label{sec:statesoperators}
+
+The isometric and the orthonormal scale are two readings of one rule.
+
+\begin{proposition}[State form]
+Bend every input of a tensor to the right end of its outputs.  The isometric
+blocks of the result are the orthonormal blocks of the tensor, block by
+block, up to a unitary matrix in the vertex labels.  Without outer
+multiplicity that matrix is a phase.
+\end{proposition}
+
+\begin{proof}[Sketch]
+A tensor with no inputs has the coupled sector \(\unit\), and \(d_\unit=1\),
+so its isometric and its orthonormal blocks are the same.  Each bend at the
+right end multiplies a block by \(\sqrt{d_c/d_{c'}}\) and a phase
+(Section~\ref{sec:twoends}), and the factors multiply to
+\(\sqrt{d_c/d_\unit}=\sqrt{d_c}\).
+\end{proof}
+
+A tensor with every leg an output is a \emph{state} of its legs, and its
+blocks are amplitudes in an orthonormal basis.  So the orthonormal scale reads
+every tensor as a state, whatever its cut.  The isometric scale reads a tensor
+as a map across its own cut: the identity is stored as identity matrices, and
+a state with no inputs is stored as amplitudes.  The familiar instance is the
+\(3j\) symbol.  It is the Clebsch--Gordan coefficient with its third leg bent
+to make an invariant state of three spins, and its factor
+\(1/\sqrt{2j_3+1}\) is the factor of that bend.
+
+The difference shows wherever a state is stored with a cut that is not empty.
+
+\begin{itemize}
+  \item \emph{A center matrix.}  Let \(C:(B)\from(B)\) with blocks \(C_j\)
+        for SU(2).  In the isometric scale
+        \(\langle\psi|\psi\rangle=\sum_j(2j+1)\|C_j\|_F^2\).  The singular
+        values \(\lambda\) of \(C_j\) are the Schmidt coefficients, and each
+        occurs \(2j+1\) times.  The entanglement entropy is
+        \(-\sum_j(2j+1)\sum_i\lambda_{j,i}^2\ln\lambda_{j,i}^2\).  In the
+        orthonormal scale the blocks are \(\sqrt{2j+1}\,C_j\), the norm is a
+        plain sum, and a singular value \(\sigma=\sqrt{2j+1}\,\lambda\) gives
+        the weight \(\sigma^2\) of a whole multiplet.
+  \item \emph{Truncation.}  Keeping the largest \(\lambda\) and keeping the
+        largest \(\sigma\) are different rules.  MPToolkit orders by
+        \(\lambda^2\) by default and can order by the weight
+        \((2j+1)\lambda^2\).  Its notes say that the weight is slightly
+        better for finite systems and can favour high spins in infinite
+        ones.  The choice belongs to the decomposition (\issue{350}).
+  \item \emph{A site.}  For \(A:(l,s)\from(r)\) the isometric norm is
+        \(\sum(2j_r+1)\|A^{\text{key}}\|_F^2\), and the left-canonical
+        condition \(A^{\dagger}\circ A=\id_r\) has no factors.  Bending
+        \(s\) gives \((l)\from(r,\dual{s})\), in which the right-canonical
+        condition has no factors.  The bend multiplies each block by
+        \(\sqrt{(2j_r+1)/(2j_l+1)}\) and a sign.  Each canonical form is free
+        of factors for the cut that matches it.
+  \item \emph{An effective operator.}  A Hermitian map on tensors of a given
+        boundary is a Hermitian matrix on the orthonormal blocks.  On the
+        isometric blocks it is in general Hermitian only for the weighted
+        inner product
+        \(\sum_c d_c\,\tr(s_c^{\dagger}t_c)\).  An iterative solver must
+        therefore use the inner product of the tensors.  A plain dot product
+        of stored numbers is correct only in the orthonormal scale.
+\end{itemize}
+
+\subsection{What other codes do}
+
+\begin{description}
+  \item[TensorKit] uses the isometric scale relative to the tensor's own
+        cut.  Its documentation names the isotopic scale as the alternative
+        and gives orthonormal factorizations as the reason for its
+        choice~\cite{TensorKit}.
+  \item[MPToolkit] uses the isometric scale relative to a coupling that the
+        kind of tensor fixes.  The identity has reduced matrix elements one,
+        and the trace of the identity in a sector is \(2j+1\).  Its norm
+        weights each block by the dimension of the row sector.  Its adjoint
+        carries \(\sqrt{d_{j}/d_{j'}}\), which is the factor of a bend.  Its
+        recoupling coefficient is the \(F\)-symbol of
+        Section~\ref{sec:su2}.  The source also has a compile-time switch,
+        which is off, for a norm-preserving convention after
+        Varshalovich~\cite{Varshalovich}.
+        Appendix~\ref{app:dictionaries} lists the functions.
+  \item[The anyon literature] uses the isotopic scale~\cite{Bonderson,Eliens}.
+\end{description}
+
+MPToolkit's site is \((l)\from(r,s)\) in the notation here: the right bond
+is coupled with the site to give the left bond.  Its norm therefore weights a
+block by \(2j_l+1\), and its right-canonical condition is the one without
+factors.  A site of Uni20 is \((l,s)\from(r)\), and a bend of \(s\) at the
+right end takes it to MPToolkit's form.  Its blocks are MPToolkit's blocks
+times \(\sqrt{(2j_l+1)/(2j_r+1)}\) and a sign.
+
+\subsection{The options}
+\label{sec:normoptions}
+
+\begin{center}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.2\textwidth}
+                   >{\raggedright\arraybackslash}p{0.36\textwidth}
+                   >{\raggedright\arraybackslash}p{0.36\textwidth}@{}}
+\toprule
+Option & Gains & Costs \\
+\midrule
+A.  Isometric, relative to the tensor's own cut
+  & Composition, the adjoint, decompositions and functions of a map use the
+    sector matrices unchanged.  The identity is the identity matrix.
+    Singular values are Schmidt coefficients.  A state with no inputs has a
+    plain norm.  Agrees with TensorKit.
+  & Every sum over sectors carries \(d_c\): norm, inner product, trace,
+    discarded weight, entropy.  A bend rescales the blocks.  A Hermitian map
+    that couples sectors of different dimension is not a Hermitian matrix on
+    the stored numbers. \\
+\addlinespace
+B.  Orthonormal
+  & The norm and the inner product are plain sums over the stored numbers.
+    Every bend, recoupling and braid is a unitary matrix on them.  A
+    Hermitian map is a Hermitian matrix.
+  & Every composition carries \(1/\sqrt{d_c}\).  The identity is
+    \(\sqrt{d_c}\).  The factors of a decomposition are isometries only after
+    a rescaling.  Exact integer data acquires square roots. \\
+\addlinespace
+C.  Isotopic
+  & Bending a vertex does not change the size of its block.  Joining single
+    legs has no factor.  Formulas agree with the anyon literature.
+  & Composition across several legs, the norm, and the decompositions all
+    carry factors that depend on the sectors of the legs. \\
+\addlinespace
+D.  Isometric, relative to a coupling fixed by the kind of tensor
+  & As A for the patterns it was designed for.  The stored numbers do not
+    depend on a movable cut.  Agrees with MPToolkit.
+  & One of the two canonical forms of a site carries ratios of dimensions.
+    Each kind of tensor and each pattern needs coefficient functions of its
+    own.  There is no rule for a tensor of arbitrary shape. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A and D use the same scale.  They differ in whether the coupling is the
+tensor's own cut or is fixed by the kind of tensor.  A and B are the two
+readings of Section~\ref{sec:statesoperators}, and either can be offered as a
+view of the other, since they differ by one scalar for each block.
+
+\begin{remark}[Assessment]
+This is an assessment, not a decision.  Option A fits the rest of this
+document best.  The cut already says which side of a tensor is its rows, and
+A makes the stored blocks the matrix of the map across that cut.  The
+operations that run dense kernels on whole sector matrices then need no
+coefficients, and the result of a decomposition is directly a set of
+isometries and Schmidt coefficients.  A also gives a state and an operator
+their natural forms by one rule: a state with no inputs is stored as
+amplitudes, and an operator is stored with the identity as one.  Its cost is
+concentrated in the sums over sectors, which are few and are computed in one
+place.
+
+Three questions stay open.
+\begin{enumerate}[nosep]
+  \item Whether a tensor that an iterative solver treats as a vector stays
+        in map form with the weighted inner product, or is read in state
+        form.
+  \item Whether the state form is part of the interface, as a view that
+        scales each block by \(\sqrt{d_c}\).
+  \item Whether two-dimensional algorithms, which bend legs constantly and
+        have no preferred cut, are better served by B or C.
+\end{enumerate}
+\end{remark}
 
 % ===========================================================================
 \part{Operations}
@@ -761,9 +2051,11 @@ the leg reaches the other side as a dual.}
 \begin{remark}[Other symmetry classes]
 The bends at the left end and at the right end are different isomorphisms.
 For the bosonic Abelian symmetries of today both have coefficient one.  In
-other classes they can carry quantum dimensions, Frobenius--Schur indicators
-and twists, and they need not agree.  \code{Left} and \code{Right} therefore
-stay distinct in the interface (\issue{348}).
+other classes they carry quantum dimensions and Frobenius--Schur indicators
+(Sections~\ref{sec:kappa}, \ref{sec:twoends} and \ref{sec:dualleg}), and
+they need not agree.
+\code{Left} and \code{Right} therefore stay distinct in the interface
+(\issue{348}).
 \end{remark}
 
 \subsection{Adjoint and conjugate}
@@ -799,7 +2091,8 @@ coefficients \(\overline{t[v;w]}\).
 Complex conjugation maps a representation to its conjugate representation.
 For the Abelian symmetries of today, conjugating the coefficients in the
 charge basis preserves the selection rule, so the boundary is unchanged.  The
-definition for non-Abelian sectors belongs to Part~\ref{part:classes}.
+definition for other classes belongs to the planned general version of this
+part.
 \end{remark}
 
 \subsection{Transpose}
@@ -877,8 +2170,9 @@ The inner product is conjugate-linear in its first argument.
 
 In C++ these are \code{inner\_product\_host} and \code{norm\_host}.  The
 suffix says that the result is a scalar on the host.  For sectors with
-\(d_a>1\) each sector matrix enters with the weight \(d_c\); that formula
-belongs to the planned general version of this part.
+\(d_a>1\) each sector matrix enters with a weight, which is \(d_c\) in the
+reference normalization (Sections~\ref{sec:generalblocks} and
+\ref{sec:normalization}).
 
 \subsection{Planar trace}
 \label{sec:trace}
@@ -1706,8 +3000,31 @@ Uni20 follows TensorKit~\cite{TensorKit} closely.
 MPToolkit~\cite{McCulloch2007} uses the site rule \(q_l=q_s+q_r\)
 (Section~\ref{sec:operators}).  Its operators are irreducible tensor operators
 with reduced matrix elements, as in Section~\ref{sec:operators}.  Its
-normalization of those elements is one of the options compared in
-Part~\ref{part:classes}.
+normalization is isometric relative to that coupling
+(Section~\ref{sec:normalization}).  The functions of a symmetry in its source
+correspond to the data of Part~\ref{part:classes} as follows, for SU(2).
+
+\begin{center}
+\small
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.62\textwidth}@{}}
+\toprule
+MPToolkit & Here \\
+\midrule
+\code{degree(q)} & \(d_q\) \\
+\code{trace(q)}, \code{identity(q)} & The trace of the identity in a sector,
+  \(d_q\), and the block of the identity, \(1\) \\
+\code{recoupling(a,b,e,c,d,f)} & \([F^{abc}_{d}]^{f}_{e}\) \\
+\code{adjoint\_coefficient(q',k,q)}
+  & \((-1)^{q+k-q'}\sqrt{d_q/d_{q'}}\): the coefficient of the bends that
+    return an adjoint to the form of an operator \\
+\code{product\_coefficient} & The coefficient of a product of two operators,
+  a \(6j\) symbol with dimension factors \\
+\code{tensor\_coefficient} & The coefficient of a tensor product of two
+  operators, \(\sqrt{d_{j_{12}}d_{j_{34}}d_{j_{13}}d_{j_{24}}}\) times a
+  \(9j\) symbol \\
+\bottomrule
+\end{tabular}
+\end{center}
 
 \subsection{Bonderson and Eli\"ens}
 
@@ -1740,26 +3057,27 @@ corresponds to the cut.  Two legs of one tensor may carry equal labels.
 Issue & Question & Where \\
 \midrule
 \issue{346} & The capability model of a symmetry class
-            & Part~\ref{part:classes}, planned \\
+            & Sections~\ref{sec:capabilities} and \ref{sec:overlap}, proposed \\
 \issue{347} & Which symmetries each class admits
-            & Part~\ref{part:classes}, planned \\
+            & Sections~\ref{sec:capabilities} and \ref{sec:overlap}, proposed \\
 \issue{348} & Which operations exist in each class, and their cost
             & Part~\ref{part:operations}; general coefficients planned \\
 \issue{349} & Block keys, coupling descriptors and multiplicity
-            & Section~\ref{sec:blocks}; Part~\ref{part:classes}, planned \\
+            & Sections~\ref{sec:blocks} and \ref{sec:generalblocks}, proposed \\
 \issue{350} & Decompositions across the cut
-            & Section~\ref{sec:svd} \\
+            & Section~\ref{sec:svd}; weights in
+              Section~\ref{sec:statesoperators} \\
 \issue{351} & Planar networks and contraction plans
             & Section~\ref{sec:admissible}; Part~\ref{part:interface} \\
 \issue{352} & Fermion parity and SU(2)
-            & Part~\ref{part:classes}, planned \\
+            & Sections~\ref{sec:fermions} and \ref{sec:su2}, proposed \\
 \issue{327} & General pairings and the partial trace
             & Sections~\ref{sec:trace} and \ref{sec:admissible} \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-\begin{thebibliography}{9}
+\begin{thebibliography}{99}
 
 \bibitem{TensorKit}
 TensorKit.jl documentation.
@@ -1791,6 +3109,48 @@ B.~Mohar and C.~Thomassen.
 I.~P.~McCulloch.
 \newblock From density-matrix renormalization group to matrix product states.
 \newblock \emph{J.\ Stat.\ Mech.} (2007) P10014.
+
+\bibitem{Kitaev}
+A.~Kitaev.
+\newblock Anyons in an exactly solved model and beyond.
+\newblock \emph{Ann.\ Phys.} 321 (2006) 2--111.
+
+\bibitem{Deligne}
+P.~Deligne.
+\newblock Cat\'egories tensorielles.
+\newblock \emph{Mosc.\ Math.\ J.} 2 (2002) 227--248.
+
+\bibitem{DoplicherRoberts}
+S.~Doplicher and J.~E.~Roberts.
+\newblock A new duality theory for compact groups.
+\newblock \emph{Invent.\ Math.} 98 (1989) 157--218.
+
+\bibitem{GoldenChain}
+A.~Feiguin, S.~Trebst, A.~W.~W.~Ludwig, M.~Troyer, A.~Kitaev, Z.~Wang and
+  M.~H.~Freedman.
+\newblock Interacting anyons in topological quantum liquids: the golden chain.
+\newblock \emph{Phys.\ Rev.\ Lett.} 98 (2007) 160409.
+
+\bibitem{ArdonneSlingerland}
+E.~Ardonne and J.~Slingerland.
+\newblock Clebsch--Gordan and \(6j\)-coefficients for rank 2 quantum groups.
+\newblock \emph{J.\ Phys.\ A} 43 (2010) 395205.
+
+\bibitem{QSpace}
+A.~Weichselbaum.
+\newblock Non-abelian symmetries in tensor networks: a quantum symmetry space
+  approach.
+\newblock \emph{Ann.\ Phys.} 327 (2012) 2972--3047.
+
+\bibitem{XSymbols}
+A.~Weichselbaum.
+\newblock X-symbols for non-Abelian symmetries in tensor networks.
+\newblock \emph{Phys.\ Rev.\ Research} 2 (2020) 023385.
+
+\bibitem{Varshalovich}
+D.~A.~Varshalovich, A.~N.~Moskalev and V.~K.~Khersonskii.
+\newblock \emph{Quantum Theory of Angular Momentum}.
+\newblock World Scientific, 1988.
 
 \end{thebibliography}
 
