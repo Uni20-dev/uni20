@@ -1954,15 +1954,42 @@ and copies nothing more.
 
 \paragraph{Where the form is recorded.}
 The form can be a property of the \code{Storage} parameter of the tensor.  A
-storage policy fixes the record that is kept for each block.  A policy with a
-fixed form needs no stored prefactor, because the prefactor follows from the
-key.  The fast paths are then chosen at compile time.  Two tensors with an
-orthonormal packed policy and equal layouts take the single-call reductions
-that exist today for packed storage on a device.  A sum of tensors in
-different forms goes block by block.  A view carries its prefactors as
-numbers, computed when the view is formed.  A contraction already accepts
-operands of different storage policies, and the forms add one factor to
-\(\alpha\).
+storage policy fixes the record that is kept for each block, and different
+policies can serve different kinds of tensor and different forms.  When a
+policy fixes the form, the fast paths are chosen at compile time: two tensors
+with an orthonormal packed policy and equal layouts take the single-call
+reductions that exist today for packed storage on a device.  Otherwise the
+prefactors are compared, and a sum or an inner product that finds them
+unequal goes block by block.  A view carries its prefactors as numbers,
+computed when the view is formed.  A contraction already accepts operands of
+different storage policies, and the forms add one factor to \(\alpha\).
+
+\paragraph{The type of a prefactor.}
+A prefactor is a number stored in the record of its block.  It is metadata on
+the host, also when the arrays are on a device.  Its type is separate from
+the element type of the arrays.  A tensor of single-precision arrays can
+carry double-precision prefactors, and \(\alpha\) is rounded to the element
+type once, when a kernel is called.  Rounding that accumulates in a prefactor
+is of no concern at that precision.  A library without prefactors multiplies
+each such factor into the arrays at every operation, and rounds in the
+element type each time.  An exact type, such as a sign times the square root
+of a rational number, is possible and is not required.
+
+\paragraph{Outer multiplicity.}
+With outer multiplicity the keys carry vertex labels
+(Section~\ref{sec:generalblocks}).  The storage does not change: a block
+still has one scalar prefactor.  What changes is the class of some
+operations.  A bend at the right end, and an exchange of the two legs of one
+vertex, act on one vertex label by a unitary matrix.  In vertex bases that
+make this matrix diagonal, or a permutation with phases, the operation is
+still diagonal.  The symmetric and the antisymmetric vertex of \(A_4\) or of
+SU(3) are such bases: each bend and each exchange at that vertex is a sign.
+In other bases the operation mixes the blocks that differ in that label, and
+it is handled like an \(F\)-move.  A multiplicity-free symmetry has no labels
+and pays nothing for this.  Outer multiplicity must be supported.  If it
+turns out to need a record that a multiplicity-free symmetry does not, it can
+have a class of its own with its own storage policies.  That is acceptable,
+and less desirable than one mechanism for both.
 
 \begin{remark}[What the plan settles, and what stays open]
 If the plan holds, the options are no longer exclusive.  The reference and
@@ -1973,18 +2000,12 @@ diagonal in every form, and a bend at the left end mixes blocks in every
 form.  So the isotopic form gains nothing for two-dimensional algorithms
 beyond its formulas.  The following stay open.
 \begin{enumerate}[nosep]
-  \item Whether a prefactor is a stored number or follows from the form and
-        the key.  Factors such as \(\sqrt{d_c/d_{c'}}\) do not cancel exactly
-        when they accumulate in floating point, and every process must
-        compute the same value.  Both points favour deriving the size of a
-        prefactor from the key, and storing only what cannot be derived.
   \item What a consumer does with a tensor in a form that it cannot use:
         convert it with one scaling pass, or refuse.
   \item The form of the result of each operation when the caller does not
         choose one.
-  \item Outer multiplicity.  A bend at the right end is then a unitary matrix
-        in one vertex label.  One scalar for each block suffices only in
-        vertex bases that make that matrix diagonal.
+  \item Whether every symmetry with outer multiplicity has vertex bases in
+        which a bend at the right end is diagonal.  The examples here do.
   \item Symmetries with complex symbols.  Their prefactors are complex, so
         their tensors must be complex.
 \end{enumerate}
