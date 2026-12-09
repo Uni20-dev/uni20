@@ -1425,8 +1425,9 @@ tensor behave differently.
 Trees that fuse from the right would exchange the two ends.  The choice of
 the standard tree therefore decides which bends are cheap.  With the trees
 used here, and without outer multiplicity, a bend at the right end can remain
-a view of the stored blocks with one scalar for each block.  A bend at the
-left end must compute new blocks (\issue{348}).
+a view of the stored blocks with one scalar for each block
+(Section~\ref{sec:prefactors}).  A bend at the left end must compute new
+blocks (\issue{348}).
 
 \subsection{Dual legs}
 \label{sec:dualleg}
@@ -1527,7 +1528,7 @@ The issue asks four questions about the data model of a block.
 \section{Normalization}
 \label{sec:normalization}
 
-\status{options are compared; the choice is open}
+\status{options are compared; Section~\ref{sec:prefactors} gives the plan under study}
 
 Section~\ref{sec:generalblocks} defined the blocks with isometric trees.
 Other normalizations are in use.  This section says what the choice is, where
@@ -1763,30 +1764,229 @@ D.  Isometric, relative to a coupling fixed by the kind of tensor
 
 A and D use the same scale.  They differ in whether the coupling is the
 tensor's own cut or is fixed by the kind of tensor.  A and B are the two
-readings of Section~\ref{sec:statesoperators}, and either can be offered as a
-view of the other, since they differ by one scalar for each block.
+readings of Section~\ref{sec:statesoperators}.  The options need not exclude
+each other, because any two of them differ by one scalar for each block.
 
-\begin{remark}[Assessment]
-This is an assessment, not a decision.  Option A fits the rest of this
-document best.  The cut already says which side of a tensor is its rows, and
-A makes the stored blocks the matrix of the map across that cut.  The
-operations that run dense kernels on whole sector matrices then need no
-coefficients, and the result of a decomposition is directly a set of
-isometries and Schmidt coefficients.  A also gives a state and an operator
-their natural forms by one rule: a state with no inputs is stored as
-amplitudes, and an operator is stored with the identity as one.  Its cost is
-concentrated in the sums over sectors, which are few and are computed in one
-place.
+\subsection{Prefactors and forms}
+\label{sec:prefactors}
 
-Three questions stay open.
+Each option above fixes one scale for every tensor.  The plan under study for
+Uni20 instead separates the stored numbers of a block from its scale.  None
+of it is implemented: today every factor is one.
+
+\begin{definition}[Prefactor]
+A block is stored as an array \(A_k\) and a scalar \(p_k\), its
+\emph{prefactor}.  The reference block of Section~\ref{sec:generalblocks} is
+\(t_k=p_k\,A_k\).
+\end{definition}
+
+\begin{definition}[Form]
+A \emph{form} is a rule that gives a prefactor \(f(k)\) for every block key.
+A tensor is \emph{in the form} \(f\) when \(p_k=\lambda f(k)\) for all of its
+blocks, with one number \(\lambda\).
+\begin{description}[nosep]
+  \item[Isometric form.]  \(f=1\).  The arrays are the reference blocks.
+  \item[Orthonormal form.]  \(f=1/\sqrt{d_c}\).  The arrays are the
+        orthonormal blocks.
+  \item[Isotopic form.]  \(f=D^{1/4}/\sqrt{d_c}\).
+\end{description}
+\end{definition}
+
+A scale of Section~\ref{sec:normoptions} is now a form, and each tensor can be
+in a form of its own.  With unique fusion the three forms are the same.
+
+\paragraph{Diagonal operations.}
+An operation is \emph{diagonal} when it takes each block to one block times a
+number.  It then changes keys and prefactors, and it does not touch an array.
+The following are diagonal.
+\begin{itemize}[nosep]
+  \item Multiplying a tensor by a number.
+  \item The adjoint and the conjugate.  The conjugation of the array is
+        deferred to the kernel that reads it.
+  \item A change of form.
+  \item A bend at the right end, without outer multiplicity
+        (Section~\ref{sec:twoends}).
+  \item For a symmetry with unique fusion, every bend, permutation and braid.
+        The signs of fermions, the phases of a 3-cocycle and the braiding
+        phases of Abelian anyons are all prefactors.
+\end{itemize}
+
+\paragraph{Operations that mix blocks.}
+An \(F\)-move is not diagonal.  It occurs in a bend at the left end of a
+tensor with more than three legs, and in a general permutation or braid when
+fusion is not unique.  With outer multiplicity a bend at the right end also
+mixes the blocks that differ in one vertex label.  A mixing operation is a
+sparse matrix over the block keys, so one scalar for each block cannot hold
+it.  It still needs no new dense kernel.
+\begin{itemize}[nosep]
+  \item When a contraction consumes the result, the matrix is multiplied into
+        the coefficients of the contraction.  Each matrix product still has
+        one scalar.
+  \item When the result is wanted as a tensor of its own, each new array is a
+        sum of scaled arrays of the same shape.
+\end{itemize}
+
+\paragraph{Contractions.}
+A contraction lowers to matrix products
+\(A^{C}_{k}\mathrel{+}=\alpha\,A^{L}_{k'}A^{R}_{k''}\), with
+\[
+  \alpha \;=\; (\text{coefficient of the pattern for reference blocks})
+     \times\frac{p^{L}_{k'}\;p^{R}_{k''}}{p^{C}_{k}} .
+\]
+The operands can be in any forms, and the result can be given any form, at no
+cost.  For a composition across the cut of two tensors in the isometric form,
+with the result in that form, \(\alpha=1\).  With all three in the
+orthonormal form, \(\alpha=1/\sqrt{d_c}\).
+
+\paragraph{Consumers that need a form.}
+Some operations cannot absorb an arbitrary prefactor for each block.
+
+\begin{center}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.33\textwidth}
+                   >{\raggedright\arraybackslash}p{0.59\textwidth}@{}}
+\toprule
+Operation & What it needs \\
+\midrule
+A contraction, lowered to matrix products & Nothing. \\
+A sum of two tensors, as one call on packed storage
+  & The two tensors in the same form. \\
+An inner product or a norm, as one call on packed storage
+  & Both tensors in the orthonormal form.  In the isometric form it is one
+    call for each coupled sector, with the weight \(d_c\).  With arbitrary
+    prefactors it is one call for each block. \\
+A decomposition of a sector matrix
+  & Prefactors of one size throughout the matrix.  A phase for each row or
+    each column is harmless: it passes to the factors as their prefactors. \\
+Reading or writing a coefficient & The form of the interface, below. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{The orthonormal form does not depend on the cut.}
+Figure~\ref{fig:spine} draws the two standard trees of a tensor as one tree
+with a spine.  A bend at the right end moves the cut along the spine and
+changes nothing else.
+
+\begin{proposition}[One set of arrays for every cut]
+Without outer multiplicity, the arrays of a tensor in the orthonormal form
+are the same for every cut that bends at the right end can reach.  The keys
+are regrouped into other sector matrices, and each block acquires a phase.
+\end{proposition}
+
+This follows from the state form of Section~\ref{sec:statesoperators}.  The
+isometric form belongs to one cut.  After a bend to a cut with coupled sector
+\(c'\), arrays that were isometric for the coupled sector \(c\) have the
+prefactors \(\sqrt{d_c/d_{c'}}\).  In general, arrays that are isometric for
+a marked edge of the spine with sector \(e\) are the orthonormal arrays
+divided by \(\sqrt{d_e}\), up to phases.  Options A, B and D are three
+choices of the marked edge: the present cut; the empty cut beyond an end of
+the spine, where the sector is the unit; and an edge fixed by the kind of
+tensor.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \draw[wire] (0,0) node[lbl,left]{\(a_1\)} -- (9,0) node[lbl,right]{\(b_1\)};
+  \foreach \x/\l in {1.8/a_2, 4.2/a_3, 6.8/b_2}
+    { \fill (\x,0) circle[radius=1.6pt];
+      \draw[wire] (\x,0) -- (\x,-1.1) node[lbl,below]{\(\l\)}; }
+  \node[lbl,above] at (3.0,0) {\(e_2\)};
+  \node[lbl,below] at (5.0,0) {\(c\)};
+  \draw[densely dashed, line width=0.5pt] (5.5,-1.5) -- (5.5,1.15)
+     node[lbl,above]{the cut};
+  \draw[turn] (5.7,0.6) -- (7.7,0.6);
+  \draw[turn] (5.3,0.6) -- (3.3,0.6);
+  \node[note] at (2.6,-2.1) {outputs \(a_1,a_2,a_3\)};
+  \node[note] at (7.4,-2.1) {inputs \(b_1,b_2\)};
+\end{tikzpicture}
+\caption{The standard trees of a tensor \((a_1,a_2,a_3)\from(b_1,b_2)\),
+drawn as one tree.  The cut is the edge of the spine that carries the coupled
+sector \(c\).  A bend at the right end moves the cut to the next edge.  The
+orthonormal arrays belong to the tree, and not to the cut.}
+\label{fig:spine}
+\end{figure}
+
+One set of arrays therefore serves the left-canonical cut
+\((l,s)\from(r)\) of a site, its right-canonical cut
+\((l)\from(r,\dual{s})\), and the cut \((l,s_1)\from(r,\dual{s_2})\) across
+which a two-site tensor is decomposed.  For each cut the sector matrices are
+assembled from the stored arrays, with the one scalar \(1/\sqrt{d_c}\) for a
+whole matrix.  This was checked on dense SU(2) arrays: the inner product as
+one sum over the stored numbers, both canonical conditions of a site, and the
+singular values of a two-site tensor across the bent cut.
+
+\paragraph{Which form for which tensor.}
+The forms divide the tensors of an algorithm as follows.
+\begin{itemize}[nosep]
+  \item \emph{Operators and isometries} are in the isometric form.  The
+        identity is stored as ones.  The factors \(U\) and \(V\) of a
+        decomposition are stored as the factorization returns them, with
+        orthonormal columns, and the singular values are the Schmidt
+        coefficients.  These tensors are consumed by contractions and
+        decompositions, so they never need another form.
+  \item \emph{Vectors} are in the orthonormal form.  They are the tensors
+        that an iterative solver adds, scales and takes inner products of.
+        Each of those is one call on packed storage, and a Hermitian map is a
+        Hermitian matrix on the stored numbers.
+  \item The matrix products between them reconcile the forms in \(\alpha\).
+        An effective operator applied to a vector reads operators in the
+        isometric form and writes its result in the orthonormal form.
+\end{itemize}
+This is the sense in which the normalization can differ for states and for
+operators.
+
+\begin{convention}[Interface, proposed]
+Numbers enter and leave a tensor in the isometric form relative to its own
+cut.  The identity has blocks that are identity matrices.  A local operator
+\(O:(P')\from(P,k)\) is given by its reduced matrix elements, defined by
+\[
+  \langle j'm'|\,O^{k}_{q}\,|jm\rangle \;=\;
+  \langle j'\|O^{k}\|j\rangle\;\langle j\,m;\,k\,q\,|\,j'\,m'\rangle .
+\]
+\end{convention}
+
+This is the convention of MPToolkit, with the same coupling order and the
+same scale.  For example \(\langle j\|S\|j\rangle=\sqrt{j(j+1)}\) for the spin
+operator.  Another form is available at the boundary as one scalar for each
+block.  Constructing a tensor from numbers in some form sets its prefactors
+and copies nothing more.
+
+\paragraph{Where the form is recorded.}
+The form can be a property of the \code{Storage} parameter of the tensor.  A
+storage policy fixes the record that is kept for each block.  A policy with a
+fixed form needs no stored prefactor, because the prefactor follows from the
+key.  The fast paths are then chosen at compile time.  Two tensors with an
+orthonormal packed policy and equal layouts take the single-call reductions
+that exist today for packed storage on a device.  A sum of tensors in
+different forms goes block by block.  A view carries its prefactors as
+numbers, computed when the view is formed.  A contraction already accepts
+operands of different storage policies, and the forms add one factor to
+\(\alpha\).
+
+\begin{remark}[What the plan settles, and what stays open]
+If the plan holds, the options are no longer exclusive.  The reference and
+the interface are option A.  Vectors are stored as option B.  Options C and D
+are forms in which a tensor can be read or written, and they need no code
+paths of their own.  No form makes a bend cheaper: a bend at the right end is
+diagonal in every form, and a bend at the left end mixes blocks in every
+form.  So the isotopic form gains nothing for two-dimensional algorithms
+beyond its formulas.  The following stay open.
 \begin{enumerate}[nosep]
-  \item Whether a tensor that an iterative solver treats as a vector stays
-        in map form with the weighted inner product, or is read in state
-        form.
-  \item Whether the state form is part of the interface, as a view that
-        scales each block by \(\sqrt{d_c}\).
-  \item Whether two-dimensional algorithms, which bend legs constantly and
-        have no preferred cut, are better served by B or C.
+  \item Whether a prefactor is a stored number or follows from the form and
+        the key.  Factors such as \(\sqrt{d_c/d_{c'}}\) do not cancel exactly
+        when they accumulate in floating point, and every process must
+        compute the same value.  Both points favour deriving the size of a
+        prefactor from the key, and storing only what cannot be derived.
+  \item What a consumer does with a tensor in a form that it cannot use:
+        convert it with one scaling pass, or refuse.
+  \item The form of the result of each operation when the caller does not
+        choose one.
+  \item Outer multiplicity.  A bend at the right end is then a unitary matrix
+        in one vertex label.  One scalar for each block suffices only in
+        vertex bases that make that matrix diagonal.
+  \item Symmetries with complex symbols.  Their prefactors are complex, so
+        their tensors must be complex.
 \end{enumerate}
 \end{remark}
 
