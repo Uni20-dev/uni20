@@ -1,11 +1,14 @@
 #include "../../examples/models/abelian_hotrg.hpp"
 #include "../../examples/models/abelian_hotrg_reference.hpp"
+#include "../../examples/models/clock_potts_hotrg.hpp"
+#include "../../examples/models/dense_hotrg.hpp"
 #include "../../examples/models/u1_hotrg.hpp"
 #include "../../examples/models/u1_hotrg_reference.hpp"
 #include "../numerics/precision_cases.hpp"
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <map>
 #include <stdexcept>
@@ -370,5 +373,111 @@ TYPED_TEST(AbelianHotrgCuts, MissingDualKeepsNoUnpairedCharge)
   std::map<int, idx> counts;
   EXPECT_NO_THROW(counts = abelian::detail::counts_for(g, spectrum, pairs_rule(5)));
   EXPECT_EQ(counts, (std::map<int, idx>{{0, 1}}));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Z(N) clock and Potts vertex
+// ---------------------------------------------------------------------------------------------
+
+namespace clock_potts = uni20::examples::clock_potts_hotrg;
+namespace dense = uni20::examples::dense_hotrg;
+
+template <class C> class ClockPottsVertex : public PrecisionTest<C> {};
+TYPED_TEST_SUITE(ClockPottsVertex, Cases);
+
+TYPED_TEST(ClockPottsVertex, DenseFormIsTheDenseVertex)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(1) / 2;
+  for (auto const& [which, q] : std::vector<std::pair<dense::model, int>>{{dense::model::clock, 2},
+                                                                          {dense::model::clock, 3},
+                                                                          {dense::model::clock, 4},
+                                                                          {dense::model::clock, 5},
+                                                                          {dense::model::potts, 3},
+                                                                          {dense::model::potts, 4}})
+  {
+    SCOPED_TRACE(std::string(clock_potts::model_name(which)) + " q=" + std::to_string(q));
+    auto const block = clock_potts::zn_vertex<R>(which, q, K);
+    auto const reference = dense::vertex<R>(which, q, K);
+    auto const mirrored = abelian_reference::to_dense_reference(block.tensor);
+    ASSERT_EQ(mirrored.n, (std::array<idx, 4>{idx(q), idx(q), idx(q), idx(q)}));
+    // A BlockSpace keeps its sectors in the packed order of the charges, which for Z(4) is not the
+    // residue order, so the dense index of the mirror image is looked up by its charge.
+    auto const vertical = abelian_reference::dense_charges(block.tensor.domain().template space<0>());
+    auto const horizontal = abelian_reference::dense_charges(block.tensor.domain().template space<1>());
+    R largest = C::real(0);
+    R worst = C::real(0);
+    for (idx u = 0; u < idx(q); ++u)
+      for (idx l = 0; l < idx(q); ++l)
+        for (idx r = 0; r < idx(q); ++r)
+          for (idx d = 0; d < idx(q); ++d)
+          {
+            R const expected = reference.tensor[vertical[u], horizontal[l], horizontal[r], vertical[d]];
+            largest = std::max(largest, math::abs(expected));
+            worst = std::max(worst, math::abs(mirrored.at(u, l, r, d) - expected));
+          }
+    EXPECT_LE(worst, 4 * C::epsilon() * largest) << "largest difference " << format_scalar(worst);
+    expect_equal(block.log_prefactor, 2 * K);
+  }
+}
+
+TYPED_TEST(ClockPottsVertex, StoresEveryConservingKey)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(1) / 2;
+  EXPECT_EQ(clock_potts::zn_vertex<R>(dense::model::potts, 3, K).tensor.stored_block_count(), 27u);
+  EXPECT_EQ(clock_potts::zn_vertex<R>(dense::model::clock, 4, K).tensor.stored_block_count(), 64u);
+}
+
+TYPED_TEST(ClockPottsVertex, ThreeStateClockIsPotts)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(1) / 2;
+  R const lhs = math::exp(2 * K) * abelian::torus_trace(clock_potts::zn_vertex<R>(dense::model::clock, 3, K).tensor);
+  R const potts_K = 3 * K / 2;
+  R const rhs = math::exp(-K) * math::exp(2 * potts_K) *
+                abelian::torus_trace(clock_potts::zn_vertex<R>(dense::model::potts, 3, potts_K).tensor);
+  EXPECT_TRUE(relatively_near(lhs, rhs, 16 * C::epsilon())) << format_scalar(lhs) << " against " << format_scalar(rhs);
+}
+
+TYPED_TEST(ClockPottsVertex, CouplingIsInverseTemperature)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const p = C::precision();
+  expect_equal(clock_potts::coupling<R>("2", p), C::real(1) / 2);
+  expect_equal(clock_potts::coupling<R>("0.893", p), C::real(1) / parse_real<R>("0.893"));
+  for (std::string const text : {"0", "-1", "inf", "nan", "abc", "1x"})
+  {
+    try
+    {
+      static_cast<void>(clock_potts::coupling<R>(text, p));
+      ADD_FAILURE() << "no exception for " << text;
+    }
+    catch (std::invalid_argument const& error)
+    {
+      EXPECT_NE(std::string(error.what()).find(text), std::string::npos) << error.what();
+    }
+  }
+}
+
+TYPED_TEST(ClockPottsVertex, LowTemperatureVertexIsFinite)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = clock_potts::coupling<R>("0.0001", C::precision());
+  for (auto const& [which, q] :
+       std::vector<std::pair<dense::model, int>>{{dense::model::clock, 5}, {dense::model::potts, 3}})
+  {
+    SCOPED_TRACE(std::string(clock_potts::model_name(which)) + " q=" + std::to_string(q));
+    auto const vertex = clock_potts::zn_vertex<R>(which, q, K);
+    for (auto const& key : vertex.tensor.stored_keys())
+      EXPECT_TRUE(math::isfinite(vertex.tensor.block(key)[0, 0, 0, 0]));
+    EXPECT_TRUE(math::isfinite(abelian::torus_trace(vertex.tensor)));
+    expect_equal(vertex.log_prefactor, 2 * K);
+  }
 }
 } // namespace
