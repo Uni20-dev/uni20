@@ -35,6 +35,8 @@
 // types uni20::block_svd and the Krylov solver have providers for (`uni20::LapackScalar`).
 #pragma once
 
+#include "hotrg_profile.hpp"
+
 #include <uni20/core/math.hpp>
 #include <uni20/core/numeric_limits.hpp>
 #include <uni20/core/runtime_precision.hpp>
@@ -62,6 +64,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -168,22 +171,52 @@ template <class Key, std::size_t N> [[nodiscard]] auto coordinates_of(Key const&
 
 } // namespace detail
 
-/// \brief Copy a borrowed view into an owning tensor with the view's boundary and stored keys.
-/// \details contract and contract_adjacent take a permuted or bent view as it is and give the
-///          same result, but not at the same speed.  Timed operand by operand at bonds 32 and 48,
-///          a view is slower than a copy at eight of the thirteen places where this engine
-///          prepares an operand: 2 to 3 times in the flow for each operand of the Gram, 30 to 85
-///          times in the update, and up to 40 times in the ring of three.  Those eight are
-///          copied.  The other five are left as views, where a view costs the same or less.
-template <class View> [[nodiscard]] auto owned(View const& view, uni20::Precision p)
+namespace detail
 {
+template <class View> [[nodiscard]] auto copy_to_owner(View const& view, uni20::Precision p, hotrg_profile::phase phase)
+{
+  hotrg_profile::scope const timer(phase);
   using R = typename View::value_type;
   using Out = uni20::BlockTensor<R, typename View::codomain_type, typename View::domain_type, storage>;
   using Key = typename Out::key_type;
   Out out(view.symmetry(), view.codomain(), view.domain(),
           std::vector<Key>(view.stored_keys().begin(), view.stored_keys().end()), p);
   uni20::copy(out, view);
+  hotrg_profile::add_bytes(phase, out.storage().buffer().size() * sizeof(R));
   return out;
+}
+} // namespace detail
+
+/// \brief Copy a tensor or a borrowed view into an owning tensor with the same boundary and stored keys.
+template <class View> [[nodiscard]] auto owned(View const& view, uni20::Precision p)
+{
+  return detail::copy_to_owner(view, p, hotrg_profile::phase::result_copy);
+}
+
+#ifndef UNI20_XY_HOTRG_VIEW_OPERANDS
+#define UNI20_XY_HOTRG_VIEW_OPERANDS 0
+#endif
+
+/// \brief Whether `contraction_operand` passes views to the contractions instead of copying them.
+/// \details Configure with `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` to measure the views (#339).
+inline constexpr bool view_operands = UNI20_XY_HOTRG_VIEW_OPERANDS != 0;
+
+/// \brief Prepare a permuted, bent or adjoint view as the operand of a contraction.
+/// \details contract and contract_adjacent take such a view as it is and give the same result,
+///          but not at the same speed.  Timed operand by operand at bonds 32 and 48, a view was
+///          slower than a copy at eight of the thirteen places where this engine prepares an
+///          operand: 2 to 3 times in the flow for each operand of the Gram, 30 to 85 times in the
+///          update, and up to 40 times in the ring of three.  Those eight, and the three adjoints,
+///          go through this function, which copies them unless `view_operands` is set.  The other
+///          five are left as views, where a view costs the same or less.
+template <class View> [[nodiscard]] auto contraction_operand(View&& view, uni20::Precision p)
+{
+  using Borrowed = std::remove_cvref_t<View>;
+  static_assert(uni20::BorrowedBlockTensorView<Borrowed>, "operand takes a borrowed view, not an owning tensor");
+  if constexpr (view_operands)
+    return Borrowed(std::forward<View>(view));
+  else
+    return detail::copy_to_owner(view, p, hotrg_profile::phase::operand_copy);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -278,24 +311,28 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> exchange_axes(site_tensor<
 //   theta  = sum_{s, s'} A B           after bending both to (s, s̄') <- (r1, r̄1') -> (r̄2, r2')
 template <uni20::Real R> [[nodiscard]] site_tensor<R> gram_y(site_tensor<R> const& t)
 {
+  hotrg_profile::scope const timer(hotrg_profile::phase::gram);
   using uni20::BoundaryEnd;
   using uni20::MorphismSide;
   using uni20::repartition;
   auto const p = detail::precision_of(t);
 
   auto const d_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(t);        // (l) <- (u, r, d̄)
-  auto const x = owned(repartition<MorphismSide::Domain, BoundaryEnd::Left>(d_bent), p); // (ū, l) <- (r, d̄)
-  auto const x_adjoint = owned(uni20::adjoint(x), p);                                    // (r, d̄) <- (ū, l)
+  auto const x =
+      contraction_operand(repartition<MorphismSide::Domain, BoundaryEnd::Left>(d_bent), p); // (ū, l) <- (r, d̄)
+  auto const x_adjoint = contraction_operand(uni20::adjoint(x), p);                         // (r, d̄) <- (ū, l)
   auto const upper = uni20::contract(x_adjoint, x);                                      // (r1', s̄') <- (r1, s̄)
-  auto const t_adjoint = owned(uni20::adjoint(t), p);                                    // (u, r) <- (l, d)
+  auto const t_adjoint = contraction_operand(uni20::adjoint(t), p);                      // (u, r) <- (l, d)
   auto const lower = uni20::contract(t_adjoint, t);                                      // (s', r2') <- (s, r2)
 
   auto const a1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(upper); // (r1', s̄', s) <- (r1)
   // a : (s, s̄') <- (r1, r̄1')
-  auto const a = owned(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<2, 1, 0, 3>(a1)), p);
+  auto const a =
+      contraction_operand(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<2, 1, 0, 3>(a1)), p);
   auto const b1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(lower); // (s', r2', r̄2) <- (s)
   // b : (r̄2, r2') <- (s, s̄')
-  auto const b = owned(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<2, 1, 0, 3>(b1)), p);
+  auto const b =
+      contraction_operand(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<2, 1, 0, 3>(b1)), p);
   auto const paired = uni20::contract(b, a); // (r̄2, r2') <- (r1, r̄1')
 
   auto const p1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(paired); // (r̄2, r2', r1') <- (r1)
@@ -510,11 +547,12 @@ template <uni20::Real R>
 template <uni20::Real R, class Isometry>
 [[nodiscard]] site_tensor<R> apply_isometry(site_tensor<R> const& upper, site_tensor<R> const& lower, Isometry const& w)
 {
+  hotrg_profile::scope const timer(hotrg_profile::phase::update);
   auto const p = detail::precision_of(upper);
-  auto const w_adjoint = owned(uni20::adjoint(w), p);
+  auto const w_adjoint = contraction_operand(uni20::adjoint(w), p);
   // upper consumes r1 from W; the first product has outputs (l1,s,r2) and inputs (u,k1).
   auto const upper_projected = uni20::contract_adjacent<1>(upper, w);
-  auto const lower_input = owned(uni20::permute<1, 2, 0, 4, 3>(upper_projected), p);
+  auto const lower_input = contraction_operand(uni20::permute<1, 2, 0, 4, 3>(upper_projected), p);
   // Join (s,r2), then expose (l1,l2) to the adjoint on the left.
   auto const pair = uni20::contract_adjacent<2>(lower, lower_input);
   auto const projected = uni20::contract_adjacent<2>(w_adjoint, uni20::permute<2, 0, 1, 3, 4>(pair));
@@ -538,12 +576,17 @@ template <uni20::Real R>
 {
   auto const theta = gram_y(t);
   cut_record<R> record;
-  auto const decomposition = uni20::block_svd(theta);
+  using hotrg_profile::phase;
+  using hotrg_profile::timed;
+  auto const decomposition = timed(phase::cut_svd, [&] { return uni20::block_svd(theta); });
   auto const spectrum = decomposition.spectrum();
   auto const states = std::span<uni20::BlockSvdState<R> const>(spectrum.data(), spectrum.size());
-  auto const ids = detail::choose<R>(states, rule, record);
-  auto const selection = uni20::make_svd_selection(states, std::span<uni20::BlockSvdStateId const>(ids));
-  auto const factors = uni20::materialize_svd(decomposition, selection, {.bond_label = "x"});
+  auto const selection = timed(phase::cut_selection, [&] {
+    auto const ids = detail::choose<R>(states, rule, record);
+    return uni20::make_svd_selection(states, std::span<uni20::BlockSvdStateId const>(ids));
+  });
+  auto const factors = timed(phase::cut_materialization,
+                             [&] { return uni20::materialize_svd(decomposition, selection, {.bond_label = "x"}); });
   return {apply_isometry(t, t, factors.left_singular_vectors), std::move(record)};
 }
 
@@ -577,6 +620,7 @@ namespace detail
 {
 template <uni20::Real R> [[nodiscard]] R normalize(site_tensor<R>& t)
 {
+  hotrg_profile::scope const timer(hotrg_profile::phase::normalization);
   R const norm = uni20::norm_host(t);
   require(norm > R(0) && uni20::isfinite(norm), "flow: each tensor must have a positive finite Frobenius norm");
   R factor = R(1) / norm;
@@ -651,6 +695,7 @@ template <uni20::Real R> struct ring_result
 
 template <uni20::Real R> [[nodiscard]] ring_result<R> ring_levels(site_tensor<R> const& t, bool twist = false)
 {
+  hotrg_profile::scope const timer(hotrg_profile::phase::ring_one);
   using uni20::math::abs;
   auto const& vertical = t.domain().template space<0>();
   detail::require(vertical == t.codomain().template space<1>(), "ring_levels: the two vertical faces differ");
@@ -777,7 +822,8 @@ void ring_apply(ring_state2<R>& out, site_tensor<R> const& t, site_tensor<R> con
   auto const x = uni20::permute<1, 0, 3, 4, 2>(x_product);                                    // (b, c) <- (u1, a, d2)
   auto const x_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(x);              // (c) <- (b̄, u1, a, d2)
   auto const x_ready = uni20::permute<0, 2, 3, 4, 1>(x_bent);                                 // (c) <- (u1,a,d2,b̄)
-  auto const last = owned(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (a, d2, b̄) <- (u2)
+  auto const last =
+      contraction_operand(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (a, d2, b̄) <- (u2)
   auto const result = uni20::contract_adjacent<3>(x_ready, last);
   detail::assign_blocks(out, result);
 }
@@ -800,14 +846,16 @@ void ring_apply(ring_state3<R>& out, site_tensor<R> const& t, site_tensor<R> con
   auto const x_product = uni20::contract_adjacent<1>(uni20::permute<0, 2, 3, 1>(v), uni20::permute<1, 0, 2, 3>(t));
   auto const x = uni20::permute<1, 0, 4, 5, 2, 3>(x_product);                    // (b, c) <- (u1, a, d2, d3)
   auto const x_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(x); // (c) <- (b̄, u1, a, d2, d3)
-  auto const x_ready = owned(uni20::permute<0, 2, 3, 5, 4, 1>(x_bent), p);       // (c) <- (u1,a,d3,d2,b̄)
-  auto const middle = owned(uni20::permute<1, 2, 0, 3>(repartition<MorphismSide::Domain, BoundaryEnd::Right>(t)),
-                            p); // (d2,b̄,e) <- (u2)
+  auto const x_ready = contraction_operand(uni20::permute<0, 2, 3, 5, 4, 1>(x_bent), p); // (c) <- (u1,a,d3,d2,b̄)
+  auto const middle =
+      contraction_operand(uni20::permute<1, 2, 0, 3>(repartition<MorphismSide::Domain, BoundaryEnd::Right>(t)),
+                          p); // (d2,b̄,e) <- (u2)
   auto const y_product = uni20::contract_adjacent<2>(x_ready, middle);
   auto const y = uni20::permute<1, 0, 5, 2, 3, 4>(y_product);                    // (e, c) <- (u2, u1, a, d3)
   auto const y_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(y); // (c) <- (ē, u2, u1, a, d3)
   auto const y_ready = uni20::permute<0, 2, 3, 4, 5, 1>(y_bent);                 // (c) <- (u2,u1,a,d3,ē)
-  auto const last = owned(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (a, d3, ē) <- (u3)
+  auto const last =
+      contraction_operand(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (a, d3, ē) <- (u3)
   auto const result = uni20::contract_adjacent<3>(y_ready, last);
   detail::assign_blocks(out, uni20::permute<0, 2, 1, 3>(result));
 }
@@ -922,6 +970,7 @@ template <uni20::Real R>
 {
   using uni20::math::abs;
   using uni20::math::sqrt;
+  hotrg_profile::scope const timer(hotrg_profile::phase::ring_setup);
   detail::require(blocks == 2 || blocks == 3, "block_ring_levels: rings of two or three tensors only");
   detail::require(t.domain().template space<0>() == t.codomain().template space<1>() &&
                       t.domain().template space<1>() == t.codomain().template space<0>(),
@@ -958,6 +1007,7 @@ template <uni20::Real R>
     }
 
     uni20::krylov::BlockTensorMatrixFreeOps ops(start, [&](State& output, State const& input) {
+      hotrg_profile::scope const matvec(hotrg_profile::phase::ring_matvec);
       if (!project) return ring_apply(output, t, closing, input);
       ring_apply(scratch, t, closing, input);
       ring_project(output, scratch, twist);
@@ -973,7 +1023,9 @@ template <uni20::Real R>
     params.tolerance = options.tolerance > 0.0 ? detail::real<R>(options.tolerance, p) : sqrt(unit) * sqrt(sqrt(unit));
     params.spectrum = uni20::krylov::SpectrumPart::LargestMagnitude;
     params.compute_eigenvectors = false;
-    auto const result = uni20::krylov::real_nonsymmetric_arnoldi_restarted_standard<R>(ops, start, params);
+    auto const result = hotrg_profile::timed(hotrg_profile::phase::arnoldi, [&] {
+      return uni20::krylov::real_nonsymmetric_arnoldi_restarted_standard<R>(ops, start, params);
+    });
 
     auto modulus = [](uni20::complex<R> const& z) { return sqrt(z.real() * z.real() + z.imag() * z.imag()); };
     std::vector<std::size_t> order(result.eigenvalues.size());

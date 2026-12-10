@@ -67,6 +67,8 @@ int main(int argc, char** argv)
       ->check(CLI::IsMember(precisions))
       ->capture_default_str();
   app.add_flag("--check", o.check, "Run the independent reference checks in fp64")->excludes("--locate");
+  app.add_flag("--profile", o.profile, "Also report time, calls and copied bytes for each engine phase")
+      ->excludes("--check");
   cli::add_output_options(app, output);
   app.add_option("--record", record, "Additional named-JSON file with the complete scientific record")->group("Output");
 
