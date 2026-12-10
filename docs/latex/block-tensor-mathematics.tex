@@ -3090,8 +3090,11 @@ rank second.  This is the usual order of the Wigner--Eckart
 theorem~\cite{WignerEckartWiki}.  It is also the order of MPToolkit, whose
 \code{wigner\_eckart} fills each element with
 \code{clebsch\_gordan(q2,\,q,\,q1)}, where \code{q2} is the sector of the ket,
-\code{q} the rank and \code{q1} the sector of the bra.  The conventions in use
-differ in scale and phase, not in order:
+\code{q} the rank and \code{q1} the sector of the bra.  MPToolkit's notes
+attribute the normalization to Biedenharn and Louck~\cite{BiedenharnLouck,
+MPToolkitNotes}.  With it the reduced and the full matrix elements of a scalar
+operator coincide, and in exchange the trace carries the weight \(2j+1\).
+The conventions in use differ in scale and phase, not in order:
 \begin{center}
 \small
 \begin{tabular}{@{}lll@{}}
@@ -3101,21 +3104,31 @@ Convention & \(\langle j'm'|O^{k}_{q}|jm\rangle\) & Block \(o_{j'j}\) \\
 Here, MPToolkit
   & \(\langle j'\|O\|j\rangle\,\langle j\,m;k\,q|j'\,m'\rangle\)
   & \(\langle j'\|O\|j\rangle\) \\
-Racah~\cite{Racah1942}, Edmonds~\cite{Edmonds}
+Edmonds, Varshalovich
+  & \(\langle j'\|O\|j\rangle_{\mathrm{E}}\,
+     \langle j\,m;k\,q|j'\,m'\rangle/\sqrt{2j'+1}\)
+  & \(\langle j'\|O\|j\rangle_{\mathrm{E}}/\sqrt{2j'+1}\) \\
+Racah
   & \((-1)^{j'-m'}\begin{pmatrix}j'&k&j\\-m'&q&m\end{pmatrix}
      \langle j'\|O\|j\rangle_{\mathrm{R}}\)
   & \((-1)^{2k}\,\langle j'\|O\|j\rangle_{\mathrm{R}}/\sqrt{2j'+1}\) \\
 \bottomrule
 \end{tabular}
 \end{center}
-The second row uses
+The rows come from different sources.  The second is the form that the
+MPToolkit notes give for Edmonds~\cite{Edmonds} and
+Varshalovich~\cite{Varshalovich},
+\((-1)^{j-m}(2k+1)^{-1/2}\langle j'\,m';j,{-m}|k\,q\rangle\), which equals the
+form in the table.  The third is Racah's~\cite{Racah1942} as stated
+in~\cite{WignerEckartWiki}, with
 \((-1)^{j'-m'}\bigl(\begin{smallmatrix}j'&k&j\\-m'&q&m\end{smallmatrix}\bigr)
-=(-1)^{2k}\langle j\,m;k\,q|j'\,m'\rangle/\sqrt{2j'+1}\).  Other texts,
-Sakurai's among them, divide by the square root of a
-dimension~\cite{WignerEckartWiki}.  Each of these conventions differs from
-the one here by one number for each block, so it can be used at the interface
-(Section~\ref{sec:prefactors}).  Reading the inputs in the other order,
-\((P')\from(k,P)\), would use
+=(-1)^{2k}\langle j\,m;k\,q|j'\,m'\rangle/\sqrt{2j'+1}\).  That source notes
+that the factor \((-1)^{2k}\) is sometimes omitted, and the second and third
+rows differ only by it.  Other texts, Sakurai's among them, divide by the
+square root of a dimension~\cite{WignerEckartWiki}.  Each of these conventions
+differs from the one here by one number for each block, so it can be used at
+the interface (Section~\ref{sec:prefactors}).  Reading the inputs in the other
+order, \((P')\from(k,P)\), would use
 \(\langle k\,q;j\,m|j'\,m'\rangle=(-1)^{j+k-j'}\langle j\,m;k\,q|j'\,m'\rangle\),
 which for a general symmetry is an \(R\)-symbol.
 
@@ -3223,17 +3236,32 @@ the dual of \(|k\,q\rangle\) to \((-1)^{k-q}|k,{-q}\rangle\)
 (Section~\ref{sec:dualleg}), the components are
 \(\hat{O}_{q}=(-1)^{k+q}(O_{-q})^{\dagger}\).
 
-The adjoint used with Racah's normalization is
-\((O^{\dagger})_{q}=(-1)^{k-q}(O_{-q})^{\dagger}\).  Its reduced elements are
+MPToolkit builds its adjoint in two steps, as its notes
+describe~\cite{MPToolkitNotes}.  The Hermitian conjugate \(O^{\dagger}\)
+transforms as a conjugate tensor.  The tensor conjugate
+\(\bar{T}_{q}=(-1)^{k-q}T_{-q}\) turns it back into an operator, and the
+adjoint is the composite, \((O^{\ddagger})_{q}=(-1)^{k-q}(O_{-q})^{\dagger}\).
+Its blocks are given by \code{adjoint\_coefficient},
+\((-1)^{j'+k-j}\sqrt{(2j'+1)/(2j+1)}\;o_{j'j}^{\dagger}\).  In Racah's
+normalization this is
 \(\langle j\|O^{\dagger}\|j'\rangle_{\mathrm{R}}=(-1)^{k+j'-j}\,
-\overline{\langle j'\|O\|j\rangle_{\mathrm{R}}}\)~\cite{WignerEckartWiki}, and
-in the normalization here it is MPToolkit's \code{adjoint\_coefficient},
-\((-1)^{j'+k-j}\sqrt{(2j'+1)/(2j+1)}\).  The two agree for integer \(k\) and
-differ by \(\kappa_k=-1\) for half-integer \(k\), such as a single fermion
-operator.  The difference is the choice of \(Z_k\).  A planar network keeps
-the bent leg as a dual and never needs \(Z_k\), so the sign appears only when
-a result is compared with a convention that identifies \(\dual{k}\) with
-\(k\).
+\overline{\langle j'\|O\|j\rangle_{\mathrm{R}}}\)~\cite{WignerEckartWiki}.
+
+The two steps are the two steps here: \(O^{\dagger}\) is the map
+\((P,k)\from(P')\), and the bend returns \(k\) to the inputs.  The notes
+observe that the phase of the tensor conjugate is a choice, and that
+\((-1)^{k+q}\) would serve as well as \((-1)^{k-q}\).  That choice is \(Z_k\).
+The bend here gives the other one, so the two adjoints agree for integer \(k\)
+and differ by \(\kappa_k=-1\) for half-integer \(k\), such as a single fermion
+operator.
+
+The same choice is why MPToolkit's adjoint, applied twice, gives
+\((-1)^{2k}O\), so that MPToolkit also needs an inverse adjoint.  Each
+application reads \(\dual{k}\) as \(k\).  Here the bent leg stays a dual, and
+a dual of a dual is the original space (Section~\ref{sec:dualleg}), so applying
+the adjoint twice returns \(O\).  A planar network never needs \(Z_k\).  The
+sign appears only when a result is compared with a convention that identifies
+\(\dual{k}\) with \(k\).
 
 \paragraph{Product.}
 For \(A:(P'')\from(P',k_1)\) and \(B:(P')\from(P,k_2)\), the composite
@@ -3262,19 +3290,32 @@ over or under.  Without a braiding only the order above exists.
 MPToolkit names three special cases.
 \begin{itemize}[nosep]
   \item \code{dot} couples to the unit.  For MPOs it multiplies the product
-        by \(\sqrt{d_k}\); for single-site tensors it does not.  Then
-        \code{inner(A,\,B)} \(=\) \code{dot(adjoint(A),\,B)}, and for the spin
-        operator \code{inner(S,\,S)} \(=S\cdot S=j(j+1)\), while
-        \code{dot(S,\,S)} \(=-S\cdot S\).
-  \item \code{cross} is defined for two operators of spin one.  The vector
-        product is \(A\times B=i\sqrt2\,[AB]^{1}\) in the order of this
-        section, and \(-i\sqrt2\) times the product in the written order.
-        MPToolkit multiplies the product in the written order by
-        \(i\sqrt2\).  By the coefficients in its source,
-        \code{cross(S,\,S)} is therefore \(-iS\), where \(S\times S=iS\).
+        by \(\sqrt{d_k}\); for single-site tensors it does not.  For two
+        operators of spin one, \code{dot(A,\,B)} \(=-A\cdot B\).
+  \item \code{cross} couples two operators of spin one to spin one, and
+        multiplies the product in the written order by \(i\sqrt2\).  The
+        vector product is \(A\times B=-i\sqrt2\) times the product in the
+        written order, and \(i\sqrt2\,[AB]^{1}\) in the order of this section,
+        so \code{cross(A,\,B)} \(=-A\times B\).
   \item \code{outer} couples to the largest sector, with a factor chosen to
         match identities for spin operators.
 \end{itemize}
+The signs of \code{dot} and \code{cross} are one convention: the first factor
+is meant to be an adjoint.  For a vector operator \(A\), the adjoint is
+\(-A^{\dagger}\), where \(A^{\dagger}\) has the components
+\((A^{a})^{\dagger}\).  Then \code{dot(adjoint(A),\,B)} \(=A^{\dagger}\cdot
+B=\sum_q A_q^{\dagger}B_q\), which is MPToolkit's \code{inner(A,\,B)}, and
+\code{cross(adjoint(A),\,B)} \(=A^{\dagger}\times B\).  For the spin operator
+\code{adjoint(S)} \(=-S\), so \code{inner(S,\,S)} \(=S\cdot S=j(j+1)\) and
+\code{cross(adjoint(S),\,S)} \(=S\times S=iS\), while \code{dot(S,\,S)}
+\(=-S\cdot S\) and \code{cross(S,\,S)} \(=-iS\).  The products of Hermitian
+operators in the textbooks are sesquilinear, as in
+\(S\cdot S=\sum_q S_q^{\dagger}S_q\), so their first factor is an adjoint.
+MPToolkit has no separate conjugate tensor.  SU(2) is self-dual, so the
+adjoint is again an operator of spin \(k\), and it is passed to \code{dot} and
+\code{cross} like any other operator.  Here the adjoint carries the dual
+sector, and the sesquilinear product is the inner product below, which needs
+no identification of \(\dual{k}\) with \(k\).
 
 \paragraph{Inner products and the trace.}
 For \(A,B:(P')\from(P,k)\) with the same \(k\), the operator inner product is
@@ -3707,6 +3748,16 @@ A.~Weichselbaum.
 D.~A.~Varshalovich, A.~N.~Moskalev and V.~K.~Khersonskii.
 \newblock \emph{Quantum Theory of Angular Momentum}.
 \newblock World Scientific, 1988.
+
+\bibitem{BiedenharnLouck}
+L.~C.~Biedenharn and J.~D.~Louck.
+\newblock \emph{Angular Momentum in Quantum Physics}.
+\newblock Addison-Wesley, 1981.
+
+\bibitem{MPToolkitNotes}
+I.~P.~McCulloch.
+\newblock Coupling coefficients for matrix product states.
+\newblock Notes accompanying MPToolkit, unpublished.
 
 \bibitem{Racah1942}
 G.~Racah.
