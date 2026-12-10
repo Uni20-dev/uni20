@@ -2573,6 +2573,7 @@ defined without a braiding.
 \end{example}
 
 \subsection{Networks}
+\label{sec:networks}
 
 A tensor alone knows the cyclic order of its own legs.  Whether a network of
 several tensors is planar is a property of the whole network.  The cyclic
@@ -3436,6 +3437,156 @@ P.~Chen proposes \(A:(l,p,d)\from(u,r)\) for a PEPS site and
 adopted yet.
 \end{remark}
 
+\section{Higher dimensions}
+\label{sec:higherdim}
+
+The algebra of the previous parts is local.  Cyclic words, bends, the
+coefficients of a symmetry and the operator conventions of
+Section~\ref{sec:operators} concern one tensor or one pairwise contraction,
+and they do not depend on the dimension of the network.  What depends on it is
+whether a network is planar (Section~\ref{sec:networks}).  This section is
+analysis.  Nothing in it is implemented, and the conventions it suggests are
+proposed.
+
+\subsection{Which networks are planar}
+
+In one dimension the networks in use are planar: an MPS, an MPO, an MPO
+applied to an MPS, and an expectation value with its environments
+(Figure~\ref{fig:column}).  Every symmetry class can therefore be used in one
+dimension, including one with no braiding.
+
+A classical network on a square lattice with open boundaries is planar as
+well (Figure~\ref{fig:lattice}), and the usual coarse-graining steps keep it
+planar.  TRG splits a vertex along a diagonal, which cuts its cyclic word into
+two contiguous arcs.  HOTRG fuses two parallel legs, which are neighbours.  A
+corner transfer matrix environment is a planar network around one vertex.
+Only closing the lattice into a torus crosses legs
+(Section~\ref{sec:admissible}).
+
+A quantum state in two dimensions is different.  The layers of a PEPS
+calculation, the ket, an operator and the bra, are joined at every site
+through the physical legs, and the graph of two stacked lattices of
+\(3\times3\) sites is already not planar.  Table~\ref{tab:layers} counts the
+crossings at one site for the usual arrangement, in which each pair of like
+bonds of the stacked layers is fused into one leg.  The counts were found by
+a search over the cyclic orders of the legs of a site.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.5\textwidth}@{}}
+\toprule
+Network & Crossings per site \\
+\midrule
+MPO applied to an MPS & \(0\) \\
+PEPO applied to a PEPS & \(2\) for the best order of the legs, which the
+  sites proposed in \issue{388} reach \\
+Norm \(\langle\psi|\psi\rangle\) & \(4\), wherever the physical leg sits \\
+\(\langle\psi|O|\psi\rangle\) & \(8\) with the sites of \issue{388} \\
+\bottomrule
+\end{tabular}
+\caption{Crossings needed at each site to fuse the like bonds of stacked
+layers.  The bra is the mirror image of the ket.  Another global arrangement
+can move crossings, but it cannot remove all of them, because the stacked
+lattices are not planar.}
+\label{tab:layers}
+\end{table}
+
+A lattice in three dimensions is not planar even for a classical model.  The
+cubic lattice of \(3\times3\times3\) vertices is already not planar.
+
+\subsection{What a crossing costs}
+
+Each crossing is a \code{permute} or a \code{braid}
+(Section~\ref{sec:crossings}), and what it means depends on the class.
+\begin{description}
+  \item[Bosonic Abelian.]  Nothing: a permutation relabels the legs.
+  \item[Bosonic non-Abelian, such as SU(2).]  A recoupling with \(R\)- and
+        \(F\)-symbols.  It costs work, and its result is unambiguous.
+  \item[Fermionic.]  The exchange of two odd legs gives \(-1\).  This is the
+        swap gate of fermionic PEPS.  Here it comes from \code{permute} with
+        the fermionic braiding, with no separate mechanism.
+  \item[General braiding.]  Each crossing is a \code{braid}, and whether a
+        strand passes over or under is part of the network.  The natural
+        choice comes from the arrangement of the layers in space, for
+        example the ket below the operator and the bra above it, seen from
+        above.  A network then carries this information besides the cyclic
+        words of its tensors, and the test of Section~\ref{sec:networks} no
+        longer decides it.  In three dimensions the value depends on how the
+        lattice is embedded in space, which the network would have to record.
+  \item[No braiding.]  The networks of a quantum state in two dimensions
+        cannot be formed, so such a symmetry cannot act on the sites of a
+        PEPS in this framework.  Classical networks in two dimensions and all
+        networks in one dimension remain available.
+\end{description}
+
+\subsection{Operators with a sector}
+
+In one dimension the sector leg of an operator runs to the right end of the
+chain (Section~\ref{sec:operators}).  In two dimensions the sector line has
+to be routed, to a boundary or to another operator.  For \(S_i\cdot S_j\) it
+runs from site \(i\) to site \(j\) (Figure~\ref{fig:sectorline}).  On the way
+it crosses the bonds of the layers above and below it.
+\begin{itemize}[nosep]
+  \item With a symmetric braiding the route does not matter.  For fermions
+        the signs of the crossings reproduce the Jordan--Wigner string.
+  \item With a general braiding the route is part of the operator.  It is a
+        string operator, and two routes that pass a site on different sides
+        differ by braiding phases.
+  \item With no braiding, an operator with a sector other than the unit
+        cannot be placed inside a network in two dimensions.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \foreach \x in {0,1.4,2.8,4.2} {
+    \draw[wire] (\x,0.3) -- (\x,0.9);
+    \draw[wire] (\x,1.5) -- (\x,2.1);
+  }
+  \foreach \y in {0,1.2,2.4} {
+    \draw[wire] (0.3,\y) -- (1.1,\y);
+    \draw[wire] (1.7,\y) -- (2.5,\y);
+    \draw[wire] (3.1,\y) -- (3.9,\y);
+  }
+  \foreach \x in {0,1.4,2.8,4.2} {
+    \foreach \y in {0,1.2,2.4} {
+      \draw[wire] (\x-0.3,\y-0.3) rectangle (\x+0.3,\y+0.3);
+    }
+  }
+  \node at (1.4,2.4) {\(i\)};
+  \node at (4.2,0) {\(j\)};
+  \draw[turn, rounded corners=6pt] (1.7,2.1) -- (2.1,1.8) -- (2.1,0.6)
+     -- (3.5,0.6) -- (3.9,0.3);
+\end{tikzpicture}
+\caption{The sector line of \(S_i\cdot S_j\) on a square lattice, seen from
+above.  This route crosses two bonds.  Every route between the two sites
+crosses some.}
+\label{fig:sectorline}
+\end{figure}
+
+\begin{convention}[Sector of a finite state, proposed]
+A finite state in two dimensions in a sector \(R\) carries \(R\) as its last
+input, at the lower right corner of the lattice.  For a single row this is
+the right end of Section~\ref{sec:operators}.  An infinite PEPS is usually in
+the unit sector and needs no sector leg.
+\end{convention}
+
+\subsection{Consequences}
+
+\begin{itemize}[nosep]
+  \item The site orders proposed in \issue{388} are already the cheapest for
+        applying a PEPO, and no order avoids the four crossings of the norm.
+        The order of the legs changes the cost of a calculation, not what can
+        be computed.
+  \item A contraction plan for a quantum network in two dimensions states its
+        crossings: \code{permute} for a symmetric braiding, \code{braid} with
+        over and under otherwise (\issue{351}).
+  \item The planarity test of Section~\ref{sec:networks} still applies to
+        the planar parts: a chain, a single layer, and a classical network in
+        two dimensions.
+\end{itemize}
+
 % ===========================================================================
 \part{Consequences for the interface}
 \label{part:interface}
@@ -3670,6 +3821,8 @@ Issue & Question & Where \\
             & Sections~\ref{sec:fermions} and \ref{sec:su2}, proposed \\
 \issue{327} & General pairings and the partial trace
             & Sections~\ref{sec:trace} and \ref{sec:admissible} \\
+\issue{388} & Sites of PEPS and PEPO, and networks in two dimensions
+            & Sections~\ref{sec:lattice} and \ref{sec:higherdim}, proposed \\
 \bottomrule
 \end{tabular}
 \end{center}

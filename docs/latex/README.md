@@ -9,8 +9,10 @@ not fit the ordinary Markdown reference set.
   drawing diagrams, and the conventions for tensor-network objects. It is
   current for the bosonic Abelian symmetries implemented today. For the planned
   symmetry classes it defines the fusion and braiding data, works through
-  examples, and compares the options for block storage and normalization; that
-  part is proposed, and the general operation coefficients are still planned.
+  examples, and compares the options for block storage and normalization. It
+  also covers irreducible tensor operators, and what networks in two and three
+  dimensions require of each symmetry class. That material is proposed, and
+  the general operation coefficients are still planned.
   It replaces the earlier papers
   `planar-tensor-network-design` and `block-tensor-spaces-and-morphisms`.
 - `tensor_contraction.tex` and `tensor_contraction.pdf` preserve a November 2025
