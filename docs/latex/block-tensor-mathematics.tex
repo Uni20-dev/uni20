@@ -2644,7 +2644,7 @@ Operation & C++ & Cyclic word and cut & Today \\
 \midrule
 Composition & \code{contract}, \code{*} & Removes the joined arcs & Yes \\
 Partial composition & \code{contract\_adjacent<N>} & Removes the joined arcs & Yes \\
-Tensor product & \code{contract\_adjacent<0>} & Inserts one word in the other & Yes \\
+Tensor product & \code{contract\_adjacent<0>} & Inserts one word in the other & Untested \\
 Bend & \code{repartition<Side, End>} & Moves the cut by one & Yes \\
 Adjoint & \code{adjoint} & Reverses the word and dualizes & Yes \\
 Conjugate & \code{conj} & None & Yes \\
@@ -2658,6 +2658,11 @@ Decomposition & \code{block\_svd} and stages & Adds a bond leg to each factor & 
 \bottomrule
 \end{tabular}
 \end{center}
+
+The tensor product with free legs on both operands is allowed by the
+concept of \code{contract\_adjacent}, but only composition over the unit is
+tested.  The missing planar operations, transpose, the planar trace and the
+other-hand pairing, are scoped in \issue{397}.
 
 % ===========================================================================
 \part{Diagrams}
@@ -3821,6 +3826,8 @@ Issue & Question & Where \\
             & Sections~\ref{sec:fermions} and \ref{sec:su2}, proposed \\
 \issue{327} & General pairings and the partial trace
             & Sections~\ref{sec:trace} and \ref{sec:admissible} \\
+\issue{397} & The missing planar operations
+            & Sections~\ref{sec:planar} and \ref{sec:admissible} \\
 \issue{388} & Sites of PEPS and PEPO, and networks in two dimensions
             & Sections~\ref{sec:lattice} and \ref{sec:higherdim}, proposed \\
 \bottomrule
