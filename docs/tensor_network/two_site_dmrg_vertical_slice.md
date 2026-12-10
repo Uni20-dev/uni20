@@ -30,8 +30,8 @@ and dense leaf kernels.
 
 ```cpp
 MpsSite<Scalar, LeftBond, Physical, RightBond, Storage>
-MpoSite<Scalar, LeftAuxiliary, InputPhysical,
-        RightAuxiliary, OutputPhysical, Storage>
+MpoSite<Scalar, LeftAuxiliary, OutputPhysical,
+        InputPhysical, RightAuxiliary, Storage>
 MpoEnvironment<Scalar, BraBond, Auxiliary, KetBond, Storage>
 TwoSiteCenter<Scalar, LeftBond, LeftPhysical,
               RightPhysical, RightBond, Storage>

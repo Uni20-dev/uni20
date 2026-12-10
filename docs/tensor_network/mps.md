@@ -12,7 +12,8 @@ behavior without mechanically copying its external bridge architecture.
 
 The [typed MPS site](../symmetry/conventions.md) has boundary
 `(left bond, physical) ← right bond`: `MpsSite` is
-`BlockTensor<Scalar, Codomain<LeftBond, Physical>, Domain<RightBond>>`. Its block for a fixed physical state
+`BlockTensor<Scalar, Codomain<LeftBond, Physical>, Domain<RightBond>, Storage>`, with
+`Storage` defaulting to `SeparateSparseBlockStorage<>`. Its block for a fixed physical state
 has left-bond rows and right-bond columns, as in the prototype below.
 
 ## Scope
