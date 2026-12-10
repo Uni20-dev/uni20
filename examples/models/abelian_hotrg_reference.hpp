@@ -186,6 +186,8 @@ template <uni20::Real R>
   auto const vertical = dense_charges(t.domain().template space<0>());
   auto const horizontal = dense_charges(t.domain().template space<1>());
 
+  // The label of the requested charge, reduced as the engine's make_state reduces it through the group.
+  int const wanted = g.add(g.identity(), charge);
   std::vector<std::vector<idx>> states;
   std::vector<idx> digits(static_cast<idx>(blocks), 0);
   while (true)
@@ -193,7 +195,7 @@ template <uni20::Real R>
     int total = g.identity();
     for (idx i : digits)
       total = g.add(total, vertical[i]);
-    if (total == charge) states.push_back(digits);
+    if (total == wanted) states.push_back(digits);
     idx position = digits.size();
     while (position > 0 && ++digits[position - 1] == nv)
       digits[--position] = 0;
