@@ -73,8 +73,8 @@ are described.  This version is complete for the symmetries that Uni20
 implements today, which are bosonic and Abelian.  For non-Abelian, fermionic
 and braided symmetries it defines the data, works through examples, and
 compares the options for storing and normalizing their tensors.  That
-material is proposed.  The general coefficients of the operations are still
-planned.
+material is proposed, as are the coefficients of the operations for a
+general symmetry.
 \end{abstract}
 
 \tableofcontents
@@ -120,8 +120,8 @@ two legs has coefficient one.
 Parts~\ref{part:foundations}, \ref{part:operations} and
 \ref{part:networks} state each definition for a general symmetry when that
 costs nothing, and give the coefficients for the bosonic Abelian case.  The
-general coefficients need the data defined in Part~\ref{part:classes}.  They
-are planned.
+general coefficients need the data defined in Part~\ref{part:classes}, and
+Section~\ref{sec:general} proposes them.
 
 \subsection{How the parts are organised}
 
@@ -132,7 +132,7 @@ Part & Content & Standing \\
 \midrule
 \ref{part:foundations} & Sectors, spaces, maps and blocks & Normative \\
 \ref{part:classes} & Symmetry classes and their data & Proposed; normalization open \\
-\ref{part:operations} & Operations on maps & Normative for bosonic Abelian \\
+\ref{part:operations} & Operations on maps & Normative for bosonic Abelian; else proposed \\
 \ref{part:diagrams} & Three diagram renderings & Informative \\
 \ref{part:networks} & Conventions for tensor-network objects & Normative \\
 \ref{part:interface} & Consequences for the interface & Normative invariants \\
@@ -1451,7 +1451,7 @@ therefore never replaces \(\dual{V}\) by an isomorphic space that is not a
 dual.  A leg that has been bent is a dual leg, and its type says so.  The
 indicator \(\kappa_a\) then enters only the coefficients of the bends, where
 it distinguishes a bend at the left end from a bend at the right end
-(Section~\ref{sec:bends}).  Part~\ref{part:operations} will give those
+(Section~\ref{sec:bends}).  Section~\ref{sec:general} gives those
 coefficients.
 
 \subsection{Representations in use elsewhere}
@@ -1477,11 +1477,10 @@ Three ways to store a tensor of a non-Abelian symmetry are in use.
         legs nor the auxiliary legs are neighbours.  Converting a site between
         the two couplings therefore needs a crossing as well as \(F\)-moves.
         It exists only for a symmetry with a braiding, and a braiding that is
-        not symmetric needs a choice of over or under.  MPToolkit uses only the
-        bosonic braiding of its symmetries, which its coefficient functions
-        contain (Section~\ref{sec:operatorops}).  It has no fermionic
-        braiding, and represents fermions by Jordan--Wigner strings in the
-        MPO.  Each pattern of a network has a coefficient of its own: a
+        not symmetric needs a choice of over or under.  MPToolkit assumes a
+        bosonic braiding, which its coefficient functions contain
+        (Section~\ref{sec:operatorops}), and represents fermions and anyons by
+        Jordan--Wigner strings in the MPO.  Each pattern of a network has a coefficient of its own: a
         product of operators, a tensor product, an adjoint.  The patterns of
         a chain need \(6j\) and \(9j\) symbols.
   \item[Explicit Clebsch--Gordan tensors.]  QSpace~\cite{QSpace} stores,
@@ -2096,7 +2095,7 @@ Two questions stay open.
 % ===========================================================================
 
 \status{normative for bosonic Abelian symmetries; the general coefficients
-are planned}
+in Section~\ref{sec:general} are proposed}
 
 \section{The cyclic word and the cut}
 \label{sec:cyclic}
@@ -2390,9 +2389,8 @@ coefficients \(\overline{t[v;w]}\).
 \begin{remark}
 Complex conjugation maps a representation to its conjugate representation.
 For the Abelian symmetries of today, conjugating the coefficients in the
-charge basis preserves the selection rule, so the boundary is unchanged.  The
-definition for other classes belongs to the planned general version of this
-part.
+charge basis preserves the selection rule, so the boundary is unchanged.
+Section~\ref{sec:generalplanar} discusses other classes.
 \end{remark}
 
 \subsection{Transpose}
@@ -2662,6 +2660,339 @@ An MPS site \(A:(l,s)\from(r)\) is left-canonical when
 \(A^{\dagger}\circ A=\id_r\).  The factor \(U\) of a decomposition across the
 same cut has this property.
 \end{example}
+
+\section{Coefficients in a general symmetry}
+\label{sec:general}
+
+\status{proposed; checked for multiplicity-free symmetries}
+
+An operation maps each basis map \(X_{\alpha}\circ X_{\beta}^{\dagger}\) of
+its operands (Section~\ref{sec:generalblocks}) to a combination of basis maps
+of its result.  The numbers in that combination are the \emph{coefficients}
+of the operation.  A block of the result is the same combination of the
+blocks of the operands.  This section gives the coefficients of every
+operation of this part for a general symmetry, in terms of the data of
+Section~\ref{sec:data}.  For the bosonic Abelian symmetries of today every
+coefficient is one, as the previous sections state.
+
+The formulas are written without outer multiplicity.  With outer multiplicity
+each scalar below becomes a unitary matrix in the vertex labels, and each sum
+runs over the labels as well.  Every formula of this section was checked on
+SU(2): against dense arrays built from Clebsch--Gordan coefficients, with
+dual legs joined to their trees through \(Z_j\), for every bend, trace,
+tensor product and exchange.  The formulas for symmetries with complex symbols
+were checked for consistency on Fibonacci and Ising anyons, on
+\(\mathbb{Z}_3\) with a 3-cocycle, and on \(\mathbb{Z}_4\) with a 3-cocycle.
+Bending a leg and bending it back restores every block, merging is unitary,
+and the exchange obeys the Yang--Baxter equation.  The formulas with outer
+multiplicity were not checked.
+
+\subsection{Normalization and storage stay open}
+\label{sec:generalstorage}
+
+The coefficients are stated once, in the reference normalization of
+Section~\ref{sec:vertices}, where vertices and standard trees are isometric.
+They then serve every storage whose blocks differ from the reference blocks by
+one number for each block.
+
+\begin{proposition}[Coefficients under a change of storage]
+Let a storage keep, for each block key \(k\), the block \(\lambda_k\,t^{k}\),
+where \(t^{k}\) is the reference block and \(\lambda_k\neq0\) is a number that
+the storage fixes for that key.  If an operation has the reference coefficient
+\(\Gamma\) from keys \(k_1,\ldots,k_r\) of its operands to a key \(k'\) of its
+result, its coefficient on the stored blocks is
+\[
+  \Gamma\;\frac{\lambda_{k'}}{\lambda_{k_1}\cdots\lambda_{k_r}} .
+\]
+\end{proposition}
+
+The isometric, orthonormal and isotopic scales of
+Section~\ref{sec:normoptions} are storages of this kind, with
+\(\lambda_k=1\), \(\sqrt{d_c}\) and \(\sqrt{d_c}\,D^{-1/4}\).  So is
+prefactor storage (Section~\ref{sec:prefactors}), whose \(\lambda_k\) is the
+stored prefactor.  Operands in different storages are combined the same way,
+each with its own \(\lambda\).  The choice of storage therefore does not
+change any formula below, and this reference leaves it open.  Option~D is not
+of this kind for tensors with four or more legs, because its coupling is
+another basis.  It is a conversion at the interface
+(Section~\ref{sec:normoptions}).
+
+\subsection{Moves on trees}
+\label{sec:treemoves}
+
+Write a standard tree of sectors \(s_1,\ldots,s_k\) through its sequence of
+sectors \(e_1=s_1,e_2,\ldots,e_k=c\), where \(e_i\) is the sector after
+\(s_i\) has been fused in.  Every coefficient below is built from four moves.
+
+\begin{definition}[Merge]
+For standard trees \(X_{\alpha_1}:(s)\from(c_1)\) and
+\(X_{\alpha_2}:(s')\from(c_2)\) and a sector \(c\) in
+\(c_1\otimes c_2\), the \emph{merge coefficients} \(M\) are defined by
+\[
+  (X_{\alpha_1}\otimes X_{\alpha_2})\circ X^{c_1c_2}_{c}
+  \;=\;\sum_{\alpha}M^{\alpha_1\alpha_2}_{\alpha}\,X_{\alpha},
+\]
+a sum over the standard trees \(X_{\alpha}\) of \((s,s')\) with root \(c\).
+\end{definition}
+
+\begin{proposition}[Merge by \(F\)-moves]
+If \(s'\) has one leg, \(M=1\) for the tree \(X_{\alpha}\) that continues
+\(X_{\alpha_1}\) with the vertex \((c_1,s'_1\to c)\), and \(M=0\) otherwise.
+If \(s'\) has more legs, let \(X_{\alpha_2}\) end in the vertex
+\((e,v\to c_2)\), and let \(X_{\alpha'_2}\) be the rest of it.  Then
+\[
+  M^{\alpha_1\alpha_2}_{\alpha}
+  \;=\;\sum_{g}\overline{\bigl[F^{c_1ev}_{c}\bigr]^{c_2}_{g}}\;
+       M^{\alpha_1\alpha'_2}_{\alpha'} ,
+\]
+where \(X_{\alpha}\) is \(X_{\alpha'}\), with root \(g\), continued by the
+vertex \((g,v\to c)\).  The matrix of merge coefficients is unitary.
+\end{proposition}
+
+\begin{proof}[Sketch]
+The top of the left-hand side is the right-fused tree
+\(\tilde{X}^{c_1ev}_{c,(c_2)}\).  Inverting the \(F\)-move of
+Section~\ref{sec:fsymbols}, which is unitary, gives
+\(\tilde{X}_{(c_2)}=\sum_g\overline{[F^{c_1ev}_c]^{c_2}_g}\,X_{(g)}\), and the
+rest is the merge of \(X_{\alpha_1}\) with \(X_{\alpha'_2}\) into \(g\).
+\end{proof}
+
+Two cases matter most.
+\begin{itemize}[nosep]
+  \item \emph{Appending} one leg at the right end of a tree is a merge with a
+        one-leg tree.  Its coefficient is one.
+  \item \emph{Prepending} one leg \(a\) at the left end is the merge of the
+        one-leg tree of \(a\) with the tree.  It takes one \(F\)-move for each
+        leg after the first.  Its inverse, \emph{pulling off} the first leaf,
+        writes a standard tree as
+        \(\sum_{f}\overline{P}\;(\id_a\otimes X_{\text{rest}})\circ
+        X^{af}_c\), where \(P\) are the prepending coefficients.
+\end{itemize}
+
+\begin{proposition}[Exchange of neighbouring outputs]
+Exchanging outputs \(k\) and \(k+1\) with the braiding \(\tau\) of
+Section~\ref{sec:rsymbols} maps a standard tree to standard trees of the
+exchanged sectors.  For \(k=1\) the tree keeps its sectors, with the
+coefficient \(R^{s_1s_2}_{e_2}\).  For \(k\ge2\) the sector \(e_k\) is
+replaced by \(e'_k\), with the coefficient
+\[
+  \sum_{f}\bigl[F^{e_{k-1}s_ks_{k+1}}_{e_{k+1}}\bigr]^{f}_{e_k}\;
+          R^{s_ks_{k+1}}_{f}\;
+          \overline{\bigl[F^{e_{k-1}s_{k+1}s_k}_{e_{k+1}}\bigr]^{f}_{e'_k}} .
+\]
+The other crossing, \(\tau^{-1}\), replaces \(R^{ab}_f\) by
+\(\overline{R^{ba}_f}\).
+\end{proposition}
+
+The coefficients of the moves fall into four classes, which decide the cost of
+an operation.
+\begin{description}[nosep]
+  \item[None.] The blocks are used as they are.
+  \item[Scalar.] Each block is multiplied by one number.  A storage with
+        prefactors can absorb it without touching the arrays.
+  \item[Matrix.] A small unitary acts on the vertex labels of one vertex.
+        This occurs only with outer multiplicity.
+  \item[Recoupling.] A block of the result is a sum over trees of blocks of
+        the operand.  New arrays are computed.
+\end{description}
+With unique fusion, as in every Abelian symmetry, every sum over trees has one
+term, so a recoupling is a scalar.
+
+\subsection{Planar operations}
+\label{sec:generalplanar}
+
+\paragraph{Composition.}  No coefficients: the sector matrices multiply,
+\((L\circ R)_c=L_cR_c\).
+
+\paragraph{Tensor product.}  The trees of both sides merge.  For blocks
+\(\ell\) of \(L\) with root \(c_1\) and \(r\) of \(R\) with root \(c_2\),
+\[
+  (L\otimes R)^{(\alpha,\beta,c)}
+  \;=\;\sum M^{\alpha_1\alpha_2}_{\alpha}\;
+       \overline{M^{\beta_1\beta_2}_{\beta}}\;
+       \ell^{(\alpha_1,\beta_1,c_1)}\otimes r^{(\alpha_2,\beta_2,c_2)},
+\]
+summed over the trees of both operands and their roots.  The second factor is
+conjugated because the input trees enter as adjoints.
+
+\paragraph{Partial composition.}  By its definition
+(Section~\ref{sec:partial}),
+\(\code{contract\_adjacent<N>}(L,R)=(L\otimes\id_B)\circ(\id_A\otimes R)\).
+The identity \(\id_B\) is appended at the right end of both trees of \(L\),
+which is free: each block of \(L\) is reused for every allowed root.  The
+identity \(\id_A\) is prepended at the left end of both trees of \(R\), which
+recouples them.  A partial composition is therefore free when \(A\) is empty,
+that is when it joins all the inputs of \(L\).  Otherwise it recouples \(R\).
+The other-hand pairing is the mirror image.  It is free when \(B\) is empty,
+and otherwise it recouples \(L\).
+
+\paragraph{Bends.}  Let the bent leg have the sector \(b\) on its own side,
+and let \(\kappa\) stand for one if the leg is an ordinary leg and for
+\(\kappa_b\) if it is already a dual leg whose underlying space has the
+sector \(b\).  For a self-dual sector \(\kappa_b\) is the Frobenius--Schur
+indicator.  Otherwise it is a phase that the vertices of the symmetry fix.
+With
+\[
+  B^{ab}_{c}=\sqrt{\frac{d_ad_b}{d_c}}\bigl[F^{ab\dual{b}}_{a}\bigr]^{\unit}_{c},
+  \qquad
+  A^{ab}_{c}=\sqrt{\frac{d_ad_b}{d_c}}\;
+     \overline{\kappa_a\bigl[F^{\dual{a}ab}_{b}\bigr]^{c}_{\unit}},
+\]
+the four bends have these coefficients.  Moves on an input tree enter with
+conjugated coefficients, because the input tree enters as an adjoint.
+\begin{description}[nosep]
+  \item[Last output, at the right.]  If the output tree ends in the vertex
+        \((e,b\to c)\), the block moves to root \(e\), and the input tree
+        gains the vertex \((c,\dual{b}\to e)\).  Coefficient
+        \(\sqrt{d_c/d_e}\,B^{eb}_{c}\,\kappa\).
+  \item[Last input, at the right.]  The same with the sides exchanged.
+        Coefficient \(\sqrt{d_c/d_e}\,\overline{B^{eb}_{c}}\,\kappa\).
+  \item[First output, at the left.]  Pull the first leaf \(b\) off the
+        output tree, which leaves a tree with root \(f\).  Bend it with
+        \(\sqrt{d_c/d_f}\,A^{bf}_{c}\,\kappa\).  Prepend \(\dual{b}\) to the
+        input tree, with conjugated merge coefficients.  This recouples both
+        trees.
+  \item[First input, at the left.]  The same with the sides exchanged, and
+        with \(\overline{A^{bf}_{c}}\).
+\end{description}
+For three legs the left-end bends need no \(F\)-moves and are scalars.  The
+bend at the right end is always a scalar: this is the asymmetry of
+Section~\ref{sec:twoends}.  Bending a leg back restores every block, because
+\(|B|=|A|=1\) and \(B^{c\dual{b}}_{a}=\kappa_b\,B^{ab}_{c}\).
+
+\paragraph{Adjoint.}  No coefficients: the adjoint of
+\(X_{\alpha}X_{\beta}^{\dagger}\) is \(X_{\beta}X_{\alpha}^{\dagger}\), so
+\((t^{\dagger})_c=(t_c)^{\dagger}\).
+
+\paragraph{Transpose.}  The transpose reverses the order of the legs on each
+side (Section~\ref{sec:transpose}), so it turns left-fused trees into
+right-fused ones.  In a symmetry that does not have unique fusion it
+recouples.
+
+\paragraph{Planar trace.}  For the right trace of
+\(t:(V,X)\from(W,X)\), both trees end in a vertex with \(X\).  If they end in
+\((e,x\to c)\) and \((e',x\to c)\), the block contributes to root \(e\) only
+when \(e=e'\), with the coefficient \(d_c/d_e\):
+\[
+  (\tr_{\mathrm{R}}t)^{(\alpha',\beta',e)}
+  \;=\;\sum_{c}\frac{d_c}{d_e}\;\sum_{x}t^{(\alpha,\beta,c)}[\ldots,x;\ldots,x] .
+\]
+The left trace first pulls the first leaf off both trees, which recouples,
+and then has the same coefficient with the root \(f\) of the rest.  Neither
+trace has a factor \(\kappa\) when the joined leg is a dual leg.
+
+\paragraph{Inner product and norm.}  Each sector matrix carries the weight
+\(d_c\): \(\langle s,t\rangle=\sum_c d_c\tr(s_c^{\dagger}t_c)\).
+
+\paragraph{Conjugate.}  When the \(F\)-symbols are real in the chosen
+vertices, as for SU(2) with Clebsch--Gordan vertices, the vertices are real
+arrays and \(\code{conj}\) conjugates the blocks and keeps the boundary.  With
+complex \(F\)-symbols the conjugate of a tensor belongs to the complex
+conjugate symmetry, which has the conjugated data.  It is then not an
+operation on one tensor type, and its definition is open.
+
+\subsection{Crossings}
+\label{sec:generalcrossings}
+
+\code{permute} exchanges neighbouring legs with the exchange of
+Section~\ref{sec:treemoves}.  For a symmetric braiding the crossing has no
+orientation, so the coefficient for the inputs is the complex conjugate of the
+coefficient for the outputs.  An exchange of the first two legs of a side is a
+scalar.  An exchange further along recouples one internal sector.
+\code{braid} uses the same formula with the crossing it names.  The inputs,
+which enter through the adjoint, see the other crossing.  A trace that joins
+legs that are not neighbours is a braid to the end followed by a planar
+trace.  For a braiding that is not symmetric its value depends on the braid,
+through twists \(\theta\) (Section~\ref{sec:rsymbols}).
+
+\subsection{The operation matrix}
+\label{sec:opmatrix}
+
+Table~\ref{tab:opmatrix} gives the cost class of each operation in each class
+of symmetry.  This is the mathematical side of \issue{348}.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.22\textwidth}cccccc@{}}
+\toprule
+Operation & \rotatebox{70}{Bosonic Abelian} & \rotatebox{70}{\(\mathbb{Z}_N\) with cocycle}
+  & \rotatebox{70}{Fermionic Abelian} & \rotatebox{70}{SU(2)} & \rotatebox{70}{Outer multiplicity}
+  & \rotatebox{70}{Anyons} \\
+\midrule
+Composition & none & none & none & none & none & none \\
+Tensor product & none & scalar & none & recouple & recouple & recouple \\
+Partial composition, \(A\) empty & none & none & none & none & none & none \\
+Partial composition, \(A\) not empty & none & scalar & none & recouple & recouple & recouple \\
+Bend at the right end & none & scalar & none & scalar & matrix & scalar \\
+Bend at the left end, three legs & none & scalar & none & scalar & matrix & scalar \\
+Bend at the left end, more legs & none & scalar & none & recouple & recouple & recouple \\
+Adjoint & none & none & none & none & none & none \\
+Transpose & none & scalar & none & recouple & recouple & recouple \\
+Planar trace at the right end & none & none & none & scalar & scalar & scalar \\
+Planar trace at the left end & none & scalar & none & recouple & recouple & recouple \\
+Inner product, norm & none & none & none & scalar & scalar & scalar \\
+\code{permute} & none & --- & scalar & recouple & recouple & --- \\
+\code{braid} & none & --- & scalar & recouple & recouple & recouple \\
+Decomposition & per charge & per charge & per charge & per sector & per sector & per sector \\
+\bottomrule
+\end{tabular}
+\caption{The cost class of each operation (Section~\ref{sec:treemoves}).
+``None'' means the blocks are used as they are; a dash means the operation is
+not defined.  For a trace and an inner product, ``scalar'' means that each
+contributing block enters with one number.  The \(\mathbb{Z}_N\) column is for a cocycle that admits no
+braiding (Section~\ref{sec:cocycle}); one that admits a braiding, such as
+\(p=N/2\), also has \code{braid}, as a scalar.  The anyon column is for a
+braiding that is not symmetric.  ``Fermionic Abelian'' is fermion parity;
+SU(2) with fermion parity combines its column with the SU(2) column.}
+\label{tab:opmatrix}
+\end{table}
+
+\subsection{Decompositions in a general symmetry}
+\label{sec:generalsvd}
+
+A decomposition is taken for each coupled sector \(c\), as in
+Section~\ref{sec:svd}.  The sector matrix \(t_c\) has a row for each output
+tree with root \(c\) and each degeneracy index, and a column for each input
+tree and each degeneracy index.  The bond space is
+\(B=\bigoplus_c\mathbb{C}^{\,r_c}\otimes c\), and every factor is a tensor
+whose blocks are the factors of the sector matrices.  In the reference
+normalization \(U\) is an isometry exactly when each \(U_c\) is an isometric
+matrix.  In another storage the stored sector matrix is \(\lambda_c t_c\), so
+its singular values are \(\lambda_c\sigma_{c,i}\), and each formula below
+converts by that factor.
+
+Each singular value \(\sigma_{c,i}\) stands for a multiplet of \(d_c\)
+states.
+\begin{itemize}[nosep]
+  \item \emph{Norm and discarded weight.}  \(\|t\|^2=\sum_c d_c\sum_i
+        \sigma_{c,i}^2\), and the weight discarded by a truncation is
+        \(\sum d_c\sigma_{c,i}^2\) over the discarded values.
+  \item \emph{Entropy.}  For a state normalized so that
+        \(\sum_c d_c\sum_i\sigma_{c,i}^2=1\), the entanglement entropy is
+        \(-\sum_c d_c\sum_i\sigma_{c,i}^2\log\sigma_{c,i}^2\).
+  \item \emph{Bond dimension.}  A cap on the bond can count multiplets,
+        \(\sum_c r_c\), or states, \(\sum_c d_c r_c\).  Both are useful, so
+        the truncation policy names which one it means (\issue{350}).
+  \item \emph{Ranking.}  The states of one multiplet share their singular
+        value, so a truncation keeps or discards whole multiplets.
+        Degenerate multiplets of different sectors can make the kept weight
+        depend on a tie, as with degenerate values in a dense SVD.
+\end{itemize}
+QR, LQ, polar and Hermitian eigenvalue decompositions are taken for each
+sector in the same way.  Combining legs into sector matrices and splitting the
+factors back is the same for each of them, and it is the shared layer that
+\issue{381} provides for bosonic Abelian symmetries and \issue{350} for others.
+
+\subsection{Patterns of operations}
+
+A fixed pattern of several operations, such as the effective Hamiltonian of
+DMRG, has one coefficient for each combination of blocks of its operands: the
+product of the coefficients of its steps, summed over the intermediate trees.
+For SU(2) the chain patterns give \(6j\) and \(9j\) symbols
+(Section~\ref{sec:operatorops}).  Each combination then lowers to a chain of
+matrix products whose order can be chosen for each combination of blocks
+(Section~\ref{sec:admissible}, \issue{351}).
 
 \section{Summary of the operations}
 
@@ -3695,10 +4026,10 @@ The following stay true after every operation.
         changes a number.  Relabelling a bond changes both of its ends.
   \item \textbf{Fusion basis.}  For a non-Abelian symmetry, the stored numbers
         refer to a basis of fusion trees.  A change of that basis is an
-        explicit recoupling (planned).
+        explicit recoupling (Section~\ref{sec:treemoves}).
   \item \textbf{Traces.}  A trace that crosses legs is a different operation
         from a planar trace.  In fermionic and braided classes it carries
-        signs or twists (planned).
+        signs or twists (Section~\ref{sec:generalcrossings}).
   \item \textbf{Decompositions create spaces.}  A decomposition creates one
         bond space value and places equal copies on its factors.  Labels on
         one tensor need not be distinct.
@@ -3843,7 +4174,7 @@ Issue & Question & Where \\
 \issue{347} & Which symmetries each class admits
             & Sections~\ref{sec:capabilities} and \ref{sec:overlap}, proposed \\
 \issue{348} & Which operations exist in each class, and their cost
-            & Part~\ref{part:operations}; general coefficients planned \\
+            & Sections~\ref{sec:general} and \ref{sec:opmatrix}, proposed \\
 \issue{349} & Block keys, coupling descriptors and multiplicity
             & Sections~\ref{sec:blocks} and \ref{sec:generalblocks}, proposed \\
 \issue{350} & Decompositions across the cut
