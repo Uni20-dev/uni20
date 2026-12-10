@@ -309,7 +309,7 @@ void report_profile(hotrg_profile::totals const& totals, double wall_seconds, ou
   for (auto const name : hotrg_profile::phase_names)
     name_width = std::max(name_width, name.size());
   auto table = make_data_table(
-      "Engine profile", data_column<std::string>("phase").width(uni20::display::width::fit(name_width)),
+      "Engine profile", data_column<std::string>("phase").width(uni20::display::width::fit(1, name_width)),
       data_column<double>("exclusive_seconds").fixed(4), data_column<double>("inclusive_seconds").fixed(4),
       data_column<idx>("calls"), data_column<idx>("bytes"));
   double attributed = 0.0;
