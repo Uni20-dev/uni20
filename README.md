@@ -165,7 +165,7 @@ fuse to which outgoing sector; contraction, decomposition, SVD, and
 truncation all walk that structure directly, producing sparse and complete
 block patterns rather than a dense array that happens to contain zeros.
 
-`BlockTensor` stores the codomain first, as TensorKit does: a sector matrix has output rows and input columns, and `contract(L, R) = L * R` ([convention](docs/symmetry/conventions.md)).
+`BlockTensor` stores the codomain first, as TensorKit does: a sector matrix has output rows and input columns, and `contract(L, R)` composes them as `L ∘ R` ([convention](docs/symmetry/conventions.md)).
 
 Current host and single-GPU paths are stepping stones toward multi-GPU and
 MPI-distributed block placement, not assumptions embedded in the tensor
