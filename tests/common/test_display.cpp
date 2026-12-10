@@ -235,6 +235,92 @@ TEST(DisplayStreamingTable, EmitsHeaderOnceAndKeepsLaterRowsCompact)
   expect_no_trailing_spaces(render_ascii(events[2]));
 }
 
+TEST(DisplayStreamingTable, FitNaturalWidthKeepsUnboundedRowsAligned)
+{
+  uni20::test::EnvVarGuard columns("COLUMNS");
+  columns.unset();
+  std::vector<display::event> events;
+  display::scoped_sink capture([&](display::event const& event) { events.push_back(event); });
+
+  // Without a width budget the column starts at its natural width, so the row written first is as
+  // wide as the longer one written later.
+  auto table = display::table("");
+  table.column("path", display::width::fit(1, 13), presentation::table_alignment::left)
+      .column("n", display::width::fixed(1));
+  table.row("leaf", 1);
+  table.row("outer -> leaf", 2);
+
+  ASSERT_EQ(events.size(), 2U);
+  auto const first = split_lines(render_ascii(events[0]));
+  ASSERT_EQ(first.size(), 3U);
+  EXPECT_EQ(first[1], "-------------  -");
+  EXPECT_EQ(first[2], "leaf           1");
+  EXPECT_EQ(split_lines(render_ascii(events[1])), std::vector<std::string>{"outer -> leaf  2"});
+}
+
+TEST(DisplayStreamingTable, FitNaturalWidthWithinTheBudgetKeepsRowsAligned)
+{
+  std::vector<display::event> events;
+  display::scoped_sink capture([&](display::event const& event) { events.push_back(event); });
+
+  // Within the budget the column starts at its natural width, ahead of the shared column.
+  auto table = display::table("");
+  table.wrap_width(40)
+      .column("path", display::width::fit(1, 13), presentation::table_alignment::left)
+      .column("note", display::width::share(), presentation::table_alignment::left);
+  table.row("leaf", "a");
+  table.row("outer -> leaf", "b");
+
+  ASSERT_EQ(events.size(), 2U);
+  auto const first = split_lines(render_ascii(events[0]));
+  ASSERT_EQ(first.size(), 3U);
+  EXPECT_TRUE(first[1].starts_with("-------------  -"));
+  EXPECT_EQ(first[2], "leaf           a");
+  EXPECT_EQ(split_lines(render_ascii(events[1])), std::vector<std::string>{"outer -> leaf  b"});
+}
+
+TEST(DisplayStreamingTable, FitNaturalWidthsThatDoNotFitShareTheSlackEqually)
+{
+  std::vector<display::event> events;
+  display::scoped_sink capture([&](display::event const& event) { events.push_back(event); });
+
+  // 50 cells less 4 of separators and 3 of headings leave 43. The short column takes the 4 it
+  // needs, and the two long ones divide the other 39 instead of the first taking all of it.
+  auto table = display::table("");
+  table.wrap_width(50)
+      .column("s", display::width::fit(1, 5), presentation::table_alignment::left)
+      .column("a", display::width::fit(1, 40), presentation::table_alignment::left)
+      .column("b", display::width::fit(1, 40), presentation::table_alignment::left);
+  table.row("short", "x", "y");
+
+  ASSERT_EQ(events.size(), 1U);
+  auto const lines = split_lines(render_ascii(events[0]));
+  ASSERT_GE(lines.size(), 2U);
+  EXPECT_EQ(lines[1], std::string(5, '-') + "  " + std::string(20, '-') + "  " + std::string(21, '-'));
+}
+
+TEST(DisplayStreamingTable, FitNaturalWidthBeyondTheBudgetWrapsWithinItsCell)
+{
+  std::vector<display::event> events;
+  display::scoped_sink capture([&](display::event const& event) { events.push_back(event); });
+
+  // A natural width wider than the budget neither widens the column past it nor turns the table
+  // into vertical records. The long value wraps within its cell.
+  auto table = display::table("");
+  table.wrap_width(20)
+      .column("path", display::width::fit(1, 40), presentation::table_alignment::left)
+      .column("n", display::width::fixed(1));
+  table.row("outer -> leaf -> leaf -> leaf", 1);
+
+  ASSERT_EQ(events.size(), 1U);
+  auto const lines = split_lines(render_ascii(events[0]));
+  ASSERT_GT(lines.size(), 3U);
+  EXPECT_TRUE(lines[0].starts_with("path"));
+  EXPECT_FALSE(lines[0].starts_with("path:"));
+  for (auto const& line : lines)
+    EXPECT_LE(presentation::display_width(line, ascii_policy()), 20U);
+}
+
 TEST(DisplayStreamingTable, HeadingWiderThanAFixedWidthWrapsWithinTheColumn)
 {
   std::vector<display::event> events;

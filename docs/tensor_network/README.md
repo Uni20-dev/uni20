@@ -11,6 +11,9 @@ later distributed-execution targets rather than defining current capability.
 
 - [Dense HOTRG](dense_hotrg.md) documents logarithmic scale and lattice-size
   bookkeeping, arithmetic selection, GEMM dispatch, and exact-reference validation.
+- [Dense TRG](dense_trg.md) documents the cut and plaquette of a Levin-Nave
+  step, what a cut keeps and reports, the turned-lattice geometry, the
+  nonsymmetric transfer-matrix reader, validation, and what the example omits.
 - [Symmetry](../symmetry/) documents the quantum-number and block-space
   foundations that are present on `main`.
 - [Tensor Operations](../tensor/operations.md) and
