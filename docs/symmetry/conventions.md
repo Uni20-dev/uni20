@@ -63,9 +63,11 @@ left, like the MPS bonds, and for U(1) it obeys
 
 An environment has boundary `(bra bond, dual(MPO auxiliary)) ← ket bond`, the
 same for the left and right environments, and obeys `q_bra = q_ket + q_aux`.
-Its block at fixed auxiliary state has bra rows and ket columns. Sites,
-centers and environments have the same flat key order as before the
-migration.
+Its block at fixed auxiliary state has bra rows and ket columns. MPS sites,
+two-site centers and environments have the same flat key order as before the
+migration. MPO sites do not: their key changed from
+`(left auxiliary, ket, right auxiliary, bra)` to
+`(left auxiliary, bra, ket, right auxiliary)`.
 
 The left boundary of an MPS or MPO is the vacuum. The right boundary carries
 the irrep of the state (`ψ : R → P₁ ⊗ … ⊗ P_N`) or of the operator

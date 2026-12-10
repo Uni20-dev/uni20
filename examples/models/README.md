@@ -543,11 +543,18 @@ level or crossing is `null` in JSON and an empty field in CSV or TSV. Use
 One step along y is three block-tensor stages. The engine is the mirror image
 of `dense_hotrg.hpp`'s: it takes the isometry from the right pair, whose legs
 are inputs. The XY vertex is symmetric under the mirror, so the two engines
-agree.
+agree. In block form the mirror is not a plain exchange of the horizontal
+labels. With directed charges it sends `(l, r)` to `(−r, −l)`, because the
+selection rule `l + d = u + r` must still hold. The comparison therefore goes
+through `to_dense_reference` (`u1_hotrg_reference.hpp`). It expands a site
+tensor into a dense array, mapping its right leg to the dense left leg and its
+left leg to the dense right leg.
 
 - **Gram.** The Gram of the fused right pair, `theta : (r1′, r2′) ← (r1, r2)`,
-  is three `contract_adjacent<2>` of bent and permuted views (`repartition`,
-  `permute`), which `contract_adjacent` takes as they are.
+  is three compositions over two legs. Their operands are bent, permuted and
+  adjoint views (`repartition`, `permute`, `adjoint`). `gram_y` copies each
+  transformed operand into an owned tensor with `owned` before the products,
+  and copies the final reordering of the Gram.
 - **Cut.** `block_svd(theta)` gives the spectrum per charge of the pair, a
   `cut_rule` chooses the states, and `make_svd_selection` with
   `materialize_svd` gives the isometry `W : (r1, r2) ← (k)`.

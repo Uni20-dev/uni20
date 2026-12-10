@@ -219,10 +219,10 @@ A-matrix:
     q_left + q_physical = q_right
 
 MPO site:
-    q_left_auxiliary + q_ket = q_right_auxiliary + q_bra
+    q_left_auxiliary + q_bra = q_ket + q_right_auxiliary
 
 environment:
-    q_bra_bond + q_mpo_auxiliary = q_ket_bond
+    q_bra_bond = q_ket_bond + q_mpo_auxiliary
 ```
 
 The prototype does not encode these signs into block keys. Orientation is
@@ -881,8 +881,8 @@ The implemented aliases in `src/uni20/tensor_network/site_types.hpp` are:
 
 ```cpp
 MpsSite<Scalar, LeftBond, Physical, RightBond, Storage>
-MpoSite<Scalar, LeftAuxiliary, InputPhysical,
-        RightAuxiliary, OutputPhysical, Storage>
+MpoSite<Scalar, LeftAuxiliary, OutputPhysical,
+        InputPhysical, RightAuxiliary, Storage>
 MpoEnvironment<Scalar, BraBond, Auxiliary, KetBond, Storage>
 TwoSiteCenter<Scalar, LeftBond, LeftPhysical,
               RightPhysical, RightBond, Storage>

@@ -78,7 +78,7 @@ dense matrix with left-bond rows and right-bond columns. [Boundary and index con
 ### Selection rule is part of the type
 
 The selection rule (U(1): `q_right = q_left + q_physical`; `q_bra = q_ket +
-q_operator`; `q_left_virtual + q_ket = q_right_virtual + q_bra`) defines which
+q_operator`; `q_left_virtual + q_bra = q_ket + q_right_virtual`) defines which
 sector combinations are nonzero. It is a property of the tensor type, not an
 optimization. There is **no dense fallback** on a symmetry-typed path: dense
 reference helpers must be explicitly named (`to_dense_reference`) and must not feed

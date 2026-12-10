@@ -169,7 +169,7 @@ using AMatrix = BlockTensor<
     Domain<BlockSpace>,
     Storage>;
 
-// MPO site: left auxiliary tensor ket -> right auxiliary tensor bra
+// MPO site: (left auxiliary, bra) <- (ket, right auxiliary)
 template<class T, SparseBlockStorage Storage>
 using MpoSite = BlockTensor<
     T,
