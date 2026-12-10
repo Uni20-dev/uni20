@@ -2004,9 +2004,29 @@ operation applies.  A planar operation applies \(F\)-symbols, dimensions and
 indicators.  A permutation or a braid applies \(R\)-symbols as well.  The
 \(F\)-symbols of the Fibonacci and Ising models are real and their
 \(R\)-symbols are complex, so their planar operations work on real tensors,
-and a braid needs a complex tensor.  A symmetry whose \(F\)-symbols are
-complex needs complex tensors throughout.  In C++ this is a constraint on the
+and a braid needs a complex tensor.  In C++ this is a constraint on the
 element type, stated for each operation by the symmetry class.
+
+\begin{convention}[Real \(F\)-symbols, proposed]
+Uni20 assumes that the vertices of a symmetry can be chosen so that every
+\(F\)-symbol is real.  A symmetry whose \(F\)-symbols are complex in every
+gauge would need complex tensors throughout.  Such symmetries exist.
+\begin{itemize}[nosep]
+  \item \(\mathbb{Z}_3\) with a nontrivial 3-cocycle
+        (Section~\ref{sec:cocycle}).  A gauge change multiplies the cocycle by
+        a coboundary, and a real cocycle takes the values \(\pm1\), so its
+        class has order at most two.  The class here has order three.
+  \item Among groups, \(\mathrm{Rep}(\mathbb{Z}_7\rtimes\mathbb{Z}_3)\) and
+        \(\mathrm{Rep}(\mathbb{Z}_5\rtimes\mathbb{Z}_4)\), the smallest
+        examples known.  They lack a charge-conjugation
+        symmetry~\cite{BHPInherent}.  A suitable charge-conjugation symmetry
+        relates the conjugated \(F\)-symbols to the original ones by a gauge
+        change, and under further conditions it gives a real
+        gauge~\cite{BHPReality}.
+\end{itemize}
+These symmetries are left out for now.  A capability for them can be added
+later (\issue{346}).
+\end{convention}
 
 \paragraph{Outer multiplicity.}
 With outer multiplicity the keys carry vertex labels
@@ -2084,8 +2104,8 @@ Two questions stay open.
 \begin{enumerate}[nosep]
   \item The kind of storage of the result of each operation, when the caller
         does not choose one.
-  \item How C++ states the constraint that complex symbols place on the
-        element type.
+  \item How C++ states that a braid with complex \(R\)-symbols needs a
+        complex element type.
 \end{enumerate}
 \end{remark}
 
@@ -2684,7 +2704,11 @@ tensor product and exchange.  The formulas for symmetries with complex symbols
 were checked for consistency on Fibonacci and Ising anyons, on
 \(\mathbb{Z}_3\) with a 3-cocycle, and on \(\mathbb{Z}_4\) with a 3-cocycle.
 Bending a leg and bending it back restores every block, merging is unitary,
-and the exchange obeys the Yang--Baxter equation.  The formulas with outer
+and the exchange obeys the Yang--Baxter equation.  With outer multiplicity the
+formulas were checked on \(A_4\), in a random complex gauge, against dense
+arrays: the bend at the right end with the matrix \(B\), the tensor product by
+merges with labelled \(F\)-symbols, and the right trace.  The three-leg bends
+with \(B\) and \(A\) were checked there as well.  The other formulas with outer
 multiplicity were not checked.
 
 \subsection{Normalization and storage stay open}
@@ -2884,12 +2908,14 @@ trace has a factor \(\kappa\) when the joined leg is a dual leg.
 \paragraph{Inner product and norm.}  Each sector matrix carries the weight
 \(d_c\): \(\langle s,t\rangle=\sum_c d_c\tr(s_c^{\dagger}t_c)\).
 
-\paragraph{Conjugate.}  When the \(F\)-symbols are real in the chosen
-vertices, as for SU(2) with Clebsch--Gordan vertices, the vertices are real
-arrays and \(\code{conj}\) conjugates the blocks and keeps the boundary.  With
-complex \(F\)-symbols the conjugate of a tensor belongs to the complex
-conjugate symmetry, which has the conjugated data.  It is then not an
-operation on one tensor type, and its definition is open.
+\paragraph{Conjugate.}  When the vertices are real arrays, as for SU(2)
+with Clebsch--Gordan vertices, \(\code{conj}\) conjugates the blocks and keeps
+the boundary.  In general the conjugate of a tensor belongs to the complex
+conjugate symmetry, whose \(F\)-symbols are conjugated.  It stays within one
+symmetry when a charge-conjugation symmetry relates the two by a gauge change
+and the replacement of each sector by its dual~\cite{BHPReality}.  The general
+definition is left open, together with the symmetries of
+Section~\ref{sec:prefactors} that have no real gauge.
 
 \subsection{Crossings}
 \label{sec:generalcrossings}
@@ -2901,9 +2927,11 @@ coefficient for the outputs.  An exchange of the first two legs of a side is a
 scalar.  An exchange further along recouples one internal sector.
 \code{braid} uses the same formula with the crossing it names.  The inputs,
 which enter through the adjoint, see the other crossing.  A trace that joins
-legs that are not neighbours is a braid to the end followed by a planar
-trace.  For a braiding that is not symmetric its value depends on the braid,
-through twists \(\theta\) (Section~\ref{sec:rsymbols}).
+legs that are not neighbours is a crossing that brings them to an end,
+followed by a planar trace.  For a symmetric braiding the result does not
+depend on the crossings chosen; with fermions the exchanges contribute their
+signs.  For a braiding that is not symmetric it depends on the braid, through
+twists \(\theta\) (Section~\ref{sec:rsymbols}).
 
 \subsection{The operation matrix}
 \label{sec:opmatrix}
@@ -4278,6 +4306,17 @@ L.~C.~Biedenharn and J.~D.~Louck.
 I.~P.~McCulloch.
 \newblock Coupling coefficients for matrix product states.
 \newblock Notes accompanying MPToolkit, unpublished.
+
+\bibitem{BHPInherent}
+M.~Buican, P.~Huston and J.~K.~Pachos.
+\newblock Anyons and inherently complex \(F\)-symbols.
+\newblock arXiv:2607.10181 (2026).
+
+\bibitem{BHPReality}
+M.~Buican, P.~Huston and J.~K.~Pachos.
+\newblock Reality and complexity of \(F\)-symbols in \(2+1\)d topological
+  phases.
+\newblock arXiv:2608.23693 (2026).
 
 \bibitem{Racah1942}
 G.~Racah.
