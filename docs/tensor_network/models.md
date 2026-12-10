@@ -73,8 +73,8 @@ as a sparse `FiniteMpo`. The five-state interior auxiliary is ordered as:
 | Coordinate | Charge | Meaning |
 |---:|---:|---|
 | 0 | 0 | start |
-| 1 | -1 | pending `S-` channel, opened by `S+` |
-| 2 | +1 | pending `S+` channel, opened by `S-` |
+| 1 | +1 | pending `S-` channel, opened by `S+` |
+| 2 | -1 | pending `S+` channel, opened by `S-` |
 | 3 | 0 | pending `Sz` channel |
 | 4 | 0 | finish |
 

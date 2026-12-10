@@ -503,9 +503,12 @@ and untruncated flows, and where the products of a step run.
 `xy_hotrg_example.cpp` coarse-grains the square-lattice XY model with HOTRG on
 U(1) block tensors. The algorithm lives in the example-local header
 `u1_hotrg.hpp`: the dense engine of `dense_hotrg.hpp` with the site tensor
-replaced by the charge-conserving morphism `T : (u, l) -> (r, d)`, a
-`BlockTensor` in `PackedSparseBlockStorage<>`. The target [codomain-first order](../../docs/symmetry/conventions.md)
-is `[r, d, u, l]`. The executable currently uses `[u, l, r, d]`. The vertex carries charges `-M .. M` with weights
+replaced by the charge-conserving morphism `T : (l, d) ← (u, r)`, a
+`BlockTensor` in `PackedSparseBlockStorage<>`. Its inputs are on the top and
+right and its outputs on the left and bottom, as in the
+[drawing convention](../../docs/symmetry/conventions.md) and the MPO site, so a
+row of the lattice is an MPO. Its codomain-first block order is
+`[l, d, u, r]`. The vertex carries charges `-M .. M` with weights
 `sqrt(I_n(beta))`, the Fourier window of `exp(beta cos(theta))`; the coarse
 bonds carry whatever charges the cut keeps. Build the executable with
 `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
@@ -551,29 +554,42 @@ with `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` to contract the views instead. The
 `operands` metadata entry records which way the executable was built. The
 measurements and the plan for these copies are tracked in #339.
 
-One step along y is three block-tensor stages:
+One step along y is three block-tensor stages. The engine is the mirror image
+of `dense_hotrg.hpp`'s: it takes the isometry from the right pair, whose legs
+are inputs. The XY vertex is symmetric under the mirror, so the two engines
+agree. In block form the mirror is not a plain exchange of the horizontal
+labels. With directed charges it sends `(l, r)` to `(−r, −l)`, because the
+selection rule `l + d = u + r` must still hold. The comparison therefore goes
+through `to_dense_reference` (`u1_hotrg_reference.hpp`). It expands a site
+tensor into a dense array, mapping its right leg to the dense left leg and its
+left leg to the dense right leg.
 
-- **Gram.** The Gram of the fused left pair, `theta : (l1, l2) -> (l1', l2')`,
-  is three `contract_adjacent<2>` of bent and permuted views (`repartition`,
-  `permute`), which `contract_adjacent` takes as they are.
+- **Gram.** The Gram of the fused right pair, `theta : (r1′, r2′) ← (r1, r2)`,
+  is three compositions over two legs. Their operands are bent, permuted and
+  adjoint views (`repartition`, `permute`, `adjoint`). In the default build
+  `gram_y` copies each of them before the products (`contraction_operand`,
+  counted as `operand_copy`). With `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` it
+  passes the views as they are. The final reordering of the Gram is copied into
+  an owned tensor (`owned`).
 - **Cut.** `block_svd(theta)` gives the spectrum per charge of the pair, a
   `cut_rule` chooses the states, and `make_svd_selection` with
-  `materialize_svd` gives the isometry `W : (k) -> (l1, l2)`.
-- **Update.** Join the two sites on their vertical bond. Project the fused left and
-  right bonds with the cut isometry and its transpose (the example is real).
-  With `W : k → (l₁,l₂)`, the target update in output-first indices is
+  `materialize_svd` gives the isometry `W : (r1, r2) ← (k)`.
+- **Update.** Join the two sites on their vertical bond. Project the fused right
+  and left bonds with the cut isometry and its transpose (the example is real).
+  In output-first indices the update is
 
   ```text
-  T′[kR,d; u,kL] = Σ W†[kR; r1,r2] Tlower[r2,d; s,l2] Tupper[r1,s; u,l1] W[l1,l2; kL]
+  T′[kL,d; u,kR] = Σ W†[kL; l1,l2] Tlower[l2,d; s,r2] Tupper[l1,s; u,r1] W[r1,r2; kR]
   ```
 
-  The sum runs over the vertical bond `s` and the four horizontal legs.
+  The sum runs over the vertical bond `s` and the four horizontal legs. `kL`
+  and `kR` are the new left and right bonds.
 
 The executable uses packed host blocks in both CPU-only and CUDA-enabled
 builds. Its Gram has two dense axes on each side of the morphism. The current
 CUDA `block_svd` accepts one dense axis per side. A device-resident cut needs
 the multi-axis sector assembly and factor splitting tracked in
-[#340](https://github.com/Uni20-dev/uni20/issues/340).
+[#381](https://github.com/Uni20-dev/uni20/issues/381).
 
 The step along x is the step along y of the axis-exchanged tensor. Each step
 divides by the block Frobenius norm from `norm_host`. This scale is invariant

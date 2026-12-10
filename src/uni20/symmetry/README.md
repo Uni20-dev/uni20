@@ -4,8 +4,8 @@ This directory contains quantum-number and block-sparse symmetry infrastructure.
 These types define which sectors and blocks exist; losing this metadata changes
 the mathematical problem and is treated as a correctness bug.
 
-The [boundary convention](../../../docs/symmetry/conventions.md) specifies the target
-type, key and dense-axis order for the core migration.
+The [boundary convention](../../../docs/symmetry/conventions.md) specifies the
+type, key and dense-axis order.
 
 ## Contents
 

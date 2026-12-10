@@ -13,9 +13,12 @@ Every site remains an ordinary symmetry-preserving `BlockTensor`. The chain
 owner adds ordering, exact connectivity, and a controlled mutation boundary; it
 does not introduce another numerical tensor container.
 
-Chain positions run from left to right. In the target [boundary convention](../symmetry/conventions.md),
-the right bond of site `i` is its sole input. It matches the first output
-(the left bond) of site `i+1`; the physical legs remain in chain order.
+Chain positions run from left to right. In the [boundary convention](../symmetry/conventions.md),
+the right bond of MPS site `i` is its sole input, and it matches the first
+output, the left bond, of site `i+1`. An MPO site has two inputs, the physical
+input and then the right auxiliary. Its second input, the right auxiliary,
+matches the first output, the left auxiliary, of site `i+1`. The physical legs
+remain in chain order.
 
 ## Chain Invariants
 

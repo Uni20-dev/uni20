@@ -271,8 +271,9 @@ These primitives enforce *causal consistency*: all reads and writes occur in dep
   the applicable selection rule. For the MPSKit site orientation
   `(left bond, physical) ← right bond`, a U(1) block obeys
   `q_left + q_physical = q_right`. Local operator coefficients use
-  `q_bra = q_ket + q_operator`, and sparse MPO entries use
-  `q_left_virtual + q_ket = q_right_virtual + q_bra`.
+  `q_bra = q_ket + q_operator`. An MPO site
+  `(left auxiliary, bra) ← (ket, right auxiliary)` obeys
+  `q_left_aux + q_bra = q_ket + q_right_aux`.
 * TensorContraction worklists generated from symmetry-aware tensors must carry
   logical block keys and placement metadata. If a temporary dense bridge is
   still required, isolate it behind an explicitly named adapter and add tests

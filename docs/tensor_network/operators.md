@@ -45,7 +45,7 @@ space, with the operator irrep as a second domain factor:
 ket_space tensor operator_irrep -> bra_space
 ```
 
-The target [BlockTensor index order](../symmetry/conventions.md) for this map
+The [BlockTensor index order](../symmetry/conventions.md) for this map
 is `(bra, ket, operator irrep)`. A fixed operator irrep adds no key coordinate.
 
 The prototype used a dedicated class rather than a generic tensor

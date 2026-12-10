@@ -5,19 +5,19 @@
 An MPO environment is a symmetry-preserving three-leg tensor:
 
 ```cpp
-MpoEnvironment<Scalar, BraBond, Auxiliary, KetBond, Storage>
+MpoEnvironment<Scalar, BraBond, Dual<Auxiliary>, KetBond, Storage>
 ```
 
-with the following target [boundary and key order](../symmetry/conventions.md).
-Today's `MpoEnvironment` is `Domain<bra bond, MPO auxiliary> -> Codomain<ket bond>`,
-which keeps the same key.
+with the following [boundary and key order](../symmetry/conventions.md).
+Its auxiliary factor is the dual of the MPO auxiliary, and it obeys
+`q_bra = q_ket + q_aux`. Left and right environments share this type.
 
 ```text
-Codomain<bra bond, MPO auxiliary> <- Domain<ket bond>
+Codomain<bra bond, dual(MPO auxiliary)> <- Domain<ket bond>
 key = (bra bond, MPO auxiliary, ket bond)
 ```
 
-Its stored dense block has bra-bond rows and ket-bond columns in both conventions. A legal but unstored block is zero. Environment
+Its stored dense block has bra-bond rows and ket-bond columns. A legal but unstored block is zero. Environment
 updates join stored MPS, MPO, and environment keys and allocate only the
 reachable result blocks.
 
@@ -35,7 +35,7 @@ finite-chain boundary states explicitly and calls this primitive.
 
 ## Directional Updates
 
-In the target codomain-first convention, an MPS site has the following boundary and key.
+An MPS site has the following boundary and key.
 
 ```text
 Codomain<left bond, physical> <- Domain<right bond>
@@ -45,8 +45,8 @@ key = (left bond, physical, right bond)
 An MPO site uses:
 
 ```text
-Codomain<right auxiliary, bra physical> <- Domain<left auxiliary, ket physical>
-key = (right auxiliary, bra, left auxiliary, ket)
+Codomain<left auxiliary, bra physical> <- Domain<ket physical, right auxiliary>
+key = (left auxiliary, bra, ket, right auxiliary)
 ```
 
 The primary update overloads accept distinct bra and ket sites. The
@@ -72,17 +72,17 @@ two bond indices and preserves its complex coefficients.
 
 ## Sparse Planning
 
-The table gives the target codomain-first key order for a left update.
+The table gives the key order for a left update.
 
 | Operand | Required coordinates |
 | --- | --- |
 | Incoming environment | `(bra-left, aux-left, ket-left)` |
 | Bra site | `(bra-left, bra-physical, bra-right)` |
-| MPO site | `(aux-right, bra-physical, aux-left, ket-physical)` |
+| MPO site | `(aux-left, bra-physical, ket-physical, aux-right)` |
 | Ket site | `(ket-left, ket-physical, ket-right)` |
 | Output environment | `(bra-right, aux-right, ket-right)` |
 
-In the target order, the reverse join matches the incoming environment to the
+The reverse join matches the incoming environment to the
 sites' right bonds and the MPO's right auxiliary. Its output key is
 `(bra-left, aux-left, ket-left)`.
 

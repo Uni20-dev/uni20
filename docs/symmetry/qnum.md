@@ -739,10 +739,9 @@ Both axes are represented explicitly. Each boundary retains concrete or dual
 space types and ordered values. Space structure is exposed read-only, while
 `set_label<I>(...)` changes one leg label without replacing its space.
 
-The target [BlockTensor convention](conventions.md) orders output occurrences
-before input occurrences in a key. Today's keys list domain occurrences
-first. The encoding of an individual quantum number is independent of its leg
-position.
+The [BlockTensor convention](conventions.md) orders output occurrences
+before input occurrences in a key. The encoding of an individual quantum
+number is independent of its leg position.
 `Domain<>` and `Codomain<>` represent the tensor unit.
 
 The earlier `conjugate<T>` / `co<T>` direction-wrapper proposal conflated these
@@ -750,7 +749,7 @@ axes and is no longer the intended design. Moving a leg between domain and
 codomain is an explicit wire-bending operation that toggles object duality.
 See [Spaces, Duals, and Tensor Morphisms](spaces_duals_and_morphisms.md).
 
-The target U(1) MPS site has the following morphism boundary.
+A U(1) MPS site has the following morphism boundary.
 
 ```text
 (left_bond, local_space) <- (right_bond)

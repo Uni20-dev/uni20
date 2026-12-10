@@ -10,9 +10,10 @@ and [MPO Environment Updates](environment_updates.md). The remaining work must
 recover the integration branch's resident CUDA, MPI placement, and full sweep
 behavior without mechanically copying its external bridge architecture.
 
-In the target convention, the [typed MPS site](../symmetry/conventions.md) has
-boundary `(left bond, physical) ← right bond`. Today's `MpsSite` is
-`Domain<LeftBond, Physical> -> Codomain<RightBond>`, which keeps the same key. Its block for a fixed physical state
+The [typed MPS site](../symmetry/conventions.md) has boundary
+`(left bond, physical) ← right bond`: `MpsSite` is
+`BlockTensor<Scalar, Codomain<LeftBond, Physical>, Domain<RightBond>, Storage>`, with
+`Storage` defaulting to `SeparateSparseBlockStorage<>`. Its block for a fixed physical state
 has left-bond rows and right-bond columns, as in the prototype below.
 
 ## Scope

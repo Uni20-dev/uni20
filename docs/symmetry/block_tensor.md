@@ -1,6 +1,6 @@
 # BlockTensor: Symmetric Block-Sparse Tensor Design
 
-The type signatures, indices, and operand order below follow the target [BlockTensor convention](conventions.md). The domain-first implementation is being migrated.
+The type signatures, indices, and operand order below follow the implemented [BlockTensor convention](conventions.md).
 
 **Status:** central active design for the future symmetry-aware `BlockTensor`;
 not current implemented API behavior.
@@ -169,7 +169,7 @@ using AMatrix = BlockTensor<
     Domain<BlockSpace>,
     Storage>;
 
-// MPO site: left auxiliary tensor ket -> right auxiliary tensor bra
+// MPO site: (left auxiliary, bra) <- (ket, right auxiliary)
 template<class T, SparseBlockStorage Storage>
 using MpoSite = BlockTensor<
     T,
@@ -474,8 +474,8 @@ block takes `s_C = 1` and folds the rest into its data; accumulation into an exi
 `C` with a fixed convention uses the full ratio.
 
 The first synchronous host `contract<left_axis, right_axis>` path implements
-one adjacent pair. In the target convention these are the last input of the
-left operand and the first output of the right operand. It requires exact space equality,
+one adjacent pair: the last input of the left operand and the first output
+of the right operand. It requires exact space equality,
 matches logical sector or local-state coordinates, constructs only sparse
 result blocks with stored contributions, and invokes ordinary dense kernel
 dispatch for each dense block product. The returned block

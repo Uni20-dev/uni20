@@ -1,6 +1,6 @@
 # Bosonic Abelian BlockTensor Prototype
 
-Signatures, key coordinates and contraction examples on this page use the target [codomain-first convention](conventions.md). The current implementation still takes the domain first.
+Signatures, key coordinates and contraction examples on this page use the implemented [codomain-first convention](conventions.md).
 
 **Status:** active design contract with immediate host storage, packed CUDA
 storage, and the first async sparse host slice implemented. It defines the
@@ -219,10 +219,10 @@ A-matrix:
     q_left + q_physical = q_right
 
 MPO site:
-    q_left_auxiliary + q_ket = q_right_auxiliary + q_bra
+    q_left_auxiliary + q_bra = q_ket + q_right_auxiliary
 
 environment:
-    q_bra_bond + q_mpo_auxiliary = q_ket_bond
+    q_bra_bond = q_ket_bond + q_mpo_auxiliary
 ```
 
 The prototype does not encode these signs into block keys. Orientation is
@@ -881,8 +881,8 @@ The implemented aliases in `src/uni20/tensor_network/site_types.hpp` are:
 
 ```cpp
 MpsSite<Scalar, LeftBond, Physical, RightBond, Storage>
-MpoSite<Scalar, LeftAuxiliary, InputPhysical,
-        RightAuxiliary, OutputPhysical, Storage>
+MpoSite<Scalar, LeftAuxiliary, OutputPhysical,
+        InputPhysical, RightAuxiliary, Storage>
 MpoEnvironment<Scalar, BraBond, Auxiliary, KetBond, Storage>
 TwoSiteCenter<Scalar, LeftBond, LeftPhysical,
               RightPhysical, RightBond, Storage>
@@ -890,21 +890,21 @@ TwoSiteLocalOperator<Scalar, LeftPhysical, RightPhysical, Storage>
 ScalarEnvironment<Scalar, Storage>
 ```
 
-The target `MpsSite` has boundary `(left bond, physical) ← right bond`.
+`MpsSite` has boundary `(left bond, physical) ← right bond`.
 The two-site center has three outputs `(left bond, p₁, p₂)` and the right
 bond as input. For either tensor the dense rows are left-bond states and
 the columns are right-bond states. An `MpoEnvironment` has boundary
-`(bra bond, auxiliary) ← ket bond` and dense axes `(bra bond, ket bond)`.
+`(bra bond, dual(auxiliary)) ← ket bond` and dense axes `(bra bond, ket bond)`.
 
-The `MpoSite` domain order is `(left auxiliary, ket)` and its codomain order is
-`(right auxiliary, bra)`. All four factors are `LocalSpace`, so each stored MPO
+The `MpoSite` codomain order is `(left auxiliary, bra)` and its domain order is
+`(ket, right auxiliary)`. All four factors are `LocalSpace`, so each stored MPO
 block is scalar and the stored block pattern is inherently sparse.
 
 An `MPO` is a chain of `MpoSite` values. It validates exact equality of each
 site's right auxiliary space with the next site's left auxiliary space. The
 chain is a separate owner and is not another spelling of one `BlockTensor`.
 
-In target coordinates, `LocalTwoSiteEffectiveHamiltonian` permutes the center's
+`LocalTwoSiteEffectiveHamiltonian` permutes the center's
 two physical outputs to the front and applies the local operator with
 `contract_adjacent<2>(op, physical_first)`. It restores canonical output
 order by permutation. It supplies the output-first callable required by
