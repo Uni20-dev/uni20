@@ -1,0 +1,167 @@
+"""Read the scientific tables from the actual clock and Potts HOTRG executable."""
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve()
+
+
+def run(*args, success=True, cwd=None):
+    p = subprocess.run([binary, *args], cwd=cwd, capture_output=True, text=True, timeout=90)
+    assert (p.returncode == 0) == success, (p.args, p.stdout, p.stderr)
+    return p
+
+
+def rows(table):
+    ids = [col["id"] for col in table["columns"]]
+    return [dict(zip(ids, row)) for row in table["rows"]]
+
+
+def tables(document):
+    assert document["status"] == "complete"
+    assert document["summary"]["outcome"] == "success"
+    return {table["name"]: table["data"] for table in document["tables"]}
+
+
+def named(*args):
+    return tables(json.loads(run(*args, "--format=named-json").stdout))
+
+
+def labels(text):
+    return dict(map(int, pair.split(":")) for pair in text.split())
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    record = Path(tmp) / "flow.json"
+    run("--help", "--record", str(record))
+    assert not record.exists()
+
+    # Three-state Potts: pairs keep D_1 = D_2, the levels cover rings 1, 2, 3 and charges 0, 1, 2.
+    potts = named("--model=potts", "--q=3", "--bond=16", "--rounds=3")
+    assert [row["log2_width"] for row in rows(potts["flow"])] == [1, 2, 3]
+    assert all(row["exact"] is None for row in rows(potts["flow"]))
+    cuts = rows(potts["cuts"])
+    assert len(cuts) == 6
+    for row in cuts:
+        counts = labels(row["counts"])
+        assert set(counts) <= {0, 1, 2}, row
+        assert counts[1] == counts[2], row
+    levels = rows(potts["levels"])
+    assert {row["m"] for row in levels} == {1, 2, 3}
+    assert {row["charge"] for row in levels} == {0, 1, 2}
+    assert {row["log2_width"] for row in levels} == {1, 2, 3}
+    for row in levels:
+        if row["charge"] == 0 and row["level"] == 0:
+            assert row["X"] is not None and abs(float(row["X"])) < 1e-12, row
+
+    # The two-state models have an exact value at every width; the torus is not the plane,
+    # so the difference is not asserted.
+    for model in ("clock", "potts"):
+        ising = named(f"--model={model}", "--q=2", "--temperature=2.5", "--bond=8", "--rounds=2")
+        assert all(row["exact"] is not None and math.isfinite(float(row["exact"]))
+                   for row in rows(ising["flow"])), model
+    assert all(row["exact"] is None for row in rows(named("--model=clock", "--q=3", "--bond=4", "--rounds=1")["flow"]))
+
+    # Counts written by one run reproduce its flow.
+    counts = Path(tmp) / "counts"
+    first = named("--model=potts", "--q=3", "--bond=16", "--rounds=3", "--write-counts", str(counts))
+    assert len(counts.read_text().splitlines()) == 6
+    second = named("--model=potts", "--q=3", "--bond=16", "--rounds=3", "--counts", str(counts))
+    assert [row["lnz_per_site"] for row in rows(first["flow"])] == [row["lnz_per_site"] for row in rows(second["flow"])]
+    counts.unlink()
+
+    # Z(4) lists its sectors in residue order, whatever order the engine stores them in.
+    z4 = named("--model=clock", "--q=4", "--bond=16", "--rounds=2")
+    for row in rows(z4["cuts"]):
+        keys = list(labels(row["counts"]))
+        assert keys == sorted(keys), row
+    assert {row["charge"] for row in rows(z4["levels"])} == {0, 1, 2, 3}
+
+    # The replay is exact at q = 4 and 5, where the engine's sector order is not the residue order.
+    for q in (4, 5):
+        args = ("--model=clock", f"--q={q}", "--bond=10", "--rounds=3")
+        written = Path(tmp) / f"counts{q}"
+        first = named(*args, "--write-counts", str(written))
+        lines = written.read_text().splitlines()
+        assert len(lines) == 6, lines
+        replay = named(*args, "--counts", str(written))
+        assert [row["lnz_per_site"] for row in rows(first["flow"])] == \
+            [row["lnz_per_site"] for row in rows(replay["flow"])], q
+        assert [row["counts"] for row in rows(replay["cuts"])] == lines, q
+        assert [row["counts"] for row in rows(first["cuts"])] == lines, q
+
+    # Another clock model needs no critical temperature.
+    five = named("--model=clock", "--q=5", "--temperature=1.0", "--bond=10", "--rounds=2")
+    assert len(rows(five["flow"])) == 2
+
+    # The log prefactor keeps a very low temperature finite: ln Z per site is 2 K up to O(1).
+    # At this temperature the three charges are degenerate, so the pair rule needs a bond of 3
+    # to keep the leading cluster and a bond of 1 needs the global rule.
+    for cold_args in (("--rule=global", "--bond=1"), ("--bond=3",)):
+        cold = named("--temperature=0.0001", "--rounds=2", *cold_args)
+        for row in rows(cold["flow"]):
+            value = float(row["lnz_per_site"])
+            assert math.isfinite(value) and abs(value - 2e4) < 2e4 * 1e-3, row
+    run("--temperature=0.0001", "--bond=1", "--rounds=2", success=False)
+
+    for text in ("0", "-1", "abc"):
+        p = run(f"--temperature={text}", "--rounds=1", success=False)
+        assert text in p.stderr, (text, p.stderr)
+    run("--model=ising", success=False)
+    run("--q=1", success=False)
+
+    # A counts file is read at the residues 0 .. q-1 only.
+    for content, label in (("-1:2 0:1\n", "-1"), ("0:1\n3:1\n", "3")):
+        bad = Path(tmp) / "bad"
+        bad.write_text(content)
+        p = run("--q=3", "--rounds=1", "--counts", str(bad), success=False)
+        assert label in p.stderr, (content, p.stderr)
+        assert "line" in p.stderr, p.stderr
+
+    # Output files are never overwritten and never reached through a link.
+    for destinations in (
+        ("--output", record, "--write-counts", record),
+        ("--record", "flow.json", "--write-counts", record),
+        ("--export", "csv:flow.json", "--write-counts", "./flow.json"),
+        ("--output", "./flow.json", "--export", "csv:flow.json", "--overwrite"),
+    ):
+        run("--rounds=1", *destinations, cwd=tmp, success=False)
+        assert not record.exists(), destinations
+
+    args = ("--rounds=1",)
+    counts = Path(tmp) / "counts"
+    counts.symlink_to(record)
+    run(*args, "--record", record, "--write-counts", counts, success=False)
+    assert counts.is_symlink() and not record.exists()
+    counts.unlink()
+
+    record.symlink_to(counts)
+    run(*args, "--record", record, "--overwrite", "--write-counts", counts, success=False)
+    assert record.is_symlink() and not counts.exists()
+    record.unlink()
+
+    with counts.open("w") as stdout:
+        p = subprocess.run([binary, *args, "--format=named-json", "--write-counts", counts],
+                           stdout=stdout, stderr=subprocess.PIPE, timeout=90)
+    assert p.returncode == 2 and counts.read_bytes() == b"", p.stderr
+    counts.unlink()
+
+    run(*args, "--quiet", "--write-counts", counts)
+    assert len(counts.read_text().splitlines()) == 2
+    run(*args, "--quiet", "--counts", counts)
+    counts.write_text("existing counts\n")
+    run(*args, "--record", record, "--write-counts", counts, "--overwrite", success=False)
+    assert counts.read_text() == "existing counts\n" and not record.exists()
+
+    # The record carries the Gram spectra that the terminal does not.
+    run("--bond=4", "--rounds=1", "--record", str(record))
+    data = tables(json.loads(record.read_text()))
+    assert len(rows(data["gram_spectrum"])) > 0
+    assert set(data["flow"]["summary"]) >= {"unit_lnz", "K", "log_prefactor"}
+
+    if "--fp128" in sys.argv[2:]:
+        wide = named("--precision=fp128", "--bond=8", "--rounds=2")
+        assert len(rows(wide["flow"])) == 2
