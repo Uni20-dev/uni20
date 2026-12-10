@@ -139,8 +139,10 @@ template <class R> bool relatively_near(R const& a, R const& b, R const& bound)
   return abs(a - b) <= bound * std::max(abs(a), abs(b));
 }
 
-// The two engines' records of one flow: the same D_q at every move, and the same log Z, discarded
-// weights and conjugate asymmetries within `bound`, relative.
+// The two engines' records of one flow: the same D_q at every move, the same log Z and discarded
+// weights within `bound`, relative, and the same conjugate asymmetries within `bound`, absolute.  The
+// XY vertex is charge-conjugation symmetric, so both asymmetries are rounding noise, and a relative
+// comparison of the two would ask for the same bits.
 template <class R> void expect_same_flow(xy::flow_record<R> const& a, abelian::flow_record<R> const& b, R const& bound)
 {
   using math::abs;
@@ -892,29 +894,56 @@ template <class R> R level_sum(abelian::ring_result<R> const& ring)
   return sum;
 }
 
-// The bound of a ring level read by Arnoldi, relative to the largest modulus of its sector.
-// Arnoldi stops at a Ritz residual of epsilon^(3/4).  The plan bounds the levels at 1e-9 of the
-// largest modulus in float64 and 1e-3 in float32, taken here as the powers of two times epsilon at
-// or below them: 2^22 eps = 9.3e-10 and 2^13 eps = 9.8e-4.
+// Arnoldi's stop: it ends once every Ritz residual is at most epsilon^(3/4) of its level, the
+// default tolerance of block_ring_levels, computed as it does: 6.4e-6 (float32), 2^13 eps = 1.8e-12
+// (float64), 2^28 eps = 5.2e-26 (float128).
+template <class C> typename C::real_type ring_stop()
+{
+  using math::sqrt;
+  auto const eps = C::epsilon();
+  return sqrt(eps) * sqrt(sqrt(eps));
+}
+
+// The bound of a ring level read by Arnoldi, relative to the largest modulus of its sector.  As in
+// upstream's test_u1_hotrg.cpp, the solver's residual is asserted and the levels are compared at a
+// bound above its stop.  A simple level read at a residual r lies within its condition number times
+// r of the exact level, so the bound is 8 times the stop, rounded up to a power of two times
+// epsilon: 2^9 eps = 6.1e-5 (float32), 2^16 eps = 1.5e-11 (float64), 2^31 eps = 4.1e-25 (float128).
+// Upstream's epsilon^(1/2) would be 3.5e-4 in float32, the gap that the C-breaking test below must
+// resolve.  Stopped at 1e-6 (float64) or 1e-3 (float32) in place of the stop, every level read on the
+// tensors of the two tests below came within 7.8e-4 (float64) and 1.4e-3 (float32) times that
+// tolerance of the dense level: these rings are well conditioned, and the factor 8 is a margin, not
+// a measured need.  float128 is not measured.
 template <class C> typename C::real_type ring_tolerance()
 {
-  return (C::kind == PrecisionKind::float32 ? C::power_of_two(13) : C::power_of_two(22)) * C::epsilon();
+  // 8 eps^(3/4) = 2^(3 + (digits - 1) / 4) eps, with the exponent rounded up.
+  return C::power_of_two(3 + (C::digits() + 2) / 4) * C::epsilon();
+}
+
+// The solver's account of a read: it reports every level converged, and its largest residual within the stop.
+template <class C, class Spectrum> void expect_converged_ring(Spectrum const& ring)
+{
+  EXPECT_TRUE(ring.converged);
+  EXPECT_TRUE(ring.residual <= ring_stop<C>()) << "residual " << format_scalar(ring.residual);
 }
 
 // The two leading levels block_ring_levels reads in one sector, against the dense sector
-// diagonalized whole, within `tolerance` of the largest modulus.  An exactly degenerate pair is
+// diagonalized whole, within ring_tolerance of the largest modulus.  An exactly degenerate pair is
 // read once or twice, so the second level read is the second dense level or the first one that
 // differs from the leading.
-template <class R>
-void expect_leading_ring_levels(abelian::site_tensor<R> const& t, int blocks, int charge, bool twist,
-                                R const& tolerance)
+template <class C>
+void expect_leading_ring_levels(abelian::site_tensor<typename C::real_type> const& t, int blocks, int charge,
+                                bool twist)
 {
+  using R = typename C::real_type;
   using math::abs;
+  R const tolerance = ring_tolerance<C>();
   auto const dense_any = abelian_reference::ring_levels_reference(t, blocks, charge, twist);
   auto const ring = abelian::block_ring_levels(t, blocks, charge, twist, abelian::ring_options{.count = 2});
   ASSERT_EQ(ring.eigenvalues.size(), 2u);
   ASSERT_GE(dense_any.size(), 2u);
   EXPECT_EQ(ring.dimension, dense_any.size());
+  expect_converged_ring<C>(ring);
   R const scale = abs(dense_any[0]);
   idx next = 1;
   while (next + 1 < dense_any.size() && abs(dense_any[next] - dense_any[0]) <= tolerance * scale)
@@ -934,8 +963,9 @@ TYPED_TEST(AbelianHotrgZn, RingsMatchDenseReferenceAtZ3AndZ4)
   using C = TypeParam;
   using R = typename C::real_type;
   using math::abs;
-  // Measured: 23 eps (float64, Z(4)), 8.3 eps (float32, Z(4)), so the solver converged far below
-  // its stopping residual here.
+  // Measured: 23 eps of the leading modulus (float64, Z(4)), 8.3 eps (float32, Z(4)), the zero-momentum
+  // levels 15.5 eps (float64, Z(3)) and 6.9 eps (float32, Z(4)); the largest residuals 1.8e-12
+  // (float64) and 4.5e-6 (float32), within the stop, after at most 29 ring applications of 600.
   R const tolerance = ring_tolerance<C>();
   for (int q : {3, 4})
   {
@@ -954,7 +984,7 @@ TYPED_TEST(AbelianHotrgZn, RingsMatchDenseReferenceAtZ3AndZ4)
         {
           SCOPED_TRACE("blocks " + std::to_string(blocks) + " charge " + std::to_string(charge) + " twist " +
                        std::to_string(twist));
-          expect_leading_ring_levels(t, blocks, charge, twist, tolerance);
+          expect_leading_ring_levels<C>(t, blocks, charge, twist);
 
           // With the twist a sector of odd charge has no zero-momentum levels.
           if (twist && charge % 2 != 0) continue;
@@ -963,6 +993,7 @@ TYPED_TEST(AbelianHotrgZn, RingsMatchDenseReferenceAtZ3AndZ4)
           auto const levels = abelian::block_ring_levels(t, blocks, charge, twist, zero);
           ASSERT_EQ(levels.eigenvalues.size(), 3u);
           ASSERT_GE(dense_zero.size(), 3u);
+          expect_converged_ring<C>(levels);
           R const zero_scale = abs(dense_zero[0]);
           for (idx level = 0; level < 3; ++level)
           {
@@ -993,11 +1024,9 @@ TYPED_TEST(AbelianHotrgZn, ConjugationBreakingRingSectorsMatchTheDefinition)
   using math::abs;
   abelian::cut_rule const breaking{.sector_counts = conjugation_breaking_counts()};
   auto const t = abelian::step_x(abelian::step_y(clock_three<C>(), breaking).tensor, breaking).tensor;
-  // Measured: the rings of two and three tensors 8.9 eps of the leading modulus (float64), 7.4 eps
-  // (float32); the one-tensor ring 0.  The bound is 128 eps, 8 times that rounded up to a power of
-  // two.  The plan's ring bound of 1e-3 in float32 would be above the gap between the sectors 1 and
-  // 2 (3.5e-4 at m = 3) and could not see them exchanged.
-  R const tolerance = 128 * C::epsilon();
+  // The rings of two and three tensors are compared at ring_tolerance.  Measured: 8.9 eps of the
+  // leading modulus (float64), 7.4 eps (float32); the one-tensor ring, compared below at 64 eps, 0.
+  R const tolerance = ring_tolerance<C>();
 
   // One tensor: every sector diagonalized whole on both sides.
   auto const one = abelian::ring_levels(t);
@@ -1030,10 +1059,13 @@ TYPED_TEST(AbelianHotrgZn, ConjugationBreakingRingSectorsMatchTheDefinition)
     for (int charge = 0; charge < 3; ++charge)
     {
       SCOPED_TRACE("blocks " + std::to_string(blocks) + " charge " + std::to_string(charge));
-      expect_leading_ring_levels(t, blocks, charge, false, tolerance);
+      expect_leading_ring_levels<C>(t, blocks, charge, false);
     }
 
-  // The sectors 1 and 2 differ by more than the bounds above, so that reading one for the other fails.
+  // The sectors 1 and 2 differ by more than twice the bound, so that a level read from the other
+  // sector, within the bound of its own, misses this one's.  Measured: they differ by 2.3e-3, 7.2e-4
+  // and 3.5e-4 of the larger level for m = 1, 2, 3.  At m = 3 that is 5.8 times the bound in
+  // float32 and 2.4e7 times in float64; float128 is not measured, and its bound is 4.1e-25.
   for (int blocks : {1, 2, 3})
   {
     auto const first = abelian_reference::ring_levels_reference(t, blocks, 1, false);
@@ -1041,7 +1073,7 @@ TYPED_TEST(AbelianHotrgZn, ConjugationBreakingRingSectorsMatchTheDefinition)
     ASSERT_FALSE(first.empty());
     ASSERT_FALSE(second.empty());
     R const scale = std::max(abs(first[0]), abs(second[0]));
-    EXPECT_GT(abs(first[0] - second[0]), tolerance * scale)
+    EXPECT_GT(abs(first[0] - second[0]), 2 * tolerance * scale)
         << "blocks " << blocks << ": " << format_scalar(first[0]) << " against " << format_scalar(second[0]);
   }
 }

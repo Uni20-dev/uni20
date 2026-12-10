@@ -57,7 +57,9 @@ int main(int argc, char** argv)
       ->delimiter(',')
       ->check(CLI::Range(1, 3))
       ->capture_default_str();
-  cli::add_count_option(app, "--krylov-dimension", o.krylov_dimension, "Arnoldi basis size (0 uses the solver default)")
+  cli::add_count_option(app, "--krylov-dimension", o.krylov_dimension,
+                        "Arnoldi basis size of rings 2 and 3 (0: the solver default max(20, 6 levels + 8); "
+                        "otherwise at least levels + 2)")
       ->capture_default_str();
   std::vector<std::string> precisions{"fp32", "fp64"};
 #if UNI20_HAS_MPLAPACK_FLOAT128

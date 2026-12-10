@@ -246,6 +246,7 @@ if(UNI20_BUILD_CLI)
   add_test(NAME ClockPottsHotrgFlow COMMAND clock_potts_hotrg_example --model=potts --q=3 --bond=16 --rounds=3)
   add_test(NAME ClockPottsHotrgClockFive
            COMMAND clock_potts_hotrg_example --model=clock --q=5 --temperature=1.0 --bond=10 --rounds=2)
+  add_test(NAME ClockPottsHotrgFloat32 COMMAND clock_potts_hotrg_example --precision=fp32 --bond=8 --rounds=2)
   # The unscaled vertex would overflow at this temperature. The three charges are degenerate there, so a
   # bond of 1 needs the global rule: the pair rule cannot keep a cluster of three.
   add_test(NAME ClockPottsHotrgLowTemperature

@@ -39,8 +39,8 @@ with tempfile.TemporaryDirectory() as tmp:
     run("--help", "--record", str(record))
     assert not record.exists()
 
-    # Three-state Potts: pairs keep D_1 = D_2, the levels cover rings 1, 2, 3 and charges 0, 1, 2.
-    potts = named("--model=potts", "--q=3", "--bond=16", "--rounds=3")
+    # Three-state Potts at T_c: pairs keep D_1 = D_2, the levels cover rings 1, 2, 3 and charges 0, 1, 2.
+    potts = named("--model=potts", "--q=3", "--temperature=0.994972861071817", "--bond=16", "--rounds=3")
     assert [row["log2_width"] for row in rows(potts["flow"])] == [1, 2, 3]
     assert all(row["exact"] is None for row in rows(potts["flow"]))
     cuts = rows(potts["cuts"])
@@ -53,9 +53,20 @@ with tempfile.TemporaryDirectory() as tmp:
     assert {row["m"] for row in levels} == {1, 2, 3}
     assert {row["charge"] for row in levels} == {0, 1, 2}
     assert {row["log2_width"] for row in levels} == {1, 2, 3}
+    assert {col["id"] for col in potts["levels"]["columns"]} >= {"X", "residual", "converged"}
+    # The level is a uint64, which named JSON writes as a decimal string.
     for row in levels:
-        if row["charge"] == 0 and row["level"] == 0:
+        # At the default --levels and --krylov-dimension every sector meets the solver's tolerance.
+        # The one-tensor ring is diagonalized whole and has no residual.
+        assert row["converged"] is True, row
+        assert (row["residual"] is None) == (row["m"] == 1), row
+        if row["charge"] == 0 and int(row["level"]) == 0:
             assert row["X"] is not None and abs(float(row["X"])) < 1e-12, row
+    # A sanity range around x_sigma = 2/15 (0.1336 here): the charge-1 level of the ring of two
+    # tensors at the last width.
+    sigma = [row for row in levels
+             if (row["log2_width"], row["m"], row["charge"], int(row["level"])) == (3, 2, 1, 0)]
+    assert len(sigma) == 1 and 0.10 <= float(sigma[0]["X"]) <= 0.17, sigma
 
     # The two-state models have an exact value at every width; the torus is not the plane,
     # so the difference is not asserted.

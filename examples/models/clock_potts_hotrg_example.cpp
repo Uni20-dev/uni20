@@ -1,7 +1,6 @@
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
 
-#include <uni20/core/math_constants.hpp>
 #include <uni20/core/scalar_io.hpp>
 
 #include <algorithm>
@@ -20,11 +19,6 @@ using p::data_column;
 using p::make_data_table;
 
 template <class R> R missing() { return uni20::numeric_limits<R>::quiet_NaN(); }
-
-template <class R> std::optional<R> present(R value)
-{
-  return isfinite(value) ? std::optional<R>(value) : std::nullopt;
-}
 
 template <class T> T number(std::string_view text, std::string_view what)
 {
@@ -98,48 +92,6 @@ hotrg::cut_schedule make_schedule(options const& o)
   return schedule;
 }
 
-// X = (m / 2 pi) ln |lambda_0 / lambda|. Near degeneracy the relative gap retains digits lost by
-// subtracting two logs.
-template <class R> std::optional<R> scaling_dimension(R vacuum, R level, int blocks)
-{
-  using uni20::math::abs;
-  R const top = abs(vacuum), value = abs(level);
-  if (!(top > R(0) && value > R(0))) return std::nullopt;
-  R const gap = top - value;
-  R const log_ratio =
-      abs(gap) <= value / R(2) ? uni20::math::log1p(gap / value) : uni20::math::log(top) - uni20::math::log(value);
-  return present(R(blocks) * log_ratio / (R(2) * uni20::pi<R>));
-}
-
-// The leading levels of one ring size in every charge sector, by residue. Rings of two and
-// three tensors are read at zero ring momentum, without a twist.
-template <class R>
-std::vector<std::vector<R>> read_ring(hotrg::site_tensor<R> const& tensor, int m, int q, options const& o)
-{
-  std::vector<std::vector<R>> levels(static_cast<std::size_t>(q));
-  if (m == 1)
-  {
-    auto const ring = hotrg::ring_levels(tensor);
-    for (int charge = 0; charge < q; ++charge)
-    {
-      auto const found = ring.eigenvalues.find(charge);
-      if (found == ring.eigenvalues.end()) continue;
-      auto values = found->second;
-      std::ranges::sort(values, [](R const& x, R const& y) { return uni20::math::abs(x) > uni20::math::abs(y); });
-      if (values.size() > o.levels) values.resize(o.levels);
-      levels[static_cast<std::size_t>(charge)] = std::move(values);
-    }
-    return levels;
-  }
-  hotrg::ring_options options;
-  options.count = o.levels;
-  options.krylov_dimension = o.krylov_dimension;
-  options.momentum = hotrg::ring_momentum::zero;
-  for (int charge = 0; charge < q; ++charge)
-    levels[static_cast<std::size_t>(charge)] = hotrg::block_ring_levels(tensor, m, charge, false, options).eigenvalues;
-  return levels;
-}
-
 // The Onsager ln Z per site of sum exp(K sum s s'), 2 bonds per site, for the q = 2 models.
 // The 2-state clock weight exp(K cos(pi (a - b))) = exp(K s s') is that Ising model at coupling K.
 // The 2-state Potts weight exp(K delta) = exp(K / 2) exp((K / 2) s s'), so ln Z / N = K + onsager(K / 2).
@@ -168,9 +120,12 @@ template <class R> int run_flow(options const& o, outputs& out)
                                   data_column<bool>("kept"));
   auto cuts = make_data_table("Directional cuts", data_column<int>("log2_width"), data_column<std::string>("axis"),
                               data_column<std::string>("counts"));
+  // The Arnoldi residual and convergence flag of the sector repeat on each of its rows; the
+  // one-tensor ring is diagonalized whole and has no residual.
   auto levels =
       make_data_table("Ring levels", data_column<int>("log2_width"), data_column<int>("m"), data_column<int>("charge"),
-                      data_column<idx>("level"), data_column<R>("eigenvalue"), data_column<std::optional<R>>("X"));
+                      data_column<idx>("level"), data_column<R>("eigenvalue"), data_column<std::optional<R>>("X"),
+                      data_column<std::optional<R>>("residual").scientific(3), data_column<bool>("converged"));
   std::vector<std::map<int, idx>> moves;
   auto record = hotrg::flow(t, log_prefactor, schedule, o.rounds, [&](auto const& rec, auto const& tensor) {
     int const width = rec.log2_width.back();
@@ -192,13 +147,15 @@ template <class R> int run_flow(options const& o, outputs& out)
     if (o.levels == 0) return;
     for (int m : o.rings)
     {
-      auto const ring = read_ring(tensor, m, o.q, o);
-      R const vacuum = ring[0].empty() ? missing<R>() : ring[0].front();
+      auto const ring = read_ring_levels(tensor, m, o.q, o.levels, o.krylov_dimension);
+      R const vacuum = ring[0].eigenvalues.empty() ? missing<R>() : ring[0].eigenvalues.front();
       for (int charge = 0; charge < o.q; ++charge)
       {
-        auto const& values = ring[static_cast<std::size_t>(charge)];
+        auto const& sector = ring[static_cast<std::size_t>(charge)];
+        auto const& values = sector.eigenvalues;
         for (idx k = 0; k < values.size(); ++k)
-          levels.append(width, m, charge, k, values[k], scaling_dimension(vacuum, values[k], m));
+          levels.append(width, m, charge, k, values[k], scaling_dimension(vacuum, values[k], m), sector.residual,
+                        sector.converged);
       }
     }
   });

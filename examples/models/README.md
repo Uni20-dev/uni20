@@ -857,7 +857,7 @@ executable with `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
 | `--rounds=N` | Number of y/x blocking rounds. |
 | `--rule`, `--max-distance`, `--counts`, `--write-counts` | The cut, below. |
 | `--levels=L`, `--rings=M,...` | Levels per charge to print, and the ring sizes (1, 2 or 3 tensors). |
-| `--krylov-dimension=B` | Arnoldi basis size of the rings of two and three tensors. |
+| `--krylov-dimension=B` | Arnoldi basis size of the rings of two and three tensors. The default `0` takes the solver's `max(20, 6 L + 8)` for `L` levels, enough for closely spaced levels; a nonzero `B` is used as given, at least `L + 2`. |
 | `--precision=fp32\|fp64\|fp128` | Scalar precision; `fp128` only in a build with MPLAPACK. |
 | `--check` | The reference checks. |
 | `--record=FILE` | Additional named-JSON file with the complete scientific record. |
@@ -871,7 +871,13 @@ Potts weight `exp(K delta)` is `exp(K / 2) exp((K / 2) s s')`, so `exact` is
 `K + onsager(K / 2)`. The summary holds `unit_lnz`, `K` and `log_prefactor`. The
 `cuts` table gives the `D_q` of each move, and `levels` the leading levels of each
 ring size in each charge with `X = (m / 2 pi) ln |λ_0 / λ|`, against the largest
-charge-0 level of that ring. The `gram_spectrum` table is in the record only.
+charge-0 level of that ring. For the rings of two and three tensors, `residual`
+is the largest Arnoldi Ritz residual of the sector over its largest level, and
+`converged` says whether every level of the sector met the solver's tolerance,
+`epsilon^(3/4)`; the one-tensor ring is diagonalized whole, with no residual. A
+basis of 8 is enough for the two leading levels of a sector but can stop on
+closely spaced third and fourth levels, which then show `converged = false`. The
+`gram_spectrum` table is in the record only.
 The `log2_width` column gives the number of completed rounds, and a ring of `m`
 tensors has circumference `m × 2^log2_width`.
 
@@ -886,7 +892,8 @@ tensors has circumference `m × 2^log2_width`.
 
 At very low temperature the charges are degenerate and the leading cluster holds
 every charge, so the pair rule with `q = 3` needs a bond of at least 3; the
-global rule keeps the leading state alone.
+global rule keeps exactly `D` states and breaks ties in the engine's charge
+order.
 
 The counts text lists the charges in residue order, `0:3 1:3 2:2`, whatever
 order the engine stores the sectors in. `--write-counts=FILE` writes the `D_k` of

@@ -23,6 +23,12 @@ using hotrg::idx;
 
 constexpr double eps = std::numeric_limits<double>::epsilon();
 
+// Arnoldi stops once every Ritz residual is at most epsilon^(3/4) of its level, block_ring_levels'
+// default tolerance, 2^13 eps.  A level it reads is compared at 8 times that stop, 2^16 eps = 1.5e-11
+// of the sector's leading modulus, the bound of test_abelian_hotrg.cpp.
+double const arnoldi_stop = std::sqrt(eps) * std::sqrt(std::sqrt(eps));
+double const ring_bound = std::ldexp(eps, 16);
+
 hotrg::cut_rule pairs_rule(idx total) { return {.kind = hotrg::cut_kind::conjugate_pairs, .total = total}; }
 
 hotrg::cut_rule untruncated() { return {.relative_cutoff = 1e-14}; }
@@ -80,15 +86,17 @@ hotrg::site_tensor<double> coarse_clock(int q)
 }
 
 // The two leading levels of one sector read by Arnoldi against the dense sector diagonalized whole;
-// an exactly degenerate pair is read once or twice.  Returns the larger deviation over the largest modulus.
+// an exactly degenerate pair is read once or twice.  Returns the larger deviation over the largest
+// modulus, or infinity if the solver did not converge to its stop.
 double leading_ring_deviation(hotrg::site_tensor<double> const& t, int blocks, int charge, bool twist)
 {
   auto const dense_any = reference::ring_levels_reference(t, blocks, charge, twist);
   auto const ring = hotrg::block_ring_levels(t, blocks, charge, twist, hotrg::ring_options{.count = 2});
-  if (ring.eigenvalues.size() != 2 || dense_any.size() < 2 || ring.dimension != dense_any.size())
+  if (ring.eigenvalues.size() != 2 || dense_any.size() < 2 || ring.dimension != dense_any.size() || !ring.converged ||
+      !(ring.residual <= arnoldi_stop))
     return std::numeric_limits<double>::infinity();
   double const scale = std::abs(dense_any[0]);
-  double const tolerance = 1e-12 * scale;
+  double const tolerance = ring_bound * scale;
   idx next = 1;
   while (next + 1 < dense_any.size() && std::abs(dense_any[next] - dense_any[0]) <= tolerance)
     ++next;
@@ -97,9 +105,10 @@ double leading_ring_deviation(hotrg::site_tensor<double> const& t, int blocks, i
   return std::max(std::abs(ring.eigenvalues[0] - dense_any[0]), second) / scale;
 }
 
-double scaling_dimension(double vacuum, double level, int blocks)
+// X of a level of the ring of `blocks` tensors, NaN where it has none.
+double scaling_dimension_of(double vacuum, double level, int blocks)
 {
-  return blocks * std::log(std::abs(vacuum) / std::abs(level)) / (2 * std::numbers::pi);
+  return scaling_dimension(vacuum, level, blocks).value_or(std::numeric_limits<double>::quiet_NaN());
 }
 } // namespace
 
@@ -268,7 +277,8 @@ int run_checks(outputs& out)
     for (int blocks : {2, 3})
       for (int charge = 0; charge < 3; ++charge)
         worst = std::max(worst, leading_ring_deviation(t, blocks, charge, false));
-    check(worst <= 128 * eps, "rings 2 and 3 = dense reference at Z(3), C-breaking input, every sector", worst);
+    check(worst <= ring_bound, "rings 2 and 3 = dense reference at Z(3), C-breaking input, every sector", worst);
+    // A level read from the other sector, within the bound of its own, misses this one's bound.
     double smallest = std::numeric_limits<double>::infinity();
     for (int blocks : {1, 2, 3})
     {
@@ -276,7 +286,7 @@ int run_checks(outputs& out)
       auto const two = reference::ring_levels_reference(t, blocks, 2, false);
       smallest = std::min(smallest, abs(one.at(0) - two.at(0)) / std::max(abs(one.at(0)), abs(two.at(0))));
     }
-    check(smallest > 128 * eps, "ring sectors 1 and 2 differ at Z(3), C-breaking input", smallest);
+    check(smallest > 2 * ring_bound, "ring sectors 1 and 2 differ at Z(3), C-breaking input", smallest);
   }
   {
     auto const t = coarse_clock(4);
@@ -289,7 +299,8 @@ int run_checks(outputs& out)
           hotrg::ring_options const zero{.count = 3, .momentum = hotrg::ring_momentum::zero};
           auto const expected = reference::ring_levels_reference(t, blocks, charge, twist, true);
           auto const levels = hotrg::block_ring_levels(t, blocks, charge, twist, zero);
-          if (levels.eigenvalues.size() != 3 || expected.size() < 3)
+          if (levels.eigenvalues.size() != 3 || expected.size() < 3 || !levels.converged ||
+              !(levels.residual <= arnoldi_stop))
           {
             worst = std::numeric_limits<double>::infinity();
             continue;
@@ -297,7 +308,7 @@ int run_checks(outputs& out)
           for (idx k = 0; k < 3; ++k)
             worst = std::max(worst, abs(levels.eigenvalues[k] - expected[k]) / abs(expected[0]));
         }
-    check(worst <= std::ldexp(eps, 22), "zero-momentum rings 2 and 3 = dense reference at Z(4)", worst);
+    check(worst <= ring_bound, "zero-momentum rings 2 and 3 = dense reference at Z(4)", worst);
   }
   {
     auto const odd = coarse_clock(3);
@@ -321,21 +332,49 @@ int run_checks(outputs& out)
     check(error <= 64 * eps * trace, "twisted one-tensor ring sums to the signed trace at Z(4)", error / trace);
   }
 
+  // The executable's ring reader at its default --levels and --krylov-dimension, on closely spaced
+  // levels: the four leading zero-momentum levels of every charge of the ring of two tensors against
+  // the dense sectors.  A basis of 8 stops here, unconverged, 2.8e-5 of a sector's leading level away.
+  {
+    options const defaults;
+    int const q = 5;
+    double const K = coupling<double>("0.90592", uni20::native_precision<double>());
+    auto [t, log_prefactor] = zn_vertex<double>(model::clock, q, K);
+    (void)hotrg::flow(t, log_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 16}), 3);
+    auto const ring = read_ring_levels(t, 2, q, defaults.levels, defaults.krylov_dimension);
+    bool converged = true;
+    double worst = 0.0;
+    for (int charge = 0; charge < q; ++charge)
+    {
+      auto const& read = ring[static_cast<std::size_t>(charge)];
+      auto const expected = reference::ring_levels_reference(t, 2, charge, false, true);
+      converged = converged && read.converged && read.residual.value_or(1.0) <= arnoldi_stop;
+      if (read.eigenvalues.size() != defaults.levels || expected.size() < defaults.levels)
+      {
+        worst = std::numeric_limits<double>::infinity();
+        continue;
+      }
+      for (idx k = 0; k < defaults.levels; ++k)
+        worst = std::max(worst, abs(read.eigenvalues[k] - expected[k]) / abs(expected[0]));
+    }
+    check(converged && worst <= ring_bound,
+          "default reader: 4 zero-momentum levels per charge of ring 2 = dense reference, clock q=5, T = 0.90592, "
+          "global, bond 16, 3 rounds",
+          worst);
+  }
+
   // 3-state Potts at K_c: exact x_sigma = 2/15 and x_epsilon = 4/5, sanity ranges only.
   {
     double const K = dense::critical_coupling<double>(model::potts, 3, uni20::native_precision<double>());
     auto [t, log_prefactor] = zn_vertex<double>(model::potts, 3, K);
     (void)hotrg::flow(t, log_prefactor, every_move(pairs_rule(24)), 5);
-    hotrg::ring_options options;
-    options.count = 4;
-    options.momentum = hotrg::ring_momentum::zero;
-    auto const vacuum_ring = hotrg::block_ring_levels(t, 2, 0, false, options).eigenvalues;
+    options const defaults;
+    auto const ring = read_ring_levels(t, 2, 3, defaults.levels, defaults.krylov_dimension);
+    auto const& vacuum_ring = ring.at(0).eigenvalues;
     double const vacuum = vacuum_ring.at(0);
-    double const x_sigma =
-        scaling_dimension(vacuum, hotrg::block_ring_levels(t, 2, 1, false, options).eigenvalues.at(0), 2);
-    double const x_sigma_dual =
-        scaling_dimension(vacuum, hotrg::block_ring_levels(t, 2, 2, false, options).eigenvalues.at(0), 2);
-    double const x_epsilon = scaling_dimension(vacuum, vacuum_ring.at(1), 2);
+    double const x_sigma = scaling_dimension_of(vacuum, ring.at(1).eigenvalues.at(0), 2);
+    double const x_sigma_dual = scaling_dimension_of(vacuum, ring.at(2).eigenvalues.at(0), 2);
+    double const x_epsilon = scaling_dimension_of(vacuum, vacuum_ring.at(1), 2);
     check(x_sigma >= 0.12 && x_sigma <= 0.15,
           "sanity range: Potts 3 at K_c, bond 24, 5 rounds, ring 2: x_sigma (charge 1) in [0.12, 0.15] (exact 2/15)",
           x_sigma);

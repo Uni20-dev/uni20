@@ -76,14 +76,22 @@ Three facts are tested and not assumed:
 
 - The dense form of the block vertex equals `dense_hotrg::vertex` at the
   mirror, for `q = 2 .. 5` clock and `q = 3, 4` Potts.
-- Under the mirror a Z(N) cut label maps `k -> k`, without conjugation. A cut
-  with `D_1 != D_2` labels its new bond by the charge of the fused input pair,
-  on both horizontal faces after a step along y and on both vertical faces after
-  a step along x.
+- Uni20 labels the new bond of a cut by the charge of the fused input pair,
+  the group's sum of its two labels, without conjugation: the labels of the
+  dense reference under the mirror. With the counts `D_1 != D_2`, the cut's
+  spectrum per label equals the dense Gram diagonalized per fused charge, the
+  counts reappear on both horizontal faces after a step along y and on both
+  vertical faces after a step along x, and ring sector `k` equals dense sector
+  `k`.
 - The XY flow through this engine equals the flow of the upstream U(1) engine
-  (`u1_hotrg.hpp`): the same `D_q` at every move, and `ln Z / N`, discarded
-  weights, conjugate asymmetries and ring levels equal within a small multiple
-  of the epsilon, in fp32 and fp64 and in fp128 where configured.
+  (`u1_hotrg.hpp`): the same `D_q` at every move; `ln Z / N` and discarded
+  weights within 16 epsilon relative; conjugate asymmetries, which are rounding
+  noise on the charge-conjugation-symmetric XY vertex, within 16 epsilon
+  absolute; one-tensor ring levels within 16 epsilon of the largest level; and
+  the Arnoldi levels of the rings of two and three tensors within the larger of
+  16 epsilon and 4 times the larger Ritz residual, of the largest level.
+  Measured in fp32 and fp64; the same typed tests are compiled for fp128 in a
+  build with MPLAPACK.
 
 ## The cut
 
@@ -134,7 +142,15 @@ tensor, so a common factor cancels in `X = (m / 2 pi) ln |λ_0 / λ|`.
 `ring_levels` diagonalizes every charge sector of the one-tensor ring whole, so
 each level comes with its multiplicity. `block_ring_levels` reads the leading
 levels of the rings of two and three tensors per charge by restarted Arnoldi,
-either at every ring momentum or at zero ring momentum only.
+either at every ring momentum or at zero ring momentum only. It stops when every
+Ritz residual is at most `epsilon^(3/4)` of its level and reports the largest
+residual and whether every level converged. Where the tests and checks compare
+these levels with dense sectors, they assert both and compare at 8 times that
+stop, rounded up to a power of two times epsilon (`2^16 epsilon` in fp64). The
+engine's default basis of 8 vectors suits the two leading levels of a sector. The example reads
+`--levels` levels with the solver's default basis, `max(20, 6 L + 8)`, since a
+basis of 8 can stop on closely spaced third and fourth levels before they
+converge.
 
 With the twist the closing bond carries the real sign `(-1)^k`, the rotation by
 pi. It exists for U(1) and for even N; a twist at odd N is refused with
@@ -146,11 +162,12 @@ levels under the twist, and that request is refused too.
 `clock_potts_hotrg_example --check` runs the following in fp64, one row per
 item in the `checks` table, and exits non-zero if any row fails. The
 bounds are the ones of `tests/models/test_abelian_hotrg.cpp`, which runs the
-same comparisons in every precision the flow takes.
+same comparisons in every precision the flow takes, except the executable's
+ring reader and the sanity ranges, which only the checks run.
 
 | Against | Rows |
 | --- | --- |
-| definitions | the dense form of the vertex at `(clock, 3)` and `(potts, 4)`; the Gram against the four-tensor loop; the untruncated y step against the 1 x 2 torus and the untruncated round against the 2 x 2 torus; the rings of two and three tensors against dense sectors at Z(3) (charge-conjugation-breaking input, sectors 1 and 2 also confirmed to differ) and, at zero momentum, at Z(4); the twist refused at Z(3) and equal to the reference at Z(4) |
+| definitions | the dense form of the vertex at `(clock, 3)` and `(potts, 4)`; the Gram against the four-tensor loop; the untruncated y step against the 1 x 2 torus and the untruncated round against the 2 x 2 torus; the rings of two and three tensors against dense sectors at Z(3) (charge-conjugation-breaking input, sectors 1 and 2 also confirmed to differ by more than twice the bound) and, at zero momentum, at Z(4); the executable's ring reader at its default `--levels` and `--krylov-dimension`, 4 zero-momentum levels per charge of the ring of two tensors against dense sectors on closely spaced levels (clock `q = 5`, `T = 0.90592`, global rule, bond 16, 3 rounds); the twist refused at Z(3) and equal to the reference at Z(4) |
 | cut rules | pairs keeps `D_1 = D_2` at `q = 3`; global keeps exactly `D`; explicit counts are kept as given; the counts of a pairs flow replayed reproduce its `ln Z / N` to `1e-14` |
 | exact results | the enumerated 2 x 2 torus at `(clock, 3)` and `(clock, 4)`; Onsager at `q = 2`, bond 8, 12 rounds, to `1e-5` at `K = 0.40` and `5e-5` at `K_c`; the 4-state clock as two Ising copies; the 3-state clock at `K` as Potts at `3K / 2`, minus `K` |
 | sanity ranges | 3-state Potts at `K_c`, bond 24, 5 rounds, ring of two tensors: `x_sigma` from charges 1 and 2 in `[0.12, 0.15]` around the exact 2/15, and `x_epsilon` from the second charge-0 level in `[0.7, 0.9]` around 4/5 |
@@ -167,26 +184,27 @@ the 2-state clock at `T_c` and `0.9 T_c`; the 3-state clock and Potts models
 at `T_c`; the 4-state clock and Potts models at `T_c`; the 5-state Potts model
 at `T_c`; and the 5-state clock model at `T = 0.90592` and `0.95212`. Each case
 ran at `D = 16` and `D = 30` for 5 rounds. The Uni20 side ran in fp64 on macOS
-arm64, with `--temperature` set to the `repr` of the `cytnx_rg` temperature, so
-both sides start from the same `K = 1 / T`.
+arm64 with the example's default ring reader, with `--temperature` set to the
+`repr` of the `cytnx_rg` temperature, so both sides start from the same
+`K = 1 / T`.
 
 | Run | Result |
 | --- | --- |
-| `cytnx_rg`'s `D_q` replayed with `--counts`, labels `k -> k` | 16 cases: the same `D_q` at every move, `ln Z / N` within `1.1e-15` relative, ring levels of one, two and three tensors within `5.5e-14` of the leading level |
+| `cytnx_rg`'s `D_q` replayed with `--counts`, labels `k -> k` | 16 cases: the same `D_q` at every move; `ln Z / N` within `1.1e-15` relative; discarded weights within `1.3e-15`; ring levels of one, two and three tensors within `5.9e-14` of the leading level |
 | the same, 2 cases | clock `q = 4` and Potts `q = 5` at `D = 16` agree exactly until a replayed `D_k` cuts an exactly degenerate pair inside one sector; from there `ln Z / N` differs by up to `6.6e-5` relative |
-| `--rule=global` at the same `D` | 12 cases as the replay; in 6 the global cut first falls inside an exact tie (gap at most `7e-17` relative), where the two codes keep the tied state in different charges |
+| `--rule=global` at the same `D` | 12 cases have the same `D_q` as `cytnx_rg` at every move; in 6 the global cut first falls inside an exact tie (gap at most `7e-17` relative), where the two codes keep the tied state in different charges |
 
 Which vectors of an exactly degenerate group a cut keeps depends on the basis
 each code works in, so a tie at the cut ends the agreement in both kinds of
 run. The levels are compared as distinct values: the Arnoldi reader of
-`block_ring_levels` starts from one vector and lists an exactly degenerate level
-once, where the dense reader of `cytnx_rg` lists it twice.
+`block_ring_levels` starts from one vector and can list an exactly degenerate
+level once, where the dense reader of `cytnx_rg` lists it twice.
 
-Charge labels: one round of the 3-state clock model with the counts
-`{0: 3, 1: 3, 2: 2}` forced on both moves on both sides gives the same
-`ln Z / N` whichever of `k` and `3 - k` the replay assigns on either move,
-because the clock and Potts vertices are symmetric under charge conjugation and
-the mirror reflections. The one-tensor ring fixes the map of the x move: its
-sectors 1 and 2 differ by `1.4e-3` relative, and they match `cytnx_rg` sector by
-sector (to `5e-16`) only under `k -> k`. The map of the y move leaves every
-observable of these vertices unchanged.
+Charge labels: one round of the 3-state clock model at `D = 8` with the counts
+`{0: 3, 1: 3, 2: 2}` forced on both moves, with both sides on macOS arm64, gives
+the same `ln Z / N` whichever of `k` and `3 - k` the replay assigns on either
+move, because the clock and Potts vertices are symmetric under charge
+conjugation and the mirror reflections. The one-tensor ring fixes the map of the
+x move: its sectors 1 and 2 differ by `1.4e-3` relative, and they match
+`cytnx_rg` sector by sector (to `6e-16`) only under `k -> k`. The map of the y
+move leaves every observable of these vertices unchanged.

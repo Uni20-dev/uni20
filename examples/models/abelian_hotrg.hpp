@@ -807,6 +807,11 @@ template <uni20::Real R> struct ring_result
     R imaginary = R(0);                             ///< Largest |Im| over the largest |Re|.
 };
 
+/// \brief Every level of each charge sector of the one-tensor ring, by dense diagonalization.
+/// \details M[u, d] = sum_x T[x,d ; u,x] per charge of the vertical leg, each sector whole, so that
+///          every level comes with its multiplicity.  With `twist` the closing bond carries (-1)^q.
+/// \throws std::invalid_argument If the two vertical or the two horizontal faces differ, or if
+///         `twist` is set and the charge group has no twist: Z(N) at odd N.
 template <uni20::Real R> [[nodiscard]] ring_result<R> ring_levels(site_tensor<R> const& t, bool twist = false)
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::ring_one);
@@ -817,7 +822,7 @@ template <uni20::Real R> [[nodiscard]] ring_result<R> ring_levels(site_tensor<R>
                   "ring_levels: the two horizontal faces differ");
   auto const g = charge_group::of(t.symmetry());
   detail::require(!twist || g.has_twist(), "ring_levels: the charge group has no twist");
-  auto const bond_charges = charges_of(t.domain().template space<1>());
+  auto const bond_charges = g.labels_of(t.domain().template space<1>());
   auto const p = detail::precision_of(t);
   ring_result<R> result;
   R largest = R(0), worst = R(0);
@@ -866,7 +871,7 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> twisted(site_tensor<R> con
   auto const g = charge_group::of(t.symmetry());
   detail::require(g.has_twist(), "twisted: the charge group has no twist");
   auto out = owned(t, detail::precision_of(t));
-  auto const charges = charges_of(out.codomain().template space<0>());
+  auto const charges = g.labels_of(out.codomain().template space<0>());
   R const minus_one = R(-1);
   for (auto const& key : out.stored_keys())
   {
@@ -995,7 +1000,7 @@ template <class State> void ring_translate(State& out, State const& v, bool twis
   auto const g = charge_group::of(out.symmetry());
   detail::require(g.has_twist(), "ring_translate: the charge group has no twist");
   using R = typename State::value_type;
-  auto const charges = charges_of(out.domain().template space<0>());
+  auto const charges = g.labels_of(out.domain().template space<0>());
   R const minus_one = detail::real<R>(-1, detail::precision_of(out));
   for (auto const& key : out.stored_keys())
   {
@@ -1085,6 +1090,10 @@ template <uni20::Real R> struct ring_spectrum
 ///          real Arnoldi solver from a fixed starting vector.  With `twist` the ring closes with
 ///          (-1)^q on its last bond, for a group that has the twist.  `options.momentum` selects
 ///          every level or the levels of zero ring momentum; a sector without such levels returns none.
+/// \throws std::invalid_argument If `blocks` is not 2 or 3, opposite faces differ, or
+///         `options.max_applications` is not positive; if `twist` is set and the charge group has
+///         no twist (Z(N) at odd N); or if zero ring momentum is asked with the twist in a sector of
+///         odd charge.
 template <uni20::Real R>
   requires uni20::LapackReal<R>
 [[nodiscard]] ring_spectrum<R> block_ring_levels(site_tensor<R> const& t, int blocks, int charge, bool twist = false,
