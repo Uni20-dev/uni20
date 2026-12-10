@@ -1469,14 +1469,19 @@ Three ways to store a tensor of a non-Abelian symmetry are in use.
         MPToolkit~\cite{McCulloch2007} stores every tensor as an irreducible
         tensor operator, with reduced matrix elements
         \(\langle j'\|T^{k}\|j\rangle\).  A site of a matrix product operator
-        is a matrix of such operators, so its coupling descriptor is the
-        sector \(k\) that each one carries.  That is the right-hand form of
-        Figure~\ref{fig:channels}, with the two physical legs at one vertex
-        and the two auxiliary legs at the other.  The tree-pair form of
-        \(W:(\alpha,s')\from(s,\beta)\) is the left-hand one.  Each pattern
-        of a network has a coefficient of its own: a product of operators, a
-        tensor product, an adjoint.  The patterns of a chain need \(6j\) and
-        \(9j\) symbols.
+        is a matrix of such operators.  Its coupling puts the two physical
+        legs at one vertex and the two auxiliary legs at the other, with the
+        sector \(k\) between them.  In Uni20's leg order this coupling is not
+        planar.  The site \(W:(\alpha,s')\from(s,\beta)\) has the cyclic word
+        \((\alpha,s',\dual{\beta},\dual{s})\), in which neither the physical
+        legs nor the auxiliary legs are neighbours.  Converting a site between
+        the two couplings therefore needs a crossing as well as \(F\)-moves.
+        It exists only for a symmetry with a braiding, and a braiding that is
+        not symmetric needs a choice of over or under.  MPToolkit uses no
+        braiding: it represents fermions by Jordan--Wigner strings in the
+        MPO.  Each pattern of a network has a coefficient of its own: a
+        product of operators, a tensor product, an adjoint.  The patterns of
+        a chain need \(6j\) and \(9j\) symbols.
   \item[Explicit Clebsch--Gordan tensors.]  QSpace~\cite{QSpace} stores,
         with each block of reduced elements, the array of Clebsch--Gordan
         coefficients that it multiplies, and contracts both.  Later work
@@ -1652,9 +1657,12 @@ blocks are amplitudes in an orthonormal basis.  So the orthonormal scale reads
 every tensor as a state, whatever its cut.  The isometric scale reads a tensor
 as a map across its own cut: the identity is stored as identity matrices, and
 a state with no inputs is stored as amplitudes.  The familiar instance is the
-\(3j\) symbol.  It is the Clebsch--Gordan coefficient with its third leg bent
-to make an invariant state of three spins, and its factor
-\(1/\sqrt{2j_3+1}\) is the factor of that bend.
+\(3j\) symbol, the Clebsch--Gordan vertex read as an invariant state of three
+spins.  Bending the third leg keeps the squared norm \(2j_3+1\) of the
+isometric vertex, and the \(3j\) array has squared norm one.  So the \(3j\)
+symbol is the bent vertex divided by \(\sqrt{2j_3+1}\).  That factor converts
+the isometric reading into the orthonormal one.  It is not a coefficient of
+the bend.
 
 The difference shows wherever a state is stored with a cut that is not empty.
 
@@ -1764,8 +1772,12 @@ D.  Isometric, relative to a coupling fixed by the kind of tensor
 
 A and D use the same scale.  They differ in whether the coupling is the
 tensor's own cut or is fixed by the kind of tensor.  A and B are the two
-readings of Section~\ref{sec:statesoperators}.  The options need not exclude
-each other, because any two of them differ by one scalar for each block.
+readings of Section~\ref{sec:statesoperators}.  A, B and C use the same
+tree-pair basis, and any two of them differ by one scalar for each block, so
+they need not exclude each other.  D does not.  For a tensor with four or more
+legs its coupling is another basis, and converting to or from it recouples the
+blocks (Example~\ref{ex:othercut}).  For an MPO site it also needs a crossing
+(Section~\ref{sec:representation}).
 
 \subsection{Prefactors and two kinds of storage}
 \label{sec:prefactors}
@@ -1884,10 +1896,13 @@ each array to the reference block for that cut.
 
 That scalar is \(1/\sqrt{d_c}\) and a phase.  In general, arrays that are
 isometric for a marked edge of the spine with sector \(e\) are the orthonormal
-arrays divided by \(\sqrt{d_e}\), up to phases.  Options A, B and D are three
-choices of the marked edge: the present cut; the empty cut beyond an end of
-the spine, where the sector is the unit; and an edge fixed by the kind of
-tensor.
+arrays divided by \(\sqrt{d_e}\), up to phases.  Options A and B are two
+choices of the marked edge: the present cut, and the empty cut beyond an end
+of the spine, where the sector is the unit.  Option D marks an edge fixed by
+the kind of tensor.  For a tensor with three legs, such as an MPS site, that
+is an edge of the same spine.  For an MPO site it is an edge of another tree,
+which is reached by a crossing and \(F\)-moves
+(Section~\ref{sec:representation}).
 
 \begin{figure}[ht]
 \centering
@@ -2053,8 +2068,10 @@ The plan takes the following positions.
         does not, it can have a class of its own with its own storage
         policies.  That is acceptable and less desirable.
 \end{itemize}
-Options C and D are then normalizations in which a tensor can be read or
-written, and they need no code paths of their own.  No normalization makes a
+Option C is then a normalization in which a tensor can be read or written,
+with no code path of its own.  Option D is the same for a tensor with three
+legs, such as a single-site operator.  For larger tensors, reading or writing
+in D recouples the blocks, and for an MPO site it also needs a crossing.  No normalization makes a
 bend cheaper: a bend at the right end is diagonal in all of them, and a bend
 at the left end mixes blocks in all of them.  So the isotopic scale gains
 nothing for two-dimensional algorithms beyond its formulas.
@@ -2150,8 +2167,8 @@ order.  Their \emph{composition} is
 \]
 \end{definition}
 
-In C++ this is \code{contract(L, R)}, also written \code{L * R}.  The right
-operand is applied first.  Equality of the joined spaces includes their labels
+In C++ this is \code{contract(L, R)}.  There is no \code{operator*} for
+\code{BlockTensor} today.  The right operand is applied first.  Equality of the joined spaces includes their labels
 (Section~\ref{sec:labels}).  On sector matrices composition is the matrix
 product, \((L\circ R)_c=L_cR_c\).
 
@@ -2642,7 +2659,7 @@ same cut has this property.
 \toprule
 Operation & C++ & Cyclic word and cut & Today \\
 \midrule
-Composition & \code{contract}, \code{*} & Removes the joined arcs & Yes \\
+Composition & \code{contract} & Removes the joined arcs & Yes \\
 Partial composition & \code{contract\_adjacent<N>} & Removes the joined arcs & Yes \\
 Tensor product & \code{contract\_adjacent<0>} & Inserts one word in the other & Untested \\
 Bend & \code{repartition<Side, End>} & Moves the cut by one & Yes \\
