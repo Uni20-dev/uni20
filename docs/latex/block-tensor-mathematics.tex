@@ -3015,8 +3015,8 @@ Decomposition & per charge & per charge & per sector & per sector \\
 the blocks are used as they are.  For a trace and an inner product,
 ``scalar'' means that each contributing block enters with one number.  The
 entries are the worst case: small trees can be cheaper, as for a transpose
-with at most two legs on each side, or a partial composition whose prepended
-trees have one leaf.  An exchange is defined only where
+with at most two legs on each side, or a partial composition in which every
+tree of \(R\) has one leaf, so that prepending is an append.  An exchange is defined only where
 Table~\ref{tab:crossmatrix} allows it; for a
 bosonic Abelian symmetry its scalar is one.  Examples: unique fusion with
 trivial \(F\) is U(1), \(\mathbb{Z}_N\) and fermion parity; unique fusion is
@@ -3086,9 +3086,10 @@ dimension \(d_c\).  For a group the multiplet has \(d_c\) states; for anyons
         value, so a truncation keeps or discards whole multiplets.  In a dense
         SVD a tie at the cut changes which vectors are kept but not the kept
         weight at a fixed rank.  A tie between multiplets of different
-        sectors changes the kept weight as well, because the multiplets have
-        different weights \(d_c\).  The truncation policy decides such
-        ties.
+        sectors can change the kept weight when their quantum dimensions
+        differ, by \((d_{c'}-d_c)\sigma^2\).  For U(1) and \(\mathbb{Z}_N\)
+        every \(d_c\) is one, and such ties behave as in a dense SVD.  The
+        truncation policy decides ties.
 \end{itemize}
 QR, LQ, polar and Hermitian eigenvalue decompositions are taken for each
 sector in the same way.  Combining legs into sector matrices and splitting the
