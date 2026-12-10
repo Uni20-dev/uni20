@@ -27,6 +27,7 @@ struct options
     std::size_t krylov_dimension = 8;
     std::string precision = "fp64";
     bool check = false;
+    bool profile = false;
 };
 
 // Every destination receives the main result. Terminal and named JSON can also carry

@@ -540,6 +540,20 @@ IDs. Native real values are round-trip decimal strings in JSON. An unavailable
 level or crossing is `null` in JSON and an empty field in CSV or TSV. Use
 `--overwrite` to replace an existing result file.
 
+`--profile` adds an `Engine profile` table for the whole run, sent to the
+terminal and to named JSON. It has a row for every engine phase: the Gram, the
+three parts of the cut, the update, normalization, the one-tensor reader, the
+setup, operator applications and Arnoldi of the multi-tensor rings, and two
+kinds of copy. Each row gives its exclusive and inclusive wall time, its number
+of calls and the scalar bytes it copied. Exclusive times do not count nested
+phases, so they add up to the profiled time. The table's metadata gives the
+whole run's wall time and the part outside every phase. `operand_copy` is the
+copying of permuted, bent and adjoint views before a contraction, which is
+faster than contracting the views directly at these sites today. Configure
+with `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` to contract the views instead. The
+`operands` metadata entry records which way the executable was built. The
+measurements and the plan for these copies are tracked in #339.
+
 One step along y is three block-tensor stages. The engine is the mirror image
 of `dense_hotrg.hpp`'s: it takes the isometry from the right pair, whose legs
 are inputs. The XY vertex is symmetric under the mirror, so the two engines
@@ -552,9 +566,11 @@ left leg to the dense right leg.
 
 - **Gram.** The Gram of the fused right pair, `theta : (r1′, r2′) ← (r1, r2)`,
   is three compositions over two legs. Their operands are bent, permuted and
-  adjoint views (`repartition`, `permute`, `adjoint`). `gram_y` copies each
-  transformed operand into an owned tensor with `owned` before the products,
-  and copies the final reordering of the Gram.
+  adjoint views (`repartition`, `permute`, `adjoint`). In the default build
+  `gram_y` copies each of them before the products (`contraction_operand`,
+  counted as `operand_copy`). With `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` it
+  passes the views as they are. The final reordering of the Gram is copied into
+  an owned tensor (`owned`).
 - **Cut.** `block_svd(theta)` gives the spectrum per charge of the pair, a
   `cut_rule` chooses the states, and `make_svd_selection` with
   `materialize_svd` gives the isometry `W : (r1, r2) ← (k)`.
