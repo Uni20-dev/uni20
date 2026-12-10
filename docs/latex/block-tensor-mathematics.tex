@@ -1823,7 +1823,9 @@ An operation is \emph{diagonal} when it takes each block to one block times a
 number.  On prefactor storage it changes keys and prefactors, and it does not
 touch an array.  The following are diagonal.
 \begin{itemize}[nosep]
-  \item Multiplying a tensor by a number.
+  \item Multiplying a tensor by a number other than zero.  Multiplying by
+        zero sets the arrays to zero, or drops the blocks, so that no
+        prefactor is zero (Section~\ref{sec:generalstorage}).
   \item The adjoint and the conjugate.  The conjugation of the array is
         deferred to the kernel that reads it.
   \item A change of normalization.
@@ -2746,8 +2748,8 @@ Section~\ref{sec:normoptions} are storages of this kind, with
 prefactor storage (Section~\ref{sec:prefactors}).  Its block is
 \(p_kA_k\), so the stored array \(A_k\) is the reference block divided by the
 prefactor, and \(\lambda_k=1/p_k\).  Multiplying a block by zero sets its
-array to zero and leaves its prefactor non-zero, so that \(\lambda_k\) is
-always finite.  Operands in different storages are combined the same way,
+array to zero, or drops the block, and leaves no prefactor zero, so that
+\(\lambda_k\) is always finite.  Operands in different storages are combined the same way,
 each with its own \(\lambda\).  The choice of storage therefore does not
 change any formula below, and this reference leaves it open.  Option~D is not
 of this kind for tensors with four or more legs, because its coupling is
@@ -2872,13 +2874,18 @@ that is when it joins all the inputs of \(L\).  Otherwise it recouples \(R\).
 The other-hand pairing is the mirror image.  It is free when \(B\) is empty,
 and otherwise it recouples \(L\).
 
-\paragraph{Bends.}  Let the bent leg have the sector \(b\) on its own side.
-A leg that is already a dual leg, whose underlying space has the sector \(b\),
-carries one more factor: \(\overline{\kappa_b}\) when it leaves the outputs
-and \(\kappa_b\) when it leaves the inputs.  Write \(\kappa\) for this factor,
-and \(\kappa=1\) for an ordinary leg.  For a self-dual sector \(\kappa_b\) is
-the Frobenius--Schur indicator.  Otherwise it is a phase that the vertices of
-the symmetry fix.  With
+\paragraph{Bends.}  Let the bent leg carry the sector \(b\), the sector that
+its tree uses.  A leg that is already a dual leg carries \(b\) because its
+underlying space has the sector \(\dual{b}\).  Such a leg has one more
+factor: \(\kappa_b\) when it leaves the outputs and \(\overline{\kappa_b}\)
+when it leaves the inputs.  Write \(\kappa\) for this factor, and \(\kappa=1\)
+for an ordinary leg.  For a self-dual sector \(\kappa_b\) is the
+Frobenius--Schur indicator.  Otherwise it is a phase that the vertices of the
+symmetry fix, with \(\kappa_{\dual{b}}=\overline{\kappa_b}\).  The
+isomorphism \(Z_b\) of Section~\ref{sec:dualleg} that these coefficients
+assume is fixed by the vertex to the unit:
+\(Z_b[n,m]=\sqrt{d_b}\,X^{b\dual{b}}_{\unit}[m,n]\), from the dual basis of
+\(b\) (index \(m\)) to the sector \(\dual{b}\) (index \(n\)).  With
 \[
   B^{ab}_{c}=\sqrt{\frac{d_ad_b}{d_c}}\bigl[F^{ab\dual{b}}_{a}\bigr]^{\unit}_{c},
   \qquad
@@ -2903,14 +2910,19 @@ conjugated coefficients, because the input tree enters as an adjoint.
   \item[First input, at the left.]  The same with the sides exchanged, and
         with \(\overline{A^{bf}_{c}}\).
 \end{description}
-A bend at the left end needs no \(F\)-move when the tree that loses its first
-leaf has at most two leaves and the tree that gains it has at most one, as for
-a tensor with one vertex, \((a,b)\from(c)\) or \((a)\from(b,c)\).  It is then
-a scalar.  A tensor with three outputs and no inputs already needs an
-\(F\)-move.  The bend at the right end is always a scalar: this is the
+For a tensor with three legs a bend at the left end maps each block to one
+block, so it is a scalar, or a matrix in one label with outer multiplicity, as
+Section~\ref{sec:twoends} says.  It needs no \(F\)-symbol only when the tree
+that loses its first leaf has at most two leaves and the tree that gains it has
+at most one, for example for the first output of \((a,b)\from(c)\) or the
+first input of \((a)\from(b,c)\).  Otherwise the scalar includes one
+\(F\)-symbol, as for the first input of \((a,b)\from(c)\) or the first output
+of a tensor with three outputs and no inputs.  With more legs the left bend
+recouples.  The bend at the right end is always a scalar: this is the
 asymmetry of Section~\ref{sec:twoends}.  Bending a leg back restores every
-block, in all four directions, because \(|B|=|A|=1\) and
-\(B^{c\dual{b}}_{a}=\kappa_b\,B^{ab}_{c}\).
+block, in all four directions, because \(|B|=|A|=1\),
+\(B^{c\dual{b}}_{a}=\kappa_b\,B^{ab}_{c}\) and
+\(A^{\dual{a}c}_{b}=\kappa_a\,A^{ab}_{c}\).
 
 \paragraph{Adjoint.}  No coefficients: the adjoint of
 \(X_{\alpha}X_{\beta}^{\dagger}\) is \(X_{\beta}X_{\alpha}^{\dagger}\), so
@@ -2987,8 +2999,8 @@ Tensor product & none & scalar & recouple & recouple \\
 Partial composition, \(A\) empty & none & none & none & none \\
 Partial composition, \(A\) not empty & none & scalar & recouple & recouple \\
 Bend at the right end & none & scalar & scalar & matrix \\
-Bend at the left end, one vertex & none & scalar & scalar & matrix \\
-Bend at the left end, otherwise & none & scalar & recouple & recouple \\
+Bend at the left end, three legs & none & scalar & scalar & matrix \\
+Bend at the left end, more legs & none & scalar & recouple & recouple \\
 Adjoint & none & none & none & none \\
 Transpose & none & scalar & recouple & recouple \\
 Planar trace at the right end & none & none & scalar & scalar \\
@@ -3001,8 +3013,11 @@ Decomposition & per charge & per charge & per sector & per sector \\
 \end{tabular}
 \caption{The cost class of each operation by fusion style.  ``None'' means
 the blocks are used as they are.  For a trace and an inner product,
-``scalar'' means that each contributing block enters with one number.  An
-exchange is defined only where Table~\ref{tab:crossmatrix} allows it; for a
+``scalar'' means that each contributing block enters with one number.  The
+entries are the worst case: small trees can be cheaper, as for a transpose
+with at most two legs on each side, or a partial composition whose prepended
+trees have one leaf.  An exchange is defined only where
+Table~\ref{tab:crossmatrix} allows it; for a
 bosonic Abelian symmetry its scalar is one.  Examples: unique fusion with
 trivial \(F\) is U(1), \(\mathbb{Z}_N\) and fermion parity; unique fusion is
 \(\mathbb{Z}_N\) with a cocycle and the semion; multiplicity-free is SU(2),
@@ -3068,9 +3083,12 @@ dimension \(d_c\).  For a group the multiplet has \(d_c\) states; for anyons
         weighted budget is offered when the dimensions are not integers is
         open.
   \item \emph{Ranking.}  The states of one multiplet share their singular
-        value, so a truncation keeps or discards whole multiplets.
-        Degenerate multiplets of different sectors can make the kept weight
-        depend on a tie, as with degenerate values in a dense SVD.
+        value, so a truncation keeps or discards whole multiplets.  In a dense
+        SVD a tie at the cut changes which vectors are kept but not the kept
+        weight at a fixed rank.  A tie between multiplets of different
+        sectors changes the kept weight as well, because the multiplets have
+        different weights \(d_c\).  The truncation policy decides such
+        ties.
 \end{itemize}
 QR, LQ, polar and Hermitian eigenvalue decompositions are taken for each
 sector in the same way.  Combining legs into sector matrices and splitting the
@@ -3080,11 +3098,12 @@ factors back is the same for each of them, and it is the shared layer that
 \subsection{Patterns of operations}
 
 A fixed pattern of several operations, such as the effective Hamiltonian of
-DMRG, has one coefficient for each combination of blocks of its operands: the
-product of the coefficients of its steps, summed over the intermediate trees.
-A conjugate-linear step, such as an adjoint, conjugates the coefficients of
-the steps before it, so an adjoint after a braid with the coefficient \(i\)
-gives \(-i\).
+DMRG, has one coefficient for each combination of blocks of its operands and
+block of its result: the product of the coefficients of its steps, summed over
+the intermediate trees.  A conjugate-linear step, such as an adjoint,
+conjugates the coefficients of the steps that produce its operand, so an
+adjoint after a braid with the coefficient \(i\) gives \(-i\).  Steps on
+other branches of the pattern are not conjugated.
 For SU(2) the chain patterns give \(6j\) and \(9j\) symbols
 (Section~\ref{sec:operatorops}).  Each combination then lowers to a chain of
 matrix products whose order can be chosen for each combination of blocks
