@@ -1,0 +1,438 @@
+#include "../../examples/models/dense_trg.hpp"
+#include "../../examples/models/dense_trg_reference.hpp"
+#include "../../examples/models/ising_strip_reference.hpp"
+#include "../numerics/precision_cases.hpp"
+#include <cstdint>
+#include <format>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <uni20/linalg/dispatch_diagnostics.hpp>
+#include <vector>
+
+namespace
+{
+namespace trg = uni20::examples::dense_trg;
+namespace reference = uni20::examples::dense_trg::reference;
+namespace strips = uni20::examples::dense_hotrg::reference;
+using namespace uni20;
+using namespace uni20::test;
+using trg::diagonal;
+using trg::idx;
+
+using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, PrecisionCase<PrecisionKind::float64, false>
+#if UNI20_HAS_MPLAPACK_FLOAT80
+                             ,
+                             PrecisionCase<PrecisionKind::float80, false>
+#endif
+#if UNI20_HAS_MPLAPACK_FLOAT128
+                             ,
+                             PrecisionCase<PrecisionKind::float128, false>
+#endif
+#if UNI20_HAS_MPLAPACK_MPREAL
+                             ,
+                             PrecisionCase<PrecisionKind::mp128, false>, PrecisionCase<PrecisionKind::mp256, false>
+#endif
+                             >;
+template <class C> class DenseTrg : public PrecisionTest<C> {};
+TYPED_TEST_SUITE(DenseTrg, Cases);
+
+// |actual - expected| <= allowed * unit.  The error in units of `unit` goes into the test report
+// under `key`, so the margin of every bound below can be read off any run.  Each `allowed` is a
+// power of two at least eight times the largest error measured over the six scalar cases with
+// g++ 13 (OpenBLAS, MPLAPACK) on x86-64 and over fp32 and fp64 with clang 20 (OpenBLAS) on arm64.
+template <class R>
+void expect_within(std::string const& key, R const& actual, R const& expected, int allowed, R const& unit)
+{
+  using math::abs;
+  testing::Test::RecordProperty(key, std::format("{:.3g}", static_cast<double>(R(abs(actual - expected) / unit))));
+  expect_error_at_most(actual, expected, R(allowed * unit));
+}
+
+// A tensor with unequal leg dimensions and no symmetry: what tells the bonds of a plaquette apart.
+template <class C> auto generic_tensor(std::uint64_t seed = 20240917)
+{
+  return reference::generic_tensor<typename C::real_type>(2, 3, 3, 2, seed, C::precision());
+}
+
+char const* name_of(diagonal along) { return along == diagonal::main ? "main" : "anti"; }
+
+TYPED_TEST(DenseTrg, UntruncatedCutsMultiplyBack)
+{
+  using C = TypeParam;
+  auto const t = generic_tensor<C>();
+  for (diagonal along : {diagonal::main, diagonal::anti})
+  {
+    SCOPED_TRACE(name_of(along));
+    auto const cut = trg::split(t, along, trg::no_truncation);
+    ASSERT_EQ(cut.S.size(), 6u);
+    auto const error = reference::cut_against_the_tensor(t, cut.upper, cut.lower, along);
+    // The entries are below 1 in modulus, so this is the error of a 6 x 6 SVD multiplied back.
+    expect_within(std::string("multiplied_back_") + name_of(along), error.largest, C::real(0), 128, C::epsilon());
+    expect_equal(cut.discarded, C::real(0));
+    expect_equal(cut.gap, C::real(1));
+    EXPECT_EQ(precision_of(cut.upper), C::precision());
+    EXPECT_EQ(precision_of(cut.lower), C::precision());
+    C::expect_precision(cut.S.front());
+    C::expect_precision(cut.discarded);
+    C::expect_precision(cut.gap);
+  }
+}
+
+TYPED_TEST(DenseTrg, TruncatedCutKeepsTheLeadingValues)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const t = generic_tensor<C>();
+  for (diagonal along : {diagonal::main, diagonal::anti})
+  {
+    SCOPED_TRACE(name_of(along));
+    std::string const tag = name_of(along);
+    auto const whole = trg::split(t, along, trg::no_truncation);
+    auto const cut = trg::split(t, along, 3);
+    ASSERT_EQ(whole.S.size(), 6u);
+    ASSERT_EQ(cut.S.size(), 3u);
+    R kept = C::real(0), all = C::real(0);
+    for (std::size_t i = 0; i < whole.S.size(); ++i)
+    {
+      all += whole.S[i] * whole.S[i];
+      if (i >= cut.S.size()) continue;
+      kept += whole.S[i] * whole.S[i];
+      expect_equal(cut.S[i], whole.S[i]); // the same decomposition, cut shorter
+    }
+    // The discarded weight three ways: as reported, from the singular values, and, because the
+    // kept triplets are the leading ones, as the squared error of the pieces multiplied back.
+    auto const error = reference::cut_against_the_tensor(t, cut.upper, cut.lower, along);
+    expect_within("discarded_from_values_" + tag, cut.discarded, R(1 - kept / all), 16, C::epsilon());
+    expect_within("discarded_from_pieces_" + tag, R(error.squared / error.total), cut.discarded, 16, C::epsilon());
+    expect_within("gap_" + tag, cut.gap, R((whole.S[2] - whole.S[3]) / whole.S[2]), 16, C::epsilon());
+    EXPECT_TRUE(cut.discarded > 0 && cut.discarded < 1) << format_scalar(cut.discarded);
+    C::expect_precision(cut.discarded);
+    C::expect_precision(cut.gap);
+  }
+}
+
+TYPED_TEST(DenseTrg, GlueIsThePlaquetteTermByTerm)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using math::abs;
+  auto const t = generic_tensor<C>();
+  auto const main = trg::split(t, diagonal::main, trg::no_truncation);
+  auto const anti = trg::split(t, diagonal::anti, trg::no_truncation);
+
+  int contractions = 0;
+  auto const coarse = [&] {
+    linalg::dispatch_diagnostics::scoped_sink const watch([&](auto const& event) {
+      EXPECT_TRUE(event.succeeded());
+      auto const selected = event.selected_backend();
+      if (!selected) return;
+      testing::Test::RecordProperty(event.operation, std::string(*selected));
+      if (event.operation == "gemm")
+      {
+        EXPECT_EQ(*selected, "blas");
+      }
+      if (event.operation == "contract")
+      {
+        ++contractions;
+        EXPECT_NE(selected->find("gemm"), std::string_view::npos);
+      }
+    });
+    return trg::glue(main.upper, main.lower, anti.upper, anti.lower);
+  }();
+  // (S2 S4), (S3 S1), and the two joined.  A build without dispatch diagnostics reports no event.
+  EXPECT_EQ(contractions, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 3 : 0);
+
+  // The new legs are the four SVD bonds, six states each.
+  for (std::size_t axis = 0; axis < 4; ++axis)
+    ASSERT_EQ(coarse.extent(axis), 6);
+  EXPECT_EQ(precision_of(coarse), C::precision());
+  R worst = C::real(0), largest = C::real(0);
+  for (idx up = 0; up < 6; ++up)
+    for (idx left = 0; left < 6; ++left)
+      for (idx right = 0; right < 6; ++right)
+        for (idx down = 0; down < 6; ++down)
+        {
+          R const direct =
+              reference::plaquette_entry(main.upper, main.lower, anti.upper, anti.lower, up, left, right, down);
+          worst = std::max(worst, R(abs(R(coarse[up, left, right, down]) - direct)));
+          largest = std::max(largest, R(abs(direct)));
+        }
+  expect_within("plaquette", worst, C::real(0), 16, R(C::epsilon() * largest));
+}
+
+TYPED_TEST(DenseTrg, UntruncatedStepKeepsTheTwoByTwoTorus)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using math::abs;
+  auto const t = generic_tensor<C>();
+  auto const whole = trg::step(t, trg::no_truncation);
+  EXPECT_EQ(whole.S_main.size(), 6u);
+  EXPECT_EQ(whole.S_anti.size(), 6u);
+  expect_equal(whole.discarded, C::real(0));
+  expect_equal(whole.gap, C::real(1));
+
+  // An untruncated step only regroups the network: four site tensors on the 2 x 2 torus and the
+  // two coarse tensors that replace them close into the same number.
+  R const before = reference::torus_2x2(t);
+  R const after = reference::torus_of_two(whole.T) * whole.norm * whole.norm;
+  expect_within("torus", after, before, 512, R(C::epsilon() * abs(before)));
+
+  // The coarse tensor is divided by its largest modulus, which `norm` keeps.
+  expect_within("largest_modulus", trg::largest_modulus(whole.T), C::real(1), 4, C::epsilon());
+  EXPECT_TRUE(whole.norm > 0);
+  C::expect_precision(whole.norm);
+  EXPECT_EQ(precision_of(whole.T), C::precision());
+}
+
+TYPED_TEST(DenseTrg, UntruncatedFlowMatchesEnumeratedTori)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const p = C::precision();
+  struct row
+  {
+      char const* name;
+      trg::model which;
+      int q;
+      int numerator, denominator; // K
+      int steps;
+  };
+  for (row const& r : {row{"ising", trg::model::clock, 2, 3, 10, 4}, row{"clock3", trg::model::clock, 3, 11, 20, 2},
+                       row{"potts3", trg::model::potts, 3, 9, 10, 2}, row{"clock4", trg::model::clock, 4, 7, 10, 2}})
+  {
+    SCOPED_TRACE(r.name);
+    std::string const tag = r.name;
+    R const K = C::real(r.numerator) / r.denominator;
+    // With no bond limit only the relative cutoff decides what a cut keeps.  The bond is not
+    // asserted: where the cutoff falls among the small singular values depends on the precision.
+    auto const record = trg::flow(trg::vertex(r.which, r.q, K), trg::no_truncation, r.steps, nullptr,
+                                  trg::split_method::svd, trg::null_space_cutoff<R>(p));
+    ASSERT_EQ(record.lnz.size(), static_cast<std::size_t>(r.steps));
+    for (int k = 1; k <= r.steps; ++k)
+      EXPECT_EQ(record.log2_sites[static_cast<std::size_t>(k - 1)], k);
+
+    // One site, the two sites of the turned torus after one step, then L x L after 2 log2(L) steps.
+    R const one_site = reference::enumerated_lnz_per_site(r.which, r.q, K, 1);
+    expect_within("one_site_" + tag, record.unit_lnz, one_site, 16, C::epsilon());
+    R const two_sites = reference::enumerated_lnz_per_site_of_two(r.which, r.q, K);
+    expect_within("two_sites_" + tag, record.lnz[0], two_sites, 16, C::epsilon());
+    for (int k = 2; k <= r.steps; k += 2)
+    {
+      R const exact = reference::enumerated_lnz_per_site(r.which, r.q, K, 1 << (k / 2));
+      expect_within(std::format("sites_{}_{}", 1 << k, tag), record.lnz[static_cast<std::size_t>(k - 1)], exact, 64,
+                    C::epsilon());
+    }
+    C::expect_precision(record.lnz.back());
+    C::expect_precision(record.discarded.back());
+    C::expect_precision(record.gap.back());
+    EXPECT_EQ(precision_of(record.T0), p);
+    for (auto const& value : record.T0.storage())
+      C::expect_precision(value);
+  }
+}
+
+TYPED_TEST(DenseTrg, ExactStripUsesAllAvailableDigits)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const p = C::precision();
+  R const Kc = trg::critical_coupling<R>(trg::model::clock, 2, p);
+  R const pi = trg::hotrg::detail::pi_value<R>(p);
+  for (int numerator : {5, 6})
+  {
+    R const ratio = C::real(numerator) / 5;
+    int upright = 0;
+    auto const record = trg::flow(
+        trg::vertex(trg::model::clock, 2, R(Kc / ratio)), trg::no_truncation, 4,
+        [&](auto const& r, auto const& t) {
+          // Only an upright block closes into a periodic strip: 2^(k/2) sites at an even step k.
+          int const k = r.log2_sites.back();
+          if (k % 2 != 0) return;
+          ++upright;
+          auto const spectrum = trg::ring_levels(t);
+          auto const X = trg::scaling_dimensions(spectrum.eigenvalues);
+          auto const* expected = strips::find(k / 2, ratio);
+          ASSERT_NE(expected, nullptr);
+          ASSERT_GE(X.size(), 3u);
+          ASSERT_LE(X.size(), expected->scaling_dimensions.size());
+          R worst = C::real(0);
+          for (std::size_t i = 0; i < X.size(); ++i)
+          {
+            R const exact = strips::value<R>(expected->scaling_dimensions[i], p);
+            R const unit = C::epsilon() * math::exp(2 * pi * exact);
+            worst = std::max(worst, R(math::abs(X[i] - exact) / unit));
+            expect_error_at_most(X[i], exact, R(128 * unit));
+            C::expect_precision(X[i]);
+          }
+          testing::Test::RecordProperty(std::format("levels_{}_sites_{}_fifths", 1 << (k / 2), numerator),
+                                        std::format("{:.3g} of {}", static_cast<double>(worst), X.size()));
+          expect_within(std::format("imaginary_{}_sites_{}_fifths", 1 << (k / 2), numerator), spectrum.imaginary,
+                        C::real(0), 16, C::epsilon());
+        },
+        trg::split_method::svd, trg::null_space_cutoff<R>(p));
+    EXPECT_EQ(upright, 2);
+    EXPECT_EQ(record.log2_sites.back(), 4);
+  }
+}
+
+TYPED_TEST(DenseTrg, DivideAndConquerCutKeepsTheSvdCut)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const Kc = trg::critical_coupling<R>(trg::model::clock, 2, C::precision());
+  if constexpr (!trg::hotrg::divide_and_conquer_supported<R>)
+  {
+    // binary80 and MPFR have only the default driver.
+    EXPECT_THROW((void)trg::flow(trg::vertex(trg::model::clock, 2, Kc), 8, 1, nullptr, trg::split_method::dc_svd),
+                 std::invalid_argument);
+  }
+  else
+  {
+    auto const svd = trg::flow(trg::vertex(trg::model::clock, 2, Kc), 8, 8);
+    auto const dc = trg::flow(trg::vertex(trg::model::clock, 2, Kc), 8, 8, nullptr, trg::split_method::dc_svd);
+    ASSERT_EQ(dc.lnz.size(), svd.lnz.size());
+    EXPECT_EQ(dc.bond_y, svd.bond_y);
+    EXPECT_EQ(dc.bond_x, svd.bond_x);
+    int genuine = 0;
+    for (std::size_t i = 0; i < svd.lnz.size(); ++i)
+    {
+      std::string const step = std::to_string(i + 1);
+      expect_within("lnz_step_" + step, dc.lnz[i], svd.lnz[i], 64, C::epsilon());
+      expect_within("discarded_step_" + step, dc.discarded[i], svd.discarded[i], 64, C::epsilon());
+      C::expect_precision(dc.lnz[i]);
+      // Up to step 3 a bond of 8 holds the whole network: the cut falls inside the null space,
+      // where the gap is a ratio of two rounding errors and belongs to the solver.  From step 4
+      // on the cut discards weight, the gap at it is 0.17 or wider, and both drivers must agree.
+      if (!(svd.discarded[i] > C::epsilon())) continue;
+      ++genuine;
+      expect_within("gap_step_" + step, dc.gap[i], svd.gap[i], 1024, C::epsilon());
+    }
+    EXPECT_EQ(genuine, 5);
+  }
+}
+
+TYPED_TEST(DenseTrg, LongFlowRetainsTinyLogScale)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const gap = C::gap();
+  trg::tensor4<R> tensor(1, 1, 1, 1, C::precision());
+  tensor[0, 0, 0, 0] = C::real(1) + gap;
+  auto const record = trg::flow(trg::scaled_tensor<R>{std::move(tensor), C::real(0)}, 1, 128);
+  // One site per tensor doubles 128 times; only the exponent is kept.
+  EXPECT_EQ(record.log2_sites.front(), 1);
+  EXPECT_EQ(record.log2_sites.back(), 128);
+  expect_within("lnz", record.lnz.back(), R(math::log1p(gap)), 8, R(C::epsilon() * gap));
+  C::expect_precision(record.initial_log_scale);
+  C::expect_precision(record.log_norm.back());
+}
+
+TYPED_TEST(DenseTrg, InitialTensorIsNormalizedBeforeTheFirstCut)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  trg::tensor4<R> tensor(1, 1, 1, 1, C::precision());
+  // The plaquette is quadratic in the site tensor: this finite input would overflow it in every fixed type.
+  int const exponent = std::same_as<R, float> ? 100 : std::same_as<R, double> ? 1000 : 10000;
+  tensor[0, 0, 0, 0] = math::scalbn(C::real(1), exponent);
+  auto const record = trg::flow(trg::scaled_tensor<R>{std::move(tensor), C::real(0)}, 1, 2);
+  R const expected = exponent * math::log(C::real(2));
+  expect_within("lnz", record.lnz.back(), expected, 16, R(C::epsilon() * expected));
+}
+
+TYPED_TEST(DenseTrg, LowTemperatureUsesBoundedWeights)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(1000);
+  auto const record = trg::flow(trg::vertex(trg::model::clock, 2, K), 4, 4);
+  // At this temperature all non-ground configurations of the 4 x 4 torus are below the tested precision.
+  R const expected = 2 * K + math::log(C::real(2)) / 16;
+  expect_within("lnz", record.lnz.back(), expected, 16, R(C::epsilon() * expected));
+  for (std::size_t i = 0; i < record.lnz.size(); ++i)
+  {
+    // The two parity sectors are degenerate and the rest of the cut is null space.
+    EXPECT_TRUE(isfinite(record.discarded[i]));
+    EXPECT_TRUE(isfinite(record.gap[i]) && record.gap[i] >= 0 && record.gap[i] <= 1) << format_scalar(record.gap[i]);
+  }
+  C::expect_precision(record.discarded.front());
+}
+
+TYPED_TEST(DenseTrg, CutInsideTheNullSpaceReportsAFiniteGap)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  // Zero unless both horizontal legs are in their first state: between its two pairs the tensor
+  // has rank two at most, so a cut that keeps four values falls inside its null space.
+  auto const filled = generic_tensor<C>(2468);
+  trg::tensor4<R> t(2, 3, 3, 2, C::precision());
+  for (idx up = 0; up < 2; ++up)
+    for (idx down = 0; down < 2; ++down)
+      t[up, 0, 0, down] = math::abs(R(filled[up, 0, 0, down])) + C::real(1) / 10;
+  for (diagonal along : {diagonal::main, diagonal::anti})
+  {
+    SCOPED_TRACE(name_of(along));
+    auto const cut = trg::split(t, along, 4);
+    ASSERT_EQ(cut.S.size(), 4u);
+    EXPECT_TRUE(isfinite(cut.gap) && cut.gap >= 0 && cut.gap <= 1) << format_scalar(cut.gap);
+    EXPECT_TRUE(isfinite(cut.discarded) && cut.discarded >= 0 && cut.discarded < 1) << format_scalar(cut.discarded);
+    auto const error = reference::cut_against_the_tensor(t, cut.upper, cut.lower, along);
+    expect_within(std::string("multiplied_back_") + name_of(along), error.largest, C::real(0), 64, C::epsilon());
+  }
+}
+
+TYPED_TEST(DenseTrg, InvalidInputIsRejected)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const p = C::precision();
+  R const K = C::real(2) / 5;
+  auto const t = generic_tensor<C>();
+  auto ising = [&] { return trg::vertex(trg::model::clock, 2, K); };
+
+  // The bond dimension, the cutoff and the number of steps.
+  EXPECT_THROW((void)trg::split(t, diagonal::main, 0), std::invalid_argument);
+  EXPECT_THROW((void)trg::split(t, diagonal::main, 3, trg::split_method::svd, -0.5), std::invalid_argument);
+  EXPECT_THROW((void)trg::split(t, diagonal::main, 3, trg::split_method::svd, 1.0), std::invalid_argument);
+  EXPECT_THROW((void)trg::flow(ising(), 0, 1), std::invalid_argument);
+  EXPECT_THROW((void)trg::flow(ising(), 4, -1), std::invalid_argument);
+
+  // A step needs equal opposite faces; a cut by itself does not.
+  trg::tensor4<R> uneven(2, 3, 3, 3, p);
+  for (auto& value : uneven.storage())
+    value = C::real(1);
+  EXPECT_THROW((void)trg::step(uneven, 4), std::invalid_argument);
+
+  // A tensor with an entry that is not finite, and a tensor of zeros.
+  auto infinite = ising();
+  infinite.tensor[0, 0, 0, 0] = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), p);
+  EXPECT_THROW((void)trg::flow(std::move(infinite), 4, 1), std::invalid_argument);
+  trg::tensor4<R> const zero(2, 2, 2, 2, p);
+  EXPECT_THROW((void)trg::split(zero, diagonal::main, 4), std::invalid_argument);
+  EXPECT_THROW((void)trg::flow(trg::scaled_tensor<R>{zero, C::real(0)}, 4, 1), std::invalid_argument);
+
+  // No step at all is a valid flow: it reports the one-site torus and nothing else.
+  auto const none = trg::flow(ising(), 4, 0);
+  EXPECT_TRUE(none.lnz.empty());
+  expect_within("one_site", none.unit_lnz, reference::enumerated_lnz_per_site(trg::model::clock, 2, K, 1), 16,
+                C::epsilon());
+}
+
+TEST(DenseTrgCoverage, ConfiguredScalars)
+{
+  testing::Test::RecordProperty("fp32", "supported: native LAPACK");
+  testing::Test::RecordProperty("fp64", "supported: native LAPACK");
+  testing::Test::RecordProperty("fp80", UNI20_HAS_MPLAPACK_FLOAT80 ? "supported: MPLAPACK"
+                                                                   : "unavailable: MPLAPACK binary80 disabled");
+  testing::Test::RecordProperty("fp128", UNI20_HAS_MPLAPACK_FLOAT128 ? "supported: MPLAPACK"
+                                                                     : "unavailable: MPLAPACK binary128 disabled");
+  testing::Test::RecordProperty("mpreal_128_256", UNI20_HAS_MPLAPACK_MPREAL
+                                                      ? "supported: MPLAPACK GEMM and decompositions"
+                                                      : "unavailable: MPLAPACK MPFR disabled");
+  testing::Test::RecordProperty("dc_svd", "fp32, fp64 and fp128 only: binary80 and MPFR have the default driver");
+  testing::Test::RecordProperty("complex", "inapplicable: real TRG example");
+  testing::Test::RecordProperty("cuda", "not in this suite: ising_trg_example --execution=cuda --check");
+}
+} // namespace

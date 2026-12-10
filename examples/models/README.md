@@ -351,6 +351,153 @@ Gram eight times and reached distance 0.000154 in 6.15 ms.
 The flow also includes tensor contractions and axis regroupings, so its
 speedup can be much smaller than the speedup of the cut.
 
+## Dense TRG of the 2D Ising model
+
+`ising_trg_example.cpp` coarse-grains the same model with TRG (Levin and Nave,
+Phys. Rev. Lett. 99, 120601 (2007)) on the same dense site tensors
+`T[ym, xm, xp, yp]`. The algorithm lives in the example-local header
+`dense_trg.hpp`. One step cuts every site tensor in two along a diagonal by a
+truncated SVD, with the square root of the singular values on each piece, and
+contracts the four pieces that meet around a plaquette into one new site
+tensor. The sites are coloured like a chessboard: A sites are cut along the
+main diagonal, B sites along the other. Build the executable with
+`UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
+
+```bash
+./build/examples/ising_trg_example                 # T = Tc, bond 16, 16 steps
+./build/examples/ising_trg_example --bond=24 --steps=16 --temperature=1.2
+./build/examples/ising_trg_example --svd=dc-svd --bond=32 --steps=16
+./build/examples/ising_trg_example --precision=fp128 --bond=8 --steps=8
+./build/examples/ising_trg_example --check
+./build/examples/ising_trg_example --format=csv --export=named-json:flow.json
+```
+
+One step halves the number of sites, so the lattice spacing grows by `sqrt(2)`
+and the lattice turns by 45 degrees. After `k` steps a coarse tensor stands for
+`2^k` sites, and for an upright `2^(k/2) x 2^(k/2)` block when `k` is even, so
+two TRG steps cover what one HOTRG round does. The `log2_sites` column gives
+the number of completed steps. The default run prints, step by step, the
+largest discarded weight of the two cuts, the free energy per site against
+Onsager's, and the two lowest scaling dimensions read from the coarse tensor's
+transfer matrix. At every even step these stand beside the exactly solved
+strip of the same width; at an odd step the block is not upright and there is
+no strip to compare with.
+
+The shared CLI accepts both `--bond 16` and `--bond=16`. Use `--help` for
+options and `--build-info` for the build configuration. CSV, TSV and
+single-table JSON export the flow, or the check results with `--check`. The
+terminal and named JSON also carry the tables that follow: `cuts` (the bond
+dimensions, discarded weight, gap and removed scale of every step) and
+`timing`. An unavailable level or reference is `null` in JSON and an empty
+field in CSV or TSV. Use `--overwrite` to replace an existing result file.
+
+The files follow the layout of the XY example:
+
+| File | Contents |
+| --- | --- |
+| `dense_trg.hpp` | the cut, the plaquette, one step, the flow, the transfer-matrix reader |
+| `dense_trg_reference.hpp` | the same quantities by plain loops, for checks and unit tests |
+| `ising_trg_output.hpp`, `ising_trg_cli.cpp` | options, `main()`, output destinations |
+| `ising_trg_example.cpp` | the flow and its tables |
+| `ising_trg_checks.cpp` | the table behind `--check` |
+
+A cut keeps at most `--bond` singular values from one descending list. Each
+cut reports its discarded weight, the discarded fraction of the sum of squared
+singular values, and the gap at the cut,
+`(smallest kept - largest discarded) / smallest kept`. A gap near zero means
+that the cut falls inside a degenerate cluster, and the kept subspace is then
+the solver's choice.
+
+The two legs of one bond of a coarse tensor are the two pieces of one cut, so
+its transfer matrix is similar to a symmetric matrix without being symmetric.
+`ring_levels` therefore uses the nonsymmetric eigensolver and reports the
+largest imaginary part next to the levels.
+
+The plaquette joins a right leg to a left leg and a down leg to an up leg on
+each of its four bonds. On a reflection-symmetric tensor, such as the Ising
+vertex, a contraction that joins legs of the same name instead gives the same
+numbers for the first steps, so the step is tested on a tensor with unequal
+leg dimensions and no symmetry. `--check` verifies the engine in double
+precision and exits non-zero on any failure:
+
+- both cuts, the truncation and the plaquette against the definition, by
+  loops over the entries, and the partition function of the 2 x 2 torus before
+  and after an untruncated step;
+- untruncated flows against partition functions summed over spin
+  configurations (Ising to the 4 x 4 torus, the 3- and 4-state clock model,
+  the 3-state Potts model);
+- Onsager's free energy at bond 16;
+- every contraction of a step reaching GEMM, through the dispatch diagnostics;
+- the transfer-matrix scaling dimensions against the exactly solved strip,
+  with no truncation and along a truncated flow;
+- two inputs at the edge: a cut that falls inside the null space, and a
+  256-step flow whose number of sites `2^steps` would not fit in 64 bits.
+
+The definitions these checks compare against are in
+`dense_trg_reference.hpp`. `uni20_models_tests` runs the same comparisons in
+every configured arithmetic type, including MPFR at 128 and 256 bits. See
+[the TRG note](../../docs/tensor_network/dense_trg.md) for the scale
+bookkeeping, the null-space cutoff of an untruncated flow, precision coverage
+and validation.
+
+The two SVDs of a step, each of a `D^2 x D^2` matrix, cost `D^6` like the last
+of the three contractions, whose other two cost `D^5`. The `timing` table of a
+run shows how its time divides between the SVDs, the contractions and the axis
+regroupings. `--svd=dc-svd` selects LAPACK divide and conquer for `fp32`,
+`fp64` and `fp128`. On a Xeon Gold 6238 with OpenBLAS 0.3.20 and 8 threads, a
+16-step flow at `T = Tc` in fp64 spends 98 % of its time in the SVDs with the
+default driver (about 1.0 s in all at bond 16 and 5.5 s at bond 24) and 93 to
+94 % with `dc-svd` (about 0.27 s and 2.1 s).
+
+### What the TRG example does not do
+
+- It is plain TRG with no entanglement filtering: no Gilt, TNR or loop
+  optimization, and no environment in the cut.
+- It takes dense tensors only. There are no symmetric `BlockTensor`s, so the
+  cut is one global top-`D` cut with no per-sector counts, and it may split a
+  degenerate multiplet; the gap column shows when.
+- It has one site tensor on the square lattice, real scalars, and no impurity
+  tensors: the results are `ln Z` and transfer-matrix levels.
+- The model vertex, `scaled_tensor`, `torus_trace`, `onsager_lnz`,
+  `scaling_dimensions`, the places and the timing counters are those of
+  `dense_hotrg.hpp`; there is no shared header, so `dense_trg.hpp` includes
+  the whole HOTRG engine.
+
+### The TRG step on CUDA tensors
+
+In a build with the CUDA, cuBLAS and cuSOLVER backends, `--execution=cuda` runs
+the flow on CUDA tensors of `float` or `double`, on the device chosen by
+`--cuda-device=N`:
+
+```bash
+./build/examples/ising_trg_example --execution=cuda --bond=32 --steps=16
+./build/examples/ising_trg_example --execution=cuda --check
+```
+
+The step in `dense_trg.hpp` is written once, as templates on the tensor type,
+with the places of `dense_hotrg.hpp` (`host_place`, `device_place`). The flag
+only decides where the model tensor is placed: the flow builds and normalizes
+it on the host and, for a device, uploads it once. Every operation of a step
+then runs where its tensor lives, because the regroupings and the contractions
+dispatch on the tensor's storage.
+
+The cut is one template for both places: `linalg::truncated_svd` keeps the
+truncated factors where the tensor lives, and `linalg::scale_columns` puts the
+square roots of the kept singular values on the columns of `U` and on the rows
+of `V^T`. Three things differ on a device:
+
+- the kept singular values, at most `D` scalars, are read on the host for the
+  record and for their square roots, which are uploaded as one vector;
+- the largest modulus is taken as the square root of the largest entry of the
+  squared tensor;
+- `--svd=dc-svd` is a LAPACK driver and is refused with `--execution=cuda`.
+
+The observer of a device flow receives a host copy of the coarse tensor, on
+which the transfer matrix is read. With `--execution=cuda`, `--check` adds a
+group that compares the device with the host: both cuts and the plaquette on a
+tensor with no symmetry, the 2 x 2 torus across an untruncated step, truncated
+and untruncated flows, and where the products of a step run.
+
 ## U(1) HOTRG of the 2D XY model
 
 `xy_hotrg_example.cpp` coarse-grains the square-lattice XY model with HOTRG on
@@ -419,7 +566,7 @@ The executable uses packed host blocks in both CPU-only and CUDA-enabled
 builds. Its Gram has two dense axes on each side of the morphism. The current
 CUDA `block_svd` accepts one dense axis per side. A device-resident cut needs
 the multi-axis sector assembly and factor splitting tracked in
-[#340](https://github.com/Uni20-dev/uni20/issues/340).
+[#381](https://github.com/Uni20-dev/uni20/issues/381).
 
 The step along x is the step along y of the axis-exchanged tensor. Each step
 divides by the block Frobenius norm from `norm_host`. This scale is invariant
