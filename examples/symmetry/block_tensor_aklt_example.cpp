@@ -57,13 +57,13 @@ int main()
   auto const zero = local_coordinate(physical_spin_one, q0);
   auto const plus_one = local_coordinate(physical_spin_one, q_plus_one);
 
-  using Site = BlockTensor<double, Domain<BlockSpace, LocalSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Site = BlockTensor<double, Codomain<BlockSpace, LocalSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   // U(1) conservation leaves the two diagonal and two spin-flip blocks.
   typename Site::key_type const plus_key{{minus_half, plus_one, plus_half}};
   typename Site::key_type const zero_from_minus_key{{minus_half, zero, minus_half}};
   typename Site::key_type const zero_from_plus_key{{plus_half, zero, plus_half}};
   typename Site::key_type const minus_key{{plus_half, minus_one, minus_half}};
-  Site site(symmetry, Domain{virtual_spin_half, physical_spin_one}, Codomain{virtual_spin_half},
+  Site site(symmetry, Codomain{virtual_spin_half, physical_spin_one}, Domain{virtual_spin_half},
             {plus_key, zero_from_minus_key, zero_from_plus_key, minus_key});
 
   double const off_diagonal = std::sqrt(2.0 / 3.0);
@@ -75,7 +75,7 @@ int main()
   site.block(minus_key)[0, 0] = -off_diagonal;
 
   require_close(norm_host(site), std::sqrt(2.0));
-  auto two_site_state = contract<2, 0>(site, site);
+  auto two_site_state = contract_adjacent<1>(site, site);
   typename decltype(two_site_state)::key_type const plus_minus_key{{minus_half, plus_one, minus_one, minus_half}};
   typename decltype(two_site_state)::key_type const zero_zero_key{{minus_half, zero, zero, minus_half}};
   double const plus_minus_amplitude = two_site_state.block(plus_minus_key)[0, 0];

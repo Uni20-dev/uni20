@@ -108,19 +108,20 @@ TEST(ParityTest, ConservesTheProductAndSwapsOddLegsWithPositiveAmplitude)
   auto const qo = make_qnum(sym, {{"P", odd}});
   BlockSpace const leg(sym, {{qe, 1}, {qo, 2}});
   using Tensor =
-      BlockTensor<double, Domain<BlockSpace, BlockSpace>, Codomain<BlockSpace>, PackedCompleteBlockStorage<>>;
+      BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedCompleteBlockStorage<>>;
   using Key = Tensor::key_type;
-  Tensor t(sym, Domain{leg, leg}, Codomain{leg});
+  Tensor t(sym, Codomain{leg}, Domain{leg, leg});
   ASSERT_EQ(t.stored_block_count(), 4u);
   for (std::size_t a : {0u, 1u})
     for (std::size_t b : {0u, 1u})
       for (std::size_t c : {0u, 1u})
-        EXPECT_EQ(t.is_legal(Key{{a, b, c}}), (a ^ b) == c);
+        EXPECT_EQ(t.is_legal(Key{{c, a, b}}), (a ^ b) == c);
 
-  Key const odd_odd_even{{1, 1, 0}};
-  t.block(odd_odd_even)[1, 0, 0] = 7.0;
-  auto swapped = permute<1, 0, 2>(t);
-  EXPECT_EQ((swapped.block(odd_odd_even)[0, 1, 0]), 7.0);
+  // The output is even and both inputs are odd.
+  Key const even_odd_odd{{0, 1, 1}};
+  t.block(even_odd_odd)[0, 1, 0] = 7.0;
+  auto swapped = permute<0, 2, 1>(t);
+  EXPECT_EQ((swapped.block(even_odd_odd)[0, 0, 1]), 7.0);
 }
 
 TEST(ParityTest, EqualSingularValuesAreOrderedEvenThenOdd)
@@ -129,8 +130,8 @@ TEST(ParityTest, EqualSingularValuesAreOrderedEvenThenOdd)
   auto const qe = QNum::identity(sym);
   auto const qo = make_qnum(sym, {{"P", odd}});
   BlockSpace const leg(sym, {{qe, 1}, {qo, 1}});
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedCompleteBlockStorage<>>;
-  Matrix t(sym, Domain{leg}, Codomain{leg});
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Matrix t(sym, Codomain{leg}, Domain{leg});
   t.block(Matrix::key_type{{0, 0}})[0, 0] = 2.0;
   t.block(Matrix::key_type{{1, 1}})[0, 0] = -2.0;
   auto const decomposition = block_svd(t);

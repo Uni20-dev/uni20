@@ -384,15 +384,15 @@ TEST(ZnTest, CoercionAlignsEqualOrdersAndRefusesOthers)
 
 // A tensor T : (a, b) -> (c, d) with every Z(3) charge on every leg.
 using Leg = BlockSpace;
-using Z3Tensor = BlockTensor<double, Domain<Leg, Leg>, Codomain<Leg, Leg>, PackedSparseBlockStorage<>>;
+using Z3Tensor = BlockTensor<double, Codomain<Leg, Leg>, Domain<Leg, Leg>, PackedSparseBlockStorage<>>;
 
 // Copy a view into an owning tensor with the view's boundary and stored keys.
 template <class View> auto owned(View const& view)
 {
-  using Out = BlockTensor<typename View::value_type, typename View::domain_type, typename View::codomain_type,
+  using Out = BlockTensor<typename View::value_type, typename View::codomain_type, typename View::domain_type,
                           PackedSparseBlockStorage<>>;
   using Key = typename Out::key_type;
-  Out out(view.symmetry(), view.domain(), view.codomain(),
+  Out out(view.symmetry(), view.codomain(), view.domain(),
           std::vector<Key>(view.stored_keys().begin(), view.stored_keys().end()));
   copy(out, view);
   return out;
@@ -408,11 +408,11 @@ auto z3_leg(Symmetry const& sym, std::array<std::size_t, 3> const& dims, std::st
 
 auto z3_tensor(Symmetry const& sym) -> Z3Tensor
 {
-  auto const domain = Domain{z3_leg(sym, {2, 1, 2}, "a"), z3_leg(sym, {1, 2, 1}, "b")};
-  auto const codomain = Codomain{z3_leg(sym, {2, 2, 1}, "c"), z3_leg(sym, {1, 1, 2}, "d")};
-  using Complete = BlockTensor<double, Domain<Leg, Leg>, Codomain<Leg, Leg>, PackedCompleteBlockStorage<>>;
-  auto keys = Complete(sym, domain, codomain).legal_block_keys();
-  Z3Tensor t(sym, domain, codomain, std::move(keys));
+  auto const codomain = Codomain{z3_leg(sym, {2, 1, 2}, "a"), z3_leg(sym, {1, 2, 1}, "b")};
+  auto const domain = Domain{z3_leg(sym, {2, 2, 1}, "c"), z3_leg(sym, {1, 1, 2}, "d")};
+  using Complete = BlockTensor<double, Codomain<Leg, Leg>, Domain<Leg, Leg>, PackedCompleteBlockStorage<>>;
+  auto keys = Complete(sym, codomain, domain).legal_block_keys();
+  Z3Tensor t(sym, codomain, domain, std::move(keys));
 
   // Fixed pseudo-random elements in (-1/2, 1/2).
   std::uint64_t seed = 0x9E3779B97F4A7C15ull;
@@ -464,8 +464,8 @@ struct Dense
 template <class Tensor> auto dense_of(Tensor const& t) -> Dense
 {
   std::array<std::vector<std::size_t>, 4> const off{
-      offsets(t.domain().template space<0>()), offsets(t.domain().template space<1>()),
-      offsets(t.codomain().template space<0>()), offsets(t.codomain().template space<1>())};
+      offsets(t.codomain().template space<0>()), offsets(t.codomain().template space<1>()),
+      offsets(t.domain().template space<0>()), offsets(t.domain().template space<1>())};
   Dense out;
   for (std::size_t axis = 0; axis < 4; ++axis)
     out.n[axis] = off[axis].back();
@@ -494,10 +494,10 @@ TEST(ZnBlockTensorTest, StoresExactlyTheBlocksThatConserveChargeModuloThree)
   EXPECT_EQ(t.stored_block_count(), 27u);
   for (auto const& key : t.stored_keys())
   {
-    auto const qa = residue(t.domain().template space<0>()[key.coordinate(0)].q, "Q");
-    auto const qb = residue(t.domain().template space<1>()[key.coordinate(1)].q, "Q");
-    auto const qc = residue(t.codomain().template space<0>()[key.coordinate(2)].q, "Q");
-    auto const qd = residue(t.codomain().template space<1>()[key.coordinate(3)].q, "Q");
+    auto const qa = residue(t.codomain().template space<0>()[key.coordinate(0)].q, "Q");
+    auto const qb = residue(t.codomain().template space<1>()[key.coordinate(1)].q, "Q");
+    auto const qc = residue(t.domain().template space<0>()[key.coordinate(2)].q, "Q");
+    auto const qd = residue(t.domain().template space<1>()[key.coordinate(3)].q, "Q");
     EXPECT_EQ((qa + qb) % 3, (qc + qd) % 3);
   }
 }
@@ -535,20 +535,20 @@ TEST(ZnBlockTensorTest, BendingALegDualizesItsChargeAndKeepsTheNorm)
   auto const t = z3_tensor(sym);
 
   // (a, b) -> (c, d) becomes (a, b, d-bar) -> (c).
-  auto const bent = owned(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(t));
+  auto const bent = owned(repartition<MorphismSide::Domain, BoundaryEnd::Right>(t));
   EXPECT_EQ(bent.stored_block_count(), t.stored_block_count());
   EXPECT_NEAR(norm_host(bent), norm_host(t), 1e-14 * norm_host(t));
 
   std::set<std::int64_t> bent_charges;
-  for (auto const& sector : bent.domain().template space<2>().sectors())
+  for (auto const& sector : bent.codomain().template space<2>().sectors())
     bent_charges.insert(residue(sector.q, "Q"));
   EXPECT_EQ(bent_charges, (std::set<std::int64_t>{0, 1, 2}));
   for (auto const& key : bent.stored_keys())
   {
-    auto const qa = residue(bent.domain().template space<0>()[key.coordinate(0)].q, "Q");
-    auto const qb = residue(bent.domain().template space<1>()[key.coordinate(1)].q, "Q");
-    auto const qd_bar = residue(bent.domain().template space<2>()[key.coordinate(2)].q, "Q");
-    auto const qc = residue(bent.codomain().template space<0>()[key.coordinate(3)].q, "Q");
+    auto const qa = residue(bent.codomain().template space<0>()[key.coordinate(0)].q, "Q");
+    auto const qb = residue(bent.codomain().template space<1>()[key.coordinate(1)].q, "Q");
+    auto const qd_bar = residue(bent.codomain().template space<2>()[key.coordinate(2)].q, "Q");
+    auto const qc = residue(bent.domain().template space<0>()[key.coordinate(3)].q, "Q");
     EXPECT_EQ((qa + qb + qd_bar) % 3, qc);
   }
 }
@@ -584,21 +584,21 @@ TEST(ZnBlockTensorTest, HalfIntegerLegsFuseIntoIntegerSectors)
   };
 
   // T : (a, b) -> (c) with the charges 1/2, 3/2, 5/2 on a and b, and 0, 1, 2 on c.
-  using Tensor = BlockTensor<double, Domain<Leg, Leg>, Codomain<Leg>, PackedSparseBlockStorage<>>;
-  using Complete = BlockTensor<double, Domain<Leg, Leg>, Codomain<Leg>, PackedCompleteBlockStorage<>>;
-  auto const domain = Domain{leg({1, 3, 5}, {2, 1, 2}, "a"), leg({1, 3, 5}, {1, 2, 1}, "b")};
-  auto const codomain = Codomain{leg({0, 2, 4}, {2, 2, 1}, "c")};
-  auto keys = Complete(sym, domain, codomain).legal_block_keys();
-  Tensor t(sym, domain, codomain, std::move(keys));
+  using Tensor = BlockTensor<double, Codomain<Leg, Leg>, Domain<Leg>, PackedSparseBlockStorage<>>;
+  using Complete = BlockTensor<double, Codomain<Leg, Leg>, Domain<Leg>, PackedCompleteBlockStorage<>>;
+  auto const codomain = Codomain{leg({1, 3, 5}, {2, 1, 2}, "a"), leg({1, 3, 5}, {1, 2, 1}, "b")};
+  auto const domain = Domain{leg({0, 2, 4}, {2, 2, 1}, "c")};
+  auto keys = Complete(sym, codomain, domain).legal_block_keys();
+  Tensor t(sym, codomain, domain, std::move(keys));
 
   // Every pair of half-integer charges has exactly one integer sum modulo 3.
   EXPECT_EQ(t.stored_block_count(), 9u);
   std::uint64_t seed = 0x9E3779B97F4A7C15ull;
   for (auto const& key : t.stored_keys())
   {
-    auto const qa = twice_residue(t.domain().template space<0>()[key.coordinate(0)].q, "Q");
-    auto const qb = twice_residue(t.domain().template space<1>()[key.coordinate(1)].q, "Q");
-    auto const qc = twice_residue(t.codomain().template space<0>()[key.coordinate(2)].q, "Q");
+    auto const qa = twice_residue(t.codomain().template space<0>()[key.coordinate(0)].q, "Q");
+    auto const qb = twice_residue(t.codomain().template space<1>()[key.coordinate(1)].q, "Q");
+    auto const qc = twice_residue(t.domain().template space<0>()[key.coordinate(2)].q, "Q");
     EXPECT_EQ(qa % 2, 1);
     EXPECT_EQ(qb % 2, 1);
     EXPECT_EQ((qa + qb) % 6, qc);

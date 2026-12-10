@@ -20,8 +20,8 @@ void PermutedBlockSectors(benchmark::State& state)
   auto const dim = static_cast<std::size_t>(state.range(1));
   auto const products = static_cast<std::size_t>(state.range(2));
   Symmetry sym{"N:U(1)"};
-  using Left = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace, BlockSpace>, PackedSparseBlockStorage<>>;
-  using Right = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Left = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedSparseBlockStorage<>>;
+  using Right = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   std::vector<BlockSector> sectors;
   std::vector<Left::key_type> left_keys;
   std::vector<Right::key_type> right_keys;
@@ -32,8 +32,8 @@ void PermutedBlockSectors(benchmark::State& state)
     right_keys.emplace_back(std::array<std::size_t, 2>{i, i});
   }
   BlockSpace charged(sym, sectors, "charged"), neutral(sym, {{QNum::identity(sym), products}}, "neutral");
-  Left a(sym, Domain{charged}, Codomain{charged, neutral}, left_keys);
-  Right b(sym, Domain{charged}, Codomain{charged}, right_keys);
+  Left a(sym, Codomain{charged}, Domain{charged, neutral}, left_keys);
+  Right b(sym, Codomain{charged}, Domain{charged}, right_keys);
   for (std::size_t i = 0; i < count; ++i)
   {
     fill(a.block_by_ordinal(i), 0.5);

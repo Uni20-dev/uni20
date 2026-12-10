@@ -15,7 +15,7 @@
 namespace
 {
 
-using MatrixBlocks = uni20::BlockTensor<double, uni20::Domain<uni20::BlockSpace>, uni20::Codomain<uni20::BlockSpace>,
+using MatrixBlocks = uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>, uni20::Domain<uni20::BlockSpace>,
                                         uni20::ParallelSeparateSparseBlockStorage<>>;
 using Key = MatrixBlocks::key_type;
 using Term = uni20::tensor_network::RabcTerm<double>;
@@ -41,7 +41,7 @@ static_assert(
 
 auto make_matrix_blocks(uni20::Symmetry const& symmetry, uni20::BlockSpace const& space) -> MatrixBlocks
 {
-  return MatrixBlocks(symmetry, uni20::Domain{space}, uni20::Codomain{space}, {Key{{0, 0}}, Key{{1, 1}}});
+  return MatrixBlocks(symmetry, uni20::Codomain{space}, uni20::Domain{space}, {Key{{0, 0}}, Key{{1, 1}}});
 }
 
 auto matrix_keys() -> std::vector<Key> { return {Key{{0, 0}}, Key{{1, 1}}}; }

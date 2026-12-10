@@ -58,8 +58,8 @@ struct SplitSpaces
 
 auto make_center(SplitSpaces const& spaces) -> Center
 {
-  Center result(spaces.symmetry, uni20::Domain{spaces.left, spaces.left_physical, spaces.right_physical},
-                uni20::Codomain{spaces.right}, {CenterKey{{0, 0, 1, 0}}, CenterKey{{0, 1, 0, 0}}});
+  Center result(spaces.symmetry, uni20::Codomain{spaces.left, spaces.left_physical, spaces.right_physical},
+                uni20::Domain{spaces.right}, {CenterKey{{0, 0, 1, 0}}, CenterKey{{0, 1, 0, 0}}});
   result.block(CenterKey{{0, 0, 1, 0}})[0, 0] = std::sqrt(0.8);
   result.block(CenterKey{{0, 1, 0, 0}})[0, 0] = -std::sqrt(0.2);
   return result;
@@ -67,10 +67,10 @@ auto make_center(SplitSpaces const& spaces) -> Center
 
 auto make_initial_mps(SplitSpaces const& spaces) -> Mps
 {
-  Site first(spaces.symmetry, uni20::Domain{spaces.left, spaces.left_physical}, uni20::Codomain{spaces.initial_middle},
+  Site first(spaces.symmetry, uni20::Codomain{spaces.left, spaces.left_physical}, uni20::Domain{spaces.initial_middle},
              {SiteKey{{0, 0, 0}}});
-  Site second(spaces.symmetry, uni20::Domain{spaces.initial_middle, spaces.right_physical},
-              uni20::Codomain{spaces.right}, {SiteKey{{0, 1, 0}}});
+  Site second(spaces.symmetry, uni20::Codomain{spaces.initial_middle, spaces.right_physical},
+              uni20::Domain{spaces.right}, {SiteKey{{0, 1, 0}}});
   first.block_by_ordinal(0)[0, 0] = 1.0;
   second.block_by_ordinal(0)[0, 0] = 1.0;
   return Mps(std::vector<Site>{std::move(first), std::move(second)});
@@ -78,16 +78,16 @@ auto make_initial_mps(SplitSpaces const& spaces) -> Mps
 
 auto make_identity_mpo(SplitSpaces const& spaces) -> Mpo
 {
-  MpoSite first(spaces.symmetry, uni20::Domain{spaces.left_auxiliary, spaces.left_physical},
-                uni20::Codomain{spaces.middle_auxiliary, spaces.left_physical},
-                {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}});
-  MpoSite second(spaces.symmetry, uni20::Domain{spaces.middle_auxiliary, spaces.right_physical},
-                 uni20::Codomain{spaces.right_auxiliary, spaces.right_physical},
-                 {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}});
+  MpoSite first(spaces.symmetry, uni20::Codomain{spaces.left_auxiliary, spaces.left_physical},
+                uni20::Domain{spaces.left_physical, spaces.middle_auxiliary},
+                {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 1, 0}}});
+  MpoSite second(spaces.symmetry, uni20::Codomain{spaces.middle_auxiliary, spaces.right_physical},
+                 uni20::Domain{spaces.right_physical, spaces.right_auxiliary},
+                 {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 1, 0}}});
   first.block(MpoKey{{0, 0, 0, 0}})[] = 1.0;
-  first.block(MpoKey{{0, 1, 0, 1}})[] = 1.0;
+  first.block(MpoKey{{0, 1, 1, 0}})[] = 1.0;
   second.block(MpoKey{{0, 0, 0, 0}})[] = 1.0;
-  second.block(MpoKey{{0, 1, 0, 1}})[] = 1.0;
+  second.block(MpoKey{{0, 1, 1, 0}})[] = 1.0;
   return Mpo(std::vector<MpoSite>{std::move(first), std::move(second)});
 }
 
@@ -162,11 +162,11 @@ TEST(TwoSiteMpsSplitTest, InstallsTruncatedPairAndInvalidatesOnlyDependentCacheE
 
   EXPECT_EQ(mps.revision(0), 1);
   EXPECT_EQ(mps.revision(1), 1);
-  EXPECT_EQ(mps.site(0).codomain().template space<0>(), mps.site(1).domain().template space<0>());
-  EXPECT_EQ(mps.site(0).codomain().template space<0>().label(), "truncated-bond");
-  EXPECT_EQ(mps.site(0).codomain().template space<0>().total_dim(), 1);
-  EXPECT_EQ(installed.singular_values.domain().template space<0>(), mps.site(0).codomain().template space<0>());
-  EXPECT_EQ(installed.singular_values.codomain().template space<0>(), mps.site(1).domain().template space<0>());
+  EXPECT_EQ(mps.site(0).domain().template space<0>(), mps.site(1).codomain().template space<0>());
+  EXPECT_EQ(mps.site(0).domain().template space<0>().label(), "truncated-bond");
+  EXPECT_EQ(mps.site(0).domain().template space<0>().total_dim(), 1);
+  EXPECT_EQ(installed.singular_values.domain().template space<0>(), mps.site(0).domain().template space<0>());
+  EXPECT_EQ(installed.singular_values.codomain().template space<0>(), mps.site(1).codomain().template space<0>());
   EXPECT_EQ(installed.truncation.available_rank, 2);
   EXPECT_EQ(installed.truncation.retained_rank, 1);
   EXPECT_NEAR(installed.truncation.discarded_weight, 0.2, 1.0e-13);
@@ -223,7 +223,7 @@ TEST(TwoSiteMpsSplitTest, AbsorbsRealSingularValuesIntoComplexSites)
   uni20::LocalSpace const first_physical(symmetry, {q0}, "first-physical");
   uni20::LocalSpace const second_physical(symmetry, {q0}, "second-physical");
   typename ComplexCenter::key_type const key{{0, 0, 0, 0}};
-  ComplexCenter center(symmetry, uni20::Domain{left, first_physical, second_physical}, uni20::Codomain{right}, {key});
+  ComplexCenter center(symmetry, uni20::Codomain{left, first_physical, second_physical}, uni20::Domain{right}, {key});
   value_type const expected{3.0, -4.0};
   center.block(key)[0, 0] = expected;
 

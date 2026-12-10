@@ -6,7 +6,7 @@
 namespace
 {
 using namespace uni20;
-template <class S> using Matrix = BlockTensor<S, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+template <class S> using Matrix = BlockTensor<S, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
 template <class S>
 concept CanFactor = requires(Matrix<S> const& input) { block_svd(input); };
 
@@ -21,7 +21,7 @@ template <class C> void check_sector_svd()
   using Key = typename Matrix<S>::key_type;
   // The second legal sector has no stored source block and must yield a zero singular value.
   Key const key{{0, 0}};
-  Matrix<S> input(symmetry, Domain{space}, Codomain{space}, {key}, p);
+  Matrix<S> input(symmetry, Codomain{space}, Domain{space}, {key}, p);
   DenseMatrix<S> dense(2, 2, p);
   dense[0, 0] = C::scalar(1) + C::scalar(C::gap(), C::real(0));
   dense[1, 0] = C::scalar(2, 1);
@@ -30,7 +30,7 @@ template <class C> void check_sector_svd()
   auto block = input.block(key);
   for (int i = 0; i < 2; ++i)
     for (int j = 0; j < 2; ++j)
-      block[j, i] = dense[i, j];
+      block[i, j] = dense[i, j];
 
   auto const reference = linalg::svd(dense);
   auto const decomposition = block_svd(input);
@@ -56,7 +56,7 @@ template <class C> void check_sector_svd()
     {
       auto sum = C::scalar(0);
       for (int k = 0; k < 2; ++k)
-        sum += left[k, i] * values[k] * right[j, k];
+        sum += left[i, k] * values[k] * right[k, j];
       EXPECT_LE(math::abs(sum - dense[i, j]), C::real(64) * C::epsilon());
     }
   }

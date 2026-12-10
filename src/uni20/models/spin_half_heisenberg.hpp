@@ -101,38 +101,38 @@ template <RealOrComplex Scalar> struct MpoCoefficient
 };
 
 template <RealOrComplex Scalar>
-void append_mpo_coefficient(std::vector<MpoCoefficient<Scalar>>& coefficients, std::size_t left, std::size_t ket,
-                            std::size_t right, std::size_t bra, Scalar value)
+void append_mpo_coefficient(std::vector<MpoCoefficient<Scalar>>& coefficients, std::size_t left, std::size_t bra,
+                            std::size_t ket, std::size_t right, Scalar value)
 {
   if (value == Scalar{}) return;
   coefficients.push_back(
-      {.key = typename MpoCoefficient<Scalar>::site_type::key_type{{left, ket, right, bra}}, .value = value});
+      {.key = typename MpoCoefficient<Scalar>::site_type::key_type{{left, bra, ket, right}}, .value = value});
 }
 
 template <RealOrComplex Scalar>
 void append_identity(std::vector<MpoCoefficient<Scalar>>& coefficients, std::size_t left, std::size_t right)
 {
-  append_mpo_coefficient(coefficients, left, 0, right, 0, Scalar{1});
-  append_mpo_coefficient(coefficients, left, 1, right, 1, Scalar{1});
+  append_mpo_coefficient(coefficients, left, 0, 0, right, Scalar{1});
+  append_mpo_coefficient(coefficients, left, 1, 1, right, Scalar{1});
 }
 
 template <RealOrComplex Scalar>
 void append_sz(std::vector<MpoCoefficient<Scalar>>& coefficients, std::size_t left, std::size_t right, Scalar scale)
 {
-  append_mpo_coefficient(coefficients, left, 0, right, 0, scale * Scalar{0.5});
-  append_mpo_coefficient(coefficients, left, 1, right, 1, scale * Scalar{-0.5});
+  append_mpo_coefficient(coefficients, left, 0, 0, right, scale * Scalar{0.5});
+  append_mpo_coefficient(coefficients, left, 1, 1, right, scale * Scalar{-0.5});
 }
 
 template <RealOrComplex Scalar>
 void append_sp(std::vector<MpoCoefficient<Scalar>>& coefficients, std::size_t left, std::size_t right, Scalar scale)
 {
-  append_mpo_coefficient(coefficients, left, 1, right, 0, scale);
+  append_mpo_coefficient(coefficients, left, 0, 1, right, scale);
 }
 
 template <RealOrComplex Scalar>
 void append_sm(std::vector<MpoCoefficient<Scalar>>& coefficients, std::size_t left, std::size_t right, Scalar scale)
 {
-  append_mpo_coefficient(coefficients, left, 0, right, 1, scale);
+  append_mpo_coefficient(coefficients, left, 1, 0, right, scale);
 }
 
 template <RealOrComplex Scalar>
@@ -145,7 +145,7 @@ auto make_mpo_site(SpinHalfU1Site const& local, LocalSpace const& left, LocalSpa
   for (auto const& coefficient : coefficients)
     keys.push_back(coefficient.key);
 
-  site_type result(local.symmetry, Domain{left, local.space}, Codomain{right, local.space}, std::move(keys));
+  site_type result(local.symmetry, Codomain{left, local.space}, Domain{local.space, right}, std::move(keys));
   for (auto const& coefficient : coefficients)
     result.block(coefficient.key)[] = coefficient.value;
   return result;
@@ -245,9 +245,9 @@ template <RealOrComplex Scalar = double, BlockTensorStorage Storage = PackedSpar
     typename site_type::key_type const key{{0, SpinHalfU1Site::coordinate(state), 0}};
     site_type value = [&]() -> site_type {
       if constexpr (SparseBlockStorage<Storage>)
-        return site_type(local.symmetry, Domain{bonds[site], local.space}, Codomain{bonds[site + 1]}, {key});
+        return site_type(local.symmetry, Codomain{bonds[site], local.space}, Domain{bonds[site + 1]}, {key});
       else
-        return site_type(local.symmetry, Domain{bonds[site], local.space}, Codomain{bonds[site + 1]});
+        return site_type(local.symmetry, Codomain{bonds[site], local.space}, Domain{bonds[site + 1]});
     }();
     value.block(key)[0, 0] = Scalar{1};
     sites.push_back(std::move(value));
@@ -259,7 +259,7 @@ template <RealOrComplex Scalar = double, BlockTensorStorage Storage = PackedSpar
 /// \details The Hamiltonian is
 ///          `exchange * sum_i S_i.S_(i+1) + longitudinal_field * sum_i S_i^z`.
 ///          Interior auxiliaries use `[start, pending S-, pending S+, pending
-///          Sz, finish]` with charges `[0,-1,+1,0,0]`. Both boundary
+///          Sz, finish]` with charges `[0,+1,-1,0,0]`. Both boundary
 ///          auxiliaries contain only the scalar charge, so boundary index zero
 ///          is the complete open-chain contraction.
 /// \tparam Scalar Real or complex MPO element type.
@@ -286,7 +286,7 @@ template <RealOrComplex Scalar = double>
   auxiliaries.emplace_back(local.symmetry, std::initializer_list<QNum>{scalar}, detail::mpo_bond_label(0));
   for (std::size_t bond = 1; bond < length; ++bond)
   {
-    auxiliaries.emplace_back(local.symmetry, std::initializer_list<QNum>{scalar, minus_one, plus_one, scalar, scalar},
+    auxiliaries.emplace_back(local.symmetry, std::initializer_list<QNum>{scalar, plus_one, minus_one, scalar, scalar},
                              detail::mpo_bond_label(bond));
   }
   auxiliaries.emplace_back(local.symmetry, std::initializer_list<QNum>{scalar}, detail::mpo_bond_label(length));

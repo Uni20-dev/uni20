@@ -45,9 +45,9 @@ concept CanAddBlockTensorWithStorage =
     requires(Lhs const& lhs, Rhs const& rhs) { uni20::add<OutputStorage>(lhs, rhs); };
 
 using ImmediateLinearConceptTensor =
-    BlockTensor<double, Domain<LocalSpace>, Codomain<LocalSpace>, PackedSparseBlockStorage<>>;
+    BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace>, PackedSparseBlockStorage<>>;
 using AsyncLinearConceptTensor =
-    BlockTensor<double, Domain<LocalSpace>, Codomain<LocalSpace>, AsyncSeparateSparseBlockStorage<>>;
+    BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace>, AsyncSeparateSparseBlockStorage<>>;
 
 static_assert(CanAddBlockTensorWithStorage<PackedSparseBlockStorage<>, ImmediateLinearConceptTensor,
                                            ImmediateLinearConceptTensor>);
@@ -74,16 +74,16 @@ TYPED_TEST(BlockTensorLinearTest, AppliesLinearOperationsWithSparseZeroSemantics
   auto const q0 = QNum::identity(sym);
   LocalSpace const rows(sym, {q0, q0}, "rows");
   LocalSpace const columns(sym, {q0, q0}, "columns");
-  using Tensor = BlockTensor<double, Domain<LocalSpace>, Codomain<LocalSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
   Key const key00{{0, 0}};
   Key const key01{{0, 1}};
   Key const key10{{1, 0}};
   Key const key11{{1, 1}};
 
-  Tensor lhs(sym, Domain{rows}, Codomain{columns}, {key00, key10});
-  Tensor rhs(sym, Domain{rows}, Codomain{columns}, {key00, key01});
-  Tensor output(sym, Domain{rows}, Codomain{columns}, {key00, key01, key10, key11});
+  Tensor lhs(sym, Codomain{rows}, Domain{columns}, {key00, key10});
+  Tensor rhs(sym, Codomain{rows}, Domain{columns}, {key00, key01});
+  Tensor output(sym, Codomain{rows}, Domain{columns}, {key00, key01, key10, key11});
   lhs.block(key00)[] = 2.0;
   lhs.block(key10)[] = 3.0;
   rhs.block(key00)[] = 5.0;
@@ -146,8 +146,8 @@ TEST(BlockTensorLinearTest, PreservesGeneralizedDiagonalOutputRepresentation)
   Symmetry const sym{"N:U(1)"};
   auto const q0 = QNum::identity(sym);
   BlockSpace const space(sym, {{q0, 2}}, "space");
-  using Dense = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
-  using Diagonal = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  using Dense = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Diagonal = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
   using Key = typename Dense::key_type;
 
   static_assert(!DiagonalBlockTensorView<Dense>);
@@ -164,9 +164,9 @@ TEST(BlockTensorLinearTest, PreservesGeneralizedDiagonalOutputRepresentation)
   static_assert(CanDenseAddBlockTensor<Diagonal, Dense>);
 
   Key const key{{0, 0}};
-  Diagonal diagonal(sym, Domain{space}, Codomain{space}, {key});
-  Diagonal diagonal_copy(sym, Domain{space}, Codomain{space}, {key});
-  Dense dense(sym, Domain{space}, Codomain{space}, {key});
+  Diagonal diagonal(sym, Codomain{space}, Domain{space}, {key});
+  Diagonal diagonal_copy(sym, Codomain{space}, Domain{space}, {key});
+  Dense dense(sym, Codomain{space}, Domain{space}, {key});
   diagonal.diagonal_values(key)[0] = 2.0;
   diagonal.diagonal_values(key)[1] = 3.0;
 
@@ -217,13 +217,13 @@ TYPED_TEST(BlockTensorLinearTest, RejectsStructuralChangesBeforeModifyingOutput)
   auto const q0 = QNum::identity(sym);
   LocalSpace const rows(sym, {q0, q0}, "rows");
   LocalSpace const columns(sym, {q0, q0}, "columns");
-  using Tensor = BlockTensor<double, Domain<LocalSpace>, Codomain<LocalSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
   Key const key00{{0, 0}};
   Key const key01{{0, 1}};
 
-  Tensor output(sym, Domain{rows}, Codomain{columns}, {key00});
-  Tensor input(sym, Domain{rows}, Codomain{columns}, {key01});
+  Tensor output(sym, Codomain{rows}, Domain{columns}, {key00});
+  Tensor input(sym, Codomain{rows}, Domain{columns}, {key01});
   output.block(key00)[] = 11.0;
   input.block(key01)[] = 3.0;
   EXPECT_THROW(copy(output, input), std::invalid_argument);
@@ -231,7 +231,7 @@ TYPED_TEST(BlockTensorLinearTest, RejectsStructuralChangesBeforeModifyingOutput)
 
   auto relabelled_columns = columns;
   relabelled_columns.set_label("other-columns");
-  Tensor relabelled(sym, Domain{rows}, Codomain{relabelled_columns}, {key00});
+  Tensor relabelled(sym, Codomain{rows}, Domain{relabelled_columns}, {key00});
   relabelled.block(key00)[] = 4.0;
   EXPECT_THROW(add_inplace(output, relabelled), std::invalid_argument);
   EXPECT_DOUBLE_EQ(output.block(key00)[], 11.0);
@@ -246,10 +246,10 @@ void expect_three_sector_inner_product(async::DebugSchedulerOrder order)
   Symmetry const sym{"N:U(1)"};
   BlockSpace const space(sym,
                          {{QNum::identity(sym), 1}, {make_qnum(sym, {{"N", 1}}), 1}, {make_qnum(sym, {{"N", 2}}), 1}});
-  using Tensor = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, ParallelSeparateSparseBlockStorage<>>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, ParallelSeparateSparseBlockStorage<>>;
   Tensor::key_type const k0{{0, 0}}, k1{{1, 1}}, k2{{2, 2}};
-  Tensor lhs(sym, Domain{space}, Codomain{space}, {k0, k1, k2});
-  Tensor rhs(sym, Domain{space}, Codomain{space}, {k0, k1, k2});
+  Tensor lhs(sym, Codomain{space}, Domain{space}, {k0, k1, k2});
+  Tensor rhs(sym, Codomain{space}, Domain{space}, {k0, k1, k2});
   lhs.block(k0)[0, 0] = 1e16;
   lhs.block(k1)[0, 0] = -1e16;
   lhs.block(k2)[0, 0] = 1.0;
@@ -271,12 +271,12 @@ TYPED_TEST(BlockTensorLinearTest, ComputesComplexInnerProductsAndNormsAcrossDens
   auto const q0 = QNum::identity(sym);
   auto const q1 = make_qnum(sym, {{"N", 1}});
   BlockSpace const space(sym, {{q0, 2}, {q1, 1}}, "space");
-  using Tensor = BlockTensor<Scalar, Domain<BlockSpace>, Codomain<BlockSpace>, TypeParam>;
+  using Tensor = BlockTensor<Scalar, Codomain<BlockSpace>, Domain<BlockSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
   Key const key0{{0, 0}};
   Key const key1{{1, 1}};
-  Tensor lhs(sym, Domain{space}, Codomain{space}, {key0, key1});
-  Tensor rhs(sym, Domain{space}, Codomain{space}, {key0, key1});
+  Tensor lhs(sym, Codomain{space}, Domain{space}, {key0, key1});
+  Tensor rhs(sym, Codomain{space}, Domain{space}, {key0, key1});
 
   std::vector<Scalar> const lhs_values{{1.0, 2.0}, {3.0, -1.0}, {-2.0, 0.5}, {4.0, 0.0}, {5.0, -2.0}};
   std::vector<Scalar> const rhs_values{{2.0, -1.0}, {-1.0, 3.0}, {0.5, 2.0}, {3.0, 1.0}, {-2.0, 4.0}};
@@ -305,7 +305,7 @@ TYPED_TEST(BlockTensorLinearTest, ComputesComplexInnerProductsAndNormsAcrossDens
   EXPECT_NEAR(std::abs(inner_product(lhs, rhs)[] - expected_inner), 0.0, 1e-12);
   EXPECT_NEAR(norm(lhs)[], std::sqrt(expected_squared_norm), 1e-12);
 
-  Tensor rhs_sector_one(sym, Domain{space}, Codomain{space}, {key1});
+  Tensor rhs_sector_one(sym, Codomain{space}, Domain{space}, {key1});
   rhs_sector_one.block(key1)[0, 0] = rhs_values.back();
   EXPECT_NEAR(std::abs(inner_product_host(lhs, rhs_sector_one) - uni20::conj(lhs_values.back()) * rhs_values.back()),
               0.0, 1e-12);
@@ -317,15 +317,15 @@ TYPED_TEST(BlockTensorLinearTest, OperatesOnWritableAndReadableMappedViews)
   auto const q0 = QNum::identity(sym);
   LocalSpace const first(sym, {q0, q0}, "first");
   LocalSpace const second(sym, {q0, q0}, "second");
-  using Tensor = BlockTensor<double, Domain<LocalSpace, LocalSpace>, Codomain<>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<LocalSpace, LocalSpace>, Domain<>, TypeParam>;
   using Key = typename Tensor::key_type;
   Key const source_key{{0, 1}};
   Key const permuted_key{{1, 0}};
-  Tensor source(sym, Domain{first, second}, Codomain<>{}, {source_key});
+  Tensor source(sym, Codomain{first, second}, Domain<>{}, {source_key});
   source.block(source_key)[] = 3.0;
 
   auto view = permute<1, 0>(source);
-  Tensor output(sym, Domain{second, first}, Codomain<>{}, {permuted_key});
+  Tensor output(sym, Codomain{second, first}, Domain<>{}, {permuted_key});
   copy(output, view);
   EXPECT_DOUBLE_EQ(output.block(permuted_key)[], 3.0);
 
@@ -340,12 +340,12 @@ TYPED_TEST(BlockTensorLinearTest, PropagatesNonFiniteBlockReductionValues)
   auto const q0 = QNum::identity(sym);
   LocalSpace const rows(sym, {q0, q0}, "rows");
   LocalSpace const columns(sym, {q0, q0}, "columns");
-  using Tensor = BlockTensor<double, Domain<LocalSpace>, Codomain<LocalSpace>, TypeParam>;
+  using Tensor = BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace>, TypeParam>;
   using Key = typename Tensor::key_type;
   Key const key00{{0, 0}};
   Key const key11{{1, 1}};
-  Tensor lhs(sym, Domain{rows}, Codomain{columns}, {key00, key11});
-  Tensor rhs(sym, Domain{rows}, Codomain{columns}, {key00, key11});
+  Tensor lhs(sym, Codomain{rows}, Domain{columns}, {key00, key11});
+  Tensor rhs(sym, Codomain{rows}, Domain{columns}, {key00, key11});
   lhs.block(key00)[] = std::numeric_limits<double>::infinity();
   lhs.block(key11)[] = 2.0;
   rhs.block(key00)[] = 1.0;
@@ -365,13 +365,13 @@ TEST(BlockTensorLinearTest, AsyncStorageSchedulesLinearUpdatesAndSupportsBlockin
   LocalSpace const rows(sym, {q0, q0}, "rows");
   LocalSpace const columns(sym, {q0, q0}, "columns");
   using Storage = AsyncSeparateSparseBlockStorage<>;
-  using Tensor = BlockTensor<double, Domain<LocalSpace>, Codomain<LocalSpace>, Storage>;
+  using Tensor = BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace>, Storage>;
   using Key = typename Tensor::key_type;
   Key const key00{{0, 0}};
   Key const key01{{0, 1}};
   Key const key10{{1, 0}};
-  Tensor lhs(sym, Domain{rows}, Codomain{columns}, {key00, key10});
-  Tensor rhs(sym, Domain{rows}, Codomain{columns}, {key00, key01});
+  Tensor lhs(sym, Codomain{rows}, Domain{columns}, {key00, key10});
+  Tensor rhs(sym, Codomain{rows}, Domain{columns}, {key00, key01});
   lhs.async_block(key00).unsafe_value_ref()[] = 2.0;
   lhs.async_block(key10).unsafe_value_ref()[] = 3.0;
   rhs.async_block(key00).unsafe_value_ref()[] = 5.0;

@@ -23,8 +23,8 @@ TEST(BlockTensorTbbTest, ParallelSeparateStorageContractsIndependentOutputBlocks
   LocalSpace const bond(symmetry, {q0, q0, q1, q1}, "bond");
   using InputStorage = SeparateSparseBlockStorage<>;
   using OutputStorage = ParallelSeparateSparseBlockStorage<>;
-  using Left = BlockTensor<double, Domain<BlockSpace>, Codomain<LocalSpace>, InputStorage>;
-  using Right = BlockTensor<double, Domain<LocalSpace>, Codomain<BlockSpace>, InputStorage>;
+  using Left = BlockTensor<double, Codomain<BlockSpace>, Domain<LocalSpace>, InputStorage>;
+  using Right = BlockTensor<double, Codomain<LocalSpace>, Domain<BlockSpace>, InputStorage>;
   typename Left::key_type const left_key00{{0, 0}};
   typename Left::key_type const left_key01{{0, 1}};
   typename Left::key_type const left_key12{{1, 2}};
@@ -33,8 +33,8 @@ TEST(BlockTensorTbbTest, ParallelSeparateStorageContractsIndependentOutputBlocks
   typename Right::key_type const right_key10{{1, 0}};
   typename Right::key_type const right_key21{{2, 1}};
   typename Right::key_type const right_key31{{3, 1}};
-  Left left(symmetry, Domain{external}, Codomain{bond}, {left_key00, left_key01, left_key12, left_key13});
-  Right right(symmetry, Domain{bond}, Codomain{external}, {right_key00, right_key10, right_key21, right_key31});
+  Left left(symmetry, Codomain{external}, Domain{bond}, {left_key00, left_key01, left_key12, left_key13});
+  Right right(symmetry, Codomain{bond}, Domain{external}, {right_key00, right_key10, right_key21, right_key31});
 
   left.block(left_key00)[0] = 2.0;
   left.block(left_key01)[0] = 3.0;
@@ -64,12 +64,12 @@ TEST(BlockTensorTbbTest, ParallelPackedStorageFactorizesIndependentChargeSectors
   BlockSpace const output(symmetry, sectors, "output");
 
   using Storage = ParallelPackedSparseBlockStorage<>;
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, Storage>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, Storage>;
   using Key = typename Matrix::key_type;
   std::vector<Key> keys;
   for (std::size_t sector = 0; sector < sectors.size(); ++sector)
     keys.emplace_back(std::array<std::size_t, 2>{sector, sector});
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, std::move(keys));
+  Matrix matrix(symmetry, Codomain{input}, Domain{output}, std::move(keys));
   for (std::size_t sector = 0; sector < sectors.size(); ++sector)
   {
     auto block = matrix.block(Key{{sector, sector}});

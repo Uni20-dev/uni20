@@ -82,8 +82,8 @@ TEST(BlockTensorSvd, TrivialSymmetryPreservesStateMultiplicityInASingleSector)
   ASSERT_EQ(leg.size(), 1u);
   EXPECT_EQ(leg[0].dim, 2u);
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedCompleteBlockStorage<>>;
-  Matrix matrix(symmetry, Domain{leg}, Codomain{leg});
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Matrix matrix(symmetry, Codomain{leg}, Domain{leg});
   ASSERT_EQ(matrix.stored_block_count(), 1u);
   auto block = matrix.block_by_ordinal(0);
   block[0, 1] = 2;
@@ -112,9 +112,9 @@ TYPED_TEST(BlockTensorSvdStorageTest, FactorizesEveryImmediateLocalStoragePolicy
   BlockSpace const input(symmetry, {{q0, 1}}, "input");
   BlockSpace const output(symmetry, {{q0, 1}}, "output");
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, TypeParam>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, TypeParam>;
   using Key = typename Matrix::key_type;
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, {Key{{0, 0}}});
+  Matrix matrix(symmetry, Codomain{output}, Domain{input}, {Key{{0, 0}}});
   zero_dense_blocks(matrix);
   matrix.block(Key{{0, 0}})[0, 0] = 2.0;
 
@@ -132,9 +132,9 @@ TEST(BlockTensorSvd, ParallelStorageBatchesChargeSectorsAndRetainsExecutionPolic
   BlockSpace const input(symmetry, {{q0, 1}, {q1, 2}, {q2, 3}}, "input");
   BlockSpace const output(symmetry, {{q0, 1}, {q1, 2}, {q2, 3}}, "output");
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, ParallelPackedSparseBlockStorage<>>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, ParallelPackedSparseBlockStorage<>>;
   using Key = typename Matrix::key_type;
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, {Key{{0, 0}}, Key{{1, 1}}, Key{{2, 2}}});
+  Matrix matrix(symmetry, Codomain{output}, Domain{input}, {Key{{0, 0}}, Key{{1, 1}}, Key{{2, 2}}});
   zero_dense_blocks(matrix);
   for (std::size_t sector = 0; sector < input.size(); ++sector)
   {
@@ -168,13 +168,13 @@ TEST(BlockTensorSvd, FactorizesARepartitionedThreeOneViewAsTwoTwo)
   BlockSpace const right_bond(symmetry, {{q0, 1}}, "right-bond");
 
   using Center =
-      BlockTensor<double, Domain<BlockSpace, LocalSpace, LocalSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+      BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace, LocalSpace, LocalSpace>, PackedSparseBlockStorage<>>;
   using Key = Center::key_type;
-  Center center(symmetry, Domain{left_bond, left_site, right_site}, Codomain{right_bond},
-                {Key{{0, 0, 0, 0}}, Key{{0, 1, 1, 0}}});
+  Center center(symmetry, Codomain{right_bond}, Domain{left_bond, left_site, right_site},
+                {Key{{0, 0, 0, 0}}, Key{{0, 0, 1, 1}}});
   zero_dense_blocks(center);
   center.block(Key{{0, 0, 0, 0}})[0, 0] = 4.0;
-  center.block(Key{{0, 1, 1, 0}})[0, 0] = 1.0;
+  center.block(Key{{0, 0, 1, 1}})[0, 0] = 1.0;
 
   auto matrix_view = repartition<MorphismSide::Domain, BoundaryEnd::Right>(center);
   static_assert(ImmediateBlockTensorView<decltype(matrix_view)>);
@@ -195,9 +195,9 @@ TEST(BlockTensorSvd, SelectsAcrossSectorsAndMaterializesComplementIndependently)
   BlockSpace const input(symmetry, {{q0, 2}, {q1, 1}}, "input");
   BlockSpace const output(symmetry, {{q0, 2}, {q1, 2}}, "output");
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = Matrix::key_type;
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, {Key{{0, 0}}, Key{{1, 1}}});
+  Matrix matrix(symmetry, Codomain{output}, Domain{input}, {Key{{0, 0}}, Key{{1, 1}}});
   zero_dense_blocks(matrix);
   matrix.block(Key{{0, 0}})[0, 0] = 4.0;
   matrix.block(Key{{0, 0}})[1, 1] = 1.0;
@@ -241,11 +241,11 @@ TEST(BlockTensorSvd, MaterializationRecomputesStatisticsForTheTargetDecompositio
   Symmetry const symmetry{"N:U(1)"};
   auto const q0 = QNum::identity(symmetry);
   BlockSpace const space(symmetry, {{q0, 2}}, "space");
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = Matrix::key_type;
   Key const key{{0, 0}};
 
-  Matrix selection_source(symmetry, Domain{space}, Codomain{space}, {key});
+  Matrix selection_source(symmetry, Codomain{space}, Domain{space}, {key});
   auto selection_source_block = selection_source.block(key);
   selection_source_block[0, 0] = 2.0;
   selection_source_block[0, 1] = 0.0;
@@ -255,7 +255,7 @@ TEST(BlockTensorSvd, MaterializationRecomputesStatisticsForTheTargetDecompositio
   auto selection = select_svd_states(source_decomposition.spectrum(),
                                      linalg::SvdTruncationPolicy<double>{.maximum_retained_extent = 1});
 
-  Matrix target(symmetry, Domain{space}, Codomain{space}, {key});
+  Matrix target(symmetry, Codomain{space}, Domain{space}, {key});
   auto target_block = target.block(key);
   target_block[0, 0] = 4.0;
   target_block[0, 1] = 0.0;
@@ -281,16 +281,16 @@ TEST(BlockTensorSvd, FullSelectionReconstructsEveryChargeSector)
   BlockSpace const input(symmetry, {{q0, 2}, {q1, 1}}, "input");
   BlockSpace const output(symmetry, {{q0, 2}, {q1, 2}}, "output");
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = Matrix::key_type;
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, {Key{{0, 0}}, Key{{1, 1}}});
+  Matrix matrix(symmetry, Codomain{output}, Domain{input}, {Key{{0, 0}}, Key{{1, 1}}});
   zero_dense_blocks(matrix);
   matrix.block(Key{{0, 0}})[0, 0] = 4.0;
   matrix.block(Key{{0, 0}})[0, 1] = -2.0;
   matrix.block(Key{{0, 0}})[1, 0] = 1.0;
   matrix.block(Key{{0, 0}})[1, 1] = 3.0;
   matrix.block(Key{{1, 1}})[0, 0] = 2.0;
-  matrix.block(Key{{1, 1}})[0, 1] = -1.0;
+  matrix.block(Key{{1, 1}})[1, 0] = -1.0;
 
   auto decomposition = block_svd(matrix);
   auto selection = select_svd_states(decomposition.spectrum());
@@ -302,18 +302,18 @@ TEST(BlockTensorSvd, FullSelectionReconstructsEveryChargeSector)
     auto original = matrix.block(Key{{sector, sector}});
     using LeftKey = typename decltype(factors.left_singular_vectors)::key_type;
     using RightKey = typename decltype(factors.right_singular_vectors_adjoint)::key_type;
-    auto left = factors.left_singular_vectors.block(LeftKey{{bond, sector}});
-    auto right = factors.right_singular_vectors_adjoint.block(RightKey{{sector, bond}});
+    auto left = factors.left_singular_vectors.block(LeftKey{{sector, bond}});
+    auto right = factors.right_singular_vectors_adjoint.block(RightKey{{bond, sector}});
     auto values = singular_values_in_sector(factors.singular_values, bond);
-    for (uni20::index_type column = 0; column < original.extent(0); ++column)
+    for (uni20::index_type column = 0; column < original.extent(1); ++column)
     {
-      for (uni20::index_type row = 0; row < original.extent(1); ++row)
+      for (uni20::index_type row = 0; row < original.extent(0); ++row)
       {
         double reconstructed = 0.0;
         for (std::size_t state = 0; state < values.size(); ++state)
-          reconstructed += left[static_cast<uni20::index_type>(state), row] * values[state] *
-                           right[column, static_cast<uni20::index_type>(state)];
-        EXPECT_NEAR(reconstructed, (original[column, row]), 1.0e-12);
+          reconstructed += left[row, static_cast<uni20::index_type>(state)] * values[state] *
+                           right[static_cast<uni20::index_type>(state), column];
+        EXPECT_NEAR(reconstructed, (original[row, column]), 1.0e-12);
       }
     }
   }
@@ -329,9 +329,9 @@ TEST(BlockTensorSvd, FixedChargeFactorsShiftSectorsWithoutAddingCoordinates)
   QNumSpace const bent(q1, "bent");
   BlockSpace const rows(sym, {{q0, 2}, {q1, 1}}, "rows");
   BlockSpace const columns(sym, {{q1, 2}, {q2, 1}}, "columns");
-  using Tensor = BlockTensor<double, Domain<QNumSpace, Dual<QNumSpace>, BlockSpace>, Codomain<BlockSpace>,
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<QNumSpace, Dual<QNumSpace>, BlockSpace>,
                              PackedCompleteBlockStorage<>>;
-  Tensor tensor(sym, Domain{fixed, dual(bent), rows}, Codomain{columns});
+  Tensor tensor(sym, Codomain{columns}, Domain{fixed, dual(bent), rows});
   static_assert(Tensor::order() == 4 && Tensor::key_coordinate_count() == 2 && Tensor::dense_block_order() == 2);
   ASSERT_EQ(tensor.stored_block_count(), 2);
   tensor.block(Tensor::key_type{{0, 0}})[0, 0] = 2.0;
@@ -351,16 +351,16 @@ TEST(BlockTensorSvd, FixedChargeFactorsShiftSectorsWithoutAddingCoordinates)
   {
     auto const bond = sector_coordinate(singular_value_bond(factors.singular_values), columns[sector].q);
     auto original = tensor.block(Tensor::key_type{{sector, sector}});
-    auto lhs = factors.left_singular_vectors.block(decltype(factors.left_singular_vectors)::key_type{{bond, sector}});
+    auto lhs = factors.left_singular_vectors.block(decltype(factors.left_singular_vectors)::key_type{{sector, bond}});
     auto rhs = factors.right_singular_vectors_adjoint.block(
-        decltype(factors.right_singular_vectors_adjoint)::key_type{{sector, bond}});
+        decltype(factors.right_singular_vectors_adjoint)::key_type{{bond, sector}});
     auto values = singular_values_in_sector(factors.singular_values, bond);
     for (index_type i = 0; i < original.extent(0); ++i)
       for (index_type j = 0; j < original.extent(1); ++j)
       {
         double reconstructed = 0.0;
         for (index_type k = 0; k < static_cast<index_type>(values.size()); ++k)
-          reconstructed += lhs[k, j] * values[k] * rhs[i, k];
+          reconstructed += lhs[i, k] * values[k] * rhs[k, j];
         EXPECT_NEAR(reconstructed, (original[i, j]), 1.0e-12);
       }
   }
@@ -374,9 +374,9 @@ TEST(BlockTensorSvd, AssemblesRepeatedBoundaryFragmentsAndImplicitZeros)
   BlockSpace const input_bond(symmetry, {{q0, 1}}, "input-bond");
   BlockSpace const output_bond(symmetry, {{q0, 1}}, "output-bond");
 
-  using Tensor = BlockTensor<double, Domain<LocalSpace, BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<LocalSpace, BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = Tensor::key_type;
-  Tensor tensor(symmetry, Domain{local, input_bond}, Codomain{output_bond}, {Key{{0, 0, 0}}});
+  Tensor tensor(symmetry, Codomain{output_bond}, Domain{local, input_bond}, {Key{{0, 0, 0}}});
   zero_dense_blocks(tensor);
   tensor.block(Key{{0, 0, 0}})[0, 0] = 5.0;
 
@@ -390,7 +390,7 @@ TEST(BlockTensorSvd, AssemblesRepeatedBoundaryFragmentsAndImplicitZeros)
 
   using RightKey = typename decltype(factors.right_singular_vectors_adjoint)::key_type;
   auto stored = factors.right_singular_vectors_adjoint.block(RightKey{{0, 0, 0}});
-  auto implicit_zero = factors.right_singular_vectors_adjoint.block(RightKey{{1, 0, 0}});
+  auto implicit_zero = factors.right_singular_vectors_adjoint.block(RightKey{{0, 1, 0}});
   EXPECT_NEAR(std::abs(stored[0, 0]), 1.0, 1.0e-12);
   EXPECT_NEAR((implicit_zero[0, 0]), 0.0, 1.0e-12);
 }
@@ -402,9 +402,9 @@ TEST(BlockTensorSvd, MaterializesKeptAndPairedNullPartitionsFromOneDecomposition
   BlockSpace const input(symmetry, {{q0, 2}}, "input");
   BlockSpace const output(symmetry, {{q0, 2}}, "output");
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = Matrix::key_type;
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, {Key{{0, 0}}});
+  Matrix matrix(symmetry, Codomain{output}, Domain{input}, {Key{{0, 0}}});
   zero_dense_blocks(matrix);
   matrix.block(Key{{0, 0}})[0, 0] = 2.0;
 
@@ -430,10 +430,10 @@ TEST(BlockTensorSvd, MaterializesKeptAndPairedNullPartitionsFromOneDecomposition
   {
     double image = 0.0;
     for (uni20::index_type column = 0; column < 2; ++column)
-      image += matrix.block(Key{{0, 0}})[column, row] * null_right[column, 0];
+      image += matrix.block(Key{{0, 0}})[row, column] * null_right[0, column];
     EXPECT_NEAR(image, 0.0, 1.0e-12);
   }
-  EXPECT_NEAR((null_left[0, 0] * null_left[0, 0] + null_left[0, 1] * null_left[0, 1]), 1.0, 1.0e-12);
+  EXPECT_NEAR((null_left[0, 0] * null_left[0, 0] + null_left[1, 0] * null_left[1, 0]), 1.0, 1.0e-12);
 }
 
 TEST(BlockTensorSvd, ComplexFactorsReconstructTheOriginalBlock)
@@ -444,9 +444,9 @@ TEST(BlockTensorSvd, ComplexFactorsReconstructTheOriginalBlock)
   BlockSpace const output(symmetry, {{q0, 2}}, "output");
 
   using Scalar = uni20::complex<double>;
-  using Matrix = BlockTensor<Scalar, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Matrix = BlockTensor<Scalar, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = Matrix::key_type;
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, {Key{{0, 0}}});
+  Matrix matrix(symmetry, Codomain{output}, Domain{input}, {Key{{0, 0}}});
   zero_dense_blocks(matrix);
   matrix.block(Key{{0, 0}})[0, 0] = Scalar{2.0, 1.0};
   matrix.block(Key{{0, 0}})[0, 1] = Scalar{-1.0, 0.5};
@@ -455,8 +455,8 @@ TEST(BlockTensorSvd, ComplexFactorsReconstructTheOriginalBlock)
 
   auto decomposition = block_svd(matrix);
   auto factors = materialize_svd(decomposition, select_svd_states(decomposition.spectrum()));
-  auto right_times_singular = contract<1, 0>(factors.right_singular_vectors_adjoint, factors.singular_values);
-  auto reconstructed_tensor = contract<1, 0>(right_times_singular, factors.left_singular_vectors);
+  auto singular_times_right = contract(factors.singular_values, factors.right_singular_vectors_adjoint);
+  auto reconstructed_tensor = contract(factors.left_singular_vectors, singular_times_right);
   auto reconstructed_block = reconstructed_tensor.block(Key{{0, 0}});
   using LeftKey = typename decltype(factors.left_singular_vectors)::key_type;
   using RightKey = typename decltype(factors.right_singular_vectors_adjoint)::key_type;
@@ -470,10 +470,10 @@ TEST(BlockTensorSvd, ComplexFactorsReconstructTheOriginalBlock)
     {
       Scalar reconstructed{};
       for (std::size_t state = 0; state < values.size(); ++state)
-        reconstructed += left[static_cast<uni20::index_type>(state), row] * values[state] *
-                         right[column, static_cast<uni20::index_type>(state)];
-      EXPECT_NEAR(std::abs(reconstructed - matrix.block(Key{{0, 0}})[column, row]), 0.0, 1.0e-12);
-      EXPECT_NEAR(std::abs(reconstructed_block[column, row] - matrix.block(Key{{0, 0}})[column, row]), 0.0, 1.0e-12);
+        reconstructed += left[row, static_cast<uni20::index_type>(state)] * values[state] *
+                         right[static_cast<uni20::index_type>(state), column];
+      EXPECT_NEAR(std::abs(reconstructed - matrix.block(Key{{0, 0}})[row, column]), 0.0, 1.0e-12);
+      EXPECT_NEAR(std::abs(reconstructed_block[row, column] - matrix.block(Key{{0, 0}})[row, column]), 0.0, 1.0e-12);
     }
   }
 }
@@ -485,9 +485,9 @@ TEST(BlockTensorSvd, EmptySelectionMaterializesAnEmptyBond)
   BlockSpace const input(symmetry, {{q0, 1}}, "input");
   BlockSpace const output(symmetry, {{q0, 1}}, "output");
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = Matrix::key_type;
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, {Key{{0, 0}}});
+  Matrix matrix(symmetry, Codomain{output}, Domain{input}, {Key{{0, 0}}});
   zero_dense_blocks(matrix);
   matrix.block(Key{{0, 0}})[0, 0] = 2.0;
 
@@ -510,9 +510,9 @@ TEST(BlockTensorSvd, MaterializesFullRightNullSpaceSeparately)
   BlockSpace const input(symmetry, {{q0, 3}}, "input");
   BlockSpace const output(symmetry, {{q0, 2}}, "output");
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = Matrix::key_type;
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, {Key{{0, 0}}});
+  Matrix matrix(symmetry, Codomain{output}, Domain{input}, {Key{{0, 0}}});
   zero_dense_blocks(matrix);
   matrix.block(Key{{0, 0}})[0, 0] = 1.0;
   matrix.block(Key{{0, 0}})[1, 1] = 2.0;
@@ -525,18 +525,18 @@ TEST(BlockTensorSvd, MaterializesFullRightNullSpaceSeparately)
 
   using NullKey = typename decltype(null_vectors)::key_type;
   auto vector = null_vectors.block(NullKey{{0, 0}});
-  ASSERT_EQ(vector.extent(0), 3);
-  ASSERT_EQ(vector.extent(1), 1);
+  ASSERT_EQ(vector.extent(1), 3);
+  ASSERT_EQ(vector.extent(0), 1);
   for (uni20::index_type row = 0; row < 2; ++row)
   {
     double image = 0.0;
     for (uni20::index_type column = 0; column < 3; ++column)
-      image += matrix.block(Key{{0, 0}})[column, row] * vector[column, 0];
+      image += matrix.block(Key{{0, 0}})[row, column] * vector[0, column];
     EXPECT_NEAR(image, 0.0, 1.0e-12);
   }
   double squared_norm = 0.0;
   for (uni20::index_type column = 0; column < 3; ++column)
-    squared_norm += vector[column, 0] * vector[column, 0];
+    squared_norm += vector[0, column] * vector[0, column];
   EXPECT_NEAR(squared_norm, 1.0, 1.0e-12);
 }
 
@@ -548,9 +548,9 @@ TEST(BlockTensorSvd, FullRightNullSpaceRetainsUnmatchedDomainCharge)
   BlockSpace const input(symmetry, {{q0, 1}, {q1, 2}}, "input");
   BlockSpace const output(symmetry, {{q0, 1}}, "output");
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = Matrix::key_type;
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, {Key{{0, 0}}});
+  Matrix matrix(symmetry, Codomain{output}, Domain{input}, {Key{{0, 0}}});
   zero_dense_blocks(matrix);
   matrix.block(Key{{0, 0}})[0, 0] = 2.0;
 
@@ -565,7 +565,7 @@ TEST(BlockTensorSvd, FullRightNullSpaceRetainsUnmatchedDomainCharge)
   EXPECT_EQ(null_vectors.codomain().template space<0>()[0].q, q1);
   EXPECT_EQ(null_vectors.codomain().template space<0>()[0].dim, 2);
   using NullKey = typename decltype(null_vectors)::key_type;
-  auto vectors = null_vectors.block(NullKey{{1, 0}});
+  auto vectors = null_vectors.block(NullKey{{0, 1}});
   ASSERT_EQ(vectors.extent(0), 2);
   ASSERT_EQ(vectors.extent(1), 2);
   for (uni20::index_type row = 0; row < 2; ++row)
@@ -585,9 +585,9 @@ TEST(BlockTensorSvd, FullLeftNullSpaceRetainsUnmatchedCodomainCharge)
   BlockSpace const input(symmetry, {{q0, 1}}, "input");
   BlockSpace const output(symmetry, {{q0, 1}, {q1, 2}}, "output");
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   using Key = Matrix::key_type;
-  Matrix matrix(symmetry, Domain{input}, Codomain{output}, {Key{{0, 0}}});
+  Matrix matrix(symmetry, Codomain{output}, Domain{input}, {Key{{0, 0}}});
   zero_dense_blocks(matrix);
   matrix.block(Key{{0, 0}})[0, 0] = 2.0;
 
@@ -602,14 +602,14 @@ TEST(BlockTensorSvd, FullLeftNullSpaceRetainsUnmatchedCodomainCharge)
   EXPECT_EQ(null_vectors.domain().template space<0>()[0].q, q1);
   EXPECT_EQ(null_vectors.domain().template space<0>()[0].dim, 2);
   using NullKey = typename decltype(null_vectors)::key_type;
-  auto vectors = null_vectors.block(NullKey{{0, 1}});
+  auto vectors = null_vectors.block(NullKey{{1, 0}});
   ASSERT_EQ(vectors.extent(0), 2);
   ASSERT_EQ(vectors.extent(1), 2);
   for (uni20::index_type row = 0; row < 2; ++row)
   {
     for (uni20::index_type column = 0; column < 2; ++column)
     {
-      EXPECT_DOUBLE_EQ((vectors[column, row]), row == column ? 1.0 : 0.0);
+      EXPECT_DOUBLE_EQ((vectors[row, column]), row == column ? 1.0 : 0.0);
     }
   }
 }

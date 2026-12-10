@@ -33,7 +33,7 @@ using cuda_storage = uni20::PackedCompleteBlockStorage<uni20::CudaStorage>;
 using domain_type = uni20::Domain<uni20::BlockSpace>;
 using codomain_type = uni20::Codomain<uni20::BlockSpace>;
 
-template <class Storage> using matrix_blocks = uni20::BlockTensor<double, domain_type, codomain_type, Storage>;
+template <class Storage> using matrix_blocks = uni20::BlockTensor<double, codomain_type, domain_type, Storage>;
 
 using host_matrix_blocks = matrix_blocks<host_storage>;
 using cuda_matrix_blocks = matrix_blocks<cuda_storage>;
@@ -48,7 +48,7 @@ static_assert(!uni20::ImmediateBlockTensorView<cuda_matrix_blocks>);
 template <class Storage>
 auto make_matrix_blocks(uni20::Symmetry const& symmetry, uni20::BlockSpace const& space) -> matrix_blocks<Storage>
 {
-  return matrix_blocks<Storage>(symmetry, domain_type{space}, codomain_type{space});
+  return matrix_blocks<Storage>(symmetry, codomain_type{space}, domain_type{space});
 }
 
 void set_identity(auto block, double factor)
@@ -177,16 +177,17 @@ TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsO
   using environment_storage = uni20::PackedCompleteBlockStorage<uni20::CudaStorage>;
   using center_type = uni20::tensor_network::TwoSiteCenter<double, uni20::BlockSpace, uni20::LocalSpace,
                                                            uni20::LocalSpace, uni20::BlockSpace, center_storage>;
-  using environment_type = uni20::tensor_network::MpoEnvironment<double, uni20::BlockSpace, uni20::LocalSpace,
-                                                                 uni20::BlockSpace, environment_storage>;
+  using environment_type =
+      uni20::tensor_network::MpoEnvironment<double, uni20::BlockSpace, uni20::Dual<uni20::LocalSpace>,
+                                            uni20::BlockSpace, environment_storage>;
   using mpo_type = uni20::tensor_network::MpoSite<double, uni20::LocalSpace, uni20::LocalSpace, uni20::LocalSpace,
                                                   uni20::LocalSpace, uni20::PackedSparseBlockStorage<>>;
   using host_center_type =
       uni20::tensor_network::TwoSiteCenter<double, uni20::BlockSpace, uni20::LocalSpace, uni20::LocalSpace,
                                            uni20::BlockSpace, uni20::PackedCompleteBlockStorage<>>;
   using host_environment_type =
-      uni20::tensor_network::MpoEnvironment<double, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace,
-                                            uni20::PackedCompleteBlockStorage<>>;
+      uni20::tensor_network::MpoEnvironment<double, uni20::BlockSpace, uni20::Dual<uni20::LocalSpace>,
+                                            uni20::BlockSpace, uni20::PackedCompleteBlockStorage<>>;
 
   uni20::Symmetry const symmetry{"N:U(1)"};
   auto const q0 = uni20::QNum::identity(symmetry);
@@ -198,16 +199,18 @@ TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsO
   uni20::LocalSpace const middle_auxiliary(symmetry, {q0}, "middle-auxiliary");
   uni20::LocalSpace const right_auxiliary(symmetry, {q0}, "right-auxiliary");
 
-  host_center_type host_initial(symmetry, uni20::Domain{left_bond, left_physical, right_physical},
-                                uni20::Codomain{right_bond});
+  host_center_type host_initial(symmetry, uni20::Codomain{left_bond, left_physical, right_physical},
+                                uni20::Domain{right_bond});
   auto host_initial_block = host_initial.block_by_ordinal(0);
   host_initial_block[0, 0] = 1.0;
   host_initial_block[1, 0] = 1.0;
   host_initial_block[0, 1] = 1.0;
   host_initial_block[1, 1] = 1.0;
 
-  host_environment_type host_left(symmetry, uni20::Domain{left_bond, left_auxiliary}, uni20::Codomain{left_bond});
-  host_environment_type host_right(symmetry, uni20::Domain{right_bond, right_auxiliary}, uni20::Codomain{right_bond});
+  host_environment_type host_left(symmetry, uni20::Codomain{left_bond, uni20::dual(left_auxiliary)},
+                                  uni20::Domain{left_bond});
+  host_environment_type host_right(symmetry, uni20::Codomain{right_bond, uni20::dual(right_auxiliary)},
+                                   uni20::Domain{right_bond});
   auto host_left_block = host_left.block_by_ordinal(0);
   host_left_block[0, 0] = 1.0;
   host_left_block[1, 0] = 0.0;
@@ -221,16 +224,16 @@ TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsO
 
   using mpo_key = typename mpo_type::key_type;
   mpo_key const key{{0, 0, 0, 0}};
-  mpo_type first_mpo(symmetry, uni20::Domain{left_auxiliary, left_physical},
-                     uni20::Codomain{middle_auxiliary, left_physical}, {key});
-  mpo_type second_mpo(symmetry, uni20::Domain{middle_auxiliary, right_physical},
-                      uni20::Codomain{right_auxiliary, right_physical}, {key});
+  mpo_type first_mpo(symmetry, uni20::Codomain{left_auxiliary, left_physical},
+                     uni20::Domain{left_physical, middle_auxiliary}, {key});
+  mpo_type second_mpo(symmetry, uni20::Codomain{middle_auxiliary, right_physical},
+                      uni20::Domain{right_physical, right_auxiliary}, {key});
   first_mpo.block(key)[] = 1.0;
   second_mpo.block(key)[] = 1.0;
 
-  center_type initial(symmetry, host_initial.domain(), host_initial.codomain());
-  environment_type left_environment(symmetry, host_left.domain(), host_left.codomain());
-  environment_type right_environment(symmetry, host_right.domain(), host_right.codomain());
+  center_type initial(symmetry, host_initial.codomain(), host_initial.domain());
+  environment_type left_environment(symmetry, host_left.codomain(), host_left.domain());
+  environment_type right_environment(symmetry, host_right.codomain(), host_right.domain());
   copy_blocks(initial, host_initial);
   copy_blocks(left_environment, host_left);
   copy_blocks(right_environment, host_right);
@@ -245,7 +248,7 @@ TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsO
   EXPECT_NEAR(ops.norm(result.vector), 1.0, 1.0e-12);
   EXPECT_EQ(result.vector.storage().buffer().device().ordinal(), 0);
 
-  host_center_type host_result(symmetry, host_initial.domain(), host_initial.codomain());
+  host_center_type host_result(symmetry, host_initial.codomain(), host_initial.domain());
   copy_blocks(host_result, result.vector);
   auto result_block = host_result.block_by_ordinal(0);
   EXPECT_NEAR(std::abs(result_block[0, 0]), 1.0, 1.0e-12);
@@ -264,25 +267,25 @@ TEST_F(CudaRabcContractionTest, WideBlockSvdRetainsFactorsOnCudaAndReconstructsT
 
   using device_storage = uni20::PackedCompleteBlockStorage<uni20::CudaStorage>;
   using device_matrix =
-      uni20::BlockTensor<double, uni20::Domain<uni20::BlockSpace>, uni20::Codomain<uni20::BlockSpace>, device_storage>;
-  using host_matrix = uni20::BlockTensor<double, uni20::Domain<uni20::BlockSpace>, uni20::Codomain<uni20::BlockSpace>,
+      uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>, uni20::Domain<uni20::BlockSpace>, device_storage>;
+  using host_matrix = uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>, uni20::Domain<uni20::BlockSpace>,
                                          uni20::PackedCompleteBlockStorage<>>;
 
   uni20::Symmetry const symmetry{"N:U(1)"};
   auto const q0 = uni20::QNum::identity(symmetry);
   uni20::BlockSpace const domain_space(symmetry, {{q0, 3}}, "domain");
   uni20::BlockSpace const codomain_space(symmetry, {{q0, 2}}, "codomain");
-  host_matrix host(symmetry, uni20::Domain{domain_space}, uni20::Codomain{codomain_space});
+  host_matrix host(symmetry, uni20::Codomain{codomain_space}, uni20::Domain{domain_space});
   auto host_block = host.block_by_ordinal(0);
   host_block[0, 0] = 1.0;
-  host_block[1, 0] = 2.0;
-  host_block[2, 0] = -1.0;
-  host_block[0, 1] = 3.0;
+  host_block[0, 1] = 2.0;
+  host_block[0, 2] = -1.0;
+  host_block[1, 0] = 3.0;
   host_block[1, 1] = 0.5;
-  host_block[2, 1] = 4.0;
+  host_block[1, 2] = 4.0;
 
   auto& context = runtime.device_resources(operand_device);
-  device_matrix device(symmetry, uni20::Domain{domain_space}, uni20::Codomain{codomain_space}, context);
+  device_matrix device(symmetry, uni20::Codomain{codomain_space}, uni20::Domain{domain_space}, context);
   uni20::copy(device.block_by_ordinal(0), host_block);
   auto decomposition = uni20::block_svd(device);
   EXPECT_EQ(&decomposition.allocation_context(), &context);
@@ -316,7 +319,7 @@ TEST_F(CudaRabcContractionTest, WideBlockSvdRetainsFactorsOnCudaAndReconstructsT
       double reconstructed = 0.0;
       for (uni20::index_type inner = 0; inner < 2; ++inner)
         reconstructed += left[row, inner] * values[inner] * right[inner, column];
-      EXPECT_NEAR(reconstructed, (host_block[column, row]), 1.0e-12);
+      EXPECT_NEAR(reconstructed, (host_block[row, column]), 1.0e-12);
     }
   }
 }
@@ -331,7 +334,7 @@ TEST_F(CudaRabcContractionTest, EmptyMappedBlockSvdRetainsCudaAllocationContext)
   auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const domain_space(symmetry, {{q0, 1}}, "domain");
   uni20::BlockSpace const codomain_space(symmetry, {{q1, 1}}, "codomain");
-  cuda_matrix_blocks empty(symmetry, domain_type{domain_space}, codomain_type{codomain_space},
+  cuda_matrix_blocks empty(symmetry, codomain_type{codomain_space}, domain_type{domain_space},
                            runtime.device_resources(0));
   ASSERT_EQ(empty.stored_block_count(), 0U);
 
@@ -356,8 +359,8 @@ TEST_F(CudaRabcContractionTest, DefaultContractionPreservesCudaAllocationContext
   auto const q0 = uni20::QNum::identity(symmetry);
   uni20::BlockSpace const space(symmetry, {{q0, 1}}, "space");
   auto& context = runtime.device_resources(operand_device);
-  matrix_type left(symmetry, domain_type{space}, codomain_type{space}, context);
-  matrix_type right(symmetry, domain_type{space}, codomain_type{space}, context);
+  matrix_type left(symmetry, codomain_type{space}, domain_type{space}, context);
+  matrix_type right(symmetry, codomain_type{space}, domain_type{space}, context);
   uni20::ColumnMajorTensor<double, 2> host_left(1, 1);
   uni20::ColumnMajorTensor<double, 2> host_right(1, 1);
   host_left[0, 0] = 2.0;
@@ -396,7 +399,7 @@ TEST_F(CudaRabcContractionTest, SparseMaterializationPreservesCudaAllocationCont
   auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const space(symmetry, {{q0, 1}, {q1, 1}}, "space");
   auto& context = runtime.device_resources(operand_device);
-  sparse_matrix input(symmetry, domain_type{space}, codomain_type{space}, {key_type{{0, 0}}}, context);
+  sparse_matrix input(symmetry, codomain_type{space}, domain_type{space}, {key_type{{0, 0}}}, context);
 
   auto widened = uni20::tensor_network::detail::materialize_local_block_tensor<sparse_storage, true>(input);
   EXPECT_EQ(widened.stored_block_count(), 2U);
@@ -435,12 +438,12 @@ TEST_F(CudaRabcContractionTest, TwoSiteDmrgStepKeepsStateAndEnvironmentsOnCuda)
   uni20::BlockSpace const right_bond(symmetry, {{q1, 1}}, "right-boundary");
   uni20::LocalSpace const physical(symmetry, {q0, q1}, "physical");
   uni20::LocalSpace const left_auxiliary(symmetry, {q0}, "left-mpo");
-  uni20::LocalSpace const middle_auxiliary(symmetry, {q0, qminus1, q1}, "middle-mpo");
+  uni20::LocalSpace const middle_auxiliary(symmetry, {q0, q1, qminus1}, "middle-mpo");
   uni20::LocalSpace const right_auxiliary(symmetry, {q0}, "right-mpo");
 
-  host_site_type host_first_site(symmetry, uni20::Domain{left_bond, physical}, uni20::Codomain{middle_bond},
+  host_site_type host_first_site(symmetry, uni20::Codomain{left_bond, physical}, uni20::Domain{middle_bond},
                                  {site_key{{0, 0, 0}}});
-  host_site_type host_second_site(symmetry, uni20::Domain{middle_bond, physical}, uni20::Codomain{right_bond},
+  host_site_type host_second_site(symmetry, uni20::Codomain{middle_bond, physical}, uni20::Domain{right_bond},
                                   {site_key{{0, 1, 0}}, site_key{{1, 0, 0}}});
   host_first_site.block_by_ordinal(0)[0, 0] = 1.0;
   host_second_site.block_by_ordinal(0)[0, 0] = 1.0;
@@ -454,21 +457,21 @@ TEST_F(CudaRabcContractionTest, TwoSiteDmrgStepKeepsStateAndEnvironmentsOnCuda)
   sites.push_back(std::move(second_site));
   mps_type mps(std::move(sites));
 
-  mpo_site_type first_mpo(symmetry, uni20::Domain{left_auxiliary, physical},
-                          uni20::Codomain{middle_auxiliary, physical},
-                          {mpo_key{{0, 0, 0, 0}}, mpo_key{{0, 0, 1, 1}}, mpo_key{{0, 1, 0, 1}}, mpo_key{{0, 1, 2, 0}}});
+  mpo_site_type first_mpo(symmetry, uni20::Codomain{left_auxiliary, physical},
+                          uni20::Domain{physical, middle_auxiliary},
+                          {mpo_key{{0, 0, 0, 0}}, mpo_key{{0, 1, 0, 1}}, mpo_key{{0, 1, 1, 0}}, mpo_key{{0, 0, 1, 2}}});
   first_mpo.block(mpo_key{{0, 0, 0, 0}})[] = 0.5;
-  first_mpo.block(mpo_key{{0, 1, 0, 1}})[] = -0.5;
-  first_mpo.block(mpo_key{{0, 0, 1, 1}})[] = 0.5;
-  first_mpo.block(mpo_key{{0, 1, 2, 0}})[] = 0.5;
+  first_mpo.block(mpo_key{{0, 1, 1, 0}})[] = -0.5;
+  first_mpo.block(mpo_key{{0, 1, 0, 1}})[] = 0.5;
+  first_mpo.block(mpo_key{{0, 0, 1, 2}})[] = 0.5;
 
   mpo_site_type second_mpo(
-      symmetry, uni20::Domain{middle_auxiliary, physical}, uni20::Codomain{right_auxiliary, physical},
-      {mpo_key{{0, 0, 0, 0}}, mpo_key{{0, 1, 0, 1}}, mpo_key{{1, 1, 0, 0}}, mpo_key{{2, 0, 0, 1}}});
+      symmetry, uni20::Codomain{middle_auxiliary, physical}, uni20::Domain{physical, right_auxiliary},
+      {mpo_key{{0, 0, 0, 0}}, mpo_key{{0, 1, 1, 0}}, mpo_key{{1, 0, 1, 0}}, mpo_key{{2, 1, 0, 0}}});
   second_mpo.block(mpo_key{{0, 0, 0, 0}})[] = 0.5;
-  second_mpo.block(mpo_key{{0, 1, 0, 1}})[] = -0.5;
-  second_mpo.block(mpo_key{{1, 1, 0, 0}})[] = 1.0;
-  second_mpo.block(mpo_key{{2, 0, 0, 1}})[] = 1.0;
+  second_mpo.block(mpo_key{{0, 1, 1, 0}})[] = -0.5;
+  second_mpo.block(mpo_key{{1, 0, 1, 0}})[] = 1.0;
+  second_mpo.block(mpo_key{{2, 1, 0, 0}})[] = 1.0;
   mpo_type mpo(std::vector<mpo_site_type>{std::move(first_mpo), std::move(second_mpo)});
 
   uni20::tensor_network::MpoEnvironmentCache<mps_type, mpo_type, environment_storage> cache(mps, mpo, 0, 0);
@@ -524,7 +527,7 @@ TEST_F(CudaRabcContractionTest, DirectionalDmrgSweepsKeepMpsAndEnvironmentBlocks
                          uni20::LocalSpace(symmetry, {q0}, "a2"), uni20::LocalSpace(symmetry, {q0}, "a3")};
 
   auto make_host_site = [&](std::size_t site, double value) {
-    host_site_type result(symmetry, uni20::Domain{bonds[site], physical}, uni20::Codomain{bonds[site + 1]},
+    host_site_type result(symmetry, uni20::Codomain{bonds[site], physical}, uni20::Domain{bonds[site + 1]},
                           {site_key{{0, 0, 0}}});
     result.block_by_ordinal(0)[0, 0] = value;
     return result;
@@ -536,7 +539,7 @@ TEST_F(CudaRabcContractionTest, DirectionalDmrgSweepsKeepMpsAndEnvironmentBlocks
   {
     auto host_site = make_host_site(site, static_cast<double>(site + 2));
     std::vector<typename site_type::key_type> keys(host_site.stored_keys().begin(), host_site.stored_keys().end());
-    site_type device_site(symmetry, host_site.domain(), host_site.codomain(), std::move(keys), context);
+    site_type device_site(symmetry, host_site.codomain(), host_site.domain(), std::move(keys), context);
     copy_blocks(device_site, host_site);
     sites.push_back(std::move(device_site));
   }
@@ -546,8 +549,8 @@ TEST_F(CudaRabcContractionTest, DirectionalDmrgSweepsKeepMpsAndEnvironmentBlocks
   mpo_sites.reserve(3);
   for (std::size_t site = 0; site < 3; ++site)
   {
-    mpo_site_type mpo_site(symmetry, uni20::Domain{auxiliaries[site], physical},
-                           uni20::Codomain{auxiliaries[site + 1], physical}, {mpo_key{{0, 0, 0, 0}}});
+    mpo_site_type mpo_site(symmetry, uni20::Codomain{auxiliaries[site], physical},
+                           uni20::Domain{physical, auxiliaries[site + 1]}, {mpo_key{{0, 0, 0, 0}}});
     mpo_site.block_by_ordinal(0)[] = 1.0;
     mpo_sites.push_back(std::move(mpo_site));
   }
@@ -578,8 +581,8 @@ TEST_F(CudaRabcContractionTest, DirectionalDmrgSweepsKeepMpsAndEnvironmentBlocks
     expect_cuda_blocks_on_device(cache.left_environment(bond), operand_device);
     expect_cuda_blocks_on_device(cache.right_environment(bond), operand_device);
   }
-  EXPECT_EQ(mps.site(0).codomain().template space<0>().label(), "b1");
-  EXPECT_EQ(mps.site(1).codomain().template space<0>().label(), "b2");
+  EXPECT_EQ(mps.site(0).domain().template space<0>().label(), "b1");
+  EXPECT_EQ(mps.site(1).domain().template space<0>().label(), "b2");
 }
 
 } // namespace

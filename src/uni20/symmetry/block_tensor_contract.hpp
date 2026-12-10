@@ -36,8 +36,6 @@ namespace detail
 template <class LeftTensor, class RightTensor>
 concept PairwiseContractionSources =
     BlockTensorView<LeftTensor> && BlockTensorView<RightTensor> &&
-    (std::remove_cvref_t<LeftTensor>::codomain_type::size() > 0) &&
-    (std::remove_cvref_t<RightTensor>::domain_type::size() > 0) &&
     requires(block_tensor_value_t<LeftTensor> lhs, block_tensor_value_t<RightTensor> rhs) { lhs* rhs; } &&
     Scalar<std::remove_cvref_t<decltype(std::declval<block_tensor_value_t<LeftTensor>>() *
                                         std::declval<block_tensor_value_t<RightTensor>>())>>;
@@ -72,23 +70,23 @@ concept LocalContractionSource =
 
 template <std::size_t ContractedCount = 1, class LeftTensor, class RightTensor>
   requires PairwiseContractionSources<LeftTensor, RightTensor>
-auto make_pairwise_contraction_domain(LeftTensor const& left, RightTensor const& right)
+auto make_pairwise_contraction_codomain(LeftTensor const& left, RightTensor const& right)
 {
   using right_type = std::remove_cvref_t<RightTensor>;
-  constexpr std::size_t right_domain_size = right_type::domain_type::size();
-  return domain_from_tuple(
-      std::tuple_cat(left.domain().spaces(),
-                     tuple_slice<ContractedCount, right_domain_size - ContractedCount>(right.domain().spaces())));
+  constexpr std::size_t right_codomain_size = right_type::codomain_type::size();
+  return codomain_from_tuple(
+      std::tuple_cat(left.codomain().spaces(),
+                     tuple_slice<ContractedCount, right_codomain_size - ContractedCount>(right.codomain().spaces())));
 }
 
 template <std::size_t ContractedCount = 1, class LeftTensor, class RightTensor>
   requires PairwiseContractionSources<LeftTensor, RightTensor>
-auto make_pairwise_contraction_codomain(LeftTensor const& left, RightTensor const& right)
+auto make_pairwise_contraction_domain(LeftTensor const& left, RightTensor const& right)
 {
   using left_type = std::remove_cvref_t<LeftTensor>;
-  constexpr std::size_t left_codomain_size = left_type::codomain_type::size();
-  return codomain_from_tuple(std::tuple_cat(
-      tuple_slice<0, left_codomain_size - ContractedCount>(left.codomain().spaces()), right.codomain().spaces()));
+  constexpr std::size_t left_domain_size = left_type::domain_type::size();
+  return domain_from_tuple(std::tuple_cat(tuple_slice<0, left_domain_size - ContractedCount>(left.domain().spaces()),
+                                          right.domain().spaces()));
 }
 
 template <class Boundary, std::size_t First, std::size_t... Axis>
@@ -116,10 +114,10 @@ consteval auto pairwise_contracted_space_types_match(std::index_sequence<Axis...
 
 template <class Left, class Right, std::size_t Count = 1>
 concept AdjacentContractionSources =
-    PairwiseContractionSources<Left, Right> && Count > 0 &&
-    Count <= block_tensor_codomain_t<Left>::size() && Count <= block_tensor_domain_t<Right>::size() &&
-    pairwise_contracted_space_types_match<block_tensor_codomain_t<Left>, block_tensor_domain_t<Right>,
-                                          block_tensor_codomain_t<Left>::size() - Count>(
+    PairwiseContractionSources<Left, Right> && Count <= block_tensor_domain_t<Left>::size() &&
+    Count <= block_tensor_codomain_t<Right>::size() &&
+    pairwise_contracted_space_types_match<block_tensor_domain_t<Left>, block_tensor_codomain_t<Right>,
+                                          block_tensor_domain_t<Left>::size() - Count>(
         std::make_index_sequence<Count>{});
 
 template <class LeftTensor, class RightTensor, std::size_t ContractedCount = 1>
@@ -129,34 +127,34 @@ struct PairwiseContractionTraits
     using left_type = std::remove_cvref_t<LeftTensor>;
     using right_type = std::remove_cvref_t<RightTensor>;
     static constexpr std::size_t contracted_count = ContractedCount;
-    static constexpr std::size_t left_codomain_size = left_type::codomain_type::size();
-    static constexpr std::size_t right_domain_size = right_type::domain_type::size();
+    static constexpr std::size_t left_domain_size = left_type::domain_type::size();
+    static constexpr std::size_t right_codomain_size = right_type::codomain_type::size();
     static constexpr std::size_t contracted_key_count =
-        boundary_key_coordinate_count<typename left_type::codomain_type, left_codomain_size - contracted_count>(
+        boundary_key_coordinate_count<typename left_type::domain_type, left_domain_size - contracted_count>(
             std::make_index_sequence<contracted_count>{});
     static constexpr std::size_t contracted_dense_count =
-        boundary_dense_axis_count<typename left_type::codomain_type, left_codomain_size - contracted_count>(
+        boundary_dense_axis_count<typename left_type::domain_type, left_domain_size - contracted_count>(
             std::make_index_sequence<contracted_count>{});
     static constexpr bool contracted_has_key = contracted_key_count != 0;
     static constexpr bool contracted_has_dense_axis = contracted_dense_count != 0;
-    static constexpr std::size_t left_domain_key_count =
-        BoundaryBlockShape<typename left_type::domain_type>::key_coordinate_count;
     static constexpr std::size_t left_codomain_key_count =
         BoundaryBlockShape<typename left_type::codomain_type>::key_coordinate_count;
-    static constexpr std::size_t right_domain_key_count =
-        BoundaryBlockShape<typename right_type::domain_type>::key_coordinate_count;
+    static constexpr std::size_t left_domain_key_count =
+        BoundaryBlockShape<typename left_type::domain_type>::key_coordinate_count;
     static constexpr std::size_t right_codomain_key_count =
         BoundaryBlockShape<typename right_type::codomain_type>::key_coordinate_count;
+    static constexpr std::size_t right_domain_key_count =
+        BoundaryBlockShape<typename right_type::domain_type>::key_coordinate_count;
     static constexpr std::size_t result_key_count =
         left_type::key_coordinate_count() + right_type::key_coordinate_count() - 2 * contracted_key_count;
     using result_key_type = BlockKey<result_key_count>;
-    using domain_type = decltype(make_pairwise_contraction_domain<contracted_count>(std::declval<left_type const&>(),
-                                                                                    std::declval<right_type const&>()));
     using codomain_type = decltype(make_pairwise_contraction_codomain<contracted_count>(
         std::declval<left_type const&>(), std::declval<right_type const&>()));
+    using domain_type = decltype(make_pairwise_contraction_domain<contracted_count>(std::declval<left_type const&>(),
+                                                                                    std::declval<right_type const&>()));
 
-    static_assert(BoundaryBlockShape<domain_type>::key_coordinate_count +
-                      BoundaryBlockShape<codomain_type>::key_coordinate_count ==
+    static_assert(BoundaryBlockShape<codomain_type>::key_coordinate_count +
+                      BoundaryBlockShape<domain_type>::key_coordinate_count ==
                   result_key_count);
 };
 
@@ -168,8 +166,8 @@ struct PairwiseContractionOutputTraits
     using value_type = pairwise_contraction_value_t<LeftTensor, RightTensor>;
     static constexpr std::size_t key_count = contraction_traits::result_key_count;
     static constexpr std::size_t dense_order =
-        BoundaryBlockShape<typename contraction_traits::domain_type>::dense_block_order +
-        BoundaryBlockShape<typename contraction_traits::codomain_type>::dense_block_order;
+        BoundaryBlockShape<typename contraction_traits::codomain_type>::dense_block_order +
+        BoundaryBlockShape<typename contraction_traits::domain_type>::dense_block_order;
     using storage_type = typename OutputStorage::template storage_t<value_type, key_count, dense_order>;
     using block_type = typename storage_type::mutable_block_type;
 };
@@ -210,11 +208,11 @@ auto make_pairwise_result_key(LeftKey const& left_key, RightKey const& right_key
     for (std::size_t axis = first; axis < last; ++axis)
       coordinates[output++] = key.coordinate(axis);
   };
-  append(left_key, 0, Traits::left_domain_key_count);
-  append(right_key, Traits::contracted_key_count, Traits::right_domain_key_count);
-  append(left_key, Traits::left_domain_key_count,
+  append(left_key, 0, Traits::left_codomain_key_count);
+  append(right_key, Traits::contracted_key_count, Traits::right_codomain_key_count);
+  append(left_key, Traits::left_codomain_key_count,
          Traits::left_type::key_coordinate_count() - Traits::contracted_key_count);
-  append(right_key, Traits::right_domain_key_count, Traits::right_type::key_coordinate_count());
+  append(right_key, Traits::right_codomain_key_count, Traits::right_type::key_coordinate_count());
   return typename Traits::result_key_type{coordinates};
 }
 
@@ -256,26 +254,26 @@ auto pairwise_contraction_result_keys(std::span<PairwiseContractionWorkItem<Trai
   return result_keys;
 }
 
-template <class Result, class Prototype, class DomainType, class CodomainType, class Key>
-auto make_pairwise_contraction_result(Prototype const& prototype, Symmetry symmetry, DomainType domain,
-                                      CodomainType codomain, std::vector<Key> result_keys) -> Result
+template <class Result, class Prototype, class CodomainType, class DomainType, class Key>
+auto make_pairwise_contraction_result(Prototype const& prototype, Symmetry symmetry, CodomainType codomain,
+                                      DomainType domain, std::vector<Key> result_keys) -> Result
 {
   if constexpr (CompleteBlockStorage<typename Result::storage_policy>)
   {
-    if constexpr (requires { Result(uninitialized, symmetry, domain, codomain, prototype.allocation_context()); })
-      return Result(uninitialized, symmetry, std::move(domain), std::move(codomain), prototype.allocation_context());
+    if constexpr (requires { Result(uninitialized, symmetry, codomain, domain, prototype.allocation_context()); })
+      return Result(uninitialized, symmetry, std::move(codomain), std::move(domain), prototype.allocation_context());
     else
-      return Result(uninitialized, symmetry, std::move(domain), std::move(codomain));
+      return Result(uninitialized, symmetry, std::move(codomain), std::move(domain));
   }
   else
   {
     if constexpr (requires {
-                    Result(uninitialized, symmetry, domain, codomain, result_keys, prototype.allocation_context());
+                    Result(uninitialized, symmetry, codomain, domain, result_keys, prototype.allocation_context());
                   })
-      return Result(uninitialized, symmetry, std::move(domain), std::move(codomain), std::move(result_keys),
+      return Result(uninitialized, symmetry, std::move(codomain), std::move(domain), std::move(result_keys),
                     prototype.allocation_context());
     else
-      return Result(uninitialized, symmetry, std::move(domain), std::move(codomain), std::move(result_keys));
+      return Result(uninitialized, symmetry, std::move(codomain), std::move(domain), std::move(result_keys));
   }
 }
 
@@ -333,18 +331,18 @@ auto bind_pairwise_contraction_worklist(LeftTensor const& left, RightTensor cons
 
 template <class Traits> consteval auto make_pairwise_output_dense_permutation()
 {
-  constexpr std::size_t left_domain_count =
-      BoundaryBlockShape<typename Traits::left_type::domain_type>::dense_block_order;
   constexpr std::size_t left_codomain_count =
       BoundaryBlockShape<typename Traits::left_type::codomain_type>::dense_block_order;
-  constexpr std::size_t right_domain_count =
-      BoundaryBlockShape<typename Traits::right_type::domain_type>::dense_block_order;
+  constexpr std::size_t left_domain_count =
+      BoundaryBlockShape<typename Traits::left_type::domain_type>::dense_block_order;
   constexpr std::size_t right_codomain_count =
       BoundaryBlockShape<typename Traits::right_type::codomain_type>::dense_block_order;
-  constexpr std::size_t left_codomain_external = left_codomain_count - Traits::contracted_dense_count;
-  constexpr std::size_t right_domain_external = right_domain_count - Traits::contracted_dense_count;
+  constexpr std::size_t right_domain_count =
+      BoundaryBlockShape<typename Traits::right_type::domain_type>::dense_block_order;
+  constexpr std::size_t left_domain_external = left_domain_count - Traits::contracted_dense_count;
+  constexpr std::size_t right_codomain_external = right_codomain_count - Traits::contracted_dense_count;
   constexpr std::size_t result_count =
-      left_domain_count + right_domain_external + left_codomain_external + right_codomain_count;
+      left_codomain_count + right_codomain_external + left_domain_external + right_domain_count;
 
   std::array<std::size_t, result_count> permutation{};
   std::size_t output = 0;
@@ -352,10 +350,11 @@ template <class Traits> consteval auto make_pairwise_output_dense_permutation()
     for (std::size_t axis = first; axis < last; ++axis)
       permutation[output++] = axis;
   };
-  append(0, left_domain_count);
-  append(left_domain_count + right_domain_external, left_domain_count + right_domain_external + left_codomain_external);
-  append(left_domain_count, left_domain_count + right_domain_external);
-  append(left_domain_count + right_domain_external + left_codomain_external, result_count);
+  append(0, left_codomain_count);
+  append(left_codomain_count + right_codomain_external,
+         left_codomain_count + right_codomain_external + left_domain_external);
+  append(left_codomain_count, left_codomain_count + right_codomain_external);
+  append(left_codomain_count + right_codomain_external + left_domain_external, result_count);
   if (output != result_count) throw "invalid pairwise contraction output permutation";
   return permutation;
 }
@@ -364,8 +363,8 @@ template <class Traits> consteval auto is_async_matrix_product_geometry() -> boo
 {
   if constexpr (!Traits::contracted_has_dense_axis || Traits::left_type::dense_block_order() != 2 ||
                 Traits::right_type::dense_block_order() != 2 ||
-                BoundaryBlockShape<typename Traits::domain_type>::dense_block_order +
-                        BoundaryBlockShape<typename Traits::codomain_type>::dense_block_order !=
+                BoundaryBlockShape<typename Traits::codomain_type>::dense_block_order +
+                        BoundaryBlockShape<typename Traits::domain_type>::dense_block_order !=
                     2)
   {
     return false;
@@ -401,10 +400,10 @@ concept CompatibleFixedPairwiseContractionOutput =
                  pairwise_contraction_value_t<LeftTensor, RightTensor>> &&
     std::same_as<typename std::remove_cvref_t<OutputTensor>::key_type,
                  typename PairwiseContractionTraits<LeftTensor, RightTensor, ContractedCount>::result_key_type> &&
-    std::same_as<typename std::remove_cvref_t<OutputTensor>::domain_type,
-                 typename PairwiseContractionTraits<LeftTensor, RightTensor, ContractedCount>::domain_type> &&
     std::same_as<typename std::remove_cvref_t<OutputTensor>::codomain_type,
-                 typename PairwiseContractionTraits<LeftTensor, RightTensor, ContractedCount>::codomain_type>;
+                 typename PairwiseContractionTraits<LeftTensor, RightTensor, ContractedCount>::codomain_type> &&
+    std::same_as<typename std::remove_cvref_t<OutputTensor>::domain_type,
+                 typename PairwiseContractionTraits<LeftTensor, RightTensor, ContractedCount>::domain_type>;
 
 template <class OutputTensor, class LeftTensor, class RightTensor, std::size_t ContractedCount = 1>
 concept LocalFixedPairwiseContractionOutput =
@@ -435,8 +434,8 @@ template <class Traits, class LeftTensor, class RightTensor, std::size_t... Axis
 auto pairwise_contracted_spaces_equal(LeftTensor const& left, RightTensor const& right,
                                       std::index_sequence<Axis...>) -> bool
 {
-  return ((left.codomain().template space<Traits::left_codomain_size - Traits::contracted_count + Axis>() ==
-           right.domain().template space<Axis>()) &&
+  return ((left.domain().template space<Traits::left_domain_size - Traits::contracted_count + Axis>() ==
+           right.codomain().template space<Axis>()) &&
           ...);
 }
 
@@ -469,8 +468,8 @@ void validate_fixed_pairwise_contraction_output(OutputTensor const& output, Left
     throw std::invalid_argument("fixed BlockTensor contraction output must not be an input tensor");
   }
   if (output.symmetry() != left.symmetry() ||
-      output.domain() != make_pairwise_contraction_domain<Traits::contracted_count>(left, right) ||
-      output.codomain() != make_pairwise_contraction_codomain<Traits::contracted_count>(left, right))
+      output.codomain() != make_pairwise_contraction_codomain<Traits::contracted_count>(left, right) ||
+      output.domain() != make_pairwise_contraction_domain<Traits::contracted_count>(left, right))
   {
     throw std::invalid_argument("fixed BlockTensor contraction output has incompatible symmetry or boundaries");
   }
@@ -573,8 +572,8 @@ void zero_unbound_pairwise_output_blocks(OutputTensor& output, Bindings const& b
 } // namespace detail
 
 /// \brief Contract an adjacent group of BlockTensor boundary factors.
-/// \details Contracts the last `ContractedCount` codomain factors of \p left
-///          with the first `ContractedCount` domain factors of \p right in
+/// \details Contracts the last `ContractedCount` domain factors of \p left
+///          with the first `ContractedCount` codomain factors of \p right in
 ///          planar order. Every paired space must be exactly equal. Sparse
 ///          worklist generation matches all contracted block coordinates, and
 ///          the dense leaf contraction lowers every contracted degeneracy axis
@@ -584,8 +583,8 @@ void zero_unbound_pairwise_output_blocks(OutputTensor& output, Bindings const& b
 ///                       complete policy also stores legal zero result blocks.
 /// \tparam LeftTensor Left BlockTensor-like operand.
 /// \tparam RightTensor Right BlockTensor-like operand.
-/// \param left Operand contributing the contracted codomain suffix.
-/// \param right Operand contributing the contracted domain prefix.
+/// \param left Operand contributing the contracted domain suffix.
+/// \param right Operand contributing the contracted codomain prefix.
 /// \param requested Optional operation precision; otherwise use logical input defaults.
 /// \return Tensor over all uncontracted factors.
 /// \throws std::invalid_argument If symmetries or any paired space values differ.
@@ -608,12 +607,12 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
 
   auto const worklist = detail::make_pairwise_contraction_worklist<traits>(left, right);
   auto result_keys = detail::pairwise_contraction_result_keys<traits>(worklist);
-  auto result_domain = detail::make_pairwise_contraction_domain<ContractedCount>(left, right);
   auto result_codomain = detail::make_pairwise_contraction_codomain<ContractedCount>(left, right);
+  auto result_domain = detail::make_pairwise_contraction_domain<ContractedCount>(left, right);
   using result_type =
-      BlockTensor<value_type, typename traits::domain_type, typename traits::codomain_type, selected_output_storage>;
-  auto result = detail::make_pairwise_contraction_result<result_type>(
-      left, left.symmetry(), std::move(result_domain), std::move(result_codomain), std::move(result_keys));
+      BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type, selected_output_storage>;
+  auto result = detail::make_pairwise_contraction_result<result_type>(left, left.symmetry(), std::move(result_codomain),
+                                                                      std::move(result_domain), std::move(result_keys));
   auto bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, result, worklist);
   if constexpr (CompleteBlockStorage<selected_output_storage>)
     detail::zero_unbound_pairwise_output_blocks(result, bindings, p);
@@ -627,8 +626,8 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
 ///          worklist-produced key. Additional stored blocks become zero.
 /// \tparam ContractedCount Number of adjacent factor pairs to contract.
 /// \param output Existing fixed-structure result tensor.
-/// \param left Operand contributing the contracted codomain suffix.
-/// \param right Operand contributing the contracted domain prefix.
+/// \param left Operand contributing the contracted domain suffix.
+/// \param right Operand contributing the contracted codomain prefix.
 /// \param requested Optional operation precision; otherwise use logical input defaults.
 /// \pre Output numerical storage does not overlap either input.
 /// \throws std::invalid_argument If inputs or fixed output are incompatible.
@@ -654,19 +653,19 @@ void contract_adjacent(OutputTensor& output, LeftTensor const& left, RightTensor
 }
 
 /// \brief Contract one adjacent BlockTensor factor pair into an owning result.
-/// \details This first host path contracts the rightmost codomain factor of
-///          \p left with the leftmost domain factor of \p right. The explicit
+/// \details This first host path contracts the rightmost domain factor of
+///          \p left with the leftmost codomain factor of \p right. The explicit
 ///          axis positions must name those factors. Contracted spaces must be
 ///          exactly equal, including labels and explicit duality. Only stored
 ///          block pairs with the same contracted basis occurrence contribute;
 ///          no dense symmetry-erasing materialization is permitted.
-/// \tparam LeftAxis Flattened domain-then-codomain axis of \p left.
-/// \tparam RightAxis Flattened domain-then-codomain axis of \p right.
+/// \tparam LeftAxis Flattened codomain-then-domain axis of \p left.
+/// \tparam RightAxis Flattened codomain-then-domain axis of \p right.
 /// \tparam OutputStorage Local storage policy for the owning result.
 /// \tparam LeftTensor Left BlockTensor-like operand.
 /// \tparam RightTensor Right BlockTensor-like operand.
-/// \param left Left operand, whose contracted factor must be its rightmost codomain factor.
-/// \param right Right operand, whose contracted factor must be its leftmost domain factor.
+/// \param left Left operand, whose contracted factor must be its rightmost domain factor.
+/// \param right Right operand, whose contracted factor must be its leftmost codomain factor.
 /// \param requested Optional operation precision, forwarded to every dense contribution.
 /// \return Tensor over the uncontracted boundary factors.
 /// \throws std::invalid_argument If symmetries or contracted space values differ.
@@ -680,29 +679,7 @@ template <std::size_t LeftAxis, std::size_t RightAxis, class OutputStorage = det
            (LeftAxis == std::remove_cvref_t<LeftTensor>::order() - 1) && (RightAxis == 0)
 auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Precision> requested = {})
 {
-  using selected_output_storage =
-      detail::selected_pairwise_storage_t<OutputStorage, detail::default_pairwise_storage_t<LeftTensor>>;
-  using traits = detail::PairwiseContractionTraits<LeftTensor, RightTensor>;
-  using value_type = detail::pairwise_contraction_value_t<LeftTensor, RightTensor>;
-  detail::validate_pairwise_contraction<traits>(left, right);
-  auto const p = detail::block_operation_precision<detail::pairwise_contraction_value_t<LeftTensor, RightTensor>>(
-      requested, left, right);
-
-  auto const worklist = detail::make_pairwise_contraction_worklist<traits>(left, right);
-  auto result_keys = detail::pairwise_contraction_result_keys<traits>(worklist);
-
-  auto result_domain = detail::make_pairwise_contraction_domain(left, right);
-  auto result_codomain = detail::make_pairwise_contraction_codomain(left, right);
-  using result_type =
-      BlockTensor<value_type, typename traits::domain_type, typename traits::codomain_type, selected_output_storage>;
-  auto result = detail::make_pairwise_contraction_result<result_type>(
-      left, left.symmetry(), std::move(result_domain), std::move(result_codomain), std::move(result_keys));
-  auto bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, result, worklist);
-  if constexpr (CompleteBlockStorage<selected_output_storage>)
-    detail::zero_unbound_pairwise_output_blocks(result, bindings, p);
-  detail::execute_local_pairwise_contraction<traits>(result, left, right, std::move(bindings), p);
-  detail::record_block_output_precision(result, p);
-  return result;
+  return contract_adjacent<1, OutputStorage>(left, right, requested);
 }
 
 /// \brief Overwrite a fixed BlockTensor with one adjacent pairwise contraction.
@@ -710,11 +687,11 @@ auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Pr
 ///          symmetry and boundaries and store every block produced by the
 ///          sparse worklist. Additional stored output blocks are set to zero.
 ///          Immediate storage completes before return.
-/// \tparam LeftAxis Flattened domain-then-codomain axis of \p left.
-/// \tparam RightAxis Flattened domain-then-codomain axis of \p right.
+/// \tparam LeftAxis Flattened codomain-then-domain axis of \p left.
+/// \tparam RightAxis Flattened codomain-then-domain axis of \p right.
 /// \param output Existing output whose numerical value is replaced.
-/// \param left Left operand, whose contracted factor must be its rightmost codomain factor.
-/// \param right Right operand, whose contracted factor must be its leftmost domain factor.
+/// \param left Left operand, whose contracted factor must be its rightmost domain factor.
+/// \param right Right operand, whose contracted factor must be its leftmost codomain factor.
 /// \param requested Optional operation precision, forwarded to every dense contribution.
 /// \pre Output numerical storage does not overlap either input.
 /// \throws std::invalid_argument If input spaces are incompatible, the output
@@ -727,18 +704,7 @@ template <std::size_t LeftAxis, std::size_t RightAxis, class OutputTensor, class
 void contract(OutputTensor& output, LeftTensor const& left, RightTensor const& right,
               std::optional<Precision> requested = {})
 {
-  using traits = detail::PairwiseContractionTraits<LeftTensor, RightTensor>;
-  detail::validate_pairwise_contraction<traits>(left, right);
-  auto const p = detail::block_operation_precision<detail::pairwise_contraction_value_t<LeftTensor, RightTensor>>(
-      requested, left, right);
-  auto const worklist = detail::make_pairwise_contraction_worklist<traits>(left, right);
-  auto const result_keys = detail::pairwise_contraction_result_keys<traits>(worklist);
-  detail::validate_fixed_pairwise_contraction_output<traits>(output, left, right, result_keys);
-
-  auto bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, output, worklist);
-  detail::zero_unbound_pairwise_output_blocks(output, bindings, p);
-  detail::execute_local_pairwise_contraction<traits>(output, left, right, std::move(bindings), p);
-  detail::record_block_output_precision(output, p);
+  contract_adjacent<1>(output, left, right, requested);
 }
 
 /// \brief Schedule independent dense-block matrix products for an adjacent contraction.
@@ -751,13 +717,13 @@ void contract(OutputTensor& output, LeftTensor const& left, RightTensor const& r
 ///          returned BlockTensor is immediate; only its numerical blocks may
 ///          still be pending. This first lowering supports rank-two dense
 ///          blocks with the natural matrix-product output axis order.
-/// \tparam LeftAxis Flattened domain-then-codomain axis of \p left.
-/// \tparam RightAxis Flattened domain-then-codomain axis of \p right.
+/// \tparam LeftAxis Flattened codomain-then-domain axis of \p left.
+/// \tparam RightAxis Flattened codomain-then-domain axis of \p right.
 /// \tparam OutputStorage Async sparse output policy, or the storage-selected default.
 /// \tparam LeftTensor Left async-block BlockTensor operand.
 /// \tparam RightTensor Right async-block BlockTensor operand.
-/// \param left Left operand, whose contracted factor must be its rightmost codomain factor.
-/// \param right Right operand, whose contracted factor must be its leftmost domain factor.
+/// \param left Left operand, whose contracted factor must be its rightmost domain factor.
+/// \param right Right operand, whose contracted factor must be its leftmost codomain factor.
 /// \param requested Optional operation precision, forwarded to every dense contribution.
 /// \return Sparse tensor with scheduled per-block numerical values.
 /// \pre An async scheduler is active on the submitting application thread.
@@ -785,11 +751,11 @@ auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Pr
   auto const worklist = detail::make_pairwise_contraction_worklist<traits>(left, right);
   auto result_keys = detail::pairwise_contraction_result_keys<traits>(worklist);
 
-  auto result_domain = detail::make_pairwise_contraction_domain(left, right);
   auto result_codomain = detail::make_pairwise_contraction_codomain(left, right);
+  auto result_domain = detail::make_pairwise_contraction_domain(left, right);
   using result_type =
-      BlockTensor<value_type, typename traits::domain_type, typename traits::codomain_type, selected_output_storage>;
-  result_type result(uninitialized, left.symmetry(), std::move(result_domain), std::move(result_codomain),
+      BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type, selected_output_storage>;
+  result_type result(uninitialized, left.symmetry(), std::move(result_codomain), std::move(result_domain),
                      std::move(result_keys));
   auto const bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, result, worklist);
 
@@ -855,6 +821,53 @@ void contract(OutputTensor& output, LeftTensor const& left, RightTensor const& r
     }
   }
   detail::record_block_output_precision(output, p);
+}
+
+/// \brief Compose two maps, applying the right operand first.
+/// \details Every input of the left map must match the corresponding output
+///          of the right map, including its label. An empty seam yields an outer product.
+template <class OutputStorage = detail::DefaultPairwiseContractionStorage, BlockTensorView Left, BlockTensorView Right>
+  requires(block_tensor_domain_t<Left>::size() == block_tensor_codomain_t<Right>::size()) &&
+          requires(Left const& left, Right const& right, std::optional<Precision> p) {
+            contract_adjacent<block_tensor_domain_t<Left>::size(), OutputStorage>(left, right, p);
+          }
+auto contract(Left const& left, Right const& right, std::optional<Precision> requested = {})
+{
+  return contract_adjacent<block_tensor_domain_t<Left>::size(), OutputStorage>(left, right, requested);
+}
+
+/// \brief Write the composition of two maps into an existing result.
+template <BlockTensorView Output, BlockTensorView Left, BlockTensorView Right>
+  requires(block_tensor_domain_t<Left>::size() == block_tensor_codomain_t<Right>::size()) &&
+          requires(Output& output, Left const& left, Right const& right, std::optional<Precision> p) {
+            contract_adjacent<block_tensor_domain_t<Left>::size()>(output, left, right, p);
+          }
+void contract(Output& output, Left const& left, Right const& right, std::optional<Precision> requested = {})
+{
+  contract_adjacent<block_tensor_domain_t<Left>::size()>(output, left, right, requested);
+}
+
+/// \brief Compose async maps with one matched matrix factor.
+template <class OutputStorage = detail::DefaultPairwiseContractionStorage, AsyncBlockTensorView Left,
+          AsyncBlockTensorView Right>
+  requires(block_tensor_domain_t<Left>::size() == 1 && block_tensor_codomain_t<Right>::size() == 1) &&
+          requires(Left const& left, Right const& right, std::optional<Precision> p) {
+            contract<Left::order() - 1, 0, OutputStorage>(left, right, p);
+          }
+auto contract(Left const& left, Right const& right, std::optional<Precision> requested = {})
+{
+  return contract<Left::order() - 1, 0, OutputStorage>(left, right, requested);
+}
+
+/// \brief Overwrite an async matrix result with the composition of two maps.
+template <MutableAsyncBlockTensorView Output, AsyncBlockTensorView Left, AsyncBlockTensorView Right>
+  requires(block_tensor_domain_t<Left>::size() == 1 && block_tensor_codomain_t<Right>::size() == 1) &&
+          requires(Output& output, Left const& left, Right const& right, std::optional<Precision> p) {
+            contract<Left::order() - 1, 0>(output, left, right, p);
+          }
+void contract(Output& output, Left const& left, Right const& right, std::optional<Precision> requested = {})
+{
+  contract<Left::order() - 1, 0>(output, left, right, requested);
 }
 
 } // namespace uni20

@@ -19,13 +19,13 @@ class BlockTensorCudaViews : public ::testing::Test {
 };
 
 template <class D, class C>
-auto seed(uni20::cuda::DeviceResources& resources, Symmetry sym, D domain, C codomain,
+auto seed(uni20::cuda::DeviceResources& resources, Symmetry sym, D codomain, C domain,
           std::vector<BlockKey<D::size() + C::size()>> keys, double next)
 {
   using Host = BlockTensor<double, D, C, PackedSparseBlockStorage<>>;
   using Device = BlockTensor<double, D, C, Storage>;
-  Host host(sym, domain, codomain, keys);
-  Device device(uninitialized, sym, domain, codomain, std::move(keys), resources);
+  Host host(sym, codomain, domain, keys);
+  Device device(uninitialized, sym, codomain, domain, std::move(keys), resources);
   for (auto key : host.stored_keys())
   {
     auto source = host.block(key);
@@ -38,9 +38,9 @@ auto seed(uni20::cuda::DeviceResources& resources, Symmetry sym, D domain, C cod
 
 template <class View> auto materialize_on_device(View const& view)
 {
-  using Tensor = BlockTensor<double, typename View::domain_type, typename View::codomain_type, Storage>;
+  using Tensor = BlockTensor<double, typename View::codomain_type, typename View::domain_type, Storage>;
   auto keys = view.stored_keys();
-  Tensor result(uninitialized, view.symmetry(), view.domain(), view.codomain(), {keys.begin(), keys.end()},
+  Tensor result(uninitialized, view.symmetry(), view.codomain(), view.domain(), {keys.begin(), keys.end()},
                 view.allocation_context());
   for (auto key : keys)
   {
@@ -63,8 +63,8 @@ void expect_device_result(auto const& result, auto const& reference)
 {
   static_assert(std::same_as<typename std::remove_cvref_t<decltype(result)>::storage_policy, Storage>);
   EXPECT_EQ(&result.allocation_context(), &reference.allocation_context());
-  EXPECT_EQ(result.domain(), reference.domain());
   EXPECT_EQ(result.codomain(), reference.codomain());
+  EXPECT_EQ(result.domain(), reference.domain());
   ASSERT_TRUE(std::ranges::equal(result.stored_keys(), reference.stored_keys()));
   ASSERT_GT(result.stored_block_count(), 0U);
   for (auto key : reference.stored_keys())
@@ -82,8 +82,8 @@ TEST_F(BlockTensorCudaViews, NoncontiguousPermutationsContractIntoReturningAndFi
   Symmetry sym{"N:U(1)"};
   BlockSpace leg(sym, {{QNum::identity(sym), 2}, {make_qnum(sym, {{"N", 1}}), 3}}, "leg");
   using K = BlockKey<3>;
-  auto tree = seed(resources, sym, Domain{leg}, Codomain{leg, leg}, {K{{0, 0, 0}}, K{{1, 0, 1}}, K{{1, 1, 0}}}, 0);
-  auto fork = seed(resources, sym, Domain{leg, leg}, Codomain{leg}, {K{{0, 0, 0}}, K{{0, 1, 1}}, K{{1, 0, 1}}}, 20);
+  auto tree = seed(resources, sym, Codomain{leg}, Domain{leg, leg}, {K{{0, 0, 0}}, K{{1, 0, 1}}, K{{1, 1, 0}}}, 0);
+  auto fork = seed(resources, sym, Codomain{leg, leg}, Domain{leg}, {K{{0, 0, 0}}, K{{0, 1, 1}}, K{{1, 0, 1}}}, 20);
   auto left = permute<0, 2, 1>(tree);
   auto right = permute<1, 0, 2>(fork);
   expect_device_alias(left.block(K{{1, 1, 0}}), tree.block(K{{1, 0, 1}}));
@@ -105,12 +105,12 @@ TEST_F(BlockTensorCudaViews, HotrgGramContractsBothBendPermuteBendViews)
   auto d = dual(leg);
   using K = BlockKey<4>;
   auto upper =
-      seed(resources, sym, Domain{leg, d}, Codomain{leg, d}, {K{{0, 0, 0, 0}}, K{{0, 1, 0, 1}}, K{{1, 1, 1, 1}}}, 0);
-  auto lower = seed(resources, sym, Domain{leg, leg}, Codomain{leg, leg},
+      seed(resources, sym, Codomain{leg, d}, Domain{leg, d}, {K{{0, 0, 0, 0}}, K{{0, 1, 0, 1}}, K{{1, 1, 1, 1}}}, 0);
+  auto lower = seed(resources, sym, Codomain{leg, leg}, Domain{leg, leg},
                     {K{{0, 0, 0, 0}}, K{{1, 0, 1, 0}}, K{{1, 1, 1, 1}}}, 10);
   auto bend = [](auto const& t) {
-    auto first = repartition<MorphismSide::Domain, BoundaryEnd::Right>(t);
-    return repartition<MorphismSide::Codomain, BoundaryEnd::Right>(permute<0, 3, 2, 1>(first));
+    auto first = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(t);
+    return repartition<MorphismSide::Domain, BoundaryEnd::Right>(permute<0, 3, 2, 1>(first));
   };
   auto left = bend(upper);
   auto right = bend(lower);

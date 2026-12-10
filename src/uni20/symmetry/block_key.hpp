@@ -23,8 +23,8 @@ template <std::size_t CoordinateCount> class BlockKey {
     constexpr BlockKey() = default;
 
     /// \brief Construct from one coordinate per selectable boundary factor.
-    /// \param coordinates Coordinate-bearing domain factors followed by
-    ///                    coordinate-bearing codomain factors.
+    /// \param coordinates Coordinate-bearing codomain factors followed by
+    ///                    coordinate-bearing domain factors.
     constexpr explicit BlockKey(std::array<std::size_t, CoordinateCount> coordinates) : coordinates_(coordinates) {}
 
     /// \brief Return the compile-time number of stored coordinates.
@@ -32,7 +32,7 @@ template <std::size_t CoordinateCount> class BlockKey {
 
     /// \brief Return one factor coordinate.
     /// \param axis Position among coordinate-bearing factors in filtered
-    ///             domain-then-codomain order.
+    ///             codomain-then-domain order.
     constexpr auto coordinate(std::size_t axis) const -> std::size_t { return coordinates_[axis]; }
 
     /// \brief Compare block coordinates lexicographically.

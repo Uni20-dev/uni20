@@ -43,19 +43,19 @@ int main()
   BlockSpace const bond_1(symmetry, {{q_up, 1}}, "bond-1");
   BlockSpace const bond_2(symmetry, {{q0, 1}}, "bond-2");
 
-  using Site = BlockTensor<double, Domain<BlockSpace, LocalSpace>, Codomain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Site = BlockTensor<double, Codomain<BlockSpace, LocalSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
   auto const down = local_coordinate(spin_half, q_down);
   auto const up = local_coordinate(spin_half, q_up);
   // Each key obeys q_right = q_left + q_physical.
   typename Site::key_type const up_key{{0, up, 0}};
   typename Site::key_type const down_key{{0, down, 0}};
 
-  Site first_site(symmetry, Domain{bond_0, spin_half}, Codomain{bond_1}, {up_key});
-  Site second_site(symmetry, Domain{bond_1, spin_half}, Codomain{bond_2}, {down_key});
+  Site first_site(symmetry, Codomain{bond_0, spin_half}, Domain{bond_1}, {up_key});
+  Site second_site(symmetry, Codomain{bond_1, spin_half}, Domain{bond_2}, {down_key});
   first_site.block(up_key)[0, 0] = 1.0;
   second_site.block(down_key)[0, 0] = 1.0;
 
-  auto two_site_state = contract<2, 0>(first_site, second_site);
+  auto two_site_state = contract_adjacent<1>(first_site, second_site);
   typename decltype(two_site_state)::key_type const up_down_key{{0, up, down, 0}};
   double const amplitude = two_site_state.block(up_down_key)[0, 0];
   require_close(amplitude, 1.0);

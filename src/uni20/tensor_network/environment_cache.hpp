@@ -40,7 +40,7 @@ class MpoEnvironmentCache {
     using bond_space_type = typename mps_type::bond_space_type;
     using auxiliary_space_type = typename mpo_type::auxiliary_space_type;
     using environment_type =
-        MpoEnvironment<value_type, bond_space_type, auxiliary_space_type, bond_space_type, EnvironmentStorage>;
+        MpoEnvironment<value_type, bond_space_type, Dual<auxiliary_space_type>, bond_space_type, EnvironmentStorage>;
     using mpo_block_type = block_tensor_const_block_t<typename mpo_type::site_type>;
 
     static_assert(std::same_as<value_type, typename mpo_type::value_type>,
@@ -82,21 +82,21 @@ class MpoEnvironmentCache {
         auto const& site = mps_->site(0);
         if constexpr (requires { site.allocation_context(); })
           return make_identity_mpo_environment<value_type, EnvironmentStorage>(
-              site.domain().template space<0>(), mpo_->site(0).domain().template space<0>(), left_auxiliary_index,
+              site.codomain().template space<0>(), mpo_->site(0).codomain().template space<0>(), left_auxiliary_index,
               site.allocation_context());
         else
           return make_identity_mpo_environment<value_type, EnvironmentStorage>(
-              site.domain().template space<0>(), mpo_->site(0).domain().template space<0>(), left_auxiliary_index);
+              site.codomain().template space<0>(), mpo_->site(0).codomain().template space<0>(), left_auxiliary_index);
       }());
       right_[this->size()].emplace([&] {
         auto const& site = mps_->site(this->size() - 1);
         if constexpr (requires { site.allocation_context(); })
           return make_identity_mpo_environment<value_type, EnvironmentStorage>(
-              site.codomain().template space<0>(), mpo_->site(this->size() - 1).codomain().template space<0>(),
+              site.domain().template space<0>(), mpo_->site(this->size() - 1).domain().template space<1>(),
               right_auxiliary_index, site.allocation_context());
         else
           return make_identity_mpo_environment<value_type, EnvironmentStorage>(
-              site.codomain().template space<0>(), mpo_->site(this->size() - 1).codomain().template space<0>(),
+              site.domain().template space<0>(), mpo_->site(this->size() - 1).domain().template space<1>(),
               right_auxiliary_index);
       }());
     }
@@ -201,8 +201,8 @@ class MpoEnvironmentCache {
         throw std::invalid_argument("MPO environment cache requires one symmetry");
       for (std::size_t index = 0; index < mps_->size(); ++index)
       {
-        auto const& physical = mps_->site(index).domain().template space<1>();
-        if (physical != mpo_->site(index).domain().template space<1>() ||
+        auto const& physical = mps_->site(index).codomain().template space<1>();
+        if (physical != mpo_->site(index).domain().template space<0>() ||
             physical != mpo_->site(index).codomain().template space<1>())
         {
           throw std::invalid_argument("MPO environment cache physical spaces must compare exactly equal");

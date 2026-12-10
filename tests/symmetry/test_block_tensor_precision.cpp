@@ -9,7 +9,7 @@ using namespace uni20::test;
 namespace
 {
 template <class S, class Storage = PackedSparseBlockStorage<>>
-using Matrix = BlockTensor<S, Domain<BlockSpace>, Codomain<BlockSpace>, Storage>;
+using Matrix = BlockTensor<S, Codomain<BlockSpace>, Domain<BlockSpace>, Storage>;
 
 struct Spaces
 {
@@ -33,8 +33,8 @@ TEST(BlockTensorPrecisionCoverage, ConfiguredCases)
 TEST(BlockTensorPrecision, FixedPromotionUsesResultType)
 {
   Spaces g;
-  Matrix<float> a(g.sym, Domain{g.one}, Codomain{g.one}, {g.k00});
-  Matrix<double> b(g.sym, Domain{g.one}, Codomain{g.one}, {g.k00});
+  Matrix<float> a(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00});
+  Matrix<double> b(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00});
   a.block(g.k00)[0, 0] = 2;
   b.block(g.k00)[0, 0] = 3;
   auto out = contract<1, 0>(a, b);
@@ -44,7 +44,7 @@ TEST(BlockTensorPrecision, FixedPromotionUsesResultType)
   EXPECT_EQ((out.block(g.k00)[0, 0]), 6);
   EXPECT_THROW((contract<1, 0>(out, a, b, Precision::bits(128))), std::invalid_argument);
   EXPECT_EQ((out.block(g.k00)[0, 0]), 6);
-  EXPECT_THROW((Matrix<double>(g.sym, Domain{g.one}, Codomain{g.one}, {g.k00}, Precision::bits(128))),
+  EXPECT_THROW((Matrix<double>(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, Precision::bits(128))),
                std::invalid_argument);
 }
 
@@ -58,7 +58,7 @@ TEST(BlockTensorPrecision, OwnerDefaultsSurviveViewsCopiesAndAllocation)
   auto const p = Precision::bits(128), q = Precision::bits(256);
   auto check = [&]<class Storage>() {
     using M = Matrix<mpreal, Storage>;
-    M a(g.sym, Domain{g.one}, Codomain{g.one}, {g.k00}, p);
+    M a(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, p);
     EXPECT_EQ(precision_of(a), p);
     EXPECT_EQ((mpreal(a.block(g.k00)[0, 0]).precision()), p);
     EXPECT_EQ((a.block(g.k00)[0, 0]), 0);
@@ -79,26 +79,26 @@ TEST(BlockTensorPrecision, OwnerDefaultsSurviveViewsCopiesAndAllocation)
     EXPECT_EQ(precision_of(mapped), p);
     M moved = std::move(copy);
     EXPECT_EQ(precision_of(moved), q);
-    M empty(g.sym, Domain{g.one}, Codomain{g.one}, std::vector<BlockKey<2>>{}, p);
+    M empty(g.sym, Codomain{g.one}, Domain{g.one}, std::vector<BlockKey<2>>{}, p);
     EXPECT_EQ(precision_of(empty), p);
-    M unset(uninitialized, g.sym, Domain{g.one}, Codomain{g.one}, {g.k00}, p);
+    M unset(uninitialized, g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, p);
     EXPECT_FALSE((mpreal(unset.block(g.k00)[0, 0]).initialized()));
     EXPECT_EQ(precision_of(unset), p);
   };
   check.template operator()<PackedSparseBlockStorage<>>();
   check.template operator()<SeparateSparseBlockStorage<>>();
   check.template operator()<PackedDiagonalBlockStorage<>>();
-  using Flat = BlockTensor<mpreal, Domain<BlockSpace, BlockSpace>, Codomain<>, PackedSparseBlockStorage<>>;
-  Flat flat(g.sym, Domain{g.one, g.one}, Codomain<>{}, {g.k00}, p);
+  using Flat = BlockTensor<mpreal, Codomain<BlockSpace, BlockSpace>, Domain<>, PackedSparseBlockStorage<>>;
+  Flat flat(g.sym, Codomain{g.one, g.one}, Domain<>{}, {g.k00}, p);
   auto transposed = permute<1, 0>(flat);
   auto nested = permute<1, 0>(permute<1, 0>(flat));
   flat.default_precision(q);
   EXPECT_EQ(precision_of(transposed.block(g.k00)), q);
   EXPECT_EQ(precision_of(std::as_const(nested).block(g.k00)), q);
-  Matrix<mpreal, PackedCompleteBlockStorage<>> complete(g.sym, Domain{g.two}, Codomain{g.two}, p);
+  Matrix<mpreal, PackedCompleteBlockStorage<>> complete(g.sym, Codomain{g.two}, Domain{g.two}, p);
   EXPECT_EQ(complete.stored_block_count(), 2);
   EXPECT_EQ((complete.block(g.k11)[0, 0].precision()), p);
-  Matrix<mpreal> a(g.sym, Domain{g.one}, Codomain{g.one}, {g.k00}, p);
+  Matrix<mpreal> a(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, p);
   a.default_precision(q);
   auto zeros = a.allocate_like();
   auto unset = a.allocate_like(uninitialized);
@@ -113,8 +113,8 @@ TEST(BlockTensorPrecision, ExactContractionAndExplicitPrecisionForMissingDefault
 {
   Spaces g;
   auto check = [&]<class S>() {
-    Matrix<S> a(uninitialized, g.sym, Domain{g.one}, Codomain{g.one}, {g.k00});
-    Matrix<S> b(uninitialized, g.sym, Domain{g.one}, Codomain{g.one}, {g.k00});
+    Matrix<S> a(uninitialized, g.sym, Codomain{g.one}, Domain{g.one}, {g.k00});
+    Matrix<S> b(uninitialized, g.sym, Codomain{g.one}, Domain{g.one}, {g.k00});
     a.block(g.k00)[0, 0] = S{exact_rational("1/3")};
     b.block(g.k00)[0, 0] = S{exact_rational("3/7")};
     EXPECT_THROW((contract<1, 0>(a, b)), std::logic_error);
@@ -166,11 +166,11 @@ TYPED_TEST(MpfrBlockContraction, SparseWorklistAccumulatesAtOnePrecision)
     // Repeated local basis states are distinct legal worklist contributions;
     // BlockSpace sectors themselves have unique charges.
     LocalSpace repeated(g.sym, {g.q0, g.q0}, "repeated");
-    using Left = BlockTensor<S, Domain<BlockSpace>, Codomain<LocalSpace, BlockSpace>, Storage>;
-    using Right = BlockTensor<S, Domain<LocalSpace, BlockSpace>, Codomain<BlockSpace>, Storage>;
+    using Left = BlockTensor<S, Codomain<BlockSpace>, Domain<LocalSpace, BlockSpace>, Storage>;
+    using Right = BlockTensor<S, Codomain<LocalSpace, BlockSpace>, Domain<BlockSpace>, Storage>;
     BlockKey<3> k000{{0, 0, 0}}, k010{{0, 1, 0}}, k100{{1, 0, 0}};
-    Left a(g.sym, Domain{g.two}, Codomain{repeated, g.one}, {k000, k010}, p);
-    Right b(g.sym, Domain{repeated, g.one}, Codomain{g.two}, {k000, k100}, p);
+    Left a(g.sym, Codomain{g.two}, Domain{repeated, g.one}, {k000, k010}, p);
+    Right b(g.sym, Codomain{repeated, g.one}, Domain{g.two}, {k000, k100}, p);
     a.block(k000)[0, 0] = first;
     a.block(k010)[0, 0] = C::scalar(2);
     b.block(k000)[0, 0] = C::scalar(1);
@@ -182,7 +182,7 @@ TYPED_TEST(MpfrBlockContraction, SparseWorklistAccumulatesAtOnePrecision)
     C::expect_precision(S(result.block(g.k00)[0, 0]));
     EXPECT_EQ(precision_of(result), p);
     EXPECT_EQ(count.calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
-    M fixed(uninitialized, g.sym, Domain{g.two}, Codomain{g.two}, {g.k00, g.k11}, q);
+    M fixed(uninitialized, g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11}, q);
     contract_adjacent<2>(fixed, a, b);
     EXPECT_EQ((fixed.block(g.k00)[0, 0]), expected);
     EXPECT_EQ((fixed.block(g.k11)[0, 0]), S{0});
@@ -223,8 +223,8 @@ TYPED_TEST(MpfrBlockContraction, AsyncBlocksCaptureLogicalPrecisionAndAwaitValue
   using M = Matrix<S, AsyncSeparateSparseBlockStorage<>>;
   Spaces g;
   auto const p = C::precision(), q = Precision::bits(32);
-  M a(uninitialized, g.sym, Domain{g.two}, Codomain{g.one}, {g.k00}, p);
-  M b(g.sym, Domain{g.one}, Codomain{g.two}, {g.k00}, p);
+  M a(uninitialized, g.sym, Codomain{g.two}, Domain{g.one}, {g.k00}, p);
+  M b(g.sym, Codomain{g.one}, Domain{g.two}, {g.k00}, p);
   b.async_block(g.k00).unsafe_value_ref()[0, 0] = C::scalar(1);
   auto first = C::matrix(1, 1);
   first[0, 0] = C::scalar(C::real(1) + C::gap(), C::gap());
@@ -247,7 +247,7 @@ TYPED_TEST(MpfrBlockContraction, AsyncBlocksCaptureLogicalPrecisionAndAwaitValue
   EXPECT_EQ(precision_of(out), q);
   EXPECT_EQ((rounded[0, 0].precision()), q);
   EXPECT_EQ(count.calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
-  M fixed(uninitialized, g.sym, Domain{g.two}, Codomain{g.two}, {g.k00, g.k11}, q);
+  M fixed(uninitialized, g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11}, q);
   contract<1, 0>(fixed, a, b, p);
   auto const& zero = fixed.async_block(g.k11).get_wait(scheduler);
   EXPECT_EQ((zero[0, 0]), S{0});

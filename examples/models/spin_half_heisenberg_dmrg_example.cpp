@@ -296,7 +296,7 @@ template <class Output, uni20::BlockTensorView Input>
 {
   static_assert(uni20::SparseBlockStorage<typename Output::storage_policy>);
   using key_type = typename Output::key_type;
-  Output output(input.symmetry(), input.domain(), input.codomain(),
+  Output output(input.symmetry(), input.codomain(), input.domain(),
                 std::vector<key_type>(input.stored_keys().begin(), input.stored_keys().end()));
   for (std::size_t ordinal = 0; ordinal < output.stored_block_count(); ++ordinal)
   {

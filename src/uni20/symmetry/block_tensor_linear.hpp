@@ -753,10 +753,10 @@ template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
   detail::require_compatible_block_tensor_values(lhs, rhs);
   using storage_type = detail::selected_linear_storage_t<OutputStorage, Lhs>;
   using lhs_type = block_tensor_type_t<Lhs>;
-  using result_type = BlockTensor<typename lhs_type::value_type, typename lhs_type::domain_type,
-                                  typename lhs_type::codomain_type, storage_type>;
+  using result_type = BlockTensor<typename lhs_type::value_type, typename lhs_type::codomain_type,
+                                  typename lhs_type::domain_type, storage_type>;
   auto result =
-      result_type(uninitialized, lhs.symmetry(), lhs.domain(), lhs.codomain(), detail::stored_key_union(lhs, rhs));
+      result_type(uninitialized, lhs.symmetry(), lhs.codomain(), lhs.domain(), detail::stored_key_union(lhs, rhs));
   add(result, lhs, rhs);
   return result;
 }

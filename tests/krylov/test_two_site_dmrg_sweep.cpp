@@ -51,15 +51,15 @@ struct HeisenbergSpaces
     uni20::BlockSpace right{symmetry, {{q1, 1}}, "right-boundary"};
     uni20::LocalSpace physical{symmetry, {q0, q1}, "physical"};
     uni20::LocalSpace left_auxiliary{symmetry, {q0}, "left-mpo"};
-    uni20::LocalSpace middle_auxiliary{symmetry, {q0, qminus1, q1}, "middle-mpo"};
+    uni20::LocalSpace middle_auxiliary{symmetry, {q0, q1, qminus1}, "middle-mpo"};
     uni20::LocalSpace right_auxiliary{symmetry, {q0}, "right-mpo"};
 };
 
 auto make_heisenberg_mps(HeisenbergSpaces const& spaces) -> Mps
 {
-  Site first(spaces.symmetry, uni20::Domain{spaces.left, spaces.physical}, uni20::Codomain{spaces.middle},
+  Site first(spaces.symmetry, uni20::Codomain{spaces.left, spaces.physical}, uni20::Domain{spaces.middle},
              {SiteKey{{0, 0, 0}}});
-  Site second(spaces.symmetry, uni20::Domain{spaces.middle, spaces.physical}, uni20::Codomain{spaces.right},
+  Site second(spaces.symmetry, uni20::Codomain{spaces.middle, spaces.physical}, uni20::Domain{spaces.right},
               {SiteKey{{0, 1, 0}}, SiteKey{{1, 0, 0}}});
   first.block(SiteKey{{0, 0, 0}})[0, 0] = 1.0;
   second.block(SiteKey{{0, 1, 0}})[0, 0] = 1.0;
@@ -69,28 +69,28 @@ auto make_heisenberg_mps(HeisenbergSpaces const& spaces) -> Mps
 
 auto make_heisenberg_mpo(HeisenbergSpaces const& spaces) -> Mpo
 {
-  MpoSite first(spaces.symmetry, uni20::Domain{spaces.left_auxiliary, spaces.physical},
-                uni20::Codomain{spaces.middle_auxiliary, spaces.physical},
-                {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 0, 1, 1}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{0, 1, 2, 0}}});
+  MpoSite first(spaces.symmetry, uni20::Codomain{spaces.left_auxiliary, spaces.physical},
+                uni20::Domain{spaces.physical, spaces.middle_auxiliary},
+                {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{0, 1, 1, 0}}, MpoKey{{0, 0, 1, 2}}});
   first.block(MpoKey{{0, 0, 0, 0}})[] = 0.5;
-  first.block(MpoKey{{0, 1, 0, 1}})[] = -0.5;
-  first.block(MpoKey{{0, 0, 1, 1}})[] = 0.5;
-  first.block(MpoKey{{0, 1, 2, 0}})[] = 0.5;
+  first.block(MpoKey{{0, 1, 1, 0}})[] = -0.5;
+  first.block(MpoKey{{0, 1, 0, 1}})[] = 0.5;
+  first.block(MpoKey{{0, 0, 1, 2}})[] = 0.5;
 
-  MpoSite second(spaces.symmetry, uni20::Domain{spaces.middle_auxiliary, spaces.physical},
-                 uni20::Codomain{spaces.right_auxiliary, spaces.physical},
-                 {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 0, 1}}, MpoKey{{1, 1, 0, 0}}, MpoKey{{2, 0, 0, 1}}});
+  MpoSite second(spaces.symmetry, uni20::Codomain{spaces.middle_auxiliary, spaces.physical},
+                 uni20::Domain{spaces.physical, spaces.right_auxiliary},
+                 {MpoKey{{0, 0, 0, 0}}, MpoKey{{0, 1, 1, 0}}, MpoKey{{1, 0, 1, 0}}, MpoKey{{2, 1, 0, 0}}});
   second.block(MpoKey{{0, 0, 0, 0}})[] = 0.5;
-  second.block(MpoKey{{0, 1, 0, 1}})[] = -0.5;
-  second.block(MpoKey{{1, 1, 0, 0}})[] = 1.0;
-  second.block(MpoKey{{2, 0, 0, 1}})[] = 1.0;
+  second.block(MpoKey{{0, 1, 1, 0}})[] = -0.5;
+  second.block(MpoKey{{1, 0, 1, 0}})[] = 1.0;
+  second.block(MpoKey{{2, 1, 0, 0}})[] = 1.0;
   return Mpo(std::vector<MpoSite>{std::move(first), std::move(second)});
 }
 
 auto make_scalar_site(uni20::Symmetry symmetry, uni20::BlockSpace const& left, uni20::LocalSpace const& physical,
                       uni20::BlockSpace const& right, double value) -> Site
 {
-  Site result(symmetry, uni20::Domain{left, physical}, uni20::Codomain{right}, {SiteKey{{0, 0, 0}}});
+  Site result(symmetry, uni20::Codomain{left, physical}, uni20::Domain{right}, {SiteKey{{0, 0, 0}}});
   result.block_by_ordinal(0)[0, 0] = value;
   return result;
 }
@@ -98,7 +98,7 @@ auto make_scalar_site(uni20::Symmetry symmetry, uni20::BlockSpace const& left, u
 auto make_scalar_mpo_site(uni20::Symmetry symmetry, uni20::LocalSpace const& left, uni20::LocalSpace const& physical,
                           uni20::LocalSpace const& right) -> MpoSite
 {
-  MpoSite result(symmetry, uni20::Domain{left, physical}, uni20::Codomain{right, physical}, {MpoKey{{0, 0, 0, 0}}});
+  MpoSite result(symmetry, uni20::Codomain{left, physical}, uni20::Domain{physical, right}, {MpoKey{{0, 0, 0, 0}}});
   result.block_by_ordinal(0)[] = 1.0;
   return result;
 }
@@ -117,8 +117,8 @@ void expect_two_site_amplitudes(double const (&first)[Left][Bond], double const 
   uni20::BlockSpace const right_edge(symmetry, {{neutral, 1}}, "right edge");
   uni20::LocalSpace const left_spin(symmetry, std::vector(Left, neutral), "left spin");
   uni20::LocalSpace const right_spin(symmetry, std::vector(Right, neutral), "right spin");
-  CompleteSite left(symmetry, uni20::Domain{left_edge, left_spin}, uni20::Codomain{bond});
-  CompleteSite right(symmetry, uni20::Domain{bond, right_spin}, uni20::Codomain{right_edge});
+  CompleteSite left(symmetry, uni20::Codomain{left_edge, left_spin}, uni20::Domain{bond});
+  CompleteSite right(symmetry, uni20::Codomain{bond, right_spin}, uni20::Domain{right_edge});
 
   // Each site has one block per physical state. Its sole non-unit dense axis is the shared bond.
   for (std::size_t spin = 0; spin < Left; ++spin)
@@ -137,10 +137,10 @@ void expect_two_site_amplitudes(double const (&first)[Left][Bond], double const 
   }
 
   auto center = uni20::tensor_network::detail::make_two_site_center<Storage>(left, right);
-  ASSERT_EQ(center.domain().template space<0>(), left_edge);
-  ASSERT_EQ(center.domain().template space<1>(), left_spin);
-  ASSERT_EQ(center.domain().template space<2>(), right_spin);
-  ASSERT_EQ(center.codomain().template space<0>(), right_edge);
+  ASSERT_EQ(center.codomain().template space<0>(), left_edge);
+  ASSERT_EQ(center.codomain().template space<1>(), left_spin);
+  ASSERT_EQ(center.codomain().template space<2>(), right_spin);
+  ASSERT_EQ(center.domain().template space<0>(), right_edge);
   ASSERT_EQ(center.stored_block_count(), Left * Right);
   // Only the two physical occurrences vary in the sorted keys, in site order.
   for (std::size_t l = 0; l < Left; ++l)
@@ -178,7 +178,7 @@ TEST(TwoSiteDmrgSweepTest, FindsTheHeisenbergGroundStateAndRefreshesTheCompleted
     EXPECT_LT(result.residual_bound, 1.0e-12);
     EXPECT_EQ(result.bond.truncation.available_rank, 2);
     EXPECT_EQ(result.bond.truncation.retained_rank, 2);
-    EXPECT_EQ(mps.site(0).codomain().template space<0>().label(), "middle-bond");
+    EXPECT_EQ(mps.site(0).domain().template space<0>().label(), "middle-bond");
 
     auto center = uni20::contract_adjacent<1>(mps.site(0), mps.site(1));
     double const up_down = center.block(CenterKey{{0, 0, 1, 0}})[0, 0];
@@ -226,8 +226,8 @@ TEST(TwoSiteDmrgSweepTest, TraversesEveryBondInBothDirectionsAndPreservesLabels)
   EXPECT_EQ(mps.revision(0), 1);
   EXPECT_EQ(mps.revision(1), 2);
   EXPECT_EQ(mps.revision(2), 1);
-  EXPECT_EQ(mps.site(0).codomain().template space<0>().label(), "b1");
-  EXPECT_EQ(mps.site(1).codomain().template space<0>().label(), "b2");
+  EXPECT_EQ(mps.site(0).domain().template space<0>().label(), "b1");
+  EXPECT_EQ(mps.site(1).domain().template space<0>().label(), "b2");
   EXPECT_TRUE(cache.left_cached(0));
   EXPECT_TRUE(cache.left_cached(1));
   EXPECT_TRUE(cache.left_cached(2));
@@ -241,8 +241,8 @@ TEST(TwoSiteDmrgSweepTest, TraversesEveryBondInBothDirectionsAndPreservesLabels)
   EXPECT_EQ(mps.revision(0), 2);
   EXPECT_EQ(mps.revision(1), 4);
   EXPECT_EQ(mps.revision(2), 2);
-  EXPECT_EQ(mps.site(0).codomain().template space<0>().label(), "b1");
-  EXPECT_EQ(mps.site(1).codomain().template space<0>().label(), "b2");
+  EXPECT_EQ(mps.site(0).domain().template space<0>().label(), "b1");
+  EXPECT_EQ(mps.site(1).domain().template space<0>().label(), "b2");
   EXPECT_TRUE(cache.left_cached(0));
   EXPECT_TRUE(cache.right_cached(1));
   EXPECT_TRUE(cache.right_cached(2));

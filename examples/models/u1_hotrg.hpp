@@ -11,14 +11,19 @@
 //                 u
 //                 │
 //            ┌────┴────┐
-//         l ─┤    T    ├─ r          T : (u, l) -> (r, d),    q_u + q_l = q_r + q_d
+//         l ─┤    T    ├─ r          T : (l, d) <- (u, r),    q_u + q_r = q_l + q_d
 //            └────┬────┘
 //                 │
 //                 d
 //
-// with dense block index order [u, l, r, d], the order of the dense engine.  The two vertical
-// faces share one BlockSpace and the two horizontal faces another, so stacked copies contract
-// without any change of space.
+// with key and dense block order [l, d, u, r]: inputs on the top and right, outputs on the left
+// and bottom, as in the drawing convention of #388 and the MPO site (a row of the lattice is an
+// MPO).  The two vertical faces share one BlockSpace and the two horizontal faces another, so
+// stacked copies contract without any change of space.
+//
+// The engine is the mirror image of dense_hotrg.hpp's: the step along y takes its isometry from
+// the Gram of the fused right pair, whose legs are inputs, and closes the left pair with the
+// adjoint.  The XY vertex is symmetric under the mirror, so the two engines agree.
 //
 // `ring_levels` and `block_ring_levels` read transfer-matrix spectra of the coarse tensor per
 // charge sector, periodic or with the U(1) rotation by pi on the closing bond.  The rings of two
@@ -71,10 +76,10 @@ using storage = uni20::PackedSparseBlockStorage<>;
 /// \brief Name of the single U(1) factor of the symmetry.
 inline constexpr char const* charge_name = "N";
 
-/// \brief The site tensor T : (u, l) -> (r, d).
+/// \brief The site tensor T : (l, d) <- (u, r).
 template <uni20::Real R>
-using site_tensor = uni20::BlockTensor<R, uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>,
-                                       uni20::Codomain<uni20::BlockSpace, uni20::BlockSpace>, storage>;
+using site_tensor = uni20::BlockTensor<R, uni20::Codomain<uni20::BlockSpace, uni20::BlockSpace>,
+                                       uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>, storage>;
 
 /// \brief Integer charge of one sector label.
 [[nodiscard]] inline int charge_of(uni20::QNum const& q)
@@ -173,9 +178,9 @@ template <class Key, std::size_t N> [[nodiscard]] auto coordinates_of(Key const&
 template <class View> [[nodiscard]] auto owned(View const& view, uni20::Precision p)
 {
   using R = typename View::value_type;
-  using Out = uni20::BlockTensor<R, typename View::domain_type, typename View::codomain_type, storage>;
+  using Out = uni20::BlockTensor<R, typename View::codomain_type, typename View::domain_type, storage>;
   using Key = typename Out::key_type;
-  Out out(view.symmetry(), view.domain(), view.codomain(),
+  Out out(view.symmetry(), view.codomain(), view.domain(),
           std::vector<Key>(view.stored_keys().begin(), view.stored_keys().end()), p);
   uni20::copy(out, view);
   return out;
@@ -194,7 +199,7 @@ template <uni20::Real R> struct scaled_vertex
 
 /// \brief The XY vertex with Fourier charges -M .. M and finite inverse temperature beta >= 0.
 /// \details Each face contributes sqrt(exp(-beta) I_n(beta)); conservation requires
-///          q_u + q_l = q_r + q_d. The physical vertex is exp(log_prefactor) times the tensor.
+///          q_u + q_r = q_l + q_d. The physical vertex is exp(log_prefactor) times the tensor.
 template <uni20::Real R> [[nodiscard]] scaled_vertex<R> xy_vertex(R const& beta, int M)
 {
   detail::require(M >= 0, "xy_vertex: the Fourier window must be non-negative");
@@ -209,13 +214,13 @@ template <uni20::Real R> [[nodiscard]] scaled_vertex<R> xy_vertex(R const& beta,
   uni20::BlockSpace const horizontal(symmetry, sectors, "x");
 
   using Tensor = site_tensor<R>;
-  using Complete = uni20::BlockTensor<R, typename Tensor::domain_type, typename Tensor::codomain_type,
+  using Complete = uni20::BlockTensor<R, typename Tensor::codomain_type, typename Tensor::domain_type,
                                       uni20::PackedCompleteBlockStorage<>>;
   auto const domain = uni20::Domain{vertical, horizontal};
   auto const codomain = uni20::Codomain{horizontal, vertical};
   auto const p = uni20::precision_of(beta);
-  auto keys = Complete(symmetry, domain, codomain, p).legal_block_keys();
-  Tensor t(symmetry, domain, codomain, std::move(keys), p);
+  auto keys = Complete(symmetry, codomain, domain, p).legal_block_keys();
+  Tensor t(symmetry, codomain, domain, std::move(keys), p);
 
   auto const cv = charges_of(vertical), ch = charges_of(horizontal);
   using uni20::math::sqrt;
@@ -226,8 +231,8 @@ template <uni20::Real R> [[nodiscard]] scaled_vertex<R> xy_vertex(R const& beta,
   auto root_of = [&](int charge) -> R const& { return root[static_cast<std::size_t>(charge < 0 ? -charge : charge)]; };
   for (auto const& key : t.stored_keys())
   {
-    R const element = root_of(cv[key.coordinate(0)]) * root_of(ch[key.coordinate(1)]) * root_of(ch[key.coordinate(2)]) *
-                      root_of(cv[key.coordinate(3)]);
+    R const element = root_of(cv[key.coordinate(2)]) * root_of(ch[key.coordinate(3)]) * root_of(ch[key.coordinate(0)]) *
+                      root_of(cv[key.coordinate(1)]);
     t.block(key)[0, 0, 0, 0] = element;
   }
   return {std::move(t), log_prefactor};
@@ -237,22 +242,24 @@ template <uni20::Real R> [[nodiscard]] scaled_vertex<R> xy_vertex(R const& beta,
 // scalars of a site tensor
 // ---------------------------------------------------------------------------------------------
 
-/// \brief Sum of T[u, l, l, u]: the partition function of one tensor on a 1 x 1 torus.
+/// \brief Sum of T[x,y ; y,x], with l = r and d = u: the partition function of one tensor on a 1 x 1 torus.
 template <uni20::Real R> [[nodiscard]] R torus_trace(site_tensor<R> const& t)
 {
   R sum = R(0);
   for (auto const& key : t.stored_keys())
   {
-    if (key.coordinate(0) != key.coordinate(3) || key.coordinate(1) != key.coordinate(2)) continue;
+    if (key.coordinate(2) != key.coordinate(1) || key.coordinate(3) != key.coordinate(0)) continue;
     auto const block = t.block(key);
-    for (uni20::index_type i = 0; i < static_cast<uni20::index_type>(block.extent(0)); ++i)
-      for (uni20::index_type j = 0; j < static_cast<uni20::index_type>(block.extent(1)); ++j)
-        sum += block[i, j, j, i];
+    for (uni20::index_type i = 0; i < static_cast<uni20::index_type>(block.extent(2)); ++i)
+      for (uni20::index_type j = 0; j < static_cast<uni20::index_type>(block.extent(3)); ++j)
+        sum += block[j, i, i, j];
   }
   return sum;
 }
 
-/// \brief Exchange the two lattice axes: T'[l, u, d, r] = T[u, l, r, d].
+/// \brief Exchange the two lattice axes: T'[d,l ; r,u] = T[l,d ; u,r].
+/// \details The reflection across the diagonal from bottom left to top right; it keeps the inputs
+///          on the top and right.
 template <uni20::Real R> [[nodiscard]] site_tensor<R> exchange_axes(site_tensor<R> const& t)
 {
   return owned(uni20::permute<1, 0, 3, 2>(t), detail::precision_of(t));
@@ -262,13 +269,13 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> exchange_axes(site_tensor<
 // the kernel: the step along y
 // ---------------------------------------------------------------------------------------------
 
-// The Gram of the fused left pair, theta : (l1, l2) -> (l1', l2'), is the dense engine's three
-// products, each written as a composition of morphisms.  A bar marks a dual space:
+// The Gram of the fused right pair, theta : (r1', r2') <- (r1, r2), is the dense engine's three
+// products, mirrored, each written as a composition of morphisms.  A bar marks a dual space:
 //
-//   X      : (l, d̄) -> (ū, r)         T with d bent up and u bent down
-//   A      = X X^T  : (l1, s̄) -> (l1', s̄')
-//   B      = T T^T  : (s, l2) -> (s', l2')
-//   theta  = sum_{s, s'} A B           after bending both to (l1, l̄1') -> (s, s̄') -> (l̄2, l2')
+//   X      : (ū, l) <- (r, d̄)         T with d bent up and u bent down
+//   A      = X X^T  : (r1', s̄') <- (r1, s̄)
+//   B      = T T^T  : (s', r2') <- (s, r2)
+//   theta  = sum_{s, s'} A B           after bending both to (s, s̄') <- (r1, r̄1') -> (r̄2, r2')
 template <uni20::Real R> [[nodiscard]] site_tensor<R> gram_y(site_tensor<R> const& t)
 {
   using uni20::BoundaryEnd;
@@ -276,24 +283,24 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> gram_y(site_tensor<R> cons
   using uni20::repartition;
   auto const p = detail::precision_of(t);
 
-  auto const d_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(t);        // (u, l, d̄) -> (r)
-  auto const x = owned(repartition<MorphismSide::Domain, BoundaryEnd::Left>(d_bent), p); // (l, d̄) -> (ū, r)
-  auto const x_adjoint = owned(uni20::adjoint(x), p);                                    // (ū, r) -> (l, d̄)
-  auto const upper = uni20::contract_adjacent<2>(x, x_adjoint);                          // (l1, s̄) -> (l1', s̄')
-  auto const t_adjoint = owned(uni20::adjoint(t), p);                                    // (r, d) -> (u, l)
-  auto const lower = uni20::contract_adjacent<2>(t, t_adjoint);                          // (s, l2) -> (s', l2')
+  auto const d_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(t);        // (l) <- (u, r, d̄)
+  auto const x = owned(repartition<MorphismSide::Domain, BoundaryEnd::Left>(d_bent), p); // (ū, l) <- (r, d̄)
+  auto const x_adjoint = owned(uni20::adjoint(x), p);                                    // (r, d̄) <- (ū, l)
+  auto const upper = uni20::contract(x_adjoint, x);                                      // (r1', s̄') <- (r1, s̄)
+  auto const t_adjoint = owned(uni20::adjoint(t), p);                                    // (u, r) <- (l, d)
+  auto const lower = uni20::contract(t_adjoint, t);                                      // (s', r2') <- (s, r2)
 
-  auto const a1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(upper); // (l1) -> (l1', s̄', s)
-  // a : (l1, l̄1') -> (s, s̄')
-  auto const a = owned(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<0, 3, 2, 1>(a1)), p);
-  auto const b1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(lower); // (s) -> (s', l2', l̄2)
-  // b : (s, s̄') -> (l̄2, l2')
-  auto const b = owned(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<0, 3, 2, 1>(b1)), p);
-  auto const paired = uni20::contract_adjacent<2>(a, b); // (l1, l̄1') -> (l̄2, l2')
+  auto const a1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(upper); // (r1', s̄', s) <- (r1)
+  // a : (s, s̄') <- (r1, r̄1')
+  auto const a = owned(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<2, 1, 0, 3>(a1)), p);
+  auto const b1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(lower); // (s', r2', r̄2) <- (s)
+  // b : (r̄2, r2') <- (s, s̄')
+  auto const b = owned(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<2, 1, 0, 3>(b1)), p);
+  auto const paired = uni20::contract(b, a); // (r̄2, r2') <- (r1, r̄1')
 
-  auto const p1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(paired); // (l1) -> (l̄2, l2', l1')
-  // theta : (l1, l2) -> (l1', l2')
-  return owned(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<0, 3, 2, 1>(p1)), p);
+  auto const p1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(paired); // (r̄2, r2', r1') <- (r1)
+  // theta : (r1', r2') <- (r1, r2)
+  return owned(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<2, 1, 0, 3>(p1)), p);
 }
 
 /// \brief How a cut chooses the states of the new bond.
@@ -493,25 +500,25 @@ template <uni20::Real R>
 
 } // namespace detail
 
-// The update network with the isometry W : (k) -> (l1, l2) and its transpose:
+// The update network with the isometry W : (r1, r2) <- (k) and its transpose:
 //
-//   T'[u, k1 ; k2, d] = sum W[k1 ; l1, l2] Tu[u, l1 ; r1, s] Td[s, l2 ; r2, d] W^T[r1, r2 ; k2]
+//   T'[k2,d ; u,k1] = sum W†[k2 ; l1,l2] Td[l2,d ; s,r2] Tu[l1,s ; u,r1] W[r1,r2 ; k1]
 //
-// in the order ((W Tu) Td) W^T, as in the dense engine.
+// so k2 is the new left bond and k1 the new right bond.
+//
+// Each contraction sums the bonds shared by the next neighboring pair.
 template <uni20::Real R, class Isometry>
 [[nodiscard]] site_tensor<R> apply_isometry(site_tensor<R> const& upper, site_tensor<R> const& lower, Isometry const& w)
 {
   auto const p = detail::precision_of(upper);
-  auto const w_adjoint = owned(uni20::adjoint(w), p);   // (r1, r2) -> (k2)
-  auto const w_swapped = uni20::permute<0, 2, 1>(w);    // (k1) -> (l2, l1)
-  auto const tu = uni20::permute<1, 0, 2, 3>(upper);    // (l1, u) -> (r1, s)
-  auto const h1 = uni20::contract<2, 0>(w_swapped, tu); // (k1, u) -> (l2, r1, s)
-  // Copied, not left as a view: on the view this contraction is 30 to 85 times slower.
-  auto const h1p = owned(uni20::permute<0, 1, 3, 4, 2>(h1), p); // (k1, u) -> (r1, s, l2)
-  auto const h2 = uni20::contract_adjacent<2>(h1p, lower);      // (k1, u) -> (r1, r2, d)
-  auto const h2p = uni20::permute<0, 1, 4, 2, 3>(h2);           // (k1, u) -> (d, r1, r2)
-  auto const h3 = uni20::contract_adjacent<2>(h2p, w_adjoint);  // (k1, u) -> (d, k2)
-  return owned(uni20::permute<1, 0, 3, 2>(h3), p);              // (u, k1) -> (k2, d)
+  auto const w_adjoint = owned(uni20::adjoint(w), p);
+  // upper consumes r1 from W; the first product has outputs (l1,s,r2) and inputs (u,k1).
+  auto const upper_projected = uni20::contract_adjacent<1>(upper, w);
+  auto const lower_input = owned(uni20::permute<1, 2, 0, 4, 3>(upper_projected), p);
+  // Join (s,r2), then expose (l1,l2) to the adjoint on the left.
+  auto const pair = uni20::contract_adjacent<2>(lower, lower_input);
+  auto const projected = uni20::contract_adjacent<2>(w_adjoint, uni20::permute<2, 0, 1, 3, 4>(pair));
+  return owned(uni20::permute<0, 1, 3, 2>(projected), p); // (k2,d) <- (u,k1)
 }
 
 /// \brief One coarse-graining step along y and what its cut kept.
@@ -522,7 +529,7 @@ template <uni20::Real R> struct step_result
 };
 
 /// \brief Contract two copies of T along y and truncate the doubled horizontal bond.
-/// \details The Gram of the fused left pair is decomposed by uni20::block_svd, one matrix per
+/// \details The Gram of the fused right pair is decomposed by uni20::block_svd, one matrix per
 ///          charge of the pair; the rule chooses among its states, and the leading left singular
 ///          vectors of each kept charge are the blocks of the isometry.
 template <uni20::Real R>
@@ -628,7 +635,7 @@ template <uni20::Real R, class Observer = std::nullptr_t>
 // the reader
 // ---------------------------------------------------------------------------------------------
 
-// One coarse tensor with its two horizontal legs joined, M[u, d] = sum_x T[u, x, x, d]: the
+// One coarse tensor with its two horizontal legs joined, M[u, d] = sum_x T[x,d ; u,x]: the
 // transfer matrix of a periodic strip one coarse tensor wide.  Charge conservation makes it
 // block diagonal in the charge of the vertical leg, so its spectrum comes out per charge.
 // With `twist` the bond carries (-1)^q where it closes: the pi-twisted boundary condition.
@@ -659,14 +666,14 @@ template <uni20::Real R> [[nodiscard]] ring_result<R> ring_levels(site_tensor<R>
     uni20::Tensor<R, 2> ring(n, n, p); // zero-initialized
     for (auto const& key : t.stored_keys())
     {
-      if (key.coordinate(0) != sector || key.coordinate(3) != sector || key.coordinate(1) != key.coordinate(2))
+      if (key.coordinate(2) != sector || key.coordinate(1) != sector || key.coordinate(3) != key.coordinate(0))
         continue;
       auto const block = t.block(key);
-      R const sign = twist && bond_charges[key.coordinate(1)] % 2 != 0 ? R(-1) : R(1);
+      R const sign = twist && bond_charges[key.coordinate(3)] % 2 != 0 ? R(-1) : R(1);
       for (uni20::index_type i = 0; i < n; ++i)
         for (uni20::index_type k = 0; k < n; ++k)
-          for (uni20::index_type j = 0; j < static_cast<uni20::index_type>(block.extent(1)); ++j)
-            ring[i, k] += sign * block[i, j, j, k];
+          for (uni20::index_type j = 0; j < static_cast<uni20::index_type>(block.extent(3)); ++j)
+            ring[i, k] += sign * block[j, k, i, j];
     }
     using complex = uni20::complex<R>;
     std::vector<complex> values(static_cast<std::size_t>(n), complex(detail::real<R>(0, p)));
@@ -689,7 +696,7 @@ template <uni20::Real R> [[nodiscard]] ring_result<R> ring_levels(site_tensor<R>
 // rings of two and three tensors
 // ---------------------------------------------------------------------------------------------
 
-/// \brief The tensor with (-1)^q on its right face.
+/// \brief The tensor with (-1)^q on its left face.
 /// \details A ring closed through this face carries the U(1) rotation by pi on the closing
 ///          bond: the pi-twisted boundary condition.
 template <uni20::Real R> [[nodiscard]] site_tensor<R> twisted(site_tensor<R> const& t)
@@ -699,7 +706,7 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> twisted(site_tensor<R> con
   R const minus_one = R(-1);
   for (auto const& key : out.stored_keys())
   {
-    if (charges[key.coordinate(2)] % 2 == 0) continue;
+    if (charges[key.coordinate(0)] % 2 == 0) continue;
     auto block = out.block(key);
     detail::for_each_index<4>(detail::extents_of<decltype(block), 4>(block),
                               [&](auto const& index) { detail::element(block, index) *= minus_one; });
@@ -707,13 +714,13 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> twisted(site_tensor<R> con
   return out;
 }
 
-/// \brief A state on the vertical legs of a ring with a fixed total charge: (d1, ..., dm) -> (charge).
+/// \brief A state on the vertical legs of a ring with a fixed total charge: (charge) <- (d1, ..., dm).
 template <uni20::Real R>
-using ring_state2 = uni20::BlockTensor<R, uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>,
-                                       uni20::Codomain<uni20::QNumSpace>, storage>;
+using ring_state2 = uni20::BlockTensor<R, uni20::Codomain<uni20::QNumSpace>,
+                                       uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>, storage>;
 template <uni20::Real R>
-using ring_state3 = uni20::BlockTensor<R, uni20::Domain<uni20::BlockSpace, uni20::BlockSpace, uni20::BlockSpace>,
-                                       uni20::Codomain<uni20::QNumSpace>, storage>;
+using ring_state3 = uni20::BlockTensor<R, uni20::Codomain<uni20::QNumSpace>,
+                                       uni20::Domain<uni20::BlockSpace, uni20::BlockSpace, uni20::BlockSpace>, storage>;
 
 namespace detail
 {
@@ -726,10 +733,10 @@ template <class State>
   using R = typename State::value_type;
   uni20::QNumSpace const sector(uni20::make_qnum(symmetry, {{charge_name, charge}}), "ring charge");
   auto const codomain = uni20::Codomain{sector};
-  using Complete = uni20::BlockTensor<R, typename State::domain_type, typename State::codomain_type,
+  using Complete = uni20::BlockTensor<R, typename State::codomain_type, typename State::domain_type,
                                       uni20::PackedCompleteBlockStorage<>>;
-  auto keys = Complete(symmetry, domain, codomain, p).legal_block_keys();
-  return State(symmetry, std::move(domain), codomain, std::move(keys), p);
+  auto keys = Complete(symmetry, codomain, domain, p).legal_block_keys();
+  return State(symmetry, codomain, std::move(domain), std::move(keys), p);
 }
 
 /// \brief Overwrite a state with the blocks of a view of the same boundary.
@@ -758,7 +765,7 @@ template <class State, class View> void assign_blocks(State& out, View const& vi
 
 // The ring of two tensors applied to a state, the second tensor closing the ring:
 //
-//   out[u1, u2] = sum T[u1, a ; b, d1] Tc[u2, b ; a, d2] v[d1, d2]
+//   out[u1, u2] = sum T[b,d1 ; u1,a] Tc[a,d2 ; u2,b] v[d1, d2]
 template <uni20::Real R>
 void ring_apply(ring_state2<R>& out, site_tensor<R> const& t, site_tensor<R> const& closing, ring_state2<R> const& v)
 {
@@ -766,17 +773,18 @@ void ring_apply(ring_state2<R>& out, site_tensor<R> const& t, site_tensor<R> con
   using uni20::MorphismSide;
   using uni20::repartition;
   auto const p = detail::precision_of(v);
-  auto const x = uni20::contract<3, 0>(t, v);                                                 // (u1, a, d2) -> (b, c)
-  auto const x_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(x);              // (b̄, u1, a, d2) -> (c)
-  auto const x_ready = uni20::permute<2, 3, 0, 1, 4>(x_bent);                                 // (a, d2, b̄, u1) -> (c)
-  auto const last = owned(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (u2) -> (a, d2, b̄)
-  auto const w = uni20::contract_adjacent<3>(last, x_ready);                                  // (u2, u1) -> (c)
-  detail::assign_blocks(out, uni20::permute<1, 0, 2>(w));
+  auto const x_product = uni20::contract_adjacent<1>(uni20::permute<0, 2, 1>(v), uni20::permute<1, 0, 2, 3>(t));
+  auto const x = uni20::permute<1, 0, 3, 4, 2>(x_product);                                    // (b, c) <- (u1, a, d2)
+  auto const x_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(x);              // (c) <- (b̄, u1, a, d2)
+  auto const x_ready = uni20::permute<0, 2, 3, 4, 1>(x_bent);                                 // (c) <- (u1,a,d2,b̄)
+  auto const last = owned(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (a, d2, b̄) <- (u2)
+  auto const result = uni20::contract_adjacent<3>(x_ready, last);
+  detail::assign_blocks(out, result);
 }
 
 // The ring of three tensors applied to a state, the third tensor closing the ring:
 //
-//   out[u1, u2, u3] = sum T[u1, a ; b, d1] T[u2, b ; e, d2] Tc[u3, e ; a, d3] v[d1, d2, d3]
+//   out[u1, u2, u3] = sum T[b,d1 ; u1,a] T[e,d2 ; u2,b] Tc[a,d3 ; u3,e] v[d1, d2, d3]
 //
 // Three operands are copied into owning tensors before they are contracted, although contract
 // takes the views and gives the same result.  At bond 32 the middle contraction is about forty
@@ -789,16 +797,19 @@ void ring_apply(ring_state3<R>& out, site_tensor<R> const& t, site_tensor<R> con
   using uni20::MorphismSide;
   using uni20::repartition;
   auto const p = detail::precision_of(v);
-  auto const x = uni20::contract<3, 0>(t, v);                                             // (u1, a, d2, d3) -> (b, c)
-  auto const x_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(x);          // (b̄, u1, a, d2, d3) -> (c)
-  auto const x_ready = owned(uni20::permute<3, 0, 1, 2, 4, 5>(x_bent), p);                // (d2, b̄, u1, a, d3) -> (c)
-  auto const middle = owned(repartition<MorphismSide::Domain, BoundaryEnd::Right>(t), p); // (u2) -> (e, d2, b̄)
-  auto const y = uni20::contract_adjacent<2>(middle, x_ready);                            // (u2, u1, a, d3) -> (e, c)
-  auto const y_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(y);          // (ē, u2, u1, a, d3) -> (c)
-  auto const y_ready = uni20::permute<3, 4, 0, 1, 2, 5>(y_bent);                          // (a, d3, ē, u2, u1) -> (c)
-  auto const last = owned(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (u3) -> (a, d3, ē)
-  auto const w = uni20::contract_adjacent<3>(last, y_ready);                                  // (u3, u2, u1) -> (c)
-  detail::assign_blocks(out, uni20::permute<2, 1, 0, 3>(w));
+  auto const x_product = uni20::contract_adjacent<1>(uni20::permute<0, 2, 3, 1>(v), uni20::permute<1, 0, 2, 3>(t));
+  auto const x = uni20::permute<1, 0, 4, 5, 2, 3>(x_product);                    // (b, c) <- (u1, a, d2, d3)
+  auto const x_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(x); // (c) <- (b̄, u1, a, d2, d3)
+  auto const x_ready = owned(uni20::permute<0, 2, 3, 5, 4, 1>(x_bent), p);       // (c) <- (u1,a,d3,d2,b̄)
+  auto const middle = owned(uni20::permute<1, 2, 0, 3>(repartition<MorphismSide::Domain, BoundaryEnd::Right>(t)),
+                            p); // (d2,b̄,e) <- (u2)
+  auto const y_product = uni20::contract_adjacent<2>(x_ready, middle);
+  auto const y = uni20::permute<1, 0, 5, 2, 3, 4>(y_product);                    // (e, c) <- (u2, u1, a, d3)
+  auto const y_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(y); // (c) <- (ē, u2, u1, a, d3)
+  auto const y_ready = uni20::permute<0, 2, 3, 4, 5, 1>(y_bent);                 // (c) <- (u2,u1,a,d3,ē)
+  auto const last = owned(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (a, d3, ē) <- (u3)
+  auto const result = uni20::contract_adjacent<3>(y_ready, last);
+  detail::assign_blocks(out, uni20::permute<0, 2, 1, 3>(result));
 }
 
 /// \brief The translation of a ring by one tensor: (S v)[x1, ..., xm] = s(x1) v[x2, ..., xm, x1].
@@ -809,9 +820,9 @@ template <class State> void ring_translate(State& out, State const& v, bool twis
 {
   constexpr std::size_t n = State::dense_block_order();
   if constexpr (State::domain_type::size() == 2)
-    detail::assign_blocks(out, uni20::permute<1, 0, 2>(v));
+    detail::assign_blocks(out, uni20::permute<0, 2, 1>(v));
   else
-    detail::assign_blocks(out, uni20::permute<2, 0, 1, 3>(v));
+    detail::assign_blocks(out, uni20::permute<0, 3, 1, 2>(v));
   if (!twist) return;
   using R = typename State::value_type;
   auto const charges = charges_of(out.domain().template space<0>());

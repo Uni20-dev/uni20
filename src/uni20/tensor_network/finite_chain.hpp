@@ -102,9 +102,9 @@ class FiniteMps {
       site_type const& current_first = sites_[first_index];
       site_type const& current_second = sites_[first_index + 1];
       if (first.symmetry() != this->symmetry() || second.symmetry() != this->symmetry() ||
-          first.domain() != current_first.domain() || second.codomain() != current_second.codomain() ||
-          second.domain().template space<1>() != current_second.domain().template space<1>() ||
-          first.codomain().template space<0>() != second.domain().template space<0>())
+          first.codomain() != current_first.codomain() || second.domain() != current_second.domain() ||
+          second.codomain().template space<1>() != current_second.codomain().template space<1>() ||
+          first.domain().template space<0>() != second.codomain().template space<0>())
       {
         throw std::invalid_argument("FiniteMps replacement pair has incompatible spaces");
       }
@@ -125,7 +125,7 @@ class FiniteMps {
         if (sites_[index].symmetry() != chain_symmetry)
           throw std::invalid_argument("FiniteMps sites must share one symmetry");
         if (index + 1 < sites_.size() &&
-            sites_[index].codomain().template space<0>() != sites_[index + 1].domain().template space<0>())
+            sites_[index].domain().template space<0>() != sites_[index + 1].codomain().template space<0>())
         {
           throw std::invalid_argument("FiniteMps adjacent bond spaces must compare exactly equal");
         }
@@ -150,7 +150,7 @@ class FiniteMpo {
     using auxiliary_space_type = Auxiliary;
     using physical_space_type = Physical;
     using storage_policy = Storage;
-    using site_type = MpoSite<Scalar, Auxiliary, Physical, Auxiliary, Physical, Storage>;
+    using site_type = MpoSite<Scalar, Auxiliary, Physical, Physical, Auxiliary, Storage>;
 
     /// \brief Construct a nonempty chain and validate every shared auxiliary.
     /// \param sites Ordered MPO sites from left to right.
@@ -207,7 +207,7 @@ class FiniteMpo {
         if (sites_[index].symmetry() != chain_symmetry)
           throw std::invalid_argument("FiniteMpo sites must share one symmetry");
         if (index + 1 < sites_.size() &&
-            sites_[index].codomain().template space<0>() != sites_[index + 1].domain().template space<0>())
+            sites_[index].domain().template space<1>() != sites_[index + 1].codomain().template space<0>())
         {
           throw std::invalid_argument("FiniteMpo adjacent auxiliary spaces must compare exactly equal");
         }

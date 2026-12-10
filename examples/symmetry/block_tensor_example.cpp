@@ -7,13 +7,34 @@
 
 #include <cstddef>
 #include <iostream>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 
 using namespace uni20;
 
+template <class Boundary> void print_boundary(Boundary const& boundary)
+{
+  std::cout << '(';
+  auto print = [first = true](auto const& space) mutable {
+    if (!first) std::cout << ", ";
+    first = false;
+    if constexpr (DualSpace<std::remove_cvref_t<decltype(space)>>)
+      std::cout << "dual(" << space.label() << ')';
+    else
+      std::cout << space.label();
+  };
+  std::apply([&](auto const&... spaces) { (print(spaces), ...); }, boundary.spaces());
+  std::cout << ')';
+}
+
 template <class Tensor> void print_summary(char const* name, Tensor const& tensor)
 {
-  std::cout << name << ": order=" << tensor.order() << ", key-coordinates=" << tensor.key_coordinate_count()
+  std::cout << name << " ";
+  print_boundary(tensor.codomain());
+  std::cout << " <- ";
+  print_boundary(tensor.domain());
+  std::cout << ": order=" << tensor.order() << ", key-coordinates=" << tensor.key_coordinate_count()
             << ", dense-block-order=" << tensor.dense_block_order() << ", stored=" << tensor.stored_block_count()
             << ", legal=" << tensor.legal_block_count() << '\n';
 }
@@ -30,15 +51,15 @@ int main()
   LocalSpace const physical(sym, {q0, q1}, "physical");
   LocalSpace const auxiliary(sym, {q0, q1}, "auxiliary");
 
-  using Matrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, SeparateSparseBlockStorage<>>;
-  Matrix matrix(sym, Domain{left}, Codomain{left}, {Matrix::key_type{{0, 0}}, Matrix::key_type{{1, 1}}});
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, SeparateSparseBlockStorage<>>;
+  Matrix matrix(sym, Codomain{left}, Domain{left}, {Matrix::key_type{{0, 0}}, Matrix::key_type{{1, 1}}});
   uni20::fill(matrix.block(Matrix::key_type{{0, 0}}), 0.0);
   uni20::fill(matrix.block(Matrix::key_type{{1, 1}}), 0.0);
   matrix.block(Matrix::key_type{{1, 1}})[2, 2] = 1.0;
-  auto matrix_squared = contract<1, 0>(matrix, matrix);
+  auto matrix_squared = contract(matrix, matrix);
 
-  using AsyncMatrix = BlockTensor<double, Domain<BlockSpace>, Codomain<BlockSpace>, AsyncSeparateSparseBlockStorage<>>;
-  AsyncMatrix async_matrix(sym, Domain{left}, Codomain{left}, {AsyncMatrix::key_type{{1, 1}}});
+  using AsyncMatrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, AsyncSeparateSparseBlockStorage<>>;
+  AsyncMatrix async_matrix(sym, Codomain{left}, Domain{left}, {AsyncMatrix::key_type{{1, 1}}});
   using AsyncDenseBlock = typename AsyncMatrix::storage_type::block_value_type;
   AsyncDenseBlock async_dense_block(3, 3);
   uni20::fill(async_dense_block, 0.0);
@@ -46,25 +67,25 @@ int main()
   async_matrix.async_block(AsyncMatrix::key_type{{1, 1}}) = std::move(async_dense_block);
   async::DebugScheduler scheduler;
   async::ScopedScheduler scoped_scheduler(&scheduler);
-  auto async_matrix_squared = contract<1, 0>(async_matrix, async_matrix);
+  auto async_matrix_squared = contract(async_matrix, async_matrix);
   auto const& async_result_block = async_matrix_squared.async_block(AsyncMatrix::key_type{{1, 1}}).get_wait(scheduler);
 
   using MpsSite =
-      BlockTensor<double, Domain<BlockSpace, LocalSpace>, Codomain<BlockSpace>, SeparateSparseBlockStorage<>>;
-  MpsSite mps_site(sym, Domain{left, physical}, Codomain{right},
+      BlockTensor<double, Codomain<BlockSpace, LocalSpace>, Domain<BlockSpace>, SeparateSparseBlockStorage<>>;
+  MpsSite mps_site(sym, Codomain{left, physical}, Domain{right},
                    {MpsSite::key_type{{0, 1, 1}}, MpsSite::key_type{{1, 1, 2}}});
   uni20::fill(mps_site.block(MpsSite::key_type{{0, 1, 1}}), 0.0);
   uni20::fill(mps_site.block(MpsSite::key_type{{1, 1, 2}}), 0.0);
   mps_site.block(MpsSite::key_type{{1, 1, 2}})[2, 5] = 2.0;
   auto permuted_mps = permute<1, 0, 2>(mps_site);
-  auto bent_mps = repartition<MorphismSide::Domain, BoundaryEnd::Right>(mps_site);
+  auto bent_mps = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(mps_site);
 
   using MpoSite =
-      BlockTensor<double, Domain<LocalSpace, LocalSpace>, Codomain<LocalSpace, LocalSpace>, PackedSparseBlockStorage<>>;
-  MpoSite mpo_site(sym, Domain{auxiliary, physical}, Codomain{auxiliary, physical},
-                   {MpoSite::key_type{{0, 0, 0, 0}}, MpoSite::key_type{{0, 1, 0, 1}}});
+      BlockTensor<double, Codomain<LocalSpace, LocalSpace>, Domain<LocalSpace, LocalSpace>, PackedSparseBlockStorage<>>;
+  MpoSite mpo_site(sym, Codomain{auxiliary, physical}, Domain{physical, auxiliary},
+                   {MpoSite::key_type{{0, 0, 0, 0}}, MpoSite::key_type{{0, 1, 1, 0}}});
   mpo_site.block(MpoSite::key_type{{0, 0, 0, 0}})[] = 0.0;
-  mpo_site.block(MpoSite::key_type{{0, 1, 0, 1}})[] = 3.0;
+  mpo_site.block(MpoSite::key_type{{0, 1, 1, 0}})[] = 3.0;
 
   print_summary("matrix", matrix);
   print_summary("matrix squared", matrix_squared);
