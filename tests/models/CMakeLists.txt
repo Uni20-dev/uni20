@@ -4,6 +4,7 @@ add_test_module(models
     test_dense_hotrg.cpp
     test_dense_trg.cpp
     test_u1_hotrg.cpp
+    test_abelian_hotrg.cpp
   LIBS
     uni20_models
     uni20_linalg
