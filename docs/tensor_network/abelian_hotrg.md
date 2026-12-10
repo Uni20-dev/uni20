@@ -1,0 +1,159 @@
+# Abelian HOTRG
+
+`examples/models/abelian_hotrg.hpp` is the HOTRG engine of the
+[XY example](../../examples/models/) made generic over the charge group. It
+coarse-grains a square-lattice network whose site tensor is a charge-conserving
+`BlockTensor`, with the cut taken per charge sector. It is the generic form of
+the engine of the XY example, `u1_hotrg.hpp`, and reproduces it on the XY
+vertex (tested); the XY example itself still runs on `u1_hotrg.hpp`. The clock
+and Potts models of `clock_potts_hotrg_example` use it through a Z(q) vertex.
+The dense counterpart is [Dense HOTRG](dense_hotrg.md).
+
+| File | Contents |
+| --- | --- |
+| `abelian_hotrg.hpp` | `charge_group`, the cut rules, the step, the flow, the ring readers |
+| `abelian_hotrg_reference.hpp` | the same quantities by dense loops, for comparison only |
+| `clock_potts_hotrg.hpp` | `zn_vertex`, the block form of the clock and Potts vertex, and `coupling` |
+| `clock_potts_hotrg_example.cpp`, `clock_potts_hotrg_checks.cpp` | the executable and the table behind `--check` |
+
+## Scope
+
+The engine handles bosonic Abelian symmetry with one factor, U(1) or Z(N), and
+integer charges. A tensor whose symmetry has several factors, another group
+type, a half-integer charge, or a sector of degree other than 1 is refused.
+Dense arrays appear only in the reference header, in the tests and in the
+checks, never on the symmetric path.
+
+## The charge group
+
+`charge_group::of(symmetry)` is the only code that knows which group the factor
+is. Everything else asks it for the identity, the sum, the dual and the
+distance of charges. Labels are integers in both groups.
+
+| Operation | U(1) | Z(N) |
+| --- | --- | --- |
+| label of a sector | the integer value | the residue `0 .. N-1` |
+| dual label | `-q` | `(N - k) mod N` |
+| distance from the identity | `abs(q)` | `min(k, N - k)` |
+| real twist sign (rotation by pi) | `(-1)^q` | `(-1)^k` for even N; none for odd N |
+
+The Z(N) labels are residues because they are the keys of `--counts` files and
+of the output tables. A `BlockSpace` orders its Z(N) sectors in packed code
+order, which for Z(4) is `0, 1, 3, 2` and not the residue order, so every
+comparison with a dense array looks the index up by charge
+(`reference::dense_charges`).
+
+## The site tensor and its mirror
+
+```text
+                 u
+                 |
+            +----+----+
+         l -+    T    +- r          T : (l, d) <- (u, r),   q_u + q_r = q_l + q_d (mod N)
+            +----+----+
+                 |
+                 d
+```
+
+`T` has the key order `[l, d, u, r]`: inputs on top and on the right, outputs
+on the left and at the bottom. The two vertical faces share one `BlockSpace`
+and the two horizontal faces another. The clock and Potts vertex has one 1 x 1
+block per conserving key, with the element `sqrt(λ_u λ_r λ_l λ_d)` of the bond
+Fourier weights of `dense_hotrg.hpp`, and carries the factor `exp(2K)`, which
+the flow restores in `ln Z / N`.
+
+`dense_hotrg.hpp` and `cytnx_rg` use `T[ym, xm, xp, yp] = [u, l, r, d]` with `u`
+and `l` as inputs and the rule `u + l = r + d`. The engine here is its mirror
+image: the step along y takes its isometry from the Gram of the fused right
+pair, whose legs are inputs. The vertex weights are symmetric in all four legs,
+so `ln Z / N` and every level agree, and a vertical charge keeps its
+orientation, so ring sector `k` compares with sector `k` of the dense layout.
+The relation to the `cytnx_rg` layout is the same as to `dense_hotrg.hpp`, which
+the tests check against the dense engine.
+
+Three facts are tested and not assumed:
+
+- The dense form of the block vertex equals `dense_hotrg::vertex` at the
+  mirror, for `q = 2 .. 5` clock and `q = 3, 4` Potts.
+- Under the mirror a Z(N) cut label maps `k -> k`, without conjugation. A cut
+  with `D_1 != D_2` labels its new bond by the charge of the fused input pair,
+  on both horizontal faces after a step along y and on both vertical faces after
+  a step along x.
+- The XY flow through this engine equals the flow of the upstream U(1) engine
+  (`u1_hotrg.hpp`): the same `D_q` at every move, and `ln Z / N`, discarded
+  weights, conjugate asymmetries and ring levels equal within a small multiple
+  of the epsilon, in fp32 and fp64 and in fp128 where configured.
+
+## The cut
+
+A cut diagonalizes the Gram of a fused pair of legs per charge sector, and a
+`cut_rule` chooses the states of the new bond. The bond label is the fused
+charge, the group's sum of the two labels.
+
+| Rule | States kept |
+| --- | --- |
+| `global` | the leading `D` Gram eigenvalues whatever their charge |
+| `conjugate_pairs` | the same with the k-th states of `k` and its dual kept together |
+| `max_distance` | either rule, restricted to charges within that distance |
+| `sector_counts` | explicit `D_q`, and nothing else; a schedule gives them per move |
+
+The conjugate lock is the pairs rule at `N >= 3`: a unit is one eigenvalue of
+a self-dual charge (cost 1) or the k-th eigenvalues of a charge and its dual
+together (cost 2), so `D_k = D_{N-k}`. The self-dual charges are `0` and, for
+even N, `N / 2`; in Z(2) the label 1 is self-dual and counts singly. A charge
+whose dual is absent from the spectrum keeps no states. Units within a relative
+`1e-9` of each other form a cluster that is taken whole or not at all, so the
+bond may hold fewer than `D` states.
+
+The pairs rule keeps or drops a degenerate group of conjugate units whole,
+while the global rule keeps exactly `D` units and breaks ties in the engine's
+charge order; this is a property of the code. Tested in
+`tests/models/check_clock_potts_hotrg_output.py`: for Potts `q = 3` at
+`T = 0.0001`, the pairs rule with `--bond=1` exits non-zero because it keeps no
+state, while the pairs rule with `--bond=3` and the global rule with `--bond=1`
+succeed with a finite `ln Z / N`.
+
+Z(2) and charge-conjugation-symmetric data cannot show a wrong conjugation or
+leg order. The convention tests therefore run at `N >= 3` with input that
+breaks charge conjugation: explicit counts `{0: 3, 1: 3, 2: 2}`. A step along y
+alone with these counts leaves ring sectors `k` and `N - k` equal, because
+charge conjugation combined with the left-right reflection maps the tensor to
+itself. The ring-sector test therefore uses the y step followed by the x step.
+
+## Normalization
+
+Every tensor is divided by its Frobenius norm initially and after each half
+step, and the logarithm of the removed factor is accumulated. `ln Z / N`
+carries that accumulation with the vertex `log_prefactor`, so it does not
+depend on the normalization. The ring levels are ratios of eigenvalues of one
+tensor, so a common factor cancels in `X = (m / 2 pi) ln |λ_0 / λ|`.
+
+## Readers and the twist
+
+`ring_levels` diagonalizes every charge sector of the one-tensor ring whole, so
+each level comes with its multiplicity. `block_ring_levels` reads the leading
+levels of the rings of two and three tensors per charge by restarted Arnoldi,
+either at every ring momentum or at zero ring momentum only.
+
+With the twist the closing bond carries the real sign `(-1)^k`, the rotation by
+pi. It exists for U(1) and for even N; a twist at odd N is refused with
+`std::invalid_argument`. At zero ring momentum, a sector of odd charge has no
+levels under the twist, and that request is refused too.
+
+## Checks
+
+`clock_potts_hotrg_example --check` runs the following in fp64, one row per
+item in the `checks` table, and exits non-zero if any row fails. The
+bounds are the ones of `tests/models/test_abelian_hotrg.cpp`, which runs the
+same comparisons in every precision the flow takes.
+
+| Against | Rows |
+| --- | --- |
+| definitions | the dense form of the vertex at `(clock, 3)` and `(potts, 4)`; the Gram against the four-tensor loop; the untruncated y step against the 1 x 2 torus and the untruncated round against the 2 x 2 torus; the rings of two and three tensors against dense sectors at Z(3) (charge-conjugation-breaking input, sectors 1 and 2 also confirmed to differ) and, at zero momentum, at Z(4); the twist refused at Z(3) and equal to the reference at Z(4) |
+| cut rules | pairs keeps `D_1 = D_2` at `q = 3`; global keeps exactly `D`; explicit counts are kept as given; the counts of a pairs flow replayed reproduce its `ln Z / N` to `1e-14` |
+| exact results | the enumerated 2 x 2 torus at `(clock, 3)` and `(clock, 4)`; Onsager at `q = 2`, bond 8, 12 rounds, to `1e-5` at `K = 0.40` and `5e-5` at `K_c`; the 4-state clock as two Ising copies; the 3-state clock at `K` as Potts at `3K / 2`, minus `K` |
+| sanity ranges | 3-state Potts at `K_c`, bond 24, 5 rounds, ring of two tensors: `x_sigma` from charges 1 and 2 in `[0.12, 0.15]` around the exact 2/15, and `x_epsilon` from the second charge-0 level in `[0.7, 0.9]` around 4/5 |
+
+The two scaling-dimension rows are sanity ranges, not gates. They show that the
+ring readers and the charge labels produce the right levels at a moderate bond;
+the finite-bond error is the distance to the exact values.

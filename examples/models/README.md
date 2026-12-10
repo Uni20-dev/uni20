@@ -829,8 +829,9 @@ element type the flow takes.
 
 `clock_potts_hotrg_example.cpp` coarse-grains the square-lattice `q`-state clock
 and Potts models with HOTRG on Z(q) block tensors. The engine is
-`abelian_hotrg.hpp`, the engine of the XY example made generic over one U(1) or
-Z(N) factor; `clock_potts_hotrg.hpp` builds the vertex. The site tensor is the
+`abelian_hotrg.hpp`, the generic form of the XY example's engine
+(`u1_hotrg.hpp`) over one U(1) or Z(N) factor, which reproduces it on the XY
+vertex (tested); `clock_potts_hotrg.hpp` builds the vertex. The site tensor is the
 morphism `T : (l, d) ← (u, r)` with `q_u + q_r = q_l + q_d (mod q)`, one 1 x 1
 block per conserving key, and the element `sqrt(λ_u λ_r λ_l λ_d)` of the bond
 Fourier weights `λ` of `dense_hotrg.hpp`. The charges are the residues
@@ -903,5 +904,6 @@ on the closing bond. This is the Z(q) element `q / 2` and exists for even `q`
 only; a twist on an odd `q` is refused. The sign is real, so the twisted rings
 stay real. This executable has no twist option yet.
 
-`--check` is the entry point of the reference checks. It is added with the
-checks table.
+`--check` runs the reference checks in fp64, one row per item in the `checks`
+table, and exits non-zero if any row fails. They are listed in the
+[abelian HOTRG guide](../../docs/tensor_network/abelian_hotrg.md).

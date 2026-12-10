@@ -5,11 +5,12 @@
 // charge of one factor, a degree-one quantum number, and every block of a tensor is addressed by
 // its charge keys.  The symmetry is a single U(1) or Z(N) factor with integer charges.
 //
-// The engine is u1_hotrg.hpp's, made generic over the group.  It has two users: the XY model, on
-// the U(1) vertex of u1_hotrg::xy_vertex, and the q-state clock and Potts models of the
-// clock/Potts example, on a Z(q) vertex.  `charge_group` is the only code that knows which group
-// the factor is.  Everything else asks it for the identity, the dual, the sum and the distance of
-// charges, for the representative of a charge and its dual, and for the sign of the twist.
+// The engine is u1_hotrg.hpp's, made generic over the group.  It reproduces u1_hotrg.hpp on the
+// XY vertex u1_hotrg::xy_vertex (tested; the XY example itself runs on u1_hotrg.hpp), and the
+// q-state clock and Potts models of the clock/Potts example use it on a Z(q) vertex.
+// `charge_group` is the only code that knows which group the factor is.  Everything else asks it
+// for the identity, the dual, the sum and the distance of charges, for the representative of a
+// charge and its dual, and for the sign of the twist.
 //
 // It is the dense engine of dense_hotrg.hpp with the site tensor replaced by a charge-conserving
 // BlockTensor and the cut made per charge sector.  Every contraction, bend and permutation is a

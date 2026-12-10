@@ -43,6 +43,8 @@ later distributed-execution targets rather than defining current capability.
   implemented per-sector SVD parallelism.
 - [Spin-Half Model Builders](models.md) specifies the implemented U(1) local
   space, normalized Néel product MPS, and reduced-boundary open Heisenberg MPO.
+- [Abelian HOTRG](abelian_hotrg.md) documents the HOTRG engine on block
+  tensors with one U(1) or Z(N) factor, its cut rules, rings, and checks.
 
 ## TensorContraction Integration Reference
 
