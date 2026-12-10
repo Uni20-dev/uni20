@@ -2597,11 +2597,16 @@ several tensors is planar is a property of the whole network.  The cyclic
 words give the cyclic order of the bonds around every tensor, which is a
 \emph{rotation system} on the graph of the network.  Attach the open legs to
 one extra vertex, in the reverse of their order around the boundary.  The
-network can be drawn in the plane without crossings exactly when this
-rotation system has genus zero, that is when
-\(\#\text{vertices}-\#\text{edges}+\#\text{faces}=2\) for the faces that the
-rotation system traces out~\cite{MoharThomassen}.  A network can therefore be
-checked from the types of its tensors, before any number is computed.
+network can be drawn in the plane without crossings exactly when every
+connected component of this rotation system has genus zero, that is when
+\(\#\text{vertices}-\#\text{edges}+\#\text{faces}=2c\), with \(c\) the number
+of connected components and the faces those that the rotation system traces
+out~\cite{MoharThomassen}.  The extra vertex joins every component that has an
+open leg, so only closed components add to \(c\).  The sum cannot be checked
+against \(2\) alone: two planar closed components give \(4\), and a component
+of genus one together with a planar closed component gives \(2\).  A network
+can therefore be checked from the types of its tensors, before any number is
+computed.
 
 \begin{remark}[Contraction plans, proposed]
 A contraction plan need not be a fixed sequence of pairwise contractions.
