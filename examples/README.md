@@ -33,7 +33,7 @@ also registered with CTest as executable documentation.
   Tensor GEMM.
 - [Mdspan](mdspan/): configured mdspan and formatting basics.
 - [Models](models/): symmetry-aware finite-chain model construction and DMRG,
-  and a dense 2D HOTRG of the Ising model.
+  dense 2D HOTRG and TRG of the Ising model, and U(1) HOTRG of the XY model.
 - [Presentation](presentation/): reports, tables, glyph policies,
   text art, diagnostics, and mdspan previews.
 - [Python](python/): Python build-information smoke example.

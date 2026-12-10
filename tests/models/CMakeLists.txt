@@ -2,6 +2,7 @@ add_test_module(models
   SOURCES
     test_spin_half_heisenberg.cpp
     test_dense_hotrg.cpp
+    test_dense_trg.cpp
     test_u1_hotrg.cpp
   LIBS
     uni20_models

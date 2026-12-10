@@ -68,6 +68,38 @@ label is on:
 
 Remove the label to release the hold.
 
+## Branch Updates by the Review Bot
+
+A pull request can merge with `main` without a Git conflict and still fail to
+build, because of code that landed on `main` after the branch was cut (#387).
+So before the review bot starts a whole-PR review of a new head, it merges the
+current `main` into the pull request branch if the branch is behind. It uses
+GitHub's **Update branch** operation and reviews the resulting merge commit, so
+that the review and CI see the tree that would land. When a stacked pull
+request's base merges and GitHub retargets it to `main`, the bot updates it the
+same way.
+
+- The bot does not update drafts, held pull requests (`status:blocked`),
+  branches it cannot edit, or stacked pull requests that still target another
+  branch.
+- If the branches conflict, the bot posts a notice, with the conflicting paths
+  when it has them, and reviews the head as it is. Merge `main` into the branch
+  yourself.
+- Answers, focused follow-ups and CI investigations stay on the commit they
+  concern.
+- The merge commit is a new head, so CI runs again. The bot can carry a clean
+  review forward across its own conflict-free merge, but it approves only after
+  the new head passes CI.
+
+After a bot update, fetch and fast-forward your local branch before pushing
+again. If a push is rejected, pull the remote branch and merge it; do not
+force-push over the bot's merge commit.
+
+The bot does not update a pull request just because `main` advanced. A pull
+request that is already able to merge keeps its head until its next review or
+until a maintainer updates it. GitHub's "Require branches to be up to date
+before merging" is off for `main`.
+
 ## Labels the Review Bot Maintains
 
 The review bot reconciles these labels on every open pull request each time it
