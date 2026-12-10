@@ -537,6 +537,20 @@ IDs. Native real values are round-trip decimal strings in JSON. An unavailable
 level or crossing is `null` in JSON and an empty field in CSV or TSV. Use
 `--overwrite` to replace an existing result file.
 
+`--profile` adds an `Engine profile` table for the whole run, sent to the
+terminal and to named JSON. It has a row for every engine phase: the Gram, the
+three parts of the cut, the update, normalization, the one-tensor reader, the
+setup, operator applications and Arnoldi of the multi-tensor rings, and two
+kinds of copy. Each row gives its exclusive and inclusive wall time, its number
+of calls and the scalar bytes it copied. Exclusive times do not count nested
+phases, so they add up to the profiled time. The table's metadata gives the
+whole run's wall time and the part outside every phase. `operand_copy` is the
+copying of permuted, bent and adjoint views before a contraction, which is
+faster than contracting the views directly at these sites today. Configure
+with `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` to contract the views instead. The
+`operands` metadata entry records which way the executable was built. The
+measurements and the plan for these copies are tracked in #339.
+
 One step along y is three block-tensor stages:
 
 - **Gram.** The Gram of the fused left pair, `theta : (l1, l2) -> (l1', l2')`,
