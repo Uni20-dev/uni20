@@ -1477,8 +1477,10 @@ Three ways to store a tensor of a non-Abelian symmetry are in use.
         legs nor the auxiliary legs are neighbours.  Converting a site between
         the two couplings therefore needs a crossing as well as \(F\)-moves.
         It exists only for a symmetry with a braiding, and a braiding that is
-        not symmetric needs a choice of over or under.  MPToolkit uses no
-        braiding: it represents fermions by Jordan--Wigner strings in the
+        not symmetric needs a choice of over or under.  MPToolkit uses only the
+        bosonic braiding of its symmetries, which its coefficient functions
+        contain (Section~\ref{sec:operatorops}).  It has no fermionic
+        braiding, and represents fermions by Jordan--Wigner strings in the
         MPO.  Each pattern of a network has a coefficient of its own: a
         product of operators, a tensor product, an adjoint.  The patterns of
         a chain need \(6j\) and \(9j\) symbols.
@@ -1660,9 +1662,11 @@ a state with no inputs is stored as amplitudes.  The familiar instance is the
 \(3j\) symbol, the Clebsch--Gordan vertex read as an invariant state of three
 spins.  Bending the third leg keeps the squared norm \(2j_3+1\) of the
 isometric vertex, and the \(3j\) array has squared norm one.  So the \(3j\)
-symbol is the bent vertex divided by \(\sqrt{2j_3+1}\).  That factor converts
-the isometric reading into the orthonormal one.  It is not a coefficient of
-the bend.
+symbol is the bent vertex divided by \(\sqrt{2j_3+1}\).  In isometric storage
+the bend multiplies the block of the vertex by \(\sqrt{2j_3+1}\)
+(Section~\ref{sec:twoends}), and the \(3j\) symbol divides it out again.  That
+is the change from the isometric reading to the orthonormal one, in which the
+bend changes no block.
 
 The difference shows wherever a state is stored with a cut that is not empty.
 
@@ -1774,9 +1778,10 @@ A and D use the same scale.  They differ in whether the coupling is the
 tensor's own cut or is fixed by the kind of tensor.  A and B are the two
 readings of Section~\ref{sec:statesoperators}.  A, B and C use the same
 tree-pair basis, and any two of them differ by one scalar for each block, so
-they need not exclude each other.  D does not.  For a tensor with four or more
-legs its coupling is another basis, and converting to or from it recouples the
-blocks (Example~\ref{ex:othercut}).  For an MPO site it also needs a crossing
+they need not exclude each other.  D is different.  For a tensor with four or
+more legs its coupling can be another basis, and then converting to or from it
+recouples the blocks (Example~\ref{ex:othercut}).  For an MPO site it is always
+another basis, and converting also needs a crossing
 (Section~\ref{sec:representation}).
 
 \subsection{Prefactors and two kinds of storage}
@@ -2602,7 +2607,9 @@ connected component of this rotation system has genus zero, that is when
 \(\#\text{vertices}-\#\text{edges}+\#\text{faces}=2c\), with \(c\) the number
 of connected components and the faces those that the rotation system traces
 out~\cite{MoharThomassen}.  The extra vertex joins every component that has an
-open leg, so only closed components add to \(c\).  The sum cannot be checked
+open leg into one component, which counts once, and each closed component adds
+one more.  An isolated vertex, such as a tensor with no legs, counts as one
+face.  The sum cannot be checked
 against \(2\) alone: two planar closed components give \(4\), and a component
 of genus one together with a planar closed component gives \(2\).  A network
 can therefore be checked from the types of its tensors, before any number is
