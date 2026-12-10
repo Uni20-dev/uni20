@@ -2703,11 +2703,13 @@ dual legs joined to their trees through \(Z_j\), for every bend, trace,
 tensor product and exchange.  The formulas for symmetries with complex symbols
 were checked for consistency on Fibonacci and Ising anyons, on
 \(\mathbb{Z}_3\) with a 3-cocycle, and on \(\mathbb{Z}_4\) with a 3-cocycle.
-Bending a leg and bending it back restores every block, merging is unitary,
-and the exchange obeys the Yang--Baxter equation.  With outer multiplicity the
-formulas were checked on \(A_4\), in a random complex gauge, against dense
-arrays: the bend at the right end with the matrix \(B\), the tensor product by
-merges with labelled \(F\)-symbols, and the right trace.  The three-leg bends
+Bending a leg and bending it back restores every block in all four
+directions, merging is unitary, and the exchange obeys the Yang--Baxter
+equation.  With outer multiplicity the formulas were checked on \(A_4\), in a
+random complex gauge, against dense arrays: the bends at the right end with
+the matrix \(B\), of ordinary legs and of dual legs in the complex sectors,
+which fixes the side-dependent factor \(\kappa\); the tensor product by merges
+with labelled \(F\)-symbols; and the right trace.  The three-leg bends
 with \(B\) and \(A\) were checked there as well.  The other formulas with outer
 multiplicity were not checked.
 
@@ -2740,7 +2742,9 @@ Section~\ref{sec:normoptions} are storages of this kind, with
 \(\lambda_k=1\), \(\sqrt{d_c}\) and \(\sqrt{d_c}\,D^{-1/4}\).  So is
 prefactor storage (Section~\ref{sec:prefactors}).  Its block is
 \(p_kA_k\), so the stored array \(A_k\) is the reference block divided by the
-prefactor, and \(\lambda_k=1/p_k\).  Operands in different storages are combined the same way,
+prefactor, and \(\lambda_k=1/p_k\).  Multiplying a block by zero sets its
+array to zero and leaves its prefactor non-zero, so that \(\lambda_k\) is
+always finite.  Operands in different storages are combined the same way,
 each with its own \(\lambda\).  The choice of storage therefore does not
 change any formula below, and this reference leaves it open.  Option~D is not
 of this kind for tensors with four or more legs, because its coupling is
@@ -2776,13 +2780,18 @@ If \(s'\) has more legs, let \(X_{\alpha_2}\) end in the vertex
        M^{\alpha_1\alpha'_2}_{\alpha'} ,
 \]
 where \(X_{\alpha}\) is \(X_{\alpha'}\), with root \(g\), continued by the
-vertex \((g,v\to c)\).  The matrix of merge coefficients is unitary.
+vertex \((g,v\to c)\).  With outer multiplicity the factor is
+\(\overline{[F^{c_1ev}_{c}]^{(c_2\kappa\lambda)}_{(g\mu\nu)}}\), where
+\(\kappa\) is the label of the last vertex of \(X_{\alpha_2}\) and \(\lambda\)
+that of the vertex \((c_1,c_2\to c)\), summed over \(\mu\) and \(\nu\).  The
+matrix of merge coefficients is unitary.
 \end{proposition}
 
 \begin{proof}[Sketch]
 The top of the left-hand side is the right-fused tree
 \(\tilde{X}^{c_1ev}_{c,(c_2)}\).  Inverting the \(F\)-move of
-Section~\ref{sec:fsymbols}, which is unitary, gives
+Section~\ref{sec:fsymbols}, which is unitary as a matrix between the pairs
+\((e,\mu,\nu)\) and \((f,\kappa,\lambda)\), gives
 \(\tilde{X}_{(c_2)}=\sum_g\overline{[F^{c_1ev}_c]^{c_2}_g}\,X_{(g)}\), and the
 rest is the merge of \(X_{\alpha_1}\) with \(X_{\alpha'_2}\) into \(g\).
 \end{proof}
@@ -2795,8 +2804,10 @@ Two cases matter most.
         one-leg tree of \(a\) with the tree.  It takes one \(F\)-move for each
         leg after the first.  Its inverse, \emph{pulling off} the first leaf,
         writes a standard tree as
-        \(\sum_{f}\overline{P}\;(\id_a\otimes X_{\text{rest}})\circ
-        X^{af}_c\), where \(P\) are the prepending coefficients.
+        \(\sum\overline{P}\;(\id_a\otimes X_{\text{rest}})\circ X^{af}_c\),
+        summed over the sector \(f\) and over the standard trees
+        \(X_{\text{rest}}\) of the remaining legs with root \(f\), where \(P\)
+        are the prepending coefficients.
 \end{itemize}
 
 \begin{proposition}[Exchange of neighbouring outputs]
@@ -2843,7 +2854,9 @@ term, so a recoupling is a scalar.
        \ell^{(\alpha_1,\beta_1,c_1)}\otimes r^{(\alpha_2,\beta_2,c_2)},
 \]
 summed over the trees of both operands and their roots.  The second factor is
-conjugated because the input trees enter as adjoints.
+conjugated because the input trees enter as adjoints.  With outer multiplicity
+both merges use the same label of the vertex \((c_1,c_2\to c)\), and that
+label is summed over.
 
 \paragraph{Partial composition.}  By its definition
 (Section~\ref{sec:partial}),
@@ -2856,12 +2869,13 @@ that is when it joins all the inputs of \(L\).  Otherwise it recouples \(R\).
 The other-hand pairing is the mirror image.  It is free when \(B\) is empty,
 and otherwise it recouples \(L\).
 
-\paragraph{Bends.}  Let the bent leg have the sector \(b\) on its own side,
-and let \(\kappa\) stand for one if the leg is an ordinary leg and for
-\(\kappa_b\) if it is already a dual leg whose underlying space has the
-sector \(b\).  For a self-dual sector \(\kappa_b\) is the Frobenius--Schur
-indicator.  Otherwise it is a phase that the vertices of the symmetry fix.
-With
+\paragraph{Bends.}  Let the bent leg have the sector \(b\) on its own side.
+A leg that is already a dual leg, whose underlying space has the sector \(b\),
+carries one more factor: \(\overline{\kappa_b}\) when it leaves the outputs
+and \(\kappa_b\) when it leaves the inputs.  Write \(\kappa\) for this factor,
+and \(\kappa=1\) for an ordinary leg.  For a self-dual sector \(\kappa_b\) is
+the Frobenius--Schur indicator.  Otherwise it is a phase that the vertices of
+the symmetry fix.  With
 \[
   B^{ab}_{c}=\sqrt{\frac{d_ad_b}{d_c}}\bigl[F^{ab\dual{b}}_{a}\bigr]^{\unit}_{c},
   \qquad
@@ -2878,17 +2892,22 @@ conjugated coefficients, because the input tree enters as an adjoint.
   \item[Last input, at the right.]  The same with the sides exchanged.
         Coefficient \(\sqrt{d_c/d_e}\,\overline{B^{eb}_{c}}\,\kappa\).
   \item[First output, at the left.]  Pull the first leaf \(b\) off the
-        output tree, which leaves a tree with root \(f\).  Bend it with
+        output tree, which gives a sum over the trees of the remaining legs,
+        each with a root \(f\).  Bend each term with
         \(\sqrt{d_c/d_f}\,A^{bf}_{c}\,\kappa\).  Prepend \(\dual{b}\) to the
         input tree, with conjugated merge coefficients.  This recouples both
         trees.
   \item[First input, at the left.]  The same with the sides exchanged, and
         with \(\overline{A^{bf}_{c}}\).
 \end{description}
-For three legs the left-end bends need no \(F\)-moves and are scalars.  The
-bend at the right end is always a scalar: this is the asymmetry of
-Section~\ref{sec:twoends}.  Bending a leg back restores every block, because
-\(|B|=|A|=1\) and \(B^{c\dual{b}}_{a}=\kappa_b\,B^{ab}_{c}\).
+A bend at the left end needs no \(F\)-move when the tree that loses its first
+leaf has at most two leaves and the tree that gains it has at most one, as for
+a tensor with one vertex, \((a,b)\from(c)\) or \((a)\from(b,c)\).  It is then
+a scalar.  A tensor with three outputs and no inputs already needs an
+\(F\)-move.  The bend at the right end is always a scalar: this is the
+asymmetry of Section~\ref{sec:twoends}.  Bending a leg back restores every
+block, in all four directions, because \(|B|=|A|=1\) and
+\(B^{c\dual{b}}_{a}=\kappa_b\,B^{ab}_{c}\).
 
 \paragraph{Adjoint.}  No coefficients: the adjoint of
 \(X_{\alpha}X_{\beta}^{\dagger}\) is \(X_{\beta}X_{\alpha}^{\dagger}\), so
@@ -2902,7 +2921,8 @@ recouples.
 \paragraph{Planar trace.}  For the right trace of
 \(t:(V,X)\from(W,X)\), both trees end in a vertex with \(X\).  If they end in
 \((e,x\to c)\) and \((e',x\to c)\), the block contributes to root \(e\) only
-when \(e=e'\), with the coefficient \(d_c/d_e\):
+when \(e=e'\) and, with outer multiplicity, when the two last vertices carry
+the same label, with the coefficient \(d_c/d_e\):
 \[
   (\tr_{\mathrm{R}}t)^{(\alpha',\beta',e)}
   \;=\;\sum_{c}\frac{d_c}{d_e}\;\sum_{x}t^{(\alpha,\beta,c)}[\ldots,x;\ldots,x] .
@@ -2942,44 +2962,68 @@ twists \(\theta\) (Section~\ref{sec:rsymbols}).
 \subsection{The operation matrix}
 \label{sec:opmatrix}
 
-Table~\ref{tab:opmatrix} gives the cost class of each operation in each class
-of symmetry.  This is the mathematical side of \issue{348}.
+The cost of an operation depends on the fusion style of the symmetry.  Whether
+a crossing exists depends on its braiding style (Section~\ref{sec:capabilities}).
+The two are independent: the semion has unique fusion and a braiding that is
+not symmetric, and a braiding that is not symmetric can come with outer
+multiplicity.  Table~\ref{tab:opmatrix} gives the cost class of each operation
+by fusion style (Section~\ref{sec:treemoves}), and Table~\ref{tab:crossmatrix}
+gives the crossings by braiding style.  Together they are the mathematical
+side of \issue{348}.
 
 \begin{table}[ht]
 \centering
 \small
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.22\textwidth}cccccc@{}}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.3\textwidth}cccc@{}}
 \toprule
-Operation & \rotatebox{70}{Bosonic Abelian} & \rotatebox{70}{\(\mathbb{Z}_N\) with cocycle}
-  & \rotatebox{70}{Fermionic Abelian} & \rotatebox{70}{SU(2)} & \rotatebox{70}{Outer multiplicity}
-  & \rotatebox{70}{Anyons} \\
+Operation & \rotatebox{70}{Unique, trivial \(F\)} & \rotatebox{70}{Unique}
+  & \rotatebox{70}{Multiplicity-free} & \rotatebox{70}{Generic} \\
 \midrule
-Composition & none & none & none & none & none & none \\
-Tensor product & none & scalar & none & recouple & recouple & recouple \\
-Partial composition, \(A\) empty & none & none & none & none & none & none \\
-Partial composition, \(A\) not empty & none & scalar & none & recouple & recouple & recouple \\
-Bend at the right end & none & scalar & none & scalar & matrix & scalar \\
-Bend at the left end, three legs & none & scalar & none & scalar & matrix & scalar \\
-Bend at the left end, more legs & none & scalar & none & recouple & recouple & recouple \\
-Adjoint & none & none & none & none & none & none \\
-Transpose & none & scalar & none & recouple & recouple & recouple \\
-Planar trace at the right end & none & none & none & scalar & scalar & scalar \\
-Planar trace at the left end & none & scalar & none & recouple & recouple & recouple \\
-Inner product, norm & none & none & none & scalar & scalar & scalar \\
-\code{permute} & none & --- & scalar & recouple & recouple & --- \\
-\code{braid} & none & --- & scalar & recouple & recouple & recouple \\
-Decomposition & per charge & per charge & per charge & per sector & per sector & per sector \\
+Composition & none & none & none & none \\
+Tensor product & none & scalar & recouple & recouple \\
+Partial composition, \(A\) empty & none & none & none & none \\
+Partial composition, \(A\) not empty & none & scalar & recouple & recouple \\
+Bend at the right end & none & scalar & scalar & matrix \\
+Bend at the left end, one vertex & none & scalar & scalar & matrix \\
+Bend at the left end, otherwise & none & scalar & recouple & recouple \\
+Adjoint & none & none & none & none \\
+Transpose & none & scalar & recouple & recouple \\
+Planar trace at the right end & none & none & scalar & scalar \\
+Planar trace at the left end & none & scalar & recouple & recouple \\
+Inner product, norm & none & none & scalar & scalar \\
+Exchange of the first two legs & scalar & scalar & scalar & matrix \\
+Exchange further along & scalar & scalar & recouple & recouple \\
+Decomposition & per charge & per charge & per sector & per sector \\
 \bottomrule
 \end{tabular}
-\caption{The cost class of each operation (Section~\ref{sec:treemoves}).
-``None'' means the blocks are used as they are; a dash means the operation is
-not defined.  For a trace and an inner product, ``scalar'' means that each
-contributing block enters with one number.  The \(\mathbb{Z}_N\) column is for a cocycle that admits no
-braiding (Section~\ref{sec:cocycle}); one that admits a braiding, such as
-\(p=N/2\), also has \code{braid}, as a scalar.  The anyon column is for a
-braiding that is not symmetric.  ``Fermionic Abelian'' is fermion parity;
-SU(2) with fermion parity combines its column with the SU(2) column.}
+\caption{The cost class of each operation by fusion style.  ``None'' means
+the blocks are used as they are.  For a trace and an inner product,
+``scalar'' means that each contributing block enters with one number.  An
+exchange is defined only where Table~\ref{tab:crossmatrix} allows it; for a
+bosonic Abelian symmetry its scalar is one.  Examples: unique fusion with
+trivial \(F\) is U(1), \(\mathbb{Z}_N\) and fermion parity; unique fusion is
+\(\mathbb{Z}_N\) with a cocycle and the semion; multiplicity-free is SU(2),
+Fibonacci and Ising; generic is \(A_4\) and SU(3)\(_3\).}
 \label{tab:opmatrix}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Braiding style & \code{permute} & \code{braid} & Trace across legs \\
+\midrule
+None & --- & --- & --- \\
+Bosonic & yes & as \code{permute} & yes \\
+Fermionic & yes, with signs & as \code{permute} & yes, with signs \\
+General & --- & yes, over or under & depends on the braid \\
+\bottomrule
+\end{tabular}
+\caption{The crossings by braiding style.  Examples: no braiding is
+\(\mathbb{Z}_3\) with a nontrivial cocycle; bosonic is U(1) and SU(2);
+fermionic is fermion parity; general is the semion, Fibonacci and Ising.}
+\label{tab:crossmatrix}
 \end{table}
 
 \subsection{Decompositions in a general symmetry}
@@ -3004,8 +3048,9 @@ blocks, each divided by its \(\lambda\), before it is decomposed.  Decomposing
 the stored matrix directly would change the singular values and the
 truncation.
 
-Each singular value \(\sigma_{c,i}\) stands for a multiplet of \(d_c\)
-states.
+Each singular value \(\sigma_{c,i}\) stands for a multiplet of quantum
+dimension \(d_c\).  For a group the multiplet has \(d_c\) states; for anyons
+\(d_c\) need not be an integer.
 \begin{itemize}[nosep]
   \item \emph{Norm and discarded weight.}  \(\|t\|^2=\sum_c d_c\sum_i
         \sigma_{c,i}^2\), and the weight discarded by a truncation is
@@ -3014,8 +3059,11 @@ states.
         \(\sum_c d_c\sum_i\sigma_{c,i}^2=1\), the entanglement entropy is
         \(-\sum_c d_c\sum_i\sigma_{c,i}^2\log\sigma_{c,i}^2\).
   \item \emph{Bond dimension.}  A cap on the bond can count multiplets,
-        \(\sum_c r_c\), or states, \(\sum_c d_c r_c\).  Both are useful, so
-        the truncation policy names which one it means (\issue{350}).
+        \(\sum_c r_c\), or weigh them by quantum dimension,
+        \(\sum_c d_c r_c\), which for a group is the number of states.  The
+        truncation policy names which one it means (\issue{350}).  Whether a
+        weighted budget is offered when the dimensions are not integers is
+        open.
   \item \emph{Ranking.}  The states of one multiplet share their singular
         value, so a truncation keeps or discards whole multiplets.
         Degenerate multiplets of different sectors can make the kept weight
@@ -3031,6 +3079,9 @@ factors back is the same for each of them, and it is the shared layer that
 A fixed pattern of several operations, such as the effective Hamiltonian of
 DMRG, has one coefficient for each combination of blocks of its operands: the
 product of the coefficients of its steps, summed over the intermediate trees.
+A conjugate-linear step, such as an adjoint, conjugates the coefficients of
+the steps before it, so an adjoint after a braid with the coefficient \(i\)
+gives \(-i\).
 For SU(2) the chain patterns give \(6j\) and \(9j\) symbols
 (Section~\ref{sec:operatorops}).  Each combination then lowers to a chain of
 matrix products whose order can be chosen for each combination of blocks

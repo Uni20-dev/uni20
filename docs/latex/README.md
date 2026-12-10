@@ -11,8 +11,9 @@ not fit the ordinary Markdown reference set.
   symmetry classes it defines the fusion and braiding data, works through
   examples, and compares the options for block storage and normalization. It
   also covers irreducible tensor operators, and what networks in two and three
-  dimensions require of each symmetry class. That material is proposed, and
-  the general operation coefficients are still planned.
+  dimensions require of each symmetry class. Section 16 proposes the
+  coefficients of the operations for a general symmetry. That material is
+  proposed.
   It replaces the earlier papers
   `planar-tensor-network-design` and `block-tensor-spaces-and-morphisms`.
 - `tensor_contraction.tex` and `tensor_contraction.pdf` preserve a November 2025
