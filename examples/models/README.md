@@ -566,7 +566,7 @@ The executable uses packed host blocks in both CPU-only and CUDA-enabled
 builds. Its Gram has two dense axes on each side of the morphism. The current
 CUDA `block_svd` accepts one dense axis per side. A device-resident cut needs
 the multi-axis sector assembly and factor splitting tracked in
-[#340](https://github.com/Uni20-dev/uni20/issues/340).
+[#381](https://github.com/Uni20-dev/uni20/issues/381).
 
 The step along x is the step along y of the axis-exchanged tensor. Each step
 divides by the block Frobenius norm from `norm_host`. This scale is invariant
