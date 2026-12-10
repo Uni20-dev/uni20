@@ -69,7 +69,8 @@ pair, whose legs are inputs. The vertex weights are symmetric in all four legs,
 so `ln Z / N` and every level agree, and a vertical charge keeps its
 orientation, so ring sector `k` compares with sector `k` of the dense layout.
 The relation to the `cytnx_rg` layout is the same as to `dense_hotrg.hpp`, which
-the tests check against the dense engine.
+the tests check against the dense engine; the cross-check below compares with
+`cytnx_rg` directly.
 
 Three facts are tested and not assumed:
 
@@ -157,3 +158,35 @@ same comparisons in every precision the flow takes.
 The two scaling-dimension rows are sanity ranges, not gates. They show that the
 ring readers and the charge labels produce the right levels at a moderate bond;
 the finite-bond error is the distance to the exact values.
+
+## Cross-check against `cytnx_rg`
+
+The example was compared with the Z(q) HOTRG of `cytnx_rg` (HOTRG_analytical
+`bfacba92`, Cytnx `1.1.2+lab.5.g880b9a1`, on a Linux x86-64 node) on 18 cases:
+the 2-state clock at `T_c` and `0.9 T_c`; the 3-state clock and Potts models
+at `T_c`; the 4-state clock and Potts models at `T_c`; the 5-state Potts model
+at `T_c`; and the 5-state clock model at `T = 0.90592` and `0.95212`. Each case
+ran at `D = 16` and `D = 30` for 5 rounds. The Uni20 side ran in fp64 on macOS
+arm64, with `--temperature` set to the `repr` of the `cytnx_rg` temperature, so
+both sides start from the same `K = 1 / T`.
+
+| Run | Result |
+| --- | --- |
+| `cytnx_rg`'s `D_q` replayed with `--counts`, labels `k -> k` | 16 cases: the same `D_q` at every move, `ln Z / N` within `1.1e-15` relative, ring levels of one, two and three tensors within `5.5e-14` of the leading level |
+| the same, 2 cases | clock `q = 4` and Potts `q = 5` at `D = 16` agree exactly until a replayed `D_k` cuts an exactly degenerate pair inside one sector; from there `ln Z / N` differs by up to `6.6e-5` relative |
+| `--rule=global` at the same `D` | 12 cases as the replay; in 6 the global cut first falls inside an exact tie (gap at most `7e-17` relative), where the two codes keep the tied state in different charges |
+
+Which vectors of an exactly degenerate group a cut keeps depends on the basis
+each code works in, so a tie at the cut ends the agreement in both kinds of
+run. The levels are compared as distinct values: the Arnoldi reader of
+`block_ring_levels` starts from one vector and lists an exactly degenerate level
+once, where the dense reader of `cytnx_rg` lists it twice.
+
+Charge labels: one round of the 3-state clock model with the counts
+`{0: 3, 1: 3, 2: 2}` forced on both moves on both sides gives the same
+`ln Z / N` whichever of `k` and `3 - k` the replay assigns on either move,
+because the clock and Potts vertices are symmetric under charge conjugation and
+the mirror reflections. The one-tensor ring fixes the map of the x move: its
+sectors 1 and 2 differ by `1.4e-3` relative, and they match `cytnx_rg` sector by
+sector (to `5e-16`) only under `k -> k`. The map of the y move leaves every
+observable of these vertices unchanged.
