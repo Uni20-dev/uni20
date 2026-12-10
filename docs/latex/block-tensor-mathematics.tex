@@ -2726,15 +2726,21 @@ the storage fixes for that key.  If an operation has the reference coefficient
 \(\Gamma\) from keys \(k_1,\ldots,k_r\) of its operands to a key \(k'\) of its
 result, its coefficient on the stored blocks is
 \[
-  \Gamma\;\frac{\lambda_{k'}}{\lambda_{k_1}\cdots\lambda_{k_r}} .
+  \Gamma\;\frac{\lambda_{k'}}{\tilde{\lambda}_{k_1}\cdots\tilde{\lambda}_{k_r}} ,
 \]
+where \(\tilde{\lambda}=\lambda\) for an operand on which the operation is
+linear, and \(\tilde{\lambda}=\overline{\lambda}\) for one on which it is
+conjugate-linear: the operand of the adjoint and of \(\code{conj}\), and the
+first argument of the inner product.  A result that is a number has
+\(\lambda_{k'}=1\).
 \end{proposition}
 
 The isometric, orthonormal and isotopic scales of
 Section~\ref{sec:normoptions} are storages of this kind, with
 \(\lambda_k=1\), \(\sqrt{d_c}\) and \(\sqrt{d_c}\,D^{-1/4}\).  So is
-prefactor storage (Section~\ref{sec:prefactors}), whose \(\lambda_k\) is the
-stored prefactor.  Operands in different storages are combined the same way,
+prefactor storage (Section~\ref{sec:prefactors}).  Its block is
+\(p_kA_k\), so the stored array \(A_k\) is the reference block divided by the
+prefactor, and \(\lambda_k=1/p_k\).  Operands in different storages are combined the same way,
 each with its own \(\lambda\).  The choice of storage therefore does not
 change any formula below, and this reference leaves it open.  Option~D is not
 of this kind for tensors with four or more legs, because its coupling is
@@ -2986,9 +2992,16 @@ tree and each degeneracy index.  The bond space is
 \(B=\bigoplus_c\mathbb{C}^{\,r_c}\otimes c\), and every factor is a tensor
 whose blocks are the factors of the sector matrices.  In the reference
 normalization \(U\) is an isometry exactly when each \(U_c\) is an isometric
-matrix.  In another storage the stored sector matrix is \(\lambda_c t_c\), so
-its singular values are \(\lambda_c\sigma_{c,i}\), and each formula below
-converts by that factor.
+matrix.  When \(\lambda\) depends only on the coupled sector, as for the
+isometric and orthonormal scales, the stored sector matrix is
+\(\lambda_c t_c\), its singular values are \(\lambda_c\sigma_{c,i}\), and each
+formula below converts by that factor.  When \(\lambda\) varies between the
+blocks of one sector, as for the isotopic scale and for prefactor storage, the
+stored sector matrix is not a multiple of \(t_c\): the rows and columns carry
+different factors.  The reference sector matrix is then assembled from the
+blocks, each divided by its \(\lambda\), before it is decomposed.  Decomposing
+the stored matrix directly would change the singular values and the
+truncation.
 
 Each singular value \(\sigma_{c,i}\) stands for a multiplet of \(d_c\)
 states.
