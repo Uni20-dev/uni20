@@ -16,6 +16,9 @@ symmetry-aware block-sparse Tensor path.
 ## Active Design
 
 - [BlockTensor boundary and index conventions](conventions.md) specifies the codomain-first order, including composition, diagrams and bends.
+- [The Mathematics of BlockTensor](../latex/block-tensor-mathematics.pdf) is the
+  long-form reference for those conventions: spaces, maps, operations, diagram
+  renderings and tensor-network objects.
 - [Spaces, Duals, and Tensor Morphisms](spaces_duals_and_morphisms.md) is the
   canonical boundary, space-identity, wire-bending, and contraction model.
 - [BlockTensor](block_tensor.md) is the central symmetry-typed container design.

@@ -3,6 +3,9 @@
 These are the conventions that `BlockTensor` implements. They were adopted in
 [the codomain-first migration](https://github.com/Uni20-dev/uni20/issues/382);
 earlier code took the domain first. Dense `Tensor` has no morphism boundary.
+[The Mathematics of BlockTensor](../latex/block-tensor-mathematics.pdf) is the
+long-form reference, with definitions, diagrams and the rules each operation
+obeys.
 
 ## Type, indices, and matrix view
 
