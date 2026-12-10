@@ -3049,13 +3049,287 @@ Neither form needs a dual.
 \end{convention}
 
 A state in a sector \(R\) and an operator that transforms as \(R\) are treated
-alike: the sector is the input at the right end.  The environment cache of
-today supports the unit at both boundaries of an MPO.
+alike: the sector is the input at the right end.  Applying \(O\) to \(\psi\)
+gives \((P')\from(R_\psi,R_O)\), so the two sectors meet at the right end.
+The MPO site \((\alpha,s')\from(s,\beta)\) of Section~\ref{sec:chains} with
+\(\alpha=\unit\) and \(\beta=k\) is the operator \((s')\from(s,k)\).  The
+environment cache of today supports the unit at both boundaries of an MPO.
 
 \begin{remark}[MPToolkit]
 MPToolkit uses the site rule \(q_l=q_s+q_r\), the opposite of
-\(q_l+q_s=q_r\).  Anything ported from MPToolkit needs that reversal.
+\(q_l+q_s=q_r\).  It also keeps the sector of a state or an operator in the
+left basis, with the unit on the right: \code{TransformsAs()} returns
+\code{Basis1().front()}.  Both are the mirror image of the convention here,
+and anything ported from MPToolkit needs the reversal.
 \end{remark}
+
+\subsection{The Wigner--Eckart form}
+\label{sec:wignereckart}
+
+In the tree basis an operator has blocks for each pair of sectors \(P\) and
+\(P'\), and each block multiplies a fusion vertex:
+\[
+  O \;=\; \sum_{P,P',\mu} o_{P'P,\mu}\otimes(X^{Pk}_{P',\mu})^{\dagger} .
+\]
+The block \(o_{P'P,\mu}\) is a matrix over the degeneracies of \(P'\) and
+\(P\), and \(\mu\) runs over the \(N_{Pk}^{P'}\) vertex labels.  For a group
+the vertex is an array of Clebsch--Gordan coefficients, and the components
+\(O^{k}_{q}\) have the matrix elements
+\[
+  \langle j'm'|\,O^{k}_{q}\,|jm\rangle \;=\;
+  \langle j'\|O^{k}\|j\rangle\;\langle j\,m;\,k\,q\,|\,j'\,m'\rangle ,
+  \qquad o_{j'j}=\langle j'\|O^{k}\|j\rangle .
+\]
+This is the interface convention of Section~\ref{sec:prefactors}: in
+isometric storage the blocks of an operator are its reduced matrix elements.
+The identity has blocks one, and the spin operator has
+\(\langle j\|S\|j\rangle=\sqrt{j(j+1)}\).
+
+The spin of the state comes first in the Clebsch--Gordan coefficient and the
+rank second.  This is the usual order of the Wigner--Eckart
+theorem~\cite{WignerEckartWiki}.  It is also the order of MPToolkit, whose
+\code{wigner\_eckart} fills each element with
+\code{clebsch\_gordan(q2,\,q,\,q1)}, where \code{q2} is the sector of the ket,
+\code{q} the rank and \code{q1} the sector of the bra.  The conventions in use
+differ in scale and phase, not in order:
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Convention & \(\langle j'm'|O^{k}_{q}|jm\rangle\) & Block \(o_{j'j}\) \\
+\midrule
+Here, MPToolkit
+  & \(\langle j'\|O\|j\rangle\,\langle j\,m;k\,q|j'\,m'\rangle\)
+  & \(\langle j'\|O\|j\rangle\) \\
+Racah~\cite{Racah1942}, Edmonds~\cite{Edmonds}
+  & \((-1)^{j'-m'}\begin{pmatrix}j'&k&j\\-m'&q&m\end{pmatrix}
+     \langle j'\|O\|j\rangle_{\mathrm{R}}\)
+  & \((-1)^{2k}\,\langle j'\|O\|j\rangle_{\mathrm{R}}/\sqrt{2j'+1}\) \\
+\bottomrule
+\end{tabular}
+\end{center}
+The second row uses
+\((-1)^{j'-m'}\bigl(\begin{smallmatrix}j'&k&j\\-m'&q&m\end{smallmatrix}\bigr)
+=(-1)^{2k}\langle j\,m;k\,q|j'\,m'\rangle/\sqrt{2j'+1}\).  Other texts,
+Sakurai's among them, divide by the square root of a
+dimension~\cite{WignerEckartWiki}.  Each of these conventions differs from
+the one here by one number for each block, so it can be used at the interface
+(Section~\ref{sec:prefactors}).  Reading the inputs in the other order,
+\((P')\from(k,P)\), would use
+\(\langle k\,q;j\,m|j'\,m'\rangle=(-1)^{j+k-j'}\langle j\,m;k\,q|j'\,m'\rangle\),
+which for a general symmetry is an \(R\)-symbol.
+
+With outer multiplicity an operator has one reduced matrix element for each
+vertex label.  For SU(3), an octet operator between octets has two, because
+\(8\otimes8\) contains \(8\) twice, once antisymmetric and once symmetric.
+
+\subsection{Operations on operators}
+\label{sec:operatorops}
+
+For the bosonic Abelian symmetries of today every coefficient in this
+subsection is one.  For other symmetries the coefficients are the reference
+for the planned operations (\issue{348}).  None of them is implemented.  The
+SU(2) statements, and the statements about MPToolkit, were checked on dense
+arrays built from Clebsch--Gordan coefficients and from the coefficient
+functions in the MPToolkit source.  Table~\ref{tab:operatorops} summarizes
+them, and Figure~\ref{fig:operatorproduct} draws the two products.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.15\textwidth}
+                >{\raggedright\arraybackslash}p{0.24\textwidth}
+                >{\raggedright\arraybackslash}p{0.31\textwidth}
+                >{\raggedright\arraybackslash}p{0.22\textwidth}@{}}
+\toprule
+Operation & Built from & Block & MPToolkit \\
+\midrule
+Adjoint & adjoint, right-end bend of \(k\)
+  & \(\sqrt{d_{P'}/d_P}\,B^{Pk}_{P'}\,o_{P'P}^{\dagger}\)
+  & \code{adjoint}: times \(\kappa_k\) \\
+Product & composition, fusion of \((k_2,k_1)\)
+  & \(\sum_{P'}\overline{[F^{Pk_2k_1}_{P''}]^{k}_{P'}}\,a_{P''P'}b_{P'P}\)
+  & \code{prod}: times \(R^{k_1k_2}_{k}\) \\
+Operator inner product & adjoint, composition, right trace
+  & \(\sum_{P'}(d_{P'}/d_P)\,a_{P'P}^{\dagger}b_{P'P}\)
+  & \code{inner} of MPOs: equal \\
+Inner product as tensors & adjoint, composition, trace
+  & \(\sum_{P,P'}d_{P'}\tr(a_{P'P}^{\dagger}b_{P'P})\)
+  & \code{inner\_prod}, \code{norm\_frob}: equal \\
+Trace, \(k=\unit\) & trace & \(\sum_P d_P\tr o_{PP}\) & weight \code{trace(q)} \(=d_q\) \\
+Two sites & tensor product, crossing, fusion of \((k_1,k_2)\)
+  & SU(2): \(\sqrt{d_Jd_kd_{P_1'}d_{P_2'}}\) times a \(9j\) symbol
+  & \code{tensor\_prod}: equal \\
+\bottomrule
+\end{tabular}
+\caption{Operations on irreducible tensor operators, without outer
+multiplicity.  The last column compares the block with that of the MPToolkit
+function.}
+\label{tab:operatorops}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \begin{scope}
+    \node[box=14mm] at (0,0.9) {\(B\)};
+    \node[box=24mm] at (0.5,-0.9) {\(A\)};
+    \draw[leg] (-0.35,2.2) node[lbl,above]{\(P\)} -- (-0.35,1.25);
+    \draw[leg] (0.35,2.2) node[lbl,above]{\(k_2\)} -- (0.35,1.25);
+    \draw[leg] (1.35,2.2) node[lbl,above]{\(k_1\)} -- (1.35,-0.55);
+    \draw[leg] (0,0.55) -- node[lbl,left]{\(P'\)} (0,-0.55);
+    \draw[leg] (0.5,-1.25) -- (0.5,-2.2) node[lbl,below]{\(P''\)};
+    \node[note] at (0.5,-3.0) {\(A\circ(B\otimes\id_{k_1}):(P'')\from(P,k_2,k_1)\)};
+  \end{scope}
+  \begin{scope}[xshift=6.4cm]
+    \node[box=12mm] at (0,0) {\(A\)};
+    \node[box=12mm] at (2.2,0) {\(B\)};
+    \draw[leg] (-0.3,1.6) node[lbl,above]{\(P_1\)} -- (-0.3,0.35);
+    \draw[leg] (0.6,1.6) node[lbl,above]{\(P_2\)} -- (1.9,0.35);
+    \draw[leg] (1.4,1.6) node[lbl,above]{\(k_1\)} -- (0.3,0.35);
+    \draw[leg] (2.5,1.6) node[lbl,above]{\(k_2\)} -- (2.5,0.35);
+    \draw[leg] (0,-0.35) -- (0,-1.25) node[lbl,below]{\(P_1'\)};
+    \draw[leg] (2.2,-0.35) -- (2.2,-1.25) node[lbl,below]{\(P_2'\)};
+    \node[note] at (1.1,-2.1) {\((P_1',P_2')\from(P_1,P_2,k_1,k_2)\)};
+  \end{scope}
+\end{tikzpicture}
+\caption{Left: the product of two operators on one site.  \(B\) acts first,
+so its sector \(k_2\) is next to \(P\).  Right: operators on two sites.  The
+sector \(k_1\) of \(A\) crosses the input leg \(P_2\) of \(B\) to reach the
+right end.  The crossing is drawn without choosing over or under.}
+\label{fig:operatorproduct}
+\end{figure}
+
+\paragraph{Sum and multiple.}
+Operators with the same \(k\) and the same legs add block by block.
+
+\paragraph{Adjoint.}
+The adjoint \(O^{\dagger}:(P,k)\from(P')\) is not in the form of an operator.
+Bending \(k\) at the right end (Section~\ref{sec:bends}) gives
+\[
+  \hat{O}:(P)\from(P',\dual{k}),
+\]
+an operator of sector \(\dual{k}\) in the same form.  By
+Section~\ref{sec:kappa} its blocks are
+\[
+  \hat{o}_{PP',\nu} \;=\; \sqrt{\frac{d_{P'}}{d_P}}\;
+  \sum_{\mu}\bigl[B^{Pk}_{P'}\bigr]^{\nu}_{\mu}\,o_{P'P,\mu}^{\dagger} ,
+\]
+where \(o^{\dagger}\) is the conjugate transpose of a block.  For SU(2)
+\(B^{ab}_{c}=(-1)^{a+b-c}\), so
+\(\hat{o}_{jj'}=(-1)^{j+k-j'}\sqrt{(2j'+1)/(2j+1)}\;o_{j'j}^{\dagger}\).  When
+the dual leg is read as spin \(k\) through the isomorphism \(Z_k\) that maps
+the dual of \(|k\,q\rangle\) to \((-1)^{k-q}|k,{-q}\rangle\)
+(Section~\ref{sec:dualleg}), the components are
+\(\hat{O}_{q}=(-1)^{k+q}(O_{-q})^{\dagger}\).
+
+The adjoint used with Racah's normalization is
+\((O^{\dagger})_{q}=(-1)^{k-q}(O_{-q})^{\dagger}\).  Its reduced elements are
+\(\langle j\|O^{\dagger}\|j'\rangle_{\mathrm{R}}=(-1)^{k+j'-j}\,
+\overline{\langle j'\|O\|j\rangle_{\mathrm{R}}}\)~\cite{WignerEckartWiki}, and
+in the normalization here it is MPToolkit's \code{adjoint\_coefficient},
+\((-1)^{j'+k-j}\sqrt{(2j'+1)/(2j+1)}\).  The two agree for integer \(k\) and
+differ by \(\kappa_k=-1\) for half-integer \(k\), such as a single fermion
+operator.  The difference is the choice of \(Z_k\).  A planar network keeps
+the bent leg as a dual and never needs \(Z_k\), so the sign appears only when
+a result is compared with a convention that identifies \(\dual{k}\) with
+\(k\).
+
+\paragraph{Product.}
+For \(A:(P'')\from(P',k_1)\) and \(B:(P')\from(P,k_2)\), the composite
+\(A\circ(B\otimes\id_{k_1})\) is a map \((P'')\from(P,k_2,k_1)\).  The
+operator that acts first is nearer to \(P\), so its sector comes first.
+Fusing the two sector legs gives an operator of sector \(k\):
+\begin{gather*}
+  [AB]^{k} \;=\; A\circ(B\otimes\id_{k_1})\circ
+     \bigl(\id_P\otimes X^{k_2k_1}_{k}\bigr):(P'')\from(P,k),\\
+  [ab]^{k}_{P''P} \;=\; \sum_{P'}\overline{\bigl[F^{Pk_2k_1}_{P''}\bigr]^{k}_{P'}}\;
+     a_{P''P'}\,b_{P'P} .
+\end{gather*}
+With outer multiplicity the vertex labels of \(a\), \(b\), the fusion and the
+result enter \(F\) as in Section~\ref{sec:fsymbols}.  For SU(2) \(F\) is the
+\(6j\) formula of Section~\ref{sec:su2}, and it is real.
+
+MPToolkit's \code{prod(A,\,B,\,k)} couples the sectors in the order in which
+the operators are written,
+\(\sum_{q_1q_2}\langle k_1q_1;k_2q_2|k\,Q\rangle A_{q_1}B_{q_2}\).  That
+order reaches the legs \((k_2,k_1)\) through an exchange, so it is
+\(R^{k_1k_2}_{k}\) times the product above.  For SU(2) this is the sign
+\((-1)^{k_1+k_2-k}\), the leading factor of \code{product\_coefficient}.
+With a braiding that is not symmetric, the written order needs a choice of
+over or under.  Without a braiding only the order above exists.
+
+MPToolkit names three special cases.
+\begin{itemize}[nosep]
+  \item \code{dot} couples to the unit.  For MPOs it multiplies the product
+        by \(\sqrt{d_k}\); for single-site tensors it does not.  Then
+        \code{inner(A,\,B)} \(=\) \code{dot(adjoint(A),\,B)}, and for the spin
+        operator \code{inner(S,\,S)} \(=S\cdot S=j(j+1)\), while
+        \code{dot(S,\,S)} \(=-S\cdot S\).
+  \item \code{cross} is defined for two operators of spin one.  The vector
+        product is \(A\times B=i\sqrt2\,[AB]^{1}\) in the order of this
+        section, and \(-i\sqrt2\) times the product in the written order.
+        MPToolkit multiplies the product in the written order by
+        \(i\sqrt2\).  By the coefficients in its source,
+        \code{cross(S,\,S)} is therefore \(-iS\), where \(S\times S=iS\).
+  \item \code{outer} couples to the largest sector, with a factor chosen to
+        match identities for spin operators.
+\end{itemize}
+
+\paragraph{Inner products and the trace.}
+For \(A,B:(P')\from(P,k)\) with the same \(k\), the operator inner product is
+\[
+  \mathrm{inner}(A,B) \;=\; \tr_{\mathrm{R}}\bigl(A^{\dagger}\circ B\bigr):(P)\from(P),
+  \qquad
+  \mathrm{inner}(A,B) \;=\; \sum_q A_q^{\dagger}B_q
+\]
+in components.  The right trace (Section~\ref{sec:trace}) joins the sector
+leg of \(A^{\dagger}\) to that of \(B\).  They are neighbours at the right end,
+so no dual has to be identified with a sector.  The blocks are
+\(\sum_{P',\mu}(d_{P'}/d_P)\,a_{P'P,\mu}^{\dagger}b_{P'P,\mu}\), as in
+Table~\ref{tab:operatorops}.  For the spin operator
+\(\mathrm{inner}(S,S)=S\cdot S=j(j+1)\).  This is MPToolkit's \code{inner}
+of two MPOs.
+
+The inner product of \(A\) and \(B\) as tensors, \(\tr(A^{\dagger}\circ B)\)
+(Section~\ref{sec:linear}), is the trace of \(\mathrm{inner}(A,B)\).  Each
+block enters with the dimension of the output sector, which is the coupled
+sector of the tensor.  MPToolkit's \code{inner\_prod} and \code{norm\_frob}
+use the same weight.  The trace of an operator with \(k=\unit\) is
+\(\sum_P d_P\tr o_{PP}\).
+
+\paragraph{Operators on two sites.}
+For \(A\) on site 1 and \(B\) on site 2,
+\(A\otimes B:(P_1',P_2')\from(P_1,k_1,P_2,k_2)\).  The sector \(k_1\) lies
+between the two sites.  To join \(k_2\) at the right end it crosses the input
+leg \(P_2\) (Section~\ref{sec:crossings}, Figure~\ref{fig:operatorproduct}).
+After the crossing the inputs are \((P_1,P_2,k_1,k_2)\), and the sectors fuse
+in the written order, \(k_1\otimes k_2\to k\).  The standard trees are
+\(P_1'\otimes P_2'\to J'\) for the outputs and
+\((P_1\otimes P_2\to J)\otimes k\to J'\) for the inputs.  For SU(2) the block
+is
+\[
+  \sqrt{d_Jd_kd_{P_1'}d_{P_2'}}\;
+  \begin{Bmatrix}P_1&P_2&J\\ k_1&k_2&k\\ P_1'&P_2'&J'\end{Bmatrix}
+  a_{P_1'P_1}\otimes b_{P_2'P_2},
+\]
+which is MPToolkit's \code{tensor\_coefficient}.
+
+With a braiding that is not symmetric, the crossing is a braid, and over or
+under is part of the definition of the product.  Without a braiding the
+product exists only when \(k_1=\unit\).  Building an MPO site
+\((\alpha,s')\from(s,\beta)\) from a single-site operator, when the left bond
+carries a sector other than the unit, needs the same crossing: the bond
+passes the physical leg.
+
+The scalar product of spin operators on two sites,
+\(S_1\cdot S_2=\sum_q S_{1,q}^{\dagger}S_{2,q}\), joins the sector leg of
+\(S_1^{\dagger}\) to that of \(S_2\) after the crossing.  In MPToolkit's
+conventions it is \(\sqrt{d_k}\) times the two-site product, coupled to the
+unit, of \code{adjoint(S)} on site 1 and \(S\) on site 2, which is the
+pattern of its \code{inner}.  With the adjoint \(\hat{O}\) of this section the
+same expression carries the factor \(\kappa_k\).  Joining the legs directly
+needs neither.
 
 \section{Two dimensions}
 \label{sec:lattice}
@@ -3293,13 +3567,17 @@ MPToolkit & Here \\
   \(d_q\), and the block of the identity, \(1\) \\
 \code{recoupling(a,b,e,c,d,f)} & \([F^{abc}_{d}]^{f}_{e}\) \\
 \code{adjoint\_coefficient(q',k,q)}
-  & \((-1)^{q+k-q'}\sqrt{d_q/d_{q'}}\): the coefficient of the bends that
-    return an adjoint to the form of an operator \\
+  & \((-1)^{q+k-q'}\sqrt{d_q/d_{q'}}\): the adjoint with
+    \((O^{\dagger})_q=(-1)^{k-q}(O_{-q})^{\dagger}\), which is \(\kappa_k\) times
+    the bend of Section~\ref{sec:operatorops} \\
 \code{product\_coefficient} & The coefficient of a product of two operators,
-  a \(6j\) symbol with dimension factors \\
+  a \(6j\) symbol with dimension factors.  It couples the sectors in the
+  written order, so it is \(R^{k_1k_2}_{k}\) times the product of
+  Section~\ref{sec:operatorops} \\
 \code{tensor\_coefficient} & The coefficient of a tensor product of two
   operators, \(\sqrt{d_{j_{12}}d_{j_{34}}d_{j_{13}}d_{j_{24}}}\) times a
-  \(9j\) symbol \\
+  \(9j\) symbol, equal to the two-site product of
+  Section~\ref{sec:operatorops} \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -3429,6 +3707,21 @@ A.~Weichselbaum.
 D.~A.~Varshalovich, A.~N.~Moskalev and V.~K.~Khersonskii.
 \newblock \emph{Quantum Theory of Angular Momentum}.
 \newblock World Scientific, 1988.
+
+\bibitem{Racah1942}
+G.~Racah.
+\newblock Theory of complex spectra.~II.
+\newblock \emph{Phys.\ Rev.} 62 (1942) 438--462.
+
+\bibitem{Edmonds}
+A.~R.~Edmonds.
+\newblock \emph{Angular Momentum in Quantum Mechanics}.
+\newblock Princeton University Press, 1957.
+
+\bibitem{WignerEckartWiki}
+Wigner--Eckart theorem.
+\newblock \emph{Wikipedia}, revision of 23 November 2026.
+\newblock \url{https://en.wikipedia.org/wiki/Wigner-Eckart_theorem}.
 
 \end{thebibliography}
 
