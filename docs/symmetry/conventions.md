@@ -33,7 +33,7 @@ first starting at 1. Uni20 uses the same order with zero-based positions.
 
 ## Composition and partial contraction
 
-`contract(L, R) = L * R = L ∘ R` applies `R` first. The domain of `L` matches
+`contract(L, R)` composes the maps as `L ∘ R`, applying `R` first. There is no `operator*` for `BlockTensor` today. The domain of `L` matches
 the codomain of `R` leg by leg in the same order, including space labels.
 The coefficient of the result is `Σₓ L[v…; x…] R[x…; w…]`.
 
