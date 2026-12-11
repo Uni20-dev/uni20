@@ -554,6 +554,14 @@ TEST_F(BlockTensorPlanarTest, TraceJoinsLegsWithoutADenseAxisAndDualLegs)
   auto const traced = partial_trace<BoundaryEnd::Right>(dual_legs);
   EXPECT_EQ(traced.codomain(), Codomain{a});
   expect_dense_near(to_dense(traced), dense_trace(to_dense(dual_legs), 1, 3));
+
+  // The legs that remain have no dense axis, and the joined legs do. The transposed view is
+  // (s̄, x̄) <- (s̄, x̄), whose right trace joins the same legs.
+  auto const key_only = random_tensor<double>(sym, Codomain{x, s}, Domain{x, s}, generator, 5);
+  auto const key_only_dense = to_dense(key_only);
+  expect_dense_near(to_dense(partial_trace<BoundaryEnd::Left>(key_only)), dense_trace(key_only_dense, 0, 2));
+  expect_dense_near(to_dense(partial_trace<BoundaryEnd::Right>(transpose(key_only))),
+                    dense_trace(dense_permute(key_only_dense, {3, 2, 1, 0}), 1, 3));
 }
 
 TEST_F(BlockTensorPlanarTest, RepeatedTracesGiveTheFullTrace)
@@ -672,6 +680,24 @@ TEST_F(BlockTensorPlanarTest, OtherHandPairingJoinsSeveralLegsAndPromotesScalars
   EXPECT_EQ(paired.domain(), Domain(e, b, c));
   expect_dense_near(to_dense(paired), dense_pair(to_dense(left), to_dense(right), {{1, 1}, {2, 2}},
                                                  {{1, 0}, {0, 0}, {1, 3}, {1, 4}, {0, 3}}));
+}
+
+TEST_F(BlockTensorPlanarTest, OtherHandPairingJoinsLegsWithoutADenseAxis)
+{
+  // A LocalSpace leg selects a state and has no dense axis. One is joined here and two are free.
+  // L : (a, u) <- (s, dual(c)) and R : (u, s) <- (b) give (u, a, u) <- (b, dual(c)).
+  LocalSpace const u(sym, {q(0), q(1), q(1)}, "u");
+  auto const left = random_tensor<std::complex<double>>(sym, Codomain{a, u}, Domain(s, dual(c)), generator, 4);
+  auto const right = random_tensor<double>(sym, Codomain{u, s}, Domain{b}, generator, 3);
+  auto const paired = contract_adjacent<1, BoundaryEnd::Left>(left, right);
+  EXPECT_EQ(paired.codomain(), Codomain(u, a, u));
+  EXPECT_EQ(paired.domain(), Domain(b, dual(c)));
+  expect_dense_near(to_dense(paired),
+                    dense_pair(to_dense(left), to_dense(right), {{2, 1}}, {{1, 0}, {0, 0}, {0, 1}, {1, 2}, {0, 3}}));
+
+  auto const complete = contract_adjacent<1, BoundaryEnd::Left, PackedCompleteBlockStorage<>>(left, right);
+  EXPECT_TRUE(complete.has_all_legal_blocks());
+  expect_dense_near(to_dense(complete), to_dense(paired));
 }
 
 TEST_F(BlockTensorPlanarTest, OtherHandPairingWithNoFreeLegsOnTheSeamSideIsComposition)
