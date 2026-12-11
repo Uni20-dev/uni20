@@ -69,12 +69,12 @@ static_assert(CanImplicitlyReshapeValue<deferred_conjugated_matrix>);
 
 class ErrorModeGuard {
   public:
-    ErrorModeGuard() : previous_(trace::get_formatting_options().errors_abort())
+    ErrorModeGuard() : previous_(tracer::get_formatting_options().errors_abort())
     {
-      trace::get_formatting_options().set_errors_abort(false);
+      tracer::get_formatting_options().set_errors_abort(false);
     }
 
-    ~ErrorModeGuard() { trace::get_formatting_options().set_errors_abort(previous_); }
+    ~ErrorModeGuard() { tracer::get_formatting_options().set_errors_abort(previous_); }
 
   private:
     bool previous_;

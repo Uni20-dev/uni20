@@ -21,12 +21,12 @@
 #define TRACE_STRINGIZE_IMPL(x) #x
 #define TRACE_STRINGIZE(x) TRACE_STRINGIZE_IMPL(x)
 
-namespace trace::detail
+namespace tracer::detail
 {
 
 [[nodiscard]] constexpr bool is_constant_evaluation() noexcept { return std::is_constant_evaluated(); }
 
-} // namespace trace::detail
+} // namespace tracer::detail
 
 // COMPILER_NOTE emits an information message during compilation. msg must be a string literal.
 #if defined(_MSC_VER)
@@ -62,7 +62,7 @@ namespace trace::detail
 #define TRACE(...)                                                                                                     \
   do                                                                                                                   \
   {                                                                                                                    \
-    if (::trace::detail::is_constant_evaluation())                                                                     \
+    if (::tracer::detail::is_constant_evaluation())                                                                    \
     {}                                                                                                                 \
     else                                                                                                               \
     {                                                                                                                  \
@@ -70,7 +70,7 @@ namespace trace::detail
       {}                                                                                                               \
       else                                                                                                             \
       {                                                                                                                \
-        ::trace::TraceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                                \
+        ::tracer::TraceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                               \
       }                                                                                                                \
     }                                                                                                                  \
   }                                                                                                                    \
@@ -79,7 +79,7 @@ namespace trace::detail
 #define TRACE_IF(cond, ...)                                                                                            \
   do                                                                                                                   \
   {                                                                                                                    \
-    if (::trace::detail::is_constant_evaluation())                                                                     \
+    if (::tracer::detail::is_constant_evaluation())                                                                    \
     {}                                                                                                                 \
     else                                                                                                               \
     {                                                                                                                  \
@@ -87,11 +87,11 @@ namespace trace::detail
       {}                                                                                                               \
       else if (cond)                                                                                                   \
       {                                                                                                                \
-        if (::trace::detail::is_constant_evaluation())                                                                 \
+        if (::tracer::detail::is_constant_evaluation())                                                                \
         {}                                                                                                             \
         else                                                                                                           \
         {                                                                                                              \
-          ::trace::TraceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                              \
+          ::tracer::TraceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                             \
         }                                                                                                              \
       }                                                                                                                \
     }                                                                                                                  \
@@ -101,7 +101,7 @@ namespace trace::detail
 #define TRACE_ONCE(...)                                                                                                \
   do                                                                                                                   \
   {                                                                                                                    \
-    if (::trace::detail::is_constant_evaluation())                                                                     \
+    if (::tracer::detail::is_constant_evaluation())                                                                    \
     {}                                                                                                                 \
     else                                                                                                               \
     {                                                                                                                  \
@@ -112,7 +112,7 @@ namespace trace::detail
         static std::atomic_flag _trace_once_flag = ATOMIC_FLAG_INIT;                                                   \
         if (!_trace_once_flag.test_and_set(std::memory_order_relaxed))                                                 \
         {                                                                                                              \
-          ::trace::TraceOnceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                          \
+          ::tracer::TraceOnceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                         \
         }                                                                                                              \
       }                                                                                                                \
     }                                                                                                                  \
@@ -122,7 +122,7 @@ namespace trace::detail
 #define TRACE_MODULE(m, ...)                                                                                           \
   do                                                                                                                   \
   {                                                                                                                    \
-    if (::trace::detail::is_constant_evaluation())                                                                     \
+    if (::tracer::detail::is_constant_evaluation())                                                                    \
     {}                                                                                                                 \
     else                                                                                                               \
     {                                                                                                                  \
@@ -132,7 +132,7 @@ namespace trace::detail
         {}                                                                                                             \
         else                                                                                                           \
         {                                                                                                              \
-          ::trace::TraceModuleCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                    \
+          ::tracer::TraceModuleCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                   \
         }                                                                                                              \
       }                                                                                                                \
     }                                                                                                                  \
@@ -142,7 +142,7 @@ namespace trace::detail
 #define TRACE_MODULE_IF(m, cond, ...)                                                                                  \
   do                                                                                                                   \
   {                                                                                                                    \
-    if (::trace::detail::is_constant_evaluation())                                                                     \
+    if (::tracer::detail::is_constant_evaluation())                                                                    \
     {}                                                                                                                 \
     else                                                                                                               \
     {                                                                                                                  \
@@ -154,7 +154,7 @@ namespace trace::detail
           {}                                                                                                           \
           else                                                                                                         \
           {                                                                                                            \
-            ::trace::TraceModuleCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                  \
+            ::tracer::TraceModuleCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                 \
           }                                                                                                            \
         }                                                                                                              \
       }                                                                                                                \
@@ -165,7 +165,7 @@ namespace trace::detail
 #define TRACE_STACK(...)                                                                                               \
   do                                                                                                                   \
   {                                                                                                                    \
-    if (::trace::detail::is_constant_evaluation())                                                                     \
+    if (::tracer::detail::is_constant_evaluation())                                                                    \
     {}                                                                                                                 \
     else                                                                                                               \
     {                                                                                                                  \
@@ -173,7 +173,7 @@ namespace trace::detail
       {}                                                                                                               \
       else                                                                                                             \
       {                                                                                                                \
-        ::trace::TraceStackCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                           \
+        ::tracer::TraceStackCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                          \
       }                                                                                                                \
     }                                                                                                                  \
   }                                                                                                                    \
@@ -182,7 +182,7 @@ namespace trace::detail
 #define TRACE_IF_STACK(cond, ...)                                                                                      \
   do                                                                                                                   \
   {                                                                                                                    \
-    if (::trace::detail::is_constant_evaluation())                                                                     \
+    if (::tracer::detail::is_constant_evaluation())                                                                    \
     {}                                                                                                                 \
     else                                                                                                               \
     {                                                                                                                  \
@@ -190,11 +190,11 @@ namespace trace::detail
       {}                                                                                                               \
       else if (cond)                                                                                                   \
       {                                                                                                                \
-        if (::trace::detail::is_constant_evaluation())                                                                 \
+        if (::tracer::detail::is_constant_evaluation())                                                                \
         {}                                                                                                             \
         else                                                                                                           \
         {                                                                                                              \
-          ::trace::TraceStackCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                         \
+          ::tracer::TraceStackCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                        \
         }                                                                                                              \
       }                                                                                                                \
     }                                                                                                                  \
@@ -204,7 +204,7 @@ namespace trace::detail
 #define TRACE_ONCE_STACK(...)                                                                                          \
   do                                                                                                                   \
   {                                                                                                                    \
-    if (::trace::detail::is_constant_evaluation())                                                                     \
+    if (::tracer::detail::is_constant_evaluation())                                                                    \
     {}                                                                                                                 \
     else                                                                                                               \
     {                                                                                                                  \
@@ -215,7 +215,7 @@ namespace trace::detail
         static std::atomic_flag _trace_once_stack_flag = ATOMIC_FLAG_INIT;                                             \
         if (!_trace_once_stack_flag.test_and_set(std::memory_order_relaxed))                                           \
         {                                                                                                              \
-          ::trace::TraceStackOnceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                     \
+          ::tracer::TraceStackOnceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                    \
         }                                                                                                              \
       }                                                                                                                \
     }                                                                                                                  \
@@ -225,7 +225,7 @@ namespace trace::detail
 #define TRACE_MODULE_STACK(m, ...)                                                                                     \
   do                                                                                                                   \
   {                                                                                                                    \
-    if (::trace::detail::is_constant_evaluation())                                                                     \
+    if (::tracer::detail::is_constant_evaluation())                                                                    \
     {}                                                                                                                 \
     else                                                                                                               \
     {                                                                                                                  \
@@ -235,7 +235,7 @@ namespace trace::detail
         {}                                                                                                             \
         else                                                                                                           \
         {                                                                                                              \
-          ::trace::TraceModuleStackCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));               \
+          ::tracer::TraceModuleStackCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));              \
         }                                                                                                              \
       }                                                                                                                \
     }                                                                                                                  \
@@ -245,7 +245,7 @@ namespace trace::detail
 #define TRACE_MODULE_IF_STACK(m, cond, ...)                                                                            \
   do                                                                                                                   \
   {                                                                                                                    \
-    if (::trace::detail::is_constant_evaluation())                                                                     \
+    if (::tracer::detail::is_constant_evaluation())                                                                    \
     {}                                                                                                                 \
     else                                                                                                               \
     {                                                                                                                  \
@@ -257,7 +257,7 @@ namespace trace::detail
           {}                                                                                                           \
           else                                                                                                         \
           {                                                                                                            \
-            ::trace::TraceModuleStackCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));             \
+            ::tracer::TraceModuleStackCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));            \
           }                                                                                                            \
         }                                                                                                              \
       }                                                                                                                \
@@ -274,7 +274,7 @@ namespace trace::detail
   {                                                                                                                    \
     if (!(cond))                                                                                                       \
     {                                                                                                                  \
-      ::trace::CheckCall(#cond, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                           \
+      ::tracer::CheckCall(#cond, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                          \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -284,8 +284,8 @@ namespace trace::detail
   {                                                                                                                    \
     if (!((a) == (b)))                                                                                                 \
     {                                                                                                                  \
-      ::trace::CheckEqualCall(#a, #b, (#a "," #b __VA_OPT__("," #__VA_ARGS__)), __FILE__, __LINE__, a,                 \
-                              b __VA_OPT__(, __VA_ARGS__));                                                            \
+      ::tracer::CheckEqualCall(#a, #b, (#a "," #b __VA_OPT__("," #__VA_ARGS__)), __FILE__, __LINE__, a,                \
+                               b __VA_OPT__(, __VA_ARGS__));                                                           \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -301,11 +301,11 @@ namespace trace::detail
     static_assert(::uni20::check::UlpComparable<T>, "CHECK_FLOATING_EQ requires a ULP-comparable scalar");             \
     [&](auto const&... extra)                                                                                          \
     {                                                                                                                  \
-      auto const ulps = ::trace::detail::get_ulps(va, vb, extra...);                                                   \
+      auto const ulps = ::tracer::detail::get_ulps(va, vb, extra...);                                                  \
       if (!::uni20::check::FloatingULP<T>::eq(va, vb, ulps))                                                           \
       {                                                                                                                \
-        ::trace::CheckFloatingEqCall(#a, #b, ulps, (#a "," #b __VA_OPT__("," #__VA_ARGS__)),                           \
-                                     __FILE__, __LINE__, va, vb, extra...);                                            \
+        ::tracer::CheckFloatingEqCall(#a, #b, ulps, (#a "," #b __VA_OPT__("," #__VA_ARGS__)),                          \
+                                      __FILE__, __LINE__, va, vb, extra...);                                           \
       }                                                                                                                \
     }(__VA_ARGS__);                                                                                                    \
   }                                                                                                                    \
@@ -316,7 +316,7 @@ namespace trace::detail
   {                                                                                                                    \
     if (!(cond))                                                                                                       \
     {                                                                                                                  \
-      ::trace::PreconditionCall(#cond, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                    \
+      ::tracer::PreconditionCall(#cond, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                   \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -326,8 +326,8 @@ namespace trace::detail
   {                                                                                                                    \
     if (!((a) == (b)))                                                                                                 \
     {                                                                                                                  \
-      ::trace::PreconditionEqualCall(#a, #b, (#a "," #b __VA_OPT__("," #__VA_ARGS__)), __FILE__, __LINE__, a,          \
-                                     b __VA_OPT__(, __VA_ARGS__));                                                     \
+      ::tracer::PreconditionEqualCall(#a, #b, (#a "," #b __VA_OPT__("," #__VA_ARGS__)), __FILE__, __LINE__, a,         \
+                                      b __VA_OPT__(, __VA_ARGS__));                                                    \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -341,30 +341,30 @@ namespace trace::detail
     static_assert(::uni20::check::UlpComparable<T>, "PRECONDITION_FLOATING_EQ requires a ULP-comparable scalar");      \
     [&](auto const&... extra)                                                                                          \
     {                                                                                                                  \
-      auto const ulps = ::trace::detail::get_ulps(va, vb, extra...);                                                   \
+      auto const ulps = ::tracer::detail::get_ulps(va, vb, extra...);                                                  \
       if (!::uni20::check::FloatingULP<T>::eq(va, vb, ulps))                                                           \
       {                                                                                                                \
-        ::trace::PreconditionFloatingEqCall(#a, #b, ulps, (#a "," #b __VA_OPT__("," #__VA_ARGS__)),                    \
-                                            __FILE__, __LINE__, va, vb, extra...);                                     \
+        ::tracer::PreconditionFloatingEqCall(#a, #b, ulps, (#a "," #b __VA_OPT__("," #__VA_ARGS__)),                   \
+                                             __FILE__, __LINE__, va, vb, extra...);                                    \
       }                                                                                                                \
     }(__VA_ARGS__);                                                                                                    \
   }                                                                                                                    \
   while (0)
 
 // PANIC is used to unconditionally abort
-#define PANIC(...) trace::PanicCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));
+#define PANIC(...) tracer::PanicCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));
 
 // ERROR MACROS
 // These macros report an error, printing debug information and then either abort
 // or throw an exception based on a global configuration flag.
-#define ERROR(...) trace::ErrorCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));
+#define ERROR(...) tracer::ErrorCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));
 
 #define ERROR_IF(cond, ...)                                                                                            \
   do                                                                                                                   \
   {                                                                                                                    \
     if (cond)                                                                                                          \
     {                                                                                                                  \
-      ::trace::ErrorIfCall(#cond, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                         \
+      ::tracer::ErrorIfCall(#cond, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                        \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -444,7 +444,7 @@ namespace trace::detail
     if constexpr (TRACE_DISABLE)                                                                                       \
     {}                                                                                                                 \
     else                                                                                                               \
-      ::trace::DebugTraceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                             \
+      ::tracer::DebugTraceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                            \
   }                                                                                                                    \
   while (0)
 
@@ -455,7 +455,7 @@ namespace trace::detail
     {}                                                                                                                 \
     else if (cond)                                                                                                     \
     {                                                                                                                  \
-      ::trace::DebugTraceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                             \
+      ::tracer::DebugTraceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                            \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -463,7 +463,7 @@ namespace trace::detail
 #define DEBUG_TRACE_ONCE(...)                                                                                          \
   do                                                                                                                   \
   {                                                                                                                    \
-    if (::trace::detail::is_constant_evaluation())                                                                     \
+    if (::tracer::detail::is_constant_evaluation())                                                                    \
     {}                                                                                                                 \
     else                                                                                                               \
     {                                                                                                                  \
@@ -474,7 +474,7 @@ namespace trace::detail
         static std::atomic_flag _trace_once_flag = ATOMIC_FLAG_INIT;                                                   \
         if (!_trace_once_flag.test_and_set(std::memory_order_relaxed))                                                 \
         {                                                                                                              \
-          ::trace::DebugTraceOnceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                     \
+          ::tracer::DebugTraceOnceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                    \
         }                                                                                                              \
       }                                                                                                                \
     }                                                                                                                  \
@@ -488,7 +488,7 @@ namespace trace::detail
     {}                                                                                                                 \
     else if constexpr (ENABLE_TRACE_##m)                                                                               \
     {                                                                                                                  \
-      ::trace::DebugTraceModuleCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                   \
+      ::tracer::DebugTraceModuleCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                  \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -502,7 +502,7 @@ namespace trace::detail
     {                                                                                                                  \
       if (cond)                                                                                                        \
       {                                                                                                                \
-        ::trace::DebugTraceModuleCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                 \
+        ::tracer::DebugTraceModuleCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                \
       }                                                                                                                \
     }                                                                                                                  \
   }                                                                                                                    \
@@ -514,7 +514,7 @@ namespace trace::detail
     if constexpr (TRACE_DISABLE)                                                                                       \
     {}                                                                                                                 \
     else                                                                                                               \
-      ::trace::DebugTraceStackCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                        \
+      ::tracer::DebugTraceStackCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                       \
   }                                                                                                                    \
   while (0)
 
@@ -525,7 +525,7 @@ namespace trace::detail
     {}                                                                                                                 \
     else if (cond)                                                                                                     \
     {                                                                                                                  \
-      ::trace::DebugTraceStackCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                        \
+      ::tracer::DebugTraceStackCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                       \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -533,7 +533,7 @@ namespace trace::detail
 #define DEBUG_TRACE_ONCE_STACK(...)                                                                                    \
   do                                                                                                                   \
   {                                                                                                                    \
-    if (::trace::detail::is_constant_evaluation())                                                                     \
+    if (::tracer::detail::is_constant_evaluation())                                                                    \
     {}                                                                                                                 \
     else                                                                                                               \
     {                                                                                                                  \
@@ -544,7 +544,7 @@ namespace trace::detail
         static std::atomic_flag _debug_trace_once_stack_flag = ATOMIC_FLAG_INIT;                                       \
         if (!_debug_trace_once_stack_flag.test_and_set(std::memory_order_relaxed))                                     \
         {                                                                                                              \
-          ::trace::DebugTraceStackOnceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                \
+          ::tracer::DebugTraceStackOnceCall(#__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));               \
         }                                                                                                              \
       }                                                                                                                \
     }                                                                                                                  \
@@ -558,7 +558,7 @@ namespace trace::detail
     {}                                                                                                                 \
     else if constexpr (ENABLE_TRACE_##m)                                                                               \
     {                                                                                                                  \
-      ::trace::DebugTraceModuleStackCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));              \
+      ::tracer::DebugTraceModuleStackCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));             \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -572,7 +572,7 @@ namespace trace::detail
     {                                                                                                                  \
       if (cond)                                                                                                        \
       {                                                                                                                \
-        ::trace::DebugTraceModuleStackCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));            \
+        ::tracer::DebugTraceModuleStackCall(#m, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));           \
       }                                                                                                                \
     }                                                                                                                  \
   }                                                                                                                    \
@@ -583,7 +583,7 @@ namespace trace::detail
   {                                                                                                                    \
     if (!(cond))                                                                                                       \
     {                                                                                                                  \
-      ::trace::DebugCheckCall(#cond, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                      \
+      ::tracer::DebugCheckCall(#cond, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                     \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -593,8 +593,8 @@ namespace trace::detail
   {                                                                                                                    \
     if (!((a) == (b)))                                                                                                 \
     {                                                                                                                  \
-      ::trace::DebugCheckEqualCall(#a, #b, (#a "," #b __VA_OPT__("," #__VA_ARGS__)), __FILE__, __LINE__, a,            \
-                                   b __VA_OPT__(, __VA_ARGS__));                                                       \
+      ::tracer::DebugCheckEqualCall(#a, #b, (#a "," #b __VA_OPT__("," #__VA_ARGS__)), __FILE__, __LINE__, a,           \
+                                    b __VA_OPT__(, __VA_ARGS__));                                                      \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -608,11 +608,11 @@ namespace trace::detail
     static_assert(::uni20::check::UlpComparable<T>, "DEBUG_CHECK_FLOATING_EQ requires a ULP-comparable scalar");       \
     [&](auto const&... extra)                                                                                          \
     {                                                                                                                  \
-      auto const ulps = ::trace::detail::get_ulps(va, vb, extra...);                                                   \
+      auto const ulps = ::tracer::detail::get_ulps(va, vb, extra...);                                                  \
       if (!::uni20::check::FloatingULP<T>::eq(va, vb, ulps))                                                           \
       {                                                                                                                \
-        ::trace::DebugCheckFloatingEqCall(#a, #b, ulps, (#a "," #b __VA_OPT__("," #__VA_ARGS__)),                      \
-                                          __FILE__, __LINE__, va, vb, extra...);                                       \
+        ::tracer::DebugCheckFloatingEqCall(#a, #b, ulps, (#a "," #b __VA_OPT__("," #__VA_ARGS__)),                     \
+                                           __FILE__, __LINE__, va, vb, extra...);                                      \
       }                                                                                                                \
     }(__VA_ARGS__);                                                                                                    \
   }                                                                                                                    \
@@ -623,7 +623,7 @@ namespace trace::detail
   {                                                                                                                    \
     if (!(cond))                                                                                                       \
     {                                                                                                                  \
-      ::trace::DebugPreconditionCall(#cond, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));               \
+      ::tracer::DebugPreconditionCall(#cond, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));              \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -633,8 +633,8 @@ namespace trace::detail
   {                                                                                                                    \
     if (!((a) == (b)))                                                                                                 \
     {                                                                                                                  \
-      ::trace::DebugPreconditionEqualCall(#a, #b, (#a "," #b __VA_OPT__("," #__VA_ARGS__)), __FILE__, __LINE__, a,     \
-                                          b __VA_OPT__(, __VA_ARGS__));                                                \
+      ::tracer::DebugPreconditionEqualCall(#a, #b, (#a "," #b __VA_OPT__("," #__VA_ARGS__)), __FILE__, __LINE__, a,    \
+                                           b __VA_OPT__(, __VA_ARGS__));                                               \
     }                                                                                                                  \
   }                                                                                                                    \
   while (0)
@@ -648,11 +648,11 @@ namespace trace::detail
     static_assert(::uni20::check::UlpComparable<T>, "DEBUG_PRECONDITION_FLOATING_EQ requires a ULP-comparable scalar"); \
     [&](auto const&... extra)                                                                                          \
     {                                                                                                                  \
-      auto const ulps = ::trace::detail::get_ulps(va, vb, extra...);                                                   \
+      auto const ulps = ::tracer::detail::get_ulps(va, vb, extra...);                                                  \
       if (!::uni20::check::FloatingULP<T>::eq(va, vb, ulps))                                                           \
       {                                                                                                                \
-        ::trace::DebugPreconditionFloatingEqCall(#a, #b, ulps, (#a "," #b __VA_OPT__("," #__VA_ARGS__)),               \
-                                                 __FILE__, __LINE__, va, vb, extra...);                                \
+        ::tracer::DebugPreconditionFloatingEqCall(#a, #b, ulps, (#a "," #b __VA_OPT__("," #__VA_ARGS__)),              \
+                                                  __FILE__, __LINE__, va, vb, extra...);                               \
       }                                                                                                                \
     }(__VA_ARGS__);                                                                                                    \
   }                                                                                                                    \
@@ -662,7 +662,7 @@ namespace trace::detail
 
 #include "trace_impl.hpp"
 
-namespace trace
+namespace tracer
 {
 
 //
@@ -762,7 +762,7 @@ template <typename Derived> struct TracingBaseClass
     ~TracingBaseClass() { TRACE(DerivedName() + " destructor", ThisPointer()); }
 };
 
-#define TRACE_BASE_CLASS(Name) trace::TracingBaseClass<trace::BaseName(TRACE_STRINGIZE(Name)), Name>
+#define TRACE_BASE_CLASS(Name) tracer::TracingBaseClass<tracer::BaseName(TRACE_STRINGIZE(Name)), Name>
 
-// #define TRACE_BASE_CLASS(Identifier) trace::TracingBaseClass<trace::BaseName{#Identifier}, Identifier>
-} // namespace trace
+// #define TRACE_BASE_CLASS(Identifier) tracer::TracingBaseClass<tracer::BaseName{#Identifier}, Identifier>
+} // namespace tracer

@@ -55,7 +55,7 @@ CusolverError::CusolverError(cusolverStatus_t status, std::string operation, int
                               std::source_location where)
 {
   cuda::detail::check_provider_context(operation, device, where);
-  trace::raise(CusolverError(status, std::string(operation), device), where);
+  tracer::raise(CusolverError(status, std::string(operation), device), where);
 }
 
 void check(cusolverStatus_t status, std::string_view operation, int device, std::source_location where)

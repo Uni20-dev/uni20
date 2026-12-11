@@ -9,7 +9,7 @@ operations, NumPy or DLPack interop, or native async values.
 ## Error Mode
 
 Importing the extension configures recoverable Uni20 `ERROR`, `ERROR_IF`, and
-`trace::raise(...)` paths to throw exceptions process-wide. Nanobind translates
+`tracer::raise(...)` paths to throw exceptions process-wide. Nanobind translates
 exceptions crossing a synchronous binding boundary into Python exceptions.
 
 Internal invariant failures reported by `CHECK`, `PRECONDITION`, or `PANIC`

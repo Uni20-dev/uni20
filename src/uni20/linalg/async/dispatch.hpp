@@ -176,13 +176,13 @@ async::AsyncTask co_dispatch_kernel(BackendSelector selector, Op op, Args&... ar
   {
     auto diagnostic = detail::make_kernel_dispatch_diagnostic(backends, results, {}, op, args...);
     dispatch_diagnostics::detail::emit(diagnostic, observation->path());
-    trace::raise(KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::all_candidates_declined,
-                                     std::move(diagnostic.backend_attempts)));
+    tracer::raise(KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::all_candidates_declined,
+                                      std::move(diagnostic.backend_attempts)));
   }
 #endif
 
-  trace::raise(detail::make_kernel_dispatch_error<KernelDispatchFailure::all_candidates_declined>(backends, results, op,
-                                                                                                  args...));
+  tracer::raise(detail::make_kernel_dispatch_error<KernelDispatchFailure::all_candidates_declined>(backends, results, op,
+                                                                                                   args...));
 }
 
 } // namespace uni20::linalg

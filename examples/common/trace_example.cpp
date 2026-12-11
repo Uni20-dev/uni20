@@ -44,13 +44,13 @@ int main()
   TRACE("Multi-line output", vec2, foo, vec3, foo);
 
   // change the precision
-  trace::get_formatting_options().fp_precision_float64 = 5;
+  tracer::get_formatting_options().fp_precision_float64 = 5;
 
   // Add timestamps and thread ID. NOTE: the preferred way to set this is via environment variables,
   // export UNI20_TRACE_TIMESTAMP=no
   // export UNI20_TRACE_THREAD_ID=no
-  trace::get_formatting_options().timestamp = false;
-  trace::get_formatting_options().threadId = trace::FormattingOptions::ThreadIdOptions::no;
+  tracer::get_formatting_options().timestamp = false;
+  tracer::get_formatting_options().threadId = tracer::FormattingOptions::ThreadIdOptions::no;
 
   TRACE("Modified number of digits displayed; removed timestamp, thread ID:", vec2, foo, vec3, foo);
 

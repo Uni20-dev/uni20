@@ -34,8 +34,8 @@ KernelAttempt try_kernel(declining_backend, demo_op, int&) { return KernelAttemp
 void print_error(std::string_view heading, uni20::linalg::KernelDispatchError const& error)
 {
   fmt::print("\n{}\n", heading);
-  auto policy = trace::get_formatting_options().presentation_policy();
-  fmt::print("{}\n", uni20::presentation::render_terminal(trace::format_diagnostic(error), policy, stdout));
+  auto policy = tracer::get_formatting_options().presentation_policy();
+  fmt::print("{}\n", uni20::presentation::render_terminal(tracer::format_diagnostic(error), policy, stdout));
 }
 
 } // namespace example
@@ -49,7 +49,7 @@ int main()
 
   // Native C++ defaults to aborting on checked errors. Bindings and other
   // recoverable boundaries select throw mode so they can translate the error.
-  auto& formatting = trace::get_formatting_options();
+  auto& formatting = tracer::get_formatting_options();
   bool const previous_errors_abort = formatting.errors_abort();
   formatting.set_errors_abort(false);
 

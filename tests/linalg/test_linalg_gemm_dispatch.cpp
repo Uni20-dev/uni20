@@ -620,8 +620,8 @@ TEST(LinalgGemmDispatchTest, TryAndCheckedDispatchDistinguishRuntimeDecline)
 
   EXPECT_FALSE(uni20::linalg::try_dispatch_kernel(backends, test_dispatch_op{}, argument));
 
-  bool const previous_errors_abort = trace::get_formatting_options().errors_abort();
-  trace::get_formatting_options().set_errors_abort(false);
+  bool const previous_errors_abort = tracer::get_formatting_options().errors_abort();
+  tracer::get_formatting_options().set_errors_abort(false);
 
   std::optional<uni20::linalg::KernelDispatchError> captured_error;
   try
@@ -641,7 +641,7 @@ TEST(LinalgGemmDispatchTest, TryAndCheckedDispatchDistinguishRuntimeDecline)
   EXPECT_THROW(
       uni20::linalg::dynamic_dispatch_kernel(backend_list{TryKernelOnlyBackend{}}, test_dispatch_op{}, argument),
       uni20::linalg::KernelDispatchError);
-  trace::get_formatting_options().set_errors_abort(previous_errors_abort);
+  tracer::get_formatting_options().set_errors_abort(previous_errors_abort);
 
   ASSERT_TRUE(captured_error.has_value());
   EXPECT_EQ(captured_error->operation(), "test_dispatch");
@@ -667,9 +667,9 @@ TEST(LinalgGemmDispatchTest, TryAndCheckedDispatchDistinguishRuntimeDecline)
   ASSERT_EQ(report.tables().size(), 1);
   EXPECT_EQ(report.tables()[0].title(), "No available backend accepted this runtime instance");
 
-  auto const diagnostic = trace::format_diagnostic(*captured_error);
+  auto const diagnostic = tracer::format_diagnostic(*captured_error);
   auto const rendered_diagnostic =
-      uni20::presentation::render_plain(diagnostic, trace::get_formatting_options().presentation_policy());
+      uni20::presentation::render_plain(diagnostic, tracer::get_formatting_options().presentation_policy());
   EXPECT_NE(rendered_diagnostic.find("unsupported runtime instance"), std::string::npos);
   EXPECT_NE(rendered_diagnostic.find("Source location:"), std::string::npos);
 #if UNI20_HAS_STACKTRACE
@@ -685,7 +685,7 @@ TEST(LinalgGemmDispatchTest, FailureReportDistinguishesProviderDeclines)
                                DecliningBackend{KernelAttempt::failed_correctness_probe},
                                DecliningBackend{KernelAttempt::unsupported_layout},
                                DecliningBackend{KernelAttempt::incompatible_devices}};
-  auto& options = trace::get_formatting_options();
+  auto& options = tracer::get_formatting_options();
   bool const previous = options.errors_abort();
   options.set_errors_abort(false);
   std::optional<KernelDispatchError> captured;
@@ -719,7 +719,7 @@ TEST(LinalgGemmDispatchDeathTest, CheckedDispatchRendersStructuredBackendReport)
   int argument = 0;
   auto backends = backend_list{TryKernelOnlyBackend{}, DecliningBackend{}};
 
-  trace::get_formatting_options().set_errors_abort(true);
+  tracer::get_formatting_options().set_errors_abort(true);
   EXPECT_DEATH(uni20::linalg::dispatch_kernel(backends, test_dispatch_op{}, argument),
                "Kernel dispatch failed for 'test_dispatch'");
 }
@@ -845,8 +845,8 @@ TEST(LinalgGemmDispatchTest, ForcedBlasBackendDeclinesUnsupportedStrideBeforeSid
 
   EXPECT_FALSE(try_normalized_gemm(BlasBackend{}, c, 1.0, a, b, 0.0));
 
-  bool const previous_errors_abort = trace::get_formatting_options().errors_abort();
-  trace::get_formatting_options().set_errors_abort(false);
+  bool const previous_errors_abort = tracer::get_formatting_options().errors_abort();
+  tracer::get_formatting_options().set_errors_abort(false);
   std::optional<uni20::linalg::KernelDispatchError> captured_error;
   try
   {
@@ -857,7 +857,7 @@ TEST(LinalgGemmDispatchTest, ForcedBlasBackendDeclinesUnsupportedStrideBeforeSid
   {
     captured_error = error;
   }
-  trace::get_formatting_options().set_errors_abort(previous_errors_abort);
+  tracer::get_formatting_options().set_errors_abort(previous_errors_abort);
 
   ASSERT_TRUE(captured_error.has_value());
   ASSERT_EQ(captured_error->backend_attempts().size(), 1);

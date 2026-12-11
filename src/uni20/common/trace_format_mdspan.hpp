@@ -2,7 +2,7 @@
 
 #include "trace.hpp"
 
-namespace trace
+namespace tracer
 {
 
 /// \brief Compatibility alias for mdspan-like values handled by trace formatting.
@@ -21,4 +21,4 @@ template <MdspanLike MDS>
   return formatValue(mds, opts);
 }
 
-} // namespace trace
+} // namespace tracer

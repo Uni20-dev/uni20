@@ -48,7 +48,7 @@ CublasError::CublasError(cublasStatus_t status, std::string operation, int devic
 [[noreturn]] void raise_error(cublasStatus_t status, std::string_view operation, int device, std::source_location where)
 {
   cuda::detail::check_provider_context(operation, device, where);
-  trace::raise(CublasError(status, std::string(operation), device), where);
+  tracer::raise(CublasError(status, std::string(operation), device), where);
 }
 
 void check(cublasStatus_t status, std::string_view operation, int device, std::source_location where)
