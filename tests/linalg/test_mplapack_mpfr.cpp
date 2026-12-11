@@ -276,10 +276,10 @@ TEST(MpfrLinalg, AccumulationConvertsItsOutputLikeAnyOtherInput)
   EXPECT_TRUE(uni20::isinf(into[0, 0]));
 }
 
-// An operation prepares its output before it dispatches, and that is not undone if every backend
-// then declines. An owning output that was at another precision stays prepared, and one already
-// at the operation precision is unchanged.
-TEST(MpfrLinalg, AnOutputStaysPreparedWhenEveryBackendDeclines)
+// An operation prepares its output before it dispatches, and that is not undone if the operation
+// then fails. An owning output that was at another precision stays prepared, and one already at
+// the operation precision is unchanged.
+TEST(MpfrLinalg, AnOutputStaysPreparedWhenTheOperationFails)
 {
   struct ThrowingErrors
   {
@@ -311,6 +311,13 @@ TEST(MpfrLinalg, AnOutputStaysPreparedWhenEveryBackendDeclines)
   linalg::gemm(overwritten, 1, a, b, 0, p);
   EXPECT_EQ((overwritten[0, 0]), 6);
   EXPECT_EQ((overwritten[0, 0].precision()), p);
+
+  // The same holds when a backend reports an error, here for an unset input.
+  DenseMatrix<mpreal> unset(uninitialized, 1, 1, p), failed(1, 1, q);
+  failed[0, 0] = third;
+  EXPECT_THROW(linalg::gemm(failed, 1, unset, b, 0, p), std::logic_error);
+  EXPECT_EQ(failed.default_precision(), p);
+  EXPECT_FALSE((failed[0, 0].initialized()));
 }
 
 TEST(MpfrLinalg, RowMajorInputsProduceColumnMajorPreservingSolutions)
