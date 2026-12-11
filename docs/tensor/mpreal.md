@@ -707,7 +707,9 @@ either is missing or their finite precisions differ. Exact tensors are neutral;
 two of them give `Precision::exact()`, which a numerical backend may reject
 unless the caller supplies a finite operation precision.
 
-An operation gives its output the operation precision before it writes.
+An operation gives its output the operation precision before it writes. This
+preparation is the first effect of the operation. If no backend then accepts
+the call, the output stays prepared, and a later call can reuse or overwrite it.
 
 - **An output that is overwritten.** `prepare_output(output, extents, p)` gives
   an owning output precision `p`. Values that it held at another precision are

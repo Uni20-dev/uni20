@@ -276,6 +276,43 @@ TEST(MpfrLinalg, AccumulationConvertsItsOutputLikeAnyOtherInput)
   EXPECT_TRUE(uni20::isinf(into[0, 0]));
 }
 
+// An operation prepares its output before it dispatches, and that is not undone if every backend
+// then declines. An owning output that was at another precision stays prepared, and one already
+// at the operation precision is unchanged.
+TEST(MpfrLinalg, AnOutputStaysPreparedWhenEveryBackendDeclines)
+{
+  struct ThrowingErrors
+  {
+      bool previous = tracer::get_formatting_options().errors_abort();
+      ThrowingErrors() { tracer::get_formatting_options().set_errors_abort(false); }
+      ~ThrowingErrors() { tracer::get_formatting_options().set_errors_abort(previous); }
+  } throwing;
+  auto p = Precision::bits(128), q = Precision::bits(256);
+  DenseMatrix<mpreal> a(1, 1, p), b(1, 1, p);
+  a[0, 0] = mpreal{2};
+  b[0, 0] = mpreal{3};
+  auto const third = mpreal(1, q) / mpreal(3, q);
+  DenseMatrix<mpreal> overwritten(1, 1, q), read(1, 1, q), same(1, 1, p);
+  overwritten[0, 0] = read[0, 0] = third;
+  same[0, 0] = third.at(p);
+
+  // The reference backend declines a finite precision.
+  EXPECT_THROW(linalg::gemm(linalg::CpuReferenceBackend{}, overwritten, 1, a, b, 0, p), linalg::KernelDispatchError);
+  EXPECT_EQ(overwritten.default_precision(), p);
+  EXPECT_FALSE((overwritten[0, 0].initialized()));
+  EXPECT_THROW(linalg::gemm(linalg::CpuReferenceBackend{}, read, 1, a, b, 1, p), linalg::KernelDispatchError);
+  EXPECT_EQ(read.default_precision(), p);
+  EXPECT_EQ((read[0, 0]), third.at(p));
+  EXPECT_THROW(linalg::gemm(linalg::CpuReferenceBackend{}, same, 1, a, b, 0, p), linalg::KernelDispatchError);
+  EXPECT_EQ(same.default_precision(), p);
+  EXPECT_EQ((same[0, 0]), third.at(p));
+
+  // A later call reuses the prepared output.
+  linalg::gemm(overwritten, 1, a, b, 0, p);
+  EXPECT_EQ((overwritten[0, 0]), 6);
+  EXPECT_EQ((overwritten[0, 0].precision()), p);
+}
+
 TEST(MpfrLinalg, RowMajorInputsProduceColumnMajorPreservingSolutions)
 {
   auto p = Precision::bits(256);
