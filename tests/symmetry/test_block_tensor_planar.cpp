@@ -435,7 +435,7 @@ TEST_F(BlockTensorPlanarTest, RepartitionToACodomainSizeMovesLegsAroundTheRightE
 
 TEST_F(BlockTensorPlanarTest, TransposeTurnsTheDiagramByHalfATurn)
 {
-  auto t = random_tensor<std::complex<double>>(sym, Codomain{a, b, c}, Domain{d, e}, generator, 4);
+  auto t = random_tensor<complex<double>>(sym, Codomain{a, b, c}, Domain{d, e}, generator, 4);
   auto const dense = to_dense(t);
 
   // (ē, d̄) <- (c̄, b̄, ā)
@@ -473,7 +473,7 @@ TEST_F(BlockTensorPlanarTest, TransposeTurnsTheDiagramByHalfATurn)
 
   // The view aliases the payload: a write through it changes the tensor.
   auto block = turned.block_by_ordinal(0);
-  test::for_each_block_index(block, [&](auto... within) { block[within...] = std::complex<double>{7.0, -3.0}; });
+  test::for_each_block_index(block, [&](auto... within) { block[within...] = complex<double>{7.0, -3.0}; });
   expect_dense_near(to_dense(turned), dense_permute(to_dense(t), {4, 3, 2, 1, 0}));
   EXPECT_GT(dense_norm(to_dense(t)), dense_norm(dense));
 }
@@ -535,7 +535,7 @@ TEST_F(BlockTensorPlanarTest, RightTraceSumsTheLastOutputWithTheLastInput)
 
 TEST_F(BlockTensorPlanarTest, LeftTraceSumsTheFirstOutputWithTheFirstInput)
 {
-  auto const t = random_tensor<std::complex<double>>(sym, Codomain{x, a}, Domain{x, b, c}, generator, 5);
+  auto const t = random_tensor<complex<double>>(sym, Codomain{x, a}, Domain{x, b, c}, generator, 5);
   auto const traced = partial_trace<BoundaryEnd::Left>(t);
   EXPECT_EQ(traced.codomain(), Codomain{a});
   EXPECT_EQ(traced.domain(), Domain(b, c));
@@ -590,7 +590,7 @@ TEST_F(BlockTensorPlanarTest, RepeatedTracesGiveTheFullTrace)
 
 TEST_F(BlockTensorPlanarTest, TraceReadsViewsAndCommutesWithTransposeAndAdjoint)
 {
-  auto const t = random_tensor<std::complex<double>>(sym, Codomain{a, x}, Domain{b, x}, generator, 4);
+  auto const t = random_tensor<complex<double>>(sym, Codomain{a, x}, Domain{b, x}, generator, 4);
   auto const traced = partial_trace<BoundaryEnd::Right>(t); // (a) <- (b)
 
   // transpose(t) : (x̄, b̄) <- (x̄, ā), whose left trace is the transpose of the right trace of t.
@@ -672,10 +672,10 @@ TEST_F(BlockTensorPlanarTest, OtherHandPairingJoinsFirstInputsToLastOutputs)
 TEST_F(BlockTensorPlanarTest, OtherHandPairingJoinsSeveralLegsAndPromotesScalars)
 {
   // L : (a) <- (x, y, c) and R : (d, x, y) <- (e, b) give (d, a) <- (e, b, c).
-  auto const left = random_tensor<std::complex<double>>(sym, Codomain{a}, Domain{x, y, c}, generator, 5);
+  auto const left = random_tensor<complex<double>>(sym, Codomain{a}, Domain{x, y, c}, generator, 5);
   auto const right = random_tensor<double>(sym, Codomain{d, x, y}, Domain{e, b}, generator, 4);
   auto const paired = contract_adjacent<2, BoundaryEnd::Left>(left, right);
-  static_assert(std::same_as<block_tensor_value_t<decltype(paired)>, std::complex<double>>);
+  static_assert(std::same_as<block_tensor_value_t<decltype(paired)>, complex<double>>);
   EXPECT_EQ(paired.codomain(), Codomain(d, a));
   EXPECT_EQ(paired.domain(), Domain(e, b, c));
   expect_dense_near(to_dense(paired), dense_pair(to_dense(left), to_dense(right), {{1, 1}, {2, 2}},
@@ -687,7 +687,7 @@ TEST_F(BlockTensorPlanarTest, OtherHandPairingJoinsLegsWithoutADenseAxis)
   // A LocalSpace leg selects a state and has no dense axis. One is joined here and two are free.
   // L : (a, u) <- (s, dual(c)) and R : (u, s) <- (b) give (u, a, u) <- (b, dual(c)).
   LocalSpace const u(sym, {q(0), q(1), q(1)}, "u");
-  auto const left = random_tensor<std::complex<double>>(sym, Codomain{a, u}, Domain(s, dual(c)), generator, 4);
+  auto const left = random_tensor<complex<double>>(sym, Codomain{a, u}, Domain(s, dual(c)), generator, 4);
   auto const right = random_tensor<double>(sym, Codomain{u, s}, Domain{b}, generator, 3);
   auto const paired = contract_adjacent<1, BoundaryEnd::Left>(left, right);
   EXPECT_EQ(paired.codomain(), Codomain(u, a, u));
@@ -796,7 +796,7 @@ TEST_F(BlockTensorPlanarTest, OtherHandPairingRequiresEqualJoinedSpaces)
 TEST_F(BlockTensorPlanarTest, TensorProductPlacesOperandsSideBySide)
 {
   // L : (a) <- (b, c) and R : (d, x) <- (e) give (a, d, x) <- (b, c, e).
-  auto const left = random_tensor<std::complex<double>>(sym, Codomain{a}, Domain{b, c}, generator, 3);
+  auto const left = random_tensor<complex<double>>(sym, Codomain{a}, Domain{b, c}, generator, 3);
   auto const right = random_tensor<double>(sym, Codomain{d, x}, Domain{e}, generator, 4);
   auto const product = tensor_product(left, right);
   EXPECT_EQ(product.codomain(), Codomain(a, d, x));
