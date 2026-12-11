@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/core/math.hpp>
+#include <uni20/linalg/async/matrix_norm.hpp>
 #include <uni20/linalg/async/reductions.hpp>
 #include <uni20/linalg/ops/matrix_norm.hpp>
 #include <uni20/tensor/reductions.hpp>
@@ -567,15 +568,17 @@ template <class S> void check_reduction_results()
   // The same for the asynchronous forms.
   async::DebugScheduler scheduler;
   async::ScopedScheduler scope(&scheduler);
-  async::Async<DenseMatrix<S>> input(DenseMatrix<S>(3, 0, p));
+  async::Async<DenseMatrix<S>> input(DenseMatrix<S>(3, 0, p)), zeros(DenseMatrix<S>(3, 2, p));
   auto async_rows = sum(input, 1);
   auto async_total = sum(input);
   auto async_inner = inner_product(input, input);
   auto async_norm = norm(input);
+  auto async_matrix_norm = linalg::matrix_norm(zeros, linalg::MatrixNorm::Frobenius);
   has_p(async_rows.get_wait(scheduler));
   has_p(async_total.get_wait(scheduler));
   has_p(async_inner.get_wait(scheduler));
   has_p(async_norm.get_wait(scheduler));
+  has_p(async_matrix_norm.get_wait(scheduler));
 }
 } // namespace
 
