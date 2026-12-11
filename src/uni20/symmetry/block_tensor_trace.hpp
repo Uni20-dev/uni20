@@ -6,12 +6,14 @@
 
 #pragma once
 
+#include <uni20/core/runtime_precision.hpp>
 #include <uni20/symmetry/block_tensor_concepts.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_precision.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
 #include <uni20/tensor/copy_into.hpp>
 #include <uni20/tensor/diagonal.hpp>
+#include <uni20/tensor/precision.hpp>
 #include <uni20/tensor/reductions.hpp>
 #include <uni20/tensor/transform.hpp>
 
@@ -110,10 +112,10 @@ template <class Traits> struct PlanarTraceBinding
     std::size_t result_ordinal;
 };
 
-// One contribution to a result block: the source block with its joined legs summed. The first
-// contribution overwrites the result block and the others are added to it.
+// The values of one contribution: the block with its joined legs summed. The first contribution
+// overwrites the result block and the others are added to it.
 template <class Traits, class OutputBlock, class SourceBlock>
-void accumulate_planar_trace_block(OutputBlock&& output, SourceBlock const& source, bool initializes)
+void accumulate_planar_trace_values(OutputBlock&& output, SourceBlock const& source, bool initializes)
 {
   if constexpr (Traits::traced_has_dense_axis)
   {
@@ -139,6 +141,25 @@ void accumulate_planar_trace_block(OutputBlock&& output, SourceBlock const& sour
   }
 }
 
+// One contribution of a stored block at the operation precision. The dense sums and copies use
+// the arithmetic of the values they are given, so a block of runtime scalars is first converted
+// to a finite operation precision. Exact mode keeps the arithmetic of the stored values.
+template <class Traits, class OutputBlock, class SourceBlock>
+void accumulate_planar_trace_block(OutputBlock&& output, SourceBlock const& source, bool initializes,
+                                   [[maybe_unused]] Precision p)
+{
+  if constexpr (has_runtime_precision_v<typename Traits::tensor_type::value_type>)
+  {
+    if (!p.is_exact())
+    {
+      auto const converted = at_precision(source, p);
+      accumulate_planar_trace_values<Traits>(std::forward<OutputBlock>(output), converted, initializes);
+      return;
+    }
+  }
+  accumulate_planar_trace_values<Traits>(std::forward<OutputBlock>(output), source, initializes);
+}
+
 } // namespace detail
 
 /// \brief Join the legs at one end of a bosonic BlockTensor's boundary and sum over them.
@@ -153,6 +174,12 @@ void accumulate_planar_trace_block(OutputBlock&& output, SourceBlock const& sour
 ///          differ only in the joined sector are added into the same result block. For the
 ///          bosonic Abelian symmetries the coefficient of every contribution is one.
 ///
+///          One operation precision is resolved before any block is read, as for a contraction.
+///          A fixed scalar requires its native precision. Runtime scalars are converted to a
+///          finite operation precision before they are summed, so every result value and every
+///          zero of a complete result has that precision, and the result records it. In exact
+///          mode the stored values are summed in their own arithmetic.
+///
 ///          The joined spaces must be exactly equal, as for a composition. A trace that joins
 ///          legs that are not neighbours, such as closing a lattice into a torus, is a crossing
 ///          and is not this operation.
@@ -160,11 +187,14 @@ void accumulate_planar_trace_block(OutputBlock&& output, SourceBlock const& sour
 /// \tparam OutputStorage Local storage for the owning result. A complete policy also stores
 ///                       legal zero result blocks.
 /// \param tensor Source tensor or view, with blocks stored as strided dense arrays.
-/// \return Owning tensor over the remaining legs, with the logical precision of \p tensor.
-/// \throws std::invalid_argument If the joined spaces differ.
+/// \param requested Optional operation precision; otherwise use the logical default of \p tensor.
+/// \return Owning tensor over the remaining legs.
+/// \throws std::invalid_argument If the joined spaces differ, or if \p requested is not the
+///         native precision of a fixed scalar.
+/// \throws std::logic_error If a runtime tensor has no default precision and none is requested.
 template <BoundaryEnd End, class OutputStorage = detail::DefaultPairwiseContractionStorage, class Tensor>
   requires detail::PlanarTraceSource<Tensor, End> && detail::LocalContractionSource<Tensor>
-auto trace(Tensor const& tensor)
+auto trace(Tensor const& tensor, std::optional<Precision> requested = {})
 {
   using traits = detail::PlanarTraceTraits<Tensor, End>;
   using selected_output_storage =
@@ -179,8 +209,7 @@ auto trace(Tensor const& tensor)
   {
     throw std::invalid_argument("BlockTensor planar trace requires exactly equal joined spaces");
   }
-  // The dense sums and copies take no precision argument: the result has the precision of the input.
-  auto const p = detail::block_operation_precision<value_type>(std::optional<Precision>{}, tensor);
+  auto const p = detail::block_operation_precision<value_type>(requested, tensor);
 
   std::vector<binding_type> bindings;
   auto const source_keys = tensor.stored_keys();
@@ -221,7 +250,7 @@ auto trace(Tensor const& tensor)
     for (std::size_t index = first; index < last; ++index)
     {
       auto const source_block = tensor.block_by_ordinal(bindings[index].source_ordinal);
-      detail::accumulate_planar_trace_block<traits>(output_block, source_block, index == first);
+      detail::accumulate_planar_trace_block<traits>(output_block, source_block, index == first, p);
     }
   };
   detail::execute_block_batch(typename selected_output_storage::block_execution_policy{}, group_offsets.size() - 1,

@@ -459,7 +459,9 @@ The planar operations that compute a new tensor follow the same rule.
   contributes when both joined legs select the same sector. Its two joined
   dense axes are summed along their diagonal through a strided diagonal view,
   and blocks that differ only in the joined sector add into one result block.
-  Compressed diagonal blocks are not accepted.
+  It resolves one operation precision as a contraction does, and converts
+  runtime scalars to it before they are summed. Compressed diagonal blocks are
+  not accepted.
 
 For the bosonic Abelian symmetries every coefficient of these operations is
 one. The boundaries, the index sums and the pictures are in

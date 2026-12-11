@@ -120,6 +120,15 @@ Successful owning results record that precision; mapped outputs preserve their
 parent's default. Exact mode retains ordinary scalar arithmetic semantics and
 does not reclassify stored approximations as exact.
 
+The other-hand pairing `contract_adjacent<N, BoundaryEnd::Left>(left, right, p)`,
+`tensor_product(left, right, p)` and the planar trace `trace<End>(tensor, p)`
+take the same optional precision and resolve it in the same way. The trace
+uses elementwise sums and copies, which work in the arithmetic of the values
+they are given. It therefore converts each contributing block of runtime
+scalars to a finite operation precision before summing it. Stored entries of
+different precisions then add without error, and every value and zero of the
+result has the recorded precision. The finite trace needs no MPLAPACK backend.
+
 With per-block async storage, the logical default is immediate metadata like the
 boundary and stored keys. Submission captures the operation precision; changing
 a logical default afterwards does not retune submitted work. Dense operands are
