@@ -320,6 +320,33 @@ TEST(MpfrLinalg, AnOutputStaysPreparedWhenTheOperationFails)
   EXPECT_FALSE((failed[0, 0].initialized()));
 }
 
+// The coefficient of an assigning product may refer to an element of the output. It is read
+// before the output is prepared, which can give the output another precision or another shape.
+TEST(MpfrLinalg, AssignProductReadsACoefficientThatRefersToTheOutput)
+{
+  auto p = Precision::bits(128), q = Precision::bits(256);
+  DenseMatrix<mpreal> a(2, 2, p), b(2, 2, p);
+  a[0, 0] = a[1, 1] = mpreal(1, p);
+  b[0, 0] = mpreal(2, p);
+  b[1, 1] = mpreal(5, p);
+
+  // Same shape, another precision: preparation discards the old values.
+  DenseMatrix<mpreal> same_shape(2, 2, q);
+  same_shape[0, 0] = mpreal(3, q);
+  linalg::assign_product(same_shape, a, b, same_shape[0, 0], p);
+  EXPECT_EQ((same_shape[0, 0]), 6);
+  EXPECT_EQ((same_shape[1, 1]), 15);
+  EXPECT_EQ(same_shape.default_precision(), p);
+
+  // Another shape: preparation replaces the storage the coefficient lived in.
+  DenseMatrix<mpreal> reshaped(1, 1, p);
+  reshaped[0, 0] = mpreal(3, p);
+  linalg::assign_product(reshaped, a, b, reshaped[0, 0]);
+  ASSERT_EQ(reshaped.extent(0), 2);
+  EXPECT_EQ((reshaped[0, 0]), 6);
+  EXPECT_EQ((reshaped[1, 1]), 15);
+}
+
 TEST(MpfrLinalg, RowMajorInputsProduceColumnMajorPreservingSolutions)
 {
   auto p = Precision::bits(256);
