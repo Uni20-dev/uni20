@@ -2,6 +2,7 @@
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
+#include <uni20/symmetry/block_tensor_trace.hpp>
 
 using namespace uni20;
 using namespace uni20::test;
@@ -46,6 +47,20 @@ TEST(BlockTensorPrecision, FixedPromotionUsesResultType)
   EXPECT_EQ((out.block(g.k00)[0, 0]), 6);
   EXPECT_THROW((Matrix<double>(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, Precision::bits(128))),
                std::invalid_argument);
+}
+
+TEST(BlockTensorPrecision, FixedTraceAndOtherHandPairingRequireNativePrecision)
+{
+  Spaces g;
+  Matrix<double> a(g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11});
+  a.block(g.k00)[0, 0] = 2;
+  a.block(g.k11)[0, 0] = 3;
+  BlockKey<0> const scalar{};
+  EXPECT_EQ((trace<BoundaryEnd::Right>(a).block(scalar)[]), 5);
+  EXPECT_EQ((trace<BoundaryEnd::Left>(a, native_precision<double>()).block(scalar)[]), 5);
+  EXPECT_THROW((trace<BoundaryEnd::Right>(a, Precision::bits(128))), std::invalid_argument);
+  EXPECT_THROW((contract_adjacent<1, BoundaryEnd::Left>(a, a, Precision::bits(128))), std::invalid_argument);
+  EXPECT_THROW((tensor_product(a, a, Precision::bits(128))), std::invalid_argument);
 }
 
 #if UNI20_HAS_MPREAL
@@ -126,6 +141,179 @@ TEST(BlockTensorPrecision, ExactContractionAndExplicitPrecisionForMissingDefault
     b.default_precision(Precision::exact());
     contract_adjacent<1>(out, a, b);
     EXPECT_EQ((out.block(g.k00)[0, 0]), S{exact_rational("1/7")});
+  };
+  check.template operator()<mpreal>();
+  check.template operator()<complex<mpreal>>();
+}
+
+TEST(BlockTensorPrecision, TraceConvertsEveryContributionToTheOperationPrecision)
+{
+  Spaces g;
+  auto const p = Precision::bits(128), q = Precision::bits(256);
+  BlockKey<0> const scalar{};
+  auto const third = exact_rational("1/3"), seventh = exact_rational("1/7");
+  auto check = [&]<class S>() {
+    // A logical default is metadata: these entries are stored at p and at q under a default of q.
+    // The joined legs select two sectors, so the two entries are in different blocks.
+    Matrix<S> a(uninitialized, g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11}, q);
+    a.block(g.k00)[0, 0] = S{third.at(p)};
+    a.block(g.k11)[0, 0] = S{seventh.at(q)};
+    auto out = trace<BoundaryEnd::Right>(a);
+    S const value = out.block(scalar)[];
+    EXPECT_EQ(precision_of(out), q);
+    EXPECT_EQ(precision_of(value), q);
+    EXPECT_EQ(value, S{third.at(p).at(q) + seventh.at(q)});
+
+    // An explicit request fixes the precision of the result.
+    auto low = trace<BoundaryEnd::Left>(a, p);
+    S const low_value = low.block(scalar)[];
+    EXPECT_EQ(precision_of(low), p);
+    EXPECT_EQ(precision_of(low_value), p);
+    EXPECT_EQ(low_value, S{third.at(p) + seventh.at(q).at(p)});
+
+    // The two entries on the diagonal of one block.
+    BlockSpace wide(g.sym, {{g.q0, 2}}, "wide");
+    Matrix<S> b(uninitialized, g.sym, Codomain{wide}, Domain{wide}, {g.k00}, q);
+    b.block(g.k00)[0, 0] = S{third.at(p)};
+    b.block(g.k00)[0, 1] = S{mpreal{5, p}};
+    b.block(g.k00)[1, 0] = S{mpreal{6, q}};
+    b.block(g.k00)[1, 1] = S{seventh.at(q)};
+    auto of_block = trace<BoundaryEnd::Right>(b);
+    S const block_value = of_block.block(scalar)[];
+    EXPECT_EQ(precision_of(block_value), q);
+    EXPECT_EQ(block_value, S{third.at(p).at(q) + seventh.at(q)});
+
+    // Only the joined diagonal is read and converted, so the entries off it may be unset.
+    Matrix<S> c_diagonal(uninitialized, g.sym, Codomain{wide}, Domain{wide}, {g.k00}, q);
+    c_diagonal.block(g.k00)[0, 0] = S{third.at(p)};
+    c_diagonal.block(g.k00)[1, 1] = S{seventh.at(q)};
+    auto of_diagonal = trace<BoundaryEnd::Left>(c_diagonal, p);
+    S const diagonal_value = of_diagonal.block(scalar)[];
+    EXPECT_EQ(precision_of(diagonal_value), p);
+    EXPECT_EQ(diagonal_value, S{third.at(p) + seventh.at(q).at(p)});
+
+    // Zeros of a complete result have the operation precision.
+    using Wide =
+        BlockTensor<S, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedSparseBlockStorage<>>;
+    Wide c(uninitialized, g.sym, Codomain{g.two, g.two}, Domain{g.two, g.two}, {BlockKey<4>{{0, 0, 0, 0}}}, q);
+    c.block(BlockKey<4>{{0, 0, 0, 0}})[0, 0, 0, 0] = S{third.at(p)};
+    auto complete = trace<BoundaryEnd::Right, PackedCompleteBlockStorage<>>(c);
+    EXPECT_EQ(complete.stored_block_count(), 2);
+    EXPECT_EQ((S(complete.block(g.k00)[0, 0])), S{third.at(p).at(q)});
+    EXPECT_EQ((S(complete.block(g.k11)[0, 0])), S{0});
+    EXPECT_EQ(precision_of(S(complete.block(g.k11)[0, 0])), q);
+
+    // Joined legs with no sectors leave every legal result block without a contribution.
+    BlockSpace const none(g.sym, "none");
+    Matrix<S> e(uninitialized, g.sym, Codomain{none}, Domain{none}, std::vector<BlockKey<2>>{}, q);
+    auto of_none = trace<BoundaryEnd::Right, PackedCompleteBlockStorage<>>(e);
+    ASSERT_EQ(of_none.stored_block_count(), 1);
+    EXPECT_EQ(precision_of(S(of_none.block(scalar)[])), q);
+    EXPECT_EQ((S(of_none.block(scalar)[])), S{0});
+    Wide f(uninitialized, g.sym, Codomain{g.two, none}, Domain{g.two, none}, std::vector<BlockKey<4>>{}, q);
+    auto of_wide = trace<BoundaryEnd::Right, PackedCompleteBlockStorage<>>(f, p);
+    ASSERT_EQ(of_wide.stored_block_count(), 2);
+    EXPECT_EQ(precision_of(of_wide), p);
+    EXPECT_EQ(precision_of(S(of_wide.block(g.k00)[0, 0])), p);
+    EXPECT_EQ(precision_of(S(of_wide.block(g.k11)[0, 0])), p);
+  };
+  check.template operator()<mpreal>();
+  check.template operator()<complex<mpreal>>();
+}
+
+// A joined leg may have a dense axis of no extent. BlockTensor cannot build that case yet: DenseSpace
+// is not a leg type so far, and a BlockSpace sector has positive dimension. So this calls the block
+// kernel of the trace directly. A sum over no terms is an exact zero; the result must still have the
+// operation precision.
+TEST(BlockTensorPrecision, TraceKernelGivesTheOperationPrecisionForAnEmptyJoinedAxis)
+{
+  auto const p = Precision::bits(128), q = Precision::bits(256);
+  auto check = [&]<class S>() {
+    using Wide =
+        BlockTensor<S, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedSparseBlockStorage<>>;
+    using traits = detail::PlanarTraceTraits<Wide, BoundaryEnd::Right>;
+    static_assert(traits::codomain_dense_axis == 1 && traits::domain_dense_axis == 3);
+    ColumnMajorTensor<S, 4> source(2, 0, 2, 0, q); // the joined axes have no extent
+    DenseMatrix<S> output(uninitialized, 2, 2, q);
+
+    // The first contribution initializes the block.
+    detail::accumulate_planar_trace_block<traits>(output, source, true, p);
+    for (std::size_t i = 0; i < 2; ++i)
+      for (std::size_t j = 0; j < 2; ++j)
+      {
+        S const value = output[i, j];
+        EXPECT_EQ(precision_of(value), p);
+        EXPECT_EQ(value, S{0});
+      }
+
+    // A later one is added to it.
+    output[0, 1] = S{mpreal{5, p}};
+    detail::accumulate_planar_trace_block<traits>(output, source, false, p);
+    EXPECT_EQ(precision_of(S(output[0, 1])), p);
+    EXPECT_EQ((S(output[0, 1])), (S{mpreal{5, p}}));
+    EXPECT_EQ(precision_of(S(output[1, 0])), p);
+
+    // Exact mode keeps exact arithmetic.
+    DenseMatrix<S> exact_output(uninitialized, 2, 2, Precision::exact());
+    ColumnMajorTensor<S, 4> exact_source(2, 0, 2, 0, Precision::exact());
+    detail::accumulate_planar_trace_block<traits>(exact_output, exact_source, true, Precision::exact());
+    EXPECT_EQ(precision_of(S(exact_output[1, 1])), Precision::exact());
+  };
+  check.template operator()<mpreal>();
+  check.template operator()<complex<mpreal>>();
+}
+
+TEST(BlockTensorPrecision, CutViewsFollowTheOwnerAndPairingsResolveOnePrecision)
+{
+  Spaces g;
+  auto const p = Precision::bits(128), q = Precision::bits(256);
+  auto check = [&]<class S>() {
+    Matrix<S> a(uninitialized, g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, p);
+    Matrix<S> b(uninitialized, g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, p);
+    a.block(g.k00)[0, 0] = S{exact_rational("1/3")};
+    b.block(g.k00)[0, 0] = S{exact_rational("3/7")};
+
+    // A cut is a view of its owner's values and of its owner's default.
+    auto turned = transpose(a);
+    auto bent = repartition<2>(a);
+    auto counted = repartition<MorphismSide::Codomain, BoundaryEnd::Left, 1>(a);
+    static_assert(!WritablePrecisionDefault<decltype(turned)>);
+    EXPECT_EQ(precision_of(turned), p);
+    a.default_precision(q);
+    EXPECT_EQ(precision_of(turned), q);
+    EXPECT_EQ(precision_of(bent), q);
+    EXPECT_EQ(precision_of(counted), q);
+    EXPECT_EQ(precision_of(transpose(transpose(a))), q);
+
+    // The pairings resolve one precision like every contraction: differing finite defaults
+    // need an explicit choice, and exact mode keeps exact values.
+    EXPECT_THROW((contract_adjacent<1, BoundaryEnd::Left>(a, b)), std::invalid_argument);
+    EXPECT_THROW((tensor_product(a, b)), std::invalid_argument);
+    auto paired = contract_adjacent<1, BoundaryEnd::Left>(a, b, Precision::exact());
+    EXPECT_EQ((paired.block(g.k00)[0, 0]), S{exact_rational("1/7")});
+    EXPECT_TRUE((paired.block(g.k00)[0, 0].is_exact()));
+    EXPECT_EQ(precision_of(paired), Precision::exact());
+    auto product = tensor_product(a, b, Precision::exact());
+    EXPECT_EQ((product.block(BlockKey<4>{{0, 0, 0, 0}})[0, 0, 0, 0]), S{exact_rational("1/7")});
+    EXPECT_EQ(precision_of(product), Precision::exact());
+  };
+  check.template operator()<mpreal>();
+  check.template operator()<complex<mpreal>>();
+}
+
+TEST(BlockTensorPrecision, ExactTraceAndExplicitPrecisionForMissingDefaults)
+{
+  Spaces g;
+  BlockKey<0> const scalar{};
+  auto check = [&]<class S>() {
+    Matrix<S> a(uninitialized, g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11});
+    a.block(g.k00)[0, 0] = S{exact_rational("1/3")};
+    a.block(g.k11)[0, 0] = S{exact_rational("3/7")};
+    EXPECT_THROW((trace<BoundaryEnd::Right>(a)), std::logic_error);
+    auto out = trace<BoundaryEnd::Right>(a, Precision::exact());
+    EXPECT_EQ((out.block(scalar)[]), S{exact_rational("16/21")});
+    EXPECT_TRUE((out.block(scalar)[].is_exact()));
+    EXPECT_EQ(precision_of(out), Precision::exact());
   };
   check.template operator()<mpreal>();
   check.template operator()<complex<mpreal>>();

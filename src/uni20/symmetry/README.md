@@ -40,14 +40,18 @@ type, key and dense-axis order.
 - `block_tensor_permute.hpp`: zero-copy bosonic permutations within domain and
   codomain.
 - `block_tensor_adjoint.hpp`: lazy bosonic adjoint and numerical conjugation views.
-- `block_tensor_repartition.hpp`: zero-copy bosonic left/right wire-bending
-  views with transformed logical keys and strided dense blocks.
+- `block_tensor_repartition.hpp`: zero-copy bosonic views that move the cut
+  between codomain and domain: counted bends at either end, `repartition<N>`
+  and `transpose`, with transformed logical keys and strided dense blocks.
+- `block_tensor_trace.hpp`: planar trace of the two legs at one end of the
+  boundary.
 - `block_tensor_linear.hpp`: structure-preserving copy, zero, scaling,
   addition, AXPY, inner-product, and norm operations.
 - `block_tensor_svd.hpp`: staged host block SVD with globally selected
   charge-labelled states and repeatable factor/null-space materialization.
 - `block_tensor_contract.hpp`: returning and fixed-output adjacent pairwise
-  sparse contraction over exactly equal boundary spaces.
+  sparse contraction over exactly equal boundary spaces, the other-hand
+  pairing, `tensor_product`, and `operator*` for composition.
 - `symmetry.hpp`, `symmetryimpl.hpp`, `symmetryfactor.hpp`: symmetry
   declarations, implementations, and factor helpers.
 - `u1.hpp`: U(1) symmetry support.

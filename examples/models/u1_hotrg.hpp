@@ -203,12 +203,13 @@ inline constexpr bool view_operands = UNI20_XY_HOTRG_VIEW_OPERANDS != 0;
 
 /// \brief Prepare a permuted, bent or adjoint view as the operand of a contraction.
 /// \details contract and contract_adjacent take such a view as it is and give the same result,
-///          but not at the same speed.  Timed operand by operand at bonds 32 and 48, a view was
-///          slower than a copy at eight of the thirteen places where this engine prepares an
-///          operand: 2 to 3 times in the flow for each operand of the Gram, 30 to 85 times in the
-///          update, and up to 40 times in the ring of three.  Those eight, and the three adjoints,
-///          go through this function, which copies them unless `view_operands` is set.  The other
-///          five are left as views, where a view costs the same or less.
+///          but not yet at the same speed: the dense backend packs a strided block again for
+///          each pair of blocks it takes part in.  Eight operands go through this function,
+///          which copies them once unless `view_operands` is set: the bent vertex of the Gram,
+///          the three adjoints, and four operands of the multi-tensor rings.  With views in their
+///          place a flow at bond 48 takes about a tenth longer, and the rings of two and three at
+///          bond 24 about twice as long.  The other operands are left as views.  The copies go
+///          when the backend has kernels for these layouts (#339).
 template <class View> [[nodiscard]] auto contraction_operand(View&& view, uni20::Precision p)
 {
   using Borrowed = std::remove_cvref_t<View>;
@@ -308,7 +309,11 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> exchange_axes(site_tensor<
 //   X      : (ū, l) <- (r, d̄)         T with d bent up and u bent down
 //   A      = X X^T  : (r1', s̄') <- (r1, s̄)
 //   B      = T T^T  : (s', r2') <- (s, r2)
-//   theta  = sum_{s, s'} A B           after bending both to (s, s̄') <- (r1, r̄1') -> (r̄2, r2')
+//   theta  = sum_{s, s'} A B           A and B side by side, joined above by s and below by s'
+//
+// No leg crosses another.  Bending s̄ down at the right end of A and s' up at the left end of B
+// leaves (s̄', s) as the last outputs of A and the first inputs of B, which is the other-hand
+// pairing.
 template <uni20::Real R> [[nodiscard]] site_tensor<R> gram_y(site_tensor<R> const& t)
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::gram);
@@ -325,19 +330,10 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> gram_y(site_tensor<R> cons
   auto const t_adjoint = contraction_operand(uni20::adjoint(t), p);                      // (u, r) <- (l, d)
   auto const lower = uni20::contract(t_adjoint, t);                                      // (s', r2') <- (s, r2)
 
-  auto const a1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(upper); // (r1', s̄', s) <- (r1)
-  // a : (s, s̄') <- (r1, r̄1')
-  auto const a =
-      contraction_operand(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<2, 1, 0, 3>(a1)), p);
-  auto const b1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(lower); // (s', r2', r̄2) <- (s)
-  // b : (r̄2, r2') <- (s, s̄')
-  auto const b =
-      contraction_operand(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<2, 1, 0, 3>(b1)), p);
-  auto const paired = uni20::contract(b, a); // (r̄2, r2') <- (r1, r̄1')
-
-  auto const p1 = repartition<MorphismSide::Domain, BoundaryEnd::Right>(paired); // (r̄2, r2', r1') <- (r1)
+  auto const upper_open = repartition<MorphismSide::Domain, BoundaryEnd::Right>(upper);  // (r1', s̄', s) <- (r1)
+  auto const lower_open = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(lower); // (r2') <- (s̄', s, r2)
   // theta : (r1', r2') <- (r1, r2)
-  return owned(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(uni20::permute<2, 1, 0, 3>(p1)), p);
+  return uni20::contract_adjacent<2, BoundaryEnd::Left>(lower_open, upper_open);
 }
 
 /// \brief How a cut chooses the states of the new bond.
@@ -543,20 +539,20 @@ template <uni20::Real R>
 //
 // so k2 is the new left bond and k1 the new right bond.
 //
-// Each contraction sums the bonds shared by the next neighboring pair.
+// W closes the right bonds of the upper vertex and its adjoint the left bonds of the lower
+// vertex.  The two halves then share (l1, s, r2) and compose, so no leg crosses another and
+// the largest step is one matrix product for each pair of blocks.
 template <uni20::Real R, class Isometry>
 [[nodiscard]] site_tensor<R> apply_isometry(site_tensor<R> const& upper, site_tensor<R> const& lower, Isometry const& w)
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::update);
   auto const p = detail::precision_of(upper);
   auto const w_adjoint = contraction_operand(uni20::adjoint(w), p);
-  // upper consumes r1 from W; the first product has outputs (l1,s,r2) and inputs (u,k1).
+  // upper consumes r1 from W: (l1,s,r2) <- (u,k1).
   auto const upper_projected = uni20::contract_adjacent<1>(upper, w);
-  auto const lower_input = contraction_operand(uni20::permute<1, 2, 0, 4, 3>(upper_projected), p);
-  // Join (s,r2), then expose (l1,l2) to the adjoint on the left.
-  auto const pair = uni20::contract_adjacent<2>(lower, lower_input);
-  auto const projected = uni20::contract_adjacent<2>(w_adjoint, uni20::permute<2, 0, 1, 3, 4>(pair));
-  return owned(uni20::permute<0, 1, 3, 2>(projected), p); // (k2,d) <- (u,k1)
+  // lower consumes l2 from the adjoint: (k2,d) <- (l1,s,r2).
+  auto const lower_projected = uni20::contract_adjacent<1>(w_adjoint, lower);
+  return uni20::contract(lower_projected, upper_projected); // (k2,d) <- (u,k1)
 }
 
 /// \brief One coarse-graining step along y and what its cut kept.

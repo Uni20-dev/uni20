@@ -13,6 +13,7 @@
 #include <uni20/symmetry/block_tensor_concepts.hpp>
 #include <uni20/symmetry/block_tensor_mapped_view.hpp>
 #include <uni20/symmetry/block_tensor_precision.hpp>
+#include <uni20/symmetry/block_tensor_repartition.hpp>
 #include <uni20/tensor/transform.hpp>
 
 #include <algorithm>
@@ -868,6 +869,184 @@ template <MutableAsyncBlockTensorView Output, AsyncBlockTensorView Left, AsyncBl
 void contract(Output& output, Left const& left, Right const& right, std::optional<Precision> requested = {})
 {
   contract<Left::order() - 1, 0>(output, left, right, requested);
+}
+
+namespace detail
+{
+
+// The other-hand pairing joins the first Count inputs of L : (V) <- (X, A) to the last Count
+// outputs of R : (B, X) <- (C), giving (B, V) <- (C, A). Bending A around the right end of L and
+// B around the left end of R gives L' : (V, Ā) <- (X) and R' : (X) <- (B̄, C), an ordinary
+// adjacent pairing. Its result (V, Ā) <- (B̄, C) is a cut of (B, V) <- (C, A), so the contraction
+// writes the result through that cut. This relies on a cut being a view, which holds for the
+// bosonic Abelian symmetries; other fusion styles take the coefficients of the pairing directly.
+template <class LeftTensor, class RightTensor, std::size_t Count>
+concept OtherHandContractionShapes =
+    BlockTensorView<LeftTensor> && BlockTensorView<RightTensor> &&
+    (Count <= block_tensor_domain_t<LeftTensor>::size()) && (Count <= block_tensor_codomain_t<RightTensor>::size());
+
+template <std::size_t Count, class LeftTensor, class RightTensor>
+auto make_other_hand_codomain(LeftTensor const& left, RightTensor const& right)
+{
+  constexpr std::size_t right_free_outputs = block_tensor_codomain_t<RightTensor>::size() - Count;
+  return codomain_from_tuple(
+      std::tuple_cat(tuple_slice<0, right_free_outputs>(right.codomain().spaces()), left.codomain().spaces()));
+}
+
+template <std::size_t Count, class LeftTensor, class RightTensor>
+auto make_other_hand_domain(LeftTensor const& left, RightTensor const& right)
+{
+  constexpr std::size_t left_free_inputs = block_tensor_domain_t<LeftTensor>::size() - Count;
+  return domain_from_tuple(
+      std::tuple_cat(right.domain().spaces(), tuple_slice<Count, left_free_inputs>(left.domain().spaces())));
+}
+
+template <class LeftTensor, class RightTensor, std::size_t Count>
+  requires OtherHandContractionShapes<LeftTensor, RightTensor, Count>
+struct OtherHandContractionTraits
+{
+    using left_type = std::remove_cvref_t<LeftTensor>;
+    using right_type = std::remove_cvref_t<RightTensor>;
+    static constexpr std::size_t left_free_inputs = left_type::domain_type::size() - Count;
+    static constexpr std::size_t right_free_outputs = right_type::codomain_type::size() - Count;
+    using left_view_type =
+        BlockTensorRepartitionView<left_type const, MorphismSide::Domain, BoundaryEnd::Right, left_free_inputs>;
+    using right_view_type =
+        BlockTensorRepartitionView<right_type const, MorphismSide::Codomain, BoundaryEnd::Left, right_free_outputs>;
+    using codomain_type =
+        decltype(make_other_hand_codomain<Count>(std::declval<left_type const&>(), std::declval<right_type const&>()));
+    using domain_type =
+        decltype(make_other_hand_domain<Count>(std::declval<left_type const&>(), std::declval<right_type const&>()));
+
+    // The cut of the result (B, V) <- (C, A) that the adjacent pairing of the views produces:
+    // its codomain (V, Ā) starts after B in the cyclic word of the result.
+    static constexpr std::size_t result_cut_codomain_size = left_type::codomain_type::size() + left_free_inputs;
+    static constexpr auto result_cut_start = static_cast<std::ptrdiff_t>(right_free_outputs);
+};
+
+template <class LeftTensor, class RightTensor, std::size_t Count, class OutputStorage>
+concept OtherHandContractionSources =
+    OtherHandContractionShapes<LeftTensor, RightTensor, Count> && LocalContractionSource<LeftTensor> &&
+    LocalContractionSource<RightTensor> &&
+    AdjacentContractionSources<typename OtherHandContractionTraits<LeftTensor, RightTensor, Count>::left_view_type,
+                               typename OtherHandContractionTraits<LeftTensor, RightTensor, Count>::right_view_type,
+                               Count> &&
+    LocalContractionOutput<selected_pairwise_storage_t<OutputStorage, default_pairwise_storage_t<LeftTensor>>,
+                           typename OtherHandContractionTraits<LeftTensor, RightTensor, Count>::left_view_type,
+                           typename OtherHandContractionTraits<LeftTensor, RightTensor, Count>::right_view_type, Count>;
+
+} // namespace detail
+
+/// \brief Contract an adjacent group of factors at the right end of the left operand's domain.
+/// \details `contract_adjacent<N, BoundaryEnd::Right>` is `contract_adjacent<N>`: the last `N`
+///          inputs of \p left join the first `N` outputs of \p right.
+template <std::size_t ContractedCount, BoundaryEnd End, class OutputStorage = detail::DefaultPairwiseContractionStorage,
+          class LeftTensor, class RightTensor>
+  requires(End == BoundaryEnd::Right) &&
+          requires(LeftTensor const& left, RightTensor const& right, std::optional<Precision> p) {
+            contract_adjacent<ContractedCount, OutputStorage>(left, right, p);
+          }
+auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::optional<Precision> requested = {})
+{
+  return contract_adjacent<ContractedCount, OutputStorage>(left, right, requested);
+}
+
+/// \brief Contract an adjacent group of factors at the left end of the left operand's domain.
+/// \details The other-hand pairing. For \f$L:(V)\leftarrow(X_1,\dots,X_N,A)\f$ and
+///          \f$R:(B,X_1,\dots,X_N)\leftarrow(C)\f$, where \f$A\f$, \f$B\f$, \f$C\f$ and \f$V\f$
+///          are lists of legs, it joins the first `N` inputs of \p left to the last `N` outputs
+///          of \p right and returns
+///          \f$(\mathrm{id}_B\otimes L)\circ(R\otimes\mathrm{id}_A):(B,V)\leftarrow(C,A)\f$.
+///          It is the mirror image of `contract_adjacent<N>`: with inputs drawn on top,
+///          \p right sits above and to the left of \p left. On a lattice vertex \f$T:(l,d)\leftarrow(u,r)\f$ the
+///          vertical bond joins the lower vertex's first input \f$u\f$ to the upper vertex's last output \f$d\f$, which
+///          is this pairing with `N = 1`.
+///
+///          Every paired space must be exactly equal. No leg crosses another, so for the bosonic
+///          Abelian symmetries the coefficient of every block is one. The operands are read
+///          through zero-copy cuts, and the result is written through a cut of itself, so no
+///          operand or result is copied. The joined legs lie in the middle of each stored block,
+///          so the dense backend may pack a block for each product it takes part in.
+/// \tparam ContractedCount Number of adjacent factor pairs to contract.
+/// \tparam OutputStorage Local storage for the owning result. A complete policy also stores
+///                       legal zero result blocks.
+/// \param left Operand whose first `ContractedCount` inputs are joined.
+/// \param right Operand whose last `ContractedCount` outputs are joined.
+/// \param requested Optional operation precision; otherwise use logical input defaults.
+/// \return Tensor \f$(B,V)\leftarrow(C,A)\f$ over all uncontracted factors.
+/// \throws std::invalid_argument If symmetries or any paired space values differ.
+template <std::size_t ContractedCount, BoundaryEnd End, class OutputStorage = detail::DefaultPairwiseContractionStorage,
+          class LeftTensor, class RightTensor>
+  requires(End == BoundaryEnd::Left) &&
+          detail::OtherHandContractionSources<LeftTensor, RightTensor, ContractedCount, OutputStorage>
+auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::optional<Precision> requested = {})
+{
+  using other_hand = detail::OtherHandContractionTraits<LeftTensor, RightTensor, ContractedCount>;
+  using selected_output_storage =
+      detail::selected_pairwise_storage_t<OutputStorage, detail::default_pairwise_storage_t<LeftTensor>>;
+  using value_type = detail::pairwise_contraction_value_t<LeftTensor, RightTensor>;
+  using result_type = BlockTensor<value_type, typename other_hand::codomain_type, typename other_hand::domain_type,
+                                  selected_output_storage>;
+  using result_cut_traits =
+      detail::CutViewTraits<result_type, other_hand::result_cut_codomain_size, other_hand::result_cut_start>;
+  using pairing_traits = detail::PairwiseContractionTraits<typename other_hand::left_view_type,
+                                                           typename other_hand::right_view_type, ContractedCount>;
+
+  auto const left_cut = repartition<MorphismSide::Domain, BoundaryEnd::Right, other_hand::left_free_inputs>(left);
+  auto const right_cut = repartition<MorphismSide::Codomain, BoundaryEnd::Left, other_hand::right_free_outputs>(right);
+  detail::validate_pairwise_contraction<pairing_traits>(left_cut, right_cut);
+  auto const p = detail::block_operation_precision<value_type>(requested, left, right);
+
+  // The work items and their result keys are in the frame of the cut. A key of the result has
+  // the same coordinates in the order of its own boundary.
+  auto const worklist = detail::make_pairwise_contraction_worklist<pairing_traits>(left_cut, right_cut);
+  auto const cut_keys = detail::pairwise_contraction_result_keys<pairing_traits>(worklist);
+  std::vector<typename result_type::key_type> result_keys;
+  result_keys.reserve(cut_keys.size());
+  for (auto const& cut_key : cut_keys)
+  {
+    std::array<std::size_t, result_type::key_coordinate_count()> coordinates{};
+    for (std::size_t axis = 0; axis < coordinates.size(); ++axis)
+      coordinates[result_cut_traits::key_permutation[axis]] = cut_key.coordinate(axis);
+    result_keys.push_back(typename result_type::key_type{coordinates});
+  }
+  std::ranges::sort(result_keys);
+
+  auto result = detail::make_pairwise_contraction_result<result_type>(
+      left, left.symmetry(), detail::make_other_hand_codomain<ContractedCount>(left, right),
+      detail::make_other_hand_domain<ContractedCount>(left, right), std::move(result_keys));
+  auto result_cut = detail::make_cut_view<other_hand::result_cut_codomain_size, other_hand::result_cut_start>(result);
+  auto bindings = detail::bind_pairwise_contraction_worklist<pairing_traits>(left_cut, right_cut, result_cut, worklist);
+  if constexpr (CompleteBlockStorage<selected_output_storage>)
+    detail::zero_unbound_pairwise_output_blocks(result_cut, bindings, p);
+  detail::execute_local_pairwise_contraction<pairing_traits>(result_cut, left_cut, right_cut, std::move(bindings), p);
+  detail::record_block_output_precision(result, p);
+  return result;
+}
+
+/// \brief Place two bosonic BlockTensors side by side: the planar tensor product.
+/// \details For \f$L:(V)\leftarrow(W)\f$ and \f$R:(V')\leftarrow(W')\f$ the result is
+///          \f$L\otimes R:(V,V')\leftarrow(W,W')\f$, with \p left to the left of \p right. It is
+///          `contract_adjacent<0>(left, right)`: no leg is joined and none crosses another.
+/// \param left Operand on the left.
+/// \param right Operand on the right.
+/// \param requested Optional operation precision; otherwise use logical input defaults.
+/// \return Owning tensor product.
+template <class OutputStorage = detail::DefaultPairwiseContractionStorage, BlockTensorView Left, BlockTensorView Right>
+  requires requires(Left const& left, Right const& right, std::optional<Precision> p) {
+    contract_adjacent<0, OutputStorage>(left, right, p);
+  }
+auto tensor_product(Left const& left, Right const& right, std::optional<Precision> requested = {})
+{
+  return contract_adjacent<0, OutputStorage>(left, right, requested);
+}
+
+/// \brief Compose two maps: `left * right` is `contract(left, right)`, applying \p right first.
+template <BlockTensorView Left, BlockTensorView Right>
+  requires requires(Left const& left, Right const& right) { contract(left, right); }
+auto operator*(Left const& left, Right const& right)
+{
+  return contract(left, right);
 }
 
 } // namespace uni20

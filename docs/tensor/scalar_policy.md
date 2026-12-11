@@ -90,7 +90,9 @@ happens inside the backend. Approximation-only operations require finite precisi
 Dense async operations infer defaults after awaiting their readable inputs.
 
 BlockTensor pairwise contractions resolve one operation precision from the
-logical input defaults and pass it to every dense contribution. Async block
+logical input defaults and pass it to every dense contribution. The planar
+trace resolves it in the same way and converts each contributing block of
+runtime scalars before summing it. Async block
 contractions capture this logical metadata at submission; numerical leaf
 values still follow their scheduled epochs. Host block
 constructors accept a trailing `Precision`; block and mapped views retain the
