@@ -162,10 +162,13 @@ void accumulate_planar_trace_block(OutputBlock&& output, SourceBlock const& sour
 
 } // namespace detail
 
+// The name is not `trace`: after `using namespace uni20`, that name would be ambiguous with the
+// global diagnostics namespace `trace`.
+
 /// \brief Join the legs at one end of a bosonic BlockTensor's boundary and sum over them.
-/// \details For \f$t:(V_1,\dots,V_m,X)\leftarrow(W_1,\dots,W_n,X)\f$, `trace<BoundaryEnd::Right>(t)`
+/// \details For \f$t:(V_1,\dots,V_m,X)\leftarrow(W_1,\dots,W_n,X)\f$, `partial_trace<BoundaryEnd::Right>(t)`
 ///          is the map \f$(V_1,\dots,V_m)\leftarrow(W_1,\dots,W_n)\f$ that sums over \f$X\f$.
-///          `trace<BoundaryEnd::Left>` joins the first output to the first input. The joined legs
+///          `partial_trace<BoundaryEnd::Left>` joins the first output to the first input. The joined legs
 ///          are neighbours in the cyclic word, so the trace is planar. Repeating it gives the full
 ///          trace of a map whose domain equals its codomain.
 ///
@@ -194,7 +197,7 @@ void accumulate_planar_trace_block(OutputBlock&& output, SourceBlock const& sour
 /// \throws std::logic_error If a runtime tensor has no default precision and none is requested.
 template <BoundaryEnd End, class OutputStorage = detail::DefaultPairwiseContractionStorage, class Tensor>
   requires detail::PlanarTraceSource<Tensor, End> && detail::LocalContractionSource<Tensor>
-auto trace(Tensor const& tensor, std::optional<Precision> requested = {})
+auto partial_trace(Tensor const& tensor, std::optional<Precision> requested = {})
 {
   using traits = detail::PlanarTraceTraits<Tensor, End>;
   using selected_output_storage =

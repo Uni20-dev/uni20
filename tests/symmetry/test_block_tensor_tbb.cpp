@@ -79,10 +79,10 @@ TEST(BlockTensorTbbTest, ParallelStorageTracesIndependentOutputBlocks)
     test::for_each_block_index(block, [&](auto... index) { block[index...] = ++next; });
   }
 
-  auto const serial = trace<BoundaryEnd::Right>(tensor);
+  auto const serial = partial_trace<BoundaryEnd::Right>(tensor);
   async::TbbScheduler scheduler{4};
   async::ScopedScheduler scoped(&scheduler);
-  auto const parallel = trace<BoundaryEnd::Right, OutputStorage>(tensor);
+  auto const parallel = partial_trace<BoundaryEnd::Right, OutputStorage>(tensor);
   static_assert(std::same_as<typename decltype(parallel)::storage_policy, OutputStorage>);
 
   ASSERT_EQ(parallel.stored_block_count(), 2U);

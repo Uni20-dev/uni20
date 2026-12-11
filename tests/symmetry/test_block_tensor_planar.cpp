@@ -285,7 +285,7 @@ concept RepartitionableTo = requires(Tensor&& tensor) { repartition<CodomainSize
 template <class Tensor, MorphismSide Side, BoundaryEnd End, std::size_t Count>
 concept Bendable = requires(Tensor&& tensor) { repartition<Side, End, Count>(std::forward<Tensor>(tensor)); };
 template <class Tensor, BoundaryEnd End>
-concept Traceable = requires(Tensor const& tensor) { trace<End>(tensor); };
+concept Traceable = requires(Tensor const& tensor) { partial_trace<End>(tensor); };
 template <class Left, class Right, std::size_t Count, BoundaryEnd End>
 concept AdjacentContractible =
     requires(Left const& left, Right const& right) { contract_adjacent<Count, End>(left, right); };
@@ -523,7 +523,7 @@ TEST_F(BlockTensorPlanarTest, CutViewsRejectOwningTemporariesAndPreserveConstnes
 TEST_F(BlockTensorPlanarTest, RightTraceSumsTheLastOutputWithTheLastInput)
 {
   auto const t = random_tensor<double>(sym, Codomain{a, b, x}, Domain{c, x}, generator, 5);
-  auto const traced = trace<BoundaryEnd::Right>(t);
+  auto const traced = partial_trace<BoundaryEnd::Right>(t);
   static_assert(std::same_as<typename decltype(traced)::codomain_type, Codomain<BlockSpace, BlockSpace>>);
   static_assert(std::same_as<typename decltype(traced)::domain_type, Domain<BlockSpace>>);
   EXPECT_EQ(traced.codomain(), Codomain(a, b));
@@ -536,7 +536,7 @@ TEST_F(BlockTensorPlanarTest, RightTraceSumsTheLastOutputWithTheLastInput)
 TEST_F(BlockTensorPlanarTest, LeftTraceSumsTheFirstOutputWithTheFirstInput)
 {
   auto const t = random_tensor<std::complex<double>>(sym, Codomain{x, a}, Domain{x, b, c}, generator, 5);
-  auto const traced = trace<BoundaryEnd::Left>(t);
+  auto const traced = partial_trace<BoundaryEnd::Left>(t);
   EXPECT_EQ(traced.codomain(), Codomain{a});
   EXPECT_EQ(traced.domain(), Domain(b, c));
   expect_dense_near(to_dense(traced), dense_trace(to_dense(t), 0, 2));
@@ -546,12 +546,12 @@ TEST_F(BlockTensorPlanarTest, TraceJoinsLegsWithoutADenseAxisAndDualLegs)
 {
   // A LocalSpace leg selects a state and has no dense axis, so each contribution is a whole block.
   auto const local = random_tensor<double>(sym, Codomain{a, s}, Domain{b, s}, generator);
-  expect_dense_near(to_dense(trace<BoundaryEnd::Right>(local)), dense_trace(to_dense(local), 1, 3));
+  expect_dense_near(to_dense(partial_trace<BoundaryEnd::Right>(local)), dense_trace(to_dense(local), 1, 3));
   auto const local_left = random_tensor<double>(sym, Codomain{s, a}, Domain{s, b}, generator);
-  expect_dense_near(to_dense(trace<BoundaryEnd::Left>(local_left)), dense_trace(to_dense(local_left), 0, 2));
+  expect_dense_near(to_dense(partial_trace<BoundaryEnd::Left>(local_left)), dense_trace(to_dense(local_left), 0, 2));
 
   auto const dual_legs = random_tensor<double>(sym, Codomain(a, dual(x)), Domain(b, dual(x)), generator, 4);
-  auto const traced = trace<BoundaryEnd::Right>(dual_legs);
+  auto const traced = partial_trace<BoundaryEnd::Right>(dual_legs);
   EXPECT_EQ(traced.codomain(), Codomain{a});
   expect_dense_near(to_dense(traced), dense_trace(to_dense(dual_legs), 1, 3));
 }
@@ -566,16 +566,16 @@ TEST_F(BlockTensorPlanarTest, RepeatedTracesGiveTheFullTrace)
   });
   ASSERT_NE(expected, 0.0);
 
-  auto const from_right = trace<BoundaryEnd::Right>(trace<BoundaryEnd::Right>(t));
+  auto const from_right = partial_trace<BoundaryEnd::Right>(partial_trace<BoundaryEnd::Right>(t));
   static_assert(std::remove_cvref_t<decltype(from_right)>::order() == 0);
   ASSERT_EQ(from_right.stored_block_count(), 1U);
   EXPECT_NEAR(from_right.block_by_ordinal(0)[], expected, 1e-12);
 
-  auto const from_left = trace<BoundaryEnd::Left>(trace<BoundaryEnd::Left>(t));
+  auto const from_left = partial_trace<BoundaryEnd::Left>(partial_trace<BoundaryEnd::Left>(t));
   ASSERT_EQ(from_left.stored_block_count(), 1U);
   EXPECT_NEAR(from_left.block_by_ordinal(0)[], expected, 1e-12);
 
-  auto const mixed = trace<BoundaryEnd::Left>(trace<BoundaryEnd::Right>(t));
+  auto const mixed = partial_trace<BoundaryEnd::Left>(partial_trace<BoundaryEnd::Right>(t));
   ASSERT_EQ(mixed.stored_block_count(), 1U);
   EXPECT_NEAR(mixed.block_by_ordinal(0)[], expected, 1e-12);
 }
@@ -583,16 +583,16 @@ TEST_F(BlockTensorPlanarTest, RepeatedTracesGiveTheFullTrace)
 TEST_F(BlockTensorPlanarTest, TraceReadsViewsAndCommutesWithTransposeAndAdjoint)
 {
   auto const t = random_tensor<std::complex<double>>(sym, Codomain{a, x}, Domain{b, x}, generator, 4);
-  auto const traced = trace<BoundaryEnd::Right>(t); // (a) <- (b)
+  auto const traced = partial_trace<BoundaryEnd::Right>(t); // (a) <- (b)
 
   // transpose(t) : (x̄, b̄) <- (x̄, ā), whose left trace is the transpose of the right trace of t.
-  auto const of_transpose = trace<BoundaryEnd::Left>(transpose(t));
+  auto const of_transpose = partial_trace<BoundaryEnd::Left>(transpose(t));
   EXPECT_EQ(of_transpose.codomain(), Codomain{dual(b)});
   EXPECT_EQ(of_transpose.domain(), Domain{dual(a)});
   expect_dense_near(to_dense(of_transpose), to_dense(transpose(traced)));
 
   // adjoint(t) : (b, x) <- (a, x), whose blocks are read through a conjugating accessor.
-  auto const of_adjoint = trace<BoundaryEnd::Right>(adjoint(t));
+  auto const of_adjoint = partial_trace<BoundaryEnd::Right>(adjoint(t));
   EXPECT_EQ(of_adjoint.codomain(), Codomain{b});
   EXPECT_EQ(of_adjoint.domain(), Domain{a});
   expect_dense_near(to_dense(of_adjoint), to_dense(adjoint(traced)));
@@ -613,12 +613,12 @@ TEST_F(BlockTensorPlanarTest, TraceIntoCompleteStorageZerosBlocksWithNoContribut
   Source t(sym, Codomain{a, x}, Domain{c, x}, {key});
   fill_random(t, generator);
 
-  auto const traced = trace<BoundaryEnd::Right, PackedCompleteBlockStorage<>>(t);
+  auto const traced = partial_trace<BoundaryEnd::Right, PackedCompleteBlockStorage<>>(t);
   EXPECT_TRUE(traced.has_all_legal_blocks());
   EXPECT_GT(traced.stored_block_count(), 1U);
   expect_dense_near(to_dense(traced), dense_trace(to_dense(t), 1, 3));
 
-  auto const sparse = trace<BoundaryEnd::Right>(t);
+  auto const sparse = partial_trace<BoundaryEnd::Right>(t);
   EXPECT_EQ(sparse.stored_block_count(), 1U);
 }
 
@@ -627,7 +627,7 @@ TEST_F(BlockTensorPlanarTest, TraceRequiresEqualJoinedSpaces)
   BlockSpace relabelled = x;
   relabelled.set_label("other");
   auto const t = random_tensor<double>(sym, Codomain{a, x}, Domain{b, relabelled}, generator);
-  EXPECT_THROW((trace<BoundaryEnd::Right>(t)), std::invalid_argument);
+  EXPECT_THROW((partial_trace<BoundaryEnd::Right>(t)), std::invalid_argument);
 
   using Square =
       BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedSparseBlockStorage<>>;

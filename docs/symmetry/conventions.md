@@ -71,10 +71,10 @@ product.
 
 ## Planar trace
 
-`trace<BoundaryEnd::Right>(t)` joins the last output of `t` to its last input
+`partial_trace<BoundaryEnd::Right>(t)` joins the last output of `t` to its last input
 and sums over them. For `t : (w₁,…,wₙ,x) → (v₁,…,vₘ,x)` the result is
 `(v₁,…,vₘ) ← (w₁,…,wₙ)` with coefficient `Σₓ t[v₁,…,vₘ,x; w₁,…,wₙ,x]`.
-`trace<BoundaryEnd::Left>(t)` joins the first output to the first input in the
+`partial_trace<BoundaryEnd::Left>(t)` joins the first output to the first input in the
 same way. The two joined spaces must be equal. They are neighbours in the
 cyclic order of the legs, so no leg is crossed. Repeating either trace gives
 the full trace of a map from a list of spaces to itself.
