@@ -2,6 +2,10 @@
 
 #include <uni20/core/runtime_precision.hpp>
 #include <uni20/symmetry/block_tensor_concepts.hpp>
+#include <uni20/tensor/output.hpp>
+
+#include <optional>
+#include <stdexcept>
 
 namespace uni20
 {
@@ -41,9 +45,52 @@ template <class S, BlockTensorView... Inputs>
     return native_precision<S>();
 }
 
-template <MutableBlockTensorView Output> void record_block_output_precision(Output& output, Precision p)
+// An owning BlockTensor has no setter for its precision. Operations give it the operation
+// precision through this access.
+struct block_tensor_precision_access
 {
-  if constexpr (requires { output.default_precision(p); }) output.default_precision(p);
+    /// Bring the stored blocks to p and make p the tensor's precision. Values that the operation
+    /// reads are converted; values that it overwrites are discarded. Asynchronous blocks are not
+    /// touched here: the task that writes a block gives it the operation precision in its epoch.
+    template <class TensorType>
+      requires requires(TensorType& tensor, Precision p) {
+        tensor.precision_.default_precision(p);
+        tensor.storage_;
+      }
+    static void declare(TensorType& tensor, Precision p, OutputValues values)
+    {
+      if constexpr (requires {
+                      tensor.storage_.convert_precision(p);
+                      tensor.storage_.reset_precision(p);
+                    })
+      {
+        if (values == OutputValues::Overwritten)
+          tensor.storage_.reset_precision(p);
+        else
+          tensor.storage_.convert_precision(p);
+      }
+      tensor.precision_.default_precision(p);
+    }
+};
+
+// Give an output the operation precision before any block is written, as for a dense output. A
+// view cannot change the precision of its tensor, so a view of a tensor at another precision is
+// rejected.
+template <MutableBlockTensorView Output>
+void declare_block_output_precision(Output& output, Precision p, OutputValues values = OutputValues::Read)
+{
+  if constexpr (has_runtime_precision_v<block_tensor_value_t<Output>>)
+  {
+    if constexpr (requires { block_tensor_precision_access::declare(output, p, values); })
+      block_tensor_precision_access::declare(output, p, values);
+    else if constexpr (requires { output.default_precision_if_set(); })
+    {
+      auto const declared = output.default_precision_if_set();
+      if (declared && *declared != p)
+        throw std::invalid_argument(
+            "BlockTensor: an output view has the precision of its tensor, which differs from the operation precision");
+    }
+  }
 }
 } // namespace detail
 } // namespace uni20

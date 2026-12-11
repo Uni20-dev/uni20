@@ -121,12 +121,16 @@ TEST(TensorPermuteAsyncTest, ReadsPrecisionFromTheParentEpoch)
   scheduler.schedule([](uni20::async::WriteBuffer<mp_matrix> writer, uni20::Precision p,
                         uni20::Precision q) static -> uni20::async::AsyncTask {
     auto& tensor = (co_await writer).emplace(2, 3, p);
-    tensor[1, 2] = uni20::mpreal(11, p);
-    tensor.default_precision(q);
+    // The writer gives the parent another precision, as an operation at precision q would.
+    uni20::prepare_output(tensor, tensor.extents(), q);
+    for (auto& value : tensor.storage())
+      value = uni20::mpreal{0};
+    tensor[1, 2] = uni20::mpreal{11};
     co_return;
   }(parent.write(), p, q));
   auto const& result = alias.get_wait(scheduler);
   EXPECT_EQ(result.default_precision(), q);
-  EXPECT_EQ((result.mdspan()[2, 1].precision()), p);
+  EXPECT_EQ((result.mdspan()[2, 1].precision()), q);
+  EXPECT_EQ((result.mdspan()[2, 1]), uni20::mpreal(11, q));
 }
 #endif

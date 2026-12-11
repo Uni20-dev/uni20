@@ -54,6 +54,8 @@ struct mpc_value
 ///          An exact component combined with an approximate component converts at
 ///          that component's precision. Arithmetic is eager; finite operations
 ///          round to nearest, ties to even. Default construction is exact zero.
+///          An element of a tensor keeps the precision its tensor declares; see
+///          `operator=`.
 class mpcomplex {
   public:
     using value_type = mpreal;
@@ -115,15 +117,66 @@ class mpcomplex {
     /// \brief Copy a valid borrowed MPC value at finite component precision.
     /// \pre value points to an initialized MPC object during this call.
     explicit mpcomplex(mpc_srcptr value, Precision p) : mpcomplex(p) { mpc_set(this->approximate(), value, MPC_RNDNN); }
-    mpcomplex(mpcomplex const&) = default;
+    /// \brief Copy a value. The copy is an ordinary value, also when the source is a tensor element.
+    mpcomplex(mpcomplex const& other) : value_(other.value_) {}
     /// \brief Transfer ownership, leaving the source unset.
+    /// \details The new object is an ordinary value. A source that is a tensor element keeps the
+    ///          precision declared by its tensor.
     mpcomplex(mpcomplex&& other) noexcept : value_(std::move(other.value_)) { other.value_.emplace<std::monostate>(); }
-    mpcomplex& operator=(mpcomplex other) noexcept
+    /// \brief Assign a value.
+    /// \details An ordinary value adopts the source state and precision. A tensor element keeps
+    ///          the precision declared by its tensor: an exact value is rounded into it, to
+    ///          nearest, and a value of that precision is stored. Assigning an unset value
+    ///          leaves the destination unset.
+    /// \throws std::invalid_argument If the destination is a tensor element and the source has
+    ///         another finite precision, or is an approximation while the tensor is exact. The
+    ///         destination is unchanged.
+    mpcomplex& operator=(mpcomplex const& other)
     {
-      this->swap(other);
+      if (declared_ == no_declared_precision)
+      {
+        auto copy = other.value_;
+        value_.swap(copy);
+      }
+      else
+        this->store(other);
       return *this;
     }
-    void swap(mpcomplex& other) noexcept { value_.swap(other.value_); }
+    /// \copydoc operator=(mpcomplex const&)
+    /// \details The source is left unset. A source already at the declared precision hands over
+    ///          its payload.
+    mpcomplex& operator=(mpcomplex&& other)
+    {
+      if (this == &other) return *this;
+      if (declared_ == no_declared_precision || this->has_declared_state(other))
+        value_.swap(other.value_);
+      else
+        this->store(other);
+      other.value_.emplace<std::monostate>();
+      return *this;
+    }
+    /// \brief Exchange two values. A tensor element keeps the precision declared by its tensor.
+    /// \throws std::invalid_argument If a value cannot be stored at the other's declared
+    ///         precision. Neither value changes.
+    void swap(mpcomplex& other)
+    {
+      if (declared_ == no_declared_precision && other.declared_ == no_declared_precision)
+      {
+        value_.swap(other.value_);
+        return;
+      }
+      if (!this->accepts(other) || !other.accepts(*this))
+        throw std::invalid_argument("complex<mpreal>: swap would change the precision of a tensor element");
+      mpcomplex mine(std::move(*this));
+      *this = std::move(other);
+      other = std::move(mine);
+    }
+    /// \brief Precision declared by the tensor that owns this element; empty for an ordinary value.
+    std::optional<Precision> declared_precision() const noexcept
+    {
+      if (declared_ == no_declared_precision) return std::nullopt;
+      return declared_ == 0 ? Precision::exact() : Precision::bits(declared_);
+    }
     /// \brief Whether this object holds exact or approximate numerical components.
     bool initialized() const noexcept { return !std::holds_alternative<std::monostate>(value_); }
     /// \brief Whether both components are exact rationals.
@@ -204,7 +257,52 @@ class mpcomplex {
       (void)this->native_handle();
       return std::get<detail::mpc_value>(value_).value;
     }
+    friend struct detail::element_precision_access;
+    // Bit count declared by the owning tensor, 0 for an exact tensor, or no_declared_precision.
+    static constexpr Precision::bit_count_type no_declared_precision = -1;
+    // Whether v already has the state this element must hold.
+    bool has_declared_state(mpcomplex const& v) const noexcept
+    {
+      if (!v.initialized()) return false;
+      if (v.is_exact()) return declared_ == 0;
+      return mpc_get_prec(std::get<detail::mpc_value>(v.value_).value) == declared_;
+    }
+    // Whether v can be assigned to this object.
+    bool accepts(mpcomplex const& v) const noexcept
+    {
+      if (declared_ == no_declared_precision || !v.initialized() || v.is_exact()) return true;
+      return declared_ != 0 && mpc_get_prec(std::get<detail::mpc_value>(v.value_).value) == declared_;
+    }
+    // Assign to a tensor element. An exact value is rounded once, to nearest, into a finite
+    // declared precision. Every check precedes the first change.
+    void store(mpcomplex const& v)
+    {
+      if (!v.initialized())
+      {
+        value_.emplace<std::monostate>();
+        return;
+      }
+      if (declared_ == 0)
+      {
+        if (!v.is_exact())
+          throw std::invalid_argument("complex<mpreal>: an element of an exact tensor cannot hold an approximation");
+        auto copy = v.value_;
+        value_.swap(copy);
+        return;
+      }
+      if (!v.is_exact() && mpc_get_prec(std::get<detail::mpc_value>(v.value_).value) != declared_)
+        throw std::invalid_argument(
+            "complex<mpreal>: a tensor element keeps the precision of its tensor; convert the value with at(p) first");
+      auto* current = std::get_if<detail::mpc_value>(&value_);
+      if (current == nullptr)
+      {
+        value_.emplace<detail::mpc_value>(Precision::bits(declared_));
+        current = &std::get<detail::mpc_value>(value_);
+      }
+      v.copy_to(current->value);
+    }
     std::variant<std::monostate, detail::exact_complex, detail::mpc_value> value_;
+    Precision::bit_count_type declared_ = no_declared_precision;
 };
 
 namespace detail

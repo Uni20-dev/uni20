@@ -60,12 +60,11 @@ void dispatch_lq(BackendSelector&& selector, LTensor& l, QTensor& q, MatrixTenso
   auto l_descriptor = uni20::mdspec_of(l);
   auto q_descriptor = uni20::mdspec_of(q);
   auto matrix_descriptor = uni20::mdspec_of(matrix_work);
+  uni20::detail::declare_output_precision(l, p, uni20::OutputValues::Overwritten);
+  uni20::detail::declare_output_precision(q, p, uni20::OutputValues::Overwritten);
+  uni20::detail::declare_output_precision(matrix_work, p);
   detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(
       std::forward<BackendSelector>(selector), lq_op{}, p, l_descriptor, q_descriptor, matrix_descriptor);
-
-  uni20::detail::record_output_precision(l, p);
-  uni20::detail::record_output_precision(q, p);
-  uni20::detail::record_output_precision(matrix_work, p);
 }
 } // namespace detail
 

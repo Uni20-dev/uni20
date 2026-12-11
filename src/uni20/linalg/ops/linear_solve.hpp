@@ -57,9 +57,11 @@ inline void require_solve_success(SolveInfo const& info)
 } // namespace detail
 
 /// \brief Solve in place at an explicit operation precision, independent of workspace defaults.
-/// \details The backend converts values at p. A successful nonempty solve records
-///          p on owning workspaces; views and empty no-ops preserve existing defaults.
+/// \details Owning workspaces of runtime-precision scalars are converted to p before the
+///          backend runs, and remain at p whatever the outcome. A workspace that is a view must
+///          already have precision p, because a view cannot change the precision of its tensor.
 ///          For fixed scalar types, p must exactly match their native precision.
+/// \throws std::invalid_argument If a workspace is a view of a tensor at another precision.
 template <KernelBackendSelector BackendSelector, class A, class B>
   requires detail::CompatibleLinearSolveTensors<A, B>
 [[nodiscard]] SolveInfo solve_inplace_with_info(BackendSelector&& selector, A&& a, B&& b, Precision p,
@@ -72,13 +74,10 @@ template <KernelBackendSelector BackendSelector, class A, class B>
   auto ad = mdspec_of(a);
   auto bd = mdspec_of(b);
   SolveInfo info;
+  uni20::detail::declare_output_precision(a, p);
+  uni20::detail::declare_output_precision(b, p);
   detail::dispatch_at_precision<tensor_element_t<A>>(std::forward<BackendSelector>(selector), linear_solve_op{}, p, ad,
                                                      bd, info, options);
-  if (info.succeeded() && a.extent(0) != 0 && b.extent(1) != 0)
-  {
-    uni20::detail::record_output_precision(a, p);
-    uni20::detail::record_output_precision(b, p);
-  }
   return info;
 }
 
@@ -167,7 +166,6 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Coef
   auto coefficient_work = uni20::make_tensor<uni20::ColumnMajor>(coefficients);
   auto solution = uni20::make_tensor<uni20::ColumnMajor>(right_hand_sides);
   solve_inplace(std::forward<BackendSelector>(selector), coefficient_work, solution, p);
-  uni20::detail::record_output_precision(solution, p);
   return solution;
 }
 

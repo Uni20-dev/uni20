@@ -280,25 +280,36 @@ TEST(TensorPermuteTest, PrecisionBindingSurvivesIntermediateViewsAndTracksOwner)
     tensor[1, 2] = S(7, p);
     auto view = uni20::permute<1, 0>(tensor);
     auto nested = uni20::permute<1, 0>(uni20::permute<1, 0>(tensor));
-    tensor.default_precision(q);
+    // An operation that prepares the owner as its output at another precision changes it; its
+    // views follow, and the values it held are discarded.
+    uni20::prepare_output(tensor, tensor.extents(), q);
     EXPECT_EQ(view.default_precision(), q);
     EXPECT_EQ(nested.default_precision(), q);
-    EXPECT_EQ((view[2, 1].precision()), p);
+    EXPECT_FALSE((view[2, 1].initialized()));
+    for (auto& value : tensor.storage())
+      value = S(7);
+    EXPECT_EQ((view[2, 1].precision()), q);
     auto copy = uni20::make_tensor(view);
     EXPECT_EQ(copy.default_precision(), q);
-    EXPECT_EQ((copy[2, 1]), S(7, p));
-    tensor.default_precision(p);
+    EXPECT_EQ((copy[2, 1]), S(7, q));
+    uni20::prepare_output(tensor, tensor.extents(), p);
     EXPECT_EQ(view.default_precision(), p);
     EXPECT_EQ(copy.default_precision(), q);
+    // A view writes into the owner's elements, which keep the owner's precision.
+    for (auto& value : tensor.storage())
+      value = S(1);
+    view[2, 1] = S(9);
+    EXPECT_EQ((tensor[1, 2].precision()), p);
+    EXPECT_THROW((view[2, 1] = S(9, q)), std::invalid_argument);
     uni20::DenseMatrix<S> empty(0, 3, p);
     auto empty_view = uni20::permute<1, 0>(empty);
-    empty.default_precision(q);
+    uni20::prepare_output(empty, empty.extents(), q);
     EXPECT_EQ(empty_view.default_precision(), q);
     uni20::DenseMatrix<S> unset;
     auto unset_view = uni20::permute<1, 0>(unset);
     EXPECT_FALSE(unset_view.default_precision_if_set());
     EXPECT_THROW(static_cast<void>(unset_view.default_precision()), std::logic_error);
-    unset.default_precision(uni20::Precision::exact());
+    uni20::prepare_output(unset, unset.extents(), uni20::Precision::exact());
     EXPECT_EQ(unset_view.default_precision(), uni20::Precision::exact());
   };
   check.template operator()<uni20::mpreal>();

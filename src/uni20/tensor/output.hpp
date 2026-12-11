@@ -11,9 +11,11 @@
 #include <uni20/common/trace.hpp>
 #include <uni20/core/runtime_precision.hpp>
 #include <uni20/tensor/concepts.hpp>
+#include <uni20/tensor/precision_access.hpp>
 
 #include <concepts>
 #include <cstddef>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
@@ -221,27 +223,61 @@ Output& prepare_output(async::shared_storage<Output>& storage, RequiredExtents c
     return storage.emplace(placement, converted);
 }
 
+/// \brief What an operation does with the values that an output already holds.
+enum class OutputValues
+{
+  Read,       ///< The operation reads them, as an accumulation or an in-place operation does.
+  Overwritten ///< The operation assigns every element it produces and reads none.
+};
+
 namespace detail
 {
-// Only outputs with independent writable defaults record operation precision.
-// Structural views preserve their parent's metadata; no elements are converted.
-template <MutableTensorView Output> void record_output_precision(Output& output, Precision p)
+// Give an output the operation precision before anything is written to it. An owning output is
+// brought to that precision: values that the operation reads are converted, like any other input,
+// and values that it overwrites are discarded, so that their elements become unset. If a value
+// that is read cannot be represented at the operation precision, the output is left as it was:
+// the backend rounds its inputs itself and reports that failure before it writes. A structural
+// view cannot change the precision of its tensor, so a view of a tensor at another precision is
+// rejected. An owning output that was built without a precision takes the operation precision in
+// the same way; a view of such a tensor writes ordinary values and needs nothing.
+template <MutableTensorView Output>
+void declare_output_precision(Output& output, Precision p, OutputValues values = OutputValues::Read)
 {
-  require_precision<tensor_element_t<Output>>(p);
-  if constexpr (requires { output.default_precision(p); }) output.default_precision(p);
+  using scalar_type = tensor_element_t<Output>;
+  require_precision<scalar_type>(p);
+  if constexpr (has_runtime_precision_v<scalar_type>)
+  {
+    if constexpr (requires { tensor_precision_access::convert(output, p); })
+    {
+      if (values == OutputValues::Overwritten)
+        tensor_precision_access::reset(output, p);
+      else
+        (void)tensor_precision_access::try_convert(output, p);
+    }
+    else if constexpr (requires { output.default_precision_if_set(); })
+    {
+      auto const declared = output.default_precision_if_set();
+      if (declared && *declared != p)
+        throw std::invalid_argument(
+            "tensor: an output view has the precision of its tensor, which differs from the operation precision");
+    }
+  }
 }
 } // namespace detail
 
-/// \brief Prepare an output at compatible precision, recording runtime defaults on owning outputs.
-/// \details Existing elements are not converted. The operation must assign every
-///          output element it promises to produce, including when storage is reused.
-///          Parent-backed views retain the parent's default; writing through a view
-///          does not change that metadata for the rest of the parent tensor.
+/// \brief Prepare an output with the required shape and the operation precision.
+/// \details The shape is prepared first, as for `prepare_output(output, required)`. An owning
+///          output of runtime-precision scalars is then given precision \p p. Values it holds at
+///          another precision are discarded, so its elements are unset; the operation must assign
+///          every element it promises to produce.
+/// \throws std::invalid_argument If the output is a structural view of a tensor whose precision
+///         differs from \p p; a view cannot change the precision of its tensor. Nothing is written.
 template <MutableTensorView Output, TensorExtentsLike RequiredExtents>
 Output& prepare_output(Output& output, RequiredExtents const& required, Precision p)
 {
-  detail::record_output_precision(output, p);
-  return prepare_output(output, required);
+  prepare_output(output, required);
+  detail::declare_output_precision(output, p, OutputValues::Overwritten);
+  return output;
 }
 
 /// \brief Construct or resize a deferred output at an explicit working precision.

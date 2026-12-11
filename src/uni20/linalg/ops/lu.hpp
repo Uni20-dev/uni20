@@ -142,13 +142,11 @@ auto lu_factor_impl(Backend&& backend, A const& a, LuOptions<make_real_t<tensor_
   if (options.retain_norms) norms.emplace();
   auto descriptor = mdspec_of(work);
   auto pv = LuPivots<Storage>::descriptor(pivots);
+  uni20::detail::declare_output_precision(work, p);
   dispatch_at_precision<S>(std::forward<Backend>(backend), lu_factor_op{}, p, descriptor, pv, norms ? &*norms : nullptr,
                            result.info, pivot_options);
   if (result.info.succeeded())
-  {
-    uni20::detail::record_output_precision(work, p);
     result.factor = LuFactorAccess::make(std::move(work), std::move(pivots), std::move(norms));
-  }
   return result;
 }
 inline void require_lu_success(SolveInfo const& info)
@@ -222,8 +220,8 @@ template <KernelBackendSelector Backend, RealOrComplex S, class Storage, Mutable
   SolveInfo info;
   auto p = factor.precision();
   auto pv = detail::LuFactorAccess::pivots(factor);
+  uni20::detail::declare_output_precision(b, p);
   detail::dispatch_at_precision<S>(std::forward<Backend>(backend), op, p, ad, pv, bd, info);
-  if (info.succeeded() && factor.order() != 0 && b.extent(1) != 0) uni20::detail::record_output_precision(b, p);
   return info;
 }
 
@@ -266,7 +264,6 @@ template <KernelBackendSelector Backend, RealOrComplex S, class Storage, RankedT
 {
   auto result = uni20::make_tensor<ColumnMajor>(b);
   lu_solve_inplace(std::forward<Backend>(backend), factor, result);
-  uni20::detail::record_output_precision(result, factor.precision());
   return result;
 }
 

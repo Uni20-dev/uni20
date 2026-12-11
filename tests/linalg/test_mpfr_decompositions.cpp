@@ -277,7 +277,7 @@ TYPED_TEST(MpfrDecomposition, AsyncSelectsPrecisionAfterPublication)
   check_precision(ce.eigenvalues.get_wait(), p);
 }
 
-TYPED_TEST(MpfrDecomposition, ViewsKeepParentDefaultsAndProviderContextIsRestored)
+TYPED_TEST(MpfrDecomposition, ViewOutputsNeedTheOperationPrecisionAndProviderContextIsRestored)
 {
   using S = TypeParam;
   auto p = Precision::bits(192), old = Precision::bits(80);
@@ -292,7 +292,14 @@ TYPED_TEST(MpfrDecomposition, ViewsKeepParentDefaultsAndProviderContextIsRestore
         sum += q[i, k] * r[k, j];
       EXPECT_LT(math::abs(sum - uni20::conj(a[i, j])), math::ldexp(mpreal(1, p), -180));
     }
-  DenseMatrix<S> q_owner(3, 2, old), r_owner(2, 2, old);
+  // A view cannot change the precision of its tensor, so view outputs of tensors at another
+  // precision are rejected before anything is written.
+  DenseMatrix<S> low_q(3, 2, old), low_r(2, 2, old);
+  auto low_q_view = reshape_view(low_q, 3, 2), low_r_view = reshape_view(low_r, 2, 2);
+  EXPECT_THROW(qr_factorization(low_q_view, low_r_view, a, p), std::invalid_argument);
+  EXPECT_EQ(precision_of(low_q), old);
+  EXPECT_EQ((low_q[0, 0]), S(0, old));
+  DenseMatrix<S> q_owner(3, 2, p), r_owner(2, 2, p);
   auto q_view = reshape_view(q_owner, 3, 2), r_view = reshape_view(r_owner, 2, 2);
   auto before_precision = mpfr_get_default_prec();
   auto before_rounding = mpfr_get_default_rounding_mode();
@@ -309,8 +316,8 @@ TYPED_TEST(MpfrDecomposition, ViewsKeepParentDefaultsAndProviderContextIsRestore
   mpfr_set_default_prec(73);
   mpfr_set_default_rounding_mode(MPFR_RNDD);
   qr_factorization(q_view, r_view, a, p);
-  EXPECT_EQ(precision_of(q_owner), old);
-  EXPECT_EQ(precision_of(r_owner), old);
+  EXPECT_EQ(precision_of(q_owner), p);
+  EXPECT_EQ(precision_of(r_owner), p);
   EXPECT_EQ((q_owner[0, 0].precision()), p);
   (void)lq(a, p);
   (void)svd(a, p);

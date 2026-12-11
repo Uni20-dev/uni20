@@ -528,8 +528,8 @@ async::AsyncTask co_zero_pairwise_block(async::WriteBuffer<Block> output, Precis
   auto awaited = co_await async::all(output_storage);
   auto& storage = std::get<0>(awaited);
   if (!storage.constructed()) throw async::buffer_write_uninitialized{};
+  declare_output_precision(*storage, p, OutputValues::Overwritten);
   uni20::fill(*storage, scalar_at_precision<tensor_element_t<Block>>(0, p));
-  record_output_precision(*storage, p);
   co_return;
 }
 
@@ -614,11 +614,11 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
       BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type, selected_output_storage>;
   auto result = detail::make_pairwise_contraction_result<result_type>(left, left.symmetry(), std::move(result_codomain),
                                                                       std::move(result_domain), std::move(result_keys));
+  detail::declare_block_output_precision(result, p, OutputValues::Overwritten);
   auto bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, result, worklist);
   if constexpr (CompleteBlockStorage<selected_output_storage>)
     detail::zero_unbound_pairwise_output_blocks(result, bindings, p);
   detail::execute_local_pairwise_contraction<traits>(result, left, right, std::move(bindings), p);
-  detail::record_block_output_precision(result, p);
   return result;
 }
 
@@ -646,11 +646,11 @@ void contract_adjacent(OutputTensor& output, LeftTensor const& left, RightTensor
   auto const worklist = detail::make_pairwise_contraction_worklist<traits>(left, right);
   auto const result_keys = detail::pairwise_contraction_result_keys<traits>(worklist);
   detail::validate_fixed_pairwise_contraction_output<traits>(output, left, right, result_keys);
+  detail::declare_block_output_precision(output, p, OutputValues::Overwritten);
 
   auto bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, output, worklist);
   detail::zero_unbound_pairwise_output_blocks(output, bindings, p);
   detail::execute_local_pairwise_contraction<traits>(output, left, right, std::move(bindings), p);
-  detail::record_block_output_precision(output, p);
 }
 
 /// \brief Contract one adjacent BlockTensor factor pair into an owning result.
@@ -758,6 +758,7 @@ auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Pr
       BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type, selected_output_storage>;
   result_type result(uninitialized, left.symmetry(), std::move(result_codomain), std::move(result_domain),
                      std::move(result_keys));
+  detail::declare_block_output_precision(result, p, OutputValues::Overwritten);
   auto const bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, result, worklist);
 
   for (auto const& binding : bindings)
@@ -774,7 +775,6 @@ auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Pr
       linalg::add_product(selected_output_storage::backend_selector(), output_block, left_block, right_block, p);
     }
   }
-  detail::record_block_output_precision(result, p);
   return result;
 }
 
@@ -803,6 +803,7 @@ void contract(OutputTensor& output, LeftTensor const& left, RightTensor const& r
   auto const worklist = detail::make_pairwise_contraction_worklist<traits>(left, right);
   auto const result_keys = detail::pairwise_contraction_result_keys<traits>(worklist);
   detail::validate_fixed_pairwise_contraction_output<traits>(output, left, right, result_keys);
+  detail::declare_block_output_precision(output, p, OutputValues::Overwritten);
 
   auto const bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, output, worklist);
   detail::zero_unbound_pairwise_output_blocks(output, bindings, p);
@@ -821,7 +822,6 @@ void contract(OutputTensor& output, LeftTensor const& left, RightTensor const& r
       linalg::add_product(storage_policy::backend_selector(), output_block, left_block, right_block, p);
     }
   }
-  detail::record_block_output_precision(output, p);
 }
 
 /// \brief Compose two maps, applying the right operand first.
@@ -1015,12 +1015,12 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
   auto result = detail::make_pairwise_contraction_result<result_type>(
       left, left.symmetry(), detail::make_other_hand_codomain<ContractedCount>(left, right),
       detail::make_other_hand_domain<ContractedCount>(left, right), std::move(result_keys));
+  detail::declare_block_output_precision(result, p, OutputValues::Overwritten);
   auto result_cut = detail::make_cut_view<other_hand::result_cut_codomain_size, other_hand::result_cut_start>(result);
   auto bindings = detail::bind_pairwise_contraction_worklist<pairing_traits>(left_cut, right_cut, result_cut, worklist);
   if constexpr (CompleteBlockStorage<selected_output_storage>)
     detail::zero_unbound_pairwise_output_blocks(result_cut, bindings, p);
   detail::execute_local_pairwise_contraction<pairing_traits>(result_cut, left_cut, right_cut, std::move(bindings), p);
-  detail::record_block_output_precision(result, p);
   return result;
 }
 

@@ -136,15 +136,22 @@ TYPED_TEST(MpfrContraction, ExplicitPrecisionOverridesDefaultsAndRoundsInputs)
   linalg::contract(out, S{1}, a, b, matrix_axes, S{0}, p);
   EXPECT_EQ((out[0, 0]), (a[0, 0]));
   EXPECT_EQ(out.default_precision(), p);
-  b.default_precision(p);
-  out.default_precision(q);
-  EXPECT_THROW(linalg::contract(out, S{1}, a, b, matrix_axes, S{1}), std::invalid_argument);
+  // An accumulating output is an input too, so without a request its precision must agree.
+  auto const b_at_p = at_precision(b, p);
+  DenseMatrix<S> low(1, 1, q);
+  EXPECT_THROW(linalg::contract(low, S{1}, a, b_at_p, matrix_axes, S{1}), std::invalid_argument);
+  // A view cannot change the precision of its tensor, so a view of `out`, now at p, is not an
+  // output for an operation at q. Nothing is written.
+  auto av = reshape_view(a, 1, 1), bv = reshape_view(b, 1, 1), ov = reshape_view(out, 1, 1);
+  EXPECT_THROW(linalg::contract(ov, S{1}, av, bv, matrix_axes, S{0}, q), std::invalid_argument);
+  EXPECT_EQ((out[0, 0]), (a[0, 0]));
+  EXPECT_EQ(out.default_precision(), p);
   // A low explicit operation precision must round inputs, rather than computing
   // with their stored precision and merely relabeling the result.
-  auto av = reshape_view(a, 1, 1), bv = reshape_view(b, 1, 1), ov = reshape_view(out, 1, 1);
-  linalg::contract(ov, S{1}, av, bv, matrix_axes, S{0}, q);
-  EXPECT_EQ((out[0, 0]), S{1});
-  EXPECT_EQ((out[0, 0].precision()), q);
+  auto lv = reshape_view(low, 1, 1);
+  linalg::contract(lv, S{1}, av, bv, matrix_axes, S{0}, q);
+  EXPECT_EQ((low[0, 0]), S{1});
+  EXPECT_EQ((low[0, 0].precision()), q);
   EXPECT_EQ(a.default_precision(), p);
   EXPECT_NE((a[0, 0]), S{1});
   EXPECT_EQ(counts.blas, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
@@ -157,7 +164,7 @@ TYPED_TEST(MpfrContraction, LoopedGemmForwardsPrecisionAndBetaToEverySlice)
   auto const p = C::precision();
   using Strided = StridedTensor<S, 3>;
   Strided a(uninitialized, typename Strided::extents_type{2, 2, 3}, std::array<index_type, 3>{10, 3, 1});
-  a.default_precision(p);
+  prepare_output(a, a.extents(), p); // Gives the unset tensor its precision.
   RowMajorTensor<S, 2> b(3, 2, p);
   RowMajorTensor<S, 3> out(2, 2, 2, p);
   for (index_type i = 0; i < 2; ++i)
