@@ -100,8 +100,9 @@ consteval auto kernel_accepts_types(CpuReferenceBackend, gemm_op const&, C&, S c
 }
 
 /// \brief Execute exact-mode GEMM with ordinary scalar arithmetic, declining finite precision without mutation.
-/// \details Exact participating elements and coefficients yield exact results. Construction defaults
-///          are best-effort metadata; this path does not scan or reclassify stored approximations.
+/// \details Exact participating elements and coefficients yield exact results. A tensor built
+///          without a precision can hold approximations; this path does not scan for them or
+///          reclassify them.
 template <class C, class S, class A, class B>
 KernelAttempt try_kernel(CpuReferenceBackend, gemm_op const&, C& c, S const& alpha, A& a, B& b, S const& beta,
                          Precision p)

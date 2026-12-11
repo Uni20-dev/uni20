@@ -38,7 +38,10 @@ kernels operate on resolved mdspans.
 - `concepts.hpp`: tensor views and their immediate, mutable, owning, strided,
   and rank-constrained refinements.
 - `precision_source.hpp`: borrowed live defaults for descriptor and block views.
-- `output.hpp`: fixed-output validation and resizable-output shape preparation.
+- `output.hpp`: fixed-output validation, resizable-output shape preparation, and giving an
+  output the operation precision before an operation writes.
+- `precision_access.hpp`: internal access through which operations and `at_precision`
+  change the precision of an owning tensor, which has no public setter.
 - `reshape.hpp`: explicit no-copy, in-place, and owning reshape operations.
 - `permute.hpp`: borrowed strided axis permutations that return
   `MdspecTensorView`; prefer `Tensor(view)` for an owning permutation.

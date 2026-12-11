@@ -277,7 +277,7 @@ TYPED_TEST(MpfrDecomposition, AsyncSelectsPrecisionAfterPublication)
   check_precision(ce.eigenvalues.get_wait(), p);
 }
 
-TYPED_TEST(MpfrDecomposition, ViewsKeepParentDefaultsAndProviderContextIsRestored)
+TYPED_TEST(MpfrDecomposition, ViewOutputsNeedTheOperationPrecisionAndProviderContextIsRestored)
 {
   using S = TypeParam;
   auto p = Precision::bits(192), old = Precision::bits(80);
@@ -292,7 +292,14 @@ TYPED_TEST(MpfrDecomposition, ViewsKeepParentDefaultsAndProviderContextIsRestore
         sum += q[i, k] * r[k, j];
       EXPECT_LT(math::abs(sum - uni20::conj(a[i, j])), math::ldexp(mpreal(1, p), -180));
     }
-  DenseMatrix<S> q_owner(3, 2, old), r_owner(2, 2, old);
+  // A view cannot change the precision of its tensor, so view outputs of tensors at another
+  // precision are rejected before anything is written.
+  DenseMatrix<S> low_q(3, 2, old), low_r(2, 2, old);
+  auto low_q_view = reshape_view(low_q, 3, 2), low_r_view = reshape_view(low_r, 2, 2);
+  EXPECT_THROW(qr_factorization(low_q_view, low_r_view, a, p), std::invalid_argument);
+  EXPECT_EQ(precision_of(low_q), old);
+  EXPECT_EQ((low_q[0, 0]), S(0, old));
+  DenseMatrix<S> q_owner(3, 2, p), r_owner(2, 2, p);
   auto q_view = reshape_view(q_owner, 3, 2), r_view = reshape_view(r_owner, 2, 2);
   auto before_precision = mpfr_get_default_prec();
   auto before_rounding = mpfr_get_default_rounding_mode();
@@ -309,8 +316,8 @@ TYPED_TEST(MpfrDecomposition, ViewsKeepParentDefaultsAndProviderContextIsRestore
   mpfr_set_default_prec(73);
   mpfr_set_default_rounding_mode(MPFR_RNDD);
   qr_factorization(q_view, r_view, a, p);
-  EXPECT_EQ(precision_of(q_owner), old);
-  EXPECT_EQ(precision_of(r_owner), old);
+  EXPECT_EQ(precision_of(q_owner), p);
+  EXPECT_EQ(precision_of(r_owner), p);
   EXPECT_EQ((q_owner[0, 0].precision()), p);
   (void)lq(a, p);
   (void)svd(a, p);
@@ -322,6 +329,132 @@ TYPED_TEST(MpfrDecomposition, ViewsKeepParentDefaultsAndProviderContextIsRestore
   EXPECT_EQ(precision_of(w), p);
   EXPECT_EQ(mpfr_get_default_prec(), 73);
   EXPECT_EQ(mpfr_get_default_rounding_mode(), MPFR_RNDD);
+}
+
+// Two results of one decomposition hold the same values, at precision p. The factors may be
+// tensors or asynchronous tensors.
+template <class Result> void expect_same_result(Result const& result, Result const& expected, Precision p)
+{
+  auto const same = [&](auto const& x, auto const& y) {
+    auto const& actual = [&]() -> decltype(auto) {
+      if constexpr (requires { x.get_wait(); })
+        return x.get_wait();
+      else
+        return (x);
+    }();
+    auto const& wanted = [&]() -> decltype(auto) {
+      if constexpr (requires { y.get_wait(); })
+        return y.get_wait();
+      else
+        return (y);
+    }();
+    check_precision(actual, p);
+    ASSERT_EQ(actual.storage().size(), wanted.storage().size());
+    auto next = wanted.storage().begin();
+    for (auto const& value : actual.storage())
+      EXPECT_EQ(value, *next++);
+  };
+  if constexpr (requires { result.r; })
+  {
+    same(result.q, expected.q);
+    same(result.r, expected.r);
+  }
+  else if constexpr (requires { result.l; })
+  {
+    same(result.l, expected.l);
+    same(result.q, expected.q);
+  }
+  else if constexpr (requires { result.eigenvalues; })
+  {
+    same(result.eigenvalues, expected.eigenvalues);
+    same(result.eigenvectors, expected.eigenvectors);
+  }
+  else if constexpr (requires { result.singular_values; })
+  {
+    same(result.singular_values, expected.singular_values);
+    if constexpr (requires { result.left_singular_vectors; })
+      same(result.left_singular_vectors, expected.left_singular_vectors);
+    if constexpr (requires { result.right_singular_vectors_adjoint; })
+      same(result.right_singular_vectors_adjoint, expected.right_singular_vectors_adjoint);
+  }
+  else
+    same(result, expected);
+}
+
+// An explicit precision is an override. It need not be the precision of the input, in either
+// direction, and each call gives what the same call gives for the input converted first. The
+// input of a preserving call keeps its precision.
+TYPED_TEST(MpfrDecomposition, AnExplicitPrecisionOverridesTheInputPrecision)
+{
+  using S = TypeParam;
+  using Matrix = DenseMatrix<S>;
+  async::TbbScheduler scheduler{4};
+  async::ScopedScheduler scope(&scheduler);
+  auto const symmetric = [](Precision precision) {
+    Matrix h(2, 2, precision);
+    h[0, 0] = S(2, precision);
+    h[1, 1] = S(1, precision) / S(3, precision);
+    h[0, 1] = h[1, 0] = S(1, precision) / S(7, precision);
+    return h;
+  };
+  auto const thirds = [](Precision precision) {
+    auto a = sample<S>(precision);
+    for (auto& value : a.storage())
+      value /= S(3, precision); // Not representable, so a conversion rounds.
+    return a;
+  };
+  SvdTruncationPolicy<mpreal> policy{.maximum_retained_extent = 1};
+
+  for (auto [from, to] :
+       {std::pair{Precision::bits(256), Precision::bits(128)}, std::pair{Precision::bits(128), Precision::bits(256)}})
+  {
+    SCOPED_TRACE(from.bit_count());
+    auto const a = thirds(from);
+    auto const h = symmetric(from);
+    auto const a_to = at_precision(a, to);
+    auto const h_to = at_precision(h, to);
+
+    // Preserving calls.
+    expect_same_result(qr(a, to), qr(a_to), to);
+    expect_same_result(lq(a, to), lq(a_to), to);
+    expect_same_result(svd(a, to), svd(a_to), to);
+    expect_same_result(singular_values(a, to), singular_values(a_to), to);
+    expect_same_result(svd_left(a, to), svd_left(a_to), to);
+    expect_same_result(svd_right(a, to), svd_right(a_to), to);
+    expect_same_result(eigh(h, to), eigh(h_to), to);
+    expect_same_result(truncated_svd(a, to, policy), truncated_svd(a_to, policy), to);
+    check_precision(a, from);
+    check_precision(h, from);
+
+    // Consuming calls, where the input is the workspace.
+    expect_same_result(qr(thirds(from), to), qr(at_precision(a, to)), to);
+    expect_same_result(lq(thirds(from), to), lq(at_precision(a, to)), to);
+    expect_same_result(svd(thirds(from), to), svd(at_precision(a, to)), to);
+    expect_same_result(singular_values(thirds(from), to), singular_values(at_precision(a, to)), to);
+    expect_same_result(svd_left(thirds(from), to), svd_left(at_precision(a, to)), to);
+    expect_same_result(svd_right(thirds(from), to), svd_right(at_precision(a, to)), to);
+    expect_same_result(eigh(symmetric(from), to), eigh(at_precision(h, to)), to);
+
+    // Consuming calls, where the input cannot serve as the workspace.
+    expect_same_result(qr(make_tensor<RowMajor>(a), to), qr(make_tensor<RowMajor>(a_to)), to);
+    expect_same_result(lq(make_tensor<RowMajor>(a), to), lq(make_tensor<RowMajor>(a_to)), to);
+    expect_same_result(svd(make_tensor<RowMajor>(a), to), svd(make_tensor<RowMajor>(a_to)), to);
+    expect_same_result(eigh(make_tensor<RowMajor>(h), to), eigh(make_tensor<RowMajor>(h_to)), to);
+
+    // Asynchronous calls, preserving and consuming.
+    async::Async<Matrix> input(thirds(from)), input_to(at_precision(a, to));
+    async::Async<Matrix> hermitian(symmetric(from)), hermitian_to(at_precision(h, to));
+    expect_same_result(qr(input, to), qr(input_to), to);
+    expect_same_result(lq(input, to), lq(input_to), to);
+    expect_same_result(svd(input, to), svd(input_to), to);
+    expect_same_result(eigh(hermitian, to), eigh(hermitian_to), to);
+    check_precision(input.get_wait(), from);
+    expect_same_result(qr(async::Async<Matrix>(thirds(from)), to), qr(async::Async<Matrix>(at_precision(a, to))), to);
+    expect_same_result(lq(async::Async<Matrix>(thirds(from)), to), lq(async::Async<Matrix>(at_precision(a, to))), to);
+    expect_same_result(svd(async::Async<Matrix>(thirds(from)), to), svd(async::Async<Matrix>(at_precision(a, to))), to);
+    expect_same_result(eigh(async::Async<Matrix>(symmetric(from)), to), eigh(async::Async<Matrix>(at_precision(h, to))),
+                       to);
+  }
 }
 
 TYPED_TEST(MpfrDecomposition, TruncationRetainsPrecisionAndReportsDiscardedWeight)

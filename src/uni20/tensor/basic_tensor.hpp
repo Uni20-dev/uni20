@@ -15,6 +15,7 @@
 #include <uni20/mdspan/mdspec.hpp>
 #include <uni20/storage/host_storage.hpp>
 #include <uni20/tensor/copy_into.hpp>
+#include <uni20/tensor/precision_access.hpp>
 
 #include <array>
 #include <concepts>
@@ -273,7 +274,7 @@ class Tensor {
     {
 #if UNI20_HAS_MPREAL
       if constexpr (has_runtime_precision_v<value_type> && requires { input.default_precision_if_set(); })
-        if (auto p = input.default_precision_if_set()) data_.default_precision(*p);
+        if (auto p = input.default_precision_if_set()) data_.convert_precision(*p);
 #endif
       copy(*this, input);
     }
@@ -340,7 +341,12 @@ class Tensor {
     {}
 
 #if UNI20_HAS_MPREAL
-    /// \brief Default working precision; individual elements may use other precisions.
+    /// \brief Precision of every element of this tensor.
+    /// \details Elements keep it on assignment: an exact value is rounded into it, and a value
+    ///          of another finite precision is rejected. `at_precision(tensor, p)` converts to
+    ///          another precision; there is no setter.
+    /// \throws std::logic_error If the tensor was built without a precision. Its elements are
+    ///         then ordinary values.
     Precision default_precision() const
       requires has_runtime_precision_v<value_type>
     {
@@ -350,12 +356,6 @@ class Tensor {
       requires has_runtime_precision_v<value_type>
     {
       return data_.default_precision_if_set();
-    }
-    /// \brief Change future initialization precision without converting stored values.
-    void default_precision(Precision p)
-      requires has_runtime_precision_v<value_type>
-    {
-      data_.default_precision(p);
     }
 #endif
 
@@ -1051,6 +1051,7 @@ class Tensor {
     }
 
     [[no_unique_address]] mapping_type mapping_{};
+    friend struct detail::tensor_precision_access;
     storage_type data_;
     [[no_unique_address]] accessor_factory_type accessor_factory_{};
 };

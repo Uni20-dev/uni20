@@ -12,7 +12,9 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace uni20
 {
@@ -22,6 +24,8 @@ namespace uni20
 ///          Other element types are value-constructed and destroyed normally.
 ///          Copying preserves every stored object representation, and resizing
 ///          preserves the common prefix just like `std::vector::resize`.
+///          A buffer of runtime-precision scalars built with a precision declares
+///          it on every element, so each element keeps it on assignment.
 /// \tparam ElementType Element type held in pageable host memory.
 template <typename ElementType> class HostBuffer {
   public:
@@ -56,16 +60,20 @@ template <typename ElementType> class HostBuffer {
     }
 
 #if UNI20_HAS_MPREAL
-    /// \brief Allocate elements with a default working precision for initialization and growth.
+    /// \brief Allocate elements that all have the declared precision.
+    /// \details Every element keeps that precision on assignment, also while it is unset.
     HostBuffer(size_type size, StorageInitialization initialization, Precision precision)
       requires has_runtime_precision_v<value_type>
         : HostBuffer(size, StorageInitialization::Uninitialized)
     {
       precision_.value = precision;
+      this->declare_elements(data_, size_);
       this->initialize_elements(data_, size_, initialization);
     }
 
-    /// \brief Working precision used for future initialization, independent of element precisions.
+    /// \brief Precision of every element.
+    /// \throws std::logic_error If the buffer was built without a precision; its elements are then
+    ///         ordinary values that adopt on assignment.
     Precision default_precision() const
       requires has_runtime_precision_v<value_type>
     {
@@ -76,11 +84,36 @@ template <typename ElementType> class HostBuffer {
     {
       return precision_.value;
     }
-    /// \brief Change the default without converting existing elements.
-    void default_precision(Precision precision)
+    /// \brief Declare the precision of every element and convert the values already held.
+    /// \details This is an explicit conversion by the owner. Unset elements stay unset. A value
+    ///          that overflows on rounding becomes an infinity, as for a scalar conversion.
+    /// \throws std::invalid_argument If an approximate element would be declared exact; nothing changes.
+    void convert_precision(Precision precision)
       requires has_runtime_precision_v<value_type>
     {
+      (void)this->convert_elements(precision, false);
+    }
+    /// \brief Convert as `convert_precision` does, unless a finite value would not stay finite.
+    /// \details For the workspace of an in-place operation, which must be left as it was when its
+    ///          values cannot be represented at the operation precision.
+    /// \return Whether the buffer now has the precision. If not, nothing has changed.
+    /// \throws std::invalid_argument If an approximate element would be declared exact; nothing changes.
+    [[nodiscard]] bool try_convert_precision(Precision precision)
+      requires has_runtime_precision_v<value_type>
+    {
+      return this->convert_elements(precision, true);
+    }
+    /// \brief Declare the precision of every element, discarding values held at another precision.
+    /// \details For an output that an operation overwrites completely. A buffer that already has
+    ///          this precision is left as it is. Otherwise every element becomes unset.
+    void reset_precision(Precision precision)
+      requires has_runtime_precision_v<value_type>
+    {
+      if (precision_.value && *precision_.value == precision) return;
+      for (size_type i = 0; i < size_; ++i)
+        data_[i] = value_type(uninitialized);
       precision_.value = precision;
+      this->declare_elements(data_, size_);
     }
 #endif
 
@@ -90,7 +123,11 @@ template <typename ElementType> class HostBuffer {
       try
       {
 #if UNI20_HAS_MPREAL
-        if constexpr (has_runtime_precision_v<value_type>) precision_.value = value.precision();
+        if constexpr (has_runtime_precision_v<value_type>)
+        {
+          precision_.value = value.precision();
+          this->declare_elements(data_, size_);
+        }
 #endif
         std::fill_n(data_, size_, value);
       }
@@ -107,6 +144,7 @@ template <typename ElementType> class HostBuffer {
     {
       try
       {
+        this->declare_elements(data_, size_);
         this->copy_from(other.data_, other.size_);
       }
       catch (...)
@@ -156,6 +194,7 @@ template <typename ElementType> class HostBuffer {
       size_type const copied_size = std::min(size_, size);
       try
       {
+        this->declare_elements(replacement, size);
         copy_values(replacement, data_, copied_size);
         if (size > copied_size)
           this->initialize_elements(replacement + copied_size, size - copied_size, initialization);
@@ -298,6 +337,49 @@ template <typename ElementType> class HostBuffer {
     }
 
     void copy_from(value_type const* input, size_type size) { copy_values(data_, input, size); }
+
+    // Convert every held value to the precision first, then commit, so that a failure leaves
+    // the buffer as it was.
+    bool convert_elements([[maybe_unused]] Precision precision, [[maybe_unused]] bool keep_finite)
+    {
+#if UNI20_HAS_MPREAL
+      if constexpr (has_runtime_precision_v<value_type>)
+      {
+        if (precision_.value && *precision_.value == precision) return true;
+        std::vector<value_type> converted;
+        converted.reserve(size_);
+        for (size_type i = 0; i < size_; ++i)
+        {
+          if (!data_[i].initialized())
+          {
+            converted.emplace_back(uninitialized);
+            continue;
+          }
+          if (precision.is_exact() && !data_[i].is_exact())
+            throw std::invalid_argument("tensor: approximate elements cannot be declared exact");
+          converted.emplace_back(data_[i], precision);
+          if (keep_finite && isfinite(data_[i]) && !isfinite(converted.back())) return false;
+        }
+        precision_.value = precision;
+        for (size_type i = 0; i < size_; ++i)
+          detail::element_precision_access::declare(data_[i], precision, std::move(converted[i]));
+      }
+#endif
+      return true;
+    }
+
+    // Give new elements the buffer's precision, so that they keep it on assignment.
+    void declare_elements([[maybe_unused]] value_type* data, [[maybe_unused]] size_type count) const
+    {
+#if UNI20_HAS_MPREAL
+      if constexpr (has_runtime_precision_v<value_type>)
+      {
+        if (!precision_.value) return;
+        for (size_type i = 0; i < count; ++i)
+          detail::element_precision_access::declare(data[i], *precision_.value);
+      }
+#endif
+    }
 
     value_type* data_ = nullptr;
     size_type size_ = 0;

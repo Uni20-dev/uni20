@@ -129,7 +129,8 @@ TEST(Lu, FailedRhsDoesNotInvalidateFactors)
 TEST(Lu, RuntimePrecisionAndComplex)
 {
   auto p = Precision::bits(512);
-  DenseMatrix<mpreal> a(2, 2, Precision::exact()), b(2, 1, Precision::bits(256));
+  // Exact tensors keep the perturbation of 1e-100, which 256 bits could not hold.
+  DenseMatrix<mpreal> a(2, 2, Precision::exact()), b(2, 1, Precision::exact());
   a[0, 0] = a[0, 1] = a[1, 0] = mpreal{1};
   a[1, 1] = mpreal(exact_rational{1} + exact_rational("1e-100"));
   b[0, 0] = mpreal{2};
@@ -346,19 +347,20 @@ TEST(Lu, FactorPrecisionOwnsReusePolicy)
 {
   auto p = Precision::bits(256), q = Precision::bits(128);
   DenseMatrix<mpreal> a(1, 1, q), b(1, 1, q);
-  a[0, 0] = mpreal("1.5", Precision::bits(512));
+  a[0, 0] = mpreal("1.5", q);
   b[0, 0] = mpreal{3};
   auto factor = lu_factor(a, p);
   EXPECT_EQ(a.default_precision(), q);
-  EXPECT_EQ((a[0, 0].precision()), Precision::bits(512));
+  EXPECT_EQ((a[0, 0].precision()), q);
+  // A view cannot change the precision of its tensor, so it is not a workspace for this factor.
   auto view = reshape_view(b, 1, 1);
-  EXPECT_TRUE(lu_solve_inplace_with_info(factor, view).succeeded());
-  EXPECT_EQ((b[0, 0]), 2);
-  EXPECT_EQ((b[0, 0].precision()), p);
+  EXPECT_THROW((void)lu_solve_inplace_with_info(factor, view), std::invalid_argument);
+  EXPECT_EQ((b[0, 0]), 3);
   EXPECT_EQ(b.default_precision(), q);
+  // An owning workspace takes the factor's precision before the solve, whatever the outcome.
   b[0, 0] = mpreal("inf", q);
   EXPECT_EQ(lu_solve_inplace_with_info(factor, b).status, SolveStatus::nonfinite_input);
-  EXPECT_EQ(b.default_precision(), q);
+  EXPECT_EQ(b.default_precision(), p);
   b[0, 0] = mpreal{6};
   EXPECT_TRUE(lu_solve_inplace_with_info(factor, b).succeeded());
   EXPECT_EQ((b[0, 0]), 4);
@@ -374,7 +376,7 @@ TEST(Lu, FactorPrecisionOwnsReusePolicy)
   EXPECT_EQ(d0.phase.precision(), p);
   EXPECT_EQ(d0.log_absolute.precision(), p);
   EXPECT_TRUE(lu_solve_inplace_with_info(f0, empty_rhs).succeeded());
-  EXPECT_EQ(empty_rhs.default_precision(), q);
+  EXPECT_EQ(empty_rhs.default_precision(), p);
   auto x0 = lu_solve(f0, empty_rhs);
   EXPECT_EQ(x0.default_precision(), p);
 }

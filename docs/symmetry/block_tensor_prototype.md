@@ -86,22 +86,26 @@ complete, diagonal, and per-block async storage:
 ```cpp
 Matrix a(symmetry, codomain, domain, stored_keys, p);                // zeros at p
 Matrix scratch(uninitialized, symmetry, codomain, domain, stored_keys, p);
-a.default_precision(q);                                           // metadata only
+a.block(key)[0, 0] = mpreal{1} / mpreal{3};                          // rounded once into p
 ```
 
-For `mpreal` and `complex<mpreal>`, the logical tensor owns one optional default.
-Zeros are constructed at that precision; uninitialized elements are unset.
-Copying and moving owners preserve their default, including empty tensors.
-`allocate_like()` uses the owner's current default for new zeros. Fixed scalars
-accept their native precision and store no precision metadata.
+For `mpreal` and `complex<mpreal>`, the logical tensor has one optional precision,
+and every stored element has it, as for a
+[dense tensor](../tensor/mpreal.md#tensor-precision): an element keeps it on
+assignment, rounds an exact value into it, and rejects a value of another finite
+precision. Zeros are constructed at that precision; uninitialized elements are
+unset and keep it. Copying and moving owners preserve it, including empty
+tensors. `allocate_like()` uses it for new zeros. Fixed scalars accept their
+native precision and store no precision metadata.
 
-`precision_of(tensor)` reads this logical default without inspecting elements.
-Changing it does not convert stored values or the independent values in async
-leaf epochs. Block descriptors, permutations, and repartitions follow the
-ultimate owner's current default, including through temporary mapped views.
-These structural views expose no default setter, and numerical writes through
-a view do not change its parent's default. The ultimate owner must outlive its
-views; replacing or moving that owner invalidates them.
+`precision_of(tensor)` reads this precision without inspecting elements. There
+is no setter: an operation gives its result the operation precision before any
+block is written, and a tensor at another precision is built, not relabelled.
+Block descriptors, permutations, and repartitions follow the ultimate owner's
+precision, including through temporary mapped views. These structural views
+cannot change it, so an operation whose output is a view of a tensor at another
+precision throws `std::invalid_argument` before it writes. The ultimate owner
+must outlive its views; replacing or moving that owner invalidates them.
 
 Both pairwise forms accept an optional trailing operation precision:
 
@@ -111,23 +115,25 @@ contract_adjacent<2>(output, left, right, p);
 ```
 
 The operation resolves precision once before numerical mutation. Runtime input
-defaults must agree, with exact defaults neutral; missing or differing finite
-defaults require an override. Fixed result types use native precision, with the
+precisions must agree, with exact tensors neutral; missing or differing finite
+precisions require an override. Fixed result types use native precision, with the
 allocating result type deduced from scalar multiplication (`float` times `double`
 therefore yields `double`). Every dense contribution receives the same resolved
 precision, including accumulation and zeros for legal output-only blocks.
-Successful owning results record that precision; mapped outputs preserve their
-parent's default. Exact mode retains ordinary scalar arithmetic semantics and
-does not reclassify stored approximations as exact.
+An owning result takes that precision before any block is written. A mapped
+output cannot change the precision of its owner, so it must already have the
+operation precision. Exact mode retains ordinary scalar arithmetic semantics and
+needs exact operands: an approximation cannot be stored in an exact result.
 
 The other-hand pairing `contract_adjacent<N, BoundaryEnd::Left>(left, right, p)`,
 `tensor_product(left, right, p)` and the planar trace `trace<End>(tensor, p)`
 take the same optional precision and resolve it in the same way. The trace
 uses elementwise sums and copies, which work in the arithmetic of the values
-they are given. It therefore converts each contributing block of runtime
-scalars to a finite operation precision before summing it. Stored entries of
-different precisions then add without error, and every value and zero of the
-result has the recorded precision. The finite trace needs no MPLAPACK backend.
+they are given. It therefore converts the joined diagonal of each contributing
+block of runtime scalars to a finite operation precision before summing it.
+With a request other than the tensor's precision, each contribution is thus
+rounded before it is added, and every value and zero of the result has the
+operation precision. The finite trace needs no MPLAPACK backend.
 
 With per-block async storage, the logical default is immediate metadata like the
 boundary and stored keys. Submission captures the operation precision; changing

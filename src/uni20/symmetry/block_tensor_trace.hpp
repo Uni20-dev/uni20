@@ -193,9 +193,10 @@ void accumulate_planar_trace_block(OutputBlock&& output, SourceBlock const& sour
 ///
 ///          One operation precision is resolved before any block is read, as for a contraction.
 ///          A fixed scalar requires its native precision. Runtime scalars are converted to a
-///          finite operation precision before they are summed, so every result value and every
-///          zero of a complete result has that precision, and the result records it. In exact
-///          mode the stored values are summed in their own arithmetic.
+///          finite operation precision before they are summed, and the result has that
+///          precision before any block is written, so every result value and every zero of a
+///          complete result has it. In exact mode the stored values are summed in their own
+///          arithmetic, which requires exact operands.
 ///
 ///          The joined spaces must be exactly equal, as for a composition. A trace that joins
 ///          legs that are not neighbours, such as closing a lattice into a torus, is a crossing
@@ -247,6 +248,7 @@ auto trace(Tensor const& tensor, std::optional<Precision> requested = {})
   auto result = detail::make_pairwise_contraction_result<result_type>(
       tensor, tensor.symmetry(), detail::make_planar_trace_codomain<End>(tensor),
       detail::make_planar_trace_domain<End>(tensor), std::move(result_keys));
+  detail::declare_block_output_precision(result, p);
   for (auto& binding : bindings)
     binding.result_ordinal = detail::stored_key_ordinal(result.stored_keys(), binding.result_key);
   if constexpr (CompleteBlockStorage<selected_output_storage>)
@@ -272,7 +274,6 @@ auto trace(Tensor const& tensor, std::optional<Precision> requested = {})
   };
   detail::execute_block_batch(typename selected_output_storage::block_execution_policy{}, group_offsets.size() - 1,
                               execute_group);
-  detail::record_block_output_precision(result, p);
   return result;
 }
 

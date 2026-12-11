@@ -65,9 +65,10 @@ void gemm(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTen
   auto p = requested ? *requested : common_default_precision(lhs, rhs);
   scalar_type const beta_scalar(beta);
   if (!requested && beta_scalar != scalar_type{}) p = common_precision(p, precision_of(output));
+  uni20::detail::declare_output_precision(
+      output, p, beta_scalar == scalar_type{} ? uni20::OutputValues::Overwritten : uni20::OutputValues::Read);
   detail::dispatch_at_precision<scalar_type>(std::forward<BackendSelector>(selector), gemm_op{}, p, output_span,
                                              scalar_type(alpha), lhs_span, rhs_span, beta_scalar);
-  uni20::detail::record_output_precision(output, p);
 }
 
 /// \brief Apply the fixed-storage `gemm` contract using the operands' default backend selector.

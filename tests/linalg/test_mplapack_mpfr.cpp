@@ -151,7 +151,7 @@ TEST(MpfrLinalg, InferredSolveRecordsFinitePrecisionOnExactDefaults)
   check.operator()<complex<mpreal>>();
 }
 
-TEST(MpfrLinalg, ExplicitSolvePreservesDefaultsForEmptyWorkspaces)
+TEST(MpfrLinalg, ExplicitSolveGivesEvenEmptyWorkspacesTheOperationPrecision)
 {
   auto check = []<class S>() {
     auto p = Precision::bits(256), q = Precision::bits(80);
@@ -159,18 +159,21 @@ TEST(MpfrLinalg, ExplicitSolvePreservesDefaultsForEmptyWorkspaces)
     {
       auto [n, nrhs] = shape;
       DenseMatrix<S> a(uninitialized, n, n, q), b(uninitialized, n, nrhs, q);
-      // Unset coefficients make accidental numerical reads observable.
-      auto info = linalg::solve_inplace_with_info(a, b, p);
-      EXPECT_TRUE(info.succeeded());
-      EXPECT_EQ(a.default_precision(), q);
-      EXPECT_EQ(b.default_precision(), q);
-      for (auto const& value : a.storage()) EXPECT_FALSE(value.initialized());
+      // The copying form leaves its inputs alone.
       auto result = linalg::solve(a, b, p);
       EXPECT_EQ(result.extent(0), n);
       EXPECT_EQ(result.extent(1), nrhs);
       EXPECT_EQ(result.default_precision(), p);
       EXPECT_EQ(a.default_precision(), q);
       EXPECT_EQ(b.default_precision(), q);
+      // The in-place form takes its workspaces to the operation precision, whatever their shape.
+      // Unset coefficients make accidental numerical reads observable.
+      auto info = linalg::solve_inplace_with_info(a, b, p);
+      EXPECT_TRUE(info.succeeded());
+      EXPECT_EQ(a.default_precision(), p);
+      EXPECT_EQ(b.default_precision(), p);
+      for (auto const& value : a.storage())
+        EXPECT_FALSE(value.initialized());
     }
   };
   check.operator()<mpreal>();
@@ -197,15 +200,17 @@ TEST(MpfrLinalg, ExplicitSolveUsesPrecisionWithoutWorkspaceDefaults)
   EXPECT_FALSE(b.default_precision_if_set());
 }
 
-TEST(MpfrLinalg, FailedExplicitSolvePreservesDefaultsAndStrictFailurePolicy)
+TEST(MpfrLinalg, FailedExplicitSolveLeavesWorkspacesAtTheOperationPrecisionAndStrictFailurePolicy)
 {
   auto p = Precision::bits(256), q = Precision::bits(80);
   DenseMatrix<mpreal> a(1, 1, q), b(1, 1, q);
   b[0, 0] = mpreal{1};
   auto info = linalg::solve_inplace_with_info(a, b, p);
   EXPECT_EQ(info.status, linalg::SolveStatus::singular);
-  EXPECT_EQ(a.default_precision(), q);
-  EXPECT_EQ(b.default_precision(), q);
+  // The workspaces were converted before the backend ran, so label and entries still agree.
+  EXPECT_EQ(a.default_precision(), p);
+  EXPECT_EQ(b.default_precision(), p);
+  EXPECT_EQ((b[0, 0].precision()), p);
   EXPECT_DEATH({ (void)linalg::solve(a, b, p); }, "singular matrix in solve");
 }
 
@@ -238,6 +243,81 @@ TEST(MpfrLinalg, GemmNoReadCasesAndOutputPrecision)
   linalg::gemm(out, mpreal(0, p), a, b, mpreal(0, p));
   EXPECT_EQ((out[0, 0]), 0);
   EXPECT_EQ((out[1, 0]), 0);
+}
+
+// An output that an accumulation reads is converted to the operation precision like any other
+// input, so a value that overflows on rounding becomes an infinity. A product has no status to
+// report it by.
+TEST(MpfrLinalg, AccumulationConvertsItsOutputLikeAnyOtherInput)
+{
+  auto p = Precision::bits(128), q = Precision::bits(256);
+  auto const largest = math::ldexp(mpreal(2, q) - math::ldexp(mpreal(1, q), -200), mpfr_get_emax() - 1);
+  ASSERT_TRUE(uni20::isfinite(largest));
+  ASSERT_FALSE(uni20::isfinite(largest.at(p)));
+  auto const third = mpreal(1, q) / mpreal(3, q);
+  DenseMatrix<mpreal> a(2, 2, p), b(2, 1, p), out(2, 1, q);
+  a[0, 0] = a[1, 1] = mpreal(1, p);
+  b[0, 0] = mpreal(2, p);
+  b[1, 0] = mpreal(5, p);
+  out[0, 0] = third;
+  out[1, 0] = largest;
+  linalg::gemm(out, 1, a, b, 1, p);
+  EXPECT_EQ(out.default_precision(), p);
+  EXPECT_EQ((out[0, 0]), mpreal(2, p) + third.at(p));
+  EXPECT_EQ((out[0, 0].precision()), p);
+  EXPECT_TRUE(uni20::isinf(out[1, 0]));
+  EXPECT_EQ((out[1, 0].precision()), p);
+
+  // Another input that overflows gives the same.
+  DenseMatrix<mpreal> one(1, 1, p), wide(1, 1, q), into(1, 1, p);
+  one[0, 0] = mpreal(1, p);
+  wide[0, 0] = largest;
+  linalg::gemm(into, 1, one, wide, 0, p);
+  EXPECT_TRUE(uni20::isinf(into[0, 0]));
+}
+
+// An operation prepares its output before it dispatches, and that is not undone if the operation
+// then fails. An owning output that was at another precision stays prepared, and one already at
+// the operation precision is unchanged.
+TEST(MpfrLinalg, AnOutputStaysPreparedWhenTheOperationFails)
+{
+  struct ThrowingErrors
+  {
+      bool previous = tracer::get_formatting_options().errors_abort();
+      ThrowingErrors() { tracer::get_formatting_options().set_errors_abort(false); }
+      ~ThrowingErrors() { tracer::get_formatting_options().set_errors_abort(previous); }
+  } throwing;
+  auto p = Precision::bits(128), q = Precision::bits(256);
+  DenseMatrix<mpreal> a(1, 1, p), b(1, 1, p);
+  a[0, 0] = mpreal{2};
+  b[0, 0] = mpreal{3};
+  auto const third = mpreal(1, q) / mpreal(3, q);
+  DenseMatrix<mpreal> overwritten(1, 1, q), read(1, 1, q), same(1, 1, p);
+  overwritten[0, 0] = read[0, 0] = third;
+  same[0, 0] = third.at(p);
+
+  // The reference backend declines a finite precision.
+  EXPECT_THROW(linalg::gemm(linalg::CpuReferenceBackend{}, overwritten, 1, a, b, 0, p), linalg::KernelDispatchError);
+  EXPECT_EQ(overwritten.default_precision(), p);
+  EXPECT_FALSE((overwritten[0, 0].initialized()));
+  EXPECT_THROW(linalg::gemm(linalg::CpuReferenceBackend{}, read, 1, a, b, 1, p), linalg::KernelDispatchError);
+  EXPECT_EQ(read.default_precision(), p);
+  EXPECT_EQ((read[0, 0]), third.at(p));
+  EXPECT_THROW(linalg::gemm(linalg::CpuReferenceBackend{}, same, 1, a, b, 0, p), linalg::KernelDispatchError);
+  EXPECT_EQ(same.default_precision(), p);
+  EXPECT_EQ((same[0, 0]), third.at(p));
+
+  // A later call reuses the prepared output.
+  linalg::gemm(overwritten, 1, a, b, 0, p);
+  EXPECT_EQ((overwritten[0, 0]), 6);
+  EXPECT_EQ((overwritten[0, 0].precision()), p);
+
+  // The same holds when a backend reports an error, here for an unset input.
+  DenseMatrix<mpreal> unset(uninitialized, 1, 1, p), failed(1, 1, q);
+  failed[0, 0] = third;
+  EXPECT_THROW(linalg::gemm(failed, 1, unset, b, 0, p), std::logic_error);
+  EXPECT_EQ(failed.default_precision(), p);
+  EXPECT_FALSE((failed[0, 0].initialized()));
 }
 
 TEST(MpfrLinalg, RowMajorInputsProduceColumnMajorPreservingSolutions)
@@ -379,8 +459,8 @@ TEST(MpfrLinalg, AsyncViewsInferPrecisionFromEachReadableParentEpoch)
   scheduler.schedule([](WriteBuffer<Matrix> a, WriteBuffer<Matrix> b, Precision q) static -> AsyncTask {
     auto av = co_await a;
     auto bv = co_await b;
-    av.get().default_precision(q);
-    bv.get().default_precision(q);
+    av.get() = at_precision(av.get(), q);
+    bv.get() = at_precision(bv.get(), q);
   }(a.write(), b.write(), q));
   linalg::assign_product(second, reshaped, rhs);
   auto second_solution = linalg::solve(reshaped, second);
@@ -404,21 +484,31 @@ TEST(MpfrLinalg, AsyncViewsInferPrecisionFromEachReadableParentEpoch)
   EXPECT_EQ(second.get_wait(scheduler).default_precision(), q);
 }
 
-TEST(MpfrLinalg, WritingThroughViewsPreservesParentDefault)
+TEST(MpfrLinalg, AViewOutputMustHaveTheOperationPrecision)
 {
   auto p = Precision::bits(256), q = Precision::bits(80);
   DenseMatrix<mpreal> a(1, 1, p), b(1, 1, p), output(1, 1, q);
   a[0, 0] = mpreal(2, p);
   b[0, 0] = mpreal(3, p);
   auto view = reshape_view(output, 1, 1);
-  linalg::assign_product(view, a, b);
-  EXPECT_EQ((output[0, 0]), 6);
-  EXPECT_EQ((output[0, 0].precision()), p);
+  // A view cannot change the precision of its tensor, so nothing is written at another precision.
+  EXPECT_THROW(linalg::assign_product(view, a, b), std::invalid_argument);
+  EXPECT_THROW(linalg::gemm(view, mpreal(1, p), a, b, mpreal(0, p)), std::invalid_argument);
+  EXPECT_EQ((output[0, 0]), 0);
+  EXPECT_EQ((output[0, 0].precision()), q);
   EXPECT_EQ(output.default_precision(), q);
+  // At the precision of its tensor the view is an ordinary output.
+  linalg::assign_product(view, a, b, q);
+  EXPECT_EQ((output[0, 0]), 6);
+  EXPECT_EQ((output[0, 0].precision()), q);
+  linalg::add_product(view, a, b, 1, q);
+  EXPECT_EQ((output[0, 0]), 12);
   EXPECT_EQ(view.default_precision(), q);
-  linalg::gemm(view, mpreal(1, p), a, b, mpreal(0, p));
-  EXPECT_EQ(view.default_precision(), q);
-  output.default_precision(p);
+  // The owning tensor itself takes the operation precision, and its views follow.
+  linalg::assign_product(output, a, b);
+  EXPECT_EQ(output.default_precision(), p);
+  EXPECT_EQ((output[0, 0].precision()), p);
+  EXPECT_EQ(view.default_precision(), p);
   linalg::add_product(view, a, b);
   EXPECT_EQ((output[0, 0]), 12);
 }
@@ -443,16 +533,20 @@ TEST(MpfrLinalg, ExactInputsAndCoefficientsMaterializeAtTheOperationPrecision)
   EXPECT_EQ(x.default_precision(), p);
   EXPECT_TRUE((a[0, 0].is_exact()));
   EXPECT_TRUE((b[0, 0].is_exact()));
-  b.default_precision(p); // Tensor metadata supplies precision even for exact elements.
+  // An exact tensor and a finite one give the finite precision.
+  auto const b_at_p = at_precision(b, p);
   using namespace uni20::literals;
-  linalg::gemm(out, 0.5_mp, a, b, 0);
+  linalg::gemm(out, 0.5_mp, a, b_at_p, 0);
   EXPECT_EQ((out[0, 0]), 6);
-  linalg::assign_product(out, a, b, 1);
-  linalg::add_product(out, a, b, -1);
+  EXPECT_EQ((out[0, 0].precision()), p);
+  linalg::assign_product(out, a, b_at_p, 1);
+  linalg::add_product(out, a, b_at_p, -1);
   EXPECT_EQ((out[0, 0]), 0);
+  // An accumulating output is read, so an exact one is converted to the operation precision.
   DenseMatrix<mpreal> exact_output(1, 1, exact);
-  linalg::gemm(exact_output, 1, a, b, 1);
+  linalg::gemm(exact_output, 1, a, b_at_p, 1);
   EXPECT_EQ((exact_output[0, 0]), 12);
+  EXPECT_EQ((exact_output[0, 0].precision()), p);
   EXPECT_EQ(exact_output.default_precision(), p);
 }
 

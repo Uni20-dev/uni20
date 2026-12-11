@@ -58,12 +58,16 @@ template <class ElementType> class diagonal_reference {
     UNI20_HOST_DEVICE constexpr diagonal_reference() noexcept = default;
     UNI20_HOST_DEVICE constexpr explicit diagonal_reference(ElementType* element) noexcept : element_(element) {}
 
-    [[nodiscard]] UNI20_HOST_DEVICE constexpr operator ElementType() const noexcept
+    [[nodiscard]] UNI20_HOST_DEVICE constexpr operator ElementType() const
+        noexcept(std::is_nothrow_copy_constructible_v<ElementType>)
     {
       return element_ == nullptr ? ElementType{} : *element_;
     }
 
-    UNI20_HOST_DEVICE constexpr auto operator=(ElementType const& value) noexcept -> diagonal_reference&
+    // An element of a runtime-precision tensor rejects a value of another precision, so assignment
+    // is only as non-throwing as the element's own.
+    UNI20_HOST_DEVICE constexpr auto
+    operator=(ElementType const& value) noexcept(std::is_nothrow_copy_assignable_v<ElementType>) -> diagonal_reference&
     {
       if (element_ == nullptr)
       {
@@ -74,7 +78,9 @@ template <class ElementType> class diagonal_reference {
       return *this;
     }
 
-    UNI20_HOST_DEVICE constexpr auto operator=(diagonal_reference const& other) noexcept -> diagonal_reference&
+    UNI20_HOST_DEVICE constexpr auto operator=(diagonal_reference const& other) noexcept(
+        std::is_nothrow_copy_assignable_v<ElementType> &&
+        std::is_nothrow_copy_constructible_v<ElementType>) -> diagonal_reference&
     {
       return *this = static_cast<ElementType>(other);
     }

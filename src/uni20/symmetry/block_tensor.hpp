@@ -145,6 +145,8 @@ auto is_legal_block_key(Symmetry const& symmetry, CodomainType const& codomain, 
   return codomain_charge == domain_charge;
 }
 
+struct block_tensor_precision_access;
+
 } // namespace detail
 
 /// \brief Fixed-order tensor whose blocks obey a bosonic abelian selection rule.
@@ -302,7 +304,7 @@ class BlockTensor {
     {}
 
     /// \brief Construct zero blocks at an explicit working precision.
-    /// \details Fixed scalars require native precision. Runtime defaults do not constrain later element assignments.
+    /// \details Fixed scalars require native precision. Every element of runtime scalars keeps this precision.
     BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain, std::vector<key_type> stored_keys,
                 Precision p)
       requires SparseBlockStorage<storage_policy> &&
@@ -321,7 +323,7 @@ class BlockTensor {
     {}
 
     /// \brief Construct zero blocks at an explicit working precision.
-    /// \details Fixed scalars require native precision. Runtime defaults do not constrain later element assignments.
+    /// \details Fixed scalars require native precision. Every element of runtime scalars keeps this precision.
     BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain, Precision p)
       requires CompleteBlockStorage<storage_policy> &&
                    std::same_as<typename storage_policy::leaf_storage_policy, HostStorage>
@@ -332,7 +334,7 @@ class BlockTensor {
     }
 
     /// \brief Allocate unset blocks at an explicit working precision.
-    /// \details Fixed scalars require native precision. Runtime defaults do not constrain later element assignments.
+    /// \details Fixed scalars require native precision. Every element of runtime scalars keeps this precision.
     BlockTensor(uninitialized_t, Symmetry symmetry, codomain_type codomain, domain_type domain,
                 std::vector<key_type> stored_keys, Precision p)
       requires SparseBlockStorage<storage_policy> &&
@@ -352,7 +354,7 @@ class BlockTensor {
     {}
 
     /// \brief Allocate unset blocks at an explicit working precision.
-    /// \details Fixed scalars require native precision. Runtime defaults do not constrain later element assignments.
+    /// \details Fixed scalars require native precision. Every element of runtime scalars keeps this precision.
     BlockTensor(uninitialized_t, Symmetry symmetry, codomain_type codomain, domain_type domain, Precision p)
       requires CompleteBlockStorage<storage_policy> &&
                    std::same_as<typename storage_policy::leaf_storage_policy, HostStorage>
@@ -362,7 +364,9 @@ class BlockTensor {
       if constexpr (has_runtime_precision_v<value_type>) precision_.default_precision(p);
     }
 
-    /// \brief Working precision used by block operations, independently of stored element precisions.
+    /// \brief Precision of every stored element, and the default of block operations.
+    /// \details There is no setter: an operation gives its result the operation precision, and
+    ///          a tensor is converted by building another one.
     [[nodiscard]] Precision default_precision() const
       requires has_runtime_precision_v<value_type>
     {
@@ -373,13 +377,6 @@ class BlockTensor {
       requires has_runtime_precision_v<value_type>
     {
       return precision_.default_precision_if_set();
-    }
-
-    /// \brief Change the operation default without converting existing block elements.
-    void default_precision(Precision p)
-      requires has_runtime_precision_v<value_type>
-    {
-      precision_.default_precision(p);
     }
 
     /// \brief Bind descriptor views to this owner's live default.
@@ -848,6 +845,7 @@ class BlockTensor {
     codomain_type codomain_;
     domain_type domain_;
     [[no_unique_address]] detail::precision_default<value_type> precision_;
+    friend struct detail::block_tensor_precision_access;
     storage_type storage_;
 };
 

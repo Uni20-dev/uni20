@@ -182,10 +182,13 @@ TEST(BlockAdjointPrecision, NestedViewsFollowOwnerPrecision)
   Matrix a(sym, Codomain{leg}, Domain{leg}, {key}, p);
   auto view = conj(adjoint(a));
   auto block = view.block(key);
-  a.default_precision(q);
+  // An operation that takes the owner as its output at another precision changes it. Its views
+  // follow, and the values it held are discarded.
+  detail::declare_block_output_precision(a, q);
   EXPECT_EQ(precision_of(view), q);
   EXPECT_EQ(precision_of(block), q);
-  EXPECT_EQ(precision_of(block[0, 1]), p);
+  uni20::fill(a.block(key), S(mpreal{1}, mpreal{2}));
+  EXPECT_EQ(precision_of(block[0, 1]), q);
 }
 #endif
 

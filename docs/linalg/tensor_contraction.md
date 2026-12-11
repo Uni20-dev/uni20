@@ -56,13 +56,17 @@ from the input scalar product type.
 Both synchronous and async overloads accept an optional trailing `Precision`,
 with the same runtime rules as `gemm`. Fixed results use their type's native
 precision, independently of input types. For runtime results without an override,
-input construction defaults select the operation precision, including the output
-default when `beta != 0`.
-Exact defaults are neutral; different finite defaults require an explicit
+the precisions of the inputs select the operation precision, including that of
+the output when `beta != 0`.
+Exact tensors are neutral; different finite precisions require an explicit
 override. A fixed result type requires its native precision. Runtime inputs and
-coefficients are converted inside the selected provider, and successful owning
-outputs record the operation precision. Structural output views do not change
-their parent's default. Async calls infer defaults after awaiting input epochs.
+coefficients are converted inside the selected provider. An owning output takes
+the operation precision before the provider writes: its values are discarded
+when `beta == 0` and converted when `beta != 0`, like any other input. A
+structural output view cannot change the precision of its tensor, so it must
+already have the operation precision. This preparation is not undone if the
+call then fails; see [tensor precision](../tensor/mpreal.md#operations). Async
+calls infer precisions after awaiting input epochs.
 
 Direct and looped GEMM strategies forward runtime precision to every nested
 GEMM, including every loop slice's beta update. MPLAPACK MPFR therefore handles

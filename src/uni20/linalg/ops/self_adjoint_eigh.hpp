@@ -55,11 +55,10 @@ void dispatch_self_adjoint_eigh(BackendSelector&& selector, self_adjoint_eigh_op
 {
   auto eigenvalue_descriptor = uni20::mdspec_of(eigenvalues);
   auto matrix_descriptor = uni20::mdspec_of(matrix_work);
+  uni20::detail::declare_output_precision(eigenvalues, p, uni20::OutputValues::Overwritten);
+  uni20::detail::declare_output_precision(matrix_work, p, uni20::OutputValues::Read);
   detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(
       std::forward<BackendSelector>(selector), operation, p, eigenvalue_descriptor, matrix_descriptor);
-
-  uni20::detail::record_output_precision(eigenvalues, p);
-  uni20::detail::record_output_precision(matrix_work, p);
 }
 } // namespace detail
 
@@ -371,8 +370,8 @@ template <KernelBackendSelector Selector, uni20::RankedTensorView<2> Matrix>
       auto work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
       solve(values, vectors, work);
     }
-    uni20::detail::record_output_precision(values, p);
-    uni20::detail::record_output_precision(vectors, p);
+    uni20::detail::declare_output_precision(values, p, uni20::OutputValues::Read);
+    uni20::detail::declare_output_precision(vectors, p, uni20::OutputValues::Read);
     return SelfAdjointEighResult<decltype(values), decltype(vectors)>{std::move(values), std::move(vectors)};
   }
 }

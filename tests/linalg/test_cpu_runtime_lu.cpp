@@ -39,7 +39,8 @@ template <class S> S phase()
 }
 
 // Exact integer data with two row swaps, two RHS columns and non-real complex
-// pivots. Conversion starts with deliberately different element precisions.
+// pivots. Every element takes the precision of its tensor, which differs from
+// the precisions the tests factor and solve at.
 template <class S> auto system(Precision p)
 {
   DenseMatrix<S, RowMajor> a(3, 3, p), b(3, 2, p);
@@ -48,7 +49,7 @@ template <class S> auto system(Precision p)
     for (std::size_t j = 0; j < 3; ++j)
     {
       auto value = S(entries[i][j]) * phase<S>();
-      a[i, j] = j == 0 ? value : scalar_at_precision<S>(value, Precision::bits(j == 1 ? 64 : 320));
+      a[i, j] = value;
       b[i, 0] += value * S(j + 1);
       b[i, 1] += value * S(j == 0 ? -1 : j == 1 ? 0 : 2);
     }
@@ -111,8 +112,8 @@ TYPED_TEST(CpuRuntimeLu, ReconstructReuseAndOneShotAtExplicitPrecision)
     EXPECT_EQ(inplace_a.default_precision(), p);
     EXPECT_EQ(inplace_b.default_precision(), p);
     EXPECT_EQ(a.default_precision(), input_p);
-    EXPECT_TRUE((a[0, 0].is_exact()));
-    EXPECT_EQ(precision_of(a[0, 1]), Precision::bits(64));
+    EXPECT_EQ(precision_of(a[0, 0]), input_p);
+    EXPECT_EQ(precision_of(a[0, 1]), input_p);
     auto determinant = slogdet(f);
     S exact_det = -phase<S>() * phase<S>() * phase<S>();
     auto expected = scalar_at_precision<S>(exact_det, q);
@@ -203,9 +204,11 @@ TYPED_TEST(CpuRuntimeLu, NonfiniteResultsAndConversionFailuresKeepFactorsReusabl
   auto f = lu_factor(CpuReferenceBackend{}, a);
   b[0, 0] = scalar_at_precision<S>(huge, high_p);
   EXPECT_EQ(lu_solve_inplace_with_info(CpuReferenceBackend{}, f, b).status, SolveStatus::nonfinite_result);
+  // The workspace could be converted, so it now has the factor's precision.
+  EXPECT_EQ(b.default_precision(), p);
   b[0, 0] = S{1};
   EXPECT_EQ((lu_solve(CpuReferenceBackend{}, f, b)[0, 0]), S{4});
-  b[0, 0] = scalar_at_precision<S>(huge, high_p);
+  b[0, 0] = scalar_at_precision<S>(huge, p);
   EXPECT_EQ(solve_inplace_with_info(CpuReferenceBackend{}, a, b, p).status, SolveStatus::nonfinite_result);
 
   // A finite 256-bit input rounds out of range at 128 bits. No global
@@ -213,13 +216,19 @@ TYPED_TEST(CpuRuntimeLu, NonfiniteResultsAndConversionFailuresKeepFactorsReusabl
   auto before_rounding = math::ldexp(mpreal(2, high_p) - math::ldexp(mpreal(1, high_p), -200), mpfr_get_emax() - 1);
   ASSERT_TRUE(uni20::isfinite(before_rounding));
   ASSERT_FALSE(uni20::isfinite(before_rounding.at(p)));
-  b[0, 0] = scalar_at_precision<S>(before_rounding, high_p);
-  EXPECT_EQ(lu_solve_inplace_with_info(CpuReferenceBackend{}, f, b).status, SolveStatus::nonfinite_result);
-  EXPECT_TRUE(uni20::isfinite(b[0, 0]));
-  a[0, 0] = scalar_at_precision<S>(before_rounding, high_p);
-  EXPECT_EQ(lu_factor_with_info(CpuReferenceBackend{}, a, p).info.status, SolveStatus::nonfinite_result);
-  EXPECT_EQ(solve_inplace_with_info(CpuReferenceBackend{}, a, b, p).status, SolveStatus::nonfinite_result);
-  EXPECT_TRUE(uni20::isfinite(a[0, 0]));
+  // A workspace whose values cannot be represented at the operation precision is left as it was,
+  // and the backend reports the failure.
+  DenseMatrix<S> wide_a(1, 1, high_p), wide_b(1, 1, high_p);
+  wide_b[0, 0] = scalar_at_precision<S>(before_rounding, high_p);
+  EXPECT_EQ(lu_solve_inplace_with_info(CpuReferenceBackend{}, f, wide_b).status, SolveStatus::nonfinite_result);
+  EXPECT_TRUE(uni20::isfinite(wide_b[0, 0]));
+  EXPECT_EQ(wide_b.default_precision(), high_p);
+  wide_a[0, 0] = scalar_at_precision<S>(before_rounding, high_p);
+  EXPECT_EQ(lu_factor_with_info(CpuReferenceBackend{}, wide_a, p).info.status, SolveStatus::nonfinite_result);
+  EXPECT_EQ(solve_inplace_with_info(CpuReferenceBackend{}, wide_a, wide_b, p).status, SolveStatus::nonfinite_result);
+  EXPECT_TRUE(uni20::isfinite(wide_a[0, 0]));
+  EXPECT_EQ(wide_a.default_precision(), high_p);
+  EXPECT_EQ(precision_of(wide_a[0, 0]), high_p);
 
   DenseMatrix<S> overflow(2, 2, p);
   overflow[0, 0] = overflow[0, 1] = overflow[1, 1] = scalar_at_precision<S>(huge, p);
@@ -227,7 +236,7 @@ TYPED_TEST(CpuRuntimeLu, NonfiniteResultsAndConversionFailuresKeepFactorsReusabl
   EXPECT_EQ(lu_factor_with_info(CpuReferenceBackend{}, overflow).info.status, SolveStatus::nonfinite_result);
 }
 
-TYPED_TEST(CpuRuntimeLu, SolveViewsPreservesParentDefault)
+TYPED_TEST(CpuRuntimeLu, ViewWorkspacesNeedTheOperationPrecision)
 {
   using S = TypeParam;
   auto p = Precision::bits(256), q = Precision::bits(80);
@@ -235,15 +244,24 @@ TYPED_TEST(CpuRuntimeLu, SolveViewsPreservesParentDefault)
   a[0, 0] = S{2};
   b[0, 0] = S{6};
   auto av = reshape_view(a, 1, 1), bv = reshape_view(b, 1, 1);
-  EXPECT_TRUE(solve_inplace_with_info(CpuReferenceBackend{}, av, bv, p).succeeded());
+  // A view cannot change the precision of its tensor, so nothing is solved at another precision.
+  EXPECT_THROW((void)solve_inplace_with_info(CpuReferenceBackend{}, av, bv, p), std::invalid_argument);
+  EXPECT_EQ((a[0, 0]), S{2});
+  EXPECT_EQ((b[0, 0]), S{6});
+  EXPECT_EQ(b.default_precision(), q);
+  // At the precision of their tensors the views are ordinary workspaces.
+  EXPECT_TRUE(solve_inplace_with_info(CpuReferenceBackend{}, av, bv, q).succeeded());
   EXPECT_EQ((b[0, 0]), S{3});
-  EXPECT_EQ(precision_of(b[0, 0]), p);
+  EXPECT_EQ(precision_of(b[0, 0]), q);
   EXPECT_EQ(b.default_precision(), q);
   EXPECT_EQ(a.default_precision(), q);
   a[0, 0] = S{2} * phase<S>();
-  auto f = lu_factor(CpuReferenceBackend{}, uni20::conj(a), p);
   b[0, 0] = S{8} * uni20::conj(phase<S>());
-  EXPECT_TRUE(lu_solve_inplace_with_info(CpuReferenceBackend{}, f, bv).succeeded());
+  auto f = lu_factor(CpuReferenceBackend{}, uni20::conj(a), p);
+  EXPECT_THROW((void)lu_solve_inplace_with_info(CpuReferenceBackend{}, f, bv), std::invalid_argument);
+  EXPECT_EQ((b[0, 0]), S{8} * uni20::conj(phase<S>()));
+  auto f_at_q = lu_factor(CpuReferenceBackend{}, uni20::conj(a));
+  EXPECT_TRUE(lu_solve_inplace_with_info(CpuReferenceBackend{}, f_at_q, bv).succeeded());
   EXPECT_EQ((b[0, 0]), S{4});
   EXPECT_EQ(b.default_precision(), q);
 }

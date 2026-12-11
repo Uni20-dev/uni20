@@ -20,8 +20,9 @@ template <TensorView Input> [[nodiscard]] constexpr Precision precision_of(Input
 }
 
 /// \brief Materialize an owning tensor with every element converted to p.
-/// \details The source is unchanged; the result's construction default is p.
-///          Unset source elements are not numerical values and conversion throws.
+/// \details The source is unchanged, and every element of the result has precision p. This is
+///          the way to change the precision of a tensor. Unset source elements are not
+///          numerical values and conversion throws.
 template <TensorView Input> [[nodiscard]] auto at_precision(Input const& input, Precision p)
 {
   using S = tensor_element_t<Input>;
@@ -29,9 +30,9 @@ template <TensorView Input> [[nodiscard]] auto at_precision(Input const& input, 
   auto result = Tensor(input);
   if constexpr (has_runtime_precision_v<S>)
   {
-    result.default_precision(p);
-    for (auto& value : result.storage())
-      value = value.at(p);
+    for (auto const& value : result.storage())
+      (void)value.precision(); // an unset element has no value to convert
+    detail::tensor_precision_access::convert(result, p);
   }
   return result;
 }

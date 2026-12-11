@@ -42,7 +42,7 @@ problems use the same API, spelling complex families as `uni20::complex<Real>`.
 All role and input scalars must have the same real/complex kind, but may otherwise
 differ. Fixed types reject precision arguments other than their native precision.
 Runtime roles reject exact precision; exact input values are permitted and
-converted separately for each role. Individual input element precisions do not
+converted separately for each role. The precision of an input tensor does not
 replace the explicit policy.
 
 `Precision` specifies a significand size, not an exponent range. The caller

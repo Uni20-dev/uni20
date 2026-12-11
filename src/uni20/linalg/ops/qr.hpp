@@ -65,12 +65,11 @@ void dispatch_qr(BackendSelector&& selector, QTensor& q, RTensor& r, MatrixTenso
   auto q_descriptor = uni20::mdspec_of(q);
   auto r_descriptor = uni20::mdspec_of(r);
   auto matrix_descriptor = uni20::mdspec_of(matrix_work);
+  uni20::detail::declare_output_precision(q, p, uni20::OutputValues::Overwritten);
+  uni20::detail::declare_output_precision(r, p, uni20::OutputValues::Overwritten);
+  uni20::detail::declare_output_precision(matrix_work, p, uni20::OutputValues::Read);
   detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(
       std::forward<BackendSelector>(selector), qr_op{}, p, q_descriptor, r_descriptor, matrix_descriptor);
-
-  uni20::detail::record_output_precision(q, p);
-  uni20::detail::record_output_precision(r, p);
-  uni20::detail::record_output_precision(matrix_work, p);
 }
 } // namespace detail
 
@@ -116,12 +115,9 @@ namespace detail
 template <class MatrixTensor>
 using qr_matrix_tensor_t = uni20::detail::materialized_tensor_t<uni20::ColumnMajor, MatrixTensor>;
 
-template <class Matrix> auto qr_work_copy(Matrix const& input, Precision p)
-{
-  auto work = make_tensor_like(uninitialized, input, p, input.extent(0), input.extent(1));
-  copy(work, input);
-  return work;
-}
+// The copy has the input's own precision. The factorization converts it to the operation
+// precision before it writes, as for any workspace.
+template <class Matrix> auto qr_work_copy(Matrix const& input) { return uni20::make_tensor<uni20::ColumnMajor>(input); }
 
 template <class MatrixTensor> consteval bool can_use_qr_storage_as_workspace()
 {
@@ -152,7 +148,7 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Matr
 [[nodiscard]] auto qr(BackendSelector&& selector, MatrixTensor const& matrix, std::optional<Precision> requested = {})
 {
   auto const p = detail::decomposition_precision(matrix, requested);
-  auto matrix_work = detail::qr_work_copy(matrix, p);
+  auto matrix_work = detail::qr_work_copy(matrix);
   return detail::qr_from_work_matrix(std::forward<BackendSelector>(selector), std::move(matrix_work), p);
 }
 
@@ -162,7 +158,7 @@ template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto qr(MatrixTensor const& matrix, std::optional<Precision> requested = {})
 {
   auto const p = detail::decomposition_precision(matrix, requested);
-  auto matrix_work = detail::qr_work_copy(matrix, p);
+  auto matrix_work = detail::qr_work_copy(matrix);
   auto selector = detail::select_qr_backend<decltype(matrix_work)>();
   return detail::qr_from_work_matrix(std::move(selector), std::move(matrix_work), p);
 }
@@ -183,7 +179,7 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
   }
   else
   {
-    auto matrix_work = detail::qr_work_copy(matrix, p);
+    auto matrix_work = detail::qr_work_copy(matrix);
     return detail::qr_from_work_matrix(std::forward<BackendSelector>(selector), std::move(matrix_work), p);
   }
 }
@@ -216,7 +212,7 @@ template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
                   detail::can_use_qr_storage_as_workspace<Matrix>())
       return std::move(matrix);
     else
-      return detail::qr_work_copy(matrix, p);
+      return detail::qr_work_copy(matrix);
   }();
   auto span = mdspec_of(work);
   detail::dispatch_at_precision<tensor_element_t<Matrix>>(std::forward<Selector>(selector), orthonormal_basis_op{}, p,

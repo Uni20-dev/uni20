@@ -183,9 +183,10 @@ void contract(BackendSelector&& selector, OutputTensor&& output, uni20::tensor_e
     else
       return native_precision<scalar_type>();
   }();
+  uni20::detail::declare_output_precision(
+      output, p, beta == scalar_type{} ? uni20::OutputValues::Overwritten : uni20::OutputValues::Read);
   detail::dispatch_at_precision<scalar_type>(std::forward<BackendSelector>(selector), operation, p, output_descriptor,
                                              alpha, lhs_descriptor, rhs_descriptor, beta);
-  uni20::detail::record_output_precision(output, p);
 }
 
 /// \brief Contract two tensors using their default backend selector.

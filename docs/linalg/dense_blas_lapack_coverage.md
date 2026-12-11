@@ -195,7 +195,7 @@ residual-K accumulation, unsupported accessors or matrix layouts, and packed
 plans remain on the accessor-respecting CPU reference path for fixed scalars
 and exact runtime arithmetic. Finite runtime operations require a backend that
 converts values at the selected precision; unsupported layouts decline rather
-than silently executing reference arithmetic at the stored element precisions.
+than silently executing reference arithmetic at the precisions of the operands.
 
 For upstream BLIS and AOCL, CMake checks the typed `bli_*gemm` and `bli_*copym`
 interfaces separately for the four native scalar types. Host GEMM dispatch

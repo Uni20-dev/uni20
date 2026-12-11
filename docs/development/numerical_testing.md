@@ -288,8 +288,9 @@ numerical subsystem. In the current implementation:
   Square solves, reusable LU and log determinants have independent CPU and
   MPLAPACK probes. CPU probes run with MPLAPACK disabled too, inspecting
   factor, solution and determinant precision at both 128 and 256 bits.
-  Runtime LU integration tests also cover mixed element precisions, exact
-  inputs converted to finite precision, row swaps, multiple RHS columns,
+  Runtime LU integration tests also cover operands at precisions other than
+  the working one, exact inputs converted to finite precision, row swaps,
+  multiple RHS columns,
   factor reuse across providers, failure statuses, views and concurrent Async
   solves at different working precisions.
 - Float80 and MPFR/MPC projected LAPACK wrappers and end-to-end Krylov solvers

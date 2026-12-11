@@ -671,8 +671,10 @@ operands as `gemm_op`.
 The runtime-precision host path first resolves precision and prepares the
 `assign_product` output in the frontend, then dispatches `gemm_op` with zero
 `beta` and the resolved precision. Its backend converts the numerical inputs.
-Owning outputs record the operation precision; writes through structural views
-preserve the parent's default. See the [MPFR/MPC adapter](../linalg/mplapack_mpfr.md).
+An owning output takes the operation precision before the backend writes. A
+structural view cannot change the precision of its tensor, so a view output of a
+tensor at another precision is rejected. See the
+[MPFR/MPC adapter](../linalg/mplapack_mpfr.md).
 
 For `CudaTensor`, `gemm`, `assign_product`, and `add_product` retain their
 Tensor epoch buffers while awaiting `co_dispatch_kernel`. The cuBLAS backend's
