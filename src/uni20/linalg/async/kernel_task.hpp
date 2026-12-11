@@ -20,8 +20,8 @@ namespace uni20::linalg
 
 /// \brief Runtime backend attempt optionally carrying a deferred kernel task.
 /// \details A decline carries no task and must satisfy the ordinary
-///          clean-decline contract, including its allowance for provisional
-///          preparation of operation-declared replaceable outputs. Success
+///          clean-decline contract: a later backend can still run the
+///          operation, and a prepared output may stay prepared. Success
 ///          without a task represents an operation that is already complete,
 ///          such as an empty output. Success with a task commits the backend
 ///          once that task is awaited; later failures are terminal exceptions

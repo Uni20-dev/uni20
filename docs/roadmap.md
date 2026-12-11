@@ -404,9 +404,9 @@ below are addressed:
 - Maintain C++23 and the captureless `static` coroutine-lambda rule.
 - Treat accessor semantics, storage domain, and symmetry metadata as
   correctness constraints.
-- Keep backend decline free of execution effects. Operation-authorized
-  preparation of a replaceable output may survive a decline; execution failure
-  is not fallback.
+- Keep a backend decline in a state from which a later backend can still run
+  the operation. Preparation of an output may survive a decline; execution
+  failure is not fallback.
 - Make allocation, materialization, transfer, synchronization, and dense
   projection explicit.
 - Prefer incremental vertical slices with independent numerical evidence over

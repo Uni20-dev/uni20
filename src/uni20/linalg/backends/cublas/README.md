@@ -41,9 +41,10 @@ fallback kernels remain operation-specific.
 
 `assign_product_op` may provisionally construct, resize, or relocate its
 replaceable output before mdspan layout and transform acceptance completes. A
-decline submits no CUDA work and leaves the prepared output available to a later
-backend, which may reuse or replace it. Fixed-output `gemm_op` retains the
-stronger unchanged-on-decline contract. The adapter receives the normalized
+decline submits none of the product's CUDA work, although allocating the output
+may have enqueued allocation work, and leaves the prepared output available to a
+later backend, which may reuse or replace it. Fixed-output `gemm_op` declines
+before it touches its output. The adapter receives the normalized
 readable descriptors, prepares the output, normalizes that output once after
 preparation, and then calls the private cuBLAS mdspan implementation directly.
 It does not redispatch the resolved operands through a `gemm_op` customization.

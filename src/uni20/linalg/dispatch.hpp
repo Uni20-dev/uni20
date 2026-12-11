@@ -419,8 +419,8 @@ bool try_dispatch_kernel(BackendSelector&& selector, Op op, Args&&... args)
 }
 
 /// \brief Normalize a selector and dispatch or report that every eligible backend declined.
-/// \details Each runtime decline has the same input-preservation and
-///          replaceable-output preparation contract as `try_dispatch_kernel`.
+/// \details Each runtime decline follows the same rule as for
+///          `try_dispatch_kernel`: a later backend can still run the operation.
 ///          Tensor operands remain tensor views until a selected backend lowers
 ///          them.
 template <class BackendSelector, class Op, class... Args>

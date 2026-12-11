@@ -266,10 +266,10 @@ output-preparation step while the output type controls whether resizing is legal
 `prepare_output` must run before materializing the output write view. For a
 resizable tensor it may reallocate and invalidate any previous mdspan-like
 object referring to the old storage. When the operation declares its output
-replaceable, a backend candidate may provisionally prepare it and later decline
-without writing result elements or submitting work. The next candidate may
-reuse or replace that prepared output. Fixed and update outputs remain unchanged
-on decline.
+replaceable, a backend candidate may provisionally prepare it and later decline.
+The next candidate may reuse or replace that prepared output. Every decline must
+leave a later candidate able to run the operation; see the
+[output contract](operations.md#output-contract).
 
 ### Fixed Output
 

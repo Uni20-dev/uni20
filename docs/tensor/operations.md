@@ -234,9 +234,8 @@ resizing may invalidate its handle.
 
 `prepare_output` may invalidate storage and resolved views. For an operation
 whose contract declares the output replaceable, a backend may prepare it before
-completing all acceptance checks. If that backend declines without writing
-result elements or submitting work, a later backend receives the prepared
-output and may reuse or replace it. If every backend declines, the output
+completing all acceptance checks. If that backend then declines, a later
+backend receives the prepared output and may reuse or replace it. If every backend declines, the output
 remains valid but its shape, allocation, placement, and values may reflect
 provisional preparation.
 
@@ -403,7 +402,7 @@ contracts described later in this guide.
 | `inner_product_host(lhs, rhs)` | Same inner product returning a C++ scalar. | CPU path writes the host result directly without allocating a scalar tensor. CUDA operands use cuBLAS when contiguous in one order, otherwise a deterministic reference reduction over any positive-strided layouts. | Returns `Async<Element>`. CUDA submission requires a CUDA-aware scheduler for the input device. |
 | `norm(input)` | Stable Euclidean full reduction returning a real `ScalarTensor`. | Uses scaled sum-of-squares in the CPU reference backend. | Implemented; returns an Async real scalar Tensor or writes an explicit async scalar output. |
 | `norm_host(input)` | Same Euclidean norm returning a real C++ scalar. | CPU path writes the host result directly. CUDA operands use cuBLAS when contiguous, otherwise a deterministic, overflow-safe reference reduction. | Returns `Async<Real>`. CUDA submission requires a CUDA-aware scheduler for the input device. |
-| `require_output`, `prepare_output` | Output-policy helpers for operation authors. | Validate only, or construct/resize/replace when the output type permits it. | Replaceable-output preparation may be provisional across backend decline; fixed and update outputs remain unchanged. |
+| `require_output`, `prepare_output` | Output-policy helpers for operation authors. | Validate only, or construct/resize/replace when the output type permits it. | Preparation may remain after a backend declines; see the [output contract](#output-contract). |
 
 With cuTENSOR enabled, tensor-valued CUDA sums allocate on the input device.
 They accumulate in the input's real precision. The CUDA `sum_host` path uses

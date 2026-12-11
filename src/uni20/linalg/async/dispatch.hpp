@@ -123,9 +123,9 @@ async::AsyncTask co_dispatch_kernel_at(backend_list<Backends...> const& backends
 ///          before dispatch completes. A backend without that customization is
 ///          invoked through its ordinary `try_kernel` implementation on the
 ///          current scheduler thread. Synchronous-only candidates decline before invocation.
-///          Runtime declines submit no work and
-///          permit fallback; an operation-declared replaceable output may
-///          remain provisionally prepared for the next backend.
+///          A runtime decline leaves a later backend able to run the
+///          operation and permits fallback; a prepared output may remain
+///          prepared for the next backend.
 ///          Before calling a task factory, dispatch awaits any optional task from
 ///          `try_make_output_preparation_task` to provision a replaceable output.
 /// \note Operation arguments are stable lvalues owned by the calling coroutine.

@@ -32,8 +32,8 @@ Kernel dispatch answers one question:
 > Which implementation in an ordered backend selector can perform this operation on
 > these tensor-view operand types and values?
 
-Except for operation-authorized provisional preparation of a replaceable output, it
-does not:
+Apart from preparing an output, which the
+[output contract](../tensor/operations.md#output-contract) allows, it does not:
 
 - choose tensor shapes or allocate outputs;
 - transfer values between storage domains;
@@ -422,8 +422,8 @@ Any coroutine it creates uses a `co_`-prefixed name.
 2. **Completed success:** `success` and no task.
 3. **Deferred success:** `success` and a task.
 
-A decline has the same input-preservation and provisional replaceable-output
-preparation contract as an ordinary `try_kernel` decline.
+A decline follows the same rule as an ordinary `try_kernel` decline: a later
+candidate can still run the operation.
 A completed success represents an operation that is already finished, such as a
 zero-size output. A deferred success commits the backend when the task is awaited;
 failures after that point are terminal and must not trigger fallback.
@@ -548,8 +548,8 @@ For each eligible backend:
 
 1. If `try_make_kernel_task` is available, the coroutine obtains a
    `KernelTaskAttempt`.
-2. A clean decline continues to the next candidate, which receives any provisionally
-   prepared replaceable output.
+2. A clean decline continues to the next candidate, which receives any output that
+   was prepared.
 3. A completed success terminates the walk.
 4. A deferred success awaits the task and then terminates the walk.
 5. If no task customization exists, an async-eligible candidate uses ordinary `try_kernel`.
@@ -867,8 +867,9 @@ When adding a kernel to a backend:
 2. Add `kernel_accepts_types` for the exact static domain.
 3. Return `yes` only when the implementation is total for that domain.
 4. Provide `try_kernel` for every `maybe` or `yes` result.
-5. Complete all runtime acceptance checks before any effect other than
-   operation-authorized provisional preparation of a replaceable output.
+5. Decline only while a later candidate can still run the operation: before
+   changing an input or a value the operation reads, and before committing a
+   result. Preparing an output first is allowed.
 6. Return a specific `KernelAttempt` for each clean-decline category.
 7. Report failures after commitment through the ordinary terminal error path.
 8. Add `try_make_kernel_task` only when suspension is required.
