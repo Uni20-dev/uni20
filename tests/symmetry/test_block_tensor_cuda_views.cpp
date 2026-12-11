@@ -124,22 +124,22 @@ TEST_F(BlockTensorCudaViews, PlanarTraceSumsDeviceBlocksAtEitherEnd)
            {K{{0, 0, 0, 0}}, K{{0, 1, 0, 1}}, K{{1, 0, 1, 0}}, K{{1, 1, 1, 1}}, K{{0, 1, 1, 0}}, K{{1, 0, 0, 1}}}, 0);
   auto const host = host_twin(t);
 
-  auto right = partial_trace<BoundaryEnd::Right>(t);
+  auto right = trace<BoundaryEnd::Right>(t);
   EXPECT_EQ(right.stored_block_count(), 2U);
-  expect_matches_host(right, partial_trace<BoundaryEnd::Right>(host), t);
+  expect_matches_host(right, trace<BoundaryEnd::Right>(host), t);
 
-  auto left = partial_trace<BoundaryEnd::Left>(t);
+  auto left = trace<BoundaryEnd::Left>(t);
   EXPECT_EQ(left.stored_block_count(), 2U);
-  expect_matches_host(left, partial_trace<BoundaryEnd::Left>(host), t);
+  expect_matches_host(left, trace<BoundaryEnd::Left>(host), t);
 
   // A view is traced in place: transpose(t) is (leḡ, leḡ) <- (leḡ, leḡ).
   auto const turned = transpose(t);
-  auto of_view = partial_trace<BoundaryEnd::Left>(turned);
-  expect_matches_host(of_view, partial_trace<BoundaryEnd::Left>(transpose(host)), t);
+  auto of_view = trace<BoundaryEnd::Left>(turned);
+  expect_matches_host(of_view, trace<BoundaryEnd::Left>(transpose(host)), t);
 
   // The full trace is a scalar tensor on the device.
-  auto full = partial_trace<BoundaryEnd::Right>(right);
-  expect_matches_host(full, partial_trace<BoundaryEnd::Right>(partial_trace<BoundaryEnd::Right>(host)), t);
+  auto full = trace<BoundaryEnd::Right>(right);
+  expect_matches_host(full, trace<BoundaryEnd::Right>(trace<BoundaryEnd::Right>(host)), t);
 }
 
 TEST_F(BlockTensorCudaViews, OtherHandPairingAndTensorProductContractOnTheDevice)

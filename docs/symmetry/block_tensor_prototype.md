@@ -121,7 +121,7 @@ parent's default. Exact mode retains ordinary scalar arithmetic semantics and
 does not reclassify stored approximations as exact.
 
 The other-hand pairing `contract_adjacent<N, BoundaryEnd::Left>(left, right, p)`,
-`tensor_product(left, right, p)` and the planar trace `partial_trace<End>(tensor, p)`
+`tensor_product(left, right, p)` and the planar trace `trace<End>(tensor, p)`
 take the same optional precision and resolve it in the same way. The trace
 uses elementwise sums and copies, which work in the arithmetic of the values
 they are given. It therefore converts each contributing block of runtime

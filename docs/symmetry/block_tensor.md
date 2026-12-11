@@ -455,7 +455,7 @@ The planar operations that compute a new tensor follow the same rule.
   repartition view of the result, so it copies no tensor.
 - `tensor_product(L, R)` is `contract_adjacent<0>(L, R)`.
 - `L * R` is `contract(L, R)`.
-- `partial_trace<End>(t)` joins the two legs at one end of the boundary. A source block
+- `trace<End>(t)` joins the two legs at one end of the boundary. A source block
   contributes when both joined legs select the same sector. Its two joined
   dense axes are summed along their diagonal through a strided diagonal view,
   and blocks that differ only in the joined sector add into one result block.

@@ -56,9 +56,9 @@ TEST(BlockTensorPrecision, FixedTraceAndOtherHandPairingRequireNativePrecision)
   a.block(g.k00)[0, 0] = 2;
   a.block(g.k11)[0, 0] = 3;
   BlockKey<0> const scalar{};
-  EXPECT_EQ((partial_trace<BoundaryEnd::Right>(a).block(scalar)[]), 5);
-  EXPECT_EQ((partial_trace<BoundaryEnd::Left>(a, native_precision<double>()).block(scalar)[]), 5);
-  EXPECT_THROW((partial_trace<BoundaryEnd::Right>(a, Precision::bits(128))), std::invalid_argument);
+  EXPECT_EQ((trace<BoundaryEnd::Right>(a).block(scalar)[]), 5);
+  EXPECT_EQ((trace<BoundaryEnd::Left>(a, native_precision<double>()).block(scalar)[]), 5);
+  EXPECT_THROW((trace<BoundaryEnd::Right>(a, Precision::bits(128))), std::invalid_argument);
   EXPECT_THROW((contract_adjacent<1, BoundaryEnd::Left>(a, a, Precision::bits(128))), std::invalid_argument);
   EXPECT_THROW((tensor_product(a, a, Precision::bits(128))), std::invalid_argument);
 }
@@ -158,14 +158,14 @@ TEST(BlockTensorPrecision, TraceConvertsEveryContributionToTheOperationPrecision
     Matrix<S> a(uninitialized, g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11}, q);
     a.block(g.k00)[0, 0] = S{third.at(p)};
     a.block(g.k11)[0, 0] = S{seventh.at(q)};
-    auto out = partial_trace<BoundaryEnd::Right>(a);
+    auto out = trace<BoundaryEnd::Right>(a);
     S const value = out.block(scalar)[];
     EXPECT_EQ(precision_of(out), q);
     EXPECT_EQ(precision_of(value), q);
     EXPECT_EQ(value, S{third.at(p).at(q) + seventh.at(q)});
 
     // An explicit request fixes the precision of the result.
-    auto low = partial_trace<BoundaryEnd::Left>(a, p);
+    auto low = trace<BoundaryEnd::Left>(a, p);
     S const low_value = low.block(scalar)[];
     EXPECT_EQ(precision_of(low), p);
     EXPECT_EQ(precision_of(low_value), p);
@@ -178,7 +178,7 @@ TEST(BlockTensorPrecision, TraceConvertsEveryContributionToTheOperationPrecision
     b.block(g.k00)[0, 1] = S{mpreal{5, p}};
     b.block(g.k00)[1, 0] = S{mpreal{6, q}};
     b.block(g.k00)[1, 1] = S{seventh.at(q)};
-    auto of_block = partial_trace<BoundaryEnd::Right>(b);
+    auto of_block = trace<BoundaryEnd::Right>(b);
     S const block_value = of_block.block(scalar)[];
     EXPECT_EQ(precision_of(block_value), q);
     EXPECT_EQ(block_value, S{third.at(p).at(q) + seventh.at(q)});
@@ -188,7 +188,7 @@ TEST(BlockTensorPrecision, TraceConvertsEveryContributionToTheOperationPrecision
         BlockTensor<S, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedSparseBlockStorage<>>;
     Wide c(uninitialized, g.sym, Codomain{g.two, g.two}, Domain{g.two, g.two}, {BlockKey<4>{{0, 0, 0, 0}}}, q);
     c.block(BlockKey<4>{{0, 0, 0, 0}})[0, 0, 0, 0] = S{third.at(p)};
-    auto complete = partial_trace<BoundaryEnd::Right, PackedCompleteBlockStorage<>>(c);
+    auto complete = trace<BoundaryEnd::Right, PackedCompleteBlockStorage<>>(c);
     EXPECT_EQ(complete.stored_block_count(), 2);
     EXPECT_EQ((S(complete.block(g.k00)[0, 0])), S{third.at(p).at(q)});
     EXPECT_EQ((S(complete.block(g.k11)[0, 0])), S{0});
@@ -244,8 +244,8 @@ TEST(BlockTensorPrecision, ExactTraceAndExplicitPrecisionForMissingDefaults)
     Matrix<S> a(uninitialized, g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11});
     a.block(g.k00)[0, 0] = S{exact_rational("1/3")};
     a.block(g.k11)[0, 0] = S{exact_rational("3/7")};
-    EXPECT_THROW((partial_trace<BoundaryEnd::Right>(a)), std::logic_error);
-    auto out = partial_trace<BoundaryEnd::Right>(a, Precision::exact());
+    EXPECT_THROW((trace<BoundaryEnd::Right>(a)), std::logic_error);
+    auto out = trace<BoundaryEnd::Right>(a, Precision::exact());
     EXPECT_EQ((out.block(scalar)[]), S{exact_rational("16/21")});
     EXPECT_TRUE((out.block(scalar)[].is_exact()));
     EXPECT_EQ(precision_of(out), Precision::exact());

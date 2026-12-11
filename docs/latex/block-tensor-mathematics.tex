@@ -2515,8 +2515,8 @@ to the first input in the same way.
 The joined legs \(X\) and \(\dual{X}\) are neighbours in the cyclic word, so
 the trace is planar.  The trace of \(t:(V_1,\ldots,V_m)\from(V_1,\ldots,V_m)\)
 is \(\sum_v t[v;v]\), reached by tracing one leg at a time from either end.
-In C++ these are \code{partial\_trace<BoundaryEnd::Right>(t)} and
-\code{partial\_trace<BoundaryEnd::Left>(t)}.  A trace that joins legs that are not
+In C++ these are \code{trace<BoundaryEnd::Right>(t)} and
+\code{trace<BoundaryEnd::Left>(t)}.  A trace that joins legs that are not
 neighbours crosses legs (\issue{327}).
 
 \section{Crossings}
@@ -3135,7 +3135,7 @@ Adjoint & \code{adjoint} & Reverses the word and dualizes & Yes \\
 Conjugate & \code{conj} & None & Yes \\
 Transpose & \code{transpose} & Moves the cut past the \(m\) outputs & Yes \\
 Inner product, norm & \code{inner\_product\_host}, \code{norm\_host} & None & Yes \\
-Planar trace & \code{partial\_trace<End>} & Removes two neighbours & Yes \\
+Planar trace & \code{trace<End>} & Removes two neighbours & Yes \\
 Other-hand pairing & \code{contract\_adjacent<N, Left>} & Removes the joined arcs & Yes \\
 Permutation & \code{permute<...>} & Reorders within a side & Bosonic \\
 Braid & None yet & Reorders, with over and under & No \\
