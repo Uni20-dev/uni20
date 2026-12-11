@@ -112,62 +112,69 @@ template <class Traits> struct PlanarTraceBinding
     std::size_t result_ordinal;
 };
 
-// The values of one contribution: the block with its joined legs summed. The first contribution
-// overwrites the result block and the others are added to it.
-template <class Traits, class OutputBlock, class SourceBlock>
-void accumulate_planar_trace_values(OutputBlock&& output, SourceBlock const& source, bool initializes)
+// Add one contribution to a result block. The first contribution overwrites the block, so the block
+// needs no initialization, and the others are added to it.
+template <class OutputBlock, class Contribution>
+void accumulate_planar_trace_contribution(OutputBlock&& output, Contribution const& contribution, bool initializes)
 {
-  if constexpr (Traits::traced_has_dense_axis)
-  {
-    auto const diagonal = diagonal_view<Traits::codomain_dense_axis, Traits::domain_dense_axis>(source);
-    constexpr std::ptrdiff_t joined_axis = -1;
-    if (initializes)
-    {
-      uni20::sum(std::forward<OutputBlock>(output), diagonal, joined_axis);
-    }
-    else
-    {
-      auto const contribution = uni20::sum(diagonal, joined_axis);
-      uni20::transform_inplace(std::forward<OutputBlock>(output), linalg::add{}, contribution);
-    }
-  }
-  else if (initializes)
-  {
-    uni20::copy(std::forward<OutputBlock>(output), source);
-  }
+  if (initializes)
+    uni20::copy(std::forward<OutputBlock>(output), contribution);
   else
-  {
-    uni20::transform_inplace(std::forward<OutputBlock>(output), linalg::add{}, source);
-  }
+    uni20::transform_inplace(std::forward<OutputBlock>(output), linalg::add{}, contribution);
 }
 
-// One contribution of a stored block at the operation precision. The dense sums and copies use
-// the arithmetic of the values they are given, so a block of runtime scalars is first converted
-// to a finite operation precision. A sum over no terms is an exact zero, which has no precision,
-// and a joined leg may have no extent. So a new result block of runtime scalars starts from zeros
-// at the operation precision and every contribution is added to it. Exact mode keeps the
-// arithmetic of the stored values.
+// The same for a contribution that is the sum of the last axis of a diagonal, the joined axis.
+template <class OutputBlock, class Diagonal>
+void accumulate_planar_trace_diagonal(OutputBlock&& output, Diagonal const& diagonal, bool initializes)
+{
+  constexpr std::ptrdiff_t joined_axis = -1;
+  if (initializes)
+    uni20::sum(std::forward<OutputBlock>(output), diagonal, joined_axis);
+  else
+    accumulate_planar_trace_contribution(std::forward<OutputBlock>(output), uni20::sum(diagonal, joined_axis), false);
+}
+
+// One contribution of a stored block at the operation precision: the block with its joined legs
+// summed along their diagonal. The dense sums and copies use the arithmetic of the values they are
+// given, so runtime scalars are first converted to a finite operation precision; only the values
+// that are read are converted. A joined leg may have no extent. The sum then has no terms, and for
+// runtime scalars it would be an exact zero, which has no precision, so that case writes zeros at
+// the operation precision instead. Exact mode keeps the arithmetic of the stored values.
 template <class Traits, class OutputBlock, class SourceBlock>
 void accumulate_planar_trace_block(OutputBlock&& output, SourceBlock const& source, bool initializes,
                                    [[maybe_unused]] Precision p)
 {
   using value_type = typename Traits::tensor_type::value_type;
-  if constexpr (has_runtime_precision_v<value_type>)
+  if constexpr (Traits::traced_has_dense_axis)
   {
-    if (!p.is_exact())
+    auto const diagonal = diagonal_view<Traits::codomain_dense_axis, Traits::domain_dense_axis>(source);
+    if constexpr (has_runtime_precision_v<value_type>)
     {
-      auto const converted = at_precision(source, p);
-      if constexpr (Traits::traced_has_dense_axis)
+      if (!p.is_exact())
       {
-        if (initializes) uni20::fill(output, scalar_at_precision<value_type>(0, p));
-        accumulate_planar_trace_values<Traits>(std::forward<OutputBlock>(output), converted, false);
+        if (source.extent(Traits::codomain_dense_axis) == 0)
+        {
+          if (initializes) uni20::fill(std::forward<OutputBlock>(output), scalar_at_precision<value_type>(0, p));
+          return;
+        }
+        accumulate_planar_trace_diagonal(std::forward<OutputBlock>(output), at_precision(diagonal, p), initializes);
+        return;
       }
-      else
-        accumulate_planar_trace_values<Traits>(std::forward<OutputBlock>(output), converted, initializes);
-      return;
     }
+    accumulate_planar_trace_diagonal(std::forward<OutputBlock>(output), diagonal, initializes);
   }
-  accumulate_planar_trace_values<Traits>(std::forward<OutputBlock>(output), source, initializes);
+  else
+  {
+    if constexpr (has_runtime_precision_v<value_type>)
+    {
+      if (!p.is_exact())
+      {
+        accumulate_planar_trace_contribution(std::forward<OutputBlock>(output), at_precision(source, p), initializes);
+        return;
+      }
+    }
+    accumulate_planar_trace_contribution(std::forward<OutputBlock>(output), source, initializes);
+  }
 }
 
 } // namespace detail

@@ -183,6 +183,15 @@ TEST(BlockTensorPrecision, TraceConvertsEveryContributionToTheOperationPrecision
     EXPECT_EQ(precision_of(block_value), q);
     EXPECT_EQ(block_value, S{third.at(p).at(q) + seventh.at(q)});
 
+    // Only the joined diagonal is read and converted, so the entries off it may be unset.
+    Matrix<S> c_diagonal(uninitialized, g.sym, Codomain{wide}, Domain{wide}, {g.k00}, q);
+    c_diagonal.block(g.k00)[0, 0] = S{third.at(p)};
+    c_diagonal.block(g.k00)[1, 1] = S{seventh.at(q)};
+    auto of_diagonal = trace<BoundaryEnd::Left>(c_diagonal, p);
+    S const diagonal_value = of_diagonal.block(scalar)[];
+    EXPECT_EQ(precision_of(diagonal_value), p);
+    EXPECT_EQ(diagonal_value, S{third.at(p) + seventh.at(q).at(p)});
+
     // Zeros of a complete result have the operation precision.
     using Wide =
         BlockTensor<S, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedSparseBlockStorage<>>;
