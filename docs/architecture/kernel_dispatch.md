@@ -125,7 +125,8 @@ by an opaque backend scalar handle. A backend may lower both operations to one
 provider GEMM implementation after applying their different output contracts.
 Because `assign_product_op` declares its output replaceable, a candidate may prepare
 that output before its final layout or transform check. A decline may therefore leave
-the output prepared for the next candidate, but may not write result elements.
+the output prepared for the next candidate; see the
+[output contract](../tensor/operations.md#output-contract).
 
 ### Backend
 
