@@ -240,9 +240,11 @@ output and may reuse or replace it. If every backend declines, the output
 remains valid but its shape, allocation, placement, and values may reflect
 provisional preparation.
 
-Inputs and fixed or update outputs remain unchanged on decline. Once a backend
-writes result elements, submits work, or enters a provider operation, later
-failure is terminal and must not trigger fallback.
+A backend that declines leaves inputs and fixed or update outputs unchanged.
+Once a backend writes result elements, submits work, or enters a provider
+operation, later failure is terminal and must not trigger fallback. What the
+operation itself may do to an output before the walk is the
+[output contract](#output-contract).
 
 ### Move and Storage Reuse
 
@@ -322,6 +324,37 @@ update output is a primal dependency, but it is not a second aliased tensor
 operand. If reverse propagation needs that value after mutation, the AD layer
 must save or reconstruct it explicitly rather than relying on an input/output
 alias hidden inside the kernel call.
+
+### Output Contract
+
+**Preparing an output is allowed.** Before any result is written, an operation
+may give an output what the result needs: its shape, its storage and, for
+runtime-precision scalars, its precision. A backend may do the same for an
+output that the operation declares replaceable. See [output shape](#output-shape)
+and [tensor precision](mpreal.md#operations).
+
+**The condition is that preparation does not sabotage a later kernel.** If the
+call is rejected afterwards, whatever runs next must still find what it needs,
+whether that is the next backend in the walk or a later call. So preparation
+leaves:
+
+- every input unchanged;
+- the old values of an update output in place, converted to the operation
+  precision if they were at another one;
+- the output a valid object that a kernel can write into.
+
+**Preparation is not undone.** After a rejected call, an overwrite output may
+have another shape, other storage or another precision than before, and its old
+values may be gone. That is not a defect: the call was asked to overwrite it.
+
+**Validating first is a courtesy.** Where a check is cheap, an operation makes
+it before it prepares anything. No implementation is required to, and an error
+that only a kernel can find is necessarily found later.
+
+**Once a backend writes results, it is committed.** A failure after that point
+is terminal, and the values of the output are unspecified. The
+[fallback contract](../architecture/kernel_dispatch.md#fallback-contract) has
+the rules for backends in full.
 
 ### Backend Selection
 

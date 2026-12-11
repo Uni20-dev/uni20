@@ -84,6 +84,14 @@ unchanged, and once a backend writes result elements, submits work, commits a
 completed result, or receives a terminal provider failure, the operation may
 not continue with another backend.
 
+These rules bind backends. A Tensor operation may prepare an output before the
+walk (shape, storage, runtime precision), provided that this does not sabotage a
+later kernel: inputs and the old values of an update output stay in place. The
+preparation is not undone when the call is then rejected. Do not report it as a
+broken decline. An operation is also not required to validate its arguments
+before it prepares. See the
+[output contract](../tensor/operations.md#output-contract).
+
 ### Symmetry preservation
 
 Symmetry metadata is mathematical state. A symmetry-typed operation must not

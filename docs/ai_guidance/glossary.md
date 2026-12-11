@@ -50,6 +50,15 @@ replaceable output for reuse or replacement by later backends. Once a backend
 writes result elements, submits work, or commits a completed result, failure is
 an operation error and must not trigger fallback.
 
+### Output preparation
+
+What an operation does to an output before any result is written: its shape,
+its storage and, for runtime-precision scalars, its precision. It is allowed as
+long as it does not sabotage a later kernel: inputs and the old values of an
+update output stay in place. It is not undone when the call is then rejected,
+so it is not a violation of a clean decline. See the
+[output contract](../tensor/operations.md#output-contract).
+
 ### Symmetry metadata
 
 Quantum-number, block-space, local-space, and leg-orientation information that

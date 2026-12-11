@@ -144,8 +144,11 @@ irrelevant when that is not obvious.
   call. Reporting a caller-created cycle at submission is best effort.
   Rejecting a valid operation is a correctness defect. See the
   [async deadlock policy](../async/runtime_model.md#deadlock-diagnostics).
-- Does a decline preserve inputs and fixed/update outputs, and limit any visible
-  mutation to operation-authorized preparation of a replaceable output?
+- Does a backend's decline preserve inputs and fixed/update outputs, and limit
+  any visible mutation to operation-authorized preparation of a replaceable
+  output? The operation's own preparation of an output before the walk is not a
+  decline effect; check it against the
+  [output contract](../tensor/operations.md#output-contract).
 - Are exceptions delivered to every required output without stranding waiters?
 - Can an unobserved failed or cancelled branch block dependent work?
 - Are read/write epochs ordered by causality rather than scheduler timing?
