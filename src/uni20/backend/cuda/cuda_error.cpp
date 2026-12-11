@@ -146,7 +146,7 @@ CudaRuntimeError::CudaRuntimeError(cudaError_t status, std::string operation, st
                                       std::source_location where)
 {
   detail::report_if_fatal(status, operation, device, where);
-  trace::raise(CudaRuntimeError(status, std::string(operation), device), where);
+  tracer::raise(CudaRuntimeError(status, std::string(operation), device), where);
 }
 
 void check(cudaError_t status, std::string_view operation, std::optional<int> device, std::source_location where)

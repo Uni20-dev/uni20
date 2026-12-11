@@ -32,11 +32,11 @@ class CudaEventPoolTest : public ::testing::Test {
     {
       calls = {};
       if (cudaGetDeviceCount(&devices_) != cudaSuccess || devices_ == 0) GTEST_SKIP() << "no CUDA device";
-      trace::get_formatting_options().set_errors_abort(false);
+      tracer::get_formatting_options().set_errors_abort(false);
     }
-    void TearDown() override { trace::get_formatting_options().set_errors_abort(abort_); }
+    void TearDown() override { tracer::get_formatting_options().set_errors_abort(abort_); }
 
-    bool abort_ = trace::get_formatting_options().errors_abort();
+    bool abort_ = tracer::get_formatting_options().errors_abort();
     int devices_ = 0;
 };
 } // namespace

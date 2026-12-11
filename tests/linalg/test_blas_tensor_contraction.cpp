@@ -690,7 +690,7 @@ TEST(BlasTensorContractionTest, LaterBatchDeclineCannotReplayTheContraction)
   int calls = 0;
   auto backends = backend_list{LoopedGemmContractionBackend{FirstBatchOnly{&calls}}, CpuReferenceBackend{}};
   std::array<std::pair<std::size_t, std::size_t>, 1> axes{{{2, 0}}};
-  auto& options = trace::get_formatting_options();
+  auto& options = tracer::get_formatting_options();
   bool const abort = options.errors_abort();
   options.set_errors_abort(false);
   EXPECT_THROW(contract(backends, out, 1., lhs, rhs, axes, 0.), KernelDispatchError);

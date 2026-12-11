@@ -12,7 +12,7 @@ namespace
 {
 struct DisableColor
 {
-    DisableColor() { trace::get_formatting_options().set_color_output(trace::FormattingOptions::ColorOptions::no); }
+    DisableColor() { tracer::get_formatting_options().set_color_output(tracer::FormattingOptions::ColorOptions::no); }
 } _disableColor;
 } // namespace
 

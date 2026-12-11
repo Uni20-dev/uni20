@@ -39,7 +39,7 @@ arguments:
   `CHECK`, including when Python exception mode is active.
 - `INFO > 0` means the provider ran but did not produce the requested result.
   The wrapper raises a structured `LapackError` containing the routine, `INFO`,
-  and interpreted reason. `trace::raise` aborts with a diagnostic in native C++
+  and interpreted reason. `tracer::raise` aborts with a diagnostic in native C++
   mode and preserves `LapackError` as an exception in Python mode.
 - A positive value explicitly documented as a usable operation status remains
   a return value. For example, expert solve wrappers report reciprocal condition

@@ -2,14 +2,14 @@
 #include <thread>
 #include <uni20/common/trace.hpp>
 
-using namespace trace;
+using namespace tracer;
 
 // Disable ANSI colors so death‑tests see plain text
 namespace
 {
 struct DisableColor
 {
-    DisableColor() { trace::get_formatting_options().set_color_output(trace::FormattingOptions::ColorOptions::no); }
+    DisableColor() { tracer::get_formatting_options().set_color_output(tracer::FormattingOptions::ColorOptions::no); }
 } _disableColor;
 
 #if UNI20_HAS_STACKTRACE
@@ -23,17 +23,17 @@ char const* kStacktraceDiagnosticRegex = "WARNING: std::stacktrace is unavailabl
 TEST(TraceMacro, TraceVariable)
 {
   std::ostringstream oss;
-  trace::get_formatting_options().set_sink([&oss](std::string msg) { oss << msg; });
+  tracer::get_formatting_options().set_sink([&oss](std::string msg) { oss << msg; });
   auto n = 123;
   TRACE("foo", n);
   EXPECT_NE(oss.str().find("foo, n = 123"), std::string::npos) << "Trace output was:\n" << oss.str();
-  trace::get_formatting_options().set_output_stream(stderr);
+  tracer::get_formatting_options().set_output_stream(stderr);
 }
 
 TEST(TraceStackMacro, TraceStackIncludesStacktraceDiagnostic)
 {
   std::ostringstream oss;
-  trace::get_formatting_options().set_sink([&oss](std::string msg) { oss << msg; });
+  tracer::get_formatting_options().set_sink([&oss](std::string msg) { oss << msg; });
   auto n = 123;
   TRACE_STACK("trace-stack", n);
   auto const output = oss.str();
@@ -45,17 +45,17 @@ TEST(TraceStackMacro, TraceStackIncludesStacktraceDiagnostic)
   EXPECT_NE(output.find("WARNING: std::stacktrace is unavailable"), std::string::npos) << "Trace output was:\n"
                                                                                        << output;
 #endif
-  trace::get_formatting_options().set_output_stream(stderr);
+  tracer::get_formatting_options().set_output_stream(stderr);
 }
 
 TEST(TraceMacro, ThreadIdAutoModeShowsOnlyNonMainThreadIds)
 {
-  auto& opts = trace::get_formatting_options();
+  auto& opts = tracer::get_formatting_options();
   auto const saved_mode = opts.threadId;
 
   std::ostringstream oss;
   opts.set_sink([&oss](std::string msg) { oss << msg; });
-  opts.threadId = trace::FormattingOptions::ThreadIdOptions::auto_detect;
+  opts.threadId = tracer::FormattingOptions::ThreadIdOptions::auto_detect;
 
   TRACE("main-before-auto-flip");
   auto main_before = oss.str();
@@ -76,18 +76,18 @@ TEST(TraceMacro, ThreadIdAutoModeShowsOnlyNonMainThreadIds)
   EXPECT_EQ(main_after.find("[TID"), std::string::npos) << "Trace output was:\n" << main_after;
 
   opts.threadId = saved_mode;
-  trace::get_formatting_options().set_output_stream(stderr);
+  tracer::get_formatting_options().set_output_stream(stderr);
 }
 
 TEST(TraceMacro, TimestampWithoutThreadIdIncludesSeparatorSpace)
 {
-  auto& opts = trace::get_formatting_options("TESTMODULE");
+  auto& opts = tracer::get_formatting_options("TESTMODULE");
   auto const saved_mode = opts.threadId;
   auto const saved_timestamp = opts.timestamp;
 
   std::ostringstream oss;
   opts.set_sink([&oss](std::string msg) { oss << msg; });
-  opts.threadId = trace::FormattingOptions::ThreadIdOptions::auto_detect;
+  opts.threadId = tracer::FormattingOptions::ThreadIdOptions::auto_detect;
   opts.timestamp = true;
 
   TRACE_MODULE(TESTMODULE, "spacing-check");
@@ -102,7 +102,7 @@ TEST(TraceMacro, TimestampWithoutThreadIdIncludesSeparatorSpace)
 
   opts.threadId = saved_mode;
   opts.timestamp = saved_timestamp;
-  trace::get_formatting_options("TESTMODULE").set_output_stream(stderr);
+  tracer::get_formatting_options("TESTMODULE").set_output_stream(stderr);
 }
 
 // Disable warning that ("foo", n) discards "foo"
@@ -112,11 +112,11 @@ TEST(TraceMacro, TimestampWithoutThreadIdIncludesSeparatorSpace)
 TEST(TraceMacro, TraceBrackets)
 {
   std::ostringstream oss;
-  trace::get_formatting_options().set_sink([&oss](std::string msg) { oss << msg; });
+  tracer::get_formatting_options().set_sink([&oss](std::string msg) { oss << msg; });
   auto n = 123;
   TRACE(("foo", n));
   EXPECT_NE(oss.str().find("(\"foo\", n) = 123"), std::string::npos) << "Trace output was:\n" << oss.str();
-  trace::get_formatting_options().set_output_stream(stderr);
+  tracer::get_formatting_options().set_output_stream(stderr);
 }
 
 #pragma GCC diagnostic pop
@@ -129,11 +129,11 @@ TEST(TraceMacro, TraceSquareBrackets)
   };
 
   std::ostringstream oss;
-  trace::get_formatting_options().set_sink([&oss](std::string msg) { oss << msg; });
+  tracer::get_formatting_options().set_sink([&oss](std::string msg) { oss << msg; });
   Dummy2D n;
   TRACE(n[2, 3]);
   EXPECT_NE(oss.str().find("n[2, 3] = result of [i,j]"), std::string::npos) << "Trace output was:\n" << oss.str();
-  trace::get_formatting_options().set_output_stream(stderr);
+  tracer::get_formatting_options().set_output_stream(stderr);
 }
 
 // in consteval context, we cannot write to the screen but instead the TRACE() macros are a no-op
@@ -156,7 +156,7 @@ TEST(TraceMacro, TraceConsteval)
 TEST(TraceMacro, TraceOnceFiresOnlyOnce)
 {
   std::ostringstream oss;
-  trace::get_formatting_options().set_sink([&oss](std::string msg) { oss << msg; });
+  tracer::get_formatting_options().set_sink([&oss](std::string msg) { oss << msg; });
 
   for (int i = 0; i < 5; ++i)
   {
@@ -169,13 +169,13 @@ TEST(TraceMacro, TraceOnceFiresOnlyOnce)
   EXPECT_EQ(output.find("hello", output.find("hello") + 1), std::string::npos) << "TRACE_ONCE emitted more than once:\n"
                                                                                << output;
 
-  trace::get_formatting_options().set_output_stream(stderr);
+  tracer::get_formatting_options().set_output_stream(stderr);
 }
 
 TEST(TraceMacro, TraceOnceDifferentSitesAreIndependent)
 {
   std::ostringstream oss;
-  trace::get_formatting_options().set_sink([&oss](std::string msg) { oss << msg; });
+  tracer::get_formatting_options().set_sink([&oss](std::string msg) { oss << msg; });
 
   for (int i = 0; i < 3; ++i)
   {
@@ -190,7 +190,7 @@ TEST(TraceMacro, TraceOnceDifferentSitesAreIndependent)
   EXPECT_NE(output.find("siteB"), std::string::npos);
   EXPECT_EQ(output.find("siteB", output.find("siteB") + 1), std::string::npos);
 
-  trace::get_formatting_options().set_output_stream(stderr);
+  tracer::get_formatting_options().set_output_stream(stderr);
 }
 
 // CHECK
@@ -270,58 +270,58 @@ TEST(PanicMacroDeathTest, PanicAlwaysAborts)
 TEST(ErrorMacroDeathTest, ErrorAlwaysAbortsWhenConfigured)
 {
   GTEST_FLAG_SET(death_test_style, "fast");
-  trace::get_formatting_options().set_errors_abort(true);
+  tracer::get_formatting_options().set_errors_abort(true);
   EXPECT_DEATH({ ERROR("fatal error"); }, "fatal error");
 }
 TEST(ErrorMacroDeathTest, ErrorAbortIncludesStacktraceDiagnostic)
 {
   GTEST_FLAG_SET(death_test_style, "fast");
-  trace::get_formatting_options().set_errors_abort(true);
+  tracer::get_formatting_options().set_errors_abort(true);
   EXPECT_DEATH({ ERROR("fatal error"); }, kStacktraceDiagnosticRegex);
 }
 TEST(ErrorIfMacroDeathTest, ErrorIfTrueAbortsWhenConfigured)
 {
   GTEST_FLAG_SET(death_test_style, "fast");
-  trace::get_formatting_options().set_errors_abort(true);
+  tracer::get_formatting_options().set_errors_abort(true);
   EXPECT_DEATH({ ERROR_IF(true, "conditional error"); }, "conditional error");
 }
 TEST(ErrorIfMacroDeathTest, ErrorIfAbortIncludesStacktraceDiagnostic)
 {
   GTEST_FLAG_SET(death_test_style, "fast");
-  trace::get_formatting_options().set_errors_abort(true);
+  tracer::get_formatting_options().set_errors_abort(true);
   EXPECT_DEATH({ ERROR_IF(true, "conditional error"); }, kStacktraceDiagnosticRegex);
 }
 TEST(ErrorIfMacro, ErrorIfFalseDoesNotAbort)
 {
-  trace::get_formatting_options().set_errors_abort(true);
+  tracer::get_formatting_options().set_errors_abort(true);
   ERROR_IF(false, "should not abort");
 }
 
 // ERROR / ERROR_IF in throw mode
 TEST(ErrorMacro, ErrorThrowsWhenAbortDisabled)
 {
-  trace::get_formatting_options().set_errors_abort(false);
+  tracer::get_formatting_options().set_errors_abort(false);
   EXPECT_THROW(ERROR("must throw"), std::runtime_error);
 }
 
 TEST(ErrorIfMacro, ErrorIfTrueThrowsWhenAbortDisabled)
 {
-  trace::get_formatting_options().set_errors_abort(false);
+  tracer::get_formatting_options().set_errors_abort(false);
   EXPECT_THROW(ERROR_IF(true, "must throw"), std::runtime_error);
 }
 
 TEST(ErrorIfMacro, ErrorIfFalseDoesNotThrowWhenAbortDisabled)
 {
-  trace::get_formatting_options().set_errors_abort(false);
+  tracer::get_formatting_options().set_errors_abort(false);
   ERROR_IF(false, "no throw");
 }
 
 TEST(RaiseFunction, PreservesConcreteExceptionType)
 {
-  bool const previous_errors_abort = trace::get_formatting_options().errors_abort();
-  trace::get_formatting_options().set_errors_abort(false);
-  EXPECT_THROW(trace::raise(std::logic_error("structured failure")), std::logic_error);
-  trace::get_formatting_options().set_errors_abort(previous_errors_abort);
+  bool const previous_errors_abort = tracer::get_formatting_options().errors_abort();
+  tracer::get_formatting_options().set_errors_abort(false);
+  EXPECT_THROW(tracer::raise(std::logic_error("structured failure")), std::logic_error);
+  tracer::get_formatting_options().set_errors_abort(previous_errors_abort);
 }
 
 // CHECK_FLOATING_EQ

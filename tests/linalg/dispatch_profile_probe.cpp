@@ -116,7 +116,7 @@ int main(int argc, char** argv)
     return 0;
   }
   int value = 0;
-  trace::get_formatting_options().set_errors_abort(false);
+  tracer::get_formatting_options().set_errors_abort(false);
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   int observations = 0;
 #endif

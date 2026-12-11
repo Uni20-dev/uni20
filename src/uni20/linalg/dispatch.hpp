@@ -349,11 +349,11 @@ void dispatch_recorded_backend_list(backend_list<Backends...> const& backends, O
   {
     auto diagnostic = make_kernel_dispatch_diagnostic(backends, results, {}, op, args...);
     dispatch_diagnostics::detail::emit(diagnostic, dispatch_diagnostics::detail::current_path());
-    trace::raise(KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::all_candidates_declined,
-                                     std::move(diagnostic.backend_attempts)));
+    tracer::raise(KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::all_candidates_declined,
+                                      std::move(diagnostic.backend_attempts)));
   }
 
-  trace::raise(
+  tracer::raise(
       make_kernel_dispatch_error<KernelDispatchFailure::all_candidates_declined>(backends, results, op, args...));
 }
 
@@ -447,11 +447,11 @@ void dynamic_dispatch_kernel(BackendSelector&& selector, Op op, Args&&... args)
       auto diagnostic = detail::make_kernel_dispatch_diagnostic(
           backends, std::span<std::optional<KernelAttempt> const>{}, {}, op, args...);
       dispatch_diagnostics::detail::emit(diagnostic, path);
-      trace::raise(KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::no_eligible_backend,
-                                       std::move(diagnostic.backend_attempts)));
+      tracer::raise(KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::no_eligible_backend,
+                                        std::move(diagnostic.backend_attempts)));
     }
 #endif
-    trace::raise(detail::make_kernel_dispatch_error<KernelDispatchFailure::no_eligible_backend>(
+    tracer::raise(detail::make_kernel_dispatch_error<KernelDispatchFailure::no_eligible_backend>(
         backends, std::span<std::optional<KernelAttempt> const>{}, op, args...));
   }
   else

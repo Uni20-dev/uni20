@@ -246,7 +246,7 @@ TEST(GemmBatchTest, LaterDeclineIsTerminalAndDoesNotReplay)
   int calls = 0;
   auto backends =
       backend_list{PortableGemmBatchBackend{DeclineSecond{&calls}}, PortableGemmBatchBackend{CpuReferenceBackend{}}};
-  auto& options = trace::get_formatting_options();
+  auto& options = tracer::get_formatting_options();
   bool const abort = options.errors_abort();
   options.set_errors_abort(false);
   EXPECT_THROW(dispatch_kernel(backends, map.batch, out, 1.0, input, input, 1.0), KernelDispatchError);

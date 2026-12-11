@@ -36,7 +36,7 @@ namespace detail
 [[noreturn]] inline void raise_terminal_info(char const* routine, char const* message, blas_int info,
                                              std::source_location where = std::source_location::current())
 {
-  trace::raise(LapackError(routine, info, message), where);
+  tracer::raise(LapackError(routine, info, message), where);
 }
 
 inline void check_invalid_argument(char const* routine, blas_int info)

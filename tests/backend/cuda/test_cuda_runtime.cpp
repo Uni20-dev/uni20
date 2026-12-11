@@ -34,15 +34,15 @@ void CUDART_CB set_flag(void* raw_flag)
 
 class ScopedThrowErrors {
   public:
-    ScopedThrowErrors() : previous_(trace::get_formatting_options().errors_abort())
+    ScopedThrowErrors() : previous_(tracer::get_formatting_options().errors_abort())
     {
-      trace::get_formatting_options().set_errors_abort(false);
+      tracer::get_formatting_options().set_errors_abort(false);
     }
 
     ScopedThrowErrors(ScopedThrowErrors const&) = delete;
     ScopedThrowErrors& operator=(ScopedThrowErrors const&) = delete;
 
-    ~ScopedThrowErrors() { trace::get_formatting_options().set_errors_abort(previous_); }
+    ~ScopedThrowErrors() { tracer::get_formatting_options().set_errors_abort(previous_); }
 
   private:
     bool previous_;

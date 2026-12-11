@@ -158,7 +158,7 @@ template <class P, class Call> mplapackint with_workspace(char const* routine, C
   if (info > 0 && !recoverable)
   {
     CHECK(std::in_range<blas_int>(info), "MPLAPACK INFO exceeds LAPACK integer range");
-    trace::raise(lapack::LapackError(routine, static_cast<blas_int>(info), "failed to converge"));
+    tracer::raise(lapack::LapackError(routine, static_cast<blas_int>(info), "failed to converge"));
   }
   return info;
 }
