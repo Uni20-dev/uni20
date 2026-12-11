@@ -59,6 +59,8 @@ void gemm(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTen
           Beta beta, std::optional<Precision> requested = {})
 {
   using scalar_type = tensor_element_t<OutputTensor>;
+  ERROR_IF(lhs.extent(1) != rhs.extent(0) || output.extent(0) != lhs.extent(0) || output.extent(1) != rhs.extent(1),
+           "GEMM operand shapes do not agree");
   auto output_span = uni20::mdspec_of(output);
   auto lhs_span = uni20::mdspec_of(lhs);
   auto rhs_span = uni20::mdspec_of(rhs);

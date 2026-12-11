@@ -77,6 +77,15 @@ TEST(LinalgDenseOpsDispatchTest, DenseMatrixCallsGemmWithoutExposingMdspan)
   EXPECT_DOUBLE_EQ((output[1, 1]), 50.0);
 }
 
+// The operation reports shapes that cannot form the product.
+TEST(LinalgDenseOpsDispatchDeathTest, GemmReportsOperandShapesThatDoNotAgree)
+{
+  uni20::DenseMatrix<double> square(2, 2), wide(2, 3), tall(3, 2);
+  EXPECT_DEATH(uni20::linalg::gemm(square, 1.0, wide, square, 0.0), "GEMM operand shapes do not agree");
+  EXPECT_DEATH(uni20::linalg::gemm(tall, 1.0, square, square, 0.0), "GEMM operand shapes do not agree");
+  EXPECT_DEATH(uni20::linalg::gemm(wide, 1.0, square, square, 0.0), "GEMM operand shapes do not agree");
+}
+
 TEST(LinalgDenseOpsDispatchTest, MatrixSetUsesCpuReferenceForEitherOwningLayout)
 {
   uni20::DenseMatrix<double> column_major(2, 3);
@@ -189,6 +198,27 @@ TEST(LinalgDenseOpsDispatchTest, NonsymmetricEigenUnpacksRealConjugatePairs)
   EXPECT_NEAR(eigenvalues[1].real(), 1.0, 1.0e-14);
   EXPECT_NEAR(std::abs(eigenvalues[0].imag()), 2.0, 1.0e-14);
   EXPECT_EQ(eigenvalues[1], uni20::conj(eigenvalues[0]));
+}
+
+// The operation reports a matrix, an eigenvalue span or eigenvectors of the wrong shape.
+TEST(LinalgDenseOpsDispatchDeathTest, NonsymmetricEigenReportsShapesThatDoNotAgree)
+{
+  using Complex = uni20::complex<double>;
+  uni20::DenseMatrix<double> matrix(2, 2), wide(2, 3);
+  std::vector<Complex> eigenvalues(2), three(3);
+  uni20::DenseMatrix<Complex> vectors(2, 2), tall(3, 2);
+  EXPECT_DEATH(uni20::linalg::nonsymmetric_eigen(wide, std::span<Complex>(eigenvalues), vectors, true),
+               "requires a square matrix");
+  EXPECT_DEATH(uni20::linalg::nonsymmetric_eigen(matrix, std::span<Complex>(three), vectors, true),
+               "requires one eigenvalue for each row");
+  EXPECT_DEATH(uni20::linalg::nonsymmetric_eigen(matrix, std::span<Complex>(eigenvalues), tall, true),
+               "requires right eigenvectors with the shape of the matrix");
+  // Without eigenvectors, the dimensions of that argument are ignored.
+  uni20::fill(matrix, 0.0);
+  matrix[0, 0] = 1.0;
+  matrix[1, 1] = 2.0;
+  uni20::linalg::nonsymmetric_eigen(matrix, std::span<Complex>(eigenvalues), tall, false);
+  EXPECT_DOUBLE_EQ(eigenvalues[0].real() + eigenvalues[1].real(), 3.0);
 }
 
 template <class Real> class LapackGeneralEigen : public testing::Test {};
