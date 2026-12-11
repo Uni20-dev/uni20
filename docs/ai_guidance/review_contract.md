@@ -77,19 +77,19 @@ Custom accessors require explicit lowering, materialization, or a generic path.
 
 ### Backend fallback
 
-Fallback is allowed only after a clean decline. A replaceable-output operation
-may authorize provisional output construction, resizing, or replacement that a
-later backend can reuse or replace. Inputs and fixed/update outputs must remain
-unchanged, and once a backend writes result elements, submits work, commits a
-completed result, or receives a terminal provider failure, the operation may
+Fallback is allowed only after a clean decline. The requirement on a decline is
+that a later backend can still run the operation, if it could have run it
+before. The inputs and the values that the operation reads must be unchanged,
+and no result may be committed. Once a backend commits to the operation,
+publishes a result, or receives a terminal provider failure, the operation may
 not continue with another backend.
 
-These rules bind backends. A Tensor operation may prepare an output before the
-walk (shape, storage, runtime precision), provided that this does not sabotage a
-later kernel: inputs and the old values of an update output stay in place. The
-preparation is not undone when the call is then rejected. Do not report it as a
-broken decline. An operation is also not required to validate its arguments
-before it prepares. See the
+Modifying an output before a decline is allowed under that rule, whether the
+Tensor operation does it before the walk or a backend does it before it
+declines: shape, storage, runtime precision, and the values of an output that
+is only overwritten. It is not undone when the call is then rejected. Do not
+report it as a broken decline. An operation is also not required to validate
+its arguments first, unless its documentation promises that. See the
 [output contract](../tensor/operations.md#output-contract).
 
 ### Symmetry preservation

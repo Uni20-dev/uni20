@@ -240,11 +240,10 @@ output and may reuse or replace it. If every backend declines, the output
 remains valid but its shape, allocation, placement, and values may reflect
 provisional preparation.
 
-A backend that declines leaves inputs and fixed or update outputs unchanged.
-Once a backend writes result elements, submits work, or enters a provider
-operation, later failure is terminal and must not trigger fallback. What the
-operation itself may do to an output before the walk is the
-[output contract](#output-contract).
+What a backend may leave behind when it declines is the
+[output contract](#output-contract): a later backend must still be able to run.
+Once a backend commits to the operation, later failure is terminal and must not
+trigger fallback.
 
 ### Move and Storage Reuse
 
@@ -327,34 +326,29 @@ alias hidden inside the kernel call.
 
 ### Output Contract
 
-**Preparing an output is allowed.** Before any result is written, an operation
-may give an output what the result needs: its shape, its storage and, for
-runtime-precision scalars, its precision. A backend may do the same for an
-output that the operation declares replaceable. See [output shape](#output-shape)
-and [tensor precision](mpreal.md#operations).
+A kernel may modify an output and then decline. The rule is that a later kernel
+can still run, if it could have run before the output was modified.
 
-**The condition is that preparation does not sabotage a later kernel.** If the
-call is rejected afterwards, whatever runs next must still find what it needs,
-whether that is the next backend in the walk or a later call. So preparation
-leaves:
+That is all that a declined or rejected call has to leave behind. It holds for
+a backend that declines, and for what the operation itself does before it tries
+any backend.
 
-- every input unchanged;
-- the old values of an update output in place, converted to the operation
-  precision if they were at another one;
-- the output a valid object that a kernel can write into.
+- **What a later kernel reads must still be there.** The inputs, and the old
+  values of an output that the operation updates, are part of the operation.
+- **What a later kernel overwrites may change.** An output may be given the
+  shape, storage and precision that the result needs, and an output that is
+  only overwritten may lose its old values. See [output shape](#output-shape)
+  and [tensor precision](mpreal.md#operations).
+- **Nothing is undone.** If every kernel declines, the output stays as it was
+  last left.
+- **Validating first is a courtesy.** An operation checks what is cheap before
+  it modifies anything, but no implementation is required to. A check that an
+  operation documents, such as rejecting a precision that a fixed scalar type
+  cannot have, still holds.
 
-**Preparation is not undone.** After a rejected call, an overwrite output may
-have another shape, other storage or another precision than before, and its old
-values may be gone. That is not a defect: the call was asked to overwrite it.
-
-**Validating first is a courtesy.** Where a check is cheap, an operation makes
-it before it prepares anything. No implementation is required to, and an error
-that only a kernel can find is necessarily found later.
-
-**Once a backend writes results, it is committed.** A failure after that point
-is terminal, and the values of the output are unspecified. The
-[fallback contract](../architecture/kernel_dispatch.md#fallback-contract) has
-the rules for backends in full.
+A kernel that has committed or published a result can no longer decline. A
+failure after that point is terminal; see the
+[fallback contract](../architecture/kernel_dispatch.md#fallback-contract).
 
 ### Backend Selection
 
@@ -818,8 +812,8 @@ both output epochs consistently.
 
 ### Failures
 
-An early backend decline is not a failure and must have no externally visible
-side effects. Once a synchronous operation fails to produce its result, the
+An early backend decline is not a failure. What it may leave behind is the
+[output contract](#output-contract). Once a synchronous operation fails to produce its result, the
 async task fails rather than trying another backend.
 
 Unhandled coroutine exceptions propagate to every output `WriteBuffer` passed

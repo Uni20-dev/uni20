@@ -143,10 +143,11 @@ unsupported stride pattern or a temporarily unavailable optional provider.
 ordinary error channels are reserved for terminal failures.
 
 This distinction matters because fallback is only correct before execution has
-started. A returned decline therefore guarantees that inputs and fixed or update
-outputs are unchanged and no work or completed result was committed. An operation may
-explicitly permit provisional construction, resizing, or replacement of a replaceable
-output; later candidates receive that prepared output.
+started. A returned decline therefore guarantees that a later candidate can still run
+the operation: the inputs and the values that the operation reads are unchanged, and
+no completed result was committed. A backend may otherwise prepare an output before
+it declines, for example by constructing, resizing or replacing it; later candidates
+receive that prepared output.
 
 ## Why clean decline is a hard invariant
 
