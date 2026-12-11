@@ -200,29 +200,80 @@ template <class S> void check_swaps()
   EXPECT_THROW(std::iter_swap(a.storage().begin(), wide.storage().begin()), std::invalid_argument);
   expect_unchanged();
 
-  // A qualified std::swap is the generic exchange through a temporary, which cannot check first.
-  // It is refused in the same cases, but only after it has moved values. With an element on the
-  // left, that element is left unset, with its precision, and the right side is unchanged.
+  // An element of an exact tensor cannot take an approximation, so it swaps only with exact values
+  // and with other elements of exact tensors.
+  DenseMatrix<S> rational(2, 2, Precision::exact());
+  auto const restore = [&] {
+    a[0, 0] = S{4};
+    wide[0, 0] = S{7};
+    rational[0, 0] = S{3};
+    other = at(5, q);
+  };
+  restore();
+  EXPECT_THROW(std::ranges::swap(a[0, 0], rational[0, 0]), std::invalid_argument);
+  EXPECT_THROW(std::ranges::swap(rational[0, 0], a[0, 0]), std::invalid_argument);
+  EXPECT_THROW(std::ranges::swap(rational[0, 0], other), std::invalid_argument);
+  EXPECT_THROW(std::ranges::swap(other, rational[0, 0]), std::invalid_argument);
+  expect_unchanged();
+  EXPECT_EQ((rational[0, 0]), S{3});
+  EXPECT_TRUE((rational[0, 0].is_exact()));
+  S whole{8};
+  std::ranges::swap(rational[0, 0], whole);
+  EXPECT_EQ((rational[0, 0]), S{8});
+  EXPECT_EQ(whole, S{3});
+  std::ranges::swap(rational[0, 0], rational[1, 1]);
+  EXPECT_EQ((rational[1, 1]), S{8});
+  EXPECT_TRUE((rational[1, 1].is_exact()));
+
+  // A qualified std::swap(x, y) is the generic exchange through a temporary: tmp = move(x), then
+  // x = move(y), then y = move(tmp). It cannot check first. It is refused in the same cases, but
+  // only after it has moved values, and one value is lost.
+  //
+  // The first assignment is refused, because x is an element that cannot take the value of y:
+  // x is left unset, with its precision, and y is unchanged.
+  restore();
   EXPECT_THROW(std::swap(a[0, 0], other), std::invalid_argument);
   EXPECT_FALSE((a[0, 0].initialized()));
   EXPECT_EQ((a[0, 0].declared_precision()), p);
   EXPECT_EQ(other, at(5, q));
   EXPECT_EQ(precision_of(other), q);
-  a[0, 0] = S{4};
-  EXPECT_EQ((precision_of(a[0, 0])), p);
+  restore();
   EXPECT_THROW(std::swap(a[0, 0], wide[0, 0]), std::invalid_argument);
   EXPECT_FALSE((a[0, 0].initialized()));
   EXPECT_EQ((wide[0, 0]), S{7});
   EXPECT_EQ((precision_of(wide[0, 0])), q);
-  a[0, 0] = S{4};
+  restore();
+  EXPECT_THROW(std::swap(rational[0, 0], a[0, 0]), std::invalid_argument);
+  EXPECT_FALSE((rational[0, 0].initialized()));
+  EXPECT_EQ((rational[0, 0].declared_precision()), Precision::exact());
+  EXPECT_EQ((a[0, 0]), S{4});
+  EXPECT_EQ((precision_of(a[0, 0])), p);
+  restore();
+  EXPECT_THROW(std::swap(rational[0, 0], other), std::invalid_argument);
+  EXPECT_FALSE((rational[0, 0].initialized()));
+  EXPECT_EQ(other, at(5, q));
+  EXPECT_EQ(precision_of(other), q);
 
-  // With an ordinary value on the left and an element on the right, the element is left unset,
-  // and the value has taken the element's old value and has lost its own.
+  // The second assignment is refused, because y is an element that cannot take the old value of
+  // x: x holds the old value of y, rounded if x is an element, and y is left unset.
+  restore();
   EXPECT_THROW(std::swap(other, a[0, 0]), std::invalid_argument);
-  EXPECT_FALSE((a[0, 0].initialized()));
-  EXPECT_EQ((a[0, 0].declared_precision()), p);
   EXPECT_EQ(other, S{4});
   EXPECT_EQ(precision_of(other), p);
+  EXPECT_FALSE((a[0, 0].initialized()));
+  EXPECT_EQ((a[0, 0].declared_precision()), p);
+  restore();
+  EXPECT_THROW(std::swap(a[0, 0], rational[0, 0]), std::invalid_argument);
+  EXPECT_EQ((a[0, 0]), S{3});
+  EXPECT_EQ((precision_of(a[0, 0])), p);
+  EXPECT_FALSE((rational[0, 0].initialized()));
+  restore();
+  EXPECT_THROW(std::swap(other, rational[0, 0]), std::invalid_argument);
+  EXPECT_EQ(other, S{3});
+  EXPECT_TRUE(other.is_exact());
+  EXPECT_FALSE((rational[0, 0].initialized()));
+  restore();
+  expect_unchanged();
 }
 } // namespace
 

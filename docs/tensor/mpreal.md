@@ -635,18 +635,31 @@ above:
 | A value at the element's precision | Swapped |
 | An exact value | The element takes it rounded; the value takes the element's old value |
 | An element or a value at another finite precision | `std::invalid_argument` |
+| An element of an exact tensor | `std::invalid_argument`: it cannot take the approximation |
+
+An element of an exact tensor swaps with exact values and with other elements
+of exact tensors, and with nothing else.
 
 The member `swap`, `std::ranges::swap`, an unqualified `swap(a, b)` and the
 standard algorithms check before they change anything, so a refused swap leaves
-both sides as they were. A qualified `std::swap(a, b)` is the generic exchange
-through a temporary, which cannot check first. It is refused in the same cases,
-but only after it has moved values:
+both sides as they were.
 
-- **An element on the left** is left unset. The right side is unchanged.
-- **An ordinary value on the left and an element on the right.** The element is
-  left unset. The value has taken the element's old value and has lost its own.
+A qualified `std::swap(a, b)` is the generic exchange through a temporary:
+`tmp = std::move(a)`, then `a = std::move(b)`, then `b = std::move(tmp)`. It
+cannot check first. It is refused in the same cases, but only after it has
+moved values, and one value is lost. Which one depends on which assignment is
+refused:
 
-Use `std::ranges::swap` where a refused swap must change nothing.
+- **The first, `a = std::move(b)`.** `a` is an element that cannot take the
+  value of `b`. Then `a` is left unset and `b` is unchanged.
+- **The second, `b = std::move(tmp)`.** `b` is an element that cannot take the
+  old value of `a`. Then `a` holds the old value of `b`, rounded if `a` is an
+  element, and `b` is left unset. This happens with an ordinary value on the
+  left, and with an element of a finite tensor on the left and an element of an
+  exact tensor on the right.
+
+Do not use a qualified `std::swap` on an element unless the other side is known
+to have its precision. `std::ranges::swap` changes nothing when it is refused.
 
 ### The tensor
 
