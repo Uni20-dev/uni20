@@ -2,10 +2,14 @@
 #include <uni20/async/tbb_scheduler.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_svd.hpp>
+#include <uni20/symmetry/block_tensor_trace.hpp>
 #include <uni20/tensor/transform.hpp>
+
+#include "block_tensor_test_indices.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -52,6 +56,44 @@ TEST(BlockTensorTbbTest, ParallelSeparateStorageContractsIndependentOutputBlocks
 
   EXPECT_DOUBLE_EQ((result.block(typename decltype(result)::key_type{{0, 0}})[0, 0]), 61.0);
   EXPECT_DOUBLE_EQ((result.block(typename decltype(result)::key_type{{1, 1}})[0, 0]), 218.0);
+}
+
+TEST(BlockTensorTbbTest, ParallelStorageTracesIndependentOutputBlocks)
+{
+  Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = QNum::identity(symmetry);
+  auto const q1 = make_qnum(symmetry, {{"N", 1}});
+  BlockSpace const external(symmetry, {{q0, 2}, {q1, 3}}, "external");
+  BlockSpace const joined(symmetry, {{q0, 2}, {q1, 2}}, "joined");
+  using InputStorage = SeparateSparseBlockStorage<>;
+  using OutputStorage = ParallelSeparateSparseBlockStorage<>;
+  using Tensor = BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, InputStorage>;
+  using Key = typename Tensor::key_type;
+  // Each of the two result blocks receives a contribution from both sectors of the joined leg.
+  Tensor tensor(symmetry, Codomain{external, joined}, Domain{external, joined},
+                {Key{{0, 0, 0, 0}}, Key{{0, 1, 0, 1}}, Key{{1, 0, 1, 0}}, Key{{1, 1, 1, 1}}});
+  double next = 0;
+  for (auto const& key : tensor.stored_keys())
+  {
+    auto block = tensor.block(key);
+    test::for_each_block_index(block, [&](auto... index) { block[index...] = ++next; });
+  }
+
+  auto const serial = trace<BoundaryEnd::Right>(tensor);
+  async::TbbScheduler scheduler{4};
+  async::ScopedScheduler scoped(&scheduler);
+  auto const parallel = trace<BoundaryEnd::Right, OutputStorage>(tensor);
+  static_assert(std::same_as<typename decltype(parallel)::storage_policy, OutputStorage>);
+
+  ASSERT_EQ(parallel.stored_block_count(), 2U);
+  ASSERT_TRUE(std::ranges::equal(parallel.stored_keys(), serial.stored_keys()));
+  for (auto const& key : serial.stored_keys())
+  {
+    auto const expected = serial.block(key);
+    auto const actual = parallel.block(key);
+    test::for_each_block_index(expected,
+                               [&](auto... index) { EXPECT_DOUBLE_EQ((actual[index...]), (expected[index...])); });
+  }
 }
 
 TEST(BlockTensorTbbTest, ParallelPackedStorageFactorizesIndependentChargeSectors)

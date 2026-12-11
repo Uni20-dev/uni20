@@ -3,6 +3,7 @@
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
+#include <uni20/symmetry/block_tensor_trace.hpp>
 #include <uni20/tensor/copy.hpp>
 
 namespace
@@ -74,6 +75,98 @@ void expect_device_result(auto const& result, auto const& reference)
     ASSERT_EQ(out.extents(), ref.extents());
     test::for_each_block_index(ref, [&](auto... i) { EXPECT_EQ((out[i...]), (ref[i...])); });
   }
+}
+
+// The host tensor with the boundary, stored keys and values of a device tensor.
+template <class DeviceTensor> auto host_twin(DeviceTensor const& device)
+{
+  using Host = BlockTensor<double, typename DeviceTensor::codomain_type, typename DeviceTensor::domain_type,
+                           PackedSparseBlockStorage<>>;
+  auto keys = device.stored_keys();
+  Host host(device.symmetry(), device.codomain(), device.domain(), {keys.begin(), keys.end()});
+  for (auto key : keys)
+  {
+    auto source = to_host(device.block(key));
+    auto target = host.block(key);
+    test::for_each_block_index(target, [&](auto... i) { target[i...] = source[i...]; });
+  }
+  return host;
+}
+
+// A device result against the same operation on the host. The seeded values are small integers,
+// so both are exact.
+void expect_matches_host(auto const& result, auto const& host, auto const& source)
+{
+  static_assert(std::same_as<typename std::remove_cvref_t<decltype(result)>::storage_policy, Storage>);
+  EXPECT_EQ(&result.allocation_context(), &source.allocation_context());
+  EXPECT_EQ(result.codomain(), host.codomain());
+  EXPECT_EQ(result.domain(), host.domain());
+  ASSERT_TRUE(std::ranges::equal(result.stored_keys(), host.stored_keys()));
+  ASSERT_GT(host.stored_block_count(), 0U);
+  for (auto key : host.stored_keys())
+  {
+    auto out = to_host(result.block(key));
+    auto ref = host.block(key);
+    test::for_each_block_index(ref, [&](auto... i) { EXPECT_EQ((out[i...]), (ref[i...])); });
+  }
+}
+
+TEST_F(BlockTensorCudaViews, PlanarTraceSumsDeviceBlocksAtEitherEnd)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  BlockSpace leg(sym, {{QNum::identity(sym), 2}, {make_qnum(sym, {{"N", 1}}), 3}}, "leg");
+  using K = BlockKey<4>;
+  // Each result block of either trace has two contributions, one for each sector of the joined
+  // legs, and two stored blocks contribute to neither trace.
+  auto t =
+      seed(resources, sym, Codomain{leg, leg}, Domain{leg, leg},
+           {K{{0, 0, 0, 0}}, K{{0, 1, 0, 1}}, K{{1, 0, 1, 0}}, K{{1, 1, 1, 1}}, K{{0, 1, 1, 0}}, K{{1, 0, 0, 1}}}, 0);
+  auto const host = host_twin(t);
+
+  auto right = trace<BoundaryEnd::Right>(t);
+  EXPECT_EQ(right.stored_block_count(), 2U);
+  expect_matches_host(right, trace<BoundaryEnd::Right>(host), t);
+
+  auto left = trace<BoundaryEnd::Left>(t);
+  EXPECT_EQ(left.stored_block_count(), 2U);
+  expect_matches_host(left, trace<BoundaryEnd::Left>(host), t);
+
+  // A view is traced in place: transpose(t) is (leḡ, leḡ) <- (leḡ, leḡ).
+  auto const turned = transpose(t);
+  auto of_view = trace<BoundaryEnd::Left>(turned);
+  expect_matches_host(of_view, trace<BoundaryEnd::Left>(transpose(host)), t);
+
+  // The full trace is a scalar tensor on the device.
+  auto full = trace<BoundaryEnd::Right>(right);
+  expect_matches_host(full, trace<BoundaryEnd::Right>(trace<BoundaryEnd::Right>(host)), t);
+}
+
+TEST_F(BlockTensorCudaViews, OtherHandPairingAndTensorProductContractOnTheDevice)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  BlockSpace leg(sym, {{QNum::identity(sym), 2}, {make_qnum(sym, {{"N", 1}}), 3}}, "leg");
+  using K = BlockKey<3>;
+  // L : (v) <- (x, a) and R : (b, x) <- (c).
+  auto tree = seed(resources, sym, Codomain{leg}, Domain{leg, leg}, {K{{0, 0, 0}}, K{{1, 0, 1}}, K{{1, 1, 0}}}, 0);
+  auto fork = seed(resources, sym, Codomain{leg, leg}, Domain{leg}, {K{{0, 0, 0}}, K{{0, 1, 1}}, K{{1, 0, 1}}}, 20);
+  auto const host_tree = host_twin(tree);
+  auto const host_fork = host_twin(fork);
+
+  // (b, v) <- (c, a)
+  auto paired = contract_adjacent<1, BoundaryEnd::Left>(tree, fork);
+  expect_matches_host(paired, contract_adjacent<1, BoundaryEnd::Left>(host_tree, host_fork), tree);
+
+  // Views of device tensors pair too: transpose(fork) is (leḡ) <- (leḡ, leḡ).
+  auto const turned = transpose(fork);
+  auto const host_turned = transpose(host_fork);
+  auto of_views = contract_adjacent<1, BoundaryEnd::Left>(turned, transpose(tree));
+  expect_matches_host(of_views, contract_adjacent<1, BoundaryEnd::Left>(host_turned, transpose(host_tree)), tree);
+
+  // Free legs on both sides of both operands: (v, b, x) <- (x, a, c).
+  auto product = tensor_product(tree, fork);
+  expect_matches_host(product, tensor_product(host_tree, host_fork), tree);
 }
 
 TEST_F(BlockTensorCudaViews, NoncontiguousPermutationsContractIntoReturningAndFixedOutputs)

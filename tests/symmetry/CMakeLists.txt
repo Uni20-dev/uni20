@@ -16,6 +16,7 @@ add_test_module(symmetry
           test_block_tensor_adjoint.cpp
           test_block_tensor_permute.cpp
           test_block_tensor_repartition.cpp
+          test_block_tensor_planar.cpp
           test_dual_space.cpp
   LIBS uni20_common uni20_core uni20_symmetry
 )
