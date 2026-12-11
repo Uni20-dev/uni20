@@ -52,20 +52,28 @@ TEST(TensorStrings, ConstructionAndElementAccess)
 
 TEST(TensorStrings, CopyMoveAndReshape)
 {
+  // Strings longer than the small-string buffer own heap storage, so copies and moves of the
+  // elements are exercised for real.
+  std::string const long_word(100, 'x');
   auto words = make_words();
+  words[1, 1] = long_word;
   Strings copy = words;
   copy[0, 0] = "changed";
   EXPECT_EQ((words[0, 0]), "a");
+  EXPECT_EQ((copy[1, 1]), long_word);
 
   Strings moved = std::move(copy);
   EXPECT_EQ((moved[0, 0]), "changed");
+  EXPECT_EQ((moved[1, 1]), long_word);
   Strings assigned;
   assigned = words;
-  EXPECT_EQ((assigned[1, 1]), "e");
+  EXPECT_EQ((assigned[1, 1]), long_word);
 
   assigned.reset_shape(Strings::extents_type(3, 1));
   EXPECT_EQ(assigned.extent(0), 3);
   EXPECT_EQ(assigned.extent(1), 1);
+  EXPECT_EQ((words[1, 1]), long_word);
+  EXPECT_EQ((uni20::make_tensor<uni20::RowMajor>(uni20::permute<1, 0>(words))[1, 1]), long_word);
 }
 
 TEST(TensorStrings, ViewsAndMaterialization)
