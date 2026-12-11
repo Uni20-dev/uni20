@@ -414,8 +414,11 @@ compressed diagonal exchanges its extents. For complex blocks, both views
 expose the same stored diagonal through a read-only, conjugated component span.
 Scaling and contraction can therefore skip the structural zeros.
 
-The implemented bosonic edge-repartition slice bends only a leftmost or
-rightmost factor. It owns a transformed canonical key index which maps to the
+The implemented bosonic repartition moves the cut between the codomain and the
+domain. `repartition<Side, End, Count>` bends `Count` legs around the left or
+the right end, `repartition<N>` bends at the right end until the codomain has
+`N` legs, and `transpose` bends every leg. Each is a single view, whatever the
+number of legs that move. The view owns a transformed canonical key index which maps to the
 source tensor's unchanged physical block bindings. The view stores direct
 dense-block descriptors rather than a reference to an intermediate mapped view,
 so mapped permutations and repartitions compose without copying payload. A
@@ -436,13 +439,32 @@ cross-boundary movement remains an explicit `repartition`. A permutation may
 resort its logical key index and expose permuted `layout_stride` blocks, but it
 does not move payload.
 
-For synchronous host contraction, either operand may be a permutation, an
-edge repartition, or a composition of these views. The returning and fixed-output
+For synchronous host contraction, either operand may be a permutation, a
+repartition, or a composition of these views. The returning and fixed-output
 forms of `contract` and `contract_adjacent<N>` use those block descriptors
 directly. This includes packed and separate blocks and scheduler-batched output.
 Forming the view allocates host metadata for its key index and block descriptors
 and shares the owner's numerical payload. The dense backend can still pack a
 strided block for an individual contraction.
+
+The planar operations that compute a new tensor follow the same rule.
+
+- `contract_adjacent<N, BoundaryEnd::Left>(L, R)`, the other-hand pairing, joins
+  the first `N` inputs of `L` to the last `N` outputs of `R`. It reads both
+  operands through repartition views and writes the result through a
+  repartition view of the result, so it copies no tensor.
+- `tensor_product(L, R)` is `contract_adjacent<0>(L, R)`.
+- `L * R` is `contract(L, R)`.
+- `trace<End>(t)` joins the two legs at one end of the boundary. A source block
+  contributes when both joined legs select the same sector. Its two joined
+  dense axes are summed along their diagonal through a strided diagonal view,
+  and blocks that differ only in the joined sector add into one result block.
+  Compressed diagonal blocks are not accepted.
+
+For the bosonic Abelian symmetries every coefficient of these operations is
+one. The boundaries, the index sums and the pictures are in
+[conventions.md](conventions.md) and in the mathematical reference
+(`docs/latex/block-tensor-mathematics.tex`).
 
 An identity dense-axis mapping retains the original block descriptor and
 accessor, including compressed diagonal representation. `as_block_tensor_view`

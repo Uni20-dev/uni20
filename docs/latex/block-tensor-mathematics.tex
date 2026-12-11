@@ -2193,8 +2193,8 @@ order.  Their \emph{composition} is
 \]
 \end{definition}
 
-In C++ this is \code{contract(L, R)}.  There is no \code{operator*} for
-\code{BlockTensor} today.  The right operand is applied first.  Equality of the joined spaces includes their labels
+In C++ this is \code{contract(L, R)}, which can also be written
+\code{L * R}.  The right operand is applied first.  Equality of the joined spaces includes their labels
 (Section~\ref{sec:labels}).  On sector matrices composition is the matrix
 product, \((L\circ R)_c=L_cR_c\).
 
@@ -2267,7 +2267,8 @@ list of legs,
 \]
 \end{definition}
 
-This is \code{contract\_adjacent<0>(L, R)}.  In the cyclic word of the result,
+In C++ this is \code{tensor\_product(L, R)}, which is
+\code{contract\_adjacent<0>(L, R)}.  In the cyclic word of the result,
 the word of \(R\) is inserted into the word of \(L\) between the outputs of
 \(L\) and its reversed inputs.
 
@@ -2298,7 +2299,10 @@ First input, at the left & \code{repartition<Domain, Left>}
 \end{tabular}
 \end{center}
 The first template argument names the list that the leg leaves.  The second
-names the end.
+names the end.  A third gives the number of legs to bend, one after the other,
+in a single view: \code{repartition<Codomain, Left, 2>} bends the first two
+outputs.  \code{repartition<N>} bends legs at the right end, in whichever
+direction is needed, until the codomain has \(N\) legs.
 \end{definition}
 
 The bends come from the isomorphisms
@@ -2433,8 +2437,8 @@ Its cyclic word \((\dual{W_n},\ldots,\dual{W_1},V_1,\ldots,V_m)\) is a rotation
 of \(\cyc(t)\).  The transpose is therefore a composite of bends: bend the
 \(m\) outputs to the right end of the inputs, one at a time, then bend the
 \(n\) original inputs to the left end of the outputs.  It turns the diagram by
-\(180^{\circ}\).  It does not conjugate any coefficient.  Uni20 has no named
-function for it today.
+\(180^{\circ}\).  It does not conjugate any coefficient.  In C++ this is
+\code{transpose(t)}, a single view.
 
 \begin{figure}[ht]
 \centering
@@ -2511,7 +2515,9 @@ to the first input in the same way.
 The joined legs \(X\) and \(\dual{X}\) are neighbours in the cyclic word, so
 the trace is planar.  The trace of \(t:(V_1,\ldots,V_m)\from(V_1,\ldots,V_m)\)
 is \(\sum_v t[v;v]\), reached by tracing one leg at a time from either end.
-Uni20 has no named trace operation today (\issue{327}).
+In C++ these are \code{trace<BoundaryEnd::Right>(t)} and
+\code{trace<BoundaryEnd::Left>(t)}.  A trace that joins legs that are not
+neighbours crosses legs (\issue{327}).
 
 \section{Crossings}
 \label{sec:crossings}
@@ -2599,9 +2605,12 @@ first \(N\) inputs of \(L\) to the last \(N\) outputs of \(R\) gives
 \]
 \end{definition}
 
-This pairing is planar: \(R\) sits above and to the left of \(L\).  Uni20 has
-no function for it today, so it is reached with bends.  On a square lattice
-one of the two directions needs it (Section~\ref{sec:lattice}).
+This pairing is planar: \(R\) sits above and to the left of \(L\).  In C++ it
+is \code{contract\_adjacent<N, BoundaryEnd::Left>(L, R)}.  The second argument
+names the end of the inputs of \(L\) that is joined, and
+\code{BoundaryEnd::Right} gives the partial composition of
+Section~\ref{sec:partial}.  On a square lattice one of the two directions
+uses it (Section~\ref{sec:lattice}).
 
 Any other pairing needs an explicit \code{permute} first.  Its cost then
 depends on the symmetry class.
@@ -3118,16 +3127,16 @@ matrix products whose order can be chosen for each combination of blocks
 \toprule
 Operation & C++ & Cyclic word and cut & Today \\
 \midrule
-Composition & \code{contract} & Removes the joined arcs & Yes \\
+Composition & \code{contract}, \code{*} & Removes the joined arcs & Yes \\
 Partial composition & \code{contract\_adjacent<N>} & Removes the joined arcs & Yes \\
-Tensor product & \code{contract\_adjacent<0>} & Inserts one word in the other & Untested \\
-Bend & \code{repartition<Side, End>} & Moves the cut by one & Yes \\
+Tensor product & \code{tensor\_product} & Inserts one word in the other & Yes \\
+Bend & \code{repartition<Side, End, Count>}, \code{repartition<N>} & Moves the cut & Yes \\
 Adjoint & \code{adjoint} & Reverses the word and dualizes & Yes \\
 Conjugate & \code{conj} & None & Yes \\
-Transpose & Bends & Moves the cut past the \(m\) outputs & By bends \\
+Transpose & \code{transpose} & Moves the cut past the \(m\) outputs & Yes \\
 Inner product, norm & \code{inner\_product\_host}, \code{norm\_host} & None & Yes \\
-Planar trace & None yet & Removes two neighbours & No \\
-Other-hand pairing & None yet & Removes the joined arcs & By bends \\
+Planar trace & \code{trace<End>} & Removes two neighbours & Yes \\
+Other-hand pairing & \code{contract\_adjacent<N, Left>} & Removes the joined arcs & Yes \\
 Permutation & \code{permute<...>} & Reorders within a side & Bosonic \\
 Braid & None yet & Reorders, with over and under & No \\
 Decomposition & \code{block\_svd} and stages & Adds a bond leg to each factor & SVD \\
@@ -3135,10 +3144,8 @@ Decomposition & \code{block\_svd} and stages & Adds a bond leg to each factor & 
 \end{tabular}
 \end{center}
 
-The tensor product with free legs on both operands is allowed by the
-concept of \code{contract\_adjacent}, but only composition over the unit is
-tested.  The missing planar operations, transpose, the planar trace and the
-other-hand pairing, are scoped in \issue{397}.
+Every planar operation of this part is a named function, tested against an
+explicit sum over indices (\issue{397}).
 
 % ===========================================================================
 \part{Diagrams}
@@ -3905,8 +3912,8 @@ Section~\ref{sec:admissible}.
         \((l,d,d')\from(u,u',r')\).
   \item A vertical bond joins the last output \(d\) of the upper vertex to the
         first input \(u\) of the lower vertex.  It is the other-hand pairing,
-        with boundary \((l,l',d')\from(u,r,r')\).  Today it is reached with
-        bends.
+        \code{contract\_adjacent<1, BoundaryEnd::Left>(lower, upper)}, with
+        boundary \((l,l',d')\from(u,r,r')\).
 \end{itemize}
 Closing a lattice into a torus joins legs that are not neighbours in the
 cyclic word, so it is not planar (Section~\ref{sec:admissible}).
@@ -4302,7 +4309,7 @@ Issue & Question & Where \\
             & Sections~\ref{sec:fermions} and \ref{sec:su2}, proposed \\
 \issue{327} & General pairings and the partial trace
             & Sections~\ref{sec:trace} and \ref{sec:admissible} \\
-\issue{397} & The missing planar operations
+\issue{397} & The planar operations as named functions
             & Sections~\ref{sec:planar} and \ref{sec:admissible} \\
 \issue{388} & Sites of PEPS and PEPO, and networks in two dimensions
             & Sections~\ref{sec:lattice} and \ref{sec:higherdim}, proposed \\

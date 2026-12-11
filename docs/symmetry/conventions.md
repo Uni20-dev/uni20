@@ -33,7 +33,7 @@ first starting at 1. Uni20 uses the same order with zero-based positions.
 
 ## Composition and partial contraction
 
-`contract(L, R)` composes the maps as `L ∘ R`, applying `R` first. There is no `operator*` for `BlockTensor` today. The domain of `L` matches
+`contract(L, R)` composes the maps as `L ∘ R`, applying `R` first. `L * R` is the same call. The domain of `L` matches
 the codomain of `R` leg by leg in the same order, including space labels.
 The coefficient of the result is `Σₓ L[v…; x…] R[x…; w…]`.
 
@@ -45,6 +45,42 @@ In general the outputs are `L.codomain + R.codomain[N:]` and the inputs are
 `L.domain[:n−N] + R.domain`, where `n` is the number of inputs of `L`.
 Drawing `R` above and to the right of `L` exposes this seam without a crossing.
 Partial composition is a Uni20 extension to TensorKit's full matrix product.
+
+`contract_adjacent<N, BoundaryEnd::Left>(L, R)` is the pairing of the other
+hand. It joins the first N inputs of `L` to the last N outputs of `R`, in
+order. For example, if `L : (x,y,a) → (b,c)` and `R : (d,e) → (f,x,y)`, the
+result has boundary `(f,b,c) ← (d,e,a)` and coefficient
+`Σₓᵧ L[b,c; x,y,a] R[f,x,y; d,e]`. In general the outputs are
+`R.codomain[:m−N] + L.codomain` and the inputs are `R.domain + L.domain[N:]`,
+where `m` is the number of outputs of `R`. Drawing `R` above and to the left of
+`L` exposes this seam without a crossing. The second template argument names
+the end of the inputs of `L` that is joined, and `BoundaryEnd::Right` is
+`contract_adjacent<N>`. On a square lattice with the vertex
+`T : (l,d) ← (u,r)`, a vertical bond joins the first input of the lower vertex
+to the last output of the upper one, which is this pairing with N = 1:
+`contract_adjacent<1, BoundaryEnd::Left>(lower, upper)`.
+
+The operands of the other-hand pairing are read through bends, and the result
+is written through one, so no tensor is copied. The joined legs lie in the
+middle of each stored block, so the dense backend may pack blocks for each
+product.
+
+`tensor_product(L, R)` places `L` to the left of `R` and joins nothing. For
+`L : W → V` and `R : W′ → V′` the result is `(V,V′) ← (W,W′)` with coefficient
+`L[v; w] R[v′; w′]`. It is `contract_adjacent<0>(L, R)`.
+
+## Planar trace
+
+`trace<BoundaryEnd::Right>(t)` joins the last output of `t` to its last input
+and sums over them. For `t : (w₁,…,wₙ,x) → (v₁,…,vₘ,x)` the result is
+`(v₁,…,vₘ) ← (w₁,…,wₙ)` with coefficient `Σₓ t[v₁,…,vₘ,x; w₁,…,wₙ,x]`.
+`trace<BoundaryEnd::Left>(t)` joins the first output to the first input in the
+same way. The two joined spaces must be equal. They are neighbours in the
+cyclic order of the legs, so no leg is crossed. Repeating either trace gives
+the full trace of a map from a list of spaces to itself.
+
+A trace that joins legs that are not neighbours crosses the legs between them.
+Closing a strip into a torus is an example. It needs a permutation first.
 
 ## MPS sites, centers, and environments
 
@@ -131,6 +167,24 @@ Here a bar denotes the dual of the moved space.
 | Last output at right | v₁,…,vₘ₋₁ | w₁,…,wₙ, v̄ₘ |
 | Last input at right | v₁,…,vₘ, w̄ₙ | w₁,…,wₙ₋₁ |
 
+`repartition<Side, End, Count>(t)` bends `Count` legs one after another, as a
+single view. They arrive on the other side in reverse order. For
+`t : (a,b,c) ← (d,e)`:
+
+| Call | Result |
+|---|---|
+| `repartition<MorphismSide::Codomain, BoundaryEnd::Right, 2>(t)` | `(a) ← (d,e,c̄,b̄)` |
+| `repartition<MorphismSide::Codomain, BoundaryEnd::Left, 2>(t)` | `(c) ← (b̄,ā,d,e)` |
+| `repartition<MorphismSide::Domain, BoundaryEnd::Left, 1>(t)` | `(d̄,a,b,c) ← (e)` |
+| `repartition<2>(t)` | `(a,b) ← (d,e,c̄)` |
+| `repartition<4>(t)` | `(a,b,c,ē) ← (d)` |
+| `transpose(t)` | `(ē,d̄) ← (c̄,b̄,ā)` |
+
+`repartition<N>(t)` bends legs at the right end, in whichever direction is
+needed, until there are N outputs. It is TensorKit's `repartition(t, N)`.
+`transpose(t)` bends every leg: the inputs go around one end and the outputs
+around the other, and both ways of turning give the same tensor.
+
 Each row and its inverse preserve the cyclic list up to rotation. To move an
 interior leg, first bring it to an end with a permutation. For ordinary
 bosonic exchange the coefficient is one. A braided category needs the actual
@@ -147,7 +201,7 @@ The adjoint reflects the diagram across a horizontal line and reverses the
 arrows. It exchanges the input and output groups, preserves order within each
 group, and conjugates the coefficients. In particular,
 `t†[w₁,…,wₙ; v₁,…,vₘ] = conj(t[v₁,…,vₘ; w₁,…,wₙ])`.
-The planar transpose rotates the diagram by 180 degrees. This reverses the
+The planar transpose, `transpose(t)`, rotates the diagram by 180 degrees. This reverses the
 order along each edge and exchanges sides with duality bends. Rotation alone
 does not complex-conjugate a coefficient. Numerical `conj(t)` leaves the
 boundary in place.
