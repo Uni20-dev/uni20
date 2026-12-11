@@ -565,12 +565,14 @@ tensor into a dense array, mapping its right leg to the dense left leg and its
 left leg to the dense right leg.
 
 - **Gram.** The Gram of the fused right pair, `theta : (r1′, r2′) ← (r1, r2)`,
-  is three compositions over two legs. Their operands are bent, permuted and
-  adjoint views (`repartition`, `permute`, `adjoint`). In the default build
-  `gram_y` copies each of them before the products (`contraction_operand`,
-  counted as `operand_copy`). With `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` it
-  passes the views as they are. The final reordering of the Gram is copied into
-  an owned tensor (`owned`).
+  is two compositions over two legs and one other-hand pairing over two legs.
+  No leg crosses another. The operands of the compositions are bent and adjoint
+  views (`repartition`, `adjoint`). In the default build `gram_y` copies them
+  before the products (`contraction_operand`, counted as `operand_copy`). With
+  `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` it passes the views as they are. The last
+  step stands the two products side by side and joins their inner legs
+  (`contract_adjacent<2, BoundaryEnd::Left>`). It reads bent views in either
+  build and writes the Gram in its final order.
 - **Cut.** `block_svd(theta)` gives the spectrum per charge of the pair, a
   `cut_rule` chooses the states, and `make_svd_selection` with
   `materialize_svd` gives the isometry `W : (r1, r2) ← (k)`.
@@ -583,7 +585,11 @@ left leg to the dense right leg.
   ```
 
   The sum runs over the vertical bond `s` and the four horizontal legs. `kL`
-  and `kR` are the new left and right bonds.
+  and `kR` are the new left and right bonds. `W` closes the right bonds of the
+  upper vertex and its transpose the left bonds of the lower vertex
+  (`contract_adjacent<1>` twice). The two halves then share `(l1, s, r2)` and
+  compose (`contract`), so no leg crosses another and the largest step is one
+  matrix product for each pair of blocks.
 
 The executable uses packed host blocks in both CPU-only and CUDA-enabled
 builds. Its Gram has two dense axes on each side of the morphism. The current
@@ -597,13 +603,18 @@ under unitary changes of basis within a charge sector. The physical partition
 function comes from closing the opposite legs and restoring the accumulated
 log scales.
 
-`contract` and `contract_adjacent` take a permuted or bent view as it is, and
-the result is the same as with an owning copy, but the speed is not. Of the
-thirteen places where the engine prepares an operand, eight copy it and five
-leave the view. Timed one place at a time at bonds 32 and 48, a view in place of
-the copy makes the flow 2 to 3 times slower for each operand of the Gram and
-30 to 85 times slower in the update, and the ring of three up to 40 times
-slower; at the five other places the view costs the same or less.
+`contract` and `contract_adjacent` take a permuted, bent or adjoint view as it
+is, and the result is the same as with an owning copy. The speed is not yet the
+same, because the dense backend packs a strided block again for each pair of
+blocks it takes part in. The engine therefore copies eight operands once before
+their contractions: the bent vertex of the Gram, the three adjoints, and four
+operands of the multi-tensor rings. With views in their place a flow at bond 48
+takes about a tenth longer, and the rings of two and three at bond 24 about
+twice as long. The other operands stay views. Two of them are the operands of
+the Gram's last step, whose pairing leaves the joined legs in the middle of each
+stored block. The ten Grams of a five-round flow at bond 48 take 0.57 s this
+way, and 0.35 s when the operands are copied into the order of a matrix product
+first. These copies go when the backend has kernels for the layouts (#339).
 
 ### The cut rule
 
