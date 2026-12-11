@@ -387,11 +387,10 @@ output and may reuse or replace it.
 An operation on runtime-precision scalars prepares its outputs before the walk.
 An owning output takes the operation precision first, as described under
 [tensor precision](../tensor/mpreal.md#operations). That is an effect of the
-operation, not of a backend, and it is not undone when every backend declines or
-when a backend later reports an error. After a walk in which every backend
-declined, the output is as the preparation left it, and a later attempt can
-reuse or overwrite it. An output already at the operation precision is not
-changed by the preparation, and neither is any output of a fixed scalar type.
+operation, not of a backend. It is allowed as long as it does not sabotage a
+later kernel, and it is not undone when the call is then rejected. An output
+already at the operation precision is not changed by the preparation, and
+neither is any output of a fixed scalar type.
 
 Terminal failures are not represented by `KernelAttempt`. Once execution is committed,
 provider failures, task failures, and operation failures are reported through the

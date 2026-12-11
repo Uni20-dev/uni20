@@ -228,7 +228,7 @@ enum class OutputValues
 {
   Overwritten, ///< The operation assigns every element it produces and reads none.
   Read,        ///< The operation reads them, as an accumulation or a factorization in place does.
-  Workspace    ///< Read, by an operation that reports a numerical failure and then leaves them as they were.
+  Workspace    ///< Read, by an operation that reports by status a workspace that cannot be converted.
 };
 
 namespace detail
@@ -244,9 +244,7 @@ namespace detail
 //   precision is rejected.
 // - An owning output that was built without a precision takes the operation precision in the same
 //   way; a view of such a tensor writes ordinary values and needs nothing.
-// - This happens before any backend runs, and it is not undone if the operation then fails,
-//   whether no backend accepts it or a backend reports an error. The output stays at the operation
-//   precision.
+// - This happens before any backend runs, and it is not undone if the operation then fails.
 template <MutableTensorView Output> void declare_output_precision(Output& output, Precision p, OutputValues values)
 {
   using scalar_type = tensor_element_t<Output>;

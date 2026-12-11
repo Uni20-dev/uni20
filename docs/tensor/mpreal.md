@@ -711,12 +711,11 @@ An operation gives its output the operation precision before it writes. The
 list below says what this preparation does to each kind of output. An output
 already at the operation precision is not changed by it.
 
-The preparation happens before any backend runs, and it is not undone if the
-operation then fails, whether no backend accepts the call or a backend reports
-an error such as an unset input. The output is then as the preparation left it,
-and a later call can reuse or overwrite it. The exception is a backend that
-fails after it has started to write: some elements may then hold results, and
-the values of the output are unspecified.
+The preparation happens before any result is written, and it is not undone if
+the call then fails. Preparing an output is allowed as long as it does not
+sabotage a later kernel, and this preparation does not: the inputs are
+unchanged, and the values of an output that is read are still there, converted
+as the list describes.
 
 - **An output that is overwritten.** `prepare_output(output, extents, p)` gives
   an owning output precision `p`. Values that it held at another precision are
@@ -726,10 +725,9 @@ the values of the output are unspecified.
   nonzero `beta`, converts the values of an owning output to `p` first, like any
   other input. A value that overflows on rounding becomes an infinity.
 - **A workspace of an in-place solve.** `solve_inplace` and `lu_solve_inplace`
-  convert an owning workspace to `p` first as well. They report a numerical
-  failure by status and leave their workspaces as they were, so a workspace with
-  a finite value that would not stay finite at `p` is not converted, and the
-  status reports the failure.
+  convert an owning workspace to `p` first as well. The exception is a workspace
+  with a finite value that would not stay finite at `p`. It is not converted,
+  and the status reports the failure.
 - **A view as output.** A structural view cannot change the precision of its
   tensor. An operation at `p` whose output is a view of a tensor at another
   precision throws `std::invalid_argument` before it writes.
