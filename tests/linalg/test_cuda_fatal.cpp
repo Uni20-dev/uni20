@@ -63,7 +63,7 @@ class CudaFatalTest : public testing::Test {
 void arm_child()
 {
   alarm(15); // A missing callback must fail the test even if the acquisition hangs.
-  trace::get_formatting_options().set_errors_abort(false);
+  tracer::get_formatting_options().set_errors_abort(false);
   cuda::set_fatal_error_hook(report_hook);
 }
 
@@ -211,7 +211,7 @@ TEST_F(CudaFatalTest, ContendedAcquisitionDetectsWorkSubmittedAfterTheSnapshot)
 void fail_device_in_abort_mode()
 {
   alarm(15);
-  if (!trace::get_formatting_options().errors_abort()) std::_Exit(19);
+  if (!tracer::get_formatting_options().errors_abort()) std::_Exit(19);
   cuda::set_fatal_error_hook(report_hook);
   if (cudaSetDevice(0) != cudaSuccess) std::_Exit(20);
   auto const launch = launch_fatal_test_kernel(nullptr, true, 1);
@@ -292,7 +292,7 @@ TEST_F(CudaFatalTest, BlockedCutensornetHandleObservesDeviceFault)
 TEST_F(CudaFatalTest, RecoverableErrorsAllowSubsequentWork)
 {
   auto child = [] {
-    trace::get_formatting_options().set_errors_abort(false);
+    tracer::get_formatting_options().set_errors_abort(false);
     cuda::set_fatal_error_hook([](cuda::FatalError const&) noexcept { std::_Exit(13); });
     auto rejected = launch_fatal_test_kernel(nullptr, false, 0);
     if (rejected != cudaErrorInvalidConfiguration && rejected != cudaErrorInvalidValue) std::_Exit(14);

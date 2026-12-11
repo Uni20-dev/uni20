@@ -61,12 +61,12 @@ presentation::report_builder diagnostic_report(ReciprocalInputError const& error
 
 class ErrorBoundaryGuard {
   public:
-    ErrorBoundaryGuard() : previous_(trace::get_formatting_options().errors_abort())
+    ErrorBoundaryGuard() : previous_(tracer::get_formatting_options().errors_abort())
     {
-      trace::get_formatting_options().set_errors_abort(false);
+      tracer::get_formatting_options().set_errors_abort(false);
     }
 
-    ~ErrorBoundaryGuard() { trace::get_formatting_options().set_errors_abort(previous_); }
+    ~ErrorBoundaryGuard() { tracer::get_formatting_options().set_errors_abort(previous_); }
 
   private:
     bool previous_;
@@ -151,7 +151,7 @@ async::AsyncTask reciprocal(async::ReadBuffer<double> input, async::WriteBuffer<
 {
   double const value = co_await input;
   input.release();
-  if (value == 0.0) trace::raise(ReciprocalInputError(value));
+  if (value == 0.0) tracer::raise(ReciprocalInputError(value));
   co_await output = 1.0 / value;
   co_return;
 }
@@ -210,7 +210,7 @@ int run(Options const& options)
   }
   catch (ReciprocalInputError const& error)
   {
-    uni20::display::emit(trace::format_diagnostic(error), uni20::display::stream::err);
+    uni20::display::emit(tracer::format_diagnostic(error), uni20::display::stream::err);
 
     presentation::report_builder observed("Exception observation");
     observed

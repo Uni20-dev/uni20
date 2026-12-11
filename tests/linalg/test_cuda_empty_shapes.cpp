@@ -164,7 +164,7 @@ TEST_P(EmptyMatrix, EmptyMaximumUsesHostErrorPolicy)
   DenseMatrix<double> host(m, n);
   auto device = to_device(host, 0);
   auto raw = mdspec_of(std::as_const(device));
-  auto& options = trace::get_formatting_options();
+  auto& options = tracer::get_formatting_options();
   auto old = options.errors_abort();
   options.set_errors_abort(false);
   EXPECT_THROW((void)maximum_host(host), std::runtime_error);
@@ -347,7 +347,7 @@ TEST_P(EmptyMatrix, SquareSolvesAndFactors)
   if (m != n)
   {
     // Errors originate at the square-matrix API boundary before device dispatch.
-    auto& options = trace::get_formatting_options();
+    auto& options = tracer::get_formatting_options();
     auto old = options.errors_abort();
     options.set_errors_abort(false);
     EXPECT_THROW((void)lu_factor(host), std::runtime_error);

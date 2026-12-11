@@ -1091,10 +1091,10 @@ TEST(TensorTest, TraceFormattingUsesPresentationTensorArt)
   tensor[1, 0] = 300;
   tensor[1, 1] = 4;
 
-  auto opts = trace::get_formatting_options("tensor-format-test");
-  opts.set_color_output(trace::FormattingOptions::ColorOptions::no);
+  auto opts = tracer::get_formatting_options("tensor-format-test");
+  opts.set_color_output(tracer::FormattingOptions::ColorOptions::no);
 
-  EXPECT_EQ(trace::formatValue(tensor, opts), "shape=(2, 2)\n"
+  EXPECT_EQ(tracer::formatValue(tensor, opts), "shape=(2, 2)\n"
                                               "\xE2\x8E\xA1   1 20 \xE2\x8E\xA4\n"
                                               "\xE2\x8E\xA3 300  4 \xE2\x8E\xA6");
 }

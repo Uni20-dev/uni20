@@ -19,12 +19,12 @@ namespace
 {
 class ErrorsAbortGuard {
   public:
-    explicit ErrorsAbortGuard(bool errors_abort) : previous_(trace::get_formatting_options().errors_abort())
+    explicit ErrorsAbortGuard(bool errors_abort) : previous_(tracer::get_formatting_options().errors_abort())
     {
-      trace::get_formatting_options().set_errors_abort(errors_abort);
+      tracer::get_formatting_options().set_errors_abort(errors_abort);
     }
 
-    ~ErrorsAbortGuard() { trace::get_formatting_options().set_errors_abort(previous_); }
+    ~ErrorsAbortGuard() { tracer::get_formatting_options().set_errors_abort(previous_); }
 
   private:
     bool previous_;
@@ -216,7 +216,7 @@ TEST(LAPACKWrapper, NegativeInfoAlwaysAbortsAsProviderContractViolation)
 {
   EXPECT_DEATH(
       {
-        trace::get_formatting_options().set_errors_abort(false);
+        tracer::get_formatting_options().set_errors_abort(false);
         uni20::lapack::detail::check_invalid_argument("test", -2);
       },
       "info >= 0");

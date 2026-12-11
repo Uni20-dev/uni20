@@ -90,7 +90,7 @@ template <UlpComparable T>
   {                                                                                                                    \
     auto va = (a);                                                                                                     \
     auto vb = (b);                                                                                                     \
-    auto ulps = ::trace::detail::get_ulps(va, vb __VA_OPT__(, __VA_ARGS__));                                           \
+    auto ulps = ::tracer::detail::get_ulps(va, vb __VA_OPT__(, __VA_ARGS__));                                          \
     auto result = ::uni20::check::detail::floating_eq_assertion("EXPECT_FLOATING_EQ", #a, #b, va, vb, ulps);           \
     if (!result)                                                                                                       \
     {                                                                                                                  \
@@ -104,7 +104,7 @@ template <UlpComparable T>
   {                                                                                                                    \
     auto va = (a);                                                                                                     \
     auto vb = (b);                                                                                                     \
-    auto ulps = ::trace::detail::get_ulps(va, vb __VA_OPT__(, __VA_ARGS__));                                           \
+    auto ulps = ::tracer::detail::get_ulps(va, vb __VA_OPT__(, __VA_ARGS__));                                          \
     auto result = ::uni20::check::detail::floating_eq_assertion("ASSERT_FLOATING_EQ", #a, #b, va, vb, ulps);           \
     if (!result)                                                                                                       \
     {                                                                                                                  \

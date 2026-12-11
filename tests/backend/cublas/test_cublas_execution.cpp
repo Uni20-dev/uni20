@@ -319,8 +319,8 @@ TEST(CublasErrorTest, RendersThroughPresentationLayer)
 
 TEST(CublasErrorTest, CheckedProviderFailureRaisesStructuredException)
 {
-  bool const previous_errors_abort = trace::get_formatting_options().errors_abort();
-  trace::get_formatting_options().set_errors_abort(false);
+  bool const previous_errors_abort = tracer::get_formatting_options().errors_abort();
+  tracer::get_formatting_options().set_errors_abort(false);
   try
   {
     uni20::cublas::check(CUBLAS_STATUS_INVALID_VALUE, "cublasDgemm", 1);
@@ -336,7 +336,7 @@ TEST(CublasErrorTest, CheckedProviderFailureRaisesStructuredException)
   {
     ADD_FAILURE() << "failed cuBLAS status raised the wrong exception type";
   }
-  trace::get_formatting_options().set_errors_abort(previous_errors_abort);
+  tracer::get_formatting_options().set_errors_abort(previous_errors_abort);
 }
 
 TEST_F(CublasExecutionTest, CanonicalExecutionPoolDefaultsToStreamCapacityAndSupportsConfiguration)

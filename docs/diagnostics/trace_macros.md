@@ -12,7 +12,7 @@ If you are new to the trace/assert system, this is the shortest useful model:
 - Use `CHECK...` macros for invariants that must always hold inside correct code.
 - Use `PRECONDITION...` macros for caller/input contract checks.
 - Use `ERROR...` when you want to report an error and then abort or throw (configurable).
-- Use `trace::raise(exception)` for a structured exception that must preserve
+- Use `tracer::raise(exception)` for a structured exception that must preserve
   its concrete type and presentation metadata.
 - Use `..._STACK` variants when you also want an immediate stacktrace.
 - Use `DEBUG_...` variants for diagnostics/asserts that should compile out when `NDEBUG` is set.
@@ -234,19 +234,19 @@ ASSERT_FLOATING_EQ(value, reference, 2); // explicit tolerance
 By default these emit a stacktrace and abort. You can switch to throw mode with:
 
 ```cpp
-trace::get_formatting_options().set_errors_abort(false);
+tracer::get_formatting_options().set_errors_abort(false);
 ```
 
 The Python extension selects throw mode process-wide when the module is initialized. This also covers C++ calls made on behalf of Python after the immediate binding function has returned. Worker-thread and asynchronous task boundaries must catch such exceptions and propagate them to the Python-facing result; an exception escaping a C++ thread still invokes `std::terminate`.
 
 ### Structured Exceptions
 
-`trace::raise(exception)` is the ordinary-function counterpart for structured
+`tracer::raise(exception)` is the ordinary-function counterpart for structured
 exceptions. Its default `std::source_location` captures the raise site, so no
 macro is required:
 
 ```cpp
-trace::raise(KernelDispatchError{operation, failure, backend_attempts});
+tracer::raise(KernelDispatchError{operation, failure, backend_attempts});
 ```
 
 Throw mode preserves the concrete exception type. Exceptions derived from
@@ -254,7 +254,7 @@ Throw mode preserves the concrete exception type. Exceptions derived from
 the captured `std::stacktrace`. Abort mode asks ADL for
 `diagnostic_report(exception)` returning a `presentation::report_builder`; when
 that customization is absent, it renders `exception.what()`. Both abort paths
-then emit the usual stacktrace before terminating. `trace::format_diagnostic(...)`
+then emit the usual stacktrace before terminating. `tracer::format_diagnostic(...)`
 uses the same report and tree-formatted stacktrace path without emitting it,
 which is useful when a binding, example, or other recoverable boundary catches
 the exception. An overload accepts an explicit presentation policy for
@@ -369,7 +369,7 @@ There is a module `TESTMODULE` that is always enabled, which can be used for tes
 
 ## Output and Formatting Controls
 
-Formatting is controlled by `trace::get_formatting_options()` and environment variables.
+Formatting is controlled by `tracer::get_formatting_options()` and environment variables.
 
 ### Output Selection
 
@@ -550,26 +550,26 @@ Module-specific:
 Global options:
 
 ```cpp
-auto& opts = trace::get_formatting_options();
+auto& opts = tracer::get_formatting_options();
 ```
 
 Module options:
 
 ```cpp
-auto& async_opts = trace::get_formatting_options("ASYNC");
+auto& async_opts = tracer::get_formatting_options("ASYNC");
 ```
 
 Useful methods:
 
 - `set_output_stream(FILE*)`
 - `set_sink(std::function<void(std::string)>)`
-- `set_color_output(trace::FormattingOptions::ColorOptions::yes/no/autocolor)`
+- `set_color_output(tracer::FormattingOptions::ColorOptions::yes/no/autocolor)`
 - `set_color_output(uni20::presentation::color_mode::always/never/automatic)`
 - `set_errors_abort(bool)` (static setting; callable through the object)
 
 Useful field for thread-id mode:
 
-- `threadId = trace::FormattingOptions::ThreadIdOptions::yes|no|auto_detect`
+- `threadId = tracer::FormattingOptions::ThreadIdOptions::yes|no|auto_detect`
 
 Useful presentation policies:
 

@@ -231,11 +231,11 @@ TEST_F(CusolverSvdTest, WideBlockSvdDeclinesDivideAndConquer)
   block[1, 1] = 2.0;
   uni20::copy(matrix.block_by_ordinal(0), block);
 
-  bool const previous = trace::get_formatting_options().errors_abort();
-  trace::get_formatting_options().set_errors_abort(false);
+  bool const previous = tracer::get_formatting_options().errors_abort();
+  tracer::get_formatting_options().set_errors_abort(false);
   EXPECT_THROW((void)uni20::block_svd(matrix, {.driver = uni20::linalg::SvdDriver::DivideAndConquer}),
                uni20::linalg::KernelDispatchError);
-  trace::get_formatting_options().set_errors_abort(previous);
+  tracer::get_formatting_options().set_errors_abort(previous);
 }
 
 TEST_F(CusolverSvdTest, FullRightNullSpaceRetainsUnmatchedDomainCharge)

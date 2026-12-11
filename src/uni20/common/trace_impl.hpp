@@ -45,8 +45,8 @@
 // implementation of trace functions.
 // TODO: the formatting part, uncluding formatValue, could be moved to a public header
 
-// trace namespace: Global settings for our trace facility.
-namespace trace
+// tracer namespace: Global settings for our trace facility.
+namespace tracer
 {
 
 namespace detail
@@ -264,7 +264,7 @@ struct FormattingOptions
     ///   - UNI20_TRACE_THREAD_ID_MODULE_<MODULE>
     FormattingOptions(std::string_view module)
     {
-      *this = trace::get_formatting_options(""); // inherit all global settings
+      *this = tracer::get_formatting_options(""); // inherit all global settings
 
       std::string mod{module};
 
@@ -2235,7 +2235,7 @@ template <class Exception>
   throw error;
 }
 
-} // namespace trace
+} // namespace tracer
 /// \brief Format a non-container, non-floating-point type using `std::format` when only a
 ///        standard formatter is available.
 /// \tparam T             Any type that lacks an fmt::formatter but satisfies `std::formattable`.
