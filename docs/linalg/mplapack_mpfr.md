@@ -53,28 +53,31 @@ auto x = uni20::linalg::solve(a, b);          // Inputs preserved.
 auto y = uni20::linalg::solve(a, b, uni20::Precision::bits(400));
 ```
 
-Without an override, finite input construction defaults must match; an exact
-default is neutral. Missing defaults are errors, and element precision is not
-scanned for consistency. MPLAPACK requires finite working precision. GEMM at
+Without an override, the finite precisions of the inputs must match; an exact
+tensor is neutral. A tensor built without a precision is an error here. Every
+element has its tensor's precision, so nothing is scanned. MPLAPACK requires
+finite working precision. GEMM at
 `Precision::exact()` instead uses the reference CPU kernel: MPLAPACK declines
 the instance without reading or modifying elements, and normal dispatch falls
 through. Exact participating elements and coefficients then give an exact
 rational product. This also works with the scalar family alone, without MPLAPACK.
 
 An all-exact solve requires an explicit finite override. A GEMM output with
-nonzero `beta` may supply finite precision through its construction default.
+nonzero `beta` may supply finite precision through its own precision.
 In finite mode, exact elements and exact
 coefficients are rounded at that selected precision. `assign_product(output, a, b, p)`
-and `solve(a, b, p)` select explicit working precision. A successful owning result
-carries that default; writing through a structural view leaves the parent
-construction default unchanged.
+and `solve(a, b, p)` select explicit working precision. An owning output takes
+that precision before the backend writes. A structural view cannot change the
+precision of its tensor, so a view output of a tensor at another precision is
+rejected with `std::invalid_argument` and nothing is written.
 
 Precision policy belongs to the tensor operation layer: it selects the working
-precision and records defaults on owning outputs. The scalar-specific backend
-converts participating values, allocates its numerical temporaries and establishes
-provider precision. An explicit `p` is passed directly to that backend, without
-changing input defaults to convey the request. Bare descriptors have no tensor
-construction defaults, and backend kernels do not mutate owner metadata.
+precision and gives it to owning outputs before the backend runs. The
+scalar-specific backend converts participating values, allocates its numerical
+temporaries and establishes provider precision. An explicit `p` is passed
+directly to that backend, without changing the inputs to convey the request.
+Bare descriptors have no tensor precision, and backend kernels do not change
+the precision of an owner.
 
 These frontends share their precision interface with fixed-precision scalars.
 For example, `solve(a, b, precision_of(a))` and
@@ -153,12 +156,13 @@ leaves use reusable zero-based pivot vectors internally. The separate
 `lu_factor` frontend publishes an owning, read-only factor object for repeated
 `lu_solve` and `slogdet` calls at the factor precision.
 
-Successful nonempty in-place solves record the selected working precision on
-owning workspaces, whether selected explicitly or inferred from their defaults.
-Writing through a view preserves the parent's default. Empty in-place solves
-preserve both values and defaults; failed solves do not update defaults, although
-factorization may have modified values. A newly returned preserving solution
-with explicit precision carries `p` even when empty.
+An in-place solve converts its owning workspaces to the selected working
+precision before the backend runs, whether that precision was given or inferred,
+and they keep it whatever the outcome, also when the system is empty. A
+workspace whose values cannot be represented at that precision is left as it
+was, and the backend reports the failure. A workspace that is a view must
+already have the working precision. A newly returned preserving solution with
+explicit precision carries `p` even when empty.
 
 Preserving solves select their default backend from the materialized column-major
 host workspace types, consistently for inferred and explicit precision. This also
@@ -280,7 +284,7 @@ including when an explicit request could be rejected without reading elements.
 - `dense_decomposition_precision_example`: QR/LQ, SVD and eigensystems of one matrix
   at native and runtime precision, with labeled reconstruction errors.
 - `generic_precision_example`: one square-solve interface for native and MPFR scalars.
-- `tensor_precision_example`: construction defaults, inherited view defaults and bulk conversion.
+- `tensor_precision_example`: elements that keep their tensor's precision, views and bulk conversion.
 - `mplapack_mpfr_example`: a complex 400-bit solve which becomes singular at
   113 bits, with a separately evaluated 512-bit residual.
 - `mplapack_precision_example`: concurrent async solves at four independent precisions.

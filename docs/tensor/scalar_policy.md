@@ -31,13 +31,14 @@ including its fixed-precision LAPACK ABI and CUDA storage/execution adapters.
 MPC component access returns owning real values; setters convert to the existing
 complex precision. Do not reinterpret an MPC value as adjacent C++ real objects.
 
-Runtime-precision host tensors take a trailing `Precision` and carry a construction
-default independently of their elements. Parent-backed structural views inherit
-that default, resolving it within the readable parent epoch for async aliases;
-changing a default never converts stored values. Use `at_precision(tensor, p)` for
-explicit bulk conversion. Fixed-precision storage and views have no corresponding
-runtime state. See [tensor construction defaults](mpreal.md#tensor-construction-defaults)
-for output allocation and view metadata semantics.
+Runtime-precision host tensors take a trailing `Precision`, and every element has
+that precision: an element keeps it on assignment, rounds an exact value into it,
+and rejects a value of another finite precision. Parent-backed structural views
+have the precision of their tensor, resolving it within the readable parent epoch
+for async aliases. There is no setter; use `at_precision(tensor, p)` for explicit
+bulk conversion. Fixed-precision storage and views have no corresponding runtime
+state. See [tensor precision](mpreal.md#tensor-precision) for elements, output
+allocation and views.
 
 Dense `permute<Axes...>` views carry the same live default binding through
 copied and nested descriptors. Their default cannot be set independently;
@@ -73,10 +74,10 @@ at `p`; for fixed types it requires exactly their native precision. It never
 silently lowers an incompatible precision request.
 
 `tensor/precision.hpp` extends `precision_of` to tensors and views. It reads the
-construction default of runtime tensors, without inspecting elements; fixed
-element types report native precision without storing metadata. A runtime tensor
-without a default cannot supply an inferred precision. Parent-backed views keep
-following their parent's default. Host tensor constructors and
+precision of a runtime tensor, which every element has; fixed element types
+report native precision without storing metadata. A runtime tensor built without
+a precision cannot supply an inferred one. Parent-backed views keep following
+the precision of their tensor. Host tensor constructors and
 `at_precision(tensor, p)` accept precision for fixed types too, validating the
 match before allocation or copying.
 
@@ -90,13 +91,13 @@ happens inside the backend. Approximation-only operations require finite precisi
 Dense async operations infer defaults after awaiting their readable inputs.
 
 BlockTensor pairwise contractions resolve one operation precision from the
-logical input defaults and pass it to every dense contribution. The planar
-trace resolves it in the same way and converts each contributing block of
-runtime scalars before summing it. Async block
+precisions of their inputs and pass it to every dense contribution. The planar
+trace resolves it in the same way and converts the joined diagonal of each
+contributing block of runtime scalars before summing it. Async block
 contractions capture this logical metadata at submission; numerical leaf
 values still follow their scheduled epochs. Host block
-constructors accept a trailing `Precision`; block and mapped views retain the
-ultimate owner's live default without an independent setter. Fixed scalar
+constructors accept a trailing `Precision`; block and mapped views have the
+ultimate owner's precision and cannot change it. Fixed scalar
 promotion is separate from runtime default selection: a `float`/`double` block
 product produces `double` and uses its native precision. Differing finite
 runtime defaults still require an explicit override. See

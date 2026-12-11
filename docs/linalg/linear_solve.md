@@ -56,8 +56,8 @@ to a backend-independent rank criterion. No residual bound or conditioning
 guarantee is implied by `success`.
 
 Zero-order systems and `N x 0` RHS matrices are successful no-ops: values are
-not inspected, even if `A` is singular or nonfinite. In-place no-ops preserve
-runtime-precision construction defaults as well as values. Shape mismatch, invalid
+not inspected, even if `A` is singular or nonfinite. Runtime-precision workspaces
+still take the working precision, as for any in-place solve. Shape mismatch, invalid
 options, unavailable backends, and invalid provider arguments remain errors,
 not numerical statuses.
 
@@ -76,9 +76,10 @@ For fixed types, `p` must equal `native_precision<Scalar>()`; an incompatible
 request is rejected before changing the workspaces. Omitting `p` selects the
 participating tensor defaults. Exact defaults are neutral, while differing
 finite defaults require an explicit choice. Runtime solves require finite
-working precision, including when both inputs are exact. The backend converts
-runtime inputs and workspaces at that precision; changing a tensor's default
-alone does not convert its elements.
+working precision, including when both inputs are exact. Owning workspaces are
+converted to that precision before the backend runs and keep it whatever the
+outcome; a workspace whose values cannot be represented at it is left as it was.
+A workspace that is a view must already have it.
 
 Async `solve` and `solve_inplace` accept the same argument and resolve inferred
 precision only after the input epochs are readable. See the canonical

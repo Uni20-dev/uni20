@@ -11,7 +11,7 @@ the type itself must guarantee a rational value. It is useful for exact
 coefficients and precisionless literal arithmetic, and provides the exact
 payload inside `mpreal`.
 
-This is CPU arithmetic. Tensor construction defaults and the optional
+This is CPU arithmetic. Tensor precision and the optional
 [MPLAPACK product/solve backend](../linalg/mplapack_mpfr.md) are described below.
 [Typed tables and metadata](../diagnostics/data_tables.md#runtime-precision-and-exact-fractions)
 retain runtime-precision values. The configured CLI precision selector still
@@ -139,7 +139,8 @@ to binary bits and can allocate slightly more bits than the mathematical minimum
 Copy and move construction and assignment preserve the source value and
 exact/approximate state and precision. Moving leaves the source unset; self-move
 assignment preserves the value. No arithmetic expression retains references to
-its operands.
+its operands. The one exception is an element of a tensor, which keeps the
+precision of its tensor on assignment; see [tensor precision](#tensor-precision).
 
 Binary arithmetic between approximate `mpreal` values, including compound
 assignment, requires equal finite precision. A mismatch throws
@@ -151,7 +152,8 @@ bits `mpreal(1, p) - mpreal{9.0_mp / 8_mp}` gives `-1/8`, rather than zero.
 For finite operands and a nonzero divisor, the result is correctly rounded;
 complex results round each component once. With two exact operands, supported
 rational arithmetic stays exact. Assigning an
-exact value makes the destination exact, independently of its previous precision.
+exact value makes the destination exact, independently of its previous precision,
+unless the destination is an element of a finite-precision tensor.
 An approximate result is never reclassified as exact, even when it equals an
 integer; `.at(Precision::exact())` rejects approximate inputs.
 Compound arithmetic supports self-aliasing. Two approximate operands update the
@@ -518,8 +520,8 @@ contract. `abs`, `norm`, and `arg` return an approximate `mpreal` at that precis
 MPC's principal branches apply after conversion; an approximate negative imaginary
 zero retains its sign, whereas exact zero converts to positive zero.
 
-Assignment adopts the complete source state. Component setters retain an
-existing finite precision. On an exact complex value, an exact replacement stays
+Assignment adopts the complete source state, except into an element of a
+tensor. Component setters retain an existing finite precision. On an exact complex value, an exact replacement stays
 exact; an approximate replacement supplies precision for both components.
 `real()` and `imag()` return independent owning values. Comparisons compare values
 without rounding; NaN is unequal. No complex ordering is provided.
@@ -574,72 +576,120 @@ remain captureless and `static`, passing values or `Precision` as arguments.
 The optional [MPLAPACK adapter](../linalg/mplapack_mpfr.md) establishes internal
 temporary precision separately for every synchronous provider call after awaits.
 
-## Tensor construction defaults
+## Tensor precision
 
-Host tensors of runtime-precision scalars accept a trailing `Precision`:
+A host tensor of runtime-precision scalars has one precision, and every element
+has it. The tensor takes it from a trailing `Precision` argument:
 
 ```cpp
-auto p = uni20::Precision::bits(256);
-uni20::DenseMatrix<uni20::mpreal> a(2, 3, p); // Actual zeros at 256 bits.
-uni20::DenseMatrix<uni20::mpreal> work(uni20::uninitialized, 2, 3, p);
+using uni20::mpreal;
+auto p = uni20::Precision::bits(256), low = uni20::Precision::bits(80);
+uni20::DenseMatrix<mpreal> a(2, 3, p); // Actual zeros at 256 bits.
+uni20::DenseMatrix<mpreal> work(uni20::uninitialized, 2, 3, p);
 // work's scalar objects exist, but are unset until assigned.
-auto view = uni20::reshape_view(a, 6);
-a.default_precision(uni20::Precision::bits(80));
-// Existing elements still have 256 bits; view.default_precision() now reports 80 bits.
-auto rounded = uni20::at_precision(a, uni20::Precision::bits(80));
-// rounded owns converted elements and has an 80-bit construction default.
+
+a[0, 0] = mpreal{1} / mpreal{3};   // Exact: rounded once into 256 bits.
+a[0, 1] = mpreal("0.1", p);        // The tensor's precision: stored.
+// a[0, 2] = mpreal("0.1", low);   // Another precision: std::invalid_argument.
+a[0, 2] = mpreal("0.1", low).at(p); // Converted explicitly: stored.
+work[1, 2] = mpreal{7};            // An unset element has the precision too.
+
+auto x = a[0, 0];                  // A copy is an ordinary value,
+x = mpreal("0.5", low);            // so it adopts.
+auto rounded = uni20::at_precision(a, low);
+// rounded is another tensor. Its elements are converted to 80 bits.
 ```
+
+### Elements
+
+An element keeps the precision of its tensor on assignment.
+
+| Assigned value | Result |
+|---|---|
+| Exact | Rounded once, to nearest, into the tensor's precision |
+| Finite, at the tensor's precision | Stored |
+| Finite, at any other precision | `std::invalid_argument`; convert it with `at(p)` first |
+| Any approximation, into an exact tensor | `std::invalid_argument` |
+| Unset | The element becomes unset and keeps its precision |
+
+- **A rejected assignment changes nothing.**
+- **Arithmetic is not affected.** `a[i, j] += x` needs an exact `x` or one at the
+  element's precision, as for any two values.
+- **A reference to an element is the element. A copy is an ordinary value.** The
+  copy has the element's value and precision, and it adopts on assignment.
+- **Moving a value out leaves the element unset.** It still has its tensor's
+  precision.
+- **`declared_precision()`** returns that precision for an element, and nothing
+  for an ordinary value.
+
+Move construction of `mpreal` and `complex<mpreal>` does not throw. Assignment
+and `swap` can, because either may meet an element.
+
+### The tensor
+
+`default_precision()` returns the tensor's precision, and `precision_of(tensor)`
+does so for every scalar type. The precision belongs to the storage and survives
+copying, moving, empty shapes and owning reshapes. New zeros have it during
+construction or growth, and so do elements that are still unset. Explicitly
+uninitialized allocation creates unset objects, without skipping their C++
+lifetimes.
+
+There is no setter. `at_precision(tensor, p)` builds another tensor with every
+element converted, and rejects unset source elements. A low-precision input's
+lost digits cannot be recovered by conversion to a higher precision.
+
+A tensor built without a `Precision` has none. Its elements are ordinary values
+that adopt on assignment, nothing guarantees that they agree, and operations on
+it need an explicit precision. Ordinary nonempty zero construction without a
+precision throws. `reset_shape(uninitialized, extents)` preserves a precision or
+its absence; allocating unset scalar objects does not require one.
 
 The same constructor syntax, `precision_of(tensor)`, and `at_precision(tensor, p)`
 also work for fixed scalars, provided `p` matches their native precision; those
-tensors store no precision metadata. See [generic precision](scalar_policy.md#generic-precision).
-The mutable defaults described below apply to runtime-precision tensors.
+tensors store no precision. See [generic precision](scalar_policy.md#generic-precision).
 
-The default belongs to the storage and survives copying, moving, empty shapes
-and owning reshapes. It supplies the precision of new zeros during construction
-or growth. Explicitly uninitialized allocation creates unset objects, without
-skipping their C++ lifetimes. Ordinary nonempty zero construction without a
-default throws; default-constructed empty tensors may acquire a default later.
-`reset_shape(uninitialized, extents)` preserves an existing default or its absence;
-allocating unset scalar objects does not require working precision.
+### Views
 
-Element assignment adopts that scalar's precision and does not update the
-tensor default. Changing `default_precision(p)` changes metadata only; it never
-scans or converts existing elements. `at_precision(tensor, p)` is the explicit
-owning conversion and rejects unset source elements. A low-precision input's
-lost digits cannot be recovered by conversion to a higher precision.
-
-Parent-backed structural views inherit the parent's current default. Changing
-an owner's default is visible through existing conjugation and reshape views,
-including nested views; it does not convert their elements. Views do not offer
-an independent default setter. Materializing an owning tensor copies the current
-default, after which its metadata is independent of the source.
+A structural view has the precision of its tensor. It writes into the tensor's
+elements, so the rules above apply to a write through it. A view cannot change
+the precision. If an operation changes the tensor's precision, existing
+conjugation and reshape views report the new one, including nested views.
+Materializing an owning tensor copies the precision, after which the new tensor
+is independent of the source.
 
 Async aliases may bind reserved storage before the parent is constructed. They
 resolve precision through the parent only once the relevant epoch is readable,
 just like other parent metadata. Reusing an alias across epochs observes each
-readable parent state's default without a mutable cache. Raw mdspans of
-runtime-precision scalars carry no tensor default and require explicit operation
-precision.
+readable parent state's precision without a mutable cache. Raw mdspans of
+runtime-precision scalars carry no tensor precision and require explicit
+operation precision.
 
-Writing through a structural view changes elements but does not change the
-parent's construction default, even if the operation requests another working
-precision. A future view that converts element precision would be a separate
-numerical transformation, not an ordinary structural view.
+### Operations
 
-Host BlockTensor owners and their block/mapped views follow the same logical
-default and borrowing rules. Pairwise block contraction resolves one precision
-for all contributions; per-block async submission captures that logical default
-before numerical epochs run. See [BlockTensor precision](../symmetry/block_tensor_prototype.md#working-precision).
+`common_default_precision(a, b)` selects matching input precisions and throws if
+either is missing or their finite precisions differ. Exact tensors are neutral;
+two of them give `Precision::exact()`, which a numerical backend may reject
+unless the caller supplies a finite operation precision.
 
-`common_default_precision(a, b)` selects matching input defaults and throws if
-either is missing or their finite defaults differ. Exact defaults are neutral;
-two exact defaults produce `Precision::exact()`, which a numerical backend may
-reject unless the caller supplies finite operation precision. It does not inspect individual elements.
-`prepare_output(output, extents, p)` records the operation precision on owning
-outputs and prepares unset storage when a new allocation is needed. Structural
-view outputs keep their parent's default. Reused elements are not converted;
-the numerical operation must overwrite the elements promised by its contract.
+An operation gives its output the operation precision before it writes.
+
+- **An output that is overwritten.** `prepare_output(output, extents, p)` gives
+  an owning output precision `p`. Values that it held at another precision are
+  discarded, so its elements are unset, and the operation must overwrite the
+  elements promised by its contract. An output already at `p` keeps its values.
+- **An output that is also read.** An accumulation or an in-place solve converts
+  the values of an owning output to `p` first, like any other input. If a finite
+  value cannot be represented at `p`, the output is left as it was and the
+  backend reports the failure.
+- **A view as output.** A structural view cannot change the precision of its
+  tensor. An operation at `p` whose output is a view of a tensor at another
+  precision throws `std::invalid_argument` before it writes.
+
+Host BlockTensor owners and their block and mapped views follow the same rules.
+Pairwise block contraction resolves one precision for all contributions and
+gives it to the result before any block is written; per-block async submission
+captures it before numerical epochs run. See
+[BlockTensor precision](../symmetry/block_tensor_prototype.md#working-precision).
 
 Run `mpreal_example` for exact fractions, an 80-digit calculation, pi generation,
 and explicit mixed-precision conversion with explanatory output.

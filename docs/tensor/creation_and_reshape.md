@@ -182,9 +182,9 @@ temporary borrowed descriptor views are accepted; temporary owners are
 rejected. Nested permutation descriptors do not retain intermediate views.
 The payload owner must remain alive and must not be moved or structurally
 modified while a synchronous view is used. Runtime-precision views retain a
-live binding to the source default, so a tensor lvalue source must itself stay
-alive while the view is used; changing that default does not convert any
-stored elements. Views have no independent precision setter.
+live binding to the precision of their source, so a tensor lvalue source must
+itself stay alive while the view is used. A view cannot change that precision;
+an operation that changes it on the source is seen through the view.
 
 `async::permute<Axes...>(parent)` retains the parent storage and shares its
 exact epoch queue. It can be created before the parent value is constructed;

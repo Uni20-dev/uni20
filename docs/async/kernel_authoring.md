@@ -245,8 +245,8 @@ their native precision. See [generic precision](../tensor/scalar_policy.md#gener
 For runtime-precision host scalars, the coroutine resolves precision and
 prepares an independent output before invoking synchronous `assign_product`;
 a mutable alias instead passes its fixed bound view. That frontend dispatches
-GEMM with the resolved precision. Owning outputs record that precision, while
-structural views preserve the parent's default. Provider precision scopes cover
+GEMM with the resolved precision. An owning output takes that precision before
+the backend writes, while a structural view must already have it. Provider precision scopes cover
 only synchronous calls after awaits; no scope survives coroutine suspension.
 The fixed-scalar CUDA path retains its asynchronous backend dispatch.
 

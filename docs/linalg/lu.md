@@ -181,7 +181,7 @@ exact matrix that was rounded before factorization.
 Native scalars use their own precision. Every supported scalar also accepts an
 explicit `Precision` before optional operation options; for fixed types it must
 exactly match `precision_of(a)`. For `mpreal` and `complex<mpreal>`, omitting it
-uses the matrix's finite construction default:
+uses the matrix's finite precision:
 
 ```cpp
 auto p = uni20::Precision::bits(512);
