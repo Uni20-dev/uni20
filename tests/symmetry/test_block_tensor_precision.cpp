@@ -193,6 +193,62 @@ TEST(BlockTensorPrecision, TraceConvertsEveryContributionToTheOperationPrecision
     EXPECT_EQ((S(complete.block(g.k00)[0, 0])), S{third.at(p).at(q)});
     EXPECT_EQ((S(complete.block(g.k11)[0, 0])), S{0});
     EXPECT_EQ(precision_of(S(complete.block(g.k11)[0, 0])), q);
+
+    // Joined legs with no sectors leave every legal result block without a contribution.
+    BlockSpace const none(g.sym, "none");
+    Matrix<S> e(uninitialized, g.sym, Codomain{none}, Domain{none}, std::vector<BlockKey<2>>{}, q);
+    auto of_none = trace<BoundaryEnd::Right, PackedCompleteBlockStorage<>>(e);
+    ASSERT_EQ(of_none.stored_block_count(), 1);
+    EXPECT_EQ(precision_of(S(of_none.block(scalar)[])), q);
+    EXPECT_EQ((S(of_none.block(scalar)[])), S{0});
+    Wide f(uninitialized, g.sym, Codomain{g.two, none}, Domain{g.two, none}, std::vector<BlockKey<4>>{}, q);
+    auto of_wide = trace<BoundaryEnd::Right, PackedCompleteBlockStorage<>>(f, p);
+    ASSERT_EQ(of_wide.stored_block_count(), 2);
+    EXPECT_EQ(precision_of(of_wide), p);
+    EXPECT_EQ(precision_of(S(of_wide.block(g.k00)[0, 0])), p);
+    EXPECT_EQ(precision_of(S(of_wide.block(g.k11)[0, 0])), p);
+  };
+  check.template operator()<mpreal>();
+  check.template operator()<complex<mpreal>>();
+}
+
+// A joined leg may have a dense axis of no extent. BlockTensor cannot build that case yet: DenseSpace
+// is not a leg type so far, and a BlockSpace sector has positive dimension. So this calls the block
+// kernel of the trace directly. A sum over no terms is an exact zero; the result must still have the
+// operation precision.
+TEST(BlockTensorPrecision, TraceKernelGivesTheOperationPrecisionForAnEmptyJoinedAxis)
+{
+  auto const p = Precision::bits(128), q = Precision::bits(256);
+  auto check = [&]<class S>() {
+    using Wide =
+        BlockTensor<S, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedSparseBlockStorage<>>;
+    using traits = detail::PlanarTraceTraits<Wide, BoundaryEnd::Right>;
+    static_assert(traits::codomain_dense_axis == 1 && traits::domain_dense_axis == 3);
+    ColumnMajorTensor<S, 4> source(2, 0, 2, 0, q); // the joined axes have no extent
+    DenseMatrix<S> output(uninitialized, 2, 2, q);
+
+    // The first contribution initializes the block.
+    detail::accumulate_planar_trace_block<traits>(output, source, true, p);
+    for (std::size_t i = 0; i < 2; ++i)
+      for (std::size_t j = 0; j < 2; ++j)
+      {
+        S const value = output[i, j];
+        EXPECT_EQ(precision_of(value), p);
+        EXPECT_EQ(value, S{0});
+      }
+
+    // A later one is added to it.
+    output[0, 1] = S{mpreal{5, p}};
+    detail::accumulate_planar_trace_block<traits>(output, source, false, p);
+    EXPECT_EQ(precision_of(S(output[0, 1])), p);
+    EXPECT_EQ((S(output[0, 1])), (S{mpreal{5, p}}));
+    EXPECT_EQ(precision_of(S(output[1, 0])), p);
+
+    // Exact mode keeps exact arithmetic.
+    DenseMatrix<S> exact_output(uninitialized, 2, 2, Precision::exact());
+    ColumnMajorTensor<S, 4> exact_source(2, 0, 2, 0, Precision::exact());
+    detail::accumulate_planar_trace_block<traits>(exact_output, exact_source, true, Precision::exact());
+    EXPECT_EQ(precision_of(S(exact_output[1, 1])), Precision::exact());
   };
   check.template operator()<mpreal>();
   check.template operator()<complex<mpreal>>();

@@ -79,6 +79,10 @@ same way. The two joined spaces must be equal. They are neighbours in the
 cyclic order of the legs, so no leg is crossed. Repeating either trace gives
 the full trace of a map from a list of spaces to itself.
 
+The joined spaces may be empty. The sum then has no terms and the result is
+zero: a sparse result stores no block, and a complete result stores zeros at
+the operation precision.
+
 A trace that joins legs that are not neighbours crosses the legs between them.
 Closing a strip into a torus is an example. It needs a permutation first.
 

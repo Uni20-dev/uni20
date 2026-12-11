@@ -143,17 +143,27 @@ void accumulate_planar_trace_values(OutputBlock&& output, SourceBlock const& sou
 
 // One contribution of a stored block at the operation precision. The dense sums and copies use
 // the arithmetic of the values they are given, so a block of runtime scalars is first converted
-// to a finite operation precision. Exact mode keeps the arithmetic of the stored values.
+// to a finite operation precision. A sum over no terms is an exact zero, which has no precision,
+// and a joined leg may have no extent. So a new result block of runtime scalars starts from zeros
+// at the operation precision and every contribution is added to it. Exact mode keeps the
+// arithmetic of the stored values.
 template <class Traits, class OutputBlock, class SourceBlock>
 void accumulate_planar_trace_block(OutputBlock&& output, SourceBlock const& source, bool initializes,
                                    [[maybe_unused]] Precision p)
 {
-  if constexpr (has_runtime_precision_v<typename Traits::tensor_type::value_type>)
+  using value_type = typename Traits::tensor_type::value_type;
+  if constexpr (has_runtime_precision_v<value_type>)
   {
     if (!p.is_exact())
     {
       auto const converted = at_precision(source, p);
-      accumulate_planar_trace_values<Traits>(std::forward<OutputBlock>(output), converted, initializes);
+      if constexpr (Traits::traced_has_dense_axis)
+      {
+        if (initializes) uni20::fill(output, scalar_at_precision<value_type>(0, p));
+        accumulate_planar_trace_values<Traits>(std::forward<OutputBlock>(output), converted, false);
+      }
+      else
+        accumulate_planar_trace_values<Traits>(std::forward<OutputBlock>(output), converted, initializes);
       return;
     }
   }

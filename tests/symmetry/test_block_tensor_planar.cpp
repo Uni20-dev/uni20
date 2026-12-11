@@ -630,6 +630,75 @@ TEST_F(BlockTensorPlanarTest, TraceIntoCompleteStorageZerosBlocksWithNoContribut
   EXPECT_EQ(sparse.stored_block_count(), 1U);
 }
 
+// A leg may be empty: a BlockSpace with no sectors, or a LocalSpace with no states. A tensor with
+// such a leg has no legal block, and every operation still returns a tensor over the right legs.
+TEST_F(BlockTensorPlanarTest, EmptyLegsGiveTensorsWithNoBlocks)
+{
+  BlockSpace const none(sym, "none");
+  LocalSpace const no_states(sym, "no states");
+  auto const dim = [](auto const& space) { return layout_of(space).dimension; };
+  auto const shape_of = [](auto const& tensor) { return to_dense(tensor).shape(); };
+  using Shape = std::vector<std::size_t>;
+
+  auto t = random_tensor<double>(sym, Codomain{a, none}, Domain{c, none}, generator);
+  auto u = random_tensor<double>(sym, Codomain{no_states, x}, Domain{no_states, x}, generator);
+  EXPECT_EQ(t.stored_block_count(), 0U);
+  EXPECT_EQ(u.stored_block_count(), 0U);
+
+  // Moving the cut.
+  auto const bent = repartition<MorphismSide::Domain, BoundaryEnd::Right>(t); // (a, none, none*) <- (c)
+  EXPECT_TRUE(bent.stored_keys().empty());
+  EXPECT_EQ(shape_of(bent), (Shape{dim(a), 0, 0, dim(c)}));
+  auto const turned = transpose(u); // (x*, no_states*) <- (x*, no_states*)
+  EXPECT_TRUE(turned.stored_keys().empty());
+  EXPECT_EQ(shape_of(turned), (Shape{dim(x), 0, dim(x), 0}));
+
+  // The joined legs are empty, so no source block exists: the sparse result has no block and a
+  // complete result holds only zeros.
+  auto const traced = trace<BoundaryEnd::Right>(t); // (a) <- (c)
+  EXPECT_EQ(traced.stored_block_count(), 0U);
+  EXPECT_EQ(shape_of(traced), (Shape{dim(a), dim(c)}));
+  auto const complete = trace<BoundaryEnd::Right, PackedCompleteBlockStorage<>>(t);
+  EXPECT_TRUE(complete.has_all_legal_blocks());
+  EXPECT_GT(complete.stored_block_count(), 0U);
+  EXPECT_EQ(dense_norm(to_dense(complete)), 0.0);
+  auto const over_states = trace<BoundaryEnd::Left, PackedCompleteBlockStorage<>>(u); // (x) <- (x)
+  EXPECT_GT(over_states.stored_block_count(), 0U);
+  EXPECT_EQ(dense_norm(to_dense(over_states)), 0.0);
+
+  // Another leg is empty, so the result has an empty leg too.
+  auto const beside_empty = trace<BoundaryEnd::Right>(u); // (no_states) <- (no_states)
+  EXPECT_EQ(beside_empty.stored_block_count(), 0U);
+  EXPECT_EQ(shape_of(beside_empty), (Shape{0, 0}));
+
+  // The full trace of a map on the zero space is the number zero.
+  auto v = random_tensor<double>(sym, Codomain{none}, Domain{none}, generator);
+  EXPECT_EQ(trace<BoundaryEnd::Right>(v).stored_block_count(), 0U);
+  auto const number = trace<BoundaryEnd::Left, PackedCompleteBlockStorage<>>(v);
+  ASSERT_EQ(number.stored_block_count(), 1U);
+  EXPECT_EQ((number.block(BlockKey<0>{})[]), 0.0);
+
+  // Pairings over an empty leg, and beside one.
+  auto const left = random_tensor<double>(sym, Codomain{a}, Domain{none, d}, generator);  // (a) <- (none, d)
+  auto const right = random_tensor<double>(sym, Codomain{e, none}, Domain{c}, generator); // (e, none) <- (c)
+  auto const other_hand = contract_adjacent<1, BoundaryEnd::Left>(left, right);           // (e, a) <- (c, d)
+  EXPECT_EQ(other_hand.stored_block_count(), 0U);
+  EXPECT_EQ(shape_of(other_hand), (Shape{dim(e), dim(a), dim(c), dim(d)}));
+  auto const filled = contract_adjacent<1, BoundaryEnd::Left, PackedCompleteBlockStorage<>>(left, right);
+  EXPECT_TRUE(filled.has_all_legal_blocks());
+  EXPECT_GT(filled.stored_block_count(), 0U);
+  EXPECT_EQ(dense_norm(to_dense(filled)), 0.0);
+
+  auto const map = random_tensor<double>(sym, Codomain{a}, Domain{c}, generator);
+  auto const beside = tensor_product(v, map); // (none, a) <- (none, c)
+  EXPECT_EQ(beside.stored_block_count(), 0U);
+  EXPECT_EQ(shape_of(beside), (Shape{0, dim(a), 0, dim(c)}));
+  auto const lower = random_tensor<double>(sym, Codomain{none, d}, Domain{b}, generator);
+  auto const composed = left * lower; // (a) <- (b)
+  EXPECT_EQ(composed.stored_block_count(), 0U);
+  EXPECT_EQ(shape_of(composed), (Shape{dim(a), dim(b)}));
+}
+
 TEST_F(BlockTensorPlanarTest, TraceRequiresEqualJoinedSpaces)
 {
   BlockSpace relabelled = x;
