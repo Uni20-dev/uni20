@@ -707,14 +707,16 @@ either is missing or their finite precisions differ. Exact tensors are neutral;
 two of them give `Precision::exact()`, which a numerical backend may reject
 unless the caller supplies a finite operation precision.
 
-An operation gives its output the operation precision before it writes. This
-preparation is the first effect of the operation, and it is not undone if the
+An operation gives its output the operation precision before it writes. The
+list below says what this preparation does to each kind of output. An output
+already at the operation precision is not changed by it.
+
+The preparation happens before any backend runs, and it is not undone if the
 operation then fails, whether no backend accepts the call or a backend reports
-an error such as an unset input. A caller-supplied output that was at another
-precision stays prepared: it is at the operation precision, with its values
-discarded if the operation overwrites it and converted if it reads it. A later
-call can reuse or overwrite it. An output already at the operation precision is
-not changed by the preparation.
+an error such as an unset input. The output is then as the preparation left it,
+and a later call can reuse or overwrite it. The exception is a backend that
+fails after it has started to write: some elements may then hold results, and
+the values of the output are unspecified.
 
 - **An output that is overwritten.** `prepare_output(output, extents, p)` gives
   an owning output precision `p`. Values that it held at another precision are

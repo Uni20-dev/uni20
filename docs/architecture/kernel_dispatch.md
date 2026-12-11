@@ -388,9 +388,8 @@ An operation on runtime-precision scalars prepares its outputs before the walk.
 An owning output takes the operation precision first, as described under
 [tensor precision](../tensor/mpreal.md#operations). That is an effect of the
 operation, not of a backend, and it is not undone when every backend declines or
-when a backend later reports an error. An output that was at another precision
-then stays prepared: it is at the operation precision, with its values discarded
-if the operation overwrites it and converted if it reads it. A later attempt can
+when a backend later reports an error. After a walk in which every backend
+declined, the output is as the preparation left it, and a later attempt can
 reuse or overwrite it. An output already at the operation precision is not
 changed by the preparation, and neither is any output of a fixed scalar type.
 

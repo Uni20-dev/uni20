@@ -244,8 +244,9 @@ namespace detail
 //   precision is rejected.
 // - An owning output that was built without a precision takes the operation precision in the same
 //   way; a view of such a tensor writes ordinary values and needs nothing.
-// - This is the first effect of the operation, and it is not undone if the operation then fails,
-//   whether no backend accepts it or a backend reports an error. The output stays prepared.
+// - This happens before any backend runs, and it is not undone if the operation then fails,
+//   whether no backend accepts it or a backend reports an error. The output stays at the operation
+//   precision.
 template <MutableTensorView Output> void declare_output_precision(Output& output, Precision p, OutputValues values)
 {
   using scalar_type = tensor_element_t<Output>;

@@ -64,10 +64,9 @@ coefficients are converted inside the selected provider. An owning output takes
 the operation precision before the provider writes: its values are discarded
 when `beta == 0` and converted when `beta != 0`, like any other input. A
 structural output view cannot change the precision of its tensor, so it must
-already have the operation precision. If the call then fails, an owning output
-stays at the operation precision, without its old values when `beta == 0` and
-with them converted when `beta != 0`. Async calls infer precisions after
-awaiting input epochs.
+already have the operation precision. This preparation is not undone if the
+call then fails; [tensor precision](../tensor/mpreal.md#operations) says what it
+leaves. Async calls infer precisions after awaiting input epochs.
 
 Direct and looped GEMM strategies forward runtime precision to every nested
 GEMM, including every loop slice's beta update. MPLAPACK MPFR therefore handles
