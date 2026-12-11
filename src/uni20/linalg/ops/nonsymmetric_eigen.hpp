@@ -45,6 +45,11 @@ void nonsymmetric_eigen(BackendSelector&& selector, MatrixTensor&& matrix_work, 
                         RightEigenvectorTensor&& right_eigenvectors, bool compute_right_vectors,
                         std::optional<Precision> requested = {})
 {
+  auto const order = matrix_work.extent(0);
+  ERROR_IF(matrix_work.extent(1) != order, "nonsymmetric_eigen requires a square matrix");
+  ERROR_IF(!std::cmp_equal(eigenvalues.size(), order), "nonsymmetric_eigen requires one eigenvalue for each row");
+  ERROR_IF(compute_right_vectors && (right_eigenvectors.extent(0) != order || right_eigenvectors.extent(1) != order),
+           "nonsymmetric_eigen requires right eigenvectors with the shape of the matrix");
   auto const p = detail::decomposition_precision(matrix_work, requested);
   auto matrix_descriptor = uni20::mdspec_of(matrix_work);
   auto right_eigenvector_descriptor = uni20::mdspec_of(right_eigenvectors);
