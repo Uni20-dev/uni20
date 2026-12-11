@@ -625,6 +625,24 @@ An element keeps the precision of its tensor on assignment.
 Move construction of `mpreal` and `complex<mpreal>` does not throw. Assignment
 and `swap` can, because either may meet an element.
 
+Two ordinary values swap their values and their precisions. An element keeps
+the precision of its tensor, so what it can swap with follows from the table
+above:
+
+| Swapped with | Result |
+|---|---|
+| An element at the same precision, in any tensor | Swapped |
+| A value at the element's precision | Swapped |
+| An exact value | The element takes it rounded; the value takes the element's old value |
+| An element or a value at another finite precision | `std::invalid_argument` |
+
+The member `swap`, `std::ranges::swap`, an unqualified `swap(a, b)` and the
+standard algorithms check before they change anything, so a refused swap leaves
+both sides as they were. A qualified `std::swap(a, b)` is the generic exchange
+through a temporary, which cannot check first. It is refused in the same cases,
+but it has then already moved one value out: an element on the left of the call
+is left unset. Use `std::ranges::swap` where a refused swap must change nothing.
+
 ### The tensor
 
 `default_precision()` returns the tensor's precision, and `precision_of(tensor)`
@@ -677,10 +695,14 @@ An operation gives its output the operation precision before it writes.
   an owning output precision `p`. Values that it held at another precision are
   discarded, so its elements are unset, and the operation must overwrite the
   elements promised by its contract. An output already at `p` keeps its values.
-- **An output that is also read.** An accumulation or an in-place solve converts
-  the values of an owning output to `p` first, like any other input. If a finite
-  value cannot be represented at `p`, the output is left as it was and the
-  backend reports the failure.
+- **An output that is also read.** An accumulation, such as `gemm` with a
+  nonzero `beta`, converts the values of an owning output to `p` first, like any
+  other input. A value that overflows on rounding becomes an infinity.
+- **A workspace of an in-place solve.** `solve_inplace` and `lu_solve_inplace`
+  convert an owning workspace to `p` first as well. They report a numerical
+  failure by status and leave their workspaces as they were, so a workspace with
+  a finite value that would not stay finite at `p` is not converted, and the
+  status reports the failure.
 - **A view as output.** A structural view cannot change the precision of its
   tensor. An operation at `p` whose output is a view of a tensor at another
   precision throws `std::invalid_argument` before it writes.

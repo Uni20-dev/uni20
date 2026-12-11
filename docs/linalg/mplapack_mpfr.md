@@ -245,9 +245,10 @@ These algorithms require finite working precision, even for exact input or an
 empty matrix. An exact or absent input default requires an explicit override.
 Only the matrix input supplies an inferred default: output defaults do not
 participate. Exact input elements are rounded at the provider boundary. Owning
-results and successful destructive workspaces record the selected precision;
-structural output views retain their parent's default. Synchronous calls reject
-fixed-type precision mismatches before consuming input or resizing outputs.
+results and destructive workspaces take the selected precision before the
+provider runs. A structural output view must already have it, because a view
+cannot change the precision of its tensor. Synchronous calls reject fixed-type
+precision mismatches before consuming input or resizing outputs.
 
 QR/LQ produce reduced factors with orthogonal or unitary Q. Self-adjoint
 factorization reads only the selected triangle. SVD returns nonnegative singular

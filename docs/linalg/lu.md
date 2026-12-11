@@ -197,16 +197,17 @@ are rejected before numerical work. Explicit precision is also supported by
 the one-shot `solve`, `solve_inplace` and `solve_inplace_with_info` interfaces,
 including asynchronous `solve` and `solve_inplace`.
 
-An exact-default matrix requires an explicit finite precision. The backend
-converts actual elements, regardless of their individual precisions, without
-changing the source or its default. Increasing precision cannot recover digits
-already lost in an approximate input.
+An exact matrix requires an explicit finite precision. The backend converts
+the elements without changing the source or its precision. Increasing precision
+cannot recover digits already lost in an approximate input.
 
-RHS values are converted to factor precision even when their construction
-default differs. Successful nonempty in-place solves record this precision on
-owning RHS tensors; writing through a view leaves its owner's default unchanged.
-Empty in-place solves preserve defaults. Newly returned preserving solutions
-carry factor precision even when empty. Log-determinant arithmetic also uses
+RHS values are converted to factor precision when the RHS has another
+precision. An in-place solve converts an owning RHS before the backend runs,
+whatever the outcome and also when the system is empty. An RHS whose finite
+values would not stay finite at factor precision is left as it was, and the
+status reports the failure. An RHS that is a view must already have factor
+precision, because a view cannot change the precision of its tensor. Newly
+returned preserving solutions carry factor precision even when empty. Log-determinant arithmetic also uses
 factor precision. There is no implicit precision escalation or exact-rational
 LU in this API.
 

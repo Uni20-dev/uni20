@@ -71,7 +71,7 @@ concept WritablePrecisionDefault = requires(T& tensor, Precision p) { tensor.def
 // at another precision are discarded.
 template <class Tensor> void take_as_output(Tensor& tensor, Precision p)
 {
-  detail::declare_block_output_precision(tensor, p, OutputValues::Overwritten);
+  detail::declare_block_output_precision(tensor, p);
 }
 
 TEST(BlockTensorPrecision, OwnerDefaultsSurviveViewsCopiesAndAllocation)

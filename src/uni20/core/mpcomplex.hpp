@@ -171,6 +171,12 @@ class mpcomplex {
       *this = std::move(other);
       other = std::move(mine);
     }
+    /// \brief Exchange two values through the member `swap`, which checks before it changes anything.
+    /// \details Found by argument-dependent lookup, so `std::ranges::swap`, `using std::swap; swap(a, b)`
+    ///          and the standard algorithms use it. A qualified `std::swap(a, b)` does not: it moves
+    ///          the first value out before it assigns, so if the assignment is rejected a tensor
+    ///          element is left unset.
+    friend void swap(mpcomplex& a, mpcomplex& b) { a.swap(b); }
     /// \brief Precision declared by the tensor that owns this element; empty for an ordinary value.
     std::optional<Precision> declared_precision() const noexcept
     {

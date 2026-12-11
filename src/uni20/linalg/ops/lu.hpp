@@ -142,7 +142,7 @@ auto lu_factor_impl(Backend&& backend, A const& a, LuOptions<make_real_t<tensor_
   if (options.retain_norms) norms.emplace();
   auto descriptor = mdspec_of(work);
   auto pv = LuPivots<Storage>::descriptor(pivots);
-  uni20::detail::declare_output_precision(work, p);
+  uni20::detail::declare_output_precision(work, p, uni20::OutputValues::Workspace);
   dispatch_at_precision<S>(std::forward<Backend>(backend), lu_factor_op{}, p, descriptor, pv, norms ? &*norms : nullptr,
                            result.info, pivot_options);
   if (result.info.succeeded())
@@ -166,7 +166,7 @@ template <KernelBackendSelector Backend, RankedTensorView<2> A>
   return detail::lu_factor_impl(std::forward<Backend>(backend), a, options, p);
 }
 
-/// \brief Factor at native precision or the input tensor's finite construction default.
+/// \brief Factor at native precision or the input tensor's finite precision.
 /// \details Preserves the logical input, including accessor transformations, in
 ///          owned column-major work on the input device or host. Shape, options and dispatch errors are
 ///          ordinary errors; numerical outcomes are returned in SolveInfo.
@@ -220,7 +220,7 @@ template <KernelBackendSelector Backend, RealOrComplex S, class Storage, Mutable
   SolveInfo info;
   auto p = factor.precision();
   auto pv = detail::LuFactorAccess::pivots(factor);
-  uni20::detail::declare_output_precision(b, p);
+  uni20::detail::declare_output_precision(b, p, uni20::OutputValues::Workspace);
   detail::dispatch_at_precision<S>(std::forward<Backend>(backend), op, p, ad, pv, bd, info);
   return info;
 }
@@ -228,10 +228,13 @@ template <KernelBackendSelector Backend, RealOrComplex S, class Storage, Mutable
 } // namespace detail
 
 /// \brief Solve in an existing RHS workspace, preserving the factors on every outcome.
-/// \details Finite RHS values convert to the factors' precision, regardless of
-///          their construction default. Nonfinite input preserves the RHS; later
-///          numerical failure may change it. Empty solves do not inspect values.
-///          A successful nonempty owning RHS records factor precision; views do not.
+/// \details An owning RHS of runtime scalars is converted to the factors' precision before the
+///          backend runs, whatever the outcome and also when the system is empty. An RHS whose
+///          finite values would not stay finite at that precision is left as it was, and the
+///          status reports the failure. An RHS that is a view must already have the factors'
+///          precision. Nonfinite input preserves the RHS values; later numerical failure may
+///          change them. Empty solves do not inspect values.
+/// \throws std::invalid_argument If the RHS is a view of a tensor at another precision.
 /// \pre RHS storage does not overlap factor storage.
 template <KernelBackendSelector Backend, RealOrComplex S, class Storage, MutableRankedTensorView<2> B>
   requires std::same_as<S, tensor_element_t<B>>

@@ -48,7 +48,7 @@ void nonsymmetric_eigen(BackendSelector&& selector, MatrixTensor&& matrix_work, 
   auto const p = detail::decomposition_precision(matrix_work, requested);
   auto matrix_descriptor = uni20::mdspec_of(matrix_work);
   auto right_eigenvector_descriptor = uni20::mdspec_of(right_eigenvectors);
-  uni20::detail::declare_output_precision(matrix_work, p);
+  uni20::detail::declare_output_precision(matrix_work, p, uni20::OutputValues::Read);
   if (compute_right_vectors)
     uni20::detail::declare_output_precision(right_eigenvectors, p, uni20::OutputValues::Overwritten);
   detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(

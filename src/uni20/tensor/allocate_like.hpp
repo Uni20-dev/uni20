@@ -7,7 +7,7 @@ namespace uni20
 {
 /// \brief Allocate uninitialized column-major work storage of a new shape in the source's memory domain.
 /// \details A buffer-backed source retains its allocation context. A source without a buffer uses
-///          its domain's default placement. Runtime-precision outputs record the supplied precision.
+///          its domain's default placement. Runtime-precision outputs have the supplied precision.
 template <TensorView Input, std::integral... Dims>
 [[nodiscard]] auto make_tensor_like(uninitialized_t, Input const& input, Precision p, Dims... dims)
 {

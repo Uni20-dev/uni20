@@ -79,7 +79,7 @@ void dispatch_svd(BackendSelector&& selector, svd_op operation, SingularValueTen
   uni20::detail::declare_output_precision(singular_values, p, uni20::OutputValues::Overwritten);
   uni20::detail::declare_output_precision(left_singular_vectors, p, uni20::OutputValues::Overwritten);
   uni20::detail::declare_output_precision(right_singular_vectors_adjoint, p, uni20::OutputValues::Overwritten);
-  uni20::detail::declare_output_precision(matrix_work, p);
+  uni20::detail::declare_output_precision(matrix_work, p, uni20::OutputValues::Read);
   detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(std::forward<BackendSelector>(selector),
                                                                        operation, p, value_descriptor, left_descriptor,
                                                                        right_descriptor, matrix_descriptor);
@@ -93,7 +93,7 @@ void dispatch_singular_values(BackendSelector&& selector, SingularValueTensor& s
   auto value_descriptor = uni20::mdspec_of(singular_values);
   auto matrix_descriptor = uni20::mdspec_of(matrix_work);
   uni20::detail::declare_output_precision(singular_values, p, uni20::OutputValues::Overwritten);
-  uni20::detail::declare_output_precision(matrix_work, p);
+  uni20::detail::declare_output_precision(matrix_work, p, uni20::OutputValues::Read);
   detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(
       std::forward<BackendSelector>(selector), singular_values_op{}, p, value_descriptor, matrix_descriptor);
 }
@@ -108,7 +108,7 @@ void dispatch_svd_left(BackendSelector&& selector, svd_left_op operation, Singul
   auto matrix_descriptor = uni20::mdspec_of(matrix_work);
   uni20::detail::declare_output_precision(singular_values, p, uni20::OutputValues::Overwritten);
   uni20::detail::declare_output_precision(left_singular_vectors, p, uni20::OutputValues::Overwritten);
-  uni20::detail::declare_output_precision(matrix_work, p);
+  uni20::detail::declare_output_precision(matrix_work, p, uni20::OutputValues::Read);
   detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(
       std::forward<BackendSelector>(selector), operation, p, value_descriptor, left_descriptor, matrix_descriptor);
 }
@@ -123,7 +123,7 @@ void dispatch_svd_right(BackendSelector&& selector, svd_right_op operation, Sing
   auto matrix_descriptor = uni20::mdspec_of(matrix_work);
   uni20::detail::declare_output_precision(singular_values, p, uni20::OutputValues::Overwritten);
   uni20::detail::declare_output_precision(right_singular_vectors_adjoint, p, uni20::OutputValues::Overwritten);
-  uni20::detail::declare_output_precision(matrix_work, p);
+  uni20::detail::declare_output_precision(matrix_work, p, uni20::OutputValues::Read);
   detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(
       std::forward<BackendSelector>(selector), operation, p, value_descriptor, right_descriptor, matrix_descriptor);
 }
@@ -412,7 +412,7 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
   cuda_svd_value_tensor_t<MatrixTensor> values(uni20::uninitialized, resources, std::min(rows, cols));
   if (rows == 0 || cols == 0)
   {
-    uni20::detail::declare_output_precision(values, p);
+    uni20::detail::declare_output_precision(values, p, uni20::OutputValues::Read);
     return values;
   }
 
@@ -512,7 +512,7 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
 {
   // The consumed matrix is written in place and may become a factor, so it takes the operation
   // precision before the backend runs.
-  uni20::detail::declare_output_precision(matrix, p);
+  uni20::detail::declare_output_precision(matrix, p, uni20::OutputValues::Read);
   using factor_type = svd_reuse_factor_t<MatrixTensor>;
   using value_type = svd_value_tensor_t<MatrixTensor>;
   std::size_t const rows = static_cast<std::size_t>(matrix.extent(0));
@@ -538,8 +538,8 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
                                                                              operation, p, values_span, matrix_span);
         auto left =
             adopt_svd_factor<factor_type>(std::forward<MatrixTensor>(matrix), rows, rank, stage->nonunit_stride);
-        uni20::detail::declare_output_precision(left, p);
-        uni20::detail::declare_output_precision(values, p);
+        uni20::detail::declare_output_precision(left, p, uni20::OutputValues::Read);
+        uni20::detail::declare_output_precision(values, p, uni20::OutputValues::Read);
         return SvdLeftResult<factor_type, value_type>{.left_singular_vectors = std::move(left),
                                                       .singular_values = std::move(values)};
       }
@@ -547,8 +547,8 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
 
     auto left = make_svd_factor<factor_type>(rows, left_cols);
     dispatch_svd_left(std::forward<BackendSelector>(selector), svd_left_op{.left = extent}, values, left, matrix, p);
-    uni20::detail::declare_output_precision(left, p);
-    uni20::detail::declare_output_precision(values, p);
+    uni20::detail::declare_output_precision(left, p, uni20::OutputValues::Read);
+    uni20::detail::declare_output_precision(values, p, uni20::OutputValues::Read);
     return SvdLeftResult<factor_type, value_type>{.left_singular_vectors = std::move(left),
                                                   .singular_values = std::move(values)};
   }
@@ -556,8 +556,8 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
   auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
   auto left = make_svd_factor<factor_type>(rows, left_cols);
   dispatch_svd_left(std::forward<BackendSelector>(selector), svd_left_op{.left = extent}, values, left, matrix_work, p);
-  uni20::detail::declare_output_precision(left, p);
-  uni20::detail::declare_output_precision(values, p);
+  uni20::detail::declare_output_precision(left, p, uni20::OutputValues::Read);
+  uni20::detail::declare_output_precision(values, p, uni20::OutputValues::Read);
   return SvdLeftResult<factor_type, value_type>{.left_singular_vectors = std::move(left),
                                                 .singular_values = std::move(values)};
 }
@@ -570,7 +570,7 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
 {
   // The consumed matrix is written in place and may become a factor, so it takes the operation
   // precision before the backend runs.
-  uni20::detail::declare_output_precision(matrix, p);
+  uni20::detail::declare_output_precision(matrix, p, uni20::OutputValues::Read);
   using factor_type = svd_reuse_factor_t<MatrixTensor>;
   using value_type = svd_value_tensor_t<MatrixTensor>;
   std::size_t const rows = static_cast<std::size_t>(matrix.extent(0));
@@ -596,8 +596,8 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
                                                                              operation, p, values_span, matrix_span);
         auto right =
             adopt_svd_factor<factor_type>(std::forward<MatrixTensor>(matrix), rank, cols, stage->nonunit_stride);
-        uni20::detail::declare_output_precision(right, p);
-        uni20::detail::declare_output_precision(values, p);
+        uni20::detail::declare_output_precision(right, p, uni20::OutputValues::Read);
+        uni20::detail::declare_output_precision(values, p, uni20::OutputValues::Read);
         return SvdRightResult<value_type, factor_type>{.singular_values = std::move(values),
                                                        .right_singular_vectors_adjoint = std::move(right)};
       }
@@ -606,8 +606,8 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
     auto right = make_svd_factor<factor_type>(right_rows, cols);
     dispatch_svd_right(std::forward<BackendSelector>(selector), svd_right_op{.right = extent}, values, right, matrix,
                        p);
-    uni20::detail::declare_output_precision(right, p);
-    uni20::detail::declare_output_precision(values, p);
+    uni20::detail::declare_output_precision(right, p, uni20::OutputValues::Read);
+    uni20::detail::declare_output_precision(values, p, uni20::OutputValues::Read);
     return SvdRightResult<value_type, factor_type>{.singular_values = std::move(values),
                                                    .right_singular_vectors_adjoint = std::move(right)};
   }
@@ -616,8 +616,8 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
   auto right = make_svd_factor<factor_type>(right_rows, cols);
   dispatch_svd_right(std::forward<BackendSelector>(selector), svd_right_op{.right = extent}, values, right, matrix_work,
                      p);
-  uni20::detail::declare_output_precision(right, p);
-  uni20::detail::declare_output_precision(values, p);
+  uni20::detail::declare_output_precision(right, p, uni20::OutputValues::Read);
+  uni20::detail::declare_output_precision(values, p, uni20::OutputValues::Read);
   return SvdRightResult<value_type, factor_type>{.singular_values = std::move(values),
                                                  .right_singular_vectors_adjoint = std::move(right)};
 }
@@ -630,7 +630,7 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
 {
   // The consumed matrix is written in place and may become a factor, so it takes the operation
   // precision before the backend runs.
-  uni20::detail::declare_output_precision(matrix, p);
+  uni20::detail::declare_output_precision(matrix, p, uni20::OutputValues::Read);
   using factor_type = svd_reuse_factor_t<MatrixTensor>;
   using value_type = svd_value_tensor_t<MatrixTensor>;
   std::size_t const rows = static_cast<std::size_t>(matrix.extent(0));
@@ -722,9 +722,9 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
         std::forward<BackendSelector>(selector), operation, p, values_span, left_span, right_span, matrix_span);
   }
 
-  uni20::detail::declare_output_precision(left, p);
-  uni20::detail::declare_output_precision(values, p);
-  uni20::detail::declare_output_precision(right, p);
+  uni20::detail::declare_output_precision(left, p, uni20::OutputValues::Read);
+  uni20::detail::declare_output_precision(values, p, uni20::OutputValues::Read);
+  uni20::detail::declare_output_precision(right, p, uni20::OutputValues::Read);
   return SvdResult<factor_type, value_type, factor_type>{.left_singular_vectors = std::move(left),
                                                          .singular_values = std::move(values),
                                                          .right_singular_vectors_adjoint = std::move(right)};

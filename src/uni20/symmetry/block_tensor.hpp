@@ -304,7 +304,7 @@ class BlockTensor {
     {}
 
     /// \brief Construct zero blocks at an explicit working precision.
-    /// \details Fixed scalars require native precision. Runtime defaults do not constrain later element assignments.
+    /// \details Fixed scalars require native precision. Every element of runtime scalars keeps this precision.
     BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain, std::vector<key_type> stored_keys,
                 Precision p)
       requires SparseBlockStorage<storage_policy> &&
@@ -323,7 +323,7 @@ class BlockTensor {
     {}
 
     /// \brief Construct zero blocks at an explicit working precision.
-    /// \details Fixed scalars require native precision. Runtime defaults do not constrain later element assignments.
+    /// \details Fixed scalars require native precision. Every element of runtime scalars keeps this precision.
     BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain, Precision p)
       requires CompleteBlockStorage<storage_policy> &&
                    std::same_as<typename storage_policy::leaf_storage_policy, HostStorage>
@@ -334,7 +334,7 @@ class BlockTensor {
     }
 
     /// \brief Allocate unset blocks at an explicit working precision.
-    /// \details Fixed scalars require native precision. Runtime defaults do not constrain later element assignments.
+    /// \details Fixed scalars require native precision. Every element of runtime scalars keeps this precision.
     BlockTensor(uninitialized_t, Symmetry symmetry, codomain_type codomain, domain_type domain,
                 std::vector<key_type> stored_keys, Precision p)
       requires SparseBlockStorage<storage_policy> &&
@@ -354,7 +354,7 @@ class BlockTensor {
     {}
 
     /// \brief Allocate unset blocks at an explicit working precision.
-    /// \details Fixed scalars require native precision. Runtime defaults do not constrain later element assignments.
+    /// \details Fixed scalars require native precision. Every element of runtime scalars keeps this precision.
     BlockTensor(uninitialized_t, Symmetry symmetry, codomain_type codomain, domain_type domain, Precision p)
       requires CompleteBlockStorage<storage_policy> &&
                    std::same_as<typename storage_policy::leaf_storage_policy, HostStorage>

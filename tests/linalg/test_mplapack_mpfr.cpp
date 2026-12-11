@@ -245,6 +245,37 @@ TEST(MpfrLinalg, GemmNoReadCasesAndOutputPrecision)
   EXPECT_EQ((out[1, 0]), 0);
 }
 
+// An output that an accumulation reads is converted to the operation precision like any other
+// input, so a value that overflows on rounding becomes an infinity. A product has no status to
+// report it by.
+TEST(MpfrLinalg, AccumulationConvertsItsOutputLikeAnyOtherInput)
+{
+  auto p = Precision::bits(128), q = Precision::bits(256);
+  auto const largest = math::ldexp(mpreal(2, q) - math::ldexp(mpreal(1, q), -200), mpfr_get_emax() - 1);
+  ASSERT_TRUE(uni20::isfinite(largest));
+  ASSERT_FALSE(uni20::isfinite(largest.at(p)));
+  auto const third = mpreal(1, q) / mpreal(3, q);
+  DenseMatrix<mpreal> a(2, 2, p), b(2, 1, p), out(2, 1, q);
+  a[0, 0] = a[1, 1] = mpreal(1, p);
+  b[0, 0] = mpreal(2, p);
+  b[1, 0] = mpreal(5, p);
+  out[0, 0] = third;
+  out[1, 0] = largest;
+  linalg::gemm(out, 1, a, b, 1, p);
+  EXPECT_EQ(out.default_precision(), p);
+  EXPECT_EQ((out[0, 0]), mpreal(2, p) + third.at(p));
+  EXPECT_EQ((out[0, 0].precision()), p);
+  EXPECT_TRUE(uni20::isinf(out[1, 0]));
+  EXPECT_EQ((out[1, 0].precision()), p);
+
+  // Another input that overflows gives the same.
+  DenseMatrix<mpreal> one(1, 1, p), wide(1, 1, q), into(1, 1, p);
+  one[0, 0] = mpreal(1, p);
+  wide[0, 0] = largest;
+  linalg::gemm(into, 1, one, wide, 0, p);
+  EXPECT_TRUE(uni20::isinf(into[0, 0]));
+}
+
 TEST(MpfrLinalg, RowMajorInputsProduceColumnMajorPreservingSolutions)
 {
   auto p = Precision::bits(256);

@@ -3,6 +3,7 @@
 #include <uni20/tensor/tensor.hpp>
 
 #include <algorithm>
+#include <concepts>
 #include <utility>
 
 using namespace uni20;
@@ -108,6 +109,114 @@ TEST(TensorPrecision, CopiesOfElementsAreOrdinaryValues)
   EXPECT_EQ((a[0, 0]), 4);
   EXPECT_EQ((a[0, 0].precision()), p);
   EXPECT_EQ(exact, 9);
+}
+
+namespace
+{
+// Two ordinary values swap everything. An element keeps the precision of its tensor, so a swap that
+// would change it is refused.
+template <class S> void check_swaps()
+{
+  auto p = Precision::bits(128), q = Precision::bits(256);
+  auto const at = [](int value, Precision precision) { return scalar_at_precision<S>(value, precision); };
+
+  // Two ordinary values exchange their values and their precisions, by every spelling.
+  S x = at(3, p), y = at(5, q);
+  std::swap(x, y);
+  EXPECT_EQ(x, at(5, q));
+  EXPECT_EQ(precision_of(x), q);
+  EXPECT_EQ(y, at(3, p));
+  EXPECT_EQ(precision_of(y), p);
+  std::ranges::swap(x, y);
+  EXPECT_EQ(precision_of(x), p);
+  EXPECT_EQ(precision_of(y), q);
+  x.swap(y);
+  EXPECT_EQ(precision_of(x), q);
+  EXPECT_EQ(precision_of(y), p);
+
+  DenseMatrix<S> a(2, 2, p), same(2, 2, p), wide(2, 2, q);
+  for (auto& value : a.storage())
+    value = S{9};
+  for (auto& value : same.storage())
+    value = S{2};
+  for (auto& value : wide.storage())
+    value = S{7};
+
+  // Elements at one precision swap, within a tensor and between two, also through the generic
+  // std::swap.
+  a[0, 0] = S{1};
+  std::swap(a[0, 0], a[1, 1]);
+  EXPECT_EQ((a[0, 0]), S{9});
+  EXPECT_EQ((a[1, 1]), S{1});
+  std::swap_ranges(a.storage().begin(), a.storage().end(), same.storage().begin());
+  EXPECT_EQ((a[0, 0]), S{2});
+  EXPECT_EQ((same[1, 1]), S{1});
+  std::swap(a[0, 0], same[1, 1]);
+  EXPECT_EQ((a[0, 0]), S{1});
+  EXPECT_EQ((same[1, 1]), S{2});
+
+  // An element and a value at its precision.
+  S value = at(4, p);
+  std::swap(a[0, 0], value);
+  EXPECT_EQ((a[0, 0]), S{4});
+  EXPECT_EQ(value, S{1});
+
+  // An element and an exact value: the element takes it rounded, and its old value moves out.
+  S exact{6};
+  std::swap(a[0, 1], exact);
+  EXPECT_EQ((a[0, 1]), S{6});
+  EXPECT_EQ((precision_of(a[0, 1])), p);
+  EXPECT_EQ(exact, S{2});
+  EXPECT_EQ(precision_of(exact), p);
+
+  // A swap that would change an element's precision is refused, with a value or with an element
+  // of a tensor at another precision. Every spelling that finds the type's own swap checks before
+  // it changes anything.
+  S other = at(5, q);
+  auto const expect_unchanged = [&] {
+    EXPECT_EQ((a[0, 0]), S{4});
+    EXPECT_EQ((precision_of(a[0, 0])), p);
+    EXPECT_EQ((a[0, 1]), S{6});
+    EXPECT_EQ(other, at(5, q));
+    EXPECT_EQ(precision_of(other), q);
+    for (auto const& element : wide.storage())
+    {
+      EXPECT_EQ(element, S{7});
+      EXPECT_EQ(precision_of(element), q);
+    }
+  };
+  EXPECT_THROW((a[0, 0].swap(other)), std::invalid_argument);
+  EXPECT_THROW(other.swap(a[0, 0]), std::invalid_argument);
+  EXPECT_THROW(std::ranges::swap(a[0, 0], other), std::invalid_argument);
+  EXPECT_THROW(std::ranges::swap(other, a[0, 0]), std::invalid_argument);
+  EXPECT_THROW(std::ranges::swap(a[0, 0], wide[0, 0]), std::invalid_argument);
+  EXPECT_THROW(
+      {
+        using std::swap;
+        swap(a[0, 0], other);
+      },
+      std::invalid_argument);
+  EXPECT_THROW(std::swap_ranges(a.storage().begin(), a.storage().end(), wide.storage().begin()), std::invalid_argument);
+  EXPECT_THROW(std::iter_swap(a.storage().begin(), wide.storage().begin()), std::invalid_argument);
+  expect_unchanged();
+
+  // A qualified std::swap is the generic exchange through a temporary, which cannot check first.
+  // It is refused in the same cases, but it has then moved the first value out: an element there
+  // is left unset, with its precision. The other side is unchanged.
+  EXPECT_THROW(std::swap(a[0, 0], other), std::invalid_argument);
+  EXPECT_FALSE((a[0, 0].initialized()));
+  EXPECT_EQ((a[0, 0].declared_precision()), p);
+  EXPECT_EQ(other, at(5, q));
+  EXPECT_EQ(precision_of(other), q);
+  a[0, 0] = S{4};
+  EXPECT_EQ((precision_of(a[0, 0])), p);
+}
+} // namespace
+
+TEST(TensorPrecision, ASwapNeverChangesThePrecisionOfAnElement)
+{
+  check_swaps<mpreal>();
+  check_swaps<complex<mpreal>>();
 }
 
 TEST(TensorPrecision, ExactTensorsHoldOnlyExactValues)

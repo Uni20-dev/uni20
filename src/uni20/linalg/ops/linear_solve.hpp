@@ -58,8 +58,10 @@ inline void require_solve_success(SolveInfo const& info)
 
 /// \brief Solve in place at an explicit operation precision, independent of workspace defaults.
 /// \details Owning workspaces of runtime-precision scalars are converted to p before the
-///          backend runs, and remain at p whatever the outcome. A workspace that is a view must
-///          already have precision p, because a view cannot change the precision of its tensor.
+///          backend runs, and remain at p whatever the outcome. The exception is a workspace
+///          whose finite values would not stay finite at p: it is left as it was, and the status
+///          reports the failure. A workspace that is a view must already have precision p,
+///          because a view cannot change the precision of its tensor.
 ///          For fixed scalar types, p must exactly match their native precision.
 /// \throws std::invalid_argument If a workspace is a view of a tensor at another precision.
 template <KernelBackendSelector BackendSelector, class A, class B>
@@ -74,8 +76,8 @@ template <KernelBackendSelector BackendSelector, class A, class B>
   auto ad = mdspec_of(a);
   auto bd = mdspec_of(b);
   SolveInfo info;
-  uni20::detail::declare_output_precision(a, p);
-  uni20::detail::declare_output_precision(b, p);
+  uni20::detail::declare_output_precision(a, p, uni20::OutputValues::Workspace);
+  uni20::detail::declare_output_precision(b, p, uni20::OutputValues::Workspace);
   detail::dispatch_at_precision<tensor_element_t<A>>(std::forward<BackendSelector>(selector), linear_solve_op{}, p, ad,
                                                      bd, info, options);
   return info;

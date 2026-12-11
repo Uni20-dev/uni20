@@ -248,7 +248,7 @@ auto trace(Tensor const& tensor, std::optional<Precision> requested = {})
   auto result = detail::make_pairwise_contraction_result<result_type>(
       tensor, tensor.symmetry(), detail::make_planar_trace_codomain<End>(tensor),
       detail::make_planar_trace_domain<End>(tensor), std::move(result_keys));
-  detail::declare_block_output_precision(result, p, OutputValues::Overwritten);
+  detail::declare_block_output_precision(result, p);
   for (auto& binding : bindings)
     binding.result_ordinal = detail::stored_key_ordinal(result.stored_keys(), binding.result_key);
   if constexpr (CompleteBlockStorage<selected_output_storage>)

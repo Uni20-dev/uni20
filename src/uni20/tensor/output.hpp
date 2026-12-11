@@ -226,22 +226,25 @@ Output& prepare_output(async::shared_storage<Output>& storage, RequiredExtents c
 /// \brief What an operation does with the values that an output already holds.
 enum class OutputValues
 {
-  Read,       ///< The operation reads them, as an accumulation or an in-place operation does.
-  Overwritten ///< The operation assigns every element it produces and reads none.
+  Overwritten, ///< The operation assigns every element it produces and reads none.
+  Read,        ///< The operation reads them, as an accumulation or a factorization in place does.
+  Workspace    ///< Read, by an operation that reports a numerical failure and then leaves them as they were.
 };
 
 namespace detail
 {
-// Give an output the operation precision before anything is written to it. An owning output is
-// brought to that precision: values that the operation reads are converted, like any other input,
-// and values that it overwrites are discarded, so that their elements become unset. If a value
-// that is read cannot be represented at the operation precision, the output is left as it was:
-// the backend rounds its inputs itself and reports that failure before it writes. A structural
-// view cannot change the precision of its tensor, so a view of a tensor at another precision is
-// rejected. An owning output that was built without a precision takes the operation precision in
-// the same way; a view of such a tensor writes ordinary values and needs nothing.
-template <MutableTensorView Output>
-void declare_output_precision(Output& output, Precision p, OutputValues values = OutputValues::Read)
+// Give an output the operation precision before anything is written to it.
+// - An owning output is brought to that precision. Values that the operation overwrites are
+//   discarded, so that their elements become unset. Values that it reads are converted, like any
+//   other input; one that overflows on rounding becomes an infinity.
+// - A workspace is converted too, unless a finite value would not stay finite. It is then left as
+//   it was: the backend rounds its inputs itself, finds the same failure, and reports it by status
+//   without writing.
+// - A structural view cannot change the precision of its tensor, so a view of a tensor at another
+//   precision is rejected.
+// - An owning output that was built without a precision takes the operation precision in the same
+//   way; a view of such a tensor writes ordinary values and needs nothing.
+template <MutableTensorView Output> void declare_output_precision(Output& output, Precision p, OutputValues values)
 {
   using scalar_type = tensor_element_t<Output>;
   require_precision<scalar_type>(p);
@@ -249,10 +252,18 @@ void declare_output_precision(Output& output, Precision p, OutputValues values =
   {
     if constexpr (requires { tensor_precision_access::convert(output, p); })
     {
-      if (values == OutputValues::Overwritten)
-        tensor_precision_access::reset(output, p);
-      else
-        (void)tensor_precision_access::try_convert(output, p);
+      switch (values)
+      {
+        case OutputValues::Overwritten:
+          tensor_precision_access::reset(output, p);
+          break;
+        case OutputValues::Read:
+          tensor_precision_access::convert(output, p);
+          break;
+        case OutputValues::Workspace:
+          (void)tensor_precision_access::try_convert(output, p);
+          break;
+      }
     }
     else if constexpr (requires { output.default_precision_if_set(); })
     {

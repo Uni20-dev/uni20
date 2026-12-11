@@ -427,14 +427,6 @@ class SeparateSparseBlockStorageData {
       return const_block_type{span, span};
     }
 
-    /// \brief Declare the precision of every element and convert the values already held.
-    void convert_precision(Precision p)
-      requires requires(block_type& block) { uni20::detail::tensor_precision_access::convert(block, p); }
-    {
-      for (auto& block : blocks_)
-        uni20::detail::tensor_precision_access::convert(block, p);
-    }
-
     /// \brief Declare the precision of every element, discarding values held at another precision.
     void reset_precision(Precision p)
       requires requires(block_type& block) { uni20::detail::tensor_precision_access::reset(block, p); }
@@ -668,13 +660,6 @@ class PackedBlockStorageData {
                                     initialization, p);
     }
 
-    /// \brief Declare the precision of every element and convert the values already held.
-    void convert_precision(Precision p)
-      requires requires(buffer_type& buffer) { buffer.convert_precision(p); }
-    {
-      buffer_.convert_precision(p);
-    }
-
     /// \brief Declare the precision of every element, discarding values held at another precision.
     void reset_precision(Precision p)
       requires requires(buffer_type& buffer) { buffer.reset_precision(p); }
@@ -882,13 +867,6 @@ class PackedDiagonalBlockStorageData {
     auto buffer() noexcept -> buffer_type& { return buffer_; }
     auto buffer() const noexcept -> buffer_type const& { return buffer_; }
     auto offsets() const noexcept -> std::span<std::size_t const> { return offsets_; }
-
-    /// \brief Declare the precision of every element and convert the values already held.
-    void convert_precision(Precision p)
-      requires requires(buffer_type& buffer) { buffer.convert_precision(p); }
-    {
-      buffer_.convert_precision(p);
-    }
 
     /// \brief Declare the precision of every element, discarding values held at another precision.
     void reset_precision(Precision p)
