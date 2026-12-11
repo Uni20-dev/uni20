@@ -201,8 +201,8 @@ template <class S> void check_swaps()
   expect_unchanged();
 
   // A qualified std::swap is the generic exchange through a temporary, which cannot check first.
-  // It is refused in the same cases, but it has then moved the first value out: an element there
-  // is left unset, with its precision. The other side is unchanged.
+  // It is refused in the same cases, but only after it has moved values. With an element on the
+  // left, that element is left unset, with its precision, and the right side is unchanged.
   EXPECT_THROW(std::swap(a[0, 0], other), std::invalid_argument);
   EXPECT_FALSE((a[0, 0].initialized()));
   EXPECT_EQ((a[0, 0].declared_precision()), p);
@@ -210,6 +210,19 @@ template <class S> void check_swaps()
   EXPECT_EQ(precision_of(other), q);
   a[0, 0] = S{4};
   EXPECT_EQ((precision_of(a[0, 0])), p);
+  EXPECT_THROW(std::swap(a[0, 0], wide[0, 0]), std::invalid_argument);
+  EXPECT_FALSE((a[0, 0].initialized()));
+  EXPECT_EQ((wide[0, 0]), S{7});
+  EXPECT_EQ((precision_of(wide[0, 0])), q);
+  a[0, 0] = S{4};
+
+  // With an ordinary value on the left and an element on the right, the element is left unset,
+  // and the value has taken the element's old value and has lost its own.
+  EXPECT_THROW(std::swap(other, a[0, 0]), std::invalid_argument);
+  EXPECT_FALSE((a[0, 0].initialized()));
+  EXPECT_EQ((a[0, 0].declared_precision()), p);
+  EXPECT_EQ(other, S{4});
+  EXPECT_EQ(precision_of(other), p);
 }
 } // namespace
 

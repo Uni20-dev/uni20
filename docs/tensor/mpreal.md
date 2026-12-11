@@ -640,8 +640,13 @@ The member `swap`, `std::ranges::swap`, an unqualified `swap(a, b)` and the
 standard algorithms check before they change anything, so a refused swap leaves
 both sides as they were. A qualified `std::swap(a, b)` is the generic exchange
 through a temporary, which cannot check first. It is refused in the same cases,
-but it has then already moved one value out: an element on the left of the call
-is left unset. Use `std::ranges::swap` where a refused swap must change nothing.
+but only after it has moved values:
+
+- **An element on the left** is left unset. The right side is unchanged.
+- **An ordinary value on the left and an element on the right.** The element is
+  left unset. The value has taken the element's old value and has lost its own.
+
+Use `std::ranges::swap` where a refused swap must change nothing.
 
 ### The tensor
 
