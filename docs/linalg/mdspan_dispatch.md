@@ -1058,11 +1058,13 @@ applies to callers.
 
 For the four native BLAS scalar types, batches with at least two independent
 outputs and at least 16,777,216 scalar products (`count * M * N * K`) use
-oneTBB `parallel_for` in the current arena. This fixed threshold estimates
-work across the batch. Each entry uses the same ordinary one-thread GEMM
-even when the arena has only one participant. Read-only inputs may be
-shared. Isolation keeps the waiting thread from running unrelated tasks
-that may need the caller's leases. Follow the
+[`async::execute_batch`](../async/schedulers.md#lightweight-task-batches)
+with `BatchIsolation::isolated`. This fixed threshold estimates work across
+the batch. The installed scheduler controls concurrency. A `TbbScheduler`
+uses its own arena and respects its batch limit. A `DebugScheduler` runs
+the entries serially. Without an installed scheduler the caller runs them
+in index order. Each entry uses the same ordinary one-thread GEMM in all
+three cases. Read-only inputs may be shared. Follow the
 [provider thread settings](../../src/uni20/backend/blas/README.md#host-blas-threading)
 for concurrent one-thread calls, including OpenMP builds of OpenBLAS.
 

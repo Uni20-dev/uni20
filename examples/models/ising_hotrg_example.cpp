@@ -30,6 +30,8 @@
 #include "ising_hotrg_output.hpp"
 #include "ising_strip_reference.hpp"
 
+#include <uni20/async/debug_scheduler.hpp>
+#include <uni20/async/tbb_scheduler.hpp>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 
 #include <charconv>
@@ -1235,6 +1237,8 @@ int main(int argc, char** argv)
       usage("--execution=cuda needs a build with the CUDA, cuBLAS and cuSOLVER backends");
 #endif
     }
+    uni20::async::TbbScheduler scheduler;
+    uni20::async::ScopedScheduler use_scheduler(&scheduler);
     if (check) return run_checks(false);
     if (benchmark) return run_cut_benchmark<host_place>(bonds, rounds, repeat, sketch);
     if (precision == "fp32")

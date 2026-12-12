@@ -19,8 +19,9 @@ or oneMKL/OpenBLAS `?omatcopy` on packed matrices. Build-time probes
 qualify each scalar and orientation for [bit-exact copy](mdspan_dispatch.md#bit-exact-host-matrix-copies).
 
 Uniform batches dispatch through `gemm_batch_op`. For all four native real and
-complex BLAS types, the host adapter runs large independent batches of
-one-thread GEMMs in parallel with oneTBB. Smaller batches can use the detected
+complex BLAS types, the host adapter submits large independent batches of
+one-thread GEMMs to the installed scheduler. They run serially by default.
+Smaller batches can use the detected
 `cblas_?gemm_batch_strided` and `cblas_?gemm_batch` entry points according to
 layout and provider crossovers. The CUDA adapter uses
 `cublas{S,D,C,Z}gemmStridedBatched` or `cublas{S,D,C,Z}gemmBatched`.

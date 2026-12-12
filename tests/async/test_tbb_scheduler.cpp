@@ -96,6 +96,28 @@ TEST(TbbScheduler, LightweightBatchExecutesEveryIndexExactlyOnce)
   }
 }
 
+TEST(TbbScheduler, IsolatedBatchCompletesInsideCancelledParent)
+{
+  for (auto options : {TbbSchedulerBatchOptions{}, TbbSchedulerBatchOptions{.maximum_concurrency = 2}})
+  {
+    TbbScheduler scheduler{4, options};
+    std::array<std::atomic<int>, 8> counts{};
+    // Cancel a parent task inside the same arena before submitting the batch.
+    // The isolated call must still compute every output on successful return.
+    scheduler.execute_batch(1, [&](std::size_t) {
+      oneapi::tbb::task_group parent;
+      parent.run_and_wait([&] {
+        parent.cancel();
+        EXPECT_TRUE(oneapi::tbb::is_current_task_group_canceling());
+        scheduler.execute_batch(
+            counts.size(), [&](std::size_t i) { ++counts[i]; }, BatchIsolation::isolated);
+      });
+    });
+    for (auto const& count : counts)
+      EXPECT_EQ(count.load(), 1);
+  }
+}
+
 TEST(TbbScheduler, LightweightBatchConcurrencyCanBeLimitedIndependentlyOfArena)
 {
   TbbScheduler scheduler{4, {.maximum_concurrency = 2}};

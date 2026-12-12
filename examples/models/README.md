@@ -152,6 +152,11 @@ to one leg with a single isometry, the leading eigenspace of the gram of one suc
 pair taken through `truncated_svd`. A round is a y step then an x step, so after
 `k` rounds one coarse tensor spans `2^k x 2^k` sites.
 
+The CPU path installs a `TbbScheduler` with oneTBB's default concurrency.
+Large [GEMM batches](../../docs/linalg/mdspan_dispatch.md#uniform-gemm-batches)
+can therefore run independent products concurrently. Each product uses a
+single BLAS thread.
+
 ```bash
 ./build/examples/ising_hotrg_example                 # T = Tc, bond 16, 8 rounds
 ./build/examples/ising_hotrg_example --bond=24 --rounds=8 --temperature=1.2
@@ -512,6 +517,10 @@ row of the lattice is an MPO. Its codomain-first block order is
 `sqrt(I_n(beta))`, the Fourier window of `exp(beta cos(theta))`; the coarse
 bonds carry whatever charges the cut keeps. Build the executable with
 `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
+
+The executable installs a `TbbScheduler` with oneTBB's default concurrency
+for host batches, including independent block operations. Each BLAS
+product uses one thread.
 
 ```bash
 ./build/examples/xy_hotrg_example                    # T = 0.893, window 2, bond 9, 4 rounds

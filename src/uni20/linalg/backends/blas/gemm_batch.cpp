@@ -1,8 +1,6 @@
 #include "gemm_batch.hpp"
 
-#include <oneapi/tbb/parallel_for.h>
-#include <oneapi/tbb/task_arena.h>
-#include <oneapi/tbb/task_group.h>
+#include <uni20/async/debug_scheduler.hpp>
 
 #if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
 #if UNI20_BACKEND_MKL
@@ -214,22 +212,17 @@ GemmBatchCall run_prepared_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> 
 {
   if (batch.count > 1 && disjoint_outputs(batch, plan.output))
   {
-    // Base the choice of GEMM kernel on the shape alone, even in a one-thread
-    // arena. Estimate work in floating point to avoid integer overflow.
+    // Keep the choice of GEMM kernel independent of scheduler concurrency.
+    // Estimate work in floating point to avoid integer overflow.
     constexpr double parallel_threshold = 16 * 1024 * 1024;
     auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);
     double const work = static_cast<double>(batch.count) * plan.output.rows * plan.output.cols * k;
     if (work >= parallel_threshold)
     {
-      // Waiting must not run unrelated work needing the caller's leases.
-      // Parent cancellation must not silently skip part of a synchronous GEMM.
-      oneapi::tbb::this_task_arena::isolate([&] {
-        oneapi::tbb::task_group_context context(oneapi::tbb::task_group_context::isolated);
-        oneapi::tbb::parallel_for(
-            std::size_t{0}, batch.count, [&](std::size_t i) { run_prepared_batch_entry(batch, plan, alpha, beta, i); },
-            context);
-      });
-      return GemmBatchCall::parallel_loop;
+      async::execute_batch(
+          batch.count, [&](std::size_t i) { run_prepared_batch_entry(batch, plan, alpha, beta, i); },
+          async::BatchIsolation::isolated);
+      return GemmBatchCall::scheduled;
     }
 #if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
     auto const submitted = try_native_batch(batch, plan, alpha, beta);

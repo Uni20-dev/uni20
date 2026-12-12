@@ -103,7 +103,7 @@ uni20_add_example(block_tensor_svd_nullspace_example symmetry/block_tensor_svd_n
                   uni20_symmetry)
 add_test(NAME BlockTensorSvdNullspaceExample COMMAND block_tensor_svd_nullspace_example)
 
-uni20_add_example(ising_hotrg_example models/ising_hotrg_example.cpp uni20_linalg)
+uni20_add_example(ising_hotrg_example models/ising_hotrg_example.cpp uni20_linalg uni20_async uni20_tbb)
 add_test(NAME IsingHotrgExample COMMAND ising_hotrg_example --check)
 add_test(NAME IsingHotrgFlowExample COMMAND ising_hotrg_example --bond=8 --rounds=6)
 add_test(NAME IsingHotrgLowTemperature
@@ -184,7 +184,8 @@ else()
 endif()
 
 if(UNI20_BUILD_CLI)
-  uni20_add_example(xy_hotrg_example models/xy_hotrg_example.cpp uni20_symmetry uni20_linalg uni20_krylov uni20_cli)
+  uni20_add_example(xy_hotrg_example models/xy_hotrg_example.cpp uni20_symmetry uni20_linalg uni20_krylov
+                    uni20_cli uni20_async uni20_tbb)
   target_sources(xy_hotrg_example PRIVATE models/xy_hotrg_cli.cpp models/xy_hotrg_checks.cpp)
   uni20_target_provenance(xy_hotrg_example HEADER xy_hotrg_revision.hpp NAMESPACE xy_hotrg_build SOURCE_DIR "${PROJECT_SOURCE_DIR}")
   option(UNI20_XY_HOTRG_VIEW_OPERANDS "Contract views in the XY HOTRG example instead of copying operands (#339)" OFF)

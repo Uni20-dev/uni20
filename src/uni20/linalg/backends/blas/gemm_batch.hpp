@@ -17,7 +17,7 @@ namespace detail::blas_backend
 enum class GemmBatchCall
 {
   loop,
-  parallel_loop,
+  scheduled,
   strided,
   grouped
 };

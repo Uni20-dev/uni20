@@ -24,7 +24,7 @@ if(UNI20_BACKEND_BLAS OR UNI20_BACKEND_CUBLAS)
   add_test_module(packed_contraction SOURCES test_packed_contraction.cpp LIBS uni20_linalg)
 endif()
 
-add_test_module(gemm_batch SOURCES test_gemm_batch.cpp LIBS uni20_linalg uni20_tbb)
+add_test_module(gemm_batch SOURCES test_gemm_batch.cpp LIBS uni20_linalg uni20_async uni20_tbb)
 add_test_module(omatcopy SOURCES test_omatcopy.cpp LIBS uni20_linalg)
 
 add_test_module(lu_refine SOURCES test_lu_refine.cpp LIBS uni20_linalg)

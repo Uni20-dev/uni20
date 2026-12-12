@@ -22,7 +22,6 @@ endif()
 
 if(UNI20_BACKEND_BLAS)
   target_sources(uni20_linalg PRIVATE backends/blas/gemm_batch.cpp)
-  target_link_libraries(uni20_linalg PRIVATE uni20_tbb)
 endif()
 
 if(TARGET uni20_backend_cuda)

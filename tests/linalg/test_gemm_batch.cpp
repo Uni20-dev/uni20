@@ -6,7 +6,10 @@
 #include <cstring>
 #include <gtest/gtest.h>
 #if UNI20_BACKEND_BLAS
-#include <oneapi/tbb/task_arena.h>
+#include <atomic>
+#include <oneapi/tbb/task_scheduler_observer.h>
+#include <uni20/async/debug_scheduler.hpp>
+#include <uni20/async/tbb_scheduler.hpp>
 #endif
 #include <optional>
 #if UNI20_BACKEND_BLIS
@@ -90,23 +93,23 @@ void check_host_batch_order(batch::Case const& test, detail::blas_backend::GemmB
   for (int concurrency : {1, 4})
   {
     SCOPED_TRACE(concurrency);
-    oneapi::tbb::task_arena arena(concurrency);
+    uni20::async::TbbScheduler scheduler(concurrency);
+    uni20::async::ScopedScheduler installed(&scheduler);
     auto result = c;
     auto output = batch::span(result.data(), test.output());
     auto const plan = blas::detail::prepare_gemm<S>(output, lhs, rhs).plan;
     ASSERT_TRUE(plan.has_work);
     auto lowered = op;
     if (plan.swapped_inputs) std::swap(lowered.lhs_stride, lowered.rhs_stride);
-    auto call =
-        arena.execute([&] { return detail::blas_backend::run_prepared_batch(lowered, plan, S(-2), S(test.beta)); });
+    auto call = detail::blas_backend::run_prepared_batch(lowered, plan, S(-2), S(test.beta));
     EXPECT_EQ(call, expected_call);
     EXPECT_EQ(std::memcmp(result.data(), expected.data(), result.size() * sizeof(S)), 0);
 
-    if (expected_call == detail::blas_backend::GemmBatchCall::parallel_loop)
+    if (expected_call == detail::blas_backend::GemmBatchCall::scheduled)
     {
       auto dispatched = c;
       auto out = batch::span(dispatched.data(), test.output());
-      arena.execute([&] { dispatch_kernel(BlasBackend{}, op, out, S(-2), lhs, rhs, S(test.beta)); });
+      dispatch_kernel(BlasBackend{}, op, out, S(-2), lhs, rhs, S(test.beta));
       EXPECT_EQ(std::memcmp(dispatched.data(), expected.data(), dispatched.size() * sizeof(S)), 0);
     }
   }
@@ -118,12 +121,40 @@ TEST(GemmBatchTest, ParallelHostBatchMatchesSerialBlasBitwise)
   // 8 * 128^3 is the inclusive work threshold. Each HOTRG slice owns
   // consecutive rows of every output column and shares the right input.
   batch::Case const hotrg{"HOTRG", {8, 128 * 128, 0, 128}, 128, 128, 128, 8 * 128};
-  check_host_batch_order<float>(hotrg, Call::parallel_loop);
-  check_host_batch_order<double>(hotrg, Call::parallel_loop);
-  check_host_batch_order<uni20::cfloat>(hotrg, Call::parallel_loop);
-  check_host_batch_order<uni20::cdouble>(hotrg, Call::parallel_loop);
-  check_host_batch_order({"padded row-major", {4, 0, 512 * 64, 128 * 68}, 128, 64, 512, 68, true}, Call::parallel_loop);
+  check_host_batch_order<float>(hotrg, Call::scheduled);
+  check_host_batch_order<double>(hotrg, Call::scheduled);
+  check_host_batch_order<uni20::cfloat>(hotrg, Call::scheduled);
+  check_host_batch_order<uni20::cdouble>(hotrg, Call::scheduled);
+  check_host_batch_order({"padded row-major", {4, 0, 512 * 64, 128 * 68}, 128, 64, 512, 68, true}, Call::scheduled);
   check_host_batch_order({"below threshold", {2, 256 * 127, 0, 256}, 256, 256, 127, 512}, Call::loop);
+}
+
+TEST(GemmBatchTest, HostBatchEntersInstalledOneParticipantArena)
+{
+  // Observe the scheduler's own arena. Merely checking the result would
+  // miss a parallel_for in the application thread's implicit arena.
+  struct Observer final : oneapi::tbb::task_scheduler_observer
+  {
+      std::atomic<int> entries{0};
+      void on_scheduler_entry(bool) override { ++entries; }
+      ~Observer() override { this->observe(false); }
+  };
+  uni20::async::TbbScheduler scheduler(1);
+  uni20::async::ScopedScheduler installed(&scheduler);
+  Observer observer;
+  scheduler.execute_batch(1, [&](std::size_t) { observer.observe(true); });
+  observer.entries = 0;
+
+  batch::Case const test{"HOTRG", {8, 128 * 128, 0, 128}, 128, 128, 128, 8 * 128};
+  std::vector<double> const a(8 * 128 * 128, 1), b(128 * 128, 2);
+  std::vector<double> c(a.size());
+  auto lhs = batch::span(a.data(), test.lhs());
+  auto rhs = batch::span(b.data(), test.rhs());
+  auto output = batch::span(c.data(), test.output());
+  dispatch_kernel(BlasBackend{}, test.batch, output, 1.0, lhs, rhs, 0.0);
+
+  EXPECT_EQ(observer.entries.load(), 1);
+  EXPECT_TRUE(std::ranges::all_of(c, [](double x) { return x == 256; }));
 }
 
 TEST(GemmBatchTest, HostLoopKeepsOverlappingSlicesInOrder)
