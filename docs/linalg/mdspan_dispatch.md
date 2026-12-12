@@ -1050,25 +1050,37 @@ a supported host batch with reference arithmetic, dispatch it with
 [Provider reproducibility](../architecture/reproducibility.md)
 
 Row-major output swaps both the input matrices and their batch strides.
-Host BLAS lowers immediately accessible matrices once. A detected strided
-CBLAS routine can take batches of tightly packed matrices whose strides fit
-the provider integer type. This also guarantees the full final stride is
-backed by storage. OpenBLAS must also pass a numerical configure check for
-each interface across all four scalar types. A detected grouped routine takes one pointer per matrix,
-including repeated input pointers and interleaved disjoint outputs. MKL
-uses its usual isolated, one-thread call. BLIS grouped CBLAS uses the global
-runtime, so a parallel BLIS configuration keeps the per-call GEMM loop.
+Host BLAS lowers immediately accessible matrices once. It can prove output
+independence when whole matrix spans are separate or when all the slices
+fit side by side in each column, as in the HOTRG example. Otherwise it runs
+ordinary GEMMs in index order. The disjointness requirement above still
+applies to callers.
 
-The CPU adapter checks both the batch count and the smallest of M, N and K.
-If either falls below its provider cutoff, it uses the prepared loop.
-On oneMKL 2024.0, packed strided calls require at least six matrices and a
-minimum dimension of 8. Grouped calls require at least four matrices and a
-minimum dimension of 4. On AOCL 6.0, grouped double GEMM requires at least two
-matrices and a minimum dimension of 320. On Fracton, the prepared loop was
-faster for dimension-128 block contractions, while grouped DGEMM reduced
-contraction time at dimensions 320 and 384. The other AOCL scalar types
-use the loop. OpenBLAS uses the loop pending measurements on a version
-that passes the numerical probes.
+For the four native BLAS scalar types, batches with at least two independent
+outputs and at least 16,777,216 scalar products (`count * M * N * K`) use
+oneTBB `parallel_for` in the current arena. This fixed threshold estimates
+work across the batch. Each entry uses the same ordinary one-thread GEMM
+even when the arena has only one participant. Read-only inputs may be
+shared. Isolation keeps the waiting thread from running unrelated tasks
+that may need the caller's leases. Follow the
+[provider thread settings](../../src/uni20/backend/blas/README.md#host-blas-threading)
+for concurrent one-thread calls, including OpenMP builds of OpenBLAS.
+
+Smaller independent batches use the prepared serial loop unless a native
+CBLAS routine meets its provider crossover. The strided interface requires
+tightly packed matrices whose strides fit the provider integer type, ensuring
+the full final stride is backed by storage. Grouped CBLAS takes one pointer
+per matrix, including repeated input pointers and interleaved output slices.
+
+- On oneMKL 2024.0, packed strided calls require at least six matrices and
+  a minimum dimension of 8. Grouped calls require at least four matrices
+  and a minimum dimension of 4. Both use an isolated one-thread call.
+- On AOCL 6.0, the measured crossover for grouped double GEMM (at least
+  two matrices with minimum dimension 320) already exceeds the parallel
+  threshold. The calibration benchmark can still request grouped calls
+  when the global BLIS runtime uses one thread.
+- OpenBLAS uses ordinary GEMMs. Native interfaces must pass numerical
+  configure checks across all four scalar types before calibration.
 
 With `UNI20_BUILD_BENCH=ON`, build `uni20_blas_batch_benchmarks` to recalibrate.
 The benchmark times each available native call and the prepared loop on the

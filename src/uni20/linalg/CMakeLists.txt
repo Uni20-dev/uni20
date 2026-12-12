@@ -20,8 +20,9 @@ if(UNI20_HAS_EXACT_OMATCOPY)
   target_sources(uni20_linalg PRIVATE backends/blas/copy.cpp)
 endif()
 
-if(UNI20_USE_CBLAS_GEMM_BATCH OR UNI20_USE_CBLAS_GEMM_BATCH_STRIDED)
+if(UNI20_BACKEND_BLAS)
   target_sources(uni20_linalg PRIVATE backends/blas/gemm_batch.cpp)
+  target_link_libraries(uni20_linalg PRIVATE uni20_tbb)
 endif()
 
 if(TARGET uni20_backend_cuda)

@@ -50,6 +50,11 @@ point. That attachment provides no guarantee of exclusive use. The threshold is 
 When only the generic BLAS ABI is available, applications configure provider
 thread counts at process startup.
 
+Large [uniform GEMM batches](../../../../docs/linalg/mdspan_dispatch.md#uniform-gemm-batches)
+use the current oneTBB arena to run independent products concurrently. Each
+product keeps the default one-thread budget. As with independent scheduler
+tasks, the linked BLAS must support calls from multiple threads at once.
+
 - **OpenBLAS** uses a process-wide thread count for its pthreads server. Uni20
   sets it to one on the first BLAS or LAPACK call. Set `OPENBLAS_NUM_THREADS=1`
   before launch to avoid starting extra pool workers.

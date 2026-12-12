@@ -3,7 +3,11 @@
 #include "../numerics/precision_cases.hpp"
 #endif
 
+#include <cstring>
 #include <gtest/gtest.h>
+#if UNI20_BACKEND_BLAS
+#include <oneapi/tbb/task_arena.h>
+#endif
 #include <optional>
 #if UNI20_BACKEND_BLIS
 #include <uni20/backend/blas/threading.hpp>
@@ -57,6 +61,81 @@ TEST(GemmBatchTest, HostCandidatesMatchIndependentGemms)
   check_host_candidates<uni20::cfloat>();
   check_host_candidates<uni20::cdouble>();
 }
+
+#if UNI20_BACKEND_BLAS
+template <class S = double>
+void check_host_batch_order(batch::Case const& test, detail::blas_backend::GemmBatchCall expected_call)
+{
+  SCOPED_TRACE(test.name);
+  auto const op = test.batch;
+  auto a = batch::values<S>(test.lhs(), op.count, op.lhs_stride, 1);
+  auto b = batch::values<S>(test.rhs(), op.count, op.rhs_stride, 2);
+  auto const c = batch::values<S>(test.output(), op.count, op.output_stride, 3);
+  // Non-dyadic inputs make changes to the accumulation order visible.
+  for (auto& x : a)
+    x /= S(7);
+  for (auto& x : b)
+    x /= S(11);
+  auto expected = c;
+  for (std::size_t i = 0; i < op.count; ++i)
+  {
+    auto lhs = batch::span(std::as_const(a).data(), test.lhs(), i * op.lhs_stride);
+    auto rhs = batch::span(std::as_const(b).data(), test.rhs(), i * op.rhs_stride);
+    auto output = batch::span(expected.data(), test.output(), i * op.output_stride);
+    dispatch_kernel(BlasBackend{}, gemm_op{}, output, S(-2), lhs, rhs, S(test.beta));
+  }
+
+  auto lhs = batch::span(std::as_const(a).data(), test.lhs());
+  auto rhs = batch::span(std::as_const(b).data(), test.rhs());
+  for (int concurrency : {1, 4})
+  {
+    SCOPED_TRACE(concurrency);
+    oneapi::tbb::task_arena arena(concurrency);
+    auto result = c;
+    auto output = batch::span(result.data(), test.output());
+    auto const plan = blas::detail::prepare_gemm<S>(output, lhs, rhs).plan;
+    ASSERT_TRUE(plan.has_work);
+    auto lowered = op;
+    if (plan.swapped_inputs) std::swap(lowered.lhs_stride, lowered.rhs_stride);
+    auto call =
+        arena.execute([&] { return detail::blas_backend::run_prepared_batch(lowered, plan, S(-2), S(test.beta)); });
+    EXPECT_EQ(call, expected_call);
+    EXPECT_EQ(std::memcmp(result.data(), expected.data(), result.size() * sizeof(S)), 0);
+
+    if (expected_call == detail::blas_backend::GemmBatchCall::parallel_loop)
+    {
+      auto dispatched = c;
+      auto out = batch::span(dispatched.data(), test.output());
+      arena.execute([&] { dispatch_kernel(BlasBackend{}, op, out, S(-2), lhs, rhs, S(test.beta)); });
+      EXPECT_EQ(std::memcmp(dispatched.data(), expected.data(), dispatched.size() * sizeof(S)), 0);
+    }
+  }
+}
+
+TEST(GemmBatchTest, ParallelHostBatchMatchesSerialBlasBitwise)
+{
+  using Call = detail::blas_backend::GemmBatchCall;
+  // 8 * 128^3 is the inclusive work threshold. Each HOTRG slice owns
+  // consecutive rows of every output column and shares the right input.
+  batch::Case const hotrg{"HOTRG", {8, 128 * 128, 0, 128}, 128, 128, 128, 8 * 128};
+  check_host_batch_order<float>(hotrg, Call::parallel_loop);
+  check_host_batch_order<double>(hotrg, Call::parallel_loop);
+  check_host_batch_order<uni20::cfloat>(hotrg, Call::parallel_loop);
+  check_host_batch_order<uni20::cdouble>(hotrg, Call::parallel_loop);
+  check_host_batch_order({"padded row-major", {4, 0, 512 * 64, 128 * 68}, 128, 64, 512, 68, true}, Call::parallel_loop);
+  check_host_batch_order({"below threshold", {2, 256 * 127, 0, 256}, 256, 256, 127, 512}, Call::loop);
+}
+
+TEST(GemmBatchTest, HostLoopKeepsOverlappingSlicesInOrder)
+{
+  using Call = detail::blas_backend::GemmBatchCall;
+  // At this pitch the last slice aliases the first slice one column later.
+  check_host_batch_order({"column overlap", {8, 128 * 128, 0, 128}, 128, 128, 128, 7 * 128}, Call::loop);
+  // Below the parallel threshold these must also bypass grouped CBLAS.
+  check_host_batch_order({"row overlap", {8, 64, 0, 7}, 8, 8, 8, 64}, Call::loop);
+  check_host_batch_order({"same origin", {8, 64, 0, 0}, 8, 8, 8, 8}, Call::loop);
+}
+#endif
 
 #if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
 template <class S> void check_native_provider_calls()

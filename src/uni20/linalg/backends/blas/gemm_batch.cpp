@@ -1,5 +1,10 @@
 #include "gemm_batch.hpp"
 
+#include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/task_arena.h>
+#include <oneapi/tbb/task_group.h>
+
+#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
 #if UNI20_BACKEND_MKL
 #include <mkl_cblas.h>
 #elif UNI20_BACKEND_BLIS
@@ -178,6 +183,64 @@ GemmBatchCall try_native_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> co
 #define INSTANTIATE(S)                                                                                                 \
   template GemmBatchCall try_native_batch(gemm_batch_op, blas::detail::GemmPlan<S> const&, S, S,                       \
                                           std::optional<GemmBatchCall>)
+INSTANTIATE(float);
+INSTANTIATE(double);
+INSTANTIATE(cfloat);
+INSTANTIATE(cdouble);
+#undef INSTANTIATE
+} // namespace uni20::linalg::detail::blas_backend
+#endif
+
+namespace uni20::linalg::detail::blas_backend
+{
+namespace
+{
+// The lowered output is nonempty and column-major, with ld >= rows.
+// Prove either that whole matrix spans are separate, or that every slice
+// fits side by side within a column (the interleaved HOTRG layout).
+template <class Matrix> bool disjoint_outputs(gemm_batch_op batch, Matrix const& output)
+{
+  auto const rows = static_cast<std::size_t>(output.rows);
+  auto const cols = static_cast<std::size_t>(output.cols);
+  auto const ld = static_cast<std::size_t>(output.leading_dimension);
+  auto const stride = batch.output_stride;
+  if (stride < rows) return false;
+  return cols - 1 <= (stride - rows) / ld || batch.count - 1 <= (ld - rows) / stride;
+}
+} // namespace
+
+template <class S>
+GemmBatchCall run_prepared_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta)
+{
+  if (batch.count > 1 && disjoint_outputs(batch, plan.output))
+  {
+    // Base the choice of GEMM kernel on the shape alone, even in a one-thread
+    // arena. Estimate work in floating point to avoid integer overflow.
+    constexpr double parallel_threshold = 16 * 1024 * 1024;
+    auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);
+    double const work = static_cast<double>(batch.count) * plan.output.rows * plan.output.cols * k;
+    if (work >= parallel_threshold)
+    {
+      // Waiting must not run unrelated work needing the caller's leases.
+      // Parent cancellation must not silently skip part of a synchronous GEMM.
+      oneapi::tbb::this_task_arena::isolate([&] {
+        oneapi::tbb::task_group_context context(oneapi::tbb::task_group_context::isolated);
+        oneapi::tbb::parallel_for(
+            std::size_t{0}, batch.count, [&](std::size_t i) { run_prepared_batch_entry(batch, plan, alpha, beta, i); },
+            context);
+      });
+      return GemmBatchCall::parallel_loop;
+    }
+#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
+    auto const submitted = try_native_batch(batch, plan, alpha, beta);
+    if (submitted != GemmBatchCall::loop) return submitted;
+#endif
+  }
+  run_prepared_batch_loop(batch, plan, alpha, beta);
+  return GemmBatchCall::loop;
+}
+
+#define INSTANTIATE(S) template GemmBatchCall run_prepared_batch(gemm_batch_op, blas::detail::GemmPlan<S> const&, S, S)
 INSTANTIATE(float);
 INSTANTIATE(double);
 INSTANTIATE(cfloat);
