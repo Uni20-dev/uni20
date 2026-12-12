@@ -167,7 +167,9 @@ sum += mpreal("0.1", low);     // The first approximation gives it 80 bits.
 - **A rejected assignment changes nothing**, also a rejected move.
 - **Assigning an unset value** leaves the destination unset, with its precision.
 - **Copies and moves carry the precision.** A moved-from value has no value and
-  no precision, so the next assignment to it adopts.
+  no precision, so the next assignment to it adopts. The restriction to exact
+  values, which keeps an element of an exact tensor exact, moves with the value
+  but is not copied: a copy of an exact value is an ordinary exact value.
 - **`mpreal(uninitialized, p)`** has no value but a fixed precision.
   `x.reset()` removes the value and the precision; `x.reset(p)` removes the
   value and fixes the precision at `p`. `fixed_precision()` reports the
@@ -665,7 +667,9 @@ An element is a value whose precision is the tensor's, so the rules of
 | Any approximation, into an exact tensor | `std::invalid_argument` |
 | Unset | The element becomes unset and keeps its precision |
 
-- **A reference to an element is the element. A copy keeps its precision.**
+- **A reference to an element is the element. A copy keeps its precision.** A
+  copy of an element of an exact tensor is an ordinary exact value, so
+  arithmetic on it may produce an approximation.
 - **An unset element has the precision too.** Explicitly uninitialized storage
   holds elements built as `mpreal(uninitialized, p)`.
 - **Moving a value out takes the precision along**, and leaves the element

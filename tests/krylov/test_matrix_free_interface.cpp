@@ -1,5 +1,6 @@
 #include <uni20/krylov/dense_host_vector.hpp>
 #include <uni20/krylov/symmetric_lanczos.hpp>
+#include <uni20/tensor/tensor.hpp>
 
 #include "krylov_test_types.hpp"
 
@@ -569,5 +570,13 @@ TEST(KrylovMatrixFreeInterface, RitzRealityUsesRuntimePrecision)
   EXPECT_EQ(classify_ritz_reality(theta), RitzReality::Complex);
   EXPECT_EQ(classify_ritz_reality(theta.at(low)), RitzReality::Real);
   EXPECT_THROW(classify_ritz_reality(complex<mpreal>(1)), std::logic_error);
+
+  // An exact Ritz value taken from an exact tensor is classified like any exact value.
+  DenseMatrix<complex<mpreal>> ritz(1, 2, Precision::exact());
+  ritz[0, 0] = complex<mpreal>(1);
+  ritz[0, 1] = complex<mpreal>(mpreal{2}, mpreal{1});
+  auto tol = mpreal("1/16", low);
+  EXPECT_EQ(classify_ritz_reality(ritz[0, 0], tol), RitzReality::Real);
+  EXPECT_EQ(classify_ritz_reality(ritz[0, 1], tol), RitzReality::Ambiguous); // 1 <= 10 * sqrt(5) / 16
 }
 #endif

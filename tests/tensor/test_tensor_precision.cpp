@@ -143,6 +143,27 @@ TEST(TensorPrecision, ExactTensorsHoldOnlyExactValues)
   EXPECT_EQ((a[0, 0]), mpreal{1} / mpreal{3});
   EXPECT_TRUE((a[0, 1].is_exact()));
   EXPECT_EQ((a[0, 1]), 0);
+
+  // A copy of an element is an ordinary exact value: arithmetic on it is not restricted.
+  auto copy = a[0, 0];
+  EXPECT_FALSE(copy.fixed_precision());
+  copy += mpreal("0.1", p);
+  EXPECT_EQ(copy.precision(), p);
+  mpreal assigned(uninitialized);
+  assigned = a[0, 1];
+  assigned *= mpreal("0.5", p);
+  EXPECT_EQ(assigned.precision(), p);
+  DenseMatrix<complex<mpreal>> c(1, 1, Precision::exact());
+  c[0, 0] = complex<mpreal>(mpreal{1}, mpreal{2});
+  auto z = c[0, 0];
+  z.real(mpreal("0.5", p));
+  EXPECT_EQ(z.precision(), p);
+
+  // A move takes the restriction along, so moving an element out and back keeps it.
+  auto moved = std::move(a[0, 0]);
+  EXPECT_THROW(moved += mpreal("0.1", p), std::invalid_argument);
+  a[0, 0] = std::move(moved);
+  EXPECT_THROW((a[0, 0] = mpreal("0.1", p)), std::invalid_argument);
 }
 
 TEST(TensorPrecision, UnsetStorageAndEmptyShapesCarryThePrecision)

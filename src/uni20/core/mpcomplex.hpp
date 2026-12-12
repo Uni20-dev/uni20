@@ -122,8 +122,10 @@ class mpcomplex {
     /// \brief Copy a valid borrowed MPC value at finite component precision.
     /// \pre value points to an initialized MPC object during this call.
     explicit mpcomplex(mpc_srcptr value, Precision p) : mpcomplex(p) { mpc_set(this->approximate(), value, MPC_RNDNN); }
-    /// \brief Copy a value, together with the precision it keeps.
-    mpcomplex(mpcomplex const& other) : value_(other.value_), fixed_(other.fixed_) {}
+    /// \brief Copy a value, together with a finite precision it keeps.
+    /// \details The restriction to exact values, which keeps an element of an exact tensor exact, is
+    ///          not copied: a copy of an exact value is an ordinary exact value. It moves with the value.
+    mpcomplex(mpcomplex const& other) : value_(other.value_), fixed_(copied_fixed(other.fixed_)) {}
     /// \brief Transfer the value and its precision, leaving the source unset and without a precision.
     mpcomplex(mpcomplex&& other) noexcept : value_(std::move(other.value_)), fixed_(other.fixed_)
     {
@@ -145,7 +147,7 @@ class mpcomplex {
       {
         auto copy = other.value_;
         value_.swap(copy);
-        fixed_ = other.fixed_;
+        fixed_ = copied_fixed(other.fixed_);
       }
       else
         this->store(other, bits);
@@ -295,6 +297,11 @@ class mpcomplex {
       return std::get<detail::mpc_value>(value_).value;
     }
     static constexpr Precision::bit_count_type no_fixed_precision = -1;
+    // A copy keeps a finite precision, but not the restriction to exact values.
+    static Precision::bit_count_type copied_fixed(Precision::bit_count_type bits) noexcept
+    {
+      return bits > 0 ? bits : no_fixed_precision;
+    }
     static Precision::bit_count_type fixed_bits_of(Precision p) noexcept
     {
       return p.is_exact() ? Precision::bit_count_type{0} : p.bit_count();

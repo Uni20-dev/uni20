@@ -168,8 +168,10 @@ class mpreal {
       else
         other.copy_to(this->approximate());
     }
-    /// \brief Copy a value, together with the precision it keeps.
-    mpreal(mpreal const& other) : value_(other.value_), fixed_(other.fixed_) {}
+    /// \brief Copy a value, together with a finite precision it keeps.
+    /// \details The restriction to exact values, which keeps an element of an exact tensor exact, is
+    ///          not copied: a copy of an exact value is an ordinary exact value. It moves with the value.
+    mpreal(mpreal const& other) : value_(other.value_), fixed_(copied_fixed(other.fixed_)) {}
     /// \brief Transfer the value and its precision, leaving the source unset and without a precision.
     mpreal(mpreal&& other) noexcept : value_(std::move(other.value_)), fixed_(other.fixed_)
     {
@@ -191,7 +193,7 @@ class mpreal {
       {
         auto copy = other.value_;
         value_.swap(copy);
-        fixed_ = other.fixed_;
+        fixed_ = copied_fixed(other.fixed_);
       }
       else
         this->store(other, bits);
@@ -359,6 +361,11 @@ class mpreal {
       return std::get<detail::mpfr_value>(value_).value;
     }
     static constexpr Precision::bit_count_type no_fixed_precision = -1;
+    // A copy keeps a finite precision, but not the restriction to exact values.
+    static Precision::bit_count_type copied_fixed(Precision::bit_count_type bits) noexcept
+    {
+      return bits > 0 ? bits : no_fixed_precision;
+    }
     static Precision::bit_count_type fixed_bits_of(Precision p) noexcept
     {
       return p.is_exact() ? Precision::bit_count_type{0} : p.bit_count();

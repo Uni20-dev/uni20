@@ -28,8 +28,10 @@ Tests should exercise deduction without explicit template arguments or optional
 real-valued arguments that could mask this limitation. Internal adaptations
 specifically for the standard-library family use `detail::standard_complex<T>`,
 including its fixed-precision LAPACK ABI and CUDA storage/execution adapters.
-MPC component access returns owning real values; setters convert to the existing
-complex precision. Do not reinterpret an MPC value as adjacent C++ real objects.
+MPC component access returns owning real values. Setters keep the existing
+finite complex precision: an exact component is rounded into it, and a component
+at another precision is rejected. Do not reinterpret an MPC value as adjacent
+C++ real objects.
 
 Runtime-precision host tensors take a trailing `Precision`, and every element has
 that precision: an element keeps it on assignment, rounds an exact value into it,
