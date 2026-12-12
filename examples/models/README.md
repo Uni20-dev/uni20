@@ -518,9 +518,10 @@ row of the lattice is an MPO. Its codomain-first block order is
 bonds carry whatever charges the cut keeps. Build the executable with
 `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
 
-The executable installs a `TbbScheduler` with oneTBB's default concurrency
-for host batches, including independent block operations. Each BLAS
-product uses one thread.
+The executable installs a `TbbScheduler` with oneTBB's default concurrency.
+The engine's `PackedSparseBlockStorage<>` visits blocks serially. Within a
+block, host kernels can use the scheduler for tiled permutations and large
+GEMM batches. Each BLAS product uses one thread.
 
 ```bash
 ./build/examples/xy_hotrg_example                    # T = 0.893, window 2, bond 9, 4 rounds
