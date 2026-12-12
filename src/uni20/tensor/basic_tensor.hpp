@@ -345,8 +345,8 @@ class Tensor {
     /// \details Elements keep it on assignment: an exact value is rounded into it, and a value
     ///          of another finite precision is rejected. `at_precision(tensor, p)` converts to
     ///          another precision; there is no setter.
-    /// \throws std::logic_error If the tensor was built without a precision. Its elements are
-    ///         then ordinary values.
+    /// \throws std::logic_error If the tensor was built without a precision. Each element then
+    ///         takes the precision of the first finite value assigned to it.
     Precision default_precision() const
       requires has_runtime_precision_v<value_type>
     {

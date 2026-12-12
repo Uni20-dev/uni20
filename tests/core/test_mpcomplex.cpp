@@ -62,11 +62,17 @@ TEST(MpComplex, ComponentsConvertOnlyWhenExplicit)
   C z(a, b, low);
   EXPECT_EQ(z.real(), 1);
   EXPECT_EQ(z.imag(), 2);
-  z.real(a);
-  z.imag(a);
+  // A component at another precision is rejected; converted explicitly, it is stored.
+  EXPECT_THROW(z.real(a), std::invalid_argument);
+  EXPECT_THROW(z.imag(a), std::invalid_argument);
+  z.real(a.at(low));
+  z.imag(a.at(low));
+  z.imag(mpreal{1}); // An exact component is rounded into the value's precision.
   EXPECT_EQ(z.real(), 1);
   EXPECT_EQ(z.imag(), 1);
   EXPECT_EQ(z.precision(), low);
+  EXPECT_THROW(z = C(a, high), std::invalid_argument);
+  z.reset();
   z = C(a, high);
   EXPECT_EQ(z.precision(), high);
   EXPECT_EQ(z.real(), a);
@@ -240,8 +246,9 @@ TEST(MpComplex, ExactComplexArithmeticAndComponentTransitions)
   a.imag(mpreal(7, p));
   EXPECT_EQ(a.precision(), p);
   EXPECT_EQ(a.real(), 3);
-  a.real(mpreal(8, q));
-  EXPECT_EQ(a.precision(), p); // Existing finite component-setter policy.
+  EXPECT_THROW(a.real(mpreal(8, q)), std::invalid_argument); // A finite value keeps its precision.
+  a.real(mpreal(8, q).at(p));
+  EXPECT_EQ(a.precision(), p);
   EXPECT_EQ(scalar_like(a, 1).precision(), p);
   EXPECT_EQ(scalar_like(a, 1), one);
   auto copied = fraction;
@@ -276,6 +283,7 @@ TEST(MpComplex, MixedBasicArithmeticRoundsEachResultComponentOnce)
         c *= a;
         EXPECT_EQ(c, (b * x).at(p));
         EXPECT_EQ(c.precision(), p);
+        c.reset();
         c = b;
         c /= a;
         EXPECT_EQ(c, (b / x).at(p));

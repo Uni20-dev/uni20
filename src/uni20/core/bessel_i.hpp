@@ -233,16 +233,9 @@ R miller_sweep(std::uint64_t n, X const& x, bool scaled, std::span<R> sequence, 
       return v.rounded();
   };
   auto narrow = [output_precision](X const& v) { return scalar_at_precision<R>(v, output_precision); };
-  // MPFR entries can hold their own guarded ratios until consumed.
-  std::vector<W> storage;
-  std::span<W> ratios;
-  if constexpr (std::same_as<W, R>)
-    ratios = sequence;
-  else
-  {
-    storage.resize(sequence.size());
-    ratios = storage;
-  }
+  // The guarded ratios have their own storage: the caller's entries keep the output precision.
+  std::vector<W> storage(sequence.size());
+  std::span<W> ratios = storage;
 
   W const one = scalar_at_precision<X>(1, precision_of(x));
   W const argument(x);

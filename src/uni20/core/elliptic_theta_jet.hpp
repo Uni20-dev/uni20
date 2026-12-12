@@ -413,12 +413,18 @@ theta_jet_result<C> elliptic_theta_jet(unsigned kind, C const& u, make_real_t<C>
       throw std::overflow_error("theta jet guard precision exceeds supported range");
     auto const work = Precision::bits(p.bit_count() + 32);
     auto result = detail::theta_jet_detail::evaluate(kind, u.at(work), t.at(work), max_terms);
+    // The guarded values keep their precision, so each is replaced by its rounding to p.
+    auto round_to_p = [p](auto& value) {
+      auto rounded = value.at(p);
+      value.reset();
+      value = std::move(rounded);
+    };
     for (auto& d : result.derivative)
     {
-      d = d.at(p);
+      round_to_p(d);
       if (!detail::theta_jet_detail::finite(d)) throw std::overflow_error("theta jet derivative exceeds result range");
     }
-    result.log_scale = result.log_scale.at(p);
+    round_to_p(result.log_scale);
     if (!uni20::isfinite(result.log_scale)) throw std::overflow_error("theta jet scale exceeds result range");
     return result;
   }

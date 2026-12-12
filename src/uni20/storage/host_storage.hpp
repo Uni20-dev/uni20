@@ -72,8 +72,8 @@ template <typename ElementType> class HostBuffer {
     }
 
     /// \brief Precision of every element.
-    /// \throws std::logic_error If the buffer was built without a precision; its elements are then
-    ///         ordinary values that adopt on assignment.
+    /// \throws std::logic_error If the buffer was built without a precision; each element then
+    ///         takes the precision of the first finite value assigned to it.
     Precision default_precision() const
       requires has_runtime_precision_v<value_type>
     {
@@ -111,9 +111,8 @@ template <typename ElementType> class HostBuffer {
     {
       if (precision_.value && *precision_.value == precision) return;
       for (size_type i = 0; i < size_; ++i)
-        data_[i] = value_type(uninitialized);
+        data_[i].reset(precision);
       precision_.value = precision;
-      this->declare_elements(data_, size_);
     }
 #endif
 
@@ -362,7 +361,10 @@ template <typename ElementType> class HostBuffer {
         }
         precision_.value = precision;
         for (size_type i = 0; i < size_; ++i)
-          detail::element_precision_access::declare(data_[i], precision, std::move(converted[i]));
+        {
+          data_[i].reset(precision);
+          data_[i] = std::move(converted[i]);
+        }
       }
 #endif
       return true;
@@ -375,8 +377,19 @@ template <typename ElementType> class HostBuffer {
       if constexpr (has_runtime_precision_v<value_type>)
       {
         if (!precision_.value) return;
+        auto const p = *precision_.value;
         for (size_type i = 0; i < count; ++i)
-          detail::element_precision_access::declare(data[i], *precision_.value);
+        {
+          if (data[i].fixed_precision() == p) continue;
+          if (!data[i].initialized())
+          {
+            data[i].reset(p);
+            continue;
+          }
+          value_type converted(data[i], p);
+          data[i].reset(p);
+          data[i] = std::move(converted);
+        }
       }
 #endif
     }

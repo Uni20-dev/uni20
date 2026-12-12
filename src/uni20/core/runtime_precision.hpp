@@ -84,30 +84,6 @@ template <class S, class V>
 
 namespace detail
 {
-// An element of a tensor of runtime-precision scalars keeps the precision that its tensor declares.
-// Only the storage that owns the element declares it, through this access.
-struct element_precision_access
-{
-    /// Declare the precision of a stored element and convert the value it holds, if any.
-    /// \throws std::invalid_argument If an approximation would be declared exact; the element is unchanged.
-    template <class S> static void declare(S& element, Precision p)
-    {
-      if (element.initialized())
-      {
-        S converted(element, p);
-        element.value_.swap(converted.value_);
-      }
-      element.declared_ = p.is_exact() ? Precision::bit_count_type{0} : p.bit_count();
-    }
-
-    /// Declare the precision of a stored element and give it a value already converted to p.
-    template <class S> static void declare(S& element, Precision p, S&& converted) noexcept
-    {
-      element.value_.swap(converted.value_);
-      element.declared_ = p.is_exact() ? Precision::bit_count_type{0} : p.bit_count();
-    }
-};
-
 // Empty for fixed-precision values; owners and views need no extra runtime state.
 template <typename T, bool = has_runtime_precision_v<std::remove_cv_t<T>>> struct precision_default
 {};

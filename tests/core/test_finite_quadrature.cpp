@@ -356,8 +356,10 @@ TEST(FiniteQuadratureMpfr, PrecisionFailuresAndTypedEmptyResults)
   EXPECT_THROW(tanh_sinh_integrate(f, R(0), R(1, p), options), std::invalid_argument);
   EXPECT_THROW(tanh_sinh_integrate(f, R(0, p), R(1, q), options), std::invalid_argument);
   EXPECT_THROW(tanh_sinh_integrate(f, R(uninitialized), R(1, p), options), std::logic_error);
+  options.absolute_tolerance[0].reset(); // An exact tolerance is rejected.
   options.absolute_tolerance[0] = R(0);
   EXPECT_THROW(tanh_sinh_integrate(f, R(0, p), R(1, p), options), std::invalid_argument);
+  options.absolute_tolerance[0].reset();
   options.absolute_tolerance[0] = R(0, p);
   auto exact = [](auto const&) { return std::array{R(1)}; };
   EXPECT_THROW(tanh_sinh_integrate(exact, R(0, p), R(1, p), options), std::invalid_argument);
