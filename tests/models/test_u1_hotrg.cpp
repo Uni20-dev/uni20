@@ -1,6 +1,7 @@
 #include "../../examples/models/u1_hotrg.hpp"
 #include "../../examples/models/u1_hotrg_reference.hpp"
 #include "../numerics/precision_cases.hpp"
+#include "../symmetry/block_tensor_test_indices.hpp"
 #include <cstdint>
 #include <stdexcept>
 #include <utility>
@@ -311,16 +312,14 @@ TYPED_TEST(U1Hotrg, BlockRingsMatchDenseReferenceSectors)
 // Fill a ring state with fixed pseudo-random numbers in (-1/2, 1/2).
 template <class State> void fill(State& state, std::uint64_t seed)
 {
-  constexpr std::size_t n = State::dense_block_order();
   using R = typename State::value_type;
   auto const p = hotrg::detail::precision_of(state);
   for (auto const& key : state.stored_keys())
   {
     auto block = state.block(key);
-    hotrg::detail::for_each_index<n>(hotrg::detail::extents_of<decltype(block), n>(block), [&](auto const& index) {
+    for_each_block_index(block, [&](auto... index) {
       seed = seed * 6364136223846793005ull + 1442695040888963407ull;
-      hotrg::detail::element(block, index) =
-          hotrg::detail::real<R>(static_cast<double>(seed >> 11) * 0x1.0p-53 - 0.5, p);
+      block[index...] = hotrg::detail::real<R>(static_cast<double>(seed >> 11) * 0x1.0p-53 - 0.5, p);
     });
   }
 }
@@ -328,7 +327,6 @@ template <class State> void fill(State& state, std::uint64_t seed)
 // The largest |a - b| over the elements of two ring states of one boundary.
 template <class State> auto distance(State const& a, State const& b)
 {
-  constexpr std::size_t n = State::dense_block_order();
   using R = typename State::value_type;
   using math::abs;
   R worst = R(0);
@@ -336,8 +334,8 @@ template <class State> auto distance(State const& a, State const& b)
   {
     auto const x = a.block(key);
     auto const y = b.block(key);
-    hotrg::detail::for_each_index<n>(hotrg::detail::extents_of<decltype(x), n>(x), [&](auto const& index) {
-      R const difference = abs(hotrg::detail::element(x, index) - hotrg::detail::element(y, index));
+    for_each_block_index(x, [&](auto... index) {
+      R const difference = abs(x[index...] - y[index...]);
       if (difference > worst) worst = difference;
     });
   }
