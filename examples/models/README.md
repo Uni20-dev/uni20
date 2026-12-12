@@ -516,11 +516,20 @@ row of the lattice is an MPO. Its codomain-first block order is
 bonds carry whatever charges the cut keeps. Build the executable with
 `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
 
+Use `--execution=cuda` with `--precision=fp32` or `--precision=fp64`
+for a flow or a frozen-cut scan. This requires CUDA, cuBLAS, cuSOLVER and
+cuTENSOR. `--cuda-device=N` selects visible ordinal N (default 0). If no
+CUDA device is available the command exits with status 77. CPU execution
+is the default. The independent `--check` and extended precision run on
+CPU only.
+
 The XY engine's `site_tensor<R, Leaf>` and ring states use packed sparse
 blocks. The default leaf is `HostStorage`. The Fourier vertex starts on the
 host. In a CUDA build, `uni20::to_device(vertex.tensor, resources)` gives
 the Gram and isometry update a CUDA site. Their intermediate tensors and
-ring states inherit the site's allocation context.
+ring states inherit the site's allocation context. cuSOLVER factors each
+charge sector of the Gram on that device. Selection reads the singular
+values on the host and the selected isometry is assembled on device.
 
 The torus trace closes the horizontal and then the vertical legs. Only
 the final scalar is read back. The one-site spectrum explicitly transfers
@@ -533,6 +542,7 @@ eigenproblem are host observations.
 ```bash
 ./build/examples/xy_hotrg_example                    # T = 0.893, window 2, bond 9, 4 rounds
 ./build/examples/xy_hotrg_example --window=4 --bond=32 --rounds=5 --temperature=0.9
+./build/examples/xy_hotrg_example --execution=cuda --window=1 --bond=4 --rounds=1 --block-rings=2,3 --profile
 ./build/examples/xy_hotrg_example --rule=global --max-charge=2
 ./build/examples/xy_hotrg_example --locate --window=4 --bond=32 --rounds=5
 ./build/examples/xy_hotrg_example --check
@@ -570,6 +580,10 @@ faster than contracting the views directly at these sites today. Configure
 with `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` to contract the views instead. The
 `operands` metadata entry records which way the executable was built. The
 measurements and the plan for these copies are tracked in #339.
+
+For CUDA, `--profile` waits for the selected device at entry and exit of
+each phase. This includes asynchronous execution in elapsed time and
+limits overlap. Runs without `--profile` omit these timing barriers.
 
 One step along y is three block-tensor stages. The engine is the mirror image
 of `dense_hotrg.hpp`'s: it takes the isometry from the right pair, whose legs

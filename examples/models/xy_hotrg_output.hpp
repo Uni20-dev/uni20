@@ -2,6 +2,13 @@
 #pragma once
 
 #include <uni20/common/output_session.hpp>
+#include <uni20/config.hpp>
+
+#if UNI20_BACKEND_CUDA && UNI20_BACKEND_CUBLAS && UNI20_BACKEND_CUSOLVER && UNI20_BACKEND_CUTENSOR
+#define UNI20_EXAMPLE_XY_CUDA 1
+#else
+#define UNI20_EXAMPLE_XY_CUDA 0
+#endif
 
 #include <iosfwd>
 #include <optional>
@@ -25,6 +32,8 @@ struct options
     std::string t_ref = "0.893", t_min = "0.880", t_max = "0.906", t_step = "0.002";
     std::vector<int> rings = {1, 2, 3};
     std::size_t krylov_dimension = 8;
+    std::string execution = "cpu";
+    std::optional<int> cuda_device = {};
     std::string precision = "fp64";
     bool check = false;
     bool profile = false;

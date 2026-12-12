@@ -3,6 +3,10 @@
 #include <uni20/cli/output.hpp>
 #include <xy_hotrg_revision.hpp>
 
+#if UNI20_EXAMPLE_XY_CUDA
+#include <uni20/backend/cuda/cuda_error.hpp>
+#endif
+
 #include <algorithm>
 #include <fstream>
 
@@ -59,6 +63,11 @@ int main(int argc, char** argv)
       ->capture_default_str();
   cli::add_count_option(app, "--krylov-dimension", o.krylov_dimension, "Arnoldi basis size (0 uses the solver default)")
       ->capture_default_str();
+  app.add_option("--execution", o.execution, "Storage and execution for the flow or scan")
+      ->check(CLI::IsMember({"cpu", "cuda"}))
+      ->capture_default_str();
+  app.add_option("--cuda-device", o.cuda_device, "Visible device ordinal for CUDA execution (default 0)")
+      ->check(CLI::NonNegativeNumber);
   std::vector<std::string> precisions{"fp32", "fp64"};
 #if UNI20_HAS_MPLAPACK_FLOAT128
   precisions.push_back("fp128");
@@ -80,6 +89,29 @@ int main(int argc, char** argv)
   }
   try
   {
+    if (o.execution == "cuda")
+    {
+      if (o.check) throw std::invalid_argument("--check runs the independent CPU reference checks");
+      if (o.precision != "fp32" && o.precision != "fp64")
+        throw std::invalid_argument("CUDA execution supports fp32 and fp64");
+#if UNI20_EXAMPLE_XY_CUDA
+      int count = 0;
+      auto const status = cudaGetDeviceCount(&count);
+      if (status == cudaErrorNoDevice || status == cudaErrorInsufficientDriver || (status == cudaSuccess && !count))
+      {
+        uni20::display::emit(cli::result_report(app, program, {.requested = cli::action::error,
+                                                              .message = "No CUDA device available"}),
+                             uni20::display::stream::err);
+        return 77;
+      }
+      uni20::cuda::check(status, "cudaGetDeviceCount");
+      if (o.cuda_device.value_or(0) >= count) throw std::invalid_argument("--cuda-device is not visible");
+#else
+      throw std::invalid_argument("CUDA execution requires CUDA, cuBLAS, cuSOLVER and cuTENSOR in this build");
+#endif
+    }
+    else if (o.cuda_device)
+      throw std::invalid_argument("--cuda-device requires --execution=cuda");
     for (auto sizes : {o.rings, o.block_rings})
     {
       std::ranges::sort(sizes);
@@ -123,6 +155,8 @@ int main(int argc, char** argv)
       metadata.add("model", "bond", o.bond);
       metadata.add("model", "rule", o.rule);
       metadata.add("model", "precision", o.precision);
+      metadata.add("model", "execution", o.execution);
+      if (o.execution == "cuda") metadata.add("model", "cuda_device", o.cuda_device.value_or(0));
       metadata.add("model", "rounds", o.rounds);
       if (o.max_charge) metadata.add("model", "max_charge", *o.max_charge);
       if (o.locate)
