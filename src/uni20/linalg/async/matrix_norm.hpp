@@ -70,6 +70,7 @@ async::AsyncTask co_matrix_norm_output(BackendSelector const selector, async::Wr
     auto output_storage = output.storage();
     auto awaited = co_await async::all(output_storage, matrix);
     auto& storage = std::get<0>(awaited);
+    bool const fresh_output = !storage.constructed();
 #if UNI20_BACKEND_CUDA
     if constexpr (uni20::detail::StreamAllocatableCudaTensor<OutputTensor>)
       if (!storage.constructed())
@@ -78,6 +79,7 @@ async::AsyncTask co_matrix_norm_output(BackendSelector const selector, async::Wr
             uni20::detail::cuda_output_resources(storage, std::get<1>(awaited)));
 #endif
     auto& output_value = uni20::detail::prepare_async_scalar_output<OutputTensor>(storage);
+    if (fresh_output) uni20::detail::give_reduction_result_precision(output_value, std::get<1>(awaited));
     auto out = mdspec_of(output_value);
     auto in = mdspec_of(std::get<1>(awaited));
     co_await co_dispatch_kernel(selector, matrix_norm_op{.kind = kind}, out, in);

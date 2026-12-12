@@ -107,6 +107,7 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Matr
                            tensor_extents_t<result_type>{});
     return result_type(uninitialized);
   }();
+  uni20::detail::give_reduction_result_precision(result, matrix);
   matrix_norm(std::forward<BackendSelector>(selector), result, matrix, kind);
   return result;
 }

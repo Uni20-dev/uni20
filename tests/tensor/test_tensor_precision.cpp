@@ -1,5 +1,10 @@
 #include <gtest/gtest.h>
+#include <uni20/async/debug_scheduler.hpp>
 #include <uni20/core/math.hpp>
+#include <uni20/linalg/async/matrix_norm.hpp>
+#include <uni20/linalg/async/reductions.hpp>
+#include <uni20/linalg/ops/matrix_norm.hpp>
+#include <uni20/tensor/reductions.hpp>
 #include <uni20/tensor/tensor.hpp>
 
 #include <algorithm>
@@ -519,4 +524,66 @@ TEST(TensorPrecision, OutputPreparationGivesAnOwningOutputThePrecisionAndRejects
   EXPECT_THROW(prepare_output(view, view.extents(), q), std::invalid_argument);
   EXPECT_EQ(a.default_precision(), p);
   EXPECT_NO_THROW(prepare_output(view, view.extents(), p));
+}
+
+namespace
+{
+// A tensor returned by a reduction has the precision of its input, so that its elements have it,
+// also where the reduction is over no elements or the norm of zeros.
+template <class S> void check_reduction_results()
+{
+  auto p = Precision::bits(256);
+  auto const has_p = [&](auto const& tensor) {
+    EXPECT_EQ(tensor.default_precision_if_set(), p);
+    for (auto const& value : tensor.storage())
+    {
+      EXPECT_FALSE(value.is_exact());
+      EXPECT_EQ(precision_of(value), p);
+    }
+  };
+
+  DenseMatrix<S> a(3, 2, p), empty(3, 0, p), none(0, 0, p);
+  a[0, 0] = S{1};
+  a[2, 1] = S{2};
+  auto rows = sum(a, 1);
+  has_p(rows);
+  EXPECT_EQ((rows[0]), S{1});
+  EXPECT_EQ((rows[2]), S{2});
+  has_p(sum(empty, 1));
+  EXPECT_EQ(sum(empty, 1).extent(0), 3);
+  has_p(sum(none));
+  has_p(sum(a));
+  has_p(inner_product(none, none));
+  has_p(inner_product(a, a));
+  has_p(norm(none));
+  has_p(norm(DenseMatrix<S>(3, 2, p)));
+  has_p(linalg::matrix_norm(DenseMatrix<S>(3, 2, p), linalg::MatrixNorm::Frobenius));
+
+  // An input without a precision gives a result without one.
+  DenseMatrix<S> unlabelled(uninitialized, 1, 1);
+  unlabelled[0, 0] = S{3};
+  EXPECT_FALSE(sum(unlabelled).default_precision_if_set());
+  EXPECT_FALSE(norm(unlabelled).default_precision_if_set());
+
+  // The same for the asynchronous forms.
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  async::Async<DenseMatrix<S>> input(DenseMatrix<S>(3, 0, p)), zeros(DenseMatrix<S>(3, 2, p));
+  auto async_rows = sum(input, 1);
+  auto async_total = sum(input);
+  auto async_inner = inner_product(input, input);
+  auto async_norm = norm(input);
+  auto async_matrix_norm = linalg::matrix_norm(zeros, linalg::MatrixNorm::Frobenius);
+  has_p(async_rows.get_wait(scheduler));
+  has_p(async_total.get_wait(scheduler));
+  has_p(async_inner.get_wait(scheduler));
+  has_p(async_norm.get_wait(scheduler));
+  has_p(async_matrix_norm.get_wait(scheduler));
+}
+} // namespace
+
+TEST(TensorPrecision, ReductionResultsHaveThePrecisionOfTheirInput)
+{
+  check_reduction_results<mpreal>();
+  check_reduction_results<complex<mpreal>>();
 }
