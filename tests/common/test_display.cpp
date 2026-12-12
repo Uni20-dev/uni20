@@ -5,6 +5,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -83,6 +87,31 @@ TEST(DisplaySink, RedirectedMessagesAndTablesWrapOnlyAtAnExplicitWidth)
   EXPECT_NE(unbounded.find(value + "tail"), std::string::npos);
   columns.set("40");
   EXPECT_EQ(capture().find(value), std::string::npos);
+}
+
+TEST(DisplaySinkDeathTest, InstalledSinkIsReleasedAtExit)
+{
+  // A sink that owns a buffered file must be released at exit, so that its output is flushed.
+  auto const path =
+      std::filesystem::temp_directory_path() /
+      ("uni20-display-sink-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".txt");
+  std::filesystem::remove(path);
+  EXPECT_EXIT(
+      {
+        // The sink owns the only reference: std::exit does not unwind this block.
+        display::set_sink([file = std::make_shared<std::ofstream>(path)](display::event const& event) {
+          if (auto const* text = std::get_if<presentation::styled_text>(&event.content))
+            *file << presentation::render_plain(*text) << '\n'; // buffered, never flushed here
+        });
+        display::info("written before exit");
+        std::exit(0);
+      },
+      ::testing::ExitedWithCode(0), "");
+  std::ifstream written(path);
+  std::string line;
+  std::getline(written, line);
+  EXPECT_NE(line.find("written before exit"), std::string::npos);
+  std::filesystem::remove(path);
 }
 
 TEST(DisplaySink, StatusHelpersEmitSemanticStyledText)
