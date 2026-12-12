@@ -201,8 +201,9 @@ bits `mpreal(1, p) - mpreal{9.0_mp / 8_mp}` gives `-1/8`, rather than zero.
 For finite operands and a nonzero divisor, the result is correctly rounded;
 complex results round each component once. With two exact operands, supported
 rational arithmetic stays exact. Assigning an
-exact value makes the destination exact, independently of its previous precision,
-unless the destination is an element of a finite-precision tensor.
+exact value to a destination with a finite precision rounds it into that
+precision; reset the destination first to make it exact again. See
+[a value keeps its precision](#a-value-keeps-its-precision).
 An approximate result is never reclassified as exact, even when it equals an
 integer; `.at(Precision::exact())` rejects approximate inputs.
 Compound arithmetic supports self-aliasing. Two approximate operands update the
