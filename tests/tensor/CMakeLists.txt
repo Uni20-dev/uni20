@@ -11,6 +11,7 @@ add_test_module(tensor
     test_tensor_output.cpp
     test_tensor_initialization.cpp
     test_tensor_permute.cpp
+    test_tensor_strings.cpp
   LIBS uni20_common uni20_core uni20_linalg
 )
 
