@@ -91,6 +91,8 @@ TEST(DisplaySink, RedirectedMessagesAndTablesWrapOnlyAtAnExplicitWidth)
 
 TEST(DisplaySinkDeathTest, InstalledSinkIsReleasedAtExit)
 {
+  // The forked child must see the parent's file name; a re-executed child would choose another.
+  GTEST_FLAG_SET(death_test_style, "fast");
   // A sink that owns a buffered file must be released at exit, so that its output is flushed.
   auto const path =
       std::filesystem::temp_directory_path() /
