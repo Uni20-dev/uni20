@@ -883,19 +883,26 @@ void streaming_table::emit_text(presentation::styled_text text, bool newline, st
 
 streaming_table table(std::string title, stream destination) { return streaming_table(std::move(title), destination); }
 
+// Both functions release the previous sink after unlocking, since its captures may display.
 void set_sink(sink replacement)
 {
-  std::lock_guard lock(sink_mutex());
-  if (sink_released.load(std::memory_order_relaxed)) return; // after exit has released the sink
-  sink_storage() = std::move(replacement);
-  if (!sink_storage()) sink_storage() = default_sink;
+  if (!replacement) replacement = default_sink;
+  sink previous;
+  {
+    std::lock_guard lock(sink_mutex());
+    if (sink_released.load(std::memory_order_relaxed)) return; // after exit has released the sink
+    previous = std::exchange(sink_storage(), std::move(replacement));
+  }
 }
 
 void reset_sink()
 {
-  std::lock_guard lock(sink_mutex());
-  if (sink_released.load(std::memory_order_relaxed)) return;
-  sink_storage() = default_sink;
+  sink previous;
+  {
+    std::lock_guard lock(sink_mutex());
+    if (sink_released.load(std::memory_order_relaxed)) return;
+    previous = std::exchange(sink_storage(), sink(default_sink));
+  }
 }
 
 sink current_sink()

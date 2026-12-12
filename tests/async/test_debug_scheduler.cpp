@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdio>
 #include <ios>
+#include <memory>
 #include <numeric>
 #include <semaphore>
 #include <stdexcept>
@@ -140,6 +141,30 @@ TEST(DebugSchedulerTest, CallerBatchRunsWhenTheWarningCannotBeWritten)
   EXPECT_NO_THROW(execute_batch(3, [&](std::size_t) { ++visited; }));
   EXPECT_EQ(visited, 3U);
   EXPECT_TRUE(uni20::async::detail::serial_batch_warned());
+}
+
+TEST(DebugSchedulerTest, ReplacingASinkWhoseCaptureRunsABatchDoesNotDeadlock)
+{
+  using namespace uni20;
+  using namespace uni20::async;
+  std::vector<std::string> warnings;
+  auto record = [&](display::event const& event) {
+    if (auto const* text = std::get_if<presentation::styled_text>(&event.content))
+      warnings.push_back(presentation::render_plain(*text));
+  };
+  display::scoped_sink restore(record);
+  ScopedScheduler cleared(nullptr);
+  uni20::async::detail::serial_batch_warned() = false;
+  struct runs_a_batch_when_released
+  {
+      ~runs_a_batch_when_released()
+      {
+        execute_batch(3, [](std::size_t) {});
+      }
+  };
+  display::set_sink([owned = std::make_shared<runs_a_batch_when_released>()](display::event const&) {});
+  display::set_sink(record); // releases the sink above, whose capture warns through display
+  EXPECT_EQ(warnings.size(), 1U);
 }
 
 TEST(DebugSchedulerTest, CallerBatchVisitsEveryIndexWhenTheCallableModifiesItsArgument)

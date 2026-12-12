@@ -11,6 +11,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unistd.h>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -94,10 +95,11 @@ TEST(DisplaySinkDeathTest, InstalledSinkIsReleasedAtExit)
   // The forked child must see the parent's file name; a re-executed child would choose another.
   GTEST_FLAG_SET(death_test_style, "fast");
   // A sink that owns a buffered file must be released at exit, so that its output is flushed.
-  auto const path =
-      std::filesystem::temp_directory_path() /
-      ("uni20-display-sink-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".txt");
-  std::filesystem::remove(path);
+  // A directory of its own keeps concurrent runs of this test apart.
+  std::string pattern = (std::filesystem::temp_directory_path() / "uni20-display-sink-XXXXXX").string();
+  ASSERT_NE(mkdtemp(pattern.data()), nullptr);
+  std::filesystem::path const directory = pattern;
+  auto const path = directory / "transcript.txt";
   EXPECT_EXIT(
       {
         // The sink owns the only reference: std::exit does not unwind this block.
@@ -113,7 +115,8 @@ TEST(DisplaySinkDeathTest, InstalledSinkIsReleasedAtExit)
   std::string line;
   std::getline(written, line);
   EXPECT_NE(line.find("written before exit"), std::string::npos);
-  std::filesystem::remove(path);
+  std::error_code error;
+  std::filesystem::remove_all(directory, error);
 }
 
 TEST(DisplaySink, StatusHelpersEmitSemanticStyledText)
