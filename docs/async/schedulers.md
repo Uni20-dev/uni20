@@ -118,6 +118,8 @@ also accepts these task types in `schedule(task, numa_node)`.
 Finish or cancel the test's work before destroying its scheduler. An external
 wakeup can still resume a suspended task. See [Lifetime and Quiescence](scheduler_migration.md#lifetime-and-quiescence).
 
+<a id="lightweight-task-batches"></a>
+
 ## Lightweight Task Batches
 
 `IAsyncScheduler::execute_batch(count, callable)` executes a synchronous batch

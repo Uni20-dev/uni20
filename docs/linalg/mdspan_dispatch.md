@@ -1021,6 +1021,8 @@ have no destructive overlap.
 - Should simple BLAS-like operations be added in this same layer, or should the
   first pass stay focused on LAPACK routines needed by Krylov?
 
+<a id="uniform-gemm-batches"></a>
+
 ## Uniform GEMM batches
 
 A `gemm_batch_op` describes independent updates
@@ -1058,15 +1060,22 @@ applies to callers.
 
 For the four native BLAS scalar types, batches with at least two independent
 outputs and at least 16,777,216 scalar products (`count * M * N * K`) use
-[`async::execute_batch`](../async/schedulers.md#lightweight-task-batches)
+[`async::execute_batch`][lightweight-task-batches]
 with `BatchIsolation::isolated`. This fixed threshold estimates work across
 the batch. The installed scheduler controls concurrency. A `TbbScheduler`
 uses its own arena and respects its batch limit. A `DebugScheduler` runs
 the entries serially. Without an installed scheduler the caller runs them
 in index order. Each entry uses the same ordinary one-thread GEMM in all
 three cases. Read-only inputs may be shared. Follow the
-[provider thread settings](../../src/uni20/backend/blas/README.md#host-blas-threading)
+[provider thread settings][host-blas-threading]
 for concurrent one-thread calls, including OpenMP builds of OpenBLAS.
+
+<!--!
+[lightweight-task-batches]: #lightweight-task-batches
+[host-blas-threading]: #host-blas-threading
+-->
+[lightweight-task-batches]: ../async/schedulers.md#lightweight-task-batches
+[host-blas-threading]: ../../src/uni20/backend/blas/README.md#host-blas-threading
 
 Smaller independent batches use the prepared serial loop unless a native
 CBLAS routine meets its provider crossover. These small batches skip the

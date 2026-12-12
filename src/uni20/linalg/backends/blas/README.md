@@ -8,11 +8,16 @@ descriptor construction and direct provider calls.
 The native backend adapters cover GEMM, uniform GEMM batches and GEMV.
 `gemm_batch.hpp` lowers all three first-slice descriptors once.
 `gemm_batch.cpp` checks for disjoint output slices and submits large
-[uniform batches](../../../../../docs/linalg/mdspan_dispatch.md#uniform-gemm-batches)
+[uniform batches][uniform-gemm-batches]
 through the installed scheduler. With no scheduler the caller runs the loop.
 Each entry uses ordinary single-thread BLAS.
 Smaller independent batches can use a strided or grouped CBLAS routine at
 the provider's measured crossover. The fallback runs ordinary GEMMs in order.
+
+<!--!
+[uniform-gemm-batches]: #uniform-gemm-batches
+-->
+[uniform-gemm-batches]: ../../../../../docs/linalg/mdspan_dispatch.md#uniform-gemm-batches
 
 The single-product adapters delegate
 `try_kernel(BlasBackend, operation, ...)` to the corresponding direct

@@ -153,9 +153,14 @@ pair taken through `truncated_svd`. A round is a y step then an x step, so after
 `k` rounds one coarse tensor spans `2^k x 2^k` sites.
 
 The CPU path installs a `TbbScheduler` with oneTBB's default concurrency.
-Large [GEMM batches](../../docs/linalg/mdspan_dispatch.md#uniform-gemm-batches)
+Large [GEMM batches][uniform-gemm-batches]
 can therefore run independent products concurrently. Each product uses a
 single BLAS thread.
+
+<!--!
+[uniform-gemm-batches]: #uniform-gemm-batches
+-->
+[uniform-gemm-batches]: ../../docs/linalg/mdspan_dispatch.md#uniform-gemm-batches
 
 ```bash
 ./build/examples/ising_hotrg_example                 # T = Tc, bond 16, 8 rounds
