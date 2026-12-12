@@ -18,6 +18,7 @@ int main()
   auto component = z.real();
   component = mpreal(99, p);
   std::cout << "Editing an extracted real component leaves z unchanged: " << format_scalar(z) << "\n";
-  z.imag(mpreal("0.1", Precision::bits(400)));
-  std::cout << "An imaginary-component setter rounds to z's existing precision: " << format_scalar(z) << "\n";
+  z.imag(mpreal("0.1", Precision::bits(400)).at(z.precision()));
+  std::cout << "A component setter keeps z's precision; a 400-bit component is converted first: " << format_scalar(z)
+            << "\n";
 }

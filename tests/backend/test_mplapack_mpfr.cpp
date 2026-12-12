@@ -61,11 +61,11 @@ TEST(MplapackMpfr, PackingRoundsElementsAtTheSelectedPrecision)
   EXPECT_EQ(c[1], Real("1.5", low));
   EXPECT_EQ(c[1].precision(), low);
   auto approximate = Real("0.1", low);
-  a = {approximate};
-  c.resize(1);
-  provider::gemm(1, 1, 1, Real(1, high), a, b, Real(0, high), c, high);
-  EXPECT_EQ(c[0], approximate.at(high));
-  EXPECT_NE(c[0], Real("0.1", high));
+  a = std::vector<Real>{approximate}; // A new vector: element assignment keeps a's precision.
+  std::vector<Real> d(1);             // The elements of c keep the low precision.
+  provider::gemm(1, 1, 1, Real(1, high), a, b, Real(0, high), d, high);
+  EXPECT_EQ(d[0], approximate.at(high));
+  EXPECT_NE(d[0], Real("0.1", high));
 }
 
 TEST(MplapackMpfr, RealLuPivotsAndSolvesMultipleRightHandSides)

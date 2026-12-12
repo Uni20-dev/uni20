@@ -169,7 +169,9 @@ TEST(TiledPermutation, FinitePrecisionUnitRoundsExactAndRejectsMixedPrecision)
   VectorSpan<mpreal const> src(&input, 1);
   VectorSpan<mpreal> dst(&output, 1);
   auto check = [&](auto operation) {
+    input.reset(); // Both keep the precision of their last value otherwise.
     input = mpreal("1/3", Precision::exact());
+    output.reset();
     output = mpreal{};
     operation();
     EXPECT_EQ(output.precision(), p);

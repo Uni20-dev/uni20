@@ -23,7 +23,7 @@ TEST(TensorPrecision, ElementsKeepThePrecisionOfTheirTensor)
   {
     EXPECT_EQ(x, 0);
     EXPECT_EQ(x.precision(), p);
-    EXPECT_EQ(x.declared_precision(), p);
+    EXPECT_EQ(x.fixed_precision(), p);
   }
 
   // An exact value is rounded once, to nearest, into the element.
@@ -54,18 +54,20 @@ TEST(TensorPrecision, ElementsKeepThePrecisionOfTheirTensor)
   EXPECT_EQ(a.default_precision(), p);
   EXPECT_EQ((a[2, 3]), 0);
   EXPECT_EQ((a[2, 3].precision()), p);
-  EXPECT_EQ((a[2, 3].declared_precision()), p);
+  EXPECT_EQ((a[2, 3].fixed_precision()), p);
 }
 
-TEST(TensorPrecision, CopiesOfElementsAreOrdinaryValues)
+TEST(TensorPrecision, CopiesOfElementsKeepTheirPrecision)
 {
   auto p = Precision::bits(128), q = Precision::bits(256);
   DenseMatrix<mpreal> a(2, 2, p);
   a[0, 0] = mpreal(3, p);
   a[1, 1] = mpreal(1, p);
 
-  auto x = a[0, 0]; // A copy adopts on assignment, as any value does.
-  EXPECT_FALSE(x.declared_precision());
+  auto x = a[0, 0]; // A copy is a value with the same precision.
+  EXPECT_EQ(x.fixed_precision(), p);
+  EXPECT_THROW(x = mpreal("0.1", q), std::invalid_argument);
+  x.reset(); // A reset value adopts on the next assignment.
   x = mpreal("0.1", q);
   EXPECT_EQ(x.precision(), q);
   EXPECT_EQ((a[0, 0]), 3);
@@ -76,13 +78,13 @@ TEST(TensorPrecision, CopiesOfElementsAreOrdinaryValues)
   EXPECT_EQ((a[0, 0]), 7);
   EXPECT_EQ((a[0, 0].precision()), p);
 
-  // Moving a value out leaves an unset element that still has the tensor's precision.
+  // Moving a value out takes its precision along and leaves the element unset, without one.
   auto moved = std::move(a[0, 0]);
   EXPECT_EQ(moved, 7);
-  EXPECT_FALSE(moved.declared_precision());
+  EXPECT_EQ(moved.fixed_precision(), p);
   EXPECT_FALSE((a[0, 0].initialized()));
-  EXPECT_EQ((a[0, 0].declared_precision()), p);
-  a[0, 0] = mpreal{2};
+  EXPECT_FALSE((a[0, 0].fixed_precision()));
+  a[0, 0] = std::move(moved); // Moving back restores the value and its precision.
   EXPECT_EQ((a[0, 0].precision()), p);
 
   // A temporary at the element's precision is moved in.
@@ -90,10 +92,10 @@ TEST(TensorPrecision, CopiesOfElementsAreOrdinaryValues)
   EXPECT_EQ((a[0, 1]), 4);
   a[1, 0] = mpreal(5, p);
 
-  // Standard algorithms work on elements.
+  // Standard algorithms work on elements, and move each value with its precision.
   std::swap(a[0, 0], a[1, 1]);
   EXPECT_EQ((a[0, 0]), 1);
-  EXPECT_EQ((a[1, 1]), 2);
+  EXPECT_EQ((a[1, 1]), 7);
   std::sort(a.storage().begin(), a.storage().end());
   EXPECT_TRUE(std::is_sorted(a.storage().begin(), a.storage().end()));
   std::fill(a.storage().begin(), a.storage().end(), mpreal{9});
@@ -102,190 +104,32 @@ TEST(TensorPrecision, CopiesOfElementsAreOrdinaryValues)
     EXPECT_EQ(value, 9);
     EXPECT_EQ(value.precision(), p);
   }
-
-  // A swap that would change an element's precision is refused and changes nothing.
-  mpreal other("0.5", q);
-  EXPECT_THROW((a[0, 0].swap(other)), std::invalid_argument);
-  EXPECT_EQ((a[0, 0]), 9);
-  EXPECT_EQ(other, mpreal("0.5", q));
-  EXPECT_EQ(other.precision(), q);
-  mpreal exact{4}; // An exact value can be swapped in: it is rounded, and the old value moves out.
-  a[0, 0].swap(exact);
-  EXPECT_EQ((a[0, 0]), 4);
-  EXPECT_EQ((a[0, 0].precision()), p);
-  EXPECT_EQ(exact, 9);
 }
 
-namespace
+// A swap exchanges two values together with their precisions, and is never refused. Swapping a
+// tensor element with a value at another precision therefore changes the precision of that element,
+// which the documentation advises against.
+TEST(TensorPrecision, ASwapExchangesValuesWithTheirPrecisions)
 {
-// Two ordinary values swap everything. An element keeps the precision of its tensor, so a swap that
-// would change it is refused.
-template <class S> void check_swaps()
-{
-  auto p = Precision::bits(128), q = Precision::bits(256);
-  auto const at = [](int value, Precision precision) { return scalar_at_precision<S>(value, precision); };
-
-  // Two ordinary values exchange their values and their precisions, by every spelling.
-  S x = at(3, p), y = at(5, q);
-  std::swap(x, y);
-  EXPECT_EQ(x, at(5, q));
-  EXPECT_EQ(precision_of(x), q);
-  EXPECT_EQ(y, at(3, p));
-  EXPECT_EQ(precision_of(y), p);
-  std::ranges::swap(x, y);
-  EXPECT_EQ(precision_of(x), p);
-  EXPECT_EQ(precision_of(y), q);
-  x.swap(y);
-  EXPECT_EQ(precision_of(x), q);
-  EXPECT_EQ(precision_of(y), p);
-
-  DenseMatrix<S> a(2, 2, p), same(2, 2, p), wide(2, 2, q);
-  for (auto& value : a.storage())
-    value = S{9};
-  for (auto& value : same.storage())
-    value = S{2};
-  for (auto& value : wide.storage())
-    value = S{7};
-
-  // Elements at one precision swap, within a tensor and between two, also through the generic
-  // std::swap.
-  a[0, 0] = S{1};
-  std::swap(a[0, 0], a[1, 1]);
-  EXPECT_EQ((a[0, 0]), S{9});
-  EXPECT_EQ((a[1, 1]), S{1});
-  std::swap_ranges(a.storage().begin(), a.storage().end(), same.storage().begin());
-  EXPECT_EQ((a[0, 0]), S{2});
-  EXPECT_EQ((same[1, 1]), S{1});
-  std::swap(a[0, 0], same[1, 1]);
-  EXPECT_EQ((a[0, 0]), S{1});
-  EXPECT_EQ((same[1, 1]), S{2});
-
-  // An element and a value at its precision.
-  S value = at(4, p);
-  std::swap(a[0, 0], value);
-  EXPECT_EQ((a[0, 0]), S{4});
-  EXPECT_EQ(value, S{1});
-
-  // An element and an exact value: the element takes it rounded, and its old value moves out.
-  S exact{6};
-  std::swap(a[0, 1], exact);
-  EXPECT_EQ((a[0, 1]), S{6});
-  EXPECT_EQ((precision_of(a[0, 1])), p);
-  EXPECT_EQ(exact, S{2});
-  EXPECT_EQ(precision_of(exact), p);
-
-  // A swap that would change an element's precision is refused, with a value or with an element
-  // of a tensor at another precision. Every spelling that finds the type's own swap checks before
-  // it changes anything.
-  S other = at(5, q);
-  auto const expect_unchanged = [&] {
-    EXPECT_EQ((a[0, 0]), S{4});
+  auto check = []<class S>() {
+    auto p = Precision::bits(128), q = Precision::bits(256);
+    auto at = [](int value, Precision precision) { return scalar_at_precision<S>(value, precision); };
+    DenseMatrix<S> a(1, 2, p);
+    a[0, 0] = at(4, p);
+    a[0, 1] = at(6, p);
+    S other = at(5, q);
+    std::swap(a[0, 0], other);
+    EXPECT_EQ((a[0, 0]), at(5, q));
+    EXPECT_EQ((precision_of(a[0, 0])), q);
+    EXPECT_EQ(other, at(4, p));
+    std::ranges::swap(a[0, 0], other);
     EXPECT_EQ((precision_of(a[0, 0])), p);
-    EXPECT_EQ((a[0, 1]), S{6});
-    EXPECT_EQ(other, at(5, q));
-    EXPECT_EQ(precision_of(other), q);
-    for (auto const& element : wide.storage())
-    {
-      EXPECT_EQ(element, S{7});
-      EXPECT_EQ(precision_of(element), q);
-    }
+    a[0, 0].swap(a[0, 1]);
+    EXPECT_EQ((a[0, 0]), at(6, p));
+    EXPECT_EQ((a[0, 1]), at(4, p));
   };
-  EXPECT_THROW((a[0, 0].swap(other)), std::invalid_argument);
-  EXPECT_THROW(other.swap(a[0, 0]), std::invalid_argument);
-  EXPECT_THROW(std::ranges::swap(a[0, 0], other), std::invalid_argument);
-  EXPECT_THROW(std::ranges::swap(other, a[0, 0]), std::invalid_argument);
-  EXPECT_THROW(std::ranges::swap(a[0, 0], wide[0, 0]), std::invalid_argument);
-  EXPECT_THROW(
-      {
-        using std::swap;
-        swap(a[0, 0], other);
-      },
-      std::invalid_argument);
-  EXPECT_THROW(std::swap_ranges(a.storage().begin(), a.storage().end(), wide.storage().begin()), std::invalid_argument);
-  EXPECT_THROW(std::iter_swap(a.storage().begin(), wide.storage().begin()), std::invalid_argument);
-  expect_unchanged();
-
-  // An element of an exact tensor cannot take an approximation, so it swaps only with exact values
-  // and with other elements of exact tensors.
-  DenseMatrix<S> rational(2, 2, Precision::exact());
-  auto const restore = [&] {
-    a[0, 0] = S{4};
-    wide[0, 0] = S{7};
-    rational[0, 0] = S{3};
-    other = at(5, q);
-  };
-  restore();
-  EXPECT_THROW(std::ranges::swap(a[0, 0], rational[0, 0]), std::invalid_argument);
-  EXPECT_THROW(std::ranges::swap(rational[0, 0], a[0, 0]), std::invalid_argument);
-  EXPECT_THROW(std::ranges::swap(rational[0, 0], other), std::invalid_argument);
-  EXPECT_THROW(std::ranges::swap(other, rational[0, 0]), std::invalid_argument);
-  expect_unchanged();
-  EXPECT_EQ((rational[0, 0]), S{3});
-  EXPECT_TRUE((rational[0, 0].is_exact()));
-  S whole{8};
-  std::ranges::swap(rational[0, 0], whole);
-  EXPECT_EQ((rational[0, 0]), S{8});
-  EXPECT_EQ(whole, S{3});
-  std::ranges::swap(rational[0, 0], rational[1, 1]);
-  EXPECT_EQ((rational[1, 1]), S{8});
-  EXPECT_TRUE((rational[1, 1].is_exact()));
-
-  // A qualified std::swap(x, y) is the generic exchange through a temporary: tmp = move(x), then
-  // x = move(y), then y = move(tmp). It cannot check first. It is refused in the same cases, but
-  // only after it has moved values, and one value is lost.
-  //
-  // The first assignment is refused, because x is an element that cannot take the value of y:
-  // x is left unset, with its precision, and y is unchanged.
-  restore();
-  EXPECT_THROW(std::swap(a[0, 0], other), std::invalid_argument);
-  EXPECT_FALSE((a[0, 0].initialized()));
-  EXPECT_EQ((a[0, 0].declared_precision()), p);
-  EXPECT_EQ(other, at(5, q));
-  EXPECT_EQ(precision_of(other), q);
-  restore();
-  EXPECT_THROW(std::swap(a[0, 0], wide[0, 0]), std::invalid_argument);
-  EXPECT_FALSE((a[0, 0].initialized()));
-  EXPECT_EQ((wide[0, 0]), S{7});
-  EXPECT_EQ((precision_of(wide[0, 0])), q);
-  restore();
-  EXPECT_THROW(std::swap(rational[0, 0], a[0, 0]), std::invalid_argument);
-  EXPECT_FALSE((rational[0, 0].initialized()));
-  EXPECT_EQ((rational[0, 0].declared_precision()), Precision::exact());
-  EXPECT_EQ((a[0, 0]), S{4});
-  EXPECT_EQ((precision_of(a[0, 0])), p);
-  restore();
-  EXPECT_THROW(std::swap(rational[0, 0], other), std::invalid_argument);
-  EXPECT_FALSE((rational[0, 0].initialized()));
-  EXPECT_EQ(other, at(5, q));
-  EXPECT_EQ(precision_of(other), q);
-
-  // The second assignment is refused, because y is an element that cannot take the old value of
-  // x: x holds the old value of y, rounded if x is an element, and y is left unset.
-  restore();
-  EXPECT_THROW(std::swap(other, a[0, 0]), std::invalid_argument);
-  EXPECT_EQ(other, S{4});
-  EXPECT_EQ(precision_of(other), p);
-  EXPECT_FALSE((a[0, 0].initialized()));
-  EXPECT_EQ((a[0, 0].declared_precision()), p);
-  restore();
-  EXPECT_THROW(std::swap(a[0, 0], rational[0, 0]), std::invalid_argument);
-  EXPECT_EQ((a[0, 0]), S{3});
-  EXPECT_EQ((precision_of(a[0, 0])), p);
-  EXPECT_FALSE((rational[0, 0].initialized()));
-  restore();
-  EXPECT_THROW(std::swap(other, rational[0, 0]), std::invalid_argument);
-  EXPECT_EQ(other, S{3});
-  EXPECT_TRUE(other.is_exact());
-  EXPECT_FALSE((rational[0, 0].initialized()));
-  restore();
-  expect_unchanged();
-}
-} // namespace
-
-TEST(TensorPrecision, ASwapNeverChangesThePrecisionOfAnElement)
-{
-  check_swaps<mpreal>();
-  check_swaps<complex<mpreal>>();
+  check.operator()<mpreal>();
+  check.operator()<complex<mpreal>>();
 }
 
 TEST(TensorPrecision, ExactTensorsHoldOnlyExactValues)
@@ -306,7 +150,7 @@ TEST(TensorPrecision, UnsetStorageAndEmptyShapesCarryThePrecision)
   auto p = Precision::bits(256);
   DenseMatrix<mpreal> a(uninitialized, 2, 3, p);
   EXPECT_FALSE((a[1, 2].initialized()));
-  EXPECT_EQ((a[1, 2].declared_precision()), p);
+  EXPECT_EQ((a[1, 2].fixed_precision()), p);
   EXPECT_EQ(a.default_precision(), p);
   a[1, 2] = mpreal(7, p);
   a[0, 1] = mpreal{5}; // An unset element takes its precision from the tensor.
@@ -314,7 +158,7 @@ TEST(TensorPrecision, UnsetStorageAndEmptyShapesCarryThePrecision)
   auto copy = a;
   EXPECT_EQ((copy[1, 2]), 7);
   EXPECT_FALSE((copy[0, 0].initialized()));
-  EXPECT_EQ((copy[0, 0].declared_precision()), p);
+  EXPECT_EQ((copy[0, 0].fixed_precision()), p);
   EXPECT_EQ(copy.default_precision(), p);
   DenseMatrix<mpreal> empty(0, 3, p);
   EXPECT_EQ(empty.default_precision(), p);
@@ -329,10 +173,10 @@ TEST(TensorPrecision, UnsetStorageAndEmptyShapesCarryThePrecision)
   EXPECT_EQ(buffer[0], 3);
   EXPECT_EQ(buffer[3], 0);
   EXPECT_EQ(buffer[3].precision(), p);
-  EXPECT_EQ(buffer[3].declared_precision(), p);
+  EXPECT_EQ(buffer[3].fixed_precision(), p);
   HostBuffer<mpreal> filled(3, mpreal("0.5", p)); // The fill value gives the precision.
   EXPECT_EQ(filled.default_precision(), p);
-  EXPECT_EQ(filled[2].declared_precision(), p);
+  EXPECT_EQ(filled[2].fixed_precision(), p);
 }
 
 TEST(TensorPrecision, TensorsWithoutAPrecisionHoldOrdinaryValues)
@@ -346,12 +190,15 @@ TEST(TensorPrecision, TensorsWithoutAPrecisionHoldOrdinaryValues)
     for (auto const& value : a.storage())
     {
       EXPECT_FALSE(value.initialized());
-      EXPECT_FALSE(value.declared_precision());
+      EXPECT_FALSE(value.fixed_precision());
     }
-    // Its elements adopt on assignment, and nothing guarantees a common precision.
+    // Its elements take the precision of the first value assigned, and nothing guarantees a
+    // common precision across elements.
     a[0, 0] = S(mpreal(1, q));
-    a[0, 0] = S(mpreal(2, high));
-    EXPECT_EQ((precision_of(S(a[0, 0]))), high);
+    a[0, 1] = S(mpreal(2, high));
+    EXPECT_EQ((precision_of(S(a[0, 0]))), q);
+    EXPECT_EQ((precision_of(S(a[0, 1]))), high);
+    EXPECT_THROW((a[0, 0] = S(mpreal(2, high))), std::invalid_argument);
     // Ordinary zero initialization needs a precision, and failure preserves a.
     EXPECT_THROW(a.reset_shape(Extents(3, 4)), std::logic_error);
     EXPECT_EQ(a.extent(0), 2);
@@ -368,7 +215,7 @@ TEST(TensorPrecision, TensorsWithoutAPrecisionHoldOrdinaryValues)
       for (auto const& value : b.storage())
       {
         EXPECT_FALSE(value.initialized());
-        EXPECT_EQ(value.declared_precision(), p);
+        EXPECT_EQ(value.fixed_precision(), p);
       }
     }
   };
@@ -411,7 +258,7 @@ TEST(TensorPrecision, ViewsFollowTheirTensorAndMaterializationCopiesThePrecision
   auto copy = Tensor(c);
   EXPECT_EQ(copy.default_precision(), q);
   EXPECT_EQ((copy[0, 0]), complex<mpreal>("1", "-2", q));
-  EXPECT_EQ((copy[0, 0].declared_precision()), q);
+  EXPECT_EQ((copy[0, 0].fixed_precision()), q);
   auto nested = conj(r);
   auto restored = conj(nested);
   prepare_output(a, a.extents(), p);
@@ -473,7 +320,7 @@ TEST(TensorPrecision, ConversionBuildsAnotherTensor)
   for (auto const& value : b.storage())
   {
     EXPECT_EQ(value.precision(), low);
-    EXPECT_EQ(value.declared_precision(), low);
+    EXPECT_EQ(value.fixed_precision(), low);
   }
   EXPECT_THROW((void)common_default_precision(a, b), std::invalid_argument);
 
@@ -502,7 +349,7 @@ TEST(TensorPrecision, OutputPreparationGivesAnOwningOutputThePrecisionAndRejects
   EXPECT_EQ(a.storage().data(), original); // The storage is reused.
   EXPECT_EQ(a.default_precision(), q);
   EXPECT_FALSE((a[0, 0].initialized())); // Values at another precision are discarded.
-  EXPECT_EQ((a[0, 0].declared_precision()), q);
+  EXPECT_EQ((a[0, 0].fixed_precision()), q);
   a[0, 0] = mpreal{1} / mpreal{3};
   EXPECT_EQ((a[0, 0].precision()), q);
   // An output that held approximations can take exact results.
@@ -512,12 +359,12 @@ TEST(TensorPrecision, OutputPreparationGivesAnOwningOutputThePrecisionAndRejects
   prepare_output(a, decltype(a)::extents_type(3, 2), p);
   EXPECT_EQ(a.default_precision(), p);
   EXPECT_FALSE((a[0, 0].initialized()));
-  EXPECT_EQ((a[0, 0].declared_precision()), p);
+  EXPECT_EQ((a[0, 0].fixed_precision()), p);
   auto storage = async::make_shared_storage<DenseMatrix<mpreal>>();
   auto& result = prepare_output(storage, a.extents(), q);
   EXPECT_EQ(result.default_precision(), q);
   EXPECT_FALSE((result[0, 0].initialized()));
-  EXPECT_EQ((result[0, 0].declared_precision()), q);
+  EXPECT_EQ((result[0, 0].fixed_precision()), q);
 
   // A view cannot change the precision of its tensor.
   auto view = reshape_view(a, 6);
