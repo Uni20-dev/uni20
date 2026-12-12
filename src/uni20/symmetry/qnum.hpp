@@ -25,7 +25,7 @@
 #include <variant>
 #include <vector>
 
-namespace uni20
+namespace uni20::symmetry
 {
 
 /// \brief Value of one named component in `make_qnum`: a `U1`, `ZN`, or `Parity` charge.
@@ -206,7 +206,9 @@ class QNumList {
     std::vector<QNum> values_;
 };
 
-namespace detail
+} // namespace uni20::symmetry
+
+namespace uni20::detail
 {
 
 /// \brief Throw for a value whose type does not belong to the component it is given to.
@@ -234,7 +236,7 @@ inline auto encode_component_value(SymmetryFactorSpec const& component, Q const&
 /// \param component Named factor of the symmetry.
 /// \param value Cyclic charge.
 /// \return Packed factor-local code.
-inline auto encode_component_value(SymmetryFactorSpec const& component, ZN const& value) -> std::uint64_t
+inline auto encode_component_value(SymmetryFactorSpec const& component, symmetry::ZN const& value) -> std::uint64_t
 {
   auto const* factor = dynamic_cast<ZnFactor const*>(component.factor);
   if (factor == nullptr || factor->order() != value.order())
@@ -244,7 +246,10 @@ inline auto encode_component_value(SymmetryFactorSpec const& component, ZN const
   return factor->encode(value);
 }
 
-} // namespace detail
+} // namespace uni20::detail
+
+namespace uni20::symmetry
+{
 
 /// \brief Construct a packed `QNum` from named component values.
 /// \details A U(1) component takes a `U1` or an integer. Cyclic and parity components take
@@ -331,10 +336,12 @@ inline auto degree(QNum const& q) -> int
   return result;
 }
 
-namespace detail
+} // namespace uni20::symmetry
+
+namespace uni20::detail
 {
 /// \brief Read a factor-local code through the adapter matching the named component.
-template <class Factor> auto decode_component(QNum const& q, std::string_view name, std::string_view type)
+template <class Factor> auto decode_component(symmetry::QNum const& q, std::string_view name, std::string_view type)
 {
   auto const* impl = q.symmetry().impl();
   auto const index = impl->find_factor(name);
@@ -345,7 +352,10 @@ template <class Factor> auto decode_component(QNum const& q, std::string_view na
                                 " factor");
   return factor->decode(impl->unpack(q.raw_code())[*index]);
 }
-} // namespace detail
+} // namespace uni20::detail
+
+namespace uni20::symmetry
+{
 
 /// \brief Read one named U(1) component from a quantum number.
 /// \throws std::invalid_argument If the name is unknown or the component is not a U(1) factor.
@@ -447,9 +457,11 @@ inline auto operator+(QNum const& lhs, QNum const& rhs) -> QNum
   return QNum(lhs.symmetry(), impl->pack(out_codes));
 }
 
-namespace detail
+} // namespace uni20::symmetry
+
+namespace uni20::detail
 {
-template <class Visitor> void for_each_factor_code(QNum const& q, Visitor&& visit)
+template <class Visitor> void for_each_factor_code(symmetry::QNum const& q, Visitor&& visit)
 {
   auto const* impl = q.symmetry().impl();
   auto const codes = impl->unpack(q.raw_code());
@@ -457,17 +469,18 @@ template <class Visitor> void for_each_factor_code(QNum const& q, Visitor&& visi
 }
 
 /// \brief Join complete factor labels into a sector and apply the requested headings.
-inline auto format_sector(QNum const& q, factor_heading heading, label_notation notation) -> std::string
+inline auto format_sector(symmetry::QNum const& q, symmetry::factor_heading heading,
+                          label_notation notation) -> std::string
 {
   std::string result;
   bool first = true;
   for_each_factor_code(q, [&](auto const& spec, std::uint64_t code) {
     if (!first) result += ',';
     first = false;
-    if (heading != factor_heading::values)
+    if (heading != symmetry::factor_heading::values)
     {
       result += spec.name;
-      if (heading == factor_heading::types)
+      if (heading == symmetry::factor_heading::types)
       {
         result += ':';
         result += spec.factor->type_name();
@@ -486,23 +499,26 @@ template <class StringFormatter> struct sector_formatter : StringFormatter
     template <class ParseContext> constexpr auto parse(ParseContext& ctx)
     {
       if (take_label_option(ctx, "values"))
-        heading_ = factor_heading::values;
+        heading_ = symmetry::factor_heading::values;
       else
-        heading_ = parse_factor_heading(ctx, factor_heading::labels);
+        heading_ = parse_factor_heading(ctx, symmetry::factor_heading::labels);
       notation_ = parse_label_notation(ctx);
       return StringFormatter::parse(ctx);
     }
 
-    template <class FormatContext> auto format(QNum const& q, FormatContext& ctx) const
+    template <class FormatContext> auto format(symmetry::QNum const& q, FormatContext& ctx) const
     {
       return StringFormatter::format(format_sector(q, heading_, notation_), ctx);
     }
 
   private:
-    factor_heading heading_ = factor_heading::labels;
+    symmetry::factor_heading heading_ = symmetry::factor_heading::labels;
     label_notation notation_ = label_notation::decimal;
 };
-} // namespace detail
+} // namespace uni20::detail
+
+namespace uni20::symmetry
+{
 
 /// \brief Visit each named symmetry factor and its complete irrep label in specification order.
 /// \details A factor with a compound label still produces one visit. The trivial symmetry produces
@@ -520,23 +536,24 @@ inline auto to_string(QNum const& q) -> std::string
   return detail::format_sector(q, factor_heading::labels, label_notation::decimal);
 }
 
-} // namespace uni20
+} // namespace uni20::symmetry
 
 /// \brief Format a sector with shared heading and notation options.
-template <> struct fmt::formatter<uni20::QNum> : uni20::detail::sector_formatter<fmt::formatter<std::string_view>>
+template <>
+struct fmt::formatter<uni20::symmetry::QNum> : uni20::detail::sector_formatter<fmt::formatter<std::string_view>>
 {};
 
 namespace std
 {
-template <> struct formatter<uni20::QNum, char> : uni20::detail::sector_formatter<formatter<std::string_view>>
+template <> struct formatter<uni20::symmetry::QNum, char> : uni20::detail::sector_formatter<formatter<std::string_view>>
 {};
 
-template <> struct hash<uni20::QNum>
+template <> struct hash<uni20::symmetry::QNum>
 {
     /// \brief Hash a packed quantum number by its symmetry context and raw code.
     /// \param q Quantum number to hash.
     /// \return Combined hash value.
-    auto operator()(uni20::QNum const& q) const noexcept -> std::size_t
+    auto operator()(uni20::symmetry::QNum const& q) const noexcept -> std::size_t
     {
       auto const sym_hash = std::hash<void const*>{}(q.valid() ? q.symmetry().impl() : nullptr);
       auto const code_hash = std::hash<std::uint64_t>{}(q.valid() ? q.raw_code() : 0);

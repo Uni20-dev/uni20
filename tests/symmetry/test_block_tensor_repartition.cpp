@@ -7,6 +7,7 @@
 #include <utility>
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 template <class Storage> class BlockTensorRepartitionTest : public ::testing::Test {};
 

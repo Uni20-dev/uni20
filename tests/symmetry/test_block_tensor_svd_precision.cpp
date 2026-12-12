@@ -6,6 +6,7 @@
 namespace
 {
 using namespace uni20;
+using namespace uni20::symmetry;
 template <class S> using Matrix = BlockTensor<S, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
 template <class S>
 concept CanFactor = requires(Matrix<S> const& input) { block_svd(input); };

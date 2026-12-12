@@ -12,6 +12,7 @@
 namespace
 {
 using namespace uni20;
+using namespace uni20::symmetry;
 using Word = std::uint64_t;
 using Codes = std::vector<Word>;
 constexpr Word last_inline = (Word{1} << 63) - 1;

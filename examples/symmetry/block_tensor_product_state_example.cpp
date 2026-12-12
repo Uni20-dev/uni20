@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 namespace
 {

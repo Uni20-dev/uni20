@@ -47,7 +47,7 @@ static_assert(ScalarEnvironment::order() == 0);
 static_assert(Environment::dense_block_order() == 2);
 static_assert(Mpo::dense_block_order() == 0);
 
-auto make_center(uni20::Symmetry const& symmetry, uni20::BlockSpace const& left_bond,
+auto make_center(uni20::symmetry::Symmetry const& symmetry, uni20::BlockSpace const& left_bond,
                  uni20::LocalSpace const& left_physical, uni20::LocalSpace const& right_physical,
                  uni20::BlockSpace const& right_bond) -> Center
 {
@@ -55,7 +55,7 @@ auto make_center(uni20::Symmetry const& symmetry, uni20::BlockSpace const& left_
                 {CenterKey{{0, 0, 1, 0}}, CenterKey{{0, 1, 0, 0}}});
 }
 
-auto make_heisenberg_hamiltonian(uni20::Symmetry const& symmetry, uni20::LocalSpace const& left_physical,
+auto make_heisenberg_hamiltonian(uni20::symmetry::Symmetry const& symmetry, uni20::LocalSpace const& left_physical,
                                  uni20::LocalSpace const& right_physical) -> Hamiltonian
 {
   HamiltonianKey const up_up{{0, 0, 0, 0}};
@@ -82,9 +82,9 @@ TEST(TwoSiteDmrgSlice, LocalOperatorUsesOutputPhysicalIndicesFirst)
   using ComplexCenter = uni20::tensor_network::TwoSiteCenter<Scalar, uni20::BlockSpace, uni20::LocalSpace,
                                                              uni20::LocalSpace, uni20::BlockSpace, Storage>;
   using Operator = uni20::tensor_network::TwoSiteLocalOperator<Scalar, uni20::LocalSpace, uni20::LocalSpace>;
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const zero = uni20::QNum::identity(symmetry);
-  auto const one = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const zero = uni20::symmetry::QNum::identity(symmetry);
+  auto const one = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const left(symmetry, {{zero, 2}}, "left"), right(symmetry, {{one, 3}}, "right");
   uni20::LocalSpace const p(symmetry, {zero, one}, "p"), q(symmetry, {zero, one}, "q");
   CenterKey const pq{{0, 0, 1, 0}}, qp{{0, 1, 0, 0}};
@@ -112,9 +112,9 @@ TEST(TwoSiteDmrgSlice, LocalOperatorUsesOutputPhysicalIndicesFirst)
 
 TEST(TwoSiteDmrgSlice, FindsAndFactorizesU1HeisenbergGroundState)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const left_bond(symmetry, {{q0, 1}}, "left-boundary");
   uni20::BlockSpace const right_bond(symmetry, {{q1, 1}}, "right-boundary");
   uni20::LocalSpace const left_physical(symmetry, {q0, q1}, "left-physical");
@@ -178,10 +178,10 @@ TEST(TwoSiteDmrgSlice, FindsAndFactorizesU1HeisenbergGroundState)
 
 TEST(TwoSiteDmrgSlice, CompilesMpoAndEnvironmentsIntoSparseEffectiveHamiltonianPlan)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
-  auto const qminus1 = uni20::make_qnum(symmetry, {{"N", -1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
+  auto const qminus1 = uni20::symmetry::make_qnum(symmetry, {{"N", -1}});
   uni20::BlockSpace const left_bond(symmetry, {{q0, 1}}, "left-boundary");
   uni20::BlockSpace const right_bond(symmetry, {{q1, 1}}, "right-boundary");
   uni20::LocalSpace const left_physical(symmetry, {q0, q1}, "left-physical");
@@ -252,10 +252,10 @@ TEST(TwoSiteDmrgSlice, SparseMpoPlanPreservesDirectedExchangeCoefficients)
                                                              uni20::LocalSpace, uni20::BlockSpace, Storage>;
   using ComplexMpo = uni20::tensor_network::MpoSite<Scalar, uni20::LocalSpace, uni20::LocalSpace, uni20::LocalSpace,
                                                     uni20::LocalSpace>;
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const zero = uni20::QNum::identity(symmetry);
-  auto const one = uni20::make_qnum(symmetry, {{"N", 1}});
-  auto const minus_one = uni20::make_qnum(symmetry, {{"N", -1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const zero = uni20::symmetry::QNum::identity(symmetry);
+  auto const one = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
+  auto const minus_one = uni20::symmetry::make_qnum(symmetry, {{"N", -1}});
   uni20::BlockSpace const left(symmetry, {{zero, 1}}, "left"), right(symmetry, {{one, 1}}, "right");
   uni20::LocalSpace const p(symmetry, {zero, one}, "p"), q(symmetry, {zero, one}, "q");
   uni20::LocalSpace const edge(symmetry, {zero}, "edge"), middle(symmetry, {one, minus_one}, "middle");
@@ -291,8 +291,8 @@ TEST(TwoSiteDmrgSlice, SparseMpoPlanPreservesDirectedExchangeCoefficients)
 
 TEST(TwoSiteDmrgSlice, AppliesDenseEnvironmentBlocksAsATimesBTimesCTranspose)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
   uni20::BlockSpace const left_bond(symmetry, {{q0, 2}}, "left-boundary");
   uni20::BlockSpace const right_bond(symmetry, {{q0, 2}}, "right-boundary");
   uni20::LocalSpace const left_physical(symmetry, {q0}, "left-physical");

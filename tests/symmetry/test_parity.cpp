@@ -17,6 +17,7 @@
 namespace
 {
 using namespace uni20;
+using namespace uni20::symmetry;
 
 constexpr Parity even{+1};
 constexpr Parity odd{-1};

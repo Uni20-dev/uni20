@@ -30,7 +30,7 @@ class LocalSpace {
     /// \brief Construct an empty local space in an explicit symmetry.
     /// \param sym Symmetry context retained even for an empty state list.
     /// \param label Semantic leg label.
-    explicit LocalSpace(Symmetry sym, std::string label = {}) : sym_(sym), label_(std::move(label))
+    explicit LocalSpace(symmetry::Symmetry sym, std::string label = {}) : sym_(sym), label_(std::move(label))
     {
       this->verify_symmetry();
     }
@@ -39,7 +39,7 @@ class LocalSpace {
     /// \param sym Symmetry shared by every local state.
     /// \param qnums Ordered local-state quantum numbers; repeated values are preserved.
     /// \param label Semantic leg label.
-    LocalSpace(Symmetry sym, std::initializer_list<QNum> qnums, std::string label = {})
+    LocalSpace(symmetry::Symmetry sym, std::initializer_list<symmetry::QNum> qnums, std::string label = {})
         : LocalSpace(sym, std::move(label))
     {
       this->append_qnums(qnums);
@@ -51,8 +51,8 @@ class LocalSpace {
     /// \param qnums Ordered local-state quantum numbers; repeated values are preserved.
     /// \param label Semantic leg label.
     template <std::ranges::input_range QNums>
-      requires std::constructible_from<QNum, std::ranges::range_reference_t<QNums>>
-    LocalSpace(Symmetry sym, QNums&& qnums, std::string label = {}) : LocalSpace(sym, std::move(label))
+      requires std::constructible_from<symmetry::QNum, std::ranges::range_reference_t<QNums>>
+    LocalSpace(symmetry::Symmetry sym, QNums&& qnums, std::string label = {}) : LocalSpace(sym, std::move(label))
     {
       this->append_qnums(std::forward<QNums>(qnums));
     }
@@ -60,14 +60,15 @@ class LocalSpace {
     /// \brief Construct an immutable local space from a `QNumList`.
     /// \param qnums Ordered local-state quantum numbers and their symmetry.
     /// \param label Semantic leg label.
-    explicit LocalSpace(QNumList const& qnums, std::string label = {}) : LocalSpace(qnums.symmetry(), std::move(label))
+    explicit LocalSpace(symmetry::QNumList const& qnums, std::string label = {})
+        : LocalSpace(qnums.symmetry(), std::move(label))
     {
       this->append_qnums(qnums);
     }
 
     /// \brief Return the symmetry shared by every local state.
     /// \return Local-space symmetry.
-    auto symmetry() const -> Symmetry { return sym_; }
+    auto symmetry() const -> symmetry::Symmetry { return sym_; }
 
     /// \brief Return the number of explicit local states.
     /// \return Local-state count.
@@ -80,11 +81,11 @@ class LocalSpace {
     /// \brief Return indexed local-state access.
     /// \param index Zero-based local-state index.
     /// \return Quantum number at the requested index.
-    auto operator[](std::size_t index) const -> QNum const& { return qnums_[index]; }
+    auto operator[](std::size_t index) const -> symmetry::QNum const& { return qnums_[index]; }
 
     /// \brief Return the ordered local-state quantum numbers.
     /// \return Read-only span over the local-state list.
-    auto qnums() const -> std::span<QNum const> { return qnums_; }
+    auto qnums() const -> std::span<symmetry::QNum const> { return qnums_; }
 
     /// \brief Return an iterator to the first local state.
     /// \return Begin iterator.
@@ -124,7 +125,7 @@ class LocalSpace {
     {
       for (auto&& input : qnums)
       {
-        QNum q(std::forward<decltype(input)>(input));
+        symmetry::QNum q(std::forward<decltype(input)>(input));
         if (!q.valid() || q.symmetry() != sym_)
         {
           throw std::invalid_argument("LocalSpace state has the wrong symmetry");
@@ -133,8 +134,8 @@ class LocalSpace {
       }
     }
 
-    Symmetry sym_;
-    std::vector<QNum> qnums_;
+    symmetry::Symmetry sym_;
+    std::vector<symmetry::QNum> qnums_;
     std::string label_;
 };
 

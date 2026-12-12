@@ -31,7 +31,7 @@ namespace uni20::detail
 inline void register_builtin_symmetry_factors()
 {
   static_cast<void>(u1_factor());
-  static auto const* const parity = new SymmetryFactor<Parity>;
+  static auto const* const parity = new SymmetryFactor<symmetry::Parity>;
   static auto const* const registered_parity = register_symmetry_factor(parity);
   static_cast<void>(registered_parity);
   static auto const families_registered = (register_symmetry_factor_family(&zn_factor_family), true);

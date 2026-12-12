@@ -8,6 +8,7 @@
 #include <vector>
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 static_assert(!DualSpace<LocalSpace>);
 static_assert(DualSpace<Dual<LocalSpace>>);

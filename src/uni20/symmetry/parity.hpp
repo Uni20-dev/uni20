@@ -22,7 +22,7 @@
 #include <string>
 #include <string_view>
 
-namespace uni20
+namespace uni20::symmetry
 {
 /// \brief Irrep of ordinary parity. The even charge is the identity and both charges are self-dual.
 class Parity {
@@ -82,20 +82,22 @@ inline auto format_label(Parity value, label_notation notation) -> std::string
 
 inline auto operator<<(std::ostream& out, Parity value) -> std::ostream& { return out << to_string(value); }
 
-namespace detail
+} // namespace uni20::symmetry
+
+namespace uni20::detail
 {
-template <> struct SymmetryFactorTraits<Parity>
+template <> struct SymmetryFactorTraits<symmetry::Parity>
 {
     static constexpr auto packing_axis() -> ChargeAxis { return {2, ChargeSteps::nonnegative, 1}; }
 
     static constexpr auto type_name() -> std::string_view { return "Parity"; }
-    static constexpr auto encode(Parity value) -> std::uint64_t { return value.value() == 1 ? 0 : 1; }
+    static constexpr auto encode(symmetry::Parity value) -> std::uint64_t { return value.value() == 1 ? 0 : 1; }
 
     /// \brief Decode the even (0) or odd (1) sector.
-    static constexpr auto decode(std::uint64_t code) -> Parity
+    static constexpr auto decode(std::uint64_t code) -> symmetry::Parity
     {
       if (code > 1) throw std::invalid_argument("parity charge code must be zero or one");
-      return Parity{code == 0 ? 1 : -1};
+      return symmetry::Parity{code == 0 ? 1 : -1};
     }
 };
 
@@ -107,7 +109,7 @@ template <class StringFormatter> struct parity_formatter : label_formatter<Strin
       return label_formatter<StringFormatter>::parse(ctx);
     }
 
-    template <class FormatContext> auto format(Parity value, FormatContext& ctx) const
+    template <class FormatContext> auto format(symmetry::Parity value, FormatContext& ctx) const
     {
       if (show_plus_ && value.value() == 1 && this->notation_ != label_notation::pretty)
         return StringFormatter::format("+1", ctx);
@@ -117,17 +119,20 @@ template <class StringFormatter> struct parity_formatter : label_formatter<Strin
   private:
     bool show_plus_ = false;
 };
-} // namespace detail
-} // namespace uni20
+} // namespace uni20::detail
 
-template <> struct fmt::formatter<uni20::Parity> : uni20::detail::parity_formatter<fmt::formatter<std::string_view>>
+template <>
+struct fmt::formatter<uni20::symmetry::Parity> : uni20::detail::parity_formatter<fmt::formatter<std::string_view>>
 {};
 
 template <>
-struct std::formatter<uni20::Parity, char> : uni20::detail::parity_formatter<std::formatter<std::string_view>>
+struct std::formatter<uni20::symmetry::Parity, char> : uni20::detail::parity_formatter<std::formatter<std::string_view>>
 {};
 
-template <> struct std::hash<uni20::Parity>
+template <> struct std::hash<uni20::symmetry::Parity>
 {
-    auto operator()(uni20::Parity value) const noexcept -> std::size_t { return std::hash<int>{}(value.value()); }
+    auto operator()(uni20::symmetry::Parity value) const noexcept -> std::size_t
+    {
+      return std::hash<int>{}(value.value());
+    }
 };
