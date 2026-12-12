@@ -380,10 +380,8 @@ TYPED_TEST(U1Hotrg, TranslationCommutesWithTheRing)
   };
   for (auto const& [charge, twist] : std::vector<std::pair<int, bool>>{{0, false}, {1, false}, {0, true}, {1, true}})
   {
-    check(hotrg::detail::make_state<hotrg::ring_state2<R>>(coarse.symmetry(), Domain{vertical, vertical}, charge, p),
-          charge, twist);
-    check(hotrg::detail::make_state<hotrg::ring_state3<R>>(coarse.symmetry(), Domain{vertical, vertical, vertical},
-                                                           charge, p),
+    check(hotrg::detail::make_state<hotrg::ring_state2<R>>(coarse, Domain{vertical, vertical}, charge), charge, twist);
+    check(hotrg::detail::make_state<hotrg::ring_state3<R>>(coarse, Domain{vertical, vertical, vertical}, charge),
           charge, twist);
   }
 }
