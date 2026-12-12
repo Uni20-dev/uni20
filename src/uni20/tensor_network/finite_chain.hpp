@@ -50,7 +50,7 @@ class FiniteMps {
     auto size() const noexcept -> std::size_t { return sites_.size(); }
 
     /// \brief Return the common symmetry context.
-    auto symmetry() const -> Symmetry { return sites_.front().symmetry(); }
+    auto symmetry() const -> symmetry::Symmetry { return sites_.front().symmetry(); }
 
     /// \brief Return one read-only site.
     /// \param index Zero-based site index.
@@ -119,7 +119,7 @@ class FiniteMps {
     void validate() const
     {
       if (sites_.empty()) throw std::invalid_argument("FiniteMps requires at least one site");
-      Symmetry const chain_symmetry = sites_.front().symmetry();
+      symmetry::Symmetry const chain_symmetry = sites_.front().symmetry();
       for (std::size_t index = 0; index < sites_.size(); ++index)
       {
         if (sites_[index].symmetry() != chain_symmetry)
@@ -165,7 +165,7 @@ class FiniteMpo {
     auto size() const noexcept -> std::size_t { return sites_.size(); }
 
     /// \brief Return the common symmetry context.
-    auto symmetry() const -> Symmetry { return sites_.front().symmetry(); }
+    auto symmetry() const -> symmetry::Symmetry { return sites_.front().symmetry(); }
 
     /// \brief Return one read-only site.
     /// \param index Zero-based site index.
@@ -201,7 +201,7 @@ class FiniteMpo {
     void validate() const
     {
       if (sites_.empty()) throw std::invalid_argument("FiniteMpo requires at least one site");
-      Symmetry const chain_symmetry = sites_.front().symmetry();
+      symmetry::Symmetry const chain_symmetry = sites_.front().symmetry();
       for (std::size_t index = 0; index < sites_.size(); ++index)
       {
         if (sites_[index].symmetry() != chain_symmetry)

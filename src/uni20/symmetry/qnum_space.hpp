@@ -22,7 +22,7 @@ class QNumSpace {
     /// \brief Construct a single-irrep space.
     /// \param qnum Irrep label and its required symmetry context.
     /// \param label Semantic leg label.
-    explicit QNumSpace(QNum qnum, std::string label = {}) : qnum_(qnum), label_(std::move(label))
+    explicit QNumSpace(symmetry::QNum qnum, std::string label = {}) : qnum_(qnum), label_(std::move(label))
     {
       if (!qnum_.valid())
       {
@@ -32,11 +32,11 @@ class QNumSpace {
 
     /// \brief Return the symmetry of the irrep label.
     /// \return QNum-space symmetry.
-    auto symmetry() const -> Symmetry { return qnum_.symmetry(); }
+    auto symmetry() const -> symmetry::Symmetry { return qnum_.symmetry(); }
 
     /// \brief Return the irrep label.
     /// \return Stored quantum number.
-    auto qnum() const -> QNum const& { return qnum_; }
+    auto qnum() const -> symmetry::QNum const& { return qnum_; }
 
     /// \brief Return the semantic leg label.
     /// \return Label, which may be empty.
@@ -52,7 +52,7 @@ class QNumSpace {
     auto operator==(QNumSpace const& other) const -> bool = default;
 
   private:
-    QNum qnum_;
+    symmetry::QNum qnum_;
     std::string label_;
 };
 

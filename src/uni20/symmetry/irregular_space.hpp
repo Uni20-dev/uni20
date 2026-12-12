@@ -32,7 +32,7 @@ class IrregularSpace {
     /// \brief Construct an empty irregular space tied to one symmetry.
     /// \param sym Symmetry carried by every block.
     /// \param label Semantic leg label.
-    explicit IrregularSpace(Symmetry sym, std::string label = {}) : sym_(sym), label_(std::move(label))
+    explicit IrregularSpace(symmetry::Symmetry sym, std::string label = {}) : sym_(sym), label_(std::move(label))
     {
       this->verify_symmetry();
     }
@@ -41,7 +41,7 @@ class IrregularSpace {
     /// \param sym Symmetry carried by every block.
     /// \param sectors Ordered blocks; repeated quantum numbers are preserved.
     /// \param label Semantic leg label.
-    IrregularSpace(Symmetry sym, std::initializer_list<BlockSector> sectors, std::string label = {})
+    IrregularSpace(symmetry::Symmetry sym, std::initializer_list<BlockSector> sectors, std::string label = {})
         : IrregularSpace(sym, std::move(label))
     {
       this->append_sectors(sectors);
@@ -54,14 +54,15 @@ class IrregularSpace {
     /// \param label Semantic leg label.
     template <std::ranges::input_range Sectors>
       requires std::constructible_from<BlockSector, std::ranges::range_reference_t<Sectors>>
-    IrregularSpace(Symmetry sym, Sectors&& sectors, std::string label = {}) : IrregularSpace(sym, std::move(label))
+    IrregularSpace(symmetry::Symmetry sym, Sectors&& sectors, std::string label = {})
+        : IrregularSpace(sym, std::move(label))
     {
       this->append_sectors(std::forward<Sectors>(sectors));
     }
 
     /// \brief Return the symmetry shared by all blocks.
     /// \return Irregular-space symmetry.
-    auto symmetry() const -> Symmetry { return sym_; }
+    auto symmetry() const -> symmetry::Symmetry { return sym_; }
 
     /// \brief Return the number of stored blocks.
     /// \return Block count.
@@ -82,7 +83,7 @@ class IrregularSpace {
     /// \brief Return whether any block carries the requested quantum number.
     /// \param q Quantum number to search for.
     /// \return `true` when at least one matching block exists.
-    auto contains(QNum q) const -> bool
+    auto contains(symmetry::QNum q) const -> bool
     {
       this->verify_symmetry(q);
       return std::ranges::find(sectors_, q, &BlockSector::q) != sectors_.end();
@@ -130,7 +131,7 @@ class IrregularSpace {
 
     /// \brief Throw if a quantum number does not match this space's symmetry.
     /// \param q Quantum number to validate.
-    void verify_symmetry(QNum const& q) const
+    void verify_symmetry(symmetry::QNum const& q) const
     {
       if (!q.valid() || q.symmetry() != sym_)
       {
@@ -155,7 +156,7 @@ class IrregularSpace {
       }
     }
 
-    Symmetry sym_;
+    symmetry::Symmetry sym_;
     std::vector<BlockSector> sectors_;
     std::string label_;
 };

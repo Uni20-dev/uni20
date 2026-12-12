@@ -9,6 +9,7 @@
 namespace
 {
 using namespace uni20;
+using namespace uni20::symmetry;
 using Storage = PackedSparseBlockStorage<CudaStorage>;
 class BlockTensorCudaViews : public ::testing::Test {
   protected:

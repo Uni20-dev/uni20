@@ -180,9 +180,9 @@ TEST_F(CusolverSvdTest, ParallelPackedBlockSvdDispatchesIndependentChargeSectors
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 4});
   uni20::async::TbbScheduler scheduler{4};
   uni20::async::ScopedScheduler scoped_scheduler(&scheduler);
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const domain_space(symmetry, {{q0, 2}, {q1, 2}}, "domain");
   uni20::BlockSpace const codomain_space(symmetry, {{q0, 3}, {q1, 4}}, "codomain");
 
@@ -221,8 +221,8 @@ TEST_F(CusolverSvdTest, WideBlockSvdDeclinesDivideAndConquer)
   using matrix_type =
       uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>, uni20::Domain<uni20::BlockSpace>, storage>;
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
   uni20::BlockSpace const domain(symmetry, {{q0, 3}}, "domain");
   uni20::BlockSpace const codomain(symmetry, {{q0, 2}}, "codomain");
   matrix_type matrix(symmetry, uni20::Codomain{codomain}, uni20::Domain{domain});
@@ -246,9 +246,9 @@ TEST_F(CusolverSvdTest, FullRightNullSpaceRetainsUnmatchedDomainCharge)
   using matrix_type = uni20::BlockTensor<double, codomain_type, domain_type, storage>;
 
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const domain_space(symmetry, {{q0, 1}, {q1, 2}}, "domain");
   uni20::BlockSpace const codomain_space(symmetry, {{q0, 1}}, "codomain");
   matrix_type matrix(symmetry, codomain_type{codomain_space}, domain_type{domain_space});
@@ -280,9 +280,9 @@ TEST_F(CusolverSvdTest, FullLeftNullSpaceRetainsUnmatchedCodomainCharge)
   using matrix_type = uni20::BlockTensor<double, codomain_type, domain_type, storage>;
 
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const domain_space(symmetry, {{q0, 1}}, "domain");
   uni20::BlockSpace const codomain_space(symmetry, {{q0, 1}, {q1, 2}}, "codomain");
   matrix_type matrix(symmetry, codomain_type{codomain_space}, domain_type{domain_space});

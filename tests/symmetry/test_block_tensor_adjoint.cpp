@@ -10,6 +10,7 @@
 namespace
 {
 using namespace uni20;
+using namespace uni20::symmetry;
 
 template <class T>
 concept CanBorrowAdjoint = requires(T&& t) { uni20::adjoint(std::forward<T>(t)); };

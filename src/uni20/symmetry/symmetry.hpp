@@ -21,7 +21,7 @@
 #include <string>
 #include <string_view>
 
-namespace uni20
+namespace uni20::symmetry
 {
 
 /// \brief Public handle to a canonicalized direct-product symmetry specification.
@@ -122,14 +122,16 @@ enum class factor_heading
   values
 };
 
-namespace detail
+} // namespace uni20::symmetry
+
+namespace uni20::detail
 {
 /// \brief Parse the heading options shared by symmetry specifications and quantum numbers.
 template <class ParseContext>
-constexpr auto parse_factor_heading(ParseContext& ctx, factor_heading fallback) -> factor_heading
+constexpr auto parse_factor_heading(ParseContext& ctx, symmetry::factor_heading fallback) -> symmetry::factor_heading
 {
-  if (take_label_option(ctx, "labels")) return factor_heading::labels;
-  if (take_label_option(ctx, "types")) return factor_heading::types;
+  if (take_label_option(ctx, "labels")) return symmetry::factor_heading::labels;
+  if (take_label_option(ctx, "types")) return symmetry::factor_heading::types;
   return fallback;
 }
 
@@ -137,13 +139,13 @@ template <class StringFormatter> struct symmetry_formatter : StringFormatter
 {
     template <class ParseContext> constexpr auto parse(ParseContext& ctx)
     {
-      heading_ = parse_factor_heading(ctx, factor_heading::types);
+      heading_ = parse_factor_heading(ctx, symmetry::factor_heading::types);
       return StringFormatter::parse(ctx);
     }
 
-    template <class FormatContext> auto format(Symmetry const& sym, FormatContext& ctx) const
+    template <class FormatContext> auto format(symmetry::Symmetry const& sym, FormatContext& ctx) const
     {
-      if (heading_ == factor_heading::types) return StringFormatter::format(sym.impl()->to_string(), ctx);
+      if (heading_ == symmetry::factor_heading::types) return StringFormatter::format(sym.impl()->to_string(), ctx);
 
       std::string labels;
       for (auto const& factor : sym.factors())
@@ -155,16 +157,16 @@ template <class StringFormatter> struct symmetry_formatter : StringFormatter
     }
 
   private:
-    factor_heading heading_ = factor_heading::types;
+    symmetry::factor_heading heading_ = symmetry::factor_heading::types;
 };
-} // namespace detail
-
-} // namespace uni20
+} // namespace uni20::detail
 
 /// \brief Format a symmetry as its canonical specification or its factor labels.
-template <> struct fmt::formatter<uni20::Symmetry> : uni20::detail::symmetry_formatter<fmt::formatter<std::string_view>>
+template <>
+struct fmt::formatter<uni20::symmetry::Symmetry> : uni20::detail::symmetry_formatter<fmt::formatter<std::string_view>>
 {};
 
 template <>
-struct std::formatter<uni20::Symmetry, char> : uni20::detail::symmetry_formatter<std::formatter<std::string_view>>
+struct std::formatter<uni20::symmetry::Symmetry, char>
+    : uni20::detail::symmetry_formatter<std::formatter<std::string_view>>
 {};

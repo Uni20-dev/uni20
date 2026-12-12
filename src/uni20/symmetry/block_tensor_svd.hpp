@@ -84,7 +84,7 @@ template <> class BlockSvdAllocationContextBinding<void> {
 ///          depend on the state's position in the globally sorted spectrum.
 struct BlockSvdStateId
 {
-    QNum sector;
+    symmetry::QNum sector;
     std::size_t index;
 
     /// \brief Compare sector and local index for exact equality.
@@ -174,7 +174,7 @@ struct SvdBoundaryShape<Boundary<Spaces...>> : BoundaryBlockShape<Boundary<Space
 
 template <std::size_t KeyCoordinateCount, std::size_t DenseOrder> struct SvdBoundaryFragment
 {
-    QNum charge;
+    symmetry::QNum charge;
     std::array<std::size_t, KeyCoordinateCount> coordinates{};
     std::array<std::size_t, DenseOrder> extents{};
     std::size_t flattened_extent = 1;
@@ -183,14 +183,14 @@ template <std::size_t KeyCoordinateCount, std::size_t DenseOrder> struct SvdBoun
 
 template <class Fragment> struct SvdBoundarySector
 {
-    QNum charge = {};
+    symmetry::QNum charge = {};
     std::vector<Fragment> fragments = {};
     std::size_t flattened_extent = 0;
 };
 
 template <std::size_t I = 0, class Boundary, class Fragment>
-void enumerate_svd_boundary_fragments(Boundary const& boundary, QNum charge, Fragment fragment, std::size_t key_axis,
-                                      std::size_t dense_axis, std::vector<Fragment>& fragments)
+void enumerate_svd_boundary_fragments(Boundary const& boundary, symmetry::QNum charge, Fragment fragment,
+                                      std::size_t key_axis, std::size_t dense_axis, std::vector<Fragment>& fragments)
 {
   if constexpr (I == Boundary::size())
   {
@@ -221,12 +221,12 @@ void enumerate_svd_boundary_fragments(Boundary const& boundary, QNum charge, Fra
   }
 }
 
-template <class Boundary> auto make_svd_boundary_fragments(Symmetry symmetry, Boundary const& boundary)
+template <class Boundary> auto make_svd_boundary_fragments(symmetry::Symmetry symmetry, Boundary const& boundary)
 {
   using shape = SvdBoundaryShape<Boundary>;
   using fragment_type = SvdBoundaryFragment<shape::key_coordinate_count, shape::dense_block_order>;
   std::vector<fragment_type> fragments;
-  enumerate_svd_boundary_fragments(boundary, QNum::identity(symmetry), fragment_type{}, 0, 0, fragments);
+  enumerate_svd_boundary_fragments(boundary, symmetry::QNum::identity(symmetry), fragment_type{}, 0, 0, fragments);
   return fragments;
 }
 
@@ -466,7 +466,7 @@ class BlockSvdDecomposition {
     /// \brief Provider result and logical fragment maps for one charge sector.
     struct Sector
     {
-        QNum charge;
+        symmetry::QNum charge;
         std::vector<domain_fragment_type> domain_fragments;
         std::vector<codomain_fragment_type> codomain_fragments;
         std::vector<source_key_type> stored_source_keys;
@@ -477,8 +477,8 @@ class BlockSvdDecomposition {
     };
 
     /// \brief Construct a completed decomposition from sector provider results.
-    BlockSvdDecomposition(Symmetry symmetry, codomain_type codomain, domain_type domain, linalg::SvdOptions options,
-                          std::vector<Sector> sectors, Precision p)
+    BlockSvdDecomposition(symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
+                          linalg::SvdOptions options, std::vector<Sector> sectors, Precision p)
       requires std::same_as<allocation_context_type, void>
         : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)), options_(options),
           sectors_(std::move(sectors)), precision_(p)
@@ -488,8 +488,8 @@ class BlockSvdDecomposition {
 
     /// \brief Construct a completed decomposition retaining an explicit factor allocation context.
     template <class Context = allocation_context_type>
-    BlockSvdDecomposition(Symmetry symmetry, codomain_type codomain, domain_type domain, linalg::SvdOptions options,
-                          std::vector<Sector> sectors, Context& allocation_context)
+    BlockSvdDecomposition(symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
+                          linalg::SvdOptions options, std::vector<Sector> sectors, Context& allocation_context)
       requires(!std::same_as<Context, void>) && std::same_as<Context, allocation_context_type>
         : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)), options_(options),
           sectors_(std::move(sectors)), precision_(native_precision<Scalar>()), allocation_context_(allocation_context)
@@ -527,7 +527,7 @@ class BlockSvdDecomposition {
 
   public:
     /// \brief Return the symmetry shared by the input and every sector.
-    auto symmetry() const noexcept -> Symmetry { return symmetry_; }
+    auto symmetry() const noexcept -> symmetry::Symmetry { return symmetry_; }
 
     /// \brief Return the original domain boundary.
     auto domain() const noexcept -> domain_type const& { return domain_; }
@@ -576,7 +576,7 @@ class BlockSvdDecomposition {
     }
 
   private:
-    Symmetry symmetry_;
+    symmetry::Symmetry symmetry_;
     codomain_type codomain_;
     domain_type domain_;
     linalg::SvdOptions options_;
@@ -646,7 +646,7 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
       if (options.right == linalg::SvdVectorExtent::Full)
       {
         auto& domain = domain_sectors[domain_sector];
-        QNum const charge = domain.charge;
+        symmetry::QNum const charge = domain.charge;
         sector_inputs.push_back({.domain = std::move(domain), .codomain = codomain_sector_type{.charge = charge}});
       }
       ++domain_sector;
@@ -658,7 +658,7 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
       if (options.left == linalg::SvdVectorExtent::Full)
       {
         auto& codomain = codomain_sectors[codomain_sector];
-        QNum const charge = codomain.charge;
+        symmetry::QNum const charge = codomain.charge;
         sector_inputs.push_back({.domain = domain_sector_type{.charge = charge}, .codomain = std::move(codomain)});
       }
       ++codomain_sector;
@@ -1011,7 +1011,7 @@ template <BlockTensorView Tensor, class Measurements, class Event>
       if (options.right == linalg::SvdVectorExtent::Full)
       {
         auto& domain = domain_sectors[domain_sector];
-        QNum const charge = domain.charge;
+        symmetry::QNum const charge = domain.charge;
         sector_inputs.push_back({.domain = std::move(domain), .codomain = codomain_sector_type{.charge = charge}});
       }
       ++domain_sector;
@@ -1023,7 +1023,7 @@ template <BlockTensorView Tensor, class Measurements, class Event>
       if (options.left == linalg::SvdVectorExtent::Full)
       {
         auto& codomain = codomain_sectors[codomain_sector];
-        QNum const charge = codomain.charge;
+        symmetry::QNum const charge = codomain.charge;
         sector_inputs.push_back({.domain = domain_sector_type{.charge = charge}, .codomain = std::move(codomain)});
       }
       ++codomain_sector;

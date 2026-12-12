@@ -34,13 +34,13 @@ enum class SpinHalfState
 struct SpinHalfU1Site
 {
     /// \brief U(1) symmetry context shared by every model object.
-    Symmetry symmetry;
+    symmetry::Symmetry symmetry;
     /// \brief Physical state space in up-then-down order.
     LocalSpace space;
     /// \brief Quantum number of `|up>`.
-    QNum up;
+    symmetry::QNum up;
     /// \brief Quantum number of `|down>`.
-    QNum down;
+    symmetry::QNum down;
 
     /// \brief Return the physical-space coordinate of one local state.
     /// \param state Local spin state.
@@ -53,7 +53,7 @@ struct SpinHalfU1Site
     /// \brief Return the quantum number of one local state.
     /// \param state Local spin state.
     /// \return Stored up or down quantum number.
-    auto qnum(SpinHalfState state) const -> QNum const& { return state == SpinHalfState::up ? up : down; }
+    auto qnum(SpinHalfState state) const -> symmetry::QNum const& { return state == SpinHalfState::up ? up : down; }
 };
 
 /// \brief Finite MPS type produced by the spin-half model builders.
@@ -74,9 +74,9 @@ inline auto make_spin_half_u1_site(std::string_view charge_name = "Sz") -> SpinH
 {
   if (charge_name.empty()) throw std::invalid_argument("spin-half U(1) charge name must not be empty");
 
-  Symmetry const symmetry(std::string(charge_name) + ":U(1)");
-  QNum const up = make_qnum(symmetry, {{charge_name, U1{half_int{0.5}}}});
-  QNum const down = make_qnum(symmetry, {{charge_name, U1{half_int{-0.5}}}});
+  symmetry::Symmetry const symmetry(std::string(charge_name) + ":U(1)");
+  symmetry::QNum const up = make_qnum(symmetry, {{charge_name, symmetry::U1{half_int{0.5}}}});
+  symmetry::QNum const down = make_qnum(symmetry, {{charge_name, symmetry::U1{half_int{-0.5}}}});
   return {.symmetry = symmetry, .space = LocalSpace(symmetry, {up, down}, "spin-1/2"), .up = up, .down = down};
 }
 
@@ -225,7 +225,7 @@ template <RealOrComplex Scalar = double, BlockTensorStorage Storage = PackedSpar
 
   std::vector<BlockSpace> bonds;
   bonds.reserve(length + 1);
-  QNum cumulative = QNum::identity(local.symmetry);
+  symmetry::QNum cumulative = symmetry::QNum::identity(local.symmetry);
   bonds.emplace_back(local.symmetry, std::initializer_list<BlockSector>{{cumulative, 1}}, detail::mps_bond_label(0));
   for (std::size_t site = 0; site < length; ++site)
   {
@@ -277,19 +277,21 @@ template <RealOrComplex Scalar = double>
 {
   if (length == 0) throw std::invalid_argument("spin-half Heisenberg MPO requires at least one site");
 
-  QNum const scalar = QNum::identity(local.symmetry);
+  symmetry::QNum const scalar = symmetry::QNum::identity(local.symmetry);
   std::string const charge_name = local.symmetry.factors().front().name;
-  QNum const minus_one = make_qnum(local.symmetry, {{charge_name, U1{-1}}});
-  QNum const plus_one = make_qnum(local.symmetry, {{charge_name, U1{1}}});
+  symmetry::QNum const minus_one = make_qnum(local.symmetry, {{charge_name, symmetry::U1{-1}}});
+  symmetry::QNum const plus_one = make_qnum(local.symmetry, {{charge_name, symmetry::U1{1}}});
   std::vector<LocalSpace> auxiliaries;
   auxiliaries.reserve(length + 1);
-  auxiliaries.emplace_back(local.symmetry, std::initializer_list<QNum>{scalar}, detail::mpo_bond_label(0));
+  auxiliaries.emplace_back(local.symmetry, std::initializer_list<symmetry::QNum>{scalar}, detail::mpo_bond_label(0));
   for (std::size_t bond = 1; bond < length; ++bond)
   {
-    auxiliaries.emplace_back(local.symmetry, std::initializer_list<QNum>{scalar, plus_one, minus_one, scalar, scalar},
+    auxiliaries.emplace_back(local.symmetry,
+                             std::initializer_list<symmetry::QNum>{scalar, plus_one, minus_one, scalar, scalar},
                              detail::mpo_bond_label(bond));
   }
-  auxiliaries.emplace_back(local.symmetry, std::initializer_list<QNum>{scalar}, detail::mpo_bond_label(length));
+  auxiliaries.emplace_back(local.symmetry, std::initializer_list<symmetry::QNum>{scalar},
+                           detail::mpo_bond_label(length));
 
   using mpo_type = SpinHalfU1Mpo<Scalar>;
   using site_type = typename mpo_type::site_type;

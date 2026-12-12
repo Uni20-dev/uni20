@@ -11,6 +11,7 @@
 #include <type_traits>
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 static_assert(Domain<>::size() == 0);
 static_assert(Domain<>::empty());
