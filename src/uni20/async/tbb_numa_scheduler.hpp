@@ -15,7 +15,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include <oneapi/tbb/enumerable_thread_specific.h>
 #include <oneapi/tbb/info.h>
+#include <oneapi/tbb/task_scheduler_observer.h>
 
 namespace uni20::async
 {
@@ -44,11 +46,19 @@ class TbbNumaScheduler final : public IAsyncScheduler {
         oneapi::tbb::task_arena::constraints constraints;
         constraints.set_numa_id(node);
         auto scheduler = std::make_unique<TbbScheduler>(constraints);
+        auto observer = std::make_unique<ArenaObserver>(scheduler->arena_, i, participants_);
         node_to_index_.emplace(node, arenas_.size());
-        arenas_.push_back(Arena{node, std::move(scheduler)});
+        arenas_.push_back(Arena{node, std::move(scheduler), std::move(observer)});
       }
 
       fmt::print("[uni20] TbbNumaScheduler: initialized {} NUMA nodes\n", arenas_.size());
+    }
+
+    ~TbbNumaScheduler() noexcept override
+    {
+      // Keep all observers active while submitted tasks can still start nested batches.
+      for (auto& arena : arenas_)
+        arena.scheduler->wait_for_submitted_tasks();
     }
 
     using IAsyncScheduler::schedule;
@@ -116,8 +126,12 @@ class TbbNumaScheduler final : public IAsyncScheduler {
     void execute_batch_impl(LightweightTaskBatch const& batch) override
     {
       CHECK(!arenas_.empty(), "TbbNumaScheduler must retain at least one arena");
-      arenas_[this->index_for_node(this->select_next_numa_node())].scheduler->execute_batch(
-          batch.size(), [&batch](std::size_t index) { batch(index); }, batch.isolation());
+      // Switching arenas while holding a slot can exhaust every arena on the
+      // way back around. Re-entering the same arena reuses the caller's slot.
+      auto const& stack = participants_.local();
+      auto const index = stack.empty() ? this->index_for_node(this->select_next_numa_node()) : stack.back();
+      arenas_[index].scheduler->execute_batch(
+          batch.size(), [&batch](std::size_t item) { batch(item); }, batch.isolation());
     }
 
     bool accepts_route(TaskRoute route) const noexcept override
@@ -142,10 +156,34 @@ class TbbNumaScheduler final : public IAsyncScheduler {
       }
     }
 
+    // Observe arena participation, including workers that steal batch items
+    // and threads running coroutine activations. A stack per router restores
+    // the enclosing arena after entering another child (e.g. in run_all).
+    using Participants = oneapi::tbb::enumerable_thread_specific<std::vector<std::size_t>>;
+
+    class ArenaObserver final : public oneapi::tbb::task_scheduler_observer {
+      public:
+        ArenaObserver(oneapi::tbb::task_arena& arena, std::size_t index, Participants& participants)
+            : oneapi::tbb::task_scheduler_observer(arena), index_(index), participants_(participants)
+        {
+          this->observe(true);
+        }
+
+        ~ArenaObserver() override { this->observe(false); }
+
+      private:
+        void on_scheduler_entry(bool) noexcept override { participants_.local().push_back(index_); }
+        void on_scheduler_exit(bool) noexcept override { participants_.local().pop_back(); }
+
+        std::size_t index_;
+        Participants& participants_;
+    };
+
     struct Arena
     {
         int numa_node;
         std::unique_ptr<TbbScheduler> scheduler;
+        std::unique_ptr<ArenaObserver> observer;
     };
 
     [[nodiscard]] std::size_t index_for_node(int numa_node) const noexcept
@@ -193,6 +231,7 @@ class TbbNumaScheduler final : public IAsyncScheduler {
     }
 
     std::vector<int> numa_nodes_;
+    Participants participants_;
     std::vector<Arena> arenas_;
     std::unordered_map<int, std::size_t> node_to_index_;
     std::vector<std::size_t> scheduled_counts_;

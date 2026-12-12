@@ -148,8 +148,11 @@ budget as enqueued coroutine activations. An optional
 `TbbSchedulerBatchOptions::maximum_concurrency` cap uses that many dynamic
 runners over the batch index space, independently
 of the arena's coroutine-task concurrency. `TbbNumaScheduler` selects one
-managed arena for the batch; placement-aware partitioning across NUMA nodes
-remains a later policy.
+managed arena for the whole batch. Calls from outside its arenas use
+round-robin placement. A coroutine or batch item already running in one of
+its arenas reuses that arena for synchronous batches, including isolated
+library batches. Switching nodes while retaining the caller's slot could
+otherwise leave a nested batch waiting for a slot held by its own callers.
 
 A batch item may call ordinary scheduler APIs. In particular, scheduling work
 and then using `get_wait()` is supported by both the recursive DebugScheduler
