@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <ios>
 #include <numeric>
 #include <semaphore>
 #include <stdexcept>
@@ -115,7 +116,7 @@ TEST(DebugSchedulerTest, CallerBatchWarnsOnceThatNoSchedulerIsInstalled)
 
   execute_batch(1, ignore); // one item: nothing to run in parallel
   EXPECT_TRUE(warnings.empty());
-  execute_batch(3, ignore);
+  execute_batch(2, ignore);
   ASSERT_EQ(warnings.size(), 1U);
   EXPECT_NE(warnings[0].find("no scheduler is installed"), std::string::npos);
   execute_batch(3, ignore); // once per process
@@ -126,6 +127,19 @@ TEST(DebugSchedulerTest, CallerBatchWarnsOnceThatNoSchedulerIsInstalled)
   ScopedScheduler installed(&scheduler); // an installed scheduler, even a serial one, does not warn
   execute_batch(3, ignore);
   EXPECT_EQ(warnings.size(), 1U);
+}
+
+TEST(DebugSchedulerTest, CallerBatchRunsWhenTheWarningCannotBeWritten)
+{
+  using namespace uni20;
+  using namespace uni20::async;
+  display::scoped_sink failing([](display::event const&) { throw std::ios_base::failure("display output failed"); });
+  ScopedScheduler cleared(nullptr);
+  uni20::async::detail::serial_batch_warned() = false;
+  std::size_t visited = 0;
+  EXPECT_NO_THROW(execute_batch(3, [&](std::size_t) { ++visited; }));
+  EXPECT_EQ(visited, 3U);
+  EXPECT_TRUE(uni20::async::detail::serial_batch_warned());
 }
 
 TEST(DebugSchedulerTest, CallerBatchVisitsEveryIndexWhenTheCallableModifiesItsArgument)

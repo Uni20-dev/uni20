@@ -47,16 +47,18 @@ void default_sink(event const& item)
     throw std::ios_base::failure("display output failed");
 }
 
+// The sink and its mutex are never destroyed, so display stays usable from static destructors that
+// run after main returns, such as a library batch that warns there.
 std::mutex& sink_mutex()
 {
-  static std::mutex mutex;
-  return mutex;
+  static auto* mutex = new std::mutex;
+  return *mutex;
 }
 
 sink& sink_storage()
 {
-  static sink current = default_sink;
-  return current;
+  static auto* current = new sink(default_sink);
+  return *current;
 }
 
 void emit_event(event item)

@@ -351,10 +351,16 @@ inline std::atomic<bool>& serial_batch_warned()
 inline void warn_serial_batch(std::size_t size)
 {
   if (serial_batch_warned().exchange(true, std::memory_order_relaxed)) return;
-  display::warning("uni20: a batch of {} work items ran on one thread because no scheduler is installed. "
-                   "Install a TbbScheduler in main to run library batches in parallel, or a DebugScheduler for "
-                   "deliberately serial runs. This warning is shown once.",
-                   size);
+  // Best effort: the batch must run even if the warning cannot be written.
+  try
+  {
+    display::warning("uni20: a batch of {} work items ran on one thread because no scheduler is installed. "
+                     "Install a TbbScheduler in main to run library batches in parallel, or a DebugScheduler for "
+                     "deliberately serial runs. This warning is shown once.",
+                     size);
+  }
+  catch (...)
+  {}
 }
 } // namespace detail
 
