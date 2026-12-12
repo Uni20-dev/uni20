@@ -255,12 +255,12 @@ gram of size `D^2 x D^2` at the plateau. `--gram-cut=M` chooses how:
 
 | Method | Host | CUDA |
 | --- | --- | --- |
-| `svd` (default) | `truncated_svd` (LAPACK `gesvd`, or MPLAPACK) | `truncated_svd` (reduced cuSOLVER SVD and device prefix copies) |
+| `svd` | `truncated_svd` (LAPACK `gesvd`, or MPLAPACK) | `truncated_svd` (reduced cuSOLVER SVD and device prefix copies) |
 | `cutensornet-gesvd`, `cutensornet-gesvdj`, `cutensornet-gesvdp` | none | cuTensorNet exact SVD driver with the same Uni20 truncation policy and statistics (requires `UNI20_BACKEND_CUTENSORNET`) |
 | `eigh` | `eigh` (LAPACK `syev`, or MPLAPACK) | cuSOLVER `syevd`, then the trailing columns by a GEMM |
 | `rsvd` | Gaussian randomized truncated SVD | Device-resident randomized SVD |
 | `nystrom` | Randomized Nyström PSD eigensolver | Device-resident Nyström eigensolver |
-| `selected-eigh` | `eigh` over an index range (LAPACK `syevr`, or MPLAPACK binary128) | cuSOLVER `syevdx`, then the columns by a GEMM |
+| `selected-eigh` (default) | `eigh` over an index range (LAPACK `syevr`, or MPLAPACK binary128) | cuSOLVER `syevdx`, then the columns by a GEMM |
 | `jacobi-eigh` | none | `eigh_jacobi` (cuSOLVER `syevj`), then the trailing columns by a GEMM |
 | `jacobi-svd` | none | `svd_jacobi` (cuSOLVER `gesvdj`), then the leading columns by a GEMM |
 | `dc-eigh` | `eigh` with `EighDriver::DivideAndConquer` (LAPACK `syevd`) | none: `eigh` on CUDA is already `syevd` |
@@ -268,7 +268,10 @@ gram of size `D^2 x D^2` at the plateau. `--gram-cut=M` chooses how:
 
 `selected-eigh` asks for only the top `D + 1` eigenpairs: `D` to keep and one
 more for the gap at the cut. It covers float, double and binary128; binary80
-and MPFR runs reject it, since their adapters have only the full solver.
+and MPFR runs reject it, since their adapters have only the full solver. It is
+the default for the types it covers, and `svd` is the default for the others.
+The two give the same flow to rounding, and at bond 32 on the host the selected
+cut takes 0.5 s of a 15 s run, where `svd` takes 24 s of 39 s (#411).
 
 The Jacobi methods run only with `--execution=cuda`, and the host benchmark
 leaves them out. The divide-and-conquer methods run only on the host, and cover

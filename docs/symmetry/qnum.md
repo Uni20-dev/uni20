@@ -44,13 +44,32 @@ The relevant headers are:
 
 ## Implemented API
 
+### Namespace
+
+The symmetry vocabulary lives in `uni20::symmetry`: `Symmetry`, `QNum`,
+`QNumList`, the factor types `U1`, `Z`, `ZN` and `Parity`, and the functions
+that build or inspect a charge, such as `make_qnum`, `zn_component` and
+`parity_component`. Functions that take a charge, such as `dual`, `qdim` and
+`to_string`, are found by argument-dependent lookup. The spaces (`BlockSpace`,
+`LocalSpace`, `QNumSpace` and the rest), `BlockTensor`, `Codomain` and `Domain`
+stay in `uni20`.
+
+The short names are convenient in symmetry code, so bring them into scope where
+they are used. Keeping them out of `uni20` means a program that writes
+`using namespace uni20;` does not also get a one-letter `Z`:
+
+```cpp
+using namespace uni20;
+using namespace uni20::symmetry; // Symmetry, QNum, U1, Z, ...
+```
+
+The examples below assume both directives.
+
 ### Symmetry
 
 `Symmetry` is constructed primarily from a string specification:
 
 ```cpp
-using namespace uni20;
-
 auto trivial = Symmetry::trivial();
 Symmetry particle{"N:U(1)"};
 Symmetry full{"N:U(1),Sz:U(1)"};
@@ -333,9 +352,9 @@ shows `Sz=−1½` and either strict ASCII mode shows `Sz=-3/2`.
 
 namespace p = uni20::presentation;
 p::report_builder report;
-auto q = uni20::make_qnum(uni20::Symmetry{"Sz:U(1)"}, {{"Sz", uni20::U1{-1.5}}});
+auto q = uni20::symmetry::make_qnum(uni20::symmetry::Symmetry{"Sz:U(1)"}, {{"Sz", uni20::symmetry::U1{-1.5}}});
 report.table("Sectors").column("Sz", p::table_alignment::right)
-    .row(p::pretty_charge(q, uni20::factor_heading::values));
+    .row(p::pretty_charge(q, uni20::symmetry::factor_heading::values));
 ```
 
 The heading choices are `labels` (default), `types`, and `values`.

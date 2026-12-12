@@ -29,7 +29,7 @@ concept Space = std::copy_constructible<std::remove_cvref_t<T>> && std::equality
 /// \tparam T Candidate symmetry-space type.
 template <class T>
 concept SymmetrySpace = Space<T> && requires(std::remove_cvref_t<T> const& space) {
-  { space.symmetry() } -> std::same_as<Symmetry>;
+  { space.symmetry() } -> std::same_as<symmetry::Symmetry>;
 };
 
 } // namespace uni20

@@ -13,6 +13,7 @@
 namespace
 {
 using namespace uni20;
+using namespace uni20::symmetry;
 
 void PermutedBlockSectors(benchmark::State& state)
 {

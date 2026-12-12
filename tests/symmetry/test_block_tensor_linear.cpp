@@ -16,6 +16,7 @@
 #include <vector>
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 template <class Output, class Input>
 concept CanCopyBlockTensor = requires(Output& output, Input const& input) { uni20::copy(output, input); };

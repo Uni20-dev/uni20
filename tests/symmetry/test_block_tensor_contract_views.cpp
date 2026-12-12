@@ -10,6 +10,7 @@
 namespace
 {
 using namespace uni20;
+using namespace uni20::symmetry;
 
 template <class Tensor> void fill_blocks(Tensor& tensor, double next)
 {

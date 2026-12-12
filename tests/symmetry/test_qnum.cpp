@@ -15,6 +15,7 @@
 #include <vector>
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 TEST(SymmetryTest, ParseCanonicalizesSpacing)
 {

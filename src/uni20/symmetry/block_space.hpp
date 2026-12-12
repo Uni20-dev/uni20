@@ -40,7 +40,7 @@ class BlockSpace {
     /// \brief Construct an empty block space tied to one symmetry.
     /// \param sym Symmetry carried by every block.
     /// \param label Semantic leg label.
-    explicit BlockSpace(Symmetry sym, std::string label = {}) : sym_(sym), label_(std::move(label))
+    explicit BlockSpace(symmetry::Symmetry sym, std::string label = {}) : sym_(sym), label_(std::move(label))
     {
       this->verify_symmetry();
     }
@@ -49,7 +49,7 @@ class BlockSpace {
     /// \param sym Symmetry carried by every block.
     /// \param sectors Initial block list.
     /// \param label Semantic leg label.
-    BlockSpace(Symmetry sym, std::initializer_list<BlockSector> sectors, std::string label = {})
+    BlockSpace(symmetry::Symmetry sym, std::initializer_list<BlockSector> sectors, std::string label = {})
         : BlockSpace(sym, std::move(label))
     {
       this->append_sectors(sectors);
@@ -63,7 +63,7 @@ class BlockSpace {
     /// \param label Semantic leg label.
     template <std::ranges::input_range Sectors>
       requires std::constructible_from<BlockSector, std::ranges::range_reference_t<Sectors>>
-    BlockSpace(Symmetry sym, Sectors&& sectors, std::string label = {}) : BlockSpace(sym, std::move(label))
+    BlockSpace(symmetry::Symmetry sym, Sectors&& sectors, std::string label = {}) : BlockSpace(sym, std::move(label))
     {
       this->append_sectors(std::forward<Sectors>(sectors));
       this->canonicalize_sectors();
@@ -71,7 +71,7 @@ class BlockSpace {
 
     /// \brief Return the symmetry shared by all blocks.
     /// \return Block-space symmetry.
-    auto symmetry() const -> Symmetry { return sym_; }
+    auto symmetry() const -> symmetry::Symmetry { return sym_; }
 
     /// \brief Return the number of stored blocks.
     /// \return Block count.
@@ -92,7 +92,7 @@ class BlockSpace {
     /// \brief Return whether a block with the given quantum number exists.
     /// \param q Quantum number to search for.
     /// \return `true` if a matching block exists.
-    auto contains(QNum q) const -> bool
+    auto contains(symmetry::QNum q) const -> bool
     {
       this->verify_symmetry(q);
       return std::find_if(sectors_.begin(), sectors_.end(), [&](BlockSector const& sector) { return sector.q == q; }) !=
@@ -141,7 +141,7 @@ class BlockSpace {
 
     /// \brief Throw if a quantum number does not match the block-space symmetry.
     /// \param q Quantum number to validate.
-    void verify_symmetry(QNum const& q) const
+    void verify_symmetry(symmetry::QNum const& q) const
     {
       if (!q.valid() || q.symmetry() != sym_)
       {
@@ -188,7 +188,7 @@ class BlockSpace {
       }
     }
 
-    Symmetry sym_;
+    symmetry::Symmetry sym_;
     std::vector<BlockSector> sectors_;
     std::string label_;
 };
@@ -199,7 +199,7 @@ static_assert(SymmetrySpace<BlockSpace>);
 struct QNumListRegularization
 {
     /// \brief Original sparse space.
-    QNumList original;
+    symmetry::QNumList original;
 
     /// \brief Coalesced block space with one block per quantum number.
     BlockSpace regular;
@@ -269,17 +269,20 @@ namespace detail
 /// \param lhs Left quantum number.
 /// \param rhs Right quantum number.
 /// \return `true` if `lhs` sorts before `rhs`.
-inline auto qnum_code_less(QNum const& lhs, QNum const& rhs) -> bool { return lhs.raw_code() < rhs.raw_code(); }
+inline auto qnum_code_less(symmetry::QNum const& lhs, symmetry::QNum const& rhs) -> bool
+{
+  return lhs.raw_code() < rhs.raw_code();
+}
 
 /// \brief Return the canonical unique quantum numbers appearing in a container.
 /// \tparam Range Range whose value type is `QNum`.
 /// \param range Range of quantum numbers.
 /// \return Sorted unique quantum numbers in canonical packed order.
-template <typename Range> inline auto unique_qnums(Range const& range) -> std::vector<QNum>
+template <typename Range> inline auto unique_qnums(Range const& range) -> std::vector<symmetry::QNum>
 {
-  std::unordered_set<QNum> seen;
-  std::vector<QNum> qnums;
-  for (QNum const& q : range)
+  std::unordered_set<symmetry::QNum> seen;
+  std::vector<symmetry::QNum> qnums;
+  for (symmetry::QNum const& q : range)
   {
     if (seen.insert(q).second)
     {
@@ -295,37 +298,37 @@ template <typename Range> inline auto unique_qnums(Range const& range) -> std::v
 /// \brief Regularize a sparse `QNumList` into one block per quantum number.
 /// \param list Sparse-space quantum-number list.
 /// \return Regularization result with per-entry block indices and offsets.
-inline auto regularize(QNumList const& list) -> QNumListRegularization
+inline auto regularize(symmetry::QNumList const& list) -> QNumListRegularization
 {
   auto const qnums = detail::unique_qnums(list);
 
-  std::unordered_map<QNum, std::size_t> count_by_q;
-  for (QNum const& q : list)
+  std::unordered_map<symmetry::QNum, std::size_t> count_by_q;
+  for (symmetry::QNum const& q : list)
   {
     count_by_q[q] += 1;
   }
 
   std::vector<BlockSector> sectors;
   sectors.reserve(qnums.size());
-  for (QNum const& q : qnums)
+  for (symmetry::QNum const& q : qnums)
   {
     sectors.push_back({q, count_by_q[q]});
   }
   BlockSpace regular(list.symmetry(), sectors);
 
-  std::unordered_map<QNum, std::size_t> index_by_q;
+  std::unordered_map<symmetry::QNum, std::size_t> index_by_q;
   for (std::size_t index = 0; index < regular.size(); ++index)
   {
     index_by_q.emplace(regular[index].q, index);
   }
 
-  std::unordered_map<QNum, std::size_t> offset_by_q;
+  std::unordered_map<symmetry::QNum, std::size_t> offset_by_q;
   std::vector<std::size_t> block_index;
   std::vector<std::size_t> block_offset;
   block_index.reserve(list.size());
   block_offset.reserve(list.size());
 
-  for (QNum const& q : list)
+  for (symmetry::QNum const& q : list)
   {
     block_index.push_back(index_by_q.at(q));
     block_offset.push_back(offset_by_q[q]);
@@ -342,33 +345,33 @@ inline auto regularize(LocalSpace const& space) -> LocalSpaceRegularization
 {
   auto const qnums = detail::unique_qnums(space);
 
-  std::unordered_map<QNum, std::size_t> count_by_q;
-  for (QNum const& q : space)
+  std::unordered_map<symmetry::QNum, std::size_t> count_by_q;
+  for (symmetry::QNum const& q : space)
   {
     count_by_q[q] += 1;
   }
 
   std::vector<BlockSector> sectors;
   sectors.reserve(qnums.size());
-  for (QNum const& q : qnums)
+  for (symmetry::QNum const& q : qnums)
   {
     sectors.push_back({q, count_by_q[q]});
   }
   BlockSpace regular(space.symmetry(), sectors, space.label());
 
-  std::unordered_map<QNum, std::size_t> index_by_q;
+  std::unordered_map<symmetry::QNum, std::size_t> index_by_q;
   for (std::size_t index = 0; index < regular.size(); ++index)
   {
     index_by_q.emplace(regular[index].q, index);
   }
 
-  std::unordered_map<QNum, std::size_t> offset_by_q;
+  std::unordered_map<symmetry::QNum, std::size_t> offset_by_q;
   std::vector<std::size_t> block_index;
   std::vector<std::size_t> block_offset;
   block_index.reserve(space.size());
   block_offset.reserve(space.size());
 
-  for (QNum const& q : space)
+  for (symmetry::QNum const& q : space)
   {
     block_index.push_back(index_by_q.at(q));
     block_offset.push_back(offset_by_q[q]);
@@ -383,7 +386,7 @@ inline auto regularize(LocalSpace const& space) -> LocalSpaceRegularization
 /// \return Canonical space and one destination range for every original block.
 inline auto regularize(IrregularSpace const& space) -> IrregularSpaceRegularization
 {
-  std::vector<QNum> original_qnums;
+  std::vector<symmetry::QNum> original_qnums;
   original_qnums.reserve(space.size());
   for (BlockSector const& sector : space)
   {
@@ -391,7 +394,7 @@ inline auto regularize(IrregularSpace const& space) -> IrregularSpaceRegularizat
   }
   auto const qnums = detail::unique_qnums(original_qnums);
 
-  std::unordered_map<QNum, std::size_t> dim_by_q;
+  std::unordered_map<symmetry::QNum, std::size_t> dim_by_q;
   for (BlockSector const& sector : space)
   {
     dim_by_q[sector.q] += sector.dim;
@@ -399,19 +402,19 @@ inline auto regularize(IrregularSpace const& space) -> IrregularSpaceRegularizat
 
   std::vector<BlockSector> sectors;
   sectors.reserve(qnums.size());
-  for (QNum const& q : qnums)
+  for (symmetry::QNum const& q : qnums)
   {
     sectors.push_back({q, dim_by_q[q]});
   }
   BlockSpace regular(space.symmetry(), sectors, space.label());
 
-  std::unordered_map<QNum, std::size_t> index_by_q;
+  std::unordered_map<symmetry::QNum, std::size_t> index_by_q;
   for (std::size_t index = 0; index < regular.size(); ++index)
   {
     index_by_q.emplace(regular[index].q, index);
   }
 
-  std::unordered_map<QNum, std::size_t> offset_by_q;
+  std::unordered_map<symmetry::QNum, std::size_t> offset_by_q;
   std::vector<BlockRangeMapping> block_mapping;
   block_mapping.reserve(space.size());
   for (BlockSector const& sector : space)
@@ -427,7 +430,7 @@ inline auto regularize(IrregularSpace const& space) -> IrregularSpaceRegularizat
 /// \brief Return the coalesced block-space representation of a sparse `QNumList`.
 /// \param list Sparse-space quantum-number list.
 /// \return Regularized block space.
-inline auto to_block_space(QNumList const& list) -> BlockSpace { return regularize(list).regular; }
+inline auto to_block_space(symmetry::QNumList const& list) -> BlockSpace { return regularize(list).regular; }
 
 /// \brief Return the coalesced block-space representation of a `LocalSpace`.
 /// \param space Ordered local space.

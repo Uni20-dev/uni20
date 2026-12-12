@@ -46,7 +46,8 @@ static_assert(uni20::MutableBlockTensorView<cuda_matrix_blocks>);
 static_assert(!uni20::ImmediateBlockTensorView<cuda_matrix_blocks>);
 
 template <class Storage>
-auto make_matrix_blocks(uni20::Symmetry const& symmetry, uni20::BlockSpace const& space) -> matrix_blocks<Storage>
+auto make_matrix_blocks(uni20::symmetry::Symmetry const& symmetry,
+                        uni20::BlockSpace const& space) -> matrix_blocks<Storage>
 {
   return matrix_blocks<Storage>(symmetry, codomain_type{space}, domain_type{space});
 }
@@ -106,9 +107,9 @@ TEST_F(CudaRabcContractionTest, PreparedRightFirstContractionStaysInCudaStorage)
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   uni20::cuda::ScopedDevice scoped_device(0);
 
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", uni20::U1{1}}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", uni20::symmetry::U1{1}}});
   uni20::BlockSpace const space(symmetry, {{q0, 2}, {q1, 2}}, "matrix-space");
 
   auto host_a = make_matrix_blocks<host_storage>(symmetry, space);
@@ -189,8 +190,8 @@ TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsO
       uni20::tensor_network::MpoEnvironment<double, uni20::BlockSpace, uni20::Dual<uni20::LocalSpace>,
                                             uni20::BlockSpace, uni20::PackedCompleteBlockStorage<>>;
 
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
   uni20::BlockSpace const left_bond(symmetry, {{q0, 2}}, "left-bond");
   uni20::BlockSpace const right_bond(symmetry, {{q0, 2}}, "right-bond");
   uni20::LocalSpace const left_physical(symmetry, {q0}, "left-physical");
@@ -271,8 +272,8 @@ TEST_F(CudaRabcContractionTest, WideBlockSvdRetainsFactorsOnCudaAndReconstructsT
   using host_matrix = uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>, uni20::Domain<uni20::BlockSpace>,
                                          uni20::PackedCompleteBlockStorage<>>;
 
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
   uni20::BlockSpace const domain_space(symmetry, {{q0, 3}}, "domain");
   uni20::BlockSpace const codomain_space(symmetry, {{q0, 2}}, "codomain");
   host_matrix host(symmetry, uni20::Codomain{codomain_space}, uni20::Domain{domain_space});
@@ -329,9 +330,9 @@ TEST_F(CudaRabcContractionTest, EmptyMappedBlockSvdRetainsCudaAllocationContext)
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   uni20::cuda::ScopedDevice scoped_device(0);
 
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const domain_space(symmetry, {{q0, 1}}, "domain");
   uni20::BlockSpace const codomain_space(symmetry, {{q1, 1}}, "codomain");
   cuda_matrix_blocks empty(symmetry, codomain_type{codomain_space}, domain_type{domain_space},
@@ -355,8 +356,8 @@ TEST_F(CudaRabcContractionTest, DefaultContractionPreservesCudaAllocationContext
 
   using complete_storage = uni20::PackedCompleteBlockStorage<uni20::CudaStorage>;
   using matrix_type = matrix_blocks<complete_storage>;
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
   uni20::BlockSpace const space(symmetry, {{q0, 1}}, "space");
   auto& context = runtime.device_resources(operand_device);
   matrix_type left(symmetry, codomain_type{space}, domain_type{space}, context);
@@ -394,9 +395,9 @@ TEST_F(CudaRabcContractionTest, SparseMaterializationPreservesCudaAllocationCont
 
   using sparse_storage = uni20::ParallelPackedSparseBlockStorage<uni20::CudaStorage>;
   using sparse_matrix = matrix_blocks<sparse_storage>;
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const space(symmetry, {{q0, 1}, {q1, 1}}, "space");
   auto& context = runtime.device_resources(operand_device);
   sparse_matrix input(symmetry, codomain_type{space}, domain_type{space}, {key_type{{0, 0}}}, context);
@@ -429,10 +430,10 @@ TEST_F(CudaRabcContractionTest, TwoSiteDmrgStepKeepsStateAndEnvironmentsOnCuda)
   using dmrg_center_storage = uni20::ParallelPackedCompleteBlockStorage<uni20::CudaStorage>;
   using environment_storage = uni20::ParallelPackedSparseBlockStorage<uni20::CudaStorage>;
 
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
-  auto const qminus1 = uni20::make_qnum(symmetry, {{"N", -1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
+  auto const qminus1 = uni20::symmetry::make_qnum(symmetry, {{"N", -1}});
   uni20::BlockSpace const left_bond(symmetry, {{q0, 1}}, "left-boundary");
   uni20::BlockSpace const middle_bond(symmetry, {{q0, 1}, {q1, 1}}, "middle-bond");
   uni20::BlockSpace const right_bond(symmetry, {{q1, 1}}, "right-boundary");
@@ -518,8 +519,8 @@ TEST_F(CudaRabcContractionTest, DirectionalDmrgSweepsKeepMpsAndEnvironmentBlocks
   using site_key = typename host_site_type::key_type;
   using mpo_key = typename mpo_site_type::key_type;
 
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
   uni20::LocalSpace const physical(symmetry, {q0}, "physical");
   std::array bonds{uni20::BlockSpace(symmetry, {{q0, 1}}, "b0"), uni20::BlockSpace(symmetry, {{q0, 1}}, "b1"),
                    uni20::BlockSpace(symmetry, {{q0, 1}}, "b2"), uni20::BlockSpace(symmetry, {{q0, 1}}, "b3")};

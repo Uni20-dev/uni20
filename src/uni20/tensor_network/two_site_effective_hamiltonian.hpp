@@ -362,7 +362,7 @@ class TwoSiteEffectiveHamiltonian {
       }
     }
 
-    Symmetry symmetry_;
+    symmetry::Symmetry symmetry_;
     domain_type domain_;
     codomain_type codomain_;
     std::vector<key_type> stored_keys_;

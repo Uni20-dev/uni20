@@ -43,9 +43,9 @@ static_assert(!CanMaterializeTwoSiteMpsSplit<uni20::PackedDiagonalBlockStorage<>
 
 struct SplitSpaces
 {
-    uni20::Symmetry symmetry{"N:U(1)"};
-    uni20::QNum q0 = uni20::QNum::identity(symmetry);
-    uni20::QNum q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+    uni20::symmetry::Symmetry symmetry{"N:U(1)"};
+    uni20::symmetry::QNum q0 = uni20::symmetry::QNum::identity(symmetry);
+    uni20::symmetry::QNum q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
     uni20::BlockSpace left{symmetry, {{q0, 1}}, "left-boundary"};
     uni20::BlockSpace initial_middle{symmetry, {{q0, 1}}, "initial-middle"};
     uni20::BlockSpace right{symmetry, {{q1, 1}}, "right-boundary"};
@@ -216,8 +216,8 @@ TEST(TwoSiteMpsSplitTest, AbsorbsRealSingularValuesIntoComplexSites)
                                                              uni20::LocalSpace, uni20::BlockSpace>;
   using ComplexSite =
       uni20::tensor_network::MpsSite<value_type, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace>;
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
   uni20::BlockSpace const left(symmetry, {{q0, 1}}, "left");
   uni20::BlockSpace const right(symmetry, {{q0, 1}}, "right");
   uni20::LocalSpace const first_physical(symmetry, {q0}, "first-physical");

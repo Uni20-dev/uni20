@@ -17,6 +17,7 @@ namespace
 {
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 static_assert(!std::is_constructible_v<BlockSvdSelection<double>, std::vector<BlockSvdStateId>,
                                        linalg::SvdTruncationInfo<double>>);
