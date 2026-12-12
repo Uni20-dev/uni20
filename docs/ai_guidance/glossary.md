@@ -44,11 +44,19 @@ pointer-shaped data handle alone does not permit bypassing those semantics.
 
 ### Clean decline
 
-A backend's refusal before execution effects. Inputs and fixed/update outputs
-remain unchanged. An operation may authorize provisional preparation of a
-replaceable output for reuse or replacement by later backends. Once a backend
-writes result elements, submits work, or commits a completed result, failure is
-an operation error and must not trigger fallback.
+A backend's refusal that leaves a later backend able to run the operation, if
+it could have run it before. The inputs and the values that the operation reads
+are unchanged, and no result is committed. Once a backend commits to the
+operation or publishes a result, failure is an operation error and must not
+trigger fallback.
+
+### Output preparation
+
+What an operation or a backend does to an output before a result is written:
+its shape, its storage and, for runtime-precision scalars, its precision. It is
+allowed before a decline, because a later kernel can still run, and it is not
+undone when the call is then rejected. It is not a violation of a clean
+decline. See the [output contract](../tensor/operations.md#output-contract).
 
 ### Symmetry metadata
 

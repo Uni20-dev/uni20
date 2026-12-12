@@ -381,16 +381,17 @@ void dispatch_backend_list(backend_list<Backends...> const& backends, Op const& 
 } // namespace detail
 
 /// \brief Normalize a selector and try each eligible backend until one performs the operation.
-/// \details A backend returning a decline result must preserve every input and
-///          every fixed or update output, and must produce no externally
-///          visible result. An operation that declares an output replaceable
-///          may permit provisional output preparation before a decline; later
-///          backends receive and may reuse or replace that prepared output.
+/// \details A backend returning a decline result must leave a later backend able
+///          to run the operation, if it could have run it before: every input
+///          and every value that the operation reads is unchanged, and no
+///          result is committed. It may otherwise prepare an output before it
+///          declines; later backends receive and may reuse or replace that
+///          prepared output.
 ///          Fixed tensor operands are normalized mdspec descriptors;
 ///          selected backends perform execution-domain acquisition and mdspan
 ///          lowering.
-/// \post On `false`, inputs and fixed outputs are preserved; replaceable outputs
-///       remain valid but may contain provisional backend preparation.
+/// \post On `false`, inputs and values that the operation reads are unchanged;
+///       outputs remain valid but may contain provisional backend preparation.
 template <class BackendSelector, class Op, class... Args>
   requires detail::KernelDispatchTypesAccepted<detail::normalized_backend_selector_t<BackendSelector>, Op, Args...>
 bool try_dispatch_kernel(BackendSelector&& selector, Op op, Args&&... args)
@@ -418,8 +419,8 @@ bool try_dispatch_kernel(BackendSelector&& selector, Op op, Args&&... args)
 }
 
 /// \brief Normalize a selector and dispatch or report that every eligible backend declined.
-/// \details Each runtime decline has the same input-preservation and
-///          replaceable-output preparation contract as `try_dispatch_kernel`.
+/// \details Each runtime decline follows the same rule as for
+///          `try_dispatch_kernel`: a later backend can still run the operation.
 ///          Tensor operands remain tensor views until a selected backend lowers
 ///          them.
 template <class BackendSelector, class Op, class... Args>

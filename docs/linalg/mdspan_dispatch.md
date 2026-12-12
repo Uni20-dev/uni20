@@ -109,12 +109,12 @@ The final layering should look like this:
    - Retains tensor or shared-storage objects only for operation-declared
      replaceable outputs.
 3. **Backend lowering**
-   - May provisionally prepare an operation-declared replaceable output with
-     `prepare_output(...)`; a later backend may reuse or replace it after a
-     decline.
-   - Completes all clean-decline checks before writing result elements or
-     submitting work. An operation-declared replaceable output may be
-     provisionally prepared earlier.
+   - May prepare an output, for example a replaceable output with
+     `prepare_output(...)`, and still decline; a later backend may reuse or
+     replace it.
+   - Declines only while a later backend can still run the operation: before
+     changing an input or a value the operation reads, and before committing a
+     result.
    - Interprets or acquires normalized descriptors in the backend's execution
      domain.
    - Produces resolved mdspan-like views or provider descriptors.
@@ -733,9 +733,10 @@ Minimal tests:
 ## Error Semantics
 
 Low-level `try_kernel(...)` functions return a specific non-success
-`KernelAttempt` for clean runtime decline before execution effects. Provisional
-preparation of an operation-declared replaceable output is permitted; input,
-fixed-output, and update-output mutation is not. Once a LAPACK routine has been
+`KernelAttempt` for a clean runtime decline, which leaves a later backend able to
+run the operation: inputs and the values the operation reads are unchanged.
+Preparing an output is permitted; see the
+[output contract](../tensor/operations.md#output-contract). Once a LAPACK routine has been
 called, a terminal positive `INFO` raises a structured
 `LapackError`; dispatch must not continue because update operands may already
 have been overwritten. A negative `INFO` is an unconditional invariant failure:

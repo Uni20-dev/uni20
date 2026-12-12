@@ -143,30 +143,31 @@ unsupported stride pattern or a temporarily unavailable optional provider.
 ordinary error channels are reserved for terminal failures.
 
 This distinction matters because fallback is only correct before execution has
-started. A returned decline therefore guarantees that inputs and fixed or update
-outputs are unchanged and no work or completed result was committed. An operation may
-explicitly permit provisional construction, resizing, or replacement of a replaceable
-output; later candidates receive that prepared output.
+started. A returned decline therefore guarantees that a later candidate can still run
+the operation: the inputs and the values that the operation reads are unchanged, and
+no completed result was committed. A backend may otherwise prepare an output before
+it declines, for example by constructing, resizing or replacing it; later candidates
+receive that prepared output.
 
 ## Why clean decline is a hard invariant
 
-A fallback walk presents the same logical operation to later candidates. Inputs and
-existing values that participate in the operation must therefore remain untouched.
-Storage and shape of an overwrite-only replaceable output are not participating values
-and may be provisionally prepared for the next candidate.
+A fallback walk presents the same logical operation to later candidates, so a decline
+must leave a later candidate able to run it, if it could have run it before. Inputs and
+the values that the operation reads must therefore remain untouched. An output that is
+only overwritten may be prepared for the next candidate, in shape, storage or precision.
 
 The forbidden sequence is:
 
 ```text
-backend A mutates an input, participating output value, or submits work
+backend A mutates an input or a value the operation reads, or commits a result
 backend A reports decline
-backend B receives the partially executed operation
+backend B receives an operation it can no longer run correctly
 ```
 
-Once result elements or participating values are mutated, work is submitted, or a
-completed result is committed, backend A owns the operation. Any later failure is
-terminal. Preparing only the shape or storage of an operation-declared replaceable
-output does not commit its result.
+Once an input or a value the operation reads is mutated, or a completed result is
+committed, backend A owns the operation. Any later failure is terminal. Preparing an
+output does not commit its result. See the
+[output contract](../tensor/operations.md#output-contract).
 
 This rule applies equally to host providers, device providers, and future communication
 layers.

@@ -234,15 +234,15 @@ resizing may invalidate its handle.
 
 `prepare_output` may invalidate storage and resolved views. For an operation
 whose contract declares the output replaceable, a backend may prepare it before
-completing all acceptance checks. If that backend declines without writing
-result elements or submitting work, a later backend receives the prepared
-output and may reuse or replace it. If every backend declines, the output
+completing all acceptance checks. If that backend then declines, a later
+backend receives the prepared output and may reuse or replace it. If every backend declines, the output
 remains valid but its shape, allocation, placement, and values may reflect
 provisional preparation.
 
-Inputs and fixed or update outputs remain unchanged on decline. Once a backend
-writes result elements, submits work, or enters a provider operation, later
-failure is terminal and must not trigger fallback.
+What a backend may leave behind when it declines is the
+[output contract](#output-contract): a later backend must still be able to run.
+Once a backend commits to the operation, later failure is terminal and must not
+trigger fallback.
 
 ### Move and Storage Reuse
 
@@ -323,6 +323,32 @@ operand. If reverse propagation needs that value after mutation, the AD layer
 must save or reconstruct it explicitly rather than relying on an input/output
 alias hidden inside the kernel call.
 
+### Output Contract
+
+A kernel may modify an output and then decline. The rule is that a later kernel
+can still run, if it could have run before the output was modified.
+
+That is all that a declined or rejected call has to leave behind. It holds for
+a backend that declines, and for what the operation itself does before it tries
+any backend.
+
+- **What a later kernel reads must still be there.** The inputs, and the old
+  values of an output that the operation updates, are part of the operation.
+- **What a later kernel overwrites may change.** An output may be given the
+  shape, storage and precision that the result needs, and an output that is
+  only overwritten may lose its old values. See [output shape](#output-shape)
+  and [tensor precision](mpreal.md#operations).
+- **Nothing is undone.** If every kernel declines, the output stays as it was
+  last left.
+- **Validating first is a courtesy.** An operation checks what is cheap before
+  it modifies anything, but no implementation is required to. A check that an
+  operation documents, such as rejecting a precision that a fixed scalar type
+  cannot have, still holds.
+
+A kernel that has committed or published a result can no longer decline. A
+failure after that point is terminal; see the
+[fallback contract](../architecture/kernel_dispatch.md#fallback-contract).
+
 ### Backend Selection
 
 Default backend selection comes from storage policy and operation type. An
@@ -376,7 +402,7 @@ contracts described later in this guide.
 | `inner_product_host(lhs, rhs)` | Same inner product returning a C++ scalar. | CPU path writes the host result directly without allocating a scalar tensor. CUDA operands use cuBLAS when contiguous in one order, otherwise a deterministic reference reduction over any positive-strided layouts. | Returns `Async<Element>`. CUDA submission requires a CUDA-aware scheduler for the input device. |
 | `norm(input)` | Stable Euclidean full reduction returning a real `ScalarTensor`. | Uses scaled sum-of-squares in the CPU reference backend. | Implemented; returns an Async real scalar Tensor or writes an explicit async scalar output. |
 | `norm_host(input)` | Same Euclidean norm returning a real C++ scalar. | CPU path writes the host result directly. CUDA operands use cuBLAS when contiguous, otherwise a deterministic, overflow-safe reference reduction. | Returns `Async<Real>`. CUDA submission requires a CUDA-aware scheduler for the input device. |
-| `require_output`, `prepare_output` | Output-policy helpers for operation authors. | Validate only, or construct/resize/replace when the output type permits it. | Replaceable-output preparation may be provisional across backend decline; fixed and update outputs remain unchanged. |
+| `require_output`, `prepare_output` | Output-policy helpers for operation authors. | Validate only, or construct/resize/replace when the output type permits it. | Preparation may remain after a backend declines; see the [output contract](#output-contract). |
 
 With cuTENSOR enabled, tensor-valued CUDA sums allocate on the input device.
 They accumulate in the input's real precision. The CUDA `sum_host` path uses
@@ -792,8 +818,8 @@ both output epochs consistently.
 
 ### Failures
 
-An early backend decline is not a failure and must have no externally visible
-side effects. Once a synchronous operation fails to produce its result, the
+An early backend decline is not a failure. What it may leave behind is the
+[output contract](#output-contract). Once a synchronous operation fails to produce its result, the
 async task fails rather than trying another backend.
 
 Unhandled coroutine exceptions propagate to every output `WriteBuffer` passed

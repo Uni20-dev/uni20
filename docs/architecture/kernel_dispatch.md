@@ -15,11 +15,12 @@ Kernel dispatch walks an ordered backend selector for an operation tag.
 `kernel_accepts_types` classifies each backend as `no`, `maybe`, or `yes` from the
 argument types. A `no` candidate is not instantiated, a `maybe` candidate may cleanly
 decline at runtime, and a `yes` candidate must succeed. `try_kernel` performs the
-runtime attempt. Every non-success result must preserve inputs and fixed or update
-outputs and must occur before work submission, result writes, or any other externally
-visible execution effect. An operation-declared replaceable output is the narrow
-exception: a backend may provisionally construct, resize, or replace it before
-declining, and a later backend may reuse or replace that prepared output.
+runtime attempt. A non-success result is a decline. After a decline a later
+candidate must still be able to run the operation, if it could have run it before:
+the inputs and the values that the operation reads are unchanged, and no result has
+been committed. A backend may otherwise modify an output before it declines, for
+example to construct, resize or replace it, and a later backend may reuse or replace
+what it prepared.
 `dispatch_kernel` reports exhaustion, while `try_dispatch_kernel` returns whether any
 candidate accepted the operation. `co_dispatch_kernel` follows the same ordered walk
 and may use `try_make_kernel_task` when a backend needs to suspend for resource admission.
@@ -31,8 +32,8 @@ Kernel dispatch answers one question:
 > Which implementation in an ordered backend selector can perform this operation on
 > these tensor-view operand types and values?
 
-Except for operation-authorized provisional preparation of a replaceable output, it
-does not:
+Apart from preparing an output, which the
+[output contract](../tensor/operations.md#output-contract) allows, it does not:
 
 - choose tensor shapes or allocate outputs;
 - transfer values between storage domains;
@@ -124,7 +125,8 @@ by an opaque backend scalar handle. A backend may lower both operations to one
 provider GEMM implementation after applying their different output contracts.
 Because `assign_product_op` declares its output replaceable, a candidate may prepare
 that output before its final layout or transform check. A decline may therefore leave
-the output prepared for the next candidate, but may not write result elements.
+the output prepared for the next candidate; see the
+[output contract](../tensor/operations.md#output-contract).
 
 ### Backend
 
@@ -378,19 +380,17 @@ configuration alone does not establish either reason. For example, a BLAS matrix
 copy can qualify for copy and fail the bit-exact transpose probe. A batched BLAS
 operation that completes through its prepared GEMM loop returns `success`.
 
-Every value other than `success` is a clean decline. A decline must preserve inputs
-and fixed or update outputs, submit no work, and publish no result. When the operation
-declares an output replaceable, its contract may permit provisional construction,
-resizing, or replacement before a decline. Later candidates receive that prepared
-output and may reuse or replace it.
+Every value other than `success` is a clean decline. The requirement on a
+decline is that a later candidate can still run the operation, if it could have
+run it before. So a decline leaves the inputs and the values that the operation
+reads unchanged, and it publishes no result. A backend may otherwise modify an
+output before it declines, for example by constructing, resizing or replacing
+it, and later candidates receive that output and may reuse or replace it.
 
-An operation on runtime-precision scalars prepares its outputs before the walk.
-An owning output takes the operation precision first, as described under
-[tensor precision](../tensor/mpreal.md#operations). That is an effect of the
-operation, not of a backend. It is allowed as long as it does not sabotage a
-later kernel, and it is not undone when the call is then rejected. An output
-already at the operation precision is not changed by the preparation, and
-neither is any output of a fixed scalar type.
+The Tensor operation may prepare an output in the same way before the walk: its
+shape, its storage and, for runtime-precision scalars, its precision. None of
+this is undone when the call is then rejected. See the
+[output contract](../tensor/operations.md#output-contract).
 
 Terminal failures are not represented by `KernelAttempt`. Once execution is committed,
 provider failures, task failures, and operation failures are reported through the
@@ -423,8 +423,8 @@ Any coroutine it creates uses a `co_`-prefixed name.
 2. **Completed success:** `success` and no task.
 3. **Deferred success:** `success` and a task.
 
-A decline has the same input-preservation and provisional replaceable-output
-preparation contract as an ordinary `try_kernel` decline.
+A decline follows the same rule as an ordinary `try_kernel` decline: a later
+candidate can still run the operation.
 A completed success represents an operation that is already finished, such as a
 zero-size output. A deferred success commits the backend when the task is awaited;
 failures after that point are terminal and must not trigger fallback.
@@ -500,10 +500,10 @@ walks candidates in selector order and returns:
 - `false` when every eligible backend cleanly declines.
 
 A `yes` candidate must succeed and therefore terminates the walk.
-On `false`, inputs and fixed outputs are preserved; replaceable outputs remain valid
-but may contain provisional backend preparation. This postcondition does not require
-restoring a replaceable output's previous allocation. Its element values are
-unspecified.
+On `false`, the inputs and the values that the operation reads are unchanged, so
+another attempt can still run. An output remains valid but may contain provisional
+preparation. This postcondition does not require restoring an output's previous
+allocation, and the values of an output that is only overwritten are unspecified.
 
 ### `dispatch_kernel`
 
@@ -549,8 +549,8 @@ For each eligible backend:
 
 1. If `try_make_kernel_task` is available, the coroutine obtains a
    `KernelTaskAttempt`.
-2. A clean decline continues to the next candidate, which receives any provisionally
-   prepared replaceable output.
+2. A clean decline continues to the next candidate, which receives any output that
+   was prepared.
 3. A completed success terminates the walk.
 4. A deferred success awaits the task and then terminates the walk.
 5. If no task customization exists, an async-eligible candidate uses ordinary `try_kernel`.
@@ -632,31 +632,31 @@ legally access that storage.
 
 Fallback is legal only after a clean decline.
 
-Before returning a non-success `KernelAttempt`, a backend must not:
+The requirement is that a later candidate can still run the operation, if it could
+have run it before. So before returning a non-success `KernelAttempt`, a backend
+must not:
 
-- write result elements or mutate a fixed or update output;
-- mutate an input;
-- submit provider work;
-- enqueue device work;
-- acquire a resource in a way visible to later candidates;
-- publish a completion event;
-- publish or commit a completed result;
+- mutate an input, or a value of an output that the operation reads;
+- leave work running that can still touch the operands;
+- hold a resource that a later candidate needs;
+- publish or commit a completed result, or a completion event for it;
 - perform communication visible outside the attempt.
 
-When the operation declares an output replaceable, the backend may provisionally
-construct, resize, replace, or rebind that output before returning a decline. The next
-candidate receives the prepared output and may reuse or replace it. If every candidate
-declines, the output remains valid, but its storage, placement, shape, and element
-values may reflect provisional preparation and must not be treated as a completed
-result.
+A backend may otherwise modify an output before it declines. It may construct,
+resize, replace or rebind it, and that may itself allocate or submit allocation
+work. The next candidate receives the output as it was left and may reuse or
+replace it. If every candidate declines, the output remains valid, but its storage,
+placement, shape, and element values may reflect that preparation and must not be
+treated as a completed result.
 
 Preparation may inspect descriptors and create temporary local values. Any temporary
 resource acquired before a possible decline must be released without externally
 visible effects.
 
-Once a backend mutates an input, a fixed or update output, or result elements; submits
-work; commits a result; awaits a successful deferred task; or enters a provider
-operation, failure is terminal. The dispatcher must not continue to a later backend.
+Once a backend mutates an input or a value that the operation reads; submits the
+operation's work; commits a result; awaits a successful deferred task; or enters a
+provider operation, failure is terminal. The dispatcher must not continue to a later
+backend.
 
 Fallback also may not change the mathematical object. Symmetry metadata, block-space
 metadata, local-space metadata, and leg orientation are part of the value. A
@@ -868,8 +868,9 @@ When adding a kernel to a backend:
 2. Add `kernel_accepts_types` for the exact static domain.
 3. Return `yes` only when the implementation is total for that domain.
 4. Provide `try_kernel` for every `maybe` or `yes` result.
-5. Complete all runtime acceptance checks before any effect other than
-   operation-authorized provisional preparation of a replaceable output.
+5. Decline only while a later candidate can still run the operation: before
+   changing an input or a value the operation reads, and before committing a
+   result. Preparing an output first is allowed.
 6. Return a specific `KernelAttempt` for each clean-decline category.
 7. Report failures after commitment through the ordinary terminal error path.
 8. Add `try_make_kernel_task` only when suspension is required.
@@ -894,8 +895,9 @@ Focused tests should cover:
 
 - direct success;
 - each meaningful decline reason;
-- input and fixed/update-output preservation after decline;
-- reusable provisional preparation for replaceable-output operations;
+- after a decline, a later candidate still runs and gives the correct result;
+- inputs and values that the operation reads are unchanged after a decline;
+- an output prepared before a decline is reusable by the next candidate;
 - fallback to the next candidate;
 - exhaustion when all candidates decline;
 - totality of every `yes` domain.

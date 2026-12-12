@@ -338,10 +338,11 @@ Passing a `WriteBuffer` as a coroutine parameter automatically makes its epoch
 an exception sink. Failures from input epochs, shape checks, backend dispatch,
 or the kernel are therefore observed when each output is read.
 
-Do not convert a failed backend execution into a kernel decline. Backend
-declines happen inside ordinary synchronous dispatch before side effects. Once
-the selected synchronous operation fails to produce its result, the async task
-fails and propagates that exception to its output.
+Do not convert a failed backend execution into a kernel decline. A backend
+declines only while a later backend can still run the operation; see the
+[output contract](../tensor/operations.md#output-contract). Once the selected
+operation fails to produce its result, the async task fails and propagates that
+exception to its output.
 
 For a task with multiple outputs, pass every output `WriteBuffer` as a coroutine
 parameter and document that all output epochs receive failures. Automatic

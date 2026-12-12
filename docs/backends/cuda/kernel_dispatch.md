@@ -414,13 +414,14 @@ operation runnable are released, the CUDA scoped guards must have been
 destroyed or otherwise released so their tokens are retained by the affected
 storage epochs.
 
-The clean-decline contract permits operation-authorized provisional preparation
-of a replaceable output. A CUDA backend may allocate, resize, or rebind such an
-output and still decline; the next backend may reuse or replace it. The backend
-must decline before it changes provider state, enqueues work, consumes an input,
-writes result elements, mutates a fixed or update output, or commits a completed
-result. Failure after that point is an operation error and must not fall through
-to another backend.
+The clean-decline contract requires that a later backend can still run the
+operation, if it could have run it before. A CUDA backend may therefore allocate,
+resize, or rebind an output and still decline, although the allocation enqueues
+work of its own; the next backend may reuse or replace the output. The backend
+must decline before it consumes an input, changes a value that the operation
+reads, enqueues the operation's work, or commits a completed result. Failure
+after that point is an operation error and must not fall through to another
+backend.
 
 ## Submission And Completion Boundaries
 

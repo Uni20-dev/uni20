@@ -12,12 +12,12 @@ namespace uni20::linalg
 {
 
 /// \brief Result of one runtime kernel backend attempt.
-/// \details Every value other than `success` is a clean decline. The backend
-///          preserved all inputs and fixed or update outputs, submitted no
-///          work, and produced no externally visible result. An operation that
-///          declares an output replaceable may permit provisional output
-///          construction, resizing, or replacement before a decline; a later
-///          backend may reuse or replace that prepared output. Terminal
+/// \details Every value other than `success` is a clean decline: a later
+///          backend can still run the operation, if it could have run it
+///          before. The backend left the inputs and the values that the
+///          operation reads unchanged and committed no result. It may have
+///          prepared an output, for example by constructing, resizing or
+///          replacing it; a later backend may reuse or replace that. Terminal
 ///          execution failures are reported through the operation's ordinary
 ///          error or exception mechanism instead.
 ///          Dispatch success means the operation was handled. An operation may

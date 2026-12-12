@@ -715,7 +715,8 @@ The preparation happens before any result is written, and it is not undone if
 the call then fails. Preparing an output is allowed as long as it does not
 sabotage a later kernel, and this preparation does not: the inputs are
 unchanged, and the values of an output that is read are still there, converted
-as the list describes.
+as the list describes. The [output contract](operations.md#output-contract) has
+the general rule.
 
 - **An output that is overwritten.** `prepare_output(output, extents, p)` gives
   an owning output precision `p`. Values that it held at another precision are
