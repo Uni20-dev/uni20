@@ -1,12 +1,16 @@
 #include <uni20/async/debug_scheduler.hpp>
+#include <uni20/mdspan/layout_signed_stride.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/transform.hpp>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <memory_resource>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -21,11 +25,13 @@ template <class T> using VectorSpan = mdspan<T, dextents<index_type, 1>>;
 class BatchCounter : public async::DebugScheduler {
   public:
     std::size_t submissions = 0;
+    std::size_t items = 0;
 
   private:
     void execute_batch_impl(async::LightweightTaskBatch const& batch) override
     {
       ++submissions;
+      items += batch.size();
       for (std::size_t i = 0; i < batch.size(); ++i)
         batch(i);
     }
@@ -45,6 +51,30 @@ TEST(TiledPermutation, CopyAssignsOverlappingEmptyMember)
   mdspan<Tag, dextents<index_type, 0>> dst(&output.tag);
   copy(CpuTilingBackend{}, dst, src);
   EXPECT_EQ(output.marker, 34);
+}
+
+TEST(TiledPermutation, PowerOfTwoSourceStrideUsesSquareTiles)
+{
+  using Shape = dextents<index_type, 2>;
+  Shape const shape(48, 1024);
+  for (index_type stride : {1024, -1024, 1032, -1032})
+  {
+    SCOPED_TRACE(stride);
+    layout_signed_stride::mapping<Shape> const mapping(shape, std::array<index_type, 2>{stride, 1});
+    std::vector<double> source(mapping.required_span_size()), output(48 * 1024);
+    std::iota(source.begin(), source.end(), 1.);
+    mdspan<double const, Shape, layout_signed_stride> input(source.data(), mapping);
+    mdspan<double, Shape, layout_left> dst(output.data(), shape);
+    BatchCounter scheduler;
+    async::ScopedScheduler scope(&scheduler);
+    copy(CpuTilingBackend{}, dst, input);
+
+    // 192 square 16x16 tiles in groups of 16, or 32 whole 48x32 tiles in pairs.
+    EXPECT_EQ(scheduler.items, std::abs(stride) == 1024 ? 12U : 16U);
+    for (index_type j = 0; j < 1024; ++j)
+      for (index_type i = 0; i < 48; ++i)
+        ASSERT_EQ((dst[i, j]), (input[i, j]));
+  }
 }
 
 TEST(TiledPermutation, FloatingUnitRoundsIntegerInput)
