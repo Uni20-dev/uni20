@@ -37,8 +37,8 @@ surviving axis produces an empty result. When all summed axes have length
 one and some axes survive, the adapter copies the surviving view on device,
 using the input’s index type for its strides and storage span. This preserves
 the source offset and copies each value bit for bit. It avoids a misaligned
-vector read in the cuTENSOR permutation kernel observed with versions 2.2.0,
-2.8.0 and 2.8.1 ([#425](https://github.com/Uni20-dev/uni20/issues/425)).
+vector read in the permutation kernel observed with cuTENSOR 2.2 and 2.8
+([#425](https://github.com/Uni20-dev/uni20/issues/425)).
 For a rank-zero input, the sum copies the selected scalar bit for bit,
 including when either view starts at an offset.
 

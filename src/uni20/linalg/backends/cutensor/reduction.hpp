@@ -93,9 +93,9 @@ KernelAttempt prepare(SumSubmission<S>& job, sum_reduction_op<N, K> const& op, O
   }
   if constexpr (K < N)
   {
-    // A one-term partial sum only drops singleton axes. cuTENSOR 2.2.0, 2.8.0
-    // and 2.8.1 can issue a misaligned vector read in this permutation (#425).
-    // Copy the surviving view on device instead.
+    // A one-term partial sum only drops singleton axes. Copy the surviving
+    // view on device to avoid a misaligned vector read in the cuTENSOR
+    // permutation kernel observed with cuTENSOR 2.2 and 2.8 (#425).
     if (std::ranges::all_of(op.axes.reduced, [&](auto axis) { return input.extent(axis) == 1; }))
     {
       // The output index type may be too narrow for the input strides or span.
