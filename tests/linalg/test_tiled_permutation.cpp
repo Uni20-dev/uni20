@@ -99,6 +99,30 @@ TEST(TiledPermutation, ShortCommonRunsAndDefaultPackingCrossover)
 #endif
 }
 
+TEST(TiledPermutation, RankFiveTransposePreservesEveryBitAcrossPartialTiles)
+{
+  // Coalescing the first two input axes gives 323 rows. Copy 35 elements
+  // per row, including the last three rows after ten full tiles.
+  Tensor<double, 5> src(uninitialized, 17, 19, 35, 2, 9);
+  for (index_type i = 0; i < src.size(); ++i)
+  {
+    // Distinct signaling NaN payloads expose both a wrong index and arithmetic.
+    std::uint64_t const bits = i == 0 ? 0x8000000000000000ULL : 0x7ff0000000000000ULL + i;
+    std::memcpy(src.data() + i, &bits, sizeof(bits));
+  }
+  auto view = permute<2, 4, 0, 1, 3>(src);
+  Tensor<double, 5> dst(view.extents());
+  async::TbbScheduler scheduler(3);
+  async::ScopedScheduler scope(&scheduler);
+  copy(CpuTilingBackend{}, dst, view);
+  for (index_type r = 0; r < 2; ++r)
+    for (index_type j = 0; j < 19; ++j)
+      for (index_type i = 0; i < 17; ++i)
+        for (index_type d = 0; d < 9; ++d)
+          for (index_type k = 0; k < 35; ++k)
+            ASSERT_EQ(std::memcmp(&dst[k, d, i, j, r], &src[i, j, k, r, d], sizeof(double)), 0);
+}
+
 TEST(TiledPermutation, ScalarEmptyAndParallelTileEdges)
 {
   double src = 23, dst = 7;
