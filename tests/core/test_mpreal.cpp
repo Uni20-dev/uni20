@@ -151,11 +151,17 @@ TEST(MpReal, MixedPrecisionArithmeticRejectsBeforeMutation)
   EXPECT_LT(x, y); // Comparisons compare stored values without conversion.
 }
 
-TEST(MpReal, AssignmentCopiesPrecisionAndMoveLeavesValidSource)
+TEST(MpReal, AssignmentKeepsAFinitePrecisionAndMoveLeavesValidSource)
 {
   auto p = Precision::bits(400);
   mpreal source = mpreal(1, p) + 1e-100_mp;
   mpreal destination(0, Precision::bits(80));
+  // A finite value keeps its precision: another precision is rejected, an exact value rounded.
+  EXPECT_THROW(destination = source, std::invalid_argument);
+  destination = mpreal{2};
+  EXPECT_EQ(destination.precision(), Precision::bits(80));
+  // A reset value, or an exact one, adopts.
+  destination.reset();
   destination = source;
   EXPECT_EQ(destination.precision(), p);
   EXPECT_EQ(destination, source);
@@ -167,12 +173,29 @@ TEST(MpReal, AssignmentCopiesPrecisionAndMoveLeavesValidSource)
   auto moved = std::move(source);
   EXPECT_EQ(moved, copy);
   EXPECT_FALSE(source.initialized());
-  source = mpreal(7, Precision::bits(64));
+  EXPECT_FALSE(source.fixed_precision());
+  source = mpreal(7, Precision::bits(64)); // A moved-from value adopts.
+  EXPECT_THROW(destination = std::move(source), std::invalid_argument);
+  EXPECT_EQ(source, 7); // A rejected move leaves the source as it was.
+  destination.reset();
   destination = std::move(source);
   EXPECT_EQ(destination, 7);
   EXPECT_EQ(destination.precision(), Precision::bits(64));
   destination = std::move(alias);
   EXPECT_EQ(destination, 7);
+
+  // A value can be given a precision before it has a value.
+  mpreal slot(uninitialized, Precision::bits(64));
+  EXPECT_EQ(slot.fixed_precision(), Precision::bits(64));
+  EXPECT_THROW(slot = mpreal(1, p), std::invalid_argument);
+  slot = mpreal{3};
+  EXPECT_EQ(slot.precision(), Precision::bits(64));
+  mpreal exact_only(uninitialized, Precision::exact());
+  EXPECT_THROW(exact_only = mpreal(1, p), std::invalid_argument);
+  exact_only = mpreal{3};
+  EXPECT_TRUE(exact_only.is_exact());
+  exact_only.reset(Precision::bits(64));
+  EXPECT_EQ(exact_only.fixed_precision(), Precision::bits(64));
 }
 
 TEST(MpReal, CompoundArithmeticSupportsAliasingAndPreservesPrecision)
@@ -190,6 +213,7 @@ TEST(MpReal, CompoundArithmeticSupportsAliasingAndPreservesPrecision)
   EXPECT_EQ(x.precision(), p);
 
   auto low = Precision::bits(3);
+  x.reset();
   x = mpreal(1, low);
   x += 0.14_mp; // Round 1.14 once, without first rounding the literal.
   EXPECT_EQ(x, 1.25_mp);
@@ -229,6 +253,7 @@ TEST(MpReal, MixedBasicArithmeticRoundsTheResultOnce)
         c -= a;
         EXPECT_EQ(c, b - a);
         EXPECT_EQ(c.precision(), p);
+        c.reset();
         c = b;
         c /= a;
         EXPECT_EQ(c, b / a);
@@ -713,6 +738,10 @@ TEST(MpReal, ExactValuesAcquirePrecisionOnlyAtAnApproximationBoundary)
   EXPECT_EQ(scalar_like(1.0, 2), 2.0);
   EXPECT_EQ(scalar_like(1.0f, 2), 2.0f);
   EXPECT_TRUE(scalar_like(third, 2).is_exact());
+  x = mpreal{1}; // A finite value keeps its precision; the exact value is rounded into it.
+  EXPECT_FALSE(x.is_exact());
+  EXPECT_EQ(x.precision(), p);
+  x.reset();
   x = mpreal{1};
   EXPECT_TRUE(x.is_exact());
   EXPECT_EQ(format_real(third), "1/3");

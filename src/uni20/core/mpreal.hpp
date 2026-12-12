@@ -18,7 +18,6 @@ namespace detail
 {
 struct mpreal_access;
 struct mpcomplex_access;
-struct element_precision_access;
 // Provider limits belong here, not in the generic precision description.
 inline mpfr_prec_t mpfr_precision(Precision p)
 {
@@ -71,15 +70,20 @@ struct mpfr_value
 /// \details Default construction is exact zero. Integers and exact literals need
 ///          no working precision. Approximate arithmetic rounds to nearest, ties
 ///          to even, and unequal finite precisions require explicit conversion.
-///          Assignment adopts the source state and precision, except that an
-///          element of a tensor keeps the precision its tensor declares; see
-///          `operator=`. Native floating inputs require explicit finite precision.
+///          A value with a finite precision keeps it on assignment, and an exact,
+///          unset or moved-from value takes the precision of what is assigned to
+///          it; see `operator=`. Native floating inputs require explicit finite
+///          precision.
 class mpreal {
   public:
     /// \brief Construct exact zero for ordinary generic accumulators.
     mpreal() : value_(std::in_place_type<exact_rational>) {}
-    /// \brief Construct an unset placeholder for overwrite storage.
+    /// \brief Construct an unset placeholder for overwrite storage, without a precision.
     explicit mpreal(uninitialized_t) noexcept : value_(std::monostate{}) {}
+    /// \brief Construct an unset value whose precision is fixed at p.
+    /// \details A finite value assigned to it must have precision p, and an exact value is
+    ///          rounded into p. With `Precision::exact()` it accepts only exact values.
+    mpreal(uninitialized_t, Precision p) noexcept : value_(std::monostate{}), fixed_(fixed_bits_of(p)) {}
     /// \brief Construct zero at finite precision, or exact zero.
     explicit mpreal(Precision p) : mpreal(uninitialized)
     {
@@ -164,71 +168,82 @@ class mpreal {
       else
         other.copy_to(this->approximate());
     }
-    /// \brief Copy a value. The copy is an ordinary value, also when the source is a tensor element.
-    mpreal(mpreal const& other) : value_(other.value_) {}
-    /// \brief Transfer ownership, leaving the source unset.
-    /// \details The new object is an ordinary value. A source that is a tensor element keeps the
-    ///          precision declared by its tensor.
-    mpreal(mpreal&& other) noexcept : value_(std::move(other.value_)) { other.value_.emplace<std::monostate>(); }
+    /// \brief Copy a value, together with a finite precision it keeps.
+    /// \details The restriction to exact values, which keeps an element of an exact tensor exact, is
+    ///          not copied: a copy of an exact value is an ordinary exact value. It moves with the value.
+    mpreal(mpreal const& other) : value_(other.value_), fixed_(copied_fixed(other.fixed_)) {}
+    /// \brief Transfer the value and its precision, leaving the source unset and without a precision.
+    mpreal(mpreal&& other) noexcept : value_(std::move(other.value_)), fixed_(other.fixed_)
+    {
+      other.value_.emplace<std::monostate>();
+      other.fixed_ = no_fixed_precision;
+    }
     /// \brief Assign a value.
-    /// \details An ordinary value adopts the source state and precision. A tensor element keeps
-    ///          the precision declared by its tensor: an exact value is rounded into it, to
-    ///          nearest, and a value of that precision is stored. Assigning an unset value
-    ///          leaves the destination unset.
-    /// \throws std::invalid_argument If the destination is a tensor element and the source has
-    ///         another finite precision, or is an approximation while the tensor is exact. The
-    ///         destination is unchanged.
+    /// \details A destination without a precision, because it is exact, unset or moved-from,
+    ///          takes the value and its precision. A destination with a precision keeps it: an
+    ///          exact value is rounded into it, to nearest, and a value of that precision is
+    ///          stored. Assigning an unset value leaves the destination unset, with its precision.
+    /// \throws std::invalid_argument If the destination keeps a finite precision and the source
+    ///         has another one, or the destination accepts only exact values and the source is an
+    ///         approximation. The destination is unchanged.
     mpreal& operator=(mpreal const& other)
     {
-      if (declared_ == no_declared_precision)
+      auto const bits = this->fixed_bits();
+      if (bits == no_fixed_precision)
       {
         auto copy = other.value_;
         value_.swap(copy);
+        fixed_ = copied_fixed(other.fixed_);
       }
       else
-        this->store(other);
+        this->store(other, bits);
       return *this;
     }
     /// \copydoc operator=(mpreal const&)
-    /// \details The source is left unset. A source already at the declared precision hands over
-    ///          its payload.
+    /// \details The source is left unset and without a precision. A source that already has
+    ///          the state the destination must hold hands over its payload.
     mpreal& operator=(mpreal&& other)
     {
       if (this == &other) return *this;
-      if (declared_ == no_declared_precision || this->has_declared_state(other))
-        value_.swap(other.value_);
-      else
-        this->store(other);
-      other.value_.emplace<std::monostate>();
-      return *this;
-    }
-    /// \brief Exchange two values. A tensor element keeps the precision declared by its tensor.
-    /// \throws std::invalid_argument If a value cannot be stored at the other's declared
-    ///         precision. Neither value changes.
-    void swap(mpreal& other)
-    {
-      if (declared_ == no_declared_precision && other.declared_ == no_declared_precision)
+      auto const bits = this->fixed_bits();
+      if (bits == no_fixed_precision)
       {
         value_.swap(other.value_);
-        return;
+        fixed_ = other.fixed_;
       }
-      if (!this->accepts(other) || !other.accepts(*this))
-        throw std::invalid_argument("mpreal: swap would change the precision of a tensor element");
-      mpreal mine(std::move(*this));
-      *this = std::move(other);
-      other = std::move(mine);
+      else if (has_state(other, bits))
+        value_.swap(other.value_);
+      else
+        this->store(other, bits);
+      other.reset();
+      return *this;
     }
-    /// \brief Exchange two values through the member `swap`, which checks before it changes anything.
-    /// \details Found by argument-dependent lookup, so `std::ranges::swap`, `using std::swap; swap(a, b)`
-    ///          and the standard algorithms use it. A qualified `std::swap(a, b)` does not: it moves
-    ///          the first value out before it assigns, so if the assignment is rejected a tensor
-    ///          element is left unset.
-    friend void swap(mpreal& a, mpreal& b) { a.swap(b); }
-    /// \brief Precision declared by the tensor that owns this element; empty for an ordinary value.
-    std::optional<Precision> declared_precision() const noexcept
+    /// \brief Exchange two values together with their precisions.
+    void swap(mpreal& other) noexcept
     {
-      if (declared_ == no_declared_precision) return std::nullopt;
-      return declared_ == 0 ? Precision::exact() : Precision::bits(declared_);
+      value_.swap(other.value_);
+      std::swap(fixed_, other.fixed_);
+    }
+    friend void swap(mpreal& a, mpreal& b) noexcept { a.swap(b); }
+    /// \brief Forget the value and the precision, so that the next assignment adopts.
+    void reset() noexcept
+    {
+      value_.emplace<std::monostate>();
+      fixed_ = no_fixed_precision;
+    }
+    /// \brief Forget the value and fix the precision at p, as `mpreal(uninitialized, p)` does.
+    void reset(Precision p) noexcept
+    {
+      value_.emplace<std::monostate>();
+      fixed_ = fixed_bits_of(p);
+    }
+    /// \brief The precision this value keeps on assignment: the one it was given, or that of its
+    ///        finite value. Empty for an exact, unset or moved-from value without one.
+    std::optional<Precision> fixed_precision() const noexcept
+    {
+      auto const bits = this->fixed_bits();
+      if (bits == no_fixed_precision) return std::nullopt;
+      return bits == 0 ? Precision::exact() : Precision::bits(bits);
     }
     /// \brief Whether this object holds an exact or approximate numerical value.
     bool initialized() const noexcept { return !std::holds_alternative<std::monostate>(value_); }
@@ -345,52 +360,61 @@ class mpreal {
       (void)this->native_handle();
       return std::get<detail::mpfr_value>(value_).value;
     }
-    friend struct detail::element_precision_access;
-    // Bit count declared by the owning tensor, 0 for an exact tensor, or no_declared_precision.
-    static constexpr Precision::bit_count_type no_declared_precision = -1;
-    // Whether v already has the state this element must hold.
-    bool has_declared_state(mpreal const& v) const noexcept
+    static constexpr Precision::bit_count_type no_fixed_precision = -1;
+    // A copy keeps a finite precision, but not the restriction to exact values.
+    static Precision::bit_count_type copied_fixed(Precision::bit_count_type bits) noexcept
+    {
+      return bits > 0 ? bits : no_fixed_precision;
+    }
+    static Precision::bit_count_type fixed_bits_of(Precision p) noexcept
+    {
+      return p.is_exact() ? Precision::bit_count_type{0} : p.bit_count();
+    }
+    // The precision kept on assignment, as a bit count, 0 for exact only, or no_fixed_precision.
+    Precision::bit_count_type fixed_bits() const noexcept
+    {
+      if (fixed_ != no_fixed_precision) return fixed_;
+      if (auto const* v = std::get_if<detail::mpfr_value>(&value_)) return mpfr_get_prec(v->value);
+      return no_fixed_precision;
+    }
+    // Whether v already has the state that a value with this fixed precision must hold.
+    static bool has_state(mpreal const& v, Precision::bit_count_type bits) noexcept
     {
       if (!v.initialized()) return false;
-      if (v.is_exact()) return declared_ == 0;
-      return mpfr_get_prec(std::get<detail::mpfr_value>(v.value_).value) == declared_;
+      if (v.is_exact()) return bits == 0;
+      return mpfr_get_prec(std::get<detail::mpfr_value>(v.value_).value) == bits;
     }
-    // Whether v can be assigned to this object.
-    bool accepts(mpreal const& v) const noexcept
-    {
-      if (declared_ == no_declared_precision || !v.initialized() || v.is_exact()) return true;
-      return declared_ != 0 && mpfr_get_prec(std::get<detail::mpfr_value>(v.value_).value) == declared_;
-    }
-    // Assign to a tensor element. An exact value is rounded once, to nearest, into a finite
-    // declared precision. Every check precedes the first change.
-    void store(mpreal const& v)
+    // Assign to a value with a fixed precision. An exact value is rounded once, to nearest, into a
+    // finite precision. Every check precedes the first change.
+    void store(mpreal const& v, Precision::bit_count_type bits)
     {
       if (!v.initialized())
       {
         value_.emplace<std::monostate>();
+        fixed_ = bits;
         return;
       }
-      if (declared_ == 0)
+      if (bits == 0)
       {
-        if (!v.is_exact())
-          throw std::invalid_argument("mpreal: an element of an exact tensor cannot hold an approximation");
+        if (!v.is_exact()) throw std::invalid_argument("mpreal: a value fixed as exact cannot hold an approximation");
         auto copy = v.value_;
         value_.swap(copy);
         return;
       }
-      if (!v.is_exact() && mpfr_get_prec(std::get<detail::mpfr_value>(v.value_).value) != declared_)
-        throw std::invalid_argument(
-            "mpreal: a tensor element keeps the precision of its tensor; convert the value with at(p) first");
+      if (!v.is_exact() && mpfr_get_prec(std::get<detail::mpfr_value>(v.value_).value) != bits)
+        throw std::invalid_argument("mpreal: a value keeps its precision; convert the value with at(p) first");
       auto* current = std::get_if<detail::mpfr_value>(&value_);
       if (current == nullptr)
       {
-        value_.emplace<detail::mpfr_value>(Precision::bits(declared_));
+        value_.emplace<detail::mpfr_value>(Precision::bits(bits));
         current = &std::get<detail::mpfr_value>(value_);
       }
       v.copy_to(current->value);
     }
     std::variant<std::monostate, exact_rational, detail::mpfr_value> value_;
-    Precision::bit_count_type declared_ = no_declared_precision;
+    // The precision given to this object, 0 for exact only, or no_fixed_precision. A finite value
+    // keeps its own precision even without one.
+    Precision::bit_count_type fixed_ = no_fixed_precision;
 };
 
 /// \brief Type properties and explicit runtime limits for exact-or-approximate reals.

@@ -259,8 +259,12 @@ template <typename T> class Async {
     ///   x = y;              // copies value from y into x, resets x's causal history
     ///
     ///   x = Async<T>{};     // explicitly reset x
-    ///   async_assign(x, y); // equivalent to copy-assignment
+    ///   async_assign(x, y); // assigns y's value into x's value
     /// \endcode
+    ///
+    /// The two differ when the value's own assignment does: copy-assignment gives x a new value,
+    /// while `async_assign` assigns into the value x holds. For a runtime-precision scalar that
+    /// value keeps its precision, so `async_assign` from a value at another finite precision fails.
     ///
     /// \see Async::operator=(Async&&) for independent-value move rebinding
     /// \see async_assign for explicit value-copy semantics
