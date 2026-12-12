@@ -622,10 +622,11 @@ left leg to the dense right leg.
   compose (`contract`), so no leg crosses another and the largest step is one
   matrix product for each pair of blocks.
 
-The executable uses packed host blocks in both CPU-only and CUDA-enabled
-builds. Its Gram has two dense axes on each side of the morphism. The current
-CUDA `block_svd` accepts one dense axis per side. A device-resident cut needs
-the multi-axis sector assembly and factor splitting tracked in
+The XY Gram has two dense axes per side. CUDA `block_svd` combines these
+axes within each packed `ColumnMajor` block and splits selected vectors
+back into rank-three factors. Strided views, including permuted,
+repartitioned and adjoint views, still need one dense axis per side.
+Grouped-axis APIs and complex cuSOLVER support remain open in
 [#381](https://github.com/Uni20-dev/uni20/issues/381).
 
 The step along x is the step along y of the axis-exchanged tensor. Each step
