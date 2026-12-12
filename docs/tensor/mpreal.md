@@ -136,11 +136,60 @@ uninitialized tensor storage uses this state; ordinary `std::vector<mpreal>(n)`
 contains exact zeros. `Precision::decimal_digits` uses a conservative conversion
 to binary bits and can allocate slightly more bits than the mathematical minimum.
 
-Copy and move construction and assignment preserve the source value and
-exact/approximate state and precision. Moving leaves the source unset; self-move
-assignment preserves the value. No arithmetic expression retains references to
-its operands. The one exception is an element of a tensor, which keeps the
-precision of its tensor on assignment; see [tensor precision](#tensor-precision).
+No arithmetic expression retains references to its operands.
+
+### A value keeps its precision
+
+A value with a finite precision keeps it on assignment. A value without one
+takes the precision of what is assigned to it. A value has no precision when it
+is exact, unset or moved-from, unless it was given one.
+
+```cpp
+auto p = Precision::bits(256), low = Precision::bits(80);
+mpreal x("0.1", p);
+x = mpreal{1} / mpreal{3};   // Exact: rounded once into 256 bits.
+// x = mpreal("0.1", low);   // Another precision: std::invalid_argument.
+x = mpreal("0.1", low).at(p); // Converted explicitly: stored.
+x.reset();                    // No value and no precision,
+x = mpreal("0.1", low);       // so x now takes 80 bits.
+
+mpreal slot(uninitialized, p); // No value yet, but the precision is fixed.
+mpreal sum;                    // Exact zero: no precision yet.
+sum += mpreal("0.1", low);     // The first approximation gives it 80 bits.
+```
+
+| Destination | Exact value assigned | Finite value assigned |
+|---|---|---|
+| Exact, unset or moved-from, without a precision | Stored; still exact | Stored; its precision is now the destination's |
+| Has finite precision `p`, with or without a value | Rounded once, to nearest, into `p` | Stored if at `p`; otherwise `std::invalid_argument` |
+| Fixed as exact: `mpreal(uninitialized, Precision::exact())` | Stored | `std::invalid_argument` |
+
+- **A rejected assignment changes nothing**, also a rejected move.
+- **Assigning an unset value** leaves the destination unset, with its precision.
+- **Copies and moves carry the precision.** A moved-from value has no value and
+  no precision, so the next assignment to it adopts.
+- **`mpreal(uninitialized, p)`** has no value but a fixed precision.
+  `x.reset()` removes the value and the precision; `x.reset(p)` removes the
+  value and fixes the precision at `p`. `fixed_precision()` reports the
+  precision a value keeps, and is empty if it has none.
+- **`swap` exchanges two values together with their precisions**, and never
+  throws. So does `std::swap`, which moves through a temporary.
+- **Arithmetic is unchanged.** `x += y` needs an exact `y` or one at the
+  precision of `x`, as any two values do.
+
+Two consequences need care:
+
+- **Assignment no longer means "replace".** `v = w` on two
+  `std::vector<mpreal>` assigns element by element, so it throws when the
+  elements have different precisions; assign a new vector, or `reset()` the
+  elements first. The same holds for a struct of results reassigned in a loop
+  at a new precision.
+- **A swap or a move can change the precision of a tensor element.** Swapping
+  an element with a value at another precision gives the element that
+  precision, and moving a value out of an element leaves it without one. Do not
+  do this: convert the value with `at(p)` first. The library trusts the
+  precision of a tensor without scanning its elements, so such an element is
+  only found when a later operation writes into it.
 
 Binary arithmetic between approximate `mpreal` values, including compound
 assignment, requires equal finite precision. A mismatch throws
@@ -520,9 +569,11 @@ contract. `abs`, `norm`, and `arg` return an approximate `mpreal` at that precis
 MPC's principal branches apply after conversion; an approximate negative imaginary
 zero retains its sign, whereas exact zero converts to positive zero.
 
-Assignment adopts the complete source state, except into an element of a
-tensor. Component setters retain an existing finite precision. On an exact complex value, an exact replacement stays
-exact; an approximate replacement supplies precision for both components.
+Assignment follows the rules for `mpreal`, with the precision of the
+components. Component setters keep a finite precision in the same way: an exact
+component is rounded into it, and a component at another precision is rejected.
+On an exact complex value, an exact replacement stays exact; an approximate
+replacement supplies precision for both components.
 `real()` and `imag()` return independent owning values. Comparisons compare values
 without rounding; NaN is unequal. No complex ordering is provided.
 
@@ -594,15 +645,17 @@ a[0, 1] = mpreal("0.1", p);        // The tensor's precision: stored.
 a[0, 2] = mpreal("0.1", low).at(p); // Converted explicitly: stored.
 work[1, 2] = mpreal{7};            // An unset element has the precision too.
 
-auto x = a[0, 0];                  // A copy is an ordinary value,
-x = mpreal("0.5", low);            // so it adopts.
+auto x = a[0, 0];                  // A copy keeps the element's precision;
+x.reset();                         // reset it to give it another one.
+x = mpreal("0.5", low);
 auto rounded = uni20::at_precision(a, low);
 // rounded is another tensor. Its elements are converted to 80 bits.
 ```
 
 ### Elements
 
-An element keeps the precision of its tensor on assignment.
+An element is a value whose precision is the tensor's, so the rules of
+[a value keeps its precision](#a-value-keeps-its-precision) apply to it:
 
 | Assigned value | Result |
 |---|---|
@@ -612,54 +665,15 @@ An element keeps the precision of its tensor on assignment.
 | Any approximation, into an exact tensor | `std::invalid_argument` |
 | Unset | The element becomes unset and keeps its precision |
 
-- **A rejected assignment changes nothing.**
-- **Arithmetic is not affected.** `a[i, j] += x` needs an exact `x` or one at the
-  element's precision, as for any two values.
-- **A reference to an element is the element. A copy is an ordinary value.** The
-  copy has the element's value and precision, and it adopts on assignment.
-- **Moving a value out leaves the element unset.** It still has its tensor's
+- **A reference to an element is the element. A copy keeps its precision.**
+- **An unset element has the precision too.** Explicitly uninitialized storage
+  holds elements built as `mpreal(uninitialized, p)`.
+- **Moving a value out takes the precision along**, and leaves the element
+  without one until a value is moved back. Standard algorithms that permute
+  elements, such as `std::sort`, therefore keep every element at the tensor's
   precision.
-- **`declared_precision()`** returns that precision for an element, and nothing
-  for an ordinary value.
-
-Move construction of `mpreal` and `complex<mpreal>` does not throw. Assignment
-and `swap` can, because either may meet an element.
-
-Two ordinary values swap their values and their precisions. An element keeps
-the precision of its tensor, so what it can swap with follows from the table
-above:
-
-| Swapped with | Result |
-|---|---|
-| An element at the same precision, in any tensor | Swapped |
-| A value at the element's precision | Swapped |
-| An exact value | The element takes it rounded; the value takes the element's old value |
-| An element or a value at another finite precision | `std::invalid_argument` |
-| An element of an exact tensor | `std::invalid_argument`: it cannot take the approximation |
-
-An element of an exact tensor swaps with exact values and with other elements
-of exact tensors, and with nothing else.
-
-The member `swap`, `std::ranges::swap`, an unqualified `swap(a, b)` and the
-standard algorithms check before they change anything, so a refused swap leaves
-both sides as they were.
-
-A qualified `std::swap(a, b)` is the generic exchange through a temporary:
-`tmp = std::move(a)`, then `a = std::move(b)`, then `b = std::move(tmp)`. It
-cannot check first. It is refused in the same cases, but only after it has
-moved values, and one value is lost. Which one depends on which assignment is
-refused:
-
-- **The first, `a = std::move(b)`.** `a` is an element that cannot take the
-  value of `b`. Then `a` is left unset and `b` is unchanged.
-- **The second, `b = std::move(tmp)`.** `b` is an element that cannot take the
-  old value of `a`. Then `a` holds the old value of `b`, rounded if `a` is an
-  element, and `b` is left unset. This happens with an ordinary value on the
-  left, and with an element of a finite tensor on the left and an element of an
-  exact tensor on the right.
-
-Do not use a qualified `std::swap` on an element unless the other side is known
-to have its precision. `std::ranges::swap` changes nothing when it is refused.
+- **Do not swap an element with a value at another precision.** The swap
+  succeeds and gives the element that precision.
 
 ### The tensor
 
@@ -674,9 +688,9 @@ There is no setter. `at_precision(tensor, p)` builds another tensor with every
 element converted, and rejects unset source elements. A low-precision input's
 lost digits cannot be recovered by conversion to a higher precision.
 
-A tensor built without a `Precision` has none. Its elements are ordinary values
-that adopt on assignment, nothing guarantees that they agree, and operations on
-it need an explicit precision. Ordinary nonempty zero construction without a
+A tensor built without a `Precision` has none. Each of its elements takes the
+precision of the first finite value assigned to it, nothing guarantees that
+they agree, and operations on it need an explicit precision. Ordinary nonempty zero construction without a
 precision throws. `reset_shape(uninitialized, extents)` preserves a precision or
 its absence; allocating unset scalar objects does not require one.
 
