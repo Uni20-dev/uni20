@@ -72,6 +72,9 @@ number to a selection rule.
 Examples:
 
 ```cpp
+using namespace uni20;
+using namespace uni20::symmetry; // Symmetry, make_qnum, ...
+
 Symmetry const u1{"N:U(1)"};
 
 BlockSpace bond(

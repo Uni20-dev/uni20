@@ -26,6 +26,7 @@ namespace
 {
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 // The charge k/2, from its doubled value k.
 auto halves(std::int64_t twice) -> half_int { return from_twice(static_cast<half_int::value_type>(twice)); }

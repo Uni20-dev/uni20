@@ -18,6 +18,7 @@
 namespace
 {
 using namespace uni20;
+using namespace uni20::symmetry;
 
 using test::for_each_block_index;
 

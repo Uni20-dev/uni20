@@ -17,7 +17,7 @@ using Mps = uni20::tensor_network::FiniteMps<double, uni20::BlockSpace, uni20::L
 using Mpo =
     uni20::tensor_network::FiniteMpo<double, uni20::LocalSpace, uni20::LocalSpace, uni20::PackedSparseBlockStorage<>>;
 
-auto make_site(uni20::Symmetry symmetry, uni20::BlockSpace const& left, uni20::LocalSpace const& physical,
+auto make_site(uni20::symmetry::Symmetry symmetry, uni20::BlockSpace const& left, uni20::LocalSpace const& physical,
                uni20::BlockSpace const& right, double value) -> Site
 {
   typename Site::key_type const key{{0, 0, 0}};
@@ -32,7 +32,7 @@ auto make_site(uni20::Symmetry symmetry, uni20::BlockSpace const& left, uni20::L
   return result;
 }
 
-auto make_mpo_site(uni20::Symmetry symmetry, uni20::LocalSpace const& left, uni20::LocalSpace const& physical,
+auto make_mpo_site(uni20::symmetry::Symmetry symmetry, uni20::LocalSpace const& left, uni20::LocalSpace const& physical,
                    uni20::LocalSpace const& right, double value) -> MpoSite
 {
   typename MpoSite::key_type const key{{0, 0, 0, 0}};
@@ -43,8 +43,8 @@ auto make_mpo_site(uni20::Symmetry symmetry, uni20::LocalSpace const& left, uni2
 
 struct ScalarChainSpaces
 {
-    uni20::Symmetry symmetry{"N:U(1)"};
-    uni20::QNum identity = uni20::QNum::identity(symmetry);
+    uni20::symmetry::Symmetry symmetry{"N:U(1)"};
+    uni20::symmetry::QNum identity = uni20::symmetry::QNum::identity(symmetry);
     uni20::BlockSpace left{symmetry, {{identity, 1}}, "b0"};
     uni20::BlockSpace first{symmetry, {{identity, 1}}, "b1"};
     uni20::BlockSpace second{symmetry, {{identity, 1}}, "b2"};

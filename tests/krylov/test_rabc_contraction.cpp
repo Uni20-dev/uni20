@@ -39,7 +39,7 @@ static_assert(
                                                MatrixBlocks&, RabcPlan const&, MatrixBlocks const&, MatrixBlocks const&,
                                                MatrixBlocks const&>() == uni20::linalg::KernelTypeAcceptance::no);
 
-auto make_matrix_blocks(uni20::Symmetry const& symmetry, uni20::BlockSpace const& space) -> MatrixBlocks
+auto make_matrix_blocks(uni20::symmetry::Symmetry const& symmetry, uni20::BlockSpace const& space) -> MatrixBlocks
 {
   return MatrixBlocks(symmetry, uni20::Codomain{space}, uni20::Domain{space}, {Key{{0, 0}}, Key{{1, 1}}});
 }
@@ -76,9 +76,9 @@ TEST(RabcContraction, CanonicalizesDuplicateSparseCoefficients)
 
 TEST(RabcContraction, DispatchesRightFirstAndReusesSharedBcGroup)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", uni20::U1{1}}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", uni20::symmetry::U1{1}}});
   uni20::BlockSpace const space(symmetry, {{q0, 2}, {q1, 2}}, "matrix-space");
 
   auto a = make_matrix_blocks(symmetry, space);
@@ -133,9 +133,9 @@ TEST(RabcContraction, DispatchesRightFirstAndReusesSharedBcGroup)
 
 TEST(RabcContraction, ZerosOutputBlocksWithoutTerms)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", uni20::U1{1}}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", uni20::symmetry::U1{1}}});
   uni20::BlockSpace const space(symmetry, {{q0, 2}, {q1, 2}}, "matrix-space");
   auto a = make_matrix_blocks(symmetry, space);
   auto b = make_matrix_blocks(symmetry, space);
@@ -160,9 +160,9 @@ TEST(RabcContraction, ZerosOutputBlocksWithoutTerms)
 
 TEST(RabcContraction, RejectsMissingLogicalKeysAndObviousCenterAliasing)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", uni20::U1{1}}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", uni20::symmetry::U1{1}}});
   uni20::BlockSpace const space(symmetry, {{q0, 2}, {q1, 2}}, "matrix-space");
   auto a = make_matrix_blocks(symmetry, space);
   auto b = make_matrix_blocks(symmetry, space);

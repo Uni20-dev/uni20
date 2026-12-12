@@ -17,9 +17,9 @@ using MpoKey = typename RealMpo::key_type;
 
 TEST(MpoEnvironmentTest, BuildsIdentityBlocksForEveryBoundarySector)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const bond(symmetry, {{q0, 2}, {q1, 1}}, "boundary");
   uni20::LocalSpace const auxiliary(symmetry, {q0, q1}, "MPO-boundary");
 
@@ -41,10 +41,10 @@ TEST(MpoEnvironmentTest, BuildsIdentityBlocksForEveryBoundarySector)
 
 TEST(MpoEnvironmentTest, UpdatesU1HeisenbergProductStateFromBothBoundaries)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
-  auto const qminus1 = uni20::make_qnum(symmetry, {{"N", -1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
+  auto const qminus1 = uni20::symmetry::make_qnum(symmetry, {{"N", -1}});
   uni20::BlockSpace const left_bond(symmetry, {{q0, 1}}, "left-boundary");
   uni20::BlockSpace const middle_bond(symmetry, {{q0, 1}, {q1, 1}}, "middle-bond");
   uni20::BlockSpace const right_bond(symmetry, {{q1, 1}}, "right-boundary");
@@ -111,8 +111,8 @@ TEST(MpoEnvironmentTest, ContractsMpoOutputWithBraAndInputWithKet)
   using Site = uni20::tensor_network::MpsSite<value_type, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace>;
   using Mpo = uni20::tensor_network::MpoSite<value_type, uni20::LocalSpace, uni20::LocalSpace, uni20::LocalSpace,
                                              uni20::LocalSpace>;
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
   uni20::BlockSpace const left_bond(symmetry, {{q0, 1}}, "left");
   uni20::BlockSpace const right_bond(symmetry, {{q0, 1}}, "right");
   uni20::LocalSpace const physical(symmetry, {q0, q0}, "physical");
@@ -141,8 +141,8 @@ TEST(MpoEnvironmentTest, ContractsMpoOutputWithBraAndInputWithKet)
 
 TEST(MpoEnvironmentTest, AccumulatesMultiplePhysicalPathsIntoOneOutputBlock)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
   uni20::BlockSpace const left_bond(symmetry, {{q0, 1}}, "left");
   uni20::BlockSpace const right_bond(symmetry, {{q0, 1}}, "right");
   uni20::LocalSpace const physical(symmetry, {q0, q0}, "physical");
@@ -168,8 +168,8 @@ TEST(MpoEnvironmentTest, AccumulatesMultiplePhysicalPathsIntoOneOutputBlock)
 
 TEST(MpoEnvironmentTest, PreservesDenseBondGeometryInBothDirections)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
   uni20::BlockSpace const left_bond(symmetry, {{q0, 2}}, "left");
   uni20::BlockSpace const right_bond(symmetry, {{q0, 3}}, "right");
   uni20::LocalSpace const physical(symmetry, {q0}, "physical");

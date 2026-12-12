@@ -11,6 +11,7 @@
 #include <vector>
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 static_assert(Space<BlockSpace>);
 static_assert(Space<IrregularSpace>);

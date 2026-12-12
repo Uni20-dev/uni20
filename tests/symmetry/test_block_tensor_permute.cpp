@@ -13,6 +13,7 @@
 #include <vector>
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 template <class Tensor>
 concept CanSwapTwoAxesAsRvalue = requires(Tensor&& tensor) { permute<1, 0>(std::forward<Tensor>(tensor)); };

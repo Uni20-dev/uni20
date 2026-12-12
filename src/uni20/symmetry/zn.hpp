@@ -150,7 +150,7 @@ constexpr auto zn_twice_from_code(std::uint64_t code, std::uint64_t order) -> st
 
 } // namespace uni20::detail
 
-namespace uni20
+namespace uni20::symmetry
 {
 
 /// \brief Value-level quantum number type representing one irrep of a cyclic factor `Z(N)`.
@@ -268,7 +268,7 @@ inline auto operator<<(std::ostream& out, ZN value) -> std::ostream&
   return out;
 }
 
-} // namespace uni20
+} // namespace uni20::symmetry
 
 namespace uni20::detail
 {
@@ -295,7 +295,7 @@ class ZnFactor final : public SymmetryFactorBase {
     /// \throws std::invalid_argument If `value` has another order.
     /// \param value Cyclic charge of this order.
     /// \return Packed factor-local code.
-    auto encode(ZN const& value) const -> std::uint64_t
+    auto encode(symmetry::ZN const& value) const -> std::uint64_t
     {
       if (value.order() != order_)
       {
@@ -308,7 +308,10 @@ class ZnFactor final : public SymmetryFactorBase {
     /// \throws std::invalid_argument If `code` is not a code of this factor.
     /// \param code Packed factor-local code.
     /// \return Cyclic charge of this order.
-    auto decode(std::uint64_t code) const -> ZN { return ZN{order_, this->charge(this->twice(code))}; }
+    auto decode(std::uint64_t code) const -> symmetry::ZN
+    {
+      return symmetry::ZN{order_, this->charge(this->twice(code))};
+    }
 
     /// \brief Return the canonical type name used in symmetry specifications.
     /// \return `Z(N)` with N in decimal.
@@ -449,20 +452,20 @@ inline auto zn_factor_family(std::string_view type_name) -> SymmetryFactorBase c
 
 } // namespace uni20::detail
 
-template <typename CharT> struct std::formatter<uni20::ZN, CharT> : std::formatter<uni20::half_int, CharT>
+template <typename CharT> struct std::formatter<uni20::symmetry::ZN, CharT> : std::formatter<uni20::half_int, CharT>
 {
-    template <typename FormatContext> auto format(uni20::ZN const& value, FormatContext& ctx) const
+    template <typename FormatContext> auto format(uni20::symmetry::ZN const& value, FormatContext& ctx) const
     {
       return std::formatter<uni20::half_int, CharT>::format(value.value(), ctx);
     }
 };
 
-template <> struct std::hash<uni20::ZN>
+template <> struct std::hash<uni20::symmetry::ZN>
 {
     /// \brief Hash a cyclic irrep by its order and its stored charge.
     /// \param value Cyclic irrep to hash.
     /// \return Hash of the order combined with the hash of the charge.
-    auto operator()(uni20::ZN const& value) const noexcept -> std::size_t
+    auto operator()(uni20::symmetry::ZN const& value) const noexcept -> std::size_t
     {
       return std::hash<std::uint64_t>{}(value.order()) ^ (std::hash<std::uint64_t>{}(value.twice()) << 1);
     }
