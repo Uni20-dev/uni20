@@ -92,6 +92,7 @@ async::AsyncTask co_sum(BackendSelector const selector, async::WriteBuffer<Outpu
     auto awaited = co_await async::all(output_storage, input);
     auto& storage = std::get<0>(awaited);
     auto const& input_value = std::get<1>(awaited);
+    bool const fresh_output = !storage.constructed();
 #if UNI20_BACKEND_CUDA
     if constexpr (StreamAllocatableCudaTensor<OutputTensor>)
     {
@@ -103,6 +104,7 @@ async::AsyncTask co_sum(BackendSelector const selector, async::WriteBuffer<Outpu
     else
 #endif
       prepare_async_sum_output(storage, input_value, axes);
+    if (fresh_output) give_reduction_result_precision(*storage, input_value);
     auto output_descriptor = mdspec_of(*storage);
     auto input_descriptor = mdspec_of(input_value);
     co_await linalg::co_dispatch_kernel(selector, linalg::sum_reduction_op<InputRank, ReducedRank>{.axes = axes},
@@ -177,6 +179,7 @@ async::AsyncTask co_scalar_reduction_output(BackendSelector selector, Op op, asy
 
   if constexpr (!async::is_async_alias_v<OutputTensor>)
   {
+    bool const fresh_output = !dest.constructed();
 #if UNI20_BACKEND_CUDA
     if constexpr (StreamAllocatableCudaTensor<OutputTensor>)
     {
@@ -186,6 +189,13 @@ async::AsyncTask co_scalar_reduction_output(BackendSelector selector, Op op, asy
     else
 #endif
       (void)prepare_async_scalar_output<OutputTensor>(dest);
+    if (fresh_output)
+    {
+      if constexpr (std::same_as<Op, linalg::inner_product_op>)
+        give_reduction_result_precision(*dest, first, std::get<2>(awaited));
+      else
+        give_reduction_result_precision(*dest, first);
+    }
   }
   decltype(auto) output_value = mutable_async_tensor_value<OutputTensor>(dest);
   auto out = mdspec_of(output_value);

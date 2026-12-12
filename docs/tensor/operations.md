@@ -383,6 +383,13 @@ They accumulate in the input's real precision. The CUDA `sum_host` path uses
 compensated double-precision accumulation and transfers the scalar result.
 [cuTENSOR reductions](../backends/cuda/cutensor.md#tensor-sums-and-permutations)
 
+For runtime-precision scalars, a tensor returned by `sum`, `inner_product`,
+`norm` or `matrix_norm` has the precision of its input, synchronous or async.
+A sum over no elements or the norm of zeros is computed as an exact zero, and
+storing it rounds it into that precision. The `_host` forms return that exact
+zero as a C++ scalar; it takes the precision of whatever it is combined with.
+An input built without a precision gives a result without one.
+
 For a rank-`R` result, generalized `eye<T>(n0, ..., n{R-1})` returns
 one exactly when all indices agree. It includes scalar one, an all-ones
 rank-one tensor, rectangular identity matrices, and higher-rank tensor-network

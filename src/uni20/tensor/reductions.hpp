@@ -15,6 +15,7 @@
 #include <uni20/mdspan/concepts.hpp>
 #include <uni20/storage/host_storage.hpp>
 #include <uni20/tensor/concepts.hpp>
+#include <uni20/tensor/output.hpp>
 #include <uni20/tensor/tensor.hpp>
 
 #if UNI20_BACKEND_CUBLAS
@@ -29,6 +30,7 @@
 #endif
 
 #include <cstddef>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
@@ -104,6 +106,28 @@ auto make_sum_result(Input const& input, linalg::ReductionAxes<N, K> const& axes
   if constexpr (SourceAllocationContext<tensor_storage_policy_t<Result>, Input>)
     if (mdspec_of(input).data_descriptor()) return Result(uninitialized, source_allocation_context(input), extents);
   return Result(uninitialized, extents);
+}
+
+template <class T>
+concept HasPrecisionLabel = requires(T const& tensor) {
+  { tensor.default_precision_if_set() } -> std::same_as<std::optional<Precision>>;
+};
+
+// A tensor returned by a reduction has the precision of its inputs. A value stored into it then
+// takes that precision, including the exact zero of a sum over no elements or of the norm of
+// zeros. Inputs without a precision give a result without one.
+template <class Result, TensorView... Inputs>
+void give_reduction_result_precision(Result& result, Inputs const&... inputs)
+{
+  if constexpr (has_runtime_precision_v<tensor_element_t<Result>> && (HasPrecisionLabel<Inputs> && ...))
+  {
+    std::optional<Precision> p = Precision::exact();
+    auto combine = [&p](std::optional<Precision> const& label) {
+      p = (p && label) ? std::optional<Precision>(common_precision(*p, *label)) : std::nullopt;
+    };
+    (combine(inputs.default_precision_if_set()), ...);
+    if (p) declare_output_precision(result, *p, OutputValues::Overwritten);
+  }
 }
 
 template <class BackendSelector, class OutputSpan, class InputSpan, std::size_t InputRank, std::size_t ReducedRank>
@@ -250,6 +274,7 @@ template <linalg::KernelBackendSelector BackendSelector, TensorView InputTensor>
 [[nodiscard]] auto sum(BackendSelector&& selector, InputTensor const& input)
 {
   auto result = detail::make_sum_result(input, linalg::all_reduction_axes<tensor_mdspec_t<InputTensor>::rank()>());
+  detail::give_reduction_result_precision(result, input);
   sum(std::forward<BackendSelector>(selector), result, input);
   return result;
 }
@@ -278,6 +303,7 @@ template <linalg::KernelBackendSelector BackendSelector, TensorView InputTensor,
   constexpr std::size_t input_rank = tensor_mdspec_t<InputTensor>::rank();
   auto axes = linalg::make_reduction_axes<input_rank>(first_axis, rest_axes...);
   auto result = detail::make_sum_result(input, axes);
+  detail::give_reduction_result_precision(result, input);
   auto output_descriptor = mdspec_of(result);
   auto input_descriptor = mdspec_of(input);
   detail::dispatch_sum(std::forward<BackendSelector>(selector), output_descriptor, input_descriptor, std::move(axes));
@@ -407,6 +433,7 @@ template <class BackendSelector, class LhsTensor, class RhsTensor>
   using result_type =
       ScalarTensor<tensor_element_t<LhsTensor>, detail::reduction_result_storage_t<LhsTensor, RhsTensor>>;
   auto result = detail::make_scalar_result<result_type>(lhs);
+  detail::give_reduction_result_precision(result, lhs, rhs);
   inner_product(std::forward<BackendSelector>(selector), result, lhs, rhs);
   return result;
 }
@@ -505,6 +532,7 @@ template <class BackendSelector, TensorView InputTensor>
   using result_type =
       ScalarTensor<make_real_t<tensor_element_t<InputTensor>>, detail::reduction_result_storage_t<InputTensor>>;
   auto result = detail::make_scalar_result<result_type>(input);
+  detail::give_reduction_result_precision(result, input);
   norm(std::forward<BackendSelector>(selector), result, input);
   return result;
 }
