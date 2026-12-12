@@ -201,6 +201,9 @@ template <class S> void check_native_provider_calls()
   check(packed, grouped, Call::grouped);
   check(hotrg, Call::loop, Call::strided);
   check(hotrg, grouped, Call::grouped);
+  // A direct grouped request must still decline before allocating pointer
+  // arrays if the last slice overlaps the first slice one column later.
+  check({"column overlap", {8, 64, 0, 8}, 8, 8, 8, 56}, Call::loop, Call::grouped);
   check({"single matrix", {1, 0, 0, 0}, 2, 4, 3, 2}, Call::loop);
 #if UNI20_BACKEND_BLIS
   // One leaf of #262's 32-sector contraction on Fracton: eight interleaved

@@ -16,9 +16,27 @@
 #include <uni20/backend/blas/threading.hpp>
 #include <utility>
 #include <vector>
+#endif
 
 namespace uni20::linalg::detail::blas_backend
 {
+namespace
+{
+// The lowered output is nonempty and column-major, with ld >= rows.
+// Prove either that whole matrix spans are separate, or that every slice
+// fits side by side within a column (the interleaved HOTRG layout).
+template <class Matrix> bool disjoint_outputs(gemm_batch_op batch, Matrix const& output)
+{
+  auto const rows = static_cast<std::size_t>(output.rows);
+  auto const cols = static_cast<std::size_t>(output.cols);
+  auto const ld = static_cast<std::size_t>(output.leading_dimension);
+  auto const stride = batch.output_stride;
+  if (stride < rows) return false;
+  return cols - 1 <= (stride - rows) / ld || batch.count - 1 <= (ld - rows) / stride;
+}
+} // namespace
+
+#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
 namespace
 {
 // Use the vendor integer type for pointer parameters (two equal-width signed
@@ -158,6 +176,9 @@ GemmBatchCall try_native_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> co
   }
 #endif
 #if UNI20_USE_CBLAS_GEMM_BATCH
+  // Packed strides already prove independence for the strided path.
+  // Only grouped candidates need this check before allocating pointer arrays.
+  if (!disjoint_outputs(batch, c)) return GemmBatchCall::loop;
   // One homogeneous group. Only pointer arrays are allocated. Duplicate read
   // pointers and independent output elements follow the gemm_batch_op contract.
   using Element = std::conditional_t<is_complex_v<S>, void, S>;
@@ -186,54 +207,30 @@ INSTANTIATE(double);
 INSTANTIATE(cfloat);
 INSTANTIATE(cdouble);
 #undef INSTANTIATE
-} // namespace uni20::linalg::detail::blas_backend
 #endif
-
-namespace uni20::linalg::detail::blas_backend
-{
-namespace
-{
-// The lowered output is nonempty and column-major, with ld >= rows.
-// Prove either that whole matrix spans are separate, or that every slice
-// fits side by side within a column (the interleaved HOTRG layout).
-template <class Matrix> bool disjoint_outputs(gemm_batch_op batch, Matrix const& output)
-{
-  auto const rows = static_cast<std::size_t>(output.rows);
-  auto const cols = static_cast<std::size_t>(output.cols);
-  auto const ld = static_cast<std::size_t>(output.leading_dimension);
-  auto const stride = batch.output_stride;
-  if (stride < rows) return false;
-  return cols - 1 <= (stride - rows) / ld || batch.count - 1 <= (ld - rows) / stride;
-}
-} // namespace
 
 template <class S>
-GemmBatchCall run_prepared_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta)
+GemmBatchCall run_large_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta)
 {
-  if (batch.count > 1 && disjoint_outputs(batch, plan.output))
+  if (!disjoint_outputs(batch, plan.output))
   {
-    // Keep the choice of GEMM kernel independent of scheduler concurrency.
-    // Estimate work in floating point to avoid integer overflow.
-    constexpr double parallel_threshold = 16 * 1024 * 1024;
-    auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);
-    double const work = static_cast<double>(batch.count) * plan.output.rows * plan.output.cols * k;
-    if (work >= parallel_threshold)
-    {
-      async::execute_batch(
-          batch.count, [&](std::size_t i) { run_prepared_batch_entry(batch, plan, alpha, beta, i); },
-          async::BatchIsolation::isolated);
-      return GemmBatchCall::scheduled;
-    }
-#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
-    auto const submitted = try_native_batch(batch, plan, alpha, beta);
-    if (submitted != GemmBatchCall::loop) return submitted;
-#endif
+    run_prepared_batch_loop(batch, plan, alpha, beta);
+    return GemmBatchCall::loop;
   }
-  run_prepared_batch_loop(batch, plan, alpha, beta);
-  return GemmBatchCall::loop;
+  async::execute_batch(
+      batch.count,
+      [&](std::size_t i) {
+        auto entry = plan;
+        entry.output.data += i * batch.output_stride;
+        entry.lhs.data += i * batch.lhs_stride;
+        entry.rhs.data += i * batch.rhs_stride;
+        blas::detail::execute_gemm(entry, alpha, beta);
+      },
+      async::BatchIsolation::isolated);
+  return GemmBatchCall::scheduled;
 }
 
-#define INSTANTIATE(S) template GemmBatchCall run_prepared_batch(gemm_batch_op, blas::detail::GemmPlan<S> const&, S, S)
+#define INSTANTIATE(S) template GemmBatchCall run_large_batch(gemm_batch_op, blas::detail::GemmPlan<S> const&, S, S)
 INSTANTIATE(float);
 INSTANTIATE(double);
 INSTANTIATE(cfloat);

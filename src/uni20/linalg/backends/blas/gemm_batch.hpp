@@ -7,6 +7,7 @@
  */
 
 #include <uni20/linalg/backends/blas/gemm.hpp>
+#include <uni20/linalg/blas/gemm_batch.hpp>
 
 #include <optional>
 
@@ -23,23 +24,19 @@ enum class GemmBatchCall
 };
 
 template <class S>
-void run_prepared_batch_entry(gemm_batch_op batch, blas::detail::GemmPlan<S> entry, S alpha, S beta, std::size_t i)
-{
-  entry.output.data += i * batch.output_stride;
-  entry.lhs.data += i * batch.lhs_stride;
-  entry.rhs.data += i * batch.rhs_stride;
-  blas::detail::execute_gemm(entry, alpha, beta);
-}
-
-template <class S>
 void run_prepared_batch_loop(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta)
 {
-  for (std::size_t i = 0; i < batch.count; ++i)
-    run_prepared_batch_entry(batch, plan, alpha, beta, i);
+  auto const transa = blas::blas_trans_char<S>(plan.lhs.transform);
+  auto const transb = blas::blas_trans_char<S>(plan.rhs.transform);
+  auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);
+  blas::detail::for_each_gemm(batch, plan.output.data, plan.lhs.data, plan.rhs.data, [&](S* c, S const* a, S const* b) {
+    uni20::blas::gemm(transa, transb, plan.output.rows, plan.output.cols, k, alpha, a, plan.lhs.leading_dimension, b,
+                      plan.rhs.leading_dimension, beta, c, plan.output.leading_dimension);
+  });
 }
 
 template <class S>
-GemmBatchCall run_prepared_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta);
+GemmBatchCall run_large_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta);
 
 #if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
 // The result identifies a submitted native call. A loop result leaves the output untouched.
@@ -48,6 +45,26 @@ template <class S>
 GemmBatchCall try_native_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta,
                                std::optional<GemmBatchCall> requested = std::nullopt);
 #endif
+
+template <class S>
+GemmBatchCall run_prepared_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta)
+{
+  if (batch.count > 1)
+  {
+    // Keep tiny batches on the ordinary provider path. Estimate work in
+    // floating point to avoid integer overflow, independent of concurrency.
+    constexpr double parallel_threshold = 16 * 1024 * 1024;
+    auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);
+    double const work = static_cast<double>(batch.count) * plan.output.rows * plan.output.cols * k;
+    if (work >= parallel_threshold) return run_large_batch(batch, plan, alpha, beta);
+#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
+    auto const submitted = try_native_batch(batch, plan, alpha, beta);
+    if (submitted != GemmBatchCall::loop) return submitted;
+#endif
+  }
+  run_prepared_batch_loop(batch, plan, alpha, beta);
+  return GemmBatchCall::loop;
+}
 } // namespace detail::blas_backend
 
 // Only immediate host operands promise direct access to the backing batch.

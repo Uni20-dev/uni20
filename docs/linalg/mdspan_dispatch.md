@@ -1069,7 +1069,9 @@ three cases. Read-only inputs may be shared. Follow the
 for concurrent one-thread calls, including OpenMP builds of OpenBLAS.
 
 Smaller independent batches use the prepared serial loop unless a native
-CBLAS routine meets its provider crossover. The strided interface requires
+CBLAS routine meets its provider crossover. These small batches skip the
+output independence check unless they qualify for grouped CBLAS, which
+checks independence before allocating pointer arrays. The strided interface requires
 tightly packed matrices whose strides fit the provider integer type, ensuring
 the full final stride is backed by storage. Grouped CBLAS takes one pointer
 per matrix, including repeated input pointers and interleaved output slices.
