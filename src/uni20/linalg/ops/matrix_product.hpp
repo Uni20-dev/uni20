@@ -61,8 +61,11 @@ void assign_product(Selector&& selector, Output&& output, A const& a, B const& b
   require_precision<S>(p);
   if constexpr (has_runtime_precision_v<S>)
   {
+    // Read the coefficient before the output is prepared: it may refer to an element of the
+    // output, which preparation can reset or free.
+    S const coefficient(alpha);
     prepare_output(output, detail::matrix_product_shape(a, b), p);
-    gemm(std::forward<Selector>(selector), output, S(alpha), a, b, S{}, p);
+    gemm(std::forward<Selector>(selector), output, coefficient, a, b, S{}, p);
   }
   else
   {
