@@ -35,10 +35,12 @@ the original strided input, including a borrowed `permute` view. A zero-length
 summed axis produces zeros at the logical output positions. A zero-length
 surviving axis produces an empty result. When all summed axes have length
 one and some axes survive, the adapter copies the surviving view on device,
-preserving its strides and storage offset. This avoids a cuTENSOR 2.2
-permutation that can issue a misaligned vector read on packed blocks.
-For a rank-zero input, the sum copies
-the selected scalar bit for bit, including when either view starts at an offset.
+using the input’s index type for its strides and storage span. This preserves
+the source offset and copies each value bit for bit. It avoids a misaligned
+vector read in the cuTENSOR permutation kernel observed with versions 2.2.0,
+2.8.0 and 2.8.1 ([#425](https://github.com/Uni20-dev/uni20/issues/425)).
+For a rank-zero input, the sum copies the selected scalar bit for bit,
+including when either view starts at an offset.
 
 cuTENSOR accumulates at the input's real precision and chooses its own summation
 order. For complex inputs, an extra length-two mode keeps the real and imaginary
