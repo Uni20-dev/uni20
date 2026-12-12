@@ -816,8 +816,9 @@ void report_sketch(p::report_builder& setup, sketch_options const& sketch)
 
 template <uni20::Real R, class Place = host_place>
 int run_flow(std::size_t D, int rounds, std::string_view temperature, uni20::Precision precision, int quadrature_points,
-             cut_method method, sketch_options const& sketch)
+             std::optional<cut_method> requested, sketch_options const& sketch)
 {
+  cut_method const method = requested.value_or(default_cut_method<R>);
   R const ratio = read_real<R>(temperature, precision);
   if (!uni20::isfinite(ratio) || ratio <= 0) throw std::invalid_argument("temperature must be finite and positive");
   R const K = critical_coupling<R>(model::clock, 2, precision) / ratio;
@@ -1041,7 +1042,8 @@ int run_cut_benchmark(std::vector<std::size_t> const& bonds, int rounds, int rep
       .row("--second-cuda-device=N", "With --execution=cuda --check: also check a step on a tensor on device N")
       .row("--check", "Original double-precision definition and flow checks; with cuda, also the CUDA step")
       .row("--gram-cut=M",
-           "svd|eigh|selected-eigh|jacobi-eigh|jacobi-svd|dc-eigh|dc-svd|rsvd|nystrom (default svd): how a step "
+           "svd|eigh|selected-eigh|jacobi-eigh|jacobi-svd|dc-eigh|dc-svd|rsvd|nystrom (default selected-eigh for "
+           "float, double and binary128, otherwise svd): how a step "
            "takes the leading vectors of the gram; the jacobi methods need --execution=cuda, and the "
            "dc methods --execution=cpu. With cuTensorNet enabled, CUDA also accepts cutensornet-gesvd, "
            "cutensornet-gesvdj and cutensornet-gesvdp.")
@@ -1128,7 +1130,7 @@ int main(int argc, char** argv)
   std::string_view temperature = "1", precision = "fp64", execution = "cpu";
   [[maybe_unused]] int cuda_device = 0;
   [[maybe_unused]] std::optional<int> second_device;
-  cut_method method = cut_method::svd;
+  std::optional<cut_method> method; // the default depends on the scalar type: default_cut_method
   sketch_options sketch;
   std::vector<std::size_t> bonds{8, 16, 24};
   int repeat = 3;
@@ -1204,8 +1206,9 @@ int main(int argc, char** argv)
     }
     if (explicit_bits && precision != "mpreal") usage("--bits requires --precision=mpreal");
     if (execution != "cpu" && execution != "cuda") usage("--execution is cpu or cuda");
-    if (execution == "cpu" && cut_method_needs_device(method)) usage("the selected Gram cut requires --execution=cuda");
-    if (execution == "cuda" && cut_method_needs_host(method))
+    if (method && execution == "cpu" && cut_method_needs_device(*method))
+      usage("the selected Gram cut requires --execution=cuda");
+    if (method && execution == "cuda" && cut_method_needs_host(*method))
       usage("--gram-cut=dc-eigh and dc-svd run only with --execution=cpu");
     if (check && precision != "fp64")
       usage("--check runs the original double checks; use uni20_models_tests for precision coverage");

@@ -183,6 +183,14 @@ struct cut_position
 // float and double and, when configured, MPLAPACK binary128.  binary80 and MPFR have only the full solver.
 template <uni20::Real R> inline constexpr bool selected_eigh_supported = uni20::LapackReal<R>;
 
+/// \brief The cut a flow of the example takes when none is named: the leading eigenpairs by index
+///        range where LAPACK provides them, and otherwise the full SVD.
+/// \details The two give the same flow to rounding; at bond 32 the selected eigensolver cut is about
+///          fifty times faster (#411).
+template <uni20::Real R>
+inline constexpr cut_method default_cut_method =
+    selected_eigh_supported<R> ? cut_method::selected_eigh : cut_method::svd;
+
 // The divide-and-conquer drivers (#205) cover the same scalars; binary80 and MPFR decline them.
 template <uni20::Real R> inline constexpr bool divide_and_conquer_supported = uni20::LapackReal<R>;
 
