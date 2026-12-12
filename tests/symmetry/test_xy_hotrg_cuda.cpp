@@ -91,7 +91,10 @@ TEST_F(XyHotrgCuda, TracesAndRestartedRingSpectraMatchHost)
       EXPECT_LT(result.residual, 1e-9);
       ASSERT_EQ(result.eigenvalues.size(), 1U);
       EXPECT_NEAR(result.eigenvalues.front(), reference.eigenvalues.front(), 1e-10);
-      if (!twist && blocks == 3) EXPECT_GT(result.applications, opts.krylov_dimension);
+      if (!twist && blocks == 3)
+      {
+        EXPECT_GT(result.applications, opts.krylov_dimension);
+      }
     }
   }
 }
