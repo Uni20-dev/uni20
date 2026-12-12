@@ -9,6 +9,7 @@
 #include <numeric>
 #include <semaphore>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -97,6 +98,34 @@ TEST(DebugSchedulerTest, GlobalBatchUsesCallerWhenSchedulerIsCleared)
   visited.clear();
   execute_batch(3, record);
   EXPECT_EQ(visited, (std::vector<std::size_t>{2, 1, 0}));
+}
+
+TEST(DebugSchedulerTest, CallerBatchWarnsOnceThatNoSchedulerIsInstalled)
+{
+  using namespace uni20;
+  using namespace uni20::async;
+  std::vector<std::string> warnings;
+  display::scoped_sink capture([&](display::event const& event) {
+    if (auto const* text = std::get_if<presentation::styled_text>(&event.content))
+      warnings.push_back(presentation::render_plain(*text));
+  });
+  ScopedScheduler cleared(nullptr);
+  uni20::async::detail::serial_batch_warned() = false;
+  auto ignore = [](std::size_t) {};
+
+  execute_batch(1, ignore); // one item: nothing to run in parallel
+  EXPECT_TRUE(warnings.empty());
+  execute_batch(3, ignore);
+  ASSERT_EQ(warnings.size(), 1U);
+  EXPECT_NE(warnings[0].find("no scheduler is installed"), std::string::npos);
+  execute_batch(3, ignore); // once per process
+  EXPECT_EQ(warnings.size(), 1U);
+
+  uni20::async::detail::serial_batch_warned() = false;
+  DebugScheduler scheduler;
+  ScopedScheduler installed(&scheduler); // an installed scheduler, even a serial one, does not warn
+  execute_batch(3, ignore);
+  EXPECT_EQ(warnings.size(), 1U);
 }
 
 TEST(DebugSchedulerTest, CallerBatchVisitsEveryIndexWhenTheCallableModifiesItsArgument)

@@ -8,6 +8,7 @@
 #include "scheduler.hpp"
 #include "task_registry.hpp"
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -336,6 +337,25 @@ namespace detail
 inline DebugScheduler DefaultScheduler;
 // An explicit installation is visible even during static initialization.
 inline constinit std::optional<IAsyncScheduler*> installed_scheduler;
+
+/// \brief Whether a batch has already warned that it ran serially for want of a scheduler.
+/// \details Exposed so that a test can reset it.
+inline std::atomic<bool>& serial_batch_warned()
+{
+  static constinit std::atomic<bool> warned{false};
+  return warned;
+}
+
+/// \brief Warn, once per process, that a batch of several items ran on the caller.
+/// \param size Number of work items in the batch.
+inline void warn_serial_batch(std::size_t size)
+{
+  if (serial_batch_warned().exchange(true, std::memory_order_relaxed)) return;
+  display::warning("uni20: a batch of {} work items ran on one thread because no scheduler is installed. "
+                   "Install a TbbScheduler in main to run library batches in parallel, or a DebugScheduler for "
+                   "deliberately serial runs. This warning is shown once.",
+                   size);
+}
 } // namespace detail
 
 /// \brief Sets the process-wide scheduler used by async helpers.
@@ -374,6 +394,8 @@ class ScopedScheduler {
 template <HostTask Task> void schedule(Task&& task) { get_global_scheduler()->schedule(std::move(task)); }
 
 /// \brief Execute a synchronous batch on the installed scheduler, or on the caller if none is installed.
+/// \details On the caller, a batch of more than one item warns once per process that no scheduler is
+///          installed: library operations take their parallelism from the installed scheduler.
 /// \tparam Function Callable accepting one `std::size_t` index.
 /// \param size Number of work items.
 /// \param function Work-item callable borrowed until the call returns.
@@ -385,11 +407,14 @@ void execute_batch(std::size_t size, Function&& function, BatchIsolation isolati
   if (auto* scheduler = detail::installed_scheduler.value_or(nullptr))
     scheduler->execute_batch(size, std::forward<Function>(function), isolation);
   else
+  {
+    if (size > 1) detail::warn_serial_batch(size);
     for (std::size_t index = 0; index < size; ++index)
     {
       auto item_index = index;
       std::invoke(function, item_index);
     }
+  }
 }
 
 /// \brief Schedule a CUDA task on the currently configured global scheduler.

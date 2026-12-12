@@ -124,6 +124,10 @@ wakeup can still resume a suspended task. See [Lifetime and Quiescence](schedule
 of independent ordinary function calls. The free `execute_batch(...)` helper
 uses the explicitly installed global scheduler. With no scheduler installed,
 it executes each item on the calling thread, including during static initialization.
+The first such batch with more than one item prints a warning, once per
+process, since library operations take their parallelism from the installed
+scheduler. Install a `TbbScheduler` in `main` to run them in parallel, or a
+`DebugScheduler` for deliberately serial runs; neither warns.
 On successful return, every index in
 `[0, count)` has been invoked exactly once and the callable is no longer
 borrowed by the scheduler.
