@@ -14,6 +14,7 @@
 #include <utility>
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 static_assert(BlockTensorStorage<SeparateSparseBlockStorage<>>);
 static_assert(BlockTensorStorage<ParallelSeparateSparseBlockStorage<>>);

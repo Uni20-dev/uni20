@@ -45,8 +45,8 @@ TEST(SpinHalfHeisenbergModelTest, BuildsTheOrderedU1LocalSpace)
   ASSERT_EQ(local.space.size(), 2);
   EXPECT_EQ(local.space[0], local.up);
   EXPECT_EQ(local.space[1], local.down);
-  EXPECT_EQ(uni20::u1_component(local.up, "Sz"), uni20::U1{uni20::half_int{0.5}});
-  EXPECT_EQ(uni20::u1_component(local.down, "Sz"), uni20::U1{uni20::half_int{-0.5}});
+  EXPECT_EQ(uni20::symmetry::u1_component(local.up, "Sz"), uni20::symmetry::U1{uni20::half_int{0.5}});
+  EXPECT_EQ(uni20::symmetry::u1_component(local.down, "Sz"), uni20::symmetry::U1{uni20::half_int{-0.5}});
   EXPECT_EQ(uni20::models::SpinHalfU1Site::coordinate(uni20::models::SpinHalfState::up), 0);
   EXPECT_EQ(uni20::models::SpinHalfU1Site::coordinate(uni20::models::SpinHalfState::down), 1);
   EXPECT_THROW(static_cast<void>(uni20::models::make_spin_half_u1_site("")), std::invalid_argument);
@@ -58,7 +58,7 @@ TEST(SpinHalfHeisenbergModelTest, BuildsNormalizedNeelProductMpsWithCumulativeCh
   auto const mps = uni20::models::make_neel_product_mps(4, local);
 
   ASSERT_EQ(mps.size(), 4);
-  auto const q0 = uni20::QNum::identity(local.symmetry);
+  auto const q0 = uni20::symmetry::QNum::identity(local.symmetry);
   for (std::size_t site = 0; site < mps.size(); ++site)
   {
     auto const& value = mps.site(site);
@@ -128,11 +128,11 @@ TEST(SpinHalfHeisenbergModelTest, BuildsReducedBoundaryHeisenbergMpo)
   }
 
   auto const& bulk_auxiliary = mpo.site(1).codomain().template space<0>();
-  EXPECT_EQ(uni20::u1_component(bulk_auxiliary[1], "Sz"), uni20::U1{1});
-  EXPECT_EQ(uni20::u1_component(bulk_auxiliary[2], "Sz"), uni20::U1{-1});
-  EXPECT_TRUE(uni20::is_identity(bulk_auxiliary[0]));
-  EXPECT_TRUE(uni20::is_identity(bulk_auxiliary[3]));
-  EXPECT_TRUE(uni20::is_identity(bulk_auxiliary[4]));
+  EXPECT_EQ(uni20::symmetry::u1_component(bulk_auxiliary[1], "Sz"), uni20::symmetry::U1{1});
+  EXPECT_EQ(uni20::symmetry::u1_component(bulk_auxiliary[2], "Sz"), uni20::symmetry::U1{-1});
+  EXPECT_TRUE(uni20::symmetry::is_identity(bulk_auxiliary[0]));
+  EXPECT_TRUE(uni20::symmetry::is_identity(bulk_auxiliary[3]));
+  EXPECT_TRUE(uni20::symmetry::is_identity(bulk_auxiliary[4]));
   EXPECT_THROW(static_cast<void>(uni20::models::make_spin_half_heisenberg_mpo(0, local)), std::invalid_argument);
 }
 

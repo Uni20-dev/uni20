@@ -5,6 +5,7 @@
 #include <uni20/symmetry/block_tensor_trace.hpp>
 
 using namespace uni20;
+using namespace uni20::symmetry;
 using namespace uni20::test;
 
 namespace

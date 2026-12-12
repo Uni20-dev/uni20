@@ -57,7 +57,7 @@ concept BlockTensorView = requires(block_tensor_type_t<Tensor> const& tensor, st
   typename block_tensor_type_t<Tensor>::codomain_type;
   typename block_tensor_type_t<Tensor>::storage_policy;
   typename block_tensor_type_t<Tensor>::backend_selector_type;
-  { tensor.symmetry() } -> std::same_as<Symmetry>;
+  { tensor.symmetry() } -> std::same_as<symmetry::Symmetry>;
   { tensor.domain() } -> std::same_as<block_tensor_domain_t<Tensor> const&>;
   { tensor.codomain() } -> std::same_as<block_tensor_codomain_t<Tensor> const&>;
   { block_tensor_type_t<Tensor>::order() } -> std::same_as<std::size_t>;

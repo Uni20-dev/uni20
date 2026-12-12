@@ -74,13 +74,19 @@ template <Space SpaceType> auto factor_size(Dual<SpaceType> const& space) -> std
   return factor_size(space.base());
 }
 
-inline auto factor_qnum(BlockSpace const& space, std::size_t coordinate) -> QNum const& { return space[coordinate].q; }
+inline auto factor_qnum(BlockSpace const& space, std::size_t coordinate) -> symmetry::QNum const&
+{
+  return space[coordinate].q;
+}
 
-inline auto factor_qnum(LocalSpace const& space, std::size_t coordinate) -> QNum const& { return space[coordinate]; }
+inline auto factor_qnum(LocalSpace const& space, std::size_t coordinate) -> symmetry::QNum const&
+{
+  return space[coordinate];
+}
 
-inline auto factor_qnum(QNumSpace const& space, std::size_t) -> QNum const& { return space.qnum(); }
+inline auto factor_qnum(QNumSpace const& space, std::size_t) -> symmetry::QNum const& { return space.qnum(); }
 
-template <Space SpaceType> auto factor_qnum(Dual<SpaceType> const& space, std::size_t coordinate) -> QNum
+template <Space SpaceType> auto factor_qnum(Dual<SpaceType> const& space, std::size_t coordinate) -> symmetry::QNum
 {
   return dual(factor_qnum(space.base(), coordinate));
 }
@@ -119,7 +125,7 @@ auto boundary_factor_sizes(CodomainType const& codomain,
 }
 
 template <std::size_t KeyCoordinateCount, class CodomainType, class DomainType>
-auto is_legal_block_key(Symmetry const& symmetry, CodomainType const& codomain, DomainType const& domain,
+auto is_legal_block_key(symmetry::Symmetry const& symmetry, CodomainType const& codomain, DomainType const& domain,
                         BlockKey<KeyCoordinateCount> const& key) -> bool
 {
   auto const sizes = boundary_factor_sizes<KeyCoordinateCount>(codomain, domain);
@@ -128,10 +134,10 @@ auto is_legal_block_key(Symmetry const& symmetry, CodomainType const& codomain, 
     if (key.coordinate(axis) >= sizes[axis]) return false;
   }
 
-  QNum codomain_charge = QNum::identity(symmetry);
-  QNum domain_charge = QNum::identity(symmetry);
+  symmetry::QNum codomain_charge = symmetry::QNum::identity(symmetry);
+  symmetry::QNum domain_charge = symmetry::QNum::identity(symmetry);
   std::size_t key_axis = 0;
-  auto add_charge = [&](auto const& space, QNum& charge) {
+  auto add_charge = [&](auto const& space, symmetry::QNum& charge) {
     using space_type = std::remove_cvref_t<decltype(space)>;
     std::size_t coordinate = 0;
     if constexpr (BlockTensorSpaceTraits<space_type>::has_block_coordinate)
@@ -192,7 +198,8 @@ class BlockTensor {
     /// \param codomain Ordered codomain spaces.
     /// \param domain Ordered domain spaces.
     /// \param stored_keys Legal keys to allocate; order is canonicalized.
-    BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain, std::vector<key_type> stored_keys)
+    BlockTensor(symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
+                std::vector<key_type> stored_keys)
       requires SparseBlockStorage<storage_policy>
         : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)),
           storage_(this->make_storage(std::move(stored_keys)))
@@ -200,8 +207,8 @@ class BlockTensor {
 
     /// \brief Construct a sparse tensor in an explicit leaf allocation context.
     template <class Context>
-    BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain, std::vector<key_type> stored_keys,
-                Context& context)
+    BlockTensor(symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
+                std::vector<key_type> stored_keys, Context& context)
       requires SparseBlockStorage<storage_policy> &&
                    std::constructible_from<
                        storage_type,
@@ -216,7 +223,7 @@ class BlockTensor {
     /// \param codomain Ordered codomain spaces.
     /// \param domain Ordered domain spaces.
     /// \param stored_keys Legal keys to allocate; order is canonicalized.
-    BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain,
+    BlockTensor(symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
                 std::initializer_list<key_type> stored_keys)
       requires SparseBlockStorage<storage_policy>
         : BlockTensor(symmetry, std::move(codomain), std::move(domain), std::vector<key_type>(stored_keys))
@@ -226,7 +233,7 @@ class BlockTensor {
     /// \param symmetry Explicit tensor symmetry context.
     /// \param codomain Ordered codomain spaces.
     /// \param domain Ordered domain spaces.
-    BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain)
+    BlockTensor(symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain)
       requires CompleteBlockStorage<storage_policy>
         : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)),
           storage_(this->make_complete_storage())
@@ -234,7 +241,7 @@ class BlockTensor {
 
     /// \brief Construct a complete tensor in an explicit leaf allocation context.
     template <class Context>
-    BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain, Context& context)
+    BlockTensor(symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain, Context& context)
       requires CompleteBlockStorage<storage_policy> &&
                    std::constructible_from<
                        storage_type,
@@ -249,7 +256,7 @@ class BlockTensor {
     /// \param codomain Ordered codomain spaces.
     /// \param domain Ordered domain spaces.
     /// \param stored_keys Legal keys to allocate; order is canonicalized.
-    BlockTensor(uninitialized_t, Symmetry symmetry, codomain_type codomain, domain_type domain,
+    BlockTensor(uninitialized_t, symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
                 std::vector<key_type> stored_keys)
       requires SparseBlockStorage<storage_policy>
         : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)),
@@ -258,7 +265,7 @@ class BlockTensor {
 
     /// \brief Allocate uninitialized sparse blocks in an explicit leaf allocation context.
     template <class Context>
-    BlockTensor(uninitialized_t, Symmetry symmetry, codomain_type codomain, domain_type domain,
+    BlockTensor(uninitialized_t, symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
                 std::vector<key_type> stored_keys, Context& context)
       requires SparseBlockStorage<storage_policy> &&
                    std::constructible_from<
@@ -274,7 +281,7 @@ class BlockTensor {
     /// \param codomain Ordered codomain spaces.
     /// \param domain Ordered domain spaces.
     /// \param stored_keys Legal keys to allocate; order is canonicalized.
-    BlockTensor(uninitialized_t, Symmetry symmetry, codomain_type codomain, domain_type domain,
+    BlockTensor(uninitialized_t, symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
                 std::initializer_list<key_type> stored_keys)
       requires SparseBlockStorage<storage_policy>
         : BlockTensor(uninitialized, symmetry, std::move(codomain), std::move(domain),
@@ -285,7 +292,7 @@ class BlockTensor {
     /// \param symmetry Explicit tensor symmetry context.
     /// \param codomain Ordered codomain spaces.
     /// \param domain Ordered domain spaces.
-    BlockTensor(uninitialized_t, Symmetry symmetry, codomain_type codomain, domain_type domain)
+    BlockTensor(uninitialized_t, symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain)
       requires CompleteBlockStorage<storage_policy>
         : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)),
           storage_(this->make_complete_storage(StorageInitialization::Uninitialized))
@@ -293,7 +300,8 @@ class BlockTensor {
 
     /// \brief Allocate uninitialized complete blocks in an explicit leaf allocation context.
     template <class Context>
-    BlockTensor(uninitialized_t, Symmetry symmetry, codomain_type codomain, domain_type domain, Context& context)
+    BlockTensor(uninitialized_t, symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
+                Context& context)
       requires CompleteBlockStorage<storage_policy> &&
                    std::constructible_from<
                        storage_type,
@@ -305,8 +313,8 @@ class BlockTensor {
 
     /// \brief Construct zero blocks at an explicit working precision.
     /// \details Fixed scalars require native precision. Every element of runtime scalars keeps this precision.
-    BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain, std::vector<key_type> stored_keys,
-                Precision p)
+    BlockTensor(symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
+                std::vector<key_type> stored_keys, Precision p)
       requires SparseBlockStorage<storage_policy> &&
                    std::same_as<typename storage_policy::leaf_storage_policy, HostStorage>
         : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)),
@@ -315,7 +323,7 @@ class BlockTensor {
       if constexpr (has_runtime_precision_v<value_type>) precision_.default_precision(p);
     }
 
-    BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain,
+    BlockTensor(symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
                 std::initializer_list<key_type> stored_keys, Precision p)
       requires SparseBlockStorage<storage_policy> &&
                std::same_as<typename storage_policy::leaf_storage_policy, HostStorage>
@@ -324,7 +332,7 @@ class BlockTensor {
 
     /// \brief Construct zero blocks at an explicit working precision.
     /// \details Fixed scalars require native precision. Every element of runtime scalars keeps this precision.
-    BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain, Precision p)
+    BlockTensor(symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain, Precision p)
       requires CompleteBlockStorage<storage_policy> &&
                    std::same_as<typename storage_policy::leaf_storage_policy, HostStorage>
         : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)),
@@ -335,7 +343,7 @@ class BlockTensor {
 
     /// \brief Allocate unset blocks at an explicit working precision.
     /// \details Fixed scalars require native precision. Every element of runtime scalars keeps this precision.
-    BlockTensor(uninitialized_t, Symmetry symmetry, codomain_type codomain, domain_type domain,
+    BlockTensor(uninitialized_t, symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
                 std::vector<key_type> stored_keys, Precision p)
       requires SparseBlockStorage<storage_policy> &&
                    std::same_as<typename storage_policy::leaf_storage_policy, HostStorage>
@@ -345,7 +353,7 @@ class BlockTensor {
       if constexpr (has_runtime_precision_v<value_type>) precision_.default_precision(p);
     }
 
-    BlockTensor(uninitialized_t, Symmetry symmetry, codomain_type codomain, domain_type domain,
+    BlockTensor(uninitialized_t, symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
                 std::initializer_list<key_type> stored_keys, Precision p)
       requires SparseBlockStorage<storage_policy> &&
                std::same_as<typename storage_policy::leaf_storage_policy, HostStorage>
@@ -355,7 +363,7 @@ class BlockTensor {
 
     /// \brief Allocate unset blocks at an explicit working precision.
     /// \details Fixed scalars require native precision. Every element of runtime scalars keeps this precision.
-    BlockTensor(uninitialized_t, Symmetry symmetry, codomain_type codomain, domain_type domain, Precision p)
+    BlockTensor(uninitialized_t, symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain, Precision p)
       requires CompleteBlockStorage<storage_policy> &&
                    std::same_as<typename storage_policy::leaf_storage_policy, HostStorage>
         : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)),
@@ -389,7 +397,7 @@ class BlockTensor {
     }
 
     /// \brief Return the explicit symmetry context.
-    auto symmetry() const -> Symmetry { return symmetry_; }
+    auto symmetry() const -> symmetry::Symmetry { return symmetry_; }
 
     /// \brief Return the ordered codomain value.
     auto codomain() const -> codomain_type const& { return codomain_; }
@@ -650,7 +658,7 @@ class BlockTensor {
     struct ValidatedStorageTag
     {};
 
-    BlockTensor(Symmetry symmetry, codomain_type codomain, domain_type domain, storage_type storage,
+    BlockTensor(symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain, storage_type storage,
                 detail::precision_default<value_type> precision, ValidatedStorageTag)
         : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)), precision_(precision),
           storage_(std::move(storage))
@@ -841,7 +849,7 @@ class BlockTensor {
       return static_cast<std::size_t>(found - keys.begin());
     }
 
-    Symmetry symmetry_;
+    symmetry::Symmetry symmetry_;
     codomain_type codomain_;
     domain_type domain_;
     [[no_unique_address]] detail::precision_default<value_type> precision_;

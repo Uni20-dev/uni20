@@ -11,6 +11,7 @@ namespace
 {
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 auto lookup_works() -> bool
 {

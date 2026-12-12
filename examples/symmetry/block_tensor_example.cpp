@@ -12,6 +12,7 @@
 #include <utility>
 
 using namespace uni20;
+using namespace uni20::symmetry;
 
 template <class Boundary> void print_boundary(Boundary const& boundary)
 {

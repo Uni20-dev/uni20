@@ -42,7 +42,7 @@ static_assert(CanBindBlockSpace<Tensor&> && CanBindBlockSpace<Tensor const&>);
 static_assert(!CanBindBlockSpace<Tensor> && !CanBindBlockSpace<Tensor const>);
 static_assert(CanBindBlockSpace<decltype(uni20::as_block_tensor_view(std::declval<Tensor&>()))>);
 
-auto make_prototype(uni20::Symmetry const& symmetry, uni20::BlockSpace const& space) -> Tensor
+auto make_prototype(uni20::symmetry::Symmetry const& symmetry, uni20::BlockSpace const& space) -> Tensor
 {
   return Tensor(symmetry, uni20::Codomain{space}, uni20::Domain{space}, {Key{{0, 0}}, Key{{1, 1}}});
 }
@@ -69,9 +69,9 @@ void fill_diagonal_operator(Tensor& matrix)
 
 TEST(BlockTensorVectorOpsTest, FreezesStructureAndAllocatesWithoutDenseProjection)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const space(symmetry, {{q0, 2}, {q1, 1}}, "state");
   Tensor prototype = make_prototype(symmetry, space);
   fill(prototype, 2.0);
@@ -99,9 +99,9 @@ TEST(BlockTensorVectorOpsTest, FreezesStructureAndAllocatesWithoutDenseProjectio
 
 TEST(BlockTensorVectorOpsTest, CountsCompressedDiagonalDegreesOfFreedom)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const space(symmetry, {{q0, 3}, {q1, 2}}, "diagonal-state");
   using DiagonalTensor = uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>,
                                             uni20::Domain<uni20::BlockSpace>, uni20::PackedDiagonalBlockStorage<>>;
@@ -123,9 +123,9 @@ TEST(BlockTensorVectorOpsTest, CountsCompressedDiagonalDegreesOfFreedom)
 
 TEST(BlockTensorVectorOpsTest, AllocatesCompletePackedVectorsFromTheirBoundaries)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const space(symmetry, {{q0, 2}, {q1, 1}}, "state");
   using CompleteTensor = uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>,
                                             uni20::Domain<uni20::BlockSpace>, uni20::PackedCompleteBlockStorage<>>;
@@ -182,11 +182,11 @@ TYPED_TEST_SUITE(BlockPrototypeContextTest, ContextStorageTypes);
 
 TYPED_TEST(BlockPrototypeContextTest, RetainsContextThroughTemporaryViewsIncludingEmptySpaces)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
   using T = uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>, uni20::Domain<uni20::BlockSpace>, TypeParam>;
   for (bool empty : {false, true})
   {
-    auto const q0 = uni20::QNum::identity(symmetry);
+    auto const q0 = uni20::symmetry::QNum::identity(symmetry);
     uni20::BlockSpace const space = empty ? uni20::BlockSpace(symmetry, {})
                                           : uni20::BlockSpace(symmetry, {{q0, 2}});
     AllocationContext allocation;
@@ -223,9 +223,9 @@ TYPED_TEST(BlockPrototypeContextTest, RetainsContextThroughTemporaryViewsIncludi
 
 TEST(BlockTensorVectorOpsTest, RunsU1BlockTensorThroughSymmetricLanczos)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const space(symmetry, {{q0, 2}, {q1, 1}}, "state");
   Tensor initial = make_prototype(symmetry, space);
   fill(initial, 1.0);
@@ -261,9 +261,9 @@ TEST(BlockTensorVectorOpsTest, RunsU1BlockTensorThroughSymmetricLanczos)
 
 TEST(BlockTensorVectorOpsTest, GmresPreservesU1BlocksAndBoundaries)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const space(symmetry, {{q0, 2}, {q1, 1}}, "state");
   Tensor x = make_prototype(symmetry, space);
   Tensor rhs = make_prototype(symmetry, space);
