@@ -111,9 +111,11 @@ TEST(DisplaySinkDeathTest, InstalledSinkIsReleasedAtExit)
         std::exit(0);
       },
       ::testing::ExitedWithCode(0), "");
-  std::ifstream written(path);
   std::string line;
-  std::getline(written, line);
+  {
+    std::ifstream written(path);
+    std::getline(written, line);
+  } // closed before the directory is removed: NFS keeps an unlinked open file as a .nfs entry
   EXPECT_NE(line.find("written before exit"), std::string::npos);
   std::error_code error;
   std::filesystem::remove_all(directory, error);
