@@ -222,10 +222,9 @@ semantics; the single-rounding rule here applies to basic arithmetic operators.
 
 ```cpp
 auto q = Precision::bits(400);
-auto promoted = x.at(q);
-x = promoted;                    // x now also has 400 bits.
-// x + y would now throw: y still has 256 bits.
-auto sum = x + y.at(q);
+auto promoted = x.at(q);         // x keeps its 256 bits; promoted has 400.
+// promoted + y would throw: y still has 256 bits.
+auto sum = promoted + y.at(q);
 ```
 
 Arithmetic and conversions round to nearest, ties to even. Native floating-point
@@ -543,7 +542,7 @@ uni20::complex<uni20::mpreal> z{"1.25", "-0.5", p};
 auto product = z * uni20::conj(z); // Owning complex result.
 auto magnitude = uni20::abs(z);   // Owning real at p.
 auto component = z.real();        // Independent owning copy.
-z.imag(uni20::mpreal{"0.1", uni20::Precision::bits(400)}); // Round to p.
+z.imag(uni20::mpreal{"0.1", uni20::Precision::bits(400)}.at(p)); // Convert to p first.
 ```
 
 Both components are exact, or both share one finite precision. Construction from

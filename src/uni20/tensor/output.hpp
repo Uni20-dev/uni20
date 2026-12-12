@@ -243,7 +243,9 @@ namespace detail
 // - A structural view cannot change the precision of its tensor, so a view of a tensor at another
 //   precision is rejected.
 // - An owning output that was built without a precision takes the operation precision in the same
-//   way; a view of such a tensor needs nothing.
+//   way. A view of such a tensor gets no precision here: each element keeps the precision of the
+//   value it holds, so a write at another precision fails in the kernel, possibly after other
+//   elements were written.
 // - This happens before any backend runs, and it is not undone if the operation then fails.
 template <MutableTensorView Output> void declare_output_precision(Output& output, Precision p, OutputValues values)
 {
