@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <cstdlib>
 #include <memory_resource>
 #include <numeric>
 #include <string>
@@ -69,14 +68,14 @@ TEST(TiledPermutation, CopyAssignsOverlappingEmptyMember)
   EXPECT_EQ(output.marker, 34);
 }
 
-TEST(TiledPermutation, PowerOfTwoSourceStrideUsesSquareTiles)
+void check_transpose_tiles(index_type magnitude, std::size_t expected_items, index_type planes = 1)
 {
-  using Shape = dextents<index_type, 2>;
-  Shape const shape(48, 1024);
-  for (index_type stride : {1024, -1024, 1032, -1032})
+  using Shape = dextents<index_type, 3>;
+  Shape const shape(48, 1024 / planes, planes);
+  for (index_type stride : {magnitude, -magnitude})
   {
     SCOPED_TRACE(stride);
-    layout_signed_stride::mapping<Shape> const mapping(shape, std::array<index_type, 2>{stride, 1});
+    layout_signed_stride::mapping<Shape> const mapping(shape, std::array<index_type, 3>{stride, 1, 48 * magnitude});
     std::vector<double> source(mapping.required_span_size()), output(48 * 1024);
     std::iota(source.begin(), source.end(), 1.);
     mdspan<double const, Shape, layout_signed_stride> input(source.data(), mapping);
@@ -86,11 +85,26 @@ TEST(TiledPermutation, PowerOfTwoSourceStrideUsesSquareTiles)
     copy(CpuTilingBackend{}, dst, input);
 
     // 192 square 16x16 tiles in groups of 16, or 32 whole 48x32 tiles in pairs.
-    EXPECT_EQ(scheduler.items, std::abs(stride) == 1024 ? 12U : 16U);
-    for (index_type j = 0; j < 1024; ++j)
-      for (index_type i = 0; i < 48; ++i)
-        ASSERT_EQ((dst[i, j]), (input[i, j]));
+    EXPECT_EQ(scheduler.items, expected_items);
+    for (index_type k = 0; k < planes; ++k)
+      for (index_type j = 0; j < 1024 / planes; ++j)
+        for (index_type i = 0; i < 48; ++i)
+          ASSERT_EQ((dst[i, j, k]), (input[i, j, k]));
   }
+}
+
+TEST(TiledPermutation, PowerOfTwoSourceStrideUsesSquareTiles)
+{
+  check_transpose_tiles(256, 12, 4); // 2 KiB is a power of two below one page.
+  check_transpose_tiles(1024, 12);
+  check_transpose_tiles(1032, 16);
+}
+
+TEST(TiledPermutation, FourKiBMultipleSourceStrideUsesSquareTiles)
+{
+  check_transpose_tiles(1536, 12);
+  check_transpose_tiles(1544, 16);
+  check_transpose_tiles(2304, 16); // HOTRG D=48 has an 18 KiB stride.
 }
 
 TEST(TiledPermutation, FloatingUnitRoundsIntegerInput)
