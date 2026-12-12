@@ -64,9 +64,14 @@ template <class Plain, class Source, std::size_t R> auto matrix(Source const& so
   return remap<Plain>(source, dextents<index_type, 2>{plan.matrix.extents}, plan.matrix.strides);
 }
 
-template <class Storage, class Output, class Input> void copy(Output& out, Input& in)
+template <class Storage, class Output, class Input> void pack_input(Output& out, Input& in)
 {
   auto selector = uni20::linalg::select_backend_for_storage<Storage>(copy_op{});
+  // The planner has already admitted this pack against the GEMM cost.
+  // Keep the provider order and respect a user-supplied copy selector.
+  if constexpr (std::same_as<Storage, HostStorage> &&
+                !requires(copy_op const& op) { backend_selector_override<copy_op, Storage>::select(op); })
+    std::get<CpuTilingBackend>(selector.entries).use_copy_crossover = false;
   dispatch_kernel(selector, copy_op{}, out, in);
 }
 
@@ -156,19 +161,19 @@ KernelAttempt execute(PackedGemmContractionBackend<Provider> const& backend, C& 
   if (left)
   {
     auto dst = logical_workspace(left, a, plan->lhs);
-    copy<Storage>(dst, a);
+    pack_input<Storage>(dst, a);
   }
   if (right)
   {
     auto dst = logical_workspace(right, b, plan->rhs);
-    copy<Storage>(dst, b);
+    pack_input<Storage>(dst, b);
   }
   dispatch_kernel(backend.gemm_backend, gemm_op{}, mc, alpha, ma, mb, output ? S{} : beta);
   if (output)
   {
     auto src = logical_workspace(std::as_const(output), c, plan->output);
     if (beta == S{})
-      copy<Storage>(c, src);
+      dispatch_kernel(uni20::linalg::select_backend_for_storage<Storage>(copy_op{}), copy_op{}, c, src);
     else
     {
       auto op = transform_inplace_op{axpby<S>{S{1}, beta}};

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <limits>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -57,7 +58,12 @@ template <class Storage, class Provider, class S> void gram()
     contract(packed, c, S{2}, a, a, axes, S{});
   }
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
-  EXPECT_EQ(std::ranges::count(events, "copy", &diag::event::operation), 1);
+  ASSERT_EQ(std::ranges::count(events, "copy", &diag::event::operation), 1);
+  if constexpr (std::same_as<Storage, HostStorage>)
+  {
+    auto const pack = std::ranges::find(events, "copy", &diag::event::operation);
+    EXPECT_EQ(pack->selected_backend(), CpuTilingBackend::name);
+  }
 #endif
   expect_values(c, expected);
 
@@ -119,6 +125,16 @@ template <class Storage, class Provider, class S> void gram()
     }
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
     EXPECT_EQ(std::ranges::count(events, "copy", &diag::event::operation), 2);
+    if constexpr (std::same_as<Storage, HostStorage>)
+    {
+      // Only the plain input can be tiled. Its conjugate still needs indexed access.
+      auto const packs = [&](std::string_view backend) {
+        return std::ranges::count_if(
+            events, [&](auto const& e) { return e.operation == "copy" && e.selected_backend() == backend; });
+      };
+      EXPECT_EQ(packs(CpuTilingBackend::name), 1);
+      EXPECT_EQ(packs(CpuReferenceBackend::name), 1);
+    }
 #endif
     expect_values(c, expected);
   }

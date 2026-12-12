@@ -196,10 +196,15 @@ plan reuse, and the benchmark that exercises these choices.
 The planner tries the free-axis orders of the destination and the corresponding
 input, and the paired contracted-axis orders of both inputs. It chooses the
 plan with the fewest temporary elements and prefers a direct output on ties.
-Each directly addressable operand keeps its storage. The others use ordinary
-permutation copy dispatch. Identical input descriptors with matching strides,
-extents, accessor semantics and packed order share one buffer. A conjugating
-input is packed with its conjugation applied. A strided destination that GEMM
+Each directly addressable operand keeps its storage. The others use permutation
+copy dispatch. Once a host pack passes the contraction cost checks, the default
+selector tries tiled copy even for small inputs. Vendor matrix copies still
+take precedence. Conjugating views use indexed copy to apply the conjugation.
+A user override for host copy retains its own selection policy. CUDA packing
+and output copies use the ordinary storage selectors.
+
+Identical input descriptors with matching strides, extents, accessor semantics
+and packed order share one buffer. A strided destination that GEMM
 can address receives the product directly. Otherwise GEMM overwrites a temporary
 and a copy or scaled permutation applies the requested update to the output.
 With zero beta the operation never reads the old destination.
