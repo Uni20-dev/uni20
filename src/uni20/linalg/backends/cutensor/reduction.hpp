@@ -93,18 +93,23 @@ KernelAttempt prepare(SumSubmission<S>& job, sum_reduction_op<N, K> const& op, O
   }
   if constexpr (K < N)
   {
-    // A one-term partial sum only drops singleton axes. cuTENSOR 2.2 can
-    // vectorize this as a 16-byte permutation even for an 8-byte-aligned
-    // packed block. Keep the surviving strides and use the device copy path.
+    // A one-term partial sum only drops singleton axes. cuTENSOR 2.2.0, 2.8.0
+    // and 2.8.1 can issue a misaligned vector read in this permutation (#425).
+    // Copy the surviving view on device instead.
     if (std::ranges::all_of(op.axes.reduced, [&](auto axis) { return input.extent(axis) == 1; }))
     {
-      using Extents = typename Out::extents_type;
+      // The output index type may be too narrow for the input strides or span.
+      using Extents = dextents<typename In::index_type, N - K>;
       using Source = mdspec<typename In::element_type, Extents, layout_stride, typename In::accessor_type,
                             typename In::data_descriptor_type>;
-      std::array<typename In::index_type, N - K> strides{};
-      for (std::size_t i = 0; i < strides.size(); ++i)
-        strides[i] = a.strides[op.axes.surviving[i]];
-      Source source{input.data_descriptor(), layout_stride::mapping<Extents>{output.extents(), strides},
+      std::array<typename In::index_type, N - K> shape{}, strides{};
+      for (std::size_t i = 0; i < shape.size(); ++i)
+      {
+        auto const axis = op.axes.surviving[i];
+        shape[i] = input.extent(axis);
+        strides[i] = a.strides[axis];
+      }
+      Source source{input.data_descriptor(), layout_stride::mapping<Extents>{Extents{shape}, strides},
                     input.accessor()};
       job.singleton_copy.emplace(cuda_reference::prepare_copy(output, source));
       return job.singleton_copy->attempt;
