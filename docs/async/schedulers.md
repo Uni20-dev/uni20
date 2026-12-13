@@ -329,7 +329,7 @@ turn. A nested batch reuses the current arena. Neither inherited nor
 explicitly placed tasks consume a turn. `scheduled_count_for(node)` counts
 coroutine dispatches, excluding batch items.
 
-**A nested batch item can stall if it calls `get_wait()` on a producer
+**A batch item or coroutine can stall if it calls `get_wait()` on a producer
 queued on another NUMA node.** A suspended task lets other work run in
 the same arena. If all workers are busy in that arena, the producer on
 the other node may never run.
