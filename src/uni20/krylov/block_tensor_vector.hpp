@@ -27,13 +27,13 @@ namespace detail
 template <class Tensor> struct IsBlockTensorValue : std::false_type
 {};
 
-template <typename Scalar, class CodomainType, class DomainType, BlockTensorStorage Storage>
-struct IsBlockTensorValue<BlockTensor<Scalar, CodomainType, DomainType, Storage>> : std::true_type
+template <typename Scalar, class CodomainType, class DomainType, BlockTensorStorage Storage, class Category>
+struct IsBlockTensorValue<BlockTensor<Scalar, CodomainType, DomainType, Storage, Category>> : std::true_type
 {};
 
 template <class View, class Tensor>
 concept CompatibleBlockVector =
-    BlockTensorView<View> && std::same_as<block_tensor_value_t<View>, typename Tensor::value_type> &&
+    BosonicAbelianBlockTensor<View> && std::same_as<block_tensor_value_t<View>, typename Tensor::value_type> &&
     std::same_as<block_tensor_domain_t<View>, typename Tensor::domain_type> &&
     std::same_as<block_tensor_codomain_t<View>, typename Tensor::codomain_type> &&
     std::same_as<typename block_tensor_type_t<View>::storage_policy, typename Tensor::storage_policy> &&
@@ -48,7 +48,7 @@ concept CompatibleBlockVector =
 ///          flattening it. An operator-specific adapter may derive from or
 ///          contain this class and add \c matvec.
 /// \tparam Tensor Owning BlockTensor value type.
-template <class Tensor> class BlockTensorVectorOps {
+template <BosonicAbelianBlockTensor Tensor> class BlockTensorVectorOps {
   public:
     using tensor_type = std::remove_cvref_t<Tensor>;
     using scalar_type = typename tensor_type::value_type;
@@ -234,7 +234,8 @@ template <class Tensor> class BlockTensorVectorOps {
 ///          Hamiltonian or environment state needed by repeated Krylov applies.
 /// \tparam Tensor Owning sparse BlockTensor value type.
 /// \tparam Operator Output-first matrix-free operation object.
-template <class Tensor, class Operator> class BlockTensorMatrixFreeOps : public BlockTensorVectorOps<Tensor> {
+template <BosonicAbelianBlockTensor Tensor, class Operator>
+class BlockTensorMatrixFreeOps : public BlockTensorVectorOps<Tensor> {
   public:
     using base_type = BlockTensorVectorOps<Tensor>;
     using tensor_type = typename base_type::tensor_type;

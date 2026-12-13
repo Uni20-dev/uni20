@@ -235,14 +235,14 @@ void execute_materialization_batch(SchedulerBatchBlockExecution, std::size_t siz
 /// \tparam StoreAllLegalBlocks Whether sparse output stores every legal key.
 /// \param input Source tensor or mapped tensor view.
 /// \return Owning BlockTensor in `OutputStorage`.
-template <BlockTensorStorage OutputStorage, bool StoreAllLegalBlocks, BlockTensorView Input>
+template <BlockTensorStorage OutputStorage, bool StoreAllLegalBlocks, BosonicAbelianBlockTensor Input>
   requires LocalBlockStorageFor<OutputStorage, block_tensor_value_t<Input>,
                                 block_tensor_type_t<Input>::key_coordinate_count(),
                                 block_tensor_type_t<Input>::dense_block_order()>
 [[nodiscard]] auto materialize_local_block_tensor(Input const& input)
 {
   using output_type = BlockTensor<block_tensor_value_t<Input>, block_tensor_codomain_t<Input>,
-                                  block_tensor_domain_t<Input>, OutputStorage>;
+                                  block_tensor_domain_t<Input>, OutputStorage, block_tensor_category_t<Input>>;
   auto output = [&] {
     if constexpr (CompleteBlockStorage<OutputStorage>)
     {
@@ -296,7 +296,7 @@ template <BlockTensorStorage OutputStorage, bool StoreAllLegalBlocks, BlockTenso
 /// \details Contraction executes directly in the selected leaf memory domain.
 ///          A sparse selected policy is subsequently widened to the complete
 ///          legal center key set required by Krylov iteration.
-template <BlockTensorStorage CenterStorage, BlockTensorView Left, BlockTensorView Right>
+template <BlockTensorStorage CenterStorage, BosonicAbelianBlockTensor Left, BosonicAbelianBlockTensor Right>
 [[nodiscard]] auto make_two_site_center(Left const& left, Right const& right)
 {
   if constexpr (CompleteBlockStorage<CenterStorage>)
@@ -325,7 +325,7 @@ using DmrgEnvironmentStorage =
 ///          object for every descriptor borrowed by asynchronous execution.
 /// \param environment Cached environment to place.
 /// \return Borrowed same-domain view or owning cross-domain materialization.
-template <class CenterStorage, BlockTensorView Environment>
+template <class CenterStorage, BosonicAbelianBlockTensor Environment>
 [[nodiscard]] auto place_environment_for_center(Environment const& environment)
 {
   using environment_storage = typename block_tensor_type_t<Environment>::storage_policy;

@@ -46,7 +46,8 @@ template <class Tensor, std::size_t... Axis> consteval auto is_side_preserving_p
 }
 
 template <class Tensor, std::size_t... Axis>
-concept SidePreservingPermutation = BlockTensorView<Tensor> && is_side_preserving_permutation<Tensor, Axis...>();
+concept SidePreservingPermutation =
+    BosonicAbelianBlockTensor<Tensor> && is_side_preserving_permutation<Tensor, Axis...>();
 
 template <auto FactorPermutation, class Tensor, std::size_t... I>
 auto make_permuted_codomain_impl(Tensor const& tensor, std::index_sequence<I...>)
@@ -180,7 +181,7 @@ auto as_block_tensor_view_impl(Tensor& tensor, std::index_sequence<Axis...>) -> 
 /// \param tensor Lvalue source whose payload lifetime must cover the returned view.
 /// \return Zero-copy view with unchanged boundaries, keys, and dense-axis order.
 template <class Tensor>
-  requires BlockTensorView<Tensor> && requires(Tensor& tensor) {
+  requires BosonicAbelianBlockTensor<Tensor> && requires(Tensor& tensor) {
     detail::as_block_tensor_view_impl(tensor, std::make_index_sequence<block_tensor_type_t<Tensor>::order()>{});
   }
 auto as_block_tensor_view(Tensor& tensor)

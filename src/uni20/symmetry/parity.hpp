@@ -88,6 +88,10 @@ namespace uni20::detail
 {
 template <> struct SymmetryFactorTraits<symmetry::Parity>
 {
+    static constexpr auto fusion_style = symmetry::FusionStyle::unique;
+    static constexpr auto braiding_style = symmetry::BraidingStyle::bosonic;
+    static constexpr bool has_trivial_associator = true;
+
     static constexpr auto packing_axis() -> ChargeAxis { return {2, ChargeSteps::nonnegative, 1}; }
 
     static constexpr auto type_name() -> std::string_view { return "Parity"; }

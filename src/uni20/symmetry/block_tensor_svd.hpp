@@ -93,8 +93,12 @@ struct BlockSvdStateId
 };
 
 /// \brief One charge-labelled entry in a globally sorted singular spectrum.
-template <uni20::Real Real> struct BlockSvdState
+/// \details Selection takes a span of states, so the state type retains the
+///          category even after the spectrum is detached from its decomposition.
+///          The current selection overloads accept the default category only.
+template <uni20::Real Real, class CategoryType = symmetry::BosonicAbelian> struct BlockSvdState
 {
+    using category_type = CategoryType;
     BlockSvdStateId id;
     Real singular_value;
 };
@@ -311,11 +315,14 @@ template <class Exact> [[nodiscard]] auto retain_host_svd_result(Exact exact)
 /// \tparam MatrixTensor Owning storage type retained for left and right provider factors.
 /// \tparam SingularValueTensor Owning storage type retained for provider singular values.
 /// \tparam AllocationContext Optional allocation context retained for factor materialization.
+/// \tparam CategoryType Category of the factorized tensor and its materialized factors.
 template <uni20::RealOrComplex Scalar, class CodomainType, class DomainType, class BlockExecutionPolicy,
           class MatrixTensor = ColumnMajorTensor<Scalar, 2>,
-          class SingularValueTensor = ColumnMajorTensor<uni20::make_real_t<Scalar>, 1>, class AllocationContext = void>
+          class SingularValueTensor = ColumnMajorTensor<uni20::make_real_t<Scalar>, 1>, class AllocationContext = void,
+          class CategoryType = symmetry::BosonicAbelian>
 class BlockSvdDecomposition {
   public:
+    using category_type = CategoryType;
     using scalar_type = Scalar;
     using real_type = uni20::make_real_t<scalar_type>;
     using domain_type = DomainType;
@@ -414,10 +421,11 @@ class BlockSvdDecomposition {
     auto sectors() const noexcept -> std::span<Sector const> { return sectors_; }
 
     /// \brief Return paired singular states in deterministic descending order.
-    auto spectrum() const noexcept -> std::span<BlockSvdState<real_type> const> { return spectrum_; }
+    auto spectrum() const noexcept -> std::span<BlockSvdState<real_type, category_type> const> { return spectrum_; }
 
     /// \brief Return unpaired full left vectors in the dimensional-excess null space.
     auto left_null_space() const -> BlockSvdVectorSelection
+      requires std::same_as<category_type, symmetry::BosonicAbelian>
     {
       std::vector<BlockSvdStateId> result;
       for (Sector const& sector : sectors_)
@@ -432,6 +440,7 @@ class BlockSvdDecomposition {
 
     /// \brief Return unpaired full right vectors in the dimensional-excess null space.
     auto right_null_space() const -> BlockSvdVectorSelection
+      requires std::same_as<category_type, symmetry::BosonicAbelian>
     {
       std::vector<BlockSvdStateId> result;
       for (Sector const& sector : sectors_)
@@ -451,7 +460,7 @@ class BlockSvdDecomposition {
     linalg::SvdOptions options_;
     std::vector<Sector> sectors_;
     Precision precision_;
-    std::vector<BlockSvdState<real_type>> spectrum_;
+    std::vector<BlockSvdState<real_type, category_type>> spectrum_;
     [[no_unique_address]] detail::BlockSvdAllocationContextBinding<allocation_context_type> allocation_context_;
 };
 
@@ -472,7 +481,8 @@ class BlockSvdDecomposition {
 /// \param batch_event Event identifying the sector-factorization batch.
 /// \return Reusable per-charge decomposition and globally ordered spectrum.
 template <ImmediateBlockTensorView Tensor, class Measurements, class Event, class Factorizer>
-  requires uni20::RealOrComplex<block_tensor_value_t<Tensor>> && performance::BatchMeasurementPolicy<Measurements, Event>
+  requires BosonicAbelianBlockTensor<Tensor> && uni20::RealOrComplex<block_tensor_value_t<Tensor>> &&
+           performance::BatchMeasurementPolicy<Measurements, Event>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options, Measurements& measurements,
                              Event batch_event, Factorizer&& factorizer)
 {
@@ -487,7 +497,8 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
   using decomposition_type =
       BlockSvdDecomposition<scalar_type, block_tensor_codomain_t<Tensor>, block_tensor_domain_t<Tensor>,
                             block_execution_policy, typename factorization_type::left_tensor_type,
-                            typename factorization_type::singular_value_tensor_type>;
+                            typename factorization_type::singular_value_tensor_type, void,
+                            block_tensor_category_t<Tensor>>;
   using sector_type = typename decomposition_type::Sector;
   auto domain_sectors =
       detail::group_sector_fragments(detail::make_sector_fragments(tensor.symmetry(), tensor.domain()));
@@ -606,7 +617,8 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
 
 /// \brief Factorize an immediate BlockTensorView with performance measurements.
 template <ImmediateBlockTensorView Tensor, class Measurements, class Event>
-  requires detail::HostSectorSvdScalar<block_tensor_value_t<Tensor>> && performance::BatchMeasurementPolicy<Measurements, Event>
+  requires BosonicAbelianBlockTensor<Tensor> && detail::HostSectorSvdScalar<block_tensor_value_t<Tensor>> &&
+           performance::BatchMeasurementPolicy<Measurements, Event>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options, Measurements& measurements,
                              Event batch_event)
 {
@@ -623,7 +635,7 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event>
 /// \param options Dense provider driver and singular-vector extents.
 /// \return Reusable per-charge decomposition and globally ordered spectrum.
 template <ImmediateBlockTensorView Tensor>
-  requires detail::HostSectorSvdScalar<block_tensor_value_t<Tensor>>
+  requires BosonicAbelianBlockTensor<Tensor> && detail::HostSectorSvdScalar<block_tensor_value_t<Tensor>>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options = {})
 {
   performance::NoMeasurements measurements;
@@ -798,7 +810,7 @@ template <class Scalar>
 // multiple axes requires a contiguous column-major block.
 template <class Tensor>
 concept CudaSectorSvdSource =
-    BlockTensorView<Tensor> && (!ImmediateBlockTensorView<Tensor>) && (!DiagonalBlockTensorView<Tensor>) &&
+    BosonicAbelianBlockTensor<Tensor> && (!ImmediateBlockTensorView<Tensor>) && (!DiagonalBlockTensorView<Tensor>) &&
     linalg::detail::cusolver_backend::CusolverRealScalar<block_tensor_value_t<Tensor>> &&
     cuda::BufferMdspec<tensor_mdspec_t<block_tensor_const_block_t<Tensor>>> &&
     (ColumnMajorSectorBlock<block_tensor_const_block_t<Tensor>> ||
@@ -832,7 +844,7 @@ template <BlockTensorView Tensor, class Measurements, class Event>
   using decomposition_type =
       BlockSvdDecomposition<scalar_type, block_tensor_codomain_t<Tensor>, block_tensor_domain_t<Tensor>,
                             block_execution_policy, CudaMatrix<scalar_type>, CudaTensor<scalar_type, 1>,
-                            cuda::DeviceResources>;
+                            cuda::DeviceResources, block_tensor_category_t<Tensor>>;
   using sector_type = typename decomposition_type::Sector;
 
   auto& resources = tensor.allocation_context();
@@ -994,6 +1006,13 @@ using block_svd_materialized_storage_t = PackedSparseBlockStorage<block_svd_fact
 
 template <class Decomposition> using block_svd_materialized_diagonal_storage_t = PackedDiagonalBlockStorage<>;
 
+template <class Decomposition>
+concept BosonicAbelianSvd = std::same_as<typename Decomposition::category_type, symmetry::BosonicAbelian> &&
+                            requires(Decomposition const& decomposition) {
+                              decomposition.sectors();
+                              decomposition.spectrum();
+                            };
+
 template <class Decomposition> struct BlockSvdSelectionPlan
 {
     BlockSpace bond_space;
@@ -1040,8 +1059,9 @@ auto make_left_singular_vectors(Decomposition const& decomposition, BlockSvdSele
                                 bool absorb_singular_values = false)
 {
   using scalar_type = typename Decomposition::scalar_type;
-  using output_type = BlockTensor<scalar_type, typename Decomposition::codomain_type, Domain<BlockSpace>,
-                                  block_svd_materialized_storage_t<Decomposition>>;
+  using output_type =
+      BlockTensor<scalar_type, typename Decomposition::codomain_type, Domain<BlockSpace>,
+                  block_svd_materialized_storage_t<Decomposition>, typename Decomposition::category_type>;
   using key_type = typename output_type::key_type;
   std::vector<key_type> keys;
   for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
@@ -1132,8 +1152,9 @@ auto make_right_singular_vectors_adjoint(Decomposition const& decomposition,
                                          bool absorb_singular_values = false)
 {
   using scalar_type = typename Decomposition::scalar_type;
-  using output_type = BlockTensor<scalar_type, Codomain<BlockSpace>, typename Decomposition::domain_type,
-                                  block_svd_materialized_storage_t<Decomposition>>;
+  using output_type =
+      BlockTensor<scalar_type, Codomain<BlockSpace>, typename Decomposition::domain_type,
+                  block_svd_materialized_storage_t<Decomposition>, typename Decomposition::category_type>;
   using key_type = typename output_type::key_type;
 
   std::vector<key_type> keys;
@@ -1223,8 +1244,9 @@ template <class Decomposition>
 auto make_block_singular_values(Decomposition const& decomposition, BlockSvdSelectionPlan<Decomposition> const& plan)
 {
   using real_type = typename Decomposition::real_type;
-  using output_type = BlockTensor<real_type, Codomain<BlockSpace>, Domain<BlockSpace>,
-                                  block_svd_materialized_diagonal_storage_t<Decomposition>>;
+  using output_type =
+      BlockTensor<real_type, Codomain<BlockSpace>, Domain<BlockSpace>,
+                  block_svd_materialized_diagonal_storage_t<Decomposition>, typename Decomposition::category_type>;
   using key_type = typename output_type::key_type;
   std::vector<key_type> keys;
   keys.reserve(plan.bond_space.size());
@@ -1278,7 +1300,7 @@ materialize_svd_with_absorption(Decomposition const& decomposition,
 ///          Returned truncation statistics are derived from this decomposition's
 ///          spectrum, even when the selection was created from a compatible
 ///          decomposition with different singular values.
-template <class Decomposition>
+template <detail::BosonicAbelianSvd Decomposition>
 [[nodiscard]] auto materialize_svd(Decomposition const& decomposition,
                                    BlockSvdSelection<typename Decomposition::real_type> const& selection,
                                    BlockSvdMaterializationOptions options = {})
@@ -1287,7 +1309,7 @@ template <class Decomposition>
 }
 
 /// \brief Materialize selected left singular vectors, including full null-space vectors.
-template <class Decomposition, detail::BlockSvdStateSelection Selection>
+template <detail::BosonicAbelianSvd Decomposition, detail::BlockSvdStateSelection Selection>
 [[nodiscard]] auto materialize_left_singular_vectors(Decomposition const& decomposition, Selection const& selection,
                                                      BlockSvdMaterializationOptions options = {})
 {
@@ -1298,7 +1320,7 @@ template <class Decomposition, detail::BlockSvdStateSelection Selection>
 }
 
 /// \brief Materialize selected right singular vectors adjoint, including full null-space vectors.
-template <class Decomposition, detail::BlockSvdStateSelection Selection>
+template <detail::BosonicAbelianSvd Decomposition, detail::BlockSvdStateSelection Selection>
 [[nodiscard]] auto materialize_right_singular_vectors_adjoint(Decomposition const& decomposition,
                                                               Selection const& selection,
                                                               BlockSvdMaterializationOptions options = {})

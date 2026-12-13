@@ -233,7 +233,8 @@ template <
     class T,
     class CodomainType,
     class DomainType,
-    BlockTensorStorage Storage>
+    BlockTensorStorage Storage,
+    class CategoryType = symmetry::BosonicAbelian>
 class BlockTensor;
 ```
 
@@ -247,15 +248,17 @@ class BlockTensor;
   runtime rank), not a mode of `BlockTensor`.
 - `Storage` — the container storage policy (`BlockTensorStorage`, §1/§5),
   whose concrete initial implementations are defined by the prototype design.
+- `CategoryType` — a tag with the fusion and braiding styles the tensor
+  admits. The default `symmetry::BosonicAbelian` selects unique fusion and
+  bosonic braiding. Construction checks the runtime symmetry once, alongside
+  the boundary symmetry check. See [BlockTensor categories](categories.md).
 
-The first public template deliberately has no speculative category parameter;
-it is fixed to the bosonic abelian scope. The general `BlockTensor` will gain a
-compile-time `Category` parameter when a second categorical scope is
-implemented. Its exact concept and data interface remain deferred until that
-implementation, while the opaque block key retains the required coupling
-extension point.
+Owners and mapped views expose `category_type` through `BlockTensorView`.
+`block_tensor_category_t<T>` reads that type from either. Views inherit
+their source's category. Operations require matching categories and preserve
+the category in their results.
 
-A small type family shares `DomainType`/`CodomainType`/`Storage`, varying only
+The type family shares `DomainType`/`CodomainType`/`Storage`/`CategoryType`, varying
 on ownership and view-state. Algorithms describe their operands through the
 `BlockTensorView` concept rather than requiring one concrete owner or view type:
 
@@ -609,13 +612,11 @@ later. Adjoint, repartition, recoupling, and normalization views may therefore
 present different coupling factors over the same buffer; numerical conjugation
 remains a separate accessor/op-state transformation.
 
-**Bake the interface, trivial values first.** The lowering consumes `op` + per-block
-`alpha` from day one; the `HostOnly` first pass can ship with all scalars ≡ 1 and
-only transpose implemented, adding category-defined phases and non-trivial coupling
-factors as *data*, not a code-path change. Richer scopes add the planned
-compile-time `Category` parameter. Its capabilities are not one linear tier:
-associator data, fusion multiplicity, and symmetric or general braiding impose
-different representation and operation requirements.
+The category separates two questions. Fusion determines what a block key
+must represent. Braiding determines which crossings are available. A
+nontrivial associator would require the lowering to apply recoupling factors
+even under unique fusion. Until that lowering exists, construction requires a
+trivial associator for every category.
 
 ## 9. Block SVD: decomposition, selection, and materialization
 
@@ -796,10 +797,13 @@ metadata.
   blocks' leaf storage, and the async wrapping; distribution is a compile-time
   capability of the container policy, placement is runtime; dispatch reads policy
   traits, never template names.
-- The first template has no public category parameter and is fixed to the
-  bosonic abelian scope. The general template will gain a compile-time
-  `Category` parameter when the second scope is implemented. Its opaque block
-  key already leaves room for a later `CouplingDescriptor`.
+- One final, defaulted `CategoryType` parameter carries fusion and braiding
+  styles. Factors supply styles at runtime. The tensor admits a symmetry by
+  the [admission table](categories.md#admission), including the current
+  trivial-associator requirement.
+- `BosonicAbelianBlockTensor` restricts all current block operations,
+  including planar operations, to the default category. Admission alone
+  allows construction. The opaque key leaves room for a `CouplingDescriptor`.
 - Per-block layout record `(buffer, offset, strides, location, coupling_factor)`;
   per-block location; > 1 buffer per device allowed; cross-location moves explicit;
   `LocalSpace` interleave permitted for zero-copy coalescing. Distributed: structure
@@ -820,11 +824,6 @@ metadata.
   that `Symmetry` refers to (more honest for braided categories, heavier now).
   The bosonic abelian prototype needs none of it, so this is settled when the
   first nontrivial tier is added.
-- **`Category` capability representation** — the compile-time parameter is
-  planned, but its concept and concrete names remain open. The real structure
-  has independent associator, fusion-multiplicity, and braiding capabilities,
-  not a single abelian/non-abelian ladder. Whether the parameter carries the
-  corresponding `CouplingDescriptor` type directly also remains open.
 - **`ReplicatedBlockTensor` surface** — a near-mirror of `BlockTensor` (it takes the
   same template parameters) or also a thinner read-only handle alias for the common
   case.

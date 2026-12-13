@@ -16,19 +16,19 @@ namespace uni20::tensor_network
 
 /// \brief One MPS site with left bond and physical space as outputs.
 template <typename Scalar, class LeftBond, class Physical, class RightBond,
-          BlockTensorStorage Storage = SeparateSparseBlockStorage<>>
-using MpsSite = BlockTensor<Scalar, Codomain<LeftBond, Physical>, Domain<RightBond>, Storage>;
+          BlockTensorStorage Storage = SeparateSparseBlockStorage<>, class CategoryType = symmetry::BosonicAbelian>
+using MpsSite = BlockTensor<Scalar, Codomain<LeftBond, Physical>, Domain<RightBond>, Storage, CategoryType>;
 
 /// \brief One MPO site with (left auxiliary, physical output) <- (physical input, right auxiliary).
 template <typename Scalar, class LeftAuxiliary, class OutputPhysical, class InputPhysical, class RightAuxiliary,
-          BlockTensorStorage Storage = SeparateSparseBlockStorage<>>
-using MpoSite =
-    BlockTensor<Scalar, Codomain<LeftAuxiliary, OutputPhysical>, Domain<InputPhysical, RightAuxiliary>, Storage>;
+          BlockTensorStorage Storage = SeparateSparseBlockStorage<>, class CategoryType = symmetry::BosonicAbelian>
+using MpoSite = BlockTensor<Scalar, Codomain<LeftAuxiliary, OutputPhysical>, Domain<InputPhysical, RightAuxiliary>,
+                            Storage, CategoryType>;
 
 /// \brief Left or right MPO environment with `(bra bond, auxiliary, ket bond)` key order.
 template <typename Scalar, class BraBond, class Auxiliary, class KetBond,
-          BlockTensorStorage Storage = SeparateSparseBlockStorage<>>
-using MpoEnvironment = BlockTensor<Scalar, Codomain<BraBond, Auxiliary>, Domain<KetBond>, Storage>;
+          BlockTensorStorage Storage = SeparateSparseBlockStorage<>, class CategoryType = symmetry::BosonicAbelian>
+using MpoEnvironment = BlockTensor<Scalar, Codomain<BraBond, Auxiliary>, Domain<KetBond>, Storage, CategoryType>;
 
 namespace detail
 {
@@ -49,17 +49,19 @@ bool matches_mpo_auxiliary(environment_auxiliary_t<Auxiliary> const& stored, Aux
 
 /// \brief Two adjacent MPS sites combined into one optimization center.
 template <typename Scalar, class LeftBond, class LeftPhysical, class RightPhysical, class RightBond,
-          BlockTensorStorage Storage = SeparateSparseBlockStorage<>>
-using TwoSiteCenter = BlockTensor<Scalar, Codomain<LeftBond, LeftPhysical, RightPhysical>, Domain<RightBond>, Storage>;
+          BlockTensorStorage Storage = SeparateSparseBlockStorage<>, class CategoryType = symmetry::BosonicAbelian>
+using TwoSiteCenter =
+    BlockTensor<Scalar, Codomain<LeftBond, LeftPhysical, RightPhysical>, Domain<RightBond>, Storage, CategoryType>;
 
 /// \brief Charge-preserving operator acting on two adjacent physical spaces.
 template <typename Scalar, class LeftPhysical, class RightPhysical,
-          BlockTensorStorage Storage = PackedSparseBlockStorage<>>
-using TwoSiteLocalOperator =
-    BlockTensor<Scalar, Codomain<LeftPhysical, RightPhysical>, Domain<LeftPhysical, RightPhysical>, Storage>;
+          BlockTensorStorage Storage = PackedSparseBlockStorage<>, class CategoryType = symmetry::BosonicAbelian>
+using TwoSiteLocalOperator = BlockTensor<Scalar, Codomain<LeftPhysical, RightPhysical>,
+                                         Domain<LeftPhysical, RightPhysical>, Storage, CategoryType>;
 
 /// \brief Rank-zero BlockTensor used for a scalar boundary environment.
-template <typename Scalar, BlockTensorStorage Storage = SeparateSparseBlockStorage<>>
-using ScalarEnvironment = BlockTensor<Scalar, Codomain<>, Domain<>, Storage>;
+template <typename Scalar, BlockTensorStorage Storage = SeparateSparseBlockStorage<>,
+          class CategoryType = symmetry::BosonicAbelian>
+using ScalarEnvironment = BlockTensor<Scalar, Codomain<>, Domain<>, Storage, CategoryType>;
 
 } // namespace uni20::tensor_network

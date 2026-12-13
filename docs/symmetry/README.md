@@ -7,6 +7,8 @@ symmetry-aware block-sparse Tensor path.
 
 - [Quantum Numbers and Symmetry](qnum.md) describes `Symmetry`, `QNum`,
   `QNumList`, and `BlockSpace`.
+- [BlockTensor categories](categories.md) describes fusion and braiding styles,
+  runtime admission and the operations available for each category.
 - [Bosonic Abelian BlockTensor Prototype](block_tensor_prototype.md) describes
   the implemented key-coordinate and dense-axis model, sparse and complete
   block patterns, host and packed CUDA storage, mapped permutation and

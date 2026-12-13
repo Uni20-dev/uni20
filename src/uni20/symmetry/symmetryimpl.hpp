@@ -60,6 +60,10 @@ class SymmetryImpl {
     {
       for (std::size_t i = 0; i < factors_.size(); ++i)
       {
+        auto const& factor = *factors_[i].factor;
+        fusion_style_ = symmetry::product_style(fusion_style_, factor.fusion_style());
+        braiding_style_ = symmetry::product_style(braiding_style_, factor.braiding_style());
+        trivial_associator_ = trivial_associator_ && factor.has_trivial_associator();
         auto const [it, inserted] = index_by_name_.emplace(factors_[i].name, i);
         if (!inserted)
         {
@@ -68,6 +72,10 @@ class SymmetryImpl {
       }
       canonical_string_ = build_canonical_string(factors_);
     }
+
+    auto fusion_style() const -> symmetry::FusionStyle { return fusion_style_; }
+    auto braiding_style() const -> symmetry::BraidingStyle { return braiding_style_; }
+    bool has_trivial_associator() const { return trivial_associator_; }
 
     /// \brief Return the factor list in positional order.
     /// \return Read-only view of the factor specifications.
@@ -242,6 +250,10 @@ class SymmetryImpl {
     ChargePacking packing_;
     std::unordered_map<std::string, std::size_t> index_by_name_;
     std::string canonical_string_;
+    // The zero-factor product is the trivial symmetry.
+    symmetry::FusionStyle fusion_style_ = symmetry::FusionStyle::unique;
+    symmetry::BraidingStyle braiding_style_ = symmetry::BraidingStyle::bosonic;
+    bool trivial_associator_ = true;
 };
 
 } // namespace uni20::detail

@@ -51,10 +51,11 @@ namespace detail
 {
 
 template <class Tensor>
-concept ReadableRabcTensor = BlockTensorView<Tensor> && (block_tensor_type_t<Tensor>::dense_block_order() == 2);
+concept ReadableRabcTensor =
+    BosonicAbelianBlockTensor<Tensor> && (block_tensor_type_t<Tensor>::dense_block_order() == 2);
 
 template <class Tensor>
-concept WritableRabcTensor = MutableBlockTensorView<Tensor> && (block_tensor_type_t<Tensor>::dense_block_order() == 2);
+concept WritableRabcTensor = ReadableRabcTensor<Tensor> && MutableBlockTensorView<Tensor>;
 
 template <class Output, class Plan, class A, class B, class C>
 concept CompatibleRabcOperands =

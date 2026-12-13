@@ -19,6 +19,22 @@ namespace
 using namespace uni20;
 using namespace uni20::symmetry;
 using Storage = PackedSparseBlockStorage<CudaStorage>;
+
+template <class CategoryType, class StorageType>
+using TransferMatrix =
+    BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<StorageType>, CategoryType>;
+
+template <class CategoryType>
+concept Uploadable = requires(TransferMatrix<CategoryType, HostStorage> const& input,
+                              uni20::cuda::DeviceResources& resources) { to_device(input, resources); };
+
+template <class CategoryType>
+concept Downloadable = requires(TransferMatrix<CategoryType, CudaStorage> const& input) { to_host(input); };
+
+using NoBraiding = Category<FusionStyle::unique, BraidingStyle::none>;
+static_assert(Uploadable<BosonicAbelian> && Downloadable<BosonicAbelian>);
+static_assert(!Uploadable<NoBraiding> && !Downloadable<NoBraiding>);
+
 class BlockTensorCudaViews : public ::testing::Test {
   protected:
     void SetUp() override

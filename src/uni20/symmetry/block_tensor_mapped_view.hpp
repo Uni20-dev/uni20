@@ -274,6 +274,7 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     using element_type = typename source_tensor_type::element_type;
     using value_type = typename source_tensor_type::value_type;
     using precision_source_type = detail::precision_source<value_type>;
+    using category_type = block_tensor_category_t<SourceTensor>;
     using storage_policy = typename source_tensor_type::storage_policy;
     using storage_type = typename source_tensor_type::storage_type;
     using backend_selector_type = typename source_tensor_type::backend_selector_type;

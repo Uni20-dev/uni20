@@ -694,6 +694,13 @@ current internal adapter layer already points in that direction:
 - internal `SymmetryFactor<T>` adapter
 - string construction through the factor registry
 
+`SymmetryFactorTraits<T>` declares `fusion_style`, `braiding_style` and
+`has_trivial_associator`. A factor with its own `SymmetryFactorBase` adapter
+supplies the same information through the three virtual queries.
+`Symmetry` combines these declarations across factors independently of how
+sector labels are normalized. See [BlockTensor categories](categories.md)
+for the product rule and admission at tensor construction.
+
 A parametrized factor such as `Z(N)` has no single type name to register.
 It registers a family instead (`register_symmetry_factor_family`): a function
 that the registry asks about a type name it does not know, and that returns the

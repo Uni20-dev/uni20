@@ -32,6 +32,8 @@ namespace uni20::tensor_network
 /// \tparam MpoChain Concrete `FiniteMpo` type.
 /// \tparam EnvironmentStorage Sparse local storage for cached values.
 template <class MpsChain, class MpoChain, SparseBlockStorage EnvironmentStorage = SeparateSparseBlockStorage<>>
+  requires BosonicAbelianBlockTensor<typename std::remove_cvref_t<MpsChain>::site_type> &&
+           BosonicAbelianBlockTensor<typename std::remove_cvref_t<MpoChain>::site_type>
 class MpoEnvironmentCache {
   public:
     using mps_type = std::remove_cvref_t<MpsChain>;
@@ -39,8 +41,8 @@ class MpoEnvironmentCache {
     using value_type = typename mps_type::value_type;
     using bond_space_type = typename mps_type::bond_space_type;
     using auxiliary_space_type = typename mpo_type::auxiliary_space_type;
-    using environment_type =
-        MpoEnvironment<value_type, bond_space_type, Dual<auxiliary_space_type>, bond_space_type, EnvironmentStorage>;
+    using environment_type = MpoEnvironment<value_type, bond_space_type, Dual<auxiliary_space_type>, bond_space_type,
+                                            EnvironmentStorage, block_tensor_category_t<typename mps_type::site_type>>;
     using mpo_block_type = block_tensor_const_block_t<typename mpo_type::site_type>;
 
     static_assert(std::same_as<value_type, typename mpo_type::value_type>,
@@ -51,7 +53,6 @@ class MpoEnvironmentCache {
                   "the first finite environment cache requires BlockSpace bonds");
     static_assert(std::same_as<auxiliary_space_type, LocalSpace>,
                   "the first finite environment cache requires LocalSpace MPO auxiliaries");
-    static_assert(BlockTensorView<typename mps_type::site_type>);
     static_assert(ImmediateBlockTensorView<typename mpo_type::site_type>);
     static_assert(HostAccessibleMdspan<immediate_tensor_mdspan_t<mpo_block_type>>);
     static_assert(detail::EnvironmentStorageFor<EnvironmentStorage, value_type>);

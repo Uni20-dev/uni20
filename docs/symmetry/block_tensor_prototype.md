@@ -173,9 +173,14 @@ template<
     class T,
     class CodomainType,
     class DomainType,
-    BlockTensorStorage Storage>
+    BlockTensorStorage Storage,
+    class CategoryType = symmetry::BosonicAbelian>
 class BlockTensor;
 ```
+
+This document describes the default `symmetry::BosonicAbelian` category.
+See [BlockTensor categories](categories.md) for admission at construction
+and the compile-time limits on other categories.
 
 There is no additional `MorphismSpec` wrapper. `DomainType` and
 `CodomainType` are already distinct types and values. A tensor stores concrete

@@ -278,6 +278,10 @@ namespace uni20::detail
 ///          codes 0, ..., 2N-1 follow the cyclic distance from the identity; see `zn_code_from_twice`.
 class ZnFactor final : public SymmetryFactorBase {
   public:
+    auto fusion_style() const -> symmetry::FusionStyle override { return symmetry::FusionStyle::unique; }
+    auto braiding_style() const -> symmetry::BraidingStyle override { return symmetry::BraidingStyle::bosonic; }
+    bool has_trivial_associator() const override { return true; }
+
     auto packing_axis() const -> ChargeAxis override { return {2 * order_, ChargeSteps::signed_pairs, 2}; }
 
     /// \brief Construct the factor of a given order.

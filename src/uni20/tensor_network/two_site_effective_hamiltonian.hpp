@@ -31,12 +31,13 @@ namespace detail
 {
 
 template <class Tensor>
-concept TwoSiteCenterView = BlockTensorView<Tensor> && (block_tensor_codomain_t<Tensor>::size() == 3) &&
+concept TwoSiteCenterView = BosonicAbelianBlockTensor<Tensor> && (block_tensor_codomain_t<Tensor>::size() == 3) &&
                             (block_tensor_domain_t<Tensor>::size() == 1);
 
 template <class Tensor>
-concept TwoSiteOperatorView = ImmediateBlockTensorView<Tensor> && (block_tensor_domain_t<Tensor>::size() == 2) &&
-                              (block_tensor_codomain_t<Tensor>::size() == 2);
+concept TwoSiteOperatorView =
+    BosonicAbelianBlockTensor<Tensor> && ImmediateBlockTensorView<Tensor> &&
+    (block_tensor_domain_t<Tensor>::size() == 2) && (block_tensor_codomain_t<Tensor>::size() == 2);
 
 template <class Output, class Input>
 concept CompatibleTwoSiteCenters = TwoSiteCenterView<Output> && TwoSiteCenterView<Input> &&
@@ -47,20 +48,21 @@ concept CompatibleTwoSiteCenters = TwoSiteCenterView<Output> && TwoSiteCenterVie
 
 template <class Tensor>
 concept MpoEffectiveCenter =
-    BlockTensorView<Tensor> && (block_tensor_codomain_t<Tensor>::size() == 3) &&
+    BosonicAbelianBlockTensor<Tensor> && (block_tensor_codomain_t<Tensor>::size() == 3) &&
     (block_tensor_domain_t<Tensor>::size() == 1) && (block_tensor_type_t<Tensor>::key_coordinate_count() == 4) &&
     (block_tensor_type_t<Tensor>::dense_block_order() == 2);
 
 template <class Tensor>
 concept MpoEffectiveEnvironment =
-    BlockTensorView<Tensor> && (block_tensor_codomain_t<Tensor>::size() == 2) &&
+    BosonicAbelianBlockTensor<Tensor> && (block_tensor_codomain_t<Tensor>::size() == 2) &&
     (block_tensor_domain_t<Tensor>::size() == 1) && (block_tensor_type_t<Tensor>::key_coordinate_count() == 3) &&
     (block_tensor_type_t<Tensor>::dense_block_order() == 2);
 
 template <class Tensor>
 concept MpoEffectiveSite =
-    ImmediateBlockTensorView<Tensor> && (block_tensor_domain_t<Tensor>::size() == 2) &&
-    (block_tensor_codomain_t<Tensor>::size() == 2) && (block_tensor_type_t<Tensor>::key_coordinate_count() == 4) &&
+    BosonicAbelianBlockTensor<Tensor> && ImmediateBlockTensorView<Tensor> &&
+    (block_tensor_domain_t<Tensor>::size() == 2) && (block_tensor_codomain_t<Tensor>::size() == 2) &&
+    (block_tensor_type_t<Tensor>::key_coordinate_count() == 4) &&
     (block_tensor_type_t<Tensor>::dense_block_order() == 0);
 
 template <class Center, class LeftEnvironment, class FirstMpo, class SecondMpo, class RightEnvironment>

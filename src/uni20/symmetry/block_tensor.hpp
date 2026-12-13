@@ -1,7 +1,7 @@
 /**
  * \file block_tensor.hpp
  * \ingroup symmetry
- * \brief Defines the first bosonic abelian BlockTensor container.
+ * \brief Fixed-order BlockTensor storage and symmetry admission.
  */
 
 #pragma once
@@ -23,6 +23,7 @@
 #include <optional>
 #include <ranges>
 #include <stdexcept>
+#include <string>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -151,11 +152,40 @@ auto is_legal_block_key(symmetry::Symmetry const& symmetry, CodomainType const& 
   return codomain_charge == domain_charge;
 }
 
+// Check once for the owner. A view inherits the category and symmetry of its source.
+inline void validate_block_tensor_category(symmetry::Symmetry sym, symmetry::FusionStyle fusion,
+                                           symmetry::BraidingStyle braiding)
+{
+  using symmetry::BraidingStyle;
+  using symmetry::FusionStyle;
+  if (!symmetry::admits(fusion, sym.fusion_style()))
+  {
+    auto const supplied = sym.fusion_style() == FusionStyle::generic ? "generic" : "multiplicity-free";
+    auto const admitted = fusion == FusionStyle::unique ? "unique" : "unique or multiplicity-free";
+    throw std::invalid_argument("symmetry '" + sym.to_string() + "' has " + supplied +
+                                " fusion; this BlockTensor admits " + admitted + " fusion only");
+  }
+  if (!symmetry::admits(braiding, sym.braiding_style()))
+  {
+    auto const supplied = sym.braiding_style() == BraidingStyle::none        ? "no"
+                          : sym.braiding_style() == BraidingStyle::fermionic ? "fermionic"
+                                                                             : "general";
+    auto const admitted = braiding == BraidingStyle::bosonic     ? "bosonic"
+                          : braiding == BraidingStyle::fermionic ? "bosonic or fermionic"
+                                                                 : "bosonic, fermionic or general";
+    throw std::invalid_argument("symmetry '" + sym.to_string() + "' has " + supplied +
+                                " braiding; this BlockTensor admits " + admitted + " braiding only");
+  }
+  if (!sym.has_trivial_associator())
+    throw std::invalid_argument("symmetry '" + sym.to_string() +
+                                "' has a non-trivial associator; this BlockTensor requires a trivial associator");
+}
+
 struct block_tensor_precision_access;
 
 } // namespace detail
 
-/// \brief Fixed-order tensor whose blocks obey a bosonic abelian selection rule.
+/// \brief Fixed-order tensor with a compile-time category and runtime symmetry.
 /// \details Tensor order is determined by the codomain and domain with no
 ///          container-level cap. Boundaries contain `BlockSpace`, `LocalSpace`,
 ///          `QNumSpace`, and their explicit `Dual<S>` adaptors. Numerical
@@ -165,7 +195,9 @@ struct block_tensor_precision_access;
 /// \tparam DomainType Ordered domain value type.
 /// \tparam Storage Block storage policy. Sparse policies accept an explicit
 ///                 key set; complete policies derive every legal key.
-template <typename T, class CodomainType, class DomainType, BlockTensorStorage Storage>
+/// \tparam CategoryType Admitted fusion and braiding styles. Construction also requires a trivial associator.
+template <typename T, class CodomainType, class DomainType, BlockTensorStorage Storage,
+          class CategoryType = symmetry::BosonicAbelian>
   requires(detail::IsCodomain<CodomainType>::value && detail::IsDomain<DomainType>::value &&
            detail::PrototypeBoundary<CodomainType>::value && detail::PrototypeBoundary<DomainType>::value)
 class BlockTensor {
@@ -175,6 +207,7 @@ class BlockTensor {
     using codomain_type = CodomainType;
     using domain_type = DomainType;
     using storage_policy = Storage;
+    using category_type = CategoryType;
     static constexpr std::size_t static_order = codomain_type::size() + domain_type::size();
     static constexpr std::size_t static_key_coordinate_count =
         detail::BoundaryBlockShape<codomain_type>::key_coordinate_count +
@@ -780,6 +813,7 @@ class BlockTensor {
       };
       detail::for_each_boundary_space(codomain_, validate);
       detail::for_each_boundary_space(domain_, validate);
+      detail::validate_block_tensor_category(symmetry_, category_type::fusion, category_type::braiding);
     }
 
     auto factor_sizes() const -> std::array<std::size_t, static_key_coordinate_count>

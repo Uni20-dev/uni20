@@ -51,7 +51,7 @@ concept EnvironmentDiscreteSpace =
 
 template <class Tensor>
 concept ImmediateHostBlockTensorView =
-    ImmediateBlockTensorView<Tensor> &&
+    BosonicAbelianBlockTensor<Tensor> && ImmediateBlockTensorView<Tensor> &&
     HostAccessibleMdspan<immediate_tensor_mdspan_t<block_tensor_const_block_t<Tensor>>>;
 
 template <class Storage, class Value>
@@ -92,7 +92,7 @@ template <class Result> void initialize_identity_environment(Result& result)
 
 template <class Tensor>
 concept EnvironmentMatrixView =
-    BlockTensorView<Tensor> && (block_tensor_codomain_t<Tensor>::size() == 2) &&
+    BosonicAbelianBlockTensor<Tensor> && (block_tensor_codomain_t<Tensor>::size() == 2) &&
     (block_tensor_domain_t<Tensor>::size() == 1) && (block_tensor_type_t<Tensor>::key_coordinate_count() == 3) &&
     (block_tensor_type_t<Tensor>::dense_block_order() == 2) &&
     EnvironmentBondSpace<environment_codomain_space_t<Tensor, 0>> &&
@@ -418,7 +418,7 @@ template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>, detai
   using ket_bond_type = typename block_tensor_domain_t<KetSite>::template space_type<0>;
   using scalar_type = block_tensor_value_t<Environment>;
   using result_type = MpoEnvironment<scalar_type, bra_bond_type, detail::environment_auxiliary_t<auxiliary_type>,
-                                     ket_bond_type, OutputStorage>;
+                                     ket_bond_type, OutputStorage, block_tensor_category_t<Environment>>;
 
   detail::validate_environment_update<detail::EnvironmentUpdateDirection::left>(environment, bra_site, mpo, ket_site);
   auto plan = detail::make_environment_update_plan<detail::EnvironmentUpdateDirection::left>(environment, bra_site, mpo,
@@ -472,7 +472,7 @@ template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>, detai
   using ket_bond_type = typename block_tensor_codomain_t<KetSite>::template space_type<0>;
   using scalar_type = block_tensor_value_t<Environment>;
   using result_type = MpoEnvironment<scalar_type, bra_bond_type, detail::environment_auxiliary_t<auxiliary_type>,
-                                     ket_bond_type, OutputStorage>;
+                                     ket_bond_type, OutputStorage, block_tensor_category_t<Environment>>;
 
   detail::validate_environment_update<detail::EnvironmentUpdateDirection::right>(environment, bra_site, mpo, ket_site);
   auto plan = detail::make_environment_update_plan<detail::EnvironmentUpdateDirection::right>(environment, bra_site,

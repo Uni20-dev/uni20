@@ -99,8 +99,8 @@ template <class Tensor, BoundaryEnd End> struct PlanarTraceTraits
 
 template <class Tensor, BoundaryEnd End>
 concept PlanarTraceSource =
-    BlockTensorView<Tensor> && !DiagonalBlockTensorView<Tensor> && (block_tensor_codomain_t<Tensor>::size() > 0) &&
-    (block_tensor_domain_t<Tensor>::size() > 0) &&
+    BosonicAbelianBlockTensor<Tensor> && !DiagonalBlockTensorView<Tensor> &&
+    (block_tensor_codomain_t<Tensor>::size() > 0) && (block_tensor_domain_t<Tensor>::size() > 0) &&
     std::same_as<
         typename PlanarTraceTraits<Tensor, End>::traced_space_type,
         typename block_tensor_domain_t<Tensor>::template space_type<PlanarTraceTraits<Tensor, End>::domain_index>>;
@@ -218,8 +218,8 @@ auto trace(Tensor const& tensor, std::optional<Precision> requested = {})
   using selected_output_storage =
       detail::selected_pairwise_storage_t<OutputStorage, detail::default_pairwise_storage_t<Tensor>>;
   using value_type = block_tensor_value_t<Tensor>;
-  using result_type =
-      BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type, selected_output_storage>;
+  using result_type = BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type,
+                                  selected_output_storage, block_tensor_category_t<Tensor>>;
   using binding_type = detail::PlanarTraceBinding<traits>;
 
   if (!(tensor.codomain().template space<traits::codomain_index>() ==
