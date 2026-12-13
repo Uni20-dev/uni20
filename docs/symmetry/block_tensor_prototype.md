@@ -157,9 +157,10 @@ at every order.
 
 This does not extend the capabilities of an individual numerical backend or
 storage policy. The async contraction path still requires its supported
-rank-two dense-block GEMM geometry. CUDA block SVD still requires complete
-storage with rank-two dense blocks; higher-order tensors can meet that
-requirement through coordinate-only or fixed-charge factors. CUDA strided
+rank-two dense-block GEMM geometry. CUDA block SVD accepts packed sparse and
+complete real tensors. It combines each contiguous column-major group of
+dense axes on a boundary into one matrix axis. Fixed charges and other
+coordinate-only factors retain their role in sector grouping. CUDA strided
 elementwise execution accepts at most eight compact iteration dimensions after
 merging. These requirements do not bound the number of tensor legs.
 
