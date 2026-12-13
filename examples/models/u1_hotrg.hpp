@@ -73,16 +73,13 @@ namespace uni20::examples::u1_hotrg
 
 using idx = std::size_t;
 
-/// \brief The block storage of every tensor of the engine: stored blocks only, one packed buffer.
-using storage = uni20::PackedSparseBlockStorage<>;
-
 /// \brief Name of the single U(1) factor of the symmetry.
 inline constexpr char const* charge_name = "N";
 
 /// \brief The site tensor T : (l, d) <- (u, r).
-template <uni20::Real R>
+template <uni20::Real R, class Leaf = uni20::HostStorage>
 using site_tensor = uni20::BlockTensor<R, uni20::Codomain<uni20::BlockSpace, uni20::BlockSpace>,
-                                       uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>, storage>;
+                                       uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>, uni20::PackedSparseBlockStorage<Leaf>>;
 
 /// \brief Integer charge of one sector label.
 [[nodiscard]] inline int charge_of(uni20::symmetry::QNum const& q)
@@ -177,10 +174,17 @@ template <class View> [[nodiscard]] auto copy_to_owner(View const& view, uni20::
 {
   hotrg_profile::scope const timer(phase);
   using R = typename View::value_type;
-  using Out = uni20::BlockTensor<R, typename View::codomain_type, typename View::domain_type, storage>;
+  using Leaf = typename View::storage_policy::leaf_storage_policy;
+  using Out = uni20::BlockTensor<R, typename View::codomain_type, typename View::domain_type, uni20::PackedSparseBlockStorage<Leaf>>;
   using Key = typename Out::key_type;
-  Out out(view.symmetry(), view.codomain(), view.domain(),
-          std::vector<Key>(view.stored_keys().begin(), view.stored_keys().end()), p);
+  std::vector<Key> keys(view.stored_keys().begin(), view.stored_keys().end());
+  auto out = [&] {
+    if constexpr (std::same_as<Leaf, uni20::HostStorage>)
+      return Out(view.symmetry(), view.codomain(), view.domain(), std::move(keys), p);
+    else
+      return Out(uni20::uninitialized, view.symmetry(), view.codomain(), view.domain(), std::move(keys),
+                 view.allocation_context());
+  }();
   uni20::copy(out, view);
   hotrg_profile::add_bytes(phase, out.storage().buffer().size() * sizeof(R));
   return out;
@@ -294,7 +298,7 @@ template <uni20::Real R> [[nodiscard]] R torus_trace(site_tensor<R> const& t)
 /// \brief Exchange the two lattice axes: T'[d,l ; r,u] = T[l,d ; u,r].
 /// \details The reflection across the diagonal from bottom left to top right; it keeps the inputs
 ///          on the top and right.
-template <uni20::Real R> [[nodiscard]] site_tensor<R> exchange_axes(site_tensor<R> const& t)
+template <uni20::Real R, class Leaf> [[nodiscard]] site_tensor<R, Leaf> exchange_axes(site_tensor<R, Leaf> const& t)
 {
   return owned(uni20::permute<1, 0, 3, 2>(t), detail::precision_of(t));
 }
@@ -314,7 +318,7 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> exchange_axes(site_tensor<
 // No leg crosses another.  Bending s̄ down at the right end of A and s' up at the left end of B
 // leaves (s̄', s) as the last outputs of A and the first inputs of B, which is the other-hand
 // pairing.
-template <uni20::Real R> [[nodiscard]] site_tensor<R> gram_y(site_tensor<R> const& t)
+template <uni20::Real R, class Leaf> [[nodiscard]] site_tensor<R, Leaf> gram_y(site_tensor<R, Leaf> const& t)
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::gram);
   using uni20::BoundaryEnd;
@@ -542,8 +546,8 @@ template <uni20::Real R>
 // W closes the right bonds of the upper vertex and its adjoint the left bonds of the lower
 // vertex.  The two halves then share (l1, s, r2) and compose, so no leg crosses another and
 // the largest step is one matrix product for each pair of blocks.
-template <uni20::Real R, class Isometry>
-[[nodiscard]] site_tensor<R> apply_isometry(site_tensor<R> const& upper, site_tensor<R> const& lower, Isometry const& w)
+template <uni20::Real R, class Leaf, class Isometry>
+[[nodiscard]] site_tensor<R, Leaf> apply_isometry(site_tensor<R, Leaf> const& upper, site_tensor<R, Leaf> const& lower, Isometry const& w)
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::update);
   auto const p = detail::precision_of(upper);
@@ -556,9 +560,9 @@ template <uni20::Real R, class Isometry>
 }
 
 /// \brief One coarse-graining step along y and what its cut kept.
-template <uni20::Real R> struct step_result
+template <uni20::Real R, class Leaf = uni20::HostStorage> struct step_result
 {
-    site_tensor<R> tensor;
+    site_tensor<R, Leaf> tensor;
     cut_record<R> cut;
 };
 
@@ -566,9 +570,9 @@ template <uni20::Real R> struct step_result
 /// \details The Gram of the fused right pair is decomposed by uni20::block_svd, one matrix per
 ///          charge of the pair; the rule chooses among its states, and the leading left singular
 ///          vectors of each kept charge are the blocks of the isometry.
-template <uni20::Real R>
+template <uni20::Real R, class Leaf>
   requires uni20::LapackScalar<R>
-[[nodiscard]] step_result<R> step_y(site_tensor<R> const& t, cut_rule const& rule)
+[[nodiscard]] step_result<R, Leaf> step_y(site_tensor<R, Leaf> const& t, cut_rule const& rule)
 {
   auto const theta = gram_y(t);
   cut_record<R> record;
@@ -587,9 +591,9 @@ template <uni20::Real R>
 }
 
 /// \brief The step along x: the step along y of the tensor with its axes exchanged.
-template <uni20::Real R>
+template <uni20::Real R, class Leaf>
   requires uni20::LapackScalar<R>
-[[nodiscard]] step_result<R> step_x(site_tensor<R> const& t, cut_rule const& rule)
+[[nodiscard]] step_result<R, Leaf> step_x(site_tensor<R, Leaf> const& t, cut_rule const& rule)
 {
   auto result = step_y(exchange_axes(t), rule);
   result.tensor = exchange_axes(result.tensor);
@@ -614,7 +618,7 @@ template <uni20::Real R> struct flow_record
 
 namespace detail
 {
-template <uni20::Real R> [[nodiscard]] R normalize(site_tensor<R>& t)
+template <uni20::Real R, class Leaf> [[nodiscard]] R normalize(site_tensor<R, Leaf>& t)
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::normalization);
   R const norm = uni20::norm_host(t);
@@ -636,9 +640,9 @@ template <uni20::Real R> [[nodiscard]] R normalize(site_tensor<R>& t)
 /// \details Normalize by the Frobenius norm initially and after each half step. The observer
 ///          receives the record and the normalized coarse tensor after every round.
 /// \param log_prefactor Logarithmic factor removed from one original site, as returned by xy_vertex.
-template <uni20::Real R, class Observer = std::nullptr_t>
+template <uni20::Real R, class Leaf, class Observer = std::nullptr_t>
   requires uni20::LapackScalar<R>
-[[nodiscard]] flow_record<R> flow(site_tensor<R>& t, R const& log_prefactor, cut_schedule const& schedule, int rounds,
+[[nodiscard]] flow_record<R> flow(site_tensor<R, Leaf>& t, R const& log_prefactor, cut_schedule const& schedule, int rounds,
                                   Observer observe = nullptr)
 {
   using uni20::math::log;
@@ -689,7 +693,7 @@ template <uni20::Real R> struct ring_result
     R imaginary = R(0);                             ///< Largest |Im| over the largest |Re|.
 };
 
-template <uni20::Real R> [[nodiscard]] ring_result<R> ring_levels(site_tensor<R> const& t, bool twist = false)
+template <uni20::Real R, class Leaf> [[nodiscard]] ring_result<R> ring_levels(site_tensor<R, Leaf> const& t, bool twist = false)
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::ring_one);
   using uni20::math::abs;
@@ -740,7 +744,7 @@ template <uni20::Real R> [[nodiscard]] ring_result<R> ring_levels(site_tensor<R>
 /// \brief The tensor with (-1)^q on its left face.
 /// \details A ring closed through this face carries the U(1) rotation by pi on the closing
 ///          bond: the pi-twisted boundary condition.
-template <uni20::Real R> [[nodiscard]] site_tensor<R> twisted(site_tensor<R> const& t)
+template <uni20::Real R, class Leaf> [[nodiscard]] site_tensor<R, Leaf> twisted(site_tensor<R, Leaf> const& t)
 {
   auto out = owned(t, detail::precision_of(t));
   auto const charges = charges_of(out.codomain().template space<0>());
@@ -756,28 +760,31 @@ template <uni20::Real R> [[nodiscard]] site_tensor<R> twisted(site_tensor<R> con
 }
 
 /// \brief A state on the vertical legs of a ring with a fixed total charge: (charge) <- (d1, ..., dm).
-template <uni20::Real R>
+template <uni20::Real R, class Leaf = uni20::HostStorage>
 using ring_state2 = uni20::BlockTensor<R, uni20::Codomain<uni20::QNumSpace>,
-                                       uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>, storage>;
-template <uni20::Real R>
+                                       uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>, uni20::PackedSparseBlockStorage<Leaf>>;
+template <uni20::Real R, class Leaf = uni20::HostStorage>
 using ring_state3 = uni20::BlockTensor<R, uni20::Codomain<uni20::QNumSpace>,
-                                       uni20::Domain<uni20::BlockSpace, uni20::BlockSpace, uni20::BlockSpace>, storage>;
+                                       uni20::Domain<uni20::BlockSpace, uni20::BlockSpace, uni20::BlockSpace>, uni20::PackedSparseBlockStorage<Leaf>>;
 
 namespace detail
 {
 
 /// \brief A zero state holding every block its total charge allows.
-template <class State>
-[[nodiscard]] State make_state(uni20::symmetry::Symmetry symmetry, typename State::domain_type domain, int charge,
-                               uni20::Precision p)
+template <class State, class Site>
+[[nodiscard]] State make_state(Site const& t, typename State::domain_type domain, int charge)
 {
-  using R = typename State::value_type;
+  auto const& symmetry = t.symmetry();
   uni20::QNumSpace const sector(uni20::symmetry::make_qnum(symmetry, {{charge_name, charge}}), "ring charge");
   auto const codomain = uni20::Codomain{sector};
-  using Complete = uni20::BlockTensor<R, typename State::codomain_type, typename State::domain_type,
-                                      uni20::PackedCompleteBlockStorage<>>;
-  auto keys = Complete(symmetry, codomain, domain, p).legal_block_keys();
-  return State(symmetry, codomain, std::move(domain), std::move(keys), p);
+  auto allocate = [&](std::vector<typename State::key_type> keys) {
+    if constexpr (std::same_as<typename State::storage_policy::leaf_storage_policy, uni20::HostStorage>)
+      return State(symmetry, codomain, domain, std::move(keys), precision_of(t));
+    else
+      return State(symmetry, codomain, domain, std::move(keys), t.allocation_context());
+  };
+  // Enumerate from an empty sparse owner, without allocating all the blocks twice.
+  return allocate(allocate({}).legal_block_keys());
 }
 
 /// \brief Overwrite a state with the blocks of a view of the same boundary.
@@ -807,8 +814,8 @@ template <class State, class View> void assign_blocks(State& out, View const& vi
 // The ring of two tensors applied to a state, the second tensor closing the ring:
 //
 //   out[u1, u2] = sum T[b,d1 ; u1,a] Tc[a,d2 ; u2,b] v[d1, d2]
-template <uni20::Real R>
-void ring_apply(ring_state2<R>& out, site_tensor<R> const& t, site_tensor<R> const& closing, ring_state2<R> const& v)
+template <uni20::Real R, class Leaf>
+void ring_apply(ring_state2<R, Leaf>& out, site_tensor<R, Leaf> const& t, site_tensor<R, Leaf> const& closing, ring_state2<R, Leaf> const& v)
 {
   using uni20::BoundaryEnd;
   using uni20::MorphismSide;
@@ -832,8 +839,8 @@ void ring_apply(ring_state2<R>& out, site_tensor<R> const& t, site_tensor<R> con
 // takes the views and gives the same result.  At bond 32 the middle contraction is about forty
 // times slower when either of its operands is a view, and the closing one 2.6 times.  The
 // operand of the last contraction is left as a view, which is the faster way there.
-template <uni20::Real R>
-void ring_apply(ring_state3<R>& out, site_tensor<R> const& t, site_tensor<R> const& closing, ring_state3<R> const& v)
+template <uni20::Real R, class Leaf>
+void ring_apply(ring_state3<R, Leaf>& out, site_tensor<R, Leaf> const& t, site_tensor<R, Leaf> const& closing, ring_state3<R, Leaf> const& v)
 {
   using uni20::BoundaryEnd;
   using uni20::MorphismSide;
@@ -959,9 +966,9 @@ template <uni20::Real R> struct ring_spectrum
 ///          real Arnoldi solver from a fixed starting vector.  With `twist` the ring closes with
 ///          (-1)^q on its last bond.  `options.momentum` selects every level or the levels of
 ///          zero ring momentum; a sector without such levels returns none.
-template <uni20::Real R>
+template <uni20::Real R, class Leaf>
   requires uni20::LapackReal<R>
-[[nodiscard]] ring_spectrum<R> block_ring_levels(site_tensor<R> const& t, int blocks, int charge, bool twist = false,
+[[nodiscard]] ring_spectrum<R> block_ring_levels(site_tensor<R, Leaf> const& t, int blocks, int charge, bool twist = false,
                                                  ring_options const& options = {})
 {
   using uni20::math::abs;
@@ -1044,8 +1051,8 @@ template <uni20::Real R>
     return out;
   };
   if (blocks == 2)
-    return run(detail::make_state<ring_state2<R>>(t.symmetry(), uni20::Domain{vertical, vertical}, charge, p));
-  return run(detail::make_state<ring_state3<R>>(t.symmetry(), uni20::Domain{vertical, vertical, vertical}, charge, p));
+    return run(detail::make_state<ring_state2<R, Leaf>>(t, uni20::Domain{vertical, vertical}, charge));
+  return run(detail::make_state<ring_state3<R, Leaf>>(t, uni20::Domain{vertical, vertical, vertical}, charge));
 }
 
 } // namespace uni20::examples::u1_hotrg

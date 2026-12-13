@@ -516,6 +516,12 @@ row of the lattice is an MPO. Its codomain-first block order is
 bonds carry whatever charges the cut keeps. Build the executable with
 `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
 
+The XY engine's `site_tensor<R, Leaf>` and ring states use packed sparse
+blocks. The default leaf is `HostStorage`. The Fourier vertex starts on the
+host. In a CUDA build, `uni20::to_device(vertex.tensor, resources)` gives
+the Gram and isometry update a CUDA site. Their intermediate tensors and
+ring states inherit the site's allocation context.
+
 ```bash
 ./build/examples/xy_hotrg_example                    # T = 0.893, window 2, bond 9, 4 rounds
 ./build/examples/xy_hotrg_example --window=4 --bond=32 --rounds=5 --temperature=0.9
