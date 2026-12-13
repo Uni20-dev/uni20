@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdlib>
@@ -125,13 +126,24 @@ void execute(T* dst, std::array<T const*, N> sources, multi_iteration_plan<1 + N
       return;
     }
   }
-  // Whole small planes avoid tile decoding on HOTRG permutations. Larger
-  // transposes benefit from a shorter edge to keep both strides in cache.
+  // Small planes fit in one tile. Use shorter edges for large transposes.
   constexpr std::size_t small_plane_edge = std::clamp<std::size_t>(256 / sizeof(T), 4, 64);
   constexpr std::size_t cache_edge = std::clamp<std::size_t>(128 / sizeof(T), 4, 64);
-  auto const edge = std::max(columns, rows) <= small_plane_edge ? small_plane_edge : cache_edge;
+  // For byte copies, finish a short contiguous output row in one visit.
+  // Splitting it into square tiles revisits the same widely spaced output
+  // pages for each column tile. Keep square tiles for power-of-two source
+  // byte strides and multiples of 4 KiB, where open runs compete for the
+  // same cache sets. Count trailing zeros without forming the byte stride.
+  auto const conflicts = [](std::ptrdiff_t stride) {
+    auto const step = static_cast<std::size_t>(std::abs(stride));
+    return (std::has_single_bit(sizeof(T)) && std::has_single_bit(step)) ||
+           (step != 0 && std::countr_zero(sizeof(T)) + std::countr_zero(step) >= 12);
+  };
+  bool const whole_row = byte_copy && col.strides[0] == 1 && row.strides[1] == 1 && columns > cache_edge &&
+                         columns <= 2 * small_plane_edge && rows > small_plane_edge && !conflicts(col.strides[1]);
+  auto const edge = whole_row || std::max(columns, rows) <= small_plane_edge ? small_plane_edge : cache_edge;
   constexpr std::size_t grain = std::max<std::size_t>(1, 65536 / ((1 + N) * sizeof(T)));
-  auto const width = row.extent == 1 ? grain : edge;
+  auto const width = rows == 1 ? grain : (whole_row ? columns : edge);
   auto const col_tiles = 1 + (columns - 1) / width;
   auto const row_tiles = 1 + (rows - 1) / edge;
   auto const tiles = plan.element_count / columns / rows * row_tiles * col_tiles;
