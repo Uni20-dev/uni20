@@ -95,24 +95,39 @@ TEST_F(CutensorScalarOrigin, LayoutAlignmentUsesTheSubmittedScalarAddress)
   EXPECT_EQ(layout.alignment, std::gcd(CudaStorage::allocation_alignment, bytes));
 }
 
+TEST_F(CutensorScalarOrigin, MisalignedScalarSumDeclinesAndDefaultDispatchCompletes)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto input = device_vector<double>({3, 4});
+  auto storage = device_vector<double>({-1, 20, 37});
+  auto output = test::padded_scalar_view(storage);
+  auto dest = output.mdspec();
+  auto source = std::as_const(input).mdspec();
+  auto op = sum_reduction_op<1, 1>{.axes = all_reduction_axes<1>()};
+  EXPECT_EQ(try_kernel(CutensorBackend{}, op, dest, source), KernelAttempt::unsupported_alignment);
+  expect_storage<double>(storage, {-1, 20, 37});
+  sum(output, input);
+  expect_storage<double>(storage, {-1, 7, 37});
+}
+
 TEST_F(CutensorScalarOrigin, SumCanReadFromAnAdjacentRangeOfTheSameBuffer)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
-  auto storage = device_vector<double>({-1, 20, 3, 4});
-  auto output = test::padded_scalar_view(storage);
+  auto storage = device_vector<double>({3, 4, 20, -1});
+  auto output = test::padded_scalar_view(storage, 1);
   auto source = std::as_const(storage).mdspec();
   using Spec = decltype(source);
-  source = Spec{source.data_descriptor().offset_by(2), typename Spec::mapping_type{typename Spec::extents_type{2}},
-                source.accessor()};
+  source =
+      Spec{source.data_descriptor(), typename Spec::mapping_type{typename Spec::extents_type{2}}, source.accessor()};
   auto dest = output.mdspec();
   auto op = sum_reduction_op<1, 1>{.axes = all_reduction_axes<1>()};
   expect_cutensor([&] { dispatch_kernel(CutensorBackend{}, op, dest, source); });
-  expect_storage<double>(storage, {-1, 7, 3, 4});
+  expect_storage<double>(storage, {3, 4, 7, -1});
 
   auto original = std::as_const(storage).mdspec();
   auto overlap = Spec{original.data_descriptor().offset_by(1), source.mapping(), source.accessor()};
   EXPECT_EQ(try_kernel(CutensorBackend{}, op, dest, overlap), KernelAttempt::unsupported_instance);
-  expect_storage<double>(storage, {-1, 7, 3, 4});
+  expect_storage<double>(storage, {3, 4, 7, -1});
 }
 
 TEST_F(CutensorScalarOrigin, EmptySumAndZeroAlphaScaleUseTheScalarOriginOnce)
@@ -154,8 +169,8 @@ TEST_F(CutensorScalarOrigin, ScalarContractionReadsAndUpdatesOnlyTheLogicalOutpu
 TEST_F(CutensorScalarOrigin, ContractionReadsTheLogicalScalarOnEitherSide)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
-  auto backing = device_vector<double>({-19, 3, 77});
-  auto scalar = test::padded_scalar_view(backing);
+  auto backing = device_vector<double>({-8, -19, 3, 77});
+  auto scalar = test::padded_scalar_view(backing, 1);
   auto input = device_vector<double>({1, -2, 5});
   auto output = device_vector<double>({-7, 11, 12});
   std::array<std::pair<std::size_t, std::size_t>, 0> axes{};
@@ -172,17 +187,17 @@ TEST_F(CutensorScalarOrigin, ContractionReadsTheLogicalScalarOnEitherSide)
     (void)dest.get_wait(scheduler);
   });
   expect_storage<double>(dest.get_wait(scheduler), {3, -6, 15});
-  expect_storage<double>(backing, {-19, 3, 77});
+  expect_storage<double>(backing, {-8, -19, 3, 77});
 }
 TEST_F(CutensorScalarOrigin, DisjointScalarInputsAndOutputCanShareABuffer)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
-  auto storage = device_vector<double>({-11, 3, -12, 4, -13, 5, -14});
-  auto lhs = test::padded_scalar_view(storage, 0);
-  auto rhs = test::padded_scalar_view(storage, 2);
-  auto output = test::padded_scalar_view(storage, 4);
+  auto storage = device_vector<double>({-10, -11, 3, -12, 4, -13, 5, -14});
+  auto lhs = test::padded_scalar_view(storage, 1);
+  auto rhs = test::padded_scalar_view(storage, 3);
+  auto output = test::padded_scalar_view(storage, 5);
   std::array<std::pair<std::size_t, std::size_t>, 0> axes{};
   expect_cutensor([&] { contract(output, 1., lhs, rhs, axes, 2.); });
-  expect_storage<double>(storage, {-11, 3, -12, 4, -13, 22, -14});
+  expect_storage<double>(storage, {-10, -11, 3, -12, 4, -13, 22, -14});
 }
 } // namespace
