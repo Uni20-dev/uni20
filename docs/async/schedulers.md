@@ -124,6 +124,15 @@ wakeup can still resume a suspended task. See [Lifetime and Quiescence](schedule
 of independent ordinary function calls. The free `execute_batch(...)` helper
 uses the explicitly installed global scheduler. With no scheduler installed,
 it executes each item on the calling thread, including during static initialization.
+The first such batch with more than one item prints a warning, once per
+process, since library operations take their parallelism from the installed
+scheduler. Install a `TbbScheduler` in `main` to run them in parallel, or a
+`DebugScheduler` for deliberately serial runs; neither warns. A batch that runs
+during static initialization, before `main` installs anything, always runs on
+the caller and warns, whatever `main` installs later. The warning is best effort:
+if writing it fails with an error, the batch still runs. Writing to a closed pipe
+raises `SIGPIPE`, as any other output does; Uni20 does not change the
+application's signal handling.
 On successful return, every index in
 `[0, count)` has been invoked exactly once and the callable is no longer
 borrowed by the scheduler.

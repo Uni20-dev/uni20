@@ -4,7 +4,11 @@
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
 #include <uni20/symmetry/block_tensor_trace.hpp>
+#include <uni20/symmetry/block_tensor_transfer.hpp>
 #include <uni20/tensor/copy.hpp>
+
+#include <bit>
+#include <cstdint>
 
 namespace
 {
@@ -19,6 +23,61 @@ class BlockTensorCudaViews : public ::testing::Test {
       if (cudaGetDeviceCount(&n) != cudaSuccess || !n) GTEST_SKIP() << "CUDA device unavailable";
     }
 };
+
+TEST_F(BlockTensorCudaViews, PackedTransferPreservesOccurrencesAndBitsAcrossPadding)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  auto zero = QNum::identity(sym);
+  BlockSpace leg(sym, {{zero, 3}, {make_qnum(sym, {{"N", 1}}), 2}}, "leg");
+  using Host = BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>,
+                           PackedSparseBlockStorage<HostStorage, 64>>;
+  using Key = BlockKey<4>;
+  Host source(sym, Codomain{leg, leg}, Domain{leg, leg}, {Key{{1, 0, 0, 1}}, Key{{0, 0, 0, 0}}});
+  ASSERT_TRUE(source.storage().has_padding());
+  std::uint64_t bits = 0x7ff8000000000000ULL;
+  for (auto key : source.stored_keys())
+  {
+    auto block = source.block(key);
+    test::for_each_block_index(block, [&](auto... i) { block[i...] = std::bit_cast<double>(++bits); });
+  }
+  source.block(Key{{0, 0, 0, 0}})[0, 0, 0, 0] = -0.0;
+  auto device = to_device(source, resources);
+  EXPECT_EQ(&device.allocation_context(), &resources);
+  EXPECT_FALSE(device.contains(Key{{1, 1, 1, 1}}));
+  auto result = to_host(device);
+  EXPECT_EQ(result.symmetry(), sym);
+  EXPECT_EQ(result.codomain(), source.codomain());
+  EXPECT_EQ(result.domain(), source.domain());
+  ASSERT_TRUE(std::ranges::equal(result.stored_keys(), source.stored_keys()));
+  for (auto key : source.stored_keys())
+  {
+    auto block = result.block(key);
+    auto reference = source.block(key);
+    test::for_each_block_index(block, [&](auto... i) {
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(block[i...]), std::bit_cast<std::uint64_t>(reference[i...]));
+    });
+  }
+}
+
+TEST_F(BlockTensorCudaViews, TransferPreservesEmptyContextAndCompleteScalar)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  using Empty = BlockTensor<double, Codomain<>, Domain<>, PackedSparseBlockStorage<>>;
+  Empty empty(sym, Codomain{}, Domain{}, std::vector<BlockKey<0>>{});
+  auto device = to_device(empty, resources);
+  EXPECT_EQ(&device.allocation_context(), &resources);
+  EXPECT_EQ(to_host(device).stored_block_count(), 0U);
+
+  using ScalarTensor = BlockTensor<cdouble, Codomain<>, Domain<>, PackedCompleteBlockStorage<>>;
+  ScalarTensor source(sym, Codomain{}, Domain{});
+  source.block(BlockKey<0>{})[] = cdouble(3, -4);
+  auto scalar = to_device(source, resources);
+  auto result = to_host(scalar);
+  static_assert(std::same_as<decltype(result), ScalarTensor>);
+  EXPECT_EQ(result.block(BlockKey<0>{})[], cdouble(3, -4));
+}
 
 template <class D, class C>
 auto seed(uni20::cuda::DeviceResources& resources, Symmetry sym, D codomain, C domain,
