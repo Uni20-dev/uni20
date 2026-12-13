@@ -213,26 +213,25 @@ TEST(TbbScheduler, FirstSubmissionFromABatchItemSurvivesASiblingException)
   TbbScheduler scheduler{2};
   ScopedScheduler installed(&scheduler);
   std::atomic<int> runs{0};
-  std::atomic<bool> started{false}, scheduled{false}, throwing{false}, concurrent{true};
-  EXPECT_THROW(scheduler.execute_batch(2,
-                                       [&](std::size_t index) {
-                                         if (index == 0)
-                                         {
-                                           // Submit only once item 1 runs on the other participant, so
-                                           // no thread is free to run the activation before item 1 has
-                                           // thrown; then keep this slot busy until the batch is cancelled.
-                                           if (!wait_until(started)) concurrent = false;
-                                           scheduler.schedule(count_activation(&runs));
-                                           scheduled = true;
-                                           if (!wait_until(throwing)) concurrent = false;
-                                           std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                                           return;
-                                         }
-                                         started = true;
-                                         if (!wait_until(scheduled)) concurrent = false;
-                                         throwing = true;
-                                         throw std::runtime_error("sibling");
-                                       }),
+  std::atomic<bool> started{false}, scheduled{false}, concurrent{true};
+  // Item 0 submits only once item 1 runs on the other participant, so the worker cannot run the
+  // activation before item 1 throws. The batch is isolated, so the participant that finishes item 0
+  // cannot run it while joining the batch either; isolation does not change the batch's context.
+  EXPECT_THROW(scheduler.execute_batch(
+                   2,
+                   [&](std::size_t index) {
+                     if (index == 0)
+                     {
+                       if (!wait_until(started)) concurrent = false;
+                       scheduler.schedule(count_activation(&runs));
+                       scheduled = true;
+                       return;
+                     }
+                     started = true;
+                     if (!wait_until(scheduled)) concurrent = false;
+                     throw std::runtime_error("sibling");
+                   },
+                   BatchIsolation::isolated),
                std::runtime_error);
   scheduler.run_all();
   if (!concurrent) GTEST_SKIP() << "the two batch items did not run concurrently";
