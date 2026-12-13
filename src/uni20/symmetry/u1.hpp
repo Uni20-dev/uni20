@@ -128,6 +128,10 @@ namespace uni20::detail
 /// \brief Internal codec for the value-level `U1` type.
 template <> struct SymmetryFactorTraits<uni20::symmetry::U1>
 {
+    static constexpr auto fusion_style = symmetry::FusionStyle::unique;
+    static constexpr auto braiding_style = symmetry::BraidingStyle::bosonic;
+    static constexpr bool has_trivial_associator = true;
+
     static constexpr auto packing_axis() -> ChargeAxis { return {std::nullopt, ChargeSteps::signed_pairs, 2}; }
 
     /// \brief Return the canonical symmetry-factor type name.

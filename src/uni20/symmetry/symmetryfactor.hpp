@@ -6,6 +6,7 @@
 #pragma once
 
 #include <uni20/common/label_format.hpp>
+#include <uni20/symmetry/category.hpp>
 #include <uni20/symmetry/charge_packing.hpp>
 
 #include <cstdint>
@@ -23,6 +24,13 @@ namespace uni20::detail
 class SymmetryFactorBase {
   public:
     virtual ~SymmetryFactorBase() = default;
+
+    /// \brief Fusion data needed to represent this factor.
+    virtual auto fusion_style() const -> symmetry::FusionStyle = 0;
+    /// \brief Crossing data supplied by this factor.
+    virtual auto braiding_style() const -> symmetry::BraidingStyle = 0;
+    /// \brief Whether every recoupling coefficient is one.
+    virtual bool has_trivial_associator() const = 0;
 
     /// \brief Local charge count, code order, and scale used for product packing.
     virtual auto packing_axis() const -> ChargeAxis = 0;
@@ -68,6 +76,10 @@ template <typename Q> struct SymmetryFactorTraits;
 /// \tparam Q Concrete factor value type.
 template <typename Q> class SymmetryFactor final : public SymmetryFactorBase {
   public:
+    auto fusion_style() const -> symmetry::FusionStyle override { return SymmetryFactorTraits<Q>::fusion_style; }
+    auto braiding_style() const -> symmetry::BraidingStyle override { return SymmetryFactorTraits<Q>::braiding_style; }
+    bool has_trivial_associator() const override { return SymmetryFactorTraits<Q>::has_trivial_associator; }
+
     auto packing_axis() const -> ChargeAxis override { return SymmetryFactorTraits<Q>::packing_axis(); }
 
     /// \brief Encode a concrete factor value into its packed factor-local representation.

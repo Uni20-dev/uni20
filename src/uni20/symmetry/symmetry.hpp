@@ -52,6 +52,15 @@ class Symmetry {
     /// \return `true` if this handle refers to canonical symmetry state.
     auto valid() const -> bool { return impl_ != nullptr; }
 
+    /// \brief Combined fusion style of all factors.
+    auto fusion_style() const -> FusionStyle { return this->impl()->fusion_style(); }
+
+    /// \brief Combined braiding style, or none if a factor has no braiding.
+    auto braiding_style() const -> BraidingStyle { return this->impl()->braiding_style(); }
+
+    /// \brief Whether every factor has a trivial associator.
+    bool has_trivial_associator() const { return this->impl()->has_trivial_associator(); }
+
     /// \brief Whether this symmetry has finitely many distinct charge labels.
     auto is_finite() const -> bool { return this->impl()->packing().is_finite(); }
 
