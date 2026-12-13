@@ -20,6 +20,8 @@
 #include <iterator>
 #include <latch>
 #include <oneapi/tbb/global_control.h>
+#include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/task_group.h>
 #include <semaphore>
 #include <stdexcept>
 #include <string>
@@ -96,6 +98,28 @@ TEST(TbbScheduler, LightweightBatchExecutesEveryIndexExactlyOnce)
   }
 }
 
+TEST(TbbScheduler, IsolatedBatchCompletesInsideCancelledTaskGroup)
+{
+  for (auto options : {TbbSchedulerBatchOptions{}, TbbSchedulerBatchOptions{.maximum_concurrency = 2}})
+  {
+    TbbScheduler scheduler(4, options);
+    ScopedScheduler guard(&scheduler);
+    std::array<bool, 64> completed{};
+    // Start inside the scheduler's arena. The nested synchronous operation
+    // still owes the caller every output even if its parent was cancelled.
+    scheduler.execute_batch(1, [&](std::size_t) {
+      oneapi::tbb::task_group parent;
+      parent.run_and_wait([&] {
+        parent.cancel();
+        EXPECT_TRUE(oneapi::tbb::is_current_task_group_canceling());
+        execute_batch(completed.size(), [&](std::size_t i) { completed[i] = true; }, BatchIsolation::isolated);
+      });
+    });
+    for (bool done : completed)
+      EXPECT_TRUE(done);
+  }
+}
+
 TEST(TbbScheduler, LightweightBatchConcurrencyCanBeLimitedIndependentlyOfArena)
 {
   TbbScheduler scheduler{4, {.maximum_concurrency = 2}};
@@ -160,6 +184,117 @@ TEST(TbbScheduler, OneParticipantLightweightBatchItemMayScheduleAndWait)
     }(result.write()));
     EXPECT_EQ(result.get_wait(), 42);
   });
+}
+
+namespace
+{
+AsyncTask count_activation(std::atomic<int>* runs)
+{
+  runs->fetch_add(1);
+  co_return;
+}
+
+bool wait_until(std::atomic<bool> const& flag)
+{
+  auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (!flag.load())
+  {
+    if (std::chrono::steady_clock::now() > deadline) return false;
+    std::this_thread::yield();
+  }
+  return true;
+}
+} // namespace
+
+// A scheduler's first submission can come from a batch item. The activation does not belong to that
+// batch, so an exception in a sibling item must not cancel it.
+TEST(TbbScheduler, FirstSubmissionFromABatchItemSurvivesASiblingException)
+{
+  TbbScheduler scheduler{2};
+  ScopedScheduler installed(&scheduler);
+  std::atomic<int> runs{0};
+  std::atomic<bool> started{false}, scheduled{false}, concurrent{true};
+  // Item 0 submits only once item 1 runs on the other participant, so the worker cannot run the
+  // activation before item 1 throws. The batch is isolated, so the participant that finishes item 0
+  // cannot run it while joining the batch either; isolation does not change the batch's context.
+  EXPECT_THROW(scheduler.execute_batch(
+                   2,
+                   [&](std::size_t index) {
+                     if (index == 0)
+                     {
+                       if (!wait_until(started)) concurrent = false;
+                       scheduler.schedule(count_activation(&runs));
+                       scheduled = true;
+                       return;
+                     }
+                     started = true;
+                     if (!wait_until(scheduled)) concurrent = false;
+                     throw std::runtime_error("sibling");
+                   },
+                   BatchIsolation::isolated),
+               std::runtime_error);
+  scheduler.run_all();
+  if (!concurrent) GTEST_SKIP() << "the two batch items did not run concurrently";
+  EXPECT_EQ(runs.load(), 1);
+}
+
+// After the batch that made the first submission has returned, an exception in a later batch's nested
+// parallel loop, caught by the caller, must not cancel work submitted afterwards.
+TEST(TbbScheduler, ActivationsSurviveExceptionsInLaterBatches)
+{
+  TbbScheduler scheduler{2};
+  ScopedScheduler installed(&scheduler);
+  std::atomic<int> runs{0};
+  auto batch = [&](bool first) {
+    scheduler.execute_batch(2, [&](std::size_t index) {
+      if (first)
+      {
+        if (index == 0) scheduler.schedule(count_activation(&runs));
+        return;
+      }
+      oneapi::tbb::parallel_for(0, 4, [](int i) {
+        if (i == 1) throw std::runtime_error("nested");
+      });
+    });
+  };
+  batch(true);
+  scheduler.run_all();
+  ASSERT_EQ(runs.load(), 1);
+  for (int round = 0; round < 3; ++round)
+  {
+    EXPECT_THROW(batch(false), std::runtime_error);
+    scheduler.schedule(count_activation(&runs));
+    scheduler.run_all();
+    EXPECT_EQ(runs.load(), 2 + round);
+  }
+}
+
+// An exception in nested parallel code unrelated to the scheduler, after its first submission came
+// from a batch, must not reach the scheduler's activations. Nesting matters: oneTBB propagates a
+// cancellation to other task groups only when the cancelled context has children.
+TEST(TbbScheduler, ActivationsAreIndependentOfUnrelatedParallelExceptions)
+{
+  TbbScheduler scheduler{2};
+  ScopedScheduler installed(&scheduler);
+  std::atomic<int> runs{0};
+  scheduler.execute_batch(2, [&](std::size_t index) {
+    if (index == 0) scheduler.schedule(count_activation(&runs));
+  });
+  scheduler.run_all();
+  ASSERT_EQ(runs.load(), 1);
+  for (int round = 0; round < 3; ++round)
+  {
+    EXPECT_THROW(oneapi::tbb::parallel_for(0, 4,
+                                           [](int outer) {
+                                             oneapi::tbb::parallel_for(0, 4, [outer](int inner) {
+                                               if (outer == 1 && inner == 2) throw std::runtime_error("unrelated");
+                                             });
+                                           }),
+                 std::runtime_error);
+    scheduler.schedule(count_activation(&runs));
+    scheduler.run_all();
+    EXPECT_EQ(runs.load(), 2 + round);
+  }
 }
 
 #if UNI20_DEBUG_ASYNC_TASKS

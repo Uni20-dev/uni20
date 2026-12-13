@@ -124,6 +124,15 @@ wakeup can still resume a suspended task. See [Lifetime and Quiescence](schedule
 of independent ordinary function calls. The free `execute_batch(...)` helper
 uses the explicitly installed global scheduler. With no scheduler installed,
 it executes each item on the calling thread, including during static initialization.
+The first such batch with more than one item prints a warning, once per
+process, since library operations take their parallelism from the installed
+scheduler. Install a `TbbScheduler` in `main` to run them in parallel, or a
+`DebugScheduler` for deliberately serial runs; neither warns. A batch that runs
+during static initialization, before `main` installs anything, always runs on
+the caller and warns, whatever `main` installs later. The warning is best effort:
+if writing it fails with an error, the batch still runs. Writing to a closed pipe
+raises `SIGPIPE`, as any other output does; Uni20 does not change the
+application's signal handling.
 On successful return, every index in
 `[0, count)` has been invoked exactly once and the callable is no longer
 borrowed by the scheduler.
@@ -237,6 +246,10 @@ Execution model:
   `task_group::defer()` and publish them through non-blocking
   `task_arena::enqueue()`
 - submitting threads do not enter the arena or wait for arena capacity
+- the task group has its own isolated oneTBB context, so it does not depend on
+  where activations are submitted from: an exception in a batch item or in a
+  caller's parallel algorithm never cancels scheduled activations, even when
+  that code made the scheduler's first submission
 - allocation or oneTBB admission failure is a fatal scheduler-infrastructure
   error reported with scheduler and, where applicable, CUDA device context
 - ready coroutines resume on threads participating in the arena, including

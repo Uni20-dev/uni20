@@ -344,7 +344,13 @@ class TbbScheduler : public IAsyncScheduler {
 
   private:
     oneapi::tbb::task_arena arena_;
-    oneapi::tbb::task_group tg_;
+    // Activations are independent coroutines, so their group must not take its cancellation from
+    // whichever task happens to submit first. A default group is bound at its first enqueue to the
+    // context of the task the submitting thread is running, such as a batch item: an exception in
+    // that batch would then cancel the group, and the group would keep a parent context that ends
+    // when the batch returns. An isolated context belongs to the scheduler alone.
+    oneapi::tbb::task_group_context tg_context_{oneapi::tbb::task_group_context::isolated};
+    oneapi::tbb::task_group tg_{tg_context_};
     TbbSchedulerBatchOptions batch_options_;
     std::atomic<bool> paused_;
     std::mutex pause_mutex_;
