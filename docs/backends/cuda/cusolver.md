@@ -316,11 +316,15 @@ and multiple blocking cuSOLVER calls from different scheduler participants.
 Measured and unmeasured BlockTensor entry points share this same bridge; the
 measured form attributes the per-sector scheduler batch to its caller-supplied
 event. Repartitioned centers obtain device placement from their retained block
-descriptors rather than requiring access to an owning storage object. The
-current bridge requires one dense axis on each side of the SVD boundary and one
-CUDA device across all blocks. A full-vector sector whose charge occurs on only
-one boundary has no provider factorization to perform; the bridge constructs
-its side-specific identity null-space factor directly on CUDA.
+descriptors rather than requiring access to an owning storage object. All
+blocks must be on one CUDA device. Packed sparse and complete `ColumnMajor`
+blocks can have several dense axes on each side. The bridge combines each
+side in column-major order and splits the selected vectors back into blocks.
+Strided views, including permuted, repartitioned and adjoint views, still
+require one dense axis per side.
+
+A full-vector sector whose charge occurs on only one boundary has no provider
+factorization to perform. The bridge constructs its side-specific identity null-space factor directly on CUDA.
 
 ## Jacobi Decompositions
 
