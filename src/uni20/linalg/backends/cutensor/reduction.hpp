@@ -115,6 +115,7 @@ KernelAttempt prepare(SumSubmission<S>& job, sum_reduction_op<N, K> const& op, O
       return job.singleton_copy->attempt;
     }
   }
+  if (!has_vector_alignment(a, d)) return KernelAttempt::unsupported_alignment;
   if constexpr (Complex<S>)
     job.plan = cutensor::prepare(resources, cutensor::data_type<make_real_t<S>>(), component_layout(a).layout(),
                                  component_layout(d).layout());
