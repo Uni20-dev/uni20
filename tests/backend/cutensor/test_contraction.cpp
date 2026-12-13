@@ -97,19 +97,28 @@ TEST_F(CutensorContraction, ChangedModesStridesAndAlignmentOnOneHandle)
   for (std::size_t pass = 0; pass < 2; ++pass)
   {
     std::array<index_type, 2> strides = pass ? std::array<index_type, 2>{5, 2} : std::array<index_type, 2>{2, 5};
-    auto a = matrix(input, pass, strides), b = matrix(input, 2, {1, 3});
-    auto c = matrix(output, pass, {3, 7});
+    auto const offset = 2 * pass;
+    auto a = matrix(input, offset, strides), b = matrix(input, 2, {1, 3});
+    auto c = matrix(output, offset, {3, 7});
     auto axes = make_contraction_axes<2, 2>(std::array<std::pair<std::size_t, std::size_t>, 1>{{{1, pass}}});
     auto op = contract_op<2, 2, 1>{axes};
-    ASSERT_TRUE(try_dispatch_kernel(CutensorBackend{}, op, c, 1., a, b, 0.));
+    // One double shifts the address by 8 bytes. Check each operand in
+    // isolation, including C as both the old value and the destination.
+    auto odd_a = matrix(input, 1, strides), odd_b = matrix(input, 1, {1, 3});
+    auto odd_c = matrix(output, 1, {3, 7});
+    EXPECT_EQ(try_kernel(CutensorBackend{}, op, c, 1., odd_a, b, 0.), KernelAttempt::unsupported_alignment);
+    EXPECT_EQ(try_kernel(CutensorBackend{}, op, c, 1., a, odd_b, 0.), KernelAttempt::unsupported_alignment);
+    EXPECT_EQ(try_kernel(CutensorBackend{}, op, odd_c, 1., a, b, 0.), KernelAttempt::unsupported_alignment);
+    EXPECT_EQ(try_kernel(CutensorBackend{}, op, odd_c, 1., a, b, 2.), KernelAttempt::unsupported_alignment);
+    ASSERT_EQ(try_kernel(CutensorBackend{}, op, c, 1., a, b, 0.), KernelAttempt::success);
     auto got = to_host(output);
     for (int i = 0; i < 2; ++i)
       for (int j = 0; j < 2; ++j)
       {
         double sum = 0;
         for (int k = 0; k < 2; ++k)
-          sum += host[pass + i * strides[0] + k * strides[1]] * host[2 + (pass ? j + 3 * k : k + 3 * j)];
-        EXPECT_EQ(got[pass + 3 * i + 7 * j], sum);
+          sum += host[offset + i * strides[0] + k * strides[1]] * host[2 + (pass ? j + 3 * k : k + 3 * j)];
+        EXPECT_EQ(got[offset + 3 * i + 7 * j], sum);
       }
     EXPECT_EQ(got[23], host[23]);
   }

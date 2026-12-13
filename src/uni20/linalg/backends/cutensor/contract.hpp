@@ -40,6 +40,8 @@ KernelAttempt prepare(Submission<S>& job, Axes const& axes, Output& output, S al
   Layout<Axes::output_rank> c;
   if (!a.lower(lhs, job.lhs) || !b.lower(rhs, job.rhs) || !c.lower(output, job.output))
     return KernelAttempt::unsupported_layout;
+  // C and D share the same address, including when beta requires the old C.
+  if (!has_vector_alignment(a, b, c)) return KernelAttempt::unsupported_alignment;
   std::iota(a.modes.begin(), a.modes.end(), 0);
   std::iota(b.modes.begin(), b.modes.end(), static_cast<std::int32_t>(Axes::lhs_rank));
   for (std::size_t i = 0; i < Axes::contracted_rank; ++i)

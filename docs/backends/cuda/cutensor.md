@@ -20,6 +20,24 @@ padding before their logical scalar. The provider address and alignment include
 both the buffer-view offset and the scalar mapping’s origin. All three
 contraction operands stay in their device buffers.
 
+Native cuTENSOR contractions and reductions require **16-byte alignment** of
+every operand address. Uni20 checks the start of each view after applying the
+packed block offset, the view offset and any scalar origin. For a contraction
+this includes both inputs and the destination, which also supplies the old
+value when `beta` is nonzero. A reduction checks its input and destination.
+
+A slice can start at an unaligned address even in an aligned allocation.
+The default `PackedSparseBlockStorage<CudaStorage>` also packs blocks without
+padding. For example, one `double` leaves the next block at byte 8.
+`PackedSparseBlockStorage<CudaStorage, 16>` pads block starts to 16 bytes.
+
+Some kernels observed with cuTENSOR 2.2 and 2.8 issue misaligned accesses
+even when the descriptor reports the lower alignment
+([#425](https://github.com/Uni20-dev/uni20/issues/425)). The adapter returns
+`KernelAttempt::unsupported_alignment` before planning or submission, without
+staging a copy. The default selector then tries the next CUDA backend.
+This check leaves the singleton copy and arithmetic permutations unchanged.
+
 The native computation uses FP32 or FP64 at the corresponding scalar precision.
 An empty output needs no work. A zero coefficient on the product or an empty
 summed extent reduces the update to a device fill or scale. A provider

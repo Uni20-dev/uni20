@@ -37,7 +37,8 @@ enum class KernelAttempt
   scratch_limit_exceeded,
   api_version_too_old,
   failed_correctness_probe,
-  requires_synchronous_dispatch
+  requires_synchronous_dispatch,
+  unsupported_alignment
 };
 
 /// \brief Return whether a backend performed the operation.
@@ -56,6 +57,8 @@ constexpr std::string_view kernel_attempt_name(KernelAttempt attempt) noexcept
       return "unsupported shape";
     case KernelAttempt::unsupported_layout:
       return "unsupported layout";
+    case KernelAttempt::unsupported_alignment:
+      return "insufficient operand alignment";
     case KernelAttempt::unsupported_accessor:
       return "unsupported accessor";
     case KernelAttempt::unsupported_transform:

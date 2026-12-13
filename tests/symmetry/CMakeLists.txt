@@ -38,3 +38,10 @@ if(TARGET uni20_backend_cuda)
     LIBS uni20_symmetry
   )
 endif()
+
+if(TARGET uni20_backend_cutensor AND TARGET uni20_backend_cublas)
+  add_test_module(xy_hotrg_cuda
+    SOURCES test_xy_hotrg_cuda.cpp
+    LIBS uni20_symmetry uni20_krylov uni20_linalg
+  )
+endif()
