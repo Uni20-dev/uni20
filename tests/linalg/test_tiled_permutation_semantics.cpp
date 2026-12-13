@@ -36,6 +36,22 @@ class BatchCounter : public async::DebugScheduler {
     }
 };
 
+TEST(TiledPermutation, CopyThresholdUsesPayloadBytesAndHonorsInstalledScheduler)
+{
+  constexpr index_type limit = tiled_detail::parallel_copy_threshold / sizeof(double);
+  std::vector<double> source(limit, 1.), output(limit);
+  BatchCounter scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  for (auto count : {limit - 1, limit})
+  {
+    VectorSpan<double const> src(source.data(), count);
+    VectorSpan<double> dst(output.data(), count);
+    copy(CpuTilingBackend{}, dst, src);
+    EXPECT_EQ(scheduler.submissions, count == limit ? 1U : 0U);
+  }
+  EXPECT_EQ(source, output);
+}
+
 TEST(TiledPermutation, CopyAssignsOverlappingEmptyMember)
 {
   struct Tag

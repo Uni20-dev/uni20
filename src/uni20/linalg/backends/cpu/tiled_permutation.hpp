@@ -33,6 +33,18 @@ namespace tiled_detail
 // tensor consumers that only include these templates.
 void run_isolated_batches(std::size_t count, std::function<void(std::size_t)> const& run);
 
+// Count payload bytes once. A 256 KiB copy supplies about eight batches of
+// 64 KiB each including reads and writes. Keep smaller copies on the caller.
+inline constexpr std::size_t parallel_copy_threshold = 256 * 1024;
+
+template <class T, class Run> void run_copy_batches(std::size_t elements, std::size_t batches, Run& run)
+{
+  if (batches > 1 && elements >= 1 + (parallel_copy_threshold - 1) / sizeof(T))
+    return run_isolated_batches(batches, std::ref(run));
+  for (std::size_t batch = 0; batch < batches; ++batch)
+    run(batch);
+}
+
 // A class subobject may share its padding or its entire address with a sibling.
 // The native complex representation is exactly two adjacent real components.
 template <class T>
@@ -99,10 +111,7 @@ void copy_short_runs(T* dst, T const* src, multi_iteration_plan<2, Rank> const& 
     }
   };
   auto const batches = 1 + (runs - 1) / per_batch;
-  if (batches == 1)
-    run(0);
-  else
-    run_isolated_batches(batches, std::ref(run));
+  run_copy_batches<T>(plan.element_count, batches, run);
 }
 
 // The shared iteration plan has already removed singleton axes, fused axes that
@@ -200,14 +209,9 @@ void execute(T* dst, std::array<T const*, N> sources, multi_iteration_plan<1 + N
   // User-defined assignment and arithmetic can depend on caller-local state,
   // including allocator confinement and the MPFR exponent range.
   constexpr bool native_or_no_factor = std::is_void_v<Factor> || NativeArithmetic<std::remove_cvref_t<Factor>>;
-  if constexpr (byte_copy || (NativeArithmetic<T> && native_or_no_factor))
-  {
-    if (batches > 1)
-    {
-      run_isolated_batches(batches, std::ref(run));
-      return;
-    }
-  }
+  if constexpr (byte_copy) return run_copy_batches<T>(plan.element_count, batches, run);
+  if constexpr (NativeArithmetic<T> && native_or_no_factor)
+    if (batches > 1) return run_isolated_batches(batches, std::ref(run));
   for (std::size_t batch = 0; batch < batches; ++batch)
     run(batch);
 }

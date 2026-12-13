@@ -112,15 +112,43 @@ TEST(TiledPermutation, RankFiveTransposePreservesEveryBitAcrossPartialTiles)
   }
   auto view = permute<2, 4, 0, 1, 3>(src);
   Tensor<double, 5> dst(view.extents());
-  async::TbbScheduler scheduler(3);
-  async::ScopedScheduler scope(&scheduler);
   copy(CpuTilingBackend{}, dst, view);
+  for (int concurrency : {1, 4})
+  {
+    SCOPED_TRACE(concurrency);
+    async::TbbScheduler scheduler(concurrency);
+    async::ScopedScheduler scope(&scheduler);
+    Tensor<double, 5> parallel(view.extents()), restored(src.extents());
+    auto output = permute<2, 4, 0, 1, 3>(restored);
+    copy(CpuTilingBackend{}, parallel, view);
+    copy(CpuTilingBackend{}, output, parallel);
+    EXPECT_EQ(std::memcmp(parallel.data(), dst.data(), dst.size() * sizeof(double)), 0);
+    EXPECT_EQ(std::memcmp(restored.data(), src.data(), src.size() * sizeof(double)), 0);
+  }
   for (index_type r = 0; r < 2; ++r)
     for (index_type j = 0; j < 19; ++j)
       for (index_type i = 0; i < 17; ++i)
         for (index_type d = 0; d < 9; ++d)
           for (index_type k = 0; k < 35; ++k)
             ASSERT_EQ(std::memcmp(&dst[k, d, i, j, r], &src[i, j, k, r, d], sizeof(double)), 0);
+}
+
+TEST(TiledPermutation, ShortRunsMatchReferenceInReversedPaddedView)
+{
+  // The first seven elements are contiguous. Leave two sentinels between runs.
+  Tensor<double, 3> src(7, 131, 73);
+  std::iota(src.data(), src.data() + src.size(), 1.);
+  mdspan<double const, Shape<3>, layout_left> input(src.data(), 7, 131, 73);
+  Map<3> const mapping(Shape<3>(7, 131, 73), std::array<index_type, 3>{1, -9 * 73, 9});
+  std::vector<double> actual(mapping.required_span_size() + 2, -1.), reference = actual;
+  mdspan<double, Shape<3>, layout_signed_stride> dst(actual.data() + 1, mapping);
+  mdspan<double, Shape<3>, layout_signed_stride> expected(reference.data() + 1, mapping);
+  copy(CpuReferenceBackend{}, expected, input);
+
+  async::TbbScheduler scheduler(4);
+  async::ScopedScheduler scope(&scheduler);
+  copy(CpuTilingBackend{}, dst, input);
+  EXPECT_EQ(actual, reference);
 }
 
 TEST(TiledPermutation, ScalarEmptyAndParallelTileEdges)
