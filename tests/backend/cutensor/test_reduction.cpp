@@ -141,6 +141,61 @@ TEST_F(CutensorReduction, PermutationPreservesComplexComponents)
                 (std::bit_cast<std::array<std::uint64_t, 2>>(host[i, j])));
 }
 
+TEST_F(CutensorReduction, SingletonTraceAtOddPackedOffset)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  // A 1 x 2 x 2 x 1 packed block after an odd number of doubles. Tracing
+  // the outer legs gives a 2 x 2 x 1 diagonal with just one term per sum.
+  Tensor<double, 1> host(6);
+  for (index_type i = 0; i < 6; ++i) host[i] = 10 + i;
+  auto input = to_device(host, 0);
+  auto const base = input.mdspec();
+  using E = dextents<index_type, 3>;
+  using Base = decltype(base);
+  using Spec = mdspec<typename Base::element_type, E, layout_stride, typename Base::accessor_type,
+                      typename Base::data_descriptor_type>;
+  Spec diagonal{base.data_descriptor().offset_by(1),
+                layout_stride::mapping<E>{E{2, 2, 1}, std::array<index_type, 3>{1, 2, 5}}, base.accessor()};
+  CudaMatrix<double> result(2, 2);
+  auto out = result.mdspec();
+  auto op = sum_reduction_op<3, 1>{.axes = make_reduction_axes<3>(2)};
+  ASSERT_TRUE(try_dispatch_kernel(CutensorBackend{}, op, out, diagonal));
+  auto actual = to_host(result);
+  for (index_type j = 0; j < 2; ++j)
+    for (index_type i = 0; i < 2; ++i) EXPECT_EQ((actual[i, j]), host[1 + i + 2 * j]);
+}
+
+TEST_F(CutensorReduction, SingletonSumKeepsInputStridesWithNarrowOutputIndices)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto check = []<class OutIndex>(int count, int stride) {
+    Tensor<float, 1> host(1 + (count - 1) * stride);
+    for (int i = 0; i < host.extent(0); ++i)
+      host[i] = static_cast<float>(i + 1);
+    auto const input = to_device(host, 0);
+    auto base = input.mdspec();
+    using Base = decltype(base);
+    using E = dextents<int, 2>;
+    using In = mdspec<typename Base::element_type, E, layout_stride, typename Base::accessor_type,
+                      typename Base::data_descriptor_type>;
+    In in{base.data_descriptor(), layout_stride::mapping<E>{E{count, 1}, std::array{stride, 1}}, base.accessor()};
+
+    CudaTensor<float, 1> result(count);
+    auto dest = result.mdspec();
+    using Dest = decltype(dest);
+    using Out = mdspec<float, dextents<OutIndex, 1>, layout_left, typename Dest::accessor_type,
+                       typename Dest::data_descriptor_type>;
+    Out out{dest.data_descriptor(), typename Out::mapping_type{dextents<OutIndex, 1>{count}}, dest.accessor()};
+    auto op = sum_reduction_op<2, 1>{.axes = make_reduction_axes<2>(1)};
+    ASSERT_EQ(try_kernel(CutensorBackend{}, op, out, in), KernelAttempt::success);
+    auto actual = to_host(result);
+    for (int i = 0; i < count; ++i)
+      EXPECT_EQ(actual[i], host[i * stride]);
+  };
+  check.operator()<std::uint8_t>(2, 257); // The input stride would narrow to 1.
+  check.operator()<std::int8_t>(3, 64);   // The stride fits, but the input span of 129 does not.
+}
+
 TEST_F(CutensorReduction, OffsetAndPaddedOutputInSharedBuffer)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
