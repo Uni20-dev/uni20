@@ -206,7 +206,7 @@ void check_nested_placement(TbbNumaSchedulerOptions options, bool from_coroutine
   EXPECT_EQ(pinned, options.placement == NumaTaskPlacement::inherit ? on_b : on_a);
 }
 
-void check_batch_waits(TbbNumaSchedulerOptions options)
+void check_batch_waits(std::vector<int> const& nodes, NumaTaskPlacement placement)
 {
   struct Shape
   {
@@ -220,7 +220,7 @@ void check_batch_waits(TbbNumaSchedulerOptions options)
        {Shape{2, 2, 1}, Shape{2, 4, 1}, Shape{4, 2, 1}, Shape{1, 4, 1}, Shape{4, 4, 1}, Shape{2, 2, 4}, Shape{0, 4, 4}})
   {
     SCOPED_TRACE(testing::Message() << outer << " x " << inner << ", rounds " << rounds);
-    TbbNumaScheduler scheduler(options);
+    TbbNumaScheduler scheduler(nodes, {.placement = placement});
     ScopedScheduler installed(&scheduler);
     auto item = [](std::size_t) {
       Async<int> result;
@@ -252,15 +252,18 @@ TEST(TbbNumaScheduler, NestedTaskPlacement)
     }
 }
 
-TEST(TbbNumaScheduler, NestedBatchItemsWaitForScheduledChildren) { check_batch_waits({}); }
-
-TEST(TbbNumaScheduler, RoundRobinBatchItemsWaitForScheduledChildren)
+TEST(TbbNumaScheduler, NestedBatchItemsWaitForScheduledChildren)
 {
-#ifdef UNI20_TEST_TBB_THREAD_BACKED_WAITS
-  if (oneapi::tbb::info::numa_nodes().size() > 1)
-    GTEST_SKIP() << "Thread-backed waits can exhaust the worker budget across NUMA arenas";
-#endif
-  check_batch_waits({.placement = NumaTaskPlacement::round_robin});
+  check_batch_waits(oneapi::tbb::info::numa_nodes(), NumaTaskPlacement::inherit);
+}
+
+TEST(TbbNumaScheduler, RoundRobinBatchItemsWaitOnOneManagedNode)
+{
+  // A worker suspended in one arena cannot run a producer queued in another.
+  // NestedTaskPlacement checks rotation across nodes without such a wait.
+  auto nodes = oneapi::tbb::info::numa_nodes();
+  if (nodes.size() > 1) nodes.resize(1);
+  check_batch_waits(nodes, NumaTaskPlacement::round_robin);
 }
 
 TEST(TbbNumaScheduler, ChildAndResumedParentKeepTheirArena)

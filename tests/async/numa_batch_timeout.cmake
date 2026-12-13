@@ -6,7 +6,7 @@ if(uni20_async_tbb_tests_TESTS)
     TbbNumaScheduler.BatchFromPlacedCoroutineKeepsItsNode
     TbbNumaScheduler.NestedTaskPlacement
     TbbNumaScheduler.NestedBatchItemsWaitForScheduledChildren
-    TbbNumaScheduler.RoundRobinBatchItemsWaitForScheduledChildren
+    TbbNumaScheduler.RoundRobinBatchItemsWaitOnOneManagedNode
     TbbNumaScheduler.ChildAndResumedParentKeepTheirArena
     PROPERTIES TIMEOUT 20
   )

@@ -21,14 +21,6 @@ add_test_module(async_tbb
   LIBS uni20_common uni20_async uni20_tbb
 )
 
-# The fetched provider uses thread-backed suspension under these sanitizers.
-if("address" IN_LIST UNI20_SANITIZE_LIST OR "thread" IN_LIST UNI20_SANITIZE_LIST)
-  # Both the module and the optional combined test executable compile this source.
-  set_property(SOURCE test_tbb_numa_scheduler.cpp
-    DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/tests"
-    APPEND PROPERTY COMPILE_DEFINITIONS UNI20_TEST_TBB_THREAD_BACKED_WAITS=1)
-endif()
-
 # Set the deadline after GoogleTest has discovered the nested batch tests.
 set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/numa_batch_timeout.cmake")
 
