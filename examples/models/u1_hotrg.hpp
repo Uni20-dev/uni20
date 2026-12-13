@@ -85,9 +85,9 @@ using site_tensor = uni20::BlockTensor<R, uni20::Codomain<uni20::BlockSpace, uni
                                        uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>, storage>;
 
 /// \brief Integer charge of one sector label.
-[[nodiscard]] inline int charge_of(uni20::QNum const& q)
+[[nodiscard]] inline int charge_of(uni20::symmetry::QNum const& q)
 {
-  return static_cast<int>(uni20::u1_component(q, charge_name).value().to_int());
+  return static_cast<int>(uni20::symmetry::u1_component(q, charge_name).value().to_int());
 }
 
 /// \brief Charges of the sectors of a space, in the space's own sector order.
@@ -240,10 +240,10 @@ template <uni20::Real R> [[nodiscard]] scaled_vertex<R> xy_vertex(R const& beta,
   R const log_prefactor = R(2) * beta;
   detail::require(beta >= R(0) && uni20::isfinite(log_prefactor),
                   "xy_vertex: beta must be non-negative with a finite vertex log prefactor");
-  uni20::Symmetry const symmetry{std::string(charge_name) + ":U(1)"};
+  uni20::symmetry::Symmetry const symmetry{std::string(charge_name) + ":U(1)"};
   std::vector<uni20::BlockSector> sectors;
   for (int n = -M; n <= M; ++n)
-    sectors.push_back({uni20::make_qnum(symmetry, {{charge_name, n}}), 1});
+    sectors.push_back({uni20::symmetry::make_qnum(symmetry, {{charge_name, n}}), 1});
   uni20::BlockSpace const vertical(symmetry, sectors, "y");
   uni20::BlockSpace const horizontal(symmetry, sectors, "x");
 
@@ -768,11 +768,11 @@ namespace detail
 
 /// \brief A zero state holding every block its total charge allows.
 template <class State>
-[[nodiscard]] State make_state(uni20::Symmetry symmetry, typename State::domain_type domain, int charge,
+[[nodiscard]] State make_state(uni20::symmetry::Symmetry symmetry, typename State::domain_type domain, int charge,
                                uni20::Precision p)
 {
   using R = typename State::value_type;
-  uni20::QNumSpace const sector(uni20::make_qnum(symmetry, {{charge_name, charge}}), "ring charge");
+  uni20::QNumSpace const sector(uni20::symmetry::make_qnum(symmetry, {{charge_name, charge}}), "ring charge");
   auto const codomain = uni20::Codomain{sector};
   using Complete = uni20::BlockTensor<R, typename State::codomain_type, typename State::domain_type,
                                       uni20::PackedCompleteBlockStorage<>>;

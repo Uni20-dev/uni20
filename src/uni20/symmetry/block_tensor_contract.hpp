@@ -256,7 +256,7 @@ auto pairwise_contraction_result_keys(std::span<PairwiseContractionWorkItem<Trai
 }
 
 template <class Result, class Prototype, class CodomainType, class DomainType, class Key>
-auto make_pairwise_contraction_result(Prototype const& prototype, Symmetry symmetry, CodomainType codomain,
+auto make_pairwise_contraction_result(Prototype const& prototype, symmetry::Symmetry symmetry, CodomainType codomain,
                                       DomainType domain, std::vector<Key> result_keys) -> Result
 {
   if constexpr (CompleteBlockStorage<typename Result::storage_policy>)

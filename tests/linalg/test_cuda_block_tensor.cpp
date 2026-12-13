@@ -68,9 +68,9 @@ TEST_F(CudaBlockTensorTest, PackedBlocksRoundTripAndAllocateLikePreservesPlaceme
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   uni20::cuda::ScopedDevice scoped_device(0);
 
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const rows(symmetry, {{q0, 2}, {q1, 3}}, "rows");
   uni20::BlockSpace const columns(symmetry, {{q0, 4}, {q1, 5}}, "columns");
 
@@ -129,9 +129,9 @@ TEST_F(CudaBlockTensorTest, FixedLinearOperationsRemainCudaResident)
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   uni20::cuda::ScopedDevice scoped_device(0);
 
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const rows(symmetry, {{q0, 2}, {q1, 3}}, "rows");
   uni20::BlockSpace const columns(symmetry, {{q0, 4}, {q1, 5}}, "columns");
 
@@ -182,9 +182,9 @@ TEST_F(CudaBlockTensorTest, AlignedPackedLinearOperationsKeepPaddingZero)
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   uni20::cuda::ScopedDevice scoped_device(0);
 
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const rows(symmetry, {{q0, 3}, {q1, 2}}, "rows");
   uni20::BlockSpace const columns(symmetry, {{q0, 3}, {q1, 2}}, "columns");
 
@@ -248,9 +248,9 @@ TEST_F(CudaBlockTensorTest, NonfiniteScaledPayloadsKeepAlignedPaddingZero)
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   uni20::cuda::ScopedDevice scoped_device(0);
 
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const space(symmetry, {{q0, 3}, {q1, 2}}, "space");
   host_tensor host(symmetry, codomain_type{space}, domain_type{space});
   for (std::size_t ordinal = 0; ordinal < host.stored_block_count(); ++ordinal)
@@ -310,9 +310,9 @@ TEST_F(CudaBlockTensorTest, ParallelPackedLinearOperationsDispatchFromSchedulerB
   uni20::async::TbbScheduler scheduler{4};
   uni20::async::ScopedScheduler scoped_scheduler(&scheduler);
 
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
-  auto const q1 = uni20::make_qnum(symmetry, {{"N", 1}});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
   uni20::BlockSpace const rows(symmetry, {{q0, 2}, {q1, 3}}, "rows");
   uni20::BlockSpace const columns(symmetry, {{q0, 4}, {q1, 5}}, "columns");
 
@@ -353,6 +353,7 @@ TEST_F(CudaBlockTensorTest, ParallelPackedLinearOperationsDispatchFromSchedulerB
 TEST_F(CudaBlockTensorTest, PermutedViewReducesAgainstPackedTensor)
 {
   using namespace uni20;
+  using namespace uni20::symmetry;
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   uni20::cuda::ScopedDevice scoped_device(0);
   Symmetry const sym{"N:U(1)"};
@@ -394,6 +395,7 @@ TEST_F(CudaBlockTensorTest, PermutedViewReducesAgainstPackedTensor)
 TEST_F(CudaBlockTensorTest, SixLegPermutationPreservesDenseAxesAndChargeSectors)
 {
   using namespace uni20;
+  using namespace uni20::symmetry;
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   uni20::cuda::ScopedDevice scoped_device(0);
   Symmetry const sym{"N:U(1)"};
@@ -448,6 +450,7 @@ TEST_F(CudaBlockTensorTest, SixLegPermutationPreservesDenseAxesAndChargeSectors)
 TEST_F(CudaBlockTensorTest, SixLegMatrixBlockSvdMaterializesFiveLegCudaFactors)
 {
   using namespace uni20;
+  using namespace uni20::symmetry;
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   uni20::cuda::ScopedDevice scoped_device(0);
   Symmetry const sym{"N:U(1)"};

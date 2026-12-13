@@ -42,10 +42,10 @@ static_assert(!CanOptimizeWithCenterStorage<uni20::PackedDiagonalBlockStorage<>>
 
 struct HeisenbergSpaces
 {
-    uni20::Symmetry symmetry{"N:U(1)"};
-    uni20::QNum q0 = uni20::QNum::identity(symmetry);
-    uni20::QNum q1 = uni20::make_qnum(symmetry, {{"N", 1}});
-    uni20::QNum qminus1 = uni20::make_qnum(symmetry, {{"N", -1}});
+    uni20::symmetry::Symmetry symmetry{"N:U(1)"};
+    uni20::symmetry::QNum q0 = uni20::symmetry::QNum::identity(symmetry);
+    uni20::symmetry::QNum q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
+    uni20::symmetry::QNum qminus1 = uni20::symmetry::make_qnum(symmetry, {{"N", -1}});
     uni20::BlockSpace left{symmetry, {{q0, 1}}, "left-boundary"};
     uni20::BlockSpace middle{symmetry, {{q0, 1}, {q1, 1}}, "middle-bond"};
     uni20::BlockSpace right{symmetry, {{q1, 1}}, "right-boundary"};
@@ -87,16 +87,16 @@ auto make_heisenberg_mpo(HeisenbergSpaces const& spaces) -> Mpo
   return Mpo(std::vector<MpoSite>{std::move(first), std::move(second)});
 }
 
-auto make_scalar_site(uni20::Symmetry symmetry, uni20::BlockSpace const& left, uni20::LocalSpace const& physical,
-                      uni20::BlockSpace const& right, double value) -> Site
+auto make_scalar_site(uni20::symmetry::Symmetry symmetry, uni20::BlockSpace const& left,
+                      uni20::LocalSpace const& physical, uni20::BlockSpace const& right, double value) -> Site
 {
   Site result(symmetry, uni20::Codomain{left, physical}, uni20::Domain{right}, {SiteKey{{0, 0, 0}}});
   result.block_by_ordinal(0)[0, 0] = value;
   return result;
 }
 
-auto make_scalar_mpo_site(uni20::Symmetry symmetry, uni20::LocalSpace const& left, uni20::LocalSpace const& physical,
-                          uni20::LocalSpace const& right) -> MpoSite
+auto make_scalar_mpo_site(uni20::symmetry::Symmetry symmetry, uni20::LocalSpace const& left,
+                          uni20::LocalSpace const& physical, uni20::LocalSpace const& right) -> MpoSite
 {
   MpoSite result(symmetry, uni20::Codomain{left, physical}, uni20::Domain{physical, right}, {MpoKey{{0, 0, 0, 0}}});
   result.block_by_ordinal(0)[] = 1.0;
@@ -110,8 +110,8 @@ void expect_two_site_amplitudes(double const (&first)[Left][Bond], double const 
   using Storage = uni20::PackedCompleteBlockStorage<>;
   using CompleteSite =
       uni20::tensor_network::MpsSite<double, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace, Storage>;
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const neutral = uni20::QNum::identity(symmetry);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const neutral = uni20::symmetry::QNum::identity(symmetry);
   uni20::BlockSpace const left_edge(symmetry, {{neutral, 1}}, "left edge");
   uni20::BlockSpace const bond(symmetry, {{neutral, Bond}}, "shared bond");
   uni20::BlockSpace const right_edge(symmetry, {{neutral, 1}}, "right edge");
@@ -203,8 +203,8 @@ TEST(TwoSiteDmrgSweepTest, FindsTheHeisenbergGroundStateAndRefreshesTheCompleted
 
 TEST(TwoSiteDmrgSweepTest, TraversesEveryBondInBothDirectionsAndPreservesLabels)
 {
-  uni20::Symmetry const symmetry{"N:U(1)"};
-  auto const q0 = uni20::QNum::identity(symmetry);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
   uni20::LocalSpace const physical(symmetry, {q0}, "physical");
   std::array bonds{uni20::BlockSpace(symmetry, {{q0, 1}}, "b0"), uni20::BlockSpace(symmetry, {{q0, 1}}, "b1"),
                    uni20::BlockSpace(symmetry, {{q0, 1}}, "b2"), uni20::BlockSpace(symmetry, {{q0, 1}}, "b3")};

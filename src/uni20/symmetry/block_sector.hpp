@@ -17,7 +17,7 @@ namespace uni20
 struct BlockSector
 {
     /// \brief Quantum number carried by the block.
-    QNum q;
+    symmetry::QNum q;
 
     /// \brief Degeneracy / number of states in the block.
     std::size_t dim;

@@ -43,7 +43,7 @@ template <class SpaceType> struct PrimalSpaceType<Dual<SpaceType>>
     using type = SpaceType;
 };
 
-inline auto dual_space_entry(QNum const& q) -> QNum { return dual(q); }
+inline auto dual_space_entry(symmetry::QNum const& q) -> symmetry::QNum { return dual(q); }
 
 inline auto dual_space_entry(BlockSector const& sector) -> BlockSector
 {
@@ -102,7 +102,7 @@ template <class SpaceType> class Dual {
     auto base() const& noexcept -> base_space_type const& { return space_; }
 
     /// \brief Return the symmetry shared with the underlying space.
-    auto symmetry() const -> Symmetry
+    auto symmetry() const -> symmetry::Symmetry
       requires SymmetrySpace<base_space_type>
     {
       return space_.symmetry();
@@ -152,9 +152,9 @@ template <class SpaceType> class Dual {
     }
 
     /// \brief Return the dual of a fixed irrep label.
-    auto qnum() const -> QNum
+    auto qnum() const -> symmetry::QNum
       requires requires(base_space_type const& space) {
-        { space.qnum() } -> std::convertible_to<QNum>;
+        { space.qnum() } -> std::convertible_to<symmetry::QNum>;
       }
     {
       return dual(space_.qnum());
@@ -166,7 +166,7 @@ template <class SpaceType> class Dual {
       requires requires(base_space_type const& space) { space[index]; }
     {
       using entry_type = std::remove_cvref_t<decltype(space_[index])>;
-      static_assert(std::same_as<entry_type, QNum> || std::same_as<entry_type, BlockSector>,
+      static_assert(std::same_as<entry_type, symmetry::QNum> || std::same_as<entry_type, BlockSector>,
                     "indexed Dual-space access currently supports QNum and BlockSector entries");
       return detail::dual_space_entry(space_[index]);
     }
@@ -189,7 +189,7 @@ template <class SpaceType> class Dual {
     auto qnums() const
       requires requires(base_space_type const& space) { space.qnums(); }
     {
-      return space_.qnums() | std::views::transform([](QNum const& q) { return dual(q); });
+      return space_.qnums() | std::views::transform([](symmetry::QNum const& q) { return dual(q); });
     }
 
     /// \brief Return a lazy range of dualized block sectors.
@@ -202,8 +202,8 @@ template <class SpaceType> class Dual {
 
     /// \brief Return whether the exposed dual basis contains an irrep.
     /// \param q Quantum number expressed in the dual basis.
-    auto contains(QNum q) const -> bool
-      requires SymmetrySpace<base_space_type> && requires(base_space_type const& space, QNum value) {
+    auto contains(symmetry::QNum q) const -> bool
+      requires SymmetrySpace<base_space_type> && requires(base_space_type const& space, symmetry::QNum value) {
         { space.contains(value) } -> std::convertible_to<bool>;
       }
     {

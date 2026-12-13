@@ -337,7 +337,7 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     [[nodiscard]] auto precision_source() const noexcept -> precision_source_type { return *this; }
 
     /// \brief Return the explicit symmetry context.
-    auto symmetry() const -> Symmetry { return symmetry_; }
+    auto symmetry() const -> symmetry::Symmetry { return symmetry_; }
 
     /// \brief Return the transformed ordered codomain.
     auto codomain() const -> codomain_type const& { return codomain_; }
@@ -525,7 +525,7 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
       return static_cast<std::size_t>(found - keys_.begin());
     }
 
-    Symmetry symmetry_;
+    symmetry::Symmetry symmetry_;
     codomain_type codomain_;
     domain_type domain_;
     [[no_unique_address]] allocation_context_binding_type allocation_context_;
