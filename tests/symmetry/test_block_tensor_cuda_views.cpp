@@ -6,6 +6,10 @@
 #include <uni20/symmetry/block_tensor_trace.hpp>
 #include <uni20/symmetry/block_tensor_transfer.hpp>
 #include <uni20/tensor/copy.hpp>
+#include <uni20/tensor/cuda_access.hpp>
+
+#include <array>
+#include <cstdint>
 
 #include <bit>
 #include <cstdint>
@@ -169,6 +173,49 @@ void expect_matches_host(auto const& result, auto const& host, auto const& sourc
     auto ref = host.block(key);
     test::for_each_block_index(ref, [&](auto... i) { EXPECT_EQ((out[i...]), (ref[i...])); });
   }
+}
+
+TEST_F(BlockTensorCudaViews, IndependentCudaLeafAllocationsRespectBaseAlignment)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  RecordProperty("memory_pools_supported", resources.device().capabilities().memory_pools_supported);
+  // SeparateSparseBlockStorage requires immediate access. Exercise the
+  // independent CUDA allocations directly, keeping all three buffers live.
+  auto allocate = [&](std::size_t n) {
+    return CudaStorage::make_storage<double>(resources, n, StorageInitialization::Zero);
+  };
+  auto blocks = std::array{allocate(1), allocate(9), allocate(257)};
+  static_assert(CudaStorage::allocation_alignment >= 16);
+  for (auto const& block : blocks)
+  {
+    auto access = block.blocking_read_access();
+    ASSERT_NE(access.data(), nullptr);
+    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(access.data()) % CudaStorage::allocation_alignment, 0U);
+  }
+}
+
+TEST_F(BlockTensorCudaViews, PackedBlockAlignmentIsInBytes)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  BlockSpace leg(sym, {{QNum::identity(sym), 1}, {make_qnum(sym, {{"N", 1}}), 3}}, "leg");
+  using Key = BlockKey<2>;
+  auto check = [&]<class Policy>(std::size_t second_offset) {
+    using Tensor = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, Policy>;
+    Tensor tensor(sym, Codomain{leg}, Domain{leg}, {Key{{0, 0}}, Key{{1, 1}}}, resources);
+    auto address = [&](Key key) {
+      auto const block = tensor.block(key);
+      auto lease = acquire_cuda_read_access_sync(block.mdspec());
+      return reinterpret_cast<std::uintptr_t>(lease.mdspan().data_handle());
+    };
+    auto const base = address(Key{{0, 0}});
+    ASSERT_NE(base, 0U);
+    EXPECT_EQ(base % CudaStorage::allocation_alignment, 0U);
+    EXPECT_EQ(address(Key{{1, 1}}) - base, second_offset);
+  };
+  check.template operator()<Storage>(8);
+  check.template operator()<PackedSparseBlockStorage<CudaStorage, 8>>(8);
+  check.template operator()<PackedSparseBlockStorage<CudaStorage, 16>>(16);
 }
 
 TEST_F(BlockTensorCudaViews, PlanarTraceSumsDeviceBlocksAtEitherEnd)

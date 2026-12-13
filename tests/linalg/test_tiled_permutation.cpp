@@ -99,6 +99,58 @@ TEST(TiledPermutation, ShortCommonRunsAndDefaultPackingCrossover)
 #endif
 }
 
+TEST(TiledPermutation, RankFiveTransposePreservesEveryBitAcrossPartialTiles)
+{
+  // Coalescing the first two input axes gives 323 rows. Copy 35 elements
+  // per row, including the last three rows after ten full tiles.
+  Tensor<double, 5> src(uninitialized, 17, 19, 35, 2, 9);
+  for (index_type i = 0; i < src.size(); ++i)
+  {
+    // Distinct signaling NaN payloads expose both a wrong index and arithmetic.
+    std::uint64_t const bits = i == 0 ? 0x8000000000000000ULL : 0x7ff0000000000000ULL + i;
+    std::memcpy(src.data() + i, &bits, sizeof(bits));
+  }
+  auto view = permute<2, 4, 0, 1, 3>(src);
+  Tensor<double, 5> dst(view.extents());
+  copy(CpuTilingBackend{}, dst, view);
+  for (int concurrency : {1, 4})
+  {
+    SCOPED_TRACE(concurrency);
+    async::TbbScheduler scheduler(concurrency);
+    async::ScopedScheduler scope(&scheduler);
+    Tensor<double, 5> parallel(view.extents()), restored(src.extents());
+    auto output = permute<2, 4, 0, 1, 3>(restored);
+    copy(CpuTilingBackend{}, parallel, view);
+    copy(CpuTilingBackend{}, output, parallel);
+    EXPECT_EQ(std::memcmp(parallel.data(), dst.data(), dst.size() * sizeof(double)), 0);
+    EXPECT_EQ(std::memcmp(restored.data(), src.data(), src.size() * sizeof(double)), 0);
+  }
+  for (index_type r = 0; r < 2; ++r)
+    for (index_type j = 0; j < 19; ++j)
+      for (index_type i = 0; i < 17; ++i)
+        for (index_type d = 0; d < 9; ++d)
+          for (index_type k = 0; k < 35; ++k)
+            ASSERT_EQ(std::memcmp(&dst[k, d, i, j, r], &src[i, j, k, r, d], sizeof(double)), 0);
+}
+
+TEST(TiledPermutation, ShortRunsMatchReferenceInReversedPaddedView)
+{
+  // The first seven elements are contiguous. Leave two sentinels between runs.
+  Tensor<double, 3> src(7, 131, 73);
+  std::iota(src.data(), src.data() + src.size(), 1.);
+  mdspan<double const, Shape<3>, layout_left> input(src.data(), 7, 131, 73);
+  Map<3> const mapping(Shape<3>(7, 131, 73), std::array<index_type, 3>{1, -9 * 73, 9});
+  std::vector<double> actual(mapping.required_span_size() + 2, -1.), reference = actual;
+  mdspan<double, Shape<3>, layout_signed_stride> dst(actual.data() + 1, mapping);
+  mdspan<double, Shape<3>, layout_signed_stride> expected(reference.data() + 1, mapping);
+  copy(CpuReferenceBackend{}, expected, input);
+
+  async::TbbScheduler scheduler(4);
+  async::ScopedScheduler scope(&scheduler);
+  copy(CpuTilingBackend{}, dst, input);
+  EXPECT_EQ(actual, reference);
+}
+
 TEST(TiledPermutation, ScalarEmptyAndParallelTileEdges)
 {
   double src = 23, dst = 7;

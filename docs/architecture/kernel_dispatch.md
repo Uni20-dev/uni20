@@ -360,6 +360,7 @@ KernelAttempt::success
 KernelAttempt::unsupported_instance
 KernelAttempt::unsupported_shape
 KernelAttempt::unsupported_layout
+KernelAttempt::unsupported_alignment
 KernelAttempt::unsupported_accessor
 KernelAttempt::unsupported_transform
 KernelAttempt::incompatible_devices
@@ -369,6 +370,9 @@ KernelAttempt::scratch_limit_exceeded
 KernelAttempt::api_version_too_old
 KernelAttempt::failed_correctness_probe
 ```
+
+Use `unsupported_alignment` when an operand address fails a provider's
+alignment requirement. Check the actual view offset before submission.
 
 Use `scratch_limit_exceeded` when the required workspace exceeds the backend's per-call
 scratch cap and the backend declines before allocating memory or submitting work. Use

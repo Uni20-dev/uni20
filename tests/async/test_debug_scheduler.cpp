@@ -6,9 +6,12 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <ios>
+#include <memory>
 #include <numeric>
 #include <semaphore>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -97,6 +100,71 @@ TEST(DebugSchedulerTest, GlobalBatchUsesCallerWhenSchedulerIsCleared)
   visited.clear();
   execute_batch(3, record);
   EXPECT_EQ(visited, (std::vector<std::size_t>{2, 1, 0}));
+}
+
+TEST(DebugSchedulerTest, CallerBatchWarnsOnceThatNoSchedulerIsInstalled)
+{
+  using namespace uni20;
+  using namespace uni20::async;
+  std::vector<std::string> warnings;
+  display::scoped_sink capture([&](display::event const& event) {
+    if (auto const* text = std::get_if<presentation::styled_text>(&event.content))
+      warnings.push_back(presentation::render_plain(*text));
+  });
+  ScopedScheduler cleared(nullptr);
+  uni20::async::detail::serial_batch_warned() = false;
+  auto ignore = [](std::size_t) {};
+
+  execute_batch(1, ignore); // one item: nothing to run in parallel
+  EXPECT_TRUE(warnings.empty());
+  execute_batch(2, ignore);
+  ASSERT_EQ(warnings.size(), 1U);
+  EXPECT_NE(warnings[0].find("no scheduler is installed"), std::string::npos);
+  execute_batch(3, ignore); // once per process
+  EXPECT_EQ(warnings.size(), 1U);
+
+  uni20::async::detail::serial_batch_warned() = false;
+  DebugScheduler scheduler;
+  ScopedScheduler installed(&scheduler); // an installed scheduler, even a serial one, does not warn
+  execute_batch(3, ignore);
+  EXPECT_EQ(warnings.size(), 1U);
+}
+
+TEST(DebugSchedulerTest, CallerBatchRunsWhenTheWarningCannotBeWritten)
+{
+  using namespace uni20;
+  using namespace uni20::async;
+  display::scoped_sink failing([](display::event const&) { throw std::ios_base::failure("display output failed"); });
+  ScopedScheduler cleared(nullptr);
+  uni20::async::detail::serial_batch_warned() = false;
+  std::size_t visited = 0;
+  EXPECT_NO_THROW(execute_batch(3, [&](std::size_t) { ++visited; }));
+  EXPECT_EQ(visited, 3U);
+  EXPECT_TRUE(uni20::async::detail::serial_batch_warned());
+}
+
+TEST(DebugSchedulerTest, ReplacingASinkWhoseCaptureRunsABatchDoesNotDeadlock)
+{
+  using namespace uni20;
+  using namespace uni20::async;
+  std::vector<std::string> warnings;
+  auto record = [&](display::event const& event) {
+    if (auto const* text = std::get_if<presentation::styled_text>(&event.content))
+      warnings.push_back(presentation::render_plain(*text));
+  };
+  display::scoped_sink restore(record);
+  ScopedScheduler cleared(nullptr);
+  uni20::async::detail::serial_batch_warned() = false;
+  struct runs_a_batch_when_released
+  {
+      ~runs_a_batch_when_released()
+      {
+        execute_batch(3, [](std::size_t) {});
+      }
+  };
+  display::set_sink([owned = std::make_shared<runs_a_batch_when_released>()](display::event const&) {});
+  display::set_sink(record); // releases the sink above, whose capture warns through display
+  EXPECT_EQ(warnings.size(), 1U);
 }
 
 TEST(DebugSchedulerTest, CallerBatchVisitsEveryIndexWhenTheCallableModifiesItsArgument)

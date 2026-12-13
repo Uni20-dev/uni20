@@ -46,6 +46,14 @@ template <std::size_t Rank> struct Layout
     [[nodiscard]] cutensor::TensorLayout layout() const { return {extents, strides, modes, alignment}; }
 };
 
+// Some native cuTENSOR reductions and contractions issue 16-byte loads or stores
+// even when the descriptor declares a smaller alignment (#425). Check the lowered
+// addresses only for these plans. Direct permutations have a separate path.
+template <std::size_t... Ranks> bool has_vector_alignment(Layout<Ranks> const&... operands)
+{
+  return ((operands.alignment >= 16) && ...);
+}
+
 template <class Spec> bool has_empty_extent(Spec const& spec)
 {
   for (std::size_t i = 0; i < Spec::rank(); ++i)
