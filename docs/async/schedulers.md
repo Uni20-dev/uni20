@@ -254,6 +254,10 @@ Execution model:
   `task_group::defer()` and publish them through non-blocking
   `task_arena::enqueue()`
 - submitting threads do not enter the arena or wait for arena capacity
+- the task group has its own isolated oneTBB context, so it does not depend on
+  where activations are submitted from: an exception in a batch item or in a
+  caller's parallel algorithm never cancels scheduled activations, even when
+  that code made the scheduler's first submission
 - allocation or oneTBB admission failure is a fatal scheduler-infrastructure
   error reported with scheduler and, where applicable, CUDA device context
 - ready coroutines resume on threads participating in the arena, including
