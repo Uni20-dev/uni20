@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string_view>
 #include <utility>
 
@@ -46,6 +47,8 @@ inline constexpr std::array<std::string_view, phase_count> phase_names = {
 /// \brief Accumulated measurements per phase.
 struct totals
 {
+    // Optional non-throwing device wait. Installed only for a profiled CUDA run.
+    std::function<void()> synchronize = {};
     std::array<double, phase_count> exclusive_seconds{};
     std::array<double, phase_count> inclusive_seconds{};
     std::array<std::uint64_t, phase_count> calls{};
@@ -78,6 +81,7 @@ class scope {
     explicit scope(phase p) noexcept : totals_(detail::active), phase_(p)
     {
       if (totals_ == nullptr) return;
+      if (totals_->synchronize) totals_->synchronize();
       parent_ = std::exchange(innermost(), this);
       start_ = detail::clock::now();
     }
@@ -86,6 +90,7 @@ class scope {
     ~scope()
     {
       if (totals_ == nullptr) return;
+      if (totals_->synchronize) totals_->synchronize();
       double const elapsed = std::chrono::duration<double>(detail::clock::now() - start_).count();
       auto const i = static_cast<std::size_t>(phase_);
       totals_->inclusive_seconds[i] += elapsed;
