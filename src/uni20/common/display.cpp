@@ -4,6 +4,7 @@
 #include "terminal.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdio>
 #include <mutex>
@@ -47,16 +48,36 @@ void default_sink(event const& item)
     throw std::ios_base::failure("display output failed");
 }
 
+// Display stays usable from static destructors that run after main returns, such as a library batch
+// that warns there. The mutex is never destroyed. At exit the installed sink is released, so that
+// what it owns (a buffered file, say) is flushed; later output goes to the default sink.
+constinit std::atomic<bool> sink_released = false;
+
 std::mutex& sink_mutex()
 {
-  static std::mutex mutex;
-  return mutex;
+  static auto* mutex = new std::mutex;
+  return *mutex;
 }
 
+// Call with sink_mutex() held, and only while sink_released is false.
 sink& sink_storage()
 {
-  static sink current = default_sink;
-  return current;
+  struct storage
+  {
+      sink value = default_sink;
+      ~storage()
+      {
+        sink released;
+        {
+          std::lock_guard lock(sink_mutex());
+          sink_released.store(true, std::memory_order_relaxed);
+          released = std::move(value);
+        }
+        // `released` is destroyed here, outside the lock: its captures may display.
+      }
+  };
+  static storage registered;
+  return registered.value;
 }
 
 void emit_event(event item)
@@ -64,9 +85,12 @@ void emit_event(event item)
   sink current;
   {
     std::lock_guard lock(sink_mutex());
-    current = sink_storage();
+    if (!sink_released.load(std::memory_order_relaxed)) current = sink_storage();
   }
-  current(item);
+  if (current)
+    current(item);
+  else
+    default_sink(item);
 }
 
 void emit_preformatted(presentation::styled_text text, stream destination, bool newline, std::source_location where)
@@ -859,22 +883,32 @@ void streaming_table::emit_text(presentation::styled_text text, bool newline, st
 
 streaming_table table(std::string title, stream destination) { return streaming_table(std::move(title), destination); }
 
+// Both functions release the previous sink after unlocking, since its captures may display.
 void set_sink(sink replacement)
 {
-  std::lock_guard lock(sink_mutex());
-  sink_storage() = std::move(replacement);
-  if (!sink_storage()) sink_storage() = default_sink;
+  if (!replacement) replacement = default_sink;
+  sink previous;
+  {
+    std::lock_guard lock(sink_mutex());
+    if (sink_released.load(std::memory_order_relaxed)) return; // after exit has released the sink
+    previous = std::exchange(sink_storage(), std::move(replacement));
+  }
 }
 
 void reset_sink()
 {
-  std::lock_guard lock(sink_mutex());
-  sink_storage() = default_sink;
+  sink previous;
+  {
+    std::lock_guard lock(sink_mutex());
+    if (sink_released.load(std::memory_order_relaxed)) return;
+    previous = std::exchange(sink_storage(), sink(default_sink));
+  }
 }
 
 sink current_sink()
 {
   std::lock_guard lock(sink_mutex());
+  if (sink_released.load(std::memory_order_relaxed)) return default_sink;
   return sink_storage();
 }
 
