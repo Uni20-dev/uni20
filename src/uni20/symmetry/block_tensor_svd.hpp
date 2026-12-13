@@ -1,7 +1,7 @@
 /**
  * \file block_tensor_svd.hpp
  * \ingroup symmetry
- * \brief Staged host singular value decompositions of bosonic Abelian BlockTensor values.
+ * \brief Staged host and CUDA singular value decompositions of bosonic Abelian BlockTensor values.
  */
 
 #pragma once
@@ -13,6 +13,7 @@
 #include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/linalg/ops/svd.hpp>
 #include <uni20/linalg/ops/truncated_svd.hpp>
+#include <uni20/symmetry/block_sector_matrix.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
 #include <uni20/symmetry/block_tensor_concepts.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
@@ -165,138 +166,6 @@ struct BlockSvdMaterialization
 
 namespace detail
 {
-
-template <class Boundary> struct SvdBoundaryShape;
-
-template <template <class...> class Boundary, class... Spaces>
-struct SvdBoundaryShape<Boundary<Spaces...>> : BoundaryBlockShape<Boundary<Spaces...>>
-{};
-
-template <std::size_t KeyCoordinateCount, std::size_t DenseOrder> struct SvdBoundaryFragment
-{
-    symmetry::QNum charge;
-    std::array<std::size_t, KeyCoordinateCount> coordinates{};
-    std::array<std::size_t, DenseOrder> extents{};
-    std::size_t flattened_extent = 1;
-    std::size_t sector_offset = 0;
-};
-
-template <class Fragment> struct SvdBoundarySector
-{
-    symmetry::QNum charge = {};
-    std::vector<Fragment> fragments = {};
-    std::size_t flattened_extent = 0;
-};
-
-template <std::size_t I = 0, class Boundary, class Fragment>
-void enumerate_svd_boundary_fragments(Boundary const& boundary, symmetry::QNum charge, Fragment fragment,
-                                      std::size_t key_axis, std::size_t dense_axis, std::vector<Fragment>& fragments)
-{
-  if constexpr (I == Boundary::size())
-  {
-    fragment.charge = charge;
-    fragment.flattened_extent = 1;
-    for (std::size_t extent : fragment.extents)
-      fragment.flattened_extent *= extent;
-    fragments.push_back(std::move(fragment));
-  }
-  else
-  {
-    auto const& space = boundary.template space<I>();
-    using space_type = std::remove_cvref_t<decltype(space)>;
-    constexpr bool has_coordinate = BlockTensorSpaceTraits<space_type>::has_block_coordinate;
-    constexpr bool has_dense_axis = BlockTensorSpaceTraits<space_type>::has_dense_axis;
-    std::size_t coordinate_count = 1;
-    if constexpr (has_coordinate) coordinate_count = factor_size(space);
-
-    for (std::size_t coordinate = 0; coordinate < coordinate_count; ++coordinate)
-    {
-      Fragment next = fragment;
-      if constexpr (has_coordinate) next.coordinates[key_axis] = coordinate;
-      if constexpr (has_dense_axis) next.extents[dense_axis] = factor_extent(space, coordinate);
-      enumerate_svd_boundary_fragments<I + 1>(boundary, charge + factor_qnum(space, coordinate), std::move(next),
-                                              key_axis + (has_coordinate ? 1 : 0),
-                                              dense_axis + (has_dense_axis ? 1 : 0), fragments);
-    }
-  }
-}
-
-template <class Boundary> auto make_svd_boundary_fragments(symmetry::Symmetry symmetry, Boundary const& boundary)
-{
-  using shape = SvdBoundaryShape<Boundary>;
-  using fragment_type = SvdBoundaryFragment<shape::key_coordinate_count, shape::dense_block_order>;
-  std::vector<fragment_type> fragments;
-  enumerate_svd_boundary_fragments(boundary, symmetry::QNum::identity(symmetry), fragment_type{}, 0, 0, fragments);
-  return fragments;
-}
-
-template <class Fragment>
-auto group_svd_boundary_fragments(std::vector<Fragment> fragments) -> std::vector<SvdBoundarySector<Fragment>>
-{
-  std::map<std::uint64_t, SvdBoundarySector<Fragment>> grouped;
-  for (auto& fragment : fragments)
-  {
-    auto const code = fragment.charge.raw_code();
-    auto [position, inserted] = grouped.try_emplace(code, SvdBoundarySector<Fragment>{.charge = fragment.charge});
-    static_cast<void>(inserted);
-    fragment.sector_offset = position->second.flattened_extent;
-    position->second.flattened_extent += fragment.flattened_extent;
-    position->second.fragments.push_back(std::move(fragment));
-  }
-
-  std::vector<SvdBoundarySector<Fragment>> result;
-  result.reserve(grouped.size());
-  for (auto& [code, sector] : grouped)
-  {
-    static_cast<void>(code);
-    result.push_back(std::move(sector));
-  }
-  return result;
-}
-
-template <std::size_t First, std::size_t Second>
-auto concatenate_coordinates(std::array<std::size_t, First> const& first,
-                             std::array<std::size_t, Second> const& second) -> std::array<std::size_t, First + Second>
-{
-  std::array<std::size_t, First + Second> result{};
-  for (std::size_t i = 0; i < First; ++i)
-    result[i] = first[i];
-  for (std::size_t i = 0; i < Second; ++i)
-    result[First + i] = second[i];
-  return result;
-}
-
-template <std::size_t Rank>
-auto column_major_indices(std::size_t linear,
-                          std::array<std::size_t, Rank> const& extents) -> std::array<uni20::index_type, Rank>
-{
-  std::array<uni20::index_type, Rank> result{};
-  for (std::size_t axis = 0; axis < Rank; ++axis)
-  {
-    result[axis] = static_cast<uni20::index_type>(linear % extents[axis]);
-    linear /= extents[axis];
-  }
-  return result;
-}
-
-template <class Block, std::size_t Rank>
-decltype(auto) block_element(Block&& block, std::array<uni20::index_type, Rank> const& indices)
-{
-  return [&]<std::size_t... I>(std::index_sequence<I...>) -> decltype(auto) {
-    return std::forward<Block>(block)[indices[I]...];
-  }(std::make_index_sequence<Rank>{});
-}
-
-template <std::size_t First, std::size_t Second>
-auto concatenate_indices(std::array<uni20::index_type, First> const& first,
-                         std::array<uni20::index_type, Second> const& second)
-    -> std::array<uni20::index_type, First + Second>
-{
-  std::array<uni20::index_type, First + Second> result{};
-  std::ranges::copy(first, result.begin());
-  std::ranges::copy(second, result.begin() + static_cast<std::ptrdiff_t>(First));
-  return result;
-}
 
 template <uni20::Real Real> class SvdNonnegativeSum {
   public:
@@ -452,12 +321,12 @@ class BlockSvdDecomposition {
     using domain_type = DomainType;
     using codomain_type = CodomainType;
     using block_execution_policy = BlockExecutionPolicy;
-    using domain_shape = detail::SvdBoundaryShape<domain_type>;
-    using codomain_shape = detail::SvdBoundaryShape<codomain_type>;
+    using domain_shape = detail::BoundaryBlockShape<domain_type>;
+    using codomain_shape = detail::BoundaryBlockShape<codomain_type>;
     using domain_fragment_type =
-        detail::SvdBoundaryFragment<domain_shape::key_coordinate_count, domain_shape::dense_block_order>;
+        detail::SectorFragment<domain_shape::key_coordinate_count, domain_shape::dense_block_order>;
     using codomain_fragment_type =
-        detail::SvdBoundaryFragment<codomain_shape::key_coordinate_count, codomain_shape::dense_block_order>;
+        detail::SectorFragment<codomain_shape::key_coordinate_count, codomain_shape::dense_block_order>;
     using source_key_type = BlockKey<domain_shape::key_coordinate_count + codomain_shape::key_coordinate_count>;
     using matrix_type = MatrixTensor;
     using singular_value_tensor_type = SingularValueTensor;
@@ -621,9 +490,9 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
                             typename factorization_type::singular_value_tensor_type>;
   using sector_type = typename decomposition_type::Sector;
   auto domain_sectors =
-      detail::group_svd_boundary_fragments(detail::make_svd_boundary_fragments(tensor.symmetry(), tensor.domain()));
+      detail::group_sector_fragments(detail::make_sector_fragments(tensor.symmetry(), tensor.domain()));
   auto codomain_sectors =
-      detail::group_svd_boundary_fragments(detail::make_svd_boundary_fragments(tensor.symmetry(), tensor.codomain()));
+      detail::group_sector_fragments(detail::make_sector_fragments(tensor.symmetry(), tensor.codomain()));
 
   using domain_sector_type = typename decltype(domain_sectors)::value_type;
   using codomain_sector_type = typename decltype(codomain_sectors)::value_type;
@@ -679,34 +548,24 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
     // Missing stored blocks remain zero in the assembled sector.
     ColumnMajorTensor<scalar_type, 2> matrix(static_cast<uni20::index_type>(codomain.flattened_extent),
                                              static_cast<uni20::index_type>(domain.flattened_extent), p);
-    std::vector<typename decomposition_type::source_key_type> stored_source_keys;
-    for (auto const& domain_fragment : domain.fragments)
-    {
-      for (auto const& codomain_fragment : codomain.fragments)
-      {
-        auto const key_coordinates =
-            detail::concatenate_coordinates(codomain_fragment.coordinates, domain_fragment.coordinates);
-        typename decomposition_type::source_key_type const key{key_coordinates};
-        auto const found = std::ranges::lower_bound(tensor.stored_keys(), key);
-        if (found == tensor.stored_keys().end() || *found != key) continue;
-        auto const ordinal = static_cast<std::size_t>(found - tensor.stored_keys().begin());
-        auto block = tensor.block_by_ordinal(ordinal);
-        stored_source_keys.push_back(key);
-
-        for (std::size_t column = 0; column < domain_fragment.flattened_extent; ++column)
-        {
-          auto const domain_indices = detail::column_major_indices(column, domain_fragment.extents);
-          for (std::size_t row = 0; row < codomain_fragment.flattened_extent; ++row)
-          {
-            auto const codomain_indices = detail::column_major_indices(row, codomain_fragment.extents);
-            auto const block_indices = detail::concatenate_indices(codomain_indices, domain_indices);
-            matrix[static_cast<uni20::index_type>(codomain_fragment.sector_offset + row),
-                   static_cast<uni20::index_type>(domain_fragment.sector_offset + column)] =
-                detail::block_element(block, block_indices);
-          }
-        }
-      }
-    }
+    auto stored_source_keys = detail::assemble_sector_blocks(
+        tensor, codomain, domain, [&](auto const& block, auto const& rows, auto const& columns) {
+          for (std::size_t column = 0; column < columns.flattened_extent; ++column)
+            for (std::size_t row = 0; row < rows.flattened_extent; ++row)
+            {
+              auto& target = matrix[static_cast<index_type>(rows.sector_offset + row),
+                                    static_cast<index_type>(columns.sector_offset + column)];
+              if constexpr (detail::ColumnMajorSectorBlock<decltype(block)>)
+                target = block[static_cast<index_type>(row), static_cast<index_type>(column)];
+              else
+              {
+                // Borrowed host views may permute the axes within either group.
+                auto const r = detail::column_major_indices(row, rows.extents);
+                auto const c = detail::column_major_indices(column, columns.extents);
+                target = detail::block_element(block, detail::concatenate_indices(r, c));
+              }
+            }
+        });
 
     auto exact = detail::retain_host_svd_result(std::invoke(factorizer, std::as_const(matrix), options));
     sector_results[sector].emplace(
@@ -865,35 +724,20 @@ template <BlockTensorView Tensor, class DomainSector, class CodomainSector>
                                             std::vector<typename block_tensor_type_t<Tensor>::key_type>& stored_keys)
 {
   using scalar_type = block_tensor_value_t<Tensor>;
-  using source_key_type = typename block_tensor_type_t<Tensor>::key_type;
   // Missing stored blocks remain zero in the assembled sector.
   CudaMatrix<scalar_type> matrix(resources, static_cast<uni20::index_type>(codomain.flattened_extent),
                                  static_cast<uni20::index_type>(domain.flattened_extent));
 
-  for (auto const& domain_fragment : domain.fragments)
-  {
-    for (auto const& codomain_fragment : codomain.fragments)
-    {
-      auto const key_coordinates = concatenate_coordinates(codomain_fragment.coordinates, domain_fragment.coordinates);
-      source_key_type const key{key_coordinates};
-      auto const found = std::ranges::lower_bound(tensor.stored_keys(), key);
-      if (found == tensor.stored_keys().end() || *found != key) continue;
-      auto const ordinal = static_cast<std::size_t>(found - tensor.stored_keys().begin());
-      auto block = tensor.block_by_ordinal(ordinal);
-      ERROR_IF(static_cast<std::size_t>(block.extent(1)) != domain_fragment.flattened_extent ||
-                   static_cast<std::size_t>(block.extent(0)) != codomain_fragment.flattened_extent,
-               "CUDA block SVD currently requires one dense axis on each matrix boundary");
-      stored_keys.push_back(key);
-
-      auto matrix_spec = mdspec_of(matrix);
-      auto target = make_cuda_strided_view<2>(
-          matrix, {codomain_fragment.flattened_extent, domain_fragment.flattened_extent},
-          {static_cast<std::size_t>(matrix_spec.stride(0)), static_cast<std::size_t>(matrix_spec.stride(1))},
-          codomain_fragment.sector_offset * static_cast<std::size_t>(matrix_spec.stride(0)) +
-              domain_fragment.sector_offset * static_cast<std::size_t>(matrix_spec.stride(1)));
-      uni20::copy(target, block);
-    }
-  }
+  auto const spec = mdspec_of(matrix);
+  auto const row_stride = static_cast<std::size_t>(spec.stride(0));
+  auto const column_stride = static_cast<std::size_t>(spec.stride(1));
+  stored_keys = assemble_sector_blocks(tensor, codomain, domain,
+                                       [&](auto const& block, auto const& rows, auto const& columns) {
+    auto target = make_cuda_strided_view<2>(matrix, {rows.flattened_extent, columns.flattened_extent},
+                                             {row_stride, column_stride},
+                                             rows.sector_offset * row_stride + columns.sector_offset * column_stride);
+    uni20::copy(target, block);
+  });
   return matrix;
 }
 
@@ -950,10 +794,24 @@ template <class Scalar>
       .host_singular_values = std::move(host_values),
       .right_singular_vectors_adjoint = std::move(device_right)};
 }
+// Borrowed, strided matrices already have the required axes. Combining
+// multiple axes requires a contiguous column-major block.
+template <class Tensor>
+concept CudaSectorSvdSource =
+    BlockTensorView<Tensor> && (!ImmediateBlockTensorView<Tensor>) && (!DiagonalBlockTensorView<Tensor>) &&
+    linalg::detail::cusolver_backend::CusolverRealScalar<block_tensor_value_t<Tensor>> &&
+    cuda::BufferMdspec<tensor_mdspec_t<block_tensor_const_block_t<Tensor>>> &&
+    (ColumnMajorSectorBlock<block_tensor_const_block_t<Tensor>> ||
+     (BoundaryBlockShape<block_tensor_codomain_t<Tensor>>::dense_block_order == 1 &&
+      BoundaryBlockShape<block_tensor_domain_t<Tensor>>::dense_block_order == 1)) &&
+    requires(Tensor const& tensor) {
+      { tensor.allocation_context() } -> std::same_as<cuda::DeviceResources&>;
+    };
 } // namespace detail
 
 /// \brief Factorize a packed CUDA BlockTensor by charge through cuSOLVER.
-/// \details Source blocks are assembled directly into CUDA sector matrices.
+/// \details Sparse and complete blocks are assembled into zeroed CUDA sector matrices.
+///          Each contiguous boundary group is combined in column-major order.
 ///          Tall sectors are factorized directly; wide sectors factor their
 ///          transpose and transpose the resulting factors on-device. Provider
 ///          factors and singular-value tensors remain CUDA-resident. Only a
@@ -965,14 +823,7 @@ template <class Scalar>
 /// \param batch_event Event identifying the sector-factorization batch.
 /// \return Reusable per-charge resident decomposition and globally ordered spectrum.
 template <BlockTensorView Tensor, class Measurements, class Event>
-  requires(!ImmediateBlockTensorView<Tensor>) &&
-          CompleteBlockStorage<typename block_tensor_type_t<Tensor>::storage_policy> &&
-          (block_tensor_type_t<Tensor>::dense_block_order() == 2) &&
-          linalg::detail::cusolver_backend::CusolverRealScalar<block_tensor_value_t<Tensor>> &&
-          cuda::BufferMdspec<tensor_mdspec_t<block_tensor_const_block_t<Tensor>>> &&
-          requires(Tensor const& tensor) {
-            { tensor.allocation_context() } -> std::same_as<cuda::DeviceResources&>;
-          } && performance::BatchMeasurementPolicy<Measurements, Event>
+  requires detail::CudaSectorSvdSource<Tensor> && performance::BatchMeasurementPolicy<Measurements, Event>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options, Measurements& measurements,
                              Event batch_event)
 {
@@ -987,9 +838,9 @@ template <BlockTensorView Tensor, class Measurements, class Event>
   auto& resources = tensor.allocation_context();
 
   auto domain_sectors =
-      detail::group_svd_boundary_fragments(detail::make_svd_boundary_fragments(tensor.symmetry(), tensor.domain()));
+      detail::group_sector_fragments(detail::make_sector_fragments(tensor.symmetry(), tensor.domain()));
   auto codomain_sectors =
-      detail::group_svd_boundary_fragments(detail::make_svd_boundary_fragments(tensor.symmetry(), tensor.codomain()));
+      detail::group_sector_fragments(detail::make_sector_fragments(tensor.symmetry(), tensor.codomain()));
   using domain_sector_type = typename decltype(domain_sectors)::value_type;
   using codomain_sector_type = typename decltype(codomain_sectors)::value_type;
   struct SectorInput
@@ -1080,10 +931,7 @@ template <BlockTensorView Tensor, class Measurements, class Event>
 
 /// \brief Factorize a packed CUDA BlockTensor without measurements.
 template <BlockTensorView Tensor>
-  requires(!ImmediateBlockTensorView<Tensor>) &&
-          CompleteBlockStorage<typename block_tensor_type_t<Tensor>::storage_policy> &&
-          linalg::detail::cusolver_backend::CusolverRealScalar<block_tensor_value_t<Tensor>> &&
-          cuda::BufferMdspec<tensor_mdspec_t<block_tensor_const_block_t<Tensor>>>
+  requires detail::CudaSectorSvdSource<Tensor>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options = {})
 {
   performance::NoMeasurements measurements;
@@ -1227,36 +1075,32 @@ auto make_left_singular_vectors(Decomposition const& decomposition, BlockSvdSele
       auto const coordinates =
           concatenate_coordinates(fragment.coordinates, std::array{*plan.bond_coordinates[sector]});
       auto block = result.block(key_type{coordinates});
+      auto output = sector_matrix_view(block, fragment.flattened_extent, plan.sector_indices[sector].size());
       if constexpr (ImmediateTensorView<typename Decomposition::matrix_type>)
       {
         for (std::size_t selected_index = 0; selected_index < plan.sector_indices[sector].size(); ++selected_index)
         {
           for (std::size_t row = 0; row < fragment.flattened_extent; ++row)
           {
-            auto const codomain_indices = column_major_indices(row, fragment.extents);
-            std::array<uni20::index_type, 1> const bond_index{static_cast<uni20::index_type>(selected_index)};
-            auto const output_indices = concatenate_indices(codomain_indices, bond_index);
             auto value =
                 source
                     .left_singular_vectors[static_cast<uni20::index_type>(fragment.sector_offset + row),
                                            static_cast<uni20::index_type>(plan.sector_indices[sector][selected_index])];
             if (absorb_singular_values)
               value *= source.host_singular_values[plan.sector_indices[sector][selected_index]];
-            block_element(block, output_indices) = value;
+            output[row, selected_index] = value;
           }
         }
       }
 #if UNI20_BACKEND_CUSOLVER
       else
       {
-        static_assert(decltype(block)::rank() == 2,
-                      "CUDA block-SVD materialization currently requires one codomain dense axis");
-        auto block_spec = mdspec_of(block);
+        auto block_spec = mdspec_of(output);
         auto source_spec = mdspec_of(source.left_singular_vectors);
         for (std::size_t selected_index = 0; selected_index < plan.sector_indices[sector].size(); ++selected_index)
         {
           auto output_values = make_cuda_strided_view<1>(
-              block, {fragment.flattened_extent}, {static_cast<std::size_t>(block_spec.stride(0))},
+              output, {fragment.flattened_extent}, {static_cast<std::size_t>(block_spec.stride(0))},
               selected_index * static_cast<std::size_t>(block_spec.stride(1)));
           auto input_values = make_const_cuda_strided_view<1>(
               source.left_singular_vectors, {fragment.flattened_extent},
@@ -1324,36 +1168,32 @@ auto make_right_singular_vectors_adjoint(Decomposition const& decomposition,
       auto const coordinates =
           concatenate_coordinates(std::array{*plan.bond_coordinates[sector]}, fragment.coordinates);
       auto block = result.block(key_type{coordinates});
+      auto output = sector_matrix_view(block, plan.sector_indices[sector].size(), fragment.flattened_extent);
       if constexpr (ImmediateTensorView<typename Decomposition::matrix_type>)
       {
         for (std::size_t selected_index = 0; selected_index < plan.sector_indices[sector].size(); ++selected_index)
         {
           for (std::size_t column = 0; column < fragment.flattened_extent; ++column)
           {
-            auto const domain_indices = column_major_indices(column, fragment.extents);
-            std::array<uni20::index_type, 1> const bond_index{static_cast<uni20::index_type>(selected_index)};
-            auto const output_indices = concatenate_indices(bond_index, domain_indices);
             auto value =
                 source.right_singular_vectors_adjoint[static_cast<uni20::index_type>(
                                                           plan.sector_indices[sector][selected_index]),
                                                       static_cast<uni20::index_type>(fragment.sector_offset + column)];
             if (absorb_singular_values)
               value *= source.host_singular_values[plan.sector_indices[sector][selected_index]];
-            block_element(block, output_indices) = value;
+            output[selected_index, column] = value;
           }
         }
       }
 #if UNI20_BACKEND_CUSOLVER
       else
       {
-        static_assert(decltype(block)::rank() == 2,
-                      "CUDA block-SVD materialization currently requires one domain dense axis");
-        auto block_spec = mdspec_of(block);
+        auto block_spec = mdspec_of(output);
         auto source_spec = mdspec_of(source.right_singular_vectors_adjoint);
         for (std::size_t selected_index = 0; selected_index < plan.sector_indices[sector].size(); ++selected_index)
         {
           auto output_values = make_cuda_strided_view<1>(
-              block, {fragment.flattened_extent}, {static_cast<std::size_t>(block_spec.stride(1))},
+              output, {fragment.flattened_extent}, {static_cast<std::size_t>(block_spec.stride(1))},
               selected_index * static_cast<std::size_t>(block_spec.stride(0)));
           auto input_values = make_const_cuda_strided_view<1>(
               source.right_singular_vectors_adjoint, {fragment.flattened_extent},

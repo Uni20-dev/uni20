@@ -667,6 +667,21 @@ canonical charge order. Selected output blocks are still populated serially;
 their parallelization plan is specified in
 [DMRG Performance Baselines](../tensor_network/dmrg_performance_baselines.md#7-block-svd-parallelization).
 
+Host and CUDA assembly use the same ordered charge fragments. Within a
+contiguous column-major block, codomain axes combine into the row index
+and domain axes into the column index, first axis fastest in each group.
+A boundary without dense axes has extent one. A borrowed matrix view
+performs this grouping and writes selected vectors back into blocks in
+the same order. Missing sparse rectangles remain zero in the sector
+matrix, including when the whole sector has no stored blocks.
+
+With cuSOLVER, packed sparse and complete CUDA tensors of real fp32 or
+fp64 values can have several dense axes per boundary. A strided CUDA
+matrix with one dense axis on each boundary already has matrix shape.
+The solver operates on device sector matrices. Global selection reads a
+compact copy of the singular values on the host. The factors remain on
+device, including the rank-three vectors of a rank-four Gram tensor.
+
 The CUDA decomposition additionally retains the source tensor's leaf allocation
 context independently of its sector list. Materialized left and right factors
 therefore remain on the source device, including for an empty decomposition or

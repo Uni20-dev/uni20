@@ -2,6 +2,11 @@
 #include "xy_hotrg_spectroscopy.hpp"
 #include <uni20/core/scalar_io.hpp>
 
+#if UNI20_EXAMPLE_XY_CUDA
+#include <uni20/backend/cuda/cuda_error.hpp>
+#include <uni20/backend/cuda/runtime.hpp>
+#endif
+
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -88,10 +93,10 @@ hotrg::cut_schedule make_schedule(options const& o)
   return schedule;
 }
 
-template <class R> int run_flow(options const& o, outputs& out)
+template <class R, class Vertex> int run_flow(options const& o, outputs& out, Vertex vertex)
 {
   auto const schedule = make_schedule(o);
-  auto [t, log_prefactor] = hotrg::xy_vertex(R(1) / positive<R>(o.temperature, "--temperature"), o.window);
+  auto [t, log_prefactor] = vertex(R(1) / positive<R>(o.temperature, "--temperature"), o.window);
   auto flow = make_data_table("XY HOTRG flow", p::data_table_options{.retain = p::retention::none},
                               data_column<int>("log2_width"), data_column<idx>("bond_y"), data_column<idx>("bond_x"),
                               data_column<R>("discard_y").scientific(3), data_column<R>("discard_x").scientific(3),
@@ -196,13 +201,13 @@ template <class R> std::vector<R> temperature_grid(options const& o)
   return grid;
 }
 
-template <class R> int locate(options const& o, outputs& out)
+template <class R, class Vertex> int locate(options const& o, outputs& out, Vertex vertex)
 {
   auto const grid = temperature_grid<R>(o);
   auto const dynamic = make_schedule(o);
   if (!o.counts.empty() && dynamic.moves.size() < 2 * static_cast<idx>(o.rounds))
     throw std::invalid_argument("--counts holds fewer moves than --rounds needs");
-  auto [reference, ref_scale] = hotrg::xy_vertex(R(1) / positive<R>(o.t_ref, "--t-ref"), o.window);
+  auto [reference, ref_scale] = vertex(R(1) / positive<R>(o.t_ref, "--t-ref"), o.window);
   hotrg::cut_schedule frozen;
   frozen.rule = dynamic.rule;
   auto chosen =
@@ -242,7 +247,7 @@ template <class R> int locate(options const& o, outputs& out)
   for (R temperature : grid)
   {
     auto const start = std::chrono::steady_clock::now();
-    auto [t, scale] = hotrg::xy_vertex(R(1) / temperature, o.window);
+    auto [t, scale] = vertex(R(1) / temperature, o.window);
     (void)hotrg::flow(t, scale, frozen, o.rounds, [&](auto const& rec, auto const& tensor) {
       idx const r = rec.lnz.size() - 1;
       if (rec.cut_y.back().kept != frozen.moves[2 * r] || rec.cut_x.back().kept != frozen.moves[2 * r + 1])
@@ -329,22 +334,49 @@ void report_profile(hotrg_profile::totals const& totals, double wall_seconds, ou
 
 int calculate(options const& o, outputs& out)
 {
-  auto run = [&]<class R>() { return o.locate ? locate<R>(o, out) : run_flow<R>(o, out); };
+  auto run = [&]<class R>(auto vertex) { return o.locate ? locate<R>(o, out, vertex) : run_flow<R>(o, out, vertex); };
   auto dispatch = [&] {
-    if (o.precision == "fp32") return run.template operator()<float>();
-#if UNI20_HAS_MPLAPACK_FLOAT128
-    if (o.precision == "fp128") return run.template operator()<float128>();
+#if UNI20_EXAMPLE_XY_CUDA
+    if (o.execution == "cuda")
+    {
+      int const device = o.cuda_device.value_or(0);
+      auto runtime = uni20::cuda::initialize({.device_ordinals = {device}, .default_device = device,
+                                               .streams_per_device = 4});
+      uni20::cuda::ScopedDevice const selected(device);
+      auto vertex = [&](auto beta, int window) {
+        auto host = hotrg::xy_vertex(beta, window);
+        return std::pair{uni20::to_device(host.tensor, runtime.device_resources(device)), host.log_prefactor};
+      };
+      if (o.precision == "fp32") return run.template operator()<float>(vertex);
+      return run.template operator()<double>(vertex);
+    }
 #endif
-    return run.template operator()<double>();
+    if (o.precision == "fp32") return run.template operator()<float>(hotrg::xy_vertex<float>);
+#if UNI20_HAS_MPLAPACK_FLOAT128
+    if (o.precision == "fp128") return run.template operator()<float128>(hotrg::xy_vertex<float128>);
+#endif
+    return run.template operator()<double>(hotrg::xy_vertex<double>);
   };
   if (!o.profile) return dispatch();
   hotrg_profile::totals totals;
+#if UNI20_EXAMPLE_XY_CUDA
+  // Wait at both boundaries so earlier work cannot leak into a measured phase.
+  // Report the first failure outside the timer destructor.
+  cudaError_t status = cudaSuccess;
+  if (o.execution == "cuda")
+    totals.synchronize = [&]() noexcept {
+      if (status == cudaSuccess) status = cudaDeviceSynchronize();
+    };
+#endif
   auto const start = std::chrono::steady_clock::now();
   int result = 0;
   {
     hotrg_profile::collection const collecting(totals);
     result = dispatch();
   }
+#if UNI20_EXAMPLE_XY_CUDA
+  if (o.execution == "cuda") uni20::cuda::check(status, "synchronize XY profile", o.cuda_device.value_or(0));
+#endif
   report_profile(totals, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), out);
   return result;
 }

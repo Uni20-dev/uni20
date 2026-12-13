@@ -21,6 +21,9 @@ add_test_module(async_tbb
   LIBS uni20_common uni20_async uni20_tbb
 )
 
+# Set the deadline after GoogleTest has discovered the nested batch tests.
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/numa_batch_timeout.cmake")
+
 if(UNI20_DEBUG_ASYNC_TASKS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(uni20_task_registry_signal_startup_test test_task_registry_signal_startup.cpp)
   target_link_libraries(uni20_task_registry_signal_startup_test PRIVATE uni20_async)

@@ -11,24 +11,48 @@
 #include <fmt/core.h>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
+#include <oneapi/tbb/cache_aligned_allocator.h>
+#include <oneapi/tbb/enumerable_thread_specific.h>
 #include <oneapi/tbb/info.h>
 
 namespace uni20::async
 {
 
+/// \brief Placement of unpinned tasks submitted to a NUMA scheduler.
+enum class NumaTaskPlacement
+{
+  /// Use the submitting task or batch item's node, or round-robin outside managed work.
+  inherit,
+  /// Rotate through the managed nodes even for nested submissions.
+  /// Cross-node waits can stall if no worker can enter the producer's arena.
+  round_robin,
+};
+
+/// \brief Task routing options for TbbNumaScheduler.
+struct TbbNumaSchedulerOptions
+{
+    /// How to place a task when no node was requested.
+    NumaTaskPlacement placement = NumaTaskPlacement::inherit;
+};
+
 /// \brief NUMA-aware scheduler that balances work across per-node TBB arenas.
 class TbbNumaScheduler final : public IAsyncScheduler {
   public:
     /// \brief Construct a scheduler that reflects the system's visible NUMA nodes.
-    TbbNumaScheduler() : TbbNumaScheduler(oneapi::tbb::info::numa_nodes()) {}
+    /// \param options Placement of tasks without a requested node.
+    explicit TbbNumaScheduler(TbbNumaSchedulerOptions options = {})
+        : TbbNumaScheduler(oneapi::tbb::info::numa_nodes(), options)
+    {}
 
     /// \brief Construct a scheduler with an explicit set of NUMA nodes.
     /// \param nodes NUMA node identifiers to manage.
-    explicit TbbNumaScheduler(std::vector<int> nodes) : numa_nodes_(std::move(nodes))
+    /// \param options Placement of tasks without a requested node.
+    explicit TbbNumaScheduler(std::vector<int> nodes, TbbNumaSchedulerOptions options = {})
+        : numa_nodes_(std::move(nodes)), placement_(options.placement)
     {
       if (numa_nodes_.empty())
       {
@@ -38,20 +62,37 @@ class TbbNumaScheduler final : public IAsyncScheduler {
       arenas_.reserve(numa_nodes_.size());
       scheduled_counts_.assign(numa_nodes_.size(), 0);
 
-      for (std::size_t i = 0; i < numa_nodes_.size(); ++i)
+      for (int node : numa_nodes_)
       {
-        auto node = numa_nodes_[i];
         oneapi::tbb::task_arena::constraints constraints;
         constraints.set_numa_id(node);
-        auto scheduler = std::make_unique<TbbScheduler>(constraints);
         node_to_index_.emplace(node, arenas_.size());
-        arenas_.push_back(Arena{node, std::move(scheduler)});
+        arenas_.push_back(std::make_unique<NodeScheduler>(constraints, active_));
       }
 
       fmt::print("[uni20] TbbNumaScheduler: initialized {} NUMA nodes\n", arenas_.size());
     }
 
+    ~TbbNumaScheduler() noexcept override
+    {
+      // Drain submitted activations while all children and their routing state are still alive.
+      for (auto& arena : arenas_)
+        arena->wait_for_submitted_tasks();
+    }
+
     using IAsyncScheduler::schedule;
+    using IAsyncScheduler::wait_for;
+
+    /// \brief Let the current child run other work during a notified wait.
+    /// \details Outside a managed activation or batch, no slot needs to be released.
+    ///          Predicate-only waits retain the router's polling behavior.
+    void wait_for(WaitRequest const& request) override
+    {
+      if (auto* child = this->current_child(); child && request.notify_when_ready)
+        child->wait_for(request);
+      else
+        IAsyncScheduler::wait_for(request);
+    }
 
     /// \brief Schedule a coroutine on a specific NUMA node.
     /// \param task Coroutine to dispatch.
@@ -67,7 +108,7 @@ class TbbNumaScheduler final : public IAsyncScheduler {
     {
       for (auto& arena : arenas_)
       {
-        arena.scheduler->pause();
+        arena->pause();
       }
     }
 
@@ -76,7 +117,7 @@ class TbbNumaScheduler final : public IAsyncScheduler {
     {
       for (auto& arena : arenas_)
       {
-        arena.scheduler->resume();
+        arena->resume();
       }
     }
 
@@ -85,7 +126,7 @@ class TbbNumaScheduler final : public IAsyncScheduler {
     {
       for (auto& arena : arenas_)
       {
-        arena.scheduler->run_all();
+        arena->run_all();
       }
     }
 
@@ -109,15 +150,24 @@ class TbbNumaScheduler final : public IAsyncScheduler {
     void schedule_host(BasicTask&& task) override
     {
       TaskRegistry::record_task_scheduled(task.coroutine_handle());
-      int target = task.preferred_numa_node().value_or(this->select_next_numa_node());
+      int const target = this->task_node(task);
       this->schedule_on_node(std::move(task), target);
     }
 
     void execute_batch_impl(LightweightTaskBatch const& batch) override
     {
       CHECK(!arenas_.empty(), "TbbNumaScheduler must retain at least one arena");
-      arenas_[this->index_for_node(this->select_next_numa_node())].scheduler->execute_batch(
-          batch.size(), [&batch](std::size_t index) { batch(index); }, batch.isolation());
+      // Switching arenas while holding a slot can exhaust every arena on the
+      // way back around. Re-entering the same arena reuses the caller's slot.
+      auto* child = this->current_child();
+      if (!child) child = arenas_[this->index_for_node(this->select_next_numa_node())].get();
+      child->execute_batch(
+          batch.size(),
+          [&](std::size_t item) {
+            ScopedChild const scope(active_, child);
+            batch(item);
+          },
+          batch.isolation());
     }
 
     bool accepts_route(TaskRoute route) const noexcept override
@@ -132,20 +182,74 @@ class TbbNumaScheduler final : public IAsyncScheduler {
     /// \brief Reschedule a coroutine, honoring any recorded NUMA preference.
     void reschedule(BasicTask&& task) override
     {
-      if (auto preferred = task.preferred_numa_node())
-      {
-        this->reschedule_on_node(std::move(task), *preferred);
-      }
-      else
-      {
-        this->reschedule_on_node(std::move(task), this->select_next_numa_node());
-      }
+      int const target = this->task_node(task);
+      this->reschedule_on_node(std::move(task), target);
     }
 
-    struct Arena
+    [[nodiscard]] int task_node(BasicTask const& task)
     {
-        int numa_node;
-        std::unique_ptr<TbbScheduler> scheduler;
+      if (auto preferred = task.preferred_numa_node()) return *preferred;
+      // A suspended caller can help run its producer only in the same arena.
+      if (placement_ == NumaTaskPlacement::inherit)
+      {
+        if (auto* child = this->current_child()) return child->numa_node();
+      }
+      return this->select_next_numa_node();
+    }
+
+    class NodeScheduler;
+
+    // A wait can migrate execution, and thread-backed oneTBB can run a
+    // replacement task on a thread that never received an arena entry
+    // callback. Bind each item and activation to its resumable context.
+    using ActiveChild =
+        oneapi::tbb::enumerable_thread_specific<NodeScheduler*, oneapi::tbb::cache_aligned_allocator<NodeScheduler*>,
+                                                oneapi::tbb::ets_suspend_aware>;
+
+    [[nodiscard]] NodeScheduler* current_child()
+    {
+      // Looking up a suspend point would attach an outside caller to oneTBB.
+      if (oneapi::tbb::this_task_arena::current_thread_index() == oneapi::tbb::task_arena::not_initialized)
+        return nullptr;
+      return active_.local();
+    }
+
+    class ScopedChild {
+      public:
+        ScopedChild(ActiveChild& active, NodeScheduler* child)
+            : slot_(active.local()), previous_(std::exchange(slot_, child))
+        {}
+        ~ScopedChild() { slot_ = previous_; }
+
+        ScopedChild(ScopedChild const&) = delete;
+        ScopedChild& operator=(ScopedChild const&) = delete;
+
+      private:
+        NodeScheduler*& slot_;
+        NodeScheduler* previous_;
+    };
+
+    class NodeScheduler final : public TbbScheduler {
+      public:
+        NodeScheduler(oneapi::tbb::task_arena::constraints constraints, ActiveChild& active)
+            : TbbScheduler(constraints), active_(active), numa_node_(constraints.numa_id)
+        {}
+
+        [[nodiscard]] int numa_node() const noexcept { return numa_node_; }
+
+      private:
+        void dispatch_handle(TaskHandle handle) override
+        {
+          detail::enqueue_tbb_task(arena_, tg_,
+                                   [this, handle] {
+                                     ScopedChild const scope(active_, this);
+                                     TbbScheduler::resume_handle(handle);
+                                   },
+                                   {.scheduler = "TbbNumaScheduler"});
+        }
+
+        ActiveChild& active_;
+        int numa_node_;
     };
 
     [[nodiscard]] std::size_t index_for_node(int numa_node) const noexcept
@@ -161,7 +265,7 @@ class TbbNumaScheduler final : public IAsyncScheduler {
     {
       CHECK(!arenas_.empty(), "TbbNumaScheduler must retain at least one arena");
       auto index = next_index_.fetch_add(1, std::memory_order_relaxed) % arenas_.size();
-      return arenas_[index].numa_node;
+      return numa_nodes_[index];
     }
 
     void schedule_on_node(BasicTask&& task, int numa_node)
@@ -169,13 +273,13 @@ class TbbNumaScheduler final : public IAsyncScheduler {
       CHECK(!arenas_.empty(), "TbbNumaScheduler must retain at least one arena");
       auto index = this->index_for_node(numa_node);
       auto& arena = arenas_[index];
-      auto actual_node = arena.numa_node;
+      auto actual_node = arena->numa_node();
       task.set_preferred_numa_node(actual_node);
       {
         std::lock_guard<std::mutex> lock(counts_mutex_);
         ++scheduled_counts_[index];
       }
-      arena.scheduler->schedule_host(std::move(task));
+      arena->schedule_host(std::move(task));
     }
 
     void reschedule_on_node(BasicTask&& task, int numa_node)
@@ -183,17 +287,19 @@ class TbbNumaScheduler final : public IAsyncScheduler {
       CHECK(!arenas_.empty(), "TbbNumaScheduler must retain at least one arena");
       auto index = this->index_for_node(numa_node);
       auto& arena = arenas_[index];
-      auto actual_node = arena.numa_node;
+      auto actual_node = arena->numa_node();
       task.set_preferred_numa_node(actual_node);
       {
         std::lock_guard<std::mutex> lock(counts_mutex_);
         ++scheduled_counts_[index];
       }
-      arena.scheduler->reschedule(std::move(task));
+      arena->reschedule(std::move(task));
     }
 
     std::vector<int> numa_nodes_;
-    std::vector<Arena> arenas_;
+    NumaTaskPlacement placement_;
+    ActiveChild active_{nullptr};
+    std::vector<std::unique_ptr<NodeScheduler>> arenas_;
     std::unordered_map<int, std::size_t> node_to_index_;
     std::vector<std::size_t> scheduled_counts_;
     mutable std::mutex counts_mutex_;
