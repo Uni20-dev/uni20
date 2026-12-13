@@ -3,7 +3,14 @@
 #include "../numerics/precision_cases.hpp"
 #endif
 
+#include <cstring>
 #include <gtest/gtest.h>
+#if UNI20_BACKEND_BLAS
+#include <atomic>
+#include <oneapi/tbb/task_scheduler_observer.h>
+#include <uni20/async/debug_scheduler.hpp>
+#include <uni20/async/tbb_scheduler.hpp>
+#endif
 #include <optional>
 #if UNI20_BACKEND_BLIS
 #include <uni20/backend/blas/threading.hpp>
@@ -58,6 +65,109 @@ TEST(GemmBatchTest, HostCandidatesMatchIndependentGemms)
   check_host_candidates<uni20::cdouble>();
 }
 
+#if UNI20_BACKEND_BLAS
+template <class S = double>
+void check_host_batch_order(batch::Case const& test, detail::blas_backend::GemmBatchCall expected_call)
+{
+  SCOPED_TRACE(test.name);
+  auto const op = test.batch;
+  auto a = batch::values<S>(test.lhs(), op.count, op.lhs_stride, 1);
+  auto b = batch::values<S>(test.rhs(), op.count, op.rhs_stride, 2);
+  auto const c = batch::values<S>(test.output(), op.count, op.output_stride, 3);
+  // Non-dyadic inputs make changes to the accumulation order visible.
+  for (auto& x : a)
+    x /= S(7);
+  for (auto& x : b)
+    x /= S(11);
+  auto expected = c;
+  for (std::size_t i = 0; i < op.count; ++i)
+  {
+    auto lhs = batch::span(std::as_const(a).data(), test.lhs(), i * op.lhs_stride);
+    auto rhs = batch::span(std::as_const(b).data(), test.rhs(), i * op.rhs_stride);
+    auto output = batch::span(expected.data(), test.output(), i * op.output_stride);
+    dispatch_kernel(BlasBackend{}, gemm_op{}, output, S(-2), lhs, rhs, S(test.beta));
+  }
+
+  auto lhs = batch::span(std::as_const(a).data(), test.lhs());
+  auto rhs = batch::span(std::as_const(b).data(), test.rhs());
+  for (int concurrency : {1, 4})
+  {
+    SCOPED_TRACE(concurrency);
+    uni20::async::TbbScheduler scheduler(concurrency);
+    uni20::async::ScopedScheduler installed(&scheduler);
+    auto result = c;
+    auto output = batch::span(result.data(), test.output());
+    auto const plan = blas::detail::prepare_gemm<S>(output, lhs, rhs).plan;
+    ASSERT_TRUE(plan.has_work);
+    auto lowered = op;
+    if (plan.swapped_inputs) std::swap(lowered.lhs_stride, lowered.rhs_stride);
+    auto call = detail::blas_backend::run_prepared_batch(lowered, plan, S(-2), S(test.beta));
+    EXPECT_EQ(call, expected_call);
+    EXPECT_EQ(std::memcmp(result.data(), expected.data(), result.size() * sizeof(S)), 0);
+
+    if (expected_call == detail::blas_backend::GemmBatchCall::scheduled)
+    {
+      auto dispatched = c;
+      auto out = batch::span(dispatched.data(), test.output());
+      dispatch_kernel(BlasBackend{}, op, out, S(-2), lhs, rhs, S(test.beta));
+      EXPECT_EQ(std::memcmp(dispatched.data(), expected.data(), dispatched.size() * sizeof(S)), 0);
+    }
+  }
+}
+
+TEST(GemmBatchTest, ParallelHostBatchMatchesSerialBlasBitwise)
+{
+  using Call = detail::blas_backend::GemmBatchCall;
+  // 8 * 128^3 is the inclusive work threshold. Each HOTRG slice owns
+  // consecutive rows of every output column and shares the right input.
+  batch::Case const hotrg{"HOTRG", {8, 128 * 128, 0, 128}, 128, 128, 128, 8 * 128};
+  check_host_batch_order<float>(hotrg, Call::scheduled);
+  check_host_batch_order<double>(hotrg, Call::scheduled);
+  check_host_batch_order<uni20::cfloat>(hotrg, Call::scheduled);
+  check_host_batch_order<uni20::cdouble>(hotrg, Call::scheduled);
+  check_host_batch_order({"padded row-major", {4, 0, 512 * 64, 128 * 68}, 128, 64, 512, 68, true}, Call::scheduled);
+  check_host_batch_order({"below threshold", {2, 256 * 127, 0, 256}, 256, 256, 127, 512}, Call::loop);
+}
+
+TEST(GemmBatchTest, HostBatchEntersInstalledOneParticipantArena)
+{
+  // Observe the scheduler's own arena. Merely checking the result would
+  // miss a parallel_for in the application thread's implicit arena.
+  struct Observer final : oneapi::tbb::task_scheduler_observer
+  {
+      std::atomic<int> entries{0};
+      void on_scheduler_entry(bool) override { ++entries; }
+      ~Observer() override { this->observe(false); }
+  };
+  uni20::async::TbbScheduler scheduler(1);
+  uni20::async::ScopedScheduler installed(&scheduler);
+  Observer observer;
+  scheduler.execute_batch(1, [&](std::size_t) { observer.observe(true); });
+  observer.entries = 0;
+
+  batch::Case const test{"HOTRG", {8, 128 * 128, 0, 128}, 128, 128, 128, 8 * 128};
+  std::vector<double> const a(8 * 128 * 128, 1), b(128 * 128, 2);
+  std::vector<double> c(a.size());
+  auto lhs = batch::span(a.data(), test.lhs());
+  auto rhs = batch::span(b.data(), test.rhs());
+  auto output = batch::span(c.data(), test.output());
+  dispatch_kernel(BlasBackend{}, test.batch, output, 1.0, lhs, rhs, 0.0);
+
+  EXPECT_EQ(observer.entries.load(), 1);
+  EXPECT_TRUE(std::ranges::all_of(c, [](double x) { return x == 256; }));
+}
+
+TEST(GemmBatchTest, HostLoopKeepsOverlappingSlicesInOrder)
+{
+  using Call = detail::blas_backend::GemmBatchCall;
+  // At this pitch the last slice aliases the first slice one column later.
+  check_host_batch_order({"column overlap", {8, 128 * 128, 0, 128}, 128, 128, 128, 7 * 128}, Call::loop);
+  // Below the parallel threshold these must also bypass grouped CBLAS.
+  check_host_batch_order({"row overlap", {8, 64, 0, 7}, 8, 8, 8, 64}, Call::loop);
+  check_host_batch_order({"same origin", {8, 64, 0, 0}, 8, 8, 8, 8}, Call::loop);
+}
+#endif
+
 #if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
 template <class S> void check_native_provider_calls()
 {
@@ -91,6 +201,9 @@ template <class S> void check_native_provider_calls()
   check(packed, grouped, Call::grouped);
   check(hotrg, Call::loop, Call::strided);
   check(hotrg, grouped, Call::grouped);
+  // A direct grouped request must still decline before allocating pointer
+  // arrays if the last slice overlaps the first slice one column later.
+  check({"column overlap", {8, 64, 0, 8}, 8, 8, 8, 56}, Call::loop, Call::grouped);
   check({"single matrix", {1, 0, 0, 0}, 2, 4, 3, 2}, Call::loop);
 #if UNI20_BACKEND_BLIS
   // One leaf of #262's 32-sector contraction on Fracton: eight interleaved

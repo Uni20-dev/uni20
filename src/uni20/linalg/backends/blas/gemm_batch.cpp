@@ -1,5 +1,8 @@
 #include "gemm_batch.hpp"
 
+#include <uni20/async/debug_scheduler.hpp>
+
+#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
 #if UNI20_BACKEND_MKL
 #include <mkl_cblas.h>
 #elif UNI20_BACKEND_BLIS
@@ -13,9 +16,27 @@
 #include <uni20/backend/blas/threading.hpp>
 #include <utility>
 #include <vector>
+#endif
 
 namespace uni20::linalg::detail::blas_backend
 {
+namespace
+{
+// The lowered output is nonempty and column-major, with ld >= rows.
+// Prove either that whole matrix spans are separate, or that every slice
+// fits side by side within a column (the interleaved HOTRG layout).
+template <class Matrix> bool disjoint_outputs(gemm_batch_op batch, Matrix const& output)
+{
+  auto const rows = static_cast<std::size_t>(output.rows);
+  auto const cols = static_cast<std::size_t>(output.cols);
+  auto const ld = static_cast<std::size_t>(output.leading_dimension);
+  auto const stride = batch.output_stride;
+  if (stride < rows) return false;
+  return cols - 1 <= (stride - rows) / ld || batch.count - 1 <= (ld - rows) / stride;
+}
+} // namespace
+
+#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
 namespace
 {
 // Use the vendor integer type for pointer parameters (two equal-width signed
@@ -155,6 +176,9 @@ GemmBatchCall try_native_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> co
   }
 #endif
 #if UNI20_USE_CBLAS_GEMM_BATCH
+  // Packed strides already prove independence for the strided path.
+  // Only grouped candidates need this check before allocating pointer arrays.
+  if (!disjoint_outputs(batch, c)) return GemmBatchCall::loop;
   // One homogeneous group. Only pointer arrays are allocated. Duplicate read
   // pointers and independent output elements follow the gemm_batch_op contract.
   using Element = std::conditional_t<is_complex_v<S>, void, S>;
@@ -178,6 +202,35 @@ GemmBatchCall try_native_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> co
 #define INSTANTIATE(S)                                                                                                 \
   template GemmBatchCall try_native_batch(gemm_batch_op, blas::detail::GemmPlan<S> const&, S, S,                       \
                                           std::optional<GemmBatchCall>)
+INSTANTIATE(float);
+INSTANTIATE(double);
+INSTANTIATE(cfloat);
+INSTANTIATE(cdouble);
+#undef INSTANTIATE
+#endif
+
+template <class S>
+GemmBatchCall run_large_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta)
+{
+  if (!disjoint_outputs(batch, plan.output))
+  {
+    run_prepared_batch_loop(batch, plan, alpha, beta);
+    return GemmBatchCall::loop;
+  }
+  async::execute_batch(
+      batch.count,
+      [&](std::size_t i) {
+        auto entry = plan;
+        entry.output.data += i * batch.output_stride;
+        entry.lhs.data += i * batch.lhs_stride;
+        entry.rhs.data += i * batch.rhs_stride;
+        blas::detail::execute_gemm(entry, alpha, beta);
+      },
+      async::BatchIsolation::isolated);
+  return GemmBatchCall::scheduled;
+}
+
+#define INSTANTIATE(S) template GemmBatchCall run_large_batch(gemm_batch_op, blas::detail::GemmPlan<S> const&, S, S)
 INSTANTIATE(float);
 INSTANTIATE(double);
 INSTANTIATE(cfloat);

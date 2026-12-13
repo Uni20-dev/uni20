@@ -152,6 +152,16 @@ to one leg with a single isometry, the leading eigenspace of the gram of one suc
 pair taken through `truncated_svd`. A round is a y step then an x step, so after
 `k` rounds one coarse tensor spans `2^k x 2^k` sites.
 
+The CPU path installs a `TbbScheduler` with oneTBB's default concurrency.
+Large [GEMM batches][uniform-gemm-batches]
+can therefore run independent products concurrently. Each product uses a
+single BLAS thread.
+
+<!--!
+[uniform-gemm-batches]: #uniform-gemm-batches
+-->
+[uniform-gemm-batches]: ../../docs/linalg/mdspan_dispatch.md#uniform-gemm-batches
+
 ```bash
 ./build/examples/ising_hotrg_example                 # T = Tc, bond 16, 8 rounds
 ./build/examples/ising_hotrg_example --bond=24 --rounds=8 --temperature=1.2
@@ -538,6 +548,11 @@ keep their Arnoldi states on the site's device, including the twist and
 zero-momentum projection. Each start uses the same seeded uniform stream
 in canonical block order. Norms, inner products and the small projected
 eigenproblem are host observations.
+
+The XY executable installs a `TbbScheduler` with oneTBB's default concurrency.
+`PackedSparseBlockStorage<Leaf>` visits blocks serially. Within a block,
+host kernels can use the scheduler for tiled permutations and large
+GEMM batches. Each BLAS product uses one thread.
 
 ```bash
 ./build/examples/xy_hotrg_example                    # T = 0.893, window 2, bond 9, 4 rounds

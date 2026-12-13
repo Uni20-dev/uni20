@@ -18,6 +18,7 @@ namespace detail::blas_backend
 enum class GemmBatchCall
 {
   loop,
+  scheduled,
   strided,
   grouped
 };
@@ -34,6 +35,9 @@ void run_prepared_batch_loop(gemm_batch_op batch, blas::detail::GemmPlan<S> cons
   });
 }
 
+template <class S>
+GemmBatchCall run_large_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta);
+
 #if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
 // The result identifies a submitted native call. A loop result leaves the output untouched.
 // The benchmark can request a particular call while retaining its layout and provider checks.
@@ -41,6 +45,26 @@ template <class S>
 GemmBatchCall try_native_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta,
                                std::optional<GemmBatchCall> requested = std::nullopt);
 #endif
+
+template <class S>
+GemmBatchCall run_prepared_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta)
+{
+  if (batch.count > 1)
+  {
+    // Keep tiny batches on the ordinary provider path. Estimate work in
+    // floating point to avoid integer overflow, independent of concurrency.
+    constexpr double parallel_threshold = 16 * 1024 * 1024;
+    auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);
+    double const work = static_cast<double>(batch.count) * plan.output.rows * plan.output.cols * k;
+    if (work >= parallel_threshold) return run_large_batch(batch, plan, alpha, beta);
+#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
+    auto const submitted = try_native_batch(batch, plan, alpha, beta);
+    if (submitted != GemmBatchCall::loop) return submitted;
+#endif
+  }
+  run_prepared_batch_loop(batch, plan, alpha, beta);
+  return GemmBatchCall::loop;
+}
 } // namespace detail::blas_backend
 
 // Only immediate host operands promise direct access to the backing batch.
@@ -64,15 +88,11 @@ KernelAttempt try_kernel(BlasBackend, gemm_batch_op batch, C& output, S alpha, A
   auto const& plan = preparation.plan;
   if (!kernel_attempt_succeeded(preparation.attempt) || !plan.has_work) return preparation.attempt;
   if (plan.swapped_inputs) std::swap(batch.lhs_stride, batch.rhs_stride);
-#if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
   if constexpr (uni20::detail::has_builtin_blas_real_backend_v<S> ||
                 uni20::detail::has_builtin_blas_complex_backend_v<S>)
-  {
-    if (detail::blas_backend::try_native_batch(batch, plan, alpha, beta) != detail::blas_backend::GemmBatchCall::loop)
-      return KernelAttempt::success;
-  }
-#endif
-  detail::blas_backend::run_prepared_batch_loop(batch, plan, alpha, beta);
+    detail::blas_backend::run_prepared_batch(batch, plan, alpha, beta);
+  else
+    detail::blas_backend::run_prepared_batch_loop(batch, plan, alpha, beta);
   return KernelAttempt::success;
 }
 } // namespace uni20::linalg

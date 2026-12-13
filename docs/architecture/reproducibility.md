@@ -45,8 +45,10 @@ ready-batch ordering. Device placement, stream overlap and provider algorithms r
 choices. [Async schedulers](../async/schedulers.md)
 
 The contraction planner and host batch crossovers use operand layouts, dimensions, provider
-capabilities and settings. Each batch output is independent. Reordering those outputs leaves
-each product's arithmetic to its GEMM kernel. For supported host operands,
+capabilities and settings. For large independent host BLAS batches, the installed scheduler
+assigns whole products. With no scheduler the caller computes them serially. The work threshold
+and choice of ordinary one-thread GEMM are independent of the scheduler and its concurrency.
+No product's reduction is split across workers. For supported host operands,
 `linalg::PortableGemmBatchBackend{linalg::CpuReferenceBackend{}}` fixes both the batch loop and
 the nested product. [Uniform GEMM batches](../linalg/mdspan_dispatch.md)
 

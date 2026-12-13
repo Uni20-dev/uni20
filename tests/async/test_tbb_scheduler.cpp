@@ -104,7 +104,7 @@ TEST(TbbScheduler, IsolatedBatchCompletesInsideCancelledTaskGroup)
   {
     TbbScheduler scheduler(4, options);
     ScopedScheduler guard(&scheduler);
-    std::array<bool, 64> completed{};
+    std::array<std::atomic<int>, 64> counts{};
     // Start inside the scheduler's arena. The nested synchronous operation
     // still owes the caller every output even if its parent was cancelled.
     scheduler.execute_batch(1, [&](std::size_t) {
@@ -112,11 +112,11 @@ TEST(TbbScheduler, IsolatedBatchCompletesInsideCancelledTaskGroup)
       parent.run_and_wait([&] {
         parent.cancel();
         EXPECT_TRUE(oneapi::tbb::is_current_task_group_canceling());
-        execute_batch(completed.size(), [&](std::size_t i) { completed[i] = true; }, BatchIsolation::isolated);
+        execute_batch(counts.size(), [&](std::size_t i) { ++counts[i]; }, BatchIsolation::isolated);
       });
     });
-    for (bool done : completed)
-      EXPECT_TRUE(done);
+    for (auto const& count : counts)
+      EXPECT_EQ(count.load(), 1);
   }
 }
 

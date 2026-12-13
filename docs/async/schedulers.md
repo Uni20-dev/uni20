@@ -118,6 +118,8 @@ also accepts these task types in `schedule(task, numa_node)`.
 Finish or cancel the test's work before destroying its scheduler. An external
 wakeup can still resume a suspended task. See [Lifetime and Quiescence](scheduler_migration.md#lifetime-and-quiescence).
 
+<a id="lightweight-task-batches"></a>
+
 ## Lightweight Task Batches
 
 `IAsyncScheduler::execute_batch(count, callable)` executes a synchronous batch
@@ -176,9 +178,12 @@ Block-level batches should normally call immediate dense operations directly.
 
 When all inputs are ready, a numerical kernel can pass
 `BatchIsolation::isolated` as the third argument to `execute_batch`. The TBB
-scheduler isolates the nested parallel work in the current arena so that a
-waiting worker cannot enter an unrelated coroutine that needs a lease the
-kernel still holds. Every item in an isolated batch must be able to finish
+scheduler isolates the nested parallel work in its arena so that a waiting
+worker cannot enter an unrelated coroutine that needs a lease the kernel
+still holds. Entering the scheduler's arena also keeps cancellation of an
+enclosing oneTBB task from skipping batch items. An exception from a batch
+item can still cancel the rest of that batch. Every item in an isolated
+batch must be able to finish
 without waiting for work outside the batch. The default, `BatchIsolation::none`,
 allows batches that schedule other work and wait for it.
 
