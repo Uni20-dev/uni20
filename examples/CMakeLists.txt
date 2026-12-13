@@ -204,6 +204,11 @@ if(UNI20_BUILD_CLI)
   endif()
   find_program(UNI20_TEST_PYTHON NAMES python3)
   if(UNI20_TEST_PYTHON)
+    if(TARGET uni20_backend_cutensor AND TARGET uni20_backend_cublas AND TARGET uni20_backend_cusolver)
+      add_test(NAME XyHotrgCudaFlow COMMAND "${UNI20_TEST_PYTHON}"
+        "${PROJECT_SOURCE_DIR}/tests/models/check_xy_hotrg_cuda.py" "$<TARGET_FILE:xy_hotrg_example>")
+      set_tests_properties(XyHotrgCudaFlow PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
     add_test(NAME XyHotrgOutput COMMAND "${UNI20_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/tests/models/check_xy_hotrg_output.py" "$<TARGET_FILE:xy_hotrg_example>"
       $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT128}>:--fp128>)
