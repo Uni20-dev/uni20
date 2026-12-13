@@ -54,22 +54,24 @@ auto transfer_packed_blocks(Source const& source, Context&... context) -> Result
 /// \brief Copy a packed host BlockTensor into the given CUDA resource domain.
 /// \details The owning result preserves ordered spaces, stored keys, completeness
 ///          and block execution policy. Its blocks are packed without padding.
-template <class T, class C, class D, template <class, std::size_t> class Policy, std::size_t Alignment>
-  requires detail::TransferableBlockPolicy<Policy> && std::is_trivially_copyable_v<T>
-[[nodiscard]] auto to_device(BlockTensor<T, C, D, Policy<HostStorage, Alignment>> const& input,
+template <class T, class C, class D, template <class, std::size_t> class Policy, std::size_t Alignment, class Category>
+  requires detail::TransferableBlockPolicy<Policy> && std::is_trivially_copyable_v<T> &&
+           BosonicAbelianBlockTensor<BlockTensor<T, C, D, Policy<HostStorage, Alignment>, Category>>
+[[nodiscard]] auto to_device(BlockTensor<T, C, D, Policy<HostStorage, Alignment>, Category> const& input,
                              cuda::DeviceResources& resources)
 {
-  return detail::transfer_packed_blocks<BlockTensor<T, C, D, Policy<CudaStorage, 1>>>(input, resources);
+  return detail::transfer_packed_blocks<BlockTensor<T, C, D, Policy<CudaStorage, 1>, Category>>(input, resources);
 }
 
 /// \brief Copy a packed CUDA BlockTensor to an owning, unpadded host tensor.
 /// \details Each block waits for prior device writes and is readable on return.
 ///          Missing sparse blocks remain absent, including in an empty tensor.
-template <class T, class C, class D, template <class, std::size_t> class Policy, std::size_t Alignment>
-  requires detail::TransferableBlockPolicy<Policy> && std::is_trivially_copyable_v<T>
-[[nodiscard]] auto to_host(BlockTensor<T, C, D, Policy<CudaStorage, Alignment>> const& input)
+template <class T, class C, class D, template <class, std::size_t> class Policy, std::size_t Alignment, class Category>
+  requires detail::TransferableBlockPolicy<Policy> && std::is_trivially_copyable_v<T> &&
+           BosonicAbelianBlockTensor<BlockTensor<T, C, D, Policy<CudaStorage, Alignment>, Category>>
+[[nodiscard]] auto to_host(BlockTensor<T, C, D, Policy<CudaStorage, Alignment>, Category> const& input)
 {
-  return detail::transfer_packed_blocks<BlockTensor<T, C, D, Policy<HostStorage, 1>>>(input);
+  return detail::transfer_packed_blocks<BlockTensor<T, C, D, Policy<HostStorage, 1>, Category>>(input);
 }
 } // namespace uni20
 #endif

@@ -130,7 +130,8 @@ template <detail::WritableRabcTensor Output, RabcPlan Plan, detail::ReadableRabc
 /// \param b Input center block family.
 /// \param c Right environment block family, stored before transposition.
 template <linalg::KernelBackendSelector BackendSelector, MutableBlockTensorView Output, RabcPlan Plan,
-          BlockTensorView A, BlockTensorView B, BlockTensorView C>
+          BosonicAbelianBlockTensor A, BosonicAbelianBlockTensor B, BosonicAbelianBlockTensor C>
+  requires BosonicAbelianBlockTensor<Output>
 void rabc_contract(BackendSelector&& selector, Output& output, Plan const& plan, A const& a, B const& b, C const& c)
 {
   if (detail::is_obvious_rabc_alias(output, b))
@@ -144,7 +145,9 @@ void rabc_contract(BackendSelector&& selector, Output& output, Plan const& plan,
 ///          backend through the fixed block-tensor views.
 /// \pre The plan's coordinate keys were constructed for the symmetry, domain,
 ///      and codomain semantics of the supplied operand families.
-template <MutableBlockTensorView Output, RabcPlan Plan, BlockTensorView A, BlockTensorView B, BlockTensorView C>
+template <MutableBlockTensorView Output, RabcPlan Plan, BosonicAbelianBlockTensor A, BosonicAbelianBlockTensor B,
+          BosonicAbelianBlockTensor C>
+  requires BosonicAbelianBlockTensor<Output>
 void rabc_contract(Output& output, Plan const& plan, A const& a, B const& b, C const& c)
 {
   auto selector = linalg::select_backend(rabc_contract_op{}, output);

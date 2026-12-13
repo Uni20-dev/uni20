@@ -24,6 +24,9 @@ template <class Tensor> using block_tensor_type_t = std::remove_cvref_t<Tensor>;
 /// \brief Scalar value type exposed by a BlockTensor-level object.
 template <class Tensor> using block_tensor_value_t = typename block_tensor_type_t<Tensor>::value_type;
 
+/// \brief Compile-time category inherited by views and results.
+template <class Tensor> using block_tensor_category_t = typename block_tensor_type_t<Tensor>::category_type;
+
 /// \brief Logical block-key type exposed by a BlockTensor-level object.
 template <class Tensor> using block_tensor_key_t = typename block_tensor_type_t<Tensor>::key_type;
 
@@ -55,6 +58,7 @@ concept BlockTensorView = requires(block_tensor_type_t<Tensor> const& tensor, st
   typename block_tensor_type_t<Tensor>::key_type;
   typename block_tensor_type_t<Tensor>::domain_type;
   typename block_tensor_type_t<Tensor>::codomain_type;
+  typename block_tensor_type_t<Tensor>::category_type;
   typename block_tensor_type_t<Tensor>::storage_policy;
   typename block_tensor_type_t<Tensor>::backend_selector_type;
   { tensor.symmetry() } -> std::same_as<symmetry::Symmetry>;
@@ -67,6 +71,12 @@ concept BlockTensorView = requires(block_tensor_type_t<Tensor> const& tensor, st
   { tensor.stored_keys() } -> std::same_as<std::span<block_tensor_key_t<Tensor> const>>;
   { tensor.block_by_ordinal(ordinal) } -> TensorView;
 };
+
+/// \brief Current block operations require unique fusion and bosonic braiding.
+/// \details Requiring this single tag on each operand also enforces equal categories.
+template <class Tensor>
+concept BosonicAbelianBlockTensor =
+    BlockTensorView<Tensor> && std::same_as<block_tensor_category_t<Tensor>, symmetry::BosonicAbelian>;
 
 /// \brief BlockTensorView whose stored dense blocks support eventual mutation.
 template <class Tensor>

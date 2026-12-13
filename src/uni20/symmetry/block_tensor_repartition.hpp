@@ -105,7 +105,7 @@ auto make_cut_domain(Tensor const& tensor, std::index_sequence<I...>)
 }
 
 template <class Tensor, std::size_t NewCodomainSize>
-concept CutSource = BlockTensorView<Tensor> && (NewCodomainSize <= block_tensor_type_t<Tensor>::order());
+concept CutSource = BosonicAbelianBlockTensor<Tensor> && (NewCodomainSize <= block_tensor_type_t<Tensor>::order());
 
 template <class SourceTensor, std::size_t NewCodomainSize, std::ptrdiff_t Start>
   requires CutSource<SourceTensor, NewCodomainSize>
@@ -143,8 +143,9 @@ auto make_cut_view(Tensor& tensor) -> typename CutViewTraits<Tensor, NewCodomain
 
 template <class Tensor, MorphismSide Side, std::size_t Count>
 concept RepartitionSourceHasLegs =
-    BlockTensorView<Tensor> && ((Side == MorphismSide::Codomain && Count <= block_tensor_codomain_t<Tensor>::size()) ||
-                                (Side == MorphismSide::Domain && Count <= block_tensor_domain_t<Tensor>::size()));
+    BosonicAbelianBlockTensor<Tensor> &&
+    ((Side == MorphismSide::Codomain && Count <= block_tensor_codomain_t<Tensor>::size()) ||
+     (Side == MorphismSide::Domain && Count <= block_tensor_domain_t<Tensor>::size()));
 
 // Bending Count legs from Side around End, one after another, is one cut. Legs that leave the
 // codomain around the left end advance the start of the codomain along the cyclic word, and legs
@@ -273,7 +274,7 @@ auto repartition(Tensor&&) = delete;
 ///          lists, which is a general move of the cut. The lifetime rules follow `repartition`.
 /// \param tensor Source tensor whose lifetime must cover the returned view.
 /// \return Zero-copy transposed BlockTensor view.
-template <BlockTensorView Tensor> auto transpose(Tensor& tensor)
+template <BosonicAbelianBlockTensor Tensor> auto transpose(Tensor& tensor)
 {
   return detail::make_cut_view<block_tensor_domain_t<Tensor>::size(),
                                static_cast<std::ptrdiff_t>(block_tensor_codomain_t<Tensor>::size())>(tensor);
@@ -281,14 +282,14 @@ template <BlockTensorView Tensor> auto transpose(Tensor& tensor)
 
 /// \brief Transpose a temporary borrowed BlockTensor view.
 template <BorrowedBlockTensorView Tensor>
-  requires(!std::is_lvalue_reference_v<Tensor &&>)
+  requires BosonicAbelianBlockTensor<Tensor> && (!std::is_lvalue_reference_v<Tensor &&>)
 auto transpose(Tensor&& tensor)
 {
   return detail::make_cut_view<block_tensor_domain_t<Tensor>::size(),
                                static_cast<std::ptrdiff_t>(block_tensor_codomain_t<Tensor>::size())>(tensor);
 }
 
-template <BlockTensorView Tensor>
+template <BosonicAbelianBlockTensor Tensor>
   requires(!std::is_lvalue_reference_v<Tensor &&> && !BorrowedBlockTensorView<Tensor>)
 auto transpose(Tensor&&) = delete;
 

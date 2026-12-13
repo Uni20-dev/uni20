@@ -36,7 +36,7 @@ namespace detail
 
 template <class LeftTensor, class RightTensor>
 concept PairwiseContractionSources =
-    BlockTensorView<LeftTensor> && BlockTensorView<RightTensor> &&
+    BosonicAbelianBlockTensor<LeftTensor> && BosonicAbelianBlockTensor<RightTensor> &&
     requires(block_tensor_value_t<LeftTensor> lhs, block_tensor_value_t<RightTensor> rhs) { lhs* rhs; } &&
     Scalar<std::remove_cvref_t<decltype(std::declval<block_tensor_value_t<LeftTensor>>() *
                                         std::declval<block_tensor_value_t<RightTensor>>())>>;
@@ -396,7 +396,8 @@ concept AsyncMatrixContractionOutput =
 
 template <class OutputTensor, class LeftTensor, class RightTensor, std::size_t ContractedCount = 1>
 concept CompatibleFixedPairwiseContractionOutput =
-    PairwiseContractionSources<LeftTensor, RightTensor> && MutableBlockTensorView<OutputTensor> &&
+    PairwiseContractionSources<LeftTensor, RightTensor> && BosonicAbelianBlockTensor<OutputTensor> &&
+    MutableBlockTensorView<OutputTensor> &&
     std::same_as<typename std::remove_cvref_t<OutputTensor>::value_type,
                  pairwise_contraction_value_t<LeftTensor, RightTensor>> &&
     std::same_as<typename std::remove_cvref_t<OutputTensor>::key_type,
@@ -610,8 +611,8 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
   auto result_keys = detail::pairwise_contraction_result_keys<traits>(worklist);
   auto result_codomain = detail::make_pairwise_contraction_codomain<ContractedCount>(left, right);
   auto result_domain = detail::make_pairwise_contraction_domain<ContractedCount>(left, right);
-  using result_type =
-      BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type, selected_output_storage>;
+  using result_type = BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type,
+                                  selected_output_storage, block_tensor_category_t<LeftTensor>>;
   auto result = detail::make_pairwise_contraction_result<result_type>(left, left.symmetry(), std::move(result_codomain),
                                                                       std::move(result_domain), std::move(result_keys));
   detail::declare_block_output_precision(result, p);
@@ -754,8 +755,8 @@ auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Pr
 
   auto result_codomain = detail::make_pairwise_contraction_codomain(left, right);
   auto result_domain = detail::make_pairwise_contraction_domain(left, right);
-  using result_type =
-      BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type, selected_output_storage>;
+  using result_type = BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type,
+                                  selected_output_storage, block_tensor_category_t<LeftTensor>>;
   result_type result(uninitialized, left.symmetry(), std::move(result_codomain), std::move(result_domain),
                      std::move(result_keys));
   detail::declare_block_output_precision(result, p);
@@ -882,7 +883,7 @@ namespace detail
 // bosonic Abelian symmetries; other fusion styles take the coefficients of the pairing directly.
 template <class LeftTensor, class RightTensor, std::size_t Count>
 concept OtherHandContractionShapes =
-    BlockTensorView<LeftTensor> && BlockTensorView<RightTensor> &&
+    BosonicAbelianBlockTensor<LeftTensor> && BosonicAbelianBlockTensor<RightTensor> &&
     (Count <= block_tensor_domain_t<LeftTensor>::size()) && (Count <= block_tensor_codomain_t<RightTensor>::size());
 
 template <std::size_t Count, class LeftTensor, class RightTensor>
@@ -986,7 +987,7 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
       detail::selected_pairwise_storage_t<OutputStorage, detail::default_pairwise_storage_t<LeftTensor>>;
   using value_type = detail::pairwise_contraction_value_t<LeftTensor, RightTensor>;
   using result_type = BlockTensor<value_type, typename other_hand::codomain_type, typename other_hand::domain_type,
-                                  selected_output_storage>;
+                                  selected_output_storage, block_tensor_category_t<LeftTensor>>;
   using result_cut_traits =
       detail::CutViewTraits<result_type, other_hand::result_cut_codomain_size, other_hand::result_cut_start>;
   using pairing_traits = detail::PairwiseContractionTraits<typename other_hand::left_view_type,

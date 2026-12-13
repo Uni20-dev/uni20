@@ -88,17 +88,17 @@ using split_codomain_space_t = typename block_tensor_codomain_t<Tensor>::templat
 
 template <class Tensor>
 concept TwoSiteSvdCenter =
-    BlockTensorView<Tensor> && (block_tensor_codomain_t<Tensor>::size() == 3) &&
+    BosonicAbelianBlockTensor<Tensor> && (block_tensor_codomain_t<Tensor>::size() == 3) &&
     (block_tensor_domain_t<Tensor>::size() == 1) && (block_tensor_type_t<Tensor>::key_coordinate_count() == 4) &&
     (block_tensor_type_t<Tensor>::dense_block_order() == 2) && SplitBondSpace<split_codomain_space_t<Tensor, 0>> &&
     SplitPhysicalSpace<split_codomain_space_t<Tensor, 1>> && SplitPhysicalSpace<split_codomain_space_t<Tensor, 2>> &&
     SplitBondSpace<split_domain_space_t<Tensor, 0>>;
 
-template <SparseBlockStorage OutputStorage, BlockTensorView Source>
+template <SparseBlockStorage OutputStorage, BosonicAbelianBlockTensor Source>
 auto materialize_block_tensor_copy(Source const& source)
 {
   using output_type = BlockTensor<block_tensor_value_t<Source>, block_tensor_codomain_t<Source>,
-                                  block_tensor_domain_t<Source>, OutputStorage>;
+                                  block_tensor_domain_t<Source>, OutputStorage, block_tensor_category_t<Source>>;
   using key_type = typename output_type::key_type;
   std::vector<key_type> keys(source.stored_keys().begin(), source.stored_keys().end());
   auto result = [&] {
@@ -168,7 +168,8 @@ template <detail::TwoSiteSvdCenter Center>
 /// \return Two canonical owning MPS sites, the diagonal selected spectrum, and
 ///         exact truncation statistics.
 /// \throws std::invalid_argument If the selection is empty or the sweep direction is invalid.
-template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>, class Decomposition>
+template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>,
+          uni20::detail::BosonicAbelianSvd Decomposition>
   requires detail::MpsSiteStorage<OutputStorage, typename Decomposition::scalar_type>
 [[nodiscard]] auto materialize_two_site_mps_split(Decomposition const& decomposition,
                                                   BlockSvdSelection<typename Decomposition::real_type> const& selection,
@@ -208,7 +209,8 @@ template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>, class
 /// \param direction Sweep direction controlling singular-value absorption.
 /// \param options Selected internal-bond label.
 /// \return Installed bond spectrum and truncation statistics.
-template <typename Scalar, Space Bond, Space Physical, BlockTensorStorage SiteStorage, class Decomposition>
+template <typename Scalar, Space Bond, Space Physical, BlockTensorStorage SiteStorage,
+          uni20::detail::BosonicAbelianSvd Decomposition>
   requires std::same_as<Bond, BlockSpace> && detail::MpsSiteStorage<SiteStorage, Scalar>
 [[nodiscard]] auto replace_two_site_from_svd(FiniteMps<Scalar, Bond, Physical, SiteStorage>& mps,
                                              std::size_t first_index, Decomposition const& decomposition,

@@ -18,7 +18,7 @@ namespace detail
 {
 template <class Tensor>
 concept BorrowableBlockTensor =
-    BlockTensorView<Tensor> && (std::is_lvalue_reference_v<Tensor> || BorrowedBlockTensorView<Tensor>);
+    BosonicAbelianBlockTensor<Tensor> && (std::is_lvalue_reference_v<Tensor> || BorrowedBlockTensorView<Tensor>);
 
 template <class Tensor> consteval auto adjoint_factor_permutation()
 {
