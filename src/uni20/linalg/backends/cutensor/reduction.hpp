@@ -4,6 +4,9 @@
 #include <uni20/linalg/backends/cuda/transform.hpp>
 #include <uni20/linalg/backends/cutensor/layout.hpp>
 
+#include <algorithm>
+#include <array>
+#include <optional>
 #include <utility>
 
 namespace uni20::linalg
@@ -30,7 +33,8 @@ template <class S> struct SumSubmission
     cuda::CudaBufferView<S const> input;
     cutensor::Plan plan{};
     std::optional<cuda_reference::LoweredElementwiseFillPlan> zero_fill{};
-    [[nodiscard]] bool has_work() const { return plan.plan || zero_fill; }
+    std::optional<cuda_reference::CopyPlan<S>> singleton_copy{};
+    [[nodiscard]] bool has_work() const { return plan.plan || zero_fill || (singleton_copy && singleton_copy->has_work); }
 };
 
 // cuTENSOR multiplies by alpha. Even (1, 0) mixes an infinite or NaN
@@ -87,6 +91,31 @@ KernelAttempt prepare(SumSubmission<S>& job, sum_reduction_op<N, K> const& op, O
     if (src < dst + output_span && dst < src + static_cast<std::size_t>(input.mapping().required_span_size()))
       return KernelAttempt::unsupported_instance;
   }
+  if constexpr (K < N)
+  {
+    // A one-term partial sum only drops singleton axes. Copy the surviving
+    // view on device to avoid a misaligned vector read in the cuTENSOR
+    // permutation kernel observed with cuTENSOR 2.2 and 2.8 (#425).
+    if (std::ranges::all_of(op.axes.reduced, [&](auto axis) { return input.extent(axis) == 1; }))
+    {
+      // The output index type may be too narrow for the input strides or span.
+      using Extents = dextents<typename In::index_type, N - K>;
+      using Source = mdspec<typename In::element_type, Extents, layout_stride, typename In::accessor_type,
+                            typename In::data_descriptor_type>;
+      std::array<typename In::index_type, N - K> shape{}, strides{};
+      for (std::size_t i = 0; i < shape.size(); ++i)
+      {
+        auto const axis = op.axes.surviving[i];
+        shape[i] = input.extent(axis);
+        strides[i] = a.strides[axis];
+      }
+      Source source{input.data_descriptor(), layout_stride::mapping<Extents>{Extents{shape}, strides},
+                    input.accessor()};
+      job.singleton_copy.emplace(cuda_reference::prepare_copy(output, source));
+      return job.singleton_copy->attempt;
+    }
+  }
+  if (!has_vector_alignment(a, d)) return KernelAttempt::unsupported_alignment;
   if constexpr (Complex<S>)
     job.plan = cutensor::prepare(resources, cutensor::data_type<make_real_t<S>>(), component_layout(a).layout(),
                                  component_layout(d).layout());
@@ -97,6 +126,11 @@ KernelAttempt prepare(SumSubmission<S>& job, sum_reduction_op<N, K> const& op, O
 
 template <class S> void submit(SumSubmission<S> const& job, cuda::Stream const& stream)
 {
+  if (job.singleton_copy)
+  {
+    cuda_reference::enqueue_device_copy(*job.singleton_copy, stream);
+    return;
+  }
   cuda::ScopedDevice guard(stream.device());
   auto& buffer = job.output.buffer();
   auto out = buffer.write_synchronized_with(stream);

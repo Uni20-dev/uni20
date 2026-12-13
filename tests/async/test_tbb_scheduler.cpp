@@ -20,6 +20,7 @@
 #include <iterator>
 #include <latch>
 #include <oneapi/tbb/global_control.h>
+#include <oneapi/tbb/task_group.h>
 #include <semaphore>
 #include <stdexcept>
 #include <string>
@@ -96,21 +97,21 @@ TEST(TbbScheduler, LightweightBatchExecutesEveryIndexExactlyOnce)
   }
 }
 
-TEST(TbbScheduler, IsolatedBatchCompletesInsideCancelledParent)
+TEST(TbbScheduler, IsolatedBatchCompletesInsideCancelledTaskGroup)
 {
   for (auto options : {TbbSchedulerBatchOptions{}, TbbSchedulerBatchOptions{.maximum_concurrency = 2}})
   {
-    TbbScheduler scheduler{4, options};
-    std::array<std::atomic<int>, 8> counts{};
-    // Cancel a parent task inside the same arena before submitting the batch.
-    // The isolated call must still compute every output on successful return.
+    TbbScheduler scheduler(4, options);
+    ScopedScheduler guard(&scheduler);
+    std::array<std::atomic<int>, 64> counts{};
+    // Start inside the scheduler's arena. The nested synchronous operation
+    // still owes the caller every output even if its parent was cancelled.
     scheduler.execute_batch(1, [&](std::size_t) {
       oneapi::tbb::task_group parent;
       parent.run_and_wait([&] {
         parent.cancel();
         EXPECT_TRUE(oneapi::tbb::is_current_task_group_canceling());
-        scheduler.execute_batch(
-            counts.size(), [&](std::size_t i) { ++counts[i]; }, BatchIsolation::isolated);
+        execute_batch(counts.size(), [&](std::size_t i) { ++counts[i]; }, BatchIsolation::isolated);
       });
     });
     for (auto const& count : counts)

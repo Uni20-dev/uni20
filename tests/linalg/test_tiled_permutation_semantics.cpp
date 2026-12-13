@@ -1,12 +1,15 @@
 #include <uni20/async/debug_scheduler.hpp>
+#include <uni20/mdspan/layout_signed_stride.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/transform.hpp>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <memory_resource>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -21,15 +24,33 @@ template <class T> using VectorSpan = mdspan<T, dextents<index_type, 1>>;
 class BatchCounter : public async::DebugScheduler {
   public:
     std::size_t submissions = 0;
+    std::size_t items = 0;
 
   private:
     void execute_batch_impl(async::LightweightTaskBatch const& batch) override
     {
       ++submissions;
+      items += batch.size();
       for (std::size_t i = 0; i < batch.size(); ++i)
         batch(i);
     }
 };
+
+TEST(TiledPermutation, CopyThresholdUsesPayloadBytesAndHonorsInstalledScheduler)
+{
+  constexpr index_type limit = tiled_detail::parallel_copy_threshold / sizeof(double);
+  std::vector<double> source(limit, 1.), output(limit);
+  BatchCounter scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  for (auto count : {limit - 1, limit})
+  {
+    VectorSpan<double const> src(source.data(), count);
+    VectorSpan<double> dst(output.data(), count);
+    copy(CpuTilingBackend{}, dst, src);
+    EXPECT_EQ(scheduler.submissions, count == limit ? 1U : 0U);
+  }
+  EXPECT_EQ(source, output);
+}
 
 TEST(TiledPermutation, CopyAssignsOverlappingEmptyMember)
 {
@@ -45,6 +66,45 @@ TEST(TiledPermutation, CopyAssignsOverlappingEmptyMember)
   mdspan<Tag, dextents<index_type, 0>> dst(&output.tag);
   copy(CpuTilingBackend{}, dst, src);
   EXPECT_EQ(output.marker, 34);
+}
+
+void check_transpose_tiles(index_type magnitude, std::size_t expected_items, index_type planes = 1)
+{
+  using Shape = dextents<index_type, 3>;
+  Shape const shape(48, 1024 / planes, planes);
+  for (index_type stride : {magnitude, -magnitude})
+  {
+    SCOPED_TRACE(stride);
+    layout_signed_stride::mapping<Shape> const mapping(shape, std::array<index_type, 3>{stride, 1, 48 * magnitude});
+    std::vector<double> source(mapping.required_span_size()), output(48 * 1024);
+    std::iota(source.begin(), source.end(), 1.);
+    mdspan<double const, Shape, layout_signed_stride> input(source.data(), mapping);
+    mdspan<double, Shape, layout_left> dst(output.data(), shape);
+    BatchCounter scheduler;
+    async::ScopedScheduler scope(&scheduler);
+    copy(CpuTilingBackend{}, dst, input);
+
+    // 192 square 16x16 tiles in groups of 16, or 32 whole 48x32 tiles in pairs.
+    EXPECT_EQ(scheduler.items, expected_items);
+    for (index_type k = 0; k < planes; ++k)
+      for (index_type j = 0; j < 1024 / planes; ++j)
+        for (index_type i = 0; i < 48; ++i)
+          ASSERT_EQ((dst[i, j, k]), (input[i, j, k]));
+  }
+}
+
+TEST(TiledPermutation, PowerOfTwoSourceStrideUsesSquareTiles)
+{
+  check_transpose_tiles(256, 12, 4); // 2 KiB is a power of two below one page.
+  check_transpose_tiles(1024, 12);
+  check_transpose_tiles(1032, 16);
+}
+
+TEST(TiledPermutation, FourKiBMultipleSourceStrideUsesSquareTiles)
+{
+  check_transpose_tiles(1536, 12);
+  check_transpose_tiles(1544, 16);
+  check_transpose_tiles(2304, 16); // HOTRG D=48 has an 18 KiB stride.
 }
 
 TEST(TiledPermutation, FloatingUnitRoundsIntegerInput)

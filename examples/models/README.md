@@ -526,9 +526,23 @@ row of the lattice is an MPO. Its codomain-first block order is
 bonds carry whatever charges the cut keeps. Build the executable with
 `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
 
-The executable installs a `TbbScheduler` with oneTBB's default concurrency.
-The engine's `PackedSparseBlockStorage<>` visits blocks serially. Within a
-block, host kernels can use the scheduler for tiled permutations and large
+The XY engine's `site_tensor<R, Leaf>` and ring states use packed sparse
+blocks. The default leaf is `HostStorage`. The Fourier vertex starts on the
+host. In a CUDA build, `uni20::to_device(vertex.tensor, resources)` gives
+the Gram and isometry update a CUDA site. Their intermediate tensors and
+ring states inherit the site's allocation context.
+
+The torus trace closes the horizontal and then the vertical legs. Only
+the final scalar is read back. The one-site spectrum explicitly transfers
+the horizontally traced strip to host LAPACK. Two- and three-site rings
+keep their Arnoldi states on the site's device, including the twist and
+zero-momentum projection. Each start uses the same seeded uniform stream
+in canonical block order. Norms, inner products and the small projected
+eigenproblem are host observations.
+
+The XY executable installs a `TbbScheduler` with oneTBB's default concurrency.
+`PackedSparseBlockStorage<Leaf>` visits blocks serially. Within a block,
+host kernels can use the scheduler for tiled permutations and large
 GEMM batches. Each BLAS product uses one thread.
 
 ```bash

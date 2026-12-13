@@ -966,8 +966,7 @@ the CPU reference loop. The crossover covers a short common run in at most
 most 524288 elements) for native float and double, real or complex, at rank
 three and above. These bounds come from TTGT packing measurements. An explicit
 `CpuTilingBackend{}` always requests the tiled kernel. Short contiguous runs
-in that kernel share one outer-coordinate decode per scheduler batch.
-
+in that kernel share one outer-coordinate decode per batch.
 
 Host storage tries `CpuTilingBackend` after the vendor providers and before
 `CpuReferenceBackend`. It accepts same-type copies, scaled assignments, scaled
@@ -986,12 +985,27 @@ multiply-add. It chooses the fastest output axis. When all inputs share it,
 the executor processes linear runs. Otherwise it tiles that axis against the
 fastest axis of the widest mismatched input. Equal element widths select the
 first mismatched input. Each remaining operand keeps its own strides.
-Outer axes retain decreasing destination-stride order. After all host leases
-are ready, large native scalar copies and native arithmetic may run as
-isolated batches on an installed scheduler. For weighted operations, the
-factor must also be a native arithmetic type. Class assignment and operations
-on user-defined elements or factors run on the calling thread. This preserves
-allocator confinement and thread-local settings such as the MPFR exponent range.
+Outer axes retain decreasing destination-stride order.
+
+For bytewise copies, `parallel_copy_threshold` is 256 KiB of logical payload
+(element count times element size, counted once, excluding view padding).
+Smaller copies run on the calling thread. At the threshold, the executor has
+about eight batches of tiles or short runs, each targeting 64 KiB of reads
+plus writes. Once the host leases are ready, the kernel submits these
+batches through `async::execute_batch` with `BatchIsolation::isolated`.
+
+Copy parallelism comes from the [installed scheduler](../async/schedulers.md#lightweight-task-batches).
+A `TbbScheduler(n)` uses its oneTBB arena with at most `n` participants and
+respects any tighter batch limit. A `DebugScheduler` runs serially. With no
+scheduler installed the caller runs every batch, even inside a oneTBB arena.
+The copy joins before releasing the leases. Each batch writes distinct output
+elements, so changing the thread count preserves every bit.
+
+Native arithmetic can use isolated batches on an installed scheduler. For
+weighted operations, the factor must also be a native arithmetic type.
+Class assignment and operations on user-defined elements or factors run on
+the calling thread. This preserves allocator confinement and thread-local
+settings such as the MPFR exponent range.
 
 The copy operation preserves the representation of scalar types and of complex
 float and double, including signaling NaNs and signed zero. Other class types
