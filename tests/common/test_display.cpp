@@ -5,8 +5,13 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <unistd.h>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -83,6 +88,37 @@ TEST(DisplaySink, RedirectedMessagesAndTablesWrapOnlyAtAnExplicitWidth)
   EXPECT_NE(unbounded.find(value + "tail"), std::string::npos);
   columns.set("40");
   EXPECT_EQ(capture().find(value), std::string::npos);
+}
+
+TEST(DisplaySinkDeathTest, InstalledSinkIsReleasedAtExit)
+{
+  // The forked child must see the parent's file name; a re-executed child would choose another.
+  GTEST_FLAG_SET(death_test_style, "fast");
+  // A sink that owns a buffered file must be released at exit, so that its output is flushed.
+  // A directory of its own keeps concurrent runs of this test apart.
+  std::string pattern = (std::filesystem::temp_directory_path() / "uni20-display-sink-XXXXXX").string();
+  ASSERT_NE(mkdtemp(pattern.data()), nullptr);
+  std::filesystem::path const directory = pattern;
+  auto const path = directory / "transcript.txt";
+  EXPECT_EXIT(
+      {
+        // The sink owns the only reference: std::exit does not unwind this block.
+        display::set_sink([file = std::make_shared<std::ofstream>(path)](display::event const& event) {
+          if (auto const* text = std::get_if<presentation::styled_text>(&event.content))
+            *file << presentation::render_plain(*text) << '\n'; // buffered, never flushed here
+        });
+        display::info("written before exit");
+        std::exit(0);
+      },
+      ::testing::ExitedWithCode(0), "");
+  std::string line;
+  {
+    std::ifstream written(path);
+    std::getline(written, line);
+  } // closed before the directory is removed: NFS keeps an unlinked open file as a .nfs entry
+  EXPECT_NE(line.find("written before exit"), std::string::npos);
+  std::error_code error;
+  std::filesystem::remove_all(directory, error);
 }
 
 TEST(DisplaySink, StatusHelpersEmitSemanticStyledText)
