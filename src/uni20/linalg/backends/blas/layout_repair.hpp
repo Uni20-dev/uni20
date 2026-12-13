@@ -98,7 +98,8 @@ template <class C, class S, class A, class B>
 
   auto [output_role, lhs_role, rhs_role] = gemm_repair_operands(c, a, b, beta);
   if (!output_role.staged() && !lhs_role.staged() && !rhs_role.staged()) return KernelAttempt::unsupported_layout;
-  if (!repair_gemm_pays(c.extent(0), c.extent(1), a.extent(1), output_role, lhs_role, rhs_role))
+  if (repair.use_gemm_crossover &&
+      !repair_gemm_pays(c.extent(0), c.extent(1), a.extent(1), output_role, lhs_role, rhs_role))
     return KernelAttempt::unsupported_instance;
 
   auto remaining = repair.scratch_limit_bytes;

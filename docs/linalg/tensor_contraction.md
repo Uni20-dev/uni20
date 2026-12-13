@@ -145,8 +145,12 @@ stride. Consequently a mathematically valid `K == 0` contraction may decline
 during projection rather than reaching a GEMM backend. The current host backend
 list then falls through to `CpuReferenceBackend`, which applies `C = beta*C`
 without reading either input. Native BLIS GEMM accepts independent forward strides on
-all three matrices. Conventional BLAS needs a unit-stride axis on each matrix, and
-the CPU reference GEMM can execute the same projection through indexed access.
+all three matrices. Conventional BLAS needs a unit-stride axis on each matrix.
+When a batch index occupies that axis, the default host looped selector tries
+[layout repair](../architecture/kernel_dispatch.md#host-matrix-layout-repair)
+on each projected product before indexed GEMM. Only the matrices that BLAS
+cannot address use compact scratch. A staged output needs a gather only
+when beta is nonzero.
 
 In `CpuReferenceBackend`, `alpha == 0` avoids input element reads and
 `beta == 0` avoids reading output elements. Empty contracted extents therefore

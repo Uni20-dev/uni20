@@ -37,6 +37,8 @@ template <> struct LayoutRepair<BlasBackend>
 {
     static constexpr std::string_view name = "layout_repair_blas";
     std::size_t scratch_limit_bytes = 256u * 1024u * 1024u;
+    /// Standalone GEMM skips staging below its measured crossover. Contraction batches can opt into smaller repairs.
+    bool use_gemm_crossover = true;
     friend constexpr bool operator==(LayoutRepair const&, LayoutRepair const&) = default;
 };
 

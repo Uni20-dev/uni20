@@ -4,7 +4,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <limits>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -176,6 +178,62 @@ template <class Storage, class Provider> void one_sided()
 TEST(PackedContraction, RealGram) { gram<HostStorage, BlasBackend, double>(); }
 TEST(PackedContraction, ComplexGram) { gram<HostStorage, BlasBackend, cdouble>(); }
 TEST(PackedContraction, OneSided) { one_sided<HostStorage, BlasBackend>(); }
+
+TEST(PackedContraction, InterleavedBatchRepairsOnlyTheStridedMatrix)
+{
+  // Keep m=3 as the larger free group and batch over the other two slices.
+  // Swapping just one pair of axes puts the batch index at unit stride in A or C.
+  auto axes = std::array<std::pair<std::size_t, std::size_t>, 1>{{{2, 0}}};
+  Tensor<double, 2> b(4, 3);
+  fill_tensor(b);
+  auto run = [&](auto& out, auto& lhs, auto& ref, [[maybe_unused]] std::string_view role) {
+    for (double beta : {0., 3.})
+    {
+      contract(CpuReferenceBackend{}, ref, 2., lhs, b, axes, beta);
+      std::vector<diag::event> events;
+      {
+        diag::scoped_sink capture([&](auto const& e) { events.push_back(e); });
+        contract(out, 2., lhs, b, axes, beta);
+      }
+      for (int m = 0; m < 3; ++m)
+        for (int batch = 0; batch < 2; ++batch)
+          for (int n = 0; n < 3; ++n)
+            EXPECT_EQ((out[m, batch, n]), (ref[m, batch, n]));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      ASSERT_FALSE(events.empty());
+      EXPECT_EQ(events.back().selected_backend(), "looped_gemm_contraction");
+      int products = 0;
+      for (auto const& e : events)
+      {
+        if (e.operation != "gemm" || !e.succeeded()) continue;
+        ++products;
+        if constexpr (UNI20_HAS_BLIS_GEMM)
+          EXPECT_EQ(e.selected_backend(), "blas");
+        else
+        {
+          ASSERT_EQ(e.selected_backend(), "layout_repair_blas");
+          auto const& transfers = e.backend_attempts.back().operand_transfers;
+          ASSERT_EQ(transfers.size(), 1u);
+          EXPECT_EQ(transfers[0].operand, role);
+          EXPECT_EQ(transfers[0].gathered, role == "A" || beta != 0.);
+          EXPECT_EQ(transfers[0].scattered, role == "C");
+        }
+      }
+      EXPECT_EQ(products, 2);
+#endif
+    }
+  };
+  Tensor<double, 3> a(2, 3, 4), c(3, 2, 3), expected(c.extents());
+  fill_tensor(a);
+  auto lhs = permute<1, 0, 2>(a);
+  run(c, lhs, expected, "A");
+
+  Tensor<double, 3> input(3, 2, 4), result(2, 3, 3);
+  fill_tensor(input);
+  std::fill_n(result.data(), result.size(), std::numeric_limits<double>::quiet_NaN());
+  auto out = permute<1, 0, 2>(result);
+  run(out, input, expected, "C");
+}
 
 TEST(PackedContraction, CostFloorsAreIndependent)
 {
