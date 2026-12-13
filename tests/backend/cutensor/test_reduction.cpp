@@ -199,20 +199,39 @@ TEST_F(CutensorReduction, SingletonSumKeepsInputStridesWithNarrowOutputIndices)
 TEST_F(CutensorReduction, PackedPartitionAndSliceOffsetsCombineBeforeAlignmentCheck)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
-  auto storage =
-      CudaStorage::make_packed_storage<double>(4, std::array<std::size_t, 3>{0, 1, 4}, StorageInitialization::Zero);
-  auto base = uni20::cuda::CudaBufferView<double const>{storage.buffer(1)};
-  using Spec = mdspec<const double, dextents<index_type, 1>, layout_left,
+  Tensor<double, 1> host(10);
+  for (index_type i = 0; i < 10; ++i)
+    host[i] = 10 + i;
+  auto storage = to_device(host, 0).release_storage();
+  std::array<uni20::cuda::CudaBufferRange, 2> ranges{{{0, 1}, {1, 9}}};
+  auto blocks = std::move(storage).partition(ranges);
+
+  // The second block starts at byte 8. Slicing one more element into
+  // that block restores 16-byte alignment for the same two-term sum.
+  auto base = uni20::cuda::CudaBufferView<double const>{blocks[1]};
+  using Spec = mdspec<const double, dextents<index_type, 3>, layout_stride,
                       uni20::cuda::CudaPointerAccessor<double const>, decltype(base)>;
-  Spec::mapping_type mapping{Spec::extents_type{2}};
+  Spec::mapping_type mapping{Spec::extents_type{2, 2, 2}, std::array<index_type, 3>{1, 2, 4}};
   Spec odd{base, mapping, {}};
   Spec aligned{base.offset_by(1), mapping, {}};
-  auto result = to_device(ScalarTensor<double>{}, 0);
+  CudaMatrix<double> result(2, 2);
   auto out = result.mdspec();
-  auto op = sum_reduction_op<1, 1>{.axes = all_reduction_axes<1>()};
+  auto op = sum_reduction_op<3, 1>{.axes = make_reduction_axes<3>(2)};
+  auto check = [&](index_type offset) {
+    auto got = to_host(result);
+    for (index_type j = 0; j < 2; ++j)
+      for (index_type i = 0; i < 2; ++i)
+      {
+        auto const k = offset + i + 2 * j;
+        EXPECT_EQ((got[i, j]), host[k] + host[k + 4]);
+      }
+  };
   EXPECT_EQ(try_kernel(CutensorBackend{}, op, out, odd), KernelAttempt::unsupported_alignment);
+  auto view = MdspecTensorView<Spec, Spec, CudaStorage>{odd, odd};
+  sum(result, view, -1);
+  check(1);
   ASSERT_EQ(try_kernel(CutensorBackend{}, op, out, aligned), KernelAttempt::success);
-  EXPECT_EQ(to_host(result)[], 0.);
+  check(2);
 }
 
 TEST_F(CutensorReduction, OffsetAndPaddedOutputInSharedBuffer)
