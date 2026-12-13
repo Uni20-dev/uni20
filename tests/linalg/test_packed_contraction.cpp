@@ -179,6 +179,63 @@ TEST(PackedContraction, RealGram) { gram<HostStorage, BlasBackend, double>(); }
 TEST(PackedContraction, ComplexGram) { gram<HostStorage, BlasBackend, cdouble>(); }
 TEST(PackedContraction, OneSided) { one_sided<HostStorage, BlasBackend>(); }
 
+// The middle product in the three-site ring has two K axes in different
+// physical orders. Its output interleaves the free axes of both inputs.
+template <class S> void split_reduction()
+{
+  using Pair = std::pair<std::size_t, std::size_t>;
+  auto const axes = make_contraction_axes<5, 4>(std::array<Pair, 2>{{{3, 0}, {4, 1}}});
+  // 128 and 256 products. The second case misses only the packing ratio.
+  for (int extent : {2, 4})
+  {
+    Tensor<S, 5> a(2, 2, 2, extent, 2);
+    Tensor<S, 4> b(2, 2, 2, 2);
+    Tensor<S, 5> c(2, extent, 2, 2, 2), expected(c.extents());
+    fill_tensor(a);
+    fill_tensor(b);
+    auto lhs = permute<3, 4, 2, 1, 0>(a);
+    auto rhs = permute<1, 3, 0, 2>(b);
+    auto out = permute<1, 2, 3, 0, 4>(c);
+    auto ref = permute<1, 2, 3, 0, 4>(expected);
+    auto ma = std::as_const(lhs).mdspec();
+    auto mb = std::as_const(rhs).mdspec();
+    auto mc = out.mdspec();
+    auto packed = PackedGemmContractionBackend{BlasBackend{}, 0};
+    EXPECT_EQ(try_kernel(packed, contract_op<5, 4, 2>{axes}, mc, S{2}, ma, mb, S{}),
+              KernelAttempt::scratch_limit_exceeded);
+    packed.max_scratch_bytes = 256 * sizeof(S);
+    EXPECT_EQ(try_kernel(packed, contract_op<5, 4, 2>{axes}, mc, S{2}, ma, mb, S{}), KernelAttempt::success);
+    for (S beta : {S{}, S{1}, S{-2}})
+    {
+      if (beta == S{})
+        std::fill_n(expected.data(), expected.size(), std::numeric_limits<S>::quiet_NaN());
+      else
+        fill_tensor(expected);
+      copy(c, expected);
+      contract(CpuReferenceBackend{}, ref, S{2}, lhs, rhs, axes, beta);
+      std::vector<diag::event> events;
+      {
+        diag::scoped_sink capture([&](auto const& e) { events.push_back(e); });
+        contract(out, S{2}, lhs, rhs, axes, beta);
+      }
+      expect_values(c, expected);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      ASSERT_FALSE(events.empty());
+      EXPECT_EQ(events.back().selected_backend(), "packed_gemm_contraction");
+      auto gemm = std::ranges::find(events, "gemm", &diag::event::operation);
+      ASSERT_NE(gemm, events.end());
+      EXPECT_EQ(gemm->selected_backend(), "blas");
+#endif
+    }
+  }
+}
+
+TEST(PackedContraction, SmallSplitReductionOnPermutedViews)
+{
+  split_reduction<float>();
+  split_reduction<double>();
+}
+
 TEST(PackedContraction, InterleavedBatchRepairsOnlyTheStridedMatrix)
 {
   // Keep m=3 as the larger free group and batch over the other two slices.

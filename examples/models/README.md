@@ -589,12 +589,10 @@ setup, operator applications and Arnoldi of the multi-tensor rings, and two
 kinds of copy. Each row gives its exclusive and inclusive wall time, its number
 of calls and the scalar bytes it copied. Exclusive times do not count nested
 phases, so they add up to the profiled time. The table's metadata gives the
-whole run's wall time and the part outside every phase. `operand_copy` is the
-copying of permuted, bent and adjoint views before a contraction, which is
-faster than contracting the views directly at these sites today. Configure
-with `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` to contract the views instead. The
-`operands` metadata entry records which way the executable was built. The
-measurements and the plan for these copies are tracked in #339.
+whole run's wall time and the part outside every phase. `operand_copy` measures
+copies of permuted, bent and adjoint views before a contraction. Configure
+with `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` to pass the views directly. The
+`operands` metadata entry records which way the executable was built.
 
 For CUDA, `--profile` waits for the selected device at entry and exit of
 each phase. This includes asynchronous execution in elapsed time and
@@ -650,18 +648,15 @@ under unitary changes of basis within a charge sector. The physical partition
 function comes from closing the opposite legs and restoring the accumulated
 log scales.
 
-`contract` and `contract_adjacent` take a permuted, bent or adjoint view as it
-is, and the result is the same as with an owning copy. The speed is not yet the
-same, because the dense backend packs a strided block again for each pair of
-blocks it takes part in. The engine therefore copies eight operands once before
-their contractions: the bent vertex of the Gram, the three adjoints, and four
-operands of the multi-tensor rings. With views in their place a flow at bond 48
-takes about a tenth longer, and the rings of two and three at bond 24 about
-twice as long. The other operands stay views. Two of them are the operands of
-the Gram's last step, whose pairing leaves the joined legs in the middle of each
-stored block. The ten Grams of a five-round flow at bond 48 take 0.57 s this
-way, and 0.35 s when the operands are copied into the order of a matrix product
-first. These copies go when the backend has kernels for the layouts (#339).
+The default build copies eight operands once before their contractions.
+These are the bent vertex of the Gram, the three adjoints and four operands
+of the multi-tensor rings. Other operands stay views in both builds. Passing
+all eight as views saves the storage for the owning copies. The host BLAS
+backend can still [pack individual blocks](../../docs/linalg/tensor_contraction.md#packed-gemm)
+for each product or stage a strided matrix in a batch. This work counts
+toward the contraction phase. See [#392](https://github.com/Uni20-dev/uni20/issues/392)
+for the CPU comparison and [#411](https://github.com/Uni20-dev/uni20/issues/411)
+for memory measurements.
 
 ### The cut rule
 

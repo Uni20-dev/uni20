@@ -1,5 +1,6 @@
 #pragma once
 
+#include <uni20/linalg/backends/cpu/tiled_permutation.hpp>
 #include <uni20/linalg/backends/packed_gemm/plan.hpp>
 #include <uni20/linalg/ops/gemm.hpp>
 #include <uni20/tensor/copy_into.hpp>
@@ -79,7 +80,8 @@ auto logical_workspace(Workspace& workspace, Source const& source, OperandPlan<R
 
 template <class Provider, class C, class S, class A, class B> consteval bool eligible()
 {
-  if constexpr (!(std::same_as<S, double> || std::same_as<S, complex<double>>) ||
+  constexpr bool host_float = std::same_as<Provider, BlasBackend> && std::same_as<S, float>;
+  if constexpr (!(host_float || std::same_as<S, double> || std::same_as<S, complex<double>>) ||
                 !(std::same_as<S, typename C::value_type> && std::same_as<S, typename A::value_type> &&
                   std::same_as<S, typename B::value_type>))
     return false;
@@ -121,9 +123,20 @@ KernelAttempt execute(PackedGemmContractionBackend<Provider> const& backend, C& 
   if (!plan) return KernelAttempt::scratch_limit_exceeded;
   auto const [m, n] = plan->output.matrix.extents;
   auto const k = plan->lhs.matrix.extents[1];
-  // sizeof(S) >= 8, hence four times the admitted scratch count is representable.
+  // sizeof(S) >= 4, hence four times the admitted scratch count is representable.
   auto required = std::max(minimum_macs, minimum_macs_per_packed_element * plan->elements);
-  if (std::size_t(m) < ceil_div(ceil_div(required, k), n)) return KernelAttempt::unsupported_shape;
+  if (std::size_t(m) < ceil_div(ceil_div(required, k), n))
+  {
+    // With several independent K strides neither a direct product nor a batch over
+    // free axes can run. Use one packed GEMM even for narrow real blocks.
+    if constexpr (std::same_as<Provider, BlasBackend> && (std::same_as<S, float> || std::same_as<S, double>) &&
+                  Axes::contracted_rank > 1)
+    {
+      if (make_contraction_stride_groups(c, a, b, axes).k.size() <= 1) return KernelAttempt::unsupported_shape;
+    }
+    else
+      return KernelAttempt::unsupported_shape;
+  }
 
   using Buffer = Tensor<S, 1, Storage>;
   using Read = decltype(std::declval<Buffer const&>().mdspec());
@@ -172,6 +185,17 @@ KernelAttempt execute(PackedGemmContractionBackend<Provider> const& backend, C& 
     else
     {
       auto op = transform_inplace_op{axpby<S>{S{1}, beta}};
+      // Keep a short scatter on the caller. Scheduling a batch for every small
+      // accumulation costs more than the strided add itself.
+      using Override = backend_selector_override<decltype(op), Storage>;
+      if constexpr (std::same_as<Storage, HostStorage> && !requires { Override::select(op); })
+      {
+        if (plan->output.elements < tiled_detail::parallel_copy_threshold / sizeof(S))
+        {
+          dispatch_kernel(CpuReferenceBackend{}, op, c, src);
+          return KernelAttempt::success;
+        }
+      }
       dispatch_kernel(uni20::linalg::select_backend_for_storage<Storage>(op), op, c, src);
     }
   }

@@ -160,14 +160,9 @@ template <class View> [[nodiscard]] auto owned(View const& view, uni20::Precisio
 inline constexpr bool view_operands = UNI20_XY_HOTRG_VIEW_OPERANDS != 0;
 
 /// \brief Prepare a permuted, bent or adjoint view as the operand of a contraction.
-/// \details contract and contract_adjacent take such a view as it is and give the same result,
-///          but not yet at the same speed: the dense backend packs a strided block again for
-///          each pair of blocks it takes part in.  Eight operands go through this function,
-///          which copies them once unless `view_operands` is set: the bent vertex of the Gram,
-///          the three adjoints, and four operands of the multi-tensor rings.  With views in their
-///          place a flow at bond 48 takes about a tenth longer, and the rings of two and three at
-///          bond 24 about twice as long.  The other operands are left as views.  The copies go
-///          when the backend has kernels for these layouts (#339).
+/// \details The default build copies the bent vertex of the Gram, the three adjoints
+///          and four operands of the multi-tensor rings once before contraction. With
+///          `view_operands`, the backend can pack individual blocks as needed (#392).
 template <class View> [[nodiscard]] auto contraction_operand(View&& view, uni20::Precision p)
 {
   using Borrowed = std::remove_cvref_t<View>;

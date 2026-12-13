@@ -172,7 +172,7 @@ algorithm. Backends may implement the following hierarchy:
 | Looped GEMM | Batch disjoint rank-two products over residual free indices. | Implemented by `LoopedGemmContractionBackend` for jointly mergeable K. |
 | CUDA reference | One thread per output element sums products along the paired axes. | Handles signed affine strides, buffer offsets and conjugated inputs on one device. |
 | cuTENSOR | Contract directly from CUDA operand strides and paired mode labels. | Available with `UNI20_BACKEND_CUTENSOR=ON`. |
-| Pack-GEMM-unpack | Materialize favorable grouped layouts when packing cost is justified. | Implemented by `PackedGemmContractionBackend` for double and complex double with BLAS or cuBLAS. |
+| Pack-GEMM-unpack | Materialize favorable grouped layouts when packing cost is justified. | Implemented by `PackedGemmContractionBackend` for float, double and complex double with BLAS, and double and complex double with cuBLAS. |
 
 Direct GEMM, looped GEMM, and packing are backend lowerings of `contract_op`; the Tensor
 front end must not replace the semantic operation with transpose/reshape/GEMM.
@@ -206,13 +206,24 @@ extents, accessor semantics and packed order share one buffer. A conjugating
 input is packed with its conjugation applied. A strided destination that GEMM
 can address receives the product directly. Otherwise GEMM overwrites a temporary
 and a copy or scaled permutation applies the requested update to the output.
-With zero beta the operation never reads the old destination.
+With zero beta the operation never reads the old destination. For nonzero
+beta the default host path accumulates temporary outputs smaller than 256 KiB
+on the calling thread. This avoids scheduling a separate batch of tiles for
+each small block. An explicit transform selector override still takes priority.
 
-The initial double and complex-double policy requires at least **256 scalar
-multiply-accumulates** and at least **four per temporary element**. These
-tunables come from measurements on Ryzen/OpenBLAS, AOCL and a GV100. The
-smallest measured real Gram on Ryzen needed 256 products and 64 temporary
-elements. The default inclusive scratch cap is **256 MiB per call**. It covers
+Packing normally requires at least **256 scalar multiply-accumulates** and
+**four per temporary element**. These bounds come from measurements on
+Ryzen/OpenBLAS, AOCL and a GV100. The smallest measured real Gram on Ryzen
+needed 256 products and 64 temporary elements.
+
+For host BLAS with `float` or `double`, the planner waives both bounds when
+the paired contracted axes form more than one joint K stride group. Neither
+a single projection nor batching over free axes can represent this reduction.
+On the [XY ring contractions](https://github.com/Uni20-dev/uni20/issues/392),
+packing these blocks beats indexed reduction even at low work per temporary
+element. A jointly mergeable K retains both bounds.
+
+The default inclusive scratch cap is **256 MiB per call**. It covers
 all distinct packed inputs and any packed output. A plan above the limit
 returns `scratch_limit_exceeded` before issuing a copy, so the next backend
 can handle the original request. CUDA scratch uses the destination's device
