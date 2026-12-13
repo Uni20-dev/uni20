@@ -196,6 +196,25 @@ TEST_F(CutensorReduction, SingletonSumKeepsInputStridesWithNarrowOutputIndices)
   check.operator()<std::int8_t>(3, 64);   // The stride fits, but the input span of 129 does not.
 }
 
+TEST_F(CutensorReduction, PackedPartitionAndSliceOffsetsCombineBeforeAlignmentCheck)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  auto storage =
+      CudaStorage::make_packed_storage<double>(4, std::array<std::size_t, 3>{0, 1, 4}, StorageInitialization::Zero);
+  auto base = uni20::cuda::CudaBufferView<double const>{storage.buffer(1)};
+  using Spec = mdspec<const double, dextents<index_type, 1>, layout_left,
+                      uni20::cuda::CudaPointerAccessor<double const>, decltype(base)>;
+  Spec::mapping_type mapping{Spec::extents_type{2}};
+  Spec odd{base, mapping, {}};
+  Spec aligned{base.offset_by(1), mapping, {}};
+  auto result = to_device(ScalarTensor<double>{}, 0);
+  auto out = result.mdspec();
+  auto op = sum_reduction_op<1, 1>{.axes = all_reduction_axes<1>()};
+  EXPECT_EQ(try_kernel(CutensorBackend{}, op, out, odd), KernelAttempt::unsupported_alignment);
+  ASSERT_EQ(try_kernel(CutensorBackend{}, op, out, aligned), KernelAttempt::success);
+  EXPECT_EQ(to_host(result)[], 0.);
+}
+
 TEST_F(CutensorReduction, OffsetAndPaddedOutputInSharedBuffer)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
@@ -213,18 +232,25 @@ TEST_F(CutensorReduction, OffsetAndPaddedOutputInSharedBuffer)
     return Spec{base.data_descriptor().offset_by(offset), layout_stride::mapping<Extents>(Extents(dims), strides),
                 base.accessor()};
   };
-  auto input = view(1, std::array<index_type, 2>{2, 3}, std::array<index_type, 2>{2, 5});
+  auto make_input = [&](std::size_t offset) {
+    return view(offset, std::array<index_type, 2>{2, 3}, std::array<index_type, 2>{2, 5});
+  };
+  auto input = make_input(2);
+  auto odd_input = make_input(1);
   auto make_output = [&](std::size_t offset) {
     return view(offset, std::array<index_type, 1>{2}, std::array<index_type, 1>{3});
   };
   auto output = make_output(16);
-  auto overlap = make_output(3);
+  auto odd_output = make_output(17);
+  auto overlap = make_output(4);
   auto op = sum_reduction_op<2, 1>{.axes = make_reduction_axes<2>(1)};
   EXPECT_EQ(try_kernel(CutensorBackend{}, op, overlap, input), KernelAttempt::unsupported_instance);
-  ASSERT_TRUE(try_dispatch_kernel(CutensorBackend{}, op, output, input));
+  EXPECT_EQ(try_kernel(CutensorBackend{}, op, output, odd_input), KernelAttempt::unsupported_alignment);
+  EXPECT_EQ(try_kernel(CutensorBackend{}, op, odd_output, input), KernelAttempt::unsupported_alignment);
+  ASSERT_EQ(try_kernel(CutensorBackend{}, op, output, input), KernelAttempt::success);
   auto got = to_host(device);
   for (int i = 0; i < 28; ++i)
-    EXPECT_EQ(got[i], i == 16 ? 2 + 7 + 12 : i == 19 ? 4 + 9 + 14 : i + 1);
+    EXPECT_EQ(got[i], i == 16 ? 3 + 8 + 13 : i == 19 ? 5 + 10 + 15 : i + 1);
 }
 
 TEST_F(CutensorReduction, ComplexSumKeepsIndependentComponents)
