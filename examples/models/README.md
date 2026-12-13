@@ -522,6 +522,14 @@ host. In a CUDA build, `uni20::to_device(vertex.tensor, resources)` gives
 the Gram and isometry update a CUDA site. Their intermediate tensors and
 ring states inherit the site's allocation context.
 
+The torus trace closes the horizontal and then the vertical legs. Only
+the final scalar is read back. The one-site spectrum explicitly transfers
+the horizontally traced strip to host LAPACK. Two- and three-site rings
+keep their Arnoldi states on the site's device, including the twist and
+zero-momentum projection. Each start uses the same seeded uniform stream
+in canonical block order. Norms, inner products and the small projected
+eigenproblem are host observations.
+
 ```bash
 ./build/examples/xy_hotrg_example                    # T = 0.893, window 2, bond 9, 4 rounds
 ./build/examples/xy_hotrg_example --window=4 --bond=32 --rounds=5 --temperature=0.9

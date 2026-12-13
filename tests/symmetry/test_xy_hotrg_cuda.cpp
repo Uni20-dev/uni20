@@ -60,4 +60,42 @@ TEST_F(XyHotrgCuda, VertexAdjointGramAndUpdateStayInDeviceContext)
   EXPECT_EQ(&state.allocation_context(), &resources);
   EXPECT_EQ(state.stored_block_count(), 3U);
 }
+
+TEST_F(XyHotrgCuda, TracesAndRestartedRingSpectraMatchHost)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  auto const t = hotrg::xy_vertex(1.1, 1).tensor;
+  auto const device = to_device(t, resources);
+  EXPECT_NEAR(hotrg::torus_trace(device), hotrg::torus_trace(t), 2e-13);
+  compare_blocks(hotrg::twisted(t), hotrg::twisted(device), resources);
+  for (bool twist : {false, true})
+  {
+    auto const host = hotrg::ring_levels(t, twist);
+    auto const actual = hotrg::ring_levels(device, twist);
+    ASSERT_EQ(host.eigenvalues.size(), actual.eigenvalues.size());
+    for (auto const& [charge, levels] : host.eigenvalues)
+    {
+      auto const& values = actual.eigenvalues.at(charge);
+      ASSERT_EQ(values.size(), levels.size());
+      for (std::size_t i = 0; i < values.size(); ++i) EXPECT_NEAR(values[i], levels[i], 2e-13);
+    }
+    for (int blocks : {2, 3})
+    {
+      hotrg::ring_options const opts{.count = 1, .krylov_dimension = 3, .tolerance = 1e-10,
+                                     .momentum = twist ? hotrg::ring_momentum::zero : hotrg::ring_momentum::any};
+      auto const reference = hotrg::block_ring_levels(t, blocks, 0, twist, opts);
+      auto const result = hotrg::block_ring_levels(device, blocks, 0, twist, opts);
+      ASSERT_TRUE(reference.converged);
+      ASSERT_TRUE(result.converged);
+      EXPECT_EQ(result.dimension, reference.dimension);
+      EXPECT_LT(result.residual, 1e-9);
+      ASSERT_EQ(result.eigenvalues.size(), 1U);
+      EXPECT_NEAR(result.eigenvalues.front(), reference.eigenvalues.front(), 1e-10);
+      if (!twist && blocks == 3)
+      {
+        EXPECT_GT(result.applications, opts.krylov_dimension);
+      }
+    }
+  }
+}
 } // namespace

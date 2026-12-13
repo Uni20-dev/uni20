@@ -43,16 +43,19 @@
 #include <uni20/krylov/block_tensor_vector.hpp>
 #include <uni20/krylov/nonsymmetric_arnoldi.hpp>
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
+#include <uni20/random/fill.hpp>
 #include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
 #include <uni20/symmetry/block_tensor_svd.hpp>
+#include <uni20/symmetry/block_tensor_trace.hpp>
+#include <uni20/symmetry/block_tensor_transfer.hpp>
 #include <uni20/symmetry/u1.hpp>
+#include <uni20/tensor/permute.hpp>
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <concepts>
@@ -63,7 +66,6 @@
 #include <span>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -122,54 +124,6 @@ template <uni20::Real R, class V> [[nodiscard]] R real(V const& value, uni20::Pr
   return uni20::scalar_at_precision<R>(value, p);
 }
 
-/// \brief Visit every index tuple below the given extents, last index fastest.
-template <std::size_t N, class Function>
-void for_each_index(std::array<uni20::index_type, N> const& extent, Function&& function)
-{
-  std::array<uni20::index_type, N> index{};
-  for (auto e : extent)
-    if (e == 0) return;
-  while (true)
-  {
-    function(index);
-    std::size_t axis = N;
-    while (axis > 0)
-    {
-      --axis;
-      if (++index[axis] < extent[axis]) break;
-      index[axis] = 0;
-      if (axis == 0) return;
-    }
-    if (N == 0) return;
-  }
-}
-
-template <class Block, std::size_t N> [[nodiscard]] auto extents_of(Block const& block)
-{
-  std::array<uni20::index_type, N> extent{};
-  for (std::size_t axis = 0; axis < N; ++axis)
-    extent[axis] = static_cast<uni20::index_type>(block.extent(axis));
-  return extent;
-}
-
-template <class Block, std::size_t N>
-[[nodiscard]] decltype(auto) element(Block&& block, std::array<uni20::index_type, N> const& index)
-{
-  return std::apply([&](auto... i) -> decltype(auto) { return block[i...]; }, index);
-}
-
-template <class Key, std::size_t N> [[nodiscard]] auto coordinates_of(Key const& key)
-{
-  std::array<std::size_t, N> out{};
-  for (std::size_t axis = 0; axis < N; ++axis)
-    out[axis] = key.coordinate(axis);
-  return out;
-}
-
-} // namespace detail
-
-namespace detail
-{
 template <class View> [[nodiscard]] auto copy_to_owner(View const& view, uni20::Precision p, hotrg_profile::phase phase)
 {
   hotrg_profile::scope const timer(phase);
@@ -280,19 +234,33 @@ template <uni20::Real R> [[nodiscard]] scaled_vertex<R> xy_vertex(R const& beta,
 // scalars of a site tensor
 // ---------------------------------------------------------------------------------------------
 
-/// \brief Sum of T[x,y ; y,x], with l = r and d = u: the partition function of one tensor on a 1 x 1 torus.
-template <uni20::Real R> [[nodiscard]] R torus_trace(site_tensor<R> const& t)
+namespace detail
 {
-  R sum = R(0);
-  for (auto const& key : t.stored_keys())
-  {
-    if (key.coordinate(2) != key.coordinate(1) || key.coordinate(3) != key.coordinate(0)) continue;
-    auto const block = t.block(key);
-    for (uni20::index_type i = 0; i < static_cast<uni20::index_type>(block.extent(2)); ++i)
-      for (uni20::index_type j = 0; j < static_cast<uni20::index_type>(block.extent(3)); ++j)
-        sum += block[j, i, i, j];
-  }
-  return sum;
+// T[l,d ; u,r] -> sum_l T[l,d ; u,l]. Only the codomain needs reordering.
+template <class Site> [[nodiscard]] auto strip(Site const& t)
+{
+  return uni20::trace<uni20::BoundaryEnd::Right>(uni20::permute<1, 0, 2, 3>(t), precision_of(t));
+}
+
+// The final scalar and LAPACK's one-site input are the two host observations.
+template <class Tensor> [[nodiscard]] auto observe_trace(Tensor&& result)
+{
+  if constexpr (std::same_as<typename Tensor::storage_policy::leaf_storage_policy, uni20::HostStorage>)
+    return std::move(result);
+  else
+    return to_host(result);
+}
+} // namespace detail
+
+/// \brief Sum of T[x,y ; y,x] on a 1 x 1 torus. Only the final scalar leaves the device.
+template <uni20::Real R, class Leaf> [[nodiscard]] R torus_trace(site_tensor<R, Leaf> const& t)
+{
+  auto const p = detail::precision_of(t);
+  auto const strip = detail::strip(t);
+  auto const scalar = detail::observe_trace(uni20::trace<uni20::BoundaryEnd::Right>(strip, p));
+  auto const block = scalar.find_block(uni20::BlockKey<0>{});
+  if (!block) return detail::real<R>(0, p);
+  return (*block)[];
 }
 
 /// \brief Exchange the two lattice axes: T'[d,l ; r,u] = T[l,d ; u,r].
@@ -693,6 +661,24 @@ template <uni20::Real R> struct ring_result
     R imaginary = R(0);                             ///< Largest |Im| over the largest |Re|.
 };
 
+/// \brief The tensor with (-1)^q on its left face.
+/// \details A ring closed through this face carries the U(1) rotation by pi on the closing
+///          bond: the pi-twisted boundary condition.
+template <uni20::Real R, class Leaf> [[nodiscard]] site_tensor<R, Leaf> twisted(site_tensor<R, Leaf> const& t)
+{
+  auto out = owned(t, detail::precision_of(t));
+  auto const charges = charges_of(out.codomain().template space<0>());
+  R const minus_one = detail::real<R>(-1, detail::precision_of(t));
+  for (auto const& key : out.stored_keys())
+  {
+    if (charges[key.coordinate(0)] % 2 == 0) continue;
+    auto block = out.block(key);
+    uni20::transform_inplace(block, uni20::linalg::scale{minus_one});
+  }
+  return out;
+}
+
+/// \brief Trace the horizontal legs and transfer only the reduced strip for host LAPACK.
 template <uni20::Real R, class Leaf> [[nodiscard]] ring_result<R> ring_levels(site_tensor<R, Leaf> const& t, bool twist = false)
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::ring_one);
@@ -701,7 +687,7 @@ template <uni20::Real R, class Leaf> [[nodiscard]] ring_result<R> ring_levels(si
   detail::require(vertical == t.codomain().template space<1>(), "ring_levels: the two vertical faces differ");
   detail::require(t.domain().template space<1>() == t.codomain().template space<0>(),
                   "ring_levels: the two horizontal faces differ");
-  auto const bond_charges = charges_of(t.domain().template space<1>());
+  auto const strip = detail::observe_trace(twist ? detail::strip(twisted(t)) : detail::strip(t));
   auto const p = detail::precision_of(t);
   ring_result<R> result;
   R largest = R(0), worst = R(0);
@@ -709,17 +695,8 @@ template <uni20::Real R, class Leaf> [[nodiscard]] ring_result<R> ring_levels(si
   {
     auto const n = static_cast<uni20::index_type>(vertical[sector].dim);
     uni20::Tensor<R, 2> ring(n, n, p); // zero-initialized
-    for (auto const& key : t.stored_keys())
-    {
-      if (key.coordinate(2) != sector || key.coordinate(1) != sector || key.coordinate(3) != key.coordinate(0))
-        continue;
-      auto const block = t.block(key);
-      R const sign = twist && bond_charges[key.coordinate(3)] % 2 != 0 ? R(-1) : R(1);
-      for (uni20::index_type i = 0; i < n; ++i)
-        for (uni20::index_type k = 0; k < n; ++k)
-          for (uni20::index_type j = 0; j < static_cast<uni20::index_type>(block.extent(3)); ++j)
-            ring[i, k] += sign * block[j, k, i, j];
-    }
+    if (auto const block = strip.find_block(uni20::BlockKey<2>{{sector, sector}}))
+      uni20::copy(ring, uni20::permute<1, 0>(*block));
     using complex = uni20::complex<R>;
     std::vector<complex> values(static_cast<std::size_t>(n), complex(detail::real<R>(0, p)));
     uni20::Tensor<complex, 2> unused(1, 1, p);
@@ -740,24 +717,6 @@ template <uni20::Real R, class Leaf> [[nodiscard]] ring_result<R> ring_levels(si
 // ---------------------------------------------------------------------------------------------
 // rings of two and three tensors
 // ---------------------------------------------------------------------------------------------
-
-/// \brief The tensor with (-1)^q on its left face.
-/// \details A ring closed through this face carries the U(1) rotation by pi on the closing
-///          bond: the pi-twisted boundary condition.
-template <uni20::Real R, class Leaf> [[nodiscard]] site_tensor<R, Leaf> twisted(site_tensor<R, Leaf> const& t)
-{
-  auto out = owned(t, detail::precision_of(t));
-  auto const charges = charges_of(out.codomain().template space<0>());
-  R const minus_one = R(-1);
-  for (auto const& key : out.stored_keys())
-  {
-    if (charges[key.coordinate(0)] % 2 == 0) continue;
-    auto block = out.block(key);
-    detail::for_each_index<4>(detail::extents_of<decltype(block), 4>(block),
-                              [&](auto const& index) { detail::element(block, index) *= minus_one; });
-  }
-  return out;
-}
 
 /// \brief A state on the vertical legs of a ring with a fixed total charge: (charge) <- (d1, ..., dm).
 template <uni20::Real R, class Leaf = uni20::HostStorage>
@@ -787,28 +746,6 @@ template <class State, class Site>
   return allocate(allocate({}).legal_block_keys());
 }
 
-/// \brief Overwrite a state with the blocks of a view of the same boundary.
-/// \details Blocks the view does not hold are set to zero.
-template <class State, class View> void assign_blocks(State& out, View const& view)
-{
-  constexpr std::size_t n = State::dense_block_order();
-  using R = typename State::value_type;
-  using Key = typename State::key_type;
-  R const zero = real<R>(0, precision_of(out));
-  for (auto const& key : out.stored_keys())
-  {
-    auto block = out.block(key);
-    for_each_index<n>(extents_of<decltype(block), n>(block), [&](auto const& index) { element(block, index) = zero; });
-  }
-  for (auto const& key : view.stored_keys())
-  {
-    auto const source = view.block(key);
-    auto target = out.block(Key{coordinates_of<decltype(key), n>(key)});
-    for_each_index<n>(extents_of<decltype(source), n>(source),
-                      [&](auto const& index) { element(target, index) = element(source, index); });
-  }
-}
-
 } // namespace detail
 
 // The ring of two tensors applied to a state, the second tensor closing the ring:
@@ -828,7 +765,7 @@ void ring_apply(ring_state2<R, Leaf>& out, site_tensor<R, Leaf> const& t, site_t
   auto const last =
       contraction_operand(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (a, d2, b̄) <- (u2)
   auto const result = uni20::contract_adjacent<3>(x_ready, last);
-  detail::assign_blocks(out, result);
+  uni20::copy(out, result);
 }
 
 // The ring of three tensors applied to a state, the third tensor closing the ring:
@@ -860,7 +797,7 @@ void ring_apply(ring_state3<R, Leaf>& out, site_tensor<R, Leaf> const& t, site_t
   auto const last =
       contraction_operand(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (a, d3, ē) <- (u3)
   auto const result = uni20::contract_adjacent<3>(y_ready, last);
-  detail::assign_blocks(out, uni20::permute<0, 2, 1, 3>(result));
+  uni20::copy(out, uni20::permute<0, 2, 1, 3>(result));
 }
 
 /// \brief The translation of a ring by one tensor: (S v)[x1, ..., xm] = s(x1) v[x2, ..., xm, x1].
@@ -869,11 +806,10 @@ void ring_apply(ring_state3<R, Leaf>& out, site_tensor<R, Leaf> const& t, site_t
 ///          or (-1)^charge with the twist.  `out` and `v` must be different states.
 template <class State> void ring_translate(State& out, State const& v, bool twist)
 {
-  constexpr std::size_t n = State::dense_block_order();
   if constexpr (State::domain_type::size() == 2)
-    detail::assign_blocks(out, uni20::permute<0, 2, 1>(v));
+    uni20::copy(out, uni20::permute<0, 2, 1>(v));
   else
-    detail::assign_blocks(out, uni20::permute<0, 3, 1, 2>(v));
+    uni20::copy(out, uni20::permute<0, 3, 1, 2>(v));
   if (!twist) return;
   using R = typename State::value_type;
   auto const charges = charges_of(out.domain().template space<0>());
@@ -882,8 +818,7 @@ template <class State> void ring_translate(State& out, State const& v, bool twis
   {
     if (charges[key.coordinate(0)] % 2 == 0) continue;
     auto block = out.block(key);
-    detail::for_each_index<n>(detail::extents_of<decltype(block), n>(block),
-                              [&](auto const& index) { detail::element(block, index) *= minus_one; });
+    uni20::transform_inplace(block, uni20::linalg::scale{minus_one});
   }
 }
 
@@ -893,28 +828,17 @@ template <class State> void ring_translate(State& out, State const& v, bool twis
 template <class State> void ring_project(State& out, State const& v, bool twist)
 {
   constexpr std::size_t m = State::domain_type::size();
-  constexpr std::size_t n = State::dense_block_order();
   using R = typename State::value_type;
   auto const p = detail::precision_of(v);
-  auto add = [&](State const& term) {
-    for (auto const& key : out.stored_keys())
-    {
-      auto target = out.block(key);
-      auto const source = term.block(key);
-      detail::for_each_index<n>(detail::extents_of<decltype(target), n>(target), [&](auto const& index) {
-        detail::element(target, index) += detail::element(source, index);
-      });
-    }
-  };
-  detail::assign_blocks(out, v);
+  uni20::copy(out, v);
   auto once = owned(v, p);
   ring_translate(once, v, twist);
-  add(once);
+  uni20::add_inplace(out, once);
   if constexpr (m == 3)
   {
     auto twice = owned(v, p);
     ring_translate(twice, once, twist);
-    add(twice);
+    uni20::add_inplace(out, twice);
   }
   uni20::scale(out, detail::real<R>(1, p) / detail::real<R>(static_cast<double>(m), p));
 }
@@ -987,18 +911,22 @@ template <uni20::Real R, class Leaf>
   auto const& vertical = t.codomain().template space<1>();
   auto run = [&](auto start) {
     using State = decltype(start);
-    constexpr std::size_t n = State::dense_block_order();
     ring_spectrum<R> out;
-    // A fixed starting vector of pseudo-random numbers in (1/2, 3/2).
-    std::uint64_t seed = 0x9E3779B97F4A7C15ull;
+    // A fixed stream in canonical block order. The offset counts logical elements.
+    auto const leaf = uni20::random::root(0x9E3779B97F4A7C15ull);
+    auto const converter = [&] {
+      if constexpr (uni20::has_runtime_precision_v<R>)
+        return uni20::random::UnitUniform<R>{p};
+      else
+        return uni20::random::UnitUniform<R>{};
+    }();
+    uni20::random::Uniform<R> const distribution{
+        .low = detail::real<R>(0.5, p), .high = detail::real<R>(1.5, p), .converter = converter};
     for (auto const& key : start.stored_keys())
     {
       auto block = start.block(key);
-      detail::for_each_index<n>(detail::extents_of<decltype(block), n>(block), [&](auto const& index) {
-        seed = seed * 6364136223846793005ull + 1442695040888963407ull;
-        detail::element(block, index) = detail::real<R>(0.5 + static_cast<double>(seed >> 11) * 0x1.0p-53, p);
-        ++out.dimension;
-      });
+      uni20::random::fill(block, leaf, distribution, out.dimension);
+      out.dimension += static_cast<idx>(uni20::mdspec_of(block).size());
     }
     if (out.dimension == 0 || options.count == 0) return out;
     // With the projection the operator is P_0 M, so the Krylov space stays in the sector.
