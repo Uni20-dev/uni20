@@ -9,6 +9,8 @@
 #include <uni20/tensor/cuda_access.hpp>
 
 #include <array>
+#include <cstdint>
+
 #include <bit>
 #include <cstdint>
 
