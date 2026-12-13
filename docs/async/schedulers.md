@@ -157,14 +157,22 @@ budget as enqueued coroutine activations. An optional
 `TbbSchedulerBatchOptions::maximum_concurrency` cap uses that many dynamic
 runners over the batch index space, independently
 of the arena's coroutine-task concurrency. `TbbNumaScheduler` selects one
-managed arena for the batch; placement-aware partitioning across NUMA nodes
-remains a later policy.
+managed arena for the whole batch. Calls from outside its arenas use
+round-robin placement. A coroutine or batch item already running in one of
+its arenas reuses that arena for synchronous batches, including isolated
+library batches. Switching nodes while retaining the caller's slot could
+otherwise leave a nested batch waiting for a slot held by its own callers.
 
 A batch item may call ordinary scheduler APIs. In particular, scheduling work
 and then using `get_wait()` is supported by both the recursive DebugScheduler
 progress path and TBB's resumable nested-wait path, including an arena with one
-participant. This is a composability guarantee, not the normal batch pattern:
-block-level batches should normally call immediate dense operations directly.
+participant. `TbbNumaScheduler` forwards notified waits such as `get_wait()`
+from a batch item or coroutine to its current child scheduler. Suspending
+the caller lets oneTBB run a producer in that arena. The child selection
+follows the resumable task across suspension. Outside managed work, or for
+predicates without a wakeup registration, the NUMA router polls. See
+[TbbNumaScheduler](#tbbnumascheduler) for the limits of cross-node waits.
+Block-level batches should normally call immediate dense operations directly.
 
 When all inputs are ready, a numerical kernel can pass
 `BatchIsolation::isolated` as the third argument to `execute_batch`. The TBB
@@ -296,19 +304,54 @@ waits; the latter can consume a signal such as `SIGUSR1` and write a best-effort
 DAG snapshot. See [`tbb_execution_primer.md`](tbb_execution_primer.md) for the
 execution model, notification contract, and single-participant timeline.
 
+<a id="tbbnumascheduler"></a>
+
 ## TbbNumaScheduler
 
-`TbbNumaScheduler` manages multiple `TbbScheduler` arenas, one per NUMA node.
+`TbbNumaScheduler` manages one `TbbScheduler` arena per NUMA node. A node
+passed to `schedule(task, node)` or a preferred node set on the task takes
+precedence over the placement policy. If the requested node is unavailable,
+the router uses its first managed node.
 
-Dispatch policy:
+`TbbNumaSchedulerOptions::placement` controls unpinned submissions.
 
-- task with preferred node: dispatch to that node when available
-- task without preference: round-robin node selection
+- `NumaTaskPlacement::inherit` (default) keeps work submitted by a batch
+  item or coroutine on its current node. Submissions from outside the
+  scheduler rotate through its nodes.
+- `NumaTaskPlacement::round_robin` rotates every unpinned submission, even
+  inside a batch or coroutine. Use it for independent work that can run
+  without synchronous waits across nodes.
 
-Diagnostics:
+```cpp
+using namespace uni20::async;
+TbbNumaScheduler local;
+TbbNumaScheduler rotating({.placement = NumaTaskPlacement::round_robin});
+```
 
-- `scheduled_count_for(node)` reports dispatch counts used by tests
-- tests verify round-robin and preferred-node behavior
+Under either policy, an outside synchronous batch takes one round-robin
+turn. A nested batch reuses the current arena. Neither inherited nor
+explicitly placed tasks consume a turn. `scheduled_count_for(node)` counts
+coroutine dispatches, excluding batch items.
+
+**A batch item or coroutine can stall if it calls `get_wait()` on a producer
+queued on another NUMA node.** A suspended task lets other work run in
+the same arena. If all workers are busy in that arena, the producer on
+the other node may never run.
+
+This can happen with `round_robin`, with explicit cross-node placement,
+and even with the default `inherit` policy. Unpinned submissions from
+outside the scheduler's managed work rotate across nodes because there
+is no current node to inherit. With `inherit`, submit unpinned producers
+from the batch item or other managed work on the batch's node. With
+either policy, you can pin producers to that node explicitly.
+
+On a two-node host, seven batch shapes with one or two CPUs per node and
+ten runs per shape and CPU mask gave 8 stalls in 140 runs with round-robin
+placement under ASan/UBSan (thread-backed suspension) and 0 in 140 in
+Release. A repeat with overlapping sanitizer workloads also saw 2 Release
+timeouts in 140 runs. These counts depend on scheduling. With `inherit`, the
+batch items submitted their own producers on the same node and completed
+all 140 runs in each build.
 
 ## CUDA Schedulers
 

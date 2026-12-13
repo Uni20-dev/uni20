@@ -335,14 +335,19 @@ class TbbScheduler : public IAsyncScheduler {
           arena, tg_,
           [handle, prepare = std::forward<Prepare>(prepare)] {
             prepare();
-            TRACE_MODULE(ASYNC, "resuming coroutine", handle.coroutine());
-            TaskPromiseBase::resume_and_track(handle);
-            detail::service_tbb_task_registry_debug_requests();
+            TbbScheduler::resume_handle(handle);
           },
           context);
     }
 
   private:
+    static void resume_handle(TaskHandle handle)
+    {
+      TRACE_MODULE(ASYNC, "resuming coroutine", handle.coroutine());
+      TaskPromiseBase::resume_and_track(handle);
+      detail::service_tbb_task_registry_debug_requests();
+    }
+
     oneapi::tbb::task_arena arena_;
     // Activations are independent coroutines, so their group must not take its cancellation from
     // whichever task happens to submit first. A default group is bound at its first enqueue to the
