@@ -335,14 +335,19 @@ class TbbScheduler : public IAsyncScheduler {
           arena, tg_,
           [handle, prepare = std::forward<Prepare>(prepare)] {
             prepare();
-            TRACE_MODULE(ASYNC, "resuming coroutine", handle.coroutine());
-            TaskPromiseBase::resume_and_track(handle);
-            detail::service_tbb_task_registry_debug_requests();
+            TbbScheduler::resume_handle(handle);
           },
           context);
     }
 
   private:
+    static void resume_handle(TaskHandle handle)
+    {
+      TRACE_MODULE(ASYNC, "resuming coroutine", handle.coroutine());
+      TaskPromiseBase::resume_and_track(handle);
+      detail::service_tbb_task_registry_debug_requests();
+    }
+
     oneapi::tbb::task_arena arena_;
     oneapi::tbb::task_group tg_;
     TbbSchedulerBatchOptions batch_options_;

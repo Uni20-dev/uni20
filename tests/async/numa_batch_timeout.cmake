@@ -4,6 +4,10 @@ if(uni20_async_tbb_tests_TESTS)
   set_tests_properties(
     TbbNumaScheduler.NestedBatchesReuseTheCallingArena
     TbbNumaScheduler.BatchFromPlacedCoroutineKeepsItsNode
+    TbbNumaScheduler.NestedTaskPlacement
+    TbbNumaScheduler.NestedBatchItemsWaitForScheduledChildren
+    TbbNumaScheduler.RoundRobinBatchItemsWaitForScheduledChildren
+    TbbNumaScheduler.ChildAndResumedParentKeepTheirArena
     PROPERTIES TIMEOUT 20
   )
 endif()
