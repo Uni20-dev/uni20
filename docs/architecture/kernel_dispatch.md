@@ -688,6 +688,13 @@ element transferred, counting each gather and scatter. These cutoffs reflect the
 one-thread OpenBLAS FP64 crossover at square order 8 for one gathered input and
 12 for three staged operands with nonzero beta. The uniform batch fallback can
 apply this policy per slice after the whole-batch candidates decline.
+
+The default host [looped contraction](../linalg/tensor_contraction.md#execution-strategies)
+uses `LayoutRepair<BlasBackend>{.use_gemm_crossover = false}` for its projected
+matrices. A batch index can occupy the unit-stride axis even in a small block.
+Direct BLAS and general-stride BLIS still have priority. Repair then stages
+only the matrices that require it, with the same layout checks and scratch cap.
+Standalone GEMM and uniform batches retain the measured cutoffs.
 [Measurements and decision](https://github.com/Uni20-dev/uni20/issues/304)
 
 A successful repair records each staged operand, the logical byte count per
