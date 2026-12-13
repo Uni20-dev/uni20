@@ -329,20 +329,25 @@ turn. A nested batch reuses the current arena. Neither inherited nor
 explicitly placed tasks consume a turn. `scheduled_count_for(node)` counts
 coroutine dispatches, excluding batch items.
 
-**With `round_robin`, nested batch items can stall when they schedule work
-and wait for it.** We saw this rarely in Release builds under load and
-more often in sanitizer builds with thread-backed suspension. A suspended
-task lets other work run in the same arena. If all workers are servicing
-that arena, a producer queued on another node can remain there indefinitely.
-This also applies to explicit cross-node placement. Keep producers local
-when a batch item calls `get_wait()` on their results.
+**A nested batch item can stall if it calls `get_wait()` on a producer
+queued on another NUMA node.** A suspended task lets other work run in
+the same arena. If all workers are busy in that arena, the producer on
+the other node may never run.
+
+This can happen with `round_robin`, with explicit cross-node placement,
+and even with the default `inherit` policy. Unpinned submissions from
+outside the scheduler's managed work rotate across nodes because there
+is no current node to inherit. With `inherit`, submit unpinned producers
+from the batch item or other managed work on the batch's node. With
+either policy, you can pin producers to that node explicitly.
 
 On a two-node host, seven batch shapes with one or two CPUs per node and
 ten runs per shape and CPU mask gave 8 stalls in 140 runs with round-robin
 placement under ASan/UBSan (thread-backed suspension) and 0 in 140 in
 Release. A repeat with overlapping sanitizer workloads also saw 2 Release
-timeouts in 140 runs. These counts depend on scheduling. The inherited
-placement sweep completed all 140 runs in each build.
+timeouts in 140 runs. These counts depend on scheduling. With `inherit`, the
+batch items submitted their own producers on the same node and completed
+all 140 runs in each build.
 
 ## CUDA Schedulers
 
