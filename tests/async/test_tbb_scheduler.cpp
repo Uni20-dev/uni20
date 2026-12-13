@@ -213,19 +213,22 @@ TEST(TbbScheduler, FirstSubmissionFromABatchItemSurvivesASiblingException)
   TbbScheduler scheduler{2};
   ScopedScheduler installed(&scheduler);
   std::atomic<int> runs{0};
-  std::atomic<bool> scheduled{false}, throwing{false}, concurrent{true};
+  std::atomic<bool> started{false}, scheduled{false}, throwing{false}, concurrent{true};
   EXPECT_THROW(scheduler.execute_batch(2,
                                        [&](std::size_t index) {
                                          if (index == 0)
                                          {
+                                           // Submit only once item 1 runs on the other participant, so
+                                           // no thread is free to run the activation before item 1 has
+                                           // thrown; then keep this slot busy until the batch is cancelled.
+                                           if (!wait_until(started)) concurrent = false;
                                            scheduler.schedule(count_activation(&runs));
                                            scheduled = true;
-                                           // Keep this slot busy until the sibling has thrown, so the
-                                           // activation cannot start before the batch is cancelled.
                                            if (!wait_until(throwing)) concurrent = false;
                                            std::this_thread::sleep_for(std::chrono::milliseconds(20));
                                            return;
                                          }
+                                         started = true;
                                          if (!wait_until(scheduled)) concurrent = false;
                                          throwing = true;
                                          throw std::runtime_error("sibling");
