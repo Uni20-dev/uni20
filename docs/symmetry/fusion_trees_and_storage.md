@@ -90,6 +90,19 @@ Ian, 2026-12-15:
   are a valuable feature with limited applications. Large supercomputer
   calculations need large bases, which means slowly decaying singular values,
   so they do not need high precision. `mpreal` in an MPO is a separate topic.
+- **Generic fusion** is designed for now and implemented after multiplicity-free
+  fusion, following #352.
+- **The storage of a result is chosen by the caller.** As for every Uni20
+  kernel, the output is a parameter, so the kernel does not decide its storage.
+  The design decision is which combinations of operand and output types each
+  kernel accepts. An operation either has all its tensors in one storage, or
+  gets an explicit mechanism for choosing the result's storage. The operator
+  and the vector in operator × vector may well want different storage.
+- **Dependency tracking and ownership are the storage policy's decision.** A
+  coupled-sector layout chooses for itself whether epochs and MPI ownership
+  apply per key or per `t_c`.
+- **Workload weights cannot be set yet.** They are revisited when the first
+  measurements exist.
 
 ## The three layers
 
@@ -484,13 +497,15 @@ storage reconciles the two in `alpha` (reference §10.5).
 - **Async under layout C.** Async block storage today holds one `Async` value
   per key. In layout C a key's block is a strided slice of one `t_c`. That meets
   the open question on hazard granularity in `block_tensor.md` §11: epochs per
-  key cannot order a wide `t_c` view against the key views it overlaps. Layout C
-  may need epochs per `t_c`.
+  key cannot order a wide `t_c` view against the key views it overlaps. The
+  storage policy decides its granularity, so layout C can track epochs per
+  `t_c`.
 - **Devices and MPI.**
   - Prefactors are host metadata, and `alpha` is passed by host pointer.
   - The structure is replicated on every rank. Storage order and prefactors
     travel with block ownership.
-  - Under layout C, ownership moves from blocks to whole `t_c` matrices.
+  - Ownership per block or per `t_c` is likewise the storage policy's
+    decision.
 - **Precision.** A prefactor has the element type, so `float80`, binary128 and
   `mpreal` tensors keep their precision through bends. `mpreal` tensors work,
   but they are not a performance target.
@@ -509,22 +524,14 @@ storage reconciles the two in `alpha` (reference §10.5).
 5. **The rest of the operation matrix (#348)** for the chosen storage policies.
    Pattern coefficients follow (#351) if W1 shows the need.
 
-## Questions for Ian
+## Open questions
 
-Questions 1, 4 and 5 of the first draft are answered under "Decisions so far".
-These remain:
-
-1. **Workload weights.** Within multiplicity-free fusion, which workloads matter
-   most at supercomputer scale: SU(2) chains, fermionic 2D networks with an
-   SU(2) or U(1) part, or others?
-2. **Generic fusion.** This brief assumes that generic fusion is designed for
-   now and implemented after multiplicity-free fusion, following #352. Is that
-   right?
-3. **Storage of results.** Which storage does an operation's result take when
-   the caller does not choose? This matters most for operations that mix roles,
-   such as an operator applied to a vector. Reference §10.5 leaves it open.
-4. **Layout C under async and MPI.** Is dependency tracking and ownership per
-   `t_c` acceptable, or must layout C keep epochs per key?
+Every question of the earlier drafts is answered under "Decisions so far". Two
+things stay open by design:
+- the workload weights, until the first measurements exist;
+- the mechanism for choosing a result's storage when an operation's tensors
+  use different storage policies. It is designed together with the operations
+  that need it, such as operator × vector.
 
 ## Related
 
