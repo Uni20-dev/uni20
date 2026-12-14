@@ -92,7 +92,8 @@ void schedule_solve_inplace(BackendSelector selector, async::Async<CoefficientTe
 
 /// \brief Schedule a preserving dense general solve through an explicit selector.
 /// \details Both inputs remain readable. The result is an independent owning
-///          column-major host matrix whose failure state is published by the task.
+///          column-major matrix on the host or the right-hand side's CUDA device.
+///          The task publishes any failure to the result epoch.
 template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> CoefficientTensor,
           uni20::RankedTensorView<2> RhsTensor>
   requires uni20::RealOrComplex<uni20::tensor_element_t<CoefficientTensor>> &&

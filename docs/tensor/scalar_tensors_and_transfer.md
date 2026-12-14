@@ -74,10 +74,11 @@ scalar[]     // rank zero
 It is available only when the tensor's ordinary accessor can be invoked in the
 current compilation and execution context.
 
-Constructing a `HostStorage` tensor allocates its elements without initializing
-real or complex scalar values. A newly constructed scalar tensor must therefore
-be written by an operation or by the caller before `scalar[]` is read. Allocation
-and numerical initialization are separate operations throughout the tensor API.
+Ordinary construction of a numerical `HostStorage` tensor initializes its
+elements to zero. For example, after `ScalarTensor<double> scalar;`,
+`scalar[]` reads as zero. With `ScalarTensor<double> scalar(uninitialized);`,
+write the element before reading it. See [owning tensor initialization](creation_and_reshape.md#owning-tensor-initialization)
+for runtime-precision elements.
 
 For `HostStorage`, `scalar[]` returns a host-accessible element reference in
 the same way as indexing any other host tensor. `CudaTensor` deliberately
