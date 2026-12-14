@@ -396,8 +396,10 @@ TEST(AsyncAwaitersTest, CoroutineAllConsumesOwnedAwaiters)
   std::string result;
 
   auto task = [](bool& resumed_as_rvalue, std::string& result) static -> AsyncTask {
-    auto [text, value] = co_await all(StringValueAwaiter{}, RefQualifiedResultAwaiter{23, &resumed_as_rvalue});
-    result = text + ": " + std::to_string(value);
+    // A named tuple, not a structured binding: GCC 15 without LTO reports the hidden binding object
+    // holding a std::string as maybe uninitialized on the coroutine's cleanup path.
+    auto results = co_await all(StringValueAwaiter{}, RefQualifiedResultAwaiter{23, &resumed_as_rvalue});
+    result = std::get<0>(results) + ": " + std::to_string(std::get<1>(results));
   }(resumed_as_rvalue, result);
 
   scheduler.schedule(std::move(task));

@@ -84,7 +84,13 @@ zero: a sparse result stores no block, and a complete result stores zeros at
 the operation precision.
 
 A trace that joins legs that are not neighbours crosses the legs between them.
-Closing a strip into a torus is an example. It needs a permutation first.
+Closing a strip into a torus is an example. For bosonic Abelian tensors,
+[the positional operations](block_tensor.md#positional-contraction-and-partial-trace)
+supply the permutations. For `T : (l,d) ← (u,r)` with equal left and right
+spaces, `partial_trace<AxisPair{0,3}>(T)` gives `M[d,u] = Σₓ T[x,d;u,x]`.
+`contract_pairs<AxisPair{i,j}, ...>(L, R)` uses the same zero-based,
+codomain-first numbering independently on each operand. On both sides the
+surviving legs of `L` precede those of `R`.
 
 ## MPS sites, centers, and environments
 

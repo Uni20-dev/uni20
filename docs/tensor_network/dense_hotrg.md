@@ -104,16 +104,27 @@ backends, so MPFR uses MPLAPACK for its contractions as well as its SVD and
 eigensystems. Tests require these provider selections; reference-loop execution
 cannot count as MPFR GEMM validation.
 
-In the middle of the isometry update, the contraction reads
-`H1[u,r,s,b,k]` and `T[s,b,q,d]` in their original column-major order
-and writes `H2[u,r,k,q,d]`. Fixing `k` gives one matrix product with rows
-`(u,r)`, columns `(q,d)` and contracted index `(s,b)`. The batch reuses
-the same right operand for every `k`. At uniform bond 64 this removes
-an 8 GiB fp64 copy of H1 and a 128 MiB copy of T per update. The update
-still needs two rank-five buffers at peak. In the x step, the final permutation
-writes the coarse tensor directly in physical site order, saving one rank-four
-copy per round. The lower tensor is consumed in its original order, so its
-`[l,u,r,d]` permutation can be released before the Gram cut.
+The isometry update processes up to eight values of the retained left
+bond `k1` at a time. This index survives all three contractions, so each
+batch fills its own part of the result. The update reuses two column-major
+workspaces across batches.
+
+1. Contract the upper tensor with the corresponding columns of the isometry
+   to form `H1[u,r1,s,l2,k1]`.
+2. For each `k1`, multiply H1 by the same lower tensor `T[s,l2,r2,d]`.
+   The rows are `(u,r1)`, the columns `(r2,d)` and the inner index `(s,l2)`.
+   Each matrix product spans the full inner dimension. A permuted output view
+   puts `k1` last in storage, giving `H2[u,r1,r2,d,k1]`.
+3. At fixed `(d,k1)`, the adjacent `(r1,r2)` axes of H2 contract directly
+   with the full isometry. This batch writes the corresponding `k1` range
+   of `[u,d,k1,k2]`. A final rank-four permutation puts the result in
+   physical site order, including the axis exchange for an x step.
+
+At uniform bond `D` each workspace holds `D^4 * min(D, 8)` elements.
+For fp64 at `D = 48`, H1 and H2 occupy 324 MiB each. They coexist during
+the middle product and no regrouped copy of H2 is needed. The lower tensor
+stays in its original order, so its `[l,u,r,d]` permutation can be released
+before the Gram cut.
 
 The Onsager diagnostic uses bounded exponentials and midpoint quadrature in
 the selected type. `--onsager-points=N` controls its discretization independently

@@ -570,6 +570,61 @@ deterministic per-edge tag agreement that SPMD MPI requires
 through them is ill-defined without un-scaling on store. A transposed view (pure
 stride flip, no scaling) may be assignable.
 
+### Positional contraction and partial trace
+
+Include `<uni20/symmetry/block_tensor_pairs.hpp>` to request arbitrary
+pairings. Both calls require [the bosonic Abelian category](categories.md)
+and local synchronous block storage, including packed CUDA storage. The
+constraint applies even when a particular pair list could be drawn without
+crossings. `contract` and `trace<End>` retain their planar meanings.
+
+Positions start at zero in the original tensor, with all codomain legs before
+all domain legs. Empty lists, out-of-range positions, repeated legs and
+incompatible space types fail at compile time. Space values, including labels,
+must match before computation. Labels may repeat.
+
+```cpp
+using P = uni20::AxisPair;
+// t : (l,d) <- (u,r). Close l with r, leaving d <- u.
+auto strip = uni20::partial_trace<P{0, 3}>(t);
+auto torus = uni20::partial_trace<P{0, 3}, P{1, 2}>(t);
+
+// Gram of the fused right legs of two stacked vertices.
+auto upper = uni20::contract_pairs<P{2, 0}, P{0, 2}>(uni20::adjoint(t), t);
+auto lower = uni20::contract(uni20::adjoint(t), t);
+auto gram = uni20::contract_pairs<P{1, 2}, P{2, 0}>(upper, lower);
+```
+
+In `contract_pairs`, a pair names a left leg and a right leg. Opposite sides
+require equal spaces. Two outputs or two inputs require explicit dual spaces.
+On each side the result keeps the surviving left legs followed by the
+surviving right legs, in their original order, regardless of pair order.
+The planner moves selected left outputs and right inputs to the right edge,
+bends each group in one repartition and aligns the joined legs in pair order.
+The resulting borrowed views feed `contract_adjacent<N>`. They share the
+input payload and may allocate host metadata. Dense kernels retain their
+usual packing choices.
+
+`contract_pairs<Pairs...>(out, left, right)` uses the same plan. The fixed
+output must have the exact result boundary and store every contributing key.
+Extra stored blocks become zero. Its payload must be disjoint from both
+inputs.
+
+In `partial_trace`, each pair names an output and an equal input. A
+permutation brings the selected legs to matching suffixes, then right-end
+traces close them in the listed order. Each step owns its result and retains
+the order of the surviving legs. Coordinates must match by occurrence even
+when several states have the same charge. The sum uses a diagonal view for
+dense axes. Coordinate-only pairs consume no dense axes. A key with no
+contributing block is absent. As for planar trace, compressed diagonal
+storage is excluded.
+
+Both calls accept an optional trailing `Precision`. All steps of a trace
+use one operation precision. Returning overloads inherit the first operand's
+leaf storage and allocation context. On CUDA the reductions, intermediate
+blocks and final scalar stay on the device. For a lazy conjugating view the
+device reduces the underlying values and conjugates the result in place.
+
 ## 8. Forward-compatibility seams
 
 The progression is multiplicity-free abelian (coupling multiplicity μ ∈ {0,1}) →

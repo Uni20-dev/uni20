@@ -200,12 +200,12 @@ a fixed epsilon: the transfer matrix holds `lambda_i / lambda_0 = exp(-2 pi X_i)
 so the rounding of the leading eigenvalue limits `X_i` to about
 `eps exp(2 pi X_i) / (2 pi)`.
 
-`contract` does not pack an operand, so each contraction in the header is
-written as a matrix product, with the surviving index group leading or trailing
-and the summed group adjacent on both operands, which is the form that
-dispatches to GEMM. Each regrouping between contractions is a `permute<>` view
-of the dense tensor, copied into a column-major tensor allocated at the selected
-precision.
+The dense update batches up to eight retained left-bond values through all
+three contractions. A permuted output view of the middle product keeps the
+two right bonds adjacent for the final GEMM batch. Only the rank-four
+regroupings require a copy. See the
+[dense HOTRG layouts](../../docs/tensor_network/dense_hotrg.md) for the
+contraction order and workspace sizes.
 
 The flow carries normalization logarithms and integer `log2_width` exponents;
 it never forms the represented lattice size or products of removed scales.
