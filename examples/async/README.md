@@ -22,6 +22,9 @@ diagnostics.
   captureless-coroutine implementations.
 - `async_tensor_matrix_product_example.cpp`: async Tensor matrix-product
   overwrite and update through normal kernel dispatch.
+- `mplapack_precision_example.cpp` runs four independent solves on one
+  scheduler at 80, 128, 256 and 400 bits. It requires
+  [MPLAPACK MPFR/MPC](../../docs/linalg/mplapack_mpfr.md).
 - `async_tbb_matrix_product_batch_example.cpp`: configurable parallel Tensor
   GEMM batch with scheduler concurrency, backend, and precision selection.
   [Profile this batch](../../docs/development/dispatch_profiling_tutorial.md) to compare

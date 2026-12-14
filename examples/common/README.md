@@ -2,6 +2,18 @@
 
 - `buildinfo_example.cpp` renders configured compiler, provider, feature, and
   environment metadata through the presentation layer.
+- The native math examples cover `beta_example`, `digamma_example`,
+  `dilog_example`, `expint_example`, `zeta_example`, `upper_gamma_example`,
+  `airy_example`, `factorial_example`, `native_agm_example`,
+  `native_reciprocal_math_example`, `native_compound_example` and
+  `native_exponential_math_example`. See the [scalar math guides](../../docs/tensor/).
+- With `UNI20_ENABLE_MPREAL=ON`, `mpreal_example`, `mpreal_exact_example`
+  and `mpreal_utilities_example` show exact and finite arithmetic.
+  `mpcomplex_example` covers the corresponding complex values.
+  `tensor_precision_example` shows how [tensor precision](../../docs/tensor/mpreal.md#tensor-precision)
+  governs element assignment, views and explicit conversion.
+- With [MPLAPACK MPFR/MPC](../../docs/linalg/mplapack_mpfr.md),
+  `mplapack_mpfr_example` solves a nearly singular complex system at 400 bits.
 - `mpreal_elementary_example.cpp` compares cancellation-prone formulas with
   `expm1` and `log1p` using one generic function for `double` and `mpreal`, then
   shows exact rational results and an explicit-precision hyperbolic function.

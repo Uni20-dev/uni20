@@ -24,7 +24,14 @@ valid: every untouched stored element remains zero.
 | `DenseMatrix<T>(rows, cols)` for fixed-precision numeric `T` | Zero, including native complex types. |
 | `DenseMatrix<T>(rows, cols, p)` for `mpreal` or `complex<mpreal>` | Actual zeros at precision `p`. |
 | `DenseMatrix<T>(rows, cols, p)` for fixed-precision numeric `T` | Zero; `p` must equal `native_precision<T>()`. No precision metadata is stored. |
-| `DenseMatrix<T>(uninitialized, rows, cols)` (with trailing `p` when required) | Unspecified native values or unset runtime-precision scalars; write before reading. |
+| `DenseMatrix<T>(uninitialized, rows, cols)` (optional trailing `p`) | Unspecified native values or unset runtime-precision scalars; write before reading. |
+
+For runtime-precision elements, `uninitialized` with a trailing precision
+sets that precision even before the first write. At finite precision, exact
+values round on assignment and values at another finite precision are
+rejected. Omitting the precision leaves each unset element free to acquire
+its own. Ordinary nonempty zero construction needs a precision.
+See [tensor precision](mpreal.md#tensor-precision).
 
 Composite operations can allocate work with `make_tensor_like(uninitialized, source, rows, cols)`
 from `<uni20/tensor/allocate_like.hpp>`. The result is a column-major owner with the requested
@@ -50,6 +57,11 @@ available with explicit extents, mapping builders, strides, storage contexts,
 and placement. Each element must receive a value before that value is consumed.
 The tag does not bypass required construction or destruction of nontrivial
 objects. It does not change the Tensor type or add runtime initialization state.
+
+Host tensors can also hold non-numerical elements. The
+[string tests](../../tests/tensor/test_tensor_strings.cpp) exercise
+construction, copy, move, reshape, views, fill and transforms with
+`Tensor<std::string, 2>`.
 
 The tensor layer passes `StorageInitialization::Zero` or `Uninitialized` to its
 storage factory. Low-level `HostBuffer(size)` and `CudaBuffer(size)` allocation

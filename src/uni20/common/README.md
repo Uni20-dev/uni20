@@ -8,7 +8,7 @@ or symmetry layers.
 ## Contents
 
 - `trace.hpp`, `trace_impl.hpp`, `trace_format_mdspan.hpp`: checked diagnostics
-  and trace formatting.
+  and trace formatting in the `tracer` namespace.
 - `diagnostic_error.hpp`: structured user/runtime error base with source and
   stacktrace context.
 - `gtest.hpp`: test helper integration.

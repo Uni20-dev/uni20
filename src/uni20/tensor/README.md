@@ -37,7 +37,7 @@ kernels operate on resolved mdspans.
   [`linalg/async/`](../linalg/async/).
 - `concepts.hpp`: tensor views and their immediate, mutable, owning, strided,
   and rank-constrained refinements.
-- `precision_source.hpp`: borrowed live defaults for descriptor and block views.
+- `precision_source.hpp`: live tensor precision bindings retained by copied descriptors and block views.
 - `output.hpp`: fixed-output validation, resizable-output shape preparation, and giving an
   output the operation precision before an operation writes.
 - `precision_access.hpp`: internal access through which operations and `at_precision`
@@ -45,11 +45,14 @@ kernels operate on resolved mdspans.
 - `reshape.hpp`: explicit no-copy, in-place, and owning reshape operations.
 - `permute.hpp`: borrowed strided axis permutations that return
   `MdspecTensorView`; prefer `Tensor(view)` for an owning permutation.
-- `precision_source.hpp`: live precision bindings retained by copied descriptors.
 - `shape.hpp`: checked runtime-extents construction shared by tensor factories.
 - `layout.hpp`: layout construction helpers.
 
 ## Notes
+
+- At a specified finite [tensor precision](../../../docs/tensor/mpreal.md#tensor-precision),
+  even unset elements keep that precision on assignment. Use
+  `at_precision(tensor, p)` to construct a converted owner.
 
 - Keep dense tensor behavior distinct from symmetry-aware block tensor behavior.
 - `Tensor<Element, Rank, ...>` is the concrete owning class, has runtime
