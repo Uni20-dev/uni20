@@ -651,6 +651,22 @@ from their owners. The host BLAS backend can still
 or stage a strided matrix in a batch. The enclosing phase includes that
 work in its time. The `result_copy` byte count excludes backend workspace.
 
+In the [D=32 comparison](https://github.com/Uni20-dev/uni20/pull/434)
+with `--window=4 --rounds=5 --block-rings=2,3` and one OpenBLAS thread,
+the cost of borrowing operands varied by CPU.
+
+| Host and CPU | Wall time, copies → views | Peak RSS with views |
+| --- | ---: | ---: |
+| polaron, Xeon Gold 6254 | 29.78 → 38.00 s (+28%) | No saving |
+| fracton, Threadripper 9970X | 13.87 → 14.52 s (+5%) | 25% lower |
+| ryzen, Core i7-12700KF | 18.94 → 17.81 s (−6%) | 29% lower |
+
+The Xeon slowdown comes from `contract_adjacent<2>(x_ready, middle)` in
+the three-site `ring_apply`. Both operands are strided views. The packed
+GEMM path can repack a block for each pair that uses it.
+[#438](https://github.com/Uni20-dev/uni20/issues/438) tracks measuring
+that cost and packing each block once per contraction.
+
 ### The cut rule
 
 | Option | States kept |
