@@ -17,7 +17,8 @@
 //
 // The contractions lower to GEMM. In the middle of the update, fixing the retained
 // isometry index gives a batch of matrix products that share the lower site tensor.
-// Other required regroupings materialize a permuted view in column-major storage.
+// The batch writes the right bonds next to one another for the last projection.
+// Only rank-four tensors need a materialized permutation.
 //
 // The step is written once for two places: host tensors of any real scalar type, and, in a build
 // with the CUDA, cuBLAS and cuSOLVER backends, CUDA tensors of float or double (`host_place`,
@@ -579,6 +580,46 @@ template <class Tensor4> [[nodiscard]] inline auto gram_y(Tensor4 const& t)
   return detail::permuted<0, 2, 1, 3>(paired, p); // [l1, l2, l1', l2']
 }
 
+namespace detail
+{
+// Keep eight independent middle products available to the batch backend.
+inline constexpr idx isometry_batch_size = 8;
+
+// Restrict one free axis without changing the strides of any other axes.
+// The isometry and the three work arrays outlive their slices.
+template <std::size_t Axis, class Tensor> [[nodiscard]] auto k1_range(Tensor& t, idx begin, idx count)
+{
+  auto restrict_axis = [=]<class Spec>(Spec const& s) {
+    using T = typename Spec::element_type;
+    using A = typename Spec::accessor_type;
+    using E = uni20::dextents<idx, Spec::rank()>;
+    std::array<idx, Spec::rank()> shape{}, strides{};
+    for (std::size_t i = 0; i < Spec::rank(); ++i)
+    {
+      shape[i] = s.extent(i);
+      strides[i] = s.stride(i);
+    }
+    shape[Axis] = count;
+    uni20::layout_stride::mapping<E> const mapping{E{shape}, strides};
+    auto const offset = static_cast<std::size_t>(begin * strides[Axis]);
+    if constexpr (uni20::MdspanLike<Spec>)
+    {
+      using Accessor = typename A::offset_policy;
+      return uni20::mdspan<T, E, uni20::layout_stride, Accessor>{s.accessor().offset(s.data_handle(), offset), mapping,
+                                                                 Accessor(s.accessor())};
+    }
+    else
+      return uni20::mdspec<T, E, uni20::layout_stride, A, typename Spec::data_descriptor_type>{
+          s.data_descriptor().offset_by(offset), mapping, s.accessor()};
+  };
+  auto slice = restrict_axis(uni20::mdspec_of(t));
+  auto read = restrict_axis(uni20::mdspec_of(std::as_const(t)));
+  using Selector = std::remove_cvref_t<decltype(t.backend_selector())>;
+  return uni20::MdspecTensorView<decltype(slice), decltype(read), uni20::tensor_storage_policy_t<Tensor>, Selector>{
+      slice, read, uni20::detail::descriptor_precision_source(t), t.backend_selector()};
+}
+} // namespace detail
+
 // The update network with a given isometry U[a, b, k] (a from the upper copy, b from the lower):
 //
 //               u                                    u
@@ -595,8 +636,9 @@ template <class Tensor4> [[nodiscard]] inline auto gram_y(Tensor4 const& t)
 //
 //   T'[u, k1, k2, d] = sum U[l1, l2, k1] Tu[u, l1, r1, s] Td[s, l2, r2, d] U[r1, r2, k2]
 //
-// in the order ((Tu U) Td) U: chi^6, chi^7, chi^6 in time and chi^5 in memory.  U is real, so
-// the U^dagger of the left pair is U itself.
+// in the order ((Tu U) Td) U. At uniform bond chi the three products cost O(chi^6),
+// O(chi^7) and O(chi^6), with O(chi^4) storage for a fixed batch size. U is real,
+// so the U^dagger of the left pair is U itself.
 template <class Tensor4, class Tensor3>
 [[nodiscard]] inline auto apply_isometry(Tensor4 const& upper, Tensor4 const& lower, Tensor3 const& iso,
                                          axis along = axis::y)
@@ -612,42 +654,45 @@ template <class Tensor4, class Tensor3>
 
   auto const tu = detail::permuted<0, 2, 3, 1>(upper, p); // [u, r1, s, l1]
 
-  // Keep H1 in its contraction output order. At fixed k1, (u,r1) are the rows,
-  // (s,l2) the contracted columns, and the same lower tensor supplies every RHS.
-  auto const second = [&] {
-    auto first = place.template make<R>(p, mu, n, ms, n, k); // H1[u,r1,s,l2,k1]
-    {
-      detail::lap const timer(spent().contract);
-      uni20::linalg::contract(first, uni20::scalar_at_precision<R>(1, p), tu, iso, array<axis_pair, 1>{{{3, 0}}},
-                              uni20::scalar_at_precision<R>(0, p), p);
-      wait_for(first);
-    }
-    auto held = place.template make<R>(p, mu, n, k, n, md); // H2[u,r1,k1,r2,d]
-    {
-      detail::lap const timer(spent().contract);
-      using namespace uni20::linalg;
-      auto gemm = select_backend(gemm_op{}, held, first, lower);
-      // Singleton axes may collapse the batch to one direct product.
-      auto strategies = backend_list{DirectGemmContractionBackend{gemm}, LoopedGemmContractionBackend{gemm}};
-      contract(strategies, held, uni20::scalar_at_precision<R>(1, p), first, lower,
-               array<axis_pair, 2>{{{2, 0}, {3, 1}}}, uni20::scalar_at_precision<R>(0, p), p);
-      wait_for(held);
-    }
-    return held;
-  }();
-  auto const h2 = detail::permuted<2, 4, 0, 1, 3>(second, p); // [k1, d, u, r1, r2]
-
-  // [k1, d, u, k2] = sum_{r1, r2} H2 U
-  auto third = place.template make<R>(p, k, md, mu, k);
+  // k1 is free throughout. Reuse both workspaces after projecting each batch
+  // into the corresponding range of the output, including a shorter last batch.
+  idx const width = std::min(k, detail::isometry_batch_size);
+  auto third = place.template make<R>(p, mu, md, k, k); // [u, d, k1, k2]
   {
+    auto first_storage = place.template make<R>(p, mu, n, ms, n, width);  // [u, r1, s, l2, k1]
+    auto second_storage = place.template make<R>(p, mu, n, n, md, width); // [u, r1, r2, d, k1]
     detail::lap const timer(spent().contract);
-    uni20::linalg::contract(third, uni20::scalar_at_precision<R>(1, p), h2, iso, array<axis_pair, 2>{{{3, 0}, {4, 1}}},
-                            uni20::scalar_at_precision<R>(0, p), p);
-    wait_for(third);
+    using namespace uni20::linalg;
+    auto const one = uni20::scalar_at_precision<R>(1, p);
+    auto const zero = uni20::scalar_at_precision<R>(0, p);
+    for (idx begin = 0; begin < k;)
+    {
+      idx const count = std::min(width, k - begin);
+      auto const left = detail::k1_range<2>(iso, begin, count);
+      auto first = detail::k1_range<4>(first_storage, 0, count);
+      auto second = detail::k1_range<4>(second_storage, 0, count);
+      auto out = detail::k1_range<2>(third, begin, count);
+
+      contract(first, one, tu, left, array<axis_pair, 1>{{{3, 0}}}, zero, p);
+      wait_for(first);
+
+      // At fixed k1, multiply (u,r1) by (r2,d) over (s,l2). Keep k1 slowest
+      // so r1 and r2 are adjacent for the final projection.
+      auto held = uni20::permute<0, 1, 4, 2, 3>(second);
+      auto gemm = select_backend(gemm_op{}, held, first, lower);
+      // A singleton batch can collapse to one direct product.
+      auto strategies = backend_list{DirectGemmContractionBackend{gemm}, LoopedGemmContractionBackend{gemm}};
+      contract(strategies, held, one, first, lower, array<axis_pair, 2>{{{2, 0}, {3, 1}}}, zero, p);
+      wait_for(second);
+
+      // Each (d,k1) slice projects the two right bonds onto k2.
+      contract(out, one, second, iso, array<axis_pair, 2>{{{1, 0}, {2, 1}}}, zero, p);
+      wait_for(out);
+      begin += count;
+    }
   }
-  // Write the physical site order directly, including the x step's exchange back.
-  if (along == axis::x) return detail::permuted<0, 2, 1, 3>(third, p); // [k1, u, d, k2]
-  return detail::permuted<2, 0, 3, 1>(third, p); // [u, k1, k2, d]
+  if (along == axis::x) return detail::permuted<2, 0, 1, 3>(third, p); // [k1, u, d, k2]
+  return detail::permuted<0, 2, 3, 1>(third, p);                       // [u, k1, k2, d]
 }
 
 template <uni20::Real R, class Place = host_place> struct step_result
