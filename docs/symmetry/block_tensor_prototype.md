@@ -22,8 +22,9 @@ U(1) two-site DMRG implementation. It must represent:
 It is a general fixed-order tensor morphism, not an MPS-specific container.
 The MPS and MPO names are aliases over the same `BlockTensor` mechanism.
 
-The prototype supports direct products of bosonic abelian symmetry factors.
-The current concrete target is one or more U(1) factors.
+The [built-in bosonic factors](categories.md#admission) are U(1), Z(N)
+and parity. The default category also admits their direct products and
+the trivial symmetry.
 
 ### Implemented first slice
 
@@ -56,8 +57,8 @@ operations:
 - delegation of the dense leaf backend list through each block storage policy;
 - a generic `Dual<S>` value adaptor whose quantum-number observations are dual;
 - zero-copy bosonic compile-time permutations within each morphism side;
-- zero-copy bosonic left/right `repartition` views with transformed canonical
-  keys and strided dense-block axis permutations; and
+- zero-copy bosonic `repartition` and `transpose` views with transformed
+  canonical keys and strided dense-block axis permutations;
 - synchronous adjacent pairwise contraction through ordinary tensor-level
   kernel dispatch into selectable local sparse output storage;
 - synchronous adjacent grouped contraction over one or more paired boundary
@@ -157,12 +158,32 @@ at every order.
 
 This does not extend the capabilities of an individual numerical backend or
 storage policy. The async contraction path still requires its supported
-rank-two dense-block GEMM geometry. CUDA block SVD accepts packed sparse and
-complete real tensors. It combines each contiguous column-major group of
-dense axes on a boundary into one matrix axis. Fixed charges and other
-coordinate-only factors retain their role in sector grouping. CUDA strided
-elementwise execution accepts at most eight compact iteration dimensions after
-merging. These requirements do not bound the number of tensor legs.
+rank-two dense-block GEMM geometry. With cuSOLVER, CUDA block SVD accepts packed
+sparse and complete tensors of real `float` or `double`. It combines each
+contiguous column-major group of dense axes on a boundary into one
+matrix axis. Fixed charges and other coordinate-only factors retain their
+role in sector grouping. CUDA strided elementwise execution accepts at most
+eight compact iteration dimensions after merging. These requirements do
+not bound the number of tensor legs.
+
+### Block SVD
+
+The [host `block_svd` overload](../../src/uni20/symmetry/block_tensor_svd.hpp)
+requires an `ImmediateBlockTensorView` that satisfies `BosonicAbelianBlockTensor`.
+Its real or complex scalar must satisfy `detail::HostSectorSvdScalar`, which
+checks the configured dense SVD kernels for column-major sector matrices.
+
+The [staged algorithm](block_tensor.md#9-block-svd-decomposition-selection-and-materialization)
+assembles and factorizes one matrix per conserved charge, selects
+metadata-bearing singular triplets and then allocates the output tensors.
+One decomposition can independently materialize kept, discarded, or
+paired-null triplets, together with side-specific full null spaces. Missing
+stored blocks remain explicit zero submatrices in the sector assembly metadata.
+Convenience helpers may compose those stages, but must not construct a full
+`BlockTensor` and subsequently mutate its block structure to truncate it.
+A two-site center has three outputs and one input. A right-end bend of its last
+physical output gives the matrix boundary `(l,p₁) ← (r,dual(p₂))`. `block_svd`
+accepts this view directly. Its left singular vectors give the left-canonical site.
 
 ## 2. Initial Type Shape
 
@@ -204,25 +225,14 @@ DomainType::size() + CodomainType::size()
 Concrete sector dimensions, local states, dense extents, and labels remain
 runtime values.
 
-The implemented slice currently accepts `LocalSpace`, `QNumSpace`,
-`BlockSpace`, and their explicit duals, and requires total tensor order from
-zero through four.
+The current owner accepts any number of `LocalSpace`, `QNumSpace` and
+`BlockSpace` factors and their explicit duals in any order.
 
 ## 3. Explicit Symmetry Context
 
-A `BlockTensor` stores an explicit `Symmetry`, including when its boundaries
-are empty or contain only `DenseSpace` factors. This follows the same rule as
-an empty `BlockSpace`: absence of sectors must not erase the symmetry context.
-
-Construction validates that every `LocalSpace`, `BlockSpace`,
-`IrregularSpace`, and `QNumSpace` factor carries exactly that symmetry.
-`DenseSpace` carries no symmetry and contributes the identity to the selection
-rule.
-
-The prototype rejects a symmetry containing a factor outside its supported
-bosonic abelian set. Supporting a new symmetry is an explicit extension of the
-block-legality implementation, not an unchecked interpretation of existing
-blocks.
+A `BlockTensor` stores an explicit `symmetry::Symmetry`, even when both
+boundaries are empty. Construction checks that every boundary factor
+carries that symmetry and that the [category admits it](categories.md#admission).
 
 ## 4. Domain, Codomain, and Duality
 
@@ -252,10 +262,12 @@ contribution independently. `Dual<S>` preserves the underlying basis
 occurrence order and dimensions; operations which observe a charge obtain
 `dual(q)`. The `DualSpace` concept makes explicit duality discoverable.
 
-`repartition<Side, End>(tensor)` bends one leftmost or rightmost factor across
-the morphism boundary and toggles its explicit duality. The current bosonic
-operation returns a borrowed view: it does not copy, reorder, or rewrite
-numerical payload. It may sort a transformed logical key index and may expose a
+`repartition<Side, End, Count>(tensor)` bends `Count` legs (one by default)
+around the chosen end and toggles their duality. The bosonic
+[`transpose(tensor)`](conventions.md#drawing-cyclic-order-and-bends)
+bends every leg, exchanging the two sides and reversing the order on each
+without conjugating the values. Both operations borrow the numerical
+payload. A view may sort a transformed logical key index and may expose a
 moved dense axis through `layout_stride`. A mapped view owns its boundary, key,
 and dense-block descriptor metadata, so temporary mapped views can be composed
 without retaining intermediate view objects. It also retains the ultimate
@@ -970,31 +982,17 @@ The first prototype deliberately defers:
 
 - non-abelian fusion multiplicities and coupling descriptors;
 - recoupling, braiding, and category-dependent block factors;
-- lazy categorical transpose, scaled views, and non-bosonic boundary transformations;
+- scaled views and non-bosonic boundary transformations;
 - mixed CPU/GPU, packed async, multi-device CUDA, and MPI storage;
 - replicated immutable block tensors;
-- coalescing and placement policies beyond canonical packed host storage;
-- asynchronous, generalized CUDA, and distributed block-SVD factorization and
-  materialization;
+- coalescing and placement across devices or MPI ranks;
+- asynchronous and distributed block SVD, and CUDA block SVD beyond
+  real `float` and `double`;
 - runtime-order Python-facing tensors.
 
 The opaque block key, explicit boundary orientation, storage concepts, and
 mdspec block interface are required now specifically so these features remain
 additive.
-
-The initial immediate-host block SVD accepts any `ImmediateBlockTensorView` and
-follows the staged design in
-[Block SVD: decomposition, selection, and materialization](block_tensor.md#9-block-svd-decomposition-selection-and-materialization):
-assemble and factorize one matrix per conserved charge, select
-metadata-bearing singular triplets, and only then allocate the final output
-tensors. One decomposition can independently materialize kept, discarded, or
-paired-null triplets, together with side-specific full null spaces. Missing
-stored blocks remain explicit zero submatrices in the sector assembly metadata.
-Convenience helpers may compose those stages, but must not construct a full
-`BlockTensor` and subsequently mutate its block structure to truncate it.
-A two-site center has three outputs and one input. A right-end bend of its last
-physical output gives the matrix boundary `(l,p₁) ← (r,dual(p₂))`. `block_svd`
-accepts this view directly. Its left singular vectors give the left-canonical site.
 
 ## 14. Required Prototype Tests
 
