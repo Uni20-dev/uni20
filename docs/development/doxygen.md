@@ -130,6 +130,13 @@ links to the corresponding README pages while generating the flat Doxygen site.
 Direct README links remain appropriate when a fragment identifies a specific
 section.
 
+Use normal Markdown section links within a page and between pages. The filter
+adds a page-specific label to each heading and rewrites fragment links to
+those labels. Doxygen 1.9.8 otherwise keeps `.md#` paths in the flat HTML
+site. Its GitHub-style heading IDs also number duplicate headings across
+the whole site, so a local link can land on a different page. The filter
+numbers duplicates within each page.
+
 ## 7. Validation
 
 Validate the Markdown hierarchy, local links, subsystem indexes, explicit

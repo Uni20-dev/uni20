@@ -344,8 +344,8 @@ For intermediate arguments it runs Miller's backward recurrence in ratios.
 Both scalar calls and sequence prefixes carry guard precision through the
 ratios, normalization and product. Binary32 uses binary64, the other native
 types use two significand words, and MPFR uses 80 extra bits.
-The identity $e^x=I_0(x)+2\sum_{k>0} I_k(x)$ normalizes the sequence without
-forming $e^x$. The ordinary function combines the binary exponent of its
+The identity $e^x=I_0(x)+2(I_1(x)+I_2(x)+⋯)$ normalizes the sequence
+without forming $e^x$. The ordinary function combines the binary exponent of its
 Miller product with the exponential factor before rounding to the final range.
 Fixed-order large-argument and uniform large-order expansions keep scalar
 evaluation practical for large arguments and 64-bit orders. The native
