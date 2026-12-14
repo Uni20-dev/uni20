@@ -362,9 +362,10 @@ it is fused with work that is needed anyway, and how often it is repeated when
 the same tensor is consumed several times.
 
 Repeated packing can be avoided without changing layout. A packed `t_c` operand
-can be kept with the tensor until its next write, so a tensor read by several
-contractions is packed once. This is a kernel-level cache, open to every
-layout.
+can be kept with the tensor until the next write to its data or prefactors, so
+a tensor read by several contractions is packed once. Writes through a view
+count, so the owner needs a write version that every write advances, wherever
+it comes from. This is a kernel-level cache, open to every layout.
 
 ## The face-off
 
@@ -415,8 +416,10 @@ implementations:
   symbols layer (#32). One-to-one right-end bends with outer multiplicity
   depend on it;
 - one conformance suite: pentagon and hexagon checks, agreement with a dense
-  embedding, round trips of every transform in both directions, and complex
-  `kappa` cases (A4) where phases matter;
+  embedding, round trips of every transform in both directions, complex
+  `kappa` cases (A4) where phases matter, and views formed before an in-place
+  scale or copy into their owner, which must read the new value under every
+  storage policy;
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
   per-block scale, and BLAS-1 with per-block weights.
 
@@ -474,9 +477,9 @@ multiplicity-free face-off.
 - **Keep or drop.** A contestant is kept if it is within about 10% of the best
   for some role on the supercomputer-class runs.
 - **The simpler one wins a tie.** Go through the kept contestants from the
-  simplest up, and drop one that never beats a simpler contestant still kept by
-  more than about 10% on any role. Every role then keeps a contestant within
-  about 10% of its best. The order, simplest first: no stored prefactor before
+  simplest up, and drop one if a simpler contestant that is still kept is
+  within about 10% of it on every role. Every role then keeps a contestant
+  within about 10% of its best. The order, simplest first: no stored prefactor before
   a stored one, and today's layout before a new one, which gives K0, C0, K1,
   C1. A dropped contestant survives only as a mode, and only if it costs
   nothing.
@@ -505,8 +508,17 @@ multiplicity-free face-off.
   and one scale for every block. A storage with stored prefactors therefore uses
   per-block reductions, or reconciles its scales first.
 - **Async.** A prefactor is part of a tensor's value. Changing it in place is a
-  write, ordered on the tensor's epochs like any other. A view computes its
-  factors when it is formed.
+  write, ordered on the tensor's epochs like any other.
+- **Views and stored prefactors (proposed; Ian to confirm).** A view computes
+  its own coefficients, the factors of its transform, when it is formed. It
+  reads its owner's prefactors when a kernel reads the data. So a view formed
+  before an in-place `scale`, or before a bit-exact copy into its owner, sees
+  the new value, as views do today (`test_block_tensor_adjoint.cpp`). A
+  prefactor write does not invalidate views; as today, only replacing or
+  structurally modifying the owner does. The alternative, invalidating views on
+  a prefactor write, would make a view's validity depend on the storage policy.
+  Reference §10.5 says that a view's prefactors are computed when it is formed;
+  it changes to match once this is decided.
 - **Async under layout C.** Async block storage today holds one `Async` value
   per key. In layout C a key's block is a strided slice of one `t_c`. That meets
   the open question on hazard granularity in `block_tensor.md` §11: epochs per
