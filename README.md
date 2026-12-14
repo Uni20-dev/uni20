@@ -32,21 +32,28 @@ Uni20 already contains several connected, tested vertical slices:
 - a finite open-chain spin-half Heisenberg calculation using
   symmetry-aware MPO and environments, matrix-free fixed-work Lanczos, and
   alternating two-site DMRG sweeps on CPU or a single resident CUDA device;
-- a bosonic Abelian U(1) `BlockTensor` model with typed domain/codomain spaces,
-  sparse and complete block patterns, packed host and CUDA storage,
-  structure-preserving contraction and linear operations, and staged
-  per-charge-sector SVD and truncation;
+- a symmetry-aware `BlockTensor` with typed codomain/domain spaces over U(1),
+  Z(N), bosonic parity and their products, a compile-time category that admits
+  only the symmetries its operations support (bosonic Abelian today), sparse
+  and complete block patterns, packed host and CUDA storage with explicit
+  transfers, planar bends, traces and contractions, positional leg-pair
+  contraction, and staged per-charge-sector SVD and truncation;
+- two-dimensional classical models through tensor renormalization: dense Ising
+  TRG and HOTRG, and a U(1) `BlockTensor` HOTRG for the XY model, each on CPU or
+  one CUDA device;
 - an epoch-ordered async runtime with C++ coroutine tasks, debug and oneTBB
   schedulers, CUDA-aware suspension and scheduling, task diagnostics with
   Graphviz DAG snapshots, and async wrappers over the dense operation surface;
-- ordered backend dispatch across CPU reference, BLAS, LAPACK, compiled CUDA,
-  cuBLAS, and cuSOLVER implementations, with explicit runtime decline and no
-  hidden host/device transfer;
+- ordered backend dispatch across CPU reference, BLAS, LAPACK, MPLAPACK,
+  compiled CUDA, cuBLAS, cuSOLVER, cuTENSOR, and cuTensorNet implementations,
+  with explicit runtime decline, explicit layout repair, and no hidden
+  host/device transfer;
 - fixed-rank dense `Tensor` values with compile-time rank and runtime extents,
   generated tensors, structural views, reductions, contractions,
   decompositions, and matrix-free Krylov algorithms;
 - real and complex `float`/`double` paths across the supported host and CUDA operations,
-  plus binary128 via MPLAPACK;
+  binary80 and binary128 via MPLAPACK, and arbitrary-precision MPFR/MPC values
+  whose precision is fixed per value and per tensor;
 - a presentation and diagnostics layer with selectable Unicode/emoji/ASCII
   terminal rendering, display-width-aware tables and tensor previews,
   structured kernel-dispatch failure reports, and stacktrace formatting.
@@ -166,6 +173,9 @@ truncation all walk that structure directly, producing sparse and complete
 block patterns rather than a dense array that happens to contain zeros.
 
 `BlockTensor` stores the codomain first, as TensorKit does: a sector matrix has output rows and input columns, and `contract(L, R)` composes them as `L ∘ R` ([convention](docs/symmetry/conventions.md)).
+A compile-time `Category` records which fusion and braiding a tensor admits, and
+an operation that has not been checked for a category does not compile for it
+([categories](docs/symmetry/categories.md)).
 
 Current host and single-GPU paths are stepping stones toward multi-GPU and
 MPI-distributed block placement, not assumptions embedded in the tensor

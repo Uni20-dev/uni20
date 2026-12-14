@@ -3,10 +3,12 @@
 ![Yushan as a tensor network](branding/uni20-logo.png)
 
 Uni20 is a C++23 tensor-network research library combining dense Tensor
-operations, ordered CPU/BLAS/LAPACK backend dispatch, matrix-free Krylov
-algorithms, and an epoch-based asynchronous runtime. The API is still in active
-design, but working `Async<Tensor>` examples now exercise the complete path from
-scheduling through backend kernels and structured presentation.
+operations, ordered CPU, BLAS, LAPACK, MPLAPACK, and CUDA backend dispatch, a
+symmetry-aware block-sparse `BlockTensor`, matrix-free Krylov algorithms, and an
+epoch-based asynchronous runtime. The API is still in active design, but
+working examples exercise the complete path from scheduling through backend
+kernels, including finite U(1) DMRG and tensor renormalization of
+two-dimensional models on CPU or one CUDA device.
 
 <table class="uni20-home-grid">
 <tr>
@@ -68,6 +70,9 @@ scheduling through backend kernels and structured presentation.
 - [MPS](tensor_network/mps.md)
 - [MPO operators](tensor_network/operators.md)
 - [QNum](symmetry/qnum.md)
+- [BlockTensor conventions](symmetry/conventions.md)
+- [BlockTensor categories](symmetry/categories.md)
+- [Linear algebra](linalg/)
 
 ## Development Notes
 

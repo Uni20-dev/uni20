@@ -40,12 +40,12 @@ rather than silently choosing one source.
 |---|---|---|
 | Architecture | [Architecture docs](architecture/) | Layering, backend selection, kernel dispatch, ordering, storage location, and heterogeneous execution design |
 | Tensor | [Tensor docs](tensor/) | Dense Tensor values and views, scalar policy, creation, reshape, materialization, and operation semantics |
-| Linear algebra | [Linear algebra docs](linalg/) | Mdspan lowering, BLAS/LAPACK adapters, dense operation dispatch, and MPLAPACK |
+| Linear algebra | [Linear algebra docs](linalg/) | Mdspan lowering, BLAS/LAPACK adapters, dense operation dispatch, solves, LU, least squares, precision refinement, and MPLAPACK |
 | Async and AD | [Async docs](async/) | `Async<T>`, epochs, buffers, schedulers, exceptions, DAG diagnostics, Tensor kernels, and value-level reverse AD |
 | Krylov | [Krylov docs](krylov/) | Solvers, defaults, convergence, exponential estimators, precision validation, and fixtures |
-| Symmetry | [Symmetry docs](symmetry/) | Quantum numbers, spaces, BlockTensor storage and views, block operations, and staged SVD |
+| Symmetry | [Symmetry docs](symmetry/) | Quantum numbers, spaces, BlockTensor categories, storage and views, planar and leg-pair operations, and staged SVD |
 | Tensor networks | [Tensor-network docs](tensor_network/) | Sparse operators, finite MPS/MPO, CPU/CUDA DMRG, performance baselines, and integration findings |
-| Backends | [Backend docs](backends/) | CUDA and MPI architecture, platform constraints, runtime design, and background surveys |
+| Backends | [Backend docs](backends/) | CUDA runtime and the cuBLAS, cuSOLVER, cuTENSOR, and cuTensorNet providers, MPI architecture, platform constraints, and background surveys |
 | Diagnostics | [Diagnostics docs](diagnostics/) | Presentation, display, trace diagnostics, logging plans, and Graphviz |
 | Python | [Python docs](python/) | Current smoke bindings, binding constraints, and future dtype/presentation policy |
 | Development | [Developer docs](development/) | Testing, review, Doxygen, build information, and agent-assisted workflow |
