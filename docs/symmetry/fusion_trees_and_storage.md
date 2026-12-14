@@ -126,7 +126,10 @@ space. It holds:
 - **the keys, in canonical order.** The order is lexicographic in the leg
   coordinates and then the descriptor. It extends today's order and agrees with
   it exactly for unique fusion. It depends only on the boundary and the
-  symmetry, so every MPI rank derives the same block identities.
+  symmetry, so every MPI rank derives the same block identities. These are the
+  legal keys. A tensor stores a subset of them, and its stored ordinals, the
+  positions in `stored_keys()`, are its own: a canonical index is never used as
+  an ordinal.
 - **the degeneracy extents of each key,** read from the leg spaces.
 - **groupings,** as index lists into the canonical order:
   - *by coupled sector*: the keys of each `t_c`, with each key's row and column
@@ -156,8 +159,9 @@ transpose, permutations and braids, and traces. A transform is a sparse map over
 canonical indices, in three classes:
 
 - **one to one:** each source key goes to one destination key with a scalar.
-  This covers every operation of a unique-fusion symmetry, including fermion
-  signs, the adjoint, changes of normalization, and right-end bends.
+  This covers every invertible operation of a unique-fusion symmetry,
+  including fermion signs, the adjoint, changes of normalization, and right-end
+  bends. A trace reduces even then.
 - **mixing:** small dense matrices act on the keys of one uncoupled-sector
   group. This covers F-moves, left-end bends of larger tensors, and permutations
   and braids when fusion is not unique.
@@ -176,8 +180,11 @@ TensorKit has the same two kinds of transform data
   applied by packing, recoupling and unpacking.
 
 TensorKit chooses between the two by the fusion style of the sectors, so an
-SU(2) right-end bend goes through the generic transformer with 1×1 recoupling
-blocks.
+SU(2) right-end bend goes through the generic transformer. Its recoupling
+matrices act on groups of trees with the same uncoupled sectors
+(`fusionblocks`). A group with one tree pair has a 1×1 matrix. A group with
+several, such as the two coupled channels of four spin-1/2 legs, has a larger
+matrix with one nonzero per column.
 
 Here the class is a property of each transform. A right-end bend is one to one
 for multiplicity-free fusion, and for generic fusion in the vertex bases of
@@ -193,8 +200,10 @@ the plan layer (#351). The structure layer only has to make both possible.
 
 A storage policy decides:
 
-- the storage order of the blocks, a permutation of the canonical order, and
-  their offsets and strides;
+- which legal keys it stores, their storage order (a permutation of that
+  subset of the canonical order), and their offsets and strides. Layout C
+  either zero-fills a missing rectangle of a `t_c` or requires complete
+  storage; the policy decides;
 - the per-block record. Today that is buffer, offset, strides and placement;
   one candidate adds a prefactor;
 - which views it presents without copying: one key's block, one sector matrix
@@ -260,8 +269,10 @@ storage; the last two are not.
   - Strengths: blocks can be permuted in place and viewed strided, and
     one-to-one transforms are cheap.
   - Composition is a GEMM per key pair, batched or grouped. #439 packs each
-    input block once per contraction and shares it, but still issues one GEMM
-    per block pair. A pack into one GEMM per `c` would be new work.
+    input block once per contraction and shares it while the packs fit its
+    scratch budget; beyond that a block may be packed again
+    (`tensor_contraction.md`). It still issues one GEMM per block pair. A pack
+    into one GEMM per `c` would be new work.
 - **C, coupled-sector matrices.** Each `t_c` is one dense column-major matrix,
   and key blocks are strided views into it, as in TensorKit.
   - Strengths: composition is one GEMM per `c`. A decomposition across the cut
@@ -287,6 +298,11 @@ storage; the last two are not.
 - **1, a stored prefactor per block.** The record of each block holds a scalar,
   so an owner can absorb a diagonal operation permanently without touching its
   data. Examples are a scale, a materialized bend, or fermion signs after a copy.
+  - A prefactor is never zero (reference §10.5), and absorbing must keep it in
+    range. A zero scale zeros the data and keeps the stored keys. An update
+    that would take the prefactor out of its safe range first normalizes the
+    block. Scaling 2^600 twice by 2^−600 shows why: the value 2^−600 is a
+    double, but the prefactor 2^−1200 is not.
   - The prefactor has the element type, and lives on the host, also for device
     data. A complex phase, such as the braiding phase of an Abelian anyon, needs
     complex elements anyway (reference §10.5).
@@ -375,8 +391,9 @@ and no version can count stores through them. So the proposal is:
   counter, of every source epoch that its read buffers select: a pack can read
   several timelines, as a bend view does when it takes blocks from several
   keys, and assigning a new value to an `async_block` binds a fresh queue.
-  Consumers of a pack still enroll their source reads, so that a failure
-  published after the pack still reaches them;
+  Consumers of a pack still enroll their source reads and await them before
+  using the pack, so that a failure published after the pack still reaches
+  them;
 - elsewhere, packed operands are explicit objects owned by the caller or a
   plan, as with oneMKL's `cblas_dgemm_pack` and `cblas_dgemm_compute`.
 
@@ -429,14 +446,17 @@ implementations:
   symbols layer (#32). One-to-one right-end bends with outer multiplicity
   depend on it;
 - one conformance suite: pentagon and hexagon checks, agreement with a dense
-  embedding, round trips of every transform in both directions, complex
-  `kappa` cases (A4) where phases matter, views formed before an in-place
-  scale or copy into their owner, which must read the new value under every
-  storage policy, a store through a kept handle followed by a contraction, and
-  a writable handle kept across a `scale` or copy of its owner, with the
-  behaviour of the chosen rule. Under the recommended rule a Debug build
-  reports the kept handle under every policy, and a fresh handle then checks
-  both the stored element and an untouched element of the same block;
+  embedding, round trips of every invertible transform in both directions,
+  reductions such as traces against explicit dense sums with several
+  contributions to one key, complex `kappa` cases (A4) where phases matter,
+  views formed before an in-place scale or copy into their owner, which must
+  read the new value under every storage policy (including an adjoint view of an
+  entry 1 whose owner is then scaled by `i`, which must read `-i`), a store
+  through a kept handle followed by a contraction, and a writable handle kept
+  across a `scale` or copy of its owner, with the behaviour of the chosen rule.
+  Under the recommended rule a Debug build reports the kept handle under every
+  policy, and a fresh handle then checks both the stored element and an
+  untouched element of the same block;
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
   per-block scale, explicit packed operands that outlive a contraction, and
   BLAS-1 with per-block weights;
@@ -466,8 +486,10 @@ where a workload tolerates it. `mpreal` is not a workload.
 ### Metrics
 
 - wall time;
-- passes over the data, bytes moved and kernel launches, from the dispatch
-  profile (#370);
+- dispatch counts from the dispatch profile (#370), and counters for packs,
+  repacks and reuse. Passes and logical bytes are derived from the shapes and
+  the copies, and kernel launches come from device traces. Logical bytes are
+  reported apart from measured memory traffic;
 - peak memory, and metadata per block;
 - accuracy against the dense reference, and the dynamic range that prefactors
   reach over a long run;
@@ -523,8 +545,9 @@ multiplicity-free face-off.
   two places:
   - batched and grouped GEMM backends. Uniform batches exist since #258; grouped
     GEMM with per-entry `alpha` would be new;
-  - packing. #439 packs each input block once per contraction. A scaled pack,
-    and a pack into one GEMM per `c`, would extend it.
+  - packing. #439 packs each input block once per contraction, within its
+    scratch budget. A scaled pack, and a pack into one GEMM per `c`, would
+    extend it.
 - **Whole-buffer fast paths.** A single-call reduction needs zero padding (#445)
   and one scale for every block. A storage with stored prefactors therefore uses
   per-block reductions, or reconciles its scales first.
@@ -532,9 +555,10 @@ multiplicity-free face-off.
   write, ordered on the tensor's epochs like any other.
 - **Views and stored prefactors (proposed; Ian to confirm).** A view computes
   its own coefficients, the factors of its transform, when it is formed. It
-  reads its owner's prefactors when a kernel reads the data. So a view formed
-  before an in-place `scale`, or before a bit-exact copy into its owner, sees
-  the new value, as views do today (`test_block_tensor_adjoint.cpp`). A
+  reads its owner's prefactors when a kernel reads the data, and a conjugating
+  view, such as an adjoint or `conj`, conjugates them with the data. So a view
+  formed before an in-place `scale`, or before a bit-exact copy into its owner,
+  sees the new value, as views do today (`test_block_tensor_adjoint.cpp`). A
   prefactor write does not invalidate views; as today, only replacing or
   structurally modifying the owner does. The alternative, invalidating views on
   a prefactor write, would make a view's validity depend on the storage policy.
@@ -545,10 +569,11 @@ multiplicity-free face-off.
   `find_block()` and `block_by_ordinal()` return views of the stored array
   `A_k`. With stored prefactors:
   - a read through a handle returns the block's value: the view's coefficient
-    times the owner's current prefactor times the stored element;
+    times the owner's current value `p_k A_k`, conjugated as a whole when the
+    view conjugates (reference §16.1, §16.7);
   - a handle on a block whose prefactor is not one is input-only, like today's
     scaled views (`block_tensor.md`, Read/write), because a store would have to
-    divide by the prefactor, inexactly, and not at all when it is zero;
+    divide by the prefactor, inexactly;
   - mutable access first normalizes the block: an explicit write that
     multiplies `A_k` by `p_k` and sets `p_k` to one;
   - the raw storage keeps exposing arrays and prefactors as stored, for kernels
@@ -559,7 +584,8 @@ multiplicity-free face-off.
   that write go through the normalizing access.
 - **Writable handles kept across writes (for Ian to decide).** Normalizing when
   mutable access is taken does not cover a writable handle kept across a later
-  `scale` or copy of its owner: under K1 and C1 those change only prefactors.
+  `scale` or copy of its owner: under K1 and C1 those can change only
+  prefactors.
   Today `h = t.block(k); scale(t, 2.0); h[0, 0] = 5.0` is valid and stores 5
   (`block_tensor.md`), while a raw store under K1 would give 10. The options:
   - **pin the block** while a writable handle exists, so that prefactor-only
