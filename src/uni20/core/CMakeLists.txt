@@ -3,6 +3,11 @@
 add_library(uni20_core INTERFACE)
 
 target_link_libraries(uni20_core INTERFACE uni20_deps)
+if(UNI20_DEBUG_DAG AND UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
+  # Host tensor headers include dispatch.hpp, whose registry guard needs the
+  # async runtime at link time. Keep async compile definitions local to its users.
+  target_link_libraries(uni20_core INTERFACE "$<LINK_ONLY:uni20_async>")
+endif()
 
 include(Uni20Provenance)
 set(UNI20_SOURCE_REVISION "" CACHE STRING "Explicit source revision for archive or externally managed builds")

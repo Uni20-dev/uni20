@@ -8,9 +8,7 @@ elseif(generator)
 else()
   set(generator "@CMAKE_GENERATOR@")
 endif()
-set(consumer_targets uni20_consumer)
 if(cuda_usage)
-  list(APPEND consumer_targets uni20_consumer_cuda_common uni20_consumer_cuda_core)
   string(APPEND build_dir "-cuda")
   set(cuda_args -DUNI20_ENABLE_CUDA=ON -DUNI20_BACKEND_CUDA=ON
     -DUNI20_BACKEND_CUBLAS=@UNI20_BACKEND_CUBLAS@ -DUNI20_BACKEND_CUSOLVER=@UNI20_BACKEND_CUSOLVER@
@@ -71,7 +69,7 @@ elseif(NOT result EQUAL 0)
   message(FATAL_ERROR "Consumer configuration failed: ${output}\n${error}")
 endif()
 run_checked(COMMAND "@CMAKE_COMMAND@" --build "${build_dir}" --config "${config}"
-  --target ${consumer_targets} --parallel 2)
+  --target uni20_consumers --parallel 2)
 if(developer_targets)
   file(REMOVE "${build_dir}/formatter-invoked" "${build_dir}/doxygen-invoked")
   run_checked(COMMAND "@CMAKE_COMMAND@" --build "${build_dir}" --config "${config}"
@@ -87,4 +85,4 @@ if(python_tests)
     --output-on-failure --no-tests=error -R "^python[.]bindings[.]")
 endif()
 run_checked(COMMAND "@CMAKE_CTEST_COMMAND@" --test-dir "${build_dir}" -C "${config}"
-  --output-on-failure --no-tests=error -R "^consumer(_cuda_(common|core)|_dispatch_off)?_runs$")
+  --output-on-failure --no-tests=error -R "^consumer(_.*)?_runs$")
