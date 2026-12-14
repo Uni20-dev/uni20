@@ -1,0 +1,450 @@
+# Fusion Trees and Block Storage
+
+**Status:** design brief for discussion, 2026-12-15. Nothing here is implemented.
+Every `BlockTensor` today uses unique fusion and stores its blocks with no
+per-block scalar. Part of #345. This note addresses the data-structure half
+of #349 and sets up the comparison between storage layouts that decides the
+rest.
+
+## Summary
+
+A tensor of a non-Abelian or fermionic symmetry has more blocks, and more ways to
+lay them out, than the U(1) tensors of today. This brief separates three things
+that are easy to conflate:
+
+- **the fusion structure:** which blocks a tensor with a given boundary has,
+  how they group, and how an operation maps the blocks of one boundary to those
+  of another;
+- **the storage policy:** where each block lives in memory, what record is kept
+  for it, and which views are free;
+- **the kernels:** lists of dense operations, each with one scalar `alpha`, as
+  today.
+
+The structure is shared by every storage policy of a category and fixes no part
+of the layout. Several storage policies can then coexist behind the `Storage`
+parameter. The open design question is whether blocks carry their own scalar
+prefactor, and how far blocks are coalesced. A **face-off** between a small set
+of candidates settles it. The candidates share one structure layer, one set of
+kernels and one set of workloads, and the decision criteria are fixed before
+any of them is measured.
+
+## What the reference already provides
+
+The [mathematics reference](../latex/block-tensor-mathematics.pdf) fixes the
+meaning of the stored numbers. Parts of it are normative and parts are
+proposals; this brief builds on both and does not reopen them.
+
+- **Trees and keys** (reference §9, with its proposal for #349).
+  - Standard trees fuse from the left, and the reference normalization makes
+    them isometric.
+  - A block key is the key coordinates of the legs followed by a *coupling
+    descriptor*: the coupled sector, the internal sectors and the vertex labels.
+  - With unique fusion the descriptor is empty, and the key is today's
+    `BlockKey`.
+  - A vertex label is a key coordinate, not a dense axis.
+  - The blocks with coupled sector `c` form the sector matrix `t_c`.
+- **The two ends** (§9.3). A bend at the right end takes each block to one block
+  times `sqrt(d_c / d_c')` and a phase. A bend at the left end of a tensor with
+  more than three legs re-associates both trees and mixes blocks.
+- **Prefactors** (§10.5, the plan under study). Two kinds of storage are described:
+  - *prefactor storage*, with an arbitrary scalar per block;
+  - *orthonormal storage*, whose prefactor is fixed at one.
+
+  The section also lists the *diagonal* operations, gives the rule that
+  `alpha` absorbs prefactors in a contraction, and proves that right-end bends
+  are diagonal in suitable vertex bases, with or without outer multiplicity.
+- **Patterns** (§16.7). A fixed pattern of operations, such as the effective
+  Hamiltonian of DMRG, has one coefficient for each combination of blocks. This
+  is the MPToolkit way of executing a chain.
+- **No Clebsch–Gordan storage** (§9.5).
+
+## The three layers
+
+```text
+symmetry symbols   F, R, kappa, d, N          #35 (#30–#34)   one per symmetry, cached
+        |
+fusion structure   keys, groups, transforms   this brief      one per boundary, shared, immutable
+        |
+storage policy     layout, per-block record   this brief      one per tensor type; several coexist
+        |
+worklists          dense kernels with alpha   existing dispatch, grouped GEMM, packing (#439)
+```
+
+### The fusion structure
+
+The structure is an immutable object shared by every tensor with the same
+symmetry and the same boundary values. It is computed once and cached under that
+identity. TensorKit likewise caches the subblock structure it derives from a
+space. It holds:
+
+- **the keys, in canonical order.** The order is lexicographic in the leg
+  coordinates and then the descriptor. It extends today's order and agrees with
+  it exactly for unique fusion. It depends only on the boundary and the
+  symmetry, so every MPI rank derives the same block identities.
+- **the degeneracy extents of each key,** read from the leg spaces.
+- **groupings,** as index lists into the canonical order:
+  - *by coupled sector*: the keys of each `t_c`, with each key's row and column
+    offset inside `t_c`;
+  - *by uncoupled sectors*: the keys that share every leg coordinate and differ
+    only in the descriptor. F-moves act within these groups;
+  - *by dense shape*, for batched kernels.
+- **lookup** from a key to its canonical index.
+
+A key has a size fixed at compile time by the category and the number of legs:
+- the leg coordinates;
+- for multiplicity-free fusion, the coupled sector and
+  `max(m-2,0) + max(n-2,0)` internal sectors, stored as the symmetry's packed
+  charge codes;
+- for generic fusion, `max(m-1,0) + max(n-1,0)` vertex labels as well (reference
+  §9.2).
+
+The structure never holds storage order, offsets, strides, buffers, placement or
+prefactors. The row and column offsets inside `t_c` are structural, because they
+follow from the canonical tree order. Only a layout that tiles `t_c` uses them.
+
+### Transforms
+
+An operation that changes the boundary has a **transform** from the source
+structure to the destination structure. Such operations are bends, the
+transpose, permutations and braids, and traces. A transform is a sparse map over
+canonical indices, in two classes:
+
+- **one to one:** each source key goes to one destination key with a scalar.
+  This covers every operation of a unique-fusion symmetry, including fermion
+  signs, the adjoint, changes of normalization, and right-end bends.
+- **mixing:** small dense matrices act on the keys of one uncoupled-sector
+  group. This covers F-moves, left-end bends of larger tensors, and permutations
+  and braids when fusion is not unique.
+
+Transforms are cached under the source structure and the operation. In Uni20 the
+operation is a compile-time descriptor, such as `repartition<Side, End, Count>`,
+so the cache key is the structure's identity and a static operation identity.
+
+The classification matches TensorKit's. Its `UniqueTreeTransformer` maps every
+source subblock to one destination subblock with a scalar. Its
+`GenericTreeTransformer` holds recoupling matrices over groups of trees and
+applies them by packing, recoupling and unpacking (`src/tensors/treetransformers.jl`).
+
+The difference in Uni20 is that the transform does not decide what happens to
+the data. What a one-to-one transform costs is a property of the storage policy.
+
+For a fixed pattern, the structure layer can compose the transforms and
+contraction coefficients into one coefficient per block combination (§16.7).
+Whether to execute operation by operation or by whole patterns is a choice for
+the plan layer (#351). The structure layer only has to make both possible.
+
+### The storage policy
+
+A storage policy decides:
+
+- the storage order of the blocks, a permutation of the canonical order, and
+  their offsets and strides;
+- the per-block record. Today that is buffer, offset, strides and placement;
+  one candidate adds a prefactor;
+- which views it presents without copying: one key's block, one sector matrix
+  `t_c`, or one uncoupled-sector group stacked along a trailing axis;
+- what a one-to-one transform costs it: a change of metadata only, or a pass
+  over the data;
+- which whole-buffer fast paths it supports. A single-call inner product needs
+  one scale for every block, and zero padding as well (#445).
+
+An operation asks the storage for a view. If a policy cannot present a view
+without copying, the backend's explicit layout repair (#304) and the grouped
+packing of #439 build a temporary operand, which the dispatch profile counts.
+Category and storage are matched by concepts, as today. A category with outer
+multiplicity may allow fewer storage policies than a multiplicity-free one;
+that is acceptable (#346).
+
+### An example
+
+Take SU(2) and the space `V = (0 : 2) + (1/2 : 3)`: spin 0 with degeneracy 2 and
+spin 1/2 with degeneracy 3. A tensor `t : (V, V) <- (V)` has four keys. With
+one input leg the coupled sector is that leg's sector, and the descriptors are
+empty.
+
+| Key `(a1, a2) <- (b1)` | `c` | Block shape | Elements |
+|---|---|---|---|
+| `(0, 0) <- (0)` | 0 | 2 x 2 x 2 | 8 |
+| `(1/2, 1/2) <- (0)` | 0 | 3 x 3 x 2 | 18 |
+| `(0, 1/2) <- (1/2)` | 1/2 | 2 x 3 x 3 | 18 |
+| `(1/2, 0) <- (1/2)` | 1/2 | 3 x 2 x 3 | 18 |
+
+- **Per-key packed:** four contiguous arrays, of 8 and three times 18 elements.
+- **Coupled-sector matrices:**
+  - `t_0` is a 13 x 2 matrix: 4 rows for `(0,0)` and 9 rows for `(1/2,1/2)`.
+  - `t_1/2` is a 12 x 3 matrix.
+  - Each key's block is a row slice, a strided view.
+
+Bend the last output to the inputs, giving `t' : (V) <- (V, V*)`. Each block's
+array becomes the same numbers with the last two axes exchanged, which is a
+strided view. Each block is multiplied by `sqrt(d_c / d_c')` and a phase, where
+`c' = a1`.
+
+So `(0, 1/2) <- (1/2)` gains `sqrt 2` and `(1/2, 1/2) <- (0)` gains `sqrt(1/2)`.
+The new sector matrix `t'_0` is made of `(0,0)` with factor 1 and `(0, 1/2)`
+with factor `sqrt 2`.
+
+- **Prefactor storage:** the bend is a view with new prefactors, and no number
+  moves. The new `t'_0` mixes two prefactors, though.
+- **Coupled-sector layout without prefactors** (TensorKit's): the bend rebuilds
+  `t'_0` and `t'_1/2` in one pass over the data. Afterwards each is a single
+  matrix ready for one GEMM.
+
+This is the trade-off the face-off measures.
+
+## The design space
+
+The candidates differ along four axes. The first two are properties of the
+storage; the last two are not.
+
+### Axis 1: layout and coalescing
+
+- **K, per-key packed.** Each key's block is contiguous, in canonical order. This
+  is today's packed storage generalized.
+  - Strengths: blocks can be permuted in place and viewed strided, and
+    one-to-one transforms are cheap.
+  - Composition is a GEMM per key pair, batched or grouped, or a grouped pack
+    into one GEMM per `c` (#439).
+- **C, coupled-sector matrices.** Each `t_c` is one dense column-major matrix,
+  and key blocks are strided views into it, as in TensorKit.
+  - Strengths: composition is one GEMM per `c`. A decomposition across the cut
+    uses `t_c` in place. A sum is one call. An inner product is one call per
+    `c` with weight `d_c`, or one call in orthonormal normalization.
+  - Weakness: any operation that regroups keys has to rebuild the matrices.
+- **U, uncoupled-sector stacks.** The keys of one uncoupled-sector group are one
+  array with a trailing axis over the trees. This is seam 4 of
+  [block_tensor.md](block_tensor.md) ("degeneracy dims × fusion multiplicity"),
+  extended to trees.
+  - Strength: an F-move is one GEMM on the trailing axis per group, with none of
+    the packing and unpacking that a per-tree layout pays.
+  - Its cost on composition is not known yet.
+
+### Axis 2: the scalar of a block
+
+- **0, no stored prefactor.** An owning tensor's numbers are its blocks in the
+  normalization of its storage: isometric, or orthonormal (reference §10.5).
+  - A view still carries a factor for each block, computed when the view is
+    formed, as views do today. A kernel that reads the view applies the factor
+    through `alpha`.
+  - Writing a view into an owner applies the factors to the data.
+- **1, a stored prefactor per block.** The record of each block holds a scalar,
+  so an owner can absorb a diagonal operation permanently without touching its
+  data. Examples are a scale, a materialized bend, or fermion signs after a copy.
+  - The prefactor has a type of its own (double precision for single- and
+    double-precision data) and lives on the host, also for device data.
+  - Writing a permuted fermionic tensor is then a bit-exact copy plus new
+    prefactors (#207).
+- **2, factorized scales.** Each `t_c` carries a row-scale vector and a
+  column-scale vector, one entry per tree. This is a candidate only if 1 wins
+  but conflicts with coalescing, and only for transforms whose factor separates
+  into a codomain part and a domain part.
+  - Composition then needs one diagonal scaling, which can be folded into
+    packing.
+  - Analysis only at first.
+
+Variant 1 with every prefactor fixed at one is variant 0. So "prefactor or not"
+can be a compile-time parameter of each layout, which keeps the face-off cheap
+and lets a losing option survive as a mode.
+
+### Axis 3: the coefficient strategy
+
+This axis is independent of storage.
+- **Per operation:** each operation applies its transform, as TensorKit does.
+- **Per pattern:** a fixed pattern applies one coefficient per block combination
+  and lowers to scaled GEMM chains, with the order chosen per block combination
+  (§16.7, #351). This is what MPToolkit does for chains with 6j and 9j symbols.
+
+### Axis 4: normalization
+
+The normalization is isometric (option A of the reference) or orthonormal
+(option B).
+- With a stored prefactor, changing normalization changes only prefactors, so
+  the choice moves to the interface.
+- Without one, each storage type fixes a normalization. The reference proposes
+  orthonormal storage for the vectors of iterative solvers and isometric
+  storage for operators.
+
+### Ruled out
+
+- **Explicit Clebsch–Gordan tensors**, for the reasons in §9.5.
+- **Dense embedding,** except as a test oracle.
+- **Symmetries whose F-symbols are complex in every gauge,** for now (§10.5).
+- **A stored matrix in the vertex labels per block.** The vertex-basis result
+  makes right-end bends diagonal. Other mixing is a transform, not a record.
+
+### Scalar normalization
+
+A coalesced GEMM over a group of blocks needs one scale for the whole group. In
+coupled-sector layout with stored prefactors, the blocks of one `t_c` can carry
+different prefactors after a diagonal operation, as in the example above. There
+are four ways to reconcile them:
+
+1. **Rescale in place.** Pick one prefactor for the group, rescale the blocks
+   whose prefactor differs, and record the common prefactor. This is a pass over
+   part of the data, and only allowed on a mutable owner.
+2. **Rescale while packing.** When an operand has to be packed anyway, for
+   example because a bend view no longer tiles `t_c`, the pack applies each
+   block's scale. The pack happens regardless, so the normalization is free.
+3. **Per-entry `alpha`.** Grouped GEMM APIs, such as oneMKL `gemm_batch` and
+   cuBLAS grouped batched GEMM, take an `alpha` per group. This needs no rescale,
+   at the price of smaller GEMMs.
+4. **Factorized scales** (variant 2).
+
+Option 2 is why prefactors and coalescing need not conflict. After a bend, the
+coupled-sector layout without prefactors pays a rebuild at the bend, and
+prefactor storage pays a scaled pack at the next composition. That is one pass
+over the data in both cases. The differences are when the pass happens, whether
+it is fused with work that is needed anyway, and how often it is repeated when
+the same tensor is consumed several times.
+
+## The face-off
+
+**Recommendation: yes.** Prefactors help only to the extent that algorithms
+spend time on diagonal operations, and coalescing helps only to the extent that
+kernels are launch-bound. Both depend on the algorithm (DMRG, fermionic 2D
+networks, PEPS-style recoupling) and on the hardware (CPU caches, GPU launch
+cost). Neither can be decided on paper. The `Storage` parameter, the dispatch
+layer, layout repair and grouped packing make it cheap to keep several policies
+and to measure them on equal terms.
+
+### The contestants
+
+The first round is a 2 x 2 of layout against prefactor:
+
+| | No stored prefactor | Stored prefactor |
+|---|---|---|
+| **K, per-key packed** | K0, the baseline: today's storage generalized | K1 |
+| **C, coupled-sector matrices** | C0, close to TensorKit | C1, prefactors with coalescing by scalar normalization |
+
+A second round follows only if the first round's workloads show the need:
+- **U0**, if F-moves dominate a workload;
+- **pattern coefficients against per-operation transforms**, on whichever
+  storage wins the DMRG workload;
+- **factorized scales**, if C1 loses only because its blocks carry mixed
+  prefactors.
+
+### Shared foundations
+
+These come first, so that the face-off compares designs rather than
+implementations:
+
+- the symbols for SU(2) and fermion parity (#30–#34, #352);
+- the fusion structure, the transforms and their caches;
+- one conformance suite: pentagon and hexagon checks, agreement with a dense
+  embedding, round trips of every transform in both directions, and complex
+  `kappa` cases (A4) where phases matter;
+- one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
+  per-block scale, and BLAS-1 with per-block weights.
+
+### Workloads
+
+The workloads are fixed before any contestant is measured.
+
+| | Workload | What it stresses | Whose case |
+|---|---|---|---|
+| W1 | SU(2) two-site DMRG, Heisenberg chain, with MPToolkit energies as oracle | contraction, Krylov, SVD | C, patterns |
+| W2 | Fermion parity times U(1), spinless or spinful Hubbard | fermionic permutations, all one to one | 1 |
+| W3 | Contractions of 4- to 6-leg SU(2) tensors in PEPS-like patterns | F-moves, left-end bends | U, K |
+| W4 | Krylov vector operations on large SU(2) vectors | sums, inner products, norms | orthonormal 0 |
+| W5 | Decomposition and truncation per coupled sector | sector-matrix assembly | C |
+
+Each workload runs on CPU (ryzen, polaron) and GPU (the GV100 on polaron and
+the RTX PRO 4500 on fracton). It runs at block sizes from launch-bound to
+compute-bound.
+
+### Metrics
+
+- wall time;
+- passes over the data, bytes moved and kernel launches, from the dispatch
+  profile (#370);
+- peak memory, and metadata per block;
+- accuracy against the dense reference, and the dynamic range that prefactors
+  reach over a long run;
+- a qualitative note on how much kernel code each contestant needed.
+
+### How the result is decided
+
+- **A default storage per tensor role.** The roles are operators and isometries,
+  vectors of iterative solvers, and environments. The default for a role is the
+  simplest contestant within about 10% of the best on that role's workloads.
+- **Keep a second policy** only where it wins a role by more than about 25%.
+- **No regression for unique fusion.** U(1) and Z(N) tensors must stay as fast
+  as today.
+- **The results are recorded in this note,** with the analytic counts next to
+  the times.
+
+Mixed roles are natural. An effective operator in prefactor storage applied to a
+vector in orthonormal storage reconciles the two in `alpha` (reference §10.5).
+The face-off should therefore also compare one storage for everything against a
+storage chosen per role.
+
+## How this fits Uni20 today
+
+- **The type.** `BlockTensor<T, Codomain, Domain, Storage, Category>` stays as
+  it is. Storage policies for multiplicity-free and generic fusion are new types,
+  matched to the category by concepts (#433). `key_type` comes from the
+  structure, and is today's `BlockKey` for unique fusion.
+- **Views.** Today's mapped views of permutations, repartitions and adjoints
+  become a transform plus a factor per block. The one-to-one case keeps today's
+  zero-copy behaviour, now for fermions and for right-end bends too.
+- **Kernels.** Worklists of dense operations with `alpha` already exist.
+  Prefactors and coefficients change only `alpha`. Coalescing happens in the
+  grouped GEMM backends and in the grouped packing of #439, which gains an
+  optional per-block scale.
+- **Whole-buffer fast paths.** A single-call reduction needs zero padding (#445)
+  and one scale for every block. A storage with stored prefactors therefore uses
+  per-block reductions, or reconciles its scales first.
+- **Async.** A prefactor is part of a tensor's value. Changing it in place is a
+  write, ordered on the tensor's epochs like any other. A view computes its
+  factors when it is formed.
+- **Devices and MPI.**
+  - Prefactors are host metadata, and `alpha` is passed by host pointer.
+  - The structure is replicated on every rank. Storage order and prefactors
+    travel with block ownership.
+- **Precision.** A prefactor has its own type. For runtime-precision elements,
+  such as `mpreal`, it must be at least as precise as the elements, so a double
+  is not enough there.
+
+## Plan
+
+1. **This brief,** and decisions on the questions below.
+2. **Shared foundations:** symbol data for SU(2) and fermion parity, the fusion
+   structure, transforms and caches, and the conformance suite.
+3. **The four first-round contestants,** CPU first. Each needs only the
+   operations the workloads use: composition, `contract_pairs`, bends, scale,
+   sums, inner products and norms, and decompositions per coupled sector.
+4. **The face-off,** on CPU and then GPU. Record the results here and decide the
+   defaults.
+5. **The rest of the operation matrix (#348)** for the chosen storage policies.
+   Pattern coefficients follow (#351) if W1 shows the need.
+
+## Questions for Ian
+
+1. **Defaults per role.** Is a default storage per tensor role acceptable, or
+   should there be one default with the others opt-in?
+2. **Workload weights.** Which workloads matter most: SU(2) chains, fermionic 2D
+   networks, anyonic chains?
+3. **Generic fusion.** Should it be in the first implementation, or designed for
+   but built after multiplicity-free fusion, following #352?
+4. **Prefactors for runtime precision.** Should the prefactor type follow the
+   element type for `mpreal` tensors?
+5. **Unique fusion.** Should coupled-sector layout eventually become the default
+   for unique fusion too, if it wins? Today that case already coalesces through
+   grouped packing.
+
+## Related
+
+- [The mathematics of BlockTensor](../latex/block-tensor-mathematics.pdf), §9
+  (trees, keys, the two ends, representations elsewhere), §10.5 (prefactors and
+  two kinds of storage) and §16 (coefficients, patterns).
+- [BlockTensor](block_tensor.md): §6 (per-block record), §8 (seams) and §11
+  (open questions).
+- [Block Coalescing](block_coalescing.md): single-axis coalescing and the
+  crossover that decides it.
+- [BlockTensor categories](categories.md).
+- Issues: #345 (tracking), #346–#352, #35 and #30–#34 (coupling data).
+- TensorKit.jl: `src/tensors/tensor.jl` (one flat data vector, coupled-sector
+  blocks and strided subblocks) and `src/tensors/treetransformers.jl` (cached
+  unique and generic tree transformers); the TensorKit paper,
+  arXiv:2508.10076.
+- MPToolkit (McCulloch 2007) and QSpace, as summarized in reference §9.5.

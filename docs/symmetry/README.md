@@ -33,6 +33,9 @@ symmetry-aware block-sparse Tensor path.
   and layout model refined by `BlockTensor`.
 - [Block Coalescing](block_coalescing.md) covers GEMM grouping and placement
   interactions.
+- [Fusion Trees and Block Storage](fusion_trees_and_storage.md) separates the
+  shared fusion structure from storage policies, and proposes the face-off that
+  decides per-block prefactors and coalescing for non-Abelian storage.
 - [Axis Labels, Contraction, and Braiding](axis_labels_and_braiding.md) defines
   the intended user-facing axis and permutation policy.
 - [Raw Primitives and Symmetric Lowering](raw_primitives_and_lowering.md)
