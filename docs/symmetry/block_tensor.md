@@ -2,27 +2,14 @@
 
 The type signatures, indices, and operand order below follow the implemented [BlockTensor convention](conventions.md).
 
-**Status:** central active design for the future symmetry-aware `BlockTensor`;
-not current implemented API behavior.
-
-The first implementation is governed by the narrower
-[Bosonic Abelian BlockTensor Prototype](block_tensor_prototype.md). Where the
-illustrative future interfaces in this note differ, the prototype document is
-authoritative for the initial API.
-
-This is a draft design note. It records the agreed design of the uni20
-`BlockTensor` — the symmetry-typed, block-sparse tensor that is the central data
-model the execution stack operates on — together with its dense-block leaf, its
-storage/layout foundation, its view algebra (transpose / conjugate / scale), and
-the forward-compatibility seams that keep multiplicity-free abelian symmetries now
-extensible to outer multiplicities, fusion trees, and the fully general braided
-case later. It is design direction, not a description of current implemented
-behavior.
+The [Bosonic Abelian BlockTensor Prototype](block_tensor_prototype.md)
+describes the implemented API, including immediate and per-block async
+host storage and packed storage on one CUDA device. This design also covers
+proposed extensions for mixed placement, MPI replication and distribution,
+fusion trees and braiding.
 
 Related notes:
 
-- `docs/symmetry/block_tensor_prototype.md` -- the scoped host-only bosonic
-  abelian implementation contract.
 - `docs/symmetry/spaces_duals_and_morphisms.md` — the canonical space,
   duality, domain/codomain, and contraction model.
 - `docs/symmetry/block_sparse_tensor.md` — the two-level tensor + layout linchpin (this note refines it).
@@ -56,10 +43,7 @@ scalars that lower directly to the BLAS `op` (`N`/`T`/`C`/`R`) and `alpha`.
 The per-block scalar is the
 multiplicity-free abelian shadow of fusion-tree recoupling, so the same slot that
 carries a category-defined bend or adjoint phase today carries a recoupling
-transform later. The
-mechanism is designed for CPU + CUDA + MPI from day one; the first implementation
-target is `HostOnly`, with immutable host replication (MPO/environment tensors) as
-the first MPI use, ahead of device residence.
+transform later.
 
 ## 1. Scope and the two-policy storage split
 
@@ -294,7 +278,9 @@ location.
 `Storage` is the **container-level** policy (§1). At compile time it fixes (a) the
 form of the per-block metadata record (§6), (b) the `TensorStorage` of the dense
 blocks, and (c) whether and how the per-block data is wrapped for the async
-runtime. Distribution belongs here, and only here:
+runtime. The [implemented storage policies](block_tensor_prototype.md#7-storage-concepts)
+include separate host blocks and packed host or CUDA blocks. The following
+policy names describe proposed placement options.
 
 - **`HostOnly`** — blocks live only in host-addressable memory; the record is
   `(buffer, offset, strides)` with no location fields. The lean default (no device
@@ -335,11 +321,9 @@ Distribution is never a *leaf* storage kind: a dense tensor striped over MPI ran
 is conceivable but off-roadmap — dense blocks are sized to be resident on one node.
 **MPI is a `BlockTensorStorage` capability; CUDA vs CPU is the memory kind.**
 
-Sequencing: the first MPI need is **immutable host replication** (MPO / environment
-tensors, `HostOnly`, made available across MPI ranks via `ReplicatedBlockTensor`) — the
-easy persistent-object path — ahead of mutable distributed blocks and ahead of
-device residence. So `HostOnly` → MPI replication → `HostOrDevice` / `Mpi<…>`
-residence.
+The proposed first MPI use is immutable host replication of MPO and
+environment tensors via `ReplicatedBlockTensor`. Mutable distributed
+blocks would follow.
 
 ### Explicit host and CUDA transfers
 
@@ -850,11 +834,10 @@ metadata.
   replicas; mutable ⇒ singleton location / replicated ⇒ immutable).
 - Two storage policies: leaf `TensorStorage` (`Cpu`/`Cuda` memory kind; MPI never a
   leaf kind) and container `BlockTensorStorage` = the `Storage` parameter
-  (`HostOnly` first, then `HostOrDevice` closed variant, then `Mpi<X>` with `X` the
-  node-local policy). The container policy fixes the per-block record form, the
-  blocks' leaf storage, and the async wrapping; distribution is a compile-time
-  capability of the container policy, placement is runtime; dispatch reads policy
-  traits, never template names.
+  (see the proposed placement options in §5). The container policy fixes the
+  per-block record form, the blocks' leaf storage and the async wrapping.
+  Distribution is a compile-time capability of the container policy. Placement
+  is a runtime value. Dispatch reads policy traits.
 - One final, defaulted `CategoryType` parameter carries fusion and braiding
   styles. Factors supply styles at runtime. The tensor admits a symmetry by
   the [admission table](categories.md#admission), including the current

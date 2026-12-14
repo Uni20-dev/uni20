@@ -37,19 +37,21 @@ For `N` contracted axis pairs, the output rank is
 original order, followed by uncontracted right axes in their original order.
 The front end rejects out-of-range axes, repeated axes, unequal paired extents,
 an incorrectly shaped output, and an obvious same-object output/input alias.
-Less obvious overlapping storage is a caller precondition.
+Callers must keep output elements disjoint from both inputs, including
+for views of a shared buffer. The [async overload](../../src/uni20/linalg/async/contract.hpp)
+also rejects an output that shares an epoch queue with either input.
 
 Contraction is bilinear. It does not implicitly conjugate either input. A
 caller requests conjugated values through an accessor-bearing view such as
-`uni20::conj(lhs)`. Contracting all axes returns a rank-zero tensor but remains
-distinct from the conjugate-linear-left `inner_product` operation. Contracting
+`uni20::conj(lhs)`. Contracting all axes writes a rank-zero output. This
+differs from `inner_product`, which conjugates the left input. Contracting
 no axes produces an outer product.
 
-The fixed output determines the arithmetic scalar type. The reference backend
-accepts inputs convertible to that type and evaluates their elements through
-their accessors. Provider backends may require identical scalar types; a mixed
-`float`/`double` contraction into `double` uses reference arithmetic without
-implicitly allocating converted input tensors. This fixed-output API does not
+The fixed output determines the arithmetic scalar type. The CPU reference
+backend accepts inputs convertible to that type and reads them through
+their accessors. Providers may require identical scalar types. On the host,
+a mixed `float`/`double` contraction into `double` can use reference arithmetic
+without allocating converted inputs. This fixed-output API does not
 infer an output type. The allocating BlockTensor API selects its result scalar
 from the input scalar product type.
 
@@ -82,8 +84,8 @@ the unconverted reference loop.
 
 `contract_op<LhsRank, RhsRank, ContractedRank>` carries normalized
 `ContractionAxes`. Tensor storage policy remains visible while the front end
-selects a backend. It then materializes each fixed operand exactly once through
-`mdspec_of()` and dispatches:
+selects a backend. The synchronous overload obtains descriptors with
+`mdspec_of()`. For fixed-precision results it dispatches the following call.
 
 ```cpp
 dispatch_kernel(
@@ -96,6 +98,11 @@ dispatch_kernel(
     beta);
 ```
 
+For a runtime-precision result, dispatch appends the operation `Precision`
+after `beta`. The async overload awaits the operands and coefficients, then
+uses the synchronous path for runtime precision and `co_dispatch_kernel`
+for fixed precision.
+
 The dispatcher does not acquire data handles. The selected backend acquires
 the execution-domain read and write leases and calls an ordinary resolved-view
 implementation. No operation-tag redispatch occurs after acquisition.
@@ -104,7 +111,9 @@ implementation. No operation-tag redispatch occurs after acquisition.
 when the acquired mdspan reference types support the required scalar
 conversion, multiplication, accumulation, and assignment expressions. Every
 element is evaluated through its accessor. Consequently conjugating and other
-compatible semantic accessors are preserved.
+compatible semantic accessors are preserved. When two matrices contract
+over one axis, the [CPU kernel](../../src/uni20/linalg/cpu/contract.hpp)
+can read a generalized diagonal directly from its stored components.
 
 `DirectGemmContractionBackend` implements the first direct no-copy lowering. It
 builds joint M, N, and K stride groups from normalized mdspec mappings. When
@@ -127,6 +136,12 @@ of the remaining outer indices. The contracted dimensions must merge to a
 single K group. Each product writes a disjoint slice with the original
 `beta`, even when the output matrices interleave in memory. A zero input
 batch stride reuses that matrix in every product.
+
+For [uniform host BLAS batches](mdspan_dispatch.md#uniform-gemm-batches),
+the four native scalar types use an isolated scheduler batch when the
+backend proves the outputs disjoint, `count > 1` and
+`count * M * N * K` is at least 16,777,216. Without a scheduler, the caller runs
+the entries serially and [warns once per process](../async/schedulers.md#lightweight-task-batches).
 
 For example, the column-major HOTRG contraction `ursbk,sbqd -> urkqd`
 batches over `k`, shares the right operand, and retains `(u,r)` and `(q,d)`
@@ -191,9 +206,14 @@ cuTENSOR contraction, looped cuBLAS GEMM, then CUDA reference contraction.
 When cuBLAS is enabled and cuTENSOR is absent, packed cuBLAS precedes CUDA reference.
 Each optional provider enters the selector when configured. The reference
 kernel handles nonadjacent contracted axes directly on the input device.
-An explicit `CutensorBackend{}` selects only cuTENSOR. See the
-[CUDA contraction backend](../backends/cuda/cutensor.md) for eligibility,
-plan reuse, and the benchmark that exercises these choices.
+
+For a native [cuTENSOR contraction](../backends/cuda/cutensor.md#operands-and-dispatch),
+both inputs and the output must start at 16-byte aligned addresses after
+applying block and view offsets and any rank-zero mapping origin.
+Otherwise the backend returns `KernelAttempt::unsupported_alignment`
+before planning or submission ([#430](https://github.com/Uni20-dev/uni20/pull/430)).
+The default selector tries the next CUDA backend. An explicit
+`CutensorBackend{}` selects only cuTENSOR.
 
 ### Packed GEMM
 
@@ -243,11 +263,14 @@ and provider-specific crossovers are tracked in [#304](https://github.com/Uni20-
 
 ### Grouped host block products
 
-A synchronous block contraction can reuse layout repair across the products
-in its worklist. The default host BLAS path checks for multiple contracted
-dense axes with a split reduction. It chooses one order for each of M, N and
-K from the strides of participating blocks. Each input block keeps its own
-extents and strides. A block that BLAS can read in that order stays in place.
+A synchronous [BlockTensor contraction](../symmetry/block_tensor_prototype.md#morphism-operations)
+can [share packed inputs](https://github.com/Uni20-dev/uni20/pull/439)
+across its worklist. This optimization requires at least two products,
+multiple contracted dense axes and a split reduction. It supports the
+same scalar types as [packed host GEMM](#packed-gemm). The planner chooses
+one order for each of M, N and K from the strides of participating blocks.
+Each input block keeps its own extents and strides. A block that BLAS
+can read in that order stays in place.
 The planner checks every projection and the scratch budget before any group
 runs. A user contraction selector override, unsupported descriptor or declined
 plan retains ordinary per-product dispatch.
@@ -287,4 +310,6 @@ The next operation-level additions are:
 1. A replaceable-output overwrite operation distinct from fixed-output
    contraction.
 2. Residual-K accumulation across multiple contracted stride groups.
-3. Batch compatible contributions across distinct BlockTensor worklist entries.
+3. Submit compatible products from distinct BlockTensor worklist entries
+   in one provider batch. The [grouped host path](#grouped-host-block-products)
+   shares packing and issues one GEMM per product.
