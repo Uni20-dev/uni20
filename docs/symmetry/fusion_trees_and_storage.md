@@ -362,10 +362,16 @@ it is fused with work that is needed anyway, and how often it is repeated when
 the same tensor is consumed several times.
 
 Repeated packing can be avoided without changing layout. A packed `t_c` operand
-can be kept with the tensor until the next write to its data or prefactors, so
-a tensor read by several contractions is packed once. Writes through a view
-count, so the owner needs a write version that every write advances, wherever
-it comes from. This is a kernel-level cache, open to every layout.
+can be kept until the next write to the tensor's data or prefactors, so a
+tensor read by several contractions is packed once. This is a kernel-level
+cache, open to every layout, and it is sound only where every write is visible
+to it. Synchronous storage hands out raw writable handles (`block()`, the
+`block()` of a mapped view, `storage().buffer().data()`, `diagonal_values()`),
+and no version can count stores through them. So the proposal is:
+- implicit reuse only for async storage, where every write is ordered on the
+  tensor's epochs and the version advances inside the writer's epoch;
+- elsewhere, packed operands are explicit objects owned by the caller or a
+  plan, as with oneMKL's `cblas_dgemm_pack` and `cblas_dgemm_compute`.
 
 ## The face-off
 
@@ -417,9 +423,9 @@ implementations:
   depend on it;
 - one conformance suite: pentagon and hexagon checks, agreement with a dense
   embedding, round trips of every transform in both directions, complex
-  `kappa` cases (A4) where phases matter, and views formed before an in-place
+  `kappa` cases (A4) where phases matter, views formed before an in-place
   scale or copy into their owner, which must read the new value under every
-  storage policy;
+  storage policy, and a store through a kept handle followed by a contraction;
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
   per-block scale, and BLAS-1 with per-block weights.
 
@@ -477,8 +483,8 @@ multiplicity-free face-off.
 - **Keep or drop.** A contestant is kept if it is within about 10% of the best
   for some role on the supercomputer-class runs.
 - **The simpler one wins a tie.** Go through the kept contestants from the
-  simplest up, and drop one if a simpler contestant that is still kept is
-  within about 10% of it on every role. Every role then keeps a contestant
+  simplest up, and drop one if a simpler contestant that is still kept is at
+  most about 10% slower than it on every role. Every role then keeps a contestant
   within about 10% of its best. The order, simplest first: no stored prefactor before
   a stored one, and today's layout before a new one, which gives K0, C0, K1,
   C1. A dropped contestant survives only as a mode, and only if it costs
@@ -519,6 +525,23 @@ multiplicity-free face-off.
   a prefactor write, would make a view's validity depend on the storage policy.
   Reference §10.5 says that a view's prefactors are computed when it is formed;
   it changes to match once this is decided.
+- **Block handles and stored prefactors (proposed; Ian to confirm).** The
+  reference defines a block's coefficients as `p_k A_k`, but `block()`,
+  `find_block()` and `block_by_ordinal()` return views of the stored array
+  `A_k`. With stored prefactors:
+  - a read through a handle returns the block's value: the view's coefficient
+    times the owner's current prefactor times the stored element;
+  - a handle on a block whose prefactor is not one is input-only, like today's
+    scaled views (`block_tensor.md`, Read/write), because a store would have to
+    divide by the prefactor, inexactly, and not at all when it is zero;
+  - mutable access first normalizes the block: an explicit write that
+    multiplies `A_k` by `p_k` and sets `p_k` to one;
+  - the raw storage keeps exposing arrays and prefactors as stored, for kernels
+    that handle prefactors themselves.
+
+  Several dozen call sites under `src/uni20` use handles. Under K0 and C0
+  nothing changes for them; under K1 and C1 they read correct values, and those
+  that write go through the normalizing access.
 - **Async under layout C.** Async block storage today holds one `Async` value
   per key. In layout C a key's block is a strided slice of one `t_c`. That meets
   the open question on hazard granularity in `block_tensor.md` §11: epochs per
@@ -553,7 +576,12 @@ multiplicity-free face-off.
 ## Open questions
 
 Every question of the earlier drafts is answered under "Decisions so far". Two
-things stay open by design:
+proposals wait for Ian, under "How this fits Uni20 today":
+- how views read stored prefactors;
+- what block handles return, and how they are written, when a block's
+  prefactor is not one.
+
+Two things stay open by design:
 - the workload weights, until the first measurements exist;
 - the mechanism for choosing a result's storage when an operation's tensors
   use different storage policies. It is designed together with the operations
