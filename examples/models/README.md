@@ -582,17 +582,16 @@ IDs. Native real values are round-trip decimal strings in JSON. An unavailable
 level or crossing is `null` in JSON and an empty field in CSV or TSV. Use
 `--overwrite` to replace an existing result file.
 
-`--profile` adds an `Engine profile` table for the whole run, sent to the
-terminal and to named JSON. It has a row for every engine phase: the Gram, the
-three parts of the cut, the update, normalization, the one-tensor reader, the
-setup, operator applications and Arnoldi of the multi-tensor rings, and two
-kinds of copy. Each row gives its exclusive and inclusive wall time, its number
-of calls and the scalar bytes it copied. Exclusive times do not count nested
-phases, so they add up to the profiled time. The table's metadata gives the
-whole run's wall time and the part outside every phase. `operand_copy` measures
-copies of permuted, bent and adjoint views before a contraction. Configure
-with `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` to pass the views directly. The
-`operands` metadata entry records which way the executable was built.
+`--profile` adds an `Engine profile` table to the terminal and named JSON
+output. It reports the Gram, the three parts of the cut, the update,
+normalization, the one-tensor reader, and the setup, operator applications
+and Arnoldi solve for the multi-tensor rings. The `result_copy` row counts
+copies into owning tensors for results, closing tensors and Krylov scratch.
+
+Each row gives the exclusive and inclusive wall time, call count and scalar
+bytes copied by the engine. Exclusive times omit nested phases and add up
+to the profiled time. The table's metadata gives the whole run's wall time
+and the time outside every phase.
 
 For CUDA, `--profile` waits for the selected device at entry and exit of
 each phase. This includes asynchronous execution in elapsed time and
@@ -610,13 +609,10 @@ left leg to the dense right leg.
 
 - **Gram.** The Gram of the fused right pair, `theta : (r1′, r2′) ← (r1, r2)`,
   is two compositions over two legs and one other-hand pairing over two legs.
-  No leg crosses another. The operands of the compositions are bent and adjoint
-  views (`repartition`, `adjoint`). In the default build `gram_y` copies them
-  before the products (`contraction_operand`, counted as `operand_copy`). With
-  `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` it passes the views as they are. The last
-  step stands the two products side by side and joins their inner legs
-  (`contract_adjacent<2, BoundaryEnd::Left>`). It reads bent views in either
-  build and writes the Gram in its final order.
+  No leg crosses another. `gram_y` contracts bent and adjoint views
+  (`repartition`, `adjoint`) directly. The last step stands the two products
+  side by side and joins their inner legs (`contract_adjacent<2, BoundaryEnd::Left>`).
+  It reads bent views and writes the Gram in its final order.
 - **Cut.** `block_svd(theta)` gives the spectrum per charge of the pair, a
   `cut_rule` chooses the states, and `make_svd_selection` with
   `materialize_svd` gives the isometry `W : (r1, r2) ← (k)`.
@@ -648,15 +644,28 @@ under unitary changes of basis within a charge sector. The physical partition
 function comes from closing the opposite legs and restoring the accumulated
 log scales.
 
-The default build copies eight operands once before their contractions.
-These are the bent vertex of the Gram, the three adjoints and four operands
-of the multi-tensor rings. Other operands stay views in both builds. Passing
-all eight as views saves the storage for the owning copies. The host BLAS
-backend can still [pack individual blocks](../../docs/linalg/tensor_contraction.md#packed-gemm)
-for each product or stage a strided matrix in a batch. This work counts
-toward the contraction phase. See [#392](https://github.com/Uni20-dev/uni20/issues/392)
-for the CPU comparison and [#411](https://github.com/Uni20-dev/uni20/issues/411)
-for memory measurements.
+The Gram, update and multi-tensor rings pass permuted, bent and adjoint
+views directly to the contractions. These views borrow the stored blocks
+from their owners. The host BLAS backend can still
+[pack individual blocks](../../docs/linalg/tensor_contraction.md#packed-gemm)
+or stage a strided matrix in a batch. The enclosing phase includes that
+work in its time. The `result_copy` byte count excludes backend workspace.
+
+In the [D=32 comparison](https://github.com/Uni20-dev/uni20/pull/434)
+with `--window=4 --rounds=5 --block-rings=2,3` and one OpenBLAS thread,
+the cost of borrowing operands varied by CPU.
+
+| Host and CPU | Wall time, copies → views | Peak RSS with views |
+| --- | ---: | ---: |
+| polaron, Xeon Gold 6254 | 29.78 → 38.00 s (+28%) | No saving |
+| fracton, Threadripper 9970X | 13.87 → 14.52 s (+5%) | 25% lower |
+| ryzen, Core i7-12700KF | 18.94 → 17.81 s (−6%) | 29% lower |
+
+The Xeon slowdown comes from `contract_adjacent<2>(x_ready, middle)` in
+the three-site `ring_apply`. Both operands are strided views. The packed
+GEMM path can repack a block for each pair that uses it.
+[#438](https://github.com/Uni20-dev/uni20/issues/438) tracks measuring
+that cost and packing each block once per contraction.
 
 ### The cut rule
 

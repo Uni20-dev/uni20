@@ -120,13 +120,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert any(row["twisted"] and row["dimension"] is None for row in rows(hot["block_rings"]))
     assert "profile" not in hot
 
-    # --profile reports every engine phase. Exclusive times leave out nested phases, and the
-    # operand copies appear only when the example was built to copy its operands.
+    # Only copies into owning results and scratch contribute to the engine's copy counters.
     profiled = tables(json.loads(run("--window=2", "--bond=9", "--rounds=2", "--block-rings=2,3",
                                      "--profile", "--format=named-json")))
     phases = rows(profiled["profile"])
     assert [row["phase"] for row in phases] == [
-        "gram", "cut_svd", "cut_selection", "cut_materialization", "update", "operand_copy",
+        "gram", "cut_svd", "cut_selection", "cut_materialization", "update",
         "result_copy", "normalization", "ring_one", "ring_setup", "ring_matvec", "arnoldi"], phases
     summary = profiled["profile"]["summary"]
     by_phase = {row["phase"]: row for row in phases}
@@ -135,10 +134,9 @@ with tempfile.TemporaryDirectory() as tmp:
     for name in ("gram", "cut_svd", "update", "result_copy", "normalization", "ring_setup",
                  "ring_matvec", "arnoldi"):
         assert int(by_phase[name]["calls"]) > 0, by_phase[name]
-    copies = by_phase["operand_copy"]
-    assert summary["operands"] in ("copies", "views"), summary
-    assert (int(copies["calls"]) > 0) == (summary["operands"] == "copies"), (copies, summary)
-    assert (int(copies["bytes"]) > 0) == (int(copies["calls"]) > 0), copies
+    assert "operands" not in summary, summary
+    assert int(by_phase["result_copy"]["bytes"]) > 0, by_phase["result_copy"]
+    assert all(int(row["bytes"]) == 0 for row in phases if row["phase"] != "result_copy"), phases
     assert float(summary["unattributed_seconds"]) > -1e-6, summary
 
     grid_args = ["--locate", "--rings", "1", "--window=0", "--bond=1", "--rounds=1"]

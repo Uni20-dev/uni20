@@ -45,6 +45,7 @@
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
 #include <uni20/random/fill.hpp>
 #include <uni20/symmetry/block_tensor_adjoint.hpp>
+#include <uni20/symmetry/block_tensor_concepts.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
@@ -66,7 +67,6 @@
 #include <span>
 #include <stdexcept>
 #include <string>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -124,8 +124,12 @@ template <uni20::Real R, class V> [[nodiscard]] R real(V const& value, uni20::Pr
   return uni20::scalar_at_precision<R>(value, p);
 }
 
-template <class View> [[nodiscard]] auto copy_to_owner(View const& view, uni20::Precision p, hotrg_profile::phase phase)
+} // namespace detail
+
+/// \brief Copy a tensor or a borrowed view into an owning tensor with the same boundary and stored keys.
+template <class View> [[nodiscard]] auto owned(View const& view, uni20::Precision p)
 {
+  constexpr auto phase = hotrg_profile::phase::result_copy;
   hotrg_profile::scope const timer(phase);
   using R = typename View::value_type;
   using Leaf = typename View::storage_policy::leaf_storage_policy;
@@ -142,35 +146,6 @@ template <class View> [[nodiscard]] auto copy_to_owner(View const& view, uni20::
   uni20::copy(out, view);
   hotrg_profile::add_bytes(phase, out.storage().buffer().size() * sizeof(R));
   return out;
-}
-} // namespace detail
-
-/// \brief Copy a tensor or a borrowed view into an owning tensor with the same boundary and stored keys.
-template <class View> [[nodiscard]] auto owned(View const& view, uni20::Precision p)
-{
-  return detail::copy_to_owner(view, p, hotrg_profile::phase::result_copy);
-}
-
-#ifndef UNI20_XY_HOTRG_VIEW_OPERANDS
-#define UNI20_XY_HOTRG_VIEW_OPERANDS 0
-#endif
-
-/// \brief Whether `contraction_operand` passes views to the contractions instead of copying them.
-/// \details Configure with `-DUNI20_XY_HOTRG_VIEW_OPERANDS=ON` to measure the views (#339).
-inline constexpr bool view_operands = UNI20_XY_HOTRG_VIEW_OPERANDS != 0;
-
-/// \brief Prepare a permuted, bent or adjoint view as the operand of a contraction.
-/// \details The default build copies the bent vertex of the Gram, the three adjoints
-///          and four operands of the multi-tensor rings once before contraction. With
-///          `view_operands`, the backend can pack individual blocks as needed (#392).
-template <class View> [[nodiscard]] auto contraction_operand(View&& view, uni20::Precision p)
-{
-  using Borrowed = std::remove_cvref_t<View>;
-  static_assert(uni20::BorrowedBlockTensorView<Borrowed>, "operand takes a borrowed view, not an owning tensor");
-  if constexpr (view_operands)
-    return Borrowed(std::forward<View>(view));
-  else
-    return detail::copy_to_owner(view, p, hotrg_profile::phase::operand_copy);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -284,18 +259,18 @@ template <uni20::Real R, class Leaf> [[nodiscard]] site_tensor<R, Leaf> exchange
 template <uni20::Real R, class Leaf> [[nodiscard]] site_tensor<R, Leaf> gram_y(site_tensor<R, Leaf> const& t)
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::gram);
+  using uni20::BorrowedBlockTensorView;
   using uni20::BoundaryEnd;
   using uni20::MorphismSide;
   using uni20::repartition;
-  auto const p = detail::precision_of(t);
 
-  auto const d_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(t);        // (l) <- (u, r, d̄)
-  auto const x =
-      contraction_operand(repartition<MorphismSide::Domain, BoundaryEnd::Left>(d_bent), p); // (ū, l) <- (r, d̄)
-  auto const x_adjoint = contraction_operand(uni20::adjoint(x), p);                         // (r, d̄) <- (ū, l)
-  auto const upper = uni20::contract(x_adjoint, x);                                      // (r1', s̄') <- (r1, s̄)
-  auto const t_adjoint = contraction_operand(uni20::adjoint(t), p);                      // (u, r) <- (l, d)
-  auto const lower = uni20::contract(t_adjoint, t);                                      // (s', r2') <- (s, r2)
+  auto const d_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(t); // (l) <- (u, r, d̄)
+  BorrowedBlockTensorView auto const x =
+      repartition<MorphismSide::Domain, BoundaryEnd::Left>(d_bent); // (ū, l) <- (r, d̄)
+  BorrowedBlockTensorView auto const x_adjoint = uni20::adjoint(x); // (r, d̄) <- (ū, l)
+  auto const upper = uni20::contract(x_adjoint, x);                 // (r1', s̄') <- (r1, s̄)
+  BorrowedBlockTensorView auto const t_adjoint = uni20::adjoint(t); // (u, r) <- (l, d)
+  auto const lower = uni20::contract(t_adjoint, t);                 // (s', r2') <- (s, r2)
 
   auto const upper_open = repartition<MorphismSide::Domain, BoundaryEnd::Right>(upper);  // (r1', s̄', s) <- (r1)
   auto const lower_open = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(lower); // (r2') <- (s̄', s, r2)
@@ -513,8 +488,7 @@ template <uni20::Real R, class Leaf, class Isometry>
 [[nodiscard]] site_tensor<R, Leaf> apply_isometry(site_tensor<R, Leaf> const& upper, site_tensor<R, Leaf> const& lower, Isometry const& w)
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::update);
-  auto const p = detail::precision_of(upper);
-  auto const w_adjoint = contraction_operand(uni20::adjoint(w), p);
+  uni20::BorrowedBlockTensorView auto const w_adjoint = uni20::adjoint(w);
   // upper consumes r1 from W: (l1,s,r2) <- (u,k1).
   auto const upper_projected = uni20::contract_adjacent<1>(upper, w);
   // lower consumes l2 from the adjoint: (k2,d) <- (l1,s,r2).
@@ -752,13 +726,12 @@ void ring_apply(ring_state2<R, Leaf>& out, site_tensor<R, Leaf> const& t, site_t
   using uni20::BoundaryEnd;
   using uni20::MorphismSide;
   using uni20::repartition;
-  auto const p = detail::precision_of(v);
   auto const x_product = uni20::contract_adjacent<1>(uni20::permute<0, 2, 1>(v), uni20::permute<1, 0, 2, 3>(t));
-  auto const x = uni20::permute<1, 0, 3, 4, 2>(x_product);                                    // (b, c) <- (u1, a, d2)
-  auto const x_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(x);              // (c) <- (b̄, u1, a, d2)
-  auto const x_ready = uni20::permute<0, 2, 3, 4, 1>(x_bent);                                 // (c) <- (u1,a,d2,b̄)
-  auto const last =
-      contraction_operand(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (a, d2, b̄) <- (u2)
+  auto const x = uni20::permute<1, 0, 3, 4, 2>(x_product);                       // (b, c) <- (u1, a, d2)
+  auto const x_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(x); // (c) <- (b̄, u1, a, d2)
+  auto const x_ready = uni20::permute<0, 2, 3, 4, 1>(x_bent);                    // (c) <- (u1,a,d2,b̄)
+  uni20::BorrowedBlockTensorView auto const last =
+      repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing); // (a, d2, b̄) <- (u2)
   auto const result = uni20::contract_adjacent<3>(x_ready, last);
   uni20::copy(out, result);
 }
@@ -766,31 +739,24 @@ void ring_apply(ring_state2<R, Leaf>& out, site_tensor<R, Leaf> const& t, site_t
 // The ring of three tensors applied to a state, the third tensor closing the ring:
 //
 //   out[u1, u2, u3] = sum T[b,d1 ; u1,a] T[e,d2 ; u2,b] Tc[a,d3 ; u3,e] v[d1, d2, d3]
-//
-// Three operands are copied into owning tensors before they are contracted, although contract
-// takes the views and gives the same result.  At bond 32 the middle contraction is about forty
-// times slower when either of its operands is a view, and the closing one 2.6 times.  The
-// operand of the last contraction is left as a view, which is the faster way there.
 template <uni20::Real R, class Leaf>
 void ring_apply(ring_state3<R, Leaf>& out, site_tensor<R, Leaf> const& t, site_tensor<R, Leaf> const& closing, ring_state3<R, Leaf> const& v)
 {
   using uni20::BoundaryEnd;
   using uni20::MorphismSide;
   using uni20::repartition;
-  auto const p = detail::precision_of(v);
   auto const x_product = uni20::contract_adjacent<1>(uni20::permute<0, 2, 3, 1>(v), uni20::permute<1, 0, 2, 3>(t));
   auto const x = uni20::permute<1, 0, 4, 5, 2, 3>(x_product);                    // (b, c) <- (u1, a, d2, d3)
   auto const x_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(x); // (c) <- (b̄, u1, a, d2, d3)
-  auto const x_ready = contraction_operand(uni20::permute<0, 2, 3, 5, 4, 1>(x_bent), p); // (c) <- (u1,a,d3,d2,b̄)
-  auto const middle =
-      contraction_operand(uni20::permute<1, 2, 0, 3>(repartition<MorphismSide::Domain, BoundaryEnd::Right>(t)),
-                          p); // (d2,b̄,e) <- (u2)
+  uni20::BorrowedBlockTensorView auto const x_ready = uni20::permute<0, 2, 3, 5, 4, 1>(x_bent); // (c) <- (u1,a,d3,d2,b̄)
+  uni20::BorrowedBlockTensorView auto const middle =
+      uni20::permute<1, 2, 0, 3>(repartition<MorphismSide::Domain, BoundaryEnd::Right>(t)); // (d2,b̄,e) <- (u2)
   auto const y_product = uni20::contract_adjacent<2>(x_ready, middle);
   auto const y = uni20::permute<1, 0, 5, 2, 3, 4>(y_product);                    // (e, c) <- (u2, u1, a, d3)
   auto const y_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(y); // (c) <- (ē, u2, u1, a, d3)
   auto const y_ready = uni20::permute<0, 2, 3, 4, 5, 1>(y_bent);                 // (c) <- (u2,u1,a,d3,ē)
-  auto const last =
-      contraction_operand(repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing), p); // (a, d3, ē) <- (u3)
+  uni20::BorrowedBlockTensorView auto const last =
+      repartition<MorphismSide::Domain, BoundaryEnd::Right>(closing); // (a, d3, ē) <- (u3)
   auto const result = uni20::contract_adjacent<3>(y_ready, last);
   uni20::copy(out, uni20::permute<0, 2, 1, 3>(result));
 }
