@@ -521,18 +521,20 @@ policies provide the compile-time
 `CompleteBlockStorage` guarantee used by transient DMRG centers and their
 Krylov vectors; sparse MPO and environment storage remains independent.
 
-Aligned packed storage records both block-start offsets and the exclusive end
-of each numerical payload. Elements between a payload end and the next block
-start are storage padding. Construction initializes that padding to numerical
-zero for both ordinary and explicitly uninitialized construction. The latter
-leaves only the numerical payload unspecified. Allocation-wide zeroing,
-scaling, copying between identical layouts, AXPY, inner products, and norms may
-therefore process the complete physical allocation: each operation preserves
-zero padding. A nonzero fill is different and must skip the gaps or restore
-them to zero before an allocation-wide reduction. Multiplication by a finite
-factor preserves zero padding and may use the allocation-wide path. A non-finite
-factor would turn a padded zero into a NaN, so scale, assign-scale, and AXPY use
-the ordinary blockwise path for that rare case.
+**Zero padding is a storage invariant.** For packed sparse and complete
+storage, `BlockAlignment` specifies the byte alignment of each block start.
+The element range `[block_ends()[i], offsets()[i + 1])` lies outside the
+block payload. Construction zeros every such gap, even with `uninitialized`.
+Block views exclude the gaps. Whole-buffer kernels may read them, so raw
+writes through `storage().buffer()` must preserve zero padding. Either sign
+of zero is valid for each real or imaginary component.
+
+On CUDA, `set_zero` can clear the whole allocation. With padding, `scale`,
+`assign_scale` and `axpy` use the blockwise path for non-finite factors
+because multiplying zero by infinity or NaN produces NaN. Debug builds
+check the gaps on the device before allocation-wide `norm_host` and
+`inner_product_host` calls. Only the check flag is copied back for each
+padded input.
 
 For packed CUDA storage, compatible fixed linear operations use one aggregate
 buffer access and one elementwise kernel rather than dispatching one kernel per

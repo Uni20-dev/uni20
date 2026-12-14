@@ -18,6 +18,23 @@
 namespace uni20::linalg::detail::cuda_reference
 {
 
+#ifndef NDEBUG
+// Component offsets address the interleaved real and imaginary parts of complex values.
+// Pass several gaps as kernel arguments to avoid a separate device allocation for metadata.
+struct PaddingRanges
+{
+    struct Range
+    {
+        std::size_t begin, end;
+    };
+    Range gaps[128];
+};
+
+template <class Real>
+void enqueue_padding_check(Real const* data, PaddingRanges const& ranges, unsigned int count, unsigned int* invalid,
+                           cudaStream_t stream, int device);
+#endif
+
 /// \brief Maximum compact rank of one reduction launch; outer dimensions become host loops.
 inline constexpr std::size_t reduction_maximum_rank = 8;
 
