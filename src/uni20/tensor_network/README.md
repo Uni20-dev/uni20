@@ -16,8 +16,8 @@ Current entry points:
 
 - `site_types.hpp`: canonical `MpsSite`, `MpoSite`, `MpoEnvironment`,
   `TwoSiteCenter`, `TwoSiteLocalOperator`, and `ScalarEnvironment` aliases.
-- `environment.hpp`: identity boundary environments and immediate-host sparse
-  left/right updates with distinct or shared bra/ket MPS sites.
+- `environment.hpp` builds identity boundaries and updates sparse environments
+  on the host or one CUDA device with shared or distinct bra and ket sites.
 - `finite_chain.hpp`: validated homogeneous finite MPS and MPO owners with
   revision-tracked site and adjacent-pair replacement.
 - `environment_cache.hpp`: lazy or complete directional environment caches
@@ -29,9 +29,11 @@ Current entry points:
 - `two_site_dmrg.hpp`: fixed-work local ground-state updates, directional
   finite-chain traversal with incremental environment refresh, and alternating
   terminal-energy convergence.
-- `two_site_effective_hamiltonian.hpp`: output-first local and MPO/environment
-  two-site apply objects; the planned MPO path accepts descriptor-backed center
-  and environment blocks.
+- `two_site_effective_hamiltonian.hpp` provides output-first local and
+  MPO/environment apply objects and compiles the sparse R/A/B/C plan.
+- `rabc_contraction_plan.hpp` defines the logical key tables and coefficients.
+  `rabc_operation.hpp` and `rabc_contraction.hpp` define the operation tag,
+  dispatch and preparation interface.
 - [`backends/`](backends/): operation-specific tensor-network executors that
   bind logical plans to contraction order, intermediate storage, and nested
   dense-kernel dispatch.
@@ -55,11 +57,12 @@ construction selects and prepares that backend once, retaining its `(B,C)`
 grouping, output order, and intermediate workspace across Krylov matvecs. Each
 application forms each distinct `B_b * transpose(C_c)` once and then batches
 independent output-block accumulations. The logical plan contains no
-contraction-order or placement decision. The fixed-step local Lanczos path now
-has a single-device CUDA-resident checkpoint. Left-first/hybrid planning,
-complete CUDA sweeps, post-truncation measurement, general initial-state
-canonicalization, multi-device placement, and MPI distribution remain separate
-extensions.
+contraction-order or placement decision.
+
+A [single-device CUDA sweep](../../../docs/tensor_network/two_site_dmrg_sweeps.md)
+keeps the MPS, cached environments, center, local Lanczos vectors and selected
+site factors on the device. The MPO coefficients, projected eigensolve and
+global truncation selection stay on the host.
 
 The corresponding contracts and implementation status are indexed in the
 [tensor-network documentation](../../../docs/tensor_network/).

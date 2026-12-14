@@ -3,7 +3,7 @@
 The example in [`examples/models/`](../../examples/models/) implements real,
 square-lattice HOTRG with a one-site unit cell. One round contracts in the y
 direction and then the x direction, retaining at most `D` states on each fused
-leg. The Gram matrix, truncated SVD, contraction geometry, and transfer-matrix
+leg. The Gram matrix, truncation methods, contraction geometry, and transfer-matrix
 diagnostics are in `dense_hotrg.hpp`.
 
 For bitwise replay of `flow`, fix the execution device, Gram-cut driver,
@@ -67,6 +67,10 @@ precision setting is needed.
 | `mpreal --bits=N` | N binary digits (default 128) | MPLAPACK MPFR |
 
 Unavailable choices are rejected. `--bits` is valid only with `mpreal`.
+The [default Gram cut](https://github.com/Uni20-dev/uni20/pull/413) is
+`selected-eigh` for `fp32`, `fp64` and `fp128`. It requests the leading
+eigenpairs by index. For `fp80` and `mpreal` the default is `svd`.
+
 `--gram-cut=svd|eigh|selected-eigh|jacobi-eigh|jacobi-svd|dc-eigh|dc-svd|rsvd|nystrom`
 chooses how a step takes the leading vectors of the gram. `svd` and `eigh` work
 at every precision. `selected-eigh`, `dc-eigh` and `dc-svd` need LAPACK drivers

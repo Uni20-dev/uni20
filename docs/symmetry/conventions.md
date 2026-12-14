@@ -10,7 +10,9 @@ obeys.
 ## Type, indices, and matrix view
 
 A map from inputs `W₁ ⊗ … ⊗ Wₙ` to outputs `V₁ ⊗ … ⊗ Vₘ` has type
-`BlockTensor<T, Codomain<V…>, Domain<W…>, Storage>`. Write its coefficient as
+`BlockTensor<T, Codomain<V…>, Domain<W…>, Storage>`. The optional fifth
+argument is the [category](categories.md), which defaults to
+`symmetry::BosonicAbelian`. Write its coefficient as
 `t[v₁,…,vₘ, w₁,…,wₙ]`. In equations below a semicolon marks the split.
 Each side retains its own left-to-right order. In bra-ket notation the coefficient
 multiplies `|v₁…vₘ⟩⟨w₁…wₙ|`.
@@ -62,8 +64,8 @@ to the last output of the upper one, which is this pairing with N = 1:
 
 The operands of the other-hand pairing are read through bends, and the result
 is written through one, so no tensor is copied. The joined legs lie in the
-middle of each stored block, so the dense backend may pack blocks for each
-product.
+middle of each stored block, so the dense backend may need to pack blocks
+before multiplication.
 
 `tensor_product(L, R)` places `L` to the left of `R` and joins nothing. For
 `L : W → V` and `R : W′ → V′` the result is `(V,V′) ← (W,W′)` with coefficient

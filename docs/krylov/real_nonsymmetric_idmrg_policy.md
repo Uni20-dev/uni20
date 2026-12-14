@@ -27,10 +27,8 @@ decision visible to the caller.
 
 Use this when the caller expects a real fixed point.
 
-If a wanted Ritz value is classified as complex, or possibly ambiguous, the
-solver should stop and report the condition rather than silently continue. This
-is the conservative default for real iDMRG calculations where the physical
-fixed point is expected to remain real.
+This is the default for real Arnoldi. The solver returns right eigenvectors
+only when requested and all selected Ritz values are classified as real.
 
 ### PromoteToComplexSuggested
 
@@ -53,8 +51,8 @@ useful for diagnostics or specialized algorithms. It is not automatically a
 drop-in replacement for an iDMRG fixed-point vector unless the outer algorithm
 knows how to use that plane.
 
-This policy is currently a placeholder until real Schur two-plane output is
-implemented.
+This policy reports `RealSchurPairRequired`. The solver uses real Schur
+blocks internally for restart but does not return a two-plane basis.
 
 ## Status Semantics
 
@@ -74,18 +72,19 @@ enum class NonsymmetricStatus {
 };
 ```
 
-Then the policy behavior would be:
+For a full selection with a complex Ritz value and no ambiguous values,
+the solver reports the following status.
 
 | Policy | Complex wanted Ritz value |
 | --- | --- |
 | `RequireRealEigenpairs` | `ComplexPairEncountered` |
 | `PromoteToComplexSuggested` | `ComplexPromotionRecommended` |
-| `AllowRealSchurPairs` | return real Schur/two-plane output, or `RealSchurPairRequired` until implemented |
+| `AllowRealSchurPairs` | `RealSchurPairRequired` |
 
-Ambiguous Ritz values should likely remain a separate `AmbiguousReality` status,
-because they indicate that the imaginary part is near the classification
-threshold and the caller may want to tighten tolerances, continue iterating, or
-inspect diagnostics before making a physical symmetry-breaking decision.
+For a full selection, any ambiguous value takes precedence and produces
+`AmbiguousReality`. If the projection yields fewer values than requested,
+the solver reports `Breakdown` on happy breakdown and `NotConverged`
+otherwise.
 
 ## Non-Normality Is Separate
 
@@ -116,18 +115,15 @@ For iDMRG, these diagnostics should help distinguish:
 
 ## Current Implementation State
 
-The current Phase 4 real nonsymmetric path keeps the Arnoldi basis and
+The real nonsymmetric path keeps the Arnoldi basis and
 matrix-free operations real. It extracts complex Ritz values from the small
 projected Hessenberg matrix, classifies wanted Ritz values as real, ambiguous,
 or complex, reports the condition through `NonsymmetricStatus`, and records the
 projected departure from normality
 `||H^T H - H H^T||_F / max(1, ||H||_F^2)` in diagnostics.
 
-The current implementation does not yet:
-
-- return real Schur two-plane output,
-- compute non-normality diagnostics for the original matrix-free operator
-  beyond the projected Hessenberg diagnostic,
-- restart the nonsymmetric Arnoldi factorization.
-
-Those are future design and implementation steps.
+The [restarted solver](algorithms.md#nonsymmetric-arnoldi)
+`real_nonsymmetric_arnoldi_restarted_standard` reorders the projected real
+Schur blocks and retains conjugate pairs together. Its diagnostics include
+the restart count and final projected dimension. The departure from
+normality measures the projection alone.

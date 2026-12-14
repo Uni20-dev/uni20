@@ -1,6 +1,7 @@
 # MPO Environment Updates
 
-**Status:** implemented immediate-host BlockTensor reference path.
+Environment updates support immediate host blocks and packed blocks on one
+CUDA device. The MPO coefficients remain host-readable.
 
 An MPO environment is a symmetry-preserving three-leg tensor:
 
@@ -29,9 +30,12 @@ must carry the identity charge. This selection is explicit because the left and
 right boundary states of a triangular MPO need not have the same auxiliary
 index.
 
-The first implementation accepts `BlockSpace` bonds, a `LocalSpace` auxiliary,
-and immediate sparse host output storage. `MpoEnvironmentCache` selects the two
-finite-chain boundary states explicitly and calls this primitive.
+Use `BlockSpace` bonds and a `LocalSpace` auxiliary. The default output
+uses separate sparse host blocks. For packed CUDA storage, pass the device
+resources as the fourth argument to
+`make_identity_mpo_environment<Scalar, PackedSparseBlockStorage<CudaStorage>>`.
+`MpoEnvironmentCache` uses the corresponding end site's allocation context
+for each boundary.
 
 ## Directional Updates
 
@@ -93,11 +97,10 @@ contributions accumulate with beta one. Distinct output blocks may execute as
 synchronous lightweight scheduler-batch items when selected by the output
 storage policy.
 
-The current planner uses a direct stored-block join and allocates one rank-two
-dense temporary per contribution. This is the correctness reference. Indexed
-joins, intermediate reuse, alternative multiplication order, async block
-epochs, CUDA placement, and MPI-distributed environments remain later
-execution-policy work.
+The planner joins stored blocks directly. Each contribution uses a rank-two
+temporary in the output block's memory domain. On CUDA the result inherits
+the incoming environment's allocation context and the temporary uses the
+result's device resources.
 
 Finite-chain ownership, lazy or complete directional construction, and
 revision-based invalidation are specified in
@@ -108,8 +111,10 @@ revision-based invalidation are specified in
 The update requires exact equality of every connected space, including labels,
 and one shared symmetry and scalar type. Tests cover:
 
-- identity boundaries with multiple U(1) bond sectors;
-- left and right updates of a two-site U(1) Heisenberg product state;
-- distinct complex bra and ket sites, including bra conjugation;
-- multiple physical paths accumulating into one output block;
-- nontrivial dense bond dimensions in both directions.
+- identity boundaries with multiple U(1) bond sectors
+- left and right updates of a two-site U(1) Heisenberg product state
+- distinct complex bra and ket sites, including bra conjugation
+- multiple physical paths accumulating into one output block
+- nontrivial dense bond dimensions in both directions
+- [resident bond updates and directional sweeps](../../tests/krylov/test_cuda_rabc_contraction.cpp)
+  with packed CUDA sites and environments

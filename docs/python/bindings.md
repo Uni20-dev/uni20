@@ -98,8 +98,12 @@ Expected output:
 Hello from uni20!
 ```
 
-The [Python example](../../examples/python/) provides the same setup as a
-runnable script.
+The [Python example](../../examples/python/) accepts the extension directory
+as an argument and prints formatted build information.
+
+```bash
+python examples/python/python_buildinfo_example.py build/bindings/python
+```
 
 ## Build Metadata
 
