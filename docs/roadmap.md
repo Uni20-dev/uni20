@@ -1,9 +1,10 @@
 # Uni20 Roadmap
 
-**Status:** current planning baseline, updated 2026-09.
+**Status:** current planning baseline, updated 2026-12-14.
 
 This document describes what remains after the dense Tensor, kernel-dispatch,
-Krylov, and first async Tensor vertical slices came together. For a description
+Krylov, async Tensor, symmetric `BlockTensor`, DMRG and tensor-renormalization
+vertical slices came together. For a description
 of implemented user-visible capabilities, start with [About Uni20](about.md).
 For exact operation contracts, use the linked canonical subsystem guides.
 
@@ -62,8 +63,14 @@ See [Tensor Operations](tensor/operations.md),
   clean-decline reason.
 - `dispatch_kernel` walks an ordered backend list and produces structured
   errors when no backend succeeds.
-- Host vector storage selects LAPACK, BLAS when configured, and the CPU
-  reference backend in a fixed order.
+- Host vector storage selects LAPACK, BLAS when configured, MPLAPACK for its
+  extended and arbitrary-precision scalars, and the CPU reference backend in a
+  fixed order.
+- Host layouts that a provider cannot take are repaired explicitly into packed
+  workspaces within a per-call scratch limit. Contractions lower to native or
+  portable GEMM batches, and independent batch entries and large tiled copies
+  run in parallel through the installed scheduler, serially when none is
+  installed.
 - Runtime diagnostics can report every candidate, decline reason, and selected
   backend without changing the operation interface.
 - Tensor front ends own output shape and allocation policy, then pass resolved
@@ -103,7 +110,7 @@ See [Kernel Dispatch](architecture/kernel_dispatch.md),
 See the [Async Documentation Index](async/) and
 [Async Tensor Kernel Authoring](async/kernel_authoring.md).
 
-### CUDA runtime and first Tensor provider path
+### CUDA runtime and providers
 
 - `cuda::initialize(...)` installs a scoped process-wide runtime with one
   canonical `DeviceResources` instance for every enrolled device.
@@ -134,6 +141,15 @@ See the [Async Documentation Index](async/) and
   unary negate, square, and reciprocal; stateful scale; and binary addition,
   subtraction, multiplication, and division. Other callable types continue to
   require an explicit compiled lowering.
+- CUDA reference kernels cover reductions, contractions, and dense matrix
+  operations. cuBLAS adds batched GEMM. cuSOLVER provides SVD, symmetric/Hermitian
+  and general eigensystems, QR/LQ, square solves with reusable LU factors, and
+  least squares. cuTENSOR provides contractions, tensor-valued sums, and
+  arithmetic permutations, and declines operands below 16-byte alignment.
+  cuTensorNet provides tensor SVD and QR. Dense matrix exponentials share Padé
+  kernels between host and CUDA.
+- Pageable host transfers run on a dedicated per-device stream, and sticky CUDA
+  errors are reported before the process aborts.
 
 See [CUDA Runtime Foundation](backends/cuda/runtime.md),
 [CUDA Buffers](backends/cuda/buffers.md), and
@@ -147,8 +163,14 @@ See [CUDA Runtime Foundation](backends/cuda/runtime.md),
   validation.
 - Dense projected subspace work uses `DenseMatrix` and the normal linalg
   dispatch layer rather than a private dense algebra stack.
+- GMRES with mixed-precision refinement and three-precision LU refinement
+  build on the dense solve and Krylov layers. Restarted solvers have opt-in
+  early convergence checks.
 - Matrix Market fixtures, convergence/residual tests, provider comparisons,
-  and the optional MPLAPACK binary128 backend exercise precision-sensitive paths.
+  and the optional MPLAPACK binary80, binary128, and MPFR/MPC backends exercise
+  precision-sensitive paths. Runtime-precision tensors keep one precision for
+  all their elements, and every finite value keeps its precision
+  ([arbitrary-precision scalars](tensor/mpreal.md)).
 
 See [Krylov Algorithms](krylov/algorithms.md) and
 [Krylov Precision Validation](krylov/precision_validation.md).
@@ -190,8 +212,6 @@ hierarchy.
 
 ### 2. Complete common Tensor operations and structural views
 
-- Build synthetic-diagonal views and trace lowering on the implemented
-  one-or-more-axis CPU sum reduction.
 - Extend scalar-result allocation beyond the current static storage-policy
   model when device/context-bearing storage requires it.
 - Add slicing/indexing descriptors with const-correct mdspan access and explicit
@@ -230,12 +250,20 @@ not add a second meaning to the current fixed-rank mdspan-based `Tensor`.
 
 ### 4. Extend the symmetry-aware block tensor
 
-The bosonic Abelian U(1) BlockTensor path now includes sparse and complete block
-patterns, separate and packed host storage, packed CUDA storage, mapped views,
-linear operations, generalized adjacent contraction, staged block SVD, and
-matrix-free Krylov vector algebra. Remaining work must extend that path without
-weakening its symmetry metadata contract.
+The BlockTensor path now covers U(1), Z(N), bosonic parity and their products.
+It has sparse and complete block patterns, separate and packed host storage,
+packed CUDA storage with explicit transfers, mapped views, planar bends, traces
+and contractions, positional leg-pair contraction and partial trace, linear
+operations, staged block SVD on host and CUDA, and matrix-free Krylov vector
+algebra. A compile-time `Category` of fusion and braiding styles admits
+symmetries at construction ([categories](symmetry/categories.md)); every
+current operation requires the bosonic Abelian category. Remaining work must
+extend that path without weakening its symmetry metadata contract.
 
+- Implement fermion parity and SU(2) together (#352), with the rest of the
+  category series (issues 347 to 351), and relax operations category by
+  category as the operation matrix of #348 records. Planar pair lists in
+  `contract_pairs` can then be admitted without changing its output order.
 - Broaden operation coverage and introduce specialized packed/coalesced storage
   only where it improves a measured block workload.
 - Extend the implemented host and single-device CUDA worklists and placement
