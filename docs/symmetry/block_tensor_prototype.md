@@ -820,6 +820,13 @@ degeneracy axes are passed to one ordinary dense tensor contraction. The
 single-factor `contract<left_axis, right_axis>` interface remains the explicit
 axis form and has the same sparse semantics.
 
+For arbitrary pairs, [`contract_pairs` and `partial_trace`](block_tensor.md#positional-contraction-and-partial-trace)
+use zero-based positions in the original codomain-then-domain order. Their
+local synchronous operands must satisfy `BosonicAbelianBlockTensor`. A
+positional contraction delegates to the grouped form after permutation
+and counted bends. A positional trace closes the selected output/input
+pairs through successive planar traces.
+
 An owning synchronous contraction result uses packed sparse storage over the
 left input's leaf storage by default. If that leaf exposes an allocation
 context, the result is constructed in the same context. For CUDA this preserves
