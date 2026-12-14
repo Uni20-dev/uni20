@@ -40,7 +40,7 @@ graph TD
         Cpu[CPU reference kernels]
         Blas[BLAS kernels]
         Lapack[LAPACK kernels]
-        Cuda[CUDA and cuSOLVER execution]
+        Cuda[CUDA, cuBLAS, cuSOLVER, cuTENSOR and cuTensorNet execution]
     end
 
     Cpp --> Tensor
@@ -136,16 +136,20 @@ than a private dense backend.
 - The dense operation surface has Async wrappers for fixed-output, allocating,
   consuming, and multi-output operations where those ownership contracts are
   defined.
-- CPU reference, BLAS, LAPACK, compiled CUDA, cuBLAS, and cuSOLVER dispatch
-  paths are active, with operation-specific coverage.
+- CPU reference, BLAS, LAPACK, MPLAPACK, compiled CUDA, cuBLAS, cuSOLVER,
+  cuTENSOR, and cuTensorNet dispatch paths are active, with operation-specific
+  coverage. Host layouts a provider cannot take are repaired explicitly, and
+  independent host GEMMs run as batches through the installed scheduler.
 - `Var<T>` and `ReverseValue<T>` provide async value-level reverse-mode
   foundations; Tensor linalg rules remain future work.
 - Python currently exposes smoke functionality and build information rather
   than Tensor operations.
-- Bosonic Abelian U(1) `BlockTensor`, finite two-site DMRG, and single-device
-  resident-CUDA execution are implemented as connected research vertical
-  slices. Broader symmetries, multi-GPU placement, MPI communication, and
-  production-scale algorithm coverage remain incomplete.
+- `BlockTensor` over U(1), Z(N), bosonic parity and their products, with a
+  compile-time category that is bosonic Abelian for today's operations, finite
+  two-site DMRG, U(1) XY HOTRG, and single-device resident-CUDA execution are
+  implemented as connected research vertical slices. Fermionic and non-Abelian
+  categories, multi-GPU placement, MPI communication, and production-scale
+  algorithm coverage remain incomplete.
 
 See [About Uni20](../about.md) for the capability overview,
 [Roadmap](../roadmap.md) for the implementation priorities, and

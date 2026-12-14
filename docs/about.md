@@ -1,6 +1,6 @@
 # About Uni20
 
-**Status:** current capabilities overview, updated 2026-09.
+**Status:** current capabilities overview, updated 2026-12-14.
 
 Uni20 is a C++23 tensor-network research library built around three ideas:
 
@@ -14,9 +14,12 @@ Uni20 is a C++23 tensor-network research library built around three ideas:
 The project is still in active design and does not promise a stable public API.
 It now has several connected vertical slices, however, rather than only
 isolated prototypes. Dense tensor operations run through ordered CPU, BLAS,
-LAPACK, CUDA, cuBLAS, and cuSOLVER backends; the same operation surface can be
-scheduled over `Async<Tensor>` values; and the first finite U(1) two-site DMRG
-calculation runs on CPU or with its working state resident on one CUDA device.
+LAPACK, MPLAPACK, CUDA, cuBLAS, cuSOLVER, cuTENSOR, and cuTensorNet backends;
+the same operation surface can be scheduled over `Async<Tensor>` values; the
+first finite U(1) two-site DMRG calculation runs on CPU or with its working
+state resident on one CUDA device; and two-dimensional classical models run
+through tensor renormalization (dense Ising TRG and HOTRG, and a U(1) XY HOTRG
+over `BlockTensor`) on CPU or one CUDA device.
 
 ## Current Capabilities
 
@@ -27,17 +30,17 @@ guides define the exact contracts.
 | Area | Current status |
 |---|---|
 | Dense tensors | Implemented owning `Tensor` types with compile-time rank, runtime extents, column-major, row-major, and strided layouts, generated tensors, lazy conjugation, explicit materialization, reshape, and variadic elementwise overwrite/update operations. |
-| Dense backend dispatch | Implemented operation-value dispatch with compile-time type probing, structured runtime decline reasons, ordered fallback, callable-carrying elementwise operations, and optional dispatch diagnostics. CPU reference, BLAS, and initial LAPACK paths are active. |
-| Dense linear algebra | Implemented tensor/mdspan front ends include accessor-aware elementwise transforms and copy, reductions and matrix norms, contraction, GEMM, GEMV, matrix initialization and exponential, dense solve, QR/LQ, exact and truncating SVD, self-adjoint and nonsymmetric eigensystems, Schur operations, and tridiagonal eigensystems. Backend coverage is operation-specific. |
-| Async runtime | Implemented `Async<T>`, epoch-ordered read/write buffers, exception and cancellation propagation, host `DebugScheduler`/`TbbScheduler`/`TbbNumaScheduler`, unified host/multi-device `DebugCudaScheduler` and `TbbCudaScheduler`, scheduler-aware waits, task-registry diagnostics, stacktraces where available, and Graphviz DAG snapshots. |
+| Dense backend dispatch | Implemented operation-value dispatch with compile-time type probing, structured runtime decline reasons, ordered fallback, callable-carrying elementwise operations, and optional dispatch diagnostics and profiling. CPU reference, BLAS (including native batched GEMM and BLIS general-stride GEMM), LAPACK, and MPLAPACK paths are active. Host layouts a provider cannot take are repaired explicitly into packed workspaces within a per-call scratch limit, contractions lower to GEMM batches, and independent batch entries and large tiled copies run in parallel through the installed scheduler. |
+| Dense linear algebra | Implemented tensor/mdspan front ends include accessor-aware elementwise transforms and copy, diagonal views and traces, reductions and matrix norms, contraction, GEMM, GEMV, matrix initialization and exponential, square solves, reusable LU with condition estimates and log determinants, QR and SVD least squares, QR/LQ, exact, truncating and randomized SVD, self-adjoint and nonsymmetric eigensystems, Schur operations, and tridiagonal eigensystems. Three-precision LU refinement and GMRES refinement build on them. Backend coverage is operation-specific. |
+| Async runtime | Implemented `Async<T>`, epoch-ordered read/write buffers, exception and cancellation propagation, host `DebugScheduler`/`TbbScheduler`/`TbbNumaScheduler`, unified host/multi-device `DebugCudaScheduler` and `TbbCudaScheduler`, scheduler-aware waits, synchronous parallel batches through the installed scheduler (serial on the caller, with a one-time warning, when none is installed), task-registry diagnostics, stacktraces where available, and Graphviz DAG snapshots. |
 | Async tensor operations | Implemented lifetime-safe aliases; preserving and consuming reshape/materialization; copy, transform, contraction, reduction, matrix product, matrix initialization, matrix exponential, matrix norm, and dense solve wrappers; and preserving or storage-consuming QR, LQ, self-adjoint `eigh`, exact SVD, and truncating SVD with independent async outputs. |
 | Krylov algorithms | Implemented matrix-free symmetric/Hermitian Lanczos, nonsymmetric Arnoldi, generalized problems, Krylov exponential action, and an independent Taylor exponential-action reference. Projected dense work lowers through Uni20 linalg dispatch. |
-| Scalar support | `float32`, `float64`, real and complex paths are first-class. Configured MPLAPACK builds add binary128 probes and selected dense/Krylov paths. |
+| Scalar support | `float32`, `float64`, real and complex paths are first-class. Configured MPLAPACK builds add binary80 and binary128 dense linear algebra. MPFR/MPC builds add `mpreal` and `complex<mpreal>`, whose precision is fixed per value and per tensor ([arbitrary-precision scalars](tensor/mpreal.md)), with MPLAPACK dense linear algebra. Native and MPFR special functions cover Gamma, Beta, zeta, Ei, Airy, integer-order Bessel and related functions. |
 | Presentation and diagnostics | Implemented semantic reports, terminal/plain/ASCII rendering, width-aware tables, mdspan previews, structured kernel errors, source locations, and optional stacktrace formatting. |
 | Reverse-mode AD | Async value-level `Var<T>` and `ReverseValue<T>` foundations are implemented and tested. Tensor linalg differentiation is not yet wired through the operation layer. |
-| Symmetry and block sparsity | Implemented bosonic Abelian U(1) `BlockTensor` with typed domain/codomain spaces, sparse and complete block patterns, separate and packed host storage, packed CUDA storage, mapped permutation/repartition views, structure-preserving linear operations, generalized adjacent contraction, diagonal-block storage, staged per-charge block SVD and truncation, and matrix-free Krylov adaptation. Indices are stored codomain first, outputs before inputs, as in TensorKit ([conventions](symmetry/conventions.md)). MPI placement and broader symmetry categories remain future work. |
+| Symmetry and block sparsity | Implemented `BlockTensor` over U(1), Z(N), bosonic parity, the trivial symmetry and their products, with typed codomain/domain spaces and a compile-time `Category` of fusion and braiding styles that admits a symmetry at construction ([categories](symmetry/categories.md)); today's operations require the bosonic Abelian category. It has sparse and complete block patterns, separate and packed host storage, packed CUDA storage with explicit host/CUDA transfers, mapped permutation, repartition, transpose, adjoint and conjugate views, planar bends, traces and adjacent contraction, positional leg-pair contraction and partial trace, structure-preserving linear operations, diagonal-block storage, staged per-charge block SVD and truncation on host and CUDA, and matrix-free Krylov adaptation. Indices are stored codomain first, outputs before inputs, as in TensorKit ([conventions](symmetry/conventions.md)). Fermionic and non-Abelian categories and MPI placement remain future work. |
 | Python | Nanobind smoke bindings and build metadata are implemented. Tensor operations, async values, packaging, and notebook display are future work. |
-| CUDA and distributed execution | Scoped process-wide CUDA runtime ownership, canonical per-device resources, typed buffers, completion ledgers, stream and provider-handle pools, unified debug/oneTBB host/multi-device task schedulers, `CudaTensor`, reference elementwise kernels, cuBLAS lowering, cuSOLVER SVD, and device-resident real and complex singular values are implemented. A single-device resident U(1) DMRG path exercises the stack. Multi-GPU placement, MPI communication, and broader CUDA kernel coverage remain future work. |
+| CUDA and distributed execution | Scoped process-wide CUDA runtime ownership, canonical per-device resources, typed buffers, completion ledgers, stream and provider-handle pools, a dedicated per-device stream for pageable host transfers, report-and-abort handling of sticky CUDA errors, unified debug/oneTBB host/multi-device task schedulers, and `CudaTensor` are implemented. CUDA reference kernels cover elementwise transforms, reductions, contractions, and dense matrix operations. Providers: cuBLAS, including batched GEMM; cuSOLVER for SVD, symmetric/Hermitian and general eigensystems, QR/LQ, square solves and LU, and least squares; cuTENSOR for contractions, reductions, and permutations, which declines operands below 16-byte alignment; and cuTensorNet for SVD and QR. Single-device resident U(1) DMRG and XY HOTRG paths exercise the stack. Multi-GPU placement and MPI communication remain future work. |
 
 ## Working Vertical Slices
 
@@ -146,6 +149,14 @@ testable integration slices:
 - `spin_half_heisenberg_dmrg_example`: finite U(1) two-site DMRG on CPU or a
   single resident CUDA device, including exact small-chain checks and larger
   reproducible benchmark controls.
+- `ising_trg_example` and `ising_hotrg_example`: dense TRG and HOTRG for the
+  two-dimensional Ising model on CPU or CUDA (fp32 or fp64). The TRG flow is
+  checked against Onsager's free energy and exactly solved strips.
+- `xy_hotrg_example`: U(1) `BlockTensor` HOTRG for the two-dimensional XY model
+  on CPU or one CUDA device, with phase profiling and a CPU/CUDA comparison test.
+- `lu_refinement_example`, `gmres_refinement_example`, and
+  `least_squares_precision_example`: mixed- and extended-precision dense solves.
+- `mpreal_example` and `mpcomplex_example`: arbitrary-precision scalars.
 
 ## Design Boundaries
 

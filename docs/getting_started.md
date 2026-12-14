@@ -158,6 +158,15 @@ cmake --build build-cuda --target cuda_hello_world_example
 ./build-cuda/examples/cuda_hello_world_example
 ```
 
+cuBLAS follows `UNI20_ENABLE_CUDA` by default. The other CUDA providers are
+separate options: `-DUNI20_BACKEND_CUSOLVER=ON` for dense decompositions,
+solves, and eigensystems; `-DUNI20_BACKEND_CUTENSOR=ON` for contractions,
+reductions, and permutations ([cuTENSOR](backends/cuda/cutensor.md); set
+`CUTENSOR_ROOT` for an unpacked installation); and
+`-DUNI20_BACKEND_CUTENSORNET=ON` for tensor SVD and QR
+([cuTensorNet](backends/cuda/cutensornet.md); set `CUQUANTUM_ROOT`). The DMRG
+and tensor-renormalization examples list the providers they need.
+
 The hello-world example reports the CUDA toolkit, driver, visible devices, and
 Uni20 backend capabilities. It also installs the runtime described below and
 exercises each enrolled device's stream/completion resources.
