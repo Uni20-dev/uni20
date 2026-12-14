@@ -1990,14 +1990,11 @@ different storage policies, and the normalizations add one factor to
 
 \paragraph{The type of a prefactor.}
 A prefactor is a number stored in the record of its block.  It is metadata on
-the host, also when the arrays are on a device.  Its type is separate from
-the element type of the arrays.  A tensor of single-precision arrays can
-carry double-precision prefactors, and \(\alpha\) is rounded to the element
-type once, when a kernel is called.  Rounding that accumulates in a prefactor
-is of no concern at that precision.  A library without prefactors multiplies
-each such factor into the arrays at every operation, and rounds in the
-element type each time.  An exact type, such as a sign times the square root
-of a rational number, is possible and is not required.
+the host, also when the arrays are on a device.  It has the element type of
+the arrays, so a tensor of extended or runtime precision keeps its precision
+through every diagonal operation.  Each diagonal operation rounds one number
+for each block, the prefactor.  A library without prefactors multiplies the
+same factor into every element of the arrays, and rounds each of them.
 
 \paragraph{Complex symbols.}
 Prefactors and coefficients are built from the symbols of the symmetry.  The
@@ -2087,7 +2084,7 @@ The plan takes the following positions.
         storage of its own, with the prefactor fixed at one.
   \item An operation on tensors of different kinds works wherever it is
         defined, with an implicit shift of the prefactors.
-  \item A prefactor is a stored floating-point number with a type of its own.
+  \item A prefactor is a stored number of the element type.
   \item A symmetry with complex symbols forces complex tensors.
   \item Outer multiplicity is to be supported, preferably by the same
         mechanism.  If it needs a record that a multiplicity-free symmetry

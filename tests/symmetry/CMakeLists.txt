@@ -40,7 +40,7 @@ if(TARGET uni20_backend_cuda)
     LIBS uni20_symmetry
   )
   add_test_module(block_tensor_cuda_views
-    SOURCES test_block_tensor_cuda_views.cpp
+    SOURCES test_block_tensor_cuda_views.cpp test_block_tensor_cuda_padding.cpp
     LIBS uni20_symmetry
   )
 endif()

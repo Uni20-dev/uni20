@@ -7,6 +7,7 @@
 #pragma once
 
 #include <uni20/async/debug_scheduler.hpp>
+#include <uni20/common/trace.hpp>
 #include <uni20/config.hpp>
 #include <uni20/core/math.hpp>
 #include <uni20/core/scalar_concepts.hpp>
@@ -180,6 +181,15 @@ concept CudaPartitionedBlockTensor = BlockTensorView<Tensor> && requires(Tensor&
   { const_tensor.storage().buffer() } -> std::same_as<cuda::PartitionedCudaBuffer<block_tensor_value_t<Tensor>> const&>;
   { const_tensor.storage().offsets() } -> std::same_as<std::span<std::size_t const>>;
 };
+
+#if UNI20_BACKEND_CUBLAS && !defined(NDEBUG)
+template <CudaPartitionedBlockTensor Tensor> bool packed_padding_is_zero(Tensor const& tensor)
+{
+  auto const& storage = tensor.storage();
+  return !storage.has_padding() ||
+         linalg::cuda_partitioned_padding_is_zero(storage.buffer(), storage.block_ends(), storage.offsets());
+}
+#endif
 
 template <CudaPartitionedBlockTensor Lhs, CudaPartitionedBlockTensor Rhs>
 [[nodiscard]] bool same_packed_layout(Lhs const& lhs, Rhs const& rhs)
@@ -787,7 +797,11 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
     {
       auto const size = lhs.storage().buffer().size();
       if (linalg::cuda_partitioned_reduction_size_supported(size))
+      {
+        DEBUG_CHECK(detail::packed_padding_is_zero(lhs));
+        DEBUG_CHECK(detail::packed_padding_is_zero(rhs));
         return linalg::cuda_partitioned_inner_product_host(lhs.storage().buffer(), rhs.storage().buffer());
+      }
     }
   }
 #endif
@@ -859,7 +873,10 @@ template <BosonicAbelianBlockTensor Tensor>
   {
     auto const size = tensor.storage().buffer().size();
     if (linalg::cuda_partitioned_reduction_size_supported(size))
+    {
+      DEBUG_CHECK(detail::packed_padding_is_zero(tensor));
       return linalg::cuda_partitioned_norm_host(tensor.storage().buffer());
+    }
   }
 #endif
   using real_type = make_real_t<block_tensor_value_t<Tensor>>;
