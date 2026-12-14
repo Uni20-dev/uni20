@@ -141,4 +141,65 @@ TYPED_TEST(BlockViewContract, HotrgGramContractsTwoBendPermuteBendViews)
   contract_adjacent<2>(result, a, b);
   expect_same_blocks(result, expected);
 }
+
+TEST(BlockViewContractGroups, ReusesInputBlocksAndScattersEachOutputOnce)
+{
+  Symmetry sym{"N:U(1)"};
+  auto q = QNum::identity(sym);
+  LocalSpace states(sym, {q, q}, "state");
+  BlockSpace x(sym, {{q, 2}}, "x"), y(sym, {{q, 3}}, "y"), z(sym, {{q, 4}}, "z"), w(sym, {{q, 2}}, "w");
+  BlockSpace k(sym, {{q, 3}}, "k"), h(sym, {{q, 2}}, "h");
+  using Left =
+      BlockTensor<double, decltype(Codomain{states, x}), decltype(Domain{k, y, h, states}), PackedSparseBlockStorage<>>;
+  using Right =
+      BlockTensor<double, decltype(Codomain{k, z, h, states}), decltype(Domain{w, states}), PackedSparseBlockStorage<>>;
+  using Key = BlockKey<6>;
+  Left a(sym, Codomain{states, x}, Domain{k, y, h, states},
+         {Key{}, Key{{0, 0, 0, 0, 0, 1}}, Key{{1, 0, 0, 0, 0, 0}}, Key{{1, 0, 0, 0, 0, 1}}});
+  Right b(sym, Codomain{k, z, h, states}, Domain{w, states},
+          {Key{}, Key{{0, 0, 0, 0, 0, 1}}, Key{{0, 0, 0, 1, 0, 0}}, Key{{0, 0, 0, 1, 0, 1}}});
+  fill_blocks(a, -60);
+  fill_blocks(b, -130);
+  auto left = permute<0, 1, 3, 2, 4, 5>(a);
+  auto right = permute<0, 2, 3, 1, 4, 5>(b);
+
+  // Eight products read four blocks on each side. The canonical result
+  // interleaves the free dense axes as x,z,y,w, so every group needs a scatter.
+  auto result = contract_adjacent<3>(left, right);
+  ASSERT_EQ(result.stored_block_count(), 4u);
+  fill_blocks(result, 123);
+  {
+#if UNI20_BACKEND_BLAS && UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+    namespace diag = uni20::linalg::dispatch_diagnostics;
+    std::vector<diag::event> events;
+    diag::scoped_sink capture([&](auto const& e) { events.push_back(e); });
+#endif
+    contract_adjacent<3>(result, left, right);
+#if UNI20_BACKEND_BLAS && UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+    EXPECT_EQ(std::ranges::count(events, "copy", &diag::event::operation), 4 + 4 + 4);
+    EXPECT_EQ(std::ranges::count(events, "gemm", &diag::event::operation), 8);
+#endif
+  }
+  for (auto key : result.stored_keys())
+  {
+    auto out = result.block(key);
+    test::for_each_block_index(out, [&](auto i, auto j, auto u, auto v) {
+      double expected = 0;
+      for (std::size_t s = 0; s < 2; ++s)
+      {
+        auto l = a.block(Key{{key.coordinate(0), 0, 0, 0, 0, s}});
+        auto r = b.block(Key{{0, 0, 0, s, 0, key.coordinate(5)}});
+        for (int p = 0; p < 3; ++p)
+          for (int t = 0; t < 2; ++t)
+            expected += l[i, p, u, t] * r[p, j, t, v];
+      }
+      EXPECT_EQ((out[i, j, u, v]), expected);
+    });
+  }
+
+  async::TbbScheduler scheduler{2};
+  async::ScopedScheduler scoped(&scheduler);
+  auto parallel = contract_adjacent<3, ParallelSeparateSparseBlockStorage<>>(left, right);
+  expect_same_blocks(parallel, result);
+}
 } // namespace

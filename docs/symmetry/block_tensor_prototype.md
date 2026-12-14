@@ -816,7 +816,9 @@ contract_adjacent<count>(output, left, right);
 It contracts the last `count` domain factors of `left` with the first
 `count` codomain factors of `right`. Every paired space value must be exactly
 equal. All paired block coordinates are matched together and all paired dense
-degeneracy axes are passed to one ordinary dense tensor contraction. The
+degeneracy axes are contracted together. The host BLAS path can
+[share packed inputs across products](../linalg/tensor_contraction.md#grouped-host-block-products).
+Other cases use ordinary dense contraction dispatch for each pair. The
 single-factor `contract<left_axis, right_axis>` interface remains the explicit
 axis form and has the same sparse semantics.
 

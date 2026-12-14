@@ -241,6 +241,36 @@ contract(selector, output, alpha, lhs, rhs, axes, beta);
 Concurrent calls have independent caps. Chunking, coordinated scratch budgets
 and provider-specific crossovers are tracked in [#304](https://github.com/Uni20-dev/uni20/issues/304).
 
+### Grouped host block products
+
+A synchronous block contraction can reuse layout repair across the products
+in its worklist. The default host BLAS path checks for multiple contracted
+dense axes with a split reduction. It chooses one order for each of M, N and
+K from the strides of participating blocks. Each input block keeps its own
+extents and strides. A block that BLAS can read in that order stays in place.
+The planner checks every projection and the scratch budget before any group
+runs. A user contraction selector override, unsupported descriptor or declined
+plan retains ordinary per-product dispatch.
+
+An input that needs packing is copied once per operand ordinal when the
+working set fits. A single-use block only needs local space. The 256 MiB cap
+includes shared packs and all simultaneously active group workspaces. When
+space is tight, the planner reserves local space and retains the blocks with
+the most reads first. Equal counts keep ordinal order within each operand.
+An uncached block may then be packed again. Scratch expires at the end of
+the contraction.
+
+Each output group accumulates in worklist order with GEMM beta zero for the
+first product and one thereafter. A directly representable output block
+receives the products in place. An interleaved block uses a compact workspace
+and a single permutation copy back to canonical storage. Scheduler-backed
+storage finishes the isolated packing batch before distributing independent
+groups over disjoint workspaces. A fixed configuration retains a deterministic
+reduction order. Accumulating inside BLAS can round differently from adding
+each temporary product in a separate pass.
+
+### Backend selection
+
 An ordered contraction list initially provides priority-based runtime selection
 through clean decline. A later cost-based selector may itself be a contraction
 backend: it prepares each viable strategy without submitting work, compares
