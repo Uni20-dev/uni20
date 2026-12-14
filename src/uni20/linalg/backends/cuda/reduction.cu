@@ -15,6 +15,24 @@ namespace uni20::linalg::detail::cuda_reference
 namespace
 {
 
+#ifndef NDEBUG
+template <class Real>
+__global__ void check_padding_kernel(Real const* data, PaddingRanges ranges, unsigned int* invalid)
+{
+  auto const gap = ranges.gaps[blockIdx.x];
+  for (auto i = gap.begin + threadIdx.x; i < gap.end; i += blockDim.x)
+  {
+    // Ignore only the sign bit. Even a subnormal must fail with flush-to-zero enabled.
+    bool nonzero;
+    if constexpr (std::is_same_v<Real, float>)
+      nonzero = (__float_as_uint(data[i]) & 0x7fffffffU) != 0;
+    else
+      nonzero = (__double_as_longlong(data[i]) & 0x7fffffffffffffffULL) != 0;
+    if (nonzero) atomicExch(invalid, 1U);
+  }
+}
+#endif
+
 // Plan offsets count scalar elements. Native complex arrays expose their
 // interleaved real and imaginary components through a pointer to the real type.
 template <std::size_t Components, class Real, class Offset>
@@ -265,6 +283,20 @@ __global__ void matrix_norm_kernel(MatrixLayout m, R const* input, R* out, Matri
   if (threadIdx.x == 0) *out = static_cast<R>(shared[0].value);
 }
 } // namespace
+
+#ifndef NDEBUG
+template <class Real>
+void enqueue_padding_check(Real const* data, PaddingRanges const& ranges, unsigned int count, unsigned int* invalid,
+                           cudaStream_t stream, int device)
+{
+  check_padding_kernel<<<count, 32, 0, stream>>>(data, ranges, invalid);
+  cuda::check(cudaGetLastError(), "check packed CUDA padding", device);
+}
+
+template void enqueue_padding_check(float const*, PaddingRanges const&, unsigned int, unsigned int*, cudaStream_t, int);
+template void enqueue_padding_check(double const*, PaddingRanges const&, unsigned int, unsigned int*, cudaStream_t,
+                                    int);
+#endif
 
 template <class R, std::size_t Components, std::size_t Capacity>
 void enqueue_partial_sum(PartialSumPlan<Capacity> const& plan, R const* input, R* output, cudaStream_t stream,

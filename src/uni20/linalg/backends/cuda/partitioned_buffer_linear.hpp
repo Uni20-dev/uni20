@@ -16,6 +16,11 @@
 #if UNI20_BACKEND_CUBLAS
 #include <uni20/backend/cublas/execution.hpp>
 #include <uni20/backend/cublas/level1.hpp>
+#ifndef NDEBUG
+#include <iterator>
+#include <span>
+#include <uni20/linalg/backends/cuda/reduction_kernels.hpp>
+#endif
 #endif
 
 #include <array>
@@ -160,6 +165,49 @@ void cuda_partitioned_axpy(cuda::PartitionedCudaBuffer<Scalar>& output, Factor f
 }
 
 #if UNI20_BACKEND_CUBLAS
+
+#ifndef NDEBUG
+/// \brief Check alignment gaps on the device and return only the failure flag to the host.
+template <uni20::cublas::CublasLevelOneScalar Scalar>
+[[nodiscard]] bool cuda_partitioned_padding_is_zero(cuda::PartitionedCudaBuffer<Scalar> const& input,
+                                                    std::span<std::size_t const> ends,
+                                                    std::span<std::size_t const> offsets)
+{
+  using namespace detail::cuda_reference;
+  using real_type = make_real_t<Scalar>;
+  constexpr std::size_t components = is_complex_v<Scalar> ? 2 : 1;
+  auto stream = input.resources().streams().acquire();
+  cuda::ScopedDevice guard(stream.device());
+  auto read = input.read_synchronized_with(stream);
+  cuda::CudaBuffer<unsigned int> flag(input.resources(), 1, stream);
+  auto write = flag.write_synchronized_with(stream);
+  auto const handle = stream.native_handle();
+  cuda::check(cudaMemsetAsync(write.data(), 0, sizeof(unsigned int), handle), "clear padding flag", stream.device());
+
+  PaddingRanges ranges{};
+  unsigned int count = 0;
+  auto submit = [&] {
+    enqueue_padding_check(reinterpret_cast<real_type const*>(read.data()), ranges, count, write.data(), handle,
+                          stream.device());
+    count = 0;
+  };
+  for (std::size_t i = 0; i < ends.size(); ++i)
+  {
+    if (ends[i] == offsets[i + 1]) continue;
+    ranges.gaps[count++] = {components * ends[i], components * offsets[i + 1]};
+    if (count == std::size(ranges.gaps)) submit();
+  }
+  if (count) submit();
+
+  unsigned int invalid{};
+  cuda::check(cudaMemcpyAsync(&invalid, write.data(), sizeof(invalid), cudaMemcpyDeviceToHost, handle),
+              "read padding flag", stream.device());
+  cuda::check(cudaStreamSynchronize(handle), "synchronize padding check", stream.device());
+  write.release_after_synchronization();
+  read.release_after_synchronization();
+  return invalid == 0;
+}
+#endif
 
 /// \brief Return whether one allocation-wide reduction fits the cuBLAS level-one integer ABI.
 [[nodiscard]] constexpr auto cuda_partitioned_reduction_size_supported(std::size_t size) noexcept -> bool

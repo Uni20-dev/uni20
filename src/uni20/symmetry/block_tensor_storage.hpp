@@ -619,7 +619,11 @@ class PackedBlockStorageData {
         return view_traits::const_block(buffer_, offsets_[ordinal], make_extents<extents_type>(extents), ordinal);
     }
 
+    /// \brief Access the entire allocation, including zero padding between block payloads.
+    /// \details Whole-buffer kernels may read the gaps. Raw writes must keep each
+    ///          component in [block_ends()[i], offsets()[i + 1]) zero with either sign.
     auto buffer() noexcept -> buffer_type& { return buffer_; }
+    /// \brief Read the entire allocation, including the zero padding used by whole-buffer kernels.
     auto buffer() const noexcept -> buffer_type const& { return buffer_; }
     auto offsets() const noexcept -> std::span<std::size_t const> { return offsets_; }
 
@@ -1057,6 +1061,7 @@ template <class LeafStorage = HostStorage> struct ParallelSeparateSparseBlockSto
 /// \brief Sparse storage packing every stored dense block into one leaf buffer.
 /// \details A `BlockAlignment` greater than one pads block starts to that byte
 ///          alignment while preserving a single allocation.
+///          Whole-buffer kernels may read the zero padding. Raw writes must keep it zero.
 /// \tparam LeafStorage Tensor storage policy used by the packed buffer.
 /// \tparam BlockAlignment Required byte alignment of every block start.
 template <class LeafStorage = HostStorage, std::size_t BlockAlignment = 1> struct PackedSparseBlockStorage
@@ -1083,6 +1088,7 @@ template <class LeafStorage = HostStorage, std::size_t BlockAlignment = 1> struc
 ///          the same batch item, so concurrently written block ranges are
 ///          disjoint. The batch call is synchronous. A `BlockAlignment` greater
 ///          than one pads block starts to that byte alignment.
+///          Whole-buffer kernels may read the zero padding. Raw writes must keep it zero.
 /// \tparam LeafStorage Tensor storage policy used by the packed buffer.
 /// \tparam BlockAlignment Required byte alignment of every block start.
 template <class LeafStorage = HostStorage, std::size_t BlockAlignment = 1> struct ParallelPackedSparseBlockStorage
@@ -1108,6 +1114,7 @@ template <class LeafStorage = HostStorage, std::size_t BlockAlignment = 1> struc
 ///          its boundaries. Fixed packed offsets make block placement stable
 ///          for the lifetime of the tensor. A `BlockAlignment` greater than one
 ///          pads block starts to that byte alignment.
+///          Whole-buffer kernels may read the zero padding. Raw writes must keep it zero.
 /// \tparam LeafStorage Tensor storage policy used by the packed buffer.
 /// \tparam BlockAlignment Required byte alignment of every block start.
 template <class LeafStorage = HostStorage, std::size_t BlockAlignment = 1> struct PackedCompleteBlockStorage
@@ -1133,6 +1140,7 @@ template <class LeafStorage = HostStorage, std::size_t BlockAlignment = 1> struc
 ///          Algorithms must place all writes to one logical output block in
 ///          the same synchronous batch item. A `BlockAlignment` greater than
 ///          one pads block starts to that byte alignment.
+///          Whole-buffer kernels may read the zero padding. Raw writes must keep it zero.
 /// \tparam LeafStorage Tensor storage policy used by the packed buffer.
 /// \tparam BlockAlignment Required byte alignment of every block start.
 template <class LeafStorage = HostStorage, std::size_t BlockAlignment = 1> struct ParallelPackedCompleteBlockStorage
