@@ -1,8 +1,6 @@
 # Finite Chains And Environment Caches
 
-**Status:** implemented immediate-host ownership and cache checkpoint.
-
-The finite tensor-network layer now owns homogeneous MPS and MPO site chains:
+The finite tensor-network layer owns homogeneous MPS and MPO site chains.
 
 ```cpp
 FiniteMps<Scalar, Bond, Physical, Storage>
@@ -93,13 +91,17 @@ an object-lifetime operation rather than a site update.
 
 ## Current Limits
 
-This first cache uses immediate host `BlockSpace` MPS bonds, `LocalSpace` MPO
-auxiliaries, and sparse host environment storage. It stores expectation-value
-environments with one MPS as both bra and ket. Distinct bra/ket chain owners,
-per-block async epochs, backend placement, reusable contraction plans, CUDA,
-and MPI distribution remain later extensions.
+The cache uses `BlockSpace` MPS bonds and `LocalSpace` MPO auxiliaries.
+The MPO coefficients must be host-readable. MPS sites and cached environments
+must have the same leaf storage policy. For a CUDA-resident MPS, specify
+`PackedSparseBlockStorage<CudaStorage>` or
+`ParallelPackedSparseBlockStorage<CudaStorage>` as the third template
+argument of `MpoEnvironmentCache`. The default is `SeparateSparseBlockStorage<>`.
 
-The two-site DMRG path now combines the cache, local solve, selected block-SVD
+The cache uses one MPS for both bra and ket. Individual
+[environment updates](environment_updates.md) also accept distinct sites.
+
+The two-site DMRG path combines the cache, local solve, selected block-SVD
 split, pair replacement, and completed-side environment refresh. See
-[Directional Two-Site DMRG Sweeps](two_site_dmrg_sweeps.md). Sweep-level
-convergence, measurement, and adaptive policies remain separate layers.
+[Directional Two-Site DMRG Sweeps](two_site_dmrg_sweeps.md) for the traversal
+and terminal-energy convergence test.

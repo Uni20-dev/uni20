@@ -26,7 +26,10 @@ and dense leaf kernels.
 
 ## Canonical Types
 
-`src/uni20/tensor_network/site_types.hpp` defines aliases over `BlockTensor`:
+[Site types](../../src/uni20/tensor_network/site_types.hpp) are aliases
+over `BlockTensor`. Each accepts a final [category](../symmetry/categories.md)
+argument after `Storage`. The two-site DMRG operations use the default
+`symmetry::BosonicAbelian`.
 
 ```cpp
 MpsSite<Scalar, LeftBond, Physical, RightBond, Storage>

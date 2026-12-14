@@ -5,19 +5,24 @@ symmetry-aware block-sparse Tensor path.
 
 ## Implemented Foundation
 
-- [Quantum Numbers and Symmetry](qnum.md) describes `Symmetry`, `QNum`,
-  `QNumList`, and `BlockSpace`.
+- [Quantum Numbers and Symmetry](qnum.md) covers `uni20::symmetry`, the
+  trivial symmetry, U(1), Z(N), bosonic parity and product charge encoding.
+- [BlockTensor boundary and index conventions](conventions.md) specifies the
+  codomain-first order, composition, counted bends and planar trace.
 - [BlockTensor categories](categories.md) describes fusion and braiding styles,
   runtime admission and the operations available for each category.
 - [Bosonic Abelian BlockTensor Prototype](block_tensor_prototype.md) describes
   the implemented key-coordinate and dense-axis model, sparse and complete
-  block patterns, host and packed CUDA storage, mapped permutation and
-  repartition views, linear operations, generalized adjacent contraction,
-  diagonal storage, and staged per-charge SVD and truncation.
+  block patterns, host and packed CUDA storage, borrowed views, diagonal
+  storage, contractions and staged per-charge SVD. See also
+  [working precision](block_tensor_prototype.md#working-precision) and
+  [positional contraction and partial trace](block_tensor.md#positional-contraction-and-partial-trace).
+- [Packed block transfers](block_tensor.md#explicit-host-and-cuda-transfers)
+  copy stored blocks between host and CUDA with `to_device` and `to_host`.
+  The result preserves the boundary spaces, keys and block execution policy.
 
 ## Active Design
 
-- [BlockTensor boundary and index conventions](conventions.md) specifies the codomain-first order, including composition, diagrams and bends.
 - [The Mathematics of BlockTensor](../latex/block-tensor-mathematics.pdf) is the
   long-form reference for those conventions: spaces, maps, operations, diagram
   renderings and tensor-network objects.

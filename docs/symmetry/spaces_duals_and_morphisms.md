@@ -5,8 +5,8 @@ The index and composition examples use the implemented [codomain-first conventio
 **Status:** canonical design for symmetry-aware tensor spaces and
 `BlockTensor`. `BlockSpace`, `IrregularSpace`, `LocalSpace`, `QNumSpace`,
 `DenseSpace`, `Space`, `SymmetrySpace`, `Dual<S>`, `Domain`, and `Codomain`
-are implemented. Bosonic U(1) edge repartition is the first categorical
-boundary transformation.
+are implemented. Bosonic Abelian tensors support [counted bends and
+transpose](conventions.md#drawing-cyclic-order-and-bends) as borrowed views.
 
 This note defines how Uni20 represents the mathematical boundary of a
 symmetry-aware tensor. It refines the categorical model in
@@ -275,14 +275,17 @@ For an MPS site `A : (left_bond, physical) ← right_bond`, the condition become
 q_right = q_left + q_physical.
 ```
 
-The generic implementation asks the category for invariant channels rather
-than hardcoding charge addition.
+For the built-in factors, `BlockTensor::is_legal` checks the coordinates
+and compares the sums of the codomain and domain charges. Construction
+also checks [category admission](categories.md#admission).
 
 ## 5. Repartition Is Wire Bending
 
 Moving a leg across the domain/codomain boundary is an explicit categorical
-operation named `repartition`. It toggles object duality. The first operation
-supports the two planar boundary ends and their inverses:
+operation named `repartition`. It toggles object duality.
+`repartition<Side, End, Count>` moves a group of legs at either end.
+`repartition<N>` moves the right end of the cut to leave N outputs.
+The single-leg cases obey the following identities.
 
 ```text
 Hom(X tensor A, B)  ~= Hom(A, Dual<X> tensor B)
@@ -354,6 +357,11 @@ may instead request structural compatibility. Axis positions and explicit
 contraction pairs determine which occurrences are joined; labels never replace
 that ordering information.
 
+For bosonic Abelian tensors, [positional contraction and partial
+trace](block_tensor.md#positional-contraction-and-partial-trace) select
+original leg positions with `AxisPair`. Opposite-side contractions require
+equal spaces. Same-side contractions require dual spaces.
+
 More general networks use the same primitives:
 
 - associating and recoupling tensor products;
@@ -366,17 +374,9 @@ More general networks use the same primitives:
 
 ## 7. Consequences for BlockTensor
 
-`BlockTensor` should be parameterized directly by its domain and codomain
-types, not by a flat list of co-prefixed leg kinds or another boundary wrapper:
-
-```cpp
-template <
-    class T,
-    class CodomainType,
-    class DomainType,
-    BlockTensorStorage Storage>
-class BlockTensor;
-```
+The owning type is
+`BlockTensor<T, CodomainType, DomainType, Storage, CategoryType>`.
+The [category](categories.md) defaults to `symmetry::BosonicAbelian`.
 
 Illustrative U(1) spellings are:
 
@@ -402,27 +402,13 @@ occurrences. The same static type can describe every site while runtime labels
 distinguish intended bonds, physical legs, impurities, or alternating site
 types.
 
-The block map remains keyed by an opaque structure:
-
-```text
-BlockKey = (selection index per coordinate-bearing boundary occurrence,
-            CouplingDescriptor)
-```
-
-Boundary coordinates follow the outputs from left to right, then the inputs
-from left to right. `BlockSpace`, `IrregularSpace`, and `LocalSpace`
-contribute coordinates; fixed `QNumSpace` and `DenseSpace` factors do not.
-Their deterministic lexicographic order is part of logical block identity; a
-storage layout may arrange the corresponding data differently. The coupling
-descriptor compares after all stored boundary coordinates.
-
-It must not assume one block per flat sector tuple. The selection rule is
-evaluated from the all-out oriented boundary, and the coupling descriptor
-records the invariant channel or fusion basis.
-
-Storage is orthogonal. A `BlockTensorStorage` policy may allocate one host
-buffer, several CUDA buffers, or MPI-distributed buffers without changing
-spaces, duality, boundary order, block keys, or coupling metadata.
+The current owner accepts `BlockSpace`, `LocalSpace`, `QNumSpace` and
+their duals. [BlockKey](../../src/uni20/symmetry/block_key.hpp) stores one
+coordinate per `BlockSpace` or `LocalSpace` occurrence, including duals.
+A fixed `QNumSpace` contributes its charge without a coordinate. Coordinates
+follow the outputs from left to right, then the inputs from left to right.
+Keys compare lexicographically. There is no coupling descriptor in the
+current key. Fusion multiplicities would require additional channel data.
 
 ## 8. Decompositions Create Bond Spaces
 
@@ -447,17 +433,12 @@ rename the bond by updating all of its endpoint occurrences.
 
 ## 9. Initial Implementation Boundary
 
-The first host-only U(1) `BlockTensor` should:
-
-1. Use the concrete implemented space values directly.
-2. Use the implemented ordered `Domain` and `Codomain` values.
-3. Represent explicit object duality with the generic `Dual<S>` adaptor.
-4. Derive U(1) block legality through the all-out boundary convention.
-5. Keep `BlockKey` extensible with an empty initial `CouplingDescriptor`.
-6. Require exact compatible leg values for ordinary composition.
-7. Implement the cheap U(1) form of `repartition`.
-8. Preserve every space value and boundary occurrence in contraction
-   worklists, async storage, CUDA lowering, and future MPI placement.
+[Explicit host and CUDA transfers](block_tensor.md#explicit-host-and-cuda-transfers)
+preserve the boundary and stored keys of packed tensors.
+The [local storage policies](block_tensor_prototype.md#7-storage-concepts)
+include separate host blocks, packed host and CUDA blocks, and per-block
+async host storage. Distributed placement remains
+a design goal.
 
 Dense materialization is not a fallback for this path. A diagnostic projection
 must be explicitly named as leaving the symmetry-aware execution model and
@@ -473,10 +454,10 @@ must not feed data back into U(1) DMRG state.
 - A tensor boundary is an ordered `Domain` and ordered `Codomain`.
 - `Space`/`Dual<Space>` is independent of `Domain`/`Codomain`.
 - `Dual<S>` preserves basis occurrence indices while dualizing observed charges.
-- Repartitioning toggles explicit duality, moves only an edge factor, and may
-  reverse factor order under repeated bends.
+- Repartitioning toggles explicit duality and reverses the order of a group
+  of legs bent around the same end.
 - Labels validate intended leg compatibility but never determine axis order.
-- Block selection is a category fusion query over the oriented boundary.
+- Block selection enforces charge conservation on the oriented boundary.
 - Global planarity belongs to a network or contraction planner.
 - Storage placement never erases boundary, space, sector, label, or coupling
   metadata.

@@ -127,10 +127,11 @@ current symmetric Lanczos DMRG path.
 
 ## Storage And Labels
 
-Both builders currently return packed sparse host storage. This makes the
-small rank-one MPS and scalar MPO blocks immediately usable by the current host
-environment and sweep implementations while retaining the ordinary storage
-policy boundary for later builders.
+The Heisenberg MPO uses packed sparse host storage. The Néel MPS uses it
+by default and also accepts other immediate local storage policies.
+For a CUDA run, the [DMRG example](../../examples/models/spin_half_heisenberg_dmrg_example.cpp)
+builds the product state on the host, copies its sites to packed CUDA
+storage and keeps the MPO coefficients on the host.
 
 Every constructed leg receives a stable string label. Shared MPS and MPO bonds
 use exactly equal copied space values, including that label, so finite-chain

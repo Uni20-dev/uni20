@@ -9,7 +9,10 @@ type, key and dense-axis order.
 
 ## Contents
 
-- `qnum.hpp`: quantum-number value types.
+- `qnum.hpp` defines `uni20::symmetry::QNum` and `QNumList`. Spaces and
+  `BlockTensor` live in `uni20`. See the [namespace guide](../../../docs/symmetry/qnum.md#namespace).
+- `category.hpp` defines fusion and braiding styles and the default
+  [bosonic Abelian category](../../../docs/symmetry/categories.md).
 - `charge_packing.hpp` and `charge_packing.cpp` provide finite charge counts and
   consecutive product codes ordered by scaled box shells. The bounded Cantor
   implementation is retained for comparison. See [Encoding and Ordering](../../../docs/symmetry/qnum.md#encoding-and-ordering).
@@ -33,6 +36,8 @@ type, key and dense-axis order.
   and async BlockTensor view vocabulary.
 - `block_tensor.hpp`: fixed-order `BlockTensor` with no container-level order
   cap, for `LocalSpace`, `QNumSpace`, `BlockSpace`, and explicit dual boundaries.
+- `block_tensor_transfer.hpp` copies packed sparse or complete tensors between
+  host and CUDA allocations, preserving the stored keys and omitting padding.
 - `block_tensor_precision.hpp`: logical operation precision queries and selection
   for block contractions, and giving a block result that precision before it is written.
 - `block_tensor_mapped_view.hpp`: owned logical-to-physical key and dense-axis
@@ -50,8 +55,11 @@ type, key and dense-axis order.
   for bosonic Abelian tensors.
 - `block_tensor_linear.hpp`: structure-preserving copy, zero, scaling,
   addition, AXPY, inner-product, and norm operations.
-- `block_tensor_svd.hpp`: staged host block SVD with globally selected
-  charge-labelled states and repeatable factor/null-space materialization.
+- `block_sector_matrix.hpp` groups boundary fragments by charge and maps
+  blocks into sector matrices.
+- `block_tensor_svd.hpp` stages per-sector SVD, global state selection and
+  factor materialization. The host uses the configured SVD provider. CUDA
+  supports packed sparse and complete real `float` and `double` inputs.
 - `block_tensor_contract.hpp`: returning and fixed-output adjacent pairwise
   sparse contraction over exactly equal boundary spaces, the other-hand
   pairing, `tensor_product`, and `operator*` for composition.

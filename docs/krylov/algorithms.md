@@ -74,9 +74,12 @@ Block-vector legs follow the BlockTensor key order, which is
 [codomain-first](../symmetry/conventions.md). Krylov basis-vector order is
 independent of that choice.
 
-`BlockTensorVectorOps<Tensor>` adapts one owning sparse `BlockTensor` structure
-to this vector boundary. Its constructor freezes the exact symmetry, domain,
-codomain, stored-key pattern, scalar type, and storage policy. `allocate_like`
+[`BlockTensorVectorOps<Tensor>`](../../src/uni20/krylov/block_tensor_vector.hpp) accepts
+an owning [bosonic Abelian](../symmetry/categories.md#capabilities)
+`BlockTensor` with sparse or complete storage. Its constructor fixes the
+symmetry, codomain, domain, stored-key pattern, scalar type and storage policy.
+The dimension counts stored numerical components, so a diagonal block
+contributes only its diagonal entries. `allocate_like`
 reproduces that block structure, while vector operations remain blockwise and
 never form a symmetry-erasing dense projection. An application-specific
 operator may compose or derive from this adapter and supply `matvec`.
@@ -107,7 +110,8 @@ and then calls the ordinary inner product.
 The matrix-free boundary does not remove the local dense projected problem.
 Active projected eigensystem and Schur entry points use matrix-level linalg
 operations backed by `LapackBackend`; projected exponentials use the same
-dispatch layer with the current CPU-reference matrix-exponential kernel.
+dispatch layer. The projection uses host `DenseMatrix` storage even when
+the application vectors are on a CUDA device.
 Symmetric/Hermitian eigensolvers need real LAPACK coverage for the underlying
 real precision, complex nonsymmetric eigensolvers need dense complex LAPACK
 coverage, and exponential actions need dense coverage for the projected scalar.

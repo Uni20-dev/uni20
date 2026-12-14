@@ -11,7 +11,8 @@ validation evidence, and supporting estimator rationale.
 - [Krylov Algorithms](algorithms.md) defines supported solvers, parameters,
   scalar behavior, and convergence semantics.
 - [Solver Defaults](solver_defaults.md) records public defaults separately from
-  internal tuning.
+  internal tuning, including the iteration budgets and opt-in early Ritz checks
+  for restarted Lanczos and Arnoldi.
 - [Precision Validation](precision_validation.md) records the compiler,
   precision, and provider validation matrix.
 - [Test Matrices](test_matrices.md) describes deterministic Matrix Market
@@ -32,8 +33,8 @@ contract.
 ## Exploratory Policy
 
 - [Real Nonsymmetric Arnoldi for iDMRG](real_nonsymmetric_idmrg_policy.md)
-  records exploratory policy for real nonsymmetric transfer problems. It is not
-  a statement that all proposed result forms are implemented.
+  explains the solver's status codes for complex or ambiguous Ritz values
+  and the proposed use of real Schur planes in transfer problems.
 
 ## Source Navigation
 

@@ -53,8 +53,14 @@ For the initial 32-bit and 64-bit floating families:
 | `complex64` | `complex128` | `complex128` |
 | `complex128` | `complex128` | `complex128` |
 
-The table is symmetric. An enabled real or complex extended-precision dtype
-extends the same precision lattice, subject to operation and backend support.
+The table is symmetric. Enabled fixed-precision real and complex extensions
+can follow the same lattice where the operation and backend support them.
+
+For runtime precision, the [native tensor rules](../tensor/mpreal.md#tensor-precision)
+apply separately from dtype promotion. Assigning to an element at a finite
+precision rounds exact input to that precision and rejects a different finite
+precision. Native code uses `at_precision(tensor, p)` for an explicit bulk
+conversion. The Python spelling remains open.
 
 Result dtype is computed before kernel selection. A provider decline may select
 another backend, but it does not silently narrow or widen the result.
