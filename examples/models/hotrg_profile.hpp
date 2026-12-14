@@ -27,8 +27,7 @@ enum class phase : std::size_t
   cut_selection,       ///< Choosing the kept states and building the selection.
   cut_materialization, ///< Materializing the isometry from the decomposition.
   update,              ///< Contractions that apply the isometry.
-  operand_copy,        ///< Copies of permuted, bent or adjoint views made only to speed up a contraction.
-  result_copy,         ///< Other copies into owning tensors: results, closing tensors and Krylov scratch.
+  result_copy,         ///< Copies into owning tensors for results, closing tensors and Krylov scratch.
   normalization,       ///< Frobenius norm and rescaling.
   ring_one,            ///< The one-tensor transfer spectrum.
   ring_setup,          ///< Setting up a multi-tensor ring: states, start vector and closing tensor.
@@ -41,8 +40,8 @@ inline constexpr std::size_t phase_count = static_cast<std::size_t>(phase::count
 
 /// \brief The name of each phase in the profile table.
 inline constexpr std::array<std::string_view, phase_count> phase_names = {
-    "gram",        "cut_svd",       "cut_selection", "cut_materialization", "update",      "operand_copy",
-    "result_copy", "normalization", "ring_one",      "ring_setup",          "ring_matvec", "arnoldi"};
+    "gram",          "cut_svd",  "cut_selection", "cut_materialization", "update", "result_copy",
+    "normalization", "ring_one", "ring_setup",    "ring_matvec",         "arnoldi"};
 
 /// \brief Accumulated measurements per phase.
 struct totals

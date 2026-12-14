@@ -324,8 +324,7 @@ void report_profile(hotrg_profile::totals const& totals, double wall_seconds, ou
                  static_cast<idx>(totals.calls[i]), static_cast<idx>(totals.bytes[i]));
     attributed += totals.exclusive_seconds[i];
   }
-  p::table_metadata summary{{"operands", hotrg::view_operands ? "views" : "copies"},
-                            {"wall_seconds", std::format("{:.6f}", wall_seconds)},
+  p::table_metadata summary{{"wall_seconds", std::format("{:.6f}", wall_seconds)},
                             {"unattributed_seconds", std::format("{:.6f}", wall_seconds - attributed)}};
   out.additional(table, "profile", out.multi);
   table.finish(std::move(summary));
