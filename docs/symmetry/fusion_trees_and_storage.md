@@ -69,7 +69,7 @@ the reference govern:
 - The per-block record of `block_tensor.md` §6 is not implemented. Today's
   record holds buffer, offsets, strides and placement, and no coupling factor.
 - The `coupling_factor` of §6 is the stored prefactor under study here. It has
-  the element type, as §6 says, and not the separate type of reference §10.5.
+  the element type, as §6 and reference §10.5 say.
 - The `μ×μ` matrix of §8 becomes vertex labels as key coordinates (reference
   §9.5), so a block keeps one scalar.
 
@@ -84,8 +84,8 @@ Ian, 2026-12-15:
 - **Three fusion styles, optimized independently.** Unique, multiplicity-free
   and generic fusion can each have their own storage policies. Multiplicity-free
   fusion is expected to be the most common in practice.
-- **The prefactor has the element type.** This supersedes the paragraph "The
-  type of a prefactor" in reference §10.5, which allowed a separate type.
+- **The prefactor has the element type.** Reference §10.5 has been updated to
+  say so; it previously allowed a separate type.
 - **`mpreal` is not a performance target.** Arbitrary-precision tensor networks
   are a valuable feature with limited applications. Large supercomputer
   calculations need large bases, which means slowly decaying singular values,
