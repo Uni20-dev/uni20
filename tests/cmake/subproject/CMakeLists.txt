@@ -187,8 +187,12 @@ if(UNI20_TEST_DEVELOPER_TARGETS)
 endif()
 
 add_executable(uni20_consumer main.cpp)
+target_link_libraries(uni20_consumer PRIVATE uni20_core uni20_common)
 if(UNI20_INTEGRATION_MODE STREQUAL "fetchcontent")
   target_link_libraries(uni20_consumer PRIVATE uni20_async uni20_tbb)
+elseif(UNI20_BACKEND_CUDA)
+  # The host tensor in main.cpp pulls in task-registry diagnostics when async debugging is enabled.
+  target_link_libraries(uni20_consumer PRIVATE uni20_async)
 endif()
 if(UNI20_TEST_PYTHON AND UNI20_TBB_SOURCE STREQUAL "fetched" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   # Compile a vendor-style optional macro in both the fetched library and its
@@ -204,15 +208,6 @@ endif()
 # This particular parent target also uses headers, even though the parent has
 # enabled scanning for any other targets it creates.
 set_property(TARGET uni20_consumer PROPERTY CXX_SCAN_FOR_MODULES OFF)
-if(UNI20_BACKEND_CUDA)
-  # Exercise each narrow component independently in a C++-only parent.
-  target_link_libraries(uni20_consumer PRIVATE uni20_common)
-  add_executable(uni20_consumer_cuda_libraries cuda_libraries.cpp)
-  set_property(TARGET uni20_consumer_cuda_libraries PROPERTY CXX_SCAN_FOR_MODULES OFF)
-  target_link_libraries(uni20_consumer_cuda_libraries PRIVATE uni20_core)
-else()
-  target_link_libraries(uni20_consumer PRIVATE uni20_core uni20_common)
-endif()
 if(UNI20_TEST_PARENT_BLAS STREQUAL "matching")
   get_target_property(current_blas_libraries BLAS::BLAS INTERFACE_LINK_LIBRARIES)
   get_target_property(current_lapack_libraries LAPACK::LAPACK INTERFACE_LINK_LIBRARIES)
@@ -234,6 +229,12 @@ if(NOT UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
     ENVIRONMENT "UNI20_DISPATCH_PROFILE=counts"
     PASS_REGULAR_EXPRESSION "UNI20_DISPATCH_PROFILE requires UNI20_ENABLE_DISPATCH_DIAGNOSTICS=ON")
 endif()
-if(TARGET uni20_consumer_cuda_libraries)
-  add_test(NAME consumer_cuda_libraries_runs COMMAND uni20_consumer_cuda_libraries)
+if(UNI20_BACKEND_CUDA)
+  # Check each component's CUDA usage requirements in isolation from the host tensor consumer.
+  foreach(component IN ITEMS common core)
+    add_executable(uni20_consumer_cuda_${component} cuda_libraries.cpp)
+    set_property(TARGET uni20_consumer_cuda_${component} PROPERTY CXX_SCAN_FOR_MODULES OFF)
+    target_link_libraries(uni20_consumer_cuda_${component} PRIVATE uni20_${component})
+    add_test(NAME consumer_cuda_${component}_runs COMMAND uni20_consumer_cuda_${component})
+  endforeach()
 endif()
