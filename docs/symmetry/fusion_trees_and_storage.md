@@ -379,8 +379,14 @@ and to measure them on equal terms.
 **One face-off per fusion style.** Unique, multiplicity-free and generic fusion
 are separate optimization problems, and a result for one does not carry over to
 another. Multiplicity-free fusion comes first, because it is expected to be the
-most common. Unique fusion already works and only has to stay as fast as today.
-Generic fusion is designed for here, and optimized later on its own.
+most common.
+- **Unique fusion with bosonic braiding** (U(1), Z(N)) already works, and only
+  has to stay as fast as today.
+- **Unique fusion with fermionic braiding** (fermion parity) does not exist yet:
+  every current operation requires the bosonic Abelian category. It gets its
+  own round, on W2. #352 builds it together with SU(2), so this round runs
+  alongside the multiplicity-free face-off.
+- **Generic fusion** is designed for here, and optimized later on its own.
 
 ### The contestants
 
@@ -455,20 +461,25 @@ storage reconciles the two in `alpha` (reference §10.5).
 
 | Role | Workloads |
 |---|---|
-| Operators and isometries | W1 (effective-operator contractions), W3, W5 |
-| Vectors of iterative solvers | W4, and the Krylov part of W1 |
-| Environments | W1 (environment updates), W3 |
+| Operators and isometries | W1 (effective-operator contractions), W2, W3, W5 |
+| Vectors of iterative solvers | W4, and the Krylov parts of W1 and W2 |
+| Environments | W1 and W2 (environment updates), W3 |
+
+W2 is scored in the fermionic unique-fusion round; the others are scored in the
+multiplicity-free face-off.
 
 - **Score.** For each contestant and role: the geometric mean of its wall times
   over that role's workloads, sizes and machines, relative to the best
   contestant.
 - **Keep or drop.** A contestant is kept if it is within about 10% of the best
-  for some role on the supercomputer-class runs. Where two are that close, the
-  simpler one is preferred: no stored prefactor before a stored one, and
-  today's layout before a new one. A contestant that is dominated everywhere is
-  dropped, or kept only as a mode if it costs nothing.
-- **No regression for unique fusion.** U(1) and Z(N) tensors must stay as fast
-  as today.
+  for some role on the supercomputer-class runs.
+- **The simpler one wins a tie.** A kept contestant that never beats a simpler
+  kept contestant by more than about 10% on any role is dropped as well. The
+  order is: no stored prefactor before a stored one, and today's layout before
+  a new one. A dropped contestant survives only as a mode, and only if it costs
+  nothing.
+- **No regression for bosonic unique fusion.** U(1) and Z(N) tensors must stay
+  as fast as today.
 - **The results are recorded in this note,** with the analytic counts next to
   the times.
 
@@ -518,9 +529,10 @@ storage reconciles the two in `alpha` (reference §10.5).
 3. **The four first-round contestants,** CPU first. Each needs only the
    operations the workloads use: composition, `contract_pairs`, bends, scale,
    sums, inner products and norms, and decompositions per coupled sector.
-4. **The face-off** for multiplicity-free fusion, on CPU and then GPU. Record
-   the results here and decide which policies to keep. Defaults wait until the
-   Python layer exists.
+4. **The face-offs** for multiplicity-free fusion and for fermionic unique
+   fusion, which #352 builds together, on CPU and then GPU. Record the results
+   here and decide which policies to keep. Defaults wait until the Python layer
+   exists.
 5. **The rest of the operation matrix (#348)** for the chosen storage policies.
    Pattern coefficients follow (#351) if W1 shows the need.
 
