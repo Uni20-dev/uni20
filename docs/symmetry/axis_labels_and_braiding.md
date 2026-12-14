@@ -134,6 +134,10 @@ contract(A2, boundary_axis, B, 0)
 For an adjacent pair in the C++ interface, the last input of the left
 operand contracts with the first output of the right operand. `permute` and
 `repartition` can bring other bosonic pairs to those positions.
+For bosonic Abelian tensors, requesting [positional contraction or partial
+trace](block_tensor.md#positional-contraction-and-partial-trace) explicitly
+permits the planner to perform these exchanges. `AxisPair` selects positions
+in the original codomain-first order. Matching labels alone cannot select a leg.
 
 The exact API can change, but the semantic rule should not: if algebraic reordering is required, the user must request it explicitly.
 
