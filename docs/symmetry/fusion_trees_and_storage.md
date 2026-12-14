@@ -24,9 +24,15 @@ The structure is shared by every storage policy of a category and fixes no part
 of the layout. Several storage policies can then coexist behind the `Storage`
 parameter. The open design question is whether blocks carry their own scalar
 prefactor, and how far blocks are coalesced. A **face-off** between a small set
-of candidates settles it. The candidates share one structure layer, one set of
-kernels and one set of workloads, and the decision criteria are fixed before
-any of them is measured.
+of candidates measures it. The candidates share one structure layer, one set of
+kernels and one set of workloads, and the criteria are fixed before any of them
+is measured.
+
+The face-off does not pick defaults. The performance target is a top-20
+supercomputer, and the backends must also run well on a laptop. Defaults come
+much later, and will probably be whatever works well for a student using the
+Python bindings on a laptop. That is not where the performance work should
+focus.
 
 ## What the reference already provides
 
@@ -62,10 +68,28 @@ Where this brief differs from [block_tensor.md](block_tensor.md), the brief and
 the reference govern:
 - The per-block record of `block_tensor.md` §6 is not implemented. Today's
   record holds buffer, offsets, strides and placement, and no coupling factor.
-- The `coupling_factor` "in `T`'s field" of §6 becomes a prefactor with a type
-  of its own (reference §10.5).
+- The `coupling_factor` of §6 is the stored prefactor under study here. It has
+  the element type, as §6 says, and not the separate type of reference §10.5.
 - The `μ×μ` matrix of §8 becomes vertex labels as key coordinates (reference
   §9.5), so a block keeps one scalar.
+
+## Decisions so far
+
+Ian, 2026-12-15:
+
+- **No defaults yet.** It is far too early to choose one, for U(1) or for
+  anything else. Any storage policy can become the default for U(1).
+- **Two targets.** Performance is measured for a top-20 supercomputer. A laptop
+  running the Python bindings is a usability check, not the performance target.
+- **Three fusion styles, optimized independently.** Unique, multiplicity-free
+  and generic fusion can each have their own storage policies. Multiplicity-free
+  fusion is expected to be the most common in practice.
+- **The prefactor has the element type.** This supersedes the paragraph "The
+  type of a prefactor" in reference §10.5, which allowed a separate type.
+- **`mpreal` is not a performance target.** Arbitrary-precision tensor networks
+  are a valuable feature with limited applications. Large supercomputer
+  calculations need large bases, which means slowly decaying singular values,
+  so they do not need high precision. `mpreal` in an MPO is a separate topic.
 
 ## The three layers
 
@@ -250,15 +274,9 @@ storage; the last two are not.
 - **1, a stored prefactor per block.** The record of each block holds a scalar,
   so an owner can absorb a diagonal operation permanently without touching its
   data. Examples are a scale, a materialized bend, or fermion signs after a copy.
-  - The prefactor lives on the host, also for device data. Its type is a trait
-    of the element type: real for real elements and complex for complex ones,
-    with a real part at least as wide as double and as the element's real type.
-    - single and double precision: double;
-    - `float80` and binary128: the element's own type;
-    - runtime precision: `mpreal` at the tensor's precision.
-
-    Complex phases, such as the braiding phases of Abelian anyons, need complex
-    elements anyway (reference §10.5).
+  - The prefactor has the element type, and lives on the host, also for device
+    data. A complex phase, such as the braiding phase of an Abelian anyon, needs
+    complex elements anyway (reference §10.5).
   - Writing a permuted fermionic tensor is then a bit-exact copy plus new
     prefactors (#207).
 - **2, factorized scales.** Each `t_c` carries a row-scale vector and a
@@ -345,6 +363,12 @@ cost). Neither can be decided on paper. The `Storage` parameter, the dispatch
 layer, layout repair and grouped packing make it cheap to keep several policies
 and to measure them on equal terms.
 
+**One face-off per fusion style.** Unique, multiplicity-free and generic fusion
+are separate optimization problems, and a result for one does not carry over to
+another. Multiplicity-free fusion comes first, because it is expected to be the
+most common. Unique fusion already works and only has to stay as fast as today.
+Generic fusion is designed for here, and optimized later on its own.
+
 ### The contestants
 
 The first round is a 2 x 2 of layout against prefactor:
@@ -389,9 +413,12 @@ The workloads are fixed before any contestant is measured.
 | W4 | Krylov vector operations on large SU(2) vectors | sums, inner products, norms | orthonormal 0 |
 | W5 | Decomposition and truncation per coupled sector | sector-matrix assembly | C |
 
-Each workload runs on CPU (ryzen, polaron) and GPU (the GV100 on polaron and
-the RTX PRO 4500 on fracton). It runs at block sizes from launch-bound to
-compute-bound.
+The performance runs use large bases on supercomputer-class nodes. Here the
+GPUs (the GV100 on polaron and the RTX PRO 4500 on fracton) and the multicore
+CPUs (polaron, ryzen) stand in for such nodes, with MPI to follow. Block sizes
+range from launch-bound to compute-bound. A smaller laptop-scale run on one
+CPU checks that nothing is unusable there. The element types are fp64, and fp32
+where a workload tolerates it. `mpreal` is not a workload.
 
 ### Metrics
 
@@ -403,9 +430,15 @@ compute-bound.
   reach over a long run;
 - a qualitative note on how much kernel code each contestant needed.
 
-### How the result is decided
+### What the face-off decides
 
-The roles, and the workloads that measure each:
+It decides which storage policies are worth keeping, and for what, and not which
+one is the default.
+
+Results are reported per fusion style and per target. Within each, they are
+reported per tensor role, because an algorithm can mix storage policies: an
+effective operator in prefactor storage applied to a vector in orthonormal
+storage reconciles the two in `alpha` (reference §10.5).
 
 | Role | Workloads |
 |---|---|
@@ -416,24 +449,15 @@ The roles, and the workloads that measure each:
 - **Score.** For each contestant and role: the geometric mean of its wall times
   over that role's workloads, sizes and machines, relative to the best
   contestant.
-- **Simplicity order.** K0, C0, K1, C1: no stored prefactor before a stored
-  one, and today's layout before a new one.
-- **One storage for every role, first.** It is the simplest contestant within
-  about 10% of the best on every role. If none qualifies, take the one whose
-  worst role is best.
-- **Storage per role only where it pays.** For each role, find the simplest
-  contestant within about 10% of that role's best. Use it for that role instead
-  of the single storage only if it beats the single storage there by more than
-  about 25%. Mixed storage has to earn its extra machinery.
+- **Keep or drop.** A contestant is kept if it is within about 10% of the best
+  for some role on the supercomputer-class runs. Where two are that close, the
+  simpler one is preferred: no stored prefactor before a stored one, and
+  today's layout before a new one. A contestant that is dominated everywhere is
+  dropped, or kept only as a mode if it costs nothing.
 - **No regression for unique fusion.** U(1) and Z(N) tensors must stay as fast
   as today.
 - **The results are recorded in this note,** with the analytic counts next to
   the times.
-
-Mixed roles work. An effective operator in prefactor storage applied to a
-vector in orthonormal storage reconciles the two in `alpha` (reference §10.5).
-The rules above therefore compare one storage for everything against a storage
-chosen per role.
 
 ## How this fits Uni20 today
 
@@ -467,9 +491,9 @@ chosen per role.
   - The structure is replicated on every rank. Storage order and prefactors
     travel with block ownership.
   - Under layout C, ownership moves from blocks to whole `t_c` matrices.
-- **Precision.** A prefactor's type follows the element type by the trait under
-  Axis 2. A double prefactor would limit a `float80`, binary128 or `mpreal`
-  tensor to double precision after one bend.
+- **Precision.** A prefactor has the element type, so `float80`, binary128 and
+  `mpreal` tensors keep their precision through bends. `mpreal` tensors work,
+  but they are not a performance target.
 
 ## Plan
 
@@ -479,29 +503,27 @@ chosen per role.
 3. **The four first-round contestants,** CPU first. Each needs only the
    operations the workloads use: composition, `contract_pairs`, bends, scale,
    sums, inner products and norms, and decompositions per coupled sector.
-4. **The face-off,** on CPU and then GPU. Record the results here and decide the
-   defaults.
+4. **The face-off** for multiplicity-free fusion, on CPU and then GPU. Record
+   the results here and decide which policies to keep. Defaults wait until the
+   Python layer exists.
 5. **The rest of the operation matrix (#348)** for the chosen storage policies.
    Pattern coefficients follow (#351) if W1 shows the need.
 
 ## Questions for Ian
 
-1. **Defaults per role.** Is a default storage per tensor role acceptable, or
-   should there be one default with the others opt-in?
-2. **Workload weights.** Which workloads matter most: SU(2) chains, fermionic 2D
-   networks, anyonic chains?
-3. **Generic fusion.** Should it be in the first implementation, or designed for
-   but built after multiplicity-free fusion, following #352?
-4. **Prefactor type.** Is the trait under Axis 2 right? It makes the
-   prefactor real or complex with the element type, with a real part at least
-   as wide as double and as the element's real type.
-5. **Unique fusion.** If coupled-sector layout wins, should it eventually
-   become the default for unique fusion too? Today unique fusion issues one
-   GEMM per block pair, with shared packed inputs (#439).
-6. **Storage of results.** Which storage does an operation's result take when
+Questions 1, 4 and 5 of the first draft are answered under "Decisions so far".
+These remain:
+
+1. **Workload weights.** Within multiplicity-free fusion, which workloads matter
+   most at supercomputer scale: SU(2) chains, fermionic 2D networks with an
+   SU(2) or U(1) part, or others?
+2. **Generic fusion.** This brief assumes that generic fusion is designed for
+   now and implemented after multiplicity-free fusion, following #352. Is that
+   right?
+3. **Storage of results.** Which storage does an operation's result take when
    the caller does not choose? This matters most for operations that mix roles,
    such as an operator applied to a vector. Reference §10.5 leaves it open.
-7. **Layout C under async and MPI.** Is dependency tracking and ownership per
+4. **Layout C under async and MPI.** Is dependency tracking and ownership per
    `t_c` acceptable, or must layout C keep epochs per key?
 
 ## Related

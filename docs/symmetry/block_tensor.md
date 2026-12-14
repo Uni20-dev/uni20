@@ -354,9 +354,8 @@ block (sector tuple, +coupling key) → (buffer, offset, strides, location, coup
   single-node `HostOnly`, owning MPI rank for `Mpi<Host>`, `(MPI rank, device
   ordinal)` for `Mpi<Cuda>`. Runtime values, per block; the planner's *output*.
 - `coupling_factor` — a scalar in `T`'s field (§7, §8). Not implemented: today's
-  record has no coupling factor. The design under study gives the per-block
-  scalar a type of its own ([Fusion Trees and Block Storage](fusion_trees_and_storage.md),
-  reference §10.5).
+  record has no coupling factor. It is under study as a stored prefactor of the
+  element type ([Fusion Trees and Block Storage](fusion_trees_and_storage.md)).
 
 Rebalancing the device split after construction is "rewrite the location/buffer map
 + schedule explicit transfers" — a cross-location move is always an explicit
