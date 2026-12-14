@@ -300,7 +300,9 @@ storage; the last two are not.
   data. Examples are a scale, a materialized bend, or fermion signs after a copy.
   - A prefactor is never zero (reference §10.5), and absorbing must keep it in
     range. A zero scale multiplies the data by zero and keeps the stored keys
-    and the prefactor, so a NaN stays a NaN, as under K0. An update
+    and the prefactor, so a NaN stays a NaN, as under K0. (Reference §10.5
+    says that multiplying by zero sets the arrays to zero or drops the blocks;
+    it changes to match, together with its sentence on views.) An update
     that would take the prefactor out of its safe range first normalizes the
     block. Scaling 2^600 twice by 2^−600 shows why: the value 2^−600 is a
     double, but the prefactor 2^−1200 is not.
@@ -450,15 +452,16 @@ implementations:
   embedding, round trips of every invertible transform in both directions,
   reductions such as traces against explicit dense sums with several
   contributions to one key, complex `kappa` cases (A4) where phases matter, a
-  zero scale of non-finite entries, which must leave NaN under every policy,
-  views formed before an in-place scale or copy into their owner, which must
-  read the new value under every storage policy (including an adjoint view of an
-  entry 1 whose owner is then scaled by `i`, which must read `-i`), a store
-  through a kept handle followed by a contraction, and a writable handle kept
-  across a `scale` or copy of its owner, with the behaviour of the chosen rule.
-  Under the recommended rule a Debug build reports the kept handle under every
-  policy, and a fresh handle then checks both the stored element and an
-  untouched element of the same block;
+  task that writes two keys of one `t_c` and completes, with a wide read
+  enrolled after it that sees both writes, a zero scale of non-finite entries,
+  which must leave NaN under every policy, views formed before an in-place scale
+  or copy into their owner, which must read the new value under every storage
+  policy (including an adjoint view of an entry 1 whose owner is then scaled by
+  `i`, which must read `-i`), a store through a kept handle followed by a
+  contraction, and a writable handle kept across a `scale` or copy of its owner,
+  with the behaviour of the chosen rule. Under the recommended rule a Debug
+  build reports the kept handle under every policy, and a fresh handle then
+  checks both the stored element and an untouched element of the same block;
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
   per-block scale, explicit packed operands that outlive a contraction, and
   BLAS-1 with per-block weights;
@@ -608,15 +611,27 @@ multiplicity-free face-off.
   per key. In layout C a key's block is a strided slice of one `t_c`, which
   meets the open question on hazard granularity in `block_tensor.md` §11. The
   storage policy decides its granularity (Ian, 2026-12-15):
-  - **epochs per key** can still order a wide `t_c` access: the access enrolls
+  - **epochs per key** still order a wide `t_c` access: the access enrolls
     one buffer on each key timeline it overlaps, as the pack task does for its
-    reads. This keeps every program that is valid today, and it is the
+    reads. Tasks that use several keys keep today's rules, so this is the
     proposal for layout C;
-  - **epochs per `t_c`** put the keys of one `t_c` on one timeline. A task
-    that holds accesses to two keys of one `t_c` then blocks itself, although
-    today's per-key queues accept it. A policy that chooses this must state the
-    rule that a task holds at most one access per `t_c`, and pass a two-key
-    conformance case.
+  - **epochs per `t_c`** give the keys of one `t_c` one queue, so a task's
+    accesses to them follow the runtime's rule for one queue
+    (`runtime_model.md`): several reads together, or one write. A write and
+    another access to that `t_c` can only be used in turn, each released
+    before the next is awaited, where per-key queues let a task use them
+    together;
+  - **assigning and copying an async block** change under either
+    granularity. Today assigning a new value rebinds the key to fresh storage
+    and a fresh queue, so readers of the old value continue independently,
+    and copying an `Async` value takes a snapshot while copying an alias
+    shares the slice. A key that stays a slice of `t_c` cannot be rebound:
+    assigning to it is a write on its timeline, so a task that holds a reader
+    of the old value and one of the new value, valid today, blocks itself.
+    Layout C either writes through, with that qualification, or lets a
+    reassigned key leave `t_c` until the layout coalesces it again. The
+    storage policy decides, and documents which, along with what a copy of a
+    key block is.
 - **Devices and MPI.**
   - Prefactors are host metadata, and `alpha` is passed by host pointer.
   - The structure is replicated on every rank. Storage order and prefactors
