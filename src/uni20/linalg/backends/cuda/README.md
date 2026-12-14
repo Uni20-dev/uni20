@@ -148,7 +148,7 @@ same buffer with different conjugations. Scale, add-scaled and axpby retain
 their factors. Stores use the writable CUDA pointer accessor's complex proxy.
 Blocked matrix execution uses raw inputs.
 
-### Aliases and allocation access
+## Aliases and allocation access
 
 | Operands | CUDA behavior |
 |---|---|
