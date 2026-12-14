@@ -461,8 +461,11 @@ repartition, or a composition of these views. The returning and fixed-output
 forms of `contract` and `contract_adjacent<N>` use those block descriptors
 directly. This includes packed and separate blocks and scheduler-batched output.
 Forming the view allocates host metadata for its key index and block descriptors
-and shares the owner's numerical payload. The dense backend can still pack a
-strided block for an individual contraction.
+and shares the owner's numerical payload. When several contracted axes split
+across strides, [grouped host packing](../linalg/tensor_contraction.md#grouped-host-block-products)
+can share a packed block across products and scatter a completed output block
+once. The owning layout and the order of contributions to each block stay
+the same.
 
 The planar operations that compute a new tensor follow the same rule.
 

@@ -8,6 +8,7 @@
 
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/linalg/async.hpp>
+#include <uni20/linalg/backends/packed_gemm/layout_repair.hpp>
 #include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/linalg/ops/contract.hpp>
 #include <uni20/symmetry/block_tensor_concepts.hpp>
@@ -498,6 +499,38 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
   if (!bindings.empty()) group_offsets.push_back(bindings.size());
   constexpr auto output_permutation = make_pairwise_output_dense_permutation<Traits>();
 
+#if UNI20_BACKEND_BLAS
+  constexpr auto k = Traits::contracted_dense_count;
+  using Left = block_tensor_const_block_t<LeftTensor>;
+  using Right = block_tensor_const_block_t<RightTensor>;
+  using Output = block_tensor_mutable_block_t<OutputTensor>;
+  using Operation = linalg::contract_op<left_type::dense_block_order(), Traits::right_type::dense_block_order(), k>;
+  using Override = linalg::backend_selector_override<Operation, HostStorage>;
+  if constexpr (k > 1 && StridedTensorView<Left> && StridedTensorView<Right> && MutableStridedTensorView<Output> &&
+                std::same_as<tensor_storage_policy_t<Left>, HostStorage> &&
+                std::same_as<tensor_storage_policy_t<Right>, HostStorage> &&
+                std::same_as<tensor_storage_policy_t<Output>, HostStorage> &&
+                !requires(Operation const& op) { Override::select(op); } &&
+                linalg::detail::packed_contraction::eligible<linalg::BlasBackend, mutable_tensor_mdspec_t<Output>,
+                                                             value_type, tensor_mdspec_t<Left>,
+                                                             tensor_mdspec_t<Right>>())
+  {
+    using Policy = typename std::remove_cvref_t<OutputTensor>::storage_policy::block_execution_policy;
+    auto read = [](auto const& block) { return mdspec_of(block); };
+    auto get_left = [&](std::size_t i) { return read(left.block_by_ordinal(i)); };
+    auto get_right = [&](std::size_t i) { return read(right.block_by_ordinal(i)); };
+    auto get_output = [&](std::size_t i) {
+      auto block = permute_block<output_permutation>(output.block_by_ordinal(i));
+      return mdspec_of(block);
+    };
+    auto batch = [](std::size_t n, auto work) { execute_block_batch(Policy{}, n, work); };
+    if (linalg::detail::packed_contraction::try_grouped<k, std::same_as<Policy, SchedulerBatchBlockExecution>>(
+            {linalg::BlasBackend{}}, bindings, group_offsets, left.stored_block_count(), get_left,
+            right.stored_block_count(), get_right, get_output, batch))
+      return;
+  }
+#endif
+
   auto execute_group = [&](std::size_t group) {
     std::size_t const first = group_offsets[group];
     std::size_t const last = group_offsets[group + 1];
@@ -577,9 +610,9 @@ void zero_unbound_pairwise_output_blocks(OutputTensor& output, Bindings const& b
 /// \details Contracts the last `ContractedCount` domain factors of \p left
 ///          with the first `ContractedCount` codomain factors of \p right in
 ///          planar order. Every paired space must be exactly equal. Sparse
-///          worklist generation matches all contracted block coordinates, and
-///          the dense leaf contraction lowers every contracted degeneracy axis
-///          together through the ordinary tensor contraction dispatcher.
+///          worklist generation matches all contracted block coordinates. The host
+///          BLAS path can share packed inputs across products. Other cases dispatch
+///          each pair through the ordinary tensor contraction interface.
 /// \tparam ContractedCount Number of adjacent factor pairs to contract.
 /// \tparam OutputStorage Local storage for the owning result. A
 ///                       complete policy also stores legal zero result blocks.
@@ -967,7 +1000,7 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
 ///          Abelian symmetries the coefficient of every block is one. The operands are read
 ///          through zero-copy cuts, and the result is written through a cut of itself, so no
 ///          operand or result is copied. The joined legs lie in the middle of each stored block,
-///          so the dense backend may pack a block for each product it takes part in.
+///          so the dense backend may need to pack them before multiplication.
 /// \tparam ContractedCount Number of adjacent factor pairs to contract.
 /// \tparam OutputStorage Local storage for the owning result. A complete policy also stores
 ///                       legal zero result blocks.

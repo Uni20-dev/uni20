@@ -1,3 +1,4 @@
+#include <uni20/linalg/backends/packed_gemm/layout_repair.hpp>
 #include <uni20/linalg/ops/contract.hpp>
 #include <uni20/tensor/conjugate.hpp>
 #include <uni20/tensor/permute.hpp>
@@ -175,6 +176,63 @@ template <class Storage, class Provider> void one_sided()
 }
 
 #if UNI20_BACKEND_BLAS
+TEST(PackedContraction, GroupedBudgetPrioritizesRepeatedReadsAndDeclinesBeforeWriting)
+{
+  // All three right blocks interleave a free axis between the two K axes.
+  // With room for two blocks, keep the one read three times and use the
+  // second slot for each of the two less frequent blocks in turn.
+  struct Product
+  {
+      std::size_t left_ordinal, right_ordinal, result_ordinal;
+  };
+  std::array<Product, 7> products{{{0, 0, 0}, {1, 0, 1}, {2, 1, 2}, {3, 1, 3}, {4, 1, 4}, {5, 2, 5}, {6, 2, 6}}};
+  std::array<std::size_t, 8> groups{0, 1, 2, 3, 4, 5, 6, 7};
+  using Shape = dextents<index_type, 3>;
+  using Result = dextents<index_type, 2>;
+  double a[7][8], b[3][8], c[7][4];
+  for (int i = 0; i < 7; ++i)
+    for (int j = 0; j < 8; ++j)
+      a[i][j] = i + j - 3;
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 8; ++j)
+      b[i][j] = i * 10 - j;
+  auto left = [&](std::size_t i) { return mdspan<double const, Shape, layout_left>{a[i], Shape{2, 2, 2}}; };
+  auto right = [&](std::size_t i) {
+    return mdspan<double const, Shape, layout_stride>{
+        b[i], layout_stride::mapping<Shape>{Shape{2, 2, 2}, std::array<index_type, 3>{1, 4, 2}}};
+  };
+  auto output = [&](std::size_t i) { return mdspan<double, Result, layout_left>{c[i], Result{2, 2}}; };
+  auto serial = [](std::size_t n, auto work) {
+    for (std::size_t i = 0; i < n; ++i)
+      work(i);
+  };
+  auto run = [&](std::size_t bytes, bool expected, [[maybe_unused]] int copies) {
+    for (auto& block : c)
+      std::ranges::fill(block, -999);
+    std::vector<diag::event> events;
+    diag::scoped_sink capture([&](auto const& e) { events.push_back(e); });
+    auto success = uni20::linalg::detail::packed_contraction::try_grouped<2, false>(
+        {BlasBackend{}, bytes}, products, groups, 7, left, 3, right, output, serial);
+    ASSERT_EQ(success, expected);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+    EXPECT_EQ(std::ranges::count(events, "copy", &diag::event::operation), copies);
+#endif
+    for (auto const& pair : products)
+      for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j)
+        {
+          double sum = 0;
+          for (int k = 0; k < 2; ++k)
+            for (int h = 0; h < 2; ++h)
+              sum += a[pair.left_ordinal][i + 2 * k + 4 * h] * b[pair.right_ordinal][k + 2 * j + 4 * h];
+          EXPECT_EQ((output(pair.result_ordinal)[i, j]), expected ? sum : -999);
+        }
+  };
+  run(sizeof(b), true, 3);
+  run(2 * sizeof(b[0]), true, 5);
+  run(sizeof(b[0]) - 1, false, 0);
+}
+
 TEST(PackedContraction, RealGram) { gram<HostStorage, BlasBackend, double>(); }
 TEST(PackedContraction, ComplexGram) { gram<HostStorage, BlasBackend, cdouble>(); }
 TEST(PackedContraction, OneSided) { one_sided<HostStorage, BlasBackend>(); }
