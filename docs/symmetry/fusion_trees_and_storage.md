@@ -369,7 +369,10 @@ to it. Synchronous storage hands out raw writable handles (`block()`, the
 `block()` of a mapped view, `storage().buffer().data()`, `diagonal_values()`),
 and no version can count stores through them. So the proposal is:
 - implicit reuse only for async storage, where every write is ordered on the
-  tensor's epochs and the version advances inside the writer's epoch;
+  tensor's epochs. The pack is a task enrolled at submission, which writes an
+  `Async` pack of its own, versioned by the source epoch that its read buffer
+  selects. Readers of one epoch run concurrently, so they never fill a shared
+  cache themselves;
 - elsewhere, packed operands are explicit objects owned by the caller or a
   plan, as with oneMKL's `cblas_dgemm_pack` and `cblas_dgemm_compute`.
 
@@ -425,9 +428,15 @@ implementations:
   embedding, round trips of every transform in both directions, complex
   `kappa` cases (A4) where phases matter, views formed before an in-place
   scale or copy into their owner, which must read the new value under every
-  storage policy, and a store through a kept handle followed by a contraction;
+  storage policy, a store through a kept handle followed by a contraction, and
+  a writable handle kept across a `scale` or copy of its owner, checking both
+  the stored element and an untouched element of the same block;
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
-  per-block scale, and BLAS-1 with per-block weights.
+  per-block scale, explicit packed operands that outlive a contraction, and
+  BLAS-1 with per-block weights;
+- one packing policy for every contestant. W1 applies one effective operator at
+  every Lanczos step, so it is measured twice: packing at every apply, and
+  packing once per solve into explicit packed operands owned by the solver.
 
 ### Workloads
 
@@ -542,6 +551,22 @@ multiplicity-free face-off.
   Several dozen call sites under `src/uni20` use handles. Under K0 and C0
   nothing changes for them; under K1 and C1 they read correct values, and those
   that write go through the normalizing access.
+- **Writable handles kept across writes (for Ian to decide).** Normalizing when
+  mutable access is taken does not cover a writable handle kept across a later
+  `scale` or copy of its owner: under K1 and C1 those change only prefactors.
+  Today `h = t.block(k); scale(t, 2.0); h[0, 0] = 5.0` is valid and stores 5
+  (`block_tensor.md`), while a raw store under K1 would give 10. The options:
+  - **pin the block** while a writable handle exists, so that prefactor-only
+    operations write its data instead. That needs a handle with a lifetime;
+  - **normalize on each store** through a proxy reference, which costs a check
+    per store and does not cover raw pointers;
+  - **make writable handles short-lived under every policy:** any other write
+    to the owner invalidates them, checked in Debug builds with a write
+    generation. This changes today's contract, and it matches how async
+    storage already lends write access, for the length of one epoch.
+
+  The third is the recommendation, because it keeps validity independent of
+  the storage policy and needs no per-store work.
 - **Async under layout C.** Async block storage today holds one `Async` value
   per key. In layout C a key's block is a strided slice of one `t_c`. That meets
   the open question on hazard granularity in `block_tensor.md` §11: epochs per
@@ -575,11 +600,12 @@ multiplicity-free face-off.
 
 ## Open questions
 
-Every question of the earlier drafts is answered under "Decisions so far". Two
+Every question of the earlier drafts is answered under "Decisions so far". Three
 proposals wait for Ian, under "How this fits Uni20 today":
 - how views read stored prefactors;
 - what block handles return, and how they are written, when a block's
-  prefactor is not one.
+  prefactor is not one;
+- how long a writable handle stays valid.
 
 Two things stay open by design:
 - the workload weights, until the first measurements exist;
