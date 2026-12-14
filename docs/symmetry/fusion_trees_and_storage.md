@@ -473,10 +473,12 @@ multiplicity-free face-off.
   contestant.
 - **Keep or drop.** A contestant is kept if it is within about 10% of the best
   for some role on the supercomputer-class runs.
-- **The simpler one wins a tie.** A kept contestant that never beats a simpler
-  kept contestant by more than about 10% on any role is dropped as well. The
-  order is: no stored prefactor before a stored one, and today's layout before
-  a new one. A dropped contestant survives only as a mode, and only if it costs
+- **The simpler one wins a tie.** Go through the kept contestants from the
+  simplest up, and drop one that never beats a simpler contestant still kept by
+  more than about 10% on any role. Every role then keeps a contestant within
+  about 10% of its best. The order, simplest first: no stored prefactor before
+  a stored one, and today's layout before a new one, which gives K0, C0, K1,
+  C1. A dropped contestant survives only as a mode, and only if it costs
   nothing.
 - **No regression for bosonic unique fusion.** U(1) and Z(N) tensors must stay
   as fast as today.
