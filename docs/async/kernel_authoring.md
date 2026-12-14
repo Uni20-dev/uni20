@@ -26,8 +26,10 @@ Async<Tensor> handles
   -> backend-specific acquisition and resolved mdspan kernel
 ```
 
-Backends and leaf kernels remain unaware of `Async<T>`, epoch queues, and
-schedulers. The async wrapper resolves the storage policy's static selector,
+The wrapper owns `Async<T>` values and epoch dependencies. Synchronous
+backends can use [scheduler batches](schedulers.md#lightweight-task-batches)
+for independent work, as tiled host copies and batched GEMM do.
+The async wrapper resolves the storage policy's static selector,
 owns any frontend output preparation, normalizes fixed operands to stable
 mdspecs, and then enters `co_dispatch_kernel`.
 
@@ -273,7 +275,8 @@ the descriptor.
 the wrapper normalizes and validates them before scheduling, then moves the
 fixed-rank descriptor into the coroutine. The coroutine awaits the input,
 derives the required output extents, constructs or resizes an owning output,
-and invokes the synchronous reduction. A mutable async alias is a valid
+and awaits `co_dispatch_kernel`. A CUDA sum can await its execution stream
+before submission. A mutable async alias is a valid
 fixed-shape output; the coroutine copies its bound descriptor under the writer
 and writes through that copy. Value-returning sums create a fresh independent
 result epoch, while `sum_host` creates `Async<Element>` and schedules the host

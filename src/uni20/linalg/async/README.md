@@ -40,8 +40,9 @@ linear-algebra operations over `Async<Tensor>` values.
 
 ## Rules
 
-- Ordinary backend entry points and leaf kernels remain non-suspending and
-  scheduler-unaware. `co_dispatch_kernel` invokes `try_kernel` directly unless
+- Ordinary kernels do not suspend. Host kernels may join synchronous
+  [scheduler batches](../../../../docs/async/schedulers.md#lightweight-task-batches).
+  `co_dispatch_kernel` invokes `try_kernel` directly unless
   a backend/operation pair provides `try_make_kernel_task`. The outer Tensor
   coroutine retains its epoch buffers until any deferred task has completed
   host-side submission and published storage completion state.

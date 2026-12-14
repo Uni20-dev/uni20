@@ -22,7 +22,7 @@ For explanations, see:
 | `AsyncTask` | Owns an initially suspended coroutine before admission | schedule via `schedule(...)` |
 | `AccountedTask` | Host coroutine with optional wall/thread CPU measurements | `receipt()`, `schedule(...)`; see [accounting](task_accounting.md) |
 | `IScheduler` | Internal route for resuming an already-bound task | no public submission API |
-| `IAsyncScheduler` | Typed host-task scheduler interface | `schedule`, `pause`, `resume`, wait hooks |
+| `IAsyncScheduler` | Typed host-task scheduler interface | `schedule`, `execute_batch`, `pause`, `resume`, wait hooks |
 
 Task ownership cycle:
 
@@ -198,6 +198,12 @@ Production applications install one scheduler in `main()` with
 Tests use `ScopedScheduler` around APIs that submit globally, or supply the
 scheduler explicitly for each submission and wait. Both CUDA schedulers also
 run host tasks. See [Choosing a Scheduler](schedulers.md#choosing-a-scheduler).
+
+For independent synchronous work, `async::execute_batch(count, callable)`
+uses the installed scheduler and joins before returning. Without one, it runs
+on the caller and warns once per process for batches larger than one item.
+Install `DebugScheduler` for intentionally serial execution. See
+[Lightweight Task Batches](schedulers.md#lightweight-task-batches).
 
 ## TaskRegistry Debugging
 

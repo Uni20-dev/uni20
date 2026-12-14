@@ -23,14 +23,14 @@ also registered with CTest as executable documentation.
 - [AD](ad/): early reverse-mode and gradient-descent experiments.
 - [Async](async/): buffers, await paths, schedulers, Tensor kernels,
   failures, and DAG diagnostics.
-- [Common](common/): build information, floating-point test helpers,
-  and trace diagnostics.
+- [Common](common/): build information, scalar math, runtime precision,
+  floating-point test helpers and trace diagnostics.
 - [CUDA](cuda/): CUDA build diagnostics, device discovery, and runtime
   foundation smoke checks.
 - [Krylov](krylov/): symmetric/nonsymmetric Matrix Market drivers and
-  exponential-action probes.
-- [Linear algebra](linalg/): provider reporting, kernel dispatch, and
-  Tensor GEMM.
+  exponential-action probes, plus matrix-free GMRES solves and refinement.
+- [Linear algebra](linalg/): provider reporting, kernel dispatch, Tensor GEMM,
+  decompositions, least squares and LU refinement.
 - [Mdspan](mdspan/): configured mdspan and formatting basics.
 - [Models](models/): symmetry-aware finite-chain model construction and DMRG,
   dense 2D HOTRG and TRG of the Ising model, and U(1) HOTRG of the XY model.

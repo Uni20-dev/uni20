@@ -998,8 +998,9 @@ Copy parallelism comes from the [installed scheduler](../async/schedulers.md#lig
 A `TbbScheduler(n)` uses its oneTBB arena with at most `n` participants and
 respects any tighter batch limit. A `DebugScheduler` runs serially. With no
 scheduler installed the caller runs every batch, even inside a oneTBB arena.
-The copy joins before releasing the leases. Each batch writes distinct output
-elements, so changing the thread count preserves every bit.
+The first multi-item call to `async::execute_batch` without a scheduler warns
+once per process. The copy joins before releasing the leases. Each batch writes
+distinct output elements, so changing the thread count preserves every bit.
 
 Native arithmetic can use isolated batches on an installed scheduler. For
 weighted operations, the factor must also be a native arithmetic type.
@@ -1079,7 +1080,8 @@ with `BatchIsolation::isolated`. This fixed threshold estimates work across
 the batch. The installed scheduler controls concurrency. A `TbbScheduler`
 uses its own arena and respects its batch limit. A `DebugScheduler` runs
 the entries serially. Without an installed scheduler the caller runs them
-in index order. Each entry uses the same ordinary one-thread GEMM in all
+in index order and warns once per process, sharing the warning with other
+uses of `async::execute_batch`. Each entry uses the same one-thread GEMM in all
 three cases. Read-only inputs may be shared. Follow the
 [provider thread settings][host-blas-threading]
 for concurrent one-thread calls, including OpenMP builds of OpenBLAS.
@@ -1119,13 +1121,14 @@ that submits these batches. Its arguments set the sector count, matrix
 dimension, products per sector and arena participants. Use it alongside the
 single-batch timings to account for the contraction's working set.
 
-cuBLAS checks all three buffer ranges before submitting work. Positive,
+For a zero inner dimension, the [CUDA adapter](../backends/cuda/kernel_dispatch.md#gemm-provider-coverage)
+checks the output batch span and applies `beta` without a cuBLAS handle.
+For ordinary products it checks all three buffer ranges before submission. Positive,
 separate matrix spans use a strided batch. For shared inputs or interleaved
 outputs, devices supporting stream-ordered allocation build three pointer
 arrays in one temporary allocation. Construction, GEMM and release are ordered
 on the leased stream. Other devices loop over ordinary GEMM for these layouts.
-Both paths use one set of buffer accesses. Single products and beta-only CUDA
-batches also use the loop. See the [oneMKL strided batch storage requirements](https://www.intel.com/content/www/us/en/docs/onemkl/developer-reference-c/2026-2/cblas-gemm-batch-strided.html)
+Both paths use one set of buffer accesses. Single products also use the loop. See the [oneMKL strided batch storage requirements](https://www.intel.com/content/www/us/en/docs/onemkl/developer-reference-c/2026-2/cblas-gemm-batch-strided.html)
 and [cuBLAS batch interfaces](https://docs.nvidia.com/cuda/archive/12.9.1/cublas/index.html#cublas-t-gemmbatched).
 
 The portable fallback retains the mapping and accessor semantics of

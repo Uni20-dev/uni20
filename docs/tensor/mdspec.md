@@ -674,10 +674,10 @@ and provider resources, while its async path awaits them.
 
 Raw contiguous CUDA copies with matching physical order retain the
 `cudaMemcpyAsync` fast path. The CUDA reference elementwise executor handles
-same-device positive-strided mappings with compact rank through eight, including
-differing input/output strides, padding, nonzero buffer-view offsets, and the
-compiled raw or conjugating accessor lowerings. A backend-neutral host plan
-orders dimensions from the output mapping and coalesces only when every
+same-device forward strides, including broadcast inputs, padding and nonzero
+buffer-view offsets, for raw or registered conjugating accessors. Each launch
+handles up to eight compact axes. The host loops over additional outer axes.
+A backend-neutral host plan orders dimensions from the output mapping and coalesces only when every
 operand's strides are jointly adjacent. CUDA lowering selects 32-bit indices
 only when the logical count and every reachable operand offset fit, otherwise
 using a 64-bit payload. The kernel decodes the compact plan into independent
@@ -693,8 +693,9 @@ precondition that input and output do not destructively overlap. A transformed
 copy at the same descriptor offset is proven to overlap and declines.
 
 The same affine executor also provides registered `transform_op` lowerings for
-raw CUDA input and output accessors: unary `negate`, `square`, and `reciprocal`;
-stateful `scale<Factor>`; and binary `add`, `subtract`, `multiply`, and `divide`.
+raw CUDA input and output accessors, including unary `negate`, `square` and `reciprocal`,
+stateful `scale<Factor>`, binary `add`, `subtract`, `multiply` and `divide`,
+and three-input `multiply_add`.
 These are explicit typed registrations, not evidence that arbitrary callable
 state can cross the precompiled library boundary.
 

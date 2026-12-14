@@ -125,3 +125,6 @@ Trace at the level of a block-sparse quantum-number-aware tensor is a different 
 The symmetric trace should therefore lower into a set of dense trace/reduction operations over blocks after the relevant sector logic has been resolved. The dense primitive layer should not be burdened with quantum-number semantics.
 
 For a `BlockTensor`, `trace<End>(t)` does this for the two legs at one end of the boundary: it selects the source blocks whose joined legs carry the same sector, sums the diagonal of their two joined dense axes, and adds the contributions that share a result block. See [Planar trace](../symmetry/conventions.md#planar-trace).
+
+For bosonic Abelian block tensors, [`partial_trace`](../symmetry/block_tensor.md#positional-contraction-and-partial-trace)
+also accepts explicit pairs of leg positions, counting codomain legs first.

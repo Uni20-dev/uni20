@@ -20,7 +20,8 @@ qualify each scalar and orientation for [bit-exact copy](mdspan_dispatch.md#bit-
 
 Uniform batches dispatch through `gemm_batch_op`. For all four native real and
 complex BLAS types, the host adapter submits large independent batches of
-one-thread GEMMs to the installed scheduler. They run serially by default.
+one-thread GEMMs to the installed scheduler. Without a scheduler they run
+on the caller, with the [once-per-process warning](../async/schedulers.md#lightweight-task-batches).
 Smaller batches can use the detected
 `cblas_?gemm_batch_strided` and `cblas_?gemm_batch` entry points according to
 layout and provider crossovers. The CUDA adapter uses
@@ -77,8 +78,8 @@ provider-handle/stream execution lease from the device resource set before
 invoking the prepared provider leaf. Ordinary direct Tensor GEMM stages the
 same BLAS-compatible layouts and blocks for resource admission. Both paths open
 synchronized buffer access and enqueue the provider call. Column- and row-major
-outputs are supported. The optimized cuBLAS path accepts zero-inner-dimension
-GEMM with null zero-sized input buffers and applies `C = beta*C` directly.
+outputs are supported. For zero inner dimension the adapter handles
+`C = beta*C` without acquiring a cuBLAS handle, including for batches.
 
 The Tensor-level GEMM conformance suite applies one shared semantic matrix to
 every statically eligible host backend and to cuBLAS. It covers all four
@@ -88,11 +89,12 @@ cover nonzero buffer offsets, transpose and conjugate-transpose subviews,
 clean unsupported-layout decline before resource admission, cross-device
 rejection, and exact or partial output/input alias rejection.
 
-Full CUDA inner products and norms accept exhaustive raw CUDA mdspecs for all
+The cuBLAS inner-product and norm adapters accept exhaustive raw CUDA mdspecs for all
 four ordinary scalar families and return host scalars. The provider stream is
 synchronized before return. Packed BlockTensor tests cover nonzero descriptor
-offsets. General strided reductions and accessor transformations remain for a
-CUDA reference reduction backend.
+offsets. The [CUDA reference kernels](../../src/uni20/linalg/backends/cuda/)
+also handle positive-strided operands and device-resident results. Tensor-valued
+sums can use [cuTENSOR](../backends/cuda/cutensor.md#tensor-sums-and-permutations).
 
 On CUDA, `qr` and `qr_factorization` compute reduced Q and R for real and complex
 fp32/fp64 inputs with cuSOLVER `geqrf` and `orgqr`/`ungqr`. The destructive kernel takes
@@ -191,13 +193,16 @@ Fixed-output dense Tensor contraction has direct and residual-axis host BLAS
 lowerings for native scalars and configured MPLAPACK GEMM providers, including
 finite MPFR/MPC scalars with explicit operation precision. They jointly merge the logical M, N, and K
 stride groups, project directly representable slices to rank-two mdspecs, and
-reuse ordinary GEMM dispatch. The looped path currently accepts one residual M
-or N descriptor and leaves K unlooped. Multiple residual dimensions,
-residual-K accumulation, unsupported accessors or matrix layouts, and packed
-plans remain on the accessor-respecting CPU reference path for fixed scalars
-and exact runtime arithmetic. Finite runtime operations require a backend that
-converts values at the selected precision; unsupported layouts decline rather
-than silently executing reference arithmetic at the precisions of the operands.
+reuse GEMM dispatch. With jointly mergeable K, the looped strategy batches
+the longest regular group of remaining free indices and enumerates the
+others. The default host path can repair individual projected matrices for
+BLAS. The separate [packed GEMM strategy](tensor_contraction.md#packed-gemm)
+uses a per-call workspace limit. It supports host `float`, `double` and
+`cdouble`, and CUDA `double` and `cdouble`.
+
+The indexed CPU reference path supports fixed scalars and exact runtime
+arithmetic. Finite runtime operations require a backend that converts
+values at the selected precision.
 
 For upstream BLIS and AOCL, CMake checks the typed `bli_*gemm` and `bli_*copym`
 interfaces separately for the four native scalar types. Host GEMM dispatch

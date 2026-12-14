@@ -28,9 +28,9 @@ Related notes:
 The CUDA reference backend has a good kernel for one strided view tuple.
 `StridedElementwisePlan`
 ([`elementwise_plan.hpp`](../../../src/uni20/linalg/backends/cuda/elementwise_plan.hpp))
-compacts the rank to at most eight, lowers to 32-bit indices and offsets when
-they fit, is passed to the kernel by value, and maps one logical element to one
-thread in a grid-stride loop with the innermost dimension first. The kernel
+carries up to eight compact axes per launch. The host loops over any remaining
+outer axes and uses 32-bit indices and offsets when they fit. Each kernel takes
+its plan by value and runs a grid-stride loop with the innermost dimension first. The kernel
 ([`elementwise_kernel.cuh`](../../../src/uni20/linalg/backends/cuda/elementwise_kernel.cuh))
 is arity-generic, so copy, add, axpy, scale and conjugation share one executor.
 
@@ -53,8 +53,10 @@ ledger, launch, record a completion. The current per-block callers are:
 - Zero fill of output keys that the input lacks, and of output blocks with no
   contraction binding (`zero_unbound_pairwise_output_blocks` in
   [`block_tensor_contract.hpp`](../../../src/uni20/symmetry/block_tensor_contract.hpp)).
-- CUDA block-SVD sector assembly, one transposed copy per stored fragment, in
+- CUDA block-SVD sector assembly in
   [`block_tensor_svd.hpp`](../../../src/uni20/symmetry/block_tensor_svd.hpp).
+  Each stored block is copied into a sector matrix with codomain rows and
+  domain columns. Wide sectors are transposed after assembly as needed.
 - CUDA block-SVD factor materialization in the same file, which launches one
   one-dimensional copy, or scaled copy when singular values are absorbed, per
   fragment and per selected singular vector. Selections are arbitrary sorted

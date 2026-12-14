@@ -11,21 +11,22 @@ front-end operation semantics.
 - [Tensor Operations](operations.md) defines ownership, mutation, return-value,
   materialization, and async-support contracts.
 - [Scalar Tensors, Host Scalars, and Storage Transfer](scalar_tensors_and_transfer.md)
-  separates rank-zero Tensor results, host control-flow values, and future
-  device migration.
+  separates rank-zero Tensor results, host control-flow values and explicit
+  host, device and peer transfers.
 - [Construction, Initialization, Generated Values, and Reshape](creation_and_reshape.md)
   defines default zero-initialization, the explicit `uninitialized` API,
   generated values, layout-aware materialization, and reshape behavior.
 - [Scalar Policy](scalar_policy.md) defines Uni20 scalar spellings, concepts,
   promotion boundaries, numeric limits, and optional binary128 behavior.
 - [Arbitrary-Precision Scalars](mpreal.md) defines exact and finite-precision
-  real/complex values, construction, arithmetic, and tensor defaults.
+  real/complex values, [assignment](mpreal.md#a-value-keeps-its-precision)
+  and [tensor precision](mpreal.md#tensor-precision).
 - [Shared Scalar Math Dispatch](scalar_math_design.md) defines the `uni20::math`
   interface, ADL customization, native precision and component-value semantics.
 - [Native Special Functions and Constants](native_special_functions.md) documents
   Beta, zeta, Ei, upper incomplete Gamma, Airy Ai, reentrant log-Gamma,
-  integer-order Bessel functions, typed
-  constants and provider availability.
+  integer-order Bessel functions including [scaled sequences of modified Bessel I](native_special_functions.md#modified-bessel-functions-of-integer-order),
+  typed constants and provider availability.
 - [MPFR Special Functions](mpreal_special_functions.md) documents domains, exact
   results, constants and stable elementary extensions.
 

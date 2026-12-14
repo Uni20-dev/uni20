@@ -13,7 +13,8 @@ layers such as tensor, linalg, backend, async, or symmetry.
   scalar precisions.
 - `precision.hpp`: provider-independent exact or finite working precision, in every build.
 - `mpreal.hpp`, `mpcomplex.hpp`: optional exact or finite-precision real and
-  complex scalars for general numerical code.
+  complex scalars. [Assignment](../../../docs/tensor/mpreal.md#a-value-keeps-its-precision)
+  preserves a destination's finite precision.
 - `exact_rational.hpp`: owning GMP rationals for code that explicitly requires
   exact rational arithmetic; also the exact payload used by `mpreal`.
 - `runtime_precision.hpp`: generic `precision_of`, `native_precision` and
@@ -21,6 +22,8 @@ layers such as tensor, linalg, backend, async, or symmetry.
 - `numeric_limits.hpp`: Uni20 numeric-limits customization point for generic
   scalar algorithms.
 - `math.hpp`: shared `uni20::math` dispatch and scalar classification/construction helpers.
+- `bessel_i.hpp` implements [integer-order modified Bessel I](../../../docs/tensor/native_special_functions.md#modified-bessel-functions-of-integer-order)
+  and scaled sequences.
 - `finite_quadrature.hpp`: opt-in finite tanh-sinh integration with endpoint
   distances, explicit working precision and component error diagnostics.
 - `elliptic_theta.hpp`, `elliptic_theta_jet.hpp`: scaled rectangular theta constants and complex derivative jets at native or explicit

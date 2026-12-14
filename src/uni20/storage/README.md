@@ -13,7 +13,8 @@ backend tags without owning tensor mathematics.
 - `cuda_accessor.hpp`: CUDA-device-callable pointer accessors, complex
   execution-value proxies, and named CUDA transformations.
 - `cuda_storage.hpp`: CUDA device-storage policy with deferred
-  `CudaBufferView` descriptors and a storage-selected cuBLAS backend.
+  `CudaBufferView` descriptors. Its general selector tries configured
+  cuSOLVER and cuBLAS adapters before tiled and reference CUDA kernels.
 
 ## Notes
 

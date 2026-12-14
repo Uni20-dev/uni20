@@ -371,9 +371,8 @@ access performs only bounded host work: contract checks, completion snapshots,
 and CUDA event-wait submission.
 
 Non-blocking CUDA operations await resources that may be temporarily
-unavailable, such as streams or provider handles. Tensor-level lowering will
-then use the same `read_synchronized_with()` and
-`write_synchronized_with()` API.
+unavailable, such as streams or provider handles. Tensor kernels use the same
+`read_synchronized_with()` and `write_synchronized_with()` API.
 
 ## Current Boundary
 
@@ -387,8 +386,9 @@ cuBLAS is disabled or declines the operands. Direct dispatch may block for
 resources. Coroutine dispatch awaits them before submission.
 See [GEMM provider coverage](kernel_dispatch.md#gemm-provider-coverage).
 
-Broader CUDA Tensor operation coverage and automatic storage-driven CUDA
-scheduler selection remain future work.
+See [Tensor Operations](../../tensor/operations.md) for CUDA copies,
+transforms, reductions, contractions and decompositions. Applications still
+select the scheduler explicitly.
 
 For the exact completion-ledger and failure contract, see [CUDA Buffer
 Completion Lowering](epoch_design_draft.md). For stream ownership and error

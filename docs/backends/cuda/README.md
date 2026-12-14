@@ -1,16 +1,14 @@
 # CUDA Backend Documentation
 
-Uni20 has a tested low-level CUDA runtime foundation on the current main branch:
-explicit scoped process-wide initialization, canonical per-device resources,
-structured errors, device guards, reference-counted stream-pool leases,
-immutable completion tokens, actually-idle stream pools, and typed move-only
-device buffers with scoped `ReadAccess<T>`/`WriteAccess<T>` objects.
-Deterministic and oneTBB unified host/multi-device task schedulers are
-implemented, as are non-blocking resource awaiters, generic provider-resource
-leases, CUDA Tensor storage, and non-blocking async Tensor-to-cuBLAS
-matrix-product lowering. General CUDA Tensor kernel coverage, direct non-async
-CUDA Tensor operations, and storage-driven scheduler selection remain
-incomplete.
+CUDA tensors support direct and asynchronous operations. The
+[operation tables](../../tensor/operations.md) give the supported forms for
+copies, elementwise arithmetic, reductions, contractions and dense solvers.
+CUDA kernels share per-device streams and completion tracking with cuBLAS,
+cuSOLVER, cuTENSOR and cuTensorNet.
+
+For asynchronous CUDA work, install a
+[unified host and device scheduler](../../async/schedulers.md#choosing-a-scheduler).
+Tensor placement alone does not install one.
 
 ## Start Here
 
@@ -58,5 +56,7 @@ incomplete.
 - [Provider-ready cuBLAS operations](../../../src/uni20/linalg/cublas/)
 - [cuBLAS operation-tag backend](../../../src/uni20/linalg/backends/cublas/)
 - [CUDA task schedulers](../../../src/uni20/async/)
-- [cuSOLVER provider scaffolding](../../../src/uni20/backend/cusolver/)
+- [cuSOLVER handle pools and error handling](../../../src/uni20/backend/cusolver/)
 - [cuSOLVER operation-tag backend](../../../src/uni20/linalg/backends/cusolver/)
+- [cuTENSOR dispatch](../../../src/uni20/linalg/backends/cutensor/)
+- [cuTensorNet decomposition dispatch](../../../src/uni20/linalg/backends/cutensornet/)

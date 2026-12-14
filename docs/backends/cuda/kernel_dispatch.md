@@ -1,12 +1,11 @@
 # CUDA Kernel Dispatch and Device Scheduling
 
-**Status:** active design note. The low-level CUDA runtime foundation,
-`CudaStorage`, and unified host/multi-device debug and oneTBB schedulers are
-implemented. Scoped process-wide resource initialization and canonical
-per-device resources are implemented; scheduler enrollment into that runtime,
-general CUDA Tensor kernel coverage, and live coroutine scheduler migration are
-not yet implemented. Generic stream/provider-resource awaiters and non-blocking
-async Tensor-to-cuBLAS matrix-product lowering are implemented.
+Uni20 implements scoped CUDA initialization, per-device resources,
+`CudaStorage` and unified host/multi-device debug and oneTBB schedulers.
+Scheduler enrollment in the process runtime and live coroutine scheduler
+migration remain open.
+See [Tensor Operations](../../tensor/operations.md) for current direct and
+async coverage, including reductions, contractions and matrix products.
 
 This note defines how Uni20 kernel dispatch should interact with CUDA
 execution. It distinguishes a logical CUDA device activation from the physical
@@ -592,7 +591,7 @@ either can be dispatched alone:
 | Backend | Selector | Steps |
 |---|---|---|
 | `CudaPeerStagingBackend` | Appended to the `CudaStorage` copy selector by `backend_selector_default<copy_op, CudaStorage>`, retaining the storage selector | Peer copy of the source's storage range to a staging buffer on the destination device, then a same-device copy from it; both steps dispatch through the retained selector, and the coroutine form awaits them as nested dispatches |
-| `CudaHostStagingBackend` | `cuda_host_transfer_selector()`, after `CudaReferenceBackend`; used by `copy`, `to_host`, `to_device` and `make_tensor` between host and CUDA storage | A host copy into the transfer order through the `HostStorage` copy selector, one contiguous transfer, and a device copy through the `CudaStorage` copy selector; an operand already in the transfer order takes part in the transfer directly |
+| `CudaHostStagingBackend` | `cuda_host_transfer_selector()`, after `CudaReferenceBackend`; used by `copy`, `to_host` and `to_device` between host and CUDA storage | A host copy into the transfer order through the `HostStorage` copy selector, one contiguous transfer, and a device copy through the `CudaStorage` copy selector; an operand already in the transfer order takes part in the transfer directly |
 
 Each step synchronizes through the staging buffer's ledger like any other
 access, and only the last step writes the output, so a decline at any step

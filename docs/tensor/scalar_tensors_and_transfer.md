@@ -1,9 +1,9 @@
 # Scalar Tensors, Host Scalars, and Storage Transfer
 
-**Status:** scalar tensors plus CPU sum, inner-product, and norm reductions are
-implemented. Full and axis-selective sums also have all-Async Tensor lowering.
-Async inner-product/norm lowering, provider reductions, CUDA, multi-GPU, and
-MPI transfer APIs remain future work.
+Host and CUDA tensors support synchronous and async sums, inner products
+and norms. Explicit transfers cover host/device and device/device copies.
+See the [operation tables](operations.md#core-tensor-operation-support)
+for supported layouts and scalar types.
 
 ## Summary
 
@@ -74,10 +74,11 @@ scalar[]     // rank zero
 It is available only when the tensor's ordinary accessor can be invoked in the
 current compilation and execution context.
 
-Constructing a `HostStorage` tensor allocates its elements without initializing
-real or complex scalar values. A newly constructed scalar tensor must therefore
-be written by an operation or by the caller before `scalar[]` is read. Allocation
-and numerical initialization are separate operations throughout the tensor API.
+Ordinary construction of a numerical `HostStorage` tensor initializes its
+elements to zero. For example, after `ScalarTensor<double> scalar;`,
+`scalar[]` reads as zero. With `ScalarTensor<double> scalar(uninitialized);`,
+write the element before reading it. See [owning tensor initialization](creation_and_reshape.md#owning-tensor-initialization)
+for runtime-precision elements.
 
 For `HostStorage`, `scalar[]` returns a host-accessible element reference in
 the same way as indexing any other host tensor. `CudaTensor` deliberately
@@ -132,9 +133,10 @@ require synchronization, communication, or transfer. A backend may still
 produce the host value directly when its provider supports that result mode;
 the API does not require an intermediate scalar tensor.
 
-The host and storage-preserving forms implement the same mathematical
-operation. They differ only in result residency, synchronization, and the
-concrete return type.
+The two forms compute the same mathematical operation. Their backends and
+accumulation precision can differ. For example, a tensor-valued sum can use
+[cuTENSOR](../backends/cuda/cutensor.md#tensor-sums-and-permutations) at input
+precision, while CUDA `sum_host` uses compensated sums in double precision.
 
 Return type alone cannot select between these contracts, so they require
 different function names.
@@ -191,6 +193,9 @@ Async sums preserve the same result distinction:
 sum(Async<Tensor>)       -> Async<ScalarTensor>
 sum_host(Async<Tensor>)  -> Async<Element>
 ```
+
+The same distinction applies to `inner_product` and `norm`. Their `_host`
+forms return async C++ scalars, with a real result for the norm.
 
 Axis-selective sums return `Async<Tensor<..., R - N>>` in the storage policy
 and canonical layout selected by the synchronous operation. Explicit async
@@ -255,12 +260,11 @@ uni20::copy(destination, source);
 ```
 
 `to_host` and `to_device` are implemented for canonical contiguous Tensor
-layouts. Fixed-output `copy(destination, source)` uses the same transfer
-backend. A host/device `copy` requires both operands to be contiguous with the
-same physical order; only CUDA-to-CUDA copies accept strided or reordered
-views. To transfer a strided CUDA view, first materialize it on its device with
-`make_tensor`, then call `to_host`.
-These are the only transfers. `make_tensor`, `Tensor(view)` deduction, and the
+layouts. Fixed-output `copy(destination, source)` also accepts supported
+strided or reordered views. The transfer backend stages the layout change
+for host/device transfers without a common contiguous order.
+
+`make_tensor`, `Tensor(view)` deduction, and the
 owning `Tensor` converting constructor stay in the source's storage domain, and
 linear-algebra value operations without a CUDA implementation reject CUDA
 operands at compile time.
@@ -287,11 +291,10 @@ move through one contiguous transfer with layout changes on each side
 (`CudaHostStagingBackend`).
 CUDA-to-CUDA copies use stream-ordered submission and retain completion in the
 destination buffer ledger; copies between devices in different layouts stage
-through the destination device (`CudaPeerStagingBackend`). The Async `copy`,
-`to_host`, and `to_device` overloads also accept pageable host transfers; the
-blocking CUDA call then runs on, and blocks only, the scheduled task. Transfers
-that do not block a scheduler thread are planned through Uni20-owned pinned
-staging and pinned host allocations.
+through the destination device (`CudaPeerStagingBackend`). For async `copy`,
+`to_host` and `to_device`, the scheduler thread running a pageable transfer
+waits for its completion. Nonblocking host transfers with pinned storage
+remain planned work.
 
 `to_host(scalar_tensor)[]` is therefore a valid explicit two-step expression,
 but a caller that only needs the value should prefer `sum_host`, `norm_host`,
@@ -305,17 +308,14 @@ generated inputs materialize into `HostStorage`. Canonical row-major or
 column-major layout is preserved for partial sums; noncanonical inputs use the
 default column-major layout. Rank-zero results use `ScalarTensor`.
 
-This static policy mechanism does not yet carry runtime device or context state.
-The design must eventually account for:
+A CUDA reduction allocates the result using the input buffer's device
+resources. An empty input without a buffer supplies no allocation context,
+so the storage policy uses its default.
 
-- changing rank while preserving storage policy;
-- changing element type, as for complex input to real norm output;
-- preserving or explicitly selecting device/context state;
-- generated and other backend-neutral inputs;
-- views whose owner type or runtime storage context is intentionally hidden.
-
-Such cases should require an explicit output or a future result-allocation
-customization rather than silently selecting unrelated host storage.
+For runtime-precision inputs, a returned tensor takes the common input
+precision when all inputs specify one. This includes the zero result of an
+empty sum. An input without a precision leaves the result without a tensor
+precision. See [tensor precision](mpreal.md#tensor-precision).
 
 ## Rank-Zero Construction Invariant
 
@@ -356,5 +356,3 @@ The current host implementation provides:
 
 The current `sum` domain is real and complex scalar tensors. Integer sum policy
 is deferred until overflow and promotion semantics are specified.
-
-Device-resident provider reductions remain outside the current implementation.
