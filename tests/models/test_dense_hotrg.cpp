@@ -71,11 +71,58 @@ TYPED_TEST(DenseHotrg, ExactTorusFromSpinConfigurations)
   expect_error_at_most(record.unit_lnz, 2 * K + math::log(C::real(2)), 16 * C::epsilon());
   C::expect_precision(record.lnz.back());
   EXPECT_EQ(contractions, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 12 : 0);
-  EXPECT_EQ(looped_contractions, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0); // One original-layout middle contraction per axis.
+  // The middle and final projections each use a batch on both axes.
+  EXPECT_EQ(looped_contractions, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 4 : 0);
   EXPECT_FALSE(hotrg::ring_levels(record.T0).eigenvalues.empty());
   EXPECT_EQ(precision_of(record.T0), p);
   for (auto const& value : record.T0.storage())
     C::expect_precision(value);
+}
+
+TYPED_TEST(DenseHotrg, IsometryBatchesPreserveBothAxisOrdersAndTheLastColumn)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const p = C::precision();
+  // Two full batches and a single remaining column. Each column selects a
+  // distinct pair of legs, leaving just the central bond to sum explicitly.
+  constexpr index_type n = 5, k = 17;
+  hotrg::tensor4<R> upper(2, n, n, 3, p), lower(3, n, n, 4, p);
+  hotrg::tensor3<R> iso(n, n, k, p);
+  int entry = 0;
+  for (auto& value : upper.storage())
+    value = C::real(++entry);
+  for (auto& value : lower.storage())
+    value = C::real(++entry);
+  for (index_type j = 0; j < k; ++j)
+    iso[j % n, j / n, j] = C::real(1);
+
+  int contractions = 0;
+  linalg::dispatch_diagnostics::scoped_sink const watch([&](auto const& event) {
+    if (event.operation != "contract") return;
+    ++contractions;
+    auto const backend = event.selected_backend();
+    ASSERT_TRUE(backend);
+    EXPECT_TRUE(*backend == "direct_gemm_contraction" || *backend == "looped_gemm_contraction");
+  });
+  auto const y = hotrg::apply_isometry(upper, lower, iso, hotrg::axis::y);
+  auto const x = hotrg::apply_isometry(upper, lower, iso, hotrg::axis::x);
+  EXPECT_EQ(contractions, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 18 : 0);
+  ASSERT_EQ(y.extents(), (dextents<index_type, 4>{2, k, k, 4}));
+  ASSERT_EQ(x.extents(), (dextents<index_type, 4>{k, 2, 4, k}));
+  EXPECT_EQ(precision_of(y), p);
+  EXPECT_EQ(precision_of(x), p);
+  for (index_type u = 0; u < 2; ++u)
+    for (index_type d = 0; d < 4; ++d)
+      for (index_type a = 0; a < k; ++a)
+        for (index_type b = 0; b < k; ++b)
+        {
+          R expected = C::real(0);
+          for (index_type s = 0; s < 3; ++s)
+            expected += upper[u, a % n, b % n, s] * lower[s, a / n, b / n, d];
+          EXPECT_TRUE((y[u, a, b, d] == expected));
+          EXPECT_TRUE((x[a, u, d, b] == expected));
+        }
 }
 
 TYPED_TEST(DenseHotrg, ExactStripUsesAllAvailableDigits)

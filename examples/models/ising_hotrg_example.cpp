@@ -449,8 +449,9 @@ void onsager()
 void every_contraction_in_gemm()
 {
   d::emit(p::report_builder("E  where the contractions of one round run"), d::stream::out);
+  constexpr int bond = 12;
   flow_record const plateau = flow(
-      vertex(model::clock, 2, critical_coupling<double>(model::clock, 2, uni20::native_precision<double>())), 12, 6);
+      vertex(model::clock, 2, critical_coupling<double>(model::clock, 2, uni20::native_precision<double>())), bond, 6);
   std::vector<std::pair<std::string, std::string>> walks;
   {
     uni20::linalg::dispatch_diagnostics::scoped_sink const watch(
@@ -458,7 +459,7 @@ void every_contraction_in_gemm()
           auto const selected = e.selected_backend();
           walks.emplace_back(e.operation, selected ? std::string(*selected) : std::string("NONE"));
         });
-    static_cast<void>(one_round(plateau.T0, 12));
+    static_cast<void>(one_round(plateau.T0, bond));
   }
   std::vector<std::pair<std::pair<std::string, std::string>, int>> tally;
   bool reference_loop = false;
@@ -480,7 +481,9 @@ void every_contraction_in_gemm()
   dispatch.column("Operation").column("Backend").column("Calls");
   for (auto const& [walk, count] : tally)
     dispatch.row(walk.first, walk.second, count);
-  report(contractions == 12 && !reference_loop, "all 12 contractions of a round reach GEMM, none the reference loop");
+  // Each axis has three Gram products and three update products per batch.
+  constexpr int batches = 1 + (bond - 1) / detail::isometry_batch_size;
+  report(contractions == 2 * (3 + 3 * batches) && !reference_loop, "all contractions of a round reach GEMM");
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -671,14 +674,14 @@ void the_step_on_cuda_tensors()
   }
   {
     tensor4 const upper = random4(3, 4, 4, 5, 4322), lower = random4(5, 4, 4, 2, 4323);
-    tensor3 iso(4, 4, 6);
+    tensor3 iso(4, 4, 9); // Exercise a nonzero device buffer offset in the last batch.
     generator g{4324};
     for (auto& value : iso.storage())
       value = g.next();
     auto const on_device =
         apply_isometry(device_place{}.upload(upper), device_place{}.upload(lower), device_place{}.upload(iso));
     double const off = relative_difference(apply_isometry(upper, lower, iso), uni20::to_host(on_device));
-    d::emit(text("update network, upper (3, 4, 4, 5), lower (5, 4, 4, 2), isometry (4, 4, 6): off by {:.2e}", off),
+    d::emit(text("update network, upper (3, 4, 4, 5), lower (5, 4, 4, 2), isometry (4, 4, 9): off by {:.2e}", off),
             d::stream::out);
     report(off < 1e-13, "the update network on CUDA tensors is the host's");
   }
