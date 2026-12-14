@@ -9,8 +9,12 @@ later distributed-execution targets rather than defining current capability.
 
 ## Current Main-Branch Foundations
 
-- [Dense HOTRG](dense_hotrg.md) documents logarithmic scale and lattice-size
-  bookkeeping, arithmetic selection, GEMM dispatch, and exact-reference validation.
+- [Dense HOTRG](dense_hotrg.md) covers the Ising model, Gram-cut defaults,
+  bounded contraction workspaces and exact-reference validation.
+- [U(1) HOTRG for the XY model](../../examples/models/README.md#u1-hotrg-of-the-2d-xy-model)
+  covers charge-sector truncation, ring spectra and transition scans. The
+  example runs flows and scans on the CPU or one CUDA device. Its `--profile`
+  option synchronizes the device at phase boundaries on CUDA.
 - [Dense TRG](dense_trg.md) documents the cut and plaquette of a Levin-Nave
   step, what a cut keeps and reports, the turned-lattice geometry, the
   nonsymmetric transfer-matrix reader, validation, and what the example omits.
@@ -69,6 +73,7 @@ continues to supply design constraints and regression targets.
 
 Relevant current source foundations are the
 [dense Tensor layer](../../src/uni20/tensor/),
-[symmetry metadata](../../src/uni20/symmetry/), and
+[symmetry metadata](../../src/uni20/symmetry/),
+[tensor-network algorithms](../../src/uni20/tensor_network/), and
 [low-level tensor kernels](../../src/uni20/kernel/). Current physical-model
 construction lives in the [model layer](../../src/uni20/models/).

@@ -66,8 +66,10 @@ auto result = run_two_site_dmrg(
 This does not change the persistent MPS or MPO storage. With an active
 `TbbScheduler`, independent center-output blocks execute through synchronous
 lightweight task batches, while every contribution to one output block remains
-serial within its batch item. The environment cache has its own storage-policy
-template parameter and may select the same execution policy independently.
+serial within its batch item. Without a scheduler, a batch runs on the caller
+and [warns once per process](../async/schedulers.md#lightweight-task-batches)
+for batches with more than one item. The environment cache selects its own
+block execution policy within the MPS memory domain.
 `ParallelPackedCompleteBlockStorage<CudaStorage>` selects a packed CUDA center
 and CUDA Krylov vectors. A CUDA-resident run also uses packed CUDA policies for
 the persistent MPS and environment cache; storage domains are never changed
@@ -100,8 +102,8 @@ per-charge block-SVD batch. Ordinary overloads instantiate
 clock read, counter, or measurement state on that path.
 
 Parent and child phase durations are inclusive and must not be added together.
-Host wall timing around future asynchronous CUDA work would measure submission,
-not device execution; provider-domain timings require their own event mechanism.
+For CUDA work that returns before device completion, a host timer includes
+submission and any waits within that phase. It cannot isolate device execution.
 The fine Krylov events intentionally perform clock reads around individual
 vector primitives and therefore belong only to detailed attribution runs. The
 generic measurement levels, batch fields, and overhead contract are in

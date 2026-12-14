@@ -23,13 +23,15 @@ The implemented layer contains:
 - `Domain<...>` and `Codomain<...>` are ordered morphism-boundary values.
 - `U1` is the value-level quantum-number type of a U(1) factor.
 - `Parity` represents the even and odd characters of ordinary bosonic parity.
-- `ZN` is the value-level quantum-number type of a cyclic factor `Z(N)` of any
-  order: integer and half-integer charges taken modulo N.
+- `ZN` represents integer and half-integer charges modulo N for a cyclic
+  factor `Z(N)` with order from 1 through 2^62.
 
 The relevant headers are:
 
 - `src/uni20/symmetry/block_space.hpp`
 - `src/uni20/symmetry/block_sector.hpp`
+- `src/uni20/symmetry/category.hpp`
+- `src/uni20/symmetry/charge_packing.hpp`
 - `src/uni20/symmetry/dense_space.hpp`
 - `src/uni20/symmetry/irregular_space.hpp`
 - `src/uni20/symmetry/local_space.hpp`
@@ -100,6 +102,8 @@ Current properties:
 
 - `valid()`
 - `factor_count()`
+- `fusion_style()`, `braiding_style()` and `has_trivial_associator()` for
+  [category admission](categories.md#admission)
 - `is_finite()` and `charge_count()` for the cardinality of the charge set
 - `factors()`
 - `to_string()`
@@ -785,8 +789,8 @@ This does not require direction variants of `BlockSpace` or `QNumList`.
 
 ## Space and Morphism Status
 
-The dual-space adaptor is implemented. The remaining helpers in this section
-are deferred symmetry-side tasks for the U(1) DMRG path.
+The [finite U(1) DMRG path](../tensor_network/two_site_dmrg_sweeps.md)
+uses the dual-space adaptor and compares connected spaces including their labels.
 
 ### Deferred space-level helpers
 
@@ -796,9 +800,6 @@ Likely next convenience helpers on spaces:
 - `dim(q)` on `BlockSpace`
 - space-level coercion for `QNumList` and `BlockSpace`
 - space-level shift helpers in the old `delta_shift` spirit
-
-These are expected to become useful as soon as the MPO and AMatrix compiler code
-is written.
 
 ### Implemented space dualization
 

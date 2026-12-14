@@ -1,19 +1,12 @@
 # Block-Sparse Tensors and Layout
 
-**Status:** active design note. The current branch does not provide the complete
-symmetry-aware block-sparse Tensor described here.
-
-This is a draft design note. It records the intended design of the uni20
-block-sparse tensor and its layout abstraction, the data model the rest of the
-execution stack operates on. It is design direction, not a description of current
-implemented behavior — there is no real tensor class yet beyond embryonic
-experiments.
+This note proposes a layout for coalescing blocks and distributing them
+across devices and MPI ranks. The [implemented BlockTensor](block_tensor_prototype.md)
+supports host and single-device CUDA storage. The [BlockTensor design](block_tensor.md)
+describes the wider placement model.
 
 Related notes:
 
-- `docs/symmetry/block_tensor_prototype.md` — the first host-only bosonic
-  abelian implementation contract.
-- `docs/symmetry/block_tensor.md` — the symmetry-typed `BlockTensor` design that refines this note.
 - `docs/architecture/storage_kind_and_location.md` — storage memory kind (type) vs location (runtime).
 - `docs/architecture/ordering_and_backend_lowering.md` — ordering ownership; two-clocks lifetime rule.
 - `docs/backends/cuda/epoch_design_draft.md` — GPU per-buffer hazard model.
@@ -24,19 +17,14 @@ Related notes:
 
 ## Summary
 
-The block-sparse tensor is the missing data model, and its **layout** is the
-linchpin of the whole stack. The design is two-level: a lightweight dense block
-(an `mdspan` leaf living on one device) and a block-sparse container of such
-blocks. The **layout** object carries two things at once — *which device / MPI
-rank owns each block* and *how blocks are arranged in memory* (coalescing-aware
-strides) — and it is the single object that tensor storage, kernel dispatch,
-device scheduling, MPI distribution, and the placement planner all consume.
-(Which location fields the per-block record carries is policy-typed in the
-refined design — see `block_tensor.md` §1/§6.) Blocks are
-strided views into shared buffer storage tracked by the async runtime; symmetry
-metadata is part of the type. The tensor is **policy-free mechanism**: it can map
-any block to any device. Placement — including "tail on CPU" — is the planner's
-policy, layered on top (see `../architecture/execution.md`).
+The proposed layout records which device or MPI rank owns each dense
+block and how the blocks are arranged in memory. Storage, kernel dispatch,
+scheduling and placement all use this information.
+The [storage policy](block_tensor.md) determines which location fields
+each block carries. Blocks are strided views into shared buffer storage
+tracked by the async runtime. Symmetry metadata is part of the type.
+The [planner](../architecture/execution.md) decides where to place blocks,
+including whether to keep small blocks on the CPU.
 
 ## Two-level structure
 
@@ -132,13 +120,11 @@ should be designed first, before the tensor that contains it.
 
 ## Distribution from day one
 
-The device / MPI-rank map exists even in the single-device case (everything
-trivially on device 0), so single-device, multi-GPU, and multi-MPI-rank are the
-same code path with different maps — not a CPU-first design with distribution
-bolted on later. For MPI, block identity must be globally deterministic so both
-MPI ranks derive the same tag for an edge without communicating (graph construction, including
-reverse-mode AD, must be replicated/deterministic — see
-`../architecture/ordering_and_backend_lowering.md`).
+In this design the placement map also covers the single-device case, with
+all blocks on the selected device. For MPI, both ranks must derive the
+same tag for an edge from the block identity without communicating.
+This requires [deterministic graph construction](../architecture/ordering_and_backend_lowering.md)
+on both ranks, including reverse-mode AD.
 
 ## Decisions made
 

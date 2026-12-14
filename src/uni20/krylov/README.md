@@ -19,7 +19,9 @@ norms and inner products.
   types, diagnostics, and dimension validation helpers.
 - `symmetric_lanczos.hpp`: real symmetric and complex Hermitian Lanczos
   eigensolvers, including restart and generalized-problem support.
-- `nonsymmetric_arnoldi.hpp`: real and complex nonsymmetric Arnoldi solvers.
+- `nonsymmetric_arnoldi.hpp` implements real and complex Arnoldi with Schur
+  restart. Both restarted Arnoldi and Lanczos support
+  [early Ritz checks](../../../docs/krylov/solver_defaults.md#iteration-limits).
 - `krylov_exponential.hpp`: Lanczos/Arnoldi exponential-action projection
   algorithms.
 - `taylor_exponential.hpp`: independent Taylor exponential-action reference
@@ -34,8 +36,8 @@ norms and inner products.
   supported projected-problem path.
 - `dense_host_vector.hpp`: simple host-vector adapter for tests, examples, and
   prototype callers.
-- `block_tensor_vector.hpp`: exact-structure BlockTensor vector algebra and an
-  owned-callable matrix-free operator adapter.
+- `block_tensor_vector.hpp` provides vector algebra for a fixed bosonic Abelian
+  block structure and a matrix-free adapter that owns its operator.
 
 ## Design Notes
 

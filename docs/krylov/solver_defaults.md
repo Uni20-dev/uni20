@@ -68,9 +68,15 @@ has a better chance of converging without the user already knowing the matrix.
 
 ## Iteration Limits
 
-`max_iterations` is still an iteration budget, not a cure for a cramped
-subspace. Raising it can eventually converge many hard cases, but a too-small
-`ncv` may waste many restart cycles or stagnate. For difficult nonsymmetric
+Both restarted families default to `max_iterations = 300`. Lanczos counts
+cycles. Arnoldi counts matrix-vector products across cycles.
+
+`early_convergence_check` defaults to `false` for both. Enable it to test wanted
+Ritz residuals during expansion. These extra projected solves can save
+matrix-vector products but can miss wanted levels. See the
+[check schedule and limitations](algorithms.md#default-dimension-policy).
+
+A small `ncv` can cause stagnation across restarts. For difficult nonsymmetric
 problems, first try a larger `ncv`, then increase `max_iterations`.
 
 ## External Comparisons
