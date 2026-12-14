@@ -268,11 +268,11 @@ storage; the last two are not.
   is today's packed storage generalized.
   - Strengths: blocks can be permuted in place and viewed strided, and
     one-to-one transforms are cheap.
-  - Composition is a GEMM per key pair, batched or grouped. #439 packs each
-    input block once per contraction and shares it while the packs fit its
-    scratch budget; beyond that a block may be packed again
-    (`tensor_contraction.md`). It still issues one GEMM per block pair. A pack
-    into one GEMM per `c` would be new work.
+  - Composition is a GEMM per key pair, batched or grouped. #439 shares packs
+    in eligible host contractions: it packs each block that needs it once,
+    while the packs fit its scratch budget (`tensor_contraction.md`). Device
+    and async contractions get no such sharing today. It still issues one GEMM
+    per block pair. A pack into one GEMM per `c` would be new work.
 - **C, coupled-sector matrices.** Each `t_c` is one dense column-major matrix,
   and key blocks are strided views into it, as in TensorKit.
   - Strengths: composition is one GEMM per `c`. A decomposition across the cut
@@ -299,7 +299,8 @@ storage; the last two are not.
   so an owner can absorb a diagonal operation permanently without touching its
   data. Examples are a scale, a materialized bend, or fermion signs after a copy.
   - A prefactor is never zero (reference §10.5), and absorbing must keep it in
-    range. A zero scale zeros the data and keeps the stored keys. An update
+    range. A zero scale multiplies the data by zero and keeps the stored keys
+    and the prefactor, so a NaN stays a NaN, as under K0. An update
     that would take the prefactor out of its safe range first normalizes the
     block. Scaling 2^600 twice by 2^−600 shows why: the value 2^−600 is a
     double, but the prefactor 2^−1200 is not.
@@ -448,7 +449,8 @@ implementations:
 - one conformance suite: pentagon and hexagon checks, agreement with a dense
   embedding, round trips of every invertible transform in both directions,
   reductions such as traces against explicit dense sums with several
-  contributions to one key, complex `kappa` cases (A4) where phases matter,
+  contributions to one key, complex `kappa` cases (A4) where phases matter, a
+  zero scale of non-finite entries, which must leave NaN under every policy,
   views formed before an in-place scale or copy into their owner, which must
   read the new value under every storage policy (including an adjoint view of an
   entry 1 whose owner is then scaled by `i`, which must read `-i`), a store
@@ -545,9 +547,9 @@ multiplicity-free face-off.
   two places:
   - batched and grouped GEMM backends. Uniform batches exist since #258; grouped
     GEMM with per-entry `alpha` would be new;
-  - packing. #439 packs each input block once per contraction, within its
-    scratch budget. A scaled pack, and a pack into one GEMM per `c`, would
-    extend it.
+  - packing. #439 shares packs in eligible host contractions, within its
+    scratch budget. A scaled pack, a pack into one GEMM per `c`, and packing
+    for device and async contractions would extend it.
 - **Whole-buffer fast paths.** A single-call reduction needs zero padding (#445)
   and one scale for every block. A storage with stored prefactors therefore uses
   per-block reductions, or reconciles its scales first.
@@ -603,11 +605,18 @@ multiplicity-free face-off.
   The third is the recommendation, because it keeps validity independent of
   the storage policy and needs no per-store work.
 - **Async under layout C.** Async block storage today holds one `Async` value
-  per key. In layout C a key's block is a strided slice of one `t_c`. That meets
-  the open question on hazard granularity in `block_tensor.md` §11: epochs per
-  key cannot order a wide `t_c` view against the key views it overlaps. The
-  storage policy decides its granularity, so layout C can track epochs per
-  `t_c`.
+  per key. In layout C a key's block is a strided slice of one `t_c`, which
+  meets the open question on hazard granularity in `block_tensor.md` §11. The
+  storage policy decides its granularity (Ian, 2026-12-15):
+  - **epochs per key** can still order a wide `t_c` access: the access enrolls
+    one buffer on each key timeline it overlaps, as the pack task does for its
+    reads. This keeps every program that is valid today, and it is the
+    proposal for layout C;
+  - **epochs per `t_c`** put the keys of one `t_c` on one timeline. A task
+    that holds accesses to two keys of one `t_c` then blocks itself, although
+    today's per-key queues accept it. A policy that chooses this must state the
+    rule that a task holds at most one access per `t_c`, and pass a two-key
+    conformance case.
 - **Devices and MPI.**
   - Prefactors are host metadata, and `alpha` is passed by host pointer.
   - The structure is replicated on every rank. Storage order and prefactors
