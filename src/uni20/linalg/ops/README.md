@@ -53,16 +53,17 @@ Operation values and diagnostic names are defined centrally in
   is exchanged, and complex eigenvectors are conjugated in place after LAPACK.
   The returned mapping preserves a padded `LDA` and the storage container's
   unused tail. Mappings without a unit-stride axis still materialize.
-- Exact SVD dispatches through `gesvd`. `singular_values`, `svd_left`,
+- On the host, exact SVD dispatches through `gesvd`. `singular_values`, `svd_left`,
   `svd_right`, and `svd` request only the provider outputs they return. A
   preserving call materializes column-major work storage. A consuming call
   uses compatible input storage as destructive work and may adopt it as one
   reduced factor through `JOBU='O'` or `JOBVT='O'`; full factors allocate
   separately.
-- Reduced real or complex QR and LQ dispatch through `geqrf` with `orgqr`/`ungqr`
+- On the host, reduced QR and LQ use `geqrf` with `orgqr`/`ungqr`
   and `gelqf` with `orglq`/`unglq`. Preserving `qr` and `lq` calls materialize column-major work;
   `qr_factorization` and `lq_factorization` expose the destructive workspace
-  contract directly.
+  contract directly. [cuSOLVER](../backends/cusolver/) implements CUDA LQ
+  through QR of the transpose and supports one- and two-sided exact SVD.
 - Truncating SVD remains a Tensor policy layer over reduced exact SVD rather
   than a second provider operation. It returns right-sized factors, permits
   rank zero, and reports same-precision scaled squared-norm statistics.

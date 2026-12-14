@@ -8,6 +8,8 @@ vendor accelerator backend.
 - `contract.hpp`: host lease acquisition and dispatch for arbitrary-rank
   pairwise contraction.
 - `tiled_permutation.hpp`: tiled host copy, scale, and weighted update over signed strides.
+  Bytewise copies below 256 KiB run on the caller. At or above that size,
+  copies with multiple batches use [isolated scheduler batches](../../../../../docs/linalg/mdspan_dispatch.md#tiled-host-permutations).
 - `copy.hpp`: reference accessor-respecting element-copy kernel.
 - `conjugate_inplace.hpp`: reference accessor-respecting in-place conjugation
   kernel.

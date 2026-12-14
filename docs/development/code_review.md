@@ -25,8 +25,8 @@ that scope. A finding must still be reported when it affects Linux or macOS.
 Do not describe a macOS compiler or configuration as verified without evidence.
 
 Root `AGENTS.md` carries the shared agent policy. Gemini's review entry point is
-[`.gemini/styleguide.md`](../../.gemini/styleguide.md); keep its platform summary
-consistent with the canonical policy.
+[`.gemini/styleguide.md`](https://github.com/Uni20-dev/uni20/blob/main/.gemini/styleguide.md).
+Keep its platform summary consistent with the canonical policy.
 
 ## Review Order
 

@@ -33,6 +33,8 @@ should use these abstractions instead of raw threads or ad hoc synchronization.
   arena-admission helper shared by host and CUDA TBB schedulers.
 - `scheduler.hpp`, `debug_scheduler.hpp`, `tbb_scheduler.hpp`,
   `tbb_numa_scheduler.hpp`: scheduler interfaces and implementations.
+  `TbbScheduler` owns an isolated task group. `TbbNumaScheduler` reuses the
+  calling arena for nested synchronous batches.
 - `epoch_context.hpp`, `epoch_queue.hpp`: epoch ordering and causal execution
   support.
 - `buffers.hpp`, `storage_buffer.hpp`, `shared_storage.hpp`: read and
@@ -44,6 +46,11 @@ should use these abstractions instead of raw threads or ad hoc synchronization.
   these as stable API.
 
 ## Notes
+
+- `debug_scheduler.hpp` defines the free
+  [`execute_batch` helper](../../../docs/async/schedulers.md#lightweight-task-batches).
+  Tiled host copies and independent GEMMs can use the installed scheduler
+  without creating coroutine tasks.
 
 - Coroutine lambdas that return Uni20 async tasks must be captureless and use
   the C++23 `static` lambda modifier. See `/AGENTS.md` for the rule and

@@ -123,7 +123,7 @@ CPU timing leaves wall measurements usable.
 The [runnable example](../../examples/async/task_accounting_example.cpp) shows
 all three modes, direct scheduler submission, shared preparation, dependency
 waits and partial costs after failure. Build and run `task_accounting_example`.
-The [benchmark tools](../../benchmarks/task_accounting/) compare ordinary tasks
+The [benchmark tools](https://github.com/Uni20-dev/uni20/tree/main/benchmarks/task_accounting/) compare ordinary tasks
 with the accounting header excluded/included, allocation counts and generated
 code. They do not turn timing differences on a shared machine into correctness
 tests or promise zero overhead for accounted tasks.

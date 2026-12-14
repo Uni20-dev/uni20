@@ -15,6 +15,8 @@ diagnostics, and Graphviz output.
   sources, provenance/timing, owned output sessions and runnable examples.
 - [Trace Macros](trace_macros.md) documents `CHECK`, `PANIC`, `ERROR`, tracing,
   stacktraces, and presentation-layer rendering.
+- [Dispatch profiling](../development/dispatch_profiling_tutorial.md) connects
+  backend choices to call sites, stacks and async task dependencies.
 - [Graphviz Basics](graphviz.md) is the developer reference used by async DAG
   diagnostics.
 
