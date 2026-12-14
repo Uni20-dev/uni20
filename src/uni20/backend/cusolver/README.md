@@ -1,7 +1,8 @@
 # src/uni20/backend/cusolver
 
 This directory owns cuSOLVER provider state and checked error handling. The
-Tensor-facing exact SVD lowering lives in the linalg backend layer.
+[linalg adapters](../../linalg/backends/cusolver/) lower Tensor decompositions,
+eigensystems, LU solves and QR least squares.
 
 ## Contents
 

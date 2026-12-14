@@ -251,15 +251,15 @@ it, but higher-level tensor storage still needs the allocator policy described
 in [Memory Allocation](memory_allocation.md), while preserving the same
 completion and lifetime contract.
 
-## Non-Goals
+## Related layers
 
-The current layer does not provide:
+- [CudaStorage](buffers.md#tensor-storage) connects the buffer to Tensor
+  descriptors. Device memory has no host element subscript.
+- [Resource awaiters](kernel_dispatch.md) acquire streams and provider
+  resources for coroutine dispatch.
+- [Tensor transfers](../../tensor/scalar_tensors_and_transfer.md) cover
+  pageable host copies and cross-device copies.
 
-- Tensor or mdspan storage/accessor integration;
-- typed element access or host `operator[]` for device memory;
-- coroutine-aware stream acquisition;
-- provider-handle or workspace acquisition;
-- cross-device buffer operations;
-- CUDA execution-error monitoring after successful host submission.
-
-Those capabilities belong to later storage, scheduler, and backend checkpoints.
+The ledger does not poll for execution errors after submission. The first
+checked CUDA call to observe a [fatal runtime error](runtime.md#error-reporting)
+reports it and aborts.

@@ -6,6 +6,10 @@ real and complex fp32/fp64, nonempty matrices with rows >= columns,
 column-major provider-compatible storage, and separate factor outputs.
 Unsupported shapes, layouts, or overwrite modes are declined before execution.
 
+The one-sided `svd_left_op` and `svd_right_op` adapters also keep the requested
+factor and singular values on the input device. For exact SVD, a column-major
+view missing its final column padding is staged in compact device storage.
+
 The same file implements values-only `singular_values_op` for real and complex
 `float` and `double`, through `gesvd` with `jobu = jobvt = 'N'` and null U/VT.
 It accepts tall column-major workspace or wide row-major workspace read as its

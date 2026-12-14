@@ -2,8 +2,8 @@
 
 This directory groups provider- and platform-specific execution design.
 
-- [CUDA](cuda/) contains the current low-level buffer/runtime guides, active
-  scheduler and provider designs, and GPU ecosystem surveys.
+- [CUDA](cuda/) covers device buffers, transfers, scheduling, reference
+  kernels and the cuBLAS, cuSOLVER, cuTENSOR and cuTensorNet adapters.
 - [MPI](mpi/) contains the distributed persistent-object and dispatch
   design.
 

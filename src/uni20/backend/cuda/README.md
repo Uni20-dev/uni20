@@ -1,9 +1,8 @@
 # src/uni20/backend/cuda
 
-This directory contains the CUDA runtime foundation and is the CUDA
-backend-library wiring point. CUDA Tensor storage descriptors are implemented;
-Tensor CUDA kernel coverage is not yet complete, but GEMM now lowers end to end
-from the ordinary Tensor API through `CublasBackend`.
+This directory owns CUDA runtime resources, buffer access and completion
+tracking. [CUDA linalg kernels](../../linalg/backends/cuda/) and provider
+adapters use these resources for both direct and scheduled Tensor operations.
 Deterministic and oneTBB unified host/multi-device coroutine schedulers are
 implemented under `src/uni20/async/`.
 
@@ -111,8 +110,10 @@ and eventual pointer accessor live in
 - A buffer's state mutex protects only its own completion snapshots and
   publication. It is not held while a backend or provider call executes, and
   independent buffers do not contend on it.
-- CUDA runtime failures use `CudaRuntimeError` and Uni20's presentation layer.
-  Cleanup failures and invalid stream-pool state remain fail-fast logic errors.
+- A checked call that observes a [fatal CUDA status](../../../../docs/backends/cuda/runtime.md#error-reporting)
+  reports it, runs the optional host hook and aborts, even with exceptions
+  enabled. Recoverable runtime errors can raise `CudaRuntimeError`.
+  Other cleanup failures and invalid stream-pool state remain fail-fast logic errors.
 
 ## Related Documentation
 

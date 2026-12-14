@@ -8,8 +8,8 @@ CUDA buffer access, and calls the provider-ready leaf.
 
 The current operations include GEMM, uniform GEMM batches, full inner products
 and Euclidean norms. `gemm_batch.hpp` checks the device, transforms and buffer
-bounds before taking one handle/stream lease for the whole batch. Separate
-matrix spans use strided GEMM. Shared inputs and interleaved outputs use a
+bounds before taking one handle/stream lease for a batch of nonempty products.
+Separate matrix spans use strided GEMM. Shared inputs and interleaved outputs use a
 device pointer table when the device supports stream-ordered allocation.
 Direct Tensor dispatch uses the blocking
 `try_kernel` entry point. Coroutine dispatch detects the backend's
@@ -32,12 +32,11 @@ implementation details under `detail/`. The adjacent [`linalg/cublas/`](../../cu
 layer accepts only provider-ready matrix descriptors and an acquired execution
 lease.
 
-An empty GEMM output succeeds before operand staging. cuBLAS accepts a zero
-inner extent with null zero-sized input buffers and applies the degenerate
-`C = beta*C` operation, so canonical CUDA matrices retain provider execution for
-that case. `CudaReferenceBackend` follows `CublasBackend` in the storage-selected
-backend list. It currently handles contiguous Tensor transfer; additional
-fallback kernels remain operation-specific.
+An empty GEMM output needs no stream. With zero inner dimension, single
+and batched GEMMs skip handle acquisition. Unit `beta` leaves the output
+untouched. Otherwise the adapter leases a stream to fill or scale the output.
+For unsupported strides or conjugations the default selector can use
+[CUDA reference GEMM](../cuda/).
 
 `assign_product_op` may provisionally construct, resize, or relocate its
 replaceable output before mdspan layout and transform acceptance completes. A
