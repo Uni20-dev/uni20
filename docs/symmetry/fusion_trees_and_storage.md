@@ -370,9 +370,13 @@ to it. Synchronous storage hands out raw writable handles (`block()`, the
 and no version can count stores through them. So the proposal is:
 - implicit reuse only for async storage, where every write is ordered on the
   tensor's epochs. The pack is a task enrolled at submission, which writes an
-  `Async` pack of its own, versioned by the source epoch that its read buffer
-  selects. Readers of one epoch run concurrently, so they never fill a shared
-  cache themselves;
+  `Async` pack of its own. Readers of one epoch run concurrently, so they never
+  fill a shared cache themselves. The pack's version is the identity, queue and
+  counter, of every source epoch that its read buffers select: a pack can read
+  several timelines, as a bend view does when it takes blocks from several
+  keys, and assigning a new value to an `async_block` binds a fresh queue.
+  Consumers of a pack still enroll their source reads, so that a failure
+  published after the pack still reaches them;
 - elsewhere, packed operands are explicit objects owned by the caller or a
   plan, as with oneMKL's `cblas_dgemm_pack` and `cblas_dgemm_compute`.
 
@@ -429,8 +433,10 @@ implementations:
   `kappa` cases (A4) where phases matter, views formed before an in-place
   scale or copy into their owner, which must read the new value under every
   storage policy, a store through a kept handle followed by a contraction, and
-  a writable handle kept across a `scale` or copy of its owner, checking both
-  the stored element and an untouched element of the same block;
+  a writable handle kept across a `scale` or copy of its owner, with the
+  behaviour of the chosen rule. Under the recommended rule a Debug build
+  reports the kept handle under every policy, and a fresh handle then checks
+  both the stored element and an untouched element of the same block;
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
   per-block scale, explicit packed operands that outlive a contraction, and
   BLAS-1 with per-block weights;
@@ -560,10 +566,13 @@ multiplicity-free face-off.
     operations write its data instead. That needs a handle with a lifetime;
   - **normalize on each store** through a proxy reference, which costs a check
     per store and does not cover raw pointers;
-  - **make writable handles short-lived under every policy:** any other write
-    to the owner invalidates them, checked in Debug builds with a write
-    generation. This changes today's contract, and it matches how async
-    storage already lends write access, for the length of one epoch.
+  - **make writable handles short-lived under every policy:** a library
+    operation that writes the owner's data or prefactors, through the owner or
+    through a view, ends them, checked in Debug builds with a write generation.
+    Element stores through handles do not end other handles, and neither does
+    the normalizing access, which changes no value. This changes today's
+    contract, and it matches how async storage already lends write access, for
+    the length of one epoch.
 
   The third is the recommendation, because it keeps validity independent of
   the storage policy and needs no per-store work.
