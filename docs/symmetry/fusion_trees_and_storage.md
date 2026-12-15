@@ -453,18 +453,18 @@ implementations:
   embedding, round trips of every invertible transform in both directions,
   reductions such as traces against explicit dense sums with several
   contributions to one key, complex `kappa` cases (A4) where phases matter, two
-  keys of one `t_c` written by two tasks, the second held back, with a wide read
-  enrolled after both that must not finish before the second write and then sees
-  both (under epochs per key, also one task that holds both writes and
-  completes), a zero scale of non-finite entries, which must leave NaN under
-  every policy, views formed before an in-place scale or copy into their owner,
-  which must read the new value under every storage policy (including an adjoint
-  view of an entry 1 whose owner is then scaled by `i`, which must read `-i`), a
-  store through a kept handle followed by a contraction, and a writable handle
-  kept across a `scale` or copy of its owner, with the behaviour of the chosen
-  rule. Under the recommended rule a Debug build reports the kept handle under
-  every policy, and a fresh handle then checks both the stored element and an
-  untouched element of the same block;
+  keys of one `t_c` written by two tasks, run twice with each writer held back
+  in turn, with a wide read enrolled after both that must not finish before the
+  held-back write and then sees both (under epochs per key, also one task that
+  holds both writes and completes), a zero scale of non-finite entries, which
+  must leave NaN under every policy, views formed before an in-place scale or
+  copy into their owner, which must read the new value under every storage
+  policy (including an adjoint view of an entry 1 whose owner is then scaled by
+  `i`, which must read `-i`), a store through a kept handle followed by a
+  contraction, and a writable handle kept across a `scale` or copy of its owner,
+  with the behaviour of the chosen rule. Under the recommended rule a Debug
+  build reports the kept handle under every policy, and a fresh handle then
+  checks both the stored element and an untouched element of the same block;
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
   per-block scale, explicit packed operands that outlive a contraction, and
   BLAS-1 with per-block weights;
@@ -636,8 +636,12 @@ multiplicity-free face-off.
       assigning from another key of the same `t_c`, which works today, is
       rejected.
     - Under epochs per key, a reassigned key may instead leave `t_c` until the
-      layout coalesces it again. Coalescing then waits for readers of the old
-      value on the rectangle's old timeline, or uses fresh storage.
+      layout coalesces it again. Its rectangle still holds the old value, so a
+      wide access submitted meanwhile coalesces the key first, or uses the
+      key's own storage and timeline. Coalescing into the old rectangle is a
+      write on its old timeline, after the old writers and readers, so it
+      blocks a task that holds an old reader, as writing through does;
+      coalescing into fresh storage does not.
     - Either way, the storage policy documents what assignment does, and what
       a copy of a key block is.
 - **Devices and MPI.**
