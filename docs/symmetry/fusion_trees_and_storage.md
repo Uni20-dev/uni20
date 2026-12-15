@@ -36,7 +36,7 @@ focus.
 
 ## What the reference already provides
 
-The [mathematics reference](../latex/block-tensor-mathematics.pdf) fixes the
+The [mathematics reference](https://github.com/Uni20-dev/uni20/blob/main/docs/latex/block-tensor-mathematics.pdf) fixes the
 meaning of the stored numbers. Parts of it are normative and parts are
 proposals; this brief builds on both and does not reopen them.
 
@@ -617,7 +617,7 @@ Three things stay open by design:
 
 ## Related
 
-- [The mathematics of BlockTensor](../latex/block-tensor-mathematics.pdf), §9
+- [The mathematics of BlockTensor](https://github.com/Uni20-dev/uni20/blob/main/docs/latex/block-tensor-mathematics.pdf), §9
   (trees, keys, the two ends, representations elsewhere), §10.5 (prefactors and
   two kinds of storage) and §16 (coefficients, patterns).
 - [BlockTensor](block_tensor.md): §6 (per-block record), §8 (seams) and §11
