@@ -213,7 +213,8 @@ A storage policy decides:
 - what a one-to-one transform costs it: a change of metadata only, or a pass
   over the data;
 - which whole-buffer fast paths it supports. A single-call inner product needs
-  one scale for every block, and zero padding as well (#445).
+  the same stored keys in both operands, one scale for every block, and zero
+  padding as well (#445).
 
 An operation asks the storage for a view. If a policy cannot present a view
 without copying, the backend's explicit layout repair (#304) and the grouped
@@ -279,10 +280,12 @@ storage; the last two are not.
   and key blocks are strided views into it, as in TensorKit.
   - Strengths: composition is one GEMM per `c` when both operands store every
     rectangle of that `t_c`. A decomposition across the cut uses `t_c` in
-    place. A sum is one call. An inner product is one call per `c` with weight
-    `d_c`, or one call in orthonormal normalization, when both operands store
-    the same keys, as today's single-call reductions and reference §10.5
-    require. Otherwise these take the per-key path over stored pairs.
+    place. A sum is one call, and an inner product one call per `c` with
+    weight `d_c` or one call in orthonormal normalization, when both operands
+    store the same keys, as today's single-call reductions and reference §10.5
+    require. A scale or `axpy` is one call when its factor is finite or the
+    `t_c` has no zero-filled rectangle, and under C1 when the blocks share one
+    prefactor. Otherwise these take the per-key path over stored blocks.
   - Weakness: any operation that regroups keys has to rebuild the matrices.
 - **U, uncoupled-sector stacks.** The keys of one uncoupled-sector group are one
   array with a trailing axis over the trees. This is seam 4 of
@@ -308,10 +311,17 @@ storage; the last two are not.
     and the prefactor, so a NaN stays a NaN, as under K0. (Reference §10.5,
     and §16.1 after it, says that multiplying by zero sets the arrays to zero
     or drops the blocks; both change to match, together with §10.5's sentence
-    on views.) An update
-    that would take the prefactor out of its safe range first normalizes the
-    block. Scaling 2^600 twice by 2^−600 shows why: the value 2^−600 is a
-    double, but the prefactor 2^−1200 is not.
+    on views.) An update that would take the prefactor out of its safe range
+    first normalizes the block.
+  - The safe range is set by what the kernels form, not by the prefactor
+    alone. A contraction runs on the raw arrays with `alpha = Γ p_L p_R / p_C`,
+    so `alpha` and the raw products must stay in range too. Scaling a block of
+    value 2^600 by 2^−600 shows why: kept as raw 2^600 with prefactor 2^−600,
+    it cannot be composed with a like block, since `alpha` would be 2^−1200 or
+    the raw product 2^1200. So the safe range bounds the prefactor's exponent
+    by a fraction of the element type's exponent range, and a kernel that still
+    cannot form its `alpha` in range applies the prefactors to the data first,
+    in a scaled pack or by normalizing.
   - The prefactor has the element type, and lives on the host, also for device
     data. A complex phase, such as the braiding phase of an Abelian anyon, needs
     complex elements anyway (reference §10.5).
@@ -467,15 +477,17 @@ implementations:
   and a read of the key enrolled after the write that sees the new one), a zero
   scale of non-finite entries, which must leave NaN under every policy,
   compositions and inner products where an unstored block meets a non-finite
-  entry, with the stored-pair rule as oracle, views formed before an in-place
-  scale or copy into their owner, which must read the new value under every
-  storage policy (including an adjoint view of an entry 1 whose owner is then
-  scaled by `i`, which must read `-i`), a store through a kept handle followed
-  by a contraction, and a writable handle kept across a `scale` or copy of its
-  owner, with the behaviour of the chosen rule. Under the recommended rule a
-  Debug build reports the kept handle under every policy, and a fresh handle
-  then checks both the stored element and an untouched element of the same
-  block;
+  entry, with the stored-pair rule as oracle, sums and scales with an infinite
+  or NaN factor over a `t_c` with holes, with the same oracle, a block of value
+  2^600 scaled by 2^−600 and composed with a like block, which must give 1 under
+  every policy, views formed before an in-place scale or copy into their owner,
+  which must read the new value under every storage policy (including an adjoint
+  view of an entry 1 whose owner is then scaled by `i`, which must read `-i`), a
+  store through a kept handle followed by a contraction, and a writable handle
+  kept across a `scale` or copy of its owner, with the behaviour of the chosen
+  rule. Under the recommended rule a Debug build reports the kept handle under
+  every policy, and a fresh handle then checks both the stored element and an
+  untouched element of the same block;
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
   per-block scale, explicit packed operands that outlive a contraction, and
   BLAS-1 with per-block weights;
@@ -560,16 +572,18 @@ multiplicity-free face-off.
   become a transform plus a factor per block. The one-to-one case keeps today's
   zero-copy behaviour, now for fermions and for right-end bends too.
 - **Kernels.** Worklists of dense operations with `alpha` already exist, and
-  prefactors and coefficients change only `alpha`. Coalescing would happen in
-  two places:
+  prefactors and coefficients change only `alpha`. The exception is a kernel
+  that applies prefactors to the data first, to keep `alpha` and the raw
+  products in range. Coalescing would happen in two places:
   - batched and grouped GEMM backends. Uniform batches exist since #258; grouped
     GEMM with per-entry `alpha` would be new;
   - packing. #439 shares packs in eligible host contractions, within its
     scratch budget. A scaled pack, a pack into one GEMM per `c`, and packing
     for device and async contractions would extend it.
-- **Whole-buffer fast paths.** A single-call reduction needs zero padding (#445)
-  and one scale for every block. A storage with stored prefactors therefore uses
-  per-block reductions, or reconciles its scales first.
+- **Whole-buffer fast paths.** A single-call reduction needs the same stored
+  keys in both operands, zero padding (#445) and one scale for every block. A
+  storage with stored prefactors therefore uses per-block reductions, or
+  reconciles its scales first.
 - **Async.** A prefactor is part of a tensor's value. Changing it in place is a
   write, ordered on the tensor's epochs like any other.
 - **Views and stored prefactors (proposed; Ian to confirm).** A view computes
