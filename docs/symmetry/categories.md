@@ -48,7 +48,7 @@ all factors do. The empty product and the built-in `U(1)`, `Z(N)` and
 ## Capabilities
 
 The examples illustrate the mathematical requirements from “Capabilities”
-in [The Mathematics of BlockTensor](../latex/block-tensor-mathematics.pdf).
+in [The Mathematics of BlockTensor](https://github.com/Uni20-dev/uni20/blob/main/docs/latex/block-tensor-mathematics.pdf).
 Only the built-in factors listed above are implemented.
 
 | Example | Category fusion | Category braiding | Data or operation required |
