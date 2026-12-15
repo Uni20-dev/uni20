@@ -456,15 +456,18 @@ implementations:
   keys of one `t_c` written by two tasks, run twice with each writer held back
   in turn, with a wide read enrolled after both that must not finish before the
   held-back write and then sees both (under epochs per key, also one task that
-  holds both writes and completes), a zero scale of non-finite entries, which
-  must leave NaN under every policy, views formed before an in-place scale or
-  copy into their owner, which must read the new value under every storage
-  policy (including an adjoint view of an entry 1 whose owner is then scaled by
-  `i`, which must read `-i`), a store through a kept handle followed by a
-  contraction, and a writable handle kept across a `scale` or copy of its owner,
-  with the behaviour of the chosen rule. Under the recommended rule a Debug
-  build reports the kept handle under every policy, and a fresh handle then
-  checks both the stored element and an untouched element of the same block;
+  holds both writes and completes), its mirror for wide writes (a reader of each
+  key held back in turn, a wide write enrolled after it that must not finish
+  before the reader is released, and a read of the key enrolled after the write
+  that sees it), a zero scale of non-finite entries, which must leave NaN under
+  every policy, views formed before an in-place scale or copy into their owner,
+  which must read the new value under every storage policy (including an adjoint
+  view of an entry 1 whose owner is then scaled by `i`, which must read `-i`), a
+  store through a kept handle followed by a contraction, and a writable handle
+  kept across a `scale` or copy of its owner, with the behaviour of the chosen
+  rule. Under the recommended rule a Debug build reports the kept handle under
+  every policy, and a fresh handle then checks both the stored element and an
+  untouched element of the same block;
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
   per-block scale, explicit packed operands that outlive a contraction, and
   BLAS-1 with per-block weights;
@@ -641,9 +644,15 @@ multiplicity-free face-off.
       key's own storage and timeline. Coalescing into the old rectangle is a
       write on its old timeline, after the old writers and readers, so it
       blocks a task that holds an old reader, as writing through does;
-      coalescing into fresh storage does not.
-    - Either way, the storage policy documents what assignment does, and what
-      a copy of a key block is.
+      coalescing into fresh storage does not. Coalescing also moves keys to
+      other storage, which today only an assignment does, so it changes what
+      an alias of a key block (`async::reshape_view`, `permute` or `conj` of
+      `t.async_block(k)`) reaches: a write through an alias of an unassigned
+      key may stop reaching the tensor, or an alias that the assignment cut
+      off may reach it again.
+    - Either way, the storage policy documents what assignment does, what a
+      copy of a key block is, and what an alias of a key block refers to while
+      the key is out of `t_c` and after coalescing.
 - **Devices and MPI.**
   - Prefactors are host metadata, and `alpha` is passed by host pointer.
   - The structure is replicated on every rank. Storage order and prefactors
