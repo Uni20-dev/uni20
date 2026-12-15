@@ -353,7 +353,9 @@ block (sector tuple, +coupling key) → (buffer, offset, strides, location, coup
 - `location` — placement fields whose presence is policy-typed (§1): absent for
   single-node `HostOnly`, owning MPI rank for `Mpi<Host>`, `(MPI rank, device
   ordinal)` for `Mpi<Cuda>`. Runtime values, per block; the planner's *output*.
-- `coupling_factor` — a scalar in `T`'s field (§7, §8).
+- `coupling_factor` — a scalar in `T`'s field (§7, §8). Not implemented: today's
+  record has no coupling factor. It is under study as a stored prefactor of the
+  element type ([Fusion Trees and Block Storage](fusion_trees_and_storage.md)).
 
 Rebalancing the device split after construction is "rewrite the location/buffer map
 + schedule explicit transfers" — a cross-location move is always an explicit
@@ -650,7 +652,10 @@ so the entire recoupling/F-move effect collapses to one scalar per block — exa
 the §7 coupling factor. Later, with μ > 1, it generalizes to a small `μ×μ` recoupling
 matrix on the fusion-multiplicity extent; the scalar is the 1×1 case. So
 `block.coupling_factor()` returns a scalar today and can return/apply a small matrix
-later. Adjoint, repartition, recoupling, and normalization views may therefore
+later. (Superseded by the reference's proposal for #349: a vertex label is a key
+coordinate, so a block keeps one scalar and mixing in the vertex labels is a
+transform. See [Fusion Trees and Block Storage](fusion_trees_and_storage.md).)
+Adjoint, repartition, recoupling, and normalization views may therefore
 present different coupling factors over the same buffer; numerical conjugation
 remains a separate accessor/op-state transformation.
 
