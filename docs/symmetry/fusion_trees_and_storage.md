@@ -300,9 +300,10 @@ storage; the last two are not.
   data. Examples are a scale, a materialized bend, or fermion signs after a copy.
   - A prefactor is never zero (reference §10.5), and absorbing must keep it in
     range. A zero scale multiplies the data by zero and keeps the stored keys
-    and the prefactor, so a NaN stays a NaN, as under K0. (Reference §10.5
-    says that multiplying by zero sets the arrays to zero or drops the blocks;
-    it changes to match, together with its sentence on views.) An update
+    and the prefactor, so a NaN stays a NaN, as under K0. (Reference §10.5,
+    and §16.1 after it, says that multiplying by zero sets the arrays to zero
+    or drops the blocks; both change to match, together with §10.5's sentence
+    on views.) An update
     that would take the prefactor out of its safe range first normalizes the
     block. Scaling 2^600 twice by 2^−600 shows why: the value 2^−600 is a
     double, but the prefactor 2^−1200 is not.
@@ -451,17 +452,19 @@ implementations:
 - one conformance suite: pentagon and hexagon checks, agreement with a dense
   embedding, round trips of every invertible transform in both directions,
   reductions such as traces against explicit dense sums with several
-  contributions to one key, complex `kappa` cases (A4) where phases matter, a
-  task that writes two keys of one `t_c` and completes, with a wide read
-  enrolled after it that sees both writes, a zero scale of non-finite entries,
-  which must leave NaN under every policy, views formed before an in-place scale
-  or copy into their owner, which must read the new value under every storage
-  policy (including an adjoint view of an entry 1 whose owner is then scaled by
-  `i`, which must read `-i`), a store through a kept handle followed by a
-  contraction, and a writable handle kept across a `scale` or copy of its owner,
-  with the behaviour of the chosen rule. Under the recommended rule a Debug
-  build reports the kept handle under every policy, and a fresh handle then
-  checks both the stored element and an untouched element of the same block;
+  contributions to one key, complex `kappa` cases (A4) where phases matter, two
+  keys of one `t_c` written by two tasks, the second held back, with a wide read
+  enrolled after both that must not finish before the second write and then sees
+  both (under epochs per key, also one task that holds both writes and
+  completes), a zero scale of non-finite entries, which must leave NaN under
+  every policy, views formed before an in-place scale or copy into their owner,
+  which must read the new value under every storage policy (including an adjoint
+  view of an entry 1 whose owner is then scaled by `i`, which must read `-i`), a
+  store through a kept handle followed by a contraction, and a writable handle
+  kept across a `scale` or copy of its owner, with the behaviour of the chosen
+  rule. Under the recommended rule a Debug build reports the kept handle under
+  every policy, and a fresh handle then checks both the stored element and an
+  untouched element of the same block;
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
   per-block scale, explicit packed operands that outlive a contraction, and
   BLAS-1 with per-block weights;
@@ -628,10 +631,15 @@ multiplicity-free face-off.
     shares the slice. A key that stays a slice of `t_c` cannot be rebound:
     assigning to it is a write on its timeline, so a task that holds a reader
     of the old value and one of the new value, valid today, blocks itself.
-    Layout C either writes through, with that qualification, or lets a
-    reassigned key leave `t_c` until the layout coalesces it again. The
-    storage policy decides, and documents which, along with what a copy of a
-    key block is.
+    - Under epochs per `t_c`, a key's handle is an alias of the sector, since
+      only aliases share a queue. Assignment then always writes through, and
+      assigning from another key of the same `t_c`, which works today, is
+      rejected.
+    - Under epochs per key, a reassigned key may instead leave `t_c` until the
+      layout coalesces it again. Coalescing then waits for readers of the old
+      value on the rectangle's old timeline, or uses fresh storage.
+    - Either way, the storage policy documents what assignment does, and what
+      a copy of a key block is.
 - **Devices and MPI.**
   - Prefactors are host metadata, and `alpha` is passed by host pointer.
   - The structure is replicated on every rank. Storage order and prefactors
