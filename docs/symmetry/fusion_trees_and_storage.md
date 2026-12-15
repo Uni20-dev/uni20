@@ -203,7 +203,9 @@ A storage policy decides:
 - which legal keys it stores, their storage order (a permutation of that
   subset of the canonical order), and their offsets and strides. Layout C
   either zero-fills a missing rectangle of a `t_c` or requires complete
-  storage; the policy decides;
+  storage; the policy decides. Either way an unstored block contributes
+  nothing, as today: it is exact zero, and a zero-filled rectangle must never
+  meet a non-finite entry in a one-call kernel, where it would give NaN;
 - the per-block record. Today that is buffer, offset, strides and placement;
   one candidate adds a prefactor;
 - which views it presents without copying: one key's block, one sector matrix
@@ -275,9 +277,12 @@ storage; the last two are not.
     per block pair. A pack into one GEMM per `c` would be new work.
 - **C, coupled-sector matrices.** Each `t_c` is one dense column-major matrix,
   and key blocks are strided views into it, as in TensorKit.
-  - Strengths: composition is one GEMM per `c`. A decomposition across the cut
-    uses `t_c` in place. A sum is one call. An inner product is one call per
-    `c` with weight `d_c`, or one call in orthonormal normalization.
+  - Strengths: composition is one GEMM per `c` when both operands store every
+    rectangle of that `t_c`. A decomposition across the cut uses `t_c` in
+    place. A sum is one call. An inner product is one call per `c` with weight
+    `d_c`, or one call in orthonormal normalization, when both operands store
+    the same keys, as today's single-call reductions and reference §10.5
+    require. Otherwise these take the per-key path over stored pairs.
   - Weakness: any operation that regroups keys has to rebuild the matrices.
 - **U, uncoupled-sector stacks.** The keys of one uncoupled-sector group are one
   array with a trailing axis over the trees. This is seam 4 of
@@ -460,15 +465,17 @@ implementations:
   key held back in turn, a wide write enrolled after it that must not finish
   before the reader is released, the released reader still seeing the old value,
   and a read of the key enrolled after the write that sees the new one), a zero
-  scale of non-finite entries, which must leave NaN under every policy, views
-  formed before an in-place scale or copy into their owner, which must read the
-  new value under every storage policy (including an adjoint view of an entry 1
-  whose owner is then scaled by `i`, which must read `-i`), a store through a
-  kept handle followed by a contraction, and a writable handle kept across a
-  `scale` or copy of its owner, with the behaviour of the chosen rule. Under the
-  recommended rule a Debug build reports the kept handle under every policy, and
-  a fresh handle then checks both the stored element and an untouched element of
-  the same block;
+  scale of non-finite entries, which must leave NaN under every policy,
+  compositions and inner products where an unstored block meets a non-finite
+  entry, with the stored-pair rule as oracle, views formed before an in-place
+  scale or copy into their owner, which must read the new value under every
+  storage policy (including an adjoint view of an entry 1 whose owner is then
+  scaled by `i`, which must read `-i`), a store through a kept handle followed
+  by a contraction, and a writable handle kept across a `scale` or copy of its
+  owner, with the behaviour of the chosen rule. Under the recommended rule a
+  Debug build reports the kept handle under every policy, and a fresh handle
+  then checks both the stored element and an untouched element of the same
+  block;
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
   per-block scale, explicit packed operands that outlive a contraction, and
   BLAS-1 with per-block weights;
