@@ -203,9 +203,7 @@ A storage policy decides:
 - which legal keys it stores, their storage order (a permutation of that
   subset of the canonical order), and their offsets and strides. Layout C
   either zero-fills a missing rectangle of a `t_c` or requires complete
-  storage; the policy decides. Either way an unstored block contributes
-  nothing, as today: it is exact zero, and a zero-filled rectangle must never
-  meet a non-finite entry in a one-call kernel, where it would give NaN;
+  storage. Either way an unstored block contributes nothing, as today;
 - the per-block record. Today that is buffer, offset, strides and placement;
   one candidate adds a prefactor;
 - which views it presents without copying: one key's block, one sector matrix
@@ -278,14 +276,11 @@ storage; the last two are not.
     per block pair. A pack into one GEMM per `c` would be new work.
 - **C, coupled-sector matrices.** Each `t_c` is one dense column-major matrix,
   and key blocks are strided views into it, as in TensorKit.
-  - Strengths: composition is one GEMM per `c` when both operands store every
-    rectangle of that `t_c`. A decomposition across the cut uses `t_c` in
-    place. A sum is one call, and an inner product one call per `c` with
-    weight `d_c` or one call in orthonormal normalization, when both operands
-    store the same keys, as today's single-call reductions and reference §10.5
-    require. A scale or `axpy` is one call when its factor is finite or the
-    `t_c` has no zero-filled rectangle, and under C1 when the blocks share one
-    prefactor. Otherwise these take the per-key path over stored blocks.
+  - Strengths: composition is one GEMM per `c`, a decomposition across the
+    cut uses `t_c` in place, and a sum or an inner product is one call per `c`
+    (with weight `d_c`, or one call in orthonormal normalization). Like today's
+    single-call paths, these need both operands to store the same keys;
+    otherwise they go per key.
   - Weakness: any operation that regroups keys has to rebuild the matrices.
 - **U, uncoupled-sector stacks.** The keys of one uncoupled-sector group are one
   array with a trailing axis over the trees. This is seam 4 of
@@ -306,22 +301,8 @@ storage; the last two are not.
 - **1, a stored prefactor per block.** The record of each block holds a scalar,
   so an owner can absorb a diagonal operation permanently without touching its
   data. Examples are a scale, a materialized bend, or fermion signs after a copy.
-  - A prefactor is never zero (reference §10.5), and absorbing must keep it in
-    range. A zero scale multiplies the data by zero and keeps the stored keys
-    and the prefactor, so a NaN stays a NaN, as under K0. (Reference §10.5,
-    and §16.1 after it, says that multiplying by zero sets the arrays to zero
-    or drops the blocks; both change to match, together with §10.5's sentence
-    on views.) An update that would take the prefactor out of its safe range
-    first normalizes the block.
-  - The safe range is set by what the kernels form, not by the prefactor
-    alone. A contraction runs on the raw arrays with `alpha = Γ p_L p_R / p_C`,
-    so `alpha` and the raw products must stay in range too. Scaling a block of
-    value 2^600 by 2^−600 shows why: kept as raw 2^600 with prefactor 2^−600,
-    it cannot be composed with a like block, since `alpha` would be 2^−1200 or
-    the raw product 2^1200. So the safe range bounds the prefactor's exponent
-    by a fraction of the element type's exponent range, and a kernel that still
-    cannot form its `alpha` in range applies the prefactors to the data first,
-    in a scaled pack or by normalizing.
+  - A prefactor is never zero (reference §10.5). A zero scale multiplies the
+    data by zero and keeps the keys, so a NaN stays a NaN, as under K0.
   - The prefactor has the element type, and lives on the host, also for device
     data. A complex phase, such as the braiding phase of an Abelian anyon, needs
     complex elements anyway (reference §10.5).
@@ -396,25 +377,13 @@ over the data in both cases. The differences are when the pass happens, whether
 it is fused with work that is needed anyway, and how often it is repeated when
 the same tensor is consumed several times.
 
-Repeated packing can be avoided without changing layout. A packed `t_c` operand
-can be kept until the next write to the tensor's data or prefactors, so a
-tensor read by several contractions is packed once. This is a kernel-level
-cache, open to every layout, and it is sound only where every write is visible
-to it. Synchronous storage hands out raw writable handles (`block()`, the
-`block()` of a mapped view, `storage().buffer().data()`, `diagonal_values()`),
-and no version can count stores through them. So the proposal is:
-- implicit reuse only for async storage, where every write is ordered on the
-  tensor's epochs. The pack is a task enrolled at submission, which writes an
-  `Async` pack of its own. Readers of one epoch run concurrently, so they never
-  fill a shared cache themselves. The pack's version is the identity, queue and
-  counter, of every source epoch that its read buffers select: a pack can read
-  several timelines, as a bend view does when it takes blocks from several
-  keys, and assigning a new value to an `async_block` binds a fresh queue.
-  Consumers of a pack still enroll their source reads and await them before
-  using the pack, so that a failure published after the pack still reaches
-  them;
-- elsewhere, packed operands are explicit objects owned by the caller or a
-  plan, as with oneMKL's `cblas_dgemm_pack` and `cblas_dgemm_compute`.
+Repeated packing can be avoided without changing layout, by keeping a packed
+`t_c` operand for several contractions. An implicit cache is sound only where
+every write is visible to it, which means async storage, where writes are
+ordered on epochs and a pack can be a task of its own. Synchronous storage
+hands out raw writable handles, so there packed operands are explicit objects
+owned by the caller or a plan, as with oneMKL's `cblas_dgemm_pack` and
+`cblas_dgemm_compute`.
 
 ## The face-off
 
@@ -464,30 +433,18 @@ implementations:
 - if generic fusion is in scope, the vertex gauge of reference §10.5 in the
   symbols layer (#32). One-to-one right-end bends with outer multiplicity
   depend on it;
-- one conformance suite: pentagon and hexagon checks, agreement with a dense
-  embedding, round trips of every invertible transform in both directions,
-  reductions such as traces against explicit dense sums with several
-  contributions to one key, complex `kappa` cases (A4) where phases matter, two
-  keys of one `t_c` written by two tasks, run twice with each writer held back
-  in turn, with a wide read enrolled after both that must not finish before the
-  held-back write and then sees both (under epochs per key, also one task that
-  holds both writes and completes), its mirror for wide writes (a reader of each
-  key held back in turn, a wide write enrolled after it that must not finish
-  before the reader is released, the released reader still seeing the old value,
-  and a read of the key enrolled after the write that sees the new one), a zero
-  scale of non-finite entries, which must leave NaN under every policy,
-  compositions and inner products where an unstored block meets a non-finite
-  entry, with the stored-pair rule as oracle, sums and scales with an infinite
-  or NaN factor over a `t_c` with holes, with the same oracle, a block of value
-  2^600 scaled by 2^−600 and composed with a like block, which must give 1 under
-  every policy, views formed before an in-place scale or copy into their owner,
-  which must read the new value under every storage policy (including an adjoint
-  view of an entry 1 whose owner is then scaled by `i`, which must read `-i`), a
-  store through a kept handle followed by a contraction, and a writable handle
-  kept across a `scale` or copy of its owner, with the behaviour of the chosen
-  rule. Under the recommended rule a Debug build reports the kept handle under
-  every policy, and a fresh handle then checks both the stored element and an
-  untouched element of the same block;
+- one conformance suite, the same for every policy:
+  - the algebra: pentagon and hexagon checks, agreement with a dense embedding,
+    round trips of invertible transforms, reductions such as traces against
+    dense sums, and complex phases (A4);
+  - values under writes: views and handles formed before a `scale` or copy of
+    their owner, including conjugating views, and the rule chosen for kept
+    writable handles;
+  - async ordering of wide and per-key accesses, in both directions;
+  - unstored blocks and zero scales against non-finite entries, with today's
+    stored-pair rule as the oracle.
+
+  The individual cases are written with the implementation.
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
   per-block scale, explicit packed operands that outlive a contraction, and
   BLAS-1 with per-block weights;
@@ -522,8 +479,7 @@ where a workload tolerates it. `mpreal` is not a workload.
   the copies, and kernel launches come from device traces. Logical bytes are
   reported apart from measured memory traffic;
 - peak memory, and metadata per block;
-- accuracy against the dense reference, and the dynamic range that prefactors
-  reach over a long run;
+- accuracy against the dense reference;
 - a qualitative note on how much kernel code each contestant needed.
 
 ### What the face-off decides
@@ -572,9 +528,8 @@ multiplicity-free face-off.
   become a transform plus a factor per block. The one-to-one case keeps today's
   zero-copy behaviour, now for fermions and for right-end bends too.
 - **Kernels.** Worklists of dense operations with `alpha` already exist, and
-  prefactors and coefficients change only `alpha`. The exception is a kernel
-  that applies prefactors to the data first, to keep `alpha` and the raw
-  products in range. Coalescing would happen in two places:
+  prefactors and coefficients change only `alpha`. Coalescing would happen in
+  two places:
   - batched and grouped GEMM backends. Uniform batches exist since #258; grouped
     GEMM with per-entry `alpha` would be new;
   - packing. #439 shares packs in eligible host contractions, within its
@@ -639,42 +594,15 @@ multiplicity-free face-off.
   per key. In layout C a key's block is a strided slice of one `t_c`, which
   meets the open question on hazard granularity in `block_tensor.md` §11. The
   storage policy decides its granularity (Ian, 2026-12-15):
-  - **epochs per key** still order a wide `t_c` access: the access enrolls
-    one buffer on each key timeline it overlaps, as the pack task does for its
-    reads. Tasks that use several keys keep today's rules, so this is the
-    proposal for layout C;
-  - **epochs per `t_c`** give the keys of one `t_c` one queue, so a task's
-    accesses to them follow the runtime's rule for one queue
-    (`runtime_model.md`): several reads together, or one write. A write and
-    another access to that `t_c` can only be used in turn, each released
-    before the next is awaited, where per-key queues let a task use them
-    together;
-  - **assigning and copying an async block** change under either
-    granularity. Today assigning a new value rebinds the key to fresh storage
-    and a fresh queue, so readers of the old value continue independently,
-    and copying an `Async` value takes a snapshot while copying an alias
-    shares the slice. A key that stays a slice of `t_c` cannot be rebound:
-    assigning to it is a write on its timeline, so a task that holds a reader
-    of the old value and one of the new value, valid today, blocks itself.
-    - Under epochs per `t_c`, a key's handle is an alias of the sector, since
-      only aliases share a queue. Assignment then always writes through, and
-      assigning from another key of the same `t_c`, which works today, is
-      rejected.
-    - Under epochs per key, a reassigned key may instead leave `t_c` until the
-      layout coalesces it again. Its rectangle still holds the old value, so a
-      wide access submitted meanwhile coalesces the key first, or uses the
-      key's own storage and timeline. Coalescing into the old rectangle is a
-      write on its old timeline, after the old writers and readers, so it
-      blocks a task that holds an old reader, as writing through does;
-      coalescing into fresh storage does not. Coalescing also moves keys to
-      other storage, which today only an assignment does, so it changes what
-      an alias of a key block (`async::reshape_view`, `permute` or `conj` of
-      `t.async_block(k)`) reaches: a write through an alias of an unassigned
-      key may stop reaching the tensor, or an alias that the assignment cut
-      off may reach it again.
-    - Either way, the storage policy documents what assignment does, what a
-      copy of a key block is, and what an alias of a key block refers to while
-      the key is out of `t_c` and after coalescing.
+  - **epochs per key**, with a wide `t_c` access enrolling on every key it
+    overlaps, keep today's rules for tasks that use several keys. This is the
+    proposal;
+  - **epochs per `t_c`** follow the runtime's rule for one queue: several
+    reads together, or one write.
+
+  Either way, a key that stays a slice of `t_c` cannot be rebound the way
+  assigning an async block rebinds it today. The storage policy documents what
+  assignment, copies and aliases of a key block do.
 - **Devices and MPI.**
   - Prefactors are host metadata, and `alpha` is passed by host pointer.
   - The structure is replicated on every rank. Storage order and prefactors
