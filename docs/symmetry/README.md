@@ -23,7 +23,7 @@ symmetry-aware block-sparse Tensor path.
 
 ## Active Design
 
-- [The Mathematics of BlockTensor](../latex/block-tensor-mathematics.pdf) is the
+- [The Mathematics of BlockTensor](https://github.com/Uni20-dev/uni20/blob/main/docs/latex/block-tensor-mathematics.pdf) is the
   long-form reference for those conventions: spaces, maps, operations, diagram
   renderings and tensor-network objects.
 - [Spaces, Duals, and Tensor Morphisms](spaces_duals_and_morphisms.md) is the

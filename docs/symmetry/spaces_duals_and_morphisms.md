@@ -13,7 +13,7 @@ symmetry-aware tensor. It refines the categorical model in
 [BlockTensor](block_tensor.md) and
 [Axis Labels, Contraction, and Braiding](axis_labels_and_braiding.md). The
 mathematics is set out in the long-form reference,
-[The Mathematics of BlockTensor](../latex/block-tensor-mathematics.pdf).
+[The Mathematics of BlockTensor](https://github.com/Uni20-dev/uni20/blob/main/docs/latex/block-tensor-mathematics.pdf).
 
 The central decisions are:
 
