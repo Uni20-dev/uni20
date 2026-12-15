@@ -276,11 +276,12 @@ storage; the last two are not.
     per block pair. A pack into one GEMM per `c` would be new work.
 - **C, coupled-sector matrices.** Each `t_c` is one dense column-major matrix,
   and key blocks are strided views into it, as in TensorKit.
-  - Strengths: composition is one GEMM per `c`, a decomposition across the
-    cut uses `t_c` in place, and a sum or an inner product is one call per `c`
-    (with weight `d_c`, or one call in orthonormal normalization). Like today's
-    single-call paths, these need both operands to store the same keys;
-    otherwise they go per key.
+  - Strengths: composition is one GEMM per `c` when both operands store every
+    rectangle of that `t_c`. A decomposition across the cut uses `t_c` in
+    place. A sum or an inner product is one call per `c` (with weight `d_c`, or
+    one call in orthonormal normalization) when both operands store the same
+    keys, and a scale over a `t_c` with holes needs a finite factor, as for
+    today's single-call paths. Otherwise these go per key.
   - Weakness: any operation that regroups keys has to rebuild the matrices.
 - **U, uncoupled-sector stacks.** The keys of one uncoupled-sector group are one
   array with a trailing axis over the trees. This is seam 4 of
@@ -303,6 +304,8 @@ storage; the last two are not.
   data. Examples are a scale, a materialized bend, or fermion signs after a copy.
   - A prefactor is never zero (reference §10.5). A zero scale multiplies the
     data by zero and keeps the keys, so a NaN stays a NaN, as under K0.
+    (Reference §10.5 and §16.1 still say it sets the arrays to zero or drops
+    the blocks; both change to match, with §10.5's sentence on views.)
   - The prefactor has the element type, and lives on the host, also for device
     data. A complex phase, such as the braiding phase of an Abelian anyon, needs
     complex elements anyway (reference §10.5).
@@ -441,8 +444,8 @@ implementations:
     their owner, including conjugating views, and the rule chosen for kept
     writable handles;
   - async ordering of wide and per-key accesses, in both directions;
-  - unstored blocks and zero scales against non-finite entries, with today's
-    stored-pair rule as the oracle.
+  - unstored blocks against non-finite entries and factors, and zero scales,
+    with today's stored-pair rule as the oracle.
 
   The individual cases are written with the implementation.
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
