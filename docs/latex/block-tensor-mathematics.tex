@@ -1824,8 +1824,9 @@ number.  On prefactor storage it changes keys and prefactors, and it does not
 touch an array.  The following are diagonal.
 \begin{itemize}[nosep]
   \item Multiplying a tensor by a number other than zero.  Multiplying by
-        zero sets the arrays to zero, or drops the blocks, so that no
-        prefactor is zero (Section~\ref{sec:generalstorage}).
+        zero multiplies the arrays by zero and keeps the blocks, so that no
+        prefactor is zero and a NaN stays a NaN
+        (Section~\ref{sec:generalstorage}).
   \item The adjoint and the conjugate.  The conjugation of the array is
         deferred to the kernel that reads it.
   \item A change of normalization.
@@ -1983,8 +1984,11 @@ tensor, so both kinds, and further ones, can exist side by side.  A storage
 policy fixes the record that is kept for each block.  The fast paths follow
 from the policy at compile time: two tensors in orthonormal packed storage
 with equal layouts take the single-call reductions that exist today for
-packed storage on a device.  A view carries its prefactors as numbers,
-computed when the view is formed.  A contraction already accepts operands of
+packed storage on a device.  A view computes its own coefficients, the
+factors of its transform, when it is formed.  It reads its owner's prefactors
+when a kernel reads the data, and a conjugating view conjugates them with the
+data, so a view follows later writes to its owner.  A contraction already
+accepts operands of
 different storage policies, and the normalizations add one factor to
 \(\alpha\).
 
@@ -2753,8 +2757,8 @@ Section~\ref{sec:normoptions} are storages of this kind, with
 \(\lambda_k=1\), \(\sqrt{d_c}\) and \(\sqrt{d_c}\,D^{-1/4}\).  So is
 prefactor storage (Section~\ref{sec:prefactors}).  Its block is
 \(p_kA_k\), so the stored array \(A_k\) is the reference block divided by the
-prefactor, and \(\lambda_k=1/p_k\).  Multiplying a block by zero sets its
-array to zero, or drops the block, and leaves no prefactor zero, so that
+prefactor, and \(\lambda_k=1/p_k\).  Multiplying a block by zero multiplies
+its array by zero and keeps the block, and leaves no prefactor zero, so that
 \(\lambda_k\) is always finite.  Operands in different storages are combined the same way,
 each with its own \(\lambda\).  The choice of storage therefore does not
 change any formula below, and this reference leaves it open.  Option~D is not

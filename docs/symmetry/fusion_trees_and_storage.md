@@ -103,6 +103,17 @@ Ian, 2026-12-15:
   apply per key or per `t_c`.
 - **Workload weights cannot be set yet.** They are revisited when the first
   measurements exist.
+- **Views read their owner's current prefactors.** A view computes its own
+  coefficients, the factors of its transform, when it is formed. It reads its
+  owner's prefactors when a kernel reads the data, and a conjugating view
+  conjugates them with the data, so prefactor writes never invalidate views.
+  Reference §10.5 says the same.
+- **Block data is internal.** Block handles and writable block access serve
+  kernels and storage-aware code. The elements of a BlockTensor are not
+  observable quantities, only scalars are, and direct access to an element is
+  not guaranteed even today, because of device storage. The external interface
+  for BlockTensor data is still open, and it may not be independent of
+  storage. A generic read-only interface is acceptable.
 
 ## The three layers
 
@@ -304,8 +315,6 @@ storage; the last two are not.
   data. Examples are a scale, a materialized bend, or fermion signs after a copy.
   - A prefactor is never zero (reference §10.5). A zero scale multiplies the
     data by zero and keeps the keys, so a NaN stays a NaN, as under K0.
-    (Reference §10.5 and §16.1 still say it sets the arrays to zero or drops
-    the blocks; both change to match, with §10.5's sentence on views.)
   - The prefactor has the element type, and lives on the host, also for device
     data. A complex phase, such as the braiding phase of an Abelian anyon, needs
     complex elements anyway (reference §10.5).
@@ -440,9 +449,8 @@ implementations:
   - the algebra: pentagon and hexagon checks, agreement with a dense embedding,
     round trips of invertible transforms, reductions such as traces against
     dense sums, and complex phases (A4);
-  - values under writes: views and handles formed before a `scale` or copy of
-    their owner, including conjugating views, and the rule chosen for kept
-    writable handles;
+  - values under writes: views formed before a `scale` or copy of their owner,
+    including conjugating views, and the generic read-only interface;
   - async ordering of wide and per-key accesses, in both directions;
   - unstored blocks against non-finite entries and factors, and zero scales,
     with today's stored-pair rule as the oracle.
@@ -544,55 +552,20 @@ multiplicity-free face-off.
   reconciles its scales first.
 - **Async.** A prefactor is part of a tensor's value. Changing it in place is a
   write, ordered on the tensor's epochs like any other.
-- **Views and stored prefactors (proposed; Ian to confirm).** A view computes
-  its own coefficients, the factors of its transform, when it is formed. It
-  reads its owner's prefactors when a kernel reads the data, and a conjugating
-  view, such as an adjoint or `conj`, conjugates them with the data. So a view
-  formed before an in-place `scale`, or before a bit-exact copy into its owner,
-  sees the new value, as views do today (`test_block_tensor_adjoint.cpp`). A
-  prefactor write does not invalidate views; as today, only replacing or
-  structurally modifying the owner does. The alternative, invalidating views on
-  a prefactor write, would make a view's validity depend on the storage policy.
-  Reference §10.5 says that a view's prefactors are computed when it is formed;
-  it changes to match once this is decided.
-- **Block handles and stored prefactors (proposed; Ian to confirm).** The
-  reference defines a block's coefficients as `p_k A_k`, but `block()`,
-  `find_block()` and `block_by_ordinal()` return views of the stored array
-  `A_k`. With stored prefactors:
-  - a read through a handle returns the block's value: the view's coefficient
-    times the owner's current value `p_k A_k`, conjugated as a whole when the
-    view conjugates (reference §16.1, §16.7);
-  - a handle on a block whose prefactor is not one is input-only, like today's
-    scaled views (`block_tensor.md`, Read/write), because a store would have to
-    divide by the prefactor, inexactly;
-  - mutable access first normalizes the block: an explicit write that
-    multiplies `A_k` by `p_k` and sets `p_k` to one;
-  - the raw storage keeps exposing arrays and prefactors as stored, for kernels
-    that handle prefactors themselves.
-
-  Several dozen call sites under `src/uni20` use handles. Under K0 and C0
-  nothing changes for them; under K1 and C1 they read correct values, and those
-  that write go through the normalizing access.
-- **Writable handles kept across writes (for Ian to decide).** Normalizing when
-  mutable access is taken does not cover a writable handle kept across a later
-  `scale` or copy of its owner: under K1 and C1 those can change only
-  prefactors.
-  Today `h = t.block(k); scale(t, 2.0); h[0, 0] = 5.0` is valid and stores 5
-  (`block_tensor.md`), while a raw store under K1 would give 10. The options:
-  - **pin the block** while a writable handle exists, so that prefactor-only
-    operations write its data instead. That needs a handle with a lifetime;
-  - **normalize on each store** through a proxy reference, which costs a check
-    per store and does not cover raw pointers;
-  - **make writable handles short-lived under every policy:** a library
-    operation that writes the owner's data or prefactors, through the owner or
-    through a view, ends them, checked in Debug builds with a write generation.
-    Element stores through handles do not end other handles, and neither does
-    the normalizing access, which changes no value. This changes today's
-    contract, and it matches how async storage already lends write access, for
-    the length of one epoch.
-
-  The third is the recommendation, because it keeps validity independent of
-  the storage policy and needs no per-store work.
+- **Views and stored prefactors.** As decided, a view computes its own
+  coefficients when it is formed, and reads its owner's prefactors, conjugated
+  if the view conjugates, when a kernel reads the data. A view formed before an
+  in-place `scale` or a copy into its owner sees the new value, as views do
+  today (`test_block_tensor_adjoint.cpp`).
+- **Block handles.** `block()`, `find_block()` and `block_by_ordinal()` are
+  internal access to a storage policy's stored arrays and prefactors, for
+  kernels and storage-aware code, which apply the prefactors themselves. A
+  generic read-only interface returns values: the view's coefficient times the
+  owner's current value `p_k A_k`, conjugated when the view conjugates.
+- **Writable block access** is internal too. Internal code does not keep a
+  writable handle across another library write to its owner, because under K1
+  and C1 that write can change only prefactors. Each storage policy states the
+  rule, and Debug builds can check it with a write generation.
 - **Async under layout C.** Async block storage today holds one `Async` value
   per key. In layout C a key's block is a strided slice of one `t_c`, which
   meets the open question on hazard granularity in `block_tensor.md` §11. The
@@ -633,18 +606,14 @@ multiplicity-free face-off.
 
 ## Open questions
 
-Every question of the earlier drafts is answered under "Decisions so far". Three
-proposals wait for Ian, under "How this fits Uni20 today":
-- how views read stored prefactors;
-- what block handles return, and how they are written, when a block's
-  prefactor is not one;
-- how long a writable handle stays valid.
-
-Two things stay open by design:
+Every question of the earlier drafts is answered under "Decisions so far".
+Three things stay open by design:
 - the workload weights, until the first measurements exist;
 - the mechanism for choosing a result's storage when an operation's tensors
   use different storage policies. It is designed together with the operations
-  that need it, such as operator × vector.
+  that need it, such as operator × vector;
+- the external interface for BlockTensor data, and whether one exists that is
+  independent of storage.
 
 ## Related
 
