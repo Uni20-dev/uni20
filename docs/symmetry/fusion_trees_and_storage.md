@@ -458,16 +458,17 @@ implementations:
   held-back write and then sees both (under epochs per key, also one task that
   holds both writes and completes), its mirror for wide writes (a reader of each
   key held back in turn, a wide write enrolled after it that must not finish
-  before the reader is released, and a read of the key enrolled after the write
-  that sees it), a zero scale of non-finite entries, which must leave NaN under
-  every policy, views formed before an in-place scale or copy into their owner,
-  which must read the new value under every storage policy (including an adjoint
-  view of an entry 1 whose owner is then scaled by `i`, which must read `-i`), a
-  store through a kept handle followed by a contraction, and a writable handle
-  kept across a `scale` or copy of its owner, with the behaviour of the chosen
-  rule. Under the recommended rule a Debug build reports the kept handle under
-  every policy, and a fresh handle then checks both the stored element and an
-  untouched element of the same block;
+  before the reader is released, the released reader still seeing the old value,
+  and a read of the key enrolled after the write that sees the new one), a zero
+  scale of non-finite entries, which must leave NaN under every policy, views
+  formed before an in-place scale or copy into their owner, which must read the
+  new value under every storage policy (including an adjoint view of an entry 1
+  whose owner is then scaled by `i`, which must read `-i`), a store through a
+  kept handle followed by a contraction, and a writable handle kept across a
+  `scale` or copy of its owner, with the behaviour of the chosen rule. Under the
+  recommended rule a Debug build reports the kept handle under every policy, and
+  a fresh handle then checks both the stored element and an untouched element of
+  the same block;
 - one set of kernels: grouped GEMM with per-entry `alpha`, grouped packing with
   per-block scale, explicit packed operands that outlive a contraction, and
   BLAS-1 with per-block weights;
