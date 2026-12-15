@@ -33,6 +33,10 @@ namespace uni20::test
 /// test thread can hold back the stream-pool return callbacks that the test
 /// thread itself is waiting for.
 ///
+/// Work submitted while the gate is closed must already have run once in the
+/// process. CUDA can wait for the whole context, including a closed gate, the
+/// first time a kernel is launched, with lazy or eager module loading (#447).
+///
 /// The words live in pinned slabs that are never freed, and a slot is never
 /// reused, so a stream still reading a gate after its object is destroyed reads
 /// valid memory. The destructor therefore only opens the gate. A full slab is

@@ -536,6 +536,14 @@ TEST_F(CudaCopyTest, PageableHostTransfersDoNotWaitForTheLegacyDefaultStream)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
   auto const host = make_matrix();
+  auto const round_trip_once = [&] {
+    auto device = uni20::to_device(host, 0);
+    return uni20::to_host(device);
+  };
+  // Debug builds fill new device storage with a kernel, and CUDA can wait for the whole context, including the gate,
+  // the first time a kernel is launched (#447). Warm up first, so that the gated round trip tests only the transfers.
+  expect_matrix(round_trip_once());
+
   uni20::test::CudaStreamGate gate;
   {
     uni20::cuda::ScopedDevice device(0);
@@ -546,10 +554,7 @@ TEST_F(CudaCopyTest, PageableHostTransfersDoNotWaitForTheLegacyDefaultStream)
   ASSERT_TRUE(entered);
 
   // A synchronous cudaMemcpy would queue behind the gate on the legacy default stream.
-  auto round_trip = std::async(std::launch::async, [&] {
-    auto device = uni20::to_device(host, 0);
-    return uni20::to_host(device);
-  });
+  auto round_trip = std::async(std::launch::async, round_trip_once);
   bool const finished = round_trip.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
   gate.open();
   auto const result = round_trip.get();
