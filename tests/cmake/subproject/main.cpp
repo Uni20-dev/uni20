@@ -1,8 +1,6 @@
 #include <uni20/common/terminal.hpp>
 #include <uni20/core/math.hpp>
-#if UNI20_BACKEND_CUDA
 #include <uni20/tensor/tensor.hpp>
-#endif
 #if UNI20_TEST_PARENT_BLAS
 #include <uni20/backend/blas/reference/reference_blas.hpp>
 #include <uni20/backend/lapack/reference/general.hpp>
@@ -25,11 +23,9 @@ int main()
     if (x != uni20::mpreal("0.3", p) || uni20::sqrt(uni20::mpreal(4, p)) != 2) return 6;
   }
 #endif
-#if UNI20_BACKEND_CUDA
   uni20::DenseMatrix<int> host(2, 3);
   host[1, 2] = 42;
   if (host.size() != 6 || host[1, 2] != 42) return 7;
-#endif
   // Exercise an out-of-line common-library function, not just its headers.
   if (terminal::is_a_terminal(nullptr)) return 1;
 
