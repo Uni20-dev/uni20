@@ -128,6 +128,65 @@ TYPED_TEST(U1Hotrg, GramMatchesItsDefinition)
   EXPECT_TRUE(coarse_distance <= 256 * C::epsilon()) << format_scalar(coarse_distance);
 }
 
+TYPED_TEST(U1Hotrg, GramEigensolversKeepTheSvdSubspace)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const theta = hotrg::gram_y(vertex<C>(2).tensor);
+  auto projection = [&](hotrg::cut_rule const& rule, hotrg::cut_record<R>& record) {
+    auto const w = hotrg::detail::cut_isometry(theta, rule, record);
+    // A projector is independent of eigenvector signs and rotations within a kept cluster.
+    return reference::to_dense_reference(contract(w, adjoint(w)));
+  };
+  hotrg::cut_rule rule{.kind = hotrg::cut_kind::conjugate_pairs, .total = 3};
+  hotrg::cut_record<R> expected;
+  auto const reference_projector = projection(rule, expected);
+  ASSERT_EQ(expected.kept, (std::map<int, idx>{{-1, 1}, {0, 1}, {1, 1}}));
+  for (auto method : {hotrg::gram_cut::eigh, hotrg::gram_cut::selected_eigh})
+  {
+    rule.method = method;
+    hotrg::cut_record<R> actual;
+    auto const projector = projection(rule, actual);
+    EXPECT_EQ(actual.kept, expected.kept);
+    EXPECT_TRUE(relative_distance(projector, reference_projector) <= 512 * C::epsilon());
+    expect_error_at_most(actual.trace, expected.trace, 128 * C::epsilon());
+    expect_error_at_most(actual.discarded, expected.discarded, 128 * C::epsilon());
+  }
+}
+
+TEST(U1HotrgGramCut, SelectedRangeSeesTiesAndIncludesTheOmittedTailInDiscardedWeight)
+{
+  symmetry::Symmetry const sym{"N:U(1)"};
+  auto const q = symmetry::QNum::identity(sym);
+  BlockSpace const a(sym, {{q, 2}}, "a"), b(sym, {{q, 2}}, "b");
+  hotrg::site_tensor<double> theta(sym, Codomain{a, b}, Domain{a, b}, {BlockKey<4>{{0, 0, 0, 0}}});
+  auto block = theta.block_by_ordinal(0);
+  block[0, 0, 0, 0] = 9;
+  block[1, 0, 1, 0] = 5;
+  block[0, 1, 0, 1] = 5;
+  block[1, 1, 1, 1] = 2;
+  hotrg::cut_rule rule{.kind = hotrg::cut_kind::conjugate_pairs, .total = 2, .method = hotrg::gram_cut::selected_eigh};
+  hotrg::cut_record<double> paired;
+  (void)hotrg::detail::cut_isometry(theta, rule, paired);
+  EXPECT_EQ(paired.spectrum.at(0).size(), 3u);
+  EXPECT_EQ(paired.bond(), 1u);
+  EXPECT_DOUBLE_EQ(paired.trace, 21);
+  EXPECT_NEAR(paired.discarded, 12.0 / 21, 1e-14);
+
+  rule.kind = hotrg::cut_kind::global;
+  hotrg::cut_record<double> global;
+  (void)hotrg::detail::cut_isometry(theta, rule, global);
+  EXPECT_EQ(global.spectrum.at(0).size(), 2u);
+  EXPECT_EQ(global.bond(), 2u);
+  EXPECT_NEAR(global.discarded, 7.0 / 21, 1e-14);
+
+  rule.sector_counts = {{0, 3}};
+  hotrg::cut_record<double> replay;
+  (void)hotrg::detail::cut_isometry(theta, rule, replay);
+  EXPECT_EQ(replay.kept, rule.sector_counts);
+  EXPECT_NEAR(replay.discarded, 2.0 / 21, 1e-14);
+}
+
 TYPED_TEST(U1Hotrg, UntruncatedStepAndRoundKeepTheTorus)
 {
   using C = TypeParam;

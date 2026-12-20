@@ -87,6 +87,8 @@ hotrg::cut_schedule make_schedule(options const& o)
 {
   hotrg::cut_schedule schedule;
   schedule.rule.kind = o.rule == "pairs" ? hotrg::cut_kind::conjugate_pairs : hotrg::cut_kind::global;
+  if (o.gram_cut == "eigh") schedule.rule.method = hotrg::gram_cut::eigh;
+  if (o.gram_cut == "selected-eigh") schedule.rule.method = hotrg::gram_cut::selected_eigh;
   schedule.rule.total = o.bond;
   schedule.rule.max_charge = o.max_charge;
   if (!o.counts.empty()) schedule.moves = read_counts(o.counts);
@@ -308,10 +310,13 @@ template <class R, class Vertex> int locate(options const& o, outputs& out, Vert
 }
 
 // The engine phases, with the copies the engine makes and the time spent outside every phase.
-void report_profile(hotrg_profile::totals const& totals, double wall_seconds, outputs& out)
+void report_profile(hotrg_profile::totals const& totals, double wall_seconds, outputs& out, options const& o)
 {
+  auto names = hotrg_profile::phase_names;
+  auto const factor = static_cast<std::size_t>(hotrg_profile::phase::cut_factorization);
+  if (o.gram_cut != "svd") names[factor] = o.gram_cut == "eigh" ? "cut_eigh" : "cut_selected_eigh";
   std::size_t name_width = 0;
-  for (auto const name : hotrg_profile::phase_names)
+  for (auto const name : names)
     name_width = std::max(name_width, name.size());
   auto table = make_data_table(
       "Engine profile", data_column<std::string>("phase").width(uni20::display::width::fit(1, name_width)),
@@ -320,7 +325,7 @@ void report_profile(hotrg_profile::totals const& totals, double wall_seconds, ou
   double attributed = 0.0;
   for (std::size_t i = 0; i < hotrg_profile::phase_count; ++i)
   {
-    table.append(std::string(hotrg_profile::phase_names[i]), totals.exclusive_seconds[i], totals.inclusive_seconds[i],
+    table.append(std::string(names[i]), totals.exclusive_seconds[i], totals.inclusive_seconds[i],
                  static_cast<idx>(totals.calls[i]), static_cast<idx>(totals.bytes[i]));
     attributed += totals.exclusive_seconds[i];
   }
@@ -376,7 +381,7 @@ int calculate(options const& o, outputs& out)
 #if UNI20_EXAMPLE_XY_CUDA
   if (o.execution == "cuda") uni20::cuda::check(status, "synchronize XY profile", o.cuda_device.value_or(0));
 #endif
-  report_profile(totals, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), out);
+  report_profile(totals, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), out, o);
   return result;
 }
 } // namespace uni20::examples::xy_hotrg

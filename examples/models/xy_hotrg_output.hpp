@@ -24,6 +24,7 @@ struct options
     std::string temperature = "0.893";
     int rounds = 4;
     std::string rule = "pairs";
+    std::string gram_cut = "svd";
     std::optional<int> max_charge = {};
     std::string counts = {};
     std::size_t levels = 4;

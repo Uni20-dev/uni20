@@ -613,9 +613,9 @@ left leg to the dense right leg.
   (`repartition`, `adjoint`) directly. The last step stands the two products
   side by side and joins their inner legs (`contract_adjacent<2, BoundaryEnd::Left>`).
   It reads bent views and writes the Gram in its final order.
-- **Cut.** `block_svd(theta)` gives the spectrum per charge of the pair, a
-  `cut_rule` chooses the states, and `make_svd_selection` with
-  `materialize_svd` gives the isometry `W : (r1, r2) ← (k)`.
+- **Cut.** The Gram factorization gives the spectrum per charge of the
+  pair. A `cut_rule` selects the states that form the isometry
+  `W : (r1, r2) ← (k)`.
 - **Update.** Join the two sites on their vertical bond. Project the fused right
   and left bonds with the cut isometry and its transpose (the example is real).
   In output-first indices the update is
@@ -668,6 +668,16 @@ GEMM path can repack a block for each pair that uses it.
 that cost and packing each block once per contraction.
 
 ### The cut rule
+
+`--gram-cut=svd` (default) uses the left singular vectors on CPU or CUDA.
+On CPU, `--gram-cut=eigh` computes all eigenpairs of each Gram sector.
+`--gram-cut=selected-eigh` asks for at most `D` leading candidates per
+sector for the global rule. The pairs rule requests one more to detect a
+tie that crosses the cut. A replay uses the largest requested sector count
+as its cap. The spectrum table lists only computed candidates. The trace
+and discarded weight include the omitted tail using the Gram diagonal.
+The factorization phase in `--profile` is `cut_svd`, `cut_eigh` or
+`cut_selected_eigh`, respectively.
 
 | Option | States kept |
 | --- | --- |
