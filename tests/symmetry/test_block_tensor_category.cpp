@@ -1,5 +1,6 @@
 #include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
+#include <uni20/symmetry/block_tensor_eigh.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
@@ -141,6 +142,7 @@ template <class T, bool Enabled> consteval bool check_operations()
   static_assert(requires(T& x) { norm(x); } == Enabled);
   static_assert(requires(T& x) { norm_host(x); } == Enabled);
   static_assert(requires(T& x) { block_svd(x); } == Enabled);
+  static_assert(requires(T& x) { block_eigh(x); } == Enabled);
   // Vary one operand, including fixed destinations, independently of the other inputs.
   static_assert(requires(T& x, DefaultMatrix& a) { contract(a, x); } == Enabled);
   static_assert(requires(T& x, DefaultMatrix& a) { contract(x, a); } == Enabled);

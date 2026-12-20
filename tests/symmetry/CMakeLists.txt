@@ -12,6 +12,7 @@ add_test_module(symmetry
           test_block_tensor_high_order.cpp
           test_block_tensor_linear.cpp
           test_block_tensor_svd.cpp
+          test_block_tensor_eigh.cpp
           test_block_tensor_svd_precision.cpp
           test_block_tensor_contract.cpp
           test_block_tensor_adjoint.cpp

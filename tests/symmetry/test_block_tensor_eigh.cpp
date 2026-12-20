@@ -1,0 +1,191 @@
+#include <uni20/symmetry/block_tensor_eigh.hpp>
+#include <uni20/symmetry/block_tensor_permute.hpp>
+#include <uni20/symmetry/u1.hpp>
+
+#include "../numerics/scalar_precision_context.hpp"
+
+namespace
+{
+using namespace uni20;
+using namespace uni20::symmetry;
+
+template <class S> using Matrix = BlockTensor<S, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
+
+template <class C> void compare_sectors()
+{
+  using S = typename C::scalar_type;
+  using Key = typename Matrix<S>::key_type;
+  auto const p = C::precision();
+  Symmetry const sym{"N:U(1)"};
+  auto const q0 = QNum::identity(sym);
+  auto const q1 = make_qnum(sym, {{"N", 1}});
+  BlockSpace const space(sym, {{q0, 3}, {q1, 2}}, "leg");
+  Matrix<S> input(sym, Codomain{space}, Domain{space}, {Key{{0, 0}}}, p);
+  auto block = input.block(Key{{0, 0}});
+  DenseMatrix<S> dense(3, 3, p);
+  dense[0, 0] = C::scalar(-6);
+  dense[1, 1] = C::scalar(C::real(2) + C::gap(), C::real(0));
+  dense[2, 2] = C::scalar(3);
+  dense[0, 1] = C::scalar(1, 2);
+  dense[1, 0] = C::scalar(1, -2);
+  dense[1, 2] = C::scalar(1, -1);
+  dense[2, 1] = C::scalar(1, 1);
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j)
+      block[i, j] = dense[i, j];
+
+  auto const expected = linalg::eigh(dense);
+  auto const full = block_eigh(input);
+  ASSERT_EQ(full.sectors().size(), 2u);
+  ASSERT_EQ(full.spectrum().size(), 5u);
+  EXPECT_EQ(full.spectrum()[2].eigenvalue, C::real(0));
+  EXPECT_EQ(full.spectrum()[3].eigenvalue, C::real(0));
+  EXPECT_LT(full.spectrum().back().eigenvalue, C::real(0));
+  auto const selected = block_eigh(input, {.leading = 1});
+  ASSERT_EQ(selected.spectrum().size(), 2u);
+  typename C::real_type const tolerance = C::real(128) * C::epsilon();
+  for (auto const* result : {&full, &selected})
+  {
+    auto const factors = materialize_eigh(*result, select_eigh_states(result->spectrum()), {.bond_label = "kept"});
+    EXPECT_EQ(precision_of(factors.eigenvalues), p);
+    EXPECT_EQ(precision_of(factors.eigenvectors), p);
+    EXPECT_EQ(factors.eigenvectors.domain(), factors.eigenvalues.domain());
+    for (std::size_t q = 0; q < 2; ++q)
+    {
+      auto const& sector = result->sectors()[q];
+      EXPECT_EQ(sector.stored_source_keys.size(), q == 0 ? 1u : 0u);
+      auto const n = q == 0 ? 3 : 2;
+      int const count = result == &full ? n : 1;
+      bool const compact = count < n && LapackScalar<S>;
+      EXPECT_EQ(sector.used_selected_range, compact);
+      EXPECT_EQ(sector.eigenvectors.extent(1), compact ? count : n);
+      auto const vectors = factors.eigenvectors.block(Key{{q, q}});
+      auto const values = factors.eigenvalues.diagonal_values(Key{{q, q}});
+      ASSERT_EQ(values.size(), count);
+      for (int k = 0; k < count; ++k)
+      {
+        auto const lambda = q == 0 ? expected.eigenvalues[n - 1 - k] : C::real(0);
+        C::expect_precision(values[k]);
+        EXPECT_LE(math::abs(values[k] - lambda), tolerance);
+        for (int i = 0; i < n; ++i)
+        {
+          auto product = C::scalar(0);
+          if (q == 0)
+            for (int j = 0; j < n; ++j)
+              product += dense[i, j] * vectors[j, k];
+          EXPECT_LE(math::abs(product - lambda * vectors[i, k]), tolerance);
+        }
+        for (int j = 0; j < count; ++j)
+        {
+          auto inner = C::scalar(0);
+          for (int i = 0; i < n; ++i)
+            inner += uni20::conj(vectors[i, j]) * vectors[i, k];
+          EXPECT_LE(math::abs(inner - C::scalar(j == k)), tolerance);
+        }
+      }
+    }
+  }
+}
+
+TEST(BlockEigh, Single) { compare_sectors<test::ScalarPrecisionContext<float, false>>(); }
+TEST(BlockEigh, ComplexSingle) { compare_sectors<test::ScalarPrecisionContext<float, true>>(); }
+TEST(BlockEigh, Real) { compare_sectors<test::ScalarPrecisionContext<double, false>>(); }
+TEST(BlockEigh, Complex) { compare_sectors<test::ScalarPrecisionContext<double, true>>(); }
+#if UNI20_HAS_MPLAPACK_FLOAT80
+TEST(BlockEigh, Binary80) { compare_sectors<test::ScalarPrecisionContext<float80, false>>(); }
+#endif
+#if UNI20_HAS_MPLAPACK_FLOAT80_COMPLEX
+TEST(BlockEigh, ComplexBinary80) { compare_sectors<test::ScalarPrecisionContext<float80, true>>(); }
+#endif
+#if UNI20_HAS_MPLAPACK_FLOAT128
+TEST(BlockEigh, Binary128) { compare_sectors<test::ScalarPrecisionContext<float128, false>>(); }
+TEST(BlockEigh, ComplexBinary128) { compare_sectors<test::ScalarPrecisionContext<float128, true>>(); }
+#endif
+#if UNI20_HAS_MPLAPACK_MPREAL
+TEST(BlockEigh, Mpfr) { compare_sectors<test::ScalarPrecisionContext<mpreal, false, 128>>(); }
+TEST(BlockEigh, Mpc) { compare_sectors<test::ScalarPrecisionContext<mpreal, true, 128>>(); }
+#endif
+
+TEST(BlockEigh, GlobalAndArbitrarySelectionsPreserveSigns)
+{
+  Symmetry const sym{"N:U(1)"};
+  auto const q0 = QNum::identity(sym);
+  auto const q1 = make_qnum(sym, {{"N", 1}});
+  BlockSpace const space(sym, {{q0, 3}, {q1, 1}});
+  using Key = Matrix<double>::key_type;
+  Key const a{{0, 0}}, b{{1, 1}};
+  Matrix<double> input(sym, Codomain{space}, Domain{space}, {a, b});
+  input.block(a)[0, 0] = -9;
+  input.block(a)[1, 1] = 2;
+  input.block(a)[2, 2] = 6;
+  input.block(b)[0, 0] = 4;
+
+  auto const full = block_eigh(input);
+  auto top = select_eigh_states(full.spectrum(), 2);
+  ASSERT_EQ(top.state_ids().size(), 2u);
+  EXPECT_EQ(top.state_ids()[0].sector, q0);
+  EXPECT_EQ(top.state_ids()[1].sector, q1);
+  std::array requested{full.spectrum().back().id, full.spectrum().front().id};
+  auto const choice = make_eigh_selection(full.spectrum(), requested);
+  auto const factors = materialize_eigh(full, choice);
+  EXPECT_EQ(factors.eigenvectors.stored_block_count(), 1u);
+  auto values = factors.eigenvalues.diagonal_values(a);
+  ASSERT_EQ(values.size(), 2);
+  EXPECT_EQ(values[0], 6);
+  EXPECT_EQ(values[1], -9);
+  requested[0] = requested[1];
+  EXPECT_THROW((void)make_eigh_selection(full.spectrum(), requested), std::invalid_argument);
+  requested[0].index = 10;
+  EXPECT_THROW((void)make_eigh_selection(full.spectrum(), requested), std::invalid_argument);
+  auto const modulus = block_eigh(input, {.order = BlockEighOrder::Modulus, .leading = 1});
+  EXPECT_FALSE(modulus.sectors()[0].used_selected_range);
+  EXPECT_EQ(modulus.spectrum().front().eigenvalue, -9);
+  auto const largest = materialize_eigh(modulus, select_eigh_states(modulus.spectrum(), 1));
+  EXPECT_EQ(largest.eigenvalues.diagonal_values(a)[0], -9);
+  EXPECT_DOUBLE_EQ((math::abs(largest.eigenvectors.block(a)[0, 0])), 1);
+  EXPECT_THROW((void)materialize_eigh(modulus, choice), std::invalid_argument);
+  input.block(b)[0, 0] = 9;
+  auto const tied = block_eigh(input, {.order = BlockEighOrder::Modulus});
+  EXPECT_EQ(tied.spectrum()[0].eigenvalue, 9);
+  EXPECT_EQ(tied.spectrum()[1].eigenvalue, -9);
+  auto const empty = block_eigh(input, {.leading = 0});
+  EXPECT_TRUE(empty.spectrum().empty());
+  EXPECT_EQ(materialize_eigh(empty, select_eigh_states(empty.spectrum())).eigenvectors.stored_block_count(), 0u);
+}
+
+TEST(BlockEigh, RequiresEqualSpacesEvenWhenSectorDimensionsMatch)
+{
+  Symmetry const sym{"N:U(1)"};
+  auto const q = QNum::identity(sym);
+  BlockSpace const x(sym, {{q, 2}}, "x"), y(sym, {{q, 2}}, "y");
+  Matrix<double> input(sym, Codomain{x}, Domain{y}, {});
+  EXPECT_THROW((void)block_eigh(input), std::invalid_argument);
+}
+
+TEST(BlockEigh, PermutedGroupedAxesUseOneBasisForRowsAndColumns)
+{
+  Symmetry const sym{"N:U(1)"};
+  auto const q = QNum::identity(sym);
+  BlockSpace const a(sym, {{q, 2}}, "a"), b(sym, {{q, 3}}, "b");
+  using Map = BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>,
+                          PackedCompleteBlockStorage<>>;
+  Map input(sym, Codomain{a, b}, Domain{a, b});
+  auto block = input.block_by_ordinal(0);
+  for (int i = 0; i < 6; ++i)
+    block[i % 2, i / 2, i % 2, i / 2] = i + 1;
+  block[0, 2, 1, 0] = block[1, 0, 0, 2] = 1;
+  auto const view = permute<1, 0, 3, 2>(input);
+  auto const result = block_eigh(view, {.driver = linalg::EighDriver::DivideAndConquer});
+  auto const factors = materialize_eigh(result, select_eigh_states(result.spectrum()));
+  auto const w = factors.eigenvectors.block_by_ordinal(0);
+  auto const values = factors.eigenvalues.diagonal_values(BlockKey<2>{{0, 0}});
+  for (int i = 0; i < 6; ++i)
+    for (int j = 0; j < 6; ++j)
+    {
+      double sum = 0;
+      for (int k = 0; k < 6; ++k)
+        sum += w[i / 2, i % 2, k] * values[k] * w[j / 2, j % 2, k];
+      EXPECT_NEAR(sum, (block[i % 2, i / 2, j % 2, j / 2]), 1e-13);
+    }
+}
+} // namespace

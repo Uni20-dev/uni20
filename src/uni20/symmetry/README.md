@@ -57,6 +57,8 @@ type, key and dense-axis order.
   addition, AXPY, inner-product, and norm operations.
 - `block_sector_matrix.hpp` groups boundary fragments by charge and maps
   blocks into sector matrices.
+- `block_tensor_eigh.hpp` stages self-adjoint host eigensystems, selection
+  by charge and materialization of an isometry and signed diagonal.
 - `block_tensor_svd.hpp` stages per-sector SVD, global state selection and
   factor materialization. The host uses the configured SVD provider. CUDA
   supports packed sparse and complete real `float` and `double` inputs.
