@@ -1146,4 +1146,87 @@ template <detail::BosonicAbelianSvd Decomposition, detail::BlockSvdStateSelectio
   return detail::make_right_singular_vectors_adjoint(decomposition, plan);
 }
 
+namespace detail
+{
+template <class A>
+concept BlockSvdInput = BlockTensorView<A> && requires(A const& a) { block_svd(a); };
+
+inline void require_paired_svd(linalg::SvdOptions options)
+{
+  if (options.left != linalg::SvdVectorExtent::Reduced || options.right != linalg::SvdVectorExtent::Reduced)
+    throw std::invalid_argument("paired BlockTensor SVD requires reduced vectors. Use block_svd for full bases");
+}
+
+template <class Decomposition>
+auto paired_svd_diagonal(Decomposition const& decomposition, SectorSelectionPlan const& plan)
+{
+  if constexpr (ImmediateTensorView<typename Decomposition::matrix_type>)
+    return make_sector_diagonal(decomposition, plan,
+                                [](auto const& sector, std::size_t i) { return sector.host_singular_values[i]; });
+#if UNI20_BACKEND_CUSOLVER
+  else
+  {
+    using Diagonal = BlockTensor<typename Decomposition::real_type, Codomain<BlockSpace>, Domain<BlockSpace>,
+                                 sector_factor_storage_t<Decomposition>, typename Decomposition::category_type>;
+    std::vector<BlockKey<2>> keys;
+    for (std::size_t i = 0; i < plan.bond_space.size(); ++i)
+      keys.emplace_back(std::array{i, i});
+    Diagonal result(decomposition.symmetry(), Codomain{plan.bond_space}, Domain{plan.bond_space}, std::move(keys),
+                    decomposition.allocation_context());
+    // A global prefix keeps a prefix of each sector, including when a tie is split by index.
+    for (std::size_t j = 0; j < plan.bond_coordinates.size(); ++j)
+    {
+      if (!plan.bond_coordinates[j]) continue;
+      auto const i = *plan.bond_coordinates[j];
+      auto block = result.block(BlockKey<2>{{i, i}});
+      auto spec = mdspec_of(block);
+      auto diagonal = make_cuda_strided_view<1>(block, {plan.sector_indices[j].size()},
+                                                {static_cast<std::size_t>(spec.stride(0) + spec.stride(1))}, 0);
+      linalg::detail::copy_prefix(diagonal, decomposition.sectors()[j].singular_values);
+    }
+    return result;
+  }
+#endif
+}
+
+template <class Decomposition>
+auto paired_svd_factors(Decomposition const& decomposition,
+                        BlockSvdSelection<typename Decomposition::real_type> const& selection)
+{
+  auto plan = make_sector_selection_plan(decomposition, selection.state_ids(), {}, [](auto const& sector) {
+    return static_cast<std::size_t>(sector.singular_values.extent(0));
+  });
+  return linalg::SvdResult{make_left_singular_vectors(decomposition, plan), paired_svd_diagonal(decomposition, plan),
+                           make_right_singular_vectors_adjoint(decomposition, plan)};
+}
+} // namespace detail
+
+namespace linalg
+{
+/// \brief Factor the map from the tensor's domain to its codomain synchronously.
+/// \return Reduced maps U, real diagonal S and Vh on the source device, with a shared sector bond.
+template <uni20::detail::BlockSvdInput A> [[nodiscard]] auto svd(A const& input, SvdOptions options = {})
+{
+  uni20::detail::require_paired_svd(options);
+  auto decomposition = block_svd(input, options);
+  return uni20::detail::paired_svd_factors(decomposition, select_svd_states(decomposition.spectrum()));
+}
+
+/// \brief Select a common bond across all charge sectors of a map synchronously.
+/// \param policy Global rank, cutoff, discarded weight and cluster criteria.
+/// \param options Exact driver with reduced vector extents.
+/// \return U, real diagonal S, Vh and statistics for the retained bond.
+template <uni20::detail::BlockSvdInput A>
+[[nodiscard]] auto truncated_svd(A const& input, SvdTruncationPolicy<make_real_t<block_tensor_value_t<A>>> policy = {},
+                                 SvdOptions options = {})
+{
+  uni20::detail::require_paired_svd(options);
+  detail::validate_svd_truncation_policy(policy);
+  auto decomposition = block_svd(input, options);
+  auto selection = select_svd_states(decomposition.spectrum(), policy);
+  return detail::with_truncation_info(uni20::detail::paired_svd_factors(decomposition, selection),
+                                      selection.truncation());
+}
+} // namespace linalg
+
 } // namespace uni20

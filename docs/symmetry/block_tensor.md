@@ -667,8 +667,42 @@ trivial associator for every category.
 
 ## 9. Block SVD: decomposition, selection, and materialization
 
-A block SVD is a staged operation. It does not first construct complete output
-`BlockTensor` values and then truncate their sectors or packed storage:
+### Synchronous SVD of a map
+
+Include `<uni20/symmetry/block_tensor_svd.hpp>`. The tensor's codomain
+provides the rows and its domain provides the columns. Repartition or
+permute the input first to choose a different cut.
+
+```cpp
+auto [u, s, vh] = linalg::svd(a);
+auto [left, values, right, info] =
+    linalg::truncated_svd(a, {.maximum_retained_extent = 32});
+```
+
+For `a : Y ← X`, both calls return `U : Y ← B`, a real diagonal map
+`S : B ← B` and `Vh : B ← X`. The external legs keep their order, even
+when both boundaries have several legs. The new bond `B` contains one
+sector per retained charge. The truncation policy applies to all charges
+together and includes the cluster rule. The last argument of each call is
+an optional `linalg::SvdOptions`. Its driver applies to each sector.
+The shared bond requires reduced vectors. Use the staged `block_svd`
+interface below for unpaired full bases or to name the bond at
+materialization.
+
+All three factors stay on the source device. The device storage of the
+diagonal map is an implementation detail and will change. Use `auto` for
+the result. On the host (real or complex) and for real CUDA maps,
+`contract(u, contract(s, vh))` reconstructs the map. For complex CUDA
+contractions first convert the diagonal to the complex scalar type on
+the device. For each retained block, use `linalg::set_matrix` to make a
+complex identity and `linalg::scale_columns` with the real block's
+`diagonal_view<0, 1>`. The [map reconstruction test](../../tests/symmetry/test_block_svd_maps.cpp)
+shows the complete conversion. Both map calls are synchronous. The
+[asynchronous SVD calls](../tensor/operations.md) take dense matrices.
+
+### Staged sector factorization
+
+The staged interface splits the work into three steps.
 
 ```text
 factorize required logical blocks
@@ -796,7 +830,7 @@ Keeping every nonzero singular value reconstructs `A`. A partial selection
 reconstructs its contribution. Each sector has output rows and input columns,
 so the dense factors already have the orientation required by this product.
 
-The singular values are an ordinary rank-two `BlockTensor` from the selected
+The staged `materialize_svd` returns singular values as a host map from the selected
 bond space to itself, using `PackedDiagonalBlockStorage`. Each retained charge
 sector is an explicit `{sector, sector}` logical block, while its numerical
 storage contains only the dense diagonal. The full block mdspec observes exact
