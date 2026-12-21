@@ -33,6 +33,8 @@ struct options
     std::string t_ref = "0.893", t_min = "0.880", t_max = "0.906", t_step = "0.002";
     std::vector<int> rings = {1, 2, 3};
     std::size_t krylov_dimension = 8;
+    bool dense = false;
+    std::optional<int> block_threads = {};
     std::string execution = "cpu";
     std::optional<int> cuda_device = {};
     std::string precision = "fp64";

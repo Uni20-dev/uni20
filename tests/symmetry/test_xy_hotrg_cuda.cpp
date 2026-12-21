@@ -56,7 +56,7 @@ TEST_F(XyHotrgCuda, VertexAdjointGramAndUpdateStayInDeviceContext)
   compare_blocks(hotrg::apply_isometry(t, t, w), hotrg::apply_isometry(device, device, dw), resources);
 
   auto const& y = t.domain().space<0>();
-  auto const state = hotrg::detail::make_state<hotrg::ring_state2<double, CudaStorage>>(device, Domain{y, y}, 0);
+  auto const state = hotrg::detail::make_state<hotrg::ring_state2<double, typename decltype(device)::storage_policy>>(device, Domain{y, y}, 0);
   EXPECT_EQ(&state.allocation_context(), &resources);
   EXPECT_EQ(state.stored_block_count(), 3U);
 }
