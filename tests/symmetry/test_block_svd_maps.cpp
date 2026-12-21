@@ -196,6 +196,10 @@ TEST(BlockSvdMaps, GesvdxWorkspaceDependsOnScalar)
   if constexpr (sizeof(blas_int) == 4)
   {
     EXPECT_FALSE(complex_work);
+    // LP64 real GESVDX fits here. The complex RWORK bound instead
+    // routes the request for two candidates to the full solver.
+    EXPECT_EQ(uni20::detail::host_svd_candidate_count<double>(11239, 11239, 2), 2u);
+    EXPECT_EQ(uni20::detail::host_svd_candidate_count<cdouble>(11239, 11239, 2), 11239u);
     EXPECT_FALSE(try_gesvdx_workspace<float>(33000, 33000));
   }
   else
@@ -225,6 +229,8 @@ TEST(BlockSvdMaps, OmittedTailCanExceedTheScalarRange)
   EXPECT_EQ(report.front().driver, BlockSvdDriver::Gesvdx);
   auto full = block_svd(a);
   auto selection = select_svd_states(full.spectrum(), policy);
+  EXPECT_EQ(selection.truncation().original_squared_norm, numeric_limits<double>::infinity());
+  EXPECT_EQ(cut.truncation.original_squared_norm, selection.truncation().original_squared_norm);
   EXPECT_NEAR(selection.truncation().discarded_weight, 677. / 966., 1e-14);
   EXPECT_NEAR(cut.truncation.discarded_weight, selection.truncation().discarded_weight, 1e-14);
 }

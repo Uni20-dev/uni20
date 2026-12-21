@@ -12,6 +12,11 @@
 #include <uni20/linalg/backends/lapack/leading_svd.hpp>
 #include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/linalg/ops/gemm.hpp>
+#if UNI20_BACKEND_CUSOLVER
+#include <uni20/linalg/ops/lq.hpp>
+#include <uni20/linalg/ops/matrix_set.hpp>
+#include <uni20/linalg/ops/qr.hpp>
+#endif
 #include <uni20/linalg/ops/scale_columns.hpp>
 #include <uni20/linalg/ops/self_adjoint_eigh.hpp>
 #include <uni20/linalg/ops/svd.hpp>
@@ -22,8 +27,10 @@
 #include <uni20/symmetry/block_tensor_concepts.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_precision.hpp>
+#include <uni20/tensor/conjugate.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/mdspec_tensor_view.hpp>
+#include <uni20/tensor/permute.hpp>
 #include <uni20/tensor/reductions.hpp>
 #include <uni20/tensor/tensor.hpp>
 #include <uni20/tensor/transform.hpp>
@@ -1252,6 +1259,14 @@ template <class Matrix, class Result> auto omitted_svd_norm(Matrix& matrix, Resu
   return OmittedSvdNorm<R>{unit, uni20::norm_host(matrix)};
 }
 
+// Requesting the whole sector routes the solve to GESVD before the
+// selected driver can attempt an unrepresentable workspace query.
+template <class T>
+constexpr std::size_t host_svd_candidate_count(std::size_t rank, std::size_t largest, std::size_t requested)
+{
+  return requested < rank && linalg::lapack_detail::try_gesvdx_workspace<T>(rank, largest) ? requested : rank;
+}
+
 template <class T> auto host_svd_candidates(ColumnMajorTensor<T, 2>& matrix, std::size_t count)
 {
   return retain_host_svd_result(linalg::lapack_detail::leading_svd(matrix, count));
@@ -1263,9 +1278,38 @@ auto device_svd_candidates(cuda::DeviceResources& resources, CudaMatrix<T> const
 {
   using R = make_real_t<T>;
   auto [u, s, vh] = cuda_leading_svd(resources, matrix, count);
+
+  // Positive and negative eigenvectors can mix. The split factors then lose
+  // orthogonality even though U S Vh is accurate. Write U = Qu R and
+  // Vh = L Qh, then factor the small core R S L to preserve the product.
+  auto const k = s.extent(0);
+  CudaMatrix<T> qu(uninitialized, resources, u.extent(0), k);
+  CudaMatrix<T> qh(uninitialized, resources, k, vh.extent(1));
+  CudaMatrix<T> r(uninitialized, resources, k, k);
+  CudaMatrix<T> l(uninitialized, resources, k, k);
+  CudaMatrix<T> core(uninitialized, resources, k, k);
+  linalg::qr_factorization(linalg::CusolverBackend{}, qu, r, u);
+  linalg::lq_factorization(linalg::CusolverBackend{}, l, qh, vh);
+  linalg::scale_columns(r, s);
+  linalg::gemm(core, T{1}, r, l, T{});
+  linalg::singular_value_decomposition(linalg::CusolverBackend{}, s, r, l, core);
+  linalg::gemm(u, T{1}, qu, r, T{});
+  linalg::gemm(vh, T{1}, l, qh, T{});
+
+  // One Newton step toward the polar factors reduces the rounding error
+  // from the two rotations. Reuse the triangular and basis workspaces.
+  auto ut = permute<1, 0>(u);
+  auto vt = permute<1, 0>(vh);
+  linalg::set_matrix(r, T{1}, T{});
+  linalg::set_matrix(l, T{1}, T{});
+  linalg::gemm(r, T{-0.5}, uni20::conj(ut), u, T{1.5});
+  linalg::gemm(l, T{-0.5}, vh, uni20::conj(vt), T{1.5});
+  linalg::gemm(qu, T{1}, u, r, T{});
+  linalg::gemm(qh, T{1}, l, vh, T{});
+
   auto host = to_host(s);
-  return BlockSvdFactorizationResult<decltype(u), decltype(s), decltype(vh)>{
-      std::move(u), std::move(s), std::vector<R>(host.data(), host.data() + count), std::move(vh)};
+  return BlockSvdFactorizationResult<decltype(qu), decltype(s), decltype(qh)>{
+      std::move(qu), std::move(s), std::vector<R>(host.data(), host.data() + count), std::move(qh)};
 }
 #endif
 
@@ -1331,9 +1375,7 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
     auto factor = [&] {
       auto const largest = std::max(domain.flattened_extent, codomain.flattened_extent);
       if constexpr (ImmediateBlockTensorView<A>)
-      {
-        if (!linalg::lapack_detail::try_gesvdx_workspace<block_tensor_value_t<A>>(rank, largest)) count = rank;
-      }
+        count = host_svd_candidate_count<block_tensor_value_t<A>>(rank, largest, count);
       else if (largest > 3 * rank)
         count = rank;
       if (count < rank)

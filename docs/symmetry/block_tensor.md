@@ -745,6 +745,18 @@ its range up to its full rank. Repeat until the boundary is resolved.
   use the full spectra. These choices depend on input and policy, with
   no runtime timing heuristic.
 
+The CUDA `SelectedEigh` entry includes an orthogonality correction on the
+source device. For a graded spectrum, splitting a dilation eigenvector
+can leave overlaps between different columns of `U` and between different
+rows of `Vh`. Normalizing each vector separately leaves these overlaps.
+For `k` candidates, reduced QR and LQ give `U = Qu R` and `Vh = L Qh`.
+The solver takes the SVD of the `k × k` core `R S L` and rotates the
+two bases by its singular vectors. This preserves the candidate product.
+One Newton step toward each polar factor then reduces rounding error
+from the rotations. For columns this step is `U (3I − U† U) / 2`, and
+for rows it is `(3I − Vh Vh†) Vh / 2`. The null-space test and global
+selection use the corrected singular values. No factor leaves the device.
+
 For a partial spectrum, the solver measures the Frobenius norm of
 `A − U S Vh` for the computed candidates in that sector. The factor copy
 and matrix product divide both terms by the square root of the leading
