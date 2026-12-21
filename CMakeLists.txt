@@ -495,6 +495,8 @@ if(NOT UNI20_DOCS_WEB)
 
   # Set IPO defaults after fetched dependencies, before Uni20's own targets.
   include(Uni20IPO)
+  # Work around a compiler defect, also only for Uni20's own targets.
+  include(Uni20GccCollector)
 
   # Create an interface library for common dependencies
   add_library(uni20_deps INTERFACE)
