@@ -167,7 +167,7 @@ int main(int argc, char** argv)
       for (auto const& spec : output.exports)
         check_destination(spec.substr(spec.find(':') + 1));
     }
-    uni20::async::TbbScheduler scheduler{o.block_threads.value_or(oneapi::tbb::task_arena::automatic)};
+    uni20::async::TbbScheduler scheduler{o.block_threads.value_or(int{oneapi::tbb::task_arena::automatic})};
     uni20::async::ScopedScheduler use_scheduler(&scheduler);
     uni20::run_context run(program, {.invocation = {argv, argv + argc}});
     auto& metadata = run.metadata();
