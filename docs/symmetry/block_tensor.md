@@ -723,8 +723,9 @@ performs this grouping and writes selected vectors back into blocks in
 the same order. Missing sparse rectangles remain zero in the sector
 matrix, including when the whole sector has no stored blocks.
 
-With cuSOLVER, packed sparse and complete CUDA tensors of real fp32 or
-fp64 values can have several dense axes per boundary. A strided CUDA
+With cuSOLVER, packed sparse and complete CUDA tensors of real or complex
+fp32 or fp64 values can have several dense axes per boundary. Singular
+values use the corresponding real type on both host and device. A strided CUDA
 matrix with one dense axis on each boundary already has matrix shape.
 The solver operates on device sector matrices. Global selection reads a
 compact copy of the singular values on the host. The factors remain on
