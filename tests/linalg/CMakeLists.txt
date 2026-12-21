@@ -142,15 +142,6 @@ if(TARGET uni20_backend_cuda)
       test_cuda_scalar_transform.cpp
     LIBS uni20_linalg uni20_async uni20_backend_cuda uni20_symmetry uni20_tbb
   )
-  # GCC older than 14.3 writes a corrupt object for these three files when its
-  # garbage collector runs at the wrong moment. Any file that includes
-  # cuda_transform_test.hpp belongs in this list. See
-  # https://github.com/Uni20-dev/uni20/issues/469.
-  uni20_disable_gcc_collector(
-    test_cuda_broadcast_transform.cpp
-    test_cuda_transform.cpp
-    test_cuda_scalar_transform.cpp
-  )
   target_sources(uni20_linalg_cuda_tests PRIVATE test_cuda_descriptor_compile.cu)
   set_target_properties(uni20_linalg_cuda_tests PROPERTIES
     CUDA_STANDARD 20

@@ -653,12 +653,18 @@ the assertion syntax and supported scalar types.
 
 `cmake/Uni20TestHelpers.cmake` defines `add_test_module(...)`, creates per-module test executables, and accumulates sources/libs for the optional combined executable.
 
-## GCC internal errors in the CUDA transform tests
+## GCC internal errors when compiling Uni20 sources
 
 GCC's garbage collector frees memory that the compiler still uses while it
-compiles the CUDA transform tests. GCC 13.3, 13.4 and 14.2 have the defect.
-GCC 14.3, 15.2 and 16 did not show it. Ubuntu 24.04 ships 13.3 and 14.2. The
-failure takes one of two forms:
+compiles some Uni20 sources.
+
+| GCC | Status |
+| --- | --- |
+| 13.3, 13.4, 14.2 | Have the defect. Ubuntu 24.04 ships 13.3 and 14.2. |
+| 14.3, 15.2, 16 | Good: no failure under sixty collection schedules each. 14.3 is the oldest known good release. |
+| 15.1, any 13.5 | Unknown. 15.1 was released before 14.3. |
+
+The failure takes one of two forms:
 
 - an internal compiler error while compiling, reported "during IPA pass: modref",
   as a segmentation fault or as `tree code ... is not supported in LTO streams`;
@@ -668,30 +674,32 @@ failure takes one of two forms:
 
 Whether a build fails depends on when the collector runs, and so on details as
 remote as the length of the build path. A tree that builds in one directory can
-fail in another. No optimization option removes the failure, and splitting a
-test file only moves it.
+fail in another. The failure also moves from file to file with the build
+configuration: it has appeared in `tests/linalg/test_cuda_transform.cpp`, in two
+files split from it, and in `tests/linalg/test_cuda_reference_ops.cpp`. No
+optimization option removes it, and splitting a file only moves it.
 
-The build therefore switches the collector off for the affected sources when
-the compiler is a GCC older than 14.3. `tests/linalg/CMakeLists.txt` lists them
-in `uni20_disable_gcc_collector(...)`, which adds
-`--param=ggc-min-heapsize=67108864`. The parameter does not affect code
-generation. The compiler uses about a third more memory for the largest of these
-files. The version bound makes the remedy lapse on its own:
-`cmake/Uni20GccCollector.cmake` can be removed when Uni20 no longer supports a
-GCC older than 14.3.
+`cmake/Uni20GccCollector.cmake` therefore switches the collector off for all of
+Uni20's own C++ sources when the compiler is a GCC that is not known to be good:
+older than 14.3, or 15.1. It adds `--param=ggc-min-heapsize=67108864`. The
+parameter does not affect code generation. The compiler uses more memory for
+large sources: about a third more for `tests/linalg/test_cuda_transform.cpp`.
+CUDA sources go through `nvcc` and are not covered; the defect has not been seen
+there. The version condition makes the remedy lapse on its own. Narrow it when an unknown version is shown to
+be good, and remove the module when Uni20 no longer supports an affected GCC.
 
-If the failure appears in another file, check the object first. This reads
-every function body back and reports the same error in about a second:
+Code outside Uni20's build is not covered. A program that includes Uni20 headers
+and shows one of these errors with an affected GCC needs the same parameter.
+
+To check an object, read every function body back. A corrupt object reports the
+link-time error in about a second:
 
 ```bash
 lto-dump-13 -gimple-stats path/to/file.cpp.o
 ```
 
-Use the `lto-dump` of the compiler that built the object.
-
-Then add the file to that list. Any test that includes
-`tests/linalg/cuda_transform_test.hpp` belongs in it. The measurements are in
-[issue 469](https://github.com/Uni20-dev/uni20/issues/469).
+Use the `lto-dump` of the compiler that built the object. The measurements are
+in [issue 469](https://github.com/Uni20-dev/uni20/issues/469).
 
 ## Linux crash handler slowdown (Apport)
 
