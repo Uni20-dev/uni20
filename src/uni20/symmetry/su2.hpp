@@ -82,7 +82,7 @@ template <> struct FactorSymbols<symmetry::SU2> : SymmetryFactorBase
     auto exact_twist_code(Code) const -> Symbol override { return Symbol(1); }
     auto exact_qdim_code(Code a) const -> Symbol override
     {
-      auto const dim = exact_rational(a + 1);
+      auto const dim = mpreal(a + 1);
       return Symbol::root(1, dim * dim);
     }
 };

@@ -6,7 +6,7 @@
 
 #include <uni20/core/runtime_precision.hpp>
 #if UNI20_HAS_MPREAL
-#include <uni20/core/exact_rational.hpp>
+#include <uni20/core/mpreal.hpp>
 #endif
 
 namespace uni20::detail
@@ -30,10 +30,10 @@ class ExactSymbol {
     int sign() const { return sign_; }
 
 #if UNI20_HAS_MPREAL
-    /// \brief Construct sign times the square root of a nonnegative rational.
-    static auto root(int sign, exact_rational square) -> ExactSymbol;
+    /// \brief Construct sign times the square root of a nonnegative exact value.
+    static auto root(int sign, mpreal square) -> ExactSymbol;
     /// \brief Squared magnitude in lowest terms.
-    auto square() const -> exact_rational const& { return square_; }
+    auto square() const -> mpreal const& { return square_; }
 #endif
 
     bool operator==(ExactSymbol const&) const = default;
@@ -45,7 +45,7 @@ class ExactSymbol {
   private:
     int sign_;
 #if UNI20_HAS_MPREAL
-    exact_rational square_;
+    mpreal square_;
 #endif
 };
 } // namespace uni20::detail

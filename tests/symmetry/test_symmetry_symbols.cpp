@@ -148,10 +148,7 @@ TEST(SymmetrySymbols, SpinRequiresMpfr)
 #else
 auto spin(int twice) -> SU2 { return SU2{from_twice(twice)}; }
 
-auto root(int sign, int n, int d) -> ExactSymbol
-{
-  return ExactSymbol::root(sign, exact_rational(n) / exact_rational(d));
-}
+auto root(int sign, int n, int d) -> ExactSymbol { return ExactSymbol::root(sign, mpreal(n) / mpreal(d)); }
 
 TEST(SymmetrySymbols, SpinLabelsAndFusion)
 {
@@ -249,9 +246,11 @@ TEST(SymmetrySymbols, WorkedMatrixClosedFormsAndAdmissibleZero)
   QNum const j64(s, 128), j64half(s, 129);
   EXPECT_EQ(su2.exact_F_code(128, 128, 128, 128, 0, 0), root(1, 1, 129 * 129));
   // Independent reference: 129 * sympy.physics.wigner.wigner_6j(*[64]*6).
-  auto const reference = exact_rational("90367640378561868014524991762418904153140494951487/"
-                                        "2191321612980924928215855874862683079927760637855150");
+  auto const reference = mpreal("90367640378561868014524991762418904153140494951487/"
+                                "2191321612980924928215855874862683079927760637855150",
+                                Precision::exact());
   auto const large = su2.exact_F_code(128, 128, 128, 128, 128, 128);
+  EXPECT_TRUE(large.square().is_exact());
   EXPECT_EQ(large.sign(), 1);
   EXPECT_EQ(large.square(), reference * reference);
   EXPECT_EQ(su2.exact_F_code(129, 129, 129, 129, 0, 0), root(-1, 1, 130 * 130));
@@ -377,7 +376,7 @@ auto oracle(ExactSymbol const& symbol, Precision p) -> mpreal
   auto const work = Precision::bits(2 * p.bit_count() + 64);
   auto bound = [&](mpfr_rnd_t direction) {
     detail::mpfr_value v(work);
-    mpfr_set_q(v.value, symbol.square().native_handle(), direction);
+    mpfr_set_q(v.value, symbol.square().exact_value().native_handle(), direction);
     mpfr_sqrt(v.value, v.value, direction);
     return mpreal(v.value, p);
   };
@@ -429,15 +428,16 @@ TEST(SymmetrySymbols, Mpfr)
 
 TEST(SymmetrySymbols, RoundOnlyOnce)
 {
-  auto const tiny = uni20::pown(mpreal(2), -300).exact_value();
+  auto const tiny = uni20::pown(mpreal(2), -300);
   auto const gap = uni20::numeric_limits<float>::denorm_min();
   EXPECT_EQ(ExactSymbol::root(1, tiny).at<float>(), 0.0f);
-  EXPECT_EQ(ExactSymbol::root(1, tiny * exact_rational("1.000000001")).at<float>(), gap);
-  EXPECT_EQ(ExactSymbol::root(-1, tiny * exact_rational(9)).at<float>(), -2 * gap);
-  EXPECT_EQ(ExactSymbol::root(1, tiny * exact_rational("8.999999999")).at<float>(), gap);
-  EXPECT_EQ(ExactSymbol::root(1, tiny * exact_rational("25.000000001")).at<float>(), 3 * gap);
-  auto const square = exact_rational("1.000000119209293103495");
-  EXPECT_THROW(ExactSymbol::root(1, exact_rational(-1)), std::invalid_argument);
+  EXPECT_EQ(ExactSymbol::root(1, tiny * mpreal("1.000000001", Precision::exact())).at<float>(), gap);
+  EXPECT_EQ(ExactSymbol::root(-1, tiny * mpreal(9)).at<float>(), -2 * gap);
+  EXPECT_EQ(ExactSymbol::root(1, tiny * mpreal("8.999999999", Precision::exact())).at<float>(), gap);
+  EXPECT_EQ(ExactSymbol::root(1, tiny * mpreal("25.000000001", Precision::exact())).at<float>(), 3 * gap);
+  auto const square = mpreal("1.000000119209293103495", Precision::exact());
+  EXPECT_THROW(ExactSymbol::root(1, mpreal(-1)), std::invalid_argument);
+  EXPECT_THROW(ExactSymbol::root(1, mpreal(1, Precision::bits(128))), std::invalid_argument);
   auto const q = root(1, 25, 3);
 
   EXPECT_EQ(q.at<double>(), 2.8867513459481287);

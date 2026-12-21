@@ -306,10 +306,11 @@ time with `-DUNI20_ENABLE_MPREAL=ON`. A build without that support rejects
 Every sector is self-dual, with degree and dimension $2j+1$. Fusion gives
 each spin from $|a-b|$ through $a+b$ in unit steps, with multiplicity one.
 Use `su2_component(q, "S")` to read the value. The packed label limits apply.
-There is no separate spin cutoff for the Racah sum. Its factorials and integer
-sum use GMP, so time and memory increase with spin. `degree(q)` throws on
-overflow of its `int` result. Use `sym.symbols<T>().dimension(q)` to obtain a
-real result at a chosen native precision.
+The Racah sum and its factorials use exact `mpreal` arithmetic. Factorial
+orders must fit `int64_t`. There is no separate spin cutoff, though time
+and memory increase with spin. `degree(q)` throws on overflow of its `int`
+result. Use `sym.symbols<T>().dimension(q)` to obtain a real result at a
+chosen native precision.
 
 ```cpp
 Symmetry s{"S:SU(2)"};
