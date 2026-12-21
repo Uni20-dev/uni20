@@ -206,6 +206,15 @@ TEST(SymmetrySymbols, SpinLabelsAndFusion)
     }
 }
 
+TEST(SymmetrySymbols, RejectsWrappedTriangleSum)
+{
+  Symmetry const s{"S:SU(2)"};
+  constexpr auto n = detail::qnum_inline_code_max - 1;
+  QNum const j(s, n), k(s, n / 2);
+  // Only (a, b, e) wraps. Its sum is even, so parity alone cannot reject it.
+  EXPECT_THROW(s.symbols<double>().F(j, j, k, k, j, k), std::invalid_argument);
+}
+
 TEST(SymmetrySymbols, WorkedMatrixClosedFormsAndAdmissibleZero)
 {
   Symmetry const s{"S:SU(2)"};

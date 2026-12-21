@@ -8,17 +8,17 @@
 namespace uni20::detail
 {
 // DLMF 34.4.2 with the phase and dimension factors of the Uni20 associator.
-// Codes are twice spins. A wide sum accommodates four 63-bit codes.
+// Codes are twice spins.
 auto FactorSymbols<symmetry::SU2>::exact_F_code(Code a, Code b, Code c, Code d, Code e, Code f) const -> Symbol
 {
   auto triangle = [](Code x, Code y, Code z) -> Code {
-    auto const sum = __uint128_t(x) + y + z;
+    Code const sum = x + y + z;
+    // If three 63-bit codes wrap, sum / 2 is below 2^62 and the largest code is above 2^62.
     if (sum % 2 || sum / 2 < std::max({x, y, z})) throw std::invalid_argument("inadmissible SU(2) triangle");
-    return Code(sum / 2);
+    return sum / 2;
   };
   std::array const lower{triangle(a, b, e), triangle(a, d, f), triangle(c, b, f), triangle(c, d, e)};
-  std::array const upper{Code((__uint128_t(a) + b + c + d) / 2), Code((__uint128_t(b) + e + d + f) / 2),
-                         Code((__uint128_t(e) + a + f + c) / 2)};
+  std::array const upper{lower[0] + lower[3] - e, lower[0] + lower[1] - a, lower[0] + lower[2] - b};
 
   auto fac = [](Code n) { return uni20::factorial(n, Precision::exact()); };
   mpreal sum{0};
