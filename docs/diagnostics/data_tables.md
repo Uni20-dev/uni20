@@ -493,8 +493,17 @@ the owner must check close errors. The terminal adapter uses
 with a display width, such as `display::width::fixed(30)` or
 `display::width::fit(24)`. `display::width::fit(1, n)` asks a column to start
 at `n` cells, for a table whose widest value is known before it is written. On
-a terminal the column starts narrower if the width does not allow `n`. Without a
-width, a real column uses the fit minimum of
+a terminal the column starts narrower if the width does not allow `n`.
+
+For decimal alignment, that natural width also seeds the
+[decimal anchor](display_layer.md#streaming-tables). For example,
+`data_column<int>("calls").width(display::width::fit(10, 3))` aligns the
+last digits of `4` and `263` from the first row. Use
+`data_column<double>("energy").fixed(2).decimal_anchor(4)` to reserve four
+cells before the point, including the sign. This explicit setting overrides
+the natural width's anchor. Both settings affect only terminal layout.
+
+Without a width, a real column uses the fit minimum of
 the display format that matches its numeric format (`display::format::general`,
 `scientific` or `fixed` with the same digit count), with room for the type's
 widest exponent: two digits for `float`, three for `double`, four for

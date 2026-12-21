@@ -126,6 +126,14 @@ void emit_preformatted(presentation::styled_text text, stream destination, bool 
   return cell_format.minimum_width != 0 ? cell_format.minimum_width : 10;
 }
 
+void resolve_automatic_format(column_format& cell_format, table_alignment alignment)
+{
+  if (cell_format.kind != column_value_kind::automatic || alignment != table_alignment::decimal) return;
+  auto const anchor = cell_format.decimal_anchor;
+  cell_format = format::number();
+  cell_format.decimal_anchor = anchor;
+}
+
 [[nodiscard]] column_width default_column_width(column_format const& cell_format)
 {
   if (cell_format.kind == column_value_kind::number) return width::fit(default_numeric_width(cell_format));
@@ -421,10 +429,7 @@ streaming_table& streaming_table::column(std::string heading, column_width width
                                          column_format cell_format)
 {
   this->ensure_can_change_schema();
-  if (cell_format.kind == column_value_kind::automatic && alignment == table_alignment::decimal)
-  {
-    cell_format = format::number();
-  }
+  resolve_automatic_format(cell_format, alignment);
   columns_.push_back(column_spec{
       .heading = std::move(heading), .width = width_spec, .alignment = alignment, .format = std::move(cell_format)});
   return *this;
@@ -432,15 +437,13 @@ streaming_table& streaming_table::column(std::string heading, column_width width
 
 streaming_table& streaming_table::column(std::string heading, table_alignment alignment)
 {
-  auto cell_format = alignment == table_alignment::decimal ? format::number() : column_format{};
-  return this->column(std::move(heading), default_column_width(cell_format), alignment, std::move(cell_format));
+  return this->column(std::move(heading), alignment, {});
 }
 
 streaming_table& streaming_table::column(std::string heading, column_format cell_format)
 {
   auto const alignment = default_column_alignment(cell_format);
-  auto const width_spec = default_column_width(cell_format);
-  return this->column(std::move(heading), width_spec, alignment, std::move(cell_format));
+  return this->column(std::move(heading), alignment, std::move(cell_format));
 }
 
 streaming_table& streaming_table::column(std::string heading, column_width width_spec, column_format cell_format)
@@ -451,10 +454,7 @@ streaming_table& streaming_table::column(std::string heading, column_width width
 
 streaming_table& streaming_table::column(std::string heading, table_alignment alignment, column_format cell_format)
 {
-  if (cell_format.kind == column_value_kind::automatic && alignment == table_alignment::decimal)
-  {
-    cell_format = format::number();
-  }
+  resolve_automatic_format(cell_format, alignment);
   auto const width_spec = default_column_width(cell_format);
   return this->column(std::move(heading), width_spec, alignment, std::move(cell_format));
 }
@@ -543,6 +543,7 @@ void streaming_table::resolve_widths()
   for (std::size_t i = 0; i != columns_.size(); ++i)
   {
     auto const& column = columns_[i];
+    decimal_positions_[i] = column.format.decimal_anchor;
     switch (column.width.mode)
     {
       case column_width_mode::fixed:
@@ -809,11 +810,16 @@ void streaming_table::emit_rows(std::vector<formatted_cell> const& cells, std::s
     if (!cells[i].decimal_candidate) continue;
     auto const position = decimal_position(cells[i].text, policy_);
     if (!position.has_value()) continue;
-    if (!decimal_positions_[i].has_value() || *decimal_positions_[i] < *position)
+    auto& anchor = decimal_positions_[i];
+    auto const& width = columns_[i].width;
+    if (!anchor && width.mode == column_width_mode::fit && width.natural != 0)
     {
-      decimal_positions_[i] = position;
+      // The natural width covers the whole token. Reserve its unused cells before the first finite value.
+      auto const used = presentation::display_width(cells[i].text, policy_);
+      if (width.natural > used) anchor = *position + (width.natural - used);
     }
-    row_decimal_positions[i] = decimal_positions_[i];
+    anchor = std::max(anchor.value_or(0), *position);
+    row_decimal_positions[i] = anchor;
   }
 
   std::vector<std::vector<wrapped_cell_line>> wrapped_cells;

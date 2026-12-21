@@ -64,7 +64,9 @@ namespace width
 ///          column starts at that width. With a budget, the fit columns with a natural width
 ///          share the slack before shared columns do: a column that needs no more than an equal
 ///          share starts at its natural width, and those that need more divide the rest equally
-///          and wrap their long values.
+///          and wrap their long values. For decimal alignment the first finite value also
+///          seeds the anchor from the natural width less the cells from the point onward,
+///          unless the column format supplies an explicit anchor.
 [[nodiscard]] column_width fit(std::size_t minimum = 1, std::size_t natural = 0);
 } // namespace width
 
@@ -85,6 +87,9 @@ struct column_format
     terminal::TerminalStyle exception_style = {};
     /// \brief Preferred fit-column minimum width for numeric columns. Zero selects the default for the format.
     std::size_t minimum_width = 0;
+    /// \brief Initial cells before the decimal point, including the sign. Overrides the natural width's seed.
+    /// \details Wider integer parts can still advance the anchor. Padding is limited to the column's free space.
+    std::optional<std::size_t> decimal_anchor = std::nullopt;
 };
 
 namespace format
