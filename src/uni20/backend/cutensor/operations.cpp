@@ -2,11 +2,13 @@
 #include <uni20/common/display.hpp>
 #include <uni20/common/trace.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <charconv>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <list>
 #include <mutex>
 #include <new>
@@ -88,14 +90,15 @@ namespace
 using detail::OperationKind;
 using detail::PlanKey;
 
-void warn_recreation(std::size_t capacity) noexcept
+void warn_churn(std::size_t capacity, std::size_t window) noexcept
 {
   if (detail::plan_eviction_warned.exchange(true, std::memory_order_relaxed)) return;
   try
   {
-    display::warning("uni20: the cuTENSOR plan cache (capacity {}) recreated a recently evicted plan. "
+    display::warning("uni20: the cuTENSOR plan cache (capacity {}) recreated recently evicted plans "
+                     "for more than half of its last {} requests. "
                      "Increase UNI20_CUTENSOR_PLAN_CACHE_SIZE if host memory permits. This warning is shown once.",
-                     capacity);
+                     capacity, window);
   }
   catch (...)
   {} // A diagnostic sink must not prevent submission.
@@ -129,6 +132,28 @@ class PlanCache {
     // many unique layouts should not produce a warning. Neither should a
     // second simultaneous submission while a matching instance is busy.
     std::unordered_set<PlanKey, detail::PlanHash> recent_, previous_;
+
+    // Count completed requests under the lookup lock. Only recreations
+    // can cross the threshold, so hits need only advance the sequence.
+    std::size_t const window_ = std::max<std::size_t>(8, capacity_);
+    std::uint64_t requests_ = 0;
+    std::deque<std::uint64_t> recreations_;
+
+    bool churning() noexcept
+    {
+      try
+      {
+        recreations_.push_back(requests_);
+      }
+      catch (std::bad_alloc const&)
+      {
+        return false;
+      }
+      if (recreations_.size() <= window_ / 2) return false;
+      auto const oldest = recreations_.front();
+      recreations_.pop_front();
+      return requests_ - oldest < window_;
+    }
 
     void remember(PlanKey key)
     {
@@ -198,6 +223,7 @@ class PlanCache {
           auto entry = first->second;
           if (!entry->lease->available()) continue;
           lru_.splice(lru_.begin(), lru_, entry);
+          ++requests_;
           ++hits;
           return entry->borrow();
         }
@@ -218,10 +244,12 @@ class PlanCache {
       pending.front().key = &it->first;
       lru_.splice(lru_.begin(), pending);
       if (lru_.size() > capacity_) this->evict();
+      ++requests_;
+      bool const warn = recreated && this->churning();
       auto result = lru_.front().borrow();
       lock.unlock();
       // A user-installed display sink can itself call the backend.
-      if (recreated) warn_recreation(capacity_);
+      if (warn) warn_churn(capacity_, window_);
       return result;
     }
 };

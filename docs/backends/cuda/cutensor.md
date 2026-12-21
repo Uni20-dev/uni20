@@ -102,7 +102,8 @@ Each `cuda::DeviceResources` creates one cuTENSOR handle on first use. All
 submitting threads using those resources share the handle and a Uni20 LRU
 cache of prepared plans. Set `UNI20_CUTENSOR_PLAN_CACHE_SIZE` before first
 use to a nonnegative decimal number of plan instances per handle. The default
-is 32,768. Zero disables Uni20 reuse. NVIDIA's
+is 32,768 and may be revisited as workloads and provider costs change.
+Zero disables Uni20 reuse. NVIDIA's
 [native plan cache](https://docs.nvidia.com/cuda/cutensor/latest/plan_cache.html)
 keeps its default capacity of 64 in either case.
 
@@ -146,12 +147,19 @@ capacity until a subsequent lookup observes it is idle or the resources shut
 down. Shutdown drains the streams, destroys the plans, then destroys the
 handle.
 
-The first time a handle creates a plan again after a recent eviction, Uni20
-warns once per process and names the capacity setting. To distinguish a
-repeated layout from a one-time sweep, each cache tracks two generations
-of evicted keys, each limited to the plan capacity. These keys retain no
-native plans. A request for an additional instance while a matching plan
-is busy does not trigger the warning.
+Uni20 warns once per process when more than half of a handle's last
+`max(capacity, 8)` successful requests recreated recently evicted plans.
+This counts a hit or a successful creation as one request. The minimum
+window keeps one isolated recreation from triggering the warning in a
+small cache. In a D=32 XY solve a change of charge sector needed up to
+15,673 creations in one application at capacity 32,768. Repeated sweeps
+at capacity 16,384 recreated over 60% of requests in the larger sectors.
+The threshold separates those cases.
+
+Each cache remembers two generations of evicted keys, each limited to the
+plan capacity. These keys retain no native plans. A one-time sweep and a
+request for an additional instance while a matching plan is busy do not
+count as recreations.
 
 Uni20 disables JIT and does not request incremental autotuning. A cache hit
 alone is no evidence of timing-dependent selection, and plan reuse gives no

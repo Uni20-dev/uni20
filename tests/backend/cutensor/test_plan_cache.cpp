@@ -124,24 +124,66 @@ TEST_F(CutensorPlanCache, ReusesOnlyIdleInstancesAndEvictsLeastRecentlyUsed)
   EXPECT_EQ(cutensor::plan_cache_statistics().misses - now.misses, 1u);
 }
 
-TEST_F(CutensorPlanCache, WarnsOnceOnlyWhenAnEvictedPlanIsRecreated)
+class ChurnWarnings {
+  public:
+    ChurnWarnings()
+        : sink_([this](display::event const& event) {
+            if (auto const* text = std::get_if<presentation::styled_text>(&event.content))
+              messages.push_back(presentation::render_plain(*text));
+          })
+    {
+      cutensor::detail::plan_eviction_warned = false;
+    }
+
+    std::vector<std::string> messages;
+
+  private:
+    display::scoped_sink sink_;
+};
+
+TEST_F(CutensorPlanCache, OneTimeSweepDoesNotWarn)
 {
   this->capacity("1");
   uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 1});
-  cutensor::detail::plan_eviction_warned = false;
-  std::vector<std::string> warnings;
-  display::scoped_sink capture([&](display::event const& event) {
-    if (auto const* text = std::get_if<presentation::styled_text>(&event.content))
-      warnings.push_back(presentation::render_plain(*text));
-  });
-  ASSERT_TRUE(prepare(resources, 256).plan);
+  ChurnWarnings warnings;
+  for (auto alignment : {256, 128, 64, 32, 16, 8})
+    ASSERT_TRUE(prepare(resources, alignment).plan);
+  EXPECT_TRUE(warnings.messages.empty());
+}
+
+TEST_F(CutensorPlanCache, OccasionalRecreationBetweenHotLayoutsDoesNotWarn)
+{
+  this->capacity("2");
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 1});
+  ChurnWarnings warnings;
+  auto before = cutensor::plan_cache_statistics();
+  for (int cycle = 0; cycle < 5; ++cycle)
+    for (auto alignment : {256, 128, 64})
+      for (int repeat = 0; repeat < 16; ++repeat)
+        ASSERT_TRUE(prepare(resources, alignment).plan);
+  auto after = cutensor::plan_cache_statistics();
+  EXPECT_EQ(after.hits - before.hits, 225u);
+  EXPECT_EQ(after.creations - before.creations, 15u);
+  EXPECT_TRUE(warnings.messages.empty());
+}
+
+TEST_F(CutensorPlanCache, CyclingBeyondCapacityWarnsOnceAfterAMajorityOfRecreations)
+{
+  this->capacity("2");
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 1});
+  ChurnWarnings warnings;
+  // Three cold layouts, then four recreations in the eight-request window.
+  for (auto alignment : {256, 128, 64, 256, 128, 64, 256})
+    ASSERT_TRUE(prepare(resources, alignment).plan);
+  EXPECT_TRUE(warnings.messages.empty());
   ASSERT_TRUE(prepare(resources, 128).plan);
-  EXPECT_TRUE(warnings.empty());
-  ASSERT_TRUE(prepare(resources, 256).plan);
-  ASSERT_TRUE(prepare(resources, 128).plan);
-  ASSERT_EQ(warnings.size(), 1u);
-  EXPECT_NE(warnings.front().find("UNI20_CUTENSOR_PLAN_CACHE_SIZE"), std::string::npos);
-  EXPECT_NE(warnings.front().find("capacity 1"), std::string::npos);
+  ASSERT_EQ(warnings.messages.size(), 1u);
+  EXPECT_NE(warnings.messages.front().find("UNI20_CUTENSOR_PLAN_CACHE_SIZE"), std::string::npos);
+  EXPECT_NE(warnings.messages.front().find("capacity 2"), std::string::npos);
+  for (int cycle = 0; cycle < 6; ++cycle)
+    for (auto alignment : {64, 256, 128})
+      ASSERT_TRUE(prepare(resources, alignment).plan);
+  EXPECT_EQ(warnings.messages.size(), 1u);
 }
 
 TEST_F(CutensorPlanCache, ZeroDisablesReuse)
