@@ -656,8 +656,9 @@ the assertion syntax and supported scalar types.
 ## GCC internal errors in the CUDA transform tests
 
 GCC's garbage collector frees memory that the compiler still uses while it
-compiles the CUDA transform tests. GCC 13 and 14 are affected. The failure takes
-one of two forms:
+compiles the CUDA transform tests. GCC 13.3, 13.4 and 14.2 have the defect.
+GCC 14.3, 15.2 and 16 did not show it. Ubuntu 24.04 ships 13.3 and 14.2. The
+failure takes one of two forms:
 
 - an internal compiler error while compiling, reported "during IPA pass: modref",
   as a segmentation fault or as `tree code ... is not supported in LTO streams`;
@@ -671,10 +672,13 @@ fail in another. No optimization option removes the failure, and splitting a
 test file only moves it.
 
 The build therefore switches the collector off for the affected sources when
-the compiler is GCC. `tests/linalg/CMakeLists.txt` lists them in
-`uni20_disable_gcc_collector(...)`, which adds `--param=ggc-min-heapsize=67108864`.
-The parameter does not affect code generation. The compiler uses about a third
-more memory for the largest of these files.
+the compiler is a GCC older than 14.3. `tests/linalg/CMakeLists.txt` lists them
+in `uni20_disable_gcc_collector(...)`, which adds
+`--param=ggc-min-heapsize=67108864`. The parameter does not affect code
+generation. The compiler uses about a third more memory for the largest of these
+files. The version bound makes the remedy lapse on its own:
+`cmake/Uni20GccCollector.cmake` can be removed when Uni20 no longer supports a
+GCC older than 14.3.
 
 If the failure appears in another file, check the object first. This reads
 every function body back and reports the same error in about a second:
@@ -682,6 +686,8 @@ every function body back and reports the same error in about a second:
 ```bash
 lto-dump-13 -gimple-stats path/to/file.cpp.o
 ```
+
+Use the `lto-dump` of the compiler that built the object.
 
 Then add the file to that list. Any test that includes
 `tests/linalg/cuda_transform_test.hpp` belongs in it. The measurements are in
