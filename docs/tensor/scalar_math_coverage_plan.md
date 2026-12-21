@@ -22,11 +22,11 @@ establish a complex branch convention or implementation.
 - Approximate inputs stay approximate, including mathematically integral
   results. Unary results retain input precision. Binary numerical operands
   normally require matching finite precision; exact operands are neutral.
-- A trailing finite `Precision` on elementary functions converts the inputs
-  first, then evaluates. This is the existing contract, not a promise to round
-  the original rational expression only once. Basic arithmetic has its own
-  stronger mixed-rational rounding contract; arithmetic utilities, including
-  fused operations, round the result from the original operands.
+- With a trailing finite `Precision`, real `sqrt` and `cbrt` of an exact
+  rational and `hypot` of two exact rationals round the result once. Other
+  elementary evaluations convert inputs first, including mixed `hypot`.
+  Basic arithmetic retains its mixed-rational rounding contract. Arithmetic
+  utilities, including fused operations, round from the original operands.
 - Document operation-specific exceptions to common precision, particularly
   sign sources, comparison operands and direction arguments. They do not all
   supply an approximation budget.

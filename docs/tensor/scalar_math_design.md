@@ -126,9 +126,10 @@ For example, `math::sqrt(mpreal{4})` returns exact two;
 `math::sqrt(mpreal{2})` throws; and `math::sqrt(mpreal{2}, p)` approximates at `p`.
 `math::sqrt(2.0, p)` is not a supported call. MPFR rounding, fused arithmetic,
 selection, remainders, decomposition, scaling and integer powers/roots with a
-trailing precision round the result from the original operands. Elementary and
-paired functions retain their input-conversion contract. Neighbor operations
-first select a grid. See the [utility contracts](mpreal.md#arithmetic-and-numerical-utilities)
+trailing precision round the result from the original operands. Real `sqrt`
+and `cbrt` on exact inputs and `hypot` on two exact inputs also round once.
+Other elementary and paired functions convert inputs first. Neighbor
+operations first select a grid. See the [utility contracts](mpreal.md#arithmetic-and-numerical-utilities)
 for these distinctions and exceptional values.
 
 Native `pown` uses repeated squaring without converting the integer exponent to

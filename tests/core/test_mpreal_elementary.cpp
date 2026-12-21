@@ -67,8 +67,8 @@ TEST(MprealElementary, MatchesDedicatedProviderAndPrecisionOverrides)
       EXPECT_EQ(f.generic(x), result);
       EXPECT_EQ(f.generic(x).precision(), p);
 
-      // Explicit precision converts the input before evaluation, including
-      // when the original value was exact or had a different finite precision.
+      // All these dyadic inputs are representable at p. In particular the
+      // exact cbrt input and its conversion have the same cube root.
       for (auto input_precision : {Precision::exact(), Precision::bits(320)})
       {
         auto input = mpreal(f.input, input_precision);

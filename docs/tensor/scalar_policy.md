@@ -578,12 +578,14 @@ working precision explicitly or from their inputs; an all-exact state supplies
 no approximation budget.
 
 Runtime-precision real and complex elementary functions accept a trailing finite
-`Precision`: they convert each input to that precision, then evaluate, always
-returning an approximate result at that precision. Without an override, exact
-results remain exact where supported, and approximate operands supply the working
-precision. This distinction also applies to the real outputs of complex `abs`,
-`norm`, and `arg`. Real `expm1`/`log1p` use dedicated provider routines;
-new elementary functions follow the same exact/finite-precision distinction.
+`Precision` and return an approximate result at that precision. Real `sqrt`
+and `cbrt` with an exact input and real `hypot` with two exact inputs round
+the result once. Other elementary evaluations first convert each operand
+to the requested precision, including mixed `hypot` and general `pow`.
+Without an override, exact results remain exact where supported, and
+approximate operands supply the working precision. This distinction also
+applies to the real outputs of complex `abs`, `norm`, and `arg`.
+Real `expm1` and `log1p` use dedicated provider routines.
 Real arithmetic utilities instead round the result from the original operands
 when given an explicit precision: this covers integer powers/roots, integer
 rounding, fused arithmetic, extrema, remainders, decomposition and binary
