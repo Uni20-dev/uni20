@@ -35,6 +35,11 @@ if(case STREQUAL "imported")
   if(options)
     message(FATAL_ERROR "Modified imported provider usage requirements: ${options}")
   endif()
+  # A prebuilt scheduler cannot be recompiled, so its tests get the runtime switch.
+  get_directory_property(test_includes TEST_INCLUDE_FILES)
+  if(NOT test_includes MATCHES "Uni20TbbSanitizerTestEnvironment\\.cmake")
+    message(FATAL_ERROR "Missing the test environment for a prebuilt oneTBB: ${test_includes}")
+  endif()
   return()
 endif()
 
@@ -67,6 +72,11 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/provider/CMakeLists.txt"
   "add_library(provider STATIC provider.cpp)\nadd_library(TBB::tbb ALIAS provider)\n")
 add_subdirectory("${CMAKE_CURRENT_BINARY_DIR}/provider" provider-build)
 uni20_configure_tbb_sanitizers()
+# The switch is for a scheduler that Uni20 does not compile.
+get_directory_property(test_includes TEST_INCLUDE_FILES)
+if(test_includes)
+  message(FATAL_ERROR "Changed the test environment for a scheduler built here: ${test_includes}")
+endif()
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/consumer.cpp" "int consumer() { return 0; }\n")
 add_library(consumer STATIC "${CMAKE_CURRENT_BINARY_DIR}/consumer.cpp")
