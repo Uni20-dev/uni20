@@ -700,7 +700,8 @@ template <class Scalar>
   std::size_t const rank = std::min(rows, columns);
   std::size_t const left_columns = options.left == linalg::SvdVectorExtent::Full ? rows : rank;
   std::size_t const right_rows = options.right == linalg::SvdVectorExtent::Full ? columns : rank;
-  CudaTensor<Scalar, 1> device_values(uninitialized, resources, rank);
+  using real_type = make_real_t<Scalar>;
+  CudaTensor<real_type, 1> device_values(uninitialized, resources, rank);
   CudaMatrix<Scalar> device_left(uninitialized, resources, rows, left_columns);
   CudaMatrix<Scalar> device_right(uninitialized, resources, right_rows, columns);
 
@@ -722,6 +723,7 @@ template <class Scalar>
   }
   else
   {
+    // A^T = U S Vh implies A = (Vh)^T S U^T, also for complex entries.
     CudaMatrix<Scalar> transposed_work(uninitialized, resources, columns, rows);
     copy_transposed_cuda_matrix(transposed_work, matrix_work);
     CudaMatrix<Scalar> transposed_left(uninitialized, resources, columns, right_rows);
@@ -733,9 +735,9 @@ template <class Scalar>
     copy_transposed_cuda_matrix(device_right, transposed_left);
   }
 
-  ColumnMajorTensor<Scalar, 1> values(uninitialized, rank);
+  ColumnMajorTensor<real_type, 1> values(uninitialized, rank);
   uni20::copy(values, device_values);
-  std::vector<Scalar> host_values(rank);
+  std::vector<real_type> host_values(rank);
   for (std::size_t index = 0; index < rank; ++index)
     host_values[index] = values[static_cast<uni20::index_type>(index)];
   return BlockSvdFactorizationResult<decltype(device_left), decltype(device_values), decltype(device_right)>{
@@ -749,7 +751,7 @@ template <class Scalar>
 template <class Tensor>
 concept CudaSectorSvdSource =
     BosonicAbelianBlockTensor<Tensor> && (!ImmediateBlockTensorView<Tensor>) && (!DiagonalBlockTensorView<Tensor>) &&
-    linalg::detail::cusolver_backend::CusolverRealScalar<block_tensor_value_t<Tensor>> &&
+    linalg::detail::cusolver_backend::CusolverScalar<block_tensor_value_t<Tensor>> &&
     cuda::BufferMdspec<tensor_mdspec_t<block_tensor_const_block_t<Tensor>>> &&
     (ColumnMajorSectorBlock<block_tensor_const_block_t<Tensor>> ||
      (BoundaryBlockShape<block_tensor_codomain_t<Tensor>>::dense_block_order == 1 &&
@@ -781,7 +783,7 @@ template <BlockTensorView Tensor, class Measurements, class Event>
   using block_execution_policy = typename block_tensor_type_t<Tensor>::storage_policy::block_execution_policy;
   using decomposition_type =
       BlockSvdDecomposition<scalar_type, block_tensor_codomain_t<Tensor>, block_tensor_domain_t<Tensor>,
-                            block_execution_policy, CudaMatrix<scalar_type>, CudaTensor<scalar_type, 1>,
+                            block_execution_policy, CudaMatrix<scalar_type>, CudaTensor<make_real_t<scalar_type>, 1>,
                             cuda::DeviceResources, block_tensor_category_t<Tensor>>;
   using sector_type = typename decomposition_type::Sector;
 
