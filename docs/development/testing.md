@@ -203,6 +203,17 @@ Uni20 omits `tbbmalloc` so ASan can track allocations made by oneTBB containers
 and tasks through the system allocator. When staging a sanitizer installation,
 use a prefix without a previous sibling `tbbmalloc`.
 
+A prebuilt oneTBB cannot be recompiled. It loads its NUMA binding library with
+`RTLD_DEEPBIND` unless the environment sets `TBB_ENABLE_SANITIZERS=1`, and ASan,
+TSan and MSan end the process when a library is loaded with that flag. In ASan,
+TSan, MSan and LSan builds that use a prebuilt oneTBB, CTest sets the variable
+for tests run from the top of the build tree, and keeps a value that is already
+set. Set it yourself to run a test or a program directly:
+
+```sh
+TBB_ENABLE_SANITIZERS=1 ./build/tests/async/uni20_async_tbb_tests
+```
+
 On Linux, GCC's standalone LeakSanitizer can hang when hwloc initializes its
 plugins. When `UNI20_SANITIZE` includes `leak` without `address`, GCC builds
 of fetched oneTBB disable automatic hwloc discovery and use a separate scheduler
