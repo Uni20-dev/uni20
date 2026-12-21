@@ -33,8 +33,8 @@ template <uni20::Real R> struct sector_levels
     idx applications = 0; // ring applications spent
 };
 
-template <uni20::Real R, class Leaf>
-sector_levels<R> read_sectors(hotrg::site_tensor<R, Leaf> const& t, int blocks,
+template <uni20::Real R, class Storage>
+sector_levels<R> read_sectors(hotrg::site_tensor<R, Storage> const& t, int blocks,
                               idx krylov_dimension = hotrg::ring_options{}.krylov_dimension)
 {
   sector_levels<R> out;

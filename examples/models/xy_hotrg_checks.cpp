@@ -1,4 +1,4 @@
-#include "u1_hotrg_reference.hpp"
+#include "xy_hotrg_dense.hpp"
 #include "xy_hotrg_output.hpp"
 #include "xy_hotrg_spectroscopy.hpp"
 
@@ -33,6 +33,13 @@ int run_checks(outputs& out)
           "Bessel values: I_0(1), I_3(2.5)", std::abs(uni20::math::bessel_i(3, 2.5) - 0.47437040877803555));
   }
 
+  {
+    // The unmodified XY vertex is symmetric under reversal of all four axes.
+    auto marked = hotrg::xy_vertex(beta, 1);
+    marked.tensor.block(BlockKey<4>{{0, 1, 0, 1}})[0, 0, 0, 0] = 7.0;
+    auto const dense = dense_vertex(marked);
+    check(dense.tensor[0, 1, 0, 1] == 7.0, "dense vertex preserves the mirrored leg order", dense.tensor[0, 1, 0, 1]);
+  }
   auto const theta = hotrg::gram_y(t);
   {
     auto const g = reference::to_dense_reference(theta);
@@ -59,6 +66,9 @@ int run_checks(outputs& out)
     hotrg::cut_schedule exact;
     exact.rule = everything;
     auto const record = hotrg::flow(unit, unit_scale, exact, 1);
+    auto const dense = dense_hotrg::flow(dense_vertex(hotrg::xy_vertex(beta, M)), nh * nh, 1);
+    check(std::abs(dense.lnz[0] - record.lnz[0]) < 1e-13, "dense and block ln Z / N on the 2 x 2 torus",
+          std::abs(dense.lnz[0] - record.lnz[0]));
     check(std::abs(record.lnz[0] - (log_prefactor + std::log(z) / 4.0)) < 1e-13,
           "untruncated round: ln Z / N of the 2 x 2 torus",
           std::abs(record.lnz[0] - (log_prefactor + std::log(z) / 4.0)));
@@ -84,6 +94,13 @@ int run_checks(outputs& out)
     auto const first = hotrg::step_y(t, pairs);
     auto const second_pairs = hotrg::step_x(first.tensor, pairs);
     auto const second_global = hotrg::step_x(first.tensor, global);
+    auto parallel = hotrg::xy_vertex<double, ParallelPackedSparseBlockStorage<>>(beta, M);
+    auto const first_parallel = hotrg::step_y(parallel.tensor, pairs);
+    auto const second_parallel = hotrg::step_x(first_parallel.tensor, pairs);
+    double const error = std::abs(hotrg::torus_trace(second_pairs.tensor) - hotrg::torus_trace(second_parallel.tensor));
+    check(first.cut.kept == first_parallel.cut.kept && second_pairs.cut.kept == second_parallel.cut.kept &&
+              error < 1e-13,
+          "parallel and serial packed blocks agree on paired cuts and trace", error);
     bool symmetric = true;
     for (auto const& [q, count] : second_pairs.cut.kept)
       symmetric = symmetric && second_pairs.cut.kept.count(-q) == 1 && second_pairs.cut.kept.at(-q) == count;

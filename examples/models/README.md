@@ -517,7 +517,7 @@ and untruncated flows, and where the products of a step run.
 U(1) block tensors. The algorithm lives in the example-local header
 `u1_hotrg.hpp`: the dense engine of `dense_hotrg.hpp` with the site tensor
 replaced by the charge-conserving morphism `T : (l, d) ← (u, r)`, a
-`BlockTensor` in `PackedSparseBlockStorage<>`. Its inputs are on the top and
+`BlockTensor` in `PackedSparseBlockStorage<>` by default. Its inputs are on the top and
 right and its outputs on the left and bottom, as in the
 [drawing convention](../../docs/symmetry/conventions.md) and the MPO site, so a
 row of the lattice is an MPO. Its codomain-first block order is
@@ -533,9 +533,9 @@ CUDA device is available the command exits with status 77. CPU execution
 is the default. The independent `--check` and extended precision run on
 CPU only.
 
-The XY engine's `site_tensor<R, Leaf>` and ring states use packed sparse
-blocks. The default leaf is `HostStorage`. The Fourier vertex starts on the
-host. In a CUDA build, `uni20::to_device(vertex.tensor, resources)` gives
+The XY engine's `site_tensor<R, Storage>` and ring states use packed sparse
+blocks. The Fourier vertex starts on the host. In a CUDA build,
+`uni20::to_device(vertex.tensor, resources)` gives
 the Gram and isometry update a CUDA site. Their intermediate tensors and
 ring states inherit the site's allocation context. cuSOLVER factors each
 charge sector of the Gram on that device. Selection reads the singular
@@ -549,16 +549,37 @@ zero-momentum projection. Each start uses the same seeded uniform stream
 in canonical block order. Norms, inner products and the small projected
 eigenproblem are host observations.
 
-The XY executable installs a `TbbScheduler` with oneTBB's default concurrency.
-`PackedSparseBlockStorage<Leaf>` visits blocks serially. Within a block,
-host kernels can use the scheduler for tiled permutations and large
-GEMM batches. Each BLAS product uses one thread.
+By default the executable visits blocks serially and installs a
+`TbbScheduler` with oneTBB's automatic concurrency. Within a block, host
+kernels can use the scheduler for tiled permutations and large GEMM batches.
+On CPU, `--block-threads=N` selects `ParallelPackedSparseBlockStorage<>` for
+sites, contraction and trace outputs, and ring states. It limits the scheduler
+to N participants. Even N = 1 selects this policy. Keep BLAS single-threaded
+when comparing scheduler sizes.
+
+For a dense CPU comparison, run the same window, temperature, bond cap and
+rounds with `--rule=global` and then add `--dense`. This expands the scaled
+vertex with `to_dense_reference` and runs the independent dense engine with
+a global SVD cut. The dense flow restores the same logarithmic prefactor
+and has no sector counts or ring readers. It rejects paired cuts, other
+Gram solvers, sector controls, block threads and spectroscopy options.
+A global cap can split a degenerate charge pair differently in the two
+engines.
+
+Compare the sum of the flow's `seconds` column in both runs. Each round
+times the y and x steps through the torus trace, excluding vertex setup,
+dense expansion and ring readings. The dense flow also reports this sum
+as `coarse_seconds`. With `--profile` it gives the dense engine's contraction,
+regrouping and cut times.
 
 ```bash
 ./build/examples/xy_hotrg_example                    # T = 0.893, window 2, bond 9, 4 rounds
 ./build/examples/xy_hotrg_example --window=4 --bond=32 --rounds=5 --temperature=0.9
 ./build/examples/xy_hotrg_example --execution=cuda --window=1 --bond=4 --rounds=1 --block-rings=2,3 --profile
+./build/examples/xy_hotrg_example --window=4 --bond=32 --block-threads=8
 ./build/examples/xy_hotrg_example --rule=global --max-charge=2
+./build/examples/xy_hotrg_example --rule=global --window=4 --bond=16
+./build/examples/xy_hotrg_example --rule=global --window=4 --bond=16 --dense
 ./build/examples/xy_hotrg_example --locate --window=4 --bond=32 --rounds=5
 ./build/examples/xy_hotrg_example --check
 ./build/examples/xy_hotrg_example --format=csv --record=flow.json
@@ -576,14 +597,14 @@ options and `--build-info` for the build configuration. CSV, TSV and single-tabl
 JSON export the main flow, crossings or check results. Terminal and named JSON
 support successive tables. `--record=FILE` adds a named-JSON export containing the
 cuts, normalized Gram spectra, transfer eigenvalues and requested multi-tensor
-rings in flow mode. In locate mode it holds the frozen counts, readings at each
+rings in block flow mode. In locate mode it holds the frozen counts, readings at each
 temperature, timings and crossings. Each table has a schema with stable column
 IDs. Native real values are round-trip decimal strings in JSON. An unavailable
 level or crossing is `null` in JSON and an empty field in CSV or TSV. Use
 `--overwrite` to replace an existing result file.
 
-`--profile` adds an `Engine profile` table to the terminal and named JSON
-output. It reports the Gram, the three parts of the cut, the update,
+For block tensors, `--profile` adds an `Engine profile` table to the terminal
+and named JSON output. It reports the Gram, the three parts of the cut, the update,
 normalization, the one-tensor reader, and the setup, operator applications
 and Arnoldi solve for the multi-tensor rings. The `result_copy` row counts
 copies into owning tensors for results, closing tensors and Krylov scratch.
@@ -776,6 +797,8 @@ failure:
 
 - the vertex, the Gram, an untruncated step and an untruncated round against
   dense loops over the definition, to the 2 x 2 torus;
+- the dense vertex leg order and untruncated flow, and parallel against
+  serial packed cuts and trace.
 - each cut rule, and a flow replayed from its own `D_q`;
 - the one-tensor ring against the trace, periodic and twisted, and the rings of
   two and three tensors against dense sectors diagonalized whole, with and

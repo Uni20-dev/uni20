@@ -44,9 +44,9 @@ int main(int argc, char** argv)
   flow->add_option("--gram-cut", o.gram_cut, "Gram factorization (eigh and selected-eigh require CPU execution)")
       ->check(CLI::IsMember({"svd", "eigh", "selected-eigh"}))
       ->capture_default_str();
-  flow->add_option("--rule", o.rule, "Select states in conjugate pairs or globally")
-      ->check(CLI::IsMember({"pairs", "global"}))
-      ->capture_default_str();
+  auto* rule = flow->add_option("--rule", o.rule, "Select states in conjugate pairs or globally")
+                   ->check(CLI::IsMember({"pairs", "global"}))
+                   ->capture_default_str();
   flow->add_option("--max-charge", o.max_charge, "Largest retained absolute charge")->check(CLI::NonNegativeNumber);
   flow->add_option("--counts", o.counts, "Read sector counts, one line per directional move");
   flow->add_option("--write-counts", counts_path, "Write replayable sector counts to a new file");
@@ -68,6 +68,10 @@ int main(int argc, char** argv)
       ->capture_default_str();
   cli::add_count_option(app, "--krylov-dimension", o.krylov_dimension, "Arnoldi basis size (0 uses the solver default)")
       ->capture_default_str();
+  auto* threads =
+      app.add_option("--block-threads", o.block_threads,
+                     "Use parallel packed CPU blocks with N scheduler participants (default serial storage)")
+          ->check(CLI::PositiveNumber);
   app.add_option("--execution", o.execution, "Storage and execution for the flow or scan")
       ->check(CLI::IsMember({"cpu", "cuda"}))
       ->capture_default_str();
@@ -81,8 +85,13 @@ int main(int argc, char** argv)
       ->check(CLI::IsMember(precisions))
       ->capture_default_str();
   app.add_flag("--check", o.check, "Run the independent reference checks in fp64")->excludes("--locate");
-  app.add_flag("--profile", o.profile, "Also report time, calls and copied bytes for each engine phase")
+  app.add_flag("--profile", o.profile, "Report phase times and, for block tensors, calls and copied bytes")
       ->excludes("--check");
+  auto* dense =
+      app.add_flag("--dense", o.dense, "Expand the scaled vertex and time dense CPU rounds with a global SVD cut");
+  dense->excludes("--max-charge", "--counts", "--write-counts", "--levels", "--block-rings", "--locate", "--rings",
+                  "--t-ref", "--t-min", "--t-max", "--t-step", "--krylov-dimension", "--block-threads", "--check");
+  threads->excludes("--check");
   cli::add_output_options(app, output);
   app.add_option("--record", record, "Additional named-JSON file with the complete scientific record")->group("Output");
 
@@ -94,8 +103,15 @@ int main(int argc, char** argv)
   }
   try
   {
+    if (o.dense)
+    {
+      if (!rule->count()) o.rule = "global";
+      if (o.rule != "global" || o.gram_cut != "svd" || o.execution != "cpu")
+        throw std::invalid_argument("--dense requires --execution=cpu, --rule=global and --gram-cut=svd");
+    }
     if (o.execution == "cuda")
     {
+      if (o.block_threads) throw std::invalid_argument("--block-threads requires --execution=cpu");
       if (o.gram_cut != "svd") throw std::invalid_argument("CUDA execution requires --gram-cut=svd");
       if (o.check) throw std::invalid_argument("--check runs the independent CPU reference checks");
       if (o.precision != "fp32" && o.precision != "fp64")
@@ -151,7 +167,7 @@ int main(int argc, char** argv)
       for (auto const& spec : output.exports)
         check_destination(spec.substr(spec.find(':') + 1));
     }
-    uni20::async::TbbScheduler scheduler;
+    uni20::async::TbbScheduler scheduler{o.block_threads.value_or(int{oneapi::tbb::task_arena::automatic})};
     uni20::async::ScopedScheduler use_scheduler(&scheduler);
     uni20::run_context run(program, {.invocation = {argv, argv + argc}});
     auto& metadata = run.metadata();
@@ -165,6 +181,8 @@ int main(int argc, char** argv)
       metadata.add("model", "gram_cut", o.gram_cut);
       metadata.add("model", "precision", o.precision);
       metadata.add("model", "execution", o.execution);
+      if (o.block_threads) metadata.add("model", "block_threads", *o.block_threads);
+      if (o.dense) metadata.add("model", "dense", true);
       if (o.execution == "cuda") metadata.add("model", "cuda_device", o.cuda_device.value_or(0));
       metadata.add("model", "rounds", o.rounds);
       if (o.max_charge) metadata.add("model", "max_charge", *o.max_charge);

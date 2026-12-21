@@ -1,3 +1,4 @@
+#include "xy_hotrg_dense.hpp"
 #include "xy_hotrg_output.hpp"
 #include "xy_hotrg_spectroscopy.hpp"
 #include <uni20/core/scalar_io.hpp>
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <format>
 #include <fstream>
+#include <numeric>
 #include <sstream>
 
 namespace uni20::examples::xy_hotrg
@@ -93,6 +95,36 @@ hotrg::cut_schedule make_schedule(options const& o)
   schedule.rule.max_charge = o.max_charge;
   if (!o.counts.empty()) schedule.moves = read_counts(o.counts);
   return schedule;
+}
+
+template <class R> int run_dense(options const& o, outputs& out)
+{
+  auto unit = dense_vertex(hotrg::xy_vertex(R(1) / positive<R>(o.temperature, "--temperature"), o.window));
+  auto flow = make_data_table("Dense XY HOTRG flow", p::data_table_options{.retain = p::retention::none},
+                              data_column<int>("log2_width"), data_column<idx>("bond_y"), data_column<idx>("bond_x"),
+                              data_column<R>("discard_y").scientific(3), data_column<R>("discard_x").scientific(3),
+                              data_column<R>("lnz_per_site"), data_column<double>("seconds").fixed(3));
+  out.session.attach(flow, "flow");
+  auto const record = dense_hotrg::flow(
+      std::move(unit), o.bond, o.rounds,
+      [&](auto const& rec, auto const& t) {
+        flow.append(rec.log2_width.back(), t.extent(1), t.extent(0), rec.discarded_y.back(), rec.discarded_x.back(),
+                    rec.lnz.back(), rec.seconds.back());
+      },
+      dense_hotrg::cut_method::svd);
+  auto total = [](auto const& times) { return std::accumulate(times.begin(), times.end(), 0.0); };
+  flow.finish({{"unit_lnz", format_scalar(record.unit_lnz)}, {"coarse_seconds", format_scalar(total(record.seconds))}});
+  if (o.profile)
+  {
+    auto profile = make_data_table("Dense engine profile", data_column<std::string>("phase"),
+                                   data_column<double>("seconds").fixed(4));
+    out.additional(profile, "profile", out.multi);
+    profile.append("contract", total(record.seconds_contract));
+    profile.append("regroup", total(record.seconds_regroup));
+    profile.append("cut", total(record.seconds_cut));
+    profile.finish();
+  }
+  return 0;
 }
 
 template <class R, class Vertex> int run_flow(options const& o, outputs& out, Vertex vertex)
@@ -339,6 +371,11 @@ void report_profile(hotrg_profile::totals const& totals, double wall_seconds, ou
 int calculate(options const& o, outputs& out)
 {
   auto run = [&]<class R>(auto vertex) { return o.locate ? locate<R>(o, out, vertex) : run_flow<R>(o, out, vertex); };
+  auto cpu = [&]<class R> {
+    if (o.dense) return run_dense<R>(o, out);
+    if (o.block_threads) return run.template operator()<R>(hotrg::xy_vertex<R, ParallelPackedSparseBlockStorage<>>);
+    return run.template operator()<R>(hotrg::xy_vertex<R>);
+  };
   auto dispatch = [&] {
 #if UNI20_EXAMPLE_XY_CUDA
     if (o.execution == "cuda")
@@ -355,13 +392,13 @@ int calculate(options const& o, outputs& out)
       return run.template operator()<double>(vertex);
     }
 #endif
-    if (o.precision == "fp32") return run.template operator()<float>(hotrg::xy_vertex<float>);
+    if (o.precision == "fp32") return cpu.template operator()<float>();
 #if UNI20_HAS_MPLAPACK_FLOAT128
-    if (o.precision == "fp128") return run.template operator()<float128>(hotrg::xy_vertex<float128>);
+    if (o.precision == "fp128") return cpu.template operator()<float128>();
 #endif
-    return run.template operator()<double>(hotrg::xy_vertex<double>);
+    return cpu.template operator()<double>();
   };
-  if (!o.profile) return dispatch();
+  if (!o.profile || o.dense) return dispatch();
   hotrg_profile::totals totals;
 #if UNI20_EXAMPLE_XY_CUDA
   // Wait at both boundaries so earlier work cannot leak into a measured phase.
