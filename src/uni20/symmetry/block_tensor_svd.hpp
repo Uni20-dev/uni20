@@ -790,6 +790,7 @@ template <BlockTensorView Tensor, class Measurements, class Event>
                             cuda::DeviceResources, block_tensor_category_t<Tensor>>;
   using sector_type = typename decomposition_type::Sector;
 
+  linalg::detail::validate_cuda_svd_driver(options);
   auto& resources = tensor.allocation_context();
 
   auto domain_sectors =

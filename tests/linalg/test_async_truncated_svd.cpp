@@ -52,6 +52,7 @@ template <class T> uni20::async::AsyncTask co_publish(uni20::async::WriteBuffer<
 struct DecliningSvdBackend
 {
     static constexpr std::string_view name = "declining_svd";
+    uni20::linalg::SvdDriver* observed = nullptr;
 };
 
 template <class Operation>
@@ -62,8 +63,9 @@ consteval auto kernel_accepts_types(DecliningSvdBackend const&, Operation const&
 }
 
 template <class Operation>
-uni20::linalg::KernelAttempt try_kernel(DecliningSvdBackend, Operation const&, auto&&...)
+uni20::linalg::KernelAttempt try_kernel(DecliningSvdBackend backend, Operation const& op, auto&&...)
 {
+  if (backend.observed) *backend.observed = op.driver;
   return uni20::linalg::KernelAttempt::unsupported_layout;
 }
 
@@ -104,6 +106,24 @@ TEST(AsyncTruncatedSvdTest, PreservingCallAwaitsInputAndReturnsIndependentOutput
   EXPECT_EQ(info.retained_rank, 2);
   EXPECT_NEAR(info.discarded_weight, 0.25 / 20.25, 1.0e-15);
   EXPECT_DOUBLE_EQ((matrix.get_wait(scheduler)[0, 0]), 4.0);
+}
+
+TEST(AsyncTruncatedSvdTest, DivideAndConquerForBothInputLifetimes)
+{
+  uni20::async::DebugScheduler scheduler;
+  uni20::async::ScopedScheduler scoped(&scheduler);
+  using namespace uni20::linalg;
+  SvdOptions options{.driver = SvdDriver::DivideAndConquer};
+  for (bool consume : {false, true})
+  {
+    async_matrix_type matrix = make_matrix();
+    SvdTruncationPolicy<double> policy{.maximum_retained_extent = 2};
+    auto result = consume ? truncated_svd(std::move(matrix), policy, options) : truncated_svd(matrix, policy, options);
+    auto const& info = result.truncation.get_wait(scheduler);
+    EXPECT_EQ(info.retained_rank, 2u);
+    EXPECT_NEAR(info.discarded_weight, 0.25 / 20.25, 1e-15);
+    EXPECT_DOUBLE_EQ(result.singular_values.get_wait(scheduler)[1], 2.);
+  }
 }
 
 TEST(AsyncTruncatedSvdTest, PreservingCallAcceptsDeferredTensorViews)
@@ -160,15 +180,17 @@ TEST(AsyncTruncatedSvdTest, DispatchFailurePropagatesToInputAndAllOutputs)
   uni20::async::ScopedScheduler scoped(&scheduler);
   async_matrix_type matrix = make_matrix();
   ErrorModeGuard const error_mode;
+  auto observed = uni20::linalg::SvdDriver::Default;
 
-  auto [left, singular_values, right_adjoint, truncation] =
-      uni20::linalg::truncated_svd(DecliningSvdBackend{}, std::move(matrix));
+  auto [left, singular_values, right_adjoint, truncation] = uni20::linalg::truncated_svd(
+      DecliningSvdBackend{&observed}, std::move(matrix), {}, {.driver = uni20::linalg::SvdDriver::DivideAndConquer});
 
   EXPECT_THROW((void)left.get_wait(scheduler), uni20::linalg::KernelDispatchError);
   EXPECT_THROW((void)singular_values.get_wait(scheduler), uni20::linalg::KernelDispatchError);
   EXPECT_THROW((void)right_adjoint.get_wait(scheduler), uni20::linalg::KernelDispatchError);
   EXPECT_THROW((void)truncation.get_wait(scheduler), uni20::linalg::KernelDispatchError);
   EXPECT_THROW((void)matrix.get_wait(scheduler), uni20::linalg::KernelDispatchError);
+  EXPECT_EQ(observed, uni20::linalg::SvdDriver::DivideAndConquer);
 }
 
 TEST(AsyncTruncatedSvdTest, InvalidPolicyPropagatesToEveryOutput)

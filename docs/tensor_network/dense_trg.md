@@ -147,9 +147,9 @@ eigensolver and the contractions. Wall-clock timings use `double`.
 Unavailable choices are rejected, and `--bits` is valid only with `mpreal`.
 `--svd=svd` is `truncated_svd` with the default driver and works at every
 precision. `--svd=dc-svd` uses LAPACK divide and conquer, which covers `fp32`,
-`fp64` and `fp128`; `fp80` and `mpreal` reject it. `truncated_svd` has no
-driver option, so this cut takes the full `linalg::svd` and copies out the
-triplets that `select_svd_truncation` keeps under the same policy.
+`fp64` and `fp128`. The `fp80` and `mpreal` paths reject it. Both drivers
+use the same [grouped cut](../tensor/operations.md#ordered-tensor-cuts)
+and truncation policy. Only `SvdOptions::driver` changes.
 `--temperature` is decimal `T/Tc`, parsed at the selected precision, and the
 critical coupling is evaluated at that precision.
 

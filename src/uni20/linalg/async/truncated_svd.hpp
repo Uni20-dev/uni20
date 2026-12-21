@@ -38,7 +38,7 @@ template <class Selector, class MatrixBuffer, class U, class S, class Vh, class 
 async::AsyncTask co_decompose_for_truncation(Selector selector, MatrixBuffer matrix,
                                              async::WriteBuffer<TruncationVectors<U, Vh>> vectors,
                                              async::WriteBuffer<S> values, SvdTruncationPolicy<R> policy,
-                                             std::optional<Precision> requested)
+                                             SvdOptions options, std::optional<Precision> requested)
 {
   auto& vector_storage = co_await vectors.storage();
   auto& value_storage = co_await values.storage();
@@ -50,7 +50,8 @@ async::AsyncTask co_decompose_for_truncation(Selector selector, MatrixBuffer mat
   }();
   validate_svd_truncation_policy(policy);
   auto const rows = input.extent(0), cols = input.extent(1);
-  auto exact = reduced_svd_for_truncation(std::move(selector), std::forward<decltype(input)>(input), requested);
+  auto exact =
+      reduced_svd_for_truncation(std::move(selector), std::forward<decltype(input)>(input), options, requested);
   vector_storage.emplace(rows, cols, std::move(exact.left_singular_vectors),
                          std::move(exact.right_singular_vectors_adjoint));
   value_storage.emplace(std::move(exact.singular_values));
@@ -90,12 +91,12 @@ async::AsyncTask co_truncated_factors(async::ReadBuffer<Vectors> vectors, async:
 }
 
 template <class Selector, class MatrixBuffer, class R>
-auto schedule_truncated_svd(Selector selector, MatrixBuffer matrix, SvdTruncationPolicy<R> policy,
+auto schedule_truncated_svd(Selector selector, MatrixBuffer matrix, SvdTruncationPolicy<R> policy, SvdOptions options,
                             std::optional<Precision> requested)
 {
   using Matrix = typename MatrixBuffer::value_type;
   using Input = std::conditional_t<std::same_as<MatrixBuffer, async::WriteBuffer<Matrix>>, Matrix, Matrix const&>;
-  using Exact = decltype(reduced_svd_for_truncation(selector, std::declval<Input>(), requested));
+  using Exact = decltype(reduced_svd_for_truncation(selector, std::declval<Input>(), options, requested));
   using Vectors = TruncationVectors<typename Exact::left_singular_vector_tensor_type,
                                     typename Exact::right_singular_vector_adjoint_tensor_type>;
   using S = typename Exact::singular_value_tensor_type;
@@ -112,7 +113,7 @@ auto schedule_truncated_svd(Selector selector, MatrixBuffer matrix, SvdTruncatio
   async::Async<Vectors> vectors;
   async::Async<S> spectrum;
   auto solve = co_decompose_for_truncation(std::move(selector), std::move(matrix), vectors.write(), spectrum.write(),
-                                           policy, requested);
+                                           policy, options, requested);
   auto host_spectrum = [&] {
     if constexpr (uni20::detail::HostReadableTensor<S>)
       return spectrum.read();
@@ -145,74 +146,78 @@ auto schedule_truncated_svd(Selector selector, MatrixBuffer matrix, SvdTruncatio
 /// \brief Schedule a preserving truncated SVD through an explicit selector.
 template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto truncated_svd(BackendSelector selector, async::Async<MatrixTensor> const& matrix,
-                                 detail::svd_truncation_policy_t<MatrixTensor> policy = {},
+                                 detail::svd_truncation_policy_t<MatrixTensor> policy = {}, SvdOptions options = {},
                                  std::optional<Precision> requested = {})
 {
-  return detail::schedule_truncated_svd(std::move(selector), matrix.read(), std::move(policy), requested);
+  return detail::schedule_truncated_svd(std::move(selector), matrix.read(), std::move(policy), options, requested);
 }
 
 /// \brief Schedule a preserving truncated SVD using the static Tensor selector.
 template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto truncated_svd(async::Async<MatrixTensor> const& matrix,
-                                 detail::svd_truncation_policy_t<MatrixTensor> policy = {},
+                                 detail::svd_truncation_policy_t<MatrixTensor> policy = {}, SvdOptions options = {},
                                  std::optional<Precision> requested = {})
 {
-  auto selector = detail::truncated_svd_backend<MatrixTensor>();
-  return detail::schedule_truncated_svd(std::move(selector), matrix.read(), std::move(policy), requested);
+  auto selector = detail::svd_input_backend<MatrixTensor>(options);
+  return detail::schedule_truncated_svd(std::move(selector), matrix.read(), std::move(policy), options, requested);
 }
 
 /// \brief Schedule a consuming truncated SVD through an explicit selector.
 template <KernelBackendSelector BackendSelector, class MatrixTensor>
   requires uni20::OwningTensor<MatrixTensor> && uni20::MutableRankedTensorView<MatrixTensor, 2>
 [[nodiscard]] auto truncated_svd(BackendSelector selector, async::Async<MatrixTensor>&& matrix,
-                                 detail::svd_truncation_policy_t<MatrixTensor> policy = {},
+                                 detail::svd_truncation_policy_t<MatrixTensor> policy = {}, SvdOptions options = {},
                                  std::optional<Precision> requested = {})
 {
-  return detail::schedule_truncated_svd(std::move(selector), matrix.write(), std::move(policy), requested);
+  return detail::schedule_truncated_svd(std::move(selector), matrix.write(), std::move(policy), options, requested);
 }
 
 /// \brief Schedule a consuming truncated SVD using the static Tensor selector.
 template <class MatrixTensor>
   requires uni20::OwningTensor<MatrixTensor> && uni20::MutableRankedTensorView<MatrixTensor, 2>
 [[nodiscard]] auto truncated_svd(async::Async<MatrixTensor>&& matrix,
-                                 detail::svd_truncation_policy_t<MatrixTensor> policy = {},
+                                 detail::svd_truncation_policy_t<MatrixTensor> policy = {}, SvdOptions options = {},
                                  std::optional<Precision> requested = {})
 {
-  auto selector = detail::truncated_svd_backend<MatrixTensor>();
-  return detail::schedule_truncated_svd(std::move(selector), matrix.write(), std::move(policy), requested);
+  auto selector = detail::svd_input_backend<MatrixTensor>(options);
+  return detail::schedule_truncated_svd(std::move(selector), matrix.write(), std::move(policy), options, requested);
 }
 
 /// \brief Compute and truncate at explicit working precision; cutoff scalars retain their precision rules.
 template <RankedTensorView<2> Matrix>
 [[nodiscard]] auto truncated_svd(async::Async<Matrix> const& matrix, Precision p,
-                                 SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {})
+                                 SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {},
+                                 SvdOptions options = {})
 {
-  return uni20::linalg::truncated_svd(matrix, std::move(policy), std::optional<Precision>{p});
+  return uni20::linalg::truncated_svd(matrix, std::move(policy), options, std::optional<Precision>{p});
 }
 
 /// \brief Compute and truncate at explicit working precision; cutoff scalars retain their precision rules.
 template <RankedTensorView<2> Matrix>
 [[nodiscard]] auto truncated_svd(async::Async<Matrix>&& matrix, Precision p,
-                                 SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {})
+                                 SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {},
+                                 SvdOptions options = {})
 {
-  return uni20::linalg::truncated_svd(std::move(matrix), std::move(policy), std::optional<Precision>{p});
+  return uni20::linalg::truncated_svd(std::move(matrix), std::move(policy), options, std::optional<Precision>{p});
 }
 
 /// \brief Compute and truncate at explicit working precision; cutoff scalars retain their precision rules.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto truncated_svd(Selector&& selector, async::Async<Matrix> const& matrix, Precision p,
-                                 SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {})
+                                 SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {},
+                                 SvdOptions options = {})
 {
-  return uni20::linalg::truncated_svd(std::forward<Selector>(selector), matrix, std::move(policy),
+  return uni20::linalg::truncated_svd(std::forward<Selector>(selector), matrix, std::move(policy), options,
                                       std::optional<Precision>{p});
 }
 
 /// \brief Compute and truncate at explicit working precision; cutoff scalars retain their precision rules.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto truncated_svd(Selector&& selector, async::Async<Matrix>&& matrix, Precision p,
-                                 SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {})
+                                 SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {},
+                                 SvdOptions options = {})
 {
-  return uni20::linalg::truncated_svd(std::forward<Selector>(selector), std::move(matrix), std::move(policy),
+  return uni20::linalg::truncated_svd(std::forward<Selector>(selector), std::move(matrix), std::move(policy), options,
                                       std::optional<Precision>{p});
 }
 
