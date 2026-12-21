@@ -661,7 +661,7 @@ compiles some Uni20 sources.
 | GCC | Status |
 | --- | --- |
 | 13.3, 13.4, 13.5, 14.2 | Have the defect. Ubuntu 24.04 ships 13.3 and 14.2. The 13 branch was never fixed. |
-| 14.3, 15.1, 15.2, 16 | Good: no failure under sixty collection schedules each. 14.3 is the oldest good release. |
+| 14.3, 15.1, 15.2, 16 | Good: no failure under sixty collection schedules each. 14.3 is the lowest good version. |
 
 The failure takes one of two forms:
 
@@ -674,9 +674,9 @@ The failure takes one of two forms:
 Whether a build fails depends on when the collector runs, and so on details as
 remote as the length of the build path. A tree that builds in one directory can
 fail in another. The failure also moves from file to file with the build
-configuration: it has appeared in `tests/linalg/test_cuda_transform.cpp`, in two
-files split from it, and in `tests/linalg/test_cuda_reference_ops.cpp`. No
-optimization option removes it, and splitting a file only moves it.
+configuration: it has appeared in `tests/linalg/test_cuda_transform.cpp` and in
+`tests/linalg/test_cuda_reference_ops.cpp`. No optimization option removes it,
+and splitting a file only moves it.
 
 `cmake/Uni20GccCollector.cmake` therefore switches the collector off for all of
 Uni20's own C++ sources when the compiler is a GCC older than 14.3. It adds

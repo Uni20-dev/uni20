@@ -257,16 +257,6 @@ template <class Matrix> constexpr auto truncated_svd_backend()
   return select_backend_for<work_type>(svd_op{});
 }
 
-template <class Factor> auto svd_spectrum_like(Factor const& factor, Precision p, index_type rank)
-{
-  using R = make_real_t<tensor_element_t<Factor>>;
-  using Policy = tensor_storage_policy_t<Factor>;
-  if constexpr (uni20::detail::SourceAllocationContext<Policy, Factor>)
-    return Tensor<R, 1, Policy>(uninitialized, uni20::detail::source_allocation_context(factor), rank);
-  else
-    return Tensor<R, 1, Policy>(uninitialized, rank, p);
-}
-
 // The device provider takes a tall column-major workspace. For a wide matrix we
 // factor its transpose and copy directly from the transposed factors when selecting the prefix.
 template <class Selector, RankedTensorView<2> Matrix>
@@ -406,17 +396,7 @@ template <KernelBackendSelector Selector, TensorView A, std::integral Axis, std:
 {
   detail::validate_svd_truncation_policy(policy);
   auto part = detail::decomposition_partition(input, row_axes, column_axes);
-  auto u = part.left_tensor(input, part.rank);
-  auto vh = part.right_tensor(input, part.rank);
-  auto s = detail::svd_spectrum_like(u, precision_of(input), part.rank);
-  if (part.rank)
-  {
-    auto a = mdspec_of(input);
-    auto sd = mdspec_of(s);
-    auto ud = mdspec_of(u);
-    auto vd = mdspec_of(vh);
-    dispatch_kernel(std::move(selector), tensor_svd_op<L, R>{part.modes}, sd, ud, vd, a);
-  }
+  auto [u, s, vh] = detail::grouped_svd(std::move(selector), input, part, {});
   auto info = detail::truncation_info(s, policy);
   auto k = static_cast<index_type>(info.retained_rank);
   if (k != part.rank)
@@ -435,6 +415,15 @@ template <KernelBackendSelector Selector, TensorView A, std::integral Axis, std:
     s = std::move(kept_s);
   }
   return TruncatedSvdResult{std::move(u), std::move(s), std::move(vh), std::move(info)};
+}
+
+/// \brief Truncate a tensor across ordered row and column axes in its storage domain.
+template <TensorView A, std::integral Axis, std::size_t L, std::size_t R>
+  requires(L > 0 && R > 0 && tensor_mdspec_t<A>::rank() == L + R)
+[[nodiscard]] auto truncated_svd(A const& input, std::array<Axis, L> row_axes, std::array<Axis, R> column_axes,
+                                 SvdTruncationPolicy<make_real_t<tensor_element_t<A>>> policy = {})
+{
+  return truncated_svd(detail::grouped_svd_backend<A>(), input, row_axes, column_axes, std::move(policy));
 }
 
 } // namespace uni20::linalg

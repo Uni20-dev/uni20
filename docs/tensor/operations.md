@@ -624,6 +624,27 @@ states for `Keep`, `Drop` or `Split`. Size subsequent work from
 of states added or removed, zero for an unchanged cut. Discarded weight
 and extreme retained and discarded values describe the final rank.
 
+### Ordered tensor cuts
+
+The synchronous calls accept two nonempty axis lists. Together they must
+contain each axis exactly once. For a tensor with indices `[u,l,r,d]`, the
+two TRG cuts are
+
+```cpp
+auto [u1, s1, vh1] = linalg::svd(t, std::array{0, 1}, std::array{2, 3});
+auto [u2, s2, vh2, info] =
+    linalg::truncated_svd(t, std::array{0, 2}, std::array{1, 3}, policy);
+```
+
+The second cut returns `u2[u,r,k]`, `s2[k]` and `vh2[k,l,d]`. Summing their
+product over `k` reconstructs the retained approximation at `[u,l,r,d]`.
+The input may be a strided view. Matrix backends pack the cut in the
+input's memory domain with the first axis of each list varying fastest.
+The factors recover the listed order without a second permutation.
+The exact call accepts the same trailing `SvdOptions` as a matrix call,
+including full vector extents and the host divide-and-conquer driver.
+The existing asynchronous SVD calls take matrices.
+
 ### CUDA SVD truncation
 
 For real and complex fp32/fp64 CUDA inputs, `truncated_svd` keeps all three factors on
@@ -633,8 +654,9 @@ statistics by value. See the [cuSOLVER SVD boundary](../backends/cuda/cusolver.m
 
 The optional cuTensorNet backend also accepts complex CUDA inputs. An explicit
 `CutensornetBackend` selects the exact SVD driver. For a higher-rank tensor,
+`svd(backend, tensor, row_axes, column_axes)` requests reduced factors and
 `truncated_svd(backend, tensor, row_axes, column_axes, policy)` uses the same
-cutoffs and statistics. `qr(backend, tensor, row_axes, column_axes)` factors the
+cutoffs and statistics. Both pass the modes directly to cuTensorNet. `qr(backend, tensor, row_axes, column_axes)` factors the
 same ordered partition. See [cuTensorNet decompositions](../backends/cuda/cutensornet.md#tensor-svd-and-qr).
 
 ### Working precision and asynchronous operands
