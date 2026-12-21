@@ -16,7 +16,7 @@ include(Uni20AutoOption)
 
 uni20_auto_option(UNI20_ENABLE_FLOAT80 AUTO "Native float80 and complex160 scalars")
 uni20_auto_option(UNI20_ENABLE_FLOAT128 OFF "Binary128 float128 and complex256 scalars")
-uni20_auto_option(UNI20_ENABLE_MPREAL OFF "Arbitrary-precision mpreal and mpcomplex scalars")
+uni20_auto_option(UNI20_ENABLE_MPREAL AUTO "Arbitrary-precision mpreal and mpcomplex scalars")
 option(UNI20_BACKEND_MPLAPACK "Enable MPLAPACK kernels for configured scalar families" OFF)
 
 foreach(_capability IN ITEMS FLOAT80 FLOAT128 MPREAL MPLAPACK_FLOAT80

@@ -381,7 +381,7 @@ Python bindings default to `OFF` when Uni20 is embedded in another project.
 | `UNI20_BUILD_PYTHON` | `ON` | Also enable `tests/python` CTest entries |
 | `UNI20_ENABLE_FLOAT80` | `AUTO` | Detect native 80-bit scalars; `ON` requires them, `OFF` omits them |
 | `UNI20_ENABLE_FLOAT128` | `OFF` | Binary128 scalar family (`AUTO/ON/OFF`) |
-| `UNI20_ENABLE_MPREAL` | `OFF` | Arbitrary-precision real and complex scalar family (`AUTO/ON/OFF`) |
+| `UNI20_ENABLE_MPREAL` | `AUTO` | Detect GMP, MPFR and MPC for the arbitrary-precision scalar family; `ON` requires them, `OFF` omits it |
 | `UNI20_BACKEND_MPLAPACK` | `OFF` | Enable MPLAPACK kernels for all enabled optional scalar families |
 
 Example configure:

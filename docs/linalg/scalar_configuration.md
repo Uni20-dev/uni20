@@ -6,7 +6,7 @@ Choose arithmetic independently of linear-algebra providers:
 | --- | --- | --- |
 | `UNI20_ENABLE_FLOAT80` | `AUTO` | `float80`, `complex160` |
 | `UNI20_ENABLE_FLOAT128` | `OFF` | `float128`, `complex256` |
-| `UNI20_ENABLE_MPREAL` | `OFF` | `mpreal`, `mpcomplex` (also `complex<mpreal>`) |
+| `UNI20_ENABLE_MPREAL` | `AUTO` | `mpreal`, `mpcomplex` (also `complex<mpreal>`) |
 | `UNI20_BACKEND_MPLAPACK` | `OFF` | MPLAPACK kernels for enabled families |
 
 `float32`, `float64`, `complex64`, and `complex128` are unconditional.
@@ -22,6 +22,9 @@ All three scalar options accept:
 - `OFF`: omit the optional family and its provider kernels.
 - `AUTO`: detect usable support without downloading a scalar provider;
   unavailable support leaves the family disabled.
+
+`mpreal` is on by default wherever the GMP, MPFR and MPC development files are
+installed. Pass `-DUNI20_ENABLE_MPREAL=OFF` for a build without them.
 
 For binary128, `AUTO` does not enable a family whose dependency policy forces
 fetching (`UNI20_USE_SYSTEM_MPLAPACK=OFF`). If combined mpreal/binary128
