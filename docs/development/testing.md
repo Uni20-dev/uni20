@@ -653,6 +653,53 @@ the assertion syntax and supported scalar types.
 
 `cmake/Uni20TestHelpers.cmake` defines `add_test_module(...)`, creates per-module test executables, and accumulates sources/libs for the optional combined executable.
 
+## GCC internal errors when compiling Uni20 sources
+
+GCC's garbage collector frees memory that the compiler still uses while it
+compiles some Uni20 sources.
+
+| GCC | Status |
+| --- | --- |
+| 13.3, 13.4, 13.5, 14.2 | Have the defect. Ubuntu 24.04 ships 13.3 and 14.2. The 13 branch was never fixed. |
+| 14.3, 15.1, 15.2, 16 | Good: no failure under sixty collection schedules each. 14.3 is the oldest good release. |
+
+The failure takes one of two forms:
+
+- an internal compiler error while compiling, reported "during IPA pass: modref",
+  as a segmentation fault or as `tree code ... is not supported in LTO streams`;
+- a clean compile followed by an internal compiler error at link time,
+  `in lto_tag_to_tree_code, at lto-streamer.h`, because the object's LTO section
+  cannot be read back.
+
+Whether a build fails depends on when the collector runs, and so on details as
+remote as the length of the build path. A tree that builds in one directory can
+fail in another. The failure also moves from file to file with the build
+configuration: it has appeared in `tests/linalg/test_cuda_transform.cpp`, in two
+files split from it, and in `tests/linalg/test_cuda_reference_ops.cpp`. No
+optimization option removes it, and splitting a file only moves it.
+
+`cmake/Uni20GccCollector.cmake` therefore switches the collector off for all of
+Uni20's own C++ sources when the compiler is a GCC older than 14.3. It adds
+`--param=ggc-min-heapsize=67108864`. The parameter does not affect code
+generation. The compiler uses more memory for large sources: about a third more
+for `tests/linalg/test_cuda_transform.cpp`. CUDA sources go through `nvcc` and
+are not covered; the defect has not been seen there. The version condition makes
+the remedy lapse on its own, and the module can be removed when Uni20 no longer
+supports a GCC older than 14.3.
+
+Code outside Uni20's build is not covered. A program that includes Uni20 headers
+and shows one of these errors with an affected GCC needs the same parameter.
+
+To check an object, read every function body back. A corrupt object reports the
+link-time error in about a second:
+
+```bash
+lto-dump-13 -gimple-stats path/to/file.cpp.o
+```
+
+Use the `lto-dump` of the compiler that built the object. The measurements are
+in [issue 469](https://github.com/Uni20-dev/uni20/issues/469).
+
 ## Linux crash handler slowdown (Apport)
 
 uni20 includes many GoogleTest death tests (`EXPECT_DEATH`/`ASSERT_DEATH`) that intentionally call `std::abort()` to verify contract failures.
