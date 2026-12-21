@@ -806,10 +806,9 @@ auto truncated_gram_cut(Matrix&& matrix, idx n, idx k, R trace, uni20::linalg::C
   auto decomposition = [&] {
     lap const timer(spent().cut);
     return uni20::linalg::truncated_svd(
-        selector..., std::forward<Matrix>(matrix),
+        selector..., std::forward<Matrix>(matrix), p,
         uni20::linalg::SvdTruncationPolicy<R>{.maximum_retained_extent = static_cast<std::size_t>(k),
-                                              .clusters = {.mode = svd_clusters}},
-        p);
+                                              .clusters = {.mode = svd_clusters}});
   }();
   k = static_cast<idx>(decomposition.truncation.retained_rank);
   require(k > 0, "the SVD cluster rule discarded the whole bond");

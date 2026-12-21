@@ -44,6 +44,12 @@ namespace uni20::linalg
 {
 namespace detail
 {
+inline void validate_cuda_svd_driver(SvdOptions options)
+{
+  if (options.driver != SvdDriver::Default)
+    throw std::invalid_argument("CUDA SVD does not support SvdDriver::DivideAndConquer");
+}
+
 using svd_value_extents = uni20::dextents<uni20::index_type, 1>;
 using svd_matrix_extents = uni20::dextents<uni20::index_type, 2>;
 
@@ -1034,6 +1040,7 @@ template <KernelBackendSelector Selector, uni20::RankedTensorView<2> Matrix>
 {
   using S = tensor_element_t<Matrix>;
   using Factor = CudaMatrix<S, ColumnMajor>;
+  detail::validate_cuda_svd_driver(options);
   auto const p = detail::decomposition_precision(matrix, requested);
   auto& resources = detail::cuda_matrix_resources(matrix);
   auto const m = matrix.extent(0), n = matrix.extent(1), k = std::min(m, n);
@@ -1321,7 +1328,7 @@ auto grouped_svd(Selector selector, A const& input, DecompositionPartition<L, R>
   }
 }
 
-template <class A> constexpr auto grouped_svd_backend(SvdOptions options = {})
+template <class A> constexpr auto svd_input_backend(SvdOptions options)
 {
   using Matrix = decltype(make_tensor_like(uninitialized, std::declval<A const&>(), index_type{}, index_type{}));
   return select_svd_backend<Matrix>(options);
@@ -1346,7 +1353,7 @@ template <TensorView A, std::integral Axis, std::size_t L, std::size_t R>
 [[nodiscard]] auto svd(A const& input, std::array<Axis, L> row_axes, std::array<Axis, R> column_axes,
                        SvdOptions options = {})
 {
-  return svd(detail::grouped_svd_backend<A>(options), input, row_axes, column_axes, options);
+  return svd(detail::svd_input_backend<A>(options), input, row_axes, column_axes, options);
 }
 
 } // namespace uni20::linalg

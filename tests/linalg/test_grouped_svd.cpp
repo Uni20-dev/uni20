@@ -77,7 +77,7 @@ template <class Input> void check_cuts(Input const& input, int device, SvdOption
     };
     verify(svd(input, rows, cols, options), m);
     SvdTruncationPolicy<double> policy{.maximum_retained_extent = 2};
-    auto cut = truncated_svd(input, rows, cols, policy);
+    auto cut = truncated_svd(input, rows, cols, policy, options);
     auto info =
         select_svd_truncation(std::span<double const>{ref.singular_values.data(), static_cast<std::size_t>(m)}, policy);
     ASSERT_EQ(cut.truncation.retained_rank, info.retained_rank);
@@ -112,7 +112,11 @@ TEST(GroupedSvd, BothTrgDiagonalsOnInputDevice)
   auto runtime = uni20::cuda::initialize(
       {.device_ordinals = device == 0 ? std::vector{0} : std::vector{0, device}, .streams_per_device = 1});
   auto host = trg_tensor();
-  check_cuts(to_device(host, device), device);
+  auto input = to_device(host, device);
+  check_cuts(input, device);
+  auto dc = SvdOptions{.driver = SvdDriver::DivideAndConquer};
+  EXPECT_THROW((void)svd(input, std::array{0, 2}, std::array{1, 3}, dc), std::invalid_argument);
+  EXPECT_THROW((void)truncated_svd(input, std::array{0, 2}, std::array{1, 3}, {}, dc), std::invalid_argument);
 }
 #endif
 } // namespace

@@ -2,6 +2,9 @@
 
 With cuSOLVER, `svd(matrix, options)` computes a blocking exact SVD for tall,
 square, and wide CUDA matrices with real or complex fp32/fp64 elements.
+The exact and truncated calls use `SvdDriver::Default` on CUDA.
+A divide-and-conquer request raises `std::invalid_argument`, including
+for empty inputs. See [driver selection](../../tensor/operations.md#svd-driver-selection).
 `singular_values(matrix)` returns the real singular values on the input device.
 The backend solves real symmetric and complex Hermitian eigenproblems at both precisions.
 The CUDA two-site DMRG sweep uses a device-resident BlockTensor sector bridge

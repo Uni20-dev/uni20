@@ -86,8 +86,7 @@ using hotrg::device_place;
 enum class split_method
 {
   svd,   ///< `linalg::truncated_svd`, default driver: LAPACK gesvd on the host, cuSOLVER gesvd on a device.
-  dc_svd ///< LAPACK divide and conquer (gesdd), which `truncated_svd` has no option for: the full
-         ///< `linalg::svd`, cut by the same policy.  Host tensors only.
+  dc_svd ///< Host LAPACK divide and conquer (gesdd) with the same truncation policy.
 };
 
 /// \brief A bond dimension no cut reaches.
@@ -196,13 +195,11 @@ template <uni20::Real R, class Values> [[nodiscard]] std::vector<R> on_host(Valu
   return read;
 }
 
-/// \brief The two pieces from the truncated factors U[rows, k] and V^T[k, cols] of a cut.
+/// \brief The two pieces from the grouped factors U[a, b, k] and V^T[k, c, d] of a cut.
 /// \details The square roots of the kept singular values go onto the columns of U and onto the
-///          rows of V^T where the factors live, and the factors then become the pieces by a
-///          change of shape.
+///          rows of V^T through matrix views in the same memory domain.
 template <uni20::Real R, class Left, class Right, class Info>
-[[nodiscard]] auto pieces(Left u, Right vh, std::vector<R> kept, Info const& info, std::array<idx, 4> const& extents,
-                          uni20::Precision p)
+[[nodiscard]] auto pieces(Left u, Right vh, std::vector<R> kept, Info const& info, uni20::Precision p)
 {
   using Place = place_type<Left>;
   require(!kept.empty() && kept.front() > 0, "the tensor to cut is zero");
@@ -211,8 +208,10 @@ template <uni20::Real R, class Left, class Right, class Info>
   for (idx m = 0; m < k; ++m)
     roots[m] = uni20::math::sqrt(kept[static_cast<std::size_t>(m)]);
   auto const absorb = [&](auto const& placed) {
-    uni20::linalg::scale_columns(u, placed);
-    uni20::linalg::scale_columns(uni20::permute<1, 0>(vh), placed);
+    auto left = uni20::reshape_view(u, u.extent(0) * u.extent(1), k);
+    auto right = uni20::reshape_view(vh, k, vh.extent(1) * vh.extent(2));
+    uni20::linalg::scale_columns(left, placed);
+    uni20::linalg::scale_columns(uni20::permute<1, 0>(right), placed);
     wait_for(u);
     wait_for(vh); // on a device the uploaded roots are alive until both scalings have finished
   };
@@ -223,8 +222,7 @@ template <uni20::Real R, class Left, class Right, class Info>
 #endif
     absorb(roots);
 
-  split_result<R, Place> result{.upper = uni20::reshape(std::move(u), extents[0], extents[1], k),
-                                .lower = uni20::reshape(std::move(vh), k, extents[2], extents[3])};
+  split_result<R, Place> result{.upper = std::move(u), .lower = std::move(vh)};
   result.S = std::move(kept);
   result.discarded = info.discarded_weight;
   if (!info.smallest_retained_singular_value || !info.largest_discarded_singular_value)
@@ -255,54 +253,28 @@ template <class Tensor4>
   auto const p = uni20::precision_of(t);
   auto const policy = detail::cut_policy<R>(D, relative_cutoff, p);
 
-  // The two pairs adjacent and in this order, column-major: [u, l, r, d] or [u, r, l, d].
-  auto grouped =
-      along == diagonal::main ? hotrg::detail::permuted<0, 1, 2, 3>(t, p) : hotrg::detail::permuted<0, 2, 1, 3>(t, p);
-  idx const a = grouped.extent(0), b = grouped.extent(1), c = grouped.extent(2), e = grouped.extent(3);
-  idx const rows = a * b, cols = c * e;
-  std::array<idx, 4> const extents{a, b, c, e};
-
+  uni20::linalg::SvdOptions options;
   if (method == split_method::dc_svd)
   {
     if constexpr (std::same_as<Place, host_place> && hotrg::divide_and_conquer_supported<R>)
-    {
-      // The driver returns every singular triplet; the kept ones are copied out.
-      auto const exact = [&] {
-        hotrg::detail::lap const timer(spent().cut);
-        return uni20::linalg::svd(uni20::reshape_view(grouped, rows, cols),
-                                  uni20::linalg::SvdOptions{.driver = uni20::linalg::SvdDriver::DivideAndConquer},
-                                  p); // descending
-      }();
-      auto values = detail::on_host<R>(exact.singular_values);
-      auto const info = uni20::linalg::select_svd_truncation(std::span<R const>(values), policy);
-      idx const k = static_cast<idx>(info.retained_rank);
-      uni20::Tensor<R, 2> u(uni20::uninitialized, rows, k, p), vh(uni20::uninitialized, k, cols, p);
-      for (idx m = 0; m < k; ++m)
-      {
-        for (idx i = 0; i < rows; ++i)
-          u[i, m] = R(exact.left_singular_vectors[i, m]);
-        for (idx j = 0; j < cols; ++j)
-          vh[m, j] = R(exact.right_singular_vectors_adjoint[m, j]);
-      }
-      values.erase(values.begin() + static_cast<std::ptrdiff_t>(k), values.end());
-      return detail::pieces(std::move(u), std::move(vh), std::move(values), info, extents, p);
-    }
+      options.driver = uni20::linalg::SvdDriver::DivideAndConquer;
     else
       throw std::invalid_argument(std::same_as<Place, host_place>
                                       ? "dense_trg: the dc-svd cut needs a LAPACK scalar; use svd"
                                       : "dense_trg: the dc-svd cut runs only on host tensors");
   }
-
   auto decomposition = [&] {
     hotrg::detail::lap const timer(spent().cut);
-    auto result = uni20::linalg::truncated_svd(uni20::reshape(std::move(grouped), rows, cols), policy, p);
+    bool const main = along == diagonal::main;
+    auto result =
+        uni20::linalg::truncated_svd(t, std::array{0, main ? 1 : 2}, std::array{main ? 2 : 1, 3}, policy, options);
     wait_for(result.left_singular_vectors);
     wait_for(result.right_singular_vectors_adjoint);
     return result;
   }();
   return detail::pieces(std::move(decomposition.left_singular_vectors),
                         std::move(decomposition.right_singular_vectors_adjoint),
-                        detail::on_host<R>(decomposition.singular_values), decomposition.truncation, extents, p);
+                        detail::on_host<R>(decomposition.singular_values), decomposition.truncation, p);
 }
 
 // ---------------------------------------------------------------------------------------------

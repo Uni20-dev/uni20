@@ -250,22 +250,24 @@ template <class Values, class R> auto truncation_info(Values const& values, SvdT
   }
 }
 
-template <class Matrix> constexpr auto truncated_svd_backend()
+inline void validate_truncated_svd_options(SvdOptions options)
 {
-  using work_type =
-      decltype(make_tensor_like(uninitialized, std::declval<Matrix const&>(), index_type{}, index_type{}));
-  return select_backend_for<work_type>(svd_op{});
+  if (options.left != SvdVectorExtent::Reduced || options.right != SvdVectorExtent::Reduced)
+    throw std::invalid_argument("truncated_svd requires reduced singular vectors");
 }
 
 // The device provider takes a tall column-major workspace. For a wide matrix we
 // factor its transpose and copy directly from the transposed factors when selecting the prefix.
 template <class Selector, RankedTensorView<2> Matrix>
-auto reduced_svd_for_truncation(Selector selector, Matrix&& matrix, std::optional<Precision> requested)
+auto reduced_svd_for_truncation(Selector selector, Matrix&& matrix, SvdOptions options,
+                                std::optional<Precision> requested)
 {
+  validate_truncated_svd_options(options);
   if constexpr (uni20::detail::HostReadableTensor<Matrix>)
-    return svd(std::move(selector), std::forward<Matrix>(matrix), SvdOptions{}, requested);
+    return svd(std::move(selector), std::forward<Matrix>(matrix), options, requested);
   else
   {
+    validate_cuda_svd_driver(options);
     auto const p = decomposition_precision(matrix, requested);
     auto const rows = matrix.extent(0), cols = matrix.extent(1);
     auto const rank = std::min(rows, cols), height = std::max(rows, cols);
@@ -284,7 +286,7 @@ auto reduced_svd_for_truncation(Selector selector, Matrix&& matrix, std::optiona
           copy(result, matrix);
         return result;
       }();
-      singular_value_decomposition(std::move(selector), s, u, vh, work, SvdOptions{}, p);
+      singular_value_decomposition(std::move(selector), s, u, vh, work, options, p);
     }
     return SvdResult<decltype(u), decltype(s), decltype(vh)>{std::move(u), std::move(s), std::move(vh)};
   }
@@ -344,14 +346,15 @@ template <uni20::Real Real>
 /// \details The selector controls the exact decomposition. For device inputs, only the full
 ///          singular-value vector is transferred to the host to evaluate the policy and statistics.
 ///          Factors stay on the input device. An owning rvalue may supply destructive workspace.
+/// \param options Exact driver with reduced vector extents.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto truncated_svd(Selector&& selector, Matrix&& matrix,
                                  SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {},
-                                 std::optional<Precision> requested = {})
+                                 SvdOptions options = {}, std::optional<Precision> requested = {})
 {
   auto const rows = matrix.extent(0), cols = matrix.extent(1);
-  auto exact =
-      detail::reduced_svd_for_truncation(std::forward<Selector>(selector), std::forward<Matrix>(matrix), requested);
+  auto exact = detail::reduced_svd_for_truncation(std::forward<Selector>(selector), std::forward<Matrix>(matrix),
+                                                  options, requested);
   auto info = detail::truncation_info(exact.singular_values, policy);
   auto factors = detail::svd_prefix_factors(exact.left_singular_vectors, exact.singular_values,
                                             exact.right_singular_vectors_adjoint, rows, cols, info.retained_rank);
@@ -362,27 +365,30 @@ template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 template <RankedTensorView<2> Matrix>
 [[nodiscard]] auto truncated_svd(Matrix&& matrix,
                                  SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {},
-                                 std::optional<Precision> requested = {})
+                                 SvdOptions options = {}, std::optional<Precision> requested = {})
 {
-  return truncated_svd(detail::truncated_svd_backend<Matrix>(), std::forward<Matrix>(matrix), std::move(policy),
-                       requested);
+  return truncated_svd(detail::svd_input_backend<Matrix>(options), std::forward<Matrix>(matrix), std::move(policy),
+                       options, requested);
 }
 
 /// \brief Compute and truncate at explicit working precision; cutoff scalars retain their precision rules.
 template <RankedTensorView<2> Matrix>
 [[nodiscard]] auto truncated_svd(Matrix&& matrix, Precision p,
-                                 SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {})
+                                 SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {},
+                                 SvdOptions options = {})
 {
-  return uni20::linalg::truncated_svd(std::forward<Matrix>(matrix), std::move(policy), std::optional<Precision>{p});
+  return uni20::linalg::truncated_svd(std::forward<Matrix>(matrix), std::move(policy), options,
+                                      std::optional<Precision>{p});
 }
 
 /// \brief Compute and truncate at explicit working precision; cutoff scalars retain their precision rules.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto truncated_svd(Selector&& selector, Matrix&& matrix, Precision p,
-                                 SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {})
+                                 SvdTruncationPolicy<make_real_t<tensor_element_t<Matrix>>> policy = {},
+                                 SvdOptions options = {})
 {
   return uni20::linalg::truncated_svd(std::forward<Selector>(selector), std::forward<Matrix>(matrix), std::move(policy),
-                                      std::optional<Precision>{p});
+                                      options, std::optional<Precision>{p});
 }
 
 /// \brief Truncate a dense tensor SVD across ordered row and column axes with Uni20's rank policy.
@@ -390,13 +396,14 @@ template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 ///          vector supplies the same statistics as the matrix overload.
 template <KernelBackendSelector Selector, TensorView A, std::integral Axis, std::size_t L, std::size_t R>
   requires(L > 0 && R > 0 && tensor_mdspec_t<A>::rank() == L + R)
-[[nodiscard]] auto truncated_svd(Selector selector, A const& input, std::array<Axis, L> row_axes,
-                                 std::array<Axis, R> column_axes,
-                                 SvdTruncationPolicy<make_real_t<tensor_element_t<A>>> policy = {})
+[[nodiscard]] auto
+truncated_svd(Selector selector, A const& input, std::array<Axis, L> row_axes, std::array<Axis, R> column_axes,
+              SvdTruncationPolicy<make_real_t<tensor_element_t<A>>> policy = {}, SvdOptions options = {})
 {
   detail::validate_svd_truncation_policy(policy);
+  detail::validate_truncated_svd_options(options);
   auto part = detail::decomposition_partition(input, row_axes, column_axes);
-  auto [u, s, vh] = detail::grouped_svd(std::move(selector), input, part, {});
+  auto [u, s, vh] = detail::grouped_svd(std::move(selector), input, part, options);
   auto info = detail::truncation_info(s, policy);
   auto k = static_cast<index_type>(info.retained_rank);
   if (k != part.rank)
@@ -421,9 +428,10 @@ template <KernelBackendSelector Selector, TensorView A, std::integral Axis, std:
 template <TensorView A, std::integral Axis, std::size_t L, std::size_t R>
   requires(L > 0 && R > 0 && tensor_mdspec_t<A>::rank() == L + R)
 [[nodiscard]] auto truncated_svd(A const& input, std::array<Axis, L> row_axes, std::array<Axis, R> column_axes,
-                                 SvdTruncationPolicy<make_real_t<tensor_element_t<A>>> policy = {})
+                                 SvdTruncationPolicy<make_real_t<tensor_element_t<A>>> policy = {},
+                                 SvdOptions options = {})
 {
-  return truncated_svd(detail::grouped_svd_backend<A>(), input, row_axes, column_axes, std::move(policy));
+  return truncated_svd(detail::svd_input_backend<A>(options), input, row_axes, column_axes, std::move(policy), options);
 }
 
 } // namespace uni20::linalg

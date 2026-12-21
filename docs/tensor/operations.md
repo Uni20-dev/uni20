@@ -588,6 +588,35 @@ workspaces, and Schur reordering indices.
 | `reorder_schur` | Reorder an existing Schur form. | In-place mutation of Schur form and optionally vectors. | No value API yet; no application-level async wrapper. |
 | `symmetric_tridiagonal_eigen` | Tridiagonal eigensystem over caller-provided spans and tensor output. | LAPACK-style mutable work/output buffers. | No value API yet; no application-level async wrapper. |
 
+### SVD driver selection
+
+Pass `SvdOptions` independently of the rank, cutoff and cluster policy.
+For example, to use LAPACK divide and conquer on the host,
+
+```cpp
+linalg::SvdOptions options{.driver = linalg::SvdDriver::DivideAndConquer};
+auto exact = linalg::svd(matrix, options);
+auto cut = linalg::truncated_svd(matrix, policy, options);
+auto grouped = linalg::truncated_svd(t, std::array{0, 2}, std::array{1, 3}, policy, options);
+```
+
+| Input | Default exact driver | `DivideAndConquer` |
+| --- | --- | --- |
+| Host real and complex fp32 and fp64 | LAPACK `gesvd` | LAPACK `gesdd` |
+| Host binary128 with MPLAPACK | `gesvd` | `gesdd` |
+| Configured packed binary80 and MPFR/MPC | `gesvd` | Unsupported |
+| CUDA real and complex fp32 and fp64 | cuSOLVER `gesvd` | Rejected with `std::invalid_argument` |
+| Explicit cuTensorNet selector | Algorithm configured on the selector | Unsupported |
+
+The matrix forms also accept a leading backend selector. Preserving and
+consuming `Async` matrix calls take the same options and schedule the
+decomposition with those options. Supply an explicit working precision
+immediately after the matrix, as in `truncated_svd(matrix, p, policy, options)`.
+Truncation always requires reduced vector extents. The exact dense call
+can request full extents on either side. Grouped tensor calls are
+synchronous. The [BlockTensor SVD](../symmetry/block_tensor.md#9-block-svd-decomposition-selection-and-materialization)
+uses the same exact driver choice for each sector.
+
 ### SVD truncation and degenerate clusters
 
 `linalg::truncated_svd` and `select_svd_states` share the same selection rule.
@@ -641,8 +670,7 @@ product over `k` reconstructs the retained approximation at `[u,l,r,d]`.
 The input may be a strided view. Matrix backends pack the cut in the
 input's memory domain with the first axis of each list varying fastest.
 The factors recover the listed order without a second permutation.
-The exact call accepts the same trailing `SvdOptions` as a matrix call,
-including full vector extents and the host divide-and-conquer driver.
+Both calls accept trailing [driver options](#svd-driver-selection).
 The existing asynchronous SVD calls take matrices.
 
 ### CUDA SVD truncation
