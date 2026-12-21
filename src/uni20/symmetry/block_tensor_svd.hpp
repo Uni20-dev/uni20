@@ -1227,6 +1227,12 @@ template <class T> auto cuda_leading_svd(cuda::DeviceResources& resources, CudaM
   return linalg::SvdResult{std::move(u), std::move(s), std::move(vh)};
 }
 #endif
+template <class R> struct OmittedSvdNorm
+{
+    R unit{};
+    R value{};
+};
+
 // Account for the uncomputed tail by measuring a residual. Subtracting nearly
 // equal squared norms can erase the entire discarded weight.
 template <class Matrix, class Result> auto omitted_svd_norm(Matrix& matrix, Result const& result)
@@ -1234,10 +1240,16 @@ template <class Matrix, class Result> auto omitted_svd_norm(Matrix& matrix, Resu
   using T = tensor_element_t<Matrix>;
   auto scaled =
       make_tensor_like(uninitialized, matrix, result.left_singular_vectors.extent(0), result.singular_values.extent(0));
-  copy(scaled, result.left_singular_vectors);
+  // Split the leading value into two square roots so the unit and its
+  // reciprocal stay representable even at the ends of the scalar range.
+  // Scale both terms during the existing copy and GEMM.
+  using R = make_real_t<T>;
+  R const unit = math::sqrt(result.host_singular_values.front());
+  R const inverse = R{1} / unit;
+  assign_transform(scaled, linalg::scale{inverse}, result.left_singular_vectors);
   linalg::scale_columns(scaled, result.singular_values);
-  linalg::gemm(matrix, T{-1}, scaled, result.right_singular_vectors_adjoint, T{1});
-  return uni20::norm_host(matrix);
+  linalg::gemm(matrix, T{-1}, scaled, result.right_singular_vectors_adjoint, T{inverse});
+  return OmittedSvdNorm<R>{unit, uni20::norm_host(matrix)};
 }
 
 template <class T> auto host_svd_candidates(ColumnMajorTensor<T, 2>& matrix, std::size_t count)
@@ -1259,19 +1271,17 @@ auto device_svd_candidates(cuda::DeviceResources& resources, CudaMatrix<T> const
 
 template <class R, class Decomposition>
 void complete_svd_statistics(linalg::SvdTruncationInfo<R>& info, Decomposition const& decomposition,
-                             std::span<R const> omitted, std::size_t available)
+                             std::span<OmittedSvdNorm<R> const> omitted, std::size_t available)
 {
   if (available == info.available_rank) return;
   info.available_rank = available;
   auto const spectrum = decomposition.spectrum();
-  R scale = spectrum.front().singular_value;
-  for (auto norm : omitted)
-    scale = std::max(scale, norm);
+  R const scale = spectrum.front().singular_value;
   if (scale == R{}) return;
   SvdNonnegativeSum<R> total, discarded;
   for (auto norm : omitted)
   {
-    R const ratio = norm / scale;
+    R const ratio = norm.value * (norm.unit / scale);
     total.add(ratio * ratio);
     discarded.add(ratio * ratio);
   }
@@ -1294,7 +1304,7 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
   auto const limit = policy.maximum_retained_extent;
   std::vector<std::optional<Sector>> sectors(inputs.size());
   std::vector<BlockSvdReport> history(inputs.size());
-  std::vector<R> omitted(inputs.size());
+  std::vector<OmittedSvdNorm<R>> omitted(inputs.size());
   std::vector<std::size_t> ranks(inputs.size());
   for (std::size_t i = 0; i < inputs.size(); ++i)
     ranks[i] = std::min(inputs[i].domain.flattened_extent, inputs[i].codomain.flattened_extent);
@@ -1319,8 +1329,13 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
       if (report) history[i].push_back({domain.charge, driver, rank, computed});
     };
     auto factor = [&] {
-      if constexpr (!ImmediateBlockTensorView<A>)
-        if (std::max(domain.flattened_extent, codomain.flattened_extent) > 3 * rank) count = rank;
+      auto const largest = std::max(domain.flattened_extent, codomain.flattened_extent);
+      if constexpr (ImmediateBlockTensorView<A>)
+      {
+        if (!linalg::lapack_detail::try_gesvdx_workspace<block_tensor_value_t<A>>(rank, largest)) count = rank;
+      }
+      else if (largest > 3 * rank)
+        count = rank;
       if (count < rank)
       {
         auto result = [&] {
@@ -1348,7 +1363,7 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
           return result;
         }
       }
-      omitted[i] = R{};
+      omitted[i] = {};
       record(BlockSvdDriver::Gesvd, rank);
       if constexpr (ImmediateBlockTensorView<A>)
         return retain_host_svd_result(linalg::svd(std::as_const(matrix)));
@@ -1401,7 +1416,7 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
   D decomposition(input.symmetry(), input.codomain(), input.domain(), {}, std::move(completed), context());
   auto selection = select_svd_states(decomposition.spectrum(), policy);
   auto info = selection.truncation();
-  complete_svd_statistics(info, decomposition, std::span<R const>{omitted},
+  complete_svd_statistics(info, decomposition, std::span<OmittedSvdNorm<R> const>{omitted},
                           std::accumulate(ranks.begin(), ranks.end(), std::size_t{}));
   return linalg::detail::with_truncation_info(paired_svd_factors(decomposition, selection), std::move(info));
 }

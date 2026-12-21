@@ -5,8 +5,41 @@
 
 namespace uni20::linalg::lapack_detail
 {
+struct GesvdxAuxiliaryWorkspace
+{
+    std::size_t integer_work;
+    std::size_t real_work;
+};
+
+// Bound offsets before the provider computes them in LAPACK integers. The
+// query supplies WORK, but never sizes the auxiliary arrays.
+template <uni20::LapackScalar T>
+constexpr std::optional<GesvdxAuxiliaryWorkspace> try_gesvdx_workspace(std::size_t rank, std::size_t largest)
+{
+  auto const iwork = try_lapack_workspace_size(rank, 12);
+  if (!iwork) return std::nullopt;
+  GesvdxAuxiliaryWorkspace result{.integer_work = static_cast<std::size_t>(*iwork), .real_work = 0};
+  if constexpr (Complex<T>)
+  {
+    // The bidiagonal solver also needs linear scratch for small sectors.
+    auto const coefficient = try_lapack_workspace_size(rank, 17, 40);
+    if (!coefficient || !try_lapack_workspace_size(rank, 3, largest)) return std::nullopt;
+    auto const rwork = try_lapack_workspace_size(rank, *coefficient);
+    if (!rwork) return std::nullopt;
+    result.real_work = static_cast<std::size_t>(*rwork);
+  }
+  else
+  {
+    // Cover both direct reduction and the QR/LQ path of real GESVDX.
+    auto const coefficient = try_lapack_workspace_size(rank, 3, 20);
+    if (!coefficient || !try_lapack_workspace_size(rank, *coefficient) ||
+        !try_lapack_workspace_size(rank, 4, largest))
+      return std::nullopt;
+  }
+  return result;
+}
+
 // GESVDX uses full-length scratch for S even when only a few vectors are requested.
-// The workspace query covers WORK alone. Bound integer products before the query.
 template <class T> auto leading_svd(ColumnMajorTensor<T, 2> const& input, std::size_t count)
 {
   using R = make_real_t<T>;
@@ -14,18 +47,13 @@ template <class T> auto leading_svd(ColumnMajorTensor<T, 2> const& input, std::s
   auto const n = uni20::blas::checked_blas_int(input.extent(1));
   auto const k = uni20::blas::checked_blas_int(count);
   auto const r = static_cast<std::size_t>(std::min(m, n));
-  auto const integer_size = try_lapack_workspace_size(r, 12);
-  // Complex GESVDX specifies 17*r*r real workspace entries. Reserve the
-  // additional linear scratch used by the bidiagonal solver for small r.
-  auto const bound = try_lapack_workspace_size(r, 17);
-  if (!integer_size || !bound || !try_lapack_workspace_size(r, *bound, 40 * r))
-    throw std::length_error("gesvdx sector workspace exceeds LAPACK integer range");
+  auto const workspace = try_gesvdx_workspace<T>(r, std::max(m, n));
+  if (!workspace) throw std::length_error("gesvdx sector workspace exceeds LAPACK integer range");
   auto a = input;
   ColumnMajorTensor<T, 2> u(uninitialized, m, k), vh(uninitialized, k, n);
   ColumnMajorTensor<R, 1> values(uninitialized, k);
-  std::vector<R> s(r), real_work;
-  std::vector<blas_int> iwork(*integer_size);
-  if constexpr (Complex<T>) real_work.resize(r * (*bound + 40));
+  std::vector<R> s(r), real_work(workspace->real_work);
+  std::vector<blas_int> iwork(workspace->integer_work);
   blas_int found{};
   auto solve = [&](T* work, blas_int size) {
     auto call = [&](auto... extra) {

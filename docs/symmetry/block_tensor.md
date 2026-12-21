@@ -720,7 +720,10 @@ the spectra, any incomplete sector whose final probe is retained doubles
 its range up to its full rank. Repeat until the boundary is resolved.
 `Drop` and `Split` need no further candidates.
 
-- The host uses LAPACK `gesvdx` for a strict prefix.
+- The host uses LAPACK `gesvdx` for a strict prefix. A sector whose
+  workspace bounds exceed the LAPACK integer range uses full SVD. The
+  bounds cover both direct and QR/LQ reduction. Only complex inputs
+  require the separate real workspace.
 - CUDA uses the largest eigenpairs of the Hermitian matrix with zero
   diagonal blocks and off-diagonal blocks `A` and `A†`. Each positive
   eigenvalue is a singular value. Its unit eigenvector stacks the two
@@ -737,7 +740,11 @@ its range up to its full rank. Repeat until the boundary is resolved.
   no runtime timing heuristic.
 
 For a partial spectrum, the solver measures the Frobenius norm of
-`A − U S Vh` for the computed candidates in that sector. The squared
+`A − U S Vh` for the computed candidates in that sector. The factor copy
+and matrix product divide both terms by the square root of the leading
+sector singular value. The solver keeps this scale separate until it
+normalizes against the global leading value, so even a residual norm
+outside the scalar range can yield a finite discarded weight. The squared
 residual supplies the omitted weight. Its sum with the discarded candidate
 squares is normalized by the total of all candidate squares and omitted
 weights. This avoids subtracting nearly equal squared norms. Very small

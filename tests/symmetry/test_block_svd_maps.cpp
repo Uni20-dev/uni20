@@ -184,6 +184,51 @@ template <class Map> void check_selected(Map const& a, BlockSvdDriver driver)
 
 TEST(BlockSvdMaps, SelectedSectorsExtendAcrossCharges) { check_selected(clustered_map(), BlockSvdDriver::Gesvdx); }
 
+TEST(BlockSvdMaps, GesvdxWorkspaceDependsOnScalar)
+{
+  using linalg::lapack_detail::try_gesvdx_workspace;
+  // Exercise the allocation plan without allocating a 12000 by 12000 matrix.
+  auto const real = try_gesvdx_workspace<double>(12000, 12000);
+  ASSERT_TRUE(real);
+  EXPECT_EQ(real->integer_work, 144000u);
+  EXPECT_EQ(real->real_work, 0u);
+  auto const complex_work = try_gesvdx_workspace<cdouble>(12000, 12000);
+  if constexpr (sizeof(blas_int) == 4)
+  {
+    EXPECT_FALSE(complex_work);
+    EXPECT_FALSE(try_gesvdx_workspace<float>(33000, 33000));
+  }
+  else
+  {
+    ASSERT_TRUE(complex_work);
+    EXPECT_EQ(complex_work->real_work, 2448480000u);
+  }
+  EXPECT_FALSE(try_gesvdx_workspace<double>(numeric_limits<blas_int>::max() / 12 + 1,
+                                           numeric_limits<blas_int>::max() / 12 + 1));
+}
+
+TEST(BlockSvdMaps, OmittedTailCanExceedTheScalarRange)
+{
+  symmetry::Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{symmetry::QNum::identity(sym), 4}}, "x");
+  using Map = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map a(sym, Codomain{x}, Domain{x});
+  auto b = a.block(BlockKey<2>{{0, 0}});
+  b[0, 0] = 1.7e308;
+  b[1, 1] = 1.6e308;
+  b[2, 2] = 1.5e308;
+  b[3, 3] = 1.4e308;
+  linalg::SvdTruncationPolicy<double> policy{.maximum_retained_extent = 1};
+  BlockSvdReport report;
+  auto cut = linalg::truncated_svd(a, policy, {}, &report);
+  ASSERT_EQ(report.size(), 1u);
+  EXPECT_EQ(report.front().driver, BlockSvdDriver::Gesvdx);
+  auto full = block_svd(a);
+  auto selection = select_svd_states(full.spectrum(), policy);
+  EXPECT_NEAR(selection.truncation().discarded_weight, 677. / 966., 1e-14);
+  EXPECT_NEAR(cut.truncation.discarded_weight, selection.truncation().discarded_weight, 1e-14);
+}
+
 TEST(BlockSvdMaps, OmittedTailSurvivesCancellation)
 {
   symmetry::Symmetry const sym{"N:U(1)"};
