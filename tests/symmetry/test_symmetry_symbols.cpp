@@ -1,0 +1,470 @@
+#include <uni20/async/tbb_scheduler.hpp>
+#include <uni20/symmetry/qnum.hpp>
+
+#include "../numerics/scalar_precision_context.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <format>
+#include <vector>
+
+namespace
+{
+using namespace uni20;
+using namespace uni20::symmetry;
+using uni20::detail::ExactSymbol;
+
+template <class T>
+concept ImplicitPrecision = requires(Symmetry s) { s.symbols<T>(); };
+static_assert(ImplicitPrecision<double> && !ImplicitPrecision<uni20::complex<double>> &&
+              !ImplicitPrecision<ExactSymbol>);
+static_assert(std::is_trivially_copyable_v<SymbolTable<double>>);
+static_assert(std::is_trivially_copyable_v<FMatrix<double>>);
+#if UNI20_HAS_MPREAL
+static_assert(!ImplicitPrecision<mpreal>);
+#endif
+
+// A one-sector factor makes evaluations observable without a production
+// cache inspection API. Its U(1) spectator changes the packed labels.
+class CountingUnit final : public detail::SymmetryFactorBase {
+  public:
+    mutable std::atomic<int> evaluations{0};
+    auto fusion_style() const -> FusionStyle override { return FusionStyle::unique; }
+    auto braiding_style() const -> BraidingStyle override { return BraidingStyle::bosonic; }
+    bool has_trivial_associator() const override { return true; }
+    auto packing_axis() const -> detail::ChargeAxis override { return {1, detail::ChargeSteps::nonnegative, 1}; }
+    auto type_name() const -> std::string_view override { return "CountingUnit"; }
+    auto dual_code(Code) const -> Code override { return 0; }
+    auto qdim_code(Code) const -> double override { return 1; }
+    auto degree_code(Code) const -> int override { return 1; }
+    auto add_codes(Code, Code) const -> Code override { return 0; }
+    auto format_code(Code, label_notation) const -> std::string override { return "0"; }
+    auto exact_F_code(Code, Code, Code, Code, Code, Code) const -> Symbol override
+    {
+      ++evaluations;
+      return Symbol(1);
+    }
+};
+
+TEST(SymmetrySymbols, ReuseLocalCoefficientAcrossSpectatorsAndPrecisions)
+{
+  CountingUnit counter;
+  detail::SymmetryImpl const first({{"U", &counter}, {"N", &detail::u1_factor()}});
+  detail::SymmetryImpl const second({{"U", &counter}, {"Q", &detail::u1_factor()}});
+  Symmetry const s{&first};
+  auto const table = s.symbols<double>();
+  auto const unit = QNum::identity(s);
+  auto const other = make_qnum(s, {{"N", 1}});
+  async::TbbScheduler scheduler{4};
+  std::array<double, 32> values{};
+  scheduler.execute_batch(values.size(), [&](std::size_t i) {
+    auto const a = i % 2 ? unit : other;
+    values[i] = i % 4 < 2 ? table.F(a, unit, unit, a, a, unit) : table.F_matrix(a, unit, unit, a)[0, 0];
+  });
+  EXPECT_TRUE(std::ranges::all_of(values, [](double x) { return x == 1; }));
+  EXPECT_EQ(Symmetry{&first}.symbols<double>().F(unit, unit, unit, unit, unit, unit), 1);
+  EXPECT_EQ(s.symbols<float>().F(unit, unit, unit, unit, unit, unit), 1.0f);
+  EXPECT_EQ(counter.evaluations.load(), 1);
+  Symmetry const separate{&second};
+  auto const z = QNum::identity(separate);
+  EXPECT_EQ(separate.symbols<double>().F(z, z, z, z, z, z), 1);
+  EXPECT_EQ(counter.evaluations.load(), 2);
+}
+
+TEST(SymmetrySymbols, ParityStatistics)
+{
+  for (bool fermion : {false, true})
+  {
+    Symmetry const s(fermion ? "P:FermionParity" : "P:Parity");
+    auto const even = QNum::identity(s);
+    auto const odd = fermion ? make_qnum(s, {{"P", FermionParity{-1}}}) : make_qnum(s, {{"P", Parity{-1}}});
+    EXPECT_EQ(s.fusion_style(), FusionStyle::unique);
+    EXPECT_EQ(s.braiding_style(), fermion ? BraidingStyle::fermionic : BraidingStyle::bosonic);
+    EXPECT_TRUE(s.has_trivial_associator());
+    EXPECT_EQ(dual(odd), odd);
+    EXPECT_EQ(odd + odd, even);
+    EXPECT_EQ(s.symbols<double>().twist(odd), (fermion ? -1 : 1));
+    EXPECT_EQ(s.symbols<double>().twist(even), 1);
+    EXPECT_EQ(s.symbols<double>().dimension(odd), 1);
+    EXPECT_EQ(s.symbols<double>().kappa(odd), 1);
+    EXPECT_THROW(s.symbols<double>().R(even, odd, even), std::invalid_argument);
+    for (auto a : {even, odd})
+      for (auto b : {even, odd})
+      {
+        EXPECT_EQ(s.symbols<double>().R(a, b, a + b), (fermion && a == odd && b == odd ? -1 : 1));
+        EXPECT_EQ(s.fuse(a, b), (std::vector<FusionChannel<QNum>>{{a + b, 1}}));
+        for (auto c : {even, odd})
+          EXPECT_EQ(s.symbols<double>().F(a, b, c, a + b + c, a + b, b + c), 1);
+      }
+  }
+  EXPECT_THROW(FermionParity{0}, std::invalid_argument);
+  EXPECT_THROW(make_qnum(Symmetry{"P:FermionParity"}, {{"P", Parity{-1}}}), std::invalid_argument);
+}
+
+TEST(SymmetrySymbols, FermionProductAndTrivial)
+{
+  Symmetry const fermion{"P:FermionParity,N:U(1)"};
+  auto const odd = make_qnum(fermion, {{"P", FermionParity{-1}}, {"N", 1}});
+  auto const even = odd + odd;
+  EXPECT_EQ(fermion_parity_component(even, "P"), FermionParity{1});
+  EXPECT_EQ(u1_component(even, "N"), U1(2));
+  EXPECT_EQ(fermion.symbols<double>().R(odd, odd, even), -1);
+  EXPECT_EQ(fermion.symbols<double>().twist(odd), -1);
+  EXPECT_EQ(fermion.symbols<double>().kappa(odd), 1);
+  EXPECT_EQ(fermion.symbols<double>().dimension(odd), 1);
+  EXPECT_EQ(fermion.symbols<double>().F(odd, odd, odd, even + odd, even, even), 1);
+
+  auto const t = Symmetry::trivial();
+  auto const unit = QNum::identity(t);
+  EXPECT_EQ(t.fuse(unit, unit), (std::vector<FusionChannel<QNum>>{{unit, 1}}));
+  EXPECT_EQ(t.symbols<double>().F(unit, unit, unit, unit, unit, unit), 1);
+  EXPECT_EQ(t.symbols<double>().R(unit, unit, unit), 1.0);
+  auto const view = fermion.symbols<double>().F_matrix(odd, odd, odd, even + odd);
+  ASSERT_EQ(view.values.size(), 1);
+  EXPECT_EQ((view[0, 0]), 1.0);
+  EXPECT_EQ(fermion.symbols<float>().twist(odd), -1.0f);
+#if UNI20_HAS_FLOAT128
+  EXPECT_EQ(fermion.symbols<float128>().twist(odd), float128(-1));
+#endif
+  EXPECT_EQ(fermion.symbols<long double>().dimension(odd), 1.0L);
+  EXPECT_THROW(fermion.symbols<double>(Precision::bits(24)), std::invalid_argument);
+  EXPECT_THROW(fermion.symbols<double>().F(odd, odd, odd, odd, even, even), std::invalid_argument);
+}
+
+#if !UNI20_HAS_MPREAL
+TEST(SymmetrySymbols, SpinRequiresMpfr)
+{
+  try
+  {
+    static_cast<void>(Symmetry{"J:SU(2)"});
+    FAIL() << "expected the missing MPFR diagnostic";
+  }
+  catch (std::invalid_argument const& e)
+  {
+    EXPECT_NE(std::string_view(e.what()).find("MPFR"), std::string_view::npos);
+  }
+}
+#else
+auto spin(int twice) -> SU2 { return SU2{from_twice(twice)}; }
+
+auto root(int sign, int n, int d) -> ExactSymbol
+{
+  return ExactSymbol::root(sign, exact_rational(n) / exact_rational(d));
+}
+
+TEST(SymmetrySymbols, SpinLabelsAndFusion)
+{
+  Symmetry const s{"J:SU(2)"};
+  auto const zero = QNum::identity(s);
+  auto const half = make_qnum(s, {{"J", spin(1)}});
+  auto const one = make_qnum(s, {{"J", SU2{1}}});
+  EXPECT_THROW(SU2{-1}, std::invalid_argument);
+  EXPECT_THROW(make_qnum(s, {{"J", 1}}), std::invalid_argument);
+  EXPECT_EQ(s.fusion_style(), FusionStyle::multiplicity_free);
+  EXPECT_EQ(s.braiding_style(), BraidingStyle::bosonic);
+  EXPECT_FALSE(s.has_trivial_associator());
+  EXPECT_FALSE(s.is_finite());
+  EXPECT_EQ(su2_component(half, "J"), spin(1));
+  EXPECT_EQ(std::format("{}", spin(1)), "0.5");
+  EXPECT_EQ(fmt::format("{:r}", spin(1)), "1/2");
+  EXPECT_EQ(half.raw_code(), 1);
+  EXPECT_EQ(dual(half), half);
+  EXPECT_EQ(degree(half), 2);
+  EXPECT_EQ(qdim(one), 3.0);
+  // The dimension of this sector is not representable in fp64.
+  auto const p = Precision::bits(128);
+  QNum const large(s, 1ULL << 53);
+  EXPECT_THROW(degree(large), std::overflow_error);
+  EXPECT_EQ(s.symbols<mpreal>(p).dimension(large), mpreal((1ULL << 53) + 1, p));
+  EXPECT_THROW(half + zero, std::invalid_argument);
+  EXPECT_THROW(s.fuse(half, QNum::identity(Symmetry{"K:SU(2)"})), std::invalid_argument);
+  EXPECT_THROW(s.symbols<double>().R(half, half, half), std::invalid_argument);
+  EXPECT_THROW(s.symbols<double>().F(half, half, half, half, zero, half), std::invalid_argument);
+  EXPECT_THROW(s.symbols<double>(Precision::bits(24)), std::invalid_argument);
+  EXPECT_THROW(s.symbols<double>().twist(QNum::identity(Symmetry::trivial())), std::invalid_argument);
+  EXPECT_TRUE(s.symbols<double>().F_matrix(half, half, half, zero).values.empty());
+  EXPECT_THROW(s.symbols<mpreal>(Precision::exact()), std::invalid_argument);
+  EXPECT_THROW(s.symbols<double>().F_matrix(half, half, half, QNum::identity(Symmetry::trivial())),
+               std::invalid_argument);
+  for (int a = 0; a <= 9; ++a)
+    for (int b = 0; b <= 9; ++b)
+    {
+      auto const x = QNum(s, a), y = QNum(s, b);
+      EXPECT_EQ(s.symbols<double>().dimension(x), a + 1);
+      EXPECT_EQ(s.symbols<double>().kappa(x), (a % 2 ? -1 : 1));
+      EXPECT_EQ(s.symbols<double>().twist(x), 1);
+      auto const outputs = s.fuse(x, y);
+      ASSERT_EQ(outputs.size(), std::size_t(std::min(a, b) + 1));
+      int dimensions = 0;
+      for (std::size_t i = 0; i < outputs.size(); ++i)
+      {
+        auto const& [z, m] = outputs[i];
+        EXPECT_EQ(m, 1);
+        EXPECT_EQ(z.raw_code(), std::abs(a - b) + 2 * i);
+        EXPECT_EQ(s.symbols<double>().R(x, y, z), (outputs.size() - 1 - i) % 2 ? -1.0 : 1.0);
+        dimensions += degree(z);
+      }
+      EXPECT_EQ(dimensions, degree(x) * degree(y));
+    }
+}
+
+TEST(SymmetrySymbols, WorkedMatrixClosedFormsAndAdmissibleZero)
+{
+  Symmetry const s{"S:SU(2)"};
+  QNum const zero(s, 0), half(s, 1), one(s, 2), three_halves(s, 3), two(s, 4);
+  auto const table = s.symbols<double>();
+  auto const m = table.F_matrix(half, half, half, half);
+  for (int n = 0; n < 48; ++n)
+  {
+    QNum const j(s, n);
+    table.F_matrix(j, zero, zero, j);
+  }
+  auto const again = Symmetry{"S:SU(2)"}.symbols<double>().F_matrix(half, half, half, half);
+  EXPECT_EQ(m.values.data(), again.values.data());
+  EXPECT_EQ(m.left.data(), again.left.data());
+  EXPECT_EQ(m.right.data(), again.right.data());
+  EXPECT_TRUE(std::ranges::equal(m.left, (std::vector{zero, one})));
+  EXPECT_TRUE(std::ranges::equal(m.right, m.left));
+  auto const x = math::sqrt(3.0) / 2;
+  EXPECT_TRUE(std::ranges::equal(m.values, (std::vector{-0.5, x, x, 0.5})));
+  // Distinct row and column labels fix the direction of the basis change.
+  auto const mixed = s.symbols<double>().F_matrix(half, half, one, one);
+  EXPECT_TRUE(std::ranges::equal(mixed.left, (std::vector{zero, one})));
+  EXPECT_TRUE(std::ranges::equal(mixed.right, (std::vector{half, three_halves})));
+  EXPECT_EQ((mixed[0, 0]), root(-1, 1, 3).at<double>());
+  EXPECT_EQ((mixed[0, 1]), root(1, 2, 3).at<double>());
+  auto const z = s.symbols<double>().F_matrix(two, two, three_halves, three_halves);
+  ASSERT_EQ(z.values.size(), 16);
+  EXPECT_EQ(z.left[2], two);
+  EXPECT_EQ(z.right[1], three_halves);
+  EXPECT_EQ((z[2, 1]), 0);
+  auto const& su2 = *s.factors().front().factor;
+  // Coupling two equal spins to the unit fixes the first row independently of the Racah sum.
+  for (int n = 1; n <= 12; ++n)
+  {
+    for (int k = 0; k <= n; ++k)
+      EXPECT_EQ(su2.exact_F_code(n, n, n, n, 0, 2 * k), root((n + k) % 2 ? -1 : 1, 2 * k + 1, (n + 1) * (n + 1)));
+  }
+  QNum const j64(s, 128), j64half(s, 129);
+  EXPECT_EQ(su2.exact_F_code(128, 128, 128, 128, 0, 0), root(1, 1, 129 * 129));
+  // Independent reference: 129 * sympy.physics.wigner.wigner_6j(*[64]*6).
+  auto const reference = exact_rational("90367640378561868014524991762418904153140494951487/"
+                                        "2191321612980924928215855874862683079927760637855150");
+  auto const large = su2.exact_F_code(128, 128, 128, 128, 128, 128);
+  EXPECT_EQ(large.sign(), 1);
+  EXPECT_EQ(large.square(), reference * reference);
+  EXPECT_EQ(su2.exact_F_code(129, 129, 129, 129, 0, 0), root(-1, 1, 130 * 130));
+  EXPECT_EQ(s.fuse(j64, half).back().sector, j64half);
+}
+
+TEST(SymmetrySymbols, Products)
+{
+  Symmetry const p{"S:SU(2),N:U(1)"}, s{"S:SU(2)"};
+  auto label = [&](int j, int n) { return make_qnum(p, {{"S", spin(j)}, {"N", n}}); };
+  auto const a = label(1, 1), b = label(1, -1), c = label(1, 2), d = label(1, 2);
+  auto const e = label(0, 0), f = label(2, 1);
+  QNum const h(s, 1);
+  EXPECT_EQ(p.symbols<double>().F(a, b, c, d, e, f), s.symbols<double>().F(h, h, h, h, QNum(s, 0), QNum(s, 2)));
+  EXPECT_EQ(p.symbols<double>().R(a, b, e), s.symbols<double>().R(h, h, QNum(s, 0)));
+  EXPECT_EQ(p.symbols<double>().dimension(a), s.symbols<double>().dimension(h));
+  EXPECT_EQ(p.symbols<double>().twist(a), s.symbols<double>().twist(h));
+  EXPECT_EQ(p.symbols<double>().kappa(a), s.symbols<double>().kappa(h));
+  EXPECT_TRUE(std::ranges::equal(p.symbols<double>().F_matrix(a, b, c, d).right, std::vector{label(0, 1), f}));
+  EXPECT_THROW(p.symbols<double>().F(a, b, c, d, e, label(2, 0)), std::invalid_argument);
+  EXPECT_THROW(a + b, std::invalid_argument);
+  Symmetry const pair{"A:SU(2),B:SU(2)"};
+  auto const l = make_qnum(pair, {{"A", SU2{64}}, {"B", SU2{64}}});
+  auto const exact = s.factors().front().factor->exact_F_code(128, 128, 128, 128, 128, 128);
+  EXPECT_EQ(pair.symbols<double>().F(l, l, l, l, l, l), (exact * exact).at<double>());
+  EXPECT_EQ(pair.symbols<double>().dimension(l), 129 * 129);
+  auto const j = make_qnum(pair, {{"A", SU2{1}}, {"B", SU2{1}}});
+  auto const hh = make_qnum(pair, {{"A", spin(1)}, {"B", spin(1)}});
+  auto const zz = QNum::identity(pair);
+  // Rounding sqrt(3)/2 before multiplication would give the preceding double.
+  EXPECT_EQ(pair.symbols<double>().F(hh, hh, hh, hh, zz, j), 0.75);
+  auto const outputs = pair.fuse(j, j);
+  ASSERT_EQ(outputs.size(), 9);
+  EXPECT_TRUE(std::ranges::is_sorted(outputs, {}, [](auto const& ch) { return ch.sector.raw_code(); }));
+  auto const big = make_qnum(pair, {{"A", SU2{30000}}, {"B", SU2{30000}}});
+  EXPECT_THROW(degree(big), std::overflow_error);
+  EXPECT_EQ(pair.symbols<double>().dimension(big), 60001LL * 60001);
+}
+
+auto outputs(Symmetry s, QNum a, QNum b) -> std::vector<QNum>
+{
+  std::vector<QNum> v;
+  for (auto const& ch : s.fuse(a, b))
+    v.push_back(ch.sector);
+  return v;
+}
+
+bool allowed(QNum a, QNum b, QNum c)
+{
+  auto const x = a.raw_code(), y = b.raw_code(), z = c.raw_code();
+  return (x + y + z) % 2 == 0 && z <= x + y && x <= y + z && y <= x + z;
+}
+
+using RealType = long double;
+constexpr auto tolerance = 32 * uni20::numeric_limits<RealType>::epsilon();
+
+TEST(SymmetrySymbols, UnitaryAndHexagons)
+{
+  Symmetry const s{"J:SU(2)"};
+  auto const table = s.symbols<RealType>();
+  for (int i = 0; i <= 4; ++i)
+    for (int j = 0; j <= 4; ++j)
+      for (int k = 0; k <= 4; ++k)
+      {
+        QNum const a(s, i), b(s, j), c(s, k);
+        for (int l = (i + j + k) % 2; l <= i + j + k; l += 2)
+        {
+          QNum const d(s, l);
+          auto const m = table.F_matrix(a, c, b, d);
+          ASSERT_EQ(m.left.size(), m.right.size());
+          for (std::size_t row = 0; row < m.left.size(); ++row)
+            for (std::size_t col = 0; col < m.right.size(); ++col)
+            {
+              RealType dot = 0;
+              for (std::size_t t = 0; t < m.right.size(); ++t)
+                dot += m[row, t] * m[col, t];
+              EXPECT_LE(math::abs(dot - RealType(row == col)), tolerance);
+              auto const e = m.left[row], f = m.right[col];
+              for (bool reverse : {false, true})
+              {
+                auto R = [&](QNum x, QNum y, QNum z) { return reverse ? table.R(y, x, z) : table.R(x, y, z); };
+                auto const lhs = R(c, a, e) * m[row, col] * R(c, b, f);
+                RealType rhs = 0;
+                for (auto g : outputs(s, a, b))
+                  if (allowed(c, g, d)) rhs += table.F(c, a, b, d, e, g) * R(c, g, d) * table.F(a, b, c, d, g, f);
+                EXPECT_LE(math::abs(lhs - rhs), tolerance);
+              }
+            }
+        }
+      }
+}
+
+TEST(SymmetrySymbols, Pentagon)
+{
+  Symmetry const s{"J:SU(2)"};
+  auto const table = s.symbols<RealType>();
+  std::array const labels{QNum(s, 0), QNum(s, 1), QNum(s, 2), QNum(s, 3)};
+  // Compare both paths from (((ab)f c)g d)e to (a (b (cd)h)i)e.
+  for (auto a : labels)
+    for (auto b : labels)
+      for (auto c : labels)
+        for (auto d : labels)
+          for (auto f : outputs(s, a, b))
+            for (auto g : outputs(s, f, c))
+              for (auto e : outputs(s, g, d))
+                for (auto h : outputs(s, c, d))
+                  for (auto i : outputs(s, b, h))
+                  {
+                    if (!allowed(a, i, e)) continue;
+                    RealType lhs = 0, rhs = 0;
+                    if (allowed(f, h, e)) lhs = table.F(f, c, d, e, g, h) * table.F(a, b, h, e, f, i);
+                    for (auto j : outputs(s, b, c))
+                      if (allowed(a, j, g) && allowed(j, d, i))
+                        rhs += table.F(a, b, c, g, f, j) * table.F(a, j, d, e, g, i) * table.F(b, c, d, i, j, h);
+                    EXPECT_LE(math::abs(lhs - rhs), tolerance);
+                  }
+}
+
+// Enclose sqrt(q) by directed MPFR square roots independently of rootn.
+// The interval must select a unique nearest result at the target precision.
+auto oracle(ExactSymbol const& symbol, Precision p) -> mpreal
+{
+  auto const work = Precision::bits(2 * p.bit_count() + 64);
+  auto bound = [&](mpfr_rnd_t direction) {
+    detail::mpfr_value v(work);
+    mpfr_set_q(v.value, symbol.square().native_handle(), direction);
+    mpfr_sqrt(v.value, v.value, direction);
+    return mpreal(v.value, p);
+  };
+  auto const lo = bound(MPFR_RNDD), hi = bound(MPFR_RNDU);
+  EXPECT_EQ(lo, hi);
+  return symbol.sign() < 0 ? -lo : lo;
+}
+
+template <class C> void check_precision()
+{
+  using T = typename C::real_type;
+  auto const p = C::precision();
+  Symmetry const s{"S:SU(2)"};
+  QNum const h(s, 1), z(s, 0), one(s, 2);
+  auto const table = s.symbols<T>(p);
+  auto const matrix = table.F_matrix(h, h, h, h);
+  C::expect_precision(matrix[0, 1]);
+  EXPECT_EQ((matrix[0, 1]), math::sqrt(C::real(3)) / C::real(2));
+  for (int spin2 : {1, 2, 3, 6, 12, 32, 128, 130})
+  {
+    QNum const j(s, spin2);
+    for (int e : {0, spin2 / 2 * 2})
+      for (int f : {2, spin2 * 2})
+      {
+        QNum const left(s, e), right(s, f);
+        auto const exact = s.factors().front().factor->exact_F_code(spin2, spin2, spin2, spin2, e, f);
+        auto const actual = table.F(j, j, j, j, left, right);
+        C::expect_precision(actual);
+        EXPECT_EQ(mpreal(actual, p), oracle(exact, p));
+      }
+  }
+  EXPECT_EQ(table.R(h, h, z), C::real(-1));
+  EXPECT_EQ(table.dimension(one), C::real(3));
+}
+TEST(SymmetrySymbols, Float32) { check_precision<test::ScalarPrecisionContext<float, false>>(); }
+TEST(SymmetrySymbols, Float64) { check_precision<test::ScalarPrecisionContext<double, false>>(); }
+#if UNI20_HAS_FLOAT80
+TEST(SymmetrySymbols, Float80) { check_precision<test::ScalarPrecisionContext<float80, false>>(); }
+#endif
+#if UNI20_HAS_FLOAT128
+TEST(SymmetrySymbols, Float128) { check_precision<test::ScalarPrecisionContext<float128, false>>(); }
+#endif
+TEST(SymmetrySymbols, Mpfr)
+{
+  check_precision<test::ScalarPrecisionContext<mpreal, false, 128>>();
+  check_precision<test::ScalarPrecisionContext<mpreal, false, 256>>();
+  check_precision<test::ScalarPrecisionContext<mpreal, false, 128>>();
+}
+
+TEST(SymmetrySymbols, RoundOnlyOnce)
+{
+  auto const tiny = uni20::pown(mpreal(2), -300).exact_value();
+  auto const gap = uni20::numeric_limits<float>::denorm_min();
+  EXPECT_EQ(ExactSymbol::root(1, tiny).at<float>(), 0.0f);
+  EXPECT_EQ(ExactSymbol::root(1, tiny * exact_rational("1.000000001")).at<float>(), gap);
+  EXPECT_EQ(ExactSymbol::root(-1, tiny * exact_rational(9)).at<float>(), -2 * gap);
+  EXPECT_EQ(ExactSymbol::root(1, tiny * exact_rational("8.999999999")).at<float>(), gap);
+  EXPECT_EQ(ExactSymbol::root(1, tiny * exact_rational("25.000000001")).at<float>(), 3 * gap);
+  auto const square = exact_rational("1.000000119209293103495");
+  EXPECT_THROW(ExactSymbol::root(1, exact_rational(-1)), std::invalid_argument);
+  auto const q = root(1, 25, 3);
+
+  EXPECT_EQ(q.at<double>(), 2.8867513459481287);
+  EXPECT_EQ(ExactSymbol::root(1, square).at<float>(), 1.0f + uni20::numeric_limits<float>::epsilon());
+  EXPECT_THROW(ExactSymbol(1).at<mpreal>(Precision::exact()), std::invalid_argument);
+}
+
+TEST(SymmetrySymbols, ConcurrentRequests)
+{
+  Symmetry const s{"spin:SU(2)"};
+  QNum const h(s, 1), zero(s, 0), one(s, 2);
+  async::TbbScheduler scheduler{4};
+  auto const bound = s.symbols<mpreal>(Precision::bits(128));
+  auto const copy = bound;
+  std::array<mpreal, 64> results;
+  scheduler.execute_batch(results.size(), [&](std::size_t i) {
+    Symmetry const same{"spin:SU(2)"};
+    results[i] = same.symbols<mpreal>(Precision::bits(i % 2 ? 128 : 256)).F(h, h, h, h, zero, one);
+  });
+  EXPECT_EQ(&copy.F(h, h, h, h, zero, one), &s.symbols<mpreal>(Precision::bits(128)).F(h, h, h, h, zero, one));
+  EXPECT_NE(&copy.F(h, h, h, h, zero, one), &s.symbols<mpreal>(Precision::bits(256)).F(h, h, h, h, zero, one));
+  for (std::size_t i = 0; i < results.size(); ++i)
+  {
+    auto const p = Precision::bits(i % 2 ? 128 : 256);
+    EXPECT_EQ(results[i].precision(), p);
+    EXPECT_EQ(results[i], oracle(root(1, 3, 4), p));
+  }
+}
+#endif
+} // namespace

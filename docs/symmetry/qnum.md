@@ -23,6 +23,8 @@ The implemented layer contains:
 - `Domain<...>` and `Codomain<...>` are ordered morphism-boundary values.
 - `U1` is the value-level quantum-number type of a U(1) factor.
 - `Parity` represents the even and odd characters of ordinary bosonic parity.
+- `FermionParity` adds signs for odd exchanges and twists.
+- `SU2` labels spin sectors in builds with MPFR.
 - `ZN` represents integer and half-integer charges modulo N for a cyclic
   factor `Z(N)` with order from 1 through 2^62.
 
@@ -33,6 +35,8 @@ The relevant headers are:
 - `src/uni20/symmetry/category.hpp`
 - `src/uni20/symmetry/charge_packing.hpp`
 - `src/uni20/symmetry/dense_space.hpp`
+- `src/uni20/symmetry/exact_symbol.hpp`
+- `src/uni20/symmetry/su2.hpp`
 - `src/uni20/symmetry/irregular_space.hpp`
 - `src/uni20/symmetry/local_space.hpp`
 - `src/uni20/symmetry/morphism_boundary.hpp`
@@ -49,7 +53,7 @@ The relevant headers are:
 ### Namespace
 
 The symmetry vocabulary lives in `uni20::symmetry`: `Symmetry`, `QNum`,
-`QNumList`, the factor types `U1`, `Z`, `ZN` and `Parity`, and the functions
+`QNumList`, the factor types `U1`, `Z`, `ZN`, `Parity`, `FermionParity` and `SU2`, and the functions
 that build or inspect a charge, such as `make_qnum`, `zn_component` and
 `parity_component`. Functions that take a charge, such as `dual`, `qdim` and
 `to_string`, are found by argument-dependent lookup. The spaces (`BlockSpace`,
@@ -112,7 +116,7 @@ Current properties:
 A finite symmetry has a finite number of distinct charge labels. The empty
 product has one, parity has two, and `Z(N)` has `2N`, including half-integer
 charges. Direct products multiply these counts. Any product containing U(1)
-has infinitely many charges.
+or SU(2) has infinitely many charges.
 
 ```cpp
 Symmetry sym{"Q:Z(3),P:Parity"};
@@ -274,6 +278,109 @@ For a whole quantum number, `fmt::format("{:p}", q)` gives `N=½,P=-`.
 For a numeric parity column with an explicit positive sign, format the
 individual charge, for example `fmt::format("{:+}", parity_component(q, "P"))`.
 
+### Fermion parity
+
+`FermionParity{+1}` and `FermionParity{-1}` use the same labels, formatting,
+duals and fusion as ordinary parity. They are a separate factor. Exchanging
+two odd sectors gives −1, and the odd sector has twist −1. Both dimensions
+and Frobenius–Schur indicators are one. Every allowed associator entry is one.
+
+```cpp
+Symmetry fermions{"P:FermionParity,N:U(1)"};
+auto odd = make_qnum(fermions, {{"P", FermionParity{-1}}, {"N", 1}});
+auto even = odd + odd;
+auto exchange = fermions.symbols<double>().R(odd, odd, even); // -1
+auto parity = fermion_parity_component(even, "P");  // FermionParity{+1}
+```
+
+The two charges in this product are independent. Applications that require
+parity to agree with particle number modulo two must choose those sectors.
+
+### SU(2)
+
+SU(2) requires a build with MPFR (`UNI20_HAS_MPREAL`). Request it at configure
+time with `-DUNI20_ENABLE_MPREAL=ON`. A build without that support rejects
+`"S:SU(2)"` with an explicit diagnostic. The Abelian factors work in both builds.
+
+`SU2` stores a nonnegative `half_int` spin. The local code is twice the spin.
+Every sector is self-dual, with degree and dimension $2j+1$. Fusion gives
+each spin from $|a-b|$ through $a+b$ in unit steps, with multiplicity one.
+Use `su2_component(q, "S")` to read the value. The packed label limits apply.
+There is no separate spin cutoff for the Racah sum. Its factorials and integer
+sum use GMP, so time and memory increase with spin. `degree(q)` throws on
+overflow of its `int` result. Use `sym.symbols<T>().dimension(q)` to obtain a
+real result at a chosen native precision.
+
+```cpp
+Symmetry s{"S:SU(2)"};
+auto h = make_qnum(s, {{"S", SU2{uni20::half_int{0.5}}}});
+auto channels = s.fuse(h, h); // spin 0, then spin 1
+auto zero = channels[0].sector;
+auto one = channels[1].sector;
+auto table = s.symbols<double>();
+auto m = table.F_matrix(h, h, h, h);
+auto x = m[0, 1];                         // sqrt(3)/2 rounded to fp64
+auto y = table.F(h, h, h, h, zero, one);  // same stored coefficient
+auto high = s.symbols<uni20::mpreal>(uni20::Precision::bits(192));
+auto const& z = high.F(h, h, h, h, zero, one);
+```
+
+### Fusion and symbols
+
+All sectors must belong to the symmetry that owns the table. Use
+`coerce` explicitly for a compatible change of specification. `s.fuse(a,b)`
+returns `FusionChannel<QNum>` records with `sector` and `multiplicity`,
+in increasing packed-code order. For a product it enumerates the Cartesian
+product of local outputs and multiplies multiplicities. `a + b` requires
+`FusionStyle::unique`, even when a particular pair admits just one result.
+
+Obtain a table once for each real type and precision. A tensor with complex
+elements uses its real component type. `s.symbols<T>()` selects the native
+precision of a fixed type. `s.symbols<T>(p)` checks a fixed type against its
+native precision. For `mpreal` it requires an explicit finite `Precision`.
+Both tables in the example use the same sectors. A symmetry itself has no
+working precision.
+
+The symbols follow [The Mathematics of BlockTensor](../latex/block-tensor-mathematics.tex),
+“The data of a symmetry” and the worked examples. Scalar requests for
+forbidden channels or mismatched symmetries throw `std::invalid_argument`.
+
+| Call | Meaning |
+| --- | --- |
+| `table.F(a,b,c,d,e,f)` | Recouple $((a b)_e c)_d$ to $(a (b c)_f)_d$ |
+| `table.F_matrix(a,b,c,d)` | Intermediate sectors `left` ($e$) and `right` ($f$) in canonical order, with row-major `values` and `[row,column]` access |
+| `table.R(a,b,c)` | Exchange $a,b$ in the channel $c$ |
+| `table.kappa(a)` | Frobenius–Schur indicator in the reference convention |
+| `table.twist(a)` | Twist of $a$ |
+| `table.dimension(a)` | Quantum dimension of $a$ |
+
+The matrix has no rows or columns for an impossible outer tuple. Fusion
+determines its axes, so an admissible zero stays in the matrix. In SU(2)
+the exchange is $(-1)^{a+b-c}$, the indicator is $(-1)^{2a}$, and every
+twist is +1. The associator multiplies the [Wigner 6j symbol](https://dlmf.nist.gov/34.4.E2)
+with rows $(a,b,e)$ and $(c,d,f)$ by
+$(-1)^{a+b+c+d}\sqrt{(2e+1)(2f+1)}$. Three spins one half coupled to one
+half have rows $(-1/2,\sqrt{3}/2)$ and $(\sqrt{3}/2,1/2)$.
+
+Each interned symmetry owns the exact coefficients and a converted store
+for each requested type and precision. On a miss, it computes the exact
+factor symbols, multiplies them for a product symmetry and rounds the result
+to nearest with ties to even. A change in a spectator charge reuses the local
+SU(2) coefficient. The square root is evaluated directly from the exact
+rational. The separate `qdim(q)` convenience function returns a `double`.
+
+A table is a copyable handle. Native scalar queries return values. An
+`mpreal` query returns a const reference, so use `auto const&` to avoid a
+copy. `F_matrix` returns a view of the stored matrix. Its three spans and
+all scalar references remain valid for the lifetime of the interned
+symmetry, including across insertions. Several scheduler tasks may read
+a table concurrently. A hit uses one shared read lock and one lookup
+without allocation, conversion or product arithmetic.
+
+These queries provide data
+for [fusion trees](fusion_trees_and_storage.md). They do not add
+[block tensor operations](categories.md#capabilities).
+
 ### QNum
 
 `QNum` is the packed irrep label used by the tensor code:
@@ -285,7 +392,8 @@ QNum q = make_qnum(sym, {{"N", U1{1}}, {"Sz", U1{half_int{0.5}}}});
 
 Each named component takes a value of its own factor type: a `U1` value, or an
 integer that converts to one, for a U(1) component, a `ZN` value of the same
-order for a `Z(N)` component, or an explicit `Parity{+1}` or `Parity{-1}` for parity.
+order for a `Z(N)` component, or an explicit `Parity`, `FermionParity` or
+`SU2` of the matching factor type.
 
 Implemented operations:
 
@@ -302,8 +410,8 @@ Implemented operations:
 - `u1_component(q, "N")`, `zn_component(q, "Q")`, and `parity_component(q, "P")`
   to read a named charge of the corresponding factor
 - `coerce(q, target_symmetry)` for named-component coercion
-- `operator+` as the unique-fusion shortcut for currently implemented abelian
-  factors
+- `operator+` for unique fusion and [the symbol interface](#fusion-and-symbols)
+  for all implemented factors
 
 Missing component assignments in `make_qnum(...)` default to the identity.
 
@@ -591,7 +699,8 @@ back to the first.
 | --- | --- | ---: |
 | U(1) | 0, 1, 1, 2, 2, … | 2 |
 | Z(N) | 0, 1, 1, …, N−1, N−1, N | 2 |
-| Parity | 0 (even), 1 (odd) | 1 |
+| Parity and fermion parity | 0 (even), 1 (odd) | 1 |
+| SU(2) | 0, 1, 2, 3, … | 2 |
 
 For `Q:Z(3),P:Parity`, the twelve ranks have the following order. Cyclic
 charges use their signed representatives. The positive antipode occurs once
@@ -687,7 +796,7 @@ onto a `Z(4)` component, or a `U(1)` component onto a `Z(N)` component, throws
 
 ## Near-Term Extension Points
 
-The built-in Abelian factors are `U(1)`, `Z(N)`, and `Parity`.
+The built-in Abelian factors are `U(1)`, `Z(N)`, `Parity` and `FermionParity`.
 
 ### Additional factor types
 
@@ -710,52 +819,13 @@ It registers a family instead (`register_symmetry_factor_family`): a function
 that the registry asks about a type name it does not know, and that returns the
 factor for a name of its own form.
 
-### General fusion output
+### Further coupling data
 
-`operator+` is only the unique-fusion shortcut. A future non-abelian API will
-need an explicit fusion result type that can represent:
-
-- multiple output irreps
-- multiplicities
-- possibly explicit vertex or coupling-channel labels
-
-That design is intentionally deferred until there is a concrete non-abelian
-implementation to drive it.
-
-### Braiding and anyons
-
-The long-term target is broader than ordinary group irreps. Uni20 will need to
-support braided fusion tensor categories closely enough to model:
-
-- fermionic sign structure
-- anyonic MPOs
-- braided tensor manipulations
-
-That means the eventual symmetry context must carry more than just fusion and
-duality data. It will also need a place for braid data such as `R`-matrices.
-
-### Coupling data
-
-The current code does not yet implement F-moves or recoupling coefficients.
-Future APIs are expected to cover at least:
-
-- F-symbols
-- 6j symbols
-- 9j symbols
-- potentially more general coupling data for selected subalgebras or
-  subcategories
-
-This layer will matter once Uni20 moves beyond abelian block bookkeeping and
-starts doing genuine non-abelian or braided tensor algebra.
-
-Coupling caches will be partitioned by normalized symmetry context, rather than
-stored in one global cross-symmetry cache. Cache keys will therefore contain
-only ordered irrep codes meaningful within the owning context and will not
-repeat the `Symmetry` pointer. If an operation combines compatible symmetry
-descriptions, it must first normalize every `QNum` to one common target—for
-example by matching named components, inserting identities, and reordering
-components—then query that target context's cache. Normalization must reject
-non-identity component loss or incompatible factor types.
+The implemented symbols cover unique and multiplicity-free fusion.
+Outer multiplicity will need vertex labels and matrix-valued symbols.
+The current scalar interface does not represent general anyonic phases.
+Building [fusion trees and transforms](fusion_trees_and_storage.md) from
+the symbols is a separate layer.
 
 ## Morphism Boundaries
 
@@ -825,7 +895,7 @@ The symmetry headers reference this document directly so that API changes are
 more likely to prompt a doc update in the same patch. If you change the public
 surface of `Symmetry`, `QNum`, `QNumList`, `BlockSpace`,
 `IrregularSpace`, `LocalSpace`, `QNumSpace`, `DenseSpace`, `Domain`,
-`Codomain`, `U1`, or `Z(N)`, update both:
+`Codomain`, `U1`, `Z(N)`, `Parity`, `FermionParity`, `SU2` or `SymbolTable`, update both of the following.
 
 - this file
 - the relevant header comments in `src/uni20/symmetry/`

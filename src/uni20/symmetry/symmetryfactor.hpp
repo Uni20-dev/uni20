@@ -8,6 +8,7 @@
 #include <uni20/common/label_format.hpp>
 #include <uni20/symmetry/category.hpp>
 #include <uni20/symmetry/charge_packing.hpp>
+#include <uni20/symmetry/exact_symbol.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -16,6 +17,17 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+namespace uni20::symmetry
+{
+/// \brief A legal fusion output and the dimension of its vertex space.
+template <class Sector> struct FusionChannel
+{
+    Sector sector;
+    std::size_t multiplicity;
+    bool operator==(FusionChannel const&) const = default;
+};
+} // namespace uni20::symmetry
 
 namespace uni20::detail
 {
@@ -49,6 +61,21 @@ class SymmetryFactorBase {
     /// \return Quantum dimension.
     virtual auto qdim_code(std::uint64_t code) const -> double = 0;
 
+    using Code = std::uint64_t;
+    using Channel = symmetry::FusionChannel<Code>;
+    using Symbol = ExactSymbol;
+
+    /// \brief Admissible outputs in local code order. Unique fusion uses add_codes.
+    virtual auto fuse_codes(Code a, Code b) const -> std::vector<Channel>;
+
+    /// \brief Exact scalar symbols for admissible vertices. The defaults cover the
+    ///        ordinary one-dimensional group factors with trivial associator.
+    virtual auto exact_F_code(Code a, Code b, Code c, Code d, Code e, Code f) const -> Symbol;
+    virtual auto exact_R_code(Code a, Code b, Code c) const -> Symbol;
+    virtual auto exact_kappa_code(Code a) const -> Symbol;
+    virtual auto exact_twist_code(Code a) const -> Symbol;
+    virtual auto exact_qdim_code(Code a) const -> Symbol;
+
     /// \brief Return the integral degree of a packed factor-local irrep.
     /// \param code Packed factor-local code.
     /// \return Integral degree.
@@ -72,9 +99,13 @@ class SymmetryFactorBase {
 /// \tparam Q Concrete factor value type.
 template <typename Q> struct SymmetryFactorTraits;
 
+// Specialize only the symbol operations that differ from the ordinary group factors.
+template <class Q> struct FactorSymbols : SymmetryFactorBase
+{};
+
 /// \brief Typed adapter that forwards runtime-erased operations to free functions on `Q`.
 /// \tparam Q Concrete factor value type.
-template <typename Q> class SymmetryFactor final : public SymmetryFactorBase {
+template <typename Q> class SymmetryFactor final : public FactorSymbols<Q> {
   public:
     auto fusion_style() const -> symmetry::FusionStyle override { return SymmetryFactorTraits<Q>::fusion_style; }
     auto braiding_style() const -> symmetry::BraidingStyle override { return SymmetryFactorTraits<Q>::braiding_style; }
@@ -120,7 +151,10 @@ template <typename Q> class SymmetryFactor final : public SymmetryFactorBase {
     /// \return Packed factor-local code of the unique sum.
     auto add_codes(std::uint64_t lhs, std::uint64_t rhs) const -> std::uint64_t override
     {
-      return this->encode(this->decode(lhs) + this->decode(rhs));
+      if constexpr (SymmetryFactorTraits<Q>::fusion_style == symmetry::FusionStyle::unique)
+        return this->encode(this->decode(lhs) + this->decode(rhs));
+      else
+        throw std::invalid_argument("addition requires unique fusion");
     }
 
     /// \brief Format a packed factor-local irrep code.

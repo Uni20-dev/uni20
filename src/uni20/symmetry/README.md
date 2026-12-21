@@ -68,7 +68,10 @@ type, key and dense-axis order.
 - `symmetry.hpp`, `symmetryimpl.hpp`, `symmetryfactor.hpp`: symmetry
   declarations, implementations, and factor helpers.
 - `u1.hpp`: U(1) symmetry support.
-- `parity.hpp` provides the even and odd charges of ordinary bosonic parity.
+- `parity.hpp` provides ordinary parity and fermion parity.
+- `su2.hpp` provides SU(2) spins when MPFR is enabled.
+- `exact_symbol.hpp` and `symbols.cpp` supply exact symmetry coefficients,
+  precision conversion, fusion and the per-symmetry cache.
 - `zn.hpp`: Z(N) symmetry support: the `ZN` value type and the cyclic factor,
   with integer and half-integer charges modulo N.
 - `block_space.hpp`: immutable coalesced block spaces and explicit

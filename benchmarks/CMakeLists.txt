@@ -35,6 +35,11 @@ if(TARGET uni20_backend_blas)
   target_link_libraries(uni20_blas_batch_benchmarks PRIVATE uni20_linalg uni20_symmetry uni20_async uni20_tbb benchmark::benchmark_main)
 endif()
 
+if(UNI20_HAS_MPREAL)
+  add_executable(uni20_symbol_benchmarks benchmark_symmetry_symbols.cpp)
+  target_link_libraries(uni20_symbol_benchmarks PRIVATE uni20_symmetry benchmark::benchmark_main)
+endif()
+
 add_subdirectory(task_accounting)
 
 if(TARGET uni20_backend_cutensor AND TARGET uni20_backend_cublas)
