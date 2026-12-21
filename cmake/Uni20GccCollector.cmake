@@ -9,17 +9,15 @@
 # The failure moves from file to file with the build configuration and the
 # path, so a list of affected files does not hold. This module therefore
 # switches the collector off for the C++ sources of every target created after
-# it is included, when the compiler is a GCC that is not known to be good.
+# it is included, when the compiler is a GCC older than 14.3.
 #
-# - Known to have the defect: GCC 13.3, 13.4 and 14.2. Ubuntu 24.04 ships 13.3
-#   and 14.2.
-# - Known good: GCC 14.3 (released 2025-05-23, the oldest), 15.2 and 16. None
-#   showed the defect under sixty collection schedules.
-# - Unknown: GCC 15.1, which was released before 14.3, and any 13.5.
+# - Has the defect: GCC 13.3, 13.4, 13.5 and 14.2. Ubuntu 24.04 ships 13.3 and
+#   14.2. The 13 branch was never fixed.
+# - Good: GCC 14.3 (released 2025-05-23, the oldest good release), 15.1, 15.2
+#   and 16. None showed the defect under sixty collection schedules.
 #
-# The remedy applies to GCC older than 14.3 and to 15.1. Narrow the condition
-# when one of the unknown versions is shown to be good, and remove this module
-# when Uni20 no longer supports an affected GCC.
+# The remedy applies to GCC older than 14.3. Remove this module when Uni20 no
+# longer supports such a compiler.
 #
 # The GCC manual describes ggc-min-heapsize, in kilobytes, as having no effect
 # on code generation, and a very large value as effectively disabling
@@ -28,9 +26,7 @@
 #
 # CUDA sources are compiled through nvcc and are not covered. The defect has
 # not been seen there.
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
-   (CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14.3 OR
-    (CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15 AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 15.2)))
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14.3)
   add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:--param=ggc-min-heapsize=67108864>")
   message(STATUS "GCC ${CMAKE_CXX_COMPILER_VERSION}: compiler garbage collection is off for Uni20's C++ sources")
 endif()

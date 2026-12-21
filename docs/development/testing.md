@@ -660,9 +660,8 @@ compiles some Uni20 sources.
 
 | GCC | Status |
 | --- | --- |
-| 13.3, 13.4, 14.2 | Have the defect. Ubuntu 24.04 ships 13.3 and 14.2. |
-| 14.3, 15.2, 16 | Good: no failure under sixty collection schedules each. 14.3 is the oldest known good release. |
-| 15.1, any 13.5 | Unknown. 15.1 was released before 14.3. |
+| 13.3, 13.4, 13.5, 14.2 | Have the defect. Ubuntu 24.04 ships 13.3 and 14.2. The 13 branch was never fixed. |
+| 14.3, 15.1, 15.2, 16 | Good: no failure under sixty collection schedules each. 14.3 is the oldest good release. |
 
 The failure takes one of two forms:
 
@@ -680,13 +679,13 @@ files split from it, and in `tests/linalg/test_cuda_reference_ops.cpp`. No
 optimization option removes it, and splitting a file only moves it.
 
 `cmake/Uni20GccCollector.cmake` therefore switches the collector off for all of
-Uni20's own C++ sources when the compiler is a GCC that is not known to be good:
-older than 14.3, or 15.1. It adds `--param=ggc-min-heapsize=67108864`. The
-parameter does not affect code generation. The compiler uses more memory for
-large sources: about a third more for `tests/linalg/test_cuda_transform.cpp`.
-CUDA sources go through `nvcc` and are not covered; the defect has not been seen
-there. The version condition makes the remedy lapse on its own. Narrow it when an unknown version is shown to
-be good, and remove the module when Uni20 no longer supports an affected GCC.
+Uni20's own C++ sources when the compiler is a GCC older than 14.3. It adds
+`--param=ggc-min-heapsize=67108864`. The parameter does not affect code
+generation. The compiler uses more memory for large sources: about a third more
+for `tests/linalg/test_cuda_transform.cpp`. CUDA sources go through `nvcc` and
+are not covered; the defect has not been seen there. The version condition makes
+the remedy lapse on its own, and the module can be removed when Uni20 no longer
+supports a GCC older than 14.3.
 
 Code outside Uni20's build is not covered. A program that includes Uni20 headers
 and shows one of these errors with an affected GCC needs the same parameter.
