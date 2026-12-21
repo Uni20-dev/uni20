@@ -4,10 +4,10 @@
 #endif
 
 #include <array>
-#include <initializer_list>
 #include <map>
 #include <mutex>
 #include <shared_mutex>
+#include <tuple>
 #include <typeindex>
 #include <unordered_map>
 
@@ -55,56 +55,66 @@ auto SymmetryFactorBase::exact_qdim_code(Code a) const -> Symbol
   return Symbol(this->degree_code(a));
 }
 
-enum class SymbolKind
-{
-  F,
-  R,
-  kappa,
-  twist,
-  dimension
-};
-
-namespace
-{
-using Codes = std::array<std::uint64_t, 6>;
-
-auto evaluate(SymmetryFactorBase const& factor, SymbolKind kind, Codes const& codes) -> ExactSymbol
-{
-  auto const [a, b, c, d, e, f] = codes;
-  switch (kind)
-  {
-    case SymbolKind::F:
-      return factor.exact_F_code(a, b, c, d, e, f);
-    case SymbolKind::R:
-      return factor.exact_R_code(a, b, c);
-    case SymbolKind::kappa:
-      return factor.exact_kappa_code(a);
-    case SymbolKind::twist:
-      return factor.exact_twist_code(a);
-    case SymbolKind::dimension:
-      return factor.exact_qdim_code(a);
-  }
-  throw std::logic_error("unknown symbol");
-}
-} // namespace
-
-using SymbolKey = std::pair<SymbolKind, Codes>;
+using Code = SymmetryFactorBase::Code;
 
 // Mix the packed codes in argument order, as in the QNum hash. A warm
 // request never unpacks a label or searches the factor tables.
 struct SymbolHash
 {
-    template <std::size_t N>
-    auto operator()(std::array<std::uint64_t, N> const& codes, std::size_t seed = 0) const noexcept -> std::size_t
+    template <std::size_t N> auto operator()(std::array<Code, N> const& codes) const noexcept -> std::size_t
     {
+      std::size_t seed = 0;
       for (auto code : codes)
         seed ^= code + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
       return seed;
     }
-    auto operator()(SymbolKey const& key) const noexcept -> std::size_t
+};
+
+// Each symbol uses the same number of labels for packed and factor-local
+// keys. The symmetry lock protects both maps across all precisions.
+template <std::size_t N, auto Method> class ExactTable {
+    using Key = std::array<Code, N>;
+
+  public:
+    auto get(SymmetryImpl const& sym, Key const& packed) -> ExactSymbol const&
     {
-      return (*this)(key.second, static_cast<std::size_t>(key.first));
+      auto it = products_.find(packed);
+      if (it == products_.end()) it = products_.emplace(packed, this->product(sym, packed)).first;
+      return it->second;
     }
+
+  private:
+    static auto coefficient(SymmetryFactorBase const& factor, Key const& codes) -> ExactSymbol
+    {
+      return std::apply([&](auto... args) { return (factor.*Method)(args...); }, codes);
+    }
+
+    auto product(SymmetryImpl const& sym, Key const& packed) -> ExactSymbol
+    {
+      auto const factors = sym.factors();
+      if (factors.size() == 1) return coefficient(*factors.front().factor, packed);
+      std::vector<Key> local(factors.size());
+      for (std::size_t k = 0; k < N; ++k)
+      {
+        auto const components = sym.unpack(packed[k]);
+        for (std::size_t j = 0; j < factors.size(); ++j)
+          local[j][k] = components[j];
+      }
+      ExactSymbol result(1);
+      for (std::size_t j = 0; j < factors.size(); ++j)
+      {
+        // Identical local labels can occur with many different spectator factors.
+        auto const* factor = factors[j].factor;
+        auto& values = local_[factor];
+        auto it = values.find(local[j]);
+        if (it == values.end()) it = values.emplace(local[j], coefficient(*factor, local[j])).first;
+        result = result * it->second;
+      }
+      return result;
+    }
+
+    std::map<Key, ExactSymbol> products_;
+    std::map<SymmetryFactorBase const*, std::map<Key, ExactSymbol>> local_;
 };
 
 struct SymbolStoreBase
@@ -130,42 +140,20 @@ class SymbolCache {
   private:
     template <SymbolReal T> friend class SymbolStore;
 
-    auto exact(SymmetryImpl const& sym, SymbolKey const& key, std::size_t count) -> ExactSymbol const&
+    template <std::size_t N, auto Method>
+    auto exact(SymmetryImpl const& sym, ExactTable<N, Method>& table,
+               std::array<Code, N> const& key) -> ExactSymbol const&
     {
       std::lock_guard lock(mutex_);
-      auto it = products_.find(key);
-      if (it == products_.end()) it = products_.emplace(key, this->product(sym, key.first, key.second, count)).first;
-      return it->second;
-    }
-
-    auto product(SymmetryImpl const& sym, SymbolKind kind, Codes const& packed, std::size_t count) -> ExactSymbol
-    {
-      auto const factors = sym.factors();
-      if (factors.size() == 1) return evaluate(*factors.front().factor, kind, packed);
-      std::vector<Codes> local(factors.size());
-      for (std::size_t k = 0; k < count; ++k)
-      {
-        auto const components = sym.unpack(packed[k]);
-        for (std::size_t j = 0; j < factors.size(); ++j)
-          local[j][k] = components[j];
-      }
-      ExactSymbol result(1);
-      for (std::size_t j = 0; j < factors.size(); ++j)
-      {
-        // Identical local labels can occur with many different spectator factors.
-        auto const* factor = factors[j].factor;
-        auto& values = local_[factor];
-        SymbolKey const key{kind, local[j]};
-        auto it = values.find(key);
-        if (it == values.end()) it = values.emplace(key, evaluate(*factor, kind, local[j])).first;
-        result = result * it->second;
-      }
-      return result;
+      return table.get(sym, key);
     }
 
     std::mutex mutex_;
-    std::map<SymbolKey, ExactSymbol> products_;
-    std::map<SymmetryFactorBase const*, std::map<SymbolKey, ExactSymbol>> local_;
+    ExactTable<6, &SymmetryFactorBase::exact_F_code> F_;
+    ExactTable<3, &SymmetryFactorBase::exact_R_code> R_;
+    ExactTable<1, &SymmetryFactorBase::exact_kappa_code> kappa_;
+    ExactTable<1, &SymmetryFactorBase::exact_twist_code> twist_;
+    ExactTable<1, &SymmetryFactorBase::exact_qdim_code> dimension_;
     std::map<std::pair<std::type_index, Precision::bit_count_type>, std::unique_ptr<SymbolStoreBase>> stores_;
 };
 
@@ -181,26 +169,23 @@ template <SymbolReal T> class SymbolStore final : public SymbolStoreBase {
         std::vector<T> values;
         auto view() const -> Matrix { return {left, right, values}; }
     };
-    using Sectors = std::initializer_list<Q const*>;
+    template <std::size_t N> using Values = std::unordered_map<std::array<Code, N>, T, SymbolHash>;
 
   public:
-    SymbolStore(symmetry::Symmetry sym, Precision p) : sym_(sym), p_(p) {}
+    SymbolStore(symmetry::Symmetry sym, Precision p) : sym_(sym), p_(p), cache_(sym.impl()->symbols()) {}
 
-    auto lookup(SymbolKind kind, Sectors sectors) -> T const&
+    auto F(Q const& a, Q const& b, Q const& c, Q const& d, Q const& e, Q const& f) -> T const&
     {
-      SymbolKey const key{kind, this->checked_codes(sectors)};
-      {
-        std::shared_lock lock(mutex_);
-        if (auto it = values_.find(key); it != values_.end()) return it->second;
-      }
-      std::unique_lock lock(mutex_);
-      return this->converted(key, sectors.size());
+      return this->lookup(F_, cache_.F_, a, b, c, d, e, f);
     }
+    auto R(Q const& a, Q const& b, Q const& c) -> T const& { return this->lookup(R_, cache_.R_, a, b, c); }
+    auto kappa(Q const& a) -> T const& { return this->lookup(kappa_, cache_.kappa_, a); }
+    auto twist(Q const& a) -> T const& { return this->lookup(twist_, cache_.twist_, a); }
+    auto dimension(Q const& a) -> T const& { return this->lookup(dimension_, cache_.dimension_, a); }
 
     auto matrix(Q const& a, Q const& b, Q const& c, Q const& d) -> Matrix
     {
-      auto codes = this->checked_codes({&a, &b, &c, &d});
-      std::array const outer{codes[0], codes[1], codes[2], codes[3]};
+      auto const outer = this->checked_codes(a, b, c, d);
       {
         std::shared_lock lock(mutex_);
         if (auto it = matrices_.find(outer); it != matrices_.end()) return it->second.view();
@@ -219,46 +204,52 @@ template <SymbolReal T> class SymbolStore final : public SymbolStoreBase {
         if (admits(a, f)) result.right.push_back(f);
       for (auto const& e : result.left)
         for (auto const& f : result.right)
-        {
-          codes[4] = e.raw_code();
-          codes[5] = f.raw_code();
-          result.values.push_back(this->converted({SymbolKind::F, codes}, 6));
-        }
+          result.values.push_back(
+              this->converted(F_, cache_.F_, {outer[0], outer[1], outer[2], outer[3], e.raw_code(), f.raw_code()}));
       return matrices_.emplace(outer, std::move(result)).first->second.view();
     }
 
   private:
-    auto checked_codes(Sectors sectors) const -> Codes
+    auto checked_codes(auto const&... sectors) const
     {
-      Codes codes{};
-      std::size_t k = 0;
-      for (auto sector : sectors)
+      if (((sectors.symmetry() != sym_) || ...)) throw std::invalid_argument("symbol needs identical symmetries");
+      return std::array{sectors.raw_code()...};
+    }
+
+    template <std::size_t N, auto Method>
+    auto lookup(Values<N>& values, ExactTable<N, Method>& table, auto const&... sectors) -> T const&
+    {
+      auto const key = this->checked_codes(sectors...);
       {
-        if (sector->symmetry() != sym_) throw std::invalid_argument("symbol needs identical symmetries");
-        codes[k++] = sector->raw_code();
+        std::shared_lock lock(mutex_);
+        if (auto it = values.find(key); it != values.end()) return it->second;
       }
-      return codes;
+      std::unique_lock lock(mutex_);
+      return this->converted(values, table, key);
     }
 
     // Called with the exclusive store lock held. A matrix miss fills the
     // same scalar store as an individual lookup, without locking twice.
-    auto converted(SymbolKey const& key, std::size_t count) -> T const&
+    template <std::size_t N, auto Method>
+    auto converted(Values<N>& values, ExactTable<N, Method>& table, std::array<Code, N> const& key) -> T const&
     {
-      auto it = values_.find(key);
-      if (it == values_.end())
+      auto it = values.find(key);
+      if (it == values.end())
       {
-        auto const* impl = sym_.impl();
-        auto const& exact = impl->symbols().exact(*impl, key, count);
-        it = values_.emplace(key, exact.at<T>(p_)).first;
+        ExactSymbol const& exact = cache_.exact(*sym_.impl(), table, key);
+        it = values.emplace(key, exact.at<T>(p_)).first;
       }
       return it->second;
     }
 
     symmetry::Symmetry sym_;
     Precision p_;
+    SymbolCache& cache_;
     std::shared_mutex mutex_;
-    std::unordered_map<SymbolKey, T, SymbolHash> values_;
-    std::unordered_map<std::array<std::uint64_t, 4>, OwnedMatrix, SymbolHash> matrices_;
+    Values<6> F_;
+    Values<3> R_;
+    Values<1> kappa_, twist_, dimension_;
+    std::unordered_map<std::array<Code, 4>, OwnedMatrix, SymbolHash> matrices_;
 };
 
 SymmetryImpl::SymmetryImpl(std::vector<SymmetryFactorSpec> factors)
@@ -319,10 +310,10 @@ template <detail::SymbolReal T> auto Symmetry::symbols(Precision p) const -> Sym
 }
 
 template <detail::SymbolReal T>
-auto SymbolTable<T>::F(QNum const& a, QNum const& b, QNum const& c, QNum const& d, QNum const& e, QNum const& f) const
-    -> Result
+auto SymbolTable<T>::F(QNum const& a, QNum const& b, QNum const& c, QNum const& d, QNum const& e,
+                       QNum const& f) const -> Result
 {
-  return store_->lookup(detail::SymbolKind::F, {&a, &b, &c, &d, &e, &f});
+  return store_->F(a, b, c, d, e, f);
 }
 
 template <detail::SymbolReal T>
@@ -333,22 +324,16 @@ auto SymbolTable<T>::F_matrix(QNum const& a, QNum const& b, QNum const& c, QNum 
 
 template <detail::SymbolReal T> auto SymbolTable<T>::R(QNum const& a, QNum const& b, QNum const& c) const -> Result
 {
-  return store_->lookup(detail::SymbolKind::R, {&a, &b, &c});
+  return store_->R(a, b, c);
 }
 
-template <detail::SymbolReal T> auto SymbolTable<T>::kappa(QNum const& a) const -> Result
-{
-  return store_->lookup(detail::SymbolKind::kappa, {&a});
-}
+template <detail::SymbolReal T> auto SymbolTable<T>::kappa(QNum const& a) const -> Result { return store_->kappa(a); }
 
-template <detail::SymbolReal T> auto SymbolTable<T>::twist(QNum const& a) const -> Result
-{
-  return store_->lookup(detail::SymbolKind::twist, {&a});
-}
+template <detail::SymbolReal T> auto SymbolTable<T>::twist(QNum const& a) const -> Result { return store_->twist(a); }
 
 template <detail::SymbolReal T> auto SymbolTable<T>::dimension(QNum const& a) const -> Result
 {
-  return store_->lookup(detail::SymbolKind::dimension, {&a});
+  return store_->dimension(a);
 }
 
 template class SymbolTable<float>;

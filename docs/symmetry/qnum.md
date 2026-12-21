@@ -364,7 +364,10 @@ $(-1)^{a+b+c+d}\sqrt{(2e+1)(2f+1)}$. Three spins one half coupled to one
 half have rows $(-1/2,\sqrt{3}/2)$ and $(\sqrt{3}/2,1/2)$.
 
 Each interned symmetry owns the exact coefficients and a converted store
-for each requested type and precision. On a miss, it computes the exact
+for each requested type and precision. Both use separate tables keyed by
+the six labels of `F`, the three of `R` or the single label of `kappa`, `twist`
+and `dimension`. A matrix uses its four outer labels and shares the scalar
+`F` table when filling its entries. On a miss, the symmetry computes the exact
 factor symbols, multiplies them for a product symmetry and rounds the result
 to nearest with ties to even. A change in a spectator charge reuses the local
 SU(2) coefficient. The square root is evaluated directly from the exact

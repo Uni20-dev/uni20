@@ -454,6 +454,45 @@ TEST(SymmetrySymbols, RoundOnlyOnce)
   EXPECT_THROW(ExactSymbol(1).at<mpreal>(Precision::exact()), std::invalid_argument);
 }
 
+TEST(SymmetrySymbols, BorrowedEntriesSurviveTableGrowth)
+{
+  Symmetry const s{"J:SU(2),N:U(1)"};
+  auto const p = Precision::bits(128);
+  auto const table = s.symbols<mpreal>(p);
+  auto const unit = QNum::identity(s);
+  auto const h = make_qnum(s, {{"J", spin(1)}});
+  auto const& entry = table.F(h, h, h, h, unit, unit);
+  auto const view = table.F_matrix(h, h, h, h);
+  auto const& exchange = table.R(h, h, unit);
+  auto const& indicator = table.kappa(h);
+  auto const& twist = table.twist(h);
+  auto const& dimension = table.dimension(h);
+
+  // Vary only the spectator charge, growing every converted table.
+  for (int n = 1; n <= 64; ++n)
+  {
+    auto const x = make_qnum(s, {{"J", spin(1)}, {"N", n}});
+    table.F_matrix(x, unit, unit, x);
+    table.R(x, unit, x);
+    table.kappa(x);
+    table.twist(x);
+    table.dimension(x);
+  }
+  auto const same = s.symbols<mpreal>(p);
+  EXPECT_EQ(&entry, &same.F(h, h, h, h, unit, unit));
+  EXPECT_EQ(view.values.data(), same.F_matrix(h, h, h, h).values.data());
+  EXPECT_EQ(&exchange, &same.R(h, h, unit));
+  EXPECT_EQ(&indicator, &same.kappa(h));
+  EXPECT_EQ(&twist, &same.twist(h));
+  EXPECT_EQ(&dimension, &same.dimension(h));
+  EXPECT_EQ(entry, mpreal(-0.5, p));
+  EXPECT_EQ((view[0, 0]), entry);
+  EXPECT_EQ(exchange, mpreal(-1, p));
+  EXPECT_EQ(indicator, mpreal(-1, p));
+  EXPECT_EQ(twist, mpreal(1, p));
+  EXPECT_EQ(dimension, mpreal(2, p));
+}
+
 TEST(SymmetrySymbols, ConcurrentRequests)
 {
   Symmetry const s{"spin:SU(2)"};
