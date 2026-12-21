@@ -159,7 +159,7 @@ at every order.
 This does not extend the capabilities of an individual numerical backend or
 storage policy. The async contraction path still requires its supported
 rank-two dense-block GEMM geometry. With cuSOLVER, CUDA block SVD accepts packed
-sparse and complete tensors of real `float` or `double`. It combines each
+sparse and complete tensors of real or complex `float` or `double`. It combines each
 contiguous column-major group of dense axes on a boundary into one
 matrix axis. Fixed charges and other coordinate-only factors retain their
 role in sector grouping. CUDA strided elementwise execution accepts at most
@@ -988,8 +988,8 @@ The first prototype deliberately defers:
 - mixed CPU/GPU, packed async, multi-device CUDA, and MPI storage;
 - replicated immutable block tensors;
 - coalescing and placement across devices or MPI ranks;
-- asynchronous and distributed block SVD, and CUDA block SVD beyond
-  real `float` and `double`;
+- asynchronous and distributed block SVD, and CUDA block SVD for scalar types
+  wider than real or complex `double`;
 - runtime-order Python-facing tensors.
 
 The opaque block key, explicit boundary orientation, storage concepts, and
