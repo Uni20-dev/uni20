@@ -5676,10 +5676,12 @@ RealBidiagonalSvd<Scalar> real_bidiagonal_svd_index_range(std::vector<Scalar> di
   char const range = 'I';
   Scalar dummy_subdiagonal{};
   Scalar* e = offdiagonal.empty() ? &dummy_subdiagonal : offdiagonal.data();
-  // bdsvdx uses S(1:N) and up to N vector columns internally before discarding
-  // unselected values.
-  std::vector<Scalar> singular_values_workspace(order, Scalar{});
-  detail::ColumnMajorLapackMatrix<Scalar> z(compute_vectors ? 2 * order : 1, compute_vectors ? order : 1);
+  // bdsvdx works on a tridiagonal matrix of order 2N. When the bidiagonal
+  // matrix splits on an exact zero, it uses S for up to 2N eigenvalues and Z
+  // for up to N + 1 columns before it discards the unselected ones. LAPACK
+  // documents N entries of S and one column of Z per selected value.
+  std::vector<Scalar> singular_values_workspace(2 * order, Scalar{});
+  detail::ColumnMajorLapackMatrix<Scalar> z(compute_vectors ? 2 * order : 1, compute_vectors ? order + 1 : 1);
   blas_int const ldz = compute_vectors ? detail::checked_blas_int(2 * order) : 1;
   std::vector<Scalar> work(std::max<std::size_t>(1, 14 * order), Scalar{});
   std::vector<blas_int> iwork(std::max<std::size_t>(1, 12 * order), 0);
@@ -6517,7 +6519,9 @@ real_singular_value_decomposition_index_range(detail::ColumnMajorLapackMatrix<Sc
   char const jobu = compute_vectors ? 'V' : 'N';
   char const jobvt = compute_vectors ? 'V' : 'N';
   char const range = 'I';
-  std::vector<Scalar> singular_values_workspace(singular_value_count, Scalar{});
+  // gesvdx hands S to bdsvdx, which uses up to twice min(M, N) entries when the
+  // bidiagonal matrix splits on an exact zero. LAPACK documents min(M, N).
+  std::vector<Scalar> singular_values_workspace(2 * singular_value_count, Scalar{});
   detail::ColumnMajorLapackMatrix<Scalar> left(compute_vectors ? rows : 1, compute_vectors ? selected : 1);
   detail::ColumnMajorLapackMatrix<Scalar> right_transpose(compute_vectors ? selected : 1, compute_vectors ? cols : 1);
   blas_int const ldu = compute_vectors ? std::max<blas_int>(1, m) : 1;

@@ -2035,6 +2035,53 @@ TYPED_TEST(KrylovDenseSubspaceTypedTest, ComputesRealBidiagonalDivideAndConquerS
   }
 }
 
+TYPED_TEST(KrylovDenseSubspaceTypedTest, SelectedBidiagonalSvdOfMatricesThatSplit)
+{
+  using Scalar = TypeParam;
+
+  // A zero matrix and the identity split into blocks of order one.
+  for (std::size_t order : {1u, 4u, 9u})
+  {
+    std::vector<Scalar> const zero(order, Scalar{}), ones(order, Scalar{1}), offdiagonal(order - 1, Scalar{});
+    for (bool vectors : {false, true})
+    {
+      auto of_zero = uni20::krylov::real_bidiagonal_svd_index_range(zero, offdiagonal, 0, 0, vectors);
+      ASSERT_EQ(of_zero.singular_values.size(), 1u);
+      EXPECT_EQ(of_zero.singular_values[0], Scalar{});
+
+      auto of_identity = uni20::krylov::real_bidiagonal_svd_index_range(ones, offdiagonal, 0, order - 1, vectors);
+      ASSERT_EQ(of_identity.singular_values.size(), order);
+      for (auto value : of_identity.singular_values)
+        EXPECT_NEAR(static_cast<double>(value), 1.0, scaled_tolerance<Scalar>(50.0));
+    }
+  }
+}
+
+TYPED_TEST(KrylovDenseSubspaceTypedTest, SelectedDenseSvdOfMatricesWithZeroSingularValues)
+{
+  using Scalar = TypeParam;
+
+  for (std::size_t order : {1u, 4u, 8u})
+  {
+    auto zero = zero_matrix<Scalar>(order, order);
+    for (bool vectors : {false, true})
+    {
+      auto result = uni20::krylov::real_singular_value_decomposition_index_range(zero, 0, 0, vectors);
+      ASSERT_EQ(result.singular_values.size(), 1u);
+      EXPECT_EQ(result.singular_values[0], Scalar{});
+    }
+  }
+
+  auto matrix = zero_matrix<Scalar>(4, 4);
+  matrix[0, 0] = Scalar{1};
+  matrix[1, 1] = Scalar{1} / Scalar{2};
+  auto result = uni20::krylov::real_singular_value_decomposition_index_range(matrix, 0, 2, true);
+  ASSERT_EQ(result.singular_values.size(), 3u);
+  EXPECT_NEAR(static_cast<double>(result.singular_values[0]), 1.0, scaled_tolerance<Scalar>(50.0));
+  EXPECT_NEAR(static_cast<double>(result.singular_values[1]), 0.5, scaled_tolerance<Scalar>(50.0));
+  EXPECT_NEAR(static_cast<double>(result.singular_values[2]), 0.0, scaled_tolerance<Scalar>(50.0));
+}
+
 TEST(KrylovDenseSubspace, RejectsInconsistentBidiagonalSizes)
 {
   EXPECT_THROW(uni20::krylov::real_bidiagonal_svd(std::vector<double>{1.0, 2.0}, std::vector<double>{1.0, 2.0}, false),
