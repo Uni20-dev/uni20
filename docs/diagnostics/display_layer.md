@@ -330,11 +330,28 @@ width. Text sent to a numeric column, for example `"non-converged"`, is
 treated as exceptional text: it is displayed in the column but does not update
 the decimal anchor.
 
-Decimal-aligned numeric streaming columns keep a per-column decimal anchor based
-on numeric rows seen so far. This aligns later shorter values with earlier
-values in the common progress-output case. If a later row has more display cells
-before the decimal than any previous row, future rows can use the wider anchor,
-but already-emitted rows are not reflowed.
+The decimal anchor counts display cells before the point, including any sign.
+For an integer it counts the whole token. By default each column tracks the
+widest integer part seen so far. To align the first row with wider values that
+will arrive later, seed the anchor in either of two ways.
+
+- When you know the widest formatted value, use
+  `display::width::fit(minimum, natural)`. The first finite numeric value
+  supplies the number of cells from the decimal point onward. Subtracting
+  those cells from `natural`, down to a minimum of zero, gives the initial
+  anchor. For integers the anchor is `natural`. For fixed-point `123.45` a
+  natural width of 6 reserves 3 cells before the point, so an initial `1.25`
+  gets two leading spaces. Neither the heading nor the minimum width counts
+  toward the anchor.
+- When the fractional length varies or only the integer range is known, set
+  `decimal_anchor` on the column format. For example,
+  `auto energy = display::format::fixed(2);` followed by
+  `energy.decimal_anchor = 4;` reserves space for the integer part of `-123.45`.
+  An explicit anchor takes precedence over the natural width.
+
+In all cases a wider integer part advances the anchor for that row and future
+rows. Padding uses only the space available in the column. Previously emitted
+rows never move.
 
 The current streaming-table API accepts values that can be converted to strings
 through `fmt::format`, plus `presentation::styled_text` and

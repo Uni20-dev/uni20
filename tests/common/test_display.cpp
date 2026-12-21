@@ -54,6 +54,16 @@ namespace presentation = uni20::presentation;
   return lines;
 }
 
+display::streaming_table capture_numeric_rows(std::vector<std::string>& rows, std::size_t width = 40)
+{
+  auto table = display::table("");
+  table
+      .output([&rows](display::event const& event) { rows.push_back(split_lines(render_ascii(event)).back()); },
+              ascii_policy())
+      .wrap_width(width);
+  return table;
+}
+
 void expect_no_trailing_spaces(std::string const& text)
 {
   for (auto const& line : split_lines(text))
@@ -493,6 +503,67 @@ TEST(DisplayStreamingTable, MarksWrappedCellEvenWhenFirstColumnWraps)
     EXPECT_LE(presentation::display_width(line, ascii_policy()), 24U);
   }
   expect_no_trailing_spaces(render_ascii(events[0]));
+}
+
+TEST(DisplayStreamingTable, NaturalWidthSeedsOnlyTheDeclaredDecimalColumn)
+{
+  std::vector<std::string> rows;
+  auto table = capture_numeric_rows(rows);
+  table.column("calls", display::width::fit(10, 3), display::format::number())
+      .column("running", display::width::fit(10), presentation::table_alignment::decimal);
+
+  table.row(4, 4);
+  table.row(-28, -28);
+  table.row(5, 5);
+
+  // A heading and a minimum wider than the values must not move either anchor.
+  EXPECT_EQ(rows, (std::vector<std::string>{"  4         4", "-28         -28", "  5           5"}));
+}
+
+TEST(DisplayStreamingTable, NaturalWidthSubtractsTheFractionOfTheFirstFiniteValue)
+{
+  std::vector<std::string> rows;
+  auto table = capture_numeric_rows(rows);
+  table.column("measurement", display::width::fit(1, 6), display::format::fixed(2));
+
+  table.row("missing");
+  table.row(1.25);
+  table.row(123.45);
+  table.row(-123.5);
+  table.row(2.0);
+
+  ASSERT_EQ(rows.size(), 5u);
+  EXPECT_EQ(rows[1], "  1.25");
+  EXPECT_EQ(rows[2], "123.45");
+  EXPECT_EQ(rows[3], "-123.50");
+  EXPECT_EQ(rows[4], "   2.00");
+}
+
+TEST(DisplayStreamingTable, ExplicitDecimalAnchorOverridesNaturalWidthAndRespectsTheBudget)
+{
+  std::vector<std::string> rows;
+  auto table = capture_numeric_rows(rows, 15);
+  auto fixed = display::format::fixed(2);
+  fixed.decimal_anchor = 3;
+  table.column("x", display::width::fit(1, 8), fixed).column("y", display::width::fixed(5), fixed);
+
+  table.row(1.25, 1.25);
+  table.row(-12.5, 12.5);
+
+  EXPECT_EQ(rows, (std::vector<std::string>{"  1.25     1.25", "-12.50    12.50"}));
+}
+
+TEST(DisplayStreamingTable, SmallNaturalWidthAndZeroAnchorAllowGrowth)
+{
+  std::vector<std::string> rows;
+  auto table = capture_numeric_rows(rows);
+  table.column("x", display::width::fit(8, 2), display::format::fixed(2))
+      .column("y", display::width::fit(8, 6), presentation::table_alignment::decimal, {.decimal_anchor = 0});
+  table.row(1.25, 1);
+  table.row(-12.5, -12);
+  table.row(2.0, 2);
+
+  EXPECT_EQ(rows, (std::vector<std::string>{"1.25      1", "-12.50    -12", "  2.00      2"}));
 }
 
 TEST(DisplayStreamingTable, DecimalAlignmentKeepsLaterShorterFractionsAligned)

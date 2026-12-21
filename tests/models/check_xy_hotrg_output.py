@@ -4,6 +4,7 @@ from decimal import Decimal
 import io
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,8 +13,8 @@ import tempfile
 binary = Path(sys.argv[1]).resolve()
 
 
-def run(*args, success=True, cwd=None):
-    p = subprocess.run([binary, *args], cwd=cwd, capture_output=True, text=True, timeout=90)
+def run(*args, success=True, cwd=None, env=None):
+    p = subprocess.run([binary, *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=90)
     assert (p.returncode == 0) == success, (p.args, p.stdout, p.stderr)
     return p.stdout
 
@@ -149,8 +150,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "profile" not in hot
 
     # Only copies into owning results and scratch contribute to the engine's copy counters.
-    profiled = tables(json.loads(run("--window=2", "--bond=9", "--rounds=2", "--block-rings=2,3",
-                                     "--profile", "--format=named-json")))
+    profile_args = ("--window=2", "--bond=9", "--rounds=2", "--block-rings=2,3", "--profile")
+    profiled = tables(json.loads(run(*profile_args, "--format=named-json")))
     phases = rows(profiled["profile"])
     assert [row["phase"] for row in phases] == [
         "gram", "cut_svd", "cut_selection", "cut_materialization", "update",
@@ -166,6 +167,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert int(by_phase["result_copy"]["bytes"]) > 0, by_phase["result_copy"]
     assert all(int(row["bytes"]) == 0 for row in phases if row["phase"] != "result_copy"), phases
     assert float(summary["unattributed_seconds"]) > -1e-6, summary
+
+    # The last digits of calls and bytes must line up even before the wider result_copy row.
+    terminal = run(*profile_args, "--format=terminal", env={**os.environ, "COLUMNS": "160"})
+    lines = terminal.split("Engine profile\n", 1)[1].splitlines()[2:2 + len(phases)]
+    assert [line.split()[0] for line in lines] == [row["phase"] for row in phases], lines
+    assert len({len(line.rsplit(None, 1)[0]) for line in lines}) == 1, lines
+    assert len({len(line) for line in lines}) == 1, lines
 
     grid_args = ["--locate", "--rings", "1", "--window=0", "--bond=1", "--rounds=1"]
     scan_counts = Path(tmp) / "frozen.counts"

@@ -198,9 +198,9 @@ class terminal_sink_adapter {
       for (std::size_t p = 0; p < selection_.indices.size(); ++p)
         visit_column(schema, selection_.indices[p], [&](auto const& column) {
           using column_type = std::remove_cvref_t<decltype(column)>;
-          table_->column(column.label(),
-                         terminal_column_width<column_type>(selection_.display[p], options_.minimum_column_width),
-                         selection_.display[p].alignment);
+          auto const& settings = selection_.display[p];
+          table_->column(column.label(), terminal_column_width<column_type>(settings, options_.minimum_column_width),
+                         settings.alignment, {.decimal_anchor = settings.decimal_anchor});
         });
       this->emit_metadata(metadata);
     }

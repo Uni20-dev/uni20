@@ -310,6 +310,24 @@ TEST(DataTableStreaming, TerminalColumnsKeepTheirLayoutWhenLaterRowsAreWider)
   EXPECT_NE(rendered.back().find(uni20::format_real(wide_y)), std::string::npos);
 }
 
+TEST(DataTableStreaming, TerminalColumnsForwardDecimalAnchorsForReplayAndLiveRows)
+{
+  std::vector<std::string> rows;
+  auto table = p::make_data_table("", p::data_column<int>("calls").width(uni20::display::width::fit(10, 2)),
+                                  p::data_column<double>("value").fixed(2).decimal_anchor(4));
+  table.append(4, 1.25);
+  auto capture = [&](uni20::display::event const& event) {
+    auto const text = p::render_plain(std::get<p::styled_text>(event.content));
+    rows.push_back(text.substr(text.rfind('\n') + 1));
+  };
+  table.attach(p::terminal_sink({.wrap_width = 40, .output = capture}));
+  table.append(28, -123.5);
+  table.append(5, 2.0);
+  table.finish();
+
+  EXPECT_EQ(rows, (std::vector<std::string>{" 4             1.25", "28          -123.50", " 5             2.00"}));
+}
+
 TEST(DataTableStreaming, TerminalColumnsTakeAnExplicitWidth)
 {
   std::vector<std::string> rendered;

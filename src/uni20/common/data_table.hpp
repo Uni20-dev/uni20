@@ -203,6 +203,8 @@ struct data_column_display
     bool fractions = false;
     /// \brief Streaming terminal width; unset selects the minimum width of the numeric format.
     std::optional<display::column_width> width = std::nullopt;
+    /// \brief Optional initial decimal anchor for terminal output, in display cells.
+    std::optional<std::size_t> decimal_anchor = std::nullopt;
     /// \brief Working precision of runtime-precision values, for the default digit count of the layout.
     std::optional<Precision> working_precision = std::nullopt;
 };
@@ -281,6 +283,13 @@ template <DataTableValue T> class data_column {
     data_column& width(display::column_width spec)
     {
       display_.width = spec;
+      return *this;
+    }
+    /// \brief Seed terminal decimal alignment with the cells before the point, including any sign.
+    /// \details Overrides the seed from a natural width. Later wider values can advance the anchor.
+    data_column& decimal_anchor(std::size_t cells)
+    {
+      display_.decimal_anchor = cells;
       return *this;
     }
     /// \brief Declare the working precision of the column's values.
