@@ -36,7 +36,6 @@ class CountingUnit final : public detail::SymmetryFactorBase {
     auto packing_axis() const -> detail::ChargeAxis override { return {1, detail::ChargeSteps::nonnegative, 1}; }
     auto type_name() const -> std::string_view override { return "CountingUnit"; }
     auto dual_code(Code) const -> Code override { return 0; }
-    auto qdim_code(Code) const -> double override { return 1; }
     auto degree_code(Code) const -> int override { return 1; }
     auto add_codes(Code, Code) const -> Code override { return 0; }
     auto format_code(Code, label_notation) const -> std::string override { return "0"; }
@@ -168,7 +167,7 @@ TEST(SymmetrySymbols, SpinLabelsAndFusion)
   EXPECT_EQ(half.raw_code(), 1);
   EXPECT_EQ(dual(half), half);
   EXPECT_EQ(degree(half), 2);
-  EXPECT_EQ(qdim(one), 3.0);
+  EXPECT_EQ(s.symbols<double>().dimension(one), 3.0);
   // The dimension of this sector is not representable in fp64.
   auto const p = Precision::bits(128);
   QNum const large(s, 1ULL << 53);

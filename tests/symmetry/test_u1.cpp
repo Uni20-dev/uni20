@@ -21,7 +21,6 @@ TEST(U1Test, ValueSemanticsAndBasicOperationsWork)
   EXPECT_EQ(dual(half), U1{half_int{-0.5}});
   EXPECT_EQ(two + U1{half_int{0.5}}, U1{half_int{2.5}});
   EXPECT_EQ(two - U1{half_int{0.5}}, U1{half_int{1.5}});
-  EXPECT_DOUBLE_EQ(qdim(half), 1.0);
   EXPECT_EQ(degree(half), 1);
 }
 

@@ -39,7 +39,6 @@ TEST(ParityTest, AcceptsOnlyTheTwoCharacters)
   {
     EXPECT_EQ(dual(a), a);
     EXPECT_EQ(degree(a), 1);
-    EXPECT_EQ(qdim(a), 1.0);
     for (auto b : {even, odd})
     {
       EXPECT_EQ((a + b).value(), a.value() * b.value());
@@ -78,7 +77,7 @@ TEST(ParityTest, PacksExtractsAndCoercesNamedFactors)
   EXPECT_EQ(minus.raw_code(), 1u);
   EXPECT_EQ(dual(minus), minus);
   EXPECT_EQ(degree(minus), 1);
-  EXPECT_EQ(qdim(minus), 1.0);
+  EXPECT_EQ(p.symbols<double>().dimension(minus), 1.0);
   EXPECT_EQ(plus + minus, minus);
   EXPECT_EQ(minus + minus, plus);
   EXPECT_EQ(parity_component(minus, "P"), odd);

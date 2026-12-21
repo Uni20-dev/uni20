@@ -55,7 +55,7 @@ The relevant headers are:
 The symmetry vocabulary lives in `uni20::symmetry`: `Symmetry`, `QNum`,
 `QNumList`, the factor types `U1`, `Z`, `ZN`, `Parity`, `FermionParity` and `SU2`, and the functions
 that build or inspect a charge, such as `make_qnum`, `zn_component` and
-`parity_component`. Functions that take a charge, such as `dual`, `qdim` and
+`parity_component`. Functions that take a charge, such as `dual`, `degree` and
 `to_string`, are found by argument-dependent lookup. The spaces (`BlockSpace`,
 `LocalSpace`, `QNumSpace` and the rest), `BlockTensor`, `Codomain` and `Domain`
 stay in `uni20`.
@@ -132,7 +132,9 @@ returns `std::nullopt`. A finite count above `UINT64_MAX` throws
 `std::overflow_error` on that query. `is_finite()` and representable charges
 remain available. Enumeration of an entire product through `QNum(sym, i)`
 requires its largest rank to fit the 63-bit inline representation.
-`degree(q)` and `qdim(q)` describe one charge.
+For one charge, `degree(q)` gives the exact integer degree. Use
+`sym.symbols<T>().dimension(q)` for its quantum dimension at a fixed real
+type's precision, or `sym.symbols<mpreal>(p).dimension(q)` at precision `p`.
 
 The canonical spelling `trivial` denotes the empty direct product.
 `Symmetry::parse("trivial")` and `Symmetry::trivial()` return the same valid
@@ -157,7 +159,6 @@ U1 q2{half_int{2.5}};
 Implemented operations:
 
 - `dual(U1)`
-- `qdim(U1)` returning `1.0`
 - `degree(U1)` returning `1`
 - `operator+` and `operator-`
 - `to_string(U1)` using decimal half-integer form such as `2.5`
@@ -371,7 +372,7 @@ and `dimension`. A matrix uses its four outer labels and shares the scalar
 factor symbols, multiplies them for a product symmetry and rounds the result
 to nearest with ties to even. A change in a spectator charge reuses the local
 SU(2) coefficient. The square root is evaluated directly from the exact
-rational. The separate `qdim(q)` convenience function returns a `double`.
+rational.
 
 A table is a copyable handle. Native scalar queries return values. An
 `mpreal` query returns a const reference, so use `auto const&` to avoid a
@@ -407,8 +408,8 @@ Implemented operations:
 - `raw_code()`
 - `dual(q)`
 - `is_identity(q)`
-- `qdim(q)`
-- `degree(q)`
+- `degree(q)` for the integer degree
+- `table.dimension(q)` for the quantum dimension at the [symbol table’s precision](#fusion-and-symbols)
 - `to_string(q)` producing comma-separated named components such as
   `N=1,Sz=0.5`
 - `u1_component(q, "N")`, `zn_component(q, "Q")`, and `parity_component(q, "P")`

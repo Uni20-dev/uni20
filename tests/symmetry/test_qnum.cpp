@@ -52,7 +52,7 @@ TEST(QNumTest, TrivialSymmetryHasExactlyOneCharge)
   EXPECT_EQ(q + q, q);
   EXPECT_EQ(dual(q), q);
   EXPECT_EQ(degree(q), 1);
-  EXPECT_DOUBLE_EQ(qdim(q), 1.0);
+  EXPECT_DOUBLE_EQ(sym.symbols<double>().dimension(q), 1.0);
   EXPECT_EQ(to_string(q), "()");
   EXPECT_THROW(static_cast<void>(QNum(sym, 1)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(QNum(sym, std::uint64_t{1} << 63)), std::overflow_error);
@@ -135,7 +135,7 @@ TEST(QNumTest, BasicU1OperationsWork)
   EXPECT_EQ(u1_component(sum, "N"), U1{1});
   EXPECT_EQ(u1_component(sum, "Sz"), U1{0});
   EXPECT_TRUE(is_identity(make_qnum(sym, {{"N", 0}, {"Sz", 0}})));
-  EXPECT_DOUBLE_EQ(qdim(q1), 1.0);
+  EXPECT_DOUBLE_EQ(sym.symbols<double>().dimension(q1), 1.0);
   EXPECT_EQ(degree(q1), 1);
 }
 

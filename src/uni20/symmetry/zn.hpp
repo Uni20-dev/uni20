@@ -329,15 +329,6 @@ class ZnFactor final : public SymmetryFactorBase {
       return zn_dual_code(this->checked_code(code), order_);
     }
 
-    /// \brief Return the quantum dimension of a packed factor-local irrep.
-    /// \param code Packed factor-local code.
-    /// \return Quantum dimension, always `1.0`.
-    auto qdim_code(std::uint64_t code) const -> double override
-    {
-      static_cast<void>(this->twice(code));
-      return 1.0;
-    }
-
     /// \brief Return the integral degree of a packed factor-local irrep.
     /// \param code Packed factor-local code.
     /// \return Integral degree, always `1`.

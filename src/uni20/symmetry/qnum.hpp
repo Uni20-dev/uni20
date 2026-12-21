@@ -91,7 +91,6 @@ class QNum {
   private:
     friend auto dual(QNum const&) -> QNum;
     friend auto is_identity(QNum const&) -> bool;
-    friend auto qdim(QNum const&) -> double;
     friend auto degree(QNum const&) -> int;
     friend auto to_string(QNum const&) -> std::string;
     friend auto make_qnum(Symmetry, std::initializer_list<std::pair<std::string_view, QNumComponentValue>>) -> QNum;
@@ -309,21 +308,6 @@ inline auto dual(QNum const& q) -> QNum
 /// \param q Quantum number to test.
 /// \return `true` if every factor is the identity.
 inline auto is_identity(QNum const& q) -> bool { return q.raw_code() == 0; }
-
-/// \brief Return the quantum dimension of a quantum number.
-/// \param q Quantum number to inspect.
-/// \return Product of factor quantum dimensions.
-inline auto qdim(QNum const& q) -> double
-{
-  auto const* impl = q.sym_;
-  auto const codes = impl->unpack(q.code_);
-  double result = 1.0;
-  for (std::size_t i = 0; i < codes.size(); ++i)
-  {
-    result *= impl->factors()[i].factor->qdim_code(codes[i]);
-  }
-  return result;
-}
 
 /// \brief Return the integral degree of a quantum number.
 /// \throws std::overflow_error If the product of factor degrees exceeds int.

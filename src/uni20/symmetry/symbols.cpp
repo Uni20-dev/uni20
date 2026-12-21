@@ -48,7 +48,7 @@ auto SymmetryFactorBase::exact_twist_code(Code) const -> Symbol
   return Symbol(1);
 }
 
-auto SymmetryFactorBase::exact_qdim_code(Code a) const -> Symbol
+auto SymmetryFactorBase::exact_dimension_code(Code a) const -> Symbol
 {
   if (this->fusion_style() != symmetry::FusionStyle::unique)
     throw std::logic_error("factor has no exact dimension implementation");
@@ -153,7 +153,7 @@ class SymbolCache {
     ExactTable<3, &SymmetryFactorBase::exact_R_code> R_;
     ExactTable<1, &SymmetryFactorBase::exact_kappa_code> kappa_;
     ExactTable<1, &SymmetryFactorBase::exact_twist_code> twist_;
-    ExactTable<1, &SymmetryFactorBase::exact_qdim_code> dimension_;
+    ExactTable<1, &SymmetryFactorBase::exact_dimension_code> dimension_;
     std::map<std::pair<std::type_index, Precision::bit_count_type>, std::unique_ptr<SymbolStoreBase>> stores_;
 };
 
