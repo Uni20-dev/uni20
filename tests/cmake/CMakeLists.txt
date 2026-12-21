@@ -13,7 +13,8 @@ add_test(NAME CMakeSubproject.scalar_configuration
     "-Dmpfr_include=${UNI20_MPFR_INCLUDE_DIR}" "-Dmpfr_library=${UNI20_MPFR_LIBRARY}"
     "-Dmpc_include=${UNI20_MPC_INCLUDE_DIR}" "-Dmpc_library=${UNI20_MPC_LIBRARY}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check_scalars.cmake")
-set_tests_properties(CMakeSubproject.scalar_configuration PROPERTIES LABELS cmake TIMEOUT 120)
+# Several cases configure with the scalar libraries, which takes minutes on a loaded host.
+set_tests_properties(CMakeSubproject.scalar_configuration PROPERTIES LABELS cmake TIMEOUT 300)
 
 if(UNI20_HAS_MPREAL)
   add_test(NAME CMakeSubproject.mpfr_dependencies

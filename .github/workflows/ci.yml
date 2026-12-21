@@ -194,8 +194,10 @@ jobs:
 
       - name: Configure
         run: |
+          # This job is the build without GMP, MPFR and MPC, whatever the runner image has installed.
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DUNI20_ENABLE_MPREAL=OFF \
             -DUNI20_BLAS_VENDOR=OpenBLAS \
             -DUNI20_BUILD_COMBINED_TESTS=OFF \
             -DUNI20_BUILD_BENCH=OFF \

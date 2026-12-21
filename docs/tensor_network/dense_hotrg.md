@@ -2,9 +2,16 @@
 
 The example in [`examples/models/`](../../examples/models/) implements real,
 square-lattice HOTRG with a one-site unit cell. One round contracts in the y
-direction and then the x direction, retaining at most `D` states on each fused
+direction and then the x direction, targeting `D` states on each fused
 leg. The Gram matrix, truncation methods, contraction geometry, and transfer-matrix
 diagnostics are in `dense_hotrg.hpp`.
+
+The `svd` and cuTensorNet SVD cuts use
+[cluster-aware truncation](../tensor/operations.md#svd-truncation-and-degenerate-clusters).
+They keep the entire boundary cluster by default and reshape the isometry
+to the actual retained rank. The other Gram solvers use a fixed prefix.
+`--benchmark-gram-cut` requests `Split` for equal-rank projector comparisons
+and timings. Use actual bond dimensions when estimating workspace.
 
 For bitwise replay of `flow`, fix the execution device, Gram-cut driver,
 contraction providers and truncation parameters. The randomized cuts derive a

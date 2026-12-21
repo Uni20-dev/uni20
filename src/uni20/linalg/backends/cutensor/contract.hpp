@@ -55,7 +55,7 @@ KernelAttempt prepare(Submission<S>& job, Axes const& axes, Output& output, S al
   return job.contraction.plan ? KernelAttempt::success : KernelAttempt::unsupported_instance;
 }
 
-template <class S> void submit(Submission<S> const& job, S alpha, S beta, cuda::Stream const& stream)
+template <class S> void submit(Submission<S>& job, S alpha, S beta, cuda::Stream const& stream)
 {
   auto& buffer = job.output.buffer();
   cuda::ScopedDevice guard(stream.device());
@@ -88,8 +88,8 @@ template <class S> void submit(Submission<S> const& job, S alpha, S beta, cuda::
     workspace.emplace(buffer.resources(), job.contraction.workspace_bytes, stream);
     scratch.emplace(workspace->write_synchronized_with(stream));
   }
-  cutensor::execute(job.contraction, stream, &alpha, a, b, &beta, c, scratch ? scratch->data() : nullptr);
-  cuda::AccessCompletion completion(stream);
+  auto completion = cutensor::execute(std::move(job.contraction), stream, &alpha, a, b, &beta, c,
+                                      scratch ? scratch->data() : nullptr);
   completion.release(out);
   if (lhs_access) completion.release(*lhs_access);
   if (rhs_access) completion.release(*rhs_access);

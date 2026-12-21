@@ -60,10 +60,9 @@ KernelAttempt arithmetic_permutation(Out& out, In& in, F alpha, F beta)
   cuda::ScopedDevice guard(stream.device());
   auto write = dst.buffer().write_synchronized_with(stream);
   auto read = src.buffer().read_synchronized_with(stream);
-  cutensor::permute(plan, stream, &alpha, read.data() + src.element_offset(),
-                    mode == cutensor::PermutationMode::overwrite ? nullptr : &beta,
-                    write.data() + dst.element_offset());
-  cuda::AccessCompletion completion(stream);
+  auto completion = cutensor::permute(std::move(plan), stream, &alpha, read.data() + src.element_offset(),
+                                      mode == cutensor::PermutationMode::overwrite ? nullptr : &beta,
+                                      write.data() + dst.element_offset());
   completion.release(read);
   completion.release(write);
   return KernelAttempt::success;

@@ -125,7 +125,9 @@ auto schedule_truncated_svd(Selector selector, MatrixBuffer matrix, SvdTruncatio
   }();
   auto statistics = co_truncation_statistics(std::move(host_spectrum), outputs.truncation.write(), policy);
   std::optional<async::ReadBuffer<Info>> rank_input;
-  if (uni20::detail::HostReadableTensor<Matrix> || svd_rank_needs_values(policy))
+  bool const cluster_cut = policy.clusters.mode != ClusterMode::Split && policy.maximum_retained_extent != 0 &&
+                           policy.maximum_retained_extent != uni20::numeric_limits<std::size_t>::max();
+  if (uni20::detail::HostReadableTensor<Matrix> || svd_rank_needs_values(policy) || cluster_cut)
     rank_input.emplace(outputs.truncation.read());
   auto prefix = co_truncated_factors(vectors.read(), spectrum.read(), outputs.left_singular_vectors.write(),
                                      outputs.singular_values.write(), outputs.right_singular_vectors_adjoint.write(),

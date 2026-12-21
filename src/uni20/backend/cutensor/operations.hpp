@@ -1,6 +1,6 @@
 #pragma once
 
-#include <uni20/backend/cuda/runtime.hpp>
+#include <uni20/backend/cuda/buffer.hpp>
 #include <uni20/core/types.hpp>
 
 #include <cutensor.h>
@@ -38,13 +38,29 @@ template <SupportedScalar S> consteval cutensorDataType_t data_type()
     return CUTENSOR_C_64F;
 }
 
+/// \brief Cumulative process-wide counts, including completed device lifetimes.
+struct PlanCacheStatistics
+{
+    std::uint64_t hits, misses, creations, evictions;
+};
+
+[[nodiscard]] PlanCacheStatistics plan_cache_statistics() noexcept;
+
+namespace detail
+{
+struct Lease;
+}
+
 struct PlanDeleter
 {
     int device = -1;
+    std::shared_ptr<detail::Lease> lease{};
     void operator()(cutensorPlan_t plan) const noexcept;
 };
 
-/// \brief One execution plan obtained from a device resource's shared cuTENSOR handle.
+/// \brief Exclusive use of one plan until submission or abandonment.
+/// \pre The owning device resources must outlive the lease.
+/// \details Submission consumes the lease and returns the same completion used for buffer accesses.
 struct Plan
 {
     cutensorHandle_t handle{};
@@ -52,21 +68,21 @@ struct Plan
     std::uint64_t workspace_bytes = 0;
 };
 
-/// \brief Consult the handle's native plan cache before acquiring any operand or stream.
+/// \brief Look up or create a plan on the device handle before acquiring any operand or stream.
 /// \return An empty plan when the installed provider declines the device or layout.
 [[nodiscard]] Plan prepare(cuda::DeviceResources& resources, cutensorDataType_t type, TensorLayout lhs,
                            TensorLayout rhs, TensorLayout output);
 
 /// \brief Enqueue a prepared contraction with host coefficients and device operands on the supplied stream.
-void execute(Plan const& plan, cuda::Stream const& stream, void const* alpha, void const* lhs, void const* rhs,
-             void const* beta, void* output, void* workspace);
+[[nodiscard]] cuda::AccessCompletion execute(Plan plan, cuda::Stream const& stream, void const* alpha, void const* lhs,
+                                             void const* rhs, void const* beta, void* output, void* workspace);
 /// \brief Prepare an additive reduction on the shared device handle.
 [[nodiscard]] Plan prepare(cuda::DeviceResources& resources, cutensorDataType_t type, TensorLayout input,
                            TensorLayout output);
 
 /// \brief Enqueue the prepared reduction on the caller's stream.
-void reduce(Plan const& plan, cuda::Stream const& stream, void const* one, void const* input, void const* zero,
-            void* output, void* workspace);
+[[nodiscard]] cuda::AccessCompletion reduce(Plan plan, cuda::Stream const& stream, void const* one, void const* input,
+                                            void const* zero, void* output, void* workspace);
 
 enum class PermutationMode
 {
@@ -79,6 +95,6 @@ enum class PermutationMode
                                        TensorLayout output, PermutationMode mode);
 
 /// \brief Launch a scaled permutation. A null beta selects the overwrite plan.
-void permute(Plan const& plan, cuda::Stream const& stream, void const* alpha, void const* input, void const* beta,
-             void* output);
+[[nodiscard]] cuda::AccessCompletion permute(Plan plan, cuda::Stream const& stream, void const* alpha,
+                                             void const* input, void const* beta, void* output);
 } // namespace uni20::cutensor

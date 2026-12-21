@@ -302,7 +302,7 @@ enum class cut_kind
 /// \brief How many states to keep, and in which charge sectors.
 /// \details `sector_counts`, when not empty, is the whole rule: the leading D_q states of each
 ///          listed sector and nothing else.  Otherwise `kind` chooses among the sectors with
-///          |q| <= `max_charge`, keeping at most `total` states.
+///          |q| <= `max_charge`, targeting `total` states. The global rule resolves ties with `clusters`.
 ///
 ///          `conjugate_pairs` is the rule of cytnx_rg's XY driver.  A unit is one charge-0
 ///          eigenvalue (cost 1) or the k-th eigenvalues of +q and -q together (cost 2, ranked
@@ -313,11 +313,12 @@ enum class cut_kind
 struct cut_rule
 {
     cut_kind kind = cut_kind::global;
-    idx total = 0;                         ///< Largest bond dimension; 0 leaves it unbounded.
+    idx total = 0;                         ///< Target bond dimension; 0 leaves it unbounded.
     std::optional<int> max_charge = {};    ///< Drop every sector with |q| above this bound.
     std::map<int, idx> sector_counts = {}; ///< Explicit D_q.
     double tie = 1e-9;                     ///< Relative width of a cluster of equal units.
     gram_cut method = gram_cut::svd;
+    linalg::ClusterMode clusters = linalg::ClusterMode::Keep;
     double relative_cutoff = 0.0;          ///< Drop eigenvalues below this fraction of the largest.
 };
 
@@ -411,6 +412,17 @@ template <uni20::Real R>
     return a.k < b.k;
   });
 
+  if (rule.kind == cut_kind::global)
+  {
+    auto const budget = rule.total ? std::min(rule.total, units.size()) : units.size();
+    auto const count = linalg::detail::clustered_rank(
+        units.size(), budget, [&](std::size_t i) { return units[i].key; },
+        linalg::ClusterPolicy<R>{.mode = rule.clusters});
+    for (idx i = 0; i < count; ++i)
+      ++counts[units[i].q];
+    return counts;
+  }
+
   // A tie narrower than the rounding of the element type cannot be told from one.
   R const tie = std::max(real<R>(rule.tie, p), R(8) * uni20::numeric_limits<R>::epsilon(p));
   idx total = 0;
@@ -418,10 +430,9 @@ template <uni20::Real R>
   while (first < units.size())
   {
     std::size_t last = first + 1;
-    if (rule.kind == cut_kind::conjugate_pairs)
-      while (last < units.size() &&
-             !(units[last - 1].key - units[last].key > tie * std::max(units[last - 1].key, units[last].key)))
-        ++last;
+    while (last < units.size() &&
+           !(units[last - 1].key - units[last].key > tie * std::max(units[last - 1].key, units[last].key)))
+      ++last;
     idx cost = 0;
     for (std::size_t i = first; i < last; ++i)
       cost += units[i].cost;
@@ -553,6 +564,8 @@ inline std::optional<idx> leading_candidates(cut_rule const& rule)
     return largest;
   }
   if (!rule.total || rule.total == uni20::numeric_limits<idx>::max()) return {};
+  // A charge filter changes the global boundary, so take the full spectrum in that case.
+  if (rule.kind == cut_kind::global && rule.max_charge && rule.clusters != linalg::ClusterMode::Split) return {};
   // A tie extending past the budget must cause the entire last cluster to be dropped.
   return rule.total + (rule.kind == cut_kind::conjugate_pairs ? 1 : 0);
 }
@@ -566,7 +579,9 @@ template <uni20::LapackScalar R, class Storage>
   {
     if constexpr (std::same_as<typename Storage::leaf_storage_policy, uni20::HostStorage>)
     {
-      BlockEighOptions options;
+      BlockEighOptions<R> options;
+      options.clusters.mode =
+          rule.kind == cut_kind::global && rule.sector_counts.empty() ? rule.clusters : linalg::ClusterMode::Split;
       if (rule.method == gram_cut::selected_eigh) options.leading = leading_candidates(rule);
       auto const decomposition = timed(phase::cut_factorization, [&] { return block_eigh(theta, options); });
       auto const selection = timed(phase::cut_selection, [&] {

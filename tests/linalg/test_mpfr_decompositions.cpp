@@ -479,6 +479,16 @@ TYPED_TEST(MpfrDecomposition, TruncationRetainsPrecisionAndReportsDiscardedWeigh
   EXPECT_EQ(result.truncation.get_wait(scheduler).retained_rank, 1);
 }
 
+TEST(MpfrDecompositions, ClusterWidthUsesSpectrumPrecision)
+{
+  auto const one = mpreal(1, Precision::bits(192));
+  auto const eps = uni20::numeric_limits<mpreal>::epsilon(one);
+  mpreal const values[] = {one, one - 8 * eps, one - 128 * eps};
+  auto const info = select_svd_truncation<mpreal>(values, {.maximum_retained_extent = 1});
+  EXPECT_EQ(info.retained_rank, 2u);
+  EXPECT_EQ(info.cluster_adjustment, 1);
+}
+
 TEST(MpfrDecompositions, UnpacksConjugateColumnsWhenImaginaryPartsRoundToZero)
 {
   for (int bits : {128, 256})

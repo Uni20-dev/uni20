@@ -759,13 +759,19 @@ auto discarded_factors = materialize_svd(
     decomposition, discarded, {.bond_label = "discarded-bond-3"});
 ```
 
+The [SVD cluster policy](../tensor/operations.md#svd-truncation-and-degenerate-clusters)
+applies to the global spectrum. A cluster can contain states of different
+charges. Explicit ID selections and complements preserve exactly their
+requested members. The signed `cluster_adjustment` records the original
+policy decision and is zero for explicit selections and complements.
+
 An SVD state identifier contains the charge sector and the index within that
 sector factorization. It is stable for the lifetime of the decomposition and
 does not depend on the globally sorted spectrum position. A selection is an
 owning set of these identifiers plus statistics for that set. It may therefore
 be retained, complemented, partitioned, and materialized more than once.
 Materialization canonicalizes those identities against its target decomposition
-and derives the returned truncation statistics from that target spectrum. A
+and recomputes the norm, weight and boundary values from that target spectrum. A
 selection may therefore be reused with a structurally compatible decomposition
 without carrying stale statistics from the spectrum that created it.
 
@@ -831,12 +837,12 @@ from stored zeros.
 
 ```cpp
 auto exact = block_eigh(A);
-auto all = select_eigh_states(exact.spectrum());
+auto all = select_eigh_states(exact);
 auto factors = materialize_eigh(exact, all, {.bond_label = "k"});
 
-// At most D candidates per charge suffice for the global leading D.
+// Resolve a tie at the global rank D, including ties across charges.
 auto candidates = block_eigh(A, {.leading = D});
-auto kept = select_eigh_states(candidates.spectrum(), D);
+auto kept = select_eigh_states(candidates, D);
 auto cut = materialize_eigh(candidates, kept);
 ```
 
@@ -850,11 +856,27 @@ the IDs with `state.id.index < D_q` in each charge and call
 `make_eigh_selection(exact.spectrum(), ids)`. This includes equal counts
 for conjugate charges. Unknown and duplicate IDs are rejected.
 
-For a positive cap smaller than a sector of size `n`, the default driver
-requests the ascending dense range `[n - leading, n)` when a selected
-provider exists. Modulus ranking, an explicit divide-and-conquer driver
-and scalar families without a selected provider use a complete solve
-before capping the candidate list. A zero cap returns no states.
+`select_eigh_states` takes the decomposition so it uses the same order and
+cluster policy as the driver. For example, use
+`block_eigh(A, {.leading = D, .clusters = {.mode = linalg::ClusterMode::Drop}})`
+for a hard upper bound on the global selection. An explicit options object
+has type `BlockEighOptions<R>` for real component type `R`. The SVD gap and
+numerical-zero rules apply to the ranking values. Modulus order groups
+`+x` with `-x`. Algebraic order separates signs and scales each gap by the
+largest magnitude among the first value and the two neighbours. This
+also handles a negative tail larger in magnitude than the first value.
+
+`leading` budgets candidates per charge before global selection. Specify a
+global count no larger than `leading`, or omit the count to take every
+candidate. A zero budget gives no states. For positive `leading`, the default
+algebraic driver probes one extra eigenpair per sector with a selected
+index range when available. It merges the candidates globally and doubles
+only ranges exhausted by the boundary cluster until a gap or the end of
+the sector is visible. This also detects a chain bridged by another
+charge. The candidate list excludes unused probes. `Split` requests the
+original prefix without lookahead. Modulus order, an explicit
+divide-and-conquer driver and scalar families without a selected provider
+use a complete solve before restricting the candidate list.
 Each `Sector` records `used_selected_range`. Its dense arrays retain
 ascending provider order, and `columns` maps each local rank to its
 provider column. Full solves accept the configured host dense `eigh`

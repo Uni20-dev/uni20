@@ -110,6 +110,23 @@ with tempfile.TemporaryDirectory() as tmp:
         assert int(phases["cut_" + method.replace("-", "_")]["calls"]) == len(cuts)
     run("--execution=cuda", "--gram-cut=eigh", success=False)
 
+    # The first global y cut at T = 0.893 bisects opposite charges except at D = 8.
+    args = ("--rule=global", "--window=4", "--rounds=1", "--temperature=0.893", "--format=named-json")
+    for bond, charge in ((4, 2), (8, None), (16, 1), (32, 2), (48, 4)):
+        trial = tables(json.loads(run(*args, f"--bond={bond}")))
+        cuts = rows(trial["cuts"])
+        for i, cut in enumerate(cuts):
+            counts = dict(tuple(map(int, item.split(":"))) for item in cut["counts"].split())
+            assert all(counts.get(-q) == n for q, n in counts.items()), cut
+            if i == 0:
+                assert sum(counts.values()) == bond + (charge is not None), cut
+                if charge is not None:
+                    assert counts[charge] > 0
+    for mode, rank in (("keep", 5), ("drop", 3), ("split", 4)):
+        for engine in ((), ("--dense",)):
+            trial = tables(json.loads(run(*args, "--bond=4", f"--clusters={mode}", *engine)))
+            assert int(rows(trial["flow"])[0]["bond_y"]) == rank
+
     # On the three-tensor ring W - V changes sign between 0.89 and 0.91.
     # Freeze the cut at 0.9, as in a spectroscopy scan.
     locate = tables(json.loads(run("--locate", "--window=2", "--bond=9", "--rounds=1", "--rings=3",

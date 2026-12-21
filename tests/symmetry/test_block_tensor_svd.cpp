@@ -237,6 +237,31 @@ TEST(BlockTensorSvd, SelectsAcrossSectorsAndMaterializesComplementIndependently)
   EXPECT_NEAR(discarded.truncation().discarded_weight, 25.0 / 26.0, 1.0e-14);
 }
 
+TEST(BlockTensorSvd, ClusterCrossesChargesBeforeMaterialization)
+{
+  Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = QNum::identity(symmetry);
+  auto const q1 = make_qnum(symmetry, {{"N", 1}});
+  BlockSpace const space(symmetry, {{q0, 2}, {q1, 1}});
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
+  using Key = Matrix::key_type;
+  Matrix matrix(symmetry, Codomain{space}, Domain{space}, {Key{{0, 0}}, Key{{1, 1}}});
+  matrix.block(Key{{0, 0}})[0, 0] = 5;
+  matrix.block(Key{{0, 0}})[1, 1] = 2;
+  matrix.block(Key{{1, 1}})[0, 0] = 2;
+  auto const decomposition = block_svd(matrix);
+  auto const keep = select_svd_states(decomposition.spectrum(), {.maximum_retained_extent = 2});
+  EXPECT_EQ(keep.truncation().cluster_adjustment, 1);
+  auto const factors = materialize_svd(decomposition, keep);
+  EXPECT_EQ(factors.truncation.cluster_adjustment, 1);
+  EXPECT_EQ(factors.truncation.retained_rank, 3u);
+  EXPECT_EQ(factors.truncation.discarded_weight, 0);
+  auto const drop = select_svd_states(decomposition.spectrum(),
+                                      {.maximum_retained_extent = 2, .clusters = {.mode = linalg::ClusterMode::Drop}});
+  EXPECT_EQ(drop.state_ids().size(), 1u);
+  EXPECT_EQ(drop.truncation().cluster_adjustment, -1);
+}
+
 TEST(BlockTensorSvd, MaterializationRecomputesStatisticsForTheTargetDecomposition)
 {
   Symmetry const symmetry{"N:U(1)"};

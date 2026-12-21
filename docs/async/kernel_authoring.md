@@ -305,6 +305,8 @@ a consuming input and releases the input writer when that task ends. A policy
 validation or decomposition failure in this task reaches the input and all
 four outputs. After a successful decomposition, the next input writer can
 proceed while separate tasks copy the retained factors and compute statistics.
+The factor task awaits the selected rank on the host and for CUDA policies
+whose cutoffs or cluster adjustment can affect the factor shapes.
 A failure in either later task reaches its outputs and their dependents.
 
 Preserving overloads read `Async<Tensor> const&`. Consuming overloads take

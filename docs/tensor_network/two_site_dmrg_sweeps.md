@@ -33,6 +33,12 @@ auto steps = sweep_two_site_dmrg(
     options);
 ```
 
+The default [cluster rule](../tensor/operations.md#svd-truncation-and-degenerate-clusters)
+can retain more than 256 states in this example. The bond uses the actual
+selected multiplicities. `options.truncation.clusters.mode` controls the cut.
+Use `linalg::ClusterMode::Split` for an exact extent limit when a nonempty
+bond is essential. `Drop` can remove the entire leading cluster.
+
 Every Krylov vector, effective-Hamiltonian operand, SVD factor, and installed
 site remains a symmetry-aware `BlockTensor`; its boundary spaces and stored
 block keys determine the contraction and decomposition worklists.

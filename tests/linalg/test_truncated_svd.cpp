@@ -103,6 +103,61 @@ TEST(TruncatedSvdTest, ExtentBoundsApplyAfterAccuracyCriteria)
   EXPECT_GT(maximum.truncation.discarded_weight, 0.01);
 }
 
+TEST(TruncatedSvdTest, ClusterAdjustmentSizesFactorsAndStatistics)
+{
+  using namespace uni20::linalg;
+  auto a = make_diagonal_matrix();
+  a[2, 2] = 3;
+  SvdTruncationPolicy<double> policy{.maximum_retained_extent = 2};
+  auto keep = truncated_svd(a, policy);
+  EXPECT_EQ(keep.left_singular_vectors.cols(), 3);
+  EXPECT_EQ(keep.singular_values.extent(0), 3);
+  EXPECT_EQ(keep.right_singular_vectors_adjoint.rows(), 3);
+  EXPECT_EQ(keep.truncation.cluster_adjustment, 1);
+  EXPECT_EQ(keep.truncation.largest_discarded_singular_value, 0.5);
+  EXPECT_DOUBLE_EQ(keep.truncation.discarded_weight, 1.0 / 137);
+
+  policy.clusters.mode = ClusterMode::Drop;
+  auto drop = truncated_svd(a, policy);
+  EXPECT_EQ(drop.truncation.cluster_adjustment, -1);
+  EXPECT_EQ(drop.truncation.retained_rank, 1u);
+  EXPECT_EQ(drop.truncation.smallest_retained_singular_value, 4);
+  EXPECT_DOUBLE_EQ(drop.truncation.discarded_weight, 73.0 / 137);
+
+  policy.clusters.mode = ClusterMode::Split;
+  auto split = truncated_svd(a, policy);
+  EXPECT_EQ(split.truncation.cluster_adjustment, 0);
+  EXPECT_EQ(split.truncation.retained_rank, 2u);
+  EXPECT_DOUBLE_EQ(split.truncation.discarded_weight, 37.0 / 137);
+}
+
+TEST(TruncatedSvdTest, FollowsAdjacentGapsAfterCutoffsAndLeavesNumericalZerosAlone)
+{
+  using namespace uni20::linalg;
+  double const eps = uni20::numeric_limits<double>::epsilon();
+  double const values[] = {8, 4, 3.75, 3.5, eps, eps, 0, 0};
+  SvdTruncationPolicy<double> policy{.singular_value_cutoff = 4, .clusters = {.relative_tolerance = 1.0 / 32}};
+  auto const info = select_svd_truncation<double>(values, policy);
+  EXPECT_EQ(info.retained_rank, 4u);
+  EXPECT_EQ(info.cluster_adjustment, 2);
+  policy.clusters.relative_tolerance = 0;
+  EXPECT_EQ(select_svd_truncation<double>(values, policy).retained_rank, 2u);
+  for (std::size_t rank : {5u, 7u})
+  {
+    auto const cut = select_svd_truncation<double>(values, {.maximum_retained_extent = rank});
+    EXPECT_EQ(cut.retained_rank, rank);
+    EXPECT_EQ(cut.cluster_adjustment, 0);
+  }
+  double const zeros[] = {0, 0, 0};
+  EXPECT_EQ(select_svd_truncation<double>(zeros, {.maximum_retained_extent = 1}).retained_rank, 1u);
+  double const tiny[] = {1e-200, 1e-200};
+  EXPECT_EQ(select_svd_truncation<double>(tiny, {.maximum_retained_extent = 1}).retained_rank, 2u);
+  EXPECT_EQ(
+      select_svd_truncation<double>(tiny, {.maximum_discarded_weight = 0.5, .clusters = {.mode = ClusterMode::Drop}})
+          .retained_rank,
+      0u);
+}
+
 TEST(TruncatedSvdTest, PositiveCutoffCanReturnZeroRank)
 {
   uni20::DenseMatrix<double> matrix(3, 2);

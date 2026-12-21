@@ -7,6 +7,7 @@
 
 #include <uni20/core/math.hpp>
 #include <uni20/linalg/ops/self_adjoint_eigh.hpp>
+#include <uni20/linalg/ops/spectral_clusters.hpp>
 #include <uni20/symmetry/block_sector_matrix.hpp>
 #include <uni20/symmetry/block_tensor_precision.hpp>
 
@@ -30,12 +31,13 @@ enum class BlockEighOrder
 };
 
 /// \brief Options for the eigensystems computed before global selection.
-struct BlockEighOptions
+template <Real R> struct BlockEighOptions
 {
     BlockEighOrder order = BlockEighOrder::Algebraic;
-    std::optional<std::size_t> leading = {}; ///< Maximum candidates per sector. Omit for the complete spectrum.
+    std::optional<std::size_t> leading = {}; ///< Candidate budget per sector before completing the global cluster.
     linalg::MatrixTriangle triangle = linalg::MatrixTriangle::Upper;
     linalg::EighDriver driver = linalg::EighDriver::Default;
+    linalg::ClusterPolicy<R> clusters = {};
 };
 
 /// \brief A charge and a zero-based rank within that charge in the requested order.
@@ -125,10 +127,12 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
         bool used_selected_range;
     };
 
-    explicit BlockEighDecomposition(Source const& tensor, BlockEighOptions options)
-        : symmetry_(tensor.symmetry()), codomain_(tensor.codomain()), domain_(tensor.domain()), options_(options),
-          precision_(precision_of(tensor))
+    explicit BlockEighDecomposition(Source const& tensor, BlockEighOptions<real_type> settings)
+        : symmetry_(tensor.symmetry()), codomain_(tensor.codomain()), domain_(tensor.domain()),
+          options_(std::move(settings)), precision_(precision_of(tensor))
     {
+      auto const& options = options_;
+      linalg::detail::validate_cluster_policy(options.clusters);
       if (codomain_.spaces() != domain_.spaces())
         throw std::invalid_argument("block_eigh requires equal ordered codomain and domain spaces");
 
@@ -139,15 +143,14 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
       std::ranges::stable_sort(order,
                                [&](auto i, auto j) { return groups[i].flattened_extent > groups[j].flattened_extent; });
       sectors_.resize(groups.size());
-      detail::execute_sector_batch(block_execution_policy{}, order.size(), [&](std::size_t task) {
-        auto const i = order[task];
+      auto const limit = options.leading.value_or(uni20::numeric_limits<std::size_t>::max());
+      bool const probe = options.leading && limit && options.clusters.mode != linalg::ClusterMode::Split;
+      auto solve = [&](std::size_t i, std::size_t count) {
         auto& group = groups[i];
         auto [matrix, stored] = detail::assemble_host_sector(tensor, group, group, precision_);
         auto const n = group.flattened_extent;
-        auto const count = std::min(n, options.leading.value_or(n));
         auto& sector = sectors_[i];
         sector.charge = group.charge;
-        sector.codomain_fragments = std::move(group.fragments);
         sector.stored_source_keys = std::move(stored);
         sector.used_selected_range = false;
         if (count == 0)
@@ -181,24 +184,103 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
           std::ranges::stable_sort(sector.columns, [&](auto a, auto b) {
             return detail::eigenvalue_precedes(sector.eigenvalues[a], sector.eigenvalues[b], options.order);
           });
-        sector.columns.resize(count);
-      });
+        // A full solve already has every column. Keep them available until the global cut is known.
+        if (!probe) sector.columns.resize(count);
+      };
 
+      // Probe one extra rank per sector. A gap within one sector can be bridged by
+      // another charge, so decide which probes to extend only after the global merge.
+      detail::execute_sector_batch(block_execution_policy{}, order.size(), [&](std::size_t task) {
+        auto const i = order[task];
+        auto const n = groups[i].flattened_extent;
+        solve(i, limit < n ? limit + (probe ? 1 : 0) : n);
+      });
+      this->rank_candidates();
+      if (probe)
+      {
+        // Drop needs the same evidence as Keep. It moves the final cut, never a local one.
+        auto clusters = options.clusters;
+        clusters.mode = linalg::ClusterMode::Keep;
+        std::vector<std::size_t> needed(groups.size());
+        std::size_t end;
+        for (;;)
+        {
+          end = this->prefix_size(limit, clusters);
+          std::ranges::fill(needed, limit);
+          for (auto const& state : this->spectrum().first(end))
+          {
+            if (state.id.index < limit) continue;
+            // group_sector_fragments stores sectors in charge-code order.
+            auto const sector = std::ranges::lower_bound(sectors_, state.id.sector.raw_code(), {},
+                                                         [](auto const& s) { return s.charge.raw_code(); });
+            needed[sector - sectors_.begin()] = state.id.index + 1;
+          }
+          bool extended = false;
+          for (auto i : order)
+          {
+            auto const n = groups[i].flattened_extent;
+            auto const count = sectors_[i].columns.size();
+            if (needed[i] < count || count == n) continue;
+            solve(i, count + std::min(count, n - count));
+            extended = true;
+          }
+          if (!extended) break;
+          this->rank_candidates();
+        }
+        for (auto i : order)
+          sectors_[i].columns.resize(std::min(needed[i], sectors_[i].columns.size()));
+        // The gap at end is already resolved. After trimming, a different neighbour
+        // can round to the other side of the tolerance, so stop later scans here.
+        prefix_limit_ = end;
+        auto const unused = std::remove_if(spectrum_.begin() + end, spectrum_.end(),
+                                           [limit](auto const& state) { return state.id.index >= limit; });
+        spectrum_.erase(unused, spectrum_.end());
+      }
+      for (auto i : order)
+        sectors_[i].codomain_fragments = std::move(groups[i].fragments);
+    }
+
+    /// \brief Size of the global prefix after resolving the boundary in the decomposition's order.
+    [[nodiscard]] std::size_t prefix_size(std::size_t count) const
+    {
+      if (options_.leading && count > *options_.leading)
+        throw std::invalid_argument("select_eigh_states count exceeds the leading rank requested from block_eigh");
+      return this->prefix_size(count, options_.clusters);
+    }
+
+  private:
+    [[nodiscard]] std::size_t prefix_size(std::size_t count, linalg::ClusterPolicy<real_type> const& clusters) const
+    {
+      auto const size = std::min(spectrum_.size(), prefix_limit_);
+      return linalg::detail::clustered_rank(
+          size, std::min(count, size),
+          [&](std::size_t i) -> real_type {
+            auto const& value = spectrum_[i].eigenvalue;
+            return options_.order == BlockEighOrder::Modulus ? math::abs(value) : value;
+          },
+          clusters);
+    }
+
+    void rank_candidates()
+    {
+      spectrum_.clear();
       for (auto const& sector : sectors_)
         for (std::size_t i = 0; i < sector.columns.size(); ++i)
           spectrum_.push_back({{sector.charge, i}, sector.eigenvalues[sector.columns[i]]});
       std::ranges::sort(spectrum_, [&](auto const& a, auto const& b) {
-        if (a.eigenvalue != b.eigenvalue) return detail::eigenvalue_precedes(a.eigenvalue, b.eigenvalue, options.order);
+        if (a.eigenvalue != b.eigenvalue)
+          return detail::eigenvalue_precedes(a.eigenvalue, b.eigenvalue, options_.order);
         if (a.id.sector != b.id.sector) return a.id.sector.raw_code() < b.id.sector.raw_code();
         return a.id.index < b.id.index;
       });
     }
 
+  public:
     [[nodiscard]] auto symmetry() const noexcept -> symmetry::Symmetry { return symmetry_; }
     [[nodiscard]] auto codomain() const noexcept -> codomain_type const& { return codomain_; }
     [[nodiscard]] auto domain() const noexcept -> domain_type const& { return domain_; }
     [[nodiscard]] auto working_precision() const noexcept -> Precision { return precision_; }
-    [[nodiscard]] auto options() const noexcept -> BlockEighOptions { return options_; }
+    [[nodiscard]] auto options() const noexcept -> BlockEighOptions<real_type> const& { return options_; }
     [[nodiscard]] auto sectors() const noexcept -> std::span<Sector const> { return sectors_; }
     [[nodiscard]] auto spectrum() const noexcept -> std::span<BlockEighState<real_type> const> { return spectrum_; }
 
@@ -206,19 +288,21 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
     symmetry::Symmetry symmetry_;
     codomain_type codomain_;
     domain_type domain_;
-    BlockEighOptions options_;
+    BlockEighOptions<real_type> options_;
     Precision precision_;
     std::vector<Sector> sectors_;
     std::vector<BlockEighState<real_type>> spectrum_;
+    std::size_t prefix_limit_ = uni20::numeric_limits<std::size_t>::max();
 };
 
-/// \brief Factorize a host self-adjoint map by charge, retaining at most \c leading candidates per sector.
+/// \brief Factorize a host self-adjoint map by charge, completing the cluster crossing the global leading rank.
 /// \pre The selected triangle defines a self-adjoint matrix in each sector.
 /// \throws std::invalid_argument If the ordered boundary spaces differ.
 template <detail::HostBlockEighSource Source>
-[[nodiscard]] auto block_eigh(Source const& tensor, BlockEighOptions options = {})
+[[nodiscard]] auto block_eigh(Source const& tensor,
+                              BlockEighOptions<make_real_t<block_tensor_value_t<Source>>> options = {})
 {
-  return BlockEighDecomposition<Source>(tensor, options);
+  return BlockEighDecomposition<Source>(tensor, std::move(options));
 }
 
 /// \brief Selected sector-local ranks in global spectrum order.
@@ -239,13 +323,15 @@ template <Real R>
   return BlockEighSelection(detail::canonical_sector_selection(spectrum, requested).first);
 }
 
-/// \brief Select the first \c count candidates globally, or the entire spectrum if omitted.
-template <Real R>
-[[nodiscard]] auto select_eigh_states(std::span<BlockEighState<R> const> spectrum,
+/// \brief Apply the decomposition's ordering and cluster policy globally, or take all candidates if count is omitted.
+template <detail::HostBlockEighSource Source>
+[[nodiscard]] auto select_eigh_states(BlockEighDecomposition<Source> const& decomposition,
                                       std::optional<std::size_t> count = {})
 {
+  auto const spectrum = decomposition.spectrum();
+  auto const rank = count ? decomposition.prefix_size(*count) : spectrum.size();
   std::vector<BlockEighStateId> ids;
-  for (auto const& state : spectrum.first(std::min(spectrum.size(), count.value_or(spectrum.size()))))
+  for (auto const& state : spectrum.first(rank))
     ids.push_back(state.id);
   return BlockEighSelection(std::move(ids));
 }

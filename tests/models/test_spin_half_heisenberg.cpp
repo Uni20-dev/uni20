@@ -247,6 +247,23 @@ TEST(SpinHalfHeisenbergModelTest, ConvergesAnUntruncatedLengthFourDmrgRun)
   EXPECT_GT(scheduler.maximum_batch_size, 1);
 }
 
+TEST(SpinHalfHeisenbergModelTest, InstallsBothSchmidtPartnersAtBondOne)
+{
+  auto const local = uni20::models::make_spin_half_u1_site();
+  auto mps = uni20::models::make_neel_product_mps(2, local);
+  auto const mpo = uni20::models::make_spin_half_heisenberg_mpo(2, local);
+  uni20::tensor_network::MpoEnvironmentCache cache(mps, mpo, 0, 0);
+  uni20::tensor_network::TwoSiteDmrgRunOptions<double> options;
+  options.maximum_sweeps = 2;
+  options.bond_options.truncation.maximum_retained_extent = 1;
+  auto const result = uni20::tensor_network::run_two_site_dmrg(mps, mpo, cache, options);
+  ASSERT_FALSE(result.sweeps.empty());
+  EXPECT_EQ(result.sweeps.front().maximum_bond_dimension, 2u);
+  EXPECT_TRUE(result.sweeps.front().terminal_energy_is_global);
+  EXPECT_EQ(result.sweeps.front().terminal_discarded_weight, 0);
+  EXPECT_NEAR(result.sweeps.front().terminal_local_energy, -0.75, 1e-13);
+}
+
 TEST(SpinHalfHeisenbergModelTest, DoesNotConvergeFromTruncatedTerminalEnergies)
 {
   auto const local = uni20::models::make_spin_half_u1_site();
@@ -256,7 +273,9 @@ TEST(SpinHalfHeisenbergModelTest, DoesNotConvergeFromTruncatedTerminalEnergies)
   uni20::tensor_network::TwoSiteDmrgRunOptions<double> options;
   options.maximum_sweeps = 2;
   options.energy_tolerance = 1.0;
+  // Deliberately split the leading doublet. Dropping it would leave an empty bond.
   options.bond_options.truncation.maximum_retained_extent = 1;
+  options.bond_options.truncation.clusters.mode = uni20::linalg::ClusterMode::Split;
 
   auto const result = uni20::tensor_network::run_two_site_dmrg(mps, mpo, cache, options);
   EXPECT_FALSE(result.converged);
