@@ -3,6 +3,11 @@
 #include <uni20/linalg/backends/lapack/svd.hpp>
 #include <uni20/linalg/ops/svd.hpp>
 
+#include <algorithm>
+#include <optional>
+#include <stdexcept>
+#include <vector>
+
 namespace uni20::linalg::lapack_detail
 {
 struct GesvdxAuxiliaryWorkspace
@@ -39,8 +44,12 @@ constexpr std::optional<GesvdxAuxiliaryWorkspace> try_gesvdx_workspace(std::size
   return result;
 }
 
-// GESVDX uses full-length scratch for S even when only a few vectors are requested.
-template <class T> auto leading_svd(ColumnMajorTensor<T, 2> const& input, std::size_t count)
+// The leading `count` singular triplets, or nothing when the provider does not deliver them.
+// GESVDX reports an internal failure for some inputs with exact zero singular values, for
+// example rank-one single-precision matrices with OpenBLAS. The caller then uses the full SVD.
+template <class T>
+auto leading_svd(ColumnMajorTensor<T, 2> const& input, std::size_t count)
+    -> std::optional<SvdResult<ColumnMajorTensor<T, 2>, ColumnMajorTensor<make_real_t<T>, 1>, ColumnMajorTensor<T, 2>>>
 {
   using R = make_real_t<T>;
   auto const m = uni20::blas::checked_blas_int(input.extent(0));
@@ -52,25 +61,32 @@ template <class T> auto leading_svd(ColumnMajorTensor<T, 2> const& input, std::s
   auto a = input;
   ColumnMajorTensor<T, 2> u(uninitialized, m, k), vh(uninitialized, k, n);
   ColumnMajorTensor<R, 1> values(uninitialized, k);
-  std::vector<R> s(r), real_work(workspace->real_work);
+  // LAPACK documents min(m, n) entries for S. The bidiagonal solver works on a
+  // tridiagonal matrix of twice that order and, when the bidiagonal matrix
+  // splits on an exact zero, uses S for all of its eigenvalues. OpenBLAS then
+  // writes up to 2 min(m, n) entries, whatever the number requested.
+  std::vector<R> s(2 * r), real_work(workspace->real_work);
   std::vector<blas_int> iwork(workspace->integer_work);
   blas_int found{};
   auto solve = [&](T* work, blas_int size) {
     auto call = [&](auto... extra) {
-      uni20::lapack::gesvdx('V', 'V', 'I', m, n, a.data(), m, R{}, R{}, 1, k, found, s.data(), u.data(), m, vh.data(),
-                            k, work, size, extra..., iwork.data());
+      return uni20::lapack::unchecked::gesvdx('V', 'V', 'I', m, n, a.data(), m, R{}, R{}, 1, k, found, s.data(),
+                                              u.data(), m, vh.data(), k, work, size, extra..., iwork.data());
     };
-    if constexpr (Complex<T>)
-      call(real_work.data());
-    else
-      call();
+    blas_int const info = [&] {
+      if constexpr (Complex<T>)
+        return call(real_work.data());
+      else
+        return call();
+    }();
+    uni20::lapack::detail::check_invalid_argument("gesvdx", info);
+    return info;
   };
   T query{};
-  solve(&query, -1);
+  if (solve(&query, -1) != 0) return std::nullopt;
   auto const size = workspace_size(query);
   std::vector<T> work(size);
-  solve(work.data(), size);
-  if (found != k) throw std::runtime_error("gesvdx returned an unexpected sector rank");
+  if (solve(work.data(), size) != 0 || found != k) return std::nullopt;
   std::copy_n(s.begin(), count, values.data());
   return SvdResult{std::move(u), std::move(values), std::move(vh)};
 }

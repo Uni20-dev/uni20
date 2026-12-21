@@ -254,6 +254,78 @@ TEST(BlockSvdMaps, OmittedTailSurvivesCancellation)
   EXPECT_NEAR(cut.truncation.discarded_weight, 2.01e-18, 1e-28);
 }
 
+template <class T> class DegenerateSectorSvd : public ::testing::Test {};
+using DegenerateSectorScalars = ::testing::Types<float, double, cfloat, cdouble>;
+TYPED_TEST_SUITE(DegenerateSectorSvd, DegenerateSectorScalars);
+
+// A sector with exact zero singular values inside the requested range is one the
+// selected host driver cannot serve. The call must give the full route's result.
+template <class T, class Fill>
+void expect_full_route(std::size_t rows, std::size_t columns, std::size_t retained, Fill&& fill)
+{
+  using R = make_real_t<T>;
+  symmetry::Symmetry const sym{"N:U(1)"};
+  auto const zero = symmetry::QNum::identity(sym);
+  BlockSpace const y(sym, {{zero, rows}}, "y"), x(sym, {{zero, columns}}, "x");
+  using Map = BlockTensor<T, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map a(sym, Codomain{y}, Domain{x});
+  auto block = a.block(BlockKey<2>{{0, 0}});
+  for (std::size_t i = 0; i < rows; ++i)
+    for (std::size_t j = 0; j < columns; ++j)
+      block[i, j] = fill(i, j);
+  linalg::SvdTruncationPolicy<R> const policy{.maximum_retained_extent = retained};
+  BlockSvdReport report;
+  auto [u, s, vh, info] = linalg::truncated_svd(a, policy, {}, &report);
+  ASSERT_FALSE(report.empty());
+  EXPECT_EQ(report.back().driver, BlockSvdDriver::Gesvd);
+  auto full = block_svd(a);
+  auto ref = materialize_svd(full, select_svd_states(full.spectrum(), policy));
+  R const tolerance = R{64} * numeric_limits<R>::epsilon();
+  EXPECT_EQ(info.retained_rank, ref.truncation.retained_rank);
+  EXPECT_EQ(info.cluster_adjustment, ref.truncation.cluster_adjustment);
+  EXPECT_NEAR(info.original_squared_norm, ref.truncation.original_squared_norm,
+              tolerance * (R{1} + ref.truncation.original_squared_norm));
+  EXPECT_NEAR(info.discarded_weight, ref.truncation.discarded_weight, tolerance);
+  ASSERT_EQ(s.domain(), ref.singular_values.domain());
+  auto reference =
+      contract(ref.left_singular_vectors, contract(ref.singular_values, ref.right_singular_vectors_adjoint));
+  auto actual = contract(u, contract(s, vh));
+  for (auto key : reference.stored_keys())
+  {
+    auto got = actual.block(key), expected = reference.block(key);
+    test::for_each_block_index(got, [&](auto... i) { EXPECT_LT(math::abs(got[i...] - expected[i...]), tolerance); });
+  }
+}
+
+TYPED_TEST(DegenerateSectorSvd, ZeroSector)
+{
+  for (std::size_t n : {1u, 4u, 9u})
+    expect_full_route<TypeParam>(n, n, 1, [](std::size_t, std::size_t) { return TypeParam{}; });
+  expect_full_route<TypeParam>(8, 4, 2, [](std::size_t, std::size_t) { return TypeParam{}; });
+  expect_full_route<TypeParam>(4, 8, 2, [](std::size_t, std::size_t) { return TypeParam{}; });
+}
+
+TYPED_TEST(DegenerateSectorSvd, ZeroSingularValuesInsideTheRequestedRange)
+{
+  using R = make_real_t<TypeParam>;
+  // diag(1, 1/2, 0, 0), with three values requested for two retained.
+  expect_full_route<TypeParam>(
+      4, 4, 2, [](std::size_t i, std::size_t j) { return i == j && i < 2 ? TypeParam(R{1} / R(i + 1)) : TypeParam{}; });
+  // Dense in the upper half of the rows and zero below.
+  for (std::size_t n : {4u, 8u})
+    expect_full_route<TypeParam>(n, n, n / 2, [n](std::size_t i, std::size_t j) {
+      return i < n / 2 ? TypeParam(R(1 + (3 * i + 5 * j) % 7) / R{8}) : TypeParam{};
+    });
+}
+
+TYPED_TEST(DegenerateSectorSvd, RankOneSector)
+{
+  using R = make_real_t<TypeParam>;
+  // Single-precision GESVDX reports an internal failure for some of these sizes.
+  for (std::size_t n : {5u, 6u, 16u, 33u})
+    expect_full_route<TypeParam>(n, n, 1, [](std::size_t i, std::size_t j) { return TypeParam(R(i + 1) * R(j + 1)); });
+}
+
 TEST(BlockSvdMaps, RealAndComplexReconstructAcrossBothBoundaries)
 {
   auto a = sample_map<double>();

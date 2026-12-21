@@ -1267,9 +1267,12 @@ constexpr std::size_t host_svd_candidate_count(std::size_t rank, std::size_t lar
   return requested < rank && linalg::lapack_detail::try_gesvdx_workspace<T>(rank, largest) ? requested : rank;
 }
 
+// Empty when the selected driver does not deliver the requested triplets.
 template <class T> auto host_svd_candidates(ColumnMajorTensor<T, 2>& matrix, std::size_t count)
 {
-  return retain_host_svd_result(linalg::lapack_detail::leading_svd(matrix, count));
+  auto leading = linalg::lapack_detail::leading_svd(matrix, count);
+  using Retained = decltype(retain_host_svd_result(std::move(*leading)));
+  return leading ? std::optional<Retained>(retain_host_svd_result(std::move(*leading))) : std::nullopt;
 }
 
 #if UNI20_BACKEND_CUSOLVER
@@ -1380,7 +1383,7 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
         count = rank;
       if (count < rank)
       {
-        auto result = [&] {
+        auto candidates = [&] {
           if constexpr (ImmediateBlockTensorView<A>)
           {
             record(BlockSvdDriver::Gesvdx, count);
@@ -1390,19 +1393,23 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
           else
           {
             record(BlockSvdDriver::SelectedEigh, count);
-            return device_svd_candidates(input.allocation_context(), matrix, count);
+            return std::optional(device_svd_candidates(input.allocation_context(), matrix, count));
           }
 #endif
         }();
-        auto const& s = result.host_singular_values;
         // A dilation eigenvector close to the zero eigenspace need not
-        // split into two normalized factors. Use the original matrix there.
+        // split into two normalized factors. Use the original matrix there,
+        // and wherever the selected host driver returned nothing.
         R const minimum = ImmediateBlockTensorView<A> ? R{32} * numeric_limits<R>::epsilon()
                                                       : math::sqrt(numeric_limits<R>::epsilon());
-        if (s.back() > minimum * s.front())
+        if (candidates)
         {
-          omitted[i] = omitted_svd_norm(matrix, result);
-          return result;
+          auto const& s = candidates->host_singular_values;
+          if (s.back() > minimum * s.front())
+          {
+            omitted[i] = omitted_svd_norm(matrix, *candidates);
+            return std::move(*candidates);
+          }
         }
       }
       omitted[i] = {};

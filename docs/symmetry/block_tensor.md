@@ -730,6 +730,14 @@ its range up to its full rank. Repeat until the boundary is resolved.
   workspace bounds exceed the LAPACK integer range uses full SVD. The
   bounds cover both direct and QR/LQ reduction. Only complex inputs
   require the separate real workspace.
+- A sector for which `gesvdx` does not return the requested triplets
+  uses full SVD as well. Some providers report an internal failure for
+  sectors with exact zero singular values, for example OpenBLAS for
+  single-precision sectors of rank one.
+- The singular-value array passed to `gesvdx` has `2 min(m, n)` entries,
+  twice the documented size. When the bidiagonal matrix splits on an
+  exact zero, as it does for a zero sector, OpenBLAS uses that array for
+  the eigenvalues of a tridiagonal matrix of twice the order.
 - CUDA uses the largest eigenpairs of the Hermitian matrix with zero
   diagonal blocks and off-diagonal blocks `A` and `A†`. Each positive
   eigenvalue is a singular value. Its unit eigenvector stacks the two
