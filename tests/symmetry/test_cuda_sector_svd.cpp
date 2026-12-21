@@ -9,7 +9,10 @@ namespace
 using namespace uni20;
 
 template <class Storage> class CudaSectorSvd : public ::testing::Test {};
-using Policies = ::testing::Types<PackedSparseBlockStorage<>, PackedCompleteBlockStorage<>>;
+using Policies =
+    ::testing::Types<std::pair<PackedSparseBlockStorage<>, double>, std::pair<PackedCompleteBlockStorage<>, double>,
+                     std::pair<PackedSparseBlockStorage<>, complex<double>>,
+                     std::pair<PackedCompleteBlockStorage<>, complex<double>>>;
 TYPED_TEST_SUITE(CudaSectorSvd, Policies);
 
 TYPED_TEST(CudaSectorSvd, CombinesBothBoundariesAndSplitsSelectedVectors)
@@ -22,15 +25,19 @@ TYPED_TEST(CudaSectorSvd, CombinesBothBoundariesAndSplitsSelectedVectors)
   auto const zero = symmetry::QNum::identity(sym);
   auto const one = symmetry::make_qnum(sym, {{"N", 1}});
   BlockSpace const x(sym, {{zero, 2}, {one, 1}}, "x");
-  using Host = BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, TypeParam>;
+  using Scalar = typename TypeParam::second_type;
+  using Storage = typename TypeParam::first_type;
+  // Make the complex charge-zero sector wide so both transposed copies see non-real data.
+  BlockSpace const y(sym, {{zero, Complex<Scalar> ? 3U : 2U}, {one, 1}}, "y");
+  using Host = BlockTensor<Scalar, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, Storage>;
   using Key = BlockKey<4>;
   // Charge one contains four rectangles, only one populated. Charge two is entirely zero.
   Key const square{{0, 0, 0, 0}}, cross{{0, 1, 1, 0}};
   auto host = [&] {
-    if constexpr (CompleteBlockStorage<TypeParam>)
-      return Host(sym, Codomain{x, x}, Domain{x, x});
+    if constexpr (CompleteBlockStorage<Storage>)
+      return Host(sym, Codomain{x, x}, Domain{x, y});
     else
-      return Host(sym, Codomain{x, x}, Domain{x, x}, {square, cross});
+      return Host(sym, Codomain{x, x}, Domain{x, y}, {square, cross});
   }();
   for (auto key : {square, cross})
   {
@@ -39,6 +46,7 @@ TYPED_TEST(CudaSectorSvd, CombinesBothBoundariesAndSplitsSelectedVectors)
       auto const row = i + block.extent(0) * j;
       auto const column = k + block.extent(2) * l;
       block[i, j, k, l] = row == column ? 7.0 + row : 0.25 * (1 + row + 2 * column);
+      if constexpr (Complex<Scalar>) block[i, j, k, l] += Scalar{0.0, 0.5 * (1 + row + column)};
     });
   }
   auto const device = to_device(host, resources);
@@ -50,6 +58,7 @@ TYPED_TEST(CudaSectorSvd, CombinesBothBoundariesAndSplitsSelectedVectors)
   {
     auto const& sector = svd.sectors()[i];
     auto const& cpu = reference.sectors()[i];
+    static_assert(std::same_as<tensor_element_t<decltype(sector.singular_values)>, double>);
     EXPECT_EQ(sector.charge, cpu.charge);
     EXPECT_EQ(sector.stored_source_keys, cpu.stored_source_keys);
     ASSERT_EQ(sector.host_singular_values.size(), cpu.host_singular_values.size());
@@ -85,9 +94,9 @@ TYPED_TEST(CudaSectorSvd, CombinesBothBoundariesAndSplitsSelectedVectors)
             for (index_type k = 0; k < vh.extent(1); ++k)
               for (index_type l = 0; l < vh.extent(2); ++l)
               {
-                double value = 0;
+                Scalar value{};
                 for (index_type q = 0; q < u.extent(2); ++q) value += u[i, j, q] * values[q] * vh[q, k, l];
-                EXPECT_NEAR(value, (original ? (*original)[i, j, k, l] : 0.0), 1e-11);
+                EXPECT_LT(uni20::math::abs(value - (original ? (*original)[i, j, k, l] : Scalar{})), 1e-11);
               }
       }
   }
