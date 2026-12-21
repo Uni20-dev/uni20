@@ -12,12 +12,17 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <compare>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
+#include <ranges>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -89,6 +94,7 @@ class QNum {
     static auto identity(Symmetry sym) -> QNum { return QNum(sym, 0); }
 
   private:
+    friend class QNumList;
     friend auto dual(QNum const&) -> QNum;
     friend auto is_identity(QNum const&) -> bool;
     friend auto degree(QNum const&) -> int;
@@ -119,75 +125,128 @@ class QNumList {
     /// \param sym Symmetry carried by every element of the list.
     explicit QNumList(Symmetry sym) : sym_(sym) {}
 
-    /// \brief Construct a list from initial values.
-    /// \param sym Symmetry carried by every element.
-    /// \param values Initial list contents.
-    QNumList(Symmetry sym, std::initializer_list<QNum> values) : sym_(sym), values_(values)
+    /// \brief Construct an ordered list of charges with the given symmetry.
+    QNumList(Symmetry sym, std::initializer_list<QNum> values) : sym_(sym)
     {
-      for (QNum const& q : values_)
-      {
-        this->verify_symmetry(q);
-      }
+      codes_.reserve(values.size());
+      for (auto q : values)
+        this->push_back(q);
+    }
+
+    /// \brief Copy packed codes in input order, validating each as a QNum for sym.
+    /// \throws std::invalid_argument If a code lies outside a finite charge set.
+    /// \throws std::overflow_error If a code uses the reserved high bit.
+    template <std::ranges::input_range Codes>
+      requires std::integral<std::ranges::range_value_t<Codes>> &&
+               (sizeof(std::ranges::range_value_t<Codes>) <= sizeof(std::uint64_t))
+    QNumList(Symmetry sym, Codes&& codes) : sym_(sym)
+    {
+      if constexpr (std::ranges::sized_range<Codes>) codes_.reserve(std::ranges::size(codes));
+      for (std::uint64_t code : codes)
+        codes_.push_back(QNum(sym_, code).raw_code());
     }
 
     /// \brief Return the symmetry shared by all entries.
-    /// \return List symmetry.
     auto symmetry() const -> Symmetry { return sym_; }
 
+    /// \brief Borrow the ordered codes. Mutating the list can invalidate this span.
+    auto codes() const -> std::span<std::uint64_t const> { return codes_; }
+
     /// \brief Return the number of stored quantum numbers.
-    /// \return Element count.
-    auto size() const -> std::size_t { return values_.size(); }
+    auto size() const -> std::size_t { return codes_.size(); }
 
     /// \brief Return whether the list is empty.
-    /// \return `true` if the list contains no entries.
-    auto empty() const -> bool { return values_.empty(); }
+    auto empty() const -> bool { return codes_.empty(); }
 
     /// \brief Append a quantum number with the matching symmetry.
-    /// \param q Quantum number to append.
     void push_back(QNum q)
     {
       this->verify_symmetry(q);
-      values_.push_back(q);
+      codes_.push_back(q.raw_code());
     }
 
     /// \brief Remove all quantum numbers while keeping the list symmetry.
-    void clear() { values_.clear(); }
+    void clear() { codes_.clear(); }
 
-    /// \brief Return whether the list already contains the given quantum number.
-    /// \param q Quantum number to search for.
-    /// \return `true` if the quantum number is present.
+    /// \brief Test membership for a charge with the matching symmetry.
     auto contains(QNum q) const -> bool
     {
       this->verify_symmetry(q);
-      return std::find(values_.begin(), values_.end(), q) != values_.end();
+      return std::ranges::find(codes_, q.raw_code()) != codes_.end();
     }
 
     /// \brief Sort entries by canonical packed order.
-    void sort()
-    {
-      std::sort(values_.begin(), values_.end(),
-                [](QNum const& lhs, QNum const& rhs) { return lhs.raw_code() < rhs.raw_code(); });
-    }
+    void sort() { std::ranges::sort(codes_); }
 
     /// \brief Sort entries and remove duplicates.
     void normalize()
     {
       this->sort();
-      values_.erase(std::unique(values_.begin(), values_.end()), values_.end());
+      codes_.erase(std::unique(codes_.begin(), codes_.end()), codes_.end());
     }
 
-    /// \brief Return indexed element access.
-    /// \param index Zero-based index.
-    /// \return Quantum number at the requested position.
-    auto operator[](std::size_t index) const -> QNum const& { return values_[index]; }
+    /// \brief Reconstruct a charge by value from the shared symmetry and its code.
+    auto operator[](std::size_t index) const -> QNum
+    {
+      // Both insertion paths establish validity. The list never exposes mutable codes.
+      QNum q;
+      q.sym_ = sym_.impl();
+      q.code_ = codes_[index];
+      return q;
+    }
+
+    /// \brief Random-access iterator that yields independent QNum values.
+    class const_iterator {
+      public:
+        using value_type = QNum;
+        using difference_type = std::ptrdiff_t;
+        using reference = QNum;
+        using pointer = void;
+        using iterator_concept = std::random_access_iterator_tag;
+        // Legacy forward iterators require a reference. Dereferencing here yields a value.
+        using iterator_category = std::input_iterator_tag;
+
+        const_iterator() = default;
+        auto operator*() const -> QNum { return (*list_)[index_]; }
+        auto operator[](difference_type n) const -> QNum { return (*list_)[index_ + n]; }
+        auto operator+=(difference_type n) -> const_iterator&
+        {
+          index_ += n;
+          return *this;
+        }
+        auto operator-=(difference_type n) -> const_iterator& { return *this += -n; }
+        auto operator++() -> const_iterator& { return *this += 1; }
+        auto operator--() -> const_iterator& { return *this -= 1; }
+        auto operator++(int) -> const_iterator
+        {
+          auto copy = *this;
+          ++*this;
+          return copy;
+        }
+        auto operator--(int) -> const_iterator
+        {
+          auto copy = *this;
+          --*this;
+          return copy;
+        }
+        friend auto operator+(const_iterator it, difference_type n) -> const_iterator { return it += n; }
+        friend auto operator+(difference_type n, const_iterator it) -> const_iterator { return it += n; }
+        friend auto operator-(const_iterator it, difference_type n) -> const_iterator { return it -= n; }
+        friend auto operator-(const_iterator a, const_iterator b) -> difference_type { return a.index_ - b.index_; }
+        auto operator<=>(const_iterator const&) const = default;
+
+      private:
+        friend class QNumList;
+        const_iterator(QNumList const* list, difference_type index) : list_(list), index_(index) {}
+        QNumList const* list_ = nullptr;
+        difference_type index_ = 0;
+    };
 
     /// \brief Return an iterator to the first element.
-    /// \return Begin iterator.
-    auto begin() const { return values_.begin(); }
+    auto begin() const -> const_iterator { return {this, 0}; }
 
     /// \brief Return an iterator past the last element.
-    /// \return End iterator.
-    auto end() const { return values_.end(); }
+    auto end() const -> const_iterator { return {this, std::ssize(codes_)}; }
 
     /// \brief Compare two sparse irrep lists for exact equality.
     /// \param other Other sparse irrep list.
@@ -206,8 +265,10 @@ class QNumList {
     }
 
     Symmetry sym_;
-    std::vector<QNum> values_;
+    std::vector<std::uint64_t> codes_;
 };
+
+static_assert(std::ranges::random_access_range<QNumList const>);
 
 } // namespace uni20::symmetry
 

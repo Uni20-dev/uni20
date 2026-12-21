@@ -5,9 +5,14 @@
 #include <fmt/ranges.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <format>
+#include <ranges>
+#include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -191,6 +196,52 @@ TEST(QNumTest, OperatorPlusRequiresMatchingSymmetry)
   auto const sz = make_qnum(Symmetry{"Sz:U(1)"}, {{"Sz", 1}});
 
   EXPECT_THROW(static_cast<void>(n + sz), std::invalid_argument);
+}
+
+static_assert(std::ranges::random_access_range<QNumList>);
+static_assert(std::same_as<std::ranges::range_reference_t<QNumList const>, QNum>);
+static_assert(std::same_as<decltype(std::declval<QNumList const&>()[0]), QNum>);
+static_assert(std::same_as<decltype(std::declval<QNumList&>().codes()), std::span<std::uint64_t const>>);
+
+TEST(QNumListTest, CodesRoundTripWithOrderDuplicatesAndSymmetry)
+{
+  Symmetry const sym{"N:U(1),P:Parity"};
+  auto const a = make_qnum(sym, {{"N", -1}, {"P", Parity{-1}}});
+  auto const b = QNum::identity(sym);
+  QNumList list(sym, {a, b, a});
+  EXPECT_TRUE(std::ranges::equal(list.codes(), std::array{a.raw_code(), b.raw_code(), a.raw_code()}));
+
+  QNumList const copy(sym, list.codes());
+  list.clear();
+  EXPECT_EQ(copy, QNumList(sym, {a, b, a}));
+  EXPECT_EQ(copy.end() - copy.begin(), 3);
+  EXPECT_EQ(copy.begin()[1], b);
+  EXPECT_EQ(*(copy.end() - 1), a);
+  EXPECT_EQ(copy[0].symmetry(), sym);
+  for (auto q : copy)
+    EXPECT_EQ(q.symmetry(), sym);
+
+  EXPECT_EQ(QNumList(sym, list.codes()), list);
+  EXPECT_NE(QNumList(Symmetry{"Sz:U(1),P:Parity"}, copy.codes()), copy);
+}
+
+TEST(QNumListTest, SinglePassCodesPreserveRepetitionsUntilNormalized)
+{
+  Symmetry const sym{"P:Parity"};
+  std::istringstream input("1 0 1");
+  QNumList list(sym, std::ranges::istream_view<std::uint64_t>(input));
+  EXPECT_TRUE(std::ranges::equal(list.codes(), std::array{1u, 0u, 1u}));
+  list.sort();
+  EXPECT_TRUE(std::ranges::equal(list.codes(), std::array{0u, 1u, 1u}));
+  list.normalize();
+  EXPECT_TRUE(std::ranges::equal(list.codes(), std::array{0u, 1u}));
+}
+
+TEST(QNumListTest, RejectsInvalidCodesAtConstruction)
+{
+  EXPECT_THROW(static_cast<void>(QNumList(Symmetry{"P:Parity"}, std::array{0u, 1u, 2u})), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(QNumList(Symmetry{"N:U(1)"}, std::array{std::uint64_t{1} << 63})),
+               std::overflow_error);
 }
 
 TEST(QNumListTest, EnforcesSharedSymmetryAndNormalizes)

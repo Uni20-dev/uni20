@@ -480,34 +480,36 @@ it measures column widths, so the same report can be rendered more than once.
 
 ### QNumList
 
-`QNumList` is a mutable ordered quantum-number container with one important
-invariant: every entry must have the same `Symmetry`.
+`QNumList` stores one `Symmetry` and an ordered vector of 64-bit packed
+codes. The list keeps duplicate labels and retains its symmetry even when
+empty. Indexing and random-access iteration return independent `QNum`
+values with that symmetry.
 
-Implemented operations:
+```cpp
+Symmetry const sym{"N:U(1)"};
+auto const a = make_qnum(sym, {{"N", 1}});
+QNumList list(sym, {a, QNum::identity(sym), a});
+QNumList copy(list.symmetry(), list.codes());
+```
 
-- construction from `Symmetry`
-- construction from `Symmetry` plus an initializer list
-- `symmetry()`
-- `size()`
-- `empty()`
-- `push_back(...)`
-- `clear()`
-- `contains(...)`
-- indexed access
-- iteration
-- `sort()`
-- `normalize()` which sorts and removes duplicates
+`codes()` borrows a contiguous `std::span<std::uint64_t const>`. The
+list must outlive the span. Reacquire the span after mutating the list.
+The range constructor copies the codes in order and applies the same
+checks as `QNum(sym, code)` to each one. A code outside a finite charge
+set throws `std::invalid_argument`. A code with bit 63 set throws
+`std::overflow_error`. The symmetry and codes are sufficient to rebuild
+the list in memory. Uni20 does not yet specify a file format.
 
-Its construction-time semantics are:
+`push_back(q)` and `contains(q)` require a matching symmetry. Equality
+compares the symmetry and ordered codes. `sort()` puts the codes in
+ascending order and `normalize()` also removes duplicates. `clear()`
+removes all entries while preserving the symmetry.
 
-- duplicates are allowed
-- order is meaningful
-- automatic coalescing is not allowed
-- an empty list still has a definite `Symmetry`
-
-This makes it useful while building sparse physical legs, sparse MPO bond
-spaces, and regularization metadata. Persistent tensor boundaries should use
-the immutable `LocalSpace` or `BlockSpace` values.
+Use the list while building sparse physical legs or MPO bonds.
+`LocalSpace(list)` preserves state order and repetitions. `regularize(list)`
+groups equal labels into a `BlockSpace` and records the block index and
+offset of each original entry. `to_block_space(list)` returns just that
+space.
 
 ### Space concepts
 

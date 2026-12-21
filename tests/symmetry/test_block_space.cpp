@@ -1,4 +1,5 @@
 #include <uni20/symmetry/block_space.hpp>
+#include <uni20/symmetry/local_space.hpp>
 
 #include <gtest/gtest.h>
 
@@ -107,6 +108,20 @@ TEST(BlockSpaceTest, QNumListRegularizationProducesCanonicalBlockSpace)
   EXPECT_EQ(regularized.block_offset[3], 0);
   EXPECT_EQ(regularized.block_index[4], 2);
   EXPECT_EQ(regularized.block_offset[4], 1);
+
+  QNumList const restored(sym, list.codes());
+  LocalSpace const local(restored, "physical");
+  EXPECT_EQ(local.symmetry(), sym);
+  EXPECT_EQ(local.label(), "physical");
+  ASSERT_EQ(local.size(), list.size());
+  for (std::size_t i = 0; i < list.size(); ++i)
+    EXPECT_EQ(local[i], list[i]);
+
+  auto const from_codes = regularize(restored);
+  EXPECT_EQ(from_codes.original, list);
+  EXPECT_EQ(from_codes.block_index, regularized.block_index);
+  EXPECT_EQ(from_codes.block_offset, regularized.block_offset);
+  EXPECT_EQ(to_block_space(restored), regularized.regular);
 
   auto const as_block_space = to_block_space(list);
   EXPECT_EQ(as_block_space, regularized.regular);
