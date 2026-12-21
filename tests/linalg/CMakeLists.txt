@@ -33,6 +33,8 @@ add_test_module(randomized_nystrom SOURCES test_randomized_nystrom.cpp test_scal
 
 add_test_module(randomized_svd SOURCES test_randomized_svd.cpp test_randomized_svd_provider.cpp LIBS uni20_linalg)
 
+add_test_module(grouped_svd SOURCES test_grouped_svd.cpp LIBS uni20_linalg)
+
 add_test_module(rank_aware SOURCES test_rank_aware.cpp LIBS uni20_linalg)
 
 add_test_module(least_squares SOURCES test_least_squares.cpp LIBS uni20_linalg)

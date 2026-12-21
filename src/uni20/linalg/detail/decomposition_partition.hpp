@@ -16,6 +16,7 @@ template <std::size_t L, std::size_t R> struct DecompositionPartition
     std::array<index_type, L> row_extents{};
     std::array<index_type, R> column_extents{};
     TensorDecompositionModes<L, R> modes{};
+    index_type rows{}, columns{};
     index_type rank{};
 
     template <class A> auto left_tensor(A const& a, index_type k) const
@@ -51,7 +52,10 @@ auto decomposition_partition(A const& input, std::array<Axis, L> const& rows, st
   auto n = side(cols, result.column_extents, result.modes.right.begin() + 1);
   result.modes.left.back() = result.modes.right.front() = bond;
   auto k = std::min(m, n);
-  if (!std::in_range<index_type>(k)) throw std::length_error("tensor decomposition bond exceeds index range");
+  if (!std::in_range<index_type>(m) || !std::in_range<index_type>(n))
+    throw std::length_error("tensor decomposition dimension exceeds index range");
+  result.rows = static_cast<index_type>(m);
+  result.columns = static_cast<index_type>(n);
   result.rank = static_cast<index_type>(k);
   return result;
 }

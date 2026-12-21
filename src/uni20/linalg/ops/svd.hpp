@@ -12,10 +12,12 @@
 #include <uni20/linalg/backends/lapack/svd.hpp>
 #include <uni20/linalg/blas/mdspan_matrix.hpp>
 #include <uni20/linalg/decomposition_precision.hpp>
+#include <uni20/linalg/detail/decomposition_partition.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/output.hpp>
+#include <uni20/tensor/reshape.hpp>
 #include <uni20/tensor/tensor.hpp>
 
 #if UNI20_BACKEND_CUDA
@@ -1224,6 +1226,127 @@ void singular_value_decomposition(Selector&& selector, V&& values, L&& left, R&&
   uni20::linalg::singular_value_decomposition(std::forward<Selector>(selector), std::forward<V>(values),
                                               std::forward<L>(left), std::forward<R>(right),
                                               std::forward<A>(matrix_work), options, std::optional<Precision>{p});
+}
+
+namespace detail
+{
+template <class Factor> auto svd_spectrum_like(Factor const& factor, Precision p, index_type rank)
+{
+  using R = make_real_t<tensor_element_t<Factor>>;
+  using Policy = tensor_storage_policy_t<Factor>;
+  if constexpr (uni20::detail::SourceAllocationContext<Policy, Factor>)
+    return Tensor<R, 1, Policy>(uninitialized, uni20::detail::source_allocation_context(factor), rank);
+  else
+    return Tensor<R, 1, Policy>(uninitialized, rank, p);
+}
+
+// Describe the compact column-major matrix in the original input indices. This keeps
+// accessor evaluation on the input, including for a cut that is not a matrix view.
+template <class A, std::size_t L, std::size_t R>
+auto pack_svd_matrix(A const& input, DecompositionPartition<L, R> const& part)
+{
+  auto matrix = make_tensor_like(uninitialized, input, part.rows, part.columns);
+  if (part.rank == 0) return matrix;
+  auto source = mdspec_of(input);
+  auto storage = mdspec_of(matrix);
+  using S = decltype(storage);
+  using E = typename decltype(source)::extents_type;
+  using T = typename S::element_type;
+  using Accessor = typename S::accessor_type;
+  std::array<index_type, L + R> strides{};
+  for (std::size_t i = 0, stride = 1; i < L; ++i)
+  {
+    strides[part.modes.left[i]] = static_cast<index_type>(stride);
+    stride *= part.row_extents[i];
+  }
+  for (std::size_t i = 0, stride = static_cast<std::size_t>(part.rows); i < R; ++i)
+  {
+    strides[part.modes.right[i + 1]] = static_cast<index_type>(stride);
+    stride *= part.column_extents[i];
+  }
+  layout_stride::mapping<E> map(source.extents(), strides);
+  auto dest = [&] {
+    if constexpr (MdspanLike<S>)
+      return mdspan<T, E, layout_stride, Accessor>{storage.data_handle(), map, storage.accessor()};
+    else
+      return mdspec<T, E, layout_stride, Accessor, typename S::data_descriptor_type>{storage.data_descriptor(), map,
+                                                                                     storage.accessor()};
+  }();
+  dispatch_kernel(select_backend(copy_op{}, matrix, input), copy_op{}, dest, source);
+  return matrix;
+}
+
+template <class Selector, TensorView A, std::size_t L, std::size_t R>
+auto grouped_svd(Selector selector, A const& input, DecompositionPartition<L, R> const& part, SvdOptions options)
+{
+  using U = decltype(part.left_tensor(input, part.rank));
+  using Vh = decltype(part.right_tensor(input, part.rank));
+  using Values = decltype(svd_spectrum_like(std::declval<U const&>(), precision_of(input), part.rank));
+  using S = decltype(mdspec_of(std::declval<Values&>()));
+  using Left = decltype(mdspec_of(std::declval<U&>()));
+  using Right = decltype(mdspec_of(std::declval<Vh&>()));
+  using Source = decltype(mdspec_of(input));
+  if constexpr (probe_dispatch_kernel_types<Selector, tensor_svd_op<L, R>, S&, Left&, Right&, Source&>() !=
+                KernelTypeAcceptance::no)
+  {
+    if (options.left != SvdVectorExtent::Reduced || options.right != SvdVectorExtent::Reduced ||
+        options.driver != SvdDriver::Default)
+      throw std::invalid_argument("tensor SVD backend requires reduced vectors and the default driver");
+    auto u = part.left_tensor(input, part.rank);
+    auto vh = part.right_tensor(input, part.rank);
+    auto s = svd_spectrum_like(u, precision_of(input), part.rank);
+    if (part.rank)
+    {
+      auto a = mdspec_of(input);
+      auto sd = mdspec_of(s);
+      auto ud = mdspec_of(u);
+      auto vd = mdspec_of(vh);
+      dispatch_kernel(std::move(selector), tensor_svd_op<L, R>{part.modes}, sd, ud, vd, a);
+    }
+    return SvdResult{std::move(u), std::move(s), std::move(vh)};
+  }
+  else
+  {
+    auto matrix = pack_svd_matrix(input, part);
+    auto [left, s, right] = [&] {
+      if constexpr (ImmediateTensorView<decltype(matrix)>)
+        return svd_from_work_matrix(std::move(selector), std::move(matrix), options, precision_of(input));
+      else
+        return svd(std::move(selector), std::as_const(matrix), options);
+    }();
+    auto const l = left.extent(1), r = right.extent(0);
+    auto u = std::apply([&](auto... n) { return reshape(std::move(left), n..., l); }, part.row_extents);
+    auto vh = std::apply([&](auto... n) { return reshape(std::move(right), r, n...); }, part.column_extents);
+    return SvdResult{std::move(u), std::move(s), std::move(vh)};
+  }
+}
+
+template <class A> constexpr auto grouped_svd_backend(SvdOptions options = {})
+{
+  using Matrix = decltype(make_tensor_like(uninitialized, std::declval<A const&>(), index_type{}, index_type{}));
+  return select_svd_backend<Matrix>(options);
+}
+} // namespace detail
+
+/// \brief Factor a tensor across an ordered partition through an explicit backend.
+/// \pre The two nonempty lists contain each input axis exactly once.
+/// \return Left vectors with the bond last, singular values and right adjoint vectors with the bond first.
+template <KernelBackendSelector Selector, TensorView A, std::integral Axis, std::size_t L, std::size_t R>
+  requires(L > 0 && R > 0 && tensor_mdspec_t<A>::rank() == L + R)
+[[nodiscard]] auto svd(Selector selector, A const& input, std::array<Axis, L> row_axes, std::array<Axis, R> column_axes,
+                       SvdOptions options = {})
+{
+  auto part = detail::decomposition_partition(input, row_axes, column_axes);
+  return detail::grouped_svd(std::move(selector), input, part, options);
+}
+
+/// \brief Factor a tensor across ordered row and column axes in its storage domain.
+template <TensorView A, std::integral Axis, std::size_t L, std::size_t R>
+  requires(L > 0 && R > 0 && tensor_mdspec_t<A>::rank() == L + R)
+[[nodiscard]] auto svd(A const& input, std::array<Axis, L> row_axes, std::array<Axis, R> column_axes,
+                       SvdOptions options = {})
+{
+  return svd(detail::grouped_svd_backend<A>(options), input, row_axes, column_axes, options);
 }
 
 } // namespace uni20::linalg
