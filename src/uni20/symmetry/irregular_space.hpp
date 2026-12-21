@@ -7,12 +7,13 @@
 #pragma once
 
 #include <uni20/symmetry/block_sector.hpp>
+#include <uni20/symmetry/indexed_value_iterator.hpp>
 #include <uni20/symmetry/space.hpp>
 
-#include <algorithm>
 #include <concepts>
 #include <cstddef>
 #include <initializer_list>
+#include <iterator>
 #include <numeric>
 #include <ranges>
 #include <span>
@@ -32,7 +33,7 @@ class IrregularSpace {
     /// \brief Construct an empty irregular space tied to one symmetry.
     /// \param sym Symmetry carried by every block.
     /// \param label Semantic leg label.
-    explicit IrregularSpace(symmetry::Symmetry sym, std::string label = {}) : sym_(sym), label_(std::move(label))
+    explicit IrregularSpace(symmetry::Symmetry sym, std::string label = {}) : qnums_(sym), label_(std::move(label))
     {
       this->verify_symmetry();
     }
@@ -62,49 +63,48 @@ class IrregularSpace {
 
     /// \brief Return the symmetry shared by all blocks.
     /// \return Irregular-space symmetry.
-    auto symmetry() const -> symmetry::Symmetry { return sym_; }
+    auto symmetry() const -> symmetry::Symmetry { return qnums_.symmetry(); }
 
     /// \brief Return the number of stored blocks.
     /// \return Block count.
-    auto size() const -> std::size_t { return sectors_.size(); }
+    auto size() const -> std::size_t { return dims_.size(); }
 
     /// \brief Return whether the space contains no blocks.
     /// \return `true` when the ordered block list is empty.
-    auto empty() const -> bool { return sectors_.empty(); }
+    auto empty() const -> bool { return dims_.empty(); }
 
     /// \brief Return the total dimension across all blocks.
     /// \return Sum of all block dimensions.
-    auto total_dim() const -> std::size_t
-    {
-      return std::accumulate(sectors_.begin(), sectors_.end(), std::size_t{0},
-                             [](std::size_t total, BlockSector const& sector) { return total + sector.dim; });
-    }
+    auto total_dim() const -> std::size_t { return std::accumulate(dims_.begin(), dims_.end(), std::size_t{0}); }
 
     /// \brief Return whether any block carries the requested quantum number.
     /// \param q Quantum number to search for.
     /// \return `true` when at least one matching block exists.
     auto contains(symmetry::QNum q) const -> bool
     {
-      this->verify_symmetry(q);
-      return std::ranges::find(sectors_, q, &BlockSector::q) != sectors_.end();
+      if (!q.valid()) throw std::invalid_argument("IrregularSpace requires a valid quantum number");
+      return qnums_.contains(q);
     }
 
-    /// \brief Return indexed block access.
-    /// \param index Zero-based block index.
-    /// \return Block at the requested position.
-    auto operator[](std::size_t index) const -> BlockSector const& { return sectors_[index]; }
+    /// \brief Return the charge and dimension of the indexed block by value.
+    auto operator[](std::size_t index) const -> BlockSector { return {qnums_[index], dims_[index]}; }
 
-    /// \brief Return the ordered block list.
-    /// \return Read-only span over the blocks.
-    auto sectors() const -> std::span<BlockSector const> { return sectors_; }
+    /// \brief Borrow the quantum numbers in block order.
+    auto qnums() const -> symmetry::QNumList const& { return qnums_; }
+
+    /// \brief Borrow the dimension paired with each entry of qnums().
+    auto dims() const -> std::span<std::size_t const> { return dims_; }
+
+    using const_iterator = detail::IndexedValueIterator<IrregularSpace, BlockSector>;
 
     /// \brief Return an iterator to the first block.
-    /// \return Begin iterator.
-    auto begin() const { return sectors_.begin(); }
+    auto begin() const -> const_iterator { return {this, 0}; }
 
     /// \brief Return an iterator past the last block.
-    /// \return End iterator.
-    auto end() const { return sectors_.end(); }
+    auto end() const -> const_iterator { return {this, std::ssize(dims_)}; }
+
+    /// \brief Borrow a random-access view that yields each block sector by value.
+    auto sectors() const { return std::ranges::subrange(this->begin(), this->end()); }
 
     /// \brief Return the semantic leg label.
     /// \return Label, which may be empty.
@@ -123,19 +123,9 @@ class IrregularSpace {
     /// \brief Throw if the required symmetry handle is invalid.
     void verify_symmetry() const
     {
-      if (!sym_.valid())
+      if (!this->symmetry().valid())
       {
         throw std::invalid_argument("IrregularSpace requires a valid symmetry");
-      }
-    }
-
-    /// \brief Throw if a quantum number does not match this space's symmetry.
-    /// \param q Quantum number to validate.
-    void verify_symmetry(symmetry::QNum const& q) const
-    {
-      if (!q.valid() || q.symmetry() != sym_)
-      {
-        throw std::invalid_argument("IrregularSpace block has the wrong symmetry");
       }
     }
 
@@ -144,23 +134,30 @@ class IrregularSpace {
     /// \param sectors Ordered block range.
     template <std::ranges::input_range Sectors> void append_sectors(Sectors&& sectors)
     {
+      if constexpr (std::ranges::sized_range<Sectors>)
+      {
+        qnums_.reserve(std::ranges::size(sectors));
+        dims_.reserve(std::ranges::size(sectors));
+      }
       for (auto&& input : sectors)
       {
         BlockSector sector(std::forward<decltype(input)>(input));
-        this->verify_symmetry(sector.q);
+        if (!sector.q.valid()) throw std::invalid_argument("IrregularSpace requires a valid quantum number");
         if (sector.dim == 0)
         {
           throw std::invalid_argument("IrregularSpace blocks must have positive dimension");
         }
-        sectors_.push_back(std::move(sector));
+        qnums_.push_back(sector.q);
+        dims_.push_back(sector.dim);
       }
     }
 
-    symmetry::Symmetry sym_;
-    std::vector<BlockSector> sectors_;
+    symmetry::QNumList qnums_;
+    std::vector<std::size_t> dims_;
     std::string label_;
 };
 
 static_assert(SymmetrySpace<IrregularSpace>);
+static_assert(std::ranges::random_access_range<IrregularSpace const>);
 
 } // namespace uni20

@@ -75,15 +75,12 @@ template <Space SpaceType> auto factor_size(Dual<SpaceType> const& space) -> std
   return factor_size(space.base());
 }
 
-inline auto factor_qnum(BlockSpace const& space, std::size_t coordinate) -> symmetry::QNum const&
+inline auto factor_qnum(BlockSpace const& space, std::size_t coordinate) -> symmetry::QNum
 {
-  return space[coordinate].q;
+  return space.qnums()[coordinate];
 }
 
-inline auto factor_qnum(LocalSpace const& space, std::size_t coordinate) -> symmetry::QNum const&
-{
-  return space[coordinate];
-}
+inline auto factor_qnum(LocalSpace const& space, std::size_t coordinate) -> symmetry::QNum { return space[coordinate]; }
 
 inline auto factor_qnum(QNumSpace const& space, std::size_t) -> symmetry::QNum const& { return space.qnum(); }
 
@@ -94,7 +91,7 @@ template <Space SpaceType> auto factor_qnum(Dual<SpaceType> const& space, std::s
 
 inline auto factor_extent(BlockSpace const& space, std::size_t coordinate) -> std::size_t
 {
-  return space[coordinate].dim;
+  return space.dims()[coordinate];
 }
 
 template <Space SpaceType> auto factor_extent(Dual<SpaceType> const& space, std::size_t coordinate) -> std::size_t
