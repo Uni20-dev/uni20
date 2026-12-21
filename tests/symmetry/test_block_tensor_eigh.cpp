@@ -134,6 +134,36 @@ TEST(BlockEigh, SelectedDriverExtendsThroughOtherChargesAndSeveralProbeWindows)
   EXPECT_EQ(select_eigh_states(split, 1).state_ids().size(), 1u);
 }
 
+TEST(BlockEigh, TrimmingDoesNotReopenTheGlobalCluster)
+{
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const space(sym, {{QNum::identity(sym), 2}, {make_qnum(sym, {{"N", 1}}), 1}});
+  using Key = Matrix<double>::key_type;
+  Key const a{{0, 0}}, b{{1, 1}};
+  Matrix<double> input(sym, Codomain{space}, Domain{space}, {a, b});
+  // The gap to -6 rounds one ulp above the tolerance. The gap to the next
+  // more negative value rounds down to the tolerance when -6 is trimmed.
+  input.block(a)[0, 0] = -0x1.0000000000002p+0;
+  input.block(a)[1, 1] = -6;
+  input.block(b)[0, 0] = -0x1.8000000000001p+2;
+  BlockEighOptions<double> options{.clusters = {.relative_tolerance = 0x1.aaaaaaaaaaaaap-1}};
+  for (auto mode : {linalg::ClusterMode::Keep, linalg::ClusterMode::Drop})
+  {
+    SCOPED_TRACE(mode == linalg::ClusterMode::Keep ? "Keep" : "Drop");
+    options.clusters.mode = mode;
+    options.leading.reset();
+    auto const full = block_eigh(input, options);
+    options.leading = 1;
+    auto const limited = block_eigh(input, options);
+    auto const expected = select_eigh_states(full, 1);
+    ASSERT_EQ(expected.state_ids().size(), 1u);
+    ASSERT_EQ(limited.spectrum().size(), 2u);
+    auto const actual = select_eigh_states(limited, 1);
+    EXPECT_TRUE(std::ranges::equal(actual.state_ids(), expected.state_ids()))
+        << "Limited selection kept " << actual.state_ids().size() << " states";
+  }
+}
+
 TEST(BlockEigh, GlobalAndArbitrarySelectionsPreserveSigns)
 {
   Symmetry const sym{"N:U(1)"};

@@ -229,7 +229,9 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
         }
         for (auto i : order)
           sectors_[i].columns.resize(std::min(needed[i], sectors_[i].columns.size()));
-        // Discard lookahead columns only outside the completed prefix.
+        // The gap at end is already resolved. After trimming, a different neighbour
+        // can round to the other side of the tolerance, so stop later scans here.
+        prefix_limit_ = end;
         auto const unused = std::remove_if(spectrum_.begin() + end, spectrum_.end(),
                                            [limit](auto const& state) { return state.id.index >= limit; });
         spectrum_.erase(unused, spectrum_.end());
@@ -249,8 +251,9 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
   private:
     [[nodiscard]] std::size_t prefix_size(std::size_t count, linalg::ClusterPolicy<real_type> const& clusters) const
     {
+      auto const size = std::min(spectrum_.size(), prefix_limit_);
       return linalg::detail::clustered_rank(
-          spectrum_.size(), std::min(count, spectrum_.size()),
+          size, std::min(count, size),
           [&](std::size_t i) -> real_type {
             auto const& value = spectrum_[i].eigenvalue;
             return options_.order == BlockEighOrder::Modulus ? math::abs(value) : value;
@@ -289,6 +292,7 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
     Precision precision_;
     std::vector<Sector> sectors_;
     std::vector<BlockEighState<real_type>> spectrum_;
+    std::size_t prefix_limit_ = uni20::numeric_limits<std::size_t>::max();
 };
 
 /// \brief Factorize a host self-adjoint map by charge, completing the cluster crossing the global leading rank.
