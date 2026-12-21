@@ -13,8 +13,8 @@
 #
 # - Has the defect: GCC 13.3, 13.4, 13.5 and 14.2. Ubuntu 24.04 ships 13.3 and
 #   14.2. The 13 branch was never fixed.
-# - Good: GCC 14.3 (released 2025-05-23, the oldest good release), 15.1, 15.2
-#   and 16. None showed the defect under sixty collection schedules.
+# - Good: GCC 14.3 (the lowest good version), 15.1, 15.2 and 16. None showed
+#   the defect under sixty collection schedules.
 #
 # The remedy applies to GCC older than 14.3. Remove this module when Uni20 no
 # longer supports such a compiler.

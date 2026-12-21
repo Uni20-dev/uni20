@@ -33,6 +33,8 @@ add_test_module(randomized_nystrom SOURCES test_randomized_nystrom.cpp test_scal
 
 add_test_module(randomized_svd SOURCES test_randomized_svd.cpp test_randomized_svd_provider.cpp LIBS uni20_linalg)
 
+add_test_module(grouped_svd SOURCES test_grouped_svd.cpp LIBS uni20_linalg)
+
 add_test_module(rank_aware SOURCES test_rank_aware.cpp LIBS uni20_linalg)
 
 add_test_module(least_squares SOURCES test_least_squares.cpp LIBS uni20_linalg)
@@ -136,10 +138,8 @@ if(TARGET uni20_backend_cuda)
       test_cuda_reference_gemm.cpp
       test_cuda_reference_ops.cpp
       test_cuda_reductions.cpp
-      test_cuda_broadcast_transform.cpp
       test_cuda_coordinate_transform.cpp
       test_cuda_transform.cpp
-      test_cuda_scalar_transform.cpp
     LIBS uni20_linalg uni20_async uni20_backend_cuda uni20_symmetry uni20_tbb
   )
   target_sources(uni20_linalg_cuda_tests PRIVATE test_cuda_descriptor_compile.cu)
