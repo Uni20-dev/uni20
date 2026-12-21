@@ -113,6 +113,96 @@ template <class A, class Reference> void check_factors(A const& a, Reference con
   verify(left, values, right, true);
 }
 
+auto clustered_map()
+{
+  symmetry::Symmetry const sym{"N:U(1)"};
+  auto zero = symmetry::QNum::identity(sym);
+  auto one = symmetry::make_qnum(sym, {{"N", 1}});
+  BlockSpace const y(sym, {{zero, 8}, {one, 8}}, "y");
+  BlockSpace const x(sym, {{zero, 10}, {one, 8}}, "x");
+  using Map = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map a(sym, Codomain{y}, Domain{x});
+  // Each local spacing exceeds .09. Alternating charges bridge the gap to 7.55.
+  std::array<double, 8> first{9, 8, 7.85, 7.70, 7.55, 3, 2, 1}, second{7.925, 7.775, 7.625, 3, 2, 1, .5, .25};
+  for (index_type i = 0; i < 8; ++i)
+  {
+    a.block(BlockKey<2>{{0, 0}})[i, 9 - i] = cdouble{.6, .8} * first[i];
+    a.block(BlockKey<2>{{1, 1}})[i, 7 - i] = cdouble{-.8, .6} * second[i];
+  }
+  return a;
+}
+
+template <class Factor> auto read_factor(Factor const& a)
+{
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (!ImmediateBlockTensorView<Factor>)
+    return to_host(a);
+  else
+#endif
+    return a;
+}
+
+template <class Map> void check_selected(Map const& a, BlockSvdDriver driver)
+{
+  auto full = block_svd(clustered_map());
+  for (auto mode : {linalg::ClusterMode::Keep, linalg::ClusterMode::Drop, linalg::ClusterMode::Split})
+  {
+    linalg::SvdTruncationPolicy<double> policy{.maximum_retained_extent = 2,
+                                               .clusters = {.mode = mode, .relative_tolerance = .01}};
+    BlockSvdReport report;
+    auto [u, s, vh, info] = linalg::truncated_svd(a, policy, {}, &report);
+    auto chosen = select_svd_states(full.spectrum(), policy);
+    auto ref = materialize_svd(full, chosen);
+    EXPECT_EQ(report.size(), mode == linalg::ClusterMode::Keep ? 4u : 2u);
+    for (auto const& solve : report)
+    {
+      EXPECT_EQ(solve.driver, driver);
+      EXPECT_LT(solve.computed_rank, solve.available_rank);
+    }
+    EXPECT_EQ(info.available_rank, 16u);
+    EXPECT_EQ(info.retained_rank, ref.truncation.retained_rank);
+    EXPECT_EQ(info.cluster_adjustment, ref.truncation.cluster_adjustment);
+    EXPECT_NEAR(info.original_squared_norm, ref.truncation.original_squared_norm, 1e-10);
+    EXPECT_NEAR(info.discarded_weight, ref.truncation.discarded_weight, 1e-12);
+    ASSERT_EQ(s.domain(), ref.singular_values.domain());
+    auto reference =
+        contract(ref.left_singular_vectors, contract(ref.singular_values, ref.right_singular_vectors_adjoint));
+    auto actual = contract(read_factor(u), contract(read_factor(s), read_factor(vh)));
+    for (auto key : reference.stored_keys())
+    {
+      auto got = actual.block(key), expected = reference.block(key);
+      test::for_each_block_index(got, [&](auto... i) { EXPECT_LT(math::abs(got[i...] - expected[i...]), 1e-11); });
+    }
+  }
+  BlockSvdReport report;
+  auto by_weight =
+      linalg::truncated_svd(a, {.maximum_retained_extent = 2, .maximum_discarded_weight = .1}, {}, &report);
+  ASSERT_EQ(report.size(), 2u);
+  for (auto const& solve : report)
+    EXPECT_EQ(solve.driver, BlockSvdDriver::Gesvd);
+}
+
+TEST(BlockSvdMaps, SelectedSectorsExtendAcrossCharges) { check_selected(clustered_map(), BlockSvdDriver::Gesvdx); }
+
+TEST(BlockSvdMaps, OmittedTailSurvivesCancellation)
+{
+  symmetry::Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{symmetry::QNum::identity(sym), 5}}, "x");
+  using Map = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map a(sym, Codomain{x}, Domain{x});
+  auto b = a.block(BlockKey<2>{{0, 0}});
+  b[0, 0] = 1.;
+  b[1, 1] = 1e-9;
+  b[2, 2] = 8e-10;
+  b[3, 3] = 6e-10;
+  b[4, 4] = 1e-10;
+  BlockSvdReport report;
+  auto cut = linalg::truncated_svd(a, {.maximum_retained_extent = 1}, {}, &report);
+  ASSERT_EQ(report.size(), 1u);
+  EXPECT_EQ(report[0].driver, BlockSvdDriver::Gesvdx);
+  EXPECT_NEAR(cut.truncation.discarded_weight, 2.01e-18, 1e-28);
+}
+
 TEST(BlockSvdMaps, RealAndComplexReconstructAcrossBothBoundaries)
 {
   auto a = sample_map<double>();
@@ -138,6 +228,8 @@ TEST(BlockSvdMaps, CudaReconstructsOnTheSourceDevice)
   auto b = sample_map<cdouble>();
   check_factors(to_device(a, runtime.device_resources(device)), a);
   check_factors(to_device(b, runtime.device_resources(device)), b);
+  auto map = clustered_map();
+  check_selected(to_device(map, runtime.device_resources(device)), BlockSvdDriver::SelectedEigh);
 }
 #endif
 } // namespace
