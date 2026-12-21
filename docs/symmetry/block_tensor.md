@@ -683,8 +683,14 @@ For `a : Y ← X`, both calls return `U : Y ← B`, a real diagonal map
 `S : B ← B` and `Vh : B ← X`. The external legs keep their order, even
 when both boundaries have several legs. The new bond `B` contains one
 sector per retained charge. The truncation policy applies to all charges
-together and includes the cluster rule. The last argument of each call is
-an optional `linalg::SvdOptions`. Its driver applies to each sector.
+together and includes the cluster rule.
+
+Both calls accept `linalg::SvdOptions` to select the driver for each sector.
+Pass the options after the tensor in `svd(a, options)` and after the policy
+in `truncated_svd(a, policy, options)`. The truncated call also accepts an
+optional `BlockSvdReport*` after the options. It returns the same four
+fields with or without a report.
+
 The shared bond requires reduced vectors. Use the staged `block_svd`
 interface below for unpaired full bases or to name the bond at
 materialization.
