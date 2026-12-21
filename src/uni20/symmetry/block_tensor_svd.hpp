@@ -57,19 +57,21 @@ namespace uni20
 
 namespace detail
 {
-// Probe the same selector, descriptors and precision argument as the preserving host SVD.
+// Probe the same selector, descriptors and precision argument as the consuming host SVD.
 template <RealOrComplex S> consteval bool has_host_sector_svd()
 {
   using matrix = ColumnMajorTensor<S, 2>;
-  using values = ColumnMajorTensor<make_real_t<S>, 1>;
-  using selector = decltype(linalg::detail::select_svd_backend<matrix>({}));
-  using a = decltype(mdspec_of(std::declval<matrix&>()));
-  using v = decltype(mdspec_of(std::declval<values&>()));
+  using values = linalg::detail::svd_value_tensor_t<matrix>;
+  using factor = linalg::detail::svd_reuse_factor_t<matrix>;
+  using selector = decltype(linalg::select_backend_for<values, factor, factor, matrix>(linalg::svd_op{}));
+  using a = decltype(std::declval<matrix&>().mdspan());
+  using f = decltype(std::declval<factor&>().mdspan());
+  using v = decltype(std::declval<values&>().mdspan());
   if constexpr (has_runtime_precision_v<S>)
-    return linalg::probe_dispatch_kernel_types<selector, linalg::svd_op, v&, a&, a&, a&, Precision>() !=
+    return linalg::probe_dispatch_kernel_types<selector, linalg::svd_op, v&, f&, f&, a&, Precision>() !=
            linalg::KernelTypeAcceptance::no;
   else
-    return linalg::probe_dispatch_kernel_types<selector, linalg::svd_op, v&, a&, a&, a&>() !=
+    return linalg::probe_dispatch_kernel_types<selector, linalg::svd_op, v&, f&, f&, a&>() !=
            linalg::KernelTypeAcceptance::no;
 }
 
@@ -512,6 +514,7 @@ template <BlockTensorView Tensor> auto svd_sector_inputs(Tensor const& tensor, l
 /// \param options Dense provider driver and singular-vector extents.
 /// \param measurements Explicit measurement policy or collector.
 /// \param batch_event Event identifying the sector-factorization batch.
+/// \param factorizer Receives the assembled sector matrix as an rvalue and may reuse its storage.
 /// \return Reusable per-charge decomposition and globally ordered spectrum.
 template <ImmediateBlockTensorView Tensor, class Measurements, class Event, class Factorizer>
   requires BosonicAbelianBlockTensor<Tensor> && uni20::RealOrComplex<block_tensor_value_t<Tensor>> &&
@@ -522,7 +525,7 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
   using scalar_type = block_tensor_value_t<Tensor>;
   using block_execution_policy = typename block_tensor_type_t<Tensor>::storage_policy::block_execution_policy;
   using provider_result_type =
-      std::invoke_result_t<Factorizer&, ColumnMajorTensor<scalar_type, 2> const&, linalg::SvdOptions>;
+      std::invoke_result_t<Factorizer&, ColumnMajorTensor<scalar_type, 2>&&, linalg::SvdOptions>;
   using factorization_type = decltype(detail::retain_host_svd_result(std::declval<provider_result_type>()));
   static_assert(std::same_as<typename factorization_type::left_tensor_type,
                              typename factorization_type::right_adjoint_tensor_type>,
@@ -540,7 +543,7 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
     auto& domain = sector_inputs[sector].domain;
     auto& codomain = sector_inputs[sector].codomain;
     auto [matrix, stored_source_keys] = detail::assemble_host_sector(tensor, codomain, domain, p);
-    auto exact = detail::retain_host_svd_result(std::invoke(factorizer, std::as_const(matrix), options));
+    auto exact = detail::retain_host_svd_result(std::invoke(factorizer, std::move(matrix), options));
     sector_results[sector].emplace(
         sector_type{.charge = domain.charge,
                     .domain_fragments = std::move(domain.fragments),
@@ -582,8 +585,8 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options, Measurements& measurements,
                              Event batch_event)
 {
-  auto factorizer = [](auto const& matrix, linalg::SvdOptions sector_options) {
-    return linalg::svd(matrix, sector_options);
+  auto factorizer = [](auto&& matrix, linalg::SvdOptions sector_options) {
+    return linalg::svd(std::move(matrix), sector_options);
   };
   return block_svd(tensor, options, measurements, batch_event, factorizer);
 }
@@ -696,20 +699,20 @@ template <BlockTensorView Tensor, class DomainSector, class CodomainSector>
                                             std::vector<typename block_tensor_type_t<Tensor>::key_type>& stored_keys)
 {
   using scalar_type = block_tensor_value_t<Tensor>;
-  // Missing stored blocks remain zero in the assembled sector.
-  CudaMatrix<scalar_type> matrix(resources, static_cast<uni20::index_type>(codomain.flattened_extent),
-                                 static_cast<uni20::index_type>(domain.flattened_extent));
-
+  CudaMatrix<scalar_type> matrix(uninitialized, resources, static_cast<index_type>(codomain.flattened_extent),
+                                 static_cast<index_type>(domain.flattened_extent));
   auto const spec = mdspec_of(matrix);
   auto const row_stride = static_cast<std::size_t>(spec.stride(0));
   auto const column_stride = static_cast<std::size_t>(spec.stride(1));
-  stored_keys = assemble_sector_blocks(tensor, codomain, domain,
-                                       [&](auto const& block, auto const& rows, auto const& columns) {
-    auto target = make_cuda_strided_view<2>(matrix, {rows.flattened_extent, columns.flattened_extent},
-                                             {row_stride, column_stride},
-                                             rows.sector_offset * row_stride + columns.sector_offset * column_stride);
-    uni20::copy(target, block);
-  });
+  auto rectangle = [&](auto const& rows, auto const& columns) {
+    return make_cuda_strided_view<2>(matrix, {rows.flattened_extent, columns.flattened_extent},
+                                     {row_stride, column_stride},
+                                     rows.sector_offset * row_stride + columns.sector_offset * column_stride);
+  };
+  stored_keys = assemble_sector_blocks(
+      tensor, codomain, domain,
+      [&](auto const& block, auto const& rows, auto const& columns) { uni20::copy(rectangle(rows, columns), block); },
+      [&](auto const& rows, auto const& columns) { uni20::fill(rectangle(rows, columns), scalar_type{}); });
   return matrix;
 }
 
@@ -784,7 +787,7 @@ concept CudaSectorSvdSource =
 } // namespace detail
 
 /// \brief Factorize a packed CUDA BlockTensor by charge through cuSOLVER.
-/// \details Sparse and complete blocks are assembled into zeroed CUDA sector matrices.
+/// \details CUDA sector assembly writes each stored block and zeros only missing rectangles.
 ///          Each contiguous boundary group is combined in column-major order.
 ///          Tall sectors are factorized directly; wide sectors factor their
 ///          transpose and transpose the resulting factors on-device. Provider
@@ -916,6 +919,41 @@ concept BosonicAbelianSvd = std::same_as<typename Decomposition::category_type, 
                               decomposition.spectrum();
                             };
 
+#if UNI20_BACKEND_CUSOLVER
+// View both factors as columns of vectors. For Vh this swaps the strides
+// without moving or conjugating any entries. A prefix needs just one run.
+template <std::size_t VectorAxis, class Output, class Input, class Values, class Fragment>
+void write_cuda_svd_vectors(Output& output, Input const& input, Values const& values, Fragment const& fragment,
+                            std::span<std::size_t const> indices, bool absorb)
+{
+  constexpr std::size_t entry_axis = 1 - VectorAxis;
+  auto strides = [](auto const& matrix) {
+    auto const spec = mdspec_of(matrix);
+    return std::array{static_cast<std::size_t>(spec.stride(entry_axis)),
+                      static_cast<std::size_t>(spec.stride(VectorAxis))};
+  };
+  auto const dst = strides(output);
+  auto const src = strides(input);
+  for (std::size_t first = 0; first < indices.size();)
+  {
+    std::size_t end = first + 1;
+    while (end < indices.size() && indices[end] == indices[end - 1] + 1)
+      ++end;
+    auto const shape = std::array{fragment.flattened_extent, end - first};
+    auto target = make_cuda_strided_view<2>(output, shape, dst, first * dst[1]);
+    auto source =
+        make_const_cuda_strided_view<2>(input, shape, src, fragment.sector_offset * src[0] + indices[first] * src[1]);
+    uni20::copy(target, source);
+    if (absorb)
+    {
+      auto weights = make_const_cuda_strided_view<1>(values, {end - first}, {1}, indices[first]);
+      linalg::scale_columns(target, weights);
+    }
+    first = end;
+  }
+}
+#endif
+
 template <class Decomposition>
 auto make_left_singular_vectors(Decomposition const& decomposition, SectorSelectionPlan const& plan,
                                 bool absorb_singular_values = false)
@@ -934,30 +972,8 @@ auto make_left_singular_vectors(Decomposition const& decomposition, SectorSelect
 #if UNI20_BACKEND_CUSOLVER
         else
         {
-          using scalar_type = typename Decomposition::scalar_type;
-          auto block_spec = mdspec_of(output);
-          auto source_spec = mdspec_of(source.left_singular_vectors);
-          for (std::size_t selected_index = 0; selected_index < indices.size(); ++selected_index)
-          {
-            auto output_values = make_cuda_strided_view<1>(
-                output, {fragment.flattened_extent}, {static_cast<std::size_t>(block_spec.stride(0))},
-                selected_index * static_cast<std::size_t>(block_spec.stride(1)));
-            auto input_values = make_const_cuda_strided_view<1>(
-                source.left_singular_vectors, {fragment.flattened_extent},
-                {static_cast<std::size_t>(source_spec.stride(0))},
-                fragment.sector_offset * static_cast<std::size_t>(source_spec.stride(0)) +
-                    indices[selected_index] * static_cast<std::size_t>(source_spec.stride(1)));
-            if (absorb_singular_values)
-            {
-              uni20::assign_transform(output_values,
-                                      linalg::scale<scalar_type>{source.host_singular_values[indices[selected_index]]},
-                                      input_values);
-            }
-            else
-            {
-              uni20::copy(output_values, input_values);
-            }
-          }
+          write_cuda_svd_vectors<1>(output, source.left_singular_vectors, source.singular_values, fragment, indices,
+                                    absorb_singular_values);
         }
 #endif
       });
@@ -1004,50 +1020,24 @@ auto make_right_singular_vectors_adjoint(Decomposition const& decomposition, Sec
       auto const coordinates =
           concatenate_coordinates(std::array{*plan.bond_coordinates[sector]}, fragment.coordinates);
       auto block = result.block(key_type{coordinates});
-      auto output = sector_matrix_view(block, plan.sector_indices[sector].size(), fragment.flattened_extent);
+      auto const& indices = plan.sector_indices[sector];
+      auto output = sector_matrix_view(block, indices.size(), fragment.flattened_extent);
       if constexpr (ImmediateTensorView<typename Decomposition::matrix_type>)
       {
-        for (std::size_t selected_index = 0; selected_index < plan.sector_indices[sector].size(); ++selected_index)
-        {
-          for (std::size_t column = 0; column < fragment.flattened_extent; ++column)
+        for (std::size_t column = 0; column < fragment.flattened_extent; ++column)
+          for (std::size_t selected_index = 0; selected_index < indices.size(); ++selected_index)
           {
-            auto value =
-                source.right_singular_vectors_adjoint[static_cast<uni20::index_type>(
-                                                          plan.sector_indices[sector][selected_index]),
-                                                      static_cast<uni20::index_type>(fragment.sector_offset + column)];
-            if (absorb_singular_values)
-              value *= source.host_singular_values[plan.sector_indices[sector][selected_index]];
+            auto const index = indices[selected_index];
+            auto value = source.right_singular_vectors_adjoint[index, fragment.sector_offset + column];
+            if (absorb_singular_values) value *= source.host_singular_values[index];
             output[selected_index, column] = value;
           }
-        }
       }
 #if UNI20_BACKEND_CUSOLVER
       else
       {
-        auto block_spec = mdspec_of(output);
-        auto source_spec = mdspec_of(source.right_singular_vectors_adjoint);
-        for (std::size_t selected_index = 0; selected_index < plan.sector_indices[sector].size(); ++selected_index)
-        {
-          auto output_values = make_cuda_strided_view<1>(
-              output, {fragment.flattened_extent}, {static_cast<std::size_t>(block_spec.stride(1))},
-              selected_index * static_cast<std::size_t>(block_spec.stride(0)));
-          auto input_values = make_const_cuda_strided_view<1>(
-              source.right_singular_vectors_adjoint, {fragment.flattened_extent},
-              {static_cast<std::size_t>(source_spec.stride(1))},
-              plan.sector_indices[sector][selected_index] * static_cast<std::size_t>(source_spec.stride(0)) +
-                  fragment.sector_offset * static_cast<std::size_t>(source_spec.stride(1)));
-          if (absorb_singular_values)
-          {
-            uni20::assign_transform(
-                output_values,
-                linalg::scale<scalar_type>{source.host_singular_values[plan.sector_indices[sector][selected_index]]},
-                input_values);
-          }
-          else
-          {
-            uni20::copy(output_values, input_values);
-          }
-        }
+        write_cuda_svd_vectors<0>(output, source.right_singular_vectors_adjoint, source.singular_values, fragment,
+                                  indices, absorb_singular_values);
       }
 #endif
     }
@@ -1268,6 +1258,32 @@ constexpr std::size_t host_svd_candidate_count(std::size_t rank, std::size_t lar
 }
 
 // Empty when the selected driver does not deliver the requested triplets.
+// The staged decomposition stores the factor type of the consuming full SVD,
+// which can differ from a selected driver's factors in the mapping type alone.
+// Adopting the column-major storage changes the type without a copy.
+template <class Factor, class Tensor> Factor as_sector_factor(Tensor&& tensor)
+{
+  if constexpr (std::same_as<std::remove_cvref_t<Tensor>, Factor>)
+    return std::forward<Tensor>(tensor);
+  else
+  {
+    auto const rows = static_cast<std::size_t>(tensor.extent(0));
+    auto const columns = static_cast<std::size_t>(tensor.extent(1));
+    return linalg::detail::adopt_svd_factor<Factor>(std::move(tensor), rows, columns,
+                                                    blas::checked_blas_int(std::max<std::size_t>(rows, 1)));
+  }
+}
+
+template <class Decomposition, class Result> auto as_sector_result(Result&& result)
+{
+  using Matrix = typename Decomposition::matrix_type;
+  return BlockSvdFactorizationResult<Matrix, typename Decomposition::singular_value_tensor_type, Matrix>{
+      .left_singular_vectors = as_sector_factor<Matrix>(std::move(result.left_singular_vectors)),
+      .singular_values = std::move(result.singular_values),
+      .host_singular_values = std::move(result.host_singular_values),
+      .right_singular_vectors_adjoint = as_sector_factor<Matrix>(std::move(result.right_singular_vectors_adjoint))};
+}
+
 template <class T> auto host_svd_candidates(ColumnMajorTensor<T, 2>& matrix, std::size_t count)
 {
   auto leading = linalg::lapack_detail::leading_svd(matrix, count);
@@ -1408,17 +1424,17 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
           if (s.back() > minimum * s.front())
           {
             omitted[i] = omitted_svd_norm(matrix, *candidates);
-            return std::move(*candidates);
+            return as_sector_result<D>(std::move(*candidates));
           }
         }
       }
       omitted[i] = {};
       record(BlockSvdDriver::Gesvd, rank);
       if constexpr (ImmediateBlockTensorView<A>)
-        return retain_host_svd_result(linalg::svd(std::as_const(matrix)));
+        return as_sector_result<D>(retain_host_svd_result(linalg::svd(std::move(matrix))));
 #if UNI20_BACKEND_CUSOLVER
       else
-        return cuda_svd_resident_result(input.allocation_context(), matrix, {});
+        return as_sector_result<D>(cuda_svd_resident_result(input.allocation_context(), matrix, {}));
 #endif
     };
     auto result = factor();

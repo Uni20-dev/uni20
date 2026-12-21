@@ -6,6 +6,7 @@
 #pragma once
 
 #include <uni20/async/debug_scheduler.hpp>
+#include <uni20/core/runtime_precision.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
 #include <uni20/symmetry/block_tensor_concepts.hpp>
 #include <uni20/tensor/reshape.hpp>
@@ -165,10 +166,10 @@ template <ColumnMajorSectorBlock Block>
   return uni20::reshape_view(block, rows, columns);
 }
 
-// Visit only the stored rectangles. The caller supplies a zero-initialized
-// sector matrix so absent fragments, including a whole sector, stay zero.
-template <BlockTensorView Tensor, class Rows, class Columns, class Write>
-auto assemble_sector_blocks(Tensor const& tensor, Rows const& rows, Columns const& columns, Write write)
+// The fragment pairs partition the uninitialized matrix. Write each rectangle
+// once, including structural zeros, but retain keys only for stored blocks.
+template <BlockTensorView Tensor, class Rows, class Columns, class Write, class Zero>
+auto assemble_sector_blocks(Tensor const& tensor, Rows const& rows, Columns const& columns, Write write, Zero zero)
 {
   using key_type = typename block_tensor_type_t<Tensor>::key_type;
   std::vector<key_type> stored;
@@ -178,7 +179,11 @@ auto assemble_sector_blocks(Tensor const& tensor, Rows const& rows, Columns cons
     {
       key_type const key{concatenate_coordinates(row.coordinates, column.coordinates)};
       auto const found = std::ranges::lower_bound(keys, key);
-      if (found == keys.end() || *found != key) continue;
+      if (found == keys.end() || *found != key)
+      {
+        zero(row, column);
+        continue;
+      }
       auto block = tensor.block_by_ordinal(static_cast<std::size_t>(found - keys.begin()));
       if constexpr (ColumnMajorSectorBlock<decltype(block)>)
         write(sector_matrix_view(block, row.flattened_extent, column.flattened_extent), row, column);
@@ -193,11 +198,17 @@ template <ImmediateBlockTensorView Tensor, class Rows, class Columns>
 [[nodiscard]] auto assemble_host_sector(Tensor const& tensor, Rows const& codomain, Columns const& domain, Precision p)
 {
   using scalar_type = block_tensor_value_t<Tensor>;
-  // Missing stored blocks remain zero in the assembled sector.
-  ColumnMajorTensor<scalar_type, 2> matrix(static_cast<uni20::index_type>(codomain.flattened_extent),
-                                           static_cast<uni20::index_type>(domain.flattened_extent), p);
-  auto stored_source_keys =
-      assemble_sector_blocks(tensor, codomain, domain, [&](auto const& block, auto const& rows, auto const& columns) {
+  ColumnMajorTensor<scalar_type, 2> matrix(uninitialized, static_cast<index_type>(codomain.flattened_extent),
+                                           static_cast<index_type>(domain.flattened_extent), p);
+  auto zero = [&](auto const& rows, auto const& columns) {
+    auto const value = scalar_at_precision<scalar_type>(0, p);
+    for (std::size_t column = 0; column < columns.flattened_extent; ++column)
+      for (std::size_t row = 0; row < rows.flattened_extent; ++row)
+        matrix[rows.sector_offset + row, columns.sector_offset + column] = value;
+  };
+  auto stored_source_keys = assemble_sector_blocks(
+      tensor, codomain, domain,
+      [&](auto const& block, auto const& rows, auto const& columns) {
         for (std::size_t column = 0; column < columns.flattened_extent; ++column)
           for (std::size_t row = 0; row < rows.flattened_extent; ++row)
           {
@@ -213,7 +224,8 @@ template <ImmediateBlockTensorView Tensor, class Rows, class Columns>
               target = block_element(block, concatenate_indices(r, c));
             }
           }
-      });
+      },
+      zero);
   return std::pair{std::move(matrix), std::move(stored_source_keys)};
 }
 

@@ -832,8 +832,11 @@ contiguous column-major block, codomain axes combine into the row index
 and domain axes into the column index, first axis fastest in each group.
 A boundary without dense axes has extent one. A borrowed matrix view
 performs this grouping and writes selected vectors back into blocks in
-the same order. Missing sparse rectangles remain zero in the sector
-matrix, including when the whole sector has no stored blocks.
+the same order. Assembly writes each stored rectangle directly into
+uninitialized sector storage and zeros only missing rectangles, including
+a whole sector with no stored blocks. On the host, the factorizer receives
+the assembled matrix as an rvalue. The dense SVD can reuse this storage
+for a reduced factor while the original block tensor stays unchanged.
 
 With cuSOLVER, packed sparse and complete CUDA tensors of real or complex
 fp32 or fp64 values can have several dense axes per boundary. Singular
@@ -842,6 +845,13 @@ matrix with one dense axis on each boundary already has matrix shape.
 The solver operates on device sector matrices. Global selection reads a
 compact copy of the singular values on the host. The factors remain on
 device, including the rank-three vectors of a rank-four Gram tensor.
+
+CUDA materialization copies each consecutive run of selected sector
+indices into each output block with one two-dimensional copy. A truncation
+policy keeps a prefix in each retained sector, so each block needs one
+copy. For example, an explicit selection of indices 0, 2 and 3 needs two
+copies per block. A two-site split also scales the selected columns of
+`U` or rows of `Vh` once per run using the device singular values.
 
 The CUDA decomposition additionally retains the source tensor's leaf allocation
 context independently of its sector list. Materialized left and right factors

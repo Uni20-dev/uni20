@@ -106,6 +106,36 @@ TEST(BlockTensorSvd, TrivialSymmetryPreservesStateMultiplicityInASingleSector)
   EXPECT_DOUBLE_EQ(spectrum[1].singular_value, 2.0);
 }
 
+TEST(BlockTensorSvd, FactorizerCanConsumeTheAssembledMatrixWithoutChangingTheInput)
+{
+  auto const sym = Symmetry::trivial();
+  auto const q = QNum::identity(sym);
+  BlockSpace const bond(sym, {{q, 2}});
+  LocalSpace const site(sym, {q, q});
+  using Matrix = BlockTensor<double, Codomain<BlockSpace, LocalSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
+  BlockKey<3> const key{{0, 1, 0}};
+  Matrix input(sym, Codomain{bond, site}, Domain{bond}, {key});
+  input.block(key)[0, 1] = 3.;
+  input.block(key)[1, 0] = 4.;
+
+  double const* storage = nullptr;
+  auto consume = [&](ColumnMajorTensor<double, 2>&& matrix, linalg::SvdOptions options) {
+    storage = matrix.mdspan().data_handle();
+    for (index_type i = 0; i < 2; ++i)
+      for (index_type j = 0; j < 2; ++j)
+        EXPECT_EQ((matrix[i, j]), 0.);
+    return linalg::svd(std::move(matrix), options);
+  };
+  performance::NoMeasurements measurements;
+  auto const decomposition = block_svd(input, {}, measurements, nullptr, consume);
+  ASSERT_EQ(decomposition.sectors().size(), 1u);
+  auto const& sector = decomposition.sectors().front();
+  EXPECT_EQ(sector.left_singular_vectors.mdspan().data_handle(), storage);
+  EXPECT_EQ(sector.stored_source_keys, std::vector{key});
+  EXPECT_EQ((input.block(key)[0, 1]), 3.);
+  EXPECT_EQ((input.block(key)[1, 0]), 4.);
+}
+
 TYPED_TEST(BlockTensorSvdStorageTest, FactorizesEveryImmediateLocalStoragePolicy)
 {
   Symmetry const symmetry{"N:U(1)"};
