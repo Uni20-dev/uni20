@@ -932,6 +932,8 @@ int run_cut_benchmark(std::vector<std::size_t> const& bonds, int rounds, int rep
   for (cut_method method : methods)
     method_width = std::max(method_width, std::string_view(cut_method_name(method)).size());
   double const K = critical_coupling<double>(model::clock, 2, uni20::native_precision<double>());
+  // The projector comparison and all benchmarked solvers require identical rank.
+  constexpr auto fixed_rank = uni20::linalg::ClusterMode::Split;
   using clock = std::chrono::steady_clock;
 
   p::report_builder setup("Gram-cut benchmark, critical 2D Ising, fp64");
@@ -953,7 +955,7 @@ int run_cut_benchmark(std::vector<std::size_t> const& bonds, int rounds, int rep
   cuts.attach(p::terminal_sink());
   for (std::size_t D : bonds)
   {
-    flow_record const plateau = flow(vertex(model::clock, 2, K), D, 4);
+    flow_record const plateau = flow(vertex(model::clock, 2, K), D, 4, nullptr, cut_method::svd, {}, fixed_rank);
     tensor4 const theta = gram(plateau.T0, axis::y);
     auto const reference = detail::cut_gram(theta, D, cut_method::eigh);
     for (cut_method method : methods)
@@ -967,7 +969,7 @@ int run_cut_benchmark(std::vector<std::size_t> const& bonds, int rounds, int rep
         if constexpr (std::same_as<Place, host_place>)
         {
           auto const start = clock::now();
-          auto cut = detail::cut_gram(theta, D, method, sketch, {.round = 4, .along = axis::y});
+          auto cut = detail::cut_gram(theta, D, method, sketch, {.round = 4, .along = axis::y}, fixed_rank);
           best = std::min(best, std::chrono::duration<double>(clock::now() - start).count());
           U.emplace(std::move(cut.U));
           S = std::move(cut.S);
@@ -980,7 +982,8 @@ int run_cut_benchmark(std::vector<std::size_t> const& bonds, int rounds, int rep
           auto on_device = Place{}.upload(theta);
           wait_for(on_device);
           auto const start = clock::now();
-          auto cut = detail::cut_gram(std::move(on_device), D, method, sketch, {.round = 4, .along = axis::y});
+          auto cut =
+              detail::cut_gram(std::move(on_device), D, method, sketch, {.round = 4, .along = axis::y}, fixed_rank);
           wait_for(cut.U);
           best = std::min(best, std::chrono::duration<double>(clock::now() - start).count());
           U.emplace(uni20::to_host(cut.U));
@@ -1010,7 +1013,8 @@ int run_cut_benchmark(std::vector<std::size_t> const& bonds, int rounds, int rep
     for (cut_method method : methods)
     {
       auto const start = clock::now();
-      flow_record const record = flow<Place>(vertex(model::clock, 2, K), D, rounds, nullptr, method, sketch);
+      flow_record const record =
+          flow<Place>(vertex(model::clock, 2, K), D, rounds, nullptr, method, sketch, fixed_rank);
       double const seconds = std::chrono::duration<double>(clock::now() - start).count();
       auto const X = scaling_dimensions(ring_levels(record.T0).eigenvalues);
       double const lnz = record.lnz.back(), x1 = X.size() > 1 ? X[1] : HUGE_VAL;

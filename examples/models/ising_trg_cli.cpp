@@ -23,7 +23,7 @@ int main(int argc, char** argv)
   CLI::App app;
   cli::configure(app, program);
   auto* flow = app.add_option_group("Flow");
-  cli::add_count_option(*flow, "--bond", o.bond, "Largest kept bond dimension")
+  cli::add_count_option(*flow, "--bond", o.bond, "Target bond dimension (includes the entire boundary cluster)")
       ->check(CLI::PositiveNumber)
       ->capture_default_str();
   flow->add_option("--steps", o.steps, "Number of TRG steps; a coarse tensor stands for 2^steps sites")

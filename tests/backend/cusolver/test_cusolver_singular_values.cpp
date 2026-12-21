@@ -242,7 +242,7 @@ class BatchedScheduler : public uni20::async::DebugScheduler {
     }
 };
 
-TYPED_TEST(CusolverTruncatedSvdTest, AsyncExtentOnlyFactorsDoNotDependOnHostStatistics)
+TYPED_TEST(CusolverTruncatedSvdTest, AsyncFixedSplitRankDoesNotDependOnHostStatistics)
 {
   using S = TypeParam;
   using R = uni20::make_real_t<S>;
@@ -253,7 +253,8 @@ TYPED_TEST(CusolverTruncatedSvdTest, AsyncExtentOnlyFactorsDoNotDependOnHostStat
   host[0, 0] = 4;
   host[1, 1] = 2;
   using Policy = uni20::linalg::SvdTruncationPolicy<R>;
-  for (auto policy : {Policy{.maximum_retained_extent = 1}, Policy{.singular_value_cutoff = R{3}}})
+  for (auto policy : {Policy{.maximum_retained_extent = 1, .clusters = {.mode = uni20::linalg::ClusterMode::Split}},
+                      Policy{.maximum_retained_extent = 1}, Policy{.singular_value_cutoff = R{3}}})
   {
     uni20::async::Async<uni20::CudaMatrix<S>> matrix = uni20::to_device(host, 0);
     auto result = policy.singular_value_cutoff ? uni20::linalg::truncated_svd(matrix, policy)
@@ -263,7 +264,7 @@ TYPED_TEST(CusolverTruncatedSvdTest, AsyncExtentOnlyFactorsDoNotDependOnHostStat
     while (!left.await_ready() && scheduler.can_run())
       scheduler.run();
     ASSERT_TRUE(left.await_ready());
-    EXPECT_EQ(info.await_ready(), policy.singular_value_cutoff.has_value());
+    EXPECT_EQ(info.await_ready(), policy.clusters.mode != uni20::linalg::ClusterMode::Split);
     EXPECT_EQ(result.right_singular_vectors_adjoint.get_wait(scheduler).extent(0), 1);
     EXPECT_EQ(uni20::to_host(result.singular_values.get_wait(scheduler))[0], R{4});
     auto const& stats = result.truncation.get_wait(scheduler);
@@ -273,6 +274,25 @@ TYPED_TEST(CusolverTruncatedSvdTest, AsyncExtentOnlyFactorsDoNotDependOnHostStat
     EXPECT_EQ(stats.smallest_retained_singular_value, R{4});
     EXPECT_EQ(stats.largest_discarded_singular_value, R{2});
   }
+}
+
+TYPED_TEST(CusolverTruncatedSvdTest, AsyncClusterCutSizesDeviceFactorsFromHostSelection)
+{
+  using S = TypeParam;
+  using R = uni20::make_real_t<S>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  BatchedScheduler scheduler;
+  uni20::async::ScopedScheduler scoped(&scheduler);
+  uni20::DenseMatrix<S> host(3, 2);
+  host[0, 0] = 4;
+  host[1, 1] = 4;
+  uni20::async::Async<uni20::CudaMatrix<S>> matrix = uni20::to_device(host, 0);
+  auto result =
+      uni20::linalg::truncated_svd(matrix, uni20::linalg::SvdTruncationPolicy<R>{.maximum_retained_extent = 1});
+  EXPECT_EQ(result.singular_values.get_wait(scheduler).extent(0), 2);
+  EXPECT_EQ(result.left_singular_vectors.get_wait(scheduler).extent(1), 2);
+  EXPECT_EQ(result.right_singular_vectors_adjoint.get_wait(scheduler).extent(0), 2);
+  EXPECT_EQ(result.truncation.get_wait(scheduler).cluster_adjustment, 1);
 }
 
 TYPED_TEST(CusolverSingularValuesTest, PreservingCallStaysOnDeviceForAllShapesAndLayouts)

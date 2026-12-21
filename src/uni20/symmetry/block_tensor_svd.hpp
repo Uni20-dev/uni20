@@ -1088,6 +1088,8 @@ materialize_svd_with_absorption(Decomposition const& decomposition,
 {
   auto [state_ids, selected] = canonical_sector_selection(decomposition.spectrum(), selection.state_ids());
   auto truncation = summarize_svd_selection(decomposition.spectrum(), std::span<unsigned char const>{selected});
+  // The rank adjustment describes the original choice of IDs, even when replayed on another spectrum.
+  truncation.cluster_adjustment = selection.truncation().cluster_adjustment;
   auto plan =
       make_sector_selection_plan(decomposition, state_ids, std::move(options.bond_label), [](auto const& sector) {
         return static_cast<std::size_t>(sector.singular_values.extent(0));

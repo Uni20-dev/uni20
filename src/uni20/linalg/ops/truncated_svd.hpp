@@ -13,6 +13,7 @@
 #include <uni20/core/math.hpp>
 #include <uni20/linalg/detail/decomposition_partition.hpp>
 #include <uni20/linalg/detail/factor_prefix.hpp>
+#include <uni20/linalg/ops/spectral_clusters.hpp>
 #include <uni20/linalg/ops/svd.hpp>
 #include <uni20/tensor/allocate_like.hpp>
 #include <uni20/tensor/permute.hpp>
@@ -31,9 +32,8 @@ namespace uni20::linalg
 
 /// \brief Rank-selection policy for a truncated singular value decomposition.
 /// \details Active cutoff and discarded-weight criteria each impose a minimum
-///          rank. Their maximum is then clamped by the explicit extent bounds.
-///          The maximum retained extent is a hard cap and may therefore prevent
-///          another requested criterion from being satisfied.
+///          rank. Clamp their maximum to the extent bounds, then resolve a
+///          cluster at the cut. Use Drop or Split for a hard upper bound.
 template <uni20::Real Real> struct SvdTruncationPolicy
 {
     std::size_t minimum_retained_extent = 0;
@@ -41,6 +41,7 @@ template <uni20::Real Real> struct SvdTruncationPolicy
     std::optional<Real> singular_value_cutoff = std::nullopt;
     std::optional<Real> normalized_squared_singular_value_cutoff = std::nullopt;
     std::optional<Real> maximum_discarded_weight = std::nullopt;
+    ClusterPolicy<Real> clusters = {};
 };
 
 /// \brief Statistics describing a completed SVD truncation.
@@ -52,6 +53,7 @@ template <uni20::Real Real> struct SvdTruncationInfo
     Real discarded_weight;
     std::optional<Real> smallest_retained_singular_value;
     std::optional<Real> largest_discarded_singular_value;
+    std::ptrdiff_t cluster_adjustment = 0; ///< States added (+) or removed (-) by the selection policy.
 };
 
 /// \brief Owning factors and statistics returned by `truncated_svd`.
@@ -94,6 +96,7 @@ template <uni20::Real Real> class CompensatedNonnegativeSum {
 
 template <uni20::Real Real> void validate_svd_truncation_policy(SvdTruncationPolicy<Real> const& policy)
 {
+  validate_cluster_policy(policy.clusters);
   ERROR_IF(policy.minimum_retained_extent > policy.maximum_retained_extent,
            "SVD minimum retained extent exceeds maximum retained extent", policy.minimum_retained_extent,
            policy.maximum_retained_extent);
@@ -201,6 +204,9 @@ template <uni20::Real Real, class ValueAt>
   retained_rank = std::max(retained_rank, std::min(policy.minimum_retained_extent, available_rank));
   retained_rank = std::min(retained_rank, std::min(policy.maximum_retained_extent, available_rank));
 
+  auto const requested_rank = retained_rank;
+  retained_rank = clustered_rank(available_rank, requested_rank, value_at, policy.clusters);
+
   real_type original_squared_norm{};
   real_type discarded_weight{};
   if (scale != real_type{})
@@ -217,7 +223,8 @@ template <uni20::Real Real, class ValueAt>
       .smallest_retained_singular_value =
           retained_rank == 0 ? std::nullopt : std::optional<real_type>{value_at(retained_rank - 1)},
       .largest_discarded_singular_value =
-          retained_rank == available_rank ? std::nullopt : std::optional<real_type>{value_at(retained_rank)}};
+          retained_rank == available_rank ? std::nullopt : std::optional<real_type>{value_at(retained_rank)},
+      .cluster_adjustment = static_cast<std::ptrdiff_t>(retained_rank) - static_cast<std::ptrdiff_t>(requested_rank)};
 }
 
 template <uni20::RankedImmediateTensorView<1> SingularValueTensor>

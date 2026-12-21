@@ -57,23 +57,22 @@ largest positive entry does not serve here.
 
 ## What a cut keeps
 
-A cut keeps at most `D` singular values, taken from one descending list. This
-is a global cut: dense tensors have no symmetry sectors, so there are no
-per-sector counts, and nothing keeps a degenerate multiplet together. Each cut
-reports two numbers, and a step reports the worse of its two cuts:
+A cut targets `D` singular values from one descending list. Both SVD
+drivers [keep the boundary cluster](../tensor/operations.md#svd-truncation-and-degenerate-clusters).
+The pieces use the actual retained rank, which can exceed `D`. For example,
+at low temperature the Ising doublet survives even with `D = 1`.
+Each cut reports two numbers, and a step reports the worse of its two cuts.
 
 | Field | Meaning |
 | --- | --- |
 | `discarded` | the discarded fraction of the sum of squared singular values, which is the squared relative error of the two pieces multiplied back |
 | `gap` | `(smallest kept - largest discarded) / smallest kept`; 1 when nothing is discarded, 0 when the smallest kept value is zero |
 
-A gap near zero means that the cut falls inside a degenerate cluster, and the
-kept subspace is then the solver's choice and not the model's. Inside the null
-space of a rank-deficient tensor the gap is a ratio of two rounding errors and
-carries no information.
+The gap describes the adjusted cut. Inside the null space of a rank-deficient
+tensor the gap is a ratio of two rounding errors and carries no information.
 
-A positive `relative_cutoff` also drops every singular value below that
-fraction of the root of the sum of their squares; it is the square root of the
+A positive `relative_cutoff` sets the initial threshold at that fraction of
+the Frobenius norm before resolving ties. It is the square root of the
 truncation policy's `normalized_squared_singular_value_cutoff`. An untruncated
 flow asks for the bond `no_truncation` and the cutoff
 `null_space_cutoff<R>(p)`, which is 512 epsilon at the working precision. The
@@ -165,7 +164,7 @@ What differs on a device:
 
 | Host | CUDA tensor |
 | --- | --- |
-| the kept singular values are read in place | the kept singular values, at most `D` scalars, are read on the host for the record and for their square roots, which are uploaded as one vector |
+| the kept singular values are read in place | the retained singular values are read on the host for the record and for their square roots, which are uploaded as one vector |
 | the largest modulus, by a loop over the storage | the square root of `maximum_host` of the squared tensor |
 | `--svd=dc-svd` | refused: the divide-and-conquer driver is LAPACK's |
 
@@ -248,9 +247,8 @@ the CSV and named-JSON tables of the built executable.
 - No entanglement filtering. This is plain TRG: it does not remove the
   short-range correlations a block keeps at its corners, so there is no Gilt,
   TNR or loop optimization, and no environment (SRG) in the cut.
-- No symmetric tensors. The engine takes dense `Tensor<R, 4>` only, not
-  `BlockTensor`, so the cut is a single global top-`D` cut that may split a
-  degenerate multiplet. The `gap` column shows when it does.
+- The engine takes dense `Tensor<R, 4>` only. Cluster selection uses
+  singular values alone, without charge labels or per-sector counts.
 - One site tensor, real scalars, the square lattice. The A and B sites carry
   the same tensor, and there are no impurity tensors, so the only results are
   `ln Z` and the transfer-matrix levels.

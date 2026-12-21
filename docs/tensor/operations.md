@@ -582,11 +582,49 @@ workspaces, and Schur reordering indices.
 | `svd_left(matrix)` | Exact left singular vectors and singular values. | Reduced by default; full left extent is optional. A consuming reduced call may adopt the input allocation through `JOBU='O'`. | Preserving and consuming forms return two independent Async outputs. |
 | `svd_right(matrix)` | Exact singular values and `Vh`. | Reduced by default; full right extent is optional. A consuming reduced call may adopt the input allocation through `JOBVT='O'`. | Preserving and consuming forms return two independent Async outputs. |
 | `svd(matrix)` | Exact `U`, `s`, and `Vh`. | Preserving form materializes work storage. Consuming form may adopt one reduced factor, preserving a padded leading dimension; left/right full extents remain independent. | Preserving and consuming forms return three independent Async outputs. |
-| `truncated_svd(matrix, policy)` | Truncated reduced `U`, `s`, and `Vh` plus `SvdTruncationInfo`. | Applies minimum/maximum rank, absolute singular-value, normalized squared singular-value, and discarded-weight criteria. Rank zero is valid. Consuming exact-SVD workspace reuse is permitted, but returned factors are right-sized owners. | On CUDA, extent-only cuts publish factors independently of the host statistics. Value-based cuts await the spectrum for the retained rank. |
+| `truncated_svd(matrix, policy)` | Truncated reduced `U`, `s`, and `Vh` plus `SvdTruncationInfo`. | Applies minimum/maximum rank, absolute singular-value, normalized squared singular-value, and discarded-weight criteria. Rank zero is valid. Consuming exact-SVD workspace reuse is permitted, but returned factors are right-sized owners. | CUDA factors await host rank selection when cutoffs or a cluster can change their size. |
 | `nonsymmetric_eigen` | LAPACK-style nonsymmetric eigensystem. | Destructive matrix workspace and caller-provided outputs. | No value API yet; no application-level async wrapper. |
 | `schur`, `hessenberg_schur` | LAPACK-style decomposition. | Destructive matrix workspace and caller-provided outputs. | No value API yet; no application-level async wrapper. |
 | `reorder_schur` | Reorder an existing Schur form. | In-place mutation of Schur form and optionally vectors. | No value API yet; no application-level async wrapper. |
 | `symmetric_tridiagonal_eigen` | Tridiagonal eigensystem over caller-provided spans and tensor output. | LAPACK-style mutable work/output buffers. | No value API yet; no application-level async wrapper. |
+
+### SVD truncation and degenerate clusters
+
+`linalg::truncated_svd` and `select_svd_states` share the same selection rule.
+Start with the largest rank required by the absolute singular-value cutoff,
+normalized squared cutoff and maximum discarded weight. With no accuracy
+criteria, start with the full rank. Clamp to the requested minimum and
+maximum, then resolve the cluster crossing this boundary.
+
+```cpp
+linalg::SvdTruncationPolicy<double> policy{
+    .maximum_retained_extent = 64,
+    .clusters = {.mode = linalg::ClusterMode::Drop, .relative_tolerance = 1e-12}};
+auto [u, s, vh, info] = linalg::truncated_svd(matrix, policy);
+```
+
+| `clusters.mode` | Effect on a boundary inside a cluster |
+| --- | --- |
+| `Keep` (default) | Keep all partners. The rank can exceed the maximum. |
+| `Drop` | Remove all partners. The rank can fall below the minimum, even to zero, or miss an accuracy goal. |
+| `Split` | Keep exactly the original prefix, even at an exact tie. |
+
+For a descending nonnegative spectrum, join neighbours whose gap divided by
+the largest value is at most `clusters.relative_tolerance`. The default is
+32 times epsilon at the working precision. A tolerance of zero joins only
+exact ties. Follow successive gaps, so a chain can span more than one
+tolerance. A value at or below 32 epsilons times the largest value never
+joins a cluster, independently of the chosen tolerance. This leaves a cut
+in the numerical null space alone, including an all-zero spectrum. It
+does not discard small values by itself. Set a cutoff to remove them.
+
+For example, a limit of two on `[5, 3, 3, 1]` yields three, one or two
+states for `Keep`, `Drop` or `Split`. Size subsequent work from
+`info.retained_rank`. The signed `info.cluster_adjustment` is the number
+of states added or removed, zero for an unchanged cut. Discarded weight
+and extreme retained and discarded values describe the final rank.
+
+### CUDA SVD truncation
 
 For real and complex fp32/fp64 CUDA inputs, `truncated_svd` keeps all three factors on
 the input device. It transfers the full singular-value vector for the host statistics,
@@ -598,6 +636,8 @@ The optional cuTensorNet backend also accepts complex CUDA inputs. An explicit
 `truncated_svd(backend, tensor, row_axes, column_axes, policy)` uses the same
 cutoffs and statistics. `qr(backend, tensor, row_axes, column_axes)` factors the
 same ordered partition. See [cuTensorNet decompositions](../backends/cuda/cutensornet.md#tensor-svd-and-qr).
+
+### Working precision and asynchronous operands
 
 `gemm`, `assign_product`, `add_product`, square solves, LU factorization,
 matrix-form `slogdet`, QR/SVD least squares, QR/LQ, eigensystems, SVD and truncated SVD accept a working

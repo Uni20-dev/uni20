@@ -178,12 +178,17 @@ TEST(AsyncTruncatedSvdTest, InvalidPolicyPropagatesToEveryOutput)
   async_matrix_type matrix = make_matrix();
   ErrorModeGuard const error_mode;
 
-  auto [left, singular_values, right_adjoint, truncation] = uni20::linalg::truncated_svd(
-      matrix, uni20::linalg::SvdTruncationPolicy<double>{.minimum_retained_extent = 2, .maximum_retained_extent = 1});
+  using Policy = uni20::linalg::SvdTruncationPolicy<double>;
+  for (auto const& policy : {Policy{.minimum_retained_extent = 2, .maximum_retained_extent = 1},
+                             Policy{.clusters = {.relative_tolerance = -1}},
+                             Policy{.clusters = {.relative_tolerance = uni20::numeric_limits<double>::quiet_NaN()}}})
+  {
+    auto [left, singular_values, right_adjoint, truncation] = uni20::linalg::truncated_svd(matrix, policy);
 
-  EXPECT_THROW((void)left.get_wait(scheduler), std::runtime_error);
-  EXPECT_THROW((void)singular_values.get_wait(scheduler), std::runtime_error);
-  EXPECT_THROW((void)right_adjoint.get_wait(scheduler), std::runtime_error);
-  EXPECT_THROW((void)truncation.get_wait(scheduler), std::runtime_error);
-  EXPECT_DOUBLE_EQ((matrix.get_wait(scheduler)[0, 0]), 4.0);
+    EXPECT_THROW((void)left.get_wait(scheduler), std::runtime_error);
+    EXPECT_THROW((void)singular_values.get_wait(scheduler), std::runtime_error);
+    EXPECT_THROW((void)right_adjoint.get_wait(scheduler), std::runtime_error);
+    EXPECT_THROW((void)truncation.get_wait(scheduler), std::runtime_error);
+    EXPECT_DOUBLE_EQ((matrix.get_wait(scheduler)[0, 0]), 4.0);
+  }
 }
