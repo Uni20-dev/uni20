@@ -49,6 +49,7 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(DetectStacktrace)
 include(Uni20TestHelpers)
+include(Uni20GccCollector)
 include(Uni20Dependencies)
 #include(cmake/DetectBlasIntSize.cmake)
 
