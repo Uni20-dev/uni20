@@ -23,7 +23,7 @@ namespace uni20::examples::hotrg_profile
 enum class phase : std::size_t
 {
   gram,                ///< Gram contractions of a coarse-graining step.
-  cut_svd,             ///< block_svd of the Gram.
+  cut_factorization,   ///< SVD or eigendecomposition of the Gram.
   cut_selection,       ///< Choosing the kept states and building the selection.
   cut_materialization, ///< Materializing the isometry from the decomposition.
   update,              ///< Contractions that apply the isometry.

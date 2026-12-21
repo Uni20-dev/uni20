@@ -99,6 +99,17 @@ with tempfile.TemporaryDirectory() as tmp:
         expected = {**sectors, 0: 2} if (row["log2_width"], row["axis"]) == (1, "x") else sectors
         assert counts_by_charge == expected, row
 
+    for method in ("eigh", "selected-eigh"):
+        trial = tables(json.loads(run("--window=2", "--bond=9", "--rounds=3", "--temperature=0.9",
+                                      "--precision=fp64", f"--gram-cut={method}", "--profile", "--format=named-json")))
+        assert [r["counts"] for r in rows(trial["cuts"])] == [r["counts"] for r in cuts]
+        for actual, reference in zip(rows(trial["flow"]), flow, strict=True):
+            assert math.isclose(float(actual["lnz_per_site"]), float(reference["lnz_per_site"]),
+                                rel_tol=0, abs_tol=1e-10), actual
+        phases = {r["phase"]: r for r in rows(trial["profile"])}
+        assert int(phases["cut_" + method.replace("-", "_")]["calls"]) == len(cuts)
+    run("--execution=cuda", "--gram-cut=eigh", success=False)
+
     # On the three-tensor ring W - V changes sign between 0.89 and 0.91.
     # Freeze the cut at 0.9, as in a spectroscopy scan.
     locate = tables(json.loads(run("--locate", "--window=2", "--bond=9", "--rounds=1", "--rings=3",

@@ -1,6 +1,7 @@
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/async/tbb_scheduler.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
+#include <uni20/symmetry/block_tensor_eigh.hpp>
 #include <uni20/symmetry/block_tensor_svd.hpp>
 #include <uni20/symmetry/block_tensor_trace.hpp>
 #include <uni20/tensor/transform.hpp>
@@ -130,4 +131,30 @@ TEST(BlockTensorTbbTest, ParallelPackedStorageFactorizesIndependentChargeSectors
   EXPECT_DOUBLE_EQ(decomposition.spectrum().front().singular_value, 8.0);
   EXPECT_EQ(decomposition.sectors().front().charge, sectors.front().q);
   EXPECT_EQ(decomposition.sectors().back().charge, sectors.back().q);
+}
+
+TEST(BlockTensorTbbTest, SelectedEighUsesTheLowerTriangleAndPreservesSectorOrder)
+{
+  Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = QNum::identity(symmetry);
+  auto const q1 = make_qnum(symmetry, {{"N", 1}});
+  BlockSpace const space(symmetry, {{q0, 2}, {q1, 3}});
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, ParallelPackedSparseBlockStorage<>>;
+  using Key = Matrix::key_type;
+  Matrix matrix(symmetry, Codomain{space}, Domain{space}, {Key{{0, 0}}, Key{{1, 1}}});
+  // Only the lower triangle is populated. The larger sector is scheduled first.
+  matrix.block_by_ordinal(0)[1, 0] = 2.0;
+  matrix.block_by_ordinal(1)[2, 1] = 3.0;
+
+  async::TbbScheduler scheduler{4};
+  async::ScopedScheduler scoped(&scheduler);
+  auto const result = block_eigh(matrix, {.leading = 1, .triangle = linalg::MatrixTriangle::Lower});
+  ASSERT_EQ(result.sectors().size(), 2u);
+  EXPECT_EQ(result.sectors()[0].charge, q0);
+  EXPECT_EQ(result.sectors()[1].charge, q1);
+  ASSERT_EQ(result.spectrum().size(), 2u);
+  EXPECT_EQ(result.spectrum()[0].id.sector, q1);
+  EXPECT_DOUBLE_EQ(result.spectrum()[0].eigenvalue, 3.0);
+  EXPECT_EQ(result.spectrum()[1].id.sector, q0);
+  EXPECT_DOUBLE_EQ(result.spectrum()[1].eigenvalue, 2.0);
 }

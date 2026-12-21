@@ -2,7 +2,7 @@
 //
 // The dense engine of dense_hotrg.hpp with the site tensor replaced by a charge-conserving
 // BlockTensor and the cut made per charge sector.  Every contraction, bend and permutation is a
-// block-tensor operation, and the cut is uni20::block_svd of the Gram of a fused pair of legs,
+// block-tensor operation, and the cut uses block_svd or host block_eigh on the fused Gram,
 // with the states of the new bond chosen by a rule (`cut_rule`): a global bond dimension, the
 // same with +q and -q kept together, a largest charge, or explicit D_q per charge.
 //
@@ -47,6 +47,7 @@
 #include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_concepts.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
+#include <uni20/symmetry/block_tensor_eigh.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
@@ -278,6 +279,14 @@ template <uni20::Real R, class Leaf> [[nodiscard]] site_tensor<R, Leaf> gram_y(s
   return uni20::contract_adjacent<2, BoundaryEnd::Left>(lower_open, upper_open);
 }
 
+/// \brief Factorization of each charge sector of the Gram.
+enum class gram_cut
+{
+  svd,
+  eigh,
+  selected_eigh
+};
+
 /// \brief How a cut chooses the states of the new bond.
 enum class cut_kind
 {
@@ -303,6 +312,7 @@ struct cut_rule
     std::optional<int> max_charge = {};    ///< Drop every sector with |q| above this bound.
     std::map<int, idx> sector_counts = {}; ///< Explicit D_q.
     double tie = 1e-9;                     ///< Relative width of a cluster of equal units.
+    gram_cut method = gram_cut::svd;
     double relative_cutoff = 0.0;          ///< Drop eigenvalues below this fraction of the largest.
 };
 
@@ -324,7 +334,7 @@ struct cut_schedule
 /// \brief What one cut kept and dropped.
 template <uni20::Real R> struct cut_record
 {
-    std::map<int, std::vector<R>> spectrum = {}; ///< Gram eigenvalues per charge, descending.
+    std::map<int, std::vector<R>> spectrum = {}; ///< Computed Gram eigenvalues per charge, descending.
     std::map<int, idx> kept = {};                ///< D_q of the new bond.
     R trace = R(0);                              ///< Sum of all Gram eigenvalues.
     R discarded = R(0);                          ///< Dropped eigenvalue sum over the trace.
@@ -423,11 +433,11 @@ template <uni20::Real R>
 }
 
 /// \brief From the spectrum and trace of a record: the D_q, the discarded weight, the +q / -q mismatch.
-template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule)
+template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule, R omitted = R(0))
 {
   record.kept = counts_for(record.spectrum, rule);
   require(!record.kept.empty(), "cut: the rule keeps no state");
-  R discarded_sum = R(0);
+  R discarded_sum = omitted;
   for (auto const& [q, values] : record.spectrum)
   {
     auto const kept = record.kept.find(q);
@@ -435,7 +445,8 @@ template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule)
     for (idx k = first_discarded; k < values.size(); ++k)
       discarded_sum += values[k];
   }
-  record.discarded = discarded_sum / record.trace;
+  // The Gram is positive semidefinite. Roundoff in its smallest eigenvalues can give a negative tail.
+  record.discarded = std::max(R(0), discarded_sum) / record.trace;
   for (auto const& [q, count] : record.kept)
   {
     auto const partner = record.spectrum.find(-q);
@@ -451,17 +462,23 @@ template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule)
 }
 
 /// \brief Apply a cut rule to a charge-labelled spectrum sorted in descending order.
-template <uni20::Real R>
-[[nodiscard]] std::vector<uni20::BlockSvdStateId> choose(std::span<uni20::BlockSvdState<R> const> spectrum,
-                                                         cut_rule const& rule, cut_record<R>& record)
+template <uni20::Real R, class State>
+[[nodiscard]] auto choose(std::span<State const> spectrum, cut_rule const& rule, cut_record<R>& record, R State::*value,
+                          std::optional<R> full_trace = {})
 {
   for (auto const& state : spectrum)
   {
-    record.spectrum[charge_of(state.id.sector)].push_back(state.singular_value);
-    record.trace += state.singular_value;
+    record.spectrum[charge_of(state.id.sector)].push_back(state.*value);
+    record.trace += state.*value;
   }
-  tally(record, rule);
-  std::vector<uni20::BlockSvdStateId> ids;
+  R omitted = R(0);
+  if (full_trace)
+  {
+    omitted = std::max(R(0), *full_trace - record.trace);
+    record.trace = *full_trace;
+  }
+  tally(record, rule, omitted);
+  std::vector<decltype(State::id)> ids;
   std::map<int, idx> seen;
   for (auto const& state : spectrum)
   {
@@ -503,28 +520,86 @@ template <uni20::Real R, class Leaf = uni20::HostStorage> struct step_result
     cut_record<R> cut;
 };
 
+namespace detail
+{
+// A selected spectrum omits the tail. Read the trace directly in the original grouped basis.
+template <uni20::Real R> R gram_trace(site_tensor<R> const& theta)
+{
+  R trace = R(0);
+  for (auto const& key : theta.stored_keys())
+  {
+    if (key.coordinate(0) != key.coordinate(2) || key.coordinate(1) != key.coordinate(3)) continue;
+    auto block = theta.block(key);
+    for (uni20::index_type j = 0; j < block.extent(1); ++j)
+      for (uni20::index_type i = 0; i < block.extent(0); ++i)
+        trace += block[i, j, i, j];
+  }
+  return trace;
+}
+
+inline std::optional<idx> leading_candidates(cut_rule const& rule)
+{
+  if (!rule.sector_counts.empty())
+  {
+    idx largest = 0;
+    for (auto const& [q, count] : rule.sector_counts)
+      largest = std::max(largest, count);
+    return largest;
+  }
+  if (!rule.total || rule.total == uni20::numeric_limits<idx>::max()) return {};
+  // A tie extending past the budget must cause the entire last cluster to be dropped.
+  return rule.total + (rule.kind == cut_kind::conjugate_pairs ? 1 : 0);
+}
+
+template <uni20::LapackScalar R, class Leaf>
+[[nodiscard]] auto cut_isometry(site_tensor<R, Leaf> const& theta, cut_rule const& rule, cut_record<R>& record)
+{
+  using hotrg_profile::phase;
+  using hotrg_profile::timed;
+  if (rule.method != gram_cut::svd)
+  {
+    if constexpr (std::same_as<Leaf, uni20::HostStorage>)
+    {
+      BlockEighOptions options;
+      if (rule.method == gram_cut::selected_eigh) options.leading = leading_candidates(rule);
+      auto const decomposition = timed(phase::cut_factorization, [&] { return block_eigh(theta, options); });
+      auto const selection = timed(phase::cut_selection, [&] {
+        std::optional<R> trace;
+        if (options.leading && std::ranges::any_of(decomposition.sectors(), [](auto const& sector) {
+              return std::cmp_less(sector.columns.size(), sector.eigenvectors.extent(0));
+            }))
+          trace = gram_trace(theta);
+        auto const states = decomposition.spectrum();
+        auto const ids = choose(states, rule, record, &BlockEighState<R>::eigenvalue, trace);
+        return make_eigh_selection(states, ids);
+      });
+      return timed(phase::cut_materialization,
+                   [&] { return materialize_eigh(decomposition, selection, {.bond_label = "x"}).eigenvectors; });
+    }
+    else
+      throw std::invalid_argument("the block_eigh Gram cut requires host storage");
+  }
+  auto const decomposition = timed(phase::cut_factorization, [&] { return block_svd(theta); });
+  auto const states = decomposition.spectrum();
+  auto const selection = timed(phase::cut_selection, [&] {
+    auto const ids = choose(states, rule, record, &BlockSvdState<R>::singular_value);
+    return make_svd_selection(states, ids);
+  });
+  return timed(phase::cut_materialization,
+               [&] { return materialize_svd(decomposition, selection, {.bond_label = "x"}).left_singular_vectors; });
+}
+} // namespace detail
+
 /// \brief Contract two copies of T along y and truncate the doubled horizontal bond.
-/// \details The Gram of the fused right pair is decomposed by uni20::block_svd, one matrix per
-///          charge of the pair; the rule chooses among its states, and the leading left singular
-///          vectors of each kept charge are the blocks of the isometry.
+/// \details One cut rule selects the leading left singular vectors or Gram eigenvectors in each charge.
 template <uni20::Real R, class Leaf>
   requires uni20::LapackScalar<R>
 [[nodiscard]] step_result<R, Leaf> step_y(site_tensor<R, Leaf> const& t, cut_rule const& rule)
 {
   auto const theta = gram_y(t);
   cut_record<R> record;
-  using hotrg_profile::phase;
-  using hotrg_profile::timed;
-  auto const decomposition = timed(phase::cut_svd, [&] { return uni20::block_svd(theta); });
-  auto const spectrum = decomposition.spectrum();
-  auto const states = std::span<uni20::BlockSvdState<R> const>(spectrum.data(), spectrum.size());
-  auto const selection = timed(phase::cut_selection, [&] {
-    auto const ids = detail::choose<R>(states, rule, record);
-    return uni20::make_svd_selection(states, std::span<uni20::BlockSvdStateId const>(ids));
-  });
-  auto const factors = timed(phase::cut_materialization,
-                             [&] { return uni20::materialize_svd(decomposition, selection, {.bond_label = "x"}); });
-  return {apply_isometry(t, t, factors.left_singular_vectors), std::move(record)};
+  auto const w = detail::cut_isometry(theta, rule, record);
+  return {apply_isometry(t, t, w), std::move(record)};
 }
 
 /// \brief The step along x: the step along y of the tensor with its axes exchanged.

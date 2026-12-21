@@ -813,6 +813,59 @@ null spaces. Provider-specific temporary storage and asynchronous execution are
 implementation choices for the later SVD design; neither may erase this
 metadata.
 
+### Self-adjoint block eigendecomposition
+
+Include `<uni20/symmetry/block_tensor_eigh.hpp>` for a host map `A : X → X`.
+The ordered domain and codomain must have the same space types and equal
+values, including labels and duality. The upper triangle defines the
+self-adjoint matrix by default. Set `triangle` to `linalg::MatrixTriangle::Lower`
+to use the other triangle. As with dense `eigh`, the caller supplies a
+self-adjoint map. The solver reads one triangle without comparing the two.
+
+The shared sector-matrix code enumerates the codomain once and uses the
+same fragments, offsets and within-fragment order for both axes. This
+makes grouping a change of basis by similarity. Sparse holes are zero,
+so even a completely missing sector contributes its full zero eigenspace.
+Each sector retains its `stored_source_keys` to distinguish absent blocks
+from stored zeros.
+
+```cpp
+auto exact = block_eigh(A);
+auto all = select_eigh_states(exact.spectrum());
+auto factors = materialize_eigh(exact, all, {.bond_label = "k"});
+
+// At most D candidates per charge suffice for the global leading D.
+auto candidates = block_eigh(A, {.leading = D});
+auto kept = select_eigh_states(candidates.spectrum(), D);
+auto cut = materialize_eigh(candidates, kept);
+```
+
+`spectrum()` ranks states by decreasing algebraic eigenvalue. Use
+`BlockEighOrder::Modulus` in the `order` option to rank by decreasing
+absolute value, with the positive value first in a ± pair. Equal values
+are ordered by charge code and then local rank. Each state carries its
+signed `eigenvalue` and an `id` with a charge and zero-based rank within
+that charge in the chosen order. To implement prescribed counts, collect
+the IDs with `state.id.index < D_q` in each charge and call
+`make_eigh_selection(exact.spectrum(), ids)`. This includes equal counts
+for conjugate charges. Unknown and duplicate IDs are rejected.
+
+For a positive cap smaller than a sector of size `n`, the default driver
+requests the ascending dense range `[n - leading, n)` when a selected
+provider exists. Modulus ranking, an explicit divide-and-conquer driver
+and scalar families without a selected provider use a complete solve
+before capping the candidate list. A zero cap returns no states.
+Each `Sector` records `used_selected_range`. Its dense arrays retain
+ascending provider order, and `columns` maps each local rank to its
+provider column. Full solves accept the configured host dense `eigh`
+scalar families and preserve the input precision.
+
+Materialization builds a bond `B` from the selected multiplicities.
+`eigenvectors` is an isometry `W : B → X` with the original codomain
+legs followed by the bond. `eigenvalues` is a real packed diagonal
+`Λ : B → B` with the original signs. A full selection gives
+`A = W Λ W†`. The packed diagonal storage currently requires host memory.
+
 ## 10. Decisions made
 
 - Name `BlockTensor`; general order-N with a typed morphism boundary over

@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <uni20/async/debug_scheduler.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
 #include <uni20/symmetry/block_tensor_concepts.hpp>
 #include <uni20/tensor/reshape.hpp>
@@ -15,6 +16,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -182,5 +187,198 @@ auto assemble_sector_blocks(Tensor const& tensor, Rows const& rows, Columns cons
       stored.push_back(key);
     }
   return stored;
+}
+
+template <ImmediateBlockTensorView Tensor, class Rows, class Columns>
+[[nodiscard]] auto assemble_host_sector(Tensor const& tensor, Rows const& codomain, Columns const& domain, Precision p)
+{
+  using scalar_type = block_tensor_value_t<Tensor>;
+  // Missing stored blocks remain zero in the assembled sector.
+  ColumnMajorTensor<scalar_type, 2> matrix(static_cast<uni20::index_type>(codomain.flattened_extent),
+                                           static_cast<uni20::index_type>(domain.flattened_extent), p);
+  auto stored_source_keys =
+      assemble_sector_blocks(tensor, codomain, domain, [&](auto const& block, auto const& rows, auto const& columns) {
+        for (std::size_t column = 0; column < columns.flattened_extent; ++column)
+          for (std::size_t row = 0; row < rows.flattened_extent; ++row)
+          {
+            auto& target = matrix[static_cast<index_type>(rows.sector_offset + row),
+                                  static_cast<index_type>(columns.sector_offset + column)];
+            if constexpr (ColumnMajorSectorBlock<decltype(block)>)
+              target = block[static_cast<index_type>(row), static_cast<index_type>(column)];
+            else
+            {
+              // Borrowed host views may permute the axes within either group.
+              auto const r = column_major_indices(row, rows.extents);
+              auto const c = column_major_indices(column, columns.extents);
+              target = block_element(block, concatenate_indices(r, c));
+            }
+          }
+      });
+  return std::pair{std::move(matrix), std::move(stored_source_keys)};
+}
+
+template <class Function> void execute_sector_batch(SerialBlockExecution, std::size_t size, Function&& function)
+{
+  for (std::size_t index = 0; index < size; ++index)
+    function(index);
+}
+
+template <class Function> void execute_sector_batch(SchedulerBatchBlockExecution, std::size_t size, Function&& function)
+{
+  async::execute_batch(size, std::forward<Function>(function), async::BatchIsolation::isolated);
+}
+
+// Check arbitrary requests against the labelled spectrum, then restore its order.
+template <class State, class Id>
+auto canonical_sector_selection(std::span<State const> spectrum,
+                                std::span<Id const> requested) -> std::pair<std::vector<Id>, std::vector<unsigned char>>
+{
+  std::vector<unsigned char> selected(spectrum.size(), 0);
+  for (Id const& id : requested)
+  {
+    auto const found = std::ranges::find_if(spectrum, [&](auto const& state) { return state.id == id; });
+    if (found == spectrum.end()) throw std::invalid_argument("sector selection contains an unknown state");
+    auto const ordinal = static_cast<std::size_t>(found - spectrum.begin());
+    if (selected[ordinal]) throw std::invalid_argument("sector selection contains a repeated state");
+    selected[ordinal] = 1;
+  }
+
+  std::vector<Id> canonical;
+  canonical.reserve(requested.size());
+  for (std::size_t ordinal = 0; ordinal < spectrum.size(); ++ordinal)
+  {
+    if (selected[ordinal]) canonical.push_back(spectrum[ordinal].id);
+  }
+  return {std::move(canonical), std::move(selected)};
+}
+
+template <class Decomposition>
+using sector_factor_storage_t = PackedSparseBlockStorage<tensor_storage_policy_t<typename Decomposition::matrix_type>>;
+
+struct SectorSelectionPlan
+{
+    BlockSpace bond_space;
+    std::vector<std::vector<std::size_t>> sector_indices;
+    std::vector<std::optional<std::size_t>> bond_coordinates;
+};
+
+template <class Decomposition, class Ids, class Extent>
+auto make_sector_selection_plan(Decomposition const& decomposition, Ids const& state_ids, std::string bond_label,
+                                Extent&& extent) -> SectorSelectionPlan
+{
+  std::vector<std::vector<std::size_t>> sector_indices(decomposition.sectors().size());
+  for (auto const& id : state_ids)
+  {
+    auto const found =
+        std::ranges::find_if(decomposition.sectors(), [&](auto const& sector) { return sector.charge == id.sector; });
+    if (found == decomposition.sectors().end())
+      throw std::invalid_argument("sector materialization contains an unknown charge sector");
+    auto const sector = static_cast<std::size_t>(found - decomposition.sectors().begin());
+    if (id.index >= extent(*found)) throw std::invalid_argument("sector state index is out of range");
+    sector_indices[sector].push_back(id.index);
+  }
+
+  std::vector<BlockSector> bond_sectors;
+  std::vector<std::optional<std::size_t>> bond_coordinates(decomposition.sectors().size());
+  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
+  {
+    auto& indices = sector_indices[sector];
+    std::ranges::sort(indices);
+    if (std::ranges::adjacent_find(indices) != indices.end())
+      throw std::invalid_argument("sector materialization contains a repeated state");
+    if (indices.empty()) continue;
+    bond_coordinates[sector] = bond_sectors.size();
+    bond_sectors.push_back({.q = decomposition.sectors()[sector].charge, .dim = indices.size()});
+  }
+
+  return {.bond_space = BlockSpace(decomposition.symmetry(), bond_sectors, std::move(bond_label)),
+          .sector_indices = std::move(sector_indices),
+          .bond_coordinates = std::move(bond_coordinates)};
+}
+
+// Split the selected columns back into codomain fragments, keeping the bond last.
+template <class Decomposition, class Write>
+auto make_sector_columns(Decomposition const& decomposition, SectorSelectionPlan const& plan, Write write)
+{
+  using scalar_type = typename Decomposition::scalar_type;
+  using output_type = BlockTensor<scalar_type, typename Decomposition::codomain_type, Domain<BlockSpace>,
+                                  sector_factor_storage_t<Decomposition>, typename Decomposition::category_type>;
+  using key_type = typename output_type::key_type;
+  std::vector<key_type> keys;
+  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
+  {
+    if (!plan.bond_coordinates[sector]) continue;
+    for (auto const& fragment : decomposition.sectors()[sector].codomain_fragments)
+    {
+      auto const coordinates =
+          concatenate_coordinates(fragment.coordinates, std::array{*plan.bond_coordinates[sector]});
+      keys.emplace_back(coordinates);
+    }
+  }
+
+  auto result = [&] {
+    if constexpr (requires {
+                    output_type(uninitialized, decomposition.symmetry(), decomposition.codomain(),
+                                Domain{plan.bond_space}, keys, decomposition.allocation_context());
+                  })
+      return output_type(uninitialized, decomposition.symmetry(), decomposition.codomain(), Domain{plan.bond_space},
+                         std::move(keys), decomposition.allocation_context());
+    else
+      return output_type(uninitialized, decomposition.symmetry(), decomposition.codomain(), Domain{plan.bond_space},
+                         std::move(keys), decomposition.working_precision());
+  }();
+  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
+  {
+    if (!plan.bond_coordinates[sector]) continue;
+    auto const& source = decomposition.sectors()[sector];
+    for (auto const& fragment : source.codomain_fragments)
+    {
+      auto const coordinates =
+          concatenate_coordinates(fragment.coordinates, std::array{*plan.bond_coordinates[sector]});
+      auto block = result.block(key_type{coordinates});
+      auto output = sector_matrix_view(block, fragment.flattened_extent, plan.sector_indices[sector].size());
+      write(output, source, fragment, plan.sector_indices[sector]);
+    }
+  }
+  return result;
+}
+
+template <class Output, class Fragment, class Entry>
+void write_host_sector_columns(Output& output, Fragment const& fragment, std::span<std::size_t const> indices,
+                               Entry entry)
+{
+  for (std::size_t column = 0; column < indices.size(); ++column)
+    for (std::size_t row = 0; row < fragment.flattened_extent; ++row)
+      output[row, column] = entry(static_cast<index_type>(fragment.sector_offset + row), indices[column]);
+}
+
+template <class Decomposition, class Value>
+auto make_sector_diagonal(Decomposition const& decomposition, SectorSelectionPlan const& plan, Value value)
+{
+  using real_type = typename Decomposition::real_type;
+  using output_type = BlockTensor<real_type, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>,
+                                  typename Decomposition::category_type>;
+  using key_type = typename output_type::key_type;
+  std::vector<key_type> keys;
+  keys.reserve(plan.bond_space.size());
+  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
+  {
+    if (!plan.bond_coordinates[sector]) continue;
+    keys.emplace_back(std::array<std::size_t, 2>{*plan.bond_coordinates[sector], *plan.bond_coordinates[sector]});
+  }
+
+  output_type result(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, Domain{plan.bond_space},
+                     std::move(keys), decomposition.working_precision());
+  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
+  {
+    if (!plan.bond_coordinates[sector]) continue;
+    key_type const key{std::array<std::size_t, 2>{*plan.bond_coordinates[sector], *plan.bond_coordinates[sector]}};
+    auto values = result.diagonal_values(key);
+    for (std::size_t index = 0; index < plan.sector_indices[sector].size(); ++index)
+    {
+      values[index] = value(decomposition.sectors()[sector], plan.sector_indices[sector][index]);
+    }
+  }
+  return result;
 }
 } // namespace uni20::detail

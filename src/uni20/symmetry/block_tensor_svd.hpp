@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include <uni20/async/debug_scheduler.hpp>
 #include <uni20/common/performance_measurements.hpp>
 #include <uni20/core/math.hpp>
 #include <uni20/core/scalar_concepts.hpp>
@@ -190,32 +189,6 @@ template <uni20::Real Real> class SvdNonnegativeSum {
     Real correction_{};
 };
 
-inline auto same_svd_state_id(BlockSvdStateId const& lhs, BlockSvdStateId const& rhs) -> bool { return lhs == rhs; }
-
-template <uni20::Real Real>
-auto canonical_svd_selection(std::span<BlockSvdState<Real> const> spectrum, std::span<BlockSvdStateId const> requested)
-    -> std::pair<std::vector<BlockSvdStateId>, std::vector<unsigned char>>
-{
-  std::vector<unsigned char> selected(spectrum.size(), 0);
-  for (BlockSvdStateId const& id : requested)
-  {
-    auto const found =
-        std::ranges::find_if(spectrum, [&](auto const& state) { return same_svd_state_id(state.id, id); });
-    if (found == spectrum.end()) throw std::invalid_argument("block-SVD selection contains an unknown state");
-    auto const ordinal = static_cast<std::size_t>(found - spectrum.begin());
-    if (selected[ordinal]) throw std::invalid_argument("block-SVD selection contains a repeated state");
-    selected[ordinal] = 1;
-  }
-
-  std::vector<BlockSvdStateId> canonical;
-  canonical.reserve(requested.size());
-  for (std::size_t ordinal = 0; ordinal < spectrum.size(); ++ordinal)
-  {
-    if (selected[ordinal]) canonical.push_back(spectrum[ordinal].id);
-  }
-  return {std::move(canonical), std::move(selected)};
-}
-
 template <uni20::Real Real>
 auto summarize_svd_selection(std::span<BlockSvdState<Real> const> spectrum,
                              std::span<unsigned char const> selected) -> linalg::SvdTruncationInfo<Real>
@@ -262,18 +235,6 @@ template <class Selection>
 concept BlockSvdStateSelection = requires(Selection const& selection) {
   { selection.state_ids() } -> std::same_as<std::span<BlockSvdStateId const>>;
 };
-
-template <class Function> void execute_svd_sector_batch(SerialBlockExecution, std::size_t size, Function&& function)
-{
-  for (std::size_t index = 0; index < size; ++index)
-    function(index);
-}
-
-template <class Function>
-void execute_svd_sector_batch(SchedulerBatchBlockExecution, std::size_t size, Function&& function)
-{
-  async::execute_batch(size, std::forward<Function>(function), async::BatchIsolation::isolated);
-}
 
 template <class LeftTensor, class SingularValueTensor, class RightAdjointTensor> struct BlockSvdFactorizationResult
 {
@@ -556,28 +517,7 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
   auto factorize_sector = [&](std::size_t sector) {
     auto& domain = sector_inputs[sector].domain;
     auto& codomain = sector_inputs[sector].codomain;
-    // Missing stored blocks remain zero in the assembled sector.
-    ColumnMajorTensor<scalar_type, 2> matrix(static_cast<uni20::index_type>(codomain.flattened_extent),
-                                             static_cast<uni20::index_type>(domain.flattened_extent), p);
-    auto stored_source_keys = detail::assemble_sector_blocks(
-        tensor, codomain, domain, [&](auto const& block, auto const& rows, auto const& columns) {
-          for (std::size_t column = 0; column < columns.flattened_extent; ++column)
-            for (std::size_t row = 0; row < rows.flattened_extent; ++row)
-            {
-              auto& target = matrix[static_cast<index_type>(rows.sector_offset + row),
-                                    static_cast<index_type>(columns.sector_offset + column)];
-              if constexpr (detail::ColumnMajorSectorBlock<decltype(block)>)
-                target = block[static_cast<index_type>(row), static_cast<index_type>(column)];
-              else
-              {
-                // Borrowed host views may permute the axes within either group.
-                auto const r = detail::column_major_indices(row, rows.extents);
-                auto const c = detail::column_major_indices(column, columns.extents);
-                target = detail::block_element(block, detail::concatenate_indices(r, c));
-              }
-            }
-        });
-
+    auto [matrix, stored_source_keys] = detail::assemble_host_sector(tensor, codomain, domain, p);
     auto exact = detail::retain_host_svd_result(std::invoke(factorizer, std::as_const(matrix), options));
     sector_results[sector].emplace(
         sector_type{.charge = domain.charge,
@@ -602,9 +542,7 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
 
   performance::measure_batch(
       measurements, batch_event, sector_order.size(),
-      [&](auto& function) {
-        detail::execute_svd_sector_batch(block_execution_policy{}, sector_order.size(), function);
-      },
+      [&](auto& function) { detail::execute_sector_batch(block_execution_policy{}, sector_order.size(), function); },
       [&](std::size_t task) { factorize_sector(sector_order[task]); });
 
   std::vector<sector_type> sectors;
@@ -928,9 +866,7 @@ template <BlockTensorView Tensor, class Measurements, class Event>
                            [&](std::size_t lhs, std::size_t rhs) { return estimated_cost(lhs) > estimated_cost(rhs); });
   performance::measure_batch(
       measurements, batch_event, sector_order.size(),
-      [&](auto& function) {
-        detail::execute_svd_sector_batch(block_execution_policy{}, sector_order.size(), function);
-      },
+      [&](auto& function) { detail::execute_sector_batch(block_execution_policy{}, sector_order.size(), function); },
       [&](std::size_t task) { factorize_sector(sector_order[task]); });
 
   std::vector<sector_type> sectors;
@@ -956,7 +892,7 @@ template <uni20::Real Real>
 [[nodiscard]] auto make_svd_selection(std::span<BlockSvdState<Real> const> spectrum,
                                       std::span<BlockSvdStateId const> requested) -> BlockSvdSelection<Real>
 {
-  auto [canonical, selected] = detail::canonical_svd_selection(spectrum, requested);
+  auto [canonical, selected] = detail::canonical_sector_selection(spectrum, requested);
   auto statistics = detail::summarize_svd_selection(spectrum, std::span<unsigned char const>{selected});
   return BlockSvdSelection<Real>{std::move(canonical), std::move(statistics)};
 }
@@ -984,7 +920,7 @@ template <uni20::Real Real>
 [[nodiscard]] auto complement_svd_selection(std::span<BlockSvdState<Real> const> spectrum,
                                             BlockSvdSelection<Real> const& selection) -> BlockSvdSelection<Real>
 {
-  auto [canonical, selected] = detail::canonical_svd_selection(spectrum, selection.state_ids());
+  auto [canonical, selected] = detail::canonical_sector_selection(spectrum, selection.state_ids());
   static_cast<void>(canonical);
   std::vector<BlockSvdStateId> complement;
   complement.reserve(spectrum.size() - selection.state_ids().size());
@@ -999,162 +935,66 @@ namespace detail
 {
 
 template <class Decomposition>
-using block_svd_factor_storage_t = tensor_storage_policy_t<typename Decomposition::matrix_type>;
-
-template <class Decomposition>
-using block_svd_materialized_storage_t = PackedSparseBlockStorage<block_svd_factor_storage_t<Decomposition>>;
-
-template <class Decomposition> using block_svd_materialized_diagonal_storage_t = PackedDiagonalBlockStorage<>;
-
-template <class Decomposition>
 concept BosonicAbelianSvd = std::same_as<typename Decomposition::category_type, symmetry::BosonicAbelian> &&
                             requires(Decomposition const& decomposition) {
-                              decomposition.sectors();
+                              decomposition.sectors().front().singular_values;
                               decomposition.spectrum();
                             };
 
-template <class Decomposition> struct BlockSvdSelectionPlan
-{
-    BlockSpace bond_space;
-    std::vector<std::vector<std::size_t>> sector_indices;
-    std::vector<std::optional<std::size_t>> bond_coordinates;
-};
-
-template <class Decomposition, class Extent>
-auto make_block_svd_selection_plan(Decomposition const& decomposition, std::span<BlockSvdStateId const> state_ids,
-                                   std::string bond_label, Extent&& extent) -> BlockSvdSelectionPlan<Decomposition>
-{
-  std::vector<std::vector<std::size_t>> sector_indices(decomposition.sectors().size());
-  for (BlockSvdStateId const& id : state_ids)
-  {
-    auto const found =
-        std::ranges::find_if(decomposition.sectors(), [&](auto const& sector) { return sector.charge == id.sector; });
-    if (found == decomposition.sectors().end())
-      throw std::invalid_argument("block-SVD materialization contains an unknown charge sector");
-    auto const sector = static_cast<std::size_t>(found - decomposition.sectors().begin());
-    if (id.index >= extent(*found)) throw std::invalid_argument("block-SVD state index is out of range");
-    sector_indices[sector].push_back(id.index);
-  }
-
-  std::vector<BlockSector> bond_sectors;
-  std::vector<std::optional<std::size_t>> bond_coordinates(decomposition.sectors().size());
-  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
-  {
-    auto& indices = sector_indices[sector];
-    std::ranges::sort(indices);
-    if (std::ranges::adjacent_find(indices) != indices.end())
-      throw std::invalid_argument("block-SVD materialization contains a repeated state");
-    if (indices.empty()) continue;
-    bond_coordinates[sector] = bond_sectors.size();
-    bond_sectors.push_back({.q = decomposition.sectors()[sector].charge, .dim = indices.size()});
-  }
-
-  return {.bond_space = BlockSpace(decomposition.symmetry(), bond_sectors, std::move(bond_label)),
-          .sector_indices = std::move(sector_indices),
-          .bond_coordinates = std::move(bond_coordinates)};
-}
-
 template <class Decomposition>
-auto make_left_singular_vectors(Decomposition const& decomposition, BlockSvdSelectionPlan<Decomposition> const& plan,
+auto make_left_singular_vectors(Decomposition const& decomposition, SectorSelectionPlan const& plan,
                                 bool absorb_singular_values = false)
 {
-  using scalar_type = typename Decomposition::scalar_type;
-  using output_type =
-      BlockTensor<scalar_type, typename Decomposition::codomain_type, Domain<BlockSpace>,
-                  block_svd_materialized_storage_t<Decomposition>, typename Decomposition::category_type>;
-  using key_type = typename output_type::key_type;
-  std::vector<key_type> keys;
-  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
-  {
-    if (!plan.bond_coordinates[sector]) continue;
-    for (auto const& fragment : decomposition.sectors()[sector].codomain_fragments)
-    {
-      auto const coordinates =
-          concatenate_coordinates(fragment.coordinates, std::array{*plan.bond_coordinates[sector]});
-      keys.emplace_back(coordinates);
-    }
-  }
-
-  auto result = [&] {
-    if constexpr (requires {
-                    output_type(uninitialized, decomposition.symmetry(), decomposition.codomain(),
-                                Domain{plan.bond_space}, keys, decomposition.allocation_context());
-                  })
-      return output_type(uninitialized, decomposition.symmetry(), decomposition.codomain(), Domain{plan.bond_space},
-                         std::move(keys), decomposition.allocation_context());
-    else
-      return output_type(uninitialized, decomposition.symmetry(), decomposition.codomain(), Domain{plan.bond_space},
-                         std::move(keys), decomposition.working_precision());
-  }();
-  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
-  {
-    if (!plan.bond_coordinates[sector]) continue;
-    auto const& source = decomposition.sectors()[sector];
-    for (auto const& fragment : source.codomain_fragments)
-    {
-      auto const coordinates =
-          concatenate_coordinates(fragment.coordinates, std::array{*plan.bond_coordinates[sector]});
-      auto block = result.block(key_type{coordinates});
-      auto output = sector_matrix_view(block, fragment.flattened_extent, plan.sector_indices[sector].size());
-      if constexpr (ImmediateTensorView<typename Decomposition::matrix_type>)
-      {
-        for (std::size_t selected_index = 0; selected_index < plan.sector_indices[sector].size(); ++selected_index)
+  return make_sector_columns(
+      decomposition, plan,
+      [&](auto& output, auto const& source, auto const& fragment, std::span<std::size_t const> indices) {
+        if constexpr (ImmediateTensorView<typename Decomposition::matrix_type>)
         {
-          for (std::size_t row = 0; row < fragment.flattened_extent; ++row)
-          {
-            auto value =
-                source
-                    .left_singular_vectors[static_cast<uni20::index_type>(fragment.sector_offset + row),
-                                           static_cast<uni20::index_type>(plan.sector_indices[sector][selected_index])];
-            if (absorb_singular_values)
-              value *= source.host_singular_values[plan.sector_indices[sector][selected_index]];
-            output[row, selected_index] = value;
-          }
+          write_host_sector_columns(output, fragment, indices, [&](index_type row, std::size_t column) {
+            auto value = source.left_singular_vectors[row, static_cast<index_type>(column)];
+            if (absorb_singular_values) value *= source.host_singular_values[column];
+            return value;
+          });
         }
-      }
 #if UNI20_BACKEND_CUSOLVER
-      else
-      {
-        auto block_spec = mdspec_of(output);
-        auto source_spec = mdspec_of(source.left_singular_vectors);
-        for (std::size_t selected_index = 0; selected_index < plan.sector_indices[sector].size(); ++selected_index)
+        else
         {
-          auto output_values = make_cuda_strided_view<1>(
-              output, {fragment.flattened_extent}, {static_cast<std::size_t>(block_spec.stride(0))},
-              selected_index * static_cast<std::size_t>(block_spec.stride(1)));
-          auto input_values = make_const_cuda_strided_view<1>(
-              source.left_singular_vectors, {fragment.flattened_extent},
-              {static_cast<std::size_t>(source_spec.stride(0))},
-              fragment.sector_offset * static_cast<std::size_t>(source_spec.stride(0)) +
-                  plan.sector_indices[sector][selected_index] * static_cast<std::size_t>(source_spec.stride(1)));
-          if (absorb_singular_values)
+          using scalar_type = typename Decomposition::scalar_type;
+          auto block_spec = mdspec_of(output);
+          auto source_spec = mdspec_of(source.left_singular_vectors);
+          for (std::size_t selected_index = 0; selected_index < indices.size(); ++selected_index)
           {
-            uni20::assign_transform(
-                output_values,
-                linalg::scale<scalar_type>{source.host_singular_values[plan.sector_indices[sector][selected_index]]},
-                input_values);
-          }
-          else
-          {
-            uni20::copy(output_values, input_values);
+            auto output_values = make_cuda_strided_view<1>(
+                output, {fragment.flattened_extent}, {static_cast<std::size_t>(block_spec.stride(0))},
+                selected_index * static_cast<std::size_t>(block_spec.stride(1)));
+            auto input_values = make_const_cuda_strided_view<1>(
+                source.left_singular_vectors, {fragment.flattened_extent},
+                {static_cast<std::size_t>(source_spec.stride(0))},
+                fragment.sector_offset * static_cast<std::size_t>(source_spec.stride(0)) +
+                    indices[selected_index] * static_cast<std::size_t>(source_spec.stride(1)));
+            if (absorb_singular_values)
+            {
+              uni20::assign_transform(output_values,
+                                      linalg::scale<scalar_type>{source.host_singular_values[indices[selected_index]]},
+                                      input_values);
+            }
+            else
+            {
+              uni20::copy(output_values, input_values);
+            }
           }
         }
-      }
 #endif
-    }
-  }
-  return result;
+      });
 }
 
 template <class Decomposition>
-auto make_right_singular_vectors_adjoint(Decomposition const& decomposition,
-                                         BlockSvdSelectionPlan<Decomposition> const& plan,
+auto make_right_singular_vectors_adjoint(Decomposition const& decomposition, SectorSelectionPlan const& plan,
                                          bool absorb_singular_values = false)
 {
   using scalar_type = typename Decomposition::scalar_type;
-  using output_type =
-      BlockTensor<scalar_type, Codomain<BlockSpace>, typename Decomposition::domain_type,
-                  block_svd_materialized_storage_t<Decomposition>, typename Decomposition::category_type>;
+  using output_type = BlockTensor<scalar_type, Codomain<BlockSpace>, typename Decomposition::domain_type,
+                                  sector_factor_storage_t<Decomposition>, typename Decomposition::category_type>;
   using key_type = typename output_type::key_type;
 
   std::vector<key_type> keys;
@@ -1241,49 +1081,20 @@ auto make_right_singular_vectors_adjoint(Decomposition const& decomposition,
 }
 
 template <class Decomposition>
-auto make_block_singular_values(Decomposition const& decomposition, BlockSvdSelectionPlan<Decomposition> const& plan)
-{
-  using real_type = typename Decomposition::real_type;
-  using output_type =
-      BlockTensor<real_type, Codomain<BlockSpace>, Domain<BlockSpace>,
-                  block_svd_materialized_diagonal_storage_t<Decomposition>, typename Decomposition::category_type>;
-  using key_type = typename output_type::key_type;
-  std::vector<key_type> keys;
-  keys.reserve(plan.bond_space.size());
-  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
-  {
-    if (!plan.bond_coordinates[sector]) continue;
-    keys.emplace_back(std::array<std::size_t, 2>{*plan.bond_coordinates[sector], *plan.bond_coordinates[sector]});
-  }
-
-  output_type result(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, Domain{plan.bond_space},
-                     std::move(keys), decomposition.working_precision());
-  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
-  {
-    if (!plan.bond_coordinates[sector]) continue;
-    key_type const key{std::array<std::size_t, 2>{*plan.bond_coordinates[sector], *plan.bond_coordinates[sector]}};
-    auto values = result.diagonal_values(key);
-    for (std::size_t index = 0; index < plan.sector_indices[sector].size(); ++index)
-    {
-      values[index] = decomposition.sectors()[sector].host_singular_values[plan.sector_indices[sector][index]];
-    }
-  }
-  return result;
-}
-
-template <class Decomposition>
 [[nodiscard]] auto
 materialize_svd_with_absorption(Decomposition const& decomposition,
                                 BlockSvdSelection<typename Decomposition::real_type> const& selection,
                                 BlockSvdMaterializationOptions options, bool absorb_left, bool absorb_right)
 {
-  auto [state_ids, selected] = canonical_svd_selection(decomposition.spectrum(), selection.state_ids());
+  auto [state_ids, selected] = canonical_sector_selection(decomposition.spectrum(), selection.state_ids());
   auto truncation = summarize_svd_selection(decomposition.spectrum(), std::span<unsigned char const>{selected});
-  auto plan = make_block_svd_selection_plan(
-      decomposition, state_ids, std::move(options.bond_label),
-      [](auto const& sector) { return static_cast<std::size_t>(sector.singular_values.extent(0)); });
+  auto plan =
+      make_sector_selection_plan(decomposition, state_ids, std::move(options.bond_label), [](auto const& sector) {
+        return static_cast<std::size_t>(sector.singular_values.extent(0));
+      });
   auto left = make_left_singular_vectors(decomposition, plan, absorb_left);
-  auto values = make_block_singular_values(decomposition, plan);
+  auto values = make_sector_diagonal(
+      decomposition, plan, [](auto const& sector, std::size_t index) { return sector.host_singular_values[index]; });
   auto right = make_right_singular_vectors_adjoint(decomposition, plan, absorb_right);
   return BlockSvdMaterialization<decltype(left), decltype(values), decltype(right),
                                  linalg::SvdTruncationInfo<typename Decomposition::real_type>>{
@@ -1313,7 +1124,7 @@ template <detail::BosonicAbelianSvd Decomposition, detail::BlockSvdStateSelectio
 [[nodiscard]] auto materialize_left_singular_vectors(Decomposition const& decomposition, Selection const& selection,
                                                      BlockSvdMaterializationOptions options = {})
 {
-  auto plan = detail::make_block_svd_selection_plan(
+  auto plan = detail::make_sector_selection_plan(
       decomposition, selection.state_ids(), std::move(options.bond_label),
       [](auto const& sector) { return static_cast<std::size_t>(sector.left_singular_vectors.extent(1)); });
   return detail::make_left_singular_vectors(decomposition, plan);
@@ -1325,7 +1136,7 @@ template <detail::BosonicAbelianSvd Decomposition, detail::BlockSvdStateSelectio
                                                               Selection const& selection,
                                                               BlockSvdMaterializationOptions options = {})
 {
-  auto plan = detail::make_block_svd_selection_plan(
+  auto plan = detail::make_sector_selection_plan(
       decomposition, selection.state_ids(), std::move(options.bond_label),
       [](auto const& sector) { return static_cast<std::size_t>(sector.right_singular_vectors_adjoint.extent(0)); });
   return detail::make_right_singular_vectors_adjoint(decomposition, plan);

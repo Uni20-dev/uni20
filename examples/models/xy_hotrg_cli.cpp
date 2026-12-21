@@ -41,6 +41,9 @@ int main(int argc, char** argv)
   flow->add_option("--rounds", o.rounds, "Number of y/x blocking rounds")
       ->check(CLI::NonNegativeNumber)
       ->capture_default_str();
+  flow->add_option("--gram-cut", o.gram_cut, "Gram factorization (eigh and selected-eigh require CPU execution)")
+      ->check(CLI::IsMember({"svd", "eigh", "selected-eigh"}))
+      ->capture_default_str();
   flow->add_option("--rule", o.rule, "Select states in conjugate pairs or globally")
       ->check(CLI::IsMember({"pairs", "global"}))
       ->capture_default_str();
@@ -93,6 +96,7 @@ int main(int argc, char** argv)
   {
     if (o.execution == "cuda")
     {
+      if (o.gram_cut != "svd") throw std::invalid_argument("CUDA execution requires --gram-cut=svd");
       if (o.check) throw std::invalid_argument("--check runs the independent CPU reference checks");
       if (o.precision != "fp32" && o.precision != "fp64")
         throw std::invalid_argument("CUDA execution supports fp32 and fp64");
@@ -158,6 +162,7 @@ int main(int argc, char** argv)
       metadata.add("model", "window", o.window);
       metadata.add("model", "bond", o.bond);
       metadata.add("model", "rule", o.rule);
+      metadata.add("model", "gram_cut", o.gram_cut);
       metadata.add("model", "precision", o.precision);
       metadata.add("model", "execution", o.execution);
       if (o.execution == "cuda") metadata.add("model", "cuda_device", o.cuda_device.value_or(0));
