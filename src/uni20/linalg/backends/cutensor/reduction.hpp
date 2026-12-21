@@ -124,7 +124,7 @@ KernelAttempt prepare(SumSubmission<S>& job, sum_reduction_op<N, K> const& op, O
   return job.plan.plan ? KernelAttempt::success : KernelAttempt::unsupported_instance;
 }
 
-template <class S> void submit(SumSubmission<S> const& job, cuda::Stream const& stream)
+template <class S> void submit(SumSubmission<S>& job, cuda::Stream const& stream)
 {
   if (job.singleton_copy)
   {
@@ -158,9 +158,8 @@ template <class S> void submit(SumSubmission<S> const& job, cuda::Stream const& 
     scratch.emplace(workspace->write_synchronized_with(stream));
   }
   make_real_t<S> const one{1}, zero{};
-  cutensor::reduce(job.plan, stream, &one, src + job.input.element_offset(), &zero, dest,
-                   scratch ? scratch->data() : nullptr);
-  cuda::AccessCompletion completion(stream);
+  auto completion = cutensor::reduce(std::move(job.plan), stream, &one, src + job.input.element_offset(), &zero, dest,
+                                     scratch ? scratch->data() : nullptr);
   completion.release(out);
   if (read) completion.release(*read);
   if (scratch) completion.release(*scratch);

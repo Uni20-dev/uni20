@@ -6,6 +6,9 @@
 
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
 #include "dispatch_diagnostics.hpp"
+#if UNI20_BACKEND_CUTENSOR
+#include <uni20/backend/cutensor/operations.hpp>
+#endif
 #include <uni20/common/display.hpp>
 #include <uni20/common/json.hpp>
 #include <uni20/common/output_session.hpp>
@@ -405,6 +408,19 @@ void write_report(collector& state)
     for (auto const& [task_id, role, node_id] : state.task_values)
       values.append(task_id, role == TaskRegistryGraphRole::Reader ? "read" : "write", node_id);
     values.finish();
+  }
+#endif
+#if UNI20_BACKEND_CUTENSOR
+  auto const plans = cutensor::plan_cache_statistics();
+  if (plans.hits || plans.misses)
+  {
+    auto table = make_data_table("cuTENSOR plan cache",
+                                 presentation::data_table_options{.retain = presentation::retention::none},
+                                 data_column<std::uint64_t>("hits"), data_column<std::uint64_t>("misses"),
+                                 data_column<std::uint64_t>("creations"), data_column<std::uint64_t>("evictions"));
+    state.output.attach(table, "cutensor_plan_cache");
+    table.append(plans.hits, plans.misses, plans.creations, plans.evictions);
+    table.finish();
   }
 #endif
   state.output.finish();

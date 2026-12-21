@@ -793,6 +793,15 @@ and reports the failure on stderr.
 | Unset, `terminal:path`, or `named-json:path` | A grouped report at normal process exit, on stderr by default. Abnormal termination can lose the report. |
 | `jsonl:path` | An append-only JSON Lines log. The profiler creates the file at startup and flushes one record after each dispatch walk. A reader can inspect the file while the application runs. |
 
+When cuTENSOR receives a plan request, grouped reports also include a
+`cutensor_plan_cache` table with process totals across all device handles.
+`hits` counts reuse of an idle instance. `misses` includes busy matches,
+disabled caching and requests the provider declines. `creations` counts
+successful native plan creations, including calls served by NVIDIA's own
+cache. `evictions` counts instances removed from Uni20's LRU. The JSON Lines
+log continues to record individual dispatch walks. See
+[cuTENSOR plan ownership](../backends/cuda/cutensor.md#plan-ownership-and-concurrency).
+
 For a long run or a suspected hang, use `counts` to log each dispatch's
 `path`, `operation` and `backend`, or `caller` to include its compact caller.
 In `stack` mode each event includes its caller and a file-local `stack_id`.

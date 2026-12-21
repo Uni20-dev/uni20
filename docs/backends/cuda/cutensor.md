@@ -98,31 +98,67 @@ for the backend guarantees and how to select the reference kernel.
 
 ## Plan ownership and concurrency
 
-Each `cuda::DeviceResources` lazily creates one cuTENSOR handle with its
-native LRU plan cache (default capacity 64). All submitting threads using the
-same device resources share this handle. Uni20 synchronizes handle creation.
-cuTENSOR provides thread-safe cache lookup and insertion. Each call owns its
-descriptors, plan reference and any device workspace. Runtime shutdown drains
-the streams before destroying the handle and its cache.
+Each `cuda::DeviceResources` creates one cuTENSOR handle on first use. All
+submitting threads using those resources share the handle and a Uni20 LRU
+cache of prepared plans. Set `UNI20_CUTENSOR_PLAN_CACHE_SIZE` before first
+use to a nonnegative decimal number of plan instances per handle. The default
+is 32,768. Zero disables Uni20 reuse. NVIDIA's
+[native plan cache](https://docs.nvidia.com/cuda/cutensor/latest/plan_cache.html)
+keeps its default capacity of 64 in either case.
 
-Uni20 uses the provider's default exact descriptor matching. The descriptors
-include scalar and compute types, extents, element strides, mode labels,
-operators and guaranteed pointer alignment. Alignment accounts for both
-logical buffer partitions and descriptor offsets. Plan preferences and workspace
-limits are supplied to the provider. A repeated layout can therefore reuse a
-cached plan with different pointers and coefficients. The provider decides which
-plans it retains. JIT is disabled.
-[NVIDIA plan cache guide](https://docs.nvidia.com/cuda/cutensor/latest/plan_cache.html)
+Entries are allocated on demand. The default fits the largest measured XY
+ring working set (17,763 layouts at bond 48) with space for overlapping
+submissions. Host memory cost depends on the provider and layout. In a
+sweep of two-dimensional FP64 contractions, each retained plan added about
+98 KiB of resident memory with cuTENSOR 2.8 and 8 KiB with 2.2.0. At the
+default limit that is about 3.1 GiB or 259 MiB per full handle, respectively.
+For a process with many devices or a tight host memory budget, choose a
+smaller limit and check the hit and eviction counts in the
+[grouped dispatch profile](../../architecture/kernel_dispatch.md#profiling-dispatches).
 
-Uni20 does not request incremental autotuning. A cache hit alone is no
-evidence of timing-dependent selection, and plan reuse gives no general
-bitwise guarantee across runs. For supported contractions with a fixed inner
-loop, select `linalg::CudaReferenceBackend{}`. For a total sum returning a host
-scalar, use `sum_host`. [CUDA provider reproducibility](../../architecture/reproducibility.md)
+Uni20 matches the operation (contraction, reduction, scaled permutation or
+weighted sum), scalar and compute types, operators, algorithm, JIT mode and
+workspace policy. For each tensor in order it also matches the rank, extents,
+element strides, mode labels and guaranteed alignment. Alignment accounts for
+both logical buffer partitions and descriptor offsets. Pointers and scalar
+coefficients can change between calls.
 
-Synchronous contraction and reduction lease a device stream. Async calls prepare the
-same plan, then suspend until a stream is available. Input reads, output writes
-and workspace lifetime are ordered by the CUDA buffer completion ledger.
+A hit supplies the native plan and required workspace size. A miss creates the
+descriptors and preference, estimates workspace and asks cuTENSOR for a plan.
+The provider selects the kernel and may reuse its own planning work. Uni20
+retains only successful plans. Each submission acquires its own workspace.
+
+NVIDIA documents thread-safe access to its native cache. The
+[execution API](https://docs.nvidia.com/cuda/cutensor/latest/api/cutensor.html#cutensorcontract)
+gives no explicit guarantee for overlapping executions of one plan instance.
+Uni20 gives one submission exclusive use across preparation, stream
+acquisition and execution. An async task can suspend while waiting for a
+stream. If all matching plans are busy, another submission can prepare a
+separate instance without waiting.
+The cache lock protects lookup and insertion. Planning and execution take
+place outside it.
+
+Submission shares the buffer accesses' stream completion with the plan.
+An instance can be borrowed again once that completion is ready. Eviction
+immediately removes the least recently used instance from lookup. A plan
+still held by a submitter or executing on a stream stays alive outside the
+capacity until a subsequent lookup observes it is idle or the resources shut
+down. Shutdown drains the streams, destroys the plans, then destroys the
+handle.
+
+The first time a handle creates a plan again after a recent eviction, Uni20
+warns once per process and names the capacity setting. To distinguish a
+repeated layout from a one-time sweep, each cache tracks two generations
+of evicted keys, each limited to the plan capacity. These keys retain no
+native plans. A request for an additional instance while a matching plan
+is busy does not trigger the warning.
+
+Uni20 disables JIT and does not request incremental autotuning. A cache hit
+alone is no evidence of timing-dependent selection, and plan reuse gives no
+general bitwise guarantee across runs. For supported contractions with a
+fixed inner loop, select `linalg::CudaReferenceBackend{}`. For a total sum
+returning a host scalar, use `sum_host`.
+[CUDA provider reproducibility](../../architecture/reproducibility.md)
 
 ## Selection and measurement
 
