@@ -342,6 +342,15 @@ TYPED_TEST(DenseTrg, InitialTensorIsNormalizedBeforeTheFirstCut)
   expect_within("lnz", record.lnz.back(), expected, 16, R(C::epsilon() * expected));
 }
 
+TYPED_TEST(DenseTrg, BondOneKeepsTheColdIsingDoublet)
+{
+  using C = TypeParam;
+  auto const record = trg::flow(trg::vertex(trg::model::clock, 2, C::real(1000)), 1, 2);
+  EXPECT_EQ(record.bond_y.front(), 2);
+  EXPECT_EQ(record.bond_x.front(), 2);
+  expect_within("lnz", record.lnz.back(), C::real(2000) + math::log(C::real(2)) / 4, 16, C::epsilon() * 2000);
+}
+
 TYPED_TEST(DenseTrg, LowTemperatureUsesBoundedWeights)
 {
   using C = TypeParam;

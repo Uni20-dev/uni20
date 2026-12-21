@@ -27,7 +27,7 @@
 // into its two factors (`linalg::scale_columns`) and the contractions all dispatch on the
 // tensor's storage.  What differs on a device:
 //
-//   * the kept singular values (at most D scalars) are read on the host, for the record and for
+//   * the retained singular values are read on the host, for the record and for
 //     their square roots, which go back as one vector; the two factors never leave the device;
 //   * the largest modulus is the square root of the largest entry of the squared tensor;
 //   * the divide-and-conquer driver is LAPACK's and takes host tensors only;
@@ -129,8 +129,7 @@ inline void require(bool ok, char const* what)
 
 /// \brief The two pieces of a site tensor, with what the cut keeps and discards.
 /// \details `gap` is (smallest kept - largest discarded) / smallest kept: 1 if nothing was
-///          discarded, 0 if the smallest kept value is zero.  Near 0 the cut falls inside a
-///          degenerate cluster and the kept subspace is the solver's choice, not the model's.
+///          discarded, 0 if the smallest kept value is zero. It describes the adjusted cut.
 template <uni20::Real R, class Place = host_place> struct split_result
 {
     typename Place::template tensor<R, 3> upper; ///< The piece holding u: S1[u, l, m] (main), S3[u, r, m] (anti).
@@ -140,7 +139,7 @@ template <uni20::Real R, class Place = host_place> struct split_result
     R gap = R{0};                                ///< The relative gap at the cut.
 };
 
-// One site tensor cut along a diagonal, T = upper . lower, at most D singular values kept:
+// One site tensor cut along a diagonal, T = upper . lower, targeting D singular values:
 //
 //   main cut, the pairs (u, l) | (r, d)                 anti cut, the pairs (u, r) | (l, d)
 //
@@ -159,13 +158,12 @@ template <uni20::Real R, class Place = host_place> struct split_result
 //   T[(u, l) ; (r, d)] = U S V^T,                       T[(u, r) ; (l, d)] = U S V^T,
 //   S1 = U sqrt(S),  S2 = sqrt(S) V^T                   S3 = U sqrt(S),  S4 = sqrt(S) V^T
 //
-// A positive `relative_cutoff` also drops every singular value below that fraction of the root
-// of the sum of their squares (the policy's normalized squared cutoff), which is how an
-// untruncated flow leaves out the null space instead of carrying it.
+// A positive `relative_cutoff` sets the initial threshold as a fraction of the Frobenius
+// norm. An untruncated flow uses this to leave out the numerical null space.
 namespace detail
 {
 
-/// \brief What a cut keeps: at most D singular values, and none below the cutoff.
+/// \brief Target D states and include a whole cluster crossing the cut.
 template <uni20::Real R>
 [[nodiscard]] uni20::linalg::SvdTruncationPolicy<R> cut_policy(std::size_t D, double relative_cutoff,
                                                                uni20::Precision p)
@@ -241,10 +239,10 @@ template <uni20::Real R, class Left, class Right, class Info>
 
 } // namespace detail
 
-/// \brief Cut a site tensor in two along a diagonal, keeping at most D singular values.
+/// \brief Cut a site tensor in two along a diagonal, keeping the boundary cluster at rank D.
 /// \details The tensor may be on the host or, in a CUDA build, on a device; the pieces are in the
-///          same place.  A positive `relative_cutoff` also drops every singular value below that
-///          fraction of the root of the sum of their squares.
+///          same place. A positive `relative_cutoff` sets the initial threshold as a fraction
+///          of the Frobenius norm before resolving ties.
 /// \throws std::invalid_argument for D = 0, a cutoff outside [0, 1), a zero tensor, and the
 ///         dc-svd driver on a device or in a scalar type without it.
 template <class Tensor4>
@@ -430,7 +428,7 @@ template <uni20::Real R> [[nodiscard]] inline R largest_modulus(uni20::CudaTenso
 }
 #endif
 
-/// \brief One TRG step of a uniform lattice with a global top-D cut.
+/// \brief One TRG step of a uniform lattice with a global rank target D.
 /// \details Both cuts of the site tensor, the plaquette, and a division by the largest modulus.
 ///          The result lives on the lattice turned by 45 degrees, its legs read clockwise from
 ///          the north-west.  The tensor may be on the host or, in a CUDA build, on a device; the

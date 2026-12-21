@@ -383,6 +383,8 @@ template <uni20::RealOrComplex Scalar, uni20::BlockTensorStorage MpsStorage> int
   options.energy_tolerance = uni20::parse_real<real_type>(run.energy_tolerance);
   options.bond_options.local_solver.matvec_iterations = run.local_matvecs;
   options.bond_options.truncation.maximum_retained_extent = run.maximum_states;
+  // The steady benchmark requires exactly the target dimension, including at a tie.
+  if (run.steady_sweeps != 0) options.bond_options.truncation.clusters.mode = uni20::linalg::ClusterMode::Split;
   auto execute = [&]<class Measurements>(Measurements& measurements) {
     std::cout << "scalar=" << (uni20::Complex<Scalar> ? "complex" : "real") << '\n';
     std::cout << "precision=" << uni20::scalar_precision_name(run.precision) << '\n';

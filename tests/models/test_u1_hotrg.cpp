@@ -176,9 +176,22 @@ TEST(U1HotrgGramCut, SelectedRangeSeesTiesAndIncludesTheOmittedTailInDiscardedWe
   rule.kind = hotrg::cut_kind::global;
   hotrg::cut_record<double> global;
   (void)hotrg::detail::cut_isometry(theta, rule, global);
-  EXPECT_EQ(global.spectrum.at(0).size(), 2u);
-  EXPECT_EQ(global.bond(), 2u);
-  EXPECT_NEAR(global.discarded, 7.0 / 21, 1e-14);
+  EXPECT_EQ(global.spectrum.at(0).size(), 3u);
+  EXPECT_EQ(global.bond(), 3u);
+  EXPECT_NEAR(global.discarded, 2.0 / 21, 1e-14);
+
+  rule.clusters = linalg::ClusterMode::Drop;
+  hotrg::cut_record<double> drop;
+  (void)hotrg::detail::cut_isometry(theta, rule, drop);
+  EXPECT_EQ(drop.bond(), 1u);
+  EXPECT_NEAR(drop.discarded, 12.0 / 21, 1e-14);
+
+  rule.clusters = linalg::ClusterMode::Split;
+  hotrg::cut_record<double> split;
+  (void)hotrg::detail::cut_isometry(theta, rule, split);
+  EXPECT_EQ(split.spectrum.at(0).size(), 2u);
+  EXPECT_EQ(split.bond(), 2u);
+  EXPECT_NEAR(split.discarded, 7.0 / 21, 1e-14);
 
   rule.sector_counts = {{0, 3}};
   hotrg::cut_record<double> replay;
@@ -233,9 +246,9 @@ TYPED_TEST(U1Hotrg, CutRulesChooseTheStatesTheyDescribe)
   expect_error_at_most(explicit_cut.cut.discarded, 1 - kept / full.cut.trace, 256 * C::epsilon());
   EXPECT_TRUE(hotrg::torus_trace(explicit_cut.tensor) < hotrg::torus_trace(full.tensor));
 
-  // The pairs rule keeps D_q = D_-q and at most D states; the global rule exactly D.
+  // The pairs rule keeps D_q = D_-q and at most D states; the split rule exactly D.
   hotrg::cut_rule const pairs{.kind = hotrg::cut_kind::conjugate_pairs, .total = 9};
-  hotrg::cut_rule const global{.kind = hotrg::cut_kind::global, .total = 9};
+  hotrg::cut_rule const global{.kind = hotrg::cut_kind::global, .total = 9, .clusters = linalg::ClusterMode::Split};
   auto const first = hotrg::step_y(t, pairs);
   auto const second_pairs = hotrg::step_x(first.tensor, pairs);
   EXPECT_LE(second_pairs.cut.bond(), 9u);

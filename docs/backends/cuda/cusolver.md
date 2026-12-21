@@ -267,10 +267,11 @@ and the requested right adjoint comes from its left factor.
 The synchronous result always includes host truncation statistics. Computing
 them transfers the full vector of `min(rows, cols)` singular values, including
 the discarded tail. The host applies the same compensated rank and weight
-calculation used for CPU tensors. With an async input, extent-only policies
-publish the factors independently of that transfer. Absolute, normalized
-squared, and discarded-weight cutoffs need the spectrum to determine the
-factor shapes. The existing solver still checks `devInfo` before releasing
+calculation used for CPU tensors. With an async input, accuracy cutoffs and
+a finite positive rank limit with `Keep` or `Drop` require the host rank
+before publishing the factors. With no accuracy cutoffs, `Split`, an
+unbounded rank or a zero limit allows independent factor publication.
+See [SVD cluster selection](../../tensor/operations.md#svd-truncation-and-degenerate-clusters). The existing solver still checks `devInfo` before releasing
 the decomposition to either task.
 
 The singular-values backend (`singular_values_op`) accepts a destructive matrix

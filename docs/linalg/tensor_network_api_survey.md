@@ -113,6 +113,7 @@ struct SvdTruncationPolicy
     std::optional<Real> normalized_squared_singular_value_cutoff =
         std::nullopt;
     std::optional<Real> maximum_discarded_weight = std::nullopt;
+    ClusterPolicy<Real> clusters = {};
 };
 ```
 
@@ -120,10 +121,11 @@ The absolute cutoff keeps every singular value greater than or equal to the
 cutoff. The normalized cutoff compares each `s_i * s_i` with
 `cutoff * sum_j(s_j * s_j)`. The discarded-weight criterion chooses the
 smallest rank whose normalized discarded squared norm is no greater than the
-requested maximum. Active accuracy criteria each impose a minimum rank; the
-largest such rank wins, then the explicit minimum floor and maximum hard cap
-are applied. A conflicting maximum may therefore prevent an accuracy criterion
-from being satisfied. With no active criterion and no restrictive maximum, the
+requested maximum. Apply the explicit extent bounds to the largest rank
+required by the active accuracy criteria, then apply the
+[cluster policy](../tensor/operations.md#svd-truncation-and-degenerate-clusters).
+Keeping a cluster can exceed the maximum. Dropping it can go below the
+minimum or miss an accuracy criterion. With no active criterion and no restrictive maximum, the
 default policy returns the exact reduced decomposition.
 
 The truncation result reports enough information for a caller that also has
@@ -139,6 +141,7 @@ struct SvdTruncationInfo
     StatisticsReal discarded_weight;
     std::optional<StatisticsReal> smallest_retained_singular_value;
     std::optional<StatisticsReal> largest_discarded_singular_value;
+    std::ptrdiff_t cluster_adjustment = 0;
 };
 ```
 
@@ -152,9 +155,9 @@ value and accumulates normalized squares from smallest to largest with
 same-precision compensation. This prevents avoidable intermediate overflow
 while preserving binary128 policy and result types. `original_squared_norm`
 may still be infinity when the mathematically correct squared norm is not
-representable in that real type. The retained rank identifies minimum- or
-maximum-extent limits, the two boundary values identify per-value cutoffs, and
-the original norm and discarded weight identify the cumulative-error boundary.
+representable in that real type. Subtract the signed `cluster_adjustment`
+from `retained_rank` to recover the tentative rank. The boundary values,
+norm and discarded weight describe the final selection.
 Several constraints may be simultaneously binding; the API does not invent a
 unique winner in that case.
 
@@ -173,8 +176,9 @@ takes the stored matrix and holds its writer through policy validation and
 the exact SVD. A failure there reaches the consumed input and all four outputs.
 On success, the next writer can assign a new matrix while the retained factors
 and statistics are still pending. Later failures are reported by the affected
-outputs. For an extent-only CUDA cut, the device factors can be used even
-while the host statistics are pending.
+outputs. CUDA factors can be used while host statistics are pending when
+there are no accuracy cutoffs and the rank is fixed by `Split`, a zero
+limit or an unbounded extent.
 
 Singular-value normalization or partitioning is a separate output policy and
 must not change the meaning of these pre-truncation statistics. If a future
