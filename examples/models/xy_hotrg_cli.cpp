@@ -34,7 +34,7 @@ int main(int argc, char** argv)
   flow->add_option("--window", o.window, "Fourier window M on each vertex leg")
       ->check(CLI::NonNegativeNumber)
       ->capture_default_str();
-  cli::add_count_option(*flow, "--bond", o.bond, "Largest kept bond dimension")
+  cli::add_count_option(*flow, "--bond", o.bond, "Target bond dimension (a global cut keeps a tied cluster by default)")
       ->check(CLI::PositiveNumber)
       ->capture_default_str();
   flow->add_option("--temperature", o.temperature, "Positive temperature in coupling units")->capture_default_str();
@@ -48,6 +48,9 @@ int main(int argc, char** argv)
                    ->check(CLI::IsMember({"pairs", "global"}))
                    ->capture_default_str();
   flow->add_option("--max-charge", o.max_charge, "Largest retained absolute charge")->check(CLI::NonNegativeNumber);
+  auto* clusters = flow->add_option("--clusters", o.clusters, "Resolve a tied cluster at the global cut")
+                       ->check(CLI::IsMember({"keep", "drop", "split"}))
+                       ->capture_default_str();
   flow->add_option("--counts", o.counts, "Read sector counts, one line per directional move");
   flow->add_option("--write-counts", counts_path, "Write replayable sector counts to a new file");
   cli::add_count_option(*flow, "--levels", o.levels, "Final one-tensor levels per displayed charge")
@@ -109,6 +112,7 @@ int main(int argc, char** argv)
       if (o.rule != "global" || o.gram_cut != "svd" || o.execution != "cpu")
         throw std::invalid_argument("--dense requires --execution=cpu, --rule=global and --gram-cut=svd");
     }
+    if (clusters->count() && o.rule != "global") throw std::invalid_argument("--clusters requires --rule=global");
     if (o.execution == "cuda")
     {
       if (o.block_threads) throw std::invalid_argument("--block-threads requires --execution=cpu");
@@ -178,6 +182,7 @@ int main(int argc, char** argv)
       metadata.add("model", "window", o.window);
       metadata.add("model", "bond", o.bond);
       metadata.add("model", "rule", o.rule);
+      if (o.rule == "global") metadata.add("model", "clusters", o.clusters);
       metadata.add("model", "gram_cut", o.gram_cut);
       metadata.add("model", "precision", o.precision);
       metadata.add("model", "execution", o.execution);

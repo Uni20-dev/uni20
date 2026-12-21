@@ -46,7 +46,7 @@ template <class C> void compare_sectors()
   typename C::real_type const tolerance = C::real(128) * C::epsilon();
   for (auto const* result : {&full, &selected})
   {
-    auto const factors = materialize_eigh(*result, select_eigh_states(result->spectrum()), {.bond_label = "kept"});
+    auto const factors = materialize_eigh(*result, select_eigh_states(*result), {.bond_label = "kept"});
     EXPECT_EQ(precision_of(factors.eigenvalues), p);
     EXPECT_EQ(precision_of(factors.eigenvectors), p);
     EXPECT_EQ(factors.eigenvectors.domain(), factors.eigenvalues.domain());
@@ -56,9 +56,9 @@ template <class C> void compare_sectors()
       EXPECT_EQ(sector.stored_source_keys.size(), q == 0 ? 1u : 0u);
       auto const n = q == 0 ? 3 : 2;
       int const count = result == &full ? n : 1;
-      bool const compact = count < n && LapackScalar<S>;
+      bool const compact = count + 1 < n && LapackScalar<S>;
       EXPECT_EQ(sector.used_selected_range, compact);
-      EXPECT_EQ(sector.eigenvectors.extent(1), compact ? count : n);
+      EXPECT_EQ(sector.eigenvectors.extent(1), compact ? count + 1 : n);
       auto const vectors = factors.eigenvectors.block(Key{{q, q}});
       auto const values = factors.eigenvalues.diagonal_values(Key{{q, q}});
       ASSERT_EQ(values.size(), count);
@@ -106,6 +106,34 @@ TEST(BlockEigh, Mpfr) { compare_sectors<test::ScalarPrecisionContext<mpreal, fal
 TEST(BlockEigh, Mpc) { compare_sectors<test::ScalarPrecisionContext<mpreal, true, 128>>(); }
 #endif
 
+TEST(BlockEigh, SelectedDriverExtendsThroughOtherChargesAndSeveralProbeWindows)
+{
+  Symmetry const sym{"N:U(1)"};
+  auto const q0 = QNum::identity(sym);
+  auto const q1 = make_qnum(sym, {{"N", 1}});
+  BlockSpace const space(sym, {{q0, 10}, {q1, 1}});
+  using Key = Matrix<double>::key_type;
+  Key const a{{0, 0}}, b{{1, 1}};
+  Matrix<double> input(sym, Codomain{space}, Domain{space}, {a, b});
+  input.block(a)[0, 0] = 8;
+  for (int i = 1; i < 6; ++i)
+    input.block(a)[i, i] = 7.5;
+  input.block(b)[0, 0] = 7.75; // bridges the gap in q0
+  BlockEighOptions<double> options{.leading = 1, .clusters = {.relative_tolerance = 0.04}};
+  auto const result = block_eigh(input, options);
+  auto const keep = select_eigh_states(result, 1);
+  EXPECT_EQ(keep.state_ids().size(), 7u);
+  auto const factors = materialize_eigh(result, keep);
+  EXPECT_EQ(factors.eigenvalues.diagonal_values(a).size(), 6);
+  EXPECT_EQ(factors.eigenvalues.diagonal_values(b).size(), 1);
+  options.clusters.mode = linalg::ClusterMode::Drop;
+  EXPECT_TRUE(select_eigh_states(block_eigh(input, options), 1).state_ids().empty());
+  options.clusters.mode = linalg::ClusterMode::Split;
+  auto const split = block_eigh(input, options);
+  EXPECT_EQ(split.sectors()[0].eigenvectors.extent(1), 1);
+  EXPECT_EQ(select_eigh_states(split, 1).state_ids().size(), 1u);
+}
+
 TEST(BlockEigh, GlobalAndArbitrarySelectionsPreserveSigns)
 {
   Symmetry const sym{"N:U(1)"};
@@ -121,7 +149,7 @@ TEST(BlockEigh, GlobalAndArbitrarySelectionsPreserveSigns)
   input.block(b)[0, 0] = 4;
 
   auto const full = block_eigh(input);
-  auto top = select_eigh_states(full.spectrum(), 2);
+  auto top = select_eigh_states(full, 2);
   ASSERT_EQ(top.state_ids().size(), 2u);
   EXPECT_EQ(top.state_ids()[0].sector, q0);
   EXPECT_EQ(top.state_ids()[1].sector, q1);
@@ -140,7 +168,7 @@ TEST(BlockEigh, GlobalAndArbitrarySelectionsPreserveSigns)
   auto const modulus = block_eigh(input, {.order = BlockEighOrder::Modulus, .leading = 1});
   EXPECT_FALSE(modulus.sectors()[0].used_selected_range);
   EXPECT_EQ(modulus.spectrum().front().eigenvalue, -9);
-  auto const largest = materialize_eigh(modulus, select_eigh_states(modulus.spectrum(), 1));
+  auto const largest = materialize_eigh(modulus, select_eigh_states(modulus, 1));
   EXPECT_EQ(largest.eigenvalues.diagonal_values(a)[0], -9);
   EXPECT_DOUBLE_EQ((math::abs(largest.eigenvectors.block(a)[0, 0])), 1);
   EXPECT_THROW((void)materialize_eigh(modulus, choice), std::invalid_argument);
@@ -148,9 +176,11 @@ TEST(BlockEigh, GlobalAndArbitrarySelectionsPreserveSigns)
   auto const tied = block_eigh(input, {.order = BlockEighOrder::Modulus});
   EXPECT_EQ(tied.spectrum()[0].eigenvalue, 9);
   EXPECT_EQ(tied.spectrum()[1].eigenvalue, -9);
+  EXPECT_EQ(select_eigh_states(tied, 1).state_ids().size(), 2u);
+  EXPECT_EQ(select_eigh_states(block_eigh(input), 1).state_ids().size(), 1u);
   auto const empty = block_eigh(input, {.leading = 0});
   EXPECT_TRUE(empty.spectrum().empty());
-  EXPECT_EQ(materialize_eigh(empty, select_eigh_states(empty.spectrum())).eigenvectors.stored_block_count(), 0u);
+  EXPECT_EQ(materialize_eigh(empty, select_eigh_states(empty)).eigenvectors.stored_block_count(), 0u);
 }
 
 TEST(BlockEigh, RequiresEqualSpacesEvenWhenSectorDimensionsMatch)
@@ -176,7 +206,7 @@ TEST(BlockEigh, PermutedGroupedAxesUseOneBasisForRowsAndColumns)
   block[0, 2, 1, 0] = block[1, 0, 0, 2] = 1;
   auto const view = permute<1, 0, 3, 2>(input);
   auto const result = block_eigh(view, {.driver = linalg::EighDriver::DivideAndConquer});
-  auto const factors = materialize_eigh(result, select_eigh_states(result.spectrum()));
+  auto const factors = materialize_eigh(result, select_eigh_states(result));
   auto const w = factors.eigenvectors.block_by_ordinal(0);
   auto const values = factors.eigenvalues.diagonal_values(BlockKey<2>{{0, 0}});
   for (int i = 0; i < 6; ++i)

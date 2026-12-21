@@ -88,8 +88,10 @@ and reports aggregate overlap and scheduler-tail fields. The default is
 Detailed measurements intentionally perturb fine-grained work and should be
 used for attribution, not final benchmark numbers.
 
-`--steady-sweeps=N` selects the fixed-dimension benchmark path instead of the
-energy-convergence path. Starting from the same rank-one Néel state, it runs
+In an energy-convergence run, `--max-states` sets the target. The bond can grow
+past it to keep a degenerate Schmidt cluster. `--steady-sweeps=N` selects
+the fixed-dimension benchmark and explicitly splits ties to reach the
+requested dimension. Starting from the same rank-one Néel state, it runs
 unmeasured alternating growth traversals until a completed traversal actually
 reports `max-m` equal to `--max-states`. That traversal remains part of warm-up.
 It then times `N` additional traversals and reports growth, steady, and combined
@@ -275,7 +277,10 @@ gram of size `D^2 x D^2` at the plateau. `--gram-cut=M` chooses how:
 more for the gap at the cut. It covers float, double and binary128; binary80
 and MPFR runs reject it, since their adapters have only the full solver. It is
 the default for the types it covers, and `svd` is the default for the others.
-The two give the same flow to rounding, and at bond 32 on the host the selected
+The `svd` and cuTensorNet SVD cuts can exceed `D` to keep a whole cluster.
+Other dense Gram cuts use a fixed prefix. The Gram benchmark explicitly
+splits ties to compare equal ranks. Away from ties the two default drivers
+give the same flow to rounding. At bond 32 on the host the selected
 cut takes 0.5 s of a 15 s run, where `svd` takes 24 s of 39 s (#411).
 
 The Jacobi methods run only with `--execution=cuda`, and the host benchmark
@@ -414,12 +419,11 @@ The files follow the layout of the XY example:
 | `ising_trg_example.cpp` | the flow and its tables |
 | `ising_trg_checks.cpp` | the table behind `--check` |
 
-A cut keeps at most `--bond` singular values from one descending list. Each
-cut reports its discarded weight, the discarded fraction of the sum of squared
-singular values, and the gap at the cut,
-`(smallest kept - largest discarded) / smallest kept`. A gap near zero means
-that the cut falls inside a degenerate cluster, and the kept subspace is then
-the solver's choice.
+A cut targets `--bond` singular values from one descending list. Both
+drivers keep the whole boundary cluster. At low temperature even
+`--bond=1` can keep the Ising doublet. Each cut reports the discarded fraction of the
+sum of squared singular values and the gap at the adjusted cut,
+`(smallest kept - largest discarded) / smallest kept`.
 
 The two legs of one bond of a coarse tensor are the two pieces of one cut, so
 its transfer matrix is similar to a symmetric matrix without being symmetric.
@@ -466,9 +470,8 @@ default driver (about 1.0 s in all at bond 16 and 5.5 s at bond 24) and 93 to
 
 - It is plain TRG with no entanglement filtering: no Gilt, TNR or loop
   optimization, and no environment in the cut.
-- It takes dense tensors only. There are no symmetric `BlockTensor`s, so the
-  cut is one global top-`D` cut with no per-sector counts, and it may split a
-  degenerate multiplet; the gap column shows when.
+- It takes dense tensors only. The global cut uses singular values alone
+  and has no per-sector counts.
 - It has one site tensor on the square lattice, real scalars, and no impurity
   tensors: the results are `ln Z` and transfer-matrix levels.
 - The model vertex, `scaled_tensor`, `torus_trace`, `onsager_lnz`,
@@ -499,7 +502,7 @@ truncated factors where the tensor lives, and `linalg::scale_columns` puts the
 square roots of the kept singular values on the columns of `U` and on the rows
 of `V^T`. Three things differ on a device:
 
-- the kept singular values, at most `D` scalars, are read on the host for the
+- the retained singular values are read on the host for the
   record and for their square roots, which are uploaded as one vector;
 - the largest modulus is taken as the square root of the largest entry of the
   squared tensor;
@@ -563,8 +566,9 @@ vertex with `to_dense_reference` and runs the independent dense engine with
 a global SVD cut. The dense flow restores the same logarithmic prefactor
 and has no sector counts or ring readers. It rejects paired cuts, other
 Gram solvers, sector controls, block threads and spectroscopy options.
-A global cap can split a degenerate charge pair differently in the two
-engines.
+Both engines keep degenerate clusters at a global cut by default. Use
+`--clusters=split` to reproduce a fixed-size cut, where roundoff can decide
+which member of a degenerate charge pair survives.
 
 Compare the sum of the flow's `seconds` column in both runs. Each round
 times the y and x steps through the torus trace, excluding vertex setup,
@@ -692,8 +696,10 @@ that cost and packing each block once per contraction.
 
 `--gram-cut=svd` (default) uses the left singular vectors on CPU or CUDA.
 On CPU, `--gram-cut=eigh` computes all eigenpairs of each Gram sector.
-`--gram-cut=selected-eigh` asks for at most `D` leading candidates per
-sector for the global rule. The pairs rule requests one more to detect a
+`--gram-cut=selected-eigh` starts with `D` candidates per sector and looks
+past the global cut until the boundary cluster ends. A global charge
+filter changes that boundary, so a cluster-aware cut with `--max-charge`
+uses the full spectrum. The pairs rule requests one extra state to detect a
 tie that crosses the cut. A replay uses the largest requested sector count
 as its cap. The spectrum table lists only computed candidates. The trace
 and discarded weight include the omitted tail using the Gram diagonal.
@@ -703,7 +709,10 @@ The factorization phase in `--profile` is `cut_svd`, `cut_eigh` or
 | Option | States kept |
 | --- | --- |
 | `--rule=pairs` (default) | The leading `D` Gram eigenvalues, with the k-th states of `+q` and `-q` taken or dropped together, so that `D_q = D_-q`. Values equal to within `1e-9` form a cluster, and a cluster is taken whole or not at all, so the bond may hold fewer than `D` states. |
-| `--rule=global` | The leading `D` Gram eigenvalues whatever their charge. |
+| `--rule=global` | Target the leading `D` Gram values across all eligible sectors. |
+| `--clusters=keep` (global default) | Include every member of the [boundary cluster](../../docs/tensor/operations.md#svd-truncation-and-degenerate-clusters), even beyond `D`. |
+| `--clusters=drop` | Drop the whole cluster to stay within `D`. An empty bond is an error. |
+| `--clusters=split` | Take the original prefix even at a tie. |
 | `--max-charge=Q` | Either rule, restricted to `\|q\| <= Q`. |
 | `--counts=FILE` | Explicit `D_q`: one line per move, `q:count q:count ...`, moves in the order y, x, y, x. Moves beyond the file fall back to `--rule`. |
 

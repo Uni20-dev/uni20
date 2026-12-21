@@ -85,6 +85,14 @@ void write_counts(std::ofstream& file, std::vector<std::map<int, idx>> const& mo
   file.close();
 }
 
+uni20::linalg::ClusterMode cluster_mode(options const& o)
+{
+  using Mode = uni20::linalg::ClusterMode;
+  if (o.clusters == "split") return Mode::Split;
+  if (o.clusters == "drop") return Mode::Drop;
+  return Mode::Keep;
+}
+
 hotrg::cut_schedule make_schedule(options const& o)
 {
   hotrg::cut_schedule schedule;
@@ -92,6 +100,7 @@ hotrg::cut_schedule make_schedule(options const& o)
   if (o.gram_cut == "eigh") schedule.rule.method = hotrg::gram_cut::eigh;
   if (o.gram_cut == "selected-eigh") schedule.rule.method = hotrg::gram_cut::selected_eigh;
   schedule.rule.total = o.bond;
+  schedule.rule.clusters = cluster_mode(o);
   schedule.rule.max_charge = o.max_charge;
   if (!o.counts.empty()) schedule.moves = read_counts(o.counts);
   return schedule;
@@ -111,7 +120,7 @@ template <class R> int run_dense(options const& o, outputs& out)
         flow.append(rec.log2_width.back(), t.extent(1), t.extent(0), rec.discarded_y.back(), rec.discarded_x.back(),
                     rec.lnz.back(), rec.seconds.back());
       },
-      dense_hotrg::cut_method::svd);
+      dense_hotrg::cut_method::svd, {}, cluster_mode(o));
   auto total = [](auto const& times) { return std::accumulate(times.begin(), times.end(), 0.0); };
   flow.finish({{"unit_lnz", format_scalar(record.unit_lnz)}, {"coarse_seconds", format_scalar(total(record.seconds))}});
   if (o.profile)

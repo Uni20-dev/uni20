@@ -106,7 +106,7 @@ int run_checks(outputs& out)
       symmetric = symmetric && second_pairs.cut.kept.count(-q) == 1 && second_pairs.cut.kept.at(-q) == count;
     check(symmetric && second_pairs.cut.bond() <= 9, "pairs rule keeps D_q = D_-q and at most D states",
           static_cast<double>(second_pairs.cut.bond()));
-    check(second_global.cut.bond() == 9, "global rule keeps exactly D states",
+    check(second_global.cut.bond() >= 9, "global rule keeps at least the target when enough states are available",
           static_cast<double>(second_global.cut.bond()));
     hotrg::cut_rule bounded = pairs;
     bounded.max_charge = 1;
