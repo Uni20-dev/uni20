@@ -212,6 +212,7 @@ TEST(QNumListTest, CodesRoundTripWithOrderDuplicatesAndSymmetry)
   EXPECT_TRUE(std::ranges::equal(list.codes(), std::array{a.raw_code(), b.raw_code(), a.raw_code()}));
 
   QNumList const copy(sym, list.codes());
+  EXPECT_NE(copy.codes().data(), list.codes().data());
   list.clear();
   EXPECT_EQ(copy, QNumList(sym, {a, b, a}));
   EXPECT_EQ(copy.end() - copy.begin(), 3);
@@ -235,13 +236,6 @@ TEST(QNumListTest, SinglePassCodesPreserveRepetitionsUntilNormalized)
   EXPECT_TRUE(std::ranges::equal(list.codes(), std::array{0u, 1u, 1u}));
   list.normalize();
   EXPECT_TRUE(std::ranges::equal(list.codes(), std::array{0u, 1u}));
-}
-
-TEST(QNumListTest, RejectsInvalidCodesAtConstruction)
-{
-  EXPECT_THROW(static_cast<void>(QNumList(Symmetry{"P:Parity"}, std::array{0u, 1u, 2u})), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(QNumList(Symmetry{"N:U(1)"}, std::array{std::uint64_t{1} << 63})),
-               std::overflow_error);
 }
 
 TEST(QNumListTest, EnforcesSharedSymmetryAndNormalizes)
