@@ -95,6 +95,11 @@ TEST(BlockTensorVectorOpsTest, FreezesStructureAndAllocatesWithoutDenseProjectio
 
   Tensor different_pattern(symmetry, uni20::Codomain{space}, uni20::Domain{space}, {Key{{0, 0}}});
   EXPECT_THROW(static_cast<void>(ops.vector_dimension(different_pattern)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(uni20::krylov::krylov_space<double>(ops, different_pattern)), std::invalid_argument);
+#ifndef NDEBUG
+  EXPECT_DEATH(ops.axpy(prototype, 1., different_pattern), "is_member");
+  EXPECT_DEATH(static_cast<void>(ops.inner_product(prototype, relabelled)), "is_member");
+#endif
 }
 
 TEST(BlockTensorVectorOpsTest, CountsCompressedDiagonalDegreesOfFreedom)
@@ -232,8 +237,10 @@ TEST(BlockTensorVectorOpsTest, RunsU1BlockTensorThroughSymmetricLanczos)
   Tensor matrix = make_prototype(symmetry, space);
   fill_diagonal_operator(matrix);
   U1BlockDiagonalOps ops(initial, U1BlockDiagonalMatvec{.matrix = &matrix});
+#ifndef NDEBUG
   Tensor wrong_output(symmetry, uni20::Codomain{space}, uni20::Domain{space}, {Key{{0, 0}}});
-  EXPECT_THROW(ops.matvec(wrong_output, initial), std::invalid_argument);
+  EXPECT_DEATH(ops.matvec(wrong_output, initial), "is_member");
+#endif
 
   uni20::krylov::SymmetricEigenParams<double> params;
   params.eigenvalue_count = 2;

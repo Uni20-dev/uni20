@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <uni20/common/trace.hpp>
 #include <uni20/krylov/matrix_free.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
@@ -46,7 +47,9 @@ concept CompatibleBlockVector =
 ///          symmetry, codomain, domain, stored-key pattern, scalar type, and
 ///          storage policy. \c allocate_like reproduces that structure without
 ///          flattening it. An operator-specific adapter may derive from or
-///          contain this class and add \c matvec.
+///          contain this class and add \c matvec. Validate each incoming vector
+///          with \c vector_dimension. Workspace allocation and algebra require
+///          operands in that frozen space throughout the solve.
 /// \tparam Tensor Owning BlockTensor value type.
 template <BosonicAbelianBlockTensor Tensor> class BlockTensorVectorOps {
   public:
@@ -79,7 +82,8 @@ template <BosonicAbelianBlockTensor Tensor> class BlockTensorVectorOps {
       requires detail::CompatibleBlockVector<Vector, tensor_type>
     [[nodiscard]] auto vector_dimension(Vector const& vector) const -> std::size_t
     {
-      this->require_member(vector);
+      if (!this->is_member(vector))
+        throw std::invalid_argument("BlockTensor Krylov vector has incompatible symmetry, boundaries or stored keys");
       return dimension_;
     }
 
@@ -90,17 +94,17 @@ template <BosonicAbelianBlockTensor Tensor> class BlockTensorVectorOps {
                (std::is_lvalue_reference_v<Vector&&> || BorrowedBlockTensorView<Vector>)
     [[nodiscard]] auto prototype_view(Vector&& vector) const
     {
-      this->require_member(vector);
+      // KrylovVectorSpace::validate checks the retained view through vector_dimension.
       return as_block_tensor_view(std::as_const(vector));
     }
 
     /// \brief Allocate a vector with the frozen structure and unspecified values.
     /// \details Krylov algorithms overwrite the result through copy, matvec, or
     ///          set_zero before any read.
-    /// \throws std::invalid_argument If \p vector is not a member of this vector space.
+    /// \pre The prototype belongs to this vector space.
     [[nodiscard]] auto allocate_like(tensor_type const& vector) const -> tensor_type
     {
-      this->require_member(vector);
+      DEBUG_PRECONDITION(this->is_member(vector));
       if constexpr (requires { vector.allocate_like(uninitialized); })
       {
         return vector.allocate_like(uninitialized);
@@ -118,9 +122,9 @@ template <BosonicAbelianBlockTensor Tensor> class BlockTensorVectorOps {
     /// \brief Allocate owning workspace from retained view metadata and its leaf context.
     template <BorrowedBlockTensorView View>
       requires detail::CompatibleBlockVector<View, tensor_type>
-    [[nodiscard]] auto allocate_like(View const& view) const -> tensor_type
+    [[nodiscard]] auto allocate_like([[maybe_unused]] View const& view) const -> tensor_type
     {
-      this->require_member(view);
+      DEBUG_PRECONDITION(this->is_member(view));
       if constexpr (CompleteBlockStorage<typename tensor_type::storage_policy>)
       {
         if constexpr (requires { view.allocation_context(); })
@@ -140,46 +144,55 @@ template <BosonicAbelianBlockTensor Tensor> class BlockTensorVectorOps {
     /// \brief Copy one vector into another without changing either structure.
     void copy(tensor_type& output, tensor_type const& input) const
     {
-      this->require_member(output);
-      this->require_member(input);
+      DEBUG_PRECONDITION(this->is_member(output));
+      DEBUG_PRECONDITION(this->is_member(input));
       uni20::copy(output, input);
     }
 
     /// \brief Add a scalar multiple of one input to an output.
     void axpy(tensor_type& output, scalar_type factor, tensor_type const& input) const
     {
-      this->require_member(output);
-      this->require_member(input);
+      DEBUG_PRECONDITION(this->is_member(output));
+      DEBUG_PRECONDITION(this->is_member(input));
       uni20::axpy(output, factor, input);
     }
 
     /// \brief Scale one vector in place.
     void scal(tensor_type& vector, scalar_type factor) const
     {
-      this->require_member(vector);
+      DEBUG_PRECONDITION(this->is_member(vector));
       uni20::scale(vector, factor);
     }
 
     /// \brief Set every stored numerical block to zero.
     void set_zero(tensor_type& vector) const
     {
-      this->require_member(vector);
+      DEBUG_PRECONDITION(this->is_member(vector));
       uni20::set_zero(vector);
     }
 
     /// \brief Return the conjugate-linear inner product as a host scalar.
     [[nodiscard]] auto inner_product(tensor_type const& lhs, tensor_type const& rhs) const -> scalar_type
     {
-      this->require_member(lhs);
-      this->require_member(rhs);
+      DEBUG_PRECONDITION(this->is_member(lhs));
+      DEBUG_PRECONDITION(this->is_member(rhs));
       return uni20::inner_product_host(lhs, rhs);
     }
 
     /// \brief Return the Euclidean norm as a host scalar.
     [[nodiscard]] auto norm(tensor_type const& vector) const -> real_type
     {
-      this->require_member(vector);
+      DEBUG_PRECONDITION(this->is_member(vector));
       return uni20::norm_host(vector);
+    }
+
+  protected:
+    template <class Vector>
+      requires detail::CompatibleBlockVector<Vector, tensor_type>
+    [[nodiscard]] bool is_member(Vector const& vector) const
+    {
+      return vector.symmetry() == symmetry_ && vector.domain() == domain_ && vector.codomain() == codomain_ &&
+             std::ranges::equal(vector.stored_keys(), stored_keys_);
     }
 
   private:
@@ -206,20 +219,6 @@ template <BosonicAbelianBlockTensor Tensor> class BlockTensorVectorOps {
       return dimension;
     }
 
-    template <class Vector>
-      requires detail::CompatibleBlockVector<Vector, tensor_type>
-    void require_member(Vector const& vector) const
-    {
-      if (vector.symmetry() != symmetry_ || vector.domain() != domain_ || vector.codomain() != codomain_)
-      {
-        throw std::invalid_argument("BlockTensor Krylov vector has incompatible symmetry or boundaries");
-      }
-      if (!std::ranges::equal(vector.stored_keys(), stored_keys_))
-      {
-        throw std::invalid_argument("BlockTensor Krylov vector has a different stored-key pattern");
-      }
-    }
-
     symmetry::Symmetry symmetry_;
     domain_type domain_;
     codomain_type codomain_;
@@ -228,9 +227,8 @@ template <BosonicAbelianBlockTensor Tensor> class BlockTensorVectorOps {
 };
 
 /// \brief Combine fixed BlockTensor vector algebra with an owned matrix-free apply operation.
-/// \details The operation is invoked as `operation(output, input)` only after
-///          both vectors have been validated against the exact structure frozen
-///          by the prototype. The operation object may retain immutable
+/// \details The operation is invoked as `operation(output, input)` on members
+///          of the frozen space. The operation object may retain immutable
 ///          Hamiltonian or environment state needed by repeated Krylov applies.
 /// \tparam Tensor Owning sparse BlockTensor value type.
 /// \tparam Operator Output-first matrix-free operation object.
@@ -251,11 +249,11 @@ class BlockTensorMatrixFreeOps : public BlockTensorVectorOps<Tensor> {
     {}
 
     /// \brief Apply the stored matrix-free operation as `output <- OP*input`.
-    /// \throws std::invalid_argument If either vector is outside the frozen space.
+    /// \pre Both operands belong to the frozen space.
     void matvec(tensor_type& output, tensor_type const& input)
     {
-      static_cast<void>(this->vector_dimension(output));
-      static_cast<void>(this->vector_dimension(input));
+      DEBUG_PRECONDITION(this->is_member(output));
+      DEBUG_PRECONDITION(this->is_member(input));
       std::invoke(operation_, output, input);
     }
 

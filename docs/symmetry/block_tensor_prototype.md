@@ -743,8 +743,9 @@ structural off-diagonal zeros through a component-only slow path; non-finite
 diagonal AXPY likewise updates only the output diagonal. Ordinary finite
 scaling and AXPY retain their single-kernel dense paths.
 
-Fixed-output structural requirements are checked before any numerical block is
-modified. Block structure remains immutable. An unrestricted elementwise
+Matching symmetry and boundaries and the fixed output's key coverage are
+caller preconditions. Debug builds check them before modifying numerical
+blocks. Block structure remains immutable. An unrestricted elementwise
 transform is intentionally absent because a function for which `f(0) != 0`
 would require materializing every legal but unstored block.
 
@@ -765,9 +766,9 @@ Krylov algorithms must overwrite this output through copy, matvec, or
 `set_zero` before reading it. A matrix-free `matvec` cannot silently widen the vector
 space or flatten it into a dense tensor.
 `krylov::BlockTensorMatrixFreeOps<Tensor, Operator>` adds an owned output-first
-operation callable. It validates input and output membership before every
-apply, while the callable supplies the actual Hamiltonian or environment
-contraction.
+operation callable. `vector_dimension` validates membership at entry to
+the Krylov space. Debug builds repeat this check during vector operations
+and before each matrix-free apply.
 
 ### Morphism operations
 

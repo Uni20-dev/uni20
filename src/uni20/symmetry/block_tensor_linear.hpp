@@ -32,7 +32,6 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -69,24 +68,9 @@ concept CompatibleLinearOutputStorage =
                                 block_tensor_type_t<FirstInput>::key_coordinate_count(),
                                 block_tensor_type_t<FirstInput>::dense_block_order()>));
 
-template <class Lhs, class Rhs> void require_compatible_block_tensor_values(Lhs const& lhs, Rhs const& rhs)
+template <class Lhs, class Rhs> bool matching_block_tensor_spaces(Lhs const& lhs, Rhs const& rhs)
 {
-  if (lhs.symmetry() != rhs.symmetry())
-  {
-    throw std::invalid_argument("BlockTensor linear operation requires matching symmetries");
-  }
-  if (lhs.domain() != rhs.domain() || lhs.codomain() != rhs.codomain())
-  {
-    throw std::invalid_argument("BlockTensor linear operation requires exactly equal boundaries");
-  }
-}
-
-template <class Superset, class Subset> void require_stored_key_superset(Superset const& superset, Subset const& subset)
-{
-  if (!std::ranges::includes(superset.stored_keys(), subset.stored_keys()))
-  {
-    throw std::invalid_argument("fixed BlockTensor output does not store every required input block");
-  }
+  return lhs.symmetry() == rhs.symmetry() && lhs.domain() == rhs.domain() && lhs.codomain() == rhs.codomain();
 }
 
 template <BlockTensorView Tensor>
@@ -447,8 +431,7 @@ void scale(Tensor& tensor, Scalar factor)
 ///          immutable after construction. A generalized-diagonal output requires
 ///          a generalized-diagonal input.
 /// \pre Distinct output and input values do not have overlapping numerical storage.
-/// \throws std::invalid_argument If the symmetry or boundary values differ, or
-///         the output omits an input key.
+/// \pre Symmetry and boundaries match, and the output stores every input key.
 template <MutableBlockTensorView Output, class Scalar, BlockTensorView Input>
   requires detail::CompatibleBlockTensorValues<Output, Input> &&
            detail::CompatibleLinearOutputRepresentation<Output, Input> &&
@@ -456,8 +439,8 @@ template <MutableBlockTensorView Output, class Scalar, BlockTensorView Input>
             (MutableAsyncBlockTensorView<Output> && AsyncBlockTensorView<Input>))
 void assign_scale(Output& output, Scalar factor, Input const& input)
 {
-  detail::require_compatible_block_tensor_values(output, input);
-  detail::require_stored_key_superset(output, input);
+  DEBUG_PRECONDITION(detail::matching_block_tensor_spaces(output, input));
+  DEBUG_PRECONDITION(std::ranges::includes(output.stored_keys(), input.stored_keys()));
   if (detail::same_block_tensor_object(output, input))
   {
     scale(output, std::move(factor));
@@ -518,8 +501,7 @@ void assign_scale(Output& output, Scalar factor, Input const& input)
 /// \brief Copy a BlockTensor value into an existing fixed output structure.
 /// \details A generalized-diagonal output requires a generalized-diagonal input.
 /// \pre Distinct output and input values do not have overlapping numerical storage.
-/// \throws std::invalid_argument If the symmetry or boundary values differ, or
-///         the output omits an input key.
+/// \pre Symmetry and boundaries match, and the output stores every input key.
 template <MutableBlockTensorView Output, BlockTensorView Input>
   requires detail::CompatibleBlockTensorValues<Output, Input> &&
            detail::CompatibleLinearOutputRepresentation<Output, Input> &&
@@ -537,8 +519,7 @@ void copy(Output& output, Input const& input)
 ///          the union of both input key sets; additional output blocks become zero.
 ///          A generalized-diagonal output requires generalized-diagonal inputs.
 /// \pre Distinct output and input values do not have overlapping numerical storage.
-/// \throws std::invalid_argument If symmetry or boundary values differ, or the
-///         output omits an input key.
+/// \pre Symmetry and boundaries match, and the output stores every input key.
 template <MutableBlockTensorView Output, BlockTensorView Lhs, BlockTensorView Rhs>
   requires detail::CompatibleBlockTensorValues<Output, Lhs> && detail::CompatibleBlockTensorValues<Output, Rhs> &&
            detail::CompatibleLinearOutputRepresentation<Output, Lhs, Rhs> &&
@@ -546,10 +527,10 @@ template <MutableBlockTensorView Output, BlockTensorView Lhs, BlockTensorView Rh
             (MutableAsyncBlockTensorView<Output> && AsyncBlockTensorView<Lhs> && AsyncBlockTensorView<Rhs>))
 void add(Output& output, Lhs const& lhs, Rhs const& rhs)
 {
-  detail::require_compatible_block_tensor_values(output, lhs);
-  detail::require_compatible_block_tensor_values(output, rhs);
-  detail::require_stored_key_superset(output, lhs);
-  detail::require_stored_key_superset(output, rhs);
+  DEBUG_PRECONDITION(detail::matching_block_tensor_spaces(output, lhs));
+  DEBUG_PRECONDITION(detail::matching_block_tensor_spaces(output, rhs));
+  DEBUG_PRECONDITION(std::ranges::includes(output.stored_keys(), lhs.stored_keys()));
+  DEBUG_PRECONDITION(std::ranges::includes(output.stored_keys(), rhs.stored_keys()));
 
   if (detail::same_block_tensor_object(output, lhs))
   {
@@ -639,8 +620,7 @@ void add(Output& output, Lhs const& lhs, Rhs const& rhs)
 ///          rejected before any numerical block is modified. A generalized-diagonal
 ///          output requires a generalized-diagonal input.
 /// \pre Distinct output and input values do not have overlapping numerical storage.
-/// \throws std::invalid_argument If the symmetry or boundary values differ, or
-///         the output omits an input key.
+/// \pre Symmetry and boundaries match, and the output stores every input key.
 template <MutableBlockTensorView Output, BlockTensorView Input>
   requires detail::CompatibleBlockTensorValues<Output, Input> &&
            detail::CompatibleLinearOutputRepresentation<Output, Input> &&
@@ -648,8 +628,8 @@ template <MutableBlockTensorView Output, BlockTensorView Input>
             (MutableAsyncBlockTensorView<Output> && AsyncBlockTensorView<Input>))
 void add_inplace(Output& output, Input const& input)
 {
-  detail::require_compatible_block_tensor_values(output, input);
-  detail::require_stored_key_superset(output, input);
+  DEBUG_PRECONDITION(detail::matching_block_tensor_spaces(output, input));
+  DEBUG_PRECONDITION(std::ranges::includes(output.stored_keys(), input.stored_keys()));
   if (detail::same_block_tensor_object(output, input))
   {
     using value_type = block_tensor_value_t<Output>;
@@ -696,8 +676,7 @@ void add_inplace(Output& output, Input const& input)
 /// \brief Compute `output += factor * input` without changing either key pattern.
 /// \details A generalized-diagonal output requires a generalized-diagonal input.
 /// \pre Distinct output and input values do not have overlapping numerical storage.
-/// \throws std::invalid_argument If the symmetry or boundary values differ, or
-///         the output omits an input key.
+/// \pre Symmetry and boundaries match, and the output stores every input key.
 template <MutableBlockTensorView Output, class Scalar, BlockTensorView Input>
   requires detail::CompatibleBlockTensorValues<Output, Input> &&
            detail::CompatibleLinearOutputRepresentation<Output, Input> &&
@@ -705,8 +684,8 @@ template <MutableBlockTensorView Output, class Scalar, BlockTensorView Input>
             (MutableAsyncBlockTensorView<Output> && AsyncBlockTensorView<Input>))
 void axpy(Output& output, Scalar factor, Input const& input)
 {
-  detail::require_compatible_block_tensor_values(output, input);
-  detail::require_stored_key_superset(output, input);
+  DEBUG_PRECONDITION(detail::matching_block_tensor_spaces(output, input));
+  DEBUG_PRECONDITION(std::ranges::includes(output.stored_keys(), input.stored_keys()));
   if (detail::same_block_tensor_object(output, input))
   {
     using value_type = block_tensor_value_t<Output>;
@@ -756,7 +735,7 @@ void axpy(Output& output, Scalar factor, Input const& input)
 /// \details A selected generalized-diagonal output policy requires both inputs
 ///          to have generalized-diagonal block representations. The selected
 ///          storage must use the same immediate or async execution mode as both inputs.
-/// \throws std::invalid_argument If the symmetry or boundary values differ.
+/// \pre Both inputs have the same symmetry and boundaries.
 /// \tparam OutputStorage Sparse output policy, or `void` to preserve the left policy.
 template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
   requires detail::CompatibleBlockTensorValues<Lhs, Rhs> &&
@@ -764,7 +743,7 @@ template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
            detail::CompatibleLinearOutputStorage<detail::selected_linear_storage_t<OutputStorage, Lhs>, Lhs, Rhs>
 [[nodiscard]] auto add(Lhs const& lhs, Rhs const& rhs)
 {
-  detail::require_compatible_block_tensor_values(lhs, rhs);
+  DEBUG_PRECONDITION(detail::matching_block_tensor_spaces(lhs, rhs));
   using storage_type = detail::selected_linear_storage_t<OutputStorage, Lhs>;
   using lhs_type = block_tensor_type_t<Lhs>;
   using result_type = BlockTensor<typename lhs_type::value_type, typename lhs_type::codomain_type,
@@ -780,14 +759,14 @@ template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
 ///          parallel policies compute block partials concurrently and combine
 ///          them in canonical key order. Async block inputs are awaited by this
 ///          explicitly blocking operation.
-/// \throws std::invalid_argument If the symmetry or boundary values differ.
+/// \pre Both inputs have the same symmetry and boundaries.
 template <BlockTensorView Lhs, BlockTensorView Rhs>
   requires detail::CompatibleBlockTensorValues<Lhs, Rhs> && RealOrComplex<block_tensor_value_t<Lhs>> &&
                ((!AsyncBlockTensorView<Lhs> && !AsyncBlockTensorView<Rhs>) ||
                 (AsyncBlockTensorView<Lhs> && AsyncBlockTensorView<Rhs>))
 [[nodiscard]] auto inner_product_host(Lhs const& lhs, Rhs const& rhs) -> block_tensor_value_t<Lhs>
 {
-  detail::require_compatible_block_tensor_values(lhs, rhs);
+  DEBUG_PRECONDITION(detail::matching_block_tensor_spaces(lhs, rhs));
   using value_type = block_tensor_value_t<Lhs>;
 #if UNI20_BACKEND_CUBLAS
   if constexpr (detail::CudaPartitionedBlockTensor<Lhs> && detail::CudaPartitionedBlockTensor<Rhs> &&
@@ -847,7 +826,7 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
 }
 
 /// \brief Return the BlockTensor inner product in a host rank-zero Tensor.
-/// \throws std::invalid_argument If the symmetry or boundary values differ.
+/// \pre Both inputs have the same symmetry and boundaries.
 template <BlockTensorView Lhs, BlockTensorView Rhs>
   requires detail::CompatibleBlockTensorValues<Lhs, Rhs> && RealOrComplex<block_tensor_value_t<Lhs>> &&
            ((!AsyncBlockTensorView<Lhs> && !AsyncBlockTensorView<Rhs>) ||

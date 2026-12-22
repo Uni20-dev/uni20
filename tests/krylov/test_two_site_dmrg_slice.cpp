@@ -229,6 +229,11 @@ TEST(TwoSiteDmrgSlice, CompilesMpoAndEnvironmentsIntoSparseEffectiveHamiltonianP
   EXPECT_GT(effective_hamiltonian.prepared_intermediate_count(), 0);
 
   Center applied = make_center(symmetry, left_bond, left_physical, right_physical, right_bond);
+#ifndef NDEBUG
+  EXPECT_DEATH(effective_hamiltonian(incomplete, initial), "matches_center");
+  EXPECT_DEATH(effective_hamiltonian(applied, incomplete), "matches_center");
+#endif
+  EXPECT_THROW(effective_hamiltonian(initial, initial), std::invalid_argument);
   effective_hamiltonian(applied, initial);
   EXPECT_NEAR((applied.block(CenterKey{{0, 0, 1, 0}})[0, 0]), -0.25, 1.0e-14);
   EXPECT_NEAR((applied.block(CenterKey{{0, 1, 0, 0}})[0, 0]), 0.5, 1.0e-14);
