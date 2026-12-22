@@ -1,9 +1,9 @@
 #pragma once
 
+#include <uni20/common/debug_checks.hpp>
 #include <uni20/mdspan/layouts.hpp>
 
 #include <array>
-#include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <limits>
@@ -67,7 +67,7 @@ struct layout_signed_stride
         /// \pre `axis < extents_type::rank()`.
         [[nodiscard]] UNI20_HOST_DEVICE constexpr index_type stride(rank_type axis) const noexcept
         {
-          assert(axis < extents_type::rank());
+          DEBUG_PRECONDITION(axis < extents_type::rank());
           return strides_[axis];
         }
 

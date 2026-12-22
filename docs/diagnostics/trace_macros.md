@@ -128,6 +128,11 @@ can include only `<uni20/common/debug_checks.hpp>` and link `uni20_common`
 for condition-only checks. Host checks with extra values and the equality
 forms need the formatter definitions in `trace.hpp`.
 
+The `uni20_mdspan` and `uni20_core` targets supply this link dependency.
+Native mdspan checks use `DEBUG_PRECONDITION` for caller requirements such
+as a valid axis. Airy phase reduction uses it for the input range and
+`DEBUG_CHECK` for internal capacity and arithmetic invariants.
+
 On CUDA devices a failed check uses the CUDA assertion mechanism. For
 example, `DEBUG_PRECONDITION(n > 0, n)` reports that source text along with
 the file, line, function, block and thread. The device does not evaluate
