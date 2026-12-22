@@ -20,7 +20,6 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <vector>
 
 namespace uni20::detail
 {
@@ -31,6 +30,7 @@ namespace uni20::symmetry
 {
 
 class QNum;
+class FusionChannelList;
 template <detail::SymbolReal T> struct FMatrix;
 class Symmetry;
 
@@ -46,6 +46,7 @@ template <detail::SymbolReal T> class SymbolTable {
     /// \brief Associator entry for ((a b)e c)d and (a (b c)f)d.
     auto F(QNum const& a, QNum const& b, QNum const& c, QNum const& d, QNum const& e, QNum const& f) const -> Result;
     /// \brief View the cached associator with rows e and columns f, including allowed zero entries.
+    /// \throws std::logic_error If a basis requires vertex indices in addition to sector labels.
     auto F_matrix(QNum const& a, QNum const& b, QNum const& c, QNum const& d) const -> FMatrix<T>;
     /// \brief Exchange a and b in the channel c.
     auto R(QNum const& a, QNum const& b, QNum const& c) const -> Result;
@@ -99,8 +100,10 @@ class Symmetry {
     /// \brief Whether every factor has a trivial associator.
     bool has_trivial_associator() const { return this->impl()->has_trivial_associator(); }
 
-    /// \brief All outputs in canonical packed order, with their vertex multiplicities.
-    auto fuse(QNum const& a, QNum const& b) const -> std::vector<FusionChannel<QNum>>;
+    /// \brief All fusion vertices in order of packed sector code, then zero-based vertex index.
+    /// \throws std::invalid_argument If either input belongs to a different symmetry.
+    /// \throws std::length_error If the product has more vertices than the list can hold.
+    auto fuse(QNum const& a, QNum const& b) const -> FusionChannelList;
 
     /// \brief Select the table for a fixed real type at its native precision.
     template <detail::SymbolReal T>

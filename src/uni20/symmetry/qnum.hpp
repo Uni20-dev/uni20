@@ -97,6 +97,7 @@ class QNum {
 
   private:
     friend class QNumList;
+    friend class FusionChannelList;
     friend auto dual(QNum const&) -> QNum;
     friend auto is_identity(QNum const&) -> bool;
     friend auto degree(QNum const&) -> int;
@@ -104,6 +105,15 @@ class QNum {
     friend auto make_qnum(Symmetry, std::initializer_list<std::pair<std::string_view, QNumComponentValue>>) -> QNum;
     friend auto coerce(QNum const&, Symmetry) -> QNum;
     friend auto operator+(QNum const&, QNum const&) -> QNum;
+
+    // Both lists store codes for their shared symmetry and expose charge values on lookup.
+    static auto from_trusted_code(Symmetry sym, std::uint64_t code) -> QNum
+    {
+      QNum q;
+      q.sym_ = sym.impl();
+      q.code_ = code;
+      return q;
+    }
 
     /// \brief Throw if this quantum number is invalid.
     void ensure_valid() const
@@ -200,13 +210,7 @@ class QNumList {
     }
 
     /// \brief Reconstruct a charge by value from the shared symmetry and its code.
-    auto operator[](std::size_t index) const -> QNum
-    {
-      QNum q;
-      q.sym_ = sym_.impl();
-      q.code_ = codes_[index];
-      return q;
-    }
+    auto operator[](std::size_t index) const -> QNum { return QNum::from_trusted_code(sym_, codes_[index]); }
 
     using const_iterator = detail::IndexedValueIterator<QNumList, QNum>;
 
@@ -232,6 +236,49 @@ class QNumList {
 };
 
 static_assert(std::ranges::random_access_range<QNumList const>);
+
+/// \brief An output sector and the zero-based index of one fusion vertex.
+using FusionChannel = BasicFusionChannel<QNum>;
+
+/// \brief Ordered vertices of Symmetry::fuse with one shared symmetry.
+/// \details Indexed access and iteration return independent channel values.
+class FusionChannelList {
+  public:
+    using value_type = FusionChannel;
+    using const_iterator = detail::IndexedValueIterator<FusionChannelList, FusionChannel>;
+
+    auto symmetry() const -> Symmetry { return sym_; }
+    auto size() const -> std::size_t { return channels_.size(); }
+    auto empty() const -> bool { return channels_.empty(); }
+
+    auto operator[](std::size_t index) const -> FusionChannel
+    {
+      auto const& [code, vertex] = channels_[index];
+      return {QNum::from_trusted_code(sym_, code), vertex};
+    }
+
+    auto front() const -> FusionChannel { return (*this)[0]; }
+    auto back() const -> FusionChannel { return (*this)[this->size() - 1]; }
+    auto begin() const -> const_iterator { return {this, 0}; }
+    auto end() const -> const_iterator { return {this, std::ssize(channels_)}; }
+    auto operator==(FusionChannelList const&) const -> bool = default;
+
+  private:
+    friend class Symmetry;
+    using PackedChannel = BasicFusionChannel<std::uint64_t>;
+
+    FusionChannelList(Symmetry sym, std::vector<PackedChannel> channels) : sym_(sym), channels_(std::move(channels)) {}
+
+    Symmetry sym_;
+    std::vector<PackedChannel> channels_;
+};
+
+static_assert(std::ranges::random_access_range<FusionChannelList const>);
+
+/// \brief Count the fusion vertices from a and b to c, returning zero for a forbidden sector.
+/// \throws std::invalid_argument If the sectors belong to different symmetries.
+/// \throws std::overflow_error If the product multiplicity exceeds std::size_t.
+auto multiplicity(QNum const& a, QNum const& b, QNum const& c) -> std::size_t;
 
 } // namespace uni20::symmetry
 
