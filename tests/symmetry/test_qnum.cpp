@@ -238,10 +238,9 @@ TEST(QNumListTest, SinglePassCodesPreserveRepetitionsUntilNormalized)
   EXPECT_TRUE(std::ranges::equal(list.codes(), std::array{0u, 1u}));
 }
 
-TEST(QNumListTest, EnforcesSharedSymmetryAndNormalizes)
+TEST(QNumListTest, ContainsAndNormalizes)
 {
   Symmetry const sym{"N:U(1)"};
-  Symmetry const other{"Sz:U(1)"};
 
   QNumList list(sym);
   list.push_back(make_qnum(sym, {{"N", 2}}));
@@ -249,24 +248,29 @@ TEST(QNumListTest, EnforcesSharedSymmetryAndNormalizes)
   list.push_back(make_qnum(sym, {{"N", 2}}));
 
   EXPECT_TRUE(list.contains(make_qnum(sym, {{"N", 1}})));
-  EXPECT_THROW(static_cast<void>(list.contains(make_qnum(other, {{"Sz", 1}}))), std::invalid_argument);
+  EXPECT_FALSE(list.contains(QNum::identity(sym)));
 
   list.normalize();
   ASSERT_EQ(list.size(), 2);
   EXPECT_EQ(u1_component(list[0], "N"), U1{1});
   EXPECT_EQ(u1_component(list[1], "N"), U1{2});
-
-  EXPECT_THROW(list.push_back(make_qnum(other, {{"Sz", 0}})), std::invalid_argument);
 }
 
-TEST(QNumListTest, ConstructorRejectsMismatchedInitialValues)
+#ifndef NDEBUG
+TEST(QNumListDeathTest, RequiresMatchingSymmetry)
 {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   Symmetry const sym{"N:U(1)"};
-  Symmetry const other{"Sz:U(1)"};
+  auto const other = QNum::identity(Symmetry{"Sz:U(1)"});
+  QNumList list(sym, {QNum::identity(sym)});
 
-  EXPECT_THROW(static_cast<void>(QNumList(sym, {make_qnum(sym, {{"N", 0}}), make_qnum(other, {{"Sz", 0}})})),
-               std::invalid_argument);
+  EXPECT_DEATH(list.contains(QNum{}), "QNumList::contains");
+  EXPECT_DEATH(list.contains(other), "QNumList::contains");
+  EXPECT_DEATH(list.push_back(QNum{}), "QNumList::push_back");
+  EXPECT_DEATH(list.push_back(other), "QNumList::push_back");
+  EXPECT_DEATH(static_cast<void>(QNumList(sym, {QNum::identity(sym), other})), "QNumList::push_back");
 }
+#endif
 
 TEST(QNumListTest, ClearPreservesTypedEmptyList)
 {
