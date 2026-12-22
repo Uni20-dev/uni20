@@ -114,6 +114,7 @@ TEST(ChargePacking, MatchesSortedFiniteProductsWithUnequalScales)
       return std::lexicographical_compare(a.rbegin(), a.rend(), b.rbegin(), b.rend());
     });
     ASSERT_EQ(packing.charge_count(), tuples.size());
+    EXPECT_THROW((void)packing.unpack(tuples.size()), std::invalid_argument);
     for (Word i = 0; i < tuples.size(); ++i)
     {
       ASSERT_EQ(packing.pack(tuples[i]), i);
