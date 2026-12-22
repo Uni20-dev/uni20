@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <uni20/common/trace.hpp>
 #include <uni20/symmetry/block_sector.hpp>
 #include <uni20/symmetry/indexed_value_iterator.hpp>
 #include <uni20/symmetry/space.hpp>
@@ -31,6 +32,7 @@ namespace uni20
 class IrregularSpace {
   public:
     /// \brief Construct an empty irregular space tied to one symmetry.
+    /// \pre sym is valid.
     /// \param sym Symmetry carried by every block.
     /// \param label Semantic leg label.
     explicit IrregularSpace(symmetry::Symmetry sym, std::string label = {}) : qnums_(sym), label_(std::move(label))
@@ -39,6 +41,7 @@ class IrregularSpace {
     }
 
     /// \brief Construct an irregular space from an ordered block list.
+    /// \pre sym is valid and every sector charge is valid and belongs to sym.
     /// \param sym Symmetry carried by every block.
     /// \param sectors Ordered blocks; repeated quantum numbers are preserved.
     /// \param label Semantic leg label.
@@ -49,6 +52,7 @@ class IrregularSpace {
     }
 
     /// \brief Construct an irregular space from an input range.
+    /// \pre sym is valid and every sector charge is valid and belongs to sym.
     /// \tparam Sectors Input range whose elements construct `BlockSector`.
     /// \param sym Symmetry carried by every block.
     /// \param sectors Ordered blocks; repeated quantum numbers are preserved.
@@ -78,11 +82,12 @@ class IrregularSpace {
     auto total_dim() const -> std::size_t { return std::accumulate(dims_.begin(), dims_.end(), std::size_t{0}); }
 
     /// \brief Return whether any block carries the requested quantum number.
+    /// \pre q is valid and belongs to the space symmetry.
     /// \param q Quantum number to search for.
     /// \return `true` when at least one matching block exists.
     auto contains(symmetry::QNum q) const -> bool
     {
-      if (!q.valid()) throw std::invalid_argument("IrregularSpace requires a valid quantum number");
+      this->verify_symmetry(q, "IrregularSpace::contains");
       return qnums_.contains(q);
     }
 
@@ -120,16 +125,18 @@ class IrregularSpace {
     auto operator==(IrregularSpace const& other) const -> bool = default;
 
   private:
-    /// \brief Throw if the required symmetry handle is invalid.
     void verify_symmetry() const
     {
-      if (!this->symmetry().valid())
-      {
-        throw std::invalid_argument("IrregularSpace requires a valid symmetry");
-      }
+      DEBUG_PRECONDITION(this->symmetry().valid(), "IrregularSpace::IrregularSpace requires a valid symmetry");
     }
 
-    /// \brief Append construction-time blocks after validating them.
+    void verify_symmetry(symmetry::QNum const& q, char const* operation) const
+    {
+      DEBUG_PRECONDITION(q.valid() && q.symmetry() == this->symmetry(), "charge must match the space symmetry",
+                         operation);
+    }
+
+    /// \brief Append blocks in input order and reject zero-dimensional blocks.
     /// \tparam Sectors Input range whose elements construct `BlockSector`.
     /// \param sectors Ordered block range.
     template <std::ranges::input_range Sectors> void append_sectors(Sectors&& sectors)
@@ -142,7 +149,7 @@ class IrregularSpace {
       for (auto&& input : sectors)
       {
         BlockSector sector(std::forward<decltype(input)>(input));
-        if (!sector.q.valid()) throw std::invalid_argument("IrregularSpace requires a valid quantum number");
+        this->verify_symmetry(sector.q, "IrregularSpace::IrregularSpace");
         if (sector.dim == 0)
         {
           throw std::invalid_argument("IrregularSpace blocks must have positive dimension");

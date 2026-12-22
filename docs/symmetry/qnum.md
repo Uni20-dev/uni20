@@ -537,13 +537,19 @@ static_assert(!SymmetrySpace<DenseSpace>);
 The structural portion of a space is immutable. `set_label(...)` is the only
 mutation supplied by these values. Exact equality includes the label.
 
+`BlockSpace`, `IrregularSpace` and `LocalSpace` require a valid symmetry,
+even for an empty space. Charges supplied to constructors or `contains(q)`
+must be valid and belong to that symmetry. Debug builds check these C++
+preconditions. Python bindings must validate user input at the Python
+boundary before constructing or querying a space.
+
 ### BlockSpace
 
 `BlockSpace` owns a `QNumList`, a vector of positive degeneracy dimensions
 and a semantic leg label. Each charge occurs once. Construction accepts a
 valid `Symmetry` and an optional initializer list or input range of
 `BlockSector` values. It sorts the sectors by packed code before separating
-the charges and dimensions, and rejects repeated or foreign charges.
+the charges and dimensions, and rejects repeated charges.
 
 `qnums()` returns the owned list by const reference. `dims()` returns a
 `std::span<std::size_t const>` in the same order. These views borrow from
