@@ -633,12 +633,16 @@ void lapack_self_adjoint_eigh_or_throw(... mdspan-like operands ...);
 cannot be staged as a direct no-copy BLAS view and `unsupported_transform` when
 the provider cannot express the required transform. GEMV therefore declines a
 conjugating input vector, while a conjugating row-major matrix can lower to
-conjugate-transpose. Once staging succeeds, dimension consistency is a checked
-precondition: invalid operation parameters are logic errors and should abort
-through `CHECK`/`CHECK_EQUAL`, not report ordinary kernel non-acceptance.
+conjugate-transpose.
 
-GEMM shape validation precedes provider staging. An empty output succeeds
-without inspecting operand layouts. A zero inner extent is mathematically the
+Matching dimensions are a caller precondition for the direct BLAS wrappers.
+`linalg::blas::probe_gemm`, `try_gemm` and `gemm` check shapes only in Debug,
+before provider staging. The tensor front ends check shapes in every build.
+The direct GEMV wrappers also check dimensions in every build once staging
+succeeds.
+
+For GEMM, an empty output succeeds without inspecting operand layouts.
+A zero inner extent is mathematically the
 update `C = beta*C`. The host BLAS backend declines that runtime instance before
 side effects and `CpuReferenceBackend` performs the update. cuBLAS accepts null
 zero-sized input buffers and applies the update directly.

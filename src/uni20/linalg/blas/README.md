@@ -33,10 +33,12 @@ tensor-level linalg front ends.
   opcodes and GEMV has no vector-conjugation opcode. The transform helper can
   spell conjugate-only as `R`; OpenBLAS exposes this through
   `CblasConjNoTrans` and its develop-branch Fortran GEMM dispatcher, while MKL
-  Fortran GEMM rejected `R` in local testing. Checked wrappers treat
-  inconsistent operation dimensions or unsupported direct transforms as logic
-  errors and abort through Uni20 checks. Prepared
-  wrappers that allocate temporaries, or explicit provider extensions such as
+  Fortran GEMM rejected `R` in local testing. Checked wrappers abort on
+  unsupported direct transforms. Matching dimensions are a caller precondition.
+  The direct `probe_gemm`, `try_gemm` and `gemm` wrappers check shapes only in
+  Debug. The tensor front ends and direct GEMV wrappers check dimensions in
+  every build. Prepared wrappers that allocate temporaries, or explicit
+  provider extensions such as
   OpenBLAS conjugate-no-transpose, should make that contract explicit in their
   names and documentation. Prepared wrappers may also use internal
   output-storage conjugation as a non-user-visible workaround for unsupported
