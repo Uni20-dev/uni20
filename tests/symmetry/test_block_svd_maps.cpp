@@ -113,6 +113,219 @@ template <class A, class Reference> void check_factors(A const& a, Reference con
   verify(left, values, right, true);
 }
 
+auto clustered_map()
+{
+  symmetry::Symmetry const sym{"N:U(1)"};
+  auto zero = symmetry::QNum::identity(sym);
+  auto one = symmetry::make_qnum(sym, {{"N", 1}});
+  BlockSpace const y(sym, {{zero, 8}, {one, 8}}, "y");
+  BlockSpace const x(sym, {{zero, 10}, {one, 8}}, "x");
+  using Map = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map a(sym, Codomain{y}, Domain{x});
+  // Each local spacing exceeds .09. Alternating charges bridge the gap to 7.55.
+  std::array<double, 8> first{9, 8, 7.85, 7.70, 7.55, 3, 2, 1}, second{7.925, 7.775, 7.625, 3, 2, 1, .5, .25};
+  for (index_type i = 0; i < 8; ++i)
+  {
+    a.block(BlockKey<2>{{0, 0}})[i, 9 - i] = cdouble{.6, .8} * first[i];
+    a.block(BlockKey<2>{{1, 1}})[i, 7 - i] = cdouble{-.8, .6} * second[i];
+  }
+  return a;
+}
+
+template <class Factor> auto read_factor(Factor const& a)
+{
+#if UNI20_BACKEND_CUSOLVER
+  if constexpr (!ImmediateBlockTensorView<Factor>)
+    return to_host(a);
+  else
+#endif
+    return a;
+}
+
+template <class Map> void check_selected(Map const& a, BlockSvdDriver driver)
+{
+  auto full = block_svd(clustered_map());
+  for (auto mode : {linalg::ClusterMode::Keep, linalg::ClusterMode::Drop, linalg::ClusterMode::Split})
+  {
+    linalg::SvdTruncationPolicy<double> policy{.maximum_retained_extent = 2,
+                                               .clusters = {.mode = mode, .relative_tolerance = .01}};
+    BlockSvdReport report;
+    auto [u, s, vh, info] = linalg::truncated_svd(a, policy, {}, &report);
+    auto chosen = select_svd_states(full.spectrum(), policy);
+    auto ref = materialize_svd(full, chosen);
+    EXPECT_EQ(report.size(), mode == linalg::ClusterMode::Keep ? 4u : 2u);
+    for (auto const& solve : report)
+    {
+      EXPECT_EQ(solve.driver, driver);
+      EXPECT_LT(solve.computed_rank, solve.available_rank);
+    }
+    EXPECT_EQ(info.available_rank, 16u);
+    EXPECT_EQ(info.retained_rank, ref.truncation.retained_rank);
+    EXPECT_EQ(info.cluster_adjustment, ref.truncation.cluster_adjustment);
+    EXPECT_NEAR(info.original_squared_norm, ref.truncation.original_squared_norm, 1e-10);
+    EXPECT_NEAR(info.discarded_weight, ref.truncation.discarded_weight, 1e-12);
+    ASSERT_EQ(s.domain(), ref.singular_values.domain());
+    auto reference =
+        contract(ref.left_singular_vectors, contract(ref.singular_values, ref.right_singular_vectors_adjoint));
+    auto actual = contract(read_factor(u), contract(read_factor(s), read_factor(vh)));
+    for (auto key : reference.stored_keys())
+    {
+      auto got = actual.block(key), expected = reference.block(key);
+      test::for_each_block_index(got, [&](auto... i) { EXPECT_LT(math::abs(got[i...] - expected[i...]), 1e-11); });
+    }
+  }
+  BlockSvdReport report;
+  auto by_weight =
+      linalg::truncated_svd(a, {.maximum_retained_extent = 2, .maximum_discarded_weight = .1}, {}, &report);
+  ASSERT_EQ(report.size(), 2u);
+  for (auto const& solve : report)
+    EXPECT_EQ(solve.driver, BlockSvdDriver::Gesvd);
+}
+
+TEST(BlockSvdMaps, SelectedSectorsExtendAcrossCharges) { check_selected(clustered_map(), BlockSvdDriver::Gesvdx); }
+
+TEST(BlockSvdMaps, GesvdxWorkspaceDependsOnScalar)
+{
+  using linalg::lapack_detail::try_gesvdx_workspace;
+  // Exercise the allocation plan without allocating a 12000 by 12000 matrix.
+  auto const real = try_gesvdx_workspace<double>(12000, 12000);
+  ASSERT_TRUE(real);
+  EXPECT_EQ(real->integer_work, 144000u);
+  EXPECT_EQ(real->real_work, 0u);
+  auto const complex_work = try_gesvdx_workspace<cdouble>(12000, 12000);
+  if constexpr (sizeof(blas_int) == 4)
+  {
+    EXPECT_FALSE(complex_work);
+    // LP64 real GESVDX fits here. The complex RWORK bound instead
+    // routes the request for two candidates to the full solver.
+    EXPECT_EQ(uni20::detail::host_svd_candidate_count<double>(11239, 11239, 2), 2u);
+    EXPECT_EQ(uni20::detail::host_svd_candidate_count<cdouble>(11239, 11239, 2), 11239u);
+    EXPECT_FALSE(try_gesvdx_workspace<float>(33000, 33000));
+  }
+  else
+  {
+    ASSERT_TRUE(complex_work);
+    EXPECT_EQ(complex_work->real_work, 2448480000u);
+  }
+  EXPECT_FALSE(try_gesvdx_workspace<double>(numeric_limits<blas_int>::max() / 12 + 1,
+                                           numeric_limits<blas_int>::max() / 12 + 1));
+}
+
+TEST(BlockSvdMaps, OmittedTailCanExceedTheScalarRange)
+{
+  symmetry::Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{symmetry::QNum::identity(sym), 4}}, "x");
+  using Map = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map a(sym, Codomain{x}, Domain{x});
+  auto b = a.block(BlockKey<2>{{0, 0}});
+  b[0, 0] = 1.7e308;
+  b[1, 1] = 1.6e308;
+  b[2, 2] = 1.5e308;
+  b[3, 3] = 1.4e308;
+  linalg::SvdTruncationPolicy<double> policy{.maximum_retained_extent = 1};
+  BlockSvdReport report;
+  auto cut = linalg::truncated_svd(a, policy, {}, &report);
+  ASSERT_EQ(report.size(), 1u);
+  EXPECT_EQ(report.front().driver, BlockSvdDriver::Gesvdx);
+  auto full = block_svd(a);
+  auto selection = select_svd_states(full.spectrum(), policy);
+  EXPECT_EQ(selection.truncation().original_squared_norm, numeric_limits<double>::infinity());
+  EXPECT_EQ(cut.truncation.original_squared_norm, selection.truncation().original_squared_norm);
+  EXPECT_NEAR(selection.truncation().discarded_weight, 677. / 966., 1e-14);
+  EXPECT_NEAR(cut.truncation.discarded_weight, selection.truncation().discarded_weight, 1e-14);
+}
+
+TEST(BlockSvdMaps, OmittedTailSurvivesCancellation)
+{
+  symmetry::Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{symmetry::QNum::identity(sym), 5}}, "x");
+  using Map = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map a(sym, Codomain{x}, Domain{x});
+  auto b = a.block(BlockKey<2>{{0, 0}});
+  b[0, 0] = 1.;
+  b[1, 1] = 1e-9;
+  b[2, 2] = 8e-10;
+  b[3, 3] = 6e-10;
+  b[4, 4] = 1e-10;
+  BlockSvdReport report;
+  auto cut = linalg::truncated_svd(a, {.maximum_retained_extent = 1}, {}, &report);
+  ASSERT_EQ(report.size(), 1u);
+  EXPECT_EQ(report[0].driver, BlockSvdDriver::Gesvdx);
+  EXPECT_NEAR(cut.truncation.discarded_weight, 2.01e-18, 1e-28);
+}
+
+template <class T> class DegenerateSectorSvd : public ::testing::Test {};
+using DegenerateSectorScalars = ::testing::Types<float, double, cfloat, cdouble>;
+TYPED_TEST_SUITE(DegenerateSectorSvd, DegenerateSectorScalars);
+
+// A sector with exact zero singular values inside the requested range is one the
+// selected host driver cannot serve. The call must give the full route's result.
+template <class T, class Fill>
+void expect_full_route(std::size_t rows, std::size_t columns, std::size_t retained, Fill&& fill)
+{
+  using R = make_real_t<T>;
+  symmetry::Symmetry const sym{"N:U(1)"};
+  auto const zero = symmetry::QNum::identity(sym);
+  BlockSpace const y(sym, {{zero, rows}}, "y"), x(sym, {{zero, columns}}, "x");
+  using Map = BlockTensor<T, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map a(sym, Codomain{y}, Domain{x});
+  auto block = a.block(BlockKey<2>{{0, 0}});
+  for (std::size_t i = 0; i < rows; ++i)
+    for (std::size_t j = 0; j < columns; ++j)
+      block[i, j] = fill(i, j);
+  linalg::SvdTruncationPolicy<R> const policy{.maximum_retained_extent = retained};
+  BlockSvdReport report;
+  auto [u, s, vh, info] = linalg::truncated_svd(a, policy, {}, &report);
+  ASSERT_FALSE(report.empty());
+  EXPECT_EQ(report.back().driver, BlockSvdDriver::Gesvd);
+  auto full = block_svd(a);
+  auto ref = materialize_svd(full, select_svd_states(full.spectrum(), policy));
+  R const tolerance = R{64} * numeric_limits<R>::epsilon();
+  EXPECT_EQ(info.retained_rank, ref.truncation.retained_rank);
+  EXPECT_EQ(info.cluster_adjustment, ref.truncation.cluster_adjustment);
+  EXPECT_NEAR(info.original_squared_norm, ref.truncation.original_squared_norm,
+              tolerance * (R{1} + ref.truncation.original_squared_norm));
+  EXPECT_NEAR(info.discarded_weight, ref.truncation.discarded_weight, tolerance);
+  ASSERT_EQ(s.domain(), ref.singular_values.domain());
+  auto reference =
+      contract(ref.left_singular_vectors, contract(ref.singular_values, ref.right_singular_vectors_adjoint));
+  auto actual = contract(u, contract(s, vh));
+  for (auto key : reference.stored_keys())
+  {
+    auto got = actual.block(key), expected = reference.block(key);
+    test::for_each_block_index(got, [&](auto... i) { EXPECT_LT(math::abs(got[i...] - expected[i...]), tolerance); });
+  }
+}
+
+TYPED_TEST(DegenerateSectorSvd, ZeroSector)
+{
+  for (std::size_t n : {1u, 4u, 9u})
+    expect_full_route<TypeParam>(n, n, 1, [](std::size_t, std::size_t) { return TypeParam{}; });
+  expect_full_route<TypeParam>(8, 4, 2, [](std::size_t, std::size_t) { return TypeParam{}; });
+  expect_full_route<TypeParam>(4, 8, 2, [](std::size_t, std::size_t) { return TypeParam{}; });
+}
+
+TYPED_TEST(DegenerateSectorSvd, ZeroSingularValuesInsideTheRequestedRange)
+{
+  using R = make_real_t<TypeParam>;
+  // diag(1, 1/2, 0, 0), with three values requested for two retained.
+  expect_full_route<TypeParam>(
+      4, 4, 2, [](std::size_t i, std::size_t j) { return i == j && i < 2 ? TypeParam(R{1} / R(i + 1)) : TypeParam{}; });
+  // Dense in the upper half of the rows and zero below.
+  for (std::size_t n : {4u, 8u})
+    expect_full_route<TypeParam>(n, n, n / 2, [n](std::size_t i, std::size_t j) {
+      return i < n / 2 ? TypeParam(R(1 + (3 * i + 5 * j) % 7) / R{8}) : TypeParam{};
+    });
+}
+
+TYPED_TEST(DegenerateSectorSvd, RankOneSector)
+{
+  using R = make_real_t<TypeParam>;
+  // Single-precision GESVDX reports an internal failure for some of these sizes.
+  for (std::size_t n : {5u, 6u, 16u, 33u})
+    expect_full_route<TypeParam>(n, n, 1, [](std::size_t i, std::size_t j) { return TypeParam(R(i + 1) * R(j + 1)); });
+}
+
 TEST(BlockSvdMaps, RealAndComplexReconstructAcrossBothBoundaries)
 {
   auto a = sample_map<double>();
@@ -138,6 +351,8 @@ TEST(BlockSvdMaps, CudaReconstructsOnTheSourceDevice)
   auto b = sample_map<cdouble>();
   check_factors(to_device(a, runtime.device_resources(device)), a);
   check_factors(to_device(b, runtime.device_resources(device)), b);
+  auto map = clustered_map();
+  check_selected(to_device(map, runtime.device_resources(device)), BlockSvdDriver::SelectedEigh);
 }
 #endif
 } // namespace

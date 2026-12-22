@@ -683,8 +683,14 @@ For `a : Y ← X`, both calls return `U : Y ← B`, a real diagonal map
 `S : B ← B` and `Vh : B ← X`. The external legs keep their order, even
 when both boundaries have several legs. The new bond `B` contains one
 sector per retained charge. The truncation policy applies to all charges
-together and includes the cluster rule. The last argument of each call is
-an optional `linalg::SvdOptions`. Its driver applies to each sector.
+together and includes the cluster rule.
+
+Both calls accept `linalg::SvdOptions` to select the driver for each sector.
+Pass the options after the tensor in `svd(a, options)` and after the policy
+in `truncated_svd(a, policy, options)`. The truncated call also accepts an
+optional `BlockSvdReport*` after the options. It returns the same four
+fields with or without a report.
+
 The shared bond requires reduced vectors. Use the staged `block_svd`
 interface below for unpaired full bases or to name the bond at
 materialization.
@@ -699,6 +705,78 @@ complex identity and `linalg::scale_columns` with the real block's
 `diagonal_view<0, 1>`. The [map reconstruction test](../../tests/symmetry/test_block_svd_maps.cpp)
 shows the complete conversion. Both map calls are synchronous. The
 [asynchronous SVD calls](../tensor/operations.md) take dense matrices.
+
+### Selecting leading sector triplets
+
+Pass a `BlockSvdReport` to inspect every sector solve, including lookahead
+and retries. Entries are in charge order. Each records the charge, driver,
+available rank and computed rank for that solve.
+
+```cpp
+BlockSvdReport report;
+auto [u, s, vh, info] = linalg::truncated_svd(a, policy, {}, &report);
+```
+
+For real and complex fp32 and fp64, a finite maximum rank `D` with the
+default driver requests at most `D + 1` initial candidates from each
+sector. This also works with an absolute cutoff. The extra state resolves
+the global boundary and supplies the largest discarded value. With
+`ClusterMode::Keep`, another charge can bridge a local gap. After merging
+the spectra, any incomplete sector whose final probe is retained doubles
+its range up to its full rank. Repeat until the boundary is resolved.
+`Drop` and `Split` need no further candidates.
+
+- The host uses LAPACK `gesvdx` for a strict prefix. A sector whose
+  workspace bounds exceed the LAPACK integer range uses full SVD. The
+  bounds cover both direct and QR/LQ reduction. Only complex inputs
+  require the separate real workspace.
+- A sector for which `gesvdx` does not return the requested triplets
+  uses full SVD as well. Some providers report an internal failure for
+  sectors with exact zero singular values, for example OpenBLAS for
+  single-precision sectors of rank one.
+- The singular-value array passed to `gesvdx` has `2 min(m, n)` entries,
+  twice the documented size. When the bidiagonal matrix splits on an
+  exact zero, as it does for a zero sector, OpenBLAS uses that array for
+  the eigenvalues of a tridiagonal matrix of twice the order.
+- CUDA uses the largest eigenpairs of the Hermitian matrix with zero
+  diagonal blocks and off-diagonal blocks `A` and `A†`. Each positive
+  eigenvalue is a singular value. Its unit eigenvector stacks the two
+  singular vectors divided by √2. This avoids squaring the condition
+  number. To limit workspace, sectors with a longer dimension more than
+  three times the shorter one use full SVD.
+- A range reaching the sector rank uses full SVD. If the last candidate
+  is at most 32ε (host) or √ε (CUDA) times the leading sector value,
+  recompute that sector with full SVD to resolve the numerical null space.
+  Here ε is the real component type's machine epsilon.
+- An unbounded rank, a normalized squared cutoff, a discarded-weight
+  constraint, other precisions or a specified non-default exact driver
+  use the full spectra. These choices depend on input and policy, with
+  no runtime timing heuristic.
+
+The CUDA `SelectedEigh` entry includes an orthogonality correction on the
+source device. For a graded spectrum, splitting a dilation eigenvector
+can leave overlaps between different columns of `U` and between different
+rows of `Vh`. Normalizing each vector separately leaves these overlaps.
+For `k` candidates, reduced QR and LQ give `U = Qu R` and `Vh = L Qh`.
+The solver takes the SVD of the `k × k` core `R S L` and rotates the
+two bases by its singular vectors. This preserves the candidate product.
+One Newton step toward each polar factor then reduces rounding error
+from the rotations. For columns this step is `U (3I − U† U) / 2`, and
+for rows it is `(3I − Vh Vh†) Vh / 2`. The null-space test and global
+selection use the corrected singular values. No factor leaves the device.
+
+For a partial spectrum, the solver measures the Frobenius norm of
+`A − U S Vh` for the computed candidates in that sector. The factor copy
+and matrix product divide both terms by the square root of the leading
+sector singular value. The solver keeps this scale separate until it
+normalizes against the global leading value, so even a residual norm
+outside the scalar range can yield a finite discarded weight. The squared
+residual supplies the omitted weight. Its sum with the discarded candidate
+squares is normalized by the total of all candidate squares and omitted
+weights. This avoids subtracting nearly equal squared norms. Very small
+tails can still include reconstruction error at the square of the
+rounding scale. CUDA transfers the compact spectrum and one residual
+norm per partial sector for this calculation.
 
 ### Staged sector factorization
 

@@ -57,7 +57,7 @@ endif()
 
 if(TARGET uni20_backend_cusolver)
   add_test_module(cuda_sector_svd
-    SOURCES test_cuda_sector_svd.cpp
+    SOURCES test_cuda_sector_svd.cpp test_cuda_graded_svd.cpp
     LIBS uni20_symmetry uni20_linalg
   )
 endif()
