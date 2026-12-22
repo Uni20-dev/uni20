@@ -35,12 +35,12 @@ tensor-level linalg front ends.
   `CblasConjNoTrans` and its develop-branch Fortran GEMM dispatcher, while MKL
   Fortran GEMM rejected `R` in local testing. Checked wrappers abort on
   unsupported direct transforms. Matching dimensions are a caller precondition.
-  The direct `probe_gemm`, `try_gemm` and `gemm` wrappers check shapes only in
-  Debug. The tensor front ends and direct GEMV wrappers check dimensions in
-  every build. Prepared wrappers that allocate temporaries, or explicit
-  provider extensions such as
-  OpenBLAS conjugate-no-transpose, should make that contract explicit in their
-  names and documentation. Prepared wrappers may also use internal
+  The direct GEMM and GEMV wrappers check shapes only in Debug and leave
+  provider argument validation to BLAS. The tensor GEMM front ends check shapes
+  in every build. Prepared wrappers that allocate temporaries, or explicit
+  provider extensions such as OpenBLAS conjugate-no-transpose, should make
+  that contract explicit in their names and documentation. Prepared wrappers
+  may also use internal
   output-storage conjugation as a non-user-visible workaround for unsupported
   readable transform combinations.
 - Direct mdspan wrappers must not treat pointer-like `data_handle_type` as

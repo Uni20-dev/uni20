@@ -635,15 +635,16 @@ the provider cannot express the required transform. GEMV therefore declines a
 conjugating input vector, while a conjugating row-major matrix can lower to
 conjugate-transpose.
 
-Matching dimensions are a caller precondition for the direct BLAS wrappers.
-`linalg::blas::probe_gemm`, `try_gemm` and `gemm` check shapes only in Debug,
-before provider staging. The tensor front ends check shapes in every build.
-The direct GEMV wrappers also check dimensions in every build once staging
-succeeds.
+Matching dimensions are a caller precondition for the direct GEMM and GEMV
+wrappers. Debug builds check shapes before staging in `probe_gemm`, `try_gemm`
+and `gemm`, and after staging in `try_gemv` and `gemv`. BLAS sees only the
+lowered dimensions, so it cannot detect mismatches between operands.
+The provider validates its own arguments. The tensor GEMM front ends check
+shapes in every build.
 
-For GEMM, an empty output succeeds without inspecting operand layouts.
-A zero inner extent is mathematically the
-update `C = beta*C`. The host BLAS backend declines that runtime instance before
+For GEMM, an empty output succeeds without inspecting operand layouts. A zero
+inner extent gives the update `C = beta*C`. The host BLAS backend declines
+that runtime instance before
 side effects and `CpuReferenceBackend` performs the update. cuBLAS accepts null
 zero-sized input buffers and applies the update directly.
 

@@ -142,7 +142,8 @@ TEST(BlasGemvTest, EmptyInnerDimensionStillScalesOutput)
   EXPECT_DOUBLE_EQ(output[1], -9.0);
 }
 
-TEST(BlasGemvTest, CheckedWrapperRejectsMismatchedDimensions)
+#ifndef NDEBUG
+TEST(BlasGemvDeathTest, CheckedWrapperRejectsMismatchedDimensions)
 {
   std::vector<double> matrix_storage(4);
   std::vector<double> input_storage(2);
@@ -152,5 +153,10 @@ TEST(BlasGemvTest, CheckedWrapperRejectsMismatchedDimensions)
   uni20::mdspan<double, extents_1d, uni20::layout_left> input(input_storage.data(), 2);
   uni20::mdspan<double, extents_1d, uni20::layout_left> output(output_storage.data(), 3);
 
-  EXPECT_DEATH(uni20::linalg::blas::gemv(output, 1.0, matrix, input, 0.0), "output.size");
+  EXPECT_DEATH(uni20::linalg::blas::gemv(output, 1.0, matrix, input, 0.0), "DEBUG_PRECONDITION.*output.size");
+  uni20::mdspan<double, extents_1d, uni20::layout_left> short_input(input_storage.data(), 1);
+  uni20::mdspan<double, extents_1d, uni20::layout_left> matching_output(output_storage.data(), 2);
+  EXPECT_DEATH(uni20::linalg::blas::gemv(matching_output, 1.0, matrix, short_input, 0.0),
+               "DEBUG_PRECONDITION.*input.size");
 }
+#endif
