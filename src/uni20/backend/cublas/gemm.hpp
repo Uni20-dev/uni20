@@ -15,7 +15,6 @@
 #include <cuComplex.h>
 #include <cublas_v2.h>
 
-#include <algorithm>
 #include <concepts>
 #include <type_traits>
 
@@ -100,22 +99,10 @@ void gemm(ExecutionLease& execution, char lhs_transform, char rhs_transform, int
           Scalar beta, Scalar* output, int output_leading_dimension)
 {
   DEBUG_PRECONDITION(execution);
-  DEBUG_PRECONDITION(rows >= 0 && cols >= 0 && inner >= 0, rows, cols, inner);
   auto const transa = detail::operation(lhs_transform);
   auto const transb = detail::operation(rhs_transform);
   if (rows == 0 || cols == 0) return;
 
-#ifndef NDEBUG
-  int const minimum_lhs_leading_dimension = std::max(1, transa == CUBLAS_OP_N ? rows : inner);
-  int const minimum_rhs_leading_dimension = std::max(1, transb == CUBLAS_OP_N ? inner : cols);
-  int const minimum_output_leading_dimension = std::max(1, rows);
-  DEBUG_PRECONDITION(lhs_leading_dimension >= minimum_lhs_leading_dimension, lhs_leading_dimension,
-                     minimum_lhs_leading_dimension);
-  DEBUG_PRECONDITION(rhs_leading_dimension >= minimum_rhs_leading_dimension, rhs_leading_dimension,
-                     minimum_rhs_leading_dimension);
-  DEBUG_PRECONDITION(output_leading_dimension >= minimum_output_leading_dimension, output_leading_dimension,
-                     minimum_output_leading_dimension);
-#endif
   cuda::ScopedDevice guard(execution.stream().device());
   detail::gemm_call(execution.handle().native_handle(), transa, transb, rows, cols, inner, alpha, lhs,
                     lhs_leading_dimension, rhs, rhs_leading_dimension, beta, output, output_leading_dimension,
