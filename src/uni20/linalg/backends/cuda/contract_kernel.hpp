@@ -20,7 +20,7 @@ struct DeviceDiagonalContraction
 {
     StridedElementwisePlan64<3, contraction_axis_capacity> free;
     std::int64_t diagonal_size, dense_stride;
-    bool conj_dense;
+    bool conj_dense, conj_factor, both_diagonal;
     bool reads_inputs() const { return diagonal_size != 0; }
 };
 template <class S>

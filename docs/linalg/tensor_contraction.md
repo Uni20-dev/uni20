@@ -226,6 +226,12 @@ only `beta * output`. The kernel accepts matching single or double precision
 real or complex operands and real factors on complex values of matching precision.
 It acquires the rank-one component buffer directly on the operation stream.
 
+Two packed CUDA diagonal matrices contract to an ordinary matrix. A product
+term exists only at equal output coordinates within both component ranges.
+The kernel writes every other entry as zero when `beta` is zero and otherwise
+scales the previous entry by `beta`. It honors conjugation of either diagonal
+without expanding the inputs.
+
 For a native [cuTENSOR contraction](../backends/cuda/cutensor.md#operands-and-dispatch),
 both inputs and the output must start at 16-byte aligned addresses after
 applying block and view offsets and any rank-zero mapping origin.

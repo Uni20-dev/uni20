@@ -1,6 +1,8 @@
 #include "block_tensor_test_indices.hpp"
 #include <gtest/gtest.h>
+#include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
+#include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_svd.hpp>
 #include <uni20/symmetry/block_tensor_transfer.hpp>
 #include <uni20/symmetry/u1.hpp>
@@ -85,6 +87,7 @@ template <class A, class Reference> void check_factors(A const& a, Reference con
     };
     check(contract(u, contract(s, vh)));
     check(contract(contract(u, s), vh));
+    check(contract(u, contract(adjoint(s), vh)));
   };
   auto [u, s, vh] = linalg::svd(a);
   verify(u, s, vh, false);
@@ -93,6 +96,10 @@ template <class A, class Reference> void check_factors(A const& a, Reference con
   EXPECT_EQ(info.retained_rank, 3u);
   EXPECT_NEAR(info.discarded_weight, 4. / 120., 1e-13);
   verify(left, values, right, true);
+  auto const retained_norm = norm_host(values);
+  EXPECT_NEAR(retained_norm, math::sqrt(116.), 1e-11);
+  scale(values, 1. / retained_norm);
+  EXPECT_NEAR(inner_product_host(values, values), 1., 1e-12);
   auto [empty_u, empty_s, empty_vh, empty_info] = linalg::truncated_svd(a, {.maximum_retained_extent = 0});
   EXPECT_EQ(empty_info.retained_rank, 0U);
   EXPECT_TRUE(empty_s.stored_keys().empty());

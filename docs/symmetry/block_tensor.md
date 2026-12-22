@@ -708,6 +708,15 @@ dense block scales the corresponding rows or columns in a single kernel.
 The kernel accepts real factors for complex blocks of the same precision.
 It needs neither a square temporary nor a host transfer. See the
 [map reconstruction test](../../tests/symmetry/test_block_svd_maps.cpp).
+
+On either device, `norm(s)`, `inner_product(s, s)`, `scale(s, factor)` and
+`axpy(s, factor, s)` use the stored components. An adjoint, transpose,
+permutation or repartition keeps the same component storage. The adjoint
+conjugates complex components. As on the host, `contract(s, s)` produces
+a packed sparse tensor with full numerical blocks. A caller that needs
+strided blocks for a planar trace can explicitly `copy` the diagonal into
+a full block tensor with matching spaces and keys.
+
 Both map calls are synchronous. The
 [asynchronous SVD calls](../tensor/operations.md) take dense matrices.
 

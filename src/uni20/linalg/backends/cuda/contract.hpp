@@ -7,6 +7,8 @@
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 
+#include <algorithm>
+
 namespace uni20::linalg
 {
 namespace detail::cuda_reference
@@ -14,7 +16,7 @@ namespace detail::cuda_reference
 template <class D, class S>
 concept DiagonalFactor = RankedMdspecLike<D, 2> && DiagonalMdspecLike<D> && CudaAccessibleMdspec<D> &&
                          supports_elementwise_scale<S, typename D::value_type> && requires(D const& d) {
-                           requires is_raw_const_cuda_mdspec<decltype(diagonal_components(d))>;
+                           requires is_supported_cuda_mdspan<decltype(diagonal_components(d))>;
                            requires std::same_as<typename decltype(diagonal_components(d))::layout_type, layout_left>;
                          };
 
@@ -23,7 +25,9 @@ concept ContractionOperands = supports_elementwise_arithmetic<S> && AffineInput<
                               is_raw_mutable_cuda_mdspec<C> && MutableMdspecLike<C> &&
                               ((AffineInput<A, S, L> && AffineInput<B, S, R>) ||
                                (K == 1 && L == 2 && DiagonalFactor<A, S> && AffineInput<B, S, R>) ||
-                               (K == 1 && R == 2 && DiagonalFactor<B, S> && AffineInput<A, S, L>));
+                               (K == 1 && R == 2 && DiagonalFactor<B, S> && AffineInput<A, S, L>) ||
+                               (K == 1 && L == 2 && R == 2 && DiagonalFactor<A, S> && DiagonalFactor<B, S> &&
+                                (std::same_as<typename A::value_type, S> || std::same_as<typename B::value_type, S>)));
 
 template <class M> std::ptrdiff_t axis_stride(M const& m, std::size_t axis)
 {
@@ -116,6 +120,7 @@ auto prepare_diagonal_contraction(C& c, S alpha, M const& dense, D const& diagon
     plan.diagonal_size = factors.extent(0);
     plan.dense_stride = axis_stride(dense, contracted);
     plan.conj_dense = is_conjugated_cuda_mdspan<M>;
+    plan.conj_factor = is_conjugated_cuda_mdspan<decltype(factors)>;
   }
   // The surviving diagonal axis comes first for D * M and last for M * D.
   // Keep its coordinate separate until the kernel rules out structural zeros.
@@ -132,6 +137,36 @@ auto prepare_diagonal_contraction(C& c, S alpha, M const& dense, D const& diagon
   }
   if constexpr (!Left) append_axis(plan.free, c.extent(i), {axis_stride(c, i), 0, 1});
   return job;
+}
+
+template <class C, class S, class A, class B>
+auto prepare_diagonal_product(C& c, S alpha, A const& lhs, B const& rhs, S beta)
+{
+  // The first kernel operand has the output scalar type, even for a mixed real/complex pair.
+  if constexpr (!std::same_as<typename A::value_type, S>)
+    return prepare_diagonal_product(c, alpha, rhs, lhs, beta);
+  else
+  {
+    auto a = diagonal_components(lhs);
+    auto b = diagonal_components(rhs);
+    auto job = contraction_job<DeviceDiagonalContraction>(c, alpha, a, b, beta);
+    if (!job.resources) return job;
+    auto& plan = job.plan;
+    plan.both_diagonal = true;
+    if (alpha != S{} && a.extent(0) && b.extent(0))
+    {
+      uni20::detail::validate_cuda_descriptor_range(a);
+      uni20::detail::validate_cuda_descriptor_range(b);
+      plan.diagonal_size = std::min(a.extent(0), b.extent(0));
+      plan.conj_dense = is_conjugated_cuda_mdspan<decltype(a)>;
+      plan.conj_factor = is_conjugated_cuda_mdspan<decltype(b)>;
+    }
+    // Only equal output coordinates have a product term. The other entries
+    // still need a write, including when the destination was uninitialized.
+    append_axis(plan.free, c.extent(0), {axis_stride(c, 0), 1, 0});
+    append_axis(plan.free, c.extent(1), {axis_stride(c, 1), 0, 1});
+    return job;
+  }
 }
 
 template <class C, class S, class A, class B, std::size_t L, std::size_t R, std::size_t K>
@@ -178,7 +213,9 @@ auto prepare_contraction(C& c, S alpha, A& a, B& b, S beta, ContractionAxes<L, R
 {
   auto extents = contraction_output_extents(a, b, axes);
   CHECK(c.extents() == extents, "CUDA contraction output shape mismatch");
-  if constexpr (DiagonalFactor<A, S>)
+  if constexpr (DiagonalFactor<A, S> && DiagonalFactor<B, S>)
+    return prepare_diagonal_product(c, alpha, a, b, beta);
+  else if constexpr (DiagonalFactor<A, S>)
     return prepare_diagonal_contraction<true>(c, alpha, b, a, beta, axes.rhs_contracted[0], axes.rhs_surviving);
   else if constexpr (DiagonalFactor<B, S>)
     return prepare_diagonal_contraction<false>(c, alpha, a, b, beta, axes.lhs_contracted[0], axes.lhs_surviving);

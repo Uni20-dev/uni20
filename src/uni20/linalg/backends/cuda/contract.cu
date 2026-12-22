@@ -46,8 +46,9 @@ __global__ void diagonal_contraction_kernel(DeviceDiagonalContraction plan, S* o
     auto const offsets = plan.free.offsets(i);
     auto const k = offsets[2];
     V value{};
-    if (k < plan.diagonal_size)
-      value = alpha * (load(dense, offsets[1] + k * plan.dense_stride, plan.conj_dense) * load(diagonal, k, false));
+    if (k < plan.diagonal_size && (!plan.both_diagonal || offsets[1] == k))
+      value = alpha *
+              (load(dense, offsets[1] + k * plan.dense_stride, plan.conj_dense) * load(diagonal, k, plan.conj_factor));
     if (read_output) value += beta * dest.load(offsets[0]);
     dest.access(offsets[0]) = value;
   }
