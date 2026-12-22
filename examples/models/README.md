@@ -888,7 +888,7 @@ tensors has circumference `m × 2^log2_width`.
 | `--rule=pairs` (default) | The leading `D` Gram eigenvalues, with the k-th states of `k` and `q - k` taken or dropped together, so that `D_k = D_{q-k}`. The self-dual charges `0` and, for even `q`, `q / 2` count singly. Values equal to within `1e-9` form a cluster, and a cluster is taken whole or not at all, so the bond may hold fewer than `D` states. |
 | `--rule=global` | The leading `D` Gram eigenvalues whatever their charge. |
 | `--max-distance=R` | Either rule, restricted to charges with `min(k, q - k) <= R`. |
-| `--counts=FILE` | Explicit `D_k`: one line per move, `k:count k:count ...`, moves in the order y, x, y, x. Moves beyond the file fall back to `--rule`. |
+| `--counts=FILE` | Explicit `D_k`: one line per move, `k:count k:count ...`, moves in the order y, x, y, x. A listed move is taken as written, whatever `--rule` and `--max-distance` say. Moves beyond the file fall back to `--rule` and `--max-distance`. |
 
 At very low temperature the charges are degenerate and the leading cluster holds
 every charge, so the pair rule with `q = 3` needs a bond of at least 3; the

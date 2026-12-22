@@ -104,7 +104,7 @@ charge, the group's sum of the two labels.
 | `global` | the leading `D` Gram eigenvalues whatever their charge |
 | `conjugate_pairs` | the same with the k-th states of `k` and its dual kept together |
 | `max_distance` | either rule, restricted to charges within that distance |
-| `sector_counts` | explicit `D_q`, and nothing else; a schedule gives them per move |
+| `sector_counts` | explicit `D_q`, and nothing else: neither rule and no `max_distance` applies to them; a schedule gives them per move |
 
 The conjugate lock is the pairs rule at `N >= 3`: a unit is one eigenvalue of
 a self-dual charge (cost 1) or the k-th eigenvalues of a charge and its dual

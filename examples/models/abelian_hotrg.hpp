@@ -459,8 +459,8 @@ enum class cut_kind
 
 /// \brief How many states to keep, and in which charge sectors.
 /// \details `sector_counts`, when not empty, is the whole rule: the leading D_q states of each
-///          listed sector and nothing else.  Otherwise `kind` chooses among the sectors with
-///          distance(q) <= `max_distance`, keeping at most `total` states.
+///          listed sector and nothing else, whatever `max_distance` says.  Otherwise `kind` chooses
+///          among the sectors with distance(q) <= `max_distance`, keeping at most `total` states.
 ///
 ///          `conjugate_pairs` is the rule of cytnx_rg's XY driver.  A unit is one eigenvalue of a
 ///          self-dual charge (cost 1) or the k-th eigenvalues of a charge q and its dual together
@@ -473,7 +473,7 @@ struct cut_rule
 {
     cut_kind kind = cut_kind::global;
     idx total = 0;                         ///< Largest bond dimension; 0 leaves it unbounded.
-    std::optional<int> max_distance = {};  ///< Drop every sector with distance(q) above this bound.
+    std::optional<int> max_distance = {};  ///< `kind` skips every sector with distance(q) above this bound.
     std::map<int, idx> sector_counts = {}; ///< Explicit D_q.
     double tie = 1e-9;                     ///< Relative width of a cluster of equal units.
     double relative_cutoff = 0.0;          ///< Drop eigenvalues below this fraction of the largest.
@@ -526,8 +526,7 @@ template <uni20::Real R>
   if (!(largest > R(0))) return {};
   auto const p = uni20::precision_of(largest);
   R const floor = largest * real<R>(rule.relative_cutoff, p);
-  auto usable = [&](int q) {
-    if (rule.max_distance && g.distance(q) > *rule.max_distance) return idx{0};
+  auto above_floor = [&](int q) {
     auto const found = spectrum.find(q);
     if (found == spectrum.end()) return idx{0};
     idx count = 0;
@@ -536,13 +535,18 @@ template <uni20::Real R>
     return count;
   };
 
+  // Explicit counts are the whole rule, so the distance bound does not apply to them.
   std::map<int, idx> counts;
   if (!rule.sector_counts.empty())
   {
     for (auto const& [q, wanted] : rule.sector_counts)
-      if (auto const count = std::min(wanted, usable(q)); count > 0) counts[q] = count;
+      if (auto const count = std::min(wanted, above_floor(q)); count > 0) counts[q] = count;
     return counts;
   }
+
+  auto usable = [&](int q) {
+    return rule.max_distance && g.distance(q) > *rule.max_distance ? idx{0} : above_floor(q);
+  };
 
   // One unit is a set of states taken together: one state, or the k-th states of q and its dual.
   struct unit

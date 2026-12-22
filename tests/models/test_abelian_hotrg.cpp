@@ -392,6 +392,21 @@ TYPED_TEST(AbelianHotrgCuts, MissingDualKeepsNoUnpairedCharge)
   EXPECT_EQ(counts, (std::map<int, idx>{{0, 1}}));
 }
 
+TYPED_TEST(AbelianHotrgCuts, ExplicitCountsAreNotCutByTheDistanceBound)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  // `max_distance` bounds the charges a rule chooses among.  Explicit D_q are the whole rule: a listed
+  // charge beyond the bound is kept, and a listed charge keeps at most the states it has.
+  auto const g = charge_group::of(Symmetry{"Q:Z(3)"});
+  std::map<int, std::vector<R>> const spectrum{
+      {0, {C::real(1), C::real(1) / 2}}, {1, {C::real(9) / 10}}, {2, {C::real(9) / 10}}};
+  abelian::cut_rule rule{.kind = abelian::cut_kind::global, .total = 3, .max_distance = 0};
+  EXPECT_EQ(abelian::detail::counts_for(g, spectrum, rule), (std::map<int, idx>{{0, 2}}));
+  rule.sector_counts = {{0, 1}, {1, 1}, {2, 3}};
+  EXPECT_EQ(abelian::detail::counts_for(g, spectrum, rule), (std::map<int, idx>{{0, 1}, {1, 1}, {2, 1}}));
+}
+
 TYPED_TEST(AbelianHotrgCuts, ZFourAsymmetryComesFromTheConjugatePair)
 {
   using C = TypeParam;
