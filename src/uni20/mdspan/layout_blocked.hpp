@@ -1,10 +1,10 @@
 #pragma once
 
+#include <uni20/common/debug_checks.hpp>
 #include <uni20/core/compiler_attributes.hpp>
 #include <uni20/mdspan/extents.hpp>
 
 #include <algorithm>
-#include <cassert>
 #include <cstddef>
 #include <limits>
 
@@ -69,7 +69,7 @@ template <std::size_t TileRows, std::size_t TileColumns> struct layout_blocked
         /// \pre The mapping is strided and axis is zero or one.
         UNI20_HOST_DEVICE constexpr index_type stride(rank_type axis) const noexcept
         {
-          assert(axis < 2 && this->is_strided());
+          DEBUG_PRECONDITION(axis < 2 && this->is_strided());
           if (TileColumns == 1 && shape_.extent(0) <= index_type(TileRows) && shape_.extent(1) > 1)
             return axis == 0 ? 1 : shape_.extent(0);
           return axis == 0 ? shape_.extent(1) : 1;

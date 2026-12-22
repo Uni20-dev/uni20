@@ -10,6 +10,7 @@
 #include <uni20/linalg/async/matrix_product.hpp>
 #include <uni20/linalg/backends/cublas/gemm.hpp>
 #include <uni20/linalg/backends/cublas/gemm_task.hpp>
+#include <uni20/linalg/cublas/gemm.hpp>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/linalg/ops/contract.hpp>
 #include <uni20/linalg/ops/gemm.hpp>
@@ -303,6 +304,30 @@ auto try_kernel(PreparedOutputObserverBackend backend, uni20::linalg::assign_pro
 {
   *backend.observed = output.extent(0) == 2 && output.extent(1) == 2;
   return uni20::linalg::KernelAttempt::success;
+}
+
+TEST(CublasGemmTest, TransposedProductRetainsInnerExtent)
+{
+  namespace blas = uni20::linalg::blas;
+  blas::BlasWritableMatrix<double> output{.rows = 2, .cols = 4, .leading_dimension = 2};
+  blas::BlasReadableMatrix<double> lhs{
+      .rows = 3, .cols = 2, .leading_dimension = 3, .transform = blas::MatrixTransform::transpose};
+  blas::BlasReadableMatrix<double> rhs{.rows = 3, .cols = 4, .leading_dimension = 3};
+  using uni20::linalg::cublas::detail::require_gemm_shape;
+  EXPECT_EQ(require_gemm_shape(output, lhs, rhs), 3);
+  rhs.rows = 2;
+  EXPECT_DEATH((void)require_gemm_shape(output, lhs, rhs), "lhs_cols");
+  rhs.rows = 3;
+  ++output.rows;
+  EXPECT_DEATH((void)require_gemm_shape(output, lhs, rhs), "output.rows");
+  --output.rows;
+  ++output.cols;
+  EXPECT_DEATH((void)require_gemm_shape(output, lhs, rhs), "output.cols");
+}
+
+TEST(CublasGemmDeathTest, RejectsNegativeProviderDimensions)
+{
+  EXPECT_DEATH(static_cast<void>(uni20::linalg::cublas::detail::cublas_int(-1)), "value >= 0");
 }
 
 TEST(CublasErrorTest, RendersThroughPresentationLayer)

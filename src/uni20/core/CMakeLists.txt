@@ -2,7 +2,8 @@
 
 add_library(uni20_core INTERFACE)
 
-target_link_libraries(uni20_core INTERFACE uni20_deps)
+# Condition-only Debug checks in the native Airy implementation use uni20_common.
+target_link_libraries(uni20_core INTERFACE uni20_deps "$<LINK_ONLY:uni20_common>")
 if(UNI20_DEBUG_DAG AND UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
   # Host tensor headers include dispatch.hpp, whose registry guard needs the
   # async runtime at link time. Keep async compile definitions local to its users.

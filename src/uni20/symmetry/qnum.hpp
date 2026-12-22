@@ -10,6 +10,8 @@
 #include <uni20/symmetry/indexed_value_iterator.hpp>
 #include <uni20/symmetry/symmetry.hpp>
 
+#include <uni20/common/trace.hpp>
+
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -136,6 +138,7 @@ class QNumList {
     explicit QNumList(Symmetry sym) : sym_(sym) {}
 
     /// \brief Construct an ordered list of charges with the given symmetry.
+    /// \pre Each charge is valid and belongs to sym.
     QNumList(Symmetry sym, std::initializer_list<QNum> values) : sym_(sym)
     {
       codes_.reserve(values.size());
@@ -157,6 +160,7 @@ class QNumList {
       }
       else
       {
+        if constexpr (std::ranges::sized_range<Codes>) codes_.reserve(std::ranges::size(codes));
         std::ranges::copy(codes, std::back_inserter(codes_));
       }
     }
@@ -177,19 +181,21 @@ class QNumList {
     void reserve(std::size_t count) { codes_.reserve(count); }
 
     /// \brief Append a quantum number with the matching symmetry.
+    /// \pre q is valid and belongs to the list symmetry.
     void push_back(QNum q)
     {
-      this->verify_symmetry(q);
+      this->verify_symmetry(q, "QNumList::push_back");
       codes_.push_back(q.raw_code());
     }
 
     /// \brief Remove all quantum numbers while keeping the list symmetry.
     void clear() { codes_.clear(); }
 
-    /// \brief Test membership for a charge with the matching symmetry.
+    /// \brief Test whether the list contains q.
+    /// \pre q is valid and belongs to the list symmetry.
     auto contains(QNum q) const -> bool
     {
-      this->verify_symmetry(q);
+      this->verify_symmetry(q, "QNumList::contains");
       return std::ranges::find(codes_, q.raw_code()) != codes_.end();
     }
 
@@ -220,14 +226,9 @@ class QNumList {
     auto operator==(QNumList const& other) const -> bool = default;
 
   private:
-    /// \brief Check that a quantum number matches the list symmetry.
-    /// \param q Quantum number to validate.
-    void verify_symmetry(QNum const& q) const
+    void verify_symmetry(QNum const& q, char const* operation) const
     {
-      if (q.symmetry() != sym_)
-      {
-        throw std::invalid_argument("QNumList element has the wrong symmetry");
-      }
+      DEBUG_PRECONDITION(q.valid() && q.symmetry() == sym_, "charge must match the list symmetry", operation);
     }
 
     Symmetry sym_;

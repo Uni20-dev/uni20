@@ -8,10 +8,9 @@
 using namespace uni20;
 using namespace uni20::symmetry;
 
-TEST(BlockSpaceTest, EnforcesSharedSymmetryAndTracksDimensions)
+TEST(BlockSpaceTest, TracksMembershipAndDimensions)
 {
   Symmetry const sym{"N:U(1)"};
-  Symmetry const other{"Sz:U(1)"};
 
   BlockSpace space(sym,
                    {
@@ -27,8 +26,6 @@ TEST(BlockSpaceTest, EnforcesSharedSymmetryAndTracksDimensions)
   EXPECT_TRUE(space.contains(make_qnum(sym, {{"N", 1}})));
   EXPECT_FALSE(space.contains(make_qnum(sym, {{"N", 0}})));
 
-  EXPECT_THROW(static_cast<void>(BlockSpace(sym, {{make_qnum(other, {{"Sz", 0}}), 1}})), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(BlockSpace(sym, {{QNum{}, 1}})), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(BlockSpace(sym, {{make_qnum(sym, {{"N", 0}}), 0}})), std::invalid_argument);
 }
 
@@ -70,9 +67,23 @@ TEST(BlockSpaceTest, EmptySpaceRetainsSymmetryAndLabelRemainsMutable)
   same.set_label("right");
   EXPECT_NE(same, space);
   EXPECT_EQ(same.symmetry(), sym);
-
-  EXPECT_THROW(static_cast<void>(BlockSpace(Symmetry{})), std::invalid_argument);
 }
+
+#ifndef NDEBUG
+TEST(BlockSpaceDeathTest, RequiresValidSymmetryAndMatchingCharges)
+{
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  Symmetry const sym{"N:U(1)"};
+  auto const other = QNum::identity(Symmetry{"Sz:U(1)"});
+  BlockSpace const empty(sym);
+
+  EXPECT_DEATH(static_cast<void>(BlockSpace(Symmetry{})), "BlockSpace::BlockSpace");
+  EXPECT_DEATH(static_cast<void>(BlockSpace(sym, {{QNum{}, 1}})), "BlockSpace::BlockSpace");
+  EXPECT_DEATH(static_cast<void>(BlockSpace(sym, {{other, 1}})), "BlockSpace::BlockSpace");
+  EXPECT_DEATH(empty.contains(QNum{}), "BlockSpace::contains");
+  EXPECT_DEATH(empty.contains(other), "BlockSpace::contains");
+}
+#endif
 
 TEST(BlockSpaceTest, QNumListRegularizationProducesCanonicalBlockSpace)
 {

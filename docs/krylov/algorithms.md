@@ -90,11 +90,20 @@ structure, storage policy and leaf allocation context. Temporary views are
 accepted without borrowing their metadata; the underlying resources must still
 outlive the solve. See the [refinement contract](gmres_refinement.md#mixed-precision-refinement).
 
-`BlockTensorMatrixFreeOps<Tensor, Operator>` is the direct composition: it owns
-an output-first callable, validates both vectors against the frozen structure,
-and then invokes `operation(output, input)`. The callable may retain immutable
-Hamiltonian and environment state. Its application must overwrite the existing
-output value rather than replace the output's fixed block structure.
+At entry, `vector_dimension` checks the symmetry, both boundaries (including
+labels), and the complete stored-key pattern against the prototype. A matching
+dimension alone is insufficient. Workspace allocation and vector arithmetic
+require membership in that space. Debug builds recheck these preconditions.
+
+`BlockTensorMatrixFreeOps<Tensor, Operator>` owns an output-first callable
+and invokes `operation(output, input)` on members of the frozen space. The
+callable may retain immutable Hamiltonian and environment state. It must
+overwrite the output while preserving the block structure. Debug builds
+check both operands before each apply. In every build, a two-site Hamiltonian
+rejects a center whose stored keys are not closed under the operator. The MPO
+implementation checks closure when constructing its plan. On each local
+application, `copy` checks that the destination stores every block of the
+permuted result before writing to the center.
 
 Packed CUDA BlockTensor vectors use the same interface. Allocation preserves
 the prototype's CUDA resources; fixed vector updates dispatch per-block CUDA

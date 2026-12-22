@@ -51,10 +51,8 @@ template <
                                                   ContractionAxes<LhsRank, RhsRank, ContractedRank> const& axes)
     -> ContractionStrideGroups<LhsRank, RhsRank, ContractedRank>
 {
-  CHECK(contraction_axes_are_valid(axes));
-  auto const required_extents = contraction_output_extents(lhs, rhs, axes);
-  CHECK(uni20::tensor_extents_equal(output.extents(), required_extents),
-        "contraction output extents do not match the surviving input axes");
+  DEBUG_PRECONDITION(uni20::tensor_extents_equal(output.extents(), contraction_output_extents(lhs, rhs, axes)),
+                     "contraction output extents do not match the surviving input axes");
 
   using axes_type = ContractionAxes<LhsRank, RhsRank, ContractedRank>;
   ContractionStrideGroups<LhsRank, RhsRank, ContractedRank> result;

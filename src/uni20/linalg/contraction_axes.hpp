@@ -122,7 +122,7 @@ template <std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank>
     if (!rhs_contracted[axis]) result.rhs_surviving[rhs_surviving_index++] = axis;
   }
 
-  CHECK(contraction_axes_are_valid(result));
+  DEBUG_CHECK(contraction_axes_are_valid(result));
   return result;
 }
 
@@ -142,7 +142,7 @@ template <class Lhs, class Rhs, std::size_t LhsRank, std::size_t RhsRank, std::s
                                               ContractionAxes<LhsRank, RhsRank, ContractedRank> const& axes)
     -> uni20::dextents<uni20::index_type, ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank>
 {
-  CHECK(contraction_axes_are_valid(axes));
+  DEBUG_PRECONDITION(contraction_axes_are_valid(axes));
   for (std::size_t index = 0; index < ContractedRank; ++index)
   {
     auto const lhs_axis = axes.lhs_contracted[index];

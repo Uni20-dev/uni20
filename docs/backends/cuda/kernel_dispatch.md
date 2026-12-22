@@ -287,6 +287,14 @@ affinity. The cuBLAS GEMM task binds the operand device before nesting, so admis
 directly to the correct device activation. When it completes, the outer
 continuation is submitted through the scheduler recorded in the outer promise.
 
+The GEMM front end and the CUDA and cuBLAS wrappers check that operand
+shapes agree in every build. cuBLAS sees only the lowered dimensions and
+validates those and the leading dimensions. Preparation can still decline
+unsupported transforms or operands on different devices. All builds check
+buffer spans, integer conversions and cuBLAS status. Only Debug builds
+query the current device solely to verify a resource acquisition. Explicit
+device selection still queries it to decide whether to reschedule the task.
+
 Both task promises share `TaskPromiseBase`, but their concrete promise and
 return types remain fixed at creation. Device migration within one unified
 scheduler is implemented; scheduler migration remains a separate future

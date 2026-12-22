@@ -66,7 +66,6 @@ TEST(BlockSpaceTest, CanonicalOrderKeepsEachDimensionWithItsCharge)
   EXPECT_FALSE(space.contains(QNum(sym, 1)));
   EXPECT_FALSE(space.contains(QNum(sym, 6)));
   EXPECT_FALSE(BlockSpace(sym).contains(a));
-  EXPECT_THROW(space.contains(QNum(Symmetry{"M:U(1)"}, 2)), std::invalid_argument);
 }
 
 TEST(LocalSpaceTest, PreservesOrderedRepeatedStatesAndExplicitSymmetry)
@@ -94,20 +93,28 @@ TEST(LocalSpaceTest, PreservesOrderedRepeatedStatesAndExplicitSymmetry)
   EXPECT_TRUE(std::ranges::equal(relabeled.qnums(), space.qnums()));
 }
 
-TEST(LocalSpaceTest, EmptySpaceRetainsSymmetryAndRejectsMismatchedStates)
+TEST(LocalSpaceTest, EmptySpaceRetainsSymmetry)
 {
   Symmetry const sym{"N:U(1)"};
-  Symmetry const other{"Sz:U(1)"};
 
   LocalSpace const empty(sym);
   EXPECT_TRUE(empty.empty());
   EXPECT_EQ(empty.symmetry(), sym);
-
-  EXPECT_THROW(static_cast<void>(LocalSpace(Symmetry{})), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(LocalSpace(QNumList(Symmetry{}))), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(LocalSpace(sym, {QNum{}})), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(LocalSpace(sym, {make_qnum(other, {{"Sz", 0}})})), std::invalid_argument);
 }
+
+#ifndef NDEBUG
+TEST(LocalSpaceDeathTest, RequiresValidSymmetryAndMatchingCharges)
+{
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  Symmetry const sym{"N:U(1)"};
+  auto const other = QNum::identity(Symmetry{"Sz:U(1)"});
+
+  EXPECT_DEATH(static_cast<void>(LocalSpace(Symmetry{})), "LocalSpace::LocalSpace");
+  EXPECT_DEATH(static_cast<void>(LocalSpace(QNumList(Symmetry{}))), "LocalSpace::LocalSpace");
+  EXPECT_DEATH(static_cast<void>(LocalSpace(sym, {QNum{}})), "LocalSpace::LocalSpace");
+  EXPECT_DEATH(static_cast<void>(LocalSpace(sym, {other})), "LocalSpace::LocalSpace");
+}
+#endif
 
 TEST(LocalSpaceTest, RegularizationPreservesLabelAndRecordsOffsets)
 {
@@ -204,22 +211,32 @@ TEST(IrregularSpaceTest, PreservesOrderedRepeatedBlocks)
   EXPECT_TRUE(std::ranges::equal(relabeled.sectors(), space.sectors()));
 }
 
-TEST(IrregularSpaceTest, ValidatesSymmetryAndPositiveDimensions)
+TEST(IrregularSpaceTest, RetainsSymmetryAndRequiresPositiveDimensions)
 {
   Symmetry const sym{"N:U(1)"};
-  Symmetry const other{"Sz:U(1)"};
 
   IrregularSpace const empty(sym);
   EXPECT_TRUE(empty.empty());
   EXPECT_EQ(empty.symmetry(), sym);
 
-  EXPECT_THROW(static_cast<void>(IrregularSpace(Symmetry{})), std::invalid_argument);
-  EXPECT_THROW(empty.contains(QNum{}), std::invalid_argument);
-  EXPECT_THROW(empty.contains(QNum::identity(other)), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(IrregularSpace(sym, {{QNum{}, 1}})), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(IrregularSpace(sym, {{make_qnum(other, {{"Sz", 0}}), 1}})), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(IrregularSpace(sym, {{make_qnum(sym, {{"N", 0}}), 0}})), std::invalid_argument);
 }
+
+#ifndef NDEBUG
+TEST(IrregularSpaceDeathTest, RequiresValidSymmetryAndMatchingCharges)
+{
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  Symmetry const sym{"N:U(1)"};
+  auto const other = QNum::identity(Symmetry{"Sz:U(1)"});
+  IrregularSpace const empty(sym);
+
+  EXPECT_DEATH(static_cast<void>(IrregularSpace(Symmetry{})), "IrregularSpace::IrregularSpace");
+  EXPECT_DEATH(static_cast<void>(IrregularSpace(sym, {{QNum{}, 1}})), "IrregularSpace::IrregularSpace");
+  EXPECT_DEATH(static_cast<void>(IrregularSpace(sym, {{other, 1}})), "IrregularSpace::IrregularSpace");
+  EXPECT_DEATH(empty.contains(QNum{}), "IrregularSpace::contains");
+  EXPECT_DEATH(empty.contains(other), "IrregularSpace::contains");
+}
+#endif
 
 TEST(IrregularSpaceTest, RegularizationCoalescesBlocksAndRecordsRanges)
 {

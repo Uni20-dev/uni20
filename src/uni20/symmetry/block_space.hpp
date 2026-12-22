@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <uni20/common/trace.hpp>
 #include <uni20/symmetry/block_sector.hpp>
 #include <uni20/symmetry/indexed_value_iterator.hpp>
 #include <uni20/symmetry/irregular_space.hpp>
@@ -40,6 +41,7 @@ namespace uni20
 class BlockSpace {
   public:
     /// \brief Construct an empty block space tied to one symmetry.
+    /// \pre sym is valid.
     /// \param sym Symmetry carried by every block.
     /// \param label Semantic leg label.
     explicit BlockSpace(symmetry::Symmetry sym, std::string label = {}) : qnums_(sym), label_(std::move(label))
@@ -48,6 +50,7 @@ class BlockSpace {
     }
 
     /// \brief Construct a block space from initial blocks.
+    /// \pre sym is valid and every sector charge is valid and belongs to sym.
     /// \param sym Symmetry carried by every block.
     /// \param sectors Initial block list.
     /// \param label Semantic leg label.
@@ -58,6 +61,7 @@ class BlockSpace {
     }
 
     /// \brief Construct a block space from an input range.
+    /// \pre sym is valid and every sector charge is valid and belongs to sym.
     /// \tparam Sectors Input range whose elements construct `BlockSector`.
     /// \param sym Symmetry carried by every block.
     /// \param sectors Initial block range.
@@ -86,11 +90,12 @@ class BlockSpace {
     auto total_dim() const -> std::size_t { return std::accumulate(dims_.begin(), dims_.end(), std::size_t{0}); }
 
     /// \brief Return whether a block with the given quantum number exists.
+    /// \pre q is valid and belongs to the space symmetry.
     /// \param q Quantum number to search for.
     /// \return `true` if a matching block exists.
     auto contains(symmetry::QNum q) const -> bool
     {
-      this->verify_symmetry(q);
+      this->verify_symmetry(q, "BlockSpace::contains");
       return std::ranges::binary_search(qnums_.codes(), q.raw_code());
     }
 
@@ -128,30 +133,22 @@ class BlockSpace {
     auto operator==(BlockSpace const& other) const -> bool = default;
 
   private:
-    /// \brief Throw if the required symmetry handle is invalid.
     void verify_symmetry() const
     {
-      if (!this->symmetry().valid())
-      {
-        throw std::invalid_argument("BlockSpace requires a valid symmetry");
-      }
+      DEBUG_PRECONDITION(this->symmetry().valid(), "BlockSpace::BlockSpace requires a valid symmetry");
     }
 
-    /// \brief Throw if a quantum number does not match the block-space symmetry.
-    /// \param q Quantum number to validate.
-    void verify_symmetry(symmetry::QNum const& q) const
+    void verify_symmetry(symmetry::QNum const& q, char const* operation) const
     {
-      if (!q.valid() || q.symmetry() != this->symmetry())
-      {
-        throw std::invalid_argument("BlockSpace sector has the wrong symmetry");
-      }
+      DEBUG_PRECONDITION(q.valid() && q.symmetry() == this->symmetry(), "charge must match the space symmetry",
+                         operation);
     }
 
-    /// \brief Throw if a block is invalid for this space.
+    /// \brief Check the charge precondition and reject zero-dimensional sectors.
     /// \param sector Block to validate.
     void verify_sector(BlockSector const& sector) const
     {
-      this->verify_symmetry(sector.q);
+      this->verify_symmetry(sector.q, "BlockSpace::BlockSpace");
       if (sector.dim == 0)
       {
         throw std::invalid_argument("BlockSpace sectors must have positive dimension");

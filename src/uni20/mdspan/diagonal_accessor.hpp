@@ -6,13 +6,13 @@
 
 #pragma once
 
+#include <uni20/common/debug_checks.hpp>
 #include <uni20/core/compiler_attributes.hpp>
 #include <uni20/core/types.hpp>
 #include <uni20/mdspan/concepts.hpp>
 #include <uni20/mdspan/generated_layout.hpp>
 
 #include <array>
-#include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <limits>
@@ -71,7 +71,7 @@ template <class ElementType> class diagonal_reference {
     {
       if (element_ == nullptr)
       {
-        assert(value == ElementType{});
+        DEBUG_PRECONDITION(value == ElementType{});
         return *this;
       }
       *element_ = value;
