@@ -147,6 +147,7 @@ class QNumList {
       }
       else
       {
+        if constexpr (std::ranges::sized_range<Codes>) codes_.reserve(std::ranges::size(codes));
         std::ranges::copy(codes, std::back_inserter(codes_));
       }
     }
