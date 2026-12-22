@@ -84,6 +84,42 @@ TEST_F(BlockTensorCudaViews, PackedDiagonalTransfersOnlyStoredComponents)
   EXPECT_TRUE(to_host(no_blocks).stored_keys().empty());
 }
 
+TEST_F(BlockTensorCudaViews, PackedDiagonalScalesRectangularBlocksAndAccumulates)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  auto zero = QNum::identity(sym);
+  BlockSpace rows(sym, {{zero, 3}}, "rows");
+  BlockSpace cols(sym, {{zero, 2}}, "cols");
+  BlockKey<2> key{{0, 0}};
+  using Diagonal = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  Diagonal host(sym, Codomain{rows}, Domain{cols}, {key});
+  host.diagonal_values(key)[0] = {1, -2};
+  host.diagonal_values(key)[1] = {3, 4};
+  auto device = to_device(host, resources);
+  auto diagonal = device.block(key);
+  DenseMatrix<cdouble> input(4, 2), initial(3, 4);
+  for (index_type i = 0; i < 4; ++i)
+  {
+    input[i, 0] = cdouble{double(i), 2};
+    input[i, 1] = cdouble{1, -double(i)};
+    for (index_type j = 0; j < 3; ++j)
+      initial[j, i] = cdouble{double(i + j), -1};
+  }
+  auto dense = to_device(input, resources);
+  auto out = to_device(initial, resources);
+  // Contract the last axis of both inputs. The third output row has no product term.
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 1> axes{{{1, 1}}};
+  linalg::contract(out, 2., diagonal, dense, axes, -1.);
+  auto result = to_host(out);
+  for (index_type i = 0; i < 4; ++i)
+  {
+    for (index_type j = 0; j < 2; ++j)
+      EXPECT_EQ((result[j, i]), (2. * host.diagonal_values(key)[j] * input[i, j] - initial[j, i]));
+    EXPECT_EQ((result[2, i]), (-initial[2, i]));
+  }
+}
+
 TEST_F(BlockTensorCudaViews, PackedTransferPreservesOccurrencesAndBitsAcrossPadding)
 {
   uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});

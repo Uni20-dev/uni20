@@ -217,6 +217,15 @@ When cuBLAS is enabled and cuTENSOR is absent, packed cuBLAS precedes CUDA refer
 Each optional provider enters the selector when configured. The reference
 kernel handles nonadjacent contracted axes directly on the input device.
 
+When one operand is a packed CUDA diagonal matrix and one axis is paired,
+the [CUDA reference kernel](../../src/uni20/linalg/backends/cuda/contract.hpp)
+uses the free diagonal coordinate to select one component and one entry of
+the other operand. That operand can have any positive rank and affine strides.
+For rectangular diagonals, coordinates beyond the stored components contribute
+only `beta * output`. The kernel accepts matching single or double precision
+real or complex operands and real factors on complex values of matching precision.
+It acquires the rank-one component buffer directly on the operation stream.
+
 For a native [cuTENSOR contraction](../backends/cuda/cutensor.md#operands-and-dispatch),
 both inputs and the output must start at 16-byte aligned addresses after
 applying block and view offsets and any rank-zero mapping origin.

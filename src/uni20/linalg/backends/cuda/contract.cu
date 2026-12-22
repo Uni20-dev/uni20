@@ -34,6 +34,24 @@ __global__ void contraction_kernel(DeviceContraction plan, S* out, V alpha, S co
     dest.access(offsets[0]) = value;
   }
 }
+
+template <class S, class F, class V>
+__global__ void diagonal_contraction_kernel(DeviceDiagonalContraction plan, S* out, V alpha, S const* dense,
+                                            F const* diagonal, V beta, bool read_output)
+{
+  ElementwiseOperand dest{out, cuda::CudaPointerAccessor<S>{}};
+  auto step = static_cast<std::uint64_t>(gridDim.x) * blockDim.x;
+  for (std::uint64_t i = blockIdx.x * blockDim.x + threadIdx.x; i < plan.free.element_count; i += step)
+  {
+    auto const offsets = plan.free.offsets(i);
+    auto const k = offsets[2];
+    V value{};
+    if (k < plan.diagonal_size)
+      value = alpha * (load(dense, offsets[1] + k * plan.dense_stride, plan.conj_dense) * load(diagonal, k, false));
+    if (read_output) value += beta * dest.load(offsets[0]);
+    dest.access(offsets[0]) = value;
+  }
+}
 } // namespace
 
 template <class S>
@@ -53,4 +71,24 @@ UNI20_CONTRACT(double);
 UNI20_CONTRACT(cfloat);
 UNI20_CONTRACT(cdouble);
 #undef UNI20_CONTRACT
+
+template <class S, class F>
+void enqueue_contraction(DeviceDiagonalContraction const& plan, S* out, S alpha, S const* dense, F const* diagonal,
+                         S beta, cudaStream_t stream, int device)
+{
+  constexpr unsigned threads = 256;
+  auto blocks = static_cast<unsigned>(std::min<std::uint64_t>(1 + (plan.free.element_count - 1) / threads, 65535));
+  diagonal_contraction_kernel<<<blocks, threads, 0, stream>>>(plan, out, to_cuda_execution_value(alpha), dense,
+                                                              diagonal, to_cuda_execution_value(beta), beta != S{});
+  cuda::check(cudaGetLastError(), "launch CUDA diagonal contraction", device);
+}
+#define UNI20_DIAGONAL_CONTRACT(S, F)                                                                                  \
+  template void enqueue_contraction(DeviceDiagonalContraction const&, S*, S, S const*, F const*, S, cudaStream_t, int)
+UNI20_DIAGONAL_CONTRACT(float, float);
+UNI20_DIAGONAL_CONTRACT(double, double);
+UNI20_DIAGONAL_CONTRACT(cfloat, float);
+UNI20_DIAGONAL_CONTRACT(cdouble, double);
+UNI20_DIAGONAL_CONTRACT(cfloat, cfloat);
+UNI20_DIAGONAL_CONTRACT(cdouble, cdouble);
+#undef UNI20_DIAGONAL_CONTRACT
 } // namespace uni20::linalg::detail::cuda_reference

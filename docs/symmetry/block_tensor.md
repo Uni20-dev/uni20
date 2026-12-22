@@ -697,15 +697,18 @@ The shared bond requires reduced vectors. Use the staged `block_svd`
 interface below for unpaired full bases or to name the bond at
 materialization.
 
-All three factors stay on the source device. The device storage of the
-diagonal map is an implementation detail and will change. Use `auto` for
-the result. On the host (real or complex) and for real CUDA maps,
-`contract(u, contract(s, vh))` reconstructs the map. For complex CUDA
-contractions first convert the diagonal to the complex scalar type on
-the device. For each retained block, use `linalg::set_matrix` to make a
-complex identity and `linalg::scale_columns` with the real block's
-`diagonal_view<0, 1>`. The [map reconstruction test](../../tests/symmetry/test_block_svd_maps.cpp)
-shows the complete conversion. Both map calls are synchronous. The
+All three factors stay on the source device. For both real and complex
+maps, `contract(u, contract(s, vh))` and `contract(contract(u, s), vh)`
+reconstruct the retained contribution on the host or on CUDA. Use `auto`
+for the result because the storage policy of `s` is an implementation detail.
+
+On CUDA each retained sector of dimension `D` stores `D` real values copied
+from its device spectrum. Contracting this diagonal map with one leg of a
+dense block scales the corresponding rows or columns in a single kernel.
+The kernel accepts real factors for complex blocks of the same precision.
+It needs neither a square temporary nor a host transfer. See the
+[map reconstruction test](../../tests/symmetry/test_block_svd_maps.cpp).
+Both map calls are synchronous. The
 [asynchronous SVD calls](../tensor/operations.md) take dense matrices.
 
 ### Selecting leading sector triplets
