@@ -765,9 +765,9 @@ Krylov algorithms must overwrite this output through copy, matvec, or
 `set_zero` before reading it. A matrix-free `matvec` cannot silently widen the vector
 space or flatten it into a dense tensor.
 `krylov::BlockTensorMatrixFreeOps<Tensor, Operator>` adds an owned output-first
-operation callable. It validates input and output membership before every
-apply, while the callable supplies the actual Hamiltonian or environment
-contraction.
+operation callable. `vector_dimension` validates membership at entry to
+the Krylov space. Debug builds repeat this check during vector operations
+and before each matrix-free apply.
 
 ### Morphism operations
 

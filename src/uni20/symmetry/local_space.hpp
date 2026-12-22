@@ -63,7 +63,9 @@ class LocalSpace {
     explicit LocalSpace(symmetry::QNumList const& qnums, std::string label = {})
         : LocalSpace(qnums.symmetry(), std::move(label))
     {
-      this->append_qnums(qnums);
+      qnums_.reserve(qnums.size());
+      for (auto q : qnums)
+        qnums_.push_back(q);
     }
 
     /// \brief Return the symmetry shared by every local state.
