@@ -115,6 +115,27 @@ Debug-only assertion forms:
 - `DEBUG_PRECONDITION_EQUAL(...)`
 - `DEBUG_PRECONDITION_FLOATING_EQ(...)`
 
+### Host and CUDA debug checks
+
+`DEBUG_CHECK`, `DEBUG_PRECONDITION` and their `_EQUAL` forms work in
+`UNI20_HOST_DEVICE` functions, including `constexpr` and `noexcept` functions.
+A successful check permits constant evaluation. Defining `NDEBUG` removes the
+whole check, including evaluation of the operands and diagnostic arguments.
+
+On the host, include `<uni20/common/trace.hpp>` for the usual formatted
+diagnostics and stacktrace. Low-level headers such as `mdspan/extents.hpp`
+can include only `<uni20/common/debug_checks.hpp>` and link `uni20_common`
+for condition-only checks. Host checks with extra values and the equality
+forms need the formatter definitions in `trace.hpp`.
+
+On CUDA devices a failed check uses the CUDA assertion mechanism. For
+example, `DEBUG_PRECONDITION(n > 0, n)` reports that source text along with
+the file, line, function, block and thread. The device does not evaluate
+extra arguments or format their values. The host observes
+[`cudaErrorAssert`](../backends/cuda/runtime.md) when it detects the failure.
+Floating-point comparisons, always-on checks and tracing retain their host
+implementations.
+
 ### CHECK_FLOATING_EQ Examples
 
 `CHECK_FLOATING_EQ` is for floating-point values where exact bitwise equality is usually too strict.
