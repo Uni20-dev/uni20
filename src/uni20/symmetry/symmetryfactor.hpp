@@ -10,6 +10,7 @@
 #include <uni20/symmetry/charge_packing.hpp>
 #include <uni20/symmetry/exact_symbol.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -20,12 +21,12 @@
 
 namespace uni20::symmetry
 {
-/// \brief A legal fusion output and the dimension of its vertex space.
-template <class Sector> struct FusionChannel
+/// \brief One fusion vertex, labelled by its output sector and zero-based index in that sector.
+template <class Sector> struct BasicFusionChannel
 {
     Sector sector;
-    std::size_t multiplicity;
-    bool operator==(FusionChannel const&) const = default;
+    std::size_t index;
+    bool operator==(BasicFusionChannel const&) const = default;
 };
 } // namespace uni20::symmetry
 
@@ -57,11 +58,14 @@ class SymmetryFactorBase {
     virtual auto dual_code(std::uint64_t code) const -> std::uint64_t = 0;
 
     using Code = std::uint64_t;
-    using Channel = symmetry::FusionChannel<Code>;
+    using Channel = symmetry::BasicFusionChannel<Code>;
     using Symbol = ExactSymbol;
 
-    /// \brief Admissible outputs in local code order. Unique fusion uses add_codes.
+    /// \brief Vertices in local code order, with consecutive indices starting at zero in each sector.
     virtual auto fuse_codes(Code a, Code b) const -> std::vector<Channel>;
+
+    /// \brief Number of vertices with output c. Factors may compute this without enumerating vertices.
+    virtual auto multiplicity_code(Code a, Code b, Code c) const -> std::size_t;
 
     /// \brief Exact scalar symbols for admissible vertices. The defaults cover the
     ///        ordinary one-dimensional group factors with trivial associator.

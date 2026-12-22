@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <concepts>
 #include <format>
+#include <ranges>
+#include <utility>
 #include <vector>
 
 namespace
@@ -21,6 +24,12 @@ static_assert(ImplicitPrecision<double> && !ImplicitPrecision<uni20::complex<dou
               !ImplicitPrecision<ExactSymbol>);
 static_assert(std::is_trivially_copyable_v<SymbolTable<double>>);
 static_assert(std::is_trivially_copyable_v<FMatrix<double>>);
+static_assert(std::same_as<FusionChannel, BasicFusionChannel<QNum>>);
+static_assert(std::same_as<detail::SymmetryFactorBase::Channel, BasicFusionChannel<std::uint64_t>>);
+static_assert(std::same_as<decltype(Symmetry{}.fuse(QNum{}, QNum{})), FusionChannelList>);
+static_assert(std::ranges::random_access_range<FusionChannelList>);
+static_assert(std::same_as<std::ranges::range_reference_t<FusionChannelList const>, FusionChannel>);
+static_assert(std::same_as<decltype(std::declval<FusionChannelList const&>()[0]), FusionChannel>);
 #if UNI20_HAS_MPREAL
 static_assert(!ImplicitPrecision<mpreal>);
 #endif
@@ -71,6 +80,65 @@ TEST(SymmetrySymbols, ReuseLocalCoefficientAcrossSpectatorsAndPrecisions)
   EXPECT_EQ(counter.evaluations.load(), 2);
 }
 
+// A4 fusion from the mathematics reference. The triplet occurs twice in its own square.
+class TripletFactor final : public detail::SymmetryFactorBase {
+  public:
+    auto fusion_style() const -> FusionStyle override { return FusionStyle::generic; }
+    auto braiding_style() const -> BraidingStyle override { return BraidingStyle::bosonic; }
+    bool has_trivial_associator() const override { return false; }
+    auto packing_axis() const -> detail::ChargeAxis override { return {4, detail::ChargeSteps::nonnegative, 1}; }
+    auto type_name() const -> std::string_view override { return "TripletFactor"; }
+    auto dual_code(Code a) const -> Code override { return a == 1 || a == 2 ? 3 - a : a; }
+    auto degree_code(Code a) const -> int override { return a == 3 ? 3 : 1; }
+    auto add_codes(Code, Code) const -> Code override { throw std::logic_error("fusion is not unique"); }
+    auto format_code(Code a, label_notation) const -> std::string override { return std::to_string(a); }
+    auto fuse_codes(Code a, Code b) const -> std::vector<Channel> override
+    {
+      if (a == 3 && b == 3) return {{0, 0}, {1, 0}, {2, 0}, {3, 0}, {3, 1}};
+      if (a == 3 || b == 3) return {{3, 0}};
+      return {{(a + b) % 3, 0}};
+    }
+    auto exact_F_code(Code, Code, Code, Code, Code, Code) const -> Symbol override
+    {
+      throw std::runtime_error("ambiguous vertices reached the scalar F lookup");
+    }
+};
+
+TEST(SymmetrySymbols, PackedChannelsOrderVerticesWithinProductSectors)
+{
+  TripletFactor factor;
+  detail::SymmetryImpl const impl({{"A", &factor}, {"B", &factor}});
+  Symmetry const s{&impl};
+  QNum const pair(s, impl.pack(std::array<std::uint64_t, 2>{3, 3}));
+  auto const outputs = s.fuse(pair, pair);
+  EXPECT_EQ(outputs.symmetry(), s);
+  ASSERT_EQ(outputs.size(), 25);
+  auto const unit = QNum::identity(s);
+  EXPECT_EQ(outputs.front(), (FusionChannel{unit, 0}));
+  EXPECT_EQ(outputs.back(), (FusionChannel{pair, 3}));
+  std::size_t pos = 0;
+  for (std::size_t i = 0; i < 16; ++i)
+  {
+    QNum const sector(s, i);
+    auto const codes = impl.unpack(i);
+    std::size_t const count = (codes[0] == 3 ? 2 : 1) * (codes[1] == 3 ? 2 : 1);
+    EXPECT_EQ(multiplicity(pair, pair, sector), count);
+    for (std::size_t index = 0; index < count; ++index, ++pos)
+    {
+      EXPECT_EQ(outputs[pos], (FusionChannel{sector, index}));
+      EXPECT_EQ(outputs.begin()[pos], outputs[pos]);
+    }
+  }
+  EXPECT_EQ(pos, outputs.size());
+  EXPECT_EQ(multiplicity(unit, pair, pair), 1);
+  EXPECT_EQ(multiplicity(unit, pair, unit), 0);
+
+  // On both trees only the first vertex repeats when the final sector is the unit.
+  EXPECT_THROW(s.symbols<double>().F_matrix(pair, pair, pair, unit), std::logic_error);
+  // A unit in the middle makes the first vertex unique on both trees. Only the second repeats.
+  EXPECT_THROW(s.symbols<double>().F_matrix(pair, unit, pair, pair), std::logic_error);
+}
+
 TEST(SymmetrySymbols, ParityStatistics)
 {
   for (bool fermion : {false, true})
@@ -92,7 +160,9 @@ TEST(SymmetrySymbols, ParityStatistics)
       for (auto b : {even, odd})
       {
         EXPECT_EQ(s.symbols<double>().R(a, b, a + b), (fermion && a == odd && b == odd ? -1 : 1));
-        EXPECT_EQ(s.fuse(a, b), (std::vector<FusionChannel<QNum>>{{a + b, 1}}));
+        EXPECT_TRUE(std::ranges::equal(s.fuse(a, b), std::array{FusionChannel{a + b, 0}}));
+        EXPECT_EQ(multiplicity(a, b, even), a == b);
+        EXPECT_EQ(multiplicity(a, b, odd), a != b);
         for (auto c : {even, odd})
           EXPECT_EQ(s.symbols<double>().F(a, b, c, a + b + c, a + b, b + c), 1);
       }
@@ -116,7 +186,13 @@ TEST(SymmetrySymbols, FermionProductAndTrivial)
 
   auto const t = Symmetry::trivial();
   auto const unit = QNum::identity(t);
-  EXPECT_EQ(t.fuse(unit, unit), (std::vector<FusionChannel<QNum>>{{unit, 1}}));
+  EXPECT_TRUE(std::ranges::equal(t.fuse(unit, unit), std::array{FusionChannel{unit, 0}}));
+  EXPECT_EQ(multiplicity(unit, unit, unit), 1);
+  EXPECT_THROW(multiplicity(unit, odd, unit), std::invalid_argument);
+  EXPECT_THROW(multiplicity(unit, unit, odd), std::invalid_argument);
+  EXPECT_EQ(multiplicity(odd, odd, even), 1);
+  EXPECT_EQ(multiplicity(odd, odd, odd), 0);
+  EXPECT_EQ(fermion.fuse(odd, odd).front(), (FusionChannel{even, 0}));
   EXPECT_EQ(t.symbols<double>().F(unit, unit, unit, unit, unit, unit), 1);
   EXPECT_EQ(t.symbols<double>().R(unit, unit, unit), 1.0);
   auto const view = fermion.symbols<double>().F_matrix(odd, odd, odd, even + odd);
@@ -195,8 +271,9 @@ TEST(SymmetrySymbols, SpinLabelsAndFusion)
       int dimensions = 0;
       for (std::size_t i = 0; i < outputs.size(); ++i)
       {
-        auto const& [z, m] = outputs[i];
-        EXPECT_EQ(m, 1);
+        auto const& [z, index] = outputs[i];
+        EXPECT_EQ(index, 0);
+        EXPECT_EQ(multiplicity(x, y, z), 1);
         EXPECT_EQ(z.raw_code(), std::abs(a - b) + 2 * i);
         EXPECT_EQ(s.symbols<double>().R(x, y, z), (outputs.size() - 1 - i) % 2 ? -1.0 : 1.0);
         dimensions += degree(z);
@@ -292,6 +369,12 @@ TEST(SymmetrySymbols, Products)
   EXPECT_EQ(pair.symbols<double>().F(hh, hh, hh, hh, zz, j), 0.75);
   auto const outputs = pair.fuse(j, j);
   ASSERT_EQ(outputs.size(), 9);
+  for (auto const& [sector, index] : outputs)
+  {
+    EXPECT_EQ(index, 0);
+    EXPECT_EQ(multiplicity(j, j, sector), 1);
+  }
+  EXPECT_EQ(multiplicity(j, j, hh), 0);
   EXPECT_TRUE(std::ranges::is_sorted(outputs, {}, [](auto const& ch) { return ch.sector.raw_code(); }));
   auto const big = make_qnum(pair, {{"A", SU2{30000}}, {"B", SU2{30000}}});
   EXPECT_THROW(degree(big), std::overflow_error);

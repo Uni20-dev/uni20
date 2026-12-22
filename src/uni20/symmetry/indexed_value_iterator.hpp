@@ -1,7 +1,7 @@
 /**
  * \file indexed_value_iterator.hpp
  * \ingroup symmetry
- * \brief Random access to quantum numbers and block sectors returned by value.
+ * \brief Random access to quantum numbers, fusion channels and block sectors returned by value.
  */
 
 #pragma once
@@ -13,7 +13,7 @@
 namespace uni20::detail
 {
 
-/// \brief Iterate over a space that reconstructs a value on each indexed access.
+/// \brief Iterate over a range that reconstructs a value on each indexed access.
 template <class Range, class Value> class IndexedValueIterator {
   public:
     using value_type = Value;

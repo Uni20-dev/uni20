@@ -3,19 +3,29 @@
 #include <uni20/core/mpreal.hpp>
 #endif
 
+#include <algorithm>
 #include <array>
+#include <limits>
 #include <map>
 #include <mutex>
+#include <ranges>
 #include <shared_mutex>
 #include <tuple>
 #include <typeindex>
 #include <unordered_map>
+#include <utility>
 
 namespace uni20::detail
 {
 auto SymmetryFactorBase::fuse_codes(Code a, Code b) const -> std::vector<Channel>
 {
-  return {{this->add_codes(a, b), 1}};
+  return {{this->add_codes(a, b), 0}};
+}
+
+auto SymmetryFactorBase::multiplicity_code(Code a, Code b, Code c) const -> std::size_t
+{
+  if (this->fusion_style() == symmetry::FusionStyle::unique) return this->add_codes(a, b) == c;
+  return std::ranges::count(this->fuse_codes(a, b), c, &Channel::sector);
 }
 
 auto SymmetryFactorBase::exact_F_code(Code a, Code b, Code c, Code d, Code e, Code f) const -> Symbol
@@ -194,14 +204,17 @@ template <SymbolReal T> class SymbolStore final : public SymbolStoreBase {
       if (auto it = matrices_.find(outer); it != matrices_.end()) return it->second.view();
 
       // Fusion, independent of coefficient values, determines both axes.
-      auto admits = [&](Q const& x, Q const& y) {
-        return std::ranges::any_of(sym_.fuse(x, y), [&](auto const& channel) { return channel.sector == d; });
+      auto admits = [&](Q const& x, Q const& y, std::size_t first_index) {
+        auto const count = multiplicity(x, y, d);
+        if (count == 0) return false;
+        if (first_index != 0 || count > 1) throw std::logic_error("FMatrix requires multiplicity-free vertices");
+        return true;
       };
       OwnedMatrix result;
-      for (auto const& [e, m] : sym_.fuse(a, b))
-        if (admits(e, c)) result.left.push_back(e);
-      for (auto const& [f, m] : sym_.fuse(b, c))
-        if (admits(a, f)) result.right.push_back(f);
+      for (auto const& [e, index] : sym_.fuse(a, b))
+        if (admits(e, c, index)) result.left.push_back(e);
+      for (auto const& [f, index] : sym_.fuse(b, c))
+        if (admits(a, f, index)) result.right.push_back(f);
       for (auto const& e : result.left)
         for (auto const& f : result.right)
           result.values.push_back(
@@ -275,33 +288,66 @@ SymmetryImpl::~SymmetryImpl() = default;
 
 namespace uni20::symmetry
 {
-auto Symmetry::fuse(QNum const& a, QNum const& b) const -> std::vector<FusionChannel<QNum>>
+auto Symmetry::fuse(QNum const& a, QNum const& b) const -> FusionChannelList
 {
   if (a.symmetry() != *this || b.symmetry() != *this) throw std::invalid_argument("fusion needs identical symmetries");
   auto const* impl = this->impl();
   auto const lhs = impl->unpack(a.raw_code());
   auto const rhs = impl->unpack(b.raw_code());
+  using PackedChannel = FusionChannelList::PackedChannel;
+  std::vector<PackedChannel> outputs;
   std::vector<std::vector<detail::SymmetryFactorBase::Channel>> choices;
+  choices.reserve(lhs.size());
+  std::size_t vertex_count = 1;
   for (std::size_t i = 0; i < lhs.size(); ++i)
-    choices.push_back(impl->factors()[i].factor->fuse_codes(lhs[i], rhs[i]));
+  {
+    auto const& local = choices.emplace_back(impl->factors()[i].factor->fuse_codes(lhs[i], rhs[i]));
+    if (local.empty()) return FusionChannelList{*this, {}};
+    if (local.size() > outputs.max_size() / vertex_count) throw std::length_error("too many fusion vertices");
+    vertex_count *= local.size();
+  }
 
-  std::vector<FusionChannel<QNum>> outputs;
+  outputs.reserve(vertex_count);
   std::vector<std::uint64_t> codes(choices.size());
-  auto append = [&](auto const& self, std::size_t i, std::size_t multiplicity) -> void {
+  auto const same_sector = [](auto const& x, auto const& y) { return x.sector == y.sector; };
+  auto append = [&](auto const& self, std::size_t i, std::size_t index) -> void {
     if (i == choices.size())
     {
-      outputs.push_back({QNum(*this, impl->pack(codes)), multiplicity});
+      QNum const sector(*this, impl->pack(codes));
+      outputs.push_back({sector.raw_code(), index});
       return;
     }
-    for (auto const& channel : choices[i])
+    for (auto vertices : choices[i] | std::views::chunk_by(same_sector))
     {
-      codes[i] = channel.sector;
-      self(self, i + 1, multiplicity * channel.multiplicity);
+      codes[i] = vertices.front().sector;
+      // Append one mixed-radix digit. The last factor varies fastest.
+      for (auto const& vertex : vertices)
+        self(self, i + 1, index * vertices.size() + vertex.index);
     }
   };
-  append(append, 0, 1);
-  std::ranges::sort(outputs, {}, [](auto const& ch) { return ch.sector.raw_code(); });
-  return outputs;
+  append(append, 0, 0);
+  std::ranges::sort(outputs, {}, [](auto const& ch) { return std::pair{ch.sector, ch.index}; });
+  return FusionChannelList{*this, std::move(outputs)};
+}
+
+auto multiplicity(QNum const& a, QNum const& b, QNum const& c) -> std::size_t
+{
+  auto const sym = a.symmetry();
+  if (b.symmetry() != sym || c.symmetry() != sym) throw std::invalid_argument("fusion needs identical symmetries");
+  auto const* impl = sym.impl();
+  auto const lhs = impl->unpack(a.raw_code());
+  auto const rhs = impl->unpack(b.raw_code());
+  auto const out = impl->unpack(c.raw_code());
+  std::size_t result = 1;
+  for (std::size_t i = 0; i < out.size(); ++i)
+  {
+    auto const count = impl->factors()[i].factor->multiplicity_code(lhs[i], rhs[i], out[i]);
+    if (count == 0) return 0;
+    if (count > std::numeric_limits<std::size_t>::max() / result)
+      throw std::overflow_error("fusion multiplicity exceeds size_t");
+    result *= count;
+  }
+  return result;
 }
 
 template <detail::SymbolReal T> auto Symmetry::symbols(Precision p) const -> SymbolTable<T>
