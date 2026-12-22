@@ -5,6 +5,7 @@
 #include "exact_rational.hpp"
 #include "math_constants.hpp"
 #include "scalar_traits.hpp"
+#include <cstdint>
 #include <memory>
 #include <mpfr.h>
 #include <optional>
@@ -447,6 +448,9 @@ template <> struct numeric_limits<mpreal>
 
 namespace detail
 {
+// Shared with rootn in mpreal_functions.hpp.
+inline mpreal integer_root_value(mpreal const& x, std::int64_t degree, Precision p);
+
 struct mpreal_access
 {
     // Construct results without exposing mutable provider handles on the scalar.
@@ -561,7 +565,7 @@ struct mpreal_access
       throw std::logic_error("mpreal: logarithm requires finite working precision");
     }
 
-    // Explicit operation precision means convert the inputs, then evaluate.
+    // The elementary overloads using apply at explicit precision convert their inputs first.
     template <auto Operation> static mpreal apply(mpreal const& x, Precision p)
     {
       (void)p.bit_count();
@@ -792,9 +796,15 @@ inline mpreal pow(mpreal const& x, mpreal const& y) { return detail::mpreal_acce
 /// \brief Evaluate `abs(x.at(p))`, returning an approximation at finite precision p.
 /// \throws std::logic_error If p is exact or x is unset.
 inline mpreal abs(mpreal const& x, Precision p) { return detail::mpreal_access::apply<mpfr_abs>(x, p); }
-/// \brief Evaluate `sqrt(x.at(p))`, returning an approximation at finite precision p.
+/// \brief Round the square root of an exact rational once at finite precision p.
+/// \details An approximate input is converted to p before evaluation.
 /// \throws std::logic_error If p is exact or x is unset.
-inline mpreal sqrt(mpreal const& x, Precision p) { return detail::mpreal_access::apply<mpfr_sqrt>(x, p); }
+inline mpreal sqrt(mpreal const& x, Precision p)
+{
+  if (!x.is_exact()) return detail::mpreal_access::apply<mpfr_sqrt>(x, p);
+  (void)p.bit_count();
+  return detail::integer_root_value(x, 2, p);
+}
 /// \brief Evaluate `exp(x.at(p))`, returning an approximation at finite precision p.
 /// \throws std::logic_error If p is exact or x is unset.
 inline mpreal exp(mpreal const& x, Precision p) { return detail::mpreal_access::apply<mpfr_exp>(x, p); }
@@ -819,10 +829,12 @@ inline mpreal atan2(mpreal const& y, mpreal const& x, Precision p)
 {
   return detail::mpreal_access::apply<mpfr_atan2>(y, x, p);
 }
-/// \brief Evaluate `hypot(x.at(p), y.at(p))`, overriding both operands' precisions.
+/// \brief Round the hypotenuse of two exact rationals once at finite precision p.
+/// \details If either operand is approximate, both are converted to p before evaluation.
 /// \throws std::logic_error If p is exact or either operand is unset.
 inline mpreal hypot(mpreal const& x, mpreal const& y, Precision p)
 {
+  if (x.is_exact() && y.is_exact()) return sqrt(x * x + y * y, p);
   return detail::mpreal_access::apply<mpfr_hypot>(x, y, p);
 }
 /// \brief Evaluate `pow(x.at(p), y.at(p))`, overriding both operands' precisions.
@@ -835,9 +847,15 @@ inline mpreal pow(mpreal const& x, mpreal const& y, Precision p)
 /// \brief Real cube root, including negative arguments; retain input precision or a supported exact result.
 /// \throws std::logic_error If an exact input requires approximation, or x is unset.
 inline mpreal cbrt(mpreal const& x) { return detail::mpreal_access::apply<mpfr_cbrt>(x); }
-/// \brief Evaluate `cbrt(x.at(p))`, returning an approximation at finite precision p.
+/// \brief Round the cube root of an exact rational once at finite precision p.
+/// \details An approximate input is converted to p before evaluation.
 /// \throws std::logic_error If p is exact or x is unset.
-inline mpreal cbrt(mpreal const& x, Precision p) { return detail::mpreal_access::apply<mpfr_cbrt>(x, p); }
+inline mpreal cbrt(mpreal const& x, Precision p)
+{
+  if (!x.is_exact()) return detail::mpreal_access::apply<mpfr_cbrt>(x, p);
+  (void)p.bit_count();
+  return detail::integer_root_value(x, 3, p);
+}
 
 /// \brief Base-two exponential; retain input precision or a supported exact result.
 /// \throws std::logic_error If an exact input requires approximation, or x is unset.

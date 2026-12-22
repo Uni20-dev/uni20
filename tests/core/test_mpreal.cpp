@@ -870,13 +870,79 @@ TEST(MpReal, ExplicitMathPrecisionEvaluatesExactInputs)
   EXPECT_TRUE(isnan(sqrt(mpreal{-1}, p)));
 }
 
-TEST(MpReal, ExplicitMathPrecisionConvertsInputsBeforeEvaluation)
+TEST(MpReal, ExactSquareRootRoundsOnce)
+{
+  auto const p = Precision::bits(53);
+  for (int d = 3; d <= 59; d += 2)
+    for (int n = 1; n <= 59; ++n)
+    {
+      auto const x = mpreal{n} / mpreal{d};
+      EXPECT_EQ(sqrt(x, p), rootn(x, 2, p)) << n << "/" << d;
+    }
+
+  // sqrt(25/3) lies in [2,4), with spacing 2^-51. Squaring the two
+  // midpoints around m / 2^51 and clearing denominators proves the
+  // nearest significand using integers alone, independently of rootn.
+  auto const m = mpreal{6500386142961635LL};
+  auto const lower = 2 * m - 1, upper = 2 * m + 1;
+  auto const scale = mpreal{1LL << 51};
+  auto const target = 100 * scale * scale;
+  ASSERT_LT(3 * lower * lower, target);
+  ASSERT_LT(target, 3 * upper * upper);
+  EXPECT_EQ(math::sqrt(mpreal{25} / mpreal{3}, p), m / scale);
+}
+
+TEST(MpReal, RationalRootsAndZero)
+{
+  auto const p = Precision::bits(2);
+  auto const square = mpreal{169} / mpreal{100};
+  auto const root = sqrt(square);
+  EXPECT_TRUE(root.is_exact());
+  EXPECT_EQ(root, mpreal{13} / mpreal{10});
+  EXPECT_EQ(sqrt(square, p), root.at(p));
+  // Halfway results round to the even significand in either direction.
+  EXPECT_EQ(sqrt(mpreal{25} / mpreal{16}, p), 1);
+  EXPECT_EQ(sqrt(mpreal{49} / mpreal{16}, p), 2);
+  EXPECT_TRUE(sqrt(mpreal{}).is_exact());
+  auto const zero = sqrt(mpreal{}, p);
+  EXPECT_EQ(zero.precision(), p);
+  EXPECT_EQ(zero, 0);
+  EXPECT_FALSE(signbit(zero));
+  EXPECT_TRUE(signbit(sqrt(mpreal("-0", p), p)));
+}
+
+TEST(MpReal, ExactCubeRootAndHypotenuseRoundOnce)
+{
+  auto const p = Precision::bits(53);
+  auto const x = mpreal{2} / mpreal{3};
+  EXPECT_EQ(math::cbrt(x, p), rootn(x, 3, p));
+  EXPECT_EQ(cbrt(-x, p), -rootn(x, 3, p));
+  EXPECT_NE(cbrt(x, p), cbrt(x.at(p)));
+  EXPECT_THROW(cbrt(mpreal{8}, Precision::exact()), std::logic_error);
+
+  auto const a = mpreal{4} / mpreal{3};
+  auto const expected = (mpreal{5} / mpreal{3}).at(p);
+  EXPECT_EQ(math::hypot(a, mpreal{1}, p), expected);
+  EXPECT_EQ(hypot(mpreal{1}, a, p), expected);
+  EXPECT_EQ(hypot(a, a, p), rootn(2 * a * a, 2, p));
+  EXPECT_THROW(hypot(a, mpreal{1}, Precision::exact()), std::logic_error);
+  // An approximate operand selects the existing input-conversion rule.
+  auto const one = mpreal(1, p);
+  auto const mixed = hypot(a.at(p), one);
+  EXPECT_NE(mixed, expected);
+  EXPECT_EQ(hypot(a, one, p), mixed);
+  EXPECT_EQ(hypot(one, a, p), mixed);
+  EXPECT_EQ(hypot(a, one), mixed);
+}
+
+TEST(MpReal, ExplicitMathPrecisionDistinguishesExactAndApproximateInputs)
 {
   auto p = Precision::bits(2), high = Precision::bits(80);
   mpreal x("32/5", Precision::exact());
-  // At two bits 6.4 first rounds to 6; sqrt(6) then rounds to 2.
-  // Rounding sqrt(6.4) directly would instead produce 3.
-  EXPECT_EQ(sqrt(x, p), 2);
+  // At two bits the exact root of 6.4 rounds to 3. An approximate
+  // operand first rounds to 6 at p, then its square root rounds to 2.
+  EXPECT_EQ(sqrt(x, p), 3);
+  EXPECT_EQ(sqrt(x.at(p)), 2);
   EXPECT_EQ(sqrt(x.at(high)).at(p), 3);
   EXPECT_TRUE(x.is_exact());
   EXPECT_EQ(sqrt(x.at(high), p), 2);
