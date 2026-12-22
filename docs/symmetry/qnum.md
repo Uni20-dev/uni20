@@ -505,6 +505,11 @@ compares the symmetry and ordered codes. `sort()` puts the codes in
 ascending order and `normalize()` also removes duplicates. `clear()`
 removes all entries while preserving the symmetry.
 
+The initializer list has the same requirement as `push_back(q)`. Passing
+an uninitialized charge or one from another symmetry violates a C++
+precondition. Only Debug builds check for a symmetry mismatch. Python
+bindings must validate user input at the Python boundary.
+
 Use the list while building sparse physical legs or MPO bonds.
 `LocalSpace(list)` preserves state order and repetitions. `regularize(list)`
 groups equal labels into a `BlockSpace` and records the block index and
