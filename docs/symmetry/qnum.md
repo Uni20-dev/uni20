@@ -499,6 +499,7 @@ The range constructor trusts the supplied codes and copies them in order
 without validation. The caller must supply codes for the given symmetry.
 The public `QNum(sym, code)` constructor still checks individual codes.
 
+`reserve(n)` reserves room for codes without changing the list size.
 `push_back(q)` and `contains(q)` require a matching symmetry. Equality
 compares the symmetry and ordered codes. `sort()` puts the codes in
 ascending order and `normalize()` also removes duplicates. `clear()`
@@ -541,36 +542,44 @@ static_assert(!SymmetrySpace<DenseSpace>);
 The structural portion of a space is immutable. `set_label(...)` is the only
 mutation supplied by these values. Exact equality includes the label.
 
+`BlockSpace`, `IrregularSpace` and `LocalSpace` require a valid symmetry,
+even for an empty space. Charges supplied to constructors or `contains(q)`
+must be valid and belong to that symmetry. Debug builds check these C++
+preconditions. Python bindings must validate user input at the Python
+boundary before constructing or querying a space.
+
 ### BlockSpace
 
-`BlockSpace` is the immutable coalesced tensor-space representation. It stores
-canonical unique blocks `(QNum, dim)`.
+`BlockSpace` owns a `QNumList`, a vector of positive degeneracy dimensions
+and a semantic leg label. Each charge occurs once. Construction accepts a
+valid `Symmetry` and an optional initializer list or input range of
+`BlockSector` values. It sorts the sectors by packed code before separating
+the charges and dimensions, and rejects repeated charges.
 
-Implemented operations:
+`qnums()` returns the owned list by const reference. `dims()` returns a
+`std::span<std::size_t const>` in the same order. These views borrow from
+the space. `sectors()` returns a random-access view of the blocks. Indexing
+or iterating over either the view or the space itself combines each charge
+and dimension into a `BlockSector` value. The contiguous data are the
+packed codes in `qnums().codes()` and the dimensions in `dims()`.
 
-- construction from `Symmetry`
-- construction from `Symmetry` plus an initializer list or input range of
-  blocks
-- `symmetry()`
-- `size()`
-- `empty()`
-- `total_dim()`
-- `contains(...)`
-- indexed access
-- iteration
-- `sectors()`
-- `label()` and `set_label(...)`
-- equality comparison
+```cpp
+auto sector = space.sectors()[i];
+assert(sector == space[i]);
+assert(sector.q == space.qnums()[i]);
+assert(sector.dim == space.dims()[i]);
+```
 
-Construction requires a valid explicit `Symmetry`, including for an empty
-space. Each block dimension must be positive and every `QNum` must belong to
-that symmetry. Construction sorts blocks canonically and rejects repeated
-`QNum` sectors.
+`size()` counts the blocks and `total_dim()` sums their dimensions.
+`contains(q)` checks the symmetry and uses binary search on the packed codes.
+An empty space retains its symmetry. The structure is immutable. The
+label can be changed with `set_label()` and participates in equality.
 
 ### IrregularSpace
 
-`IrregularSpace` is the valid non-regular block-space representation. It stores
-an ordered sequence of `BlockSector` values:
+`IrregularSpace` has the same `qnums()`, `dims()` and `sectors()` access
+as `BlockSpace`. It keeps each input block as a separate occurrence.
+`contains(q)` scans the codes in their original order.
 
 - construction order is preserved
 - repeated `QNum` sectors are preserved
@@ -586,15 +595,14 @@ Representing that result as an `IrregularSpace` avoids immediate data movement.
 
 ### LocalSpace
 
-`LocalSpace` is the immutable ordered local-state representation:
+`LocalSpace` owns a `QNumList` and a semantic label. Construct it from
+a list, or from an explicit symmetry and an optional initializer list
+or input range of charges. It preserves state order, repeated charges
+and the symmetry of an empty space.
 
-- construction from an explicit `Symmetry` and an initializer list, input
-  range, or `QNumList`
-- repeated `QNum` values are preserved
-- state ordering is preserved
-- an empty space retains its explicit `Symmetry`
-- `qnums()` exposes a read-only span
-- `label()` and `set_label(...)` manage the semantic leg label
+`qnums()` returns the owned list by const reference. Indexing and
+random-access iteration return `QNum` values. Only the label can change,
+through `set_label()`.
 
 It is suitable for physical legs where different basis states may carry the
 same charge.
@@ -887,7 +895,10 @@ Likely next convenience helpers on spaces:
 The morphism layer defines generic `Dual<S>` using the symmetry's value-level
 `dual(QNum)` operation. It does not require parallel concrete families such as
 `DualBlockSpace` and `DualLocalSpace`. Dualization is a categorical adaptor of
-the space, not a mutation or canonicalization of its stored sector structure.
+the space and preserves the occurrence order of the underlying basis.
+`qnums()` lazily dualizes the charges in that order. For block spaces,
+`dims()` borrows the underlying dimensions unchanged and `sectors()`
+yields dualized `BlockSector` values.
 
 ### Deferred inverse regularization metadata
 

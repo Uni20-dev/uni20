@@ -185,11 +185,18 @@ template <class SpaceType> class Dual {
       return detail::DualSpaceIterator(space_.end());
     }
 
-    /// \brief Return a lazy range of dualized local-state quantum numbers.
+    /// \brief Return a lazy range of dualized local or block quantum numbers.
     auto qnums() const
       requires requires(base_space_type const& space) { space.qnums(); }
     {
       return space_.qnums() | std::views::transform([](symmetry::QNum const& q) { return dual(q); });
+    }
+
+    /// \brief Borrow the block dimensions in the underlying occurrence order.
+    auto dims() const
+      requires requires(base_space_type const& space) { space.dims(); }
+    {
+      return space_.dims();
     }
 
     /// \brief Return a lazy range of dualized block sectors.

@@ -9,7 +9,9 @@
 
 #pragma once
 
+#include <uni20/common/trace.hpp>
 #include <uni20/symmetry/block_sector.hpp>
+#include <uni20/symmetry/indexed_value_iterator.hpp>
 #include <uni20/symmetry/irregular_space.hpp>
 #include <uni20/symmetry/local_space.hpp>
 #include <uni20/symmetry/qnum.hpp>
@@ -19,6 +21,7 @@
 #include <concepts>
 #include <cstddef>
 #include <initializer_list>
+#include <iterator>
 #include <numeric>
 #include <ranges>
 #include <span>
@@ -38,25 +41,27 @@ namespace uni20
 class BlockSpace {
   public:
     /// \brief Construct an empty block space tied to one symmetry.
+    /// \pre sym is valid.
     /// \param sym Symmetry carried by every block.
     /// \param label Semantic leg label.
-    explicit BlockSpace(symmetry::Symmetry sym, std::string label = {}) : sym_(sym), label_(std::move(label))
+    explicit BlockSpace(symmetry::Symmetry sym, std::string label = {}) : qnums_(sym), label_(std::move(label))
     {
       this->verify_symmetry();
     }
 
     /// \brief Construct a block space from initial blocks.
+    /// \pre sym is valid and every sector charge is valid and belongs to sym.
     /// \param sym Symmetry carried by every block.
     /// \param sectors Initial block list.
     /// \param label Semantic leg label.
     BlockSpace(symmetry::Symmetry sym, std::initializer_list<BlockSector> sectors, std::string label = {})
         : BlockSpace(sym, std::move(label))
     {
-      this->append_sectors(sectors);
-      this->canonicalize_sectors();
+      this->assign_sectors(sectors);
     }
 
     /// \brief Construct a block space from an input range.
+    /// \pre sym is valid and every sector charge is valid and belongs to sym.
     /// \tparam Sectors Input range whose elements construct `BlockSector`.
     /// \param sym Symmetry carried by every block.
     /// \param sectors Initial block range.
@@ -65,56 +70,54 @@ class BlockSpace {
       requires std::constructible_from<BlockSector, std::ranges::range_reference_t<Sectors>>
     BlockSpace(symmetry::Symmetry sym, Sectors&& sectors, std::string label = {}) : BlockSpace(sym, std::move(label))
     {
-      this->append_sectors(std::forward<Sectors>(sectors));
-      this->canonicalize_sectors();
+      this->assign_sectors(std::forward<Sectors>(sectors));
     }
 
     /// \brief Return the symmetry shared by all blocks.
     /// \return Block-space symmetry.
-    auto symmetry() const -> symmetry::Symmetry { return sym_; }
+    auto symmetry() const -> symmetry::Symmetry { return qnums_.symmetry(); }
 
     /// \brief Return the number of stored blocks.
     /// \return Block count.
-    auto size() const -> std::size_t { return sectors_.size(); }
+    auto size() const -> std::size_t { return dims_.size(); }
 
     /// \brief Return whether the block space contains no blocks.
     /// \return `true` if there are no blocks.
-    auto empty() const -> bool { return sectors_.empty(); }
+    auto empty() const -> bool { return dims_.empty(); }
 
     /// \brief Return the total dimension across all blocks.
     /// \return Sum of all block dimensions.
-    auto total_dim() const -> std::size_t
-    {
-      return std::accumulate(sectors_.begin(), sectors_.end(), std::size_t{0},
-                             [](std::size_t total, BlockSector const& sector) { return total + sector.dim; });
-    }
+    auto total_dim() const -> std::size_t { return std::accumulate(dims_.begin(), dims_.end(), std::size_t{0}); }
 
     /// \brief Return whether a block with the given quantum number exists.
+    /// \pre q is valid and belongs to the space symmetry.
     /// \param q Quantum number to search for.
     /// \return `true` if a matching block exists.
     auto contains(symmetry::QNum q) const -> bool
     {
-      this->verify_symmetry(q);
-      return std::find_if(sectors_.begin(), sectors_.end(), [&](BlockSector const& sector) { return sector.q == q; }) !=
-             sectors_.end();
+      this->verify_symmetry(q, "BlockSpace::contains");
+      return std::ranges::binary_search(qnums_.codes(), q.raw_code());
     }
 
-    /// \brief Return indexed block access.
-    /// \param index Zero-based block index.
-    /// \return Block at the requested position.
-    auto operator[](std::size_t index) const -> BlockSector const& { return sectors_[index]; }
+    /// \brief Return the charge and dimension of the indexed block by value.
+    auto operator[](std::size_t index) const -> BlockSector { return {qnums_[index], dims_[index]}; }
 
-    /// \brief Return the block list as a read-only span.
-    /// \return Read-only block span.
-    auto sectors() const -> std::span<BlockSector const> { return sectors_; }
+    /// \brief Borrow the quantum numbers in block order.
+    auto qnums() const -> symmetry::QNumList const& { return qnums_; }
+
+    /// \brief Borrow the dimension paired with each entry of qnums().
+    auto dims() const -> std::span<std::size_t const> { return dims_; }
+
+    using const_iterator = detail::IndexedValueIterator<BlockSpace, BlockSector>;
 
     /// \brief Return an iterator to the first block.
-    /// \return Begin iterator.
-    auto begin() const { return sectors_.begin(); }
+    auto begin() const -> const_iterator { return {this, 0}; }
 
     /// \brief Return an iterator past the last block.
-    /// \return End iterator.
-    auto end() const { return sectors_.end(); }
+    auto end() const -> const_iterator { return {this, std::ssize(dims_)}; }
+
+    /// \brief Borrow a random-access view that yields each block sector by value.
+    auto sectors() const { return std::ranges::subrange(this->begin(), this->end()); }
 
     /// \brief Return the semantic leg label.
     /// \return Label, which may be empty.
@@ -130,70 +133,60 @@ class BlockSpace {
     auto operator==(BlockSpace const& other) const -> bool = default;
 
   private:
-    /// \brief Throw if the required symmetry handle is invalid.
     void verify_symmetry() const
     {
-      if (!sym_.valid())
-      {
-        throw std::invalid_argument("BlockSpace requires a valid symmetry");
-      }
+      DEBUG_PRECONDITION(this->symmetry().valid(), "BlockSpace::BlockSpace requires a valid symmetry");
     }
 
-    /// \brief Throw if a quantum number does not match the block-space symmetry.
-    /// \param q Quantum number to validate.
-    void verify_symmetry(symmetry::QNum const& q) const
+    void verify_symmetry(symmetry::QNum const& q, char const* operation) const
     {
-      if (!q.valid() || q.symmetry() != sym_)
-      {
-        throw std::invalid_argument("BlockSpace sector has the wrong symmetry");
-      }
+      DEBUG_PRECONDITION(q.valid() && q.symmetry() == this->symmetry(), "charge must match the space symmetry",
+                         operation);
     }
 
-    /// \brief Throw if a block is invalid for this space.
+    /// \brief Check the charge precondition and reject zero-dimensional sectors.
     /// \param sector Block to validate.
     void verify_sector(BlockSector const& sector) const
     {
-      this->verify_symmetry(sector.q);
+      this->verify_symmetry(sector.q, "BlockSpace::BlockSpace");
       if (sector.dim == 0)
       {
         throw std::invalid_argument("BlockSpace sectors must have positive dimension");
       }
     }
 
-    /// \brief Append construction-time sectors after validating them.
-    /// \tparam Sectors Input range whose elements construct `BlockSector`.
-    /// \param sectors Sector range.
-    template <std::ranges::input_range Sectors> void append_sectors(Sectors&& sectors)
+    /// \brief Sort whole sectors before separating the charges and dimensions.
+    template <std::ranges::input_range Sectors> void assign_sectors(Sectors&& sectors)
     {
+      std::vector<BlockSector> ordered;
+      if constexpr (std::ranges::sized_range<Sectors>) ordered.reserve(std::ranges::size(sectors));
       for (auto&& input : sectors)
       {
-        BlockSector sector(std::forward<decltype(input)>(input));
+        auto const& sector = ordered.emplace_back(std::forward<decltype(input)>(input));
         this->verify_sector(sector);
-        sectors_.push_back(std::move(sector));
       }
-    }
+      std::ranges::sort(ordered, {}, [](BlockSector const& sector) { return sector.q.raw_code(); });
 
-    /// \brief Sort sectors canonically and reject repeated quantum numbers.
-    void canonicalize_sectors()
-    {
-      std::sort(sectors_.begin(), sectors_.end(),
-                [](BlockSector const& lhs, BlockSector const& rhs) { return lhs.q.raw_code() < rhs.q.raw_code(); });
-
-      auto const duplicate =
-          std::adjacent_find(sectors_.begin(), sectors_.end(),
-                             [](BlockSector const& lhs, BlockSector const& rhs) { return lhs.q == rhs.q; });
-      if (duplicate != sectors_.end())
+      qnums_.reserve(ordered.size());
+      dims_.reserve(ordered.size());
+      for (auto const& sector : ordered)
       {
-        throw std::invalid_argument("BlockSpace sectors must have unique quantum numbers");
+        if (!qnums_.empty() && qnums_.codes().back() == sector.q.raw_code())
+        {
+          throw std::invalid_argument("BlockSpace sectors must have unique quantum numbers");
+        }
+        qnums_.push_back(sector.q);
+        dims_.push_back(sector.dim);
       }
     }
 
-    symmetry::Symmetry sym_;
-    std::vector<BlockSector> sectors_;
+    symmetry::QNumList qnums_;
+    std::vector<std::size_t> dims_;
     std::string label_;
 };
 
 static_assert(SymmetrySpace<BlockSpace>);
+static_assert(std::ranges::random_access_range<BlockSpace const>);
 
 /// \brief Result of regularizing a sparse `QNumList` into a coalesced `BlockSpace`.
 struct QNumListRegularization
@@ -386,13 +379,7 @@ inline auto regularize(LocalSpace const& space) -> LocalSpaceRegularization
 /// \return Canonical space and one destination range for every original block.
 inline auto regularize(IrregularSpace const& space) -> IrregularSpaceRegularization
 {
-  std::vector<symmetry::QNum> original_qnums;
-  original_qnums.reserve(space.size());
-  for (BlockSector const& sector : space)
-  {
-    original_qnums.push_back(sector.q);
-  }
-  auto const qnums = detail::unique_qnums(original_qnums);
+  auto const qnums = detail::unique_qnums(space.qnums());
 
   std::unordered_map<symmetry::QNum, std::size_t> dim_by_q;
   for (BlockSector const& sector : space)

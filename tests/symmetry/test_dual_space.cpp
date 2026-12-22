@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <ranges>
 #include <type_traits>
 #include <vector>
@@ -67,7 +68,12 @@ TEST(DualSpaceTest, BlockSpacePreservesSectorIndicesAndDimensions)
   Symmetry const other_sym{"M:U(1)"};
   EXPECT_THROW(dual_basis.contains(QNum::identity(other_sym)), std::invalid_argument);
 
+  auto const qnums = dual_basis.qnums();
+  EXPECT_EQ(qnums[0], dual(primal.qnums()[0]));
+  EXPECT_EQ(qnums[1], dual(primal.qnums()[1]));
+  EXPECT_TRUE(std::ranges::equal(dual_basis.dims(), primal.dims()));
   auto const sectors = dual_basis.sectors();
+  EXPECT_EQ(sectors[1], dual_basis[1]);
   std::vector<BlockSector> const observed(sectors.begin(), sectors.end());
   EXPECT_EQ(observed[0], dual_basis[0]);
   EXPECT_EQ(observed[1], dual_basis[1]);

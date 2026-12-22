@@ -142,6 +142,12 @@ operations.
 
 ## 3. Space-Specific Invariants
 
+For `BlockSpace`, `IrregularSpace` and `LocalSpace`, a valid symmetry and
+valid charges belonging to it are C++ caller preconditions. Constructors
+and membership queries check them only in Debug builds. Python bindings
+must validate user input at the Python boundary. In all builds, block
+dimensions must be positive and `BlockSpace` rejects duplicate charges.
+
 ### BlockSpace
 
 `BlockSpace` requires an explicit valid `Symmetry`, including when it contains

@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <uni20/symmetry/indexed_value_iterator.hpp>
 #include <uni20/symmetry/symmetry.hpp>
 
 #include <uni20/common/trace.hpp>
@@ -14,7 +15,6 @@
 #include <fmt/format.h>
 
 #include <algorithm>
-#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -167,6 +167,9 @@ class QNumList {
     /// \brief Return whether the list is empty.
     auto empty() const -> bool { return codes_.empty(); }
 
+    /// \brief Reserve space for packed codes without adding entries.
+    void reserve(std::size_t count) { codes_.reserve(count); }
+
     /// \brief Append a quantum number with the matching symmetry.
     /// \pre q is valid and belongs to the list symmetry.
     void push_back(QNum q)
@@ -205,52 +208,7 @@ class QNumList {
       return q;
     }
 
-    /// \brief Random-access iterator that yields independent QNum values.
-    class const_iterator {
-      public:
-        using value_type = QNum;
-        using difference_type = std::ptrdiff_t;
-        using reference = QNum;
-        using pointer = void;
-        using iterator_concept = std::random_access_iterator_tag;
-        // Legacy forward iterators require a reference. Dereferencing here yields a value.
-        using iterator_category = std::input_iterator_tag;
-
-        const_iterator() = default;
-        auto operator*() const -> QNum { return (*list_)[index_]; }
-        auto operator[](difference_type n) const -> QNum { return (*list_)[index_ + n]; }
-        auto operator+=(difference_type n) -> const_iterator&
-        {
-          index_ += n;
-          return *this;
-        }
-        auto operator-=(difference_type n) -> const_iterator& { return *this += -n; }
-        auto operator++() -> const_iterator& { return *this += 1; }
-        auto operator--() -> const_iterator& { return *this -= 1; }
-        auto operator++(int) -> const_iterator
-        {
-          auto copy = *this;
-          ++*this;
-          return copy;
-        }
-        auto operator--(int) -> const_iterator
-        {
-          auto copy = *this;
-          --*this;
-          return copy;
-        }
-        friend auto operator+(const_iterator it, difference_type n) -> const_iterator { return it += n; }
-        friend auto operator+(difference_type n, const_iterator it) -> const_iterator { return it += n; }
-        friend auto operator-(const_iterator it, difference_type n) -> const_iterator { return it -= n; }
-        friend auto operator-(const_iterator a, const_iterator b) -> difference_type { return a.index_ - b.index_; }
-        auto operator<=>(const_iterator const&) const = default;
-
-      private:
-        friend class QNumList;
-        const_iterator(QNumList const* list, difference_type index) : list_(list), index_(index) {}
-        QNumList const* list_ = nullptr;
-        difference_type index_ = 0;
-    };
+    using const_iterator = detail::IndexedValueIterator<QNumList, QNum>;
 
     /// \brief Return an iterator to the first element.
     auto begin() const -> const_iterator { return {this, 0}; }
