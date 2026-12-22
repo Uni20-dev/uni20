@@ -540,11 +540,10 @@ QNumList copy(list.symmetry(), list.codes());
 
 `codes()` borrows a contiguous `std::span<std::uint64_t const>`. The
 list must outlive the span. Reacquire the span after mutating the list.
-The range constructor copies the codes in order and applies the same
-checks as `QNum(sym, code)` to each one. A code outside a finite charge
-set throws `std::invalid_argument`. A code with bit 63 set throws
-`std::overflow_error`. The symmetry and codes are sufficient to rebuild
-the list in memory. Uni20 does not yet specify a file format.
+Packed codes are an internal representation for uses such as I/O and MPI.
+The range constructor trusts the supplied codes and copies them in order
+without validation. The caller must supply codes for the given symmetry.
+The public `QNum(sym, code)` constructor still checks individual codes.
 
 `reserve(n)` reserves room for codes without changing the list size.
 `push_back(q)` and `contains(q)` require a matching symmetry. Equality
