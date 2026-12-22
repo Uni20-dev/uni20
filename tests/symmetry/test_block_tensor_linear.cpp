@@ -228,6 +228,9 @@ TYPED_TEST(BlockTensorLinearTest, RejectsStructuralChangesBeforeModifyingOutput)
   output.block(key00)[] = 11.0;
   input.block(key01)[] = 3.0;
   EXPECT_THROW(copy(output, input), std::invalid_argument);
+  EXPECT_THROW(assign_scale(output, 2.0, input), std::invalid_argument);
+  EXPECT_THROW(axpy(output, 1.0, input), std::invalid_argument);
+  EXPECT_THROW(add(output, input, input), std::invalid_argument);
   EXPECT_DOUBLE_EQ(output.block(key00)[], 11.0);
 
   auto relabelled_columns = columns;
@@ -235,6 +238,8 @@ TYPED_TEST(BlockTensorLinearTest, RejectsStructuralChangesBeforeModifyingOutput)
   Tensor relabelled(sym, Codomain{rows}, Domain{relabelled_columns}, {key00});
   relabelled.block(key00)[] = 4.0;
   EXPECT_THROW(add_inplace(output, relabelled), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(add(output, relabelled)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(inner_product_host(output, relabelled)), std::invalid_argument);
   EXPECT_DOUBLE_EQ(output.block(key00)[], 11.0);
 }
 
