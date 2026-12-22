@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <uni20/common/trace.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
@@ -90,11 +91,12 @@ template <detail::TwoSiteOperatorView Hamiltonian> class LocalTwoSiteEffectiveHa
     explicit LocalTwoSiteEffectiveHamiltonian(hamiltonian_type hamiltonian) : hamiltonian_(std::move(hamiltonian)) {}
 
     /// \brief Overwrite a fixed center with the Hamiltonian application.
+    /// \pre Output numerical storage does not overlap input or Hamiltonian storage.
+    /// \throws std::invalid_argument If the output omits a block produced by the local Hamiltonian.
     /// \tparam Output Compatible mutable center view.
     /// \tparam Input Compatible read-only center view.
     /// \param output Fixed-structure destination center.
     /// \param input Source center.
-    /// \pre Output numerical storage does not overlap input or Hamiltonian storage.
     template <MutableImmediateBlockTensorView Output, detail::TwoSiteCenterView Input>
       requires detail::CompatibleTwoSiteCenters<Output, Input>
     void operator()(Output& output, Input const& input) const
@@ -201,7 +203,7 @@ class TwoSiteEffectiveHamiltonian {
     /// \brief Overwrite a compatible fixed center with one planned Hamiltonian apply.
     /// \details The sparse R/A/B/C kernel backend owns contraction ordering,
     ///          intermediate reuse, batching, placement, and communication.
-    /// \pre Distinct input and output views do not overlap numerical storage.
+    /// \pre Both centers have the compiled structure and disjoint numerical storage.
     template <MutableBlockTensorView Output, detail::MpoEffectiveCenter Input>
       requires detail::CompatibleTwoSiteCenters<Output, Input> &&
                std::same_as<block_tensor_value_t<Output>, scalar_type> &&
@@ -210,8 +212,8 @@ class TwoSiteEffectiveHamiltonian {
                std::same_as<block_tensor_codomain_t<Output>, codomain_type>
     void operator()(Output& output, Input const& input)
     {
-      this->require_center(output);
-      this->require_center(input);
+      DEBUG_PRECONDITION(this->matches_center(output));
+      DEBUG_PRECONDITION(this->matches_center(input));
       if constexpr (std::same_as<std::remove_cvref_t<Output>, std::remove_cvref_t<Input>>)
       {
         if (std::addressof(output) == std::addressof(input))
@@ -355,13 +357,10 @@ class TwoSiteEffectiveHamiltonian {
           std::move(terms));
     }
 
-    template <BlockTensorView Tensor> void require_center(Tensor const& center) const
+    template <BlockTensorView Tensor> bool matches_center(Tensor const& center) const
     {
-      if (center.symmetry() != symmetry_ || center.domain() != domain_ || center.codomain() != codomain_ ||
-          !std::ranges::equal(center.stored_keys(), stored_keys_))
-      {
-        throw std::invalid_argument("two-site effective Hamiltonian requires its compiled center structure");
-      }
+      return center.symmetry() == symmetry_ && center.domain() == domain_ && center.codomain() == codomain_ &&
+             std::ranges::equal(center.stored_keys(), stored_keys_);
     }
 
     symmetry::Symmetry symmetry_;
