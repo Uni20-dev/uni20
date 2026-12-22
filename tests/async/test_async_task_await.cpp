@@ -167,7 +167,12 @@ TEST(AsyncTaskAwaitTest, CudaDeviceBindingIsStoredOnlyInCudaPromise)
   task.set_cancel_on_resume();
 }
 
-#ifndef NDEBUG
+TEST(AsyncTaskRouteDeathTest, EmptyCudaTaskCannotBindADevice)
+{
+  CudaTask task;
+  EXPECT_DEATH(cuda_promise(task.handle()).bind_device(0), "CUDA task must not be empty");
+}
+
 TEST(AsyncTaskRouteDeathTest, CudaDeviceBindingRequiresNonnegativeOrdinal)
 {
   auto task = []() static -> CudaTask { co_return; }();
@@ -196,7 +201,6 @@ TEST(AsyncTaskRouteDeathTest, CudaDeviceCannotBeBoundAfterTaskStarts)
 
   task.set_cancel_on_resume();
 }
-#endif
 
 TEST(AsyncTaskRouteDeathTest, CrossDomainChildRequiresCompatibleScheduler)
 {

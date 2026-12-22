@@ -313,12 +313,16 @@ TEST(CublasGemmTest, TransposedProductRetainsInnerExtent)
   blas::BlasReadableMatrix<double> lhs{
       .rows = 3, .cols = 2, .leading_dimension = 3, .transform = blas::MatrixTransform::transpose};
   blas::BlasReadableMatrix<double> rhs{.rows = 3, .cols = 4, .leading_dimension = 3};
-  EXPECT_EQ(uni20::linalg::cublas::detail::gemm_inner_extent(output, lhs, rhs), 3);
-#ifndef NDEBUG
+  using uni20::linalg::cublas::detail::require_gemm_shape;
+  EXPECT_EQ(require_gemm_shape(output, lhs, rhs), 3);
   rhs.rows = 2;
-  EXPECT_DEATH(static_cast<void>(uni20::linalg::cublas::detail::gemm_inner_extent(output, lhs, rhs)),
-               "DEBUG_PRECONDITION");
-#endif
+  EXPECT_DEATH((void)require_gemm_shape(output, lhs, rhs), "lhs_cols");
+  rhs.rows = 3;
+  ++output.rows;
+  EXPECT_DEATH((void)require_gemm_shape(output, lhs, rhs), "output.rows");
+  --output.rows;
+  ++output.cols;
+  EXPECT_DEATH((void)require_gemm_shape(output, lhs, rhs), "output.cols");
 }
 
 TEST(CublasGemmDeathTest, RejectsNegativeProviderDimensions)

@@ -399,9 +399,9 @@ keeps the observer authoritative for the whole arena activation.
 
 Debug builds verify the thread's current CUDA device before each oneTBB CUDA
 activation and when a task resumes with a stream or cuBLAS execution lease.
-Initial device binding requires an unstarted task and a nonnegative ordinal.
-Repeated initial bindings must name the same device. Debug builds check these
-preconditions. Every build checks scheduler admission and CUDA API results.
+Initial device binding requires a nonempty, unstarted task and a nonnegative
+ordinal. Repeated initial bindings must name the same device. Every build
+checks these requirements, scheduler admission and CUDA API results.
 
 A child with no scheduler inherits its parent's scheduler if that scheduler
 accepts the child's task domain and device. When a host parent awaits a CUDA

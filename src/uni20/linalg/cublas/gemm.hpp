@@ -33,14 +33,17 @@ constexpr bool provider_transforms_are_supported(blas::BlasReadableMatrix<Scalar
 }
 
 template <uni20::cublas::CublasScalar Scalar, class OutputHandle, class LhsHandle, class RhsHandle>
-blas_int gemm_inner_extent(blas::BlasWritableMatrix<Scalar, OutputHandle> output,
-                           blas::BlasReadableMatrix<Scalar, LhsHandle> lhs,
-                           blas::BlasReadableMatrix<Scalar, RhsHandle> rhs)
+blas_int require_gemm_shape(blas::BlasWritableMatrix<Scalar, OutputHandle> output,
+                            blas::BlasReadableMatrix<Scalar, LhsHandle> lhs,
+                            blas::BlasReadableMatrix<Scalar, RhsHandle> rhs)
 {
+  blas_int const lhs_rows = blas::transformed_rows(lhs.rows, lhs.cols, lhs.transform);
   blas_int const lhs_cols = blas::transformed_cols(lhs.rows, lhs.cols, lhs.transform);
-  DEBUG_PRECONDITION_EQUAL(lhs_cols, blas::transformed_rows(rhs.rows, rhs.cols, rhs.transform));
-  DEBUG_PRECONDITION_EQUAL(output.rows, blas::transformed_rows(lhs.rows, lhs.cols, lhs.transform));
-  DEBUG_PRECONDITION_EQUAL(output.cols, blas::transformed_cols(rhs.rows, rhs.cols, rhs.transform));
+  blas_int const rhs_rows = blas::transformed_rows(rhs.rows, rhs.cols, rhs.transform);
+  blas_int const rhs_cols = blas::transformed_cols(rhs.rows, rhs.cols, rhs.transform);
+  CHECK_EQUAL(lhs_cols, rhs_rows);
+  CHECK_EQUAL(output.rows, lhs_rows);
+  CHECK_EQUAL(output.cols, rhs_cols);
   return lhs_cols;
 }
 
@@ -58,7 +61,7 @@ void gemm(uni20::cublas::ExecutionLease& execution, blas::BlasWritableMatrix<Sca
 {
   DEBUG_PRECONDITION(detail::provider_transforms_are_supported(lhs, rhs));
 
-  blas_int const lhs_cols = detail::gemm_inner_extent(output, lhs, rhs);
+  blas_int const lhs_cols = detail::require_gemm_shape(output, lhs, rhs);
   if (output.rows == 0 || output.cols == 0) return;
 
   uni20::cublas::gemm(execution, blas::blas_trans_char<Scalar>(lhs.transform),

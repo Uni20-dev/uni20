@@ -835,11 +835,11 @@ class CudaTaskPromise final : public TaskPromiseBase {
     /// \pre The task has not started and is either unbound or already bound to the same device.
     void bind_device(int device)
     {
-      DEBUG_PRECONDITION(device >= 0, "CUDA device ordinal must be non-negative", device);
-      DEBUG_PRECONDITION(!this->has_started(), "cannot bind a CUDA task device after the task has started");
+      CHECK(device >= 0, "CUDA device ordinal must be non-negative", device);
+      CHECK(!this->has_started(), "cannot bind a CUDA task device after the task has started");
       if (device_)
       {
-        DEBUG_PRECONDITION_EQUAL(*device_, device, "cannot rebind a CUDA task to another device");
+        CHECK_EQUAL(*device_, device, "cannot rebind a CUDA task to another device");
         return;
       }
       if (auto* scheduler = this->scheduler())
@@ -869,7 +869,7 @@ class CudaTaskPromise final : public TaskPromiseBase {
 /// \return The concrete CUDA promise.
 inline CudaTaskPromise& cuda_promise(TaskHandle handle) noexcept
 {
-  DEBUG_PRECONDITION(handle);
+  CHECK(handle, "CUDA task must not be empty");
   DEBUG_PRECONDITION(handle.domain() == TaskDomain::cuda);
   return static_cast<CudaTaskPromise&>(handle.promise());
 }

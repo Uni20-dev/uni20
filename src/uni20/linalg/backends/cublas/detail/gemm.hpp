@@ -170,7 +170,7 @@ prepare_staged_gemm(blas::BlasWritableMatrix<Scalar, uni20::cuda::CudaBufferView
     return {.attempt = KernelAttempt::unsupported_transform};
   }
 
-  blas_int const inner = uni20::linalg::cublas::detail::gemm_inner_extent(output, lhs, rhs);
+  blas_int const inner = uni20::linalg::cublas::detail::require_gemm_shape(output, lhs, rhs);
   if (output.rows == 0 || output.cols == 0)
   {
     return {.attempt = KernelAttempt::success};
@@ -206,9 +206,9 @@ template <uni20::cublas::CublasScalar Scalar, class OutputMdspan, class LhsMdspa
   requires GemmMdspans<Scalar, OutputMdspan, LhsMdspan, RhsMdspan>
 GemmPreparation<Scalar> prepare_gemm(OutputMdspan&& output, LhsMdspan&& lhs, RhsMdspan&& rhs)
 {
-  DEBUG_PRECONDITION_EQUAL(lhs.extent(1), rhs.extent(0));
-  DEBUG_PRECONDITION_EQUAL(output.extent(0), lhs.extent(0));
-  DEBUG_PRECONDITION_EQUAL(output.extent(1), rhs.extent(1));
+  CHECK_EQUAL(lhs.extent(1), rhs.extent(0));
+  CHECK_EQUAL(output.extent(0), lhs.extent(0));
+  CHECK_EQUAL(output.extent(1), rhs.extent(1));
 
   if (output.extent(0) == 0 || output.extent(1) == 0)
   {

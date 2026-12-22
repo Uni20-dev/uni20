@@ -91,9 +91,9 @@ template <class S> struct ReferenceGemm
 template <class S, class C, class A, class B>
 KernelAttempt prepare_reference_gemm(ReferenceGemm<S>& job, C const& c, A const& a, B const& b)
 {
-  DEBUG_PRECONDITION_EQUAL(a.extent(1), b.extent(0));
-  DEBUG_PRECONDITION_EQUAL(c.extent(0), a.extent(0));
-  DEBUG_PRECONDITION_EQUAL(c.extent(1), b.extent(1));
+  CHECK_EQUAL(a.extent(1), b.extent(0));
+  CHECK_EQUAL(c.extent(0), a.extent(0));
+  CHECK_EQUAL(c.extent(1), b.extent(1));
   if (c.extent(0) == 0 || c.extent(1) == 0) return KernelAttempt::success;
   if (!c.mapping().is_unique()) return KernelAttempt::unsupported_layout;
   uni20::detail::validate_cuda_descriptor_range(c);
