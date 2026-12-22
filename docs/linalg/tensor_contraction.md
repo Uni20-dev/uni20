@@ -45,7 +45,7 @@ Callers supplying a normalized `ContractionAxes` must preserve the canonical
 partitions returned by `make_contraction_axes`. BlockTensor builds them once
 for all dense products of a contraction. Each product can have different
 extents, so the front end checks its shape. Debug builds also check the
-partitions and the internal contraction and GEMM shape preconditions.
+partitions and the shape preconditions of the contraction planners.
 
 Contraction is bilinear. It does not implicitly conjugate either input. A
 caller requests conjugated values through an accessor-bearing view such as

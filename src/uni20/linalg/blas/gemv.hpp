@@ -62,8 +62,10 @@ void gemv(BlasWritableVector<Scalar, OutputHandle> output, BlasReadableMatrix<Sc
           BlasReadableVector<Scalar, InputHandle> input, Scalar alpha, Scalar beta,
           ::uni20::blas::CallOptions options = {})
 {
-  DEBUG_PRECONDITION_EQUAL(output.size, transformed_rows(matrix.rows, matrix.cols, matrix.transform));
-  DEBUG_PRECONDITION_EQUAL(input.size, transformed_cols(matrix.rows, matrix.cols, matrix.transform));
+  blas_int const matrix_rows = transformed_rows(matrix.rows, matrix.cols, matrix.transform);
+  blas_int const matrix_cols = transformed_cols(matrix.rows, matrix.cols, matrix.transform);
+  CHECK_EQUAL(output.size, matrix_rows);
+  CHECK_EQUAL(input.size, matrix_cols);
 
   if (output.size == 0)
   {

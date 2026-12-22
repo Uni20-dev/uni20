@@ -86,9 +86,9 @@ KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_
     return detail::blas_backend::try_batch<true>(backend.gemm_backend, op, output, alpha, lhs, rhs, beta);
 #endif
   if (op.count == 0) return KernelAttempt::success;
-  DEBUG_PRECONDITION_EQUAL(lhs.extent(1), rhs.extent(0));
-  DEBUG_PRECONDITION_EQUAL(output.extent(0), lhs.extent(0));
-  DEBUG_PRECONDITION_EQUAL(output.extent(1), rhs.extent(1));
+  CHECK_EQUAL(lhs.extent(1), rhs.extent(0));
+  CHECK_EQUAL(output.extent(0), lhs.extent(0));
+  CHECK_EQUAL(output.extent(1), rhs.extent(1));
   if (output.empty()) return KernelAttempt::success;
   bool const empty_inputs = lhs.extent(1) == 0;
   for (std::size_t i = 0; i < op.count; ++i)

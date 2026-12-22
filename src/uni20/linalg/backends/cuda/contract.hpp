@@ -64,7 +64,8 @@ template <class C, class S, class A, class B, std::size_t L, std::size_t R, std:
 auto prepare_contraction(C& c, S alpha, A& a, B& b, S beta, ContractionAxes<L, R, K> const& axes)
 {
   ReferenceContraction<S> job{{}, c.data_descriptor(), a.data_descriptor(), b.data_descriptor(), alpha, beta};
-  DEBUG_PRECONDITION(c.extents() == contraction_output_extents(a, b, axes), "CUDA contraction output shape mismatch");
+  auto extents = contraction_output_extents(a, b, axes);
+  CHECK(c.extents() == extents, "CUDA contraction output shape mismatch");
   if ((job.out && job.lhs && job.out.buffer().device() != job.lhs.buffer().device()) ||
       (job.out && job.rhs && job.out.buffer().device() != job.rhs.buffer().device()) ||
       (job.rhs && job.lhs && job.lhs.buffer().device() != job.rhs.buffer().device()))

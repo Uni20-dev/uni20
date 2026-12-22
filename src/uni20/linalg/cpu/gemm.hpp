@@ -46,9 +46,9 @@ void gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs,
   // The contracted axis belongs to the inputs, so its bound uses their index type, not the output's.
   using inner_index_type = typename std::remove_cvref_t<LhsMdspan>::index_type;
 
-  DEBUG_PRECONDITION_EQUAL(lhs.extent(1), rhs.extent(0));
-  DEBUG_PRECONDITION_EQUAL(output.extent(0), lhs.extent(0));
-  DEBUG_PRECONDITION_EQUAL(output.extent(1), rhs.extent(1));
+  CHECK_EQUAL(lhs.extent(1), rhs.extent(0));
+  CHECK_EQUAL(output.extent(0), lhs.extent(0));
+  CHECK_EQUAL(output.extent(1), rhs.extent(1));
 
   index_type const rows = static_cast<index_type>(output.extent(0));
   index_type const cols = static_cast<index_type>(output.extent(1));

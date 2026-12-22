@@ -123,9 +123,9 @@ template <uni20::BlasScalar Scalar, class OutputMdspan, class LhsMdspan, class R
                readable_blas_mdspec_for<std::remove_cvref_t<RhsMdspan>, Scalar>
 auto prepare_gemm_metadata(OutputMdspan&& output, LhsMdspan&& lhs, RhsMdspan&& rhs) -> GemmMetadataPreparation
 {
-  DEBUG_PRECONDITION_EQUAL(lhs.extent(1), rhs.extent(0));
-  DEBUG_PRECONDITION_EQUAL(output.extent(0), lhs.extent(0));
-  DEBUG_PRECONDITION_EQUAL(output.extent(1), rhs.extent(1));
+  CHECK_EQUAL(lhs.extent(1), rhs.extent(0));
+  CHECK_EQUAL(output.extent(0), lhs.extent(0));
+  CHECK_EQUAL(output.extent(1), rhs.extent(1));
 
   if (output.extent(0) == 0 || output.extent(1) == 0)
   {
