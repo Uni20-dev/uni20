@@ -57,12 +57,14 @@ class ExecutionAcquireAwaiter : public async::CudaTaskAwaiterTag,
 
     [[nodiscard]] ExecutionLease await_resume()
     {
-      CHECK(handle_.has_value());
-      CHECK(stream_.has_value());
+      DEBUG_CHECK(handle_.has_value());
+      DEBUG_CHECK(stream_.has_value());
 
+#ifndef NDEBUG
       int current_device = -1;
       cuda::check(cudaGetDevice(&current_device), "cudaGetDevice after cuBLAS execution-resource acquisition");
-      CHECK_EQUAL(current_device, pool_->device(), "CUDA task resumed outside the cuBLAS pool's device");
+      DEBUG_CHECK_EQUAL(current_device, pool_->device(), "CUDA task resumed outside the cuBLAS pool's device");
+#endif
       return pool_->make_lease(std::move(*handle_), std::move(*stream_));
     }
 

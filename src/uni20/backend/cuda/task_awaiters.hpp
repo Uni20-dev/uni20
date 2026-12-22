@@ -66,7 +66,7 @@ class CudaResourceAcquireAwaiter : public CudaTaskAwaiterTag, private cuda::deta
 
     [[nodiscard]] cuda::ResourceLease<Resource> await_resume()
     {
-      CHECK(reservation_.has_value());
+      DEBUG_CHECK(reservation_.has_value());
       return std::move(*reservation_).acquire();
     }
 
@@ -139,10 +139,12 @@ class CudaStreamAcquireAwaiter : public CudaTaskAwaiterTag, private cuda::detail
 
     [[nodiscard]] cuda::Stream await_resume()
     {
-      CHECK(stream_.has_value());
+      DEBUG_CHECK(stream_.has_value());
+#ifndef NDEBUG
       int current_device = -1;
       cuda::check(cudaGetDevice(&current_device), "cudaGetDevice after stream acquisition");
-      CHECK_EQUAL(current_device, stream_->device(), "CUDA task resumed outside the acquired stream's device");
+      DEBUG_CHECK_EQUAL(current_device, stream_->device(), "CUDA task resumed outside the acquired stream's device");
+#endif
       return std::move(*stream_);
     }
 
