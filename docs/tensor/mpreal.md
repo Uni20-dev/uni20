@@ -103,8 +103,8 @@ Exact division by zero and negative powers of zero throw `std::domain_error`.
 Approximate division retains MPFR's infinity/NaN behavior. Exact arithmetic can
 grow large numerators and denominators; it is not automatically rounded to limit
 cost. A result outside the supported rational representation requires explicit
-finite precision: `sqrt(mpreal{2})` throws; use `sqrt(mpreal{2}.at(p))`.
-This is rational arithmetic, not a symbolic algebra system.
+finite precision. For example, `sqrt(mpreal{2})` throws. Use
+`sqrt(mpreal{2}, p)` to round the square root at precision `p`.
 
 Algorithms seeking an approximate solution, such as Newton iteration, must
 require finite working precision from their inputs or an explicit precision
@@ -218,9 +218,15 @@ temporaries for the finite stored binary values, then round the result. Those
 temporaries can grow with exponent magnitude as well as rational size. This
 first implementation prioritizes accurate cancellation; a later implementation
 may replace them with certified adaptive-precision evaluation. Approximate-only
-operations continue to use MPFR/MPC directly. Transcendental functions and
-explicit-precision math overloads retain their documented input-conversion
-semantics; the single-rounding rule here applies to basic arithmetic operators.
+operations continue to use MPFR/MPC directly.
+
+The single-rounding rule for basic arithmetic also applies to `sqrt(x, p)`
+and `cbrt(x, p)` for exact `x`, and to `hypot(x, y, p)` for two exact operands.
+Uni20 extends the correct-rounding model of [IEEE 754-2019](https://doi.org/10.1109/IEEESTD.2019.8766229)
+to rational inputs. This covers square root (§5.4.1), cube root as
+`rootn(x, 3)` and the hypotenuse (recommended operations in §9.2).
+Rounding the input first can move a root across a rounding midpoint.
+Transcendental functions and mixed `hypot` retain input conversion.
 
 ```cpp
 auto q = Precision::bits(400);
@@ -349,13 +355,25 @@ Each accepts an optional trailing `Precision`. Without it, the exact-result
 rules above apply; approximate operands supply working precision, and differing
 finite precisions are rejected.
 
-An explicit finite `p` requests **input conversion followed by evaluation**:
-`f(x, p)` means `f(x.at(p))`, and `f(x, y, p)` means
-`f(x.at(p), y.at(p))`. Inputs remain unchanged. The result is always approximate
-at `p`, even for `sqrt(mpreal{4}, p)` or `exp(mpreal{}, p)`. Binary overloads
-therefore accept differing operand precisions. `Precision::exact()` and unset
-operands throw `std::logic_error`; omit the precision argument to retain supported
-exact results when the inputs are exact. No ambient precision is changed, including across async tasks.
+An explicit finite `p` always gives an approximate result at `p`, even for
+`sqrt(mpreal{4}, p)` or `exp(mpreal{}, p)`. The operands remain unchanged.
+Binary overloads accept different finite precisions. An explicit
+`Precision::exact()` or an unset operand causes `std::logic_error`. Omit the
+precision argument to retain supported exact results. No ambient precision
+is changed, including across async tasks.
+
+- For exact inputs, `sqrt` and `cbrt` use the same calculation as `rootn`
+  with degrees 2 and 3 respectively. With two exact operands, `hypot` takes
+  the square root of the exact sum of squares. A rational root rounds
+  directly to `p`, including ties to even. For an irrational root, directed
+  lower and upper bounds are refined until both round to the same value.
+  As for [integer roots](#result-precision-and-exact-arithmetic), this
+  refinement throws `std::overflow_error` if the radicand lies outside MPFR's
+  exponent range. For `hypot` the radicand is the sum of squares.
+- All other cases in the table use **input conversion followed by evaluation**.
+  This includes roots of approximate inputs, `hypot` with an approximate
+  operand, general `pow` and the transcendental functions. Here `f(x, p)` means
+  `f(x.at(p))` and `f(x, y, p)` means `f(x.at(p), y.at(p))`.
 
 ```cpp
 auto exact_root = sqrt(mpreal{4});       // Exact 2.
@@ -364,11 +382,10 @@ auto irrational = sqrt(mpreal{2}, p);    // Approximate sqrt(2) at p.
 auto power = pow(x, y, p);              // Convert both inputs, then evaluate.
 ```
 
-This does not promise one correctly rounded evaluation of the original rational
-expression. For example, at two bits `sqrt(mpreal{6.4_mp}, p)` first rounds 6.4
-to 6, then rounds its square root to 2. Evaluating the original square root and
-rounding only the final result would produce 3. Approximate paths retain MPFR's
-exceptional-value rules: `sqrt(mpreal{-1}, p)` yields NaN.
+At two bits, `sqrt(mpreal{6.4_mp}, p)` rounds the square root of 6.4 to 3.
+Converting 6.4 to two bits first gives 6, whose square root rounds to 2.
+To request that sequence explicitly, use `sqrt(x.at(p))`. MPFR exceptional
+values still apply, so `sqrt(mpreal{-1}, p)` yields NaN.
 
 `expm1` and `log1p` call the dedicated MPFR routines. Use them for small
 arguments: `exp(x)-1` and `log(1+x)` can lose the entire result even at the
@@ -449,8 +466,7 @@ own their values; no provider output pointers or borrowed components escape.
 An optional trailing finite `Precision` on rounding, fused arithmetic,
 selection/sign, remainders, decomposition, scaling and integer powers/roots
 **rounds the result from the original operands**. It does not round inputs
-first. This differs deliberately from the elementary-function input-conversion
-contract above. For example:
+first. This also holds when the original operands are approximate.
 
 ```cpp
 namespace m = uni20::math;
