@@ -13,6 +13,7 @@
 #include <functional>
 #include <initializer_list>
 #include <limits>
+#include <uni20/common/debug_checks.hpp>
 #include <uni20/common/static_vector.hpp>
 #include <uni20/common/trace.hpp>
 #include <uni20/core/types.hpp>
@@ -40,7 +41,7 @@ template <std::size_t N> struct extent_strides
       requires std::is_integral_v<Ext>
     constexpr extent_strides(Ext e, std::initializer_list<std::ptrdiff_t> s) : extent(static_cast<index_type>(e))
     {
-      assert(s.size() == N);
+      DEBUG_PRECONDITION(s.size() == N);
       std::copy(s.begin(), s.end(), strides.begin());
     }
 

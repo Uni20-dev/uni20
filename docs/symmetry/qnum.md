@@ -12,6 +12,7 @@ The implemented layer contains:
   interpret it.
 - `QNumList` is a mutable ordered quantum-number container used while building
   or regularizing spaces.
+- `FusionChannelList` gives one output sector and index per fusion vertex.
 - `BlockSpace` is an immutable coalesced `(QNum, dim)` tensor space.
 - `IrregularSpace` is an immutable ordered sequence of `(QNum, dim)` blocks
   whose quantum numbers may repeat.
@@ -53,7 +54,8 @@ The relevant headers are:
 ### Namespace
 
 The symmetry vocabulary lives in `uni20::symmetry`: `Symmetry`, `QNum`,
-`QNumList`, the factor types `U1`, `Z`, `ZN`, `Parity`, `FermionParity` and `SU2`, and the functions
+`QNumList`, `FusionChannel`, `FusionChannelList`, the factor types `U1`, `Z`,
+`ZN`, `Parity`, `FermionParity` and `SU2`, and the functions
 that build or inspect a charge, such as `make_qnum`, `zn_component` and
 `parity_component`. Functions that take a charge, such as `dual`, `degree` and
 `to_string`, are found by argument-dependent lookup. The spaces (`BlockSpace`,
@@ -316,9 +318,11 @@ chosen native precision.
 ```cpp
 Symmetry s{"S:SU(2)"};
 auto h = make_qnum(s, {{"S", SU2{uni20::half_int{0.5}}}});
-auto channels = s.fuse(h, h); // spin 0, then spin 1
+auto channels = s.fuse(h, h); // spin 0, then spin 1, both with index 0
 auto zero = channels[0].sector;
 auto one = channels[1].sector;
+auto n = multiplicity(h, h, one); // 1
+auto absent = multiplicity(h, h, h); // 0
 auto table = s.symbols<double>();
 auto m = table.F_matrix(h, h, h, h);
 auto x = m[0, 1];                         // sqrt(3)/2 rounded to fp64
@@ -329,12 +333,51 @@ auto const& z = high.F(h, h, h, h, zero, one);
 
 ### Fusion and symbols
 
-All sectors must belong to the symmetry that owns the table. Use
-`coerce` explicitly for a compatible change of specification. `s.fuse(a,b)`
-returns `FusionChannel<QNum>` records with `sector` and `multiplicity`,
-in increasing packed-code order. For a product it enumerates the Cartesian
-product of local outputs and multiplies multiplicities. `a + b` requires
-`FusionStyle::unique`, even when a particular pair admits just one result.
+All inputs to a fusion or symbol query must belong to the same symmetry
+as the handle or table. Use `coerce` explicitly for a compatible change of
+specification. The shortcut
+`a + b` requires `FusionStyle::unique`, even when a particular pair admits
+just one result.
+
+#### Fusion vertices
+
+`s.fuse(a, b)` returns a `FusionChannelList` in increasing packed sector order,
+then increasing vertex index. The free function `multiplicity(a, b, c)` returns
+the number $N_{ab}^c$ of vertices with output `c`, or zero if `c` is absent.
+A symmetry mismatch throws `std::invalid_argument`.
+
+There are two ways to list the outputs of a fusion.
+
+- **One entry per sector with its count** stores a sector only once even when
+  its multiplicity is large. To form block keys, a caller must expand each
+  count into a separate range of vertex indices.
+- **One entry per vertex with its index** repeats a sector when its multiplicity
+  exceeds one. Each entry directly identifies a block, so the list length is
+  the number of blocks for this pair of inputs. Nested loops over the lists
+  enumerate successive vertices of a fusion tree.
+
+Uni20 uses **one entry per vertex**. A `FusionChannel` has a `QNum sector` and
+a `std::size_t index` running from zero through $N_{ab}^c-1$ within that sector.
+In the [$A_4$ example](../latex/block-tensor-mathematics.tex), the triplet
+appears twice in its own square. The two vertices have indices 0 and 1 in C++.
+All built-in factors currently give index 0 for every allowed sector.
+
+The list owns one shared `Symmetry` and a single vector of packed code and
+index pairs. Fusion reserves space for the product of the local list lengths
+and throws `std::length_error` if the result cannot fit in the vector.
+Indexing and random-access iteration return independent `FusionChannel`
+values. The name stands for `BasicFusionChannel<QNum>`.
+Factor adapters return `BasicFusionChannel<std::uint64_t>` values in local
+code order, with consecutive indices starting at zero for each code.
+
+For a product symmetry, the count for a fixed output is $N = \prod_i N_i$.
+The query computes this product directly and throws `std::overflow_error` if
+it exceeds `std::size_t`. To combine local indices, start with $k = 0$ and
+visit the factors in declaration order, replacing $k$ by $k N_i + \mu_i$.
+The last factor varies fastest. For counts 2 and 3, the index pairs
+$(0,0), (0,1), (0,2), (1,0), (1,1), (1,2)$ give indices 0 through 5.
+
+#### Symbol tables
 
 Obtain a table once for each real type and precision. A tensor with complex
 elements uses its real component type. `s.symbols<T>()` selects the native
@@ -356,7 +399,9 @@ forbidden channels or mismatched symmetries throw `std::invalid_argument`.
 | `table.twist(a)` | Twist of $a$ |
 | `table.dimension(a)` | Quantum dimension of $a$ |
 
-The matrix has no rows or columns for an impossible outer tuple. Fusion
+The matrix has no rows or columns for an impossible outer tuple. Its axes
+carry only sector labels, so an admissible path with more than one choice
+of vertex for the same sectors raises `std::logic_error`. Fusion
 determines its axes, so an admissible zero stays in the matrix. In SU(2)
 the exchange is $(-1)^{a+b-c}$, the indicator is $(-1)^{2a}$, and every
 twist is +1. The associator multiplies the [Wigner 6j symbol](https://dlmf.nist.gov/34.4.E2)
@@ -408,6 +453,7 @@ Implemented operations:
 - `raw_code()`
 - `dual(q)`
 - `is_identity(q)`
+- `multiplicity(a, b, c)` for the number of [fusion vertices](#fusion-vertices) from `a` and `b` to `c`
 - `degree(q)` for the integer degree
 - `table.dimension(q)` for the quantum dimension at the [symbol table’s precision](#fusion-and-symbols)
 - `to_string(q)` producing comma-separated named components such as
@@ -480,34 +526,41 @@ it measures column widths, so the same report can be rendered more than once.
 
 ### QNumList
 
-`QNumList` is a mutable ordered quantum-number container with one important
-invariant: every entry must have the same `Symmetry`.
+`QNumList` stores one `Symmetry` and an ordered vector of 64-bit packed
+codes. The list keeps duplicate labels and retains its symmetry even when
+empty. Indexing and random-access iteration return independent `QNum`
+values with that symmetry.
 
-Implemented operations:
+```cpp
+Symmetry const sym{"N:U(1)"};
+auto const a = make_qnum(sym, {{"N", 1}});
+QNumList list(sym, {a, QNum::identity(sym), a});
+QNumList copy(list.symmetry(), list.codes());
+```
 
-- construction from `Symmetry`
-- construction from `Symmetry` plus an initializer list
-- `symmetry()`
-- `size()`
-- `empty()`
-- `push_back(...)`
-- `clear()`
-- `contains(...)`
-- indexed access
-- iteration
-- `sort()`
-- `normalize()` which sorts and removes duplicates
+`codes()` borrows a contiguous `std::span<std::uint64_t const>`. The
+list must outlive the span. Reacquire the span after mutating the list.
+Packed codes are an internal representation for uses such as I/O and MPI.
+The range constructor trusts the supplied codes and copies them in order
+without validation. The caller must supply codes for the given symmetry.
+The public `QNum(sym, code)` constructor still checks individual codes.
 
-Its construction-time semantics are:
+`reserve(n)` reserves room for codes without changing the list size.
+`push_back(q)` and `contains(q)` require a matching symmetry. Equality
+compares the symmetry and ordered codes. `sort()` puts the codes in
+ascending order and `normalize()` also removes duplicates. `clear()`
+removes all entries while preserving the symmetry.
 
-- duplicates are allowed
-- order is meaningful
-- automatic coalescing is not allowed
-- an empty list still has a definite `Symmetry`
+The initializer list has the same requirement as `push_back(q)`. Passing
+an uninitialized charge or one from another symmetry violates a C++
+precondition. Only Debug builds check for a symmetry mismatch. Python
+bindings must validate user input at the Python boundary.
 
-This makes it useful while building sparse physical legs, sparse MPO bond
-spaces, and regularization metadata. Persistent tensor boundaries should use
-the immutable `LocalSpace` or `BlockSpace` values.
+Use the list while building sparse physical legs or MPO bonds.
+`LocalSpace(list)` preserves state order and repetitions. `regularize(list)`
+groups equal labels into a `BlockSpace` and records the block index and
+offset of each original entry. `to_block_space(list)` returns just that
+space.
 
 ### Space concepts
 
@@ -535,36 +588,44 @@ static_assert(!SymmetrySpace<DenseSpace>);
 The structural portion of a space is immutable. `set_label(...)` is the only
 mutation supplied by these values. Exact equality includes the label.
 
+`BlockSpace`, `IrregularSpace` and `LocalSpace` require a valid symmetry,
+even for an empty space. Charges supplied to constructors or `contains(q)`
+must be valid and belong to that symmetry. Debug builds check these C++
+preconditions. Python bindings must validate user input at the Python
+boundary before constructing or querying a space.
+
 ### BlockSpace
 
-`BlockSpace` is the immutable coalesced tensor-space representation. It stores
-canonical unique blocks `(QNum, dim)`.
+`BlockSpace` owns a `QNumList`, a vector of positive degeneracy dimensions
+and a semantic leg label. Each charge occurs once. Construction accepts a
+valid `Symmetry` and an optional initializer list or input range of
+`BlockSector` values. It sorts the sectors by packed code before separating
+the charges and dimensions, and rejects repeated charges.
 
-Implemented operations:
+`qnums()` returns the owned list by const reference. `dims()` returns a
+`std::span<std::size_t const>` in the same order. These views borrow from
+the space. `sectors()` returns a random-access view of the blocks. Indexing
+or iterating over either the view or the space itself combines each charge
+and dimension into a `BlockSector` value. The contiguous data are the
+packed codes in `qnums().codes()` and the dimensions in `dims()`.
 
-- construction from `Symmetry`
-- construction from `Symmetry` plus an initializer list or input range of
-  blocks
-- `symmetry()`
-- `size()`
-- `empty()`
-- `total_dim()`
-- `contains(...)`
-- indexed access
-- iteration
-- `sectors()`
-- `label()` and `set_label(...)`
-- equality comparison
+```cpp
+auto sector = space.sectors()[i];
+assert(sector == space[i]);
+assert(sector.q == space.qnums()[i]);
+assert(sector.dim == space.dims()[i]);
+```
 
-Construction requires a valid explicit `Symmetry`, including for an empty
-space. Each block dimension must be positive and every `QNum` must belong to
-that symmetry. Construction sorts blocks canonically and rejects repeated
-`QNum` sectors.
+`size()` counts the blocks and `total_dim()` sums their dimensions.
+`contains(q)` checks the symmetry and uses binary search on the packed codes.
+An empty space retains its symmetry. The structure is immutable. The
+label can be changed with `set_label()` and participates in equality.
 
 ### IrregularSpace
 
-`IrregularSpace` is the valid non-regular block-space representation. It stores
-an ordered sequence of `BlockSector` values:
+`IrregularSpace` has the same `qnums()`, `dims()` and `sectors()` access
+as `BlockSpace`. It keeps each input block as a separate occurrence.
+`contains(q)` scans the codes in their original order.
 
 - construction order is preserved
 - repeated `QNum` sectors are preserved
@@ -580,15 +641,14 @@ Representing that result as an `IrregularSpace` avoids immediate data movement.
 
 ### LocalSpace
 
-`LocalSpace` is the immutable ordered local-state representation:
+`LocalSpace` owns a `QNumList` and a semantic label. Construct it from
+a list, or from an explicit symmetry and an optional initializer list
+or input range of charges. It preserves state order, repeated charges
+and the symmetry of an empty space.
 
-- construction from an explicit `Symmetry` and an initializer list, input
-  range, or `QNumList`
-- repeated `QNum` values are preserved
-- state ordering is preserved
-- an empty space retains its explicit `Symmetry`
-- `qnums()` exposes a read-only span
-- `label()` and `set_label(...)` manage the semantic leg label
+`qnums()` returns the owned list by const reference. Indexing and
+random-access iteration return `QNum` values. Only the label can change,
+through `set_label()`.
 
 It is suitable for physical legs where different basis states may carry the
 same charge.
@@ -827,7 +887,8 @@ factor for a name of its own form.
 ### Further coupling data
 
 The implemented symbols cover unique and multiplicity-free fusion.
-Outer multiplicity will need vertex labels and matrix-valued symbols.
+Fusion already labels individual vertices. Outer multiplicity in the symbol
+tables will also need vertex indices in the table keys and matrix-valued symbols.
 The current scalar interface does not represent general anyonic phases.
 Building [fusion trees and transforms](fusion_trees_and_storage.md) from
 the symbols is a separate layer.
@@ -881,7 +942,10 @@ Likely next convenience helpers on spaces:
 The morphism layer defines generic `Dual<S>` using the symmetry's value-level
 `dual(QNum)` operation. It does not require parallel concrete families such as
 `DualBlockSpace` and `DualLocalSpace`. Dualization is a categorical adaptor of
-the space, not a mutation or canonicalization of its stored sector structure.
+the space and preserves the occurrence order of the underlying basis.
+`qnums()` lazily dualizes the charges in that order. For block spaces,
+`dims()` borrows the underlying dimensions unchanged and `sectors()`
+yields dualized `BlockSector` values.
 
 ### Deferred inverse regularization metadata
 

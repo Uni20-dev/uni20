@@ -1,4 +1,5 @@
 #include <uni20/symmetry/block_space.hpp>
+#include <uni20/symmetry/local_space.hpp>
 
 #include <gtest/gtest.h>
 
@@ -7,10 +8,9 @@
 using namespace uni20;
 using namespace uni20::symmetry;
 
-TEST(BlockSpaceTest, EnforcesSharedSymmetryAndTracksDimensions)
+TEST(BlockSpaceTest, TracksMembershipAndDimensions)
 {
   Symmetry const sym{"N:U(1)"};
-  Symmetry const other{"Sz:U(1)"};
 
   BlockSpace space(sym,
                    {
@@ -26,8 +26,6 @@ TEST(BlockSpaceTest, EnforcesSharedSymmetryAndTracksDimensions)
   EXPECT_TRUE(space.contains(make_qnum(sym, {{"N", 1}})));
   EXPECT_FALSE(space.contains(make_qnum(sym, {{"N", 0}})));
 
-  EXPECT_THROW(static_cast<void>(BlockSpace(sym, {{make_qnum(other, {{"Sz", 0}}), 1}})), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(BlockSpace(sym, {{QNum{}, 1}})), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(BlockSpace(sym, {{make_qnum(sym, {{"N", 0}}), 0}})), std::invalid_argument);
 }
 
@@ -69,9 +67,23 @@ TEST(BlockSpaceTest, EmptySpaceRetainsSymmetryAndLabelRemainsMutable)
   same.set_label("right");
   EXPECT_NE(same, space);
   EXPECT_EQ(same.symmetry(), sym);
-
-  EXPECT_THROW(static_cast<void>(BlockSpace(Symmetry{})), std::invalid_argument);
 }
+
+#ifndef NDEBUG
+TEST(BlockSpaceDeathTest, RequiresValidSymmetryAndMatchingCharges)
+{
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  Symmetry const sym{"N:U(1)"};
+  auto const other = QNum::identity(Symmetry{"Sz:U(1)"});
+  BlockSpace const empty(sym);
+
+  EXPECT_DEATH(static_cast<void>(BlockSpace(Symmetry{})), "BlockSpace::BlockSpace");
+  EXPECT_DEATH(static_cast<void>(BlockSpace(sym, {{QNum{}, 1}})), "BlockSpace::BlockSpace");
+  EXPECT_DEATH(static_cast<void>(BlockSpace(sym, {{other, 1}})), "BlockSpace::BlockSpace");
+  EXPECT_DEATH(empty.contains(QNum{}), "BlockSpace::contains");
+  EXPECT_DEATH(empty.contains(other), "BlockSpace::contains");
+}
+#endif
 
 TEST(BlockSpaceTest, QNumListRegularizationProducesCanonicalBlockSpace)
 {
@@ -107,6 +119,20 @@ TEST(BlockSpaceTest, QNumListRegularizationProducesCanonicalBlockSpace)
   EXPECT_EQ(regularized.block_offset[3], 0);
   EXPECT_EQ(regularized.block_index[4], 2);
   EXPECT_EQ(regularized.block_offset[4], 1);
+
+  QNumList const restored(sym, list.codes());
+  LocalSpace const local(restored, "physical");
+  EXPECT_EQ(local.symmetry(), sym);
+  EXPECT_EQ(local.label(), "physical");
+  ASSERT_EQ(local.size(), list.size());
+  for (std::size_t i = 0; i < list.size(); ++i)
+    EXPECT_EQ(local[i], list[i]);
+
+  auto const from_codes = regularize(restored);
+  EXPECT_EQ(from_codes.original, list);
+  EXPECT_EQ(from_codes.block_index, regularized.block_index);
+  EXPECT_EQ(from_codes.block_offset, regularized.block_offset);
+  EXPECT_EQ(to_block_space(restored), regularized.regular);
 
   auto const as_block_space = to_block_space(list);
   EXPECT_EQ(as_block_space, regularized.regular);

@@ -126,9 +126,9 @@ as targeted invariant diagnostics, but should not introduce new
 normal-operation failure modes unless the invalid state is independently
 reachable there.
 
-This rule does not excuse overflow in parsers, serialized or otherwise
-untrusted metadata, provider integer lowering, allocation planning, or
-arithmetic reached by ordinary valid inputs.
+This rule does not excuse overflow in parsers of user input, provider integer
+lowering, allocation planning, or arithmetic reached by ordinary valid inputs.
+Serialized and MPI data are trusted and need no validation on load or receive.
 
 ## Review Method
 

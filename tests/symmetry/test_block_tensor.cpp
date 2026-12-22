@@ -16,6 +16,9 @@
 using namespace uni20;
 using namespace uni20::symmetry;
 
+static_assert(std::same_as<decltype(uni20::detail::factor_qnum(std::declval<BlockSpace const&>(), 0)), QNum>);
+static_assert(std::same_as<decltype(uni20::detail::factor_qnum(std::declval<LocalSpace const&>(), 0)), QNum>);
+
 static_assert(BlockTensorStorage<SeparateSparseBlockStorage<>>);
 static_assert(BlockTensorStorage<ParallelSeparateSparseBlockStorage<>>);
 static_assert(BlockTensorStorage<PackedSparseBlockStorage<>>);

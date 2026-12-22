@@ -52,6 +52,7 @@ template <class S> void check_host_candidates()
     check(PortableGemmBatchBackend{CpuReferenceBackend{}}, true);
 #if UNI20_BACKEND_BLAS
     check(BlasBackend{}, test.k != 0); // Ordinary host BLAS delegates beta-only scaling to the fallback.
+    check(PortableGemmBatchBackend{BlasBackend{}}, test.k != 0);
 #endif
     check(select_backend_for_storage<uni20::HostStorage>(test.batch), true);
   }
@@ -66,6 +67,28 @@ TEST(GemmBatchTest, HostCandidatesMatchIndependentGemms)
 }
 
 #if UNI20_BACKEND_BLAS
+TEST(GemmBatchTest, UniformLayoutRebindsRowMajorMatricesForEachOuterTuple)
+{
+  batch::Case test{"row-major shared rhs", {6, 6, 0, 8}, 2, 4, 3, 4, true};
+  auto a = batch::values<double>(test.lhs(), 6, 6, 1);
+  auto b = batch::values<double>(test.rhs(), 6, 0, 2);
+  auto c = batch::values<double>(test.output(), 6, 8, 3);
+  auto expected = batch::expected(test, a, b, c);
+
+  std::optional<blas::detail::GemmMetadataPreparation> layout;
+  detail::blas_backend::UniformBlasBackend backend{{}, layout};
+  test.batch.count = 2;
+  for (std::size_t i = 0; i < 6; i += test.batch.count)
+  {
+    auto lhs = batch::span(std::as_const(a).data(), test.lhs(), i * test.batch.lhs_stride);
+    auto rhs = batch::span(std::as_const(b).data(), test.rhs());
+    auto output = batch::span(c.data(), test.output(), i * test.batch.output_stride);
+    dispatch_kernel(backend, test.batch, output, -2., lhs, rhs, test.beta);
+    ASSERT_TRUE(layout.has_value());
+  }
+  EXPECT_EQ(c, expected);
+}
+
 template <class S = double>
 void check_host_batch_order(batch::Case const& test, detail::blas_backend::GemmBatchCall expected_call)
 {

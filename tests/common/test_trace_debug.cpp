@@ -30,6 +30,19 @@ char const* kStacktraceDiagnosticRegex = "WARNING: std::stacktrace is unavailabl
 #endif
 } // namespace
 
+TEST(DebugCheckMacro, SupportsConstantEvaluationAndHostValues)
+{
+  constexpr auto checked = [](int n) constexpr noexcept {
+    DEBUG_CHECK(n > 0, n);
+    DEBUG_CHECK_EQUAL(n, 1, n);
+    DEBUG_PRECONDITION(n > 0, n);
+    DEBUG_PRECONDITION_EQUAL(n, 1, n);
+    return n;
+  };
+  static_assert(checked(1) == 1);
+  EXPECT_DEATH((void)checked(0), "n = 0");
+}
+
 // DEBUG_CHECK / DEBUG_CHECK_EQUAL
 TEST(DebugCheckMacroDeathTest, FailingDebugCheckAborts)
 {

@@ -8,6 +8,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <concepts>
+#include <ranges>
+#include <span>
+#include <utility>
 #include <vector>
 
 using namespace uni20;
@@ -25,6 +30,44 @@ static_assert(SymmetrySpace<LocalSpace>);
 static_assert(SymmetrySpace<QNumSpace>);
 static_assert(!SymmetrySpace<DenseSpace>);
 
+static_assert(std::same_as<std::ranges::range_reference_t<LocalSpace const>, QNum>);
+static_assert(std::same_as<std::ranges::range_reference_t<BlockSpace const>, BlockSector>);
+static_assert(std::same_as<std::ranges::range_reference_t<IrregularSpace const>, BlockSector>);
+static_assert(std::same_as<decltype(std::declval<LocalSpace const&>().qnums()), QNumList const&>);
+static_assert(std::same_as<decltype(std::declval<BlockSpace const&>().qnums()), QNumList const&>);
+static_assert(std::same_as<decltype(std::declval<IrregularSpace const&>().qnums()), QNumList const&>);
+static_assert(std::same_as<decltype(std::declval<BlockSpace const&>().dims()), std::span<std::size_t const>>);
+static_assert(std::same_as<decltype(std::declval<IrregularSpace const&>().dims()), std::span<std::size_t const>>);
+
+template <class SpaceType>
+concept SectorView = std::ranges::view<SpaceType> && std::ranges::random_access_range<SpaceType> &&
+                     std::same_as<std::ranges::range_reference_t<SpaceType>, BlockSector>;
+
+static_assert(SectorView<decltype(std::declval<BlockSpace const&>().sectors())>);
+static_assert(SectorView<decltype(std::declval<IrregularSpace const&>().sectors())>);
+
+TEST(BlockSpaceTest, CanonicalOrderKeepsEachDimensionWithItsCharge)
+{
+  Symmetry const sym{"N:U(1)"};
+  QNum const a(sym, 0), b(sym, 2), c(sym, 5);
+  std::array const unsorted{BlockSector{c, 7}, BlockSector{a, 3}, BlockSector{b, 11}};
+  BlockSpace const space(sym, unsorted, "bond");
+
+  EXPECT_EQ(space.qnums(), QNumList(sym, {a, b, c}));
+  EXPECT_TRUE(std::ranges::equal(space.dims(), std::array{3u, 11u, 7u}));
+  EXPECT_TRUE(std::ranges::equal(space, std::array{BlockSector{a, 3}, BlockSector{b, 11}, BlockSector{c, 7}}));
+  EXPECT_EQ(space.sectors()[1], unsorted[2]);
+  EXPECT_TRUE(std::ranges::equal(space.sectors(), space));
+  EXPECT_EQ(space.begin()[1], unsorted[2]);
+  EXPECT_EQ(*(space.end() - 1), unsorted[0]);
+  EXPECT_TRUE(space.contains(a));
+  EXPECT_TRUE(space.contains(b));
+  EXPECT_TRUE(space.contains(c));
+  EXPECT_FALSE(space.contains(QNum(sym, 1)));
+  EXPECT_FALSE(space.contains(QNum(sym, 6)));
+  EXPECT_FALSE(BlockSpace(sym).contains(a));
+}
+
 TEST(LocalSpaceTest, PreservesOrderedRepeatedStatesAndExplicitSymmetry)
 {
   Symmetry const sym{"N:U(1)"};
@@ -41,6 +84,8 @@ TEST(LocalSpaceTest, PreservesOrderedRepeatedStatesAndExplicitSymmetry)
   EXPECT_EQ(space[0], qnums[0]);
   EXPECT_EQ(space[1], qnums[1]);
   EXPECT_EQ(space[2], qnums[2]);
+  EXPECT_EQ(space.qnums(), QNumList(sym, {qnums[0], qnums[1], qnums[2]}));
+  EXPECT_TRUE(std::ranges::equal(space, qnums));
 
   auto relabeled = space;
   relabeled.set_label("impurity");
@@ -48,18 +93,28 @@ TEST(LocalSpaceTest, PreservesOrderedRepeatedStatesAndExplicitSymmetry)
   EXPECT_TRUE(std::ranges::equal(relabeled.qnums(), space.qnums()));
 }
 
-TEST(LocalSpaceTest, EmptySpaceRetainsSymmetryAndRejectsMismatchedStates)
+TEST(LocalSpaceTest, EmptySpaceRetainsSymmetry)
 {
   Symmetry const sym{"N:U(1)"};
-  Symmetry const other{"Sz:U(1)"};
 
   LocalSpace const empty(sym);
   EXPECT_TRUE(empty.empty());
   EXPECT_EQ(empty.symmetry(), sym);
-
-  EXPECT_THROW(static_cast<void>(LocalSpace(Symmetry{})), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(LocalSpace(sym, {make_qnum(other, {{"Sz", 0}})})), std::invalid_argument);
 }
+
+#ifndef NDEBUG
+TEST(LocalSpaceDeathTest, RequiresValidSymmetryAndMatchingCharges)
+{
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  Symmetry const sym{"N:U(1)"};
+  auto const other = QNum::identity(Symmetry{"Sz:U(1)"});
+
+  EXPECT_DEATH(static_cast<void>(LocalSpace(Symmetry{})), "LocalSpace::LocalSpace");
+  EXPECT_DEATH(static_cast<void>(LocalSpace(QNumList(Symmetry{}))), "LocalSpace::LocalSpace");
+  EXPECT_DEATH(static_cast<void>(LocalSpace(sym, {QNum{}})), "LocalSpace::LocalSpace");
+  EXPECT_DEATH(static_cast<void>(LocalSpace(sym, {other})), "LocalSpace::LocalSpace");
+}
+#endif
 
 TEST(LocalSpaceTest, RegularizationPreservesLabelAndRecordsOffsets)
 {
@@ -143,6 +198,12 @@ TEST(IrregularSpaceTest, PreservesOrderedRepeatedBlocks)
   EXPECT_EQ(space[2].dim, 3);
   EXPECT_EQ(u1_component(space[3].q, "N"), U1{0});
   EXPECT_EQ(space[3].dim, 4);
+  EXPECT_TRUE(std::ranges::equal(space.dims(), std::array{2u, 1u, 3u, 4u}));
+  EXPECT_EQ(space.qnums(), QNumList(sym, {space[0].q, space[1].q, space[0].q, space[3].q}));
+  EXPECT_TRUE(space.contains(space[2].q));
+  EXPECT_FALSE(space.contains(make_qnum(sym, {{"N", 3}})));
+  EXPECT_EQ(*(space.begin() + 2), space[2]);
+  EXPECT_EQ(space.sectors()[2], space[2]);
 
   auto relabeled = space;
   relabeled.set_label("reduced");
@@ -150,19 +211,32 @@ TEST(IrregularSpaceTest, PreservesOrderedRepeatedBlocks)
   EXPECT_TRUE(std::ranges::equal(relabeled.sectors(), space.sectors()));
 }
 
-TEST(IrregularSpaceTest, ValidatesSymmetryAndPositiveDimensions)
+TEST(IrregularSpaceTest, RetainsSymmetryAndRequiresPositiveDimensions)
 {
   Symmetry const sym{"N:U(1)"};
-  Symmetry const other{"Sz:U(1)"};
 
   IrregularSpace const empty(sym);
   EXPECT_TRUE(empty.empty());
   EXPECT_EQ(empty.symmetry(), sym);
 
-  EXPECT_THROW(static_cast<void>(IrregularSpace(Symmetry{})), std::invalid_argument);
-  EXPECT_THROW(static_cast<void>(IrregularSpace(sym, {{make_qnum(other, {{"Sz", 0}}), 1}})), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(IrregularSpace(sym, {{make_qnum(sym, {{"N", 0}}), 0}})), std::invalid_argument);
 }
+
+#ifndef NDEBUG
+TEST(IrregularSpaceDeathTest, RequiresValidSymmetryAndMatchingCharges)
+{
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  Symmetry const sym{"N:U(1)"};
+  auto const other = QNum::identity(Symmetry{"Sz:U(1)"});
+  IrregularSpace const empty(sym);
+
+  EXPECT_DEATH(static_cast<void>(IrregularSpace(Symmetry{})), "IrregularSpace::IrregularSpace");
+  EXPECT_DEATH(static_cast<void>(IrregularSpace(sym, {{QNum{}, 1}})), "IrregularSpace::IrregularSpace");
+  EXPECT_DEATH(static_cast<void>(IrregularSpace(sym, {{other, 1}})), "IrregularSpace::IrregularSpace");
+  EXPECT_DEATH(empty.contains(QNum{}), "IrregularSpace::contains");
+  EXPECT_DEATH(empty.contains(other), "IrregularSpace::contains");
+}
+#endif
 
 TEST(IrregularSpaceTest, RegularizationCoalescesBlocksAndRecordsRanges)
 {

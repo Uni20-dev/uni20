@@ -1,4 +1,4 @@
-add_test_module(cusolver
+add_test_module(cusolver GPU
   SOURCES test_cusolver_svd.cpp test_cusolver_singular_values.cpp test_cusolver_eigh.cpp test_cusolver_jacobi.cpp
           test_cusolver_padded_matrices.cpp test_cusolver_solve.cpp test_cusolver_lq.cpp
           test_cusolver_general_eigen.cpp test_cusolver_least_squares.cpp test_cusolver_factor_scalars.cpp

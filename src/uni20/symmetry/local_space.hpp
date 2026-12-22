@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <uni20/common/trace.hpp>
 #include <uni20/symmetry/qnum.hpp>
 #include <uni20/symmetry/space.hpp>
 
@@ -13,11 +14,8 @@
 #include <cstddef>
 #include <initializer_list>
 #include <ranges>
-#include <span>
-#include <stdexcept>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace uni20
 {
@@ -28,14 +26,16 @@ namespace uni20
 class LocalSpace {
   public:
     /// \brief Construct an empty local space in an explicit symmetry.
+    /// \pre sym is valid.
     /// \param sym Symmetry context retained even for an empty state list.
     /// \param label Semantic leg label.
-    explicit LocalSpace(symmetry::Symmetry sym, std::string label = {}) : sym_(sym), label_(std::move(label))
+    explicit LocalSpace(symmetry::Symmetry sym, std::string label = {}) : qnums_(sym), label_(std::move(label))
     {
       this->verify_symmetry();
     }
 
     /// \brief Construct a local space from an initializer list.
+    /// \pre sym is valid and every state charge is valid and belongs to sym.
     /// \param sym Symmetry shared by every local state.
     /// \param qnums Ordered local-state quantum numbers; repeated values are preserved.
     /// \param label Semantic leg label.
@@ -46,6 +46,7 @@ class LocalSpace {
     }
 
     /// \brief Construct a local space from an input range.
+    /// \pre sym is valid and every state charge is valid and belongs to sym.
     /// \tparam QNums Input range whose elements construct `QNum`.
     /// \param sym Symmetry shared by every local state.
     /// \param qnums Ordered local-state quantum numbers; repeated values are preserved.
@@ -58,17 +59,18 @@ class LocalSpace {
     }
 
     /// \brief Construct an immutable local space from a `QNumList`.
+    /// \pre qnums has a valid symmetry.
     /// \param qnums Ordered local-state quantum numbers and their symmetry.
     /// \param label Semantic leg label.
-    explicit LocalSpace(symmetry::QNumList const& qnums, std::string label = {})
-        : LocalSpace(qnums.symmetry(), std::move(label))
+    explicit LocalSpace(symmetry::QNumList qnums, std::string label = {})
+        : qnums_(std::move(qnums)), label_(std::move(label))
     {
-      this->append_qnums(qnums);
+      this->verify_symmetry();
     }
 
     /// \brief Return the symmetry shared by every local state.
     /// \return Local-space symmetry.
-    auto symmetry() const -> symmetry::Symmetry { return sym_; }
+    auto symmetry() const -> symmetry::Symmetry { return qnums_.symmetry(); }
 
     /// \brief Return the number of explicit local states.
     /// \return Local-state count.
@@ -81,11 +83,11 @@ class LocalSpace {
     /// \brief Return indexed local-state access.
     /// \param index Zero-based local-state index.
     /// \return Quantum number at the requested index.
-    auto operator[](std::size_t index) const -> symmetry::QNum const& { return qnums_[index]; }
+    auto operator[](std::size_t index) const -> symmetry::QNum { return qnums_[index]; }
 
     /// \brief Return the ordered local-state quantum numbers.
-    /// \return Read-only span over the local-state list.
-    auto qnums() const -> std::span<symmetry::QNum const> { return qnums_; }
+    /// \return The list owned by this space.
+    auto qnums() const -> symmetry::QNumList const& { return qnums_; }
 
     /// \brief Return an iterator to the first local state.
     /// \return Begin iterator.
@@ -109,36 +111,31 @@ class LocalSpace {
     auto operator==(LocalSpace const& other) const -> bool = default;
 
   private:
-    /// \brief Validate that the required symmetry handle is initialized.
     void verify_symmetry() const
     {
-      if (!sym_.valid())
-      {
-        throw std::invalid_argument("LocalSpace requires a valid symmetry");
-      }
+      DEBUG_PRECONDITION(this->symmetry().valid(), "LocalSpace::LocalSpace requires a valid symmetry");
     }
 
-    /// \brief Append construction-time quantum numbers after validating symmetry.
+    /// \brief Append local states in input order.
     /// \tparam QNums Input range whose elements construct `QNum`.
     /// \param qnums Ordered quantum-number range.
     template <std::ranges::input_range QNums> void append_qnums(QNums&& qnums)
     {
+      if constexpr (std::ranges::sized_range<QNums>) qnums_.reserve(std::ranges::size(qnums));
       for (auto&& input : qnums)
       {
         symmetry::QNum q(std::forward<decltype(input)>(input));
-        if (!q.valid() || q.symmetry() != sym_)
-        {
-          throw std::invalid_argument("LocalSpace state has the wrong symmetry");
-        }
-        qnums_.push_back(std::move(q));
+        DEBUG_PRECONDITION(q.valid() && q.symmetry() == this->symmetry(),
+                           "LocalSpace::LocalSpace requires a valid charge with the space symmetry");
+        qnums_.push_back(q);
       }
     }
 
-    symmetry::Symmetry sym_;
-    std::vector<symmetry::QNum> qnums_;
+    symmetry::QNumList qnums_;
     std::string label_;
 };
 
 static_assert(SymmetrySpace<LocalSpace>);
+static_assert(std::ranges::random_access_range<LocalSpace const>);
 
 } // namespace uni20

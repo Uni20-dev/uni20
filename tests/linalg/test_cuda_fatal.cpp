@@ -29,6 +29,7 @@
 #include <utility>
 
 cudaError_t launch_fatal_test_kernel(cudaStream_t, bool, unsigned);
+cudaError_t launch_debug_precondition_test_kernel();
 
 namespace
 {
@@ -125,6 +126,18 @@ TEST_F(CudaFatalTest, ReportsDeviceAssertionBeforeCallingHookAndAborting)
   EXPECT_EXIT(child(), testing::KilledBySignal(SIGABRT),
               "Fatal CUDA error cudaErrorAssert \\(710\\), device 0, observed by cudaStreamSynchronize at "
               ".*runtime.cpp:[0-9]+.*Aborting.\nfatal hook completed");
+}
+
+TEST_F(CudaFatalTest, DebugPreconditionReportsExpressionAndDeviceAssertion)
+{
+  auto child = [] {
+    arm_child();
+    cuda::check(cudaSetDevice(0), "select device for debug assertion", 0);
+    cuda::check(launch_debug_precondition_test_kernel(), "launch debug assertion", 0);
+    cuda::check(cudaDeviceSynchronize(), "wait for debug assertion", 0);
+  };
+  EXPECT_EXIT(child(), testing::KilledBySignal(SIGABRT),
+              "DEBUG_PRECONDITION\\(n > 0, n\\).*cudaErrorAssert .*device 0.*fatal hook completed");
 }
 
 TEST_F(CudaFatalTest, ConcurrentCleanupFinishesWhileTheFirstObserverRunsTheHook)

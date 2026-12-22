@@ -85,10 +85,11 @@ into a correctness defect. Do not request a hot-path guard solely to handle
 such a state. If the permitted input domain is unclear, report a contract
 question instead.
 
-This does not exempt parsers, serialized or otherwise untrusted metadata,
-provider integer lowering, allocation planning, or arithmetic reached by
-ordinary valid inputs. Those boundaries must reject unrepresentable values
-before unsafe arithmetic or observable mutation.
+This does not exempt parsers of user input, provider integer lowering,
+allocation planning, or arithmetic reached by ordinary valid inputs. Those
+boundaries must reject unrepresentable values before unsafe arithmetic or
+observable mutation. Serialized and MPI data are trusted, so missing validation
+on load or receive is not a finding.
 
 ## Numerical and Linear Algebra Checklist
 

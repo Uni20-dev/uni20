@@ -2,6 +2,7 @@
 
 #include <uni20/config.hpp>
 
+#include "debug_checks.hpp"
 #include "demangle.hpp"
 #include "floating_eq.hpp"
 
@@ -412,23 +413,7 @@ namespace tracer::detail
   do                                                                                                                   \
   {}                                                                                                                   \
   while (0)
-#define DEBUG_CHECK(...)                                                                                               \
-  do                                                                                                                   \
-  {}                                                                                                                   \
-  while (0)
-#define DEBUG_CHECK_EQUAL(...)                                                                                         \
-  do                                                                                                                   \
-  {}                                                                                                                   \
-  while (0)
 #define DEBUG_CHECK_FLOATING_EQ(...)                                                                                   \
-  do                                                                                                                   \
-  {}                                                                                                                   \
-  while (0)
-#define DEBUG_PRECONDITION(...)                                                                                        \
-  do                                                                                                                   \
-  {}                                                                                                                   \
-  while (0)
-#define DEBUG_PRECONDITION_EQUAL(...)                                                                                  \
   do                                                                                                                   \
   {}                                                                                                                   \
   while (0)
@@ -578,27 +563,6 @@ namespace tracer::detail
   }                                                                                                                    \
   while (0)
 
-#define DEBUG_CHECK(cond, ...)                                                                                         \
-  do                                                                                                                   \
-  {                                                                                                                    \
-    if (!(cond))                                                                                                       \
-    {                                                                                                                  \
-      ::tracer::DebugCheckCall(#cond, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));                     \
-    }                                                                                                                  \
-  }                                                                                                                    \
-  while (0)
-
-#define DEBUG_CHECK_EQUAL(a, b, ...)                                                                                   \
-  do                                                                                                                   \
-  {                                                                                                                    \
-    if (!((a) == (b)))                                                                                                 \
-    {                                                                                                                  \
-      ::tracer::DebugCheckEqualCall(#a, #b, (#a "," #b __VA_OPT__("," #__VA_ARGS__)), __FILE__, __LINE__, a,           \
-                                    b __VA_OPT__(, __VA_ARGS__));                                                      \
-    }                                                                                                                  \
-  }                                                                                                                    \
-  while (0)
-
 #define DEBUG_CHECK_FLOATING_EQ(a, b, ...)                                                                             \
   do                                                                                                                   \
   {                                                                                                                    \
@@ -615,27 +579,6 @@ namespace tracer::detail
                                            __FILE__, __LINE__, va, vb, extra...);                                      \
       }                                                                                                                \
     }(__VA_ARGS__);                                                                                                    \
-  }                                                                                                                    \
-  while (0)
-
-#define DEBUG_PRECONDITION(cond, ...)                                                                                  \
-  do                                                                                                                   \
-  {                                                                                                                    \
-    if (!(cond))                                                                                                       \
-    {                                                                                                                  \
-      ::tracer::DebugPreconditionCall(#cond, #__VA_ARGS__, __FILE__, __LINE__ __VA_OPT__(, __VA_ARGS__));              \
-    }                                                                                                                  \
-  }                                                                                                                    \
-  while (0)
-
-#define DEBUG_PRECONDITION_EQUAL(a, b, ...)                                                                            \
-  do                                                                                                                   \
-  {                                                                                                                    \
-    if (!((a) == (b)))                                                                                                 \
-    {                                                                                                                  \
-      ::tracer::DebugPreconditionEqualCall(#a, #b, (#a "," #b __VA_OPT__("," #__VA_ARGS__)), __FILE__, __LINE__, a,    \
-                                           b __VA_OPT__(, __VA_ARGS__));                                               \
-    }                                                                                                                  \
   }                                                                                                                    \
   while (0)
 

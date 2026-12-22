@@ -66,15 +66,19 @@ template <> struct FactorSymbols<symmetry::SU2> : SymmetryFactorBase
       if (a > qnum_inline_code_max - b) throw std::overflow_error("SU(2) fusion exceeds half_int");
       std::vector<Channel> channels;
       for (Code c = a > b ? a - b : b - a; c <= a + b; c += 2)
-        channels.push_back({c, 1});
+        channels.push_back({c, 0});
       return channels;
+    }
+
+    auto multiplicity_code(Code a, Code b, Code c) const -> std::size_t override
+    {
+      return c >= (a > b ? a - b : b - a) && c <= a + b && (a + b - c) % 2 == 0;
     }
 
     auto exact_F_code(Code a, Code b, Code c, Code d, Code e, Code f) const -> Symbol override;
     auto exact_R_code(Code a, Code b, Code c) const -> Symbol override
     {
-      if (c < (a > b ? a - b : b - a) || c > a + b || (a + b - c) % 2)
-        throw std::invalid_argument("inadmissible SU(2) vertex");
+      if (!this->multiplicity_code(a, b, c)) throw std::invalid_argument("inadmissible SU(2) vertex");
       return Symbol((a + b - c) / 2 % 2 ? -1 : 1);
     }
     auto exact_kappa_code(Code a) const -> Symbol override { return Symbol(a % 2 ? -1 : 1); }

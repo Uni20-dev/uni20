@@ -104,7 +104,7 @@ TEST(GroupedSvd, ValidatesAxesAndKeepsTheirOrder)
 }
 
 #if UNI20_BACKEND_CUSOLVER
-TEST(GroupedSvd, BothTrgDiagonalsOnInputDevice)
+TEST(GroupedSvd, CudaBothTrgDiagonalsOnInputDevice)
 {
   int count = 0;
   if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "CUDA device unavailable";
