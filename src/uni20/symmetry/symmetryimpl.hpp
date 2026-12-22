@@ -8,11 +8,13 @@
 #include <uni20/common/trace.hpp>
 #include <uni20/symmetry/charge_packing.hpp>
 #include <uni20/symmetry/parity.hpp>
+#include <uni20/symmetry/su2.hpp>
 #include <uni20/symmetry/u1.hpp>
 #include <uni20/symmetry/zn.hpp>
 
 #include <cctype>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -27,13 +29,21 @@
 namespace uni20::detail
 {
 
-/// \brief Register the built-in U(1), parity, and cyclic symmetry factors.
+class SymbolCache;
+
+/// \brief Register the built-in symmetry factors.
 inline void register_builtin_symmetry_factors()
 {
   static_cast<void>(u1_factor());
   static auto const* const parity = new SymmetryFactor<symmetry::Parity>;
   static auto const* const registered_parity = register_symmetry_factor(parity);
   static_cast<void>(registered_parity);
+  static auto const* const fermion = register_symmetry_factor(new SymmetryFactor<symmetry::FermionParity>);
+  static_cast<void>(fermion);
+#if UNI20_HAS_MPREAL
+  static auto const* const spin = register_symmetry_factor(new SymmetryFactor<symmetry::SU2>);
+  static_cast<void>(spin);
+#endif
   static auto const families_registered = (register_symmetry_factor_family(&zn_factor_family), true);
   static_cast<void>(families_registered);
 }
@@ -48,30 +58,17 @@ struct SymmetryFactorSpec
 /// \brief Internal canonicalized description of a direct-product symmetry.
 ///
 /// \internal
-/// The implementation supports named `U(1)`, `Parity`, and `Z(N)` factors. Canonicalization is
-/// process-local and retains the intern map and its `SymmetryImpl` instances for
-/// the lifetime of the process.
+/// Canonicalization is process-local. The intern map retains its `SymmetryImpl`
+/// instances and their symbol caches for the lifetime of the process.
 /// \endinternal
 class SymmetryImpl {
   public:
     /// \brief Construct a symmetry implementation from factor specifications.
     /// \param factors Named direct-product factors in canonical order.
-    explicit SymmetryImpl(std::vector<SymmetryFactorSpec> factors) : factors_(std::move(factors)), packing_(packing_axes(factors_))
-    {
-      for (std::size_t i = 0; i < factors_.size(); ++i)
-      {
-        auto const& factor = *factors_[i].factor;
-        fusion_style_ = symmetry::product_style(fusion_style_, factor.fusion_style());
-        braiding_style_ = symmetry::product_style(braiding_style_, factor.braiding_style());
-        trivial_associator_ = trivial_associator_ && factor.has_trivial_associator();
-        auto const [it, inserted] = index_by_name_.emplace(factors_[i].name, i);
-        if (!inserted)
-        {
-          throw std::invalid_argument("duplicate symmetry component name: " + it->first);
-        }
-      }
-      canonical_string_ = build_canonical_string(factors_);
-    }
+    explicit SymmetryImpl(std::vector<SymmetryFactorSpec> factors);
+    ~SymmetryImpl();
+
+    auto symbols() const -> SymbolCache& { return *symbols_; }
 
     auto fusion_style() const -> symmetry::FusionStyle { return fusion_style_; }
     auto braiding_style() const -> symmetry::BraidingStyle { return braiding_style_; }
@@ -166,6 +163,9 @@ class SymmetryImpl {
           throw std::invalid_argument("symmetry factor has an empty type");
         }
 
+#if !UNI20_HAS_MPREAL
+        if (kind == "SU(2)") throw std::invalid_argument("SU(2) requires a build with MPFR (UNI20_ENABLE_MPREAL=ON)");
+#endif
         factors.push_back({std::string{name}, find_symmetry_factor(kind)});
 
         if (next == std::string_view::npos)
@@ -248,6 +248,7 @@ class SymmetryImpl {
 
     std::vector<SymmetryFactorSpec> factors_;
     ChargePacking packing_;
+    std::unique_ptr<SymbolCache> symbols_;
     std::unordered_map<std::string, std::size_t> index_by_name_;
     std::string canonical_string_;
     // The zero-factor product is the trivial symmetry.

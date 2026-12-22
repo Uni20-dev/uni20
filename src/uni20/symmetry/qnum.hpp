@@ -2,8 +2,7 @@
  * \file qnum.hpp
  * \brief Defines packed quantum numbers and same-symmetry quantum-number containers.
  *
- * \details See `docs/symmetry/qnum.md` for the implemented `QNum` and `QNumList` API,
- *          along with the planned non-abelian, braiding, and coupling-data extensions.
+ * \details See `docs/symmetry/qnum.md` for sector labels, fusion channels and associator matrices.
  */
 
 #pragma once
@@ -18,6 +17,7 @@
 #include <format>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -28,9 +28,13 @@
 namespace uni20::symmetry
 {
 
-/// \brief Value of one named component in `make_qnum`: a `U1`, `ZN`, or `Parity` charge.
+/// \brief Value of one named component in `make_qnum`: a charge with its concrete factor type.
 /// \details An integer converts to a `U1` charge, so `{"N", 1}` names a U(1) value.
-using QNumComponentValue = std::variant<U1, ZN, Parity>;
+#if UNI20_HAS_MPREAL
+using QNumComponentValue = std::variant<U1, ZN, Parity, FermionParity, SU2>;
+#else
+using QNumComponentValue = std::variant<U1, ZN, Parity, FermionParity>;
+#endif
 
 /// \brief One irrep label together with the symmetry context needed to interpret it.
 /// \details `QNum` is the packed runtime label used by the tensor code. See `docs/symmetry/qnum.md`.
@@ -252,8 +256,8 @@ namespace uni20::symmetry
 {
 
 /// \brief Construct a packed `QNum` from named component values.
-/// \details A U(1) component takes a `U1` or an integer. Cyclic and parity components take
-///          `Z(N)(n)` of the same order and `Parity{+1}` or `Parity{-1}`, respectively.
+/// \details A U(1) component takes a `U1` or an integer. Give each other component its own
+///          factor value, including the order for cyclic charges and the parity type for signs.
 /// \throws std::invalid_argument If a name is unknown or repeated, or a value does not belong to the
 ///         factor of its component.
 /// \param sym Target symmetry.
@@ -322,6 +326,7 @@ inline auto qdim(QNum const& q) -> double
 }
 
 /// \brief Return the integral degree of a quantum number.
+/// \throws std::overflow_error If the product of factor degrees exceeds int.
 /// \param q Quantum number to inspect.
 /// \return Product of factor degrees.
 inline auto degree(QNum const& q) -> int
@@ -331,7 +336,10 @@ inline auto degree(QNum const& q) -> int
   int result = 1;
   for (std::size_t i = 0; i < codes.size(); ++i)
   {
-    result *= impl->factors()[i].factor->degree_code(codes[i]);
+    int const factor_degree = impl->factors()[i].factor->degree_code(codes[i]);
+    if (factor_degree > std::numeric_limits<int>::max() / result)
+      throw std::overflow_error("product degree exceeds int");
+    result *= factor_degree;
   }
   return result;
 }
@@ -383,6 +391,20 @@ inline auto parity_component(QNum const& q, std::string_view name) -> Parity
 {
   return detail::decode_component<detail::SymmetryFactor<Parity>>(q, name, "Parity");
 }
+
+/// \brief Read the fermion parity of a named factor.
+inline auto fermion_parity_component(QNum const& q, std::string_view name) -> FermionParity
+{
+  return detail::decode_component<detail::SymmetryFactor<FermionParity>>(q, name, "FermionParity");
+}
+
+#if UNI20_HAS_MPREAL
+/// \brief Read the spin of a named SU(2) factor.
+inline auto su2_component(QNum const& q, std::string_view name) -> SU2
+{
+  return detail::decode_component<detail::SymmetryFactor<SU2>>(q, name, "SU(2)");
+}
+#endif
 
 /// \brief Coerce a quantum number into a related symmetry by named components.
 /// \param q Source quantum number.
@@ -442,6 +464,9 @@ inline auto operator+(QNum const& lhs, QNum const& rhs) -> QNum
   {
     throw std::invalid_argument("QNum operator+ requires identical symmetry contexts");
   }
+
+  if (lhs.symmetry().fusion_style() != FusionStyle::unique)
+    throw std::invalid_argument("QNum operator+ requires unique fusion, use Symmetry::fuse");
 
   auto const* impl = lhs.sym_;
   auto const lhs_codes = impl->unpack(lhs.code_);
@@ -535,6 +560,18 @@ inline auto to_string(QNum const& q) -> std::string
 {
   return detail::format_sector(q, factor_heading::labels, label_notation::decimal);
 }
+
+/// \brief Borrowed row-major associator, labelled by the intermediate sectors of each tree.
+template <detail::SymbolReal T> struct FMatrix
+{
+    std::span<QNum const> left, right;
+    std::span<T const> values;
+
+    auto operator[](std::size_t row, std::size_t column) const -> T const&
+    {
+      return values[row * right.size() + column];
+    }
+};
 
 } // namespace uni20::symmetry
 

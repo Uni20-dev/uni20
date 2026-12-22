@@ -5,6 +5,11 @@ add_test_module(block_tensor_precision
   LIBS uni20_symmetry uni20_linalg uni20_async uni20_tbb
 )
 
+add_test_module(symmetry_symbols
+  SOURCES test_symmetry_symbols.cpp
+  LIBS uni20_symmetry uni20_tbb
+)
+
 add_test_module(block_svd_maps SOURCES test_block_svd_maps.cpp LIBS uni20_symmetry uni20_linalg uni20_async uni20_tbb)
 
 add_test_module(symmetry

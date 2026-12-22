@@ -2,8 +2,7 @@
  * \file symmetry.hpp
  * \brief Defines the lightweight public handle for canonicalized direct-product symmetries.
  *
- * \details See `docs/symmetry/qnum.md` for the current user-facing symmetry and quantum-number API and
- *          the planned extension points for non-abelian and braided cases.
+ * \details See `docs/symmetry/qnum.md` for symmetry construction, fusion and precision-bound symbols.
  */
 
 #pragma once
@@ -20,9 +19,48 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <vector>
+
+namespace uni20::detail
+{
+template <SymbolReal T> class SymbolStore;
+}
 
 namespace uni20::symmetry
 {
+
+class QNum;
+template <detail::SymbolReal T> struct FMatrix;
+class Symmetry;
+
+/// \brief Lightweight handle to one symmetry's converted symbol table.
+/// \details Copies share the same store. Entries and matrix views remain valid for the
+///          lifetime of the interned symmetry. Runtime-precision scalars are borrowed
+///          by const reference to avoid allocating on a hit. Mismatched symmetries
+///          and forbidden scalar channels throw std::invalid_argument.
+template <detail::SymbolReal T> class SymbolTable {
+    using Result = std::conditional_t<has_runtime_precision_v<T>, T const&, T>;
+
+  public:
+    /// \brief Associator entry for ((a b)e c)d and (a (b c)f)d.
+    auto F(QNum const& a, QNum const& b, QNum const& c, QNum const& d, QNum const& e, QNum const& f) const -> Result;
+    /// \brief View the cached associator with rows e and columns f, including allowed zero entries.
+    auto F_matrix(QNum const& a, QNum const& b, QNum const& c, QNum const& d) const -> FMatrix<T>;
+    /// \brief Exchange a and b in the channel c.
+    auto R(QNum const& a, QNum const& b, QNum const& c) const -> Result;
+    /// \brief Frobenius-Schur indicator in the reference vertex convention.
+    auto kappa(QNum const& a) const -> Result;
+    /// \brief Twist of a sector.
+    auto twist(QNum const& a) const -> Result;
+    /// \brief Quantum dimension of a sector.
+    auto dimension(QNum const& a) const -> Result;
+
+  private:
+    friend class Symmetry;
+    explicit SymbolTable(detail::SymbolStore<T>& store) : store_(&store) {}
+    detail::SymbolStore<T>* store_;
+};
 
 /// \brief Public handle to a canonicalized direct-product symmetry specification.
 /// \details The intended frontend construction path is string-based, for example
@@ -60,6 +98,20 @@ class Symmetry {
 
     /// \brief Whether every factor has a trivial associator.
     bool has_trivial_associator() const { return this->impl()->has_trivial_associator(); }
+
+    /// \brief All outputs in canonical packed order, with their vertex multiplicities.
+    auto fuse(QNum const& a, QNum const& b) const -> std::vector<FusionChannel<QNum>>;
+
+    /// \brief Select the table for a fixed real type at its native precision.
+    template <detail::SymbolReal T>
+      requires(!has_runtime_precision_v<T>)
+    auto symbols() const -> SymbolTable<T>
+    {
+      return this->symbols<T>(native_precision<T>());
+    }
+
+    /// \brief Select a table at finite precision. A fixed type requires its native precision.
+    template <detail::SymbolReal T> auto symbols(Precision p) const -> SymbolTable<T>;
 
     /// \brief Whether this symmetry has finitely many distinct charge labels.
     auto is_finite() const -> bool { return this->impl()->packing().is_finite(); }
