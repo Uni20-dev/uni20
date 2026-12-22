@@ -91,11 +91,12 @@ template <detail::TwoSiteOperatorView Hamiltonian> class LocalTwoSiteEffectiveHa
     explicit LocalTwoSiteEffectiveHamiltonian(hamiltonian_type hamiltonian) : hamiltonian_(std::move(hamiltonian)) {}
 
     /// \brief Overwrite a fixed center with the Hamiltonian application.
+    /// \pre Output numerical storage does not overlap input or Hamiltonian storage.
+    /// \throws std::invalid_argument If the output omits a block produced by the local Hamiltonian.
     /// \tparam Output Compatible mutable center view.
     /// \tparam Input Compatible read-only center view.
     /// \param output Fixed-structure destination center.
     /// \param input Source center.
-    /// \pre Output numerical storage does not overlap input or Hamiltonian storage.
     template <MutableImmediateBlockTensorView Output, detail::TwoSiteCenterView Input>
       requires detail::CompatibleTwoSiteCenters<Output, Input>
     void operator()(Output& output, Input const& input) const
@@ -103,6 +104,8 @@ template <detail::TwoSiteOperatorView Hamiltonian> class LocalTwoSiteEffectiveHa
       auto physical_first = permute<1, 2, 0, 3>(input);
       auto applied = contract_adjacent<2>(hamiltonian_, physical_first);
       auto canonical_output = permute<2, 0, 1, 3>(applied);
+      if (!std::ranges::includes(output.stored_keys(), canonical_output.stored_keys()))
+        throw std::invalid_argument("two-site center stored pattern is not closed under its local Hamiltonian");
       copy(output, canonical_output);
     }
 

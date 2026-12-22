@@ -110,6 +110,25 @@ TEST(TwoSiteDmrgSlice, LocalOperatorUsesOutputPhysicalIndicesFirst)
     }
 }
 
+TEST(TwoSiteDmrgSlice, LocalHeisenbergRejectsCenterMissingTheSpinExchangeBlock)
+{
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", 1}});
+  uni20::BlockSpace const left(symmetry, {{q0, 1}}, "left-boundary");
+  uni20::BlockSpace const right(symmetry, {{q1, 1}}, "right-boundary");
+  uni20::LocalSpace const first(symmetry, {q0, q1}, "left-physical");
+  uni20::LocalSpace const second(symmetry, {q0, q1}, "right-physical");
+  CenterKey const key{{0, 0, 1, 0}};
+  Center input(symmetry, uni20::Codomain{left, first, second}, uni20::Domain{right}, {key});
+  input.block(key)[0, 0] = 1.0;
+  Center output = input;
+  uni20::tensor_network::LocalTwoSiteEffectiveHamiltonian apply(make_heisenberg_hamiltonian(symmetry, first, second));
+
+  EXPECT_THROW(apply(output, input), std::invalid_argument);
+  EXPECT_DOUBLE_EQ((output.block(key)[0, 0]), 1.0);
+}
+
 TEST(TwoSiteDmrgSlice, FindsAndFactorizesU1HeisenbergGroundState)
 {
   uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
