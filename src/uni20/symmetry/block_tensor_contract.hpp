@@ -499,8 +499,8 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
   if (!bindings.empty()) group_offsets.push_back(bindings.size());
   constexpr auto output_permutation = make_pairwise_output_dense_permutation<Traits>();
 
-  constexpr auto k = Traits::contracted_dense_count;
 #if UNI20_BACKEND_BLAS
+  constexpr auto k = Traits::contracted_dense_count;
   using Left = block_tensor_const_block_t<LeftTensor>;
   using Right = block_tensor_const_block_t<RightTensor>;
   using Output = block_tensor_mutable_block_t<OutputTensor>;
@@ -532,9 +532,10 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
 #endif
 
   auto const axes = [] {
-    std::array<std::pair<std::size_t, std::size_t>, k> pairs{};
-    for (std::size_t axis = 0; axis < k; ++axis)
-      pairs[axis] = {left_type::dense_block_order() - k + axis, axis};
+    constexpr auto count = Traits::contracted_dense_count;
+    std::array<std::pair<std::size_t, std::size_t>, count> pairs{};
+    for (std::size_t axis = 0; axis < count; ++axis)
+      pairs[axis] = {left_type::dense_block_order() - count + axis, axis};
     return linalg::make_contraction_axes<left_type::dense_block_order(), Traits::right_type::dense_block_order()>(
         pairs);
   }();
