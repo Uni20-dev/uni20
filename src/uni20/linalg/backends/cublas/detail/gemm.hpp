@@ -35,7 +35,7 @@ template <uni20::cublas::CublasScalar Scalar> struct GemmPlan
 
     [[nodiscard]] uni20::cuda::DeviceResources& resources() const
     {
-      CHECK(has_work);
+      DEBUG_PRECONDITION(has_work);
       return output.data.buffer().resources();
     }
 };
@@ -129,7 +129,7 @@ template <class View, class Matrix> void require_view_covers_matrix(View const& 
 template <class Pointer> Pointer offset_pointer(Pointer pointer, std::size_t offset)
 {
   if (offset == 0) return pointer;
-  CHECK(pointer != nullptr, offset);
+  DEBUG_PRECONDITION(pointer != nullptr, offset);
   return pointer + offset;
 }
 
@@ -170,7 +170,7 @@ prepare_staged_gemm(blas::BlasWritableMatrix<Scalar, uni20::cuda::CudaBufferView
     return {.attempt = KernelAttempt::unsupported_transform};
   }
 
-  blas_int const inner = uni20::linalg::cublas::detail::require_gemm_shape(output, lhs, rhs);
+  blas_int const inner = uni20::linalg::cublas::detail::gemm_inner_extent(output, lhs, rhs);
   if (output.rows == 0 || output.cols == 0)
   {
     return {.attempt = KernelAttempt::success};
@@ -206,9 +206,9 @@ template <uni20::cublas::CublasScalar Scalar, class OutputMdspan, class LhsMdspa
   requires GemmMdspans<Scalar, OutputMdspan, LhsMdspan, RhsMdspan>
 GemmPreparation<Scalar> prepare_gemm(OutputMdspan&& output, LhsMdspan&& lhs, RhsMdspan&& rhs)
 {
-  CHECK_EQUAL(lhs.extent(1), rhs.extent(0));
-  CHECK_EQUAL(output.extent(0), lhs.extent(0));
-  CHECK_EQUAL(output.extent(1), rhs.extent(1));
+  DEBUG_PRECONDITION_EQUAL(lhs.extent(1), rhs.extent(0));
+  DEBUG_PRECONDITION_EQUAL(output.extent(0), lhs.extent(0));
+  DEBUG_PRECONDITION_EQUAL(output.extent(1), rhs.extent(1));
 
   if (output.extent(0) == 0 || output.extent(1) == 0)
   {
@@ -222,7 +222,7 @@ GemmPreparation<Scalar> prepare_gemm(OutputMdspan&& output, LhsMdspan&& lhs, Rhs
   {
     return {.attempt = KernelAttempt::unsupported_layout};
   }
-  CHECK(!output_stage->needs_conjugation);
+  DEBUG_CHECK(!output_stage->needs_conjugation);
 
   auto const output_matrix = blas::blas_writable_matrix(*output_stage);
   if (output_stage->unit_stride_axis == 0)
@@ -243,7 +243,7 @@ GemmPreparation<Scalar> prepare_gemm(OutputMdspan&& output, LhsMdspan&& lhs, Rhs
 template <uni20::cublas::CublasScalar Scalar, class Submit>
 void with_gemm_access(uni20::cublas::ExecutionLease& execution, GemmPlan<Scalar> const& plan, Submit submit)
 {
-  CHECK(plan.has_work);
+  DEBUG_PRECONDITION(plan.has_work);
   CHECK_EQUAL(execution.handle().device(), plan.device, "cuBLAS execution lease must match the operand device");
 
   auto& output_buffer = plan.output.data.buffer();

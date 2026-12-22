@@ -777,7 +777,7 @@ class TaskPromiseBase {
     /// \brief Validate a prospective task route without changing promise state.
     static void validate_scheduler_route(IScheduler* scheduler, TaskRoute route)
     {
-      CHECK(scheduler, "task scheduler route cannot be null");
+      DEBUG_PRECONDITION(scheduler, "task scheduler route cannot be null");
       CHECK(scheduler->accepts_route(route), "scheduler does not accept task route", static_cast<int>(route.domain),
             route.cuda_device.value_or(-1));
     }
@@ -835,11 +835,11 @@ class CudaTaskPromise final : public TaskPromiseBase {
     /// \pre The task has not started and is either unbound or already bound to the same device.
     void bind_device(int device)
     {
-      CHECK(device >= 0, "CUDA device ordinal must be non-negative", device);
-      CHECK(!this->has_started(), "cannot bind a CUDA task device after the task has started");
+      DEBUG_PRECONDITION(device >= 0, "CUDA device ordinal must be non-negative", device);
+      DEBUG_PRECONDITION(!this->has_started(), "cannot bind a CUDA task device after the task has started");
       if (device_)
       {
-        CHECK_EQUAL(*device_, device, "cannot rebind a CUDA task to another device");
+        DEBUG_PRECONDITION_EQUAL(*device_, device, "cannot rebind a CUDA task to another device");
         return;
       }
       if (auto* scheduler = this->scheduler())
@@ -864,20 +864,20 @@ class CudaTaskPromise final : public TaskPromiseBase {
     std::optional<int> device_{};
 };
 
-/// \brief Narrow an erased task promise after verifying that it is CUDA-specific.
+/// \brief Narrow the promise of a non-null CUDA task handle.
 /// \param handle Erased task identity produced from its original typed coroutine handle.
 /// \return The concrete CUDA promise.
 inline CudaTaskPromise& cuda_promise(TaskHandle handle) noexcept
 {
-  CHECK(handle);
-  CHECK(handle.domain() == TaskDomain::cuda);
+  DEBUG_PRECONDITION(handle);
+  DEBUG_PRECONDITION(handle.domain() == TaskDomain::cuda);
   return static_cast<CudaTaskPromise&>(handle.promise());
 }
 
 /// \brief Return the current scheduling requirements recorded by a task.
 inline TaskRoute task_route(TaskHandle handle) noexcept
 {
-  CHECK(handle);
+  DEBUG_PRECONDITION(handle);
   TaskRoute route{.domain = handle.domain()};
   if (handle.domain() == TaskDomain::cuda) route.cuda_device = cuda_promise(handle).device();
   return route;
@@ -885,9 +885,9 @@ inline TaskRoute task_route(TaskHandle handle) noexcept
 
 inline void TaskPromiseBase::prepare_nested_route(TaskHandle parent, TaskHandle child)
 {
-  CHECK(parent);
-  CHECK(child);
-  CHECK(parent.promise().scheduler(), "nested task parent has no scheduler route");
+  DEBUG_PRECONDITION(parent);
+  DEBUG_PRECONDITION(child);
+  DEBUG_PRECONDITION(parent.promise().scheduler(), "nested task parent has no scheduler route");
 #if UNI20_DEBUG_DAG && UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   TaskRegistry::record_parent(child.coroutine(), parent.coroutine());
 #endif
@@ -911,10 +911,10 @@ inline void TaskPromiseBase::prepare_nested_route(TaskHandle parent, TaskHandle 
 
 inline bool TaskPromiseBase::can_transfer_directly(TaskHandle from, TaskHandle to) noexcept
 {
-  CHECK(from);
-  CHECK(to);
+  DEBUG_PRECONDITION(from);
+  DEBUG_PRECONDITION(to);
   auto* scheduler = from.promise().scheduler();
-  CHECK(scheduler, "running task has no scheduler route");
+  DEBUG_PRECONDITION(scheduler, "running task has no scheduler route");
 
   if (scheduler != to.promise().scheduler()) return false;
   if (from.domain() != to.domain()) return false;

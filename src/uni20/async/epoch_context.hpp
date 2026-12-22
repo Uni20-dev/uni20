@@ -263,11 +263,13 @@ class EpochContext {
 
     ~EpochContext()
     {
+#ifndef NDEBUG
       {
         std::lock_guard lock(mtx_);
-        CHECK_EQUAL(num_writers_, 0);
-        CHECK_EQUAL(num_readers_, 0);
+        DEBUG_CHECK_EQUAL(num_writers_, 0);
+        DEBUG_CHECK_EQUAL(num_readers_, 0);
       }
+#endif
       TaskRegistry::destroy_epoch_context(this);
     }
 

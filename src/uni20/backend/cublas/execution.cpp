@@ -74,7 +74,7 @@ void CUDART_CB return_handle_callback(void* raw_payload) noexcept
 ExecutionLease::ExecutionLease(handle_lease_type handle, cuda::Stream stream)
     : handle_(std::move(handle)), stream_(std::move(stream))
 {
-  CHECK(handle_ && stream_);
+  DEBUG_PRECONDITION(handle_ && stream_);
   handle_.get().bind(stream_);
 }
 
@@ -98,7 +98,7 @@ ExecutionLease::~ExecutionLease() { this->release(); }
 void ExecutionLease::release() noexcept
 {
   if (!handle_) return;
-  CHECK(stream_);
+  DEBUG_CHECK(stream_);
   if (cuda::detail::fatal_error_latched(stream_.device())) return;
 
   auto* payload = new (std::nothrow) DeferredHandleReturn{std::move(handle_)};
