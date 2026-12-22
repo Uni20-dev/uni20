@@ -303,7 +303,7 @@ inline auto regularize(symmetry::QNumList const& list) -> QNumListRegularization
   auto const qnums = detail::unique_qnums(list);
 
   std::unordered_map<symmetry::QNum, std::size_t> count_by_q;
-  for (symmetry::QNum const& q : list)
+  for (auto q : list)
   {
     count_by_q[q] += 1;
   }
@@ -328,7 +328,7 @@ inline auto regularize(symmetry::QNumList const& list) -> QNumListRegularization
   block_index.reserve(list.size());
   block_offset.reserve(list.size());
 
-  for (symmetry::QNum const& q : list)
+  for (auto q : list)
   {
     block_index.push_back(index_by_q.at(q));
     block_offset.push_back(offset_by_q[q]);
