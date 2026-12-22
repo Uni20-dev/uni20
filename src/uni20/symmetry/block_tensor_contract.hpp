@@ -499,8 +499,8 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
   if (!bindings.empty()) group_offsets.push_back(bindings.size());
   constexpr auto output_permutation = make_pairwise_output_dense_permutation<Traits>();
 
-#if UNI20_BACKEND_BLAS
   constexpr auto k = Traits::contracted_dense_count;
+#if UNI20_BACKEND_BLAS
   using Left = block_tensor_const_block_t<LeftTensor>;
   using Right = block_tensor_const_block_t<RightTensor>;
   using Output = block_tensor_mutable_block_t<OutputTensor>;
@@ -531,6 +531,14 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
   }
 #endif
 
+  auto const axes = [] {
+    std::array<std::pair<std::size_t, std::size_t>, k> pairs{};
+    for (std::size_t axis = 0; axis < k; ++axis)
+      pairs[axis] = {left_type::dense_block_order() - k + axis, axis};
+    return linalg::make_contraction_axes<left_type::dense_block_order(), Traits::right_type::dense_block_order()>(
+        pairs);
+  }();
+
   auto execute_group = [&](std::size_t group) {
     std::size_t const first = group_offsets[group];
     std::size_t const last = group_offsets[group + 1];
@@ -542,13 +550,7 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
       auto const left_block = std::as_const(left).block_by_ordinal(binding.left_ordinal);
       auto const right_block = std::as_const(right).block_by_ordinal(binding.right_ordinal);
       value_type const beta = index == first ? value_type{0} : value_type{1};
-      constexpr auto dimensions = [] {
-        std::array<std::pair<std::size_t, std::size_t>, Traits::contracted_dense_count> result{};
-        for (std::size_t axis = 0; axis < result.size(); ++axis)
-          result[axis] = {left_type::dense_block_order() - Traits::contracted_dense_count + axis, axis};
-        return result;
-      }();
-      linalg::contract(output_block, value_type{1}, left_block, right_block, dimensions, beta, p);
+      linalg::contract(output_block, value_type{1}, left_block, right_block, axes, beta, p);
     }
   };
   execute_block_batch(typename std::remove_cvref_t<OutputTensor>::storage_policy::block_execution_policy{},
