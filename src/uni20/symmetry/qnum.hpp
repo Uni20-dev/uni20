@@ -133,17 +133,22 @@ class QNumList {
         this->push_back(q);
     }
 
-    /// \brief Copy packed codes in input order, validating each as a QNum for sym.
-    /// \throws std::invalid_argument If a code lies outside a finite charge set.
-    /// \throws std::overflow_error If a code uses the reserved high bit.
+    /// \brief Copy trusted packed codes for internal use such as I/O and MPI.
+    /// \pre The codes belong to sym. No code is validated or decoded.
     template <std::ranges::input_range Codes>
       requires std::integral<std::ranges::range_value_t<Codes>> &&
                (sizeof(std::ranges::range_value_t<Codes>) <= sizeof(std::uint64_t))
     QNumList(Symmetry sym, Codes&& codes) : sym_(sym)
     {
-      if constexpr (std::ranges::sized_range<Codes>) codes_.reserve(std::ranges::size(codes));
-      for (std::uint64_t code : codes)
-        codes_.push_back(QNum(sym_, code).raw_code());
+      if constexpr (std::ranges::contiguous_range<Codes> && std::ranges::sized_range<Codes>)
+      {
+        auto const block = std::span(codes);
+        codes_.assign(block.begin(), block.end());
+      }
+      else
+      {
+        std::ranges::copy(codes, std::back_inserter(codes_));
+      }
     }
 
     /// \brief Return the symmetry shared by all entries.
@@ -188,7 +193,6 @@ class QNumList {
     /// \brief Reconstruct a charge by value from the shared symmetry and its code.
     auto operator[](std::size_t index) const -> QNum
     {
-      // Both insertion paths establish validity. The list never exposes mutable codes.
       QNum q;
       q.sym_ = sym_.impl();
       q.code_ = codes_[index];
