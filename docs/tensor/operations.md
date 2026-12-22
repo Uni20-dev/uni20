@@ -604,9 +604,21 @@ auto grouped = linalg::truncated_svd(t, std::array{0, 2}, std::array{1, 3}, poli
 | --- | --- | --- |
 | Host real and complex fp32 and fp64 | LAPACK `gesvd` | LAPACK `gesdd` |
 | Host binary128 with MPLAPACK | `gesvd` | `gesdd` |
-| Configured packed binary80 and MPFR/MPC | `gesvd` | Unsupported |
+| Configured packed binary80 and MPFR/MPC | `gesvd` | Refused with `SvdDriverDispatchError` |
 | CUDA real and complex fp32 and fp64 | cuSOLVER `gesvd` | Rejected with `std::invalid_argument` |
 | Explicit cuTensorNet selector | Algorithm configured on the selector | Unsupported |
+
+A refused driver is reported in one of two ways. An SVD call that asks for a
+non-default driver and that no backend runs fails at dispatch with
+`SvdDriverDispatchError`, a `KernelDispatchError` whose `driver()` returns the
+requested driver and whose text and report name it. The error does not say why
+the backends declined; its backend attempts carry each backend's own result,
+which need not concern the driver (a kernel that declines a call because of its
+driver returns `unsupported_instance`). Like every dispatch error it aborts
+unless errors are set to throw. The value-producing CUDA calls (`svd`,
+`truncated_svd`, the block SVD) refuse `DivideAndConquer` earlier, with
+`std::invalid_argument`; the destructive `singular_value_decomposition` on CUDA
+tensors goes to dispatch.
 
 The matrix forms also accept a leading backend selector. Preserving and
 consuming `Async` matrix calls take the same options and schedule the

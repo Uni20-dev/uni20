@@ -140,5 +140,6 @@ TEST(DispatchOrError, RaisingFormRaisesTheSameError)
     EXPECT_STREQ(error.what(), returned->what());
     EXPECT_EQ(error.operation(), returned->operation());
     EXPECT_EQ(error.failure(), returned->failure());
+    EXPECT_EQ(error.backend_attempts().size(), returned->backend_attempts().size());
   }
 }

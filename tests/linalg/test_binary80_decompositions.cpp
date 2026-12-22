@@ -1,14 +1,18 @@
 #include "geev_conjugate_pair.hpp"
 
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <uni20/core/math.hpp>
 #include <uni20/linalg/async/lq.hpp>
 #include <uni20/linalg/async/qr.hpp>
 #include <uni20/linalg/async/self_adjoint_eigh.hpp>
 #include <uni20/linalg/async/svd.hpp>
+#include <uni20/linalg/async/truncated_svd.hpp>
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
 #include <uni20/linalg/ops/schur.hpp>
 #include <uni20/linalg/ops/tridiagonal_eigen.hpp>
+#include <uni20/linalg/ops/truncated_svd.hpp>
+#include <uni20/linalg/svd_errors.hpp>
 #include <uni20/tensor/conjugate.hpp>
 
 using namespace uni20;
@@ -42,6 +46,42 @@ static_assert(probe_dispatch_kernel_types<LapackBackend, self_adjoint_eigh_op, V
 static_assert(probe_dispatch_kernel_types<LapackBackend, singular_values_op, V&, Z&>() == complex_acceptance);
 static_assert(probe_dispatch_kernel_types<LapackBackend, nonsymmetric_eigen_op, Z&, std::span<complex160>, Z&>() ==
               complex_acceptance);
+
+class ErrorModeGuard {
+  public:
+    ErrorModeGuard() : previous_(tracer::get_formatting_options().errors_abort())
+    {
+      tracer::get_formatting_options().set_errors_abort(false);
+    }
+
+    ~ErrorModeGuard() { tracer::get_formatting_options().set_errors_abort(previous_); }
+
+  private:
+    bool previous_;
+};
+
+template <class Call> void expect_refused_driver(Call&& call)
+{
+  try
+  {
+    call();
+    FAIL() << "a refused SVD driver ran";
+  }
+  catch (SvdDriverDispatchError const& e)
+  {
+    EXPECT_EQ(e.driver(), SvdDriver::DivideAndConquer);
+    EXPECT_EQ(e.operation(), "svd");
+    EXPECT_EQ(e.failure(), KernelDispatchFailure::all_candidates_declined);
+    EXPECT_TRUE(std::ranges::any_of(e.backend_attempts(), [](auto const& attempt) {
+      return attempt.runtime_result == KernelAttempt::unsupported_instance;
+    }));
+    EXPECT_EQ(std::string_view(e.what()), "kernel dispatch failed for operation 'svd' with SVD driver "
+                                          "'DivideAndConquer': all runtime candidates declined");
+    auto const report = diagnostic_report(e);
+    ASSERT_EQ(report.statuses().size(), 1u);
+    EXPECT_EQ(report.statuses()[0].second, "Kernel dispatch failed for 'svd' with SVD driver 'DivideAndConquer'");
+  }
+}
 
 template <class S> class Binary80Decomposition : public testing::Test {};
 #if UNI20_HAS_MPLAPACK_FLOAT80_COMPLEX
@@ -138,6 +178,53 @@ TYPED_TEST(Binary80Decomposition, DeclinesDivideAndConquerDrivers)
             KernelAttempt::unsupported_instance);
   EXPECT_EQ(try_kernel(LapackBackend{}, svd_op{.driver = SvdDriver::DivideAndConquer}, w, u, vt, a),
             KernelAttempt::unsupported_instance);
+}
+
+TYPED_TEST(Binary80Decomposition, RefusedDriverIsNamed)
+{
+  ErrorModeGuard const throwing;
+  auto const m = sample<TypeParam>(3, 2);
+  auto const dc = SvdDriver::DivideAndConquer;
+  expect_refused_driver([&] { (void)svd(m, {.driver = dc}); });
+  expect_refused_driver([&] {
+    auto copy = m;
+    (void)svd(std::move(copy), {.driver = dc});
+  });
+  expect_refused_driver([&] { (void)truncated_svd(m, {}, {.driver = dc}); });
+  expect_refused_driver([&] { (void)svd(m, std::array{0}, std::array{1}, {.driver = dc}); });
+}
+
+TYPED_TEST(Binary80Decomposition, RefusedDriverIsNamedForEmptyInput)
+{
+  ErrorModeGuard const throwing;
+  DenseMatrix<TypeParam> const m(0, 2);
+  expect_refused_driver([&] { (void)svd(m, {.driver = SvdDriver::DivideAndConquer}); });
+}
+
+TYPED_TEST(Binary80Decomposition, AsyncRefusedDriverIsNamed)
+{
+  ErrorModeGuard const throwing;
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  auto const m = sample<TypeParam>(3, 2);
+  using Matrix = std::remove_cvref_t<decltype(m)>;
+  auto const dc = SvdDriver::DivideAndConquer;
+  auto expect_refused_output = [&](auto const& output) {
+    expect_refused_driver([&] { (void)output.get_wait(scheduler); });
+  };
+  async::Async<Matrix> input(m);
+  expect_refused_output(svd(input, {.driver = dc}).singular_values);
+  expect_refused_output(svd(async::Async<Matrix>(m), {.driver = dc}).left_singular_vectors);
+  expect_refused_output(truncated_svd(input, {}, {.driver = dc}).singular_values);
+  expect_refused_output(truncated_svd(async::Async<Matrix>(m), {}, {.driver = dc}).truncation);
+}
+
+// Errors abort by default, so the abort report itself must name the driver.
+TEST(Binary80DecompositionDeathTest, RefusedDriverReportNamesTheDriver)
+{
+  EXPECT_DEATH(
+      { (void)svd(sample<float80>(3, 2), {.driver = SvdDriver::DivideAndConquer}); },
+      "Kernel dispatch failed for 'svd' with SVD driver 'DivideAndConquer'");
 }
 
 TYPED_TEST(Binary80Decomposition, SelectedTriangleAndEmptyFactors)

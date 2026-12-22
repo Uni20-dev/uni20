@@ -67,6 +67,19 @@ inline void append_backend_attempts(presentation::report_builder& report, std::s
                 fmt::format("{} ({})", result, attempt.api_version_requirement));
   }
 }
+
+/// \brief Build the report of a dispatch failure under the given status line.
+/// \param error Failure whose category and backend attempts the report tabulates.
+/// \param status_text Text of the report's failure status.
+inline presentation::report_builder kernel_dispatch_error_report(KernelDispatchError const& error,
+                                                                 std::string status_text)
+{
+  presentation::report_builder report;
+  report.status(presentation::semantic_glyph::failure, std::move(status_text));
+
+  append_backend_attempts(report, std::string(unavailable_backend_heading(error.failure())), error.backend_attempts());
+  return report;
+}
 } // namespace detail
 
 /// \brief Build a presentation report for one opt-in kernel-dispatch diagnostic event.
@@ -91,13 +104,7 @@ inline presentation::report_builder diagnostic_report(dispatch_diagnostics::even
 /// \brief Build a presentation report for a structured kernel-dispatch error.
 inline presentation::report_builder diagnostic_report(KernelDispatchError const& error)
 {
-  presentation::report_builder report;
-  report.status(presentation::semantic_glyph::failure,
-                fmt::format("Kernel dispatch failed for '{}'", error.operation()));
-
-  detail::append_backend_attempts(report, std::string(detail::unavailable_backend_heading(error.failure())),
-                                  error.backend_attempts());
-  return report;
+  return detail::kernel_dispatch_error_report(error, fmt::format("Kernel dispatch failed for '{}'", error.operation()));
 }
 
 } // namespace uni20::linalg

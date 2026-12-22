@@ -165,7 +165,9 @@ On the host, `eigh(matrix, EighDriver::DivideAndConquer)` selects
 for factors whose shapes fit one paired reduced or full job. It uses
 separate factor outputs when the caller supplies an rvalue. These options
 are available for direct LAPACK float32/64 and MPLAPACK binary128. The
-packed binary80 and MPFR/MPC adapters support the default drivers.
+packed binary80 and MPFR/MPC adapters support the default drivers; a
+non-default SVD driver is refused there with `SvdDriverDispatchError`
+(see [SVD driver selection](../tensor/operations.md#svd-driver-selection)).
 The divide-and-conquer drivers reject shapes whose documented workspace
 bounds exceed the configured LAPACK integer range before querying the provider.
 

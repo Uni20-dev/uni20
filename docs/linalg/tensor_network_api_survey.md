@@ -69,7 +69,7 @@ scale/zero, `norm`, inner products returning host scalars, and `matvec`.
 
 | group | examples | why |
 | --- | --- | --- |
-| Tensor-facing SVD truncation and reuse | dispatched `gesvd` plus `truncated_svd`; checked `gesdd` and `gesvdx` provider wrappers | Exact real and complex Tensor SVD includes partial-output APIs and consuming reuse of compatible input allocations for reduced factors. Truncation is a separate policy/result layer; selected or divide-and-conquer backend choices remain separate future work. |
+| Tensor-facing SVD truncation and reuse | dispatched `gesvd` plus `truncated_svd`; checked `gesdd` and `gesvdx` provider wrappers | Exact real and complex Tensor SVD includes partial-output APIs and consuming reuse of compatible input allocations for reduced factors. Truncation is a separate policy/result layer; the choice of the divide-and-conquer driver is described under [SVD driver selection](../tensor/operations.md#svd-driver-selection). |
 | Complex QR/LQ | `geqrf`/`ungqr`, `gelqf`/`unglq`, plus apply-unitary helpers | Needed for MPS canonical forms, orthogonalization, gauge moves, and stable factorization paths when no truncation is requested. |
 | Complex expert and refined dense solves | checked `gesv`, `getrf`/`getrs`, `getri`, and `gecon`; future `gesvx`, `gerfs`, and triangular solves | Core LU operations are implemented. Add expert/refinement data and specialized solve families when tensor-network workflows require them. |
 | Complex positive-definite and Hermitian-indefinite solves | `potrf`/`potrs`/`pocon`; `hetrf`/`hetrs`/`hecon` | Needed once metric problems, normal equations, generalized Hermitian paths, or tangent-space methods need robust complex solves. |
