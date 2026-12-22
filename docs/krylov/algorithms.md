@@ -101,9 +101,9 @@ callable may retain immutable Hamiltonian and environment state. It must
 overwrite the output while preserving the block structure. Debug builds
 check both operands before each apply. In every build, a two-site Hamiltonian
 rejects a center whose stored keys are not closed under the operator. The MPO
-implementation checks closure when constructing its plan. The local operator
-checks that the destination stores every block of the permuted result before
-writing to the center on each application.
+implementation checks closure when constructing its plan. On each local
+application, `copy` checks that the destination stores every block of the
+permuted result before writing to the center.
 
 Packed CUDA BlockTensor vectors use the same interface. Allocation preserves
 the prototype's CUDA resources; fixed vector updates dispatch per-block CUDA

@@ -743,9 +743,8 @@ structural off-diagonal zeros through a component-only slow path; non-finite
 diagonal AXPY likewise updates only the output diagonal. Ordinary finite
 scaling and AXPY retain their single-kernel dense paths.
 
-Matching symmetry and boundaries and the fixed output's key coverage are
-caller preconditions. Debug builds check them before modifying numerical
-blocks. Block structure remains immutable. An unrestricted elementwise
+Fixed-output structural requirements are checked before any numerical block is
+modified. Block structure remains immutable. An unrestricted elementwise
 transform is intentionally absent because a function for which `f(0) != 0`
 would require materializing every legal but unstored block.
 

@@ -212,8 +212,7 @@ TEST(BlockTensorLinearTest, PreservesGeneralizedDiagonalOutputRepresentation)
   EXPECT_DOUBLE_EQ(norm_host(diagonal), std::sqrt(13.0));
 }
 
-#ifndef NDEBUG
-TYPED_TEST(BlockTensorLinearTest, ChecksRequiredKeysAndBoundaryLabels)
+TYPED_TEST(BlockTensorLinearTest, RejectsStructuralChangesBeforeModifyingOutput)
 {
   Symmetry const sym{"N:U(1)"};
   auto const q0 = QNum::identity(sym);
@@ -228,17 +227,21 @@ TYPED_TEST(BlockTensorLinearTest, ChecksRequiredKeysAndBoundaryLabels)
   Tensor input(sym, Codomain{rows}, Domain{columns}, {key01});
   output.block(key00)[] = 11.0;
   input.block(key01)[] = 3.0;
-  EXPECT_DEATH(copy(output, input), "includes");
-  EXPECT_DEATH(axpy(output, 1., input), "includes");
+  EXPECT_THROW(copy(output, input), std::invalid_argument);
+  EXPECT_THROW(assign_scale(output, 2.0, input), std::invalid_argument);
+  EXPECT_THROW(axpy(output, 1.0, input), std::invalid_argument);
+  EXPECT_THROW(add(output, input, input), std::invalid_argument);
+  EXPECT_DOUBLE_EQ(output.block(key00)[], 11.0);
 
   auto relabelled_columns = columns;
   relabelled_columns.set_label("other-columns");
   Tensor relabelled(sym, Codomain{rows}, Domain{relabelled_columns}, {key00});
   relabelled.block(key00)[] = 4.0;
-  EXPECT_DEATH(add_inplace(output, relabelled), "matching_block_tensor_spaces");
-  EXPECT_DEATH(static_cast<void>(inner_product_host(output, relabelled)), "matching_block_tensor_spaces");
+  EXPECT_THROW(add_inplace(output, relabelled), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(add(output, relabelled)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(inner_product_host(output, relabelled)), std::invalid_argument);
+  EXPECT_DOUBLE_EQ(output.block(key00)[], 11.0);
 }
-#endif
 
 namespace
 {
