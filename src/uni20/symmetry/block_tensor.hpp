@@ -22,6 +22,7 @@
 #include <initializer_list>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -179,6 +180,21 @@ inline void validate_block_tensor_category(symmetry::Symmetry sym, symmetry::Fus
 }
 
 struct block_tensor_precision_access;
+
+struct block_tensor_access
+{
+    /// \brief Allocate uninitialized blocks from an operation's canonical keys.
+    /// \pre The boundaries already agree with the symmetry and category. Keys are
+    ///      legal, strictly ordered and, for complete storage, exhaustive.
+    template <class Result, class... Context>
+    static auto allocate_from_canonical_keys(symmetry::Symmetry symmetry, typename Result::codomain_type codomain,
+                                             typename Result::domain_type domain,
+                                             std::span<typename Result::key_type const> keys,
+                                             Context&... context) -> Result
+    {
+      return Result(block_tensor_access{}, symmetry, std::move(codomain), std::move(domain), keys, context...);
+    }
+};
 
 } // namespace detail
 
@@ -685,6 +701,15 @@ class BlockTensor {
     }
 
   private:
+    friend struct detail::block_tensor_access;
+
+    template <class... Context>
+    BlockTensor(detail::block_tensor_access, symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
+                std::span<key_type const> keys, Context&... context)
+        : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)),
+          storage_(this->make_block_specs(keys), context..., StorageInitialization::Uninitialized)
+    {}
+
     struct ValidatedStorageTag
     {};
 
@@ -709,94 +734,77 @@ class BlockTensor {
       return storage_.allocate_like(initialization);
     }
 
+    using block_spec = detail::BlockSpec<static_key_coordinate_count, static_dense_block_order>;
+
     auto make_storage(std::vector<key_type> stored_keys, StorageInitialization initialization,
                       Precision p) -> storage_type
     {
       require_precision<value_type>(p);
-      this->validate_boundaries();
-      return storage_type(this->make_block_specs(std::move(stored_keys)), initialization, p);
+      return storage_type(this->make_sparse_specs(std::move(stored_keys)), initialization, p);
     }
 
     auto make_complete_storage(StorageInitialization initialization, Precision p) -> storage_type
     {
       require_precision<value_type>(p);
-      this->validate_boundaries();
-      std::vector<key_type> keys;
-      this->for_each_possible_key([&](key_type const& key) {
-        if (this->is_legal(key)) keys.push_back(key);
-      });
-      return storage_type(this->make_block_specs(std::move(keys)), initialization, p);
+      return storage_type(this->make_complete_specs(), initialization, p);
     }
 
     auto make_storage(std::vector<key_type> stored_keys,
                       StorageInitialization initialization = StorageInitialization::Zero) -> storage_type
     {
-      this->validate_boundaries();
-      return this->make_storage_from_validated_keys(std::move(stored_keys), initialization);
+      return storage_type(this->make_sparse_specs(std::move(stored_keys)), initialization);
     }
 
     template <class Context>
     auto make_storage(std::vector<key_type> stored_keys, Context& context,
                       StorageInitialization initialization = StorageInitialization::Zero) -> storage_type
     {
-      this->validate_boundaries();
-      return this->make_storage_from_validated_keys(std::move(stored_keys), context, initialization);
-    }
-
-    auto make_storage_from_validated_keys(std::vector<key_type> stored_keys,
-                                          StorageInitialization initialization) -> storage_type
-    {
-      return storage_type(this->make_block_specs(std::move(stored_keys)), initialization);
-    }
-
-    template <class Context>
-    auto make_storage_from_validated_keys(std::vector<key_type> stored_keys, Context& context,
-                                          StorageInitialization initialization) -> storage_type
-    {
-      return storage_type(this->make_block_specs(std::move(stored_keys)), context, initialization);
-    }
-
-    auto make_block_specs(std::vector<key_type> stored_keys)
-        -> std::vector<detail::BlockSpec<static_key_coordinate_count, static_dense_block_order>>
-    {
-      std::sort(stored_keys.begin(), stored_keys.end());
-      if (std::adjacent_find(stored_keys.begin(), stored_keys.end()) != stored_keys.end())
-      {
-        throw std::invalid_argument("BlockTensor stored keys must be unique");
-      }
-
-      std::vector<detail::BlockSpec<static_key_coordinate_count, static_dense_block_order>> specs;
-      specs.reserve(stored_keys.size());
-      for (key_type const& key : stored_keys)
-      {
-        if (!this->is_legal(key)) throw std::invalid_argument("BlockTensor stored key is not symmetry-legal");
-        auto const extents = this->block_extents(key);
-        static_cast<void>(detail::checked_block_size(extents));
-        specs.push_back({key, extents});
-      }
-      return specs;
+      return storage_type(this->make_sparse_specs(std::move(stored_keys)), context, initialization);
     }
 
     auto make_complete_storage(StorageInitialization initialization = StorageInitialization::Zero) -> storage_type
     {
-      this->validate_boundaries();
-      std::vector<key_type> stored_keys;
-      this->for_each_possible_key([&](key_type const& key) {
-        if (this->is_legal(key)) stored_keys.push_back(key);
-      });
-      return this->make_storage_from_validated_keys(std::move(stored_keys), initialization);
+      return storage_type(this->make_complete_specs(), initialization);
     }
 
     template <class Context>
     auto make_complete_storage(Context& context,
                                StorageInitialization initialization = StorageInitialization::Zero) -> storage_type
     {
+      return storage_type(this->make_complete_specs(), context, initialization);
+    }
+
+    auto make_sparse_specs(std::vector<key_type> keys) const -> std::vector<block_spec>
+    {
       this->validate_boundaries();
-      std::vector<key_type> stored_keys;
-      this->for_each_possible_key([&](key_type const& key) {
-        if (this->is_legal(key)) stored_keys.push_back(key);
-      });
-      return this->make_storage_from_validated_keys(std::move(stored_keys), context, initialization);
+      std::ranges::sort(keys);
+      if (std::ranges::adjacent_find(keys) != keys.end())
+        throw std::invalid_argument("BlockTensor stored keys must be unique");
+      for (auto const& key : keys)
+        if (!this->is_legal(key)) throw std::invalid_argument("BlockTensor stored key is not symmetry-legal");
+      return this->make_block_specs(keys);
+    }
+
+    auto make_complete_specs() const -> std::vector<block_spec>
+    {
+      this->validate_boundaries();
+      // Cartesian enumeration already emits each legal key once in lexicographic order.
+      return this->make_block_specs(this->legal_block_keys());
+    }
+
+    auto make_block_specs(std::span<key_type const> keys) const -> std::vector<block_spec>
+    {
+      std::vector<block_spec> specs;
+      specs.reserve(keys.size());
+      for (auto const& key : keys)
+      {
+        auto const extents = this->block_extents(key);
+        for (auto extent : extents)
+          if (!std::in_range<index_type>(extent))
+            throw std::length_error("BlockTensor block extent does not fit index_type");
+        specs.push_back({key, extents});
+      }
+      return specs;
     }
 
     void validate_boundaries() const
@@ -832,12 +840,7 @@ class BlockTensor {
         }
         if constexpr (BlockTensorSpaceTraits<space_type>::has_dense_axis)
         {
-          std::size_t const extent = detail::factor_extent(space, coordinate);
-          if (!std::in_range<index_type>(extent))
-          {
-            throw std::length_error("BlockTensor block extent does not fit index_type");
-          }
-          extents[dense_axis++] = extent;
+          extents[dense_axis++] = detail::factor_extent(space, coordinate);
         }
       };
       detail::for_each_boundary_space(codomain_, append_extent);

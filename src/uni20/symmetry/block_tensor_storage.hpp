@@ -171,12 +171,6 @@ concept DistributedBlockStorageFor =
 namespace detail
 {
 
-template <std::size_t KeyCoordinateCount, std::size_t DenseBlockOrder> struct BlockSpec
-{
-    BlockKey<KeyCoordinateCount> key;
-    std::array<std::size_t, DenseBlockOrder> extents;
-};
-
 template <class Tensor, std::size_t Order, std::size_t... I>
 auto make_block_tensor(std::array<std::size_t, Order> const& extents, StorageInitialization initialization,
                        std::index_sequence<I...>) -> Tensor
@@ -225,6 +219,13 @@ inline auto checked_block_size(std::span<std::size_t const> extents) -> std::siz
   }
   return size;
 }
+
+template <std::size_t KeyCoordinateCount, std::size_t DenseBlockOrder> struct BlockSpec
+{
+    BlockKey<KeyCoordinateCount> key;
+    std::array<std::size_t, DenseBlockOrder> extents;
+    std::size_t element_count = checked_block_size(extents);
+};
 
 template <std::size_t Rank>
 constexpr auto diagonal_extent(std::array<std::size_t, Rank> const& extents) noexcept -> std::size_t
@@ -705,7 +706,7 @@ class PackedBlockStorageData {
         std::size_t const block_offset = align_offset(end_offset);
         layout.keys.push_back(spec.key);
         layout.offsets.push_back(block_offset);
-        std::size_t const block_size = checked_block_size(spec.extents);
+        std::size_t const block_size = spec.element_count;
         if (block_offset > std::numeric_limits<std::size_t>::max() - block_size)
         {
           throw std::length_error("packed BlockTensor size overflows size_t");
