@@ -56,11 +56,6 @@ class SymmetryFactorBase {
     /// \return Packed factor-local code of the dual irrep.
     virtual auto dual_code(std::uint64_t code) const -> std::uint64_t = 0;
 
-    /// \brief Return the quantum dimension of a packed factor-local irrep.
-    /// \param code Packed factor-local code.
-    /// \return Quantum dimension.
-    virtual auto qdim_code(std::uint64_t code) const -> double = 0;
-
     using Code = std::uint64_t;
     using Channel = symmetry::FusionChannel<Code>;
     using Symbol = ExactSymbol;
@@ -74,7 +69,7 @@ class SymmetryFactorBase {
     virtual auto exact_R_code(Code a, Code b, Code c) const -> Symbol;
     virtual auto exact_kappa_code(Code a) const -> Symbol;
     virtual auto exact_twist_code(Code a) const -> Symbol;
-    virtual auto exact_qdim_code(Code a) const -> Symbol;
+    virtual auto exact_dimension_code(Code a) const -> Symbol;
 
     /// \brief Return the integral degree of a packed factor-local irrep.
     /// \param code Packed factor-local code.
@@ -134,11 +129,6 @@ template <typename Q> class SymmetryFactor final : public FactorSymbols<Q> {
     {
       return this->encode(dual(this->decode(code)));
     }
-
-    /// \brief Return the quantum dimension of a packed factor-local irrep.
-    /// \param code Packed factor-local code.
-    /// \return Quantum dimension.
-    auto qdim_code(std::uint64_t code) const -> double override { return qdim(this->decode(code)); }
 
     /// \brief Return the integral degree of a packed factor-local irrep.
     /// \param code Packed factor-local code.

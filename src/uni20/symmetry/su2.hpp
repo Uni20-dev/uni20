@@ -36,7 +36,6 @@ constexpr auto degree(SU2 j) -> int
   if (j.value().twice() >= std::numeric_limits<int>::max()) throw std::overflow_error("SU(2) degree exceeds int");
   return int(j.value().twice()) + 1;
 }
-constexpr auto qdim(SU2 j) -> double { return static_cast<double>(std::uint64_t(j.value().twice()) + 1); }
 inline auto to_string(SU2 j) -> std::string { return uni20::to_string(j.value()); }
 inline auto format_label(SU2 j, label_notation notation) -> std::string { return format_label(j.value(), notation); }
 inline auto format_as(SU2 j) -> half_int { return j.value(); }
@@ -80,7 +79,7 @@ template <> struct FactorSymbols<symmetry::SU2> : SymmetryFactorBase
     }
     auto exact_kappa_code(Code a) const -> Symbol override { return Symbol(a % 2 ? -1 : 1); }
     auto exact_twist_code(Code) const -> Symbol override { return Symbol(1); }
-    auto exact_qdim_code(Code a) const -> Symbol override
+    auto exact_dimension_code(Code a) const -> Symbol override
     {
       auto const dim = mpreal(a + 1);
       return Symbol::root(1, dim * dim);

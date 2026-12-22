@@ -61,8 +61,6 @@ constexpr auto dual(Parity p) -> Parity { return p; }
 
 /// \brief Both parity irreps are one-dimensional.
 constexpr auto degree(Parity) -> int { return 1; }
-/// \brief Both parity charges have unit quantum dimension.
-constexpr auto qdim(Parity) -> double { return 1.0; }
 
 /// \brief Fuse the charges by multiplying their characters.
 constexpr auto operator+(Parity lhs, Parity rhs) -> Parity { return Parity{lhs.value() * rhs.value()}; }
@@ -96,7 +94,6 @@ class FermionParity {
 
 constexpr auto dual(FermionParity p) -> FermionParity { return p; }
 constexpr auto degree(FermionParity) -> int { return 1; }
-constexpr auto qdim(FermionParity) -> double { return 1.0; }
 constexpr auto operator+(FermionParity a, FermionParity b) -> FermionParity
 {
   return FermionParity{a.value() * b.value()};
