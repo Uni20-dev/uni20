@@ -294,10 +294,8 @@ template <class OutputMdspan, uni20::Scalar Scalar, class LhsMdspan, class RhsMd
 void contract(OutputMdspan& output, Scalar alpha, LhsMdspan& lhs, RhsMdspan& rhs, Scalar beta,
               ContractionAxes<LhsRank, RhsRank, ContractedRank> const& axes)
 {
-  CHECK(contraction_axes_are_valid(axes));
-  auto const required_extents = contraction_output_extents(lhs, rhs, axes);
-  CHECK(uni20::tensor_extents_equal(output.extents(), required_extents),
-        "contraction output extents do not match the surviving input axes");
+  DEBUG_PRECONDITION(uni20::tensor_extents_equal(output.extents(), contraction_output_extents(lhs, rhs, axes)),
+                     "contraction output extents do not match the surviving input axes");
 
   if constexpr (LhsRank == 2 && RhsRank == 2 && ContractedRank == 1 &&
                 (detail::ReadableDiagonalComponents<LhsMdspan, Scalar> ||

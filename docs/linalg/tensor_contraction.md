@@ -41,6 +41,12 @@ Callers must keep output elements disjoint from both inputs, including
 for views of a shared buffer. The [async overload](../../src/uni20/linalg/async/contract.hpp)
 also rejects an output that shares an epoch queue with either input.
 
+Callers supplying a normalized `ContractionAxes` must preserve the canonical
+partitions returned by `make_contraction_axes`. BlockTensor builds them once
+for all dense products of a contraction. Each product can have different
+extents, so the front end checks its shape. Debug builds also check the
+partitions and the shape preconditions of the contraction planners.
+
 Contraction is bilinear. It does not implicitly conjugate either input. A
 caller requests conjugated values through an accessor-bearing view such as
 `uni20::conj(lhs)`. Contracting all axes writes a rank-zero output. This
@@ -151,6 +157,10 @@ which block keys contract and which output block receives each contribution.
 
 Immediate mdspans advance through their accessor offset policy. Deferred
 descriptors use `offset_by` to preserve storage identity for acquisition.
+For immediate BLAS operands the looped backend reuses the matrix layout
+across outer tuples and binds each tuple's own data handles. A portable
+host BLAS batch also lowers its immediate operands once. Deferred access
+guards can expose different mappings and still acquire each slice separately.
 
 Both GEMM planners currently require each projected rank-two operand to have
 strictly positive strides. The selected GEMM backend checks the resulting row and column strides. Negative strides need

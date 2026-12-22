@@ -65,6 +65,58 @@ GemmBatchCall run_prepared_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> 
   run_prepared_batch_loop(batch, plan, alpha, beta);
   return GemmBatchCall::loop;
 }
+// Copies of the synchronous selector share one layout for the lifetime of
+// a looped contraction. Only the matrix origins change between outer tuples.
+struct UniformBlasBackend : BlasBackend
+{
+    std::optional<blas::detail::GemmMetadataPreparation>& layout;
+};
+
+template <bool Portable, class C, class S, class A, class B>
+KernelAttempt submit_batch(blas::detail::GemmMetadataPreparation const& layout, gemm_batch_op batch, C& output, S alpha,
+                           A& lhs, B& rhs, S beta)
+{
+#if UNI20_HAS_BLIS_GEMM
+  if constexpr (Portable)
+  {
+    if (layout.attempt == KernelAttempt::unsupported_layout)
+      return try_strided_gemm<S>(layout.attempt, output, lhs, rhs, [&](auto c, auto a, auto b) {
+        blas::detail::for_each_gemm<S>(batch, output.data_handle(), lhs.data_handle(), rhs.data_handle(),
+                                       [&](S* dest, S const* left, S const* right) {
+                                         ::uni20::blas::blis::Operations<S>::strided_gemm(
+                                             mdspan_needs_conjugation_v<A>, mdspan_needs_conjugation_v<B>, c.rows,
+                                             c.cols, a.cols, alpha, left, a.row_stride, a.col_stride, right,
+                                             b.row_stride, b.col_stride, beta, dest, c.row_stride, c.col_stride);
+                                       });
+      });
+  }
+#endif
+  if (!layout.has_work) return layout.attempt;
+  auto const plan = blas::detail::bind_gemm<S>(layout, output.data_handle(), lhs.data_handle(), rhs.data_handle());
+  if (plan.swapped_inputs) std::swap(batch.lhs_stride, batch.rhs_stride);
+  if constexpr (!Portable && (uni20::detail::has_builtin_blas_real_backend_v<S> ||
+                              uni20::detail::has_builtin_blas_complex_backend_v<S>))
+    run_prepared_batch(batch, plan, alpha, beta);
+  else
+    run_prepared_batch_loop(batch, plan, alpha, beta);
+  return KernelAttempt::success;
+}
+
+template <bool Portable, class Backend, class C, class S, class A, class B>
+KernelAttempt try_batch(Backend backend, gemm_batch_op batch, C& output, S alpha, A& lhs, B& rhs, S beta)
+{
+  if (batch.count == 0) return KernelAttempt::success;
+  if constexpr (std::same_as<Backend, UniformBlasBackend>)
+  {
+    if (!backend.layout) backend.layout = blas::detail::prepare_gemm_metadata<S>(output, lhs, rhs);
+    return submit_batch<Portable>(*backend.layout, batch, output, alpha, lhs, rhs, beta);
+  }
+  else
+  {
+    auto const layout = blas::detail::prepare_gemm_metadata<S>(output, lhs, rhs);
+    return submit_batch<Portable>(layout, batch, output, alpha, lhs, rhs, beta);
+  }
+}
 } // namespace detail::blas_backend
 
 // Only immediate host operands promise direct access to the backing batch.
@@ -83,16 +135,13 @@ consteval auto kernel_accepts_types(BlasBackend, gemm_batch_op const&, C&, S con
 template <class C, class S, class A, class B>
 KernelAttempt try_kernel(BlasBackend, gemm_batch_op batch, C& output, S alpha, A& lhs, B& rhs, S beta)
 {
-  if (batch.count == 0) return KernelAttempt::success;
-  auto preparation = blas::detail::prepare_gemm<S>(output, lhs, rhs);
-  auto const& plan = preparation.plan;
-  if (!kernel_attempt_succeeded(preparation.attempt) || !plan.has_work) return preparation.attempt;
-  if (plan.swapped_inputs) std::swap(batch.lhs_stride, batch.rhs_stride);
-  if constexpr (uni20::detail::has_builtin_blas_real_backend_v<S> ||
-                uni20::detail::has_builtin_blas_complex_backend_v<S>)
-    detail::blas_backend::run_prepared_batch(batch, plan, alpha, beta);
-  else
-    detail::blas_backend::run_prepared_batch_loop(batch, plan, alpha, beta);
-  return KernelAttempt::success;
+  return detail::blas_backend::try_batch<false>(BlasBackend{}, batch, output, alpha, lhs, rhs, beta);
+}
+
+template <class C, class S, class A, class B>
+KernelAttempt try_kernel(detail::blas_backend::UniformBlasBackend backend, gemm_batch_op batch, C& output, S alpha,
+                         A& lhs, B& rhs, S beta)
+{
+  return detail::blas_backend::try_batch<false>(backend, batch, output, alpha, lhs, rhs, beta);
 }
 } // namespace uni20::linalg

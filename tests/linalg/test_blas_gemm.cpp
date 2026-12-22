@@ -72,6 +72,19 @@ TEST(BlasGemmTest, MultipliesColumnMajorMdspans)
   EXPECT_DOUBLE_EQ((c[1, 1]), 154.0);
 }
 
+// BLAS receives one set of dimensions, so only the wrapper can report operands that disagree.
+TEST(BlasGemmDeathTest, CheckedWrapperRejectsMismatchedDimensions)
+{
+  std::vector<double> storage(9);
+  uni20::mdspan<double, extents_2d, uni20::layout_left> square(storage.data(), 2, 2);
+  uni20::mdspan<double, extents_2d, uni20::layout_left> wide(storage.data(), 2, 3);
+  uni20::mdspan<double, extents_2d, uni20::layout_left> tall(storage.data(), 3, 2);
+
+  EXPECT_DEATH(uni20::linalg::blas::gemm(square, 1.0, wide, square, 0.0), "lhs.extent\\(1\\)");
+  EXPECT_DEATH(uni20::linalg::blas::gemm(tall, 1.0, square, square, 0.0), "output.extent\\(0\\)");
+  EXPECT_DEATH(uni20::linalg::blas::gemm(wide, 1.0, square, square, 0.0), "output.extent\\(1\\)");
+}
+
 TEST(BlasGemmTest, RewritesRowMajorOutput)
 {
   std::vector<double> a_storage(6);
