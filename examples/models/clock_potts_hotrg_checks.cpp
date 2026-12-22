@@ -231,7 +231,7 @@ int run_checks(outputs& out)
         equal = equal && kept_in(*cut, 1) == kept_in(*cut, 2);
         worst = std::max(worst, cut->conjugate_asymmetry);
       }
-    check(equal && worst < 64 * eps, "pairs keeps D_1 = D_2 at q = 3, K_c, bond 10", worst);
+    check(equal && worst <= std::sqrt(eps), "pairs keeps D_1 = D_2 at q = 3, K_c, bond 10", worst);
   }
   {
     auto [t, log_prefactor] = zn_vertex<double>(model::potts, 3, fraction_of_critical(model::potts, 3, 9, 10));

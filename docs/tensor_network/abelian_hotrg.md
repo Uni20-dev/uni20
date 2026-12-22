@@ -85,13 +85,15 @@ Three facts are tested and not assumed:
   `k`.
 - The XY flow through this engine equals the flow of the upstream U(1) engine
   (`u1_hotrg.hpp`): the same `D_q` at every move; `ln Z / N` and discarded
-  weights within 16 epsilon relative; conjugate asymmetries, which are rounding
-  noise on the charge-conjugation-symmetric XY vertex, within 16 epsilon
-  absolute; one-tensor ring levels within 16 epsilon of the largest level; and
-  the Arnoldi levels of the rings of two and three tensors within the larger of
-  16 epsilon and 4 times the larger Ritz residual, of the largest level.
-  Measured in fp32 and fp64; the same typed tests are compiled for fp128 in a
-  build with MPLAPACK.
+  weights within 16 epsilon relative; one-tensor ring levels within 16 epsilon
+  of the largest level; and the Arnoldi levels of the rings of two and three
+  tensors within the larger of 16 epsilon and 4 times the larger Ritz residual,
+  of the largest level. Measured in fp32 and fp64; the same typed tests are
+  compiled for fp128 in a build with MPLAPACK. The conjugate asymmetries of the
+  two engines are not compared with each other. On the
+  charge-conjugation-symmetric XY vertex each is rounding noise, and its size
+  depends on the contraction path and the BLAS; the tests bound each by the
+  square root of epsilon, as the tests of `u1_hotrg.hpp` do.
 
 ## The cut
 
