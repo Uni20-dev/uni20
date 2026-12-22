@@ -2,8 +2,10 @@
 set_property(GLOBAL PROPERTY UNI20_COMBINED_TEST_SRCS "")
 set_property(GLOBAL PROPERTY UNI20_COMBINED_TEST_LIBS "")
 
+# Tests that need a GPU carry the CTest label "gpu". The GPU option labels every test in the program.
+# In other programs, CUDA builds label the tests with "Cuda" in their suite or test name.
 function(add_test_module name)
-  set(options NO_PRETTY_TYPES)
+  set(options NO_PRETTY_TYPES GPU)
   set(oneValueArgs)
   set(multiValueArgs SOURCES LIBS)
   cmake_parse_arguments(TESTMOD "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
@@ -20,10 +22,18 @@ function(add_test_module name)
   )
   target_link_libraries(uni20_${name}_tests PRIVATE ${TESTMOD_LIBS} GTest::gtest)
   target_compile_definitions(uni20_${name}_tests PRIVATE UNIT_TEST)
+  set(discovery_options "")
   if(TESTMOD_NO_PRETTY_TYPES)
-    gtest_discover_tests(uni20_${name}_tests NO_PRETTY_TYPES)
+    list(APPEND discovery_options NO_PRETTY_TYPES)
+  endif()
+  if(TESTMOD_GPU)
+    gtest_discover_tests(uni20_${name}_tests ${discovery_options} PROPERTIES LABELS gpu)
+  elseif(UNI20_BACKEND_CUDA)
+    gtest_discover_tests(uni20_${name}_tests ${discovery_options} TEST_FILTER "*Cuda*"
+      TEST_LIST uni20_${name}_gpu_tests PROPERTIES LABELS gpu)
+    gtest_discover_tests(uni20_${name}_tests ${discovery_options} TEST_FILTER "-*Cuda*")
   else()
-    gtest_discover_tests(uni20_${name}_tests)
+    gtest_discover_tests(uni20_${name}_tests ${discovery_options})
   endif()
 
   if(UNI20_BUILD_COMBINED_TESTS)

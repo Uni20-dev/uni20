@@ -1,5 +1,5 @@
 # test_cuda_peer_kernel.cu is listed in SOURCES so the combined uni20_tests also links it.
-add_test_module(cuda_runtime
+add_test_module(cuda_runtime GPU
   SOURCES test_cuda_buffer.cpp test_cuda_runtime.cpp test_cuda_task_awaiters.cpp test_cuda_tensor.cpp
           test_debug_cuda_scheduler.cpp test_cuda_storage_types.cpp test_cuda_peer_kernel.cu test_sincospi.cu
   LIBS uni20_common uni20_async uni20_backend_cuda
@@ -15,7 +15,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_options(uni20_cuda_runtime_tests PRIVATE "LINKER:--wrap=_Znwm" "LINKER:--wrap=cudaStreamSynchronize")
 endif()
 
-add_test_module(cuda_tbb_scheduler
+add_test_module(cuda_tbb_scheduler GPU
   SOURCES test_tbb_cuda_scheduler.cpp
   LIBS uni20_common uni20_async uni20_backend_cuda uni20_tbb
 )

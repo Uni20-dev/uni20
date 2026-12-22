@@ -43,25 +43,25 @@ add_test_module(symmetry_tbb
 )
 
 if(TARGET uni20_backend_cuda)
-  add_test_module(block_tensor_cuda_pairs
+  add_test_module(block_tensor_cuda_pairs GPU
     SOURCES test_block_tensor_cuda_pairs.cpp
     LIBS uni20_symmetry
   )
-  add_test_module(block_tensor_cuda_views
+  add_test_module(block_tensor_cuda_views GPU
     SOURCES test_block_tensor_cuda_views.cpp test_block_tensor_cuda_padding.cpp
     LIBS uni20_symmetry
   )
 endif()
 
 if(TARGET uni20_backend_cutensor AND TARGET uni20_backend_cublas)
-  add_test_module(xy_hotrg_cuda
+  add_test_module(xy_hotrg_cuda GPU
     SOURCES test_xy_hotrg_cuda.cpp
     LIBS uni20_symmetry uni20_krylov uni20_linalg
   )
 endif()
 
 if(TARGET uni20_backend_cusolver)
-  add_test_module(cuda_sector_svd
+  add_test_module(cuda_sector_svd GPU
     SOURCES test_cuda_sector_svd.cpp test_cuda_graded_svd.cpp
     LIBS uni20_symmetry uni20_linalg
   )
