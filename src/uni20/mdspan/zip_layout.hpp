@@ -6,12 +6,12 @@
  * \brief Additional layout helpers and policies for zipped mdspan views.
  */
 
+#include <uni20/common/debug_checks.hpp>
 #include <uni20/core/compiler_attributes.hpp>
 #include <uni20/mdspan/concepts.hpp>
 #include <uni20/mdspan/mdspan.hpp>
 
 #include <array>
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -109,7 +109,7 @@ template <typename FirstSpan, typename... OtherSpans> struct common_extents
       // Construct the extents object. All of the extents of each span must agree.
       type ext{first.extent(Is)...};
 
-      auto do_check = [&](auto const& sp) { assert(ext == sp.extents()); };
+      auto do_check = [&](auto const& sp) { DEBUG_PRECONDITION(ext == sp.extents()); };
 
       (do_check(otherspans), ...);
 
@@ -316,7 +316,7 @@ template <std::size_t NumSpans> struct StridedZipLayout
         /// \ingroup mdspan_ext
         [[nodiscard]] UNI20_HOST_DEVICE constexpr std::array<index_type, Ext::rank()> strides() const noexcept
         {
-          assert(this->is_strided());
+          DEBUG_PRECONDITION(this->is_strided());
           return all_strides_[0];
         }
 
@@ -327,7 +327,7 @@ template <std::size_t NumSpans> struct StridedZipLayout
         /// \ingroup mdspan_ext
         [[nodiscard]] UNI20_HOST_DEVICE constexpr index_type stride(rank_type r) const noexcept
         {
-          assert(this->is_strided());
+          DEBUG_PRECONDITION(this->is_strided());
           return all_strides_[0][r];
         }
 

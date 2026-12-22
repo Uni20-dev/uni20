@@ -6,11 +6,11 @@
  * \brief Configured extents vocabulary shared by host and device views.
  */
 
+#include <uni20/common/debug_checks.hpp>
 #include <uni20/config.hpp>
 #include <uni20/core/compiler_attributes.hpp>
 
 #include <array>
-#include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <limits>
@@ -62,13 +62,13 @@ template <detail::ExtentsIndex Index, std::size_t... StaticExtents> class extent
 
     [[nodiscard]] UNI20_HOST_DEVICE static constexpr std::size_t static_extent(rank_type axis) noexcept
     {
-      assert(axis < rank());
+      DEBUG_PRECONDITION(axis < rank());
       return std::array<std::size_t, sizeof...(StaticExtents)>{StaticExtents...}[axis];
     }
 
     [[nodiscard]] UNI20_HOST_DEVICE constexpr index_type extent(rank_type axis) const noexcept
     {
-      assert(axis < rank());
+      DEBUG_PRECONDITION(axis < rank());
       if constexpr (dynamic_rank != 0 && dynamic_rank == rank())
       {
         return dynamic_extents_[axis];
@@ -180,7 +180,7 @@ template <detail::ExtentsIndex Index, std::size_t... StaticExtents> class extent
               dynamic_extents_[dynamic_axis++] = value_at(axis);
               continue;
             }
-          assert(declared == static_cast<std::size_t>(value_at(axis)));
+          DEBUG_PRECONDITION(declared == static_cast<std::size_t>(value_at(axis)));
         }
       }
     }

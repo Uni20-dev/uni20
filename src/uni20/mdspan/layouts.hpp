@@ -1,9 +1,9 @@
 #pragma once
 
+#include <uni20/common/debug_checks.hpp>
 #include <uni20/core/compiler_attributes.hpp>
 
 #include <array>
-#include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <span>
@@ -98,7 +98,7 @@ template <class Layout, class Extents, bool Left> class contiguous_mapping {
         : contiguous_mapping(extents_type(source.extents()))
     {
       for (rank_type axis = 0; axis != extents_type::rank(); ++axis)
-        assert(std::cmp_equal(+source.stride(axis), +this->stride(axis)));
+        DEBUG_PRECONDITION(std::cmp_equal(+source.stride(axis), +this->stride(axis)));
     }
 
     [[nodiscard]] UNI20_HOST_DEVICE constexpr extents_type const& extents() const noexcept { return extents_; }
@@ -112,7 +112,7 @@ template <class Layout, class Extents, bool Left> class contiguous_mapping {
     /// \pre `axis < extents_type::rank()`.
     [[nodiscard]] UNI20_HOST_DEVICE constexpr index_type stride(rank_type axis) const noexcept
     {
-      assert(axis < extents_type::rank());
+      DEBUG_PRECONDITION(axis < extents_type::rank());
       index_type stride = 1;
       auto const begin = Left ? rank_type{0} : axis + 1;
       auto const end = Left ? axis : extents_type::rank();
@@ -233,7 +233,7 @@ struct layout_stride
         /// \pre `axis < extents_type::rank()`.
         [[nodiscard]] UNI20_HOST_DEVICE constexpr index_type stride(rank_type axis) const noexcept
         {
-          assert(axis < extents_type::rank());
+          DEBUG_PRECONDITION(axis < extents_type::rank());
           return strides_[axis];
         }
 
