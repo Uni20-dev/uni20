@@ -326,7 +326,8 @@ bool try_dispatch_kernel_at(backend_list<Backends...> const& backends, Op const&
 }
 
 template <bool diagnostics_enabled, class... Backends, class Op, class... Args>
-void dispatch_recorded_backend_list(backend_list<Backends...> const& backends, Op const& op, Args&&... args)
+[[nodiscard]] std::optional<KernelDispatchError>
+dispatch_recorded_backend_list(backend_list<Backends...> const& backends, Op const& op, Args&&... args)
 {
   std::array<std::optional<KernelAttempt>, sizeof...(Backends)> runtime_results{};
   auto record_attempt = [&](std::size_t index, KernelAttempt attempt) { runtime_results[index] = attempt; };
@@ -342,31 +343,34 @@ void dispatch_recorded_backend_list(backend_list<Backends...> const& backends, O
       auto diagnostic = make_kernel_dispatch_diagnostic(backends, results, std::move(transfers), op, args...);
       dispatch_diagnostics::detail::emit(diagnostic, dispatch_diagnostics::detail::current_path());
     }
-    return;
+    return std::nullopt;
   }
 
   if constexpr (diagnostics_enabled)
   {
     auto diagnostic = make_kernel_dispatch_diagnostic(backends, results, {}, op, args...);
     dispatch_diagnostics::detail::emit(diagnostic, dispatch_diagnostics::detail::current_path());
-    tracer::raise(KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::all_candidates_declined,
-                                      std::move(diagnostic.backend_attempts)));
+    return KernelDispatchError(std::move(diagnostic.operation), KernelDispatchFailure::all_candidates_declined,
+                               std::move(diagnostic.backend_attempts));
   }
-
-  tracer::raise(
-      make_kernel_dispatch_error<KernelDispatchFailure::all_candidates_declined>(backends, results, op, args...));
+  else
+    return make_kernel_dispatch_error<KernelDispatchFailure::all_candidates_declined>(backends, results, op, args...);
 }
 
+/// \brief Walk a backend list and return the dispatch failure instead of raising it.
+/// \details Makes the same attempts and emits the same diagnostics as `dispatch_backend_list`. A caller
+///          may refine the returned error before raising it.
+/// \return No value when a backend performed the operation, otherwise the error `dispatch_backend_list` raises.
 template <class... Backends, class Op, class... Args>
-void dispatch_backend_list(backend_list<Backends...> const& backends, Op const& op, Args&&... args)
+[[nodiscard]] std::optional<KernelDispatchError>
+dispatch_backend_list_or_error(backend_list<Backends...> const& backends, Op const& op, Args&&... args)
 {
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   if (dispatch_diagnostics::enabled())
   {
     auto const path = dispatch_diagnostics::detail::nested_path(op.name);
     dispatch_diagnostics::detail::scoped_path const scope(path);
-    dispatch_recorded_backend_list<true>(backends, op, std::forward<Args>(args)...);
-    return;
+    return dispatch_recorded_backend_list<true>(backends, op, std::forward<Args>(args)...);
   }
 #endif
   // A guaranteed fallback ends the walk. Only a diagnostic sink needs earlier declines.
@@ -374,9 +378,29 @@ void dispatch_backend_list(backend_list<Backends...> const& backends, Op const& 
   {
     auto ignore_attempt = [](std::size_t, KernelAttempt) {};
     try_dispatch_kernel_at<0>(backends, op, ignore_attempt, nullptr, std::forward<Args>(args)...);
+    return std::nullopt;
   }
   else
-    dispatch_recorded_backend_list<false>(backends, op, std::forward<Args>(args)...);
+    return dispatch_recorded_backend_list<false>(backends, op, std::forward<Args>(args)...);
+}
+
+template <class... Backends, class Op, class... Args>
+void dispatch_backend_list(backend_list<Backends...> const& backends, Op const& op, Args&&... args)
+{
+  if (auto error = dispatch_backend_list_or_error(backends, op, std::forward<Args>(args)...))
+    tracer::raise(std::move(*error));
+}
+
+/// \brief Normalize a selector and dispatch, returning the failure instead of raising it.
+/// \details Makes the same attempts and emits the same diagnostics as `dispatch_kernel`.
+/// \return No value when a backend performed the operation, otherwise the error `dispatch_kernel` raises.
+template <class BackendSelector, class Op, class... Args>
+  requires KernelDispatchTypesAccepted<normalized_backend_selector_t<BackendSelector>, Op, Args...>
+[[nodiscard]] std::optional<KernelDispatchError> dispatch_kernel_or_error(BackendSelector&& selector, Op op,
+                                                                          Args&&... args)
+{
+  auto backends = normalize_backend_selector(std::forward<BackendSelector>(selector));
+  return dispatch_backend_list_or_error(backends, op, std::forward<Args>(args)...);
 }
 } // namespace detail
 
