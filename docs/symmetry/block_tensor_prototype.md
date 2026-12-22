@@ -48,8 +48,8 @@ operations:
   synchronous scheduler-batch execution across disjoint output blocks;
 - `PackedCompleteBlockStorage` and `ParallelPackedCompleteBlockStorage`, which
   canonically allocate every symmetry-legal block in one packed allocation;
-- `PackedDiagonalBlockStorage`, with one contiguous host buffer containing only
-  the generalized diagonal of each explicitly stored logical block;
+- `PackedDiagonalBlockStorage`, with a packed host or CUDA allocation containing
+  only the generalized diagonal of each explicitly stored logical block;
 - `AsyncSeparateSparseBlockStorage`, with one independently scheduled
   `Async<Tensor>` per stored block;
 - mutable and const `TensorView` access to stored blocks, using mdspan for
@@ -505,8 +505,9 @@ off-diagonal entries. This representation covers ordinary rectangular
 diagonal morphisms and higher-rank copy tensors without allocating structural
 zeros. It does not infer which logical blocks exist: the BlockTensor key set
 continues to carry that symmetry structure explicitly. `diagonal_values(key)`
-provides direct access to the compressed values. Each full block view models
-`DiagonalMdspecLike`: it remains an ordinary logical rank-N `MdspecLike`, while
+returns a span on the host and a deferred rank-one tensor view on CUDA.
+The CUDA view shares the block's completion tracking. Each logical rank-N
+block models `DiagonalMdspecLike`, and
 `diagonal_components(block.mdspec())` exposes the rank-one strided physical
 values to specialized dense kernels. Through the full mutable block view,
 assigning zero to an off-diagonal element is permitted, while assigning a

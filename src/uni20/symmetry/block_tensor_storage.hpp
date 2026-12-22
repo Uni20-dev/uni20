@@ -778,36 +778,48 @@ template <typename T, std::size_t KeyCoordinateCount, std::size_t DenseBlockOrde
 class PackedDiagonalBlockStorageData {
   public:
     using key_type = BlockKey<KeyCoordinateCount>;
-    using buffer_type = typename LeafStorage::template storage_t<T>;
+    using buffer_type = packed_storage_t<LeafStorage, T>;
     using extents_type = uni20::dextents<index_type, DenseBlockOrder>;
-    using mapping_type = typename GeneratedLayout::template mapping<extents_type>;
-    using accessor_type = diagonal_accessor<T, extents_type>;
-    using const_accessor_type = diagonal_accessor<T const, extents_type>;
-    using mutable_mdspan_type = uni20::mdspan<T, extents_type, GeneratedLayout, accessor_type>;
-    using const_mdspan_type = uni20::mdspan<T const, extents_type, GeneratedLayout, const_accessor_type>;
-    using component_extents_type = uni20::dextents<index_type, 1>;
-    using component_mapping_type = uni20::layout_stride::mapping<component_extents_type>;
-    using mutable_components_type = uni20::mdspan<T, component_extents_type, uni20::layout_stride>;
-    using const_components_type = uni20::mdspan<T const, component_extents_type, uni20::layout_stride>;
-    using mutable_block_type = MdspecTensorView<mutable_mdspan_type, const_mdspan_type, LeafStorage>;
-    using const_block_type = MdspecTensorView<const_mdspan_type, const_mdspan_type, LeafStorage>;
+    using components_type = PackedBlockViewTraits<T, 1, LeafStorage>;
+    using component_extents_type = typename components_type::extents_type;
 
-    static_assert(DiagonalMdspecLike<mutable_mdspan_type>);
-    static_assert(MutableDiagonalMdspecLike<mutable_mdspan_type>);
-    static_assert(DiagonalMdspecLike<const_mdspan_type>);
-    static_assert(!MutableDiagonalMdspecLike<const_mdspan_type>);
+  private:
+    template <class Components> static auto logical_block(extents_type const& extents, Components const& values)
+    {
+      if constexpr (ImmediatePackedLeafStorage<LeafStorage, T>)
+        return make_diagonal_mdspan(extents, values);
+      else
+        return make_diagonal_mdspec(extents, values);
+    }
 
-    static_assert(std::same_as<detail::tensor_accessor_factory_t<LeafStorage>, DefaultAccessorFactory>,
-                  "packed diagonal block storage currently requires default-accessor leaf storage");
-    static_assert(
-        requires(buffer_type& buffer, buffer_type const& const_buffer) {
-          { LeafStorage::make_handle(buffer) } -> std::same_as<T*>;
-          { LeafStorage::make_handle(const_buffer) } -> std::same_as<T const*>;
-        }, "packed diagonal block storage currently requires immediate contiguous host leaf storage");
+    template <class Components>
+    using spec_type = decltype(logical_block(std::declval<extents_type>(), std::declval<Components>()));
+
+  public:
+    using mutable_spec = spec_type<typename components_type::mutable_mdspec_type>;
+    using const_spec = spec_type<typename components_type::const_mdspec_type>;
+    using mutable_block_type = MdspecTensorView<mutable_spec, const_spec, LeafStorage>;
+    using const_block_type = MdspecTensorView<const_spec, const_spec, LeafStorage>;
+
+    static_assert(MutableDiagonalMdspecLike<mutable_spec>);
+    static_assert(DiagonalMdspecLike<const_spec> && !MutableDiagonalMdspecLike<const_spec>);
 
     explicit PackedDiagonalBlockStorageData(std::vector<BlockSpec<KeyCoordinateCount, DenseBlockOrder>> const& specs,
                                             StorageInitialization initialization = StorageInitialization::Zero)
         : PackedDiagonalBlockStorageData(make_layout(specs), initialization)
+    {}
+
+    template <class Context>
+      requires requires(Context& context, std::size_t size, std::span<std::size_t const> offsets,
+                        StorageInitialization initialization) {
+        {
+          LeafStorage::template make_packed_storage<T>(context, size, offsets, initialization)
+        } -> std::same_as<buffer_type>;
+      }
+    explicit PackedDiagonalBlockStorageData(std::vector<BlockSpec<KeyCoordinateCount, DenseBlockOrder>> const& specs,
+                                            Context& context,
+                                            StorageInitialization initialization = StorageInitialization::Zero)
+        : PackedDiagonalBlockStorageData(make_layout(specs), context, initialization)
     {}
 
     PackedDiagonalBlockStorageData(std::vector<BlockSpec<KeyCoordinateCount, DenseBlockOrder>> const& specs,
@@ -821,57 +833,67 @@ class PackedDiagonalBlockStorageData {
 
     auto block(std::size_t ordinal, std::array<std::size_t, DenseBlockOrder> const& extents) -> mutable_block_type
     {
-      auto const block_extents = make_extents<extents_type>(extents);
-      auto* mutable_data = LeafStorage::make_handle(buffer_);
-      auto const* const_data = LeafStorage::make_handle(std::as_const(buffer_));
-      if (offsets_[ordinal] != 0)
-      {
-        mutable_data += offsets_[ordinal];
-        const_data += offsets_[ordinal];
-      }
-      auto const component_extents =
-          component_extents_type{static_cast<index_type>(offsets_[ordinal + 1] - offsets_[ordinal])};
-      auto const component_mapping =
-          component_mapping_type{component_extents, std::array<index_type, 1>{index_type{1}}};
-      auto mutable_components = mutable_components_type{mutable_data, component_mapping};
-      auto read_components = const_components_type{const_data, component_mapping};
-      return mutable_block_type{make_diagonal_mdspan(block_extents, mutable_components),
-                                make_diagonal_mdspan(block_extents, read_components)};
+      auto const shape = make_extents<extents_type>(extents);
+      auto values = this->components(ordinal);
+      return {logical_block(shape, values.mdspec()), logical_block(shape, std::as_const(values).mdspec())};
     }
 
     auto block(std::size_t ordinal, std::array<std::size_t, DenseBlockOrder> const& extents) const -> const_block_type
     {
-      auto const block_extents = make_extents<extents_type>(extents);
-      auto const* data = LeafStorage::make_handle(buffer_);
-      if (offsets_[ordinal] != 0) data += offsets_[ordinal];
-      auto const component_extents =
-          component_extents_type{static_cast<index_type>(offsets_[ordinal + 1] - offsets_[ordinal])};
-      auto const component_mapping =
-          component_mapping_type{component_extents, std::array<index_type, 1>{index_type{1}}};
-      auto components = const_components_type{data, component_mapping};
-      auto span = make_diagonal_mdspan(block_extents, components);
-      return const_block_type{span, span};
+      auto const values = this->components(ordinal);
+      auto spec = logical_block(make_extents<extents_type>(extents), values.mdspec());
+      return {spec, spec};
     }
 
-    /// \brief Return the compressed writable values for one stored block.
-    auto diagonal_values(std::size_t ordinal) -> std::span<T>
+    /// \brief Rank-one view of the payload in the leaf storage domain.
+    auto components(std::size_t ordinal)
     {
-      auto* data = LeafStorage::make_handle(buffer_);
-      if (offsets_[ordinal] != 0) data += offsets_[ordinal];
-      return {data, offsets_[ordinal + 1] - offsets_[ordinal]};
+      auto const shape = this->component_extents(ordinal);
+      if constexpr (ImmediatePackedLeafStorage<LeafStorage, T>)
+        return components_type::mutable_block(buffer_, offsets_[ordinal], shape);
+      else
+        return components_type::mutable_block(buffer_, offsets_[ordinal], shape, ordinal);
     }
 
-    /// \brief Return the compressed read-only values for one stored block.
-    auto diagonal_values(std::size_t ordinal) const -> std::span<T const>
+    auto components(std::size_t ordinal) const
     {
-      auto const* data = LeafStorage::make_handle(buffer_);
-      if (offsets_[ordinal] != 0) data += offsets_[ordinal];
-      return {data, offsets_[ordinal + 1] - offsets_[ordinal]};
+      auto const shape = this->component_extents(ordinal);
+      if constexpr (ImmediatePackedLeafStorage<LeafStorage, T>)
+        return components_type::const_block(buffer_, offsets_[ordinal], shape);
+      else
+        return components_type::const_block(buffer_, offsets_[ordinal], shape, ordinal);
+    }
+
+    /// \brief Return a host span or a deferred device view of the compressed values.
+    auto diagonal_values(std::size_t ordinal)
+    {
+      auto values = this->components(ordinal);
+      if constexpr (ImmediatePackedLeafStorage<LeafStorage, T>)
+        return std::span<T>{values.mdspan().data_handle(), offsets_[ordinal + 1] - offsets_[ordinal]};
+      else
+        return values;
+    }
+
+    auto diagonal_values(std::size_t ordinal) const
+    {
+      auto const values = this->components(ordinal);
+      if constexpr (ImmediatePackedLeafStorage<LeafStorage, T>)
+        return std::span<T const>{values.mdspan().data_handle(), offsets_[ordinal + 1] - offsets_[ordinal]};
+      else
+        return values;
     }
 
     auto buffer() noexcept -> buffer_type& { return buffer_; }
     auto buffer() const noexcept -> buffer_type const& { return buffer_; }
     auto offsets() const noexcept -> std::span<std::size_t const> { return offsets_; }
+    auto block_ends() const noexcept -> std::span<std::size_t const> { return this->offsets().subspan(1); }
+    static constexpr bool has_padding() noexcept { return false; }
+
+    decltype(auto) allocation_context() const noexcept
+      requires requires(buffer_type const& buffer) { LeafStorage::allocation_context(buffer); }
+    {
+      return LeafStorage::allocation_context(buffer_);
+    }
 
     /// \brief Declare the precision of every element, discarding values held at another precision.
     void reset_precision(Precision p)
@@ -881,6 +903,11 @@ class PackedDiagonalBlockStorageData {
     }
 
   private:
+    auto component_extents(std::size_t ordinal) const -> component_extents_type
+    {
+      return component_extents_type{static_cast<index_type>(offsets_[ordinal + 1] - offsets_[ordinal])};
+    }
+
     struct Layout
     {
         std::vector<key_type> keys;
@@ -914,7 +941,13 @@ class PackedDiagonalBlockStorageData {
 
     explicit PackedDiagonalBlockStorageData(Layout layout, StorageInitialization initialization)
         : keys_(std::move(layout.keys)), offsets_(std::move(layout.offsets)),
-          buffer_(make_storage<LeafStorage, T>(offsets_.back(), initialization))
+          buffer_(make_packed_storage<LeafStorage, T>(offsets_.back(), offsets_, initialization))
+    {}
+
+    template <class Context>
+    PackedDiagonalBlockStorageData(Layout layout, Context& context, StorageInitialization initialization)
+        : keys_(std::move(layout.keys)), offsets_(std::move(layout.offsets)),
+          buffer_(LeafStorage::template make_packed_storage<T>(context, offsets_.back(), offsets_, initialization))
     {}
 
     std::vector<key_type> keys_;
@@ -1166,7 +1199,7 @@ template <class LeafStorage = HostStorage, std::size_t BlockAlignment = 1> struc
 /// \details Every explicitly stored logical block contains only the entries
 ///          whose dense indices are all equal. Logical block presence remains
 ///          controlled by the owning BlockTensor's stored-key set.
-/// \tparam LeafStorage Immediate contiguous host storage for compressed values.
+/// \tparam LeafStorage Host or CUDA storage for compressed values.
 template <class LeafStorage = HostStorage> struct PackedDiagonalBlockStorage
 {
     using leaf_storage_policy = LeafStorage;

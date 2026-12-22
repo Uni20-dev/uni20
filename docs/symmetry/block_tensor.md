@@ -333,11 +333,13 @@ In CUDA builds, include `<uni20/symmetry/block_tensor_transfer.hpp>` and use
 for a readable host value. Both operations create independent owners. The
 resources must outlive the device tensor, even if it has no stored blocks.
 
-Transfers accept packed sparse and complete block tensors with trivially
+Transfers accept packed sparse, complete and diagonal block tensors with trivially
 copyable elements. They preserve the ordered spaces, symmetry, stored keys
 and block execution policy. They copy each logical block through its own
 storage partition and use unpadded destination storage. Missing blocks stay
-absent. A transfer never forms a dense tensor across charge sectors.
+absent. For `PackedDiagonalBlockStorage` the transfer copies only the stored
+components, including for rectangular blocks. A transfer never forms a dense
+tensor across charge sectors.
 
 ## 6. The layout: per-block record
 
@@ -1009,7 +1011,7 @@ Materialization builds a bond `B` from the selected multiplicities.
 `eigenvectors` is an isometry `W : B → X` with the original codomain
 legs followed by the bond. `eigenvalues` is a real packed diagonal
 `Λ : B → B` with the original signs. A full selection gives
-`A = W Λ W†`. The packed diagonal storage currently requires host memory.
+`A = W Λ W†`. This eigendecomposition materializes its diagonal on the host.
 
 ## 10. Decisions made
 

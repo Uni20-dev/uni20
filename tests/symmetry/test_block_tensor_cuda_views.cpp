@@ -44,6 +44,46 @@ class BlockTensorCudaViews : public ::testing::Test {
     }
 };
 
+TEST_F(BlockTensorCudaViews, PackedDiagonalTransfersOnlyStoredComponents)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  auto zero = QNum::identity(sym);
+  auto one = make_qnum(sym, {{"N", 1}});
+  auto two = make_qnum(sym, {{"N", 2}});
+  BlockSpace rows(sym, {{zero, 5}, {one, 2}, {two, 1}}, "rows");
+  BlockSpace cols(sym, {{zero, 3}, {one, 2}, {two, 7}}, "cols");
+  using Diagonal = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  BlockKey<2> first{{0, 0}}, absent{{1, 1}}, last{{2, 2}};
+  Diagonal host(sym, Codomain{rows}, Domain{cols}, {last, first});
+  host.diagonal_values(first)[1] = {2, -3};
+  host.diagonal_values(last)[0] = {-4, 5};
+
+  auto device = to_device(host, resources);
+  static_assert(DiagonalBlockTensorView<decltype(device)> && !ImmediateBlockTensorView<decltype(device)>);
+  auto block = device.block(first);
+  static_assert(MutableDiagonalMdspecLike<decltype(block.mdspec())>);
+  static_assert(CudaAccessibleMdspec<decltype(block.mdspec())> && !HostAccessibleMdspec<decltype(block.mdspec())>);
+  static_assert(!MutableMdspecLike<decltype(std::as_const(block).mdspec())>);
+  EXPECT_EQ(&device.allocation_context(), &resources);
+  EXPECT_EQ(device.storage().buffer().size(), 4u);
+  EXPECT_EQ(device.diagonal_values(first).extent(0), 3);
+  EXPECT_EQ(device.diagonal_values(last).extent(0), 1);
+  EXPECT_FALSE(device.find_block(absent));
+  auto copy = to_host(device);
+  static_assert(std::same_as<decltype(copy), Diagonal>);
+  EXPECT_EQ(copy.codomain(), host.codomain());
+  EXPECT_EQ(copy.domain(), host.domain());
+  EXPECT_TRUE(std::ranges::equal(copy.stored_keys(), host.stored_keys()));
+  for (auto key : host.stored_keys())
+    EXPECT_TRUE(std::ranges::equal(copy.diagonal_values(key), host.diagonal_values(key)));
+
+  Diagonal empty(sym, Codomain{rows}, Domain{cols}, {});
+  auto no_blocks = to_device(empty, resources);
+  EXPECT_EQ(no_blocks.storage().buffer().size(), 0u);
+  EXPECT_TRUE(to_host(no_blocks).stored_keys().empty());
+}
+
 TEST_F(BlockTensorCudaViews, PackedTransferPreservesOccurrencesAndBitsAcrossPadding)
 {
   uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});

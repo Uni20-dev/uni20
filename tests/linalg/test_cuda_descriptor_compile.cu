@@ -1,5 +1,6 @@
 #include <uni20/core/compiler_attributes.hpp>
 #include <uni20/mdspan/conjugate_accessor.hpp>
+#include <uni20/mdspan/diagonal_accessor.hpp>
 #include <uni20/mdspan/diagonal_view.hpp>
 #include <uni20/mdspan/generated_accessor.hpp>
 #include <uni20/mdspan/generated_layout.hpp>
@@ -87,6 +88,16 @@ using generated_accessor = uni20::generated_accessor<double, extents_type, Devic
 using const_cuda_accessor = uni20::const_accessor_adaptor<cuda_output_accessor>;
 using complex_input_accessor = uni20::cuda::CudaPointerAccessor<uni20::cdouble const>;
 using conjugated_input_accessor = uni20::conjugated_accessor<complex_input_accessor>;
+
+using diagonal_accessor = uni20::diagonal_accessor<uni20::cdouble, extents_type, std::ptrdiff_t, uni20::layout_stride,
+                                                   uni20::cuda::CudaPointerAccessor>;
+[[maybe_unused]] __global__ void diagonal_accessor_probe(diagonal_accessor accessor, uni20::cdouble* data,
+                                                         std::size_t offset)
+{
+  auto input = uni20::const_accessor(accessor);
+  auto value = input.access({data, 0}, offset);
+  accessor.access({data, 0}, offset) = value;
+}
 
 // NVCC 12.9 cannot lower a completely empty composed accessor as a bare
 // kernel parameter. Real kernels carry accessors inside non-empty operand

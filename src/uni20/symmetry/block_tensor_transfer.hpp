@@ -7,6 +7,7 @@
 
 #include <uni20/config.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
+#include <uni20/symmetry/block_tensor_concepts.hpp>
 #include <uni20/tensor/copy.hpp>
 
 #if UNI20_BACKEND_CUDA
@@ -35,8 +36,16 @@ auto transfer_packed_blocks(Source const& source, Context&... context) -> Result
   // each CUDA partition retains its own dependency tracking and padding stays local.
   for (std::size_t i = 0; i < source.stored_block_count(); ++i)
   {
-    auto target = result.block_by_ordinal(i);
-    uni20::copy(target, source.block_by_ordinal(i));
+    if constexpr (DiagonalBlockTensorView<Source>)
+    {
+      auto target = result.storage().components(i);
+      uni20::copy(target, source.storage().components(i));
+    }
+    else
+    {
+      auto target = result.block_by_ordinal(i);
+      uni20::copy(target, source.block_by_ordinal(i));
+    }
   }
   return result;
 }
@@ -63,6 +72,26 @@ template <class T, class C, class D, template <class, std::size_t> class Policy,
 [[nodiscard]] auto to_host(BlockTensor<T, C, D, Policy<CudaStorage, Alignment>, Category> const& input)
 {
   return detail::transfer_packed_blocks<BlockTensor<T, C, D, Policy<HostStorage, 1>, Category>>(input);
+}
+
+/// \brief Transfer only the stored components of each diagonal block to CUDA.
+template <class T, class C, class D, class Category>
+  requires std::is_trivially_copyable_v<T> &&
+           BosonicAbelianBlockTensor<BlockTensor<T, C, D, PackedDiagonalBlockStorage<>, Category>>
+[[nodiscard]] auto to_device(BlockTensor<T, C, D, PackedDiagonalBlockStorage<>, Category> const& input,
+                             cuda::DeviceResources& resources)
+{
+  return detail::transfer_packed_blocks<BlockTensor<T, C, D, PackedDiagonalBlockStorage<CudaStorage>, Category>>(
+      input, resources);
+}
+
+/// \brief Transfer the stored CUDA components into an owning host diagonal.
+template <class T, class C, class D, class Category>
+  requires std::is_trivially_copyable_v<T> &&
+           BosonicAbelianBlockTensor<BlockTensor<T, C, D, PackedDiagonalBlockStorage<CudaStorage>, Category>>
+[[nodiscard]] auto to_host(BlockTensor<T, C, D, PackedDiagonalBlockStorage<CudaStorage>, Category> const& input)
+{
+  return detail::transfer_packed_blocks<BlockTensor<T, C, D, PackedDiagonalBlockStorage<>, Category>>(input);
 }
 } // namespace uni20
 #endif
