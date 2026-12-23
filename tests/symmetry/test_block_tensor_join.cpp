@@ -1,3 +1,4 @@
+#include <uni20/async/debug_scheduler.hpp>
 #include <uni20/symmetry/block_tensor_join.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_svd.hpp>
@@ -12,6 +13,7 @@
 #include <concepts>
 #include <cstdint>
 #include <stdexcept>
+#include <vector>
 
 namespace
 {
@@ -93,6 +95,33 @@ TEST(BlockTensorJoin, InputAndOutputCopiesAgreeWithTheStoredMap)
   }
 }
 
+TEST(BlockTensorJoin, ParallelCopiesSubmitOneWorkItemPerTargetBlock)
+{
+  struct Scheduler : async::DebugScheduler
+  {
+      std::vector<std::size_t> sizes;
+      void execute_batch_impl(async::LightweightTaskBatch const& batch) override
+      {
+        sizes.push_back(batch.size());
+        for (std::size_t i = 0; i < batch.size(); ++i)
+          batch(i);
+      }
+  } scheduler;
+  async::ScopedScheduler scoped(&scheduler);
+  Bonds s;
+  auto const u = join_legs(s.a, s.b);
+  Three<Complete> t(s.sym, Codomain{s.v}, Domain{s.a, s.b});
+  t.block(BlockKey<3>{{1, 0, 1}})[1, 1, 0] = 3;
+  t.block(BlockKey<3>{{1, 1, 0}})[0, 0, 2] = -5;
+
+  // Four sources, but both charge-one fragments belong to one work item.
+  auto const joined = contract<ParallelPackedSparseBlockStorage<>>(t, adjoint(u));
+  EXPECT_EQ(scheduler.sizes, (std::vector<std::size_t>{3}));
+  auto const split = contract<ParallelSeparateSparseBlockStorage<>>(joined, u);
+  EXPECT_EQ(scheduler.sizes, (std::vector<std::size_t>{3, 4}));
+  expect_same_bits(split, t);
+}
+
 TEST(BlockTensorJoin, SignedZeroAndNanPayloadsSurviveBothDirections)
 {
   Bonds s;
@@ -127,6 +156,9 @@ TEST(BlockTensorJoin, HolesBecomeStoredZerosOnSplitting)
   EXPECT_EQ(all.stored_block_count(), 3u);
   EXPECT_EQ((all.block(BlockKey<2>{{0, 0}})[0, 0]), 0.0);
   EXPECT_EQ((all.block(BlockKey<2>{{2, 2}})[0, 1]), 0.0);
+  auto const split = contract<Complete>(joined, u);
+  EXPECT_EQ(split.stored_block_count(), 4u);
+  EXPECT_EQ((split.block(BlockKey<3>{{0, 0, 0}})[0, 0, 0]), 0.0);
   EXPECT_FALSE(t.contains(missing));
 }
 
@@ -254,7 +286,12 @@ TEST(BlockTensorJoin, LocalPairWithoutDenseAxesKeepsRuntimePrecision)
   auto const back = contract(joined, u);
   EXPECT_EQ(precision_of(back), p);
   EXPECT_EQ(back.stored_block_count(), 4u);
-  EXPECT_EQ(mpreal(back.block(key)[]), (mpreal{9, p}));
+  for (auto k : back.stored_keys())
+  {
+    auto const value = mpreal(back.block(k)[]);
+    EXPECT_EQ(value.precision(), p);
+    EXPECT_EQ(value, (mpreal{k == key ? 9 : 0, p}));
+  }
 }
 #endif
 } // namespace

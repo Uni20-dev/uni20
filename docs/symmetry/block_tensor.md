@@ -599,7 +599,10 @@ and copies values without arithmetic, preserving the tensor's scalar type,
 precision, signed zeros and NaN payloads. By default it packs sparse blocks
 in the tensor's leaf storage. Use `contract<OutputStorage>` or
 `contract_adjacent<N, OutputStorage>` to choose another local block policy
-with the same leaf storage. CUDA uses strided copies on the same device.
+with the same leaf storage. Parallel output policies submit a synchronous
+scheduler batch with one work item per target block that receives data.
+All fragments going to that block are copied by the same work item.
+CUDA uses strided copies on the same device.
 Async storage and compressed diagonal blocks are unsupported.
 
 Joining leaves zeros at every position whose source block is missing,

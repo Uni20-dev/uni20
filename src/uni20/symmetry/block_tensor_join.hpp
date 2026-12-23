@@ -230,7 +230,6 @@ auto apply_leg_join(Tensor const& tensor, LegJoin<A, B, Inverse> const& map)
   constexpr bool joining = Outputs != Inverse;
   constexpr std::size_t count = joining ? 2 : 1;
   constexpr std::size_t pair_keys = Plan::shape::key_coordinate_count;
-  constexpr std::size_t pair_rank = Plan::shape::dense_block_order;
   constexpr std::size_t free_keys = Tensor::key_coordinate_count() - (joining ? pair_keys : (pair_keys != 0));
 
   auto const& pair = map.legs().spaces();
@@ -291,43 +290,63 @@ auto apply_leg_join(Tensor const& tensor, LegJoin<A, B, Inverse> const& map)
         add(replace_join_key<Outputs, 1>(key, piece.pair), piece.offset);
     }
   }
-  // Zero construction covers absent pairs inside a joined block, as well as
-  // wholly absent blocks requested by complete storage.
-  auto allocate = [&](auto... stored) {
-    if constexpr (has_runtime_precision_v<Value>)
-      return Result(tensor.symmetry(), std::move(codomain), std::move(domain), std::move(stored)...,
-                    precision_of(tensor));
-    else if constexpr (requires { tensor.allocation_context(); })
-      return Result(tensor.symmetry(), std::move(codomain), std::move(domain), std::move(stored)...,
-                    tensor.allocation_context());
+  // One batch item owns each target block, including all its joined fragments.
+  std::ranges::sort(copies, {}, &Copy::target);
+  std::vector<std::size_t> offsets{0};
+  for (std::size_t i = 1; i < copies.size(); ++i)
+    if (copies[i - 1].target != copies[i].target) offsets.push_back(i);
+  if (!copies.empty()) offsets.push_back(copies.size());
+  auto const groups = offsets.size() - 1;
+
+  // Each sparse split block is written in full. Joins can have missing
+  // fragments and complete storage can include whole blocks with no source.
+  auto allocate = [&]<class... Args>(Args&&... args) {
+    if constexpr (!joining && SparseBlockStorage<Storage>)
+      return Result(uninitialized, tensor.symmetry(), std::move(codomain), std::move(domain),
+                    std::forward<Args>(args)...);
     else
-      return Result(tensor.symmetry(), std::move(codomain), std::move(domain), std::move(stored)...);
+      return Result(tensor.symmetry(), std::move(codomain), std::move(domain), std::forward<Args>(args)...);
+  };
+  auto make_result = [&](auto... stored) {
+    if constexpr (has_runtime_precision_v<Value>)
+      return allocate(std::move(stored)..., precision_of(tensor));
+    else if constexpr (requires { tensor.allocation_context(); })
+      return allocate(std::move(stored)..., tensor.allocation_context());
+    else
+      return allocate(std::move(stored)...);
   };
   auto result = [&] {
     if constexpr (CompleteBlockStorage<Storage>)
-      return allocate();
+      return make_result();
     else
     {
       std::vector<Key> keys;
-      keys.reserve(copies.size());
-      for (auto const& copy : copies)
-        keys.push_back(copy.target);
-      std::ranges::sort(keys);
-      keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
-      return allocate(std::move(keys));
+      keys.reserve(groups);
+      for (std::size_t i = 0; i < groups; ++i)
+        keys.push_back(copies[offsets[i]].target);
+      return make_result(std::move(keys));
     }
   }();
-  for (auto const& copy : copies)
-  {
-    auto const source = tensor.block_by_ordinal(copy.source);
-    auto target = result.block(copy.target);
-    if constexpr (pair_keys == 0)
-      uni20::copy(target, source);
-    else if constexpr (joining)
-      uni20::copy(join_piece_view<Outputs, pair_rank>(target, source.extents(), copy.offset), source);
-    else
-      uni20::copy(target, join_piece_view<Outputs, pair_rank>(source, target.extents(), copy.offset));
-  }
+
+  execute_block_batch(typename Storage::block_execution_policy{}, groups, [&](std::size_t group) {
+    auto const first = offsets[group];
+    auto target = result.block(copies[first].target);
+    for (auto i = first; i < offsets[group + 1]; ++i)
+    {
+      auto const& copy = copies[i];
+      auto const source = tensor.block_by_ordinal(copy.source);
+      if constexpr (pair_keys == 0)
+        uni20::copy(target, source);
+      else
+      {
+        constexpr std::size_t pair_rank = Plan::shape::dense_block_order;
+        if constexpr (joining)
+          uni20::copy(join_piece_view<Outputs, pair_rank>(target, source.extents(), copy.offset), source);
+        else
+          uni20::copy(target, join_piece_view<Outputs, pair_rank>(source, target.extents(), copy.offset));
+      }
+    }
+  });
   return result;
 }
 } // namespace detail
