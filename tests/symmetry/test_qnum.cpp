@@ -1,3 +1,4 @@
+#include <uni20/common/ordered_code_hash.hpp>
 #include <uni20/symmetry/qnum.hpp>
 #include <uni20/symmetry/qnum_presentation.hpp>
 
@@ -10,12 +11,14 @@
 #include <concepts>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <ranges>
 #include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -99,6 +102,21 @@ TEST(QNumTest, U1EncodingUsesCanonicalDisplayOrder)
   EXPECT_EQ(minus_half.raw_code(), 2);
   EXPECT_EQ(plus_one.raw_code(), 3);
   EXPECT_EQ(minus_one.raw_code(), 4);
+}
+
+TEST(QNumTest, HashUsesTheCodeWhileEqualityIncludesTheSymmetry)
+{
+  Symmetry const particles{"N:U(1)"}, spin{"Sz:U(1)"};
+  QNum const a{particles, 7}, same{particles, 7}, other{spin, 7};
+  auto const hash = std::hash<QNum>{};
+  EXPECT_EQ(a, same);
+  EXPECT_EQ(hash(a), hash(same));
+  EXPECT_NE(a, other);
+  EXPECT_EQ(hash(a), hash(other));
+  EXPECT_EQ(hash(a), OrderedCodeHash{}(std::array{a.raw_code()}));
+  EXPECT_EQ((std::unordered_set<QNum>{a, same, other}).size(), 2u);
+  EXPECT_NE(QNum{}, QNum::identity(particles));
+  EXPECT_EQ(hash(QNum{}), hash(QNum::identity(particles)));
 }
 
 TEST(QNumTest, ReservesHighBitForOutOfLineRepresentation)

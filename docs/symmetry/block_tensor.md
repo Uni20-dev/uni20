@@ -333,11 +333,13 @@ In CUDA builds, include `<uni20/symmetry/block_tensor_transfer.hpp>` and use
 for a readable host value. Both operations create independent owners. The
 resources must outlive the device tensor, even if it has no stored blocks.
 
-Transfers accept packed sparse and complete block tensors with trivially
+Transfers accept packed sparse, complete and diagonal block tensors with trivially
 copyable elements. They preserve the ordered spaces, symmetry, stored keys
 and block execution policy. They copy each logical block through its own
 storage partition and use unpadded destination storage. Missing blocks stay
-absent. A transfer never forms a dense tensor across charge sectors.
+absent. For `PackedDiagonalBlockStorage` the transfer copies only the stored
+components, including for rectangular blocks. A transfer never forms a dense
+tensor across charge sectors.
 
 ## 6. The layout: per-block record
 
@@ -468,6 +470,28 @@ The planar operations that compute a new tensor follow the same rule.
   It resolves one operation precision as a contraction does, and converts
   runtime scalars to it before they are summed. Compressed diagonal blocks are
   not accepted.
+
+CUDA contractions accept packed diagonal **matrices**, including rectangular
+ones, on either side of an affine block or another diagonal matrix. The
+number of paired dense axes determines how the kernel reads the components.
+
+| Paired dense axes | Operation on a diagonal matrix |
+|---|---|
+| 0 | A tensor product contributes only where the matrix's two output indices agree. Two diagonal matrices impose this condition independently. |
+| 1 | A component scales a row or column of the other operand. |
+| 2 | The sum visits only the stored components and the matching diagonal entries of the other operand. |
+
+These cases include `tensor_product(s, u)` and
+`contract_pairs<AxisPair{0, 1}, AxisPair{1, 0}>(s, s)` for the CUDA SVD
+factors. The latter sums the squared singular values across sectors. It
+pairs two operands, so the single-tensor trace restriction does not apply.
+
+The CUDA [contraction kernel](../linalg/tensor_contraction.md) accepts
+matching single or double precision real or complex values, and a real
+diagonal with a complex operand of the same precision. Other scalar
+combinations and compressed blocks with dense rank other than two are
+excluded by the contraction constraints. For other ranks, explicitly
+`copy` the diagonal into full blocks on the same device before contracting.
 
 For the bosonic Abelian symmetries every coefficient of these operations is
 one. The boundaries, the index sums and the pictures are in
@@ -754,15 +778,27 @@ The shared bond requires reduced vectors. Use the staged `block_svd`
 interface below for unpaired full bases or to name the bond at
 materialization.
 
-All three factors stay on the source device. The device storage of the
-diagonal map is an implementation detail and will change. Use `auto` for
-the result. On the host (real or complex) and for real CUDA maps,
-`contract(u, contract(s, vh))` reconstructs the map. For complex CUDA
-contractions first convert the diagonal to the complex scalar type on
-the device. For each retained block, use `linalg::set_matrix` to make a
-complex identity and `linalg::scale_columns` with the real block's
-`diagonal_view<0, 1>`. The [map reconstruction test](../../tests/symmetry/test_block_svd_maps.cpp)
-shows the complete conversion. Both map calls are synchronous. The
+All three factors stay on the source device. For both real and complex
+maps, `contract(u, contract(s, vh))` and `contract(contract(u, s), vh)`
+reconstruct the retained contribution on the host or on CUDA. Use `auto`
+for the result because the storage policy of `s` is an implementation detail.
+
+On CUDA each retained sector of dimension `D` stores `D` real values copied
+from its device spectrum. Contracting this diagonal map with one leg of a
+dense block scales the corresponding rows or columns in a single kernel.
+The kernel accepts real factors for complex blocks of the same precision.
+It needs neither a square temporary nor a host transfer. See the
+[map reconstruction test](../../tests/symmetry/test_block_svd_maps.cpp).
+
+On either device, `norm(s)`, `inner_product(s, s)`, `scale(s, factor)` and
+`axpy(s, factor, s)` use the stored components. An adjoint, transpose,
+permutation or repartition keeps the same component storage. The adjoint
+conjugates complex components. As on the host, `contract(s, s)` produces
+a packed sparse tensor with full numerical blocks. A caller that needs
+strided blocks for a planar trace can explicitly `copy` the diagonal into
+a full block tensor with matching spaces and keys.
+
+Both map calls are synchronous. The
 [asynchronous SVD calls](../tensor/operations.md) take dense matrices.
 
 ### Selecting leading sector triplets
@@ -1068,7 +1104,7 @@ Materialization builds a bond `B` from the selected multiplicities.
 `eigenvectors` is an isometry `W : B → X` with the original codomain
 legs followed by the bond. `eigenvalues` is a real packed diagonal
 `Λ : B → B` with the original signs. A full selection gives
-`A = W Λ W†`. The packed diagonal storage currently requires host memory.
+`A = W Λ W†`. This eigendecomposition materializes its diagonal on the host.
 
 ## 10. Decisions made
 

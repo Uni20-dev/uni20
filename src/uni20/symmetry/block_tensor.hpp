@@ -558,8 +558,8 @@ class BlockTensor {
     }
 
     /// \brief Return the compressed writable diagonal values for one stored key.
-    /// \details This member is available only when the storage policy exposes
-    ///          generalized diagonal blocks.
+    /// \details Packed diagonal storage returns a span on the host and a deferred
+    ///          rank-one tensor view on CUDA. Both borrow the stored block.
     /// \throws std::out_of_range If the key is not stored.
     decltype(auto) diagonal_values(key_type const& key)
       requires requires(storage_type& storage) { storage.diagonal_values(std::size_t{}); }
@@ -570,8 +570,8 @@ class BlockTensor {
     }
 
     /// \brief Return the compressed read-only diagonal values for one stored key.
-    /// \details This member is available only when the storage policy exposes
-    ///          generalized diagonal blocks.
+    /// \details Packed diagonal storage returns a span on the host and a deferred
+    ///          rank-one tensor view on CUDA. Both borrow the stored block.
     /// \throws std::out_of_range If the key is not stored.
     decltype(auto) diagonal_values(key_type const& key) const
       requires requires(storage_type const& storage) { storage.diagonal_values(std::size_t{}); }

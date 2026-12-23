@@ -14,6 +14,8 @@
 #include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/mdspan/concepts.hpp>
+#include <uni20/mdspan/diagonal_accessor.hpp>
+#include <uni20/mdspan/mdspec.hpp>
 #include <uni20/storage/cuda_accessor.hpp>
 
 #include <bit>
@@ -152,6 +154,33 @@ struct CudaAccessorFactory
 
 namespace uni20
 {
+
+/// \brief Recover the rank-one CUDA descriptor governing all accesses to a packed diagonal.
+/// \details Acquire this descriptor on the operation stream. The logical mapping
+///          describes the full block and cannot bound the underlying allocation.
+template <class T, class E, class Components>
+[[nodiscard]] auto diagonal_components(
+    mdspec<T, E, GeneratedLayout, diagonal_accessor<T, E, std::ptrdiff_t, layout_stride, cuda::CudaPointerAccessor>,
+           Components> const& diagonal)
+{
+  return diagonal.data_descriptor();
+}
+
+/// \brief Present contiguous CUDA components as a logical generalized diagonal.
+template <class Extents, class T, class E>
+  requires(E::rank() == 1)
+[[nodiscard]] auto
+make_diagonal_mdspec(Extents logical_extents,
+                     mdspec<T, E, layout_left, cuda::CudaPointerAccessor<T>, cuda::CudaBufferView<T>> const& components)
+{
+  auto const count = components.extent(0);
+  if (!std::cmp_equal(count, detail::diagonal_component_extent(logical_extents)))
+    throw std::invalid_argument("diagonal component extent does not match the logical tensor extents");
+  auto extents = detail::diagonal_logical_extents(logical_extents, count == 0);
+  using A = diagonal_accessor<T, decltype(extents), std::ptrdiff_t, layout_stride, cuda::CudaPointerAccessor>;
+  using S = mdspec<T, decltype(extents), GeneratedLayout, A, std::remove_cvref_t<decltype(components)>>;
+  return S{components, typename S::mapping_type{extents}, A{extents}};
+}
 
 /// \brief Tensor storage policy for device-resident CUDA values.
 /// \details Ordinary allocation uses the installed CUDA runtime's default

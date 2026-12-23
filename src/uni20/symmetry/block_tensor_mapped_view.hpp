@@ -148,7 +148,10 @@ template <auto Permutation, class Span> auto permute_block_spec(Span span)
       using Shape = uni20::extents<typename Span::index_type, Span::static_extent(Permutation[I])...>;
       return Shape{span.extent(Permutation[I])...};
     }(std::make_index_sequence<Span::rank()>{});
-    return make_diagonal_mdspan(extents, diagonal_components(span));
+    if constexpr (MdspanLike<Span>)
+      return make_diagonal_mdspan(extents, diagonal_components(span));
+    else
+      return make_diagonal_mdspec(extents, diagonal_components(span));
   }
 }
 

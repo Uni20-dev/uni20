@@ -1,11 +1,12 @@
 #include "block_tensor_test_indices.hpp"
 #include <gtest/gtest.h>
-#include <uni20/linalg/ops/scale_columns.hpp>
+#include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
+#include <uni20/symmetry/block_tensor_linear.hpp>
+#include <uni20/symmetry/block_tensor_pairs.hpp>
 #include <uni20/symmetry/block_tensor_svd.hpp>
 #include <uni20/symmetry/block_tensor_transfer.hpp>
 #include <uni20/symmetry/u1.hpp>
-#include <uni20/tensor/diagonal.hpp>
 
 namespace
 {
@@ -61,48 +62,33 @@ template <class A, class Reference> void check_factors(A const& a, Reference con
       EXPECT_EQ(&vh.allocation_context(), &a.allocation_context());
     }
 #endif
-    auto reconstructed = [&] {
+    static_assert(DiagonalBlockTensorView<decltype(s)>);
+    EXPECT_EQ(s.storage().buffer().size(), truncated ? 3u : 9u);
+    auto check = [&](auto&& reconstructed) {
+      auto host = [&] {
 #if UNI20_BACKEND_CUSOLVER
-      if constexpr (!ImmediateBlockTensorView<A> && Complex<block_tensor_value_t<A>>)
+        if constexpr (!ImmediateBlockTensorView<A>)
+          return to_host(reconstructed);
+        else
+#endif
+          return std::move(reconstructed);
+      }();
+      for (auto key : reference.stored_keys())
       {
-        using Scalar = block_tensor_value_t<A>;
-        using Matrix =
-            BlockTensor<Scalar, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<CudaStorage>>;
-        auto keys = s.stored_keys();
-        Matrix promoted(s.symmetry(), s.codomain(), s.domain(), {keys.begin(), keys.end()}, s.allocation_context());
-        for (auto key : keys)
+        if (truncated && (key == Key{{1, 1, 1, 1}}))
         {
-          auto block = promoted.block(key);
-          linalg::set_matrix(block, Scalar{1}, Scalar{});
-          auto real_block = s.block(key);
-          linalg::scale_columns(block, diagonal_view<0, 1>(real_block));
+          EXPECT_FALSE(host.find_block(key));
+          continue;
         }
-        return contract(u, contract(promoted, vh));
+        auto actual = host.block(key);
+        auto expected = reference.block(key);
+        test::for_each_block_index(actual,
+                                   [&](auto... i) { EXPECT_LT(math::abs(actual[i...] - expected[i...]), 1e-11); });
       }
-      else
-#endif
-        return contract(u, contract(s, vh));
-    }();
-    auto host = [&] {
-#if UNI20_BACKEND_CUSOLVER
-      if constexpr (!ImmediateBlockTensorView<A>)
-        return to_host(reconstructed);
-      else
-#endif
-        return std::move(reconstructed);
-    }();
-    for (auto key : reference.stored_keys())
-    {
-      if (truncated && (key == Key{{1, 1, 1, 1}}))
-      {
-        EXPECT_FALSE(host.find_block(key));
-        continue;
-      }
-      auto actual = host.block(key);
-      auto expected = reference.block(key);
-      test::for_each_block_index(actual,
-                                 [&](auto... i) { EXPECT_LT(math::abs(actual[i...] - expected[i...]), 1e-11); });
-    }
+    };
+    check(contract(u, contract(s, vh)));
+    check(contract(contract(u, s), vh));
+    check(contract(u, contract(adjoint(s), vh)));
   };
   auto [u, s, vh] = linalg::svd(a);
   verify(u, s, vh, false);
@@ -111,6 +97,15 @@ template <class A, class Reference> void check_factors(A const& a, Reference con
   EXPECT_EQ(info.retained_rank, 3u);
   EXPECT_NEAR(info.discarded_weight, 4. / 120., 1e-13);
   verify(left, values, right, true);
+  auto const retained_norm = norm_host(values);
+  EXPECT_NEAR(retained_norm, math::sqrt(116.), 1e-11);
+  scale(values, 1. / retained_norm);
+  EXPECT_NEAR(inner_product_host(values, values), 1., 1e-12);
+  auto [empty_u, empty_s, empty_vh, empty_info] = linalg::truncated_svd(a, {.maximum_retained_extent = 0});
+  EXPECT_EQ(empty_info.retained_rank, 0U);
+  EXPECT_TRUE(empty_s.stored_keys().empty());
+  EXPECT_EQ(empty_s.storage().buffer().size(), 0u);
+  EXPECT_TRUE(contract(empty_u, contract(empty_s, empty_vh)).stored_keys().empty());
 }
 
 auto clustered_map()
@@ -167,7 +162,7 @@ template <class Map> void check_selected(Map const& a, BlockSvdDriver driver)
     ASSERT_EQ(s.domain(), ref.singular_values.domain());
     auto reference =
         contract(ref.left_singular_vectors, contract(ref.singular_values, ref.right_singular_vectors_adjoint));
-    auto actual = contract(read_factor(u), contract(read_factor(s), read_factor(vh)));
+    auto actual = read_factor(contract(u, contract(s, vh)));
     for (auto key : reference.stored_keys())
     {
       auto got = actual.block(key), expected = reference.block(key);
@@ -334,12 +329,42 @@ TEST(BlockSvdMaps, RealAndComplexReconstructAcrossBothBoundaries)
   check_factors(b, b);
   EXPECT_THROW((void)linalg::svd(a, {.left = linalg::SvdVectorExtent::Full}), std::invalid_argument);
   EXPECT_THROW((void)linalg::truncated_svd(b, {}, {.right = linalg::SvdVectorExtent::Full}), std::invalid_argument);
-  auto [u, s, vh, info] = linalg::truncated_svd(b, {.maximum_retained_extent = 0});
-  EXPECT_EQ(info.retained_rank, 0U);
-  EXPECT_TRUE(s.stored_keys().empty());
 }
 
 #if UNI20_BACKEND_CUSOLVER
+TEST(BlockSvdMaps, CudaDiagonalSupportsTensorProductAndFullPairing)
+{
+  int count = 0;
+  if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto& resources = runtime.device_resources(0);
+  symmetry::Symmetry sym{"N:U(1)"};
+  BlockSpace x(sym, {{symmetry::QNum::identity(sym), 2}}, "x");
+  using Map = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map input(sym, Codomain{x}, Domain{x});
+  auto block = input.block(BlockKey<2>{});
+  block[0, 0] = 3.;
+  block[1, 1] = {0., 2.};
+  auto [u, s, vh] = linalg::svd(to_device(input, resources));
+
+  // Use the same singular vectors on both devices so their arbitrary phases agree.
+  auto host_s = to_host(s);
+  auto product = tensor_product(s, u);
+  EXPECT_EQ(&product.allocation_context(), &resources);
+  auto actual = to_host(product.block(Key{}));
+  auto reference = tensor_product(host_s, to_host(u));
+  auto expected = reference.block(Key{});
+  ASSERT_EQ(actual.extents(), expected.extents());
+  test::for_each_block_index(actual, [&](auto... i) { EXPECT_EQ((actual[i...]), (expected[i...])); });
+
+  auto trace = contract_pairs<AxisPair{0, 1}, AxisPair{1, 0}>(s, s);
+  EXPECT_EQ(&trace.allocation_context(), &resources);
+  auto host_trace = contract_pairs<AxisPair{0, 1}, AxisPair{1, 0}>(host_s, host_s);
+  auto value = to_host(trace.block(BlockKey<0>{}));
+  EXPECT_EQ(value[], (host_trace.block(BlockKey<0>{})[]));
+  EXPECT_NEAR(value[], 13., 1e-12);
+}
+
 TEST(BlockSvdMaps, CudaReconstructsOnTheSourceDevice)
 {
   int count = 0;

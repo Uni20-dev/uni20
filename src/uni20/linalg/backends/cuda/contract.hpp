@@ -2,18 +2,32 @@
 #include <uni20/linalg/backends/cuda/affine_layout.hpp>
 #include <uni20/linalg/backends/cuda/contract_kernel.hpp>
 #include <uni20/linalg/backends/cuda/elementwise_arithmetic.hpp>
+#include <uni20/linalg/backends/cuda/elementwise_scale.hpp>
 #include <uni20/linalg/backends/cuda/reference_job.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
+
+#include <algorithm>
 
 namespace uni20::linalg
 {
 namespace detail::cuda_reference
 {
+template <class D, class S>
+concept DiagonalFactor = RankedMdspecLike<D, 2> && DiagonalMdspecLike<D> && CudaAccessibleMdspec<D> &&
+                         supports_elementwise_scale<S, typename D::value_type> && requires(D const& d) {
+                           requires is_supported_cuda_mdspan<decltype(diagonal_components(d))>;
+                           requires std::same_as<typename decltype(diagonal_components(d))::layout_type, layout_left>;
+                         };
+
 template <class C, class A, class B, class S, std::size_t L, std::size_t R, std::size_t K>
-concept ContractionOperands =
-    supports_elementwise_arithmetic<S> && AffineInput<C, S, L + R - 2 * K> && is_raw_mutable_cuda_mdspec<C> &&
-    MutableMdspecLike<C> && AffineInput<A, S, L> && AffineInput<B, S, R>;
+concept ContractionOperands = supports_elementwise_arithmetic<S> && AffineInput<C, S, L + R - 2 * K> &&
+                              is_raw_mutable_cuda_mdspec<C> && MutableMdspecLike<C> &&
+                              ((AffineInput<A, S, L> && AffineInput<B, S, R>) ||
+                               (K <= 2 && L == 2 && DiagonalFactor<A, S> && AffineInput<B, S, R>) ||
+                               (K <= 2 && R == 2 && DiagonalFactor<B, S> && AffineInput<A, S, L>) ||
+                               (K <= 2 && L == 2 && R == 2 && DiagonalFactor<A, S> && DiagonalFactor<B, S> &&
+                                (std::same_as<typename A::value_type, S> || std::same_as<typename B::value_type, S>)));
 
 template <class M> std::ptrdiff_t axis_stride(M const& m, std::size_t axis)
 {
@@ -32,21 +46,24 @@ template <class Plan> void append_axis(Plan& plan, std::uint64_t extent, typenam
   plan.element_count *= extent;
 }
 
-template <class S> struct ReferenceContraction : ReferenceJob
+template <class S, class F, class Plan> struct ReferenceContraction : ReferenceJob
 {
     cuda::CudaBufferView<S> out;
-    cuda::CudaBufferView<S const> lhs, rhs;
+    cuda::CudaBufferView<S const> lhs;
+    cuda::CudaBufferView<F const> rhs;
     S alpha, beta;
-    DeviceContraction plan{};
+    Plan plan{};
 
     void submit(cuda::Stream const& stream) const
     {
       cuda::ScopedDevice guard(stream.device());
       auto write = out.buffer().write_synchronized_with(stream);
-      std::optional<cuda::ReadAccess<S>> left, right;
-      auto read = [&](auto const& view, auto& access) -> S const* {
-        if (!plan.contracted.element_count) return nullptr;
-        if (&view.buffer() == &out.buffer()) return write.data() + view.element_offset();
+      std::optional<cuda::ReadAccess<S>> left;
+      std::optional<cuda::ReadAccess<F>> right;
+      auto read = [&]<class T>(cuda::CudaBufferView<T const> const& view, auto& access) -> T const* {
+        if (!plan.reads_inputs()) return nullptr;
+        if constexpr (std::same_as<T, S>)
+          if (&view.buffer() == &out.buffer()) return write.data() + view.element_offset();
         access.emplace(view.buffer().read_synchronized_with(stream));
         return access->data() + view.element_offset();
       };
@@ -60,12 +77,12 @@ template <class S> struct ReferenceContraction : ReferenceJob
       if (right) done.release(*right);
     }
 };
-template <class C, class S, class A, class B, std::size_t L, std::size_t R, std::size_t K>
-auto prepare_contraction(C& c, S alpha, A& a, B& b, S beta, ContractionAxes<L, R, K> const& axes)
+
+template <class Plan, class C, class S, class A, class B>
+auto contraction_job(C& c, S alpha, A const& a, B const& b, S beta)
 {
-  ReferenceContraction<S> job{{}, c.data_descriptor(), a.data_descriptor(), b.data_descriptor(), alpha, beta};
-  auto extents = contraction_output_extents(a, b, axes);
-  CHECK(c.extents() == extents, "CUDA contraction output shape mismatch");
+  ReferenceContraction<S, typename B::value_type, Plan> job{
+      {}, c.data_descriptor(), a.data_descriptor(), b.data_descriptor(), alpha, beta};
   if ((job.out && job.lhs && job.out.buffer().device() != job.lhs.buffer().device()) ||
       (job.out && job.rhs && job.out.buffer().device() != job.rhs.buffer().device()) ||
       (job.rhs && job.lhs && job.lhs.buffer().device() != job.rhs.buffer().device()))
@@ -81,12 +98,102 @@ auto prepare_contraction(C& c, S alpha, A& a, B& b, S beta, ContractionAxes<L, R
     return job;
   }
   uni20::detail::validate_cuda_descriptor_range(c);
+  job.plan.free.element_count = 1;
+  job.plan.free.base_offsets[0] = uni20::detail::mapping_origin(c.mapping());
+  job.resources = &job.out.buffer().resources();
+  return job;
+}
+
+template <bool Left, class C, class S, class M, class D, std::size_t K, class Surviving>
+auto prepare_diagonal_contraction(C& c, S alpha, M const& other, D const& diagonal, S beta,
+                                  std::array<std::size_t, K> const& contracted, Surviving const& surviving)
+{
+  // The first kernel input has the result scalar type. Left describes the
+  // logical position of the second (diagonal) input in the output axis order.
+  constexpr bool both = DiagonalMdspecLike<M>;
+  auto const& a = [&]() -> decltype(auto) {
+    if constexpr (both)
+      return diagonal_components(other);
+    else
+      return (other);
+  }();
+  auto b = diagonal_components(diagonal);
+  using Plan = std::conditional_t<K == 0, DeviceDiagonalOuterProduct,
+                                  std::conditional_t<K == 1, DeviceDiagonalContraction, DeviceContraction>>;
+  auto job = contraction_job<Plan>(c, alpha, a, b, beta);
+  if (!job.resources) return job;
+  auto& plan = job.plan;
+  auto size = b.extent(0);
+  if constexpr (both) size = std::min(size, a.extent(0));
+  if (alpha != S{} && size)
+  {
+    uni20::detail::validate_cuda_descriptor_range(a);
+    uni20::detail::validate_cuda_descriptor_range(b);
+    plan.free.base_offsets[1] = uni20::detail::mapping_origin(a.mapping());
+    plan.conj_lhs = is_conjugated_cuda_mdspan<std::remove_cvref_t<decltype(a)>>;
+    plan.conj_rhs = is_conjugated_cuda_mdspan<decltype(b)>;
+    if constexpr (K == 0)
+      plan.product = true;
+    else if constexpr (K == 1)
+    {
+      plan.diagonal_size = size;
+      plan.both_diagonal = both;
+      if constexpr (!both) plan.dense_stride = axis_stride(a, contracted[0]);
+    }
+    else
+    {
+      // Both paired coordinates must agree. Walk just the diagonal of
+      // the affine operand, or the two contiguous component vectors.
+      std::ptrdiff_t stride = 1;
+      if constexpr (!both) stride = axis_stride(a, contracted[0]) + axis_stride(a, contracted[1]);
+      plan.contracted.element_count = 1;
+      append_axis(plan.contracted, size, {stride, 1});
+    }
+  }
+
+  std::size_t i = 0;
+  auto append = [&](typename decltype(plan.free)::offsets_type strides) {
+    strides[0] = axis_stride(c, i);
+    append_axis(plan.free, c.extent(i), strides);
+    ++i;
+  };
+  auto append_diagonal = [&](std::size_t operand) {
+    if constexpr (K < 2)
+    {
+      typename decltype(plan.free)::offsets_type row{};
+      row[operand] = 1;
+      if constexpr (K == 0)
+      {
+        // The two output axes select an entry only when their difference is zero.
+        row[operand + 2] = 1;
+        typename decltype(plan.free)::offsets_type column{};
+        column[operand + 2] = -1;
+        append(row);
+        append(column);
+      }
+      else
+        append(row);
+    }
+  };
+  if constexpr (Left) append_diagonal(2);
+  if constexpr (both)
+    append_diagonal(1);
+  else
+    for (auto axis : surviving)
+      append({0, plan.reads_inputs() ? axis_stride(a, axis) : 0, 0});
+  if constexpr (!Left) append_diagonal(2);
+  return job;
+}
+
+template <class C, class S, class A, class B, std::size_t L, std::size_t R, std::size_t K>
+auto prepare_dense_contraction(C& c, S alpha, A& a, B& b, S beta, ContractionAxes<L, R, K> const& axes)
+{
+  auto job = contraction_job<DeviceContraction>(c, alpha, a, b, beta);
+  if (!job.resources) return job;
   auto& plan = job.plan;
   bool product = alpha != S{};
   for (auto ax : axes.lhs_contracted)
     if (!a.extent(ax)) product = false;
-  plan.free.element_count = 1;
-  plan.free.base_offsets[0] = uni20::detail::mapping_origin(c.mapping());
   if (product)
   {
     uni20::detail::validate_cuda_descriptor_range(a);
@@ -114,8 +221,20 @@ auto prepare_contraction(C& c, S alpha, A& a, B& b, S beta, ContractionAxes<L, R
     append_axis(plan.free, c.extent(i), {axis_stride(c, i), 0, product ? axis_stride(b, bi) : 0});
     ++i;
   }
-  job.resources = &job.out.buffer().resources();
   return job;
+}
+
+template <class C, class S, class A, class B, std::size_t L, std::size_t R, std::size_t K>
+auto prepare_contraction(C& c, S alpha, A& a, B& b, S beta, ContractionAxes<L, R, K> const& axes)
+{
+  auto extents = contraction_output_extents(a, b, axes);
+  CHECK(c.extents() == extents, "CUDA contraction output shape mismatch");
+  if constexpr (DiagonalFactor<A, S> && std::same_as<typename B::value_type, S>)
+    return prepare_diagonal_contraction<true>(c, alpha, b, a, beta, axes.rhs_contracted, axes.rhs_surviving);
+  else if constexpr (DiagonalFactor<B, S>)
+    return prepare_diagonal_contraction<false>(c, alpha, a, b, beta, axes.lhs_contracted, axes.lhs_surviving);
+  else
+    return prepare_dense_contraction(c, alpha, a, b, beta, axes);
 }
 inline constexpr ContractionAxes<2, 1, 1> gemv_axes{{1}, {0}, {0}, {}};
 } // namespace detail::cuda_reference
