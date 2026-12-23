@@ -55,9 +55,11 @@
 #include <uni20/symmetry/block_tensor_trace.hpp>
 #include <uni20/symmetry/block_tensor_transfer.hpp>
 #include <uni20/symmetry/u1.hpp>
+#include <uni20/symmetry/zn.hpp>
 #include <uni20/tensor/permute.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <concepts>
@@ -68,6 +70,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -78,6 +81,160 @@ using idx = std::size_t;
 
 /// \brief Name of the single U(1) factor of the symmetry.
 inline constexpr char const* charge_name = "N";
+
+/// \brief Which group the symmetry factor is.
+enum class group_kind
+{
+  u1,
+  zn
+};
+
+namespace detail
+{
+
+inline void require(bool ok, char const* what)
+{
+  if (!ok) throw std::invalid_argument(what);
+}
+
+/// The largest Z(N) order a charge_group accepts, so that sums of two labels fit in an int.
+inline constexpr std::uint64_t max_order = std::uint64_t{1} << 30;
+
+} // namespace detail
+
+/// \brief One U(1) or Z(N) factor with integer charges.
+/// \details U(1) labels are the integer charges themselves; Z(N) labels are the residues 0, ..., N-1.
+///          This class is the only place that knows which of the two groups is in use.
+class charge_group {
+  public:
+    /// \brief Describe the single factor of a symmetry.
+    /// \throws std::invalid_argument If the symmetry does not have exactly one factor, or the factor
+    ///         is not a U(1) or a Z(N) with N at most 2^30.
+    [[nodiscard]] static charge_group of(uni20::symmetry::Symmetry const& symmetry)
+    {
+      detail::require(symmetry.factor_count() == 1, "charge_group: the symmetry must have exactly one factor");
+      auto const& spec = symmetry.factors()[0];
+      std::string_view const type = spec.factor->type_name();
+      charge_group group;
+      group.symmetry_ = symmetry;
+      group.name_ = spec.name;
+      if (type == "U(1)")
+      {
+        group.kind_ = group_kind::u1;
+        group.order_ = 0;
+        return group;
+      }
+      constexpr std::string_view prefix = "Z(";
+      bool const cyclic = type.size() > prefix.size() + 1 && type.starts_with(prefix) && type.ends_with(')');
+      detail::require(cyclic, "charge_group: the factor must be a U(1) or a Z(N)");
+      std::string_view const digits = type.substr(prefix.size(), type.size() - prefix.size() - 1);
+      std::uint64_t order = 0;
+      auto const parsed = std::from_chars(digits.data(), digits.data() + digits.size(), order);
+      detail::require(parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size(),
+                      "charge_group: unreadable Z(N) order");
+      detail::require(order >= 1 && order <= detail::max_order, "charge_group: the Z(N) order is above 2^30");
+      group.kind_ = group_kind::zn;
+      group.order_ = order;
+      return group;
+    }
+
+    /// \brief The kind of group.
+    [[nodiscard]] group_kind kind() const { return kind_; }
+
+    /// \brief N for Z(N); 0 for U(1).
+    [[nodiscard]] std::uint64_t order() const { return order_; }
+
+    /// \brief The factor name.
+    [[nodiscard]] std::string const& name() const { return name_; }
+
+    /// \brief The symmetry this group was read from.
+    [[nodiscard]] uni20::symmetry::Symmetry const& symmetry() const { return symmetry_; }
+
+    /// \brief The label of a quantum number: the value for U(1), the residue for Z(N).
+    /// \throws std::invalid_argument If the charge is a half-integer.
+    [[nodiscard]] int label(uni20::symmetry::QNum const& q) const
+    {
+      uni20::half_int const value = kind_ == group_kind::u1 ? uni20::symmetry::u1_component(q, name_).value()
+                                                            : uni20::symmetry::zn_component(q, name_).value();
+      detail::require(value.is_integral(), "charge_group: half-integer charges are not supported");
+      return static_cast<int>(value.to_int());
+    }
+
+    /// \brief The quantum number with a given label.
+    [[nodiscard]] uni20::symmetry::QNum qnum(int label) const
+    {
+      if (kind_ == group_kind::u1) return uni20::symmetry::make_qnum(symmetry_, {{name_, label}});
+      return uni20::symmetry::make_qnum(symmetry_, {{name_, uni20::symmetry::Z(order_)(label)}});
+    }
+
+    /// \brief The label of the trivial charge.
+    [[nodiscard]] int identity() const { return 0; }
+
+    /// \brief The label of the dual charge: -q, or (N - k) mod N.
+    [[nodiscard]] int dual(int label) const { return kind_ == group_kind::u1 ? -label : reduce(-std::int64_t{label}); }
+
+    /// \brief The label of a sum of charges: a + b, or (a + b) mod N.
+    [[nodiscard]] int add(int a, int b) const
+    {
+      return kind_ == group_kind::u1 ? a + b : reduce(std::int64_t{a} + std::int64_t{b});
+    }
+
+    /// \brief The size of a charge: |q|, or min(k, N - k).
+    [[nodiscard]] int distance(int label) const
+    {
+      if (kind_ == group_kind::u1) return label < 0 ? -label : label;
+      int const k = reduce(label);
+      return std::min(k, static_cast<int>(order_) - k);
+    }
+
+    /// \brief Whether a charge is its own dual.
+    [[nodiscard]] bool self_dual(int label) const { return dual(label) == label; }
+
+    /// \brief Whether a charge is the representative of the pair {q, dual(q)}: q >= 0 or k <= N - k.
+    [[nodiscard]] bool representative(int label) const
+    {
+      return kind_ == group_kind::u1 ? label >= 0 : label <= static_cast<int>(order_) - label;
+    }
+
+    /// \brief Whether the group has a twist: a U(1), or a Z(N) with N even.
+    [[nodiscard]] bool has_twist() const { return kind_ == group_kind::u1 || order_ % 2 == 0; }
+
+    /// \brief Whether the twist (-1)^label is -1 on a charge.
+    /// \throws std::invalid_argument If the group has no twist.
+    [[nodiscard]] bool twist_flips(int label) const
+    {
+      detail::require(this->has_twist(), "charge_group: this group has no twist");
+      return (label % 2) != 0;
+    }
+
+    /// \brief The labels of the sectors of a space, in the space's own sector order.
+    /// \throws std::invalid_argument If a sector has a quantum number of degree other than one.
+    [[nodiscard]] std::vector<int> labels_of(uni20::BlockSpace const& space) const
+    {
+      std::vector<int> labels;
+      labels.reserve(space.size());
+      for (auto const& sector : space.sectors())
+      {
+        detail::require(uni20::symmetry::degree(sector.q) == 1, "charge_group: every sector must have degree one");
+        labels.push_back(this->label(sector.q));
+      }
+      return labels;
+    }
+
+  private:
+    charge_group() = default;
+
+    [[nodiscard]] int reduce(std::int64_t value) const
+    {
+      auto const n = static_cast<std::int64_t>(order_);
+      return static_cast<int>(((value % n) + n) % n);
+    }
+
+    uni20::symmetry::Symmetry symmetry_;
+    std::string name_;
+    group_kind kind_ = group_kind::u1;
+    std::uint64_t order_ = 0;
+};
 
 /// \brief The site tensor T : (l, d) <- (u, r).
 /// \details Pass the storage policy through to each contraction and trace. Their default output
@@ -103,11 +260,6 @@ using site_tensor = uni20::BlockTensor<R, uni20::Codomain<uni20::BlockSpace, uni
 
 namespace detail
 {
-
-inline void require(bool ok, char const* what)
-{
-  if (!ok) throw std::invalid_argument(what);
-}
 
 /// \brief The working precision of an owning block tensor.
 template <class Tensor> [[nodiscard]] uni20::Precision precision_of(Tensor const& t)
@@ -296,17 +448,18 @@ enum class gram_cut
 enum class cut_kind
 {
   global,          ///< The leading `total` Gram eigenvalues, whatever their charge (the dense rule).
-  conjugate_pairs, ///< The same, with the k-th states of +q and -q taken or dropped together.
+  conjugate_pairs, ///< The same, with the k-th states of q and its dual taken or dropped together.
 };
 
 /// \brief How many states to keep, and in which charge sectors.
 /// \details `sector_counts`, when not empty, is the whole rule: the leading D_q states of each
-///          listed sector and nothing else.  Otherwise `kind` chooses among the sectors with
-///          |q| <= `max_charge`, targeting `total` states. The global rule resolves ties with `clusters`.
+///          listed sector and nothing else, whatever `max_charge` says.  Otherwise `kind` chooses
+///          among the sectors whose charge distance, abs(q) for U(1) and min(k, N - k) for Z(N), is
+///          at most `max_charge`, targeting `total` states. The global rule resolves ties with `clusters`.
 ///
-///          `conjugate_pairs` is the rule of cytnx_rg's XY driver.  A unit is one charge-0
-///          eigenvalue (cost 1) or the k-th eigenvalues of +q and -q together (cost 2, ranked
-///          by the smaller of the two).  Units are ranked in descending order, ties by (q, k);
+///          `conjugate_pairs` is the rule of cytnx_rg's XY driver.  A unit is one eigenvalue of a
+///          self-dual charge (cost 1) or the k-th eigenvalues of q and its dual together (cost 2,
+///          ranked by the smaller of the two).  Units are ranked in descending order, ties by (q, k);
 ///          consecutive units within `tie` of each other in relative size form a cluster; whole
 ///          clusters are taken while they fit in `total`, and the first one that does not fit
 ///          ends the cut.  The kept bond may therefore hold fewer than `total` states.
@@ -314,8 +467,9 @@ struct cut_rule
 {
     cut_kind kind = cut_kind::global;
     idx total = 0;                         ///< Target bond dimension; 0 leaves it unbounded.
-    std::optional<int> max_charge = {};    ///< Drop every sector with |q| above this bound.
-    std::map<int, idx> sector_counts = {}; ///< Explicit D_q.
+    std::optional<int> max_charge = {};    ///< `kind` skips every sector whose charge distance, abs(q) for
+                                           ///< U(1) and min(k, N - k) for Z(N), is above this bound.
+    std::map<int, idx> sector_counts = {}; ///< Explicit D_q, taken whatever `max_charge` says.
     double tie = 1e-9;                     ///< Relative width of a cluster of equal units.
     gram_cut method = gram_cut::svd;
     linalg::ClusterMode clusters = linalg::ClusterMode::Keep;
@@ -344,7 +498,7 @@ template <uni20::Real R> struct cut_record
     std::map<int, idx> kept = {};                ///< D_q of the new bond.
     R trace = R(0);                              ///< Sum of all Gram eigenvalues.
     R discarded = R(0);                          ///< Dropped eigenvalue sum over the trace.
-    R conjugate_asymmetry = R(0);                ///< Largest relative mismatch of kept +q, -q partners.
+    R conjugate_asymmetry = R(0);                ///< Largest relative mismatch of kept q and dual partners.
 
     [[nodiscard]] idx bond() const
     {
@@ -360,7 +514,8 @@ namespace detail
 
 /// \brief D_q chosen by a rule from per-charge spectra in descending order.
 template <uni20::Real R>
-[[nodiscard]] std::map<int, idx> counts_for(std::map<int, std::vector<R>> const& spectrum, cut_rule const& rule)
+[[nodiscard]] std::map<int, idx> counts_for(charge_group const& g, std::map<int, std::vector<R>> const& spectrum,
+                                            cut_rule const& rule)
 {
   R largest = R(0);
   for (auto const& [q, values] : spectrum)
@@ -368,8 +523,7 @@ template <uni20::Real R>
   if (!(largest > R(0))) return {};
   auto const p = uni20::precision_of(largest);
   R const floor = largest * real<R>(rule.relative_cutoff, p);
-  auto usable = [&](int q) {
-    if (rule.max_charge && (q > *rule.max_charge || q < -*rule.max_charge)) return idx{0};
+  auto above_floor = [&](int q) {
     auto const found = spectrum.find(q);
     if (found == spectrum.end()) return idx{0};
     idx count = 0;
@@ -377,16 +531,20 @@ template <uni20::Real R>
       if (value > floor) ++count;
     return count;
   };
+  auto usable = [&](int q) {
+    if (rule.max_charge && g.distance(q) > *rule.max_charge) return idx{0};
+    return above_floor(q);
+  };
 
   std::map<int, idx> counts;
   if (!rule.sector_counts.empty())
   {
     for (auto const& [q, wanted] : rule.sector_counts)
-      if (auto const count = std::min(wanted, usable(q)); count > 0) counts[q] = count;
+      if (auto const count = std::min(wanted, above_floor(q)); count > 0) counts[q] = count;
     return counts;
   }
 
-  // One unit is a set of states taken together: one state, or the k-th states of +q and -q.
+  // One unit is a set of states taken together: one state, or the k-th states of q and its dual.
   struct unit
   {
       R key;
@@ -397,12 +555,12 @@ template <uni20::Real R>
   std::vector<unit> units;
   for (auto const& [q, values] : spectrum)
   {
-    if (rule.kind == cut_kind::conjugate_pairs && q < 0) continue;
-    bool const paired = rule.kind == cut_kind::conjugate_pairs && q > 0;
-    idx const limit = paired ? std::min(usable(q), usable(-q)) : usable(q);
+    if (rule.kind == cut_kind::conjugate_pairs && !g.representative(q)) continue;
+    bool const paired = rule.kind == cut_kind::conjugate_pairs && !g.self_dual(q);
+    idx const limit = paired ? std::min(usable(q), usable(g.dual(q))) : usable(q);
     for (idx k = 0; k < limit; ++k)
     {
-      R const key = paired ? std::min(values[k], spectrum.at(-q)[k]) : values[k];
+      R const key = paired ? std::min(values[k], spectrum.at(g.dual(q))[k]) : values[k];
       units.push_back({key, q, k, paired ? idx{2} : idx{1}});
     }
   }
@@ -441,17 +599,18 @@ template <uni20::Real R>
     for (std::size_t i = first; i < last; ++i)
     {
       ++counts[units[i].q];
-      if (units[i].cost == 2) ++counts[-units[i].q];
+      if (units[i].cost == 2) ++counts[g.dual(units[i].q)];
     }
     first = last;
   }
   return counts;
 }
 
-/// \brief From the spectrum and trace of a record: the D_q, the discarded weight, the +q / -q mismatch.
-template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule, R omitted = R(0))
+/// \brief From the spectrum and trace of a record: the D_q, the discarded weight, the q / dual mismatch.
+template <uni20::Real R>
+void tally(charge_group const& g, cut_record<R>& record, cut_rule const& rule, R omitted = R(0))
 {
-  record.kept = counts_for(record.spectrum, rule);
+  record.kept = counts_for(g, record.spectrum, rule);
   require(!record.kept.empty(), "cut: the rule keeps no state");
   R discarded_sum = omitted;
   for (auto const& [q, values] : record.spectrum)
@@ -465,8 +624,8 @@ template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule,
   record.discarded = std::max(R(0), discarded_sum) / record.trace;
   for (auto const& [q, count] : record.kept)
   {
-    auto const partner = record.spectrum.find(-q);
-    if (q <= 0 || partner == record.spectrum.end()) continue;
+    auto const partner = record.spectrum.find(g.dual(q));
+    if (!g.representative(q) || g.self_dual(q) || partner == record.spectrum.end()) continue;
     auto const& plus = record.spectrum.at(q);
     for (idx k = 0; k < std::min(count, static_cast<idx>(partner->second.size())); ++k)
     {
@@ -479,12 +638,12 @@ template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule,
 
 /// \brief Apply a cut rule to a charge-labelled spectrum sorted in descending order.
 template <uni20::Real R, class State>
-[[nodiscard]] auto choose(std::span<State const> spectrum, cut_rule const& rule, cut_record<R>& record, R State::*value,
-                          std::optional<R> full_trace = {})
+[[nodiscard]] auto choose(charge_group const& g, std::span<State const> spectrum, cut_rule const& rule,
+                          cut_record<R>& record, R State::*value, std::optional<R> full_trace = {})
 {
   for (auto const& state : spectrum)
   {
-    record.spectrum[charge_of(state.id.sector)].push_back(state.*value);
+    record.spectrum[g.label(state.id.sector)].push_back(state.*value);
     record.trace += state.*value;
   }
   R omitted = R(0);
@@ -493,12 +652,12 @@ template <uni20::Real R, class State>
     omitted = std::max(R(0), *full_trace - record.trace);
     record.trace = *full_trace;
   }
-  tally(record, rule, omitted);
+  tally(g, record, rule, omitted);
   std::vector<decltype(State::id)> ids;
   std::map<int, idx> seen;
   for (auto const& state : spectrum)
   {
-    int const q = charge_of(state.id.sector);
+    int const q = g.label(state.id.sector);
     auto const found = record.kept.find(q);
     if (found == record.kept.end() || seen[q]++ >= found->second) continue;
     ids.push_back(state.id);
@@ -573,6 +732,7 @@ inline std::optional<idx> leading_candidates(cut_rule const& rule)
 template <uni20::LapackScalar R, class Storage>
 [[nodiscard]] auto cut_isometry(site_tensor<R, Storage> const& theta, cut_rule const& rule, cut_record<R>& record)
 {
+  auto const g = charge_group::of(theta.symmetry());
   using hotrg_profile::phase;
   using hotrg_profile::timed;
   if (rule.method != gram_cut::svd)
@@ -591,7 +751,7 @@ template <uni20::LapackScalar R, class Storage>
             }))
           trace = gram_trace(theta);
         auto const states = decomposition.spectrum();
-        auto const ids = choose(states, rule, record, &BlockEighState<R>::eigenvalue, trace);
+        auto const ids = choose(g, states, rule, record, &BlockEighState<R>::eigenvalue, trace);
         return make_eigh_selection(states, ids);
       });
       return timed(phase::cut_materialization,
@@ -603,7 +763,7 @@ template <uni20::LapackScalar R, class Storage>
   auto const decomposition = timed(phase::cut_factorization, [&] { return block_svd(theta); });
   auto const states = decomposition.spectrum();
   auto const selection = timed(phase::cut_selection, [&] {
-    auto const ids = choose(states, rule, record, &BlockSvdState<R>::singular_value);
+    auto const ids = choose(g, states, rule, record, &BlockSvdState<R>::singular_value);
     return make_svd_selection(states, ids);
   });
   return timed(phase::cut_materialization,

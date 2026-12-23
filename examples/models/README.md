@@ -714,7 +714,7 @@ The factorization phase in `--profile` is `cut_svd`, `cut_eigh` or
 | `--clusters=drop` | Drop the whole cluster to stay within `D`. An empty bond is an error. |
 | `--clusters=split` | Take the original prefix even at a tie. |
 | `--max-charge=Q` | Either rule, restricted to `\|q\| <= Q`. |
-| `--counts=FILE` | Explicit `D_q`: one line per move, `q:count q:count ...`, moves in the order y, x, y, x. Moves beyond the file fall back to `--rule`. |
+| `--counts=FILE` | Explicit `D_q`: one line per move, `q:count q:count ...`, moves in the order y, x, y, x. Moves beyond the file fall back to `--rule`. A listed move is taken as written, whatever `--rule` and `--max-charge` say. |
 
 Every cut reports its `D_q` and its discarded weight, the dropped Gram
 eigenvalue sum over the trace. `--write-counts=FILE` writes the `D_q` of a flow

@@ -277,7 +277,8 @@ TYPED_TEST(U1Hotrg, DiscardedWeightIncludesTinyTailsAndOmittedSectors)
   hotrg::cut_record<R> cut;
   cut.spectrum = {{0, {C::real(1), tail}}, {1, {tail}}};
   cut.trace = C::real(1) + 2 * tail;
-  hotrg::detail::tally(cut, hotrg::cut_rule{.sector_counts = {{0, 1}}});
+  hotrg::detail::tally(hotrg::charge_group::of(symmetry::Symmetry{"N:U(1)"}), cut,
+                       hotrg::cut_rule{.sector_counts = {{0, 1}}});
   expect_equal(cut.discarded, 2 * tail);
 }
 
