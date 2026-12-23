@@ -184,7 +184,8 @@ template <class Key, class Value, class Hash> class InsertOnlyTable {
 
     [[no_unique_address]] Hash const hash_;
     std::atomic<Table*> current_{nullptr};
-    std::mutex mutex_;
+    // Keep the writer lock and bookkeeping off the cache line that readers load on every hit.
+    alignas(64) std::mutex mutex_;
     std::forward_list<Value> values_;
     std::unique_ptr<Table> owner_;
     std::size_t size_ = 0;
