@@ -384,18 +384,43 @@ item in the `checks` table, and exits non-zero if any row fails. The
 bounds are the ones of `tests/models/test_zn_hotrg.cpp` and
 `tests/models/test_model_vertices.cpp`, which run the same
 comparisons in every precision the flow takes, except the executable's ring
-reader and the sanity ranges, which only the checks run.
+reader, the sanity ranges and the rows of the dense run, whose bounds are the
+checks' own.
 
 | Against | Rows |
 | --- | --- |
 | definitions | the dense form of the vertex at `(clock, 3)` and `(potts, 4)`; the Gram against the four-tensor loop; the untruncated y step against the 1 x 2 torus and the untruncated round against the 2 x 2 torus; the rings of two and three tensors against dense sectors at Z(3) (charge-conjugation-breaking input, sectors 1 and 2 also confirmed to differ by more than twice the bound) and, at zero momentum, at Z(4); the executable's ring reader at its default `--levels` and `--krylov-dimension`, 4 zero-momentum levels per charge of the ring of two tensors against dense sectors on closely spaced levels (clock `q = 5`, `T = 0.90592`, global rule with `clusters = Split`, bond 16, 3 rounds); the twist refused at Z(3) and equal to the reference at Z(4) |
 | cut rules | pairs keeps `D_1 = D_2` at `q = 3`; global with `clusters = Split` keeps exactly `D`; explicit counts are kept as given; the counts of a pairs flow replayed reproduce its `ln Z / N` to `1e-14` |
 | exact results | the enumerated 2 x 2 torus at `(clock, 3)` and `(clock, 4)`; Onsager at `q = 2`, bond 8, 12 rounds, to `1e-5` at `K = 0.40` and `5e-5` at `K_c`; the 4-state clock as two Ising copies; the 3-state clock at `K` as Potts at `3K / 2`, minus `K` |
+| dense run | the rows of the table below: the energy and the magnetization against exact Ising results, and the 2 x 2 torus in a field against enumeration |
 | sanity ranges | 3-state Potts at `K_c`, bond 24, 5 rounds, ring of two tensors: `x_sigma` from charges 1 and 2 in `[0.12, 0.15]` around the exact 2/15, and `x_epsilon` from the second charge-0 level in `[0.7, 0.9]` around 4/5 |
 
 The two scaling-dimension rows are sanity ranges, not gates. They show that the
 ring readers and the charge labels produce the right levels at a moderate bond;
 the finite-bond error is the distance to the exact values.
+
+The rows of the dense run call `dense_run` in fp64 with tied clusters kept. The
+measured values are absolute differences, on macOS arm64:
+
+| Row | Parameters | Measured | Bound |
+| --- | --- | --- | --- |
+| Onsager's closed form of `u` against `-d(ln Z / N)/dK`, a central difference of `onsager_lnz` with step `1e-4` | `K = 0.40`; `K = 0.50` | `8.1e-8`; `7.0e-8` | `1e-6` |
+| `u` against that closed form | clock `q = 2`, `h = 0`, bond 8, 12 rounds, `K = 0.40`; `K = 0.50` | `4.1e-4`; `6.7e-4` | `2e-3` |
+| `m` against Yang's spontaneous magnetization | clock `q = 2`, `K = 0.50`, `h = 1e-4`, bond 8, 12 rounds | `2.2e-4` | `1e-3` |
+| `ln Z / N`, `m` and `u` against the enumerated 2 x 2 torus | clock `q = 3`, `K = 0.75`, `h = 0.2`, bond 9, 1 round | `2.0`, `1.3` and `1.0` epsilon | `128` epsilon |
+| the same | Potts `q = 3`, `K = 1`, `h = -0.2`, bond 9, 1 round | `2.0`, `2.5` and `7.0` epsilon | `128` epsilon |
+
+The closed forms are those of the infinite lattice, for `E / J = - sum s s'`:
+
+```text
+k = 2 sinh(2K) / cosh(2K)^2,   K1(k) = pi / (2 AGM(1, sqrt((1 - k)(1 + k))))
+u(K) = - coth(2K) [ 1 + (2 / pi) (2 tanh(2K)^2 - 1) K1(k) ]
+m(K) = (1 - sinh(2K)^-4)^(1/8)    for K above the critical coupling
+```
+
+The first row measures the error of the central difference. The next two measure
+the truncation at bond 8: both values are settled by round 9. The last two are
+not truncated, and their differences are rounding errors.
 
 The tests of the shared engine are GoogleTest suites of `uni20_models_tests`;
 the typed suites run each test once per precision.
@@ -409,6 +434,21 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 11 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
+
+### What the carried magnetization is
+
+The carried magnetization is the derivative of `ln Z / N` with respect to the
+field with the isometries held fixed. For the clock model that derivative is
+`K m`. The isometries of a truncated run also move with the field, so the
+derivative of the run's own `ln Z / N` is not the same number. The difference is
+a truncation effect. It is recorded here for two cases, and no check bounds it.
+The derivative is the central difference of `lnz_per_site` between two runs at
+`h - 1e-4` and `h + 1e-4`; all values are those of the last round, in fp64.
+
+| Case | `K m` | `d(ln Z / N)/dh` | Difference |
+| --- | --- | --- | --- |
+| clock `q = 3`, `T = 1.25`, `h = 0.2`, bond 4, 3 rounds | `0.7752595` | `0.7778237` | `-2.6e-3` |
+| clock `q = 2`, `T = 2`, `h = 0.1`, bond 4, 4 rounds | `0.4674508` | `0.4677138` | `-2.6e-4` |
 
 ## Cross-check against `cytnx_rg`
 

@@ -42,27 +42,96 @@ double fraction_of_critical(model which, int q, int numerator, int denominator)
 
 std::string label(model which, int q) { return std::string(model_name(which)) + " q=" + std::to_string(q); }
 
-// The clock model on the 2 x 2 torus: the sum over the q^4 spin configurations of exp(K E), E over
-// the eight bonds, in long double with compensated summation.
-double enumerated_clock_torus(int q, double K)
+struct compensated_sum
 {
-  std::vector<long double> cosine;
+    long double total = 0, compensation = 0;
+
+    void add(long double value)
+    {
+      long double const term = value - compensation;
+      long double const next = total + term;
+      compensation = (next - total) - term;
+      total = next;
+    }
+};
+
+struct torus_averages
+{
+    double partition_function;
+    double lnz; // per site
+    double magnetization;
+    double energy; // per site in units of J, the field term included
+};
+
+// The 2 x 2 torus in the field h: the sums over the q^4 spin configurations of exp(-K E) and of its
+// products with the order parameter and with E, over the eight bonds and the four sites, in long double.
+torus_averages enumerated_torus(model which, int q, double K, double h)
+{
+  bool const potts = which == model::potts;
+  // By state difference for a bond, by state for a site: the clock cosine or the Potts delta.
+  std::vector<long double> coupling, order;
   for (int n = 0; n < q; ++n)
-    cosine.push_back(std::cos(2 * std::numbers::pi_v<long double> * n / q));
-  auto bond = [&](int a, int b) { return cosine[static_cast<std::size_t>((a - b + q) % q)]; };
-  long double sum = 0, compensation = 0;
+  {
+    long double const delta = n == 0 ? 1 : 0;
+    coupling.push_back(potts ? delta : std::cos(2 * std::numbers::pi_v<long double> * n / q));
+    order.push_back(potts ? (q * delta - 1) / (q - 1) : coupling.back());
+  }
+  auto at = [](std::vector<long double> const& values, int n) { return values[static_cast<std::size_t>(n)]; };
+  auto bond = [&](int a, int b) { return at(coupling, (a - b + q) % q); };
+  compensated_sum sum, moment, energy;
   for (int s0 = 0; s0 < q; ++s0)
     for (int s1 = 0; s1 < q; ++s1)
       for (int s2 = 0; s2 < q; ++s2)
         for (int s3 = 0; s3 < q; ++s3)
         {
-          long double const energy = 2 * (bond(s0, s1) + bond(s2, s3) + bond(s0, s2) + bond(s1, s3));
-          long double const term = std::exp(static_cast<long double>(K) * energy) - compensation;
-          long double const next = sum + term;
-          compensation = (next - sum) - term;
-          sum = next;
+          long double const bonds = 2 * (bond(s0, s1) + bond(s2, s3) + bond(s0, s2) + bond(s1, s3));
+          long double const sites = at(coupling, s0) + at(coupling, s1) + at(coupling, s2) + at(coupling, s3);
+          long double const minus_energy = bonds + h * sites;
+          long double const weight = std::exp(static_cast<long double>(K) * minus_energy);
+          sum.add(weight);
+          moment.add(weight * (at(order, s0) + at(order, s1) + at(order, s2) + at(order, s3)));
+          energy.add(-weight * minus_energy);
         }
-  return static_cast<double>(sum);
+  return {.partition_function = static_cast<double>(sum.total),
+          .lnz = static_cast<double>(std::log(sum.total) / 4),
+          .magnetization = static_cast<double>(moment.total / sum.total / 4),
+          .energy = static_cast<double>(energy.total / sum.total / 4)};
+}
+
+// Onsager's energy per site of the infinite Ising lattice at zero field, E / J = - sum over bonds of
+// s s', for K other than the critical coupling.  The complete elliptic integral K1 is pi / (2 AGM).
+template <uni20::Real R> R onsager_energy(R const& K)
+{
+  auto const p = uni20::precision_of(K);
+  R const one = uni20::scalar_at_precision<R>(1, p);
+  R const sinh = uni20::math::sinh(2 * K), cosh = uni20::math::cosh(2 * K);
+  R const tanh = sinh / cosh;
+  R const k = 2 * sinh / (cosh * cosh);
+  R mean = one, geometric = uni20::math::sqrt((one - k) * (one + k));
+  while (uni20::math::abs(mean - geometric) > 4 * uni20::numeric_limits<R>::epsilon(p) * mean)
+  {
+    R const next = (mean + geometric) / 2;
+    geometric = uni20::math::sqrt(mean * geometric);
+    mean = next;
+  }
+  // (2 / pi) K1(k) = 1 / AGM(1, sqrt(1 - k^2))
+  return -(one + (2 * tanh * tanh - one) / mean) / tanh;
+}
+
+// Yang's spontaneous magnetization of the infinite Ising lattice, for K above the critical coupling.
+template <uni20::Real R> R yang_magnetization(R const& K)
+{
+  R const one = uni20::scalar_at_precision<R>(1, uni20::precision_of(K));
+  R const sinh = uni20::math::sinh(2 * K);
+  return uni20::math::pow(R(one - one / (sinh * sinh * sinh * sinh)), R(one / 8));
+}
+
+dense_round<double> last_dense_round(model which, int q, double K, double h, std::size_t bond, int rounds)
+{
+  dense_round<double> last{};
+  (void)dense_run(which, q, K, h, bond, rounds, uni20::linalg::ClusterMode::Keep,
+                  [&](dense_round<double> const& round) { last = round; });
+  return last;
 }
 
 idx kept_in(hotrg::cut_record<double> const& cut, int charge)
@@ -182,7 +251,7 @@ int run_checks(outputs& out)
     auto [t, log_prefactor] = block_vertex<double>(model::clock, q, K);
     auto const record = hotrg::flow(t, log_prefactor, every_move(untruncated()), 1);
     double const z = std::exp(4 * record.lnz.at(0));
-    double const exact = enumerated_clock_torus(q, K);
+    double const exact = enumerated_torus(model::clock, q, K, 0.0).partition_function;
     check(abs(z - exact) <= 128 * eps * exact, "2 x 2 torus = enumeration, " + label(model::clock, q),
           abs(z - exact) / exact);
   }
@@ -197,6 +266,45 @@ int run_checks(outputs& out)
     double const exact = dense::onsager_lnz<double>(K);
     double const error = abs(record.lnz.back() - exact) / exact;
     check(error < bound, "ln Z / N = Onsager at " + where + ", bond 8, 12 rounds", error);
+  }
+
+  // The dense run at q = 2, bond 8, 12 rounds.  Measured against the closed form of u: the central
+  // difference 8.1e-8 and 7.0e-8, its own error, which falls by 4 when the step halves; the run 4.1e-4 and
+  // 6.7e-4, the truncation at bond 8, settled by round 9: the bound is three times the larger.  At
+  // bond 12 the run is within 1.5e-4.
+  for (auto const& [K, where] : std::vector<std::pair<double, std::string>>{{0.40, "K = 0.40"}, {0.50, "K = 0.50"}})
+  {
+    double const exact = onsager_energy(K);
+    double const step = 1e-4;
+    double const slope = (dense::onsager_lnz(K + step) - dense::onsager_lnz(K - step)) / (2 * step);
+    double const difference = abs(exact + slope);
+    check(difference < 1e-6, "closed form of Onsager's u = -d(ln Z / N)/dK at " + where + ", step 1e-4", difference);
+    double const error = abs(last_dense_round(model::clock, 2, K, 0.0, 8, 12).energy - exact);
+    check(error < 2e-3, "dense run: u = Onsager at " + where + ", bond 8, 12 rounds", error);
+  }
+  // Measured: 2.2e-4, the truncation at bond 8; 9.0e-6 at bond 12.  Without a field the block has no
+  // magnetization; this one is small, and it saturates the block from round 9.
+  {
+    double const K = 0.50;
+    double const error = abs(last_dense_round(model::clock, 2, K, 1e-4, 8, 12).magnetization - yang_magnetization(K));
+    check(error < 1e-3, "dense run: m = Yang at K = 0.50, h = 1e-4, bond 8, 12 rounds", error);
+  }
+
+  // The dense run without truncation, in a field.  Equal in exact arithmetic, quantities of order one.
+  // Measured, in epsilon: ln Z / N 2.0, m 2.5, u 7.0; the bound is more than 8 times the largest.
+  for (auto const& [which, K, h, where] : std::vector<std::tuple<model, double, double, std::string>>{
+           {model::clock, 0.75, 0.2, ", K = 0.75, h = 0.2"}, {model::potts, 1.0, -0.2, ", K = 1, h = -0.2"}})
+  {
+    auto const exact = enumerated_torus(which, 3, K, h);
+    auto const run = last_dense_round(which, 3, K, h, 9, 1);
+    auto const row = [&](std::string const& quantity, double value, double expected) {
+      double const error = abs(value - expected);
+      check(error <= 128 * eps,
+            "dense run: " + quantity + " of the 2 x 2 torus = enumeration, " + label(which, 3) + where, error);
+    };
+    row("ln Z / N", run.lnz, exact.lnz);
+    row("m", run.magnetization, exact.magnetization);
+    row("u", run.energy, exact.energy);
   }
 
   {
