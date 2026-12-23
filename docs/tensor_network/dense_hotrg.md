@@ -240,8 +240,10 @@ These comparisons validate up to 256 bits, below the fixture's 100-digit limit.
 `tests/models/test_dense_hotrg_replay.cpp` checks the step observer, the saved
 steps and the replay at the same precisions: the replay rebuilds the flow's
 tensor, and the carried magnetization and energy of the clock and Potts models
-in a field equal the averages of enumerated tori and, with the isometries held
-fixed, the derivatives of a truncated `ln Z / N`.
+in a field equal the averages of enumerated tori. With the isometries held
+fixed, the carried averages agree with the derivatives of a truncated
+`ln Z / N`: `K <c>` in the field, with `c` what the field multiplies, and `-u`
+in `K`.
 
 The test report records the actual contraction/decomposition dispatch and
 marks unavailable scalar providers and inapplicable complex arithmetic.

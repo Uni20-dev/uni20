@@ -979,10 +979,11 @@ a check of the symmetry of the run, not as a measurement.
 
 Below the transition the ordered states are nearly degenerate on the block.
 Rounding errors grow with the number of rounds and decide the printed value,
-which is not the spontaneous magnetization. The same happens in some runs a few
-percent above the transition: the 3-state Potts model at `T = 1.05`, above
-`T_c = 0.995`, prints `0.6` with bond 2 from round 6 on
-(fp64, macOS arm64).
+which is not the spontaneous magnetization.
+
+In some runs a few percent above the transition the value also reaches order
+one: the 3-state Potts model at `T = 1.05`, above `T_c = 0.995`, prints `0.6`
+with bond 2 from round 6 on (fp64, macOS arm64).
 
 Well above the transition the value can still leave the rounding level. If the
 cut falls between nearly equal Gram values that belong to different
@@ -992,7 +993,7 @@ rounds before it decays. The default tie test joins only neighbours that differ
 by at most 32 epsilon times the largest value, so it does not prevent this. For
 the 3-state Potts model at `T = 1.2` over ten rounds in fp64 on macOS arm64, the
 largest value is between `9e-8` and `6e-6` with the bonds 2, 6, 7, 8 and 10,
-about `5e-12` with the bonds 3 and 11, and about `1e-15` with the bonds 4, 5, 9
+`4e-12` to `5e-12` with the bonds 3 and 11, and about `1e-15` with the bonds 4, 5, 9
 and 12. The values depend on the platform and the solver: with bond 8 the run
 reaches `5e-7` at round 8 on macOS arm64 and `1.2e-6` on Linux x86-64.
 
