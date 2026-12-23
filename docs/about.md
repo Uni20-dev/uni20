@@ -154,6 +154,10 @@ testable integration slices:
   checked against Onsager's free energy and exactly solved strips.
 - `xy_hotrg_example`: U(1) `BlockTensor` HOTRG for the two-dimensional XY model
   on CPU or one CUDA device, with phase profiling and a CPU/CUDA comparison test.
+- `clock_potts_hotrg_example`: Z(q) `BlockTensor` HOTRG for the two-dimensional
+  q-state clock and Potts models on CPU, on the engine of the XY example, with
+  ring levels by charge and checks against enumerated tori and Onsager's free
+  energy.
 - `lu_refinement_example`, `gmres_refinement_example`, and
   `least_squares_precision_example`: mixed- and extended-precision dense solves.
 - `mpreal_example` and `mpcomplex_example`: arbitrary-precision scalars.
