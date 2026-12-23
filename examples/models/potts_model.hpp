@@ -15,6 +15,9 @@
 // disfavours.  The order parameter is m = (q <delta(s, 0)> - 1) / (q - 1), whose impurity tensors are
 // spin_magnetization and charge_magnetization.  In a field the prefactor is 2K + K shift, with
 // shift = max over s of h delta(s, 0) = max(h, 0).  A field breaks Z(q), so block_vertex has none.
+//
+// The energy per site in units of J, u = <E> / (N J), includes the field term; its impurity tensors are
+// spin_energy and charge_energy.
 #pragma once
 
 #include "dense_hotrg.hpp"
@@ -33,6 +36,18 @@ namespace uni20::examples::potts_model
 template <uni20::Real R> [[nodiscard]] std::vector<R> bond_weights(int q, R const& K)
 {
   return dense_hotrg::bond_weights(dense_hotrg::model::potts, q, K);
+}
+
+/// \brief The derivatives d lambda_m / dK of bond_weights(q, K).
+/// \throws std::invalid_argument For q < 2 or K not finite and positive.
+template <uni20::Real R> [[nodiscard]] std::vector<R> bond_weight_derivatives(int q, R const& K)
+{
+  zn_vertex::detail::require_states_and_coupling(q, K);
+  R const root = uni20::math::sqrt(uni20::scalar_at_precision<R>(q, uni20::precision_of(K)));
+  R const change = uni20::math::exp(-K) / root;
+  std::vector<R> derivative(static_cast<std::size_t>(q), change);
+  derivative.front() = -(q - 1) * change;
+  return derivative;
 }
 
 /// \brief The closed-form critical coupling J / Tc at precision p, ln(1 + sqrt(q)).
@@ -116,6 +131,25 @@ template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> charge_magnetizat
   auto const p = uni20::precision_of(K);
   return zn_vertex::charge_site_impurity<R>(q, bond_weights(q, K), field_coupling<R>(q, p), order_parameter<R>(q, p), K,
                                             h);
+}
+
+/// \brief The spin-basis impurity of the energy per site in units of J, with the prefactor of
+///        spin_vertex(q, K, h) (zn_vertex::spin_energy_impurity).
+/// \throws std::invalid_argument As spin_vertex, or if a bond weight is zero.
+template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> spin_energy(int q, R const& K, R const& h)
+{
+  return zn_vertex::spin_energy_impurity<R>(q, bond_weights(q, K), bond_weight_derivatives(q, K),
+                                            field_coupling<R>(q, uni20::precision_of(K)), K, h);
+}
+
+/// \brief The charge-basis impurity of the energy per site in units of J, with the prefactor of
+///        charge_vertex(q, K, h) (zn_vertex::charge_energy_impurity).
+/// \details At h = 0 it is exactly zero wherever u + l - r - d is not a multiple of q.
+/// \throws std::invalid_argument As spin_energy.
+template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> charge_energy(int q, R const& K, R const& h)
+{
+  return zn_vertex::charge_energy_impurity<R>(q, bond_weights(q, K), bond_weight_derivatives(q, K),
+                                              field_coupling<R>(q, uni20::precision_of(K)), K, h);
 }
 
 } // namespace uni20::examples::potts_model

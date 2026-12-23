@@ -86,6 +86,25 @@ template <class R> std::vector<R> bond_weights_of(dense::model which, int q, R c
   return which == dense::model::potts ? potts_model::bond_weights<R>(q, K) : clock_model::bond_weights<R>(q, K);
 }
 
+// The derivatives of the bond weights in K, of the module of a model.
+template <class R> std::vector<R> bond_weight_derivatives_of(dense::model which, int q, R const& K)
+{
+  return which == dense::model::potts ? potts_model::bond_weight_derivatives<R>(q, K)
+                                      : clock_model::bond_weight_derivatives<R>(q, K);
+}
+
+// The spin-basis energy impurity of the module of a model.
+template <class R> auto spin_energy_of(dense::model which, int q, R const& K, R const& h)
+{
+  return which == dense::model::potts ? potts_model::spin_energy<R>(q, K, h) : clock_model::spin_energy<R>(q, K, h);
+}
+
+// The charge-basis energy impurity of the module of a model.
+template <class R> auto charge_energy_of(dense::model which, int q, R const& K, R const& h)
+{
+  return which == dense::model::potts ? potts_model::charge_energy<R>(q, K, h) : clock_model::charge_energy<R>(q, K, h);
+}
+
 // The models and state numbers of the field tests.
 std::vector<std::pair<dense::model, int>> field_cases()
 {
@@ -124,6 +143,16 @@ template <class C, class R> ExpectedSite<C> expected_site(dense::model which, in
   return {std::move(weight), shift};
 }
 
+// The largest power of two of the scalar: finite, and twice it is not.
+template <class C> typename C::real_type largest_power_of_two()
+{
+  using R = typename C::real_type;
+  R large = C::real(1);
+  while (math::isfinite(R(2 * large)))
+    large = 2 * large;
+  return large;
+}
+
 // The larger of two moduli, and NaN once either is not finite, so that every comparison with it fails.
 // std::max(worst, NaN) is `worst`.
 template <class C, class R> R larger_modulus(R const& worst, R const& value)
@@ -152,6 +181,15 @@ template <class C, class R> R largest_difference(dense::tensor4<R> const& a, den
         for (index_type l = 0; l < a.extent(3); ++l)
           worst = larger_modulus<C>(worst, R(math::abs(a[i, j, k, l] - b[i, j, k, l])));
   return worst;
+}
+
+// A list as a tensor with one leg.
+template <class C, class R> dense::tensor4<R> as_tensor(std::vector<R> const& list)
+{
+  dense::tensor4<R> result(static_cast<index_type>(list.size()), 1, 1, 1, C::precision());
+  for (std::size_t i = 0; i < list.size(); ++i)
+    result[static_cast<index_type>(i), 0, 0, 0] = list[i];
+  return result;
 }
 
 // alpha a + beta b.
@@ -762,12 +800,8 @@ TYPED_TEST(ModelVertices, FieldBuildersRefuseBadInput)
     }
   {
     SCOPED_TRACE("a prefactor out of range");
-    // The largest power of two of the scalar: finite, and 4 times it is not.
-    R large = one;
-    while (math::isfinite(R(2 * large)))
-      large = 2 * large;
-    R const K = C::real(4);
-    ASSERT_TRUE(math::isfinite(large));
+    // The field is finite and K times it is not.
+    R const large = largest_power_of_two<C>(), K = C::real(4);
     expect_vertex_refused(2, pair, pair, K, large);
     expect_refused(2, pair, pair, pair, K, large);
     for (auto const which : {dense::model::clock, dense::model::potts})
@@ -788,5 +822,217 @@ TYPED_TEST(ModelVertices, FieldBuildersRefuseBadInput)
   EXPECT_THROW(static_cast<void>(clock_model::order_parameter<R>(1, C::precision())), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(potts_model::field_coupling<R>(1, C::precision())), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(potts_model::order_parameter<R>(1, C::precision())), std::invalid_argument);
+}
+
+TYPED_TEST(ModelVertices, BondWeightDerivativesAreTheDifferenceQuotient)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(9) / 10;
+  for (auto const& [which, last] :
+       std::vector<std::pair<dense::model, int>>{{dense::model::clock, 6}, {dense::model::potts, 4}})
+    for (int q = 2; q <= last; ++q)
+    {
+      SCOPED_TRACE(trace_name(which, q));
+      auto const model = which;
+      auto const weights = [&](R const& coupling) { return as_tensor<C>(bond_weights_of<R>(model, q, coupling)); };
+      // Measured, E(d) / d^2: 0.22 (float32 and float64, clock 6), against 1/2.  As for the field, this is the
+      // truncation error of the quotient, max |lambda'''| / 6, and not a rounding error, so the bound keeps a
+      // factor of two only.  E(d) / E(d / 2): 3.98 to 4.05 (float32), 4.0 (float64).
+      expect_central_difference<C>(weights, K, as_tensor<C>(bond_weight_derivatives_of<R>(which, q, K)),
+                                   C::real(1) / 2);
+    }
+}
+
+// The energy per site is u = - d(ln Z / N) / dK at fixed h, so dP/dK of the physical vertex
+// P(K) = exp(log_scale) T is - exp(log_scale) En.
+TYPED_TEST(ModelVertices, EnergyIsTheCouplingDerivative)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(9) / 10, zero = C::real(0);
+  for (auto const& [which, q] : field_cases())
+    for (R const& h : {field_values<C>()[0], field_values<C>()[1], zero})
+    {
+      auto const name = trace_name(which, q) + " h=" + format_scalar(h);
+      auto const model = which;
+      auto const states = q;
+      auto const check = [&](auto const& vertex_at, dense::tensor4<R> const& energy) {
+        auto const physical = [&](R const& coupling) {
+          auto const v = vertex_at(coupling);
+          return combination<C>(R(math::exp(v.log_scale)), v.tensor, zero, v.tensor);
+        };
+        R const factor = -math::exp(vertex_at(K).log_scale);
+        // Measured, E(d) / d^2: 16.2 (float32 and float64, clock 2 at h = -3/10 in the spin basis), against 32.
+        // The truncation error max |P'''| / 6 again, so the bound keeps a factor of two only.
+        // E(d) / E(d / 2): 3.97 to 4.02 (float32), 4.0 (float64).
+        expect_central_difference<C>(physical, K, combination<C>(factor, energy, zero, energy), C::real(32));
+      };
+      {
+        SCOPED_TRACE(name + " spin");
+        check([&](R const& coupling) { return spin_vertex_of<R>(model, states, coupling, h); },
+              spin_energy_of<R>(which, q, K, h));
+      }
+      {
+        SCOPED_TRACE(name + " charge");
+        check([&](R const& coupling) { return charge_vertex_of<R>(model, states, coupling, h); },
+              charge_energy_of<R>(which, q, K, h));
+      }
+    }
+}
+
+TYPED_TEST(ModelVertices, ChargeEnergyIsTheFourierTransform)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(9) / 10;
+  for (auto const& [which, q] : field_cases())
+    for (R const& h : {field_values<C>()[0], field_values<C>()[1], C::real(0)})
+    {
+      SCOPED_TRACE(trace_name(which, q) + " h=" + format_scalar(h));
+      auto const energy = fourier_deviation<C>(spin_energy_of<R>(which, q, K, h), charge_energy_of<R>(which, q, K, h));
+      // Measured, in epsilon, against 64 q^2, the bound of the vertex: real part 17 (float32, Potts 4) and 17.5
+      // (float64, clock 5), imaginary part 1.1 (float32, clock 5) and 2.3 (float64, Potts 4).
+      R const bound = C::real(64 * q * q) * C::epsilon();
+      EXPECT_TRUE(energy.real <= bound) << format_scalar(energy.real);
+      EXPECT_TRUE(energy.imaginary <= bound) << format_scalar(energy.imaginary);
+    }
+}
+
+TYPED_TEST(ModelVertices, ChargeEnergyConservesTheChargeAtZeroField)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(9) / 10, zero = C::real(0);
+  for (auto const& [which, q] : field_cases())
+  {
+    SCOPED_TRACE(trace_name(which, q));
+    auto const energy = charge_energy_of<R>(which, q, K, zero);
+    int broken = 0;
+    int conserving = 0;
+    for (int u = 0; u < q; ++u)
+      for (int l = 0; l < q; ++l)
+        for (int r = 0; r < q; ++r)
+          for (int d = 0; d < q; ++d)
+            if (energy[u, l, r, d] != 0) ++((u + l - r - d) % q == 0 ? conserving : broken);
+    EXPECT_EQ(broken, 0) << "elements that are not zero where the charge is not conserved";
+    EXPECT_GT(conserving, 0);
+  }
+}
+
+// With a = 2 at q = 2 and a = 3/2 at q = 3, a delta(s, 0) = cos(2 pi s / q) + a - 1, for the bond and for the
+// field.  Potts at a K and h therefore has the clock's E / J divided by a, less the constant (a - 1) / a of
+// each of the two bonds of a site and h times it for the field.
+TYPED_TEST(ModelVertices, ClockAndPottsEnergiesAreRelated)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(9) / 10;
+  for (int const q : {2, 3})
+    for (R const& h : field_values<C>())
+    {
+      SCOPED_TRACE("q=" + std::to_string(q) + " h=" + format_scalar(h));
+      R const potts_K = q == 2 ? R(2 * K) : R(3 * K / 2);
+      auto const vertex = clock_model::spin_vertex<R>(q, K, h).tensor;
+      auto const clock = clock_model::spin_energy<R>(q, K, h);
+      auto const potts = potts_model::spin_energy<R>(q, potts_K, h);
+      R const inverse = q == 2 ? R(C::real(1) / 2) : R(C::real(2) / 3);
+      R const constant = q == 2 ? R(-(1 + h / 2)) : R(-inverse * (1 + h / 2));
+      R const worst = largest_difference<C>(potts, combination<C>(inverse, clock, constant, vertex));
+      // Measured, in epsilon times the largest element of the clock's impurity: 2.7 (float32, q = 3 at h = 1/5)
+      // and 1.8 (float64, q = 2 at h = 1/5), against 32.
+      EXPECT_TRUE(worst <= 32 * C::epsilon() * largest_modulus<C>(clock)) << format_scalar(worst);
+    }
+}
+
+// On the one-site torus both bonds close on the site itself and have the energy -1.
+TYPED_TEST(ModelVertices, EnergyIsFiniteAtExtremeTemperatures)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  int const q = 3;
+  R const h = C::real(1) / 5;
+  auto const expect_energy = [&](dense::model which, R const& K, dense::scaled_tensor<R> const& vertex,
+                                 dense::tensor4<R> const& magnetization, dense::tensor4<R> const& energy,
+                                 R const& bound) {
+    EXPECT_TRUE(math::isfinite(largest_modulus<C>(magnetization)));
+    EXPECT_TRUE(math::isfinite(largest_modulus<C>(energy)));
+    R sum = C::real(0), weighted = C::real(0);
+    for (R const& c : expected_coupling<C>(which, q))
+    {
+      R const weight = math::exp(K * h * c);
+      sum += weight;
+      weighted += weight * c;
+    }
+    R const expected = -2 - h * weighted / sum;
+    R const u = dense::torus_trace(energy) / dense::torus_trace(vertex.tensor);
+    EXPECT_TRUE(relatively_near(u, expected, bound)) << format_scalar(u) << " against " << format_scalar(expected);
+  };
+  R const cold = C::real(20), hot = C::real(1) / 100;
+  // Measured, relative, in epsilon.  At K = 20: 0.9 (float32 and float64, clock and Potts), against 8.  At
+  // K = 1/100, where terms of the size 1 / K cancel: 5.0 (float32, clock) and 4.0 (float64, clock), against 64.
+  R const cold_bound = 8 * C::epsilon();
+  R const hot_bound = 64 * C::epsilon();
+  for (auto const which : {dense::model::clock, dense::model::potts})
+    for (auto const& [K, bound] : {std::pair<R, R>{cold, cold_bound}, std::pair<R, R>{hot, hot_bound}})
+    {
+      SCOPED_TRACE(trace_name(which, q) + " K=" + format_scalar(K));
+      expect_energy(which, K, spin_vertex_of<R>(which, q, K, h), spin_magnetization_of<R>(which, q, K, h),
+                    spin_energy_of<R>(which, q, K, h), bound);
+      expect_energy(which, K, charge_vertex_of<R>(which, q, K, h), charge_magnetization_of<R>(which, q, K, h),
+                    charge_energy_of<R>(which, q, K, h), bound);
+    }
+}
+
+// h c(s) - shift is infinite at the state against the field, whose weight is 0: it contributes nothing.
+TYPED_TEST(ModelVertices, EnergyIsFiniteWhereAWeightVanishes)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(1) / 2, h = largest_power_of_two<C>();
+  EXPECT_TRUE(math::isfinite(largest_modulus<C>(clock_model::spin_energy<R>(2, K, h))));
+  EXPECT_TRUE(math::isfinite(largest_modulus<C>(clock_model::charge_energy<R>(2, K, h))));
+}
+
+TYPED_TEST(ModelVertices, EnergyBuildersRefuseBadInput)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const one = C::real(1), zero = C::real(0), h = C::real(1) / 5;
+  R const infinite = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), C::precision());
+  R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
+  for (auto const which : {dense::model::clock, dense::model::potts})
+  {
+    SCOPED_TRACE(trace_name(which, 3));
+    for (R const& field : {nan, infinite, R(-infinite)})
+    {
+      EXPECT_THROW(static_cast<void>(spin_energy_of<R>(which, 3, one, field)), std::invalid_argument);
+      EXPECT_THROW(static_cast<void>(charge_energy_of<R>(which, 3, one, field)), std::invalid_argument);
+    }
+    for (R const& K : {zero, R(-one), nan, infinite})
+      EXPECT_THROW(static_cast<void>(bond_weight_derivatives_of<R>(which, 3, K)), std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(bond_weight_derivatives_of<R>(which, 1, one)), std::invalid_argument);
+  }
+
+  std::vector<R> const pair{one, one};
+  auto const expect_refused = [&](std::vector<R> const& lambda, std::vector<R> const& derivative,
+                                  std::vector<R> const& coupling) {
+    EXPECT_THROW(static_cast<void>(zn_vertex::spin_energy_impurity<R>(2, lambda, derivative, coupling, one, h)),
+                 std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(zn_vertex::charge_energy_impurity<R>(2, lambda, derivative, coupling, one, h)),
+                 std::invalid_argument);
+  };
+  EXPECT_NO_THROW(static_cast<void>(zn_vertex::spin_energy_impurity<R>(2, pair, pair, pair, one, h)));
+  EXPECT_NO_THROW(static_cast<void>(zn_vertex::charge_energy_impurity<R>(2, pair, pair, pair, one, h)));
+  expect_refused({one, zero}, pair, pair);
+  expect_refused({zero, one}, pair, pair);
+  for (std::vector<R> const& wrong :
+       {std::vector<R>{}, std::vector<R>{one}, std::vector<R>{one, one, one}, std::vector<R>{one, nan}})
+  {
+    SCOPED_TRACE("a list of " + std::to_string(wrong.size()) + " entries");
+    expect_refused(wrong, pair, pair);
+    expect_refused(pair, wrong, pair);
+    expect_refused(pair, pair, wrong);
+  }
 }
 } // namespace

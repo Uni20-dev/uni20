@@ -12,7 +12,7 @@ counterpart is [Dense HOTRG](dense_hotrg.md).
 | `u1_hotrg.hpp` | `charge_group`, the site tensor, the cut rules, the step, the flow, the ring readers |
 | `u1_hotrg_reference.hpp` | the same quantities by dense loops, for comparison only |
 | `xy_model.hpp` | the XY model: `block_vertex`, its U(1) block vertex |
-| `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, and the dense vertex in a field with its magnetization impurity |
+| `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, and the dense vertex in a field with its magnetization and energy impurities |
 | `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor, and the dense vertices and one-site impurities in a field |
 | `clock_potts_hotrg.hpp` | `block_vertex`, the vertex of the selected model, `coupling`, and the example's ring reader |
 | `xy_hotrg_example.cpp` and the other `xy_hotrg_*` files | the XY executable, its checks and level spectroscopy |
@@ -37,7 +37,7 @@ weights, critical couplings and charge-basis vertex, which the modules call.
 module supplies into the block and the spin form. It refuses a weight that is
 negative or not a number, and the spin form is for weights with
 `λ_m = λ_{q-m}`. It also builds the dense forms in an external field, described
-under [External field](#external-field-and-magnetization).
+under [External field](#external-field-and-magnetization) and [Energy](#energy).
 
 | Model | Spin basis, dense | Charge basis, dense | Charge basis, block tensor |
 | --- | --- | --- | --- |
@@ -159,19 +159,60 @@ field. They are real because `c` and `o` are even in `s`; the builders of
 `h = 0` both vertices are the forms without a field, element for element: every
 `w(s)` is 1, and the charge form takes `w^(n) = delta(n, 0)` exactly.
 
+### Energy
+
+The energy per site in units of `J` is
+
+```text
+u = <E> / (N J) = - d(ln Z / N) / dK    at fixed h
+```
+
+It includes the field term: `u` is the average of all of `E / J` above, not of
+the bonds alone. The vertex with its prefactor holds the whole dependence of `Z`
+on `K`, so the energy impurity `En` is minus the derivative of
+`exp(log_scale) T`, with `exp(log_scale)` divided out. It shares the prefactor
+of the vertex at the same `(q, K, h)`. With `w'(s) = (h c(s) - shift) w(s)` and
+`λ'_m = dλ_m / dK`, the list `bond_weight_derivatives`:
+
+```text
+En = - ( dT/dK + (2 + shift) T )
+
+spin    M'(d) = dM(d)/dK = (1/q) sum_m sqrt(q) λ'_m / (2 sqrt(sqrt(q) λ_m)) cos(2 pi m d / q)
+        dT/dK = sum_s w'(s) M M M M
+              + sum_s w(s) (M' M M M + M M' M M + M M M' M + M M M M')
+
+charge  g_m   = λ'_m / (2 λ_m)
+        dT/dK = (w')^(n) sqrt(λ_u λ_l λ_r λ_d) + T (g_u + g_l + g_r + g_d)
+```
+
+The charge form is the Fourier transform of the spin form. At `h = 0` every
+`w'(s)` is 0, and the charge form is exactly zero wherever `u + l - r - d` is not
+a multiple of `q`. Both forms divide by the bond weights and need them to be
+positive.
+
+The expectation value of an impurity, the network with one vertex replaced by it
+divided by the network without the replacement, is the quantity itself: `m` for
+the magnetization, `u` for the energy, with no factor or constant to add.
+
+### Functions
+
 | Function | Basis | Result |
 | --- | --- | --- |
 | `spin_vertex(q, K, h)` | spin | vertex and its prefactor, by `zn_vertex::spin_in_field` |
 | `charge_vertex(q, K, h)` | charge | vertex and its prefactor, by `zn_vertex::charge_in_field` |
 | `spin_magnetization(q, K, h)` | spin | impurity of `o(s)`, by `zn_vertex::spin_site_impurity` |
 | `charge_magnetization(q, K, h)` | charge | impurity of `o(s)`, by `zn_vertex::charge_site_impurity` |
+| `spin_energy(q, K, h)` | spin | impurity of `u`, by `zn_vertex::spin_energy_impurity` |
+| `charge_energy(q, K, h)` | charge | impurity of `u`, by `zn_vertex::charge_energy_impurity` |
+| `bond_weight_derivatives(q, K)` | | the list `dλ_m / dK` |
 | `field_coupling(q, p)` | | the list `c(s)` at precision `p` |
 | `order_parameter(q, p)` | | the list `o(s)` at precision `p` |
 
-`clock_model` and `potts_model` both have all six. The four that take `h` throw
+`clock_model` and `potts_model` both have all nine. The six that take `h` throw
 `std::invalid_argument` for a field or a prefactor that is not finite, and where
-`bond_weights` does. `field_coupling` and `order_parameter` throw it for `q < 2`
-only.
+`bond_weights` does; the two energy functions also for a bond weight that is
+zero. `bond_weight_derivatives` throws it for `q < 2` and for a `K` that is not
+finite and positive, `field_coupling` and `order_parameter` for `q < 2` only.
 
 ## The charge group
 

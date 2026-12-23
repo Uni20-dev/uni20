@@ -14,7 +14,9 @@
 //
 // the largest site weight is exactly 1 for either sign of h, and the prefactor is 2K + K shift.  An
 // impurity is the vertex with w(s) x(s) in the place of w(s), and shares the vertex's prefactor.
-// Both lists must be even, c(s) = c(q - s); the charge-basis tensors are real only then.  The builders
+// The energy impurity is minus the derivative of the vertex in K, its prefactor included, and takes the
+// derivatives of the bond weights as a further list, `lambda_derivative`.
+// Both lists c and x must be even, c(s) = c(q - s); the charge-basis tensors are real only then.  The builders
 // do not check it.  A field breaks Z(q), so these forms are dense and have no block tensor.
 #pragma once
 
@@ -42,6 +44,14 @@ namespace detail
 inline void require_states(int q)
 {
   if (q < 2) throw std::invalid_argument("zn_vertex: q must be at least 2");
+}
+
+// The conditions dense_hotrg::bond_weights puts on its arguments.
+template <uni20::Real R> void require_states_and_coupling(int q, R const& K)
+{
+  require_states(q);
+  if (!uni20::isfinite(K) || !(K > 0)) throw std::invalid_argument("zn_vertex: K must be finite and positive");
+  if (uni20::precision_of(K).is_exact()) throw std::invalid_argument("zn_vertex: K has no finite working precision");
 }
 
 template <uni20::Real R> void require_weights(int q, std::vector<R> const& lambda, R const& log_prefactor)
@@ -78,6 +88,18 @@ template <uni20::Real R> std::vector<R> bond_root(int q, std::vector<R> const& l
   for (R const& weight : lambda)
     mu.push_back(uni20::math::sqrt(root_q * weight));
   return from_fourier_weights(q, mu, p);
+}
+
+// M'(d) = dM(d)/dK, for the derivatives lambda'_m of the bond weights: d mu_m / dK = sqrt(q) lambda'_m / (2 mu_m).
+template <uni20::Real R>
+std::vector<R> bond_root_derivative(int q, std::vector<R> const& lambda, std::vector<R> const& lambda_derivative,
+                                    uni20::Precision p)
+{
+  R const root_q = uni20::math::sqrt(uni20::scalar_at_precision<R>(q, p));
+  std::vector<R> mu_derivative;
+  for (std::size_t m = 0; m < lambda.size(); ++m)
+    mu_derivative.push_back(root_q * lambda_derivative[m] / (2 * uni20::math::sqrt(root_q * lambda[m])));
+  return from_fourier_weights(q, mu_derivative, p);
 }
 
 // T[a,b,c,e] = sum_s site(s) A(s-a) B(s-b) C(s-c) E(s-e), the differences mod q, for the bond roots
@@ -129,23 +151,23 @@ template <uni20::Real R> void require_finite_entries(std::vector<R> const& list,
     if (!uni20::isfinite(value)) throw std::invalid_argument(message);
 }
 
-// The site weights w(s) in the field h, the prefactor 2K + K shift they go with, and the exponents
-// h c(s) - shift = d ln w(s) / dK, of which the largest is exactly 0 and none is positive.
+// The site weights w(s) in the field h, the prefactor 2K + K shift they go with, the exponents
+// h c(s) - shift = d ln w(s) / dK, of which the largest is exactly 0 and none is positive, and the shift.
 template <uni20::Real R> struct field_weights
 {
     std::vector<R> weight;
     R log_prefactor;
     std::vector<R> exponent;
+    R shift;
 };
 
 template <uni20::Real R>
 field_weights<R> weights_in_field(int q, std::vector<R> const& coupling, R const& K, R const& h)
 {
-  require_states(q);
+  require_states_and_coupling(q, K);
   if (coupling.size() != static_cast<std::size_t>(q))
     throw std::invalid_argument("zn_vertex: one field coupling per state");
   require_finite_entries(coupling, "zn_vertex: a field coupling is not finite");
-  if (!uni20::isfinite(K) || !(K > 0)) throw std::invalid_argument("zn_vertex: K must be finite and positive");
   if (!uni20::isfinite(h)) throw std::invalid_argument("zn_vertex: the field is not finite");
   // The products are stored before the shift is taken from them.  In exp(K * (h * value - shift)) the
   // compiler may fuse h * value with the subtraction, which leaves a rounding error at the maximum.
@@ -159,7 +181,38 @@ field_weights<R> weights_in_field(int q, std::vector<R> const& coupling, R const
     value -= shift;
     weight.push_back(uni20::math::exp(K * value));
   }
-  return {std::move(weight), 2 * K + K * shift, std::move(exponent)};
+  return {std::move(weight), 2 * K + K * shift, std::move(exponent), shift};
+}
+
+// The Fourier weights w^(n) of the site weights; delta(n, 0) exactly at h = 0, where every w(s) is 1.
+template <uni20::Real R>
+std::vector<R> site_transform(int q, field_weights<R> const& site, R const& h, uni20::Precision p)
+{
+  if (h != 0) return from_fourier_weights(q, site.weight, p);
+  std::vector<R> transform(static_cast<std::size_t>(q), uni20::scalar_at_precision<R>(0, p));
+  transform.front() = uni20::scalar_at_precision<R>(1, p);
+  return transform;
+}
+
+// w'(s) = dw(s)/dK = (h c(s) - shift) w(s), which is 0 for every s at h = 0.  A weight that is 0 has an
+// exponent that may be infinite, and the derivative 0.
+template <uni20::Real R> std::vector<R> weight_derivatives(field_weights<R> const& site)
+{
+  std::vector<R> derivative = site.weight;
+  for (std::size_t s = 0; s < derivative.size(); ++s)
+    if (derivative[s] != 0) derivative[s] *= site.exponent[s];
+  return derivative;
+}
+
+// What the energy asks of the bond weights beyond require_weights: it divides by them.
+template <uni20::Real R>
+void require_differentiable_weights(std::vector<R> const& lambda, std::vector<R> const& lambda_derivative)
+{
+  if (lambda_derivative.size() != lambda.size())
+    throw std::invalid_argument("zn_vertex: one derivative of a bond weight per state");
+  require_finite_entries(lambda_derivative, "zn_vertex: a derivative of a bond weight is not finite");
+  for (R const& value : lambda)
+    if (value == 0) throw std::invalid_argument("zn_vertex: the energy needs bond weights that are not zero");
 }
 
 // w(s) x(s).
@@ -270,15 +323,7 @@ template <uni20::Real R>
   auto const site = detail::weights_in_field(q, coupling, K, h);
   detail::require_weights(q, lambda, site.log_prefactor);
   auto const p = uni20::precision_of(K);
-  std::vector<R> transform;
-  if (h == 0)
-  {
-    transform.assign(static_cast<std::size_t>(q), uni20::scalar_at_precision<R>(0, p));
-    transform.front() = uni20::scalar_at_precision<R>(1, p);
-  }
-  else
-    transform = detail::from_fourier_weights(q, site.weight, p);
-  return {detail::charge_product(q, transform, lambda, p), site.log_prefactor};
+  return {detail::charge_product(q, detail::site_transform(q, site, h, p), lambda, p), site.log_prefactor};
 }
 
 /// \brief The dense spin-basis impurity of a one-site observable, in the layout [u, l, r, d].
@@ -315,6 +360,87 @@ template <uni20::Real R>
   auto const weight = detail::weighted_observable(q, std::move(site.weight), observable);
   auto const p = uni20::precision_of(K);
   return detail::charge_product(q, detail::from_fourier_weights(q, weight, p), lambda, p);
+}
+
+/// \brief The dense spin-basis impurity of the energy per site in units of J, in the layout [u, l, r, d].
+/// \details The energy per site is u = - d(ln Z / N) / dK at fixed h and includes the field term.  With
+///          T = spin_in_field at K and h, the impurity is
+///
+///              En = - (dT/dK + (2 + shift) T),
+///              dT/dK = sum_s w'(s) M M M M + sum_s w(s) (M' M M M + M M' M M + M M M' M + M M M M'),
+///
+///          with w'(s) = (h c(s) - shift) w(s) and M' = dM/dK, the legs in the order of spin_in_field.
+///          Its prefactor is that of spin_in_field at the same K and h.  lambda_derivative are the
+///          derivatives d lambda_m / dK at K.  c must be even in s, which is not checked.
+/// \throws std::invalid_argument As spin_in_field, or if a bond weight is zero or lambda_derivative does
+///         not have q finite entries.
+template <uni20::Real R>
+[[nodiscard]] dense_hotrg::tensor4<R> spin_energy_impurity(int q, std::vector<R> const& lambda,
+                                                           std::vector<R> const& lambda_derivative,
+                                                           std::vector<R> const& coupling, R const& K, R const& h)
+{
+  auto const site = detail::weights_in_field(q, coupling, K, h);
+  detail::require_weights(q, lambda, site.log_prefactor);
+  detail::require_differentiable_weights(lambda, lambda_derivative);
+  auto const p = uni20::precision_of(K);
+  auto const root = detail::bond_root(q, lambda, p);
+  auto const root_derivative = detail::bond_root_derivative(q, lambda, lambda_derivative, p);
+
+  // The terms with M on every leg: the site factor -(w'(s) + (2 + shift) w(s)).
+  auto site_term = detail::weight_derivatives(site);
+  for (std::size_t s = 0; s < site_term.size(); ++s)
+    site_term[s] = -(site_term[s] + (2 + site.shift) * site.weight[s]);
+  auto energy = detail::sum_over_states(q, site_term, {&root, &root, &root, &root}, p);
+  for (std::size_t leg = 0; leg < 4; ++leg)
+  {
+    std::array<std::vector<R> const*, 4> roots{&root, &root, &root, &root};
+    roots[leg] = &root_derivative;
+    auto const bond_term = detail::sum_over_states(q, site.weight, roots, p);
+    for (dense_hotrg::idx a = 0; a < q; ++a)
+      for (dense_hotrg::idx b = 0; b < q; ++b)
+        for (dense_hotrg::idx c = 0; c < q; ++c)
+          for (dense_hotrg::idx e = 0; e < q; ++e)
+            energy[a, b, c, e] -= bond_term[a, b, c, e];
+  }
+  return energy;
+}
+
+/// \brief The dense charge-basis impurity of the energy per site in units of J, in the layout [u, l, r, d].
+/// \details The unitary Fourier transform of spin_energy_impurity.  With T = charge_in_field at K and h it is
+///
+///              En = - (dT/dK + (2 + shift) T),
+///              dT/dK = (w')^(u + l - r - d mod q) sqrt(lambda_u lambda_l lambda_r lambda_d)
+///                      + T (g_u + g_l + g_r + g_d),      g_m = lambda'_m / (2 lambda_m),
+///
+///          with the prefactor of charge_in_field.  At h = 0 it is exactly zero wherever
+///          u + l - r - d is not a multiple of q.  c must be even in s, which is not checked.
+/// \throws std::invalid_argument As spin_energy_impurity.
+template <uni20::Real R>
+[[nodiscard]] dense_hotrg::tensor4<R> charge_energy_impurity(int q, std::vector<R> const& lambda,
+                                                             std::vector<R> const& lambda_derivative,
+                                                             std::vector<R> const& coupling, R const& K, R const& h)
+{
+  auto const site = detail::weights_in_field(q, coupling, K, h);
+  detail::require_weights(q, lambda, site.log_prefactor);
+  detail::require_differentiable_weights(lambda, lambda_derivative);
+  auto const p = uni20::precision_of(K);
+  auto const vertex = detail::charge_product(q, detail::site_transform(q, site, h, p), lambda, p);
+  // (w')^ is exactly 0 at h = 0: every term of the cosine sum is.
+  auto energy =
+      detail::charge_product(q, detail::from_fourier_weights(q, detail::weight_derivatives(site), p), lambda, p);
+  std::vector<R> g;
+  for (std::size_t m = 0; m < lambda.size(); ++m)
+    g.push_back(lambda_derivative[m] / (2 * lambda[m]));
+  auto const leg = [&](dense_hotrg::idx charge) -> R const& { return g[static_cast<std::size_t>(charge)]; };
+  for (dense_hotrg::idx u = 0; u < q; ++u)
+    for (dense_hotrg::idx l = 0; l < q; ++l)
+      for (dense_hotrg::idx r = 0; r < q; ++r)
+        for (dense_hotrg::idx d = 0; d < q; ++d)
+        {
+          R const rate = leg(u) + leg(l) + leg(r) + leg(d) + (2 + site.shift);
+          energy[u, l, r, d] = -(energy[u, l, r, d] + vertex[u, l, r, d] * rate);
+        }
+  return energy;
 }
 
 } // namespace uni20::examples::zn_vertex
