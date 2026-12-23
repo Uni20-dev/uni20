@@ -583,6 +583,65 @@ deterministic per-edge tag agreement that SPMD MPI requires
 through them is ill-defined without un-scaling on store. A transposed view (pure
 stride flip, no scaling) may be assignable.
 
+### Joining and splitting two legs
+
+Include `<uni20/symmetry/block_tensor_join.hpp>`. For two legs of the same
+symmetry, `join_legs(a, b)` describes the map from the ordered pair
+`(a, b)` to a single leg `w`. It requires unique fusion, bosonic braiding
+and a trivial associator, like the planar operations.
+
+```cpp
+auto u = join_legs(a, b);
+auto const& w = u.joined_space();
+auto joined = contract(t, adjoint(u)); // (v) <- (a, b) becomes (v) <- (w)
+auto back = contract(joined, u);       // (v) <- (a, b)
+```
+
+On the output side, `contract(u, t)` joins the two outputs and
+`contract(adjoint(u), joined)` splits the single output. With extra legs,
+use `contract_adjacent<2>` to join or `contract_adjacent<1>` to split.
+The map acts on the last inputs when placed on the right and the first
+outputs when placed on the left. The spaces must match exactly, including
+labels and explicit duals. Permute other legs into position first. Such a
+permutation can introduce a crossing.
+
+Two `QNumSpace` legs give a `QNumSpace` with their summed charge. Every
+other pair of `QNumSpace`, `LocalSpace` and `BlockSpace` legs gives a
+`BlockSpace`. Duals contribute their dual charges and keep the original
+basis order. **The order inside each joined sector is the block SVD order.**
+Group pairs by total charge, retaining lexicographic key order within each
+group. Distinct occurrences of a local charge occupy distinct positions.
+Within a pair of multiplicities `m` and `n`, entry `(i, j)` goes to
+`offset + i + m * j`, so the first leg varies fastest. A fixed charge or a
+single local occurrence contributes multiplicity one. For example, if
+two pairs contribute sizes 2 × 3 and 1 × 2 to one charge, their offsets
+are 0 and 6. The joined multiplicity is 8.
+
+The map and its adjoint share immutable spaces and positions. They have no
+elements, scalar type or storage policy. Each application owns its result
+and copies values without arithmetic, preserving the tensor's scalar type,
+precision, signed zeros and NaN payloads. By default it packs sparse blocks
+in the tensor's leaf storage. Use `contract<OutputStorage>` or
+`contract_adjacent<N, OutputStorage>` to choose another local block policy
+with the same leaf storage. Parallel output policies submit a synchronous
+scheduler batch with one work item per target block that receives data.
+All fragments going to that block are copied by the same work item.
+CUDA uses strided copies on the same device.
+Async storage and compressed diagonal blocks are unsupported.
+
+Joining leaves zeros at every position whose source block is missing,
+at the tensor's precision. Splitting stores **every** piece of each stored
+joined block, including zero pieces. A round trip can therefore add stored
+keys while preserving all values. Complete output storage also includes
+every other legal block as a zero.
+
+For a small reference calculation, `materialize_join<double>(u)` builds
+the forward map explicitly as a host `BlockTensor` of zeros and ones.
+Pass a precision for a runtime scalar, as in `materialize_join<mpreal>(u, p)`.
+The stored map can be much larger than the tensor it acts on. Only the
+materialized tensor supports ordinary tensor operations such as `norm_host`
+and `linalg::svd`.
+
 ### Positional contraction and partial trace
 
 Include `<uni20/symmetry/block_tensor_pairs.hpp>` to request arbitrary

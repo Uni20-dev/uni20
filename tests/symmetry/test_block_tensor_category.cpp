@@ -1,6 +1,7 @@
 #include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_eigh.hpp>
+#include <uni20/symmetry/block_tensor_join.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
@@ -210,6 +211,7 @@ TEST(BlockTensorCategory, FermionicFactorRequiresAdmission)
 {
   register_test_factor<Factor::fermion>();
   Symmetry const fermion{"P:fZ2"};
+  EXPECT_THROW((void)join_legs(BlockSpace(fermion), BlockSpace(fermion)), std::invalid_argument);
   EXPECT_EQ((Symmetry{"P:fZ2,N:U(1)"}.braiding_style()), B::fermionic);
   EXPECT_EQ((Symmetry{"N:U(1),P:fZ2"}.braiding_style()), B::fermionic);
   try
@@ -232,6 +234,7 @@ TEST(BlockTensorCategory, ProductWithMultipleFusionOutputsRejectsUniqueFusion)
   register_test_factor<Factor::multiple>();
   Symmetry const sym{"N:U(1),X:Multiple"};
   EXPECT_EQ(sym.fusion_style(), F::multiplicity_free);
+  EXPECT_THROW((void)join_legs(BlockSpace(sym), BlockSpace(sym)), std::invalid_argument);
   EXPECT_THROW(make_matrix<BosonicAbelian>(sym), std::invalid_argument);
 }
 
