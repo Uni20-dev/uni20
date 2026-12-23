@@ -309,10 +309,13 @@ enum class SvdVectorExtent
 };
 
 /// \brief Algorithm choice for a dense SVD.
+/// \details No backend runs every driver. A call whose driver the selected backend does not run is refused.
+///          `Jacobi` is cuSOLVER `gesvdj` and runs on CUDA matrices only.
 enum class SvdDriver
 {
   Default,
-  DivideAndConquer
+  DivideAndConquer,
+  Jacobi
 };
 
 /// \brief Return the enumerator name of an SVD driver, as written in `SvdDriver`.
@@ -324,6 +327,8 @@ enum class SvdDriver
       return "Default";
     case SvdDriver::DivideAndConquer:
       return "DivideAndConquer";
+    case SvdDriver::Jacobi:
+      return "Jacobi";
   }
   return "unknown";
 }

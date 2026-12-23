@@ -2,6 +2,7 @@
 #include <uni20/core/types.hpp>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/linalg/ops/svd.hpp>
+#include <uni20/linalg/ops/truncated_svd.hpp>
 #include <uni20/linalg/svd_errors.hpp>
 #include <uni20/tensor/tensor.hpp>
 
@@ -15,6 +16,7 @@
 #include <cstddef>
 #include <limits>
 #include <optional>
+#include <stdexcept>
 #include <string_view>
 #include <type_traits>
 #include <typeinfo>
@@ -1096,5 +1098,68 @@ TEST(SvdTest, RowMajorWorkspaceWithDivideAndConquerNamesTheDriverAndKeepsTheLayo
                                           "'DivideAndConquer': all runtime candidates declined");
     ASSERT_FALSE(e.backend_attempts().empty());
     EXPECT_EQ(e.backend_attempts()[0].runtime_result, KernelAttempt::unsupported_layout);
+  }
+}
+
+TEST(SvdTest, DriverNamesAreTheEnumerators)
+{
+  using uni20::linalg::SvdDriver;
+  EXPECT_EQ(uni20::linalg::svd_driver_name(SvdDriver::Default), "Default");
+  EXPECT_EQ(uni20::linalg::svd_driver_name(SvdDriver::DivideAndConquer), "DivideAndConquer");
+  EXPECT_EQ(uni20::linalg::svd_driver_name(SvdDriver::Jacobi), "Jacobi");
+}
+
+TEST(SvdTest, JacobiIsRefusedOnTheHost)
+{
+  using namespace uni20::linalg;
+  ErrorModeGuard const throwing;
+  auto const m = make_full_rank_matrix<double>(4, 3);
+  uni20::DenseMatrix<double> const empty(0, 3);
+  auto const jacobi = SvdDriver::Jacobi;
+  auto expect_refusal = [](auto const& call) {
+    try
+    {
+      call();
+      FAIL() << "a refused SVD driver ran";
+    }
+    catch (SvdDriverDispatchError const& e)
+    {
+      EXPECT_EQ(e.driver(), SvdDriver::Jacobi);
+      EXPECT_NE(std::string_view(e.what()).find("Jacobi"), std::string_view::npos);
+    }
+  };
+
+  expect_refusal([&] { (void)svd(m, {.driver = jacobi}); });
+  expect_refusal([&] { (void)svd(uni20::DenseMatrix<double>(m), {.driver = jacobi}); });
+  expect_refusal([&] { (void)svd(empty, {.driver = jacobi}); });
+  expect_refusal([&] { (void)truncated_svd(m, {}, {.driver = jacobi}); });
+  expect_refusal([&] { (void)svd(m, std::array{0}, std::array{1}, {.driver = jacobi}); });
+  expect_refusal([&] { (void)svd_left(m, SvdVectorExtent::Reduced, jacobi); });
+  expect_refusal([&] { (void)svd_right(m, SvdVectorExtent::Reduced, jacobi); });
+}
+
+TEST(SvdTest, JacobiNotConvergedErrorStatesSweepsAndResidual)
+{
+  using namespace uni20::linalg;
+  JacobiNotConvergedError const error(JacobiConvergence{.residual = 0.5, .sweeps = 7, .converged = false});
+  EXPECT_STREQ(error.what(), "cuSOLVER Jacobi SVD did not converge in 7 sweeps (residual 0.5)");
+  EXPECT_EQ(error.convergence().sweeps, 7);
+  EXPECT_EQ(error.convergence().residual, 0.5);
+  EXPECT_FALSE(error.convergence().converged);
+}
+
+TEST(SvdTest, CudaDriverValidatorLetsDefaultAndJacobiThrough)
+{
+  using namespace uni20::linalg;
+  EXPECT_NO_THROW(detail::validate_cuda_svd_driver({.driver = SvdDriver::Default}));
+  EXPECT_NO_THROW(detail::validate_cuda_svd_driver({.driver = SvdDriver::Jacobi}));
+  try
+  {
+    detail::validate_cuda_svd_driver({.driver = SvdDriver::DivideAndConquer});
+    FAIL() << "a refused SVD driver was accepted";
+  }
+  catch (std::invalid_argument const& error)
+  {
+    EXPECT_STREQ(error.what(), "CUDA SVD does not support SvdDriver::DivideAndConquer");
   }
 }
