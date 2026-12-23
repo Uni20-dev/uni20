@@ -5,6 +5,10 @@
 #include <uni20/symmetry/u1.hpp>
 #include <uni20/symmetry/zn.hpp>
 
+#if UNI20_BACKEND_CUDA
+#include <uni20/storage/cuda_storage.hpp>
+#endif
+
 #include "block_tensor_test_indices.hpp"
 #include <gtest/gtest.h>
 
@@ -36,6 +40,12 @@ concept CanJoin = requires(Three<In> const& t, Map const& u) { contract<Out>(t, 
 static_assert(CanJoin<Sparse, Complete>);
 static_assert(!CanJoin<AsyncSeparateSparseBlockStorage<>, Sparse>);
 static_assert(!CanJoin<Sparse, AsyncSeparateSparseBlockStorage<>>);
+static_assert(!CanJoin<PackedDiagonalBlockStorage<>, Sparse>);
+#if UNI20_BACKEND_CUDA
+using DeviceSparse = PackedSparseBlockStorage<CudaStorage>;
+static_assert(CanJoin<DeviceSparse, DeviceSparse>);
+static_assert(!CanJoin<PackedDiagonalBlockStorage<CudaStorage>, DeviceSparse>);
+#endif
 
 template <class X, class Y> void expect_same_bits(X const& actual, Y const& expected)
 {
