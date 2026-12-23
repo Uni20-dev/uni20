@@ -1,7 +1,7 @@
 /**
  * \file block_tensor_svd.hpp
  * \ingroup symmetry
- * \brief Staged host and CUDA singular value decompositions of bosonic Abelian BlockTensor values.
+ * \brief Staged host and CUDA singular value decompositions of BlockTensor values with unique fusion.
  */
 
 #pragma once
@@ -109,7 +109,6 @@ struct BlockSvdStateId
 /// \brief One charge-labelled entry in a globally sorted singular spectrum.
 /// \details Selection takes a span of states, so the state type retains the
 ///          category even after the spectrum is detached from its decomposition.
-///          The current selection overloads accept the default category only.
 template <uni20::Real Real, class CategoryType = symmetry::BosonicAbelian> struct BlockSvdState
 {
     using category_type = CategoryType;
@@ -119,12 +118,12 @@ template <uni20::Real Real, class CategoryType = symmetry::BosonicAbelian> struc
 
 template <uni20::Real Real> class BlockSvdSelection;
 
-template <uni20::Real Real>
-[[nodiscard]] auto make_svd_selection(std::span<BlockSvdState<Real> const> spectrum,
+template <uni20::Real Real, symmetry::UniqueFusionCategory CategoryType>
+[[nodiscard]] auto make_svd_selection(std::span<BlockSvdState<Real, CategoryType> const> spectrum,
                                       std::span<BlockSvdStateId const> requested) -> BlockSvdSelection<Real>;
 
-template <uni20::Real Real>
-[[nodiscard]] auto select_svd_states(std::span<BlockSvdState<Real> const> spectrum,
+template <uni20::Real Real, symmetry::UniqueFusionCategory CategoryType>
+[[nodiscard]] auto select_svd_states(std::span<BlockSvdState<Real, CategoryType> const> spectrum,
                                      linalg::SvdTruncationPolicy<Real> const& policy = {}) -> BlockSvdSelection<Real>;
 
 /// \brief Arbitrary paired-state selection from a block-SVD spectrum.
@@ -141,12 +140,12 @@ template <uni20::Real Real> class BlockSvdSelection {
         : state_ids_(std::move(state_ids)), truncation_(std::move(truncation))
     {}
 
-    template <uni20::Real OtherReal>
-    friend auto make_svd_selection(std::span<BlockSvdState<OtherReal> const> spectrum,
+    template <uni20::Real OtherReal, symmetry::UniqueFusionCategory CategoryType>
+    friend auto make_svd_selection(std::span<BlockSvdState<OtherReal, CategoryType> const> spectrum,
                                    std::span<BlockSvdStateId const> requested) -> BlockSvdSelection<OtherReal>;
 
-    template <uni20::Real OtherReal>
-    friend auto select_svd_states(std::span<BlockSvdState<OtherReal> const> spectrum,
+    template <uni20::Real OtherReal, symmetry::UniqueFusionCategory CategoryType>
+    friend auto select_svd_states(std::span<BlockSvdState<OtherReal, CategoryType> const> spectrum,
                                   linalg::SvdTruncationPolicy<OtherReal> const& policy) -> BlockSvdSelection<OtherReal>;
 
     std::vector<BlockSvdStateId> state_ids_;
@@ -204,8 +203,8 @@ template <uni20::Real Real> class SvdNonnegativeSum {
     Real correction_{};
 };
 
-template <uni20::Real Real>
-auto summarize_svd_selection(std::span<BlockSvdState<Real> const> spectrum,
+template <uni20::Real Real, symmetry::UniqueFusionCategory CategoryType>
+auto summarize_svd_selection(std::span<BlockSvdState<Real, CategoryType> const> spectrum,
                              std::span<unsigned char const> selected) -> linalg::SvdTruncationInfo<Real>
 {
   Real scale{};
@@ -401,7 +400,7 @@ class BlockSvdDecomposition {
 
     /// \brief Return unpaired full left vectors in the dimensional-excess null space.
     auto left_null_space() const -> BlockSvdVectorSelection
-      requires std::same_as<category_type, symmetry::BosonicAbelian>
+      requires symmetry::UniqueFusionCategory<category_type>
     {
       std::vector<BlockSvdStateId> result;
       for (Sector const& sector : sectors_)
@@ -416,7 +415,7 @@ class BlockSvdDecomposition {
 
     /// \brief Return unpaired full right vectors in the dimensional-excess null space.
     auto right_null_space() const -> BlockSvdVectorSelection
-      requires std::same_as<category_type, symmetry::BosonicAbelian>
+      requires symmetry::UniqueFusionCategory<category_type>
     {
       std::vector<BlockSvdStateId> result;
       for (Sector const& sector : sectors_)
@@ -517,7 +516,7 @@ template <BlockTensorView Tensor> auto svd_sector_inputs(Tensor const& tensor, l
 /// \param factorizer Receives the assembled sector matrix as an rvalue and may reuse its storage.
 /// \return Reusable per-charge decomposition and globally ordered spectrum.
 template <ImmediateBlockTensorView Tensor, class Measurements, class Event, class Factorizer>
-  requires BosonicAbelianBlockTensor<Tensor> && uni20::RealOrComplex<block_tensor_value_t<Tensor>> &&
+  requires PlanarBlockTensor<Tensor> && uni20::RealOrComplex<block_tensor_value_t<Tensor>> &&
            performance::BatchMeasurementPolicy<Measurements, Event>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options, Measurements& measurements,
                              Event batch_event, Factorizer&& factorizer)
@@ -580,7 +579,7 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
 
 /// \brief Factorize an immediate BlockTensorView with performance measurements.
 template <ImmediateBlockTensorView Tensor, class Measurements, class Event>
-  requires BosonicAbelianBlockTensor<Tensor> && detail::HostSectorSvdScalar<block_tensor_value_t<Tensor>> &&
+  requires PlanarBlockTensor<Tensor> && detail::HostSectorSvdScalar<block_tensor_value_t<Tensor>> &&
            performance::BatchMeasurementPolicy<Measurements, Event>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options, Measurements& measurements,
                              Event batch_event)
@@ -598,7 +597,7 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event>
 /// \param options Dense provider driver and singular-vector extents.
 /// \return Reusable per-charge decomposition and globally ordered spectrum.
 template <ImmediateBlockTensorView Tensor>
-  requires BosonicAbelianBlockTensor<Tensor> && detail::HostSectorSvdScalar<block_tensor_value_t<Tensor>>
+  requires PlanarBlockTensor<Tensor> && detail::HostSectorSvdScalar<block_tensor_value_t<Tensor>>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options = {})
 {
   performance::NoMeasurements measurements;
@@ -775,7 +774,7 @@ template <class Scalar>
 // multiple axes requires a contiguous column-major block.
 template <class Tensor>
 concept CudaSectorSvdSource =
-    BosonicAbelianBlockTensor<Tensor> && (!ImmediateBlockTensorView<Tensor>) && (!DiagonalBlockTensorView<Tensor>) &&
+    PlanarBlockTensor<Tensor> && (!ImmediateBlockTensorView<Tensor>) && (!DiagonalBlockTensorView<Tensor>) &&
     linalg::detail::cusolver_backend::CusolverScalar<block_tensor_value_t<Tensor>> &&
     cuda::BufferMdspec<tensor_mdspec_t<block_tensor_const_block_t<Tensor>>> &&
     (ColumnMajorSectorBlock<block_tensor_const_block_t<Tensor>> ||
@@ -867,8 +866,8 @@ template <BlockTensorView Tensor>
 #endif
 
 /// \brief Build an arbitrary paired-state selection and its exact statistics.
-template <uni20::Real Real>
-[[nodiscard]] auto make_svd_selection(std::span<BlockSvdState<Real> const> spectrum,
+template <uni20::Real Real, symmetry::UniqueFusionCategory CategoryType>
+[[nodiscard]] auto make_svd_selection(std::span<BlockSvdState<Real, CategoryType> const> spectrum,
                                       std::span<BlockSvdStateId const> requested) -> BlockSvdSelection<Real>
 {
   auto [canonical, selected] = detail::canonical_sector_selection(spectrum, requested);
@@ -877,8 +876,8 @@ template <uni20::Real Real>
 }
 
 /// \brief Apply the standard truncation policy to a globally sorted block-SVD spectrum.
-template <uni20::Real Real>
-[[nodiscard]] auto select_svd_states(std::span<BlockSvdState<Real> const> spectrum,
+template <uni20::Real Real, symmetry::UniqueFusionCategory CategoryType>
+[[nodiscard]] auto select_svd_states(std::span<BlockSvdState<Real, CategoryType> const> spectrum,
                                      linalg::SvdTruncationPolicy<Real> const& policy) -> BlockSvdSelection<Real>
 {
   std::vector<Real> values;
@@ -895,8 +894,8 @@ template <uni20::Real Real>
 }
 
 /// \brief Select every paired state not present in an existing selection.
-template <uni20::Real Real>
-[[nodiscard]] auto complement_svd_selection(std::span<BlockSvdState<Real> const> spectrum,
+template <uni20::Real Real, symmetry::UniqueFusionCategory CategoryType>
+[[nodiscard]] auto complement_svd_selection(std::span<BlockSvdState<Real, CategoryType> const> spectrum,
                                             BlockSvdSelection<Real> const& selection) -> BlockSvdSelection<Real>
 {
   auto [canonical, selected] = detail::canonical_sector_selection(spectrum, selection.state_ids());
@@ -914,11 +913,16 @@ namespace detail
 {
 
 template <class Decomposition>
-concept BosonicAbelianSvd = std::same_as<typename Decomposition::category_type, symmetry::BosonicAbelian> &&
-                            requires(Decomposition const& decomposition) {
-                              decomposition.sectors().front().singular_values;
-                              decomposition.spectrum();
-                            };
+concept PlanarBlockSvd = symmetry::UniqueFusionCategory<typename Decomposition::category_type> &&
+                         requires(Decomposition const& decomposition) {
+                           decomposition.sectors().front().singular_values;
+                           decomposition.spectrum();
+                         };
+
+// Two-site MPS splitting also relies on the crossing rules of the network.
+template <class Decomposition>
+concept BosonicAbelianSvd =
+    PlanarBlockSvd<Decomposition> && std::same_as<typename Decomposition::category_type, symmetry::BosonicAbelian>;
 
 #if UNI20_BACKEND_CUSOLVER
 // View both factors as columns of vectors. For Vh this swaps the strides
@@ -1079,7 +1083,7 @@ materialize_svd_with_absorption(Decomposition const& decomposition,
 ///          Returned truncation statistics are derived from this decomposition's
 ///          spectrum, even when the selection was created from a compatible
 ///          decomposition with different singular values.
-template <detail::BosonicAbelianSvd Decomposition>
+template <detail::PlanarBlockSvd Decomposition>
 [[nodiscard]] auto materialize_svd(Decomposition const& decomposition,
                                    BlockSvdSelection<typename Decomposition::real_type> const& selection,
                                    BlockSvdMaterializationOptions options = {})
@@ -1088,7 +1092,7 @@ template <detail::BosonicAbelianSvd Decomposition>
 }
 
 /// \brief Materialize selected left singular vectors, including full null-space vectors.
-template <detail::BosonicAbelianSvd Decomposition, detail::BlockSvdStateSelection Selection>
+template <detail::PlanarBlockSvd Decomposition, detail::BlockSvdStateSelection Selection>
 [[nodiscard]] auto materialize_left_singular_vectors(Decomposition const& decomposition, Selection const& selection,
                                                      BlockSvdMaterializationOptions options = {})
 {
@@ -1099,7 +1103,7 @@ template <detail::BosonicAbelianSvd Decomposition, detail::BlockSvdStateSelectio
 }
 
 /// \brief Materialize selected right singular vectors adjoint, including full null-space vectors.
-template <detail::BosonicAbelianSvd Decomposition, detail::BlockSvdStateSelection Selection>
+template <detail::PlanarBlockSvd Decomposition, detail::BlockSvdStateSelection Selection>
 [[nodiscard]] auto materialize_right_singular_vectors_adjoint(Decomposition const& decomposition,
                                                               Selection const& selection,
                                                               BlockSvdMaterializationOptions options = {})

@@ -48,8 +48,8 @@ type, key and dense-axis order.
   descriptor metadata for composable zero-copy borrowed views.
 - `block_tensor_permute.hpp`: zero-copy bosonic permutations within domain and
   codomain.
-- `block_tensor_adjoint.hpp`: lazy bosonic adjoint and numerical conjugation views.
-- `block_tensor_repartition.hpp`: zero-copy bosonic views that move the cut
+- `block_tensor_adjoint.hpp`: lazy planar adjoint and numerical conjugation views.
+- `block_tensor_repartition.hpp`: zero-copy planar views that move the cut
   between codomain and domain: counted bends at either end, `repartition<N>`
   and `transpose`, with transformed logical keys and strided dense blocks.
 - `block_tensor_trace.hpp`: planar trace of the two legs at one end of the

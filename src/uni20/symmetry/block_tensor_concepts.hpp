@@ -72,8 +72,15 @@ concept BlockTensorView = requires(block_tensor_type_t<Tensor> const& tensor, st
   { tensor.block_by_ordinal(ordinal) } -> TensorView;
 };
 
-/// \brief Current block operations require unique fusion and bosonic braiding.
-/// \details Requiring this single tag on each operand also enforces equal categories.
+/// \brief Views with unique fusion and one common category for a planar operation.
+/// \details Tensor admission already guarantees a trivial associator. No leg crosses another.
+template <class Tensor, class... Others>
+concept PlanarBlockTensor =
+    BlockTensorView<Tensor> && symmetry::UniqueFusionCategory<block_tensor_category_t<Tensor>> &&
+    (BlockTensorView<Others> && ...) &&
+    (std::same_as<block_tensor_category_t<Tensor>, block_tensor_category_t<Others>> && ...);
+
+/// \brief Views supporting ordinary crossings without signs or twists.
 template <class Tensor>
 concept BosonicAbelianBlockTensor =
     BlockTensorView<Tensor> && std::same_as<block_tensor_category_t<Tensor>, symmetry::BosonicAbelian>;

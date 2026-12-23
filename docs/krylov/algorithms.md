@@ -75,9 +75,10 @@ Block-vector legs follow the BlockTensor key order, which is
 independent of that choice.
 
 [`BlockTensorVectorOps<Tensor>`](../../src/uni20/krylov/block_tensor_vector.hpp) accepts
-an owning [bosonic Abelian](../symmetry/categories.md#capabilities)
+an owning [unique-fusion](../symmetry/categories.md#capabilities)
 `BlockTensor` with sparse or complete storage. Its constructor fixes the
-symmetry, codomain, domain, stored-key pattern, scalar type and storage policy.
+category, symmetry, codomain, domain, stored-key pattern, scalar type and
+storage policy. A borrowed prototype must have the same category.
 The dimension counts stored numerical components, so a diagonal block
 contributes only its diagonal entries. `allocate_like`
 reproduces that block structure, while vector operations remain blockwise and

@@ -34,7 +34,7 @@ struct IsBlockTensorValue<BlockTensor<Scalar, CodomainType, DomainType, Storage,
 
 template <class View, class Tensor>
 concept CompatibleBlockVector =
-    BosonicAbelianBlockTensor<View> && std::same_as<block_tensor_value_t<View>, typename Tensor::value_type> &&
+    PlanarBlockTensor<View, Tensor> && std::same_as<block_tensor_value_t<View>, typename Tensor::value_type> &&
     std::same_as<block_tensor_domain_t<View>, typename Tensor::domain_type> &&
     std::same_as<block_tensor_codomain_t<View>, typename Tensor::codomain_type> &&
     std::same_as<typename block_tensor_type_t<View>::storage_policy, typename Tensor::storage_policy> &&
@@ -51,7 +51,7 @@ concept CompatibleBlockVector =
 ///          with \c vector_dimension. Workspace allocation and algebra require
 ///          operands in that frozen space throughout the solve.
 /// \tparam Tensor Owning BlockTensor value type.
-template <BosonicAbelianBlockTensor Tensor> class BlockTensorVectorOps {
+template <PlanarBlockTensor Tensor> class BlockTensorVectorOps {
   public:
     using tensor_type = std::remove_cvref_t<Tensor>;
     using scalar_type = typename tensor_type::value_type;
@@ -232,7 +232,7 @@ template <BosonicAbelianBlockTensor Tensor> class BlockTensorVectorOps {
 ///          Hamiltonian or environment state needed by repeated Krylov applies.
 /// \tparam Tensor Owning sparse BlockTensor value type.
 /// \tparam Operator Output-first matrix-free operation object.
-template <BosonicAbelianBlockTensor Tensor, class Operator>
+template <PlanarBlockTensor Tensor, class Operator>
 class BlockTensorMatrixFreeOps : public BlockTensorVectorOps<Tensor> {
   public:
     using base_type = BlockTensorVectorOps<Tensor>;

@@ -56,7 +56,7 @@ auto transfer_packed_blocks(Source const& source, Context&... context) -> Result
 ///          and block execution policy. Its blocks are packed without padding.
 template <class T, class C, class D, template <class, std::size_t> class Policy, std::size_t Alignment, class Category>
   requires detail::TransferableBlockPolicy<Policy> && std::is_trivially_copyable_v<T> &&
-           BosonicAbelianBlockTensor<BlockTensor<T, C, D, Policy<HostStorage, Alignment>, Category>>
+           PlanarBlockTensor<BlockTensor<T, C, D, Policy<HostStorage, Alignment>, Category>>
 [[nodiscard]] auto to_device(BlockTensor<T, C, D, Policy<HostStorage, Alignment>, Category> const& input,
                              cuda::DeviceResources& resources)
 {
@@ -68,7 +68,7 @@ template <class T, class C, class D, template <class, std::size_t> class Policy,
 ///          Missing sparse blocks remain absent, including in an empty tensor.
 template <class T, class C, class D, template <class, std::size_t> class Policy, std::size_t Alignment, class Category>
   requires detail::TransferableBlockPolicy<Policy> && std::is_trivially_copyable_v<T> &&
-           BosonicAbelianBlockTensor<BlockTensor<T, C, D, Policy<CudaStorage, Alignment>, Category>>
+           PlanarBlockTensor<BlockTensor<T, C, D, Policy<CudaStorage, Alignment>, Category>>
 [[nodiscard]] auto to_host(BlockTensor<T, C, D, Policy<CudaStorage, Alignment>, Category> const& input)
 {
   return detail::transfer_packed_blocks<BlockTensor<T, C, D, Policy<HostStorage, 1>, Category>>(input);
@@ -77,7 +77,7 @@ template <class T, class C, class D, template <class, std::size_t> class Policy,
 /// \brief Transfer only the stored components of each diagonal block to CUDA.
 template <class T, class C, class D, class Category>
   requires std::is_trivially_copyable_v<T> &&
-           BosonicAbelianBlockTensor<BlockTensor<T, C, D, PackedDiagonalBlockStorage<>, Category>>
+           PlanarBlockTensor<BlockTensor<T, C, D, PackedDiagonalBlockStorage<>, Category>>
 [[nodiscard]] auto to_device(BlockTensor<T, C, D, PackedDiagonalBlockStorage<>, Category> const& input,
                              cuda::DeviceResources& resources)
 {
@@ -88,7 +88,7 @@ template <class T, class C, class D, class Category>
 /// \brief Transfer the stored CUDA components into an owning host diagonal.
 template <class T, class C, class D, class Category>
   requires std::is_trivially_copyable_v<T> &&
-           BosonicAbelianBlockTensor<BlockTensor<T, C, D, PackedDiagonalBlockStorage<CudaStorage>, Category>>
+           PlanarBlockTensor<BlockTensor<T, C, D, PackedDiagonalBlockStorage<CudaStorage>, Category>>
 [[nodiscard]] auto to_host(BlockTensor<T, C, D, PackedDiagonalBlockStorage<CudaStorage>, Category> const& input)
 {
   return detail::transfer_packed_blocks<BlockTensor<T, C, D, PackedDiagonalBlockStorage<>, Category>>(input);

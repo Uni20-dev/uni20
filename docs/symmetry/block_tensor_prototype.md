@@ -169,7 +169,7 @@ not bound the number of tensor legs.
 ### Block SVD
 
 The [host `block_svd` overload](../../src/uni20/symmetry/block_tensor_svd.hpp)
-requires an `ImmediateBlockTensorView` that satisfies `BosonicAbelianBlockTensor`.
+requires an `ImmediateBlockTensorView` that satisfies `PlanarBlockTensor`.
 Its real or complex scalar must satisfy `detail::HostSectorSvdScalar`, which
 checks the configured dense SVD kernels for column-major sector matrices.
 

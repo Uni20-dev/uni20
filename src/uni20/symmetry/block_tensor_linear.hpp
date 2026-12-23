@@ -44,7 +44,7 @@ namespace detail
 
 template <class Lhs, class Rhs>
 concept CompatibleBlockTensorValues =
-    BosonicAbelianBlockTensor<Lhs> && BosonicAbelianBlockTensor<Rhs> &&
+    PlanarBlockTensor<Lhs, Rhs> &&
     std::same_as<typename block_tensor_type_t<Lhs>::value_type, typename block_tensor_type_t<Rhs>::value_type> &&
     std::same_as<typename block_tensor_type_t<Lhs>::key_type, typename block_tensor_type_t<Rhs>::key_type> &&
     std::same_as<typename block_tensor_type_t<Lhs>::domain_type, typename block_tensor_type_t<Rhs>::domain_type> &&
@@ -403,7 +403,7 @@ using selected_linear_storage_t =
 ///          views dispatch through their storage-domain backend; async block
 ///          storage schedules one update on each block timeline.
 template <MutableBlockTensorView Tensor>
-  requires BosonicAbelianBlockTensor<Tensor>
+  requires PlanarBlockTensor<Tensor>
 void set_zero(Tensor& tensor)
 {
 #if UNI20_BACKEND_CUDA
@@ -436,7 +436,7 @@ void set_zero(Tensor& tensor)
 /// \brief Multiply every stored numerical block by a scalar in place.
 /// \details The stored key pattern is unchanged, including when the factor is zero.
 template <MutableBlockTensorView Tensor, class Scalar>
-  requires BosonicAbelianBlockTensor<Tensor>
+  requires PlanarBlockTensor<Tensor>
 void scale(Tensor& tensor, Scalar factor)
 {
 #if UNI20_BACKEND_CUDA
@@ -906,7 +906,7 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
 /// \brief Return the Euclidean BlockTensor norm as a host scalar.
 /// \details Legal but unstored blocks contribute zero. Per-block norms are
 ///          combined in canonical key order.
-template <BosonicAbelianBlockTensor Tensor>
+template <PlanarBlockTensor Tensor>
   requires RealOrComplex<block_tensor_value_t<Tensor>>
 [[nodiscard]] auto norm_host(Tensor const& tensor) -> make_real_t<block_tensor_value_t<Tensor>>
 {
@@ -965,7 +965,7 @@ template <BosonicAbelianBlockTensor Tensor>
 }
 
 /// \brief Return the Euclidean BlockTensor norm in a host rank-zero Tensor.
-template <BosonicAbelianBlockTensor Tensor>
+template <PlanarBlockTensor Tensor>
   requires RealOrComplex<block_tensor_value_t<Tensor>>
 [[nodiscard]] auto norm(Tensor const& tensor)
 {

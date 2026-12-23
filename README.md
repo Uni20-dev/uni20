@@ -32,12 +32,13 @@ Uni20 already contains several connected, tested vertical slices:
 - a finite open-chain spin-half Heisenberg calculation using
   symmetry-aware MPO and environments, matrix-free fixed-work Lanczos, and
   alternating two-site DMRG sweeps on CPU or a single resident CUDA device;
-- a symmetry-aware `BlockTensor` with typed codomain/domain spaces over U(1),
-  Z(N), bosonic parity and their products, a compile-time category that admits
-  only the symmetries its operations support (bosonic Abelian today), sparse
-  and complete block patterns, packed host and CUDA storage with explicit
-  transfers, planar bends, traces and contractions, positional leg-pair
-  contraction, and staged per-charge-sector SVD and truncation;
+- a symmetry-aware `BlockTensor` with typed codomain and domain spaces, sparse
+  and complete block patterns, packed host and CUDA storage and explicit
+  transfers. Its [compile-time category](docs/symmetry/categories.md#capabilities)
+  permits planar bends, traces, contractions, staged per-sector SVD and
+  truncation for U(1), Z(N), ordinary and fermion parity and their products.
+  Crossings and positional leg-pair contractions still require the bosonic
+  Abelian category.
 - two-dimensional classical models through tensor renormalization: dense Ising
   TRG and HOTRG, and a U(1) `BlockTensor` HOTRG for the XY model, each on CPU or
   one CUDA device;

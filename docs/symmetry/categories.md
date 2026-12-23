@@ -63,9 +63,35 @@ nontrivial associator, so the current tensor admission check rejects it.
 | SU(3) | `generic` | `bosonic` | Additional vertex multiplicity labels |
 | Fibonacci or Ising anyons | `multiplicity_free` | `general` | Recoupling matrices and directed braids |
 
-All current operations require `BosonicAbelianBlockTensor`. This includes
-planar operations, transfers, SVD, tensor-network algorithms and Krylov
-vector operations. Inputs and fixed outputs must share the category.
-Results preserve it through views, decompositions and materialization.
-For example, the `Matrix` above can hold U(1) spaces, but neither `permute`
-nor `contract` is available for that type.
+`PlanarBlockTensor` requires unique fusion. It accepts every braiding style
+because planar operations never cross legs. For fermion parity, each planar
+operation has the same blocks as for ordinary parity, including in a product
+with U(1). No exchange signs enter these operations. The `Matrix` above can
+use `contract` and `adjoint` with braiding disabled.
+
+| Operation | Required category |
+|---|---|
+| `contract`, `operator*`, `contract_adjacent` at either end, `tensor_product`, planar `trace` | Unique fusion |
+| Identity view, `adjoint`, `conj`, `transpose`, `repartition`, joining and splitting legs | Unique fusion |
+| Linear operations, inner products, norms, precision, host and CUDA transfers, Krylov vector operations | Unique fusion |
+| `block_svd`, `linalg::svd`, `linalg::truncated_svd`, host `block_eigh` | Unique fusion |
+| `permute`, `contract_pairs`, `partial_trace` and tensor-network algorithms | `BosonicAbelian` |
+
+Inputs and fixed outputs must have the same category, even when their
+tags admit the same runtime symmetry. Views, owning results and decomposition
+factors inherit the input category. Storage and backend requirements still
+apply. In particular, the positional pair APIs require bosonic braiding even
+when a particular list of pairs could be drawn without crossings.
+
+A [leg join](block_tensor.md#joining-and-splitting-two-legs) has no category
+of its own. Applying it preserves the operand category. To store a map for
+fermion parity, specify the category explicitly.
+
+```cpp
+using Fermionic = Category<FusionStyle::unique, BraidingStyle::fermionic>;
+auto u = join_legs(a, b);
+auto stored = materialize_join<double, Fermionic>(u);
+```
+
+Omitting the category selects `BosonicAbelian` and runs its usual admission
+check. A symmetry containing `FermionParity` fails that check.

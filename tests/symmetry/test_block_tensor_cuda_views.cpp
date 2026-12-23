@@ -34,7 +34,9 @@ concept Downloadable = requires(TransferMatrix<CategoryType, CudaStorage> const&
 
 using NoBraiding = Category<FusionStyle::unique, BraidingStyle::none>;
 static_assert(Uploadable<BosonicAbelian> && Downloadable<BosonicAbelian>);
-static_assert(!Uploadable<NoBraiding> && !Downloadable<NoBraiding>);
+static_assert(Uploadable<NoBraiding> && Downloadable<NoBraiding>);
+using Multiple = Category<FusionStyle::multiplicity_free, BraidingStyle::bosonic>;
+static_assert(!Uploadable<Multiple> && !Downloadable<Multiple>);
 
 class BlockTensorCudaViews : public ::testing::Test {
   protected:
