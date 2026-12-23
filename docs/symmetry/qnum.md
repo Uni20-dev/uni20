@@ -423,15 +423,32 @@ A table is a copyable handle. Native scalar queries return values. An
 `mpreal` query returns a const reference, so use `auto const&` to avoid a
 copy. `F_matrix` returns a view of the stored matrix. Its three spans and
 all scalar references remain valid for the lifetime of the interned
-symmetry, including across insertions. Several scheduler tasks may read
-a table concurrently. A hit uses one shared read lock and one lookup
-without allocation, conversion or product arithmetic.
+symmetry, including across insertions.
+
+Each converted store uses [insert-only tables](../architecture/insert_only_table.md).
+A lookup on a bound table first checks the symmetry of every label. It hashes
+the packed codes in argument order with `OrderedCodeHash` and compares the
+complete code array. The owning symmetry supplies the context. A hit takes
+no lock, writes no shared state and needs no allocation or conversion.
+
+Binding a table and obtaining an exact coefficient on a miss still use the
+symmetry mutex. Concurrent misses may independently convert the same exact
+coefficient or build the same matrix. The first insertion wins. Matrix
+construction also looks up its individual entries in the scalar table, so a
+published matrix and a direct scalar query share the same rounded coefficients.
 
 These queries provide data
 for [fusion trees](fusion_trees_and_storage.md). They do not add
 [block tensor operations](categories.md#capabilities).
 
 ### QNum
+
+`std::hash<QNum>` uses `OrderedCodeHash` on the packed code alone. Two
+charges with the same code in different symmetry contexts therefore hash
+alike. Equality compares both the context and code. The hash includes all
+64 bits of the code, including the bit reserved for a future representation.
+A default-constructed invalid charge hashes like code zero and remains
+unequal to a valid identity charge.
 
 `QNum` is the packed irrep label used by the tensor code:
 

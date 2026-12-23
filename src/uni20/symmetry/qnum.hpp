@@ -10,11 +10,13 @@
 #include <uni20/symmetry/indexed_value_iterator.hpp>
 #include <uni20/symmetry/symmetry.hpp>
 
+#include <uni20/common/ordered_code_hash.hpp>
 #include <uni20/common/trace.hpp>
 
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -642,14 +644,10 @@ template <> struct formatter<uni20::symmetry::QNum, char> : uni20::detail::secto
 
 template <> struct hash<uni20::symmetry::QNum>
 {
-    /// \brief Hash a packed quantum number by its symmetry context and raw code.
-    /// \param q Quantum number to hash.
-    /// \return Combined hash value.
+    /// \brief Hash the packed code. Equality also compares symmetry contexts.
     auto operator()(uni20::symmetry::QNum const& q) const noexcept -> std::size_t
     {
-      auto const sym_hash = std::hash<void const*>{}(q.valid() ? q.symmetry().impl() : nullptr);
-      auto const code_hash = std::hash<std::uint64_t>{}(q.valid() ? q.raw_code() : 0);
-      return sym_hash ^ (code_hash + 0x9e3779b97f4a7c15ULL + (sym_hash << 6) + (sym_hash >> 2));
+      return uni20::OrderedCodeHash{}(std::array{q.valid() ? q.raw_code() : 0});
     }
 };
 } // namespace std
