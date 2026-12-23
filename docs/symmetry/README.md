@@ -6,7 +6,8 @@ symmetry-aware block-sparse Tensor path.
 ## Implemented Foundation
 
 - [Quantum Numbers and Symmetry](qnum.md) covers `uni20::symmetry`, the
-  trivial symmetry, U(1), Z(N), bosonic parity and product charge encoding.
+  trivial symmetry, U(1), Z(N), ordinary and fermion parity and product charge
+  encoding.
 - [BlockTensor boundary and index conventions](conventions.md) specifies the
   codomain-first order, composition, counted bends and planar trace.
 - [BlockTensor categories](categories.md) describes fusion and braiding styles,
@@ -41,10 +42,12 @@ symmetry-aware block-sparse Tensor path.
 - [Raw Primitives and Symmetric Lowering](raw_primitives_and_lowering.md)
   identifies the primitive operations needed below symmetry-aware algorithms.
 
-The implemented bosonic Abelian path now supports host and single-device CUDA
-execution, including matrix-free Krylov operations and finite U(1) two-site
-DMRG. Broader symmetry categories, multi-device and MPI-distributed block
-placement, and wider specialized operation coverage remain active work.
+Planar operations support fermion parity. Krylov vector algebra runs on
+the host and on a single CUDA device, while `block_eigh` runs on the host.
+Crossings and tensor-network algorithms such as finite U(1) two-site DMRG
+still require the bosonic Abelian category.
+Broader symmetry categories, multi-device and MPI-distributed block placement,
+and wider specialized operation coverage remain active work.
 
 ## Source Navigation
 

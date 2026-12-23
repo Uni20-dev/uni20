@@ -27,6 +27,7 @@ add_test_module(symmetry
           test_block_tensor_permute.cpp
           test_block_tensor_repartition.cpp
           test_block_tensor_planar.cpp
+          test_block_tensor_planar_categories.cpp
           test_block_tensor_pairs.cpp
           test_dual_space.cpp
   LIBS uni20_common uni20_core uni20_symmetry
@@ -50,6 +51,7 @@ if(TARGET uni20_backend_cuda)
   )
   add_test_module(block_tensor_cuda_views GPU
     SOURCES test_block_tensor_cuda_views.cpp test_block_tensor_cuda_padding.cpp test_block_tensor_cuda_diagonal.cpp
+            test_block_tensor_planar_categories_cuda.cpp
     LIBS uni20_symmetry
   )
 endif()

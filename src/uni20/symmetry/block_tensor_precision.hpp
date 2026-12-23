@@ -10,7 +10,7 @@
 namespace uni20
 {
 /// \brief Read a BlockTensor's logical operation default without inspecting its numerical blocks.
-template <BosonicAbelianBlockTensor Input> [[nodiscard]] Precision precision_of(Input const& input)
+template <PlanarBlockTensor Input> [[nodiscard]] Precision precision_of(Input const& input)
 {
   if constexpr (has_runtime_precision_v<block_tensor_value_t<Input>>)
   {

@@ -1,7 +1,7 @@
 /**
  * \file block_tensor_adjoint.hpp
  * \ingroup symmetry
- * \brief Lazy numerical conjugation and bosonic adjoint of block tensors.
+ * \brief Lazy numerical conjugation and planar adjoint of block tensors.
  */
 #pragma once
 
@@ -18,7 +18,7 @@ namespace detail
 {
 template <class Tensor>
 concept BorrowableBlockTensor =
-    BosonicAbelianBlockTensor<Tensor> && (std::is_lvalue_reference_v<Tensor> || BorrowedBlockTensorView<Tensor>);
+    PlanarBlockTensor<Tensor> && (std::is_lvalue_reference_v<Tensor> || BorrowedBlockTensorView<Tensor>);
 
 template <class Tensor> consteval auto adjoint_factor_permutation()
 {
@@ -29,7 +29,7 @@ template <class Tensor> consteval auto adjoint_factor_permutation()
 } // namespace detail
 
 /// \brief Exchange ordered codomain and domain and conjugate complex block values.
-/// \details Bosonic adjoint preserves the order and duality of factors within each side.
+/// \details Adjoint preserves the order and duality of factors within each side.
 ///          Keys and dense-block descriptors refer directly to the original payload.
 ///          Complex blocks are read-only. The ultimate payload owner must outlive the view.
 template <class Tensor>

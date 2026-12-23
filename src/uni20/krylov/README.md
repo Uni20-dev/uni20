@@ -36,8 +36,10 @@ norms and inner products.
   supported projected-problem path.
 - `dense_host_vector.hpp`: simple host-vector adapter for tests, examples, and
   prototype callers.
-- `block_tensor_vector.hpp` provides vector algebra for a fixed bosonic Abelian
-  block structure and a matrix-free adapter that owns its operator.
+- `block_tensor_vector.hpp` provides vector algebra for a fixed block structure
+  and a matrix-free adapter that owns its operator. Vectors must share a
+  [category with unique fusion](../../../docs/symmetry/categories.md#capabilities).
+  Any braiding style is allowed.
 
 ## Design Notes
 

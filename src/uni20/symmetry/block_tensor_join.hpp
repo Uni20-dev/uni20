@@ -62,7 +62,7 @@ template <class A, class B> struct LegJoinPlan
       auto const sym = legs.template space<0>().symmetry();
       if (sym != legs.template space<1>().symmetry())
         throw std::invalid_argument("join_legs requires matching symmetries");
-      validate_block_tensor_category(sym, symmetry::FusionStyle::unique, symmetry::BraidingStyle::bosonic);
+      validate_block_tensor_category(sym, symmetry::FusionStyle::unique, symmetry::BraidingStyle::none);
 
       auto fragments = make_sector_fragments(sym, legs);
       pieces.reserve(fragments.size());
@@ -115,7 +115,7 @@ template <class A, class B, bool Inverse = false> class LegJoin {
     }
 };
 
-/// \brief Form the map (W) ← (a, b) for unique fusion and bosonic braiding.
+/// \brief Form the map (W) ← (a, b) for unique fusion with no crossing.
 /// \details Two fixed charges give a QNumSpace. Otherwise W is a BlockSpace. Within
 ///          each charge the pairs follow key order, with the first leg varying fastest
 ///          inside each pair, exactly as in the block SVD.
@@ -207,8 +207,7 @@ consteval bool join_compatible()
 }
 
 template <class Tensor>
-concept JoinOperand =
-    BosonicAbelianBlockTensor<Tensor> && LocalContractionSource<Tensor> && !DiagonalBlockTensorView<Tensor>;
+concept JoinOperand = PlanarBlockTensor<Tensor> && LocalContractionSource<Tensor> && !DiagonalBlockTensorView<Tensor>;
 
 template <bool Outputs, std::size_t Removed, std::size_t N, std::size_t M>
 auto replace_join_key(BlockKey<N> const& key, std::array<std::size_t, M> const& replacement)
@@ -258,7 +257,7 @@ auto apply_leg_join(Tensor const& tensor, LegJoin<A, B, Inverse> const& map)
       return std::pair{tensor.codomain(), domain_from_tuple(std::tuple_cat(tuple_slice<0, rest>(spaces), to))};
     }
   }();
-  using Result = BlockTensor<Value, decltype(codomain), decltype(domain), Storage>;
+  using Result = BlockTensor<Value, decltype(codomain), decltype(domain), Storage, block_tensor_category_t<Tensor>>;
   using Key = typename Result::key_type;
   struct Copy
   {
@@ -395,11 +394,13 @@ auto contract(LegJoin<A, B, Inverse> const& map, Tensor const& tensor)
 
 /// \brief Store the forward map explicitly as a host BlockTensor of zeros and ones.
 /// \details This may take much more storage than the map. Supply p for a runtime-precision scalar.
-template <Scalar T, class A, class B>
+/// \tparam CategoryType Category of the stored tensor. A leg map itself has no category.
+template <Scalar T, symmetry::UniqueFusionCategory CategoryType = symmetry::BosonicAbelian, class A, class B>
 [[nodiscard]] auto materialize_join(LegJoin<A, B> const& map, Precision p = native_precision<T>())
 {
   using Plan = detail::LegJoinPlan<A, B>;
-  using Result = BlockTensor<T, Codomain<typename Plan::joined_type>, Domain<A, B>, PackedSparseBlockStorage<>>;
+  using Result =
+      BlockTensor<T, Codomain<typename Plan::joined_type>, Domain<A, B>, PackedSparseBlockStorage<>, CategoryType>;
   using Key = typename Result::key_type;
   std::vector<Key> keys;
   keys.reserve(map.pieces().size());

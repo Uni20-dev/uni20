@@ -144,12 +144,13 @@ than a private dense backend.
   foundations; Tensor linalg rules remain future work.
 - Python currently exposes smoke functionality and build information rather
   than Tensor operations.
-- `BlockTensor` over U(1), Z(N), bosonic parity and their products, with a
-  compile-time category that is bosonic Abelian for today's operations, finite
-  two-site DMRG, U(1) XY HOTRG, and single-device resident-CUDA execution are
-  implemented as connected research vertical slices. Fermionic and non-Abelian
-  categories, multi-GPU placement, MPI communication, and production-scale
-  algorithm coverage remain incomplete.
+- `BlockTensor` supports U(1), Z(N), ordinary and fermion parity and their
+  products. [Planar operations](../symmetry/categories.md#capabilities) require
+  unique fusion and a trivial associator. Crossings and tensor-network
+  algorithms still require the bosonic Abelian category.
+- Finite two-site DMRG and U(1) XY HOTRG run on the host or a single CUDA
+  device. Fermionic crossings, non-Abelian tensors, multi-GPU placement,
+  MPI communication and broader algorithm coverage remain future work.
 
 See [About Uni20](../about.md) for the capability overview,
 [Roadmap](../roadmap.md) for the implementation priorities, and
