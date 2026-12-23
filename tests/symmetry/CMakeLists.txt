@@ -22,6 +22,7 @@ add_test_module(symmetry
           test_block_tensor_eigh.cpp
           test_block_tensor_svd_precision.cpp
           test_block_tensor_contract.cpp
+          test_block_tensor_join.cpp
           test_block_tensor_adjoint.cpp
           test_block_tensor_permute.cpp
           test_block_tensor_repartition.cpp

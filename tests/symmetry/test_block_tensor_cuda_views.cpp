@@ -1,6 +1,7 @@
 #include "block_tensor_test_indices.hpp"
 #include <gtest/gtest.h>
 #include <uni20/symmetry/block_tensor_contract.hpp>
+#include <uni20/symmetry/block_tensor_join.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
 #include <uni20/symmetry/block_tensor_trace.hpp>
@@ -43,6 +44,51 @@ class BlockTensorCudaViews : public ::testing::Test {
       if (cudaGetDeviceCount(&n) != cudaSuccess || !n) GTEST_SKIP() << "CUDA device unavailable";
     }
 };
+
+TEST_F(BlockTensorCudaViews, JoinAndSplitPaddedBlocksOnTheSameDevice)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  // The first block has 3^4 doubles, leaving a gap before the next 64-byte boundary.
+  BlockSpace leg(sym, {{QNum::identity(sym), 3}, {make_qnum(sym, {{"N", 1}}), 1}});
+  using Padded = PackedSparseBlockStorage<CudaStorage, 64>;
+  using Host =
+      BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedSparseBlockStorage<>>;
+  BlockKey<4> const first{{0, 0, 0, 0}}, second{{0, 1, 1, 0}};
+  Host source(sym, Codomain{leg, leg}, Domain{leg, leg}, {first, second});
+  std::uint64_t bits = 0x7ff8000000000000ULL;
+  for (auto key : source.stored_keys())
+  {
+    auto block = source.block(key);
+    test::for_each_block_index(block, [&](auto... i) { block[i...] = std::bit_cast<double>(++bits); });
+  }
+  source.block(second)[1, 0, 0, 1] = -0.0;
+
+  auto const u = join_legs(leg, leg);
+  auto device = to_device(source, resources);
+  auto inputs = contract<Padded>(device, adjoint(u));
+  auto both = contract<Padded>(u, inputs);
+  auto outputs = contract<Padded>(both, u);
+  auto result = contract(adjoint(u), outputs);
+  static_assert(std::same_as<typename decltype(result)::storage_policy, Storage>);
+  EXPECT_TRUE(inputs.storage().has_padding());
+  EXPECT_TRUE(both.storage().has_padding());
+  EXPECT_TRUE(outputs.storage().has_padding());
+  EXPECT_EQ(&result.allocation_context(), &resources);
+
+  auto back = to_host(result);
+  ASSERT_EQ(back.stored_block_count(), 5u);
+  ASSERT_TRUE(back.contains(first));
+  ASSERT_TRUE(back.contains(second));
+  for (auto key : back.stored_keys())
+  {
+    auto block = back.block(key);
+    test::for_each_block_index(block, [&](auto... i) {
+      auto const expected = source.contains(key) ? source.block(key)[i...] : 0.0;
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(block[i...]), std::bit_cast<std::uint64_t>(expected));
+    });
+  }
+}
 
 TEST_F(BlockTensorCudaViews, PackedTransferPreservesOccurrencesAndBitsAcrossPadding)
 {
