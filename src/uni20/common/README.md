@@ -26,6 +26,7 @@ or symmetry layers.
   checked source resolution, origins and explicit attribute copying.
 - `run_context.hpp`, `output_session.hpp`: run provenance/timing, grouped reports,
   owned table outputs, replay, finalization and I/O failure reporting.
+- `insert_only_table.hpp`, `ordered_code_hash.hpp`: [concurrent lookup of immutable values](../../../docs/architecture/insert_only_table.md) and ordered hashing of 64-bit codes.
 - `aligned_buffer.hpp`, `static_vector.hpp`: small storage utilities.
 - `nifty_counter.hpp`: ordered one-time initialization and finalization shared
   by namespace-scope users across translation units.
