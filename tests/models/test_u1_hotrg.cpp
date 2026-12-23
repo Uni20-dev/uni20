@@ -1,5 +1,6 @@
 #include "../../examples/models/u1_hotrg.hpp"
 #include "../../examples/models/u1_hotrg_reference.hpp"
+#include "../../examples/models/xy_model.hpp"
 #include "../numerics/precision_cases.hpp"
 #include "../symmetry/block_tensor_test_indices.hpp"
 #include <cstdint>
@@ -11,6 +12,7 @@ namespace
 {
 namespace hotrg = uni20::examples::u1_hotrg;
 namespace reference = uni20::examples::u1_hotrg::reference;
+namespace xy_model = uni20::examples::xy_model;
 using namespace uni20;
 using namespace uni20::test;
 using hotrg::idx;
@@ -26,7 +28,7 @@ template <class C> class U1Hotrg : public PrecisionTest<C> {};
 TYPED_TEST_SUITE(U1Hotrg, Cases);
 
 // The XY vertex at T = 0.893 with Fourier window M.
-template <class C> auto vertex(int M) { return hotrg::xy_vertex(C::real(1000) / 893, M); }
+template <class C> auto vertex(int M) { return xy_model::block_vertex(C::real(1000) / 893, M); }
 
 // The largest |a - b| over two dense arrays of one shape, over the largest |b|.
 template <class R> R relative_distance(reference::dense_site<R> const& a, reference::dense_site<R> const& b)
@@ -48,7 +50,7 @@ TYPED_TEST(U1Hotrg, VertexCarriesBesselWeights)
   using R = typename C::real_type;
   int const M = 2;
   R const beta = C::real(1);
-  auto const [t, log_prefactor] = hotrg::xy_vertex(beta, M);
+  auto const [t, log_prefactor] = xy_model::block_vertex(beta, M);
   expect_equal(log_prefactor, C::real(2));
 
   // Every block obeys q_u + q_l = q_r + q_d, and all 85 solutions with |q| <= 2 are stored.
@@ -73,7 +75,7 @@ TYPED_TEST(U1Hotrg, ColdChargeZeroVertexKeepsPhysicalLogZAtEverySize)
   // decimal digits, then square for the stored tensor and restore 2 beta in log Z/N.
   R const scaled = parse_real<R>("0.00001326318824938214127024334107933064900963301047594880576503912853");
   R const physical = parse_real<R>("23988.76948183902198140488674926808283309018753979809831689399723");
-  auto [t, log_prefactor] = hotrg::xy_vertex(C::real(12000), 0);
+  auto [t, log_prefactor] = xy_model::block_vertex(C::real(12000), 0);
   expect_equal(log_prefactor, C::real(24000));
   expect_error_at_most(hotrg::torus_trace(t), scaled, 16 * C::epsilon() * scaled);
   auto record = hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, 3);
@@ -87,7 +89,7 @@ TEST(U1HotrgNormalization, SubnormalVertexCanBeNormalized)
   // The scaled M=0 weight is about 1/(2 pi beta). Its reciprocal overflows
   // here even though the physical logarithm and normalized tensor are finite.
   double const beta = uni20::numeric_limits<double>::max() / 4;
-  auto [t, log_prefactor] = hotrg::xy_vertex(beta, 0);
+  auto [t, log_prefactor] = xy_model::block_vertex(beta, 0);
   double const weight = hotrg::torus_trace(t);
   ASSERT_GT(weight, 0.);
   ASSERT_LT(weight, 1 / uni20::numeric_limits<double>::max());
@@ -105,7 +107,7 @@ TYPED_TEST(U1Hotrg, PhysicalLogZMatchesEnumeratedChargeLoops)
   // With k occupied edges the weight is I_0(1)^(8-k) I_1(1)^k. The reference
   // uses Fourier quadrature for both weights and is rounded only at the test precision.
   R const physical = parse_real<R>("0.87910054207714484292607581714483675630186535805946822294733609093");
-  auto [t, log_prefactor] = hotrg::xy_vertex(C::real(1), 1);
+  auto [t, log_prefactor] = xy_model::block_vertex(C::real(1), 1);
   auto record = hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, 1);
   expect_error_at_most(record.lnz.at(0), physical, 64 * C::epsilon());
   expect_error_at_most(uni20::norm_host(t), C::real(1), 16 * C::epsilon());
@@ -491,7 +493,7 @@ TYPED_TEST(U1Hotrg, ZeroMomentumLevelsMatchDenseReference)
 TYPED_TEST(U1Hotrg, RejectsInputsItCannotServe)
 {
   using C = TypeParam;
-  EXPECT_THROW((void)hotrg::xy_vertex(C::real(1), -1), std::invalid_argument);
+  EXPECT_THROW((void)xy_model::block_vertex(C::real(1), -1), std::invalid_argument);
 
   auto [t, log_prefactor] = vertex<C>(1);
   hotrg::cut_rule nothing;

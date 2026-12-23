@@ -517,7 +517,8 @@ and untruncated flows, and where the products of a step run.
 ## U(1) HOTRG of the 2D XY model
 
 `xy_hotrg_example.cpp` coarse-grains the square-lattice XY model with HOTRG on
-U(1) block tensors. The algorithm lives in the example-local header
+U(1) block tensors. The model module `xy_model.hpp` gives the site tensor
+(`xy_model::block_vertex`). The algorithm lives in the example-local header
 `u1_hotrg.hpp`: the dense engine of `dense_hotrg.hpp` with the site tensor
 replaced by the charge-conserving morphism `T : (l, d) ← (u, r)`, a
 `BlockTensor` in `PackedSparseBlockStorage<>` by default. Its inputs are on the top and

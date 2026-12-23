@@ -9,8 +9,9 @@ counterpart is [Dense HOTRG](dense_hotrg.md).
 
 | File | Contents |
 | --- | --- |
-| `u1_hotrg.hpp` | `charge_group`, the XY vertex, the cut rules, the step, the flow, the ring readers |
+| `u1_hotrg.hpp` | `charge_group`, the site tensor, the cut rules, the step, the flow, the ring readers |
 | `u1_hotrg_reference.hpp` | the same quantities by dense loops, for comparison only |
+| `xy_model.hpp` | the XY model: `block_vertex`, its U(1) block vertex |
 | `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling and the three forms of the vertex |
 | `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor |
 | `clock_potts_hotrg.hpp` | `block_vertex`, the vertex of the selected model, `coupling`, and the example's ring reader |
@@ -35,14 +36,19 @@ weights, critical couplings and charge-basis vertex, which the modules call.
 
 | Model | Spin basis, dense | Charge basis, dense | Charge basis, block tensor |
 | --- | --- | --- | --- |
+| XY | none: the variable is a continuous angle | by expanding the block form (`xy_hotrg::dense_vertex` in `xy_hotrg_dense.hpp`) | `block_vertex`, U(1), Fourier window `-M .. M` |
 | clock | `spin_vertex` | `charge_vertex` | `block_vertex`, Z(q), zero field only |
 | Potts | `spin_vertex` | `charge_vertex` | `block_vertex`, Z(q), zero field only |
 
 The Ising model is the clock model at `q = 2`.
 
-In the spin basis the legs are indexed by the local variable `s = 0 .. q-1`,
-and the vertex is `T[a,b,c,e] = sum_s M(s-a) M(s-b) M(s-c) M(s-e)`, the
-differences taken mod q, with
+Every form of the XY vertex carries the logarithmic prefactor `2 beta`, with
+`beta = J / T`; the face weight of charge `n` is `sqrt(exp(-beta) I_n(beta))`.
+
+In the spin basis of the clock and Potts models the legs are indexed by the
+local variable `s = 0 .. q-1`, and the vertex is
+`T[a,b,c,e] = sum_s M(s-a) M(s-b) M(s-c) M(s-e)`, the differences taken mod q,
+with
 
 ```text
 M(d) = (1/q) sum_{m = 0}^{q-1} sqrt(sqrt(q) λ_m) cos(2 pi m d / q)
@@ -64,7 +70,8 @@ charge[u,l,r,d] = (1 / q^2) sum_{a,b,c,e} T[a,b,c,e] exp(2 pi i (a u + b l - c r
 
 Dense forms use the layout `[u, l, r, d]` of the dense engine; the block form is
 `T : (l, d) <- (u, r)` with key order `[l, d, u, r]`, its mirror image. Every
-form carries the same logarithmic prefactor `2K`.
+form of the clock and Potts vertices carries the same logarithmic prefactor
+`2K`.
 
 ## The charge group
 
@@ -231,7 +238,7 @@ the typed suites run each test once per precision.
 | `test_model_vertices.cpp` | `ModelVertices` | 10 | the clock and Potts modules: their three forms, critical couplings and refusals |
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 11 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
-| `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex |
+| `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
 
 ## Cross-check against `cytnx_rg`
 

@@ -36,8 +36,7 @@
 //
 // The engine is the mirror image of dense_hotrg.hpp's: the step along y takes its isometry from
 // the Gram of the fused right pair, whose legs are inputs, and closes the left pair with the
-// adjoint.  The XY, clock and Potts vertices are symmetric under the mirror, so the two engines
-// agree on them.
+// adjoint.  The two engines agree on a vertex that is symmetric under the mirror.
 //
 // `ring_levels` and `block_ring_levels` read transfer-matrix spectra of the coarse tensor per
 // charge sector, periodic or with the twist (-1)^q on the closing bond: the rotation by pi, the
@@ -308,7 +307,7 @@ template <class View> [[nodiscard]] auto owned(View const& view, uni20::Precisio
 }
 
 // ---------------------------------------------------------------------------------------------
-// the XY vertex
+// a site tensor and its scale
 // ---------------------------------------------------------------------------------------------
 
 /// \brief A site tensor and the logarithmic factor removed from each vertex.
@@ -317,49 +316,6 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>> stru
     site_tensor<R, Storage> tensor;
     R log_prefactor;
 };
-
-/// \brief The XY vertex with Fourier charges -M .. M and finite inverse temperature beta >= 0.
-/// \details Each face contributes sqrt(exp(-beta) I_n(beta)); conservation requires
-///          q_u + q_r = q_l + q_d. The physical vertex is exp(log_prefactor) times the tensor.
-template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-[[nodiscard]] scaled_vertex<R, Storage> xy_vertex(R const& beta, int M)
-{
-  detail::require(M >= 0, "xy_vertex: the Fourier window must be non-negative");
-  R const log_prefactor = R(2) * beta;
-  detail::require(beta >= R(0) && uni20::isfinite(log_prefactor),
-                  "xy_vertex: beta must be non-negative with a finite vertex log prefactor");
-  char const* const factor = "N";
-  uni20::symmetry::Symmetry const symmetry{std::string(factor) + ":U(1)"};
-  std::vector<uni20::BlockSector> sectors;
-  for (int n = -M; n <= M; ++n)
-    sectors.push_back({uni20::symmetry::make_qnum(symmetry, {{factor, n}}), 1});
-  uni20::BlockSpace const vertical(symmetry, sectors, "y");
-  uni20::BlockSpace const horizontal(symmetry, sectors, "x");
-
-  using Tensor = site_tensor<R, Storage>;
-  using Complete = uni20::BlockTensor<R, typename Tensor::codomain_type, typename Tensor::domain_type,
-                                      uni20::PackedCompleteBlockStorage<>>;
-  auto const domain = uni20::Domain{vertical, horizontal};
-  auto const codomain = uni20::Codomain{horizontal, vertical};
-  auto const p = uni20::precision_of(beta);
-  auto keys = Complete(symmetry, codomain, domain, p).legal_block_keys();
-  Tensor t(symmetry, codomain, domain, std::move(keys), p);
-
-  auto const cv = charges_of(vertical), ch = charges_of(horizontal);
-  using uni20::math::sqrt;
-  std::vector<R> root(static_cast<std::size_t>(M) + 1);
-  uni20::math::bessel_i_scaled_sequence(M, beta, root);
-  for (R& weight : root)
-    weight = sqrt(weight);
-  auto root_of = [&](int charge) -> R const& { return root[static_cast<std::size_t>(charge < 0 ? -charge : charge)]; };
-  for (auto const& key : t.stored_keys())
-  {
-    R const element = root_of(cv[key.coordinate(2)]) * root_of(ch[key.coordinate(3)]) * root_of(ch[key.coordinate(0)]) *
-                      root_of(cv[key.coordinate(1)]);
-    t.block(key)[0, 0, 0, 0] = element;
-  }
-  return {std::move(t), log_prefactor};
-}
 
 // ---------------------------------------------------------------------------------------------
 // scalars of a site tensor
@@ -837,7 +793,7 @@ template <uni20::Real R, class Storage> [[nodiscard]] R normalize(site_tensor<R,
 /// \brief Coarse-grain the tensor in place and report physical log Z per original site.
 /// \details Normalize by the Frobenius norm initially and after each half step. The observer
 ///          receives the record and the normalized coarse tensor after every round.
-/// \param log_prefactor Logarithmic factor removed from one original site, as returned by xy_vertex.
+/// \param log_prefactor Logarithmic factor removed from one original site, the log_prefactor of its scaled_vertex.
 template <uni20::Real R, class Storage, class Observer = std::nullptr_t>
   requires uni20::LapackScalar<R>
 [[nodiscard]] flow_record<R> flow(site_tensor<R, Storage>& t, R const& log_prefactor, cut_schedule const& schedule,
