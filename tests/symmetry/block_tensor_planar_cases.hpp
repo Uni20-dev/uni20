@@ -120,8 +120,15 @@ void check_maps(auto const& a, auto const& b)
 
 void check_linear(auto const& a, auto const& b)
 {
-  auto x = add(a, a);
-  auto y = add(b, b);
+  // Packed sparse CUDA blocks support addition into an existing output.
+  auto initial_output = [](auto const& t) {
+    if constexpr (ImmediateBlockTensorView<decltype(t)>)
+      return add(t, t);
+    else
+      return contract(t, t);
+  };
+  auto x = initial_output(a);
+  auto y = initial_output(b);
   expect_equal(x, y);
   contract(x, a, a);
   contract(y, b, b);
