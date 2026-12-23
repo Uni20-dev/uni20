@@ -79,7 +79,20 @@ KernelAttempt try_kernel(LoopedGemmContractionBackend<GemmSelector> const& backe
   if (!plan) return KernelAttempt::unsupported_layout;
   if (plan->batch_count == 0) return KernelAttempt::success;
 
-  auto selector = detail::gemm_batch::make_selector(backend.gemm_selector, backend.gemm_selector);
+#if UNI20_BACKEND_BLAS
+  std::optional<blas::detail::GemmMetadataPreparation> layout;
+  auto uniform = [&]<class Backend>(Backend entry) {
+    if constexpr (std::same_as<Backend, BlasBackend>)
+      return detail::blas_backend::UniformBlasBackend{entry, layout};
+    else
+      return entry;
+  };
+  auto gemms = std::apply([&](auto... entries) { return backend_list{uniform(entries)...}; },
+                          normalize_backend_selector(backend.gemm_selector).entries);
+#else
+  auto const& gemms = backend.gemm_selector;
+#endif
+  auto selector = detail::gemm_batch::make_selector(gemms, gemms);
   bool const empty_inputs = plan->gemm.lhs.extents[1] == 0;
   if (empty_inputs) plan->batch.lhs_stride = plan->batch.rhs_stride = 0;
   for (std::size_t i = 0; i < plan->batch_count; ++i)

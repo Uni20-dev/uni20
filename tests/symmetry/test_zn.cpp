@@ -248,7 +248,7 @@ TEST(ZnTest, GroupLawsHoldForSeveralOrders)
       EXPECT_EQ(charge(a) + charge(0), charge(a));
       EXPECT_TRUE(is_identity(charge(a) + dual(charge(a))));
       EXPECT_EQ(twice_residue(dual(charge(a)), "Q"), (period - a) % period);
-      EXPECT_DOUBLE_EQ(qdim(charge(a)), 1.0);
+      EXPECT_DOUBLE_EQ(sym.symbols<double>().dimension(charge(a)), 1.0);
       EXPECT_EQ(degree(charge(a)), 1);
       for (int b = 0; b < period; ++b)
       {

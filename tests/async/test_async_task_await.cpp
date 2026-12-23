@@ -167,6 +167,19 @@ TEST(AsyncTaskAwaitTest, CudaDeviceBindingIsStoredOnlyInCudaPromise)
   task.set_cancel_on_resume();
 }
 
+TEST(AsyncTaskRouteDeathTest, EmptyCudaTaskCannotBindADevice)
+{
+  CudaTask task;
+  EXPECT_DEATH(cuda_promise(task.handle()).bind_device(0), "CUDA task must not be empty");
+}
+
+TEST(AsyncTaskRouteDeathTest, CudaDeviceBindingRequiresNonnegativeOrdinal)
+{
+  auto task = []() static -> CudaTask { co_return; }();
+  EXPECT_DEATH(cuda_promise(task.handle()).bind_device(-1), "CUDA device ordinal must be non-negative");
+  task.set_cancel_on_resume();
+}
+
 TEST(AsyncTaskRouteDeathTest, CudaDeviceCannotBeRebound)
 {
   auto task = []() static -> CudaTask { co_return; }();
@@ -213,6 +226,7 @@ TEST(AsyncTaskRouteDeathTest, CudaTaskCannotBindToHostScheduler)
       "scheduler does not accept task route");
 }
 
+#ifndef NDEBUG
 TEST(AsyncTaskRouteDeathTest, SchedulerRouteCannotBeNull)
 {
   EXPECT_DEATH(
@@ -222,6 +236,7 @@ TEST(AsyncTaskRouteDeathTest, SchedulerRouteCannotBeNull)
       },
       "task scheduler route cannot be null");
 }
+#endif
 
 /// \brief A coroutine that forwards one value from a read buffer to a write buffer.
 AsyncTask assign_task(ReadBuffer<int> readBuf, WriteBuffer<int> writeBuf, int& count)

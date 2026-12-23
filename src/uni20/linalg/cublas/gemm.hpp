@@ -59,7 +59,7 @@ void gemm(uni20::cublas::ExecutionLease& execution, blas::BlasWritableMatrix<Sca
           Scalar alpha, blas::BlasReadableMatrix<Scalar, LhsHandle> lhs,
           blas::BlasReadableMatrix<Scalar, RhsHandle> rhs, Scalar beta)
 {
-  CHECK(detail::provider_transforms_are_supported(lhs, rhs));
+  DEBUG_PRECONDITION(detail::provider_transforms_are_supported(lhs, rhs));
 
   blas_int const lhs_cols = detail::require_gemm_shape(output, lhs, rhs);
   if (output.rows == 0 || output.cols == 0) return;

@@ -30,7 +30,7 @@ HandleSlot::~HandleSlot() { this->reset(); }
 
 void HandleSlot::bind(cuda::Stream const& stream)
 {
-  CHECK(handle_ != nullptr);
+  DEBUG_PRECONDITION(handle_ != nullptr);
   CHECK_EQUAL(device_, stream.device());
   cuda::ScopedDevice guard(device_);
   check(cublasSetPointerMode(handle_, CUBLAS_POINTER_MODE_HOST), "cublasSetPointerMode", device_);

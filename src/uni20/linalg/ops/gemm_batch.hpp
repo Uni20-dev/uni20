@@ -76,6 +76,15 @@ template <class Backend, class C, class S, class A, class B, class... P>
 KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_batch_op const& op, C& output,
                          S alpha, A& lhs, B& rhs, S beta, P... precision)
 {
+#if UNI20_BACKEND_BLAS
+  // Deferred guards can expose a different mapping on each acquisition.
+  if constexpr ((std::same_as<Backend, BlasBackend> ||
+                 std::same_as<Backend, detail::blas_backend::UniformBlasBackend>) &&
+                sizeof...(P) == 0 &&
+                detail::backend_type_acceptance<BlasBackend, gemm_batch_op, C&, S, A&, B&, S>() !=
+                    KernelTypeAcceptance::no)
+    return detail::blas_backend::try_batch<true>(backend.gemm_backend, op, output, alpha, lhs, rhs, beta);
+#endif
   if (op.count == 0) return KernelAttempt::success;
   CHECK_EQUAL(lhs.extent(1), rhs.extent(0));
   CHECK_EQUAL(output.extent(0), lhs.extent(0));

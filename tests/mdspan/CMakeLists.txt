@@ -5,6 +5,7 @@ add_test_module(mdspan
     test_concepts.cpp
     test_conjugate_accessor.cpp
     test_diagonal_mdspec.cpp
+    test_extents_header.cpp
     test_mdspec.cpp
     test_native_mdspan.cpp
     test_iteration_plan.cpp

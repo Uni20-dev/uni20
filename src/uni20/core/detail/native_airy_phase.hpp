@@ -5,10 +5,10 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cassert>
 #include <cstdint>
-#include <utility>
+#include <uni20/common/debug_checks.hpp>
 #include <uni20/core/math_constants.hpp>
+#include <utility>
 
 namespace uni20::detail::native_math::airy_detail
 {
@@ -35,7 +35,7 @@ template <int Capacity> struct UInt
       }
       if (c)
       {
-        assert(size < Capacity);
+        DEBUG_CHECK(size < Capacity);
         w[size++] = c;
       }
     }
@@ -51,7 +51,7 @@ template <int Capacity> struct UInt
       }
       if (c)
       {
-        assert(size < Capacity);
+        DEBUG_CHECK(size < Capacity);
         w[size++] = c;
       }
     }
@@ -85,7 +85,7 @@ template <int Capacity> struct UInt
         w[i] = std::uint32_t(a - b);
         borrow = a < b;
       }
-      assert(!borrow);
+      DEBUG_CHECK(!borrow);
       this->trim();
       return true;
     }
@@ -93,7 +93,7 @@ template <int Capacity> struct UInt
     {
       UInt r;
       r.size = a.size + b.size;
-      assert(r.size <= Capacity);
+      DEBUG_CHECK(r.size <= Capacity);
       for (int i = 0; i < a.size; ++i)
       {
         std::uint64_t c = 0;
@@ -157,7 +157,7 @@ template <NativeReal R, int Capacity> std::pair<R, R> phase_impl(R x)
   int shift = std::max(0, e + guard);
   Integer root = root_scaled(n, shift);
   int constant_bits = ((3 * exponent / 2 + guard + 16 + 31) / 32) * 32;
-  assert(constant_bits > 0 && constant_bits <= phase_constant_bits);
+  DEBUG_CHECK(constant_bits > 0 && constant_bits <= phase_constant_bits);
   Integer c;
   c.size = constant_bits / 32;
   for (int i = 0; i < constant_bits / 32; ++i)
@@ -189,7 +189,7 @@ template <NativeReal R> std::pair<R, R> phase(R x)
 {
   static_assert(uni20::numeric_limits<R>::radix == 2 && uni20::numeric_limits<R>::digits() <= 113 &&
                 uni20::numeric_limits<R>::max_exponent <= 16384);
-  assert(x >= 4 && std::isfinite(x));
+  DEBUG_PRECONDITION(x >= 4 && std::isfinite(x));
   int e;
   std::frexp(x, &e);
   if (e <= 128) return phase_impl<R, 32>(x);

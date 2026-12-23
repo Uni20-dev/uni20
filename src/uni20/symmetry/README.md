@@ -17,7 +17,11 @@ type, key and dense-axis order.
   consecutive product codes ordered by scaled box shells. The bounded Cantor
   implementation is retained for comparison. See [Encoding and Ordering](../../../docs/symmetry/qnum.md#encoding-and-ordering).
 - `qnum_presentation.hpp`: pretty charge labels for UTF-8 and ASCII reports.
-- `block_sector.hpp`: shared `(QNum, dimension)` block records.
+- `block_sector.hpp` defines the `(QNum, dimension)` value returned by
+  `BlockSpace` and `IrregularSpace`. Both spaces store a `QNumList` and a
+  parallel vector of dimensions.
+- `indexed_value_iterator.hpp` provides random access by value to the
+  underlying list and block spaces.
 - `space.hpp`: common `Space` and `SymmetrySpace` concepts.
 - `dual_space.hpp`: generic `Dual<S>` basis adaptor and `DualSpace` concept.
 - `irregular_space.hpp`: immutable ordered segmented spaces with repeated
@@ -68,7 +72,10 @@ type, key and dense-axis order.
 - `symmetry.hpp`, `symmetryimpl.hpp`, `symmetryfactor.hpp`: symmetry
   declarations, implementations, and factor helpers.
 - `u1.hpp`: U(1) symmetry support.
-- `parity.hpp` provides the even and odd charges of ordinary bosonic parity.
+- `parity.hpp` provides ordinary parity and fermion parity.
+- `su2.hpp` provides SU(2) spins when MPFR is enabled.
+- `exact_symbol.hpp` and `symbols.cpp` supply exact symmetry coefficients,
+  precision conversion, fusion and the per-symmetry cache.
 - `zn.hpp`: Z(N) symmetry support: the `ZN` value type and the cyclic factor,
   with integer and half-integer charges modulo N.
 - `block_space.hpp`: immutable coalesced block spaces and explicit

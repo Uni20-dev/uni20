@@ -60,6 +60,17 @@ TEST(ContractionAxesTest, RejectsRepeatedAndOutOfRangeAxes)
                std::runtime_error);
 }
 
+#ifndef NDEBUG
+TEST(ContractionAxesDeathTest, NormalizedAxesMustPartitionBothOperands)
+{
+  uni20::RowMajorTensor<double, 2> matrix(2, 2);
+  auto axes = uni20::linalg::make_contraction_axes<2, 2>(std::array{std::pair{1uz, 0uz}});
+  axes.lhs_surviving[0] = 1;
+  EXPECT_DEATH(static_cast<void>(uni20::linalg::contraction_output_extents(matrix, matrix, axes)),
+               "contraction_axes_are_valid");
+}
+#endif
+
 TEST(CpuTensorContractionTest, ContractsMultipleNonAdjacentAxes)
 {
   uni20::RowMajorTensor<double, 3> lhs(2, 3, 2);

@@ -61,7 +61,7 @@ inline bool BasicTask::can_destroy_coroutine(TaskHandle handle) const noexcept
 
 inline TaskHandle BasicTask::release_ownership()
 {
-  CHECK(handle_);
+  DEBUG_PRECONDITION(handle_);
   CHECK(handle_.promise().release_awaiter(), "coroutine handle was not exclusively owned!");
   return std::exchange(handle_, {});
 }
@@ -69,7 +69,7 @@ inline TaskHandle BasicTask::release_ownership()
 inline TaskHandle BasicTask::release_handle()
 {
   TRACE_MODULE(ASYNC, "BasicTask::release_handle", this->coroutine_handle());
-  CHECK(handle_);
+  DEBUG_PRECONDITION(handle_);
   if (!handle_.promise().release_awaiter()) PANIC("Attempt to resume() a non-exclusive BasicTask");
 
   bool const destroy_on_resume = handle_.promise().is_cancel_on_resume();
@@ -152,7 +152,7 @@ inline BasicTask::~BasicTask() noexcept { this->release(); }
 
 inline void BasicTask::destroy() noexcept
 {
-  CHECK(handle_);
+  DEBUG_PRECONDITION(handle_);
   CHECK(handle_.promise().release_awaiter(), "Attempt to destroy a non-exclusive BasicTask");
   this->destroy_owned_coroutine();
 }

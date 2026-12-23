@@ -34,7 +34,6 @@ template <Factor Kind> struct Charge
     friend Charge operator+(Charge a, Charge b) { return {a.odd != b.odd}; }
     friend Charge dual(Charge q) { return q; }
     friend int degree(Charge) { return 1; }
-    friend double qdim(Charge) { return 1.0; }
     friend std::string to_string(Charge q) { return q.odd ? "1" : "0"; }
 };
 } // namespace category_test

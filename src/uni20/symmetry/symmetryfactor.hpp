@@ -8,7 +8,9 @@
 #include <uni20/common/label_format.hpp>
 #include <uni20/symmetry/category.hpp>
 #include <uni20/symmetry/charge_packing.hpp>
+#include <uni20/symmetry/exact_symbol.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -16,6 +18,17 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+namespace uni20::symmetry
+{
+/// \brief One fusion vertex, labelled by its output sector and zero-based index in that sector.
+template <class Sector> struct BasicFusionChannel
+{
+    Sector sector;
+    std::size_t index;
+    bool operator==(BasicFusionChannel const&) const = default;
+};
+} // namespace uni20::symmetry
 
 namespace uni20::detail
 {
@@ -44,10 +57,23 @@ class SymmetryFactorBase {
     /// \return Packed factor-local code of the dual irrep.
     virtual auto dual_code(std::uint64_t code) const -> std::uint64_t = 0;
 
-    /// \brief Return the quantum dimension of a packed factor-local irrep.
-    /// \param code Packed factor-local code.
-    /// \return Quantum dimension.
-    virtual auto qdim_code(std::uint64_t code) const -> double = 0;
+    using Code = std::uint64_t;
+    using Channel = symmetry::BasicFusionChannel<Code>;
+    using Symbol = ExactSymbol;
+
+    /// \brief Vertices in local code order, with consecutive indices starting at zero in each sector.
+    virtual auto fuse_codes(Code a, Code b) const -> std::vector<Channel>;
+
+    /// \brief Number of vertices with output c. Factors may compute this without enumerating vertices.
+    virtual auto multiplicity_code(Code a, Code b, Code c) const -> std::size_t;
+
+    /// \brief Exact scalar symbols for admissible vertices. The defaults cover the
+    ///        ordinary one-dimensional group factors with trivial associator.
+    virtual auto exact_F_code(Code a, Code b, Code c, Code d, Code e, Code f) const -> Symbol;
+    virtual auto exact_R_code(Code a, Code b, Code c) const -> Symbol;
+    virtual auto exact_kappa_code(Code a) const -> Symbol;
+    virtual auto exact_twist_code(Code a) const -> Symbol;
+    virtual auto exact_dimension_code(Code a) const -> Symbol;
 
     /// \brief Return the integral degree of a packed factor-local irrep.
     /// \param code Packed factor-local code.
@@ -72,9 +98,13 @@ class SymmetryFactorBase {
 /// \tparam Q Concrete factor value type.
 template <typename Q> struct SymmetryFactorTraits;
 
+// Specialize only the symbol operations that differ from the ordinary group factors.
+template <class Q> struct FactorSymbols : SymmetryFactorBase
+{};
+
 /// \brief Typed adapter that forwards runtime-erased operations to free functions on `Q`.
 /// \tparam Q Concrete factor value type.
-template <typename Q> class SymmetryFactor final : public SymmetryFactorBase {
+template <typename Q> class SymmetryFactor final : public FactorSymbols<Q> {
   public:
     auto fusion_style() const -> symmetry::FusionStyle override { return SymmetryFactorTraits<Q>::fusion_style; }
     auto braiding_style() const -> symmetry::BraidingStyle override { return SymmetryFactorTraits<Q>::braiding_style; }
@@ -104,11 +134,6 @@ template <typename Q> class SymmetryFactor final : public SymmetryFactorBase {
       return this->encode(dual(this->decode(code)));
     }
 
-    /// \brief Return the quantum dimension of a packed factor-local irrep.
-    /// \param code Packed factor-local code.
-    /// \return Quantum dimension.
-    auto qdim_code(std::uint64_t code) const -> double override { return qdim(this->decode(code)); }
-
     /// \brief Return the integral degree of a packed factor-local irrep.
     /// \param code Packed factor-local code.
     /// \return Integral degree.
@@ -120,7 +145,10 @@ template <typename Q> class SymmetryFactor final : public SymmetryFactorBase {
     /// \return Packed factor-local code of the unique sum.
     auto add_codes(std::uint64_t lhs, std::uint64_t rhs) const -> std::uint64_t override
     {
-      return this->encode(this->decode(lhs) + this->decode(rhs));
+      if constexpr (SymmetryFactorTraits<Q>::fusion_style == symmetry::FusionStyle::unique)
+        return this->encode(this->decode(lhs) + this->decode(rhs));
+      else
+        throw std::invalid_argument("addition requires unique fusion");
     }
 
     /// \brief Format a packed factor-local irrep code.

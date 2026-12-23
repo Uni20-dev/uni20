@@ -169,12 +169,12 @@ if(UNI20_BACKEND_CUDA AND UNI20_BACKEND_CUBLAS AND UNI20_BACKEND_CUSOLVER)
   foreach(method IN ITEMS rsvd nystrom)
     add_test(NAME IsingHotrgCudaFlow_${method} COMMAND ising_hotrg_example --execution=cuda --gram-cut=${method}
              --precision=fp32 --bond=8 --rounds=3 --seed=71 --oversampling=5 --power-iterations=2 --onsager-points=16)
-    set_tests_properties(IsingHotrgCudaFlow_${method} PROPERTIES SKIP_RETURN_CODE 77)
+    set_tests_properties(IsingHotrgCudaFlow_${method} PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
   endforeach()
   # The example exits with 77 when a CUDA device is not available, which CTest reports as skipped.
   set_tests_properties(IsingHotrgCudaCheck IsingHotrgCudaFlow IsingHotrgCudaFloat32 IsingHotrgCudaSecondDevice
                        IsingHotrgCudaCutBenchmark IsingHotrgCudaJacobiEighFlow IsingHotrgCudaJacobiSvdFlow
-                       PROPERTIES SKIP_RETURN_CODE 77)
+                       PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
   add_test(NAME IsingHotrgRejectCudaDc COMMAND ising_hotrg_example --execution=cuda --gram-cut=dc-eigh --bond=4
                                                --rounds=1)
   set_tests_properties(IsingHotrgRejectCudaDc PROPERTIES WILL_FAIL TRUE)
@@ -194,7 +194,7 @@ if(UNI20_BUILD_CLI)
   if(TARGET uni20_backend_cutensor AND TARGET uni20_backend_cublas AND TARGET uni20_backend_cusolver)
     add_test(NAME XyHotrgCudaScan COMMAND xy_hotrg_example --execution=cuda --locate --precision=fp32
              --window=1 --bond=4 --rounds=1 --rings=1 --t-min=0.89 --t-max=0.91 --t-step=0.01)
-    set_tests_properties(XyHotrgCudaScan PROPERTIES SKIP_RETURN_CODE 77)
+    set_tests_properties(XyHotrgCudaScan PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
   else()
     add_test(NAME XyHotrgRejectCuda COMMAND xy_hotrg_example --execution=cuda --rounds=0)
     set_tests_properties(XyHotrgRejectCuda PROPERTIES WILL_FAIL TRUE)
@@ -204,7 +204,7 @@ if(UNI20_BUILD_CLI)
     if(TARGET uni20_backend_cutensor AND TARGET uni20_backend_cublas AND TARGET uni20_backend_cusolver)
       add_test(NAME XyHotrgCudaFlow COMMAND "${UNI20_TEST_PYTHON}"
         "${PROJECT_SOURCE_DIR}/tests/models/check_xy_hotrg_cuda.py" "$<TARGET_FILE:xy_hotrg_example>")
-      set_tests_properties(XyHotrgCudaFlow PROPERTIES SKIP_RETURN_CODE 77)
+      set_tests_properties(XyHotrgCudaFlow PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
     endif()
     add_test(NAME XyHotrgOutput COMMAND "${UNI20_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/tests/models/check_xy_hotrg_output.py" "$<TARGET_FILE:xy_hotrg_example>"
@@ -306,7 +306,8 @@ if(UNI20_BUILD_CLI)
     add_test(NAME IsingTrgCudaFloat32
              COMMAND ising_trg_example --execution=cuda --precision=fp32 --bond=4 --steps=4 --onsager-points=16)
     # The example exits with 77 when a CUDA device is not available, which CTest reports as skipped.
-    set_tests_properties(IsingTrgCudaCheck IsingTrgCudaFlow IsingTrgCudaFloat32 PROPERTIES SKIP_RETURN_CODE 77)
+    set_tests_properties(IsingTrgCudaCheck IsingTrgCudaFlow IsingTrgCudaFloat32
+                         PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
     # The divide-and-conquer driver has only a host implementation.
     add_test(NAME IsingTrgRejectCudaDc COMMAND ising_trg_example --execution=cuda --svd=dc-svd --bond=4 --steps=1)
     set_tests_properties(IsingTrgRejectCudaDc PROPERTIES WILL_FAIL TRUE)

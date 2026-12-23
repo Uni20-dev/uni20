@@ -51,6 +51,20 @@ carry the `cmake` label. Run them with `ctest -L '^cmake-host$'` in the build
 directory. The project-ci policy excludes this label on `polaron-cuda129`
 and `fracton-cuda129`. The `fracton-cuda135` profile and all CPU profiles retain it.
 
+## Tests that need a GPU
+
+CTest label `gpu` marks the tests that need a CUDA device. Configuring, building
+and running every other test needs no GPU:
+
+```bash
+ctest --test-dir build --output-on-failure -LE '^gpu$'
+ctest --test-dir build --output-on-failure -L '^gpu$'
+```
+
+Pass `GPU` to `add_test_module` for a test program that is only for the GPU. In
+any other program, put `Cuda` in the suite or test name of a test that needs a
+device, and it gets the label. Set `LABELS gpu` on tests added with `add_test`.
+
 ## Required CI checks on main
 
 The `protect_main` ruleset requires three checks:

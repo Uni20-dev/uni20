@@ -5,9 +5,14 @@
 #include <fmt/ranges.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <format>
+#include <ranges>
+#include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -52,7 +57,7 @@ TEST(QNumTest, TrivialSymmetryHasExactlyOneCharge)
   EXPECT_EQ(q + q, q);
   EXPECT_EQ(dual(q), q);
   EXPECT_EQ(degree(q), 1);
-  EXPECT_DOUBLE_EQ(qdim(q), 1.0);
+  EXPECT_DOUBLE_EQ(sym.symbols<double>().dimension(q), 1.0);
   EXPECT_EQ(to_string(q), "()");
   EXPECT_THROW(static_cast<void>(QNum(sym, 1)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(QNum(sym, std::uint64_t{1} << 63)), std::overflow_error);
@@ -135,7 +140,7 @@ TEST(QNumTest, BasicU1OperationsWork)
   EXPECT_EQ(u1_component(sum, "N"), U1{1});
   EXPECT_EQ(u1_component(sum, "Sz"), U1{0});
   EXPECT_TRUE(is_identity(make_qnum(sym, {{"N", 0}, {"Sz", 0}})));
-  EXPECT_DOUBLE_EQ(qdim(q1), 1.0);
+  EXPECT_DOUBLE_EQ(sym.symbols<double>().dimension(q1), 1.0);
   EXPECT_EQ(degree(q1), 1);
 }
 
@@ -193,10 +198,49 @@ TEST(QNumTest, OperatorPlusRequiresMatchingSymmetry)
   EXPECT_THROW(static_cast<void>(n + sz), std::invalid_argument);
 }
 
-TEST(QNumListTest, EnforcesSharedSymmetryAndNormalizes)
+static_assert(std::ranges::random_access_range<QNumList>);
+static_assert(std::same_as<std::ranges::range_reference_t<QNumList const>, QNum>);
+static_assert(std::same_as<decltype(std::declval<QNumList const&>()[0]), QNum>);
+static_assert(std::same_as<decltype(std::declval<QNumList&>().codes()), std::span<std::uint64_t const>>);
+
+TEST(QNumListTest, CodesRoundTripWithOrderDuplicatesAndSymmetry)
+{
+  Symmetry const sym{"N:U(1),P:Parity"};
+  auto const a = make_qnum(sym, {{"N", -1}, {"P", Parity{-1}}});
+  auto const b = QNum::identity(sym);
+  QNumList list(sym, {a, b, a});
+  EXPECT_TRUE(std::ranges::equal(list.codes(), std::array{a.raw_code(), b.raw_code(), a.raw_code()}));
+
+  QNumList const copy(sym, list.codes());
+  EXPECT_NE(copy.codes().data(), list.codes().data());
+  list.clear();
+  EXPECT_EQ(copy, QNumList(sym, {a, b, a}));
+  EXPECT_EQ(copy.end() - copy.begin(), 3);
+  EXPECT_EQ(copy.begin()[1], b);
+  EXPECT_EQ(*(copy.end() - 1), a);
+  EXPECT_EQ(copy[0].symmetry(), sym);
+  for (auto q : copy)
+    EXPECT_EQ(q.symmetry(), sym);
+
+  EXPECT_EQ(QNumList(sym, list.codes()), list);
+  EXPECT_NE(QNumList(Symmetry{"Sz:U(1),P:Parity"}, copy.codes()), copy);
+}
+
+TEST(QNumListTest, SinglePassCodesPreserveRepetitionsUntilNormalized)
+{
+  Symmetry const sym{"P:Parity"};
+  std::istringstream input("1 0 1");
+  QNumList list(sym, std::ranges::istream_view<std::uint64_t>(input));
+  EXPECT_TRUE(std::ranges::equal(list.codes(), std::array{1u, 0u, 1u}));
+  list.sort();
+  EXPECT_TRUE(std::ranges::equal(list.codes(), std::array{0u, 1u, 1u}));
+  list.normalize();
+  EXPECT_TRUE(std::ranges::equal(list.codes(), std::array{0u, 1u}));
+}
+
+TEST(QNumListTest, ContainsAndNormalizes)
 {
   Symmetry const sym{"N:U(1)"};
-  Symmetry const other{"Sz:U(1)"};
 
   QNumList list(sym);
   list.push_back(make_qnum(sym, {{"N", 2}}));
@@ -204,24 +248,29 @@ TEST(QNumListTest, EnforcesSharedSymmetryAndNormalizes)
   list.push_back(make_qnum(sym, {{"N", 2}}));
 
   EXPECT_TRUE(list.contains(make_qnum(sym, {{"N", 1}})));
-  EXPECT_THROW(static_cast<void>(list.contains(make_qnum(other, {{"Sz", 1}}))), std::invalid_argument);
+  EXPECT_FALSE(list.contains(QNum::identity(sym)));
 
   list.normalize();
   ASSERT_EQ(list.size(), 2);
   EXPECT_EQ(u1_component(list[0], "N"), U1{1});
   EXPECT_EQ(u1_component(list[1], "N"), U1{2});
-
-  EXPECT_THROW(list.push_back(make_qnum(other, {{"Sz", 0}})), std::invalid_argument);
 }
 
-TEST(QNumListTest, ConstructorRejectsMismatchedInitialValues)
+#ifndef NDEBUG
+TEST(QNumListDeathTest, RequiresMatchingSymmetry)
 {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   Symmetry const sym{"N:U(1)"};
-  Symmetry const other{"Sz:U(1)"};
+  auto const other = QNum::identity(Symmetry{"Sz:U(1)"});
+  QNumList list(sym, {QNum::identity(sym)});
 
-  EXPECT_THROW(static_cast<void>(QNumList(sym, {make_qnum(sym, {{"N", 0}}), make_qnum(other, {{"Sz", 0}})})),
-               std::invalid_argument);
+  EXPECT_DEATH(list.contains(QNum{}), "QNumList::contains");
+  EXPECT_DEATH(list.contains(other), "QNumList::contains");
+  EXPECT_DEATH(list.push_back(QNum{}), "QNumList::push_back");
+  EXPECT_DEATH(list.push_back(other), "QNumList::push_back");
+  EXPECT_DEATH(static_cast<void>(QNumList(sym, {QNum::identity(sym), other})), "QNumList::push_back");
 }
+#endif
 
 TEST(QNumListTest, ClearPreservesTypedEmptyList)
 {

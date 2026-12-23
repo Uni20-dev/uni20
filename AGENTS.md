@@ -95,17 +95,29 @@ pre-populate the CMake FetchContent sources instead.
   violation of an established precondition as contract questions rather than
   correctness defects. Do not add hot-path checks solely to defend against such
   states.
-* This reachability rule does not excuse overflow in parsers, serialized or
-  otherwise untrusted metadata, provider integer lowering, allocation planning,
-  or arithmetic reached by ordinary valid inputs. A credible overflow finding
-  should identify the exact operation and explain why earlier validation does
-  not reject its operands.
+* This reachability rule does not excuse overflow in parsers of user input,
+  provider integer lowering, allocation planning, or arithmetic reached by
+  ordinary valid inputs. A credible overflow finding should identify the exact
+  operation and explain why earlier validation does not reject its operands.
+* Serialized data and data received over MPI are trusted. Do not validate their
+  contents on load or receive: a malformed file is a bug in the code that wrote
+  it.
 * Place permanent runtime checks at the boundary where an invariant is
-  established or untrusted state enters. If failure of a downstream check
+  established or user input enters. If failure of a downstream check
   necessarily implies that an earlier established invariant has already been
   violated, prefer fixing or validating that earlier boundary; use downstream
   checks only when they provide justified invariant diagnostics, not as new
   normal-operation failure modes.
+* Keep a cheap runtime check in every build, including one on a level 1
+  operation. Use `DEBUG_CHECK` or `DEBUG_PRECONDITION` for a check that shows up
+  in a profile, or for an internal invariant that only a bug in Uni20 can break.
+  This is a tradeoff to judge case by case.
+* Do not repeat a check that the provider makes, such as leading dimensions.
+  Check that operand shapes agree, in every build: BLAS receives one set of
+  sizes and cannot detect a mismatch.
+* Use `ERROR_IF` for user input that must become a Python exception, and
+  `CHECK`, `PRECONDITION` or their Debug forms for C++ misuse. Debug forms do not
+  evaluate their condition in Release, so never put required work inside one.
 * The review bot merges `main` into a pull request branch that is behind before
   it reviews a new head. Fetch and fast-forward a local pull request branch
   before pushing to it, and never force-push over the bot's merge commit. See

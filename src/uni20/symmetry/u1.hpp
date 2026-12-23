@@ -61,15 +61,6 @@ class U1 {
 /// \return U(1) irrep with negated charge.
 inline constexpr auto dual(U1 value) -> U1 { return U1{-value.value()}; }
 
-/// \brief Return the quantum dimension of a U(1) irrep.
-/// \param value U(1) irrep to inspect.
-/// \return Quantum dimension, always `1.0`.
-inline constexpr auto qdim(U1 value) -> double
-{
-  static_cast<void>(value);
-  return 1.0;
-}
-
 /// \brief Return the integral degree of a U(1) irrep.
 /// \param value U(1) irrep to inspect.
 /// \return Integral degree, always `1`.

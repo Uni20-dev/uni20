@@ -49,7 +49,10 @@ all factors do. The empty product and the built-in `U(1)`, `Z(N)` and
 
 The examples illustrate the mathematical requirements from “Capabilities”
 in [The Mathematics of BlockTensor](https://github.com/Uni20-dev/uni20/blob/main/docs/latex/block-tensor-mathematics.pdf).
-Only the built-in factors listed above are implemented.
+[Fermion parity and SU(2) symbols](qnum.md#fusion-and-symbols) are available
+independently of tensor operations. Fermion parity has a trivial associator
+and requires fermionic braiding for crossings. SU(2) requires MPFR and has a
+nontrivial associator, so the current tensor admission check rejects it.
 
 | Example | Category fusion | Category braiding | Data or operation required |
 |---|---|---|---|

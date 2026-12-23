@@ -398,8 +398,10 @@ Cross-device work re-enters the scheduler through the target device arena; this
 keeps the observer authoritative for the whole arena activation.
 
 Debug builds verify the thread's current CUDA device before each oneTBB CUDA
-activation. Leaf kernel wrappers do not inspect coroutine promises; they check
-their CUDA API results and may validate stream and buffer device compatibility.
+activation and when a task resumes with a stream or cuBLAS execution lease.
+Initial device binding requires a nonempty, unstarted task and a nonnegative
+ordinal. Repeated initial bindings must name the same device. Every build
+checks these requirements, scheduler admission and CUDA API results.
 
 A child with no scheduler inherits its parent's scheduler if that scheduler
 accepts the child's task domain and device. When a host parent awaits a CUDA

@@ -2,22 +2,29 @@
  * \file qnum.hpp
  * \brief Defines packed quantum numbers and same-symmetry quantum-number containers.
  *
- * \details See `docs/symmetry/qnum.md` for the implemented `QNum` and `QNumList` API,
- *          along with the planned non-abelian, braiding, and coupling-data extensions.
+ * \details See `docs/symmetry/qnum.md` for sector labels, fusion channels and associator matrices.
  */
 
 #pragma once
 
+#include <uni20/symmetry/indexed_value_iterator.hpp>
 #include <uni20/symmetry/symmetry.hpp>
+
+#include <uni20/common/trace.hpp>
 
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
+#include <limits>
+#include <ranges>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -28,9 +35,13 @@
 namespace uni20::symmetry
 {
 
-/// \brief Value of one named component in `make_qnum`: a `U1`, `ZN`, or `Parity` charge.
+/// \brief Value of one named component in `make_qnum`: a charge with its concrete factor type.
 /// \details An integer converts to a `U1` charge, so `{"N", 1}` names a U(1) value.
-using QNumComponentValue = std::variant<U1, ZN, Parity>;
+#if UNI20_HAS_MPREAL
+using QNumComponentValue = std::variant<U1, ZN, Parity, FermionParity, SU2>;
+#else
+using QNumComponentValue = std::variant<U1, ZN, Parity, FermionParity>;
+#endif
 
 /// \brief One irrep label together with the symmetry context needed to interpret it.
 /// \details `QNum` is the packed runtime label used by the tensor code. See `docs/symmetry/qnum.md`.
@@ -85,14 +96,24 @@ class QNum {
     static auto identity(Symmetry sym) -> QNum { return QNum(sym, 0); }
 
   private:
+    friend class QNumList;
+    friend class FusionChannelList;
     friend auto dual(QNum const&) -> QNum;
     friend auto is_identity(QNum const&) -> bool;
-    friend auto qdim(QNum const&) -> double;
     friend auto degree(QNum const&) -> int;
     friend auto to_string(QNum const&) -> std::string;
     friend auto make_qnum(Symmetry, std::initializer_list<std::pair<std::string_view, QNumComponentValue>>) -> QNum;
     friend auto coerce(QNum const&, Symmetry) -> QNum;
     friend auto operator+(QNum const&, QNum const&) -> QNum;
+
+    // Both lists store codes for their shared symmetry and expose charge values on lookup.
+    static auto from_trusted_code(Symmetry sym, std::uint64_t code) -> QNum
+    {
+      QNum q;
+      q.sym_ = sym.impl();
+      q.code_ = code;
+      return q;
+    }
 
     /// \brief Throw if this quantum number is invalid.
     void ensure_valid() const
@@ -116,75 +137,88 @@ class QNumList {
     /// \param sym Symmetry carried by every element of the list.
     explicit QNumList(Symmetry sym) : sym_(sym) {}
 
-    /// \brief Construct a list from initial values.
-    /// \param sym Symmetry carried by every element.
-    /// \param values Initial list contents.
-    QNumList(Symmetry sym, std::initializer_list<QNum> values) : sym_(sym), values_(values)
+    /// \brief Construct an ordered list of charges with the given symmetry.
+    /// \pre Each charge is valid and belongs to sym.
+    QNumList(Symmetry sym, std::initializer_list<QNum> values) : sym_(sym)
     {
-      for (QNum const& q : values_)
+      codes_.reserve(values.size());
+      for (auto q : values)
+        this->push_back(q);
+    }
+
+    /// \brief Copy trusted packed codes for internal use such as I/O and MPI.
+    /// \pre The codes belong to sym. No code is validated or decoded.
+    template <std::ranges::input_range Codes>
+      requires std::integral<std::ranges::range_value_t<Codes>> &&
+               (sizeof(std::ranges::range_value_t<Codes>) <= sizeof(std::uint64_t))
+    QNumList(Symmetry sym, Codes&& codes) : sym_(sym)
+    {
+      if constexpr (std::ranges::contiguous_range<Codes> && std::ranges::sized_range<Codes>)
       {
-        this->verify_symmetry(q);
+        auto const block = std::span(codes);
+        codes_.assign(block.begin(), block.end());
+      }
+      else
+      {
+        if constexpr (std::ranges::sized_range<Codes>) codes_.reserve(std::ranges::size(codes));
+        std::ranges::copy(codes, std::back_inserter(codes_));
       }
     }
 
     /// \brief Return the symmetry shared by all entries.
-    /// \return List symmetry.
     auto symmetry() const -> Symmetry { return sym_; }
 
+    /// \brief Borrow the ordered codes. Mutating the list can invalidate this span.
+    auto codes() const -> std::span<std::uint64_t const> { return codes_; }
+
     /// \brief Return the number of stored quantum numbers.
-    /// \return Element count.
-    auto size() const -> std::size_t { return values_.size(); }
+    auto size() const -> std::size_t { return codes_.size(); }
 
     /// \brief Return whether the list is empty.
-    /// \return `true` if the list contains no entries.
-    auto empty() const -> bool { return values_.empty(); }
+    auto empty() const -> bool { return codes_.empty(); }
+
+    /// \brief Reserve space for packed codes without adding entries.
+    void reserve(std::size_t count) { codes_.reserve(count); }
 
     /// \brief Append a quantum number with the matching symmetry.
-    /// \param q Quantum number to append.
+    /// \pre q is valid and belongs to the list symmetry.
     void push_back(QNum q)
     {
-      this->verify_symmetry(q);
-      values_.push_back(q);
+      this->verify_symmetry(q, "QNumList::push_back");
+      codes_.push_back(q.raw_code());
     }
 
     /// \brief Remove all quantum numbers while keeping the list symmetry.
-    void clear() { values_.clear(); }
+    void clear() { codes_.clear(); }
 
-    /// \brief Return whether the list already contains the given quantum number.
-    /// \param q Quantum number to search for.
-    /// \return `true` if the quantum number is present.
+    /// \brief Test whether the list contains q.
+    /// \pre q is valid and belongs to the list symmetry.
     auto contains(QNum q) const -> bool
     {
-      this->verify_symmetry(q);
-      return std::find(values_.begin(), values_.end(), q) != values_.end();
+      this->verify_symmetry(q, "QNumList::contains");
+      return std::ranges::find(codes_, q.raw_code()) != codes_.end();
     }
 
     /// \brief Sort entries by canonical packed order.
-    void sort()
-    {
-      std::sort(values_.begin(), values_.end(),
-                [](QNum const& lhs, QNum const& rhs) { return lhs.raw_code() < rhs.raw_code(); });
-    }
+    void sort() { std::ranges::sort(codes_); }
 
     /// \brief Sort entries and remove duplicates.
     void normalize()
     {
       this->sort();
-      values_.erase(std::unique(values_.begin(), values_.end()), values_.end());
+      codes_.erase(std::unique(codes_.begin(), codes_.end()), codes_.end());
     }
 
-    /// \brief Return indexed element access.
-    /// \param index Zero-based index.
-    /// \return Quantum number at the requested position.
-    auto operator[](std::size_t index) const -> QNum const& { return values_[index]; }
+    /// \brief Reconstruct a charge by value from the shared symmetry and its code.
+    auto operator[](std::size_t index) const -> QNum { return QNum::from_trusted_code(sym_, codes_[index]); }
+
+    using const_iterator = detail::IndexedValueIterator<QNumList, QNum>;
 
     /// \brief Return an iterator to the first element.
-    /// \return Begin iterator.
-    auto begin() const { return values_.begin(); }
+    auto begin() const -> const_iterator { return {this, 0}; }
 
     /// \brief Return an iterator past the last element.
-    /// \return End iterator.
-    auto end() const { return values_.end(); }
+    auto end() const -> const_iterator { return {this, std::ssize(codes_)}; }
 
     /// \brief Compare two sparse irrep lists for exact equality.
     /// \param other Other sparse irrep list.
@@ -192,19 +226,59 @@ class QNumList {
     auto operator==(QNumList const& other) const -> bool = default;
 
   private:
-    /// \brief Check that a quantum number matches the list symmetry.
-    /// \param q Quantum number to validate.
-    void verify_symmetry(QNum const& q) const
+    void verify_symmetry(QNum const& q, char const* operation) const
     {
-      if (q.symmetry() != sym_)
-      {
-        throw std::invalid_argument("QNumList element has the wrong symmetry");
-      }
+      DEBUG_PRECONDITION(q.valid() && q.symmetry() == sym_, "charge must match the list symmetry", operation);
     }
 
     Symmetry sym_;
-    std::vector<QNum> values_;
+    std::vector<std::uint64_t> codes_;
 };
+
+static_assert(std::ranges::random_access_range<QNumList const>);
+
+/// \brief An output sector and the zero-based index of one fusion vertex.
+using FusionChannel = BasicFusionChannel<QNum>;
+
+/// \brief Ordered vertices of Symmetry::fuse with one shared symmetry.
+/// \details Indexed access and iteration return independent channel values.
+class FusionChannelList {
+  public:
+    using value_type = FusionChannel;
+    using const_iterator = detail::IndexedValueIterator<FusionChannelList, FusionChannel>;
+
+    auto symmetry() const -> Symmetry { return sym_; }
+    auto size() const -> std::size_t { return channels_.size(); }
+    auto empty() const -> bool { return channels_.empty(); }
+
+    auto operator[](std::size_t index) const -> FusionChannel
+    {
+      auto const& [code, vertex] = channels_[index];
+      return {QNum::from_trusted_code(sym_, code), vertex};
+    }
+
+    auto front() const -> FusionChannel { return (*this)[0]; }
+    auto back() const -> FusionChannel { return (*this)[this->size() - 1]; }
+    auto begin() const -> const_iterator { return {this, 0}; }
+    auto end() const -> const_iterator { return {this, std::ssize(channels_)}; }
+    auto operator==(FusionChannelList const&) const -> bool = default;
+
+  private:
+    friend class Symmetry;
+    using PackedChannel = BasicFusionChannel<std::uint64_t>;
+
+    FusionChannelList(Symmetry sym, std::vector<PackedChannel> channels) : sym_(sym), channels_(std::move(channels)) {}
+
+    Symmetry sym_;
+    std::vector<PackedChannel> channels_;
+};
+
+static_assert(std::ranges::random_access_range<FusionChannelList const>);
+
+/// \brief Count the fusion vertices from a and b to c, returning zero for a forbidden sector.
+/// \throws std::invalid_argument If the sectors belong to different symmetries.
+/// \throws std::overflow_error If the product multiplicity exceeds std::size_t.
+auto multiplicity(QNum const& a, QNum const& b, QNum const& c) -> std::size_t;
 
 } // namespace uni20::symmetry
 
@@ -252,8 +326,8 @@ namespace uni20::symmetry
 {
 
 /// \brief Construct a packed `QNum` from named component values.
-/// \details A U(1) component takes a `U1` or an integer. Cyclic and parity components take
-///          `Z(N)(n)` of the same order and `Parity{+1}` or `Parity{-1}`, respectively.
+/// \details A U(1) component takes a `U1` or an integer. Give each other component its own
+///          factor value, including the order for cyclic charges and the parity type for signs.
 /// \throws std::invalid_argument If a name is unknown or repeated, or a value does not belong to the
 ///         factor of its component.
 /// \param sym Target symmetry.
@@ -306,22 +380,8 @@ inline auto dual(QNum const& q) -> QNum
 /// \return `true` if every factor is the identity.
 inline auto is_identity(QNum const& q) -> bool { return q.raw_code() == 0; }
 
-/// \brief Return the quantum dimension of a quantum number.
-/// \param q Quantum number to inspect.
-/// \return Product of factor quantum dimensions.
-inline auto qdim(QNum const& q) -> double
-{
-  auto const* impl = q.sym_;
-  auto const codes = impl->unpack(q.code_);
-  double result = 1.0;
-  for (std::size_t i = 0; i < codes.size(); ++i)
-  {
-    result *= impl->factors()[i].factor->qdim_code(codes[i]);
-  }
-  return result;
-}
-
 /// \brief Return the integral degree of a quantum number.
+/// \throws std::overflow_error If the product of factor degrees exceeds int.
 /// \param q Quantum number to inspect.
 /// \return Product of factor degrees.
 inline auto degree(QNum const& q) -> int
@@ -331,7 +391,10 @@ inline auto degree(QNum const& q) -> int
   int result = 1;
   for (std::size_t i = 0; i < codes.size(); ++i)
   {
-    result *= impl->factors()[i].factor->degree_code(codes[i]);
+    int const factor_degree = impl->factors()[i].factor->degree_code(codes[i]);
+    if (factor_degree > std::numeric_limits<int>::max() / result)
+      throw std::overflow_error("product degree exceeds int");
+    result *= factor_degree;
   }
   return result;
 }
@@ -383,6 +446,20 @@ inline auto parity_component(QNum const& q, std::string_view name) -> Parity
 {
   return detail::decode_component<detail::SymmetryFactor<Parity>>(q, name, "Parity");
 }
+
+/// \brief Read the fermion parity of a named factor.
+inline auto fermion_parity_component(QNum const& q, std::string_view name) -> FermionParity
+{
+  return detail::decode_component<detail::SymmetryFactor<FermionParity>>(q, name, "FermionParity");
+}
+
+#if UNI20_HAS_MPREAL
+/// \brief Read the spin of a named SU(2) factor.
+inline auto su2_component(QNum const& q, std::string_view name) -> SU2
+{
+  return detail::decode_component<detail::SymmetryFactor<SU2>>(q, name, "SU(2)");
+}
+#endif
 
 /// \brief Coerce a quantum number into a related symmetry by named components.
 /// \param q Source quantum number.
@@ -442,6 +519,9 @@ inline auto operator+(QNum const& lhs, QNum const& rhs) -> QNum
   {
     throw std::invalid_argument("QNum operator+ requires identical symmetry contexts");
   }
+
+  if (lhs.symmetry().fusion_style() != FusionStyle::unique)
+    throw std::invalid_argument("QNum operator+ requires unique fusion, use Symmetry::fuse");
 
   auto const* impl = lhs.sym_;
   auto const lhs_codes = impl->unpack(lhs.code_);
@@ -535,6 +615,18 @@ inline auto to_string(QNum const& q) -> std::string
 {
   return detail::format_sector(q, factor_heading::labels, label_notation::decimal);
 }
+
+/// \brief Borrowed row-major associator, labelled by the intermediate sectors of each tree.
+template <detail::SymbolReal T> struct FMatrix
+{
+    std::span<QNum const> left, right;
+    std::span<T const> values;
+
+    auto operator[](std::size_t row, std::size_t column) const -> T const&
+    {
+      return values[row * right.size() + column];
+    }
+};
 
 } // namespace uni20::symmetry
 
