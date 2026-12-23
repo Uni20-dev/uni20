@@ -352,7 +352,16 @@ error. A legal but unstored block has the exact mathematical value zero. A
 stored but non-resident block is not zero; later distributed storage must
 obtain it from its recorded location.
 
-The query operations are total and non-throwing with respect to key legality:
+Sparse contraction derives charge conservation from its inputs and the
+matched bond. It can store a legal key even when the sum on either result
+boundary exceeds the inline `QNum` range. For example, contracting two
+one-block tensors over a neutral bond can leave two charges `q` on each
+side. The result needs no packed value of `q + q`. The public key-list
+constructor and `is_legal(key)` compute those sums explicitly and throw
+`std::overflow_error` if a sum does not fit. Stored-key lookup needs only
+the coordinates.
+
+For representable charges, the key queries behave as follows.
 
 - `is_legal(key)` returns `false` for an out-of-range or charge-forbidden key;
 - `contains(key)` returns `false` for either an illegal key or a legal unstored
@@ -429,9 +438,20 @@ one prescribed container representation. A conforming storage provides:
 - const and mutable dense-block TensorViews with the correct value semantics;
 - retainable read and write access to the buffers needed by submitted work.
 
-Construction supplies an already validated canonical key sequence and the
-boundary-derived extent of every block. Storage must preserve those keys and
-extents exactly. The concrete record, lookup container, mapping type, buffer
+Public sparse constructors sort caller-supplied keys and reject duplicates,
+out-of-range coordinates and forbidden charges. Complete constructors test
+the selection rule once per candidate in lexicographic order. Contraction
+and trace worklists produce sorted, unique result keys, and addition takes
+the ordered union of two valid key sets. These operations can allocate
+sparse results directly from their canonical keys. Transfers preserve the
+source key sequence, including for complete storage.
+
+Every new layout checks that each block extent fits the index type
+and that the product fits in `std::size_t`. Packed storage uses that product
+when computing offsets and checks for overflow in alignment and the total
+size. Storage must preserve the keys and extents exactly.
+
+The concrete record, lookup container, mapping type, buffer
 partition, and access-token types are associated implementation details and may
 differ between host, CUDA, and distributed policies. The first implementation
 must express these requirements as checked concepts or equivalent compile-time

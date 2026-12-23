@@ -191,6 +191,11 @@ auto ChargePacking::pack(std::span<Word const> codes) const -> Word
 auto ChargePacking::unpack(Word rank) const -> std::vector<Word>
 {
   if (!this->contains(rank)) throw std::invalid_argument("charge code outside this symmetry");
+  return this->unpack_validated(rank);
+}
+
+auto ChargePacking::unpack_validated(Word rank) const -> std::vector<Word>
+{
   std::vector<Word> codes(axes_.size());
   if (rank == 0) return codes;
   if (codes.size() == 1)

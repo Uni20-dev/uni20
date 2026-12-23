@@ -466,6 +466,12 @@ Implemented operations:
 
 Missing component assignments in `make_qnum(...)` default to the identity.
 
+`operator+` requires two initialized charges of the same symmetry with
+unique fusion. `dual(q)` requires an initialized charge. Both operations
+unpack the existing charges directly and check overflow when packing the
+result. The public `QNum(sym, code)` constructor still validates an incoming
+code against the symmetry's charge set and the 63-bit inline limit.
+
 #### Formatting charge labels
 
 `fmt::format` and `std::format` accept the same narrow-character format

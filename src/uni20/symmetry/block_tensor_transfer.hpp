@@ -15,7 +15,6 @@
 #include <concepts>
 #include <cstddef>
 #include <type_traits>
-#include <vector>
 
 namespace uni20
 {
@@ -30,16 +29,8 @@ concept TransferableBlockPolicy = std::same_as<Policy<HostStorage, 1>, PackedSpa
 template <class Result, class Source, class... Context>
 auto transfer_packed_blocks(Source const& source, Context&... context) -> Result
 {
-  auto result = [&] {
-    if constexpr (CompleteBlockStorage<typename Result::storage_policy>)
-      return Result(uninitialized, source.symmetry(), source.codomain(), source.domain(), context...);
-    else
-    {
-      auto const keys = source.stored_keys();
-      return Result(uninitialized, source.symmetry(), source.codomain(), source.domain(),
-                    std::vector<typename Result::key_type>(keys.begin(), keys.end()), context...);
-    }
-  }();
+  auto result = block_tensor_access::allocate_from_canonical_keys<Result>(
+      source.symmetry(), source.codomain(), source.domain(), source.stored_keys(), context...);
   // Both owners enumerate the same canonical keys. Copy only logical blocks so
   // each CUDA partition retains its own dependency tracking and padding stays local.
   for (std::size_t i = 0; i < source.stored_block_count(); ++i)

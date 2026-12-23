@@ -769,8 +769,8 @@ template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
   using lhs_type = block_tensor_type_t<Lhs>;
   using result_type = BlockTensor<typename lhs_type::value_type, typename lhs_type::codomain_type,
                                   typename lhs_type::domain_type, storage_type, block_tensor_category_t<Lhs>>;
-  auto result =
-      result_type(uninitialized, lhs.symmetry(), lhs.codomain(), lhs.domain(), detail::stored_key_union(lhs, rhs));
+  auto result = detail::block_tensor_access::allocate_from_canonical_keys<result_type>(
+      lhs.symmetry(), lhs.codomain(), lhs.domain(), detail::stored_key_union(lhs, rhs));
   add(result, lhs, rhs);
   return result;
 }

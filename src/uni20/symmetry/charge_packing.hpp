@@ -38,6 +38,10 @@ class ChargePacking {
     auto pack(std::span<std::uint64_t const> codes) const -> std::uint64_t;
     auto unpack(std::uint64_t code) const -> std::vector<std::uint64_t>;
 
+    /// \brief Recover factor codes from a charge already admitted by this packing.
+    /// \pre \c contains(code) holds.
+    auto unpack_validated(std::uint64_t code) const -> std::vector<std::uint64_t>;
+
   private:
     struct Radius {
         std::uint64_t numerator;

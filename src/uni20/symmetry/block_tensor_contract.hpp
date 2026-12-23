@@ -7,6 +7,7 @@
 #pragma once
 
 #include <uni20/async/debug_scheduler.hpp>
+#include <uni20/common/trace.hpp>
 #include <uni20/linalg/async.hpp>
 #include <uni20/linalg/backends/packed_gemm/layout_repair.hpp>
 #include <uni20/linalg/elementwise_functions.hpp>
@@ -272,10 +273,11 @@ auto make_pairwise_contraction_result(Prototype const& prototype, symmetry::Symm
     if constexpr (requires {
                     Result(uninitialized, symmetry, codomain, domain, result_keys, prototype.allocation_context());
                   })
-      return Result(uninitialized, symmetry, std::move(codomain), std::move(domain), std::move(result_keys),
-                    prototype.allocation_context());
+      return block_tensor_access::allocate_from_canonical_keys<Result>(symmetry, std::move(codomain), std::move(domain),
+                                                                       result_keys, prototype.allocation_context());
     else
-      return Result(uninitialized, symmetry, std::move(codomain), std::move(domain), std::move(result_keys));
+      return block_tensor_access::allocate_from_canonical_keys<Result>(symmetry, std::move(codomain), std::move(domain),
+                                                                       result_keys);
   }
 }
 
@@ -303,10 +305,7 @@ template <class Function> void execute_block_batch(SchedulerBatchBlockExecution,
 template <class Key> auto stored_key_ordinal(std::span<Key const> keys, Key const& key) -> std::size_t
 {
   auto const found = std::ranges::lower_bound(keys, key);
-  if (found == keys.end() || *found != key)
-  {
-    throw std::logic_error("pairwise BlockTensor work item has no stored block binding");
-  }
+  DEBUG_CHECK(found != keys.end() && *found == key, "BlockTensor work item has no stored block binding");
   return static_cast<std::size_t>(found - keys.begin());
 }
 
@@ -793,8 +792,8 @@ auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Pr
   auto result_domain = detail::make_pairwise_contraction_domain(left, right);
   using result_type = BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type,
                                   selected_output_storage, block_tensor_category_t<LeftTensor>>;
-  result_type result(uninitialized, left.symmetry(), std::move(result_codomain), std::move(result_domain),
-                     std::move(result_keys));
+  auto result = detail::block_tensor_access::allocate_from_canonical_keys<result_type>(
+      left.symmetry(), std::move(result_codomain), std::move(result_domain), result_keys);
   detail::declare_block_output_precision(result, p);
   auto const bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, result, worklist);
 
