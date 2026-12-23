@@ -863,7 +863,7 @@ per site; see [The dense engine and the field](#the-dense-engine-and-the-field).
 | `--q=Q` | Number of states, at least 2. |
 | `--temperature=T` | `T > 0` in coupling units `J = 1`; `K = 1 / T`. Any model and `q`. |
 | `--field=H` | External field in units of `J`, a finite number of either sign (default 0). A field that is not zero needs `--engine=dense`. |
-| `--bond=D` | Target bond dimension (a global cut keeps a tied cluster by default). |
+| `--bond=D` | Target bond dimension (a global or dense cut keeps a tied cluster by default). |
 | `--rounds=N` | Number of y/x blocking rounds. |
 | `--rule`, `--clusters`, `--max-distance`, `--counts`, `--write-counts` | The cut, below. |
 | `--levels=L`, `--rings=M,...` | Levels per charge to print, and the ring sizes (1, 2 or 3 tensors). |
@@ -969,13 +969,31 @@ A dense run prints one table, `flow`, with one row per round:
 The summary holds `unit_lnz`, `K`, `h` and `log_prefactor`.
 
 By default a cluster of tied Gram values at the cut is kept whole, so the bond
-can exceed `--bond`; `--clusters=split` keeps exactly `--bond` states, and
-`--clusters=drop` drops the cluster.
+can exceed `--bond`; `--clusters=split` never keeps more than `--bond` states,
+and `--clusters=drop` drops the cluster.
 
-At zero field the exact magnetization of a finite block is zero. With tied
-clusters kept, a dense run above the transition prints a value that stays near
-zero: the 3-state Potts model at `T = 1.2` with bond 8 stays below `1e-6` over ten
-rounds in fp64. Below the transition the ordered states are nearly degenerate and
-rounding errors grow with the number of rounds, so the printed magnetization is
-decided by rounding and is not the spontaneous magnetization. Use a small field
-for that.
+At zero field the exact magnetization of a finite block is zero. A dense run
+does not impose the symmetry of the states, so it prints zero only up to
+rounding errors, and the run can amplify them. Read the column at zero field as
+a check of the symmetry of the run, not as a measurement.
+
+Below the transition the ordered states are nearly degenerate on the block.
+Rounding errors grow with the number of rounds and decide the printed value,
+which is not the spontaneous magnetization. The same happens in some runs a few
+percent above the transition: the 3-state Potts model at `T = 1.05`, above
+`T_c = 0.995`, prints `0.6` with bond 2 from round 6 on
+(fp64, macOS arm64).
+
+Well above the transition the value can still leave the rounding level. If the
+cut falls between nearly equal Gram values that belong to different
+representations, the asymmetry that rounding leaves is mixed into the kept
+states in proportion to the inverse of their gap, and it can grow over several
+rounds before it decays. The default tie test joins only neighbours that differ
+by at most 32 epsilon times the largest value, so it does not prevent this. For
+the 3-state Potts model at `T = 1.2` over ten rounds in fp64 on macOS arm64, the
+largest value is between `9e-8` and `6e-6` with the bonds 2, 6, 7, 8 and 10,
+about `5e-12` with the bonds 3 and 11, and about `1e-15` with the bonds 4, 5, 9
+and 12. The values depend on the platform and the solver: with bond 8 the run
+reaches `5e-7` at round 8 on macOS arm64 and `1.2e-6` on Linux x86-64.
+
+Use a small field to measure the magnetization.

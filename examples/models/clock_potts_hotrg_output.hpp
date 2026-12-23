@@ -24,7 +24,7 @@ struct options
     int q = 3;                            ///< Number of states, at least 2.
     std::string temperature = "1";        ///< T > 0 in coupling units (J = 1), K = 1/T, any model and q.
     std::string field = "0";              ///< External field h in units of J; nonzero for the dense engine only.
-    std::size_t bond = 16;                ///< Target bond dimension D (a global cut keeps a tied cluster by default).
+    std::size_t bond = 16;                ///< Target bond D (a global or dense cut keeps a tied cluster by default).
     int rounds = 4;                       ///< Number of y/x blocking rounds.
     std::string rule = "pairs";           ///< "pairs" or "global".
     std::string clusters = "keep";        ///< A tied cluster at the global or dense cut: "keep", "drop" or "split".

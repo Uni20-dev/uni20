@@ -16,7 +16,8 @@ int main(int argc, char** argv)
 {
   uni20::presentation::program_info const program{
       .name = "clock_potts_hotrg_example",
-      .description = "HOTRG for the square-lattice q-state clock and Potts models on Z(q) block tensors",
+      .description = "HOTRG for the square-lattice q-state clock and Potts models on Z(q) block tensors, or dense "
+                     "tensors in a field",
       .revision = std::string(clock_potts_hotrg_build::source_revision),
       .examples =
           {{"clock_potts_hotrg_example --model potts --q 3 --bond 32", "One flow of the three-state Potts model"},
@@ -50,7 +51,8 @@ int main(int argc, char** argv)
       ->capture_default_str();
   flow->add_option("--field", o.field, "External field in units of J, of either sign (dense engine)")
       ->capture_default_str();
-  cli::add_count_option(*flow, "--bond", o.bond, "Target bond dimension (a global cut keeps a tied cluster by default)")
+  cli::add_count_option(*flow, "--bond", o.bond,
+                        "Target bond dimension (a global or dense cut keeps a tied cluster by default)")
       ->check(CLI::PositiveNumber)
       ->capture_default_str();
   flow->add_option("--rounds", o.rounds, "Number of y/x blocking rounds")

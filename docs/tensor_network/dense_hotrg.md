@@ -64,6 +64,13 @@ epsilons times the leading eigenvalue are reported.
 `step_result<R, Place> const&`: the coarse tensor `step.T`, the isometry
 `step.U` and the norm `step.norm` the tensor was divided by. Each round calls it
 for y, then for x, and then calls the round observer `observe(record, T)`.
+The arguments before it must be written out, here with their defaults:
+
+```cpp
+std::vector<saved_step<R>> steps;
+auto const record = flow(unit, D, rounds, nullptr, cut_method::svd, {}, uni20::linalg::ClusterMode::Keep,
+                         step_saver<R>{&steps});
+```
 
 `dense_hotrg_replay.hpp` uses these calls to carry impurity tensors, blocks in
 which one site has been replaced, beside the pure tensor. A
@@ -229,6 +236,12 @@ limits, normalization before a potentially overflowing Gram matrix, and
 geometry exponents and tiny spectral gaps are also checked. The strip error
 bound accounts for eigenvalue conditioning through `epsilon * exp(2*pi*X)`.
 These comparisons validate up to 256 bits, below the fixture's 100-digit limit.
+
+`tests/models/test_dense_hotrg_replay.cpp` checks the step observer, the saved
+steps and the replay at the same precisions: the replay rebuilds the flow's
+tensor, and the carried magnetization and energy of the clock and Potts models
+in a field equal the averages of enumerated tori and, with the isometries held
+fixed, the derivatives of a truncated `ln Z / N`.
 
 The test report records the actual contraction/decomposition dispatch and
 marks unavailable scalar providers and inapplicable complex arithmetic.

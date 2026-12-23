@@ -189,7 +189,10 @@ charge  g_m   = λ'_m / (2 λ_m)
 The charge form is the Fourier transform of the spin form. At `h = 0` every
 `w'(s)` is 0, and the charge form is exactly zero wherever `u + l - r - d` is not
 a multiple of `q`. Both forms divide by the bond weights and need them to be
-positive.
+positive. In the spin basis the rounding error of `u` grows about as
+`epsilon / sqrt(K)` at high temperature: for the 3-state clock model at
+`h = 0.2`, against the enumerated 2 x 2 torus in fp64, it is `8.7e-13` at
+`T = 1e8` and `1.2e-8` at `T = 1e16`.
 
 The expectation value of an impurity, the network with one vertex replaced by it
 divided by the network without the replacement, is the quantity itself: `m` for
@@ -239,9 +242,16 @@ zero field with `--bond=2` ties two states at the first cut. The default keeps
 three, and `m` is zero up to rounding after one round. `--clusters=split` keeps
 two, and `m` is about `-0.25` on macOS arm64 with OpenBLAS.
 
-Without a field `m` is exactly zero on any finite block. With tied clusters kept
-the printed value stays near zero above the transition; below it, rounding errors
-grow with the number of rounds and decide the value.
+Without a field `m` is exactly zero on any finite block, but the dense run does
+not impose the symmetry, so the printed value is zero only up to rounding errors
+that the run can amplify: to order one below the transition and, in some runs, a
+few percent above it. Well above it the value still leaves the rounding level
+when the cut falls between nearly equal Gram values of different
+representations; the 3-state Potts model at `T = 1.2` reaches `6e-6` with bond 2
+on macOS arm64. The default tie test joins only neighbours within 32 epsilon
+times the largest value and does not prevent that. The
+[example's README](../../examples/models/README.md#the-dense-engine-and-the-field)
+gives the measured cases.
 
 ## The charge group
 
@@ -431,20 +441,23 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group and what it refuses |
 | `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 7 | the cut rules on given spectra |
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
-| `test_model_vertices.cpp` | `ModelVertices` | 11 | the clock and Potts modules: their three forms, critical couplings and refusals |
+| `test_model_vertices.cpp` | `ModelVertices` | 28 | the clock and Potts modules: their three forms, critical couplings and refusals; the forms in a field, the magnetization and energy impurities, and their refusals |
+| `test_dense_hotrg_replay.cpp` | `DenseHotrgReplay` | 11 | the step observer, saved steps and replay of the dense engine; exact tori in a field, the derivative with the isometries held fixed, the two bases |
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 11 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
 
 ### What the carried magnetization is
 
-The carried magnetization is the derivative of `ln Z / N` with respect to the
-field with the isometries held fixed. For the clock model that derivative is
-`K m`. The isometries of a truncated run also move with the field, so the
-derivative of the run's own `ln Z / N` is not the same number. The difference is
-a truncation effect. It is recorded here for two cases, and no check bounds it.
-The derivative is the central difference of `lnz_per_site` between two runs at
-`h - 1e-4` and `h + 1e-4`; all values are those of the last round, in fp64.
+The carried magnetization is an expectation value on the block. It corresponds
+to the derivative of `ln Z / N` with respect to the field with the isometries
+held fixed: that derivative is `K m` for the clock model and
+`K ((q - 1) m + 1) / q` for the Potts model. The isometries of a truncated run
+also move with the field, so the derivative of the run's own `ln Z / N` is not
+the same number. The difference is a truncation effect. It is recorded here for
+two cases, and no check bounds it. The derivative is the central difference of
+`lnz_per_site` between two runs at `h - 1e-4` and `h + 1e-4`; all values are
+those of the last round, in fp64.
 
 | Case | `K m` | `d(ln Z / N)/dh` | Difference |
 | --- | --- | --- | --- |
