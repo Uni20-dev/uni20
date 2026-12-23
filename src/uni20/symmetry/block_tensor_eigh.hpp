@@ -1,7 +1,7 @@
 /**
  * \file block_tensor_eigh.hpp
  * \ingroup symmetry
- * \brief Staged eigendecomposition of self-adjoint bosonic Abelian block tensors.
+ * \brief Staged eigendecomposition of self-adjoint block tensors with unique fusion.
  */
 #pragma once
 
@@ -50,9 +50,9 @@ struct BlockEighStateId
 };
 
 /// \brief A signed eigenvalue and its sector-local identity.
-template <Real R> struct BlockEighState
+template <Real R, class CategoryType = symmetry::BosonicAbelian> struct BlockEighState
 {
-    using category_type = symmetry::BosonicAbelian;
+    using category_type = CategoryType;
     BlockEighStateId id;
     R eigenvalue;
 };
@@ -89,7 +89,7 @@ template <RealOrComplex S, bool Selected> consteval bool has_host_sector_eigh()
 
 template <class T>
 concept HostBlockEighSource =
-    BosonicAbelianBlockTensor<T> && ImmediateBlockTensorView<T> &&
+    PlanarBlockTensor<T> && ImmediateBlockTensorView<T> &&
     std::same_as<typename block_tensor_codomain_t<T>::tuple_type, typename block_tensor_domain_t<T>::tuple_type> &&
     RealOrComplex<block_tensor_value_t<T>> && has_host_sector_eigh<block_tensor_value_t<T>, false>();
 
@@ -282,7 +282,10 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
     [[nodiscard]] auto working_precision() const noexcept -> Precision { return precision_; }
     [[nodiscard]] auto options() const noexcept -> BlockEighOptions<real_type> const& { return options_; }
     [[nodiscard]] auto sectors() const noexcept -> std::span<Sector const> { return sectors_; }
-    [[nodiscard]] auto spectrum() const noexcept -> std::span<BlockEighState<real_type> const> { return spectrum_; }
+    [[nodiscard]] auto spectrum() const noexcept -> std::span<BlockEighState<real_type, category_type> const>
+    {
+      return spectrum_;
+    }
 
   private:
     symmetry::Symmetry symmetry_;
@@ -291,7 +294,7 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
     BlockEighOptions<real_type> options_;
     Precision precision_;
     std::vector<Sector> sectors_;
-    std::vector<BlockEighState<real_type>> spectrum_;
+    std::vector<BlockEighState<real_type, category_type>> spectrum_;
     std::size_t prefix_limit_ = uni20::numeric_limits<std::size_t>::max();
 };
 
@@ -316,8 +319,8 @@ class BlockEighSelection {
 };
 
 /// \brief Validate an arbitrary set of state identities, including per-charge selections.
-template <Real R>
-[[nodiscard]] auto make_eigh_selection(std::span<BlockEighState<R> const> spectrum,
+template <Real R, symmetry::UniqueFusionCategory CategoryType>
+[[nodiscard]] auto make_eigh_selection(std::span<BlockEighState<R, CategoryType> const> spectrum,
                                        std::span<BlockEighStateId const> requested)
 {
   return BlockEighSelection(detail::canonical_sector_selection(spectrum, requested).first);

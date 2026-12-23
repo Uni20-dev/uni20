@@ -1,7 +1,7 @@
 /**
  * \file block_tensor_repartition.hpp
  * \ingroup symmetry
- * \brief Defines zero-copy bosonic views that move the cut between a tensor's codomain and domain.
+ * \brief Defines zero-copy planar views that move the cut between a tensor's codomain and domain.
  */
 
 #pragma once
@@ -105,7 +105,7 @@ auto make_cut_domain(Tensor const& tensor, std::index_sequence<I...>)
 }
 
 template <class Tensor, std::size_t NewCodomainSize>
-concept CutSource = BosonicAbelianBlockTensor<Tensor> && (NewCodomainSize <= block_tensor_type_t<Tensor>::order());
+concept CutSource = PlanarBlockTensor<Tensor> && (NewCodomainSize <= block_tensor_type_t<Tensor>::order());
 
 template <class SourceTensor, std::size_t NewCodomainSize, std::ptrdiff_t Start>
   requires CutSource<SourceTensor, NewCodomainSize>
@@ -143,7 +143,7 @@ auto make_cut_view(Tensor& tensor) -> typename CutViewTraits<Tensor, NewCodomain
 
 template <class Tensor, MorphismSide Side, std::size_t Count>
 concept RepartitionSourceHasLegs =
-    BosonicAbelianBlockTensor<Tensor> &&
+    PlanarBlockTensor<Tensor> &&
     ((Side == MorphismSide::Codomain && Count <= block_tensor_codomain_t<Tensor>::size()) ||
      (Side == MorphismSide::Domain && Count <= block_tensor_domain_t<Tensor>::size()));
 
@@ -165,7 +165,7 @@ struct BendCut
 
 } // namespace detail
 
-/// \brief Zero-copy view of bosonic legs bent across a morphism boundary.
+/// \brief Zero-copy view of legs bent across a morphism boundary.
 /// \details The view owns transformed boundary and logical-key metadata while
 ///          retaining a reference to the source tensor's numerical storage.
 ///          Dense axes are exposed through strided mdspans in transformed order.
@@ -181,7 +181,7 @@ using BlockTensorRepartitionView =
     typename detail::CutViewTraits<SourceTensor, detail::BendCut<SourceTensor, Side, End, Count>::codomain_size,
                                    detail::BendCut<SourceTensor, Side, End, Count>::start>::type;
 
-/// \brief Bend planar edge legs across a bosonic BlockTensor morphism boundary.
+/// \brief Bend planar edge legs across a BlockTensor morphism boundary.
 /// \details Moves the `Count` legs of \p Side nearest to \p End around that end, one after
 ///          another, so they arrive on the other side in reverse order and dualized. For
 ///          \f$t:(a,b,c)\leftarrow(d,e)\f$:
@@ -193,9 +193,9 @@ using BlockTensorRepartitionView =
 ///          - `repartition<MorphismSide::Domain, BoundaryEnd::Left, 1>(t)` is
 ///            \f$(\bar d,a,b,c)\leftarrow(e)\f$.
 ///
-///          The dual of a dual leg is its underlying space. No leg crosses another, and for the
-///          bosonic Abelian symmetries the coefficient of every block is one: the result is one
-///          view, whatever `Count` is, that permutes logical keys and dense axes.
+///          The dual of a dual leg is its underlying space. No leg crosses another. Every block
+///          has coefficient one. A single view reorders logical keys and dense axes for any
+///          number of bends.
 ///
 ///          The returned lvalue view owns only transformed metadata; numerical
 ///          payload remains in \p tensor. A temporary borrowed view may be
@@ -265,7 +265,7 @@ template <std::size_t CodomainSize, class Tensor>
            !BorrowedBlockTensorView<Tensor>)
 auto repartition(Tensor&&) = delete;
 
-/// \brief Turn a bosonic BlockTensor diagram by half a turn in one zero-copy view.
+/// \brief Turn a BlockTensor diagram by half a turn in one zero-copy view.
 /// \details For \f$t:(V_1,\dots,V_m)\leftarrow(W_1,\dots,W_n)\f$ the result is
 ///          \f$(\bar W_n,\dots,\bar W_1)\leftarrow(\bar V_m,\dots,\bar V_1)\f$. It moves the cut
 ///          until every leg has crossed it: the inputs bend around one end and the outputs
@@ -274,7 +274,7 @@ auto repartition(Tensor&&) = delete;
 ///          lists, which is a general move of the cut. The lifetime rules follow `repartition`.
 /// \param tensor Source tensor whose lifetime must cover the returned view.
 /// \return Zero-copy transposed BlockTensor view.
-template <BosonicAbelianBlockTensor Tensor> auto transpose(Tensor& tensor)
+template <PlanarBlockTensor Tensor> auto transpose(Tensor& tensor)
 {
   return detail::make_cut_view<block_tensor_domain_t<Tensor>::size(),
                                static_cast<std::ptrdiff_t>(block_tensor_codomain_t<Tensor>::size())>(tensor);
@@ -282,14 +282,14 @@ template <BosonicAbelianBlockTensor Tensor> auto transpose(Tensor& tensor)
 
 /// \brief Transpose a temporary borrowed BlockTensor view.
 template <BorrowedBlockTensorView Tensor>
-  requires BosonicAbelianBlockTensor<Tensor> && (!std::is_lvalue_reference_v<Tensor &&>)
+  requires PlanarBlockTensor<Tensor> && (!std::is_lvalue_reference_v<Tensor &&>)
 auto transpose(Tensor&& tensor)
 {
   return detail::make_cut_view<block_tensor_domain_t<Tensor>::size(),
                                static_cast<std::ptrdiff_t>(block_tensor_codomain_t<Tensor>::size())>(tensor);
 }
 
-template <BosonicAbelianBlockTensor Tensor>
+template <PlanarBlockTensor Tensor>
   requires(!std::is_lvalue_reference_v<Tensor &&> && !BorrowedBlockTensorView<Tensor>)
 auto transpose(Tensor&&) = delete;
 

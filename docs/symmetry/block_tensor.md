@@ -410,7 +410,7 @@ For bosonic U(1), `adjoint(A)` presents `A : X -> Y` as a borrowed morphism
 from `Y` to `X`. The diagram reflects across a horizontal line and its wire
 arrows reverse. A planar transpose instead rotates the diagram 180°. The adjoint preserves order
 and explicit duality within each side.
-Each source block passes through the bosonic recoupling hook with its original
+Each source block passes through the recoupling hook with its original
 key. Its unit factor preserves the mapped block descriptor. Complex values are
 conjugated through the dense accessor. Numerical `conj(A)` retains the original
 boundary and keys and changes only the values on read. Composed views retain the
@@ -419,7 +419,7 @@ compressed diagonal exchanges its extents. For complex blocks, both views
 expose the same stored diagonal through a read-only, conjugated component span.
 Scaling and contraction can therefore skip the structural zeros.
 
-The implemented bosonic repartition moves the cut between the codomain and the
+Planar repartition moves the cut between the codomain and the
 domain. `repartition<Side, End, Count>` bends `Count` legs around the left or
 the right end, `repartition<N>` bends at the right end until the codomain has
 `N` legs, and `transpose` bends every leg. Each is a single view, whatever the
@@ -493,8 +493,8 @@ combinations and compressed blocks with dense rank other than two are
 excluded by the contraction constraints. For other ranks, explicitly
 `copy` the diagonal into full blocks on the same device before contracting.
 
-For the bosonic Abelian symmetries every coefficient of these operations is
-one. The boundaries, the index sums and the pictures are in
+For [unique fusion with a trivial associator](categories.md#capabilities),
+every planar contribution has coefficient one. The boundaries, the index sums and the pictures are in
 [conventions.md](conventions.md) and in the mathematical reference
 (`docs/latex/block-tensor-mathematics.tex`).
 
@@ -587,8 +587,8 @@ stride flip, no scaling) may be assignable.
 
 Include `<uni20/symmetry/block_tensor_join.hpp>`. For two legs of the same
 symmetry, `join_legs(a, b)` describes the map from the ordered pair
-`(a, b)` to a single leg `w`. It requires unique fusion, bosonic braiding
-and a trivial associator, like the planar operations.
+`(a, b)` to a single leg `w`. It requires unique fusion and a trivial
+associator. No braiding is needed.
 
 ```cpp
 auto u = join_legs(a, b);
@@ -637,6 +637,8 @@ every other legal block as a zero.
 
 For a small reference calculation, `materialize_join<double>(u)` builds
 the forward map explicitly as a host `BlockTensor` of zeros and ones.
+This defaults to `BosonicAbelian`. For any other unique-fusion category
+`C`, use `materialize_join<double, C>(u)`.
 Pass a precision for a runtime scalar, as in `materialize_join<mpreal>(u, p)`.
 The stored map can be much larger than the tensor it acts on. Only the
 materialized tensor supports ordinary tensor operations such as `norm_host`
@@ -1140,9 +1142,9 @@ legs followed by the bond. `eigenvalues` is a real packed diagonal
   styles. Factors supply styles at runtime. The tensor admits a symmetry by
   the [admission table](categories.md#admission), including the current
   trivial-associator requirement.
-- `BosonicAbelianBlockTensor` restricts all current block operations,
-  including planar operations, to the default category. Admission alone
-  allows construction. The opaque key leaves room for a `CouplingDescriptor`.
+- `PlanarBlockTensor` covers unique fusion with any braiding style.
+  `BosonicAbelianBlockTensor` is required for crossings, positional leg
+  pairs and tensor networks. The opaque key leaves room for a `CouplingDescriptor`.
 - Per-block layout record `(buffer, offset, strides, location, coupling_factor)`;
   per-block location; > 1 buffer per device allowed; cross-location moves explicit;
   `LocalSpace` interleave permitted for zero-copy coalescing. Distributed: structure

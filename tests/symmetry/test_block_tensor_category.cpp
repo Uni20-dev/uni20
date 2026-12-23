@@ -118,9 +118,11 @@ static_assert(std::same_as<block_tensor_category_t<Matrix<NoBraiding> const&>, N
 template <class T, bool Enabled> consteval bool check_operations()
 {
   static_assert(BlockTensorView<T>);
-  static_assert(BosonicAbelianBlockTensor<T> == Enabled);
+  constexpr bool bosonic = std::same_as<T, DefaultMatrix>;
+  static_assert(PlanarBlockTensor<T> == Enabled);
+  static_assert(BosonicAbelianBlockTensor<T> == bosonic);
   static_assert(requires(T& x) { as_block_tensor_view(x); } == Enabled);
-  static_assert(requires(T& x) { permute<0, 1>(x); } == Enabled);
+  static_assert(requires(T& x) { permute<0, 1>(x); } == bosonic);
   static_assert(requires(T& x) { transpose(x); } == Enabled);
   static_assert(requires(T& x) { repartition<0>(x); } == Enabled);
   static_assert(requires(T& x) { repartition<MorphismSide::Domain, BoundaryEnd::Left>(x); } == Enabled);
@@ -143,29 +145,43 @@ template <class T, bool Enabled> consteval bool check_operations()
   static_assert(requires(T& x) { norm_host(x); } == Enabled);
   static_assert(requires(T& x) { block_svd(x); } == Enabled);
   static_assert(requires(T& x) { block_eigh(x); } == Enabled);
-  // Vary one operand, including fixed destinations, independently of the other inputs.
-  static_assert(requires(T& x, DefaultMatrix& a) { contract(a, x); } == Enabled);
-  static_assert(requires(T& x, DefaultMatrix& a) { contract(x, a); } == Enabled);
-  static_assert(requires(T& x, DefaultMatrix& a) { contract(x, a, a); } == Enabled);
-  static_assert(requires(T& x, DefaultMatrix& a) { contract_adjacent<1>(x, a, a); } == Enabled);
-  static_assert(requires(T& x, DefaultMatrix& a) { add(x, a, a); } == Enabled);
-  static_assert(requires(T& x, DefaultMatrix& a) { add(a, x); } == Enabled);
-  static_assert(requires(T& x, DefaultMatrix& a) { copy(x, a); } == Enabled);
-  static_assert(requires(T& x, DefaultMatrix& a) { assign_scale(a, 1.0, x); } == Enabled);
-  static_assert(requires(T& x, DefaultMatrix& a) { add_inplace(a, x); } == Enabled);
-  static_assert(requires(T& x, DefaultMatrix& a) { axpy(x, 1.0, a); } == Enabled);
+  static_assert(requires(T& x) { contract(x, x, x); } == Enabled);
+  static_assert(requires(T& x) { add(x, x, x); } == Enabled);
+  // The other tensor is bosonic, including when it serves as a fixed output.
+  static_assert(requires(T& x, DefaultMatrix& a) { contract(a, x); } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { contract(x, a); } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { contract(x, a, a); } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { contract_adjacent<1>(x, a, a); } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { add(x, a, a); } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { add(a, x); } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { copy(x, a); } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { assign_scale(a, 1.0, x); } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { add_inplace(a, x); } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { axpy(x, 1.0, a); } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { inner_product(a, x); } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { a* x; } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { tensor_product(a, x); } == bosonic);
+  static_assert(requires(T& x, DefaultMatrix& a) { contract_adjacent<1, BoundaryEnd::Left>(x, a); } == bosonic);
   return true;
 }
 static_assert(check_operations<DefaultMatrix, true>());
-static_assert(check_operations<Matrix<NoBraiding>, false>());
-static_assert(check_operations<Matrix<Category<F::unique, B::fermionic>>, false>());
+static_assert(check_operations<Matrix<NoBraiding>, true>());
+static_assert(check_operations<Matrix<Category<F::unique, B::fermionic>>, true>());
+static_assert(check_operations<Matrix<Category<F::unique, B::general>>, true>());
 static_assert(check_operations<Matrix<Category<F::multiplicity_free, B::bosonic>>, false>());
 
-// Inspect the underlying view type directly. The public operations that construct
-// mapped views are disabled for NoBraiding, so a default-only test would miss a lost tag.
-constexpr auto identity_axes = uni20::detail::make_identity_axis_permutation<2>();
-using NoBraidingView = uni20::detail::BlockTensorMappedView<Matrix<NoBraiding> const, Codomain<BlockSpace>,
-                                                            Domain<BlockSpace>, identity_axes, identity_axes>;
+// Both tags admit FermionParity, but a shared runtime symmetry does not make them interchangeable.
+template <class T, class U> consteval bool reject_mixed_categories()
+{
+  static_assert(!requires(T& x, U& y) { contract(x, y); });
+  static_assert(!requires(T& x, U& y) { contract(x, y, y); });
+  static_assert(!requires(T& x, U& y) { add(x, x, y); });
+  static_assert(!requires(T& x, U& y) { inner_product(x, y); });
+  return true;
+}
+static_assert(reject_mixed_categories<Matrix<NoBraiding>, Matrix<Category<F::unique, B::fermionic>>>());
+
+using NoBraidingView = decltype(as_block_tensor_view(std::declval<Matrix<NoBraiding> const&>()));
 static_assert(std::same_as<block_tensor_category_t<NoBraidingView>, NoBraiding>);
 using NestedView = decltype(adjoint(transpose(permute<0, 1>(std::declval<DefaultMatrix&>()))));
 static_assert(std::same_as<block_tensor_category_t<NestedView>, BosonicAbelian>);
@@ -187,7 +203,9 @@ template <class Cat, bool Enabled> consteval bool check_selection()
   return true;
 }
 static_assert(check_selection<BosonicAbelian, true>());
-static_assert(check_selection<NoBraiding, false>());
+static_assert(check_selection<NoBraiding, true>());
+static_assert(check_selection<Category<F::unique, B::fermionic>, true>());
+static_assert(check_selection<Category<F::multiplicity_free, B::bosonic>, false>());
 
 template <class Cat> auto make_matrix(Symmetry sym) -> Matrix<Cat>
 {
@@ -211,7 +229,10 @@ TEST(BlockTensorCategory, FermionicFactorRequiresAdmission)
 {
   register_test_factor<Factor::fermion>();
   Symmetry const fermion{"P:fZ2"};
-  EXPECT_THROW((void)join_legs(BlockSpace(fermion), BlockSpace(fermion)), std::invalid_argument);
+  auto const map = join_legs(BlockSpace(fermion), BlockSpace(fermion));
+  EXPECT_THROW((void)materialize_join<double>(map), std::invalid_argument);
+  auto const stored = materialize_join<double, NoBraiding>(map);
+  EXPECT_EQ(stored.symmetry(), fermion);
   EXPECT_EQ((Symmetry{"P:fZ2,N:U(1)"}.braiding_style()), B::fermionic);
   EXPECT_EQ((Symmetry{"N:U(1),P:fZ2"}.braiding_style()), B::fermionic);
   try
@@ -251,6 +272,7 @@ TEST(BlockTensorCategory, NontrivialAssociatorRejectedInEveryCategory)
   register_test_factor<Factor::twisted>();
   Symmetry const sym{"X:Twisted,N:U(1)"};
   EXPECT_FALSE(sym.has_trivial_associator());
+  EXPECT_THROW((void)join_legs(BlockSpace(sym), BlockSpace(sym)), std::invalid_argument);
   expect_associator_rejected<F::unique>(sym);
   expect_associator_rejected<F::multiplicity_free>(sym);
   expect_associator_rejected<F::generic>(sym);

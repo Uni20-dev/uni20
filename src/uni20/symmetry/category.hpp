@@ -32,7 +32,11 @@ template <FusionStyle F, BraidingStyle B> struct Category
     static constexpr BraidingStyle braiding = B;
 };
 
-/// \brief Unique fusion and bosonic braiding, the category of the existing block operations.
+/// \brief Categories with one fusion output per pair, independent of braiding.
+template <class C>
+concept UniqueFusionCategory = C::fusion == FusionStyle::unique;
+
+/// \brief Default tensor category, also required by operations that cross legs.
 using BosonicAbelian = Category<FusionStyle::unique, BraidingStyle::bosonic>;
 
 /// \brief A product needs the more general fusion style of its factors.
