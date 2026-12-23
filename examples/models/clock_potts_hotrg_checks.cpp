@@ -1,6 +1,6 @@
-#include "abelian_hotrg_reference.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
+#include "u1_hotrg_reference.hpp"
 
 #include <uni20/core/math_constants.hpp>
 
@@ -16,8 +16,8 @@ namespace uni20::examples::clock_potts_hotrg
 {
 namespace
 {
-namespace hotrg = abelian_hotrg;
-namespace reference = abelian_hotrg::reference;
+namespace hotrg = u1_hotrg;
+namespace reference = u1_hotrg::reference;
 namespace dense = uni20::examples::dense_hotrg;
 using hotrg::idx;
 
@@ -25,7 +25,7 @@ constexpr double eps = std::numeric_limits<double>::epsilon();
 
 // Arnoldi stops once every Ritz residual is at most epsilon^(3/4) of its level, block_ring_levels'
 // default tolerance, 2^13 eps.  A level it reads is compared at 8 times that stop, 2^16 eps = 1.5e-11
-// of the sector's leading modulus, the bound of test_abelian_hotrg.cpp.
+// of the sector's leading modulus, the bound of test_zn_hotrg.cpp.
 double const arnoldi_stop = std::sqrt(eps) * std::sqrt(std::sqrt(eps));
 double const ring_bound = std::ldexp(eps, 16);
 
@@ -235,7 +235,9 @@ int run_checks(outputs& out)
   }
   {
     auto [t, log_prefactor] = zn_vertex<double>(model::potts, 3, fraction_of_critical(model::potts, 3, 9, 10));
-    auto const record = hotrg::flow(t, log_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 12}), 3);
+    auto const record = hotrg::flow(
+        t, log_prefactor,
+        every_move({.kind = hotrg::cut_kind::global, .total = 12, .clusters = uni20::linalg::ClusterMode::Split}), 3);
     bool exact = record.lnz.size() == 3;
     for (idx r = 1; r < record.lnz.size(); ++r)
       exact = exact && record.cut_y[r].bond() == 12 && record.cut_x[r].bond() == 12;

@@ -13,7 +13,7 @@ namespace uni20::examples::clock_potts_hotrg
 namespace
 {
 namespace p = presentation;
-namespace hotrg = abelian_hotrg;
+namespace hotrg = u1_hotrg;
 using hotrg::idx;
 using p::data_column;
 using p::make_data_table;
@@ -87,7 +87,7 @@ hotrg::cut_schedule make_schedule(options const& o)
   hotrg::cut_schedule schedule;
   schedule.rule.kind = o.rule == "pairs" ? hotrg::cut_kind::conjugate_pairs : hotrg::cut_kind::global;
   schedule.rule.total = o.bond;
-  schedule.rule.max_distance = o.max_distance;
+  schedule.rule.max_charge = o.max_distance;
   if (!o.counts.empty()) schedule.moves = read_counts(o.counts, o.q);
   return schedule;
 }

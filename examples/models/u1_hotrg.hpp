@@ -1,10 +1,22 @@
-// u1_hotrg.hpp -- a 2D HOTRG on U(1) block tensors, for xy_hotrg_example.cpp.
+// u1_hotrg.hpp -- a 2D HOTRG on block tensors with one U(1) or Z(N) symmetry factor.
 //
-// The dense engine of dense_hotrg.hpp with the site tensor replaced by a charge-conserving
+// Scope: bosonic Abelian, multiplicity-free.  Uni20's "Bosonic Abelian BlockTensor Prototype"
+// (docs/symmetry/README.md) is the tensor model this engine uses: every sector of a space is one
+// charge of one factor, a degree-one quantum number, and every block of a tensor is addressed by
+// its charge keys.  The symmetry is a single U(1) or Z(N) factor with integer charges.
+//
+// One engine serves both groups: the XY example (xy_hotrg_example.cpp) runs it on a U(1) vertex,
+// and the q-state clock and Potts example (clock_potts_hotrg_example.cpp) on a Z(q) vertex.
+// `charge_group` is the only code that knows which group the factor is.  Everything else asks it
+// for the identity, the dual, the sum and the distance of charges, for the representative of a
+// charge and its dual, and for the sign of the twist.
+//
+// It is the dense engine of dense_hotrg.hpp with the site tensor replaced by a charge-conserving
 // BlockTensor and the cut made per charge sector.  Every contraction, bend and permutation is a
 // block-tensor operation, and the cut uses block_svd or host block_eigh on the fused Gram,
 // with the states of the new bond chosen by a rule (`cut_rule`): a global bond dimension, the
-// same with +q and -q kept together, a largest charge, or explicit D_q per charge.
+// same with a charge and its dual kept together, a largest charge distance, or explicit D_q per
+// charge.
 //
 // The site tensor is the morphism
 //
@@ -18,15 +30,18 @@
 //
 // with key and dense block order [l, d, u, r]: inputs on the top and right, outputs on the left
 // and bottom, as in the drawing convention of #388 and the MPO site (a row of the lattice is an
-// MPO).  The two vertical faces share one BlockSpace and the two horizontal faces another, so
-// stacked copies contract without any change of space.
+// MPO).  Charges add in the group, modulo N for Z(N).  The two vertical faces share one
+// BlockSpace and the two horizontal faces another, so stacked copies contract without any change
+// of space.
 //
 // The engine is the mirror image of dense_hotrg.hpp's: the step along y takes its isometry from
 // the Gram of the fused right pair, whose legs are inputs, and closes the left pair with the
-// adjoint.  The XY vertex is symmetric under the mirror, so the two engines agree.
+// adjoint.  The XY, clock and Potts vertices are symmetric under the mirror, so the two engines
+// agree on them.
 //
 // `ring_levels` and `block_ring_levels` read transfer-matrix spectra of the coarse tensor per
-// charge sector, periodic or with the U(1) rotation by pi on the closing bond.  The rings of two
+// charge sector, periodic or with the twist (-1)^q on the closing bond: the rotation by pi, the
+// U(1) element pi or the Z(N) element N/2.  A Z(N) of odd N has no such twist.  The rings of two
 // and three tensors are applied to a block-tensor state and diagonalized by Uni20's restarted
 // Arnoldi solver (uni20/krylov).
 //
@@ -78,9 +93,6 @@ namespace uni20::examples::u1_hotrg
 {
 
 using idx = std::size_t;
-
-/// \brief Name of the single U(1) factor of the symmetry.
-inline constexpr char const* charge_name = "N";
 
 /// \brief Which group the symmetry factor is.
 enum class group_kind
@@ -243,19 +255,11 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
 using site_tensor = uni20::BlockTensor<R, uni20::Codomain<uni20::BlockSpace, uni20::BlockSpace>,
                                        uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>, Storage>;
 
-/// \brief Integer charge of one sector label.
-[[nodiscard]] inline int charge_of(uni20::symmetry::QNum const& q)
-{
-  return static_cast<int>(uni20::symmetry::u1_component(q, charge_name).value().to_int());
-}
-
 /// \brief Charges of the sectors of a space, in the space's own sector order.
+/// \throws std::invalid_argument As charge_group::of and charge_group::labels_of.
 [[nodiscard]] inline std::vector<int> charges_of(uni20::BlockSpace const& space)
 {
-  std::vector<int> out;
-  for (auto const& sector : space.sectors())
-    out.push_back(charge_of(sector.q));
-  return out;
+  return charge_group::of(space.symmetry()).labels_of(space);
 }
 
 namespace detail
@@ -324,10 +328,11 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
   R const log_prefactor = R(2) * beta;
   detail::require(beta >= R(0) && uni20::isfinite(log_prefactor),
                   "xy_vertex: beta must be non-negative with a finite vertex log prefactor");
-  uni20::symmetry::Symmetry const symmetry{std::string(charge_name) + ":U(1)"};
+  char const* const factor = "N";
+  uni20::symmetry::Symmetry const symmetry{std::string(factor) + ":U(1)"};
   std::vector<uni20::BlockSector> sectors;
   for (int n = -M; n <= M; ++n)
-    sectors.push_back({uni20::symmetry::make_qnum(symmetry, {{charge_name, n}}), 1});
+    sectors.push_back({uni20::symmetry::make_qnum(symmetry, {{factor, n}}), 1});
   uni20::BlockSpace const vertical(symmetry, sectors, "y");
   uni20::BlockSpace const horizontal(symmetry, sectors, "x");
 
@@ -875,7 +880,8 @@ template <uni20::Real R, class Storage, class Observer = std::nullptr_t>
 // One coarse tensor with its two horizontal legs joined, M[u, d] = sum_x T[x,d ; u,x]: the
 // transfer matrix of a periodic strip one coarse tensor wide.  Charge conservation makes it
 // block diagonal in the charge of the vertical leg, so its spectrum comes out per charge.
-// With `twist` the bond carries (-1)^q where it closes: the pi-twisted boundary condition.
+// With `twist` the bond carries (-1)^q where it closes: the pi-twisted boundary condition, for a
+// group that has the twist (charge_group::has_twist).
 // Each sector is diagonalized whole, so every level comes with its multiplicity.  This is the
 // least accurate of the rings: a sector holds only the D_q states of the bond, a level is
 // exp(-2 pi X), so that levels near X = 1 and above need a large bond, and a circumference is
@@ -887,16 +893,19 @@ template <uni20::Real R> struct ring_result
 };
 
 /// \brief The tensor with (-1)^q on its left face.
-/// \details A ring closed through this face carries the U(1) rotation by pi on the closing
-///          bond: the pi-twisted boundary condition.
+/// \details A ring closed through this face carries the rotation by pi on the closing bond, the
+///          U(1) element pi or the Z(N) element N/2 of an even N: the pi-twisted boundary condition.
+/// \throws std::invalid_argument If the charge group has no twist.
 template <uni20::Real R, class Storage> [[nodiscard]] site_tensor<R, Storage> twisted(site_tensor<R, Storage> const& t)
 {
+  auto const g = charge_group::of(t.symmetry());
+  detail::require(g.has_twist(), "twisted: the charge group has no twist");
   auto out = owned(t, detail::precision_of(t));
-  auto const charges = charges_of(out.codomain().template space<0>());
+  auto const charges = g.labels_of(out.codomain().template space<0>());
   R const minus_one = detail::real<R>(-1, detail::precision_of(t));
   for (auto const& key : out.stored_keys())
   {
-    if (charges[key.coordinate(0)] % 2 == 0) continue;
+    if (!g.twist_flips(charges[key.coordinate(0)])) continue;
     auto block = out.block(key);
     uni20::transform_inplace(block, uni20::linalg::scale{minus_one});
   }
@@ -904,6 +913,9 @@ template <uni20::Real R, class Storage> [[nodiscard]] site_tensor<R, Storage> tw
 }
 
 /// \brief Trace the horizontal legs and transfer only the reduced strip for host LAPACK.
+/// \details With `twist` the closing bond carries (-1)^q.
+/// \throws std::invalid_argument If the two vertical or the two horizontal faces differ, or if
+///         `twist` is set and the charge group has no twist: Z(N) at odd N.
 template <uni20::Real R, class Storage>
 [[nodiscard]] ring_result<R> ring_levels(site_tensor<R, Storage> const& t, bool twist = false)
 {
@@ -913,6 +925,8 @@ template <uni20::Real R, class Storage>
   detail::require(vertical == t.codomain().template space<1>(), "ring_levels: the two vertical faces differ");
   detail::require(t.domain().template space<1>() == t.codomain().template space<0>(),
                   "ring_levels: the two horizontal faces differ");
+  auto const g = charge_group::of(t.symmetry());
+  detail::require(!twist || g.has_twist(), "ring_levels: the charge group has no twist");
   auto const strip = detail::observe_trace(twist ? detail::strip(twisted(t)) : detail::strip(t));
   auto const p = detail::precision_of(t);
   ring_result<R> result;
@@ -927,7 +941,7 @@ template <uni20::Real R, class Storage>
     std::vector<complex> values(static_cast<std::size_t>(n), complex(detail::real<R>(0, p)));
     uni20::Tensor<complex, 2> unused(1, 1, p);
     uni20::linalg::nonsymmetric_eigen(ring, std::span<complex>(values), unused, false, p);
-    auto& levels = result.eigenvalues[charge_of(vertical[sector].q)];
+    auto& levels = result.eigenvalues[g.label(vertical[sector].q)];
     for (complex const& value : values)
     {
       levels.push_back(value.real());
@@ -960,7 +974,7 @@ template <class State, class Site>
 [[nodiscard]] State make_state(Site const& t, typename State::domain_type domain, int charge)
 {
   auto const& symmetry = t.symmetry();
-  uni20::QNumSpace const sector(uni20::symmetry::make_qnum(symmetry, {{charge_name, charge}}), "ring charge");
+  uni20::QNumSpace const sector(charge_group::of(symmetry).qnum(charge), "ring charge");
   auto const codomain = uni20::Codomain{sector};
   auto allocate = [&](std::vector<typename State::key_type> keys) {
     if constexpr (std::same_as<typename State::storage_policy::leaf_storage_policy, uni20::HostStorage>)
@@ -1026,6 +1040,7 @@ void ring_apply(ring_state3<R, Storage>& out, site_tensor<R, Storage> const& t, 
 /// \details s is 1, and with the twist (-1)^q of x1: the leg that moves across the closing bond
 ///          takes the bond's sign.  S commutes with the ring applied by ring_apply, and S^m is 1,
 ///          or (-1)^charge with the twist.  `out` and `v` must be different states.
+/// \throws std::invalid_argument If `twist` is set and the charge group has no twist.
 template <class State> void ring_translate(State& out, State const& v, bool twist)
 {
   if constexpr (State::domain_type::size() == 2)
@@ -1033,12 +1048,14 @@ template <class State> void ring_translate(State& out, State const& v, bool twis
   else
     uni20::copy(out, uni20::permute<0, 3, 1, 2>(v));
   if (!twist) return;
+  auto const g = charge_group::of(out.symmetry());
+  detail::require(g.has_twist(), "ring_translate: the charge group has no twist");
   using R = typename State::value_type;
-  auto const charges = charges_of(out.domain().template space<0>());
+  auto const charges = g.labels_of(out.domain().template space<0>());
   R const minus_one = detail::real<R>(-1, detail::precision_of(out));
   for (auto const& key : out.stored_keys())
   {
-    if (charges[key.coordinate(0)] % 2 == 0) continue;
+    if (!g.twist_flips(charges[key.coordinate(0)])) continue;
     auto block = out.block(key);
     uni20::transform_inplace(block, uni20::linalg::scale{minus_one});
   }
@@ -1110,8 +1127,12 @@ template <uni20::Real R> struct ring_spectrum
 /// \details The transfer matrix of a periodic strip `blocks` coarse tensors wide, applied to a
 ///          block-tensor state through block contractions and diagonalized by Uni20's restarted
 ///          real Arnoldi solver from a fixed starting vector.  With `twist` the ring closes with
-///          (-1)^q on its last bond.  `options.momentum` selects every level or the levels of
-///          zero ring momentum; a sector without such levels returns none.
+///          (-1)^q on its last bond, for a group that has the twist.  `options.momentum` selects
+///          every level or the levels of zero ring momentum; a sector without such levels returns none.
+/// \throws std::invalid_argument If `blocks` is not 2 or 3, opposite faces differ, or
+///         `options.max_applications` is not positive; if `twist` is set and the charge group has
+///         no twist (Z(N) at odd N); or if zero ring momentum is asked with the twist in a sector of
+///         odd charge.
 template <uni20::Real R, class Storage>
   requires uni20::LapackReal<R>
 [[nodiscard]] ring_spectrum<R> block_ring_levels(site_tensor<R, Storage> const& t, int blocks, int charge,
@@ -1126,7 +1147,9 @@ template <uni20::Real R, class Storage>
                   "block_ring_levels: opposite faces differ");
   detail::require(options.max_applications > 0, "block_ring_levels: a positive number of applications is required");
   bool const project = options.momentum == ring_momentum::zero;
-  detail::require(!project || !twist || charge % 2 == 0,
+  auto const g = charge_group::of(t.symmetry());
+  detail::require(!twist || g.has_twist(), "block_ring_levels: the charge group has no twist");
+  detail::require(!project || !twist || !g.twist_flips(charge),
                   "block_ring_levels: with the twist a sector of odd charge has no zero-momentum levels");
   auto const p = detail::precision_of(t);
   auto const closing = twist ? twisted(t) : owned(t, p);

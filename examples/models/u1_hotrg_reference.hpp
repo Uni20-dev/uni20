@@ -3,8 +3,10 @@
 // Everything here LEAVES the symmetry-aware path.  A site tensor is expanded to one dense array
 // over its full leg bases, and Grams, partition functions and ring spectra are computed from that
 // array by plain loops over the definition.  These are terminal diagnostics for small tensors:
-// `xy_hotrg_example --check` and tests/models/test_u1_hotrg.cpp compare the block-tensor engine
-// against them, and nothing computed here is put back into a block tensor.
+// the XY and clock/Potts examples' `--check` and tests/models/test_u1_hotrg.cpp and
+// test_zn_hotrg.cpp compare the block-tensor engine against them, and nothing computed here is put
+// back into a block tensor.  Charges are summed and twisted through the tensor's `charge_group`,
+// as in the engine.
 #pragma once
 
 #include "u1_hotrg.hpp"
@@ -45,9 +47,10 @@ template <uni20::Real R> struct dense_site
 /// \brief The charge of every dense index of a space, sectors in the space's own order.
 [[nodiscard]] inline std::vector<int> dense_charges(uni20::BlockSpace const& space)
 {
+  auto const g = charge_group::of(space.symmetry());
   std::vector<int> out;
   for (auto const& sector : space.sectors())
-    out.insert(out.end(), sector.dim, charge_of(sector.q));
+    out.insert(out.end(), sector.dim, g.label(sector.q));
   return out;
 }
 
@@ -148,14 +151,17 @@ template <uni20::Real R> [[nodiscard]] R square_torus_reference(dense_site<R> co
 }
 
 /// \brief The sum of T[u, x, x, u] with (-1)^q of the horizontal leg: the pi-twisted 1 x 1 torus.
+/// \throws std::invalid_argument If the charge group has no twist.
 template <uni20::Real R> [[nodiscard]] R twisted_trace_reference(site_tensor<R> const& t)
 {
+  auto const g = charge_group::of(t.symmetry());
+  detail::require(g.has_twist(), "twisted_trace_reference: the charge group has no twist");
   auto const d = to_dense_reference(t);
   auto const charges = dense_charges(t.domain().template space<1>());
   R sum = R(0);
   for (idx u = 0; u < d.n[0]; ++u)
     for (idx x = 0; x < d.n[1]; ++x)
-      sum += (charges[x] % 2 != 0 ? R(-1) : R(1)) * d.at(u, x, x, u);
+      sum += (g.twist_flips(charges[x]) ? R(-1) : R(1)) * d.at(u, x, x, u);
   return sum;
 }
 
@@ -167,25 +173,30 @@ template <uni20::Real R> [[nodiscard]] R twisted_trace_reference(site_tensor<R> 
 ///          (S v)[x1, ..., xm] = s(x1) v[x2, ..., xm, x1] built as a signed permutation of the
 ///          states: its nonzero eigenvalues are the levels of zero ring momentum.  Leaves the
 ///          symmetry-aware path; for small bonds only.
+/// \throws std::invalid_argument If `twist` is set and the charge group has no twist.
 template <uni20::Real R>
 [[nodiscard]] std::vector<R> ring_levels_reference(site_tensor<R> const& t, int blocks, int charge, bool twist,
                                                    bool zero_momentum = false)
 {
   using uni20::math::abs;
+  auto const g = charge_group::of(t.symmetry());
+  detail::require(!twist || g.has_twist(), "ring_levels_reference: the charge group has no twist");
   auto const p = detail::precision_of(t);
   auto const d = to_dense_reference(t);
   idx const nv = d.n[0], nh = d.n[1];
   auto const vertical = dense_charges(t.domain().template space<0>());
   auto const horizontal = dense_charges(t.domain().template space<1>());
 
+  // The label of the requested charge, reduced as the engine's make_state reduces it through the group.
+  int const wanted = g.add(g.identity(), charge);
   std::vector<std::vector<idx>> states;
   std::vector<idx> digits(static_cast<idx>(blocks), 0);
   while (true)
   {
-    int total = 0;
+    int total = g.identity();
     for (idx i : digits)
-      total += vertical[i];
-    if (total == charge) states.push_back(digits);
+      total = g.add(total, vertical[i]);
+    if (total == wanted) states.push_back(digits);
     idx position = digits.size();
     while (position > 0 && ++digits[position - 1] == nv)
       digits[--position] = 0;
@@ -221,7 +232,7 @@ template <uni20::Real R>
       }
       R trace = R(0);
       for (idx a = 0; a < nh; ++a)
-        trace += (twist && horizontal[a] % 2 != 0 ? R(-1) : R(1)) * product[a * nh + a];
+        trace += (twist && g.twist_flips(horizontal[a]) ? R(-1) : R(1)) * product[a * nh + a];
       ring[row, column] = trace;
     }
 
@@ -237,7 +248,7 @@ template <uni20::Real R>
       auto moved = states[row];
       std::rotate(moved.begin(), moved.begin() + 1, moved.end());
       shifted[row] = position.at(moved);
-      if (twist && vertical[states[row][0]] % 2 != 0) sign[row] = R(-1);
+      if (twist && g.twist_flips(vertical[states[row][0]])) sign[row] = R(-1);
     }
     // (S A)[row, column] = sign[row] A[shifted[row], column]; the sum over the powers of S.
     uni20::Tensor<R, 2> power(m, m, p), next(m, m, p), sum(m, m, p);
