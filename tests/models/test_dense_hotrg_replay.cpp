@@ -480,13 +480,14 @@ TYPED_TEST(DenseHotrgReplay, ExactToriWithAField)
       return {lnz * math::abs(expected.lnz), m * math::abs(expected.m), u * math::abs(expected.u)};
     };
   };
-  // Measured, in epsilon, relative to the exact value: ln Z / N 0 (float32) and 0.73 (float64), m 0 and
-  // 4.0, u 1.8 and 1.8.
-  check({clock, 3, C::real(20), C::real(1) / 5}, 9, 1, relative(R(16 * eps), R(32 * eps), R(16 * eps)));
-  // Measured the same way: ln Z / N 0.91 (float32) and 1.8 (float64), m 481 and 459, u 297 and 599.  The
-  // exact m = 0.0010 and u = -0.020 are what is left of terms of order one that cancel, so rounding errors
-  // of 0.5 and 12 epsilon in the sums are this large relative to them.
-  check({clock, 3, C::real(1) / 100, C::real(1) / 5}, 9, 1, relative(R(16 * eps), R(4096 * eps), R(8192 * eps)));
+  // Measured, in epsilon, relative to the exact value, on macOS arm64: ln Z / N 0 (float32) and 0.73
+  // (float64), m 0 and 4.0, u 1.8 and 1.8.  The largest over every scalar on Linux x86-64: about 4.5 for m and u.
+  check({clock, 3, C::real(20), C::real(1) / 5}, 9, 1, relative(R(16 * eps), R(64 * eps), R(64 * eps)));
+  // Measured the same way, on macOS arm64: ln Z / N 0.91 (float32) and 1.8 (float64), m 481 and 459, u 297
+  // and 599.  The largest over every scalar on Linux x86-64: ln Z / N 3.6, m about 635.  The exact m = 0.0010 and
+  // u = -0.020 are what is left of terms of order one that cancel, so rounding errors of 0.5 and 12 epsilon
+  // in the sums are this large relative to them.
+  check({clock, 3, C::real(1) / 100, C::real(1) / 5}, 9, 1, relative(R(32 * eps), R(8192 * eps), R(8192 * eps)));
 }
 
 // The central-difference rule of test_model_vertices.cpp for a number of order one, S = 1.

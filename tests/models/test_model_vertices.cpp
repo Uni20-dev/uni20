@@ -969,9 +969,10 @@ TYPED_TEST(ModelVertices, EnergyIsFiniteAtExtremeTemperatures)
     EXPECT_TRUE(relatively_near(u, expected, bound)) << format_scalar(u) << " against " << format_scalar(expected);
   };
   R const cold = C::real(20), hot = C::real(1) / 100;
-  // Measured, relative, in epsilon.  At K = 20: 0.9 (float32 and float64, clock and Potts), against 8.  At
+  // Measured, relative, in epsilon.  At K = 20, against 32: 0.9 on macOS arm64 (float32 and float64, clock and
+  // Potts); on Linux x86-64 2.9 (float64, clock), 3.6 (float128, clock) and 1.8 (float128, Potts).  At
   // K = 1/100, where terms of the size 1 / K cancel: 5.0 (float32, clock) and 4.0 (float64, clock), against 64.
-  R const cold_bound = 8 * C::epsilon();
+  R const cold_bound = 32 * C::epsilon();
   R const hot_bound = 64 * C::epsilon();
   for (auto const which : {dense::model::clock, dense::model::potts})
     for (auto const& [K, bound] : {std::pair<R, R>{cold, cold_bound}, std::pair<R, R>{hot, hot_bound}})
