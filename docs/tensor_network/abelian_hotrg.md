@@ -12,8 +12,8 @@ counterpart is [Dense HOTRG](dense_hotrg.md).
 | `u1_hotrg.hpp` | `charge_group`, the site tensor, the cut rules, the step, the flow, the ring readers |
 | `u1_hotrg_reference.hpp` | the same quantities by dense loops, for comparison only |
 | `xy_model.hpp` | the XY model: `block_vertex`, its U(1) block vertex |
-| `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling and the three forms of the vertex |
-| `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor |
+| `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, and the dense vertex in a field with its magnetization impurity |
+| `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor, and the dense vertices and one-site impurities in a field |
 | `clock_potts_hotrg.hpp` | `block_vertex`, the vertex of the selected model, `coupling`, and the example's ring reader |
 | `xy_hotrg_example.cpp` and the other `xy_hotrg_*` files | the XY executable, its checks and level spectroscopy |
 | `clock_potts_hotrg_example.cpp` and the other `clock_potts_hotrg_*` files | the clock and Potts executable and the table behind `--check` |
@@ -36,7 +36,8 @@ weights, critical couplings and charge-basis vertex, which the modules call.
 `zn_vertex.hpp` knows no model either: it turns the `q` bond weights a model
 module supplies into the block and the spin form. It refuses a weight that is
 negative or not a number, and the spin form is for weights with
-`λ_m = λ_{q-m}`.
+`λ_m = λ_{q-m}`. It also builds the dense forms in an external field, described
+under [External field](#external-field-and-magnetization).
 
 | Model | Spin basis, dense | Charge basis, dense | Charge basis, block tensor |
 | --- | --- | --- | --- |
@@ -74,8 +75,102 @@ charge[u,l,r,d] = (1 / q^2) sum_{a,b,c,e} T[a,b,c,e] exp(2 pi i (a u + b l - c r
 
 Dense forms use the layout `[u, l, r, d]` of the dense engine; the block form is
 `T : (l, d) <- (u, r)` with key order `[l, d, u, r]`, its mirror image. Every
-form of the clock and Potts vertices carries the same logarithmic prefactor
-`2K`.
+form of the clock and Potts vertices without a field carries the same
+logarithmic prefactor `2K`.
+
+### External field and magnetization
+
+The dense forms of the clock and Potts models take an external field `h`, any
+finite real number, in units of `J`. With `K = J / T` and the states
+`s = 0 .. q-1`, the partition function is `Z = sum exp(-K E / J)`. A field breaks
+Z(q), so there is no block form with one.
+
+The clock model is written with the angle of the spin, `theta_s = 2 pi s / q`:
+
+```text
+E / J = - sum over bonds of cos(theta_i - theta_j)  -  h * sum over sites of cos(theta_i - phi)
+```
+
+The direction of the field is fixed at `phi = 0`, so the field term is
+`- h cos(theta_i)`; a negative `h` is the field at `phi = pi`. The order
+parameter is the component of the spin along `phi = 0`, `m = <cos(theta)>`. The
+Ising model is the clock model at `q = 2` with `sigma = cos(theta)`, `+1` at
+`theta = 0` and `-1` at `theta = pi`.
+
+The Potts model has no angle: its `q` states are equivalent, and nothing places
+them on a circle. The field acts on one state:
+
+```text
+E / J = - sum over bonds of delta(s_i, s_j)  -  h * sum over sites of delta(s_i, 0)
+```
+
+By the permutation symmetry it does not matter which state that is; it is the
+one with index 0. A positive `h` favours it. A negative `h` disfavours it and
+leaves the other `q - 1` states equivalent. In the place of the angle, the states
+are the `q` corners of a regular simplex, unit vectors `e_s` in `q - 1`
+dimensions with `e_a . e_b = (q delta(a, b) - 1) / (q - 1)`. The order parameter
+is the component along the corner the field acts on,
+
+```text
+m = <e_s . e_0> = (q <delta(s, 0)> - 1) / (q - 1)
+```
+
+At `q = 2` the corners are `+1` and `-1`, the Ising spin; at `q = 3` they are
+three directions 120 degrees apart, the 3-state clock. The field term is written
+with the delta, as the Potts bond is, and not with `e_s . e_0`; the two differ by
+the factor `q / (q - 1)` in `h` and a constant.
+
+In both models `m` is 1 when every spin points along a positive field and 0 when
+all states are equally likely, so it lies between 0 and 1 for `h >= 0`. For
+`h < 0` it is negative or zero. The formulas below use what the field multiplies,
+`c(s)`, and the order parameter of a state, `o(s)`:
+
+| Model | `field_coupling`, `c(s)` | `order_parameter`, `o(s)` |
+| --- | --- | --- |
+| clock | `cos(theta_s)` | `cos(theta_s)` |
+| Potts | `delta(s, 0)` | `(q delta(s, 0) - 1) / (q - 1)` |
+
+The field enters the vertex through a weight on each site, scaled so that its
+largest value is 1 for either sign of `h`; the scale goes into the logarithmic
+prefactor:
+
+```text
+shift = max over s of h c(s)
+w(s)  = exp(K (h c(s) - shift))
+log_scale = 2 K + K shift
+```
+
+The impurity tensor of the order parameter is the vertex with `w(s) o(s)` in the
+place of `w(s)`. It shares the prefactor of the vertex at the same `(q, K, h)`:
+`m` is the network with one vertex replaced by the impurity, divided by the
+network without the replacement.
+
+```text
+spin    T[a,b,c,e]        = sum_s w(s)      M(s-a) M(s-b) M(s-c) M(s-e)
+        impurity[a,b,c,e] = sum_s w(s) o(s) M(s-a) M(s-b) M(s-c) M(s-e)
+
+charge  T[u,l,r,d]        = w^(n)     sqrt(λ_u λ_l λ_r λ_d)      n = u + l - r - d mod q
+        impurity[u,l,r,d] = (w o)^(n) sqrt(λ_u λ_l λ_r λ_d)      x^(n) = (1/q) sum_s x(s) cos(2 pi n s / q)
+```
+
+The charge forms are the same Fourier transform of the spin forms as without a
+field. They are real because `c` and `o` are even in `s`; the builders of
+`zn_vertex.hpp`, which take any two lists, rely on that and do not check it. At
+`h = 0` both vertices are the forms without a field, element for element: every
+`w(s)` is 1, and the charge form takes `w^(n) = delta(n, 0)` exactly.
+
+| Function | Basis | Result |
+| --- | --- | --- |
+| `spin_vertex(q, K, h)` | spin | vertex and its prefactor, by `zn_vertex::spin_in_field` |
+| `charge_vertex(q, K, h)` | charge | vertex and its prefactor, by `zn_vertex::charge_in_field` |
+| `spin_magnetization(q, K, h)` | spin | impurity of `o(s)`, by `zn_vertex::spin_site_impurity` |
+| `charge_magnetization(q, K, h)` | charge | impurity of `o(s)`, by `zn_vertex::charge_site_impurity` |
+| `field_coupling(q, p)` | | the list `c(s)` at precision `p` |
+| `order_parameter(q, p)` | | the list `o(s)` at precision `p` |
+
+`clock_model` and `potts_model` both have all six. They throw
+`std::invalid_argument` for a field or a prefactor that is not finite, and where
+`bond_weights` does.
 
 ## The charge group
 

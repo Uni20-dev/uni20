@@ -53,6 +53,175 @@ template <class R> auto spin_vertex_of(dense::model which, int q, R const& K)
   return which == dense::model::potts ? potts_model::spin_vertex<R>(q, K) : clock_model::spin_vertex<R>(q, K);
 }
 
+// The dense spin-basis vertex in the field h, of the module of a model.
+template <class R> auto spin_vertex_of(dense::model which, int q, R const& K, R const& h)
+{
+  return which == dense::model::potts ? potts_model::spin_vertex<R>(q, K, h) : clock_model::spin_vertex<R>(q, K, h);
+}
+
+// The dense charge-basis vertex in the field h, of the module of a model.
+template <class R> auto charge_vertex_of(dense::model which, int q, R const& K, R const& h)
+{
+  return which == dense::model::potts ? potts_model::charge_vertex<R>(q, K, h) : clock_model::charge_vertex<R>(q, K, h);
+}
+
+// The spin-basis magnetization impurity of the module of a model.
+template <class R> auto spin_magnetization_of(dense::model which, int q, R const& K, R const& h)
+{
+  return which == dense::model::potts ? potts_model::spin_magnetization<R>(q, K, h)
+                                      : clock_model::spin_magnetization<R>(q, K, h);
+}
+
+// The charge-basis magnetization impurity of the module of a model.
+template <class R> auto charge_magnetization_of(dense::model which, int q, R const& K, R const& h)
+{
+  return which == dense::model::potts ? potts_model::charge_magnetization<R>(q, K, h)
+                                      : clock_model::charge_magnetization<R>(q, K, h);
+}
+
+// The bond weights of the module of a model.
+template <class R> std::vector<R> bond_weights_of(dense::model which, int q, R const& K)
+{
+  return which == dense::model::potts ? potts_model::bond_weights<R>(q, K) : clock_model::bond_weights<R>(q, K);
+}
+
+// The models and state numbers of the field tests.
+std::vector<std::pair<dense::model, int>> field_cases()
+{
+  return {{dense::model::clock, 2}, {dense::model::clock, 3}, {dense::model::clock, 4},
+          {dense::model::clock, 5}, {dense::model::potts, 3}, {dense::model::potts, 4}};
+}
+
+// A positive and a negative field, 1/5 and -3/10.
+template <class C> std::array<typename C::real_type, 2> field_values() { return {C::real(1) / 5, C::real(-3) / 10}; }
+
+// What the field multiplies, c(s), written from its definition and not taken from the module.
+template <class C> std::vector<typename C::real_type> expected_coupling(dense::model which, int q)
+{
+  std::vector<typename C::real_type> c;
+  for (int s = 0; s < q; ++s)
+    c.push_back(which == dense::model::potts ? C::real(s == 0 ? 1 : 0) : math::cospi(C::real(2 * s) / C::real(q)));
+  return c;
+}
+
+// The site weights w(s) = exp(K (h c(s) - shift)) and their shift, the largest h c(s).
+template <class C> struct ExpectedSite
+{
+    std::vector<typename C::real_type> weight;
+    typename C::real_type shift;
+};
+
+template <class C, class R> ExpectedSite<C> expected_site(dense::model which, int q, R const& K, R const& h)
+{
+  auto const c = expected_coupling<C>(which, q);
+  R shift = h * c[0];
+  for (R const& value : c)
+    shift = std::max(shift, R(h * value));
+  std::vector<R> weight;
+  for (R const& value : c)
+    weight.push_back(math::exp(K * (h * value - shift)));
+  return {std::move(weight), std::move(shift)};
+}
+
+// The largest modulus of the elements of a dense tensor.
+template <class C, class R> R largest_modulus(dense::tensor4<R> const& t)
+{
+  R largest = C::real(0);
+  for (R const& value : t.storage())
+    largest = std::max(largest, R(math::abs(value)));
+  return largest;
+}
+
+// The largest modulus of a - b over the elements.
+template <class C, class R> R largest_difference(dense::tensor4<R> const& a, dense::tensor4<R> const& b)
+{
+  R worst = C::real(0);
+  for (index_type i = 0; i < a.extent(0); ++i)
+    for (index_type j = 0; j < a.extent(1); ++j)
+      for (index_type k = 0; k < a.extent(2); ++k)
+        for (index_type l = 0; l < a.extent(3); ++l)
+          worst = std::max(worst, R(math::abs(a[i, j, k, l] - b[i, j, k, l])));
+  return worst;
+}
+
+// alpha a + beta b.
+template <class C, class R>
+dense::tensor4<R> combination(R const& alpha, dense::tensor4<R> const& a, R const& beta, dense::tensor4<R> const& b)
+{
+  dense::tensor4<R> result(a.extent(0), a.extent(1), a.extent(2), a.extent(3), C::precision());
+  for (index_type i = 0; i < a.extent(0); ++i)
+    for (index_type j = 0; j < a.extent(1); ++j)
+      for (index_type k = 0; k < a.extent(2); ++k)
+        for (index_type l = 0; l < a.extent(3); ++l)
+          result[i, j, k, l] = alpha * a[i, j, k, l] + beta * b[i, j, k, l];
+  return result;
+}
+
+// The largest deviations of a charge-basis tensor from the unitary Fourier transform of a spin-basis
+// tensor, on u and l and its conjugate on r and d: of the real part, and of the imaginary part from zero.
+template <class R> struct FourierDeviation
+{
+    R real;
+    R imaginary;
+};
+
+template <class C, class R>
+FourierDeviation<R> fourier_deviation(dense::tensor4<R> const& spin, dense::tensor4<R> const& charge)
+{
+  using math::abs;
+  int const q = static_cast<int>(spin.extent(0));
+  std::vector<R> cosine, sine;
+  for (int k = 0; k < q; ++k)
+  {
+    cosine.push_back(math::cospi(C::real(2 * k) / C::real(q)));
+    sine.push_back(math::sinpi(C::real(2 * k) / C::real(q)));
+  }
+  R worst_real = C::real(0);
+  R worst_imaginary = C::real(0);
+  for (int u = 0; u < q; ++u)
+    for (int l = 0; l < q; ++l)
+      for (int r = 0; r < q; ++r)
+        for (int d = 0; d < q; ++d)
+        {
+          R real = C::real(0);
+          R imaginary = C::real(0);
+          for (int a = 0; a < q; ++a)
+            for (int b = 0; b < q; ++b)
+              for (int c = 0; c < q; ++c)
+                for (int e = 0; e < q; ++e)
+                {
+                  auto const k = static_cast<std::size_t>(((a * u + b * l - c * r - e * d) % q + q) % q);
+                  real += spin[a, b, c, e] * cosine[k];
+                  imaginary += spin[a, b, c, e] * sine[k];
+                }
+          worst_real = std::max(worst_real, abs(real / C::real(q * q) - charge[u, l, r, d]));
+          worst_imaginary = std::max(worst_imaginary, abs(imaginary / C::real(q * q)));
+        }
+  return {worst_real, worst_imaginary};
+}
+
+// The central-difference rule: E(d), the largest difference between (f(x + d) - f(x - d)) / (2 d) and
+// the analytic derivative, is at most `factor` d^2 at d = eps^(1/6), and falls by at least 3 (4 for an
+// exact d^2 law) when d is halved, unless it is at the rounding floor 64 eps S / d of the quotient,
+// S being the largest modulus of f.
+template <class C, class R, class F>
+void expect_central_difference(F const& f, R const& x, dense::tensor4<R> const& analytic, R const& factor)
+{
+  R largest = C::real(0);
+  auto const error = [&](R const& d) {
+    auto const above = f(R(x + d)), below = f(R(x - d));
+    largest = std::max({largest, largest_modulus<C>(above), largest_modulus<C>(below)});
+    R const half_inverse = 1 / (2 * d);
+    return largest_difference<C>(combination<C>(half_inverse, above, R(-half_inverse), below), analytic);
+  };
+  R const d = math::pow(C::epsilon(), C::real(1) / C::real(6));
+  R const full = error(d), half = error(d / 2);
+  R const floor = 64 * C::epsilon() * largest / d;
+  EXPECT_TRUE(full <= factor * d * d) << format_scalar(full) << " at step " << format_scalar(d);
+  EXPECT_TRUE(half <= full / 3 || full < floor)
+      << format_scalar(half) << " after " << format_scalar(full) << ", rounding floor " << format_scalar(floor);
+}
+
 // The trace label of a model, as "clock q=3".
 std::string trace_name(dense::model which, int q)
 {
@@ -163,7 +332,6 @@ TYPED_TEST(ModelVertices, ChargeVertexIsTheFourierTransformOfTheSpinVertex)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  using math::abs;
   R const K = C::real(9) / 10;
   for (auto const& [which, q] : std::vector<std::pair<dense::model, int>>{{dense::model::clock, 2},
                                                                           {dense::model::clock, 3},
@@ -176,38 +344,12 @@ TYPED_TEST(ModelVertices, ChargeVertexIsTheFourierTransformOfTheSpinVertex)
     auto const spin = spin_vertex_of<R>(which, q, K);
     auto const charge = charge_vertex_of<R>(which, q, K);
     expect_equal(spin.log_scale, charge.log_scale);
-    std::vector<R> cosine, sine;
-    for (int k = 0; k < q; ++k)
-    {
-      cosine.push_back(math::cospi(C::real(2 * k) / C::real(q)));
-      sine.push_back(math::sinpi(C::real(2 * k) / C::real(q)));
-    }
-    R worst_real = C::real(0);
-    R worst_imaginary = C::real(0);
-    for (int u = 0; u < q; ++u)
-      for (int l = 0; l < q; ++l)
-        for (int r = 0; r < q; ++r)
-          for (int d = 0; d < q; ++d)
-          {
-            R real = C::real(0);
-            R imaginary = C::real(0);
-            for (int a = 0; a < q; ++a)
-              for (int b = 0; b < q; ++b)
-                for (int c = 0; c < q; ++c)
-                  for (int e = 0; e < q; ++e)
-                  {
-                    auto const k = static_cast<std::size_t>(((a * u + b * l - c * r - e * d) % q + q) % q);
-                    real += spin.tensor[a, b, c, e] * cosine[k];
-                    imaginary += spin.tensor[a, b, c, e] * sine[k];
-                  }
-            worst_real = std::max(worst_real, abs(real / C::real(q * q) - charge.tensor[u, l, r, d]));
-            worst_imaginary = std::max(worst_imaginary, abs(imaginary / C::real(q * q)));
-          }
+    auto const worst = fourier_deviation<C>(spin.tensor, charge.tensor);
     // Measured, in epsilon: real part 32 (float32, clock 5) and 37 (float64, clock 5) against a
     // bound of 1600; imaginary part 2.3 (float32, clock 5) and 0.9 (float64, clock 5).
     R const bound = C::real(64 * q * q) * C::epsilon();
-    EXPECT_TRUE(worst_real <= bound) << format_scalar(worst_real);
-    EXPECT_TRUE(worst_imaginary <= bound) << format_scalar(worst_imaginary);
+    EXPECT_TRUE(worst.real <= bound) << format_scalar(worst.real);
+    EXPECT_TRUE(worst.imaginary <= bound) << format_scalar(worst.imaginary);
   }
 }
 
@@ -319,5 +461,241 @@ TYPED_TEST(ModelVertices, BuildersRefuseBadInput)
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, pair, infinite)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, negative, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, undefined, zero)), std::invalid_argument);
+}
+
+TYPED_TEST(ModelVertices, FieldVertexAtZeroFieldIsTheVertex)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(9) / 10, zero = C::real(0);
+  for (auto const& [which, q] : field_cases())
+  {
+    SCOPED_TRACE(trace_name(which, q));
+    auto const spin = spin_vertex_of<R>(which, q, K), spin_field = spin_vertex_of<R>(which, q, K, zero);
+    auto const charge = charge_vertex_of<R>(which, q, K), charge_field = charge_vertex_of<R>(which, q, K, zero);
+    expect_equal(largest_difference<C>(spin_field.tensor, spin.tensor), zero);
+    expect_equal(largest_difference<C>(charge_field.tensor, charge.tensor), zero);
+    expect_equal(spin_field.log_scale, spin.log_scale);
+    expect_equal(charge_field.log_scale, charge.log_scale);
+  }
+}
+
+TYPED_TEST(ModelVertices, FieldVertexIsTheSumOverStates)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using math::abs;
+  R const K = C::real(9) / 10;
+  for (auto const& [which, q] : field_cases())
+    for (R const& h : field_values<C>())
+    {
+      SCOPED_TRACE(trace_name(which, q) + " h=" + format_scalar(h));
+      auto const lambda = bond_weights_of<R>(which, q, K);
+      auto const site = expected_site<C>(which, q, K, h);
+      auto const root_bond = [&](int difference) {
+        R sum = C::real(0);
+        for (int m = 0; m < q; ++m)
+          sum += math::sqrt(math::sqrt(C::real(q)) * lambda[static_cast<std::size_t>(m)]) *
+                 math::cospi(C::real(2 * m * difference) / C::real(q));
+        return R(sum / C::real(q));
+      };
+      auto const vertex = spin_vertex_of<R>(which, q, K, h);
+      R worst = C::real(0);
+      for (int a = 0; a < q; ++a)
+        for (int b = 0; b < q; ++b)
+          for (int c = 0; c < q; ++c)
+            for (int e = 0; e < q; ++e)
+            {
+              R sum = C::real(0);
+              for (int s = 0; s < q; ++s)
+                sum += site.weight[static_cast<std::size_t>(s)] * root_bond(s - a) * root_bond(s - b) *
+                       root_bond(s - c) * root_bond(s - e);
+              worst = std::max(worst, R(abs(vertex.tensor[a, b, c, e] - sum)));
+            }
+      // Measured, in epsilon times the largest element: 1.4 (float32, clock 5) and 0.7 (float64, clock 5),
+      // against 32.  The prefactor: 0 (float32 and float64), against 8 eps.
+      R const bound = 32 * C::epsilon() * largest_modulus<C>(vertex.tensor);
+      EXPECT_TRUE(worst <= bound) << format_scalar(worst);
+      R const log_scale = 2 * K + K * site.shift;
+      EXPECT_TRUE(relatively_near(vertex.log_scale, log_scale, 8 * C::epsilon())) << format_scalar(vertex.log_scale);
+    }
+}
+
+TYPED_TEST(ModelVertices, ChargeFieldFormsAreTheFourierTransforms)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(9) / 10;
+  for (auto const& [which, q] : field_cases())
+    for (R const& h : field_values<C>())
+    {
+      SCOPED_TRACE(trace_name(which, q) + " h=" + format_scalar(h));
+      auto const spin = spin_vertex_of<R>(which, q, K, h);
+      auto const charge = charge_vertex_of<R>(which, q, K, h);
+      expect_equal(spin.log_scale, charge.log_scale);
+      auto const vertex = fourier_deviation<C>(spin.tensor, charge.tensor);
+      auto const impurity =
+          fourier_deviation<C>(spin_magnetization_of<R>(which, q, K, h), charge_magnetization_of<R>(which, q, K, h));
+      // Measured, in epsilon, against 64 q^2, the bound of the vertex without a field.  Vertex: real part
+      // 11 (float32, clock 4) and 12 (float64, clock 5), imaginary part 0.9 (float32, Potts 4) and 1.1
+      // (float64, clock 5).  Impurity: real part 4.0 (float32, clock 5) and 2.4 (float64, clock 5),
+      // imaginary part 0.5 (float32 and float64, clock 5).
+      R const bound = C::real(64 * q * q) * C::epsilon();
+      EXPECT_TRUE(vertex.real <= bound) << format_scalar(vertex.real);
+      EXPECT_TRUE(vertex.imaginary <= bound) << format_scalar(vertex.imaginary);
+      EXPECT_TRUE(impurity.real <= bound) << format_scalar(impurity.real);
+      EXPECT_TRUE(impurity.imaginary <= bound) << format_scalar(impurity.imaginary);
+    }
+}
+
+// The field enters the physical vertex P(h) = exp(log_scale) T as exp(K h c(s)), so dP/dh is K times the
+// impurity of c with the same prefactor.
+TYPED_TEST(ModelVertices, MagnetizationIsTheFieldDerivative)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(9) / 10, zero = C::real(0);
+  for (auto const& [which, q] : field_cases())
+    for (R const& h : field_values<C>())
+    {
+      SCOPED_TRACE(trace_name(which, q) + " h=" + format_scalar(h));
+      auto const c = expected_coupling<C>(which, q);
+      auto const vertex = spin_vertex_of<R>(which, q, K, h);
+      auto const coupling_impurity = zn_vertex::spin_site_impurity<R>(q, bond_weights_of<R>(which, q, K), c, c, K, h);
+      auto const physical = [&](R const& field) {
+        auto const v = spin_vertex_of<R>(which, q, K, field);
+        return combination<C>(R(math::exp(v.log_scale)), v.tensor, zero, v.tensor);
+      };
+      auto const derivative =
+          combination<C>(R(K * math::exp(vertex.log_scale)), coupling_impurity, zero, coupling_impurity);
+      // Measured, E(d) / d^2: 0.95 (float32 and float64, clock 2 at h = -3/10), against 2.  This is the
+      // truncation error of the quotient, max |P'''| / 6, and not a rounding error, so the bound keeps
+      // a factor of two only.  E(d) / E(d / 2): 3.9 to 4.05 (float32), 4.0 (float64).
+      expect_central_difference<C>(physical, h, derivative, C::real(2));
+
+      auto const magnetization = spin_magnetization_of<R>(which, q, K, h);
+      auto const expected = which == dense::model::potts
+                                ? combination<C>(R(C::real(q) / C::real(q - 1)), coupling_impurity,
+                                                 R(C::real(-1) / C::real(q - 1)), vertex.tensor)
+                                : combination<C>(C::real(1), coupling_impurity, zero, coupling_impurity);
+      R const worst = largest_difference<C>(magnetization, expected);
+      // Measured, in epsilon times the largest element of the vertex: 1.6 (float32, clock 3) and 1.2
+      // (float64, clock 5), against 32.
+      EXPECT_TRUE(worst <= 32 * C::epsilon() * largest_modulus<C>(vertex.tensor)) << format_scalar(worst);
+    }
+}
+
+// The bond matrix has 1 on its diagonal once exp(K) is factored out, so the one-site torus is sum_s w(s).
+TYPED_TEST(ModelVertices, SiteWeightIsBoundedForEitherSign)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using math::abs;
+  R const K = C::real(9) / 10;
+  for (auto const& [which, q] : field_cases())
+    for (R const& h : field_values<C>())
+    {
+      SCOPED_TRACE(trace_name(which, q) + " h=" + format_scalar(h));
+      auto const weight = expected_site<C>(which, q, K, h).weight;
+      R sum = C::real(0);
+      for (R const& value : weight)
+      {
+        EXPECT_TRUE(value > 0 && value <= 1) << format_scalar(value);
+        sum += value;
+      }
+      expect_equal(*std::max_element(weight.begin(), weight.end()), C::real(1));
+      R const trace = dense::torus_trace(spin_vertex_of<R>(which, q, K, h).tensor);
+      // Measured, relative: 1.7 eps (float32 and float64, Potts 4), against 32 eps.
+      EXPECT_TRUE(relatively_near(trace, sum, 32 * C::epsilon()))
+          << format_scalar(trace) << " against " << format_scalar(sum);
+    }
+
+  R const log_scale = clock_model::spin_vertex<R>(3, K, C::real(-3) / 10).log_scale;
+  R const expected = 2 * K + K * (C::real(3) / 20);
+  // Measured: 0 (float32 and float64), against 8 eps.
+  EXPECT_TRUE(relatively_near(log_scale, expected, 8 * C::epsilon())) << format_scalar(log_scale);
+}
+
+// 2 delta(s, 0) = cos(pi s) + 1 and (3/2) delta(s, 0) = cos(2 pi s / 3) + 1/2: the same relation as for the
+// bond, so the field h is the same in both models and only the prefactors differ.
+TYPED_TEST(ModelVertices, TwoAndThreeStateClockAndPottsShareTheField)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(9) / 10;
+  for (int const q : {2, 3})
+    for (R const& h : field_values<C>())
+    {
+      SCOPED_TRACE("q=" + std::to_string(q) + " h=" + format_scalar(h));
+      R const potts_K = q == 2 ? R(2 * K) : R(3 * K / 2);
+      auto const clock = clock_model::spin_vertex<R>(q, K, h).tensor;
+      auto const potts = potts_model::spin_vertex<R>(q, potts_K, h).tensor;
+      R const worst = largest_difference<C>(clock, potts);
+      R const worst_impurity = largest_difference<C>(clock_model::spin_magnetization<R>(q, K, h),
+                                                     potts_model::spin_magnetization<R>(q, potts_K, h));
+      // Measured, in epsilon times the largest element of the vertex: 0 for the vertices (float32 and
+      // float64), 0.5 (float32, q = 3) and 0.8 (float64, q = 3) for the impurities, against 16.
+      R const bound = 16 * C::epsilon() * largest_modulus<C>(clock);
+      EXPECT_TRUE(worst <= bound) << format_scalar(worst);
+      EXPECT_TRUE(worst_impurity <= bound) << format_scalar(worst_impurity);
+    }
+}
+
+TYPED_TEST(ModelVertices, FieldBuildersRefuseBadInput)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const one = C::real(1), h = C::real(1) / 5;
+  R const infinite = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), C::precision());
+  R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
+  for (auto const which : {dense::model::clock, dense::model::potts})
+    for (R const& field : {nan, infinite, R(-infinite)})
+    {
+      SCOPED_TRACE(trace_name(which, 3) + " h=" + format_scalar(field));
+      EXPECT_THROW(static_cast<void>(spin_vertex_of<R>(which, 3, one, field)), std::invalid_argument);
+      EXPECT_THROW(static_cast<void>(charge_vertex_of<R>(which, 3, one, field)), std::invalid_argument);
+      EXPECT_THROW(static_cast<void>(spin_magnetization_of<R>(which, 3, one, field)), std::invalid_argument);
+      EXPECT_THROW(static_cast<void>(charge_magnetization_of<R>(which, 3, one, field)), std::invalid_argument);
+    }
+
+  std::vector<R> const pair{one, one};
+  auto const expect_refused = [](int q, std::vector<R> const& lambda, std::vector<R> const& coupling,
+                                 std::vector<R> const& observable, R const& K, R const& field) {
+    EXPECT_THROW(static_cast<void>(zn_vertex::spin_site_impurity<R>(q, lambda, coupling, observable, K, field)),
+                 std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(zn_vertex::charge_site_impurity<R>(q, lambda, coupling, observable, K, field)),
+                 std::invalid_argument);
+  };
+  auto const expect_vertex_refused = [](int q, std::vector<R> const& lambda, std::vector<R> const& coupling, R const& K,
+                                        R const& field) {
+    EXPECT_THROW(static_cast<void>(zn_vertex::spin_in_field<R>(q, lambda, coupling, K, field)), std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(zn_vertex::charge_in_field<R>(q, lambda, coupling, K, field)),
+                 std::invalid_argument);
+  };
+  for (std::vector<R> const& wrong : {std::vector<R>{}, std::vector<R>{one}, std::vector<R>{one, one, one}})
+  {
+    SCOPED_TRACE("a list of " + std::to_string(wrong.size()) + " entries");
+    expect_vertex_refused(2, wrong, pair, one, h);
+    expect_vertex_refused(2, pair, wrong, one, h);
+    expect_refused(2, wrong, pair, pair, one, h);
+    expect_refused(2, pair, wrong, pair, one, h);
+    expect_refused(2, pair, pair, wrong, one, h);
+  }
+  {
+    SCOPED_TRACE("a prefactor out of range");
+    std::vector<R> const unbounded{infinite, one};
+    expect_vertex_refused(2, pair, unbounded, one, h);
+    expect_refused(2, pair, unbounded, pair, one, h);
+  }
+  {
+    SCOPED_TRACE("a coupling K that is not positive");
+    expect_vertex_refused(2, pair, pair, C::real(0), h);
+    expect_refused(2, pair, pair, pair, C::real(-1), h);
+  }
+
+  EXPECT_THROW(static_cast<void>(clock_model::field_coupling<R>(1, C::precision())), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(clock_model::order_parameter<R>(1, C::precision())), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(potts_model::field_coupling<R>(1, C::precision())), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(potts_model::order_parameter<R>(1, C::precision())), std::invalid_argument);
 }
 } // namespace
