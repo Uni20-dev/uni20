@@ -1106,10 +1106,15 @@ template <uni20::Real R> struct flow_record
 ///          `Place` is where the coarse tensors live (host_place, or device_place in a CUDA build).
 ///          The model tensor is normalized on the host and placed once; the record's `T0`,
 ///          and the tensor given to the observer, are on the host.
-template <class Place = host_place, uni20::Real R, class Observer = std::nullptr_t>
+///          The step observer `on_step(along, step)` receives each half step as a
+///          `step_result<R, Place>`, with `step.T` the coarse tensor of that half step still in
+///          place. Each round calls it for y, then for x, then calls `observe`; on a device
+///          flow it receives device tensors. The seconds of a round include the time spent in it.
+template <class Place = host_place, uni20::Real R, class Observer = std::nullptr_t, class StepObserver = std::nullptr_t>
 [[nodiscard]] flow_record<R> flow(scaled_tensor<R> unit, std::size_t D, int steps, Observer observe = nullptr,
                                   cut_method method = cut_method::svd, sketch_options const& sketch = {},
-                                  uni20::linalg::ClusterMode svd_clusters = uni20::linalg::ClusterMode::Keep)
+                                  uni20::linalg::ClusterMode svd_clusters = uni20::linalg::ClusterMode::Keep,
+                                  StepObserver on_step = nullptr)
 {
   detail::require(steps >= 0 && D > 0, "nonnegative rounds and positive bond dimension required");
   auto const p = uni20::precision_of(unit.tensor);
@@ -1135,7 +1140,9 @@ template <class Place = host_place, uni20::Real R, class Observer = std::nullptr
       auto const start = std::chrono::steady_clock::now();
       seconds_spent const before = spent();
       auto along_y = coarse_grain(T, axis::y, D, method, sketch, step, svd_clusters);
+      if constexpr (!std::same_as<StepObserver, std::nullptr_t>) on_step(axis::y, along_y);
       auto along_x = coarse_grain(along_y.T, axis::x, D, method, sketch, step, svd_clusters);
+      if constexpr (!std::same_as<StepObserver, std::nullptr_t>) on_step(axis::x, along_x);
       T = std::move(along_x.T);
       record.log2_width.push_back(step + 1);
       record.log_norm_y.push_back(uni20::math::log(along_y.norm));
