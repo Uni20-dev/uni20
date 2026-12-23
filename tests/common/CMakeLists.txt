@@ -5,9 +5,17 @@ add_test_module(common
           test_aligned_buffer.cpp test_floating_eq.cpp test_mpreal_floating_eq.cpp test_namedenum.cpp test_string_util.cpp
           test_trace_format.cpp test_terminal_utils.cpp test_presentation.cpp test_display.cpp test_nifty_counter.cpp
           test_process.cpp test_performance_measurements.cpp test_initialization.cpp test_half_int.cpp test_data_table.cpp test_data_table_streaming.cpp test_data_table_json.cpp test_program.cpp
-          test_run_context.cpp test_output_session.cpp test_mpreal_data_table.cpp
+          test_run_context.cpp test_output_session.cpp test_mpreal_data_table.cpp test_insert_only_table.cpp
   LIBS uni20_common
 )
+
+find_package(Threads REQUIRED)
+# Keep this target independently buildable with only the table header and the standard library.
+add_executable(uni20_insert_only_table_concurrency test_insert_only_table_concurrency.cpp)
+target_include_directories(uni20_insert_only_table_concurrency PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(uni20_insert_only_table_concurrency PRIVATE Threads::Threads)
+add_test(NAME InsertOnlyTable.ConcurrentReadersAndWriters COMMAND uni20_insert_only_table_concurrency)
+set_tests_properties(InsertOnlyTable.ConcurrentReadersAndWriters PROPERTIES TIMEOUT 60)
 
 add_executable(uni20_initialization_diagnostic_probe initialization_diagnostic_probe.cpp)
 target_link_libraries(uni20_initialization_diagnostic_probe PRIVATE uni20_deps)
