@@ -10,6 +10,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -50,7 +51,8 @@ TYPED_TEST(DenseHotrgReplay, StepObserverSeesEachHalfStepInOrder)
   auto const record = hotrg::flow(
       unit, 2, 3, [&](auto const&, auto const&) { events.push_back("round"); }, hotrg::cut_method::svd, {},
       linalg::ClusterMode::Keep,
-      [&](hotrg::axis along, hotrg::step_result<R> const& step) {
+      [&](hotrg::axis along, auto& step) {
+        static_assert(std::is_const_v<std::remove_reference_t<decltype(step)>>);
         events.push_back(along == hotrg::axis::y ? "y" : "x");
         norms.push_back(step.norm);
         EXPECT_EQ(step.U.extent(0), step.U.extent(1));
