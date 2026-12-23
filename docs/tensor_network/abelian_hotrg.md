@@ -33,8 +33,10 @@ model. A module includes the engine headers whose tensor types it returns, an
 engine includes no module, and a caller (an example, a test) includes the
 modules it needs. `dense_hotrg.hpp` still holds the clock and Potts bond
 weights, critical couplings and charge-basis vertex, which the modules call.
-`zn_vertex.hpp` knows no model either: it turns any `q` bond weights into the
-block and the spin form, and the model modules supply the weights.
+`zn_vertex.hpp` knows no model either: it turns the `q` bond weights a model
+module supplies into the block and the spin form. It refuses a weight that is
+negative or not a number, and the spin form is for weights with
+`λ_m = λ_{q-m}`.
 
 | Model | Spin basis, dense | Charge basis, dense | Charge basis, block tensor |
 | --- | --- | --- | --- |
@@ -257,13 +259,16 @@ arm64 with the example's default ring reader, with `--temperature` set to the
 
 | Run | Result |
 | --- | --- |
-| `cytnx_rg`'s `D_q` replayed with `--counts`, labels `k -> k` | 16 cases: the same `D_q` at every move; `ln Z / N` within `1.1e-15` relative; discarded weights within `1.3e-15`; ring levels of one, two and three tensors within `5.9e-14` of the leading level |
+| `cytnx_rg`'s `D_q` replayed with `--counts`, labels `k -> k` | 16 cases: the same `D_q` at every move; `ln Z / N` within `8.4e-16` relative; discarded weights within `9.6e-16`; ring levels of one, two and three tensors within `3.0e-14` of the leading level |
 | the same, 2 cases | clock `q = 4` and Potts `q = 5` at `D = 16` agree exactly until a replayed `D_k` cuts an exactly degenerate pair inside one sector; from there `ln Z / N` differs by up to `6.6e-5` relative |
-| `--rule=global` at the same `D` | 12 cases have the same `D_q` as `cytnx_rg` at every move; in 6 the global cut first falls inside an exact tie (gap at most `7e-17` relative), where the two codes keep the tied state in different charges |
+| `--rule=global --clusters=split` at the same `D`, which keeps exactly `D` states | 13 cases have the same `D_q` as `cytnx_rg` at every move and agree as the replay does; in 5 the cut first falls inside an exact tie (gap at most `5.1e-15` relative). In 4 of those the two codes keep the tied state in different charges; in the 5-state clock model at `T = 0.90592` and `D = 30`, `cytnx_rg` keeps both tied states, 31 in all |
+| `--rule=global` with the default `--clusters=keep` | 12 cases have the same `D_q` as `cytnx_rg` at every move, the 31-state move among them; in 6 a tied cluster straddles the cut and is kept whole, so the bond exceeds `D`: 17, 17 and 19 states in three clock cases at `D = 16`, 31 and 32 at `D = 30`, and 25 in the 5-state Potts model at `D = 16` |
 
 Which vectors of an exactly degenerate group a cut keeps depends on the basis
-each code works in, so a tie at the cut ends the agreement in both kinds of
-run. The levels are compared as distinct values: the Arnoldi reader of
+each code works in, so a tie at the cut ends the agreement of a replay and of
+a `split` cut. The default keeps the tied cluster whole: its result does not
+depend on that choice, and the bond can exceed `D`. The levels are compared as
+distinct values: the Arnoldi reader of
 `block_ring_levels` starts from one vector and can list an exactly degenerate
 level once, where the dense reader of `cytnx_rg` lists it twice.
 
