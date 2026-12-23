@@ -552,6 +552,9 @@ if(NOT UNI20_DOCS_WEB)
     add_subdirectory(examples)
   endif()
 
+  # Optional limit for CI hosts with little memory. It needs the targets above.
+  include(Uni20HotrgCompilePool)
+
   if(UNI20_BUILD_TESTS AND UNI20_ENABLE_CUDA AND CMAKE_GENERATOR MATCHES "^(Ninja|Unix Makefiles)")
     include(tests/cmake/cuda_header_audit.cmake)
   endif()
