@@ -256,11 +256,17 @@ if(UNI20_BUILD_CLI)
                    --rounds=2)
   add_test(NAME ClockPottsHotrgGlobalSplit
            COMMAND clock_potts_hotrg_example --rule=global --clusters=split --bond=9 --rounds=2)
+  add_test(NAME ClockPottsHotrgDenseField
+           COMMAND clock_potts_hotrg_example --engine=dense --model=clock --q=3 --temperature=1.25 --field=0.2
+                   --bond=4 --rounds=3)
+  add_test(NAME ClockPottsHotrgDenseFloat32
+           COMMAND clock_potts_hotrg_example --engine=dense --precision=fp32 --field=0.1 --bond=4 --rounds=2)
   add_test(NAME ClockPottsHotrgRejectTemperature COMMAND clock_potts_hotrg_example --temperature=0)
   add_test(NAME ClockPottsHotrgRejectRounds COMMAND clock_potts_hotrg_example --rounds=-1)
   add_test(NAME ClockPottsHotrgRejectClusters COMMAND clock_potts_hotrg_example --clusters=split)
+  add_test(NAME ClockPottsHotrgRejectBlockField COMMAND clock_potts_hotrg_example --field=0.1)
   set_tests_properties(ClockPottsHotrgRejectTemperature ClockPottsHotrgRejectRounds ClockPottsHotrgRejectClusters
-                       PROPERTIES WILL_FAIL TRUE)
+                       ClockPottsHotrgRejectBlockField PROPERTIES WILL_FAIL TRUE)
 
   uni20_add_example(ising_trg_example models/ising_trg_example.cpp uni20_linalg uni20_cli)
   target_sources(ising_trg_example PRIVATE models/ising_trg_cli.cpp models/ising_trg_checks.cpp)

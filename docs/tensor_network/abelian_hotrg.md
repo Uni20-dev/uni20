@@ -5,7 +5,8 @@
 coarse-grains a square-lattice network whose site tensor is a charge-conserving
 `BlockTensor`, with the cut taken per charge sector. `xy_hotrg_example` runs it
 on a U(1) vertex and `clock_potts_hotrg_example` on a Z(q) vertex. The dense
-counterpart is [Dense HOTRG](dense_hotrg.md).
+counterpart is [Dense HOTRG](dense_hotrg.md), which `clock_potts_hotrg_example`
+also runs, for an [external field](#the-dense-engine-mode).
 
 | File | Contents |
 | --- | --- |
@@ -14,7 +15,7 @@ counterpart is [Dense HOTRG](dense_hotrg.md).
 | `xy_model.hpp` | the XY model: `block_vertex`, its U(1) block vertex |
 | `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, and the dense vertex in a field with its magnetization and energy impurities |
 | `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor, and the dense vertices and one-site impurities in a field |
-| `clock_potts_hotrg.hpp` | `block_vertex`, the vertex of the selected model, `coupling`, and the example's ring reader |
+| `clock_potts_hotrg.hpp` | the vertices and impurities of the selected model, `coupling` and `field`, the example's ring reader, and `dense_run`, the dense flow with its two impurities |
 | `xy_hotrg_example.cpp` and the other `xy_hotrg_*` files | the XY executable, its checks and level spectroscopy |
 | `clock_potts_hotrg_example.cpp` and the other `clock_potts_hotrg_*` files | the clock and Potts executable and the table behind `--check` |
 
@@ -23,8 +24,8 @@ counterpart is [Dense HOTRG](dense_hotrg.md).
 The engine handles bosonic Abelian symmetry with one factor, U(1) or Z(N), and
 integer charges. A tensor whose symmetry has several factors, another group
 type, a half-integer charge, or a sector of degree other than 1 is refused.
-Dense arrays appear only in the reference header, in the tests and in the
-checks, never on the symmetric path.
+Dense arrays appear only in the reference header, in the tests, in the checks
+and in the example's dense engine mode, never on the symmetric path.
 
 ## Models and bases
 
@@ -213,6 +214,33 @@ the magnetization, `u` for the energy, with no factor or constant to add.
 `bond_weights` does; the two energy functions also for a bond weight that is
 zero. `bond_weight_derivatives` throws it for `q < 2` and for a `K` that is not
 finite and positive, `field_coupling` and `order_parameter` for `q < 2` only.
+
+## The dense engine mode
+
+A field breaks Z(q), so `clock_potts_hotrg_example --engine=dense` runs the dense
+engine. It calls `dense_hotrg::flow` once on `spin_vertex(q, K, h)` and carries
+`spin_magnetization` and `spin_energy` in step with it: after each round the two
+saved half steps are applied to the impurities
+([saved steps and replay](dense_hotrg.md#step-observer-saved-steps-and-replay))
+and then dropped. Each row of its `flow` table gives `ln Z / N`, `m` and `u` on the
+block closed on itself in both directions. The
+[example's README](../../examples/models/README.md#the-dense-engine-and-the-field)
+lists the options and the columns.
+
+The cut is the `svd` cut of `dense_hotrg`, and `--clusters` sets its
+`linalg::ClusterMode`, with the meaning of the table under [The cut](#the-cut).
+The default keeps a tied cluster whole, and the bond can then exceed `--bond`. A
+cut inside a degenerate cluster keeps whichever vectors the solver returns. For
+`q >= 3` that breaks, by an amount of the size of the truncation error, the
+symmetry `s -> -s` that the field leaves and, at zero field, Z(q); the results
+then depend on the solver. For example, the 3-state Potts model at `T = 1` and
+zero field with `--bond=2` ties two states at the first cut. The default keeps
+three, and `m` is zero up to rounding after one round. `--clusters=split` keeps
+two, and `m` is about `-0.25` on macOS arm64 with OpenBLAS.
+
+Without a field `m` is exactly zero on any finite block. With tied clusters kept
+the printed value stays near zero above the transition; below it, rounding errors
+grow with the number of rounds and decide the value.
 
 ## The charge group
 

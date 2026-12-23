@@ -19,13 +19,15 @@ namespace uni20::examples::clock_potts_hotrg
 /// \details One flow of the clock or Potts model, or the reference checks when `check` is set.
 struct options
 {
+    std::string engine = "block";         ///< "block" (Z(q) block tensors) or "dense" (spin basis, takes a field).
     std::string model = "potts";          ///< "clock" or "potts".
     int q = 3;                            ///< Number of states, at least 2.
     std::string temperature = "1";        ///< T > 0 in coupling units (J = 1), K = 1/T, any model and q.
+    std::string field = "0";              ///< External field h in units of J; nonzero for the dense engine only.
     std::size_t bond = 16;                ///< Target bond dimension D (a global cut keeps a tied cluster by default).
     int rounds = 4;                       ///< Number of y/x blocking rounds.
     std::string rule = "pairs";           ///< "pairs" or "global".
-    std::string clusters = "keep";        ///< A tied cluster at the global cut: "keep", "drop" or "split".
+    std::string clusters = "keep";        ///< A tied cluster at the global or dense cut: "keep", "drop" or "split".
     std::optional<int> max_distance = {}; ///< Largest retained charge distance min(k, q - k), if any.
     std::string counts = {};              ///< File of D_q to read, one line per directional move; empty for none.
     std::size_t levels = 4;               ///< Levels per ring size and charge; 0 reads no ring.
@@ -57,9 +59,14 @@ struct outputs
     }
 };
 
+/// \brief Refuse a field that the options `o` cannot run, before any output is opened.
+/// \throws std::invalid_argument If the field is not a finite decimal number, if it is not zero with
+///         the block engine, or if the precision is not configured in this build.
+void require_field(options const& o);
+
 /// \brief Run one flow with the options `o` and write its tables to `out`.
-/// \details The flow, cuts and levels tables, the Gram spectra in the full record, and the counts
-///          file when it is open.
+/// \details The block engine writes the flow, cuts and levels tables, the Gram spectra in the full
+///          record, and the counts file when it is open.  The dense engine writes the flow table only.
 /// \throws std::invalid_argument If the precision is not configured in this build, for a bad
 ///         temperature or counts file, or if a cut keeps no state.
 /// \return 0.
