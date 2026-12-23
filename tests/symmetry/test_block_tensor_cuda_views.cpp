@@ -237,6 +237,35 @@ void expect_matches_host(auto const& result, auto const& host, auto const& sourc
   }
 }
 
+TEST_F(BlockTensorCudaViews, JoinAndSplitConjugatedDeviceViews)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  auto const zero = QNum::identity(sym), one = make_qnum(sym, {{"N", 1}});
+  // Both (0,1) and (1,0) contribute to the same joined block.
+  BlockSpace a(sym, {{zero, 2}, {one, 1}}, "a");
+  BlockSpace b(sym, {{zero, 3}, {one, 2}}, "b");
+  BlockSpace v(sym, {{one, 2}}, "v");
+  using Host = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedCompleteBlockStorage<>>;
+  Host host(sym, Codomain{v}, Domain{a, b});
+  double next = 0;
+  for (auto key : host.stored_keys())
+  {
+    auto block = host.block(key);
+    test::for_each_block_index(block, [&](auto... i) {
+      ++next;
+      block[i...] = cdouble(next, -2 * next);
+    });
+  }
+
+  auto const u = join_legs(a, b);
+  auto const host_joined = contract(host, adjoint(u));
+  auto const t = to_device(host, resources);
+  auto const joined = to_device(host_joined, resources);
+  expect_matches_host(contract(u, adjoint(t)), adjoint(host_joined), t);
+  expect_matches_host(contract(adjoint(u), adjoint(joined)), adjoint(host), joined);
+}
+
 TEST_F(BlockTensorCudaViews, IndependentCudaLeafAllocationsRespectBaseAlignment)
 {
   uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
