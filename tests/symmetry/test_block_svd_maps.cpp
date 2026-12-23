@@ -3,6 +3,7 @@
 #include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
+#include <uni20/symmetry/block_tensor_pairs.hpp>
 #include <uni20/symmetry/block_tensor_svd.hpp>
 #include <uni20/symmetry/block_tensor_transfer.hpp>
 #include <uni20/symmetry/u1.hpp>
@@ -331,6 +332,39 @@ TEST(BlockSvdMaps, RealAndComplexReconstructAcrossBothBoundaries)
 }
 
 #if UNI20_BACKEND_CUSOLVER
+TEST(BlockSvdMaps, CudaDiagonalSupportsTensorProductAndFullPairing)
+{
+  int count = 0;
+  if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto& resources = runtime.device_resources(0);
+  symmetry::Symmetry sym{"N:U(1)"};
+  BlockSpace x(sym, {{symmetry::QNum::identity(sym), 2}}, "x");
+  using Map = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map input(sym, Codomain{x}, Domain{x});
+  auto block = input.block(BlockKey<2>{});
+  block[0, 0] = 3.;
+  block[1, 1] = {0., 2.};
+  auto [u, s, vh] = linalg::svd(to_device(input, resources));
+
+  // Use the same singular vectors on both devices so their arbitrary phases agree.
+  auto host_s = to_host(s);
+  auto product = tensor_product(s, u);
+  EXPECT_EQ(&product.allocation_context(), &resources);
+  auto actual = to_host(product.block(Key{}));
+  auto reference = tensor_product(host_s, to_host(u));
+  auto expected = reference.block(Key{});
+  ASSERT_EQ(actual.extents(), expected.extents());
+  test::for_each_block_index(actual, [&](auto... i) { EXPECT_EQ((actual[i...]), (expected[i...])); });
+
+  auto trace = contract_pairs<AxisPair{0, 1}, AxisPair{1, 0}>(s, s);
+  EXPECT_EQ(&trace.allocation_context(), &resources);
+  auto host_trace = contract_pairs<AxisPair{0, 1}, AxisPair{1, 0}>(host_s, host_s);
+  auto value = to_host(trace.block(BlockKey<0>{}));
+  EXPECT_EQ(value[], (host_trace.block(BlockKey<0>{})[]));
+  EXPECT_NEAR(value[], 13., 1e-12);
+}
+
 TEST(BlockSvdMaps, CudaReconstructsOnTheSourceDevice)
 {
   int count = 0;

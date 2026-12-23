@@ -24,9 +24,9 @@ template <class C, class A, class B, class S, std::size_t L, std::size_t R, std:
 concept ContractionOperands = supports_elementwise_arithmetic<S> && AffineInput<C, S, L + R - 2 * K> &&
                               is_raw_mutable_cuda_mdspec<C> && MutableMdspecLike<C> &&
                               ((AffineInput<A, S, L> && AffineInput<B, S, R>) ||
-                               (K == 1 && L == 2 && DiagonalFactor<A, S> && AffineInput<B, S, R>) ||
-                               (K == 1 && R == 2 && DiagonalFactor<B, S> && AffineInput<A, S, L>) ||
-                               (K == 1 && L == 2 && R == 2 && DiagonalFactor<A, S> && DiagonalFactor<B, S> &&
+                               (K <= 2 && L == 2 && DiagonalFactor<A, S> && AffineInput<B, S, R>) ||
+                               (K <= 2 && R == 2 && DiagonalFactor<B, S> && AffineInput<A, S, L>) ||
+                               (K <= 2 && L == 2 && R == 2 && DiagonalFactor<A, S> && DiagonalFactor<B, S> &&
                                 (std::same_as<typename A::value_type, S> || std::same_as<typename B::value_type, S>)));
 
 template <class M> std::ptrdiff_t axis_stride(M const& m, std::size_t axis)
@@ -104,69 +104,85 @@ auto contraction_job(C& c, S alpha, A const& a, B const& b, S beta)
   return job;
 }
 
-template <bool Left, class C, class S, class M, class D, class Surviving>
-auto prepare_diagonal_contraction(C& c, S alpha, M const& dense, D const& diagonal, S beta, std::size_t contracted,
-                                  Surviving const& surviving)
+template <bool Left, class C, class S, class M, class D, std::size_t K, class Surviving>
+auto prepare_diagonal_contraction(C& c, S alpha, M const& other, D const& diagonal, S beta,
+                                  std::array<std::size_t, K> const& contracted, Surviving const& surviving)
 {
-  auto factors = diagonal_components(diagonal);
-  auto job = contraction_job<DeviceDiagonalContraction>(c, alpha, dense, factors, beta);
+  // The first kernel input has the result scalar type. Left describes the
+  // logical position of the second (diagonal) input in the output axis order.
+  constexpr bool both = DiagonalMdspecLike<M>;
+  auto const& a = [&]() -> decltype(auto) {
+    if constexpr (both)
+      return diagonal_components(other);
+    else
+      return (other);
+  }();
+  auto b = diagonal_components(diagonal);
+  using Plan = std::conditional_t<K == 0, DeviceDiagonalOuterProduct,
+                                  std::conditional_t<K == 1, DeviceDiagonalContraction, DeviceContraction>>;
+  auto job = contraction_job<Plan>(c, alpha, a, b, beta);
   if (!job.resources) return job;
   auto& plan = job.plan;
-  if (alpha != S{} && factors.extent(0))
+  auto size = b.extent(0);
+  if constexpr (both) size = std::min(size, a.extent(0));
+  if (alpha != S{} && size)
   {
-    uni20::detail::validate_cuda_descriptor_range(dense);
-    uni20::detail::validate_cuda_descriptor_range(factors);
-    plan.free.base_offsets[1] = uni20::detail::mapping_origin(dense.mapping());
-    plan.diagonal_size = factors.extent(0);
-    plan.dense_stride = axis_stride(dense, contracted);
-    plan.conj_dense = is_conjugated_cuda_mdspan<M>;
-    plan.conj_factor = is_conjugated_cuda_mdspan<decltype(factors)>;
-  }
-  // The surviving diagonal axis comes first for D * M and last for M * D.
-  // Keep its coordinate separate until the kernel rules out structural zeros.
-  std::size_t i = 0;
-  if constexpr (Left)
-  {
-    append_axis(plan.free, c.extent(i), {axis_stride(c, i), 0, 1});
-    ++i;
-  }
-  for (auto axis : surviving)
-  {
-    append_axis(plan.free, c.extent(i), {axis_stride(c, i), plan.reads_inputs() ? axis_stride(dense, axis) : 0, 0});
-    ++i;
-  }
-  if constexpr (!Left) append_axis(plan.free, c.extent(i), {axis_stride(c, i), 0, 1});
-  return job;
-}
-
-template <class C, class S, class A, class B>
-auto prepare_diagonal_product(C& c, S alpha, A const& lhs, B const& rhs, S beta)
-{
-  // The first kernel operand has the output scalar type, even for a mixed real/complex pair.
-  if constexpr (!std::same_as<typename A::value_type, S>)
-    return prepare_diagonal_product(c, alpha, rhs, lhs, beta);
-  else
-  {
-    auto a = diagonal_components(lhs);
-    auto b = diagonal_components(rhs);
-    auto job = contraction_job<DeviceDiagonalContraction>(c, alpha, a, b, beta);
-    if (!job.resources) return job;
-    auto& plan = job.plan;
-    plan.both_diagonal = true;
-    if (alpha != S{} && a.extent(0) && b.extent(0))
+    uni20::detail::validate_cuda_descriptor_range(a);
+    uni20::detail::validate_cuda_descriptor_range(b);
+    plan.free.base_offsets[1] = uni20::detail::mapping_origin(a.mapping());
+    plan.conj_lhs = is_conjugated_cuda_mdspan<std::remove_cvref_t<decltype(a)>>;
+    plan.conj_rhs = is_conjugated_cuda_mdspan<decltype(b)>;
+    if constexpr (K == 0)
+      plan.product = true;
+    else if constexpr (K == 1)
     {
-      uni20::detail::validate_cuda_descriptor_range(a);
-      uni20::detail::validate_cuda_descriptor_range(b);
-      plan.diagonal_size = std::min(a.extent(0), b.extent(0));
-      plan.conj_dense = is_conjugated_cuda_mdspan<decltype(a)>;
-      plan.conj_factor = is_conjugated_cuda_mdspan<decltype(b)>;
+      plan.diagonal_size = size;
+      plan.both_diagonal = both;
+      if constexpr (!both) plan.dense_stride = axis_stride(a, contracted[0]);
     }
-    // Only equal output coordinates have a product term. The other entries
-    // still need a write, including when the destination was uninitialized.
-    append_axis(plan.free, c.extent(0), {axis_stride(c, 0), 1, 0});
-    append_axis(plan.free, c.extent(1), {axis_stride(c, 1), 0, 1});
-    return job;
+    else
+    {
+      // Both paired coordinates must agree. Walk just the diagonal of
+      // the affine operand, or the two contiguous component vectors.
+      std::ptrdiff_t stride = 1;
+      if constexpr (!both) stride = axis_stride(a, contracted[0]) + axis_stride(a, contracted[1]);
+      plan.contracted.element_count = 1;
+      append_axis(plan.contracted, size, {stride, 1});
+    }
   }
+
+  std::size_t i = 0;
+  auto append = [&](typename decltype(plan.free)::offsets_type strides) {
+    strides[0] = axis_stride(c, i);
+    append_axis(plan.free, c.extent(i), strides);
+    ++i;
+  };
+  auto append_diagonal = [&](std::size_t operand) {
+    if constexpr (K < 2)
+    {
+      typename decltype(plan.free)::offsets_type row{};
+      row[operand] = 1;
+      if constexpr (K == 0)
+      {
+        // The two output axes select an entry only when their difference is zero.
+        row[operand + 2] = 1;
+        typename decltype(plan.free)::offsets_type column{};
+        column[operand + 2] = -1;
+        append(row);
+        append(column);
+      }
+      else
+        append(row);
+    }
+  };
+  if constexpr (Left) append_diagonal(2);
+  if constexpr (both)
+    append_diagonal(1);
+  else
+    for (auto axis : surviving)
+      append({0, plan.reads_inputs() ? axis_stride(a, axis) : 0, 0});
+  if constexpr (!Left) append_diagonal(2);
+  return job;
 }
 
 template <class C, class S, class A, class B, std::size_t L, std::size_t R, std::size_t K>
@@ -213,12 +229,10 @@ auto prepare_contraction(C& c, S alpha, A& a, B& b, S beta, ContractionAxes<L, R
 {
   auto extents = contraction_output_extents(a, b, axes);
   CHECK(c.extents() == extents, "CUDA contraction output shape mismatch");
-  if constexpr (DiagonalFactor<A, S> && DiagonalFactor<B, S>)
-    return prepare_diagonal_product(c, alpha, a, b, beta);
-  else if constexpr (DiagonalFactor<A, S>)
-    return prepare_diagonal_contraction<true>(c, alpha, b, a, beta, axes.rhs_contracted[0], axes.rhs_surviving);
+  if constexpr (DiagonalFactor<A, S> && std::same_as<typename B::value_type, S>)
+    return prepare_diagonal_contraction<true>(c, alpha, b, a, beta, axes.rhs_contracted, axes.rhs_surviving);
   else if constexpr (DiagonalFactor<B, S>)
-    return prepare_diagonal_contraction<false>(c, alpha, a, b, beta, axes.lhs_contracted[0], axes.lhs_surviving);
+    return prepare_diagonal_contraction<false>(c, alpha, a, b, beta, axes.lhs_contracted, axes.lhs_surviving);
   else
     return prepare_dense_contraction(c, alpha, a, b, beta, axes);
 }

@@ -142,6 +142,36 @@ concept CompatibleContractionTensors =
       static_cast<uni20::tensor_element_t<OutputTensor>>(rhs);
     };
 
+// A packed diagonal needs an explicit lowering. Ask the selected kernels
+// before a caller instantiates the body of contract, including through BlockTensor.
+template <class Out, class Left, class Right, std::size_t K, class Selector = void>
+consteval bool supports_diagonal_contraction()
+{
+#if UNI20_BACKEND_CUDA
+  using A = tensor_mdspec_t<Left>;
+  using B = tensor_mdspec_t<Right>;
+  if constexpr ((DiagonalMdspecLike<A> || DiagonalMdspecLike<B>) &&
+                (CudaAccessibleMdspec<A> || CudaAccessibleMdspec<B>))
+  {
+    using Op = contract_op<A::rank(), B::rank(), K>;
+    using S = tensor_element_t<Out>;
+    if constexpr (!std::is_void_v<Selector>)
+      return probe_dispatch_kernel_types<Selector, Op, mutable_tensor_mdspec_t<Out>&, S&, A&, B&, S&>() !=
+             KernelTypeAcceptance::no;
+    else if constexpr (!(HasStoragePolicy<Out> && HasStoragePolicy<Left> && HasStoragePolicy<Right>))
+      return false;
+    else if constexpr (!tensors_have_compatible_storage<CudaStorage, Out, Left, Right>)
+      return false;
+    else
+    {
+      using Default = decltype(select_backend_for<Out, Left, Right>(Op{}));
+      return supports_diagonal_contraction<Out, Left, Right, K, Default>();
+    }
+  }
+#endif
+  return true;
+}
+
 template <class OutputTensor, class LhsTensor, class RhsTensor>
 void validate_contraction_aliasing(OutputTensor& output, LhsTensor const& lhs, RhsTensor const& rhs)
 {
@@ -165,7 +195,9 @@ template <class BackendSelector, class OutputTensor, class LhsTensor, class RhsT
   requires detail::CompatibleContractionTensors<OutputTensor, LhsTensor, RhsTensor> &&
            uni20::MutableRankedTensorView<OutputTensor,
                                           ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> &&
-           uni20::RankedTensorView<LhsTensor, LhsRank> && uni20::RankedTensorView<RhsTensor, RhsRank>
+           uni20::RankedTensorView<LhsTensor, LhsRank> && uni20::RankedTensorView<RhsTensor, RhsRank> &&
+           (detail::supports_diagonal_contraction<OutputTensor, LhsTensor, RhsTensor, ContractedRank,
+                                                  BackendSelector>())
 void contract(BackendSelector&& selector, OutputTensor&& output, uni20::tensor_element_t<OutputTensor> alpha,
               LhsTensor const& lhs, RhsTensor const& rhs, ContractionAxes<LhsRank, RhsRank, ContractedRank> axes,
               uni20::tensor_element_t<OutputTensor> beta, std::optional<Precision> requested = {})
@@ -202,7 +234,8 @@ template <class OutputTensor, class LhsTensor, class RhsTensor, std::size_t LhsR
   requires detail::CompatibleContractionTensors<OutputTensor, LhsTensor, RhsTensor> &&
            uni20::MutableRankedTensorView<OutputTensor,
                                           ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> &&
-           uni20::RankedTensorView<LhsTensor, LhsRank> && uni20::RankedTensorView<RhsTensor, RhsRank>
+           uni20::RankedTensorView<LhsTensor, LhsRank> && uni20::RankedTensorView<RhsTensor, RhsRank> &&
+           (detail::supports_diagonal_contraction<OutputTensor, LhsTensor, RhsTensor, ContractedRank>())
 void contract(OutputTensor&& output, uni20::tensor_element_t<OutputTensor> alpha, LhsTensor const& lhs,
               RhsTensor const& rhs, ContractionAxes<LhsRank, RhsRank, ContractedRank> axes,
               uni20::tensor_element_t<OutputTensor> beta, std::optional<Precision> requested = {})
@@ -217,8 +250,11 @@ template <class BackendSelector, class OutputTensor, class LhsTensor, class RhsT
   requires detail::CompatibleContractionTensors<OutputTensor, LhsTensor, RhsTensor> &&
            (ContractedRank <= uni20::tensor_mdspec_t<LhsTensor>::rank()) &&
            (ContractedRank <= uni20::tensor_mdspec_t<RhsTensor>::rank()) &&
-           (uni20::tensor_mdspec_t<OutputTensor>::rank() ==
-            uni20::tensor_mdspec_t<LhsTensor>::rank() + uni20::tensor_mdspec_t<RhsTensor>::rank() - 2 * ContractedRank)
+           (uni20::tensor_mdspec_t<OutputTensor>::rank() == uni20::tensor_mdspec_t<LhsTensor>::rank() +
+                                                                uni20::tensor_mdspec_t<RhsTensor>::rank() -
+                                                                2 * ContractedRank) &&
+           (detail::supports_diagonal_contraction<OutputTensor, LhsTensor, RhsTensor, ContractedRank,
+                                                  BackendSelector>())
 void contract(BackendSelector&& selector, OutputTensor&& output, uni20::tensor_element_t<OutputTensor> alpha,
               LhsTensor const& lhs, RhsTensor const& rhs,
               std::array<std::pair<std::size_t, std::size_t>, ContractedRank> requested_axes,
@@ -236,8 +272,10 @@ template <class OutputTensor, class LhsTensor, class RhsTensor, std::size_t Cont
   requires detail::CompatibleContractionTensors<OutputTensor, LhsTensor, RhsTensor> &&
            (ContractedRank <= uni20::tensor_mdspec_t<LhsTensor>::rank()) &&
            (ContractedRank <= uni20::tensor_mdspec_t<RhsTensor>::rank()) &&
-           (uni20::tensor_mdspec_t<OutputTensor>::rank() ==
-            uni20::tensor_mdspec_t<LhsTensor>::rank() + uni20::tensor_mdspec_t<RhsTensor>::rank() - 2 * ContractedRank)
+           (uni20::tensor_mdspec_t<OutputTensor>::rank() == uni20::tensor_mdspec_t<LhsTensor>::rank() +
+                                                                uni20::tensor_mdspec_t<RhsTensor>::rank() -
+                                                                2 * ContractedRank) &&
+           (detail::supports_diagonal_contraction<OutputTensor, LhsTensor, RhsTensor, ContractedRank>())
 void contract(OutputTensor&& output, uni20::tensor_element_t<OutputTensor> alpha, LhsTensor const& lhs,
               RhsTensor const& rhs, std::array<std::pair<std::size_t, std::size_t>, ContractedRank> requested_axes,
               uni20::tensor_element_t<OutputTensor> beta, std::optional<Precision> requested = {})

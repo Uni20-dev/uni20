@@ -3,6 +3,7 @@
 #include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
+#include <uni20/symmetry/block_tensor_pairs.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
 #include <uni20/symmetry/block_tensor_transfer.hpp>
@@ -11,6 +12,16 @@
 namespace
 {
 using namespace uni20;
+
+template <class T>
+concept HasTensorProduct = requires(T const& s) { tensor_product(s, s); };
+template <class T>
+concept HasTwoPairs = requires(T const& s) { contract_pairs<AxisPair{0, 2}, AxisPair{2, 0}>(s, s); };
+template <class Leaf>
+using RankThree =
+    BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<Leaf>>;
+static_assert(HasTensorProduct<RankThree<HostStorage>> && HasTwoPairs<RankThree<HostStorage>>);
+static_assert(!HasTensorProduct<RankThree<CudaStorage>> && !HasTwoPairs<RankThree<CudaStorage>>);
 
 void expect_equal(auto const& device, auto const& reference)
 {
@@ -108,6 +119,9 @@ TYPED_TEST(CudaDiagonalMap, LinearOperationsViewsAndProductsMatchHost)
     expect_equal(expand(bend(s)), bend(host));
     expect_equal(expand(permute<1, 0>(bend(s))), permute<1, 0>(bend(host)));
     expect_equal(contract(dagger, expand(s)), contract(adjoint(host), expand(host)));
+    expect_equal(tensor_product(s, dagger), tensor_product(host, adjoint(host)));
+    expect_equal(contract_pairs<AxisPair{0, 1}, AxisPair{1, 0}>(s, dagger),
+                 contract_pairs<AxisPair{0, 1}, AxisPair{1, 0}>(host, adjoint(host)));
     expect_equal(contract(dagger, s), contract(adjoint(host), host));
     expect_equal(contract(s, dagger), contract(host, adjoint(host)));
     if (domain == rows)

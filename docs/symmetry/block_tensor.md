@@ -471,6 +471,28 @@ The planar operations that compute a new tensor follow the same rule.
   runtime scalars to it before they are summed. Compressed diagonal blocks are
   not accepted.
 
+CUDA contractions accept packed diagonal **matrices**, including rectangular
+ones, on either side of an affine block or another diagonal matrix. The
+number of paired dense axes determines how the kernel reads the components.
+
+| Paired dense axes | Operation on a diagonal matrix |
+|---|---|
+| 0 | A tensor product contributes only where the matrix's two output indices agree. Two diagonal matrices impose this condition independently. |
+| 1 | A component scales a row or column of the other operand. |
+| 2 | The sum visits only the stored components and the matching diagonal entries of the other operand. |
+
+These cases include `tensor_product(s, u)` and
+`contract_pairs<AxisPair{0, 1}, AxisPair{1, 0}>(s, s)` for the CUDA SVD
+factors. The latter sums the squared singular values across sectors. It
+pairs two operands, so the single-tensor trace restriction does not apply.
+
+The CUDA [contraction kernel](../linalg/tensor_contraction.md) accepts
+matching single or double precision real or complex values, and a real
+diagonal with a complex operand of the same precision. Other scalar
+combinations and compressed blocks with dense rank other than two are
+excluded by the contraction constraints. For other ranks, explicitly
+`copy` the diagonal into full blocks on the same device before contracting.
+
 For the bosonic Abelian symmetries every coefficient of these operations is
 one. The boundaries, the index sums and the pictures are in
 [conventions.md](conventions.md) and in the mathematical reference

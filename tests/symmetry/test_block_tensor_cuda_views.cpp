@@ -120,6 +120,57 @@ TEST_F(BlockTensorCudaViews, PackedDiagonalScalesRectangularBlocksAndAccumulates
   }
 }
 
+TEST_F(BlockTensorCudaViews, RectangularDiagonalOuterProductsAndReductionsMatchHost)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  auto zero = QNum::identity(sym);
+  BlockSpace rows(sym, {{zero, 3}}, "rows");
+  BlockSpace cols(sym, {{zero, 2}}, "cols");
+  BlockKey<2> key{};
+  using Real = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  using ComplexMap = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  Real d(sym, Codomain{rows}, Domain{cols}, {key});
+  ComplexMap e(sym, Codomain{cols}, Domain{rows}, {key});
+  d.diagonal_values(key)[0] = 2;
+  d.diagonal_values(key)[1] = -3;
+  e.diagonal_values(key)[0] = {1, 2};
+  e.diagonal_values(key)[1] = {4, -3};
+  Tensor<cdouble, 3> m(2, 4, 3);
+  test::for_each_block_index(m,
+                             [&](auto i, auto j, auto k) { m[i, j, k] = cdouble(1 + i + 2 * j + 7 * k, 3 * i - j); });
+  auto a = to_device(d, resources);
+  auto b = to_device(e, resources);
+  auto c = to_device(m, resources);
+
+  auto check = [&](auto out, auto const& left, auto const& right, auto const& gpu_left, auto const& gpu_right,
+                   auto axes) {
+    using Coefficients = std::pair<cdouble, cdouble>;
+    for (auto const& [alpha, beta] :
+         {Coefficients{{2, -1}, {}}, Coefficients{{2, -1}, {-1, 2}}, Coefficients{{}, {-1, 2}}})
+    {
+      fill(out, cdouble{7, -4});
+      auto device = to_device(out, resources);
+      linalg::contract(out, alpha, left, right, axes, beta);
+      linalg::contract(device, alpha, gpu_left, gpu_right, axes, beta);
+      auto result = to_host(device);
+      test::for_each_block_index(out, [&](auto... i) { EXPECT_EQ((result[i...]), (out[i...])); });
+    }
+  };
+  using Pair = std::pair<std::size_t, std::size_t>;
+  constexpr std::array<Pair, 0> outer{};
+  constexpr std::array<Pair, 2> crossed{{{0, 1}, {1, 0}}};
+  check(Tensor<cdouble, 4>(3, 2, 2, 3), d.block(key), e.block(key), a.block(key), b.block(key), outer);
+  check(Tensor<cdouble, 4>(2, 3, 3, 2), e.block(key), d.block(key), b.block(key), a.block(key), outer);
+  check(Tensor<cdouble, 0>(extents<index_type>{}), d.block(key), e.block(key), a.block(key), b.block(key), crossed);
+  check(Tensor<cdouble, 0>(extents<index_type>{}), e.block(key), d.block(key), b.block(key), a.block(key), crossed);
+  check(Tensor<cdouble, 5>(3, 2, 2, 4, 3), d.block(key), m, a.block(key), c, outer);
+  check(Tensor<cdouble, 5>(2, 4, 3, 3, 2), m, d.block(key), c, a.block(key), outer);
+  // Pair the first and last axes of m. The middle axis remains free.
+  check(Tensor<cdouble, 1>(4), d.block(key), m, a.block(key), c, std::array<Pair, 2>{{{0, 2}, {1, 0}}});
+  check(Tensor<cdouble, 1>(4), m, d.block(key), c, a.block(key), std::array<Pair, 2>{{{2, 0}, {0, 1}}});
+}
+
 TEST_F(BlockTensorCudaViews, PackedTransferPreservesOccurrencesAndBitsAcrossPadding)
 {
   uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
