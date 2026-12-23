@@ -27,7 +27,9 @@ namespace uni20
 /// \tparam Key Copy-constructible key with equality comparison.
 /// \tparam Hash Explicit hash function with well-mixed low bits for power-of-two indexing.
 template <class Key, class Value, class Hash> class InsertOnlyTable {
-    static constexpr bool inline_value = sizeof(Value) <= sizeof(std::uint64_t) &&
+    // Keep common scalar values up to and including complex<float128> in the slot.
+    static constexpr std::size_t max_inline_value_bytes = 32;
+    static constexpr bool inline_value = sizeof(Value) <= max_inline_value_bytes &&
                                          std::is_trivially_copyable_v<Value> && std::is_copy_constructible_v<Value>;
     using Stored = std::conditional_t<inline_value, Value, Value const*>;
 

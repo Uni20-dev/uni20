@@ -72,8 +72,8 @@ so readers can finish without registration. A reader with an older array may
 miss a concurrent insertion. The writer's second lookup uses the current array.
 
 A trivially copyable value with a copy constructor fits directly in a slot
-when its size is at most 64 bits.
-Larger or nontrivial values live in stable, individually allocated nodes.
+when its size is at most 32 bytes. This leaves room for both components of a
+`complex<float128>` value. Other values live in stable, individually allocated nodes.
 Growth copies only their pointers. The retired arrays together contain fewer
 slots than the current array. All entries and arrays remain allocated until
 destruction, so choose a different container for workloads that require eviction.
