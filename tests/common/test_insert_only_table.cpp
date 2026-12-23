@@ -5,6 +5,7 @@
 
 #include <array>
 #include <bitset>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -140,7 +141,49 @@ TEST(InsertOnlyTable, FailedGrowthLeavesThePublishedTableIntact)
   EXPECT_EQ(put(8), 8);
 }
 
-TEST(InsertOnlyTable, LargeAndMoveOnlyValuesStayAtTheirOriginalAddresses)
+template <std::size_t Size, std::size_t Alignment> void check_value_storage(bool expect_inline)
+{
+  SCOPED_TRACE(Size);
+  struct alignas(Alignment) Value
+  {
+      std::array<unsigned char, Size> bytes;
+      bool operator==(Value const&) const = default;
+  };
+  static_assert(sizeof(Value) == Size);
+  auto make = [](Word seed) {
+    Value value;
+    for (std::size_t i = 0; i < Size; ++i)
+      value.bytes[i] = static_cast<unsigned char>(seed + i);
+    return value;
+  };
+
+  uni20::InsertOnlyTable<Pair, Value, uni20::OrderedCodeHash> table;
+  auto const& first = table.get_or_compute({}, [&] { return make(0); });
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(&first) % alignof(Value), 0u);
+  for (Word i = 1; i < 256; ++i)
+    table.get_or_compute({i, i}, [&] { return make(i); });
+
+  // Growth copies inline values into new slots. The original reference still
+  // reads the retained copy, while larger values keep their original address.
+  EXPECT_EQ(first, make(0));
+  EXPECT_EQ(table.find({}) != &first, expect_inline);
+  for (Word i = 0; i < 256; ++i)
+  {
+    auto const* value = table.find({i, i});
+    ASSERT_NE(value, nullptr);
+    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(value) % alignof(Value), 0u);
+    EXPECT_EQ(*value, make(i));
+  }
+}
+
+TEST(InsertOnlyTable, InlineSizeBoundaryPreservesAlignmentAndBorrowedValuesAcrossGrowth)
+{
+  check_value_storage<16, 16>(true);
+  check_value_storage<32, 32>(true);
+  check_value_storage<33, 1>(false);
+}
+
+TEST(InsertOnlyTable, NontrivialAndMoveOnlyValuesStayAtTheirOriginalAddresses)
 {
   uni20::InsertOnlyTable<Pair, std::vector<Word>, uni20::OrderedCodeHash> vectors;
   uni20::InsertOnlyTable<Pair, std::unique_ptr<Word>, uni20::OrderedCodeHash> pointers;

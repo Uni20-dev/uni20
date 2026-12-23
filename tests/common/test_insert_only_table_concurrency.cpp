@@ -36,7 +36,8 @@ auto same_key() -> bool
   return stored && (*stored == 41 || *stored == 42) && results[0] == *stored && results[1] == *stored;
 }
 
-struct Record
+// Keep the record larger than the inline limit to test stable node addresses during growth.
+struct alignas(64) Record
 {
     Word key, square, complement;
     bool operator==(Record const&) const = default;
