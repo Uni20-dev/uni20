@@ -279,12 +279,13 @@ void expect_right_singular_equations(Matrix const& matrix, SingularValues const&
     }
   }
 }
-// Full rank, with no separable structure.
+// Full rank and well conditioned at the shapes used in this file (7 x 5, 5 x 7 and 4 x 3), real and complex: the
+// smallest singular value exceeds 0.15 times the largest.
 template <class Scalar> uni20::DenseMatrix<Scalar> make_full_rank_matrix(uni20::index_type rows, uni20::index_type cols)
 {
   using Real = uni20::make_real_t<Scalar>;
   auto const entry = [](uni20::index_type n) {
-    return static_cast<Real>(static_cast<double>((n * 7919 + 13) % 104729) / 104729.0 - 0.5);
+    return static_cast<Real>(static_cast<double>((n * n * 7919 + 13) % 104729) / 104729.0 - 0.5);
   };
   uni20::DenseMatrix<Scalar> matrix(rows, cols);
   for (uni20::index_type row = 0; row < rows; ++row)
@@ -384,6 +385,8 @@ template <class Scalar> void check_one_sided_divide_and_conquer(uni20::index_typ
     auto [right_values0, right0] = uni20::linalg::svd_right(matrix, extent);
     auto [right_values1, right1] = uni20::linalg::svd_right(matrix, extent, dc);
 
+    ASSERT_GT(left_values0[left_values0.extent(0) - 1], 0.05 * left_values0[0])
+        << "the driver comparison needs a well-conditioned matrix";
     expect_same_values(left_values0, left_values1, tolerance.values);
     expect_same_values(right_values0, right_values1, tolerance.values);
     if (extent == SvdVectorExtent::Reduced)
@@ -436,6 +439,8 @@ void check_consuming_one_sided_divide_and_conquer(uni20::index_type rows, uni20:
     auto [left1, left_values1] = uni20::linalg::svd_left(std::move(left_input), extent, dc);
     auto [right_values1, right1] = uni20::linalg::svd_right(std::move(right_input), extent, dc);
 
+    ASSERT_GT(left_values0[left_values0.extent(0) - 1], 0.05 * left_values0[0])
+        << "the driver comparison needs a well-conditioned matrix";
     expect_same_values(left_values0, left_values1, tolerance.values);
     expect_same_values(right_values0, right_values1, tolerance.values);
     expect_matching_factor(left0, left1, tolerance.values);
