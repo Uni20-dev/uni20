@@ -261,7 +261,7 @@ jobs:
             -DUNI20_ENABLE_FLOAT80=ON \
             -DUNI20_ENABLE_MPREAL=ON \
             -DUNI20_BACKEND_MPLAPACK=${{ matrix.mplapack }} \
-            -DUNI20_HOTRG_COMPILE_JOBS=1 \
+            -DUNI20_MODEL_COMPILE_JOBS=1 \
             -DUNI20_BUILD_CLI=ON \
             -DUNI20_USE_SYSTEM_MPLAPACK=OFF \
             -DUNI20_USE_SYSTEM_TBB=OFF \

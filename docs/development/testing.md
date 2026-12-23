@@ -701,12 +701,13 @@ are not covered; the defect has not been seen there. The version condition makes
 the remedy lapse on its own, and the module can be removed when Uni20 no longer
 supports a GCC older than 14.3.
 
-The HOTRG examples and tests need the most memory by far. With the collector off,
-`xy_hotrg_example.cpp` takes about 12 GiB in a Debug build with binary128 kernels
-(9 GiB with it on), and two such compiles exceed the 16 GB of a GitHub runner. On
-a host with little memory, configure with `-DUNI20_HOTRG_COMPILE_JOBS=1`. Ninja
-then compiles these sources one at a time and builds everything else in parallel
-as before. The GitHub job for wide scalars does this. The default is no limit.
+The programs in `examples/models` and `tests/models` need the most memory by far.
+With the collector off, `xy_hotrg_example.cpp` takes about 12 GiB in a Debug build
+with binary128 kernels (9 GiB with it on), and others take 6 to 9 GiB. Two of them
+exceed the 16 GB of a GitHub runner. On a host with little memory, configure with
+`-DUNI20_MODEL_COMPILE_JOBS=1`. Ninja then compiles these sources one at a time and
+builds everything else in parallel as before. The GitHub job for wide scalars does
+this. The default is no limit.
 
 Code outside Uni20's build is not covered. A program that includes Uni20 headers
 and shows one of these errors with an affected GCC needs the same parameter.
