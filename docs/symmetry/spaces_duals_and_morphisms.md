@@ -5,8 +5,9 @@ The index and composition examples use the implemented [codomain-first conventio
 **Status:** canonical design for symmetry-aware tensor spaces and
 `BlockTensor`. `BlockSpace`, `IrregularSpace`, `LocalSpace`, `QNumSpace`,
 `DenseSpace`, `Space`, `SymmetrySpace`, `Dual<S>`, `Domain`, and `Codomain`
-are implemented. Bosonic Abelian tensors support [counted bends and
-transpose](conventions.md#drawing-cyclic-order-and-bends) as borrowed views.
+are implemented. Tensors with [unique fusion](categories.md#capabilities)
+support [counted bends and transpose](conventions.md#drawing-cyclic-order-and-bends)
+as borrowed views for any braiding style.
 
 This note defines how Uni20 represents the mathematical boundary of a
 symmetry-aware tensor. It refines the categorical model in
