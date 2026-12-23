@@ -1,9 +1,9 @@
 // Shared options and output destinations for the clock and Potts HOTRG executable.
 //
-// The counts reader and writer, the cut schedule and the tables in clock_potts_hotrg_example.cpp
-// are copies of their XY counterparts, which live in an anonymous namespace of
-// xy_hotrg_example.cpp.  The two counts readers differ: this one refuses duplicate labels and
-// labels outside 0 .. q-1.
+// The counts reader and writer, cluster_mode, the cut schedule and the tables in
+// clock_potts_hotrg_example.cpp are copies of their XY counterparts, which live in an anonymous
+// namespace of xy_hotrg_example.cpp.  The two counts readers differ: this one refuses duplicate
+// labels and labels outside 0 .. q-1.
 #pragma once
 
 #include <uni20/common/output_session.hpp>

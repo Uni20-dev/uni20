@@ -15,6 +15,7 @@
 #include <uni20/core/runtime_precision.hpp>
 
 #include <cstddef>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,10 +33,10 @@ inline constexpr char const* charge_name = "N";
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
 [[nodiscard]] u1_hotrg::scaled_vertex<R, Storage> block_vertex(R const& beta, int M)
 {
-  u1_hotrg::detail::require(M >= 0, "xy_model::block_vertex: the Fourier window must be non-negative");
+  if (M < 0) throw std::invalid_argument("xy_model::block_vertex: the Fourier window must be non-negative");
   R const log_prefactor = R(2) * beta;
-  u1_hotrg::detail::require(beta >= R(0) && uni20::isfinite(log_prefactor),
-                            "xy_model::block_vertex: beta must be non-negative with a finite vertex log prefactor");
+  if (!(beta >= R(0) && uni20::isfinite(log_prefactor)))
+    throw std::invalid_argument("xy_model::block_vertex: beta must be non-negative with a finite vertex log prefactor");
   uni20::symmetry::Symmetry const symmetry{std::string(charge_name) + ":U(1)"};
   std::vector<uni20::BlockSector> sectors;
   for (int n = -M; n <= M; ++n)

@@ -12,6 +12,7 @@
 #include <uni20/core/runtime_precision.hpp>
 
 #include <cstddef>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,10 +27,12 @@ namespace detail
 {
 template <uni20::Real R> void require_weights(int q, std::vector<R> const& lambda, R const& log_prefactor)
 {
-  u1_hotrg::detail::require(q >= 2, "zn_vertex: q must be at least 2");
-  u1_hotrg::detail::require(lambda.size() == static_cast<std::size_t>(q), "zn_vertex: one bond weight per state");
-  u1_hotrg::detail::require(uni20::isfinite(log_prefactor),
-                            "zn_vertex: the log prefactor is not representable at this scalar's exponent range");
+  if (q < 2) throw std::invalid_argument("zn_vertex: q must be at least 2");
+  if (lambda.size() != static_cast<std::size_t>(q)) throw std::invalid_argument("zn_vertex: one bond weight per state");
+  if (!uni20::isfinite(log_prefactor))
+    throw std::invalid_argument("zn_vertex: the log prefactor is not representable at this scalar's exponent range");
+  for (R const& value : lambda)
+    if (!(value >= 0)) throw std::invalid_argument("zn_vertex: a bond weight is negative or not a number");
 }
 } // namespace detail
 
@@ -37,8 +40,8 @@ template <uni20::Real R> void require_weights(int q, std::vector<R> const& lambd
 /// \details T : (l, d) <- (u, r) with q_u + q_r = q_l + q_d mod q has the element
 ///          sqrt(lambda_u lambda_r lambda_l lambda_d) in one 1 x 1 block per conserving key.  The
 ///          working precision is that of log_prefactor.
-/// \throws std::invalid_argument If q < 2, lambda does not have q entries, or log_prefactor is not
-///         finite.
+/// \throws std::invalid_argument If q < 2, lambda does not have q entries, a weight is negative or
+///         not a number, or log_prefactor is not finite.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
 [[nodiscard]] u1_hotrg::scaled_vertex<R, Storage> block_from_weights(int q, std::vector<R> const& lambda,
                                                                      R const& log_prefactor)
@@ -81,15 +84,13 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
 ///          lambda_m = lambda_{q-m}.  The unitary Fourier transform of T, on u and l and its
 ///          conjugate on r and d, is the dense charge-basis vertex.  The working precision is that
 ///          of log_prefactor.
-/// \throws std::invalid_argument If q < 2, lambda does not have q entries, a weight is negative, or
-///         log_prefactor is not finite.
+/// \throws std::invalid_argument If q < 2, lambda does not have q entries, a weight is negative or
+///         not a number, or log_prefactor is not finite.
 template <uni20::Real R>
 [[nodiscard]] dense_hotrg::scaled_tensor<R> spin_from_weights(int q, std::vector<R> const& lambda,
                                                               R const& log_prefactor)
 {
   detail::require_weights(q, lambda, log_prefactor);
-  for (R const& value : lambda)
-    u1_hotrg::detail::require(value >= 0, "zn_vertex: a bond weight is negative");
   auto const p = uni20::precision_of(log_prefactor);
   R const one = uni20::scalar_at_precision<R>(1, p);
   R const zero = uni20::scalar_at_precision<R>(0, p);

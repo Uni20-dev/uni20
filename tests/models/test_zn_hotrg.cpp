@@ -6,7 +6,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
@@ -200,6 +199,24 @@ TYPED_TEST(ZnHotrgCuts, ExplicitCountsAreNotCutByTheDistanceBound)
   EXPECT_EQ(hotrg::detail::counts_for(u1, xy, bounded), (std::map<int, idx>{{0, 1}}));
   bounded.sector_counts = {{0, 1}, {2, 1}};
   EXPECT_EQ(hotrg::detail::counts_for(u1, xy, bounded), (std::map<int, idx>{{0, 1}, {2, 1}}));
+}
+
+TYPED_TEST(ZnHotrgCuts, DistanceBoundCutsByTheShorterWayRoundTheCycle)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  // In Z(5) the labels 1 and 4 are at distance 1 from the identity, and 2 and 3 at distance 2.
+  auto const g = charge_group::of(Symmetry{"Q:Z(5)"});
+  std::map<int, std::vector<R>> const spectrum{{0, {C::real(1)}},
+                                               {1, {C::real(5) / 10}},
+                                               {2, {C::real(9) / 10}},
+                                               {3, {C::real(9) / 10}},
+                                               {4, {C::real(5) / 10}}};
+  for (auto const kind : {hotrg::cut_kind::global, hotrg::cut_kind::conjugate_pairs})
+  {
+    hotrg::cut_rule const rule{.kind = kind, .total = 5, .max_charge = 1};
+    EXPECT_EQ(hotrg::detail::counts_for(g, spectrum, rule), (std::map<int, idx>{{0, 1}, {1, 1}, {4, 1}}));
+  }
 }
 
 TYPED_TEST(ZnHotrgCuts, ZFourAsymmetryComesFromTheConjugatePair)
@@ -440,8 +457,8 @@ TYPED_TEST(ZnHotrg, GramMatchesItsDefinition)
     auto const [worst, largest] =
         dense_distance(hotrg::reference::to_dense_reference(hotrg::gram_y(t)),
                        hotrg::reference::gram_reference(hotrg::reference::to_dense_reference(t)));
-    // Measured: 3.6 eps of the largest (float64, Potts 4), 1.8 eps (float32, clock 3).  The plan's
-    // 16 eps is less than 8 times that, so the bound is widened to 32 eps.
+    // Measured: 3.6 eps of the largest (float64, Potts 4), 1.8 eps (float32, clock 3).  The bound is
+    // the power of two at or above 8 times the larger.
     EXPECT_TRUE(worst <= 32 * C::epsilon() * largest) << format_scalar(worst) << " of " << format_scalar(largest);
   }
 }
@@ -460,14 +477,14 @@ TYPED_TEST(ZnHotrg, UntruncatedStepAndRoundKeepTheTorus)
     auto const d = hotrg::reference::to_dense_reference(t);
     R const column = hotrg::reference::column_torus_reference(d);
     R const step = hotrg::torus_trace(hotrg::step_y(t, untruncated()).tensor);
-    // Measured: 15.5 eps (float32, Potts 4), 10.6 eps (float64, Potts 4).  The plan's 64 eps is
-    // less than 8 times that, so the bound is widened to 128 eps.
+    // Measured: 12.7 eps (float32, Potts 4), 10.6 eps (float64, Potts 4).  The bound is the power of
+    // two at or above 8 times the larger.
     EXPECT_TRUE(abs(step - column) <= 128 * C::epsilon() * column)
         << format_scalar(step) << " against " << format_scalar(column);
 
     R const expected = log_prefactor + math::log(hotrg::reference::square_torus_reference(d)) / 4;
     auto const record = hotrg::flow(t, log_prefactor, every_move(untruncated()), 1);
-    // Measured: 6 eps (float32, Potts 4), 5 eps (float64, clock 3).
+    // Measured: 4 eps (Potts 4, float32 and float64), against 64 eps.
     expect_error_at_most(record.lnz.at(0), expected, 64 * C::epsilon());
   }
 }
@@ -486,8 +503,7 @@ TYPED_TEST(ZnHotrg, TwoByTwoTorusMatchesEnumeration)
     auto const record = hotrg::flow(t, log_prefactor, every_move(untruncated()), 1);
     R const z = math::exp(4 * record.lnz.at(0));
     R const exact = enumerated_clock_torus<C>(q, K);
-    // Measured: 12.6 eps (float64, q = 3), 6.0 eps (float32, q = 3).  The plan's 64 eps is less
-    // than 8 times that, so the bound is widened to 128 eps.
+    // Measured: 6.0 eps (float32, q = 3), 5.0 eps (float64, q = 3), against 128 eps.
     EXPECT_TRUE(abs(z - exact) <= 128 * C::epsilon() * exact)
         << format_scalar(z) << " against " << format_scalar(exact);
   }
@@ -558,8 +574,8 @@ TYPED_TEST(ZnHotrg, DenseEngineAgreesWithoutTies)
     ASSERT_GT(cut_gap(block.cut_y[r]), no_tie) << "round " << r << ", y";
     ASSERT_GT(cut_gap(block.cut_x[r]), no_tie) << "round " << r << ", x";
   }
-  // The engines normalize differently; log Z does not depend on that.  Measured: 2.1 eps (float64),
-  // 0.9 eps (float32); the plan's 1e3 eps is taken as 512 eps, the power of two at or below it.
+  // The engines normalize differently; log Z does not depend on that.  Measured: 1.9 eps (float64),
+  // 0.9 eps (float32), against 512 eps.
   for (idx r = 0; r < block.lnz.size(); ++r)
     EXPECT_TRUE(relatively_near(block.lnz[r], reference.lnz[r], 512 * C::epsilon()))
         << "round " << r << ": " << format_scalar(block.lnz[r]) << " against " << format_scalar(reference.lnz[r]);
@@ -700,12 +716,12 @@ template <class C> typename C::real_type ring_stop()
 }
 
 // The bound of a ring level read by Arnoldi, relative to the largest modulus of its sector.  As in
-// upstream's test_u1_hotrg.cpp, the solver's residual is asserted and the levels are compared at a
-// bound above its stop.  A simple level read at a residual r lies within its condition number times
+// test_u1_hotrg.cpp, the solver's residual is asserted and the levels are compared at a bound above
+// its stop.  A simple level read at a residual r lies within its condition number times
 // r of the exact level, so the bound is 8 times the stop, rounded up to a power of two times
 // epsilon: 2^9 eps = 6.1e-5 (float32), 2^16 eps = 1.5e-11 (float64), 2^31 eps = 4.1e-25 (float128).
-// Upstream's epsilon^(1/2) would be 3.5e-4 in float32, the gap that the C-breaking test below must
-// resolve.  Stopped at 1e-6 (float64) or 1e-3 (float32) in place of the stop, every level read on the
+// The epsilon^(1/2) of that file would be 3.5e-4 in float32, the gap that the C-breaking test below
+// must resolve.  Stopped at 1e-6 (float64) or 1e-3 (float32) in place of the stop, every level read on the
 // tensors of the two tests below came within 7.8e-4 (float64) and 1.4e-3 (float32) times that
 // tolerance of the dense level: these rings are well conditioned, and the factor 8 is a margin, not
 // a measured need.  float128 is not measured.
@@ -881,6 +897,12 @@ TYPED_TEST(ZnHotrg, TwistFollowsTheGroup)
   EXPECT_THROW((void)hotrg::ring_levels(odd, true), std::invalid_argument);
   EXPECT_THROW((void)hotrg::block_ring_levels(odd, 2, 0, true), std::invalid_argument);
   EXPECT_THROW((void)hotrg::twisted(odd), std::invalid_argument);
+  auto const vertical = odd.codomain().template space<1>();
+  auto const state = hotrg::detail::make_state<hotrg::ring_state2<R>>(odd, Domain{vertical, vertical}, 0);
+  auto translated = hotrg::detail::make_state<hotrg::ring_state2<R>>(odd, Domain{vertical, vertical}, 0);
+  EXPECT_THROW(hotrg::ring_translate(translated, state, true), std::invalid_argument);
+  EXPECT_THROW((void)hotrg::reference::twisted_trace_reference(odd), std::invalid_argument);
+  EXPECT_THROW((void)hotrg::reference::ring_levels_reference(odd, 2, 0, true), std::invalid_argument);
 
   auto const even = coarse_clock<C>(4);
   R const trace = hotrg::torus_trace(even);

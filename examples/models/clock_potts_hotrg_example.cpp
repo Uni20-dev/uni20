@@ -30,8 +30,9 @@ template <class T> T number(std::string_view text, std::string_view what)
   return value;
 }
 
-// One line per move: "k:count k:count ...", with the residues k = 0 .. q-1. The engine reduces
-// any integer modulo q, so a label outside that range would be silently reinterpreted; refuse it.
+// One line per move: "k:count k:count ...", with the residues k = 0 .. q-1. The cut looks the
+// labels up as written and does not reduce them modulo q, so a label outside that range names no
+// sector; refuse it.
 std::vector<std::map<int, idx>> read_counts(std::string const& path, int q)
 {
   std::ifstream in(path);

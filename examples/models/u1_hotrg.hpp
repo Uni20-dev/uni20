@@ -115,7 +115,8 @@ inline constexpr std::uint64_t max_order = std::uint64_t{1} << 30;
 
 /// \brief One U(1) or Z(N) factor with integer charges.
 /// \details U(1) labels are the integer charges themselves; Z(N) labels are the residues 0, ..., N-1.
-///          This class is the only place that knows which of the two groups is in use.
+///          This class is the only place that knows which of the two groups is in use.  A label passed
+///          in is a label in this sense: an integer for U(1), a residue 0, ..., N-1 for Z(N).
 class charge_group {
   public:
     /// \brief Describe the single factor of a symmetry.
@@ -143,7 +144,8 @@ class charge_group {
       auto const parsed = std::from_chars(digits.data(), digits.data() + digits.size(), order);
       detail::require(parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size(),
                       "charge_group: unreadable Z(N) order");
-      detail::require(order >= 1 && order <= detail::max_order, "charge_group: the Z(N) order is above 2^30");
+      detail::require(order >= 1 && order <= detail::max_order,
+                      "charge_group: the order of Z(N) must be between 1 and 2^30");
       group.kind_ = group_kind::zn;
       group.order_ = order;
       return group;
@@ -414,7 +416,9 @@ enum class cut_kind
 
 /// \brief How many states to keep, and in which charge sectors.
 /// \details `sector_counts`, when not empty, is the whole rule: the leading D_q states of each
-///          listed sector and nothing else, whatever `max_charge` says.  Otherwise `kind` chooses
+///          listed sector and nothing else, whatever `max_charge` says.  A key is a residue 0, ..., N-1
+///          for Z(N) (the integer charge for U(1)); it is looked up as written and is not reduced
+///          modulo N.  Otherwise `kind` chooses
 ///          among the sectors whose charge distance, abs(q) for U(1) and min(k, N - k) for Z(N), is
 ///          at most `max_charge`, targeting `total` states. The global rule resolves ties with `clusters`.
 ///

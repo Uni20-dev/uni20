@@ -252,7 +252,8 @@ if(UNI20_BUILD_CLI)
   add_test(NAME ClockPottsHotrgLowTemperature
            COMMAND clock_potts_hotrg_example --temperature=0.0001 --rule=global --bond=1 --rounds=2)
   add_test(NAME ClockPottsHotrgGlobalRule
-           COMMAND clock_potts_hotrg_example --rule=global --max-distance=1 --bond=9 --rounds=2)
+           COMMAND clock_potts_hotrg_example --model=clock --q=5 --rule=global --max-distance=1 --bond=9
+                   --rounds=2)
   add_test(NAME ClockPottsHotrgGlobalSplit
            COMMAND clock_potts_hotrg_example --rule=global --clusters=split --bond=9 --rounds=2)
   add_test(NAME ClockPottsHotrgRejectTemperature COMMAND clock_potts_hotrg_example --temperature=0)

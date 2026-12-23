@@ -28,11 +28,13 @@ checks, never on the symmetric path.
 
 ## Models and bases
 
-Each model has a module that gives its initial tensor; the engines know no
+Each model has a module that gives its initial tensor; the block engine knows no
 model. A module includes the engine headers whose tensor types it returns, an
 engine includes no module, and a caller (an example, a test) includes the
 modules it needs. `dense_hotrg.hpp` still holds the clock and Potts bond
 weights, critical couplings and charge-basis vertex, which the modules call.
+`zn_vertex.hpp` knows no model either: it turns any `q` bond weights into the
+block and the spin form, and the model modules supply the weights.
 
 | Model | Spin basis, dense | Charge basis, dense | Charge basis, block tensor |
 | --- | --- | --- | --- |
@@ -132,6 +134,7 @@ Two facts are tested and not assumed:
   counts reappear on both horizontal faces after a step along y and on both
   vertical faces after a step along x, and ring sector `k` equals dense sector
   `k`.
+
 ## The cut
 
 A cut diagonalizes the Gram of a fused pair of legs per charge sector, and a
@@ -197,10 +200,10 @@ Ritz residual is at most `epsilon^(3/4)` of its level and reports the largest
 residual and whether every level converged. Where the tests and checks compare
 these levels with dense sectors, they assert both and compare at 8 times that
 stop, rounded up to a power of two times epsilon (`2^16 epsilon` in fp64). The
-engine's default basis of 8 vectors suits the two leading levels of a sector. The example reads
-`--levels` levels with the solver's default basis, `max(20, 6 L + 8)`, since a
-basis of 8 can stop on closely spaced third and fourth levels before they
-converge.
+engine's default basis of 8 vectors suits the two leading levels of a sector.
+The example reads `--levels` levels with the solver's default basis,
+`max(20, 6 L + 8)`, since a basis of 8 can stop on closely spaced third and
+fourth levels before they converge.
 
 With the twist the closing bond carries the real sign `(-1)^k`, the rotation by
 pi. It exists for U(1) and for even N; a twist at odd N is refused with
@@ -233,9 +236,9 @@ the typed suites run each test once per precision.
 | File | Suite | Tests | Covers |
 | --- | --- | --- | --- |
 | `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group and what it refuses |
-| `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 6 | the cut rules on given spectra |
+| `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 7 | the cut rules on given spectra |
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
-| `test_model_vertices.cpp` | `ModelVertices` | 10 | the clock and Potts modules: their three forms, critical couplings and refusals |
+| `test_model_vertices.cpp` | `ModelVertices` | 11 | the clock and Potts modules: their three forms, critical couplings and refusals |
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 11 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |

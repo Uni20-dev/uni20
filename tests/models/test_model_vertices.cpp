@@ -115,6 +115,19 @@ TYPED_TEST(ModelVertices, StoresEveryConservingKey)
   EXPECT_EQ(clock_model::block_vertex<R>(4, K).tensor.stored_block_count(), 64u);
 }
 
+TYPED_TEST(ModelVertices, BlockVertexTakesAStorageType)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(1) / 2;
+  auto const serial = clock_model::block_vertex<R>(3, K);
+  auto const parallel = clock_model::block_vertex<R, ParallelPackedSparseBlockStorage<>>(3, K);
+  ASSERT_EQ(parallel.tensor.stored_block_count(), serial.tensor.stored_block_count());
+  for (auto const& key : serial.tensor.stored_keys())
+    expect_equal(parallel.tensor.block(key)[0, 0, 0, 0], serial.tensor.block(key)[0, 0, 0, 0]);
+  expect_equal(parallel.log_prefactor, serial.log_prefactor);
+}
+
 TYPED_TEST(ModelVertices, ThreeStateClockIsPotts)
 {
   using C = TypeParam;
@@ -291,16 +304,20 @@ TYPED_TEST(ModelVertices, BuildersRefuseBadInput)
   using C = TypeParam;
   using R = typename C::real_type;
   R const one = C::real(1), zero = C::real(0);
-  R const infinite = std::numeric_limits<R>::infinity();
-  std::vector<R> const single{one}, pair{one, one}, three{one, one, one}, negative{one, -one};
+  R const infinite = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), C::precision());
+  R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
+  std::vector<R> const single{one}, pair{one, one}, three{one, one, one}, negative{one, -one}, undefined{one, nan};
 
   EXPECT_THROW(static_cast<void>(zn_vertex::block_from_weights<R>(1, single, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::block_from_weights<R>(2, three, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::block_from_weights<R>(2, pair, infinite)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(zn_vertex::block_from_weights<R>(2, negative, zero)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(zn_vertex::block_from_weights<R>(2, undefined, zero)), std::invalid_argument);
 
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(1, single, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, three, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, pair, infinite)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, negative, zero)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, undefined, zero)), std::invalid_argument);
 }
 } // namespace

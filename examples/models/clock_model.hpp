@@ -1,12 +1,17 @@
 // clock_model.hpp -- the q-state clock model as a vertex tensor.
 //
 // The bond energy between neighbouring states s, s' = 0 .. q-1 is -J cos(2 pi (s - s') / q), and
-// K = J / T.  The model's initial tensor is given in three forms: the dense tensor in the spin basis
-// (spin_vertex), its Fourier transform, the dense tensor in the charge basis (charge_vertex), and the
-// charge-basis Z(q) block tensor (block_vertex).  Each comes with the logarithmic prefactor 2K.  The
-// Ising model is the clock model at q = 2.
+// K = J / T.  The model's initial tensor is given in three forms:
+//
+//   spin_vertex    dense, in the spin basis;
+//   charge_vertex  dense, in the charge basis, the Fourier transform of spin_vertex;
+//   block_vertex   the Z(q) block tensor, in the charge basis.
+//
+// Each comes with the logarithmic prefactor 2K.  The Ising model is the clock model at q = 2.
 #pragma once
 
+#include "dense_hotrg.hpp"
+#include "u1_hotrg.hpp"
 #include "zn_vertex.hpp"
 
 #include <vector>

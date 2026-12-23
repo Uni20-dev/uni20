@@ -537,7 +537,7 @@ CUDA device is available the command exits with status 77. CPU execution
 is the default. The independent `--check` and extended precision run on
 CPU only.
 
-The XY engine's `site_tensor<R, Storage>` and ring states use packed sparse
+The engine's `site_tensor<R, Storage>` and ring states use packed sparse
 blocks. The Fourier vertex starts on the host. In a CUDA build,
 `uni20::to_device(vertex.tensor, resources)` gives
 the Gram and isometry update a CUDA site. Their intermediate tensors and
@@ -845,7 +845,7 @@ element `sqrt(λ_u λ_r λ_l λ_d)` of the bond Fourier weights `λ` of
 ./build/examples/clock_potts_hotrg_example                 # Potts q = 3, T = 1, bond 16, 4 rounds
 ./build/examples/clock_potts_hotrg_example --model=clock --q=5 --temperature=1.0 --bond=32
 ./build/examples/clock_potts_hotrg_example --model=clock --q=2 --temperature=2.5 --bond=8
-./build/examples/clock_potts_hotrg_example --rule=global --max-distance=1 --bond=9
+./build/examples/clock_potts_hotrg_example --model=clock --q=5 --rule=global --max-distance=1 --bond=9
 ./build/examples/clock_potts_hotrg_example --check
 ./build/examples/clock_potts_hotrg_example --write-counts=counts.txt --record=flow.json
 ```
