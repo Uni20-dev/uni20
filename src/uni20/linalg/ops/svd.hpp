@@ -15,6 +15,7 @@
 #include <uni20/linalg/detail/decomposition_partition.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
+#include <uni20/linalg/svd_errors.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/output.hpp>
 #include <uni20/tensor/reshape.hpp>
@@ -73,6 +74,27 @@ template <uni20::MutableRankedTensorView<1> SingularValueTensor, uni20::MutableR
   return {.left = options.left, .right = options.right, .driver = options.driver};
 }
 
+/// \brief `dispatch_at_precision` for an SVD operation, naming a requested non-`Default` driver when it fails.
+/// \details Every dispatch failure of a call that requested a non-`Default` driver is raised as
+///          `SvdDriverDispatchError`, whatever the backends reported. A failure with the `Default` driver is raised
+///          unchanged.
+template <class S, class Selector, class Operation, class... Args>
+  requires requires(Selector&& selector, Operation const& op, Precision p, Args&&... args) {
+    { op.driver } -> std::convertible_to<SvdDriver>;
+    dispatch_at_precision<S>(std::forward<Selector>(selector), op, p, std::forward<Args>(args)...);
+  }
+void dispatch_svd_at_precision(Selector&& selector, Operation const& operation, Precision p, Args&&... args)
+{
+  if (operation.driver == SvdDriver::Default)
+  {
+    dispatch_at_precision<S>(std::forward<Selector>(selector), operation, p, std::forward<Args>(args)...);
+    return;
+  }
+  if (auto error = dispatch_at_precision_or_error<S>(std::forward<Selector>(selector), operation, p,
+                                                     std::forward<Args>(args)...))
+    tracer::raise(SvdDriverDispatchError(operation.driver, *error));
+}
+
 template <KernelBackendSelector BackendSelector, uni20::MutableRankedTensorView<1> SingularValueTensor,
           uni20::MutableRankedTensorView<2> LeftTensor, uni20::MutableRankedTensorView<2> RightAdjointTensor,
           uni20::MutableRankedTensorView<2> MatrixTensor>
@@ -88,9 +110,9 @@ void dispatch_svd(BackendSelector&& selector, svd_op operation, SingularValueTen
   uni20::detail::declare_output_precision(left_singular_vectors, p, uni20::OutputValues::Overwritten);
   uni20::detail::declare_output_precision(right_singular_vectors_adjoint, p, uni20::OutputValues::Overwritten);
   uni20::detail::declare_output_precision(matrix_work, p, uni20::OutputValues::Read);
-  detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(std::forward<BackendSelector>(selector),
-                                                                       operation, p, value_descriptor, left_descriptor,
-                                                                       right_descriptor, matrix_descriptor);
+  detail::dispatch_svd_at_precision<uni20::tensor_element_t<MatrixTensor>>(
+      std::forward<BackendSelector>(selector), operation, p, value_descriptor, left_descriptor, right_descriptor,
+      matrix_descriptor);
 }
 
 template <KernelBackendSelector BackendSelector, uni20::MutableRankedTensorView<1> SingularValueTensor,
@@ -661,7 +683,7 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
     auto left_span = left.mdspan();
     auto right_span = right.mdspan();
     auto matrix_span = matrix_work.mdspan();
-    detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(
+    detail::dispatch_svd_at_precision<uni20::tensor_element_t<MatrixTensor>>(
         std::forward<BackendSelector>(selector), operation, p, values_span, left_span, right_span, matrix_span);
   }
   else if (options.driver == SvdDriver::Default && options.left == SvdVectorExtent::Reduced &&
@@ -686,9 +708,9 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
       left = make_svd_factor<factor_type>(rows, left_cols);
       auto normal_operation = svd_op{.left = options.left, .right = options.right, .driver = options.driver};
       auto left_span = left.mdspan();
-      detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(std::forward<BackendSelector>(selector),
-                                                                           normal_operation, p, values_span, left_span,
-                                                                           right_span, matrix_span);
+      detail::dispatch_svd_at_precision<uni20::tensor_element_t<MatrixTensor>>(std::forward<BackendSelector>(selector),
+                                                                               normal_operation, p, values_span,
+                                                                               left_span, right_span, matrix_span);
     }
   }
   else if (options.driver == SvdDriver::Default && options.right == SvdVectorExtent::Reduced)
@@ -712,9 +734,9 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
       right = make_svd_factor<factor_type>(right_rows, cols);
       auto normal_operation = svd_op{.left = options.left, .right = options.right, .driver = options.driver};
       auto right_span = right.mdspan();
-      detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(std::forward<BackendSelector>(selector),
-                                                                           normal_operation, p, values_span, left_span,
-                                                                           right_span, matrix_span);
+      detail::dispatch_svd_at_precision<uni20::tensor_element_t<MatrixTensor>>(std::forward<BackendSelector>(selector),
+                                                                               normal_operation, p, values_span,
+                                                                               left_span, right_span, matrix_span);
     }
   }
   else
@@ -726,7 +748,7 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
     auto left_span = left.mdspan();
     auto right_span = right.mdspan();
     auto matrix_span = matrix.mdspan();
-    detail::dispatch_at_precision<uni20::tensor_element_t<MatrixTensor>>(
+    detail::dispatch_svd_at_precision<uni20::tensor_element_t<MatrixTensor>>(
         std::forward<BackendSelector>(selector), operation, p, values_span, left_span, right_span, matrix_span);
   }
 

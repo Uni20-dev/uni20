@@ -1,5 +1,8 @@
+#include <uni20/common/trace.hpp>
 #include <uni20/core/types.hpp>
+#include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/linalg/ops/svd.hpp>
+#include <uni20/linalg/svd_errors.hpp>
 #include <uni20/tensor/tensor.hpp>
 
 #include "deferred_host_tensor.hpp"
@@ -13,7 +16,9 @@
 #include <limits>
 #include <string_view>
 #include <type_traits>
+#include <typeinfo>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -59,6 +64,39 @@ uni20::linalg::KernelAttempt try_kernel(NormalOnlySvdBackend, uni20::linalg::svd
   return uni20::linalg::try_kernel(uni20::linalg::LapackBackend{}, operation, singular_values, left_singular_vectors,
                                    right_singular_vectors_adjoint, matrix_work);
 }
+
+struct DecliningSvdBackend
+{
+    static constexpr std::string_view name = "declining_svd";
+    uni20::linalg::SvdDriver* observed = nullptr;
+};
+
+template <class Operation>
+  requires std::same_as<std::remove_cvref_t<Operation>, uni20::linalg::svd_op>
+consteval auto kernel_accepts_types(DecliningSvdBackend const&, Operation const&, auto&...)
+{
+  return uni20::linalg::kernel_types_maybe;
+}
+
+template <class Operation>
+uni20::linalg::KernelAttempt try_kernel(DecliningSvdBackend backend, Operation const& op, auto&&...)
+{
+  if (backend.observed) *backend.observed = op.driver;
+  return uni20::linalg::KernelAttempt::unsupported_layout;
+}
+
+class ErrorModeGuard {
+  public:
+    ErrorModeGuard() : previous_(tracer::get_formatting_options().errors_abort())
+    {
+      tracer::get_formatting_options().set_errors_abort(false);
+    }
+
+    ~ErrorModeGuard() { tracer::get_formatting_options().set_errors_abort(previous_); }
+
+  private:
+    bool previous_;
+};
 
 template <class Scalar> double scalar_error(Scalar const& actual, Scalar const& expected)
 {
@@ -643,3 +681,86 @@ TEST(SvdTest, DivideAndConquerSupportsBinary128)
   EXPECT_TRUE(result.singular_values[1] == Real{2});
 }
 #endif
+
+TEST(SvdTest, DefaultDriverDispatchFailureStaysGeneral)
+{
+  using namespace uni20::linalg;
+  ErrorModeGuard const throwing;
+  uni20::DenseMatrix<double> const m(4, 3);
+  SvdDriver observed = SvdDriver::Default;
+  try
+  {
+    (void)svd(DecliningSvdBackend{&observed}, m);
+    FAIL() << "a declining backend ran";
+  }
+  catch (KernelDispatchError const& e)
+  {
+    EXPECT_TRUE(typeid(e) != typeid(SvdDriverDispatchError));
+    EXPECT_EQ(std::string_view(e.what()),
+              "kernel dispatch failed for operation 'svd': all runtime candidates declined");
+  }
+  try
+  {
+    (void)svd(DecliningSvdBackend{&observed}, m, {.driver = SvdDriver::DivideAndConquer});
+    FAIL() << "a declining backend ran";
+  }
+  catch (SvdDriverDispatchError const& e)
+  {
+    EXPECT_EQ(e.driver(), SvdDriver::DivideAndConquer);
+    EXPECT_EQ(std::string_view(e.what()), "kernel dispatch failed for operation 'svd' with SVD driver "
+                                          "'DivideAndConquer': all runtime candidates declined");
+  }
+  EXPECT_EQ(observed, SvdDriver::DivideAndConquer);
+}
+
+TEST(SvdTest, RefusedDriverStillEmitsTheDispatchDiagnostic)
+{
+  using namespace uni20::linalg;
+  ErrorModeGuard const throwing;
+  uni20::DenseMatrix<double> const m(4, 3);
+  SvdDriver observed = SvdDriver::Default;
+  std::vector<dispatch_diagnostics::event> events;
+  {
+    dispatch_diagnostics::scoped_sink capture(
+        [&](dispatch_diagnostics::event const& diagnostic) { events.push_back(diagnostic); });
+    EXPECT_THROW((void)svd(DecliningSvdBackend{&observed}, m, {.driver = SvdDriver::DivideAndConquer}),
+                 SvdDriverDispatchError);
+  }
+  if constexpr (!UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
+  {
+    EXPECT_TRUE(events.empty());
+    return;
+  }
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].operation, "svd");
+  EXPECT_FALSE(events[0].succeeded());
+}
+
+TEST(SvdTest, RowMajorWorkspaceWithDivideAndConquerNamesTheDriverAndKeepsTheLayoutDecline)
+{
+  using namespace uni20::linalg;
+  ErrorModeGuard const throwing;
+  uni20::DenseMatrix<double, uni20::RowMajor> matrix_work(2, 2);
+  matrix_work[0, 0] = 4.0;
+  matrix_work[0, 1] = 1.0;
+  matrix_work[1, 0] = -2.0;
+  matrix_work[1, 1] = 3.0;
+  uni20::Tensor<double, 1> singular_values(2);
+  uni20::DenseMatrix<double, uni20::RowMajor> left_singular_vectors(2, 2);
+  uni20::DenseMatrix<double, uni20::RowMajor> right_singular_vectors_adjoint(2, 2);
+
+  try
+  {
+    singular_value_decomposition(LapackBackend{}, singular_values, left_singular_vectors,
+                                 right_singular_vectors_adjoint, matrix_work, {.driver = SvdDriver::DivideAndConquer});
+    FAIL() << "a row-major workspace was accepted";
+  }
+  catch (SvdDriverDispatchError const& e)
+  {
+    EXPECT_EQ(e.driver(), SvdDriver::DivideAndConquer);
+    EXPECT_EQ(std::string_view(e.what()), "kernel dispatch failed for operation 'svd' with SVD driver "
+                                          "'DivideAndConquer': all runtime candidates declined");
+    ASSERT_FALSE(e.backend_attempts().empty());
+    EXPECT_EQ(e.backend_attempts()[0].runtime_result, KernelAttempt::unsupported_layout);
+  }
+}

@@ -315,6 +315,19 @@ enum class SvdDriver
   DivideAndConquer
 };
 
+/// \brief Return the enumerator name of an SVD driver, as written in `SvdDriver`.
+[[nodiscard]] constexpr std::string_view svd_driver_name(SvdDriver driver) noexcept
+{
+  switch (driver)
+  {
+    case SvdDriver::Default:
+      return "Default";
+    case SvdDriver::DivideAndConquer:
+      return "DivideAndConquer";
+  }
+  return "unknown";
+}
+
 /// \brief Output shape and algorithm options for an exact singular value decomposition.
 struct SvdOptions
 {

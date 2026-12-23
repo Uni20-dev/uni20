@@ -3,6 +3,7 @@
 #include <uni20/backend/cusolver/execution.hpp>
 #include <uni20/linalg/backends/cusolver/host_memory.hpp>
 #include <uni20/linalg/ops/svd.hpp>
+#include <uni20/linalg/svd_errors.hpp>
 #include <uni20/storage/cuda_storage.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
@@ -13,6 +14,7 @@
 #include <cuda_runtime_api.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <memory>
@@ -21,6 +23,19 @@
 
 namespace
 {
+
+class ErrorModeGuard {
+  public:
+    ErrorModeGuard() : previous_(tracer::get_formatting_options().errors_abort())
+    {
+      tracer::get_formatting_options().set_errors_abort(false);
+    }
+
+    ~ErrorModeGuard() { tracer::get_formatting_options().set_errors_abort(previous_); }
+
+  private:
+    bool previous_;
+};
 
 class CusolverSvdTest : public ::testing::Test {
   protected:
@@ -125,6 +140,50 @@ TEST_F(CusolverSvdTest, DestructiveTensorSvdReconstructsTallMatrix)
                                               operands.right_adjoint, operands.matrix);
 
   expect_reconstruction(operands, 1.0);
+}
+
+TEST_F(CusolverSvdTest, DestructiveSvdRefusedDriverIsNamed)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto& resources = runtime.device_resources(0);
+  auto operands = make_operands(resources, 1.0);
+  ErrorModeGuard const throwing;
+
+  try
+  {
+    uni20::linalg::singular_value_decomposition(uni20::linalg::CusolverBackend{}, operands.values, operands.left,
+                                                operands.right_adjoint, operands.matrix,
+                                                {.driver = uni20::linalg::SvdDriver::DivideAndConquer});
+    FAIL() << "a refused SVD driver ran";
+  }
+  catch (uni20::linalg::SvdDriverDispatchError const& error)
+  {
+    EXPECT_EQ(error.driver(), uni20::linalg::SvdDriver::DivideAndConquer);
+    EXPECT_EQ(error.operation(), "svd");
+  }
+}
+
+TEST_F(CusolverSvdTest, DestructiveSvdRefusedDriverIsNamedWithTheDefaultSelector)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto& resources = runtime.device_resources(0);
+  auto operands = make_operands(resources, 1.0);
+  ErrorModeGuard const throwing;
+
+  try
+  {
+    uni20::linalg::singular_value_decomposition(operands.values, operands.left, operands.right_adjoint, operands.matrix,
+                                                {.driver = uni20::linalg::SvdDriver::DivideAndConquer});
+    FAIL() << "a refused SVD driver ran";
+  }
+  catch (uni20::linalg::SvdDriverDispatchError const& error)
+  {
+    EXPECT_EQ(error.driver(), uni20::linalg::SvdDriver::DivideAndConquer);
+    EXPECT_EQ(error.operation(), "svd");
+    EXPECT_GT(std::ranges::count_if(error.backend_attempts(),
+                                    [](auto const& attempt) { return attempt.runtime_result.has_value(); }),
+              1);
+  }
 }
 
 TEST_F(CusolverSvdTest, CanonicalExecutionPoolDefaultsToTwoHandlesAndSupportsConfiguration)
