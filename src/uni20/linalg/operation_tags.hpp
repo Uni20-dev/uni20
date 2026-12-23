@@ -308,7 +308,7 @@ enum class SvdVectorExtent
   Full
 };
 
-/// \brief Algorithm choice for a complete dense SVD.
+/// \brief Algorithm choice for a dense SVD.
 enum class SvdDriver
 {
   Default,
@@ -356,6 +356,7 @@ struct svd_left_op
     static constexpr std::string_view name = "svd_left";
     SvdVectorExtent left = SvdVectorExtent::Reduced;
     bool overwrite_input = false;
+    SvdDriver driver = SvdDriver::Default;
 };
 
 /// \brief Exact dense right singular-vector operation tag.
@@ -364,6 +365,7 @@ struct svd_right_op
     static constexpr std::string_view name = "svd_right";
     SvdVectorExtent right = SvdVectorExtent::Reduced;
     bool overwrite_input = false;
+    SvdDriver driver = SvdDriver::Default;
 };
 
 /// \brief Exact dense singular value decomposition operation tag.

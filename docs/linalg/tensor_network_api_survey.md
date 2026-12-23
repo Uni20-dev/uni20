@@ -83,21 +83,22 @@ The exact and truncating Tensor SVD operations are separate.
 returns `U` and `s`; `svd_right(matrix)` returns `s` and `Vh`; and
 `svd(matrix)` returns all three. For an `m x n` input, the reduced shapes are
 `m x k`, `k`, and `k x n`, where `k = min(m,n)`. One-sided calls accept one
-`SvdVectorExtent`; `SvdOptions` independently requests full left or right
-extents for the complete decomposition. The right factor is always `Vh`:
-transpose for real inputs and conjugate transpose for complex inputs. A
-zero-rank decomposition returns empty reduced factors; a requested
-unconstrained full factor is the corresponding identity matrix.
+`SvdVectorExtent` and an optional `SvdDriver`; `SvdOptions` independently
+requests full left or right extents for the complete decomposition. The right
+factor is always `Vh`: transpose for real inputs and conjugate transpose for
+complex inputs. A zero-rank decomposition returns empty reduced factors; a
+requested unconstrained full factor is the corresponding identity matrix.
 
 Every value operation has a preserving lvalue form and a consuming mutable
 owning-rvalue form. A preserving call materializes LAPACK-compatible work
 storage. A consuming call may use the input allocation directly as destructive
-workspace. For reduced factors, compatible column-major host storage can be
-returned as `U` through `JOBU='O'` or as `Vh` through `JOBVT='O'`; the adopted
-strided owner preserves a padded leading dimension and unused storage tail.
-Full factors cannot use the corresponding overwrite job. Incompatible layouts
-materialize instead, so passing an rvalue permits but does not guarantee
-returned-allocation reuse.
+workspace. For reduced factors with the default `SvdDriver`, compatible
+column-major host storage can be returned as `U` through `JOBU='O'` or as `Vh`
+through `JOBVT='O'`; the adopted strided owner preserves a padded leading
+dimension and unused storage tail. Full factors cannot use the corresponding
+overwrite job, and another driver allocates its factors separately.
+Incompatible layouts materialize instead, so passing an rvalue permits but does
+not guarantee returned-allocation reuse.
 
 `truncated_svd(matrix, policy)` always starts from the reduced exact SVD and
 returns right-sized `U`, `s`, and `Vh` factors. Its policy is:

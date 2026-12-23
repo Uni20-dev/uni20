@@ -303,7 +303,7 @@ KernelAttempt try_singular_values(Values& values, Matrix& matrix)
 template <class Op, class Values, class Factor, class Matrix>
 KernelAttempt try_one_sided_svd(Op const& op, Values& values, Factor& factor, Matrix& matrix)
 {
-  if (op.overwrite_input) return KernelAttempt::unsupported_instance;
+  if (op.driver != SvdDriver::Default || op.overwrite_input) return KernelAttempt::unsupported_instance;
   if (!matrix.extent(1) || matrix.extent(0) < matrix.extent(1)) return KernelAttempt::unsupported_shape;
   auto a = try_matrix_descriptor(matrix);
   auto f = try_matrix_descriptor(factor);

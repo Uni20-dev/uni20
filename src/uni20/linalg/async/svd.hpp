@@ -86,32 +86,32 @@ template <class Result, class MatrixTensor>
 }
 
 template <class Result, class MatrixTensor>
-[[nodiscard]] constexpr auto select_async_consuming_svd_left_backend(SvdVectorExtent extent)
+[[nodiscard]] constexpr auto select_async_consuming_svd_left_backend(SvdVectorExtent extent, SvdDriver driver)
 {
   if constexpr (can_transfer_svd_storage<MatrixTensor>())
   {
     return select_backend_for<typename Result::singular_value_tensor_type,
                               typename Result::left_singular_vector_tensor_type, std::remove_cvref_t<MatrixTensor>>(
-        svd_left_op{.left = extent});
+        svd_left_op{.left = extent, .driver = driver});
   }
   else
   {
-    return select_svd_left_backend<typename Result::left_singular_vector_tensor_type>(extent);
+    return select_svd_left_backend<typename Result::left_singular_vector_tensor_type>(extent, driver);
   }
 }
 
 template <class Result, class MatrixTensor>
-[[nodiscard]] constexpr auto select_async_consuming_svd_right_backend(SvdVectorExtent extent)
+[[nodiscard]] constexpr auto select_async_consuming_svd_right_backend(SvdVectorExtent extent, SvdDriver driver)
 {
   if constexpr (can_transfer_svd_storage<MatrixTensor>())
   {
     return select_backend_for<typename Result::singular_value_tensor_type,
                               typename Result::right_singular_vector_adjoint_tensor_type,
-                              std::remove_cvref_t<MatrixTensor>>(svd_right_op{.right = extent});
+                              std::remove_cvref_t<MatrixTensor>>(svd_right_op{.right = extent, .driver = driver});
   }
   else
   {
-    return select_svd_right_backend<typename Result::right_singular_vector_adjoint_tensor_type>(extent);
+    return select_svd_right_backend<typename Result::right_singular_vector_adjoint_tensor_type>(extent, driver);
   }
 }
 
@@ -162,7 +162,7 @@ template <KernelBackendSelector BackendSelector, class LeftTensor, class Singula
 async::AsyncTask
 co_preserving_svd_left(BackendSelector const selector, async::WriteBuffer<LeftTensor> left_singular_vectors,
                        async::WriteBuffer<SingularValueTensor> singular_values, async::ReadBuffer<MatrixTensor> matrix,
-                       SvdVectorExtent const extent, std::optional<Precision> requested = {})
+                       SvdVectorExtent const extent, SvdDriver const driver, std::optional<Precision> requested = {})
 {
   auto left_storage_awaiter = left_singular_vectors.storage();
   auto singular_value_storage_awaiter = singular_values.storage();
@@ -170,7 +170,7 @@ co_preserving_svd_left(BackendSelector const selector, async::WriteBuffer<LeftTe
   auto& singular_value_storage = co_await singular_value_storage_awaiter;
   auto const& matrix_value = co_await matrix;
 
-  auto result = uni20::linalg::svd_left(selector, matrix_value, extent, requested);
+  auto result = uni20::linalg::svd_left(selector, matrix_value, extent, driver, requested);
   left_storage.emplace(std::move(result.left_singular_vectors));
   singular_value_storage.emplace(std::move(result.singular_values));
   co_return;
@@ -182,7 +182,7 @@ template <KernelBackendSelector BackendSelector, class LeftTensor, class Singula
 async::AsyncTask
 co_consuming_svd_left(BackendSelector const selector, async::WriteBuffer<LeftTensor> left_singular_vectors,
                       async::WriteBuffer<SingularValueTensor> singular_values, async::WriteBuffer<MatrixTensor> matrix,
-                      SvdVectorExtent const extent, std::optional<Precision> requested = {})
+                      SvdVectorExtent const extent, SvdDriver const driver, std::optional<Precision> requested = {})
 {
   auto left_storage_awaiter = left_singular_vectors.storage();
   auto singular_value_storage_awaiter = singular_values.storage();
@@ -190,7 +190,7 @@ co_consuming_svd_left(BackendSelector const selector, async::WriteBuffer<LeftTen
   auto& singular_value_storage = co_await singular_value_storage_awaiter;
   auto matrix_value = co_await matrix.take();
 
-  auto result = uni20::linalg::svd_left(selector, std::move(matrix_value), extent, requested);
+  auto result = uni20::linalg::svd_left(selector, std::move(matrix_value), extent, driver, requested);
   left_storage.emplace(std::move(result.left_singular_vectors));
   singular_value_storage.emplace(std::move(result.singular_values));
   co_return;
@@ -202,7 +202,7 @@ async::AsyncTask co_preserving_svd_right(BackendSelector const selector,
                                          async::WriteBuffer<SingularValueTensor> singular_values,
                                          async::WriteBuffer<RightAdjointTensor> right_singular_vectors_adjoint,
                                          async::ReadBuffer<MatrixTensor> matrix, SvdVectorExtent const extent,
-                                         std::optional<Precision> requested = {})
+                                         SvdDriver const driver, std::optional<Precision> requested = {})
 {
   auto singular_value_storage_awaiter = singular_values.storage();
   auto right_storage_awaiter = right_singular_vectors_adjoint.storage();
@@ -210,7 +210,7 @@ async::AsyncTask co_preserving_svd_right(BackendSelector const selector,
   auto& right_storage = co_await right_storage_awaiter;
   auto const& matrix_value = co_await matrix;
 
-  auto result = uni20::linalg::svd_right(selector, matrix_value, extent, requested);
+  auto result = uni20::linalg::svd_right(selector, matrix_value, extent, driver, requested);
   singular_value_storage.emplace(std::move(result.singular_values));
   right_storage.emplace(std::move(result.right_singular_vectors_adjoint));
   co_return;
@@ -223,7 +223,7 @@ async::AsyncTask co_consuming_svd_right(BackendSelector const selector,
                                         async::WriteBuffer<SingularValueTensor> singular_values,
                                         async::WriteBuffer<RightAdjointTensor> right_singular_vectors_adjoint,
                                         async::WriteBuffer<MatrixTensor> matrix, SvdVectorExtent const extent,
-                                        std::optional<Precision> requested = {})
+                                        SvdDriver const driver, std::optional<Precision> requested = {})
 {
   auto singular_value_storage_awaiter = singular_values.storage();
   auto right_storage_awaiter = right_singular_vectors_adjoint.storage();
@@ -231,7 +231,7 @@ async::AsyncTask co_consuming_svd_right(BackendSelector const selector,
   auto& right_storage = co_await right_storage_awaiter;
   auto matrix_value = co_await matrix.take();
 
-  auto result = uni20::linalg::svd_right(selector, std::move(matrix_value), extent, requested);
+  auto result = uni20::linalg::svd_right(selector, std::move(matrix_value), extent, driver, requested);
   singular_value_storage.emplace(std::move(result.singular_values));
   right_storage.emplace(std::move(result.right_singular_vectors_adjoint));
   co_return;
@@ -314,14 +314,15 @@ template <KernelBackendSelector BackendSelector, uni20::MutableRankedTensorView<
 
 template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto schedule_preserving_svd_left(BackendSelector selector, async::Async<MatrixTensor> const& matrix,
-                                                SvdVectorExtent extent, std::optional<Precision> requested = {})
+                                                SvdVectorExtent extent, SvdDriver driver,
+                                                std::optional<Precision> requested = {})
 {
   using result_type = preserving_svd_left_result_t<MatrixTensor>;
   async_svd_left_result_t<result_type> outputs;
   outputs.left_singular_vectors.debug_name("svd_left.left_singular_vectors");
   outputs.singular_values.debug_name("svd_left.singular_values");
   auto task = co_preserving_svd_left(std::move(selector), outputs.left_singular_vectors.write(),
-                                     outputs.singular_values.write(), matrix.read(), extent, requested);
+                                     outputs.singular_values.write(), matrix.read(), extent, driver, requested);
   task.debug_name("svd_left");
   async::schedule(std::move(task));
   return outputs;
@@ -330,14 +331,15 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Matr
 template <KernelBackendSelector BackendSelector, uni20::MutableRankedTensorView<2> MatrixTensor>
   requires uni20::OwningTensor<MatrixTensor>
 [[nodiscard]] auto schedule_consuming_svd_left(BackendSelector selector, async::Async<MatrixTensor>& matrix,
-                                               SvdVectorExtent extent, std::optional<Precision> requested = {})
+                                               SvdVectorExtent extent, SvdDriver driver,
+                                               std::optional<Precision> requested = {})
 {
   using result_type = consuming_svd_left_result_t<MatrixTensor>;
   async_svd_left_result_t<result_type> outputs;
   outputs.left_singular_vectors.debug_name("svd_left.left_singular_vectors");
   outputs.singular_values.debug_name("svd_left.singular_values");
   auto task = co_consuming_svd_left(std::move(selector), outputs.left_singular_vectors.write(),
-                                    outputs.singular_values.write(), matrix.write(), extent, requested);
+                                    outputs.singular_values.write(), matrix.write(), extent, driver, requested);
   task.debug_name("svd_left");
   async::schedule(std::move(task));
   return outputs;
@@ -345,14 +347,16 @@ template <KernelBackendSelector BackendSelector, uni20::MutableRankedTensorView<
 
 template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto schedule_preserving_svd_right(BackendSelector selector, async::Async<MatrixTensor> const& matrix,
-                                                 SvdVectorExtent extent, std::optional<Precision> requested = {})
+                                                 SvdVectorExtent extent, SvdDriver driver,
+                                                 std::optional<Precision> requested = {})
 {
   using result_type = preserving_svd_right_result_t<MatrixTensor>;
   async_svd_right_result_t<result_type> outputs;
   outputs.singular_values.debug_name("svd_right.singular_values");
   outputs.right_singular_vectors_adjoint.debug_name("svd_right.right_singular_vectors_adjoint");
-  auto task = co_preserving_svd_right(std::move(selector), outputs.singular_values.write(),
-                                      outputs.right_singular_vectors_adjoint.write(), matrix.read(), extent, requested);
+  auto task =
+      co_preserving_svd_right(std::move(selector), outputs.singular_values.write(),
+                              outputs.right_singular_vectors_adjoint.write(), matrix.read(), extent, driver, requested);
   task.debug_name("svd_right");
   async::schedule(std::move(task));
   return outputs;
@@ -361,14 +365,16 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Matr
 template <KernelBackendSelector BackendSelector, uni20::MutableRankedTensorView<2> MatrixTensor>
   requires uni20::OwningTensor<MatrixTensor>
 [[nodiscard]] auto schedule_consuming_svd_right(BackendSelector selector, async::Async<MatrixTensor>& matrix,
-                                                SvdVectorExtent extent, std::optional<Precision> requested = {})
+                                                SvdVectorExtent extent, SvdDriver driver,
+                                                std::optional<Precision> requested = {})
 {
   using result_type = consuming_svd_right_result_t<MatrixTensor>;
   async_svd_right_result_t<result_type> outputs;
   outputs.singular_values.debug_name("svd_right.singular_values");
   outputs.right_singular_vectors_adjoint.debug_name("svd_right.right_singular_vectors_adjoint");
-  auto task = co_consuming_svd_right(std::move(selector), outputs.singular_values.write(),
-                                     outputs.right_singular_vectors_adjoint.write(), matrix.write(), extent, requested);
+  auto task =
+      co_consuming_svd_right(std::move(selector), outputs.singular_values.write(),
+                             outputs.right_singular_vectors_adjoint.write(), matrix.write(), extent, driver, requested);
   task.debug_name("svd_right");
   async::schedule(std::move(task));
   return outputs;
@@ -448,80 +454,100 @@ template <class MatrixTensor>
 }
 
 /// \brief Schedule preserving left singular vectors through an explicit selector.
+/// \details `driver` selects the provider algorithm; a backend that does not run it refuses the call:
+///          `SvdDriverDispatchError` at dispatch on the host, `std::invalid_argument` on a CUDA matrix.
 template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_left(BackendSelector selector, async::Async<MatrixTensor> const& matrix,
-                            SvdVectorExtent extent = SvdVectorExtent::Reduced, std::optional<Precision> requested = {})
+                            SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default,
+                            std::optional<Precision> requested = {})
 {
-  return detail::schedule_preserving_svd_left(std::move(selector), matrix, extent, requested);
+  return detail::schedule_preserving_svd_left(std::move(selector), matrix, extent, driver, requested);
 }
 
 /// \brief Schedule preserving left singular vectors using the static Tensor selector.
+/// \details `driver` selects the provider algorithm; a backend that does not run it refuses the call:
+///          `SvdDriverDispatchError` at dispatch on the host, `std::invalid_argument` on a CUDA matrix.
 template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_left(async::Async<MatrixTensor> const& matrix, SvdVectorExtent extent = SvdVectorExtent::Reduced,
-                            std::optional<Precision> requested = {})
+                            SvdDriver driver = SvdDriver::Default, std::optional<Precision> requested = {})
 {
   using result_type = detail::preserving_svd_left_result_t<MatrixTensor>;
-  auto selector = detail::select_svd_left_backend<typename result_type::left_singular_vector_tensor_type>(extent);
-  return detail::schedule_preserving_svd_left(std::move(selector), matrix, extent, requested);
+  auto selector =
+      detail::select_svd_left_backend<typename result_type::left_singular_vector_tensor_type>(extent, driver);
+  return detail::schedule_preserving_svd_left(std::move(selector), matrix, extent, driver, requested);
 }
 
 /// \brief Schedule consuming left singular vectors through an explicit selector.
+/// \details With `SvdDriver::Default`, a reduced left factor may adopt the allocation of the matrix taken from
+///          its epoch through LAPACK `JOBU='O'`. A full factor, or any factor of another driver, is
+///          allocated separately.
 template <KernelBackendSelector BackendSelector, class MatrixTensor>
   requires uni20::OwningTensor<MatrixTensor> && uni20::MutableRankedTensorView<MatrixTensor, 2>
 [[nodiscard]] auto svd_left(BackendSelector selector, async::Async<MatrixTensor>&& matrix,
-                            SvdVectorExtent extent = SvdVectorExtent::Reduced, std::optional<Precision> requested = {})
+                            SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default,
+                            std::optional<Precision> requested = {})
 {
-  return detail::schedule_consuming_svd_left(std::move(selector), matrix, extent, requested);
+  return detail::schedule_consuming_svd_left(std::move(selector), matrix, extent, driver, requested);
 }
 
 /// \brief Schedule consuming left singular vectors using the static Tensor selector.
 template <class MatrixTensor>
   requires uni20::OwningTensor<MatrixTensor> && uni20::MutableRankedTensorView<MatrixTensor, 2>
 [[nodiscard]] auto svd_left(async::Async<MatrixTensor>&& matrix, SvdVectorExtent extent = SvdVectorExtent::Reduced,
-                            std::optional<Precision> requested = {})
+                            SvdDriver driver = SvdDriver::Default, std::optional<Precision> requested = {})
 {
   using result_type = detail::consuming_svd_left_result_t<MatrixTensor>;
-  auto selector = detail::select_async_consuming_svd_left_backend<result_type, MatrixTensor>(extent);
-  return detail::schedule_consuming_svd_left(std::move(selector), matrix, extent, requested);
+  auto selector = detail::select_async_consuming_svd_left_backend<result_type, MatrixTensor>(extent, driver);
+  return detail::schedule_consuming_svd_left(std::move(selector), matrix, extent, driver, requested);
 }
 
 /// \brief Schedule preserving right singular vectors through an explicit selector.
+/// \details `driver` selects the provider algorithm; a backend that does not run it refuses the call:
+///          `SvdDriverDispatchError` at dispatch on the host, `std::invalid_argument` on a CUDA matrix.
 template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_right(BackendSelector selector, async::Async<MatrixTensor> const& matrix,
-                             SvdVectorExtent extent = SvdVectorExtent::Reduced, std::optional<Precision> requested = {})
+                             SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default,
+                             std::optional<Precision> requested = {})
 {
-  return detail::schedule_preserving_svd_right(std::move(selector), matrix, extent, requested);
+  return detail::schedule_preserving_svd_right(std::move(selector), matrix, extent, driver, requested);
 }
 
 /// \brief Schedule preserving right singular vectors using the static Tensor selector.
+/// \details `driver` selects the provider algorithm; a backend that does not run it refuses the call:
+///          `SvdDriverDispatchError` at dispatch on the host, `std::invalid_argument` on a CUDA matrix.
 template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_right(async::Async<MatrixTensor> const& matrix,
-                             SvdVectorExtent extent = SvdVectorExtent::Reduced, std::optional<Precision> requested = {})
+                             SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default,
+                             std::optional<Precision> requested = {})
 {
   using result_type = detail::preserving_svd_right_result_t<MatrixTensor>;
   auto selector =
-      detail::select_svd_right_backend<typename result_type::right_singular_vector_adjoint_tensor_type>(extent);
-  return detail::schedule_preserving_svd_right(std::move(selector), matrix, extent, requested);
+      detail::select_svd_right_backend<typename result_type::right_singular_vector_adjoint_tensor_type>(extent, driver);
+  return detail::schedule_preserving_svd_right(std::move(selector), matrix, extent, driver, requested);
 }
 
 /// \brief Schedule consuming right singular vectors through an explicit selector.
+/// \details With `SvdDriver::Default`, a reduced right factor may adopt the allocation of the matrix taken from
+///          its epoch through LAPACK `JOBVT='O'`. A full factor, or any factor of another driver, is
+///          allocated separately.
 template <KernelBackendSelector BackendSelector, class MatrixTensor>
   requires uni20::OwningTensor<MatrixTensor> && uni20::MutableRankedTensorView<MatrixTensor, 2>
 [[nodiscard]] auto svd_right(BackendSelector selector, async::Async<MatrixTensor>&& matrix,
-                             SvdVectorExtent extent = SvdVectorExtent::Reduced, std::optional<Precision> requested = {})
+                             SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default,
+                             std::optional<Precision> requested = {})
 {
-  return detail::schedule_consuming_svd_right(std::move(selector), matrix, extent, requested);
+  return detail::schedule_consuming_svd_right(std::move(selector), matrix, extent, driver, requested);
 }
 
 /// \brief Schedule consuming right singular vectors using the static Tensor selector.
 template <class MatrixTensor>
   requires uni20::OwningTensor<MatrixTensor> && uni20::MutableRankedTensorView<MatrixTensor, 2>
 [[nodiscard]] auto svd_right(async::Async<MatrixTensor>&& matrix, SvdVectorExtent extent = SvdVectorExtent::Reduced,
-                             std::optional<Precision> requested = {})
+                             SvdDriver driver = SvdDriver::Default, std::optional<Precision> requested = {})
 {
   using result_type = detail::consuming_svd_right_result_t<MatrixTensor>;
-  auto selector = detail::select_async_consuming_svd_right_backend<result_type, MatrixTensor>(extent);
-  return detail::schedule_consuming_svd_right(std::move(selector), matrix, extent, requested);
+  auto selector = detail::select_async_consuming_svd_right_backend<result_type, MatrixTensor>(extent, driver);
+  return detail::schedule_consuming_svd_right(std::move(selector), matrix, extent, driver, requested);
 }
 
 /// \brief Schedule a preserving exact SVD through an explicit selector.
@@ -599,68 +625,85 @@ template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 }
 
 /// \brief Compute left SVD factors at explicit working precision with optional output settings.
+/// \details `driver` selects the provider algorithm; a backend that does not run it refuses the call:
+///          `SvdDriverDispatchError` at dispatch on the host, `std::invalid_argument` on a CUDA matrix.
 template <RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_left(async::Async<Matrix> const& matrix, Precision p,
-                            SvdVectorExtent extent = SvdVectorExtent::Reduced)
+                            SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
 {
-  return uni20::linalg::svd_left(matrix, extent, std::optional<Precision>{p});
+  return uni20::linalg::svd_left(matrix, extent, driver, std::optional<Precision>{p});
 }
 
 /// \brief Compute left SVD factors at explicit working precision with optional output settings.
+/// \details `driver` selects the provider algorithm; a backend that does not run it refuses the call:
+///          `SvdDriverDispatchError` at dispatch on the host, `std::invalid_argument` on a CUDA matrix.
 template <RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_left(async::Async<Matrix>&& matrix, Precision p,
-                            SvdVectorExtent extent = SvdVectorExtent::Reduced)
+                            SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
 {
-  return uni20::linalg::svd_left(std::move(matrix), extent, std::optional<Precision>{p});
+  return uni20::linalg::svd_left(std::move(matrix), extent, driver, std::optional<Precision>{p});
 }
 
 /// \brief Compute left SVD factors at explicit working precision with optional output settings.
+/// \details `driver` selects the provider algorithm; a backend that does not run it refuses the call:
+///          `SvdDriverDispatchError` at dispatch on the host, `std::invalid_argument` on a CUDA matrix.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_left(Selector&& selector, async::Async<Matrix> const& matrix, Precision p,
-                            SvdVectorExtent extent = SvdVectorExtent::Reduced)
+                            SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
 {
-  return uni20::linalg::svd_left(std::forward<Selector>(selector), matrix, extent, std::optional<Precision>{p});
+  return uni20::linalg::svd_left(std::forward<Selector>(selector), matrix, extent, driver, std::optional<Precision>{p});
 }
 
 /// \brief Compute left SVD factors at explicit working precision with optional output settings.
+/// \details `driver` selects the provider algorithm; a backend that does not run it refuses the call:
+///          `SvdDriverDispatchError` at dispatch on the host, `std::invalid_argument` on a CUDA matrix.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_left(Selector&& selector, async::Async<Matrix>&& matrix, Precision p,
-                            SvdVectorExtent extent = SvdVectorExtent::Reduced)
+                            SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
 {
-  return uni20::linalg::svd_left(std::forward<Selector>(selector), std::move(matrix), extent,
+  return uni20::linalg::svd_left(std::forward<Selector>(selector), std::move(matrix), extent, driver,
                                  std::optional<Precision>{p});
 }
 
 /// \brief Compute right SVD factors at explicit working precision with optional output settings.
+/// \details `driver` selects the provider algorithm; a backend that does not run it refuses the call:
+///          `SvdDriverDispatchError` at dispatch on the host, `std::invalid_argument` on a CUDA matrix.
 template <RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_right(async::Async<Matrix> const& matrix, Precision p,
-                             SvdVectorExtent extent = SvdVectorExtent::Reduced)
+                             SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
 {
-  return uni20::linalg::svd_right(matrix, extent, std::optional<Precision>{p});
+  return uni20::linalg::svd_right(matrix, extent, driver, std::optional<Precision>{p});
 }
 
 /// \brief Compute right SVD factors at explicit working precision with optional output settings.
+/// \details `driver` selects the provider algorithm; a backend that does not run it refuses the call:
+///          `SvdDriverDispatchError` at dispatch on the host, `std::invalid_argument` on a CUDA matrix.
 template <RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_right(async::Async<Matrix>&& matrix, Precision p,
-                             SvdVectorExtent extent = SvdVectorExtent::Reduced)
+                             SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
 {
-  return uni20::linalg::svd_right(std::move(matrix), extent, std::optional<Precision>{p});
+  return uni20::linalg::svd_right(std::move(matrix), extent, driver, std::optional<Precision>{p});
 }
 
 /// \brief Compute right SVD factors at explicit working precision with optional output settings.
+/// \details `driver` selects the provider algorithm; a backend that does not run it refuses the call:
+///          `SvdDriverDispatchError` at dispatch on the host, `std::invalid_argument` on a CUDA matrix.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_right(Selector&& selector, async::Async<Matrix> const& matrix, Precision p,
-                             SvdVectorExtent extent = SvdVectorExtent::Reduced)
+                             SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
 {
-  return uni20::linalg::svd_right(std::forward<Selector>(selector), matrix, extent, std::optional<Precision>{p});
+  return uni20::linalg::svd_right(std::forward<Selector>(selector), matrix, extent, driver,
+                                  std::optional<Precision>{p});
 }
 
 /// \brief Compute right SVD factors at explicit working precision with optional output settings.
+/// \details `driver` selects the provider algorithm; a backend that does not run it refuses the call:
+///          `SvdDriverDispatchError` at dispatch on the host, `std::invalid_argument` on a CUDA matrix.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_right(Selector&& selector, async::Async<Matrix>&& matrix, Precision p,
-                             SvdVectorExtent extent = SvdVectorExtent::Reduced)
+                             SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
 {
-  return uni20::linalg::svd_right(std::forward<Selector>(selector), std::move(matrix), extent,
+  return uni20::linalg::svd_right(std::forward<Selector>(selector), std::move(matrix), extent, driver,
                                   std::optional<Precision>{p});
 }
 

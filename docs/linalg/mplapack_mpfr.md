@@ -227,7 +227,9 @@ auto full = uni20::linalg::svd(A, p,
                             .right = uni20::linalg::SvdVectorExtent::Full});
 ```
 
-`svd_left` and `svd_right` also accept `p`, followed by an optional vector extent.
+`svd_left` and `svd_right` also accept `p`, followed by an optional vector extent
+and an optional `SvdDriver`. The MPFR/MPC adapters run `SvdDriver::Default` only;
+another driver fails at dispatch with `SvdDriverDispatchError`.
 `truncated_svd(A, p[, policy])` applies the existing truncation policy after SVD
 and preserves precision defaults on the smaller owning factors. Cutoff values
 obey the scalar arithmetic rules: exact thresholds are precision-neutral;
