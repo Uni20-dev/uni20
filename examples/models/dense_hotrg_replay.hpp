@@ -21,6 +21,12 @@
 
 #include "dense_hotrg.hpp"
 
+#include <algorithm>
+#include <cstddef>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
 namespace uni20::examples::dense_hotrg
 {
 
@@ -125,12 +131,14 @@ template <uni20::Real R>
 
 /// \brief torus_trace(impurities[which]) / torus_trace(pure): the expectation value on the block
 ///        closed on itself in both directions.
-/// \throws std::invalid_argument if there is no impurity `which`, or if the pure trace is zero.
+/// \throws std::invalid_argument if there is no impurity `which`, or if the pure trace is zero or not
+///         finite.
 template <uni20::Real R> [[nodiscard]] R expectation(carried<R> const& state, std::size_t which)
 {
   detail::require(which < state.impurities.size(), "expectation: no such impurity");
   R const pure = torus_trace(state.pure);
-  detail::require(!(pure == 0), "expectation: the trace of the pure tensor is zero");
+  detail::require(uni20::isfinite(pure) && pure != 0,
+                  "expectation: the trace of the pure tensor is zero or not finite");
   return torus_trace(state.impurities[which]) / pure;
 }
 

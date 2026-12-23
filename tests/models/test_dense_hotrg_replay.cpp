@@ -229,12 +229,21 @@ TYPED_TEST(DenseHotrgReplay, ReplayRefusesBadInput)
   EXPECT_THROW((void)hotrg::start(unit, {larger}), std::invalid_argument);
   hotrg::tensor4<R> const last_axis(2, 2, 2, 3, C::precision());
   EXPECT_THROW((void)hotrg::start(unit, {unit.tensor, last_axis}), std::invalid_argument);
+  R const infinite = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), C::precision());
+  R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
+  auto zero = unit;
+  hotrg::scale(zero.tensor, C::real(0));
+  EXPECT_THROW((void)hotrg::start(zero), std::invalid_argument);
+  for (R const& value : {nan, infinite})
+  {
+    auto undefined = unit;
+    undefined.tensor[1, 1, 1, 1] = value;
+    EXPECT_THROW((void)hotrg::start(undefined), std::invalid_argument);
+  }
 
   auto const steps = saved_flow(unit, 2, 1).steps;
   ASSERT_EQ(steps.size(), 2u);
   auto state = hotrg::start(unit, {unit.tensor});
-  R const infinite = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), C::precision());
-  R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
   for (R const& norm : {C::real(0), C::real(-1), nan, infinite})
   {
     auto step = steps[0];
@@ -243,9 +252,12 @@ TYPED_TEST(DenseHotrgReplay, ReplayRefusesBadInput)
   }
 
   EXPECT_THROW((void)hotrg::expectation(state, 1), std::invalid_argument);
-  for (auto& value : state.pure.storage())
-    value = C::real(0);
-  EXPECT_THROW((void)hotrg::expectation(state, 0), std::invalid_argument);
+  for (R const& bad : {C::real(0), nan, infinite})
+  {
+    for (auto& value : state.pure.storage())
+      value = bad;
+    EXPECT_THROW((void)hotrg::expectation(state, 0), std::invalid_argument);
+  }
 }
 
 // A model in a field: K = J / T, and h in units of J.
@@ -490,14 +502,15 @@ TYPED_TEST(DenseHotrgReplay, ExactToriWithAField)
   check({clock, 3, C::real(1) / 100, C::real(1) / 5}, 9, 1, relative(R(32 * eps), R(8192 * eps), R(8192 * eps)));
 }
 
-// The central-difference rule of test_model_vertices.cpp for a number of order one, S = 1.
+// The central-difference rule of test_model_vertices.cpp for a number, S = max(1, |f(x)|).
 template <class C, class R, class F>
 void expect_central_difference(F const& f, R const& x, R const& analytic, R const& factor)
 {
   auto const error = [&](R const& d) { return R(math::abs((f(R(x + d)) - f(R(x - d))) / (2 * d) - analytic)); };
   R const d = math::pow(C::epsilon(), C::real(1) / C::real(6));
   R const full = error(d), half = error(d / 2);
-  R const floor = 64 * C::epsilon() / d;
+  R const size = std::max(C::real(1), R(math::abs(f(x))));
+  R const floor = 64 * C::epsilon() * size / d;
   EXPECT_TRUE(math::isfinite(full) && math::isfinite(half));
   EXPECT_TRUE(full <= factor * d * d) << format_scalar(full) << " at step " << format_scalar(d);
   EXPECT_TRUE(half <= full / 3 || full < floor)
@@ -513,7 +526,9 @@ struct truncated_flow_size
 // With the steps held fixed the truncated ln Z / N is a function of the vertex alone,
 //   F(X) = ln of the prefactor and of the initial norm of X + ln tTr(replayed X) / N + a constant,
 // and the carried impurities are its exact derivatives: dF/dh = K <c> and dF/dK = -u.  A site carried in
-// one place only, or with a wrong weight, breaks this at the size of the truncation error.
+// one place only, or with a wrong weight, breaks this at the size of the truncation error.  At float32 the
+// error of the quotient hides most of that: with one place only, the Potts model in h alone fails.  The sharp
+// check at that precision is AdvanceAveragesTheTwoPlacements.
 TYPED_TEST(DenseHotrgReplay, FrozenIsometryDerivative)
 {
   using C = TypeParam;
@@ -540,6 +555,11 @@ TYPED_TEST(DenseHotrgReplay, FrozenIsometryDerivative)
     auto impurities = impurities_of(at, basis::spin);
     impurities.push_back(coupling_impurity_of(at));
     auto const state = hotrg::replay(unit, steps, std::move(impurities));
+    // The Potts order parameter is m = (q <delta(s, 0)> - 1) / (q - 1) of the same state, truncated or not.
+    // Measured, in epsilon: 5.0 (float32) and 0 (float64), against 64.
+    if (at.which == hotrg::model::potts)
+      expect_error_at_most(hotrg::expectation(state, 0),
+                           R((at.q * hotrg::expectation(state, 2) - 1) / C::real(at.q - 1)), R(64 * C::epsilon()));
     {
       SCOPED_TRACE("in h");
       auto const along_h = [&](R const& h) { return F({at.which, at.q, at.K, h}); };

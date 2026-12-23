@@ -141,7 +141,7 @@ template <uni20::Real R> struct dense_summary
 ///          with `clusters` for a tied cluster at the cut, so with ClusterMode::Keep the bond can exceed
 ///          `bond`.  Only the two steps of the current round are held.
 /// \throws std::invalid_argument As spin_vertex, spin_magnetization, spin_energy and dense_hotrg::flow,
-///         and if the trace of a coarse tensor is zero.
+///         and if the trace of a coarse tensor is zero or not finite.
 template <uni20::Real R, class OnRound>
 dense_summary<R> dense_run(model which, int q, R const& K, R const& h, std::size_t bond, int rounds,
                            uni20::linalg::ClusterMode clusters, OnRound&& on_round)

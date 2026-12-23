@@ -190,6 +190,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert set(dense) == {"flow"}, dense.keys()
     assert dense["flow"]["title"] == "Clock and Potts dense HOTRG flow", dense["flow"]["title"]
     assert set(dense["flow"]["summary"]) >= {"unit_lnz", "K", "h", "log_prefactor"}, dense["flow"]["summary"]
+    assert set(dense["flow"]["metadata"]) >= {"engine", "model", "q", "temperature", "field", "bond", "clusters",
+                                              "precision", "rounds"}, dense["flow"]["metadata"]
     flow_rows = rows(dense["flow"])
     assert len(flow_rows) == 3
     assert list(flow_rows[0]) == ["log2_width", "bond", "discarded_y", "discarded_x", "lnz_per_site", "exact",
@@ -197,6 +199,10 @@ with tempfile.TemporaryDirectory() as tmp:
     for row in flow_rows:
         assert row["exact"] is None
         assert 0.0 < float(row["magnetization"]) < 1.0 and float(row["energy"]) < 0.0, row
+    # A negative field gives a negative order parameter.
+    against = rows(named("--engine=dense", "--model=clock", "--q=3", "--temperature=1.25", "--field=-0.2", "--bond=4",
+                         "--rounds=3")["flow"])
+    assert len(against) == 3 and all(float(row["magnetization"]) < 0.0 for row in against), against
     ising = rows(named("--engine=dense", "--model=clock", "--q=2", "--bond=4", "--rounds=2")["flow"])
     assert all(row["exact"] is not None for row in ising)
     # The exact value is that of the model without a field.
@@ -219,6 +225,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for name in block:
         assert reproducible(zero_field[name]) == reproducible(block[name]), name
         assert set(zero_field[name]["metadata"]) == set(block[name]["metadata"]), name
+        assert not {"engine", "field"} & set(block[name]["metadata"]), (name, block[name]["metadata"])
 
     # The refusals come before the file of --write-counts is created.
     p = run("--field=0.1", "--rounds=1", "--write-counts=none.txt", success=False, cwd=tmp)

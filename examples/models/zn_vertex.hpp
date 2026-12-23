@@ -54,6 +54,12 @@ template <uni20::Real R> void require_states_and_coupling(int q, R const& K)
   if (uni20::precision_of(K).is_exact()) throw std::invalid_argument("zn_vertex: K has no finite working precision");
 }
 
+template <uni20::Real R> void require_finite_entries(std::vector<R> const& list, char const* message)
+{
+  for (R const& value : list)
+    if (!uni20::isfinite(value)) throw std::invalid_argument(message);
+}
+
 template <uni20::Real R> void require_weights(int q, std::vector<R> const& lambda, R const& log_prefactor)
 {
   require_states(q);
@@ -62,6 +68,7 @@ template <uni20::Real R> void require_weights(int q, std::vector<R> const& lambd
     throw std::invalid_argument("zn_vertex: the log prefactor is not representable at this scalar's exponent range");
   for (R const& value : lambda)
     if (!(value >= 0)) throw std::invalid_argument("zn_vertex: a bond weight is negative or not a number");
+  require_finite_entries(lambda, "zn_vertex: a bond weight is not finite");
 }
 
 // cos(2 pi k / q) for k >= 0.
@@ -143,12 +150,6 @@ dense_hotrg::tensor4<R> charge_product(int q, std::vector<R> const& site, std::v
           t[u, l, r, d] = site[excess] * uni20::math::sqrt(weight(u) * weight(l) * weight(r) * weight(d));
         }
   return t;
-}
-
-template <uni20::Real R> void require_finite_entries(std::vector<R> const& list, char const* message)
-{
-  for (R const& value : list)
-    if (!uni20::isfinite(value)) throw std::invalid_argument(message);
 }
 
 // The site weights w(s) in the field h, the prefactor 2K + K shift they go with, the exponents
@@ -233,7 +234,7 @@ std::vector<R> weighted_observable(int q, std::vector<R> weight, std::vector<R> 
 ///          sqrt(lambda_u lambda_r lambda_l lambda_d) in one 1 x 1 block per conserving key.  The
 ///          working precision is that of log_prefactor.
 /// \throws std::invalid_argument If q < 2, lambda does not have q entries, a weight is negative or
-///         not a number, or log_prefactor is not finite.
+///         not finite, or log_prefactor is not finite.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
 [[nodiscard]] u1_hotrg::scaled_vertex<R, Storage> block_from_weights(int q, std::vector<R> const& lambda,
                                                                      R const& log_prefactor)
@@ -277,7 +278,7 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
 ///          conjugate on r and d, is the dense charge-basis vertex.  The working precision is that
 ///          of log_prefactor.
 /// \throws std::invalid_argument If q < 2, lambda does not have q entries, a weight is negative or
-///         not a number, or log_prefactor is not finite.
+///         not finite, or log_prefactor is not finite.
 template <uni20::Real R>
 [[nodiscard]] dense_hotrg::scaled_tensor<R> spin_from_weights(int q, std::vector<R> const& lambda,
                                                               R const& log_prefactor)
@@ -296,7 +297,7 @@ template <uni20::Real R>
 ///          lambda are the bond weights at K.  c must be even in s, which is not checked.  The working
 ///          precision is that of K.
 /// \throws std::invalid_argument If q < 2, lambda or coupling does not have q entries, a weight is
-///         negative or not a number, K is not finite and positive, or h, an entry of coupling or the
+///         negative or not finite, K is not finite and positive, or h, an entry of coupling or the
 ///         prefactor is not finite.
 template <uni20::Real R>
 [[nodiscard]] dense_hotrg::scaled_tensor<R> spin_in_field(int q, std::vector<R> const& lambda,
@@ -414,7 +415,7 @@ template <uni20::Real R>
 ///
 ///          with the prefactor of charge_in_field.  At h = 0 it is exactly zero wherever
 ///          u + l - r - d is not a multiple of q.  c must be even in s, which is not checked.
-/// \throws std::invalid_argument As spin_energy_impurity.
+/// \throws std::invalid_argument As spin_energy_impurity, or if a g_m is not finite.
 template <uni20::Real R>
 [[nodiscard]] dense_hotrg::tensor4<R> charge_energy_impurity(int q, std::vector<R> const& lambda,
                                                              std::vector<R> const& lambda_derivative,
@@ -431,6 +432,7 @@ template <uni20::Real R>
   std::vector<R> g;
   for (std::size_t m = 0; m < lambda.size(); ++m)
     g.push_back(lambda_derivative[m] / (2 * lambda[m]));
+  detail::require_finite_entries(g, "zn_vertex: a bond weight is too small for the energy in the charge basis");
   auto const leg = [&](dense_hotrg::idx charge) -> R const& { return g[static_cast<std::size_t>(charge)]; };
   for (dense_hotrg::idx u = 0; u < q; ++u)
     for (dense_hotrg::idx l = 0; l < q; ++l)

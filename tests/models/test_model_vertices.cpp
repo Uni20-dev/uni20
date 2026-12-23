@@ -315,8 +315,8 @@ TYPED_TEST(ModelVertices, DenseFormIsTheDenseVertex)
           for (idx d = 0; d < idx(q); ++d)
           {
             R const expected = reference.tensor[vertical[u], horizontal[l], horizontal[r], vertical[d]];
-            largest = std::max(largest, math::abs(expected));
-            worst = std::max(worst, math::abs(mirrored.at(u, l, r, d) - expected));
+            largest = larger_modulus<C>(largest, R(math::abs(expected)));
+            worst = larger_modulus<C>(worst, R(math::abs(mirrored.at(u, l, r, d) - expected)));
           }
     EXPECT_LE(worst, 4 * C::epsilon() * largest) << "largest difference " << format_scalar(worst);
     expect_equal(block.log_prefactor, 2 * K);
@@ -435,7 +435,7 @@ TYPED_TEST(ModelVertices, TwoStateClockIsPottsAtTwiceTheCoupling)
     for (index_type l = 0; l < 2; ++l)
       for (index_type r = 0; r < 2; ++r)
         for (index_type d = 0; d < 2; ++d)
-          worst = std::max(worst, abs(clock.tensor[u, l, r, d] - potts.tensor[u, l, r, d]));
+          worst = larger_modulus<C>(worst, R(abs(clock.tensor[u, l, r, d] - potts.tensor[u, l, r, d])));
   // Measured: 0 in the dense tensors and in the blocks (float32 and float64), against 4 eps.
   EXPECT_TRUE(worst <= 4 * C::epsilon()) << format_scalar(worst);
   expect_equal(potts.log_scale, clock.log_scale + 2 * K);
@@ -445,8 +445,8 @@ TYPED_TEST(ModelVertices, TwoStateClockIsPottsAtTwiceTheCoupling)
   ASSERT_EQ(clock_block.tensor.stored_block_count(), potts_block.tensor.stored_block_count());
   R worst_block = C::real(0);
   for (auto const& key : clock_block.tensor.stored_keys())
-    worst_block = std::max(worst_block,
-                           abs(clock_block.tensor.block(key)[0, 0, 0, 0] - potts_block.tensor.block(key)[0, 0, 0, 0]));
+    worst_block = larger_modulus<C>(
+        worst_block, R(abs(clock_block.tensor.block(key)[0, 0, 0, 0] - potts_block.tensor.block(key)[0, 0, 0, 0])));
   EXPECT_TRUE(worst_block <= 4 * C::epsilon()) << format_scalar(worst_block);
   expect_equal(potts_block.log_prefactor, clock_block.log_prefactor + 2 * K);
 }
@@ -470,8 +470,8 @@ TYPED_TEST(ModelVertices, SpinVertexIsSymmetricInItsLegs)
             {
               auto other = at;
               std::swap(other[i], other[j]);
-              worst = std::max(worst,
-                               abs(vertex.tensor[a, b, c, e] - vertex.tensor[other[0], other[1], other[2], other[3]]));
+              worst = larger_modulus<C>(
+                  worst, R(abs(vertex.tensor[a, b, c, e] - vertex.tensor[other[0], other[1], other[2], other[3]])));
             }
         }
   // Measured: 0.008 eps (float32), 0.13 eps (float64), against 4 eps.
@@ -496,19 +496,22 @@ TYPED_TEST(ModelVertices, BuildersRefuseBadInput)
   R const one = C::real(1), zero = C::real(0);
   R const infinite = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), C::precision());
   R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
-  std::vector<R> const single{one}, pair{one, one}, three{one, one, one}, negative{one, -one}, undefined{one, nan};
+  std::vector<R> const single{one}, pair{one, one}, three{one, one, one}, negative{one, -one}, undefined{one, nan},
+      unbounded{one, infinite};
 
   EXPECT_THROW(static_cast<void>(zn_vertex::block_from_weights<R>(1, single, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::block_from_weights<R>(2, three, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::block_from_weights<R>(2, pair, infinite)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::block_from_weights<R>(2, negative, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::block_from_weights<R>(2, undefined, zero)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(zn_vertex::block_from_weights<R>(2, unbounded, zero)), std::invalid_argument);
 
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(1, single, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, three, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, pair, infinite)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, negative, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, undefined, zero)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, unbounded, zero)), std::invalid_argument);
 }
 
 // A comparison with a NaN is false, so a tensor with one element that is not finite must not reach a bound
@@ -594,7 +597,7 @@ TYPED_TEST(ModelVertices, FieldVertexIsTheSumOverStates)
               for (int s = 0; s < q; ++s)
                 sum += site.weight[static_cast<std::size_t>(s)] * root_bond(s - a) * root_bond(s - b) *
                        root_bond(s - c) * root_bond(s - e);
-              worst = std::max(worst, R(abs(vertex.tensor[a, b, c, e] - sum)));
+              worst = larger_modulus<C>(worst, R(abs(vertex.tensor[a, b, c, e] - sum)));
             }
       // Measured, in epsilon times the largest element: 1.4 (float32, clock 5) and 0.7 (float64, clock 5),
       // against 32.  The prefactor: 0 (float32 and float64), against 8 eps.
@@ -794,7 +797,9 @@ TYPED_TEST(ModelVertices, FieldBuildersRefuseBadInput)
     for (std::vector<R> const& undefined : {std::vector<R>{value, one}, std::vector<R>{one, value}})
     {
       SCOPED_TRACE("a list with the entries " + format_scalar(undefined[0]) + ", " + format_scalar(undefined[1]));
+      expect_vertex_refused(2, undefined, pair, one, h);
       expect_vertex_refused(2, pair, undefined, one, h);
+      expect_refused(2, undefined, pair, pair, one, h);
       expect_refused(2, pair, undefined, pair, one, h);
       expect_refused(2, pair, pair, undefined, one, h);
     }
@@ -1017,23 +1022,46 @@ TYPED_TEST(ModelVertices, EnergyBuildersRefuseBadInput)
 
   std::vector<R> const pair{one, one};
   auto const expect_refused = [&](std::vector<R> const& lambda, std::vector<R> const& derivative,
-                                  std::vector<R> const& coupling) {
-    EXPECT_THROW(static_cast<void>(zn_vertex::spin_energy_impurity<R>(2, lambda, derivative, coupling, one, h)),
+                                  std::vector<R> const& coupling, R const& K, R const& field) {
+    EXPECT_THROW(static_cast<void>(zn_vertex::spin_energy_impurity<R>(2, lambda, derivative, coupling, K, field)),
                  std::invalid_argument);
-    EXPECT_THROW(static_cast<void>(zn_vertex::charge_energy_impurity<R>(2, lambda, derivative, coupling, one, h)),
+    EXPECT_THROW(static_cast<void>(zn_vertex::charge_energy_impurity<R>(2, lambda, derivative, coupling, K, field)),
                  std::invalid_argument);
   };
   EXPECT_NO_THROW(static_cast<void>(zn_vertex::spin_energy_impurity<R>(2, pair, pair, pair, one, h)));
   EXPECT_NO_THROW(static_cast<void>(zn_vertex::charge_energy_impurity<R>(2, pair, pair, pair, one, h)));
-  expect_refused({one, zero}, pair, pair);
-  expect_refused({zero, one}, pair, pair);
-  for (std::vector<R> const& wrong :
-       {std::vector<R>{}, std::vector<R>{one}, std::vector<R>{one, one, one}, std::vector<R>{one, nan}})
+  expect_refused({one, zero}, pair, pair, one, h);
+  expect_refused({zero, one}, pair, pair, one, h);
+  for (std::vector<R> const& wrong : {std::vector<R>{}, std::vector<R>{one}, std::vector<R>{one, one, one},
+                                      std::vector<R>{one, nan}, std::vector<R>{one, infinite}})
   {
-    SCOPED_TRACE("a list of " + std::to_string(wrong.size()) + " entries");
-    expect_refused(wrong, pair, pair);
-    expect_refused(pair, wrong, pair);
-    expect_refused(pair, pair, wrong);
+    std::string entries;
+    for (R const& value : wrong)
+      entries += " " + format_scalar(value);
+    SCOPED_TRACE("the list [" + entries + " ]");
+    expect_refused(wrong, pair, pair, one, h);
+    expect_refused(pair, wrong, pair, one, h);
+    expect_refused(pair, pair, wrong, one, h);
+  }
+  R const large = largest_power_of_two<C>();
+  {
+    SCOPED_TRACE("a prefactor out of range");
+    R const K = C::real(4);
+    expect_refused(pair, pair, pair, K, large);
+    for (auto const which : {dense::model::clock, dense::model::potts})
+    {
+      EXPECT_THROW(static_cast<void>(spin_energy_of<R>(which, 3, K, large)), std::invalid_argument);
+      EXPECT_THROW(static_cast<void>(charge_energy_of<R>(which, 3, K, large)), std::invalid_argument);
+    }
+  }
+  {
+    SCOPED_TRACE("a positive weight too small to divide by");
+    // 1 / (2 tiny), the g_m of both calls up to rounding, is 4 times the largest power of two.
+    R const tiny = 1 / large / 8;
+    ASSERT_TRUE(tiny > 0);
+    EXPECT_THROW(static_cast<void>(zn_vertex::charge_energy_impurity<R>(2, {one, tiny}, pair, pair, one, h)),
+                 std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(clock_model::charge_energy<R>(2, tiny, h)), std::invalid_argument);
   }
 }
 } // namespace

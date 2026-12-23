@@ -270,7 +270,7 @@ int run_checks(outputs& out)
 
   // The dense run at q = 2, bond 8, 12 rounds.  Measured against the closed form of u: the central
   // difference 8.1e-8 and 7.0e-8, its own error, which falls by 4 when the step halves; the run 4.1e-4 and
-  // 6.7e-4, the truncation at bond 8, settled by round 9: the bound is three times the larger.  At
+  // 6.7e-4, the truncation at bond 8, settled by round 9: the bound is about three times the larger.  At
   // bond 12 the run is within 1.5e-4.
   for (auto const& [K, where] : std::vector<std::pair<double, std::string>>{{0.40, "K = 0.40"}, {0.50, "K = 0.50"}})
   {

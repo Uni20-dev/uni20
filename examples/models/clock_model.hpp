@@ -167,7 +167,7 @@ template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> spin_energy(int q
 /// \brief The charge-basis impurity of the energy per site in units of J, with the prefactor of
 ///        charge_vertex(q, K, h) (zn_vertex::charge_energy_impurity).
 /// \details At h = 0 it is exactly zero wherever u + l - r - d is not a multiple of q.
-/// \throws std::invalid_argument As spin_energy.
+/// \throws std::invalid_argument As spin_energy, or if a bond weight is too small to divide by.
 template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> charge_energy(int q, R const& K, R const& h)
 {
   return zn_vertex::charge_energy_impurity<R>(q, bond_weights(q, K), bond_weight_derivatives(q, K),

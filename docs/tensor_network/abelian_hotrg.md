@@ -36,7 +36,7 @@ modules it needs. `dense_hotrg.hpp` still holds the clock and Potts bond
 weights, critical couplings and charge-basis vertex, which the modules call.
 `zn_vertex.hpp` knows no model either: it turns the `q` bond weights a model
 module supplies into the block and the spin form. It refuses a weight that is
-negative or not a number, and the spin form is for weights with
+negative or not finite, and the spin form is for weights with
 `λ_m = λ_{q-m}`. It also builds the dense forms in an external field, described
 under [External field](#external-field-and-magnetization) and [Energy](#energy).
 
@@ -212,7 +212,8 @@ the magnetization, `u` for the energy, with no factor or constant to add.
 `clock_model` and `potts_model` both have all nine. The six that take `h` throw
 `std::invalid_argument` for a field or a prefactor that is not finite, and where
 `bond_weights` does; the two energy functions also for a bond weight that is
-zero. `bond_weight_derivatives` throws it for `q < 2` and for a `K` that is not
+zero, and `charge_energy` for one so small that a `g_m` is not finite.
+`bond_weight_derivatives` throws it for `q < 2` and for a `K` that is not
 finite and positive, `field_coupling` and `order_parameter` for `q < 2` only.
 
 ## The dense engine mode
