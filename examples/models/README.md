@@ -828,15 +828,17 @@ element type the flow takes.
 ## Clock and Potts HOTRG on Z(q) block tensors
 
 `clock_potts_hotrg_example.cpp` coarse-grains the square-lattice `q`-state clock
-and Potts models with HOTRG on Z(q) block tensors. The engine is
-`u1_hotrg.hpp`, the engine of both this example and the XY example, generic over
-one U(1) or Z(N) factor; `clock_potts_hotrg.hpp` builds the vertex. The site
-tensor is the morphism `T : (l, d) ← (u, r)` with `q_u + q_r = q_l + q_d (mod q)`, one 1 x 1
-block per conserving key, and the element `sqrt(λ_u λ_r λ_l λ_d)` of the bond
-Fourier weights `λ` of `dense_hotrg.hpp`. The charges are the residues
-`0 .. q-1` of the factor `Q:Z(q)`. A vertex carries the factor `exp(2K)`, which
-the flow restores in `ln Z / N`, so low temperatures stay finite. Build the
-executable with `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
+and Potts models with HOTRG on Z(q) block tensors. The engine is `u1_hotrg.hpp`,
+the engine of both this example and the XY example, generic over one U(1) or
+Z(N) factor. The modules `clock_model.hpp` and `potts_model.hpp` give the vertex
+of each model, built on `zn_vertex.hpp`; `clock_potts_hotrg.hpp` selects between
+them. The site tensor is the morphism `T : (l, d) ← (u, r)` with
+`q_u + q_r = q_l + q_d (mod q)`, one 1 x 1 block per conserving key, and the
+element `sqrt(λ_u λ_r λ_l λ_d)` of the bond Fourier weights `λ` of
+`dense_hotrg.hpp`. The charges are the residues `0 .. q-1` of the factor
+`Q:Z(q)`. A vertex carries the factor `exp(2K)`, which the flow restores in
+`ln Z / N`, so low temperatures stay finite. Build the executable with
+`UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
 
 ```bash
 ./build/examples/clock_potts_hotrg_example                 # Potts q = 3, T = 1, bond 16, 4 rounds
@@ -890,7 +892,7 @@ tensors has circumference `m × 2^log2_width`.
 | `--clusters=drop` | Drop the whole cluster to stay within `D`. An empty bond is an error. |
 | `--clusters=split` | Take the original prefix even at a tie. |
 | `--max-distance=R` | Either rule, restricted to charges with `min(k, q - k) <= R`. |
-| `--counts=FILE` | Explicit `D_k`: one line per move, `k:count k:count ...`, moves in the order y, x, y, x. A listed move is taken as written, whatever `--rule`, `--bond` and `--max-distance` say. Moves beyond the file fall back to `--rule` and `--max-distance`. |
+| `--counts=FILE` | Explicit `D_k`: one line per move, `k:count k:count ...`, moves in the order y, x, y, x. A listed move is taken as written, whatever `--rule`, `--bond`, `--clusters` and `--max-distance` say. Moves beyond the file fall back to `--rule`, `--bond`, `--clusters` and `--max-distance`. |
 
 `--clusters` applies to the global rule only and is refused with the pairs rule.
 At very low temperature the charges are degenerate and the leading cluster holds

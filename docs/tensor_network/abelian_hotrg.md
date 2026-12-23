@@ -11,7 +11,9 @@ counterpart is [Dense HOTRG](dense_hotrg.md).
 | --- | --- |
 | `u1_hotrg.hpp` | `charge_group`, the XY vertex, the cut rules, the step, the flow, the ring readers |
 | `u1_hotrg_reference.hpp` | the same quantities by dense loops, for comparison only |
-| `clock_potts_hotrg.hpp` | `zn_vertex`, the block form of the clock and Potts vertex, `coupling`, and the example's ring reader |
+| `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling and the three forms of the vertex |
+| `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor |
+| `clock_potts_hotrg.hpp` | `block_vertex`, the vertex of the selected model, `coupling`, and the example's ring reader |
 | `xy_hotrg_example.cpp` and the other `xy_hotrg_*` files | the XY executable, its checks and level spectroscopy |
 | `clock_potts_hotrg_example.cpp` and the other `clock_potts_hotrg_*` files | the clock and Potts executable and the table behind `--check` |
 
@@ -22,6 +24,47 @@ integer charges. A tensor whose symmetry has several factors, another group
 type, a half-integer charge, or a sector of degree other than 1 is refused.
 Dense arrays appear only in the reference header, in the tests and in the
 checks, never on the symmetric path.
+
+## Models and bases
+
+Each model has a module that gives its initial tensor; the engines know no
+model. A module includes the engine headers whose tensor types it returns, an
+engine includes no module, and a caller (an example, a test) includes the
+modules it needs. `dense_hotrg.hpp` still holds the clock and Potts bond
+weights, critical couplings and charge-basis vertex, which the modules call.
+
+| Model | Spin basis, dense | Charge basis, dense | Charge basis, block tensor |
+| --- | --- | --- | --- |
+| clock | `spin_vertex` | `charge_vertex` | `block_vertex`, Z(q), zero field only |
+| Potts | `spin_vertex` | `charge_vertex` | `block_vertex`, Z(q), zero field only |
+
+The Ising model is the clock model at `q = 2`.
+
+In the spin basis the legs are indexed by the local variable `s = 0 .. q-1`,
+and the vertex is `T[a,b,c,e] = sum_s M(s-a) M(s-b) M(s-c) M(s-e)`, the
+differences taken mod q, with
+
+```text
+M(d) = (1/q) sum_{m = 0}^{q-1} sqrt(sqrt(q) λ_m) cos(2 pi m d / q)
+```
+
+the symmetric square root of the bond Boltzmann matrix `W(s - s')`, `exp(K)`
+factored out. It exists for ferromagnetic coupling, where the Fourier weights
+`λ_m` are not negative, which `bond_weights` already requires.
+
+In the charge basis the legs are indexed by the characters of Z(q). It is the
+unitary Fourier transform of the spin basis, `F[a, m] = exp(2 pi i a m / q) / sqrt(q)`
+on `u` and `l` and its conjugate on `r` and `d`, with the normalization of
+`bond_weights`, `sqrt(q) λ_m` being the eigenvalues of `W`:
+
+```text
+charge[u,l,r,d] = (1 / q^2) sum_{a,b,c,e} T[a,b,c,e] exp(2 pi i (a u + b l - c r - e d) / q)
+                = delta(u + l - r - d mod q) sqrt(λ_u λ_l λ_r λ_d)
+```
+
+Dense forms use the layout `[u, l, r, d]` of the dense engine; the block form is
+`T : (l, d) <- (u, r)` with key order `[l, d, u, r]`, its mirror image. Every
+form carries the same logarithmic prefactor `2K`.
 
 ## The charge group
 
@@ -56,10 +99,10 @@ comparison with a dense array looks the index up by charge
 
 `T` has the key order `[l, d, u, r]`: inputs on top and on the right, outputs
 on the left and at the bottom. The two vertical faces share one `BlockSpace`
-and the two horizontal faces another. The clock and Potts vertex has one 1 x 1
-block per conserving key, with the element `sqrt(λ_u λ_r λ_l λ_d)` of the bond
-Fourier weights of `dense_hotrg.hpp`, and carries the factor `exp(2K)`, which
-the flow restores in `ln Z / N`.
+and the two horizontal faces another. The clock and Potts `block_vertex` has one
+1 x 1 block per conserving key, with the element `sqrt(λ_u λ_r λ_l λ_d)` of the
+bond Fourier weights of `dense_hotrg.hpp`, and carries the factor `exp(2K)`,
+which the flow restores in `ln Z / N`.
 
 `dense_hotrg.hpp` and `cytnx_rg` use `T[ym, xm, xp, yp] = [u, l, r, d]` with `u`
 and `l` as inputs and the rule `u + l = r + d`. The engine here is its mirror
@@ -73,7 +116,7 @@ the tests check against the dense engine; the cross-check below compares with
 
 Two facts are tested and not assumed:
 
-- The dense form of the block vertex equals `dense_hotrg::vertex` at the
+- The dense form of the block vertex equals `charge_vertex` at the
   mirror, for `q = 2 .. 5` clock and `q = 3, 4` Potts.
 - Uni20 labels the new bond of a cut by the charge of the fused input pair,
   the group's sum of its two labels, without conjugation: the labels of the
@@ -161,7 +204,8 @@ levels under the twist, and that request is refused too.
 
 `clock_potts_hotrg_example --check` runs the following in fp64, one row per
 item in the `checks` table, and exits non-zero if any row fails. The
-bounds are the ones of `tests/models/test_zn_hotrg.cpp`, which runs the same
+bounds are the ones of `tests/models/test_zn_hotrg.cpp` and
+`tests/models/test_model_vertices.cpp`, which run the same
 comparisons in every precision the flow takes, except the executable's ring
 reader and the sanity ranges, which only the checks run.
 
@@ -183,7 +227,8 @@ the typed suites run each test once per precision.
 | --- | --- | --- | --- |
 | `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group and what it refuses |
 | `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 6 | the cut rules on given spectra |
-| `test_zn_hotrg.cpp` | `ClockPottsVertex` | 5 | the Z(q) vertex |
+| `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
+| `test_model_vertices.cpp` | `ModelVertices` | 10 | the clock and Potts modules: their three forms, critical couplings and refusals |
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 11 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex |

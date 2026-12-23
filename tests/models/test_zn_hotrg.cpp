@@ -252,7 +252,7 @@ template <class R> bool relatively_near(R const& a, R const& b, R const& bound)
 }
 
 // ---------------------------------------------------------------------------------------------
-// The Z(N) clock and Potts vertex
+// The temperature of the clock and Potts example
 // ---------------------------------------------------------------------------------------------
 
 namespace clock_potts = uni20::examples::clock_potts_hotrg;
@@ -260,64 +260,6 @@ namespace dense = uni20::examples::dense_hotrg;
 
 template <class C> class ClockPottsVertex : public PrecisionTest<C> {};
 TYPED_TEST_SUITE(ClockPottsVertex, Cases);
-
-TYPED_TEST(ClockPottsVertex, DenseFormIsTheDenseVertex)
-{
-  using C = TypeParam;
-  using R = typename C::real_type;
-  R const K = C::real(1) / 2;
-  for (auto const& [which, q] : std::vector<std::pair<dense::model, int>>{{dense::model::clock, 2},
-                                                                          {dense::model::clock, 3},
-                                                                          {dense::model::clock, 4},
-                                                                          {dense::model::clock, 5},
-                                                                          {dense::model::potts, 3},
-                                                                          {dense::model::potts, 4}})
-  {
-    SCOPED_TRACE(std::string(clock_potts::model_name(which)) + " q=" + std::to_string(q));
-    auto const block = clock_potts::zn_vertex<R>(which, q, K);
-    auto const reference = dense::vertex<R>(which, q, K);
-    auto const mirrored = hotrg::reference::to_dense_reference(block.tensor);
-    ASSERT_EQ(mirrored.n, (std::array<idx, 4>{idx(q), idx(q), idx(q), idx(q)}));
-    // A BlockSpace keeps its sectors in the packed order of the charges, which for Z(4) is not the
-    // residue order, so the dense index of the mirror image is looked up by its charge.
-    auto const vertical = hotrg::reference::dense_charges(block.tensor.domain().template space<0>());
-    auto const horizontal = hotrg::reference::dense_charges(block.tensor.domain().template space<1>());
-    R largest = C::real(0);
-    R worst = C::real(0);
-    for (idx u = 0; u < idx(q); ++u)
-      for (idx l = 0; l < idx(q); ++l)
-        for (idx r = 0; r < idx(q); ++r)
-          for (idx d = 0; d < idx(q); ++d)
-          {
-            R const expected = reference.tensor[vertical[u], horizontal[l], horizontal[r], vertical[d]];
-            largest = std::max(largest, math::abs(expected));
-            worst = std::max(worst, math::abs(mirrored.at(u, l, r, d) - expected));
-          }
-    EXPECT_LE(worst, 4 * C::epsilon() * largest) << "largest difference " << format_scalar(worst);
-    expect_equal(block.log_prefactor, 2 * K);
-  }
-}
-
-TYPED_TEST(ClockPottsVertex, StoresEveryConservingKey)
-{
-  using C = TypeParam;
-  using R = typename C::real_type;
-  R const K = C::real(1) / 2;
-  EXPECT_EQ(clock_potts::zn_vertex<R>(dense::model::potts, 3, K).tensor.stored_block_count(), 27u);
-  EXPECT_EQ(clock_potts::zn_vertex<R>(dense::model::clock, 4, K).tensor.stored_block_count(), 64u);
-}
-
-TYPED_TEST(ClockPottsVertex, ThreeStateClockIsPotts)
-{
-  using C = TypeParam;
-  using R = typename C::real_type;
-  R const K = C::real(1) / 2;
-  R const lhs = math::exp(2 * K) * hotrg::torus_trace(clock_potts::zn_vertex<R>(dense::model::clock, 3, K).tensor);
-  R const potts_K = 3 * K / 2;
-  R const rhs = math::exp(-K) * math::exp(2 * potts_K) *
-                hotrg::torus_trace(clock_potts::zn_vertex<R>(dense::model::potts, 3, potts_K).tensor);
-  EXPECT_TRUE(relatively_near(lhs, rhs, 16 * C::epsilon())) << format_scalar(lhs) << " against " << format_scalar(rhs);
-}
 
 TYPED_TEST(ClockPottsVertex, CouplingIsInverseTemperature)
 {
@@ -340,25 +282,8 @@ TYPED_TEST(ClockPottsVertex, CouplingIsInverseTemperature)
   }
 }
 
-TYPED_TEST(ClockPottsVertex, LowTemperatureVertexIsFinite)
-{
-  using C = TypeParam;
-  using R = typename C::real_type;
-  R const K = clock_potts::coupling<R>("0.0001", C::precision());
-  for (auto const& [which, q] :
-       std::vector<std::pair<dense::model, int>>{{dense::model::clock, 5}, {dense::model::potts, 3}})
-  {
-    SCOPED_TRACE(std::string(clock_potts::model_name(which)) + " q=" + std::to_string(q));
-    auto const vertex = clock_potts::zn_vertex<R>(which, q, K);
-    for (auto const& key : vertex.tensor.stored_keys())
-      EXPECT_TRUE(math::isfinite(vertex.tensor.block(key)[0, 0, 0, 0]));
-    EXPECT_TRUE(math::isfinite(hotrg::torus_trace(vertex.tensor)));
-    expect_equal(vertex.log_prefactor, 2 * K);
-  }
-}
-
 // ---------------------------------------------------------------------------------------------
-// The engine on Z(N): exact checks and the conventions of spec 6.4
+// The engine on Z(N): exact checks and conventions
 // ---------------------------------------------------------------------------------------------
 
 template <class C> class ZnHotrg : public PrecisionTest<C> {};
@@ -479,7 +404,8 @@ TYPED_TEST(ZnHotrg, GramEigensolversKeepTheSvdSubspace)
   using C = TypeParam;
   using R = typename C::real_type;
   auto const theta = hotrg::gram_y(
-      clock_potts::zn_vertex<R>(dense::model::potts, 3, fraction_of_critical<C>(dense::model::potts, 3, 9, 10)).tensor);
+      clock_potts::block_vertex<R>(dense::model::potts, 3, fraction_of_critical<C>(dense::model::potts, 3, 9, 10))
+          .tensor);
   auto projection = [&](hotrg::cut_rule const& rule, hotrg::cut_record<R>& record) {
     auto const w = hotrg::detail::cut_isometry(theta, rule, record);
     // A projector is independent of eigenvector signs and rotations within a kept cluster.
@@ -501,7 +427,7 @@ TYPED_TEST(ZnHotrg, GramEigensolversKeepTheSvdSubspace)
   }
 }
 
-// Spec 6.6, against definitions: the Gram of the fused right pair.
+// Against definitions: the Gram of the fused right pair.
 TYPED_TEST(ZnHotrg, GramMatchesItsDefinition)
 {
   using C = TypeParam;
@@ -510,7 +436,7 @@ TYPED_TEST(ZnHotrg, GramMatchesItsDefinition)
        std::vector<std::pair<dense::model, int>>{{dense::model::clock, 3}, {dense::model::potts, 4}})
   {
     SCOPED_TRACE(trace_name(which, q));
-    auto const t = clock_potts::zn_vertex<R>(which, q, fraction_of_critical<C>(which, q, 9, 10)).tensor;
+    auto const t = clock_potts::block_vertex<R>(which, q, fraction_of_critical<C>(which, q, 9, 10)).tensor;
     auto const [worst, largest] =
         dense_distance(hotrg::reference::to_dense_reference(hotrg::gram_y(t)),
                        hotrg::reference::gram_reference(hotrg::reference::to_dense_reference(t)));
@@ -520,7 +446,7 @@ TYPED_TEST(ZnHotrg, GramMatchesItsDefinition)
   }
 }
 
-// Spec 6.6, against definitions: an untruncated step keeps the 1 x 2 torus, an untruncated round the 2 x 2 torus.
+// Against definitions: an untruncated step keeps the 1 x 2 torus, an untruncated round the 2 x 2 torus.
 TYPED_TEST(ZnHotrg, UntruncatedStepAndRoundKeepTheTorus)
 {
   using C = TypeParam;
@@ -530,7 +456,7 @@ TYPED_TEST(ZnHotrg, UntruncatedStepAndRoundKeepTheTorus)
        std::vector<std::pair<dense::model, int>>{{dense::model::clock, 3}, {dense::model::potts, 4}})
   {
     SCOPED_TRACE(trace_name(which, q));
-    auto [t, log_prefactor] = clock_potts::zn_vertex<R>(which, q, fraction_of_critical<C>(which, q, 9, 10));
+    auto [t, log_prefactor] = clock_potts::block_vertex<R>(which, q, fraction_of_critical<C>(which, q, 9, 10));
     auto const d = hotrg::reference::to_dense_reference(t);
     R const column = hotrg::reference::column_torus_reference(d);
     R const step = hotrg::torus_trace(hotrg::step_y(t, untruncated()).tensor);
@@ -546,7 +472,7 @@ TYPED_TEST(ZnHotrg, UntruncatedStepAndRoundKeepTheTorus)
   }
 }
 
-// Spec 6.6, against exact results: enumerated 2 x 2 tori at N = 3 and 4, with a compensated sum.
+// Against exact results: enumerated 2 x 2 tori at N = 3 and 4, with a compensated sum.
 TYPED_TEST(ZnHotrg, TwoByTwoTorusMatchesEnumeration)
 {
   using C = TypeParam;
@@ -556,7 +482,7 @@ TYPED_TEST(ZnHotrg, TwoByTwoTorusMatchesEnumeration)
   {
     SCOPED_TRACE(trace_name(dense::model::clock, q));
     R const K = fraction_of_critical<C>(dense::model::clock, q, 9, 10);
-    auto [t, log_prefactor] = clock_potts::zn_vertex<R>(dense::model::clock, q, K);
+    auto [t, log_prefactor] = clock_potts::block_vertex<R>(dense::model::clock, q, K);
     auto const record = hotrg::flow(t, log_prefactor, every_move(untruncated()), 1);
     R const z = math::exp(4 * record.lnz.at(0));
     R const exact = enumerated_clock_torus<C>(q, K);
@@ -579,7 +505,7 @@ using OnsagerCases = testing::Types<PrecisionCase<PrecisionKind::float64, false>
 template <class C> class ZnHotrgOnsager : public PrecisionTest<C> {};
 TYPED_TEST_SUITE(ZnHotrgOnsager, OnsagerCases);
 
-// Spec 6.6, against exact results: Onsager's ln Z/N at q = 2, at the bounds of the dense example at
+// Against exact results: Onsager's ln Z/N at q = 2, at the bounds of the dense example at
 // bond 8 (ising_hotrg_example.cpp, onsager()).  They bound the truncation, not the rounding.
 // Measured in float64: 2.9e-6 at K = 0.40 and 1.4e-5 at K_c, the dense example's own errors.
 TYPED_TEST(ZnHotrgOnsager, IsingFlowMatchesOnsager)
@@ -591,7 +517,7 @@ TYPED_TEST(ZnHotrgOnsager, IsingFlowMatchesOnsager)
   for (auto const& [K, bound] :
        std::vector<std::pair<R, R>>{{C::real(4) / 10, C::real(1) / 100000}, {critical, C::real(5) / 100000}})
   {
-    auto [t, log_prefactor] = clock_potts::zn_vertex<R>(dense::model::clock, 2, K);
+    auto [t, log_prefactor] = clock_potts::block_vertex<R>(dense::model::clock, 2, K);
     auto const record = hotrg::flow(t, log_prefactor, every_move(pairs_rule(8)), 12);
     R const exact = dense::onsager_lnz(K);
     R const error = abs(record.lnz.back() - exact) / exact;
@@ -599,27 +525,27 @@ TYPED_TEST(ZnHotrgOnsager, IsingFlowMatchesOnsager)
   }
 }
 
-// Spec 6.6, against exact results: the 4-state clock model at K is two Ising copies at K/2.
+// Against exact results: the 4-state clock model at K is two Ising copies at K/2.
 TYPED_TEST(ZnHotrg, FourStateClockIsTwoIsingCopies)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   R const K = C::real(3) / 10;
-  auto [four, log_four] = clock_potts::zn_vertex<R>(dense::model::clock, 4, K);
-  auto [two, log_two] = clock_potts::zn_vertex<R>(dense::model::clock, 2, K / 2);
+  auto [four, log_four] = clock_potts::block_vertex<R>(dense::model::clock, 4, K);
+  auto [two, log_two] = clock_potts::block_vertex<R>(dense::model::clock, 2, K / 2);
   auto const clock = hotrg::flow(four, log_four, every_move(untruncated()), 1);
   auto const ising = hotrg::flow(two, log_two, every_move(untruncated()), 1);
   // Measured: 6 eps (float64), 0 (float32).
   expect_error_at_most(clock.lnz.at(0), 2 * ising.lnz.at(0), 64 * C::epsilon());
 }
 
-// Spec 6.6, against the dense engine: a truncated flow whose cuts split no degenerate group.
+// Against the dense engine: a truncated flow whose cuts split no degenerate group.
 TYPED_TEST(ZnHotrg, DenseEngineAgreesWithoutTies)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   R const K = fraction_of_critical<C>(dense::model::potts, 3, 9, 10);
-  auto [t, log_prefactor] = clock_potts::zn_vertex<R>(dense::model::potts, 3, K);
+  auto [t, log_prefactor] = clock_potts::block_vertex<R>(dense::model::potts, 3, K);
   auto const block = hotrg::flow(t, log_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 12}), 3);
   auto const reference = dense::flow(dense::vertex<R>(dense::model::potts, 3, K), 12, 3);
   ASSERT_EQ(block.lnz.size(), 3u);
@@ -639,13 +565,13 @@ TYPED_TEST(ZnHotrg, DenseEngineAgreesWithoutTies)
         << "round " << r << ": " << format_scalar(block.lnz[r]) << " against " << format_scalar(reference.lnz[r]);
 }
 
-// Spec 6.4: the pairs rule keeps the k-th states of a charge and of its dual together.
+// The pairs rule keeps the k-th states of a charge and of its dual together.
 TYPED_TEST(ZnHotrg, PairsRuleKeepsConjugatesTogether)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   R const K = dense::critical_coupling<R>(dense::model::clock, 3, C::precision());
-  auto [t, log_prefactor] = clock_potts::zn_vertex<R>(dense::model::clock, 3, K);
+  auto [t, log_prefactor] = clock_potts::block_vertex<R>(dense::model::clock, 3, K);
   auto const record = hotrg::flow(t, log_prefactor, every_move(pairs_rule(10)), 3);
   ASSERT_EQ(record.lnz.size(), 3u);
   // The charges 1 and 2 are partners, so their kept Gram eigenvalues differ by rounding only.  Measured:
@@ -663,14 +589,14 @@ TYPED_TEST(ZnHotrg, PairsRuleKeepsConjugatesTogether)
 template <class C> auto clock_three()
 {
   using R = typename C::real_type;
-  return clock_potts::zn_vertex<R>(dense::model::clock, 3, fraction_of_critical<C>(dense::model::clock, 3, 9, 10))
+  return clock_potts::block_vertex<R>(dense::model::clock, 3, fraction_of_critical<C>(dense::model::clock, 3, 9, 10))
       .tensor;
 }
 
 // Explicit D_k with D_1 != D_2: a step with these counts leaves a tensor that is not C-symmetric.
 std::map<int, idx> conjugation_breaking_counts() { return {{0, 3}, {1, 3}, {2, 2}}; }
 
-// Spec 6.4, with a charge-conjugation-breaking input: the labels of the cut's spectrum are the
+// With a charge-conjugation-breaking input: the labels of the cut's spectrum are the
 // charges of the fused right pair, which is the dense left pair of the mirror image.
 TYPED_TEST(ZnHotrg, ConjugationBreakingLabelsMatchTheDefinition)
 {
@@ -747,7 +673,7 @@ TYPED_TEST(ZnHotrg, ConjugationBreakingLabelsMatchTheDefinition)
 template <class C> auto coarse_clock(int q)
 {
   using R = typename C::real_type;
-  auto [t, log_prefactor] = clock_potts::zn_vertex<R>(
+  auto [t, log_prefactor] = clock_potts::block_vertex<R>(
       dense::model::clock, q, dense::critical_coupling<R>(dense::model::clock, q, C::precision()));
   (void)hotrg::flow(t, log_prefactor, every_move(pairs_rule(8)), 2);
   return std::move(t);
@@ -824,7 +750,7 @@ void expect_leading_ring_levels(hotrg::site_tensor<typename C::real_type> const&
       << format_scalar(dense_any[next]);
 }
 
-// Spec 6.6, against definitions: the rings of one, two and three tensors against dense sectors
+// Against definitions: the rings of one, two and three tensors against dense sectors
 // diagonalized whole, with and without the zero-momentum projection.
 TYPED_TEST(ZnHotrg, RingsMatchDenseReferenceAtZ3AndZ4)
 {
@@ -879,7 +805,7 @@ TYPED_TEST(ZnHotrg, RingsMatchDenseReferenceAtZ3AndZ4)
   }
 }
 
-// Spec 6.4, with a charge-conjugation-breaking input: ring sector k is the total vertical charge k
+// With a charge-conjugation-breaking input: ring sector k is the total vertical charge k
 // in the engine and in the dense reference.  The coarse tensors of the test above are C-symmetric,
 // with equal sectors k and N - k, so they cannot see the two exchanged.  Nor can the tensor of the
 // step along y alone with D_1 != D_2: C followed by the reflection l <-> r keeps its horizontal
@@ -946,7 +872,7 @@ TYPED_TEST(ZnHotrg, ConjugationBreakingRingSectorsMatchTheDefinition)
   }
 }
 
-// Review focus 3: the twist exists only where the group has one, and is (-1)^k at even N.
+// The twist exists only where the group has one, and is (-1)^k at even N.
 TYPED_TEST(ZnHotrg, TwistFollowsTheGroup)
 {
   using C = TypeParam;

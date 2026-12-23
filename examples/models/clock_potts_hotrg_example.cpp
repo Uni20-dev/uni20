@@ -117,7 +117,7 @@ template <class R> int run_flow(options const& o, outputs& out)
   auto const schedule = make_schedule(o);
   auto const which = o.model == "potts" ? model::potts : model::clock;
   R const K = coupling<R>(o.temperature, uni20::native_precision<R>());
-  auto [t, log_prefactor] = zn_vertex<R>(which, o.q, K);
+  auto [t, log_prefactor] = block_vertex<R>(which, o.q, K);
   auto const exact = exact_lnz<R>(o, K);
   auto flow = make_data_table("Clock and Potts HOTRG flow", p::data_table_options{.retain = p::retention::none},
                               data_column<int>("log2_width"), data_column<idx>("bond"),
