@@ -705,9 +705,10 @@ The programs in `examples/models` and `tests/models` need the most memory by far
 With the collector off, `xy_hotrg_example.cpp` takes about 12 GiB in a Debug build
 with binary128 kernels (9 GiB with it on), and others take 6 to 9 GiB. Two of them
 exceed the 16 GB of a GitHub runner. On a host with little memory, configure with
-`-DUNI20_MODEL_COMPILE_JOBS=1`. Ninja then compiles these sources one at a time and
-builds everything else in parallel as before. The GitHub job for wide scalars does
-this. The default is no limit.
+`-DUNI20_MODEL_COMPILE_JOBS=1 -DUNI20_BUILD_COMBINED_TESTS=OFF`. Ninja then compiles
+these sources one at a time and builds everything else in parallel as before. The
+combined test program compiles the model tests a second time without the limit. The
+GitHub job for wide scalars uses both options. The default is no limit.
 
 Code outside Uni20's build is not covered. A program that includes Uni20 headers
 and shows one of these errors with an affected GCC needs the same parameter.

@@ -8,6 +8,11 @@
 # once. The rest of the build keeps its parallelism. Other generators ignore it.
 set(UNI20_MODEL_COMPILE_JOBS 0 CACHE STRING "Number of model sources that Ninja compiles at once (0: no limit)")
 if(UNI20_MODEL_COMPILE_JOBS GREATER 0)
+  # CMake reads CMAKE_JOB_POOLS only while the property is unset. Keep its pools.
+  get_property(_uni20_job_pools_set GLOBAL PROPERTY JOB_POOLS SET)
+  if(NOT _uni20_job_pools_set)
+    set_property(GLOBAL PROPERTY JOB_POOLS ${CMAKE_JOB_POOLS})
+  endif()
   set_property(GLOBAL APPEND PROPERTY JOB_POOLS uni20_model_compile=${UNI20_MODEL_COMPILE_JOBS})
   set(_uni20_model_targets "")
   if(UNI20_BUILD_EXAMPLES)
