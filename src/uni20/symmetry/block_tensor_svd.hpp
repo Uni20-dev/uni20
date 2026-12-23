@@ -1151,21 +1151,18 @@ auto paired_svd_diagonal(Decomposition const& decomposition, SectorSelectionPlan
   else
   {
     using Diagonal = BlockTensor<typename Decomposition::real_type, Codomain<BlockSpace>, Domain<BlockSpace>,
-                                 sector_factor_storage_t<Decomposition>, typename Decomposition::category_type>;
+                                 PackedDiagonalBlockStorage<CudaStorage>, typename Decomposition::category_type>;
     std::vector<BlockKey<2>> keys;
     for (std::size_t i = 0; i < plan.bond_space.size(); ++i)
       keys.emplace_back(std::array{i, i});
-    Diagonal result(decomposition.symmetry(), Codomain{plan.bond_space}, Domain{plan.bond_space}, std::move(keys),
-                    decomposition.allocation_context());
+    Diagonal result(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, Domain{plan.bond_space},
+                    std::move(keys), decomposition.allocation_context());
     // A global prefix keeps a prefix of each sector, including when a tie is split by index.
     for (std::size_t j = 0; j < plan.bond_coordinates.size(); ++j)
     {
       if (!plan.bond_coordinates[j]) continue;
       auto const i = *plan.bond_coordinates[j];
-      auto block = result.block(BlockKey<2>{{i, i}});
-      auto spec = mdspec_of(block);
-      auto diagonal = make_cuda_strided_view<1>(block, {plan.sector_indices[j].size()},
-                                                {static_cast<std::size_t>(spec.stride(0) + spec.stride(1))}, 0);
+      auto diagonal = result.diagonal_values_by_ordinal(i);
       linalg::detail::copy_prefix(diagonal, decomposition.sectors()[j].singular_values);
     }
     return result;

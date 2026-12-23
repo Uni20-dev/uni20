@@ -175,6 +175,17 @@ struct PairwiseContractionOutputTraits
     using block_type = typename storage_type::mutable_block_type;
 };
 
+template <class OutputBlock, class Left, class Right, std::size_t Count>
+concept SupportedBlockContraction =
+    (!DiagonalBlockTensorView<Left> && !DiagonalBlockTensorView<Right>) ||
+    requires(OutputBlock& out, pairwise_const_block_t<Left> const& left, pairwise_const_block_t<Right> const& right,
+             pairwise_contraction_value_t<Left, Right> scale) {
+      linalg::contract(out, scale, left, right,
+                       std::array<std::pair<std::size_t, std::size_t>,
+                                  PairwiseContractionTraits<Left, Right, Count>::contracted_dense_count>{},
+                       scale);
+    };
+
 template <class OutputStorage, class LeftTensor, class RightTensor, std::size_t ContractedCount = 1>
 concept LocalContractionOutput =
     PairwiseContractionSources<LeftTensor, RightTensor> && BlockTensorStorage<OutputStorage> &&
@@ -188,8 +199,11 @@ concept LocalContractionOutput =
         typename PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor, ContractedCount>::value_type,
         PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor, ContractedCount>::key_count,
         PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor, ContractedCount>::dense_order> &&
-    MutableTensorView<
-        typename PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor, ContractedCount>::block_type>;
+    MutableTensorView<typename PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor,
+                                                               ContractedCount>::block_type> &&
+    SupportedBlockContraction<
+        typename PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor, ContractedCount>::block_type,
+        LeftTensor, RightTensor, ContractedCount>;
 
 template <class Traits, class LeftKey, class RightKey>
 auto pairwise_contracted_coordinates_match(LeftKey const& left_key, RightKey const& right_key) -> bool
@@ -414,7 +428,8 @@ concept LocalFixedPairwiseContractionOutput =
                          typename std::remove_cvref_t<OutputTensor>::value_type,
                          std::remove_cvref_t<OutputTensor>::key_coordinate_count(),
                          std::remove_cvref_t<OutputTensor>::dense_block_order()> &&
-    !MutableAsyncBlockTensorView<OutputTensor>;
+    !MutableAsyncBlockTensorView<OutputTensor> &&
+    SupportedBlockContraction<pairwise_mutable_block_t<OutputTensor>, LeftTensor, RightTensor, ContractedCount>;
 
 template <class OutputTensor, class LeftTensor, class RightTensor>
 concept AsyncMatrixFixedPairwiseContractionOutput =

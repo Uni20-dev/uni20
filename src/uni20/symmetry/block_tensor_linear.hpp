@@ -64,6 +64,11 @@ concept CompatibleLinearOutputStorage =
       ImmediateLocalBlockStorageFor<OutputStorage, block_tensor_value_t<FirstInput>,
                                     block_tensor_type_t<FirstInput>::key_coordinate_count(),
                                     block_tensor_type_t<FirstInput>::dense_block_order()>) ||
+#if UNI20_BACKEND_CUDA
+     (std::same_as<OutputStorage, PackedDiagonalBlockStorage<CudaStorage>> &&
+      std::same_as<typename block_tensor_type_t<FirstInput>::storage_policy, OutputStorage> &&
+      (std::same_as<typename block_tensor_type_t<OtherInputs>::storage_policy, OutputStorage> && ...)) ||
+#endif
      (AsyncBlockTensorView<FirstInput> && (AsyncBlockTensorView<OtherInputs> && ...) &&
       AsyncLocalBlockStorageFor<OutputStorage, block_tensor_value_t<FirstInput>,
                                 block_tensor_type_t<FirstInput>::key_coordinate_count(),
@@ -201,25 +206,6 @@ template <CudaPartitionedBlockTensor Lhs, CudaPartitionedBlockTensor Rhs>
 
 #endif
 
-template <class Block> void set_zero_block(Block&& block)
-{
-  using value_type = tensor_element_t<Block>;
-  auto span = mdspec_of(block);
-  if constexpr (MutableDiagonalMdspecLike<decltype(span)>)
-    uni20::fill(block.backend_selector(), diagonal_components(span), value_type{});
-  else
-    uni20::fill(std::forward<Block>(block), value_type{});
-}
-
-template <class Block, class Scalar> void scale_block(Block&& block, Scalar const& factor)
-{
-  auto span = mdspec_of(block);
-  if constexpr (MutableDiagonalMdspecLike<decltype(span)>)
-    uni20::transform_inplace(block.backend_selector(), diagonal_components(span), linalg::scale{factor});
-  else
-    uni20::transform_inplace(std::forward<Block>(block), linalg::scale{factor});
-}
-
 template <StridedMdspecLike Span> [[nodiscard]] auto dense_diagonal_components(Span const& span)
 {
   using span_type = std::remove_cvref_t<Span>;
@@ -256,50 +242,83 @@ template <StridedMdspecLike Span> [[nodiscard]] auto dense_diagonal_components(S
   }
 }
 
-template <class LhsBlock, class RhsBlock> [[nodiscard]] auto inner_product_block_host(LhsBlock&& lhs, RhsBlock&& rhs)
+// Immediate spans can dispatch directly. A deferred descriptor needs a tensor
+// view to preserve the storage policy, read-only accessor and stream dependencies.
+template <TensorView Block> auto linear_diagonal(Block& block)
 {
-  auto lhs_span = mdspec_of(lhs);
-  auto rhs_span = mdspec_of(rhs);
-  if constexpr (DiagonalMdspecLike<decltype(lhs_span)> && DiagonalMdspecLike<decltype(rhs_span)>)
-  {
-    return uni20::inner_product_host(lhs.backend_selector(), diagonal_components(lhs_span),
-                                     diagonal_components(rhs_span));
-  }
-  else if constexpr (DiagonalMdspecLike<decltype(lhs_span)> && StridedMdspecLike<decltype(rhs_span)>)
-  {
-    return uni20::inner_product_host(lhs.backend_selector(), diagonal_components(lhs_span),
-                                     dense_diagonal_components(rhs_span));
-  }
-  else if constexpr (StridedMdspecLike<decltype(lhs_span)> && DiagonalMdspecLike<decltype(rhs_span)>)
-  {
-    return uni20::inner_product_host(lhs.backend_selector(), dense_diagonal_components(lhs_span),
-                                     diagonal_components(rhs_span));
-  }
+  auto components = [](auto span) {
+    if constexpr (DiagonalMdspecLike<decltype(span)>)
+      return diagonal_components(span);
+    else
+      return dense_diagonal_components(span);
+  };
+  auto values = components(mdspec_of(block));
+  if constexpr (MdspanLike<decltype(values)>)
+    return values;
   else
   {
-    return uni20::inner_product_host(std::forward<LhsBlock>(lhs), std::forward<RhsBlock>(rhs));
+    auto read = components(mdspec_of(std::as_const(block)));
+    using Selector = std::remove_cvref_t<decltype(block.backend_selector())>;
+    return MdspecTensorView<decltype(values), decltype(read), tensor_storage_policy_t<Block>, Selector>{
+        values, read, descriptor_precision_source(block), block.backend_selector()};
   }
+}
+
+template <class Block> void set_zero_block(Block&& block)
+{
+  using value_type = tensor_element_t<Block>;
+  using Spec = decltype(mdspec_of(block));
+  if constexpr (MutableDiagonalMdspecLike<Spec>)
+    uni20::fill(block.backend_selector(), linear_diagonal(block), value_type{});
+  else
+    uni20::fill(std::forward<Block>(block), value_type{});
+}
+
+template <class Block, class Scalar> void scale_block(Block&& block, Scalar const& factor)
+{
+  using Spec = decltype(mdspec_of(block));
+  if constexpr (MutableDiagonalMdspecLike<Spec>)
+    uni20::transform_inplace(block.backend_selector(), linear_diagonal(block), linalg::scale{factor});
+  else
+    uni20::transform_inplace(std::forward<Block>(block), linalg::scale{factor});
+}
+
+template <class LhsBlock, class RhsBlock> [[nodiscard]] auto inner_product_block_host(LhsBlock&& lhs, RhsBlock&& rhs)
+{
+  using L = decltype(mdspec_of(lhs));
+  using R = decltype(mdspec_of(rhs));
+  if constexpr ((DiagonalMdspecLike<L> && (DiagonalMdspecLike<R> || StridedMdspecLike<R>)) ||
+                (StridedMdspecLike<L> && DiagonalMdspecLike<R>))
+    return uni20::inner_product_host(lhs.backend_selector(), linear_diagonal(lhs), linear_diagonal(rhs));
+  else
+    return uni20::inner_product_host(std::forward<LhsBlock>(lhs), std::forward<RhsBlock>(rhs));
 }
 
 template <class OutputBlock, class InputBlock, class Scalar>
 void assign_scale_block(OutputBlock&& output, Scalar const& factor, InputBlock&& input)
 {
-  auto output_span = mdspec_of(output);
-  auto input_span = mdspec_of(input);
-  if constexpr (MutableDiagonalMdspecLike<decltype(output_span)> && DiagonalMdspecLike<decltype(input_span)>)
-    uni20::assign_transform(output.backend_selector(), diagonal_components(output_span), linalg::scale{factor},
-                            diagonal_components(input_span));
-  else if constexpr (MutableStridedMdspecLike<decltype(output_span)> && DiagonalMdspecLike<decltype(input_span)> &&
-                     requires { uni20::isfinite(factor); })
+  using Out = decltype(mdspec_of(output));
+  using In = decltype(mdspec_of(input));
+  if constexpr (MutableDiagonalMdspecLike<Out> && DiagonalMdspecLike<In>)
+    uni20::assign_transform(output.backend_selector(), linear_diagonal(output), linalg::scale{factor},
+                            linear_diagonal(input));
+  else if constexpr (MutableStridedMdspecLike<Out> && DiagonalMdspecLike<In> &&
+                     (!MdspanLike<Out> || requires { uni20::isfinite(factor); }))
   {
-    if (!uni20::isfinite(factor))
+    if constexpr (MdspanLike<Out>)
     {
-      set_zero_block(output);
-      uni20::assign_transform(output.backend_selector(), dense_diagonal_components(output_span), linalg::scale{factor},
-                              diagonal_components(input_span));
-      return;
+      if (uni20::isfinite(factor))
+      {
+        uni20::assign_transform(std::forward<OutputBlock>(output), linalg::scale{factor},
+                                std::forward<InputBlock>(input));
+        return;
+      }
     }
-    uni20::assign_transform(std::forward<OutputBlock>(output), linalg::scale{factor}, std::forward<InputBlock>(input));
+    // The device transform writes only the physical diagonal. Initialize all
+    // other output entries, also preserving structural zeros for nonfinite factors.
+    set_zero_block(output);
+    uni20::assign_transform(output.backend_selector(), linear_diagonal(output), linalg::scale{factor},
+                            linear_diagonal(input));
   }
   else
     uni20::assign_transform(std::forward<OutputBlock>(output), linalg::scale{factor}, std::forward<InputBlock>(input));
@@ -307,35 +326,20 @@ void assign_scale_block(OutputBlock&& output, Scalar const& factor, InputBlock&&
 
 template <class Block> [[nodiscard]] auto norm_block_host(Block&& block)
 {
-  auto span = mdspec_of(block);
-  if constexpr (DiagonalMdspecLike<decltype(span)>)
-    return uni20::norm_host(block.backend_selector(), diagonal_components(span));
+  using Spec = decltype(mdspec_of(block));
+  if constexpr (DiagonalMdspecLike<Spec>)
+    return uni20::norm_host(block.backend_selector(), linear_diagonal(block));
   else
     return uni20::norm_host(std::forward<Block>(block));
 }
 
-template <class OutputBlock, class LhsBlock, class RhsBlock>
-void add_block(OutputBlock&& output, LhsBlock&& lhs, RhsBlock&& rhs)
-{
-  auto output_span = mdspec_of(output);
-  auto lhs_span = mdspec_of(lhs);
-  auto rhs_span = mdspec_of(rhs);
-  if constexpr (MutableDiagonalMdspecLike<decltype(output_span)> && DiagonalMdspecLike<decltype(lhs_span)> &&
-                DiagonalMdspecLike<decltype(rhs_span)>)
-    uni20::assign_transform(output.backend_selector(), diagonal_components(output_span), linalg::add{},
-                            diagonal_components(lhs_span), diagonal_components(rhs_span));
-  else
-    uni20::assign_transform(std::forward<OutputBlock>(output), linalg::add{}, std::forward<LhsBlock>(lhs),
-                            std::forward<RhsBlock>(rhs));
-}
-
 template <class OutputBlock, class InputBlock> void add_inplace_block(OutputBlock&& output, InputBlock&& input)
 {
-  auto output_span = mdspec_of(output);
-  auto input_span = mdspec_of(input);
-  if constexpr (MutableDiagonalMdspecLike<decltype(output_span)> && DiagonalMdspecLike<decltype(input_span)>)
-    uni20::transform_inplace(output.backend_selector(), diagonal_components(output_span), linalg::add{},
-                             diagonal_components(input_span));
+  using Out = decltype(mdspec_of(output));
+  using In = decltype(mdspec_of(input));
+  if constexpr (DiagonalMdspecLike<In> &&
+                (MutableDiagonalMdspecLike<Out> || (CudaAccessibleMdspec<Out> && MutableStridedMdspecLike<Out>)))
+    uni20::transform_inplace(output.backend_selector(), linear_diagonal(output), linalg::add{}, linear_diagonal(input));
   else
     uni20::transform_inplace(std::forward<OutputBlock>(output), linalg::add{}, std::forward<InputBlock>(input));
 }
@@ -343,26 +347,48 @@ template <class OutputBlock, class InputBlock> void add_inplace_block(OutputBloc
 template <class OutputBlock, class Scalar, class InputBlock>
 void axpy_block(OutputBlock&& output, Scalar const& factor, InputBlock&& input)
 {
-  auto output_span = mdspec_of(output);
-  auto input_span = mdspec_of(input);
-  if constexpr (MutableDiagonalMdspecLike<decltype(output_span)> && DiagonalMdspecLike<decltype(input_span)>)
-    uni20::transform_inplace(output.backend_selector(), diagonal_components(output_span), linalg::add_scaled{factor},
-                             diagonal_components(input_span));
-  else if constexpr (MutableStridedMdspecLike<decltype(output_span)> && DiagonalMdspecLike<decltype(input_span)> &&
-                     requires { uni20::isfinite(factor); })
+  using Out = decltype(mdspec_of(output));
+  using In = decltype(mdspec_of(input));
+  if constexpr (MutableDiagonalMdspecLike<Out> && DiagonalMdspecLike<In>)
+    uni20::transform_inplace(output.backend_selector(), linear_diagonal(output), linalg::add_scaled{factor},
+                             linear_diagonal(input));
+  else if constexpr (MutableStridedMdspecLike<Out> && DiagonalMdspecLike<In> &&
+                     (!MdspanLike<Out> || requires { uni20::isfinite(factor); }))
   {
-    if (!uni20::isfinite(factor))
+    if constexpr (MdspanLike<Out>)
     {
-      uni20::transform_inplace(output.backend_selector(), dense_diagonal_components(output_span),
-                               linalg::add_scaled{factor}, diagonal_components(input_span));
-      return;
+      if (uni20::isfinite(factor))
+      {
+        uni20::transform_inplace(std::forward<OutputBlock>(output), linalg::add_scaled{factor},
+                                 std::forward<InputBlock>(input));
+        return;
+      }
     }
-    uni20::transform_inplace(std::forward<OutputBlock>(output), linalg::add_scaled{factor},
-                             std::forward<InputBlock>(input));
+    uni20::transform_inplace(output.backend_selector(), linear_diagonal(output), linalg::add_scaled{factor},
+                             linear_diagonal(input));
   }
   else
     uni20::transform_inplace(std::forward<OutputBlock>(output), linalg::add_scaled{factor},
                              std::forward<InputBlock>(input));
+}
+
+template <class OutputBlock, class LhsBlock, class RhsBlock>
+void add_block(OutputBlock&& output, LhsBlock&& lhs, RhsBlock&& rhs)
+{
+  using Out = decltype(mdspec_of(output));
+  using L = decltype(mdspec_of(lhs));
+  using R = decltype(mdspec_of(rhs));
+  if constexpr (MutableDiagonalMdspecLike<Out> && DiagonalMdspecLike<L> && DiagonalMdspecLike<R>)
+    uni20::assign_transform(output.backend_selector(), linear_diagonal(output), linalg::add{}, linear_diagonal(lhs),
+                            linear_diagonal(rhs));
+  else if constexpr (CudaAccessibleMdspec<Out> && (DiagonalMdspecLike<L> || DiagonalMdspecLike<R>))
+  {
+    assign_scale_block(output, tensor_element_t<OutputBlock>{1}, lhs);
+    add_inplace_block(output, rhs);
+  }
+  else
+    uni20::assign_transform(std::forward<OutputBlock>(output), linalg::add{}, std::forward<LhsBlock>(lhs),
+                            std::forward<RhsBlock>(rhs));
 }
 
 template <class RequestedStorage, class Tensor>
@@ -587,12 +613,20 @@ void add(Output& output, Lhs const& lhs, Rhs const& rhs)
                                          else if (lhs_ordinal)
                                          {
                                            auto lhs_block = lhs.block_by_ordinal(*lhs_ordinal);
-                                           uni20::copy(output_block, lhs_block);
+                                           if constexpr (DiagonalBlockTensorView<Lhs>)
+                                             detail::assign_scale_block(output_block, block_tensor_value_t<Output>{1},
+                                                                        lhs_block);
+                                           else
+                                             uni20::copy(output_block, lhs_block);
                                          }
                                          else if (rhs_ordinal)
                                          {
                                            auto rhs_block = rhs.block_by_ordinal(*rhs_ordinal);
-                                           uni20::copy(output_block, rhs_block);
+                                           if constexpr (DiagonalBlockTensorView<Rhs>)
+                                             detail::assign_scale_block(output_block, block_tensor_value_t<Output>{1},
+                                                                        rhs_block);
+                                           else
+                                             uni20::copy(output_block, rhs_block);
                                          }
                                          else
                                            detail::set_zero_block(output_block);
@@ -755,7 +789,8 @@ void axpy(Output& output, Scalar factor, Input const& input)
 /// \brief Return the sum of two BlockTensor values using the union of stored keys.
 /// \details A selected generalized-diagonal output policy requires both inputs
 ///          to have generalized-diagonal block representations. The selected
-///          storage must use the same immediate or async execution mode as both inputs.
+///          storage must use the same execution mode as both inputs. Packed CUDA
+///          diagonals allocate the result in the left operand's resource domain.
 /// \throws std::invalid_argument If the symmetry or boundary values differ.
 /// \tparam OutputStorage Sparse output policy, or `void` to preserve the left policy.
 template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
@@ -769,8 +804,16 @@ template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
   using lhs_type = block_tensor_type_t<Lhs>;
   using result_type = BlockTensor<typename lhs_type::value_type, typename lhs_type::codomain_type,
                                   typename lhs_type::domain_type, storage_type, block_tensor_category_t<Lhs>>;
-  auto result = detail::block_tensor_access::allocate_from_canonical_keys<result_type>(
-      lhs.symmetry(), lhs.codomain(), lhs.domain(), detail::stored_key_union(lhs, rhs));
+  auto allocate = [&](auto&... context) {
+    return detail::block_tensor_access::allocate_from_canonical_keys<result_type>(
+        lhs.symmetry(), lhs.codomain(), lhs.domain(), detail::stored_key_union(lhs, rhs), context...);
+  };
+  auto result = [&] {
+    if constexpr (requires { lhs.allocation_context(); })
+      return allocate(lhs.allocation_context());
+    else
+      return allocate();
+  }();
   add(result, lhs, rhs);
   return result;
 }

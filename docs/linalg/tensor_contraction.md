@@ -217,6 +217,30 @@ When cuBLAS is enabled and cuTENSOR is absent, packed cuBLAS precedes CUDA refer
 Each optional provider enters the selector when configured. The reference
 kernel handles nonadjacent contracted axes directly on the input device.
 
+When one operand is a packed CUDA diagonal matrix and one axis is paired,
+the [CUDA reference kernel](../../src/uni20/linalg/backends/cuda/contract.hpp)
+uses the free diagonal coordinate to select one component and one entry of
+the other operand. That operand can have any positive rank and affine strides.
+For rectangular diagonals, coordinates beyond the stored components contribute
+only `beta * output`. The kernel accepts matching single or double precision
+real or complex operands and real factors on complex values of matching precision.
+It acquires the rank-one component buffer directly on the operation stream.
+
+Pairing one axis of two packed CUDA diagonal matrices gives an ordinary matrix. A product
+term exists only at equal output coordinates within both component ranges.
+The kernel writes every other entry as zero when `beta` is zero and otherwise
+scales the previous entry by `beta`. It honors conjugation of either diagonal
+without expanding the inputs.
+
+With no paired axes, each packed diagonal matrix contributes two output
+coordinates. The kernel checks equality within each pair before reading its
+component. Off-diagonal entries receive only the `beta` term. With both
+axes paired, the reference kernel reduces one component vector against
+the other operand's diagonal. Its stride is the sum of the two paired
+strides for an affine operand, or one for another packed diagonal.
+These operations use the same scalar combinations as row and column
+scaling. CUDA contraction requires packed diagonals to have rank two.
+
 For a native [cuTENSOR contraction](../backends/cuda/cutensor.md#operands-and-dispatch),
 both inputs and the output must start at 16-byte aligned addresses after
 applying block and view offsets and any rank-zero mapping origin.
