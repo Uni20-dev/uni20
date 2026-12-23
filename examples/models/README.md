@@ -839,7 +839,9 @@ element `sqrt(λ_u λ_r λ_l λ_d)` of the bond Fourier weights `λ` of
 `dense_hotrg.hpp`. The charges are the residues `0 .. q-1` of the factor
 `Q:Z(q)`. A vertex carries the factor `exp(2K)`, which the flow restores in
 `ln Z / N`, so low temperatures stay finite. Build the executable with
-`UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
+`UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`. It installs a
+`TbbScheduler` with oneTBB's default concurrency, as the XY example does, and
+has no `--block-threads` option.
 
 ```bash
 ./build/examples/clock_potts_hotrg_example                 # Potts q = 3, T = 1, bond 16, 4 rounds

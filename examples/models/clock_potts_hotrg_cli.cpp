@@ -1,6 +1,8 @@
 #include "clock_potts_hotrg_output.hpp"
 
 #include <clock_potts_hotrg_revision.hpp>
+#include <uni20/async/debug_scheduler.hpp>
+#include <uni20/async/tbb_scheduler.hpp>
 #include <uni20/cli/output.hpp>
 
 #include <algorithm>
@@ -117,6 +119,8 @@ int main(int argc, char** argv)
       for (auto const& spec : output.exports)
         check_destination(spec.substr(spec.find(':') + 1));
     }
+    uni20::async::TbbScheduler scheduler;
+    uni20::async::ScopedScheduler use_scheduler(&scheduler);
     uni20::run_context run(program, {.invocation = {argv, argv + argc}});
     auto& metadata = run.metadata();
     metadata.group("model", "Clock and Potts model");

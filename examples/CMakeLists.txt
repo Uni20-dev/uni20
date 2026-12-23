@@ -233,7 +233,7 @@ if(UNI20_BUILD_CLI)
   set_tests_properties(XyHotrgRejectRounds XyHotrgRejectRings PROPERTIES WILL_FAIL TRUE)
 
   uni20_add_example(clock_potts_hotrg_example models/clock_potts_hotrg_example.cpp uni20_symmetry uni20_linalg uni20_krylov
-                    uni20_cli)
+                    uni20_cli uni20_async uni20_tbb)
   target_sources(clock_potts_hotrg_example PRIVATE models/clock_potts_hotrg_cli.cpp models/clock_potts_hotrg_checks.cpp)
   uni20_target_provenance(clock_potts_hotrg_example HEADER clock_potts_hotrg_revision.hpp NAMESPACE clock_potts_hotrg_build
                           SOURCE_DIR "${PROJECT_SOURCE_DIR}")
