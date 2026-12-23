@@ -5,6 +5,7 @@
 #include "../../examples/models/u1_hotrg_reference.hpp"
 #include "../../examples/models/zn_vertex.hpp"
 #include "../numerics/precision_cases.hpp"
+#include <gtest/gtest-spi.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -113,14 +114,23 @@ template <class C> struct ExpectedSite
 
 template <class C, class R> ExpectedSite<C> expected_site(dense::model which, int q, R const& K, R const& h)
 {
-  auto const c = expected_coupling<C>(which, q);
-  R shift = h * c[0];
-  for (R const& value : c)
-    shift = std::max(shift, R(h * value));
+  std::vector<R> field;
+  for (R const& value : expected_coupling<C>(which, q))
+    field.push_back(h * value);
+  R const shift = *std::max_element(field.begin(), field.end());
   std::vector<R> weight;
-  for (R const& value : c)
-    weight.push_back(math::exp(K * (h * value - shift)));
-  return {std::move(weight), std::move(shift)};
+  for (R const& value : field)
+    weight.push_back(math::exp(K * (value - shift)));
+  return {std::move(weight), shift};
+}
+
+// The larger of two moduli, and NaN once either is not finite, so that every comparison with it fails.
+// std::max(worst, NaN) is `worst`.
+template <class C, class R> R larger_modulus(R const& worst, R const& value)
+{
+  if (!math::isfinite(worst) || !math::isfinite(value))
+    return scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
+  return std::max(worst, value);
 }
 
 // The largest modulus of the elements of a dense tensor.
@@ -128,7 +138,7 @@ template <class C, class R> R largest_modulus(dense::tensor4<R> const& t)
 {
   R largest = C::real(0);
   for (R const& value : t.storage())
-    largest = std::max(largest, R(math::abs(value)));
+    largest = larger_modulus<C>(largest, R(math::abs(value)));
   return largest;
 }
 
@@ -140,7 +150,7 @@ template <class C, class R> R largest_difference(dense::tensor4<R> const& a, den
     for (index_type j = 0; j < a.extent(1); ++j)
       for (index_type k = 0; k < a.extent(2); ++k)
         for (index_type l = 0; l < a.extent(3); ++l)
-          worst = std::max(worst, R(math::abs(a[i, j, k, l] - b[i, j, k, l])));
+          worst = larger_modulus<C>(worst, R(math::abs(a[i, j, k, l] - b[i, j, k, l])));
   return worst;
 }
 
@@ -194,8 +204,8 @@ FourierDeviation<R> fourier_deviation(dense::tensor4<R> const& spin, dense::tens
                   real += spin[a, b, c, e] * cosine[k];
                   imaginary += spin[a, b, c, e] * sine[k];
                 }
-          worst_real = std::max(worst_real, abs(real / C::real(q * q) - charge[u, l, r, d]));
-          worst_imaginary = std::max(worst_imaginary, abs(imaginary / C::real(q * q)));
+          worst_real = larger_modulus<C>(worst_real, R(abs(real / C::real(q * q) - charge[u, l, r, d])));
+          worst_imaginary = larger_modulus<C>(worst_imaginary, R(abs(imaginary / C::real(q * q))));
         }
   return {worst_real, worst_imaginary};
 }
@@ -210,7 +220,7 @@ void expect_central_difference(F const& f, R const& x, dense::tensor4<R> const& 
   R largest = C::real(0);
   auto const error = [&](R const& d) {
     auto const above = f(R(x + d)), below = f(R(x - d));
-    largest = std::max({largest, largest_modulus<C>(above), largest_modulus<C>(below)});
+    largest = larger_modulus<C>(largest, larger_modulus<C>(largest_modulus<C>(above), largest_modulus<C>(below)));
     R const half_inverse = 1 / (2 * d);
     return largest_difference<C>(combination<C>(half_inverse, above, R(-half_inverse), below), analytic);
   };
@@ -463,6 +473,42 @@ TYPED_TEST(ModelVertices, BuildersRefuseBadInput)
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, undefined, zero)), std::invalid_argument);
 }
 
+// A comparison with a NaN is false, so a tensor with one element that is not finite must not reach a bound
+// as a finite deviation.
+TYPED_TEST(ModelVertices, ComparisonsSeeAValueThatIsNotFinite)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const infinite = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), C::precision());
+  R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
+  auto const passes = [&](R const& deviation) { return deviation <= infinite; };
+  auto const good = clock_model::spin_vertex<R>(2, C::real(1)).tensor;
+  EXPECT_TRUE(passes(largest_modulus<C>(good)));
+  EXPECT_TRUE(passes(largest_difference<C>(good, good)));
+  for (R const& value : {nan, infinite, R(-infinite)})
+    for (index_type const at : {0, 1})
+    {
+      SCOPED_TRACE(format_scalar(value) + " at " + std::to_string(at));
+      auto bad = good;
+      bad[at, at, at, at] = value;
+      EXPECT_FALSE(passes(largest_modulus<C>(bad)));
+      EXPECT_FALSE(passes(largest_difference<C>(bad, good)));
+      EXPECT_FALSE(passes(largest_difference<C>(good, bad)));
+      EXPECT_FALSE(passes(fourier_deviation<C>(bad, good).real));
+      EXPECT_FALSE(passes(fourier_deviation<C>(bad, good).imaginary));
+      EXPECT_FALSE(passes(fourier_deviation<C>(good, bad).real));
+
+      testing::TestPartResultArray failures;
+      {
+        testing::ScopedFakeTestPartResultReporter const reporter(
+            testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &failures);
+        expect_central_difference<C>([&](R const&) { return bad; }, C::real(1), good, C::real(1));
+        expect_central_difference<C>([&](R const&) { return good; }, C::real(1), bad, C::real(1));
+      }
+      EXPECT_EQ(failures.size(), 4);
+    }
+}
+
 TYPED_TEST(ModelVertices, FieldVertexAtZeroFieldIsTheVertex)
 {
   using C = TypeParam;
@@ -616,6 +662,31 @@ TYPED_TEST(ModelVertices, SiteWeightIsBoundedForEitherSign)
   EXPECT_TRUE(relatively_near(log_scale, expected, 8 * C::epsilon())) << format_scalar(log_scale);
 }
 
+// The state that takes the shift has the exponent 0, so its weight is 1 and not only near it.
+TYPED_TEST(ModelVertices, LargestFieldWeightIsExactlyOne)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(9) / 10;
+  auto cases = field_cases();
+  cases.emplace_back(dense::model::clock, 7);
+  for (auto const& [which, q] : cases)
+  {
+    SCOPED_TRACE(trace_name(which, q));
+    auto const coupling = expected_coupling<C>(which, q);
+    int not_one = 0;
+    int above_one = 0;
+    for (int quarter = -200; quarter <= 200; ++quarter)
+    {
+      auto const weight = zn_vertex::detail::weights_in_field<R>(q, coupling, K, C::real(quarter) / 4).weight;
+      if (*std::max_element(weight.begin(), weight.end()) != 1) ++not_one;
+      above_one += static_cast<int>(std::count_if(weight.begin(), weight.end(), [](R const& w) { return w > 1; }));
+    }
+    EXPECT_EQ(not_one, 0) << "fields of 401 whose largest weight is not 1";
+    EXPECT_EQ(above_one, 0) << "weights above 1";
+  }
+}
+
 // 2 delta(s, 0) = cos(pi s) + 1 and (3/2) delta(s, 0) = cos(2 pi s / 3) + 1/2: the same relation as for the
 // bond, so the field h is the same in both models and only the prefactors differ.
 TYPED_TEST(ModelVertices, TwoAndThreeStateClockAndPottsShareTheField)
@@ -681,11 +752,31 @@ TYPED_TEST(ModelVertices, FieldBuildersRefuseBadInput)
     expect_refused(2, pair, wrong, pair, one, h);
     expect_refused(2, pair, pair, wrong, one, h);
   }
+  for (R const& value : {nan, infinite, R(-infinite)})
+    for (std::vector<R> const& undefined : {std::vector<R>{value, one}, std::vector<R>{one, value}})
+    {
+      SCOPED_TRACE("a list with the entries " + format_scalar(undefined[0]) + ", " + format_scalar(undefined[1]));
+      expect_vertex_refused(2, pair, undefined, one, h);
+      expect_refused(2, pair, undefined, pair, one, h);
+      expect_refused(2, pair, pair, undefined, one, h);
+    }
   {
     SCOPED_TRACE("a prefactor out of range");
-    std::vector<R> const unbounded{infinite, one};
-    expect_vertex_refused(2, pair, unbounded, one, h);
-    expect_refused(2, pair, unbounded, pair, one, h);
+    // The largest power of two of the scalar: finite, and 4 times it is not.
+    R large = one;
+    while (math::isfinite(R(2 * large)))
+      large = 2 * large;
+    R const K = C::real(4);
+    ASSERT_TRUE(math::isfinite(large));
+    expect_vertex_refused(2, pair, pair, K, large);
+    expect_refused(2, pair, pair, pair, K, large);
+    for (auto const which : {dense::model::clock, dense::model::potts})
+    {
+      EXPECT_THROW(static_cast<void>(spin_vertex_of<R>(which, 3, K, large)), std::invalid_argument);
+      EXPECT_THROW(static_cast<void>(charge_vertex_of<R>(which, 3, K, large)), std::invalid_argument);
+      EXPECT_THROW(static_cast<void>(spin_magnetization_of<R>(which, 3, K, large)), std::invalid_argument);
+      EXPECT_THROW(static_cast<void>(charge_magnetization_of<R>(which, 3, K, large)), std::invalid_argument);
+    }
   }
   {
     SCOPED_TRACE("a coupling K that is not positive");

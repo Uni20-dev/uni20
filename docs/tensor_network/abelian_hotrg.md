@@ -131,8 +131,8 @@ all states are equally likely, so it lies between 0 and 1 for `h >= 0`. For
 | Potts | `delta(s, 0)` | `(q delta(s, 0) - 1) / (q - 1)` |
 
 The field enters the vertex through a weight on each site, scaled so that its
-largest value is 1 for either sign of `h`; the scale goes into the logarithmic
-prefactor:
+largest value is exactly 1 for either sign of `h`; the scale goes into the
+logarithmic prefactor:
 
 ```text
 shift = max over s of h c(s)
@@ -168,9 +168,10 @@ field. They are real because `c` and `o` are even in `s`; the builders of
 | `field_coupling(q, p)` | | the list `c(s)` at precision `p` |
 | `order_parameter(q, p)` | | the list `o(s)` at precision `p` |
 
-`clock_model` and `potts_model` both have all six. They throw
+`clock_model` and `potts_model` both have all six. The four that take `h` throw
 `std::invalid_argument` for a field or a prefactor that is not finite, and where
-`bond_weights` does.
+`bond_weights` does. `field_coupling` and `order_parameter` throw it for `q < 2`
+only.
 
 ## The charge group
 

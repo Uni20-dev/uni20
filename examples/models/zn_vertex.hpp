@@ -12,7 +12,7 @@
 //
 //   shift = max over s of h c(s),    w(s) = exp(K (h c(s) - shift)),
 //
-// the site weight w(s) is at most 1 for either sign of h, and the prefactor is 2K + K shift.  An
+// the largest site weight is exactly 1 for either sign of h, and the prefactor is 2K + K shift.  An
 // impurity is the vertex with w(s) x(s) in the place of w(s), and shares the vertex's prefactor.
 // Both lists must be even, c(s) = c(q - s); the charge-basis tensors are real only then.  The builders
 // do not check it.  A field breaks Z(q), so these forms are dense and have no block tensor.
@@ -123,11 +123,19 @@ dense_hotrg::tensor4<R> charge_product(int q, std::vector<R> const& site, std::v
   return t;
 }
 
-// The site weights w(s) in the field h and the prefactor 2K + K shift they go with.
+template <uni20::Real R> void require_finite_entries(std::vector<R> const& list, char const* message)
+{
+  for (R const& value : list)
+    if (!uni20::isfinite(value)) throw std::invalid_argument(message);
+}
+
+// The site weights w(s) in the field h, the prefactor 2K + K shift they go with, and the exponents
+// h c(s) - shift = d ln w(s) / dK, of which the largest is exactly 0 and none is positive.
 template <uni20::Real R> struct field_weights
 {
     std::vector<R> weight;
     R log_prefactor;
+    std::vector<R> exponent;
 };
 
 template <uni20::Real R>
@@ -136,15 +144,22 @@ field_weights<R> weights_in_field(int q, std::vector<R> const& coupling, R const
   require_states(q);
   if (coupling.size() != static_cast<std::size_t>(q))
     throw std::invalid_argument("zn_vertex: one field coupling per state");
+  require_finite_entries(coupling, "zn_vertex: a field coupling is not finite");
   if (!uni20::isfinite(K) || !(K > 0)) throw std::invalid_argument("zn_vertex: K must be finite and positive");
   if (!uni20::isfinite(h)) throw std::invalid_argument("zn_vertex: the field is not finite");
-  R shift = h * coupling.front();
+  // The products are stored before the shift is taken from them.  In exp(K * (h * value - shift)) the
+  // compiler may fuse h * value with the subtraction, which leaves a rounding error at the maximum.
+  std::vector<R> exponent;
   for (R const& value : coupling)
-    shift = std::max(shift, R(h * value));
+    exponent.push_back(h * value);
+  R const shift = *std::max_element(exponent.begin(), exponent.end());
   std::vector<R> weight;
-  for (R const& value : coupling)
-    weight.push_back(uni20::math::exp(K * (h * value - shift)));
-  return {std::move(weight), 2 * K + K * shift};
+  for (R& value : exponent)
+  {
+    value -= shift;
+    weight.push_back(uni20::math::exp(K * value));
+  }
+  return {std::move(weight), 2 * K + K * shift, std::move(exponent)};
 }
 
 // w(s) x(s).
@@ -153,6 +168,7 @@ std::vector<R> weighted_observable(int q, std::vector<R> weight, std::vector<R> 
 {
   if (observable.size() != static_cast<std::size_t>(q))
     throw std::invalid_argument("zn_vertex: one value of the observable per state");
+  require_finite_entries(observable, "zn_vertex: a value of the observable is not finite");
   for (std::size_t s = 0; s < weight.size(); ++s)
     weight[s] *= observable[s];
   return weight;
@@ -227,7 +243,8 @@ template <uni20::Real R>
 ///          lambda are the bond weights at K.  c must be even in s, which is not checked.  The working
 ///          precision is that of K.
 /// \throws std::invalid_argument If q < 2, lambda or coupling does not have q entries, a weight is
-///         negative or not a number, K is not finite and positive, or h or the prefactor is not finite.
+///         negative or not a number, K is not finite and positive, or h, an entry of coupling or the
+///         prefactor is not finite.
 template <uni20::Real R>
 [[nodiscard]] dense_hotrg::scaled_tensor<R> spin_in_field(int q, std::vector<R> const& lambda,
                                                           std::vector<R> const& coupling, R const& K, R const& h)
@@ -268,7 +285,7 @@ template <uni20::Real R>
 /// \details sum_s w(s) x(s) M(s-a) M(s-b) M(s-c) M(s-e): spin_in_field with the observable x at the
 ///          site.  Its prefactor is that of spin_in_field at the same K and h.  c and x must be even in
 ///          s, which is not checked.
-/// \throws std::invalid_argument As spin_in_field, or if observable does not have q entries.
+/// \throws std::invalid_argument As spin_in_field, or if observable does not have q finite entries.
 template <uni20::Real R>
 [[nodiscard]] dense_hotrg::tensor4<R> spin_site_impurity(int q, std::vector<R> const& lambda,
                                                          std::vector<R> const& coupling,
