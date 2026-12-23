@@ -57,6 +57,47 @@ large represented squares. Near-degenerate eigenvalues use `log1p` to preserve
 their small gap. Only positive eigenvalues larger than 64 working-precision
 epsilons times the leading eigenvalue are reported.
 
+## Step observer, saved steps and replay
+
+`flow` takes an optional last argument, a step observer. It is called as
+`on_step(along, step)`, with `along` of type `axis` and `step` a
+`step_result<R, Place> const&`: the coarse tensor `step.T`, the isometry
+`step.U` and the norm `step.norm` the tensor was divided by. Each round calls it
+for y, then for x, and then calls the round observer `observe(record, T)`.
+
+`dense_hotrg_replay.hpp` uses these calls to carry impurity tensors, blocks in
+which one site has been replaced, beside the pure tensor. A
+`saved_step<R>{along, U, norm}` holds what a replay needs of a half step, and
+`step_saver<R>{&steps}` is a step observer that appends one to a list. A
+`carried<R>` holds the pure tensor, the impurities and `initial_norm`. Four
+functions act on it:
+
+- `start(unit, impurities)` divides the vertex and every impurity by the largest
+  modulus of the vertex, the normalization of `flow`;
+- `advance(state, step)` applies one saved step;
+- `replay(unit, steps, impurities)` is `start` followed by `advance` over the
+  steps in order;
+- `expectation(state, which)` is
+  `torus_trace(impurities[which]) / torus_trace(pure)`.
+
+With `A(X, Y) = apply_isometry(X, Y, U, axis::y)` for a y step and
+`apply_isometry(exchange_axes(X), exchange_axes(Y), U, axis::x)` for an x step,
+`advance` is
+
+```text
+S_i <- ( A(S_i, T) + A(T, S_i) ) scaled by R(1 / norm) / 2      every impurity, with T before the step
+T   <- A(T, T) scaled by R(1 / norm)
+```
+
+The saved norm is used, not recomputed, so the replay rebuilds the pure tensor
+of the flow. An impurity is the average over the sites of the block with one
+site replaced; the sum over the sites is this times the number of sites.
+
+The impurities can be advanced at the same time as the flow, by calling
+`advance` for the two new steps inside the round observer, or later, by calling
+`replay` after the flow. Each half step costs one update contraction for the
+pure tensor and two for each impurity. The replay takes host tensors only.
+
 ## Selecting arithmetic
 
 All model parameters, tensor elements, decomposition results, normalization
