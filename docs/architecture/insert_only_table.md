@@ -39,7 +39,9 @@ double weight(Key const& key)
   all accesses before destruction. Use key equality to identify entries.
   A later lookup of an inline value may return a different address after growth.
 - Keys must be copy-constructible. Keep the key unchanged throughout a call.
-  Values must be constructible from the factory result and movable into storage.
+  The table directly constructs a candidate from the factory result, including
+  a borrowed value or an argument to an explicit constructor. The candidate
+  must be movable into storage.
   The hash and equality operations must be safe for concurrent readers and
   agree for equal keys. Keep stored keys and values immutable, including any
   underlying data on which hashing or equality depends.
@@ -50,8 +52,9 @@ Supply the hash explicitly. The power-of-two table uses low bits for linear
 probing, so mix the low bits even for sequential or strided integer keys.
 `uni20::OrderedCodeHash` accepts a span of 64-bit unsigned codes, including
 an array of any length. Starting with a nonzero seed, it XORs in each code,
-multiplies by `0x9e3779b97f4a7c15`, then folds the high 32 bits into the
-low bits after the last code. Order and leading zeros affect the result.
+multiplies by `0x9e3779b97f4a7c15`, then XORs the final word with copies
+shifted right by 32 and 48 bits. The second shift lets differences confined
+to the top 16 bits affect the starting slot in small tables. Order and leading zeros affect the result.
 Even a matching tag requires a full key comparison. All key patterns are usable.
 
 ## Publication and growth

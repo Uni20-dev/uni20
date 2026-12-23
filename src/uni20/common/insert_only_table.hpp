@@ -126,7 +126,8 @@ template <class Key, class Value, class Hash> class InsertOnlyTable {
     template <class Make> auto get_or_compute(Key const& key, Make&& make) -> Value const&
     {
       if (auto const* hit = this->find(key)) return *hit;
-      return this->insert(key, std::invoke(std::forward<Make>(make)));
+      Value candidate(std::invoke(std::forward<Make>(make)));
+      return this->insert(key, std::move(candidate));
     }
 
   private:

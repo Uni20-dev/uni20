@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -26,6 +27,45 @@ TEST(OrderedCodeHash, PreservesOrderAndLeadingIdentities)
     identities.push_back(0);
     EXPECT_NE(hash(identities), shorter);
   }
+}
+
+TEST(OrderedCodeHash, HighBitsReachTheInitialSlot)
+{
+  constexpr std::size_t count = 4096;
+  std::bitset<2 * count> singles, pairs;
+  uni20::OrderedCodeHash hash;
+  uni20::InsertOnlyTable<std::array<Word, 1>, Word, uni20::OrderedCodeHash> one;
+  uni20::InsertOnlyTable<Pair, Word, uni20::OrderedCodeHash> two;
+  for (Word i = 0; i < count; ++i)
+  {
+    std::array const key{i << 48};
+    Pair const pair{(i / 64) << 48, (i % 64) << 48};
+    singles.set(hash(key) % singles.size());
+    pairs.set(hash(pair) % pairs.size());
+    EXPECT_EQ(one.get_or_compute(key, [i] { return i; }), i);
+    EXPECT_EQ(two.get_or_compute(pair, [i] { return i; }), i);
+  }
+  // Require broad dispersion without pinning the test to one set of hash constants.
+  EXPECT_GT(singles.count(), count / 2);
+  EXPECT_GT(pairs.count(), count / 2);
+}
+
+TEST(InsertOnlyTable, ConstructsFromBorrowedAndExplicitFactoryResults)
+{
+  using Words = uni20::InsertOnlyTable<Pair, Word, uni20::OrderedCodeHash>;
+  Words source, destination;
+  auto const& original = source.get_or_compute({}, [] { return Word{73}; });
+  auto const& copy = destination.get_or_compute({}, [&]() -> Word const& { return original; });
+  EXPECT_EQ(copy, original);
+  EXPECT_NE(&copy, &original);
+
+  struct Weight
+  {
+      explicit Weight(int n) : value(n) {}
+      int value;
+  };
+  uni20::InsertOnlyTable<Pair, Weight, uni20::OrderedCodeHash> weights;
+  EXPECT_EQ(weights.get_or_compute({}, [] { return 42; }).value, 42);
 }
 
 TEST(InsertOnlyTable, FactoryRunsOnlyOnMissAndCanRetryAfterFailure)
