@@ -235,6 +235,7 @@ int run_checks(outputs& out)
   }
   {
     auto [t, log_prefactor] = zn_vertex<double>(model::potts, 3, fraction_of_critical(model::potts, 3, 9, 10));
+    // Split: the default keeps a tied cluster whole, so the bond can exceed 12.
     auto const record = hotrg::flow(
         t, log_prefactor,
         every_move({.kind = hotrg::cut_kind::global, .total = 12, .clusters = uni20::linalg::ClusterMode::Split}), 3);

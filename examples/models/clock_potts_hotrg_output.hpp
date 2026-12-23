@@ -1,9 +1,9 @@
 // Shared options and output destinations for the clock and Potts HOTRG executable.
 //
-// The counts reader and writer, the cut schedule and the flow and level tables in
-// clock_potts_hotrg_example.cpp are copies of their XY counterparts: xy_hotrg_example.cpp keeps
-// them in an anonymous namespace, and upstream files stay unchanged here.  Merge point at PR
-// time: one shared helper in place of the two copies.
+// The counts reader and writer, the cut schedule and the tables in clock_potts_hotrg_example.cpp
+// are copies of their XY counterparts, which live in an anonymous namespace of
+// xy_hotrg_example.cpp.  The two counts readers differ: this one refuses duplicate labels and
+// labels outside 0 .. q-1.
 #pragma once
 
 #include <uni20/common/output_session.hpp>
@@ -22,9 +22,10 @@ struct options
     std::string model = "potts";          ///< "clock" or "potts".
     int q = 3;                            ///< Number of states, at least 2.
     std::string temperature = "1";        ///< T > 0 in coupling units (J = 1), K = 1/T, any model and q.
-    std::size_t bond = 16;                ///< Largest kept bond dimension D.
+    std::size_t bond = 16;                ///< Target bond dimension D (a global cut keeps a tied cluster by default).
     int rounds = 4;                       ///< Number of y/x blocking rounds.
     std::string rule = "pairs";           ///< "pairs" or "global".
+    std::string clusters = "keep";        ///< A tied cluster at the global cut: "keep", "drop" or "split".
     std::optional<int> max_distance = {}; ///< Largest retained charge distance min(k, q - k), if any.
     std::string counts = {};              ///< File of D_q to read, one line per directional move; empty for none.
     std::size_t levels = 4;               ///< Levels per ring size and charge; 0 reads no ring.

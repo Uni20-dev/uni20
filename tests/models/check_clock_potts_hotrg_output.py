@@ -110,13 +110,24 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # The log prefactor keeps a very low temperature finite: ln Z per site is 2 K up to O(1).
     # At this temperature the three charges are degenerate, so the pair rule needs a bond of 3
-    # to keep the leading cluster and a bond of 1 needs the global rule.
-    for cold_args in (("--rule=global", "--bond=1"), ("--bond=3",)):
-        cold = named("--temperature=0.0001", "--rounds=2", *cold_args)
-        for row in rows(cold["flow"]):
+    # to keep the leading cluster. The global rule with a bond of 1 keeps that cluster whole by
+    # default, splits it to one state, or drops it, which leaves no state.
+    def cold(*args):
+        data = named("--temperature=0.0001", "--rounds=2", *args)
+        for row in rows(data["flow"]):
             value = float(row["lnz_per_site"])
             assert math.isfinite(value) and abs(value - 2e4) < 2e4 * 1e-3, row
-    run("--temperature=0.0001", "--bond=1", "--rounds=2", success=False)
+        return [labels(row["counts"]) for row in rows(data["cuts"])]
+
+    assert cold("--rule=global", "--bond=1")[0] == {0: 1, 1: 1, 2: 1}
+    split = cold("--rule=global", "--clusters=split", "--bond=1")
+    assert len(split) == 4 and all(sum(counts.values()) == 1 for counts in split), split
+    cold("--bond=3")
+    for cold_args in (("--rule=global", "--clusters=drop"), ()):
+        p = run("--temperature=0.0001", "--bond=1", "--rounds=2", *cold_args, success=False)
+        assert "keeps no state" in p.stderr, p.stderr
+    p = run("--clusters=split", "--rounds=1", success=False)
+    assert "--clusters requires --rule=global" in p.stderr, p.stderr
 
     for text in ("0", "-1", "abc"):
         p = run(f"--temperature={text}", "--rounds=1", success=False)

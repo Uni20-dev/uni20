@@ -39,7 +39,7 @@ int main(int argc, char** argv)
       ->capture_default_str();
   flow->add_option("--temperature", o.temperature, "Positive temperature in coupling units (J = 1)")
       ->capture_default_str();
-  cli::add_count_option(*flow, "--bond", o.bond, "Largest kept bond dimension")
+  cli::add_count_option(*flow, "--bond", o.bond, "Target bond dimension (a global cut keeps a tied cluster by default)")
       ->check(CLI::PositiveNumber)
       ->capture_default_str();
   flow->add_option("--rounds", o.rounds, "Number of y/x blocking rounds")
@@ -48,6 +48,9 @@ int main(int argc, char** argv)
   flow->add_option("--rule", o.rule, "Select states in conjugate pairs or globally")
       ->check(CLI::IsMember({"pairs", "global"}))
       ->capture_default_str();
+  auto* clusters = flow->add_option("--clusters", o.clusters, "Resolve a tied cluster at the global cut")
+                       ->check(CLI::IsMember({"keep", "drop", "split"}))
+                       ->capture_default_str();
   flow->add_option("--max-distance", o.max_distance, "Largest retained charge distance min(k, q - k)")
       ->check(CLI::NonNegativeNumber);
   flow->add_option("--counts", o.counts, "Read sector counts, one line per directional move");
@@ -80,6 +83,7 @@ int main(int argc, char** argv)
   }
   try
   {
+    if (clusters->count() && o.rule != "global") throw std::invalid_argument("--clusters requires --rule=global");
     {
       auto sizes = o.rings;
       std::ranges::sort(sizes);
@@ -124,6 +128,7 @@ int main(int argc, char** argv)
       metadata.add("model", "temperature", o.temperature);
       metadata.add("model", "bond", o.bond);
       metadata.add("model", "rule", o.rule);
+      if (o.rule == "global") metadata.add("model", "clusters", o.clusters);
       metadata.add("model", "precision", o.precision);
       metadata.add("model", "rounds", o.rounds);
       if (o.max_distance) metadata.add("model", "max_distance", *o.max_distance);

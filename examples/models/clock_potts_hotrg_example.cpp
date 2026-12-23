@@ -82,11 +82,20 @@ void write_counts(std::ofstream& file, std::vector<std::map<int, idx>> const& mo
   file.close();
 }
 
+uni20::linalg::ClusterMode cluster_mode(options const& o)
+{
+  using Mode = uni20::linalg::ClusterMode;
+  if (o.clusters == "split") return Mode::Split;
+  if (o.clusters == "drop") return Mode::Drop;
+  return Mode::Keep;
+}
+
 hotrg::cut_schedule make_schedule(options const& o)
 {
   hotrg::cut_schedule schedule;
   schedule.rule.kind = o.rule == "pairs" ? hotrg::cut_kind::conjugate_pairs : hotrg::cut_kind::global;
   schedule.rule.total = o.bond;
+  schedule.rule.clusters = cluster_mode(o);
   schedule.rule.max_charge = o.max_distance;
   if (!o.counts.empty()) schedule.moves = read_counts(o.counts, o.q);
   return schedule;
