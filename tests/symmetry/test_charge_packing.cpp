@@ -51,7 +51,9 @@ TEST(ChargeCount, FiniteCountOverflowIsIndependentOfCodeOverflow)
   auto const near_end = QNum(huge, last_inline - 1);
   EXPECT_TRUE(is_identity(near_end + dual(near_end)));
   EXPECT_TRUE(is_identity(QNum(huge, last_inline) + dual(QNum(huge, last_inline))));
-  EXPECT_THROW((void)dual(QNum(Symmetry{"N:U(1)"}, last_inline)), std::overflow_error);
+  Symmetry const u1{"N:U(1)"};
+  EXPECT_THROW((void)dual(QNum(u1, last_inline)), std::overflow_error);
+  EXPECT_THROW((void)(QNum(u1, last_inline) + QNum(u1, 1)), std::overflow_error);
   EXPECT_THROW((void)make_qnum(huge, {{"Q", zn_component(q, "Q")}, {"P", Parity{-1}}, {"R", Parity{-1}}}),
                std::overflow_error);
   Symmetry const infinite{"Q:Z(2305843009213693952),P:Parity,R:Parity,N:U(1)"};
@@ -112,6 +114,7 @@ TEST(ChargePacking, MatchesSortedFiniteProductsWithUnequalScales)
       return std::lexicographical_compare(a.rbegin(), a.rend(), b.rbegin(), b.rend());
     });
     ASSERT_EQ(packing.charge_count(), tuples.size());
+    EXPECT_THROW((void)packing.unpack(tuples.size()), std::invalid_argument);
     for (Word i = 0; i < tuples.size(); ++i)
     {
       ASSERT_EQ(packing.pack(tuples[i]), i);
@@ -179,6 +182,7 @@ TEST(BoundedCantorPacking, EnumeratesBoundedProductsWithoutGaps)
       states = std::move(next);
     }
     EXPECT_FALSE(packing.contains(states.size()));
+    EXPECT_THROW((void)packing.unpack(states.size()), std::invalid_argument);
     for (Word i = 0; i < states.size(); ++i)
     {
       ASSERT_EQ(packing.pack(states[i]), i);

@@ -166,6 +166,9 @@ TEST(QNumTest, InvalidInputsThrowUsefulErrors)
   EXPECT_THROW(static_cast<void>(invalid.symmetry()), std::logic_error);
   EXPECT_THROW(static_cast<void>(invalid.raw_code()), std::logic_error);
   EXPECT_THROW(static_cast<void>(is_identity(invalid)), std::logic_error);
+  EXPECT_THROW(static_cast<void>(dual(invalid)), std::logic_error);
+  EXPECT_THROW(static_cast<void>(invalid + QNum::identity(sym)), std::logic_error);
+  EXPECT_THROW(static_cast<void>(QNum::identity(sym) + invalid), std::logic_error);
 
   EXPECT_THROW(static_cast<void>(make_qnum(sym, {{"Bogus", 0}})), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(make_qnum(sym, {{"N", 0}, {"N", 1}})), std::invalid_argument);
