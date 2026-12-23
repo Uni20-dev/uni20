@@ -337,13 +337,17 @@ int run_checks(outputs& out)
 
   // The executable's ring reader at its default --levels and --krylov-dimension, on closely spaced
   // levels: the four leading zero-momentum levels of every charge of the ring of two tensors against
-  // the dense sectors.  A basis of 8 stops here, unconverged, 2.8e-5 of a sector's leading level away.
+  // the dense sectors.  Split: at exactly 16 states a basis of 8 stops here, unconverged, 3.6e-5 of a
+  // sector's leading level away or more.  With a tied cluster kept whole the bonds are 17, 17 and 16,
+  // and a basis of 8 converges, so the check would not tell the two bases apart.
   {
     options const defaults;
     int const q = 5;
     double const K = coupling<double>("0.90592", uni20::native_precision<double>());
     auto [t, log_prefactor] = block_vertex<double>(model::clock, q, K);
-    (void)hotrg::flow(t, log_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 16}), 3);
+    (void)hotrg::flow(
+        t, log_prefactor,
+        every_move({.kind = hotrg::cut_kind::global, .total = 16, .clusters = uni20::linalg::ClusterMode::Split}), 3);
     auto const ring = read_ring_levels(t, 2, q, defaults.levels, defaults.krylov_dimension);
     bool converged = true;
     double worst = 0.0;
@@ -362,7 +366,7 @@ int run_checks(outputs& out)
     }
     check(converged && worst <= ring_bound,
           "default reader: 4 zero-momentum levels per charge of ring 2 = dense reference, clock q=5, T = 0.90592, "
-          "global, bond 16, 3 rounds",
+          "global with split ties, bond 16, 3 rounds",
           worst);
   }
 
