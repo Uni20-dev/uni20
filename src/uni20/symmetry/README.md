@@ -54,6 +54,8 @@ type, key and dense-axis order.
   and `transpose`, with transformed logical keys and strided dense blocks.
 - `block_tensor_trace.hpp`: planar trace of the two legs at one end of the
   boundary.
+- `block_tensor_join.hpp` provides [joining and splitting two legs](../../../docs/symmetry/block_tensor.md#joining-and-splitting-two-legs)
+  by exact copies in block SVD order.
 - `block_tensor_pairs.hpp` provides [positional contraction and partial
   trace](../../../docs/symmetry/block_tensor.md#positional-contraction-and-partial-trace)
   for bosonic Abelian tensors.
