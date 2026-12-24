@@ -1,6 +1,7 @@
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/async/tbb_scheduler.hpp>
 #include <uni20/backend/cusolver/execution.hpp>
+#include <uni20/linalg/async/svd.hpp>
 #include <uni20/linalg/backends/cusolver/host_memory.hpp>
 #include <uni20/linalg/ops/svd.hpp>
 #include <uni20/linalg/svd_errors.hpp>
@@ -18,7 +19,10 @@
 #include <chrono>
 #include <cstddef>
 #include <memory>
+#include <optional>
+#include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace
@@ -183,6 +187,128 @@ TEST_F(CusolverSvdTest, DestructiveSvdRefusedDriverIsNamedWithTheDefaultSelector
     EXPECT_GT(std::ranges::count_if(error.backend_attempts(),
                                     [](auto const& attempt) { return attempt.runtime_result.has_value(); }),
               1);
+  }
+}
+
+TEST_F(CusolverSvdTest, OneSidedDivideAndConquerIsRejected)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto& resources = runtime.device_resources(0);
+  auto const reduced = uni20::linalg::SvdVectorExtent::Reduced;
+  auto const dc = uni20::linalg::SvdDriver::DivideAndConquer;
+
+  for (auto [rows, cols] : {std::pair{6, 4}, std::pair{4, 6}, std::pair{0, 3}})
+  {
+    SCOPED_TRACE(testing::Message() << rows << " x " << cols);
+    uni20::CudaMatrix<double> const matrix(resources, rows, cols);
+    EXPECT_THROW((void)uni20::linalg::svd_left(matrix, reduced, dc), std::invalid_argument);
+    EXPECT_THROW((void)uni20::linalg::svd_right(matrix, reduced, dc), std::invalid_argument);
+    EXPECT_THROW((void)uni20::linalg::svd_left(uni20::linalg::CusolverBackend{}, matrix, reduced, dc),
+                 std::invalid_argument);
+    EXPECT_THROW((void)uni20::linalg::svd_right(uni20::linalg::CusolverBackend{}, matrix, reduced, dc),
+                 std::invalid_argument);
+    uni20::CudaMatrix<double> left_input(resources, rows, cols);
+    EXPECT_THROW((void)uni20::linalg::svd_left(std::move(left_input), reduced, dc), std::invalid_argument);
+    uni20::CudaMatrix<double> right_input(resources, rows, cols);
+    EXPECT_THROW((void)uni20::linalg::svd_right(std::move(right_input), reduced, dc), std::invalid_argument);
+  }
+}
+
+TEST_F(CusolverSvdTest, OneSidedKernelDeclinesDivideAndConquer)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto& resources = runtime.device_resources(0);
+  auto operands = make_operands(resources, 1.0);
+  auto const dc = uni20::linalg::SvdDriver::DivideAndConquer;
+  auto values = operands.values.mdspec();
+  auto left = operands.left.mdspec();
+  auto right = operands.right_adjoint.mdspec();
+  auto matrix = operands.matrix.mdspec();
+
+  EXPECT_EQ(uni20::linalg::try_kernel(uni20::linalg::CusolverBackend{}, uni20::linalg::svd_left_op{.driver = dc},
+                                      values, left, matrix),
+            uni20::linalg::KernelAttempt::unsupported_instance);
+  EXPECT_EQ(uni20::linalg::try_kernel(uni20::linalg::CusolverBackend{}, uni20::linalg::svd_right_op{.driver = dc},
+                                      values, right, matrix),
+            uni20::linalg::KernelAttempt::unsupported_instance);
+  // The same operands run with the Default driver, so the driver alone was declined.
+  EXPECT_EQ(
+      uni20::linalg::try_kernel(uni20::linalg::CusolverBackend{}, uni20::linalg::svd_left_op{}, values, left, matrix),
+      uni20::linalg::KernelAttempt::success);
+  EXPECT_EQ(
+      uni20::linalg::try_kernel(uni20::linalg::CusolverBackend{}, uni20::linalg::svd_right_op{}, values, right, matrix),
+      uni20::linalg::KernelAttempt::success);
+}
+
+TEST_F(CusolverSvdTest, OneSidedDriverIsRefusedBeforeThePrecision)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto& resources = runtime.device_resources(0);
+  uni20::CudaMatrix<double> const matrix(resources, 6, 4);
+  auto const reduced = uni20::linalg::SvdVectorExtent::Reduced;
+  auto const dc = uni20::linalg::SvdDriver::DivideAndConquer;
+  std::optional<uni20::Precision> const mismatched = uni20::Precision::bits(24);
+  auto expect_driver_refusal = [](auto const& call) {
+    try
+    {
+      call();
+      FAIL() << "a refused SVD driver ran";
+    }
+    catch (std::invalid_argument const& error)
+    {
+      EXPECT_STREQ(error.what(), "CUDA SVD does not support SvdDriver::DivideAndConquer");
+    }
+  };
+
+  // The precision alone is refused too.
+  EXPECT_THROW((void)uni20::linalg::svd_left(matrix, reduced, uni20::linalg::SvdDriver::Default, mismatched),
+               std::invalid_argument);
+  EXPECT_THROW((void)uni20::linalg::svd_right(matrix, reduced, uni20::linalg::SvdDriver::Default, mismatched),
+               std::invalid_argument);
+  expect_driver_refusal([&] { (void)uni20::linalg::svd_left(matrix, reduced, dc, mismatched); });
+  expect_driver_refusal([&] { (void)uni20::linalg::svd_right(matrix, reduced, dc, mismatched); });
+}
+
+TEST_F(CusolverSvdTest, AsyncOneSidedDivideAndConquerIsRejected)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto& resources = runtime.device_resources(0);
+  uni20::async::DebugScheduler scheduler;
+  uni20::async::ScopedScheduler scoped(&scheduler);
+  auto const reduced = uni20::linalg::SvdVectorExtent::Reduced;
+  auto const dc = uni20::linalg::SvdDriver::DivideAndConquer;
+  using Matrix = uni20::CudaMatrix<double>;
+
+  for (auto [rows, cols] : {std::pair{6, 4}, std::pair{0, 3}})
+  {
+    SCOPED_TRACE(testing::Message() << rows << " x " << cols);
+    uni20::async::Async<Matrix> preserved = Matrix(resources, rows, cols);
+    EXPECT_THROW(
+        {
+          auto result = uni20::linalg::svd_left(preserved, reduced, dc);
+          (void)result.singular_values.get_wait(scheduler);
+        },
+        std::invalid_argument);
+    EXPECT_THROW(
+        {
+          auto result = uni20::linalg::svd_right(preserved, reduced, dc);
+          (void)result.singular_values.get_wait(scheduler);
+        },
+        std::invalid_argument);
+    EXPECT_THROW(
+        {
+          auto result =
+              uni20::linalg::svd_left(uni20::async::Async<Matrix>(Matrix(resources, rows, cols)), reduced, dc);
+          (void)result.singular_values.get_wait(scheduler);
+        },
+        std::invalid_argument);
+    EXPECT_THROW(
+        {
+          auto result =
+              uni20::linalg::svd_right(uni20::async::Async<Matrix>(Matrix(resources, rows, cols)), reduced, dc);
+          (void)result.singular_values.get_wait(scheduler);
+        },
+        std::invalid_argument);
   }
 }
 

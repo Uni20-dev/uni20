@@ -237,7 +237,7 @@ template <class V, packed_detail::DecompositionMatrix A, class... P>
            packed_detail::KernelPrecision<typename A::value_type, P...> && packed_detail::DecompositionValues<V, A>
 consteval auto kernel_accepts_types(LapackBackend, svd_left_op const& op, V& v, A& a, P... precision)
 {
-  return kernel_types_yes;
+  return kernel_types_maybe;
 }
 
 // Overload resolution: distinguish the packed SVD signature from native SVD and a trailing precision argument.
@@ -246,6 +246,7 @@ template <class V, class A, class... P>
   requires packed_detail::SvdScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, svd_left_op const& op, V& v, A& a, P... precision)
 {
+  if (op.driver != SvdDriver::Default) return KernelAttempt::unsupported_instance;
   auto const p = packed_detail::working_precision<typename A::value_type>(precision...);
   return lapack_detail::with_host_write_mdspans(
       [&](auto& vs, auto& as) {
@@ -263,7 +264,7 @@ template <class V, packed_detail::DecompositionMatrix A, class... P>
            packed_detail::KernelPrecision<typename A::value_type, P...> && packed_detail::DecompositionValues<V, A>
 consteval auto kernel_accepts_types(LapackBackend, svd_right_op const& op, V& v, A& a, P... precision)
 {
-  return kernel_types_yes;
+  return kernel_types_maybe;
 }
 
 // Overload resolution: distinguish the packed SVD signature from native SVD and a trailing precision argument.
@@ -272,6 +273,7 @@ template <class V, class A, class... P>
   requires packed_detail::SvdScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, svd_right_op const& op, V& v, A& a, P... precision)
 {
+  if (op.driver != SvdDriver::Default) return KernelAttempt::unsupported_instance;
   auto const p = packed_detail::working_precision<typename A::value_type>(precision...);
   return lapack_detail::with_host_write_mdspans(
       [&](auto& vs, auto& as) {
@@ -289,7 +291,7 @@ template <class V, packed_detail::DecompositionMatrix A, class L, class... P>
            packed_detail::KernelPrecision<typename A::value_type, P...> && packed_detail::DecompositionValues<V, A>
 consteval auto kernel_accepts_types(LapackBackend, svd_left_op const& op, V& v, L& l, A& a, P... precision)
 {
-  return kernel_types_yes;
+  return kernel_types_maybe;
 }
 
 // Overload resolution: distinguish the packed SVD signature from native SVD and a trailing precision argument.
@@ -298,6 +300,7 @@ template <class V, class A, class L, class... P>
   requires packed_detail::SvdScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, svd_left_op const& op, V& v, L& l, A& a, P... precision)
 {
+  if (op.driver != SvdDriver::Default) return KernelAttempt::unsupported_instance;
   auto const p = packed_detail::working_precision<typename A::value_type>(precision...);
   return lapack_detail::with_host_write_mdspans(
       [&](auto& vs, auto& ls, auto& as) {
@@ -317,7 +320,7 @@ template <class V, packed_detail::DecompositionMatrix A, class R, class... P>
            packed_detail::KernelPrecision<typename A::value_type, P...> && packed_detail::DecompositionValues<V, A>
 consteval auto kernel_accepts_types(LapackBackend, svd_right_op const& op, V& v, R& r, A& a, P... precision)
 {
-  return kernel_types_yes;
+  return kernel_types_maybe;
 }
 
 // Overload resolution: distinguish the packed SVD signature from native SVD and a trailing precision argument.
@@ -326,6 +329,7 @@ template <class V, class A, class R, class... P>
   requires packed_detail::SvdScalar<typename A::value_type>
 KernelAttempt try_kernel(LapackBackend, svd_right_op const& op, V& v, R& r, A& a, P... precision)
 {
+  if (op.driver != SvdDriver::Default) return KernelAttempt::unsupported_instance;
   auto const p = packed_detail::working_precision<typename A::value_type>(precision...);
   return lapack_detail::with_host_write_mdspans(
       [&](auto& vs, auto& rs, auto& as) {

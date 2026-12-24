@@ -125,6 +125,7 @@ U, real singular values and V† remain on the operand device. The blocking
 adapter checks the device `devInfo` on the host before returning. One-sided
 `svd_left` and `svd_right` request only the chosen basis from `gesvd`, with
 reduced or full extent. The basis and spectrum stay on the original device.
+They reject `SvdDriver::DivideAndConquer` with `std::invalid_argument`.
 Exact singular values use `cusolverDn{S,D,C,Z}gesvd` with `jobu = jobvt = 'N'`
 for real and complex `float` and `double`. They accept tall column-major
 workspace or wide row-major workspace read as its transpose, and
@@ -163,7 +164,10 @@ On the host, `eigh(matrix, EighDriver::DivideAndConquer)` selects
 `.driver = EighDriver::DivideAndConquer` in its options.
 `svd(matrix, {.driver = SvdDriver::DivideAndConquer})` selects `gesdd`
 for factors whose shapes fit one paired reduced or full job. It uses
-separate factor outputs when the caller supplies an rvalue. These options
+separate factor outputs when the caller supplies an rvalue.
+`svd_left` and `svd_right` take the driver after the vector extent; with
+`DivideAndConquer`, `gesdd` computes both factors and the call returns the
+requested one. These options
 are available for direct LAPACK float32/64 and MPLAPACK binary128. The
 packed binary80 and MPFR/MPC adapters support the default drivers; a
 non-default SVD driver is refused there with `SvdDriverDispatchError`
@@ -300,8 +304,8 @@ the project [Scalar Policy](../tensor/scalar_policy.md):
 | Dense symmetric tridiagonal eigenvalues | yes | yes | n/a | n/a | Dense projected symmetric tridiagonal eigenvalues through LAPACK `sterf`. |
 | Dense symmetric tridiagonal divide-and-conquer eigensystem | yes | yes | n/a | n/a | Dense projected symmetric tridiagonal eigensystem through LAPACK `stevd`. |
 | Dense selected symmetric tridiagonal eigensystem | yes | yes | n/a | n/a | Dense projected symmetric tridiagonal eigensystem through LAPACK `stevr` using 0-based inclusive index ranges. |
-| Dense singular value decomposition | yes | yes | yes | yes | Dispatched exact Tensor SVD through LAPACK `gesvd`, with singular-values-only, left-only, right-only, and complete APIs. `truncated_svd` is a separate dense policy layer with rank, cutoff, and discarded-weight criteria, rank-zero support, stable same-precision statistics, and preserving/consuming synchronous and Async forms. Reduced consuming exact factors may adopt the input allocation through LAPACK overwrite jobs. Complex singular values use the underlying real scalar type. |
-| Dense divide-and-conquer singular value decomposition | yes | yes | yes | yes | Dispatched host `svd` with `SvdDriver::DivideAndConquer` uses LAPACK `gesdd` for paired reduced or full factors. |
+| Dense singular value decomposition | yes | yes | yes | yes | Dispatched exact Tensor SVD through LAPACK `gesvd`, with singular-values-only, left-only, right-only, and complete APIs. `truncated_svd` is a separate dense policy layer with rank, cutoff, and discarded-weight criteria, rank-zero support, stable same-precision statistics, and preserving/consuming synchronous and Async forms. With the default driver, reduced consuming exact factors may adopt the input allocation through LAPACK overwrite jobs. Complex singular values use the underlying real scalar type. |
+| Dense divide-and-conquer singular value decomposition | yes | yes | yes | yes | Dispatched host `svd` with `SvdDriver::DivideAndConquer` uses LAPACK `gesdd` for paired reduced or full factors. `svd_left` and `svd_right` with that driver also use `gesdd` and return the requested factor. |
 | Dense selected singular value decomposition | yes | yes | yes | yes | Dense projected selected SVD through LAPACK `gesvdx`, using 0-based inclusive decreasing singular-value index ranges. Complex singular values use the underlying real scalar type. [Leading BlockTensor triplets](../symmetry/block_tensor.md#selecting-leading-sector-triplets) use the native fp32/fp64 real and complex index-range drivers. |
 | Dense real symmetric eigensystem | yes | yes | n/a | n/a | Dense projected Hermitian reference or utility problem. |
 | Dense real divide-and-conquer symmetric eigensystem | yes | yes | n/a | n/a | Dispatched host `eigh` and `self_adjoint_eigh` with `EighDriver::DivideAndConquer` use LAPACK `syevd`. |

@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <concepts>
 #include <string_view>
@@ -33,6 +34,22 @@ concept CanConsumeAsyncSvd = requires(AsyncTensor&& matrix) {
 };
 
 static_assert(CanConsumeAsyncSvd<async_deferred_matrix_type>);
+
+// A requested precision must not slide into the driver's parameter position.
+template <class AsyncTensor, class Argument>
+concept AsyncSvdLeftTakesAfterExtent = requires {
+  uni20::linalg::svd_left(std::declval<AsyncTensor>(), uni20::linalg::SvdVectorExtent::Reduced,
+                          std::declval<Argument>());
+};
+template <class AsyncTensor, class Argument>
+concept AsyncSvdRightTakesAfterExtent = requires {
+  uni20::linalg::svd_right(std::declval<AsyncTensor>(), uni20::linalg::SvdVectorExtent::Reduced,
+                           std::declval<Argument>());
+};
+static_assert(AsyncSvdLeftTakesAfterExtent<async_matrix_type const&, uni20::linalg::SvdDriver>);
+static_assert(AsyncSvdRightTakesAfterExtent<async_matrix_type const&, uni20::linalg::SvdDriver>);
+static_assert(!AsyncSvdLeftTakesAfterExtent<async_matrix_type const&, uni20::Precision>);
+static_assert(!AsyncSvdRightTakesAfterExtent<async_matrix_type const&, uni20::Precision>);
 
 matrix_type make_matrix()
 {
@@ -82,6 +99,27 @@ void expect_reconstruction(Matrix const& original, Left const& left, SingularVal
       }
       EXPECT_LE(static_cast<double>(std::abs(reconstructed - original[row, column])), tolerance);
     }
+  }
+}
+
+template <class Actual, class Expected> void expect_relative_match(Actual const& actual, Expected const& expected)
+{
+  ASSERT_EQ(actual.extent(0), expected.extent(0));
+  if constexpr (requires { expected.cols(); })
+  {
+    ASSERT_EQ(actual.cols(), expected.cols());
+    double scale = 0.0;
+    for (uni20::index_type row = 0; row < expected.rows(); ++row)
+      for (uni20::index_type column = 0; column < expected.cols(); ++column)
+        scale = std::max(scale, std::abs(expected[row, column]));
+    for (uni20::index_type row = 0; row < expected.rows(); ++row)
+      for (uni20::index_type column = 0; column < expected.cols(); ++column)
+        EXPECT_NEAR((actual[row, column]), (expected[row, column]), 1.0e-14 * scale);
+  }
+  else
+  {
+    for (uni20::index_type index = 0; index < expected.extent(0); ++index)
+      EXPECT_NEAR(actual[index], expected[index], 1.0e-14 * expected[0]);
   }
 }
 
@@ -205,6 +243,46 @@ TEST(AsyncSvdTest, ValuesOnlyAndOneSidedOutputsAreIndependent)
     EXPECT_NEAR(values[index], right_singular_values[index], 1.0e-12);
   }
   EXPECT_DOUBLE_EQ((matrix.get_wait(scheduler)[1, 1]), (matrix_value[1, 1]));
+}
+
+TEST(AsyncSvdTest, OneSidedDivideAndConquerMatchesSynchronous)
+{
+  uni20::async::DebugScheduler scheduler;
+  uni20::async::ScopedScheduler scoped(&scheduler);
+  matrix_type const matrix_value = make_matrix();
+  auto const extent = uni20::linalg::SvdVectorExtent::Reduced;
+  auto const dc = uni20::linalg::SvdDriver::DivideAndConquer;
+  auto const p = uni20::Precision::bits(53);
+  uni20::linalg::LapackBackend const lapack;
+
+  // `call` is one argument form; it runs the synchronous and the Async call, preserving and consuming.
+  auto check = [&](auto const& call, auto const& factor_of) {
+    async_matrix_type input = matrix_value;
+    auto const expected = call(matrix_value);
+    auto const actual = call(input);
+    expect_relative_match(actual.singular_values.get_wait(scheduler), expected.singular_values);
+    expect_relative_match(factor_of(actual).get_wait(scheduler), factor_of(expected));
+
+    auto* storage = input.get_wait(scheduler).mdspan().data_handle();
+    auto const expected_consumed = call(matrix_type(matrix_value));
+    auto const consumed = call(std::move(input));
+    expect_relative_match(consumed.singular_values.get_wait(scheduler), expected_consumed.singular_values);
+    expect_relative_match(factor_of(consumed).get_wait(scheduler), factor_of(expected_consumed));
+    // Only the Default driver adopts the input allocation, so the requested driver reached the synchronous call.
+    EXPECT_NE(factor_of(consumed).get_wait(scheduler).mdspan().data_handle(), storage);
+  };
+
+  auto const left = [](auto const& result) -> auto const& { return result.left_singular_vectors; };
+  check([&](auto&& a) { return uni20::linalg::svd_left(std::forward<decltype(a)>(a), extent, dc); }, left);
+  check([&](auto&& a) { return uni20::linalg::svd_left(lapack, std::forward<decltype(a)>(a), extent, dc); }, left);
+  check([&](auto&& a) { return uni20::linalg::svd_left(std::forward<decltype(a)>(a), p, extent, dc); }, left);
+  check([&](auto&& a) { return uni20::linalg::svd_left(lapack, std::forward<decltype(a)>(a), p, extent, dc); }, left);
+
+  auto const right = [](auto const& result) -> auto const& { return result.right_singular_vectors_adjoint; };
+  check([&](auto&& a) { return uni20::linalg::svd_right(std::forward<decltype(a)>(a), extent, dc); }, right);
+  check([&](auto&& a) { return uni20::linalg::svd_right(lapack, std::forward<decltype(a)>(a), extent, dc); }, right);
+  check([&](auto&& a) { return uni20::linalg::svd_right(std::forward<decltype(a)>(a), p, extent, dc); }, right);
+  check([&](auto&& a) { return uni20::linalg::svd_right(lapack, std::forward<decltype(a)>(a), p, extent, dc); }, right);
 }
 
 TEST(AsyncSvdTest, PreservingOperationsAcceptDeferredTensorViews)

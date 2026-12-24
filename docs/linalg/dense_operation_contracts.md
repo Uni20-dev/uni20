@@ -69,7 +69,7 @@ For decompositions, the input matrix alone supplies the inferred precision;
 preexisting output defaults do not participate. Approximation requires finite
 precision, including for all-exact inputs and empty shapes. `qr(A, p)`,
 `lq(A, p)`, `eigh(A, p[, triangle])`, `svd(A, p[, options])`,
-`singular_values(A, p)` and `svd_left/right(A, p[, extent])` apply it explicitly.
+`singular_values(A, p)` and `svd_left/right(A, p[, extent[, driver]])` apply it explicitly.
 Destructive forms place `p` before optional settings; `nonsymmetric_eigen`
 places it after the required vector flag. Owning outputs and successful
 workspaces record `p`; output views preserve parent defaults.
