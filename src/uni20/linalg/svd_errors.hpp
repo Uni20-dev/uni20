@@ -6,9 +6,11 @@
  * \brief Errors raised by the exact dense singular value decompositions.
  */
 
+#include <uni20/common/diagnostic_error.hpp>
 #include <uni20/common/presentation.hpp>
 #include <uni20/linalg/dispatch_error.hpp>
 #include <uni20/linalg/dispatch_error_presentation.hpp>
+#include <uni20/linalg/jacobi_options.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 
 #include <fmt/core.h>
@@ -54,5 +56,23 @@ inline presentation::report_builder diagnostic_report(SvdDriverDispatchError con
   return detail::kernel_dispatch_error_report(error, fmt::format("Kernel dispatch failed for '{}' with SVD driver '{}'",
                                                                  error.operation(), svd_driver_name(error.driver())));
 }
+
+/// \brief A Jacobi SVD reached its sweep limit without converging.
+class JacobiNotConvergedError : public uni20::diagnostic_error {
+  public:
+    /// \brief Construct the error from the stop status of the failed decomposition.
+    /// \param convergence Sweeps run and residual reached.
+    explicit JacobiNotConvergedError(JacobiConvergence convergence)
+        : diagnostic_error(fmt::format("cuSOLVER Jacobi SVD did not converge in {} sweeps (residual {})",
+                                       convergence.sweeps, convergence.residual)),
+          convergence_(convergence)
+    {}
+
+    /// \brief Return the stop status of the failed decomposition.
+    [[nodiscard]] JacobiConvergence const& convergence() const noexcept { return convergence_; }
+
+  private:
+    JacobiConvergence convergence_;
+};
 
 } // namespace uni20::linalg

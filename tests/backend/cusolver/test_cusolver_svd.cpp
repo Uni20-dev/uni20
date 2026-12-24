@@ -4,6 +4,7 @@
 #include <uni20/linalg/async/svd.hpp>
 #include <uni20/linalg/backends/cusolver/host_memory.hpp>
 #include <uni20/linalg/ops/svd.hpp>
+#include <uni20/linalg/ops/truncated_svd.hpp>
 #include <uni20/linalg/svd_errors.hpp>
 #include <uni20/storage/cuda_storage.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
@@ -269,6 +270,28 @@ TEST_F(CusolverSvdTest, OneSidedDriverIsRefusedBeforeThePrecision)
   expect_driver_refusal([&] { (void)uni20::linalg::svd_right(matrix, reduced, dc, mismatched); });
 }
 
+TEST_F(CusolverSvdTest, DenseDivideAndConquerIsStillRejected)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto& resources = runtime.device_resources(0);
+  uni20::CudaMatrix<double> const matrix(resources, 6, 4);
+  uni20::linalg::SvdOptions const options{.driver = uni20::linalg::SvdDriver::DivideAndConquer};
+  auto expect_driver_refusal = [](auto const& call) {
+    try
+    {
+      call();
+      FAIL() << "a refused SVD driver ran";
+    }
+    catch (std::invalid_argument const& error)
+    {
+      EXPECT_STREQ(error.what(), "CUDA SVD does not support SvdDriver::DivideAndConquer");
+    }
+  };
+
+  expect_driver_refusal([&] { (void)uni20::linalg::svd(matrix, options); });
+  expect_driver_refusal([&] { (void)uni20::linalg::truncated_svd(matrix, {}, options); });
+}
+
 TEST_F(CusolverSvdTest, AsyncOneSidedDivideAndConquerIsRejected)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
@@ -418,6 +441,32 @@ TEST_F(CusolverSvdTest, WideBlockSvdDeclinesDivideAndConquer)
 
   EXPECT_THROW((void)uni20::block_svd(matrix, {.driver = uni20::linalg::SvdDriver::DivideAndConquer}),
                std::invalid_argument);
+}
+
+TEST_F(CusolverSvdTest, BlockSvdRefusesJacobi)
+{
+  using storage = uni20::PackedCompleteBlockStorage<uni20::CudaStorage>;
+  using matrix_type =
+      uni20::BlockTensor<double, uni20::Codomain<uni20::BlockSpace>, uni20::Domain<uni20::BlockSpace>, storage>;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  uni20::BlockSpace const bond(symmetry, {{q0, 2}}, "bond");
+  matrix_type matrix(symmetry, uni20::Codomain{bond}, uni20::Domain{bond});
+  uni20::ColumnMajorTensor<double, 2> block(2, 2);
+  block[0, 0] = 3.0;
+  block[1, 1] = 2.0;
+  uni20::copy(matrix.block_by_ordinal(0), block);
+
+  try
+  {
+    (void)uni20::block_svd(matrix, {.driver = uni20::linalg::SvdDriver::Jacobi});
+    FAIL() << "a refused SVD driver ran";
+  }
+  catch (std::invalid_argument const& error)
+  {
+    EXPECT_STREQ(error.what(), "BlockTensor SVD does not support SvdDriver::Jacobi");
+  }
 }
 
 TEST_F(CusolverSvdTest, FullRightNullSpaceRetainsUnmatchedDomainCharge)

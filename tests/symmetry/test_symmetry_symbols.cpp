@@ -409,7 +409,7 @@ TEST(SymmetrySymbols, Products)
     EXPECT_EQ(multiplicity(j, j, sector), 1);
   }
   EXPECT_EQ(multiplicity(j, j, hh), 0);
-  EXPECT_TRUE(std::ranges::is_sorted(outputs, {}, [](auto const& ch) { return ch.sector.raw_code(); }));
+  EXPECT_TRUE(std::ranges::is_sorted(outputs, {}, &FusionChannel::sector));
   auto const big = make_qnum(pair, {{"A", SU2{30000}}, {"B", SU2{30000}}});
   EXPECT_THROW(degree(big), std::overflow_error);
   EXPECT_EQ(pair.symbols<double>().dimension(big), 60001LL * 60001);

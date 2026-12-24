@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <stdexcept>
 #include <type_traits>
 #include <vector>
 
@@ -104,6 +105,46 @@ TEST(BlockTensorSvd, TrivialSymmetryPreservesStateMultiplicityInASingleSector)
   EXPECT_EQ(spectrum[1].id.sector, q);
   EXPECT_DOUBLE_EQ(spectrum[0].singular_value, 3.0);
   EXPECT_DOUBLE_EQ(spectrum[1].singular_value, 2.0);
+}
+
+TEST(BlockTensorSvd, JacobiDriverIsRefused)
+{
+  auto const symmetry = Symmetry::trivial();
+  auto const q = QNum::identity(symmetry);
+  linalg::SvdOptions const jacobi{.driver = linalg::SvdDriver::Jacobi};
+  auto expect_refusal = [](auto const& call) {
+    try
+    {
+      call();
+      FAIL() << "a refused SVD driver ran";
+    }
+    catch (std::invalid_argument const& error)
+    {
+      EXPECT_STREQ(error.what(), "BlockTensor SVD does not support SvdDriver::Jacobi");
+    }
+  };
+
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  // One sector, then none at all.
+  for (BlockSpace const& leg : {BlockSpace(symmetry, {{q, 2}}), to_block_space(LocalSpace(symmetry))})
+  {
+    SCOPED_TRACE(testing::Message() << leg.size() << " sectors");
+    Matrix matrix(symmetry, Codomain{leg}, Domain{leg});
+    std::size_t factorizations = 0;
+    auto count = [&](ColumnMajorTensor<double, 2>&& sector, linalg::SvdOptions options) {
+      ++factorizations;
+      return linalg::svd(std::move(sector), options);
+    };
+    performance::NoMeasurements measurements;
+
+    expect_refusal([&] { (void)block_svd(matrix, jacobi); });
+    expect_refusal([&] { (void)block_svd(matrix, jacobi, measurements, nullptr); });
+    expect_refusal([&] { (void)block_svd(matrix, jacobi, measurements, nullptr, count); });
+    expect_refusal([&] { (void)linalg::svd(matrix, jacobi); });
+    expect_refusal([&] { (void)linalg::truncated_svd(matrix, {}, jacobi); });
+    expect_refusal([&] { (void)linalg::truncated_svd(matrix, {.maximum_retained_extent = 1}, jacobi); });
+    EXPECT_EQ(factorizations, 0u);
+  }
 }
 
 TEST(BlockTensorSvd, FactorizerCanConsumeTheAssembledMatrixWithoutChangingTheInput)

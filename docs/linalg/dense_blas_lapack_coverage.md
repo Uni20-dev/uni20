@@ -125,7 +125,9 @@ U, real singular values and V† remain on the operand device. The blocking
 adapter checks the device `devInfo` on the host before returning. One-sided
 `svd_left` and `svd_right` request only the chosen basis from `gesvd`, with
 reduced or full extent. The basis and spectrum stay on the original device.
-They reject `SvdDriver::DivideAndConquer` with `std::invalid_argument`.
+`SvdDriver::Jacobi` runs `cusolverDn{S,D,C,Z}gesvdj` instead for reduced factors.
+The value-producing CUDA calls reject `SvdDriver::DivideAndConquer` with
+`std::invalid_argument`.
 Exact singular values use `cusolverDn{S,D,C,Z}gesvd` with `jobu = jobvt = 'N'`
 for real and complex `float` and `double`. They accept tall column-major
 workspace or wide row-major workspace read as its transpose, and
@@ -193,7 +195,9 @@ triangle)` and `svd_jacobi(matrix, options)` for real or complex
 fp32/fp64 CUDA matrices. They preserve the input and return device-resident factors.
 Jacobi SVD returns reduced factors for square, tall, and wide matrices. Both
 calls block to return cuSOLVER's convergence status, internal residual norm,
-and sweep count. See [CUDA Jacobi decompositions](../backends/cuda/cusolver.md#jacobi-decompositions).
+and sweep count. `svd`, `truncated_svd`, `svd_left` and `svd_right` run the same
+SVD solver at its default settings with `SvdDriver::Jacobi` and raise
+`JacobiNotConvergedError` if it does not converge. See [CUDA Jacobi decompositions](../backends/cuda/cusolver.md#jacobi-decompositions).
 
 Fixed-output dense Tensor contraction has direct and residual-axis host BLAS
 lowerings for native scalars and configured MPLAPACK GEMM providers, including

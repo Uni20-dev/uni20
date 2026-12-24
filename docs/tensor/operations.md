@@ -615,13 +615,26 @@ factors internally and the call returns the requested one. A consuming one-sided
 call adopts the input allocation only with the `Default` driver. Every row of
 this table except cuTensorNet applies to the one-sided calls too:
 
-| Input | Default exact driver | `DivideAndConquer` |
-| --- | --- | --- |
-| Host real and complex fp32 and fp64 | LAPACK `gesvd` | LAPACK `gesdd` |
-| Host binary128 with MPLAPACK | `gesvd` | `gesdd` |
-| Configured packed binary80 and MPFR/MPC | `gesvd` | Refused with `SvdDriverDispatchError` |
-| CUDA real and complex fp32 and fp64 | cuSOLVER `gesvd` | Rejected with `std::invalid_argument` |
-| Explicit cuTensorNet selector | Algorithm configured on the selector | Unsupported |
+| Input | Default exact driver | `DivideAndConquer` | `Jacobi` |
+| --- | --- | --- | --- |
+| Host real and complex fp32 and fp64 | LAPACK `gesvd` | LAPACK `gesdd` | Refused with `SvdDriverDispatchError` |
+| Host binary128 with MPLAPACK | `gesvd` | `gesdd` | Refused with `SvdDriverDispatchError` |
+| Configured packed binary80 and MPFR/MPC | `gesvd` | Refused with `SvdDriverDispatchError` | Refused with `SvdDriverDispatchError` |
+| CUDA real and complex fp32 and fp64 | cuSOLVER `gesvd` | Rejected with `std::invalid_argument` | cuSOLVER `gesvdj` |
+| Explicit cuTensorNet selector | Algorithm configured on the selector | Unsupported | Unsupported; configure `gesvdj` on the selector |
+
+On a CUDA matrix `Jacobi` runs `gesvdj` at cuSOLVER's default tolerance and
+sweep limit. If the solver stops at the sweep limit, the call raises
+`JacobiNotConvergedError`, whose `convergence()` holds the residual and the
+sweep count, and returns no factors. Like a dispatch error it aborts unless
+errors are set to throw. Uni20 runs `gesvdj` in economy mode, so for a nonempty
+matrix a request for a `Full` factor larger than the reduced one is refused with
+`SvdDriverDispatchError`. A `Full` factor on the shorter side of the matrix has
+the reduced size and is computed. An empty matrix needs no solver, and its
+`Full` factors are identities as with `Default`. Use
+[`svd_jacobi`](../backends/cuda/cusolver.md#jacobi-decompositions) to set the
+tolerance or the sweep limit, or to keep the factors of a run that did not
+converge.
 
 A refused driver is reported in one of two ways. An SVD call that asks for a
 non-default driver and that no backend runs fails at dispatch with
@@ -645,7 +658,9 @@ immediately after the matrix, as in `truncated_svd(matrix, p, policy, options)`.
 Truncation always requires reduced vector extents. The exact dense call
 can request full extents on either side. Grouped tensor calls are
 synchronous. The [BlockTensor SVD](../symmetry/block_tensor.md#9-block-svd-decomposition-selection-and-materialization)
-uses the same exact driver choice for each sector.
+applies the chosen driver to each sector. It accepts `Default`, and
+`DivideAndConquer` on the host. It rejects `Jacobi` with
+`std::invalid_argument` on the host and on CUDA.
 
 ### SVD truncation and degenerate clusters
 

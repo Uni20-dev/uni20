@@ -210,9 +210,8 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
           for (auto const& state : this->spectrum().first(end))
           {
             if (state.id.index < limit) continue;
-            // group_sector_fragments stores sectors in charge-code order.
-            auto const sector = std::ranges::lower_bound(sectors_, state.id.sector.raw_code(), {},
-                                                         [](auto const& s) { return s.charge.raw_code(); });
+            // group_sector_fragments stores sectors in canonical charge order.
+            auto const sector = std::ranges::lower_bound(sectors_, state.id.sector, {}, &Sector::charge);
             needed[sector - sectors_.begin()] = state.id.index + 1;
           }
           bool extended = false;
@@ -270,7 +269,7 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
       std::ranges::sort(spectrum_, [&](auto const& a, auto const& b) {
         if (a.eigenvalue != b.eigenvalue)
           return detail::eigenvalue_precedes(a.eigenvalue, b.eigenvalue, options_.order);
-        if (a.id.sector != b.id.sector) return a.id.sector.raw_code() < b.id.sector.raw_code();
+        if (auto const order = a.id.sector <=> b.id.sector; order != 0) return order < 0;
         return a.id.index < b.id.index;
       });
     }

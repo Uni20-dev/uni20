@@ -6,7 +6,9 @@
  * \brief Blocking cuSOLVER exact SVD and singular values over CUDA-buffer mdspec operands.
  */
 
+#include <uni20/backend/cublas/cublas_error.hpp>
 #include <uni20/core/scalar_traits.hpp>
+#include <uni20/linalg/backends/cusolver/jacobi.hpp>
 #include <uni20/linalg/backends/cusolver/workspace.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -140,12 +142,108 @@ template <CusolverScalar Scalar> KernelAttempt execute_svd(SvdPlan<Scalar> const
   return KernelAttempt::success;
 }
 
+/// \brief Whether the exact SVD kernels run `driver` on a tall matrix with this left factor extent.
+/// \details `gesvdj` runs in economy mode, so it cannot complete a left basis larger than `rows x columns`.
+template <class Index>
+[[nodiscard]] constexpr bool runs_svd_driver(SvdDriver driver, SvdVectorExtent left, Index rows, Index columns)
+{
+  switch (driver)
+  {
+    case SvdDriver::Default:
+      return true;
+    case SvdDriver::Jacobi:
+      return left == SvdVectorExtent::Reduced || rows <= columns;
+    case SvdDriver::DivideAndConquer:
+      return false;
+  }
+  return false;
+}
+
+template <CusolverScalar S>
+void copy_svd_columns(S* dst, int dst_ld, S const* src, int src_ld, int rows, int columns, cuda::Stream const& stream)
+{
+  cuda::check(cudaMemcpy2DAsync(dst, sizeof(S) * dst_ld, src, sizeof(S) * src_ld, sizeof(S) * rows, columns,
+                                cudaMemcpyDeviceToDevice, stream.native_handle()),
+              "copy cuSOLVER Jacobi SVD columns", stream.device());
+}
+
+// Write the adjoint of the contiguous n x n matrix v.
+template <CusolverScalar S> void write_adjoint(cusolver::ExecutionLease& execution, int n, S* v, S* adjoint, int ld)
+{
+  constexpr auto geam = select_by_scalar<S, cublasSgeam, cublasDgeam, cublasCgeam, cublasZgeam>;
+  constexpr auto transpose = Complex<S> ? CUBLAS_OP_C : CUBLAS_OP_T;
+  S one{1}, zero{};
+  // With a zero beta the second operand is not read, so the output stands in for it.
+  uni20::cublas::check(geam(execution.handle().blas_handle(execution.stream()), transpose, CUBLAS_OP_N, n, n,
+                            solver_pointer(&one), solver_pointer(v), n, solver_pointer(&zero), solver_pointer(adjoint),
+                            ld, solver_pointer(adjoint), ld),
+                       "geam", execution.stream().device());
+}
+
+/// \brief Compute the plan's economy-size SVD with cuSOLVER `gesvdj` at its default tolerance and sweep limit.
+/// \details The solver works in private buffers on the matrix's device, so the plan's matrix is only read, and its
+///          outputs are written only after the solver converged. No matrix or factor element passes through the host.
+/// \pre The matrix is tall or square, and a requested left factor has as many columns as the matrix.
+/// \throws JacobiNotConvergedError The solver reached its sweep limit. The plan's outputs are unchanged.
+template <CusolverScalar Scalar> KernelAttempt execute_jacobi_svd(SvdPlan<Scalar> const& plan)
+{
+  int const rows = plan.matrix.rows, columns = plan.matrix.columns;
+  auto const left_size = static_cast<std::size_t>(rows) * columns;
+  auto const right_size = static_cast<std::size_t>(columns) * columns;
+  require_descriptor_range(plan.matrix.data, required_elements(plan.matrix));
+  auto& resources = plan.matrix.data.buffer().resources();
+
+  auto copy_stream = resources.streams().acquire();
+  cuda::CudaBuffer<Scalar> work(resources, left_size, copy_stream);
+  cuda::CudaBuffer<make_real_t<Scalar>> values(resources, static_cast<std::size_t>(columns), copy_stream);
+  cuda::CudaBuffer<Scalar> left(resources, left_size, copy_stream);
+  cuda::CudaBuffer<Scalar> right(resources, right_size, copy_stream);
+  {
+    cuda::ScopedDevice device_guard(plan.device);
+    auto matrix_access = plan.matrix.data.buffer().read_synchronized_with(copy_stream);
+    auto work_access = work.write_synchronized_with(copy_stream);
+    copy_svd_columns(work_access.data(), rows, offset_pointer(matrix_access.data(), plan.matrix.data.element_offset()),
+                     plan.matrix.leading_dimension, rows, columns, copy_stream);
+  }
+  // The solver leases its own stream. Return this one first, since the pool can hold a single stream.
+  copy_stream = {};
+  require_jacobi_convergence(execute_gesvdj(rows, columns, CudaJacobiOptions{}, work, values, left, right));
+
+  auto execution = cusolver::execution_pool(resources).acquire();
+  auto const& stream = execution.stream();
+  cuda::ScopedDevice device_guard(plan.device);
+  auto computed_values = values.read_synchronized_with(stream);
+  auto computed_left = left.read_synchronized_with(stream);
+  auto computed_right = right.write_synchronized_with(stream); // the native pointer types are mutable
+  auto values_access = plan.singular_values.buffer().write_synchronized_with(stream);
+  SvdOutput left_output(plan.left, stream), right_output(plan.right_adjoint, stream);
+  cuda::check(cudaMemcpyAsync(offset_pointer(values_access.data(), plan.singular_values.element_offset()),
+                              computed_values.data(), values.size_bytes(), cudaMemcpyDeviceToDevice,
+                              stream.native_handle()),
+              "copy cuSOLVER Jacobi singular values", plan.device);
+  if (plan.left)
+    copy_svd_columns(left_output.data(), left_output.ld(), computed_left.data(), rows, rows, columns, stream);
+  if (plan.right_adjoint)
+    write_adjoint(execution, columns, computed_right.data(), right_output.data(), right_output.ld());
+  left_output.copy_back();
+  right_output.copy_back();
+  stream.synchronize();
+  right_output.release();
+  left_output.release();
+  values_access.release_after_synchronization();
+  computed_right.release_after_synchronization();
+  computed_left.release_after_synchronization();
+  computed_values.release_after_synchronization();
+  return KernelAttempt::success;
+}
+
 template <class Values, class Left, class Right, class Matrix>
   requires CusolverSvdMdspecs<Values, Left, Right, Matrix>
 KernelAttempt try_svd(svd_op const& operation, Values& values, Left& left, Right& right_adjoint, Matrix& matrix)
 {
   using scalar_type = typename std::remove_cvref_t<Matrix>::element_type;
-  if (operation.driver != SvdDriver::Default) return KernelAttempt::unsupported_instance;
+  if (!runs_svd_driver(operation.driver, operation.left, matrix.extent(0), matrix.extent(1)))
+    return KernelAttempt::unsupported_instance;
   if (operation.overwrite != SvdOverwrite::None) return KernelAttempt::unsupported_instance;
   if (matrix.extent(0) == 0 || matrix.extent(1) == 0) return KernelAttempt::unsupported_shape;
   if (matrix.extent(0) < matrix.extent(1)) return KernelAttempt::unsupported_shape;
@@ -188,13 +286,14 @@ KernelAttempt try_svd(svd_op const& operation, Values& values, Left& left, Right
 
   require_descriptor_range(values_view, static_cast<std::size_t>(rank));
 
-  return execute_svd(SvdPlan<scalar_type>{.singular_values = values_view,
-                                          .left = *left_descriptor,
-                                          .right_adjoint = *right_descriptor,
-                                          .matrix = *matrix_descriptor,
-                                          .left_extent = operation.left,
-                                          .right_extent = operation.right,
-                                          .device = device});
+  SvdPlan<scalar_type> const plan{.singular_values = values_view,
+                                  .left = *left_descriptor,
+                                  .right_adjoint = *right_descriptor,
+                                  .matrix = *matrix_descriptor,
+                                  .left_extent = operation.left,
+                                  .right_extent = operation.right,
+                                  .device = device};
+  return operation.driver == SvdDriver::Jacobi ? execute_jacobi_svd(plan) : execute_svd(plan);
 }
 
 template <class Values, class Matrix>
@@ -303,7 +402,10 @@ KernelAttempt try_singular_values(Values& values, Matrix& matrix)
 template <class Op, class Values, class Factor, class Matrix>
 KernelAttempt try_one_sided_svd(Op const& op, Values& values, Factor& factor, Matrix& matrix)
 {
-  if (op.driver != SvdDriver::Default || op.overwrite_input) return KernelAttempt::unsupported_instance;
+  auto left_extent = SvdVectorExtent::Reduced;
+  if constexpr (std::same_as<Op, svd_left_op>) left_extent = op.left;
+  if (op.overwrite_input || !runs_svd_driver(op.driver, left_extent, matrix.extent(0), matrix.extent(1)))
+    return KernelAttempt::unsupported_instance;
   if (!matrix.extent(1) || matrix.extent(0) < matrix.extent(1)) return KernelAttempt::unsupported_shape;
   auto a = try_matrix_descriptor(matrix);
   auto f = try_matrix_descriptor(factor);
@@ -333,7 +435,7 @@ KernelAttempt try_one_sided_svd(Op const& op, Values& values, Factor& factor, Ma
     plan.right_adjoint = *f;
     plan.right_extent = op.right;
   }
-  return execute_svd(plan);
+  return op.driver == SvdDriver::Jacobi ? execute_jacobi_svd(plan) : execute_svd(plan);
 }
 
 } // namespace detail::cusolver_backend
@@ -349,7 +451,11 @@ consteval auto kernel_accepts_types(CusolverBackend const&, svd_op const&, Value
     return kernel_types_no;
 }
 
-/// \brief Compute one blocking exact SVD through cuSOLVER `gesvd`.
+/// \brief Compute one blocking exact SVD through cuSOLVER.
+/// \details `SvdDriver::Default` runs `gesvd`. `SvdDriver::Jacobi` runs `gesvdj` at its default tolerance and sweep
+///          limit and needs a left factor of the economy size. Another driver, or a larger left factor with
+///          `Jacobi`, returns `unsupported_instance`.
+/// \throws JacobiNotConvergedError `gesvdj` reached its sweep limit. No later backend is tried.
 template <class Values, class Left, class Right, class Matrix>
 KernelAttempt try_kernel(CusolverBackend, svd_op const& operation, Values& values, Left& left, Right& right,
                          Matrix& matrix)

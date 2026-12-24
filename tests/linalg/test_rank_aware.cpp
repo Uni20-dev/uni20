@@ -208,8 +208,9 @@ TEST(LuCondition, OverflowingNormDoesNotInvalidateFactors)
   EXPECT_EQ(c.info.status, SolveStatus::nonfinite_result);
   EXPECT_FALSE(c.estimate);
   auto x = lu_solve(f, b);
-  EXPECT_EQ((x[0, 0]), 0);
-  EXPECT_EQ((x[1, 0]), 1);
+  // MKL 2025.1 returns these to within rounding, not exactly.
+  EXPECT_NEAR((x[0, 0]), 0, 1e-14);
+  EXPECT_NEAR((x[1, 0]), 1, 1e-14);
 }
 
 #if UNI20_HAS_MPLAPACK_MPREAL

@@ -65,7 +65,8 @@ Operation values and diagnostic names are defined centrally in
   and `gelqf` with `orglq`/`unglq`. Preserving `qr` and `lq` calls materialize column-major work;
   `qr_factorization` and `lq_factorization` expose the destructive workspace
   contract directly. [cuSOLVER](../backends/cusolver/) implements CUDA LQ
-  through QR of the transpose and supports one- and two-sided exact SVD.
+  through QR of the transpose and supports one- and two-sided exact SVD, with
+  `gesvd` by default and `gesvdj` for `SvdDriver::Jacobi`.
 - Truncating SVD remains a Tensor policy layer over reduced exact SVD rather
   than a second provider operation. It returns right-sized factors, permits
   rank zero, and reports same-precision scaled squared-norm statistics.
