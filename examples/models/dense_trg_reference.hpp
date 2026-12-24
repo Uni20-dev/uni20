@@ -3,9 +3,10 @@
 // Everything here is the DEFINITION of something dense_trg.hpp computes with matrix products,
 // written as a sum over tensor entries or over spin configurations: the two pieces of a cut
 // multiplied back, the plaquette of four pieces term by term, the partition function of four
-// site tensors on a 2 x 2 torus and of the two coarse tensors that replace them, and ln Z of a
-// small torus summed over every spin configuration.  `ising_trg_example --check` and
-// tests/models/test_dense_trg.cpp compare the engine against them.  For small tensors only:
+// site tensors on a 2 x 2 torus and of the two coarse tensors that replace them, that of one site
+// tensor on a small torus of any width and height, and ln Z of a small torus summed over every
+// spin configuration.  `ising_trg_example --check` and tests/models/test_dense_trg.cpp compare
+// the engine against them.  For small tensors only:
 // nothing here is a matrix product, and nothing computed here is put back into the flow.
 #pragma once
 
@@ -129,6 +130,38 @@ template <uni20::Real R> [[nodiscard]] R torus_of_two(tensor4<R> const& coarse)
         for (idx down = 0; down < m; ++down)
           sum += R(coarse[up, left, right, down]) * R(coarse[down, right, left, up]);
   return sum;
+}
+
+/// \brief The partition function of one site tensor on the torus `width` sites wide and `height` sites tall.
+/// \details Site (x, y) is site[v(x, y), h(x, y), h((x + 1) mod width, y), v(x, (y + 1) mod height)], summed
+///          over the 2 * width * height bond indices, with the compensated (Neumaier) sum of
+///          enumerated_lnz_per_site because the terms have both signs.  `width` and `height` are
+///          positive, and opposite legs of the tensor are equal in dimension.
+template <uni20::Real R> [[nodiscard]] R torus(tensor4<R> const& site, int width, int height)
+{
+  auto const p = uni20::precision_of(site);
+  int const sites = width * height;
+  // The vertical bonds v(x, y) come first, then the horizontal bonds h(x, y).
+  std::vector<idx> bond(static_cast<std::size_t>(2 * sites), 0);
+  auto const at = [&](int x, int y) { return static_cast<std::size_t>(y * width + x); };
+  auto const extent = [&](int b) { return site.extent(b < sites ? 0 : 1); };
+  R sum = uni20::scalar_at_precision<R>(0, p), carry = sum;
+  for (;;)
+  {
+    R term = uni20::scalar_at_precision<R>(1, p);
+    for (int y = 0; y < height; ++y)
+      for (int x = 0; x < width; ++x)
+        term *= R(site[bond[at(x, y)], bond[sites + at(x, y)], bond[sites + at((x + 1) % width, y)],
+                       bond[at(x, (y + 1) % height)]]);
+    R const next = sum + term;
+    carry += uni20::math::abs(sum) >= uni20::math::abs(term) ? (sum - next) + term : (term - next) + sum;
+    sum = next;
+    int b = 0;
+    while (b < 2 * sites && ++bond[static_cast<std::size_t>(b)] == extent(b))
+      bond[static_cast<std::size_t>(b++)] = 0;
+    if (b == 2 * sites) break;
+  }
+  return sum + carry;
 }
 
 /// \brief The weight of one bond between spins that differ by `delta`, divided by its largest value.

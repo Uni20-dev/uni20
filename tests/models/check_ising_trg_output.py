@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory() as tmp:
     results = rows(checks["checks"])
     # A build without dispatch diagnostics observes no backend: no dispatch rows and no check D.
     dispatch = rows(checks["dispatch"])
-    assert len(results) == (30 if dispatch else 29) and all(row["passed"] is True for row in results), results
+    assert len(results) == (31 if dispatch else 30) and all(row["passed"] is True for row in results), results
     assert checks["checks"]["summary"]["failed"] == "0"
     assert len({row["check"] for row in results}) == len(results)
     assert len(rows(checks["strip_readings"])) == 12

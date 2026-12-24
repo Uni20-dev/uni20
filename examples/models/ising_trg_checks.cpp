@@ -4,7 +4,8 @@
 //      symmetry: both cuts, the truncation, the plaquette term by term, and the 2 x 2 torus
 //      before and after an untruncated step -- the test that tells the bonds of the plaquette
 //      apart, which a reflection-symmetric tensor such as the Ising vertex cannot; and the same
-//      torus for one step of two different tensors, the A and B sites of a chessboard
+//      torus for one step of two different tensors, the A and B sites of a chessboard; and two
+//      steps rotated back against the upright tori they stand for
 //   B  untruncated flows against partition functions summed over spin configurations
 //   C  Onsager's free energy
 //   D  every contraction of a step reaches GEMM (in a build with dispatch diagnostics)
@@ -244,6 +245,17 @@ int run_checks(options const& o, outputs& out)
     check(std::abs(coarsened - chessboard) < 1e-12 * std::abs(chessboard),
           "A: step of two tensors keeps the chessboard 2 x 2 torus",
           std::abs(coarsened - chessboard) / std::abs(chessboard));
+
+    // Two steps turn the frame by a quarter turn; rotated back, the tensor stands for 2 x 2 upright sites.
+    tensor4 const small = reference::generic_tensor<double>(2, 2, 2, 2, 20240917, native_precision<double>());
+    auto const first = trg::step(small, no_truncation);
+    auto const second = trg::step(first.T, no_truncation);
+    tensor4 const upright = trg::rotate_back(second.T);
+    double const pair = first.norm * first.norm * second.norm, scale = pair * pair;
+    double const tall = reference::torus(small, 2, 4), wide = reference::torus(small, 4, 2);
+    double const off = std::max(std::abs(reference::torus(upright, 1, 2) * scale - tall) / std::abs(tall),
+                                std::abs(reference::torus(upright, 2, 1) * scale - wide) / std::abs(wide));
+    check(off < 1e-12, "A: a round rotated back is upright", off);
   }
 
   // B  untruncated flows against partition functions summed over spin configurations.
@@ -442,6 +454,10 @@ int run_checks(options const& o, outputs& out)
       check(std::abs(after - before) < 1e-12 * std::abs(before),
             "H: CUDA step of two tensors keeps the chessboard 2 x 2 torus",
             std::abs(after - before) / std::abs(before));
+    }
+    {
+      double const off = relative_difference(trg::rotate_back(t), to_host(trg::rotate_back(t_device)));
+      check(off == 0.0, "H: rotate_back of a CUDA tensor = host", off);
     }
 
     double const K = critical_ising();

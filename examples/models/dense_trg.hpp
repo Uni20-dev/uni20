@@ -449,6 +449,14 @@ template <class Tensor4>
   return step(t, t, D, method, relative_cutoff);
 }
 
+/// \brief The tensor after two steps with its legs relabelled so that it is upright: T[u, l, r, d] = t[r, u, d, l].
+/// \details Two steps turn the frame by a quarter turn. New u is old l, new l is old d, new r is old u,
+///          new d is old r. A copy in the same place; no number changes.
+template <class Tensor4> [[nodiscard]] inline auto rotate_back(Tensor4 const& t)
+{
+  return hotrg::detail::permuted<1, 3, 0, 2>(t, uni20::precision_of(t));
+}
+
 // ---------------------------------------------------------------------------------------------
 // the ladder
 // ---------------------------------------------------------------------------------------------

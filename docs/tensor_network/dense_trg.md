@@ -109,6 +109,11 @@ TRG steps cover what one HOTRG round does. For odd `k` the block is a square
 turned by 45 degrees; after one step it is two sites, each the neighbour of the
 other in all four directions.
 
+Two steps turn the frame by a quarter turn. `rotate_back` relabels the legs of
+the tensor `T2` after two steps so that it is upright,
+`T[u, l, r, d] = T2[r, u, d, l]`, and moves no number: it is a permuted copy in
+the same place. `flow` does not call it and keeps the turned frame.
+
 `flow(unit, D, steps)` takes the `scaled_tensor<R>` of the HOTRG example,
 `exp(log_scale) * tensor`, and normalizes it by its largest modulus before the
 first cut. The plaquette is quadratic in the site tensor, so a finite but large
@@ -228,7 +233,10 @@ a truncated cut keeps the leading values and reports its discarded weight and
 gap, that the three matrix products are the plaquette term by term and reach
 GEMM, and that an untruncated step keeps the partition function of the 2 x 2
 torus. A step of two different tensors, with four different bond dimensions,
-keeps the chessboard 2 x 2 torus `A B / B A`. A tensor with a reflection
+keeps the chessboard 2 x 2 torus `A B / B A`. Two
+steps and `rotate_back` give a tensor that closes into the tori 2 wide and 4
+tall and 4 wide and 2 tall of the original tensor, which differ for a tensor
+without a reflection symmetry. A tensor with a reflection
 symmetry, such as the Ising vertex, cannot tell the four bonds of the plaquette
 apart, which is why these tests do not use it. Untruncated flows are compared with partition functions summed over
 spin configurations: the Ising model on tori of 1, 2, 4 and 16 sites, and the
