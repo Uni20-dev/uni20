@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
+#include <utility>
 #include <vector>
 
 namespace
@@ -53,6 +54,15 @@ void expect_within(std::string const& key, R const& actual, R const& expected, i
 template <class C> auto generic_tensor(std::uint64_t seed = 20240917)
 {
   return reference::generic_tensor<typename C::real_type>(2, 3, 3, 2, seed, C::precision());
+}
+
+// Two tensors that fit as the A and B sites of a chessboard, the four bonds of four dimensions:
+// a = A.r - B.l has 4 states, b = A.d - B.u has 5, c = B.d - A.u has 2, e = B.r - A.l has 3.
+template <class C> auto chessboard_pair()
+{
+  using R = typename C::real_type;
+  return std::pair{reference::generic_tensor<R>(2, 3, 4, 5, 20240917, C::precision()),
+                   reference::generic_tensor<R>(5, 4, 3, 2, 20240918, C::precision())};
 }
 
 char const* name_of(diagonal along) { return along == diagonal::main ? "main" : "anti"; }
@@ -159,6 +169,61 @@ TYPED_TEST(DenseTrg, GlueIsThePlaquetteTermByTerm)
           largest = std::max(largest, R(abs(direct)));
         }
   expect_within("plaquette", worst, C::real(0), 16, R(C::epsilon() * largest));
+}
+
+TYPED_TEST(DenseTrg, GlueJoinsThePiecesOfTwoTensors)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using math::abs;
+  auto const [a, b] = chessboard_pair<C>();
+  auto const main = trg::split(a, diagonal::main, trg::no_truncation);
+  auto const anti = trg::split(b, diagonal::anti, trg::no_truncation);
+  ASSERT_EQ(main.S.size(), 6u); // (2 * 3) x (4 * 5)
+  ASSERT_EQ(anti.S.size(), 8u); // (5 * 3) x (4 * 2)
+
+  auto const coarse = trg::glue(main.upper, main.lower, anti.upper, anti.lower);
+  // u' and d' are the bonds of the anti cut, l' and r' those of the main cut.
+  ASSERT_EQ(coarse.extent(0), 8);
+  ASSERT_EQ(coarse.extent(1), 6);
+  ASSERT_EQ(coarse.extent(2), 6);
+  ASSERT_EQ(coarse.extent(3), 8);
+  EXPECT_EQ(precision_of(coarse), C::precision());
+  R worst = C::real(0), largest = C::real(0);
+  for (idx up = 0; up < 8; ++up)
+    for (idx left = 0; left < 6; ++left)
+      for (idx right = 0; right < 6; ++right)
+        for (idx down = 0; down < 8; ++down)
+        {
+          R const direct =
+              reference::plaquette_entry(main.upper, main.lower, anti.upper, anti.lower, up, left, right, down);
+          worst = std::max(worst, R(abs(R(coarse[up, left, right, down]) - direct)));
+          largest = std::max(largest, R(abs(direct)));
+        }
+  // Measured with clang 20 (OpenBLAS) on arm64: 0.933 in fp32 and 0.7 in fp64.
+  expect_within("plaquette_of_two", worst, C::real(0), 8, R(C::epsilon() * largest));
+}
+
+TYPED_TEST(DenseTrg, GlueRejectsPiecesThatDoNotMeet)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const ones = [](idx e0, idx e1, idx e2) {
+    trg::tensor3<R> t(e0, e1, e2, C::precision());
+    for (auto& value : t.storage())
+      value = C::real(1);
+    return t;
+  };
+  // S1[u, l, m] and S2[m, r, d] of a (2, 3, 4, 5) tensor at rank 6; S3[u, r, m] and S4[m, l, d] of a
+  // (5, 4, 3, 2) one at rank 8.
+  auto const s1 = ones(2, 3, 6), s2 = ones(6, 4, 5), s3 = ones(5, 3, 8), s4 = ones(8, 4, 2);
+  EXPECT_NO_THROW((void)trg::glue(s1, s2, s3, s4));
+  EXPECT_THROW((void)trg::glue(s1, s2, s3, ones(8, 5, 2)), std::invalid_argument); // a: S2.r - S4.l
+  EXPECT_THROW((void)trg::glue(s1, s2, ones(4, 3, 8), s4), std::invalid_argument); // b: S2.d - S3.u
+  EXPECT_THROW((void)trg::glue(s1, s2, s3, ones(8, 4, 3)), std::invalid_argument); // c: S4.d - S1.u
+  EXPECT_THROW((void)trg::glue(s1, s2, ones(5, 2, 8), s4), std::invalid_argument); // e: S3.r - S1.l
+  EXPECT_THROW((void)trg::glue(s1, ones(7, 4, 5), s3, s4), std::invalid_argument); // the main cut's own bond
+  EXPECT_THROW((void)trg::glue(s1, s2, s3, ones(7, 4, 2)), std::invalid_argument); // the anti cut's own bond
 }
 
 TYPED_TEST(DenseTrg, UntruncatedStepKeepsTheTwoByTwoTorus)

@@ -40,6 +40,11 @@ T'[u', l', r', d'] = sum_{a, b, c, e} S2[l', a, b] S4[u', a, c] S1[c, e, r'] S3[
 a = S2.r - S4.l    b = S2.d - S3.u    c = S4.d - S1.u    e = S3.r - S1.l
 ```
 
+The pieces may come from two tensors, the cut of an A site and the cut of a B
+site. The four bonds can then have four different dimensions. In the coarse
+tensor `u'` and `d'` have the rank of the anti cut, and `l'` and `r'` the rank
+of the main cut.
+
 Every summed index joins a right leg to a left leg or a down leg to an up leg,
 as the bonds of a square lattice do. The four open legs are the SVD bonds, read
 clockwise from the north-west on the lattice turned by 45 degrees: `l'` is NW,

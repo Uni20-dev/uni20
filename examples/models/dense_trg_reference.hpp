@@ -76,12 +76,11 @@ template <uni20::Real R>
 [[nodiscard]] R plaquette_entry(tensor3<R> const& s1, tensor3<R> const& s2, tensor3<R> const& s3, tensor3<R> const& s4,
                                 idx up, idx left, idx right, idx down)
 {
-  idx const m = s1.extent(0), n = s1.extent(1);
   R sum = uni20::scalar_at_precision<R>(0, uni20::precision_of(s1));
-  for (idx a = 0; a < n; ++a)
-    for (idx b = 0; b < m; ++b)
-      for (idx c = 0; c < m; ++c)
-        for (idx e = 0; e < n; ++e)
+  for (idx a = 0; a < s2.extent(1); ++a)
+    for (idx b = 0; b < s2.extent(2); ++b)
+      for (idx c = 0; c < s1.extent(0); ++c)
+        for (idx e = 0; e < s1.extent(1); ++e)
           sum += R(s2[left, a, b]) * R(s4[up, a, c]) * R(s1[c, e, right]) * R(s3[b, e, down]);
   return sum;
 }

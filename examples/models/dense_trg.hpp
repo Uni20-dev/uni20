@@ -302,6 +302,9 @@ template <class Tensor4>
 //
 //   T'[u', l', r', d'] = sum_{a, b, c, e} S2[l', a, b] S4[u', a, c] S1[c, e, r'] S3[b, e, d']
 //
+// S1, S2 are the pieces of one main cut and S3, S4 of one anti cut.  The two cuts may be those of
+// different tensors, an A site and a B site, and then a, b, c, e may all differ in dimension.
+//
 // Every summed index joins a right leg to a left leg or a down leg to an up leg, as the bonds of
 // a square lattice do.  The four open legs are the SVD bonds, and each piece keeps the one
 // neighbour it had: r' and l' belong to the two pieces of one A site, d' and u' to the two pieces
@@ -309,18 +312,23 @@ template <class Tensor4>
 //
 // The order is (S2 S4) (S3 S1): two chi^5 products and one chi^6 product in time, chi^4 in memory.
 /// \brief Contract the four pieces around a plaquette into the coarse site tensor T'[u', l', r', d'].
+/// \details `u'` and `d'` have the rank of the anti cut, `l'` and `r'` that of the main cut.
+/// \throws std::invalid_argument if the two pieces of a cut differ in rank or two legs of a bond
+///         differ in dimension.
 template <class Tensor3>
 [[nodiscard]] inline auto glue(Tensor3 const& s1, Tensor3 const& s2, Tensor3 const& s3, Tensor3 const& s4)
 {
   using R = typename Tensor3::value_type;
   auto const p = uni20::precision_of(s1);
   auto const place = place_of(s1);
-  idx const m = s1.extent(0), n = s1.extent(1), ka = s1.extent(2), kb = s3.extent(2);
-  detail::require(s2.extent(0) == ka && s2.extent(1) == n && s2.extent(2) == m,
-                  "glue: the two pieces of the main cut do not belong to one tensor");
-  detail::require(s3.extent(0) == m && s3.extent(1) == n && s4.extent(0) == kb && s4.extent(1) == n &&
-                      s4.extent(2) == m,
-                  "glue: the two pieces of the anti cut do not belong to the same tensor");
+  idx const a = s2.extent(1), b = s2.extent(2), c = s1.extent(0), e = s1.extent(1);
+  idx const ka = s1.extent(2), kb = s3.extent(2);
+  detail::require(s2.extent(0) == ka, "glue: the two pieces of the main cut differ in rank");
+  detail::require(s4.extent(0) == kb, "glue: the two pieces of the anti cut differ in rank");
+  detail::require(s4.extent(1) == a, "glue: S2.r and S4.l differ in dimension");
+  detail::require(s3.extent(0) == b, "glue: S2.d and S3.u differ in dimension");
+  detail::require(s4.extent(2) == c, "glue: S4.d and S1.u differ in dimension");
+  detail::require(s3.extent(1) == e, "glue: S3.r and S1.l differ in dimension");
   using std::array;
 
   // Each contraction output is written by a beta = 0 contraction before it is read.
@@ -328,7 +336,7 @@ template <class Tensor3>
   auto const top = [&] {
     auto const s2_dr = hotrg::detail::permuted<0, 2, 1>(s2, p); // [l', b, a]
     auto const s4_lm = hotrg::detail::permuted<1, 0, 2>(s4, p); // [a, u', c]
-    auto joined = place.template make<R>(p, ka, m, kb, m);
+    auto joined = place.template make<R>(p, ka, b, kb, c);
     {
       hotrg::detail::lap const timer(spent().contract);
       uni20::linalg::contract(joined, uni20::scalar_at_precision<R>(1, p), s2_dr, s4_lm, array<axis_pair, 1>{{{2, 0}}},
@@ -341,7 +349,7 @@ template <class Tensor3>
   auto const bottom = [&] {
     auto const s3_mr = hotrg::detail::permuted<0, 2, 1>(s3, p); // [b, d', e]
     auto const s1_lu = hotrg::detail::permuted<1, 0, 2>(s1, p); // [e, c, r']
-    auto joined = place.template make<R>(p, m, kb, m, ka);
+    auto joined = place.template make<R>(p, b, kb, c, ka);
     {
       hotrg::detail::lap const timer(spent().contract);
       uni20::linalg::contract(joined, uni20::scalar_at_precision<R>(1, p), s3_mr, s1_lu, array<axis_pair, 1>{{{2, 0}}},
