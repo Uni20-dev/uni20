@@ -5,16 +5,17 @@
 coarse-grains a square-lattice network whose site tensor is a charge-conserving
 `BlockTensor`, with the cut taken per charge sector. `xy_hotrg_example` runs it
 on a U(1) vertex and `clock_potts_hotrg_example` on a Z(q) vertex. The dense
-counterpart is [Dense HOTRG](dense_hotrg.md).
+counterpart is [Dense HOTRG](dense_hotrg.md), which `clock_potts_hotrg_example`
+also runs, for an [external field](#the-dense-engine-mode).
 
 | File | Contents |
 | --- | --- |
 | `u1_hotrg.hpp` | `charge_group`, the site tensor, the cut rules, the step, the flow, the ring readers |
 | `u1_hotrg_reference.hpp` | the same quantities by dense loops, for comparison only |
 | `xy_model.hpp` | the XY model: `block_vertex`, its U(1) block vertex |
-| `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling and the three forms of the vertex |
-| `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor |
-| `clock_potts_hotrg.hpp` | `block_vertex`, the vertex of the selected model, `coupling`, and the example's ring reader |
+| `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, and the dense vertex in a field with its magnetization and energy impurities |
+| `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor, and the dense vertices and one-site impurities in a field |
+| `clock_potts_hotrg.hpp` | the vertices and impurities of the selected model, `coupling` and `field`, the example's ring reader, and `dense_run`, the dense flow with its two impurities |
 | `xy_hotrg_example.cpp` and the other `xy_hotrg_*` files | the XY executable, its checks and level spectroscopy |
 | `clock_potts_hotrg_example.cpp` and the other `clock_potts_hotrg_*` files | the clock and Potts executable and the table behind `--check` |
 
@@ -23,8 +24,8 @@ counterpart is [Dense HOTRG](dense_hotrg.md).
 The engine handles bosonic Abelian symmetry with one factor, U(1) or Z(N), and
 integer charges. A tensor whose symmetry has several factors, another group
 type, a half-integer charge, or a sector of degree other than 1 is refused.
-Dense arrays appear only in the reference header, in the tests and in the
-checks, never on the symmetric path.
+Dense arrays appear only in the reference header, in the tests, in the checks
+and in the example's dense engine mode, never on the symmetric path.
 
 ## Models and bases
 
@@ -35,8 +36,9 @@ modules it needs. `dense_hotrg.hpp` still holds the clock and Potts bond
 weights, critical couplings and charge-basis vertex, which the modules call.
 `zn_vertex.hpp` knows no model either: it turns the `q` bond weights a model
 module supplies into the block and the spin form. It refuses a weight that is
-negative or not a number, and the spin form is for weights with
-`λ_m = λ_{q-m}`.
+negative or not finite, and the spin form is for weights with
+`λ_m = λ_{q-m}`. It also builds the dense forms in an external field, described
+under [External field](#external-field-and-magnetization) and [Energy](#energy).
 
 | Model | Spin basis, dense | Charge basis, dense | Charge basis, block tensor |
 | --- | --- | --- | --- |
@@ -74,8 +76,182 @@ charge[u,l,r,d] = (1 / q^2) sum_{a,b,c,e} T[a,b,c,e] exp(2 pi i (a u + b l - c r
 
 Dense forms use the layout `[u, l, r, d]` of the dense engine; the block form is
 `T : (l, d) <- (u, r)` with key order `[l, d, u, r]`, its mirror image. Every
-form of the clock and Potts vertices carries the same logarithmic prefactor
-`2K`.
+form of the clock and Potts vertices without a field carries the same
+logarithmic prefactor `2K`.
+
+### External field and magnetization
+
+The dense forms of the clock and Potts models take an external field `h`, any
+finite real number, in units of `J`. With `K = J / T` and the states
+`s = 0 .. q-1`, the partition function is `Z = sum exp(-K E / J)`. A field breaks
+Z(q), so there is no block form with one.
+
+The clock model is written with the angle of the spin, `theta_s = 2 pi s / q`:
+
+```text
+E / J = - sum over bonds of cos(theta_i - theta_j)  -  h * sum over sites of cos(theta_i - phi)
+```
+
+The direction of the field is fixed at `phi = 0`, so the field term is
+`- h cos(theta_i)`; a negative `h` is the field at `phi = pi`. The order
+parameter is the component of the spin along `phi = 0`, `m = <cos(theta)>`. The
+Ising model is the clock model at `q = 2` with `sigma = cos(theta)`, `+1` at
+`theta = 0` and `-1` at `theta = pi`.
+
+The Potts model has no angle: its `q` states are equivalent, and nothing places
+them on a circle. The field acts on one state:
+
+```text
+E / J = - sum over bonds of delta(s_i, s_j)  -  h * sum over sites of delta(s_i, 0)
+```
+
+By the permutation symmetry it does not matter which state that is; it is the
+one with index 0. A positive `h` favours it. A negative `h` disfavours it and
+leaves the other `q - 1` states equivalent. In the place of the angle, the states
+are the `q` corners of a regular simplex, unit vectors `e_s` in `q - 1`
+dimensions with `e_a . e_b = (q delta(a, b) - 1) / (q - 1)`. The order parameter
+is the component along the corner the field acts on,
+
+```text
+m = <e_s . e_0> = (q <delta(s, 0)> - 1) / (q - 1)
+```
+
+At `q = 2` the corners are `+1` and `-1`, the Ising spin; at `q = 3` they are
+three directions 120 degrees apart, the 3-state clock. The field term is written
+with the delta, as the Potts bond is, and not with `e_s . e_0`; the two differ by
+the factor `q / (q - 1)` in `h` and a constant.
+
+In both models `m` is 1 when every spin points along a positive field and 0 when
+all states are equally likely, so it lies between 0 and 1 for `h >= 0`. For
+`h < 0` it is negative or zero. The formulas below use what the field multiplies,
+`c(s)`, and the order parameter of a state, `o(s)`:
+
+| Model | `field_coupling`, `c(s)` | `order_parameter`, `o(s)` |
+| --- | --- | --- |
+| clock | `cos(theta_s)` | `cos(theta_s)` |
+| Potts | `delta(s, 0)` | `(q delta(s, 0) - 1) / (q - 1)` |
+
+The field enters the vertex through a weight on each site, scaled so that its
+largest value is exactly 1 for either sign of `h`; the scale goes into the
+logarithmic prefactor:
+
+```text
+shift = max over s of h c(s)
+w(s)  = exp(K (h c(s) - shift))
+log_scale = 2 K + K shift
+```
+
+The impurity tensor of the order parameter is the vertex with `w(s) o(s)` in the
+place of `w(s)`. It shares the prefactor of the vertex at the same `(q, K, h)`:
+`m` is the network with one vertex replaced by the impurity, divided by the
+network without the replacement.
+
+```text
+spin    T[a,b,c,e]        = sum_s w(s)      M(s-a) M(s-b) M(s-c) M(s-e)
+        impurity[a,b,c,e] = sum_s w(s) o(s) M(s-a) M(s-b) M(s-c) M(s-e)
+
+charge  T[u,l,r,d]        = w^(n)     sqrt(λ_u λ_l λ_r λ_d)      n = u + l - r - d mod q
+        impurity[u,l,r,d] = (w o)^(n) sqrt(λ_u λ_l λ_r λ_d)      x^(n) = (1/q) sum_s x(s) cos(2 pi n s / q)
+```
+
+The charge forms are the same Fourier transform of the spin forms as without a
+field. They are real because `c` and `o` are even in `s`; the builders of
+`zn_vertex.hpp`, which take any two lists, rely on that and do not check it. At
+`h = 0` both vertices are the forms without a field, element for element: every
+`w(s)` is 1, and the charge form takes `w^(n) = delta(n, 0)` exactly.
+
+### Energy
+
+The energy per site in units of `J` is
+
+```text
+u = <E> / (N J) = - d(ln Z / N) / dK    at fixed h
+```
+
+It includes the field term: `u` is the average of all of `E / J` above, not of
+the bonds alone. The vertex with its prefactor holds the whole dependence of `Z`
+on `K`, so the energy impurity `En` is minus the derivative of
+`exp(log_scale) T`, with `exp(log_scale)` divided out. It shares the prefactor
+of the vertex at the same `(q, K, h)`. With `w'(s) = (h c(s) - shift) w(s)` and
+`λ'_m = dλ_m / dK`, the list `bond_weight_derivatives`:
+
+```text
+En = - ( dT/dK + (2 + shift) T )
+
+spin    M'(d) = dM(d)/dK = (1/q) sum_m sqrt(q) λ'_m / (2 sqrt(sqrt(q) λ_m)) cos(2 pi m d / q)
+        dT/dK = sum_s w'(s) M M M M
+              + sum_s w(s) (M' M M M + M M' M M + M M M' M + M M M M')
+
+charge  g_m   = λ'_m / (2 λ_m)
+        dT/dK = (w')^(n) sqrt(λ_u λ_l λ_r λ_d) + T (g_u + g_l + g_r + g_d)
+```
+
+The charge form is the Fourier transform of the spin form. At `h = 0` every
+`w'(s)` is 0, and the charge form is exactly zero wherever `u + l - r - d` is not
+a multiple of `q`. Both forms divide by the bond weights and need them to be
+positive. In the spin basis the rounding error of `u` grows about as
+`epsilon / sqrt(K)` at high temperature: for the 3-state clock model at
+`h = 0.2`, against the enumerated 2 x 2 torus in fp64, it is `8.7e-13` at
+`T = 1e8` and `1.2e-8` at `T = 1e16`.
+
+The expectation value of an impurity, the network with one vertex replaced by it
+divided by the network without the replacement, is the quantity itself: `m` for
+the magnetization, `u` for the energy, with no factor or constant to add.
+
+### Functions
+
+| Function | Basis | Result |
+| --- | --- | --- |
+| `spin_vertex(q, K, h)` | spin | vertex and its prefactor, by `zn_vertex::spin_in_field` |
+| `charge_vertex(q, K, h)` | charge | vertex and its prefactor, by `zn_vertex::charge_in_field` |
+| `spin_magnetization(q, K, h)` | spin | impurity of `o(s)`, by `zn_vertex::spin_site_impurity` |
+| `charge_magnetization(q, K, h)` | charge | impurity of `o(s)`, by `zn_vertex::charge_site_impurity` |
+| `spin_energy(q, K, h)` | spin | impurity of `u`, by `zn_vertex::spin_energy_impurity` |
+| `charge_energy(q, K, h)` | charge | impurity of `u`, by `zn_vertex::charge_energy_impurity` |
+| `bond_weight_derivatives(q, K)` | | the list `dλ_m / dK` |
+| `field_coupling(q, p)` | | the list `c(s)` at precision `p` |
+| `order_parameter(q, p)` | | the list `o(s)` at precision `p` |
+
+`clock_model` and `potts_model` both have all nine. The six that take `h` throw
+`std::invalid_argument` for a field or a prefactor that is not finite, and where
+`bond_weights` does; the two energy functions also for a bond weight that is
+zero, and `charge_energy` for one so small that a `g_m` is not finite.
+`bond_weight_derivatives` throws it for `q < 2` and for a `K` that is not
+finite and positive, `field_coupling` and `order_parameter` for `q < 2` only.
+
+## The dense engine mode
+
+A field breaks Z(q), so `clock_potts_hotrg_example --engine=dense` runs the dense
+engine. It calls `dense_hotrg::flow` once on `spin_vertex(q, K, h)` and carries
+`spin_magnetization` and `spin_energy` in step with it: after each round the two
+saved half steps are applied to the impurities
+([saved steps and replay](dense_hotrg.md#step-observer-saved-steps-and-replay))
+and then dropped. Each row of its `flow` table gives `ln Z / N`, `m` and `u` on the
+block closed on itself in both directions. The
+[example's README](../../examples/models/README.md#the-dense-engine-and-the-field)
+lists the options and the columns.
+
+The cut is the `svd` cut of `dense_hotrg`, and `--clusters` sets its
+`linalg::ClusterMode`, with the meaning of the table under [The cut](#the-cut).
+The default keeps a tied cluster whole, and the bond can then exceed `--bond`. A
+cut inside a degenerate cluster keeps whichever vectors the solver returns. For
+`q >= 3` that breaks, by an amount of the size of the truncation error, the
+symmetry `s -> -s` that the field leaves and, at zero field, Z(q); the results
+then depend on the solver. For example, the 3-state Potts model at `T = 1` and
+zero field with `--bond=2` ties two states at the first cut. The default keeps
+three, and `m` is zero up to rounding after one round. `--clusters=split` keeps
+two, and `m` is about `-0.25` on macOS arm64 with OpenBLAS.
+
+Without a field `m` is exactly zero on any finite block, but the dense run does
+not impose the symmetry, so the printed value is zero only up to rounding errors
+that the run can amplify: to order one below the transition and, in some runs, a
+few percent above it. Well above it the value still leaves the rounding level
+when the cut falls between nearly equal Gram values of different
+representations; the 3-state Potts model at `T = 1.2` reaches `6e-6` with bond 2
+on macOS arm64. The default tie test joins only neighbours within 32 epsilon
+times the largest value and does not prevent that. The
+[example's README](../../examples/models/README.md#the-dense-engine-and-the-field)
+gives the measured cases.
 
 ## The charge group
 
@@ -219,18 +395,43 @@ item in the `checks` table, and exits non-zero if any row fails. The
 bounds are the ones of `tests/models/test_zn_hotrg.cpp` and
 `tests/models/test_model_vertices.cpp`, which run the same
 comparisons in every precision the flow takes, except the executable's ring
-reader and the sanity ranges, which only the checks run.
+reader, the sanity ranges and the rows of the dense run, whose bounds are the
+checks' own.
 
 | Against | Rows |
 | --- | --- |
 | definitions | the dense form of the vertex at `(clock, 3)` and `(potts, 4)`; the Gram against the four-tensor loop; the untruncated y step against the 1 x 2 torus and the untruncated round against the 2 x 2 torus; the rings of two and three tensors against dense sectors at Z(3) (charge-conjugation-breaking input, sectors 1 and 2 also confirmed to differ by more than twice the bound) and, at zero momentum, at Z(4); the executable's ring reader at its default `--levels` and `--krylov-dimension`, 4 zero-momentum levels per charge of the ring of two tensors against dense sectors on closely spaced levels (clock `q = 5`, `T = 0.90592`, global rule with `clusters = Split`, bond 16, 3 rounds); the twist refused at Z(3) and equal to the reference at Z(4) |
 | cut rules | pairs keeps `D_1 = D_2` at `q = 3`; global with `clusters = Split` keeps exactly `D`; explicit counts are kept as given; the counts of a pairs flow replayed reproduce its `ln Z / N` to `1e-14` |
 | exact results | the enumerated 2 x 2 torus at `(clock, 3)` and `(clock, 4)`; Onsager at `q = 2`, bond 8, 12 rounds, to `1e-5` at `K = 0.40` and `5e-5` at `K_c`; the 4-state clock as two Ising copies; the 3-state clock at `K` as Potts at `3K / 2`, minus `K` |
+| dense run | the rows of the table below: the energy and the magnetization against exact Ising results, and the 2 x 2 torus in a field against enumeration |
 | sanity ranges | 3-state Potts at `K_c`, bond 24, 5 rounds, ring of two tensors: `x_sigma` from charges 1 and 2 in `[0.12, 0.15]` around the exact 2/15, and `x_epsilon` from the second charge-0 level in `[0.7, 0.9]` around 4/5 |
 
 The two scaling-dimension rows are sanity ranges, not gates. They show that the
 ring readers and the charge labels produce the right levels at a moderate bond;
 the finite-bond error is the distance to the exact values.
+
+The rows of the dense run call `dense_run` in fp64 with tied clusters kept. The
+measured values are absolute differences, on macOS arm64:
+
+| Row | Parameters | Measured | Bound |
+| --- | --- | --- | --- |
+| Onsager's closed form of `u` against `-d(ln Z / N)/dK`, a central difference of `onsager_lnz` with step `1e-4` | `K = 0.40`; `K = 0.50` | `8.1e-8`; `7.0e-8` | `1e-6` |
+| `u` against that closed form | clock `q = 2`, `h = 0`, bond 8, 12 rounds, `K = 0.40`; `K = 0.50` | `4.1e-4`; `6.7e-4` | `2e-3` |
+| `m` against Yang's spontaneous magnetization | clock `q = 2`, `K = 0.50`, `h = 1e-4`, bond 8, 12 rounds | `2.2e-4` | `1e-3` |
+| `ln Z / N`, `m` and `u` against the enumerated 2 x 2 torus | clock `q = 3`, `K = 0.75`, `h = 0.2`, bond 9, 1 round | `2.0`, `1.3` and `1.0` epsilon | `128` epsilon |
+| the same | Potts `q = 3`, `K = 1`, `h = -0.2`, bond 9, 1 round | `2.0`, `2.5` and `7.0` epsilon | `128` epsilon |
+
+The closed forms are those of the infinite lattice, for `E / J = - sum s s'`:
+
+```text
+k = 2 sinh(2K) / cosh(2K)^2,   K1(k) = pi / (2 AGM(1, sqrt((1 - k)(1 + k))))
+u(K) = - coth(2K) [ 1 + (2 / pi) (2 tanh(2K)^2 - 1) K1(k) ]
+m(K) = (1 - sinh(2K)^-4)^(1/8)    for K above the critical coupling
+```
+
+The first row measures the error of the central difference. The next two measure
+the truncation at bond 8: both values are settled by round 9. The last two are
+not truncated, and their differences are rounding errors.
 
 The tests of the shared engine are GoogleTest suites of `uni20_models_tests`;
 the typed suites run each test once per precision.
@@ -240,10 +441,28 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group and what it refuses |
 | `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 7 | the cut rules on given spectra |
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
-| `test_model_vertices.cpp` | `ModelVertices` | 11 | the clock and Potts modules: their three forms, critical couplings and refusals |
+| `test_model_vertices.cpp` | `ModelVertices` | 28 | the clock and Potts modules: their three forms, critical couplings and refusals; the forms in a field, the magnetization and energy impurities, and their refusals |
+| `test_dense_hotrg_replay.cpp` | `DenseHotrgReplay` | 11 | the step observer, saved steps and replay of the dense engine; exact tori in a field, the derivative with the isometries held fixed, the two bases |
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 11 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
+
+### What the carried magnetization is
+
+The carried magnetization is an expectation value on the block. It corresponds
+to the derivative of `ln Z / N` with respect to the field with the isometries
+held fixed: that derivative is `K m` for the clock model and
+`K ((q - 1) m + 1) / q` for the Potts model. The isometries of a truncated run
+also move with the field, so the derivative of the run's own `ln Z / N` is not
+the same number. The difference is a truncation effect. It is recorded here for
+two cases, and no check bounds it. The derivative is the central difference of
+`lnz_per_site` between two runs at `h - 1e-4` and `h + 1e-4`; all values are
+those of the last round, in fp64.
+
+| Case | `K m` | `d(ln Z / N)/dh` | Difference |
+| --- | --- | --- | --- |
+| clock `q = 3`, `T = 1.25`, `h = 0.2`, bond 4, 3 rounds | `0.7752595` | `0.7778237` | `-2.6e-3` |
+| clock `q = 2`, `T = 2`, `h = 0.1`, bond 4, 4 rounds | `0.4674508` | `0.4677138` | `-2.6e-4` |
 
 ## Cross-check against `cytnx_rg`
 

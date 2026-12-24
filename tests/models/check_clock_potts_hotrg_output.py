@@ -184,6 +184,70 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(rows(data["gram_spectrum"])) > 0
     assert set(data["flow"]["summary"]) >= {"unit_lnz", "K", "log_prefactor"}
 
+    # The dense engine takes an external field, and prints the magnetization and the energy per site.
+    dense = named("--engine=dense", "--model=clock", "--q=3", "--temperature=1.25", "--field=0.2", "--bond=4",
+                  "--rounds=3")
+    assert set(dense) == {"flow"}, dense.keys()
+    assert dense["flow"]["title"] == "Clock and Potts dense HOTRG flow", dense["flow"]["title"]
+    assert set(dense["flow"]["summary"]) >= {"unit_lnz", "K", "h", "log_prefactor"}, dense["flow"]["summary"]
+    assert set(dense["flow"]["metadata"]) >= {"engine", "model", "q", "temperature", "field", "bond", "clusters",
+                                              "precision", "rounds"}, dense["flow"]["metadata"]
+    flow_rows = rows(dense["flow"])
+    assert len(flow_rows) == 3
+    assert list(flow_rows[0]) == ["log2_width", "bond", "discarded_y", "discarded_x", "lnz_per_site", "exact",
+                                  "magnetization", "energy"]
+    for row in flow_rows:
+        assert row["exact"] is None
+        assert 0.0 < float(row["magnetization"]) < 1.0 and float(row["energy"]) < 0.0, row
+    # A negative field gives a negative order parameter.
+    against = rows(named("--engine=dense", "--model=clock", "--q=3", "--temperature=1.25", "--field=-0.2", "--bond=4",
+                         "--rounds=3")["flow"])
+    assert len(against) == 3 and all(float(row["magnetization"]) < 0.0 for row in against), against
+    ising = rows(named("--engine=dense", "--model=clock", "--q=2", "--bond=4", "--rounds=2")["flow"])
+    assert all(row["exact"] is not None for row in ising)
+    # The exact value is that of the model without a field.
+    ising = rows(named("--engine=dense", "--model=clock", "--q=2", "--field=0.1", "--bond=4", "--rounds=2")["flow"])
+    assert all(row["exact"] is None for row in ising)
+
+    # The leading pair of the first cut is tied: kept whole by default, cut to the bond with split.
+    tied = rows(named("--engine=dense", "--bond=2", "--rounds=1")["flow"])
+    split = rows(named("--engine=dense", "--bond=2", "--rounds=1", "--clusters=split")["flow"])
+    assert int(tied[0]["bond"]) > 2 and int(split[0]["bond"]) == 2, (tied, split)
+    assert rows(named("--engine=dense", "--rounds=0")["flow"]) == []
+
+    # A block run with a zero field is the block run, and gains no metadata key.
+    def reproducible(table):
+        metadata = {key: value for key, value in table["metadata"].items() if key not in ("invocation", "started_utc")}
+        return table["columns"], table["rows"], table["summary"], metadata
+
+    zero_field, block = named("--field=0.0", "--rounds=1"), named("--rounds=1")
+    assert list(zero_field) == list(block), (zero_field.keys(), block.keys())
+    for name in block:
+        assert reproducible(zero_field[name]) == reproducible(block[name]), name
+        assert set(zero_field[name]["metadata"]) == set(block[name]["metadata"]), name
+        assert not {"engine", "field"} & set(block[name]["metadata"]), (name, block[name]["metadata"])
+
+    # The refusals come before the file of --write-counts is created.
+    p = run("--field=0.1", "--rounds=1", "--write-counts=none.txt", success=False, cwd=tmp)
+    assert p.returncode == 2 and "a nonzero --field breaks Z(q) and needs --engine=dense" in p.stderr, p.stderr
+    for option in ("--rule=global", "--max-distance=1", "--counts=none.txt", "--write-counts=none.txt",
+                   "--levels=2", "--rings=1", "--krylov-dimension=20"):
+        p = run("--engine=dense", "--rounds=1", option, success=False, cwd=tmp)
+        assert p.returncode == 2, (option, p.returncode)
+        assert f"{option.split('=')[0]} applies to the block engine only" in p.stderr, (option, p.stderr)
+    for engine in ("block", "dense"):
+        for text in ("abc", "inf", "nan"):
+            p = run(f"--engine={engine}", f"--field={text}", "--rounds=1", success=False, cwd=tmp)
+            message = f'field must be a finite decimal number, got "{text}"'
+            assert p.returncode == 2 and message in p.stderr, (engine, text, p.stderr)
+    assert not (Path(tmp) / "none.txt").exists()
+
+    dense_record = Path(tmp) / "dense.json"
+    run("--engine=dense", "--rounds=1", "--record", str(dense_record))
+    assert set(tables(json.loads(dense_record.read_text()))) == {"flow"}
+
     if "--fp128" in sys.argv[2:]:
         wide = named("--precision=fp128", "--bond=8", "--rounds=2")
+        assert len(rows(wide["flow"])) == 2
+        wide = named("--engine=dense", "--precision=fp128", "--field=0.1", "--bond=4", "--rounds=2")
         assert len(rows(wide["flow"])) == 2
