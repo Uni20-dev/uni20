@@ -15,7 +15,6 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <map>
 #include <optional>
 #include <span>
@@ -88,11 +87,11 @@ template <class Boundary> auto make_sector_fragments(symmetry::Symmetry symmetry
 template <class Fragment>
 auto group_sector_fragments(std::vector<Fragment> fragments) -> std::vector<BoundarySector<Fragment>>
 {
-  std::map<std::uint64_t, BoundarySector<Fragment>> grouped;
+  std::map<symmetry::QNum, BoundarySector<Fragment>> grouped;
   for (auto& fragment : fragments)
   {
-    auto const code = fragment.charge.raw_code();
-    auto [position, inserted] = grouped.try_emplace(code, BoundarySector<Fragment>{.charge = fragment.charge});
+    auto [position, inserted] =
+        grouped.try_emplace(fragment.charge, BoundarySector<Fragment>{.charge = fragment.charge});
     static_cast<void>(inserted);
     fragment.sector_offset = position->second.flattened_extent;
     position->second.flattened_extent += fragment.flattened_extent;
@@ -101,11 +100,8 @@ auto group_sector_fragments(std::vector<Fragment> fragments) -> std::vector<Boun
 
   std::vector<BoundarySector<Fragment>> result;
   result.reserve(grouped.size());
-  for (auto& [code, sector] : grouped)
-  {
-    static_cast<void>(code);
-    result.push_back(std::move(sector));
-  }
+  for (auto& entry : grouped)
+    result.push_back(std::move(entry.second));
   return result;
 }
 

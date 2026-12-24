@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -91,6 +92,17 @@ class QNum {
     /// \param other Other quantum number.
     /// \return `true` if both symmetry context and packed code match.
     auto operator==(QNum const& other) const -> bool = default;
+
+    /// \brief Compare charges in canonical order for display, sorting, canonical forms and ordered maps.
+    /// \details The identity comes first. This order has no symmetry-specific meaning.
+    ///          For U(1), the QNum for +1 precedes the QNum for -1, whereas U1 compares by value.
+    /// \pre Both charges are initialized and belong to the same symmetry.
+    auto operator<=>(QNum const& other) const -> std::strong_ordering
+    {
+      DEBUG_PRECONDITION(this->valid() && sym_ == other.sym_,
+                         "QNum::operator<=> requires initialized charges of the same symmetry");
+      return code_ <=> other.code_;
+    }
 
     /// \brief Return the identity irrep of a given symmetry.
     /// \param sym Symmetry context.
