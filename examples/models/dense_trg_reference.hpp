@@ -51,11 +51,12 @@ template <uni20::Real R>
   auto const p = uni20::precision_of(t);
   R const zero = uni20::scalar_at_precision<R>(0, p);
   cut_error<R> error{zero, zero, zero};
-  idx const m = t.extent(0), n = t.extent(1), k = upper.extent(2);
-  for (idx up = 0; up < m; ++up)
-    for (idx left = 0; left < n; ++left)
-      for (idx right = 0; right < n; ++right)
-        for (idx down = 0; down < m; ++down)
+  // All four extents: the opposite faces of a site of a chessboard need not be equal.
+  idx const k = upper.extent(2);
+  for (idx up = 0; up < t.extent(0); ++up)
+    for (idx left = 0; left < t.extent(1); ++left)
+      for (idx right = 0; right < t.extent(2); ++right)
+        for (idx down = 0; down < t.extent(3); ++down)
         {
           R sum = zero;
           for (idx bond = 0; bond < k; ++bond)
@@ -85,33 +86,36 @@ template <uni20::Real R>
   return sum;
 }
 
-// Four copies of a site tensor on the 2 x 2 torus, every bond summed:
+// The chessboard A B / B A of two site tensors on the 2 x 2 torus, every bond summed:
 //
 //        u       w                 horizontal bonds   p, q in the upper row, r, s in the lower one
 //        │       │                 vertical bonds     t, u in the left column, v, w in the right one
-//    q ──T── p ──T── q
+//    q ──A── p ──B── q
 //        │       │
 //        t       v
 //        │       │
-//    s ──T── r ──T── s
+//    s ──B── r ──A── s
 //        │       │
 //        u       w
-/// \brief The partition function of four site tensors on the 2 x 2 torus, summed over its eight bonds.
-template <uni20::Real R> [[nodiscard]] R torus_2x2(tensor4<R> const& site)
+/// \brief The partition function of the chessboard of `a` and `b` on the 2 x 2 torus, summed over
+///        its eight bonds.
+template <uni20::Real R> [[nodiscard]] R torus_2x2(tensor4<R> const& a, tensor4<R> const& b)
 {
-  idx const m = site.extent(0), n = site.extent(1);
-  R sum = uni20::scalar_at_precision<R>(0, uni20::precision_of(site));
-  for (idx p = 0; p < n; ++p)
-    for (idx q = 0; q < n; ++q)
-      for (idx r = 0; r < n; ++r)
-        for (idx s = 0; s < n; ++s)
-          for (idx t = 0; t < m; ++t)
-            for (idx u = 0; u < m; ++u)
-              for (idx v = 0; v < m; ++v)
-                for (idx w = 0; w < m; ++w)
-                  sum += R(site[u, q, p, t]) * R(site[w, p, q, v]) * R(site[t, s, r, u]) * R(site[v, r, s, w]);
+  R sum = uni20::scalar_at_precision<R>(0, uni20::precision_of(a));
+  for (idx p = 0; p < a.extent(2); ++p)
+    for (idx q = 0; q < a.extent(1); ++q)
+      for (idx r = 0; r < a.extent(1); ++r)
+        for (idx s = 0; s < a.extent(2); ++s)
+          for (idx t = 0; t < a.extent(3); ++t)
+            for (idx u = 0; u < a.extent(0); ++u)
+              for (idx v = 0; v < a.extent(0); ++v)
+                for (idx w = 0; w < a.extent(3); ++w)
+                  sum += R(a[u, q, p, t]) * R(b[w, p, q, v]) * R(b[t, s, r, u]) * R(a[v, r, s, w]);
   return sum;
 }
+
+/// \brief The partition function of four copies of a site tensor on the 2 x 2 torus.
+template <uni20::Real R> [[nodiscard]] R torus_2x2(tensor4<R> const& site) { return torus_2x2(site, site); }
 
 /// \brief The same four sites after one step: two coarse tensors on the turned torus, each the
 ///        only neighbour of the other in all four directions.

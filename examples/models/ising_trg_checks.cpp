@@ -3,7 +3,8 @@
 //   A  the step against its DEFINITION, on a small tensor with unequal leg dimensions and no
 //      symmetry: both cuts, the truncation, the plaquette term by term, and the 2 x 2 torus
 //      before and after an untruncated step -- the test that tells the bonds of the plaquette
-//      apart, which a reflection-symmetric tensor such as the Ising vertex cannot
+//      apart, which a reflection-symmetric tensor such as the Ising vertex cannot; and the same
+//      torus for one step of two different tensors, the A and B sites of a chessboard
 //   B  untruncated flows against partition functions summed over spin configurations
 //   C  Onsager's free energy
 //   D  every contraction of a step reaches GEMM (in a build with dispatch diagnostics)
@@ -233,6 +234,16 @@ int run_checks(options const& o, outputs& out)
                 normalized, std::abs(whole.T[up, left, right, down] * whole.norm - coarse[up, left, right, down]));
     check(normalized < 1e-13 * std::max(1.0, largest) && std::abs(trg::largest_modulus(whole.T) - 1.0) < 1e-15,
           "A: step = cuts and plaquette over the largest modulus", normalized);
+
+    // Two different tensors as the A and B sites, the four bonds of four dimensions.
+    tensor4 const a = reference::generic_tensor<double>(2, 3, 4, 5, 20240917, native_precision<double>()),
+                  b = reference::generic_tensor<double>(5, 4, 3, 2, 20240918, native_precision<double>());
+    auto const two = trg::step(a, b, no_truncation);
+    double const chessboard = reference::torus_2x2(a, b),
+                 coarsened = reference::torus_of_two(two.T) * two.norm * two.norm;
+    check(std::abs(coarsened - chessboard) < 1e-12 * std::abs(chessboard),
+          "A: step of two tensors keeps the chessboard 2 x 2 torus",
+          std::abs(coarsened - chessboard) / std::abs(chessboard));
   }
 
   // B  untruncated flows against partition functions summed over spin configurations.
@@ -420,6 +431,16 @@ int run_checks(options const& o, outputs& out)
       double const before = reference::torus_2x2(t),
                    after = reference::torus_of_two(to_host(whole.T)) * whole.norm * whole.norm;
       check(std::abs(after - before) < 1e-12 * std::abs(before), "H: untruncated CUDA step keeps the 2 x 2 torus",
+            std::abs(after - before) / std::abs(before));
+    }
+    {
+      tensor4 const a = reference::generic_tensor<double>(2, 3, 4, 5, 20240917, native_precision<double>()),
+                    b = reference::generic_tensor<double>(5, 4, 3, 2, 20240918, native_precision<double>());
+      auto const whole = trg::step(device_place{}.upload(a), device_place{}.upload(b), no_truncation);
+      double const before = reference::torus_2x2(a, b),
+                   after = reference::torus_of_two(to_host(whole.T)) * whole.norm * whole.norm;
+      check(std::abs(after - before) < 1e-12 * std::abs(before),
+            "H: CUDA step of two tensors keeps the chessboard 2 x 2 torus",
             std::abs(after - before) / std::abs(before));
     }
 

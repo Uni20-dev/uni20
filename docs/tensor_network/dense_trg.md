@@ -55,10 +55,21 @@ trailing and the summed group adjacent on both operands, which is the form that
 dispatches to GEMM. Each regrouping in between is a `permute<>` view copied
 into a column-major tensor.
 
-`step` makes both cuts of the site tensor, glues the plaquette and divides the
+`step(a, b, D)` takes the tensor of the A sites and that of the B sites. It
+requires the four bonds `A.r - B.l`, `A.d - B.u`, `B.d - A.u` and `B.r - A.l`
+to fit and the two tensors to have one precision, cuts `a` along the main
+diagonal and `b` along the anti diagonal, glues the plaquette and divides the
 coarse tensor by its largest modulus. A coarse tensor is not positive, because
 the signs of the singular vectors are the solver's, so the HOTRG example's
-largest positive entry does not serve here.
+largest positive entry does not serve here. `step(t, D)` is `step(t, t, D)`,
+the uniform lattice.
+
+| Field of `step_result` | Meaning |
+| --- | --- |
+| `T` | the coarse tensor, divided by `norm` |
+| `main`, `anti` | the two cuts whole: the pieces, the singular values, the discarded weight and the gap |
+| `norm` | the largest modulus the coarse tensor was divided by |
+| `discarded`, `gap` | the worse of the two cuts': the larger `discarded` and the smaller `gap` |
 
 ## What a cut keeps
 
@@ -66,7 +77,8 @@ A cut targets `D` singular values from one descending list. Both SVD
 drivers [keep the boundary cluster](../tensor/operations.md#svd-truncation-and-degenerate-clusters).
 The pieces use the actual retained rank, which can exceed `D`. For example,
 at low temperature the Ising doublet survives even with `D = 1`.
-Each cut reports two numbers, and a step reports the worse of its two cuts.
+Each cut reports two numbers. A step keeps those of both cuts and also reports
+the worse of the two.
 
 | Field | Meaning |
 | --- | --- |
@@ -215,9 +227,10 @@ the two pieces of a cut multiply back to the tensor along either diagonal, that
 a truncated cut keeps the leading values and reports its discarded weight and
 gap, that the three matrix products are the plaquette term by term and reach
 GEMM, and that an untruncated step keeps the partition function of the 2 x 2
-torus. A tensor with a reflection symmetry, such as the Ising vertex, cannot
-tell the four bonds of the plaquette apart, which is why these tests do not
-use it. Untruncated flows are compared with partition functions summed over
+torus. A step of two different tensors, with four different bond dimensions,
+keeps the chessboard 2 x 2 torus `A B / B A`. A tensor with a reflection
+symmetry, such as the Ising vertex, cannot tell the four bonds of the plaquette
+apart, which is why these tests do not use it. Untruncated flows are compared with partition functions summed over
 spin configurations: the Ising model on tori of 1, 2, 4 and 16 sites, and the
 3-state clock, 3-state Potts and 4-state clock models up to 4 sites. The
 enumeration compensates its sum: a plain running sum of the 65536 weights of
@@ -254,9 +267,10 @@ the CSV and named-JSON tables of the built executable.
   TNR or loop optimization, and no environment (SRG) in the cut.
 - The engine takes dense `Tensor<R, 4>` only. Cluster selection uses
   singular values alone, without charge labels or per-sector counts.
-- One site tensor, real scalars, the square lattice. The A and B sites carry
-  the same tensor, and there are no impurity tensors, so the only results are
-  `ln Z` and the transfer-matrix levels.
+- `flow` runs one site tensor, although `step` accepts two: in a flow the A
+  and B sites carry the same tensor. There are no impurity tensors, so the only
+  results are `ln Z` and the transfer-matrix levels.
+- Real scalars and the square lattice only.
 - On CUDA only `fp32` and `fp64`, the default SVD driver and one device.
 - No shared header for what both dense engines use. The model vertex,
   `scaled_tensor`, `torus_trace`, `onsager_lnz`, `scaling_dimensions`, the

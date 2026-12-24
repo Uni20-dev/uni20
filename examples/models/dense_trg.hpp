@@ -374,15 +374,15 @@ template <class Tensor3>
 // the step
 // ---------------------------------------------------------------------------------------------
 
-/// \brief One coarse tensor and what its two cuts kept.
+/// \brief One coarse tensor and the two cuts it was made of.
 template <uni20::Real R, class Place = host_place> struct step_result
 {
     typename Place::template tensor<R, 4> T; ///< [ym, xm, xp, yp] on the turned lattice, divided by `norm`.
-    std::vector<R> S_main = {};              ///< The kept singular values of the main cut, descending.
-    std::vector<R> S_anti = {};              ///< Those of the anti cut.
-    R norm = R{0};                           ///< The largest modulus the coarse tensor was divided by.
-    R discarded = R{0};                      ///< The larger of the two cuts' discarded fractions.
-    R gap = R{0};                            ///< The smaller of the two cuts' gaps.
+    split_result<R, Place> main; ///< The cut of the A tensor: S1[u, l, m], S2[m, r, d], its singular values.
+    split_result<R, Place> anti; ///< The cut of the B tensor: S3[u, r, m], S4[m, l, d], its singular values.
+    R norm = R{0};               ///< The largest modulus the coarse tensor was divided by.
+    R discarded = R{0};          ///< The larger of the two cuts' discarded fractions.
+    R gap = R{0};                ///< The smaller of the two cuts' gaps.
 };
 
 /// \brief The largest modulus of an entry.
@@ -408,28 +408,45 @@ template <uni20::Real R> [[nodiscard]] inline R largest_modulus(uni20::CudaTenso
 }
 #endif
 
-/// \brief One TRG step of a uniform lattice with a global rank target D.
-/// \details Both cuts of the site tensor, the plaquette, and a division by the largest modulus.
-///          The result lives on the lattice turned by 45 degrees, its legs read clockwise from
-///          the north-west.  The tensor may be on the host or, in a CUDA build, on a device; the
+/// \brief One TRG step of a chessboard of two site tensors with a global rank target D.
+/// \details The A sites carry `a`, cut along the main diagonal; the B sites carry `b`, cut along
+///          the anti diagonal.  Then the plaquette and a division by the largest modulus.  The
+///          result lives on the lattice turned by 45 degrees, its legs read clockwise from the
+///          north-west.  Both tensors may be on the host or, in a CUDA build, on a device; the
 ///          result is in the same place.
+/// \throws std::invalid_argument if two legs of one of the four bonds A.r - B.l, A.d - B.u,
+///         B.d - A.u, B.r - A.l differ in dimension, if the two tensors differ in precision, if
+///         the coarse tensor is zero, and for whatever `split` refuses.
 template <class Tensor4>
-[[nodiscard]] inline auto step(Tensor4 const& t, std::size_t D, split_method method = split_method::svd,
-                               double relative_cutoff = 0.0)
+[[nodiscard]] inline auto step(Tensor4 const& a, Tensor4 const& b, std::size_t D,
+                               split_method method = split_method::svd, double relative_cutoff = 0.0)
+    -> step_result<typename Tensor4::value_type, place_type<Tensor4>>
 {
   using R = typename Tensor4::value_type;
-  detail::require(t.extent(0) == t.extent(3) && t.extent(1) == t.extent(2), "step: opposite faces differ in dimension");
-  auto main = split(t, diagonal::main, D, method, relative_cutoff);
-  auto anti = split(t, diagonal::anti, D, method, relative_cutoff);
-  step_result<R, place_type<Tensor4>> result{.T = glue(main.upper, main.lower, anti.upper, anti.lower),
-                                             .S_main = std::move(main.S),
-                                             .S_anti = std::move(anti.S),
-                                             .discarded = std::max(main.discarded, anti.discarded),
-                                             .gap = std::min(main.gap, anti.gap)};
+  detail::require(a.extent(2) == b.extent(1), "step: A.r and B.l differ in dimension");
+  detail::require(a.extent(3) == b.extent(0), "step: A.d and B.u differ in dimension");
+  detail::require(b.extent(3) == a.extent(0), "step: B.d and A.u differ in dimension");
+  detail::require(b.extent(2) == a.extent(1), "step: B.r and A.l differ in dimension");
+  detail::require(uni20::precision_of(a) == uni20::precision_of(b), "step: the two tensors differ in precision");
+  auto main = split(a, diagonal::main, D, method, relative_cutoff);
+  auto anti = split(b, diagonal::anti, D, method, relative_cutoff);
+  auto coarse = glue(main.upper, main.lower, anti.upper, anti.lower);
+  R const discarded = std::max(main.discarded, anti.discarded), gap = std::min(main.gap, anti.gap);
+  step_result<R, place_type<Tensor4>> result{
+      .T = std::move(coarse), .main = std::move(main), .anti = std::move(anti), .discarded = discarded, .gap = gap};
   result.norm = largest_modulus(result.T);
   detail::require(result.norm > 0, "step: the coarse tensor is zero");
   hotrg::scale(result.T, R(1 / result.norm));
   return result;
+}
+
+/// \brief One TRG step of a uniform lattice: `step(t, t, D, method, relative_cutoff)`.
+/// \throws std::invalid_argument as the step of two tensors does.
+template <class Tensor4>
+[[nodiscard]] inline auto step(Tensor4 const& t, std::size_t D, split_method method = split_method::svd,
+                               double relative_cutoff = 0.0)
+{
+  return step(t, t, D, method, relative_cutoff);
 }
 
 // ---------------------------------------------------------------------------------------------
