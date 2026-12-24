@@ -30,6 +30,9 @@ spectrum. Uni20 reads that vector on the host and applies the same
 For example, a normalized squared cutoff of 0.1 keeps one value from a spectrum
 of (4, 1), since the smaller value carries 1/17 of the total weight.
 The discarded weight and boundary singular values include the full tail.
+The selector's `algorithm` chooses the driver. Leave `SvdOptions::driver` at
+`Default`: the backend declines `SvdDriver::Jacobi`, and Uni20 rejects
+`DivideAndConquer` for CUDA input.
 Uni20's seeded randomized decomposition is available through `linalg::randomized_truncated_svd`.
 
 The caller leases one handle and one Uni20 stream. Its owner creates the mode

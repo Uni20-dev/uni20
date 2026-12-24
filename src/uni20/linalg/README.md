@@ -30,7 +30,8 @@ before they lower to backend wrappers and kernels.
   `dispatch_error_presentation.hpp`: clean backend-decline results and terminal
   dispatch-failure diagnostics.
 - `svd_errors.hpp`: errors of the exact dense SVD, including the dispatch
-  failure that names the requested SVD driver.
+  failure that names the requested SVD driver and the failure of a Jacobi
+  solver to converge.
 - `async.hpp`: opt-in include point for scheduled `Async<Tensor>` copies,
   transforms, reductions, contractions, dense solves and factorizations.
 - [`async/`](async/): all-async Tensor wrappers over the synchronous operation layer.

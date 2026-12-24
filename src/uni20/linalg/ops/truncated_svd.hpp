@@ -346,6 +346,7 @@ template <uni20::Real Real>
 /// \details The selector controls the exact decomposition. For device inputs, only the full
 ///          singular-value vector is transferred to the host to evaluate the policy and statistics.
 ///          Factors stay on the input device. An owning rvalue may supply destructive workspace.
+/// \throws JacobiNotConvergedError `SvdDriver::Jacobi` reached its sweep limit on a CUDA matrix.
 /// \param options Exact driver with reduced vector extents.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto truncated_svd(Selector&& selector, Matrix&& matrix,

@@ -1,15 +1,19 @@
 # src/uni20/linalg/backends/cusolver
 
 This directory implements the blocking exact SVD operation-tag adapter in
-`svd.hpp`, using cuSOLVER `gesvd` on CUDA-buffer descriptors. It supports
+`svd.hpp`, using cuSOLVER `gesvd` on CUDA-buffer descriptors, or `gesvdj` for
+`SvdDriver::Jacobi`. It supports
 real and complex fp32/fp64, nonempty matrices with rows >= columns,
 column-major provider-compatible storage, and separate factor outputs.
 Unsupported shapes, layouts, or overwrite modes are declined before execution.
 
 The one-sided `svd_left_op` and `svd_right_op` adapters also keep the requested
-factor and singular values on the input device. They run `SvdDriver::Default`
-only and return `unsupported_instance` for another driver; the value-producing
-`svd_left` and `svd_right` calls reject it first with `std::invalid_argument`.
+factor and singular values on the input device. These adapters and the two-sided
+one return `unsupported_instance` for `SvdDriver::DivideAndConquer`, which the
+value-producing calls reject first with `std::invalid_argument`, and for
+`SvdDriver::Jacobi` with a full left basis larger than the reduced one.
+The Jacobi path solves in private device buffers through `jacobi.hpp`, raises
+`JacobiNotConvergedError` before writing an output, and forms V† on the device.
 For exact SVD, a column-major
 view missing its final column padding is staged in compact device storage.
 

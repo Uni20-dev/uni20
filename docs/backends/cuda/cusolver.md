@@ -2,7 +2,8 @@
 
 With cuSOLVER, `svd(matrix, options)` computes a blocking exact SVD for tall,
 square, and wide CUDA matrices with real or complex fp32/fp64 elements.
-The exact, one-sided and truncated calls use `SvdDriver::Default` on CUDA.
+The exact, one-sided and truncated calls run `gesvd` with `SvdDriver::Default`
+and `gesvdj` with `SvdDriver::Jacobi`.
 A divide-and-conquer request raises `std::invalid_argument`, including
 for empty inputs. See [driver selection](../../tensor/operations.md#svd-driver-selection).
 `singular_values(matrix)` returns the real singular values on the input device.
@@ -254,6 +255,8 @@ time as sector SVD time.
 The exact SVD kernel takes a destructive tall column-major workspace, a real
 singular-value vector, and separate U and V† outputs on the same CUDA device.
 It supports real and complex fp32/fp64 with independent full or reduced bases.
+With `SvdDriver::Jacobi` the kernel only reads the workspace and computes
+economy-size bases.
 Each matrix operand can be a pitched view. If its allocation ends before the
 last column's padding, the adapter stages its logical elements in compact storage.
 
@@ -262,8 +265,10 @@ and wide CUDA matrices. For a wide input they factor its transpose and transpose
 the factors back in reverse order. The resulting U, real singular values, and
 V† stay on the input device. Truncation returns right-sized factors.
 `svd_left` and `svd_right` also keep their requested basis and singular values
-on the device. Each uses a single vector-producing job in `gesvd`. The
-unrequested side uses job `N` and requires no factor allocation. For a wide
+on the device. With the default driver each uses a single vector-producing job
+in `gesvd`. The unrequested side uses job `N` and requires no factor allocation.
+With `SvdDriver::Jacobi`, `gesvdj` computes both factors in private device
+storage and the call returns the requested one. For a wide
 input, the requested left basis comes from the right factor of the transpose
 and the requested right adjoint comes from its left factor.
 Like `svd`, both reject `SvdDriver::DivideAndConquer` with
@@ -356,6 +361,25 @@ contains its approximate factors and reports `convergence.converged == false`.
 reconstruction, orthogonality, or the retained subspace separately when
 comparing accuracy across drivers. Empty inputs return shape-correct empty
 factors with zero sweeps and zero residual.
+
+`SvdDriver::Jacobi` runs the same `gesvdj` through `svd`, `truncated_svd`,
+their grouped tensor forms, `svd_left` and `svd_right`,
+
+```cpp
+auto cut = uni20::linalg::truncated_svd(device_matrix, policy, {.driver = uni20::linalg::SvdDriver::Jacobi});
+```
+
+The driver uses cuSOLVER's default tolerance and sweep limit. It raises
+`JacobiNotConvergedError` if the solver reaches the limit, before it writes any
+output. Like a dispatch error this aborts unless errors are set to throw. For a
+nonempty matrix the driver refuses a `Full` factor larger than the reduced one
+with `SvdDriverDispatchError`. An empty matrix needs no solver, and its `Full`
+factors are identities as with `Default`. The kernel copies the input, solves in
+private buffers on the input device, and forms V† there from the V that `gesvdj`
+returns. Only the solver status and stopping diagnostics reach the host. Call
+`svd_jacobi` for another tolerance or sweep limit, or to receive the convergence
+report.
+BlockTensor SVD does not accept this driver.
 
 The polar SVD routine `cusolverDnXgesvdp` reports a perturbation magnitude
 `h_err_sigma` and uses separate host and device workspace. cuSOLVER may perturb

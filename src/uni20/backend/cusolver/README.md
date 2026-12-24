@@ -21,9 +21,10 @@ eigensystems, LU solves and QR least squares.
   cannot exceed stream capacity.
 - A leased handle is rebound to the operation stream and returned through a
   callback at that stream's completion boundary.
-- Blocking exact SVD uses `cusolverDn{S,D,C,Z}gesvd` for real and complex
+- Blocking exact SVD uses `cusolverDn{S,D,C,Z}gesvd`, or
+  `cusolverDn{S,D,C,Z}gesvdj` with `SvdDriver::Jacobi`, for real and complex
   single- and double-precision CUDA matrices. Singular-values-only calls use
-  the same routines with `jobu = jobvt = 'N'`.
+  `gesvd` with `jobu = jobvt = 'N'`.
 - Higher-level entry points belong in the
   [linalg backend layer](../../linalg/backends/).
 

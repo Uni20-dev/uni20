@@ -6,9 +6,11 @@
  * \brief Blocking cuSOLVER Jacobi solvers for contiguous CUDA work and factors.
  */
 
+#include <uni20/common/trace.hpp>
 #include <uni20/linalg/backends/cusolver/workspace.hpp>
 #include <uni20/linalg/jacobi_options.hpp>
 #include <uni20/linalg/operation_tags.hpp>
+#include <uni20/linalg/svd_errors.hpp>
 
 #include <memory>
 #include <tuple>
@@ -144,6 +146,12 @@ template <CusolverScalar Scalar>
                      info, params);
       },
       matrix, values, left, right);
+}
+
+/// \brief Raise `JacobiNotConvergedError` for a Jacobi SVD that stopped at its sweep limit.
+inline void require_jacobi_convergence(JacobiConvergence const& convergence)
+{
+  if (!convergence.converged) tracer::raise(JacobiNotConvergedError(convergence));
 }
 
 } // namespace uni20::linalg::detail::cusolver_backend

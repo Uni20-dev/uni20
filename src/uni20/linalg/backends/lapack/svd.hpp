@@ -491,16 +491,19 @@ consteval auto svd_acceptance(svd_op const&, std::type_identity<SingularValueMds
   }
 }
 
-/// \brief Compute an exact dense SVD through LAPACK `gesvd`.
+/// \brief Compute an exact dense SVD through LAPACK `gesvd` or, for `SvdDriver::DivideAndConquer`, `gesdd`.
 /// \details `matrix_work` is destroyed. The returned right factor is the
 ///          transpose for real scalars and the conjugate transpose for complex
-///          scalars, matching LAPACK's `VT` output.
+///          scalars, matching LAPACK's `VT` output. Every other driver is declined
+///          as `unsupported_instance`.
 template <
     uni20::MutableRankedStridedMdspanLike<1> SingularValueMdspan, uni20::MutableRankedStridedMdspanLike<2> LeftMdspan,
     uni20::MutableRankedStridedMdspanLike<2> RightAdjointMdspan, uni20::MutableRankedStridedMdspanLike<2> MatrixMdspan>
 KernelAttempt try_svd(svd_op const& op, SingularValueMdspan& singular_values, LeftMdspan& left_singular_vectors,
                       RightAdjointMdspan& right_singular_vectors_adjoint, MatrixMdspan& matrix_work)
 {
+  if (op.driver != SvdDriver::Default && op.driver != SvdDriver::DivideAndConquer)
+    return KernelAttempt::unsupported_instance;
   CHECK(op.overwrite == SvdOverwrite::None);
   std::size_t const rows = static_cast<std::size_t>(matrix_work.extent(0));
   std::size_t const cols = static_cast<std::size_t>(matrix_work.extent(1));

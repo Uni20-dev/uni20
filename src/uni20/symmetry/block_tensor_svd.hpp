@@ -495,6 +495,14 @@ template <BlockTensorView Tensor> auto svd_sector_inputs(Tensor const& tensor, l
 
   return sector_inputs;
 }
+
+/// \brief Throw `std::invalid_argument` for a driver that BlockTensor SVD does not run.
+inline void require_block_svd_driver(linalg::SvdDriver driver)
+{
+  if (driver != linalg::SvdDriver::Default && driver != linalg::SvdDriver::DivideAndConquer)
+    throw std::invalid_argument("BlockTensor SVD does not support SvdDriver::" +
+                                std::string(linalg::svd_driver_name(driver)));
+}
 } // namespace detail
 
 /// \brief Factorize an immediate BlockTensorView independently by conserved charge with performance measurements.
@@ -505,6 +513,8 @@ template <BlockTensorView Tensor> auto svd_sector_inputs(Tensor const& tensor, l
 ///          assembles and factorizes independent sectors concurrently, with
 ///          estimated-expensive sectors submitted first. LAPACK execution
 ///          within one sector remains an ordinary synchronous provider call.
+/// \throws std::invalid_argument For `SvdDriver::Jacobi`, before any sector is factored; this holds for every
+///         BlockTensor SVD entry point.
 /// \tparam Tensor Immediate BlockTensor-level input view.
 /// \tparam Measurements Compile-time-selected performance measurement policy.
 /// \tparam Event Event identifier used for the sector batch.
@@ -534,6 +544,7 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
                             typename factorization_type::singular_value_tensor_type, void,
                             block_tensor_category_t<Tensor>>;
   using sector_type = typename decomposition_type::Sector;
+  detail::require_block_svd_driver(options.driver);
   auto sector_inputs = detail::svd_sector_inputs(tensor, options);
   std::vector<std::optional<sector_type>> sector_results(sector_inputs.size());
   auto const p = precision_of(tensor);
@@ -792,6 +803,7 @@ concept CudaSectorSvdSource =
 ///          factors and singular-value tensors remain CUDA-resident. Only a
 ///          compact singular-value copy is retained on the host for global
 ///          truncation selection.
+/// \throws std::invalid_argument For any driver other than `Default`.
 /// \param tensor Descriptor-backed CUDA tensor to factorize.
 /// \param options Dense provider driver and singular-vector extents.
 /// \param measurements Explicit measurement policy or collector.
@@ -811,6 +823,7 @@ template <BlockTensorView Tensor, class Measurements, class Event>
   using sector_type = typename decomposition_type::Sector;
 
   linalg::detail::validate_cuda_svd_driver(options);
+  detail::require_block_svd_driver(options.driver);
   auto& resources = tensor.allocation_context();
 
   auto sector_inputs = detail::svd_sector_inputs(tensor, options);
@@ -1491,6 +1504,7 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
 namespace linalg
 {
 /// \brief Factor the map from the tensor's domain to its codomain synchronously.
+/// \throws std::invalid_argument For `SvdDriver::Jacobi`, before any sector is factored.
 /// \return Reduced maps U, real diagonal S and Vh on the source device, with a shared sector bond.
 template <uni20::detail::BlockSvdInput A> [[nodiscard]] auto svd(A const& input, SvdOptions options = {})
 {
@@ -1500,6 +1514,7 @@ template <uni20::detail::BlockSvdInput A> [[nodiscard]] auto svd(A const& input,
 }
 
 /// \brief Select a common bond across all charge sectors of a map synchronously.
+/// \throws std::invalid_argument For `SvdDriver::Jacobi`, before any sector is factored.
 /// \param policy Global rank, cutoff, discarded weight and cluster criteria.
 /// \param options Exact driver with reduced vector extents.
 /// \param report Optional per-charge solve history, replaced on each call.
