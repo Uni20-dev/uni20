@@ -165,7 +165,7 @@ class BlockSpace {
         auto const& sector = ordered.emplace_back(std::forward<decltype(input)>(input));
         this->verify_sector(sector);
       }
-      std::ranges::sort(ordered, {}, [](BlockSector const& sector) { return sector.q.raw_code(); });
+      std::ranges::sort(ordered, {}, &BlockSector::q);
 
       qnums_.reserve(ordered.size());
       dims_.reserve(ordered.size());
@@ -258,19 +258,10 @@ struct IrregularSpaceRegularization
 namespace detail
 {
 
-/// \brief Compare two quantum numbers by canonical packed order.
-/// \param lhs Left quantum number.
-/// \param rhs Right quantum number.
-/// \return `true` if `lhs` sorts before `rhs`.
-inline auto qnum_code_less(symmetry::QNum const& lhs, symmetry::QNum const& rhs) -> bool
-{
-  return lhs.raw_code() < rhs.raw_code();
-}
-
 /// \brief Return the canonical unique quantum numbers appearing in a container.
 /// \tparam Range Range whose value type is `QNum`.
 /// \param range Range of quantum numbers.
-/// \return Sorted unique quantum numbers in canonical packed order.
+/// \return Unique quantum numbers in canonical order.
 template <typename Range> inline auto unique_qnums(Range const& range) -> std::vector<symmetry::QNum>
 {
   std::unordered_set<symmetry::QNum> seen;
@@ -282,7 +273,7 @@ template <typename Range> inline auto unique_qnums(Range const& range) -> std::v
       qnums.push_back(q);
     }
   }
-  std::sort(qnums.begin(), qnums.end(), qnum_code_less);
+  std::ranges::sort(qnums);
   return qnums;
 }
 

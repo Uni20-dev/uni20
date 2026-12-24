@@ -468,6 +468,8 @@ Implemented operations:
 - `valid()`
 - `symmetry()`
 - `raw_code()`
+- `operator==` for equality of both symmetry and charge
+- `operator<=>` returning `std::strong_ordering` in [canonical order](#encoding-and-ordering)
 - `dual(q)`
 - `is_identity(q)`
 - `multiplicity(a, b, c)` for the number of [fusion vertices](#fusion-vertices) from `a` and `b` to `c`
@@ -482,6 +484,11 @@ Implemented operations:
   for all implemented factors
 
 Missing component assignments in `make_qnum(...)` default to the identity.
+
+Ordering comparisons require two initialized charges of the same symmetry.
+Only Debug builds check this precondition. Keep every key and lookup in a
+`std::map<QNum, T>` within one symmetry. Equality still returns `false` for
+charges of different symmetries.
 
 `operator+` requires two initialized charges of the same symmetry with
 unique fusion. `dual(q)` requires an initialized charge. Both operations
@@ -727,14 +734,24 @@ shows how to write a spectrum with numeric charge columns.
 
 ## Encoding and Ordering
 
-Each symmetry factor is encoded to a factor-local `uint64_t`, and `QNum`
-combines those factor-local codes into one tagged `uint64_t` payload. Inline
-codes use the low 63 bits. Bit 63 is reserved for a future process-local,
-interned out-of-line representation; construction currently throws
-`std::overflow_error` when a combined code does not fit in the inline range.
+The canonical order is part of the `QNum` interface. Use it for display,
+sorting, canonical forms and ordered maps. `QNumList::sort()` and
+`BlockSpace` use this same order. The identity comes first, followed by
+charges of increasing size as defined below for each factor and product.
+The order has no mathematical significance for the symmetry.
 
-For U(1), the local encoding is chosen so that numerical order matches the
-natural display order:
+Today `operator<=>` compares packed codes. Each factor has a local
+`uint64_t` code, and `QNum` packs these codes into the low 63 bits of one
+`uint64_t`. Construction throws `std::overflow_error` if the combined code
+does not fit. Bit 63 is reserved for a future process-local, interned
+representation of large charges. That representation must preserve the
+canonical order. Comparing IDs assigned in the order each process encounters
+charges would give different orders on different processes.
+
+For U(1), positive charges precede their negative duals at the same
+magnitude. The `QNum` for +1 therefore sorts before the one for −1, even
+though the factor type `U1` compares by value and `U1{1} > U1{-1}`.
+The sequence begins with
 
 - `0`
 - `+1/2`
@@ -744,9 +761,6 @@ natural display order:
 - `+3/2`
 - `-3/2`
 - `...`
-
-This ordering is useful both for debugging output and for canonical sorting in
-`QNumList` and canonical block ordering in `BlockSpace`.
 
 For `Z(N)`, the codes `0, ..., 2N-1` are ordered by the cyclic distance from
 the identity, so that a small charge and its dual sort next to the identity for

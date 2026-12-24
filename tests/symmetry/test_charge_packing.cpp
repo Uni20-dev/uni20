@@ -66,11 +66,19 @@ TEST(ChargePacking, ThreefoldAndParityHaveTwelveConsecutiveCodes)
   Symmetry const sym{"Q:Z(3),P:Parity"};
   std::array const twice{0, 1, -1, 2, -2, 0, 1, -1, 2, -2, 3, 3};
   std::array const signs{1, 1, 1, 1, 1, -1, -1, -1, -1, -1, 1, -1};
+  // Check each step in the canonical order from the QNum product table.
+  auto previous = QNum::identity(sym);
   for (Word i = 0; i < twice.size(); ++i)
   {
     auto const z = Z(3)(from_twice(twice[i]));
     auto const p = Parity{signs[i]};
-    EXPECT_EQ(make_qnum(sym, {{"Q", z}, {"P", p}}).raw_code(), i);
+    auto const q = make_qnum(sym, {{"Q", z}, {"P", p}});
+    EXPECT_EQ(q.raw_code(), i);
+    if (i > 0)
+    {
+      EXPECT_LT(previous, q);
+    }
+    previous = q;
     EXPECT_EQ(zn_component(QNum(sym, i), "Q"), z);
     EXPECT_EQ(parity_component(QNum(sym, i), "P"), p);
   }

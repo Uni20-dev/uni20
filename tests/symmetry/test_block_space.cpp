@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <vector>
 
 using namespace uni20;
@@ -39,6 +40,13 @@ TEST(BlockSpaceTest, CanonicalizesSectorsAndRejectsDuplicates)
       {make_qnum(sym, {{"N", 1}}), 2},
   };
   BlockSpace const space(sym, sectors);
+
+  QNumList charges(sym);
+  for (auto const& sector : sectors)
+    charges.push_back(sector.q);
+  charges.sort();
+  EXPECT_EQ(space.qnums(), charges);
+  EXPECT_TRUE(std::ranges::is_sorted(space.qnums()));
 
   ASSERT_EQ(space.size(), 3);
   EXPECT_EQ(u1_component(space[0].q, "N"), U1{0});

@@ -370,8 +370,7 @@ class BlockSvdDecomposition {
       }
       std::ranges::sort(spectrum_, [](auto const& lhs, auto const& rhs) {
         if (lhs.singular_value != rhs.singular_value) return lhs.singular_value > rhs.singular_value;
-        if (lhs.id.sector.raw_code() != rhs.id.sector.raw_code())
-          return lhs.id.sector.raw_code() < rhs.id.sector.raw_code();
+        if (auto const order = lhs.id.sector <=> rhs.id.sector; order != 0) return order < 0;
         return lhs.id.index < rhs.id.index;
       });
     }
@@ -463,8 +462,8 @@ template <BlockTensorView Tensor> auto svd_sector_inputs(Tensor const& tensor, l
   {
     bool const has_domain = domain_sector < domain_sectors.size();
     bool const has_codomain = codomain_sector < codomain_sectors.size();
-    if (has_domain && (!has_codomain || domain_sectors[domain_sector].charge.raw_code() <
-                                            codomain_sectors[codomain_sector].charge.raw_code()))
+    if (has_domain &&
+        (!has_codomain || domain_sectors[domain_sector].charge < codomain_sectors[codomain_sector].charge))
     {
       if (options.right == linalg::SvdVectorExtent::Full)
       {
@@ -475,8 +474,8 @@ template <BlockTensorView Tensor> auto svd_sector_inputs(Tensor const& tensor, l
       ++domain_sector;
       continue;
     }
-    if (has_codomain && (!has_domain || codomain_sectors[codomain_sector].charge.raw_code() <
-                                            domain_sectors[domain_sector].charge.raw_code()))
+    if (has_codomain &&
+        (!has_domain || codomain_sectors[codomain_sector].charge < domain_sectors[domain_sector].charge))
     {
       if (options.left == linalg::SvdVectorExtent::Full)
       {

@@ -8,10 +8,12 @@
 
 #include <algorithm>
 #include <array>
+#include <compare>
 #include <concepts>
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <map>
 #include <ranges>
 #include <span>
 #include <sstream>
@@ -50,6 +52,8 @@ TEST(SymmetryTest, TrivialIsTheCanonicalEmptyProduct)
   EXPECT_NE(Symmetry{"trivial:U(1)"}, sym);
 }
 
+static_assert(std::three_way_comparable<QNum, std::strong_ordering>);
+
 TEST(QNumTest, TrivialSymmetryHasExactlyOneCharge)
 {
   auto const sym = Symmetry::trivial();
@@ -57,6 +61,7 @@ TEST(QNumTest, TrivialSymmetryHasExactlyOneCharge)
   EXPECT_TRUE(is_identity(q));
   EXPECT_EQ(q, QNum(sym, 0));
   EXPECT_EQ(q, QNum::identity(sym));
+  EXPECT_EQ(q <=> QNum::identity(sym), std::strong_ordering::equal);
   EXPECT_EQ(q + q, q);
   EXPECT_EQ(dual(q), q);
   EXPECT_EQ(degree(q), 1);
@@ -102,6 +107,22 @@ TEST(QNumTest, U1EncodingUsesCanonicalDisplayOrder)
   EXPECT_EQ(minus_half.raw_code(), 2);
   EXPECT_EQ(plus_one.raw_code(), 3);
   EXPECT_EQ(minus_one.raw_code(), 4);
+
+  std::array charges{minus_one, plus_half, plus_one, zero, minus_half};
+  std::ranges::sort(charges);
+  EXPECT_EQ(charges, (std::array{zero, plus_half, minus_half, plus_one, minus_one}));
+  EXPECT_LT(plus_one, minus_one);
+  EXPECT_GT(U1{1}, U1{-1});
+}
+
+TEST(QNumTest, MapOrdersCyclicChargesByDistanceFromIdentity)
+{
+  Symmetry const sym{"Q:Z(4)"};
+  std::map<QNum, int> residues;
+  for (int k : {2, 3, 0, 1})
+    residues.emplace(make_qnum(sym, {{"Q", Z(4)(k)}}), k);
+
+  EXPECT_TRUE(std::ranges::equal(residues | std::views::values, std::array{0, 1, 3, 2}));
 }
 
 TEST(QNumTest, HashUsesTheCodeWhileEqualityIncludesTheSymmetry)
@@ -278,6 +299,17 @@ TEST(QNumListTest, ContainsAndNormalizes)
 }
 
 #ifndef NDEBUG
+TEST(QNumDeathTest, OrderingRequiresValidChargesOfTheSameSymmetry)
+{
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  auto const n = QNum::identity(Symmetry{"N:U(1)"});
+  auto const sz = QNum::identity(Symmetry{"Sz:U(1)"});
+  EXPECT_DEATH(static_cast<void>(n < sz), "QNum::operator<=>");
+  EXPECT_DEATH(static_cast<void>(QNum{} < n), "QNum::operator<=>");
+  EXPECT_DEATH(static_cast<void>(n < QNum{}), "QNum::operator<=>");
+  EXPECT_DEATH(static_cast<void>(QNum{} <=> QNum{}), "QNum::operator<=>");
+}
+
 TEST(QNumListDeathTest, RequiresMatchingSymmetry)
 {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
