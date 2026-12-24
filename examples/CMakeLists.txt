@@ -232,6 +232,36 @@ if(UNI20_BUILD_CLI)
   add_test(NAME XyHotrgRejectRings COMMAND xy_hotrg_example --locate --rings=1,1)
   set_tests_properties(XyHotrgRejectRounds XyHotrgRejectRings PROPERTIES WILL_FAIL TRUE)
 
+  uni20_add_example(clock_potts_hotrg_example models/clock_potts_hotrg_example.cpp uni20_symmetry uni20_linalg uni20_krylov
+                    uni20_cli uni20_async uni20_tbb)
+  target_sources(clock_potts_hotrg_example PRIVATE models/clock_potts_hotrg_cli.cpp models/clock_potts_hotrg_checks.cpp)
+  uni20_target_provenance(clock_potts_hotrg_example HEADER clock_potts_hotrg_revision.hpp NAMESPACE clock_potts_hotrg_build
+                          SOURCE_DIR "${PROJECT_SOURCE_DIR}")
+  add_test(NAME ClockPottsHotrgExample COMMAND clock_potts_hotrg_example --check)
+  if(UNI20_TEST_PYTHON)
+    add_test(NAME ClockPottsHotrgOutput COMMAND "${UNI20_TEST_PYTHON}"
+      "${PROJECT_SOURCE_DIR}/tests/models/check_clock_potts_hotrg_output.py" "$<TARGET_FILE:clock_potts_hotrg_example>"
+      $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT128}>:--fp128>)
+  endif()
+  add_test(NAME ClockPottsHotrgFlow COMMAND clock_potts_hotrg_example --model=potts --q=3 --bond=16 --rounds=3)
+  add_test(NAME ClockPottsHotrgClockFive
+           COMMAND clock_potts_hotrg_example --model=clock --q=5 --temperature=1.0 --bond=10 --rounds=2)
+  add_test(NAME ClockPottsHotrgFloat32 COMMAND clock_potts_hotrg_example --precision=fp32 --bond=8 --rounds=2)
+  # The unscaled vertex would overflow at this temperature. The three charges are degenerate there, so a
+  # bond of 1 needs the global rule: the pair rule cannot keep a cluster of three.
+  add_test(NAME ClockPottsHotrgLowTemperature
+           COMMAND clock_potts_hotrg_example --temperature=0.0001 --rule=global --bond=1 --rounds=2)
+  add_test(NAME ClockPottsHotrgGlobalRule
+           COMMAND clock_potts_hotrg_example --model=clock --q=5 --rule=global --max-distance=1 --bond=9
+                   --rounds=2)
+  add_test(NAME ClockPottsHotrgGlobalSplit
+           COMMAND clock_potts_hotrg_example --rule=global --clusters=split --bond=9 --rounds=2)
+  add_test(NAME ClockPottsHotrgRejectTemperature COMMAND clock_potts_hotrg_example --temperature=0)
+  add_test(NAME ClockPottsHotrgRejectRounds COMMAND clock_potts_hotrg_example --rounds=-1)
+  add_test(NAME ClockPottsHotrgRejectClusters COMMAND clock_potts_hotrg_example --clusters=split)
+  set_tests_properties(ClockPottsHotrgRejectTemperature ClockPottsHotrgRejectRounds ClockPottsHotrgRejectClusters
+                       PROPERTIES WILL_FAIL TRUE)
+
   uni20_add_example(ising_trg_example models/ising_trg_example.cpp uni20_linalg uni20_cli)
   target_sources(ising_trg_example PRIVATE models/ising_trg_cli.cpp models/ising_trg_checks.cpp)
   uni20_target_provenance(ising_trg_example HEADER ising_trg_revision.hpp NAMESPACE ising_trg_build SOURCE_DIR "${PROJECT_SOURCE_DIR}")

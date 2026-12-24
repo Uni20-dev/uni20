@@ -1,4 +1,5 @@
 #include "../../examples/models/u1_hotrg.hpp"
+#include "../../examples/models/xy_model.hpp"
 #include "block_tensor_test_indices.hpp"
 #include <gtest/gtest.h>
 #include <uni20/symmetry/block_tensor_transfer.hpp>
@@ -7,6 +8,7 @@ namespace
 {
 using namespace uni20;
 namespace hotrg = uni20::examples::u1_hotrg;
+namespace xy_model = uni20::examples::xy_model;
 
 class XyHotrgCuda : public ::testing::Test {
   protected:
@@ -38,7 +40,7 @@ void compare_blocks(Host const& host, Device const& device, uni20::cuda::DeviceR
 TEST_F(XyHotrgCuda, VertexAdjointGramAndUpdateStayInDeviceContext)
 {
   uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
-  auto const t = hotrg::xy_vertex(1.1, 1).tensor;
+  auto const t = xy_model::block_vertex(1.1, 1).tensor;
   auto const device = to_device(t, resources);
   compare_blocks(t, device, resources);
   compare_blocks(hotrg::exchange_axes(t), hotrg::exchange_axes(device), resources);
@@ -64,7 +66,7 @@ TEST_F(XyHotrgCuda, VertexAdjointGramAndUpdateStayInDeviceContext)
 TEST_F(XyHotrgCuda, TracesAndRestartedRingSpectraMatchHost)
 {
   uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
-  auto const t = hotrg::xy_vertex(1.1, 1).tensor;
+  auto const t = xy_model::block_vertex(1.1, 1).tensor;
   auto const device = to_device(t, resources);
   EXPECT_NEAR(hotrg::torus_trace(device), hotrg::torus_trace(t), 2e-13);
   compare_blocks(hotrg::twisted(t), hotrg::twisted(device), resources);

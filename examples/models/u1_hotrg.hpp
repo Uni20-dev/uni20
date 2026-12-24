@@ -1,10 +1,22 @@
-// u1_hotrg.hpp -- a 2D HOTRG on U(1) block tensors, for xy_hotrg_example.cpp.
+// u1_hotrg.hpp -- a 2D HOTRG on block tensors with one U(1) or Z(N) symmetry factor.
 //
-// The dense engine of dense_hotrg.hpp with the site tensor replaced by a charge-conserving
+// Scope: bosonic Abelian, multiplicity-free.  Uni20's "Bosonic Abelian BlockTensor Prototype"
+// (docs/symmetry/README.md) is the tensor model this engine uses: every sector of a space is one
+// charge of one factor, a degree-one quantum number, and every block of a tensor is addressed by
+// its charge keys.  The symmetry is a single U(1) or Z(N) factor with integer charges.
+//
+// One engine serves both groups: the XY example (xy_hotrg_example.cpp) runs it on a U(1) vertex,
+// and the q-state clock and Potts example (clock_potts_hotrg_example.cpp) on a Z(q) vertex.
+// `charge_group` is the only code that knows which group the factor is.  Everything else asks it
+// for the identity, the dual, the sum and the distance of charges, for the representative of a
+// charge and its dual, and for the sign of the twist.
+//
+// It is the dense engine of dense_hotrg.hpp with the site tensor replaced by a charge-conserving
 // BlockTensor and the cut made per charge sector.  Every contraction, bend and permutation is a
 // block-tensor operation, and the cut uses block_svd or host block_eigh on the fused Gram,
 // with the states of the new bond chosen by a rule (`cut_rule`): a global bond dimension, the
-// same with +q and -q kept together, a largest charge, or explicit D_q per charge.
+// same with a charge and its dual kept together, a largest charge distance, or explicit D_q per
+// charge.
 //
 // The site tensor is the morphism
 //
@@ -18,15 +30,17 @@
 //
 // with key and dense block order [l, d, u, r]: inputs on the top and right, outputs on the left
 // and bottom, as in the drawing convention of #388 and the MPO site (a row of the lattice is an
-// MPO).  The two vertical faces share one BlockSpace and the two horizontal faces another, so
-// stacked copies contract without any change of space.
+// MPO).  Charges add in the group, modulo N for Z(N).  The two vertical faces share one
+// BlockSpace and the two horizontal faces another, so stacked copies contract without any change
+// of space.
 //
 // The engine is the mirror image of dense_hotrg.hpp's: the step along y takes its isometry from
 // the Gram of the fused right pair, whose legs are inputs, and closes the left pair with the
-// adjoint.  The XY vertex is symmetric under the mirror, so the two engines agree.
+// adjoint.  The two engines agree on a vertex that is symmetric under the mirror.
 //
 // `ring_levels` and `block_ring_levels` read transfer-matrix spectra of the coarse tensor per
-// charge sector, periodic or with the U(1) rotation by pi on the closing bond.  The rings of two
+// charge sector, periodic or with the twist (-1)^q on the closing bond: the rotation by pi, the
+// U(1) element pi or the Z(N) element N/2.  A Z(N) of odd N has no such twist.  The rings of two
 // and three tensors are applied to a block-tensor state and diagonalized by Uni20's restarted
 // Arnoldi solver (uni20/krylov).
 //
@@ -55,9 +69,11 @@
 #include <uni20/symmetry/block_tensor_trace.hpp>
 #include <uni20/symmetry/block_tensor_transfer.hpp>
 #include <uni20/symmetry/u1.hpp>
+#include <uni20/symmetry/zn.hpp>
 #include <uni20/tensor/permute.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <concepts>
@@ -68,6 +84,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -76,30 +93,12 @@ namespace uni20::examples::u1_hotrg
 
 using idx = std::size_t;
 
-/// \brief Name of the single U(1) factor of the symmetry.
-inline constexpr char const* charge_name = "N";
-
-/// \brief The site tensor T : (l, d) <- (u, r).
-/// \details Pass the storage policy through to each contraction and trace. Their default output
-///          policy would select serial packed blocks even for a parallel input.
-template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-using site_tensor = uni20::BlockTensor<R, uni20::Codomain<uni20::BlockSpace, uni20::BlockSpace>,
-                                       uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>, Storage>;
-
-/// \brief Integer charge of one sector label.
-[[nodiscard]] inline int charge_of(uni20::symmetry::QNum const& q)
+/// \brief Which group the symmetry factor is.
+enum class group_kind
 {
-  return static_cast<int>(uni20::symmetry::u1_component(q, charge_name).value().to_int());
-}
-
-/// \brief Charges of the sectors of a space, in the space's own sector order.
-[[nodiscard]] inline std::vector<int> charges_of(uni20::BlockSpace const& space)
-{
-  std::vector<int> out;
-  for (auto const& sector : space.sectors())
-    out.push_back(charge_of(sector.q));
-  return out;
-}
+  u1,
+  zn
+};
 
 namespace detail
 {
@@ -108,6 +107,164 @@ inline void require(bool ok, char const* what)
 {
   if (!ok) throw std::invalid_argument(what);
 }
+
+/// The largest Z(N) order a charge_group accepts, so that sums of two labels fit in an int.
+inline constexpr std::uint64_t max_order = std::uint64_t{1} << 30;
+
+} // namespace detail
+
+/// \brief One U(1) or Z(N) factor with integer charges.
+/// \details U(1) labels are the integer charges themselves; Z(N) labels are the residues 0, ..., N-1.
+///          This class is the only place that knows which of the two groups is in use.  A label passed
+///          in is a label in this sense: an integer for U(1), a residue 0, ..., N-1 for Z(N).
+class charge_group {
+  public:
+    /// \brief Describe the single factor of a symmetry.
+    /// \throws std::invalid_argument If the symmetry does not have exactly one factor, or the factor
+    ///         is not a U(1) or a Z(N) with N at most 2^30.
+    [[nodiscard]] static charge_group of(uni20::symmetry::Symmetry const& symmetry)
+    {
+      detail::require(symmetry.factor_count() == 1, "charge_group: the symmetry must have exactly one factor");
+      auto const& spec = symmetry.factors()[0];
+      std::string_view const type = spec.factor->type_name();
+      charge_group group;
+      group.symmetry_ = symmetry;
+      group.name_ = spec.name;
+      if (type == "U(1)")
+      {
+        group.kind_ = group_kind::u1;
+        group.order_ = 0;
+        return group;
+      }
+      constexpr std::string_view prefix = "Z(";
+      bool const cyclic = type.size() > prefix.size() + 1 && type.starts_with(prefix) && type.ends_with(')');
+      detail::require(cyclic, "charge_group: the factor must be a U(1) or a Z(N)");
+      std::string_view const digits = type.substr(prefix.size(), type.size() - prefix.size() - 1);
+      std::uint64_t order = 0;
+      auto const parsed = std::from_chars(digits.data(), digits.data() + digits.size(), order);
+      detail::require(parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size(),
+                      "charge_group: unreadable Z(N) order");
+      detail::require(order >= 1 && order <= detail::max_order,
+                      "charge_group: the order of Z(N) must be between 1 and 2^30");
+      group.kind_ = group_kind::zn;
+      group.order_ = order;
+      return group;
+    }
+
+    /// \brief The kind of group.
+    [[nodiscard]] group_kind kind() const { return kind_; }
+
+    /// \brief N for Z(N); 0 for U(1).
+    [[nodiscard]] std::uint64_t order() const { return order_; }
+
+    /// \brief The factor name.
+    [[nodiscard]] std::string const& name() const { return name_; }
+
+    /// \brief The symmetry this group was read from.
+    [[nodiscard]] uni20::symmetry::Symmetry const& symmetry() const { return symmetry_; }
+
+    /// \brief The label of a quantum number: the value for U(1), the residue for Z(N).
+    /// \throws std::invalid_argument If the charge is a half-integer.
+    [[nodiscard]] int label(uni20::symmetry::QNum const& q) const
+    {
+      uni20::half_int const value = kind_ == group_kind::u1 ? uni20::symmetry::u1_component(q, name_).value()
+                                                            : uni20::symmetry::zn_component(q, name_).value();
+      detail::require(value.is_integral(), "charge_group: half-integer charges are not supported");
+      return static_cast<int>(value.to_int());
+    }
+
+    /// \brief The quantum number with a given label.
+    [[nodiscard]] uni20::symmetry::QNum qnum(int label) const
+    {
+      if (kind_ == group_kind::u1) return uni20::symmetry::make_qnum(symmetry_, {{name_, label}});
+      return uni20::symmetry::make_qnum(symmetry_, {{name_, uni20::symmetry::Z(order_)(label)}});
+    }
+
+    /// \brief The label of the trivial charge.
+    [[nodiscard]] int identity() const { return 0; }
+
+    /// \brief The label of the dual charge: -q, or (N - k) mod N.
+    [[nodiscard]] int dual(int label) const { return kind_ == group_kind::u1 ? -label : reduce(-std::int64_t{label}); }
+
+    /// \brief The label of a sum of charges: a + b, or (a + b) mod N.
+    [[nodiscard]] int add(int a, int b) const
+    {
+      return kind_ == group_kind::u1 ? a + b : reduce(std::int64_t{a} + std::int64_t{b});
+    }
+
+    /// \brief The size of a charge: |q|, or min(k, N - k).
+    [[nodiscard]] int distance(int label) const
+    {
+      if (kind_ == group_kind::u1) return label < 0 ? -label : label;
+      int const k = reduce(label);
+      return std::min(k, static_cast<int>(order_) - k);
+    }
+
+    /// \brief Whether a charge is its own dual.
+    [[nodiscard]] bool self_dual(int label) const { return dual(label) == label; }
+
+    /// \brief Whether a charge is the representative of the pair {q, dual(q)}: q >= 0 or k <= N - k.
+    [[nodiscard]] bool representative(int label) const
+    {
+      return kind_ == group_kind::u1 ? label >= 0 : label <= static_cast<int>(order_) - label;
+    }
+
+    /// \brief Whether the group has a twist: a U(1), or a Z(N) with N even.
+    [[nodiscard]] bool has_twist() const { return kind_ == group_kind::u1 || order_ % 2 == 0; }
+
+    /// \brief Whether the twist (-1)^label is -1 on a charge.
+    /// \throws std::invalid_argument If the group has no twist.
+    [[nodiscard]] bool twist_flips(int label) const
+    {
+      detail::require(this->has_twist(), "charge_group: this group has no twist");
+      return (label % 2) != 0;
+    }
+
+    /// \brief The labels of the sectors of a space, in the space's own sector order.
+    /// \throws std::invalid_argument If a sector has a quantum number of degree other than one.
+    [[nodiscard]] std::vector<int> labels_of(uni20::BlockSpace const& space) const
+    {
+      std::vector<int> labels;
+      labels.reserve(space.size());
+      for (auto const& sector : space.sectors())
+      {
+        detail::require(uni20::symmetry::degree(sector.q) == 1, "charge_group: every sector must have degree one");
+        labels.push_back(this->label(sector.q));
+      }
+      return labels;
+    }
+
+  private:
+    charge_group() = default;
+
+    [[nodiscard]] int reduce(std::int64_t value) const
+    {
+      auto const n = static_cast<std::int64_t>(order_);
+      return static_cast<int>(((value % n) + n) % n);
+    }
+
+    uni20::symmetry::Symmetry symmetry_;
+    std::string name_;
+    group_kind kind_ = group_kind::u1;
+    std::uint64_t order_ = 0;
+};
+
+/// \brief The site tensor T : (l, d) <- (u, r).
+/// \details Pass the storage policy through to each contraction and trace. Their default output
+///          policy would select serial packed blocks even for a parallel input.
+template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
+using site_tensor = uni20::BlockTensor<R, uni20::Codomain<uni20::BlockSpace, uni20::BlockSpace>,
+                                       uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>, Storage>;
+
+/// \brief Charges of the sectors of a space, in the space's own sector order.
+/// \throws std::invalid_argument As charge_group::of and charge_group::labels_of.
+[[nodiscard]] inline std::vector<int> charges_of(uni20::BlockSpace const& space)
+{
+  return charge_group::of(space.symmetry()).labels_of(space);
+}
+
+namespace detail
+{
 
 /// \brief The working precision of an owning block tensor.
 template <class Tensor> [[nodiscard]] uni20::Precision precision_of(Tensor const& t)
@@ -152,7 +309,7 @@ template <class View> [[nodiscard]] auto owned(View const& view, uni20::Precisio
 }
 
 // ---------------------------------------------------------------------------------------------
-// the XY vertex
+// a site tensor and its scale
 // ---------------------------------------------------------------------------------------------
 
 /// \brief A site tensor and the logarithmic factor removed from each vertex.
@@ -161,48 +318,6 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>> stru
     site_tensor<R, Storage> tensor;
     R log_prefactor;
 };
-
-/// \brief The XY vertex with Fourier charges -M .. M and finite inverse temperature beta >= 0.
-/// \details Each face contributes sqrt(exp(-beta) I_n(beta)); conservation requires
-///          q_u + q_r = q_l + q_d. The physical vertex is exp(log_prefactor) times the tensor.
-template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-[[nodiscard]] scaled_vertex<R, Storage> xy_vertex(R const& beta, int M)
-{
-  detail::require(M >= 0, "xy_vertex: the Fourier window must be non-negative");
-  R const log_prefactor = R(2) * beta;
-  detail::require(beta >= R(0) && uni20::isfinite(log_prefactor),
-                  "xy_vertex: beta must be non-negative with a finite vertex log prefactor");
-  uni20::symmetry::Symmetry const symmetry{std::string(charge_name) + ":U(1)"};
-  std::vector<uni20::BlockSector> sectors;
-  for (int n = -M; n <= M; ++n)
-    sectors.push_back({uni20::symmetry::make_qnum(symmetry, {{charge_name, n}}), 1});
-  uni20::BlockSpace const vertical(symmetry, sectors, "y");
-  uni20::BlockSpace const horizontal(symmetry, sectors, "x");
-
-  using Tensor = site_tensor<R, Storage>;
-  using Complete = uni20::BlockTensor<R, typename Tensor::codomain_type, typename Tensor::domain_type,
-                                      uni20::PackedCompleteBlockStorage<>>;
-  auto const domain = uni20::Domain{vertical, horizontal};
-  auto const codomain = uni20::Codomain{horizontal, vertical};
-  auto const p = uni20::precision_of(beta);
-  auto keys = Complete(symmetry, codomain, domain, p).legal_block_keys();
-  Tensor t(symmetry, codomain, domain, std::move(keys), p);
-
-  auto const cv = charges_of(vertical), ch = charges_of(horizontal);
-  using uni20::math::sqrt;
-  std::vector<R> root(static_cast<std::size_t>(M) + 1);
-  uni20::math::bessel_i_scaled_sequence(M, beta, root);
-  for (R& weight : root)
-    weight = sqrt(weight);
-  auto root_of = [&](int charge) -> R const& { return root[static_cast<std::size_t>(charge < 0 ? -charge : charge)]; };
-  for (auto const& key : t.stored_keys())
-  {
-    R const element = root_of(cv[key.coordinate(2)]) * root_of(ch[key.coordinate(3)]) * root_of(ch[key.coordinate(0)]) *
-                      root_of(cv[key.coordinate(1)]);
-    t.block(key)[0, 0, 0, 0] = element;
-  }
-  return {std::move(t), log_prefactor};
-}
 
 // ---------------------------------------------------------------------------------------------
 // scalars of a site tensor
@@ -296,17 +411,20 @@ enum class gram_cut
 enum class cut_kind
 {
   global,          ///< The leading `total` Gram eigenvalues, whatever their charge (the dense rule).
-  conjugate_pairs, ///< The same, with the k-th states of +q and -q taken or dropped together.
+  conjugate_pairs, ///< The same, with the k-th states of q and its dual taken or dropped together.
 };
 
 /// \brief How many states to keep, and in which charge sectors.
 /// \details `sector_counts`, when not empty, is the whole rule: the leading D_q states of each
-///          listed sector and nothing else.  Otherwise `kind` chooses among the sectors with
-///          |q| <= `max_charge`, targeting `total` states. The global rule resolves ties with `clusters`.
+///          listed sector and nothing else, whatever `max_charge` says.  A key is a residue 0, ..., N-1
+///          for Z(N) (the integer charge for U(1)); it is looked up as written and is not reduced
+///          modulo N.  Otherwise `kind` chooses
+///          among the sectors whose charge distance, abs(q) for U(1) and min(k, N - k) for Z(N), is
+///          at most `max_charge`, targeting `total` states. The global rule resolves ties with `clusters`.
 ///
-///          `conjugate_pairs` is the rule of cytnx_rg's XY driver.  A unit is one charge-0
-///          eigenvalue (cost 1) or the k-th eigenvalues of +q and -q together (cost 2, ranked
-///          by the smaller of the two).  Units are ranked in descending order, ties by (q, k);
+///          `conjugate_pairs` is the rule of cytnx_rg's XY driver.  A unit is one eigenvalue of a
+///          self-dual charge (cost 1) or the k-th eigenvalues of q and its dual together (cost 2,
+///          ranked by the smaller of the two).  Units are ranked in descending order, ties by (q, k);
 ///          consecutive units within `tie` of each other in relative size form a cluster; whole
 ///          clusters are taken while they fit in `total`, and the first one that does not fit
 ///          ends the cut.  The kept bond may therefore hold fewer than `total` states.
@@ -314,8 +432,9 @@ struct cut_rule
 {
     cut_kind kind = cut_kind::global;
     idx total = 0;                         ///< Target bond dimension; 0 leaves it unbounded.
-    std::optional<int> max_charge = {};    ///< Drop every sector with |q| above this bound.
-    std::map<int, idx> sector_counts = {}; ///< Explicit D_q.
+    std::optional<int> max_charge = {};    ///< `kind` skips every sector whose charge distance, abs(q) for
+                                           ///< U(1) and min(k, N - k) for Z(N), is above this bound.
+    std::map<int, idx> sector_counts = {}; ///< Explicit D_q, taken whatever `max_charge` says.
     double tie = 1e-9;                     ///< Relative width of a cluster of equal units.
     gram_cut method = gram_cut::svd;
     linalg::ClusterMode clusters = linalg::ClusterMode::Keep;
@@ -344,7 +463,7 @@ template <uni20::Real R> struct cut_record
     std::map<int, idx> kept = {};                ///< D_q of the new bond.
     R trace = R(0);                              ///< Sum of all Gram eigenvalues.
     R discarded = R(0);                          ///< Dropped eigenvalue sum over the trace.
-    R conjugate_asymmetry = R(0);                ///< Largest relative mismatch of kept +q, -q partners.
+    R conjugate_asymmetry = R(0);                ///< Largest relative mismatch of kept q and dual partners.
 
     [[nodiscard]] idx bond() const
     {
@@ -360,7 +479,8 @@ namespace detail
 
 /// \brief D_q chosen by a rule from per-charge spectra in descending order.
 template <uni20::Real R>
-[[nodiscard]] std::map<int, idx> counts_for(std::map<int, std::vector<R>> const& spectrum, cut_rule const& rule)
+[[nodiscard]] std::map<int, idx> counts_for(charge_group const& g, std::map<int, std::vector<R>> const& spectrum,
+                                            cut_rule const& rule)
 {
   R largest = R(0);
   for (auto const& [q, values] : spectrum)
@@ -368,8 +488,7 @@ template <uni20::Real R>
   if (!(largest > R(0))) return {};
   auto const p = uni20::precision_of(largest);
   R const floor = largest * real<R>(rule.relative_cutoff, p);
-  auto usable = [&](int q) {
-    if (rule.max_charge && (q > *rule.max_charge || q < -*rule.max_charge)) return idx{0};
+  auto above_floor = [&](int q) {
     auto const found = spectrum.find(q);
     if (found == spectrum.end()) return idx{0};
     idx count = 0;
@@ -377,16 +496,20 @@ template <uni20::Real R>
       if (value > floor) ++count;
     return count;
   };
+  auto usable = [&](int q) {
+    if (rule.max_charge && g.distance(q) > *rule.max_charge) return idx{0};
+    return above_floor(q);
+  };
 
   std::map<int, idx> counts;
   if (!rule.sector_counts.empty())
   {
     for (auto const& [q, wanted] : rule.sector_counts)
-      if (auto const count = std::min(wanted, usable(q)); count > 0) counts[q] = count;
+      if (auto const count = std::min(wanted, above_floor(q)); count > 0) counts[q] = count;
     return counts;
   }
 
-  // One unit is a set of states taken together: one state, or the k-th states of +q and -q.
+  // One unit is a set of states taken together: one state, or the k-th states of q and its dual.
   struct unit
   {
       R key;
@@ -397,12 +520,12 @@ template <uni20::Real R>
   std::vector<unit> units;
   for (auto const& [q, values] : spectrum)
   {
-    if (rule.kind == cut_kind::conjugate_pairs && q < 0) continue;
-    bool const paired = rule.kind == cut_kind::conjugate_pairs && q > 0;
-    idx const limit = paired ? std::min(usable(q), usable(-q)) : usable(q);
+    if (rule.kind == cut_kind::conjugate_pairs && !g.representative(q)) continue;
+    bool const paired = rule.kind == cut_kind::conjugate_pairs && !g.self_dual(q);
+    idx const limit = paired ? std::min(usable(q), usable(g.dual(q))) : usable(q);
     for (idx k = 0; k < limit; ++k)
     {
-      R const key = paired ? std::min(values[k], spectrum.at(-q)[k]) : values[k];
+      R const key = paired ? std::min(values[k], spectrum.at(g.dual(q))[k]) : values[k];
       units.push_back({key, q, k, paired ? idx{2} : idx{1}});
     }
   }
@@ -441,17 +564,18 @@ template <uni20::Real R>
     for (std::size_t i = first; i < last; ++i)
     {
       ++counts[units[i].q];
-      if (units[i].cost == 2) ++counts[-units[i].q];
+      if (units[i].cost == 2) ++counts[g.dual(units[i].q)];
     }
     first = last;
   }
   return counts;
 }
 
-/// \brief From the spectrum and trace of a record: the D_q, the discarded weight, the +q / -q mismatch.
-template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule, R omitted = R(0))
+/// \brief From the spectrum and trace of a record: the D_q, the discarded weight, the q / dual mismatch.
+template <uni20::Real R>
+void tally(charge_group const& g, cut_record<R>& record, cut_rule const& rule, R omitted = R(0))
 {
-  record.kept = counts_for(record.spectrum, rule);
+  record.kept = counts_for(g, record.spectrum, rule);
   require(!record.kept.empty(), "cut: the rule keeps no state");
   R discarded_sum = omitted;
   for (auto const& [q, values] : record.spectrum)
@@ -465,8 +589,8 @@ template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule,
   record.discarded = std::max(R(0), discarded_sum) / record.trace;
   for (auto const& [q, count] : record.kept)
   {
-    auto const partner = record.spectrum.find(-q);
-    if (q <= 0 || partner == record.spectrum.end()) continue;
+    auto const partner = record.spectrum.find(g.dual(q));
+    if (!g.representative(q) || g.self_dual(q) || partner == record.spectrum.end()) continue;
     auto const& plus = record.spectrum.at(q);
     for (idx k = 0; k < std::min(count, static_cast<idx>(partner->second.size())); ++k)
     {
@@ -479,12 +603,12 @@ template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule,
 
 /// \brief Apply a cut rule to a charge-labelled spectrum sorted in descending order.
 template <uni20::Real R, class State>
-[[nodiscard]] auto choose(std::span<State const> spectrum, cut_rule const& rule, cut_record<R>& record, R State::*value,
-                          std::optional<R> full_trace = {})
+[[nodiscard]] auto choose(charge_group const& g, std::span<State const> spectrum, cut_rule const& rule,
+                          cut_record<R>& record, R State::*value, std::optional<R> full_trace = {})
 {
   for (auto const& state : spectrum)
   {
-    record.spectrum[charge_of(state.id.sector)].push_back(state.*value);
+    record.spectrum[g.label(state.id.sector)].push_back(state.*value);
     record.trace += state.*value;
   }
   R omitted = R(0);
@@ -493,12 +617,12 @@ template <uni20::Real R, class State>
     omitted = std::max(R(0), *full_trace - record.trace);
     record.trace = *full_trace;
   }
-  tally(record, rule, omitted);
+  tally(g, record, rule, omitted);
   std::vector<decltype(State::id)> ids;
   std::map<int, idx> seen;
   for (auto const& state : spectrum)
   {
-    int const q = charge_of(state.id.sector);
+    int const q = g.label(state.id.sector);
     auto const found = record.kept.find(q);
     if (found == record.kept.end() || seen[q]++ >= found->second) continue;
     ids.push_back(state.id);
@@ -573,6 +697,7 @@ inline std::optional<idx> leading_candidates(cut_rule const& rule)
 template <uni20::LapackScalar R, class Storage>
 [[nodiscard]] auto cut_isometry(site_tensor<R, Storage> const& theta, cut_rule const& rule, cut_record<R>& record)
 {
+  auto const g = charge_group::of(theta.symmetry());
   using hotrg_profile::phase;
   using hotrg_profile::timed;
   if (rule.method != gram_cut::svd)
@@ -591,7 +716,7 @@ template <uni20::LapackScalar R, class Storage>
             }))
           trace = gram_trace(theta);
         auto const states = decomposition.spectrum();
-        auto const ids = choose(states, rule, record, &BlockEighState<R>::eigenvalue, trace);
+        auto const ids = choose(g, states, rule, record, &BlockEighState<R>::eigenvalue, trace);
         return make_eigh_selection(states, ids);
       });
       return timed(phase::cut_materialization,
@@ -603,7 +728,7 @@ template <uni20::LapackScalar R, class Storage>
   auto const decomposition = timed(phase::cut_factorization, [&] { return block_svd(theta); });
   auto const states = decomposition.spectrum();
   auto const selection = timed(phase::cut_selection, [&] {
-    auto const ids = choose(states, rule, record, &BlockSvdState<R>::singular_value);
+    auto const ids = choose(g, states, rule, record, &BlockSvdState<R>::singular_value);
     return make_svd_selection(states, ids);
   });
   return timed(phase::cut_materialization,
@@ -672,7 +797,7 @@ template <uni20::Real R, class Storage> [[nodiscard]] R normalize(site_tensor<R,
 /// \brief Coarse-grain the tensor in place and report physical log Z per original site.
 /// \details Normalize by the Frobenius norm initially and after each half step. The observer
 ///          receives the record and the normalized coarse tensor after every round.
-/// \param log_prefactor Logarithmic factor removed from one original site, as returned by xy_vertex.
+/// \param log_prefactor Logarithmic factor removed from one original site, the log_prefactor of its scaled_vertex.
 template <uni20::Real R, class Storage, class Observer = std::nullptr_t>
   requires uni20::LapackScalar<R>
 [[nodiscard]] flow_record<R> flow(site_tensor<R, Storage>& t, R const& log_prefactor, cut_schedule const& schedule,
@@ -715,7 +840,8 @@ template <uni20::Real R, class Storage, class Observer = std::nullptr_t>
 // One coarse tensor with its two horizontal legs joined, M[u, d] = sum_x T[x,d ; u,x]: the
 // transfer matrix of a periodic strip one coarse tensor wide.  Charge conservation makes it
 // block diagonal in the charge of the vertical leg, so its spectrum comes out per charge.
-// With `twist` the bond carries (-1)^q where it closes: the pi-twisted boundary condition.
+// With `twist` the bond carries (-1)^q where it closes: the pi-twisted boundary condition, for a
+// group that has the twist (charge_group::has_twist).
 // Each sector is diagonalized whole, so every level comes with its multiplicity.  This is the
 // least accurate of the rings: a sector holds only the D_q states of the bond, a level is
 // exp(-2 pi X), so that levels near X = 1 and above need a large bond, and a circumference is
@@ -727,16 +853,19 @@ template <uni20::Real R> struct ring_result
 };
 
 /// \brief The tensor with (-1)^q on its left face.
-/// \details A ring closed through this face carries the U(1) rotation by pi on the closing
-///          bond: the pi-twisted boundary condition.
+/// \details A ring closed through this face carries the rotation by pi on the closing bond, the
+///          U(1) element pi or the Z(N) element N/2 of an even N: the pi-twisted boundary condition.
+/// \throws std::invalid_argument If the charge group has no twist.
 template <uni20::Real R, class Storage> [[nodiscard]] site_tensor<R, Storage> twisted(site_tensor<R, Storage> const& t)
 {
+  auto const g = charge_group::of(t.symmetry());
+  detail::require(g.has_twist(), "twisted: the charge group has no twist");
   auto out = owned(t, detail::precision_of(t));
-  auto const charges = charges_of(out.codomain().template space<0>());
+  auto const charges = g.labels_of(out.codomain().template space<0>());
   R const minus_one = detail::real<R>(-1, detail::precision_of(t));
   for (auto const& key : out.stored_keys())
   {
-    if (charges[key.coordinate(0)] % 2 == 0) continue;
+    if (!g.twist_flips(charges[key.coordinate(0)])) continue;
     auto block = out.block(key);
     uni20::transform_inplace(block, uni20::linalg::scale{minus_one});
   }
@@ -744,6 +873,9 @@ template <uni20::Real R, class Storage> [[nodiscard]] site_tensor<R, Storage> tw
 }
 
 /// \brief Trace the horizontal legs and transfer only the reduced strip for host LAPACK.
+/// \details With `twist` the closing bond carries (-1)^q.
+/// \throws std::invalid_argument If the two vertical or the two horizontal faces differ, or if
+///         `twist` is set and the charge group has no twist: Z(N) at odd N.
 template <uni20::Real R, class Storage>
 [[nodiscard]] ring_result<R> ring_levels(site_tensor<R, Storage> const& t, bool twist = false)
 {
@@ -753,6 +885,8 @@ template <uni20::Real R, class Storage>
   detail::require(vertical == t.codomain().template space<1>(), "ring_levels: the two vertical faces differ");
   detail::require(t.domain().template space<1>() == t.codomain().template space<0>(),
                   "ring_levels: the two horizontal faces differ");
+  auto const g = charge_group::of(t.symmetry());
+  detail::require(!twist || g.has_twist(), "ring_levels: the charge group has no twist");
   auto const strip = detail::observe_trace(twist ? detail::strip(twisted(t)) : detail::strip(t));
   auto const p = detail::precision_of(t);
   ring_result<R> result;
@@ -767,7 +901,7 @@ template <uni20::Real R, class Storage>
     std::vector<complex> values(static_cast<std::size_t>(n), complex(detail::real<R>(0, p)));
     uni20::Tensor<complex, 2> unused(1, 1, p);
     uni20::linalg::nonsymmetric_eigen(ring, std::span<complex>(values), unused, false, p);
-    auto& levels = result.eigenvalues[charge_of(vertical[sector].q)];
+    auto& levels = result.eigenvalues[g.label(vertical[sector].q)];
     for (complex const& value : values)
     {
       levels.push_back(value.real());
@@ -800,7 +934,7 @@ template <class State, class Site>
 [[nodiscard]] State make_state(Site const& t, typename State::domain_type domain, int charge)
 {
   auto const& symmetry = t.symmetry();
-  uni20::QNumSpace const sector(uni20::symmetry::make_qnum(symmetry, {{charge_name, charge}}), "ring charge");
+  uni20::QNumSpace const sector(charge_group::of(symmetry).qnum(charge), "ring charge");
   auto const codomain = uni20::Codomain{sector};
   auto allocate = [&](std::vector<typename State::key_type> keys) {
     if constexpr (std::same_as<typename State::storage_policy::leaf_storage_policy, uni20::HostStorage>)
@@ -866,6 +1000,7 @@ void ring_apply(ring_state3<R, Storage>& out, site_tensor<R, Storage> const& t, 
 /// \details s is 1, and with the twist (-1)^q of x1: the leg that moves across the closing bond
 ///          takes the bond's sign.  S commutes with the ring applied by ring_apply, and S^m is 1,
 ///          or (-1)^charge with the twist.  `out` and `v` must be different states.
+/// \throws std::invalid_argument If `twist` is set and the charge group has no twist.
 template <class State> void ring_translate(State& out, State const& v, bool twist)
 {
   if constexpr (State::domain_type::size() == 2)
@@ -873,12 +1008,14 @@ template <class State> void ring_translate(State& out, State const& v, bool twis
   else
     uni20::copy(out, uni20::permute<0, 3, 1, 2>(v));
   if (!twist) return;
+  auto const g = charge_group::of(out.symmetry());
+  detail::require(g.has_twist(), "ring_translate: the charge group has no twist");
   using R = typename State::value_type;
-  auto const charges = charges_of(out.domain().template space<0>());
+  auto const charges = g.labels_of(out.domain().template space<0>());
   R const minus_one = detail::real<R>(-1, detail::precision_of(out));
   for (auto const& key : out.stored_keys())
   {
-    if (charges[key.coordinate(0)] % 2 == 0) continue;
+    if (!g.twist_flips(charges[key.coordinate(0)])) continue;
     auto block = out.block(key);
     uni20::transform_inplace(block, uni20::linalg::scale{minus_one});
   }
@@ -950,8 +1087,12 @@ template <uni20::Real R> struct ring_spectrum
 /// \details The transfer matrix of a periodic strip `blocks` coarse tensors wide, applied to a
 ///          block-tensor state through block contractions and diagonalized by Uni20's restarted
 ///          real Arnoldi solver from a fixed starting vector.  With `twist` the ring closes with
-///          (-1)^q on its last bond.  `options.momentum` selects every level or the levels of
-///          zero ring momentum; a sector without such levels returns none.
+///          (-1)^q on its last bond, for a group that has the twist.  `options.momentum` selects
+///          every level or the levels of zero ring momentum; a sector without such levels returns none.
+/// \throws std::invalid_argument If `blocks` is not 2 or 3, opposite faces differ, or
+///         `options.max_applications` is not positive; if `twist` is set and the charge group has
+///         no twist (Z(N) at odd N); or if zero ring momentum is asked with the twist in a sector of
+///         odd charge.
 template <uni20::Real R, class Storage>
   requires uni20::LapackReal<R>
 [[nodiscard]] ring_spectrum<R> block_ring_levels(site_tensor<R, Storage> const& t, int blocks, int charge,
@@ -966,7 +1107,9 @@ template <uni20::Real R, class Storage>
                   "block_ring_levels: opposite faces differ");
   detail::require(options.max_applications > 0, "block_ring_levels: a positive number of applications is required");
   bool const project = options.momentum == ring_momentum::zero;
-  detail::require(!project || !twist || charge % 2 == 0,
+  auto const g = charge_group::of(t.symmetry());
+  detail::require(!twist || g.has_twist(), "block_ring_levels: the charge group has no twist");
+  detail::require(!project || !twist || !g.twist_flips(charge),
                   "block_ring_levels: with the twist a sector of odd charge has no zero-momentum levels");
   auto const p = detail::precision_of(t);
   auto const closing = twist ? twisted(t) : owned(t, p);

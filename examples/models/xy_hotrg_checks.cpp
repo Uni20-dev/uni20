@@ -1,6 +1,7 @@
 #include "xy_hotrg_dense.hpp"
 #include "xy_hotrg_output.hpp"
 #include "xy_hotrg_spectroscopy.hpp"
+#include "xy_model.hpp"
 
 namespace uni20::examples::xy_hotrg
 {
@@ -18,7 +19,7 @@ int run_checks(outputs& out)
   };
   int const M = 2;
   double const beta = 1.0 / 0.893;
-  auto const [t, log_prefactor] = hotrg::xy_vertex(beta, M);
+  auto const [t, log_prefactor] = xy_model::block_vertex(beta, M);
   auto const d = reference::to_dense_reference(t);
   idx const nh = d.n[1];
 
@@ -35,7 +36,7 @@ int run_checks(outputs& out)
 
   {
     // The unmodified XY vertex is symmetric under reversal of all four axes.
-    auto marked = hotrg::xy_vertex(beta, 1);
+    auto marked = xy_model::block_vertex(beta, 1);
     marked.tensor.block(BlockKey<4>{{0, 1, 0, 1}})[0, 0, 0, 0] = 7.0;
     auto const dense = dense_vertex(marked);
     check(dense.tensor[0, 1, 0, 1] == 7.0, "dense vertex preserves the mirrored leg order", dense.tensor[0, 1, 0, 1]);
@@ -62,11 +63,11 @@ int run_checks(outputs& out)
         full.cut.discarded);
   {
     double const z = reference::square_torus_reference(d);
-    auto [unit, unit_scale] = hotrg::xy_vertex(beta, M);
+    auto [unit, unit_scale] = xy_model::block_vertex(beta, M);
     hotrg::cut_schedule exact;
     exact.rule = everything;
     auto const record = hotrg::flow(unit, unit_scale, exact, 1);
-    auto const dense = dense_hotrg::flow(dense_vertex(hotrg::xy_vertex(beta, M)), nh * nh, 1);
+    auto const dense = dense_hotrg::flow(dense_vertex(xy_model::block_vertex(beta, M)), nh * nh, 1);
     check(std::abs(dense.lnz[0] - record.lnz[0]) < 1e-13, "dense and block ln Z / N on the 2 x 2 torus",
           std::abs(dense.lnz[0] - record.lnz[0]));
     check(std::abs(record.lnz[0] - (log_prefactor + std::log(z) / 4.0)) < 1e-13,
@@ -94,7 +95,7 @@ int run_checks(outputs& out)
     auto const first = hotrg::step_y(t, pairs);
     auto const second_pairs = hotrg::step_x(first.tensor, pairs);
     auto const second_global = hotrg::step_x(first.tensor, global);
-    auto parallel = hotrg::xy_vertex<double, ParallelPackedSparseBlockStorage<>>(beta, M);
+    auto parallel = xy_model::block_vertex<double, ParallelPackedSparseBlockStorage<>>(beta, M);
     auto const first_parallel = hotrg::step_y(parallel.tensor, pairs);
     auto const second_parallel = hotrg::step_x(first_parallel.tensor, pairs);
     double const error = std::abs(hotrg::torus_trace(second_pairs.tensor) - hotrg::torus_trace(second_parallel.tensor));
@@ -120,7 +121,7 @@ int run_checks(outputs& out)
     // A flow under the pairs rule is reproduced by feeding back its own D_q as explicit counts.
     hotrg::cut_schedule pairs;
     pairs.rule = {.kind = hotrg::cut_kind::conjugate_pairs, .total = 9};
-    auto [a, a_scale] = hotrg::xy_vertex(beta, M);
+    auto [a, a_scale] = xy_model::block_vertex(beta, M);
     auto const first = hotrg::flow(a, a_scale, pairs, 3);
     hotrg::cut_schedule replay;
     replay.rule = {.kind = hotrg::cut_kind::global, .total = 1};
@@ -129,7 +130,7 @@ int run_checks(outputs& out)
       replay.moves.push_back(first.cut_y[r].kept);
       replay.moves.push_back(first.cut_x[r].kept);
     }
-    auto [b, b_scale] = hotrg::xy_vertex(beta, M);
+    auto [b, b_scale] = xy_model::block_vertex(beta, M);
     auto const second = hotrg::flow(b, b_scale, replay, 3);
     double worst = 0.0;
     for (idx r = 0; r < first.lnz.size(); ++r)
@@ -151,7 +152,7 @@ int run_checks(outputs& out)
   {
     hotrg::cut_schedule pairs;
     pairs.rule = {.kind = hotrg::cut_kind::conjugate_pairs, .total = 9};
-    auto [coarse, coarse_scale] = hotrg::xy_vertex(beta, M);
+    auto [coarse, coarse_scale] = xy_model::block_vertex(beta, M);
     (void)hotrg::flow(coarse, coarse_scale, pairs, 2);
     double const signed_trace = reference::twisted_trace_reference(coarse);
     auto const twisted = hotrg::ring_levels(coarse, true);

@@ -517,7 +517,8 @@ and untruncated flows, and where the products of a step run.
 ## U(1) HOTRG of the 2D XY model
 
 `xy_hotrg_example.cpp` coarse-grains the square-lattice XY model with HOTRG on
-U(1) block tensors. The algorithm lives in the example-local header
+U(1) block tensors. The model module `xy_model.hpp` gives the site tensor
+(`xy_model::block_vertex`). The algorithm lives in the example-local header
 `u1_hotrg.hpp`: the dense engine of `dense_hotrg.hpp` with the site tensor
 replaced by the charge-conserving morphism `T : (l, d) ← (u, r)`, a
 `BlockTensor` in `PackedSparseBlockStorage<>` by default. Its inputs are on the top and
@@ -536,7 +537,7 @@ CUDA device is available the command exits with status 77. CPU execution
 is the default. The independent `--check` and extended precision run on
 CPU only.
 
-The XY engine's `site_tensor<R, Storage>` and ring states use packed sparse
+The engine's `site_tensor<R, Storage>` and ring states use packed sparse
 blocks. The Fourier vertex starts on the host. In a CUDA build,
 `uni20::to_device(vertex.tensor, resources)` gives
 the Gram and isometry update a CUDA site. Their intermediate tensors and
@@ -714,7 +715,7 @@ The factorization phase in `--profile` is `cut_svd`, `cut_eigh` or
 | `--clusters=drop` | Drop the whole cluster to stay within `D`. An empty bond is an error. |
 | `--clusters=split` | Take the original prefix even at a tie. |
 | `--max-charge=Q` | Either rule, restricted to `\|q\| <= Q`. |
-| `--counts=FILE` | Explicit `D_q`: one line per move, `q:count q:count ...`, moves in the order y, x, y, x. Moves beyond the file fall back to `--rule`. |
+| `--counts=FILE` | Explicit `D_q`: one line per move, `q:count q:count ...`, moves in the order y, x, y, x. Moves beyond the file fall back to `--rule`. A listed move is taken as written, whatever `--rule` and `--max-charge` say. |
 
 Every cut reports its `D_q` and its discarded weight, the dropped Gram
 eigenvalue sum over the trace. `--write-counts=FILE` writes the `D_q` of a flow
@@ -824,3 +825,102 @@ The dense arrays these checks compare against are in
 `u1_hotrg_reference.hpp`. They leave the symmetry-aware path and are used for
 comparison only. `uni20_models_tests` runs the same comparisons in every
 element type the flow takes.
+
+## Clock and Potts HOTRG on Z(q) block tensors
+
+`clock_potts_hotrg_example.cpp` coarse-grains the square-lattice `q`-state clock
+and Potts models with HOTRG on Z(q) block tensors. The engine is `u1_hotrg.hpp`,
+the engine of both this example and the XY example, generic over one U(1) or
+Z(N) factor. The modules `clock_model.hpp` and `potts_model.hpp` give the vertex
+of each model, built on `zn_vertex.hpp`; `clock_potts_hotrg.hpp` selects between
+them. The site tensor is the morphism `T : (l, d) ← (u, r)` with
+`q_u + q_r = q_l + q_d (mod q)`, one 1 x 1 block per conserving key, and the
+element `sqrt(λ_u λ_r λ_l λ_d)` of the bond Fourier weights `λ` of
+`dense_hotrg.hpp`. The charges are the residues `0 .. q-1` of the factor
+`Q:Z(q)`. A vertex carries the factor `exp(2K)`, which the flow restores in
+`ln Z / N`, so low temperatures stay finite. Build the executable with
+`UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`. It installs a
+`TbbScheduler` with oneTBB's default concurrency, as the XY example does, and
+has no `--block-threads` option.
+
+```bash
+./build/examples/clock_potts_hotrg_example                 # Potts q = 3, T = 1, bond 16, 4 rounds
+./build/examples/clock_potts_hotrg_example --model=clock --q=5 --temperature=1.0 --bond=32
+./build/examples/clock_potts_hotrg_example --model=clock --q=2 --temperature=2.5 --bond=8
+./build/examples/clock_potts_hotrg_example --model=clock --q=5 --rule=global --max-distance=1 --bond=9
+./build/examples/clock_potts_hotrg_example --check
+./build/examples/clock_potts_hotrg_example --write-counts=counts.txt --record=flow.json
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--model=clock\|potts` | The Hamiltonian: `-J cos(2 pi (a - b) / q)` or `-J delta(a, b)`. |
+| `--q=Q` | Number of states, at least 2. |
+| `--temperature=T` | `T > 0` in coupling units `J = 1`; `K = 1 / T`. Any model and `q`. |
+| `--bond=D` | Target bond dimension (a global cut keeps a tied cluster by default). |
+| `--rounds=N` | Number of y/x blocking rounds. |
+| `--rule`, `--clusters`, `--max-distance`, `--counts`, `--write-counts` | The cut, below. |
+| `--levels=L`, `--rings=M,...` | Levels per charge to print, and the ring sizes (1, 2 or 3 tensors). |
+| `--krylov-dimension=B` | Arnoldi basis size of the rings of two and three tensors. The default `0` takes the solver's `max(20, 6 L + 8)` for `L` levels, enough for closely spaced levels; a nonzero `B` is used as given, at least `L + 2`. |
+| `--precision=fp32\|fp64\|fp128` | Scalar precision; `fp128` only in a build with MPLAPACK. |
+| `--check` | The reference checks. |
+| `--record=FILE` | Additional named-JSON file with the complete scientific record. |
+
+The `flow` table gives, round by round, the kept bond (the larger of the two
+cuts), the discarded weight of both cuts, `ln Z / N`, and the `exact` value at
+`q = 2`: the Onsager `ln Z / N` of the infinite lattice, which a torus of
+width `2^log2_width` approaches slowly. The clock weight `exp(K cos(pi (a - b)))`
+at `q = 2` is the Ising weight at coupling `K`, so `exact` is `onsager(K)`. The
+Potts weight `exp(K delta)` is `exp(K / 2) exp((K / 2) s s')`, so `exact` is
+`K + onsager(K / 2)`. The summary holds `unit_lnz`, `K` and `log_prefactor`. The
+`cuts` table gives the `D_q` of each move, and `levels` the leading levels of each
+ring size in each charge with `X = (m / 2 pi) ln |λ_0 / λ|`, against the largest
+charge-0 level of that ring. For the rings of two and three tensors, `residual`
+is the largest Arnoldi Ritz residual of the sector over its largest level, and
+`converged` says whether every level of the sector met the solver's tolerance,
+`epsilon^(3/4)`; the one-tensor ring is diagonalized whole, with no residual. A
+basis of 8 is enough for the two leading levels of a sector but can stop on
+closely spaced third and fourth levels, which then show `converged = false`. The
+`gram_spectrum` table is in the record only.
+The `log2_width` column gives the number of completed rounds, and a ring of `m`
+tensors has circumference `m × 2^log2_width`.
+
+### The cut rule
+
+| Option | States kept |
+| --- | --- |
+| `--rule=pairs` (default) | The leading `D` Gram eigenvalues, with the k-th states of `k` and `q - k` taken or dropped together, so that `D_k = D_{q-k}`. The self-dual charges `0` and, for even `q`, `q / 2` count singly. Values equal to within `1e-9` form a cluster, and a cluster is taken whole or not at all, so the bond may hold fewer than `D` states. |
+| `--rule=global` | Target the leading `D` Gram eigenvalues whatever their charge. |
+| `--clusters=keep` (global default) | Include every member of the [boundary cluster](../../docs/tensor/operations.md#svd-truncation-and-degenerate-clusters), even beyond `D`. |
+| `--clusters=drop` | Drop the whole cluster to stay within `D`. An empty bond is an error. |
+| `--clusters=split` | Take the original prefix even at a tie. |
+| `--max-distance=R` | Either rule, restricted to charges with `min(k, q - k) <= R`. |
+| `--counts=FILE` | Explicit `D_k`: one line per move, `k:count k:count ...`, moves in the order y, x, y, x. A listed move is taken as written, whatever `--rule`, `--bond`, `--clusters` and `--max-distance` say. Moves beyond the file fall back to `--rule`, `--bond`, `--clusters` and `--max-distance`. |
+
+`--clusters` applies to the global rule only and is refused with the pairs rule.
+At very low temperature the charges are degenerate and the leading cluster holds
+every charge, so the pair rule with `q = 3` needs a bond of at least 3. The
+global rule at an exact tie depends on `--clusters`: for Potts `q = 3` at
+`T = 0.0001` with `--bond=1`, `keep` holds one state of each charge, so the bond
+is 3; `split` holds one state, here of charge 0, in every cut; and `drop` leaves
+the first cut without a state, so the run fails.
+
+The counts text lists the charges in residue order, `0:3 1:3 2:2`, whatever
+order the engine stores the sectors in. `--write-counts=FILE` writes the `D_k` of
+a flow in the format `--counts` reads. A label outside `0 .. q-1` is refused,
+with the label and the line number, instead of being reduced modulo `q`. The
+counts file must be new, even when `--overwrite` is used for result files.
+
+### Reading the spectrum
+
+`ring_levels` reads the periodic transfer matrix of one coarse tensor and
+`block_ring_levels` the ring of two or three, per charge, as in the XY example.
+The rings of two and three tensors are read at zero ring momentum, without a
+twist. The engine also reads the pi-twisted rings, which put the sign `(-1)^k`
+on the closing bond. This is the Z(q) element `q / 2` and exists for even `q`
+only; a twist on an odd `q` is refused. The sign is real, so the twisted rings
+stay real. This executable has no twist option yet.
+
+`--check` runs the reference checks in fp64, one row per item in the `checks`
+table, and exits non-zero if any row fails. They are listed in the
+[abelian HOTRG guide](../../docs/tensor_network/abelian_hotrg.md).

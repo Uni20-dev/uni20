@@ -1,6 +1,7 @@
 #include "xy_hotrg_dense.hpp"
 #include "xy_hotrg_output.hpp"
 #include "xy_hotrg_spectroscopy.hpp"
+#include "xy_model.hpp"
 #include <uni20/core/scalar_io.hpp>
 
 #if UNI20_EXAMPLE_XY_CUDA
@@ -108,7 +109,7 @@ hotrg::cut_schedule make_schedule(options const& o)
 
 template <class R> int run_dense(options const& o, outputs& out)
 {
-  auto unit = dense_vertex(hotrg::xy_vertex(R(1) / positive<R>(o.temperature, "--temperature"), o.window));
+  auto unit = dense_vertex(xy_model::block_vertex(R(1) / positive<R>(o.temperature, "--temperature"), o.window));
   auto flow = make_data_table("Dense XY HOTRG flow", p::data_table_options{.retain = p::retention::none},
                               data_column<int>("log2_width"), data_column<idx>("bond_y"), data_column<idx>("bond_x"),
                               data_column<R>("discard_y").scientific(3), data_column<R>("discard_x").scientific(3),
@@ -387,8 +388,9 @@ int calculate(options const& o, outputs& out)
   auto run = [&]<class R>(auto vertex) { return o.locate ? locate<R>(o, out, vertex) : run_flow<R>(o, out, vertex); };
   auto cpu = [&]<class R> {
     if (o.dense) return run_dense<R>(o, out);
-    if (o.block_threads) return run.template operator()<R>(hotrg::xy_vertex<R, ParallelPackedSparseBlockStorage<>>);
-    return run.template operator()<R>(hotrg::xy_vertex<R>);
+    if (o.block_threads)
+      return run.template operator()<R>(xy_model::block_vertex<R, ParallelPackedSparseBlockStorage<>>);
+    return run.template operator()<R>(xy_model::block_vertex<R>);
   };
   auto dispatch = [&] {
 #if UNI20_EXAMPLE_XY_CUDA
@@ -399,7 +401,7 @@ int calculate(options const& o, outputs& out)
                                                .streams_per_device = 4});
       uni20::cuda::ScopedDevice const selected(device);
       auto vertex = [&](auto beta, int window) {
-        auto host = hotrg::xy_vertex(beta, window);
+        auto host = xy_model::block_vertex(beta, window);
         return std::pair{uni20::to_device(host.tensor, runtime.device_resources(device)), host.log_prefactor};
       };
       if (o.precision == "fp32") return run.template operator()<float>(vertex);
