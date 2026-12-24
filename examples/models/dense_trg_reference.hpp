@@ -2,12 +2,12 @@
 //
 // Everything here is the DEFINITION of something dense_trg.hpp computes with matrix products,
 // written as a sum over tensor entries or over spin configurations: the two pieces of a cut
-// multiplied back, the plaquette of four pieces term by term, the partition function of four
-// site tensors on a 2 x 2 torus and of the two coarse tensors that replace them, that of one site
-// tensor on a small torus of any width and height, and ln Z of a small torus summed over every
-// spin configuration.  `ising_trg_example --check` and tests/models/test_dense_trg.cpp compare
-// the engine against them.  For small tensors only:
-// nothing here is a matrix product, and nothing computed here is put back into the flow.
+// multiplied back, the plaquette of four pieces term by term, the partition function of four site
+// tensors on a 2 x 2 torus and of the two coarse tensors that replace them, that of one site tensor
+// on a small torus of any width and height, and ln Z of a small torus summed over every spin
+// configuration.  `ising_trg_example --check` and tests/models/test_dense_trg.cpp compare the
+// engine against them.  For small tensors only: nothing here is a matrix product, and nothing
+// computed here is put back into the flow.
 #pragma once
 
 #include "dense_trg.hpp"
@@ -100,6 +100,8 @@ template <uni20::Real R>
 //        u       w
 /// \brief The partition function of the chessboard of `a` and `b` on the 2 x 2 torus, summed over
 ///        its eight bonds.
+/// \pre `a.extent(2) == b.extent(1)`, `a.extent(3) == b.extent(0)`, `b.extent(3) == a.extent(0)`,
+///      `b.extent(2) == a.extent(1)`.
 template <uni20::Real R> [[nodiscard]] R torus_2x2(tensor4<R> const& a, tensor4<R> const& b)
 {
   R sum = uni20::scalar_at_precision<R>(0, uni20::precision_of(a));
@@ -135,8 +137,9 @@ template <uni20::Real R> [[nodiscard]] R torus_of_two(tensor4<R> const& coarse)
 /// \brief The partition function of one site tensor on the torus `width` sites wide and `height` sites tall.
 /// \details Site (x, y) is site[v(x, y), h(x, y), h((x + 1) mod width, y), v(x, (y + 1) mod height)], summed
 ///          over the 2 * width * height bond indices, with the compensated (Neumaier) sum of
-///          enumerated_lnz_per_site because the terms have both signs.  `width` and `height` are
-///          positive, and opposite legs of the tensor are equal in dimension.
+///          enumerated_lnz_per_site because the terms have both signs.
+/// \pre `width` and `height` are positive.
+/// \pre Opposite legs of `site` are equal in dimension.
 template <uni20::Real R> [[nodiscard]] R torus(tensor4<R> const& site, int width, int height)
 {
   auto const p = uni20::precision_of(site);

@@ -441,11 +441,13 @@ template <class Tensor4>
 }
 
 /// \brief One TRG step of a uniform lattice: `step(t, t, D, method, relative_cutoff)`.
-/// \throws std::invalid_argument as the step of two tensors does.
+/// \throws std::invalid_argument if the opposite faces of `t` differ in dimension (`t` needs equal
+///         opposite faces), and as the step of two tensors does.
 template <class Tensor4>
 [[nodiscard]] inline auto step(Tensor4 const& t, std::size_t D, split_method method = split_method::svd,
                                double relative_cutoff = 0.0)
 {
+  detail::require(t.extent(0) == t.extent(3) && t.extent(1) == t.extent(2), "step: opposite faces differ in dimension");
   return step(t, t, D, method, relative_cutoff);
 }
 

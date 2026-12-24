@@ -7,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <utility>
 #include <vector>
@@ -50,6 +51,26 @@ void expect_within(std::string const& key, R const& actual, R const& expected, i
   expect_error_at_most(actual, expected, R(allowed * unit));
 }
 
+// `call` must throw std::invalid_argument with `fragment` in its message: the type alone does not say
+// which check refused the input.
+template <class F> void expect_rejected(F&& call, std::string_view fragment)
+{
+  try
+  {
+    std::forward<F>(call)();
+    ADD_FAILURE() << "accepted; expected a rejection with \"" << fragment << '"';
+  }
+  catch (std::invalid_argument const& e)
+  {
+    EXPECT_NE(std::string_view(e.what()).find(fragment), std::string_view::npos)
+        << "expected \"" << fragment << "\" in \"" << e.what() << '"';
+  }
+  catch (...)
+  {
+    ADD_FAILURE() << "another exception type; expected std::invalid_argument with \"" << fragment << '"';
+  }
+}
+
 // A tensor with unequal leg dimensions and no symmetry: what tells the bonds of a plaquette apart.
 template <class C> auto generic_tensor(std::uint64_t seed = 20240917)
 {
@@ -57,7 +78,7 @@ template <class C> auto generic_tensor(std::uint64_t seed = 20240917)
 }
 
 // Two tensors that fit as the A and B sites of a chessboard, the four bonds of four dimensions:
-// a = A.r - B.l has 4 states, b = A.d - B.u has 5, c = B.d - A.u has 2, e = B.r - A.l has 3.
+// A.r - B.l has 4 states, A.d - B.u has 5, B.d - A.u has 2, B.r - A.l has 3.
 template <class C> auto chessboard_pair()
 {
   using R = typename C::real_type;
@@ -218,12 +239,14 @@ TYPED_TEST(DenseTrg, GlueRejectsPiecesThatDoNotMeet)
   // (5, 4, 3, 2) one at rank 8.
   auto const s1 = ones(2, 3, 6), s2 = ones(6, 4, 5), s3 = ones(5, 3, 8), s4 = ones(8, 4, 2);
   EXPECT_NO_THROW((void)trg::glue(s1, s2, s3, s4));
-  EXPECT_THROW((void)trg::glue(s1, s2, s3, ones(8, 5, 2)), std::invalid_argument); // a: S2.r - S4.l
-  EXPECT_THROW((void)trg::glue(s1, s2, ones(4, 3, 8), s4), std::invalid_argument); // b: S2.d - S3.u
-  EXPECT_THROW((void)trg::glue(s1, s2, s3, ones(8, 4, 3)), std::invalid_argument); // c: S4.d - S1.u
-  EXPECT_THROW((void)trg::glue(s1, s2, ones(5, 2, 8), s4), std::invalid_argument); // e: S3.r - S1.l
-  EXPECT_THROW((void)trg::glue(s1, ones(7, 4, 5), s3, s4), std::invalid_argument); // the main cut's own bond
-  EXPECT_THROW((void)trg::glue(s1, s2, s3, ones(7, 4, 2)), std::invalid_argument); // the anti cut's own bond
+  expect_rejected([&] { (void)trg::glue(s1, s2, s3, ones(8, 5, 2)); }, "glue: S2.r and S4.l differ in dimension");
+  expect_rejected([&] { (void)trg::glue(s1, s2, ones(4, 3, 8), s4); }, "glue: S2.d and S3.u differ in dimension");
+  expect_rejected([&] { (void)trg::glue(s1, s2, s3, ones(8, 4, 3)); }, "glue: S4.d and S1.u differ in dimension");
+  expect_rejected([&] { (void)trg::glue(s1, s2, ones(5, 2, 8), s4); }, "glue: S3.r and S1.l differ in dimension");
+  expect_rejected([&] { (void)trg::glue(s1, ones(7, 4, 5), s3, s4); },
+                  "glue: the two pieces of the main cut differ in rank");
+  expect_rejected([&] { (void)trg::glue(s1, s2, s3, ones(7, 4, 2)); },
+                  "glue: the two pieces of the anti cut differ in rank");
 }
 
 TYPED_TEST(DenseTrg, UntruncatedStepKeepsTheTwoByTwoTorus)
@@ -639,7 +662,7 @@ TYPED_TEST(DenseTrg, InvalidInputIsRejected)
   trg::tensor4<R> uneven(2, 3, 3, 3, p);
   for (auto& value : uneven.storage())
     value = C::real(1);
-  EXPECT_THROW((void)trg::step(uneven, 4), std::invalid_argument);
+  expect_rejected([&] { (void)trg::step(uneven, 4); }, "step: opposite faces differ in dimension");
 
   // Two tensors: a misfit on any of the four bonds is found before any cut, and the message names the legs.
   auto const ones4 = [&](idx e0, idx e1, idx e2, idx e3) {
@@ -649,19 +672,10 @@ TYPED_TEST(DenseTrg, InvalidInputIsRejected)
     return ones;
   };
   auto const a1 = ones4(2, 3, 4, 5);
-  EXPECT_THROW((void)trg::step(a1, ones4(5, 5, 3, 2), 4), std::invalid_argument); // A.r - B.l
-  EXPECT_THROW((void)trg::step(a1, ones4(4, 4, 3, 2), 4), std::invalid_argument); // A.d - B.u
-  EXPECT_THROW((void)trg::step(a1, ones4(5, 4, 3, 3), 4), std::invalid_argument); // B.d - A.u
-  EXPECT_THROW((void)trg::step(a1, ones4(5, 4, 2, 2), 4), std::invalid_argument); // B.r - A.l
-  try
-  {
-    (void)trg::step(a1, ones4(5, 5, 3, 2), 4);
-    FAIL();
-  }
-  catch (std::invalid_argument const& e)
-  {
-    EXPECT_NE(std::string(e.what()).find("step: A.r and B.l"), std::string::npos) << e.what();
-  }
+  expect_rejected([&] { (void)trg::step(a1, ones4(5, 5, 3, 2), 4); }, "step: A.r and B.l differ in dimension");
+  expect_rejected([&] { (void)trg::step(a1, ones4(4, 4, 3, 2), 4); }, "step: A.d and B.u differ in dimension");
+  expect_rejected([&] { (void)trg::step(a1, ones4(5, 4, 3, 3), 4); }, "step: B.d and A.u differ in dimension");
+  expect_rejected([&] { (void)trg::step(a1, ones4(5, 4, 2, 2), 4); }, "step: B.r and A.l differ in dimension");
   // A pair that fits, with no bond dimension and with a zero tensor.
   auto const [fits_a, fits_b] = chessboard_pair<C>();
   EXPECT_THROW((void)trg::step(fits_a, fits_b, 0), std::invalid_argument);
@@ -690,7 +704,7 @@ TEST(DenseTrgPrecision, StepRejectsTensorsOfTwoPrecisions)
   using High = PrecisionCase<PrecisionKind::mp256, false>;
   auto const a = reference::generic_tensor<Low::real_type>(2, 3, 4, 5, 20240917, Low::precision());
   auto const b = reference::generic_tensor<High::real_type>(5, 4, 3, 2, 20240918, High::precision());
-  EXPECT_THROW((void)trg::step(a, b, 4), std::invalid_argument);
+  expect_rejected([&] { (void)trg::step(a, b, 4); }, "step: the two tensors differ in precision");
 }
 #endif
 

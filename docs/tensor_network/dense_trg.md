@@ -55,14 +55,14 @@ trailing and the summed group adjacent on both operands, which is the form that
 dispatches to GEMM. Each regrouping in between is a `permute<>` view copied
 into a column-major tensor.
 
-`step(a, b, D)` takes the tensor of the A sites and that of the B sites. It
-requires the four bonds `A.r - B.l`, `A.d - B.u`, `B.d - A.u` and `B.r - A.l`
-to fit and the two tensors to have one precision, cuts `a` along the main
-diagonal and `b` along the anti diagonal, glues the plaquette and divides the
-coarse tensor by its largest modulus. A coarse tensor is not positive, because
-the signs of the singular vectors are the solver's, so the HOTRG example's
-largest positive entry does not serve here. `step(t, D)` is `step(t, t, D)`,
-the uniform lattice.
+`step(A, B, D)` takes the tensor `A` of the A sites and the tensor `B` of the B
+sites. It requires the four bonds `A.r - B.l`, `A.d - B.u`, `B.d - A.u` and
+`B.r - A.l` to fit and the two tensors to have one precision, cuts `A` along
+the main diagonal and `B` along the anti diagonal, glues the plaquette and
+divides the coarse tensor by its largest modulus. A coarse tensor is not
+positive, because the signs of the singular vectors are the solver's, so the
+HOTRG example's largest positive entry does not serve here. `step(t, D)` is
+`step(t, t, D)`, the uniform lattice.
 
 | Field of `step_result` | Meaning |
 | --- | --- |
@@ -111,8 +111,9 @@ other in all four directions.
 
 Two steps turn the frame by a quarter turn. `rotate_back` relabels the legs of
 the tensor `T2` after two steps so that it is upright,
-`T[u, l, r, d] = T2[r, u, d, l]`, and moves no number: it is a permuted copy in
-the same place. `flow` does not call it and keeps the turned frame.
+`T[u, l, r, d] = T2[r, u, d, l]`. It is a copy with the legs relabelled, and no
+number changes; the result is in the same place as `T2`. `flow` does not call
+it and keeps the turned frame.
 
 `flow(unit, D, steps)` takes the `scaled_tensor<R>` of the HOTRG example,
 `exp(log_scale) * tensor`, and normalizes it by its largest modulus before the
@@ -233,23 +234,24 @@ a truncated cut keeps the leading values and reports its discarded weight and
 gap, that the three matrix products are the plaquette term by term and reach
 GEMM, and that an untruncated step keeps the partition function of the 2 x 2
 torus. A step of two different tensors, with four different bond dimensions,
-keeps the chessboard 2 x 2 torus `A B / B A`. Two
-steps and `rotate_back` give a tensor that closes into the tori 2 wide and 4
-tall and 4 wide and 2 tall of the original tensor, which differ for a tensor
-without a reflection symmetry. A tensor with a reflection
-symmetry, such as the Ising vertex, cannot tell the four bonds of the plaquette
-apart, which is why these tests do not use it. Untruncated flows are compared with partition functions summed over
-spin configurations: the Ising model on tori of 1, 2, 4 and 16 sites, and the
-3-state clock, 3-state Potts and 4-state clock models up to 4 sites. The
-enumeration compensates its sum: a plain running sum of the 65536 weights of
-the 16-site torus is off by more than 100 epsilon, far more than the flow. The
-transfer-matrix levels of untruncated flows are compared with the exactly
-solved strips of 2 and 4 sites at `T = Tc` and `T = 1.2 Tc`, with the bound
-`epsilon * exp(2*pi*X)` that accounts for eigenvalue conditioning. Further
-tests cover the divide-and-conquer driver against the default one, a 128-step
-flow that keeps a log scale of 128 epsilon, normalization before a plaquette
-that would overflow, the low-temperature limit, a cut inside the null space,
-and rejected input.
+keeps the chessboard 2 x 2 torus `A B / B A`. Two steps and `rotate_back` give
+a tensor that closes into the two tori, 2 wide by 4 tall and 4 wide by 2 tall,
+of the original tensor. These differ unless the tensor is symmetric under the
+exchange of its vertical and horizontal legs; a left-right mirror symmetry does
+not make them equal. A tensor with a reflection symmetry, such as the Ising
+vertex, cannot tell the four bonds of the plaquette apart, which is why these
+tests do not use it. Untruncated flows are compared with partition functions
+summed over spin configurations: the Ising model on tori of 1, 2, 4 and 16
+sites, and the 3-state clock, 3-state Potts and 4-state clock models up to 4
+sites. The enumeration compensates its sum: a plain running sum of the 65536
+weights of the 16-site torus is off by more than 100 epsilon, far more than the
+flow. The transfer-matrix levels of untruncated flows are compared with the
+exactly solved strips of 2 and 4 sites at `T = Tc` and `T = 1.2 Tc`, with the
+bound `epsilon * exp(2*pi*X)` that accounts for eigenvalue conditioning.
+Further tests cover the divide-and-conquer driver against the default one, a
+128-step flow that keeps a log scale of 128 epsilon, normalization before a
+plaquette that would overflow, the low-temperature limit, a cut inside the null
+space, and rejected input.
 
 Every comparison records its error in the test report, in units of the scale
 of its bound, so the margin of each tolerance can be read off a run. The

@@ -13,9 +13,10 @@
 //   F  the same reading along a truncated flow, at every even step
 //   G  inputs at the edge
 //   H  with --execution=cuda: the step on CUDA tensors against the host, both cuts, the
-//      plaquette entry by entry, one step, and flows.  Coarse tensors are not compared entry by
-//      entry after a decomposition: two SVD codes may return a singular vector with either
-//      sign, which changes the tensor but nothing read from it.
+//      plaquette entry by entry, one step, one step of two different tensors on the chessboard
+//      2 x 2 torus, rotate_back, and flows.  Coarse tensors are not compared entry by entry after
+//      a decomposition: two SVD codes may return a singular vector with either sign, which
+//      changes the tensor but nothing read from it.
 //
 // The definitions are dense_trg_reference.hpp.  tests/models/test_dense_trg.cpp runs A, B, E
 // and G, and the dispatch of the plaquette's contractions, at every configured precision.
@@ -27,6 +28,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace uni20::examples::ising_trg
 {
@@ -51,6 +53,13 @@ double null_space() { return trg::null_space_cutoff<double>(native_precision<dou
 tensor4 generic(std::uint64_t seed)
 {
   return reference::generic_tensor<double>(2, 3, 3, 2, seed, native_precision<double>());
+}
+
+// Two tensors that fit as the A and B sites of a chessboard, the four bonds of four dimensions.
+std::pair<tensor4, tensor4> chessboard_pair()
+{
+  return {reference::generic_tensor<double>(2, 3, 4, 5, 20240917, native_precision<double>()),
+          reference::generic_tensor<double>(5, 4, 3, 2, 20240918, native_precision<double>())};
 }
 
 strips::strip const* exact_strip(int sites, double over_tc)
@@ -237,8 +246,7 @@ int run_checks(options const& o, outputs& out)
           "A: step = cuts and plaquette over the largest modulus", normalized);
 
     // Two different tensors as the A and B sites, the four bonds of four dimensions.
-    tensor4 const a = reference::generic_tensor<double>(2, 3, 4, 5, 20240917, native_precision<double>()),
-                  b = reference::generic_tensor<double>(5, 4, 3, 2, 20240918, native_precision<double>());
+    auto const [a, b] = chessboard_pair();
     auto const two = trg::step(a, b, no_truncation);
     double const chessboard = reference::torus_2x2(a, b),
                  coarsened = reference::torus_of_two(two.T) * two.norm * two.norm;
@@ -446,8 +454,7 @@ int run_checks(options const& o, outputs& out)
             std::abs(after - before) / std::abs(before));
     }
     {
-      tensor4 const a = reference::generic_tensor<double>(2, 3, 4, 5, 20240917, native_precision<double>()),
-                    b = reference::generic_tensor<double>(5, 4, 3, 2, 20240918, native_precision<double>());
+      auto const [a, b] = chessboard_pair();
       auto const whole = trg::step(device_place{}.upload(a), device_place{}.upload(b), no_truncation);
       double const before = reference::torus_2x2(a, b),
                    after = reference::torus_of_two(to_host(whole.T)) * whole.norm * whole.norm;
