@@ -183,15 +183,54 @@ template <class R> int run_flow(options const& o, outputs& out)
   write_counts(out.counts, moves);
   return 0;
 }
+
+template <class R> int run_dense(options const& o, outputs& out)
+{
+  auto const which = o.model == "potts" ? model::potts : model::clock;
+  auto const precision = uni20::native_precision<R>();
+  R const K = coupling<R>(o.temperature, precision);
+  R const h = field<R>(o.field, precision);
+  auto const exact = h == 0 ? exact_lnz<R>(o, K) : std::nullopt;
+  auto flow = make_data_table("Clock and Potts dense HOTRG flow", p::data_table_options{.retain = p::retention::none},
+                              data_column<int>("log2_width"), data_column<idx>("bond"),
+                              data_column<R>("discarded_y").scientific(3), data_column<R>("discarded_x").scientific(3),
+                              data_column<R>("lnz_per_site"), data_column<std::optional<R>>("exact"),
+                              data_column<R>("magnetization"), data_column<R>("energy"));
+  out.session.attach(flow, "flow");
+  auto const summary = dense_run(which, o.q, K, h, o.bond, o.rounds, cluster_mode(o), [&](dense_round<R> const& round) {
+    flow.append(round.log2_width, round.bond, round.discarded_y, round.discarded_x, round.lnz, exact,
+                round.magnetization, round.energy);
+  });
+  flow.finish(p::table_metadata{{"unit_lnz", format_scalar(summary.unit_lnz)},
+                                {"K", format_scalar(K)},
+                                {"h", format_scalar(h)},
+                                {"log_prefactor", format_scalar(summary.log_scale)}});
+  return 0;
+}
+
+// Call run.operator()<R>() with the scalar R of a --precision value.
+template <class Run> auto at_precision(std::string const& precision, Run&& run)
+{
+#if UNI20_HAS_MPLAPACK_FLOAT128
+  if (precision == "fp128") return run.template operator()<float128>();
+#endif
+  if (precision == "fp32") return run.template operator()<float>();
+  if (precision == "fp64") return run.template operator()<double>();
+  throw std::invalid_argument("unsupported precision " + precision + " in this build");
+}
 } // namespace
+
+void require_field(options const& o)
+{
+  bool const zero =
+      at_precision(o.precision, [&]<class R>() { return field<R>(o.field, uni20::native_precision<R>()) == 0; });
+  if (!zero && o.engine != "dense")
+    throw std::invalid_argument("a nonzero --field breaks Z(q) and needs --engine=dense");
+}
 
 int calculate(options const& o, outputs& out)
 {
-#if UNI20_HAS_MPLAPACK_FLOAT128
-  if (o.precision == "fp128") return run_flow<float128>(o, out);
-#endif
-  if (o.precision == "fp32") return run_flow<float>(o, out);
-  if (o.precision == "fp64") return run_flow<double>(o, out);
-  throw std::invalid_argument("unsupported precision " + o.precision + " in this build");
+  return at_precision(o.precision,
+                      [&]<class R>() { return o.engine == "dense" ? run_dense<R>(o, out) : run_flow<R>(o, out); });
 }
 } // namespace uni20::examples::clock_potts_hotrg
