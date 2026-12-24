@@ -177,6 +177,17 @@ KernelAttempt run_gesdd(char job, std::size_t rank, Matrix const& matrix, Values
   return KernelAttempt::success;
 }
 
+/// \brief Allocate the unrequested factor of a one-sided `gesdd` job, only for a shape `run_gesdd` accepts.
+/// \return The zero-filled `rows x cols` storage, or an empty optional, with nothing allocated, when the
+///         workspace bounds refuse the shape.
+template <uni20::LapackScalar Scalar>
+std::optional<std::vector<Scalar>> try_gesdd_scratch(bool full, std::size_t rank, std::size_t largest, std::size_t rows,
+                                                     std::size_t cols)
+{
+  if (!try_gesdd_workspace<Scalar>(full, rank, largest)) return std::nullopt;
+  return std::vector<Scalar>(rows * cols);
+}
+
 template <class SingularValueMdspan, class MatrixMdspan>
 KernelAttempt try_singular_values_kernel(char jobu, char jobvt, SingularValueMdspan&& singular_values,
                                          MatrixMdspan&& matrix_work)
@@ -268,12 +279,17 @@ consteval auto svd_acceptance(svd_left_op const&, std::type_identity<SingularVal
   }
 }
 
-/// \brief Compute singular values and left singular vectors through LAPACK `gesvd`.
+/// \brief Compute singular values and left singular vectors through LAPACK `gesvd` or, for
+///        `SvdDriver::DivideAndConquer`, `gesdd`.
 template <uni20::MutableRankedStridedMdspanLike<1> SingularValueMdspan,
           uni20::MutableRankedStridedMdspanLike<2> LeftMdspan, uni20::MutableRankedStridedMdspanLike<2> MatrixMdspan>
 KernelAttempt try_svd(svd_left_op const& op, SingularValueMdspan& singular_values, LeftMdspan& left_singular_vectors,
                       MatrixMdspan& matrix_work)
 {
+  if (op.driver != SvdDriver::Default && op.driver != SvdDriver::DivideAndConquer)
+  {
+    return KernelAttempt::unsupported_instance;
+  }
   CHECK(!op.overwrite_input);
   using matrix_scalar = std::remove_cv_t<typename std::remove_cvref_t<MatrixMdspan>::element_type>;
   std::size_t const rows = static_cast<std::size_t>(matrix_work.extent(0));
@@ -306,6 +322,18 @@ KernelAttempt try_svd(svd_left_op const& op, SingularValueMdspan& singular_value
   CHECK_EQUAL(values->size, k);
   CHECK_EQUAL(left->rows, matrix->rows);
   CHECK_EQUAL(left->cols, left_columns);
+  if (op.driver == SvdDriver::DivideAndConquer)
+  {
+    // gesdd always computes both factors; the right factor goes to scratch and is dropped.
+    // 'A' only when the left factor is wider than the rank, by sizes as in the svd_op kernel's `reduced` rule.
+    bool const full = left->cols != k;
+    blas_int const scratch_rows = full ? matrix->cols : k;
+    auto scratch = try_gesdd_scratch<matrix_scalar>(full, rank, std::max(rows, cols),
+                                                    static_cast<std::size_t>(scratch_rows), cols);
+    if (!scratch) return KernelAttempt::unsupported_shape;
+    return run_gesdd(full ? 'A' : 'S', rank, *matrix, *values, left->data, left->leading_dimension, scratch->data(),
+                     scratch_rows);
+  }
   return run_gesvd(svd_job(op.left), 'N', rank, *matrix, *values, left->data, left->leading_dimension,
                    static_cast<matrix_scalar*>(matrix->data), 1);
 }
@@ -315,6 +343,7 @@ template <uni20::MutableRankedStridedMdspanLike<1> SingularValueMdspan,
           uni20::MutableRankedStridedMdspanLike<2> MatrixMdspan>
 KernelAttempt try_svd(svd_left_op const& op, SingularValueMdspan& singular_values, MatrixMdspan& matrix_work)
 {
+  if (op.driver != SvdDriver::Default) return KernelAttempt::unsupported_instance;
   CHECK(op.overwrite_input);
   CHECK(op.left == SvdVectorExtent::Reduced);
   return try_singular_values_kernel('O', 'N', singular_values, matrix_work);
@@ -354,13 +383,18 @@ consteval auto svd_acceptance(svd_right_op const&, std::type_identity<SingularVa
   }
 }
 
-/// \brief Compute singular values and right singular vectors through LAPACK `gesvd`.
+/// \brief Compute singular values and right singular vectors through LAPACK `gesvd` or, for
+///        `SvdDriver::DivideAndConquer`, `gesdd`.
 template <uni20::MutableRankedStridedMdspanLike<1> SingularValueMdspan,
           uni20::MutableRankedStridedMdspanLike<2> RightAdjointMdspan,
           uni20::MutableRankedStridedMdspanLike<2> MatrixMdspan>
 KernelAttempt try_svd(svd_right_op const& op, SingularValueMdspan& singular_values,
                       RightAdjointMdspan& right_singular_vectors_adjoint, MatrixMdspan& matrix_work)
 {
+  if (op.driver != SvdDriver::Default && op.driver != SvdDriver::DivideAndConquer)
+  {
+    return KernelAttempt::unsupported_instance;
+  }
   CHECK(!op.overwrite_input);
   using matrix_scalar = std::remove_cv_t<typename std::remove_cvref_t<MatrixMdspan>::element_type>;
   std::size_t const rows = static_cast<std::size_t>(matrix_work.extent(0));
@@ -393,6 +427,18 @@ KernelAttempt try_svd(svd_right_op const& op, SingularValueMdspan& singular_valu
   CHECK_EQUAL(values->size, k);
   CHECK_EQUAL(right->rows, right_rows_blas);
   CHECK_EQUAL(right->cols, matrix->cols);
+  if (op.driver == SvdDriver::DivideAndConquer)
+  {
+    // gesdd always computes both factors; the left factor goes to scratch and is dropped.
+    // 'A' only when the right factor is taller than the rank, by sizes as in the svd_op kernel's `reduced` rule.
+    bool const full = right->rows != k;
+    blas_int const scratch_cols = full ? matrix->rows : k;
+    auto scratch = try_gesdd_scratch<matrix_scalar>(full, rank, std::max(rows, cols), rows,
+                                                    static_cast<std::size_t>(scratch_cols));
+    if (!scratch) return KernelAttempt::unsupported_shape;
+    return run_gesdd(full ? 'A' : 'S', rank, *matrix, *values, scratch->data(), matrix->rows, right->data,
+                     right->leading_dimension);
+  }
   return run_gesvd('N', svd_job(op.right), rank, *matrix, *values, static_cast<matrix_scalar*>(matrix->data), 1,
                    right->data, right->leading_dimension);
 }
@@ -402,6 +448,7 @@ template <uni20::MutableRankedStridedMdspanLike<1> SingularValueMdspan,
           uni20::MutableRankedStridedMdspanLike<2> MatrixMdspan>
 KernelAttempt try_svd(svd_right_op const& op, SingularValueMdspan& singular_values, MatrixMdspan& matrix_work)
 {
+  if (op.driver != SvdDriver::Default) return KernelAttempt::unsupported_instance;
   CHECK(op.overwrite_input);
   CHECK(op.right == SvdVectorExtent::Reduced);
   return try_singular_values_kernel('N', 'O', singular_values, matrix_work);

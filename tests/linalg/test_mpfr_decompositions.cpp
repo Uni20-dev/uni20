@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <gtest/gtest.h>
+#include <string>
 #include <uni20/config.hpp>
 #include <uni20/linalg/async/lq.hpp>
 #include <uni20/linalg/async/qr.hpp>
@@ -85,7 +86,7 @@ class ErrorModeGuard {
     bool previous_;
 };
 
-template <class Call> void expect_refused_driver(Call&& call)
+template <class Call> void expect_refused_driver(Call&& call, std::string const& operation = "svd")
 {
   try
   {
@@ -95,16 +96,17 @@ template <class Call> void expect_refused_driver(Call&& call)
   catch (SvdDriverDispatchError const& e)
   {
     EXPECT_EQ(e.driver(), SvdDriver::DivideAndConquer);
-    EXPECT_EQ(e.operation(), "svd");
+    EXPECT_EQ(e.operation(), operation);
     EXPECT_EQ(e.failure(), KernelDispatchFailure::all_candidates_declined);
     EXPECT_TRUE(std::ranges::any_of(e.backend_attempts(), [](auto const& attempt) {
       return attempt.runtime_result == KernelAttempt::unsupported_instance;
     }));
-    EXPECT_EQ(std::string_view(e.what()), "kernel dispatch failed for operation 'svd' with SVD driver "
-                                          "'DivideAndConquer': all runtime candidates declined");
+    EXPECT_EQ(std::string_view(e.what()), "kernel dispatch failed for operation '" + operation +
+                                              "' with SVD driver 'DivideAndConquer': all runtime candidates declined");
     auto const report = diagnostic_report(e);
     ASSERT_EQ(report.statuses().size(), 1u);
-    EXPECT_EQ(report.statuses()[0].second, "Kernel dispatch failed for 'svd' with SVD driver 'DivideAndConquer'");
+    EXPECT_EQ(report.statuses()[0].second,
+              "Kernel dispatch failed for '" + operation + "' with SVD driver 'DivideAndConquer'");
   }
 }
 
@@ -531,6 +533,39 @@ TYPED_TEST(MpfrDecomposition, RefusedDriverIsNamed)
   });
   expect_refused_driver([&] { (void)truncated_svd(m, p, {}, {.driver = dc}); });
   expect_refused_driver([&] { (void)svd(m, std::array{0}, std::array{1}, {.driver = dc}); });
+  auto const reduced = SvdVectorExtent::Reduced;
+  expect_refused_driver([&] { (void)svd_left(m, reduced, dc); }, "svd_left");
+  expect_refused_driver([&] { (void)svd_right(m, reduced, dc); }, "svd_right");
+  expect_refused_driver([&] { (void)svd_left(m, p, reduced, dc); }, "svd_left");
+  expect_refused_driver([&] { (void)svd_right(m, p, reduced, dc); }, "svd_right");
+  expect_refused_driver(
+      [&] {
+        auto copy = m;
+        (void)svd_left(std::move(copy), reduced, dc);
+      },
+      "svd_left");
+  expect_refused_driver(
+      [&] {
+        auto copy = m;
+        (void)svd_right(std::move(copy), reduced, dc);
+      },
+      "svd_right");
+}
+
+TYPED_TEST(MpfrDecomposition, RefusedDriverIsNamedForEmptyInput)
+{
+  ErrorModeGuard const throwing;
+  auto const p = Precision::bits(192);
+  DenseMatrix<TypeParam> const m(0, 2, p);
+  auto const dc = SvdDriver::DivideAndConquer;
+  expect_refused_driver([&] { (void)svd(m, p, {.driver = dc}); });
+  for (auto extent : {SvdVectorExtent::Reduced, SvdVectorExtent::Full})
+  {
+    expect_refused_driver([&] { (void)svd_left(m, p, extent, dc); }, "svd_left");
+    expect_refused_driver([&] { (void)svd_right(m, p, extent, dc); }, "svd_right");
+    expect_refused_driver([&] { (void)svd_left(DenseMatrix<TypeParam>(0, 2, p), p, extent, dc); }, "svd_left");
+    expect_refused_driver([&] { (void)svd_right(DenseMatrix<TypeParam>(0, 2, p), p, extent, dc); }, "svd_right");
+  }
 }
 
 TYPED_TEST(MpfrDecomposition, AsyncRefusedDriverIsNamed)
@@ -542,14 +577,21 @@ TYPED_TEST(MpfrDecomposition, AsyncRefusedDriverIsNamed)
   auto const m = sample<TypeParam>(p);
   using Matrix = std::remove_cvref_t<decltype(m)>;
   auto const dc = SvdDriver::DivideAndConquer;
-  auto expect_refused_output = [&](auto const& output) {
-    expect_refused_driver([&] { (void)output.get_wait(scheduler); });
+  auto expect_refused_output = [&](auto const& output, std::string const& operation = "svd") {
+    expect_refused_driver([&] { (void)output.get_wait(scheduler); }, operation);
   };
   async::Async<Matrix> input(m);
   expect_refused_output(svd(input, p, {.driver = dc}).singular_values);
   expect_refused_output(svd(async::Async<Matrix>(m), p, {.driver = dc}).left_singular_vectors);
   expect_refused_output(truncated_svd(input, p, {}, {.driver = dc}).singular_values);
   expect_refused_output(truncated_svd(async::Async<Matrix>(m), p, {}, {.driver = dc}).truncation);
+  auto const reduced = SvdVectorExtent::Reduced;
+  expect_refused_output(svd_left(input, reduced, dc).singular_values, "svd_left");
+  expect_refused_output(svd_left(async::Async<Matrix>(m), reduced, dc).left_singular_vectors, "svd_left");
+  expect_refused_output(svd_right(input, reduced, dc).right_singular_vectors_adjoint, "svd_right");
+  expect_refused_output(svd_right(async::Async<Matrix>(m), reduced, dc).singular_values, "svd_right");
+  expect_refused_output(svd_left(LapackBackend{}, input, p, reduced, dc).left_singular_vectors, "svd_left");
+  expect_refused_output(svd_right(LapackBackend{}, input, p, reduced, dc).singular_values, "svd_right");
 }
 
 TEST(MpfrDecompositions, ClusterWidthUsesSpectrumPrecision)

@@ -53,12 +53,14 @@ Operation values and diagnostic names are defined centrally in
   is exchanged, and complex eigenvectors are conjugated in place after LAPACK.
   The returned mapping preserves a padded `LDA` and the storage container's
   unused tail. Mappings without a unit-stride axis still materialize.
-- On the host, exact SVD dispatches through `gesvd`. `singular_values`, `svd_left`,
-  `svd_right`, and `svd` request only the provider outputs they return. A
-  preserving call materializes column-major work storage. A consuming call
-  uses compatible input storage as destructive work and may adopt it as one
-  reduced factor through `JOBU='O'` or `JOBVT='O'`; full factors allocate
-  separately.
+- On the host, exact SVD dispatches through `gesvd` by default. `singular_values`,
+  `svd_left`, `svd_right`, and `svd` then request only the provider outputs they
+  return. Where the provider supports `SvdDriver::DivideAndConquer`, `svd`,
+  `svd_left`, and `svd_right` use `gesdd` with it; a one-sided call then computes
+  both factors and returns the requested one. A preserving call materializes
+  column-major work storage. A consuming call uses compatible input storage as
+  destructive work and, with the default driver, may adopt it as one reduced
+  factor through `JOBU='O'` or `JOBVT='O'`; full factors allocate separately.
 - On the host, reduced QR and LQ use `geqrf` with `orgqr`/`ungqr`
   and `gelqf` with `orglq`/`unglq`. Preserving `qr` and `lq` calls materialize column-major work;
   `qr_factorization` and `lq_factorization` expose the destructive workspace

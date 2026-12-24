@@ -7,7 +7,10 @@ column-major provider-compatible storage, and separate factor outputs.
 Unsupported shapes, layouts, or overwrite modes are declined before execution.
 
 The one-sided `svd_left_op` and `svd_right_op` adapters also keep the requested
-factor and singular values on the input device. For exact SVD, a column-major
+factor and singular values on the input device. They run `SvdDriver::Default`
+only and return `unsupported_instance` for another driver; the value-producing
+`svd_left` and `svd_right` calls reject it first with `std::invalid_argument`.
+For exact SVD, a column-major
 view missing its final column padding is staged in compact device storage.
 
 The same file implements values-only `singular_values_op` for real and complex

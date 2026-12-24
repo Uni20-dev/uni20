@@ -30,7 +30,9 @@ This directory contains LAPACK operation-tag backend adapters.
 - `qr.hpp`: reduced real or complex QR factorization through `geqrf` and `orgqr`/`ungqr`.
 - `svd.hpp`: exact real and complex singular value decompositions through
   `gesvd`, including values-only, one-sided, complete, and reduced-factor
-  input-overwrite jobs.
+  input-overwrite jobs. With `SvdDriver::DivideAndConquer`, one-sided and
+  complete jobs use `gesdd` instead; a one-sided job then computes both factors
+  and keeps the requested one, and there is no input-overwrite job.
 - `schur.hpp`: real and complex Schur decomposition, real Hessenberg Schur
   reduction, and Schur block/entry reordering through `gees`, `hseqr`, and
   `trexc`.

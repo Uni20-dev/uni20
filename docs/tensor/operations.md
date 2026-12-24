@@ -579,8 +579,8 @@ workspaces, and Schur reordering indices.
 | `eigh(std::move(matrix))` | Consuming value operation. | May transfer a compatible owning allocation to eigenvectors. | Implemented for `Async<OwningTensor>&&`; consumes the stored value on success. |
 | `singular_value_decomposition` | Destructive exact SVD workspace operation. | Matrix workspace is overwritten; `U`, `s`, and `Vh` outputs may resize. | No direct wrapper; use async `singular_values` or `svd`. |
 | `singular_values(matrix)` | Exact singular values only. | Preserving form materializes work storage; consuming form may destroy a compatible owning input in place. CUDA-buffer inputs of real or complex `float`/`double` keep work on their device and return a `CudaTensor` there when cuSOLVER is built. | Preserving and consuming forms return one independent Async output. |
-| `svd_left(matrix)` | Exact left singular vectors and singular values. | Reduced by default; full left extent is optional. A consuming reduced call may adopt the input allocation through `JOBU='O'`. | Preserving and consuming forms return two independent Async outputs. |
-| `svd_right(matrix)` | Exact singular values and `Vh`. | Reduced by default; full right extent is optional. A consuming reduced call may adopt the input allocation through `JOBVT='O'`. | Preserving and consuming forms return two independent Async outputs. |
+| `svd_left(matrix)` | Exact left singular vectors and singular values. | Reduced by default; full left extent is optional. A consuming reduced call with the default driver may adopt the input allocation through `JOBU='O'`. | Preserving and consuming forms return two independent Async outputs. |
+| `svd_right(matrix)` | Exact singular values and `Vh`. | Reduced by default; full right extent is optional. A consuming reduced call with the default driver may adopt the input allocation through `JOBVT='O'`. | Preserving and consuming forms return two independent Async outputs. |
 | `svd(matrix)` | Exact `U`, `s`, and `Vh`. | Preserving form materializes work storage. Consuming form may adopt one reduced factor, preserving a padded leading dimension; left/right full extents remain independent. | Preserving and consuming forms return three independent Async outputs. |
 | `truncated_svd(matrix, policy)` | Truncated reduced `U`, `s`, and `Vh` plus `SvdTruncationInfo`. | Applies minimum/maximum rank, absolute singular-value, normalized squared singular-value, and discarded-weight criteria. Rank zero is valid. Consuming exact-SVD workspace reuse is permitted, but returned factors are right-sized owners. | CUDA factors await host rank selection when cutoffs or a cluster can change their size. |
 | `nonsymmetric_eigen` | LAPACK-style nonsymmetric eigensystem. | Destructive matrix workspace and caller-provided outputs. | No value API yet; no application-level async wrapper. |
@@ -600,6 +600,21 @@ auto cut = linalg::truncated_svd(matrix, policy, options);
 auto grouped = linalg::truncated_svd(t, std::array{0, 2}, std::array{1, 3}, policy, options);
 ```
 
+`svd_left` and `svd_right` take the driver as an argument after the vector extent.
+The synchronous and `Async` forms accept the same arguments,
+
+```cpp
+auto [u, s] = linalg::svd_left(matrix, linalg::SvdVectorExtent::Reduced, linalg::SvdDriver::DivideAndConquer);
+```
+
+The driver defaults to `SvdDriver::Default` and precedes the optional working
+precision, so a precision passed positionally after the extent must follow the
+driver. In the forms that take the precision immediately after the matrix, the
+driver is the last argument. With `DivideAndConquer`, `gesdd` computes both
+factors internally and the call returns the requested one. A consuming one-sided
+call adopts the input allocation only with the `Default` driver. Every row of
+this table except cuTensorNet applies to the one-sided calls too:
+
 | Input | Default exact driver | `DivideAndConquer` |
 | --- | --- | --- |
 | Host real and complex fp32 and fp64 | LAPACK `gesvd` | LAPACK `gesdd` |
@@ -615,10 +630,13 @@ requested driver and whose text and report name it. The error does not say why
 the backends declined; its backend attempts carry each backend's own result,
 which need not concern the driver (a kernel that declines a call because of its
 driver returns `unsupported_instance`). Like every dispatch error it aborts
-unless errors are set to throw. The value-producing CUDA calls (`svd`,
-`truncated_svd`, the block SVD) refuse `DivideAndConquer` earlier, with
-`std::invalid_argument`; the destructive `singular_value_decomposition` on CUDA
-tensors goes to dispatch.
+unless errors are set to throw. The packed adapters refuse a one-sided call in
+this way for an empty input too. The value-producing CUDA calls (`svd`,
+`svd_left`, `svd_right`, `truncated_svd`, the block SVD) refuse
+`DivideAndConquer` earlier, with `std::invalid_argument`; the destructive
+`singular_value_decomposition` on CUDA tensors goes to dispatch. Like `svd`,
+`svd_left` and `svd_right` refuse it before the working precision is checked and
+also for an empty input.
 
 The matrix forms also accept a leading backend selector. Preserving and
 consuming `Async` matrix calls take the same options and schedule the

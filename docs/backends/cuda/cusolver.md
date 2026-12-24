@@ -2,7 +2,7 @@
 
 With cuSOLVER, `svd(matrix, options)` computes a blocking exact SVD for tall,
 square, and wide CUDA matrices with real or complex fp32/fp64 elements.
-The exact and truncated calls use `SvdDriver::Default` on CUDA.
+The exact, one-sided and truncated calls use `SvdDriver::Default` on CUDA.
 A divide-and-conquer request raises `std::invalid_argument`, including
 for empty inputs. See [driver selection](../../tensor/operations.md#svd-driver-selection).
 `singular_values(matrix)` returns the real singular values on the input device.
@@ -266,6 +266,9 @@ on the device. Each uses a single vector-producing job in `gesvd`. The
 unrequested side uses job `N` and requires no factor allocation. For a wide
 input, the requested left basis comes from the right factor of the transpose
 and the requested right adjoint comes from its left factor.
+Like `svd`, both reject `SvdDriver::DivideAndConquer` with
+`std::invalid_argument`, before the working precision is checked and also for
+empty inputs.
 
 The synchronous result always includes host truncation statistics. Computing
 them transfers the full vector of `min(rows, cols)` singular values, including
