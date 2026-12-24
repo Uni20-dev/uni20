@@ -654,10 +654,12 @@ TEST(BlockTensorTest, RejectsDuplicateIllegalAndMismatchedKeys)
     BlockSpace charged_columns(sym, {{make_qnum(sym, {{"N", 1}}), 3}});
     return Tensor(sym, Codomain{rows}, Domain{charged_columns}, {Key{{0, 0}}});
   };
+  auto make_out_of_range = [&] { return Tensor(sym, Codomain{rows}, Domain{columns}, {Key{{1, 0}}}); };
   auto make_mismatched = [&] { return Tensor(sym, Codomain{rows}, Domain{other_columns}, {}); };
 
   EXPECT_THROW(static_cast<void>(make_duplicate()), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(make_illegal()), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(make_out_of_range()), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(make_mismatched()), std::invalid_argument);
 }
 
@@ -844,5 +846,9 @@ TEST(BlockTensorTest, RejectsExtentsWhichCannotFormADenseBlock)
     BlockSpace const three_column(sym, {{q0, 3}});
     auto make_overflowing_block = [&] { return Tensor(sym, Codomain{huge_row}, Domain{three_column}, {Key{{0, 0}}}); };
     EXPECT_THROW(static_cast<void>(make_overflowing_block()), std::length_error);
+
+    using Complete = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+    EXPECT_THROW(static_cast<void>(Complete(sym, Codomain{oversized_row}, Domain{scalar_column})), std::length_error);
+    EXPECT_THROW(static_cast<void>(Complete(sym, Codomain{huge_row}, Domain{three_column})), std::length_error);
   }
 }

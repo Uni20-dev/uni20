@@ -7,6 +7,7 @@
 #pragma once
 
 #include <uni20/async/debug_scheduler.hpp>
+#include <uni20/common/trace.hpp>
 #include <uni20/linalg/async.hpp>
 #include <uni20/linalg/backends/packed_gemm/layout_repair.hpp>
 #include <uni20/linalg/elementwise_functions.hpp>
@@ -37,7 +38,7 @@ namespace detail
 
 template <class LeftTensor, class RightTensor>
 concept PairwiseContractionSources =
-    BosonicAbelianBlockTensor<LeftTensor> && BosonicAbelianBlockTensor<RightTensor> &&
+    PlanarBlockTensor<LeftTensor, RightTensor> &&
     requires(block_tensor_value_t<LeftTensor> lhs, block_tensor_value_t<RightTensor> rhs) { lhs* rhs; } &&
     Scalar<std::remove_cvref_t<decltype(std::declval<block_tensor_value_t<LeftTensor>>() *
                                         std::declval<block_tensor_value_t<RightTensor>>())>>;
@@ -174,6 +175,17 @@ struct PairwiseContractionOutputTraits
     using block_type = typename storage_type::mutable_block_type;
 };
 
+template <class OutputBlock, class Left, class Right, std::size_t Count>
+concept SupportedBlockContraction =
+    (!DiagonalBlockTensorView<Left> && !DiagonalBlockTensorView<Right>) ||
+    requires(OutputBlock& out, pairwise_const_block_t<Left> const& left, pairwise_const_block_t<Right> const& right,
+             pairwise_contraction_value_t<Left, Right> scale) {
+      linalg::contract(out, scale, left, right,
+                       std::array<std::pair<std::size_t, std::size_t>,
+                                  PairwiseContractionTraits<Left, Right, Count>::contracted_dense_count>{},
+                       scale);
+    };
+
 template <class OutputStorage, class LeftTensor, class RightTensor, std::size_t ContractedCount = 1>
 concept LocalContractionOutput =
     PairwiseContractionSources<LeftTensor, RightTensor> && BlockTensorStorage<OutputStorage> &&
@@ -187,8 +199,11 @@ concept LocalContractionOutput =
         typename PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor, ContractedCount>::value_type,
         PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor, ContractedCount>::key_count,
         PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor, ContractedCount>::dense_order> &&
-    MutableTensorView<
-        typename PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor, ContractedCount>::block_type>;
+    MutableTensorView<typename PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor,
+                                                               ContractedCount>::block_type> &&
+    SupportedBlockContraction<
+        typename PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor, ContractedCount>::block_type,
+        LeftTensor, RightTensor, ContractedCount>;
 
 template <class Traits, class LeftKey, class RightKey>
 auto pairwise_contracted_coordinates_match(LeftKey const& left_key, RightKey const& right_key) -> bool
@@ -272,10 +287,11 @@ auto make_pairwise_contraction_result(Prototype const& prototype, symmetry::Symm
     if constexpr (requires {
                     Result(uninitialized, symmetry, codomain, domain, result_keys, prototype.allocation_context());
                   })
-      return Result(uninitialized, symmetry, std::move(codomain), std::move(domain), std::move(result_keys),
-                    prototype.allocation_context());
+      return block_tensor_access::allocate_from_canonical_keys<Result>(symmetry, std::move(codomain), std::move(domain),
+                                                                       result_keys, prototype.allocation_context());
     else
-      return Result(uninitialized, symmetry, std::move(codomain), std::move(domain), std::move(result_keys));
+      return block_tensor_access::allocate_from_canonical_keys<Result>(symmetry, std::move(codomain), std::move(domain),
+                                                                       result_keys);
   }
 }
 
@@ -303,10 +319,7 @@ template <class Function> void execute_block_batch(SchedulerBatchBlockExecution,
 template <class Key> auto stored_key_ordinal(std::span<Key const> keys, Key const& key) -> std::size_t
 {
   auto const found = std::ranges::lower_bound(keys, key);
-  if (found == keys.end() || *found != key)
-  {
-    throw std::logic_error("pairwise BlockTensor work item has no stored block binding");
-  }
+  DEBUG_CHECK(found != keys.end() && *found == key, "BlockTensor work item has no stored block binding");
   return static_cast<std::size_t>(found - keys.begin());
 }
 
@@ -397,7 +410,7 @@ concept AsyncMatrixContractionOutput =
 
 template <class OutputTensor, class LeftTensor, class RightTensor, std::size_t ContractedCount = 1>
 concept CompatibleFixedPairwiseContractionOutput =
-    PairwiseContractionSources<LeftTensor, RightTensor> && BosonicAbelianBlockTensor<OutputTensor> &&
+    PairwiseContractionSources<LeftTensor, RightTensor> && PlanarBlockTensor<OutputTensor, LeftTensor> &&
     MutableBlockTensorView<OutputTensor> &&
     std::same_as<typename std::remove_cvref_t<OutputTensor>::value_type,
                  pairwise_contraction_value_t<LeftTensor, RightTensor>> &&
@@ -415,7 +428,8 @@ concept LocalFixedPairwiseContractionOutput =
                          typename std::remove_cvref_t<OutputTensor>::value_type,
                          std::remove_cvref_t<OutputTensor>::key_coordinate_count(),
                          std::remove_cvref_t<OutputTensor>::dense_block_order()> &&
-    !MutableAsyncBlockTensorView<OutputTensor>;
+    !MutableAsyncBlockTensorView<OutputTensor> &&
+    SupportedBlockContraction<pairwise_mutable_block_t<OutputTensor>, LeftTensor, RightTensor, ContractedCount>;
 
 template <class OutputTensor, class LeftTensor, class RightTensor>
 concept AsyncMatrixFixedPairwiseContractionOutput =
@@ -793,8 +807,8 @@ auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Pr
   auto result_domain = detail::make_pairwise_contraction_domain(left, right);
   using result_type = BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type,
                                   selected_output_storage, block_tensor_category_t<LeftTensor>>;
-  result_type result(uninitialized, left.symmetry(), std::move(result_codomain), std::move(result_domain),
-                     std::move(result_keys));
+  auto result = detail::block_tensor_access::allocate_from_canonical_keys<result_type>(
+      left.symmetry(), std::move(result_codomain), std::move(result_domain), result_keys);
   detail::declare_block_output_precision(result, p);
   auto const bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, result, worklist);
 
@@ -915,12 +929,12 @@ namespace detail
 // outputs of R : (B, X) <- (C), giving (B, V) <- (C, A). Bending A around the right end of L and
 // B around the left end of R gives L' : (V, Ā) <- (X) and R' : (X) <- (B̄, C), an ordinary
 // adjacent pairing. Its result (V, Ā) <- (B̄, C) is a cut of (B, V) <- (C, A), so the contraction
-// writes the result through that cut. This relies on a cut being a view, which holds for the
-// bosonic Abelian symmetries; other fusion styles take the coefficients of the pairing directly.
+// writes the result through that cut. This relies on a cut being a view, which holds for unique fusion
+// with a trivial associator. Other fusion styles need pairing coefficients.
 template <class LeftTensor, class RightTensor, std::size_t Count>
 concept OtherHandContractionShapes =
-    BosonicAbelianBlockTensor<LeftTensor> && BosonicAbelianBlockTensor<RightTensor> &&
-    (Count <= block_tensor_domain_t<LeftTensor>::size()) && (Count <= block_tensor_codomain_t<RightTensor>::size());
+    PlanarBlockTensor<LeftTensor, RightTensor> && (Count <= block_tensor_domain_t<LeftTensor>::size()) &&
+    (Count <= block_tensor_codomain_t<RightTensor>::size());
 
 template <std::size_t Count, class LeftTensor, class RightTensor>
 auto make_other_hand_codomain(LeftTensor const& left, RightTensor const& right)
@@ -999,8 +1013,8 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
 ///          vertical bond joins the lower vertex's first input \f$u\f$ to the upper vertex's last output \f$d\f$, which
 ///          is this pairing with `N = 1`.
 ///
-///          Every paired space must be exactly equal. No leg crosses another, so for the bosonic
-///          Abelian symmetries the coefficient of every block is one. The operands are read
+///          Every paired space must be exactly equal. No leg crosses another, and each
+///          block contributes with coefficient one. The operands are read
 ///          through zero-copy cuts, and the result is written through a cut of itself, so no
 ///          operand or result is copied. The joined legs lie in the middle of each stored block,
 ///          so the dense backend may need to pack them before multiplication.
@@ -1061,7 +1075,7 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
   return result;
 }
 
-/// \brief Place two bosonic BlockTensors side by side: the planar tensor product.
+/// \brief Form the planar tensor product of two BlockTensors side by side.
 /// \details For \f$L:(V)\leftarrow(W)\f$ and \f$R:(V')\leftarrow(W')\f$ the result is
 ///          \f$L\otimes R:(V,V')\leftarrow(W,W')\f$, with \p left to the left of \p right. It is
 ///          `contract_adjacent<0>(left, right)`: no leg is joined and none crosses another.

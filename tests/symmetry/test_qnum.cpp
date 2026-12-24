@@ -1,3 +1,4 @@
+#include <uni20/common/ordered_code_hash.hpp>
 #include <uni20/symmetry/qnum.hpp>
 #include <uni20/symmetry/qnum_presentation.hpp>
 
@@ -10,12 +11,14 @@
 #include <concepts>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <ranges>
 #include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -101,6 +104,21 @@ TEST(QNumTest, U1EncodingUsesCanonicalDisplayOrder)
   EXPECT_EQ(minus_one.raw_code(), 4);
 }
 
+TEST(QNumTest, HashUsesTheCodeWhileEqualityIncludesTheSymmetry)
+{
+  Symmetry const particles{"N:U(1)"}, spin{"Sz:U(1)"};
+  QNum const a{particles, 7}, same{particles, 7}, other{spin, 7};
+  auto const hash = std::hash<QNum>{};
+  EXPECT_EQ(a, same);
+  EXPECT_EQ(hash(a), hash(same));
+  EXPECT_NE(a, other);
+  EXPECT_EQ(hash(a), hash(other));
+  EXPECT_EQ(hash(a), OrderedCodeHash{}(std::array{a.raw_code()}));
+  EXPECT_EQ((std::unordered_set<QNum>{a, same, other}).size(), 2u);
+  EXPECT_NE(QNum{}, QNum::identity(particles));
+  EXPECT_EQ(hash(QNum{}), hash(QNum::identity(particles)));
+}
+
 TEST(QNumTest, ReservesHighBitForOutOfLineRepresentation)
 {
   Symmetry const sym{"N:U(1)"};
@@ -166,6 +184,9 @@ TEST(QNumTest, InvalidInputsThrowUsefulErrors)
   EXPECT_THROW(static_cast<void>(invalid.symmetry()), std::logic_error);
   EXPECT_THROW(static_cast<void>(invalid.raw_code()), std::logic_error);
   EXPECT_THROW(static_cast<void>(is_identity(invalid)), std::logic_error);
+  EXPECT_THROW(static_cast<void>(dual(invalid)), std::logic_error);
+  EXPECT_THROW(static_cast<void>(invalid + QNum::identity(sym)), std::logic_error);
+  EXPECT_THROW(static_cast<void>(QNum::identity(sym) + invalid), std::logic_error);
 
   EXPECT_THROW(static_cast<void>(make_qnum(sym, {{"Bogus", 0}})), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(make_qnum(sym, {{"N", 0}, {"N", 1}})), std::invalid_argument);

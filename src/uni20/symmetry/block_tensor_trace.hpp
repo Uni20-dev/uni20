@@ -1,7 +1,7 @@
 /**
  * \file block_tensor_trace.hpp
  * \ingroup symmetry
- * \brief Defines the planar trace of a bosonic BlockTensor at one end of its boundary.
+ * \brief Defines the planar trace of a BlockTensor at one end of its boundary.
  */
 
 #pragma once
@@ -99,8 +99,8 @@ template <class Tensor, BoundaryEnd End> struct PlanarTraceTraits
 
 template <class Tensor, BoundaryEnd End>
 concept PlanarTraceSource =
-    BosonicAbelianBlockTensor<Tensor> && !DiagonalBlockTensorView<Tensor> &&
-    (block_tensor_codomain_t<Tensor>::size() > 0) && (block_tensor_domain_t<Tensor>::size() > 0) &&
+    PlanarBlockTensor<Tensor> && !DiagonalBlockTensorView<Tensor> && (block_tensor_codomain_t<Tensor>::size() > 0) &&
+    (block_tensor_domain_t<Tensor>::size() > 0) &&
     std::same_as<
         typename PlanarTraceTraits<Tensor, End>::traced_space_type,
         typename block_tensor_domain_t<Tensor>::template space_type<PlanarTraceTraits<Tensor, End>::domain_index>>;
@@ -179,7 +179,7 @@ void accumulate_planar_trace_block(OutputBlock&& output, SourceBlock const& sour
 
 } // namespace detail
 
-/// \brief Join the legs at one end of a bosonic BlockTensor's boundary and sum over them.
+/// \brief Join the legs at one end of a BlockTensor's boundary and sum over them.
 /// \details For \f$t:(V_1,\dots,V_m,X)\leftarrow(W_1,\dots,W_n,X)\f$, `trace<BoundaryEnd::Right>(t)`
 ///          is the map \f$(V_1,\dots,V_m)\leftarrow(W_1,\dots,W_n)\f$ that sums over \f$X\f$.
 ///          `trace<BoundaryEnd::Left>` joins the first output to the first input. The joined legs
@@ -188,8 +188,8 @@ void accumulate_planar_trace_block(OutputBlock&& output, SourceBlock const& sour
 ///
 ///          A source block contributes only when the two joined legs select the same sector.
 ///          Within a block the joined dense axes are summed along their diagonal; blocks that
-///          differ only in the joined sector are added into the same result block. For the
-///          bosonic Abelian symmetries the coefficient of every contribution is one.
+///          differ only in the joined sector are added into the same result block. Each contribution
+///          has coefficient one.
 ///
 ///          One operation precision is resolved before any block is read, as for a contraction.
 ///          A fixed scalar requires its native precision. Runtime scalars are converted to a

@@ -413,8 +413,8 @@ another. Multiplicity-free fusion comes first, because it is expected to be the
 most common.
 - **Unique fusion with bosonic braiding** (U(1), Z(N)) already works, and only
   has to stay as fast as today.
-- **Unique fusion with fermionic braiding** (fermion parity) does not exist yet:
-  every current operation requires the bosonic Abelian category. It gets its
+- **Unique fusion with fermionic braiding** (fermion parity) supports planar
+  operations. Crossings still need signs. This storage comparison gets its
   own round, on W2. #352 builds it together with SU(2), so this round runs
   alongside the multiplicity-free face-off.
 - **Generic fusion** is designed for here, and optimized later on its own.

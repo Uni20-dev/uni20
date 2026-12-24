@@ -48,8 +48,8 @@ operations:
   synchronous scheduler-batch execution across disjoint output blocks;
 - `PackedCompleteBlockStorage` and `ParallelPackedCompleteBlockStorage`, which
   canonically allocate every symmetry-legal block in one packed allocation;
-- `PackedDiagonalBlockStorage`, with one contiguous host buffer containing only
-  the generalized diagonal of each explicitly stored logical block;
+- `PackedDiagonalBlockStorage`, with a packed host or CUDA allocation containing
+  only the generalized diagonal of each explicitly stored logical block;
 - `AsyncSeparateSparseBlockStorage`, with one independently scheduled
   `Async<Tensor>` per stored block;
 - mutable and const `TensorView` access to stored blocks, using mdspan for
@@ -169,7 +169,7 @@ not bound the number of tensor legs.
 ### Block SVD
 
 The [host `block_svd` overload](../../src/uni20/symmetry/block_tensor_svd.hpp)
-requires an `ImmediateBlockTensorView` that satisfies `BosonicAbelianBlockTensor`.
+requires an `ImmediateBlockTensorView` that satisfies `PlanarBlockTensor`.
 Its real or complex scalar must satisfy `detail::HostSectorSvdScalar`, which
 checks the configured dense SVD kernels for column-major sector matrices.
 
@@ -352,7 +352,16 @@ error. A legal but unstored block has the exact mathematical value zero. A
 stored but non-resident block is not zero; later distributed storage must
 obtain it from its recorded location.
 
-The query operations are total and non-throwing with respect to key legality:
+Sparse contraction derives charge conservation from its inputs and the
+matched bond. It can store a legal key even when the sum on either result
+boundary exceeds the inline `QNum` range. For example, contracting two
+one-block tensors over a neutral bond can leave two charges `q` on each
+side. The result needs no packed value of `q + q`. The public key-list
+constructor and `is_legal(key)` compute those sums explicitly and throw
+`std::overflow_error` if a sum does not fit. Stored-key lookup needs only
+the coordinates.
+
+For representable charges, the key queries behave as follows.
 
 - `is_legal(key)` returns `false` for an out-of-range or charge-forbidden key;
 - `contains(key)` returns `false` for either an illegal key or a legal unstored
@@ -429,9 +438,20 @@ one prescribed container representation. A conforming storage provides:
 - const and mutable dense-block TensorViews with the correct value semantics;
 - retainable read and write access to the buffers needed by submitted work.
 
-Construction supplies an already validated canonical key sequence and the
-boundary-derived extent of every block. Storage must preserve those keys and
-extents exactly. The concrete record, lookup container, mapping type, buffer
+Public sparse constructors sort caller-supplied keys and reject duplicates,
+out-of-range coordinates and forbidden charges. Complete constructors test
+the selection rule once per candidate in lexicographic order. Contraction
+and trace worklists produce sorted, unique result keys, and addition takes
+the ordered union of two valid key sets. These operations can allocate
+sparse results directly from their canonical keys. Transfers preserve the
+source key sequence, including for complete storage.
+
+Every new layout checks that each block extent fits the index type
+and that the product fits in `std::size_t`. Packed storage uses that product
+when computing offsets and checks for overflow in alignment and the total
+size. Storage must preserve the keys and extents exactly.
+
+The concrete record, lookup container, mapping type, buffer
 partition, and access-token types are associated implementation details and may
 differ between host, CUDA, and distributed policies. The first implementation
 must express these requirements as checked concepts or equivalent compile-time
@@ -485,8 +505,9 @@ off-diagonal entries. This representation covers ordinary rectangular
 diagonal morphisms and higher-rank copy tensors without allocating structural
 zeros. It does not infer which logical blocks exist: the BlockTensor key set
 continues to carry that symmetry structure explicitly. `diagonal_values(key)`
-provides direct access to the compressed values. Each full block view models
-`DiagonalMdspecLike`: it remains an ordinary logical rank-N `MdspecLike`, while
+returns a span on the host and a deferred rank-one tensor view on CUDA.
+The CUDA view shares the block's completion tracking. Each logical rank-N
+block models `DiagonalMdspecLike`, and
 `diagonal_components(block.mdspec())` exposes the rank-one strided physical
 values to specialized dense kernels. Through the full mutable block view,
 assigning zero to an off-diagonal element is permitted, while assigning a
@@ -710,14 +731,12 @@ auto magnitude = norm(tensor);
 not multiply the existing values by zero, because newly allocated storage may
 be uninitialized and IEEE NaNs would survive multiplication by zero.
 
-These operations accept the `BlockTensorView` concept and refine it only for
-the access they perform: immediate host blocks, mutable blocks, or independent
-per-block async timelines. Owning `BlockTensor` values and zero-copy mapped
-views therefore use the same numerical surface. Operations which allocate a
-new tensor retain an explicit storage-policy choice for the owning result. That
-policy must preserve the operands' immediate or per-block async execution mode;
-cross-mode materialization is an explicit operation rather than an implicit
-effect of a linear operation.
+These operations work with owning tensors and borrowed `BlockTensorView`
+values. The storage policy determines whether blocks use immediate host
+access, deferred device access or independent async timelines. A returned
+sum preserves the input execution mode. For two packed CUDA diagonals,
+`add(lhs, rhs)` allocates the compressed result in the left operand's
+resource domain. Transfers between host and device are explicit.
 
 All operands must have exactly equal symmetry, domain, and codomain values.
 Boundary labels and explicit duality therefore participate in compatibility.
@@ -737,11 +756,12 @@ diagonal inputs; dense outputs may consume diagonal inputs. Accepted diagonal
 updates operate on `diagonal_components(...)` directly rather than iterating
 or assigning structural off-diagonal zeros. Norms likewise reduce only the
 stored components. Inner products project any strided dense counterpart onto
-its diagonal, preserving the compressed operand's structural zeros. When a
-dense output consumes a diagonal input, non-finite scaling preserves exact
-structural off-diagonal zeros through a component-only slow path; non-finite
-diagonal AXPY likewise updates only the output diagonal. Ordinary finite
-scaling and AXPY retain their single-kernel dense paths.
+its diagonal, preserving the compressed operand's structural zeros.
+
+For a dense CUDA destination, copying or assigning a scaled diagonal first
+zeros the block and then writes the stored components. Diagonal AXPY updates
+only the destination diagonal. The same rules apply on the host for nonfinite
+factors. Finite host scaling and AXPY retain their single-kernel dense paths.
 
 Fixed-output structural requirements are checked before any numerical block is
 modified. Block structure remains immutable. An unrestricted elementwise

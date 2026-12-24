@@ -250,17 +250,18 @@ not add a second meaning to the current fixed-rank mdspan-based `Tensor`.
 
 ### 4. Extend the symmetry-aware block tensor
 
-The BlockTensor path now covers U(1), Z(N), bosonic parity and their products.
+The BlockTensor path covers U(1), Z(N), ordinary and fermion parity and their products.
 It has sparse and complete block patterns, separate and packed host storage,
 packed CUDA storage with explicit transfers, mapped views, planar bends, traces
 and contractions, positional leg-pair contraction and partial trace, linear
 operations, staged block SVD on host and CUDA, and matrix-free Krylov vector
 algebra. A compile-time `Category` of fusion and braiding styles admits
-symmetries at construction ([categories](symmetry/categories.md)); every
-current operation requires the bosonic Abelian category. Remaining work must
+symmetries at construction ([categories](symmetry/categories.md)). Planar
+operations accept any braiding style with unique fusion. Crossings and
+tensor networks still require bosonic braiding. Remaining work must
 extend that path without weakening its symmetry metadata contract.
 
-- Implement fermion parity and SU(2) together (#352), with the rest of the
+- Extend fermion parity and implement SU(2) tensors together (#352), with the rest of the
   category series (issues 347 to 351), and relax operations category by
   category as the operation matrix of #348 records. Planar pair lists in
   `contract_pairs` can then be admitted without changing its output order.

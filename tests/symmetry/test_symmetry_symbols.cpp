@@ -171,6 +171,40 @@ TEST(SymmetrySymbols, ParityStatistics)
   EXPECT_THROW(make_qnum(Symmetry{"P:FermionParity"}, {{"P", Parity{-1}}}), std::invalid_argument);
 }
 
+TEST(SymmetrySymbols, ConcurrentMatrixViewsSurviveGrowthAndRejectForeignLabels)
+{
+  Symmetry const sym{"charge:U(1)"};
+  auto const table = sym.symbols<double>();
+  auto const unit = QNum::identity(sym);
+  constexpr std::size_t count = 128;
+  std::array<FMatrix<double>, 4 * count> views;
+  async::TbbScheduler scheduler{4};
+  scheduler.execute_batch(views.size(), [&](std::size_t i) {
+    QNum const q(sym, i % count);
+    views[i] = table.F_matrix(q, unit, unit, q);
+  });
+
+  for (std::size_t i = 0; i < views.size(); ++i)
+  {
+    QNum const q(sym, i % count);
+    auto const& view = views[i];
+    ASSERT_EQ(view.left.size(), 1u);
+    ASSERT_EQ(view.right.size(), 1u);
+    ASSERT_EQ(view.values.size(), 1u);
+    EXPECT_EQ(view.left.front(), q);
+    EXPECT_EQ(view.right.front(), unit);
+    EXPECT_EQ(view.values.front(), 1.0);
+    auto const again = table.F_matrix(q, unit, unit, q);
+    EXPECT_EQ(view.left.data(), again.left.data());
+    EXPECT_EQ(view.right.data(), again.right.data());
+    EXPECT_EQ(view.values.data(), again.values.data());
+  }
+  // Both packed keys are already present, so validation must precede the hit.
+  auto const foreign = QNum::identity(Symmetry{"other:U(1)"});
+  EXPECT_THROW(table.F_matrix(foreign, unit, unit, unit), std::invalid_argument);
+  EXPECT_THROW(table.F(unit, unit, unit, unit, unit, foreign), std::invalid_argument);
+}
+
 TEST(SymmetrySymbols, FermionProductAndTrivial)
 {
   Symmetry const fermion{"P:FermionParity,N:U(1)"};

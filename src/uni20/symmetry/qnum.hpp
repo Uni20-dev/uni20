@@ -10,11 +10,13 @@
 #include <uni20/symmetry/indexed_value_iterator.hpp>
 #include <uni20/symmetry/symmetry.hpp>
 
+#include <uni20/common/ordered_code_hash.hpp>
 #include <uni20/common/trace.hpp>
 
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -106,7 +108,7 @@ class QNum {
     friend auto coerce(QNum const&, Symmetry) -> QNum;
     friend auto operator+(QNum const&, QNum const&) -> QNum;
 
-    // Both lists store codes for their shared symmetry and expose charge values on lookup.
+    // Lists supply codes for their shared symmetry. Arithmetic supplies the checked rank from pack().
     static auto from_trusted_code(Symmetry sym, std::uint64_t code) -> QNum
     {
       QNum q;
@@ -366,13 +368,14 @@ inline auto make_qnum(Symmetry sym, std::initializer_list<std::pair<std::string_
 /// \return Dual quantum number in the same symmetry.
 inline auto dual(QNum const& q) -> QNum
 {
+  auto const sym = q.symmetry();
   auto const* impl = q.sym_;
-  auto codes = impl->unpack(q.code_);
+  auto codes = impl->packing().unpack_validated(q.code_);
   for (std::size_t i = 0; i < codes.size(); ++i)
   {
     codes[i] = impl->factors()[i].factor->dual_code(codes[i]);
   }
-  return QNum(q.symmetry(), impl->pack(codes));
+  return QNum::from_trusted_code(sym, impl->pack(codes));
 }
 
 /// \brief Return whether a quantum number is the identity irrep.
@@ -515,26 +518,23 @@ inline auto coerce(QNum const& q, Symmetry target) -> QNum
 /// \return Sum in the shared symmetry context.
 inline auto operator+(QNum const& lhs, QNum const& rhs) -> QNum
 {
-  if (lhs.symmetry() != rhs.symmetry())
+  auto const sym = lhs.symmetry();
+  if (sym != rhs.symmetry())
   {
     throw std::invalid_argument("QNum operator+ requires identical symmetry contexts");
   }
 
-  if (lhs.symmetry().fusion_style() != FusionStyle::unique)
+  if (sym.fusion_style() != FusionStyle::unique)
     throw std::invalid_argument("QNum operator+ requires unique fusion, use Symmetry::fuse");
 
   auto const* impl = lhs.sym_;
-  auto const lhs_codes = impl->unpack(lhs.code_);
-  auto const rhs_codes = impl->unpack(rhs.code_);
-  std::vector<std::uint64_t> out_codes(impl->factor_count(), 0);
-
-  for (std::size_t i = 0; i < out_codes.size(); ++i)
+  auto codes = impl->packing().unpack_validated(lhs.code_);
+  auto const rhs_codes = impl->packing().unpack_validated(rhs.code_);
+  for (std::size_t i = 0; i < codes.size(); ++i)
   {
-    auto const* factor = impl->factors()[i].factor;
-    out_codes[i] = factor->add_codes(lhs_codes[i], rhs_codes[i]);
+    codes[i] = impl->factors()[i].factor->add_codes(codes[i], rhs_codes[i]);
   }
-
-  return QNum(lhs.symmetry(), impl->pack(out_codes));
+  return QNum::from_trusted_code(sym, impl->pack(codes));
 }
 
 } // namespace uni20::symmetry
@@ -642,14 +642,10 @@ template <> struct formatter<uni20::symmetry::QNum, char> : uni20::detail::secto
 
 template <> struct hash<uni20::symmetry::QNum>
 {
-    /// \brief Hash a packed quantum number by its symmetry context and raw code.
-    /// \param q Quantum number to hash.
-    /// \return Combined hash value.
+    /// \brief Hash the packed code. Equality also compares symmetry contexts.
     auto operator()(uni20::symmetry::QNum const& q) const noexcept -> std::size_t
     {
-      auto const sym_hash = std::hash<void const*>{}(q.valid() ? q.symmetry().impl() : nullptr);
-      auto const code_hash = std::hash<std::uint64_t>{}(q.valid() ? q.raw_code() : 0);
-      return sym_hash ^ (code_hash + 0x9e3779b97f4a7c15ULL + (sym_hash << 6) + (sym_hash >> 2));
+      return uni20::OrderedCodeHash{}(std::array{q.valid() ? q.raw_code() : 0});
     }
 };
 } // namespace std

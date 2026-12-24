@@ -724,6 +724,10 @@ versions. The failure report and opt-in diagnostics include this text when that
 backend returns `api_version_too_old`. The dispatch walk itself only returns and
 compares `KernelAttempt` values.
 
+The walk also has returning forms (`dispatch_kernel_or_error` and related
+functions) that make the same attempts and return the failure; the raising forms
+are built on them.
+
 A failed dispatch records, for each configured backend:
 
 - backend name;

@@ -51,38 +51,47 @@ template <class ElementType> struct diagonal_data_handle
 ///          off-diagonal proxy has the precondition that the assigned value is
 ///          zero, preserving the compressed diagonal representation.
 /// \tparam ElementType Stored non-const element type.
-template <class ElementType> class diagonal_reference {
+/// \tparam ComponentAccessor Stateless pointer accessor for the stored elements.
+template <class ElementType, template <class> class ComponentAccessor = default_accessor> class diagonal_reference {
   public:
     static_assert(!std::is_const_v<ElementType>);
+    using execution_type = std::remove_cvref_t<typename ComponentAccessor<ElementType const>::reference>;
 
     UNI20_HOST_DEVICE constexpr diagonal_reference() noexcept = default;
     UNI20_HOST_DEVICE constexpr explicit diagonal_reference(ElementType* element) noexcept : element_(element) {}
 
-    [[nodiscard]] UNI20_HOST_DEVICE constexpr operator ElementType() const
+    [[nodiscard]] UNI20_HOST_DEVICE constexpr operator execution_type() const
         noexcept(std::is_nothrow_copy_constructible_v<ElementType>)
     {
-      return element_ == nullptr ? ElementType{} : *element_;
+      return element_ == nullptr ? execution_type{} : ComponentAccessor<ElementType const>{}.access(element_, 0);
     }
 
     // An element of a runtime-precision tensor rejects a value of another precision, so assignment
     // is only as non-throwing as the element's own.
-    UNI20_HOST_DEVICE constexpr auto
-    operator=(ElementType const& value) noexcept(std::is_nothrow_copy_assignable_v<ElementType>) -> diagonal_reference&
+    UNI20_HOST_DEVICE constexpr auto operator=(execution_type const& value) noexcept(
+        std::is_nothrow_copy_assignable_v<ElementType>) -> diagonal_reference&
     {
       if (element_ == nullptr)
       {
-        DEBUG_PRECONDITION(value == ElementType{});
+        DEBUG_PRECONDITION(value == execution_type{});
         return *this;
       }
-      *element_ = value;
+      ComponentAccessor<ElementType>{}.access(element_, 0) = value;
       return *this;
+    }
+
+    // A CUDA complex element has distinct persistent and execution types.
+    UNI20_HOST_DEVICE constexpr auto operator=(ElementType const& value) -> diagonal_reference&
+      requires(!std::same_as<ElementType, execution_type>)
+    {
+      return *this = ComponentAccessor<ElementType const>{}.access(&value, 0);
     }
 
     UNI20_HOST_DEVICE constexpr auto operator=(diagonal_reference const& other) noexcept(
         std::is_nothrow_copy_assignable_v<ElementType> &&
         std::is_nothrow_copy_constructible_v<ElementType>) -> diagonal_reference&
     {
-      return *this = static_cast<ElementType>(other);
+      return *this = static_cast<execution_type>(other);
     }
 
   private:
@@ -98,13 +107,16 @@ template <class ElementType> class diagonal_reference {
 /// \tparam Extents Logical tensor extents used to decode mapping offsets.
 /// \tparam ComponentIndex Index type of the physical component mapping.
 /// \tparam ComponentLayout Layout of the recovered rank-one component view.
+/// \tparam ComponentAccessor Stateless pointer accessor for the stored elements.
 template <class ElementType, class Extents, class ComponentIndex = std::ptrdiff_t,
-          class ComponentLayout = layout_stride>
+          class ComponentLayout = layout_stride, template <class> class ComponentAccessor = default_accessor>
 class diagonal_accessor {
   public:
     using value_type = std::remove_cv_t<ElementType>;
     using element_type = ElementType;
-    using reference = std::conditional_t<std::is_const_v<element_type>, value_type, diagonal_reference<value_type>>;
+    using reference = std::conditional_t<std::is_const_v<element_type>,
+                                         std::remove_cvref_t<typename ComponentAccessor<element_type>::reference>,
+                                         diagonal_reference<value_type, ComponentAccessor>>;
     using data_handle_type = diagonal_data_handle<element_type>;
     using offset_policy = diagonal_accessor;
     using offset_type = std::size_t;
@@ -137,7 +149,8 @@ class diagonal_accessor {
       auto const component_offset = static_cast<ComponentIndex>(diagonal_index.index) * component_stride_;
       if constexpr (std::is_const_v<element_type>)
       {
-        return diagonal_index.present ? handle.data[component_offset] : value_type{};
+        return diagonal_index.present ? ComponentAccessor<element_type>{}.access(handle.data + component_offset, 0)
+                                      : reference{};
       }
       else
       {
@@ -197,29 +210,18 @@ class diagonal_accessor {
     ComponentIndex component_stride_ = 1;
 };
 
-/// \brief Convert a writable diagonal accessor to its read-only form.
-template <class ElementType, class Extents, class ComponentIndex, class ComponentLayout>
-  requires(!std::is_const_v<ElementType>)
+/// \brief Convert a diagonal accessor to its read-only form.
+template <class T, class E, class Index, class Layout, template <class> class Accessor>
 [[nodiscard]] UNI20_HOST_DEVICE constexpr auto
-const_accessor(diagonal_accessor<ElementType, Extents, ComponentIndex, ComponentLayout> const& accessor)
+const_accessor(diagonal_accessor<T, E, Index, Layout, Accessor> const& accessor)
 {
-  return diagonal_accessor<ElementType const, Extents, ComponentIndex, ComponentLayout>{accessor.extents(),
-                                                                                        accessor.component_stride()};
+  return diagonal_accessor<T const, E, Index, Layout, Accessor>{accessor.extents(), accessor.component_stride()};
 }
 
-/// \brief Return an already read-only diagonal accessor unchanged.
-template <class ElementType, class Extents, class ComponentIndex, class ComponentLayout>
-  requires std::is_const_v<ElementType>
-[[nodiscard]] UNI20_HOST_DEVICE constexpr auto
-const_accessor(diagonal_accessor<ElementType, Extents, ComponentIndex, ComponentLayout> const& accessor)
-{
-  return accessor;
-}
-
-/// \brief Diagonal accessors may be evaluated by ordinary host code.
-template <class ElementType, class Extents, class ComponentIndex, class ComponentLayout>
-inline constexpr bool enable_accessor_in_domain<
-    diagonal_accessor<ElementType, Extents, ComponentIndex, ComponentLayout>, host_access_domain> = true;
+/// \brief A diagonal has the access domain of its stored components.
+template <class T, class E, class Index, class Layout, template <class> class Accessor, class Domain>
+inline constexpr bool enable_accessor_in_domain<diagonal_accessor<T, E, Index, Layout, Accessor>, Domain> =
+    enable_accessor_in_domain<Accessor<T>, Domain>;
 
 namespace detail
 {
@@ -383,7 +385,8 @@ template <class Extents, class Components>
 }
 
 /// \brief Recover the stored value type from a writable diagonal proxy.
-template <class ElementType> struct remove_proxy_reference<diagonal_reference<ElementType>>
+template <class ElementType, template <class> class Accessor>
+struct remove_proxy_reference<diagonal_reference<ElementType, Accessor>>
 {
     using type = ElementType;
 };

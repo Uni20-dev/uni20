@@ -1,3 +1,5 @@
+#include <uni20/common/insert_only_table.hpp>
+#include <uni20/common/ordered_code_hash.hpp>
 #include <uni20/symmetry/qnum.hpp>
 #if UNI20_HAS_MPREAL
 #include <uni20/core/mpreal.hpp>
@@ -9,10 +11,8 @@
 #include <map>
 #include <mutex>
 #include <ranges>
-#include <shared_mutex>
 #include <tuple>
 #include <typeindex>
-#include <unordered_map>
 #include <utility>
 
 namespace uni20::detail
@@ -66,19 +66,6 @@ auto SymmetryFactorBase::exact_dimension_code(Code a) const -> Symbol
 }
 
 using Code = SymmetryFactorBase::Code;
-
-// Mix the packed codes in argument order, as in the QNum hash. A warm
-// request never unpacks a label or searches the factor tables.
-struct SymbolHash
-{
-    template <std::size_t N> auto operator()(std::array<Code, N> const& codes) const noexcept -> std::size_t
-    {
-      std::size_t seed = 0;
-      for (auto code : codes)
-        seed ^= code + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
-      return seed;
-    }
-};
 
 // Each symbol uses the same number of labels for packed and factor-local
 // keys. The symmetry lock protects both maps across all precisions.
@@ -167,9 +154,8 @@ class SymbolCache {
     std::map<std::pair<std::type_index, Precision::bit_count_type>, std::unique_ptr<SymbolStoreBase>> stores_;
 };
 
-// Each store has its own readers-writer lock. Only misses acquire the
-// symmetry lock while holding this lock. References survive rehashing
-// and published values never change.
+// A bound table reads converted entries directly. Only a miss needs the
+// symmetry-wide lock for the exact value shared by all precisions.
 template <SymbolReal T> class SymbolStore final : public SymbolStoreBase {
     using Q = symmetry::QNum;
     using Matrix = symmetry::FMatrix<T>;
@@ -179,47 +165,49 @@ template <SymbolReal T> class SymbolStore final : public SymbolStoreBase {
         std::vector<T> values;
         auto view() const -> Matrix { return {left, right, values}; }
     };
-    template <std::size_t N> using Values = std::unordered_map<std::array<Code, N>, T, SymbolHash>;
+    template <std::size_t N> using Values = InsertOnlyTable<std::array<Code, N>, T, OrderedCodeHash>;
 
   public:
     SymbolStore(symmetry::Symmetry sym, Precision p) : sym_(sym), p_(p), cache_(sym.impl()->symbols()) {}
 
     auto F(Q const& a, Q const& b, Q const& c, Q const& d, Q const& e, Q const& f) -> T const&
     {
-      return this->lookup(F_, cache_.F_, a, b, c, d, e, f);
+      return this->lookup(F_, cache_.F_, this->checked_codes(a, b, c, d, e, f));
     }
-    auto R(Q const& a, Q const& b, Q const& c) -> T const& { return this->lookup(R_, cache_.R_, a, b, c); }
-    auto kappa(Q const& a) -> T const& { return this->lookup(kappa_, cache_.kappa_, a); }
-    auto twist(Q const& a) -> T const& { return this->lookup(twist_, cache_.twist_, a); }
-    auto dimension(Q const& a) -> T const& { return this->lookup(dimension_, cache_.dimension_, a); }
+    auto R(Q const& a, Q const& b, Q const& c) -> T const&
+    {
+      return this->lookup(R_, cache_.R_, this->checked_codes(a, b, c));
+    }
+    auto kappa(Q const& a) -> T const& { return this->lookup(kappa_, cache_.kappa_, this->checked_codes(a)); }
+    auto twist(Q const& a) -> T const& { return this->lookup(twist_, cache_.twist_, this->checked_codes(a)); }
+    auto dimension(Q const& a) -> T const&
+    {
+      return this->lookup(dimension_, cache_.dimension_, this->checked_codes(a));
+    }
 
     auto matrix(Q const& a, Q const& b, Q const& c, Q const& d) -> Matrix
     {
       auto const outer = this->checked_codes(a, b, c, d);
-      {
-        std::shared_lock lock(mutex_);
-        if (auto it = matrices_.find(outer); it != matrices_.end()) return it->second.view();
-      }
-      std::unique_lock lock(mutex_);
-      if (auto it = matrices_.find(outer); it != matrices_.end()) return it->second.view();
-
-      // Fusion, independent of coefficient values, determines both axes.
-      auto admits = [&](Q const& x, Q const& y, std::size_t first_index) {
-        auto const count = multiplicity(x, y, d);
-        if (count == 0) return false;
-        if (first_index != 0 || count > 1) throw std::logic_error("FMatrix requires multiplicity-free vertices");
-        return true;
+      auto build = [&] {
+        // Fusion, independent of coefficient values, determines both axes.
+        auto admits = [&](Q const& x, Q const& y, std::size_t first_index) {
+          auto const count = multiplicity(x, y, d);
+          if (count == 0) return false;
+          if (first_index != 0 || count > 1) throw std::logic_error("FMatrix requires multiplicity-free vertices");
+          return true;
+        };
+        OwnedMatrix result;
+        for (auto const& [e, index] : sym_.fuse(a, b))
+          if (admits(e, c, index)) result.left.push_back(e);
+        for (auto const& [f, index] : sym_.fuse(b, c))
+          if (admits(a, f, index)) result.right.push_back(f);
+        for (auto const& e : result.left)
+          for (auto const& f : result.right)
+            result.values.push_back(
+                this->lookup(F_, cache_.F_, {outer[0], outer[1], outer[2], outer[3], e.raw_code(), f.raw_code()}));
+        return result;
       };
-      OwnedMatrix result;
-      for (auto const& [e, index] : sym_.fuse(a, b))
-        if (admits(e, c, index)) result.left.push_back(e);
-      for (auto const& [f, index] : sym_.fuse(b, c))
-        if (admits(a, f, index)) result.right.push_back(f);
-      for (auto const& e : result.left)
-        for (auto const& f : result.right)
-          result.values.push_back(
-              this->converted(F_, cache_.F_, {outer[0], outer[1], outer[2], outer[3], e.raw_code(), f.raw_code()}));
-      return matrices_.emplace(outer, std::move(result)).first->second.view();
+      return matrices_.get_or_compute(outer, build).view();
     }
 
   private:
@@ -230,39 +218,21 @@ template <SymbolReal T> class SymbolStore final : public SymbolStoreBase {
     }
 
     template <std::size_t N, auto Method>
-    auto lookup(Values<N>& values, ExactTable<N, Method>& table, auto const&... sectors) -> T const&
+    auto lookup(Values<N>& values, ExactTable<N, Method>& table, std::array<Code, N> const& key) -> T const&
     {
-      auto const key = this->checked_codes(sectors...);
-      {
-        std::shared_lock lock(mutex_);
-        if (auto it = values.find(key); it != values.end()) return it->second;
-      }
-      std::unique_lock lock(mutex_);
-      return this->converted(values, table, key);
-    }
-
-    // Called with the exclusive store lock held. A matrix miss fills the
-    // same scalar store as an individual lookup, without locking twice.
-    template <std::size_t N, auto Method>
-    auto converted(Values<N>& values, ExactTable<N, Method>& table, std::array<Code, N> const& key) -> T const&
-    {
-      auto it = values.find(key);
-      if (it == values.end())
-      {
+      return values.get_or_compute(key, [&] {
         ExactSymbol const& exact = cache_.exact(*sym_.impl(), table, key);
-        it = values.emplace(key, exact.at<T>(p_)).first;
-      }
-      return it->second;
+        return exact.at<T>(p_);
+      });
     }
 
     symmetry::Symmetry sym_;
     Precision p_;
     SymbolCache& cache_;
-    std::shared_mutex mutex_;
     Values<6> F_;
     Values<3> R_;
     Values<1> kappa_, twist_, dimension_;
-    std::unordered_map<std::array<Code, 4>, OwnedMatrix, SymbolHash> matrices_;
+    InsertOnlyTable<std::array<Code, 4>, OwnedMatrix, OrderedCodeHash> matrices_;
 };
 
 SymmetryImpl::SymmetryImpl(std::vector<SymmetryFactorSpec> factors)

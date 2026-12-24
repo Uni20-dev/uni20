@@ -69,8 +69,8 @@ This is the mathematical reference for symmetry-preserving tensors in Uni20.
 It defines a \code{BlockTensor} as a map between ordered tensor products of
 spaces, and it defines what each operation does to such a map.  The algebra is
 the definition.  A diagram is a rendering of the algebra, and three renderings
-are described.  This version is complete for the symmetries that Uni20
-implements today, which are bosonic and Abelian.  For non-Abelian, fermionic
+are described.  This version is complete for bosonic Abelian symmetries.
+Uni20 also implements planar operations for fermion parity.  For non-Abelian, fermionic
 and braided symmetries it defines the data, works through examples, and
 compares the options for storing and normalizing their tensors.  That
 material is proposed, as are the coefficients of the operations for a
@@ -112,10 +112,10 @@ the rules they obey.
 
 \subsection{What is implemented today}
 
-Uni20 implements bosonic Abelian symmetries: products of \code{U(1)},
+The default bosonic Abelian category admits products of \code{U(1)},
 \code{Z(N)} and \code{Parity} factors.  For these, every sector is
 one-dimensional, the fusion of two sectors is a single sector, and exchanging
-two legs has coefficient one.
+two legs has coefficient one.  Planar operations also support \code{FermionParity}.
 
 Parts~\ref{part:foundations}, \ref{part:operations} and
 \ref{part:networks} state each definition for a general symmetry when that
@@ -264,9 +264,9 @@ A \code{Z(N)} factor has \(2N\) sectors.  A sector of a product symmetry has
 one component for each factor.  Fusion and duals act on each component
 separately.  All three factors are bosonic:
 exchanging two legs never changes a coefficient.  In particular \code{Parity}
-is an ordinary \(\mathbb{Z}_2\) charge.  Fermion parity has the same fusion
-and a different exchange rule, and belongs to another class
-(Part~\ref{part:classes}).
+is an ordinary \(\mathbb{Z}_2\) charge.  Planar operations also admit
+\code{FermionParity}, which has the same fusion and a different exchange
+rule (Section~\ref{sec:fermions}).
 
 \subsection{Spaces}
 
@@ -771,10 +771,12 @@ refuses a symmetry that it cannot represent.
         \code{permute} needs a symmetric braiding; \code{braid} needs a
         braiding.
   \item \emph{Admission.}  A symmetry is admitted when it supplies what the
-        tensor type requires.  The tensor type of today requires unique
-        fusion, a trivial associator and a bosonic braiding.  It must refuse
-        any other symmetry with an error that names what is missing.  It must
-        never treat a fermionic or a braided symmetry as bosonic.
+        tensor type requires.  Planar operations require unique fusion and
+        a trivial associator and accept any braiding style, including none.
+        Crossings and tensor-network algorithms require the bosonic Abelian
+        category.  Uni20 must refuse incompatible symmetries with an error
+        that names what is missing.  It must never treat a fermionic or a
+        braided symmetry as bosonic.
   \item \emph{When the check runs.}  A symmetry value is built at run time.
         If the class of a tensor is part of its type, an operation that the
         class lacks does not exist for that type, and the check that a
@@ -814,7 +816,7 @@ Style & Unique fusion, trivial associator, bosonic \\
 \end{tabular}
 \end{center}
 
-This is the class implemented today.  A tensor \((l,s)\from(r)\) has one
+This is the default category.  A tensor \((l,s)\from(r)\) has one
 block for each triple of charges with \(q_l+q_s=q_r\).  A tensor
 \((\alpha,s')\from(s,\beta)\) has one block for each quadruple with
 \(q_\alpha+q_{s'}=q_s+q_\beta\).  Every operation acts block by block with
@@ -1140,8 +1142,8 @@ therefore declares its styles.  They are not derived from its fusion rules.
 
 \begin{remark}[Abelian]
 Part~\ref{part:foundations} calls a symmetry Abelian when its fusion is unique
-and commutative.  The class implemented today is \emph{bosonic Abelian}:
-unique fusion with a bosonic braiding, and therefore a trivial associator.
+and commutative.  The default category is \emph{bosonic Abelian}.
+It has unique fusion, a bosonic braiding and therefore a trivial associator.
 Fermion parity and the semion are Abelian and are not bosonic.
 \end{remark}
 

@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <concepts>
+#include <span>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -44,6 +45,19 @@ template <class T> async::AsyncTask fail_block(async::WriteBuffer<T> output)
   co_return;
 }
 } // namespace
+
+#ifndef NDEBUG
+TEST(BlockTensorContractionDeathTest, MissingWorkItemKeyHasNoStoredBinding)
+{
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  using Key = BlockKey<1>;
+  std::vector<Key> const stored{Key{{0}}, Key{{2}}};
+  auto const keys = std::span<Key const>(stored);
+
+  EXPECT_DEATH(uni20::detail::stored_key_ordinal(keys, Key{{1}}), "no stored block binding");
+  EXPECT_DEATH(uni20::detail::stored_key_ordinal(keys, Key{{3}}), "no stored block binding");
+}
+#endif
 
 template <class LeftStorage, class RightStorage> struct ContractionStoragePair
 {
@@ -298,6 +312,31 @@ TYPED_TEST(BlockTensorContractionTest, SumsRepeatedLocalOccurrencesIntoRankZeroR
   typename Result::key_type const result_key{};
   ASSERT_EQ(result.stored_block_count(), 1);
   EXPECT_DOUBLE_EQ(result.block(result_key)[], 31.0);
+}
+
+TEST(BlockTensorContractionTest, SparseResultDoesNotPackAnUnusedBoundaryCharge)
+{
+  // Ten U(1) factors fit the shell of charge 16 but not the shell of charge 32.
+  Symmetry const sym{"a:U(1),b:U(1),c:U(1),d:U(1),e:U(1),f:U(1),g:U(1),h:U(1),i:U(1),j:U(1)"};
+  auto const q = make_qnum(sym, {{"a", 16}});
+  EXPECT_THROW(static_cast<void>(q + q), std::overflow_error);
+  LocalSpace const charged(sym, {q});
+  LocalSpace const bond(sym, {QNum::identity(sym)});
+  using Left = BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace, LocalSpace>, PackedSparseBlockStorage<>>;
+  using Right = BlockTensor<double, Codomain<LocalSpace, LocalSpace>, Domain<LocalSpace>, PackedSparseBlockStorage<>>;
+  BlockKey<3> const input_key{{0, 0, 0}};
+  Left left(sym, Codomain{charged}, Domain{charged, bond}, {input_key});
+  Right right(sym, Codomain{bond, charged}, Domain{charged}, {input_key});
+  left.block(input_key)[] = 2.0;
+  right.block(input_key)[] = 3.0;
+
+  auto result = contract<2, 0>(left, right);
+  using Result = decltype(result);
+  BlockKey<4> const key{{0, 0, 0, 0}};
+  ASSERT_TRUE(result.contains(key));
+  EXPECT_DOUBLE_EQ(result.block(key)[], 6.0);
+  EXPECT_THROW(result.is_legal(key), std::overflow_error);
+  EXPECT_THROW(static_cast<void>(Result(sym, result.codomain(), result.domain(), {key})), std::overflow_error);
 }
 
 TYPED_TEST(BlockTensorContractionTest, PreservesPlanarExternalBoundaryAndRequiresExactBondValue)

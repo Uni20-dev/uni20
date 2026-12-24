@@ -1,5 +1,6 @@
 #include "geev_conjugate_pair.hpp"
 
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <uni20/config.hpp>
 #include <uni20/linalg/async/lq.hpp>
@@ -8,6 +9,8 @@
 #include <uni20/linalg/async/svd.hpp>
 #include <uni20/linalg/async/truncated_svd.hpp>
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
+#include <uni20/linalg/ops/truncated_svd.hpp>
+#include <uni20/linalg/svd_errors.hpp>
 
 using namespace uni20;
 using namespace uni20::linalg;
@@ -69,6 +72,42 @@ TEST(DecompositionPrecision, AsyncConsumingPrecisionFailureReachesInputAndEveryR
 #include <uni20/tensor/reshape.hpp>
 namespace
 {
+class ErrorModeGuard {
+  public:
+    ErrorModeGuard() : previous_(tracer::get_formatting_options().errors_abort())
+    {
+      tracer::get_formatting_options().set_errors_abort(false);
+    }
+
+    ~ErrorModeGuard() { tracer::get_formatting_options().set_errors_abort(previous_); }
+
+  private:
+    bool previous_;
+};
+
+template <class Call> void expect_refused_driver(Call&& call)
+{
+  try
+  {
+    call();
+    FAIL() << "a refused SVD driver ran";
+  }
+  catch (SvdDriverDispatchError const& e)
+  {
+    EXPECT_EQ(e.driver(), SvdDriver::DivideAndConquer);
+    EXPECT_EQ(e.operation(), "svd");
+    EXPECT_EQ(e.failure(), KernelDispatchFailure::all_candidates_declined);
+    EXPECT_TRUE(std::ranges::any_of(e.backend_attempts(), [](auto const& attempt) {
+      return attempt.runtime_result == KernelAttempt::unsupported_instance;
+    }));
+    EXPECT_EQ(std::string_view(e.what()), "kernel dispatch failed for operation 'svd' with SVD driver "
+                                          "'DivideAndConquer': all runtime candidates declined");
+    auto const report = diagnostic_report(e);
+    ASSERT_EQ(report.statuses().size(), 1u);
+    EXPECT_EQ(report.statuses()[0].second, "Kernel dispatch failed for 'svd' with SVD driver 'DivideAndConquer'");
+  }
+}
+
 template <class S> class MpfrDecomposition : public testing::Test {};
 using Scalars = testing::Types<mpreal, complex<mpreal>>;
 TYPED_TEST_SUITE(MpfrDecomposition, Scalars);
@@ -477,6 +516,40 @@ TYPED_TEST(MpfrDecomposition, TruncationRetainsPrecisionAndReportsDiscardedWeigh
   auto result = truncated_svd(async::Async<DenseMatrix<S>>(std::move(a)), p, policy);
   check_precision(result.singular_values.get_wait(scheduler), p);
   EXPECT_EQ(result.truncation.get_wait(scheduler).retained_rank, 1);
+}
+
+TYPED_TEST(MpfrDecomposition, RefusedDriverIsNamed)
+{
+  ErrorModeGuard const throwing;
+  auto const p = Precision::bits(192);
+  auto const m = sample<TypeParam>(p);
+  auto const dc = SvdDriver::DivideAndConquer;
+  expect_refused_driver([&] { (void)svd(m, p, {.driver = dc}); });
+  expect_refused_driver([&] {
+    auto copy = m;
+    (void)svd(std::move(copy), p, {.driver = dc});
+  });
+  expect_refused_driver([&] { (void)truncated_svd(m, p, {}, {.driver = dc}); });
+  expect_refused_driver([&] { (void)svd(m, std::array{0}, std::array{1}, {.driver = dc}); });
+}
+
+TYPED_TEST(MpfrDecomposition, AsyncRefusedDriverIsNamed)
+{
+  ErrorModeGuard const throwing;
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  auto const p = Precision::bits(192);
+  auto const m = sample<TypeParam>(p);
+  using Matrix = std::remove_cvref_t<decltype(m)>;
+  auto const dc = SvdDriver::DivideAndConquer;
+  auto expect_refused_output = [&](auto const& output) {
+    expect_refused_driver([&] { (void)output.get_wait(scheduler); });
+  };
+  async::Async<Matrix> input(m);
+  expect_refused_output(svd(input, p, {.driver = dc}).singular_values);
+  expect_refused_output(svd(async::Async<Matrix>(m), p, {.driver = dc}).left_singular_vectors);
+  expect_refused_output(truncated_svd(input, p, {}, {.driver = dc}).singular_values);
+  expect_refused_output(truncated_svd(async::Async<Matrix>(m), p, {}, {.driver = dc}).truncation);
 }
 
 TEST(MpfrDecompositions, ClusterWidthUsesSpectrumPrecision)

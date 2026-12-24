@@ -8,6 +8,7 @@ heterogeneous-execution layers fit together.
 - [Bitwise reproducibility](reproducibility.md) describes fixed-configuration replay, provider settings and the caller’s choices.
 - [Architecture Overview](overview.md) is the concise map of implemented and
   planned layers.
+- [Insert-only lookup tables](insert_only_table.md) describes immutable entries, lock-free reads and the lifetime of borrowed values.
 - [Kernel Dispatch](kernel_dispatch.md) is the canonical contract for operation
   tags, backend lists, type probing, runtime decline, diagnostics, and dispatch
   failure.

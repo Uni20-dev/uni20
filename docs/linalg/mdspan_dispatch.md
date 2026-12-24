@@ -751,6 +751,10 @@ backend's `no`/`maybe`/`yes` type acceptance, together with its structured
 runtime result or `not eligible`. This records the dispatch decision without
 requiring each backend to construct text.
 
+The internal `_or_error` forms (`detail::dispatch_kernel_or_error` and
+`detail::dispatch_at_precision_or_error`) make the same walk and return the
+error, so that an entry point can refine it before raising.
+
 Operand metadata such as extents, strides, scalar type, layout type, and
 accessor kind may be added to optional structured diagnostics later.
 

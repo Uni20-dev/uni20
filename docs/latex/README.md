@@ -7,13 +7,13 @@ not fit the ordinary Markdown reference set.
   mathematical reference for `BlockTensor`. The paper defines sectors, spaces,
   maps and blocks, the operations on maps and the rules they obey, three ways of
   drawing diagrams, and the conventions for tensor-network objects. It is
-  current for the bosonic Abelian symmetries implemented today. For the planned
-  symmetry classes it defines the fusion and braiding data, works through
-  examples, and compares the options for block storage and normalization. It
-  also covers irreducible tensor operators, and what networks in two and three
-  dimensions require of each symmetry class. Section 16 proposes the
-  coefficients of the operations for a general symmetry. That material is
-  proposed.
+  current for bosonic Abelian symmetries. Uni20 also supports planar operations
+  with fermion parity. For other symmetry classes the paper defines the
+  fusion and braiding data, works through examples, and compares the options
+  for block storage and normalization. It also covers irreducible tensor
+  operators and what networks in two and three dimensions require of each
+  symmetry class. Section 16 proposes the coefficients of the operations for
+  a general symmetry.
   It replaces the earlier papers
   `planar-tensor-network-design` and `block-tensor-spaces-and-morphisms`.
 - `tensor_contraction.tex` and `tensor_contraction.pdf` preserve a November 2025

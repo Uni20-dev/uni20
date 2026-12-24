@@ -333,11 +333,13 @@ In CUDA builds, include `<uni20/symmetry/block_tensor_transfer.hpp>` and use
 for a readable host value. Both operations create independent owners. The
 resources must outlive the device tensor, even if it has no stored blocks.
 
-Transfers accept packed sparse and complete block tensors with trivially
+Transfers accept packed sparse, complete and diagonal block tensors with trivially
 copyable elements. They preserve the ordered spaces, symmetry, stored keys
 and block execution policy. They copy each logical block through its own
 storage partition and use unpadded destination storage. Missing blocks stay
-absent. A transfer never forms a dense tensor across charge sectors.
+absent. For `PackedDiagonalBlockStorage` the transfer copies only the stored
+components, including for rectangular blocks. A transfer never forms a dense
+tensor across charge sectors.
 
 ## 6. The layout: per-block record
 
@@ -408,7 +410,7 @@ For bosonic U(1), `adjoint(A)` presents `A : X -> Y` as a borrowed morphism
 from `Y` to `X`. The diagram reflects across a horizontal line and its wire
 arrows reverse. A planar transpose instead rotates the diagram 180°. The adjoint preserves order
 and explicit duality within each side.
-Each source block passes through the bosonic recoupling hook with its original
+Each source block passes through the recoupling hook with its original
 key. Its unit factor preserves the mapped block descriptor. Complex values are
 conjugated through the dense accessor. Numerical `conj(A)` retains the original
 boundary and keys and changes only the values on read. Composed views retain the
@@ -417,7 +419,7 @@ compressed diagonal exchanges its extents. For complex blocks, both views
 expose the same stored diagonal through a read-only, conjugated component span.
 Scaling and contraction can therefore skip the structural zeros.
 
-The implemented bosonic repartition moves the cut between the codomain and the
+Planar repartition moves the cut between the codomain and the
 domain. `repartition<Side, End, Count>` bends `Count` legs around the left or
 the right end, `repartition<N>` bends at the right end until the codomain has
 `N` legs, and `transpose` bends every leg. Each is a single view, whatever the
@@ -469,8 +471,30 @@ The planar operations that compute a new tensor follow the same rule.
   runtime scalars to it before they are summed. Compressed diagonal blocks are
   not accepted.
 
-For the bosonic Abelian symmetries every coefficient of these operations is
-one. The boundaries, the index sums and the pictures are in
+CUDA contractions accept packed diagonal **matrices**, including rectangular
+ones, on either side of an affine block or another diagonal matrix. The
+number of paired dense axes determines how the kernel reads the components.
+
+| Paired dense axes | Operation on a diagonal matrix |
+|---|---|
+| 0 | A tensor product contributes only where the matrix's two output indices agree. Two diagonal matrices impose this condition independently. |
+| 1 | A component scales a row or column of the other operand. |
+| 2 | The sum visits only the stored components and the matching diagonal entries of the other operand. |
+
+These cases include `tensor_product(s, u)` and
+`contract_pairs<AxisPair{0, 1}, AxisPair{1, 0}>(s, s)` for the CUDA SVD
+factors. The latter sums the squared singular values across sectors. It
+pairs two operands, so the single-tensor trace restriction does not apply.
+
+The CUDA [contraction kernel](../linalg/tensor_contraction.md) accepts
+matching single or double precision real or complex values, and a real
+diagonal with a complex operand of the same precision. Other scalar
+combinations and compressed blocks with dense rank other than two are
+excluded by the contraction constraints. For other ranks, explicitly
+`copy` the diagonal into full blocks on the same device before contracting.
+
+For [unique fusion with a trivial associator](categories.md#capabilities),
+every planar contribution has coefficient one. The boundaries, the index sums and the pictures are in
 [conventions.md](conventions.md) and in the mathematical reference
 (`docs/latex/block-tensor-mathematics.tex`).
 
@@ -558,6 +582,67 @@ deterministic per-edge tag agreement that SPMD MPI requires
 **Read/write.** Scaled and conjugated views are **input-only** (read-only): writing
 through them is ill-defined without un-scaling on store. A transposed view (pure
 stride flip, no scaling) may be assignable.
+
+### Joining and splitting two legs
+
+Include `<uni20/symmetry/block_tensor_join.hpp>`. For two legs of the same
+symmetry, `join_legs(a, b)` describes the map from the ordered pair
+`(a, b)` to a single leg `w`. It requires unique fusion and a trivial
+associator. No braiding is needed.
+
+```cpp
+auto u = join_legs(a, b);
+auto const& w = u.joined_space();
+auto joined = contract(t, adjoint(u)); // (v) <- (a, b) becomes (v) <- (w)
+auto back = contract(joined, u);       // (v) <- (a, b)
+```
+
+On the output side, `contract(u, t)` joins the two outputs and
+`contract(adjoint(u), joined)` splits the single output. With extra legs,
+use `contract_adjacent<2>` to join or `contract_adjacent<1>` to split.
+The map acts on the last inputs when placed on the right and the first
+outputs when placed on the left. The spaces must match exactly, including
+labels and explicit duals. Permute other legs into position first. Such a
+permutation can introduce a crossing.
+
+Two `QNumSpace` legs give a `QNumSpace` with their summed charge. Every
+other pair of `QNumSpace`, `LocalSpace` and `BlockSpace` legs gives a
+`BlockSpace`. Duals contribute their dual charges and keep the original
+basis order. **The order inside each joined sector is the block SVD order.**
+Group pairs by total charge, retaining lexicographic key order within each
+group. Distinct occurrences of a local charge occupy distinct positions.
+Within a pair of multiplicities `m` and `n`, entry `(i, j)` goes to
+`offset + i + m * j`, so the first leg varies fastest. A fixed charge or a
+single local occurrence contributes multiplicity one. For example, if
+two pairs contribute sizes 2 × 3 and 1 × 2 to one charge, their offsets
+are 0 and 6. The joined multiplicity is 8.
+
+The map and its adjoint share immutable spaces and positions. They have no
+elements, scalar type or storage policy. Each application owns its result
+and copies values without arithmetic, preserving the tensor's scalar type,
+precision, signed zeros and NaN payloads. By default it packs sparse blocks
+in the tensor's leaf storage. Use `contract<OutputStorage>` or
+`contract_adjacent<N, OutputStorage>` to choose another local block policy
+with the same leaf storage. Parallel output policies submit a synchronous
+scheduler batch with one work item per target block that receives data.
+All fragments going to that block are copied by the same work item.
+CUDA uses strided copies on the same device.
+Async storage and compressed diagonal blocks are unsupported.
+
+Joining leaves zeros at every position whose source block is missing,
+at the tensor's precision. Splitting stores **every** piece of each stored
+joined block, including zero pieces. A round trip can therefore add stored
+keys while preserving all values. Complete output storage also includes
+every other legal block as a zero.
+
+For a small reference calculation, `materialize_join<double>(u)` builds
+the forward map explicitly as a host `BlockTensor` of zeros and ones.
+This defaults to `BosonicAbelian`. For any other unique-fusion category
+`C`, use `materialize_join<double, C>(u)`.
+Pass a precision for a runtime scalar, as in `materialize_join<mpreal>(u, p)`.
+The stored map can be much larger than the tensor it acts on. Only the
+materialized tensor supports ordinary tensor operations such as `norm_host`
+and `linalg::svd`.
 
 ### Positional contraction and partial trace
 
@@ -695,15 +780,27 @@ The shared bond requires reduced vectors. Use the staged `block_svd`
 interface below for unpaired full bases or to name the bond at
 materialization.
 
-All three factors stay on the source device. The device storage of the
-diagonal map is an implementation detail and will change. Use `auto` for
-the result. On the host (real or complex) and for real CUDA maps,
-`contract(u, contract(s, vh))` reconstructs the map. For complex CUDA
-contractions first convert the diagonal to the complex scalar type on
-the device. For each retained block, use `linalg::set_matrix` to make a
-complex identity and `linalg::scale_columns` with the real block's
-`diagonal_view<0, 1>`. The [map reconstruction test](../../tests/symmetry/test_block_svd_maps.cpp)
-shows the complete conversion. Both map calls are synchronous. The
+All three factors stay on the source device. For both real and complex
+maps, `contract(u, contract(s, vh))` and `contract(contract(u, s), vh)`
+reconstruct the retained contribution on the host or on CUDA. Use `auto`
+for the result because the storage policy of `s` is an implementation detail.
+
+On CUDA each retained sector of dimension `D` stores `D` real values copied
+from its device spectrum. Contracting this diagonal map with one leg of a
+dense block scales the corresponding rows or columns in a single kernel.
+The kernel accepts real factors for complex blocks of the same precision.
+It needs neither a square temporary nor a host transfer. See the
+[map reconstruction test](../../tests/symmetry/test_block_svd_maps.cpp).
+
+On either device, `norm(s)`, `inner_product(s, s)`, `scale(s, factor)` and
+`axpy(s, factor, s)` use the stored components. An adjoint, transpose,
+permutation or repartition keeps the same component storage. The adjoint
+conjugates complex components. As on the host, `contract(s, s)` produces
+a packed sparse tensor with full numerical blocks. A caller that needs
+strided blocks for a planar trace can explicitly `copy` the diagonal into
+a full block tensor with matching spaces and keys.
+
+Both map calls are synchronous. The
 [asynchronous SVD calls](../tensor/operations.md) take dense matrices.
 
 ### Selecting leading sector triplets
@@ -1009,7 +1106,7 @@ Materialization builds a bond `B` from the selected multiplicities.
 `eigenvectors` is an isometry `W : B → X` with the original codomain
 legs followed by the bond. `eigenvalues` is a real packed diagonal
 `Λ : B → B` with the original signs. A full selection gives
-`A = W Λ W†`. The packed diagonal storage currently requires host memory.
+`A = W Λ W†`. This eigendecomposition materializes its diagonal on the host.
 
 ## 10. Decisions made
 
@@ -1045,9 +1142,9 @@ legs followed by the bond. `eigenvalues` is a real packed diagonal
   styles. Factors supply styles at runtime. The tensor admits a symmetry by
   the [admission table](categories.md#admission), including the current
   trivial-associator requirement.
-- `BosonicAbelianBlockTensor` restricts all current block operations,
-  including planar operations, to the default category. Admission alone
-  allows construction. The opaque key leaves room for a `CouplingDescriptor`.
+- `PlanarBlockTensor` covers unique fusion with any braiding style.
+  `BosonicAbelianBlockTensor` is required for crossings, positional leg
+  pairs and tensor networks. The opaque key leaves room for a `CouplingDescriptor`.
 - Per-block layout record `(buffer, offset, strides, location, coupling_factor)`;
   per-block location; > 1 buffer per device allowed; cross-location moves explicit;
   `LocalSpace` interleave permitted for zero-copy coalescing. Distributed: structure

@@ -1,6 +1,7 @@
 #include "block_tensor_test_indices.hpp"
 #include <gtest/gtest.h>
 #include <uni20/symmetry/block_tensor_contract.hpp>
+#include <uni20/symmetry/block_tensor_join.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
 #include <uni20/symmetry/block_tensor_trace.hpp>
@@ -33,7 +34,9 @@ concept Downloadable = requires(TransferMatrix<CategoryType, CudaStorage> const&
 
 using NoBraiding = Category<FusionStyle::unique, BraidingStyle::none>;
 static_assert(Uploadable<BosonicAbelian> && Downloadable<BosonicAbelian>);
-static_assert(!Uploadable<NoBraiding> && !Downloadable<NoBraiding>);
+static_assert(Uploadable<NoBraiding> && Downloadable<NoBraiding>);
+using Multiple = Category<FusionStyle::multiplicity_free, BraidingStyle::bosonic>;
+static_assert(!Uploadable<Multiple> && !Downloadable<Multiple>);
 
 class BlockTensorCudaViews : public ::testing::Test {
   protected:
@@ -43,6 +46,178 @@ class BlockTensorCudaViews : public ::testing::Test {
       if (cudaGetDeviceCount(&n) != cudaSuccess || !n) GTEST_SKIP() << "CUDA device unavailable";
     }
 };
+
+TEST_F(BlockTensorCudaViews, JoinAndSplitPaddedBlocksOnTheSameDevice)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  // The first block has 3^4 doubles, leaving a gap before the next 64-byte boundary.
+  BlockSpace leg(sym, {{QNum::identity(sym), 3}, {make_qnum(sym, {{"N", 1}}), 1}});
+  using Padded = PackedSparseBlockStorage<CudaStorage, 64>;
+  using Host =
+      BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedSparseBlockStorage<>>;
+  BlockKey<4> const first{{0, 0, 0, 0}}, second{{0, 1, 1, 0}};
+  Host source(sym, Codomain{leg, leg}, Domain{leg, leg}, {first, second});
+  std::uint64_t bits = 0x7ff8000000000000ULL;
+  for (auto key : source.stored_keys())
+  {
+    auto block = source.block(key);
+    test::for_each_block_index(block, [&](auto... i) { block[i...] = std::bit_cast<double>(++bits); });
+  }
+  source.block(second)[1, 0, 0, 1] = -0.0;
+
+  auto const u = join_legs(leg, leg);
+  auto device = to_device(source, resources);
+  auto inputs = contract<Padded>(device, adjoint(u));
+  auto both = contract<Padded>(u, inputs);
+  auto outputs = contract<Padded>(both, u);
+  auto result = contract(adjoint(u), outputs);
+  static_assert(std::same_as<typename decltype(result)::storage_policy, Storage>);
+  EXPECT_TRUE(inputs.storage().has_padding());
+  EXPECT_TRUE(both.storage().has_padding());
+  EXPECT_TRUE(outputs.storage().has_padding());
+  EXPECT_EQ(&result.allocation_context(), &resources);
+
+  auto back = to_host(result);
+  ASSERT_EQ(back.stored_block_count(), 5u);
+  ASSERT_TRUE(back.contains(first));
+  ASSERT_TRUE(back.contains(second));
+  for (auto key : back.stored_keys())
+  {
+    auto block = back.block(key);
+    test::for_each_block_index(block, [&](auto... i) {
+      auto const expected = source.contains(key) ? source.block(key)[i...] : 0.0;
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(block[i...]), std::bit_cast<std::uint64_t>(expected));
+    });
+  }
+}
+
+TEST_F(BlockTensorCudaViews, PackedDiagonalTransfersOnlyStoredComponents)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  auto zero = QNum::identity(sym);
+  auto one = make_qnum(sym, {{"N", 1}});
+  auto two = make_qnum(sym, {{"N", 2}});
+  BlockSpace rows(sym, {{zero, 5}, {one, 2}, {two, 1}}, "rows");
+  BlockSpace cols(sym, {{zero, 3}, {one, 2}, {two, 7}}, "cols");
+  using Diagonal = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  BlockKey<2> first{{0, 0}}, absent{{1, 1}}, last{{2, 2}};
+  Diagonal host(sym, Codomain{rows}, Domain{cols}, {last, first});
+  host.diagonal_values(first)[1] = {2, -3};
+  host.diagonal_values(last)[0] = {-4, 5};
+
+  auto device = to_device(host, resources);
+  static_assert(DiagonalBlockTensorView<decltype(device)> && !ImmediateBlockTensorView<decltype(device)>);
+  auto block = device.block(first);
+  static_assert(MutableDiagonalMdspecLike<decltype(block.mdspec())>);
+  static_assert(CudaAccessibleMdspec<decltype(block.mdspec())> && !HostAccessibleMdspec<decltype(block.mdspec())>);
+  static_assert(!MutableMdspecLike<decltype(std::as_const(block).mdspec())>);
+  EXPECT_EQ(&device.allocation_context(), &resources);
+  EXPECT_EQ(device.storage().buffer().size(), 4u);
+  EXPECT_EQ(device.diagonal_values(first).extent(0), 3);
+  EXPECT_EQ(device.diagonal_values(last).extent(0), 1);
+  EXPECT_FALSE(device.find_block(absent));
+  auto copy = to_host(device);
+  static_assert(std::same_as<decltype(copy), Diagonal>);
+  EXPECT_EQ(copy.codomain(), host.codomain());
+  EXPECT_EQ(copy.domain(), host.domain());
+  EXPECT_TRUE(std::ranges::equal(copy.stored_keys(), host.stored_keys()));
+  for (auto key : host.stored_keys())
+    EXPECT_TRUE(std::ranges::equal(copy.diagonal_values(key), host.diagonal_values(key)));
+
+  Diagonal empty(sym, Codomain{rows}, Domain{cols}, {});
+  auto no_blocks = to_device(empty, resources);
+  EXPECT_EQ(no_blocks.storage().buffer().size(), 0u);
+  EXPECT_TRUE(to_host(no_blocks).stored_keys().empty());
+}
+
+TEST_F(BlockTensorCudaViews, PackedDiagonalScalesRectangularBlocksAndAccumulates)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  auto zero = QNum::identity(sym);
+  BlockSpace rows(sym, {{zero, 3}}, "rows");
+  BlockSpace cols(sym, {{zero, 2}}, "cols");
+  BlockKey<2> key{{0, 0}};
+  using Diagonal = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  Diagonal host(sym, Codomain{rows}, Domain{cols}, {key});
+  host.diagonal_values(key)[0] = {1, -2};
+  host.diagonal_values(key)[1] = {3, 4};
+  auto device = to_device(host, resources);
+  auto diagonal = device.block(key);
+  DenseMatrix<cdouble> input(4, 2), initial(3, 4);
+  for (index_type i = 0; i < 4; ++i)
+  {
+    input[i, 0] = cdouble{double(i), 2};
+    input[i, 1] = cdouble{1, -double(i)};
+    for (index_type j = 0; j < 3; ++j)
+      initial[j, i] = cdouble{double(i + j), -1};
+  }
+  auto dense = to_device(input, resources);
+  auto out = to_device(initial, resources);
+  // Contract the last axis of both inputs. The third output row has no product term.
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 1> axes{{{1, 1}}};
+  linalg::contract(out, 2., diagonal, dense, axes, -1.);
+  auto result = to_host(out);
+  for (index_type i = 0; i < 4; ++i)
+  {
+    for (index_type j = 0; j < 2; ++j)
+      EXPECT_EQ((result[j, i]), (2. * host.diagonal_values(key)[j] * input[i, j] - initial[j, i]));
+    EXPECT_EQ((result[2, i]), (-initial[2, i]));
+  }
+}
+
+TEST_F(BlockTensorCudaViews, RectangularDiagonalOuterProductsAndReductionsMatchHost)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  auto zero = QNum::identity(sym);
+  BlockSpace rows(sym, {{zero, 3}}, "rows");
+  BlockSpace cols(sym, {{zero, 2}}, "cols");
+  BlockKey<2> key{};
+  using Real = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  using ComplexMap = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>>;
+  Real d(sym, Codomain{rows}, Domain{cols}, {key});
+  ComplexMap e(sym, Codomain{cols}, Domain{rows}, {key});
+  d.diagonal_values(key)[0] = 2;
+  d.diagonal_values(key)[1] = -3;
+  e.diagonal_values(key)[0] = {1, 2};
+  e.diagonal_values(key)[1] = {4, -3};
+  Tensor<cdouble, 3> m(2, 4, 3);
+  test::for_each_block_index(m,
+                             [&](auto i, auto j, auto k) { m[i, j, k] = cdouble(1 + i + 2 * j + 7 * k, 3 * i - j); });
+  auto a = to_device(d, resources);
+  auto b = to_device(e, resources);
+  auto c = to_device(m, resources);
+
+  auto check = [&](auto out, auto const& left, auto const& right, auto const& gpu_left, auto const& gpu_right,
+                   auto axes) {
+    using Coefficients = std::pair<cdouble, cdouble>;
+    for (auto const& [alpha, beta] :
+         {Coefficients{{2, -1}, {}}, Coefficients{{2, -1}, {-1, 2}}, Coefficients{{}, {-1, 2}}})
+    {
+      fill(out, cdouble{7, -4});
+      auto device = to_device(out, resources);
+      linalg::contract(out, alpha, left, right, axes, beta);
+      linalg::contract(device, alpha, gpu_left, gpu_right, axes, beta);
+      auto result = to_host(device);
+      test::for_each_block_index(out, [&](auto... i) { EXPECT_EQ((result[i...]), (out[i...])); });
+    }
+  };
+  using Pair = std::pair<std::size_t, std::size_t>;
+  constexpr std::array<Pair, 0> outer{};
+  constexpr std::array<Pair, 2> crossed{{{0, 1}, {1, 0}}};
+  check(Tensor<cdouble, 4>(3, 2, 2, 3), d.block(key), e.block(key), a.block(key), b.block(key), outer);
+  check(Tensor<cdouble, 4>(2, 3, 3, 2), e.block(key), d.block(key), b.block(key), a.block(key), outer);
+  check(Tensor<cdouble, 0>(extents<index_type>{}), d.block(key), e.block(key), a.block(key), b.block(key), crossed);
+  check(Tensor<cdouble, 0>(extents<index_type>{}), e.block(key), d.block(key), b.block(key), a.block(key), crossed);
+  check(Tensor<cdouble, 5>(3, 2, 2, 4, 3), d.block(key), m, a.block(key), c, outer);
+  check(Tensor<cdouble, 5>(2, 4, 3, 3, 2), m, d.block(key), c, a.block(key), outer);
+  // Pair the first and last axes of m. The middle axis remains free.
+  check(Tensor<cdouble, 1>(4), d.block(key), m, a.block(key), c, std::array<Pair, 2>{{{0, 2}, {1, 0}}});
+  check(Tensor<cdouble, 1>(4), m, d.block(key), c, a.block(key), std::array<Pair, 2>{{{2, 0}, {0, 1}}});
+}
 
 TEST_F(BlockTensorCudaViews, PackedTransferPreservesOccurrencesAndBitsAcrossPadding)
 {
@@ -189,6 +364,35 @@ void expect_matches_host(auto const& result, auto const& host, auto const& sourc
     auto ref = host.block(key);
     test::for_each_block_index(ref, [&](auto... i) { EXPECT_EQ((out[i...]), (ref[i...])); });
   }
+}
+
+TEST_F(BlockTensorCudaViews, JoinAndSplitConjugatedDeviceViews)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  Symmetry sym{"N:U(1)"};
+  auto const zero = QNum::identity(sym), one = make_qnum(sym, {{"N", 1}});
+  // Both (0,1) and (1,0) contribute to the same joined block.
+  BlockSpace a(sym, {{zero, 2}, {one, 1}}, "a");
+  BlockSpace b(sym, {{zero, 3}, {one, 2}}, "b");
+  BlockSpace v(sym, {{one, 2}}, "v");
+  using Host = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedCompleteBlockStorage<>>;
+  Host host(sym, Codomain{v}, Domain{a, b});
+  double next = 0;
+  for (auto key : host.stored_keys())
+  {
+    auto block = host.block(key);
+    test::for_each_block_index(block, [&](auto... i) {
+      ++next;
+      block[i...] = cdouble(next, -2 * next);
+    });
+  }
+
+  auto const u = join_legs(a, b);
+  auto const host_joined = contract(host, adjoint(u));
+  auto const t = to_device(host, resources);
+  auto const joined = to_device(host_joined, resources);
+  expect_matches_host(contract(u, adjoint(t)), adjoint(host_joined), t);
+  expect_matches_host(contract(adjoint(u), adjoint(joined)), adjoint(host), joined);
 }
 
 TEST_F(BlockTensorCudaViews, IndependentCudaLeafAllocationsRespectBaseAlignment)
