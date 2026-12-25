@@ -971,12 +971,12 @@ template <class State, class Site>
 
 /// \brief The ring of two tensors applied to a state, the second tensor closing the ring.
 /// \details out[u1, u2] = sum T[b,d1 ; u1,a] Tc[a,d2 ; u2,b] v[d1, d2], with T = `t` and Tc = `closing`.
-/// \throws std::invalid_argument If the symmetry is not bosonic Abelian.
+/// \pre The symmetry is bosonic Abelian.  Nothing is checked here: `block_ring_levels` checks it once, and its
+///      solver calls this function in every iteration.
 template <uni20::Real R, class Storage>
 void ring_apply(ring_state2<R, Storage>& out, site_tensor<R, Storage> const& t, site_tensor<R, Storage> const& closing,
                 ring_state2<R, Storage> const& v)
 {
-  detail::require_bosonic_abelian(t.symmetry());
   using uni20::BoundaryEnd;
   using uni20::MorphismSide;
   using uni20::repartition;
@@ -994,12 +994,12 @@ void ring_apply(ring_state2<R, Storage>& out, site_tensor<R, Storage> const& t, 
 /// \brief The ring of three tensors applied to a state, the third tensor closing the ring.
 /// \details out[u1, u2, u3] = sum T[b,d1 ; u1,a] T[e,d2 ; u2,b] Tc[a,d3 ; u3,e] v[d1, d2, d3], with T = `t` and
 ///          Tc = `closing`.
-/// \throws std::invalid_argument If the symmetry is not bosonic Abelian.
+/// \pre The symmetry is bosonic Abelian.  Nothing is checked here: `block_ring_levels` checks it once, and its
+///      solver calls this function in every iteration.
 template <uni20::Real R, class Storage>
 void ring_apply(ring_state3<R, Storage>& out, site_tensor<R, Storage> const& t, site_tensor<R, Storage> const& closing,
                 ring_state3<R, Storage> const& v)
 {
-  detail::require_bosonic_abelian(t.symmetry());
   using uni20::BoundaryEnd;
   using uni20::MorphismSide;
   using uni20::repartition;
