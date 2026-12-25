@@ -833,8 +833,9 @@ element type the flow takes.
 
 `clock_potts_hotrg_example.cpp` coarse-grains the square-lattice `q`-state clock
 and Potts models with HOTRG on Z(q) block tensors. The engine is `abelian_hotrg.hpp`,
-the engine of both this example and the XY example, generic over one U(1) or
-Z(N) factor. The modules `clock_model.hpp` and `potts_model.hpp` give the vertex
+the engine of both this example and the XY example. It runs on any bosonic
+Abelian symmetry of the library; these two examples use it with one Z(q) and one
+U(1) factor. The modules `clock_model.hpp` and `potts_model.hpp` give the vertex
 of each model, built on `zn_vertex.hpp`; `clock_potts_hotrg.hpp` selects between
 them. The site tensor is the morphism `T : (l, d) ← (u, r)` with
 `q_u + q_r = q_l + q_d (mod q)`, one 1 x 1 block per conserving key, and the
