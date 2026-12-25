@@ -43,18 +43,10 @@ TEST(HotrgChargeGroup, U1UsesTheIntegerCharge)
 {
   Symmetry const sym{"N:U(1)"};
   auto const group = charge_group::of(sym);
-  EXPECT_EQ(group.name(), "N");
-  EXPECT_EQ(group.order(), 0u);
   EXPECT_EQ(group.label(make_qnum(sym, {{"N", -3}})), -3);
   EXPECT_EQ(group.identity(), 0);
-  EXPECT_EQ(group.dual(-3), 3);
   EXPECT_EQ(group.add(2, -5), -3);
   EXPECT_EQ(group.distance(-4), 4);
-  EXPECT_TRUE(group.self_dual(0));
-  EXPECT_FALSE(group.self_dual(1));
-  EXPECT_TRUE(group.representative(0));
-  EXPECT_TRUE(group.representative(2));
-  EXPECT_FALSE(group.representative(-2));
   EXPECT_TRUE(group.has_twist());
   EXPECT_TRUE(group.twist_flips(-3));
   EXPECT_FALSE(group.twist_flips(4));
@@ -65,15 +57,10 @@ TEST(HotrgChargeGroup, ZnUsesResidues)
 {
   Symmetry const sym{"Q:Z(3)"};
   auto const group = charge_group::of(sym);
-  EXPECT_EQ(group.order(), 3u);
   EXPECT_EQ(group.label(make_qnum(sym, {{"Q", Z(3)(2)}})), 2);
   EXPECT_EQ(group.label(make_qnum(sym, {{"Q", Z(3)(-1)}})), 2);
-  EXPECT_EQ(group.dual(1), 2);
-  EXPECT_EQ(group.dual(0), 0);
   EXPECT_EQ(group.add(2, 2), 1);
   EXPECT_EQ(group.distance(2), 1);
-  EXPECT_TRUE(group.representative(1));
-  EXPECT_FALSE(group.representative(2));
   EXPECT_FALSE(group.has_twist());
   EXPECT_THROW(static_cast<void>(group.twist_flips(1)), std::invalid_argument);
   EXPECT_EQ(group.qnum(2), make_qnum(sym, {{"Q", Z(3)(2)}}));
@@ -82,16 +69,10 @@ TEST(HotrgChargeGroup, ZnUsesResidues)
 TEST(HotrgChargeGroup, EvenZnHasASelfDualChargeAndATwist)
 {
   auto const four = charge_group::of(Symmetry{"Q:Z(4)"});
-  EXPECT_TRUE(four.self_dual(2));
-  EXPECT_TRUE(four.representative(2));
   EXPECT_EQ(four.distance(2), 2);
   EXPECT_TRUE(four.has_twist());
   EXPECT_TRUE(four.twist_flips(3));
   EXPECT_FALSE(four.twist_flips(2));
-
-  auto const two = charge_group::of(Symmetry{"Q:Z(2)"});
-  EXPECT_TRUE(two.self_dual(1));
-  EXPECT_TRUE(two.representative(1));
 }
 
 TEST(HotrgChargeGroup, RefusesWhatItCannotDescribe)

@@ -1,22 +1,22 @@
-// abelian_hotrg.hpp -- a 2D HOTRG on block tensors with one U(1) or Z(N) symmetry factor.
+// abelian_hotrg.hpp -- a 2D HOTRG on block tensors with a bosonic Abelian symmetry.
 //
 // Scope: bosonic Abelian, multiplicity-free.  Uni20's "Bosonic Abelian BlockTensor Prototype"
 // (docs/symmetry/README.md) is the tensor model this engine uses: every sector of a space is one
-// charge of one factor, a degree-one quantum number, and every block of a tensor is addressed by
-// its charge keys.  The symmetry is a single U(1) or Z(N) factor with integer charges.
+// charge, a degree-one quantum number, and every block of a tensor is addressed by its charge
+// keys.  The symmetry is any bosonic Abelian symmetry of the library, none included: for example
+// no symmetry, parity, one U(1) or Z(N) factor, or a product of factors.
 //
-// One engine serves both groups: the XY example (xy_hotrg_example.cpp) runs it on a U(1) vertex,
+// One engine serves them all: the XY example (xy_hotrg_example.cpp) runs it on a U(1) vertex,
 // and the q-state clock and Potts example (clock_potts_hotrg_example.cpp) on a Z(q) vertex.
-// `charge_group` is the only code that knows which group the factor is.  Everything else asks it
-// for the identity, the dual, the sum and the distance of charges, for the representative of a
-// charge and its dual, and for the sign of the twist.
+// A charge is the library's `QNum`, and charges are compared in the library's order.
+// Integer labels for one U(1) or Z(N) factor live in charge_labels.hpp.
 //
 // It is the dense engine of dense_hotrg.hpp with the site tensor replaced by a charge-conserving
 // BlockTensor and the cut made per charge sector.  Every contraction, bend and permutation is a
 // block-tensor operation, and the cut uses block_svd or host block_eigh on the fused Gram,
 // with the states of the new bond chosen by a rule (`cut_rule`): a global bond dimension, the
-// same with a charge and its dual kept together, a largest charge distance, or explicit D_q per
-// charge.
+// same with a charge and its dual kept together, either of them restricted by a test on the
+// charge (`allowed`), or explicit D_q per charge.
 //
 // The site tensor is the morphism
 //
@@ -30,18 +30,18 @@
 //
 // with key and dense block order [l, d, u, r]: inputs on the top and right, outputs on the left
 // and bottom, as in the drawing convention of #388 and the MPO site (a row of the lattice is an
-// MPO).  Charges add in the group, modulo N for Z(N).  The two vertical faces share one
-// BlockSpace and the two horizontal faces another, so stacked copies contract without any change
-// of space.
+// MPO).  Charges add in the group of the symmetry.  The two vertical faces share one BlockSpace
+// and the two horizontal faces another, so stacked copies contract without any change of space.
 //
 // The engine is the mirror image of dense_hotrg.hpp's: the step along y takes its isometry from
 // the Gram of the fused right pair, whose legs are inputs, and closes the left pair with the
 // adjoint.  The two engines agree on a vertex that is symmetric under the mirror.
 //
 // `ring_levels` and `block_ring_levels` read transfer-matrix spectra of the coarse tensor per
-// charge sector, periodic or with the twist (-1)^q on the closing bond: the rotation by pi, the
-// U(1) element pi or the Z(N) element N/2.  A Z(N) of odd N has no such twist.  The rings of two
-// and three tensors are applied to a block-tensor state and diagonalized by Uni20's restarted
+// charge sector, periodic or with a twist on the closing bond: a sign per charge (`charge_sign`),
+// such as (-1)^q of a U(1) charge or (-1)^k of a Z(N) charge at even N: the rotation by pi, the
+// U(1) element pi or the Z(N) element N/2.  A Z(N) of odd N has no rotation by pi.  The rings of
+// two and three tensors are applied to a block-tensor state and diagonalized by Uni20's restarted
 // Arnoldi solver (uni20/krylov).
 //
 // The contractions, the Gram and the one-tensor reader are written for any real element type
@@ -49,7 +49,6 @@
 // types uni20::block_svd and the Krylov solver have providers for (`uni20::LapackScalar`).
 #pragma once
 
-#include "charge_labels.hpp"
 #include "hotrg_profile.hpp"
 
 #include <uni20/core/math.hpp>
@@ -71,8 +70,6 @@
 #include <uni20/symmetry/block_tensor_transfer.hpp>
 #include <uni20/symmetry/qnum.hpp>
 #include <uni20/symmetry/symmetry.hpp>
-#include <uni20/symmetry/u1.hpp>
-#include <uni20/symmetry/zn.hpp>
 #include <uni20/tensor/permute.hpp>
 
 #include <algorithm>
@@ -80,14 +77,11 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
 #include <span>
 #include <stdexcept>
-#include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -1089,8 +1083,8 @@ struct ring_options
 /// \details The ring commutes with the translation S of its m tensors (ring_translate), where
 ///          S^m is 1, or with a twist the sign of the sector's charge, and every level whose S
 ///          eigenvalue is not real is an exactly degenerate pair: on a ring of two every level of a
-///          sector whose charge the twist flips (the pi-twisted sectors of odd charge), and on a ring
-///          of three every level of nonzero ring momentum.  The solver starts from one vector and
+///          sector whose charge the twist flips (for the twist by pi, the sectors of odd charge), and on a
+///          ring of three every level of nonzero ring momentum.  The solver starts from one vector and
 ///          returns such a pair once or twice, as rounding decides, so with ring_momentum::any only
 ///          the leading level of a sector is reliable.  With ring_momentum::zero the iteration stays
 ///          in the sector S = 1, where the levels the level spectroscopy reads are, and returns each

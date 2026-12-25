@@ -80,18 +80,6 @@ class charge_group {
       return group;
     }
 
-    /// \brief The kind of group.
-    [[nodiscard]] group_kind kind() const { return kind_; }
-
-    /// \brief N for Z(N); 0 for U(1).
-    [[nodiscard]] std::uint64_t order() const { return order_; }
-
-    /// \brief The factor name.
-    [[nodiscard]] std::string const& name() const { return name_; }
-
-    /// \brief The symmetry this group was read from.
-    [[nodiscard]] uni20::symmetry::Symmetry const& symmetry() const { return symmetry_; }
-
     /// \brief The label of a quantum number: the value for U(1), the residue for Z(N).
     /// \throws std::invalid_argument If the charge is a half-integer.
     [[nodiscard]] int label(uni20::symmetry::QNum const& q) const
@@ -112,9 +100,6 @@ class charge_group {
     /// \brief The label of the trivial charge.
     [[nodiscard]] int identity() const { return 0; }
 
-    /// \brief The label of the dual charge: -q, or (N - k) mod N.
-    [[nodiscard]] int dual(int label) const { return kind_ == group_kind::u1 ? -label : reduce(-std::int64_t{label}); }
-
     /// \brief The label of a sum of charges: a + b, or (a + b) mod N.
     [[nodiscard]] int add(int a, int b) const
     {
@@ -127,15 +112,6 @@ class charge_group {
       if (kind_ == group_kind::u1) return label < 0 ? -label : label;
       int const k = reduce(label);
       return std::min(k, static_cast<int>(order_) - k);
-    }
-
-    /// \brief Whether a charge is its own dual.
-    [[nodiscard]] bool self_dual(int label) const { return dual(label) == label; }
-
-    /// \brief Whether a charge is the representative of the pair {q, dual(q)}: q >= 0 or k <= N - k.
-    [[nodiscard]] bool representative(int label) const
-    {
-      return kind_ == group_kind::u1 ? label >= 0 : label <= static_cast<int>(order_) - label;
     }
 
     /// \brief Whether the group has a twist: a U(1), or a Z(N) with N even.
