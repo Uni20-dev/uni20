@@ -1,11 +1,11 @@
 // Observables and crossing interpolation for the XY HOTRG example.
 #pragma once
-#include "u1_hotrg.hpp"
+#include "abelian_hotrg.hpp"
 #include <uni20/core/math_constants.hpp>
 
 namespace uni20::examples::xy_hotrg
 {
-namespace hotrg = uni20::examples::u1_hotrg;
+namespace hotrg = uni20::examples::abelian_hotrg;
 using hotrg::idx;
 
 template <class R> R missing() { return uni20::numeric_limits<R>::quiet_NaN(); }

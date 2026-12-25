@@ -1,4 +1,4 @@
-#include "../../examples/models/u1_hotrg.hpp"
+#include "../../examples/models/abelian_hotrg.hpp"
 #include "../../examples/models/xy_model.hpp"
 #include "block_tensor_test_indices.hpp"
 #include <gtest/gtest.h>
@@ -7,7 +7,7 @@
 namespace
 {
 using namespace uni20;
-namespace hotrg = uni20::examples::u1_hotrg;
+namespace hotrg = uni20::examples::abelian_hotrg;
 namespace xy_model = uni20::examples::xy_model;
 
 class XyHotrgCuda : public ::testing::Test {

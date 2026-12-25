@@ -1,6 +1,6 @@
+#include "abelian_hotrg_reference.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
-#include "u1_hotrg_reference.hpp"
 
 #include <uni20/core/math_constants.hpp>
 
@@ -16,8 +16,8 @@ namespace uni20::examples::clock_potts_hotrg
 {
 namespace
 {
-namespace hotrg = u1_hotrg;
-namespace reference = u1_hotrg::reference;
+namespace hotrg = abelian_hotrg;
+namespace reference = abelian_hotrg::reference;
 namespace dense = uni20::examples::dense_hotrg;
 using hotrg::idx;
 

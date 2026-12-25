@@ -519,7 +519,7 @@ and untruncated flows, and where the products of a step run.
 `xy_hotrg_example.cpp` coarse-grains the square-lattice XY model with HOTRG on
 U(1) block tensors. The model module `xy_model.hpp` gives the site tensor
 (`xy_model::block_vertex`). The algorithm lives in the example-local header
-`u1_hotrg.hpp`: the dense engine of `dense_hotrg.hpp` with the site tensor
+`abelian_hotrg.hpp`: the dense engine of `dense_hotrg.hpp` with the site tensor
 replaced by the charge-conserving morphism `T : (l, d) ← (u, r)`, a
 `BlockTensor` in `PackedSparseBlockStorage<>` by default. Its inputs are on the top and
 right and its outputs on the left and bottom, as in the
@@ -629,7 +629,7 @@ are inputs. The XY vertex is symmetric under the mirror, so the two engines
 agree. In block form the mirror is not a plain exchange of the horizontal
 labels. With directed charges it sends `(l, r)` to `(−r, −l)`, because the
 selection rule `l + d = u + r` must still hold. The comparison therefore goes
-through `to_dense_reference` (`u1_hotrg_reference.hpp`). It expands a site
+through `to_dense_reference` (`abelian_hotrg_reference.hpp`). It expands a site
 tensor into a dense array, mapping its right leg to the dense left leg and its
 left leg to the dense right leg.
 
@@ -822,14 +822,14 @@ vertex would overflow. Vertex weights, spectroscopy and crossing interpolation
 use the selected scalar precision, including parsing the temperature grid.
 
 The dense arrays these checks compare against are in
-`u1_hotrg_reference.hpp`. They leave the symmetry-aware path and are used for
+`abelian_hotrg_reference.hpp`. They leave the symmetry-aware path and are used for
 comparison only. `uni20_models_tests` runs the same comparisons in every
 element type the flow takes.
 
 ## Clock and Potts HOTRG on Z(q) block tensors
 
 `clock_potts_hotrg_example.cpp` coarse-grains the square-lattice `q`-state clock
-and Potts models with HOTRG on Z(q) block tensors. The engine is `u1_hotrg.hpp`,
+and Potts models with HOTRG on Z(q) block tensors. The engine is `abelian_hotrg.hpp`,
 the engine of both this example and the XY example, generic over one U(1) or
 Z(N) factor. The modules `clock_model.hpp` and `potts_model.hpp` give the vertex
 of each model, built on `zn_vertex.hpp`; `clock_potts_hotrg.hpp` selects between

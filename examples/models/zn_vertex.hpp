@@ -1,5 +1,5 @@
 // zn_vertex.hpp -- a Z(q) vertex built from a list of bond Fourier weights, as a block tensor for
-// u1_hotrg.hpp and as a dense spin-basis tensor for dense_hotrg.hpp; and the dense vertex in an
+// abelian_hotrg.hpp and as a dense spin-basis tensor for dense_hotrg.hpp; and the dense vertex in an
 // external field with its one-site impurity tensors, in the spin and in the charge basis.
 //
 // The weights lambda_0 .. lambda_{q-1} are those of dense_hotrg::bond_weights: the bond matrix
@@ -20,8 +20,8 @@
 // do not check it.  A field breaks Z(q), so these forms are dense and have no block tensor.
 #pragma once
 
+#include "abelian_hotrg.hpp"
 #include "dense_hotrg.hpp"
-#include "u1_hotrg.hpp"
 
 #include <uni20/core/runtime_precision.hpp>
 
@@ -236,19 +236,19 @@ std::vector<R> weighted_observable(int q, std::vector<R> weight, std::vector<R> 
 /// \throws std::invalid_argument If q < 2, lambda does not have q entries, a weight is negative or
 ///         not finite, or log_prefactor is not finite.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-[[nodiscard]] u1_hotrg::scaled_vertex<R, Storage> block_from_weights(int q, std::vector<R> const& lambda,
-                                                                     R const& log_prefactor)
+[[nodiscard]] abelian_hotrg::scaled_vertex<R, Storage> block_from_weights(int q, std::vector<R> const& lambda,
+                                                                          R const& log_prefactor)
 {
   detail::require_weights(q, lambda, log_prefactor);
   uni20::symmetry::Symmetry const symmetry{std::string(charge_name) + ":Z(" + std::to_string(q) + ")"};
-  auto const group = u1_hotrg::charge_group::of(symmetry);
+  auto const group = abelian_hotrg::charge_group::of(symmetry);
   std::vector<uni20::BlockSector> sectors;
   for (int n = 0; n < q; ++n)
     sectors.push_back({group.qnum(n), 1});
   uni20::BlockSpace const vertical(symmetry, sectors, "y");
   uni20::BlockSpace const horizontal(symmetry, sectors, "x");
 
-  using Tensor = u1_hotrg::site_tensor<R, Storage>;
+  using Tensor = abelian_hotrg::site_tensor<R, Storage>;
   using Complete = uni20::BlockTensor<R, typename Tensor::codomain_type, typename Tensor::domain_type,
                                       uni20::PackedCompleteBlockStorage<>>;
   auto const domain = uni20::Domain{vertical, horizontal};
@@ -257,7 +257,7 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
   auto keys = Complete(symmetry, codomain, domain, p).legal_block_keys();
   Tensor t(symmetry, codomain, domain, std::move(keys), p);
 
-  auto const cv = u1_hotrg::charges_of(vertical), ch = u1_hotrg::charges_of(horizontal);
+  auto const cv = abelian_hotrg::charges_of(vertical), ch = abelian_hotrg::charges_of(horizontal);
   auto weight = [&](int charge) -> R const& { return lambda[static_cast<std::size_t>(charge)]; };
   for (auto const& key : t.stored_keys())
   {

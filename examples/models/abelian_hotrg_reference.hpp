@@ -1,4 +1,4 @@
-// u1_hotrg_reference.hpp -- dense reference projections for checking u1_hotrg.hpp.
+// abelian_hotrg_reference.hpp -- dense reference projections for checking abelian_hotrg.hpp.
 //
 // Everything here LEAVES the symmetry-aware path.  A site tensor is expanded to one dense array
 // over its full leg bases, and Grams, partition functions and ring spectra are computed from that
@@ -9,7 +9,7 @@
 // as in the engine.
 #pragma once
 
-#include "u1_hotrg.hpp"
+#include "abelian_hotrg.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,7 +17,7 @@
 #include <span>
 #include <vector>
 
-namespace uni20::examples::u1_hotrg::reference
+namespace uni20::examples::abelian_hotrg::reference
 {
 
 /// \brief A four-leg tensor as one dense array over the full leg bases, row-major.
@@ -286,4 +286,4 @@ template <uni20::Real R>
   return out;
 }
 
-} // namespace uni20::examples::u1_hotrg::reference
+} // namespace uni20::examples::abelian_hotrg::reference

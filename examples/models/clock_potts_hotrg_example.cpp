@@ -13,7 +13,7 @@ namespace uni20::examples::clock_potts_hotrg
 namespace
 {
 namespace p = presentation;
-namespace hotrg = u1_hotrg;
+namespace hotrg = abelian_hotrg;
 using hotrg::idx;
 using p::data_column;
 using p::make_data_table;

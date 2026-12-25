@@ -1,7 +1,7 @@
+#include "../../examples/models/abelian_hotrg.hpp"
+#include "../../examples/models/abelian_hotrg_reference.hpp"
 #include "../../examples/models/clock_potts_hotrg.hpp"
 #include "../../examples/models/dense_hotrg.hpp"
-#include "../../examples/models/u1_hotrg.hpp"
-#include "../../examples/models/u1_hotrg_reference.hpp"
 #include "../numerics/precision_cases.hpp"
 #include <gtest/gtest.h>
 
@@ -25,7 +25,7 @@ namespace
 using namespace uni20;
 using namespace uni20::symmetry;
 using namespace uni20::test;
-namespace hotrg = uni20::examples::u1_hotrg;
+namespace hotrg = uni20::examples::abelian_hotrg;
 using hotrg::charge_group;
 using hotrg::idx;
 
@@ -109,7 +109,7 @@ TEST(HotrgChargeGroup, ChargesOfReadsASpaceInSectorOrder)
   Symmetry const sym{"N:U(1)"};
   auto const group = charge_group::of(sym);
   BlockSpace const space(sym, {{make_qnum(sym, {{"N", 1}}), 2}, {make_qnum(sym, {{"N", -1}}), 3}});
-  auto const labels = uni20::examples::u1_hotrg::charges_of(space);
+  auto const labels = uni20::examples::abelian_hotrg::charges_of(space);
   ASSERT_EQ(labels.size(), space.size());
   for (std::size_t i = 0; i < labels.size(); ++i)
     EXPECT_EQ(labels[i], group.label(space.sectors()[i].q));
