@@ -11,6 +11,7 @@
 #pragma once
 
 #include "abelian_hotrg.hpp"
+#include "charge_labels.hpp"
 #include "clock_model.hpp"
 #include "dense_hotrg.hpp"
 #include "dense_hotrg_replay.hpp"
@@ -201,8 +202,10 @@ template <uni20::Real R> struct sector_levels
 ///          momentum, without a twist, with a basis of `krylov_dimension` vectors, raised to
 ///          `count + 2` if smaller; 0 takes the solver's default, max(20, 6 count + 8) within the
 ///          sector.  The engine's default basis of 8 is sized for two well-separated leading levels:
-///          it can stop on closely spaced third and fourth levels before they converge.
-/// \throws std::invalid_argument As abelian_hotrg::block_ring_levels, for `blocks` other than 1, 2 or 3.
+///          it can stop on closely spaced third and fourth levels before they converge.  A residue becomes
+///          the engine's charge through the tensor's charge_group.
+/// \throws std::invalid_argument As abelian_hotrg::block_ring_levels, for `blocks` other than 1, 2 or 3, and
+///         as charge_labels::charge_group::of.
 template <uni20::Real R>
   requires uni20::LapackReal<R>
 [[nodiscard]] std::vector<sector_levels<R>> read_ring_levels(abelian_hotrg::site_tensor<R> const& t, int blocks, int q,
@@ -210,13 +213,14 @@ template <uni20::Real R>
                                                              abelian_hotrg::idx krylov_dimension)
 {
   std::vector<sector_levels<R>> levels(static_cast<std::size_t>(q));
+  auto const group = charge_labels::charge_group::of(t.symmetry());
   if (blocks == 1)
   {
-    auto const ring = abelian_hotrg::ring_levels(t);
+    auto const ring = group.by_label(abelian_hotrg::ring_levels(t).eigenvalues);
     for (int charge = 0; charge < q; ++charge)
     {
-      auto const found = ring.eigenvalues.find(charge);
-      if (found == ring.eigenvalues.end()) continue;
+      auto const found = ring.find(charge);
+      if (found == ring.end()) continue;
       auto values = found->second;
       std::ranges::sort(values, [](R const& x, R const& y) { return uni20::math::abs(x) > uni20::math::abs(y); });
       if (values.size() > count) values.resize(count);
@@ -228,7 +232,7 @@ template <uni20::Real R>
       .count = count, .krylov_dimension = krylov_dimension, .momentum = abelian_hotrg::ring_momentum::zero};
   for (int charge = 0; charge < q; ++charge)
   {
-    auto ring = abelian_hotrg::block_ring_levels(t, blocks, charge, false, options);
+    auto ring = abelian_hotrg::block_ring_levels(t, blocks, group.qnum(charge), abelian_hotrg::charge_sign{}, options);
     levels[static_cast<std::size_t>(charge)] = {std::move(ring.eigenvalues), ring.residual, ring.converged};
   }
   return levels;

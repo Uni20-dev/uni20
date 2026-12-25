@@ -103,6 +103,14 @@ using QNum = uni20::symmetry::QNum;
 /// \details An empty function admits every charge.
 using charge_test = std::function<bool(QNum const&)>;
 
+/// \brief The sign of a twist as a function of the charge, which the caller supplies: true at a charge whose
+///        states the twist multiplies by -1, which is called flipping the charge here.
+/// \details An empty function is the periodic ring: it flips no charge.  A sign must act as a symmetry of the
+///          tensor it twists, which a sign that multiplies as the charges add always does.  `twisted`,
+///          `ring_levels` and `block_ring_levels` check the rules their ring code relies on and refuse any
+///          other sign; `ring_translate` and `ring_project` have the same rules as a precondition.
+using charge_sign = std::function<bool(QNum const&)>;
+
 namespace detail
 {
 
@@ -759,54 +767,144 @@ template <uni20::Real R, class Storage, class Observer = std::nullptr_t>
 // One coarse tensor with its two horizontal legs joined, M[u, d] = sum_x T[x,d ; u,x]: the
 // transfer matrix of a periodic strip one coarse tensor wide.  Charge conservation makes it
 // block diagonal in the charge of the vertical leg, so its spectrum comes out per charge.
-// With `twist` the bond carries (-1)^q where it closes: the pi-twisted boundary condition, for a
-// group that has the twist (charge_group::has_twist).
+// With a twist the bond carries a sign per charge where it closes (`charge_sign`).  The sign (-1)^q of
+// a U(1) charge, or (-1)^k of a Z(N) charge at even N, is the rotation by pi: the pi-twisted boundary
+// condition.
 // Each sector is diagonalized whole, so every level comes with its multiplicity.  This is the
 // least accurate of the rings: a sector holds only the D_q states of the bond, a level is
 // exp(-2 pi X), so that levels near X = 1 and above need a large bond, and a circumference is
 // reached with one more round than on two tensors.  `block_ring_levels` reads exp(-2 pi X / m).
+/// \brief The levels of the ring of one tensor.
+/// \details The table is keyed by the charge of the sector and iterates in the library's order of charges.
 template <uni20::Real R> struct ring_result
 {
-    std::map<int, std::vector<R>> eigenvalues = {}; ///< Real parts per charge, descending.
-    R imaginary = R(0);                             ///< Largest |Im| over the largest |Re|.
+    std::map<QNum, std::vector<R>> eigenvalues = {}; ///< Real parts per charge, descending.
+    R imaginary = R(0);                              ///< Largest |Im| over the largest |Re|.
 };
 
-/// \brief The tensor with (-1)^q on its left face.
-/// \details A ring closed through this face carries the rotation by pi on the closing bond, the
-///          U(1) element pi or the Z(N) element N/2 of an even N: the pi-twisted boundary condition.
-/// \throws std::invalid_argument If the charge group has no twist.
-template <uni20::Real R, class Storage> [[nodiscard]] site_tensor<R, Storage> twisted(site_tensor<R, Storage> const& t)
+namespace detail
 {
-  auto const g = charge_labels::charge_group::of(t.symmetry());
-  detail::require(g.has_twist(), "twisted: the charge group has no twist");
-  auto out = owned(t, detail::precision_of(t));
-  auto const charges = g.labels_of(out.codomain().template space<0>());
-  R const minus_one = detail::real<R>(-1, detail::precision_of(t));
+
+/// \brief Refuse a ring charge that is not a charge of the given symmetry.
+/// \details The order and the sum of QNum have charges of one symmetry as their precondition, so a charge a
+///          caller passes is checked here before it is compared, looked up, added or shown to a sign.
+/// \throws std::invalid_argument With "ring: the charge belongs to another symmetry" if the charge is not
+///         initialized or belongs to another symmetry.
+inline void require_ring_charge(uni20::symmetry::Symmetry const& symmetry, QNum const& charge)
+{
+  require(charge.valid() && charge.symmetry() == symmetry, "ring: the charge belongs to another symmetry");
+}
+
+/// \brief For every sector of a space, in the space's own order, whether a sign flips its charge.
+/// \pre `flips` is not empty.
+[[nodiscard]] inline std::vector<bool> flipped_sectors(uni20::BlockSpace const& space, charge_sign const& flips)
+{
+  std::vector<bool> flipped;
+  flipped.reserve(space.size());
+  for (auto const& sector : space.sectors())
+    flipped.push_back(flips(sector.q));
+  return flipped;
+}
+
+/// \brief Rules 1 and 2 of a twist: the sign is a symmetry of the tensor T : (l, d) <- (u, r).
+/// \details Rule 1: the neutral charge is not flipped.  Rule 2: on every stored block the signs obey
+///          s(l) s(d) = s(u) s(r).  A sign that multiplies as the charges add obeys both.
+/// \pre `flips` is not empty.
+/// \throws std::invalid_argument With `what` if the sign breaks a rule.
+template <class Site> void require_sign_symmetry(Site const& t, charge_sign const& flips, char const* what)
+{
+  require(!flips(QNum::identity(t.symmetry())), what);
+  auto const left = flipped_sectors(t.codomain().template space<0>(), flips);
+  auto const down = flipped_sectors(t.codomain().template space<1>(), flips);
+  auto const up = flipped_sectors(t.domain().template space<0>(), flips);
+  auto const right = flipped_sectors(t.domain().template space<1>(), flips);
+  for (auto const& key : t.stored_keys())
+    require((left[key.coordinate(0)] != down[key.coordinate(1)]) == (up[key.coordinate(2)] != right[key.coordinate(3)]),
+            what);
+}
+
+/// \brief Rule 3 of a twist: on a ring of `blocks` tensors read in the sector of `charge`, every choice of
+///        `blocks` vertical charges that add up to `charge` has the product of signs s(charge).
+/// \details This is the statement that the translation S of the ring (ring_translate) has S^m = s(charge) on
+///          the whole sector, which the zero-momentum projector uses.  A sector that no choice reaches is
+///          empty, and passes.
+/// \pre `flips` is not empty, and `charge` is a charge of the symmetry of `vertical` (require_ring_charge).
+/// \throws std::invalid_argument With `what` if two choices differ in sign, or their sign is not s(charge).
+inline void require_sector_sign(uni20::BlockSpace const& vertical, int blocks, QNum const& charge,
+                                charge_sign const& flips, char const* what)
+{
+  // For every charge reachable as a sum of `blocks` vertical charges: bit 0 if some choice has sign +1,
+  // bit 1 if some choice has sign -1.
+  std::map<QNum, unsigned> reached{{QNum::identity(vertical.symmetry()), 1u}};
+  for (int k = 0; k < blocks; ++k)
+  {
+    std::map<QNum, unsigned> next;
+    for (auto const& [sum, signs] : reached)
+      for (auto const& sector : vertical.sectors())
+        next[sum + sector.q] |= flips(sector.q) ? ((signs & 1u) << 1) | ((signs & 2u) >> 1) : signs;
+    reached = std::move(next);
+  }
+  auto const found = reached.find(charge);
+  require(found == reached.end() || found->second == (flips(charge) ? 2u : 1u), what);
+}
+
+/// \brief A copy of the tensor with a sign on its left face: -1 on every block whose left charge the sign flips.
+/// \pre `flips` is not empty.  Nothing is checked here; the callers check that it is a symmetry of the tensor.
+template <uni20::Real R, class Storage>
+[[nodiscard]] site_tensor<R, Storage> with_sign_on_left(site_tensor<R, Storage> const& t, charge_sign const& flips)
+{
+  auto out = owned(t, precision_of(t));
+  auto const flipped = flipped_sectors(out.codomain().template space<0>(), flips);
+  R const minus_one = real<R>(-1, precision_of(t));
   for (auto const& key : out.stored_keys())
   {
-    if (!g.twist_flips(charges[key.coordinate(0)])) continue;
+    if (!flipped[key.coordinate(0)]) continue;
     auto block = out.block(key);
     uni20::transform_inplace(block, uni20::linalg::scale{minus_one});
   }
   return out;
 }
 
-/// \brief Trace the horizontal legs and transfer only the reduced strip for host LAPACK.
-/// \details With `twist` the closing bond carries (-1)^q.
-/// \throws std::invalid_argument If the two vertical or the two horizontal faces differ, or if
-///         `twist` is set and the charge group has no twist: Z(N) at odd N.
+} // namespace detail
+
+/// \brief The tensor with a sign on its left face: -1 on every block whose left charge `flips` is true at.
+/// \details A ring closed through this face carries the sign on the closing bond.  With the sign (-1)^q of a
+///          U(1) charge, or (-1)^k of a Z(N) charge at even N, that is the rotation by pi: the pi-twisted
+///          boundary condition.  An empty sign flips nothing, and the result is a copy of the tensor.  Any
+///          other sign must be a symmetry of the tensor T : (l, d) <- (u, r): it does not flip the neutral
+///          charge (rule 1), and on every stored block it obeys s(l) s(d) = s(u) s(r) (rule 2).  A sign that
+///          multiplies as the charges add obeys both.
+/// \throws std::invalid_argument If the symmetry is not bosonic Abelian, or, with "twisted: the sign must
+///         multiply as the charges add", if the sign breaks rule 1 or rule 2.
 template <uni20::Real R, class Storage>
-[[nodiscard]] ring_result<R> ring_levels(site_tensor<R, Storage> const& t, bool twist = false)
+[[nodiscard]] site_tensor<R, Storage> twisted(site_tensor<R, Storage> const& t, charge_sign const& flips)
 {
+  detail::require_bosonic_abelian(t.symmetry());
+  if (!flips) return owned(t, detail::precision_of(t));
+  detail::require_sign_symmetry(t, flips, "twisted: the sign must multiply as the charges add");
+  return detail::with_sign_on_left(t, flips);
+}
+
+/// \brief Trace the horizontal legs and transfer only the reduced strip for host LAPACK.
+/// \details With a twist the closing bond carries the sign: the ring of `twisted(t, twist)`.  The sign obeys
+///          the two rules of `twisted`; on one tensor they are all a twist needs.  An empty sign is the
+///          periodic ring.
+/// \throws std::invalid_argument If the symmetry is not bosonic Abelian, if the two vertical or the two
+///         horizontal faces differ, or, with "ring_levels: the sign must multiply as the charges add", if the
+///         twist breaks rule 1 or rule 2 of `twisted`.
+template <uni20::Real R, class Storage>
+[[nodiscard]] ring_result<R> ring_levels(site_tensor<R, Storage> const& t, charge_sign const& twist = {})
+{
+  detail::require_bosonic_abelian(t.symmetry());
   hotrg_profile::scope const timer(hotrg_profile::phase::ring_one);
   using uni20::math::abs;
   auto const& vertical = t.domain().template space<0>();
   detail::require(vertical == t.codomain().template space<1>(), "ring_levels: the two vertical faces differ");
   detail::require(t.domain().template space<1>() == t.codomain().template space<0>(),
                   "ring_levels: the two horizontal faces differ");
-  auto const g = charge_labels::charge_group::of(t.symmetry());
-  detail::require(!twist || g.has_twist(), "ring_levels: the charge group has no twist");
-  auto const strip = detail::observe_trace(twist ? detail::strip(twisted(t)) : detail::strip(t));
+  if (twist) detail::require_sign_symmetry(t, twist, "ring_levels: the sign must multiply as the charges add");
+  auto const strip =
+      detail::observe_trace(twist ? detail::strip(detail::with_sign_on_left(t, twist)) : detail::strip(t));
   auto const p = detail::precision_of(t);
   ring_result<R> result;
   R largest = R(0), worst = R(0);
@@ -820,7 +918,7 @@ template <uni20::Real R, class Storage>
     std::vector<complex> values(static_cast<std::size_t>(n), complex(detail::real<R>(0, p)));
     uni20::Tensor<complex, 2> unused(1, 1, p);
     uni20::linalg::nonsymmetric_eigen(ring, std::span<complex>(values), unused, false, p);
-    auto& levels = result.eigenvalues[g.label(vertical[sector].q)];
+    auto& levels = result.eigenvalues[vertical[sector].q];
     for (complex const& value : values)
     {
       levels.push_back(value.real());
@@ -849,11 +947,14 @@ namespace detail
 {
 
 /// \brief A zero state holding every block its total charge allows.
+/// \throws std::invalid_argument With "ring: the charge belongs to another symmetry" if `charge` is not a
+///         charge of the tensor's symmetry.
 template <class State, class Site>
-[[nodiscard]] State make_state(Site const& t, typename State::domain_type domain, int charge)
+[[nodiscard]] State make_state(Site const& t, typename State::domain_type domain, QNum const& charge)
 {
   auto const& symmetry = t.symmetry();
-  uni20::QNumSpace const sector(charge_labels::charge_group::of(symmetry).qnum(charge), "ring charge");
+  require_ring_charge(symmetry, charge);
+  uni20::QNumSpace const sector(charge, "ring charge");
   auto const codomain = uni20::Codomain{sector};
   auto allocate = [&](std::vector<typename State::key_type> keys) {
     if constexpr (std::same_as<typename State::storage_policy::leaf_storage_policy, uni20::HostStorage>)
@@ -916,34 +1017,36 @@ void ring_apply(ring_state3<R, Storage>& out, site_tensor<R, Storage> const& t, 
 }
 
 /// \brief The translation of a ring by one tensor: (S v)[x1, ..., xm] = s(x1) v[x2, ..., xm, x1].
-/// \details s is 1, and with the twist (-1)^q of x1: the leg that moves across the closing bond
-///          takes the bond's sign.  S commutes with the ring applied by ring_apply, and S^m is 1,
-///          or (-1)^charge with the twist.  `out` and `v` must be different states.
-/// \throws std::invalid_argument If `twist` is set and the charge group has no twist.
-template <class State> void ring_translate(State& out, State const& v, bool twist)
+/// \details s is 1, and with a twist the sign of the charge of x1: the leg that moves across the closing
+///          bond takes the bond's sign.  S commutes with the ring applied by ring_apply, and S^m is 1, or
+///          with a twist the sign of the total charge of the state.  `out` and `v` must be different states.
+///          An empty sign is the periodic ring.
+/// \pre The twist is empty, or it obeys the three rules of `block_ring_levels` for the tensor of the ring
+///      and the total charge of the state.  Nothing is checked here: a state does not carry its tensor.
+template <class State> void ring_translate(State& out, State const& v, charge_sign const& twist)
 {
   if constexpr (State::domain_type::size() == 2)
     uni20::copy(out, uni20::permute<0, 2, 1>(v));
   else
     uni20::copy(out, uni20::permute<0, 3, 1, 2>(v));
   if (!twist) return;
-  auto const g = charge_labels::charge_group::of(out.symmetry());
-  detail::require(g.has_twist(), "ring_translate: the charge group has no twist");
   using R = typename State::value_type;
-  auto const charges = g.labels_of(out.domain().template space<0>());
+  auto const flipped = detail::flipped_sectors(out.domain().template space<0>(), twist);
   R const minus_one = detail::real<R>(-1, detail::precision_of(out));
   for (auto const& key : out.stored_keys())
   {
-    if (!g.twist_flips(charges[key.coordinate(0)])) continue;
+    if (!flipped[key.coordinate(0)]) continue;
     auto block = out.block(key);
     uni20::transform_inplace(block, uni20::linalg::scale{minus_one});
   }
 }
 
 /// \brief The part of a ring state with zero ring momentum: P_0 v = (1/m) sum_j S^j v.
-/// \details A projector where S^m = 1: in every periodic sector, and with the twist in the
-///          sectors of even charge.  `out` and `v` must be different states.
-template <class State> void ring_project(State& out, State const& v, bool twist)
+/// \details A projector where S^m = 1: in every periodic sector, and with a twist in the sectors whose
+///          charge the sign does not flip.  `out` and `v` must be different states.
+/// \pre As `ring_translate`, and the sign does not flip the total charge of the state.  Nothing is checked
+///      here.
+template <class State> void ring_project(State& out, State const& v, charge_sign const& twist)
 {
   constexpr std::size_t m = State::domain_type::size();
   using R = typename State::value_type;
@@ -984,14 +1087,15 @@ struct ring_options
 
 /// \brief The leading eigenvalues of one charge sector of a ring.
 /// \details The ring commutes with the translation S of its m tensors (ring_translate), where
-///          S^m is 1, or (-1)^q with the twist, and every level whose S eigenvalue is not real
-///          is an exactly degenerate pair: every level of the pi-twisted odd-charge sectors on a
-///          ring of two, and every level of nonzero ring momentum on a ring of three.  The
-///          solver starts from one vector and returns such a pair once or twice, as rounding
-///          decides, so with ring_momentum::any only the leading level of a sector is reliable.
-///          With ring_momentum::zero the iteration stays in the sector S = 1, where the levels
-///          the level spectroscopy reads are, and returns each of its levels once.  That sector
-///          exists where S^m = 1: not with the twist at odd charge.
+///          S^m is 1, or with a twist the sign of the sector's charge, and every level whose S
+///          eigenvalue is not real is an exactly degenerate pair: on a ring of two every level of a
+///          sector whose charge the twist flips (the pi-twisted sectors of odd charge), and on a ring
+///          of three every level of nonzero ring momentum.  The solver starts from one vector and
+///          returns such a pair once or twice, as rounding decides, so with ring_momentum::any only
+///          the leading level of a sector is reliable.  With ring_momentum::zero the iteration stays
+///          in the sector S = 1, where the levels the level spectroscopy reads are, and returns each
+///          of its levels once.  That sector exists where S^m = 1: not where the twist flips the
+///          charge of the sector.
 template <uni20::Real R> struct ring_spectrum
 {
     std::vector<R> eigenvalues = {}; ///< Real parts, in descending order of modulus.
@@ -1005,34 +1109,47 @@ template <uni20::Real R> struct ring_spectrum
 /// \brief The leading eigenvalues of the ring of two or three tensors in one charge sector.
 /// \details The transfer matrix of a periodic strip `blocks` coarse tensors wide, applied to a
 ///          block-tensor state through block contractions and diagonalized by Uni20's restarted
-///          real Arnoldi solver from a fixed starting vector.  With `twist` the ring closes with
-///          (-1)^q on its last bond, for a group that has the twist.  `options.momentum` selects
-///          every level or the levels of zero ring momentum; a sector without such levels returns none.
-/// \throws std::invalid_argument If `blocks` is not 2 or 3, opposite faces differ, or
-///         `options.max_applications` is not positive; if `twist` is set and the charge group has
-///         no twist (Z(N) at odd N); or if zero ring momentum is asked with the twist in a sector of
-///         odd charge.
+///          real Arnoldi solver from a fixed starting vector.  `charge` names the sector: the total
+///          charge of the vertical legs.  With a twist the ring closes with the sign on its last bond,
+///          and an empty sign is the periodic ring.  A twist obeys three rules, the first two as for
+///          `twisted`: it does not flip the neutral charge (rule 1); on every stored block of
+///          T : (l, d) <- (u, r) it obeys s(l) s(d) = s(u) s(r) (rule 2); and every choice of `blocks`
+///          vertical charges that add up to `charge` has the product of signs s(charge) (rule 3), so
+///          that the translation S of the ring has S^m = s(charge) on the whole sector.
+///          `options.momentum` selects every level or the levels of zero ring momentum; a sector without
+///          such levels returns none.
+/// \throws std::invalid_argument If the symmetry is not bosonic Abelian; if `blocks` is not 2 or 3,
+///         opposite faces differ, or `options.max_applications` is not positive; with "ring: the charge
+///         belongs to another symmetry" if `charge` is not a charge of the tensor's symmetry; with
+///         "block_ring_levels: the sign must multiply as the charges add" if the twist breaks one of the
+///         three rules; or if zero ring momentum is asked in a sector whose charge the twist flips.
 template <uni20::Real R, class Storage>
   requires uni20::LapackReal<R>
-[[nodiscard]] ring_spectrum<R> block_ring_levels(site_tensor<R, Storage> const& t, int blocks, int charge,
-                                                 bool twist = false, ring_options const& options = {})
+[[nodiscard]] ring_spectrum<R> block_ring_levels(site_tensor<R, Storage> const& t, int blocks, QNum const& charge,
+                                                 charge_sign const& twist = {}, ring_options const& options = {})
 {
   using uni20::math::abs;
   using uni20::math::sqrt;
+  detail::require_bosonic_abelian(t.symmetry());
   hotrg_profile::scope const timer(hotrg_profile::phase::ring_setup);
   detail::require(blocks == 2 || blocks == 3, "block_ring_levels: rings of two or three tensors only");
   detail::require(t.domain().template space<0>() == t.codomain().template space<1>() &&
                       t.domain().template space<1>() == t.codomain().template space<0>(),
                   "block_ring_levels: opposite faces differ");
   detail::require(options.max_applications > 0, "block_ring_levels: a positive number of applications is required");
-  bool const project = options.momentum == ring_momentum::zero;
-  auto const g = charge_labels::charge_group::of(t.symmetry());
-  detail::require(!twist || g.has_twist(), "block_ring_levels: the charge group has no twist");
-  detail::require(!project || !twist || !g.twist_flips(charge),
-                  "block_ring_levels: with the twist a sector of odd charge has no zero-momentum levels");
-  auto const p = detail::precision_of(t);
-  auto const closing = twist ? twisted(t) : owned(t, p);
+  detail::require_ring_charge(t.symmetry(), charge);
   auto const& vertical = t.codomain().template space<1>();
+  bool const project = options.momentum == ring_momentum::zero;
+  if (twist)
+  {
+    char const* const not_a_symmetry = "block_ring_levels: the sign must multiply as the charges add";
+    detail::require_sign_symmetry(t, twist, not_a_symmetry);
+    detail::require_sector_sign(vertical, blocks, charge, twist, not_a_symmetry);
+    detail::require(!project || !twist(charge),
+                    "block_ring_levels: a sector whose charge the twist flips has no zero-momentum levels");
+  }
+  auto const p = detail::precision_of(t);
+  auto const closing = twist ? detail::with_sign_on_left(t, twist) : owned(t, p);
   auto run = [&](auto start) {
     using State = decltype(start);
     ring_spectrum<R> out;

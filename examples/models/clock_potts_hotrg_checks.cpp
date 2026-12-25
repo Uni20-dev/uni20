@@ -163,8 +163,11 @@ hotrg::site_tensor<double> coarse_clock(int q)
 // modulus, or infinity if the solver did not converge to its stop.
 double leading_ring_deviation(hotrg::site_tensor<double> const& t, int blocks, int charge, bool twist)
 {
+  auto const group = charge_labels::charge_group::of(t.symmetry());
   auto const dense_any = reference::ring_levels_reference(t, blocks, charge, twist);
-  auto const ring = hotrg::block_ring_levels(t, blocks, charge, twist, hotrg::ring_options{.count = 2});
+  auto const ring =
+      hotrg::block_ring_levels(t, blocks, group.qnum(charge), twist ? group.twist_sign() : hotrg::charge_sign{},
+                               hotrg::ring_options{.count = 2});
   if (ring.eigenvalues.size() != 2 || dense_any.size() < 2 || ring.dimension != dense_any.size() || !ring.converged ||
       !(ring.residual <= arnoldi_stop))
     return std::numeric_limits<double>::infinity();
@@ -407,6 +410,7 @@ int run_checks(outputs& out)
   }
   {
     auto const t = coarse_clock(4);
+    auto const group = charge_labels::charge_group::of(t.symmetry());
     double worst = 0.0;
     for (int blocks : {2, 3})
       for (int charge = 0; charge < 4; ++charge)
@@ -415,7 +419,8 @@ int run_checks(outputs& out)
           if (twist && charge % 2 != 0) continue;
           hotrg::ring_options const zero{.count = 3, .momentum = hotrg::ring_momentum::zero};
           auto const expected = reference::ring_levels_reference(t, blocks, charge, twist, true);
-          auto const levels = hotrg::block_ring_levels(t, blocks, charge, twist, zero);
+          auto const levels = hotrg::block_ring_levels(t, blocks, group.qnum(charge),
+                                                       twist ? group.twist_sign() : hotrg::charge_sign{}, zero);
           if (levels.eigenvalues.size() != 3 || expected.size() < 3 || !levels.converged ||
               !(levels.residual <= arnoldi_stop))
           {
@@ -432,7 +437,8 @@ int run_checks(outputs& out)
     bool refused = false;
     try
     {
-      (void)hotrg::ring_levels(odd, true);
+      // At odd N the group has no sign (-1)^k to give: twist_sign refuses before the engine is asked.
+      (void)hotrg::ring_levels(odd, charge_labels::charge_group::of(odd.symmetry()).twist_sign());
     }
     catch (std::invalid_argument const&)
     {
@@ -440,8 +446,9 @@ int run_checks(outputs& out)
     }
     check(refused, "twist refused at Z(3)", refused ? 1.0 : 0.0);
     auto const even = coarse_clock(4);
+    auto const group = charge_labels::charge_group::of(even.symmetry());
     double sum = 0.0;
-    for (auto const& [q, values] : hotrg::ring_levels(even, true).eigenvalues)
+    for (auto const& [q, values] : group.by_label(hotrg::ring_levels(even, group.twist_sign()).eigenvalues))
       for (double value : values)
         sum += value;
     double const trace = hotrg::torus_trace(even);

@@ -345,4 +345,308 @@ TEST(AbelianHotrgLabels, ChargesOfAnotherSymmetryAreRefused)
   EXPECT_EQ(hotrg::torus_trace(t), before);
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// the ring readers: a sector is named by its charge, a twist is a sign per charge
+// ---------------------------------------------------------------------------------------------------------
+
+// Arnoldi's stop, as in test_zn_hotrg.cpp: it ends once every Ritz residual is at most epsilon^(3/4) of its
+// level, the default tolerance of block_ring_levels.
+template <class C> typename C::real_type ring_stop()
+{
+  using math::sqrt;
+  auto const eps = C::epsilon();
+  return sqrt(eps) * sqrt(sqrt(eps));
+}
+
+// The bound of a ring level against its reference, relative to the leading modulus of its sector:
+// ring_tolerance of test_zn_hotrg.cpp, 8 times the stop rounded up to a power of two times epsilon.  2^9 eps
+// (float32), 2^16 eps (float64), 2^31 eps (float128).
+template <class C> typename C::real_type ring_tolerance()
+{
+  return C::power_of_two(3 + (C::digits() + 2) / 4) * C::epsilon();
+}
+
+// The message of the std::invalid_argument a call throws; empty if it throws nothing.
+template <class Call> std::string refusal(Call&& call)
+{
+  try
+  {
+    call();
+  }
+  catch (std::invalid_argument const& error)
+  {
+    return error.what();
+  }
+  return {};
+}
+
+// A level found by power iteration, and how well the iteration has converged.
+template <class R> struct loop_level
+{
+    R value;    // v . M v of the last unit vector v
+    R residual; // |M v - value v| over |value|
+};
+
+// The leading level of the ring of `blocks` copies of a tensor that is one block, T : (l, d) <- (u, r), by
+// plain loops over the definition and power iteration: nothing of the engine's ring code.  The left leg of
+// each tensor meets the right leg of the next, and the last tensor closes on the first, as in the engine's
+// ring_apply:
+//
+//   out[u1, ..., um] = sum T[b,d1 ; u1,a] T[e,d2 ; u2,b] ... T[a,dm ; um,z] v[d1, ..., dm]
+template <class C>
+loop_level<typename C::real_type> leading_ring_level_by_loops(hotrg::site_tensor<typename C::real_type> const& t,
+                                                              int blocks)
+{
+  using R = typename C::real_type;
+  using math::abs;
+  using math::sqrt;
+  auto const block = t.block(t.stored_keys().front());
+  auto const nh = static_cast<std::size_t>(block.extent(0)), nv = static_cast<std::size_t>(block.extent(1));
+  std::vector<R> dense(nh * nv * nv * nh);
+  auto element = [&](std::size_t l, std::size_t d, std::size_t u, std::size_t r) -> R& {
+    return dense[((l * nv + d) * nv + u) * nh + r];
+  };
+  for (std::size_t l = 0; l < nh; ++l)
+    for (std::size_t d = 0; d < nv; ++d)
+      for (std::size_t u = 0; u < nv; ++u)
+        for (std::size_t r = 0; r < nh; ++r)
+          element(l, d, u, r) = block[static_cast<index_type>(l), static_cast<index_type>(d),
+                                      static_cast<index_type>(u), static_cast<index_type>(r)];
+  std::size_t states = 1;
+  for (int k = 0; k < blocks; ++k)
+    states *= nv;
+
+  auto apply = [&](std::vector<R> const& v) {
+    // x[a, b, U, D] after k tensors: a is the right leg of the first tensor, b the left leg of the k-th,
+    // U = (u1, ..., uk) and D = (d(k+1), ..., dm), both row-major.  Before the first tensor a = b.
+    std::size_t done = 1, rest = states;
+    std::vector<R> x(nh * nh * states, C::real(0));
+    for (std::size_t a = 0; a < nh; ++a)
+      for (std::size_t D = 0; D < states; ++D)
+        x[(a * nh + a) * states + D] = v[D];
+    for (int k = 0; k < blocks; ++k)
+    {
+      rest /= nv;
+      std::vector<R> next(nh * nh * done * nv * rest, C::real(0));
+      for (std::size_t a = 0; a < nh; ++a)
+        for (std::size_t b = 0; b < nh; ++b)
+          for (std::size_t U = 0; U < done; ++U)
+            for (std::size_t d = 0; d < nv; ++d)
+              for (std::size_t D = 0; D < rest; ++D)
+              {
+                R const& from = x[(((a * nh + b) * done + U) * nv + d) * rest + D];
+                if (from == C::real(0)) continue;
+                for (std::size_t e = 0; e < nh; ++e)
+                  for (std::size_t u = 0; u < nv; ++u)
+                    next[(((a * nh + e) * done + U) * nv + u) * rest + D] += element(e, d, u, b) * from;
+              }
+      x = std::move(next);
+      done *= nv;
+    }
+    std::vector<R> out(states, C::real(0));
+    for (std::size_t a = 0; a < nh; ++a)
+      for (std::size_t U = 0; U < states; ++U)
+        out[U] += x[(a * nh + a) * states + U];
+    return out;
+  };
+
+  // Sweeps until the residual stops falling, which is where rounding holds it, and at most 1000.  The level
+  // itself settles earlier and is no sign of convergence.  A caller asserts the residual, so a stop that came
+  // too early shows.
+  std::vector<R> v(states, C::real(1));
+  loop_level<R> level{C::real(0), C::real(0)};
+  for (int sweep = 0; sweep < 1000; ++sweep)
+  {
+    R size = C::real(0);
+    for (auto const& x : v)
+      size += x * x;
+    size = sqrt(size);
+    for (auto& x : v)
+      x /= size;
+    auto w = apply(v);
+    R value = C::real(0);
+    for (std::size_t i = 0; i < states; ++i)
+      value += v[i] * w[i];
+    R residual = C::real(0);
+    for (std::size_t i = 0; i < states; ++i)
+      residual += (w[i] - value * v[i]) * (w[i] - value * v[i]);
+    residual = sqrt(residual) / abs(value);
+    if (sweep > 0 && !(residual < level.residual)) break;
+    level = {value, residual};
+    v = std::move(w);
+  }
+  return level;
+}
+
+// Without a symmetry the one sector of a ring is the whole ring: its leading level against plain loops.
+TYPED_TEST(AbelianHotrgLabels, NoSymmetryRingsMatchPlainLoops)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using math::abs;
+  auto [t, log_prefactor] = no_symmetry_vertex<C>();
+  (void)hotrg::flow(t, log_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 8}), 2);
+  QNum const neutral = QNum::identity(Symmetry::trivial());
+  // A level against plain loops, relative to the level.  Measured, float32 then float64: one tensor 1.1 eps and
+  // 0.54 eps; two tensors 4.1 eps and 4.7 eps at any momentum, 1.8 eps and 7.7 eps at zero momentum; three
+  // tensors 3.9 eps and 12.2 eps, 13.5 eps and 1.3 eps.  The largest are 13.5 eps = 1.6e-6 (float32) and
+  // 12.2 eps = 2.7e-15 (float64), under the bounds 2^9 eps and 2^16 eps.
+  R const tolerance = ring_tolerance<C>();
+  // Where the residual of the power iteration stops falling.  Measured on one, two and three tensors: 0.21 eps,
+  // 0.38 eps and 5.9 eps (float32); 0.51 eps, 1.7 eps and 12.2 eps (float64).
+  R const converged = 128 * C::epsilon();
+
+  auto const one = hotrg::ring_levels(t);
+  ASSERT_EQ(one.eigenvalues.size(), 1u);
+  ASSERT_EQ(one.eigenvalues.count(neutral), 1u);
+  ASSERT_FALSE(one.eigenvalues.at(neutral).empty());
+  auto const loops_one = leading_ring_level_by_loops<C>(t, 1);
+  EXPECT_TRUE(loops_one.residual <= converged) << "residual " << format_scalar(loops_one.residual);
+  R const level_one = one.eigenvalues.at(neutral).front();
+  EXPECT_TRUE(abs(level_one - loops_one.value) <= tolerance * abs(loops_one.value))
+      << format_scalar(level_one) << " against " << format_scalar(loops_one.value);
+
+  for (int blocks : {2, 3})
+  {
+    auto const loops = leading_ring_level_by_loops<C>(t, blocks);
+    EXPECT_TRUE(loops.residual <= converged) << "blocks " << blocks << ": residual " << format_scalar(loops.residual);
+    for (auto momentum : {hotrg::ring_momentum::any, hotrg::ring_momentum::zero})
+    {
+      SCOPED_TRACE("blocks " + std::to_string(blocks) +
+                   (momentum == hotrg::ring_momentum::zero ? ", zero momentum" : ", any momentum"));
+      auto const ring = hotrg::block_ring_levels(t, blocks, neutral, {}, hotrg::ring_options{.momentum = momentum});
+      ASSERT_FALSE(ring.eigenvalues.empty());
+      EXPECT_TRUE(ring.converged);
+      EXPECT_TRUE(ring.residual <= ring_stop<C>()) << "residual " << format_scalar(ring.residual);
+      EXPECT_TRUE(abs(ring.eigenvalues.front() - loops.value) <= tolerance * abs(loops.value))
+          << format_scalar(ring.eigenvalues.front()) << " against " << format_scalar(loops.value);
+    }
+  }
+}
+
+// The ring readers on a product of two factors, and a twist by one factor alone.
+TYPED_TEST(AbelianHotrgLabels, RingsOnAProduct)
+{
+  using C = TypeParam;
+  auto [t, log_prefactor] = product_vertex<C>();
+  (void)hotrg::flow(t, log_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 16}), 2);
+  EXPECT_EQ(hotrg::ring_levels(t).eigenvalues.size(), 4u);
+  EXPECT_TRUE(hotrg::block_ring_levels(t, 2, product_charge(1, 0)).converged);
+
+  // The sign of the factor A: -1 where a = 1, whatever b is.  It multiplies as the charges add.
+  hotrg::charge_sign const a_is_one = [first = product_charge(1, 0), second = product_charge(1, 1)](QNum const& q) {
+    return q == first || q == second;
+  };
+  EXPECT_EQ(hotrg::ring_levels(t, a_is_one).eigenvalues.size(), 4u);
+  EXPECT_NO_THROW((void)hotrg::twisted(t, a_is_one));
+}
+
+// A sign that flips nothing, given as a function, is the periodic ring of the empty sign, level for level.
+TYPED_TEST(AbelianHotrgLabels, ASignThatFlipsNothingIsThePeriodicRing)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  // The XY vertex at T = 0.893 with the Fourier window 2.
+  auto [t, log_prefactor] = xy_model::block_vertex(C::real(1000) / 893, 2);
+  (void)hotrg::flow(t, log_prefactor, every_move({.total = 6}), 1);
+  hotrg::charge_sign const nothing = [](QNum const&) { return false; };
+  // Measured: 0 (float32 and float64), on every level of the one-tensor ring and of the ring of two, with the
+  // same number of ring applications.
+  R const bound = 8 * C::epsilon();
+
+  auto const periodic = hotrg::ring_levels(t);
+  auto const with_sign = hotrg::ring_levels(t, nothing);
+  ASSERT_FALSE(periodic.eigenvalues.empty());
+  ASSERT_EQ(with_sign.eigenvalues.size(), periodic.eigenvalues.size());
+  for (auto const& [q, levels] : periodic.eigenvalues)
+  {
+    ASSERT_EQ(with_sign.eigenvalues.count(q), 1u);
+    auto const& values = with_sign.eigenvalues.at(q);
+    ASSERT_EQ(values.size(), levels.size());
+    for (idx i = 0; i < levels.size(); ++i)
+      EXPECT_TRUE(relatively_near(values[i], levels[i], bound))
+          << "level " << i << ": " << format_scalar(values[i]) << " against " << format_scalar(levels[i]);
+  }
+
+  QNum const zero = QNum::identity(t.symmetry());
+  for (auto momentum : {hotrg::ring_momentum::any, hotrg::ring_momentum::zero})
+  {
+    SCOPED_TRACE(momentum == hotrg::ring_momentum::zero ? "zero momentum" : "any momentum");
+    hotrg::ring_options const options{.momentum = momentum};
+    auto const empty_sign = hotrg::block_ring_levels(t, 2, zero, {}, options);
+    auto const flips_nothing = hotrg::block_ring_levels(t, 2, zero, nothing, options);
+    ASSERT_FALSE(empty_sign.eigenvalues.empty());
+    ASSERT_EQ(flips_nothing.eigenvalues.size(), empty_sign.eigenvalues.size());
+    for (idx i = 0; i < empty_sign.eigenvalues.size(); ++i)
+      EXPECT_TRUE(relatively_near(flips_nothing.eigenvalues[i], empty_sign.eigenvalues[i], bound))
+          << "level " << i << ": " << format_scalar(flips_nothing.eigenvalues[i]) << " against "
+          << format_scalar(empty_sign.eigenvalues[i]);
+  }
+}
+
+// A sign that is no symmetry of the tensor is refused by every reader that takes a tensor.
+TEST(AbelianHotrgLabels, TwistMustBeASymmetryOfTheTensor)
+{
+  auto const t = xy_model::block_vertex<double>(1 / 0.893, 2).tensor;
+  QNum const zero = QNum::identity(t.symmetry());
+  // The first flips the neutral charge.  The second does not multiply: the block (l, d ; u, r) = (1, -1 ; 0, 0)
+  // has the sign -1 on its outputs and +1 on its inputs.
+  hotrg::charge_sign const everywhere = [](QNum const&) { return true; };
+  hotrg::charge_sign const at_one_only = [one = charge_labels::charge_group::of(t.symmetry()).qnum(1)](QNum const& q) {
+    return q == one;
+  };
+  for (auto const& sign : {everywhere, at_one_only})
+  {
+    EXPECT_EQ(refusal([&] { (void)hotrg::twisted(t, sign); }), "twisted: the sign must multiply as the charges add");
+    EXPECT_EQ(refusal([&] { (void)hotrg::ring_levels(t, sign); }),
+              "ring_levels: the sign must multiply as the charges add");
+    EXPECT_EQ(refusal([&] { (void)hotrg::block_ring_levels(t, 2, zero, sign); }),
+              "block_ring_levels: the sign must multiply as the charges add");
+  }
+
+  // The sign (-1)^k at odd N: on the Z(3) clock vertex the block (1, 2 ; 0, 0) breaks it.
+  auto const clock = clock_model::block_vertex<double>(3, 0.9).tensor;
+  hotrg::charge_sign const k_is_one = [one = charge_labels::charge_group::of(clock.symmetry()).qnum(1)](QNum const& q) {
+    return q == one;
+  };
+  EXPECT_EQ(refusal([&] { (void)hotrg::ring_levels(clock, k_is_one); }),
+            "ring_levels: the sign must multiply as the charges add");
+}
+
+// A ring charge of another symmetry, or no charge, is refused before it is compared with any other.
+TEST(AbelianHotrgLabels, RingChargeOfAnotherSymmetryIsRefused)
+{
+  auto const t = xy_model::block_vertex(1.1, 1).tensor;
+  QNum const stranger = QNum::identity(Symmetry{"Q:Z(3)"});
+  char const* const message = "ring: the charge belongs to another symmetry";
+  EXPECT_EQ(refusal([&] { (void)hotrg::block_ring_levels(t, 2, stranger); }), message);
+  EXPECT_EQ(refusal([&] { (void)hotrg::block_ring_levels(t, 2, QNum{}); }), message);
+
+  // With a twist the charge is refused before the sign is asked about it.
+  auto const twist = charge_labels::charge_group::of(t.symmetry()).twist_sign();
+  EXPECT_EQ(refusal([&] { (void)hotrg::block_ring_levels(t, 2, stranger, twist); }), message);
+  EXPECT_EQ(refusal([&] { (void)hotrg::block_ring_levels(t, 2, QNum{}, twist); }), message);
+
+  auto const& vertical = t.codomain().template space<1>();
+  using State = hotrg::ring_state2<double>;
+  EXPECT_EQ(refusal([&] { (void)hotrg::detail::make_state<State>(t, Domain{vertical, vertical}, stranger); }), message);
+  EXPECT_EQ(refusal([&] { (void)hotrg::detail::make_state<State>(t, Domain{vertical, vertical}, QNum{}); }), message);
+}
+
+// The three rules of a twist on a space that holds a part of its group: Z(3) with the charges 0 and 1, and
+// the sign that is -1 at k = 1.  On this tensor the sign is a symmetry, so one tensor reads it.  The ring of
+// three in the sector of charge 0 holds (0, 0, 0) with the sign +1 and (1, 1, 1) with the sign -1, and is
+// refused; the ring of two in the sector of charge 2 holds (1, 1) only, with the sign +1 of charge 2.
+TEST(AbelianHotrgLabels, TwistRulesOnATruncatedSpace)
+{
+  Symmetry const z3{"Q:Z(3)"};
+  auto k = [&](int n) { return make_qnum(z3, {{"Q", Z(3)(n)}}); };
+  auto const t = weights_vertex<double>(z3, {{k(0), 1.0}, {k(1), 0.5}}, native_precision<double>());
+  hotrg::charge_sign const k_is_one = [one = k(1)](QNum const& q) { return q == one; };
+  EXPECT_EQ(refusal([&] { (void)hotrg::block_ring_levels(t, 3, k(0), k_is_one); }),
+            "block_ring_levels: the sign must multiply as the charges add");
+  EXPECT_NO_THROW((void)hotrg::ring_levels(t, k_is_one));
+  EXPECT_NO_THROW((void)hotrg::block_ring_levels(t, 2, k(2), k_is_one));
+}
+
 } // namespace

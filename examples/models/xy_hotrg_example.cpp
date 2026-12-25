@@ -177,10 +177,10 @@ template <class R, class Vertex> int run_flow(options const& o, outputs& out, Ve
     int const width = rec.log2_width.back();
     auto const& y = rec.cut_y.back();
     auto const& x = rec.cut_x.back();
-    auto const ring = hotrg::ring_levels(tensor);
+    auto const ring = group.by_label(hotrg::ring_levels(tensor).eigenvalues);
     auto at = [&](int q, idx k) {
-      auto const it = ring.eigenvalues.find(q);
-      return it == ring.eigenvalues.end() || k >= it->second.size() ? missing<R>() : it->second[k];
+      auto const it = ring.find(q);
+      return it == ring.end() || k >= it->second.size() ? missing<R>() : it->second[k];
     };
     R const vacuum = at(0, 0);
     auto dim = [&](R value) { return present(scaling_dimension(vacuum, value, 1)); };
@@ -199,7 +199,7 @@ template <class R, class Vertex> int run_flow(options const& o, outputs& out, Ve
           spectrum.append(width, axis, q, k, values[k] / cut->trace, kept != counts.end() && k < kept->second);
       }
     }
-    for (auto const& [q, values] : ring.eigenvalues)
+    for (auto const& [q, values] : ring)
       for (idx k = 0; k < values.size(); ++k)
       {
         if (!out.records.empty()) ring_levels.append(width, q, k, values[k], dim(values[k]));

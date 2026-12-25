@@ -5,8 +5,8 @@
 // array by plain loops over the definition.  These are terminal diagnostics for small tensors:
 // the XY and clock/Potts examples' `--check` and tests/models/test_u1_hotrg.cpp and
 // test_zn_hotrg.cpp compare the block-tensor engine against them, and nothing computed here is put
-// back into a block tensor.  Charges are summed and twisted through the tensor's `charge_group`,
-// as in the engine.
+// back into a block tensor.  Charges are integer labels here, summed and twisted through the tensor's
+// `charge_group` (charge_labels.hpp); the engine takes the charge itself and the twist as a sign per charge.
 #pragma once
 
 #include "abelian_hotrg.hpp"
@@ -188,7 +188,7 @@ template <uni20::Real R>
   auto const vertical = dense_charges(t.domain().template space<0>());
   auto const horizontal = dense_charges(t.domain().template space<1>());
 
-  // The label of the requested charge, reduced as the engine's make_state reduces it through the group.
+  // The label of the requested charge, reduced as charge_group::qnum reduces it for the engine.
   int const wanted = g.add(g.identity(), charge);
   std::vector<std::vector<idx>> states;
   std::vector<idx> digits(static_cast<idx>(blocks), 0);

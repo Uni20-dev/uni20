@@ -778,8 +778,11 @@ void expect_leading_ring_levels(hotrg::site_tensor<typename C::real_type> const&
   using R = typename C::real_type;
   using math::abs;
   R const tolerance = ring_tolerance<C>();
+  auto const group = charge_group::of(t.symmetry());
   auto const dense_any = hotrg::reference::ring_levels_reference(t, blocks, charge, twist);
-  auto const ring = hotrg::block_ring_levels(t, blocks, charge, twist, hotrg::ring_options{.count = 2});
+  auto const ring =
+      hotrg::block_ring_levels(t, blocks, group.qnum(charge), twist ? group.twist_sign() : hotrg::charge_sign{},
+                               hotrg::ring_options{.count = 2});
   ASSERT_EQ(ring.eigenvalues.size(), 2u);
   ASSERT_GE(dense_any.size(), 2u);
   EXPECT_EQ(ring.dimension, dense_any.size());
@@ -811,6 +814,7 @@ TYPED_TEST(ZnHotrg, RingsMatchDenseReferenceAtZ3AndZ4)
   {
     SCOPED_TRACE(trace_name(dense::model::clock, q));
     auto const t = coarse_clock<C>(q);
+    auto const group = charge_group::of(t.symmetry());
     R const trace = hotrg::torus_trace(t);
     R const sum = level_sum(hotrg::ring_levels(t));
     // Measured: 5.7 eps (float32, Z(3)), 1.2 eps (float64, Z(4)).
@@ -830,7 +834,8 @@ TYPED_TEST(ZnHotrg, RingsMatchDenseReferenceAtZ3AndZ4)
           if (twist && charge % 2 != 0) continue;
           hotrg::ring_options const zero{.count = 3, .momentum = hotrg::ring_momentum::zero};
           auto const dense_zero = hotrg::reference::ring_levels_reference(t, blocks, charge, twist, true);
-          auto const levels = hotrg::block_ring_levels(t, blocks, charge, twist, zero);
+          auto const levels = hotrg::block_ring_levels(t, blocks, group.qnum(charge),
+                                                       twist ? group.twist_sign() : hotrg::charge_sign{}, zero);
           ASSERT_EQ(levels.eigenvalues.size(), 3u);
           ASSERT_GE(dense_zero.size(), 3u);
           expect_converged_ring<C>(levels);
@@ -842,7 +847,7 @@ TYPED_TEST(ZnHotrg, RingsMatchDenseReferenceAtZ3AndZ4)
                 << format_scalar(dense_zero[level]);
           }
         }
-    // The reference reduces a charge as the engine does: -1 is the label 2 of Z(3).
+    // The reference reduces a charge as charge_group::qnum does: -1 is the label 2 of Z(3).
     if (q == 3)
     {
       EXPECT_TRUE(hotrg::reference::ring_levels_reference(t, 2, -1, false) ==
@@ -871,7 +876,7 @@ TYPED_TEST(ZnHotrg, ConjugationBreakingRingSectorsMatchTheDefinition)
   R const tolerance = ring_tolerance<C>();
 
   // One tensor: every sector diagonalized whole on both sides.
-  auto const one = hotrg::ring_levels(t);
+  auto const one = charge_group::of(t.symmetry()).by_label(hotrg::ring_levels(t).eigenvalues);
   std::map<int, std::vector<R>> expected;
   R largest = R(0);
   for (int charge = 0; charge < 3; ++charge)
@@ -884,11 +889,11 @@ TYPED_TEST(ZnHotrg, ConjugationBreakingRingSectorsMatchTheDefinition)
   }
   // The sector sizes are 3, 3 and 2, the D_k of the vertical bond.  The bound is the one-tensor
   // ring sum's of the test above.
-  ASSERT_EQ(one.eigenvalues.size(), expected.size());
+  ASSERT_EQ(one.size(), expected.size());
   for (auto const& [charge, levels] : expected)
   {
-    ASSERT_EQ(one.eigenvalues.count(charge), 1u) << "charge " << charge;
-    auto const& values = one.eigenvalues.at(charge);
+    ASSERT_EQ(one.count(charge), 1u) << "charge " << charge;
+    auto const& values = one.at(charge);
     ASSERT_EQ(values.size(), levels.size()) << "charge " << charge;
     for (idx i = 0; i < levels.size(); ++i)
       EXPECT_TRUE(abs(values[i] - levels[i]) <= 64 * C::epsilon() * largest)
@@ -926,25 +931,27 @@ TYPED_TEST(ZnHotrg, TwistFollowsTheGroup)
   using C = TypeParam;
   using R = typename C::real_type;
   auto const odd = coarse_clock<C>(3);
-  EXPECT_THROW((void)hotrg::ring_levels(odd, true), std::invalid_argument);
-  EXPECT_THROW((void)hotrg::block_ring_levels(odd, 2, 0, true), std::invalid_argument);
-  EXPECT_THROW((void)hotrg::twisted(odd), std::invalid_argument);
+  auto const three = charge_group::of(odd.symmetry());
+  EXPECT_THROW((void)hotrg::ring_levels(odd, three.twist_sign()), std::invalid_argument);
+  EXPECT_THROW((void)hotrg::block_ring_levels(odd, 2, three.qnum(0), three.twist_sign()), std::invalid_argument);
+  EXPECT_THROW((void)hotrg::twisted(odd, three.twist_sign()), std::invalid_argument);
   auto const vertical = odd.codomain().template space<1>();
-  auto const state = hotrg::detail::make_state<hotrg::ring_state2<R>>(odd, Domain{vertical, vertical}, 0);
-  auto translated = hotrg::detail::make_state<hotrg::ring_state2<R>>(odd, Domain{vertical, vertical}, 0);
-  EXPECT_THROW(hotrg::ring_translate(translated, state, true), std::invalid_argument);
+  auto const state = hotrg::detail::make_state<hotrg::ring_state2<R>>(odd, Domain{vertical, vertical}, three.qnum(0));
+  auto translated = hotrg::detail::make_state<hotrg::ring_state2<R>>(odd, Domain{vertical, vertical}, three.qnum(0));
+  EXPECT_THROW(hotrg::ring_translate(translated, state, three.twist_sign()), std::invalid_argument);
   EXPECT_THROW((void)hotrg::reference::twisted_trace_reference(odd), std::invalid_argument);
   EXPECT_THROW((void)hotrg::reference::ring_levels_reference(odd, 2, 0, true), std::invalid_argument);
 
   auto const even = coarse_clock<C>(4);
+  auto const four = charge_group::of(even.symmetry());
   R const trace = hotrg::torus_trace(even);
-  R const sum = level_sum(hotrg::ring_levels(even, true));
+  R const sum = level_sum(hotrg::ring_levels(even, four.twist_sign()));
   // Measured: 0.07 eps of the periodic trace (float32), 0 (float64); the bound of the periodic sum.
   expect_error_at_most(sum, hotrg::reference::twisted_trace_reference(even), 64 * C::epsilon() * trace);
   // With the twist the label 1 flips, so its sector has no zero-momentum levels.
-  EXPECT_THROW(
-      (void)hotrg::block_ring_levels(even, 2, 1, true, hotrg::ring_options{.momentum = hotrg::ring_momentum::zero}),
-      std::invalid_argument);
+  EXPECT_THROW((void)hotrg::block_ring_levels(even, 2, four.qnum(1), four.twist_sign(),
+                                              hotrg::ring_options{.momentum = hotrg::ring_momentum::zero}),
+               std::invalid_argument);
 }
 
 } // namespace

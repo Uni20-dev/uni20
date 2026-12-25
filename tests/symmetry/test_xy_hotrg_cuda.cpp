@@ -60,7 +60,8 @@ TEST_F(XyHotrgCuda, VertexAdjointGramAndUpdateStayInDeviceContext)
   compare_blocks(hotrg::apply_isometry(t, t, w), hotrg::apply_isometry(device, device, dw), resources);
 
   auto const& y = t.domain().space<0>();
-  auto const state = hotrg::detail::make_state<hotrg::ring_state2<double, typename decltype(device)::storage_policy>>(device, Domain{y, y}, 0);
+  auto const state = hotrg::detail::make_state<hotrg::ring_state2<double, typename decltype(device)::storage_policy>>(
+      device, Domain{y, y}, charge_labels::charge_group::of(t.symmetry()).qnum(0));
   EXPECT_EQ(&state.allocation_context(), &resources);
   EXPECT_EQ(state.stored_block_count(), 3U);
 }
@@ -71,11 +72,13 @@ TEST_F(XyHotrgCuda, TracesAndRestartedRingSpectraMatchHost)
   auto const t = xy_model::block_vertex(1.1, 1).tensor;
   auto const device = to_device(t, resources);
   EXPECT_NEAR(hotrg::torus_trace(device), hotrg::torus_trace(t), 2e-13);
-  compare_blocks(hotrg::twisted(t), hotrg::twisted(device), resources);
+  auto const group = charge_labels::charge_group::of(t.symmetry());
+  compare_blocks(hotrg::twisted(t, group.twist_sign()), hotrg::twisted(device, group.twist_sign()), resources);
   for (bool twist : {false, true})
   {
-    auto const host = hotrg::ring_levels(t, twist);
-    auto const actual = hotrg::ring_levels(device, twist);
+    auto const sign = twist ? group.twist_sign() : hotrg::charge_sign{};
+    auto const host = hotrg::ring_levels(t, sign);
+    auto const actual = hotrg::ring_levels(device, sign);
     ASSERT_EQ(host.eigenvalues.size(), actual.eigenvalues.size());
     for (auto const& [charge, levels] : host.eigenvalues)
     {
@@ -87,8 +90,8 @@ TEST_F(XyHotrgCuda, TracesAndRestartedRingSpectraMatchHost)
     {
       hotrg::ring_options const opts{.count = 1, .krylov_dimension = 3, .tolerance = 1e-10,
                                      .momentum = twist ? hotrg::ring_momentum::zero : hotrg::ring_momentum::any};
-      auto const reference = hotrg::block_ring_levels(t, blocks, 0, twist, opts);
-      auto const result = hotrg::block_ring_levels(device, blocks, 0, twist, opts);
+      auto const reference = hotrg::block_ring_levels(t, blocks, group.qnum(0), sign, opts);
+      auto const result = hotrg::block_ring_levels(device, blocks, group.qnum(0), sign, opts);
       ASSERT_TRUE(reference.converged);
       ASSERT_TRUE(result.converged);
       EXPECT_EQ(result.dimension, reference.dimension);

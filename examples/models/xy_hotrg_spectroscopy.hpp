@@ -1,6 +1,7 @@
 // Observables and crossing interpolation for the XY HOTRG example.
 #pragma once
 #include "abelian_hotrg.hpp"
+#include "charge_labels.hpp"
 #include <uni20/core/math_constants.hpp>
 
 namespace uni20::examples::xy_hotrg
@@ -25,7 +26,8 @@ template <class R> R scaling_dimension(R vacuum, R level, int blocks)
 // periodic sector of charge 0, 1, 2, two of the pi-twisted charge-0 sector, one of the twisted
 // charge-1 sector.  On two and three tensors the first four sectors are read at zero ring
 // momentum, where these levels are and where no level is doubled; the twisted charge-1 sector
-// has no such levels and is read whole.
+// has no such levels and is read whole.  The sectors are named by integer charge and the twist is the
+// sign (-1)^q; read_sectors turns both into the engine's charges through the tensor's charge_group.
 template <uni20::Real R> struct sector_levels
 {
     std::vector<R> p0 = {}, p1 = {}, p2 = {}, t0 = {}, t1 = {};
@@ -39,12 +41,15 @@ sector_levels<R> read_sectors(hotrg::site_tensor<R, Storage> const& t, int block
 {
   sector_levels<R> out;
   std::vector<R> p0, p1, p2, t0, t1;
+  auto const group = charge_labels::charge_group::of(t.symmetry());
+  auto const pi_twist = group.twist_sign();
   if (blocks == 1)
   {
-    auto const periodic = hotrg::ring_levels(t), twisted = hotrg::ring_levels(t, true);
-    auto top = [](hotrg::ring_result<R> const& ring, int q, idx count) {
-      auto const found = ring.eigenvalues.find(q);
-      std::vector<R> levels = found == ring.eigenvalues.end() ? std::vector<R>{} : found->second;
+    auto const periodic = group.by_label(hotrg::ring_levels(t).eigenvalues),
+               twisted = group.by_label(hotrg::ring_levels(t, pi_twist).eigenvalues);
+    auto top = [](std::map<int, std::vector<R>> const& ring, int q, idx count) {
+      auto const found = ring.find(q);
+      std::vector<R> levels = found == ring.end() ? std::vector<R>{} : found->second;
       std::sort(levels.begin(), levels.end(),
                 [](R const& x, R const& y) { return uni20::math::abs(x) > uni20::math::abs(y); });
       if (levels.size() > count) levels.resize(count);
@@ -61,7 +66,7 @@ sector_levels<R> read_sectors(hotrg::site_tensor<R, Storage> const& t, int block
     auto read = [&](int q, bool twist, idx count) {
       auto const momentum = twist && q % 2 != 0 ? hotrg::ring_momentum::any : hotrg::ring_momentum::zero;
       auto const spectrum = hotrg::block_ring_levels(
-          t, blocks, q, twist,
+          t, blocks, group.qnum(q), twist ? pi_twist : hotrg::charge_sign{},
           hotrg::ring_options{.count = count, .krylov_dimension = krylov_dimension, .momentum = momentum});
       out.residual = std::max(out.residual, spectrum.residual);
       out.applications += spectrum.applications;

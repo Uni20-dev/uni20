@@ -344,9 +344,10 @@ TYPED_TEST(U1Hotrg, OneTensorRingSumsToTheTrace)
 
   // With (-1)^q on the closing bond the levels sum to the signed trace, and the twisted
   // charge-0 sector lies below the periodic vacuum.
-  auto const twisted = hotrg::ring_levels(coarse, true);
+  auto const group = charge_labels::charge_group::of(coarse.symmetry());
+  auto const twisted = hotrg::ring_levels(coarse, group.twist_sign());
   expect_error_at_most(sum_of(twisted), reference::twisted_trace_reference(coarse), 256 * C::epsilon() * trace);
-  EXPECT_TRUE(twisted.eigenvalues.at(0).front() < periodic.eigenvalues.at(0).front());
+  EXPECT_TRUE(twisted.eigenvalues.at(group.qnum(0)).front() < periodic.eigenvalues.at(group.qnum(0)).front());
 }
 
 TYPED_TEST(U1Hotrg, BlockRingsMatchDenseReferenceSectors)
@@ -361,12 +362,15 @@ TYPED_TEST(U1Hotrg, BlockRingsMatchDenseReferenceSectors)
 
   // Arnoldi stops at a residual of epsilon^(3/4); the levels are compared at epsilon^(1/2).
   R const tolerance = math::sqrt(C::epsilon());
+  auto const group = charge_labels::charge_group::of(coarse.symmetry());
   for (int blocks : {2, 3})
     for (auto const& [charge, twist] :
          std::vector<std::pair<int, bool>>{{0, false}, {1, false}, {2, false}, {0, true}, {1, true}})
     {
       auto const dense = reference::ring_levels_reference(coarse, blocks, charge, twist);
-      auto const ring = hotrg::block_ring_levels(coarse, blocks, charge, twist, hotrg::ring_options{.count = 2});
+      auto const ring =
+          hotrg::block_ring_levels(coarse, blocks, group.qnum(charge),
+                                   twist ? group.twist_sign() : hotrg::charge_sign{}, hotrg::ring_options{.count = 2});
       ASSERT_EQ(ring.eigenvalues.size(), 2u);
       ASSERT_GE(dense.size(), 2u);
       EXPECT_EQ(ring.dimension, dense.size());
@@ -433,14 +437,16 @@ TYPED_TEST(U1Hotrg, TranslationCommutesWithTheRing)
   (void)hotrg::flow(coarse, log_prefactor, pairs, 2);
   auto const p = hotrg::detail::precision_of(coarse);
   auto const& vertical = coarse.codomain().template space<1>();
+  auto const group = charge_labels::charge_group::of(coarse.symmetry());
 
   auto check = [&](auto v, int charge, bool twist) {
     fill(v, 0x2545F4914F6CDD1Dull + static_cast<std::uint64_t>(charge));
-    auto const closing = twist ? hotrg::twisted(coarse) : hotrg::owned(coarse, p);
+    auto const sign = twist ? group.twist_sign() : hotrg::charge_sign{};
+    auto const closing = twist ? hotrg::twisted(coarse, sign) : hotrg::owned(coarse, p);
     auto mv = hotrg::owned(v, p), smv = hotrg::owned(v, p), sv = hotrg::owned(v, p), msv = hotrg::owned(v, p);
     hotrg::ring_apply(mv, coarse, closing, v);
-    hotrg::ring_translate(smv, mv, twist);
-    hotrg::ring_translate(sv, v, twist);
+    hotrg::ring_translate(smv, mv, sign);
+    hotrg::ring_translate(sv, v, sign);
     hotrg::ring_apply(msv, coarse, closing, sv);
     R const scale = uni20::norm_host(mv);
     EXPECT_TRUE(scale > R(0));
@@ -450,17 +456,19 @@ TYPED_TEST(U1Hotrg, TranslationCommutesWithTheRing)
     // Where S^m = 1 the projection gives a state that the translation leaves alone.
     if (twist && charge % 2 != 0) return;
     auto projected = hotrg::owned(v, p), moved = hotrg::owned(v, p), again = hotrg::owned(v, p);
-    hotrg::ring_project(projected, v, twist);
-    hotrg::ring_translate(moved, projected, twist);
-    hotrg::ring_project(again, projected, twist);
+    hotrg::ring_project(projected, v, sign);
+    hotrg::ring_translate(moved, projected, sign);
+    hotrg::ring_project(again, projected, sign);
     R const size = uni20::norm_host(v);
     EXPECT_TRUE(distance(moved, projected) <= 64 * C::epsilon() * size);
     EXPECT_TRUE(distance(again, projected) <= 64 * C::epsilon() * size);
   };
   for (auto const& [charge, twist] : std::vector<std::pair<int, bool>>{{0, false}, {1, false}, {0, true}, {1, true}})
   {
-    check(hotrg::detail::make_state<hotrg::ring_state2<R>>(coarse, Domain{vertical, vertical}, charge), charge, twist);
-    check(hotrg::detail::make_state<hotrg::ring_state3<R>>(coarse, Domain{vertical, vertical, vertical}, charge),
+    check(hotrg::detail::make_state<hotrg::ring_state2<R>>(coarse, Domain{vertical, vertical}, group.qnum(charge)),
+          charge, twist);
+    check(hotrg::detail::make_state<hotrg::ring_state3<R>>(coarse, Domain{vertical, vertical, vertical},
+                                                           group.qnum(charge)),
           charge, twist);
   }
 }
@@ -478,11 +486,13 @@ TYPED_TEST(U1Hotrg, ZeroMomentumLevelsMatchDenseReference)
   // No level of the zero-momentum sector is doubled, so three levels are compared one by one.
   R const tolerance = math::sqrt(C::epsilon());
   hotrg::ring_options const zero{.count = 3, .momentum = hotrg::ring_momentum::zero};
+  auto const group = charge_labels::charge_group::of(coarse.symmetry());
   for (int blocks : {2, 3})
     for (auto const& [charge, twist] : std::vector<std::pair<int, bool>>{{0, false}, {1, false}, {2, false}, {0, true}})
     {
       auto const dense = reference::ring_levels_reference(coarse, blocks, charge, twist, true);
-      auto const ring = hotrg::block_ring_levels(coarse, blocks, charge, twist, zero);
+      auto const ring = hotrg::block_ring_levels(coarse, blocks, group.qnum(charge),
+                                                 twist ? group.twist_sign() : hotrg::charge_sign{}, zero);
       ASSERT_EQ(ring.eigenvalues.size(), 3u);
       ASSERT_GE(dense.size(), 3u);
       R const scale = abs(dense[0]);
@@ -493,7 +503,8 @@ TYPED_TEST(U1Hotrg, ZeroMomentumLevelsMatchDenseReference)
       EXPECT_TRUE(ring.residual <= tolerance);
     }
   // With the twist a sector of odd charge has S^m = -1 and no zero-momentum levels.
-  EXPECT_THROW((void)hotrg::block_ring_levels(coarse, 2, 1, true, zero), std::invalid_argument);
+  EXPECT_THROW((void)hotrg::block_ring_levels(coarse, 2, group.qnum(1), group.twist_sign(), zero),
+               std::invalid_argument);
 }
 
 TYPED_TEST(U1Hotrg, RejectsInputsItCannotServe)
@@ -502,12 +513,13 @@ TYPED_TEST(U1Hotrg, RejectsInputsItCannotServe)
   EXPECT_THROW((void)xy_model::block_vertex(C::real(1), -1), std::invalid_argument);
 
   auto [t, log_prefactor] = vertex<C>(1);
+  auto const group = charge_labels::charge_group::of(t.symmetry());
   hotrg::cut_rule nothing;
   // No state of the fused pair carries charge 7.
-  nothing.sector_counts = {{charge_labels::charge_group::of(t.symmetry()).qnum(7), 1}};
+  nothing.sector_counts = {{group.qnum(7), 1}};
   EXPECT_THROW((void)hotrg::step_y(t, nothing), std::invalid_argument);
   EXPECT_THROW((void)hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, -1), std::invalid_argument);
-  EXPECT_THROW((void)hotrg::block_ring_levels(t, 4, 0), std::invalid_argument);
+  EXPECT_THROW((void)hotrg::block_ring_levels(t, 4, group.qnum(0)), std::invalid_argument);
   uni20::scale(t, C::real(0));
   EXPECT_THROW((void)hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, 0), std::invalid_argument);
   t.block(t.stored_keys().front())[0, 0, 0, 0] = C::real(1) / C::real(0);

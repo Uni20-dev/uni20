@@ -146,7 +146,7 @@ int run_checks(outputs& out)
     check(asymmetry < 1e-9, "kept +q and -q Gram eigenvalues agree along the pairs flow", asymmetry);
     auto const ring = hotrg::ring_levels(a);
     double sum = 0.0;
-    for (auto const& [q, values] : ring.eigenvalues)
+    for (auto const& [q, values] : group.by_label(ring.eigenvalues))
       for (double value : values)
         sum += value;
     check(std::abs(sum - hotrg::torus_trace(a)) < 1e-12 * std::abs(sum) && ring.imaginary < 1e-10,
@@ -159,9 +159,9 @@ int run_checks(outputs& out)
     auto [coarse, coarse_scale] = xy_model::block_vertex(beta, M);
     (void)hotrg::flow(coarse, coarse_scale, pairs, 2);
     double const signed_trace = reference::twisted_trace_reference(coarse);
-    auto const twisted = hotrg::ring_levels(coarse, true);
+    auto const twisted = hotrg::ring_levels(coarse, group.twist_sign());
     double sum = 0.0;
-    for (auto const& [q, values] : twisted.eigenvalues)
+    for (auto const& [q, values] : group.by_label(twisted.eigenvalues))
       for (double value : values)
         sum += value;
     check(std::abs(sum - signed_trace) < 1e-12 * std::abs(signed_trace),
@@ -176,7 +176,9 @@ int run_checks(outputs& out)
            std::vector<std::pair<int, bool>>{{0, false}, {1, false}, {2, false}, {0, true}, {1, true}})
       {
         auto const dense = reference::ring_levels_reference(coarse, blocks, q, twist);
-        auto const krylov = hotrg::block_ring_levels(coarse, blocks, q, twist, hotrg::ring_options{.count = 2});
+        auto const krylov =
+            hotrg::block_ring_levels(coarse, blocks, group.qnum(q), twist ? group.twist_sign() : hotrg::charge_sign{},
+                                     hotrg::ring_options{.count = 2});
         residual = std::max(residual, krylov.residual);
         // A level whose translation eigenvalue is not real is an exactly degenerate pair: every
         // level of the pi-twisted odd-charge sectors on a ring of two.  The solver starts from
@@ -198,8 +200,9 @@ int run_checks(outputs& out)
       for (auto const& [q, twist] : std::vector<std::pair<int, bool>>{{0, false}, {1, false}, {2, false}, {0, true}})
       {
         auto const dense = reference::ring_levels_reference(coarse, blocks, q, twist, true);
-        auto const krylov = hotrg::block_ring_levels(
-            coarse, blocks, q, twist, hotrg::ring_options{.count = 3, .momentum = hotrg::ring_momentum::zero});
+        auto const krylov =
+            hotrg::block_ring_levels(coarse, blocks, group.qnum(q), twist ? group.twist_sign() : hotrg::charge_sign{},
+                                     hotrg::ring_options{.count = 3, .momentum = hotrg::ring_momentum::zero});
         residual = std::max(residual, krylov.residual);
         for (idx level = 0; level < 3; ++level)
           worst_zero = std::max(worst_zero, std::abs(krylov.eigenvalues[level] - dense[level]) / std::abs(dense[0]));
