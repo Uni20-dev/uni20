@@ -228,8 +228,9 @@ TYPED_TEST(AbelianHotrgLabels, NoSymmetryMatchesTheDenseEngine)
     {
       ASSERT_GT(gap_over_largest(block.cut_y[r]), no_tie) << "round " << r << ", y";
       ASSERT_GT(gap_over_largest(block.cut_x[r]), no_tie) << "round " << r << ", x";
-      // The engines normalize differently; log Z does not depend on that.  Measured: 2.8 eps (float32),
-      // 1.9 eps (float64), the same under every rule.
+      // The engines normalize differently; log Z does not depend on that.  Measured on macOS arm64: 2.8 eps
+      // (float32) and 1.9 eps (float64), the same under every rule.  The largest on Linux x86-64: 1.9 eps
+      // (float32), 2.8 eps (float64) and 3.7 eps (float128).
       EXPECT_TRUE(relatively_near(block.lnz[r], reference.lnz[r], 512 * C::epsilon()))
           << "round " << r << ": " << format_scalar(block.lnz[r]) << " against " << format_scalar(reference.lnz[r]);
     }
@@ -264,7 +265,7 @@ TYPED_TEST(AbelianHotrgLabels, ParityMatchesZ2)
   ASSERT_EQ(b.lnz.size(), a.lnz.size());
   for (idx r = 0; r < a.lnz.size(); ++r)
   {
-    // Measured: 0 (float32 and float64).
+    // Measured: 0 for every scalar, on macOS arm64 and on Linux x86-64.
     EXPECT_TRUE(relatively_near(a.lnz[r], b.lnz[r], 8 * C::epsilon()))
         << "round " << r << ": " << format_scalar(a.lnz[r]) << " against " << format_scalar(b.lnz[r]);
     EXPECT_EQ(as_z2(a.cut_y[r].kept), b.cut_y[r].kept) << "round " << r << ", y";
@@ -284,7 +285,8 @@ TYPED_TEST(AbelianHotrgLabels, ProductMatchesZ4)
     auto [z4, log_z4] = clock_model::block_vertex<R>(4, K);
     auto const a = hotrg::flow(product, log_product, hotrg::cut_schedule{}, 1);
     auto const b = hotrg::flow(z4, log_z4, hotrg::cut_schedule{}, 1);
-    // Measured: 1.1 eps (float32), 0 (float64).
+    // Measured on macOS arm64: 1.1 eps (float32) and 0 (float64); on Linux x86-64: 1.7 eps (float32), 0.57 eps
+    // (float64) and 0 (float128).
     EXPECT_TRUE(relatively_near(a.lnz.at(0), b.lnz.at(0), 64 * C::epsilon()))
         << format_scalar(a.lnz.at(0)) << " against " << format_scalar(b.lnz.at(0));
   }
@@ -297,12 +299,14 @@ TYPED_TEST(AbelianHotrgLabels, ProductMatchesZ4)
     auto const b = hotrg::flow(z4, log_z4, global, rounds);
     ASSERT_EQ(a.lnz.size(), static_cast<std::size_t>(rounds));
     ASSERT_EQ(b.lnz.size(), a.lnz.size());
-    // Measured over the twelve rounds: 1.9 eps (float32), 0 (float64).
+    // Measured over the twelve rounds, on macOS arm64: 1.9 eps (float32) and 0 (float64); on Linux x86-64:
+    // 1.9 eps (float32) and 0.63 eps (float64 and float128).
     for (idx r = 0; r < a.lnz.size(); ++r)
       EXPECT_TRUE(relatively_near(a.lnz[r], b.lnz[r], 512 * C::epsilon()))
           << "round " << r << ": " << format_scalar(a.lnz[r]) << " against " << format_scalar(b.lnz[r]);
-    // The truncation at total 16, not rounding.  Measured: 2.4e-6 (float64, both), and in float32 1.1e-6
-    // (the product) and 9.8e-7 (Z(4)).
+    // The truncation at total 16, not rounding.  Measured on macOS arm64: 2.4e-6 (float64, both), and in float32
+    // 1.1e-6 (the product) and 9.8e-7 (Z(4)); on Linux x86-64: 2.4e-6 (float64 and float128, both), and in
+    // float32 1.1e-6 (the product) and 9.0e-7 (Z(4)).
     R const exact = 2 * dense::onsager_lnz(K / 2);
     R const truncation = C::real(1) / 10000;
     EXPECT_TRUE(relatively_near(a.lnz.back(), exact, truncation))
@@ -340,7 +344,7 @@ TYPED_TEST(AbelianHotrgLabels, SectorOrderOfASpaceDoesNotMatter)
   {
     EXPECT_EQ(a.cut_y[r].kept, b.cut_y[r].kept) << "round " << r << ", y";
     EXPECT_EQ(a.cut_x[r].kept, b.cut_x[r].kept) << "round " << r << ", x";
-    // Measured: 0 (float32 and float64).
+    // Measured: 0 for every scalar, on macOS arm64 and on Linux x86-64.
     EXPECT_TRUE(relatively_near(a.lnz[r], b.lnz[r], 64 * C::epsilon()))
         << "round " << r << ": " << format_scalar(a.lnz[r]) << " against " << format_scalar(b.lnz[r]);
   }
@@ -427,7 +431,7 @@ TYPED_TEST(AbelianHotrgLabels, PairsRuleOnAProductWithAU1Factor)
       record.trace += value;
   hotrg::detail::tally(record, pairs_rule(3));
   EXPECT_EQ(record.kept, three);
-  // Measured: 0 (float32 and float64); the same expression as the engine's.
+  // Measured: 0 for every scalar, on macOS arm64 and on Linux x86-64; the same expression as the engine's.
   R const mismatch = (C::real(8) / 10 - C::real(7) / 10) / (C::real(8) / 10);
   expect_error_at_most(record.conjugate_asymmetry, mismatch, 8 * C::epsilon());
 }
@@ -610,13 +614,16 @@ TYPED_TEST(AbelianHotrgLabels, NoSymmetryRingsMatchPlainLoops)
   auto [t, log_prefactor] = no_symmetry_vertex<C>();
   (void)hotrg::flow(t, log_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 8}), 2);
   QNum const neutral = QNum::identity(Symmetry::trivial());
-  // A level against plain loops, relative to the level.  Measured, float32 then float64: one tensor 1.1 eps and
-  // 0.54 eps; two tensors 4.1 eps and 4.7 eps at any momentum, 1.8 eps and 7.7 eps at zero momentum; three
-  // tensors 3.9 eps and 12.2 eps, 13.5 eps and 1.3 eps.  The largest are 13.5 eps = 1.6e-6 (float32) and
-  // 12.2 eps = 2.7e-15 (float64), under the bounds 2^9 eps and 2^16 eps.
+  // A level against plain loops, relative to the level.  Measured on macOS arm64, float32 then float64: one
+  // tensor 1.1 eps and 0.54 eps; two tensors 4.1 eps and 4.7 eps at any momentum, 1.8 eps and 7.7 eps at zero
+  // momentum; three tensors 3.9 eps and 12.2 eps, 13.5 eps and 1.3 eps.  The largest on Linux x86-64: 9.0 eps
+  // (float32), 14.1 eps (float64) and 8.3 eps (float128).  The largest over both machines are 13.5 eps = 1.6e-6
+  // (float32), 14.1 eps = 3.1e-15 (float64) and 8.3 eps = 1.6e-33 (float128), under the bounds 2^9 eps, 2^16 eps
+  // and 2^31 eps.
   R const tolerance = ring_tolerance<C>();
-  // Where the residual of the power iteration stops falling.  Measured on one, two and three tensors: 0.21 eps,
-  // 0.38 eps and 5.9 eps (float32); 0.51 eps, 1.7 eps and 12.2 eps (float64).
+  // Where the residual of the power iteration stops falling.  Measured on one, two and three tensors, on macOS
+  // arm64: 0.21 eps, 0.38 eps and 5.9 eps (float32); 0.51 eps, 1.7 eps and 12.2 eps (float64).  The largest on
+  // Linux x86-64, each on three tensors: 5.8 eps (float32), 12.2 eps (float64) and 1.3 eps (float128).
   R const converged = 128 * C::epsilon();
 
   auto const one = hotrg::ring_levels(t);
@@ -685,7 +692,8 @@ TYPED_TEST(AbelianHotrgLabels, RingsOnAProduct)
           auto const& level = levels.at(product_charge(a, b));
           ASSERT_EQ(level.size(), 1u);
           R const factors = (twist ? twisted : periodic).at(z2.qnum(a)).at(0) * periodic.at(z2.qnum(b)).at(0);
-          // Measured over the eight levels: 1.5 eps (float32), 1.7 eps (float64).
+          // Measured over the eight levels: 1.5 eps (float32) and 1.7 eps (float64), on macOS arm64 and on
+          // Linux x86-64; 1.3 eps (float128) on Linux x86-64.
           EXPECT_TRUE(relatively_near(level[0], factors, 64 * C::epsilon()))
               << format_scalar(level[0]) << " against " << format_scalar(factors);
         }
@@ -711,8 +719,8 @@ TYPED_TEST(AbelianHotrgLabels, ASignThatFlipsNothingIsThePeriodicRing)
   hotrg::charge_sign const nothing = [](QNum const&) { return false; };
   // The empty sign flips nothing either: `twisted` returns a copy of the tensor.
   EXPECT_TRUE(same_tensor(hotrg::twisted(t, {}), t));
-  // Measured: 0 (float32 and float64), on every level of the one-tensor ring and of the ring of two, with the
-  // same number of ring applications.
+  // Measured: 0 for every scalar, on macOS arm64 and on Linux x86-64, on every level of the one-tensor ring
+  // and of the ring of two; on macOS arm64 also the same number of ring applications.
   R const bound = 8 * C::epsilon();
 
   auto const periodic = hotrg::ring_levels(t);
