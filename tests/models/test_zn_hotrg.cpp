@@ -118,6 +118,44 @@ TEST(HotrgChargeGroup, ChargesOfReadsASpaceInSectorOrder)
   EXPECT_EQ(group.labels_of(space), labels);
 }
 
+TEST(HotrgChargeGroup, AdaptersSpeakInCharges)
+{
+  Symmetry const u1{"N:U(1)"}, z5{"Q:Z(5)"}, z4{"Q:Z(4)"}, z3{"Q:Z(3)"};
+  auto const n = charge_group::of(u1), five = charge_group::of(z5);
+  auto const near = n.within_distance(1);
+  for (int q : {-1, 0, 1})
+    EXPECT_TRUE(near(n.qnum(q))) << q;
+  for (int q : {-2, 2})
+    EXPECT_FALSE(near(n.qnum(q))) << q;
+  auto const cyclic = five.within_distance(1);
+  for (int k : {0, 1, 4})
+    EXPECT_TRUE(cyclic(five.qnum(k))) << k;
+  for (int k : {2, 3})
+    EXPECT_FALSE(cyclic(five.qnum(k))) << k;
+  auto const neutral = n.within_distance(0);
+  ASSERT_TRUE(static_cast<bool>(neutral)); // not the empty function, which admits every charge
+  EXPECT_TRUE(neutral(n.qnum(0)));
+  EXPECT_FALSE(neutral(n.qnum(1)));
+  EXPECT_FALSE(n.within_distance(-1)(n.qnum(0))); // a negative bound admits no charge, as today
+
+  auto const sign = n.twist_sign();
+  for (int q : {-3, 1})
+    EXPECT_TRUE(sign(n.qnum(q))) << q;
+  for (int q : {0, 2, -4})
+    EXPECT_FALSE(sign(n.qnum(q))) << q;
+  auto const four = charge_group::of(z4);
+  EXPECT_TRUE(four.twist_sign()(four.qnum(3)));
+  EXPECT_FALSE(four.twist_sign()(four.qnum(2)));
+  EXPECT_THROW(static_cast<void>(charge_group::of(z3).twist_sign()), std::invalid_argument);
+
+  std::map<int, std::size_t> const table{{-2, 1}, {0, 3}, {2, 1}};
+  auto const by_charge = n.by_charge(table);
+  ASSERT_EQ(by_charge.size(), 3u);
+  EXPECT_EQ(by_charge.at(n.qnum(-2)), 1u);
+  EXPECT_EQ(by_charge.begin()->first, n.qnum(0)); // the library's order: the identity first
+  EXPECT_EQ(n.by_label(by_charge), table);
+}
+
 TEST(HotrgChargeGroup, CutRefusesTwoFactors)
 {
   Symmetry const sym{"A:U(1),B:U(1)"};

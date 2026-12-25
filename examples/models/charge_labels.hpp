@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -145,6 +147,42 @@ class charge_group {
     {
       detail::require(this->has_twist(), "charge_group: this group has no twist");
       return (label % 2) != 0;
+    }
+
+    /// \brief The test distance(label(q)) <= d as a function of the charge q.
+    /// \details The result holds a copy of the group.  It is never an empty function; a negative d admits
+    ///          no charge.
+    [[nodiscard]] std::function<bool(uni20::symmetry::QNum const&)> within_distance(int d) const
+    {
+      return [group = *this, d](uni20::symmetry::QNum const& q) { return group.distance(group.label(q)) <= d; };
+    }
+
+    /// \brief The twist sign as a function of the charge: true where (-1)^label is -1.
+    /// \details The result holds a copy of the group.
+    /// \throws std::invalid_argument If the group has no twist.
+    [[nodiscard]] std::function<bool(uni20::symmetry::QNum const&)> twist_sign() const
+    {
+      detail::require(this->has_twist(), "charge_group: this group has no twist");
+      return [group = *this](uni20::symmetry::QNum const& q) { return group.twist_flips(group.label(q)); };
+    }
+
+    /// \brief A table keyed by labels as a table keyed by charges.
+    template <class V> [[nodiscard]] std::map<uni20::symmetry::QNum, V> by_charge(std::map<int, V> const& table) const
+    {
+      std::map<uni20::symmetry::QNum, V> result;
+      for (auto const& [label, value] : table)
+        result.emplace(this->qnum(label), value);
+      return result;
+    }
+
+    /// \brief A table keyed by charges as a table keyed by labels.
+    /// \throws std::invalid_argument If a charge is a half-integer.
+    template <class V> [[nodiscard]] std::map<int, V> by_label(std::map<uni20::symmetry::QNum, V> const& table) const
+    {
+      std::map<int, V> result;
+      for (auto const& [q, value] : table)
+        result.emplace(this->label(q), value);
+      return result;
     }
 
     /// \brief The labels of the sectors of a space, in the space's own sector order.
