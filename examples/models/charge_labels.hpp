@@ -127,14 +127,16 @@ class charge_group {
 
     /// \brief The test distance(label(q)) <= d as a function of the charge q.
     /// \details The result holds a copy of the group.  It is never an empty function; a negative d admits
-    ///          no charge.
+    ///          no charge.  Called with a half-integer charge, which has no label, the result throws
+    ///          std::invalid_argument, as `label` does.
     [[nodiscard]] std::function<bool(uni20::symmetry::QNum const&)> within_distance(int d) const
     {
       return [group = *this, d](uni20::symmetry::QNum const& q) { return group.distance(group.label(q)) <= d; };
     }
 
     /// \brief The twist sign as a function of the charge: true where (-1)^label is -1.
-    /// \details The result holds a copy of the group.
+    /// \details The result holds a copy of the group.  Called with a half-integer charge, which has no label,
+    ///          the result throws std::invalid_argument, as `label` does.
     /// \throws std::invalid_argument If the group has no twist.
     [[nodiscard]] std::function<bool(uni20::symmetry::QNum const&)> twist_sign() const
     {
@@ -143,6 +145,10 @@ class charge_group {
     }
 
     /// \brief A table keyed by labels as a table keyed by charges.
+    /// \pre For Z(N) every key is a residue 0, ..., N-1, so that no two keys name one charge.  Nothing is
+    ///      checked here: a key outside that range is reduced modulo N, and of two keys that name one charge
+    ///      the smaller is kept.  A caller that reads labels from user input checks them first, as the
+    ///      reader of the clock and Potts example does.
     template <class V> [[nodiscard]] std::map<uni20::symmetry::QNum, V> by_charge(std::map<int, V> const& table) const
     {
       std::map<uni20::symmetry::QNum, V> result;

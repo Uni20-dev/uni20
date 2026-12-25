@@ -1,4 +1,5 @@
-// Per-phase timing of the U(1) HOTRG engine, for the XY example's --profile option (#339).
+// Per-phase timing of the block HOTRG engine (abelian_hotrg.hpp), for the XY example's --profile option
+// (#339).
 //
 // The engine opens a `scope` around each phase.  Time is charged to the innermost open scope, so
 // the exclusive times of all phases add up to the time spent inside any scope, and a phase nested

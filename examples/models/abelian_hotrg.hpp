@@ -38,11 +38,11 @@
 // adjoint.  The two engines agree on a vertex that is symmetric under the mirror.
 //
 // `ring_levels` and `block_ring_levels` read transfer-matrix spectra of the coarse tensor per
-// charge sector, periodic or with a twist on the closing bond: a sign per charge (`charge_sign`),
-// such as (-1)^q of a U(1) charge or (-1)^k of a Z(N) charge at even N: the rotation by pi, the
-// U(1) element pi or the Z(N) element N/2.  A Z(N) of odd N has no rotation by pi.  The rings of
-// two and three tensors are applied to a block-tensor state and diagonalized by Uni20's restarted
-// Arnoldi solver (uni20/krylov).
+// charge sector, periodic or with a twist on the closing bond: a sign per charge (`charge_sign`).
+// An example is (-1)^q of a U(1) charge, or (-1)^k of a Z(N) charge at even N.  That sign is the
+// rotation by pi, the U(1) element pi or the Z(N) element N/2.  A Z(N) of odd N has no rotation
+// by pi.  The rings of two and three tensors are applied to a block-tensor state and diagonalized
+// by Uni20's restarted Arnoldi solver (uni20/krylov).
 //
 // The contractions, the Gram and the one-tensor reader are written for any real element type
 // with an explicit working precision.  The step, the flow and the Arnoldi rings take the element
@@ -119,6 +119,9 @@ inline void require(bool ok, char const* what)
 /// \throws std::invalid_argument With "hotrg: an Abelian symmetry is required" where the fusion style is not
 ///         unique, and otherwise with "hotrg: a bosonic symmetry is required" where the braiding style is not
 ///         bosonic.
+/// \note The library's tensor type refuses a symmetry outside its category first, when the tensor is built
+///       (`validate_block_tensor_category`, src/uni20/symmetry/block_tensor.hpp), so through a `site_tensor`
+///       this check cannot fire today.  It states the engine's own scope.
 inline void require_bosonic_abelian(uni20::symmetry::Symmetry const& symmetry)
 {
   require(symmetry.fusion_style() == uni20::symmetry::FusionStyle::unique, "hotrg: an Abelian symmetry is required");
@@ -646,7 +649,8 @@ template <uni20::LapackScalar R, class Storage>
 /// \brief Contract two copies of T along y and truncate the doubled horizontal bond.
 /// \details One cut rule selects the leading left singular vectors or Gram eigenvectors in each charge.
 /// \throws std::invalid_argument If the symmetry is not bosonic Abelian, if a key of `rule.sector_counts`
-///         is not a charge of the tensor's symmetry, or if the rule keeps no state.
+///         is not a charge of the tensor's symmetry, if the rule keeps no state, or if a block_eigh cut is
+///         asked on device storage.
 template <uni20::Real R, class Storage>
   requires uni20::LapackScalar<R>
 [[nodiscard]] step_result<R, Storage> step_y(site_tensor<R, Storage> const& t, cut_rule const& rule)
@@ -709,12 +713,15 @@ template <uni20::Real R, class Storage> [[nodiscard]] R normalize(site_tensor<R,
 /// \brief Coarse-grain the tensor in place and report physical log Z per original site.
 /// \details Normalize by the Frobenius norm initially and after each half step. The observer
 ///          receives the record and the normalized coarse tensor after every round.  The arguments
-///          are checked before the tensor is touched: a refused call leaves it as it was.
-/// \param log_prefactor Logarithmic factor removed from one original site, the log_prefactor of its scaled_vertex.
+///          and the norm of the input tensor are checked before the tensor is touched: a call
+///          refused for them leaves it as it was.  A throw from a round leaves the tensor normalized,
+///          as it stood after the last completed round, or as the normalized input if no round was
+///          completed.  The observer is called when its round is complete.
 /// \throws std::invalid_argument If the symmetry is not bosonic Abelian, `rounds` is negative,
 ///         `log_prefactor` is not finite, a key of `schedule.rule.sector_counts` or of an entry of
 ///         `schedule.moves` is not a charge of the tensor's symmetry, a tensor has no positive finite
-///         norm, or a cut keeps no state.
+///         norm, a cut keeps no state, or a block_eigh cut is asked on device storage.
+/// \param log_prefactor Logarithmic factor removed from one original site, the log_prefactor of its scaled_vertex.
 template <uni20::Real R, class Storage, class Observer = std::nullptr_t>
   requires uni20::LapackScalar<R>
 [[nodiscard]] flow_record<R> flow(site_tensor<R, Storage>& t, R const& log_prefactor, cut_schedule const& schedule,
