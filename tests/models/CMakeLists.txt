@@ -6,6 +6,7 @@ add_test_module(models
     test_dense_trg.cpp
     test_u1_hotrg.cpp
     test_zn_hotrg.cpp
+    test_abelian_hotrg_labels.cpp
     test_model_vertices.cpp
   LIBS
     uni20_models

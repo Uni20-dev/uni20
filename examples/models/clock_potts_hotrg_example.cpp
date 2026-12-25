@@ -1,3 +1,4 @@
+#include "charge_labels.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
 
@@ -30,9 +31,9 @@ template <class T> T number(std::string_view text, std::string_view what)
   return value;
 }
 
-// One line per move: "k:count k:count ...", with the residues k = 0 .. q-1. The cut looks the
-// labels up as written and does not reduce them modulo q, so a label outside that range names no
-// sector; refuse it.
+// One line per move: "k:count k:count ...", with the residues k = 0 .. q-1. A label outside that
+// range names no sector, and the conversion to the engine's charges would reduce it modulo q and
+// keep the first of two labels that land on one charge; refuse it here, and a label that repeats.
 std::vector<std::map<int, idx>> read_counts(std::string const& path, int q)
 {
   std::ifstream in(path);
@@ -91,14 +92,23 @@ uni20::linalg::ClusterMode cluster_mode(options const& o)
   return Mode::Keep;
 }
 
-hotrg::cut_schedule make_schedule(options const& o)
+// The moves of --counts, keyed by residue as the file writes them.
+std::vector<std::map<int, idx>> requested_counts(options const& o)
+{
+  return o.counts.empty() ? std::vector<std::map<int, idx>>{} : read_counts(o.counts, o.q);
+}
+
+// The engine's schedule: here the residues of the options and of the counts file become its charges.
+hotrg::cut_schedule make_schedule(options const& o, charge_labels::charge_group const& group,
+                                  std::vector<std::map<int, idx>> const& requested)
 {
   hotrg::cut_schedule schedule;
   schedule.rule.kind = o.rule == "pairs" ? hotrg::cut_kind::conjugate_pairs : hotrg::cut_kind::global;
   schedule.rule.total = o.bond;
   schedule.rule.clusters = cluster_mode(o);
-  schedule.rule.max_charge = o.max_distance;
-  if (!o.counts.empty()) schedule.moves = read_counts(o.counts, o.q);
+  if (o.max_distance) schedule.rule.allowed = group.within_distance(*o.max_distance);
+  for (auto const& move : requested)
+    schedule.moves.push_back(group.by_charge(move));
   return schedule;
 }
 
@@ -115,10 +125,12 @@ template <class R> std::optional<R> exact_lnz(options const& o, R const& K)
 
 template <class R> int run_flow(options const& o, outputs& out)
 {
-  auto const schedule = make_schedule(o);
+  auto const requested = requested_counts(o);
   auto const which = o.model == "potts" ? model::potts : model::clock;
   R const K = coupling<R>(o.temperature, uni20::native_precision<R>());
   auto [t, log_prefactor] = block_vertex<R>(which, o.q, K);
+  auto const group = charge_labels::charge_group::of(t.symmetry());
+  auto const schedule = make_schedule(o, group, requested);
   auto const exact = exact_lnz<R>(o, K);
   auto flow = make_data_table("Clock and Potts HOTRG flow", p::data_table_options{.retain = p::retention::none},
                               data_column<int>("log2_width"), data_column<idx>("bond"),
@@ -144,14 +156,15 @@ template <class R> int run_flow(options const& o, outputs& out)
     flow.append(width, std::max(y.bond(), x.bond()), y.discarded, x.discarded, rec.lnz.back(), exact);
     for (auto const& [axis, cut] : {std::pair{"y", &y}, std::pair{"x", &x}})
     {
-      if (out.counts.is_open()) moves.push_back(cut->kept);
-      cuts.append(width, axis, counts_text(cut->kept));
+      auto const counts = group.by_label(cut->kept);
+      if (out.counts.is_open()) moves.push_back(counts);
+      cuts.append(width, axis, counts_text(counts));
       if (out.records.empty()) continue;
-      for (auto const& [label, values] : cut->spectrum)
+      for (auto const& [label, values] : group.by_label(cut->spectrum))
       {
-        auto const kept = cut->kept.find(label);
+        auto const kept = counts.find(label);
         for (idx k = 0; k < values.size(); ++k)
-          spectrum.append(width, axis, label, k, values[k] / cut->trace, kept != cut->kept.end() && k < kept->second);
+          spectrum.append(width, axis, label, k, values[k] / cut->trace, kept != counts.end() && k < kept->second);
       }
     }
     if (o.levels == 0) return;

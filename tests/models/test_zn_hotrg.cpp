@@ -156,22 +156,6 @@ TEST(HotrgChargeGroup, AdaptersSpeakInCharges)
   EXPECT_EQ(n.by_label(by_charge), table);
 }
 
-TEST(HotrgChargeGroup, CutRefusesTwoFactors)
-{
-  Symmetry const sym{"A:U(1),B:U(1)"};
-  auto const q = QNum::identity(sym);
-  BlockSpace const a(sym, {{q, 2}}, "a"), b(sym, {{q, 2}}, "b");
-  hotrg::site_tensor<double> theta(sym, Codomain{a, b}, Domain{a, b}, {BlockKey<4>{{0, 0, 0, 0}}});
-  auto block = theta.block_by_ordinal(0);
-  block[0, 0, 0, 0] = 9;
-  block[1, 0, 1, 0] = 5;
-  block[0, 1, 0, 1] = 5;
-  block[1, 1, 1, 1] = 2;
-  hotrg::cut_record<double> record;
-  EXPECT_THROW((void)hotrg::detail::cut_isometry(theta, hotrg::cut_rule{.total = 2}, record), std::invalid_argument);
-  EXPECT_TRUE(record.spectrum.empty());
-}
-
 // ---------------------------------------------------------------------------------------------
 // The cut on hand-made spectra: self-dual charges and missing duals
 // ---------------------------------------------------------------------------------------------
@@ -188,9 +172,9 @@ TYPED_TEST(ZnHotrgCuts, ZTwoLabelOneCountsOnce)
   using R = typename C::real_type;
   // In Z(2) the label 1 is its own dual: each of its states is a unit of cost 1.
   auto const g = charge_group::of(Symmetry{"Q:Z(2)"});
-  std::map<int, std::vector<R>> const spectrum{{0, {C::real(1), C::real(1) / 2}},
-                                               {1, {C::real(8) / 10, C::real(1) / 10}}};
-  EXPECT_EQ(hotrg::detail::counts_for(g, spectrum, pairs_rule(3)), (std::map<int, idx>{{0, 2}, {1, 1}}));
+  auto const spectrum = g.by_charge(
+      std::map<int, std::vector<R>>{{0, {C::real(1), C::real(1) / 2}}, {1, {C::real(8) / 10, C::real(1) / 10}}});
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, pairs_rule(3)), g.by_charge(std::map<int, idx>{{0, 2}, {1, 1}}));
 }
 
 TYPED_TEST(ZnHotrgCuts, ZFourLabelTwoIsSelfDual)
@@ -199,11 +183,12 @@ TYPED_TEST(ZnHotrgCuts, ZFourLabelTwoIsSelfDual)
   using R = typename C::real_type;
   // In Z(4) the labels 1 and 3 are a pair of cost 2, and the label 2 is its own dual.
   auto const g = charge_group::of(Symmetry{"Q:Z(4)"});
-  std::map<int, std::vector<R>> const spectrum{
-      {0, {C::real(1)}}, {1, {C::real(9) / 10}}, {2, {C::real(8) / 10}}, {3, {C::real(9) / 10}}};
-  EXPECT_EQ(hotrg::detail::counts_for(g, spectrum, pairs_rule(3)), (std::map<int, idx>{{0, 1}, {1, 1}, {3, 1}}));
-  EXPECT_EQ(hotrg::detail::counts_for(g, spectrum, pairs_rule(4)),
-            (std::map<int, idx>{{0, 1}, {1, 1}, {2, 1}, {3, 1}}));
+  auto const spectrum = g.by_charge(std::map<int, std::vector<R>>{
+      {0, {C::real(1)}}, {1, {C::real(9) / 10}}, {2, {C::real(8) / 10}}, {3, {C::real(9) / 10}}});
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, pairs_rule(3)),
+            g.by_charge(std::map<int, idx>{{0, 1}, {1, 1}, {3, 1}}));
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, pairs_rule(4)),
+            g.by_charge(std::map<int, idx>{{0, 1}, {1, 1}, {2, 1}, {3, 1}}));
 }
 
 TYPED_TEST(ZnHotrgCuts, MissingDualKeepsNoUnpairedCharge)
@@ -212,33 +197,34 @@ TYPED_TEST(ZnHotrgCuts, MissingDualKeepsNoUnpairedCharge)
   using R = typename C::real_type;
   // The label 1 of Z(3) has no partner 2 in the spectrum, so the pairs rule keeps none of its states.
   auto const g = charge_group::of(Symmetry{"Q:Z(3)"});
-  std::map<int, std::vector<R>> const spectrum{{0, {C::real(1)}}, {1, {C::real(9) / 10}}};
-  std::map<int, idx> counts;
-  EXPECT_NO_THROW(counts = hotrg::detail::counts_for(g, spectrum, pairs_rule(5)));
-  EXPECT_EQ(counts, (std::map<int, idx>{{0, 1}}));
+  auto const spectrum = g.by_charge(std::map<int, std::vector<R>>{{0, {C::real(1)}}, {1, {C::real(9) / 10}}});
+  std::map<QNum, idx> kept;
+  EXPECT_NO_THROW(kept = hotrg::detail::counts_for(spectrum, pairs_rule(5)));
+  EXPECT_EQ(kept, g.by_charge(std::map<int, idx>{{0, 1}}));
 }
 
 TYPED_TEST(ZnHotrgCuts, ExplicitCountsAreNotCutByTheDistanceBound)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  // `max_charge` bounds the charges a rule chooses among.  Explicit D_q are the whole rule: a listed
+  // `allowed` bounds the charges a rule chooses among.  Explicit D_q are the whole rule: a listed
   // charge beyond the bound is kept, and a listed charge keeps at most the states it has.
   auto const g = charge_group::of(Symmetry{"Q:Z(3)"});
-  std::map<int, std::vector<R>> const spectrum{
-      {0, {C::real(1), C::real(1) / 2}}, {1, {C::real(9) / 10}}, {2, {C::real(9) / 10}}};
-  hotrg::cut_rule rule{.kind = hotrg::cut_kind::global, .total = 3, .max_charge = 0};
-  EXPECT_EQ(hotrg::detail::counts_for(g, spectrum, rule), (std::map<int, idx>{{0, 2}}));
-  rule.sector_counts = {{0, 1}, {1, 1}, {2, 3}};
-  EXPECT_EQ(hotrg::detail::counts_for(g, spectrum, rule), (std::map<int, idx>{{0, 1}, {1, 1}, {2, 1}}));
+  auto const spectrum = g.by_charge(
+      std::map<int, std::vector<R>>{{0, {C::real(1), C::real(1) / 2}}, {1, {C::real(9) / 10}}, {2, {C::real(9) / 10}}});
+  hotrg::cut_rule rule{.kind = hotrg::cut_kind::global, .total = 3, .allowed = g.within_distance(0)};
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), g.by_charge(std::map<int, idx>{{0, 2}}));
+  rule.sector_counts = g.by_charge(std::map<int, idx>{{0, 1}, {1, 1}, {2, 3}});
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), g.by_charge(std::map<int, idx>{{0, 1}, {1, 1}, {2, 1}}));
 
   // The same for U(1), where the bound is on abs(q).
   auto const u1 = charge_group::of(Symmetry{"N:U(1)"});
-  std::map<int, std::vector<R>> const xy{{-2, {C::real(1) / 4}}, {0, {C::real(1)}}, {2, {C::real(1) / 4}}};
-  hotrg::cut_rule bounded{.kind = hotrg::cut_kind::global, .total = 3, .max_charge = 1};
-  EXPECT_EQ(hotrg::detail::counts_for(u1, xy, bounded), (std::map<int, idx>{{0, 1}}));
-  bounded.sector_counts = {{0, 1}, {2, 1}};
-  EXPECT_EQ(hotrg::detail::counts_for(u1, xy, bounded), (std::map<int, idx>{{0, 1}, {2, 1}}));
+  auto const xy =
+      u1.by_charge(std::map<int, std::vector<R>>{{-2, {C::real(1) / 4}}, {0, {C::real(1)}}, {2, {C::real(1) / 4}}});
+  hotrg::cut_rule bounded{.kind = hotrg::cut_kind::global, .total = 3, .allowed = u1.within_distance(1)};
+  EXPECT_EQ(hotrg::detail::counts_for(xy, bounded), u1.by_charge(std::map<int, idx>{{0, 1}}));
+  bounded.sector_counts = u1.by_charge(std::map<int, idx>{{0, 1}, {2, 1}});
+  EXPECT_EQ(hotrg::detail::counts_for(xy, bounded), u1.by_charge(std::map<int, idx>{{0, 1}, {2, 1}}));
 }
 
 TYPED_TEST(ZnHotrgCuts, DistanceBoundCutsByTheShorterWayRoundTheCycle)
@@ -247,15 +233,15 @@ TYPED_TEST(ZnHotrgCuts, DistanceBoundCutsByTheShorterWayRoundTheCycle)
   using R = typename C::real_type;
   // In Z(5) the labels 1 and 4 are at distance 1 from the identity, and 2 and 3 at distance 2.
   auto const g = charge_group::of(Symmetry{"Q:Z(5)"});
-  std::map<int, std::vector<R>> const spectrum{{0, {C::real(1)}},
-                                               {1, {C::real(5) / 10}},
-                                               {2, {C::real(9) / 10}},
-                                               {3, {C::real(9) / 10}},
-                                               {4, {C::real(5) / 10}}};
+  auto const spectrum = g.by_charge(std::map<int, std::vector<R>>{{0, {C::real(1)}},
+                                                                  {1, {C::real(5) / 10}},
+                                                                  {2, {C::real(9) / 10}},
+                                                                  {3, {C::real(9) / 10}},
+                                                                  {4, {C::real(5) / 10}}});
   for (auto const kind : {hotrg::cut_kind::global, hotrg::cut_kind::conjugate_pairs})
   {
-    hotrg::cut_rule const rule{.kind = kind, .total = 5, .max_charge = 1};
-    EXPECT_EQ(hotrg::detail::counts_for(g, spectrum, rule), (std::map<int, idx>{{0, 1}, {1, 1}, {4, 1}}));
+    hotrg::cut_rule const rule{.kind = kind, .total = 5, .allowed = g.within_distance(1)};
+    EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), g.by_charge(std::map<int, idx>{{0, 1}, {1, 1}, {4, 1}}));
   }
 }
 
@@ -267,21 +253,22 @@ TYPED_TEST(ZnHotrgCuts, ZFourAsymmetryComesFromTheConjugatePair)
   // of its kept states is the record's conjugate asymmetry, and the self-dual 0 and 2 add none.
   auto const g = charge_group::of(Symmetry{"Q:Z(4)"});
   hotrg::cut_record<R> record;
-  record.spectrum = {{0, {C::real(1)}}, {1, {C::real(8) / 10}}, {2, {C::real(5) / 10}}, {3, {C::real(6) / 10}}};
+  record.spectrum = g.by_charge(std::map<int, std::vector<R>>{
+      {0, {C::real(1)}}, {1, {C::real(8) / 10}}, {2, {C::real(5) / 10}}, {3, {C::real(6) / 10}}});
   for (auto const& [q, values] : record.spectrum)
     record.trace += values.front();
-  hotrg::detail::tally(g, record, pairs_rule(4));
-  EXPECT_EQ(record.kept, (std::map<int, idx>{{0, 1}, {1, 1}, {2, 1}, {3, 1}}));
+  hotrg::detail::tally(record, pairs_rule(4));
+  EXPECT_EQ(record.kept, g.by_charge(std::map<int, idx>{{0, 1}, {1, 1}, {2, 1}, {3, 1}}));
   expect_equal(record.discarded, C::real(0));
   R const expected = (C::real(8) / 10 - C::real(6) / 10) / (C::real(8) / 10);
   expect_error_at_most(record.conjugate_asymmetry, expected, 4 * C::epsilon());
 
   // The self-dual labels alone: unequal, but neither is the other's partner.
   hotrg::cut_record<R> self_dual;
-  self_dual.spectrum = {{0, {C::real(1)}}, {2, {C::real(5) / 10}}};
+  self_dual.spectrum = g.by_charge(std::map<int, std::vector<R>>{{0, {C::real(1)}}, {2, {C::real(5) / 10}}});
   self_dual.trace = C::real(15) / 10;
-  hotrg::detail::tally(g, self_dual, pairs_rule(2));
-  EXPECT_EQ(self_dual.kept, (std::map<int, idx>{{0, 1}, {2, 1}}));
+  hotrg::detail::tally(self_dual, pairs_rule(2));
+  EXPECT_EQ(self_dual.kept, g.by_charge(std::map<int, idx>{{0, 1}, {2, 1}}));
   expect_equal(self_dual.conjugate_asymmetry, C::real(0));
 }
 
@@ -291,14 +278,14 @@ TYPED_TEST(ZnHotrgCuts, GlobalRuleResolvesATiedPairByClusterMode)
   using R = typename C::real_type;
   // The cut of two states falls between the equal leading states of the partners 1 and 2 of Z(3).
   auto const g = charge_group::of(Symmetry{"Q:Z(3)"});
-  std::map<int, std::vector<R>> const spectrum{
-      {0, {C::real(1), C::real(1) / 2}}, {1, {C::real(9) / 10}}, {2, {C::real(9) / 10}}};
+  auto const spectrum = g.by_charge(
+      std::map<int, std::vector<R>>{{0, {C::real(1), C::real(1) / 2}}, {1, {C::real(9) / 10}}, {2, {C::real(9) / 10}}});
   hotrg::cut_rule rule{.kind = hotrg::cut_kind::global, .total = 2};
-  EXPECT_EQ(hotrg::detail::counts_for(g, spectrum, rule), (std::map<int, idx>{{0, 1}, {1, 1}, {2, 1}}));
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), g.by_charge(std::map<int, idx>{{0, 1}, {1, 1}, {2, 1}}));
   rule.clusters = linalg::ClusterMode::Split;
-  EXPECT_EQ(hotrg::detail::counts_for(g, spectrum, rule), (std::map<int, idx>{{0, 1}, {1, 1}}));
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), g.by_charge(std::map<int, idx>{{0, 1}, {1, 1}}));
   rule.clusters = linalg::ClusterMode::Drop;
-  EXPECT_EQ(hotrg::detail::counts_for(g, spectrum, rule), (std::map<int, idx>{{0, 1}}));
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), g.by_charge(std::map<int, idx>{{0, 1}}));
 }
 
 // Whether |a - b| is at most `bound` times the larger of |a| and |b|.
@@ -416,10 +403,11 @@ template <class C> typename C::real_type enumerated_clock_torus(int q, typename 
   return static_cast<R>(sum);
 }
 
-// The number of states a cut kept in one charge sector.
+// The number of states a cut kept in one charge sector; the group is that of the charges the cut kept.
 template <class R> idx kept_in(hotrg::cut_record<R> const& cut, int q)
 {
-  auto const found = cut.kept.find(q);
+  if (cut.kept.empty()) return 0;
+  auto const found = cut.kept.find(charge_group::of(cut.kept.begin()->first.symmetry()).qnum(q));
   return found == cut.kept.end() ? 0 : found->second;
 }
 
@@ -429,7 +417,8 @@ template <class R> R cut_gap(hotrg::cut_record<R> const& cut)
   std::optional<R> smallest_kept, largest_discarded;
   for (auto const& [q, values] : cut.spectrum)
   {
-    idx const kept = kept_in(cut, q);
+    auto const found = cut.kept.find(q);
+    idx const kept = found == cut.kept.end() ? 0 : found->second;
     if (kept > 0) smallest_kept = std::min(smallest_kept.value_or(values[kept - 1]), values[kept - 1]);
     if (kept < values.size()) largest_discarded = std::max(largest_discarded.value_or(values[kept]), values[kept]);
   }
@@ -471,7 +460,7 @@ TYPED_TEST(ZnHotrg, GramEigensolversKeepTheSvdSubspace)
   hotrg::cut_rule rule{.kind = hotrg::cut_kind::conjugate_pairs, .total = 3};
   hotrg::cut_record<R> expected;
   auto const reference_projector = projection(rule, expected);
-  ASSERT_EQ(expected.kept, (std::map<int, idx>{{0, 1}, {1, 1}, {2, 1}}));
+  ASSERT_EQ(expected.kept, charge_group::of(theta.symmetry()).by_charge(std::map<int, idx>{{0, 1}, {1, 1}, {2, 1}}));
   for (auto method : {hotrg::gram_cut::eigh, hotrg::gram_cut::selected_eigh})
   {
     rule.method = method;
@@ -661,23 +650,24 @@ TYPED_TEST(ZnHotrg, ConjugationBreakingLabelsMatchTheDefinition)
   using math::abs;
   auto const p = C::precision();
   auto const t = clock_three<C>();
+  auto const g = charge_group::of(t.symmetry());
   // D_1 != D_2: the coarse tensor is not C-symmetric.
   std::map<int, idx> const counts = conjugation_breaking_counts();
-  auto const coarse = hotrg::step_y(t, hotrg::cut_rule{.sector_counts = counts});
-  EXPECT_EQ(coarse.cut.kept, counts);
+  hotrg::cut_rule const breaking{.sector_counts = g.by_charge(counts)};
+  auto const coarse = hotrg::step_y(t, breaking);
+  EXPECT_EQ(coarse.cut.kept, breaking.sector_counts);
   // The new bond carries the label of the fused input pair, not its dual: on both horizontal
   // faces after a step along y, and on both vertical faces after a step along x.
   EXPECT_EQ(bond_counts(coarse.tensor.domain().template space<1>()), counts);
   EXPECT_EQ(bond_counts(coarse.tensor.codomain().template space<0>()), counts);
-  auto const across = hotrg::step_x(t, hotrg::cut_rule{.sector_counts = counts});
-  EXPECT_EQ(across.cut.kept, counts);
+  auto const across = hotrg::step_x(t, breaking);
+  EXPECT_EQ(across.cut.kept, breaking.sector_counts);
   EXPECT_EQ(bond_counts(across.tensor.domain().template space<0>()), counts);
   EXPECT_EQ(bond_counts(across.tensor.codomain().template space<1>()), counts);
   auto const spectrum = hotrg::step_y(coarse.tensor, untruncated()).cut.spectrum;
 
   // The Gram by its definition, one block per charge of the fused pair, labelled by the charge
   // group's sum of the two horizontal charges.
-  auto const g = charge_group::of(coarse.tensor.symmetry());
   auto const horizontal = hotrg::reference::dense_charges(coarse.tensor.domain().template space<1>());
   auto const theta = hotrg::reference::gram_reference(hotrg::reference::to_dense_reference(coarse.tensor));
   std::map<int, std::vector<std::pair<idx, idx>>> fused;
@@ -711,12 +701,12 @@ TYPED_TEST(ZnHotrg, ConjugationBreakingLabelsMatchTheDefinition)
 
   // A label error would show: the sectors 1 and 2 differ, here even in size (22 and 21 states).
   ASSERT_EQ(spectrum.size(), expected.size());
-  EXPECT_NE(spectrum.at(1), spectrum.at(2)) << "the input does not break charge conjugation";
+  EXPECT_NE(spectrum.at(g.qnum(1)), spectrum.at(g.qnum(2))) << "the input does not break charge conjugation";
   // Measured: 3.7 eps of the largest (float64), 1.8 eps (float32).
   for (auto const& [k, levels] : expected)
   {
-    ASSERT_EQ(spectrum.count(k), 1u) << "charge " << k;
-    auto const& values = spectrum.at(k);
+    ASSERT_EQ(spectrum.count(g.qnum(k)), 1u) << "charge " << k;
+    auto const& values = spectrum.at(g.qnum(k));
     ASSERT_EQ(values.size(), levels.size()) << "charge " << k;
     for (idx i = 0; i < levels.size(); ++i)
       EXPECT_TRUE(abs(values[i] - levels[i]) <= 64 * C::epsilon() * largest)
@@ -872,8 +862,10 @@ TYPED_TEST(ZnHotrg, ConjugationBreakingRingSectorsMatchTheDefinition)
   using C = TypeParam;
   using R = typename C::real_type;
   using math::abs;
-  hotrg::cut_rule const breaking{.sector_counts = conjugation_breaking_counts()};
-  auto const t = hotrg::step_x(hotrg::step_y(clock_three<C>(), breaking).tensor, breaking).tensor;
+  auto const unit = clock_three<C>();
+  auto const counts = charge_group::of(unit.symmetry()).by_charge(conjugation_breaking_counts());
+  hotrg::cut_rule const breaking{.sector_counts = counts};
+  auto const t = hotrg::step_x(hotrg::step_y(unit, breaking).tensor, breaking).tensor;
   // The rings of two and three tensors are compared at ring_tolerance.  Measured: 8.9 eps of the
   // leading modulus (float64), 7.4 eps (float32); the one-tensor ring, compared below at 64 eps, 0.
   R const tolerance = ring_tolerance<C>();

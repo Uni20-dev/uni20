@@ -1,3 +1,4 @@
+#include "charge_labels.hpp"
 #include "xy_hotrg_dense.hpp"
 #include "xy_hotrg_output.hpp"
 #include "xy_hotrg_spectroscopy.hpp"
@@ -75,14 +76,16 @@ int run_checks(outputs& out)
           std::abs(record.lnz[0] - (log_prefactor + std::log(z) / 4.0)));
   }
 
+  auto const group = charge_labels::charge_group::of(t.symmetry());
   {
+    std::map<int, idx> const counts{{0, 3}, {1, 2}, {-1, 2}, {2, 1}, {-2, 1}};
     hotrg::cut_rule rule;
-    rule.sector_counts = {{0, 3}, {1, 2}, {-1, 2}, {2, 1}, {-2, 1}};
+    rule.sector_counts = group.by_charge(counts);
     auto const cut = hotrg::step_y(t, rule);
     double expected = 0.0;
-    for (auto const& [q, count] : rule.sector_counts)
+    for (auto const& [q, count] : counts)
       for (idx k = 0; k < count; ++k)
-        expected += full.cut.spectrum.at(q)[k];
+        expected += full.cut.spectrum.at(group.qnum(q))[k];
     expected = 1.0 - expected / full.cut.trace;
     check(cut.cut.kept == rule.sector_counts && std::abs(cut.cut.discarded - expected) < 1e-13,
           "explicit D_q keeps the leading states of each sector", std::abs(cut.cut.discarded - expected));
@@ -103,17 +106,18 @@ int run_checks(outputs& out)
               error < 1e-13,
           "parallel and serial packed blocks agree on paired cuts and trace", error);
     bool symmetric = true;
-    for (auto const& [q, count] : second_pairs.cut.kept)
-      symmetric = symmetric && second_pairs.cut.kept.count(-q) == 1 && second_pairs.cut.kept.at(-q) == count;
+    auto const paired = group.by_label(second_pairs.cut.kept);
+    for (auto const& [q, count] : paired)
+      symmetric = symmetric && paired.count(-q) == 1 && paired.at(-q) == count;
     check(symmetric && second_pairs.cut.bond() <= 9, "pairs rule keeps D_q = D_-q and at most D states",
           static_cast<double>(second_pairs.cut.bond()));
     check(second_global.cut.bond() >= 9, "global rule keeps at least the target when enough states are available",
           static_cast<double>(second_global.cut.bond()));
     hotrg::cut_rule bounded = pairs;
-    bounded.max_charge = 1;
+    bounded.allowed = group.within_distance(1);
     auto const narrow = hotrg::step_y(t, bounded);
     bool inside = true;
-    for (auto const& [q, count] : narrow.cut.kept)
+    for (auto const& [q, count] : group.by_label(narrow.cut.kept))
       inside = inside && q >= -1 && q <= 1 && count > 0;
     check(inside, "max_charge = 1 keeps only q = -1, 0, 1", static_cast<double>(narrow.cut.bond()));
   }

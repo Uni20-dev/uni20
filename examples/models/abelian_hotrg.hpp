@@ -69,6 +69,8 @@
 #include <uni20/symmetry/block_tensor_svd.hpp>
 #include <uni20/symmetry/block_tensor_trace.hpp>
 #include <uni20/symmetry/block_tensor_transfer.hpp>
+#include <uni20/symmetry/qnum.hpp>
+#include <uni20/symmetry/symmetry.hpp>
 #include <uni20/symmetry/u1.hpp>
 #include <uni20/symmetry/zn.hpp>
 #include <uni20/tensor/permute.hpp>
@@ -79,6 +81,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -93,12 +96,32 @@ namespace uni20::examples::abelian_hotrg
 
 using idx = std::size_t;
 
+/// \brief The label of a charge: the library's quantum number, in the library's order.
+using QNum = uni20::symmetry::QNum;
+
+/// \brief A test of a charge that the caller supplies: true where a cut may keep the charge.
+/// \details An empty function admits every charge.
+using charge_test = std::function<bool(QNum const&)>;
+
 namespace detail
 {
 
 inline void require(bool ok, char const* what)
 {
   if (!ok) throw std::invalid_argument(what);
+}
+
+/// \brief Refuse a symmetry the engine does not serve.
+/// \details The engine adds charges and exchanges legs without a sign, so it needs unique fusion and
+///          bosonic braiding.  `Symmetry::trivial()` has both.
+/// \throws std::invalid_argument With "hotrg: an Abelian symmetry is required" where the fusion style is not
+///         unique, and otherwise with "hotrg: a bosonic symmetry is required" where the braiding style is not
+///         bosonic.
+inline void require_bosonic_abelian(uni20::symmetry::Symmetry const& symmetry)
+{
+  require(symmetry.fusion_style() == uni20::symmetry::FusionStyle::unique, "hotrg: an Abelian symmetry is required");
+  require(symmetry.braiding_style() == uni20::symmetry::BraidingStyle::bosonic,
+          "hotrg: a bosonic symmetry is required");
 }
 
 } // namespace detail
@@ -190,8 +213,10 @@ template <class Tensor> [[nodiscard]] auto observe_trace(Tensor&& result)
 } // namespace detail
 
 /// \brief Sum of T[x,y ; y,x] on a 1 x 1 torus. Only the final scalar leaves the device.
+/// \throws std::invalid_argument If the symmetry is not bosonic Abelian.
 template <uni20::Real R, class Storage> [[nodiscard]] R torus_trace(site_tensor<R, Storage> const& t)
 {
+  detail::require_bosonic_abelian(t.symmetry());
   auto const p = detail::precision_of(t);
   auto const strip = detail::strip(t);
   auto const scalar = detail::observe_trace(uni20::trace<uni20::BoundaryEnd::Right, Storage>(strip, p));
@@ -203,9 +228,11 @@ template <uni20::Real R, class Storage> [[nodiscard]] R torus_trace(site_tensor<
 /// \brief Exchange the two lattice axes: T'[d,l ; r,u] = T[l,d ; u,r].
 /// \details The reflection across the diagonal from bottom left to top right; it keeps the inputs
 ///          on the top and right.
+/// \throws std::invalid_argument If the symmetry is not bosonic Abelian.
 template <uni20::Real R, class Storage>
 [[nodiscard]] site_tensor<R, Storage> exchange_axes(site_tensor<R, Storage> const& t)
 {
+  detail::require_bosonic_abelian(t.symmetry());
   return owned(uni20::permute<1, 0, 3, 2>(t), detail::precision_of(t));
 }
 
@@ -224,8 +251,11 @@ template <uni20::Real R, class Storage>
 // No leg crosses another.  Bending s̄ down at the right end of A and s' up at the left end of B
 // leaves (s̄', s) as the last outputs of A and the first inputs of B, which is the other-hand
 // pairing.
+/// \brief The Gram of the fused right pair, theta : (r1', r2') <- (r1, r2).
+/// \throws std::invalid_argument If the symmetry is not bosonic Abelian.
 template <uni20::Real R, class Storage> [[nodiscard]] site_tensor<R, Storage> gram_y(site_tensor<R, Storage> const& t)
 {
+  detail::require_bosonic_abelian(t.symmetry());
   hotrg_profile::scope const timer(hotrg_profile::phase::gram);
   using uni20::BorrowedBlockTensorView;
   using uni20::BoundaryEnd;
@@ -263,37 +293,38 @@ enum class cut_kind
 
 /// \brief How many states to keep, and in which charge sectors.
 /// \details `sector_counts`, when not empty, is the whole rule: the leading D_q states of each
-///          listed sector and nothing else, whatever `max_charge` says.  A key is a residue 0, ..., N-1
-///          for Z(N) (the integer charge for U(1)); it is looked up as written and is not reduced
-///          modulo N.  Otherwise `kind` chooses
-///          among the sectors whose charge distance, abs(q) for U(1) and min(k, N - k) for Z(N), is
-///          at most `max_charge`, targeting `total` states. The global rule resolves ties with `clusters`.
+///          listed sector and nothing else, whatever `allowed` says.  A key is a charge of the
+///          tensor's symmetry; a cut refuses a table with any other key.  Otherwise `kind` chooses
+///          among the sectors whose charge `allowed` admits, every sector when `allowed` is empty,
+///          targeting `total` states. The global rule resolves ties with `clusters`.
 ///
 ///          `conjugate_pairs` is the rule of cytnx_rg's XY driver.  A unit is one eigenvalue of a
 ///          self-dual charge (cost 1) or the k-th eigenvalues of q and its dual together (cost 2,
-///          ranked by the smaller of the two).  Units are ranked in descending order, ties by (q, k);
+///          ranked by the smaller of the two).  Of q and its dual, the earlier in the library's order
+///          of charges stands for the pair.  Units are ranked in descending order, ties by (q, k) with
+///          q in the library's order;
 ///          consecutive units within `tie` of each other in relative size form a cluster; whole
 ///          clusters are taken while they fit in `total`, and the first one that does not fit
 ///          ends the cut.  The kept bond may therefore hold fewer than `total` states.
 struct cut_rule
 {
     cut_kind kind = cut_kind::global;
-    idx total = 0;                         ///< Target bond dimension; 0 leaves it unbounded.
-    std::optional<int> max_charge = {};    ///< `kind` skips every sector whose charge distance, abs(q) for
-                                           ///< U(1) and min(k, N - k) for Z(N), is above this bound.
-    std::map<int, idx> sector_counts = {}; ///< Explicit D_q, taken whatever `max_charge` says.
-    double tie = 1e-9;                     ///< Relative width of a cluster of equal units.
+    idx total = 0;                          ///< Target bond dimension; 0 leaves it unbounded.
+    charge_test allowed = {};               ///< When set, `kind` skips every sector whose charge it rejects.
+    std::map<QNum, idx> sector_counts = {}; ///< Explicit D_q, taken whatever `allowed` says.
+    double tie = 1e-9;                      ///< Relative width of a cluster of equal units.
     gram_cut method = gram_cut::svd;
     linalg::ClusterMode clusters = linalg::ClusterMode::Keep;
-    double relative_cutoff = 0.0;          ///< Drop eigenvalues below this fraction of the largest.
+    double relative_cutoff = 0.0;           ///< Drop eigenvalues below this fraction of the largest.
 };
 
 /// \brief A base rule and, optionally, explicit D_q for the leading moves.
-/// \details Move 2 r is the y step of round r and move 2 r + 1 its x step.
+/// \details Move 2 r is the y step of round r and move 2 r + 1 its x step.  The keys of a move are
+///          charges of the tensor's symmetry, as those of `cut_rule::sector_counts`.
 struct cut_schedule
 {
     cut_rule rule = {};
-    std::vector<std::map<int, idx>> moves = {};
+    std::vector<std::map<QNum, idx>> moves = {};
 
     [[nodiscard]] cut_rule at(std::size_t move) const
     {
@@ -304,13 +335,14 @@ struct cut_schedule
 };
 
 /// \brief What one cut kept and dropped.
+/// \details The tables are keyed by charge and iterate in the library's order of charges.
 template <uni20::Real R> struct cut_record
 {
-    std::map<int, std::vector<R>> spectrum = {}; ///< Computed Gram eigenvalues per charge, descending.
-    std::map<int, idx> kept = {};                ///< D_q of the new bond.
-    R trace = R(0);                              ///< Sum of all Gram eigenvalues.
-    R discarded = R(0);                          ///< Dropped eigenvalue sum over the trace.
-    R conjugate_asymmetry = R(0);                ///< Largest relative mismatch of kept q and dual partners.
+    std::map<QNum, std::vector<R>> spectrum = {}; ///< Computed Gram eigenvalues per charge, descending.
+    std::map<QNum, idx> kept = {};                ///< D_q of the new bond.
+    R trace = R(0);                               ///< Sum of all Gram eigenvalues.
+    R discarded = R(0);                           ///< Dropped eigenvalue sum over the trace.
+    R conjugate_asymmetry = R(0);                 ///< Largest relative mismatch of kept q and dual partners.
 
     [[nodiscard]] idx bond() const
     {
@@ -324,10 +356,21 @@ template <uni20::Real R> struct cut_record
 namespace detail
 {
 
+/// \brief Refuse a table of sector counts with a key that is not a charge of the given symmetry.
+/// \details The order of QNum has charges of one symmetry as its precondition, so the keys a caller
+///          passes are checked here before any of them is looked up or compared.
+/// \throws std::invalid_argument If a key is not initialized or belongs to another symmetry.
+inline void require_charges_of(uni20::symmetry::Symmetry const& symmetry, std::map<QNum, idx> const& counts)
+{
+  for (auto const& [q, count] : counts)
+    require(q.valid() && q.symmetry() == symmetry, "cut: a sector count is keyed by a charge of another symmetry");
+}
+
 /// \brief D_q chosen by a rule from per-charge spectra in descending order.
+/// \pre Every key of `spectrum` and of `rule.sector_counts` is a charge of one symmetry
+///      (require_charges_of).
 template <uni20::Real R>
-[[nodiscard]] std::map<int, idx> counts_for(charge_labels::charge_group const& g,
-                                            std::map<int, std::vector<R>> const& spectrum, cut_rule const& rule)
+[[nodiscard]] std::map<QNum, idx> counts_for(std::map<QNum, std::vector<R>> const& spectrum, cut_rule const& rule)
 {
   R largest = R(0);
   for (auto const& [q, values] : spectrum)
@@ -335,7 +378,7 @@ template <uni20::Real R>
   if (!(largest > R(0))) return {};
   auto const p = uni20::precision_of(largest);
   R const floor = largest * real<R>(rule.relative_cutoff, p);
-  auto above_floor = [&](int q) {
+  auto above_floor = [&](QNum const& q) {
     auto const found = spectrum.find(q);
     if (found == spectrum.end()) return idx{0};
     idx count = 0;
@@ -343,12 +386,12 @@ template <uni20::Real R>
       if (value > floor) ++count;
     return count;
   };
-  auto usable = [&](int q) {
-    if (rule.max_charge && g.distance(q) > *rule.max_charge) return idx{0};
+  auto usable = [&](QNum const& q) {
+    if (rule.allowed && !rule.allowed(q)) return idx{0};
     return above_floor(q);
   };
 
-  std::map<int, idx> counts;
+  std::map<QNum, idx> counts;
   if (!rule.sector_counts.empty())
   {
     for (auto const& [q, wanted] : rule.sector_counts)
@@ -360,19 +403,22 @@ template <uni20::Real R>
   struct unit
   {
       R key;
-      int q;
+      QNum q;
       idx k;
       idx cost;
   };
   std::vector<unit> units;
+  bool const pairs = rule.kind == cut_kind::conjugate_pairs;
   for (auto const& [q, values] : spectrum)
   {
-    if (rule.kind == cut_kind::conjugate_pairs && !g.representative(q)) continue;
-    bool const paired = rule.kind == cut_kind::conjugate_pairs && !g.self_dual(q);
-    idx const limit = paired ? std::min(usable(q), usable(g.dual(q))) : usable(q);
+    QNum const partner = uni20::symmetry::dual(q);
+    // Of a charge and its dual, the earlier in the library's order stands for the pair.
+    if (pairs && q != std::min(q, partner)) continue;
+    bool const paired = pairs && q != partner;
+    idx const limit = paired ? std::min(usable(q), usable(partner)) : usable(q);
     for (idx k = 0; k < limit; ++k)
     {
-      R const key = paired ? std::min(values[k], spectrum.at(g.dual(q))[k]) : values[k];
+      R const key = paired ? std::min(values[k], spectrum.at(partner)[k]) : values[k];
       units.push_back({key, q, k, paired ? idx{2} : idx{1}});
     }
   }
@@ -411,7 +457,7 @@ template <uni20::Real R>
     for (std::size_t i = first; i < last; ++i)
     {
       ++counts[units[i].q];
-      if (units[i].cost == 2) ++counts[g.dual(units[i].q)];
+      if (units[i].cost == 2) ++counts[uni20::symmetry::dual(units[i].q)];
     }
     first = last;
   }
@@ -419,10 +465,11 @@ template <uni20::Real R>
 }
 
 /// \brief From the spectrum and trace of a record: the D_q, the discarded weight, the q / dual mismatch.
-template <uni20::Real R>
-void tally(charge_labels::charge_group const& g, cut_record<R>& record, cut_rule const& rule, R omitted = R(0))
+/// \pre As counts_for.
+/// \throws std::invalid_argument If the rule keeps no state.
+template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule, R omitted = R(0))
 {
-  record.kept = counts_for(g, record.spectrum, rule);
+  record.kept = counts_for(record.spectrum, rule);
   require(!record.kept.empty(), "cut: the rule keeps no state");
   R discarded_sum = omitted;
   for (auto const& [q, values] : record.spectrum)
@@ -436,8 +483,11 @@ void tally(charge_labels::charge_group const& g, cut_record<R>& record, cut_rule
   record.discarded = std::max(R(0), discarded_sum) / record.trace;
   for (auto const& [q, count] : record.kept)
   {
-    auto const partner = record.spectrum.find(g.dual(q));
-    if (!g.representative(q) || g.self_dual(q) || partner == record.spectrum.end()) continue;
+    QNum const conjugate = uni20::symmetry::dual(q);
+    // Each pair once, from the charge that stands for it; a charge that is its own dual has no partner.
+    if (q == conjugate || q != std::min(q, conjugate)) continue;
+    auto const partner = record.spectrum.find(conjugate);
+    if (partner == record.spectrum.end()) continue;
     auto const& plus = record.spectrum.at(q);
     for (idx k = 0; k < std::min(count, static_cast<idx>(partner->second.size())); ++k)
     {
@@ -449,13 +499,15 @@ void tally(charge_labels::charge_group const& g, cut_record<R>& record, cut_rule
 }
 
 /// \brief Apply a cut rule to a charge-labelled spectrum sorted in descending order.
+/// \pre As counts_for.
+/// \throws std::invalid_argument If the rule keeps no state.
 template <uni20::Real R, class State>
-[[nodiscard]] auto choose(charge_labels::charge_group const& g, std::span<State const> spectrum, cut_rule const& rule,
-                          cut_record<R>& record, R State::*value, std::optional<R> full_trace = {})
+[[nodiscard]] auto choose(std::span<State const> spectrum, cut_rule const& rule, cut_record<R>& record,
+                          R State::*value, std::optional<R> full_trace = {})
 {
   for (auto const& state : spectrum)
   {
-    record.spectrum[g.label(state.id.sector)].push_back(state.*value);
+    record.spectrum[state.id.sector].push_back(state.*value);
     record.trace += state.*value;
   }
   R omitted = R(0);
@@ -464,12 +516,12 @@ template <uni20::Real R, class State>
     omitted = std::max(R(0), *full_trace - record.trace);
     record.trace = *full_trace;
   }
-  tally(g, record, rule, omitted);
+  tally(record, rule, omitted);
   std::vector<decltype(State::id)> ids;
-  std::map<int, idx> seen;
+  std::map<QNum, idx> seen;
   for (auto const& state : spectrum)
   {
-    int const q = g.label(state.id.sector);
+    QNum const& q = state.id.sector;
     auto const found = record.kept.find(q);
     if (found == record.kept.end() || seen[q]++ >= found->second) continue;
     ids.push_back(state.id);
@@ -488,10 +540,13 @@ template <uni20::Real R, class State>
 // W closes the right bonds of the upper vertex and its adjoint the left bonds of the lower
 // vertex.  The two halves then share (l1, s, r2) and compose, so no leg crosses another and
 // the largest step is one matrix product for each pair of blocks.
+/// \brief Two stacked site tensors with their doubled horizontal bonds closed by an isometry.
+/// \throws std::invalid_argument If the symmetry is not bosonic Abelian.
 template <uni20::Real R, class Storage, class Isometry>
 [[nodiscard]] site_tensor<R, Storage> apply_isometry(site_tensor<R, Storage> const& upper,
                                                      site_tensor<R, Storage> const& lower, Isometry const& w)
 {
+  detail::require_bosonic_abelian(upper.symmetry());
   hotrg_profile::scope const timer(hotrg_profile::phase::update);
   uni20::BorrowedBlockTensorView auto const w_adjoint = uni20::adjoint(w);
   // upper consumes r1 from W: (l1,s,r2) <- (u,k1).
@@ -536,15 +591,18 @@ inline std::optional<idx> leading_candidates(cut_rule const& rule)
   }
   if (!rule.total || rule.total == uni20::numeric_limits<idx>::max()) return {};
   // A charge filter changes the global boundary, so take the full spectrum in that case.
-  if (rule.kind == cut_kind::global && rule.max_charge && rule.clusters != linalg::ClusterMode::Split) return {};
+  if (rule.kind == cut_kind::global && rule.allowed && rule.clusters != linalg::ClusterMode::Split) return {};
   // A tie extending past the budget must cause the entire last cluster to be dropped.
   return rule.total + (rule.kind == cut_kind::conjugate_pairs ? 1 : 0);
 }
 
+/// \brief The isometry of a cut of the Gram `theta`, and in `record` what the cut kept and dropped.
+/// \throws std::invalid_argument If a key of `rule.sector_counts` is not a charge of the Gram's symmetry, if
+///         the rule keeps no state, or if a block_eigh cut is asked on device storage.
 template <uni20::LapackScalar R, class Storage>
 [[nodiscard]] auto cut_isometry(site_tensor<R, Storage> const& theta, cut_rule const& rule, cut_record<R>& record)
 {
-  auto const g = charge_labels::charge_group::of(theta.symmetry());
+  require_charges_of(theta.symmetry(), rule.sector_counts);
   using hotrg_profile::phase;
   using hotrg_profile::timed;
   if (rule.method != gram_cut::svd)
@@ -563,7 +621,7 @@ template <uni20::LapackScalar R, class Storage>
             }))
           trace = gram_trace(theta);
         auto const states = decomposition.spectrum();
-        auto const ids = choose(g, states, rule, record, &BlockEighState<R>::eigenvalue, trace);
+        auto const ids = choose(states, rule, record, &BlockEighState<R>::eigenvalue, trace);
         return make_eigh_selection(states, ids);
       });
       return timed(phase::cut_materialization,
@@ -575,7 +633,7 @@ template <uni20::LapackScalar R, class Storage>
   auto const decomposition = timed(phase::cut_factorization, [&] { return block_svd(theta); });
   auto const states = decomposition.spectrum();
   auto const selection = timed(phase::cut_selection, [&] {
-    auto const ids = choose(g, states, rule, record, &BlockSvdState<R>::singular_value);
+    auto const ids = choose(states, rule, record, &BlockSvdState<R>::singular_value);
     return make_svd_selection(states, ids);
   });
   return timed(phase::cut_materialization,
@@ -585,10 +643,13 @@ template <uni20::LapackScalar R, class Storage>
 
 /// \brief Contract two copies of T along y and truncate the doubled horizontal bond.
 /// \details One cut rule selects the leading left singular vectors or Gram eigenvectors in each charge.
+/// \throws std::invalid_argument If the symmetry is not bosonic Abelian, if a key of `rule.sector_counts`
+///         is not a charge of the tensor's symmetry, or if the rule keeps no state.
 template <uni20::Real R, class Storage>
   requires uni20::LapackScalar<R>
 [[nodiscard]] step_result<R, Storage> step_y(site_tensor<R, Storage> const& t, cut_rule const& rule)
 {
+  detail::require_bosonic_abelian(t.symmetry());
   auto const theta = gram_y(t);
   cut_record<R> record;
   auto const w = detail::cut_isometry(theta, rule, record);
@@ -596,10 +657,12 @@ template <uni20::Real R, class Storage>
 }
 
 /// \brief The step along x: the step along y of the tensor with its axes exchanged.
+/// \throws std::invalid_argument As step_y.
 template <uni20::Real R, class Storage>
   requires uni20::LapackScalar<R>
 [[nodiscard]] step_result<R, Storage> step_x(site_tensor<R, Storage> const& t, cut_rule const& rule)
 {
+  detail::require_bosonic_abelian(t.symmetry());
   auto result = step_y(exchange_axes(t), rule);
   result.tensor = exchange_axes(result.tensor);
   return result;
@@ -643,16 +706,25 @@ template <uni20::Real R, class Storage> [[nodiscard]] R normalize(site_tensor<R,
 
 /// \brief Coarse-grain the tensor in place and report physical log Z per original site.
 /// \details Normalize by the Frobenius norm initially and after each half step. The observer
-///          receives the record and the normalized coarse tensor after every round.
+///          receives the record and the normalized coarse tensor after every round.  The arguments
+///          are checked before the tensor is touched: a refused call leaves it as it was.
 /// \param log_prefactor Logarithmic factor removed from one original site, the log_prefactor of its scaled_vertex.
+/// \throws std::invalid_argument If the symmetry is not bosonic Abelian, `rounds` is negative,
+///         `log_prefactor` is not finite, a key of `schedule.rule.sector_counts` or of an entry of
+///         `schedule.moves` is not a charge of the tensor's symmetry, a tensor has no positive finite
+///         norm, or a cut keeps no state.
 template <uni20::Real R, class Storage, class Observer = std::nullptr_t>
   requires uni20::LapackScalar<R>
 [[nodiscard]] flow_record<R> flow(site_tensor<R, Storage>& t, R const& log_prefactor, cut_schedule const& schedule,
                                   int rounds, Observer observe = nullptr)
 {
   using uni20::math::log;
+  detail::require_bosonic_abelian(t.symmetry());
   detail::require(rounds >= 0, "flow: a nonnegative number of rounds is required");
   detail::require(uni20::isfinite(log_prefactor), "flow: a finite vertex log prefactor is required");
+  detail::require_charges_of(t.symmetry(), schedule.rule.sector_counts);
+  for (auto const& move : schedule.moves)
+    detail::require_charges_of(t.symmetry(), move);
   flow_record<R> record;
   record.initial_log_scale = log_prefactor + detail::normalize(t);
   record.unit_lnz = record.initial_log_scale + log(torus_trace(t));

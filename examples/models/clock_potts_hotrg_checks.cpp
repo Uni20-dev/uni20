@@ -1,4 +1,5 @@
 #include "abelian_hotrg_reference.hpp"
+#include "charge_labels.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
 
@@ -134,9 +135,12 @@ dense_round<double> last_dense_round(model which, int q, double K, double h, std
   return last;
 }
 
+// The number of states a cut kept at a residue; the group is that of the charges the cut kept.
 idx kept_in(hotrg::cut_record<double> const& cut, int charge)
 {
-  auto const found = cut.kept.find(charge);
+  if (cut.kept.empty()) return 0;
+  auto const group = charge_labels::charge_group::of(cut.kept.begin()->first.symmetry());
+  auto const found = cut.kept.find(group.qnum(charge));
   return found == cut.kept.end() ? 0 : found->second;
 }
 
@@ -354,8 +358,8 @@ int run_checks(outputs& out)
           static_cast<double>(record.cut_x.back().bond()));
   }
   {
-    auto const counts = conjugation_breaking_counts();
     auto const t = clock_three();
+    auto const counts = charge_labels::charge_group::of(t.symmetry()).by_charge(conjugation_breaking_counts());
     auto const y = hotrg::step_y(t, hotrg::cut_rule{.sector_counts = counts});
     auto const x = hotrg::step_x(t, hotrg::cut_rule{.sector_counts = counts});
     check(y.cut.kept == counts && x.cut.kept == counts, "explicit C-breaking counts are kept as given",
@@ -382,8 +386,10 @@ int run_checks(outputs& out)
 
   // The rings.
   {
-    hotrg::cut_rule const breaking{.sector_counts = conjugation_breaking_counts()};
-    auto const t = hotrg::step_x(hotrg::step_y(clock_three(), breaking).tensor, breaking).tensor;
+    auto const unit = clock_three();
+    auto const counts = charge_labels::charge_group::of(unit.symmetry()).by_charge(conjugation_breaking_counts());
+    hotrg::cut_rule const breaking{.sector_counts = counts};
+    auto const t = hotrg::step_x(hotrg::step_y(unit, breaking).tensor, breaking).tensor;
     double worst = 0.0;
     for (int blocks : {2, 3})
       for (int charge = 0; charge < 3; ++charge)
