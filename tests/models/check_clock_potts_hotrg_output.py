@@ -76,11 +76,12 @@ with tempfile.TemporaryDirectory() as tmp:
                    for row in rows(ising["flow"])), model
     assert all(row["exact"] is None for row in rows(named("--model=clock", "--q=3", "--bond=4", "--rounds=1")["flow"]))
 
-    # Counts written by one run reproduce its flow.
+    # Counts written by one run reproduce its flow. The levels are not compared, so the runs from here on
+    # that need only the flow and the cuts skip rings 2 and 3, which take most of the time.
     counts = Path(tmp) / "counts"
-    first = named("--model=potts", "--q=3", "--bond=16", "--rounds=3", "--write-counts", str(counts))
+    first = named("--model=potts", "--q=3", "--bond=16", "--rounds=3", "--rings=1", "--write-counts", str(counts))
     assert len(counts.read_text().splitlines()) == 6
-    second = named("--model=potts", "--q=3", "--bond=16", "--rounds=3", "--counts", str(counts))
+    second = named("--model=potts", "--q=3", "--bond=16", "--rounds=3", "--rings=1", "--counts", str(counts))
     assert [row["lnz_per_site"] for row in rows(first["flow"])] == [row["lnz_per_site"] for row in rows(second["flow"])]
     counts.unlink()
 
@@ -93,7 +94,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # The replay is exact at q = 4 and 5, where the engine's sector order is not the residue order.
     for q in (4, 5):
-        args = ("--model=clock", f"--q={q}", "--bond=10", "--rounds=3")
+        args = ("--model=clock", f"--q={q}", "--bond=10", "--rounds=3", "--rings=1")
         written = Path(tmp) / f"counts{q}"
         first = named(*args, "--write-counts", str(written))
         lines = written.read_text().splitlines()
@@ -105,7 +106,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert [row["counts"] for row in rows(first["cuts"])] == lines, q
 
     # Another clock model needs no critical temperature.
-    five = named("--model=clock", "--q=5", "--temperature=1.0", "--bond=10", "--rounds=2")
+    five = named("--model=clock", "--q=5", "--temperature=1.0", "--bond=10", "--rounds=2", "--rings=1")
     assert len(rows(five["flow"])) == 2
 
     # The log prefactor keeps a very low temperature finite: ln Z per site is 2 K up to O(1).
