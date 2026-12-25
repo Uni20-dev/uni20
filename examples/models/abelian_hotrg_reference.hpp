@@ -10,6 +10,7 @@
 #pragma once
 
 #include "abelian_hotrg.hpp"
+#include "charge_labels.hpp"
 
 #include <algorithm>
 #include <array>
@@ -47,7 +48,7 @@ template <uni20::Real R> struct dense_site
 /// \brief The charge of every dense index of a space, sectors in the space's own order.
 [[nodiscard]] inline std::vector<int> dense_charges(uni20::BlockSpace const& space)
 {
-  auto const g = charge_group::of(space.symmetry());
+  auto const g = charge_labels::charge_group::of(space.symmetry());
   std::vector<int> out;
   for (auto const& sector : space.sectors())
     out.insert(out.end(), sector.dim, g.label(sector.q));
@@ -154,7 +155,7 @@ template <uni20::Real R> [[nodiscard]] R square_torus_reference(dense_site<R> co
 /// \throws std::invalid_argument If the charge group has no twist.
 template <uni20::Real R> [[nodiscard]] R twisted_trace_reference(site_tensor<R> const& t)
 {
-  auto const g = charge_group::of(t.symmetry());
+  auto const g = charge_labels::charge_group::of(t.symmetry());
   detail::require(g.has_twist(), "twisted_trace_reference: the charge group has no twist");
   auto const d = to_dense_reference(t);
   auto const charges = dense_charges(t.domain().template space<1>());
@@ -179,7 +180,7 @@ template <uni20::Real R>
                                                    bool zero_momentum = false)
 {
   using uni20::math::abs;
-  auto const g = charge_group::of(t.symmetry());
+  auto const g = charge_labels::charge_group::of(t.symmetry());
   detail::require(!twist || g.has_twist(), "ring_levels_reference: the charge group has no twist");
   auto const p = detail::precision_of(t);
   auto const d = to_dense_reference(t);

@@ -1,5 +1,6 @@
 #include "../../examples/models/abelian_hotrg.hpp"
 #include "../../examples/models/abelian_hotrg_reference.hpp"
+#include "../../examples/models/charge_labels.hpp"
 #include "../../examples/models/xy_model.hpp"
 #include "../numerics/precision_cases.hpp"
 #include "../symmetry/block_tensor_test_indices.hpp"
@@ -10,6 +11,7 @@
 
 namespace
 {
+namespace charge_labels = uni20::examples::charge_labels;
 namespace hotrg = uni20::examples::abelian_hotrg;
 namespace reference = uni20::examples::abelian_hotrg::reference;
 namespace xy_model = uni20::examples::xy_model;
@@ -54,7 +56,7 @@ TYPED_TEST(U1Hotrg, VertexCarriesBesselWeights)
   expect_equal(log_prefactor, C::real(2));
 
   // Every block obeys q_u + q_l = q_r + q_d, and all 85 solutions with |q| <= 2 are stored.
-  auto const charges = hotrg::charges_of(t.domain().template space<0>());
+  auto const charges = charge_labels::charges_of(t.domain().template space<0>());
   for (auto const& key : t.stored_keys())
     EXPECT_EQ(charges[key.coordinate(0)] + charges[key.coordinate(1)],
               charges[key.coordinate(2)] + charges[key.coordinate(3)]);
@@ -279,7 +281,7 @@ TYPED_TEST(U1Hotrg, DiscardedWeightIncludesTinyTailsAndOmittedSectors)
   hotrg::cut_record<R> cut;
   cut.spectrum = {{0, {C::real(1), tail}}, {1, {tail}}};
   cut.trace = C::real(1) + 2 * tail;
-  hotrg::detail::tally(hotrg::charge_group::of(symmetry::Symmetry{"N:U(1)"}), cut,
+  hotrg::detail::tally(charge_labels::charge_group::of(symmetry::Symmetry{"N:U(1)"}), cut,
                        hotrg::cut_rule{.sector_counts = {{0, 1}}});
   expect_equal(cut.discarded, 2 * tail);
 }

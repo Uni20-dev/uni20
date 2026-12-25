@@ -21,6 +21,7 @@
 #pragma once
 
 #include "abelian_hotrg.hpp"
+#include "charge_labels.hpp"
 #include "dense_hotrg.hpp"
 
 #include <uni20/core/runtime_precision.hpp>
@@ -241,7 +242,7 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
 {
   detail::require_weights(q, lambda, log_prefactor);
   uni20::symmetry::Symmetry const symmetry{std::string(charge_name) + ":Z(" + std::to_string(q) + ")"};
-  auto const group = abelian_hotrg::charge_group::of(symmetry);
+  auto const group = charge_labels::charge_group::of(symmetry);
   std::vector<uni20::BlockSector> sectors;
   for (int n = 0; n < q; ++n)
     sectors.push_back({group.qnum(n), 1});
@@ -257,7 +258,7 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
   auto keys = Complete(symmetry, codomain, domain, p).legal_block_keys();
   Tensor t(symmetry, codomain, domain, std::move(keys), p);
 
-  auto const cv = abelian_hotrg::charges_of(vertical), ch = abelian_hotrg::charges_of(horizontal);
+  auto const cv = charge_labels::charges_of(vertical), ch = charge_labels::charges_of(horizontal);
   auto weight = [&](int charge) -> R const& { return lambda[static_cast<std::size_t>(charge)]; };
   for (auto const& key : t.stored_keys())
   {

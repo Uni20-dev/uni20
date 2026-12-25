@@ -1,5 +1,6 @@
 #include "../../examples/models/abelian_hotrg.hpp"
 #include "../../examples/models/abelian_hotrg_reference.hpp"
+#include "../../examples/models/charge_labels.hpp"
 #include "../../examples/models/clock_potts_hotrg.hpp"
 #include "../../examples/models/dense_hotrg.hpp"
 #include "../numerics/precision_cases.hpp"
@@ -26,7 +27,8 @@ using namespace uni20;
 using namespace uni20::symmetry;
 using namespace uni20::test;
 namespace hotrg = uni20::examples::abelian_hotrg;
-using hotrg::charge_group;
+namespace charge_labels = uni20::examples::charge_labels;
+using charge_labels::charge_group;
 using hotrg::idx;
 
 // The element types uni20::block_svd has a provider for, as in test_u1_hotrg.cpp.
@@ -109,7 +111,7 @@ TEST(HotrgChargeGroup, ChargesOfReadsASpaceInSectorOrder)
   Symmetry const sym{"N:U(1)"};
   auto const group = charge_group::of(sym);
   BlockSpace const space(sym, {{make_qnum(sym, {{"N", 1}}), 2}, {make_qnum(sym, {{"N", -1}}), 3}});
-  auto const labels = uni20::examples::abelian_hotrg::charges_of(space);
+  auto const labels = charge_labels::charges_of(space);
   ASSERT_EQ(labels.size(), space.size());
   for (std::size_t i = 0; i < labels.size(); ++i)
     EXPECT_EQ(labels[i], group.label(space.sectors()[i].q));
@@ -400,7 +402,7 @@ template <class R> R cut_gap(hotrg::cut_record<R> const& cut)
 // The number of states of each label of a space.
 std::map<int, idx> bond_counts(BlockSpace const& space)
 {
-  auto const labels = hotrg::charges_of(space);
+  auto const labels = charge_labels::charges_of(space);
   std::map<int, idx> out;
   for (std::size_t i = 0; i < labels.size(); ++i)
     out[labels[i]] += space.sectors()[i].dim;

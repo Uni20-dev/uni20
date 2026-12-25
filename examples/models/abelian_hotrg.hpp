@@ -49,6 +49,7 @@
 // types uni20::block_svd and the Krylov solver have providers for (`uni20::LapackScalar`).
 #pragma once
 
+#include "charge_labels.hpp"
 #include "hotrg_profile.hpp"
 
 #include <uni20/core/math.hpp>
@@ -73,7 +74,6 @@
 #include <uni20/tensor/permute.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <concepts>
@@ -93,13 +93,6 @@ namespace uni20::examples::abelian_hotrg
 
 using idx = std::size_t;
 
-/// \brief Which group the symmetry factor is.
-enum class group_kind
-{
-  u1,
-  zn
-};
-
 namespace detail
 {
 
@@ -108,146 +101,7 @@ inline void require(bool ok, char const* what)
   if (!ok) throw std::invalid_argument(what);
 }
 
-/// The largest Z(N) order a charge_group accepts, so that sums of two labels fit in an int.
-inline constexpr std::uint64_t max_order = std::uint64_t{1} << 30;
-
 } // namespace detail
-
-/// \brief One U(1) or Z(N) factor with integer charges.
-/// \details U(1) labels are the integer charges themselves; Z(N) labels are the residues 0, ..., N-1.
-///          This class is the only place that knows which of the two groups is in use.  A label passed
-///          in is a label in this sense: an integer for U(1), a residue 0, ..., N-1 for Z(N).
-class charge_group {
-  public:
-    /// \brief Describe the single factor of a symmetry.
-    /// \throws std::invalid_argument If the symmetry does not have exactly one factor, or the factor
-    ///         is not a U(1) or a Z(N) with N at most 2^30.
-    [[nodiscard]] static charge_group of(uni20::symmetry::Symmetry const& symmetry)
-    {
-      detail::require(symmetry.factor_count() == 1, "charge_group: the symmetry must have exactly one factor");
-      auto const& spec = symmetry.factors()[0];
-      std::string_view const type = spec.factor->type_name();
-      charge_group group;
-      group.symmetry_ = symmetry;
-      group.name_ = spec.name;
-      if (type == "U(1)")
-      {
-        group.kind_ = group_kind::u1;
-        group.order_ = 0;
-        return group;
-      }
-      constexpr std::string_view prefix = "Z(";
-      bool const cyclic = type.size() > prefix.size() + 1 && type.starts_with(prefix) && type.ends_with(')');
-      detail::require(cyclic, "charge_group: the factor must be a U(1) or a Z(N)");
-      std::string_view const digits = type.substr(prefix.size(), type.size() - prefix.size() - 1);
-      std::uint64_t order = 0;
-      auto const parsed = std::from_chars(digits.data(), digits.data() + digits.size(), order);
-      detail::require(parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size(),
-                      "charge_group: unreadable Z(N) order");
-      detail::require(order >= 1 && order <= detail::max_order,
-                      "charge_group: the order of Z(N) must be between 1 and 2^30");
-      group.kind_ = group_kind::zn;
-      group.order_ = order;
-      return group;
-    }
-
-    /// \brief The kind of group.
-    [[nodiscard]] group_kind kind() const { return kind_; }
-
-    /// \brief N for Z(N); 0 for U(1).
-    [[nodiscard]] std::uint64_t order() const { return order_; }
-
-    /// \brief The factor name.
-    [[nodiscard]] std::string const& name() const { return name_; }
-
-    /// \brief The symmetry this group was read from.
-    [[nodiscard]] uni20::symmetry::Symmetry const& symmetry() const { return symmetry_; }
-
-    /// \brief The label of a quantum number: the value for U(1), the residue for Z(N).
-    /// \throws std::invalid_argument If the charge is a half-integer.
-    [[nodiscard]] int label(uni20::symmetry::QNum const& q) const
-    {
-      uni20::half_int const value = kind_ == group_kind::u1 ? uni20::symmetry::u1_component(q, name_).value()
-                                                            : uni20::symmetry::zn_component(q, name_).value();
-      detail::require(value.is_integral(), "charge_group: half-integer charges are not supported");
-      return static_cast<int>(value.to_int());
-    }
-
-    /// \brief The quantum number with a given label.
-    [[nodiscard]] uni20::symmetry::QNum qnum(int label) const
-    {
-      if (kind_ == group_kind::u1) return uni20::symmetry::make_qnum(symmetry_, {{name_, label}});
-      return uni20::symmetry::make_qnum(symmetry_, {{name_, uni20::symmetry::Z(order_)(label)}});
-    }
-
-    /// \brief The label of the trivial charge.
-    [[nodiscard]] int identity() const { return 0; }
-
-    /// \brief The label of the dual charge: -q, or (N - k) mod N.
-    [[nodiscard]] int dual(int label) const { return kind_ == group_kind::u1 ? -label : reduce(-std::int64_t{label}); }
-
-    /// \brief The label of a sum of charges: a + b, or (a + b) mod N.
-    [[nodiscard]] int add(int a, int b) const
-    {
-      return kind_ == group_kind::u1 ? a + b : reduce(std::int64_t{a} + std::int64_t{b});
-    }
-
-    /// \brief The size of a charge: |q|, or min(k, N - k).
-    [[nodiscard]] int distance(int label) const
-    {
-      if (kind_ == group_kind::u1) return label < 0 ? -label : label;
-      int const k = reduce(label);
-      return std::min(k, static_cast<int>(order_) - k);
-    }
-
-    /// \brief Whether a charge is its own dual.
-    [[nodiscard]] bool self_dual(int label) const { return dual(label) == label; }
-
-    /// \brief Whether a charge is the representative of the pair {q, dual(q)}: q >= 0 or k <= N - k.
-    [[nodiscard]] bool representative(int label) const
-    {
-      return kind_ == group_kind::u1 ? label >= 0 : label <= static_cast<int>(order_) - label;
-    }
-
-    /// \brief Whether the group has a twist: a U(1), or a Z(N) with N even.
-    [[nodiscard]] bool has_twist() const { return kind_ == group_kind::u1 || order_ % 2 == 0; }
-
-    /// \brief Whether the twist (-1)^label is -1 on a charge.
-    /// \throws std::invalid_argument If the group has no twist.
-    [[nodiscard]] bool twist_flips(int label) const
-    {
-      detail::require(this->has_twist(), "charge_group: this group has no twist");
-      return (label % 2) != 0;
-    }
-
-    /// \brief The labels of the sectors of a space, in the space's own sector order.
-    /// \throws std::invalid_argument If a sector has a quantum number of degree other than one.
-    [[nodiscard]] std::vector<int> labels_of(uni20::BlockSpace const& space) const
-    {
-      std::vector<int> labels;
-      labels.reserve(space.size());
-      for (auto const& sector : space.sectors())
-      {
-        detail::require(uni20::symmetry::degree(sector.q) == 1, "charge_group: every sector must have degree one");
-        labels.push_back(this->label(sector.q));
-      }
-      return labels;
-    }
-
-  private:
-    charge_group() = default;
-
-    [[nodiscard]] int reduce(std::int64_t value) const
-    {
-      auto const n = static_cast<std::int64_t>(order_);
-      return static_cast<int>(((value % n) + n) % n);
-    }
-
-    uni20::symmetry::Symmetry symmetry_;
-    std::string name_;
-    group_kind kind_ = group_kind::u1;
-    std::uint64_t order_ = 0;
-};
 
 /// \brief The site tensor T : (l, d) <- (u, r).
 /// \details Pass the storage policy through to each contraction and trace. Their default output
@@ -255,13 +109,6 @@ class charge_group {
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
 using site_tensor = uni20::BlockTensor<R, uni20::Codomain<uni20::BlockSpace, uni20::BlockSpace>,
                                        uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>, Storage>;
-
-/// \brief Charges of the sectors of a space, in the space's own sector order.
-/// \throws std::invalid_argument As charge_group::of and charge_group::labels_of.
-[[nodiscard]] inline std::vector<int> charges_of(uni20::BlockSpace const& space)
-{
-  return charge_group::of(space.symmetry()).labels_of(space);
-}
 
 namespace detail
 {
@@ -479,8 +326,8 @@ namespace detail
 
 /// \brief D_q chosen by a rule from per-charge spectra in descending order.
 template <uni20::Real R>
-[[nodiscard]] std::map<int, idx> counts_for(charge_group const& g, std::map<int, std::vector<R>> const& spectrum,
-                                            cut_rule const& rule)
+[[nodiscard]] std::map<int, idx> counts_for(charge_labels::charge_group const& g,
+                                            std::map<int, std::vector<R>> const& spectrum, cut_rule const& rule)
 {
   R largest = R(0);
   for (auto const& [q, values] : spectrum)
@@ -573,7 +420,7 @@ template <uni20::Real R>
 
 /// \brief From the spectrum and trace of a record: the D_q, the discarded weight, the q / dual mismatch.
 template <uni20::Real R>
-void tally(charge_group const& g, cut_record<R>& record, cut_rule const& rule, R omitted = R(0))
+void tally(charge_labels::charge_group const& g, cut_record<R>& record, cut_rule const& rule, R omitted = R(0))
 {
   record.kept = counts_for(g, record.spectrum, rule);
   require(!record.kept.empty(), "cut: the rule keeps no state");
@@ -603,7 +450,7 @@ void tally(charge_group const& g, cut_record<R>& record, cut_rule const& rule, R
 
 /// \brief Apply a cut rule to a charge-labelled spectrum sorted in descending order.
 template <uni20::Real R, class State>
-[[nodiscard]] auto choose(charge_group const& g, std::span<State const> spectrum, cut_rule const& rule,
+[[nodiscard]] auto choose(charge_labels::charge_group const& g, std::span<State const> spectrum, cut_rule const& rule,
                           cut_record<R>& record, R State::*value, std::optional<R> full_trace = {})
 {
   for (auto const& state : spectrum)
@@ -697,7 +544,7 @@ inline std::optional<idx> leading_candidates(cut_rule const& rule)
 template <uni20::LapackScalar R, class Storage>
 [[nodiscard]] auto cut_isometry(site_tensor<R, Storage> const& theta, cut_rule const& rule, cut_record<R>& record)
 {
-  auto const g = charge_group::of(theta.symmetry());
+  auto const g = charge_labels::charge_group::of(theta.symmetry());
   using hotrg_profile::phase;
   using hotrg_profile::timed;
   if (rule.method != gram_cut::svd)
@@ -858,7 +705,7 @@ template <uni20::Real R> struct ring_result
 /// \throws std::invalid_argument If the charge group has no twist.
 template <uni20::Real R, class Storage> [[nodiscard]] site_tensor<R, Storage> twisted(site_tensor<R, Storage> const& t)
 {
-  auto const g = charge_group::of(t.symmetry());
+  auto const g = charge_labels::charge_group::of(t.symmetry());
   detail::require(g.has_twist(), "twisted: the charge group has no twist");
   auto out = owned(t, detail::precision_of(t));
   auto const charges = g.labels_of(out.codomain().template space<0>());
@@ -885,7 +732,7 @@ template <uni20::Real R, class Storage>
   detail::require(vertical == t.codomain().template space<1>(), "ring_levels: the two vertical faces differ");
   detail::require(t.domain().template space<1>() == t.codomain().template space<0>(),
                   "ring_levels: the two horizontal faces differ");
-  auto const g = charge_group::of(t.symmetry());
+  auto const g = charge_labels::charge_group::of(t.symmetry());
   detail::require(!twist || g.has_twist(), "ring_levels: the charge group has no twist");
   auto const strip = detail::observe_trace(twist ? detail::strip(twisted(t)) : detail::strip(t));
   auto const p = detail::precision_of(t);
@@ -934,7 +781,7 @@ template <class State, class Site>
 [[nodiscard]] State make_state(Site const& t, typename State::domain_type domain, int charge)
 {
   auto const& symmetry = t.symmetry();
-  uni20::QNumSpace const sector(charge_group::of(symmetry).qnum(charge), "ring charge");
+  uni20::QNumSpace const sector(charge_labels::charge_group::of(symmetry).qnum(charge), "ring charge");
   auto const codomain = uni20::Codomain{sector};
   auto allocate = [&](std::vector<typename State::key_type> keys) {
     if constexpr (std::same_as<typename State::storage_policy::leaf_storage_policy, uni20::HostStorage>)
@@ -1008,7 +855,7 @@ template <class State> void ring_translate(State& out, State const& v, bool twis
   else
     uni20::copy(out, uni20::permute<0, 3, 1, 2>(v));
   if (!twist) return;
-  auto const g = charge_group::of(out.symmetry());
+  auto const g = charge_labels::charge_group::of(out.symmetry());
   detail::require(g.has_twist(), "ring_translate: the charge group has no twist");
   using R = typename State::value_type;
   auto const charges = g.labels_of(out.domain().template space<0>());
@@ -1107,7 +954,7 @@ template <uni20::Real R, class Storage>
                   "block_ring_levels: opposite faces differ");
   detail::require(options.max_applications > 0, "block_ring_levels: a positive number of applications is required");
   bool const project = options.momentum == ring_momentum::zero;
-  auto const g = charge_group::of(t.symmetry());
+  auto const g = charge_labels::charge_group::of(t.symmetry());
   detail::require(!twist || g.has_twist(), "block_ring_levels: the charge group has no twist");
   detail::require(!project || !twist || !g.twist_flips(charge),
                   "block_ring_levels: with the twist a sector of odd charge has no zero-momentum levels");

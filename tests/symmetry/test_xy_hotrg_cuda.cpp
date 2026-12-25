@@ -1,4 +1,5 @@
 #include "../../examples/models/abelian_hotrg.hpp"
+#include "../../examples/models/charge_labels.hpp"
 #include "../../examples/models/xy_model.hpp"
 #include "block_tensor_test_indices.hpp"
 #include <gtest/gtest.h>
@@ -7,6 +8,7 @@
 namespace
 {
 using namespace uni20;
+namespace charge_labels = uni20::examples::charge_labels;
 namespace hotrg = uni20::examples::abelian_hotrg;
 namespace xy_model = uni20::examples::xy_model;
 
@@ -49,7 +51,7 @@ TEST_F(XyHotrgCuda, VertexAdjointGramAndUpdateStayInDeviceContext)
 
   // Embed q as (0, q) so both paths use the very same isometry, independent of SVD conventions.
   auto const& x = t.domain().space<1>();
-  auto const charges = hotrg::charges_of(x);
+  auto const charges = charge_labels::charges_of(x);
   BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>
       w(t.symmetry(), Codomain{x, x}, Domain{x});
   for (auto key : w.stored_keys())
