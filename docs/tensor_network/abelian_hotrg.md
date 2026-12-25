@@ -1,6 +1,6 @@
 # Abelian HOTRG
 
-`examples/models/u1_hotrg.hpp` is the block-tensor HOTRG engine of the
+`examples/models/abelian_hotrg.hpp` is the block-tensor HOTRG engine of the
 [examples](../../examples/models/), generic over one U(1) or Z(N) factor. It
 coarse-grains a square-lattice network whose site tensor is a charge-conserving
 `BlockTensor`, with the cut taken per charge sector. `xy_hotrg_example` runs it
@@ -10,8 +10,8 @@ also runs, for an [external field](#the-dense-engine-mode).
 
 | File | Contents |
 | --- | --- |
-| `u1_hotrg.hpp` | `charge_group`, the site tensor, the cut rules, the step, the flow, the ring readers |
-| `u1_hotrg_reference.hpp` | the same quantities by dense loops, for comparison only |
+| `abelian_hotrg.hpp` | `charge_group`, the site tensor, the cut rules, the step, the flow, the ring readers |
+| `abelian_hotrg_reference.hpp` | the same quantities by dense loops, for comparison only |
 | `xy_model.hpp` | the XY model: `block_vertex`, its U(1) block vertex |
 | `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, and the dense vertex in a field with its magnetization and energy impurities |
 | `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor, and the dense vertices and one-site impurities in a field |

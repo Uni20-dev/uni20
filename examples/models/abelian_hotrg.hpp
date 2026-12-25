@@ -1,4 +1,4 @@
-// u1_hotrg.hpp -- a 2D HOTRG on block tensors with one U(1) or Z(N) symmetry factor.
+// abelian_hotrg.hpp -- a 2D HOTRG on block tensors with one U(1) or Z(N) symmetry factor.
 //
 // Scope: bosonic Abelian, multiplicity-free.  Uni20's "Bosonic Abelian BlockTensor Prototype"
 // (docs/symmetry/README.md) is the tensor model this engine uses: every sector of a space is one
@@ -88,7 +88,7 @@
 #include <utility>
 #include <vector>
 
-namespace uni20::examples::u1_hotrg
+namespace uni20::examples::abelian_hotrg
 {
 
 using idx = std::size_t;
@@ -1188,4 +1188,4 @@ template <uni20::Real R, class Storage>
   return run(detail::make_state<ring_state3<R, Storage>>(t, uni20::Domain{vertical, vertical, vertical}, charge));
 }
 
-} // namespace uni20::examples::u1_hotrg
+} // namespace uni20::examples::abelian_hotrg

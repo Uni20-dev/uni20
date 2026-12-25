@@ -19,8 +19,8 @@
 // spin_energy and charge_energy.
 #pragma once
 
+#include "abelian_hotrg.hpp"
 #include "dense_hotrg.hpp"
-#include "u1_hotrg.hpp"
 #include "zn_vertex.hpp"
 
 #include <algorithm>
@@ -82,7 +82,7 @@ template <uni20::Real R> [[nodiscard]] R critical_coupling(int q, uni20::Precisi
 /// \brief The charge-basis Z(q) block vertex, T : (l, d) <- (u, r) (zn_vertex::block_from_weights).
 /// \throws std::invalid_argument As bond_weights, or if 2K is not finite.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-[[nodiscard]] u1_hotrg::scaled_vertex<R, Storage> block_vertex(int q, R const& K)
+[[nodiscard]] abelian_hotrg::scaled_vertex<R, Storage> block_vertex(int q, R const& K)
 {
   return zn_vertex::block_from_weights<R, Storage>(q, bond_weights(q, K), 2 * K);
 }

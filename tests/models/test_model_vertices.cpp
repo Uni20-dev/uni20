@@ -1,8 +1,8 @@
+#include "../../examples/models/abelian_hotrg.hpp"
+#include "../../examples/models/abelian_hotrg_reference.hpp"
 #include "../../examples/models/clock_model.hpp"
 #include "../../examples/models/dense_hotrg.hpp"
 #include "../../examples/models/potts_model.hpp"
-#include "../../examples/models/u1_hotrg.hpp"
-#include "../../examples/models/u1_hotrg_reference.hpp"
 #include "../../examples/models/zn_vertex.hpp"
 #include "../numerics/precision_cases.hpp"
 #include <gtest/gtest-spi.h>
@@ -21,7 +21,7 @@ namespace
 {
 using namespace uni20;
 using namespace uni20::test;
-namespace hotrg = uni20::examples::u1_hotrg;
+namespace hotrg = uni20::examples::abelian_hotrg;
 namespace dense = uni20::examples::dense_hotrg;
 namespace clock_model = uni20::examples::clock_model;
 namespace potts_model = uni20::examples::potts_model;

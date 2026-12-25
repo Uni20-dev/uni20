@@ -1,5 +1,5 @@
-#include "../../examples/models/u1_hotrg.hpp"
-#include "../../examples/models/u1_hotrg_reference.hpp"
+#include "../../examples/models/abelian_hotrg.hpp"
+#include "../../examples/models/abelian_hotrg_reference.hpp"
 #include "../../examples/models/xy_model.hpp"
 #include "../numerics/precision_cases.hpp"
 #include "../symmetry/block_tensor_test_indices.hpp"
@@ -10,8 +10,8 @@
 
 namespace
 {
-namespace hotrg = uni20::examples::u1_hotrg;
-namespace reference = uni20::examples::u1_hotrg::reference;
+namespace hotrg = uni20::examples::abelian_hotrg;
+namespace reference = uni20::examples::abelian_hotrg::reference;
 namespace xy_model = uni20::examples::xy_model;
 using namespace uni20;
 using namespace uni20::test;

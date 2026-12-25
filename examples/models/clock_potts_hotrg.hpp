@@ -1,4 +1,4 @@
-// clock_potts_hotrg.hpp -- the clock and Potts example on the Z(q) block engine u1_hotrg.hpp and the
+// clock_potts_hotrg.hpp -- the clock and Potts example on the Z(q) block engine abelian_hotrg.hpp and the
 // dense engine dense_hotrg.hpp: the vertices of the selected model, the readers of its temperature,
 // field and ring levels, and the dense run in a field, which the executable and its checks share.
 //
@@ -10,11 +10,11 @@
 // tensors of the magnetization and of the energy in step with the flow (dense_hotrg_replay.hpp).
 #pragma once
 
+#include "abelian_hotrg.hpp"
 #include "clock_model.hpp"
 #include "dense_hotrg.hpp"
 #include "dense_hotrg_replay.hpp"
 #include "potts_model.hpp"
-#include "u1_hotrg.hpp"
 
 #include <uni20/core/math_constants.hpp>
 #include <uni20/core/runtime_precision.hpp>
@@ -42,7 +42,7 @@ using model = uni20::examples::dense_hotrg::model;
 
 /// \brief The Z(q) block vertex of the clock or Potts model at coupling K, from the model's module.
 /// \throws std::invalid_argument As clock_model::block_vertex and potts_model::block_vertex.
-template <uni20::Real R> [[nodiscard]] u1_hotrg::scaled_vertex<R> block_vertex(model which, int q, R const& K)
+template <uni20::Real R> [[nodiscard]] abelian_hotrg::scaled_vertex<R> block_vertex(model which, int q, R const& K)
 {
   return which == model::potts ? uni20::examples::potts_model::block_vertex<R>(q, K)
                                : uni20::examples::clock_model::block_vertex<R>(q, K);
@@ -196,22 +196,23 @@ template <uni20::Real R> struct sector_levels
 };
 
 /// \brief The leading `count` levels of the ring of `blocks` coarse tensors in every charge sector, by residue.
-/// \details The ring of one tensor is diagonalized whole (u1_hotrg::ring_levels).  The rings of
-///          two and three tensors are read by Arnoldi (u1_hotrg::block_ring_levels) at zero ring
+/// \details The ring of one tensor is diagonalized whole (abelian_hotrg::ring_levels).  The rings of
+///          two and three tensors are read by Arnoldi (abelian_hotrg::block_ring_levels) at zero ring
 ///          momentum, without a twist, with a basis of `krylov_dimension` vectors, raised to
 ///          `count + 2` if smaller; 0 takes the solver's default, max(20, 6 count + 8) within the
 ///          sector.  The engine's default basis of 8 is sized for two well-separated leading levels:
 ///          it can stop on closely spaced third and fourth levels before they converge.
-/// \throws std::invalid_argument As u1_hotrg::block_ring_levels, for `blocks` other than 1, 2 or 3.
+/// \throws std::invalid_argument As abelian_hotrg::block_ring_levels, for `blocks` other than 1, 2 or 3.
 template <uni20::Real R>
   requires uni20::LapackReal<R>
-[[nodiscard]] std::vector<sector_levels<R>> read_ring_levels(u1_hotrg::site_tensor<R> const& t, int blocks, int q,
-                                                             u1_hotrg::idx count, u1_hotrg::idx krylov_dimension)
+[[nodiscard]] std::vector<sector_levels<R>> read_ring_levels(abelian_hotrg::site_tensor<R> const& t, int blocks, int q,
+                                                             abelian_hotrg::idx count,
+                                                             abelian_hotrg::idx krylov_dimension)
 {
   std::vector<sector_levels<R>> levels(static_cast<std::size_t>(q));
   if (blocks == 1)
   {
-    auto const ring = u1_hotrg::ring_levels(t);
+    auto const ring = abelian_hotrg::ring_levels(t);
     for (int charge = 0; charge < q; ++charge)
     {
       auto const found = ring.eigenvalues.find(charge);
@@ -223,11 +224,11 @@ template <uni20::Real R>
     }
     return levels;
   }
-  u1_hotrg::ring_options const options{
-      .count = count, .krylov_dimension = krylov_dimension, .momentum = u1_hotrg::ring_momentum::zero};
+  abelian_hotrg::ring_options const options{
+      .count = count, .krylov_dimension = krylov_dimension, .momentum = abelian_hotrg::ring_momentum::zero};
   for (int charge = 0; charge < q; ++charge)
   {
-    auto ring = u1_hotrg::block_ring_levels(t, blocks, charge, false, options);
+    auto ring = abelian_hotrg::block_ring_levels(t, blocks, charge, false, options);
     levels[static_cast<std::size_t>(charge)] = {std::move(ring.eigenvalues), ring.residual, ring.converged};
   }
   return levels;

@@ -9,7 +9,7 @@
 // vertex is xy_hotrg::dense_vertex in xy_hotrg_dense.hpp.
 #pragma once
 
-#include "u1_hotrg.hpp"
+#include "abelian_hotrg.hpp"
 
 #include <uni20/core/math.hpp>
 #include <uni20/core/runtime_precision.hpp>
@@ -31,7 +31,7 @@ inline constexpr char const* charge_name = "N";
 ///          q_u + q_r = q_l + q_d. The physical vertex is exp(log_prefactor) times the tensor.
 /// \throws std::invalid_argument If M is negative, beta is negative, or 2 beta is not finite.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-[[nodiscard]] u1_hotrg::scaled_vertex<R, Storage> block_vertex(R const& beta, int M)
+[[nodiscard]] abelian_hotrg::scaled_vertex<R, Storage> block_vertex(R const& beta, int M)
 {
   if (M < 0) throw std::invalid_argument("xy_model::block_vertex: the Fourier window must be non-negative");
   R const log_prefactor = R(2) * beta;
@@ -44,7 +44,7 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
   uni20::BlockSpace const vertical(symmetry, sectors, "y");
   uni20::BlockSpace const horizontal(symmetry, sectors, "x");
 
-  using Tensor = u1_hotrg::site_tensor<R, Storage>;
+  using Tensor = abelian_hotrg::site_tensor<R, Storage>;
   using Complete = uni20::BlockTensor<R, typename Tensor::codomain_type, typename Tensor::domain_type,
                                       uni20::PackedCompleteBlockStorage<>>;
   auto const domain = uni20::Domain{vertical, horizontal};
@@ -53,7 +53,7 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
   auto keys = Complete(symmetry, codomain, domain, p).legal_block_keys();
   Tensor t(symmetry, codomain, domain, std::move(keys), p);
 
-  auto const cv = u1_hotrg::charges_of(vertical), ch = u1_hotrg::charges_of(horizontal);
+  auto const cv = abelian_hotrg::charges_of(vertical), ch = abelian_hotrg::charges_of(horizontal);
   using uni20::math::sqrt;
   std::vector<R> root(static_cast<std::size_t>(M) + 1);
   uni20::math::bessel_i_scaled_sequence(M, beta, root);
