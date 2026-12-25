@@ -113,27 +113,13 @@ inline void require(bool ok, char const* what)
   if (!ok) throw std::invalid_argument(what);
 }
 
-/// \brief Refuse a symmetry the engine does not serve.
-/// \details The engine adds charges and exchanges legs without a sign, so it needs unique fusion and
-///          bosonic braiding.  `Symmetry::trivial()` has both.
-/// \throws std::invalid_argument With "hotrg: an Abelian symmetry is required" where the fusion style is not
-///         unique, and otherwise with "hotrg: a bosonic symmetry is required" where the braiding style is not
-///         bosonic.
-/// \note The library's tensor type refuses a symmetry outside its category first, when the tensor is built
-///       (`validate_block_tensor_category`, src/uni20/symmetry/block_tensor.hpp), so through a `site_tensor`
-///       this check cannot fire today.  It states the engine's own scope.
-inline void require_bosonic_abelian(uni20::symmetry::Symmetry const& symmetry)
-{
-  require(symmetry.fusion_style() == uni20::symmetry::FusionStyle::unique, "hotrg: an Abelian symmetry is required");
-  require(symmetry.braiding_style() == uni20::symmetry::BraidingStyle::bosonic,
-          "hotrg: a bosonic symmetry is required");
-}
-
 } // namespace detail
 
 /// \brief The site tensor T : (l, d) <- (u, r).
 /// \details Pass the storage policy through to each contraction and trace. Their default output
 ///          policy would select serial packed blocks even for a parallel input.
+///          The tensor has the library's default category, `BosonicAbelian`: the library refuses every
+///          other symmetry when the tensor is built, so the engine does not check it again.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
 using site_tensor = uni20::BlockTensor<R, uni20::Codomain<uni20::BlockSpace, uni20::BlockSpace>,
                                        uni20::Domain<uni20::BlockSpace, uni20::BlockSpace>, Storage>;
@@ -218,10 +204,8 @@ template <class Tensor> [[nodiscard]] auto observe_trace(Tensor&& result)
 } // namespace detail
 
 /// \brief Sum of T[x,y ; y,x] on a 1 x 1 torus. Only the final scalar leaves the device.
-/// \throws std::invalid_argument If the symmetry is not bosonic Abelian.
 template <uni20::Real R, class Storage> [[nodiscard]] R torus_trace(site_tensor<R, Storage> const& t)
 {
-  detail::require_bosonic_abelian(t.symmetry());
   auto const p = detail::precision_of(t);
   auto const strip = detail::strip(t);
   auto const scalar = detail::observe_trace(uni20::trace<uni20::BoundaryEnd::Right, Storage>(strip, p));
@@ -233,11 +217,9 @@ template <uni20::Real R, class Storage> [[nodiscard]] R torus_trace(site_tensor<
 /// \brief Exchange the two lattice axes: T'[d,l ; r,u] = T[l,d ; u,r].
 /// \details The reflection across the diagonal from bottom left to top right; it keeps the inputs
 ///          on the top and right.
-/// \throws std::invalid_argument If the symmetry is not bosonic Abelian.
 template <uni20::Real R, class Storage>
 [[nodiscard]] site_tensor<R, Storage> exchange_axes(site_tensor<R, Storage> const& t)
 {
-  detail::require_bosonic_abelian(t.symmetry());
   return owned(uni20::permute<1, 0, 3, 2>(t), detail::precision_of(t));
 }
 
@@ -257,10 +239,8 @@ template <uni20::Real R, class Storage>
 // leaves (s̄', s) as the last outputs of A and the first inputs of B, which is the other-hand
 // pairing.
 /// \brief The Gram of the fused right pair, theta : (r1', r2') <- (r1, r2).
-/// \throws std::invalid_argument If the symmetry is not bosonic Abelian.
 template <uni20::Real R, class Storage> [[nodiscard]] site_tensor<R, Storage> gram_y(site_tensor<R, Storage> const& t)
 {
-  detail::require_bosonic_abelian(t.symmetry());
   hotrg_profile::scope const timer(hotrg_profile::phase::gram);
   using uni20::BorrowedBlockTensorView;
   using uni20::BoundaryEnd;
@@ -546,12 +526,10 @@ template <uni20::Real R, class State>
 // vertex.  The two halves then share (l1, s, r2) and compose, so no leg crosses another and
 // the largest step is one matrix product for each pair of blocks.
 /// \brief Two stacked site tensors with their doubled horizontal bonds closed by an isometry.
-/// \throws std::invalid_argument If the symmetry is not bosonic Abelian.
 template <uni20::Real R, class Storage, class Isometry>
 [[nodiscard]] site_tensor<R, Storage> apply_isometry(site_tensor<R, Storage> const& upper,
                                                      site_tensor<R, Storage> const& lower, Isometry const& w)
 {
-  detail::require_bosonic_abelian(upper.symmetry());
   hotrg_profile::scope const timer(hotrg_profile::phase::update);
   uni20::BorrowedBlockTensorView auto const w_adjoint = uni20::adjoint(w);
   // upper consumes r1 from W: (l1,s,r2) <- (u,k1).
@@ -648,14 +626,12 @@ template <uni20::LapackScalar R, class Storage>
 
 /// \brief Contract two copies of T along y and truncate the doubled horizontal bond.
 /// \details One cut rule selects the leading left singular vectors or Gram eigenvectors in each charge.
-/// \throws std::invalid_argument If the symmetry is not bosonic Abelian, if a key of `rule.sector_counts`
-///         is not a charge of the tensor's symmetry, if the rule keeps no state, or if a block_eigh cut is
-///         asked on device storage.
+/// \throws std::invalid_argument If a key of `rule.sector_counts` is not a charge of the tensor's symmetry,
+///         if the rule keeps no state, or if a block_eigh cut is asked on device storage.
 template <uni20::Real R, class Storage>
   requires uni20::LapackScalar<R>
 [[nodiscard]] step_result<R, Storage> step_y(site_tensor<R, Storage> const& t, cut_rule const& rule)
 {
-  detail::require_bosonic_abelian(t.symmetry());
   auto const theta = gram_y(t);
   cut_record<R> record;
   auto const w = detail::cut_isometry(theta, rule, record);
@@ -668,7 +644,6 @@ template <uni20::Real R, class Storage>
   requires uni20::LapackScalar<R>
 [[nodiscard]] step_result<R, Storage> step_x(site_tensor<R, Storage> const& t, cut_rule const& rule)
 {
-  detail::require_bosonic_abelian(t.symmetry());
   auto result = step_y(exchange_axes(t), rule);
   result.tensor = exchange_axes(result.tensor);
   return result;
@@ -717,10 +692,10 @@ template <uni20::Real R, class Storage> [[nodiscard]] R normalize(site_tensor<R,
 ///          refused for them leaves it as it was.  A throw from a round leaves the tensor normalized,
 ///          as it stood after the last completed round, or as the normalized input if no round was
 ///          completed.  The observer is called when its round is complete.
-/// \throws std::invalid_argument If the symmetry is not bosonic Abelian, `rounds` is negative,
-///         `log_prefactor` is not finite, a key of `schedule.rule.sector_counts` or of an entry of
-///         `schedule.moves` is not a charge of the tensor's symmetry, a tensor has no positive finite
-///         norm, a cut keeps no state, or a block_eigh cut is asked on device storage.
+/// \throws std::invalid_argument If `rounds` is negative, `log_prefactor` is not finite, a key of
+///         `schedule.rule.sector_counts` or of an entry of `schedule.moves` is not a charge of the
+///         tensor's symmetry, a tensor has no positive finite norm, a cut keeps no state, or a
+///         block_eigh cut is asked on device storage.
 /// \param log_prefactor Logarithmic factor removed from one original site, the log_prefactor of its scaled_vertex.
 template <uni20::Real R, class Storage, class Observer = std::nullptr_t>
   requires uni20::LapackScalar<R>
@@ -728,7 +703,6 @@ template <uni20::Real R, class Storage, class Observer = std::nullptr_t>
                                   int rounds, Observer observe = nullptr)
 {
   using uni20::math::log;
-  detail::require_bosonic_abelian(t.symmetry());
   detail::require(rounds >= 0, "flow: a nonnegative number of rounds is required");
   detail::require(uni20::isfinite(log_prefactor), "flow: a finite vertex log prefactor is required");
   detail::require_charges_of(t.symmetry(), schedule.rule.sector_counts);
@@ -875,12 +849,11 @@ template <uni20::Real R, class Storage>
 ///          other sign must be a symmetry of the tensor T : (l, d) <- (u, r): it does not flip the neutral
 ///          charge (rule 1), and on every stored block it obeys s(l) s(d) = s(u) s(r) (rule 2).  A sign that
 ///          multiplies as the charges add obeys both.
-/// \throws std::invalid_argument If the symmetry is not bosonic Abelian, or, with "twisted: the sign must
-///         multiply as the charges add", if the sign breaks rule 1 or rule 2.
+/// \throws std::invalid_argument With "twisted: the sign must multiply as the charges add", if the sign
+///         breaks rule 1 or rule 2.
 template <uni20::Real R, class Storage>
 [[nodiscard]] site_tensor<R, Storage> twisted(site_tensor<R, Storage> const& t, charge_sign const& flips)
 {
-  detail::require_bosonic_abelian(t.symmetry());
   if (!flips) return owned(t, detail::precision_of(t));
   detail::require_sign_symmetry(t, flips, "twisted: the sign must multiply as the charges add");
   return detail::with_sign_on_left(t, flips);
@@ -890,13 +863,12 @@ template <uni20::Real R, class Storage>
 /// \details With a twist the closing bond carries the sign: the ring of `twisted(t, twist)`.  The sign obeys
 ///          the two rules of `twisted`; on one tensor they are all a twist needs.  An empty sign is the
 ///          periodic ring.
-/// \throws std::invalid_argument If the symmetry is not bosonic Abelian, if the two vertical or the two
-///         horizontal faces differ, or, with "ring_levels: the sign must multiply as the charges add", if the
-///         twist breaks rule 1 or rule 2 of `twisted`.
+/// \throws std::invalid_argument If the two vertical or the two horizontal faces differ, or, with
+///         "ring_levels: the sign must multiply as the charges add", if the twist breaks rule 1 or rule 2 of
+///         `twisted`.
 template <uni20::Real R, class Storage>
 [[nodiscard]] ring_result<R> ring_levels(site_tensor<R, Storage> const& t, charge_sign const& twist = {})
 {
-  detail::require_bosonic_abelian(t.symmetry());
   hotrg_profile::scope const timer(hotrg_profile::phase::ring_one);
   using uni20::math::abs;
   auto const& vertical = t.domain().template space<0>();
@@ -971,8 +943,6 @@ template <class State, class Site>
 
 /// \brief The ring of two tensors applied to a state, the second tensor closing the ring.
 /// \details out[u1, u2] = sum T[b,d1 ; u1,a] Tc[a,d2 ; u2,b] v[d1, d2], with T = `t` and Tc = `closing`.
-/// \pre The symmetry is bosonic Abelian.  Nothing is checked here: `block_ring_levels` checks it once, and its
-///      solver calls this function in every iteration.
 template <uni20::Real R, class Storage>
 void ring_apply(ring_state2<R, Storage>& out, site_tensor<R, Storage> const& t, site_tensor<R, Storage> const& closing,
                 ring_state2<R, Storage> const& v)
@@ -994,8 +964,6 @@ void ring_apply(ring_state2<R, Storage>& out, site_tensor<R, Storage> const& t, 
 /// \brief The ring of three tensors applied to a state, the third tensor closing the ring.
 /// \details out[u1, u2, u3] = sum T[b,d1 ; u1,a] T[e,d2 ; u2,b] Tc[a,d3 ; u3,e] v[d1, d2, d3], with T = `t` and
 ///          Tc = `closing`.
-/// \pre The symmetry is bosonic Abelian.  Nothing is checked here: `block_ring_levels` checks it once, and its
-///      solver calls this function in every iteration.
 template <uni20::Real R, class Storage>
 void ring_apply(ring_state3<R, Storage>& out, site_tensor<R, Storage> const& t, site_tensor<R, Storage> const& closing,
                 ring_state3<R, Storage> const& v)
@@ -1122,9 +1090,9 @@ template <uni20::Real R> struct ring_spectrum
 ///          that the translation S of the ring has S^m = s(charge) on the whole sector.
 ///          `options.momentum` selects every level or the levels of zero ring momentum; a sector without
 ///          such levels returns none.
-/// \throws std::invalid_argument If the symmetry is not bosonic Abelian; if `blocks` is not 2 or 3,
-///         opposite faces differ, or `options.max_applications` is not positive; with "ring: the charge
-///         belongs to another symmetry" if `charge` is not a charge of the tensor's symmetry; with
+/// \throws std::invalid_argument If `blocks` is not 2 or 3, opposite faces differ, or
+///         `options.max_applications` is not positive; with "ring: the charge belongs to another
+///         symmetry" if `charge` is not a charge of the tensor's symmetry; with
 ///         "block_ring_levels: the sign must multiply as the charges add" if the twist breaks one of the
 ///         three rules; or if zero ring momentum is asked in a sector whose charge the twist flips.
 template <uni20::Real R, class Storage>
@@ -1134,7 +1102,6 @@ template <uni20::Real R, class Storage>
 {
   using uni20::math::abs;
   using uni20::math::sqrt;
-  detail::require_bosonic_abelian(t.symmetry());
   hotrg_profile::scope const timer(hotrg_profile::phase::ring_setup);
   detail::require(blocks == 2 || blocks == 3, "block_ring_levels: rings of two or three tensors only");
   detail::require(t.domain().template space<0>() == t.codomain().template space<1>() &&

@@ -25,9 +25,9 @@ Z(q) vertex. The dense counterpart is [Dense HOTRG](dense_hotrg.md), which
 
 The engine handles the bosonic Abelian symmetries of the library: none
 (`Symmetry::trivial()`), one factor such as U(1), Z(N) or parity, and products of
-factors. A tensor over a non-Abelian or a non-bosonic symmetry is refused: SU(2)
-and fermion parity are out of scope. The models and the programs use one U(1) or
-Z(N) factor with integer labels, described under
+factors. SU(2) and fermion parity are out of scope: the library refuses to build
+the site tensor over a non-Abelian or a non-bosonic symmetry. The models and the
+programs use one U(1) or Z(N) factor with integer labels, described under
 [The charge group](#the-charge-group). Dense arrays appear only in the reference
 header, in the tests, in the checks and in the example's dense engine mode, never
 on the symmetric path.
