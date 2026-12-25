@@ -261,10 +261,11 @@ gives the measured cases.
 ## The charge group
 
 The engine labels a charge by the library's `QNum` and compares charges in the
-library's order (`QNum::operator<=>`). The identity comes first. For one U(1)
-factor the order then runs `+1, -1, +2, -2, ...`, and for Z(N)
-`1, N-1, 2, N-2, ...`, which is `0, 1, 3, 2` for Z(4). Charges add and take
-their duals in the group of the symmetry.
+library's order (`QNum::operator<=>`). The identity comes first. Among the
+integer charges of one U(1) factor the order then runs `+1, -1, +2, -2, ...`,
+and among the integer residues of Z(N) `1, N-1, 2, N-2, ...`, which is
+`0, 1, 3, 2` for Z(4). Charges add and take their duals in the group of the
+symmetry.
 
 Integer labels of one U(1) or Z(N) factor serve the models and the programs.
 They are the business of `charge_group` in `charge_labels.hpp`, which the engine
@@ -364,8 +365,8 @@ difference, so a `Split` cut can differ between machines.
 The pairs rule locks a charge to its dual: a unit is one eigenvalue of a
 self-dual charge (cost 1) or the k-th eigenvalues of a charge and its dual
 together (cost 2), so `D_q` is the same for a charge and its dual. In Z(N) that
-is `D_k = D_{N-k}`, and the self-dual charges are `0` and, for even N, `N / 2`;
-in Z(2) the label 1 is self-dual and counts singly. A charge
+is `D_k = D_{N-k}`, and of the integer residues the self-dual ones are `0` and,
+for even N, `N / 2`; in Z(2) the label 1 is self-dual and counts singly. A charge
 whose dual is absent from the spectrum keeps no states. Units within a relative
 `1e-9` of each other form a cluster that is taken whole or not at all, so the
 bond may hold fewer than `D` states.
@@ -523,7 +524,7 @@ arm64 with the example's default ring reader, with `--temperature` set to the
 | Run | Result |
 | --- | --- |
 | `cytnx_rg`'s `D_q` replayed with `--counts`, labels `k -> k` | 16 cases: the same `D_q` at every move; `ln Z / N` within `8.4e-16` relative; discarded weights within `9.6e-16`; ring levels of one, two and three tensors within `3.3e-14` of the leading level |
-| the same, 2 cases | clock `q = 4` and Potts `q = 5` at `D = 16` agree exactly until a replayed `D_k` cuts an exactly degenerate pair inside one sector; from there `ln Z / N` differs by up to `6.6e-5` relative |
+| the same, 2 cases | clock `q = 4` and Potts `q = 5` at `D = 16` agree exactly until a replayed `D_k` cuts an exactly degenerate pair inside one sector; from there `ln Z / N` differs by up to `6.7e-5` relative |
 | `--rule=global --clusters=split` at the same `D`, which keeps exactly `D` states | 13 cases have the same `D_q` as `cytnx_rg` at every move and agree as the replay does; in 5 the cut first falls inside an exact tie (gap at most `5.1e-15` relative). In 4 of those the two codes keep the tied state in different charges; in the 5-state clock model at `T = 0.90592` and `D = 30`, `cytnx_rg` keeps both tied states, 31 in all |
 | `--rule=global` with the default `--clusters=keep` | 12 cases have the same `D_q` as `cytnx_rg` at every move, the 31-state move among them; in 6 a tied cluster straddles the cut and is kept whole, so the bond exceeds `D`: 17, 17 and 19 states in three clock cases at `D = 16`, 31 and 32 at `D = 30`, and 25 in the 5-state Potts model at `D = 16` |
 
