@@ -489,7 +489,7 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 11 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
-| `test_abelian_hotrg_labels.cpp` | `AbelianHotrgLabels` | 13 | no symmetry, parity and a product of factors; charges of another symmetry and signs that are no symmetry, refused; the three rules of a twist; 8 typed tests, and 5 in fp64 only |
+| `test_abelian_hotrg_labels.cpp` | `AbelianHotrgLabels` | 16 | no symmetry, parity and a product of factors; the order of exactly equal values; conjugate pairs on a product with a U(1) factor and on half-integer charges; charges of another symmetry and signs that are no symmetry, refused; the three rules of a twist; 11 typed tests, and 5 in fp64 only |
 
 ### What the carried magnetization is
 

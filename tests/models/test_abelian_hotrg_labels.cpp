@@ -155,6 +155,40 @@ template <class C> hotrg::scaled_vertex<typename C::real_type> product_vertex(bo
 // A schedule with one rule for every move.
 hotrg::cut_schedule every_move(hotrg::cut_rule const& rule) { return {.rule = rule}; }
 
+// The pairs rule with a largest bond dimension.
+hotrg::cut_rule pairs_rule(idx total) { return {.kind = hotrg::cut_kind::conjugate_pairs, .total = total}; }
+
+// Whether two site tensors have the same boundary, the same stored keys and the same elements.
+template <class R> bool same_tensor(hotrg::site_tensor<R> const& a, hotrg::site_tensor<R> const& b)
+{
+  if (a.codomain() != b.codomain() || a.domain() != b.domain()) return false;
+  if (!std::ranges::equal(a.stored_keys(), b.stored_keys())) return false;
+  for (auto const& key : a.stored_keys())
+  {
+    auto const x = a.block(key), y = b.block(key);
+    for (index_type l = 0; l < x.extent(0); ++l)
+      for (index_type d = 0; d < x.extent(1); ++d)
+        for (index_type u = 0; u < x.extent(2); ++u)
+          for (index_type r = 0; r < x.extent(3); ++r)
+            if (x[l, d, u, r] != y[l, d, u, r]) return false;
+  }
+  return true;
+}
+
+// The message of the std::invalid_argument a call throws; empty if it throws nothing.
+template <class Call> std::string refusal(Call&& call)
+{
+  try
+  {
+    call();
+  }
+  catch (std::invalid_argument const& error)
+  {
+    return error.what();
+  }
+  return {};
+}
+
 // Against the dense engine: a tensor without symmetry is one block of the neutral charge, and every rule
 // cuts it as the dense engine does.
 TYPED_TEST(AbelianHotrgLabels, NoSymmetryMatchesTheDenseEngine)
@@ -176,7 +210,13 @@ TYPED_TEST(AbelianHotrgLabels, NoSymmetryMatchesTheDenseEngine)
       {"pairs", {.kind = hotrg::cut_kind::conjugate_pairs, .total = bond}},
       {"explicit counts", {.sector_counts = whole_bond}}};
   // Without a gap at the cut, rounding decides which states are kept, and the two engines differ by more.
-  // Measured: the smallest gap is 4.2e-6 of the largest value (float32 and float64), the same under every rule.
+  // Measured: the smallest gap is 4.2e-6 of the largest value (float32 and float64), the same under every rule,
+  // at the x cut of the third round.  In float32 that is 35.3 eps, just over the 32 eps of the largest value
+  // within which the library joins neighbouring values into a cluster (spectral_clusters.hpp), and the bound
+  // asserted here is 8.4 eps, under that tolerance.  No tie is possible at that cut all the same: its largest
+  // discarded value is 2.7e-6 of the largest value, 22.5 eps in float32, and the library never ties a boundary
+  // whose smaller value is at most 32 eps of the largest.  The smallest gap at a cut whose discarded value is
+  // above that floor is 53.8 eps, at the x cut of the second round.
   R const no_tie = C::real(1) / 1000000;
   for (auto const& [name, rule] : rules)
   {
@@ -288,6 +328,8 @@ TYPED_TEST(AbelianHotrgLabels, SectorOrderOfASpaceDoesNotMatter)
   using C = TypeParam;
   auto [forward, log_forward] = product_vertex<C>();
   auto [reverse, log_reverse] = product_vertex<C>(true);
+  EXPECT_EQ(forward.codomain(), reverse.codomain());
+  EXPECT_EQ(forward.domain(), reverse.domain());
   auto const keep = every_move({.kind = hotrg::cut_kind::global, .total = 8});
   int const rounds = 3;
   auto const a = hotrg::flow(forward, log_forward, keep, rounds);
@@ -329,19 +371,114 @@ TEST(AbelianHotrgLabels, CutAcceptsAProduct)
   EXPECT_EQ(record.bond(), 3u);
 }
 
+// The order of exactly equal values.  The cut of two states falls between the leading states of two charges,
+// which are one number and so equal to the last bit: the tie rule decides here, not rounding.  Of exactly
+// equal values the one whose charge comes first in the library's order is ranked first, and a Split cut keeps
+// the first two of the ranking.  By hand: the library puts the U(1) charge +1 before -1, so the values rank
+// 1 (charge 0), 9/10 (+1), 9/10 (-1), and the cut keeps a state of 0 and of +1.  It puts the Z(4) charge 3
+// before 2, so the values rank 1 (charge 0), 9/10 (3), 9/10 (2), and the cut keeps a state of 0 and of 3.
+TYPED_TEST(AbelianHotrgLabels, SplitCutOfEqualValuesKeepsTheEarlierCharge)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const one = C::real(1), tied = C::real(9) / 10;
+  hotrg::cut_rule const split{.kind = hotrg::cut_kind::global, .total = 2, .clusters = linalg::ClusterMode::Split};
+
+  Symmetry const u1{"N:U(1)"};
+  auto n = [&](int charge) { return make_qnum(u1, {{"N", charge}}); };
+  // The fact of the library this case stands on: a change of the order shows here, not as a wrong cut.
+  ASSERT_TRUE(n(+1) < n(-1));
+  std::map<QNum, std::vector<R>> const integers{{n(-1), {tied}}, {n(0), {one}}, {n(+1), {tied}}};
+  EXPECT_EQ(hotrg::detail::counts_for(integers, split), (std::map<QNum, idx>{{n(0), 1}, {n(+1), 1}}));
+
+  Symmetry const z4{"Q:Z(4)"};
+  auto k = [&](int residue) { return make_qnum(z4, {{"Q", Z(4)(residue)}}); };
+  ASSERT_TRUE(k(3) < k(2));
+  std::map<QNum, std::vector<R>> const residues{{k(0), {one}}, {k(2), {tied}}, {k(3), {tied}}};
+  EXPECT_EQ(hotrg::detail::counts_for(residues, split), (std::map<QNum, idx>{{k(0), 1}, {k(3), 1}}));
+}
+
+// The pairs rule on a product with a U(1) factor, where a charge differs from its dual and no integer names
+// either.  By hand: (0,0) is its own dual, so its states 1 and 1/2 are units of cost 1.  The dual of (1,1) is
+// (-1,2), so their k-th states together are a unit of cost 2 with the smaller of the two as its value: 7/10,
+// then 1/10.  The dual (-1,0) of (1,0) is absent, so (1,0) gives no unit.  In descending order the units are
+// 1, 7/10 (cost 2), 1/2, 1/10 (cost 2).  A total of 3 takes the first two and a total of 4 the first three;
+// the last unit fits neither.  The one kept pair holds 8/10 against 7/10, a mismatch of 1/10 over 8/10.
+TYPED_TEST(AbelianHotrgLabels, PairsRuleOnAProductWithAU1Factor)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  Symmetry const symmetry{"A:U(1),B:Z(3)"};
+  auto charge = [&](int a, int b) { return make_qnum(symmetry, {{"A", a}, {"B", Z(3)(b)}}); };
+  // The fact of the library this case stands on.
+  ASSERT_EQ(dual(charge(1, 1)), charge(-1, 2));
+  hotrg::cut_record<R> record;
+  record.spectrum = {{charge(0, 0), {C::real(1), C::real(1) / 2}},
+                     {charge(1, 1), {C::real(8) / 10, C::real(1) / 10}},
+                     {charge(-1, 2), {C::real(7) / 10, C::real(1) / 10}},
+                     {charge(1, 0), {C::real(6) / 10}}};
+  std::map<QNum, idx> const three{{charge(0, 0), 1}, {charge(1, 1), 1}, {charge(-1, 2), 1}};
+  std::map<QNum, idx> const four{{charge(0, 0), 2}, {charge(1, 1), 1}, {charge(-1, 2), 1}};
+  EXPECT_EQ(hotrg::detail::counts_for(record.spectrum, pairs_rule(3)), three);
+  EXPECT_EQ(hotrg::detail::counts_for(record.spectrum, pairs_rule(4)), four);
+
+  for (auto const& [q, values] : record.spectrum)
+    for (auto const& value : values)
+      record.trace += value;
+  hotrg::detail::tally(record, pairs_rule(3));
+  EXPECT_EQ(record.kept, three);
+  // Measured: 0 (float32 and float64); the same expression as the engine's.
+  R const mismatch = (C::real(8) / 10 - C::real(7) / 10) / (C::real(8) / 10);
+  expect_error_at_most(record.conjugate_asymmetry, mismatch, 8 * C::epsilon());
+}
+
+// The pairs rule on the half-integer charges of U(1).  By hand: +1/2 and -1/2 are duals, so their leading
+// states together are a unit of cost 2 with the value 8/10, ranked after the unit 1 of the charge 0.  A total
+// of 3 takes both units, a state of each charge; a total of 2 has no room for the pair and keeps the charge 0
+// alone.  The two states of the pair are equal, so the kept pair has no mismatch.
+TYPED_TEST(AbelianHotrgLabels, PairsRuleOnHalfIntegerCharges)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  Symmetry const symmetry{"N:U(1)"};
+  QNum const zero = QNum::identity(symmetry);
+  QNum const plus = make_qnum(symmetry, {{"N", U1{half_int{0.5}}}});
+  QNum const minus = make_qnum(symmetry, {{"N", U1{half_int{-0.5}}}});
+  // The fact of the library this case stands on.
+  ASSERT_EQ(dual(plus), minus);
+  R const paired = C::real(8) / 10;
+  hotrg::cut_record<R> record;
+  record.spectrum = {{zero, {C::real(1)}}, {plus, {paired}}, {minus, {paired}}};
+  std::map<QNum, idx> const all{{zero, 1}, {plus, 1}, {minus, 1}};
+  EXPECT_EQ(hotrg::detail::counts_for(record.spectrum, pairs_rule(3)), all);
+  EXPECT_EQ(hotrg::detail::counts_for(record.spectrum, pairs_rule(2)), (std::map<QNum, idx>{{zero, 1}}));
+
+  record.trace = C::real(1) + paired + paired;
+  hotrg::detail::tally(record, pairs_rule(3));
+  EXPECT_EQ(record.kept, all);
+  expect_equal(record.conjugate_asymmetry, C::real(0));
+}
+
 // A table keyed by a charge of another symmetry, or by no charge, is refused before any key is compared.
 TEST(AbelianHotrgLabels, ChargesOfAnotherSymmetryAreRefused)
 {
   auto [t, log_prefactor] = xy_model::block_vertex(1.1, 1);
   QNum const stranger = QNum::identity(Symmetry{"Q:Z(3)"});
-  EXPECT_THROW((void)hotrg::step_y(t, hotrg::cut_rule{.sector_counts = {{stranger, 1}}}), std::invalid_argument);
-  EXPECT_THROW((void)hotrg::step_y(t, hotrg::cut_rule{.sector_counts = {{QNum{}, 1}}}), std::invalid_argument);
+  char const* const message = "cut: a sector count is keyed by a charge of another symmetry";
+  EXPECT_EQ(refusal([&] { (void)hotrg::step_y(t, hotrg::cut_rule{.sector_counts = {{stranger, 1}}}); }), message);
+  EXPECT_EQ(refusal([&] { (void)hotrg::step_y(t, hotrg::cut_rule{.sector_counts = {{QNum{}, 1}}}); }), message);
 
   // The second move is refused before the first is made: the flow leaves its tensor as it was.
   hotrg::cut_schedule schedule;
   schedule.moves = {{{QNum::identity(t.symmetry()), 1}}, {{stranger, 1}}};
   double const before = hotrg::torus_trace(t);
-  EXPECT_THROW((void)hotrg::flow(t, log_prefactor, schedule, 2), std::invalid_argument);
+  EXPECT_EQ(refusal([&] { (void)hotrg::flow(t, log_prefactor, schedule, 2); }), message);
+  EXPECT_EQ(hotrg::torus_trace(t), before);
+
+  // So is the table of the base rule, and the flow again leaves its tensor as it was.
+  hotrg::cut_schedule by_rule;
+  by_rule.rule.sector_counts = {{stranger, 1}};
+  EXPECT_EQ(refusal([&] { (void)hotrg::flow(t, log_prefactor, by_rule, 1); }), message);
   EXPECT_EQ(hotrg::torus_trace(t), before);
 }
 
@@ -364,20 +501,6 @@ template <class C> typename C::real_type ring_stop()
 template <class C> typename C::real_type ring_tolerance()
 {
   return C::power_of_two(3 + (C::digits() + 2) / 4) * C::epsilon();
-}
-
-// The message of the std::invalid_argument a call throws; empty if it throws nothing.
-template <class Call> std::string refusal(Call&& call)
-{
-  try
-  {
-    call();
-  }
-  catch (std::invalid_argument const& error)
-  {
-    return error.what();
-  }
-  return {};
 }
 
 // A level found by power iteration, and how well the iteration has converged.
@@ -528,15 +651,51 @@ TYPED_TEST(AbelianHotrgLabels, NoSymmetryRingsMatchPlainLoops)
 TYPED_TEST(AbelianHotrgLabels, RingsOnAProduct)
 {
   using C = TypeParam;
-  auto [t, log_prefactor] = product_vertex<C>();
-  (void)hotrg::flow(t, log_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 16}), 2);
-  EXPECT_EQ(hotrg::ring_levels(t).eigenvalues.size(), 4u);
-  EXPECT_TRUE(hotrg::block_ring_levels(t, 2, product_charge(1, 0)).converged);
-
+  using R = typename C::real_type;
   // The sign of the factor A: -1 where a = 1, whatever b is.  It multiplies as the charges add.
   hotrg::charge_sign const a_is_one = [first = product_charge(1, 0), second = product_charge(1, 1)](QNum const& q) {
     return q == first || q == second;
   };
+
+  // Before any round every sector of the product vertex is one state, of the weight half[a] half[b], and the
+  // ring of one tensor in the sector (a, b) is one number, the sum over the charge x of the closing bond of
+  // s(x) T[x,(a,b) ; (a,b),x]:
+  //
+  //   periodic:              half[a] (half[0] + half[1]) half[b] (half[0] + half[1])
+  //   the sign of A on x:    half[a] (half[0] - half[1]) half[b] (half[0] + half[1])
+  //
+  // Each is a ring of the Ising vertex at K / 2 in the sector a, periodic or twisted, times the periodic ring
+  // of that vertex in the sector b.  The two factors are equal, so the numbers tell the sign of A from no sign
+  // and from a sign of both factors, but not from the sign of B.
+  {
+    auto const product = product_vertex<C>().tensor;
+    auto const ising = clock_model::block_vertex<R>(2, product_coupling<C>() / 2).tensor;
+    auto const z2 = charge_labels::charge_group::of(ising.symmetry());
+    auto const periodic = hotrg::ring_levels(ising).eigenvalues;
+    auto const twisted = hotrg::ring_levels(ising, z2.twist_sign()).eigenvalues;
+    for (bool twist : {false, true})
+    {
+      auto const levels = hotrg::ring_levels(product, twist ? a_is_one : hotrg::charge_sign{}).eigenvalues;
+      ASSERT_EQ(levels.size(), 4u);
+      for (int a : {0, 1})
+        for (int b : {0, 1})
+        {
+          SCOPED_TRACE("sector (" + std::to_string(a) + ", " + std::to_string(b) +
+                       (twist ? "), twisted" : "), periodic"));
+          auto const& level = levels.at(product_charge(a, b));
+          ASSERT_EQ(level.size(), 1u);
+          R const factors = (twist ? twisted : periodic).at(z2.qnum(a)).at(0) * periodic.at(z2.qnum(b)).at(0);
+          // Measured over the eight levels: 1.5 eps (float32), 1.7 eps (float64).
+          EXPECT_TRUE(relatively_near(level[0], factors, 64 * C::epsilon()))
+              << format_scalar(level[0]) << " against " << format_scalar(factors);
+        }
+    }
+  }
+
+  auto [t, log_prefactor] = product_vertex<C>();
+  (void)hotrg::flow(t, log_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 16}), 2);
+  EXPECT_EQ(hotrg::ring_levels(t).eigenvalues.size(), 4u);
+  EXPECT_TRUE(hotrg::block_ring_levels(t, 2, product_charge(1, 0)).converged);
   EXPECT_EQ(hotrg::ring_levels(t, a_is_one).eigenvalues.size(), 4u);
   EXPECT_NO_THROW((void)hotrg::twisted(t, a_is_one));
 }
@@ -550,6 +709,8 @@ TYPED_TEST(AbelianHotrgLabels, ASignThatFlipsNothingIsThePeriodicRing)
   auto [t, log_prefactor] = xy_model::block_vertex(C::real(1000) / 893, 2);
   (void)hotrg::flow(t, log_prefactor, every_move({.total = 6}), 1);
   hotrg::charge_sign const nothing = [](QNum const&) { return false; };
+  // The empty sign flips nothing either: `twisted` returns a copy of the tensor.
+  EXPECT_TRUE(same_tensor(hotrg::twisted(t, {}), t));
   // Measured: 0 (float32 and float64), on every level of the one-tensor ring and of the ring of two, with the
   // same number of ring applications.
   R const bound = 8 * C::epsilon();
@@ -637,16 +798,24 @@ TEST(AbelianHotrgLabels, RingChargeOfAnotherSymmetryIsRefused)
 // the sign that is -1 at k = 1.  On this tensor the sign is a symmetry, so one tensor reads it.  The ring of
 // three in the sector of charge 0 holds (0, 0, 0) with the sign +1 and (1, 1, 1) with the sign -1, and is
 // refused; the ring of two in the sector of charge 2 holds (1, 1) only, with the sign +1 of charge 2.
+//
+// The other half of rule 3, with the sign that is -1 at k = 2 only.  No leg of the tensor holds the charge 2,
+// so the sign flips no block and rules 1 and 2 hold.  The ring of two in the sector of charge 2 holds (1, 1)
+// only, with the product of signs +1, and the sign of the charge 2 is -1: one sign, but not the sector's.
 TEST(AbelianHotrgLabels, TwistRulesOnATruncatedSpace)
 {
   Symmetry const z3{"Q:Z(3)"};
   auto k = [&](int n) { return make_qnum(z3, {{"Q", Z(3)(n)}}); };
   auto const t = weights_vertex<double>(z3, {{k(0), 1.0}, {k(1), 0.5}}, native_precision<double>());
+  char const* const not_a_symmetry = "block_ring_levels: the sign must multiply as the charges add";
   hotrg::charge_sign const k_is_one = [one = k(1)](QNum const& q) { return q == one; };
-  EXPECT_EQ(refusal([&] { (void)hotrg::block_ring_levels(t, 3, k(0), k_is_one); }),
-            "block_ring_levels: the sign must multiply as the charges add");
+  EXPECT_EQ(refusal([&] { (void)hotrg::block_ring_levels(t, 3, k(0), k_is_one); }), not_a_symmetry);
   EXPECT_NO_THROW((void)hotrg::ring_levels(t, k_is_one));
   EXPECT_NO_THROW((void)hotrg::block_ring_levels(t, 2, k(2), k_is_one));
+
+  hotrg::charge_sign const k_is_two = [two = k(2)](QNum const& q) { return q == two; };
+  EXPECT_NO_THROW((void)hotrg::twisted(t, k_is_two));
+  EXPECT_EQ(refusal([&] { (void)hotrg::block_ring_levels(t, 2, k(2), k_is_two); }), not_a_symmetry);
 }
 
 } // namespace

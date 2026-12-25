@@ -66,7 +66,7 @@ TEST(HotrgChargeGroup, ZnUsesResidues)
   EXPECT_EQ(group.qnum(2), make_qnum(sym, {{"Q", Z(3)(2)}}));
 }
 
-TEST(HotrgChargeGroup, EvenZnHasASelfDualChargeAndATwist)
+TEST(HotrgChargeGroup, EvenZnHasATwist)
 {
   auto const four = charge_group::of(Symmetry{"Q:Z(4)"});
   EXPECT_EQ(four.distance(2), 2);
@@ -117,7 +117,7 @@ TEST(HotrgChargeGroup, AdaptersSpeakInCharges)
   ASSERT_TRUE(static_cast<bool>(neutral)); // not the empty function, which admits every charge
   EXPECT_TRUE(neutral(n.qnum(0)));
   EXPECT_FALSE(neutral(n.qnum(1)));
-  EXPECT_FALSE(n.within_distance(-1)(n.qnum(0))); // a negative bound admits no charge, as today
+  EXPECT_FALSE(n.within_distance(-1)(n.qnum(0))); // a negative bound admits no charge
 
   auto const sign = n.twist_sign();
   for (int q : {-3, 1})
@@ -913,13 +913,7 @@ TYPED_TEST(ZnHotrg, TwistFollowsTheGroup)
   using R = typename C::real_type;
   auto const odd = coarse_clock<C>(3);
   auto const three = charge_group::of(odd.symmetry());
-  EXPECT_THROW((void)hotrg::ring_levels(odd, three.twist_sign()), std::invalid_argument);
-  EXPECT_THROW((void)hotrg::block_ring_levels(odd, 2, three.qnum(0), three.twist_sign()), std::invalid_argument);
-  EXPECT_THROW((void)hotrg::twisted(odd, three.twist_sign()), std::invalid_argument);
-  auto const vertical = odd.codomain().template space<1>();
-  auto const state = hotrg::detail::make_state<hotrg::ring_state2<R>>(odd, Domain{vertical, vertical}, three.qnum(0));
-  auto translated = hotrg::detail::make_state<hotrg::ring_state2<R>>(odd, Domain{vertical, vertical}, three.qnum(0));
-  EXPECT_THROW(hotrg::ring_translate(translated, state, three.twist_sign()), std::invalid_argument);
+  EXPECT_THROW((void)three.twist_sign(), std::invalid_argument);
   EXPECT_THROW((void)hotrg::reference::twisted_trace_reference(odd), std::invalid_argument);
   EXPECT_THROW((void)hotrg::reference::ring_levels_reference(odd, 2, 0, true), std::invalid_argument);
 
