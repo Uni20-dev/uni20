@@ -37,9 +37,10 @@ template <Real R> struct ClusterPolicy
     std::optional<R> relative_tolerance = {};
     /// \brief Fraction of the requested rank within which to look for a wide gap. Zero looks for none.
     /// \details `Keep` looks at larger ranks and `Drop` at smaller ones. Take the nearest cut whose gap in
-    ///          `sqrt(value)` exceeds every later one, or else the cut with the largest relative gap.
-    ///          If every cut in reach is tied, treat the cluster as without a window. This needs the
-    ///          complete spectrum. Negative values count as zero.
+    ///          `sqrt(value)` is at least as large as every later one, or else the cut with the largest
+    ///          relative gap. Gaps that differ by at most `relative_tolerance` times the larger one count
+    ///          as equal, and then the nearest cut wins. If every cut in reach is tied, treat the cluster
+    ///          as without a window. This needs the complete spectrum. Negative values count as zero.
     double gap_window = 0;
 };
 
@@ -63,38 +64,45 @@ template <Real R> [[nodiscard]] R default_cluster_tolerance(R const& epsilon)
 }
 
 // Best cut with a wide gap in reach of `rank`, or zero if every cut there is tied. `positive` replaces the values
-// that count as zero.
-template <class Positive, class Tied>
+// that count as zero. A symmetric spectrum can have equal gaps, which rounding would put in any order: of gaps equal
+// within `tolerance`, take the one nearest to `rank`.
+template <Real R, class Positive, class Tied>
 [[nodiscard]] std::size_t rank_at_wide_gap(std::size_t size, std::size_t rank, ClusterMode mode, double window,
-                                           Positive positive, Tied tied)
+                                           R const& tolerance, Positive positive, Tied tied)
 {
-  using R = decltype(positive(rank));
   bool const keep = mode == ClusterMode::Keep;
   auto const reach = static_cast<std::size_t>(std::ceil(window * static_cast<double>(rank)));
   auto const first = keep ? rank : std::max<std::size_t>(rank - std::min(rank, reach), 1);
   auto const last = keep ? std::min(size, rank + reach) : rank;
+  auto matches = [&](R const& gap, R const& widest) { return widest - gap <= tolerance * widest; };
+  // Zero for a cut that does not qualify.
+  auto relative_gap = [&](std::size_t cut) -> R {
+    R const left = positive(cut - 1);
+    return left > R{} && !tied(cut - 1, cut) ? (left - positive(cut)) / left : R{};
+  };
   // Nothing is cut at the full rank, so it always qualifies.
-  std::size_t nearest = last == size ? size : 0, widest = 0;
-  R later{}, widest_gap{};
+  std::size_t nearest = last == size ? size : 0;
+  R later{}, widest{};
   R right = positive(size - 1);
   for (std::size_t cut = size - 1; cut >= first; --cut)
   {
     R const left = positive(cut - 1);
     R const gap = math::sqrt(left) - math::sqrt(right);
-    if (cut <= last && left > R{} && !tied(cut - 1, cut))
+    if (R const relative = cut <= last ? relative_gap(cut) : R{}; relative > R{})
     {
-      if (gap > later && (keep || nearest == 0)) nearest = cut;
-      R const relative_gap = (left - right) / left;
-      if (relative_gap > widest_gap)
-      {
-        widest_gap = relative_gap;
-        widest = cut;
-      }
+      if (matches(gap, later) && (keep || nearest == 0)) nearest = cut;
+      if (relative > widest) widest = relative;
     }
     if (gap > later) later = gap;
     right = left;
   }
-  return nearest ? nearest : widest;
+  if (nearest) return nearest;
+  for (std::size_t step = 0; step <= last - first; ++step)
+  {
+    auto const cut = keep ? first + step : last - step;
+    if (R const relative = relative_gap(cut); relative > R{} && matches(relative, widest)) return cut;
+  }
+  return 0;
 }
 
 // The projection supplies signed values for algebraic order and magnitudes for modulus order.
@@ -127,7 +135,8 @@ template <Real R, class ValueAt>
       R const value = value_at(i);
       return value > floor ? value : R{};
     };
-    if (auto const cut = rank_at_wide_gap(size, rank, policy.mode, policy.gap_window, positive, tied)) return cut;
+    if (auto const cut = rank_at_wide_gap(size, rank, policy.mode, policy.gap_window, tolerance, positive, tied))
+      return cut;
   }
   auto cut = rank;
   if (policy.mode == ClusterMode::Keep)

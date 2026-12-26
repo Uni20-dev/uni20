@@ -211,6 +211,33 @@ TEST(TruncatedSvdTest, GapWindowMovesTheCutToAWideGap)
   EXPECT_EQ(kept({4, 1, eps, 0}, 3, 1), 3u);
 }
 
+// Rounding must not choose between equal gaps, so the cut nearest to the requested rank wins.
+TEST(TruncatedSvdTest, GapWindowTakesTheNearestOfEqualGaps)
+{
+  using namespace uni20::linalg;
+  auto kept = []<class R>(std::vector<R> const& values, std::size_t rank, ClusterMode mode) {
+    return select_svd_truncation<R>(values,
+                                    {.maximum_retained_extent = rank, .clusters = {.mode = mode, .gap_window = 1}})
+        .retained_rank;
+  };
+  auto check = [&]<class R>(R eps) {
+    for (R const shift : {-8 * eps, R{0}, 8 * eps})
+    {
+      SCOPED_TRACE(static_cast<double>(shift));
+      // The square roots 5, 4, 3, 2 and 1 have equal gaps.
+      std::vector<R> const even{25, 16 * (1 + shift), 9, 4 * (1 - shift), 1};
+      EXPECT_EQ(kept(even, 2, ClusterMode::Keep), 2u);
+      EXPECT_EQ(kept(even, 3, ClusterMode::Drop), 3u);
+      // Cuts of one and of two values have the relative gap 1/4, and the wider gap after three values is out of reach.
+      std::vector<R> const geometric{16, 12 * (1 + shift), 9, 1};
+      EXPECT_EQ(kept(geometric, 1, ClusterMode::Keep), 1u);
+      EXPECT_EQ(kept(geometric, 2, ClusterMode::Drop), 2u);
+    }
+  };
+  check(uni20::numeric_limits<double>::epsilon());
+  check(uni20::numeric_limits<float>::epsilon());
+}
+
 TEST(TruncatedSvdTest, PositiveCutoffCanReturnZeroRank)
 {
   uni20::DenseMatrix<double> matrix(3, 2);

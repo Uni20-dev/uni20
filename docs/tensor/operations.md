@@ -720,10 +720,15 @@ linalg::SvdTruncationPolicy<double> policy{
 ```
 
 Only cuts whose two neighbours are not in one cluster are considered. Take
-the cut nearest to `r` whose gap in `sqrt(s)` is larger than every later one.
-If there is none in the window, take the cut with the largest relative gap.
-If every cut in the window falls inside a cluster, resolve the cluster as
-without a window, which can move the cut further.
+the cut nearest to `r` whose gap in `sqrt(s)` is at least as large as every
+later one. If there is none in the window, take the cut with the largest
+relative gap. If every cut in the window falls inside a cluster, resolve the
+cluster as without a window, which can move the cut further.
+
+A symmetric spectrum can have equal gaps, and rounding must not choose between
+them. Gaps count as equal if they differ by at most
+`clusters.relative_tolerance` times the larger one, and the cut nearest to `r`
+wins.
 
 The later gaps come from the complete spectrum. A BlockTensor `truncated_svd`
 with a gap window therefore factors every sector completely, and `block_eigh`
