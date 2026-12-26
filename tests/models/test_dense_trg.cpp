@@ -7,7 +7,9 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
+#include <utility>
 #include <vector>
 
 namespace
@@ -49,10 +51,39 @@ void expect_within(std::string const& key, R const& actual, R const& expected, i
   expect_error_at_most(actual, expected, R(allowed * unit));
 }
 
+// `call` must throw std::invalid_argument with `fragment` in its message: the type alone does not say
+// which check refused the input.
+template <class F> void expect_rejected(F&& call, std::string_view fragment)
+{
+  try
+  {
+    std::forward<F>(call)();
+    ADD_FAILURE() << "accepted; expected a rejection with \"" << fragment << '"';
+  }
+  catch (std::invalid_argument const& e)
+  {
+    EXPECT_NE(std::string_view(e.what()).find(fragment), std::string_view::npos)
+        << "expected \"" << fragment << "\" in \"" << e.what() << '"';
+  }
+  catch (...)
+  {
+    ADD_FAILURE() << "another exception type; expected std::invalid_argument with \"" << fragment << '"';
+  }
+}
+
 // A tensor with unequal leg dimensions and no symmetry: what tells the bonds of a plaquette apart.
 template <class C> auto generic_tensor(std::uint64_t seed = 20240917)
 {
   return reference::generic_tensor<typename C::real_type>(2, 3, 3, 2, seed, C::precision());
+}
+
+// Two tensors that fit as the A and B sites of a chessboard, the four bonds of four dimensions:
+// A.r - B.l has 4 states, A.d - B.u has 5, B.d - A.u has 2, B.r - A.l has 3.
+template <class C> auto chessboard_pair()
+{
+  using R = typename C::real_type;
+  return std::pair{reference::generic_tensor<R>(2, 3, 4, 5, 20240917, C::precision()),
+                   reference::generic_tensor<R>(5, 4, 3, 2, 20240918, C::precision())};
 }
 
 char const* name_of(diagonal along) { return along == diagonal::main ? "main" : "anti"; }
@@ -161,6 +192,62 @@ TYPED_TEST(DenseTrg, GlueIsThePlaquetteTermByTerm)
   expect_within("plaquette", worst, C::real(0), 16, R(C::epsilon() * largest));
 }
 
+TYPED_TEST(DenseTrg, GlueJoinsThePiecesOfTwoTensors)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using math::abs;
+  auto const [a, b] = chessboard_pair<C>();
+  auto const main = trg::split(a, diagonal::main, trg::no_truncation);
+  auto const anti = trg::split(b, diagonal::anti, trg::no_truncation);
+  ASSERT_EQ(main.S.size(), 6u); // (2 * 3) x (4 * 5)
+  ASSERT_EQ(anti.S.size(), 8u); // (5 * 3) x (4 * 2)
+
+  auto const coarse = trg::glue(main.upper, main.lower, anti.upper, anti.lower);
+  // u' and d' are the bonds of the anti cut, l' and r' those of the main cut.
+  ASSERT_EQ(coarse.extent(0), 8);
+  ASSERT_EQ(coarse.extent(1), 6);
+  ASSERT_EQ(coarse.extent(2), 6);
+  ASSERT_EQ(coarse.extent(3), 8);
+  EXPECT_EQ(precision_of(coarse), C::precision());
+  R worst = C::real(0), largest = C::real(0);
+  for (idx up = 0; up < 8; ++up)
+    for (idx left = 0; left < 6; ++left)
+      for (idx right = 0; right < 6; ++right)
+        for (idx down = 0; down < 8; ++down)
+        {
+          R const direct =
+              reference::plaquette_entry(main.upper, main.lower, anti.upper, anti.lower, up, left, right, down);
+          worst = std::max(worst, R(abs(R(coarse[up, left, right, down]) - direct)));
+          largest = std::max(largest, R(abs(direct)));
+        }
+  expect_within("plaquette_of_two", worst, C::real(0), 16, R(C::epsilon() * largest));
+}
+
+TYPED_TEST(DenseTrg, GlueRejectsPiecesThatDoNotMeet)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const ones = [](idx e0, idx e1, idx e2) {
+    trg::tensor3<R> t(e0, e1, e2, C::precision());
+    for (auto& value : t.storage())
+      value = C::real(1);
+    return t;
+  };
+  // S1[u, l, m] and S2[m, r, d] of a (2, 3, 4, 5) tensor at rank 6; S3[u, r, m] and S4[m, l, d] of a
+  // (5, 4, 3, 2) one at rank 8.
+  auto const s1 = ones(2, 3, 6), s2 = ones(6, 4, 5), s3 = ones(5, 3, 8), s4 = ones(8, 4, 2);
+  EXPECT_NO_THROW((void)trg::glue(s1, s2, s3, s4));
+  expect_rejected([&] { (void)trg::glue(s1, s2, s3, ones(8, 5, 2)); }, "glue: S2.r and S4.l differ in dimension");
+  expect_rejected([&] { (void)trg::glue(s1, s2, ones(4, 3, 8), s4); }, "glue: S2.d and S3.u differ in dimension");
+  expect_rejected([&] { (void)trg::glue(s1, s2, s3, ones(8, 4, 3)); }, "glue: S4.d and S1.u differ in dimension");
+  expect_rejected([&] { (void)trg::glue(s1, s2, ones(5, 2, 8), s4); }, "glue: S3.r and S1.l differ in dimension");
+  expect_rejected([&] { (void)trg::glue(s1, ones(7, 4, 5), s3, s4); },
+                  "glue: the two pieces of the main cut differ in rank");
+  expect_rejected([&] { (void)trg::glue(s1, s2, s3, ones(7, 4, 2)); },
+                  "glue: the two pieces of the anti cut differ in rank");
+}
+
 TYPED_TEST(DenseTrg, UntruncatedStepKeepsTheTwoByTwoTorus)
 {
   using C = TypeParam;
@@ -168,8 +255,8 @@ TYPED_TEST(DenseTrg, UntruncatedStepKeepsTheTwoByTwoTorus)
   using math::abs;
   auto const t = generic_tensor<C>();
   auto const whole = trg::step(t, trg::no_truncation);
-  EXPECT_EQ(whole.S_main.size(), 6u);
-  EXPECT_EQ(whole.S_anti.size(), 6u);
+  EXPECT_EQ(whole.main.S.size(), 6u);
+  EXPECT_EQ(whole.anti.S.size(), 6u);
   expect_equal(whole.discarded, C::real(0));
   expect_equal(whole.gap, C::real(1));
 
@@ -184,6 +271,162 @@ TYPED_TEST(DenseTrg, UntruncatedStepKeepsTheTwoByTwoTorus)
   EXPECT_TRUE(whole.norm > 0);
   C::expect_precision(whole.norm);
   EXPECT_EQ(precision_of(whole.T), C::precision());
+}
+
+TYPED_TEST(DenseTrg, StepOfTwoTensorsKeepsTheChessboardTorus)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using math::abs;
+  auto const [a, b] = chessboard_pair<C>();
+  auto const whole = trg::step(a, b, trg::no_truncation);
+  EXPECT_EQ(whole.main.S.size(), 6u);
+  EXPECT_EQ(whole.anti.S.size(), 8u);
+  ASSERT_EQ(whole.T.extent(0), 8);
+  ASSERT_EQ(whole.T.extent(1), 6);
+  ASSERT_EQ(whole.T.extent(2), 6);
+  ASSERT_EQ(whole.T.extent(3), 8);
+  expect_equal(whole.discarded, C::real(0));
+  expect_equal(whole.gap, C::real(1));
+  EXPECT_EQ(precision_of(whole.T), C::precision());
+
+  R const before = reference::torus_2x2(a, b);
+  R const after = reference::torus_of_two(whole.T) * whole.norm * whole.norm;
+  expect_within("chessboard_torus", after, before, 512, R(C::epsilon() * abs(before)));
+
+  // The cuts are those of the two tensors.
+  auto const main_error = reference::cut_against_the_tensor(a, whole.main.upper, whole.main.lower, diagonal::main);
+  auto const anti_error = reference::cut_against_the_tensor(b, whole.anti.upper, whole.anti.lower, diagonal::anti);
+  expect_within("multiplied_back_main", main_error.largest, C::real(0), 128, C::epsilon());
+  expect_within("multiplied_back_anti", anti_error.largest, C::real(0), 128, C::epsilon());
+
+  // The coarse tensor is the plaquette of the pieces the step returns, over `norm`.
+  auto const coarse = trg::glue(whole.main.upper, whole.main.lower, whole.anti.upper, whole.anti.lower);
+  R worst = C::real(0);
+  for (idx up = 0; up < 8; ++up)
+    for (idx left = 0; left < 6; ++left)
+      for (idx right = 0; right < 6; ++right)
+        for (idx down = 0; down < 8; ++down)
+          worst = std::max(worst,
+                           R(abs(R(whole.T[up, left, right, down]) * whole.norm - R(coarse[up, left, right, down]))));
+  expect_within("plaquette_over_norm", worst, C::real(0), 2, R(C::epsilon() * whole.norm));
+  // The coarse tensor is divided by its largest modulus, which `norm` keeps.
+  expect_within("largest_modulus_of_two", trg::largest_modulus(whole.T), C::real(1), 4, C::epsilon());
+
+  // The same lattice read from the other sublattice.
+  auto const swapped = trg::step(b, a, trg::no_truncation);
+  EXPECT_EQ(swapped.main.S.size(), 6u); // (5 * 4) x (3 * 2)
+  EXPECT_EQ(swapped.anti.S.size(), 8u); // (2 * 4) x (3 * 5)
+  expect_within("chessboard_torus_swapped", R(reference::torus_of_two(swapped.T) * swapped.norm * swapped.norm),
+                reference::torus_2x2(b, a), 512, R(C::epsilon() * abs(before)));
+}
+
+TYPED_TEST(DenseTrg, StepOfOneTensorIsTheStepOfTwoCopies)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const t = generic_tensor<C>();
+  auto const one = trg::step(t, 4), two = trg::step(t, t, 4);
+  expect_equal(one.norm, two.norm);
+  expect_equal(one.discarded, two.discarded);
+  expect_equal(one.gap, two.gap);
+  ASSERT_EQ(one.main.S.size(), two.main.S.size());
+  for (std::size_t i = 0; i < one.main.S.size(); ++i)
+    expect_equal(one.main.S[i], two.main.S[i]);
+  ASSERT_EQ(one.anti.S.size(), two.anti.S.size());
+  for (std::size_t i = 0; i < one.anti.S.size(); ++i)
+    expect_equal(one.anti.S[i], two.anti.S[i]);
+  for (std::size_t axis = 0; axis < 4; ++axis)
+    ASSERT_EQ(one.T.extent(axis), two.T.extent(axis));
+  for (idx up = 0; up < one.T.extent(0); ++up)
+    for (idx left = 0; left < one.T.extent(1); ++left)
+      for (idx right = 0; right < one.T.extent(2); ++right)
+        for (idx down = 0; down < one.T.extent(3); ++down)
+          expect_equal(R(one.T[up, left, right, down]), R(two.T[up, left, right, down]));
+}
+
+TYPED_TEST(DenseTrg, TruncatedStepOfTwoTensorsReportsItsCuts)
+{
+  using C = TypeParam;
+  auto const [a, b] = chessboard_pair<C>();
+  auto const cut = trg::step(a, b, 3);
+  auto const main = trg::split(a, diagonal::main, 3), anti = trg::split(b, diagonal::anti, 3);
+  EXPECT_EQ(cut.main.S.size(), 3u);
+  EXPECT_EQ(cut.anti.S.size(), 3u);
+  auto const extents = [](auto const& t, std::vector<idx> const& expected) {
+    ASSERT_EQ(t.rank(), expected.size());
+    for (std::size_t axis = 0; axis < expected.size(); ++axis)
+      EXPECT_EQ(t.extent(axis), expected[axis]) << "axis " << axis;
+  };
+  extents(cut.T, {3, 3, 3, 3});
+  extents(cut.main.upper, {2, 3, 3});
+  extents(cut.main.lower, {3, 4, 5});
+  extents(cut.anti.upper, {5, 3, 3});
+  extents(cut.anti.lower, {3, 4, 2});
+  expect_equal(cut.main.discarded, main.discarded);
+  expect_equal(cut.anti.discarded, anti.discarded);
+  expect_equal(cut.discarded, std::max(main.discarded, anti.discarded));
+  expect_equal(cut.gap, std::min(main.gap, anti.gap));
+  EXPECT_TRUE(cut.main.discarded != cut.anti.discarded); // two tensors, two cuts
+
+  // Ranks 6 and 7: a coarse tensor with unequal faces, which the next step takes.
+  auto const uneven = trg::step(a, b, 7);
+  extents(uneven.T, {7, 6, 6, 7});
+  extents(trg::rotate_back(uneven.T), {6, 7, 7, 6});
+  EXPECT_NO_THROW((void)trg::step(uneven.T, 4));
+}
+
+TYPED_TEST(DenseTrg, RotateBackRelabelsTheLegs)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const t = reference::generic_tensor<R>(2, 3, 4, 5, 20240917, C::precision());
+  auto const upright = trg::rotate_back(t);
+  ASSERT_EQ(upright.extent(0), 3);
+  ASSERT_EQ(upright.extent(1), 5);
+  ASSERT_EQ(upright.extent(2), 2);
+  ASSERT_EQ(upright.extent(3), 4);
+  EXPECT_EQ(precision_of(upright), C::precision());
+  for (idx u = 0; u < 3; ++u)
+    for (idx l = 0; l < 5; ++l)
+      for (idx r = 0; r < 2; ++r)
+        for (idx d = 0; d < 4; ++d)
+          expect_equal(R(upright[u, l, r, d]), R(t[r, u, d, l]));
+}
+
+TYPED_TEST(DenseTrg, ReferenceToriAgree)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using math::abs;
+  auto const t = generic_tensor<C>();
+  expect_within("torus_2x2", reference::torus(t, 2, 2), reference::torus_2x2(t), 128,
+                R(C::epsilon() * abs(reference::torus_2x2(t))));
+  // A torus of one site is the trace over both pairs of legs.
+  expect_within("torus_1x1", reference::torus(t, 1, 1), trg::torus_trace(t), 4,
+                R(C::epsilon() * abs(trg::torus_trace(t))));
+}
+
+TYPED_TEST(DenseTrg, ARoundRotatedBackIsUpright)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using math::abs;
+  auto const t = reference::generic_tensor<R>(2, 2, 2, 2, 20240917, C::precision());
+  auto const first = trg::step(t, trg::no_truncation);
+  auto const second = trg::step(first.T, trg::no_truncation);
+  ASSERT_EQ(second.main.S.size(), 16u);
+  ASSERT_EQ(second.anti.S.size(), 16u);
+  auto const upright = trg::rotate_back(second.T);
+  // One upright tensor stands for 2 x 2 sites. Each step halves the number of tensors, so one tensor
+  // carries first.norm^2 * second.norm, and a torus of two of them that factor squared.
+  R const pair = first.norm * first.norm * second.norm;
+  R const scale = pair * pair;
+  R const tall = reference::torus(t, 2, 4), wide = reference::torus(t, 4, 2);
+  // The two tori differ by half their size for this tensor, so a missing rotation fails both lines below.
+  EXPECT_TRUE(abs(R(tall - wide)) > abs(wide) / 10);
+  expect_within("stacked", R(reference::torus(upright, 1, 2) * scale), tall, 256, R(C::epsilon() * abs(tall)));
+  expect_within("beside", R(reference::torus(upright, 2, 1) * scale), wide, 256, R(C::epsilon() * abs(wide)));
 }
 
 TYPED_TEST(DenseTrg, UntruncatedFlowMatchesEnumeratedTori)
@@ -412,7 +655,25 @@ TYPED_TEST(DenseTrg, InvalidInputIsRejected)
   trg::tensor4<R> uneven(2, 3, 3, 3, p);
   for (auto& value : uneven.storage())
     value = C::real(1);
-  EXPECT_THROW((void)trg::step(uneven, 4), std::invalid_argument);
+  expect_rejected([&] { (void)trg::step(uneven, 4); }, "step: opposite faces differ in dimension");
+
+  // Two tensors: a misfit on any of the four bonds is found before any cut, and the message names the legs.
+  auto const ones4 = [&](idx e0, idx e1, idx e2, idx e3) {
+    trg::tensor4<R> ones(e0, e1, e2, e3, p);
+    for (auto& value : ones.storage())
+      value = C::real(1);
+    return ones;
+  };
+  auto const a1 = ones4(2, 3, 4, 5);
+  expect_rejected([&] { (void)trg::step(a1, ones4(5, 5, 3, 2), 4); }, "step: A.r and B.l differ in dimension");
+  expect_rejected([&] { (void)trg::step(a1, ones4(4, 4, 3, 2), 4); }, "step: A.d and B.u differ in dimension");
+  expect_rejected([&] { (void)trg::step(a1, ones4(5, 4, 3, 3), 4); }, "step: B.d and A.u differ in dimension");
+  expect_rejected([&] { (void)trg::step(a1, ones4(5, 4, 2, 2), 4); }, "step: B.r and A.l differ in dimension");
+  // A pair that fits, with no bond dimension and with a zero tensor.
+  auto const [fits_a, fits_b] = chessboard_pair<C>();
+  EXPECT_THROW((void)trg::step(fits_a, fits_b, 0), std::invalid_argument);
+  trg::tensor4<R> const no_b(5, 4, 3, 2, p);
+  EXPECT_THROW((void)trg::step(fits_a, no_b, 4), std::invalid_argument);
 
   // A tensor with an entry that is not finite, and a tensor of zeros.
   auto infinite = ising();
@@ -428,6 +689,17 @@ TYPED_TEST(DenseTrg, InvalidInputIsRejected)
   expect_within("one_site", none.unit_lnz, reference::enumerated_lnz_per_site(trg::model::clock, 2, K, 1), 16,
                 C::epsilon());
 }
+
+#if UNI20_HAS_MPLAPACK_MPREAL
+TEST(DenseTrgPrecision, StepRejectsTensorsOfTwoPrecisions)
+{
+  using Low = PrecisionCase<PrecisionKind::mp128, false>;
+  using High = PrecisionCase<PrecisionKind::mp256, false>;
+  auto const a = reference::generic_tensor<Low::real_type>(2, 3, 4, 5, 20240917, Low::precision());
+  auto const b = reference::generic_tensor<High::real_type>(5, 4, 3, 2, 20240918, High::precision());
+  expect_rejected([&] { (void)trg::step(a, b, 4); }, "step: the two tensors differ in precision");
+}
+#endif
 
 TEST(DenseTrgCoverage, ConfiguredScalars)
 {

@@ -302,6 +302,9 @@ template <class Tensor4>
 //
 //   T'[u', l', r', d'] = sum_{a, b, c, e} S2[l', a, b] S4[u', a, c] S1[c, e, r'] S3[b, e, d']
 //
+// S1, S2 are the pieces of one main cut and S3, S4 of one anti cut.  The two cuts may be those of
+// different tensors, an A site and a B site, and then a, b, c, e may all differ in dimension.
+//
 // Every summed index joins a right leg to a left leg or a down leg to an up leg, as the bonds of
 // a square lattice do.  The four open legs are the SVD bonds, and each piece keeps the one
 // neighbour it had: r' and l' belong to the two pieces of one A site, d' and u' to the two pieces
@@ -309,18 +312,23 @@ template <class Tensor4>
 //
 // The order is (S2 S4) (S3 S1): two chi^5 products and one chi^6 product in time, chi^4 in memory.
 /// \brief Contract the four pieces around a plaquette into the coarse site tensor T'[u', l', r', d'].
+/// \details `u'` and `d'` have the rank of the anti cut, `l'` and `r'` that of the main cut.
+/// \throws std::invalid_argument if the two pieces of a cut differ in rank or two legs of a bond
+///         differ in dimension.
 template <class Tensor3>
 [[nodiscard]] inline auto glue(Tensor3 const& s1, Tensor3 const& s2, Tensor3 const& s3, Tensor3 const& s4)
 {
   using R = typename Tensor3::value_type;
   auto const p = uni20::precision_of(s1);
   auto const place = place_of(s1);
-  idx const m = s1.extent(0), n = s1.extent(1), ka = s1.extent(2), kb = s3.extent(2);
-  detail::require(s2.extent(0) == ka && s2.extent(1) == n && s2.extent(2) == m,
-                  "glue: the two pieces of the main cut do not belong to one tensor");
-  detail::require(s3.extent(0) == m && s3.extent(1) == n && s4.extent(0) == kb && s4.extent(1) == n &&
-                      s4.extent(2) == m,
-                  "glue: the two pieces of the anti cut do not belong to the same tensor");
+  idx const a = s2.extent(1), b = s2.extent(2), c = s1.extent(0), e = s1.extent(1);
+  idx const ka = s1.extent(2), kb = s3.extent(2);
+  detail::require(s2.extent(0) == ka, "glue: the two pieces of the main cut differ in rank");
+  detail::require(s4.extent(0) == kb, "glue: the two pieces of the anti cut differ in rank");
+  detail::require(s4.extent(1) == a, "glue: S2.r and S4.l differ in dimension");
+  detail::require(s3.extent(0) == b, "glue: S2.d and S3.u differ in dimension");
+  detail::require(s4.extent(2) == c, "glue: S4.d and S1.u differ in dimension");
+  detail::require(s3.extent(1) == e, "glue: S3.r and S1.l differ in dimension");
   using std::array;
 
   // Each contraction output is written by a beta = 0 contraction before it is read.
@@ -328,7 +336,7 @@ template <class Tensor3>
   auto const top = [&] {
     auto const s2_dr = hotrg::detail::permuted<0, 2, 1>(s2, p); // [l', b, a]
     auto const s4_lm = hotrg::detail::permuted<1, 0, 2>(s4, p); // [a, u', c]
-    auto joined = place.template make<R>(p, ka, m, kb, m);
+    auto joined = place.template make<R>(p, ka, b, kb, c);
     {
       hotrg::detail::lap const timer(spent().contract);
       uni20::linalg::contract(joined, uni20::scalar_at_precision<R>(1, p), s2_dr, s4_lm, array<axis_pair, 1>{{{2, 0}}},
@@ -341,7 +349,7 @@ template <class Tensor3>
   auto const bottom = [&] {
     auto const s3_mr = hotrg::detail::permuted<0, 2, 1>(s3, p); // [b, d', e]
     auto const s1_lu = hotrg::detail::permuted<1, 0, 2>(s1, p); // [e, c, r']
-    auto joined = place.template make<R>(p, m, kb, m, ka);
+    auto joined = place.template make<R>(p, b, kb, c, ka);
     {
       hotrg::detail::lap const timer(spent().contract);
       uni20::linalg::contract(joined, uni20::scalar_at_precision<R>(1, p), s3_mr, s1_lu, array<axis_pair, 1>{{{2, 0}}},
@@ -366,15 +374,15 @@ template <class Tensor3>
 // the step
 // ---------------------------------------------------------------------------------------------
 
-/// \brief One coarse tensor and what its two cuts kept.
+/// \brief One coarse tensor and the two cuts it was made of.
 template <uni20::Real R, class Place = host_place> struct step_result
 {
     typename Place::template tensor<R, 4> T; ///< [ym, xm, xp, yp] on the turned lattice, divided by `norm`.
-    std::vector<R> S_main = {};              ///< The kept singular values of the main cut, descending.
-    std::vector<R> S_anti = {};              ///< Those of the anti cut.
-    R norm = R{0};                           ///< The largest modulus the coarse tensor was divided by.
-    R discarded = R{0};                      ///< The larger of the two cuts' discarded fractions.
-    R gap = R{0};                            ///< The smaller of the two cuts' gaps.
+    split_result<R, Place> main; ///< The cut of the A tensor: S1[u, l, m], S2[m, r, d], its singular values.
+    split_result<R, Place> anti; ///< The cut of the B tensor: S3[u, r, m], S4[m, l, d], its singular values.
+    R norm = R{0};               ///< The largest modulus the coarse tensor was divided by.
+    R discarded = R{0};          ///< The larger of the two cuts' discarded fractions.
+    R gap = R{0};                ///< The smaller of the two cuts' gaps.
 };
 
 /// \brief The largest modulus of an entry.
@@ -400,28 +408,55 @@ template <uni20::Real R> [[nodiscard]] inline R largest_modulus(uni20::CudaTenso
 }
 #endif
 
-/// \brief One TRG step of a uniform lattice with a global rank target D.
-/// \details Both cuts of the site tensor, the plaquette, and a division by the largest modulus.
-///          The result lives on the lattice turned by 45 degrees, its legs read clockwise from
-///          the north-west.  The tensor may be on the host or, in a CUDA build, on a device; the
+/// \brief One TRG step of a chessboard of two site tensors with a global rank target D.
+/// \details The A sites carry `a`, cut along the main diagonal; the B sites carry `b`, cut along
+///          the anti diagonal.  Then the plaquette and a division by the largest modulus.  The
+///          result lives on the lattice turned by 45 degrees, its legs read clockwise from the
+///          north-west.  Both tensors may be on the host or, in a CUDA build, on a device; the
 ///          result is in the same place.
+/// \throws std::invalid_argument if two legs of one of the four bonds A.r - B.l, A.d - B.u,
+///         B.d - A.u, B.r - A.l differ in dimension, if the two tensors differ in precision, if
+///         the coarse tensor is zero, and for whatever `split` refuses.
 template <class Tensor4>
-[[nodiscard]] inline auto step(Tensor4 const& t, std::size_t D, split_method method = split_method::svd,
-                               double relative_cutoff = 0.0)
+[[nodiscard]] inline auto step(Tensor4 const& a, Tensor4 const& b, std::size_t D,
+                               split_method method = split_method::svd, double relative_cutoff = 0.0)
+    -> step_result<typename Tensor4::value_type, place_type<Tensor4>>
 {
   using R = typename Tensor4::value_type;
-  detail::require(t.extent(0) == t.extent(3) && t.extent(1) == t.extent(2), "step: opposite faces differ in dimension");
-  auto main = split(t, diagonal::main, D, method, relative_cutoff);
-  auto anti = split(t, diagonal::anti, D, method, relative_cutoff);
-  step_result<R, place_type<Tensor4>> result{.T = glue(main.upper, main.lower, anti.upper, anti.lower),
-                                             .S_main = std::move(main.S),
-                                             .S_anti = std::move(anti.S),
-                                             .discarded = std::max(main.discarded, anti.discarded),
-                                             .gap = std::min(main.gap, anti.gap)};
+  detail::require(a.extent(2) == b.extent(1), "step: A.r and B.l differ in dimension");
+  detail::require(a.extent(3) == b.extent(0), "step: A.d and B.u differ in dimension");
+  detail::require(b.extent(3) == a.extent(0), "step: B.d and A.u differ in dimension");
+  detail::require(b.extent(2) == a.extent(1), "step: B.r and A.l differ in dimension");
+  detail::require(uni20::precision_of(a) == uni20::precision_of(b), "step: the two tensors differ in precision");
+  auto main = split(a, diagonal::main, D, method, relative_cutoff);
+  auto anti = split(b, diagonal::anti, D, method, relative_cutoff);
+  auto coarse = glue(main.upper, main.lower, anti.upper, anti.lower);
+  R const discarded = std::max(main.discarded, anti.discarded), gap = std::min(main.gap, anti.gap);
+  step_result<R, place_type<Tensor4>> result{
+      .T = std::move(coarse), .main = std::move(main), .anti = std::move(anti), .discarded = discarded, .gap = gap};
   result.norm = largest_modulus(result.T);
   detail::require(result.norm > 0, "step: the coarse tensor is zero");
   hotrg::scale(result.T, R(1 / result.norm));
   return result;
+}
+
+/// \brief One TRG step of a uniform lattice: `step(t, t, D, method, relative_cutoff)`.
+/// \throws std::invalid_argument if the opposite faces of `t` differ in dimension (`t` needs equal
+///         opposite faces), and as the step of two tensors does.
+template <class Tensor4>
+[[nodiscard]] inline auto step(Tensor4 const& t, std::size_t D, split_method method = split_method::svd,
+                               double relative_cutoff = 0.0)
+{
+  detail::require(t.extent(0) == t.extent(3) && t.extent(1) == t.extent(2), "step: opposite faces differ in dimension");
+  return step(t, t, D, method, relative_cutoff);
+}
+
+/// \brief The tensor after two steps with its legs relabelled so that it is upright: T[u, l, r, d] = t[r, u, d, l].
+/// \details Two steps turn the frame by a quarter turn. New u is old l, new l is old d, new r is old u,
+///          new d is old r. A copy in the same place; no number changes.
+template <class Tensor4> [[nodiscard]] inline auto rotate_back(Tensor4 const& t)
+{
+  return hotrg::detail::permuted<1, 3, 0, 2>(t, uni20::precision_of(t));
 }
 
 // ---------------------------------------------------------------------------------------------

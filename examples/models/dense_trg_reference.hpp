@@ -2,11 +2,12 @@
 //
 // Everything here is the DEFINITION of something dense_trg.hpp computes with matrix products,
 // written as a sum over tensor entries or over spin configurations: the two pieces of a cut
-// multiplied back, the plaquette of four pieces term by term, the partition function of four
-// site tensors on a 2 x 2 torus and of the two coarse tensors that replace them, and ln Z of a
-// small torus summed over every spin configuration.  `ising_trg_example --check` and
-// tests/models/test_dense_trg.cpp compare the engine against them.  For small tensors only:
-// nothing here is a matrix product, and nothing computed here is put back into the flow.
+// multiplied back, the plaquette of four pieces term by term, the partition function of four site
+// tensors on a 2 x 2 torus and of the two coarse tensors that replace them, that of one site tensor
+// on a small torus of any width and height, and ln Z of a small torus summed over every spin
+// configuration.  `ising_trg_example --check` and tests/models/test_dense_trg.cpp compare the
+// engine against them.  For small tensors only: nothing here is a matrix product, and nothing
+// computed here is put back into the flow.
 #pragma once
 
 #include "dense_trg.hpp"
@@ -51,11 +52,12 @@ template <uni20::Real R>
   auto const p = uni20::precision_of(t);
   R const zero = uni20::scalar_at_precision<R>(0, p);
   cut_error<R> error{zero, zero, zero};
-  idx const m = t.extent(0), n = t.extent(1), k = upper.extent(2);
-  for (idx up = 0; up < m; ++up)
-    for (idx left = 0; left < n; ++left)
-      for (idx right = 0; right < n; ++right)
-        for (idx down = 0; down < m; ++down)
+  // All four extents: the opposite faces of a site of a chessboard need not be equal.
+  idx const k = upper.extent(2);
+  for (idx up = 0; up < t.extent(0); ++up)
+    for (idx left = 0; left < t.extent(1); ++left)
+      for (idx right = 0; right < t.extent(2); ++right)
+        for (idx down = 0; down < t.extent(3); ++down)
         {
           R sum = zero;
           for (idx bond = 0; bond < k; ++bond)
@@ -76,43 +78,47 @@ template <uni20::Real R>
 [[nodiscard]] R plaquette_entry(tensor3<R> const& s1, tensor3<R> const& s2, tensor3<R> const& s3, tensor3<R> const& s4,
                                 idx up, idx left, idx right, idx down)
 {
-  idx const m = s1.extent(0), n = s1.extent(1);
   R sum = uni20::scalar_at_precision<R>(0, uni20::precision_of(s1));
-  for (idx a = 0; a < n; ++a)
-    for (idx b = 0; b < m; ++b)
-      for (idx c = 0; c < m; ++c)
-        for (idx e = 0; e < n; ++e)
+  for (idx a = 0; a < s2.extent(1); ++a)
+    for (idx b = 0; b < s2.extent(2); ++b)
+      for (idx c = 0; c < s1.extent(0); ++c)
+        for (idx e = 0; e < s1.extent(1); ++e)
           sum += R(s2[left, a, b]) * R(s4[up, a, c]) * R(s1[c, e, right]) * R(s3[b, e, down]);
   return sum;
 }
 
-// Four copies of a site tensor on the 2 x 2 torus, every bond summed:
+// The chessboard A B / B A of two site tensors on the 2 x 2 torus, every bond summed:
 //
 //        u       w                 horizontal bonds   p, q in the upper row, r, s in the lower one
 //        │       │                 vertical bonds     t, u in the left column, v, w in the right one
-//    q ──T── p ──T── q
+//    q ──A── p ──B── q
 //        │       │
 //        t       v
 //        │       │
-//    s ──T── r ──T── s
+//    s ──B── r ──A── s
 //        │       │
 //        u       w
-/// \brief The partition function of four site tensors on the 2 x 2 torus, summed over its eight bonds.
-template <uni20::Real R> [[nodiscard]] R torus_2x2(tensor4<R> const& site)
+/// \brief The partition function of the chessboard of `a` and `b` on the 2 x 2 torus, summed over
+///        its eight bonds.
+/// \pre `a.extent(2) == b.extent(1)`, `a.extent(3) == b.extent(0)`, `b.extent(3) == a.extent(0)`,
+///      `b.extent(2) == a.extent(1)`.
+template <uni20::Real R> [[nodiscard]] R torus_2x2(tensor4<R> const& a, tensor4<R> const& b)
 {
-  idx const m = site.extent(0), n = site.extent(1);
-  R sum = uni20::scalar_at_precision<R>(0, uni20::precision_of(site));
-  for (idx p = 0; p < n; ++p)
-    for (idx q = 0; q < n; ++q)
-      for (idx r = 0; r < n; ++r)
-        for (idx s = 0; s < n; ++s)
-          for (idx t = 0; t < m; ++t)
-            for (idx u = 0; u < m; ++u)
-              for (idx v = 0; v < m; ++v)
-                for (idx w = 0; w < m; ++w)
-                  sum += R(site[u, q, p, t]) * R(site[w, p, q, v]) * R(site[t, s, r, u]) * R(site[v, r, s, w]);
+  R sum = uni20::scalar_at_precision<R>(0, uni20::precision_of(a));
+  for (idx p = 0; p < a.extent(2); ++p)
+    for (idx q = 0; q < a.extent(1); ++q)
+      for (idx r = 0; r < a.extent(1); ++r)
+        for (idx s = 0; s < a.extent(2); ++s)
+          for (idx t = 0; t < a.extent(3); ++t)
+            for (idx u = 0; u < a.extent(0); ++u)
+              for (idx v = 0; v < a.extent(0); ++v)
+                for (idx w = 0; w < a.extent(3); ++w)
+                  sum += R(a[u, q, p, t]) * R(b[w, p, q, v]) * R(b[t, s, r, u]) * R(a[v, r, s, w]);
   return sum;
 }
+
+/// \brief The partition function of four copies of a site tensor on the 2 x 2 torus.
+template <uni20::Real R> [[nodiscard]] R torus_2x2(tensor4<R> const& site) { return torus_2x2(site, site); }
 
 /// \brief The same four sites after one step: two coarse tensors on the turned torus, each the
 ///        only neighbour of the other in all four directions.
@@ -126,6 +132,39 @@ template <uni20::Real R> [[nodiscard]] R torus_of_two(tensor4<R> const& coarse)
         for (idx down = 0; down < m; ++down)
           sum += R(coarse[up, left, right, down]) * R(coarse[down, right, left, up]);
   return sum;
+}
+
+/// \brief The partition function of one site tensor on the torus `width` sites wide and `height` sites tall.
+/// \details Site (x, y) is site[v(x, y), h(x, y), h((x + 1) mod width, y), v(x, (y + 1) mod height)], summed
+///          over the 2 * width * height bond indices, with the compensated (Neumaier) sum of
+///          enumerated_lnz_per_site because the terms have both signs.
+/// \pre `width` and `height` are positive.
+/// \pre Opposite legs of `site` are equal in dimension.
+template <uni20::Real R> [[nodiscard]] R torus(tensor4<R> const& site, int width, int height)
+{
+  auto const p = uni20::precision_of(site);
+  int const sites = width * height;
+  // The vertical bonds v(x, y) come first, then the horizontal bonds h(x, y).
+  std::vector<idx> bond(static_cast<std::size_t>(2 * sites), 0);
+  auto const at = [&](int x, int y) { return static_cast<std::size_t>(y * width + x); };
+  auto const extent = [&](int b) { return site.extent(b < sites ? 0 : 1); };
+  R sum = uni20::scalar_at_precision<R>(0, p), carry = sum;
+  for (;;)
+  {
+    R term = uni20::scalar_at_precision<R>(1, p);
+    for (int y = 0; y < height; ++y)
+      for (int x = 0; x < width; ++x)
+        term *= R(site[bond[at(x, y)], bond[sites + at(x, y)], bond[sites + at((x + 1) % width, y)],
+                       bond[at(x, (y + 1) % height)]]);
+    R const next = sum + term;
+    carry += uni20::math::abs(sum) >= uni20::math::abs(term) ? (sum - next) + term : (term - next) + sum;
+    sum = next;
+    int b = 0;
+    while (b < 2 * sites && ++bond[static_cast<std::size_t>(b)] == extent(b))
+      bond[static_cast<std::size_t>(b++)] = 0;
+    if (b == 2 * sites) break;
+  }
+  return sum + carry;
 }
 
 /// \brief The weight of one bond between spins that differ by `delta`, divided by its largest value.

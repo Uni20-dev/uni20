@@ -3,7 +3,9 @@
 //   A  the step against its DEFINITION, on a small tensor with unequal leg dimensions and no
 //      symmetry: both cuts, the truncation, the plaquette term by term, and the 2 x 2 torus
 //      before and after an untruncated step -- the test that tells the bonds of the plaquette
-//      apart, which a reflection-symmetric tensor such as the Ising vertex cannot
+//      apart, which a reflection-symmetric tensor such as the Ising vertex cannot; and the same
+//      torus for one step of two different tensors, the A and B sites of a chessboard; and two
+//      steps rotated back against the upright tori they stand for
 //   B  untruncated flows against partition functions summed over spin configurations
 //   C  Onsager's free energy
 //   D  every contraction of a step reaches GEMM (in a build with dispatch diagnostics)
@@ -11,9 +13,10 @@
 //   F  the same reading along a truncated flow, at every even step
 //   G  inputs at the edge
 //   H  with --execution=cuda: the step on CUDA tensors against the host, both cuts, the
-//      plaquette entry by entry, one step, and flows.  Coarse tensors are not compared entry by
-//      entry after a decomposition: two SVD codes may return a singular vector with either
-//      sign, which changes the tensor but nothing read from it.
+//      plaquette entry by entry, one step, one step of two different tensors on the chessboard
+//      2 x 2 torus, rotate_back, and flows.  Coarse tensors are not compared entry by entry after
+//      a decomposition: two SVD codes may return a singular vector with either sign, which
+//      changes the tensor but nothing read from it.
 //
 // The definitions are dense_trg_reference.hpp.  tests/models/test_dense_trg.cpp runs A, B, E
 // and G, and the dispatch of the plaquette's contractions, at every configured precision.
@@ -25,6 +28,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace uni20::examples::ising_trg
 {
@@ -49,6 +53,13 @@ double null_space() { return trg::null_space_cutoff<double>(native_precision<dou
 tensor4 generic(std::uint64_t seed)
 {
   return reference::generic_tensor<double>(2, 3, 3, 2, seed, native_precision<double>());
+}
+
+// Two tensors that fit as the A and B sites of a chessboard, the four bonds of four dimensions.
+std::pair<tensor4, tensor4> chessboard_pair()
+{
+  return {reference::generic_tensor<double>(2, 3, 4, 5, 20240917, native_precision<double>()),
+          reference::generic_tensor<double>(5, 4, 3, 2, 20240918, native_precision<double>())};
 }
 
 strips::strip const* exact_strip(int sites, double over_tc)
@@ -233,6 +244,26 @@ int run_checks(options const& o, outputs& out)
                 normalized, std::abs(whole.T[up, left, right, down] * whole.norm - coarse[up, left, right, down]));
     check(normalized < 1e-13 * std::max(1.0, largest) && std::abs(trg::largest_modulus(whole.T) - 1.0) < 1e-15,
           "A: step = cuts and plaquette over the largest modulus", normalized);
+
+    // Two different tensors as the A and B sites, the four bonds of four dimensions.
+    auto const [a, b] = chessboard_pair();
+    auto const two = trg::step(a, b, no_truncation);
+    double const chessboard = reference::torus_2x2(a, b),
+                 coarsened = reference::torus_of_two(two.T) * two.norm * two.norm;
+    check(std::abs(coarsened - chessboard) < 1e-12 * std::abs(chessboard),
+          "A: step of two tensors keeps the chessboard 2 x 2 torus",
+          std::abs(coarsened - chessboard) / std::abs(chessboard));
+
+    // Two steps turn the frame by a quarter turn; rotated back, the tensor stands for 2 x 2 upright sites.
+    tensor4 const small = reference::generic_tensor<double>(2, 2, 2, 2, 20240917, native_precision<double>());
+    auto const first = trg::step(small, no_truncation);
+    auto const second = trg::step(first.T, no_truncation);
+    tensor4 const upright = trg::rotate_back(second.T);
+    double const pair = first.norm * first.norm * second.norm, scale = pair * pair;
+    double const tall = reference::torus(small, 2, 4), wide = reference::torus(small, 4, 2);
+    double const off = std::max(std::abs(reference::torus(upright, 1, 2) * scale - tall) / std::abs(tall),
+                                std::abs(reference::torus(upright, 2, 1) * scale - wide) / std::abs(wide));
+    check(off < 1e-12, "A: a round rotated back is upright", off);
   }
 
   // B  untruncated flows against partition functions summed over spin configurations.
@@ -421,6 +452,19 @@ int run_checks(options const& o, outputs& out)
                    after = reference::torus_of_two(to_host(whole.T)) * whole.norm * whole.norm;
       check(std::abs(after - before) < 1e-12 * std::abs(before), "H: untruncated CUDA step keeps the 2 x 2 torus",
             std::abs(after - before) / std::abs(before));
+    }
+    {
+      auto const [a, b] = chessboard_pair();
+      auto const whole = trg::step(device_place{}.upload(a), device_place{}.upload(b), no_truncation);
+      double const before = reference::torus_2x2(a, b),
+                   after = reference::torus_of_two(to_host(whole.T)) * whole.norm * whole.norm;
+      check(std::abs(after - before) < 1e-12 * std::abs(before),
+            "H: CUDA step of two tensors keeps the chessboard 2 x 2 torus",
+            std::abs(after - before) / std::abs(before));
+    }
+    {
+      double const off = relative_difference(trg::rotate_back(t), to_host(trg::rotate_back(t_device)));
+      check(off == 0.0, "H: rotate_back of a CUDA tensor = host", off);
     }
 
     double const K = critical_ising();
