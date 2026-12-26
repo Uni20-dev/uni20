@@ -637,8 +637,9 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
     // - The y cut of the third round has the smallest gap, 21 (2.5e-6 of the largest value, in float64 too).  Its
     //   largest discarded value is 13, so no tie is possible.
     // - The x cut of the second round has the gap 33.7, just over the 32, and its largest discarded value is 67,
-    //   so the gap is a third of the smallest kept value.  A tie there would keep more than 9 states and fail
-    //   this test.  Rounding moves this gap by less than 0.001 (float32 against float64).
+    //   so the gap is a third of the smallest kept value.  Rounding moves this gap by less than 0.001 (float32
+    //   against float64).  A tie there would keep 10 states instead of 9.  This test would not show it: the
+    //   deviations stay within the bounds below.
     // The asserted 1e-6 is 8.4 eps in float32, so it does not exclude a tie by itself.
     R const no_tie = C::real(1) / 1000000;
     // Measured, in epsilon, the largest over the rounds, each pair being q = 2 and q = 3:
@@ -647,8 +648,7 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
     //   Linux x86-64   float32:  ln Z / N 1.9, 2.0;  m 8.5, 13.5;  u 10, 38
     //   Linux x86-64   float64:  ln Z / N 2.8, 1.9;  m 11, 9.5;    u 22, 34
     //   Linux x86-64   float128: ln Z / N 3.7, 1.0;  m 27, 22;     u 27, 84
-    // A tie in the dense engine alone leaves the gaps asserted here as they are.  In float32 it moves m by 781, past
-    // its bound, and ln Z / N and u by 24 and 320, within theirs.
+    // With that tie forced in one engine or in both, the largest in float32 are ln Z / N 12.6, m 441 and u 62.
     R const lnz_bound = 32 * C::epsilon(), m_bound = 512 * C::epsilon(), u_bound = 1024 * C::epsilon();
     for (std::size_t r = 0; r < expected.size(); ++r)
     {
