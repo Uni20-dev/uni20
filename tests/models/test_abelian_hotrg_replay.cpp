@@ -4,6 +4,9 @@
 #include "../../examples/models/abelian_hotrg_replay.hpp"
 #include "../../examples/models/charge_labels.hpp"
 #include "../../examples/models/clock_model.hpp"
+#include "../../examples/models/dense_hotrg.hpp"
+#include "../../examples/models/dense_hotrg_replay.hpp"
+#include "../../examples/models/potts_model.hpp"
 #include "../../examples/models/xy_model.hpp"
 #include "../numerics/precision_cases.hpp"
 #include "hotrg_test_support.hpp"
@@ -26,6 +29,8 @@ using namespace uni20::test::hotrg_support;
 namespace hotrg = uni20::examples::abelian_hotrg;
 namespace charge_labels = uni20::examples::charge_labels;
 namespace clock_model = uni20::examples::clock_model;
+namespace dense = uni20::examples::dense_hotrg;
+namespace potts_model = uni20::examples::potts_model;
 namespace xy_model = uni20::examples::xy_model;
 using hotrg::idx;
 
@@ -451,5 +456,159 @@ TYPED_TEST(AbelianHotrgReplay, ReplayRefusesBadInput)
     uni20::scale(scaled.pure, factor);
     EXPECT_THROW((void)hotrg::expectation(scaled, 0), std::invalid_argument);
   }
+}
+
+// The Z(q) block vertex of a model at zero field.
+template <class R> hotrg::scaled_vertex<R> vertex_of(dense::model which, int q, R const& K)
+{
+  return which == dense::model::potts ? potts_model::block_vertex<R>(q, K) : clock_model::block_vertex<R>(q, K);
+}
+
+// The impurity of the energy per site u of that vertex.
+template <class R> hotrg::site_tensor<R> energy_of(dense::model which, int q, R const& K)
+{
+  return which == dense::model::potts ? potts_model::block_energy<R>(q, K) : clock_model::block_energy<R>(q, K);
+}
+
+// Whether a cut of the flow discards a state.
+template <class R> bool truncates(hotrg::flow_record<R> const& record)
+{
+  auto const discards = [](hotrg::cut_record<R> const& cut) {
+    idx states = 0;
+    for (auto const& [q, values] : cut.spectrum)
+      states += values.size();
+    return cut.bond() < states;
+  };
+  return std::ranges::any_of(record.cut_y, discards) || std::ranges::any_of(record.cut_x, discards);
+}
+
+// expect_error_at_most with the name of the quantity in a failure.
+template <class R> void expect_quantity_near(char const* name, R const& actual, R const& expected, R const& bound)
+{
+  SCOPED_TRACE(name);
+  expect_error_at_most(actual, expected, bound);
+}
+
+// Without truncation the flow is the partition function of the torus, and the carried energy is its average.
+TYPED_TEST(AbelianHotrgReplay, ExactToriAtZeroField)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const check = [](dense::model which, int q, R const& K, int rounds) {
+    field_point<R> const at{which, q, K, C::real(0)};
+    SCOPED_TRACE(trace_name(at) + " rounds " + std::to_string(rounds));
+    auto const unit = vertex_of(which, q, K);
+    auto const [record, tensor, steps] = saved_flow(unit, every_move(hotrg::cut_rule{}), rounds);
+    ASSERT_EQ(record.lnz.size(), static_cast<std::size_t>(rounds));
+    ASSERT_FALSE(truncates(record));
+    R const u = hotrg::expectation(hotrg::replay(unit, steps, {energy_of(which, q, K)}), 0);
+
+    auto const expected = enumerate_torus<C>(at, 1 << rounds);
+    // Measured, in epsilon, over these cases: ln Z / N 1.5 (float32) and 1.0 (float64), u 4.0 and 7.0.
+    expect_quantity_near("ln Z / N", record.lnz.back(), expected.lnz, R(64 * C::epsilon()));
+    expect_quantity_near("u", u, expected.u, R(256 * C::epsilon()));
+  };
+  check(dense::model::clock, 2, C::real(9) / 20, 1);
+  // Bond 16 is not light in a multiprecision scalar.
+  if constexpr (C::digits() <= 53) check(dense::model::clock, 2, C::real(9) / 20, 2);
+  check(dense::model::clock, 3, C::real(3) / 4, 1);
+  check(dense::model::potts, 3, C::real(1), 1);
+}
+
+// With the steps held fixed the truncated ln Z / N is a function of the vertex alone,
+//   F(K) = ln of the prefactor and of the initial norm of the vertex + ln tTr(replayed vertex) / N + a constant,
+// and the carried energy is its exact derivative: dF/dK = -u.  At float32 the error of the quotient can hide
+// a small error of the carry; the sharp check at that precision is AdvanceAveragesTheTwoPlacements.
+TYPED_TEST(AbelianHotrgReplay, FrozenIsometryDerivative)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  int const rounds = 3;
+  R const N = C::real(1 << (2 * rounds));
+  auto const check = [&](dense::model which, int q, R const& K, idx bond) {
+    SCOPED_TRACE(trace_name(field_point<R>{which, q, K, C::real(0)}));
+    auto const unit = vertex_of(which, q, K);
+    auto const [record, tensor, steps] = saved_flow(unit, every_move(pairs_rule(bond)), rounds);
+    ASSERT_TRUE(truncates(record));
+    auto const F = [&](R const& near) -> R {
+      auto const vertex = vertex_of(which, q, near);
+      auto const state = hotrg::replay(vertex, steps);
+      return vertex.log_prefactor + math::log(state.initial_norm) + math::log(hotrg::torus_trace(state.pure)) / N;
+    };
+    auto const at_K = hotrg::replay(unit, steps, {energy_of(which, q, K)});
+    // Measured, E(d) / d^2: clock 1.38 (float32) and 1.28 (float64), Potts 0.70 and 0.72; against 2.  This is
+    // the truncation error of the quotient, one sixth of the third derivative of F, and not a rounding error,
+    // so the bound keeps less than a factor of two.  E(d) / E(d / 2): 3.9 to 4.2 (float32), 4.0 (float64).
+    expect_central_difference<C>(F, K, R(-hotrg::expectation(at_K, 0)), C::real(2));
+  };
+  check(dense::model::clock, 3, C::real(3) / 4, 4);
+  check(dense::model::potts, 3, C::real(1), 5);
+}
+
+// Without symmetry the block engine and the dense engine take the same steps, up to rounding.  The field makes
+// m nonzero.
+TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  // What a flow reads after each round from the state its step observer carries.
+  auto const read_into = [](std::vector<observables<R>>& values, auto const& state) {
+    return [&](auto const& record, auto const&) {
+      values.push_back({record.lnz.back(), expectation(state, 0), expectation(state, 1)});
+    };
+  };
+  auto const check = [&](int q, R const& K, R const& h, idx bond, int rounds) {
+    SCOPED_TRACE(trace_name(field_point<R>{dense::model::clock, q, K, h}));
+    auto const spin = clock_model::spin_vertex<R>(q, K, h);
+    auto const magnetization = clock_model::spin_magnetization<R>(q, K, h);
+    auto const energy = clock_model::spin_energy<R>(q, K, h);
+
+    std::vector<observables<R>> expected;
+    auto dense_state = dense::start(spin, {magnetization, energy});
+    (void)dense::flow(
+        spin, bond, rounds, read_into(expected, dense_state), dense::cut_method::svd, {}, linalg::ClusterMode::Keep,
+        [&](dense::axis along, auto const& step) { dense::advance(dense_state, {along, step.U, step.norm}); });
+
+    // Each of these tensors is symmetric under every exchange of its legs, so it is its own mirror image.
+    auto const block = [](dense::tensor4<R> const& t) {
+      return one_block(symmetry::Symmetry::trivial(), t, C::precision());
+    };
+    hotrg::scaled_vertex<R> const unit{block(spin.tensor), spin.log_scale};
+    std::vector<observables<R>> actual;
+    auto state = hotrg::start(unit, {block(magnetization), block(energy)});
+    auto t = unit.tensor;
+    auto const record = hotrg::flow(t, unit.log_prefactor, every_move(global_rule(bond)), rounds,
+                                    read_into(actual, state), [&](hotrg::axis along, auto const& step, R const& norm) {
+                                      hotrg::advance(state, {along, step.isometry, norm});
+                                    });
+
+    ASSERT_EQ(expected.size(), static_cast<std::size_t>(rounds));
+    ASSERT_EQ(actual.size(), expected.size());
+    // Without a gap at the cut, rounding decides which states are kept.  The flow at q = 2 and its gaps are those
+    // of NoSymmetryMatchesTheDenseEngine in test_abelian_hotrg_labels.cpp.  Measured for q = 3: the smallest gap
+    // is 2.5e-6 of the largest value (float32 and float64), at the y cut of the third round.  In float32 that is
+    // 21 eps, under the 32 eps of the largest value within which the library joins neighbouring values into a
+    // cluster.  No tie is possible at that cut all the same: its largest discarded value is 13 eps of the largest
+    // value, and the library never ties a boundary whose smaller value is at most 32 eps of the largest.  The
+    // smallest gap at a cut whose discarded value is above that floor is 33.7 eps, at the x cut of the second
+    // round.
+    R const no_tie = C::real(1) / 1000000;
+    // Measured, in epsilon, the largest over the rounds of q = 2 and of q = 3: ln Z / N 2.8 and 3.0 (float32),
+    // 1.9 and 2.5 (float64); m 14 and 17.5, 15 and 21.5; u 18 and 34, 13 and 28.
+    R const lnz_bound = 32 * C::epsilon(), bound = 512 * C::epsilon();
+    for (std::size_t r = 0; r < expected.size(); ++r)
+    {
+      SCOPED_TRACE("round " + std::to_string(r));
+      ASSERT_GT(gap_over_largest(record.cut_y[r]), no_tie);
+      ASSERT_GT(gap_over_largest(record.cut_x[r]), no_tie);
+      EXPECT_TRUE(expected[r].m != 0 && expected[r].u != 0);
+      EXPECT_TRUE(relatively_near(actual[r].lnz, expected[r].lnz, lnz_bound))
+          << format_scalar(actual[r].lnz) << " against " << format_scalar(expected[r].lnz);
+      expect_quantity_near("m", actual[r].m, expected[r].m, bound);
+      expect_quantity_near("u", actual[r].u, expected[r].u, bound);
+    }
+  };
+  check(2, C::real(1) / 2, -C::real(1) / 10, 8, 8);
+  check(3, C::real(9) / 10, C::real(1) / 5, 9, 6);
 }
 } // namespace
