@@ -1,6 +1,7 @@
 // zn_vertex.hpp -- a Z(q) vertex built from a list of bond Fourier weights, as a block tensor for
-// abelian_hotrg.hpp and as a dense spin-basis tensor for dense_hotrg.hpp; and the dense vertex in an
-// external field with its one-site impurity tensors, in the spin and in the charge basis.
+// abelian_hotrg.hpp and as a dense spin-basis tensor for dense_hotrg.hpp; the block impurity of the
+// energy at zero field; and the dense vertex in an external field with its one-site impurity tensors,
+// in the spin and in the charge basis.
 //
 // The weights lambda_0 .. lambda_{q-1} are those of dense_hotrg::bond_weights: the bond matrix
 // W(s - s') of the model has the eigenvalues sqrt(q) lambda_m, with exp(K) taken out of each bond.
@@ -17,7 +18,7 @@
 // The energy impurity is minus the derivative of the vertex in K, its prefactor included, and takes the
 // derivatives of the bond weights as a further list, `lambda_derivative`.
 // Both lists c and x must be even, c(s) = c(q - s); the charge-basis tensors are real only then.  The builders
-// do not check it.  A field breaks Z(q), so these forms are dense and have no block tensor.
+// do not check it.  A field breaks Z(q), so the forms in a field are dense and have no block tensor.
 #pragma once
 
 #include "abelian_hotrg.hpp"
@@ -228,6 +229,31 @@ std::vector<R> weighted_observable(int q, std::vector<R> weight, std::vector<R> 
     weight[s] *= observable[s];
   return weight;
 }
+
+// g_m = lambda'_m / (2 lambda_m), what the root of the weight of one leg contributes to d/dK in the
+// charge basis, for lists require_differentiable_weights accepts.
+template <uni20::Real R>
+std::vector<R> root_weight_rates(std::vector<R> const& lambda, std::vector<R> const& lambda_derivative)
+{
+  std::vector<R> g;
+  for (std::size_t m = 0; m < lambda.size(); ++m)
+    g.push_back(lambda_derivative[m] / (2 * lambda[m]));
+  require_finite_entries(g, "zn_vertex: a bond weight is too small for the energy in the charge basis");
+  return g;
+}
+
+// The charges of the legs u, r, l, d of a key of T : (l, d) <- (u, r), for the charges of the vertical
+// space (u, d) and of the horizontal space (l, r).
+template <class Key>
+std::array<std::size_t, 4> leg_charges(Key const& key, std::vector<int> const& vertical,
+                                       std::vector<int> const& horizontal)
+{
+  auto const charge = [](std::vector<int> const& charges, auto coordinate) {
+    return static_cast<std::size_t>(charges[coordinate]);
+  };
+  return {charge(vertical, key.coordinate(2)), charge(horizontal, key.coordinate(3)),
+          charge(horizontal, key.coordinate(0)), charge(vertical, key.coordinate(1))};
+}
 } // namespace detail
 
 /// \brief The charge-basis block vertex of the bond weights.
@@ -259,14 +285,43 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
   Tensor t(symmetry, codomain, domain, std::move(keys), p);
 
   auto const cv = charge_labels::charges_of(vertical), ch = charge_labels::charges_of(horizontal);
-  auto weight = [&](int charge) -> R const& { return lambda[static_cast<std::size_t>(charge)]; };
   for (auto const& key : t.stored_keys())
   {
-    R const element = uni20::math::sqrt(weight(cv[key.coordinate(2)]) * weight(ch[key.coordinate(3)]) *
-                                        weight(ch[key.coordinate(0)]) * weight(cv[key.coordinate(1)]));
+    auto const [u, r, l, d] = detail::leg_charges(key, cv, ch);
+    R const element = uni20::math::sqrt(lambda[u] * lambda[r] * lambda[l] * lambda[d]);
     t.block(key)[0, 0, 0, 0] = element;
   }
   return {std::move(t), log_prefactor};
+}
+
+/// \brief The Z(q) block impurity of the energy per site in units of J, at zero field.
+/// \details T : (l, d) <- (u, r), in the spaces and keys of block_from_weights, has the element
+///
+///              -(g_u + g_r + g_l + g_d + 2) sqrt(lambda_u lambda_r lambda_l lambda_d),
+///              g_m = lambda'_m / (2 lambda_m),
+///
+///          which is minus the derivative in K of the vertex, its prefactor included; the 2 is the
+///          derivative of the log prefactor 2K.  It is the mirror image (to_dense_reference) of
+///          charge_energy_impurity at h = 0, and it shares the prefactor of block_from_weights at 2K.
+///          lambda_derivative are the derivatives d lambda_m / dK at K.  The working precision is
+///          that of K.
+/// \throws std::invalid_argument As block_from_weights with the log prefactor 2K, or if a bond weight
+///         is zero, lambda_derivative does not have q finite entries, or a g_m is not finite.
+template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
+[[nodiscard]] abelian_hotrg::site_tensor<R, Storage>
+block_energy_impurity(int q, std::vector<R> const& lambda, std::vector<R> const& lambda_derivative, R const& K)
+{
+  auto t = block_from_weights<R, Storage>(q, lambda, 2 * K).tensor;
+  detail::require_differentiable_weights(lambda, lambda_derivative);
+  auto const g = detail::root_weight_rates(lambda, lambda_derivative);
+  auto const cv = charge_labels::charges_of(t.domain().template space<0>());
+  auto const ch = charge_labels::charges_of(t.domain().template space<1>());
+  for (auto const& key : t.stored_keys())
+  {
+    auto const [u, r, l, d] = detail::leg_charges(key, cv, ch);
+    t.block(key)[0, 0, 0, 0] *= -(g[u] + g[r] + g[l] + g[d] + 2);
+  }
+  return t;
 }
 
 /// \brief The dense spin-basis vertex of the bond weights, in the layout [u, l, r, d].
@@ -430,10 +485,7 @@ template <uni20::Real R>
   // (w')^ is exactly 0 at h = 0: every term of the cosine sum is.
   auto energy =
       detail::charge_product(q, detail::from_fourier_weights(q, detail::weight_derivatives(site), p), lambda, p);
-  std::vector<R> g;
-  for (std::size_t m = 0; m < lambda.size(); ++m)
-    g.push_back(lambda_derivative[m] / (2 * lambda[m]));
-  detail::require_finite_entries(g, "zn_vertex: a bond weight is too small for the energy in the charge basis");
+  auto const g = detail::root_weight_rates(lambda, lambda_derivative);
   auto const leg = [&](dense_hotrg::idx charge) -> R const& { return g[static_cast<std::size_t>(charge)]; };
   for (dense_hotrg::idx u = 0; u < q; ++u)
     for (dense_hotrg::idx l = 0; l < q; ++l)

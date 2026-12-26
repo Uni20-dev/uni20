@@ -1059,4 +1059,74 @@ TYPED_TEST(ModelVertices, EnergyBuildersRefuseBadInput)
     EXPECT_THROW(static_cast<void>(clock_model::charge_energy<R>(2, tiny, h)), std::invalid_argument);
   }
 }
+
+// The block energy impurity of the module of a model.
+template <class R, class Storage = PackedSparseBlockStorage<>>
+auto block_energy_of(dense::model which, int q, R const& K)
+{
+  return which == dense::model::potts ? potts_model::block_energy<R, Storage>(q, K)
+                                      : clock_model::block_energy<R, Storage>(q, K);
+}
+
+// The mirror image of the block energy impurity is the dense energy impurity at zero field, and its keys
+// and spaces are those of the block vertex.
+TYPED_TEST(ModelVertices, BlockEnergyIsTheChargeEnergy)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(1) / 2;
+  for (auto const& [which, q] : std::vector<std::pair<dense::model, int>>{{dense::model::clock, 2},
+                                                                          {dense::model::clock, 3},
+                                                                          {dense::model::clock, 5},
+                                                                          {dense::model::potts, 3},
+                                                                          {dense::model::potts, 4}})
+  {
+    SCOPED_TRACE(trace_name(which, q));
+    auto const block = block_energy_of<R>(which, q, K);
+    auto const vertex = block_vertex_of<R>(which, q, K);
+    EXPECT_TRUE(block.codomain() == vertex.tensor.codomain());
+    EXPECT_TRUE(block.domain() == vertex.tensor.domain());
+    ASSERT_TRUE(std::ranges::equal(block.stored_keys(), vertex.tensor.stored_keys()));
+
+    auto const reference = charge_energy_of<R>(which, q, K, C::real(0));
+    auto const mirrored = hotrg::reference::to_dense_reference(block);
+    ASSERT_EQ(mirrored.n, (std::array<idx, 4>{idx(q), idx(q), idx(q), idx(q)}));
+    auto const vertical = hotrg::reference::dense_charges(block.domain().template space<0>());
+    auto const horizontal = hotrg::reference::dense_charges(block.domain().template space<1>());
+    R largest = C::real(0);
+    R worst = C::real(0);
+    for (idx u = 0; u < idx(q); ++u)
+      for (idx l = 0; l < idx(q); ++l)
+        for (idx r = 0; r < idx(q); ++r)
+          for (idx d = 0; d < idx(q); ++d)
+          {
+            R const expected = reference[vertical[u], horizontal[l], horizontal[r], vertical[d]];
+            largest = larger_modulus<C>(largest, R(math::abs(expected)));
+            worst = larger_modulus<C>(worst, R(math::abs(mirrored.at(u, l, r, d) - expected)));
+          }
+    EXPECT_TRUE(largest > C::real(0)) << format_scalar(largest);
+    // Measured: 0 in every case, in float32 and float64.
+    EXPECT_LE(worst, 16 * C::epsilon() * largest) << "largest difference " << format_scalar(worst);
+
+    auto const parallel = block_energy_of<R, ParallelPackedSparseBlockStorage<>>(which, q, K);
+    ASSERT_TRUE(std::ranges::equal(parallel.stored_keys(), block.stored_keys()));
+    for (auto const& key : block.stored_keys())
+      expect_equal(parallel.block(key)[0, 0, 0, 0], block.block(key)[0, 0, 0, 0]);
+  }
+}
+
+TYPED_TEST(ModelVertices, BlockEnergyRefusesWhatChargeEnergyRefuses)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(1) / 2;
+  for (dense::model const which : {dense::model::clock, dense::model::potts})
+  {
+    SCOPED_TRACE(trace_name(which, 3));
+    EXPECT_THROW((void)block_energy_of<R>(which, 3, C::real(0)), std::invalid_argument);
+    EXPECT_THROW((void)charge_energy_of<R>(which, 3, C::real(0), C::real(0)), std::invalid_argument);
+    EXPECT_THROW((void)block_energy_of<R>(which, 1, K), std::invalid_argument);
+  }
+}
+
 } // namespace

@@ -17,7 +17,8 @@
 // shift = max over s of h delta(s, 0) = max(h, 0).  A field breaks Z(q), so block_vertex has none.
 //
 // The energy per site in units of J, u = <E> / (N J), includes the field term; its impurity tensors are
-// spin_energy and charge_energy.
+// spin_energy and charge_energy, and block_energy, the Z(q) block tensor at zero field.  There is no block
+// magnetization: with Z(q) kept the order parameter carries a charge, and its expectation value is zero.
 #pragma once
 
 #include "abelian_hotrg.hpp"
@@ -62,6 +63,16 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
 [[nodiscard]] abelian_hotrg::scaled_vertex<R, Storage> block_vertex(int q, R const& K)
 {
   return zn_vertex::block_from_weights<R, Storage>(q, bond_weights(q, K), 2 * K);
+}
+
+/// \brief The Z(q) block impurity of the energy per site in units of J at zero field, with the
+///        prefactor of block_vertex(q, K) (zn_vertex::block_energy_impurity).
+/// \throws std::invalid_argument As bond_weights, or if 2K is not finite or a bond weight is too small
+///         to divide by.
+template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
+[[nodiscard]] abelian_hotrg::site_tensor<R, Storage> block_energy(int q, R const& K)
+{
+  return zn_vertex::block_energy_impurity<R, Storage>(q, bond_weights(q, K), bond_weight_derivatives(q, K), K);
 }
 
 /// \brief The dense charge-basis vertex in the layout [u, l, r, d], as dense_hotrg::vertex.
