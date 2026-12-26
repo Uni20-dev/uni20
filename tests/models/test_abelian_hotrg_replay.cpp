@@ -1,15 +1,21 @@
-// The isometry of a half step of the block HOTRG engine, and the step observer of its flow.
+// The isometry of a half step of the block HOTRG engine, the step observer of its flow, and the replay of
+// saved half steps with impurities.
 #include "../../examples/models/abelian_hotrg.hpp"
+#include "../../examples/models/abelian_hotrg_replay.hpp"
+#include "../../examples/models/charge_labels.hpp"
 #include "../../examples/models/clock_model.hpp"
+#include "../../examples/models/xy_model.hpp"
 #include "../numerics/precision_cases.hpp"
 #include "hotrg_test_support.hpp"
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace
@@ -18,7 +24,10 @@ using namespace uni20;
 using namespace uni20::test;
 using namespace uni20::test::hotrg_support;
 namespace hotrg = uni20::examples::abelian_hotrg;
+namespace charge_labels = uni20::examples::charge_labels;
 namespace clock_model = uni20::examples::clock_model;
+namespace xy_model = uni20::examples::xy_model;
+using hotrg::idx;
 
 // The element types uni20::block_svd has a provider for, as in test_zn_hotrg.cpp.
 using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, PrecisionCase<PrecisionKind::float64, false>
@@ -172,6 +181,275 @@ TYPED_TEST(AbelianHotrgReplay, StepIsometryIsAnIsometry)
     auto const exchanged = hotrg::exchange_axes(t);
     EXPECT_TRUE(same_tensor(hotrg::exchange_axes(hotrg::apply_isometry(exchanged, exchanged, along_x.isometry)),
                             along_x.tensor));
+  }
+}
+
+template <class R> struct saved_run
+{
+    hotrg::flow_record<R> record;
+    hotrg::site_tensor<R> tensor;
+    std::vector<hotrg::saved_step<R>> steps;
+};
+
+// A flow of `unit` with a step_saver; `tensor` is the flow's final tensor.
+template <class R>
+saved_run<R> saved_flow(hotrg::scaled_vertex<R> const& unit, hotrg::cut_schedule const& schedule, int rounds)
+{
+  std::vector<hotrg::saved_step<R>> steps;
+  auto t = unit.tensor;
+  auto record = hotrg::flow(t, unit.log_prefactor, schedule, rounds, nullptr, hotrg::step_saver<R>{&steps});
+  return {std::move(record), std::move(t), std::move(steps)};
+}
+
+// The global rule with a largest bond dimension.
+hotrg::cut_rule global_rule(idx total) { return {.kind = hotrg::cut_kind::global, .total = total}; }
+
+// Call f(key, element) for every stored element.
+template <class Tensor, class F> void for_each_element(Tensor& t, F const& f)
+{
+  for (auto const& key : t.stored_keys())
+  {
+    auto block = t.block(key);
+    for (index_type l = 0; l < block.extent(0); ++l)
+      for (index_type d = 0; d < block.extent(1); ++d)
+        for (index_type u = 0; u < block.extent(2); ++u)
+          for (index_type r = 0; r < block.extent(3); ++r)
+            f(key, block[l, d, u, r]);
+  }
+}
+
+// The largest modulus of a - b over the union of the stored blocks, NaN once a difference is not finite.
+template <class R> R largest_difference(hotrg::site_tensor<R> const& a, hotrg::site_tensor<R> const& b)
+{
+  auto minus_b = b;
+  uni20::scale(minus_b, R(-1));
+  auto const difference = uni20::add(a, minus_b);
+  R worst = R(0);
+  bool finite = true;
+  for_each_element(difference, [&](auto const&, R const& value) {
+    finite = finite && math::isfinite(value);
+    worst = std::max(worst, R(math::abs(value)));
+  });
+  return finite ? worst : R(std::numeric_limits<double>::quiet_NaN());
+}
+
+template <class R> struct flow_case
+{
+    std::string name;
+    hotrg::scaled_vertex<R> unit;
+    hotrg::cut_rule rule;
+    int rounds;
+};
+
+// A Z(3) vertex, a U(1) vertex and a vertex without symmetry.
+TYPED_TEST(AbelianHotrgReplay, ReplayRebuildsTheFlowTensor)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const spin = clock_model::spin_vertex<R>(2, C::real(1) / 2, -C::real(1) / 10);
+  std::vector<flow_case<R>> const cases{
+      {"clock q=3", clock_model::block_vertex<R>(3, C::real(3) / 4), pairs_rule(4), 3},
+      {"XY window 2", xy_model::block_vertex<R>(C::real(11) / 10, 2), pairs_rule(9), 2},
+      {"no symmetry",
+       {one_block(symmetry::Symmetry::trivial(), spin.tensor, C::precision()), spin.log_scale},
+       global_rule(4),
+       3}};
+  for (auto const& [name, unit, rule, rounds] : cases)
+  {
+    SCOPED_TRACE(name);
+    auto const [record, tensor, steps] = saved_flow(unit, every_move(rule), rounds);
+    ASSERT_EQ(steps.size(), 2 * static_cast<std::size_t>(rounds));
+    for (std::size_t i = 0; i < steps.size(); ++i)
+      EXPECT_EQ(steps[i].along, i % 2 == 0 ? hotrg::axis::y : hotrg::axis::x);
+
+    auto state = hotrg::start(unit);
+    expect_equal(R(unit.log_prefactor + math::log(state.initial_norm)), record.initial_log_scale);
+    for (auto const& step : steps)
+      hotrg::advance(state, step);
+    ASSERT_GT(tensor.stored_block_count(), 0u);
+    // Measured, in epsilon: 0 for every vertex, float and double.
+    expect_error_at_most(largest_difference(state.pure, tensor), C::real(0), R(8 * C::epsilon()));
+  }
+}
+
+TYPED_TEST(AbelianHotrgReplay, VertexAsImpurityHasExpectationOne)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const unit = small_vertex<C>();
+  auto const steps = saved_flow(unit, every_move(pairs_rule(2)), 3).steps;
+  ASSERT_EQ(steps.size(), 6u);
+  auto tripled = unit.tensor;
+  uni20::scale(tripled, C::real(3));
+  std::vector<hotrg::site_tensor<R>> const impurities{unit.tensor, tripled};
+
+  // Measured, in epsilon, float and double, with the steps and without: 0 for the vertex, 2.0 for three times
+  // the vertex.
+  auto expect_one_and_three = [](hotrg::carried<R> const& state) {
+    expect_error_at_most(hotrg::expectation(state, 0), C::real(1), R(16 * C::epsilon()));
+    expect_error_at_most(hotrg::expectation(state, 1), C::real(3), R(3 * 16 * C::epsilon()));
+  };
+  expect_one_and_three(hotrg::replay(unit, steps, impurities));
+  expect_one_and_three(hotrg::replay(unit, {}, impurities));
+}
+
+// An impurity may store no block at all.
+TYPED_TEST(AbelianHotrgReplay, EmptyImpurityHasExpectationZero)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const unit = small_vertex<C>();
+  auto const steps = saved_flow(unit, every_move(pairs_rule(2)), 3).steps;
+  ASSERT_EQ(steps.size(), 6u);
+  hotrg::site_tensor<R> const empty(unit.tensor.symmetry(), unit.tensor.codomain(), unit.tensor.domain(),
+                                    std::vector<BlockKey<4>>{}, C::precision());
+  ASSERT_EQ(empty.stored_block_count(), 0u);
+  expect_equal(hotrg::expectation(hotrg::replay(unit, steps, {empty}), 0), C::real(0));
+  expect_equal(hotrg::expectation(hotrg::replay(unit, {}, {empty}), 0), C::real(0));
+}
+
+TYPED_TEST(AbelianHotrgReplay, AdvanceInStepEqualsReplayLater)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const unit = small_vertex<C>();
+  // The vertex with the sign of every block of odd upper charge reversed.
+  auto odd = unit.tensor;
+  auto const up = charge_labels::charges_of(odd.domain().template space<0>());
+  for_each_element(odd, [&](auto const& key, R& value) {
+    if (up[key.coordinate(2)] % 2 != 0) value = -value;
+  });
+  ASSERT_FALSE(same_tensor(odd, unit.tensor));
+
+  std::vector<hotrg::saved_step<R>> steps;
+  auto state = hotrg::start(unit, {odd});
+  auto t = unit.tensor;
+  (void)hotrg::flow(t, unit.log_prefactor, every_move(pairs_rule(2)), 3, nullptr,
+                    [&](hotrg::axis along, hotrg::step_result<R> const& step, R const& norm) {
+                      steps.push_back({along, step.isometry, norm});
+                      hotrg::advance(state, {along, step.isometry, norm});
+                    });
+  ASSERT_EQ(steps.size(), 6u);
+
+  auto const later = hotrg::replay(unit, steps, {odd});
+  ASSERT_EQ(state.impurities.size(), 1u);
+  ASSERT_EQ(later.impurities.size(), 1u);
+  // The same operations on the same numbers: exact equality.
+  EXPECT_TRUE(same_tensor(state.impurities[0], later.impurities[0]));
+  EXPECT_TRUE(uni20::norm_host(state.impurities[0]) > 0);
+}
+
+// One step of the carry against the two placements of the impurity written out, for an impurity on
+// which they differ.
+TYPED_TEST(AbelianHotrgReplay, AdvanceAveragesTheTwoPlacements)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const unit = clock_model::block_vertex<R>(3, C::real(3) / 4);
+  auto const [record, tensor, steps] = saved_flow(unit, every_move(pairs_rule(4)), 1);
+  ASSERT_EQ(steps.size(), 2u);
+  // Both cuts truncate the 9 states of the doubled bond.
+  ASSERT_LT(record.cut_y[0].bond(), 9u);
+  ASSERT_LT(record.cut_x[0].bond(), 9u);
+  // The vertex times a different factor for each leg and each charge of it: no reflection symmetry.
+  auto lopsided = unit.tensor;
+  for_each_element(lopsided, [](auto const& key, R& value) {
+    value *= C::real(static_cast<int>(1 + key.coordinate(0) + 2 * key.coordinate(1) + 3 * key.coordinate(2) +
+                                      5 * key.coordinate(3))) /
+             8;
+  });
+
+  auto state = hotrg::start(unit, {lopsided});
+  for (auto const& step : steps)
+  {
+    bool const along_y = step.along == hotrg::axis::y;
+    SCOPED_TRACE(along_y ? "y" : "x");
+    auto const place = [&](hotrg::site_tensor<R> const& upper,
+                           hotrg::site_tensor<R> const& lower) -> hotrg::site_tensor<R> {
+      if (along_y) return hotrg::apply_isometry(upper, lower, step.isometry);
+      return hotrg::exchange_axes(
+          hotrg::apply_isometry(hotrg::exchange_axes(upper), hotrg::exchange_axes(lower), step.isometry));
+    };
+    auto in_upper = place(state.impurities[0], state.pure);
+    auto in_lower = place(state.pure, state.impurities[0]);
+    auto average = uni20::add(in_upper, in_lower);
+    auto const divide = [](hotrg::site_tensor<R>& t, R const& by) {
+      for_each_element(t, [&](auto const&, R& value) { value /= by; });
+    };
+    divide(average, R(2 * step.norm));
+    divide(in_upper, step.norm);
+    divide(in_lower, step.norm);
+
+    hotrg::advance(state, step);
+    auto const& carried = state.impurities[0];
+    // Measured, in epsilon, float and double: 0.13 in y and in x.  Either placement alone is off by 0.098 in y
+    // and 0.049 in x.
+    R const bound = 8 * C::epsilon();
+    expect_error_at_most(largest_difference(carried, average), C::real(0), bound);
+    EXPECT_TRUE(largest_difference(carried, in_upper) > bound);
+    EXPECT_TRUE(largest_difference(carried, in_lower) > bound);
+  }
+}
+
+TYPED_TEST(AbelianHotrgReplay, ReplayRefusesBadInput)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const unit = small_vertex<C>();
+  auto const three_states = clock_model::block_vertex<R>(3, C::real(3) / 4);
+  R const infinite = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), C::precision());
+  R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
+
+  // An impurity of another symmetry, and one of the same symmetry with a wider horizontal bond.
+  EXPECT_THROW((void)hotrg::start(unit, {three_states.tensor}), std::invalid_argument);
+  auto const wider = hotrg::step_y(unit.tensor, hotrg::cut_rule{}).tensor;
+  EXPECT_THROW((void)hotrg::start(unit, {unit.tensor, wider}), std::invalid_argument);
+  auto zero = unit;
+  uni20::scale(zero.tensor, C::real(0));
+  EXPECT_THROW((void)hotrg::start(zero), std::invalid_argument);
+  for (R const& value : {nan, infinite})
+  {
+    auto undefined = unit;
+    undefined.tensor.block(undefined.tensor.stored_keys().back())[0, 0, 0, 0] = value;
+    EXPECT_THROW((void)hotrg::start(undefined), std::invalid_argument);
+  }
+
+  // A step that is refused leaves the state as it was.
+  auto const expect_refused = [](hotrg::carried<R> state, hotrg::saved_step<R> const& step) {
+    auto const before = state;
+    ASSERT_GT(before.pure.stored_block_count(), 0u);
+    ASSERT_EQ(before.impurities.size(), 1u);
+    ASSERT_GT(before.impurities[0].stored_block_count(), 0u);
+    EXPECT_THROW(hotrg::advance(state, step), std::invalid_argument);
+    EXPECT_TRUE(same_tensor(state.pure, before.pure));
+    ASSERT_EQ(state.impurities.size(), 1u);
+    EXPECT_TRUE(same_tensor(state.impurities[0], before.impurities[0]));
+  };
+  auto const state = hotrg::start(unit, {unit.tensor});
+  auto const steps = saved_flow(unit, every_move(hotrg::cut_rule{}), 2).steps;
+  ASSERT_EQ(steps.size(), 4u);
+  for (R const& norm : {C::real(0), C::real(-1), nan, infinite})
+  {
+    SCOPED_TRACE("norm " + format_scalar(norm));
+    auto step = steps[0];
+    step.norm = norm;
+    expect_refused(state, step);
+  }
+  {
+    SCOPED_TRACE("a step of another symmetry");
+    expect_refused(hotrg::start(three_states, {three_states.tensor}), steps[0]);
+  }
+  {
+    SCOPED_TRACE("a step of the second round");
+    expect_refused(state, steps[2]);
+  }
+
+  EXPECT_THROW((void)hotrg::expectation(state, 1), std::invalid_argument);
+  for (R const& factor : {C::real(0), nan, infinite})
+  {
+    auto scaled = state;
+    uni20::scale(scaled.pure, factor);
+    EXPECT_THROW((void)hotrg::expectation(scaled, 0), std::invalid_argument);
   }
 }
 } // namespace
