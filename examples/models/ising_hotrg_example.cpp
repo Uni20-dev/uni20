@@ -933,7 +933,7 @@ int run_cut_benchmark(std::vector<std::size_t> const& bonds, int rounds, int rep
     method_width = std::max(method_width, std::string_view(cut_method_name(method)).size());
   double const K = critical_coupling<double>(model::clock, 2, uni20::native_precision<double>());
   // The projector comparison and all benchmarked solvers require identical rank.
-  constexpr uni20::linalg::ClusterPolicy<double> fixed_rank{.mode = uni20::linalg::ClusterMode::Split};
+  uni20::linalg::ClusterPolicy<double> const fixed_rank{.mode = uni20::linalg::ClusterMode::Split};
   using clock = std::chrono::steady_clock;
 
   p::report_builder setup("Gram-cut benchmark, critical 2D Ising, fp64");
