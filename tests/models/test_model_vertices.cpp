@@ -390,6 +390,64 @@ TYPED_TEST(ModelVertices, LowTemperatureVertexIsFinite)
   }
 }
 
+// The product is taken in the order u, l, r, d, so the elements are equal and not only near.
+TYPED_TEST(ModelVertices, ChargeVertexIsTheProductOfItsWeights)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(1) / 2;
+  for (auto const& [which, q] : field_cases())
+  {
+    SCOPED_TRACE(trace_name(which, q));
+    auto const w = bond_weights_of<R>(which, q, K);
+    auto const vertex = charge_vertex_of<R>(which, q, K);
+    for (int u = 0; u < q; ++u)
+      for (int l = 0; l < q; ++l)
+        for (int r = 0; r < q; ++r)
+          for (int d = 0; d < q; ++d)
+          {
+            R const expected = (u + l - r - d) % q == 0 ? R(math::sqrt(w[u] * w[l] * w[r] * w[d])) : C::real(0);
+            expect_equal(vertex.tensor[u, l, r, d], expected);
+          }
+    expect_equal(vertex.log_scale, 2 * K);
+  }
+}
+
+// lambda_m = sum_s cos(2 pi m s / q) exp(K (e(s) - 1)) / sqrt(q), where the bond energy -J e(s) of two
+// states that differ by s has the same e as the field coupling.
+TYPED_TEST(ModelVertices, BondWeightsAreTheFourierSums)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using math::abs;
+  R const K = C::real(1) / 2;
+  for (auto const& [which, q] : std::vector<std::pair<dense::model, int>>{{dense::model::clock, 2},
+                                                                          {dense::model::clock, 3},
+                                                                          {dense::model::clock, 4},
+                                                                          {dense::model::clock, 5},
+                                                                          {dense::model::clock, 6},
+                                                                          {dense::model::potts, 3},
+                                                                          {dense::model::potts, 4}})
+  {
+    SCOPED_TRACE(trace_name(which, q));
+    auto const lambda = bond_weights_of<R>(which, q, K);
+    ASSERT_EQ(lambda.size(), static_cast<std::size_t>(q));
+    auto const e = expected_coupling<C>(which, q);
+    R worst = C::real(0);
+    for (int m = 0; m < q; ++m)
+    {
+      R sum = C::real(0);
+      for (int s = 0; s < q; ++s)
+        sum +=
+            math::cospi(C::real(2 * m * s) / C::real(q)) * math::exp(K * (e[static_cast<std::size_t>(s)] - C::real(1)));
+      sum /= math::sqrt(C::real(q));
+      worst = larger_modulus<C>(worst, R(abs(lambda[static_cast<std::size_t>(m)] - sum)));
+    }
+    // Measured, in epsilon times lambda_0: 1.0 (float32, clock 5) and 3.0 (float64, clock 5), against 16.
+    EXPECT_TRUE(worst <= 16 * C::epsilon() * lambda[0]) << format_scalar(worst);
+  }
+}
+
 // The unitary Fourier transform of the spin-basis vertex, on u and l and its conjugate on r and d,
 // is the charge-basis vertex.
 TYPED_TEST(ModelVertices, ChargeVertexIsTheFourierTransformOfTheSpinVertex)

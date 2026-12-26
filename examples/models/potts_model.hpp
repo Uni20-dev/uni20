@@ -26,17 +26,31 @@
 #include "zn_vertex.hpp"
 
 #include <cstddef>
+#include <stdexcept>
 #include <vector>
 
 namespace uni20::examples::potts_model
 {
 
-/// \brief The bond Fourier weights with exp(K) factored out, as dense_hotrg::bond_weights.
+/// \brief The bond Fourier weights with exp(K) factored out, for ferromagnetic K > 0.
+/// \details lambda_0 = (1 + (q-1) exp(-K)) / sqrt(q) and lambda_m = (1 - exp(-K)) / sqrt(q) for m > 0.
+///          The 1/sqrt(q) makes the contracted vertex network the partition function.
 /// \throws std::invalid_argument For q < 2, K not finite and positive, or a weight that is not
 ///         resolved at the working precision.
 template <uni20::Real R> [[nodiscard]] std::vector<R> bond_weights(int q, R const& K)
 {
-  return dense_hotrg::bond_weights(dense_hotrg::model::potts, q, K);
+  zn_vertex::detail::require_states_and_coupling(q, K);
+  auto const p = uni20::precision_of(K);
+  R const one = uni20::scalar_at_precision<R>(1, p);
+  R const root = uni20::math::sqrt(uni20::scalar_at_precision<R>(q, p));
+  std::vector<R> lambda(static_cast<std::size_t>(q), uni20::scalar_at_precision<R>(0, p));
+  for (int m = 0; m < q; ++m)
+    lambda[static_cast<std::size_t>(m)] =
+        (m == 0 ? one + (q - 1) * uni20::math::exp(-K) : -uni20::math::expm1(-K)) / root;
+  for (R const& value : lambda)
+    if (!uni20::isfinite(value) || !(value >= 0))
+      throw std::invalid_argument("potts_model: bond Fourier weight unresolved at the working precision");
+  return lambda;
 }
 
 /// \brief The derivatives d lambda_m / dK of bond_weights(q, K).
@@ -54,7 +68,8 @@ template <uni20::Real R> [[nodiscard]] std::vector<R> bond_weight_derivatives(in
 /// \brief The closed-form critical coupling J / Tc at precision p, ln(1 + sqrt(q)).
 template <uni20::Real R> [[nodiscard]] R critical_coupling(int q, uni20::Precision p)
 {
-  return dense_hotrg::critical_coupling<R>(dense_hotrg::model::potts, q, p);
+  R const one = uni20::scalar_at_precision<R>(1, p);
+  return uni20::math::log1p(uni20::math::sqrt(one * q));
 }
 
 /// \brief The charge-basis Z(q) block vertex, T : (l, d) <- (u, r) (zn_vertex::block_from_weights).
@@ -75,11 +90,11 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
   return zn_vertex::block_energy_impurity<R, Storage>(q, bond_weights(q, K), bond_weight_derivatives(q, K), K);
 }
 
-/// \brief The dense charge-basis vertex in the layout [u, l, r, d], as dense_hotrg::vertex.
+/// \brief The dense charge-basis vertex in the layout [u, l, r, d] (zn_vertex::charge_from_weights).
 /// \throws std::invalid_argument As bond_weights, or if 2K is not finite.
 template <uni20::Real R> [[nodiscard]] dense_hotrg::scaled_tensor<R> charge_vertex(int q, R const& K)
 {
-  return dense_hotrg::vertex<R>(dense_hotrg::model::potts, q, K);
+  return zn_vertex::charge_from_weights<R>(q, bond_weights(q, K), 2 * K);
 }
 
 /// \brief The dense spin-basis vertex in the layout [u, l, r, d] (zn_vertex::spin_from_weights).
