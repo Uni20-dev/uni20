@@ -430,17 +430,27 @@ The numbers of the flow do not depend on whether there is a step observer. The
 `seconds` of a round include the time spent in `on_step`.
 
 `abelian_hotrg_replay.hpp` uses these to carry impurity tensors beside the pure
-tensor. An impurity is the block with one of its sites replaced. It is neutral:
-it has the symmetry and the four spaces of the vertex, their leg labels included,
-so it carries no charge. With the symmetry kept the order parameter carries a
-charge, so its expectation value is zero, and of the quantities of these models
-only the energy is carried, with [`block_energy`](#energy). The magnetization
-comes from a flow of the vertex in a field as one block without symmetry
-(`Symmetry::trivial()`), with the magnetization impurity as another such block.
-The model modules do not build these blocks. The tests fill them from the dense
-spin-basis tensors, which are symmetric in their four legs and so need no
-mirroring. The [dense engine](dense_hotrg.md#step-observer-saved-steps-and-replay)
-has its own replay.
+tensor. An impurity is the block of sites with one of its sites replaced. It is
+neutral: it has the symmetry and the four spaces of the vertex, their leg labels
+included, so it carries no charge. With the symmetry kept the order parameter
+carries a charge, so its expectation value is zero, and of the quantities of the
+clock and Potts models only the energy is carried, with
+[`block_energy`](#energy). The magnetization comes from a flow without symmetry
+(`Symmetry::trivial()`), in which the vertex in a field is one charge block and
+the magnetization impurity is another. The
+[dense engine](dense_hotrg.md#step-observer-saved-steps-and-replay) has its own
+replay.
+
+The model modules do not build these two tensors. Each is filled from its dense
+spin-basis form `t` in the layout `[u, l, r, d]`: the `tensor` of
+`spin_vertex(q, K, h)`, or `spin_magnetization(q, K, h)`. Every leg has one
+sector of the neutral charge, of the dimension of that leg of `t`. The leg
+labels are those of the other vertices, `"y"` for `u` and `d` and `"x"` for `l`
+and `r`. The elements are `block[l,d,u,r] = t[u,l,r,d]`. This needs no
+mirroring, because the dense spin-basis tensors are symmetric in their four
+legs. The log prefactor of the block vertex is the `log_scale` of the dense one.
+`one_block` in `tests/models/hotrg_test_support.hpp` builds the block tensor
+from `t`.
 
 A `saved_step<R, Storage>{along, isometry, norm}` holds what a replay needs of a
 half step, and `step_saver<R, Storage>{&steps}` is a step observer that appends
@@ -448,9 +458,12 @@ one to a list, which must outlive the flow. A `carried<R, Storage>` holds the
 `pure` tensor, the `impurities` and `initial_norm`. Four functions act on it:
 
 - `start(unit, impurities)` divides the vertex and every impurity by the
-  Frobenius norm of the vertex, as `flow` normalizes its input. It throws
-  `std::invalid_argument` if that norm is not positive and finite, or if an
-  impurity differs from the vertex in symmetry or in one of its spaces.
+  Frobenius norm of the vertex, as `flow` normalizes its input. An impurity is
+  given with the prefactor of the vertex taken out, the same factor
+  `exp(unit.log_prefactor)`; one with another prefactor gives an expectation
+  value that is off by the ratio of the two, and `start` cannot see it. `start`
+  throws `std::invalid_argument` if that norm is not positive and finite, or if
+  an impurity differs from the vertex in symmetry or in one of its spaces.
 - `advance(state, step)` applies one saved step. It throws
   `std::invalid_argument` if the norm of the step is not positive and finite, and
   the contraction of the library throws it for an isometry that does not fit the
@@ -474,11 +487,12 @@ S_i <- ( A(S_i, T) + A(T, S_i) ) / (2 norm)      every impurity, with T before t
 T   <-   A(T, T) / norm
 ```
 
-The coarse block has twice the sites, and the replaced one sits in either half
-with equal weight: an impurity is the average over the sites of the block with
-one site replaced. The sum over the sites is this times the number of sites.
-Each half step costs one `apply_isometry` for the pure tensor and two for each
-impurity, with no Gram and no factorization. The replay is for host tensors.
+A half step doubles the block of sites, and the replaced site lies in either
+half with equal weight, so the carried impurity is the average over the position
+of the replaced site in the block of sites. The sum over the positions is this
+average times the number of sites. Each half step costs one `apply_isometry` for
+the pure tensor and two for each impurity, with no Gram and no factorization.
+The replay is for host tensors.
 
 The saved norm is used, not recomputed, and the tensors are divided by it as the
 flow divides its own. On the machine and build that saved the steps, this
@@ -486,7 +500,9 @@ rebuilds the tensor of the flow to rounding. With steps saved on another machine
 or by a flow on a device, the scale of the pure tensor drifts from that of the
 flow by a rounding difference that doubles at every half step. Expectation values
 are ratios and do not see it, until the scale leaves the range of the element
-type; `expectation` then refuses the trace.
+type; `expectation` then refuses the trace. The step observer of a flow on a
+device has to copy each isometry to the host with `uni20::to_host` before it
+saves the step, which `step_saver` does not do.
 
 The impurities can be advanced after the flow, from the saved steps:
 
@@ -594,15 +610,16 @@ u(K) = - coth(2K) [ 1 + (2 / pi) (2 tanh(2K)^2 - 1) K1(k) ]
 m(K) = (1 - sinh(2K)^-4)^(1/8)    for K above the critical coupling
 ```
 
+The first row measures the error of the central difference. The next two measure
+the truncation at bond 8: both values are settled by round 9. The last two are
+not truncated, and their differences are rounding errors.
+
 The two rows of the block replay run the clock model at `q = 2` with the pairs
 rule at bond 8 for 12 rounds, replay the saved steps with `block_energy` and
 compare with the same closed form of `u`. On macOS arm64 the differences are
 `4.1e-4` at `K = 0.40` and `6.7e-4` at `K = 0.50`, and the bound is `2e-3`. The
-dense run has the same errors at these points: it is the truncation at bond 8.
-
-In the table above, the first row measures the error of the central difference.
-The next two measure the truncation at bond 8: both values are settled by round
-9. The last two are not truncated, and their differences are rounding errors.
+dense run has the same errors at these points: this error is the truncation at
+bond 8.
 
 The tests of the shared engine are GoogleTest suites of `uni20_models_tests`;
 the typed suites run each test once per precision.

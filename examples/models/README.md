@@ -838,18 +838,19 @@ Abelian symmetry of the library; this example uses it with one Z(q) factor, and
 the XY example with one U(1) factor. The modules `clock_model.hpp` and
 `potts_model.hpp` give the vertex
 of each model, built on `zn_vertex.hpp`; `clock_potts_hotrg.hpp` selects between
-them. `abelian_hotrg_replay.hpp` saves the half steps of a flow and replays them
-with impurity tensors; with `block_energy` it carries the energy per site at zero
-field as an expectation value. The site tensor is the morphism
-`T : (l, d) ← (u, r)` with
+them. The site tensor is the morphism `T : (l, d) ← (u, r)` with
 `q_u + q_r = q_l + q_d (mod q)`, one 1 x 1 block per conserving key, and the
 element `sqrt(λ_u λ_r λ_l λ_d)` of the bond Fourier weights `λ` of
 `dense_hotrg.hpp`. The charges are the residues `0 .. q-1` of the factor
 `Q:Z(q)`. A vertex carries the factor `exp(2K)`, which the flow restores in
-`ln Z / N`, so low temperatures stay finite. Build the executable with
-`UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`. It installs a
-`TbbScheduler` with oneTBB's default concurrency, as the XY example does, and
-has no `--block-threads` option.
+`ln Z / N`, so low temperatures stay finite. `abelian_hotrg_replay.hpp` saves
+the half steps of a flow and replays them with impurity tensors; with
+`block_energy` it carries the energy per site at zero field as an expectation
+value.
+
+Build the executable with `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`. It
+installs a `TbbScheduler` with oneTBB's default concurrency, as the XY example
+does, and has no `--block-threads` option.
 
 `--engine=dense` runs the dense engine `dense_hotrg.hpp` in the spin basis
 instead. It takes an external field and prints the magnetization and the energy
