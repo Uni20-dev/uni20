@@ -47,7 +47,7 @@ TYPED_TEST(DenseHotrgReplay, StepObserverSeesEachHalfStepInOrder)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const unit = hotrg::vertex<R>(hotrg::model::clock, 2, C::real(9) / 20);
+  auto const unit = clock_model::charge_vertex<R>(2, C::real(9) / 20);
   std::vector<std::string> events;
   std::vector<R> norms;
   auto const record = hotrg::flow(
@@ -73,7 +73,7 @@ TYPED_TEST(DenseHotrgReplay, StepObserverLeavesTheFlowUnchanged)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const unit = hotrg::vertex<R>(hotrg::model::clock, 2, C::real(9) / 20);
+  auto const unit = clock_model::charge_vertex<R>(2, C::real(9) / 20);
   auto const plain = hotrg::flow(unit, 2, 3);
   auto const observed = hotrg::flow(unit, 2, 3, nullptr, hotrg::cut_method::svd, {}, linalg::ClusterMode::Keep,
                                     [](hotrg::axis, hotrg::step_result<R> const&) {});
@@ -129,7 +129,7 @@ TYPED_TEST(DenseHotrgReplay, ReplayRebuildsTheFlowTensor)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const unit = hotrg::vertex<R>(hotrg::model::clock, 2, C::real(9) / 20);
+  auto const unit = clock_model::charge_vertex<R>(2, C::real(9) / 20);
   auto const [record, steps] = saved_flow(unit, 2, 3);
   ASSERT_EQ(steps.size(), 6u);
   for (std::size_t i = 0; i < steps.size(); ++i)
@@ -152,8 +152,8 @@ TYPED_TEST(DenseHotrgReplay, ReplayKeepsABondLargerThanRequested)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  R const K = 9 * hotrg::critical_coupling<R>(hotrg::model::potts, 3, C::precision()) / 10;
-  auto const unit = hotrg::vertex<R>(hotrg::model::potts, 3, K);
+  R const K = 9 * potts_model::critical_coupling<R>(3, C::precision()) / 10;
+  auto const unit = potts_model::charge_vertex<R>(3, K);
   auto const [record, steps] = saved_flow(unit, 2, 2);
   // The tied charges 1 and 2 are kept together, past the requested bond 2.
   ASSERT_TRUE(std::ranges::any_of(steps, [](auto const& step) { return step.U.extent(2) > 2; }));
@@ -167,7 +167,7 @@ TYPED_TEST(DenseHotrgReplay, VertexAsImpurityHasExpectationOne)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const unit = hotrg::vertex<R>(hotrg::model::clock, 2, C::real(9) / 20);
+  auto const unit = clock_model::charge_vertex<R>(2, C::real(9) / 20);
   auto const steps = saved_flow(unit, 2, 3).steps;
   ASSERT_EQ(steps.size(), 6u);
   auto tripled = unit.tensor;
@@ -188,7 +188,7 @@ TYPED_TEST(DenseHotrgReplay, AdvanceInStepEqualsReplayLater)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const unit = hotrg::vertex<R>(hotrg::model::clock, 2, C::real(9) / 20);
+  auto const unit = clock_model::charge_vertex<R>(2, C::real(9) / 20);
   auto odd = unit.tensor;
   for (hotrg::idx l = 0; l < 2; ++l)
     for (hotrg::idx r = 0; r < 2; ++r)
@@ -226,7 +226,7 @@ TYPED_TEST(DenseHotrgReplay, ReplayRefusesBadInput)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const unit = hotrg::vertex<R>(hotrg::model::clock, 2, C::real(9) / 20);
+  auto const unit = clock_model::charge_vertex<R>(2, C::real(9) / 20);
   hotrg::tensor4<R> const larger(3, 3, 3, 3, C::precision());
   EXPECT_THROW((void)hotrg::start(unit, {larger}), std::invalid_argument);
   hotrg::tensor4<R> const last_axis(2, 2, 2, 3, C::precision());
@@ -271,7 +271,7 @@ enum class basis
 template <class R> hotrg::scaled_tensor<R> vertex_of(field_point<R> const& at, basis in)
 {
   auto const& [which, q, K, h] = at;
-  if (which == hotrg::model::potts)
+  if (which == model::potts)
     return in == basis::spin ? potts_model::spin_vertex<R>(q, K, h) : potts_model::charge_vertex<R>(q, K, h);
   return in == basis::spin ? clock_model::spin_vertex<R>(q, K, h) : clock_model::charge_vertex<R>(q, K, h);
 }
@@ -280,7 +280,7 @@ template <class R> hotrg::scaled_tensor<R> vertex_of(field_point<R> const& at, b
 template <class R> std::vector<hotrg::tensor4<R>> impurities_of(field_point<R> const& at, basis in)
 {
   auto const& [which, q, K, h] = at;
-  if (which == hotrg::model::potts)
+  if (which == model::potts)
   {
     if (in == basis::spin) return {potts_model::spin_magnetization<R>(q, K, h), potts_model::spin_energy<R>(q, K, h)};
     return {potts_model::charge_magnetization<R>(q, K, h), potts_model::charge_energy<R>(q, K, h)};
@@ -293,7 +293,7 @@ template <class R> std::vector<hotrg::tensor4<R>> impurities_of(field_point<R> c
 template <class R> hotrg::tensor4<R> coupling_impurity_of(field_point<R> const& at)
 {
   auto const& [which, q, K, h] = at;
-  bool const potts = which == hotrg::model::potts;
+  bool const potts = which == model::potts;
   auto const p = precision_of(K);
   auto const c = potts ? potts_model::field_coupling<R>(q, p) : clock_model::field_coupling<R>(q, p);
   auto const lambda = potts ? potts_model::bond_weights<R>(q, K) : clock_model::bond_weights<R>(q, K);
@@ -335,7 +335,7 @@ TYPED_TEST(DenseHotrgReplay, ExactToriWithAField)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const clock = hotrg::model::clock, potts = hotrg::model::potts;
+  auto const clock = model::clock, potts = model::potts;
   auto const check = [](field_point<R> const& at, std::size_t D, int rounds, auto const& bound_for) {
     auto const expected = enumerate_torus<C>(at, 1 << rounds);
     ASSERT_TRUE(math::isfinite(expected.lnz) && math::isfinite(expected.m) && math::isfinite(expected.u));
@@ -400,8 +400,8 @@ TYPED_TEST(DenseHotrgReplay, FrozenIsometryDerivative)
   using C = TypeParam;
   using R = typename C::real_type;
   std::vector<std::pair<field_point<R>, truncated_flow_size>> const cases{
-      {{hotrg::model::clock, 3, C::real(3) / 4, C::real(1) / 5}, {4, 3}},
-      {{hotrg::model::potts, 3, C::real(1), C::real(1) / 10}, {5, 3}}};
+      {{model::clock, 3, C::real(3) / 4, C::real(1) / 5}, {4, 3}},
+      {{model::potts, 3, C::real(1), C::real(1) / 10}, {5, 3}}};
   for (auto const& [at, size] : cases)
   {
     SCOPED_TRACE(trace_name(at));
@@ -423,7 +423,7 @@ TYPED_TEST(DenseHotrgReplay, FrozenIsometryDerivative)
     auto const state = hotrg::replay(unit, steps, std::move(impurities));
     // The Potts order parameter is m = (q <delta(s, 0)> - 1) / (q - 1) of the same state, truncated or not.
     // Measured, in epsilon: 5.0 (float32) and 0 (float64), against 64.
-    if (at.which == hotrg::model::potts)
+    if (at.which == model::potts)
       expect_error_at_most(hotrg::expectation(state, 0),
                            R((at.q * hotrg::expectation(state, 2) - 1) / C::real(at.q - 1)), R(64 * C::epsilon()));
     {
@@ -445,9 +445,9 @@ TYPED_TEST(DenseHotrgReplay, SpinAndChargeBasesAgreeWithAField)
   using C = TypeParam;
   using R = typename C::real_type;
   std::vector<std::pair<field_point<R>, truncated_flow_size>> const cases{
-      {{hotrg::model::clock, 3, C::real(3) / 4, C::real(1) / 5}, {4, 3}},
-      {{hotrg::model::potts, 3, C::real(1), C::real(1) / 10}, {5, 3}},
-      {{hotrg::model::clock, 5, C::real(11) / 10, C::real(3) / 20}, {7, 2}}};
+      {{model::clock, 3, C::real(3) / 4, C::real(1) / 5}, {4, 3}},
+      {{model::potts, 3, C::real(1), C::real(1) / 10}, {5, 3}},
+      {{model::clock, 5, C::real(11) / 10, C::real(3) / 20}, {7, 2}}};
   for (auto const& [at, size] : cases)
   {
     SCOPED_TRACE(trace_name(at));
@@ -485,7 +485,7 @@ TYPED_TEST(DenseHotrgReplay, AdvanceAveragesTheTwoPlacements)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  field_point<R> const at{hotrg::model::clock, 3, C::real(3) / 4, C::real(1) / 5};
+  field_point<R> const at{model::clock, 3, C::real(3) / 4, C::real(1) / 5};
   auto const unit = vertex_of(at, basis::spin);
   auto const steps = saved_flow(unit, 4, 1).steps;
   ASSERT_EQ(steps.size(), 2u);

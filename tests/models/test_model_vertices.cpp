@@ -30,7 +30,10 @@ namespace zn_vertex = uni20::examples::zn_vertex;
 using hotrg::idx;
 using uni20::test::hotrg_support::block_energy_of;
 using uni20::test::hotrg_support::block_vertex_of;
+using uni20::test::hotrg_support::critical_coupling_of;
+using uni20::test::hotrg_support::model;
 using uni20::test::hotrg_support::relatively_near;
+using uni20::test::hotrg_support::trace_name;
 
 // The element types uni20::block_svd has a provider for, as in test_u1_hotrg.cpp.
 using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, PrecisionCase<PrecisionKind::float64, false>
@@ -41,84 +44,84 @@ using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, Preci
                              >;
 
 // The dense charge-basis vertex of the module of a model.
-template <class R> auto charge_vertex_of(dense::model which, int q, R const& K)
+template <class R> auto charge_vertex_of(model which, int q, R const& K)
 {
-  return which == dense::model::potts ? potts_model::charge_vertex<R>(q, K) : clock_model::charge_vertex<R>(q, K);
+  return which == model::potts ? potts_model::charge_vertex<R>(q, K) : clock_model::charge_vertex<R>(q, K);
 }
 
 // The dense spin-basis vertex of the module of a model.
-template <class R> auto spin_vertex_of(dense::model which, int q, R const& K)
+template <class R> auto spin_vertex_of(model which, int q, R const& K)
 {
-  return which == dense::model::potts ? potts_model::spin_vertex<R>(q, K) : clock_model::spin_vertex<R>(q, K);
+  return which == model::potts ? potts_model::spin_vertex<R>(q, K) : clock_model::spin_vertex<R>(q, K);
 }
 
 // The dense spin-basis vertex in the field h, of the module of a model.
-template <class R> auto spin_vertex_of(dense::model which, int q, R const& K, R const& h)
+template <class R> auto spin_vertex_of(model which, int q, R const& K, R const& h)
 {
-  return which == dense::model::potts ? potts_model::spin_vertex<R>(q, K, h) : clock_model::spin_vertex<R>(q, K, h);
+  return which == model::potts ? potts_model::spin_vertex<R>(q, K, h) : clock_model::spin_vertex<R>(q, K, h);
 }
 
 // The dense charge-basis vertex in the field h, of the module of a model.
-template <class R> auto charge_vertex_of(dense::model which, int q, R const& K, R const& h)
+template <class R> auto charge_vertex_of(model which, int q, R const& K, R const& h)
 {
-  return which == dense::model::potts ? potts_model::charge_vertex<R>(q, K, h) : clock_model::charge_vertex<R>(q, K, h);
+  return which == model::potts ? potts_model::charge_vertex<R>(q, K, h) : clock_model::charge_vertex<R>(q, K, h);
 }
 
 // The spin-basis magnetization impurity of the module of a model.
-template <class R> auto spin_magnetization_of(dense::model which, int q, R const& K, R const& h)
+template <class R> auto spin_magnetization_of(model which, int q, R const& K, R const& h)
 {
-  return which == dense::model::potts ? potts_model::spin_magnetization<R>(q, K, h)
-                                      : clock_model::spin_magnetization<R>(q, K, h);
+  return which == model::potts ? potts_model::spin_magnetization<R>(q, K, h)
+                               : clock_model::spin_magnetization<R>(q, K, h);
 }
 
 // The charge-basis magnetization impurity of the module of a model.
-template <class R> auto charge_magnetization_of(dense::model which, int q, R const& K, R const& h)
+template <class R> auto charge_magnetization_of(model which, int q, R const& K, R const& h)
 {
-  return which == dense::model::potts ? potts_model::charge_magnetization<R>(q, K, h)
-                                      : clock_model::charge_magnetization<R>(q, K, h);
+  return which == model::potts ? potts_model::charge_magnetization<R>(q, K, h)
+                               : clock_model::charge_magnetization<R>(q, K, h);
 }
 
 // The bond weights of the module of a model.
-template <class R> std::vector<R> bond_weights_of(dense::model which, int q, R const& K)
+template <class R> std::vector<R> bond_weights_of(model which, int q, R const& K)
 {
-  return which == dense::model::potts ? potts_model::bond_weights<R>(q, K) : clock_model::bond_weights<R>(q, K);
+  return which == model::potts ? potts_model::bond_weights<R>(q, K) : clock_model::bond_weights<R>(q, K);
 }
 
 // The derivatives of the bond weights in K, of the module of a model.
-template <class R> std::vector<R> bond_weight_derivatives_of(dense::model which, int q, R const& K)
+template <class R> std::vector<R> bond_weight_derivatives_of(model which, int q, R const& K)
 {
-  return which == dense::model::potts ? potts_model::bond_weight_derivatives<R>(q, K)
-                                      : clock_model::bond_weight_derivatives<R>(q, K);
+  return which == model::potts ? potts_model::bond_weight_derivatives<R>(q, K)
+                               : clock_model::bond_weight_derivatives<R>(q, K);
 }
 
 // The spin-basis energy impurity of the module of a model.
-template <class R> auto spin_energy_of(dense::model which, int q, R const& K, R const& h)
+template <class R> auto spin_energy_of(model which, int q, R const& K, R const& h)
 {
-  return which == dense::model::potts ? potts_model::spin_energy<R>(q, K, h) : clock_model::spin_energy<R>(q, K, h);
+  return which == model::potts ? potts_model::spin_energy<R>(q, K, h) : clock_model::spin_energy<R>(q, K, h);
 }
 
 // The charge-basis energy impurity of the module of a model.
-template <class R> auto charge_energy_of(dense::model which, int q, R const& K, R const& h)
+template <class R> auto charge_energy_of(model which, int q, R const& K, R const& h)
 {
-  return which == dense::model::potts ? potts_model::charge_energy<R>(q, K, h) : clock_model::charge_energy<R>(q, K, h);
+  return which == model::potts ? potts_model::charge_energy<R>(q, K, h) : clock_model::charge_energy<R>(q, K, h);
 }
 
 // The models and state numbers of the field tests.
-std::vector<std::pair<dense::model, int>> field_cases()
+std::vector<std::pair<model, int>> field_cases()
 {
-  return {{dense::model::clock, 2}, {dense::model::clock, 3}, {dense::model::clock, 4},
-          {dense::model::clock, 5}, {dense::model::potts, 3}, {dense::model::potts, 4}};
+  return {{model::clock, 2}, {model::clock, 3}, {model::clock, 4},
+          {model::clock, 5}, {model::potts, 3}, {model::potts, 4}};
 }
 
 // A positive and a negative field, 1/5 and -3/10.
 template <class C> std::array<typename C::real_type, 2> field_values() { return {C::real(1) / 5, C::real(-3) / 10}; }
 
 // What the field multiplies, c(s), written from its definition and not taken from the module.
-template <class C> std::vector<typename C::real_type> expected_coupling(dense::model which, int q)
+template <class C> std::vector<typename C::real_type> expected_coupling(model which, int q)
 {
   std::vector<typename C::real_type> c;
   for (int s = 0; s < q; ++s)
-    c.push_back(which == dense::model::potts ? C::real(s == 0 ? 1 : 0) : math::cospi(C::real(2 * s) / C::real(q)));
+    c.push_back(which == model::potts ? C::real(s == 0 ? 1 : 0) : math::cospi(C::real(2 * s) / C::real(q)));
   return c;
 }
 
@@ -129,7 +132,7 @@ template <class C> struct ExpectedSite
     typename C::real_type shift;
 };
 
-template <class C, class R> ExpectedSite<C> expected_site(dense::model which, int q, R const& K, R const& h)
+template <class C, class R> ExpectedSite<C> expected_site(model which, int q, R const& K, R const& h)
 {
   std::vector<R> field;
   for (R const& value : expected_coupling<C>(which, q))
@@ -308,12 +311,6 @@ void expect_central_difference(F const& f, R const& x, dense::tensor4<R> const& 
       << format_scalar(half) << " after " << format_scalar(full) << ", rounding floor " << format_scalar(floor);
 }
 
-// The trace label of a model, as "clock q=3".
-std::string trace_name(dense::model which, int q)
-{
-  return std::string(which == dense::model::potts ? "potts" : "clock") + " q=" + std::to_string(q);
-}
-
 template <class C> class ModelVertices : public PrecisionTest<C> {};
 TYPED_TEST_SUITE(ModelVertices, Cases);
 
@@ -322,12 +319,12 @@ TYPED_TEST(ModelVertices, DenseFormIsTheDenseVertex)
   using C = TypeParam;
   using R = typename C::real_type;
   R const K = C::real(1) / 2;
-  for (auto const& [which, q] : std::vector<std::pair<dense::model, int>>{{dense::model::clock, 2},
-                                                                          {dense::model::clock, 3},
-                                                                          {dense::model::clock, 4},
-                                                                          {dense::model::clock, 5},
-                                                                          {dense::model::potts, 3},
-                                                                          {dense::model::potts, 4}})
+  for (auto const& [which, q] : std::vector<std::pair<model, int>>{{model::clock, 2},
+                                                                   {model::clock, 3},
+                                                                   {model::clock, 4},
+                                                                   {model::clock, 5},
+                                                                   {model::potts, 3},
+                                                                   {model::potts, 4}})
   {
     SCOPED_TRACE(trace_name(which, q));
     auto const block = block_vertex_of<R>(which, q, K);
@@ -378,8 +375,7 @@ TYPED_TEST(ModelVertices, LowTemperatureVertexIsFinite)
   using C = TypeParam;
   using R = typename C::real_type;
   R const K = C::real(10000);
-  for (auto const& [which, q] :
-       std::vector<std::pair<dense::model, int>>{{dense::model::clock, 5}, {dense::model::potts, 3}})
+  for (auto const& [which, q] : std::vector<std::pair<model, int>>{{model::clock, 5}, {model::potts, 3}})
   {
     SCOPED_TRACE(trace_name(which, q));
     auto const vertex = block_vertex_of<R>(which, q, K);
@@ -421,13 +417,13 @@ TYPED_TEST(ModelVertices, BondWeightsAreTheFourierSums)
   using R = typename C::real_type;
   using math::abs;
   R const K = C::real(1) / 2;
-  for (auto const& [which, q] : std::vector<std::pair<dense::model, int>>{{dense::model::clock, 2},
-                                                                          {dense::model::clock, 3},
-                                                                          {dense::model::clock, 4},
-                                                                          {dense::model::clock, 5},
-                                                                          {dense::model::clock, 6},
-                                                                          {dense::model::potts, 3},
-                                                                          {dense::model::potts, 4}})
+  for (auto const& [which, q] : std::vector<std::pair<model, int>>{{model::clock, 2},
+                                                                   {model::clock, 3},
+                                                                   {model::clock, 4},
+                                                                   {model::clock, 5},
+                                                                   {model::clock, 6},
+                                                                   {model::potts, 3},
+                                                                   {model::potts, 4}})
   {
     SCOPED_TRACE(trace_name(which, q));
     auto const lambda = bond_weights_of<R>(which, q, K);
@@ -455,12 +451,12 @@ TYPED_TEST(ModelVertices, ChargeVertexIsTheFourierTransformOfTheSpinVertex)
   using C = TypeParam;
   using R = typename C::real_type;
   R const K = C::real(9) / 10;
-  for (auto const& [which, q] : std::vector<std::pair<dense::model, int>>{{dense::model::clock, 2},
-                                                                          {dense::model::clock, 3},
-                                                                          {dense::model::clock, 4},
-                                                                          {dense::model::clock, 5},
-                                                                          {dense::model::potts, 3},
-                                                                          {dense::model::potts, 4}})
+  for (auto const& [which, q] : std::vector<std::pair<model, int>>{{model::clock, 2},
+                                                                   {model::clock, 3},
+                                                                   {model::clock, 4},
+                                                                   {model::clock, 5},
+                                                                   {model::potts, 3},
+                                                                   {model::potts, 4}})
   {
     SCOPED_TRACE(trace_name(which, q));
     auto const spin = spin_vertex_of<R>(which, q, K);
@@ -479,12 +475,11 @@ TYPED_TEST(ModelVertices, SpinAndChargeFlowsAgree)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  for (auto const which : {dense::model::clock, dense::model::potts})
+  for (auto const which : {model::clock, model::potts})
   {
     int const q = 3;
     SCOPED_TRACE(trace_name(which, q));
-    R const critical = which == dense::model::potts ? potts_model::critical_coupling<R>(q, C::precision())
-                                                    : clock_model::critical_coupling<R>(q, C::precision());
+    R const critical = critical_coupling_of<R>(which, q, C::precision());
     R const K = critical * C::real(9) / C::real(10);
     auto const spin = dense::flow(spin_vertex_of<R>(which, q, K), q * q, 1);
     auto const charge = dense::flow(charge_vertex_of<R>(which, q, K), q * q, 1);
@@ -586,6 +581,13 @@ TYPED_TEST(ModelVertices, BuildersRefuseBadInput)
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, negative, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, undefined, zero)), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(zn_vertex::spin_from_weights<R>(2, unbounded, zero)), std::invalid_argument);
+
+  EXPECT_THROW(static_cast<void>(zn_vertex::charge_from_weights<R>(1, single, zero)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(zn_vertex::charge_from_weights<R>(2, three, zero)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(zn_vertex::charge_from_weights<R>(2, pair, infinite)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(zn_vertex::charge_from_weights<R>(2, negative, zero)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(zn_vertex::charge_from_weights<R>(2, undefined, zero)), std::invalid_argument);
+  EXPECT_THROW(static_cast<void>(zn_vertex::charge_from_weights<R>(2, unbounded, zero)), std::invalid_argument);
 }
 
 // A comparison with a NaN is false, so a tensor with one element that is not finite must not reach a bound
@@ -735,7 +737,7 @@ TYPED_TEST(ModelVertices, MagnetizationIsTheFieldDerivative)
       expect_central_difference<C>(physical, h, derivative, C::real(2));
 
       auto const magnetization = spin_magnetization_of<R>(which, q, K, h);
-      auto const expected = which == dense::model::potts
+      auto const expected = which == model::potts
                                 ? combination<C>(R(C::real(q) / C::real(q - 1)), coupling_impurity,
                                                  R(C::real(-1) / C::real(q - 1)), vertex.tensor)
                                 : combination<C>(C::real(1), coupling_impurity, zero, coupling_impurity);
@@ -784,7 +786,7 @@ TYPED_TEST(ModelVertices, LargestFieldWeightIsExactlyOne)
   using R = typename C::real_type;
   R const K = C::real(9) / 10;
   auto cases = field_cases();
-  cases.emplace_back(dense::model::clock, 7);
+  cases.emplace_back(model::clock, 7);
   for (auto const& [which, q] : cases)
   {
     SCOPED_TRACE(trace_name(which, q));
@@ -834,7 +836,7 @@ TYPED_TEST(ModelVertices, FieldBuildersRefuseBadInput)
   R const one = C::real(1), h = C::real(1) / 5;
   R const infinite = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), C::precision());
   R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
-  for (auto const which : {dense::model::clock, dense::model::potts})
+  for (auto const which : {model::clock, model::potts})
     for (R const& field : {nan, infinite, R(-infinite)})
     {
       SCOPED_TRACE(trace_name(which, 3) + " h=" + format_scalar(field));
@@ -883,7 +885,7 @@ TYPED_TEST(ModelVertices, FieldBuildersRefuseBadInput)
     R const large = largest_power_of_two<C>(), K = C::real(4);
     expect_vertex_refused(2, pair, pair, K, large);
     expect_refused(2, pair, pair, pair, K, large);
-    for (auto const which : {dense::model::clock, dense::model::potts})
+    for (auto const which : {model::clock, model::potts})
     {
       EXPECT_THROW(static_cast<void>(spin_vertex_of<R>(which, 3, K, large)), std::invalid_argument);
       EXPECT_THROW(static_cast<void>(charge_vertex_of<R>(which, 3, K, large)), std::invalid_argument);
@@ -908,13 +910,12 @@ TYPED_TEST(ModelVertices, BondWeightDerivativesAreTheDifferenceQuotient)
   using C = TypeParam;
   using R = typename C::real_type;
   R const K = C::real(9) / 10;
-  for (auto const& [which, last] :
-       std::vector<std::pair<dense::model, int>>{{dense::model::clock, 6}, {dense::model::potts, 4}})
+  for (auto const& [which, last] : std::vector<std::pair<model, int>>{{model::clock, 6}, {model::potts, 4}})
     for (int q = 2; q <= last; ++q)
     {
       SCOPED_TRACE(trace_name(which, q));
-      auto const model = which;
-      auto const weights = [&](R const& coupling) { return as_tensor<C>(bond_weights_of<R>(model, q, coupling)); };
+      auto const kind = which;
+      auto const weights = [&](R const& coupling) { return as_tensor<C>(bond_weights_of<R>(kind, q, coupling)); };
       // Measured, E(d) / d^2: 0.22 (float32 and float64, clock 6), against 1/2.  As for the field, this is the
       // truncation error of the quotient, max |lambda'''| / 6, and not a rounding error, so the bound keeps a
       // factor of two only.  E(d) / E(d / 2): 3.98 to 4.05 (float32), 4.0 (float64).
@@ -934,7 +935,7 @@ TYPED_TEST(ModelVertices, EnergyIsTheCouplingDerivative)
     for (R const& h : {field_values<C>()[0], field_values<C>()[1], zero})
     {
       auto const name = trace_name(which, q) + " h=" + format_scalar(h);
-      auto const model = which;
+      auto const kind = which;
       auto const states = q;
       auto const check = [&](auto const& vertex_at, dense::tensor4<R> const& energy) {
         auto const physical = [&](R const& coupling) {
@@ -949,12 +950,12 @@ TYPED_TEST(ModelVertices, EnergyIsTheCouplingDerivative)
       };
       {
         SCOPED_TRACE(name + " spin");
-        check([&](R const& coupling) { return spin_vertex_of<R>(model, states, coupling, h); },
+        check([&](R const& coupling) { return spin_vertex_of<R>(kind, states, coupling, h); },
               spin_energy_of<R>(which, q, K, h));
       }
       {
         SCOPED_TRACE(name + " charge");
-        check([&](R const& coupling) { return charge_vertex_of<R>(model, states, coupling, h); },
+        check([&](R const& coupling) { return charge_vertex_of<R>(kind, states, coupling, h); },
               charge_energy_of<R>(which, q, K, h));
       }
     }
@@ -1031,7 +1032,7 @@ TYPED_TEST(ModelVertices, EnergyIsFiniteAtExtremeTemperatures)
   using R = typename C::real_type;
   int const q = 3;
   R const h = C::real(1) / 5;
-  auto const expect_energy = [&](dense::model which, R const& K, dense::scaled_tensor<R> const& vertex,
+  auto const expect_energy = [&](model which, R const& K, dense::scaled_tensor<R> const& vertex,
                                  dense::tensor4<R> const& magnetization, dense::tensor4<R> const& energy,
                                  R const& bound) {
     EXPECT_TRUE(math::isfinite(largest_modulus<C>(magnetization)));
@@ -1053,7 +1054,7 @@ TYPED_TEST(ModelVertices, EnergyIsFiniteAtExtremeTemperatures)
   // K = 1/100, where terms of the size 1 / K cancel: 5.0 (float32, clock) and 4.0 (float64, clock), against 64.
   R const cold_bound = 32 * C::epsilon();
   R const hot_bound = 64 * C::epsilon();
-  for (auto const which : {dense::model::clock, dense::model::potts})
+  for (auto const which : {model::clock, model::potts})
     for (auto const& [K, bound] : {std::pair<R, R>{cold, cold_bound}, std::pair<R, R>{hot, hot_bound}})
     {
       SCOPED_TRACE(trace_name(which, q) + " K=" + format_scalar(K));
@@ -1081,7 +1082,7 @@ TYPED_TEST(ModelVertices, EnergyBuildersRefuseBadInput)
   R const one = C::real(1), zero = C::real(0), h = C::real(1) / 5;
   R const infinite = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), C::precision());
   R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
-  for (auto const which : {dense::model::clock, dense::model::potts})
+  for (auto const which : {model::clock, model::potts})
   {
     SCOPED_TRACE(trace_name(which, 3));
     for (R const& field : {nan, infinite, R(-infinite)})
@@ -1131,7 +1132,7 @@ TYPED_TEST(ModelVertices, EnergyBuildersRefuseBadInput)
     SCOPED_TRACE("a prefactor out of range");
     R const K = C::real(4);
     expect_refused(pair, pair, pair, K, large);
-    for (auto const which : {dense::model::clock, dense::model::potts})
+    for (auto const which : {model::clock, model::potts})
     {
       EXPECT_THROW(static_cast<void>(spin_energy_of<R>(which, 3, K, large)), std::invalid_argument);
       EXPECT_THROW(static_cast<void>(charge_energy_of<R>(which, 3, K, large)), std::invalid_argument);
@@ -1157,11 +1158,8 @@ TYPED_TEST(ModelVertices, BlockEnergyIsTheChargeEnergy)
   using C = TypeParam;
   using R = typename C::real_type;
   R const K = C::real(1) / 2;
-  for (auto const& [which, q] : std::vector<std::pair<dense::model, int>>{{dense::model::clock, 2},
-                                                                          {dense::model::clock, 3},
-                                                                          {dense::model::clock, 5},
-                                                                          {dense::model::potts, 3},
-                                                                          {dense::model::potts, 4}})
+  for (auto const& [which, q] : std::vector<std::pair<model, int>>{
+           {model::clock, 2}, {model::clock, 3}, {model::clock, 5}, {model::potts, 3}, {model::potts, 4}})
   {
     SCOPED_TRACE(trace_name(which, q));
     auto const block = block_energy_of<R>(which, q, K);
@@ -1189,7 +1187,7 @@ TYPED_TEST(ModelVertices, BlockEnergyRefusesWhatChargeEnergyRefuses)
   using C = TypeParam;
   using R = typename C::real_type;
   R const K = C::real(1) / 2;
-  for (dense::model const which : {dense::model::clock, dense::model::potts})
+  for (model const which : {model::clock, model::potts})
   {
     SCOPED_TRACE(trace_name(which, 3));
     EXPECT_THROW((void)block_energy_of<R>(which, 3, C::real(0)), std::invalid_argument);

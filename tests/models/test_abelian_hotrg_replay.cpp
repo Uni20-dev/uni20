@@ -538,7 +538,7 @@ TYPED_TEST(AbelianHotrgReplay, ExactToriAtZeroField)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const check = [](dense::model which, int q, R const& K, int rounds) {
+  auto const check = [](model which, int q, R const& K, int rounds) {
     field_point<R> const at{which, q, K, C::real(0)};
     SCOPED_TRACE(trace_name(at) + " rounds " + std::to_string(rounds));
     auto const unit = block_vertex_of(which, q, K);
@@ -552,11 +552,11 @@ TYPED_TEST(AbelianHotrgReplay, ExactToriAtZeroField)
     expect_quantity_near("ln Z / N", record.lnz.back(), expected.lnz, R(64 * C::epsilon()));
     expect_quantity_near("u", u, expected.u, R(256 * C::epsilon()));
   };
-  check(dense::model::clock, 2, C::real(9) / 20, 1);
+  check(model::clock, 2, C::real(9) / 20, 1);
   // Bond 16 is not light in a multiprecision scalar.
-  if constexpr (C::digits() <= 53) check(dense::model::clock, 2, C::real(9) / 20, 2);
-  check(dense::model::clock, 3, C::real(3) / 4, 1);
-  check(dense::model::potts, 3, C::real(1), 1);
+  if constexpr (C::digits() <= 53) check(model::clock, 2, C::real(9) / 20, 2);
+  check(model::clock, 3, C::real(3) / 4, 1);
+  check(model::potts, 3, C::real(1), 1);
 }
 
 // With the steps held fixed the truncated ln Z / N is a function of the vertex alone,
@@ -569,7 +569,7 @@ TYPED_TEST(AbelianHotrgReplay, FrozenIsometryDerivative)
   using R = typename C::real_type;
   int const rounds = 3;
   R const N = C::real(1 << (2 * rounds));
-  auto const check = [&](dense::model which, int q, R const& K, idx bond) {
+  auto const check = [&](model which, int q, R const& K, idx bond) {
     SCOPED_TRACE(trace_name(field_point<R>{which, q, K, C::real(0)}));
     auto const unit = block_vertex_of(which, q, K);
     auto const [record, tensor, steps] = saved_flow(unit, every_move(pairs_rule(bond)), rounds);
@@ -585,8 +585,8 @@ TYPED_TEST(AbelianHotrgReplay, FrozenIsometryDerivative)
     // so the bound keeps less than a factor of two.  E(d) / E(d / 2): 3.9 to 4.2 (float32), 4.0 (float64).
     expect_central_difference<C>(F, K, R(-hotrg::expectation(at_K, 0)), C::real(2));
   };
-  check(dense::model::clock, 3, C::real(3) / 4, 4);
-  check(dense::model::potts, 3, C::real(1), 5);
+  check(model::clock, 3, C::real(3) / 4, 4);
+  check(model::potts, 3, C::real(1), 5);
 }
 
 // Without symmetry the block engine and the dense engine take the same steps, up to rounding.  The field makes
@@ -602,7 +602,7 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
     };
   };
   auto const check = [&](int q, R const& K, R const& h, idx bond, int rounds) {
-    SCOPED_TRACE(trace_name(field_point<R>{dense::model::clock, q, K, h}));
+    SCOPED_TRACE(trace_name(field_point<R>{model::clock, q, K, h}));
     auto const spin = clock_model::spin_vertex<R>(q, K, h);
     auto const magnetization = clock_model::spin_magnetization<R>(q, K, h);
     auto const energy = clock_model::spin_energy<R>(q, K, h);
