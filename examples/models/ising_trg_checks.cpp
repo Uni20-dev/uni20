@@ -20,15 +20,19 @@
 //
 // The definitions are dense_trg_reference.hpp.  tests/models/test_dense_trg.cpp runs A, B, E
 // and G, and the dispatch of the plaquette's contractions, at every configured precision.
+#include "clock_model.hpp"
 #include "dense_trg_reference.hpp"
 #include "ising_strip_reference.hpp"
 #include "ising_trg_output.hpp"
+#include "potts_model.hpp"
 
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 
 #include <cmath>
 #include <numbers>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace uni20::examples::ising_trg
 {
@@ -41,14 +45,13 @@ namespace strips = dense_hotrg::reference;
 using p::data_column;
 using trg::diagonal;
 using trg::idx;
-using trg::model;
 using trg::no_truncation;
 
 using tensor4 = trg::tensor4<double>;
 using split_result = trg::split_result<double>;
 using flow_record = trg::flow_record<double>;
 
-double critical_ising() { return trg::critical_coupling<double>(model::clock, 2, native_precision<double>()); }
+double critical_ising() { return clock_model::critical_coupling<double>(2, native_precision<double>()); }
 double null_space() { return trg::null_space_cutoff<double>(native_precision<double>()); }
 tensor4 generic(std::uint64_t seed)
 {
@@ -270,26 +273,31 @@ int run_checks(options const& o, outputs& out)
   {
     struct row
     {
-        model which;
         char const* name;
-        int q;
+        trg::scaled_tensor<double> vertex;
+        std::vector<double> weight;
         double K;
         int steps;
     };
-    for (row const& r :
-         {row{model::clock, "Ising, K 0.30", 2, 0.30, 4}, row{model::clock, "Ising at K_c", 2, critical_ising(), 4},
-          row{model::clock, "3-state clock, K 0.55", 3, 0.55, 2}, row{model::potts, "3-state Potts, K 0.9", 3, 0.9, 2},
-          row{model::clock, "4-state clock, K 0.7", 4, 0.7, 2}})
+    auto const clock = [](char const* name, int q, double K, int steps) {
+      return row{name, clock_model::charge_vertex(q, K), reference::clock_boltzmann_weights(q, K), K, steps};
+    };
+    auto const potts = [](char const* name, int q, double K, int steps) {
+      return row{name, potts_model::charge_vertex(q, K), reference::potts_boltzmann_weights(q, K), K, steps};
+    };
+    for (row const& r : {clock("Ising, K 0.30", 2, 0.30, 4), clock("Ising at K_c", 2, critical_ising(), 4),
+                         clock("3-state clock, K 0.55", 3, 0.55, 2), potts("3-state Potts, K 0.9", 3, 0.9, 2),
+                         clock("4-state clock, K 0.7", 4, 0.7, 2)})
     {
-      flow_record const record = trg::flow(trg::vertex(r.which, r.q, r.K), no_truncation, r.steps, nullptr,
-                                           trg::split_method::svd, null_space());
-      double const one_site = reference::enumerated_lnz_per_site(r.which, r.q, r.K, 1);
+      flow_record const record =
+          trg::flow(r.vertex, no_truncation, r.steps, nullptr, trg::split_method::svd, null_space());
+      double const one_site = reference::enumerated_lnz_per_site(r.weight, r.K, 1);
       double worst = std::abs(record.unit_lnz - one_site) / one_site;
       for (int k = 1; k <= r.steps; ++k)
       {
         if (k % 2 == 1 && k != 1) continue; // an odd step's torus is turned; only the two-site one is enumerated
-        double const exact = k == 1 ? reference::enumerated_lnz_per_site_of_two(r.which, r.q, r.K)
-                                    : reference::enumerated_lnz_per_site(r.which, r.q, r.K, 1 << (k / 2));
+        double const exact = k == 1 ? reference::enumerated_lnz_per_site_of_two(r.weight, r.K)
+                                    : reference::enumerated_lnz_per_site(r.weight, r.K, 1 << (k / 2));
         worst = std::max(worst, std::abs(record.lnz[static_cast<std::size_t>(k - 1)] - exact) / exact);
       }
       check(worst < 1e-13, std::string("B: ") + r.name + ": ln Z = enumerated tori", worst);
@@ -300,7 +308,7 @@ int run_checks(options const& o, outputs& out)
   //    away from the critical point and 5e-6 at it.
   for (auto const& [K, bound] : {std::pair{0.40, 2e-6}, std::pair{critical_ising(), 1e-5}})
   {
-    flow_record const record = trg::flow(trg::vertex(model::clock, 2, K), 16, 24);
+    flow_record const record = trg::flow(clock_model::charge_vertex(2, K), 16, 24);
     double const exact = trg::onsager_lnz(K), error = std::abs(record.lnz.back() - exact) / exact;
     check(error < bound, std::string("C: Onsager's free energy at bond 16, ") + (K == 0.40 ? "K 0.40" : "K_c"), error);
   }
@@ -309,7 +317,7 @@ int run_checks(options const& o, outputs& out)
   //    event to read, so the check and the table need them.
   if constexpr (UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
   {
-    flow_record const plateau = trg::flow(trg::vertex(model::clock, 2, critical_ising()), 12, 8);
+    flow_record const plateau = trg::flow(clock_model::charge_vertex(2, critical_ising()), 12, 8);
     auto const tally = backends_of_one_step(plateau.T0, 12);
     record_dispatch("host", tally);
     check(tally.contractions == 3 && tally.outside_gemm == 0, "D: all 3 contractions of a step reach GEMM",
@@ -330,7 +338,7 @@ int run_checks(options const& o, outputs& out)
         check(false, where + ": a tabulated strip exists", 0.0);
         continue;
       }
-      flow_record const record = trg::flow(trg::vertex(model::clock, 2, critical_ising() / over_tc), no_truncation,
+      flow_record const record = trg::flow(clock_model::charge_vertex(2, critical_ising() / over_tc), no_truncation,
                                            steps, nullptr, trg::split_method::svd, null_space());
       auto const spectrum = trg::ring_levels(record.T0);
       auto const X = trg::scaling_dimensions(spectrum.eigenvalues);
@@ -355,7 +363,7 @@ int run_checks(options const& o, outputs& out)
     double exact_while_wide = 0.0, last_first = 0.0, first_at_16 = 0.0, second_at_16 = 0.0;
     int last_sites = 0;
     static_cast<void>(trg::flow(
-        trg::vertex(model::clock, 2, critical_ising() / over_tc), 16, 12,
+        clock_model::charge_vertex(2, critical_ising() / over_tc), 16, 12,
         [&](flow_record const& record, tensor4 const& t) {
           int const k = record.log2_sites.back();
           if (k % 2 != 0) return;
@@ -401,7 +409,7 @@ int run_checks(options const& o, outputs& out)
     check(cut.S.size() == 4 && std::isfinite(cut.gap) && cut.gap >= 0.0 && cut.gap <= 1.0,
           "G: a cut inside the null space reports a finite gap", cut.gap);
 
-    auto const record = trg::flow(trg::vertex(model::clock, 2, 0.4), 1, 256);
+    auto const record = trg::flow(clock_model::charge_vertex(2, 0.4), 1, 256);
     check(record.log2_sites.back() == 256 && std::isfinite(record.lnz.back()),
           "G: 256 steps keep log2(sites) without overflow", record.lnz.back());
   }
@@ -470,8 +478,8 @@ int run_checks(options const& o, outputs& out)
     double const K = critical_ising();
     for (std::size_t D : {std::size_t{4}, std::size_t{8}})
     {
-      flow_record const expected = trg::flow(trg::vertex(model::clock, 2, K), D, 12);
-      flow_record const got = trg::flow<device_place>(trg::vertex(model::clock, 2, K), D, 12);
+      flow_record const expected = trg::flow(clock_model::charge_vertex(2, K), D, 12);
+      flow_record const got = trg::flow<device_place>(clock_model::charge_vertex(2, K), D, 12);
       double const lnz = largest_difference(expected.lnz, got.lnz);
       double const cut = largest_difference(expected.discarded, got.discarded);
       auto const X = trg::scaling_dimensions(trg::ring_levels(expected.T0).eigenvalues),
@@ -483,16 +491,16 @@ int run_checks(options const& o, outputs& out)
     }
     {
       // An untruncated flow on the device against the 4 x 4 torus summed over spin configurations.
-      flow_record const got = trg::flow<device_place>(trg::vertex(model::clock, 2, 0.30), no_truncation, 4, nullptr,
+      flow_record const got = trg::flow<device_place>(clock_model::charge_vertex(2, 0.30), no_truncation, 4, nullptr,
                                                       trg::split_method::svd, null_space());
-      double const exact = reference::enumerated_lnz_per_site(model::clock, 2, 0.30, 4),
+      double const exact = reference::enumerated_lnz_per_site(reference::clock_boltzmann_weights(2, 0.30), 0.30, 4),
                    gap = std::abs(got.lnz.back() - exact) / exact;
       check(got.bond_y.back() == 16 && gap < 1e-13, "H: untruncated CUDA flow = enumerated 4 x 4 torus", gap);
     }
     if constexpr (UNI20_ENABLE_DISPATCH_DIAGNOSTICS)
     {
       // Where one step on the device runs: the SVDs, the scalings by the square roots and the plaquette.
-      flow_record const plateau = trg::flow(trg::vertex(model::clock, 2, K), 12, 8);
+      flow_record const plateau = trg::flow(clock_model::charge_vertex(2, K), 12, 8);
       auto const tally = backends_of_one_step(device_place{}.upload(plateau.T0), 12);
       record_dispatch("cuda", tally);
       check(tally.contractions == 3 && tally.outside_gemm == 0, "H: all 3 contractions of a CUDA step reach GEMM",
@@ -503,7 +511,7 @@ int run_checks(options const& o, outputs& out)
       bool consistent = true;
       int observed = 0;
       static_cast<void>(
-          trg::flow<device_place>(trg::vertex(model::clock, 2, K), 4, 3, [&](auto const& r, auto const& u) {
+          trg::flow<device_place>(clock_model::charge_vertex(2, K), 4, 3, [&](auto const& r, auto const& u) {
             consistent = consistent && &r.T0 == &u;
             ++observed;
           }));

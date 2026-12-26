@@ -26,9 +26,11 @@
 //      with either sign, which changes the tensor but nothing read from it.  With
 //      --second-cuda-device=N it also checks that a step on a tensor held by device N, which is
 //      not the default, keeps its results there.
+#include "clock_model.hpp"
 #include "dense_hotrg.hpp"
 #include "ising_hotrg_output.hpp"
 #include "ising_strip_reference.hpp"
+#include "potts_model.hpp"
 
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/async/tbb_scheduler.hpp>
@@ -45,6 +47,8 @@ using namespace uni20::examples::dense_hotrg;
 
 namespace
 {
+namespace clock_model = uni20::examples::clock_model;
+namespace potts_model = uni20::examples::potts_model;
 namespace p = uni20::presentation;
 namespace d = uni20::display;
 auto const text = p::style("");
@@ -342,15 +346,28 @@ void kernel_against_the_definition()
 // B, C, D  partition functions
 // ----------------------------------------------------------------------------------------------
 
-// ln Z of the L x L torus by summing over every spin configuration.
-double enumerated_lnz(model which, int q, double K, int L)
+// The weight of a bond between spins that differ by delta = 0 .. q - 1.
+std::vector<double> clock_weights(int q, double K)
 {
-  int const sites = L * L;
   std::vector<double> weight(static_cast<std::size_t>(q));
   for (int delta = 0; delta < q; ++delta)
-    weight[static_cast<std::size_t>(delta)] = which == model::potts
-                                                  ? std::exp(delta == 0 ? K : 0.0)
-                                                  : std::exp(K * std::cos(2.0 * std::numbers::pi * delta / q));
+    weight[static_cast<std::size_t>(delta)] = std::exp(K * std::cos(2.0 * std::numbers::pi * delta / q));
+  return weight;
+}
+
+std::vector<double> potts_weights(int q, double K)
+{
+  std::vector<double> weight(static_cast<std::size_t>(q));
+  for (int delta = 0; delta < q; ++delta)
+    weight[static_cast<std::size_t>(delta)] = std::exp(delta == 0 ? K : 0.0);
+  return weight;
+}
+
+// ln Z of the L x L torus by summing over every spin configuration.
+double enumerated_lnz(std::vector<double> const& weight, int L)
+{
+  int const q = static_cast<int>(weight.size());
+  int const sites = L * L;
   std::vector<int> spin(static_cast<std::size_t>(sites), 0);
   double z = 0.0;
   for (;;)
@@ -379,9 +396,9 @@ void exact_tori()
   d::emit(p::report_builder("B  untruncated flows against enumerated partition functions"), d::stream::out);
   struct row
   {
-      model which;
       char const* name;
-      int q;
+      scaled_tensor<double> vertex;
+      std::vector<double> weight;
       double K;
       int steps;
       std::size_t D;
@@ -391,18 +408,23 @@ void exact_tori()
                                     p::data_column<int>("width").label("Width"),
                                     p::data_column<double>("error").label("Error in ln Z").scientific(1));
   results.attach(p::terminal_sink());
+  auto const clock = [](char const* name, int q, double K, int steps, std::size_t D) {
+    return row{name, clock_model::charge_vertex(q, K), clock_weights(q, K), K, steps, D};
+  };
+  auto const potts = [](char const* name, int q, double K, int steps, std::size_t D) {
+    return row{name, potts_model::charge_vertex(q, K), potts_weights(q, K), K, steps, D};
+  };
   for (row const& r :
-       {row{model::clock, "Ising", 2, 0.30, 2, 16}, row{model::clock, "Ising", 2, 0.4406867935, 2, 16},
-        row{model::clock, "3-state clock", 3, 0.55, 1, 9}, row{model::potts, "3-state Potts", 3, 0.9, 1, 9},
-        row{model::clock, "4-state clock", 4, 0.7, 1, 16}})
+       {clock("Ising", 2, 0.30, 2, 16), clock("Ising", 2, 0.4406867935, 2, 16), clock("3-state clock", 3, 0.55, 1, 9),
+        potts("3-state Potts", 3, 0.9, 1, 9), clock("4-state clock", 4, 0.7, 1, 16)})
   {
-    flow_record const record = flow(vertex(r.which, r.q, r.K), r.D, r.steps);
-    double worst = std::abs(record.unit_lnz - enumerated_lnz(r.which, r.q, r.K, 1));
+    flow_record const record = flow(r.vertex, r.D, r.steps);
+    double worst = std::abs(record.unit_lnz - enumerated_lnz(r.weight, 1));
     results.append(r.name, r.K, 1, worst);
     for (int step = 0; step < r.steps; ++step)
     {
       int const L = 2 << step;
-      double const exact = enumerated_lnz(r.which, r.q, r.K, L);
+      double const exact = enumerated_lnz(r.weight, L);
       double const gap = std::abs(record.lnz[static_cast<std::size_t>(step)] * L * L - exact) / exact;
       results.append(r.name, r.K, L, gap);
       worst = std::max(worst, gap);
@@ -416,8 +438,8 @@ void clock_is_potts_at_q3()
 {
   d::emit(p::report_builder("C  the q = 3 clock model at K is the 3-state Potts model at 3K/2"), d::stream::out);
   double const K = 0.6;
-  flow_record const clock = flow(vertex(model::clock, 3, K), 9, 8),
-                    potts = flow(vertex(model::potts, 3, 1.5 * K), 9, 8);
+  flow_record const clock = flow(clock_model::charge_vertex(3, K), 9, 8),
+                    potts = flow(potts_model::charge_vertex(3, 1.5 * K), 9, 8);
   double const gap = std::abs(clock.lnz.back() - (potts.lnz.back() - K));
   d::emit(text("D 9, L 256: ln Z / N clock {:.14f}, Potts - K {:.14f}, difference {:.1e}", clock.lnz.back(),
                potts.lnz.back() - K, gap),
@@ -431,9 +453,9 @@ void onsager()
   // What is left is the truncation: about 3e-6 away from the critical point and 1.4e-5 at it.
   for (auto const& [K, bound] :
        {std::pair{0.40, 1e-5},
-        std::pair{critical_coupling<double>(model::clock, 2, uni20::native_precision<double>()), 5e-5}})
+        std::pair{clock_model::critical_coupling<double>(2, uni20::native_precision<double>()), 5e-5}})
   {
-    flow_record const record = flow(vertex(model::clock, 2, K), 8, 12);
+    flow_record const record = flow(clock_model::charge_vertex(2, K), 8, 12);
     double const exact = onsager_lnz(K), error = std::abs(record.lnz.back() - exact) / exact;
     d::emit(text("K {:.10f}: ln Z / N {:.12f}, Onsager {:.12f}, relative error {:.1e} (bound {:.0e})", K,
                  record.lnz.back(), exact, error, bound),
@@ -450,8 +472,9 @@ void every_contraction_in_gemm()
 {
   d::emit(p::report_builder("E  where the contractions of one round run"), d::stream::out);
   constexpr int bond = 12;
-  flow_record const plateau = flow(
-      vertex(model::clock, 2, critical_coupling<double>(model::clock, 2, uni20::native_precision<double>())), bond, 6);
+  flow_record const plateau =
+      flow(clock_model::charge_vertex(2, clock_model::critical_coupling<double>(2, uni20::native_precision<double>())),
+           bond, 6);
   std::vector<std::pair<std::string, std::string>> walks;
   {
     uni20::linalg::dispatch_diagnostics::scoped_sink const watch(
@@ -506,8 +529,8 @@ void transfer_matrix_against_the_exact_strip()
         report(false, "a tabulated strip exists for this width and temperature");
         continue;
       }
-      tensor4 t = vertex(model::clock, 2,
-                         critical_coupling<double>(model::clock, 2, uni20::native_precision<double>()) / over_tc)
+      tensor4 t = clock_model::charge_vertex(
+                      2, clock_model::critical_coupling<double>(2, uni20::native_precision<double>()) / over_tc)
                       .tensor;
       for (int step = 0; step < rounds; ++step)
         t = one_round(t, no_truncation);
@@ -552,9 +575,9 @@ void truncated_flow_against_the_exact_strip()
                                       p::data_column<double>("exact_x2").label("Exact X_2").fixed(6),
                                       p::data_column<double>("error").label("Max error").scientific(1));
     results.attach(p::terminal_sink());
-    tensor4 t =
-        vertex(model::clock, 2, critical_coupling<double>(model::clock, 2, uni20::native_precision<double>()) / over_tc)
-            .tensor;
+    tensor4 t = clock_model::charge_vertex(
+                    2, clock_model::critical_coupling<double>(2, uni20::native_precision<double>()) / over_tc)
+                    .tensor;
     double exact_while_wide = 0.0, last_first = 0.0, first_at_16 = 0.0, second_at_16 = 0.0;
     long long last_sites = 0;
     for (int rounds = 1; rounds <= 6; ++rounds)
@@ -619,7 +642,7 @@ void inputs_at_the_edge()
            "a cut inside the null space of the gram reports a finite gap");
   }
 
-  auto const unit = vertex(model::clock, 2, 0.4);
+  auto const unit = clock_model::charge_vertex(2, 0.4);
   auto const record = flow(unit, 1, 128);
   report(record.log2_width.back() == 128 && std::isfinite(record.lnz.back()),
          "128 rounds retain the lattice width as an exponent without overflow");
@@ -685,9 +708,9 @@ void the_step_on_cuda_tensors()
             d::stream::out);
     report(off < 1e-13, "the update network on CUDA tensors is the host's");
   }
-  double const K = critical_coupling<double>(model::clock, 2, uni20::native_precision<double>());
+  double const K = clock_model::critical_coupling<double>(2, uni20::native_precision<double>());
   {
-    flow_record const start = flow(vertex(model::clock, 2, K), 4, 2); // a generic 4^4 tensor
+    flow_record const start = flow(clock_model::charge_vertex(2, K), 4, 2); // a generic 4^4 tensor
     auto const t_device = device_place{}.upload(start.T0);
     for (axis along : {axis::y, axis::x})
     {
@@ -709,8 +732,8 @@ void the_step_on_cuda_tensors()
   for (std::size_t D : {std::size_t{3}, std::size_t{8}})
   {
     int const rounds = 6;
-    flow_record const expected = flow(vertex(model::clock, 2, K), D, rounds);
-    flow_record const got = flow<device_place>(vertex(model::clock, 2, K), D, rounds);
+    flow_record const expected = flow(clock_model::charge_vertex(2, K), D, rounds);
+    flow_record const got = flow<device_place>(clock_model::charge_vertex(2, K), D, rounds);
     double const lnz = largest_difference(expected.lnz, got.lnz);
     double const cut = std::max(largest_difference(expected.discarded_y, got.discarded_y),
                                 largest_difference(expected.discarded_x, got.discarded_x));
@@ -722,8 +745,8 @@ void the_step_on_cuda_tensors()
   {
     // The eigh cut on the device (cuSOLVER syevd) keeps the subspace of the host's SVD cut.
     int const rounds = 6;
-    flow_record const expected = flow(vertex(model::clock, 2, K), 8, rounds);
-    flow_record const got = flow<device_place>(vertex(model::clock, 2, K), 8, rounds, nullptr, cut_method::eigh);
+    flow_record const expected = flow(clock_model::charge_vertex(2, K), 8, rounds);
+    flow_record const got = flow<device_place>(clock_model::charge_vertex(2, K), 8, rounds, nullptr, cut_method::eigh);
     double const lnz = largest_difference(expected.lnz, got.lnz);
     double const cut = std::max(largest_difference(expected.discarded_y, got.discarded_y),
                                 largest_difference(expected.discarded_x, got.discarded_x));
@@ -731,13 +754,13 @@ void the_step_on_cuda_tensors()
             d::stream::out);
     report(lnz < 1e-11 && cut < 1e-9, "the eigh cut on CUDA tensors keeps the subspace of the host's SVD cut");
     flow_record const selected =
-        flow<device_place>(vertex(model::clock, 2, K), 8, rounds, nullptr, cut_method::selected_eigh);
+        flow<device_place>(clock_model::charge_vertex(2, K), 8, rounds, nullptr, cut_method::selected_eigh);
     double const selected_lnz = largest_difference(expected.lnz, selected.lnz);
     d::emit(text("bond 8, selected-eigh cut: ln Z / N off the host's SVD cut by {:.1e}", selected_lnz), d::stream::out);
     report(selected_lnz < 1e-11, "the selected-eigh cut on CUDA tensors keeps the subspace of the host's SVD cut");
     for (cut_method method : {cut_method::jacobi_eigh, cut_method::jacobi_svd})
     {
-      flow_record const jacobi = flow<device_place>(vertex(model::clock, 2, K), 8, rounds, nullptr, method);
+      flow_record const jacobi = flow<device_place>(clock_model::charge_vertex(2, K), 8, rounds, nullptr, method);
       double const jacobi_lnz = largest_difference(expected.lnz, jacobi.lnz);
       d::emit(text("bond 8, {} cut: ln Z / N off the host's SVD cut by {:.1e}", cut_method_name(method), jacobi_lnz),
               d::stream::out);
@@ -749,7 +772,7 @@ void the_step_on_cuda_tensors()
   {
     // A step on a tensor held by a device that is not the runtime's default stays on that device.
     int const other = *second_cuda_device;
-    flow_record const start = flow(vertex(model::clock, 2, K), 4, 2);
+    flow_record const start = flow(clock_model::charge_vertex(2, K), 4, 2);
     auto const t_other = uni20::to_device(start.T0, other);
     step_result const expected = coarse_grain(start.T0, axis::x, 6);
     auto const got = coarse_grain(t_other, axis::x, 6);
@@ -766,7 +789,7 @@ void the_step_on_cuda_tensors()
     // The observer of a CUDA flow sees the same record as on the host: T0 is the tensor it is given.
     bool consistent = true;
     int observed = 0;
-    static_cast<void>(flow<device_place>(vertex(model::clock, 2, K), 4, 3, [&](auto const& r, auto const& t) {
+    static_cast<void>(flow<device_place>(clock_model::charge_vertex(2, K), 4, 3, [&](auto const& r, auto const& t) {
       consistent = consistent && &r.T0 == &t;
       ++observed;
     }));
@@ -826,7 +849,7 @@ int run_flow(std::size_t D, int rounds, std::string_view temperature, uni20::Pre
   cut_method const method = requested.value_or(default_cut_method<R>);
   R const ratio = read_real<R>(temperature, precision);
   if (!uni20::isfinite(ratio) || ratio <= 0) throw std::invalid_argument("temperature must be finite and positive");
-  R const K = critical_coupling<R>(model::clock, 2, precision) / ratio;
+  R const K = clock_model::critical_coupling<R>(2, precision) / ratio;
   R const exact = onsager_lnz(K, quadrature_points);
   p::report_builder setup("Dense HOTRG, 2D Ising");
   setup.field("T/Tc", uni20::format_scalar(ratio))
@@ -841,7 +864,7 @@ int run_flow(std::size_t D, int rounds, std::string_view temperature, uni20::Pre
   auto results = make_flow_table<R>(precision);
   results.attach(p::terminal_sink());
   auto const record = flow<Place>(
-      vertex(model::clock, 2, K), D, rounds,
+      clock_model::charge_vertex(2, K), D, rounds,
       [&](auto const& r, auto const& t) {
         auto const i = r.log2_width.size() - 1;
         int const exponent = r.log2_width[i];
@@ -931,7 +954,7 @@ int run_cut_benchmark(std::vector<std::size_t> const& bonds, int rounds, int rep
   std::size_t method_width = 0;
   for (cut_method method : methods)
     method_width = std::max(method_width, std::string_view(cut_method_name(method)).size());
-  double const K = critical_coupling<double>(model::clock, 2, uni20::native_precision<double>());
+  double const K = clock_model::critical_coupling<double>(2, uni20::native_precision<double>());
   // The projector comparison and all benchmarked solvers require identical rank.
   constexpr auto fixed_rank = uni20::linalg::ClusterMode::Split;
   using clock = std::chrono::steady_clock;
@@ -955,7 +978,7 @@ int run_cut_benchmark(std::vector<std::size_t> const& bonds, int rounds, int rep
   cuts.attach(p::terminal_sink());
   for (std::size_t D : bonds)
   {
-    flow_record const plateau = flow(vertex(model::clock, 2, K), D, 4, nullptr, cut_method::svd, {}, fixed_rank);
+    flow_record const plateau = flow(clock_model::charge_vertex(2, K), D, 4, nullptr, cut_method::svd, {}, fixed_rank);
     tensor4 const theta = gram(plateau.T0, axis::y);
     auto const reference = detail::cut_gram(theta, D, cut_method::eigh);
     for (cut_method method : methods)
@@ -1014,7 +1037,7 @@ int run_cut_benchmark(std::vector<std::size_t> const& bonds, int rounds, int rep
     {
       auto const start = clock::now();
       flow_record const record =
-          flow<Place>(vertex(model::clock, 2, K), D, rounds, nullptr, method, sketch, fixed_rank);
+          flow<Place>(clock_model::charge_vertex(2, K), D, rounds, nullptr, method, sketch, fixed_rank);
       double const seconds = std::chrono::duration<double>(clock::now() - start).count();
       auto const X = scaling_dimensions(ring_levels(record.T0).eigenvalues);
       double const lnz = record.lnz.back(), x1 = X.size() > 1 ? X[1] : HUGE_VAL;
