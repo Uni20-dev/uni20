@@ -4,6 +4,7 @@
 #include "../../examples/models/clock_potts_hotrg.hpp"
 #include "../../examples/models/dense_hotrg.hpp"
 #include "../numerics/precision_cases.hpp"
+#include "hotrg_test_support.hpp"
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -30,6 +31,9 @@ namespace hotrg = uni20::examples::abelian_hotrg;
 namespace charge_labels = uni20::examples::charge_labels;
 using charge_labels::charge_group;
 using hotrg::idx;
+using uni20::test::hotrg_support::every_move;
+using uni20::test::hotrg_support::pairs_rule;
+using uni20::test::hotrg_support::relatively_near;
 
 // The element types uni20::block_svd has a provider for, as in test_u1_hotrg.cpp.
 using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, PrecisionCase<PrecisionKind::float64, false>
@@ -143,9 +147,6 @@ TEST(HotrgChargeGroup, AdaptersSpeakInCharges)
 
 template <class C> class ZnHotrgCuts : public PrecisionTest<C> {};
 TYPED_TEST_SUITE(ZnHotrgCuts, Cases);
-
-// The pairs rule with a largest bond dimension.
-hotrg::cut_rule pairs_rule(idx total) { return {.kind = hotrg::cut_kind::conjugate_pairs, .total = total}; }
 
 TYPED_TEST(ZnHotrgCuts, ZTwoLabelOneCountsOnce)
 {
@@ -269,13 +270,6 @@ TYPED_TEST(ZnHotrgCuts, GlobalRuleResolvesATiedPairByClusterMode)
   EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), g.by_charge(std::map<int, idx>{{0, 1}}));
 }
 
-// Whether |a - b| is at most `bound` times the larger of |a| and |b|.
-template <class R> bool relatively_near(R const& a, R const& b, R const& bound)
-{
-  using math::abs;
-  return abs(a - b) <= bound * std::max(abs(a), abs(b));
-}
-
 // ---------------------------------------------------------------------------------------------
 // The temperature of the clock and Potts example
 // ---------------------------------------------------------------------------------------------
@@ -323,9 +317,6 @@ template <class C> auto fraction_of_critical(dense::model which, int q, int nume
 
 // A rule that keeps every state above rounding, so that a step is a change of basis.
 hotrg::cut_rule untruncated() { return {.relative_cutoff = 1e-14}; }
-
-// A schedule with one rule for every move.
-hotrg::cut_schedule every_move(hotrg::cut_rule const& rule) { return {.rule = rule}; }
 
 // The trace label of a model, as "clock q=3".
 std::string trace_name(dense::model which, int q)

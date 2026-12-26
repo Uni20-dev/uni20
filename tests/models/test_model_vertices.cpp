@@ -5,6 +5,7 @@
 #include "../../examples/models/potts_model.hpp"
 #include "../../examples/models/zn_vertex.hpp"
 #include "../numerics/precision_cases.hpp"
+#include "hotrg_test_support.hpp"
 #include <gtest/gtest-spi.h>
 #include <gtest/gtest.h>
 
@@ -27,6 +28,9 @@ namespace clock_model = uni20::examples::clock_model;
 namespace potts_model = uni20::examples::potts_model;
 namespace zn_vertex = uni20::examples::zn_vertex;
 using hotrg::idx;
+using uni20::test::hotrg_support::block_energy_of;
+using uni20::test::hotrg_support::block_vertex_of;
+using uni20::test::hotrg_support::relatively_near;
 
 // The element types uni20::block_svd has a provider for, as in test_u1_hotrg.cpp.
 using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, PrecisionCase<PrecisionKind::float64, false>
@@ -35,12 +39,6 @@ using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, Preci
                              PrecisionCase<PrecisionKind::float128, false>
 #endif
                              >;
-
-// The block vertex of the module of a model.
-template <class R> auto block_vertex_of(dense::model which, int q, R const& K)
-{
-  return which == dense::model::potts ? potts_model::block_vertex<R>(q, K) : clock_model::block_vertex<R>(q, K);
-}
 
 // The dense charge-basis vertex of the module of a model.
 template <class R> auto charge_vertex_of(dense::model which, int q, R const& K)
@@ -183,6 +181,46 @@ template <class C, class R> R largest_difference(dense::tensor4<R> const& a, den
   return worst;
 }
 
+// The mirror image of a block tensor against a dense tensor, both in the layout [u, l, r, d]: the extents
+// of the mirror image, the largest modulus of a difference and the largest modulus of the dense tensor.
+// The two moduli are NaN, with nothing compared, if the extents of the two tensors differ.
+template <class R> struct MirrorComparison
+{
+    std::array<idx, 4> extents;
+    R worst;
+    R largest;
+};
+
+template <class C, class R>
+MirrorComparison<R> mirror_comparison(hotrg::site_tensor<R> const& block, dense::tensor4<R> const& t)
+{
+  auto const mirrored = hotrg::reference::to_dense_reference(block);
+  for (std::size_t leg = 0; leg < 4; ++leg)
+  {
+    if (mirrored.n[leg] != static_cast<idx>(t.extent(leg)))
+    {
+      R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
+      return {mirrored.n, nan, nan};
+    }
+  }
+  // A BlockSpace keeps its sectors in the packed order of the charges, which for Z(4) is not the
+  // residue order, so the dense index of the mirror image is looked up by its charge.
+  auto const vertical = hotrg::reference::dense_charges(block.domain().template space<0>());
+  auto const horizontal = hotrg::reference::dense_charges(block.domain().template space<1>());
+  R largest = C::real(0);
+  R worst = C::real(0);
+  for (idx u = 0; u < mirrored.n[0]; ++u)
+    for (idx l = 0; l < mirrored.n[1]; ++l)
+      for (idx r = 0; r < mirrored.n[2]; ++r)
+        for (idx d = 0; d < mirrored.n[3]; ++d)
+        {
+          R const expected = t[vertical[u], horizontal[l], horizontal[r], vertical[d]];
+          largest = larger_modulus<C>(largest, R(math::abs(expected)));
+          worst = larger_modulus<C>(worst, R(math::abs(mirrored.at(u, l, r, d) - expected)));
+        }
+  return {mirrored.n, worst, largest};
+}
+
 // A list as a tensor with one leg.
 template <class C, class R> dense::tensor4<R> as_tensor(std::vector<R> const& list)
 {
@@ -276,13 +314,6 @@ std::string trace_name(dense::model which, int q)
   return std::string(which == dense::model::potts ? "potts" : "clock") + " q=" + std::to_string(q);
 }
 
-// Whether |a - b| is at most `bound` times the larger of |a| and |b|.
-template <class R> bool relatively_near(R const& a, R const& b, R const& bound)
-{
-  using math::abs;
-  return abs(a - b) <= bound * std::max(abs(a), abs(b));
-}
-
 template <class C> class ModelVertices : public PrecisionTest<C> {};
 TYPED_TEST_SUITE(ModelVertices, Cases);
 
@@ -301,23 +332,8 @@ TYPED_TEST(ModelVertices, DenseFormIsTheDenseVertex)
     SCOPED_TRACE(trace_name(which, q));
     auto const block = block_vertex_of<R>(which, q, K);
     auto const reference = charge_vertex_of<R>(which, q, K);
-    auto const mirrored = hotrg::reference::to_dense_reference(block.tensor);
-    ASSERT_EQ(mirrored.n, (std::array<idx, 4>{idx(q), idx(q), idx(q), idx(q)}));
-    // A BlockSpace keeps its sectors in the packed order of the charges, which for Z(4) is not the
-    // residue order, so the dense index of the mirror image is looked up by its charge.
-    auto const vertical = hotrg::reference::dense_charges(block.tensor.domain().template space<0>());
-    auto const horizontal = hotrg::reference::dense_charges(block.tensor.domain().template space<1>());
-    R largest = C::real(0);
-    R worst = C::real(0);
-    for (idx u = 0; u < idx(q); ++u)
-      for (idx l = 0; l < idx(q); ++l)
-        for (idx r = 0; r < idx(q); ++r)
-          for (idx d = 0; d < idx(q); ++d)
-          {
-            R const expected = reference.tensor[vertical[u], horizontal[l], horizontal[r], vertical[d]];
-            largest = larger_modulus<C>(largest, R(math::abs(expected)));
-            worst = larger_modulus<C>(worst, R(math::abs(mirrored.at(u, l, r, d) - expected)));
-          }
+    auto const [extents, worst, largest] = mirror_comparison<C>(block.tensor, reference.tensor);
+    ASSERT_EQ(extents, (std::array<idx, 4>{idx(q), idx(q), idx(q), idx(q)}));
     EXPECT_LE(worst, 4 * C::epsilon() * largest) << "largest difference " << format_scalar(worst);
     expect_equal(block.log_prefactor, 2 * K);
   }
@@ -1028,10 +1044,17 @@ TYPED_TEST(ModelVertices, EnergyBuildersRefuseBadInput)
     EXPECT_THROW(static_cast<void>(zn_vertex::charge_energy_impurity<R>(2, lambda, derivative, coupling, K, field)),
                  std::invalid_argument);
   };
+  auto const expect_block_refused = [&](std::vector<R> const& lambda, std::vector<R> const& derivative) {
+    EXPECT_THROW(static_cast<void>(zn_vertex::block_energy_impurity<R>(2, lambda, derivative, one)),
+                 std::invalid_argument);
+  };
   EXPECT_NO_THROW(static_cast<void>(zn_vertex::spin_energy_impurity<R>(2, pair, pair, pair, one, h)));
   EXPECT_NO_THROW(static_cast<void>(zn_vertex::charge_energy_impurity<R>(2, pair, pair, pair, one, h)));
+  EXPECT_NO_THROW(static_cast<void>(zn_vertex::block_energy_impurity<R>(2, pair, pair, one)));
   expect_refused({one, zero}, pair, pair, one, h);
   expect_refused({zero, one}, pair, pair, one, h);
+  expect_block_refused({one, zero}, pair);
+  expect_block_refused({zero, one}, pair);
   for (std::vector<R> const& wrong : {std::vector<R>{}, std::vector<R>{one}, std::vector<R>{one, one, one},
                                       std::vector<R>{one, nan}, std::vector<R>{one, infinite}})
   {
@@ -1042,6 +1065,8 @@ TYPED_TEST(ModelVertices, EnergyBuildersRefuseBadInput)
     expect_refused(wrong, pair, pair, one, h);
     expect_refused(pair, wrong, pair, one, h);
     expect_refused(pair, pair, wrong, one, h);
+    expect_block_refused(wrong, pair);
+    expect_block_refused(pair, wrong);
   }
   R const large = largest_power_of_two<C>();
   {
@@ -1056,12 +1081,62 @@ TYPED_TEST(ModelVertices, EnergyBuildersRefuseBadInput)
   }
   {
     SCOPED_TRACE("a positive weight too small to divide by");
-    // 1 / (2 tiny), the g_m of both calls up to rounding, is 4 times the largest power of two.
+    // 1 / (2 tiny), the g_m of every call up to rounding, is 4 times the largest power of two.
     R const tiny = 1 / large / 8;
     ASSERT_TRUE(tiny > 0);
     EXPECT_THROW(static_cast<void>(zn_vertex::charge_energy_impurity<R>(2, {one, tiny}, pair, pair, one, h)),
                  std::invalid_argument);
     EXPECT_THROW(static_cast<void>(clock_model::charge_energy<R>(2, tiny, h)), std::invalid_argument);
+    expect_block_refused({one, tiny}, pair);
+    EXPECT_THROW(static_cast<void>(clock_model::block_energy<R>(2, tiny)), std::invalid_argument);
+  }
+}
+
+// The mirror image of the block energy impurity is the dense energy impurity at zero field, and its keys
+// and spaces are those of the block vertex.
+TYPED_TEST(ModelVertices, BlockEnergyIsTheChargeEnergy)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(1) / 2;
+  for (auto const& [which, q] : std::vector<std::pair<dense::model, int>>{{dense::model::clock, 2},
+                                                                          {dense::model::clock, 3},
+                                                                          {dense::model::clock, 5},
+                                                                          {dense::model::potts, 3},
+                                                                          {dense::model::potts, 4}})
+  {
+    SCOPED_TRACE(trace_name(which, q));
+    auto const block = block_energy_of<R>(which, q, K);
+    auto const vertex = block_vertex_of<R>(which, q, K);
+    EXPECT_TRUE(block.codomain() == vertex.tensor.codomain());
+    EXPECT_TRUE(block.domain() == vertex.tensor.domain());
+    ASSERT_TRUE(std::ranges::equal(block.stored_keys(), vertex.tensor.stored_keys()));
+
+    auto const reference = charge_energy_of<R>(which, q, K, C::real(0));
+    auto const [extents, worst, largest] = mirror_comparison<C>(block, reference);
+    ASSERT_EQ(extents, (std::array<idx, 4>{idx(q), idx(q), idx(q), idx(q)}));
+    EXPECT_TRUE(largest > C::real(0)) << format_scalar(largest);
+    // Measured: 0 in every case, in float32 and float64.
+    EXPECT_LE(worst, 16 * C::epsilon() * largest) << "largest difference " << format_scalar(worst);
+
+    auto const parallel = block_energy_of<R, ParallelPackedSparseBlockStorage<>>(which, q, K);
+    ASSERT_TRUE(std::ranges::equal(parallel.stored_keys(), block.stored_keys()));
+    for (auto const& key : block.stored_keys())
+      expect_equal(parallel.block(key)[0, 0, 0, 0], block.block(key)[0, 0, 0, 0]);
+  }
+}
+
+TYPED_TEST(ModelVertices, BlockEnergyRefusesWhatChargeEnergyRefuses)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = C::real(1) / 2;
+  for (dense::model const which : {dense::model::clock, dense::model::potts})
+  {
+    SCOPED_TRACE(trace_name(which, 3));
+    EXPECT_THROW((void)block_energy_of<R>(which, 3, C::real(0)), std::invalid_argument);
+    EXPECT_THROW((void)charge_energy_of<R>(which, 3, C::real(0), C::real(0)), std::invalid_argument);
+    EXPECT_THROW((void)block_energy_of<R>(which, 1, K), std::invalid_argument);
   }
 }
 } // namespace

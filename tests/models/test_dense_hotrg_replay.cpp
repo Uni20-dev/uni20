@@ -4,6 +4,7 @@
 #include "../../examples/models/potts_model.hpp"
 #include "../../examples/models/zn_vertex.hpp"
 #include "../numerics/precision_cases.hpp"
+#include "hotrg_test_support.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <gtest/gtest.h>
@@ -22,6 +23,7 @@ namespace potts_model = uni20::examples::potts_model;
 namespace zn_vertex = uni20::examples::zn_vertex;
 using namespace uni20;
 using namespace uni20::test;
+using namespace uni20::test::hotrg_support;
 
 using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, PrecisionCase<PrecisionKind::float64, false>
 #if UNI20_HAS_MPLAPACK_FLOAT80
@@ -260,21 +262,6 @@ TYPED_TEST(DenseHotrgReplay, ReplayRefusesBadInput)
   }
 }
 
-// A model in a field: K = J / T, and h in units of J.
-template <class R> struct field_point
-{
-    hotrg::model which;
-    int q;
-    R K;
-    R h;
-};
-
-template <class R> std::string trace_name(field_point<R> const& at)
-{
-  return std::string(at.which == hotrg::model::potts ? "potts" : "clock") + " q=" + std::to_string(at.q) +
-         " K=" + format_scalar(at.K) + " h=" + format_scalar(at.h);
-}
-
 enum class basis
 {
   spin,
@@ -313,95 +300,6 @@ template <class R> hotrg::tensor4<R> coupling_impurity_of(field_point<R> const& 
   return zn_vertex::spin_site_impurity<R>(q, lambda, c, c, K, h);
 }
 
-// ln Z / N, the order parameter m and the energy per site u in units of J.
-template <class R> struct observables
-{
-    R lnz;
-    R m;
-    R u;
-};
-
-// A compensated sum.  A plain sum over the 65536 configurations of the 4 x 4 torus loses thousands of
-// epsilon, more than the flow it is the reference for.
-template <class R> struct compensated_sum
-{
-    R total;
-    R excess; // what the additions so far put into `total` beyond the terms
-
-    void add(R const& term)
-    {
-      R const corrected = term - excess;
-      R const next = total + corrected;
-      excess = (next - total) - corrected;
-      total = next;
-    }
-};
-
-// The sum over every configuration of the periodic L x L square, with two bonds per site:
-//   -E / J = sum over bonds of e(s - s') + h sum over sites of c(s).
-// e, c and the order parameter o are written from their definitions, not taken from the model modules.
-template <class C, class R> observables<R> enumerate_torus(field_point<R> const& at, int L)
-{
-  auto const& [which, q, K, h] = at;
-  std::vector<R> e, c, o;
-  for (int s = 0; s < q; ++s)
-  {
-    if (which == hotrg::model::potts)
-    {
-      e.push_back(C::real(s == 0 ? 1 : 0));
-      c.push_back(e.back());
-      o.push_back(C::real(s == 0 ? q - 1 : -1) / C::real(q - 1));
-    }
-    else
-    {
-      e.push_back(math::cospi(C::real(2 * s) / C::real(q)));
-      c.push_back(e.back());
-      o.push_back(e.back());
-    }
-  }
-  int const sites = L * L;
-  std::vector<R> minus_energy, order;
-  std::vector<int> spin(static_cast<std::size_t>(sites), 0);
-  auto const spin_at = [&](int row, int column) { return spin[static_cast<std::size_t>((row % L) * L + column % L)]; };
-  for (bool more = true; more;)
-  {
-    R bonds = C::real(0), field = C::real(0), moment = C::real(0);
-    for (int row = 0; row < L; ++row)
-      for (int column = 0; column < L; ++column)
-      {
-        int const s = spin_at(row, column);
-        for (int const neighbour : {spin_at(row + 1, column), spin_at(row, column + 1)})
-          bonds += e[static_cast<std::size_t>((s - neighbour + q) % q)];
-        field += c[static_cast<std::size_t>(s)];
-        moment += o[static_cast<std::size_t>(s)];
-      }
-    minus_energy.push_back(bonds + h * field);
-    order.push_back(moment);
-    // The next configuration, counting in base q.
-    more = false;
-    for (int& s : spin)
-    {
-      if (++s < q)
-      {
-        more = true;
-        break;
-      }
-      s = 0;
-    }
-  }
-  R const largest = *std::max_element(minus_energy.begin(), minus_energy.end());
-  compensated_sum<R> Z{C::real(0), C::real(0)}, moment = Z, energy = Z;
-  for (std::size_t i = 0; i < order.size(); ++i)
-  {
-    R const weight = math::exp(K * (minus_energy[i] - largest));
-    Z.add(weight);
-    moment.add(R(weight * order[i]));
-    energy.add(R(-weight * minus_energy[i]));
-  }
-  R const N = C::real(sites);
-  return {(K * largest + math::log(Z.total)) / N, moment.total / Z.total / N, energy.total / Z.total / N};
-}
-
 template <class R> struct measured_flow
 {
     std::vector<hotrg::saved_step<R>> steps;
@@ -429,23 +327,6 @@ template <class R> bool truncates(std::vector<hotrg::saved_step<R>> const& steps
     auto const [fused, kept] = fused_and_kept(step);
     return kept < fused;
   });
-}
-
-template <class R>
-void expect_observables_near(observables<R> const& actual, observables<R> const& expected, observables<R> const& bound)
-{
-  {
-    SCOPED_TRACE("ln Z / N");
-    expect_error_at_most(actual.lnz, expected.lnz, bound.lnz);
-  }
-  {
-    SCOPED_TRACE("m");
-    expect_error_at_most(actual.m, expected.m, bound.m);
-  }
-  {
-    SCOPED_TRACE("u");
-    expect_error_at_most(actual.u, expected.u, bound.u);
-  }
 }
 
 // Without truncation the flow is the partition function of the torus, and the carried impurities give its
@@ -500,21 +381,6 @@ TYPED_TEST(DenseHotrgReplay, ExactToriWithAField)
   // u = -0.020 are what is left of terms of order one that cancel, so rounding errors of 0.5 and 12 epsilon
   // in the sums are this large relative to them.
   check({clock, 3, C::real(1) / 100, C::real(1) / 5}, 9, 1, relative(R(32 * eps), R(8192 * eps), R(8192 * eps)));
-}
-
-// The central-difference rule of test_model_vertices.cpp for a number, S = max(1, |f(x)|).
-template <class C, class R, class F>
-void expect_central_difference(F const& f, R const& x, R const& analytic, R const& factor)
-{
-  auto const error = [&](R const& d) { return R(math::abs((f(R(x + d)) - f(R(x - d))) / (2 * d) - analytic)); };
-  R const d = math::pow(C::epsilon(), C::real(1) / C::real(6));
-  R const full = error(d), half = error(d / 2);
-  R const size = std::max(C::real(1), R(math::abs(f(x))));
-  R const floor = 64 * C::epsilon() * size / d;
-  EXPECT_TRUE(math::isfinite(full) && math::isfinite(half));
-  EXPECT_TRUE(full <= factor * d * d) << format_scalar(full) << " at step " << format_scalar(d);
-  EXPECT_TRUE(half <= full / 3 || full < floor)
-      << format_scalar(half) << " after " << format_scalar(full) << ", rounding floor " << format_scalar(floor);
 }
 
 struct truncated_flow_size

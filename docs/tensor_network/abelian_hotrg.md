@@ -11,12 +11,13 @@ Z(q) vertex. The dense counterpart is [Dense HOTRG](dense_hotrg.md), which
 
 | File | Contents |
 | --- | --- |
-| `abelian_hotrg.hpp` | the site tensor, the cut rules, the step, the flow, the ring readers |
+| `abelian_hotrg.hpp` | the site tensor, the cut rules, the step with its isometry, the flow with its step observer, the ring readers |
+| `abelian_hotrg_replay.hpp` | saved half steps of a flow, and their replay with impurity tensors |
 | `charge_labels.hpp` | `group_kind`, `charge_group` and `charges_of`: integer labels of one U(1) or Z(N) factor, for the models and the programs |
 | `abelian_hotrg_reference.hpp` | the same quantities by dense loops on integer labels, for comparison only |
 | `xy_model.hpp` | the XY model: `block_vertex`, its U(1) block vertex |
-| `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, and the dense vertex in a field with its magnetization and energy impurities |
-| `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor, and the dense vertices and one-site impurities in a field |
+| `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, the block energy impurity, and the dense vertex in a field with its magnetization and energy impurities |
+| `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor, the block energy impurity, and the dense vertices and one-site impurities in a field |
 | `clock_potts_hotrg.hpp` | the vertices and impurities of the selected model, `coupling` and `field`, the example's ring reader, and `dense_run`, the dense flow with its two impurities |
 | `xy_hotrg_example.cpp` and the other `xy_hotrg_*` files | the XY executable, its checks and level spectroscopy |
 | `clock_potts_hotrg_example.cpp` and the other `clock_potts_hotrg_*` files | the clock and Potts executable and the table behind `--check` |
@@ -89,7 +90,9 @@ logarithmic prefactor `2K`.
 The dense forms of the clock and Potts models take an external field `h`, any
 finite real number, in units of `J`. With `K = J / T` and the states
 `s = 0 .. q-1`, the partition function is `Z = sum exp(-K E / J)`. A field breaks
-Z(q), so there is no block form with one.
+Z(q), so there is no Z(q) block form with one. The
+[replay of a block flow](#step-observer-saved-steps-and-replay) carries the
+magnetization only in a flow without symmetry.
 
 The clock model is written with the angle of the spin, `theta_s = 2 pi s / q`:
 
@@ -199,6 +202,18 @@ positive. In the spin basis the rounding error of `u` grows about as
 `h = 0.2`, against the enumerated 2 x 2 torus in fp64, it is `8.7e-13` at
 `T = 1e8` and `1.2e-8` at `T = 1e16`.
 
+At zero field there is also a block form, `block_energy(q, K)`, in the blocks and
+spaces of `block_vertex(q, K)` and with its prefactor. With `g_m` as above, its
+element is
+
+```text
+block   En[l,d,u,r] = - (g_u + g_l + g_r + g_d + 2) sqrt(λ_u λ_l λ_r λ_d)
+                                                        q_u + q_r = q_l + q_d mod q
+```
+
+It is the mirror image of `charge_energy(q, K, 0)`: the left and right legs are
+exchanged, as between the two vertices.
+
 The expectation value of an impurity, the network with one vertex replaced by it
 divided by the network without the replacement, is the quantity itself: `m` for
 the magnetization, `u` for the energy, with no factor or constant to add.
@@ -213,16 +228,19 @@ the magnetization, `u` for the energy, with no factor or constant to add.
 | `charge_magnetization(q, K, h)` | charge | impurity of `o(s)`, by `zn_vertex::charge_site_impurity` |
 | `spin_energy(q, K, h)` | spin | impurity of `u`, by `zn_vertex::spin_energy_impurity` |
 | `charge_energy(q, K, h)` | charge | impurity of `u`, by `zn_vertex::charge_energy_impurity` |
+| `block_energy(q, K)` | charge, block tensor | impurity of `u` at zero field, by `zn_vertex::block_energy_impurity` |
 | `bond_weight_derivatives(q, K)` | | the list `dλ_m / dK` |
 | `field_coupling(q, p)` | | the list `c(s)` at precision `p` |
 | `order_parameter(q, p)` | | the list `o(s)` at precision `p` |
 
-`clock_model` and `potts_model` both have all nine. The six that take `h` throw
+`clock_model` and `potts_model` both have all ten. The six that take `h` throw
 `std::invalid_argument` for a field or a prefactor that is not finite, and where
 `bond_weights` does; the two energy functions also for a bond weight that is
 zero, and `charge_energy` for one so small that a `g_m` is not finite.
 `bond_weight_derivatives` throws it for `q < 2` and for a `K` that is not
 finite and positive, `field_coupling` and `order_parameter` for `q < 2` only.
+`block_energy` throws it where `bond_weights` does, for a `2K` that is not finite,
+for a bond weight that is zero and for one so small that a `g_m` is not finite.
 
 ## The dense engine mode
 
@@ -333,9 +351,11 @@ Two facts are tested and not assumed:
 ## The cut
 
 A cut diagonalizes the Gram of a fused pair of legs per charge sector, and a
-`cut_rule` chooses the states of the new bond. The charge of a new bond state is
-the fused charge, the group's sum of the two charges. The cut tables are keyed by
-`QNum` and iterate in the library's order.
+`cut_rule` chooses the states of the new bond. The kept states are the columns of
+the isometry `W : (r1, r2) <- (k)`, where `(r1, r2)` is the fused pair and the new
+bond `k` has one sector for each charge that keeps a state. The charge of a new
+bond state is the fused charge, the group's sum of the two charges. The cut
+tables are keyed by `QNum` and iterate in the library's order.
 
 | Rule | States kept |
 | --- | --- |
@@ -392,6 +412,125 @@ carries that accumulation with the vertex `log_prefactor`, so it does not
 depend on the normalization. The ring levels are ratios of eigenvalues of one
 tensor, so a common factor cancels in `X = (m / 2 pi) ln |λ_0 / λ|`.
 
+## Step observer, saved steps and replay
+
+A step returns a `step_result<R, Storage>`: the coarse tensor `tensor`, the
+isometry `isometry`, `W : (r1, r2) <- (k)` of [the cut](#the-cut), and `cut`,
+the record of what the cut kept. For `step_y(t, rule)`, `tensor` is
+`apply_isometry(t, t, isometry)`. `step_x(t, rule)` is the step along y of
+`e = exchange_axes(t)`, and its isometry stays in that frame: `tensor` is
+`exchange_axes(apply_isometry(e, e, isometry))`. A step does not normalize.
+
+`flow` takes an optional last argument, a step observer. It is called as
+`on_step(along, step, norm)` after each half step has been normalized, with
+`along` of type `axis`, `step` a `step_result<R, Storage> const&` and `norm` the
+Frobenius norm that `step.tensor` was divided by. Each round calls it for y, then
+for x, and then calls the round observer `observe(record, t)`. The flow keeps no
+isometry: the record holds none, and each one is released when `on_step` returns.
+The numbers of the flow do not depend on whether there is a step observer. The
+`seconds` of a round include the time spent in `on_step`.
+
+`abelian_hotrg_replay.hpp` uses these to carry impurity tensors beside the pure
+tensor. An impurity is the block of sites with one of its sites replaced. It is
+neutral: it has the symmetry and the four spaces of the vertex, their leg labels
+included, so it carries no charge. With the symmetry kept the order parameter
+carries a charge, so its expectation value is zero, and of the quantities of the
+clock and Potts models only the energy is carried, with
+[`block_energy`](#energy). The magnetization comes from a flow without symmetry
+(`Symmetry::trivial()`), in which the vertex in a field is one charge block and
+the magnetization impurity is another. The
+[dense engine](dense_hotrg.md#step-observer-saved-steps-and-replay) has its own
+replay.
+
+The model modules do not build these two tensors. Each is filled from its dense
+spin-basis form `t` in the layout `[u, l, r, d]`: the `tensor` of
+`spin_vertex(q, K, h)`, or `spin_magnetization(q, K, h)`. Every leg has one
+sector of the neutral charge, of the dimension of that leg of `t`. The leg
+labels are those of the other vertices, `"y"` for `u` and `d` and `"x"` for `l`
+and `r`. The elements are `block[l,d,u,r] = t[u,l,r,d]`. This needs no
+mirroring, because the dense spin-basis tensors are symmetric in their four
+legs. The log prefactor of the block vertex is the `log_scale` of the dense one.
+`one_block` in `tests/models/hotrg_test_support.hpp` builds the block tensor
+from `t`.
+
+A `saved_step<R, Storage>{along, isometry, norm}` holds what a replay needs of a
+half step, and `step_saver<R, Storage>{&steps}` is a step observer that appends
+one to a list, which must outlive the flow. A `carried<R, Storage>` holds the
+`pure` tensor, the `impurities` and `initial_norm`. Four functions act on it:
+
+- `start(unit, impurities)` divides the vertex and every impurity by the
+  Frobenius norm of the vertex, as `flow` normalizes its input. An impurity is
+  given with the prefactor of the vertex taken out, the same factor
+  `exp(unit.log_prefactor)`; one with another prefactor gives an expectation
+  value that is off by the ratio of the two, and `start` cannot see it. `start`
+  throws `std::invalid_argument` if that norm is not positive and finite, or if
+  an impurity differs from the vertex in symmetry or in one of its spaces.
+- `advance(state, step)` applies one saved step. It throws
+  `std::invalid_argument` if the norm of the step is not positive and finite, and
+  the contraction of the library throws it for an isometry that does not fit the
+  tensors in symmetry or spaces. A call that throws leaves the state as it was.
+- `replay(unit, steps, impurities)` is `start` followed by `advance` over the
+  steps in order, and throws as they do.
+- `expectation(state, which)` is
+  `torus_trace(impurities[which]) / torus_trace(pure)`. It throws
+  `std::invalid_argument` if there is no impurity `which`, if the pure trace is
+  not finite or is smaller in modulus than the smallest normal number of the
+  element type, or if the quotient is not finite.
+
+Take two sites joined along the axis of the step, `X` above `Y` in a y step and
+`X` to the right of `Y` in an x step. With `E = exchange_axes` and `W` the saved
+isometry, `advance` is
+
+```text
+A(X, Y) = apply_isometry(X, Y, W)                for a y step
+A(X, Y) = E( apply_isometry(E(X), E(Y), W) )     for an x step
+
+S_i <- ( A(S_i, T) + A(T, S_i) ) / (2 norm)      every impurity, with T before the step
+T   <-   A(T, T) / norm
+```
+
+A half step doubles the block of sites, and the replaced site lies in either
+half with equal weight, so the carried impurity is the average over the position
+of the replaced site in the block of sites. The sum over the positions is this
+average times the number of sites. Each half step costs one `apply_isometry` for
+the pure tensor and two for each impurity, with no Gram and no factorization.
+The replay is for host tensors.
+
+The saved norm is used, not recomputed, and the tensors are divided by it as the
+flow divides its own. On the machine and build that saved the steps, this
+rebuilds the tensor of the flow to rounding. With steps saved on another machine
+or by a flow on a device, the scale of the pure tensor drifts from that of the
+flow by a rounding difference that doubles at every half step. Expectation values
+are ratios and do not see it, until the scale leaves the range of the element
+type; `expectation` then throws. The step observer of a flow on a device has to
+copy each isometry to the host with `uni20::to_host` before it saves the step,
+which `step_saver` does not do.
+
+The impurities can be advanced after the flow, from the saved steps:
+
+```cpp
+auto const vertex = clock_model::block_vertex<R>(q, K);
+auto const energy = clock_model::block_energy<R>(q, K);
+
+std::vector<saved_step<R>> steps;
+auto t = vertex.tensor;
+auto const record = flow(t, vertex.log_prefactor, schedule, rounds, nullptr, step_saver<R>{&steps});
+R const u = expectation(replay(vertex, steps, {energy}), 0);
+```
+
+They can also be advanced in step with the flow, which keeps no list of steps.
+With the same `vertex` and `energy`:
+
+```cpp
+auto state = start(vertex, {energy});
+auto t = vertex.tensor;
+auto const record = flow(t, vertex.log_prefactor, schedule, rounds, nullptr,
+                         [&](axis along, auto const& step, R const& norm) {
+                           advance(state, {along, step.isometry, norm});
+                         });
+R const u = expectation(state, 0);
+```
+
 ## Readers and the twist
 
 `ring_levels` diagonalizes every charge sector of the one-tensor ring whole, so
@@ -438,14 +577,15 @@ item in the `checks` table, and exits non-zero if any row fails. The
 bounds are the ones of `tests/models/test_zn_hotrg.cpp` and
 `tests/models/test_model_vertices.cpp`, which run the same
 comparisons in every precision the flow takes, except the executable's ring
-reader, the sanity ranges and the rows of the dense run, whose bounds are the
-checks' own.
+reader, the sanity ranges, the rows of the dense run and the rows of the block
+replay, whose bounds are the checks' own.
 
 | Against | Rows |
 | --- | --- |
 | definitions | the dense form of the vertex at `(clock, 3)` and `(potts, 4)`; the Gram against the four-tensor loop; the untruncated y step against the 1 x 2 torus and the untruncated round against the 2 x 2 torus; the rings of two and three tensors against dense sectors at Z(3) (charge-conjugation-breaking input, sectors 1 and 2 also confirmed to differ by more than twice the bound) and, at zero momentum, at Z(4); the executable's ring reader at its default `--levels` and `--krylov-dimension`, 4 zero-momentum levels per charge of the ring of two tensors against dense sectors on closely spaced levels (clock `q = 5`, `T = 0.90592`, global rule with `clusters = Split`, bond 16, 3 rounds); the twist refused at Z(3) and equal to the reference at Z(4) |
 | cut rules | pairs keeps `D_1 = D_2` at `q = 3`; global with `clusters = Split` keeps exactly `D`; explicit counts are kept as given; the counts of a pairs flow replayed reproduce its `ln Z / N` to `1e-14` |
 | exact results | the enumerated 2 x 2 torus at `(clock, 3)` and `(clock, 4)`; Onsager at `q = 2`, bond 8, 12 rounds, to `1e-5` at `K = 0.40` and `5e-5` at `K_c`; the 4-state clock as two Ising copies; the 3-state clock at `K` as Potts at `3K / 2`, minus `K` |
+| block replay | the energy of the Ising model, carried on the isometries of a block flow, against Onsager's closed form at `K = 0.40` and `K = 0.50` |
 | dense run | the rows of the table below: the energy and the magnetization against exact Ising results, and the 2 x 2 torus in a field against enumeration |
 | sanity ranges | 3-state Potts at `K_c`, bond 24, 5 rounds, ring of two tensors: `x_sigma` from charges 1 and 2 in `[0.12, 0.15]` around the exact 2/15, and `x_epsilon` from the second charge-0 level in `[0.7, 0.9]` around 4/5 |
 
@@ -476,6 +616,13 @@ The first row measures the error of the central difference. The next two measure
 the truncation at bond 8: both values are settled by round 9. The last two are
 not truncated, and their differences are rounding errors.
 
+The two rows of the block replay run the clock model at `q = 2` with the pairs
+rule at bond 8 for 12 rounds, replay the saved steps with `block_energy` and
+compare with the same closed form of `u`. On macOS arm64 the differences are
+`4.1e-4` at `K = 0.40` and `6.7e-4` at `K = 0.50`, and the bound is `2e-3`. The
+dense run has the same errors at these points: this error is the truncation at
+bond 8.
+
 The tests of the shared engine are GoogleTest suites of `uni20_models_tests`;
 the typed suites run each test once per precision.
 
@@ -484,8 +631,9 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group of `charge_labels.hpp`, its adapters to charges and what it refuses |
 | `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 7 | the cut rules on given spectra |
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
-| `test_model_vertices.cpp` | `ModelVertices` | 28 | the clock and Potts modules: their three forms, critical couplings and refusals; the forms in a field, the magnetization and energy impurities, and their refusals |
+| `test_model_vertices.cpp` | `ModelVertices` | 30 | the clock and Potts modules: their three forms, critical couplings and refusals; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals |
 | `test_dense_hotrg_replay.cpp` | `DenseHotrgReplay` | 11 | the step observer, saved steps and replay of the dense engine; exact tori in a field, the derivative with the isometries held fixed, the two bases |
+| `test_abelian_hotrg_replay.cpp` | `AbelianHotrgReplay` | 14 | the step observer and the isometry of a step; saved steps and replay: the tensor of the flow rebuilt, impurities carried in step or later, the average over the two places, parallel block storage, refusals; exact tori at zero field, the derivative with the isometries held fixed, the dense replay in a field without symmetry |
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 11 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
@@ -499,9 +647,11 @@ held fixed: that derivative is `K m` for the clock model and
 `K ((q - 1) m + 1) / q` for the Potts model. The isometries of a truncated run
 also move with the field, so the derivative of the run's own `ln Z / N` is not
 the same number. The difference is a truncation effect. It is recorded here for
-two cases, and no check bounds it. The derivative is the central difference of
-`lnz_per_site` between two runs at `h - 1e-4` and `h + 1e-4`; all values are
-those of the last round, in fp64.
+two cases, both runs of the dense engine, and no check bounds it. The derivative
+is the central difference of `lnz_per_site` between two runs at `h - 1e-4` and
+`h + 1e-4`; all values are those of the last round, in fp64. A block flow with
+Z(q) kept carries no magnetization
+([replay](#step-observer-saved-steps-and-replay)).
 
 | Case | `K m` | `d(ln Z / N)/dh` | Difference |
 | --- | --- | --- | --- |
