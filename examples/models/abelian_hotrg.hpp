@@ -281,7 +281,8 @@ enum class cut_kind
 ///          listed sector and nothing else, whatever `allowed` says.  A key is a charge of the
 ///          tensor's symmetry; a cut refuses a table with any other key.  Otherwise `kind` chooses
 ///          among the sectors whose charge `allowed` admits, every sector when `allowed` is empty,
-///          targeting `total` states. The global rule resolves ties with `clusters`.
+///          targeting `total` states. The global rule resolves ties with `clusters` and looks for a wide
+///          gap near `total` within `gap_window`, as linalg::ClusterPolicy does.
 ///
 ///          `conjugate_pairs` is the rule of cytnx_rg's XY driver.  A unit is one eigenvalue of a
 ///          self-dual charge (cost 1) or the k-th eigenvalues of q and its dual together (cost 2,
@@ -300,7 +301,8 @@ struct cut_rule
     double tie = 1e-9;                      ///< Relative width of a cluster of equal units.
     gram_cut method = gram_cut::svd;
     linalg::ClusterMode clusters = linalg::ClusterMode::Keep;
-    double relative_cutoff = 0.0;           ///< Drop eigenvalues below this fraction of the largest.
+    double gap_window = 0.0;      ///< Fraction of `total` the global rule may move the cut to a wide gap.
+    double relative_cutoff = 0.0; ///< Drop eigenvalues below this fraction of the largest.
 };
 
 /// \brief A base rule and, optionally, explicit D_q for the leading moves.
@@ -418,7 +420,7 @@ template <uni20::Real R>
     auto const budget = rule.total ? std::min(rule.total, units.size()) : units.size();
     auto const count = linalg::detail::clustered_rank(
         units.size(), budget, [&](std::size_t i) { return units[i].key; },
-        linalg::ClusterPolicy<R>{.mode = rule.clusters});
+        linalg::ClusterPolicy<R>{.mode = rule.clusters, .gap_window = rule.gap_window});
     for (idx i = 0; i < count; ++i)
       ++counts[units[i].q];
     return counts;
@@ -566,8 +568,11 @@ inline std::optional<idx> leading_candidates(cut_rule const& rule)
     return largest;
   }
   if (!rule.total || rule.total == uni20::numeric_limits<idx>::max()) return {};
-  // A charge filter changes the global boundary, so take the full spectrum in that case.
-  if (rule.kind == cut_kind::global && rule.allowed && rule.clusters != linalg::ClusterMode::Split) return {};
+  // A charge filter changes the global boundary and a gap window compares all later gaps, so take the full
+  // spectrum in both cases.
+  if (rule.kind == cut_kind::global && (rule.allowed || rule.gap_window > 0) &&
+      rule.clusters != linalg::ClusterMode::Split)
+    return {};
   // A tie extending past the budget must cause the entire last cluster to be dropped.
   return rule.total + (rule.kind == cut_kind::conjugate_pairs ? 1 : 0);
 }

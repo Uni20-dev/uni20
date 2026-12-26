@@ -111,6 +111,7 @@ hotrg::cut_schedule make_schedule(options const& o, charge_labels::charge_group 
   if (o.gram_cut == "selected-eigh") schedule.rule.method = hotrg::gram_cut::selected_eigh;
   schedule.rule.total = o.bond;
   schedule.rule.clusters = cluster_mode(o);
+  schedule.rule.gap_window = o.gap_window;
   if (o.max_charge) schedule.rule.allowed = group.within_distance(*o.max_charge);
   for (auto const& move : requested)
     schedule.moves.push_back(group.by_charge(move));
@@ -125,13 +126,13 @@ template <class R> int run_dense(options const& o, outputs& out)
                               data_column<R>("discard_y").scientific(3), data_column<R>("discard_x").scientific(3),
                               data_column<R>("lnz_per_site"), data_column<double>("seconds").fixed(3));
   out.session.attach(flow, "flow");
-  auto const record = dense_hotrg::flow(
-      std::move(unit), o.bond, o.rounds,
-      [&](auto const& rec, auto const& t) {
-        flow.append(rec.log2_width.back(), t.extent(1), t.extent(0), rec.discarded_y.back(), rec.discarded_x.back(),
-                    rec.lnz.back(), rec.seconds.back());
-      },
-      dense_hotrg::cut_method::svd, {}, cluster_mode(o));
+  auto const record =
+      dense_hotrg::flow(std::move(unit), o.bond, o.rounds,
+                        [&](auto const& rec, auto const& t) {
+                          flow.append(rec.log2_width.back(), t.extent(1), t.extent(0), rec.discarded_y.back(),
+                                      rec.discarded_x.back(), rec.lnz.back(), rec.seconds.back());
+                        },
+                        dense_hotrg::cut_method::svd, {}, {.mode = cluster_mode(o), .gap_window = o.gap_window});
   auto total = [](auto const& times) { return std::accumulate(times.begin(), times.end(), 0.0); };
   flow.finish({{"unit_lnz", format_scalar(record.unit_lnz)}, {"coarse_seconds", format_scalar(total(record.seconds))}});
   if (o.profile)
