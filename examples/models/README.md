@@ -838,7 +838,10 @@ Abelian symmetry of the library; this example uses it with one Z(q) factor, and
 the XY example with one U(1) factor. The modules `clock_model.hpp` and
 `potts_model.hpp` give the vertex
 of each model, built on `zn_vertex.hpp`; `clock_potts_hotrg.hpp` selects between
-them. The site tensor is the morphism `T : (l, d) ← (u, r)` with
+them. `abelian_hotrg_replay.hpp` saves the half steps of a flow and replays them
+with impurity tensors; with `block_energy` it carries the energy per site at zero
+field as an expectation value. The site tensor is the morphism
+`T : (l, d) ← (u, r)` with
 `q_u + q_r = q_l + q_d (mod q)`, one 1 x 1 block per conserving key, and the
 element `sqrt(λ_u λ_r λ_l λ_d)` of the bond Fourier weights `λ` of
 `dense_hotrg.hpp`. The charges are the residues `0 .. q-1` of the factor

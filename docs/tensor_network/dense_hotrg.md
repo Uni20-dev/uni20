@@ -103,7 +103,9 @@ site replaced; the sum over the sites is this times the number of sites.
 The impurities can be advanced at the same time as the flow, by calling
 `advance` for the two new steps inside the round observer, or later, by calling
 `replay` after the flow. Each half step costs one update contraction for the
-pure tensor and two for each impurity. The replay takes host tensors only.
+pure tensor and two for each impurity. The replay takes host tensors only. The
+block engine has the same kind of replay, `abelian_hotrg_replay.hpp`; see
+[Abelian HOTRG](abelian_hotrg.md#step-observer-saved-steps-and-replay).
 
 ## Selecting arithmetic
 

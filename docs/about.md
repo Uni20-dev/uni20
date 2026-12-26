@@ -157,8 +157,10 @@ testable integration slices:
 - `clock_potts_hotrg_example`: Z(q) `BlockTensor` HOTRG for the two-dimensional
   q-state clock and Potts models on CPU, on the engine of the XY example, with
   ring levels by charge and checks against enumerated tori and Onsager's free
-  energy. A dense mode takes an external field and gives the magnetization and
-  the energy per site, checked against exact Ising results and enumerated tori.
+  energy. The block engine returns its isometries, and a replay carries the
+  energy on them. A dense mode takes an external field and gives the
+  magnetization and the energy per site, checked against exact Ising results and
+  enumerated tori.
 - `lu_refinement_example`, `gmres_refinement_example`, and
   `least_squares_precision_example`: mixed- and extended-precision dense solves.
 - `mpreal_example` and `mpcomplex_example`: arbitrary-precision scalars.
