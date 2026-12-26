@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as tmp:
         for engine in ((), ("--dense",)):
             trial = tables(json.loads(run(*args, "--bond=4", f"--clusters={mode}", *engine)))
             assert int(rows(trial["flow"])[0]["bond_y"]) == rank
-    # A gap window moves the cut of six states. The selected solver then computes the full spectrum.
+    # A gap window moves the cut of six states, with every solver.
     for options, rank in (((), 7), (("--gap-window=0.5",), 8), (("--gap-window=0.5", "--clusters=drop"), 5)):
         for engine in ((), ("--gram-cut=selected-eigh",), ("--dense",)):
             trial = tables(json.loads(run(*args, "--bond=6", *options, *engine)))
