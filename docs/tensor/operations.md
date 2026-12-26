@@ -725,10 +725,12 @@ later one. If there is none in the window, take the cut with the largest
 relative gap. If every cut in the window falls inside a cluster, resolve the
 cluster as without a window, which can move the cut further.
 
-A symmetric spectrum can have equal gaps, and rounding must not choose between
-them. Gaps count as equal if they differ by at most
-`clusters.relative_tolerance` times the larger one, and the cut nearest to `r`
-wins.
+A symmetric spectrum can have equal gaps. Gaps count as equal if they differ by
+at most `clusters.relative_tolerance` times the larger one, and the cut nearest
+to `r` wins, so that rounding does not choose between them. This margin does not
+cover values far below the largest one, whose rounding errors are relative to
+that largest value. With the default tolerance, rounding can still decide below
+about 1e-9 of it in fp64 and 3e-4 in fp32.
 
 The later gaps come from the complete spectrum. A BlockTensor `truncated_svd`
 with a gap window therefore factors every sector completely, and `block_eigh`
