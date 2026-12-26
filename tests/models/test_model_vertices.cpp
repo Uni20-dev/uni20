@@ -185,6 +185,46 @@ template <class C, class R> R largest_difference(dense::tensor4<R> const& a, den
   return worst;
 }
 
+// The mirror image of a block tensor against a dense tensor, both in the layout [u, l, r, d]: the extents
+// of the mirror image, the largest modulus of a difference and the largest modulus of the dense tensor.
+// The two moduli are NaN, with nothing compared, if the extents of the two tensors differ.
+template <class R> struct MirrorComparison
+{
+    std::array<idx, 4> extents;
+    R worst;
+    R largest;
+};
+
+template <class C, class R>
+MirrorComparison<R> mirror_comparison(hotrg::site_tensor<R> const& block, dense::tensor4<R> const& t)
+{
+  auto const mirrored = hotrg::reference::to_dense_reference(block);
+  for (std::size_t leg = 0; leg < 4; ++leg)
+  {
+    if (mirrored.n[leg] != static_cast<idx>(t.extent(leg)))
+    {
+      R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
+      return {mirrored.n, nan, nan};
+    }
+  }
+  // A BlockSpace keeps its sectors in the packed order of the charges, which for Z(4) is not the
+  // residue order, so the dense index of the mirror image is looked up by its charge.
+  auto const vertical = hotrg::reference::dense_charges(block.domain().template space<0>());
+  auto const horizontal = hotrg::reference::dense_charges(block.domain().template space<1>());
+  R largest = C::real(0);
+  R worst = C::real(0);
+  for (idx u = 0; u < mirrored.n[0]; ++u)
+    for (idx l = 0; l < mirrored.n[1]; ++l)
+      for (idx r = 0; r < mirrored.n[2]; ++r)
+        for (idx d = 0; d < mirrored.n[3]; ++d)
+        {
+          R const expected = t[vertical[u], horizontal[l], horizontal[r], vertical[d]];
+          largest = larger_modulus<C>(largest, R(math::abs(expected)));
+          worst = larger_modulus<C>(worst, R(math::abs(mirrored.at(u, l, r, d) - expected)));
+        }
+  return {mirrored.n, worst, largest};
+}
+
 // A list as a tensor with one leg.
 template <class C, class R> dense::tensor4<R> as_tensor(std::vector<R> const& list)
 {
@@ -296,23 +336,8 @@ TYPED_TEST(ModelVertices, DenseFormIsTheDenseVertex)
     SCOPED_TRACE(trace_name(which, q));
     auto const block = block_vertex_of<R>(which, q, K);
     auto const reference = charge_vertex_of<R>(which, q, K);
-    auto const mirrored = hotrg::reference::to_dense_reference(block.tensor);
-    ASSERT_EQ(mirrored.n, (std::array<idx, 4>{idx(q), idx(q), idx(q), idx(q)}));
-    // A BlockSpace keeps its sectors in the packed order of the charges, which for Z(4) is not the
-    // residue order, so the dense index of the mirror image is looked up by its charge.
-    auto const vertical = hotrg::reference::dense_charges(block.tensor.domain().template space<0>());
-    auto const horizontal = hotrg::reference::dense_charges(block.tensor.domain().template space<1>());
-    R largest = C::real(0);
-    R worst = C::real(0);
-    for (idx u = 0; u < idx(q); ++u)
-      for (idx l = 0; l < idx(q); ++l)
-        for (idx r = 0; r < idx(q); ++r)
-          for (idx d = 0; d < idx(q); ++d)
-          {
-            R const expected = reference.tensor[vertical[u], horizontal[l], horizontal[r], vertical[d]];
-            largest = larger_modulus<C>(largest, R(math::abs(expected)));
-            worst = larger_modulus<C>(worst, R(math::abs(mirrored.at(u, l, r, d) - expected)));
-          }
+    auto const [extents, worst, largest] = mirror_comparison<C>(block.tensor, reference.tensor);
+    ASSERT_EQ(extents, (std::array<idx, 4>{idx(q), idx(q), idx(q), idx(q)}));
     EXPECT_LE(worst, 4 * C::epsilon() * largest) << "largest difference " << format_scalar(worst);
     expect_equal(block.log_prefactor, 2 * K);
   }
@@ -1089,21 +1114,8 @@ TYPED_TEST(ModelVertices, BlockEnergyIsTheChargeEnergy)
     ASSERT_TRUE(std::ranges::equal(block.stored_keys(), vertex.tensor.stored_keys()));
 
     auto const reference = charge_energy_of<R>(which, q, K, C::real(0));
-    auto const mirrored = hotrg::reference::to_dense_reference(block);
-    ASSERT_EQ(mirrored.n, (std::array<idx, 4>{idx(q), idx(q), idx(q), idx(q)}));
-    auto const vertical = hotrg::reference::dense_charges(block.domain().template space<0>());
-    auto const horizontal = hotrg::reference::dense_charges(block.domain().template space<1>());
-    R largest = C::real(0);
-    R worst = C::real(0);
-    for (idx u = 0; u < idx(q); ++u)
-      for (idx l = 0; l < idx(q); ++l)
-        for (idx r = 0; r < idx(q); ++r)
-          for (idx d = 0; d < idx(q); ++d)
-          {
-            R const expected = reference[vertical[u], horizontal[l], horizontal[r], vertical[d]];
-            largest = larger_modulus<C>(largest, R(math::abs(expected)));
-            worst = larger_modulus<C>(worst, R(math::abs(mirrored.at(u, l, r, d) - expected)));
-          }
+    auto const [extents, worst, largest] = mirror_comparison<C>(block, reference);
+    ASSERT_EQ(extents, (std::array<idx, 4>{idx(q), idx(q), idx(q), idx(q)}));
     EXPECT_TRUE(largest > C::real(0)) << format_scalar(largest);
     // Measured: 0 in every case, in float32 and float64.
     EXPECT_LE(worst, 16 * C::epsilon() * largest) << "largest difference " << format_scalar(worst);
