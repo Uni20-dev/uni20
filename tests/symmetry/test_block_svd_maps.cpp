@@ -117,7 +117,7 @@ auto clustered_map()
   BlockSpace const x(sym, {{zero, 10}, {one, 8}}, "x");
   using Map = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
   Map a(sym, Codomain{y}, Domain{x});
-  // Each local spacing exceeds .09. Alternating charges bridge the gap to 7.55.
+  // Alternating charges fill the range from 8 to 7.55. The probes of both sectors end inside it.
   std::array<double, 8> first{9, 8, 7.85, 7.70, 7.55, 3, 2, 1}, second{7.925, 7.775, 7.625, 3, 2, 1, .5, .25};
   for (index_type i = 0; i < 8; ++i)
   {
@@ -143,7 +143,7 @@ template <class Map> void check_selected(Map const& a, BlockSvdDriver driver)
   for (auto mode : {linalg::ClusterMode::Keep, linalg::ClusterMode::Drop, linalg::ClusterMode::Split})
   {
     linalg::SvdTruncationPolicy<double> policy{.maximum_retained_extent = 2,
-                                               .clusters = {.mode = mode, .relative_tolerance = .01}};
+                                               .clusters = {.mode = mode, .relative_tolerance = .06}};
     BlockSvdReport report;
     auto [u, s, vh, info] = linalg::truncated_svd(a, policy, {}, &report);
     auto chosen = select_svd_states(full.spectrum(), policy);
@@ -178,6 +178,20 @@ template <class Map> void check_selected(Map const& a, BlockSvdDriver driver)
 }
 
 TEST(BlockSvdMaps, SelectedSectorsExtendAcrossCharges) { check_selected(clustered_map(), BlockSvdDriver::Gesvdx); }
+
+TEST(BlockSvdMaps, GapWindowUsesTheCompleteSpectrum)
+{
+  auto const a = clustered_map();
+  linalg::SvdTruncationPolicy<double> const policy{.maximum_retained_extent = 5, .clusters = {.gap_window = 1}};
+  BlockSvdReport report;
+  auto const result = linalg::truncated_svd(a, policy, {}, &report);
+  ASSERT_EQ(report.size(), 2u);
+  for (auto const& solve : report)
+    EXPECT_EQ(solve.computed_rank, solve.available_rank);
+  // The first cut from 5 on whose gap exceeds every later one is between 7.55 and 3.
+  EXPECT_EQ(result.truncation.retained_rank, 8u);
+  EXPECT_EQ(select_svd_states(block_svd(a).spectrum(), policy).truncation().retained_rank, 8u);
+}
 
 TEST(BlockSvdMaps, GesvdxWorkspaceDependsOnScalar)
 {

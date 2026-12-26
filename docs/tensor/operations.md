@@ -673,7 +673,7 @@ maximum, then resolve the cluster crossing this boundary.
 ```cpp
 linalg::SvdTruncationPolicy<double> policy{
     .maximum_retained_extent = 64,
-    .clusters = {.mode = linalg::ClusterMode::Drop, .relative_tolerance = 1e-12}};
+    .clusters = {.mode = linalg::ClusterMode::Drop, .relative_tolerance = 1e-8}};
 auto [u, s, vh, info] = linalg::truncated_svd(matrix, policy);
 ```
 
@@ -683,20 +683,54 @@ auto [u, s, vh, info] = linalg::truncated_svd(matrix, policy);
 | `Drop` | Remove all partners. The rank can fall below the minimum, even to zero, or miss an accuracy goal. |
 | `Split` | Keep exactly the original prefix, even at an exact tie. |
 
-For a descending nonnegative spectrum, join neighbours whose gap divided by
-the largest value is at most `clusters.relative_tolerance`. The default is
-32 times epsilon at the working precision. A tolerance of zero joins only
-exact ties. Follow successive gaps, so a chain can span more than one
-tolerance. A value at or below 32 epsilons times the largest value never
-joins a cluster, independently of the chosen tolerance. This leaves a cut
-in the numerical null space alone, including an all-zero spectrum. It
-does not discard small values by itself. Set a cutoff to remove them.
+The cluster is measured from one value next to the cut: the last retained
+one for `Keep`, and the first discarded one for `Drop`. It contains the
+values on the other side of the cut that differ from this one by at most
+
+- `clusters.relative_tolerance` times the larger of the two values, or
+- 32 epsilons times the largest value of the spectrum.
+
+The default tolerance is `epsilon^(3/8)` at the working precision, which is
+1.3e-6 in fp64 and 2.5e-3 in fp32. It is much wider than one rounding error
+because an algorithm that truncates repeatedly splits a multiplet a little
+more at each step. A tolerance of zero joins only exact ties. A value at or
+below 32 epsilons times the largest value never joins a cluster,
+independently of the chosen tolerance. This leaves a cut in the numerical
+null space alone, including an all-zero spectrum. It does not discard small
+values by itself. Set a cutoff to remove them.
 
 For example, a limit of two on `[5, 3, 3, 1]` yields three, one or two
 states for `Keep`, `Drop` or `Split`. Size subsequent work from
 `info.retained_rank`. The signed `info.cluster_adjustment` is the number
 of states added or removed, zero for an unchanged cut. Discarded weight
 and extreme retained and discarded values describe the final rank.
+
+#### Moving the cut to a wide gap
+
+A narrow gap between two *different* multiplets also amplifies rounding: the
+error of the projector is about the rounding error divided by the gap. No
+tolerance prevents this. `clusters.gap_window` lets the cut move to a wider
+gap nearby. It is a fraction of the requested rank `r`, zero by default. A
+value of 0.25 permits a cut between `r` and `1.25 r` with `Keep`, and
+between `0.75 r` and `r` with `Drop`. `Split` ignores it.
+
+```cpp
+linalg::SvdTruncationPolicy<double> policy{
+    .maximum_retained_extent = 64, .clusters = {.gap_window = 0.25}};
+```
+
+Only cuts whose two neighbours are not in one cluster are considered. Take
+the cut nearest to `r` whose gap in `sqrt(s)` is larger than every later one.
+If there is none in the window, take the cut with the largest relative gap.
+If every cut in the window falls inside a cluster, resolve the cluster as
+without a window, which can move the cut further.
+
+The later gaps come from the complete spectrum. A BlockTensor `truncated_svd`
+with a gap window therefore factors every sector completely, and `block_eigh`
+rejects it together with `leading`. Values at or below 32 epsilons times the
+largest one, and negative eigenvalues, count as zero in this search. It suits
+spectra that decay to zero, not eigenvalues selected from the end of an
+indefinite spectrum.
 
 ### Ordered tensor cuts
 

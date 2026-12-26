@@ -131,15 +131,18 @@ TEST(TruncatedSvdTest, ClusterAdjustmentSizesFactorsAndStatistics)
   EXPECT_DOUBLE_EQ(split.truncation.discarded_weight, 37.0 / 137);
 }
 
-TEST(TruncatedSvdTest, FollowsAdjacentGapsAfterCutoffsAndLeavesNumericalZerosAlone)
+TEST(TruncatedSvdTest, MeasuresClusterFromTheCutAndLeavesNumericalZerosAlone)
 {
   using namespace uni20::linalg;
   double const eps = uni20::numeric_limits<double>::epsilon();
   double const values[] = {8, 4, 3.75, 3.5, eps, eps, 0, 0};
-  SvdTruncationPolicy<double> policy{.singular_value_cutoff = 4, .clusters = {.relative_tolerance = 1.0 / 32}};
+  SvdTruncationPolicy<double> policy{.singular_value_cutoff = 4, .clusters = {.relative_tolerance = 1.0 / 8}};
   auto const info = select_svd_truncation<double>(values, policy);
   EXPECT_EQ(info.retained_rank, 4u);
   EXPECT_EQ(info.cluster_adjustment, 2);
+  // Each neighbour is within the tolerance, but 3.5 is too far from the value at the cut.
+  policy.clusters.relative_tolerance = 1.0 / 14;
+  EXPECT_EQ(select_svd_truncation<double>(values, policy).retained_rank, 3u);
   policy.clusters.relative_tolerance = 0;
   EXPECT_EQ(select_svd_truncation<double>(values, policy).retained_rank, 2u);
   for (std::size_t rank : {5u, 7u})
@@ -156,6 +159,56 @@ TEST(TruncatedSvdTest, FollowsAdjacentGapsAfterCutoffsAndLeavesNumericalZerosAlo
       select_svd_truncation<double>(tiny, {.maximum_discarded_weight = 0.5, .clusters = {.mode = ClusterMode::Drop}})
           .retained_rank,
       0u);
+}
+
+TEST(TruncatedSvdTest, DefaultClusterToleranceFollowsTheValueAtTheCut)
+{
+  using namespace uni20::linalg;
+  auto kept = []<class R>(std::initializer_list<R> values, ClusterMode mode) {
+    return select_svd_truncation<R>(std::vector<R>(values), {.maximum_retained_extent = 2, .clusters = {.mode = mode}})
+        .retained_rank;
+  };
+  // The default is 1.3e-6 of the value at the cut in fp64 and 2.5e-3 in fp32.
+  EXPECT_EQ(kept({1., 1e-4, 1e-4 * (1 - 5e-7), 1e-4 * (1 - 5e-6), 1e-6}, ClusterMode::Keep), 3u);
+  EXPECT_EQ(kept({1., 1e-4, 1e-4 * (1 - 5e-7), 1e-4 * (1 - 5e-6), 1e-6}, ClusterMode::Drop), 1u);
+  EXPECT_EQ(kept({1.f, 1e-2f, 0.999e-2f, 0.99e-2f, 1e-3f}, ClusterMode::Keep), 3u);
+  // Far below the leading value, rounding relative to that value is wider.
+  EXPECT_EQ(kept({1., 1e-10, 1e-10 - 5e-15, 1e-10 - 2e-14, 1e-11}, ClusterMode::Keep), 3u);
+}
+
+TEST(TruncatedSvdTest, GapWindowMovesTheCutToAWideGap)
+{
+  using namespace uni20::linalg;
+  auto kept = [](std::vector<double> const& values, std::size_t rank, double window,
+                 ClusterMode mode = ClusterMode::Keep) {
+    return select_svd_truncation<double>(
+               values, {.maximum_retained_extent = rank, .clusters = {.mode = mode, .gap_window = window}})
+        .retained_rank;
+  };
+  std::vector<double> values{10, 9, 8.9, 8.8, 7, 6.5, 6.2, 6.1};
+  for (auto& value : values)
+    value *= value;
+  // Differences of the square roots: 1, .1, .1, 1.8, .5, .3, .1.
+  EXPECT_EQ(kept(values, 2, 0), 2u);
+  EXPECT_EQ(kept(values, 2, 1), 4u);
+  EXPECT_EQ(kept(values, 5, .4), 5u);
+  EXPECT_EQ(kept(values, 5, .4, ClusterMode::Drop), 5u);
+  EXPECT_EQ(kept(values, 3, 1, ClusterMode::Split), 3u);
+  // The gap after four values is out of reach. Take the largest relative gap instead.
+  EXPECT_EQ(kept(values, 2, .5), 3u);
+  EXPECT_EQ(kept(values, 3, .6, ClusterMode::Drop), 1u);
+
+  // A cut inside a cluster never qualifies, and a cluster longer than the window stays whole.
+  EXPECT_EQ(kept({4, 1, 1 - 1e-9, .5, .2}, 2, .5), 3u);
+  std::vector<double> const cluster{4, 1, 1 - 1e-9, 1 - 2e-9, 1 - 3e-9, .5, .1};
+  EXPECT_EQ(kept(cluster, 2, .5), 5u);
+  EXPECT_EQ(kept(cluster, 4, .25, ClusterMode::Drop), 1u);
+
+  EXPECT_EQ(kept({4, 3, 2.9, 2.8}, 3, .5), 3u);
+  EXPECT_EQ(kept({4, 3, 2.8, 2.8}, 3, .5), 4u);
+  double const eps = uni20::numeric_limits<double>::epsilon();
+  EXPECT_EQ(kept({4, 1, eps, 0}, 2, 1), 2u);
+  EXPECT_EQ(kept({4, 1, eps, 0}, 3, 1), 3u);
 }
 
 TEST(TruncatedSvdTest, PositiveCutoffCanReturnZeroRank)

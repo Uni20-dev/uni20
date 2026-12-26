@@ -202,7 +202,7 @@ TEST(AsyncTruncatedSvdTest, InvalidPolicyPropagatesToEveryOutput)
 
   using Policy = uni20::linalg::SvdTruncationPolicy<double>;
   for (auto const& policy : {Policy{.minimum_retained_extent = 2, .maximum_retained_extent = 1},
-                             Policy{.clusters = {.relative_tolerance = -1}},
+                             Policy{.clusters = {.relative_tolerance = -1}}, Policy{.clusters = {.gap_window = -1}},
                              Policy{.clusters = {.relative_tolerance = uni20::numeric_limits<double>::quiet_NaN()}}})
   {
     auto [left, singular_values, right_adjoint, truncation] = uni20::linalg::truncated_svd(matrix, policy);
