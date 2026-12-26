@@ -187,20 +187,21 @@ TYPED_TEST(AbelianHotrgReplay, StepIsometryIsAnIsometry)
   }
 }
 
-template <class R> struct saved_run
+template <class R, class Storage = PackedSparseBlockStorage<>> struct saved_run
 {
     hotrg::flow_record<R> record;
-    hotrg::site_tensor<R> tensor;
-    std::vector<hotrg::saved_step<R>> steps;
+    hotrg::site_tensor<R, Storage> tensor;
+    std::vector<hotrg::saved_step<R, Storage>> steps;
 };
 
 // A flow of `unit` with a step_saver; `tensor` is the flow's final tensor.
-template <class R>
-saved_run<R> saved_flow(hotrg::scaled_vertex<R> const& unit, hotrg::cut_schedule const& schedule, int rounds)
+template <class R, class Storage>
+saved_run<R, Storage> saved_flow(hotrg::scaled_vertex<R, Storage> const& unit, hotrg::cut_schedule const& schedule,
+                                 int rounds)
 {
-  std::vector<hotrg::saved_step<R>> steps;
+  std::vector<hotrg::saved_step<R, Storage>> steps;
   auto t = unit.tensor;
-  auto record = hotrg::flow(t, unit.log_prefactor, schedule, rounds, nullptr, hotrg::step_saver<R>{&steps});
+  auto record = hotrg::flow(t, unit.log_prefactor, schedule, rounds, nullptr, hotrg::step_saver<R, Storage>{&steps});
   return {std::move(record), std::move(t), std::move(steps)};
 }
 
@@ -333,6 +334,8 @@ TYPED_TEST(AbelianHotrgReplay, AdvanceInStepEqualsReplayLater)
                       hotrg::advance(state, {along, step.isometry, norm});
                     });
   ASSERT_EQ(steps.size(), 6u);
+  // The pure tensor carried in step is the one the flow leaves.  Measured, in epsilon: 0, float and double.
+  expect_error_at_most(largest_difference(state.pure, t), C::real(0), R(8 * C::epsilon()));
 
   auto const later = hotrg::replay(unit, steps, {odd});
   ASSERT_EQ(state.impurities.size(), 1u);
@@ -386,13 +389,33 @@ TYPED_TEST(AbelianHotrgReplay, AdvanceAveragesTheTwoPlacements)
 
     hotrg::advance(state, step);
     auto const& carried = state.impurities[0];
-    // Measured, in epsilon, float and double: 0.13 in y and in x.  Either placement alone is off by 0.098 in y
-    // and 0.049 in x.
+    // Measured, float and double: 0.13 epsilon in y and in x.  Either placement alone is off by 0.098 in y and
+    // 0.049 in x, which are absolute and not in epsilon.
     R const bound = 8 * C::epsilon();
     expect_error_at_most(largest_difference(carried, average), C::real(0), bound);
     EXPECT_TRUE(largest_difference(carried, in_first) > bound);
     EXPECT_TRUE(largest_difference(carried, in_second) > bound);
   }
+}
+
+// The flow, the step observer and the replay with parallel packed blocks against the serial ones.
+TYPED_TEST(AbelianHotrgReplay, ParallelStorageCarriesTheSame)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const run = []<class Storage>(Storage) -> std::pair<R, R> {
+    R const K = C::real(3) / 4;
+    auto const unit = clock_model::block_vertex<R, Storage>(3, K);
+    auto const [record, tensor, steps] = saved_flow(unit, every_move(pairs_rule(4)), 2);
+    auto const state = hotrg::replay(unit, steps, {clock_model::block_energy<R, Storage>(3, K)});
+    return {record.lnz.back(), hotrg::expectation(state, 0)};
+  };
+  auto const [serial_lnz, serial_u] = run(PackedSparseBlockStorage<>{});
+  auto const [parallel_lnz, parallel_u] = run(ParallelPackedSparseBlockStorage<>{});
+  // Measured, in epsilon: 0 for both quantities, float and double.
+  R const bound = 8 * C::epsilon();
+  expect_quantity_near("ln Z / N", parallel_lnz, serial_lnz, bound);
+  expect_quantity_near("u", parallel_u, serial_u, bound);
 }
 
 TYPED_TEST(AbelianHotrgReplay, ReplayRefusesBadInput)
@@ -404,10 +427,24 @@ TYPED_TEST(AbelianHotrgReplay, ReplayRefusesBadInput)
   R const infinite = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), C::precision());
   R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
 
-  // An impurity of another symmetry, and one of the same symmetry with a wider horizontal bond.
+  // An impurity of another symmetry, and two of the same symmetry with a wider horizontal or vertical bond.
   EXPECT_THROW((void)hotrg::start(unit, {three_states.tensor}), std::invalid_argument);
   auto const wider = hotrg::step_y(unit.tensor, hotrg::cut_rule{}).tensor;
   EXPECT_THROW((void)hotrg::start(unit, {unit.tensor, wider}), std::invalid_argument);
+  auto const taller = hotrg::step_x(unit.tensor, hotrg::cut_rule{}).tensor;
+  EXPECT_THROW((void)hotrg::start(unit, {taller}), std::invalid_argument);
+  // The vertex built again with a given label on its upper leg.
+  auto const with_upper_label = [&t = unit.tensor](std::string const& label) {
+    auto const& up = t.domain().template space<0>();
+    hotrg::site_tensor<R> out(t.symmetry(), t.codomain(),
+                              Domain{BlockSpace(up.symmetry(), up.sectors(), label), t.domain().template space<1>()},
+                              std::vector<BlockKey<4>>(t.stored_keys().begin(), t.stored_keys().end()), C::precision());
+    for (auto const& key : t.stored_keys())
+      out.block(key)[0, 0, 0, 0] = t.block(key)[0, 0, 0, 0];
+    return out;
+  };
+  EXPECT_NO_THROW((void)hotrg::start(unit, {with_upper_label("y")}));
+  EXPECT_THROW((void)hotrg::start(unit, {with_upper_label("z")}), std::invalid_argument);
   auto zero = unit;
   uni20::scale(zero.tensor, C::real(0));
   EXPECT_THROW((void)hotrg::start(zero), std::invalid_argument);
@@ -463,6 +500,24 @@ TYPED_TEST(AbelianHotrgReplay, ReplayRefusesBadInput)
   {
     auto scaled = state;
     uni20::scale(scaled.pure, factor);
+    EXPECT_THROW((void)hotrg::expectation(scaled, 0), std::invalid_argument);
+  }
+  {
+    SCOPED_TRACE("a pure trace that is subnormal and not zero");
+    auto scaled = state;
+    uni20::scale(scaled.pure, R(numeric_limits<R>::min() / 16));
+    R const pure = hotrg::torus_trace(scaled.pure);
+    ASSERT_TRUE(pure != 0 && math::abs(pure) < numeric_limits<R>::min()) << format_scalar(pure);
+    EXPECT_THROW((void)hotrg::expectation(scaled, 0), std::invalid_argument);
+  }
+  {
+    SCOPED_TRACE("two finite traces whose quotient overflows");
+    auto scaled = state;
+    uni20::scale(scaled.impurities[0], R(numeric_limits<R>::max() / 4));
+    uni20::scale(scaled.pure, R(C::real(1) / 64));
+    ASSERT_TRUE(math::isfinite(hotrg::torus_trace(scaled.impurities[0])));
+    R const pure = hotrg::torus_trace(scaled.pure);
+    ASSERT_TRUE(math::isfinite(pure) && math::abs(pure) >= numeric_limits<R>::min()) << format_scalar(pure);
     EXPECT_THROW((void)hotrg::expectation(scaled, 0), std::invalid_argument);
   }
 }

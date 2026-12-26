@@ -352,9 +352,11 @@ Two facts are tested and not assumed:
 ## The cut
 
 A cut diagonalizes the Gram of a fused pair of legs per charge sector, and a
-`cut_rule` chooses the states of the new bond. The charge of a new bond state is
-the fused charge, the group's sum of the two charges. The cut tables are keyed by
-`QNum` and iterate in the library's order.
+`cut_rule` chooses the states of the new bond. The kept states are the columns of
+the isometry `W : (r1, r2) <- (k)`, where `(r1, r2)` is the fused pair and the new
+bond `k` has one sector for each charge that keeps a state. The charge of a new
+bond state is the fused charge, the group's sum of the two charges. The cut
+tables are keyed by `QNum` and iterate in the library's order.
 
 | Rule | States kept |
 | --- | --- |
@@ -472,8 +474,9 @@ one to a list, which must outlive the flow. A `carried<R, Storage>` holds the
   steps in order, and throws as they do.
 - `expectation(state, which)` is
   `torus_trace(impurities[which]) / torus_trace(pure)`. It throws
-  `std::invalid_argument` if there is no impurity `which`, or if the pure trace
-  is zero or not finite.
+  `std::invalid_argument` if there is no impurity `which`, if the pure trace is
+  not finite or is smaller in modulus than the smallest normal number of the
+  element type, or if the quotient is not finite.
 
 Take two sites joined along the axis of the step, `X` above `Y` in a y step and
 `X` to the right of `Y` in an x step. With `E = exchange_axes` and `W` the saved
@@ -500,9 +503,9 @@ rebuilds the tensor of the flow to rounding. With steps saved on another machine
 or by a flow on a device, the scale of the pure tensor drifts from that of the
 flow by a rounding difference that doubles at every half step. Expectation values
 are ratios and do not see it, until the scale leaves the range of the element
-type; `expectation` then refuses the trace. The step observer of a flow on a
-device has to copy each isometry to the host with `uni20::to_host` before it
-saves the step, which `step_saver` does not do.
+type; `expectation` then throws. The step observer of a flow on a device has to
+copy each isometry to the host with `uni20::to_host` before it saves the step,
+which `step_saver` does not do.
 
 The impurities can be advanced after the flow, from the saved steps:
 
@@ -631,7 +634,7 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
 | `test_model_vertices.cpp` | `ModelVertices` | 30 | the clock and Potts modules: their three forms, critical couplings and refusals; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals |
 | `test_dense_hotrg_replay.cpp` | `DenseHotrgReplay` | 11 | the step observer, saved steps and replay of the dense engine; exact tori in a field, the derivative with the isometries held fixed, the two bases |
-| `test_abelian_hotrg_replay.cpp` | `AbelianHotrgReplay` | 13 | the step observer and the isometry of a step; saved steps and replay: the tensor of the flow rebuilt, impurities carried in step or later, the average over the two places, refusals; exact tori at zero field, the derivative with the isometries held fixed, the dense replay in a field without symmetry |
+| `test_abelian_hotrg_replay.cpp` | `AbelianHotrgReplay` | 14 | the step observer and the isometry of a step; saved steps and replay: the tensor of the flow rebuilt, impurities carried in step or later, the average over the two places, parallel block storage, refusals; exact tori at zero field, the derivative with the isometries held fixed, the dense replay in a field without symmetry |
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 11 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |

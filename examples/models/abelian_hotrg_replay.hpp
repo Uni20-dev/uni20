@@ -32,7 +32,9 @@ namespace uni20::examples::abelian_hotrg
 {
 
 /// \brief One half step of a flow, as a replay needs it.
-template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>> struct saved_step
+template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
+  requires uni20::LapackScalar<R>
+struct saved_step
 {
     axis along;                           ///< The axis of the step.
     isometry_tensor<R, Storage> isometry; ///< W : (r1, r2) <- (k) of the step, for x with the axes exchanged.
@@ -40,7 +42,9 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>> stru
 };
 
 /// \brief A step observer of `flow` that appends each step to a list.
-template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>> struct step_saver
+template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
+  requires uni20::LapackScalar<R>
+struct step_saver
 {
     std::vector<saved_step<R, Storage>>* steps; ///< The list appended to; it must outlive the flow.
 
@@ -94,7 +98,7 @@ template <uni20::Real R, class Storage>
 ///          to rounding.  With steps saved on another machine or on a device, the scale of the pure tensor
 ///          drifts from that of the flow by a rounding difference that doubles at every half step.
 ///          Expectation values are ratios and do not see it, until the scale leaves the range of the
-///          element type; `expectation` then refuses the trace.
+///          element type; `expectation` then throws.
 ///
 ///          The replay takes host tensors, so the step observer of a flow on a device has to copy each
 ///          isometry to the host with `uni20::to_host` before it saves the step, which `step_saver` does not do.
@@ -138,15 +142,20 @@ template <uni20::Real R, class Storage>
 
 /// \brief torus_trace(impurities[which]) / torus_trace(pure): the expectation value on the block closed on
 ///        itself in both directions.
-/// \throws std::invalid_argument If there is no impurity `which`, or if the pure trace is zero or not
+/// \details A pure trace below the smallest normal number carries fewer digits, and so does the ratio, so it is
+///          refused as a zero is.
+/// \throws std::invalid_argument If there is no impurity `which`, if the pure trace is not finite or is
+///         smaller in modulus than the smallest normal number of the element type, or if the quotient is not
 ///         finite.
 template <uni20::Real R, class Storage> [[nodiscard]] R expectation(carried<R, Storage> const& state, std::size_t which)
 {
   detail::require(which < state.impurities.size(), "expectation: no such impurity");
   R const pure = torus_trace(state.pure);
-  detail::require(uni20::isfinite(pure) && pure != R(0),
-                  "expectation: the trace of the pure tensor is zero or not finite");
-  return torus_trace(state.impurities[which]) / pure;
+  detail::require(uni20::isfinite(pure) && uni20::math::abs(pure) >= uni20::numeric_limits<R>::min(),
+                  "expectation: the trace of the pure tensor is below the normal numbers or not finite");
+  R const value = torus_trace(state.impurities[which]) / pure;
+  detail::require(uni20::isfinite(value), "expectation: the quotient of the two traces is not finite");
+  return value;
 }
 
 } // namespace uni20::examples::abelian_hotrg

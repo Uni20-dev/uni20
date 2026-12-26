@@ -626,6 +626,7 @@ enum class axis
 
 /// \brief The isometry W : (r1, r2) <- (k) of a cut, the tensor detail::cut_isometry returns.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
+  requires uni20::LapackScalar<R>
 using isometry_tensor = decltype(detail::cut_isometry(std::declval<site_tensor<R, Storage> const&>(),
                                                       std::declval<cut_rule const&>(), std::declval<cut_record<R>&>()));
 
@@ -634,7 +635,9 @@ using isometry_tensor = decltype(detail::cut_isometry(std::declval<site_tensor<R
 ///          `isometry` is that of the step along y of `exchange_axes(t)`: with e = `exchange_axes(t)`,
 ///          `tensor` is `exchange_axes(apply_isometry(e, e, isometry))`.  A step does not normalize; the
 ///          step that `flow` shows to its step observer has `tensor` divided by its Frobenius norm.
-template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>> struct step_result
+template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
+  requires uni20::LapackScalar<R>
+struct step_result
 {
     site_tensor<R, Storage> tensor;
     isometry_tensor<R, Storage> isometry; ///< W : (r1, r2) <- (k), for step_x with the axes exchanged.
