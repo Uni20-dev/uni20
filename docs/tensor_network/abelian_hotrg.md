@@ -1,17 +1,19 @@
 # Abelian HOTRG
 
 `examples/models/abelian_hotrg.hpp` is the block-tensor HOTRG engine of the
-[examples](../../examples/models/), generic over one U(1) or Z(N) factor. It
-coarse-grains a square-lattice network whose site tensor is a charge-conserving
-`BlockTensor`, with the cut taken per charge sector. `xy_hotrg_example` runs it
-on a U(1) vertex and `clock_potts_hotrg_example` on a Z(q) vertex. The dense
-counterpart is [Dense HOTRG](dense_hotrg.md), which `clock_potts_hotrg_example`
-also runs, for an [external field](#the-dense-engine-mode).
+[examples](../../examples/models/), generic over the bosonic Abelian symmetries
+of the library. It coarse-grains a square-lattice network whose site tensor is a
+charge-conserving `BlockTensor`, with the cut taken per charge sector.
+`xy_hotrg_example` runs it on a U(1) vertex and `clock_potts_hotrg_example` on a
+Z(q) vertex. The dense counterpart is [Dense HOTRG](dense_hotrg.md), which
+`clock_potts_hotrg_example` also runs, for an
+[external field](#the-dense-engine-mode).
 
 | File | Contents |
 | --- | --- |
-| `abelian_hotrg.hpp` | `charge_group`, the site tensor, the cut rules, the step, the flow, the ring readers |
-| `abelian_hotrg_reference.hpp` | the same quantities by dense loops, for comparison only |
+| `abelian_hotrg.hpp` | the site tensor, the cut rules, the step, the flow, the ring readers |
+| `charge_labels.hpp` | `group_kind`, `charge_group` and `charges_of`: integer labels of one U(1) or Z(N) factor, for the models and the programs |
+| `abelian_hotrg_reference.hpp` | the same quantities by dense loops on integer labels, for comparison only |
 | `xy_model.hpp` | the XY model: `block_vertex`, its U(1) block vertex |
 | `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, and the dense vertex in a field with its magnetization and energy impurities |
 | `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor, and the dense vertices and one-site impurities in a field |
@@ -21,11 +23,14 @@ also runs, for an [external field](#the-dense-engine-mode).
 
 ## Scope
 
-The engine handles bosonic Abelian symmetry with one factor, U(1) or Z(N), and
-integer charges. A tensor whose symmetry has several factors, another group
-type, a half-integer charge, or a sector of degree other than 1 is refused.
-Dense arrays appear only in the reference header, in the tests, in the checks
-and in the example's dense engine mode, never on the symmetric path.
+The engine handles the bosonic Abelian symmetries of the library: none
+(`Symmetry::trivial()`), one factor such as U(1), Z(N) or parity, and products of
+factors. SU(2) and fermion parity are out of scope: the library refuses to build
+the site tensor over a non-Abelian or a non-bosonic symmetry. The models and the
+programs use one U(1) or Z(N) factor with integer labels, described under
+[The charge group](#the-charge-group). Dense arrays appear only in the reference
+header, in the tests, in the checks and in the example's dense engine mode, never
+on the symmetric path.
 
 ## Models and bases
 
@@ -255,19 +260,31 @@ gives the measured cases.
 
 ## The charge group
 
-`charge_group::of(symmetry)` is the only code that knows which group the factor
-is. Everything else asks it for the identity, the sum, the dual and the
-distance of charges. Labels are integers in both groups.
+The engine labels a charge by the library's `QNum` and compares charges in the
+library's order (`QNum::operator<=>`). The identity comes first. Among the
+integer charges of one U(1) factor the order then runs `+1, -1, +2, -2, ...`,
+and among the integer residues of Z(N) `1, N-1, 2, N-2, ...`, which is
+`0, 1, 3, 2` for Z(4). Charges add and take their duals in the group of the
+symmetry.
+
+Integer labels of one U(1) or Z(N) factor serve the models and the programs.
+They are the business of `charge_group` in `charge_labels.hpp`, which the engine
+does not include. `charge_group::of(symmetry)` accepts one factor, U(1) or Z(N),
+and the class is the only place that knows which of the two it is. Labels are
+integers in both groups, and a half-integer charge has none. The class also gives
+the cut's test `distance <= d` (`within_distance`), the twist sign (`twist_sign`)
+and the conversion of a table between labels and charges (`by_charge`,
+`by_label`).
 
 | Operation | U(1) | Z(N) |
 | --- | --- | --- |
 | label of a sector | the integer value | the residue `0 .. N-1` |
-| dual label | `-q` | `(N - k) mod N` |
 | distance from the identity | `abs(q)` | `min(k, N - k)` |
 | real twist sign (rotation by pi) | `(-1)^q` | `(-1)^k` for even N; none for odd N |
 
 The Z(N) labels are residues because they are the keys of `--counts` files and
-of the output tables. A `BlockSpace` orders its Z(N) sectors in packed code
+of the output tables. The programs convert the engine's tables to labels before
+they print or write them. A `BlockSpace` orders its Z(N) sectors in the library's
 order, which for Z(4) is `0, 1, 3, 2` and not the residue order, so every
 comparison with a dense array looks the index up by charge
 (`reference::dense_charges`).
@@ -278,15 +295,16 @@ comparison with a dense array looks the index up by charge
                  u
                  |
             +----+----+
-         l -+    T    +- r          T : (l, d) <- (u, r),   q_u + q_r = q_l + q_d (mod N)
+         l -+    T    +- r          T : (l, d) <- (u, r),   q_u + q_r = q_l + q_d
             +----+----+
                  |
                  d
 ```
 
 `T` has the key order `[l, d, u, r]`: inputs on top and on the right, outputs
-on the left and at the bottom. The two vertical faces share one `BlockSpace`
-and the two horizontal faces another. The clock and Potts `block_vertex` has one
+on the left and at the bottom. Charges add in the group of the symmetry. The two
+vertical faces share one `BlockSpace` and the two horizontal faces another. The
+clock and Potts `block_vertex` has one
 1 x 1 block per conserving key, with the element `sqrt(λ_u λ_r λ_l λ_d)` of the
 bond Fourier weights of `dense_hotrg.hpp`, and carries the factor `exp(2K)`,
 which the flow restores in `ln Z / N`.
@@ -306,7 +324,7 @@ Two facts are tested and not assumed:
 - The dense form of the block vertex equals `charge_vertex` at the
   mirror, for `q = 2 .. 5` clock and `q = 3, 4` Potts.
 - Uni20 labels the new bond of a cut by the charge of the fused input pair,
-  the group's sum of its two labels, without conjugation: the labels of the
+  the group's sum of its two charges, without conjugation: the labels of the
   dense reference under the mirror. With the counts `D_1 != D_2`, the cut's
   spectrum per label equals the dense Gram diagonalized per fused charge, the
   counts reappear on both horizontal faces after a step along y and on both
@@ -316,15 +334,16 @@ Two facts are tested and not assumed:
 ## The cut
 
 A cut diagonalizes the Gram of a fused pair of legs per charge sector, and a
-`cut_rule` chooses the states of the new bond. The bond label is the fused
-charge, the group's sum of the two labels.
+`cut_rule` chooses the states of the new bond. The charge of a new bond state is
+the fused charge, the group's sum of the two charges. The cut tables are keyed by
+`QNum` and iterate in the library's order.
 
 | Rule | States kept |
 | --- | --- |
 | `global` | the leading `D` Gram eigenvalues whatever their charge; `clusters` resolves a tie at the boundary |
-| `conjugate_pairs` | the leading eigenvalues with the k-th states of `k` and its dual kept together, at most `D` |
-| `max_charge` | either rule, restricted to charges within that distance |
-| `sector_counts` | explicit `D_q`, and nothing else: neither rule, no `D`, no `clusters` and no `max_charge` applies to them; a schedule gives them per move |
+| `conjugate_pairs` | the leading eigenvalues with the k-th states of a charge and its dual kept together, at most `D` |
+| `allowed` | either rule, restricted to the charges for which this function of the charge returns true; empty admits every charge |
+| `sector_counts` | explicit `D_q`, keyed by `QNum`, and nothing else: neither rule, no `D`, no `clusters` and no `allowed` applies to them; a schedule gives them per move; a key of another symmetry is refused |
 
 The global rule resolves a tie at the boundary with `cut_rule::clusters`, a
 `linalg::ClusterMode`, by the
@@ -336,12 +355,18 @@ to one cluster.
 | --- | --- |
 | `Keep` (default) | the whole cluster is kept, so the bond can exceed `D` |
 | `Drop` | the whole cluster is dropped; a cut that then keeps no state is an error |
-| `Split` | the first `D` states are kept, in descending order, exactly equal values by charge label |
+| `Split` | the first `D` states are kept, in descending order, exactly equal values by the library's order of charges |
 
-The conjugate lock is the pairs rule at `N >= 3`: a unit is one eigenvalue of
-a self-dual charge (cost 1) or the k-th eigenvalues of a charge and its dual
-together (cost 2), so `D_k = D_{N-k}`. The self-dual charges are `0` and, for
-even N, `N / 2`; in Z(2) the label 1 is self-dual and counts singly. A charge
+Under `Split`, of exactly equal values in two charges the one whose charge comes
+first is kept: `+q` before `-q` for U(1), and `0, 1, 3, 2` for Z(4). Values that
+are equal in exact arithmetic and differ by rounding are ordered by that
+difference, so a `Split` cut can differ between machines.
+
+The pairs rule locks a charge to its dual: a unit is one eigenvalue of a
+self-dual charge (cost 1) or the k-th eigenvalues of a charge and its dual
+together (cost 2), so `D_q` is the same for a charge and its dual. In Z(N) that
+is `D_k = D_{N-k}`, and of the integer residues the self-dual ones are `0` and,
+for even N, `N / 2`; in Z(2) the label 1 is self-dual and counts singly. A charge
 whose dual is absent from the spectrum keeps no states. Units within a relative
 `1e-9` of each other form a cluster that is taken whole or not at all, so the
 bond may hold fewer than `D` states.
@@ -383,10 +408,29 @@ The example reads `--levels` levels with the solver's default basis,
 `max(20, 6 L + 8)`, since a basis of 8 can stop on closely spaced third and
 fourth levels before they converge.
 
-With the twist the closing bond carries the real sign `(-1)^k`, the rotation by
-pi. It exists for U(1) and for even N; a twist at odd N is refused with
-`std::invalid_argument`. At zero ring momentum, a sector of odd charge has no
-levels under the twist, and that request is refused too.
+A twist puts a sign on the closing bond, one per charge. The caller gives it as a
+`charge_sign`, a function of the charge that is true where the sign is -1; an
+empty one is the periodic ring. A sign that multiplies as the charges add is a
+symmetry of every charge-conserving tensor. The engine asks for no more than what
+its ring code relies on:
+
+1. The neutral charge is not flipped.
+2. On every stored block of `T : (l, d) <- (u, r)` the signs obey
+   `s(l) s(d) = s(u) s(r)`.
+3. On a ring of `m` tensors read in the sector of charge `c`, every choice of
+   `m` vertical charges that add up to `c` has the product of signs `s(c)`.
+
+`twisted` and `ring_levels` check rules 1 and 2, and `block_ring_levels` all
+three; a sign that breaks one is refused with `std::invalid_argument`.
+`ring_translate` and `ring_project` check nothing: the rules are their
+precondition, and `ring_project` also needs a total charge that the sign does not
+flip. At zero ring momentum, a sector whose charge the sign flips has no levels,
+and `block_ring_levels` refuses that request.
+
+The sign `(-1)^q` of U(1), or `(-1)^k` of Z(N) at even N, is the rotation by pi.
+It is the only sign the programs and their checks use. They take it from
+`charge_group::twist_sign()`, which refuses odd N with `std::invalid_argument`
+before the engine is asked.
 
 ## Checks
 
@@ -438,7 +482,7 @@ the typed suites run each test once per precision.
 
 | File | Suite | Tests | Covers |
 | --- | --- | --- | --- |
-| `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group and what it refuses |
+| `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group of `charge_labels.hpp`, its adapters to charges and what it refuses |
 | `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 7 | the cut rules on given spectra |
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
 | `test_model_vertices.cpp` | `ModelVertices` | 28 | the clock and Potts modules: their three forms, critical couplings and refusals; the forms in a field, the magnetization and energy impurities, and their refusals |
@@ -446,6 +490,7 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 11 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
+| `test_abelian_hotrg_labels.cpp` | `AbelianHotrgLabels` | 16 | no symmetry, parity and a product of factors; the order of exactly equal values; conjugate pairs on a product with a U(1) factor and on half-integer charges; charges of another symmetry and signs that are no symmetry, refused; the three rules of a twist; 11 typed tests, and 5 in fp64 only |
 
 ### What the carried magnetization is
 
@@ -478,8 +523,8 @@ arm64 with the example's default ring reader, with `--temperature` set to the
 
 | Run | Result |
 | --- | --- |
-| `cytnx_rg`'s `D_q` replayed with `--counts`, labels `k -> k` | 16 cases: the same `D_q` at every move; `ln Z / N` within `8.4e-16` relative; discarded weights within `9.6e-16`; ring levels of one, two and three tensors within `3.0e-14` of the leading level |
-| the same, 2 cases | clock `q = 4` and Potts `q = 5` at `D = 16` agree exactly until a replayed `D_k` cuts an exactly degenerate pair inside one sector; from there `ln Z / N` differs by up to `6.6e-5` relative |
+| `cytnx_rg`'s `D_q` replayed with `--counts`, labels `k -> k` | 16 cases: the same `D_q` at every move; `ln Z / N` within `8.4e-16` relative; discarded weights within `9.6e-16`; ring levels of one, two and three tensors within `3.3e-14` of the leading level |
+| the same, 2 cases | clock `q = 4` and Potts `q = 5` at `D = 16` agree exactly until a replayed `D_k` cuts an exactly degenerate pair inside one sector; from there `ln Z / N` differs by up to `6.7e-5` relative |
 | `--rule=global --clusters=split` at the same `D`, which keeps exactly `D` states | 13 cases have the same `D_q` as `cytnx_rg` at every move and agree as the replay does; in 5 the cut first falls inside an exact tie (gap at most `5.1e-15` relative). In 4 of those the two codes keep the tied state in different charges; in the 5-state clock model at `T = 0.90592` and `D = 30`, `cytnx_rg` keeps both tied states, 31 in all |
 | `--rule=global` with the default `--clusters=keep` | 12 cases have the same `D_q` as `cytnx_rg` at every move, the 31-state move among them; in 6 a tied cluster straddles the cut and is kept whole, so the bond exceeds `D`: 17, 17 and 19 states in three clock cases at `D = 16`, 31 and 32 at `D = 30`, and 25 in the 5-state Potts model at `D = 16` |
 

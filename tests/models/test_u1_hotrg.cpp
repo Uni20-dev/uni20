@@ -1,5 +1,6 @@
 #include "../../examples/models/abelian_hotrg.hpp"
 #include "../../examples/models/abelian_hotrg_reference.hpp"
+#include "../../examples/models/charge_labels.hpp"
 #include "../../examples/models/xy_model.hpp"
 #include "../numerics/precision_cases.hpp"
 #include "../symmetry/block_tensor_test_indices.hpp"
@@ -10,6 +11,7 @@
 
 namespace
 {
+namespace charge_labels = uni20::examples::charge_labels;
 namespace hotrg = uni20::examples::abelian_hotrg;
 namespace reference = uni20::examples::abelian_hotrg::reference;
 namespace xy_model = uni20::examples::xy_model;
@@ -54,7 +56,7 @@ TYPED_TEST(U1Hotrg, VertexCarriesBesselWeights)
   expect_equal(log_prefactor, C::real(2));
 
   // Every block obeys q_u + q_l = q_r + q_d, and all 85 solutions with |q| <= 2 are stored.
-  auto const charges = hotrg::charges_of(t.domain().template space<0>());
+  auto const charges = charge_labels::charges_of(t.domain().template space<0>());
   for (auto const& key : t.stored_keys())
     EXPECT_EQ(charges[key.coordinate(0)] + charges[key.coordinate(1)],
               charges[key.coordinate(2)] + charges[key.coordinate(3)]);
@@ -143,7 +145,8 @@ TYPED_TEST(U1Hotrg, GramEigensolversKeepTheSvdSubspace)
   hotrg::cut_rule rule{.kind = hotrg::cut_kind::conjugate_pairs, .total = 3};
   hotrg::cut_record<R> expected;
   auto const reference_projector = projection(rule, expected);
-  ASSERT_EQ(expected.kept, (std::map<int, idx>{{-1, 1}, {0, 1}, {1, 1}}));
+  ASSERT_EQ(expected.kept,
+            charge_labels::charge_group::of(theta.symmetry()).by_charge(std::map<int, idx>{{-1, 1}, {0, 1}, {1, 1}}));
   for (auto method : {hotrg::gram_cut::eigh, hotrg::gram_cut::selected_eigh})
   {
     rule.method = method;
@@ -170,7 +173,7 @@ TEST(U1HotrgGramCut, SelectedRangeSeesTiesAndIncludesTheOmittedTailInDiscardedWe
   hotrg::cut_rule rule{.kind = hotrg::cut_kind::conjugate_pairs, .total = 2, .method = hotrg::gram_cut::selected_eigh};
   hotrg::cut_record<double> paired;
   (void)hotrg::detail::cut_isometry(theta, rule, paired);
-  EXPECT_EQ(paired.spectrum.at(0).size(), 3u);
+  EXPECT_EQ(paired.spectrum.at(q).size(), 3u);
   EXPECT_EQ(paired.bond(), 1u);
   EXPECT_DOUBLE_EQ(paired.trace, 21);
   EXPECT_NEAR(paired.discarded, 12.0 / 21, 1e-14);
@@ -178,7 +181,7 @@ TEST(U1HotrgGramCut, SelectedRangeSeesTiesAndIncludesTheOmittedTailInDiscardedWe
   rule.kind = hotrg::cut_kind::global;
   hotrg::cut_record<double> global;
   (void)hotrg::detail::cut_isometry(theta, rule, global);
-  EXPECT_EQ(global.spectrum.at(0).size(), 3u);
+  EXPECT_EQ(global.spectrum.at(q).size(), 3u);
   EXPECT_EQ(global.bond(), 3u);
   EXPECT_NEAR(global.discarded, 2.0 / 21, 1e-14);
 
@@ -191,11 +194,11 @@ TEST(U1HotrgGramCut, SelectedRangeSeesTiesAndIncludesTheOmittedTailInDiscardedWe
   rule.clusters = linalg::ClusterMode::Split;
   hotrg::cut_record<double> split;
   (void)hotrg::detail::cut_isometry(theta, rule, split);
-  EXPECT_EQ(split.spectrum.at(0).size(), 2u);
+  EXPECT_EQ(split.spectrum.at(q).size(), 2u);
   EXPECT_EQ(split.bond(), 2u);
   EXPECT_NEAR(split.discarded, 7.0 / 21, 1e-14);
 
-  rule.sector_counts = {{0, 3}};
+  rule.sector_counts = {{q, 3}};
   hotrg::cut_record<double> replay;
   (void)hotrg::detail::cut_isometry(theta, rule, replay);
   EXPECT_EQ(replay.kept, rule.sector_counts);
@@ -234,17 +237,19 @@ TYPED_TEST(U1Hotrg, CutRulesChooseTheStatesTheyDescribe)
   using C = TypeParam;
   using R = typename C::real_type;
   auto const t = vertex<C>(2).tensor;
+  auto const group = charge_labels::charge_group::of(t.symmetry());
   auto const full = hotrg::step_y(t, hotrg::cut_rule{});
 
   // Explicit D_q: the leading states of each listed sector and nothing else.
+  std::map<int, idx> const listed{{0, 3}, {1, 2}, {-1, 2}, {2, 1}, {-2, 1}};
   hotrg::cut_rule counts;
-  counts.sector_counts = {{0, 3}, {1, 2}, {-1, 2}, {2, 1}, {-2, 1}};
+  counts.sector_counts = group.by_charge(listed);
   auto const explicit_cut = hotrg::step_y(t, counts);
   EXPECT_EQ(explicit_cut.cut.kept, counts.sector_counts);
   R kept = C::real(0);
-  for (auto const& [q, count] : counts.sector_counts)
+  for (auto const& [q, count] : listed)
     for (idx k = 0; k < count; ++k)
-      kept += full.cut.spectrum.at(q)[k];
+      kept += full.cut.spectrum.at(group.qnum(q))[k];
   expect_error_at_most(explicit_cut.cut.discarded, 1 - kept / full.cut.trace, 256 * C::epsilon());
   EXPECT_TRUE(hotrg::torus_trace(explicit_cut.tensor) < hotrg::torus_trace(full.tensor));
 
@@ -254,17 +259,18 @@ TYPED_TEST(U1Hotrg, CutRulesChooseTheStatesTheyDescribe)
   auto const first = hotrg::step_y(t, pairs);
   auto const second_pairs = hotrg::step_x(first.tensor, pairs);
   EXPECT_LE(second_pairs.cut.bond(), 9u);
-  for (auto const& [q, count] : second_pairs.cut.kept)
+  auto const paired = group.by_label(second_pairs.cut.kept);
+  for (auto const& [q, count] : paired)
   {
-    ASSERT_EQ(second_pairs.cut.kept.count(-q), 1u);
-    EXPECT_EQ(second_pairs.cut.kept.at(-q), count);
+    ASSERT_EQ(paired.count(-q), 1u);
+    EXPECT_EQ(paired.at(-q), count);
   }
   EXPECT_EQ(hotrg::step_x(first.tensor, global).cut.bond(), 9u);
 
   // A largest charge.
   hotrg::cut_rule bounded = pairs;
-  bounded.max_charge = 1;
-  for (auto const& [q, count] : hotrg::step_y(t, bounded).cut.kept)
+  bounded.allowed = group.within_distance(1);
+  for (auto const& [q, count] : group.by_label(hotrg::step_y(t, bounded).cut.kept))
   {
     EXPECT_TRUE(q >= -1 && q <= 1);
     EXPECT_GT(count, 0u);
@@ -276,11 +282,11 @@ TYPED_TEST(U1Hotrg, DiscardedWeightIncludesTinyTailsAndOmittedSectors)
   using C = TypeParam;
   using R = typename C::real_type;
   R const tail = C::epsilon() * C::epsilon();
+  auto const group = charge_labels::charge_group::of(symmetry::Symmetry{"N:U(1)"});
   hotrg::cut_record<R> cut;
-  cut.spectrum = {{0, {C::real(1), tail}}, {1, {tail}}};
+  cut.spectrum = group.by_charge(std::map<int, std::vector<R>>{{0, {C::real(1), tail}}, {1, {tail}}});
   cut.trace = C::real(1) + 2 * tail;
-  hotrg::detail::tally(hotrg::charge_group::of(symmetry::Symmetry{"N:U(1)"}), cut,
-                       hotrg::cut_rule{.sector_counts = {{0, 1}}});
+  hotrg::detail::tally(cut, hotrg::cut_rule{.sector_counts = {{group.qnum(0), 1}}});
   expect_equal(cut.discarded, 2 * tail);
 }
 
@@ -338,9 +344,10 @@ TYPED_TEST(U1Hotrg, OneTensorRingSumsToTheTrace)
 
   // With (-1)^q on the closing bond the levels sum to the signed trace, and the twisted
   // charge-0 sector lies below the periodic vacuum.
-  auto const twisted = hotrg::ring_levels(coarse, true);
+  auto const group = charge_labels::charge_group::of(coarse.symmetry());
+  auto const twisted = hotrg::ring_levels(coarse, group.twist_sign());
   expect_error_at_most(sum_of(twisted), reference::twisted_trace_reference(coarse), 256 * C::epsilon() * trace);
-  EXPECT_TRUE(twisted.eigenvalues.at(0).front() < periodic.eigenvalues.at(0).front());
+  EXPECT_TRUE(twisted.eigenvalues.at(group.qnum(0)).front() < periodic.eigenvalues.at(group.qnum(0)).front());
 }
 
 TYPED_TEST(U1Hotrg, BlockRingsMatchDenseReferenceSectors)
@@ -355,12 +362,15 @@ TYPED_TEST(U1Hotrg, BlockRingsMatchDenseReferenceSectors)
 
   // Arnoldi stops at a residual of epsilon^(3/4); the levels are compared at epsilon^(1/2).
   R const tolerance = math::sqrt(C::epsilon());
+  auto const group = charge_labels::charge_group::of(coarse.symmetry());
   for (int blocks : {2, 3})
     for (auto const& [charge, twist] :
          std::vector<std::pair<int, bool>>{{0, false}, {1, false}, {2, false}, {0, true}, {1, true}})
     {
       auto const dense = reference::ring_levels_reference(coarse, blocks, charge, twist);
-      auto const ring = hotrg::block_ring_levels(coarse, blocks, charge, twist, hotrg::ring_options{.count = 2});
+      auto const ring =
+          hotrg::block_ring_levels(coarse, blocks, group.qnum(charge),
+                                   twist ? group.twist_sign() : hotrg::charge_sign{}, hotrg::ring_options{.count = 2});
       ASSERT_EQ(ring.eigenvalues.size(), 2u);
       ASSERT_GE(dense.size(), 2u);
       EXPECT_EQ(ring.dimension, dense.size());
@@ -427,14 +437,16 @@ TYPED_TEST(U1Hotrg, TranslationCommutesWithTheRing)
   (void)hotrg::flow(coarse, log_prefactor, pairs, 2);
   auto const p = hotrg::detail::precision_of(coarse);
   auto const& vertical = coarse.codomain().template space<1>();
+  auto const group = charge_labels::charge_group::of(coarse.symmetry());
 
   auto check = [&](auto v, int charge, bool twist) {
     fill(v, 0x2545F4914F6CDD1Dull + static_cast<std::uint64_t>(charge));
-    auto const closing = twist ? hotrg::twisted(coarse) : hotrg::owned(coarse, p);
+    auto const sign = twist ? group.twist_sign() : hotrg::charge_sign{};
+    auto const closing = twist ? hotrg::twisted(coarse, sign) : hotrg::owned(coarse, p);
     auto mv = hotrg::owned(v, p), smv = hotrg::owned(v, p), sv = hotrg::owned(v, p), msv = hotrg::owned(v, p);
     hotrg::ring_apply(mv, coarse, closing, v);
-    hotrg::ring_translate(smv, mv, twist);
-    hotrg::ring_translate(sv, v, twist);
+    hotrg::ring_translate(smv, mv, sign);
+    hotrg::ring_translate(sv, v, sign);
     hotrg::ring_apply(msv, coarse, closing, sv);
     R const scale = uni20::norm_host(mv);
     EXPECT_TRUE(scale > R(0));
@@ -444,17 +456,19 @@ TYPED_TEST(U1Hotrg, TranslationCommutesWithTheRing)
     // Where S^m = 1 the projection gives a state that the translation leaves alone.
     if (twist && charge % 2 != 0) return;
     auto projected = hotrg::owned(v, p), moved = hotrg::owned(v, p), again = hotrg::owned(v, p);
-    hotrg::ring_project(projected, v, twist);
-    hotrg::ring_translate(moved, projected, twist);
-    hotrg::ring_project(again, projected, twist);
+    hotrg::ring_project(projected, v, sign);
+    hotrg::ring_translate(moved, projected, sign);
+    hotrg::ring_project(again, projected, sign);
     R const size = uni20::norm_host(v);
     EXPECT_TRUE(distance(moved, projected) <= 64 * C::epsilon() * size);
     EXPECT_TRUE(distance(again, projected) <= 64 * C::epsilon() * size);
   };
   for (auto const& [charge, twist] : std::vector<std::pair<int, bool>>{{0, false}, {1, false}, {0, true}, {1, true}})
   {
-    check(hotrg::detail::make_state<hotrg::ring_state2<R>>(coarse, Domain{vertical, vertical}, charge), charge, twist);
-    check(hotrg::detail::make_state<hotrg::ring_state3<R>>(coarse, Domain{vertical, vertical, vertical}, charge),
+    check(hotrg::detail::make_state<hotrg::ring_state2<R>>(coarse, Domain{vertical, vertical}, group.qnum(charge)),
+          charge, twist);
+    check(hotrg::detail::make_state<hotrg::ring_state3<R>>(coarse, Domain{vertical, vertical, vertical},
+                                                           group.qnum(charge)),
           charge, twist);
   }
 }
@@ -472,11 +486,13 @@ TYPED_TEST(U1Hotrg, ZeroMomentumLevelsMatchDenseReference)
   // No level of the zero-momentum sector is doubled, so three levels are compared one by one.
   R const tolerance = math::sqrt(C::epsilon());
   hotrg::ring_options const zero{.count = 3, .momentum = hotrg::ring_momentum::zero};
+  auto const group = charge_labels::charge_group::of(coarse.symmetry());
   for (int blocks : {2, 3})
     for (auto const& [charge, twist] : std::vector<std::pair<int, bool>>{{0, false}, {1, false}, {2, false}, {0, true}})
     {
       auto const dense = reference::ring_levels_reference(coarse, blocks, charge, twist, true);
-      auto const ring = hotrg::block_ring_levels(coarse, blocks, charge, twist, zero);
+      auto const ring = hotrg::block_ring_levels(coarse, blocks, group.qnum(charge),
+                                                 twist ? group.twist_sign() : hotrg::charge_sign{}, zero);
       ASSERT_EQ(ring.eigenvalues.size(), 3u);
       ASSERT_GE(dense.size(), 3u);
       R const scale = abs(dense[0]);
@@ -487,7 +503,8 @@ TYPED_TEST(U1Hotrg, ZeroMomentumLevelsMatchDenseReference)
       EXPECT_TRUE(ring.residual <= tolerance);
     }
   // With the twist a sector of odd charge has S^m = -1 and no zero-momentum levels.
-  EXPECT_THROW((void)hotrg::block_ring_levels(coarse, 2, 1, true, zero), std::invalid_argument);
+  EXPECT_THROW((void)hotrg::block_ring_levels(coarse, 2, group.qnum(1), group.twist_sign(), zero),
+               std::invalid_argument);
 }
 
 TYPED_TEST(U1Hotrg, RejectsInputsItCannotServe)
@@ -496,11 +513,13 @@ TYPED_TEST(U1Hotrg, RejectsInputsItCannotServe)
   EXPECT_THROW((void)xy_model::block_vertex(C::real(1), -1), std::invalid_argument);
 
   auto [t, log_prefactor] = vertex<C>(1);
+  auto const group = charge_labels::charge_group::of(t.symmetry());
   hotrg::cut_rule nothing;
-  nothing.sector_counts = {{7, 1}}; // no state of the fused pair carries charge 7
+  // No state of the fused pair carries charge 7.
+  nothing.sector_counts = {{group.qnum(7), 1}};
   EXPECT_THROW((void)hotrg::step_y(t, nothing), std::invalid_argument);
   EXPECT_THROW((void)hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, -1), std::invalid_argument);
-  EXPECT_THROW((void)hotrg::block_ring_levels(t, 4, 0), std::invalid_argument);
+  EXPECT_THROW((void)hotrg::block_ring_levels(t, 4, group.qnum(0)), std::invalid_argument);
   uni20::scale(t, C::real(0));
   EXPECT_THROW((void)hotrg::flow(t, log_prefactor, hotrg::cut_schedule{}, 0), std::invalid_argument);
   t.block(t.stored_keys().front())[0, 0, 0, 0] = C::real(1) / C::real(0);

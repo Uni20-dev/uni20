@@ -10,6 +10,7 @@
 #pragma once
 
 #include "abelian_hotrg.hpp"
+#include "charge_labels.hpp"
 
 #include <uni20/core/math.hpp>
 #include <uni20/core/runtime_precision.hpp>
@@ -53,7 +54,7 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
   auto keys = Complete(symmetry, codomain, domain, p).legal_block_keys();
   Tensor t(symmetry, codomain, domain, std::move(keys), p);
 
-  auto const cv = abelian_hotrg::charges_of(vertical), ch = abelian_hotrg::charges_of(horizontal);
+  auto const cv = charge_labels::charges_of(vertical), ch = charge_labels::charges_of(horizontal);
   using uni20::math::sqrt;
   std::vector<R> root(static_cast<std::size_t>(M) + 1);
   uni20::math::bessel_i_scaled_sequence(M, beta, root);

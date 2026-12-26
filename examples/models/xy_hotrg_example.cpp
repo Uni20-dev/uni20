@@ -1,3 +1,4 @@
+#include "charge_labels.hpp"
 #include "xy_hotrg_dense.hpp"
 #include "xy_hotrg_output.hpp"
 #include "xy_hotrg_spectroscopy.hpp"
@@ -94,7 +95,15 @@ uni20::linalg::ClusterMode cluster_mode(options const& o)
   return Mode::Keep;
 }
 
-hotrg::cut_schedule make_schedule(options const& o)
+// The moves of --counts, keyed by integer charge as the file writes them.
+std::vector<std::map<int, idx>> requested_counts(options const& o)
+{
+  return o.counts.empty() ? std::vector<std::map<int, idx>>{} : read_counts(o.counts);
+}
+
+// The engine's schedule: here the integer charges of the options and of the counts file become its charges.
+hotrg::cut_schedule make_schedule(options const& o, charge_labels::charge_group const& group,
+                                  std::vector<std::map<int, idx>> const& requested)
 {
   hotrg::cut_schedule schedule;
   schedule.rule.kind = o.rule == "pairs" ? hotrg::cut_kind::conjugate_pairs : hotrg::cut_kind::global;
@@ -102,8 +111,9 @@ hotrg::cut_schedule make_schedule(options const& o)
   if (o.gram_cut == "selected-eigh") schedule.rule.method = hotrg::gram_cut::selected_eigh;
   schedule.rule.total = o.bond;
   schedule.rule.clusters = cluster_mode(o);
-  schedule.rule.max_charge = o.max_charge;
-  if (!o.counts.empty()) schedule.moves = read_counts(o.counts);
+  if (o.max_charge) schedule.rule.allowed = group.within_distance(*o.max_charge);
+  for (auto const& move : requested)
+    schedule.moves.push_back(group.by_charge(move));
   return schedule;
 }
 
@@ -139,8 +149,10 @@ template <class R> int run_dense(options const& o, outputs& out)
 
 template <class R, class Vertex> int run_flow(options const& o, outputs& out, Vertex vertex)
 {
-  auto const schedule = make_schedule(o);
+  auto const requested = requested_counts(o);
   auto [t, log_prefactor] = vertex(R(1) / positive<R>(o.temperature, "--temperature"), o.window);
+  auto const group = charge_labels::charge_group::of(t.symmetry());
+  auto const schedule = make_schedule(o, group, requested);
   auto flow = make_data_table("XY HOTRG flow", p::data_table_options{.retain = p::retention::none},
                               data_column<int>("log2_width"), data_column<idx>("bond_y"), data_column<idx>("bond_x"),
                               data_column<R>("discard_y").scientific(3), data_column<R>("discard_x").scientific(3),
@@ -165,10 +177,10 @@ template <class R, class Vertex> int run_flow(options const& o, outputs& out, Ve
     int const width = rec.log2_width.back();
     auto const& y = rec.cut_y.back();
     auto const& x = rec.cut_x.back();
-    auto const ring = hotrg::ring_levels(tensor);
+    auto const ring = group.by_label(hotrg::ring_levels(tensor).eigenvalues);
     auto at = [&](int q, idx k) {
-      auto const it = ring.eigenvalues.find(q);
-      return it == ring.eigenvalues.end() || k >= it->second.size() ? missing<R>() : it->second[k];
+      auto const it = ring.find(q);
+      return it == ring.end() || k >= it->second.size() ? missing<R>() : it->second[k];
     };
     R const vacuum = at(0, 0);
     auto dim = [&](R value) { return present(scaling_dimension(vacuum, value, 1)); };
@@ -176,17 +188,18 @@ template <class R, class Vertex> int run_flow(options const& o, outputs& out, Ve
                 rec.seconds.back());
     for (auto const& [axis, cut] : {std::pair{"y", &y}, std::pair{"x", &x}})
     {
-      if (out.counts.is_open()) moves.push_back(cut->kept);
+      auto const counts = group.by_label(cut->kept);
+      if (out.counts.is_open()) moves.push_back(counts);
       if (out.records.empty()) continue;
-      cuts.append(width, axis, cut->trace, cut->discarded, counts_text(cut->kept));
-      for (auto const& [q, values] : cut->spectrum)
+      cuts.append(width, axis, cut->trace, cut->discarded, counts_text(counts));
+      for (auto const& [q, values] : group.by_label(cut->spectrum))
       {
-        auto kept = cut->kept.find(q);
+        auto kept = counts.find(q);
         for (idx k = 0; k < values.size(); ++k)
-          spectrum.append(width, axis, q, k, values[k] / cut->trace, kept != cut->kept.end() && k < kept->second);
+          spectrum.append(width, axis, q, k, values[k] / cut->trace, kept != counts.end() && k < kept->second);
       }
     }
-    for (auto const& [q, values] : ring.eigenvalues)
+    for (auto const& [q, values] : ring)
       for (idx k = 0; k < values.size(); ++k)
       {
         if (!out.records.empty()) ring_levels.append(width, q, k, values[k], dim(values[k]));
@@ -209,8 +222,8 @@ template <class R, class Vertex> int run_flow(options const& o, outputs& out, Ve
   p::table_metadata summary{{"unit_lnz", format_scalar(record.unit_lnz)}};
   if (o.rounds > 0)
   {
-    summary.emplace("last_counts_y", counts_text(record.cut_y.back().kept));
-    summary.emplace("last_counts_x", counts_text(record.cut_x.back().kept));
+    summary.emplace("last_counts_y", counts_text(group.by_label(record.cut_y.back().kept)));
+    summary.emplace("last_counts_x", counts_text(group.by_label(record.cut_x.back().kept)));
   }
   flow.finish(std::move(summary));
   auto emit = [&](auto& table, std::string name, auto const& destinations) {
@@ -248,12 +261,15 @@ template <class R> std::vector<R> temperature_grid(options const& o)
 template <class R, class Vertex> int locate(options const& o, outputs& out, Vertex vertex)
 {
   auto const grid = temperature_grid<R>(o);
-  auto const dynamic = make_schedule(o);
-  if (!o.counts.empty() && dynamic.moves.size() < 2 * static_cast<idx>(o.rounds))
+  auto const requested = requested_counts(o);
+  if (!o.counts.empty() && requested.size() < 2 * static_cast<idx>(o.rounds))
     throw std::invalid_argument("--counts holds fewer moves than --rounds needs");
   auto [reference, ref_scale] = vertex(R(1) / positive<R>(o.t_ref, "--t-ref"), o.window);
+  auto const group = charge_labels::charge_group::of(reference.symmetry());
+  auto const dynamic = make_schedule(o, group, requested);
   hotrg::cut_schedule frozen;
   frozen.rule = dynamic.rule;
+  std::vector<std::map<int, idx>> frozen_counts;
   auto chosen =
       make_data_table("Cuts at the reference temperature", p::data_table_options{.retain = p::retention::none},
                       data_column<int>("log2_width"), data_column<std::string>("axis"), data_column<idx>("bond"),
@@ -266,11 +282,12 @@ template <class R, class Vertex> int locate(options const& o, outputs& out, Vert
       if (!o.counts.empty() && cut->kept != dynamic.moves[move])
         throw std::runtime_error("move " + std::to_string(move) + " cannot realise the requested sector counts");
       frozen.moves.push_back(cut->kept);
-      chosen.append(rec.log2_width.back(), axis, cut->bond(), cut->discarded, counts_text(cut->kept));
+      frozen_counts.push_back(group.by_label(cut->kept));
+      chosen.append(rec.log2_width.back(), axis, cut->bond(), cut->discarded, counts_text(frozen_counts.back()));
     }
   });
   chosen.finish();
-  write_counts(out.counts, frozen.moves);
+  write_counts(out.counts, frozen_counts);
 
   struct series
   {

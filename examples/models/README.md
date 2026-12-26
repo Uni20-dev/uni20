@@ -568,8 +568,11 @@ a global SVD cut. The dense flow restores the same logarithmic prefactor
 and has no sector counts or ring readers. It rejects paired cuts, other
 Gram solvers, sector controls, block threads and spectroscopy options.
 Both engines keep degenerate clusters at a global cut by default. Use
-`--clusters=split` to reproduce a fixed-size cut, where roundoff can decide
-which member of a degenerate charge pair survives.
+`--clusters=split` to reproduce a fixed-size cut. Of exactly equal values in two
+charges, the block engine keeps the one whose charge comes first in the library's
+order, `+q` before `-q`. Values that are equal only in exact arithmetic are
+ordered by rounding, so roundoff can decide which member of a degenerate charge
+pair survives, and a `split` run can differ between machines.
 
 Compare the sum of the flow's `seconds` column in both runs. Each round
 times the y and x steps through the torus trace, excluding vertex setup,
@@ -713,7 +716,7 @@ The factorization phase in `--profile` is `cut_svd`, `cut_eigh` or
 | `--rule=global` | Target the leading `D` Gram values across all eligible sectors. |
 | `--clusters=keep` (global default) | Include every member of the [boundary cluster](../../docs/tensor/operations.md#svd-truncation-and-degenerate-clusters), even beyond `D`. |
 | `--clusters=drop` | Drop the whole cluster to stay within `D`. An empty bond is an error. |
-| `--clusters=split` | Take the original prefix even at a tie. |
+| `--clusters=split` | Take the original prefix even at a tie. Exactly equal values are taken in the library's order of charges, `+q` before `-q`; rounding orders values that are equal only in exact arithmetic, so a run can differ between machines. |
 | `--max-charge=Q` | Either rule, restricted to `\|q\| <= Q`. |
 | `--counts=FILE` | Explicit `D_q`: one line per move, `q:count q:count ...`, moves in the order y, x, y, x. Moves beyond the file fall back to `--rule`. A listed move is taken as written, whatever `--rule` and `--max-charge` say. |
 
@@ -830,8 +833,10 @@ element type the flow takes.
 
 `clock_potts_hotrg_example.cpp` coarse-grains the square-lattice `q`-state clock
 and Potts models with HOTRG on Z(q) block tensors. The engine is `abelian_hotrg.hpp`,
-the engine of both this example and the XY example, generic over one U(1) or
-Z(N) factor. The modules `clock_model.hpp` and `potts_model.hpp` give the vertex
+the engine of both this example and the XY example. It runs on any bosonic
+Abelian symmetry of the library; this example uses it with one Z(q) factor, and
+the XY example with one U(1) factor. The modules `clock_model.hpp` and
+`potts_model.hpp` give the vertex
 of each model, built on `zn_vertex.hpp`; `clock_potts_hotrg.hpp` selects between
 them. The site tensor is the morphism `T : (l, d) ← (u, r)` with
 `q_u + q_r = q_l + q_d (mod q)`, one 1 x 1 block per conserving key, and the
@@ -899,7 +904,7 @@ tensors has circumference `m × 2^log2_width`.
 | `--rule=global` | Target the leading `D` Gram eigenvalues whatever their charge. |
 | `--clusters=keep` (global default) | Include every member of the [boundary cluster](../../docs/tensor/operations.md#svd-truncation-and-degenerate-clusters), even beyond `D`. |
 | `--clusters=drop` | Drop the whole cluster to stay within `D`. An empty bond is an error. |
-| `--clusters=split` | Take the original prefix even at a tie. |
+| `--clusters=split` | Take the original prefix even at a tie. The block engine takes exactly equal values in the library's order of charges, `0, 1, 3, 2` for `q = 4`; rounding orders values that are equal only in exact arithmetic, so a run can differ between machines. |
 | `--max-distance=R` | Either rule, restricted to charges with `min(k, q - k) <= R`. |
 | `--counts=FILE` | Explicit `D_k`: one line per move, `k:count k:count ...`, moves in the order y, x, y, x. A listed move is taken as written, whatever `--rule`, `--bond`, `--clusters` and `--max-distance` say. Moves beyond the file fall back to `--rule`, `--bond`, `--clusters` and `--max-distance`. |
 
