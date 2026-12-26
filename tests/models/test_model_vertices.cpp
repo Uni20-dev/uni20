@@ -5,6 +5,7 @@
 #include "../../examples/models/potts_model.hpp"
 #include "../../examples/models/zn_vertex.hpp"
 #include "../numerics/precision_cases.hpp"
+#include "hotrg_test_support.hpp"
 #include <gtest/gtest-spi.h>
 #include <gtest/gtest.h>
 
@@ -27,6 +28,7 @@ namespace clock_model = uni20::examples::clock_model;
 namespace potts_model = uni20::examples::potts_model;
 namespace zn_vertex = uni20::examples::zn_vertex;
 using hotrg::idx;
+using uni20::test::hotrg_support::relatively_near;
 
 // The element types uni20::block_svd has a provider for, as in test_u1_hotrg.cpp.
 using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, PrecisionCase<PrecisionKind::float64, false>
@@ -274,13 +276,6 @@ void expect_central_difference(F const& f, R const& x, dense::tensor4<R> const& 
 std::string trace_name(dense::model which, int q)
 {
   return std::string(which == dense::model::potts ? "potts" : "clock") + " q=" + std::to_string(q);
-}
-
-// Whether |a - b| is at most `bound` times the larger of |a| and |b|.
-template <class R> bool relatively_near(R const& a, R const& b, R const& bound)
-{
-  using math::abs;
-  return abs(a - b) <= bound * std::max(abs(a), abs(b));
 }
 
 template <class C> class ModelVertices : public PrecisionTest<C> {};

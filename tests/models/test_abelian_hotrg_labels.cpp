@@ -6,6 +6,7 @@
 #include "../../examples/models/dense_hotrg.hpp"
 #include "../../examples/models/xy_model.hpp"
 #include "../numerics/precision_cases.hpp"
+#include "hotrg_test_support.hpp"
 #include <gtest/gtest.h>
 #include <uni20/symmetry/parity.hpp>
 
@@ -13,7 +14,6 @@
 #include <cstddef>
 #include <limits>
 #include <map>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -24,6 +24,7 @@ namespace
 using namespace uni20;
 using namespace uni20::symmetry;
 using namespace uni20::test;
+using namespace uni20::test::hotrg_support;
 namespace hotrg = uni20::examples::abelian_hotrg;
 namespace charge_labels = uni20::examples::charge_labels;
 namespace clock_model = uni20::examples::clock_model;
@@ -40,50 +41,6 @@ using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, Preci
                              >;
 template <class C> class AbelianHotrgLabels : public PrecisionTest<C> {};
 TYPED_TEST_SUITE(AbelianHotrgLabels, Cases);
-
-// Whether |a - b| is at most `bound` times the larger of |a| and |b|.
-template <class R> bool relatively_near(R const& a, R const& b, R const& bound)
-{
-  using math::abs;
-  return abs(a - b) <= bound * std::max(abs(a), abs(b));
-}
-
-// (smallest kept - largest discarded) over the largest value, over every charge of a cut; 1 if nothing was
-// discarded.
-template <class R> R gap_over_largest(hotrg::cut_record<R> const& cut)
-{
-  std::optional<R> smallest_kept, largest_discarded;
-  R largest = R(0);
-  for (auto const& [q, values] : cut.spectrum)
-  {
-    auto const found = cut.kept.find(q);
-    idx const kept = found == cut.kept.end() ? 0 : found->second;
-    if (!values.empty()) largest = std::max(largest, values.front());
-    if (kept > 0) smallest_kept = std::min(smallest_kept.value_or(values[kept - 1]), values[kept - 1]);
-    if (kept < values.size()) largest_discarded = std::max(largest_discarded.value_or(values[kept]), values[kept]);
-  }
-  if (!largest_discarded) return R(1);
-  return (*smallest_kept - *largest_discarded) / largest;
-}
-
-// A dense tensor in the layout [u, l, r, d] as the single block of T : (l, d) <- (u, r), over one sector
-// of the neutral charge.
-template <class R> hotrg::site_tensor<R> one_block(Symmetry const& symmetry, dense::tensor4<R> const& t, Precision p)
-{
-  auto const nv = t.extent(0), nh = t.extent(1);
-  QNum const neutral = QNum::identity(symmetry);
-  BlockSpace const vertical(symmetry, {{neutral, static_cast<std::size_t>(nv)}}, "y");
-  BlockSpace const horizontal(symmetry, {{neutral, static_cast<std::size_t>(nh)}}, "x");
-  hotrg::site_tensor<R> out(symmetry, Codomain{horizontal, vertical}, Domain{vertical, horizontal},
-                            {BlockKey<4>{{0, 0, 0, 0}}}, p);
-  auto block = out.block_by_ordinal(0);
-  for (index_type l = 0; l < nh; ++l)
-    for (index_type d = 0; d < nv; ++d)
-      for (index_type u = 0; u < nv; ++u)
-        for (index_type r = 0; r < nh; ++r)
-          block[l, d, u, r] = t[u, l, r, d];
-  return out;
-}
 
 // One state per listed charge, T[l, d; u, r] = sqrt(w_l w_d w_u w_r) on every block that conserves the
 // charge.  The sectors go to the spaces in the order given; a BlockSpace keeps them in the library's order.
@@ -150,29 +107,6 @@ template <class C> hotrg::scaled_vertex<typename C::real_type> product_vertex(bo
       weights.push_back({product_charge(a, b), half[static_cast<std::size_t>(a)] * half[static_cast<std::size_t>(b)]});
   if (reversed) std::reverse(weights.begin(), weights.end());
   return {weights_vertex(product_symmetry(), weights, C::precision()), 2 * K};
-}
-
-// A schedule with one rule for every move.
-hotrg::cut_schedule every_move(hotrg::cut_rule const& rule) { return {.rule = rule}; }
-
-// The pairs rule with a largest bond dimension.
-hotrg::cut_rule pairs_rule(idx total) { return {.kind = hotrg::cut_kind::conjugate_pairs, .total = total}; }
-
-// Whether two site tensors have the same boundary, the same stored keys and the same elements.
-template <class R> bool same_tensor(hotrg::site_tensor<R> const& a, hotrg::site_tensor<R> const& b)
-{
-  if (a.codomain() != b.codomain() || a.domain() != b.domain()) return false;
-  if (!std::ranges::equal(a.stored_keys(), b.stored_keys())) return false;
-  for (auto const& key : a.stored_keys())
-  {
-    auto const x = a.block(key), y = b.block(key);
-    for (index_type l = 0; l < x.extent(0); ++l)
-      for (index_type d = 0; d < x.extent(1); ++d)
-        for (index_type u = 0; u < x.extent(2); ++u)
-          for (index_type r = 0; r < x.extent(3); ++r)
-            if (x[l, d, u, r] != y[l, d, u, r]) return false;
-  }
-  return true;
 }
 
 // The message of the std::invalid_argument a call throws; empty if it throws nothing.
