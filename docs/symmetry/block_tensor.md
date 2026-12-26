@@ -819,10 +819,12 @@ For real and complex fp32 and fp64, a finite maximum rank `D` with the
 default driver requests at most `D + 1` initial candidates from each
 sector. This also works with an absolute cutoff. The extra state resolves
 the global boundary and supplies the largest discarded value. With
-`ClusterMode::Keep`, another charge can bridge a local gap. After merging
-the spectra, any incomplete sector whose final probe is retained doubles
-its range up to its full rank. Repeat until the boundary is resolved.
-`Drop` and `Split` need no further candidates.
+`ClusterMode::Keep`, the cluster at the cut can continue past the last
+candidate of a sector. After merging the spectra, any incomplete sector
+whose final probe is retained doubles its range up to its full rank. Repeat
+until the boundary is resolved. `Drop` and `Split` need no further
+candidates. A positive `clusters.gap_window` uses the full SVD of every
+sector.
 
 - The host uses LAPACK `gesvdx` for a strict prefix. A sector whose
   workspace bounds exceed the LAPACK integer range uses full SVD. The
@@ -1083,21 +1085,23 @@ cluster policy as the driver. For example, use
 for a hard upper bound on the global selection. An explicit options object
 has type `BlockEighOptions<R>` for real component type `R`. The SVD gap and
 numerical-zero rules apply to the ranking values. Modulus order groups
-`+x` with `-x`. Algebraic order separates signs and scales each gap by the
-largest magnitude among the first value and the two neighbours. This
-also handles a negative tail larger in magnitude than the first value.
+`+x` with `-x`. Algebraic order separates signs. It scales the rounding width
+by the largest magnitude among the first value and the two compared values,
+which also handles a negative tail larger in magnitude than the first value.
+A positive `clusters.gap_window` needs the complete spectrum, so
+`block_eigh` rejects it together with `leading`.
 
 `leading` budgets candidates per charge before global selection. Specify a
 global count no larger than `leading`, or omit the count to take every
 candidate. A zero budget gives no states. For positive `leading`, the default
 algebraic driver probes one extra eigenpair per sector with a selected
 index range when available. It merges the candidates globally and doubles
-only ranges exhausted by the boundary cluster until a gap or the end of
-the sector is visible. This also detects a chain bridged by another
-charge. The candidate list excludes unused probes. `Split` requests the
-original prefix without lookahead. Modulus order, an explicit
-divide-and-conquer driver and scalar families without a selected provider
-use a complete solve before restricting the candidate list.
+only ranges exhausted by the boundary cluster until a value outside it or
+the end of the sector is visible. The candidate list excludes unused
+probes. `Split` requests the original prefix without lookahead. Modulus
+order, an explicit divide-and-conquer driver and scalar families without a
+selected provider use a complete solve before restricting the candidate
+list.
 Each `Sector` records `used_selected_range`. Its dense arrays retain
 ascending provider order, and `columns` maps each local rank to its
 provider column. Full solves accept the configured host dense `eigh`

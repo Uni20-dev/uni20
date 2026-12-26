@@ -598,10 +598,16 @@ TEST(MpfrDecompositions, ClusterWidthUsesSpectrumPrecision)
 {
   auto const one = mpreal(1, Precision::bits(192));
   auto const eps = uni20::numeric_limits<mpreal>::epsilon(one);
-  mpreal const values[] = {one, one - 8 * eps, one - 128 * eps};
-  auto const info = select_svd_truncation<mpreal>(values, {.maximum_retained_extent = 1});
-  EXPECT_EQ(info.retained_rank, 2u);
-  EXPECT_EQ(info.cluster_adjustment, 1);
+  // The default width is eps^(3/8), which is 2^-71.6 at 192 bits.
+  mpreal const scale = mpreal(0x1p119, Precision::bits(192));
+  mpreal const values[] = {one, one - scale * eps, one - 8 * scale * eps, one / 2, one / 1024};
+  for (double window : {0., 1.})
+  {
+    auto const info =
+        select_svd_truncation<mpreal>(values, {.maximum_retained_extent = 1, .clusters = {.gap_window = window}});
+    EXPECT_EQ(info.retained_rank, 2u);
+    EXPECT_EQ(info.cluster_adjustment, 1);
+  }
 }
 
 TEST(MpfrDecompositions, UnpacksConjugateColumnsWhenImaginaryPartsRoundToZero)

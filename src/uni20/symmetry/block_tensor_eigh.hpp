@@ -34,7 +34,8 @@ enum class BlockEighOrder
 template <Real R> struct BlockEighOptions
 {
     BlockEighOrder order = BlockEighOrder::Algebraic;
-    std::optional<std::size_t> leading = {}; ///< Candidate budget per sector before completing the global cluster.
+    /// \brief Candidate budget per sector before completing the global cluster. Not available with a gap window.
+    std::optional<std::size_t> leading = {};
     linalg::MatrixTriangle triangle = linalg::MatrixTriangle::Upper;
     linalg::EighDriver driver = linalg::EighDriver::Default;
     linalg::ClusterPolicy<R> clusters = {};
@@ -133,6 +134,8 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
     {
       auto const& options = options_;
       linalg::detail::validate_cluster_policy(options.clusters);
+      if (options.leading && options.clusters.gap_window > 0)
+        throw std::invalid_argument("block_eigh needs the complete spectrum for a gap window, so leave leading unset");
       if (codomain_.spaces() != domain_.spaces())
         throw std::invalid_argument("block_eigh requires equal ordered codomain and domain spaces");
 
@@ -188,8 +191,8 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
         if (!probe) sector.columns.resize(count);
       };
 
-      // Probe one extra rank per sector. A gap within one sector can be bridged by
-      // another charge, so decide which probes to extend only after the global merge.
+      // Probe one extra rank per sector. The value at the global cut can come from any
+      // charge, so decide which probes to extend only after the global merge.
       detail::execute_sector_batch(block_execution_policy{}, order.size(), [&](std::size_t task) {
         auto const i = order[task];
         auto const n = groups[i].flattened_extent;
@@ -299,7 +302,7 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
 
 /// \brief Factorize a host self-adjoint map by charge, completing the cluster crossing the global leading rank.
 /// \pre The selected triangle defines a self-adjoint matrix in each sector.
-/// \throws std::invalid_argument If the ordered boundary spaces differ.
+/// \throws std::invalid_argument If the ordered boundary spaces differ, or both `leading` and a gap window are set.
 template <detail::HostBlockEighSource Source>
 [[nodiscard]] auto block_eigh(Source const& tensor,
                               BlockEighOptions<make_real_t<block_tensor_value_t<Source>>> options = {})

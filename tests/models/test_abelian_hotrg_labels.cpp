@@ -211,12 +211,9 @@ TYPED_TEST(AbelianHotrgLabels, NoSymmetryMatchesTheDenseEngine)
       {"explicit counts", {.sector_counts = whole_bond}}};
   // Without a gap at the cut, rounding decides which states are kept, and the two engines differ by more.
   // Measured: the smallest gap is 4.2e-6 of the largest value (float32 and float64), the same under every rule,
-  // at the x cut of the third round.  In float32 that is 35.3 eps, just over the 32 eps of the largest value
-  // within which the library joins neighbouring values into a cluster (spectral_clusters.hpp), and the bound
-  // asserted here is 8.4 eps, under that tolerance.  No tie is possible at that cut all the same: its largest
-  // discarded value is 2.7e-6 of the largest value, 22.5 eps in float32, and the library never ties a boundary
-  // whose smaller value is at most 32 eps of the largest.  The smallest gap at a cut whose discarded value is
-  // above that floor is 53.8 eps, at the x cut of the second round.
+  // at the x cut of the third round, where the largest discarded value is 2.7e-6 of the largest value.  Relative
+  // to the smallest kept value, every gap is at least 0.055.  The library ties values within 2.5e-3 of each
+  // other in float32 (spectral_clusters.hpp), so no cut of this flow is tied.
   R const no_tie = C::real(1) / 1000000;
   for (auto const& [name, rule] : rules)
   {

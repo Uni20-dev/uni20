@@ -249,12 +249,11 @@ two, and `m` is about `-0.25` on macOS arm64 with OpenBLAS.
 
 Without a field `m` is exactly zero on any finite block, but the dense run does
 not impose the symmetry, so the printed value is zero only up to rounding errors
-that the run can amplify: to order one below the transition and, in some runs, a
-few percent above it. Well above it the value still leaves the rounding level
-when the cut falls between nearly equal Gram values of different
-representations; the 3-state Potts model at `T = 1.2` reaches `6e-6` with bond 2
-on macOS arm64. The default tie test joins only neighbours within 32 epsilon
-times the largest value and does not prevent that. The
+that the run can amplify, to order one below the transition. Above it the value
+still leaves the rounding level when the cut falls between nearly equal Gram
+values of different representations; the 3-state Potts model at `T = 1.2` reaches
+`2.5e-6` with bond 6 on Linux x86-64. The default tolerance keeps the members of
+one representation together and does not prevent that. The
 [example's README](../../examples/models/README.md#the-dense-engine-and-the-field)
 gives the measured cases.
 
@@ -348,8 +347,8 @@ the fused charge, the group's sum of the two charges. The cut tables are keyed b
 The global rule resolves a tie at the boundary with `cut_rule::clusters`, a
 `linalg::ClusterMode`, by the
 [cluster rule of the truncated SVD](../tensor/operations.md#svd-truncation-and-degenerate-clusters):
-neighbouring eigenvalues whose gap is at most 32 epsilon of the largest belong
-to one cluster.
+eigenvalues within a relative `epsilon^(3/8)` (`1.3e-6` in fp64) or 32 epsilon of
+the largest eigenvalue from the one at the cut belong to its cluster.
 
 | `clusters` | Effect on a cut that falls inside a cluster |
 | --- | --- |

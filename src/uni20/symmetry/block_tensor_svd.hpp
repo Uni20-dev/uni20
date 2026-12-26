@@ -1459,8 +1459,8 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
   };
   execute_sector_batch(typename D::block_execution_policy{}, inputs.size(),
                        [&](std::size_t i) { solve(i, std::min(ranks[i], limit + 1)); });
-  // Another charge may bridge a gap. Extend only sectors whose last probe
-  // belongs to the globally retained cluster, then resolve the boundary again.
+  // The value at the cut can come from any charge. Extend only sectors whose last
+  // probe belongs to the globally retained cluster, then resolve the boundary again.
   while (policy.clusters.mode == linalg::ClusterMode::Keep)
   {
     std::vector<R> values;
@@ -1530,7 +1530,8 @@ template <uni20::detail::BlockSvdInput A>
   if constexpr (std::same_as<R, float> || std::same_as<R, double>)
   {
     if (options.driver == SvdDriver::Default && policy.maximum_retained_extent != numeric_limits<std::size_t>::max() &&
-        !policy.normalized_squared_singular_value_cutoff && !policy.maximum_discarded_weight)
+        !policy.normalized_squared_singular_value_cutoff && !policy.maximum_discarded_weight &&
+        policy.clusters.gap_window == 0)
       return uni20::detail::selected_sector_svd(input, policy, report);
   }
   auto decomposition = block_svd(input, options);

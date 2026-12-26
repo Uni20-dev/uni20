@@ -118,8 +118,8 @@ TEST(BlockEigh, SelectedDriverExtendsThroughOtherChargesAndSeveralProbeWindows)
   input.block(a)[0, 0] = 8;
   for (int i = 1; i < 6; ++i)
     input.block(a)[i, i] = 7.5;
-  input.block(b)[0, 0] = 7.75; // bridges the gap in q0
-  BlockEighOptions<double> options{.leading = 1, .clusters = {.relative_tolerance = 0.04}};
+  input.block(b)[0, 0] = 7.75;
+  BlockEighOptions<double> options{.leading = 1, .clusters = {.relative_tolerance = 0.07}};
   auto const result = block_eigh(input, options);
   auto const keep = select_eigh_states(result, 1);
   EXPECT_EQ(keep.state_ids().size(), 7u);
@@ -132,6 +132,12 @@ TEST(BlockEigh, SelectedDriverExtendsThroughOtherChargesAndSeveralProbeWindows)
   auto const split = block_eigh(input, options);
   EXPECT_EQ(split.sectors()[0].eigenvectors.extent(1), 1);
   EXPECT_EQ(select_eigh_states(split, 1).state_ids().size(), 1u);
+
+  options.clusters = {.gap_window = 1};
+  EXPECT_THROW((void)block_eigh(input, options), std::invalid_argument);
+  options.leading.reset();
+  // The value at the cut is 7.5, inside a cluster of five.
+  EXPECT_EQ(select_eigh_states(block_eigh(input, options), 3).state_ids().size(), 7u);
 }
 
 TEST(BlockEigh, TrimmingDoesNotReopenTheGlobalCluster)
