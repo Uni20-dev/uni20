@@ -129,6 +129,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "keeps no state" in p.stderr, p.stderr
     p = run("--clusters=split", "--rounds=1", success=False)
     assert "--clusters requires --rule=global" in p.stderr, p.stderr
+    p = run("--gap-window=0.25", "--rounds=1", success=False)
+    assert "--gap-window requires --rule=global" in p.stderr, p.stderr
+    for engine in ("--rule=global", "--engine=dense"):
+        p = run(engine, "--gap-window=0.25", "--clusters=split", "--rounds=1", success=False)
+        assert "--gap-window requires --clusters=keep or drop" in p.stderr, p.stderr
 
     for text in ("0", "-1", "abc"):
         p = run(f"--temperature={text}", "--rounds=1", success=False)
@@ -192,7 +197,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert dense["flow"]["title"] == "Clock and Potts dense HOTRG flow", dense["flow"]["title"]
     assert set(dense["flow"]["summary"]) >= {"unit_lnz", "K", "h", "log_prefactor"}, dense["flow"]["summary"]
     assert set(dense["flow"]["metadata"]) >= {"engine", "model", "q", "temperature", "field", "bond", "clusters",
-                                              "precision", "rounds"}, dense["flow"]["metadata"]
+                                              "gap_window", "precision", "rounds"}, dense["flow"]["metadata"]
     flow_rows = rows(dense["flow"])
     assert len(flow_rows) == 3
     assert list(flow_rows[0]) == ["log2_width", "bond", "discarded_y", "discarded_x", "lnz_per_site", "exact",
@@ -214,6 +219,14 @@ with tempfile.TemporaryDirectory() as tmp:
     tied = rows(named("--engine=dense", "--bond=2", "--rounds=1")["flow"])
     split = rows(named("--engine=dense", "--bond=2", "--rounds=1", "--clusters=split")["flow"])
     assert int(tied[0]["bond"]) > 2 and int(split[0]["bond"]) == 2, (tied, split)
+    # A bond of 4 cuts through a pair. A gap window moves the cut to the wider gap after 6 or after 3 states.
+    for window, mode, kept in ((0, "keep", 5), (0.5, "keep", 6), (0.5, "drop", 3)):
+        args = ("--bond=4", "--rounds=1", f"--clusters={mode}", f"--gap-window={window}")
+        spin = named("--engine=dense", *args)["flow"]
+        assert int(rows(spin)[0]["bond"]) == kept, (window, mode, rows(spin))
+        assert float(spin["metadata"]["gap_window"]) == window, spin["metadata"]
+        cuts = named("--rule=global", *args)["cuts"]
+        assert max(sum(labels(row["counts"]).values()) for row in rows(cuts)) == kept, (window, mode, rows(cuts))
     assert rows(named("--engine=dense", "--rounds=0")["flow"]) == []
 
     # A block run with a zero field is the block run, and gains no metadata key.

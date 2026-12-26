@@ -611,7 +611,7 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
     std::vector<observables<R>> expected;
     auto dense_state = dense::start(spin, {magnetization, energy});
     (void)dense::flow(
-        spin, bond, rounds, read_into(expected, dense_state), dense::cut_method::svd, {}, linalg::ClusterMode::Keep,
+        spin, bond, rounds, read_into(expected, dense_state), dense::cut_method::svd, {}, {},
         [&](dense::axis along, auto const& step) { dense::advance(dense_state, {along, step.U, step.norm}); });
 
     // Each of these tensors is symmetric under every exchange of its legs, so it is its own mirror image.
@@ -631,13 +631,14 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
     ASSERT_EQ(actual.size(), expected.size());
     // Without a gap at the cut, rounding decides which states are kept.  The flow at q = 2 and its gaps are those
     // of NoSymmetryMatchesTheDenseEngine in test_abelian_hotrg_labels.cpp.  At q = 3 two cuts are near a tie in
-    // float32.  The library joins neighbouring values at most 32 eps of the largest value apart into a cluster,
-    // but never ties a boundary whose smaller value is at most 32 eps of the largest.  In these units:
+    // float32.  The library ties two values that differ by at most 32 eps of the largest value, or by at most
+    // eps^(3/8) of the larger of the two, but never where the smaller is at most 32 eps of the largest.  In
+    // units of eps times the largest value:
     // - The y cut of the third round has the smallest gap, 21 (2.5e-6 of the largest value, in float64 too).  Its
     //   largest discarded value is 13, so no tie is possible.
-    // - The x cut of the second round has the gap 33.7, just over the 32, and its largest discarded value is 67.
-    //   A tie there would keep 13 states instead of 9 and fail this test.  Rounding moves this gap by less than
-    //   0.001 (float32 against float64).
+    // - The x cut of the second round has the gap 33.7, just over the 32, and its largest discarded value is 67,
+    //   so the gap is a third of the smallest kept value.  A tie there would keep more than 9 states and fail
+    //   this test.  Rounding moves this gap by less than 0.001 (float32 against float64).
     // The asserted 1e-6 is 8.4 eps in float32, so it does not exclude a tie by itself.
     R const no_tie = C::real(1) / 1000000;
     // Measured, in epsilon, the largest over the rounds, each pair being q = 2 and q = 3:
