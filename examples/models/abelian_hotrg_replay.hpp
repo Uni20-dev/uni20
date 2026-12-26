@@ -61,8 +61,11 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>> stru
 
 /// \brief The state before the first step: the vertex and the impurities divided by the Frobenius norm of
 ///        the vertex, as `flow` normalizes its input.
+/// \details An impurity is given with the prefactor of the vertex taken out, the same factor
+///          exp(unit.log_prefactor).  One with another prefactor gives an expectation value that is off by
+///          the ratio of the two, and `start` cannot see it.
 /// \throws std::invalid_argument If the norm of the vertex is not positive and finite, or if an impurity
-///         differs from the vertex in symmetry or in one of its spaces.
+///         differs from the vertex in symmetry or in one of its spaces, the leg label of a space included.
 template <uni20::Real R, class Storage>
 [[nodiscard]] carried<R, Storage> start(scaled_vertex<R, Storage> const& unit,
                                         std::vector<site_tensor<R, Storage>> impurities = {})
@@ -70,7 +73,6 @@ template <uni20::Real R, class Storage>
   auto const& vertex = unit.tensor;
   R const norm = uni20::norm_host(vertex);
   detail::require(norm > R(0) && uni20::isfinite(norm), "start: the vertex must have a positive finite Frobenius norm");
-  // The symmetry comes first: charges of two symmetries are not to be compared.
   for (auto const& impurity : impurities)
     detail::require(impurity.symmetry() == vertex.symmetry() && impurity.codomain() == vertex.codomain() &&
                         impurity.domain() == vertex.domain(),
@@ -93,6 +95,9 @@ template <uni20::Real R, class Storage>
 ///          drifts from that of the flow by a rounding difference that doubles at every half step.
 ///          Expectation values are ratios and do not see it, until the scale leaves the range of the
 ///          element type; `expectation` then refuses the trace.
+///
+///          The replay takes host tensors, so the step observer of a flow on a device has to copy each
+///          isometry to the host with `uni20::to_host` before it saves the step, which `step_saver` does not do.
 /// \throws std::invalid_argument If the norm is not positive and finite, or, from the contraction of the
 ///         library, if the isometry does not fit the tensors in symmetry or spaces.
 template <uni20::Real R, class Storage> void advance(carried<R, Storage>& state, saved_step<R, Storage> const& step)

@@ -2,7 +2,9 @@
 #pragma once
 
 #include "../../examples/models/abelian_hotrg.hpp"
+#include "../../examples/models/clock_model.hpp"
 #include "../../examples/models/dense_hotrg.hpp"
+#include "../../examples/models/potts_model.hpp"
 #include "../numerics/precision_cases.hpp"
 #include <gtest/gtest.h>
 
@@ -27,6 +29,24 @@ template <class R> std::string trace_name(field_point<R> const& at)
 {
   return std::string(at.which == uni20::examples::dense_hotrg::model::potts ? "potts" : "clock") +
          " q=" + std::to_string(at.q) + " K=" + format_scalar(at.K) + " h=" + format_scalar(at.h);
+}
+
+// The Z(q) block vertex of a model at zero field.
+template <class R, class Storage = PackedSparseBlockStorage<>>
+auto block_vertex_of(uni20::examples::dense_hotrg::model which, int q, R const& K)
+{
+  return which == uni20::examples::dense_hotrg::model::potts
+             ? uni20::examples::potts_model::block_vertex<R, Storage>(q, K)
+             : uni20::examples::clock_model::block_vertex<R, Storage>(q, K);
+}
+
+// The block impurity of the energy per site u of that vertex.
+template <class R, class Storage = PackedSparseBlockStorage<>>
+auto block_energy_of(uni20::examples::dense_hotrg::model which, int q, R const& K)
+{
+  return which == uni20::examples::dense_hotrg::model::potts
+             ? uni20::examples::potts_model::block_energy<R, Storage>(q, K)
+             : uni20::examples::clock_model::block_energy<R, Storage>(q, K);
 }
 
 // ln Z / N, the order parameter m and the energy per site u in units of J.
@@ -118,21 +138,19 @@ template <class C, class R> observables<R> enumerate_torus(field_point<R> const&
   return {(K * largest + math::log(Z.total)) / N, moment.total / Z.total / N, energy.total / Z.total / N};
 }
 
+// expect_error_at_most with the name of the quantity in a failure.
+template <class R> void expect_quantity_near(char const* name, R const& actual, R const& expected, R const& bound)
+{
+  SCOPED_TRACE(name);
+  expect_error_at_most(actual, expected, bound);
+}
+
 template <class R>
 void expect_observables_near(observables<R> const& actual, observables<R> const& expected, observables<R> const& bound)
 {
-  {
-    SCOPED_TRACE("ln Z / N");
-    expect_error_at_most(actual.lnz, expected.lnz, bound.lnz);
-  }
-  {
-    SCOPED_TRACE("m");
-    expect_error_at_most(actual.m, expected.m, bound.m);
-  }
-  {
-    SCOPED_TRACE("u");
-    expect_error_at_most(actual.u, expected.u, bound.u);
-  }
+  expect_quantity_near("ln Z / N", actual.lnz, expected.lnz, bound.lnz);
+  expect_quantity_near("m", actual.m, expected.m, bound.m);
+  expect_quantity_near("u", actual.u, expected.u, bound.u);
 }
 
 // The central-difference rule of test_model_vertices.cpp for a number, S = max(1, |f(x)|).

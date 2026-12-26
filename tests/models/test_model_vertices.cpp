@@ -28,6 +28,8 @@ namespace clock_model = uni20::examples::clock_model;
 namespace potts_model = uni20::examples::potts_model;
 namespace zn_vertex = uni20::examples::zn_vertex;
 using hotrg::idx;
+using uni20::test::hotrg_support::block_energy_of;
+using uni20::test::hotrg_support::block_vertex_of;
 using uni20::test::hotrg_support::relatively_near;
 
 // The element types uni20::block_svd has a provider for, as in test_u1_hotrg.cpp.
@@ -37,12 +39,6 @@ using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, Preci
                              PrecisionCase<PrecisionKind::float128, false>
 #endif
                              >;
-
-// The block vertex of the module of a model.
-template <class R> auto block_vertex_of(dense::model which, int q, R const& K)
-{
-  return which == dense::model::potts ? potts_model::block_vertex<R>(q, K) : clock_model::block_vertex<R>(q, K);
-}
 
 // The dense charge-basis vertex of the module of a model.
 template <class R> auto charge_vertex_of(dense::model which, int q, R const& K)
@@ -1048,10 +1044,17 @@ TYPED_TEST(ModelVertices, EnergyBuildersRefuseBadInput)
     EXPECT_THROW(static_cast<void>(zn_vertex::charge_energy_impurity<R>(2, lambda, derivative, coupling, K, field)),
                  std::invalid_argument);
   };
+  auto const expect_block_refused = [&](std::vector<R> const& lambda, std::vector<R> const& derivative) {
+    EXPECT_THROW(static_cast<void>(zn_vertex::block_energy_impurity<R>(2, lambda, derivative, one)),
+                 std::invalid_argument);
+  };
   EXPECT_NO_THROW(static_cast<void>(zn_vertex::spin_energy_impurity<R>(2, pair, pair, pair, one, h)));
   EXPECT_NO_THROW(static_cast<void>(zn_vertex::charge_energy_impurity<R>(2, pair, pair, pair, one, h)));
+  EXPECT_NO_THROW(static_cast<void>(zn_vertex::block_energy_impurity<R>(2, pair, pair, one)));
   expect_refused({one, zero}, pair, pair, one, h);
   expect_refused({zero, one}, pair, pair, one, h);
+  expect_block_refused({one, zero}, pair);
+  expect_block_refused({zero, one}, pair);
   for (std::vector<R> const& wrong : {std::vector<R>{}, std::vector<R>{one}, std::vector<R>{one, one, one},
                                       std::vector<R>{one, nan}, std::vector<R>{one, infinite}})
   {
@@ -1062,6 +1065,8 @@ TYPED_TEST(ModelVertices, EnergyBuildersRefuseBadInput)
     expect_refused(wrong, pair, pair, one, h);
     expect_refused(pair, wrong, pair, one, h);
     expect_refused(pair, pair, wrong, one, h);
+    expect_block_refused(wrong, pair);
+    expect_block_refused(pair, wrong);
   }
   R const large = largest_power_of_two<C>();
   {
@@ -1076,21 +1081,15 @@ TYPED_TEST(ModelVertices, EnergyBuildersRefuseBadInput)
   }
   {
     SCOPED_TRACE("a positive weight too small to divide by");
-    // 1 / (2 tiny), the g_m of both calls up to rounding, is 4 times the largest power of two.
+    // 1 / (2 tiny), the g_m of every call up to rounding, is 4 times the largest power of two.
     R const tiny = 1 / large / 8;
     ASSERT_TRUE(tiny > 0);
     EXPECT_THROW(static_cast<void>(zn_vertex::charge_energy_impurity<R>(2, {one, tiny}, pair, pair, one, h)),
                  std::invalid_argument);
     EXPECT_THROW(static_cast<void>(clock_model::charge_energy<R>(2, tiny, h)), std::invalid_argument);
+    expect_block_refused({one, tiny}, pair);
+    EXPECT_THROW(static_cast<void>(clock_model::block_energy<R>(2, tiny)), std::invalid_argument);
   }
-}
-
-// The block energy impurity of the module of a model.
-template <class R, class Storage = PackedSparseBlockStorage<>>
-auto block_energy_of(dense::model which, int q, R const& K)
-{
-  return which == dense::model::potts ? potts_model::block_energy<R, Storage>(q, K)
-                                      : clock_model::block_energy<R, Storage>(q, K);
 }
 
 // The mirror image of the block energy impurity is the dense energy impurity at zero field, and its keys
@@ -1140,5 +1139,4 @@ TYPED_TEST(ModelVertices, BlockEnergyRefusesWhatChargeEnergyRefuses)
     EXPECT_THROW((void)block_energy_of<R>(which, 1, K), std::invalid_argument);
   }
 }
-
 } // namespace
