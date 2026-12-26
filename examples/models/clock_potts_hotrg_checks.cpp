@@ -1,4 +1,5 @@
 #include "abelian_hotrg_reference.hpp"
+#include "abelian_hotrg_replay.hpp"
 #include "charge_labels.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
@@ -288,6 +289,18 @@ int run_checks(outputs& out)
     check(difference < 1e-6, "closed form of Onsager's u = -d(ln Z / N)/dK at " + where + ", step 1e-4", difference);
     double const error = abs(last_dense_round(model::clock, 2, K, 0.0, 8, 12).energy - exact);
     check(error < 2e-3, "dense run: u = Onsager at " + where + ", bond 8, 12 rounds", error);
+  }
+  // The block run at the same points, u by the replay of its isometries with the energy impurity.  Measured:
+  // 4.1e-4 and 6.7e-4, the truncation at bond 8, as in the dense run.
+  for (auto const& [K, where] : std::vector<std::pair<double, std::string>>{{0.40, "K = 0.40"}, {0.50, "K = 0.50"}})
+  {
+    auto const vertex = block_vertex<double>(model::clock, 2, K);
+    auto [t, log_prefactor] = vertex;
+    std::vector<hotrg::saved_step<double>> steps;
+    (void)hotrg::flow(t, log_prefactor, every_move(pairs_rule(8)), 12, nullptr, hotrg::step_saver<double>{&steps});
+    auto const carried = hotrg::replay(vertex, steps, {clock_model::block_energy<double>(2, K)});
+    double const error = abs(hotrg::expectation(carried, 0) - onsager_energy(K));
+    check(error < 2e-3, "block replay: u = Onsager at " + where + ", bond 8, 12 rounds", error);
   }
   // Measured: 2.2e-4, the truncation at bond 8; 9.0e-6 at bond 12.  Without a field the block has no
   // magnetization; this one is small, and it saturates the block from round 9.
