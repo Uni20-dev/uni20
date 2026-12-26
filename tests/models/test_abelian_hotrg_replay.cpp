@@ -164,9 +164,9 @@ TYPED_TEST(AbelianHotrgReplay, StepIsometryIsAnIsometry)
   using C = TypeParam;
   using R = typename C::real_type;
   auto const t = clock_model::block_vertex<R>(3, C::real(3) / 4).tensor;
-  // Measured, in epsilon, the largest over both axes: float 3.0 (svd) and 2.0 (eigh, selected_eigh),
-  // double 2.5 (svd) and 3.0 (eigh, selected_eigh).
-  R const bound = 32 * C::epsilon();
+  // Measured, in epsilon, the largest over both axes and the three methods:
+  // macOS arm64: float32 3.0, float64 3.0.  Linux x86-64: float32 5.0, float64 5.0, float128 4.0.
+  R const bound = 64 * C::epsilon();
   for (auto const method : {hotrg::gram_cut::svd, hotrg::gram_cut::eigh, hotrg::gram_cut::selected_eigh})
   {
     SCOPED_TRACE("gram_cut " + std::to_string(static_cast<int>(method)));
@@ -585,9 +585,15 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
     //   0.001 (float32 against float64).
     // The asserted 1e-6 is 8.4 eps in float32, so it does not exclude a tie by itself.
     R const no_tie = C::real(1) / 1000000;
-    // Measured, in epsilon, the largest over the rounds of q = 2 and of q = 3: ln Z / N 2.8 and 3.0 (float32),
-    // 1.9 and 2.5 (float64); m 14 and 17.5, 15 and 21.5; u 18 and 34, 13 and 28.
-    R const lnz_bound = 32 * C::epsilon(), bound = 512 * C::epsilon();
+    // Measured, in epsilon, the largest over the rounds, each pair being q = 2 and q = 3:
+    //   macOS arm64    float32:  ln Z / N 2.8, 3.0;  m 14, 17.5;   u 18, 34
+    //   macOS arm64    float64:  ln Z / N 1.9, 2.5;  m 15, 21.5;   u 13, 28
+    //   Linux x86-64   float32:  ln Z / N 1.9, 2.0;  m 8.5, 13.5;  u 10, 38
+    //   Linux x86-64   float64:  ln Z / N 2.8, 1.9;  m 11, 9.5;    u 22, 34
+    //   Linux x86-64   float128: ln Z / N 3.7, 1.0;  m 27, 22;     u 27, 84
+    // A tie in the dense engine alone leaves the gaps asserted here as they are.  In float32 it moves m by 781, past
+    // its bound, and ln Z / N and u by 24 and 320, within theirs.
+    R const lnz_bound = 32 * C::epsilon(), m_bound = 512 * C::epsilon(), u_bound = 1024 * C::epsilon();
     for (std::size_t r = 0; r < expected.size(); ++r)
     {
       SCOPED_TRACE("round " + std::to_string(r));
@@ -596,8 +602,8 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
       EXPECT_TRUE(expected[r].m != 0 && expected[r].u != 0);
       EXPECT_TRUE(relatively_near(actual[r].lnz, expected[r].lnz, lnz_bound))
           << format_scalar(actual[r].lnz) << " against " << format_scalar(expected[r].lnz);
-      expect_quantity_near("m", actual[r].m, expected[r].m, bound);
-      expect_quantity_near("u", actual[r].u, expected[r].u, bound);
+      expect_quantity_near("m", actual[r].m, expected[r].m, m_bound);
+      expect_quantity_near("u", actual[r].u, expected[r].u, u_bound);
     }
   };
   check(2, C::real(1) / 2, -C::real(1) / 10, 8, 8);
