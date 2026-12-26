@@ -539,13 +539,6 @@ template <uni20::Real R, class Storage, class Isometry>
   return uni20::contract<Storage>(lower_projected, upper_projected); // (k2,d) <- (u,k1)
 }
 
-/// \brief One coarse-graining step along y and what its cut kept.
-template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>> struct step_result
-{
-    site_tensor<R, Storage> tensor;
-    cut_record<R> cut;
-};
-
 namespace detail
 {
 // A selected spectrum omits the tail. Read the trace directly in the original grouped basis.
@@ -624,8 +617,34 @@ template <uni20::LapackScalar R, class Storage>
 }
 } // namespace detail
 
+/// \brief The axis of a half step.
+enum class axis
+{
+  y,
+  x
+};
+
+/// \brief The isometry W : (r1, r2) <- (k) of a cut, the tensor detail::cut_isometry returns.
+template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
+using isometry_tensor = decltype(detail::cut_isometry(std::declval<site_tensor<R, Storage> const&>(),
+                                                      std::declval<cut_rule const&>(), std::declval<cut_record<R>&>()));
+
+/// \brief One half step: the coarse tensor, the isometry that made it and what the cut kept.
+/// \details For `step_y(t, rule)`, `tensor` is `apply_isometry(t, t, isometry)`.  For `step_x(t, rule)`,
+///          `isometry` is that of the step along y of `exchange_axes(t)`: with e = `exchange_axes(t)`,
+///          `tensor` is `exchange_axes(apply_isometry(e, e, isometry))`.  A step does not normalize; the
+///          step that `flow` shows to its step observer has `tensor` divided by its Frobenius norm.
+template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>> struct step_result
+{
+    site_tensor<R, Storage> tensor;
+    isometry_tensor<R, Storage> isometry; ///< W : (r1, r2) <- (k), for step_x with the axes exchanged.
+    cut_record<R> cut;
+};
+
 /// \brief Contract two copies of T along y and truncate the doubled horizontal bond.
 /// \details One cut rule selects the leading left singular vectors or Gram eigenvectors in each charge.
+///          The result holds them as the isometry W : (r1, r2) <- (k) of the update network
+///          (apply_isometry).
 /// \throws std::invalid_argument If a key of `rule.sector_counts` is not a charge of the tensor's symmetry,
 ///         if the rule keeps no state, or if a block_eigh cut is asked on device storage.
 template <uni20::Real R, class Storage>
@@ -634,11 +653,14 @@ template <uni20::Real R, class Storage>
 {
   auto const theta = gram_y(t);
   cut_record<R> record;
-  auto const w = detail::cut_isometry(theta, rule, record);
-  return {apply_isometry(t, t, w), std::move(record)};
+  auto w = detail::cut_isometry(theta, rule, record);
+  auto coarse = apply_isometry(t, t, w);
+  return {std::move(coarse), std::move(w), std::move(record)};
 }
 
 /// \brief The step along x: the step along y of the tensor with its axes exchanged.
+/// \details The coarse tensor is exchanged back.  The isometry is not: it is that of the step along y, and
+///          applies to tensors with their axes exchanged.
 /// \throws std::invalid_argument As step_y.
 template <uni20::Real R, class Storage>
   requires uni20::LapackScalar<R>
@@ -667,11 +689,11 @@ template <uni20::Real R> struct flow_record
 
 namespace detail
 {
-template <uni20::Real R, class Storage> [[nodiscard]] R normalize(site_tensor<R, Storage>& t)
+/// \brief Divide a tensor by a norm.
+/// \details By the reciprocal, and in two factors where the reciprocal of the norm is not representable.
+/// \pre `norm` is positive and finite.
+template <uni20::Real R, class Storage> void divide(site_tensor<R, Storage>& t, R const& norm)
 {
-  hotrg_profile::scope const timer(hotrg_profile::phase::normalization);
-  R const norm = uni20::norm_host(t);
-  require(norm > R(0) && uni20::isfinite(norm), "flow: each tensor must have a positive finite Frobenius norm");
   R factor = R(1) / norm;
   if (!uni20::isfinite(factor))
   {
@@ -681,7 +703,56 @@ template <uni20::Real R, class Storage> [[nodiscard]] R normalize(site_tensor<R,
     factor = root / norm;
   }
   uni20::scale(t, factor);
-  return uni20::math::log(norm);
+}
+
+/// \brief Divide a tensor by its Frobenius norm and return that norm.
+/// \throws std::invalid_argument If the norm is not positive and finite; the tensor is then unchanged.
+template <uni20::Real R, class Storage> [[nodiscard]] R normalize(site_tensor<R, Storage>& t)
+{
+  hotrg_profile::scope const timer(hotrg_profile::phase::normalization);
+  R const norm = uni20::norm_host(t);
+  require(norm > R(0) && uni20::isfinite(norm), "flow: each tensor must have a positive finite Frobenius norm");
+  divide(t, norm);
+  return norm;
+}
+
+/// \brief What a flow keeps of a half step.
+template <uni20::Real R, class Storage> struct half_step_result
+{
+    site_tensor<R, Storage> tensor; ///< The coarse tensor, normalized.
+    R log_norm;                     ///< The logarithm of the norm it was divided by.
+    cut_record<R> cut;
+};
+
+/// \brief One half step of a flow: step, normalize, and call the step observer if there is one.
+/// \details The isometry is released when `on_step` has returned.  Without a step observer it is released as
+///          soon as the step along y has used it, before the coarse tensor is exchanged back or normalized.
+/// \throws std::invalid_argument As step_y, or if the coarse tensor has no positive finite norm.
+template <uni20::Real R, class Storage, class StepObserver>
+  requires uni20::LapackScalar<R>
+[[nodiscard]] half_step_result<R, Storage> half_step(site_tensor<R, Storage> const& t, axis along, cut_rule const& rule,
+                                                     StepObserver& on_step)
+{
+  using uni20::math::log;
+  if constexpr (!std::same_as<StepObserver, std::nullptr_t>)
+  {
+    auto step = along == axis::y ? step_y(t, rule) : step_x(t, rule);
+    R const norm = normalize(step.tensor);
+    on_step(along, std::as_const(step), norm);
+    return {std::move(step.tensor), log(norm), std::move(step.cut)};
+  }
+  else
+  {
+    // step_x would hold the isometry while it exchanges the coarse tensor back.
+    auto without_isometry = [&rule](site_tensor<R, Storage> const& input) {
+      auto step = step_y(input, rule);
+      return half_step_result<R, Storage>{std::move(step.tensor), R(0), std::move(step.cut)};
+    };
+    auto result = along == axis::y ? without_isometry(t) : without_isometry(exchange_axes(t));
+    if (along == axis::x) result.tensor = exchange_axes(result.tensor);
+    result.log_norm = log(normalize(result.tensor));
+    return result;
+  }
 }
 } // namespace detail
 
@@ -689,18 +760,29 @@ template <uni20::Real R, class Storage> [[nodiscard]] R normalize(site_tensor<R,
 /// \details Normalize by the Frobenius norm initially and after each half step. The observer
 ///          receives the record and the normalized coarse tensor after every round.  The arguments
 ///          and the norm of the input tensor are checked before the tensor is touched: a call
-///          refused for them leaves it as it was.  A throw from a round leaves the tensor normalized,
-///          as it stood after the last completed round, or as the normalized input if no round was
-///          completed.  The observer is called when its round is complete.
+///          refused for them leaves it as it was.  A throw from a round, its step observer included,
+///          leaves the tensor normalized, as it stood after the last completed round, or as the
+///          normalized input if no round was completed.  The observer is called when its round is
+///          complete.
+///
+///          The step observer `on_step(along, step, norm)` receives each half step after its
+///          normalization, for y, then for x, both before the observer of the round.  `step` is a
+///          `step_result<R, Storage> const&`: the normalized coarse tensor, the isometry, for x with
+///          the axes exchanged (step_x), and what the cut kept.  `norm` is the Frobenius norm the
+///          coarse tensor was divided by.  The isometry is released when `on_step` returns, so those
+///          of the two half steps of a round are never alive together; without a step observer it is
+///          released before the coarse tensor is normalized.  The numbers of the flow do not depend on
+///          whether there is a step observer.  The seconds of a round include the time spent in
+///          `on_step` and not the time spent in `observe`.
 /// \throws std::invalid_argument If `rounds` is negative, `log_prefactor` is not finite, a key of
 ///         `schedule.rule.sector_counts` or of an entry of `schedule.moves` is not a charge of the
 ///         tensor's symmetry, a tensor has no positive finite norm, a cut keeps no state, or a
 ///         block_eigh cut is asked on device storage.
 /// \param log_prefactor Logarithmic factor removed from one original site, the log_prefactor of its scaled_vertex.
-template <uni20::Real R, class Storage, class Observer = std::nullptr_t>
+template <uni20::Real R, class Storage, class Observer = std::nullptr_t, class StepObserver = std::nullptr_t>
   requires uni20::LapackScalar<R>
 [[nodiscard]] flow_record<R> flow(site_tensor<R, Storage>& t, R const& log_prefactor, cut_schedule const& schedule,
-                                  int rounds, Observer observe = nullptr)
+                                  int rounds, Observer observe = nullptr, StepObserver on_step = nullptr)
 {
   using uni20::math::log;
   detail::require(rounds >= 0, "flow: a nonnegative number of rounds is required");
@@ -709,21 +791,20 @@ template <uni20::Real R, class Storage, class Observer = std::nullptr_t>
   for (auto const& move : schedule.moves)
     detail::require_charges_of(t.symmetry(), move);
   flow_record<R> record;
-  record.initial_log_scale = log_prefactor + detail::normalize(t);
+  record.initial_log_scale = log_prefactor + log(detail::normalize(t));
   record.unit_lnz = record.initial_log_scale + log(torus_trace(t));
   R sum = record.initial_log_scale, weight = R(1);
   for (int round = 0; round < rounds; ++round)
   {
     auto const start = std::chrono::steady_clock::now();
-    auto along_y = step_y(t, schedule.at(2 * static_cast<std::size_t>(round)));
-    R const log_norm_y = detail::normalize(along_y.tensor);
-    auto along_x = step_x(along_y.tensor, schedule.at(2 * static_cast<std::size_t>(round) + 1));
-    R const log_norm_x = detail::normalize(along_x.tensor);
+    auto const move = 2 * static_cast<std::size_t>(round);
+    auto along_y = detail::half_step(t, axis::y, schedule.at(move), on_step);
+    auto along_x = detail::half_step(along_y.tensor, axis::x, schedule.at(move + 1), on_step);
     t = std::move(along_x.tensor);
 
     record.log2_width.push_back(round + 1);
-    record.log_norm_y.push_back(log_norm_y);
-    record.log_norm_x.push_back(log_norm_x);
+    record.log_norm_y.push_back(along_y.log_norm);
+    record.log_norm_x.push_back(along_x.log_norm);
     weight /= R(4);
     sum += weight * (R(2) * record.log_norm_y.back() + record.log_norm_x.back());
     record.lnz.push_back(sum + weight * log(torus_trace(t)));
