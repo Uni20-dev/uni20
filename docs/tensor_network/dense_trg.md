@@ -282,7 +282,7 @@ the CSV and named-JSON tables of the built executable.
   results are `ln Z` and the transfer-matrix levels.
 - Real scalars and the square lattice only.
 - On CUDA only `fp32` and `fp64`, the default SVD driver and one device.
-- No shared header for what both dense engines use. The model vertex,
-  `scaled_tensor`, `torus_trace`, `onsager_lnz`, `scaling_dimensions`, the
-  places and the timing counters are defined in `dense_hotrg.hpp`, so
-  `dense_trg.hpp` includes the whole HOTRG engine to reach them.
+- No shared header for what both dense engines use. `scaled_tensor`,
+  `torus_trace`, `onsager_lnz`, `scaling_dimensions`, the places and the timing
+  counters are defined in `dense_hotrg.hpp`, so `dense_trg.hpp` includes the
+  whole HOTRG engine to reach them.

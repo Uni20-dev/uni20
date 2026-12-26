@@ -13,12 +13,13 @@ Z(q) vertex. The dense counterpart is [Dense HOTRG](dense_hotrg.md), which
 | --- | --- |
 | `abelian_hotrg.hpp` | the site tensor, the cut rules, the step with its isometry, the flow with its step observer, the ring readers |
 | `abelian_hotrg_replay.hpp` | saved half steps of a flow, and their replay with impurity tensors |
+| `empty_symmetry.hpp` | `with_empty_symmetry`: a dense tensor or vertex as a block tensor [without symmetry](#without-symmetry) |
 | `charge_labels.hpp` | `group_kind`, `charge_group` and `charges_of`: integer labels of one U(1) or Z(N) factor, for the models and the programs |
 | `abelian_hotrg_reference.hpp` | the same quantities by dense loops on integer labels, for comparison only |
 | `xy_model.hpp` | the XY model: `block_vertex`, its U(1) block vertex |
 | `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, the block energy impurity, and the dense vertex in a field with its magnetization and energy impurities |
-| `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as a dense spin-basis tensor, the block energy impurity, and the dense vertices and one-site impurities in a field |
-| `clock_potts_hotrg.hpp` | the vertices and impurities of the selected model, `coupling` and `field`, the example's ring reader, and `dense_run`, the dense flow with its two impurities |
+| `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as dense spin-basis and charge-basis tensors, the block energy impurity, and the dense vertices, one-site impurities and energy impurities in a field |
+| `clock_potts_hotrg.hpp` | `coupling` and `field`, the example's ring reader, and `dense_run`, the dense flow of a given vertex with its two impurities |
 | `xy_hotrg_example.cpp` and the other `xy_hotrg_*` files | the XY executable, its checks and level spectroscopy |
 | `clock_potts_hotrg_example.cpp` and the other `clock_potts_hotrg_*` files | the clock and Potts executable and the table behind `--check` |
 
@@ -30,21 +31,20 @@ factors. SU(2) and fermion parity are out of scope: the library refuses to build
 the site tensor over a non-Abelian or a non-bosonic symmetry. The models and the
 programs use one U(1) or Z(N) factor with integer labels, described under
 [The charge group](#the-charge-group). Dense arrays appear only in the reference
-header, in the tests, in the checks and in the example's dense engine mode, never
-on the symmetric path.
+header, in the tests, in the checks, in the example's dense engine mode and as the
+input of [`with_empty_symmetry`](#without-symmetry), never on the symmetric path.
 
 ## Models and bases
 
 Each model has a module that gives its initial tensor; the block engine knows no
 model. A module includes the engine headers whose tensor types it returns, an
 engine includes no module, and a caller (an example, a test) includes the
-modules it needs. `dense_hotrg.hpp` still holds the clock and Potts bond
-weights, critical couplings and charge-basis vertex, which the modules call.
-`zn_vertex.hpp` knows no model either: it turns the `q` bond weights a model
-module supplies into the block and the spin form. It refuses a weight that is
-negative or not finite, and the spin form is for weights with
-`λ_m = λ_{q-m}`. It also builds the dense forms in an external field, described
-under [External field](#external-field-and-magnetization) and [Energy](#energy).
+modules it needs. `zn_vertex.hpp` knows no model either: it turns the `q` bond
+weights a model module supplies into the block, the spin and the charge form.
+It refuses a weight that is negative or not finite, and the spin form is for
+weights with `λ_m = λ_{q-m}`. It also builds the dense forms in an external
+field, described under [External field](#external-field-and-magnetization) and
+[Energy](#energy).
 
 | Model | Spin basis, dense | Charge basis, dense | Charge basis, block tensor |
 | --- | --- | --- | --- |
@@ -245,9 +245,10 @@ for a bond weight that is zero and for one so small that a `g_m` is not finite.
 ## The dense engine mode
 
 A field breaks Z(q), so `clock_potts_hotrg_example --engine=dense` runs the dense
-engine. It calls `dense_hotrg::flow` once on `spin_vertex(q, K, h)` and carries
-`spin_magnetization` and `spin_energy` in step with it: after each round the two
-saved half steps are applied to the impurities
+engine. It builds `spin_vertex(q, K, h)`, `spin_magnetization` and `spin_energy`
+from the module of the model and passes them to `dense_run`. That calls
+`dense_hotrg::flow` once on the vertex and carries the two impurities in step
+with it: after each round the two saved half steps are applied to the impurities
 ([saved steps and replay](dense_hotrg.md#step-observer-saved-steps-and-replay))
 and then dropped. Each row of its `flow` table gives `ln Z / N`, `m` and `u` on the
 block closed on itself in both directions. The
@@ -323,8 +324,8 @@ on the left and at the bottom. Charges add in the group of the symmetry. The two
 vertical faces share one `BlockSpace` and the two horizontal faces another. The
 clock and Potts `block_vertex` has one
 1 x 1 block per conserving key, with the element `sqrt(λ_u λ_r λ_l λ_d)` of the
-bond Fourier weights of `dense_hotrg.hpp`, and carries the factor `exp(2K)`,
-which the flow restores in `ln Z / N`.
+model's bond Fourier weights, `bond_weights(q, K)`, and carries the factor
+`exp(2K)`, which the flow restores in `ln Z / N`.
 
 `dense_hotrg.hpp` and `cytnx_rg` use `T[ym, xm, xp, yp] = [u, l, r, d]` with `u`
 and `l` as inputs and the rule `u + l = r + d`. The engine here is its mirror
@@ -412,6 +413,33 @@ carries that accumulation with the vertex `log_prefactor`, so it does not
 depend on the normalization. The ring levels are ratios of eigenvalues of one
 tensor, so a common factor cancels in `X = (m / 2 pi) ln |λ_0 / λ|`.
 
+## Without symmetry
+
+The engine takes a tensor without symmetry as one block of the neutral charge of
+`Symmetry::trivial()`. `with_empty_symmetry` in `empty_symmetry.hpp` makes that
+block tensor from a dense tensor `t` in the layout `[u, l, r, d]`:
+
+```cpp
+auto const vertex = with_empty_symmetry(clock_model::spin_vertex(q, K, h));
+auto const magnetization =
+    with_empty_symmetry(clock_model::spin_magnetization(q, K, h), uni20::precision_of(K));
+```
+
+The first form takes a vertex, a `scaled_tensor`, and returns a `scaled_vertex`
+whose log prefactor is its `log_scale`. The second takes a tensor, for example
+an impurity, and the working precision. The elements are
+`block[l,d,u,r] = t[u,l,r,d]`. Each leg has one sector of the neutral charge, of
+the dimension of that leg of `t`, labelled `"y"` for `u` and `d` and `"x"` for
+`l` and `r`. `u` and `d` must have the same dimension, and so must `l` and `r`;
+otherwise it throws `std::invalid_argument`. A leg of dimension zero is refused
+by `BlockSpace`, with the same exception.
+
+The caller chooses the basis by the dense tensor it passes. No leg is mirrored,
+so a truncated flow of a tensor that is not left-right symmetric may keep other
+states than the [dense engine](dense_hotrg.md), whose isometry comes from the
+other pair of legs. The dense spin-basis tensors of the clock and Potts modules
+are symmetric in their four legs.
+
 ## Step observer, saved steps and replay
 
 A step returns a `step_result<R, Storage>`: the coarse tensor `tensor`, the
@@ -442,16 +470,9 @@ the magnetization impurity is another. The
 [dense engine](dense_hotrg.md#step-observer-saved-steps-and-replay) has its own
 replay.
 
-The model modules do not build these two tensors. Each is filled from its dense
-spin-basis form `t` in the layout `[u, l, r, d]`: the `tensor` of
-`spin_vertex(q, K, h)`, or `spin_magnetization(q, K, h)`. Every leg has one
-sector of the neutral charge, of the dimension of that leg of `t`. The leg
-labels are those of the other vertices, `"y"` for `u` and `d` and `"x"` for `l`
-and `r`. The elements are `block[l,d,u,r] = t[u,l,r,d]`. This needs no
-mirroring, because the dense spin-basis tensors are symmetric in their four
-legs. The log prefactor of the block vertex is the `log_scale` of the dense one.
-`one_block` in `tests/models/hotrg_test_support.hpp` builds the block tensor
-from `t`.
+The model modules do not build these two block tensors.
+[`with_empty_symmetry`](#without-symmetry) makes them from the dense forms
+`spin_vertex(q, K, h)` and `spin_magnetization(q, K, h)`.
 
 A `saved_step<R, Storage>{along, isometry, norm}` holds what a replay needs of a
 half step, and `step_saver<R, Storage>{&steps}` is a step observer that appends
@@ -582,7 +603,7 @@ replay, whose bounds are the checks' own.
 
 | Against | Rows |
 | --- | --- |
-| definitions | the dense form of the vertex at `(clock, 3)` and `(potts, 4)`; the Gram against the four-tensor loop; the untruncated y step against the 1 x 2 torus and the untruncated round against the 2 x 2 torus; the rings of two and three tensors against dense sectors at Z(3) (charge-conjugation-breaking input, sectors 1 and 2 also confirmed to differ by more than twice the bound) and, at zero momentum, at Z(4); the executable's ring reader at its default `--levels` and `--krylov-dimension`, 4 zero-momentum levels per charge of the ring of two tensors against dense sectors on closely spaced levels (clock `q = 5`, `T = 0.90592`, global rule with `clusters = Split`, bond 16, 3 rounds); the twist refused at Z(3) and equal to the reference at Z(4) |
+| definitions | the dense form of the block vertex against `charge_vertex` at `(clock, 3)` and `(potts, 4)`; the Gram against the four-tensor loop; the untruncated y step against the 1 x 2 torus and the untruncated round against the 2 x 2 torus; the rings of two and three tensors against dense sectors at Z(3) (charge-conjugation-breaking input, sectors 1 and 2 also confirmed to differ by more than twice the bound) and, at zero momentum, at Z(4); the executable's ring reader at its default `--levels` and `--krylov-dimension`, 4 zero-momentum levels per charge of the ring of two tensors against dense sectors on closely spaced levels (clock `q = 5`, `T = 0.90592`, global rule with `clusters = Split`, bond 16, 3 rounds); the twist refused at Z(3) and equal to the reference at Z(4) |
 | cut rules | pairs keeps `D_1 = D_2` at `q = 3`; global with `clusters = Split` keeps exactly `D`; explicit counts are kept as given; the counts of a pairs flow replayed reproduce its `ln Z / N` to `1e-14` |
 | exact results | the enumerated 2 x 2 torus at `(clock, 3)` and `(clock, 4)`; Onsager at `q = 2`, bond 8, 12 rounds, to `1e-5` at `K = 0.40` and `5e-5` at `K_c`; the 4-state clock as two Ising copies; the 3-state clock at `K` as Potts at `3K / 2`, minus `K` |
 | block replay | the energy of the Ising model, carried on the isometries of a block flow, against Onsager's closed form at `K = 0.40` and `K = 0.50` |
@@ -631,13 +652,13 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group of `charge_labels.hpp`, its adapters to charges and what it refuses |
 | `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 7 | the cut rules on given spectra |
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
-| `test_model_vertices.cpp` | `ModelVertices` | 30 | the clock and Potts modules: their three forms, critical couplings and refusals; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals |
+| `test_model_vertices.cpp` | `ModelVertices` | 32 | the clock and Potts modules: their three forms, critical couplings and refusals; the charge vertex as the product of its weights and the bond weights as their Fourier sums; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals |
 | `test_dense_hotrg_replay.cpp` | `DenseHotrgReplay` | 11 | the step observer, saved steps and replay of the dense engine; exact tori in a field, the derivative with the isometries held fixed, the two bases |
 | `test_abelian_hotrg_replay.cpp` | `AbelianHotrgReplay` | 14 | the step observer and the isometry of a step; saved steps and replay: the tensor of the flow rebuilt, impurities carried in step or later, the average over the two places, parallel block storage, refusals; exact tori at zero field, the derivative with the isometries held fixed, the dense replay in a field without symmetry |
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 11 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
-| `test_abelian_hotrg_labels.cpp` | `AbelianHotrgLabels` | 16 | no symmetry, parity and a product of factors; the order of exactly equal values; conjugate pairs on a product with a U(1) factor and on half-integer charges; charges of another symmetry and signs that are no symmetry, refused; the three rules of a twist; 11 typed tests, and 5 in fp64 only |
+| `test_abelian_hotrg_labels.cpp` | `AbelianHotrgLabels` | 19 | no symmetry, parity and a product of factors; `with_empty_symmetry`: every element kept, legs that do not match refused, the same `ln Z / N`, `m` and `u` in the spin and charge bases; the order of exactly equal values; conjugate pairs on a product with a U(1) factor and on half-integer charges; charges of another symmetry and signs that are no symmetry, refused; the three rules of a twist; 14 typed tests, and 5 in fp64 only |
 
 ### What the carried magnetization is
 

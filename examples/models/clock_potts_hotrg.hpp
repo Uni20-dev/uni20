@@ -2,9 +2,7 @@
 // dense engine dense_hotrg.hpp: the readers of its temperature, field and ring levels, and the dense run
 // in a field, which the executable and its checks share.
 //
-// The model tensors come from clock_model.hpp and potts_model.hpp.  The block vertex is
-// T : (l, d) <- (u, r) with q_u + q_r = q_l + q_d mod q, one 1 x 1 block per conserving key, and the
-// element sqrt(lambda_u lambda_r lambda_l lambda_d) of the bond Fourier weights lambda.
+// The caller passes the model tensors, which this header does not build.
 //
 // The dense run takes a dense vertex and carries the impurity tensors of the magnetization and of the
 // energy in step with the flow (dense_hotrg_replay.hpp).
