@@ -37,28 +37,34 @@ template <class C> auto small_vertex()
   return clock_model::block_vertex<R>(2, C::real(9) / 20);
 }
 
+// The clock model at q = 3 and K = 3/4 with the pairs rule at 5, whose upper and right legs differ in dimension.
 TYPED_TEST(AbelianHotrgReplay, StepObserverSeesEachHalfStepInOrder)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto [t, log_prefactor] = small_vertex<C>();
+  auto [t, log_prefactor] = clock_model::block_vertex<R>(3, C::real(3) / 4);
   std::vector<std::string> events;
   std::vector<R> norms;
+  bool legs_differ_after_y = false, legs_differ_after_x = false;
   auto observe = [&](auto const&, auto const&) { events.push_back("round"); };
   auto on_step = [&](hotrg::axis along, auto& step, R const& norm) {
     static_assert(std::is_const_v<std::remove_reference_t<decltype(step)>>);
     bool const y = along == hotrg::axis::y;
     events.push_back(y ? "y" : "x");
     norms.push_back(norm);
-    // Measured, in epsilon, float and double: at most 0.5 over the six half steps.
+    // Measured, in epsilon, float and double: at most 1.0 over the six half steps.
     expect_error_at_most(uni20::norm_host(step.tensor), C::real(1), 8 * C::epsilon());
     // The new bond is the right space of the coarse tensor after a y step, and the upper one after an x step.
-    auto const& faces = step.tensor.domain();
-    auto const& bond = y ? faces.template space<1>() : faces.template space<0>();
-    EXPECT_EQ(step.isometry.domain().template space<0>().total_dim(), bond.total_dim());
+    auto const& up = step.tensor.domain().template space<0>();
+    auto const& right = step.tensor.domain().template space<1>();
+    EXPECT_TRUE(step.isometry.domain().template space<0>() == (y ? right : up));
+    if (up.total_dim() != right.total_dim()) (y ? legs_differ_after_y : legs_differ_after_x) = true;
   };
-  auto const record = hotrg::flow(t, log_prefactor, every_move(pairs_rule(2)), 3, observe, on_step);
+  auto const record = hotrg::flow(t, log_prefactor, every_move(pairs_rule(5)), 3, observe, on_step);
   EXPECT_EQ(events, (std::vector<std::string>{"y", "x", "round", "y", "x", "round", "y", "x", "round"}));
+  // Where the two legs are equal, the check of the bond cannot tell them apart.
+  EXPECT_TRUE(legs_differ_after_y);
+  EXPECT_TRUE(legs_differ_after_x);
   ASSERT_EQ(norms.size(), 6u);
   for (std::size_t i = 0; i < 3; ++i)
   {
@@ -67,7 +73,7 @@ TYPED_TEST(AbelianHotrgReplay, StepObserverSeesEachHalfStepInOrder)
   }
 
   events.clear();
-  (void)hotrg::flow(t, log_prefactor, every_move(pairs_rule(2)), 0, observe, on_step);
+  (void)hotrg::flow(t, log_prefactor, every_move(pairs_rule(5)), 0, observe, on_step);
   EXPECT_TRUE(events.empty());
 }
 
