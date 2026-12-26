@@ -1,6 +1,8 @@
 #include "charge_labels.hpp"
+#include "clock_model.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
+#include "potts_model.hpp"
 
 #include <uni20/core/scalar_io.hpp>
 
@@ -126,9 +128,9 @@ template <class R> std::optional<R> exact_lnz(options const& o, R const& K)
 template <class R> int run_flow(options const& o, outputs& out)
 {
   auto const requested = requested_counts(o);
-  auto const which = o.model == "potts" ? model::potts : model::clock;
   R const K = coupling<R>(o.temperature, uni20::native_precision<R>());
-  auto [t, log_prefactor] = block_vertex<R>(which, o.q, K);
+  auto [t, log_prefactor] =
+      o.model == "potts" ? potts_model::block_vertex<R>(o.q, K) : clock_model::block_vertex<R>(o.q, K);
   auto const group = charge_labels::charge_group::of(t.symmetry());
   auto const schedule = make_schedule(o, group, requested);
   auto const exact = exact_lnz<R>(o, K);
@@ -199,7 +201,6 @@ template <class R> int run_flow(options const& o, outputs& out)
 
 template <class R> int run_dense(options const& o, outputs& out)
 {
-  auto const which = o.model == "potts" ? model::potts : model::clock;
   auto const precision = uni20::native_precision<R>();
   R const K = coupling<R>(o.temperature, precision);
   R const h = field<R>(o.field, precision);
@@ -210,10 +211,16 @@ template <class R> int run_dense(options const& o, outputs& out)
                               data_column<R>("lnz_per_site"), data_column<std::optional<R>>("exact"),
                               data_column<R>("magnetization"), data_column<R>("energy"));
   out.session.attach(flow, "flow");
-  auto const summary = dense_run(which, o.q, K, h, o.bond, o.rounds, cluster_mode(o), [&](dense_round<R> const& round) {
-    flow.append(round.log2_width, round.bond, round.discarded_y, round.discarded_x, round.lnz, exact,
-                round.magnetization, round.energy);
-  });
+  bool const potts = o.model == "potts";
+  auto const vertex = potts ? potts_model::spin_vertex<R>(o.q, K, h) : clock_model::spin_vertex<R>(o.q, K, h);
+  auto magnetization =
+      potts ? potts_model::spin_magnetization<R>(o.q, K, h) : clock_model::spin_magnetization<R>(o.q, K, h);
+  auto energy = potts ? potts_model::spin_energy<R>(o.q, K, h) : clock_model::spin_energy<R>(o.q, K, h);
+  auto const summary = dense_run(vertex, std::move(magnetization), std::move(energy), o.bond, o.rounds, cluster_mode(o),
+                                 [&](dense_round<R> const& round) {
+                                   flow.append(round.log2_width, round.bond, round.discarded_y, round.discarded_x,
+                                               round.lnz, exact, round.magnetization, round.energy);
+                                 });
   flow.finish(p::table_metadata{{"unit_lnz", format_scalar(summary.unit_lnz)},
                                 {"K", format_scalar(K)},
                                 {"h", format_scalar(h)},
