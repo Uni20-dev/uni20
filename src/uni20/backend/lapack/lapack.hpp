@@ -597,6 +597,16 @@ void ormqr(char side, char trans, blas_int m, blas_int n, blas_int k, Scalar* a,
   detail::check_invalid_argument("ormqr", info);
 }
 
+/// \brief Multiply by the implicit unitary Q factor from a QR factorization.
+template <uni20::LapackComplexReal Real>
+void unmqr(char side, char trans, blas_int m, blas_int n, blas_int k, uni20::detail::standard_complex<Real>* a,
+           blas_int lda, uni20::detail::standard_complex<Real>* tau, uni20::detail::standard_complex<Real>* c,
+           blas_int ldc, uni20::detail::standard_complex<Real>* work, blas_int lwork)
+{
+  blas_int const info = unchecked::unmqr(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  detail::check_invalid_argument("unmqr", info);
+}
+
 /// \brief Multiply by the implicit real Q factor from an LQ factorization.
 template <uni20::LapackReal Scalar>
 void ormlq(char side, char trans, blas_int m, blas_int n, blas_int k, Scalar* a, blas_int lda, Scalar* tau, Scalar* c,
@@ -604,6 +614,16 @@ void ormlq(char side, char trans, blas_int m, blas_int n, blas_int k, Scalar* a,
 {
   blas_int const info = unchecked::ormlq(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
   detail::check_invalid_argument("ormlq", info);
+}
+
+/// \brief Multiply by the implicit unitary Q factor from an LQ factorization.
+template <uni20::LapackComplexReal Real>
+void unmlq(char side, char trans, blas_int m, blas_int n, blas_int k, uni20::detail::standard_complex<Real>* a,
+           blas_int lda, uni20::detail::standard_complex<Real>* tau, uni20::detail::standard_complex<Real>* c,
+           blas_int ldc, uni20::detail::standard_complex<Real>* work, blas_int lwork)
+{
+  blas_int const info = unchecked::unmlq(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  detail::check_invalid_argument("unmlq", info);
 }
 
 /// \brief Multiply by the implicit real Q factor from a QL factorization.

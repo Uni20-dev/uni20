@@ -148,17 +148,20 @@ TEST(MplapackBinary128CpuOpsTest, ComplexBidiagonalReductionPreservesTheLeadingP
 {
   using Complex = uni20::complex<Binary128>;
   Binary128 const large = Binary128{2} + below_double_resolution_gap();
-  uni20::ColumnMajorTensor<Complex, 2> matrix(2, 3);
-  matrix[0, 2] = Complex{0, large};
-  matrix[1, 0] = Complex{0, 1};
+  for (auto [m, n] : {std::pair{2, 3}, std::pair{2, 12}, std::pair{12, 2}})
+  {
+    uni20::ColumnMajorTensor<Complex, 2> matrix(m, n);
+    matrix[0, n - 1] = Complex{0, large};
+    matrix[m - 1, 0] = Complex{0, 1};
 
-  auto const [triplet, spectrum] = uni20::linalg::lapack_detail::leading_svd(matrix, 1);
-  ASSERT_EQ(spectrum.size(), 2u);
-  EXPECT_TRUE(abs_error(spectrum[1], Binary128{1}) <= tolerance());
-  EXPECT_TRUE(abs_error(triplet.singular_values[0], large) <= tolerance());
-  auto const entry =
-      triplet.left_singular_vectors[0, 0] * triplet.singular_values[0] * triplet.right_singular_vectors_adjoint[0, 2];
-  EXPECT_TRUE(uni20::math::abs(entry - matrix[0, 2]) <= tolerance());
+    auto const [triplet, spectrum] = uni20::linalg::lapack_detail::leading_svd(matrix, 1);
+    ASSERT_EQ(spectrum.size(), 2u);
+    EXPECT_TRUE(abs_error(spectrum[1], Binary128{1}) <= tolerance());
+    EXPECT_TRUE(abs_error(triplet.singular_values[0], large) <= tolerance());
+    auto const entry = triplet.left_singular_vectors[0, 0] * triplet.singular_values[0] *
+                       triplet.right_singular_vectors_adjoint[0, n - 1];
+    EXPECT_TRUE(uni20::math::abs(entry - matrix[0, n - 1]) <= tolerance());
+  }
 }
 
 TEST(MplapackBinary128CpuOpsTest, TruncatedSvdUsesBinary128PolicyAndStatistics)

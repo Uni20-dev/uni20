@@ -1265,10 +1265,11 @@ template <class Matrix, class Result> auto omitted_svd_norm(Matrix& matrix, Resu
 }
 #endif
 
-// Route an unrepresentable BDSDC workspace to the full solver before reduction.
-constexpr std::size_t host_svd_candidate_count(std::size_t rank, std::size_t requested)
+// Route an unrepresentable partial SVD plan to the full solver before reduction.
+constexpr std::size_t host_svd_candidate_count(std::size_t rows, std::size_t columns, std::size_t requested)
 {
-  return requested < rank && linalg::lapack_detail::try_bdsdc_workspace(rank) ? requested : rank;
+  auto const rank = std::min(rows, columns);
+  return requested < rank && linalg::lapack_detail::try_leading_svd_plan(rows, columns) ? requested : rank;
 }
 
 // The staged decomposition stores the factor type of the consuming full SVD,
@@ -1419,7 +1420,7 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
     auto factor = [&] {
       if constexpr (ImmediateBlockTensorView<A>)
       {
-        count = host_svd_candidate_count(rank, count);
+        count = host_svd_candidate_count(codomain.flattened_extent, domain.flattened_extent, count);
         if (count < rank)
         {
           record(BlockSvdDriver::Bdsdc, count);

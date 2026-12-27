@@ -827,15 +827,22 @@ candidates. A positive `clusters.gap_window` uses the full SVD of every
 sector.
 
 - For a strict prefix, the host checks that the maximum absolute entry
-  is finite before scaling or reduction. A nonfinite norm is an error.
-  The host scales extreme inputs as in `gesdd` and reduces the sector
-  to real bidiagonal form with LAPACK `gebrd`. It computes the complete
-  bidiagonal SVD by divide and conquer (`bdsdc`) and restores the singular
-  values to the original scale. Only the requested columns of `U` and rows
-  of `Vh` are transformed back with `ormbr` or `unmbr`. The report records
-  `BlockSvdDriver::Bdsdc` and counts these transformed triplets. This avoids
-  inverse iteration, which can lose orthogonality on graded spectra even
-  when the provider reports success.
+  is finite and scales extreme inputs as in `gesdd` before factorization.
+  A nonfinite norm is an error.
+- When the longer dimension is at least three times the shorter one,
+  the host first factors a tall sector as `A = Q R` with `geqrf` or a wide
+  sector as `A = L Q` with `gelqf`. Only the square triangular factor goes
+  into `gebrd`. This keeps the long dimension out of the bidiagonal
+  workspace query. For other shapes `gebrd` acts on the sector directly.
+- The host solves the full real bidiagonal problem by divide and conquer
+  (`bdsdc`) and restores the singular values to the original scale.
+  It transforms only the requested columns of `U` and rows of `Vh` back
+  with `ormbr` or `unmbr`. After QR it applies `Q` on the left of the
+  zero-extended columns with `ormqr` or `unmqr`. After LQ it applies `Q`
+  on the right of the zero-extended rows with `ormlq` or `unmlq`.
+  The report records `BlockSvdDriver::Bdsdc` and counts these transformed
+  triplets. This avoids inverse iteration, which can lose orthogonality
+  on graded spectra even when the provider reports success.
 - For sector rank `r = min(m, n)`, the bidiagonal solver needs two real
   `r × r` bases, `3r² + 4r` real work entries and `8r` integer work entries.
   The host uses full SVD when the requested range reaches the sector

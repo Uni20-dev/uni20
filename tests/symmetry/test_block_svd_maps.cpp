@@ -199,18 +199,39 @@ TEST(BlockSvdMaps, GapWindowUsesTheCompleteSpectrum)
 
 TEST(BlockSvdMaps, BdsdcWorkspaceFitsLapackIntegers)
 {
-  using linalg::lapack_detail::try_bdsdc_workspace;
-  auto const work = try_bdsdc_workspace(12000);
+  using linalg::lapack_detail::try_leading_svd_plan;
+  auto const work = try_leading_svd_plan(12000, 12000);
   ASSERT_TRUE(work);
   EXPECT_EQ(work->integer_work, 96000u);
   EXPECT_EQ(work->real_work, 432048000u);
   if constexpr (sizeof(blas_int) == 4)
   {
     // 26754 is the last rank for which 3r² + 4r fits an LP64 provider.
-    EXPECT_EQ(uni20::detail::host_svd_candidate_count(26754, 2), 2u);
-    EXPECT_EQ(uni20::detail::host_svd_candidate_count(26755, 2), 26755u);
+    EXPECT_EQ(uni20::detail::host_svd_candidate_count(26754, 26754, 2), 2u);
+    EXPECT_EQ(uni20::detail::host_svd_candidate_count(26755, 26755, 2), 26755u);
   }
-  EXPECT_FALSE(try_bdsdc_workspace(numeric_limits<blas_int>::max() / 8 + 1));
+  auto const oversized = numeric_limits<blas_int>::max() / 8 + 1;
+  EXPECT_FALSE(try_leading_svd_plan(oversized, oversized));
+}
+
+TEST(BlockSvdMaps, LongSectorsKeepTheLongDimensionOutOfGebrd)
+{
+  using linalg::lapack_detail::try_leading_svd_plan;
+  // A direct (m + n) * 32 workspace query overflows LP64 on these shapes.
+  for (auto [m, n] : {std::pair{68000000u, 3u}, std::pair{3u, 68000000u}})
+  {
+    EXPECT_EQ(uni20::detail::host_svd_candidate_count(m, n, 2), 2u);
+    auto const plan = try_leading_svd_plan(m, n);
+    ASSERT_TRUE(plan);
+    EXPECT_EQ(plan->bidiagonal_rows, 3);
+    EXPECT_EQ(plan->bidiagonal_columns, 3);
+  }
+  auto const direct = try_leading_svd_plan(89, 30);
+  auto const reduced = try_leading_svd_plan(90, 30);
+  ASSERT_TRUE(direct);
+  ASSERT_TRUE(reduced);
+  EXPECT_EQ(direct->bidiagonal_rows, 89);
+  EXPECT_EQ(reduced->bidiagonal_rows, 30);
 }
 
 template <class T, class Fill> void check_sector_svd(std::size_t m, std::size_t n, std::size_t retained, Fill fill)
@@ -308,16 +329,38 @@ TEST(BlockSvdMaps, GradedSectorsKeepBothBasesOrthogonal)
   }
 }
 
-TEST(BlockSvdMaps, TallAndWideComplexSectorsApplyBothUnitaryFactors)
+TEST(BlockSvdMaps, TallAndWideSectorsApplyBothFactors)
 {
   std::mt19937_64 generator(17);
   auto sample = [&] { return int(generator() % 201) - 100; };
-  for (auto [rows, columns] : {std::pair{28u, 40u}, std::pair{40u, 28u}})
+  for (auto [rows, columns] : {std::pair{28u, 40u}, std::pair{40u, 28u}, std::pair{28u, 280u}, std::pair{280u, 28u}})
   {
-    SCOPED_TRACE(rows);
+    check_sector_svd<float>(rows, columns, 7, [&](auto, auto) { return float(sample()); });
+    check_sector_svd<double>(rows, columns, 7, [&](auto, auto) { return double(sample()); });
     check_sector_svd<cdouble>(rows, columns, 7,
                               [&](auto, auto) { return cdouble{double(sample()), double(sample())}; });
     check_sector_svd<cfloat>(rows, columns, 7, [&](auto, auto) { return cfloat{float(sample()), float(sample())}; });
+  }
+}
+
+TEST(BlockSvdMaps, LongSectorsScaleBeforeQrOrLq)
+{
+  symmetry::Symmetry const sym{"N:U(1)"};
+  auto const zero = symmetry::QNum::identity(sym);
+  using Map = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  for (auto [m, n] : {std::pair{9u, 3u}, std::pair{3u, 9u}})
+  {
+    BlockSpace const y(sym, {{zero, m}}, "y"), x(sym, {{zero, n}}, "x");
+    Map a(sym, Codomain{y}, Domain{x});
+    auto b = a.block(BlockKey<2>{});
+    // The first Householder step would form (1 + sqrt(2)) * 1e308 without scaling.
+    b[0, 0] = 1e308;
+    b[m > n ? m - 1 : 0, m > n ? 0 : n - 1] = 1e308;
+    b[1, 1] = b[2, 2] = 5e307;
+    auto const cut = linalg::truncated_svd(a, {.maximum_retained_extent = 1});
+    auto const values = cut.singular_values.diagonal_values(BlockKey<2>{});
+    EXPECT_NEAR(values[0] / 1e308, math::sqrt(2.), 1e-14);
+    EXPECT_NEAR(cut.truncation.discarded_weight, .2, 1e-14);
   }
 }
 
@@ -419,9 +462,11 @@ TYPED_TEST(DegenerateSectorSvd, ZeroSingularValuesInsideTheRequestedRange)
 TYPED_TEST(DegenerateSectorSvd, RankOneSector)
 {
   using R = make_real_t<TypeParam>;
+  auto const entry = [](std::size_t i, std::size_t j) { return TypeParam(R(i + 1) * R(j + 1)); };
   for (std::size_t n : {5u, 6u, 16u, 33u})
-    check_sector_svd<TypeParam>(n, n, n / 2,
-                                [](std::size_t i, std::size_t j) { return TypeParam(R(i + 1) * R(j + 1)); });
+    check_sector_svd<TypeParam>(n, n, n / 2, entry);
+  check_sector_svd<TypeParam>(192, 32, 8, entry);
+  check_sector_svd<TypeParam>(32, 192, 8, entry);
 }
 
 void expect_nonfinite_sector_error(double value)
