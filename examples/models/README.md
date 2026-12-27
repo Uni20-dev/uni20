@@ -543,7 +543,8 @@ blocks. The Fourier vertex starts on the host. In a CUDA build,
 the Gram and isometry update a CUDA site. Their intermediate tensors and
 ring states inherit the site's allocation context. cuSOLVER factors each
 charge sector of the Gram on that device. Selection reads the singular
-values on the host and the selected isometry is assembled on device.
+values or eigenvalues on the host and the selected isometry is assembled
+on device.
 
 The torus trace closes the horizontal and then the vertical legs. Only
 the final scalar is read back. The one-site spectrum explicitly transfers
@@ -660,9 +661,9 @@ left leg to the dense right leg.
   compose (`contract`), so no leg crosses another and the largest step is one
   matrix product for each pair of blocks.
 
-The XY Gram has two dense axes per side. CUDA `block_svd` combines these
-axes within each packed `ColumnMajor` block and splits selected vectors
-back into rank-three factors. Strided views, including permuted,
+The XY Gram has two dense axes per side. CUDA `block_svd` and `block_eigh`
+combine these axes within each packed `ColumnMajor` block and split selected
+vectors back into rank-three factors. Strided views, including permuted,
 repartitioned and adjoint views, still need one dense axis per side.
 Grouped-axis APIs and complex cuSOLVER support remain open in
 [#381](https://github.com/Uni20-dev/uni20/issues/381).
@@ -698,8 +699,8 @@ that cost and packing each block once per contraction.
 
 ### The cut rule
 
-`--gram-cut=svd` (default) uses the left singular vectors on CPU or CUDA.
-On CPU, `--gram-cut=eigh` computes all eigenpairs of each Gram sector.
+`--gram-cut=svd` (default) uses the left singular vectors of each Gram
+sector. `--gram-cut=eigh` computes all its eigenpairs.
 `--gram-cut=selected-eigh` starts with `D` candidates per sector and looks
 past the global cut until the boundary cluster ends. A global charge
 filter changes that boundary, so a cluster-aware cut with `--max-charge`

@@ -16,6 +16,7 @@ TEST(BlockTensorCategoriesCuda, FermionParityMatchesParityWithoutCrossings)
   check_linear(a, b);
 #if UNI20_BACKEND_CUSOLVER
   check_svd(a, b);
+  check_eigh(a, b);
 #endif
 }
 } // namespace uni20::test::planar

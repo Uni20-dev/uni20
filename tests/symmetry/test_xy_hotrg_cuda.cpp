@@ -105,4 +105,43 @@ TEST_F(XyHotrgCuda, TracesAndRestartedRingSpectraMatchHost)
     }
   }
 }
+
+#if UNI20_BACKEND_CUSOLVER
+// The number of listed states shows whether the selected eigensolver stopped at the same candidates.
+TEST_F(XyHotrgCuda, EveryGramCutGivesTheHostFlow)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
+  auto const unit = xy_model::block_vertex(1.1, 2);
+  for (auto kind : {hotrg::cut_kind::conjugate_pairs, hotrg::cut_kind::global})
+    for (auto method : {hotrg::gram_cut::svd, hotrg::gram_cut::eigh, hotrg::gram_cut::selected_eigh})
+    {
+      SCOPED_TRACE(::testing::Message() << "rule " << static_cast<int>(kind) << ", cut " << static_cast<int>(method));
+      hotrg::cut_schedule const schedule{.rule = {.kind = kind, .total = 9, .method = method}};
+      auto t = unit.tensor;
+      auto device = to_device(unit.tensor, resources);
+      auto const expected = hotrg::flow(t, unit.log_prefactor, schedule, 3);
+      auto const actual = hotrg::flow(device, unit.log_prefactor, schedule, 3);
+      for (std::size_t round = 0; round < 3; ++round)
+      {
+        EXPECT_NEAR(actual.lnz[round], expected.lnz[round], 1e-12) << round;
+        for (auto cuts : {&hotrg::flow_record<double>::cut_y, &hotrg::flow_record<double>::cut_x})
+        {
+          auto const& cut = (actual.*cuts)[round];
+          auto const& reference = (expected.*cuts)[round];
+          EXPECT_EQ(cut.kept, reference.kept) << round;
+          EXPECT_NEAR(cut.trace, reference.trace, 1e-12) << round;
+          EXPECT_NEAR(cut.discarded, reference.discarded, 1e-12) << round;
+          ASSERT_EQ(cut.spectrum.size(), reference.spectrum.size());
+          for (auto const& [charge, values] : reference.spectrum)
+          {
+            auto const& levels = cut.spectrum.at(charge);
+            ASSERT_EQ(levels.size(), values.size()) << round;
+            for (std::size_t i = 0; i < values.size(); ++i)
+              EXPECT_NEAR(levels[i], values[i], 1e-12) << round;
+          }
+        }
+      }
+    }
+}
+#endif
 } // namespace

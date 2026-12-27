@@ -109,7 +109,6 @@ with tempfile.TemporaryDirectory() as tmp:
                                 rel_tol=0, abs_tol=1e-10), actual
         phases = {r["phase"]: r for r in rows(trial["profile"])}
         assert int(phases["cut_" + method.replace("-", "_")]["calls"]) == len(cuts)
-    run("--execution=cuda", "--gram-cut=eigh", success=False)
 
     # The first global y cut at T = 0.893 bisects opposite charges except at D = 8.
     args = ("--rule=global", "--window=4", "--rounds=1", "--temperature=0.893", "--format=named-json")

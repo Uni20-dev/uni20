@@ -42,8 +42,8 @@ symmetry-aware block-sparse Tensor path.
 - [Raw Primitives and Symmetric Lowering](raw_primitives_and_lowering.md)
   identifies the primitive operations needed below symmetry-aware algorithms.
 
-Planar operations support fermion parity. Krylov vector algebra runs on
-the host and on a single CUDA device, while `block_eigh` runs on the host.
+Planar operations support fermion parity. Krylov vector algebra and
+`block_eigh` run on the host and on a single CUDA device.
 Crossings and tensor-network algorithms such as finite U(1) two-site DMRG
 still require the bosonic Abelian category.
 Broader symmetry categories, multi-device and MPI-distributed block placement,

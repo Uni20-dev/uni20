@@ -41,7 +41,7 @@ int main(int argc, char** argv)
   flow->add_option("--rounds", o.rounds, "Number of y/x blocking rounds")
       ->check(CLI::NonNegativeNumber)
       ->capture_default_str();
-  flow->add_option("--gram-cut", o.gram_cut, "Gram factorization (eigh and selected-eigh require CPU execution)")
+  flow->add_option("--gram-cut", o.gram_cut, "Gram factorization")
       ->check(CLI::IsMember({"svd", "eigh", "selected-eigh"}))
       ->capture_default_str();
   auto* rule = flow->add_option("--rule", o.rule, "Select states in conjugate pairs or globally")
@@ -123,7 +123,6 @@ int main(int argc, char** argv)
     if (o.execution == "cuda")
     {
       if (o.block_threads) throw std::invalid_argument("--block-threads requires --execution=cpu");
-      if (o.gram_cut != "svd") throw std::invalid_argument("CUDA execution requires --gram-cut=svd");
       if (o.check) throw std::invalid_argument("--check runs the independent CPU reference checks");
       if (o.precision != "fp32" && o.precision != "fp64")
         throw std::invalid_argument("CUDA execution supports fp32 and fp64");

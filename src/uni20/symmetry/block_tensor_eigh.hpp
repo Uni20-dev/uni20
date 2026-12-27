@@ -1,7 +1,7 @@
 /**
  * \file block_tensor_eigh.hpp
  * \ingroup symmetry
- * \brief Staged eigendecomposition of self-adjoint block tensors with unique fusion.
+ * \brief Staged host and CUDA eigendecompositions of self-adjoint block tensors with unique fusion.
  */
 #pragma once
 
@@ -10,9 +10,14 @@
 #include <uni20/linalg/ops/spectral_clusters.hpp>
 #include <uni20/symmetry/block_sector_matrix.hpp>
 #include <uni20/symmetry/block_tensor_precision.hpp>
+#if UNI20_BACKEND_CUSOLVER
+#include <uni20/symmetry/block_tensor_svd.hpp>
+#endif
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -94,6 +99,93 @@ concept HostBlockEighSource =
     std::same_as<typename block_tensor_codomain_t<T>::tuple_type, typename block_tensor_domain_t<T>::tuple_type> &&
     RealOrComplex<block_tensor_value_t<T>> && has_host_sector_eigh<block_tensor_value_t<T>, false>();
 
+#if UNI20_BACKEND_CUSOLVER
+template <class T>
+concept CudaBlockEighSource =
+    CudaSectorSource<T> &&
+    std::same_as<typename block_tensor_codomain_t<T>::tuple_type, typename block_tensor_domain_t<T>::tuple_type>;
+#else
+template <class T>
+concept CudaBlockEighSource = false;
+#endif
+
+template <class T>
+concept BlockEighSource = HostBlockEighSource<T> || CudaBlockEighSource<T>;
+
+// Where a decomposition keeps the eigenvectors of its sectors.
+template <class Source> struct BlockEighVectorStorage
+{
+    using matrix_type = DenseMatrix<block_tensor_value_t<Source>>;
+    explicit BlockEighVectorStorage(Source const&) {}
+    auto empty() const -> matrix_type { return {}; }
+};
+
+#if UNI20_BACKEND_CUSOLVER
+template <CudaBlockEighSource Source> struct BlockEighVectorStorage<Source>
+{
+    using matrix_type = CudaMatrix<block_tensor_value_t<Source>>;
+    explicit BlockEighVectorStorage(Source const& tensor) : resources(std::addressof(tensor.allocation_context())) {}
+    auto empty() const -> matrix_type { return matrix_type(uninitialized, *resources, 0, 0); }
+    cuda::DeviceResources* resources;
+};
+
+// The ascending eigenvalues go to the host for ranking. The vectors stay on the device.
+template <class Sector, class Source, class Group, class R>
+void solve_cuda_eigh_sector(Sector& sector, Source const& tensor, Group const& group, std::size_t count,
+                            BlockEighOptions<R> const& options, Precision precision)
+{
+  auto& resources = tensor.allocation_context();
+  auto matrix = assemble_cuda_sector(resources, tensor, group, group, sector.stored_source_keys);
+  auto const n = matrix.extent(0), k = static_cast<index_type>(count);
+  if (k == 0 || (k < n && options.order == BlockEighOrder::Algebraic))
+  {
+    auto result = linalg::eigh(matrix, linalg::EigenvalueIndexRange{n - k, n}, options.triangle, precision);
+    sector.eigenvalues = to_host(result.eigenvalues);
+    sector.eigenvectors = std::move(result.eigenvectors);
+    sector.used_selected_range = k > 0;
+    return;
+  }
+  CudaTensor<R, 1> values(uninitialized, resources, n);
+  linalg::self_adjoint_eigh(values, matrix, {.triangle = options.triangle}, precision);
+  sector.eigenvalues = to_host(values);
+  sector.eigenvectors = std::move(matrix);
+  sector.used_selected_range = false;
+}
+
+// Leading ranks count down through the ascending provider columns. Copy each run of consecutive columns once,
+// in either direction.
+template <class Output, class Sector, class Fragment>
+void write_cuda_eigenvectors(Output& output, Sector const& sector, Fragment const& fragment,
+                             std::span<std::size_t const> ranks)
+{
+  using R = make_real_t<tensor_element_t<Output>>;
+  auto const rows = fragment.flattened_extent;
+  auto const target_spec = mdspec_of(output);
+  auto const source_spec = mdspec_of(sector.eigenvectors);
+  std::array const target_strides{static_cast<std::size_t>(target_spec.stride(0)),
+                                  static_cast<std::size_t>(target_spec.stride(1))};
+  auto const row_stride = static_cast<index_type>(source_spec.stride(0));
+  auto const column_stride = static_cast<index_type>(source_spec.stride(1));
+  auto column = [&](std::size_t i) { return static_cast<index_type>(sector.columns[ranks[i]]); };
+  for (std::size_t first = 0; first < ranks.size();)
+  {
+    std::size_t end = first + 1;
+    index_type const step = end < ranks.size() && column(end) < column(first) ? -1 : 1;
+    while (end < ranks.size() && column(end) == column(end - 1) + step)
+      ++end;
+    auto target = make_cuda_strided_view<2>(output, {rows, end - first}, target_strides, first * target_strides[1]);
+    // A signed layout addresses a run in either direction from its lowest column.
+    auto const lowest = std::min(column(first), column(end - 1));
+    auto const offset = static_cast<index_type>(fragment.sector_offset) * row_stride + lowest * column_stride;
+    assign_transform(target, linalg::scale{R{1}},
+                     reversed_eigenpairs<2>(sector.eigenvectors, static_cast<std::size_t>(offset),
+                                            {static_cast<index_type>(rows), static_cast<index_type>(end - first)},
+                                            {row_stride, step * column_stride}));
+    first = end;
+  }
+}
+#endif
+
 // Break modulus ties algebraically, so +x precedes -x for x > 0.
 template <Real R> bool eigenvalue_precedes(R const& a, R const& b, BlockEighOrder order)
 {
@@ -103,12 +195,12 @@ template <Real R> bool eigenvalue_precedes(R const& a, R const& b, BlockEighOrde
 } // namespace detail
 
 /// \brief Owning sector results and globally ranked candidates for repeated selections.
-template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
+template <detail::BlockEighSource Source> class BlockEighDecomposition {
   public:
     using category_type = block_tensor_category_t<Source>;
     using scalar_type = block_tensor_value_t<Source>;
     using real_type = make_real_t<scalar_type>;
-    using matrix_type = DenseMatrix<scalar_type>;
+    using matrix_type = typename detail::BlockEighVectorStorage<Source>::matrix_type;
     using codomain_type = block_tensor_codomain_t<Source>;
     using domain_type = block_tensor_domain_t<Source>;
     using block_execution_policy = typename block_tensor_type_t<Source>::storage_policy::block_execution_policy;
@@ -117,6 +209,7 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
     using fragment_type = detail::SectorFragment<shape::key_coordinate_count, shape::dense_block_order>;
 
     /// \brief Provider eigenpairs in ascending order, with ranked candidates mapped to provider columns.
+    /// \details The eigenvalues are on the host. The eigenvectors use the storage of the source.
     struct Sector
     {
         symmetry::QNum charge;
@@ -130,7 +223,7 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
 
     explicit BlockEighDecomposition(Source const& tensor, BlockEighOptions<real_type> settings)
         : symmetry_(tensor.symmetry()), codomain_(tensor.codomain()), domain_(tensor.domain()),
-          options_(std::move(settings)), precision_(precision_of(tensor))
+          options_(std::move(settings)), precision_(precision_of(tensor)), vector_storage_(tensor)
     {
       auto const& options = options_;
       linalg::detail::validate_cluster_policy(options.clusters);
@@ -138,6 +231,8 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
         throw std::invalid_argument("block_eigh needs the complete spectrum for a gap window, so leave leading unset");
       if (codomain_.spaces() != domain_.spaces())
         throw std::invalid_argument("block_eigh requires equal ordered codomain and domain spaces");
+      if (detail::CudaBlockEighSource<Source> && options.driver != linalg::EighDriver::Default)
+        throw std::invalid_argument("CUDA block_eigh supports only EighDriver::Default");
 
       // A single enumeration on both sides makes grouping a change of basis by similarity.
       auto groups = detail::group_sector_fragments(detail::make_sector_fragments(symmetry_, codomain_));
@@ -145,41 +240,50 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
       std::iota(order.begin(), order.end(), std::size_t{0});
       std::ranges::stable_sort(order,
                                [&](auto i, auto j) { return groups[i].flattened_extent > groups[j].flattened_extent; });
-      sectors_.resize(groups.size());
+      sectors_.reserve(groups.size());
+      for (auto const& group : groups)
+        sectors_.push_back({group.charge, {}, {}, {}, vector_storage_.empty(), {}, false});
       auto const limit = options.leading.value_or(uni20::numeric_limits<std::size_t>::max());
       bool const probe = options.leading && limit && options.clusters.mode != linalg::ClusterMode::Split;
       auto solve = [&](std::size_t i, std::size_t count) {
         auto& group = groups[i];
-        auto [matrix, stored] = detail::assemble_host_sector(tensor, group, group, precision_);
-        auto const n = group.flattened_extent;
         auto& sector = sectors_[i];
-        sector.charge = group.charge;
-        sector.stored_source_keys = std::move(stored);
-        sector.used_selected_range = false;
-        if (count == 0)
+#if UNI20_BACKEND_CUSOLVER
+        if constexpr (detail::CudaBlockEighSource<Source>)
+          detail::solve_cuda_eigh_sector(sector, tensor, group, count, options, precision_);
+        else
+#endif
         {
-          sector.eigenvalues = Tensor<real_type, 1>(0, precision_);
-          sector.eigenvectors = matrix_type(n, 0, precision_);
-          return;
-        }
-
-        if constexpr (detail::has_host_sector_eigh<scalar_type, true>())
-        {
-          if (count < n && options.order == BlockEighOrder::Algebraic && options.driver == linalg::EighDriver::Default)
+          auto [matrix, stored] = detail::assemble_host_sector(tensor, group, group, precision_);
+          auto const n = group.flattened_extent;
+          sector.stored_source_keys = std::move(stored);
+          sector.used_selected_range = false;
+          if (count == 0)
           {
-            linalg::EigenvalueIndexRange const range{static_cast<index_type>(n - count), static_cast<index_type>(n)};
-            auto result = linalg::eigh(matrix, range, options.triangle, precision_);
-            sector.eigenvalues = std::move(result.eigenvalues);
-            sector.eigenvectors = std::move(result.eigenvectors);
-            sector.used_selected_range = true;
+            sector.eigenvalues = Tensor<real_type, 1>(0, precision_);
+            sector.eigenvectors = matrix_type(n, 0, precision_);
+            return;
           }
-        }
-        if (!sector.used_selected_range)
-        {
-          // The assembled matrix is private work storage. Reuse it for the full set of columns.
-          linalg::self_adjoint_eigh(sector.eigenvalues, matrix,
-                                    {.triangle = options.triangle, .driver = options.driver}, precision_);
-          sector.eigenvectors = std::move(matrix);
+
+          if constexpr (detail::has_host_sector_eigh<scalar_type, true>())
+          {
+            if (count < n && options.order == BlockEighOrder::Algebraic &&
+                options.driver == linalg::EighDriver::Default)
+            {
+              linalg::EigenvalueIndexRange const range{static_cast<index_type>(n - count), static_cast<index_type>(n)};
+              auto result = linalg::eigh(matrix, range, options.triangle, precision_);
+              sector.eigenvalues = std::move(result.eigenvalues);
+              sector.eigenvectors = std::move(result.eigenvectors);
+              sector.used_selected_range = true;
+            }
+          }
+          if (!sector.used_selected_range)
+          {
+            // The assembled matrix is private work storage. Reuse it for the full set of columns.
+            linalg::self_adjoint_eigh(sector.eigenvalues, matrix,
+                                      {.triangle = options.triangle, .driver = options.driver}, precision_);
+            sector.eigenvectors = std::move(matrix);
+          }
         }
         sector.columns.resize(sector.eigenvalues.extent(0));
         std::iota(sector.columns.rbegin(), sector.columns.rend(), std::size_t{0});
@@ -283,6 +387,12 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
     [[nodiscard]] auto domain() const noexcept -> domain_type const& { return domain_; }
     [[nodiscard]] auto working_precision() const noexcept -> Precision { return precision_; }
     [[nodiscard]] auto options() const noexcept -> BlockEighOptions<real_type> const& { return options_; }
+    /// \brief Device resources that own the sector eigenvectors and the materialized isometry.
+    [[nodiscard]] auto& allocation_context() const noexcept
+      requires detail::CudaBlockEighSource<Source>
+    {
+      return *vector_storage_.resources;
+    }
     [[nodiscard]] auto sectors() const noexcept -> std::span<Sector const> { return sectors_; }
     [[nodiscard]] auto spectrum() const noexcept -> std::span<BlockEighState<real_type, category_type> const>
     {
@@ -298,12 +408,16 @@ template <detail::HostBlockEighSource Source> class BlockEighDecomposition {
     std::vector<Sector> sectors_;
     std::vector<BlockEighState<real_type, category_type>> spectrum_;
     std::size_t prefix_limit_ = uni20::numeric_limits<std::size_t>::max();
+    [[no_unique_address]] detail::BlockEighVectorStorage<Source> vector_storage_;
 };
 
-/// \brief Factorize a host self-adjoint map by charge, completing the cluster crossing the global leading rank.
+/// \brief Factorize a self-adjoint map by charge, completing the cluster crossing the global leading rank.
+/// \details A packed CUDA map is solved by cuSOLVER. Its sector eigenvectors stay on the device and only the
+///          eigenvalues are copied to the host.
 /// \pre The selected triangle defines a self-adjoint matrix in each sector.
-/// \throws std::invalid_argument If the ordered boundary spaces differ, or both `leading` and a gap window are set.
-template <detail::HostBlockEighSource Source>
+/// \throws std::invalid_argument If the ordered boundary spaces differ, if both `leading` and a gap window are set,
+///         or for any driver other than `Default` on a CUDA map.
+template <detail::BlockEighSource Source>
 [[nodiscard]] auto block_eigh(Source const& tensor,
                               BlockEighOptions<make_real_t<block_tensor_value_t<Source>>> options = {})
 {
@@ -329,7 +443,7 @@ template <Real R, symmetry::UniqueFusionCategory CategoryType>
 }
 
 /// \brief Apply the decomposition's ordering and cluster policy globally, or take all candidates if count is omitted.
-template <detail::HostBlockEighSource Source>
+template <detail::BlockEighSource Source>
 [[nodiscard]] auto select_eigh_states(BlockEighDecomposition<Source> const& decomposition,
                                       std::optional<std::size_t> count = {})
 {
@@ -355,7 +469,8 @@ template <class Vectors, class Values> struct BlockEighMaterialization
 };
 
 /// \brief Split just the chosen columns and their signed eigenvalues into blocks.
-template <detail::HostBlockEighSource Source>
+/// \details The eigenvectors of a CUDA map stay in its device resources. The eigenvalues are always a host diagonal.
+template <detail::BlockEighSource Source>
 [[nodiscard]] auto materialize_eigh(BlockEighDecomposition<Source> const& decomposition,
                                     BlockEighSelection const& selection, BlockEighMaterializationOptions options = {})
 {
@@ -363,10 +478,15 @@ template <detail::HostBlockEighSource Source>
                                                  [](auto const& sector) { return sector.columns.size(); });
   auto vectors = detail::make_sector_columns(
       decomposition, plan, [](auto& output, auto const& sector, auto const& fragment, auto const& indices) {
-        detail::write_host_sector_columns(output, fragment, indices,
-                                          [&](index_type row, std::size_t index) -> auto const& {
-                                            return sector.eigenvectors[row, sector.columns[index]];
-                                          });
+#if UNI20_BACKEND_CUSOLVER
+        if constexpr (detail::CudaBlockEighSource<Source>)
+          detail::write_cuda_eigenvectors(output, sector, fragment, indices);
+        else
+#endif
+          detail::write_host_sector_columns(output, fragment, indices,
+                                            [&](index_type row, std::size_t index) -> auto const& {
+                                              return sector.eigenvectors[row, sector.columns[index]];
+                                            });
       });
   auto values = detail::make_sector_diagonal(decomposition, plan, [](auto const& sector, std::size_t index) {
     return sector.eigenvalues[sector.columns[index]];
