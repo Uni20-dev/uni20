@@ -2,6 +2,8 @@
 #include "clock_model.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
+#include "dense_hotrg.hpp"
+#include "empty_symmetry.hpp"
 #include "potts_model.hpp"
 
 #include <uni20/core/scalar_io.hpp>
@@ -200,33 +202,36 @@ template <class R> int run_flow(options const& o, outputs& out)
   return 0;
 }
 
-template <class R> int run_dense(options const& o, outputs& out)
+template <class R> int run_without_symmetry(options const& o, outputs& out)
 {
   auto const precision = uni20::native_precision<R>();
   R const K = coupling<R>(o.temperature, precision);
   R const h = field<R>(o.field, precision);
   auto const exact = h == 0 ? exact_lnz<R>(o, K) : std::nullopt;
-  auto flow = make_data_table("Clock and Potts dense HOTRG flow", p::data_table_options{.retain = p::retention::none},
-                              data_column<int>("log2_width"), data_column<idx>("bond"),
-                              data_column<R>("discarded_y").scientific(3), data_column<R>("discarded_x").scientific(3),
-                              data_column<R>("lnz_per_site"), data_column<std::optional<R>>("exact"),
-                              data_column<R>("magnetization"), data_column<R>("energy"));
+  auto flow = make_data_table(
+      "Clock and Potts HOTRG flow without symmetry", p::data_table_options{.retain = p::retention::none},
+      data_column<int>("log2_width"), data_column<idx>("bond"), data_column<R>("discarded_y").scientific(3),
+      data_column<R>("discarded_x").scientific(3), data_column<R>("lnz_per_site"),
+      data_column<std::optional<R>>("exact"), data_column<R>("magnetization"), data_column<R>("energy"));
   out.session.attach(flow, "flow");
   bool const potts = o.model == "potts";
-  auto const vertex = potts ? potts_model::spin_vertex<R>(o.q, K, h) : clock_model::spin_vertex<R>(o.q, K, h);
-  auto magnetization =
-      potts ? potts_model::spin_magnetization<R>(o.q, K, h) : clock_model::spin_magnetization<R>(o.q, K, h);
-  auto energy = potts ? potts_model::spin_energy<R>(o.q, K, h) : clock_model::spin_energy<R>(o.q, K, h);
-  auto const summary =
-      dense_run(vertex, std::move(magnetization), std::move(energy), o.bond, o.rounds,
-                {.mode = cluster_mode(o), .gap_window = o.gap_window}, [&](dense_round<R> const& round) {
-                  flow.append(round.log2_width, round.bond, round.discarded_y, round.discarded_x, round.lnz, exact,
-                              round.magnetization, round.energy);
-                });
-  flow.finish(p::table_metadata{{"unit_lnz", format_scalar(summary.unit_lnz)},
+  auto const vertex =
+      with_empty_symmetry(potts ? potts_model::spin_vertex<R>(o.q, K, h) : clock_model::spin_vertex<R>(o.q, K, h));
+  auto magnetization = with_empty_symmetry(
+      potts ? potts_model::spin_magnetization<R>(o.q, K, h) : clock_model::spin_magnetization<R>(o.q, K, h), precision);
+  auto energy = with_empty_symmetry(
+      potts ? potts_model::spin_energy<R>(o.q, K, h) : clock_model::spin_energy<R>(o.q, K, h), precision);
+  hotrg::cut_rule const rule{
+      .total = static_cast<idx>(o.bond), .clusters = cluster_mode(o), .gap_window = o.gap_window};
+  auto const record = measured_run(vertex, std::move(magnetization), std::move(energy), rule, o.rounds,
+                                   [&](measured_round<R> const& round) {
+                                     flow.append(round.log2_width, round.bond, round.discarded_y, round.discarded_x,
+                                                 round.lnz, exact, round.magnetization, round.energy);
+                                   });
+  flow.finish(p::table_metadata{{"unit_lnz", format_scalar(record.unit_lnz)},
                                 {"K", format_scalar(K)},
                                 {"h", format_scalar(h)},
-                                {"log_prefactor", format_scalar(summary.log_scale)}});
+                                {"log_prefactor", format_scalar(vertex.log_prefactor)}});
   return 0;
 }
 
@@ -246,13 +251,14 @@ void require_field(options const& o)
 {
   bool const zero =
       at_precision(o.precision, [&]<class R>() { return field<R>(o.field, uni20::native_precision<R>()) == 0; });
-  if (!zero && o.engine != "dense")
-    throw std::invalid_argument("a nonzero --field breaks Z(q) and needs --engine=dense");
+  if (!zero && o.symmetry != "none")
+    throw std::invalid_argument("a nonzero --field breaks Z(q) and needs --symmetry=none");
 }
 
 int calculate(options const& o, outputs& out)
 {
-  return at_precision(o.precision,
-                      [&]<class R>() { return o.engine == "dense" ? run_dense<R>(o, out) : run_flow<R>(o, out); });
+  return at_precision(o.precision, [&]<class R>() {
+    return o.symmetry == "none" ? run_without_symmetry<R>(o, out) : run_flow<R>(o, out);
+  });
 }
 } // namespace uni20::examples::clock_potts_hotrg

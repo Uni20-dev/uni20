@@ -4,6 +4,8 @@
 #include "clock_model.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
+#include "dense_hotrg.hpp"
+#include "empty_symmetry.hpp"
 #include "potts_model.hpp"
 
 #include <uni20/core/math_constants.hpp>
@@ -144,30 +146,32 @@ template <uni20::Real R> R yang_magnetization(R const& K)
   return uni20::math::pow(R(one - one / (sinh * sinh * sinh * sinh)), R(one / 8));
 }
 
-dense_round<double> last_dense_round(dense::scaled_tensor<double> const& vertex,
-                                     dense::tensor4<double> const& magnetization, dense::tensor4<double> const& energy,
-                                     std::size_t bond, int rounds)
+measured_round<double> last_round(hotrg::scaled_vertex<double> const& vertex,
+                                  hotrg::site_tensor<double> const& magnetization,
+                                  hotrg::site_tensor<double> const& energy, idx bond, int rounds)
 {
-  dense_round<double> last{};
-  (void)dense_run(vertex, magnetization, energy, bond, rounds, {},
-                  [&](dense_round<double> const& round) { last = round; });
+  measured_round<double> last{};
+  (void)measured_run(vertex, magnetization, energy, {.total = bond}, rounds,
+                     [&](measured_round<double> const& round) { last = round; });
   return last;
 }
 
-// The dense run of the Ising model, the clock model at q = 2, at bond 8 after 12 rounds.
-dense_round<double> last_ising_round(double K, double h)
+// The run without symmetry of the Ising model, the clock model at q = 2, at bond 8 after 12 rounds.
+measured_round<double> last_ising_round(double K, double h)
 {
-  return last_dense_round(clock_model::spin_vertex<double>(2, K, h), clock_model::spin_magnetization<double>(2, K, h),
-                          clock_model::spin_energy<double>(2, K, h), 8, 12);
+  auto const precision = uni20::native_precision<double>();
+  return last_round(with_empty_symmetry(clock_model::spin_vertex<double>(2, K, h)),
+                    with_empty_symmetry(clock_model::spin_magnetization<double>(2, K, h), precision),
+                    with_empty_symmetry(clock_model::spin_energy<double>(2, K, h), precision), 8, 12);
 }
 
-// A row of the comparison of the dense run with the enumeration.
+// A row of the comparison of the run without symmetry with the enumeration.
 struct torus_row
 {
     std::string label;
     torus_averages exact;
-    dense::scaled_tensor<double> vertex;
-    dense::tensor4<double> magnetization, energy;
+    hotrg::scaled_vertex<double> vertex;
+    hotrg::site_tensor<double> magnetization, energy;
 };
 
 // The number of states a cut kept at a residue; the group is that of the charges the cut kept.
@@ -320,7 +324,7 @@ int run_checks(outputs& out)
     check(error < bound, "ln Z / N = Onsager at " + where + ", bond 8, 12 rounds", error);
   }
 
-  // The dense run at q = 2, bond 8, 12 rounds.  Measured against the closed form of u: the central
+  // The run without symmetry at q = 2, bond 8, 12 rounds.  Measured against the closed form of u: the central
   // difference 8.1e-8 and 7.0e-8, its own error, which falls by 4 when the step halves; the run 4.1e-4 and
   // 6.7e-4, the truncation at bond 8, settled by round 9: the bound is about three times the larger.  At
   // bond 12 the run is within 1.5e-4.
@@ -332,10 +336,10 @@ int run_checks(outputs& out)
     double const difference = abs(exact + slope);
     check(difference < 1e-6, "closed form of Onsager's u = -d(ln Z / N)/dK at " + where + ", step 1e-4", difference);
     double const error = abs(last_ising_round(K, 0.0).energy - exact);
-    check(error < 2e-3, "dense run: u = Onsager at " + where + ", bond 8, 12 rounds", error);
+    check(error < 2e-3, "without symmetry: u = Onsager at " + where + ", bond 8, 12 rounds", error);
   }
-  // The block run at the same points, u by the replay of its isometries with the energy impurity.  Measured:
-  // 4.1e-4 and 6.7e-4, the truncation at bond 8, as in the dense run.
+  // The run with Z(2) at the same points, u by the replay of its isometries with the energy impurity.  Measured:
+  // 4.1e-4 and 6.7e-4, the truncation at bond 8, as in the run without symmetry.
   for (auto const& [K, where] : std::vector<std::pair<double, std::string>>{{0.40, "K = 0.40"}, {0.50, "K = 0.50"}})
   {
     auto const vertex = clock_model::block_vertex<double>(2, K);
@@ -351,26 +355,28 @@ int run_checks(outputs& out)
   {
     double const K = 0.50;
     double const error = abs(last_ising_round(K, 1e-4).magnetization - yang_magnetization(K));
-    check(error < 1e-3, "dense run: m = Yang at K = 0.50, h = 1e-4, bond 8, 12 rounds", error);
+    check(error < 1e-3, "without symmetry: m = Yang at K = 0.50, h = 1e-4, bond 8, 12 rounds", error);
   }
 
-  // The dense run without truncation, in a field.  Equal in exact arithmetic, quantities of order one.
-  // Measured, in epsilon: ln Z / N 2.0, m 2.5, u 7.0; the bound is more than 8 times the largest.
+  // The run without symmetry and without truncation, in a field.  Equal in exact arithmetic, quantities of order one.
+  // Measured on macOS arm64 and Linux x86-64, in epsilon: at most 2.0 for ln Z / N, 1.25 for m and 3.0 for u; the
+  // bound is more than 40 times the largest.
   double const clock_K = 0.75, clock_h = 0.2, potts_K = 1.0, potts_h = -0.2;
+  auto const bare = [&](dense::tensor4<double> const& t) { return with_empty_symmetry(t, precision); };
   for (auto const& [label, exact, vertex, magnetization, energy] : std::vector<torus_row>{
            {"clock q=3, K = 0.75, h = 0.2", enumerated_torus(clock_coupling(3), clock_coupling(3), clock_K, clock_h),
-            clock_model::spin_vertex<double>(3, clock_K, clock_h),
-            clock_model::spin_magnetization<double>(3, clock_K, clock_h),
-            clock_model::spin_energy<double>(3, clock_K, clock_h)},
+            with_empty_symmetry(clock_model::spin_vertex<double>(3, clock_K, clock_h)),
+            bare(clock_model::spin_magnetization<double>(3, clock_K, clock_h)),
+            bare(clock_model::spin_energy<double>(3, clock_K, clock_h))},
            {"potts q=3, K = 1, h = -0.2", enumerated_torus(potts_coupling(3), potts_order(3), potts_K, potts_h),
-            potts_model::spin_vertex<double>(3, potts_K, potts_h),
-            potts_model::spin_magnetization<double>(3, potts_K, potts_h),
-            potts_model::spin_energy<double>(3, potts_K, potts_h)}})
+            with_empty_symmetry(potts_model::spin_vertex<double>(3, potts_K, potts_h)),
+            bare(potts_model::spin_magnetization<double>(3, potts_K, potts_h)),
+            bare(potts_model::spin_energy<double>(3, potts_K, potts_h))}})
   {
-    auto const run = last_dense_round(vertex, magnetization, energy, 9, 1);
+    auto const run = last_round(vertex, magnetization, energy, 9, 1);
     auto const row = [&](std::string const& quantity, double value, double expected) {
       double const error = abs(value - expected);
-      check(error <= 128 * eps, "dense run: " + quantity + " of the 2 x 2 torus = enumeration, " + label, error);
+      check(error <= 128 * eps, "without symmetry: " + quantity + " of the 2 x 2 torus = enumeration, " + label, error);
     };
     row("ln Z / N", run.lnz, exact.lnz);
     row("m", run.magnetization, exact.magnetization);
