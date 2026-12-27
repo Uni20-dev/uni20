@@ -1091,9 +1091,9 @@ When the cut keeps some states and drops others, algebraic order reports
 NaN if any computed eigenvalue or the remaining trace of any partially
 solved sector is below `-8 n ε M`. Here `n` is the sector dimension, `ε` is
 machine epsilon at the working precision and `M` is the largest magnitude
-among the computed eigenvalues in that sector. The selected factors, ranks
-and cluster adjustment are unchanged. A slightly negative discarded sum
-within roundoff counts as zero.
+among all computed eigenvalues across all sectors, including lookahead
+values. The selected factors, ranks and cluster adjustment are unchanged.
+A slightly negative discarded sum within roundoff counts as zero.
 
 A partial solve subtracts **all** computed eigenvalues, including lookahead
 values, from the input trace of the sector. CUDA reduces the diagonal on

@@ -159,6 +159,22 @@ void check_algebraic_weights(auto place)
   EXPECT_NEAR(kept[1], 5., 1e-13);
   EXPECT_NEAR(modulus.truncation.discarded_weight, 31. / 92., 1e-13);
 
+  // Cancellation can leave a whole charge sector at the rounding scale of another.
+  // Keep computes the negative eigenvalue as a probe. Split sees it only in the remaining trace.
+  BlockSpace const z(sym, {{q0, 1}, {make_qnum(sym, {{"N", 1}}), 2}});
+  Matrix<double> noisy(sym, Codomain{z}, Domain{z});
+  noisy.block(a)[0, 0] = 1.;
+  noisy.block(b)[0, 1] = noisy.block(b)[1, 0] = 1e-17;
+  auto const& rounded = place(noisy);
+  for (auto mode : {linalg::ClusterMode::Keep, linalg::ClusterMode::Split})
+  {
+    auto const cut = linalg::truncated_eigh(rounded, {.maximum_retained_extent = 1, .clusters = {.mode = mode}});
+    EXPECT_EQ(cut.truncation.retained_rank, 1u);
+    EXPECT_TRUE(uni20::isfinite(cut.truncation.discarded_weight));
+    EXPECT_GE(cut.truncation.discarded_weight, 0.);
+    EXPECT_LE(cut.truncation.discarded_weight, 4e-17);
+  }
+
   BlockSpace const y(sym, {{q0, 3}});
   Matrix<double> single(sym, Codomain{y}, Domain{y});
   single.block(a)[0, 0] = 5.;

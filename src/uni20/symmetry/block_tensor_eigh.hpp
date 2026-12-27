@@ -672,12 +672,21 @@ auto eigh_statistics(Source const& input, BlockEighDecomposition<Source> const& 
 {
   using R = typename BlockEighDecomposition<Source>::real_type;
   using Sum = linalg::backends::cpu::detail::CompensatedRealSum<R>;
-  auto const spectrum = decomposition.spectrum();
   auto const p = decomposition.working_precision();
   auto const zero = scalar_at_precision<R>(0, p);
   bool const modulus = decomposition.options().order == BlockEighOrder::Modulus;
-  R const scale = spectrum.empty() || spectrum.front().eigenvalue == zero ? scalar_at_precision<R>(1, p)
-                                                                          : math::abs(spectrum.front().eigenvalue);
+
+  // The provider arrays are ascending and include probes trimmed from the ranked candidates.
+  // Their endpoints give the largest computed magnitude across the whole map.
+  R magnitude = zero;
+  for (auto const& sector : decomposition.sectors())
+  {
+    auto const& values = sector.eigenvalues;
+    auto const count = values.extent(0);
+    if (count == 0) continue;
+    magnitude = std::max({magnitude, math::abs(values[0]), math::abs(values[count - 1])});
+  }
+  R const scale = magnitude == zero ? scalar_at_precision<R>(1, p) : magnitude;
   Sum total, discarded;
   bool negative = false;
   std::size_t available = 0;
@@ -709,11 +718,9 @@ auto eigh_statistics(Source const& input, BlockEighDecomposition<Source> const& 
     }
     if (!modulus && computed != 0)
     {
-      // Provider order is ascending, including probes trimmed from the candidates. Allow
-      // 8 n eps times the largest computed magnitude in this sector for Gram formation,
-      // diagonalization and trace subtraction. The remaining trace is already scaled.
+      // Allow 8 n eps M for Gram formation, diagonalization and trace subtraction.
+      // n is this sector's dimension and M covers all sectors. The remaining trace is already scaled.
       auto const& least = sector.eigenvalues[0];
-      R const magnitude = std::max(math::abs(least), math::abs(sector.eigenvalues[computed - 1]));
       R const relative = 8 * numeric_limits<R>::epsilon(p) * scalar_at_precision<R>(n, p);
       if (least < -relative * magnitude || (computed < n && omitted.value() < -relative * (magnitude / scale)))
         negative = true;
