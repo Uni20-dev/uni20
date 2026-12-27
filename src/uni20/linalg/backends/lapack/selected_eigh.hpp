@@ -92,7 +92,8 @@ KernelAttempt try_selected_eigh(selected_self_adjoint_eigh_op const& op, Values&
   blas_int selected = 0;
   auto const info = solve(op, *a, *z, scratch_values.data(), selected, support.data());
   uni20::lapack::detail::check_invalid_argument(uni20::LapackReal<scalar> ? "syevr" : "heevr", info);
-  if (info > 0)
+  // Inverse iteration can reset INFO after bisection found too few eigenvalues.
+  if (info > 0 || !std::cmp_equal(selected, count))
   {
     auto source = saved.begin();
     for (std::size_t j = 0; j < n; ++j)
@@ -109,8 +110,6 @@ KernelAttempt try_selected_eigh(selected_self_adjoint_eigh_op const& op, Values&
       std::copy_n(a->data + (first + j) * a->leading_dimension, n, z->data + j * z->leading_dimension);
     return KernelAttempt::success;
   }
-  ERROR_IF(!std::cmp_equal(selected, count), "LAPACK eigensolver returned an unexpected eigenvalue count", selected,
-           count);
   std::copy_n(scratch_values.data(), count, w->data);
   return KernelAttempt::success;
 }

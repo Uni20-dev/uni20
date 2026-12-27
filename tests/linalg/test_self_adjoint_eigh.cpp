@@ -285,7 +285,7 @@ TEST(SelfAdjointEighTest, LeadingFourOfGradedGramMatrix)
 
 namespace
 {
-template <class R> void check_selected_retry()
+template <class R> void check_selected_retry(uni20::blas_int info, uni20::blas_int returned)
 {
   using namespace uni20;
   using namespace uni20::linalg;
@@ -299,10 +299,11 @@ template <class R> void check_selected_retry()
   a[0, 1] = 99; // Only the lower triangle is valid.
   a[2, 2] = -4;
   a[3, 3] = 8;
-  auto fail = [](auto, auto matrix, auto, R*, blas_int&, blas_int*) {
+  auto fail = [info, returned](auto, auto matrix, auto, R*, blas_int& selected, blas_int*) {
     for (int j = 0; j < 4; ++j)
       std::fill_n(matrix.data + j * matrix.leading_dimension, 4, S{});
-    return blas_int{1};
+    selected = returned;
+    return info;
   };
   auto values = w.mdspan();
   auto vectors = z.mdspan();
@@ -321,9 +322,17 @@ template <class R> void check_selected_retry()
 
 TEST(SelfAdjointEighTest, NonconvergenceRestoresLowerTriangleAndSlicesPaddedColumns)
 {
-  check_selected_retry<double>();
+  check_selected_retry<double>(1, 2);
 #if UNI20_HAS_MPLAPACK_FLOAT128
-  check_selected_retry<uni20::float128>();
+  check_selected_retry<uni20::float128>(1, 2);
+#endif
+}
+
+TEST(SelfAdjointEighTest, SuccessfulStatusWithOnlyOneOfTwoEigenpairsRetriesFullSolve)
+{
+  check_selected_retry<double>(0, 1);
+#if UNI20_HAS_MPLAPACK_FLOAT128
+  check_selected_retry<uni20::float128>(0, 1);
 #endif
 }
 
