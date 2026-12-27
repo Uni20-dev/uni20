@@ -80,9 +80,18 @@ template <class T> auto bidiagonal_svd(LeadingSvdPlan const& plan, T* a, blas_in
   auto vtb = std::make_unique_for_overwrite<R[]>(r * r);
   auto real_work = std::make_unique_for_overwrite<R[]>(plan.real_work);
   std::vector<blas_int> iwork(plan.integer_work);
-  R q{};
+  char const uplo = m >= n ? 'U' : 'L';
+
+  // BDSDC can lift tiny or zero entries to its splitting tolerance.
+  // Use its vectors, but get the entire spectrum from the original bidiagonal
+  // with values-only BDSQR (dqds). Its 4r scratch fits in BDSDC's workspace.
+  auto values = d;
+  auto off_diagonal = e;
+  R unused{};
+  uni20::lapack::bdsqr(uplo, rank, 0, 0, 0, values.data(), off_diagonal.data(), &unused, 1, &unused, 1, &unused, 1,
+                       real_work.get());
   blas_int iq{};
-  uni20::lapack::bdsdc(m >= n ? 'U' : 'L', 'I', rank, d.data(), e.data(), ub.get(), rank, vtb.get(), rank, &q, &iq,
+  uni20::lapack::bdsdc(uplo, 'I', rank, d.data(), e.data(), ub.get(), rank, vtb.get(), rank, &unused, &iq,
                        real_work.get(), iwork.data());
   auto const count = static_cast<std::size_t>(k);
   for (std::size_t j = 0; j < count; ++j)
@@ -91,7 +100,7 @@ template <class T> auto bidiagonal_svd(LeadingSvdPlan const& plan, T* a, blas_in
     std::copy_n(vtb.get() + j * r, count, vh + j * count);
   apply_q(work.get(), size);
   apply_ph(work.get(), size);
-  return d;
+  return values;
 }
 
 // Keep the spectrum for the omitted weight. Transform only the leading

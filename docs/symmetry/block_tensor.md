@@ -834,20 +834,28 @@ sector.
   sector as `A = L Q` with `gelqf`. Only the square triangular factor goes
   into `gebrd`. This keeps the long dimension out of the bidiagonal
   workspace query. For other shapes `gebrd` acts on the sector directly.
-- The host solves the full real bidiagonal problem by divide and conquer
-  (`bdsdc`) and restores the singular values to the original scale.
-  It transforms only the requested columns of `U` and rows of `Vh` back
-  with `ormbr` or `unmbr`. After QR it applies `Q` on the left of the
-  zero-extended columns with `ormqr` or `unmqr`. After LQ it applies `Q`
-  on the right of the zero-extended rows with `ormlq` or `unmlq`.
-  The report records `BlockSvdDriver::Bdsdc` and counts these transformed
-  triplets. This avoids inverse iteration, which can lose orthogonality
-  on graded spectra even when the provider reports success.
+- The host copies the diagonal and off-diagonal from `gebrd` and runs
+  `bdsqr` without vectors (dqds) on the copy. It restores the entire
+  spectrum to the original scale and uses it for both selection and
+  discarded weight. When `bdsdc` divides a large bidiagonal problem,
+  it can raise tiny or zero diagonal entries to its splitting tolerance.
+  Its spectrum can therefore overstate small singular values and give
+  a zero tail positive weight.
+- The host uses `bdsdc('I')` on the same bidiagonal matrix for the two
+  orthogonal bases. It uses `ormbr` or `unmbr` to transform only the
+  requested columns of `U` and rows of `Vh` back to the original basis.
+  After QR it applies `Q` on the left of the zero-extended columns with
+  `ormqr` or `unmqr`. After LQ it applies `Q` on the right of the
+  zero-extended rows with `ormlq` or `unmlq`.
+  The report names the vector solver `BlockSvdDriver::Bdsdc` and counts
+  these transformed triplets. This avoids inverse iteration, which can
+  lose orthogonality on graded spectra even when the provider reports success.
 - For sector rank `r = min(m, n)`, the bidiagonal solver needs two real
   `r × r` bases, `3r² + 4r` real work entries and `8r` integer work entries.
+  The `4r` real work entries for `bdsqr` reuse the `bdsdc` workspace.
   The host uses full SVD when the requested range reaches the sector
-  rank or the workspace exceeds the LAPACK integer range. Otherwise it
-  keeps the bidiagonal solver's triplets even in the numerical null space.
+  rank or the workspace exceeds the LAPACK integer range. A small singular
+  value does not trigger a second factorization.
 - CUDA uses the largest eigenpairs of the Hermitian matrix with zero
   diagonal blocks and off-diagonal blocks `A` and `A†`. Each positive
   eigenvalue is a singular value. Its unit eigenvector stacks the two
@@ -877,7 +885,7 @@ selection use the corrected singular values. No factor leaves the device.
 For a partial sector, the host sums the squares of the omitted singular
 values from the smallest up, dividing each by the largest omitted value
 before squaring. An all-zero tail contributes zero. This uses the spectrum
-already computed by `bdsdc` and avoids reconstruction error in small tails.
+already computed by `bdsqr` and avoids reconstruction error in small tails.
 
 CUDA measures the Frobenius norm of `A − U S Vh` for the computed candidates.
 The factor copy and matrix product divide both terms by the square root of

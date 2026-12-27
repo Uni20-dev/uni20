@@ -8,6 +8,7 @@
 #include <uni20/symmetry/block_tensor_transfer.hpp>
 #include <uni20/symmetry/u1.hpp>
 
+#include <bit>
 #include <cmath>
 #include <numbers>
 #include <random>
@@ -234,7 +235,14 @@ TEST(BlockSvdMaps, LongSectorsKeepTheLongDimensionOutOfGebrd)
   EXPECT_EQ(reduced->bidiagonal_rows, 30);
 }
 
-template <class T, class Fill> void check_sector_svd(std::size_t m, std::size_t n, std::size_t retained, Fill fill)
+struct SectorSvdChecks
+{
+    linalg::ClusterMode clusters = linalg::ClusterMode::Keep;
+    bool relative_spectrum = false;
+};
+
+template <class T, class Fill>
+void check_sector_svd(std::size_t m, std::size_t n, std::size_t retained, Fill fill, SectorSvdChecks checks = {})
 {
   using R = make_real_t<T>;
   SCOPED_TRACE(::testing::Message() << m << " x " << n << ", retained " << retained);
@@ -249,7 +257,8 @@ template <class T, class Fill> void check_sector_svd(std::size_t m, std::size_t 
     for (std::size_t j = 0; j < n; ++j)
       a[i, j] = fill(i, j);
 
-  linalg::SvdTruncationPolicy<R> const policy{.maximum_retained_extent = retained};
+  linalg::SvdTruncationPolicy<R> const policy{.maximum_retained_extent = retained,
+                                              .clusters = {.mode = checks.clusters}};
   BlockSvdReport report;
   auto const [left, values, right, info] = linalg::truncated_svd(input, policy, {}, &report);
   ASSERT_EQ(report.size(), 1u);
@@ -267,14 +276,16 @@ template <class T, class Fill> void check_sector_svd(std::size_t m, std::size_t 
   EXPECT_EQ(info.retained_rank, reference.retained_rank);
   EXPECT_EQ(info.cluster_adjustment, reference.cluster_adjustment);
   EXPECT_NEAR(info.original_squared_norm, reference.original_squared_norm, tolerance * reference.original_squared_norm);
-  EXPECT_NEAR(info.discarded_weight, reference.discarded_weight, tolerance);
+  R const weight_scale = checks.relative_spectrum ? reference.discarded_weight : R{1};
+  EXPECT_LE(math::abs(info.discarded_weight - reference.discarded_weight), tolerance * weight_scale);
   auto const u = left.block(key);
   auto const s = values.diagonal_values(key);
   auto const vh = right.block(key);
   R const scale = full.spectrum().front().singular_value;
   for (std::size_t j = 0; j < retained; ++j)
   {
-    EXPECT_NEAR(s[j], full.spectrum()[j].singular_value, tolerance * scale);
+    R const expected = full.spectrum()[j].singular_value;
+    EXPECT_LE(math::abs(s[j] - expected), tolerance * (checks.relative_spectrum ? expected : scale));
     for (std::size_t k = 0; k <= j; ++k)
     {
       T uu{}, vv{};
@@ -301,6 +312,36 @@ template <class T, class Fill> void check_sector_svd(std::size_t m, std::size_t 
     }
   }
 }
+
+// Use GESVD as the reference. GESDD shares BDSDC's floor for small values
+// once the bidiagonal problem is large enough to divide.
+constexpr SectorSvdChecks small_values{.clusters = linalg::ClusterMode::Split, .relative_spectrum = true};
+
+TEST(BlockSvdMaps, SmallDiagonalValueCanBeKeptOrDiscarded)
+{
+  auto const diagonal = [](std::size_t i, std::size_t j) {
+    if (i != j || i > 1) return 0.;
+    return i == 0 ? 1. : 1e-20;
+  };
+  // Keeping one state leaves weight 1e-40. Keeping both leaves exactly zero.
+  for (std::size_t retained : {1u, 2u})
+    check_sector_svd<double>(32, 32, retained, diagonal, small_values);
+}
+
+template <class R> void check_graded_rows()
+{
+  // Scale the mutually orthogonal rows of a Hadamard matrix. Place the
+  // cut below epsilon in both precisions, with a representable tail weight.
+  auto const entry = [](std::size_t i, std::size_t j) {
+    R const sign = std::popcount(i & j) % 2 ? R{-1} : R{1};
+    return sign * math::exp(R{-1.5} * R(i));
+  };
+  check_sector_svd<R>(32, 32, std::same_as<R, float> ? 16 : 27, entry, small_values);
+}
+
+TEST(BlockSvdMaps, SmallValuesOfGradedRowsFloat) { check_graded_rows<float>(); }
+
+TEST(BlockSvdMaps, SmallValuesOfGradedRowsDouble) { check_graded_rows<double>(); }
 
 TEST(BlockSvdMaps, GradedSectorsKeepBothBasesOrthogonal)
 {
