@@ -454,11 +454,7 @@ template <class MatrixTensor>
 }
 
 /// \brief Schedule preserving left singular vectors through an explicit selector.
-/// \details `driver` selects the provider algorithm. The host refuses a driver that it does not run with
-///          `SvdDriverDispatchError` at dispatch. A CUDA matrix refuses `DivideAndConquer` with
-///          `std::invalid_argument`. A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when
-///          `extent` asks for more vectors than the reduced factor has. `Jacobi` raises `JacobiNotConvergedError` at
-///          its sweep limit.
+/// \details `driver` selects the provider algorithm. `SvdDriver` lists the drivers and matrices that are refused.
 template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_left(BackendSelector selector, async::Async<MatrixTensor> const& matrix,
                             SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default,
@@ -468,11 +464,7 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Matr
 }
 
 /// \brief Schedule preserving left singular vectors using the static Tensor selector.
-/// \details `driver` selects the provider algorithm. The host refuses a driver that it does not run with
-///          `SvdDriverDispatchError` at dispatch. A CUDA matrix refuses `DivideAndConquer` with
-///          `std::invalid_argument`. A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when
-///          `extent` asks for more vectors than the reduced factor has. `Jacobi` raises `JacobiNotConvergedError` at
-///          its sweep limit.
+/// \details `driver` selects the provider algorithm. `SvdDriver` lists the drivers and matrices that are refused.
 template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_left(async::Async<MatrixTensor> const& matrix, SvdVectorExtent extent = SvdVectorExtent::Reduced,
                             SvdDriver driver = SvdDriver::Default, std::optional<Precision> requested = {})
@@ -508,11 +500,7 @@ template <class MatrixTensor>
 }
 
 /// \brief Schedule preserving right singular vectors through an explicit selector.
-/// \details `driver` selects the provider algorithm. The host refuses a driver that it does not run with
-///          `SvdDriverDispatchError` at dispatch. A CUDA matrix refuses `DivideAndConquer` with
-///          `std::invalid_argument`. A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when
-///          `extent` asks for more vectors than the reduced factor has. `Jacobi` raises `JacobiNotConvergedError` at
-///          its sweep limit.
+/// \details `driver` selects the provider algorithm. `SvdDriver` lists the drivers and matrices that are refused.
 template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_right(BackendSelector selector, async::Async<MatrixTensor> const& matrix,
                              SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default,
@@ -522,11 +510,7 @@ template <KernelBackendSelector BackendSelector, uni20::RankedTensorView<2> Matr
 }
 
 /// \brief Schedule preserving right singular vectors using the static Tensor selector.
-/// \details `driver` selects the provider algorithm. The host refuses a driver that it does not run with
-///          `SvdDriverDispatchError` at dispatch. A CUDA matrix refuses `DivideAndConquer` with
-///          `std::invalid_argument`. A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when
-///          `extent` asks for more vectors than the reduced factor has. `Jacobi` raises `JacobiNotConvergedError` at
-///          its sweep limit.
+/// \details `driver` selects the provider algorithm. `SvdDriver` lists the drivers and matrices that are refused.
 template <uni20::RankedTensorView<2> MatrixTensor>
 [[nodiscard]] auto svd_right(async::Async<MatrixTensor> const& matrix,
                              SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default,
@@ -637,11 +621,7 @@ template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 }
 
 /// \brief Compute left SVD factors at explicit working precision with optional output settings.
-/// \details `driver` selects the provider algorithm. The host refuses a driver that it does not run with
-///          `SvdDriverDispatchError` at dispatch. A CUDA matrix refuses `DivideAndConquer` with
-///          `std::invalid_argument`. A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when
-///          `extent` asks for more vectors than the reduced factor has. `Jacobi` raises `JacobiNotConvergedError` at
-///          its sweep limit.
+/// \details `driver` selects the provider algorithm. `SvdDriver` lists the drivers and matrices that are refused.
 template <RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_left(async::Async<Matrix> const& matrix, Precision p,
                             SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
@@ -650,11 +630,7 @@ template <RankedTensorView<2> Matrix>
 }
 
 /// \brief Compute left SVD factors at explicit working precision with optional output settings.
-/// \details `driver` selects the provider algorithm. The host refuses a driver that it does not run with
-///          `SvdDriverDispatchError` at dispatch. A CUDA matrix refuses `DivideAndConquer` with
-///          `std::invalid_argument`. A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when
-///          `extent` asks for more vectors than the reduced factor has. `Jacobi` raises `JacobiNotConvergedError` at
-///          its sweep limit.
+/// \details `driver` selects the provider algorithm. `SvdDriver` lists the drivers and matrices that are refused.
 template <RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_left(async::Async<Matrix>&& matrix, Precision p,
                             SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
@@ -663,11 +639,7 @@ template <RankedTensorView<2> Matrix>
 }
 
 /// \brief Compute left SVD factors at explicit working precision with optional output settings.
-/// \details `driver` selects the provider algorithm. The host refuses a driver that it does not run with
-///          `SvdDriverDispatchError` at dispatch. A CUDA matrix refuses `DivideAndConquer` with
-///          `std::invalid_argument`. A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when
-///          `extent` asks for more vectors than the reduced factor has. `Jacobi` raises `JacobiNotConvergedError` at
-///          its sweep limit.
+/// \details `driver` selects the provider algorithm. `SvdDriver` lists the drivers and matrices that are refused.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_left(Selector&& selector, async::Async<Matrix> const& matrix, Precision p,
                             SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
@@ -676,11 +648,7 @@ template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 }
 
 /// \brief Compute left SVD factors at explicit working precision with optional output settings.
-/// \details `driver` selects the provider algorithm. The host refuses a driver that it does not run with
-///          `SvdDriverDispatchError` at dispatch. A CUDA matrix refuses `DivideAndConquer` with
-///          `std::invalid_argument`. A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when
-///          `extent` asks for more vectors than the reduced factor has. `Jacobi` raises `JacobiNotConvergedError` at
-///          its sweep limit.
+/// \details `driver` selects the provider algorithm. `SvdDriver` lists the drivers and matrices that are refused.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_left(Selector&& selector, async::Async<Matrix>&& matrix, Precision p,
                             SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
@@ -690,11 +658,7 @@ template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 }
 
 /// \brief Compute right SVD factors at explicit working precision with optional output settings.
-/// \details `driver` selects the provider algorithm. The host refuses a driver that it does not run with
-///          `SvdDriverDispatchError` at dispatch. A CUDA matrix refuses `DivideAndConquer` with
-///          `std::invalid_argument`. A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when
-///          `extent` asks for more vectors than the reduced factor has. `Jacobi` raises `JacobiNotConvergedError` at
-///          its sweep limit.
+/// \details `driver` selects the provider algorithm. `SvdDriver` lists the drivers and matrices that are refused.
 template <RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_right(async::Async<Matrix> const& matrix, Precision p,
                              SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
@@ -703,11 +667,7 @@ template <RankedTensorView<2> Matrix>
 }
 
 /// \brief Compute right SVD factors at explicit working precision with optional output settings.
-/// \details `driver` selects the provider algorithm. The host refuses a driver that it does not run with
-///          `SvdDriverDispatchError` at dispatch. A CUDA matrix refuses `DivideAndConquer` with
-///          `std::invalid_argument`. A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when
-///          `extent` asks for more vectors than the reduced factor has. `Jacobi` raises `JacobiNotConvergedError` at
-///          its sweep limit.
+/// \details `driver` selects the provider algorithm. `SvdDriver` lists the drivers and matrices that are refused.
 template <RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_right(async::Async<Matrix>&& matrix, Precision p,
                              SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
@@ -716,11 +676,7 @@ template <RankedTensorView<2> Matrix>
 }
 
 /// \brief Compute right SVD factors at explicit working precision with optional output settings.
-/// \details `driver` selects the provider algorithm. The host refuses a driver that it does not run with
-///          `SvdDriverDispatchError` at dispatch. A CUDA matrix refuses `DivideAndConquer` with
-///          `std::invalid_argument`. A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when
-///          `extent` asks for more vectors than the reduced factor has. `Jacobi` raises `JacobiNotConvergedError` at
-///          its sweep limit.
+/// \details `driver` selects the provider algorithm. `SvdDriver` lists the drivers and matrices that are refused.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_right(Selector&& selector, async::Async<Matrix> const& matrix, Precision p,
                              SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)
@@ -730,11 +686,7 @@ template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 }
 
 /// \brief Compute right SVD factors at explicit working precision with optional output settings.
-/// \details `driver` selects the provider algorithm. The host refuses a driver that it does not run with
-///          `SvdDriverDispatchError` at dispatch. A CUDA matrix refuses `DivideAndConquer` with
-///          `std::invalid_argument`. A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when
-///          `extent` asks for more vectors than the reduced factor has. `Jacobi` raises `JacobiNotConvergedError` at
-///          its sweep limit.
+/// \details `driver` selects the provider algorithm. `SvdDriver` lists the drivers and matrices that are refused.
 template <KernelBackendSelector Selector, RankedTensorView<2> Matrix>
 [[nodiscard]] auto svd_right(Selector&& selector, async::Async<Matrix>&& matrix, Precision p,
                              SvdVectorExtent extent = SvdVectorExtent::Reduced, SvdDriver driver = SvdDriver::Default)

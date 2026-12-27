@@ -309,8 +309,14 @@ enum class SvdVectorExtent
 };
 
 /// \brief Algorithm choice for a dense SVD.
-/// \details No backend runs every driver. A call whose driver the selected backend does not run is refused.
-///          `Jacobi` is cuSOLVER `gesvdj` and runs on CUDA matrices only.
+/// \details No backend runs every driver. `Jacobi` is cuSOLVER `gesvdj` and runs on CUDA matrices only.
+///          A call whose driver the selected backend does not run is refused:
+///          - A host matrix refuses a driver that it does not run with `SvdDriverDispatchError` at dispatch.
+///          - A CUDA matrix refuses `DivideAndConquer` with `std::invalid_argument`.
+///          - A nonempty CUDA matrix refuses `Jacobi` with `SvdDriverDispatchError` when a `Full` factor would have
+///            more vectors than the reduced one.
+///
+///          `Jacobi` raises `JacobiNotConvergedError` at its sweep limit.
 enum class SvdDriver
 {
   Default,
