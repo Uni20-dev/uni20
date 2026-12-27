@@ -5,10 +5,13 @@
 
 #include <gtest/gtest.h>
 
+#include "../numerics/selected_eigh_case.hpp"
 #include "deferred_host_tensor.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <limits>
 #include <type_traits>
@@ -272,6 +275,57 @@ TEST(SelfAdjointEighTest, MplapackFloat128RealAndComplexPaths)
   check_eigenvector_residuals(matrix_element, row_major_result.eigenvectors, row_major_result.eigenvalues, 1e-20);
 }
 #endif
+
+TEST(SelfAdjointEighTest, LeadingFourOfGradedGramMatrix)
+{
+  auto const a = uni20::test::graded_gram_matrix();
+  auto const result = uni20::linalg::eigh(a, uni20::linalg::EigenvalueIndexRange{1, 5});
+  uni20::test::check_graded_gram_eigenpairs(a, result.eigenvalues, result.eigenvectors);
+}
+
+namespace
+{
+template <class R> void check_selected_retry()
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  using S = complex<R>;
+  using Matrix = StridedTensor<S, 2>;
+  Matrix a(typename Matrix::extents_type{4, 4}, std::array<index_type, 2>{1, 6});
+  Matrix z(typename Matrix::extents_type{4, 2}, std::array<index_type, 2>{1, 5});
+  Tensor<R, 1> w(2);
+  a[0, 0] = a[1, 1] = 2;
+  a[1, 0] = S{0, 1};
+  a[0, 1] = 99; // Only the lower triangle is valid.
+  a[2, 2] = -4;
+  a[3, 3] = 8;
+  auto fail = [](auto, auto matrix, auto, R*, blas_int&, blas_int*) {
+    for (int j = 0; j < 4; ++j)
+      std::fill_n(matrix.data + j * matrix.leading_dimension, 4, S{});
+    return blas_int{1};
+  };
+  auto values = w.mdspan();
+  auto vectors = z.mdspan();
+  auto work = a.mdspan();
+  selected_self_adjoint_eigh_op const op{.indices = {1, 3}, .triangle = MatrixTriangle::Lower};
+  ASSERT_EQ(lapack_detail::try_selected_eigh(op, values, vectors, work, fail), KernelAttempt::success);
+  auto const tol = 32 * numeric_limits<R>::epsilon();
+  for (int j = 0; j < 2; ++j)
+  {
+    EXPECT_LE(math::abs(w[j] - R(1 + 2 * j)), tol);
+    EXPECT_LE(math::abs(S{0, 1} * z[0, j] + (R{2} - w[j]) * z[1, j]), tol);
+    EXPECT_LE(math::abs(R{2} * std::norm(z[0, j]) - R{1}), tol);
+  }
+}
+} // namespace
+
+TEST(SelfAdjointEighTest, NonconvergenceRestoresLowerTriangleAndSlicesPaddedColumns)
+{
+  check_selected_retry<double>();
+#if UNI20_HAS_MPLAPACK_FLOAT128
+  check_selected_retry<uni20::float128>();
+#endif
+}
 
 TEST(SelfAdjointEighTest, SelectedComplexEigenpairsUseAscendingHalfOpenIndices)
 {
