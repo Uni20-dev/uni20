@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -42,6 +43,10 @@ class ChargePacking {
     /// \pre \c contains(code) holds.
     auto unpack_validated(std::uint64_t code) const -> std::vector<std::uint64_t>;
 
+    /// \brief Write the factor codes of an admitted charge into caller storage.
+    /// \pre \c contains(code) holds and \c codes has one element per axis.
+    void unpack_validated(std::uint64_t code, std::span<std::uint64_t> codes) const;
+
   private:
     struct Radius {
         std::uint64_t numerator;
@@ -68,6 +73,8 @@ class ChargePacking {
     std::vector<Axis> axes_;
     std::vector<Radius> grid_ends_;
     std::uint64_t uniform_box_count_ = 0;
+    std::uint64_t tail_begin_ = qnum_out_of_line_mask;
+    std::size_t tail_axis_ = 0;
     bool finite_ = true;
     std::optional<std::uint64_t> count_ = 1;
     std::uint64_t inline_count_ = 1;

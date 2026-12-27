@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include <uni20/common/insert_only_table.hpp>
+#include <uni20/common/ordered_code_hash.hpp>
 #include <uni20/common/trace.hpp>
 #include <uni20/symmetry/charge_packing.hpp>
 #include <uni20/symmetry/parity.hpp>
@@ -12,6 +14,7 @@
 #include <uni20/symmetry/u1.hpp>
 #include <uni20/symmetry/zn.hpp>
 
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <memory>
@@ -59,7 +62,7 @@ struct SymmetryFactorSpec
 ///
 /// \internal
 /// Canonicalization is process-local. The intern map retains its `SymmetryImpl`
-/// instances and their symbol caches for the lifetime of the process.
+/// instances and their charge and symbol caches for the lifetime of the process.
 /// \endinternal
 class SymmetryImpl {
   public:
@@ -182,7 +185,20 @@ class SymmetryImpl {
     auto pack(std::span<std::uint64_t const> codes) const -> std::uint64_t { return packing_.pack(codes); }
     auto unpack(std::uint64_t code) const -> std::vector<std::uint64_t> { return packing_.unpack(code); }
 
+    /// \brief Add two admitted codes of this unique-fusion symmetry.
+    auto add_codes(std::uint64_t lhs, std::uint64_t rhs) const -> std::uint64_t;
+
+    /// \brief Dualize an admitted code of this symmetry.
+    auto dual_code(std::uint64_t code) const -> std::uint64_t;
+
   private:
+    struct ChargeCache
+    {
+        using Code = std::uint64_t;
+        InsertOnlyTable<std::array<Code, 2>, Code, OrderedCodeHash> sums;
+        InsertOnlyTable<std::array<Code, 1>, Code, OrderedCodeHash> duals;
+    };
+
     static constexpr char trivial_name[] = "trivial";
 
     static auto packing_axes(std::span<SymmetryFactorSpec const> factors) -> std::vector<ChargeAxis>
@@ -249,6 +265,7 @@ class SymmetryImpl {
     std::vector<SymmetryFactorSpec> factors_;
     ChargePacking packing_;
     std::unique_ptr<SymbolCache> symbols_;
+    std::unique_ptr<ChargeCache> charges_;
     std::unordered_map<std::string, std::size_t> index_by_name_;
     std::string canonical_string_;
     // The zero-factor product is the trivial symmetry.

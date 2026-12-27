@@ -168,7 +168,10 @@ Implemented operations:
 - stream output, `std::format`, and `std::hash`
 
 U(1) values are stored as `half_int`, so both integer and half-integer charges
-are supported.
+are supported. Addition, subtraction and dualization check the doubled result
+before narrowing it to the storage type. An unrepresentable result throws
+`std::overflow_error`. Packing a charge into a `QNum` has a separate 63-bit
+limit.
 
 `half_int` is `basic_half_int<std::int64_t>`; `from_twice(n)` deduces its signed
 storage type from `n`. Conversions between `basic_half_int` storage types
@@ -491,10 +494,26 @@ Only Debug builds check this precondition. Keep every key and lookup in a
 charges of different symmetries.
 
 `operator+` requires two initialized charges of the same symmetry with
-unique fusion. `dual(q)` requires an initialized charge. Both operations
-unpack the existing charges directly and check overflow when packing the
-result. The public `QNum(sym, code)` constructor still validates an incoming
-code against the symmetry's charge set and the 63-bit inline limit.
+unique fusion. `dual(q)` requires an initialized charge. These checks precede
+any lookup. Both operations check overflow when packing a new result. The
+public `QNum(sym, code)` constructor validates an incoming code against the
+symmetry's charge set and the 63-bit inline limit.
+
+The trivial symmetry always returns the identity. A single factor operates
+directly on its local codes. A product with unique fusion keeps two
+`InsertOnlyTable` instances per interned symmetry. One maps an ordered pair
+of codes to their sum and the other maps a code to its dual. On a miss the
+calculation unpacks up to eight factors per operand into local storage and
+uses a vector for wider products. Concurrent misses may compute the same
+result. Only a successfully packed result enters the table. Products with
+non-unique fusion still compute duals directly.
+
+Interned symmetries retain these entries for the life of the process, with
+no size limit or eviction. A sum slot takes 32 bytes and a dual slot takes
+24 bytes on a 64-bit build, including the 8-byte tag. Each table starts
+with 16 slots on first insertion, doubles at half occupancy and retains
+the old arrays for readers. At 65,536 distinct keys that costs about 8 MiB
+for sums or 6 MiB for duals, excluding table and allocator overhead.
 
 #### Formatting charge labels
 
@@ -821,9 +840,12 @@ width at `2N`. Encoding counts the strictly smaller box, then the tuples that
 precede the charge within its shell. Decoding finds the enclosing shell and
 recovers the local codes from the last factor back to the first. On two to
 four signed axes of equal scale, an integer-corrected root gives the shell
-directly until a finite bound clips the box. The general case searches box
-counts on each distinct scale. Both operations use immutable per-symmetry
-metadata. No table grows with radius.
+directly until a finite bound clips the box. For two axes, once a shell has
+exhausted one axis, dividing each subsequent rank by that axis's full
+width gives a local code on the other axis at the required radius. For
+U(1) × Parity this applies from rank 10 onward. The general case searches
+box counts on each distinct scale. Packing and unpacking use immutable
+per-symmetry metadata.
 
 For four half-integer U(1) factors, a box of half-width `R` contains
 `(4R + 1)⁴` tuples when `R` is a multiple of ½. The largest complete box

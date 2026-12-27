@@ -250,6 +250,11 @@ SymmetryImpl::SymmetryImpl(std::vector<SymmetryFactorSpec> factors)
       throw std::invalid_argument("duplicate symmetry component name: " + it->first);
     }
   }
+  // A single factor can use the packed code directly. Only cache unique-fusion products.
+  if (factors_.size() > 1 && fusion_style_ == symmetry::FusionStyle::unique)
+  {
+    charges_ = std::make_unique<ChargeCache>();
+  }
   canonical_string_ = build_canonical_string(factors_);
 }
 

@@ -21,6 +21,18 @@
 #include <string>
 #include <string_view>
 
+namespace uni20::detail
+{
+// Check the doubled result before narrowing. The packed rank has a separate, tighter limit.
+constexpr auto checked_u1_charge(__int128_t twice) -> half_int
+{
+  using Value = half_int::value_type;
+  if (twice < std::numeric_limits<Value>::min() || twice > std::numeric_limits<Value>::max())
+    throw std::overflow_error("U(1) charge exceeds the half_int range");
+  return from_twice(static_cast<Value>(twice));
+}
+} // namespace uni20::detail
+
 namespace uni20::symmetry
 {
 
@@ -57,9 +69,10 @@ class U1 {
 };
 
 /// \brief Return the dual U(1) irrep.
+/// \throws std::overflow_error If the doubled result does not fit in a half_int.
 /// \param value U(1) irrep to dualize.
 /// \return U(1) irrep with negated charge.
-inline constexpr auto dual(U1 value) -> U1 { return U1{-value.value()}; }
+inline constexpr auto dual(U1 value) -> U1 { return U1{detail::checked_u1_charge(-__int128_t{value.value().twice()})}; }
 
 /// \brief Return the integral degree of a U(1) irrep.
 /// \param value U(1) irrep to inspect.
@@ -71,16 +84,24 @@ inline constexpr auto degree(U1 value) -> int
 }
 
 /// \brief Add two U(1) irreps using charge addition.
+/// \throws std::overflow_error If the doubled result does not fit in a half_int.
 /// \param lhs Left U(1) irrep.
 /// \param rhs Right U(1) irrep.
 /// \return U(1) irrep with summed charge.
-inline constexpr auto operator+(U1 lhs, U1 rhs) -> U1 { return U1{lhs.value() + rhs.value()}; }
+inline constexpr auto operator+(U1 lhs, U1 rhs) -> U1
+{
+  return U1{detail::checked_u1_charge(__int128_t{lhs.value().twice()} + rhs.value().twice())};
+}
 
 /// \brief Subtract two U(1) irreps using charge subtraction.
+/// \throws std::overflow_error If the doubled result does not fit in a half_int.
 /// \param lhs Left U(1) irrep.
 /// \param rhs Right U(1) irrep.
 /// \return U(1) irrep with subtracted charge.
-inline constexpr auto operator-(U1 lhs, U1 rhs) -> U1 { return U1{lhs.value() - rhs.value()}; }
+inline constexpr auto operator-(U1 lhs, U1 rhs) -> U1
+{
+  return U1{detail::checked_u1_charge(__int128_t{lhs.value().twice()} - rhs.value().twice())};
+}
 
 /// \brief Format a U(1) irrep in decimal half-integer form.
 /// \param value U(1) irrep to format.

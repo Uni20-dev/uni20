@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <format>
+#include <limits>
 #include <sstream>
 #include <unordered_set>
 
@@ -22,6 +23,21 @@ TEST(U1Test, ValueSemanticsAndBasicOperationsWork)
   EXPECT_EQ(two + U1{half_int{0.5}}, U1{half_int{2.5}});
   EXPECT_EQ(two - U1{half_int{0.5}}, U1{half_int{1.5}});
   EXPECT_EQ(degree(half), 1);
+}
+
+TEST(U1Test, ChecksDoubledArithmeticBeforeNarrowing)
+{
+  using Limits = std::numeric_limits<half_int::value_type>;
+  constexpr U1 low{from_twice(Limits::min())};
+  constexpr U1 high{from_twice(Limits::max())};
+  constexpr U1 half{from_twice(1)};
+  static_assert(low + high == dual(half));
+  static_assert(dual(high) - half == low);
+  EXPECT_THROW((void)(high + half), std::overflow_error);
+  EXPECT_THROW((void)(low + dual(half)), std::overflow_error);
+  EXPECT_THROW((void)(high - dual(half)), std::overflow_error);
+  EXPECT_THROW((void)(low - half), std::overflow_error);
+  EXPECT_THROW((void)dual(low), std::overflow_error);
 }
 
 TEST(U1Test, FormattingSupportsDecimalFractionStreamAndStdFormat)

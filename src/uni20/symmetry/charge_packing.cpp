@@ -86,6 +86,14 @@ ChargePacking::ChargePacking(std::span<ChargeAxis const> axes)
     uniform = uniform && axis.steps == ChargeSteps::signed_pairs && axis.denominator == axes.front().denominator;
     min_width = std::min(min_width, limit);
   }
+  if (axes_.size() == 2)
+  {
+    // Once the shorter grid is exhausted, only the other axis can start a shell.
+    auto last = [](Axis const& axis) { return Radius{axis.magnitude(axis.limit - 1), axis.denominator}; };
+    tail_axis_ = last(axes_[0]) < last(axes_[1]) ? 1 : 0;
+    auto const end = last(axes_[1 - tail_axis_]);
+    tail_begin_ = end.numerator == 0 ? 1 : this->volume(end);
+  }
   if (uniform)
   {
     // Signed axes have odd width up to the first clipped shell.
@@ -113,6 +121,12 @@ auto ChargePacking::volume(Radius radius) const -> Word
 
 auto ChargePacking::shell(Word rank) const -> Radius
 {
+  if (rank >= tail_begin_)
+  {
+    // Each step now covers the full width of the saturated axis.
+    auto const& axis = axes_[tail_axis_];
+    return {axis.magnitude(rank / axes_[1 - tail_axis_].limit), axis.denominator};
+  }
   if (rank < uniform_box_count_)
   {
     Word root;
@@ -197,11 +211,21 @@ auto ChargePacking::unpack(Word rank) const -> std::vector<Word>
 auto ChargePacking::unpack_validated(Word rank) const -> std::vector<Word>
 {
   std::vector<Word> codes(axes_.size());
-  if (rank == 0) return codes;
+  this->unpack_validated(rank, codes);
+  return codes;
+}
+
+void ChargePacking::unpack_validated(Word rank, std::span<Word> codes) const
+{
+  if (rank == 0)
+  {
+    std::ranges::fill(codes, Word{});
+    return;
+  }
   if (codes.size() == 1)
   {
     codes.front() = rank;
-    return codes;
+    return;
   }
 
   auto const radius = this->shell(rank);
@@ -246,6 +270,5 @@ auto ChargePacking::unpack_validated(Word rank) const -> std::vector<Word>
     offset %= stride;
   }
   codes.front() = offset + (on_boundary ? 0 : prefixes.front().inner_width);
-  return codes;
 }
 } // namespace uni20::detail
