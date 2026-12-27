@@ -51,8 +51,7 @@ TYPED_TEST(DenseHotrgReplay, StepObserverSeesEachHalfStepInOrder)
   std::vector<std::string> events;
   std::vector<R> norms;
   auto const record = hotrg::flow(
-      unit, 2, 3, [&](auto const&, auto const&) { events.push_back("round"); }, hotrg::cut_method::svd, {},
-      linalg::ClusterMode::Keep,
+      unit, 2, 3, [&](auto const&, auto const&) { events.push_back("round"); }, hotrg::cut_method::svd, {}, {},
       [&](hotrg::axis along, auto& step) {
         static_assert(std::is_const_v<std::remove_reference_t<decltype(step)>>);
         events.push_back(along == hotrg::axis::y ? "y" : "x");
@@ -75,7 +74,7 @@ TYPED_TEST(DenseHotrgReplay, StepObserverLeavesTheFlowUnchanged)
   using R = typename C::real_type;
   auto const unit = hotrg::vertex<R>(hotrg::model::clock, 2, C::real(9) / 20);
   auto const plain = hotrg::flow(unit, 2, 3);
-  auto const observed = hotrg::flow(unit, 2, 3, nullptr, hotrg::cut_method::svd, {}, linalg::ClusterMode::Keep,
+  auto const observed = hotrg::flow(unit, 2, 3, nullptr, hotrg::cut_method::svd, {}, {},
                                     [](hotrg::axis, hotrg::step_result<R> const&) {});
   auto expect_all_equal = [](std::vector<R> const& actual, std::vector<R> const& expected) {
     ASSERT_EQ(actual.size(), expected.size());
@@ -109,8 +108,7 @@ template <class R> struct saved_run
 template <class R> saved_run<R> saved_flow(hotrg::scaled_tensor<R> const& unit, std::size_t D, int rounds)
 {
   std::vector<hotrg::saved_step<R>> steps;
-  auto record = hotrg::flow(unit, D, rounds, nullptr, hotrg::cut_method::svd, {}, linalg::ClusterMode::Keep,
-                            hotrg::step_saver<R>{&steps});
+  auto record = hotrg::flow(unit, D, rounds, nullptr, hotrg::cut_method::svd, {}, {}, hotrg::step_saver<R>{&steps});
   return {std::move(record), std::move(steps)};
 }
 
@@ -205,7 +203,7 @@ TYPED_TEST(DenseHotrgReplay, AdvanceInStepEqualsReplayLater)
         for (; done < steps.size(); ++done)
           hotrg::advance(state, steps[done]);
       },
-      hotrg::cut_method::svd, {}, linalg::ClusterMode::Keep, hotrg::step_saver<R>{&steps});
+      hotrg::cut_method::svd, {}, {}, hotrg::step_saver<R>{&steps});
   ASSERT_EQ(done, 6u);
 
   auto const later = hotrg::replay(unit, steps, {odd});

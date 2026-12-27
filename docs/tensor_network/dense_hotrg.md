@@ -68,8 +68,7 @@ The arguments before it must be written out, here with their defaults:
 
 ```cpp
 std::vector<saved_step<R>> steps;
-auto const record = flow(unit, D, rounds, nullptr, cut_method::svd, {}, uni20::linalg::ClusterMode::Keep,
-                         step_saver<R>{&steps});
+auto const record = flow(unit, D, rounds, nullptr, cut_method::svd, {}, {}, step_saver<R>{&steps});
 ```
 
 `dense_hotrg_replay.hpp` uses these calls to carry impurity tensors, blocks in

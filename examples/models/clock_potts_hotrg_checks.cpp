@@ -131,8 +131,7 @@ template <uni20::Real R> R yang_magnetization(R const& K)
 dense_round<double> last_dense_round(model which, int q, double K, double h, std::size_t bond, int rounds)
 {
   dense_round<double> last{};
-  (void)dense_run(which, q, K, h, bond, rounds, uni20::linalg::ClusterMode::Keep,
-                  [&](dense_round<double> const& round) { last = round; });
+  (void)dense_run(which, q, K, h, bond, rounds, {}, [&](dense_round<double> const& round) { last = round; });
   return last;
 }
 

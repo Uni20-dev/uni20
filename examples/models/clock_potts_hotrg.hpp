@@ -139,13 +139,13 @@ template <uni20::Real R> struct dense_summary
 
 /// \brief Run the dense flow in the spin basis and carry the two impurities in step with it.
 /// \details `on_round(dense_round<R> const&)` is called once per round.  The flow takes the `svd` cut,
-///          with `clusters` for a tied cluster at the cut, so with ClusterMode::Keep the bond can exceed
+///          with `clusters` placing it near a tied cluster, so with ClusterMode::Keep the bond can exceed
 ///          `bond`.  Only the two steps of the current round are held.
 /// \throws std::invalid_argument As spin_vertex, spin_magnetization, spin_energy and dense_hotrg::flow,
 ///         and if the trace of a coarse tensor is zero or not finite.
 template <uni20::Real R, class OnRound>
 dense_summary<R> dense_run(model which, int q, R const& K, R const& h, std::size_t bond, int rounds,
-                           uni20::linalg::ClusterMode clusters, OnRound&& on_round)
+                           uni20::linalg::ClusterPolicy<R> const& clusters, OnRound&& on_round)
 {
   auto const vertex = spin_vertex(which, q, K, h);
   auto state = dense_hotrg::start(vertex, {spin_magnetization(which, q, K, h), spin_energy(which, q, K, h)});

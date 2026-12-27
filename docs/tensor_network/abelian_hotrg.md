@@ -256,6 +256,7 @@ lists the options and the columns.
 
 The cut is the `svd` cut of `dense_hotrg`, and `--clusters` sets its
 `linalg::ClusterMode`, with the meaning of the table under [The cut](#the-cut).
+`--gap-window` sets its gap window.
 The default keeps a tied cluster whole, and the bond can then exceed `--bond`. A
 cut inside a degenerate cluster keeps whichever vectors the solver returns. For
 `q >= 3` that breaks, by an amount of the size of the truncation error, the
@@ -362,7 +363,7 @@ tables are keyed by `QNum` and iterate in the library's order.
 | `global` | the leading `D` Gram eigenvalues whatever their charge; `clusters` resolves a tie at the boundary |
 | `conjugate_pairs` | the leading eigenvalues with the k-th states of a charge and its dual kept together, at most `D` |
 | `allowed` | either rule, restricted to the charges for which this function of the charge returns true; empty admits every charge |
-| `sector_counts` | explicit `D_q`, keyed by `QNum`, and nothing else: neither rule, no `D`, no `clusters` and no `allowed` applies to them; a schedule gives them per move; a key of another symmetry is refused |
+| `sector_counts` | explicit `D_q`, keyed by `QNum`, and nothing else: neither rule, no `D`, no `clusters`, no `gap_window` and no `allowed` applies to them; a schedule gives them per move; a key of another symmetry is refused |
 
 The global rule resolves a tie at the boundary with `cut_rule::clusters`, a
 `linalg::ClusterMode`, by the
@@ -375,6 +376,12 @@ the largest eigenvalue from the one at the cut belong to its cluster.
 | `Keep` (default) | the whole cluster is kept, so the bond can exceed `D` |
 | `Drop` | the whole cluster is dropped; a cut that then keeps no state is an error |
 | `Split` | the first `D` states are kept, in descending order, exactly equal values by the library's order of charges |
+
+`cut_rule::gap_window`, zero by default, lets the global rule
+[move the cut to a wide gap](../tensor/operations.md#moving-the-cut-to-a-wide-gap):
+up to that fraction of `D` above `D` with `Keep` and below it with `Drop`. It has
+no effect with `Split` or with the pairs rule. The later gaps matter, so
+`gram_cut::selected_eigh` then computes the full spectrum.
 
 Under `Split`, of exactly equal values in two charges the one whose charge comes
 first is kept: `+q` before `-q` for U(1), and `0, 1, 3, 2` for Z(4). Values that
@@ -629,12 +636,12 @@ the typed suites run each test once per precision.
 | File | Suite | Tests | Covers |
 | --- | --- | --- | --- |
 | `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group of `charge_labels.hpp`, its adapters to charges and what it refuses |
-| `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 7 | the cut rules on given spectra |
+| `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 8 | the cut rules on given spectra |
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
 | `test_model_vertices.cpp` | `ModelVertices` | 30 | the clock and Potts modules: their three forms, critical couplings and refusals; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals |
 | `test_dense_hotrg_replay.cpp` | `DenseHotrgReplay` | 11 | the step observer, saved steps and replay of the dense engine; exact tori in a field, the derivative with the isometries held fixed, the two bases |
 | `test_abelian_hotrg_replay.cpp` | `AbelianHotrgReplay` | 14 | the step observer and the isometry of a step; saved steps and replay: the tensor of the flow rebuilt, impurities carried in step or later, the average over the two places, parallel block storage, refusals; exact tori at zero field, the derivative with the isometries held fixed, the dense replay in a field without symmetry |
-| `test_zn_hotrg.cpp` | `ZnHotrg` | 11 | steps, flow, rings and twist at Z(N) |
+| `test_zn_hotrg.cpp` | `ZnHotrg` | 12 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
 | `test_abelian_hotrg_labels.cpp` | `AbelianHotrgLabels` | 16 | no symmetry, parity and a product of factors; the order of exactly equal values; conjugate pairs on a product with a U(1) factor and on half-integer charges; charges of another symmetry and signs that are no symmetry, refused; the three rules of a twist; 11 typed tests, and 5 in fp64 only |

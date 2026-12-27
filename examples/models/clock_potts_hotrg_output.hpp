@@ -28,6 +28,7 @@ struct options
     int rounds = 4;                       ///< Number of y/x blocking rounds.
     std::string rule = "pairs";           ///< "pairs" or "global".
     std::string clusters = "keep";        ///< A tied cluster at the global or dense cut: "keep", "drop" or "split".
+    double gap_window = 0;                ///< Fraction of the bond the global or dense cut may move to a wide gap.
     std::optional<int> max_distance = {}; ///< Largest retained charge distance min(k, q - k), if any.
     std::string counts = {};              ///< File of D_q to read, one line per directional move; empty for none.
     std::size_t levels = 4;               ///< Levels per ring size and charge; 0 reads no ring.

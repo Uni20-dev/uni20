@@ -270,6 +270,35 @@ TYPED_TEST(ZnHotrgCuts, GlobalRuleResolvesATiedPairByClusterMode)
   EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), g.by_charge(std::map<int, idx>{{0, 1}}));
 }
 
+TYPED_TEST(ZnHotrgCuts, GapWindowMovesTheGlobalCut)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  // The values 1, 0.55, 0.55, 0.5, 0.05, 0.04, 0.04 of Z(3).  The cut of three states has the gap 0.55 to 0.5.
+  auto const g = charge_group::of(Symmetry{"Q:Z(3)"});
+  auto const spectrum = g.by_charge(std::map<int, std::vector<R>>{{0, {C::real(1), C::real(1) / 2, C::real(1) / 20}},
+                                                                  {1, {C::real(11) / 20, C::real(1) / 25}},
+                                                                  {2, {C::real(11) / 20, C::real(1) / 25}}});
+  hotrg::cut_rule rule{.kind = hotrg::cut_kind::global, .total = 3};
+  auto const at_three = g.by_charge(std::map<int, idx>{{0, 1}, {1, 1}, {2, 1}});
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), at_three);
+  EXPECT_TRUE(hotrg::detail::leading_candidates(rule).has_value());
+
+  // Gaps are compared in square roots.  Up to five states: the gap 0.5 to 0.05 is larger than every later one.
+  rule.gap_window = 0.5;
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), g.by_charge(std::map<int, idx>{{0, 2}, {1, 1}, {2, 1}}));
+  // The comparison with the later gaps takes the full spectrum.
+  EXPECT_FALSE(hotrg::detail::leading_candidates(rule).has_value());
+
+  // Down to one state: none exceeds the later ones, and 1 to 0.55 is the largest relative gap.
+  rule.clusters = linalg::ClusterMode::Drop;
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), g.by_charge(std::map<int, idx>{{0, 1}}));
+
+  rule.clusters = linalg::ClusterMode::Split;
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), at_three);
+  EXPECT_TRUE(hotrg::detail::leading_candidates(rule).has_value());
+}
+
 // ---------------------------------------------------------------------------------------------
 // The temperature of the clock and Potts example
 // ---------------------------------------------------------------------------------------------
@@ -442,6 +471,54 @@ TYPED_TEST(ZnHotrg, GramEigensolversKeepTheSvdSubspace)
     EXPECT_TRUE(relative_distance(projector, reference_projector) <= 512 * C::epsilon());
     expect_error_at_most(actual.trace, expected.trace, 128 * C::epsilon());
     expect_error_at_most(actual.discarded, expected.discarded, 128 * C::epsilon());
+  }
+}
+
+// A gap window compares all later gaps, so with it the selected eigensolver has to compute the whole spectrum.
+// At the critical point a budget of 4 states divides a pair in both cuts of the first round.  Keep completes the
+// pair to 5 states.  In the x cut the square roots of the Gram eigenvalues have the gap 0.0184 after 5 states and
+// 0.0225 after 6, so the window moves that cut to 6.  Each charge has only 3 states in the first round, fewer than
+// the budget: only the second round shows whether the solver stops at the leading states.
+TYPED_TEST(ZnHotrg, GramEigensolversFindTheSameWideGap)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const unit =
+      clock_potts::block_vertex<R>(dense::model::potts, 3, fraction_of_critical<C>(dense::model::potts, 3, 1, 1));
+  auto run = [&](hotrg::gram_cut method, double window) {
+    auto t = unit.tensor; // The flow coarse-grains its argument in place.
+    return hotrg::flow(
+        t, unit.log_prefactor,
+        every_move({.kind = hotrg::cut_kind::global, .total = 4, .method = method, .gap_window = window}), 2);
+  };
+  auto listed = [](hotrg::cut_record<R> const& cut) {
+    std::size_t count = 0;
+    for (auto const& [charge, values] : cut.spectrum)
+      count += values.size();
+    return count;
+  };
+  for (auto const& [window, bond] : {std::pair{0.0, idx{5}}, std::pair{0.5, idx{6}}})
+  {
+    auto const expected = run(hotrg::gram_cut::svd, window);
+    EXPECT_EQ(expected.cut_y.at(0).bond(), 5u);
+    EXPECT_EQ(expected.cut_x.at(0).bond(), bond);
+    for (auto const method : {hotrg::gram_cut::eigh, hotrg::gram_cut::selected_eigh})
+    {
+      SCOPED_TRACE("window " + std::to_string(window) + ", gram_cut " + std::to_string(static_cast<int>(method)));
+      auto const record = run(method, window);
+      bool const partial = method == hotrg::gram_cut::selected_eigh && window == 0;
+      for (idx r = 0; r < 2; ++r)
+        for (auto const cuts : {&hotrg::flow_record<R>::cut_y, &hotrg::flow_record<R>::cut_x})
+        {
+          auto const& actual = (record.*cuts).at(r);
+          auto const& reference = (expected.*cuts).at(r);
+          EXPECT_EQ(actual.kept, reference.kept) << "round " << r;
+          if (partial && r == 1)
+            EXPECT_LT(listed(actual), listed(reference));
+          else
+            EXPECT_EQ(listed(actual), listed(reference)) << "round " << r;
+        }
+    }
   }
 }
 

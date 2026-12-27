@@ -709,10 +709,20 @@ and extreme retained and discarded values describe the final rank.
 
 A narrow gap between two *different* multiplets also amplifies rounding: the
 error of the projector is about the rounding error divided by the gap. No
-tolerance prevents this. `clusters.gap_window` lets the cut move to a wider
-gap nearby. It is a fraction of the requested rank `r`, zero by default. A
-value of 0.25 permits a cut between `r` and `1.25 r` with `Keep`, and
-between `0.75 r` and `r` with `Drop`. `Split` ignores it.
+tolerance prevents this. In an iterative algorithm, such a gap can also break a
+symmetry that the tensors do not impose. In one CTMRG test a level crossed the
+cut, and the asymmetry grew by a factor of about `0.07 / gap` per step while the
+relative gap was below 0.02. In fp64 it stopped at `3e-8` and decayed after the
+crossing. In fp32 it reached the level spacing, and the symmetry was lost for
+good.
+
+`clusters.gap_window` lets the cut move to a wider gap nearby. It is a fraction
+of the requested rank `r`, zero by default. A value of 0.25 permits a cut
+between `r` and `1.25 r` with `Keep`, and between `0.75 r` and `r` with `Drop`;
+the bounds are rounded outwards to a whole state. `Split` ignores it. Consider a
+window for fp32 or wherever a symmetry is not built into the tensors. `Drop`
+keeps the rank within the limit. A symmetry that the blocks already carry gains
+nothing from it.
 
 ```cpp
 linalg::SvdTruncationPolicy<double> policy{

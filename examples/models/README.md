@@ -717,6 +717,7 @@ The factorization phase in `--profile` is `cut_svd`, `cut_eigh` or
 | `--clusters=keep` (global default) | Include every member of the [boundary cluster](../../docs/tensor/operations.md#svd-truncation-and-degenerate-clusters), even beyond `D`. |
 | `--clusters=drop` | Drop the whole cluster to stay within `D`. An empty bond is an error. |
 | `--clusters=split` | Take the original prefix even at a tie. Exactly equal values are taken in the library's order of charges, `+q` before `-q`; rounding orders values that are equal only in exact arithmetic, so a run can differ between machines. |
+| `--gap-window=F` | Move the cut to a [wide gap](../../docs/tensor/operations.md#moving-the-cut-to-a-wide-gap) between `D` and `(1 + F) D` states with `keep`, or between `(1 - F) D` and `D` with `drop`. Zero by default; refused with `split`. |
 | `--max-charge=Q` | Either rule, restricted to `\|q\| <= Q`. |
 | `--counts=FILE` | Explicit `D_q`: one line per move, `q:count q:count ...`, moves in the order y, x, y, x. Moves beyond the file fall back to `--rule`. A listed move is taken as written, whatever `--rule` and `--max-charge` say. |
 
@@ -909,11 +910,12 @@ tensors has circumference `m × 2^log2_width`.
 | `--clusters=keep` (global default) | Include every member of the [boundary cluster](../../docs/tensor/operations.md#svd-truncation-and-degenerate-clusters), even beyond `D`. |
 | `--clusters=drop` | Drop the whole cluster to stay within `D`. An empty bond is an error. |
 | `--clusters=split` | Take the original prefix even at a tie. The block engine takes exactly equal values in the library's order of charges, `0, 1, 3, 2` for `q = 4`; rounding orders values that are equal only in exact arithmetic, so a run can differ between machines. |
+| `--gap-window=F` | Move the cut to a [wide gap](../../docs/tensor/operations.md#moving-the-cut-to-a-wide-gap) between `D` and `(1 + F) D` states with `keep`, or between `(1 - F) D` and `D` with `drop`. Zero by default; refused with `split`. |
 | `--max-distance=R` | Either rule, restricted to charges with `min(k, q - k) <= R`. |
-| `--counts=FILE` | Explicit `D_k`: one line per move, `k:count k:count ...`, moves in the order y, x, y, x. A listed move is taken as written, whatever `--rule`, `--bond`, `--clusters` and `--max-distance` say. Moves beyond the file fall back to `--rule`, `--bond`, `--clusters` and `--max-distance`. |
+| `--counts=FILE` | Explicit `D_k`: one line per move, `k:count k:count ...`, moves in the order y, x, y, x. A listed move is taken as written, whatever `--rule`, `--bond`, `--clusters`, `--gap-window` and `--max-distance` say. Moves beyond the file fall back to these options. |
 
-In the block engine `--clusters` applies to the global rule only and is refused
-with the pairs rule. The dense engine takes `--clusters` without `--rule`.
+In the block engine `--clusters` and `--gap-window` apply to the global rule only
+and are refused with the pairs rule. The dense engine takes them without `--rule`.
 At very low temperature the charges are degenerate and the leading cluster holds
 every charge, so the pair rule with `q = 3` needs a bond of at least 3. The
 global rule at an exact tie depends on `--clusters`: for Potts `q = 3` at
@@ -958,7 +960,7 @@ gives the conventions.
 | --- | --- |
 | `--model`, `--q`, `--temperature`, `--bond`, `--rounds`, `--precision`, `--record` and the output options | both |
 | `--field` other than zero | dense |
-| `--clusters` | dense; block with `--rule=global` |
+| `--clusters`, `--gap-window` | dense; block with `--rule=global` |
 | `--rule`, `--max-distance`, `--counts`, `--write-counts`, `--levels`, `--rings`, `--krylov-dimension` | block; refused with `--engine=dense` |
 
 `--check` runs the same reference checks with either engine.

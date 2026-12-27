@@ -799,8 +799,8 @@ template <class Tensor4>
 }
 
 template <class Matrix, uni20::Real R, class... Selector>
-auto truncated_gram_cut(Matrix&& matrix, idx n, idx k, R trace, uni20::linalg::ClusterMode svd_clusters,
-                        Selector... selector)
+auto truncated_gram_cut(Matrix&& matrix, idx n, idx k, R trace,
+                        std::type_identity_t<uni20::linalg::ClusterPolicy<R>> const& svd_clusters, Selector... selector)
 {
   auto const p = uni20::precision_of(trace);
   auto decomposition = [&] {
@@ -808,7 +808,7 @@ auto truncated_gram_cut(Matrix&& matrix, idx n, idx k, R trace, uni20::linalg::C
     return uni20::linalg::truncated_svd(
         selector..., std::forward<Matrix>(matrix), p,
         uni20::linalg::SvdTruncationPolicy<R>{.maximum_retained_extent = static_cast<std::size_t>(k),
-                                              .clusters = {.mode = svd_clusters}});
+                                              .clusters = svd_clusters});
   }();
   k = static_cast<idx>(decomposition.truncation.retained_rank);
   require(k > 0, "the SVD cluster rule discarded the whole bond");
@@ -845,9 +845,9 @@ auto truncated_gram_cut(Matrix&& matrix, idx n, idx k, R trace, uni20::linalg::C
 }
 
 template <uni20::Real R>
-[[nodiscard]] inline gram_cut<R, host_place>
-cut_gram(tensor4<R> const& theta, std::size_t D, cut_method method, sketch_options const& sketch = {},
-         cut_position position = {}, uni20::linalg::ClusterMode svd_clusters = uni20::linalg::ClusterMode::Keep)
+[[nodiscard]] inline gram_cut<R, host_place> cut_gram(tensor4<R> const& theta, std::size_t D, cut_method method,
+                                                      sketch_options const& sketch = {}, cut_position position = {},
+                                                      uni20::linalg::ClusterPolicy<R> const& svd_clusters = {})
 {
   auto const p = uni20::precision_of(theta);
   idx const n = theta.extent(0);
@@ -947,9 +947,9 @@ cut_gram(tensor4<R> const& theta, std::size_t D, cut_method method, sketch_optio
 // on the device, and U is the eigenvector matrix times the last k columns of the identity in reverse
 // order, so it is descending.  jacobi-svd (gesvdj) gives the reduced SVD, used as the full one is.
 template <uni20::Real R>
-[[nodiscard]] inline gram_cut<R, device_place>
-cut_gram(uni20::CudaTensor<R, 4> theta, std::size_t D, cut_method method, sketch_options const& sketch = {},
-         cut_position position = {}, uni20::linalg::ClusterMode svd_clusters = uni20::linalg::ClusterMode::Keep)
+[[nodiscard]] inline gram_cut<R, device_place> cut_gram(uni20::CudaTensor<R, 4> theta, std::size_t D, cut_method method,
+                                                        sketch_options const& sketch = {}, cut_position position = {},
+                                                        uni20::linalg::ClusterPolicy<R> const& svd_clusters = {})
 {
   auto const p = uni20::precision_of(theta);
   auto const place = place_of(theta);
@@ -1045,7 +1045,7 @@ cut_gram(uni20::CudaTensor<R, 4> theta, std::size_t D, cut_method method, sketch
 template <class Tensor4>
 [[nodiscard]] inline auto coarse_grain_y(Tensor4 const& t, std::size_t D, cut_method method,
                                          sketch_options const& sketch, cut_position position,
-                                         uni20::linalg::ClusterMode svd_clusters)
+                                         uni20::linalg::ClusterPolicy<typename Tensor4::value_type> const& svd_clusters)
 {
   using R = typename Tensor4::value_type;
   auto cut = cut_gram(gram_y(t), D, method, sketch, position, svd_clusters);
@@ -1073,9 +1073,10 @@ template <class Tensor4> [[nodiscard]] inline auto gram(Tensor4 const& t, axis a
 // exchange the names ym <-> xm, yp <-> xp in every picture.  The tensor may be on the host or, in a
 // CUDA build, on the device; the result is in the same place.
 template <class Tensor4>
-[[nodiscard]] inline auto coarse_grain(Tensor4 const& t, axis along, std::size_t D, cut_method method = cut_method::svd,
-                                       sketch_options const& sketch = {}, std::uint64_t round = 0,
-                                       uni20::linalg::ClusterMode svd_clusters = uni20::linalg::ClusterMode::Keep)
+[[nodiscard]] inline auto
+coarse_grain(Tensor4 const& t, axis along, std::size_t D, cut_method method = cut_method::svd,
+             sketch_options const& sketch = {}, std::uint64_t round = 0,
+             uni20::linalg::ClusterPolicy<typename Tensor4::value_type> const& svd_clusters = {})
 {
   if (along == axis::y) return detail::coarse_grain_y(t, D, method, sketch, {round, along}, svd_clusters);
   return detail::coarse_grain_y(exchange_axes(t), D, method, sketch, {round, along}, svd_clusters);
@@ -1114,7 +1115,7 @@ template <uni20::Real R> struct flow_record
 template <class Place = host_place, uni20::Real R, class Observer = std::nullptr_t, class StepObserver = std::nullptr_t>
 [[nodiscard]] flow_record<R> flow(scaled_tensor<R> unit, std::size_t D, int steps, Observer observe = nullptr,
                                   cut_method method = cut_method::svd, sketch_options const& sketch = {},
-                                  uni20::linalg::ClusterMode svd_clusters = uni20::linalg::ClusterMode::Keep,
+                                  std::type_identity_t<uni20::linalg::ClusterPolicy<R>> const& svd_clusters = {},
                                   StepObserver on_step = nullptr)
 {
   detail::require(steps >= 0 && D > 0, "nonnegative rounds and positive bond dimension required");
