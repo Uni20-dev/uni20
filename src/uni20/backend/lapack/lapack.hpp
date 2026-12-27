@@ -633,6 +633,16 @@ void gebrd(blas_int m, blas_int n, Scalar* a, blas_int lda, Scalar* d, Scalar* e
   detail::check_convergence("gebrd", info);
 }
 
+/// \brief Reduce a complex dense general matrix to bidiagonal form.
+template <uni20::LapackComplexReal Real>
+void gebrd(blas_int m, blas_int n, uni20::detail::standard_complex<Real>* a, blas_int lda, Real* d, Real* e,
+           uni20::detail::standard_complex<Real>* tauq, uni20::detail::standard_complex<Real>* taup,
+           uni20::detail::standard_complex<Real>* work, blas_int lwork)
+{
+  blas_int const info = unchecked::gebrd(m, n, a, lda, d, e, tauq, taup, work, lwork);
+  detail::check_convergence("gebrd", info);
+}
+
 /// \brief Reduce a real dense general matrix to upper Hessenberg form.
 template <uni20::LapackReal Scalar>
 void gehrd(blas_int n, blas_int first, blas_int last, Scalar* a, blas_int lda, Scalar* tau, Scalar* work,
@@ -1179,6 +1189,17 @@ void ormbr(char vect, char side, char trans, blas_int m, blas_int n, blas_int k,
 {
   blas_int const info = unchecked::ormbr(vect, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
   detail::check_invalid_argument("ormbr", info);
+}
+
+/// \brief Multiply by an implicit unitary factor from bidiagonal reduction.
+template <uni20::LapackComplexReal Real>
+void unmbr(char vect, char side, char trans, blas_int m, blas_int n, blas_int k,
+           uni20::detail::standard_complex<Real>* a, blas_int lda, uni20::detail::standard_complex<Real>* tau,
+           uni20::detail::standard_complex<Real>* c, blas_int ldc, uni20::detail::standard_complex<Real>* work,
+           blas_int lwork)
+{
+  blas_int const info = unchecked::unmbr(vect, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  detail::check_invalid_argument("unmbr", info);
 }
 
 /// \brief Compute a real dense singular value decomposition.

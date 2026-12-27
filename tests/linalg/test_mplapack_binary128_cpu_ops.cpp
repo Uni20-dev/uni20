@@ -3,6 +3,7 @@
 #include <uni20/common/gtest.hpp>
 #include <uni20/core/math.hpp>
 #include <uni20/linalg/backends/cpu/matrix_exponential.hpp>
+#include <uni20/linalg/backends/lapack/leading_svd.hpp>
 #include <uni20/linalg/ops/linear_solve.hpp>
 #include <uni20/linalg/ops/lq.hpp>
 #include <uni20/linalg/ops/matrix_norm.hpp>
@@ -141,6 +142,23 @@ TEST(MplapackBinary128CpuOpsTest, ReducedQrAndLqPreserveBinary128Values)
   EXPECT_FLOATING_EQ(lq_reconstructed, Binary128{2} + delta);
   EXPECT_EQ(static_cast<double>(qr_reconstructed), 2.0);
   EXPECT_EQ(static_cast<double>(lq_reconstructed), 2.0);
+}
+
+TEST(MplapackBinary128CpuOpsTest, ComplexBidiagonalReductionPreservesTheLeadingPhaseAndGap)
+{
+  using Complex = uni20::complex<Binary128>;
+  Binary128 const large = Binary128{2} + below_double_resolution_gap();
+  uni20::ColumnMajorTensor<Complex, 2> matrix(2, 3);
+  matrix[0, 2] = Complex{0, large};
+  matrix[1, 0] = Complex{0, 1};
+
+  auto const [triplet, spectrum] = uni20::linalg::lapack_detail::leading_svd(matrix, 1);
+  ASSERT_EQ(spectrum.size(), 2u);
+  EXPECT_TRUE(abs_error(spectrum[1], Binary128{1}) <= tolerance());
+  EXPECT_TRUE(abs_error(triplet.singular_values[0], large) <= tolerance());
+  auto const entry =
+      triplet.left_singular_vectors[0, 0] * triplet.singular_values[0] * triplet.right_singular_vectors_adjoint[0, 2];
+  EXPECT_TRUE(uni20::math::abs(entry - matrix[0, 2]) <= tolerance());
 }
 
 TEST(MplapackBinary128CpuOpsTest, TruncatedSvdUsesBinary128PolicyAndStatistics)

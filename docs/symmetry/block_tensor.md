@@ -826,18 +826,18 @@ until the boundary is resolved. `Drop` and `Split` need no further
 candidates. A positive `clusters.gap_window` uses the full SVD of every
 sector.
 
-- The host uses LAPACK `gesvdx` for a strict prefix. A sector whose
-  workspace bounds exceed the LAPACK integer range uses full SVD. The
-  bounds cover both direct and QR/LQ reduction. Only complex inputs
-  require the separate real workspace.
-- A sector for which `gesvdx` does not return the requested triplets
-  uses full SVD as well. Some providers report an internal failure for
-  sectors with exact zero singular values, for example OpenBLAS for
-  single-precision sectors of rank one.
-- The singular-value array passed to `gesvdx` has `2 min(m, n)` entries,
-  twice the documented size. When the bidiagonal matrix splits on an
-  exact zero, as it does for a zero sector, OpenBLAS uses that array for
-  the eigenvalues of a tridiagonal matrix of twice the order.
+- For a strict prefix, the host scales extreme inputs as in `gesdd` and
+  reduces the sector to real bidiagonal form with LAPACK `gebrd`. After
+  divide and conquer (`bdsdc`) computes the complete bidiagonal SVD, the
+  host restores the singular values to the original scale.
+  Only the requested columns of `U` and rows of `Vh` are transformed back
+  with `ormbr` or `unmbr`. The report records
+  `BlockSvdDriver::Bdsdc` and counts these transformed triplets. This avoids
+  inverse iteration, which can lose orthogonality on graded spectra even
+  when the provider reports success.
+- For sector rank `r = min(m, n)`, the bidiagonal solver needs two real
+  `r × r` bases, `3r² + 4r` real work entries and `8r` integer work entries.
+  A sector whose workspace exceeds the LAPACK integer range uses full SVD.
 - CUDA uses the largest eigenpairs of the Hermitian matrix with zero
   diagonal blocks and off-diagonal blocks `A` and `A†`. Each positive
   eigenvalue is a singular value. Its unit eigenvector stacks the two
@@ -865,18 +865,22 @@ from the rotations. For columns this step is `U (3I − U† U) / 2`, and
 for rows it is `(3I − Vh Vh†) Vh / 2`. The null-space test and global
 selection use the corrected singular values. No factor leaves the device.
 
-For a partial spectrum, the solver measures the Frobenius norm of
-`A − U S Vh` for the computed candidates in that sector. The factor copy
-and matrix product divide both terms by the square root of the leading
-sector singular value. The solver keeps this scale separate until it
-normalizes against the global leading value, so even a residual norm
-outside the scalar range can yield a finite discarded weight. The squared
-residual supplies the omitted weight. Its sum with the discarded candidate
-squares is normalized by the total of all candidate squares and omitted
-weights. This avoids subtracting nearly equal squared norms. Very small
-tails can still include reconstruction error at the square of the
-rounding scale. CUDA transfers the compact spectrum and one residual
-norm per partial sector for this calculation.
+For a partial sector, the host sums the squares of the omitted singular
+values from the smallest up, dividing each by the largest omitted value
+before squaring. An all-zero tail contributes zero. This uses the spectrum
+already computed by `bdsdc` and avoids reconstruction error in small tails.
+
+CUDA measures the Frobenius norm of `A − U S Vh` for the computed candidates.
+The factor copy and matrix product divide both terms by the square root of
+the leading sector singular value. CUDA transfers the compact spectrum and
+one residual norm per partial sector. Very small tails can include
+reconstruction error at the square of the rounding scale.
+
+Both paths keep the sector scale separate until normalizing against the
+global leading value, so even a tail norm outside the scalar range can
+yield a finite discarded weight. The discarded candidate squares and
+omitted weights are summed directly and divided by the total of all
+candidate squares and omitted weights.
 
 ### Staged sector factorization
 

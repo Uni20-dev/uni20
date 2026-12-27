@@ -4,90 +4,101 @@
 #include <uni20/linalg/ops/svd.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace uni20::linalg::lapack_detail
 {
-struct GesvdxAuxiliaryWorkspace
+struct BdsdcWorkspace
 {
     std::size_t integer_work;
     std::size_t real_work;
 };
 
-// Bound offsets before the provider computes them in LAPACK integers. The
-// query supplies WORK, but never sizes the auxiliary arrays.
-template <uni20::LapackScalar T>
-constexpr std::optional<GesvdxAuxiliaryWorkspace> try_gesvdx_workspace(std::size_t rank, std::size_t largest)
+// BDSDC with explicit vectors needs 3r² + 4r real and 8r integer entries.
+// Its real bound also covers each r-by-r singular vector array.
+constexpr std::optional<BdsdcWorkspace> try_bdsdc_workspace(std::size_t rank)
 {
-  auto const iwork = try_lapack_workspace_size(rank, 12);
-  if (!iwork) return std::nullopt;
-  GesvdxAuxiliaryWorkspace result{.integer_work = static_cast<std::size_t>(*iwork), .real_work = 0};
-  if constexpr (Complex<T>)
-  {
-    // The bidiagonal solver also needs linear scratch for small sectors.
-    auto const coefficient = try_lapack_workspace_size(rank, 17, 40);
-    if (!coefficient || !try_lapack_workspace_size(rank, 3, largest)) return std::nullopt;
-    auto const rwork = try_lapack_workspace_size(rank, *coefficient);
-    if (!rwork) return std::nullopt;
-    result.real_work = static_cast<std::size_t>(*rwork);
-  }
-  else
-  {
-    // Cover both direct reduction and the QR/LQ path of real GESVDX.
-    auto const coefficient = try_lapack_workspace_size(rank, 3, 20);
-    if (!coefficient || !try_lapack_workspace_size(rank, *coefficient) ||
-        !try_lapack_workspace_size(rank, 4, largest))
-      return std::nullopt;
-  }
-  return result;
+  auto const iwork = try_lapack_workspace_size(rank, 8);
+  auto const coefficient = try_lapack_workspace_size(rank, 3, 4);
+  if (!iwork || !coefficient) return std::nullopt;
+  auto const work = try_lapack_workspace_size(rank, *coefficient);
+  if (!work) return std::nullopt;
+  return BdsdcWorkspace{static_cast<std::size_t>(*iwork), static_cast<std::size_t>(*work)};
 }
 
-// The leading `count` singular triplets, or nothing when the provider does not deliver them.
-// GESVDX reports an internal failure for some inputs with exact zero singular values, for
-// example rank-one single-precision matrices with OpenBLAS. The caller then uses the full SVD.
-template <class T>
-auto leading_svd(ColumnMajorTensor<T, 2> const& input, std::size_t count)
-    -> std::optional<SvdResult<ColumnMajorTensor<T, 2>, ColumnMajorTensor<make_real_t<T>, 1>, ColumnMajorTensor<T, 2>>>
+// Keep the spectrum for the omitted weight. Only the leading singular
+// vectors need to be transformed out of the real bidiagonal basis.
+template <class T> auto leading_svd(ColumnMajorTensor<T, 2> const& input, std::size_t count)
 {
   using R = make_real_t<T>;
   auto const m = uni20::blas::checked_blas_int(input.extent(0));
   auto const n = uni20::blas::checked_blas_int(input.extent(1));
   auto const k = uni20::blas::checked_blas_int(count);
-  auto const r = static_cast<std::size_t>(std::min(m, n));
-  auto const workspace = try_gesvdx_workspace<T>(r, std::max(m, n));
-  if (!workspace) throw std::length_error("gesvdx sector workspace exceeds LAPACK integer range");
+  auto const rank = std::min(m, n);
+  auto const r = static_cast<std::size_t>(rank);
+  auto const workspace = try_bdsdc_workspace(r);
+  if (!workspace) throw std::length_error("bdsdc sector workspace exceeds LAPACK integer range");
   auto a = input;
-  ColumnMajorTensor<T, 2> u(uninitialized, m, k), vh(uninitialized, k, n);
-  ColumnMajorTensor<R, 1> values(uninitialized, k);
-  // LAPACK documents min(m, n) entries for S. The bidiagonal solver works on a
-  // tridiagonal matrix of twice that order and, when the bidiagonal matrix
-  // splits on an exact zero, uses S for all of its eigenvalues. OpenBLAS then
-  // writes up to 2 min(m, n) entries, whatever the number requested.
-  std::vector<R> s(2 * r), real_work(workspace->real_work);
-  std::vector<blas_int> iwork(workspace->integer_work);
-  blas_int found{};
-  auto solve = [&](T* work, blas_int size) {
-    auto call = [&](auto... extra) {
-      return uni20::lapack::unchecked::gesvdx('V', 'V', 'I', m, n, a.data(), m, R{}, R{}, 1, k, found, s.data(),
-                                              u.data(), m, vh.data(), k, work, size, extra..., iwork.data());
-    };
-    blas_int const info = [&] {
-      if constexpr (Complex<T>)
-        return call(real_work.data());
-      else
-        return call();
-    }();
-    uni20::lapack::detail::check_invalid_argument("gesvdx", info);
-    return info;
+  std::vector<R> d(r), e(r);
+  std::vector<T> tauq(r), taup(r);
+  // The tall U or wide Vh needs a zero extension before applying the reflectors.
+  ColumnMajorTensor<T, 2> u(m, k), vh(k, n);
+  auto reduce = [&](T* work, blas_int size) {
+    uni20::lapack::gebrd(m, n, a.data(), m, d.data(), e.data(), tauq.data(), taup.data(), work, size);
   };
-  T query{};
-  if (solve(&query, -1) != 0) return std::nullopt;
-  auto const size = workspace_size(query);
-  std::vector<T> work(size);
-  if (solve(work.data(), size) != 0 || found != k) return std::nullopt;
-  std::copy_n(s.begin(), count, values.data());
-  return SvdResult{std::move(u), std::move(values), std::move(vh)};
+  auto apply = [&](char factor, char side, char trans, blas_int rows, blas_int cols, blas_int reflectors, T* tau,
+                   T* output, T* work, blas_int size) {
+    if constexpr (Complex<T>)
+      uni20::lapack::unmbr(factor, side, trans, rows, cols, reflectors, a.data(), m, tau, output, rows, work, size);
+    else
+      uni20::lapack::ormbr(factor, side, trans, rows, cols, reflectors, a.data(), m, tau, output, rows, work, size);
+  };
+  // A = Q B P†. The reflector counts refer to the original dimensions of A.
+  auto apply_q = [&](T* work, blas_int size) { apply('Q', 'L', 'N', m, k, n, tauq.data(), u.data(), work, size); };
+  auto apply_ph = [&](T* work, blas_int size) {
+    apply('P', 'R', Complex<T> ? 'C' : 'T', k, n, m, taup.data(), vh.data(), work, size);
+  };
+  T reduction{}, left{}, right{};
+  reduce(&reduction, -1);
+  apply_q(&left, -1);
+  apply_ph(&right, -1);
+  auto const size = std::max({workspace_size(reduction), workspace_size(left), workspace_size(right)});
+  auto work = std::make_unique_for_overwrite<T[]>(size);
+
+  // Match GESDD's range for reduction. Undo the scaling on all singular values.
+  R const lower = math::sqrt(numeric_limits<R>::min()) / numeric_limits<R>::epsilon();
+  R const upper = R{1} / lower;
+  R scratch{};
+  R const norm = uni20::lapack::lange('M', m, n, a.data(), m, &scratch);
+  R const scale = norm == R{} ? R{1} : std::clamp(norm, lower, upper) / norm;
+  if (scale != R{1})
+    for (index_type i = 0; i < a.size(); ++i)
+      a.data()[i] *= scale;
+  reduce(work.get(), size);
+
+  auto ub = std::make_unique_for_overwrite<R[]>(r * r);
+  auto vtb = std::make_unique_for_overwrite<R[]>(r * r);
+  auto real_work = std::make_unique_for_overwrite<R[]>(workspace->real_work);
+  std::vector<blas_int> iwork(workspace->integer_work);
+  R q{};
+  blas_int iq{};
+  uni20::lapack::bdsdc(m >= n ? 'U' : 'L', 'I', rank, d.data(), e.data(), ub.get(), rank, vtb.get(), rank, &q, &iq,
+                       real_work.get(), iwork.data());
+  if (scale != R{1})
+    for (auto& value : d)
+      value /= scale;
+  for (std::size_t j = 0; j < count; ++j)
+    std::copy_n(ub.get() + j * r, r, u.data() + j * m);
+  for (std::size_t j = 0; j < r; ++j)
+    std::copy_n(vtb.get() + j * r, count, vh.data() + j * count);
+  apply_q(work.get(), size);
+  apply_ph(work.get(), size);
+  ColumnMajorTensor<R, 1> values(uninitialized, k);
+  std::copy_n(d.data(), count, values.data());
+  return std::pair{SvdResult{std::move(u), std::move(values), std::move(vh)}, std::move(d)};
 }
 } // namespace uni20::linalg::lapack_detail
