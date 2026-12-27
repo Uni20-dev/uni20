@@ -1079,16 +1079,29 @@ The order selects both the global ranking and the meaning of
 
 | `BlockEighOrder` | Use for | Largest first by | Discarded weight |
 |---|---|---|---|
-| `Algebraic` (default) | Positive semidefinite maps such as a Gram matrix | Signed eigenvalue | Sum of discarded eigenvalues divided by the trace |
+| `Algebraic` (default) | Positive semidefinite maps such as a Gram matrix | Signed eigenvalue | Fraction of the trace discarded, or NaN if the cut detects a negative eigenvalue beyond roundoff |
 | `Modulus` | Maps that can have negative eigenvalues | Absolute eigenvalue | Sum of discarded squared eigenvalues divided by the squared Frobenius norm |
 
-The zero map has zero discarded weight. For an algebraic cut, a partial
-solve uses the input trace to account for uncomputed eigenvalues. CUDA
-reduces the diagonal on the device. Subtracting computed eigenvalues
-from the trace limits the accuracy of very small tails. A negative tail
-from roundoff counts as zero. Modulus order uses a full solve in every
-sector and sums the squared eigenvalues after scaling by the largest
-magnitude.
+Keeping all states gives zero discarded weight. Dropping all states gives
+one, except that the zero map always gives zero. For a rank-zero algebraic
+cut, one leading eigenvalue per sector and the trace distinguish the zero
+map from a nonzero traceless map.
+
+When the cut keeps some states and drops others, algebraic order reports
+NaN if any computed eigenvalue or the remaining trace of any partially
+solved sector is below `-8 n ε M`. Here `n` is the sector dimension, `ε` is
+machine epsilon at the working precision and `M` is the largest magnitude
+among the computed eigenvalues in that sector. The selected factors, ranks
+and cluster adjustment are unchanged. A slightly negative discarded sum
+within roundoff counts as zero.
+
+A partial solve subtracts **all** computed eigenvalues, including lookahead
+values, from the input trace of the sector. CUDA reduces the diagonal on
+the device. This difference can lose accuracy for very small tails. Positive
+and negative uncomputed eigenvalues in the same sector can cancel, so a
+finite weight does not establish positive semidefiniteness. Use modulus
+order for signed spectra. It solves every sector completely and scales the
+eigenvalues by the largest magnitude before squaring.
 
 The second argument of `truncated_eigh` is a
 `linalg::EighTruncationPolicy<R>` for the real component type `R`.

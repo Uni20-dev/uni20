@@ -585,6 +585,10 @@ template <Real R> struct EighTruncationInfo
 {
     std::size_t available_rank;
     std::size_t retained_rank;
+    /// \brief Discarded trace fraction in algebraic order or squared norm fraction in modulus order.
+    /// \details For a nonempty proper cut in algebraic order, a computed eigenvalue or remaining sector
+    ///          trace below the negative rounding tolerance gives NaN. An uncomputed negative eigenvalue
+    ///          can be masked by positive ones in the same trace.
     R discarded_weight;
     std::ptrdiff_t cluster_adjustment;
 };
@@ -675,6 +679,7 @@ auto eigh_statistics(Source const& input, BlockEighDecomposition<Source> const& 
   R const scale = spectrum.empty() || spectrum.front().eigenvalue == zero ? scalar_at_precision<R>(1, p)
                                                                           : math::abs(spectrum.front().eigenvalue);
   Sum total, discarded;
+  bool negative = false;
   std::size_t available = 0;
   for (std::size_t i = 0; i < decomposition.sectors().size(); ++i)
   {
@@ -702,11 +707,33 @@ auto eigh_statistics(Source const& input, BlockEighDecomposition<Source> const& 
       total.add(omitted.value());
       discarded.add(omitted.value());
     }
+    if (!modulus && computed != 0)
+    {
+      // Provider order is ascending, including probes trimmed from the candidates. Allow
+      // 8 n eps times the largest computed magnitude in this sector for Gram formation,
+      // diagonalization and trace subtraction. The remaining trace is already scaled.
+      auto const& least = sector.eigenvalues[0];
+      R const magnitude = std::max(math::abs(least), math::abs(sector.eigenvalues[computed - 1]));
+      R const relative = 8 * numeric_limits<R>::epsilon(p) * scalar_at_precision<R>(n, p);
+      if (least < -relative * magnitude || (computed < n && omitted.value() < -relative * (magnitude / scale)))
+        negative = true;
+    }
   }
-  // Roundoff in a positive semidefinite map can give a slightly negative tail.
+
   R weight = zero;
-  if (total.value() != zero)
-    weight = retained == 0 ? scalar_at_precision<R>(1, p) : std::max(zero, discarded.value()) / total.value();
+  if (retained == 0)
+  {
+    if (negative || total.value() != zero) weight = scalar_at_precision<R>(1, p);
+  }
+  else if (retained < available && negative)
+  {
+    if constexpr (has_runtime_precision_v<R>)
+      weight = R("nan", p);
+    else
+      weight = numeric_limits<R>::quiet_NaN();
+  }
+  else if (retained < available && total.value() != zero)
+    weight = std::max(zero, discarded.value()) / total.value();
   auto const target = std::min(available, limit);
   return linalg::EighTruncationInfo<R>{.available_rank = available,
                                        .retained_rank = retained,
@@ -733,6 +760,9 @@ template <uni20::detail::BlockEighSource Source>
 /// \brief Keep a global prefix of the block eigensystem, resolving clusters across charges.
 /// \details Algebraic order is for positive semidefinite maps and measures discarded trace. Use modulus
 ///          order for signed spectra to measure discarded squared norm. A zero map has zero discarded weight.
+///          When some but not all states are dropped, algebraic order reports NaN for a negative computed
+///          eigenvalue or remaining sector trace beyond roundoff. In a partial solve other uncomputed
+///          eigenvalues can mask a negative one in that trace. The factors and selected rank are unchanged.
 /// \return Signed real diagonal, matching isometry and truncation statistics.
 template <uni20::detail::BlockEighSource Source>
 [[nodiscard]] auto truncated_eigh(Source const& input,
@@ -743,7 +773,16 @@ template <uni20::detail::BlockEighSource Source>
   std::optional<std::size_t> leading;
   if (options.order == BlockEighOrder::Algebraic && policy.clusters.gap_window == 0 &&
       limit != uni20::numeric_limits<std::size_t>::max())
+  {
     leading = limit;
+    if (limit == 0)
+    {
+      // Trace alone cannot distinguish the zero map from a nonzero traceless map.
+      // One leading eigenvalue per sector suffices, without cluster lookahead.
+      leading = 1;
+      policy.clusters.mode = ClusterMode::Split;
+    }
+  }
   auto decomposition = block_eigh(input, {.order = options.order,
                                           .leading = leading,
                                           .triangle = options.triangle,

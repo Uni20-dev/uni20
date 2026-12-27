@@ -117,6 +117,27 @@ TEST(BlockEigh, ComplexBinary128) { compare_sectors<test::ScalarPrecisionContext
 #if UNI20_HAS_MPLAPACK_MPREAL
 TEST(BlockEigh, Mpfr) { compare_sectors<test::ScalarPrecisionContext<mpreal, false, 128>>(); }
 TEST(BlockEigh, Mpc) { compare_sectors<test::ScalarPrecisionContext<mpreal, true, 128>>(); }
+
+TEST(BlockEigh, AlgebraicWeightUsesWorkingPrecision)
+{
+  using C = test::ScalarPrecisionContext<mpreal, false, 128>;
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{QNum::identity(sym), 2}});
+  BlockKey<2> const key{{0, 0}};
+  Matrix<mpreal> input(sym, Codomain{x}, Domain{x}, {key}, C::precision());
+  auto block = input.block(key);
+  block[0, 0] = C::real(1);
+  block[1, 1] = -C::epsilon();
+  auto weight = [&] {
+    return linalg::truncated_eigh(input, {.maximum_retained_extent = 1}).truncation.discarded_weight;
+  };
+  EXPECT_EQ(weight(), C::real(0));
+  // Well above 128-bit roundoff but below double precision.
+  block[1, 1] = -C::power_of_two(-90);
+  auto const invalid = weight();
+  EXPECT_TRUE(math::isnan(invalid));
+  C::expect_precision(invalid);
+}
 #endif
 
 TEST(BlockEigh, SelectedDriverExtendsThroughOtherChargesAndSeveralProbeWindows)

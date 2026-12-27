@@ -1,4 +1,5 @@
 #include "block_tensor_test_indices.hpp"
+#include <array>
 #include <gtest/gtest.h>
 #include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
@@ -120,6 +121,99 @@ template <class Map, class Host> void check_maps(Map const& input, Host const& h
   EXPECT_EQ(dropped.discarded_weight, 1.);
 }
 
+template <class R>
+using Matrix = BlockTensor<R, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+
+void check_algebraic_weights(auto place)
+{
+  Symmetry const sym{"N:U(1)"};
+  auto const q0 = QNum::identity(sym);
+  BlockSpace const x(sym, {{q0, 4}, {make_qnum(sym, {{"N", 1}}), 3}});
+  BlockKey<2> const a{{0, 0}}, b{{1, 1}};
+  Matrix<double> host(sym, Codomain{x}, Domain{x});
+  for (index_type i = 0; i < 4; ++i)
+    host.block(a)[i, i] = std::array{5., 3., -1., -6.}[i];
+  for (index_type i = 0; i < 3; ++i)
+    host.block(b)[i, i] = std::array{4., 1., -2.}[i];
+
+  auto const& input = place(host);
+  for (std::size_t rank : {2, 6})
+  {
+    auto const [values, vectors, info] = linalg::truncated_eigh(input, {.maximum_retained_extent = rank});
+    EXPECT_TRUE(math::isnan(info.discarded_weight));
+    EXPECT_EQ(info.available_rank, 7u);
+    EXPECT_EQ(info.retained_rank, rank);
+    EXPECT_EQ(info.cluster_adjustment, 0);
+    auto const& diagonal = observe(values);
+    EXPECT_NEAR(diagonal.diagonal_values(a)[0], 5., 1e-13);
+    EXPECT_NEAR(diagonal.diagonal_values(b)[0], 4., 1e-13);
+    EXPECT_EQ(vectors.domain(), values.domain());
+  }
+  EXPECT_EQ(linalg::truncated_eigh(input).truncation.discarded_weight, 0.);
+  auto const modulus =
+      linalg::truncated_eigh(input, {.maximum_retained_extent = 2}, {.order = BlockEighOrder::Modulus});
+  auto const& diagonal = observe(modulus.eigenvalues);
+  auto const kept = diagonal.diagonal_values(a);
+  ASSERT_EQ(kept.size(), 2u);
+  EXPECT_NEAR(kept[0], -6., 1e-13);
+  EXPECT_NEAR(kept[1], 5., 1e-13);
+  EXPECT_NEAR(modulus.truncation.discarded_weight, 31. / 92., 1e-13);
+
+  BlockSpace const y(sym, {{q0, 3}});
+  Matrix<double> single(sym, Codomain{y}, Domain{y});
+  single.block(a)[0, 0] = 5.;
+  single.block(a)[1, 1] = 4.;
+  single.block(a)[2, 2] = -1.;
+  // A positive discarded sum (4 - 1) hides the sign. With a probe only 5 and 4 are
+  // computed, leaving a negative trace. A gap window forces the complete solve.
+  for (double window : {0., 1.})
+  {
+    auto const cut =
+        linalg::truncated_eigh(place(single), {.maximum_retained_extent = 1,
+                                               .clusters = {.mode = linalg::ClusterMode::Drop, .gap_window = window}});
+    EXPECT_EQ(cut.truncation.retained_rank, 1u);
+    EXPECT_TRUE(math::isnan(cut.truncation.discarded_weight));
+  }
+
+  // The zero map and a nonzero traceless map both have trace zero.
+  Matrix<double> traceless(sym, Codomain{y}, Domain{y});
+  auto drop_all = [&] {
+    return linalg::truncated_eigh(place(traceless), {.maximum_retained_extent = 0}).truncation.discarded_weight;
+  };
+  EXPECT_EQ(drop_all(), 0.);
+  traceless.block(a)[0, 1] = traceless.block(a)[1, 0] = 1.;
+  EXPECT_EQ(drop_all(), 1.);
+  EXPECT_TRUE(math::isnan(
+      linalg::truncated_eigh(place(traceless), {.maximum_retained_extent = 1}).truncation.discarded_weight));
+}
+
+template <class R> void check_rounded_gram(auto place)
+{
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{QNum::identity(sym), 4}});
+  Matrix<R> gram(sym, Codomain{x}, Domain{x});
+  auto block = gram.block(BlockKey<2>{{0, 0}});
+  // Two identical rows of a Gram matrix, with a few ulps of roundoff in the inner product.
+  block[0, 0] = block[1, 1] = R{1};
+  block[0, 1] = block[1, 0] = R{1} + 4 * numeric_limits<R>::epsilon();
+  auto const& input = place(gram);
+  for (std::size_t rank : {1, 3})
+  {
+    auto const cut = linalg::truncated_eigh(input, {.maximum_retained_extent = rank});
+    EXPECT_TRUE(uni20::isfinite(cut.truncation.discarded_weight));
+    EXPECT_GE(cut.truncation.discarded_weight, R{0});
+    EXPECT_LE(cut.truncation.discarded_weight, 32 * numeric_limits<R>::epsilon());
+  }
+}
+
+TEST(BlockEighMaps, AlgebraicWeightsDistinguishNegativeSpectraFromRoundoff)
+{
+  auto host = [](auto const& map) -> auto const& { return map; };
+  check_algebraic_weights(host);
+  check_rounded_gram<float>(host);
+  check_rounded_gram<double>(host);
+}
+
 TEST(BlockEighMaps, MatchesStagedCutsAndReconstructs)
 {
   for (auto order : {BlockEighOrder::Algebraic, BlockEighOrder::Modulus})
@@ -130,6 +224,17 @@ TEST(BlockEighMaps, MatchesStagedCutsAndReconstructs)
 }
 
 #if UNI20_BACKEND_CUSOLVER
+TEST(BlockEighMaps, CudaAlgebraicWeightsDistinguishNegativeSpectraFromRoundoff)
+{
+  int count = 0;
+  if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "CUDA device unavailable";
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto device = [&](auto const& map) { return to_device(map, runtime.device_resources(0)); };
+  check_algebraic_weights(device);
+  check_rounded_gram<float>(device);
+  check_rounded_gram<double>(device);
+}
+
 TEST(BlockEighMaps, CudaMatchesStagedCutsAndReconstructsOnSourceDevice)
 {
   int count = 0;
