@@ -1,5 +1,6 @@
 #pragma once
 
+#include <uni20/common/trace.hpp>
 #include <uni20/linalg/backends/lapack/svd.hpp>
 #include <uni20/linalg/ops/svd.hpp>
 
@@ -32,17 +33,16 @@ constexpr std::optional<BdsdcWorkspace> try_bdsdc_workspace(std::size_t rank)
 
 // Keep the spectrum for the omitted weight. Only the leading singular
 // vectors need to be transformed out of the real bidiagonal basis.
-template <class T> auto leading_svd(ColumnMajorTensor<T, 2> const& input, std::size_t count)
+template <class T> auto leading_svd(ColumnMajorTensor<T, 2> a, std::size_t count)
 {
   using R = make_real_t<T>;
-  auto const m = uni20::blas::checked_blas_int(input.extent(0));
-  auto const n = uni20::blas::checked_blas_int(input.extent(1));
+  auto const m = uni20::blas::checked_blas_int(a.extent(0));
+  auto const n = uni20::blas::checked_blas_int(a.extent(1));
   auto const k = uni20::blas::checked_blas_int(count);
   auto const rank = std::min(m, n);
   auto const r = static_cast<std::size_t>(rank);
   auto const workspace = try_bdsdc_workspace(r);
   if (!workspace) throw std::length_error("bdsdc sector workspace exceeds LAPACK integer range");
-  auto a = input;
   std::vector<R> d(r), e(r);
   std::vector<T> tauq(r), taup(r);
   // The tall U or wide Vh needs a zero extension before applying the reflectors.
@@ -74,6 +74,7 @@ template <class T> auto leading_svd(ColumnMajorTensor<T, 2> const& input, std::s
   R const upper = R{1} / lower;
   R scratch{};
   R const norm = uni20::lapack::lange('M', m, n, a.data(), m, &scratch);
+  ERROR_IF(!uni20::isfinite(norm), "Partial SVD requires a finite sector norm", norm);
   R const scale = norm == R{} ? R{1} : std::clamp(norm, lower, upper) / norm;
   if (scale != R{1})
     for (index_type i = 0; i < a.size(); ++i)

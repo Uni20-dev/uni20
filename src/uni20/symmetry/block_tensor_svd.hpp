@@ -1298,11 +1298,10 @@ template <class Decomposition, class Result> auto as_sector_result(Result&& resu
 }
 
 template <class T>
-auto host_svd_candidates(ColumnMajorTensor<T, 2> const& matrix, std::size_t count,
-                         OmittedSvdNorm<make_real_t<T>>& omitted)
+auto host_svd_candidates(ColumnMajorTensor<T, 2>&& matrix, std::size_t count, OmittedSvdNorm<make_real_t<T>>& omitted)
 {
   using R = make_real_t<T>;
-  auto [leading, spectrum] = linalg::lapack_detail::leading_svd(matrix, count);
+  auto [leading, spectrum] = linalg::lapack_detail::leading_svd(std::move(matrix), count);
   // Sum from the small end. Keep the largest omitted value separate so
   // even a tail whose norm exceeds the scalar range can be normalized.
   R const unit = spectrum[count];
@@ -1419,37 +1418,28 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
     };
     auto factor = [&] {
       if constexpr (ImmediateBlockTensorView<A>)
-        count = host_svd_candidate_count(rank, count);
-      else if (std::max(domain.flattened_extent, codomain.flattened_extent) > 3 * rank)
-        count = rank;
-      if (count < rank)
       {
-        auto candidates = [&] {
-          if constexpr (ImmediateBlockTensorView<A>)
-          {
-            record(BlockSvdDriver::Bdsdc, count);
-            return host_svd_candidates(matrix, count, omitted[i]);
-          }
-#if UNI20_BACKEND_CUSOLVER
-          else
-          {
-            record(BlockSvdDriver::SelectedEigh, count);
-            return device_svd_candidates(input.allocation_context(), matrix, count);
-          }
-#endif
-        }();
-        // Resolve a cut in the numerical null space with the full solver.
-        R const minimum = ImmediateBlockTensorView<A> ? R{32} * numeric_limits<R>::epsilon()
-                                                      : math::sqrt(numeric_limits<R>::epsilon());
-        auto const& s = candidates.host_singular_values;
-        if (s.back() > minimum * s.front())
+        count = host_svd_candidate_count(rank, count);
+        if (count < rank)
         {
+          record(BlockSvdDriver::Bdsdc, count);
+          return as_sector_result<D>(host_svd_candidates(std::move(matrix), count, omitted[i]));
+        }
+      }
 #if UNI20_BACKEND_CUSOLVER
-          if constexpr (!ImmediateBlockTensorView<A>) omitted[i] = omitted_svd_norm(matrix, candidates);
-#endif
+      else if (count < rank && std::max(domain.flattened_extent, codomain.flattened_extent) <= 3 * rank)
+      {
+        record(BlockSvdDriver::SelectedEigh, count);
+        auto candidates = device_svd_candidates(input.allocation_context(), matrix, count);
+        // Near zero, a dilation eigenvector may not split into two normalized factors.
+        auto const& s = candidates.host_singular_values;
+        if (s.back() > math::sqrt(numeric_limits<R>::epsilon()) * s.front())
+        {
+          omitted[i] = omitted_svd_norm(matrix, candidates);
           return as_sector_result<D>(std::move(candidates));
         }
       }
+#endif
       omitted[i] = {};
       record(BlockSvdDriver::Gesvd, rank);
       if constexpr (ImmediateBlockTensorView<A>)

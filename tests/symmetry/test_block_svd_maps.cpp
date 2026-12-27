@@ -213,9 +213,10 @@ TEST(BlockSvdMaps, BdsdcWorkspaceFitsLapackIntegers)
   EXPECT_FALSE(try_bdsdc_workspace(numeric_limits<blas_int>::max() / 8 + 1));
 }
 
-template <class T, class Fill> void check_partial_svd(std::size_t m, std::size_t n, std::size_t retained, Fill fill)
+template <class T, class Fill> void check_sector_svd(std::size_t m, std::size_t n, std::size_t retained, Fill fill)
 {
   using R = make_real_t<T>;
+  SCOPED_TRACE(::testing::Message() << m << " x " << n << ", retained " << retained);
   symmetry::Symmetry const sym{"N:U(1)"};
   auto const zero = symmetry::QNum::identity(sym);
   BlockSpace const y(sym, {{zero, m}}, "y"), x(sym, {{zero, n}}, "x");
@@ -227,19 +228,32 @@ template <class T, class Fill> void check_partial_svd(std::size_t m, std::size_t
     for (std::size_t j = 0; j < n; ++j)
       a[i, j] = fill(i, j);
 
+  linalg::SvdTruncationPolicy<R> const policy{.maximum_retained_extent = retained};
   BlockSvdReport report;
-  auto const [left, values, right, info] =
-      linalg::truncated_svd(input, {.maximum_retained_extent = retained}, {}, &report);
+  auto const [left, values, right, info] = linalg::truncated_svd(input, policy, {}, &report);
   ASSERT_EQ(report.size(), 1u);
-  ASSERT_EQ(report.front().driver, BlockSvdDriver::Bdsdc);
-  EXPECT_EQ(report.front().computed_rank, retained + 1);
+  auto const rank = std::min(m, n);
+  auto const count = std::min(retained + 1, rank);
+  EXPECT_EQ(report.front().driver, count < rank ? BlockSvdDriver::Bdsdc : BlockSvdDriver::Gesvd);
+  EXPECT_EQ(report.front().computed_rank, count);
+
+  // The bases inside a null space are not unique. Compare the selected
+  // values and weight to a full solve, and check the vectors directly.
+  auto const full = block_svd(input);
+  auto const reference = select_svd_states(full.spectrum(), policy).truncation();
+  R const tolerance = R{8} * R(std::max(m, n)) * numeric_limits<R>::epsilon();
   ASSERT_EQ(info.retained_rank, retained);
+  EXPECT_EQ(info.retained_rank, reference.retained_rank);
+  EXPECT_EQ(info.cluster_adjustment, reference.cluster_adjustment);
+  EXPECT_NEAR(info.original_squared_norm, reference.original_squared_norm, tolerance * reference.original_squared_norm);
+  EXPECT_NEAR(info.discarded_weight, reference.discarded_weight, tolerance);
   auto const u = left.block(key);
   auto const s = values.diagonal_values(key);
   auto const vh = right.block(key);
-  R const tolerance = R{8} * R(std::max(m, n)) * numeric_limits<R>::epsilon();
+  R const scale = full.spectrum().front().singular_value;
   for (std::size_t j = 0; j < retained; ++j)
   {
+    EXPECT_NEAR(s[j], full.spectrum()[j].singular_value, tolerance * scale);
     for (std::size_t k = 0; k <= j; ++k)
     {
       T uu{}, vv{};
@@ -255,7 +269,14 @@ template <class T, class Fill> void check_partial_svd(std::size_t m, std::size_t
       T av{};
       for (std::size_t l = 0; l < n; ++l)
         av += a[i, l] * uni20::conj(vh[j, l]);
-      EXPECT_LE(math::abs(av - u[i, j] * s[j]), tolerance * s[0]);
+      EXPECT_LE(math::abs(av - u[i, j] * s[j]), tolerance * scale);
+    }
+    for (std::size_t l = 0; l < n; ++l)
+    {
+      T uha{};
+      for (std::size_t i = 0; i < m; ++i)
+        uha += uni20::conj(u[i, j]) * a[i, l];
+      EXPECT_LE(math::abs(uha - s[j] * vh[j, l]), tolerance * scale);
     }
   }
 }
@@ -269,7 +290,7 @@ TEST(BlockSvdMaps, GradedSectorsKeepBothBasesOrthogonal)
     SCOPED_TRACE(decay);
     auto const retained = decay == 1. ? 24u : 16u;
     std::mt19937_64 generator(3);
-    check_partial_svd<double>(32, 32, retained, [&](std::size_t i, std::size_t j) {
+    check_sector_svd<double>(32, 32, retained, [&](std::size_t i, std::size_t j) {
       return (i + j) % 2 ? 0. : (int(generator() % 201) - 100) * std::exp(-decay * i);
     });
     if (decay == 2.) continue;
@@ -278,7 +299,7 @@ TEST(BlockSvdMaps, GradedSectorsKeepBothBasesOrthogonal)
     auto basis = [](std::size_t i, std::size_t k) {
       return std::sqrt((k ? 2. : 1.) / 32.) * std::cos(std::numbers::pi * (i + .5) * k / 32.);
     };
-    check_partial_svd<double>(32, 32, retained, [&](std::size_t i, std::size_t j) {
+    check_sector_svd<double>(32, 32, retained, [&](std::size_t i, std::size_t j) {
       double value{};
       for (std::size_t k = 0; k < 32; ++k)
         value += basis(i, k) * std::exp(-decay * k) * basis(31 - j, k);
@@ -294,9 +315,9 @@ TEST(BlockSvdMaps, TallAndWideComplexSectorsApplyBothUnitaryFactors)
   for (auto [rows, columns] : {std::pair{28u, 40u}, std::pair{40u, 28u}})
   {
     SCOPED_TRACE(rows);
-    check_partial_svd<cdouble>(rows, columns, 7,
-                               [&](auto, auto) { return cdouble{double(sample()), double(sample())}; });
-    check_partial_svd<cfloat>(rows, columns, 7, [&](auto, auto) { return cfloat{float(sample()), float(sample())}; });
+    check_sector_svd<cdouble>(rows, columns, 7,
+                              [&](auto, auto) { return cdouble{double(sample()), double(sample())}; });
+    check_sector_svd<cfloat>(rows, columns, 7, [&](auto, auto) { return cfloat{float(sample()), float(sample())}; });
   }
 }
 
@@ -374,61 +395,23 @@ template <class T> class DegenerateSectorSvd : public ::testing::Test {};
 using DegenerateSectorScalars = ::testing::Types<float, double, cfloat, cdouble>;
 TYPED_TEST_SUITE(DegenerateSectorSvd, DegenerateSectorScalars);
 
-// A cut in the numerical null space must give the full solver's result.
-template <class T, class Fill>
-void expect_full_route(std::size_t rows, std::size_t columns, std::size_t retained, Fill&& fill)
-{
-  using R = make_real_t<T>;
-  symmetry::Symmetry const sym{"N:U(1)"};
-  auto const zero = symmetry::QNum::identity(sym);
-  BlockSpace const y(sym, {{zero, rows}}, "y"), x(sym, {{zero, columns}}, "x");
-  using Map = BlockTensor<T, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
-  Map a(sym, Codomain{y}, Domain{x});
-  auto block = a.block(BlockKey<2>{{0, 0}});
-  for (std::size_t i = 0; i < rows; ++i)
-    for (std::size_t j = 0; j < columns; ++j)
-      block[i, j] = fill(i, j);
-  linalg::SvdTruncationPolicy<R> const policy{.maximum_retained_extent = retained};
-  BlockSvdReport report;
-  auto [u, s, vh, info] = linalg::truncated_svd(a, policy, {}, &report);
-  ASSERT_FALSE(report.empty());
-  EXPECT_EQ(report.back().driver, BlockSvdDriver::Gesvd);
-  auto full = block_svd(a);
-  auto ref = materialize_svd(full, select_svd_states(full.spectrum(), policy));
-  R const tolerance = R{64} * numeric_limits<R>::epsilon();
-  EXPECT_EQ(info.retained_rank, ref.truncation.retained_rank);
-  EXPECT_EQ(info.cluster_adjustment, ref.truncation.cluster_adjustment);
-  EXPECT_NEAR(info.original_squared_norm, ref.truncation.original_squared_norm,
-              tolerance * (R{1} + ref.truncation.original_squared_norm));
-  EXPECT_NEAR(info.discarded_weight, ref.truncation.discarded_weight, tolerance);
-  ASSERT_EQ(s.domain(), ref.singular_values.domain());
-  auto reference =
-      contract(ref.left_singular_vectors, contract(ref.singular_values, ref.right_singular_vectors_adjoint));
-  auto actual = contract(u, contract(s, vh));
-  for (auto key : reference.stored_keys())
-  {
-    auto got = actual.block(key), expected = reference.block(key);
-    test::for_each_block_index(got, [&](auto... i) { EXPECT_LT(math::abs(got[i...] - expected[i...]), tolerance); });
-  }
-}
-
 TYPED_TEST(DegenerateSectorSvd, ZeroSector)
 {
   for (std::size_t n : {1u, 4u, 9u})
-    expect_full_route<TypeParam>(n, n, 1, [](std::size_t, std::size_t) { return TypeParam{}; });
-  expect_full_route<TypeParam>(8, 4, 2, [](std::size_t, std::size_t) { return TypeParam{}; });
-  expect_full_route<TypeParam>(4, 8, 2, [](std::size_t, std::size_t) { return TypeParam{}; });
+    check_sector_svd<TypeParam>(n, n, 1, [](std::size_t, std::size_t) { return TypeParam{}; });
+  check_sector_svd<TypeParam>(8, 4, 2, [](std::size_t, std::size_t) { return TypeParam{}; });
+  check_sector_svd<TypeParam>(4, 8, 2, [](std::size_t, std::size_t) { return TypeParam{}; });
 }
 
 TYPED_TEST(DegenerateSectorSvd, ZeroSingularValuesInsideTheRequestedRange)
 {
   using R = make_real_t<TypeParam>;
   // diag(1, 1/2, 0, 0), with three values requested for two retained.
-  expect_full_route<TypeParam>(
+  check_sector_svd<TypeParam>(
       4, 4, 2, [](std::size_t i, std::size_t j) { return i == j && i < 2 ? TypeParam(R{1} / R(i + 1)) : TypeParam{}; });
   // Dense in the upper half of the rows and zero below.
   for (std::size_t n : {4u, 8u})
-    expect_full_route<TypeParam>(n, n, n / 2, [n](std::size_t i, std::size_t j) {
+    check_sector_svd<TypeParam>(n, n, n / 2, [n](std::size_t i, std::size_t j) {
       return i < n / 2 ? TypeParam(R(1 + (3 * i + 5 * j) % 7) / R{8}) : TypeParam{};
     });
 }
@@ -437,8 +420,24 @@ TYPED_TEST(DegenerateSectorSvd, RankOneSector)
 {
   using R = make_real_t<TypeParam>;
   for (std::size_t n : {5u, 6u, 16u, 33u})
-    expect_full_route<TypeParam>(n, n, 1, [](std::size_t i, std::size_t j) { return TypeParam(R(i + 1) * R(j + 1)); });
+    check_sector_svd<TypeParam>(n, n, n / 2,
+                                [](std::size_t i, std::size_t j) { return TypeParam(R(i + 1) * R(j + 1)); });
 }
+
+void expect_nonfinite_sector_error(double value)
+{
+  symmetry::Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{symmetry::QNum::identity(sym), 40}}, "x");
+  using Map = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map input(sym, Codomain{x}, Domain{x});
+  input.block(BlockKey<2>{})[20, 13] = value;
+  EXPECT_DEATH((void)linalg::truncated_svd(input, {.maximum_retained_extent = 10}),
+               "Partial SVD requires a finite sector norm");
+}
+
+TEST(BlockSvdMapsDeathTest, RejectsNaN) { expect_nonfinite_sector_error(numeric_limits<double>::quiet_NaN()); }
+
+TEST(BlockSvdMapsDeathTest, RejectsInfinity) { expect_nonfinite_sector_error(numeric_limits<double>::infinity()); }
 
 TEST(BlockSvdMaps, RealAndComplexReconstructAcrossBothBoundaries)
 {

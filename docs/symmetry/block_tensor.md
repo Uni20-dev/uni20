@@ -826,28 +826,30 @@ until the boundary is resolved. `Drop` and `Split` need no further
 candidates. A positive `clusters.gap_window` uses the full SVD of every
 sector.
 
-- For a strict prefix, the host scales extreme inputs as in `gesdd` and
-  reduces the sector to real bidiagonal form with LAPACK `gebrd`. After
-  divide and conquer (`bdsdc`) computes the complete bidiagonal SVD, the
-  host restores the singular values to the original scale.
-  Only the requested columns of `U` and rows of `Vh` are transformed back
-  with `ormbr` or `unmbr`. The report records
+- For a strict prefix, the host checks that the maximum absolute entry
+  is finite before scaling or reduction. A nonfinite norm is an error.
+  The host scales extreme inputs as in `gesdd` and reduces the sector
+  to real bidiagonal form with LAPACK `gebrd`. It computes the complete
+  bidiagonal SVD by divide and conquer (`bdsdc`) and restores the singular
+  values to the original scale. Only the requested columns of `U` and rows
+  of `Vh` are transformed back with `ormbr` or `unmbr`. The report records
   `BlockSvdDriver::Bdsdc` and counts these transformed triplets. This avoids
   inverse iteration, which can lose orthogonality on graded spectra even
   when the provider reports success.
 - For sector rank `r = min(m, n)`, the bidiagonal solver needs two real
   `r × r` bases, `3r² + 4r` real work entries and `8r` integer work entries.
-  A sector whose workspace exceeds the LAPACK integer range uses full SVD.
+  The host uses full SVD when the requested range reaches the sector
+  rank or the workspace exceeds the LAPACK integer range. Otherwise it
+  keeps the bidiagonal solver's triplets even in the numerical null space.
 - CUDA uses the largest eigenpairs of the Hermitian matrix with zero
   diagonal blocks and off-diagonal blocks `A` and `A†`. Each positive
   eigenvalue is a singular value. Its unit eigenvector stacks the two
   singular vectors divided by √2. This avoids squaring the condition
   number. To limit workspace, sectors with a longer dimension more than
-  three times the shorter one use full SVD.
-- A range reaching the sector rank uses full SVD. If the last candidate
-  is at most 32ε (host) or √ε (CUDA) times the leading sector value,
-  recompute that sector with full SVD to resolve the numerical null space.
-  Here ε is the real component type's machine epsilon.
+  three times the shorter one use full SVD. CUDA also uses full SVD when
+  the range reaches the sector rank or the last candidate is at most √ε
+  times the leading sector value. The latter resolves the numerical null
+  space of the dilation. Here ε is the real component type's machine epsilon.
 - An unbounded rank, a normalized squared cutoff, a discarded-weight
   constraint, other precisions or a specified non-default exact driver
   use the full spectra. These choices depend on input and policy, with
