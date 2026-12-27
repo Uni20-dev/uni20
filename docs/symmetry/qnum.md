@@ -362,17 +362,35 @@ In the [$A_4$ example](../latex/block-tensor-mathematics.tex), the triplet
 appears twice in its own square. The two vertices have indices 0 and 1 in C++.
 All built-in factors currently give index 0 for every allowed sector.
 
-The list owns one shared `Symmetry` and a single vector of packed code and
-index pairs. Fusion reserves space for the product of the local list lengths
-and throws `std::length_error` if the result cannot fit in the vector.
-Indexing and random-access iteration return independent `FusionChannel`
-values. The name stands for `BasicFusionChannel<QNum>`.
-Factor adapters return `BasicFusionChannel<std::uint64_t>` values in local
-code order, with consecutive indices starting at zero for each code.
+A `FusionChannelList` is a small value that callers can copy and keep.
+For unique fusion it stores the sum inline and the vertex index is zero.
+Otherwise it borrows the immutable vector of packed codes and indices for
+the ordered pair `(a, b)` from the symmetry. Swapping the inputs selects a
+separate entry. Copies stay valid across table growth. Keep the list itself
+alive while using its iterators. Indexing and iteration return independent
+`FusionChannel` values, each a `BasicFusionChannel<QNum>`.
 
-For a product symmetry, the count for a fixed output is $N = \prod_i N_i$.
-The query computes this product directly and throws `std::overflow_error` if
-it exceeds `std::size_t`. To combine local indices, start with $k = 0$ and
+Factor adapters return `BasicFusionChannel<std::uint64_t>` values in local
+code order with consecutive indices starting at zero for each code.
+On a product miss, each unique factor supplies its sum. The other factors
+reuse local lists keyed by factor position and the two local codes, so
+changing a spectator charge can reuse the same vertices. Fusion reserves
+space for the product of the local list lengths and throws
+`std::length_error` if the result cannot fit in the vector.
+
+`multiplicity(a, b, c)` has its own table keyed by the three codes. Zero is
+a stored answer. On a miss it computes the product $N = \prod_i N_i$ of the
+factor counts directly and throws `std::overflow_error` if the product
+exceeds `std::size_t`. A count for a given output can therefore succeed
+even when another output of the same pair would exceed the inline limit.
+In particular, an SU(2) count only needs the triangle and parity tests.
+
+All three tables belong to the symmetry. Interned symmetries retain their
+entries for the life of the process without eviction. A hit needs no
+allocation. Concurrent misses may compute the same result, and only a
+successful calculation publishes an entry.
+
+To combine local indices, start with $k = 0$ and
 visit the factors in declaration order, replacing $k$ by $k N_i + \mu_i$.
 The last factor varies fastest. For counts 2 and 3, the index pairs
 $(0,0), (0,1), (0,2), (1,0), (1,1), (1,2)$ give indices 0 through 5.

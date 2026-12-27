@@ -197,11 +197,21 @@ auto ChargePacking::unpack(Word rank) const -> std::vector<Word>
 auto ChargePacking::unpack_validated(Word rank) const -> std::vector<Word>
 {
   std::vector<Word> codes(axes_.size());
-  if (rank == 0) return codes;
+  this->unpack_validated(rank, codes);
+  return codes;
+}
+
+void ChargePacking::unpack_validated(Word rank, std::span<Word> codes) const
+{
+  if (rank == 0)
+  {
+    std::ranges::fill(codes, Word{});
+    return;
+  }
   if (codes.size() == 1)
   {
     codes.front() = rank;
-    return codes;
+    return;
   }
 
   auto const radius = this->shell(rank);
@@ -246,6 +256,5 @@ auto ChargePacking::unpack_validated(Word rank) const -> std::vector<Word>
     offset %= stride;
   }
   codes.front() = offset + (on_boundary ? 0 : prefixes.front().inner_width);
-  return codes;
 }
 } // namespace uni20::detail
