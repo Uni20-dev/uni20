@@ -267,7 +267,7 @@ gram of size `D^2 x D^2` at the plateau. `--gram-cut=M` chooses how:
 | `eigh` | `eigh` (LAPACK `syev`, or MPLAPACK) | cuSOLVER `syevd`, then the trailing columns by a GEMM |
 | `rsvd` | Gaussian randomized truncated SVD | Device-resident randomized SVD |
 | `nystrom` | Randomized Nyström PSD eigensolver | Device-resident Nyström eigensolver |
-| `selected-eigh` (default) | `eigh` over an index range (LAPACK `syevr`, or MPLAPACK binary128) | cuSOLVER `syevdx`, then the columns by a GEMM |
+| `selected-eigh` (default) | `eigh` over an index range by tridiagonal divide and conquer (`sytrd`, `stedc`, `ormtr` in LAPACK or MPLAPACK binary128) | cuSOLVER `syevdx`, then the columns by a GEMM |
 | `jacobi-eigh` | none | `eigh_jacobi` (cuSOLVER `syevj`), then the trailing columns by a GEMM |
 | `jacobi-svd` | none | `svd_jacobi` (cuSOLVER `gesvdj`), then the leading columns by a GEMM |
 | `dc-eigh` | `eigh` with `EighDriver::DivideAndConquer` (LAPACK `syevd`) | none: `eigh` on CUDA is already `syevd` |

@@ -108,8 +108,8 @@ enum class model
 //   svd   the leading singular vectors: `truncated_svd` on the host, the full cuSOLVER SVD on a device
 //   eigh  the leading eigenvectors: `eigh` on the host (LAPACK, or MPLAPACK for the wide types) and on
 //         a device (cuSOLVER syevd)
-//   selected-eigh  only the leading k + 1 eigenpairs, the last for the gap: LAPACK syevr on the host,
-//         cuSOLVER syevdx on a device
+//   selected-eigh  the leading k + 1 eigenpairs, the last for the gap. The host uses tridiagonal
+//         divide and conquer and transforms back only those columns. A device uses cuSOLVER syevdx.
 //   jacobi-eigh  the leading eigenvectors by cuSOLVER Jacobi (syevj); CUDA tensors only
 //   jacobi-svd   the leading singular vectors by cuSOLVER Jacobi (gesvdj); CUDA tensors only
 //   dc-eigh  the leading eigenvectors by LAPACK divide and conquer (syevd); host tensors only, since
