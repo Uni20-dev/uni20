@@ -610,8 +610,8 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
     std::vector<observables<R>> expected;
     std::vector<idx> kept; // by the dense engine, at every half step
     auto dense_state = dense::start(spin, {magnetization, energy});
-    (void)dense::flow(spin, bond, rounds, read_into(expected, dense_state), dense::cut_method::svd, {},
-                      linalg::ClusterMode::Keep, [&](dense::axis along, auto const& step) {
+    (void)dense::flow(spin, bond, rounds, read_into(expected, dense_state), dense::cut_method::svd, {}, {},
+                      [&](dense::axis along, auto const& step) {
                         kept.push_back(static_cast<idx>(step.U.extent(2)));
                         dense::advance(dense_state, {along, step.U, step.norm});
                       });
@@ -636,7 +636,8 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
     // float64) or at most 32 eps of the largest value, but never if one is at most 32 eps of the largest.  Every
     // gap here is at least 0.055 of the smallest kept value, so only the 32 eps could tie, and only in float32.
     // In float32 eps of the largest value:
-    // - q = 3, y cut of the third round: the smallest gap, 21, but the largest discarded value is 13: no tie.
+    // - q = 3, y cut of the third round: the smallest gap, 21 (2.5e-6 of the largest value, in float64 too), but the
+    //   largest discarded value is 13: no tie.
     // - q = 3, x cut of the second round: the gap 33.7 is just over the 32, and the largest discarded value is
     //   67.  Rounding moves this gap by less than 0.001 (float32 against float64).
     // The asserted 1e-6 is 8.4 eps in float32, so it does not exclude a tie by itself.
@@ -647,9 +648,9 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
     //   Linux x86-64   float32:  ln Z / N 1.9, 2.0;  m 8.5, 13.5;  u 10, 38
     //   Linux x86-64   float64:  ln Z / N 2.8, 1.9;  m 11, 9.5;    u 22, 34
     //   Linux x86-64   float128: ln Z / N 3.7, 1.0;  m 27, 22;     u 27, 84
-    // A tie at the x cut of the second round at q = 3 in one engine alone keeps 10 states there instead of 9.  In
-    // float32 it moves ln Z / N, m and u by up to 13, 441 and 60 eps, all within the bounds, so only the comparison of
-    // the kept states shows it.  In float64 there is no tie.
+    // A tie at the x cut of the second round at q = 3 keeps 10 states there instead of 9.  Forced in one engine or in
+    // both, it moves ln Z / N, m and u in float32 by up to 12.6, 441 and 62 eps, all within the bounds.  So only the
+    // comparison of the kept states shows a tie in one engine alone, and nothing here shows a tie in both.
     R const lnz_bound = 32 * C::epsilon(), m_bound = 512 * C::epsilon(), u_bound = 1024 * C::epsilon();
     for (std::size_t r = 0; r < expected.size(); ++r)
     {

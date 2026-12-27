@@ -703,9 +703,9 @@ template <class Scalar> void set_cuda_identity(CudaMatrix<Scalar>& matrix)
 }
 
 template <BlockTensorView Tensor, class DomainSector, class CodomainSector>
-[[nodiscard]] auto assemble_cuda_svd_sector(cuda::DeviceResources& resources, Tensor const& tensor,
-                                            DomainSector const& domain, CodomainSector const& codomain,
-                                            std::vector<typename block_tensor_type_t<Tensor>::key_type>& stored_keys)
+[[nodiscard]] auto assemble_cuda_sector(cuda::DeviceResources& resources, Tensor const& tensor,
+                                        DomainSector const& domain, CodomainSector const& codomain,
+                                        std::vector<typename block_tensor_type_t<Tensor>::key_type>& stored_keys)
 {
   using scalar_type = block_tensor_value_t<Tensor>;
   CudaMatrix<scalar_type> matrix(uninitialized, resources, static_cast<index_type>(codomain.flattened_extent),
@@ -783,7 +783,7 @@ template <class Scalar>
 // Borrowed, strided matrices already have the required axes. Combining
 // multiple axes requires a contiguous column-major block.
 template <class Tensor>
-concept CudaSectorSvdSource =
+concept CudaSectorSource =
     PlanarBlockTensor<Tensor> && (!ImmediateBlockTensorView<Tensor>) && (!DiagonalBlockTensorView<Tensor>) &&
     linalg::detail::cusolver_backend::CusolverScalar<block_tensor_value_t<Tensor>> &&
     cuda::BufferMdspec<tensor_mdspec_t<block_tensor_const_block_t<Tensor>>> &&
@@ -810,7 +810,7 @@ concept CudaSectorSvdSource =
 /// \param batch_event Event identifying the sector-factorization batch.
 /// \return Reusable per-charge resident decomposition and globally ordered spectrum.
 template <BlockTensorView Tensor, class Measurements, class Event>
-  requires detail::CudaSectorSvdSource<Tensor> && performance::BatchMeasurementPolicy<Measurements, Event>
+  requires detail::CudaSectorSource<Tensor> && performance::BatchMeasurementPolicy<Measurements, Event>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options, Measurements& measurements,
                              Event batch_event)
 {
@@ -832,7 +832,7 @@ template <BlockTensorView Tensor, class Measurements, class Event>
     auto& domain = sector_inputs[sector].domain;
     auto& codomain = sector_inputs[sector].codomain;
     std::vector<typename decomposition_type::source_key_type> stored_source_keys;
-    auto matrix = detail::assemble_cuda_svd_sector(resources, tensor, domain, codomain, stored_source_keys);
+    auto matrix = detail::assemble_cuda_sector(resources, tensor, domain, codomain, stored_source_keys);
     auto exact = detail::cuda_svd_resident_result(resources, matrix, options);
     sector_results[sector].emplace(
         sector_type{.charge = domain.charge,
@@ -869,7 +869,7 @@ template <BlockTensorView Tensor, class Measurements, class Event>
 
 /// \brief Factorize a packed CUDA BlockTensor without measurements.
 template <BlockTensorView Tensor>
-  requires detail::CudaSectorSvdSource<Tensor>
+  requires detail::CudaSectorSource<Tensor>
 [[nodiscard]] auto block_svd(Tensor const& tensor, linalg::SvdOptions options = {})
 {
   performance::NoMeasurements measurements;
@@ -1399,7 +1399,7 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
       }
 #if UNI20_BACKEND_CUSOLVER
       else
-        return assemble_cuda_svd_sector(input.allocation_context(), input, domain, codomain, keys);
+        return assemble_cuda_sector(input.allocation_context(), input, domain, codomain, keys);
 #endif
     }();
     auto record = [&](BlockSvdDriver driver, std::size_t computed) {

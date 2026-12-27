@@ -1,5 +1,4 @@
 #include "block_tensor_planar_cases.hpp"
-#include <uni20/symmetry/block_tensor_eigh.hpp>
 
 namespace uni20::test::planar
 {
@@ -20,18 +19,7 @@ TEST(BlockTensorCategories, FermionParityMatchesParityWithoutCrossings)
 
 TEST(BlockTensorCategories, SelfAdjointSpectraKeepTheirCategory)
 {
-  auto eig = []<class T>(T const& t) {
-    auto d = block_eigh(t);
-    using Cat = block_tensor_category_t<T>;
-    static_assert(std::same_as<typename decltype(d)::category_type, Cat>);
-    static_assert(std::same_as<typename decltype(d.spectrum())::value_type::category_type, Cat>);
-    auto selected = select_eigh_states(d);
-    return materialize_eigh(d, make_eigh_selection(d.spectrum(), selected.state_ids()));
-  };
-  auto f = eig(matrix<Fermionic>());
-  auto b = eig(matrix<BosonicAbelian>());
-  expect_equal(f.eigenvalues, b.eigenvalues);
-  expect_equal(f.eigenvectors, b.eigenvectors);
+  check_eigh(matrix<Fermionic>(), matrix<BosonicAbelian>());
 }
 
 TEST(BlockTensorCategories, NoBraidingAdmitsFermionParity)

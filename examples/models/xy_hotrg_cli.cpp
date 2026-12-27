@@ -41,7 +41,7 @@ int main(int argc, char** argv)
   flow->add_option("--rounds", o.rounds, "Number of y/x blocking rounds")
       ->check(CLI::NonNegativeNumber)
       ->capture_default_str();
-  flow->add_option("--gram-cut", o.gram_cut, "Gram factorization (eigh and selected-eigh require CPU execution)")
+  flow->add_option("--gram-cut", o.gram_cut, "Gram factorization")
       ->check(CLI::IsMember({"svd", "eigh", "selected-eigh"}))
       ->capture_default_str();
   auto* rule = flow->add_option("--rule", o.rule, "Select states in conjugate pairs or globally")
@@ -51,6 +51,10 @@ int main(int argc, char** argv)
   auto* clusters = flow->add_option("--clusters", o.clusters, "Resolve a tied cluster at the global cut")
                        ->check(CLI::IsMember({"keep", "drop", "split"}))
                        ->capture_default_str();
+  auto* gap_window = flow->add_option("--gap-window", o.gap_window,
+                                      "Move the global cut to a wide gap within this fraction of the bond")
+                         ->check(CLI::Range(0.0, 1.0))
+                         ->capture_default_str();
   flow->add_option("--counts", o.counts, "Read sector counts, one line per directional move");
   flow->add_option("--write-counts", counts_path, "Write replayable sector counts to a new file");
   cli::add_count_option(*flow, "--levels", o.levels, "Final one-tensor levels per displayed charge")
@@ -113,10 +117,12 @@ int main(int argc, char** argv)
         throw std::invalid_argument("--dense requires --execution=cpu, --rule=global and --gram-cut=svd");
     }
     if (clusters->count() && o.rule != "global") throw std::invalid_argument("--clusters requires --rule=global");
+    if (gap_window->count() && o.rule != "global") throw std::invalid_argument("--gap-window requires --rule=global");
+    if (o.gap_window > 0 && o.clusters == "split")
+      throw std::invalid_argument("--gap-window requires --clusters=keep or drop");
     if (o.execution == "cuda")
     {
       if (o.block_threads) throw std::invalid_argument("--block-threads requires --execution=cpu");
-      if (o.gram_cut != "svd") throw std::invalid_argument("CUDA execution requires --gram-cut=svd");
       if (o.check) throw std::invalid_argument("--check runs the independent CPU reference checks");
       if (o.precision != "fp32" && o.precision != "fp64")
         throw std::invalid_argument("CUDA execution supports fp32 and fp64");
@@ -182,7 +188,11 @@ int main(int argc, char** argv)
       metadata.add("model", "window", o.window);
       metadata.add("model", "bond", o.bond);
       metadata.add("model", "rule", o.rule);
-      if (o.rule == "global") metadata.add("model", "clusters", o.clusters);
+      if (o.rule == "global")
+      {
+        metadata.add("model", "clusters", o.clusters);
+        metadata.add("model", "gap_window", o.gap_window);
+      }
       metadata.add("model", "gram_cut", o.gram_cut);
       metadata.add("model", "precision", o.precision);
       metadata.add("model", "execution", o.execution);

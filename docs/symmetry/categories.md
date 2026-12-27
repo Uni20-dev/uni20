@@ -74,7 +74,7 @@ use `contract` and `adjoint` with braiding disabled.
 | `contract`, `operator*`, `contract_adjacent` at either end, `tensor_product`, planar `trace` | Unique fusion |
 | Identity view, `adjoint`, `conj`, `transpose`, `repartition`, joining and splitting legs | Unique fusion |
 | Linear operations, inner products, norms, precision, host and CUDA transfers, Krylov vector operations | Unique fusion |
-| `block_svd`, `linalg::svd`, `linalg::truncated_svd`, host `block_eigh` | Unique fusion |
+| `block_svd`, `linalg::svd`, `linalg::truncated_svd`, `block_eigh` | Unique fusion |
 | `permute`, `contract_pairs`, `partial_trace` and tensor-network algorithms | `BosonicAbelian` |
 
 Inputs and fixed outputs must have the same category, even when their

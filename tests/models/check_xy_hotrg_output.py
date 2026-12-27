@@ -109,7 +109,6 @@ with tempfile.TemporaryDirectory() as tmp:
                                 rel_tol=0, abs_tol=1e-10), actual
         phases = {r["phase"]: r for r in rows(trial["profile"])}
         assert int(phases["cut_" + method.replace("-", "_")]["calls"]) == len(cuts)
-    run("--execution=cuda", "--gram-cut=eigh", success=False)
 
     # The first global y cut at T = 0.893 bisects opposite charges except at D = 8.
     args = ("--rule=global", "--window=4", "--rounds=1", "--temperature=0.893", "--format=named-json")
@@ -127,6 +126,13 @@ with tempfile.TemporaryDirectory() as tmp:
         for engine in ((), ("--dense",)):
             trial = tables(json.loads(run(*args, "--bond=4", f"--clusters={mode}", *engine)))
             assert int(rows(trial["flow"])[0]["bond_y"]) == rank
+    # A gap window moves the cut of six states, with every solver.
+    for options, rank in (((), 7), (("--gap-window=0.5",), 8), (("--gap-window=0.5", "--clusters=drop"), 5)):
+        for engine in ((), ("--gram-cut=selected-eigh",), ("--dense",)):
+            trial = tables(json.loads(run(*args, "--bond=6", *options, *engine)))
+            assert int(rows(trial["flow"])[0]["bond_y"]) == rank, (options, engine)
+    run("--gap-window=0.5", success=False)
+    run("--rule=global", "--gap-window=0.5", "--clusters=split", success=False)
 
     # On the three-tensor ring W - V changes sign between 0.89 and 0.91.
     # Freeze the cut at 0.9, as in a spectroscopy scan.

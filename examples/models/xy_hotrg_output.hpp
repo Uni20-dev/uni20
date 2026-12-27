@@ -25,6 +25,7 @@ struct options
     int rounds = 4;
     std::string rule = "pairs";
     std::string clusters = "keep";
+    double gap_window = 0;
     std::string gram_cut = "svd";
     std::optional<int> max_charge = {};
     std::string counts = {};

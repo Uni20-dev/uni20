@@ -108,6 +108,7 @@ hotrg::cut_schedule make_schedule(options const& o, charge_labels::charge_group 
   schedule.rule.kind = o.rule == "pairs" ? hotrg::cut_kind::conjugate_pairs : hotrg::cut_kind::global;
   schedule.rule.total = o.bond;
   schedule.rule.clusters = cluster_mode(o);
+  schedule.rule.gap_window = o.gap_window;
   if (o.max_distance) schedule.rule.allowed = group.within_distance(*o.max_distance);
   for (auto const& move : requested)
     schedule.moves.push_back(group.by_charge(move));
@@ -216,11 +217,12 @@ template <class R> int run_dense(options const& o, outputs& out)
   auto magnetization =
       potts ? potts_model::spin_magnetization<R>(o.q, K, h) : clock_model::spin_magnetization<R>(o.q, K, h);
   auto energy = potts ? potts_model::spin_energy<R>(o.q, K, h) : clock_model::spin_energy<R>(o.q, K, h);
-  auto const summary = dense_run(vertex, std::move(magnetization), std::move(energy), o.bond, o.rounds, cluster_mode(o),
-                                 [&](dense_round<R> const& round) {
-                                   flow.append(round.log2_width, round.bond, round.discarded_y, round.discarded_x,
-                                               round.lnz, exact, round.magnetization, round.energy);
-                                 });
+  auto const summary =
+      dense_run(vertex, std::move(magnetization), std::move(energy), o.bond, o.rounds,
+                {.mode = cluster_mode(o), .gap_window = o.gap_window}, [&](dense_round<R> const& round) {
+                  flow.append(round.log2_width, round.bond, round.discarded_y, round.discarded_x, round.lnz, exact,
+                              round.magnetization, round.energy);
+                });
   flow.finish(p::table_metadata{{"unit_lnz", format_scalar(summary.unit_lnz)},
                                 {"K", format_scalar(K)},
                                 {"h", format_scalar(h)},

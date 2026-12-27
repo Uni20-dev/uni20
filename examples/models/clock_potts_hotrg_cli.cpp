@@ -64,6 +64,10 @@ int main(int argc, char** argv)
   auto* clusters = flow->add_option("--clusters", o.clusters, "Resolve a tied cluster at the global or dense cut")
                        ->check(CLI::IsMember({"keep", "drop", "split"}))
                        ->capture_default_str();
+  auto* gap_window = flow->add_option("--gap-window", o.gap_window,
+                                      "Move the global or dense cut to a wide gap within this fraction of the bond")
+                         ->check(CLI::Range(0.0, 1.0))
+                         ->capture_default_str();
   flow->add_option("--max-distance", o.max_distance, "Largest retained charge distance min(k, q - k)")
       ->check(CLI::NonNegativeNumber);
   flow->add_option("--counts", o.counts, "Read sector counts, one line per directional move");
@@ -104,6 +108,10 @@ int main(int argc, char** argv)
     }
     else if (clusters->count() && o.rule != "global")
       throw std::invalid_argument("--clusters requires --rule=global");
+    else if (gap_window->count() && o.rule != "global")
+      throw std::invalid_argument("--gap-window requires --rule=global");
+    if (o.gap_window > 0 && o.clusters == "split")
+      throw std::invalid_argument("--gap-window requires --clusters=keep or drop");
     cp::require_field(o);
     {
       auto sizes = o.rings;
@@ -153,6 +161,7 @@ int main(int argc, char** argv)
       metadata.add("model", "field", o.field);
       metadata.add("model", "bond", o.bond);
       metadata.add("model", "clusters", o.clusters);
+      metadata.add("model", "gap_window", o.gap_window);
       metadata.add("model", "precision", o.precision);
       metadata.add("model", "rounds", o.rounds);
     }
@@ -163,7 +172,11 @@ int main(int argc, char** argv)
       metadata.add("model", "temperature", o.temperature);
       metadata.add("model", "bond", o.bond);
       metadata.add("model", "rule", o.rule);
-      if (o.rule == "global") metadata.add("model", "clusters", o.clusters);
+      if (o.rule == "global")
+      {
+        metadata.add("model", "clusters", o.clusters);
+        metadata.add("model", "gap_window", o.gap_window);
+      }
       metadata.add("model", "precision", o.precision);
       metadata.add("model", "rounds", o.rounds);
       if (o.max_distance) metadata.add("model", "max_distance", *o.max_distance);

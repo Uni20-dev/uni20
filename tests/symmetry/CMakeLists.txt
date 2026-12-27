@@ -68,4 +68,8 @@ if(TARGET uni20_backend_cusolver)
     SOURCES test_cuda_sector_svd.cpp test_cuda_graded_svd.cpp
     LIBS uni20_symmetry uni20_linalg
   )
+  add_test_module(cuda_block_eigh GPU
+    SOURCES test_cuda_block_eigh.cpp
+    LIBS uni20_symmetry uni20_linalg
+  )
 endif()

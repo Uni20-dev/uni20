@@ -149,7 +149,7 @@ dense_round<double> last_dense_round(dense::scaled_tensor<double> const& vertex,
                                      std::size_t bond, int rounds)
 {
   dense_round<double> last{};
-  (void)dense_run(vertex, magnetization, energy, bond, rounds, uni20::linalg::ClusterMode::Keep,
+  (void)dense_run(vertex, magnetization, energy, bond, rounds, {},
                   [&](dense_round<double> const& round) { last = round; });
   return last;
 }

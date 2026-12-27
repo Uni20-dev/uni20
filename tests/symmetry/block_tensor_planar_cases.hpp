@@ -3,6 +3,7 @@
 #include "block_tensor_test_indices.hpp"
 #include <gtest/gtest.h>
 #include <uni20/krylov/block_tensor_vector.hpp>
+#include <uni20/symmetry/block_tensor_eigh.hpp>
 #include <uni20/symmetry/block_tensor_join.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
 #include <uni20/symmetry/block_tensor_svd.hpp>
@@ -189,5 +190,21 @@ void check_svd(auto const& a, auto const& b)
   EXPECT_EQ(x.truncation.retained_rank, 2u);
   EXPECT_EQ(x.truncation.discarded_weight, y.truncation.discarded_weight);
   factors(x, y);
+}
+
+void check_eigh(auto const& a, auto const& b)
+{
+  auto eig = []<class T>(T const& t) {
+    auto d = block_eigh(t);
+    using Cat = block_tensor_category_t<T>;
+    static_assert(std::same_as<typename decltype(d)::category_type, Cat>);
+    static_assert(std::same_as<typename decltype(d.spectrum())::value_type::category_type, Cat>);
+    auto selected = select_eigh_states(d);
+    return materialize_eigh(d, make_eigh_selection(d.spectrum(), selected.state_ids()));
+  };
+  auto f = eig(a);
+  auto g = eig(b);
+  expect_equal(f.eigenvalues, g.eigenvalues);
+  expect_equal(f.eigenvectors, g.eigenvectors);
 }
 } // namespace uni20::test::planar

@@ -94,14 +94,14 @@ template <uni20::Real R> struct dense_summary
 /// \brief Run the dense flow of `vertex` and carry the two impurities in step with it.
 /// \details `vertex`, `magnetization` and `energy` are the tensors of one model in one basis, spin or charge, and the
 ///          impurities carry the prefactor of the vertex.  `on_round(dense_round<R> const&)` is called once per
-///          round.  The flow takes the `svd` cut, with `clusters` for a tied cluster at the cut, so with
-///          ClusterMode::Keep the bond can exceed `bond`.  Only the two steps of the current round are held.
+///          round.  The flow takes the `svd` cut, with `clusters` placing it near a tied cluster, so
+///          with ClusterMode::Keep the bond can exceed `bond`.  Only the two steps of the current round are held.
 /// \throws std::invalid_argument As dense_hotrg::start and dense_hotrg::flow, and if the trace of a coarse
 ///         tensor is zero or not finite.
 template <uni20::Real R, class OnRound>
 dense_summary<R> dense_run(dense_hotrg::scaled_tensor<R> const& vertex, dense_hotrg::tensor4<R> magnetization,
                            dense_hotrg::tensor4<R> energy, std::size_t bond, int rounds,
-                           uni20::linalg::ClusterMode clusters, OnRound&& on_round)
+                           uni20::linalg::ClusterPolicy<R> const& clusters, OnRound&& on_round)
 {
   auto state = dense_hotrg::start(vertex, {std::move(magnetization), std::move(energy)});
   std::vector<dense_hotrg::saved_step<R>> steps;

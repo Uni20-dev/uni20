@@ -1044,7 +1044,8 @@ metadata.
 
 ### Self-adjoint block eigendecomposition
 
-Include `<uni20/symmetry/block_tensor_eigh.hpp>` for a host map `A : X → X`.
+Include `<uni20/symmetry/block_tensor_eigh.hpp>` for a map `A : X → X` in
+host storage or packed CUDA storage.
 The ordered domain and codomain must have the same space types and equal
 values, including labels and duality. The upper triangle defines the
 self-adjoint matrix by default. Set `triangle` to `linalg::MatrixTriangle::Lower`
@@ -1104,14 +1105,24 @@ selected provider use a complete solve before restricting the candidate
 list.
 Each `Sector` records `used_selected_range`. Its dense arrays retain
 ascending provider order, and `columns` maps each local rank to its
-provider column. Full solves accept the configured host dense `eigh`
+provider column. Full solves on the host accept the configured dense `eigh`
 scalar families and preserve the input precision.
+
+A packed CUDA map uses cuSOLVER for real and complex fp32 and fp64. Its
+blocks need the layouts that CUDA `block_svd` accepts. The eigenvectors of
+each sector stay on the device. The eigenvalues are copied to the host for
+ranking and the cluster policy. `driver` must be `linalg::EighDriver::Default`.
+Another driver throws `std::invalid_argument`.
 
 Materialization builds a bond `B` from the selected multiplicities.
 `eigenvectors` is an isometry `W : B → X` with the original codomain
 legs followed by the bond. `eigenvalues` is a real packed diagonal
 `Λ : B → B` with the original signs. A full selection gives
-`A = W Λ W†`. This eigendecomposition materializes its diagonal on the host.
+`A = W Λ W†`. For a CUDA map, `eigenvectors` stays in the device resources of
+the input and `eigenvalues` is a host tensor. Each block of `eigenvectors`
+takes one device copy for every run of consecutive provider columns. A leading
+cut in algebraic order is one run. Modulus order can alternate between the two
+ends of the spectrum and need more.
 
 ## 10. Decisions made
 
