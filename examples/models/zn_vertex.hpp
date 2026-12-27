@@ -1,11 +1,11 @@
 // zn_vertex.hpp -- a Z(q) vertex built from a list of bond Fourier weights, as a block tensor for
-// abelian_hotrg.hpp and as a dense spin-basis tensor for dense_hotrg.hpp; the block impurity of the
-// energy at zero field; and the dense vertex in an external field with its one-site impurity tensors,
-// in the spin and in the charge basis.
+// abelian_hotrg.hpp and as a dense tensor in the spin or the charge basis for dense_hotrg.hpp; the block
+// impurity of the energy at zero field; and the dense vertex in an external field with its one-site
+// impurity tensors, in the spin and in the charge basis.
 //
-// The weights lambda_0 .. lambda_{q-1} are those of dense_hotrg::bond_weights: the bond matrix
-// W(s - s') of the model has the eigenvalues sqrt(q) lambda_m, with exp(K) taken out of each bond.
-// The physical vertex is exp(log_prefactor) times the tensor.
+// The weights lambda_0 .. lambda_{q-1} are those of bond_weights of a model (clock_model.hpp,
+// potts_model.hpp): the bond matrix W(s - s') of the model has the eigenvalues sqrt(q) lambda_m, with
+// exp(K) taken out of each bond.  The physical vertex is exp(log_prefactor) times the tensor.
 //
 // A field h (in units of J) adds the term -h c(s) to E / J at each site.  The list c, `coupling`
 // below, is the model's; so is the list x of an impurity, `observable` below, the value of a one-site
@@ -48,7 +48,7 @@ inline void require_states(int q)
   if (q < 2) throw std::invalid_argument("zn_vertex: q must be at least 2");
 }
 
-// The conditions dense_hotrg::bond_weights puts on its arguments.
+// The conditions the bond weights of a model put on their arguments.
 template <uni20::Real R> void require_states_and_coupling(int q, R const& K)
 {
   require_states(q);
@@ -135,8 +135,7 @@ dense_hotrg::tensor4<R> sum_over_states(int q, std::vector<R> const& site,
 }
 
 // T[u,l,r,d] = site(u + l - r - d mod q) sqrt(lambda_u lambda_l lambda_r lambda_d), for the Fourier
-// weights `site` of a site factor.  The product under the root is taken in the order of
-// dense_hotrg::vertex, so that site = delta(n, 0) gives that vertex exactly.
+// weights `site` of a site factor.  The product under the root is taken in the order u, l, r, d.
 template <uni20::Real R>
 dense_hotrg::tensor4<R> charge_product(int q, std::vector<R> const& site, std::vector<R> const& lambda,
                                        uni20::Precision p)
@@ -187,14 +186,20 @@ field_weights<R> weights_in_field(int q, std::vector<R> const& coupling, R const
   return {std::move(weight), 2 * K + K * shift, std::move(exponent), shift};
 }
 
+// delta(n, 0), the Fourier weights of site weights that are all 1.
+template <uni20::Real R> std::vector<R> delta_transform(int q, uni20::Precision p)
+{
+  std::vector<R> transform(static_cast<std::size_t>(q), uni20::scalar_at_precision<R>(0, p));
+  transform.front() = uni20::scalar_at_precision<R>(1, p);
+  return transform;
+}
+
 // The Fourier weights w^(n) of the site weights; delta(n, 0) exactly at h = 0, where every w(s) is 1.
 template <uni20::Real R>
 std::vector<R> site_transform(int q, field_weights<R> const& site, R const& h, uni20::Precision p)
 {
   if (h != 0) return from_fourier_weights(q, site.weight, p);
-  std::vector<R> transform(static_cast<std::size_t>(q), uni20::scalar_at_precision<R>(0, p));
-  transform.front() = uni20::scalar_at_precision<R>(1, p);
-  return transform;
+  return delta_transform<R>(q, p);
 }
 
 // w'(s) = dw(s)/dK = (h c(s) - shift) w(s), which is 0 for every s at h = 0.  A weight that is 0 has an
@@ -294,6 +299,20 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
   return {std::move(t), log_prefactor};
 }
 
+/// \brief The dense charge-basis vertex of the bond weights, in the layout [u, l, r, d].
+/// \details T[u,l,r,d] = delta(u + l - r - d mod q) sqrt(lambda_u lambda_l lambda_r lambda_d).  The
+///          working precision is that of log_prefactor.
+/// \throws std::invalid_argument If q < 2, lambda does not have q entries, a weight is negative or
+///         not finite, or log_prefactor is not finite.
+template <uni20::Real R>
+[[nodiscard]] dense_hotrg::scaled_tensor<R> charge_from_weights(int q, std::vector<R> const& lambda,
+                                                                R const& log_prefactor)
+{
+  detail::require_weights(q, lambda, log_prefactor);
+  auto const p = uni20::precision_of(log_prefactor);
+  return {detail::charge_product(q, detail::delta_transform<R>(q, p), lambda, p), log_prefactor};
+}
+
 /// \brief The Z(q) block impurity of the energy per site in units of J, at zero field.
 /// \details T : (l, d) <- (u, r), in the spaces and keys of block_from_weights, has the element
 ///
@@ -370,8 +389,8 @@ template <uni20::Real R>
 /// \details T[u,l,r,d] = w^(u + l - r - d mod q) sqrt(lambda_u lambda_l lambda_r lambda_d), with
 ///          w^(n) = (1/q) sum_s w(s) cos(2 pi n s / q) and w and log_scale as in spin_in_field, of which
 ///          it is the unitary Fourier transform.  At h = 0 w^(n) is delta(n, 0) exactly, and the
-///          tensor is dense_hotrg::vertex element for element.  c must be even in s, which is not
-///          checked.  The working precision is that of K.
+///          tensor is that of charge_from_weights(q, lambda, 2K) element for element.  c must be even in
+///          s, which is not checked.  The working precision is that of K.
 /// \throws std::invalid_argument As spin_in_field.
 template <uni20::Real R>
 [[nodiscard]] dense_hotrg::scaled_tensor<R> charge_in_field(int q, std::vector<R> const& lambda,

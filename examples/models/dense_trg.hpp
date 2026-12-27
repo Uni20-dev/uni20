@@ -34,9 +34,9 @@
 //   * entry access (by design): the model tensor is built on the host and transferred, and the
 //     flow's observer receives a host copy of the coarse tensor, whose transfer matrix it reads.
 //
-// The model tensor, the places, the timing counters, the transfer matrix of a coarse tensor and
-// Onsager's free energy are those of dense_hotrg.hpp.  dense_trg_reference.hpp holds the
-// definitions the step is checked against, written as plain loops.
+// The places, the timing counters, the transfer matrix of a coarse tensor and Onsager's free
+// energy are those of dense_hotrg.hpp.  dense_trg_reference.hpp holds the definitions the step is
+// checked against, written as plain loops.
 #pragma once
 
 #include "dense_hotrg.hpp"
@@ -62,10 +62,8 @@ namespace uni20::examples::dense_trg
 namespace hotrg = uni20::examples::dense_hotrg;
 
 using hotrg::axis_pair;
-using hotrg::critical_coupling;
 using hotrg::host_place;
 using hotrg::idx;
-using hotrg::model;
 using hotrg::onsager_lnz;
 using hotrg::place_of;
 using hotrg::place_type;
@@ -76,7 +74,6 @@ using hotrg::spent;
 using hotrg::tensor3;
 using hotrg::tensor4;
 using hotrg::torus_trace;
-using hotrg::vertex;
 using hotrg::wait_for;
 #if UNI20_EXAMPLE_DENSE_HOTRG_DEVICE
 using hotrg::device_place;

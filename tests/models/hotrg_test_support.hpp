@@ -3,7 +3,6 @@
 
 #include "../../examples/models/abelian_hotrg.hpp"
 #include "../../examples/models/clock_model.hpp"
-#include "../../examples/models/dense_hotrg.hpp"
 #include "../../examples/models/potts_model.hpp"
 #include "../numerics/precision_cases.hpp"
 #include <gtest/gtest.h>
@@ -16,10 +15,30 @@
 
 namespace uni20::test::hotrg_support
 {
+// Which module a row of a test table belongs to.  Only the tests have such a label: a program names the module.
+enum class model
+{
+  clock,
+  potts
+};
+
+// The trace label of a model, as "clock q=3".
+inline std::string trace_name(model which, int q)
+{
+  return std::string(which == model::potts ? "potts" : "clock") + " q=" + std::to_string(q);
+}
+
+// The closed-form critical coupling of the module of a model.
+template <class R> R critical_coupling_of(model which, int q, uni20::Precision p)
+{
+  return which == model::potts ? uni20::examples::potts_model::critical_coupling<R>(q, p)
+                               : uni20::examples::clock_model::critical_coupling<R>(q, p);
+}
+
 // A model in a field: K = J / T, and h in units of J.
 template <class R> struct field_point
 {
-    uni20::examples::dense_hotrg::model which;
+    model which;
     int q;
     R K;
     R h;
@@ -27,26 +46,21 @@ template <class R> struct field_point
 
 template <class R> std::string trace_name(field_point<R> const& at)
 {
-  return std::string(at.which == uni20::examples::dense_hotrg::model::potts ? "potts" : "clock") +
-         " q=" + std::to_string(at.q) + " K=" + format_scalar(at.K) + " h=" + format_scalar(at.h);
+  return trace_name(at.which, at.q) + " K=" + format_scalar(at.K) + " h=" + format_scalar(at.h);
 }
 
 // The Z(q) block vertex of a model at zero field.
-template <class R, class Storage = PackedSparseBlockStorage<>>
-auto block_vertex_of(uni20::examples::dense_hotrg::model which, int q, R const& K)
+template <class R, class Storage = PackedSparseBlockStorage<>> auto block_vertex_of(model which, int q, R const& K)
 {
-  return which == uni20::examples::dense_hotrg::model::potts
-             ? uni20::examples::potts_model::block_vertex<R, Storage>(q, K)
-             : uni20::examples::clock_model::block_vertex<R, Storage>(q, K);
+  return which == model::potts ? uni20::examples::potts_model::block_vertex<R, Storage>(q, K)
+                               : uni20::examples::clock_model::block_vertex<R, Storage>(q, K);
 }
 
 // The block impurity of the energy per site u of that vertex.
-template <class R, class Storage = PackedSparseBlockStorage<>>
-auto block_energy_of(uni20::examples::dense_hotrg::model which, int q, R const& K)
+template <class R, class Storage = PackedSparseBlockStorage<>> auto block_energy_of(model which, int q, R const& K)
 {
-  return which == uni20::examples::dense_hotrg::model::potts
-             ? uni20::examples::potts_model::block_energy<R, Storage>(q, K)
-             : uni20::examples::clock_model::block_energy<R, Storage>(q, K);
+  return which == model::potts ? uni20::examples::potts_model::block_energy<R, Storage>(q, K)
+                               : uni20::examples::clock_model::block_energy<R, Storage>(q, K);
 }
 
 // ln Z / N, the order parameter m and the energy per site u in units of J.
@@ -82,7 +96,7 @@ template <class C, class R> observables<R> enumerate_torus(field_point<R> const&
   std::vector<R> e, c, o;
   for (int s = 0; s < q; ++s)
   {
-    if (which == uni20::examples::dense_hotrg::model::potts)
+    if (which == model::potts)
     {
       e.push_back(C::real(s == 0 ? 1 : 0));
       c.push_back(e.back());
@@ -166,27 +180,6 @@ void expect_central_difference(F const& f, R const& x, R const& analytic, R cons
   EXPECT_TRUE(full <= factor * d * d) << format_scalar(full) << " at step " << format_scalar(d);
   EXPECT_TRUE(half <= full / 3 || full < floor)
       << format_scalar(half) << " after " << format_scalar(full) << ", rounding floor " << format_scalar(floor);
-}
-
-// A dense tensor in the layout [u, l, r, d] as the single block of T : (l, d) <- (u, r), over one sector
-// of the neutral charge.
-template <class R>
-uni20::examples::abelian_hotrg::site_tensor<R> one_block(uni20::symmetry::Symmetry const& symmetry,
-                                                         uni20::examples::dense_hotrg::tensor4<R> const& t, Precision p)
-{
-  auto const nv = t.extent(0), nh = t.extent(1);
-  uni20::symmetry::QNum const neutral = uni20::symmetry::QNum::identity(symmetry);
-  BlockSpace const vertical(symmetry, {{neutral, static_cast<std::size_t>(nv)}}, "y");
-  BlockSpace const horizontal(symmetry, {{neutral, static_cast<std::size_t>(nh)}}, "x");
-  uni20::examples::abelian_hotrg::site_tensor<R> out(symmetry, Codomain{horizontal, vertical},
-                                                     Domain{vertical, horizontal}, {BlockKey<4>{{0, 0, 0, 0}}}, p);
-  auto block = out.block_by_ordinal(0);
-  for (index_type l = 0; l < nh; ++l)
-    for (index_type d = 0; d < nv; ++d)
-      for (index_type u = 0; u < nv; ++u)
-        for (index_type r = 0; r < nh; ++r)
-          block[l, d, u, r] = t[u, l, r, d];
-  return out;
 }
 
 // (smallest kept - largest discarded) over the largest value, over every charge of a cut; 1 if nothing was

@@ -1,8 +1,10 @@
 #include "abelian_hotrg_reference.hpp"
 #include "abelian_hotrg_replay.hpp"
 #include "charge_labels.hpp"
+#include "clock_model.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
+#include "potts_model.hpp"
 
 #include <uni20/core/math_constants.hpp>
 
@@ -11,6 +13,7 @@
 #include <limits>
 #include <numbers>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -37,12 +40,32 @@ hotrg::cut_rule untruncated() { return {.relative_cutoff = 1e-14}; }
 
 hotrg::cut_schedule every_move(hotrg::cut_rule const& rule) { return {.rule = rule}; }
 
-double fraction_of_critical(model which, int q, int numerator, int denominator)
+double fraction(double critical, int numerator, int denominator) { return critical * numerator / denominator; }
+
+// By state difference for a bond, by state for a site: the clock cosine or the Potts delta, from the definition.
+std::vector<long double> clock_coupling(int q)
 {
-  return dense::critical_coupling<double>(which, q, uni20::native_precision<double>()) * numerator / denominator;
+  std::vector<long double> coupling;
+  for (int n = 0; n < q; ++n)
+    coupling.push_back(std::cos(2 * std::numbers::pi_v<long double> * n / q));
+  return coupling;
 }
 
-std::string label(model which, int q) { return std::string(model_name(which)) + " q=" + std::to_string(q); }
+std::vector<long double> potts_coupling(int q)
+{
+  std::vector<long double> coupling(static_cast<std::size_t>(q), 0);
+  coupling.front() = 1;
+  return coupling;
+}
+
+// The Potts order parameter by state; the clock's is its coupling.
+std::vector<long double> potts_order(int q)
+{
+  std::vector<long double> order;
+  for (long double const delta : potts_coupling(q))
+    order.push_back((q * delta - 1) / (q - 1));
+  return order;
+}
 
 struct compensated_sum
 {
@@ -67,17 +90,10 @@ struct torus_averages
 
 // The 2 x 2 torus in the field h: the sums over the q^4 spin configurations of exp(-K E) and of its
 // products with the order parameter and with E, over the eight bonds and the four sites, in long double.
-torus_averages enumerated_torus(model which, int q, double K, double h)
+torus_averages enumerated_torus(std::vector<long double> const& coupling, std::vector<long double> const& order,
+                                double K, double h)
 {
-  bool const potts = which == model::potts;
-  // By state difference for a bond, by state for a site: the clock cosine or the Potts delta.
-  std::vector<long double> coupling, order;
-  for (int n = 0; n < q; ++n)
-  {
-    long double const delta = n == 0 ? 1 : 0;
-    coupling.push_back(potts ? delta : std::cos(2 * std::numbers::pi_v<long double> * n / q));
-    order.push_back(potts ? (q * delta - 1) / (q - 1) : coupling.back());
-  }
+  int const q = static_cast<int>(coupling.size());
   auto at = [](std::vector<long double> const& values, int n) { return values[static_cast<std::size_t>(n)]; };
   auto bond = [&](int a, int b) { return at(coupling, (a - b + q) % q); };
   compensated_sum sum, moment, energy;
@@ -128,12 +144,31 @@ template <uni20::Real R> R yang_magnetization(R const& K)
   return uni20::math::pow(R(one - one / (sinh * sinh * sinh * sinh)), R(one / 8));
 }
 
-dense_round<double> last_dense_round(model which, int q, double K, double h, std::size_t bond, int rounds)
+dense_round<double> last_dense_round(dense::scaled_tensor<double> const& vertex,
+                                     dense::tensor4<double> const& magnetization, dense::tensor4<double> const& energy,
+                                     std::size_t bond, int rounds)
 {
   dense_round<double> last{};
-  (void)dense_run(which, q, K, h, bond, rounds, {}, [&](dense_round<double> const& round) { last = round; });
+  (void)dense_run(vertex, magnetization, energy, bond, rounds, {},
+                  [&](dense_round<double> const& round) { last = round; });
   return last;
 }
+
+// The dense run of the Ising model, the clock model at q = 2, at bond 8 after 12 rounds.
+dense_round<double> last_ising_round(double K, double h)
+{
+  return last_dense_round(clock_model::spin_vertex<double>(2, K, h), clock_model::spin_magnetization<double>(2, K, h),
+                          clock_model::spin_energy<double>(2, K, h), 8, 12);
+}
+
+// A row of the comparison of the dense run with the enumeration.
+struct torus_row
+{
+    std::string label;
+    torus_averages exact;
+    dense::scaled_tensor<double> vertex;
+    dense::tensor4<double> magnetization, energy;
+};
 
 // The number of states a cut kept at a residue; the group is that of the charges the cut kept.
 idx kept_in(hotrg::cut_record<double> const& cut, int charge)
@@ -148,12 +183,14 @@ std::map<int, idx> conjugation_breaking_counts() { return {{0, 3}, {1, 3}, {2, 2
 
 hotrg::site_tensor<double> clock_three()
 {
-  return block_vertex<double>(model::clock, 3, fraction_of_critical(model::clock, 3, 9, 10)).tensor;
+  double const critical = clock_model::critical_coupling<double>(3, uni20::native_precision<double>());
+  return clock_model::block_vertex<double>(3, fraction(critical, 9, 10)).tensor;
 }
 
 hotrg::site_tensor<double> coarse_clock(int q)
 {
-  auto [t, log_prefactor] = block_vertex<double>(model::clock, q, fraction_of_critical(model::clock, q, 1, 1));
+  double const critical = clock_model::critical_coupling<double>(q, uni20::native_precision<double>());
+  auto [t, log_prefactor] = clock_model::block_vertex<double>(q, fraction(critical, 1, 1));
   (void)hotrg::flow(t, log_prefactor, every_move(pairs_rule(8)), 2);
   return std::move(t);
 }
@@ -201,34 +238,43 @@ int run_checks(outputs& out)
   };
   using std::abs;
 
+  auto const precision = uni20::native_precision<double>();
+
   // The block vertex is the dense vertex, the indices of the mirror image looked up by charge.
-  for (auto const& [which, q] : std::vector<std::pair<model, int>>{{model::clock, 3}, {model::potts, 4}})
+  double const vertex_K = 0.5;
+  for (auto const& [label, q, block, expected] :
+       std::vector<std::tuple<std::string, idx, hotrg::scaled_vertex<double>, dense::scaled_tensor<double>>>{
+           {"clock q=3", 3, clock_model::block_vertex<double>(3, vertex_K),
+            clock_model::charge_vertex<double>(3, vertex_K)},
+           {"potts q=4", 4, potts_model::block_vertex<double>(4, vertex_K),
+            potts_model::charge_vertex<double>(4, vertex_K)}})
   {
-    double const K = 0.5;
-    auto const block = block_vertex<double>(which, q, K);
-    auto const expected = dense::vertex<double>(which, q, K);
     auto const mirrored = reference::to_dense_reference(block.tensor);
     auto const vertical = reference::dense_charges(block.tensor.domain().template space<0>());
     auto const horizontal = reference::dense_charges(block.tensor.domain().template space<1>());
     double worst = 0.0, largest = 0.0;
-    for (idx u = 0; u < idx(q); ++u)
-      for (idx l = 0; l < idx(q); ++l)
-        for (idx r = 0; r < idx(q); ++r)
-          for (idx d = 0; d < idx(q); ++d)
+    for (idx u = 0; u < q; ++u)
+      for (idx l = 0; l < q; ++l)
+        for (idx r = 0; r < q; ++r)
+          for (idx d = 0; d < q; ++d)
           {
             double const value = expected.tensor[vertical[u], horizontal[l], horizontal[r], vertical[d]];
             largest = std::max(largest, abs(value));
             worst = std::max(worst, abs(mirrored.at(u, l, r, d) - value));
           }
-    check(mirrored.n == std::array<idx, 4>{idx(q), idx(q), idx(q), idx(q)} && worst <= 4 * eps * largest &&
-              block.log_prefactor == 2 * K,
-          "dense form of the block vertex = dense_hotrg::vertex, " + label(which, q), worst / largest);
+    check(mirrored.n == std::array<idx, 4>{q, q, q, q} && worst <= 4 * eps * largest &&
+              block.log_prefactor == 2 * vertex_K,
+          "dense form of the block vertex = charge_vertex, " + label, worst / largest);
   }
 
   // The definitions: Gram, the 1 x 2 torus of a y step, the 2 x 2 torus of a round.
-  for (auto const& [which, q] : std::vector<std::pair<model, int>>{{model::clock, 3}, {model::potts, 4}})
+  for (auto& [label, vertex] : std::vector<std::pair<std::string, hotrg::scaled_vertex<double>>>{
+           {"clock q=3", clock_model::block_vertex<double>(
+                             3, fraction(clock_model::critical_coupling<double>(3, precision), 9, 10))},
+           {"potts q=4", potts_model::block_vertex<double>(
+                             4, fraction(potts_model::critical_coupling<double>(4, precision), 9, 10))}})
   {
-    auto [t, log_prefactor] = block_vertex<double>(which, q, fraction_of_critical(which, q, 9, 10));
+    auto& [t, log_prefactor] = vertex;
     auto const d = reference::to_dense_reference(t);
     {
       auto const g = reference::to_dense_reference(hotrg::gram_y(t));
@@ -239,36 +285,35 @@ int run_checks(outputs& out)
         worst = std::max(worst, abs(g.data[i] - expected.data[i]));
         scale = std::max(scale, abs(expected.data[i]));
       }
-      check(g.n == expected.n && worst <= 32 * eps * scale, "Gram = four-tensor loop, " + label(which, q),
-            worst / scale);
+      check(g.n == expected.n && worst <= 32 * eps * scale, "Gram = four-tensor loop, " + label, worst / scale);
     }
     double const column = reference::column_torus_reference(d);
     double const step = hotrg::torus_trace(hotrg::step_y(t, untruncated()).tensor);
-    check(abs(step - column) <= 128 * eps * column, "untruncated y step keeps the 1 x 2 torus, " + label(which, q),
+    check(abs(step - column) <= 128 * eps * column, "untruncated y step keeps the 1 x 2 torus, " + label,
           abs(step - column) / column);
     double const expected = log_prefactor + std::log(reference::square_torus_reference(d)) / 4.0;
     auto const record = hotrg::flow(t, log_prefactor, every_move(untruncated()), 1);
-    check(abs(record.lnz.at(0) - expected) <= 64 * eps, "untruncated round keeps the 2 x 2 torus, " + label(which, q),
+    check(abs(record.lnz.at(0) - expected) <= 64 * eps, "untruncated round keeps the 2 x 2 torus, " + label,
           abs(record.lnz.at(0) - expected));
   }
 
   for (int q : {3, 4})
   {
-    double const K = fraction_of_critical(model::clock, q, 9, 10);
-    auto [t, log_prefactor] = block_vertex<double>(model::clock, q, K);
+    double const K = fraction(clock_model::critical_coupling<double>(q, precision), 9, 10);
+    auto [t, log_prefactor] = clock_model::block_vertex<double>(q, K);
     auto const record = hotrg::flow(t, log_prefactor, every_move(untruncated()), 1);
     double const z = std::exp(4 * record.lnz.at(0));
-    double const exact = enumerated_torus(model::clock, q, K, 0.0).partition_function;
-    check(abs(z - exact) <= 128 * eps * exact, "2 x 2 torus = enumeration, " + label(model::clock, q),
+    double const exact = enumerated_torus(clock_coupling(q), clock_coupling(q), K, 0.0).partition_function;
+    check(abs(z - exact) <= 128 * eps * exact, "2 x 2 torus = enumeration, clock q=" + std::to_string(q),
           abs(z - exact) / exact);
   }
 
   // Onsager at q = 2, bond 8, 12 rounds.
-  double const ising_critical = dense::critical_coupling<double>(model::clock, 2, uni20::native_precision<double>());
+  double const ising_critical = clock_model::critical_coupling<double>(2, precision);
   for (auto const& [K, bound, where] :
        std::vector<std::tuple<double, double, std::string>>{{0.40, 1e-5, "K = 0.40"}, {ising_critical, 5e-5, "K_c"}})
   {
-    auto [t, log_prefactor] = block_vertex<double>(model::clock, 2, K);
+    auto [t, log_prefactor] = clock_model::block_vertex<double>(2, K);
     auto const record = hotrg::flow(t, log_prefactor, every_move(pairs_rule(8)), 12);
     double const exact = dense::onsager_lnz<double>(K);
     double const error = abs(record.lnz.back() - exact) / exact;
@@ -286,14 +331,14 @@ int run_checks(outputs& out)
     double const slope = (dense::onsager_lnz(K + step) - dense::onsager_lnz(K - step)) / (2 * step);
     double const difference = abs(exact + slope);
     check(difference < 1e-6, "closed form of Onsager's u = -d(ln Z / N)/dK at " + where + ", step 1e-4", difference);
-    double const error = abs(last_dense_round(model::clock, 2, K, 0.0, 8, 12).energy - exact);
+    double const error = abs(last_ising_round(K, 0.0).energy - exact);
     check(error < 2e-3, "dense run: u = Onsager at " + where + ", bond 8, 12 rounds", error);
   }
   // The block run at the same points, u by the replay of its isometries with the energy impurity.  Measured:
   // 4.1e-4 and 6.7e-4, the truncation at bond 8, as in the dense run.
   for (auto const& [K, where] : std::vector<std::pair<double, std::string>>{{0.40, "K = 0.40"}, {0.50, "K = 0.50"}})
   {
-    auto const vertex = block_vertex<double>(model::clock, 2, K);
+    auto const vertex = clock_model::block_vertex<double>(2, K);
     auto [t, log_prefactor] = vertex;
     std::vector<hotrg::saved_step<double>> steps;
     (void)hotrg::flow(t, log_prefactor, every_move(pairs_rule(8)), 12, nullptr, hotrg::step_saver<double>{&steps});
@@ -305,21 +350,27 @@ int run_checks(outputs& out)
   // magnetization; this one is small, and it saturates the block from round 9.
   {
     double const K = 0.50;
-    double const error = abs(last_dense_round(model::clock, 2, K, 1e-4, 8, 12).magnetization - yang_magnetization(K));
+    double const error = abs(last_ising_round(K, 1e-4).magnetization - yang_magnetization(K));
     check(error < 1e-3, "dense run: m = Yang at K = 0.50, h = 1e-4, bond 8, 12 rounds", error);
   }
 
   // The dense run without truncation, in a field.  Equal in exact arithmetic, quantities of order one.
   // Measured, in epsilon: ln Z / N 2.0, m 2.5, u 7.0; the bound is more than 8 times the largest.
-  for (auto const& [which, K, h, where] : std::vector<std::tuple<model, double, double, std::string>>{
-           {model::clock, 0.75, 0.2, ", K = 0.75, h = 0.2"}, {model::potts, 1.0, -0.2, ", K = 1, h = -0.2"}})
+  double const clock_K = 0.75, clock_h = 0.2, potts_K = 1.0, potts_h = -0.2;
+  for (auto const& [label, exact, vertex, magnetization, energy] : std::vector<torus_row>{
+           {"clock q=3, K = 0.75, h = 0.2", enumerated_torus(clock_coupling(3), clock_coupling(3), clock_K, clock_h),
+            clock_model::spin_vertex<double>(3, clock_K, clock_h),
+            clock_model::spin_magnetization<double>(3, clock_K, clock_h),
+            clock_model::spin_energy<double>(3, clock_K, clock_h)},
+           {"potts q=3, K = 1, h = -0.2", enumerated_torus(potts_coupling(3), potts_order(3), potts_K, potts_h),
+            potts_model::spin_vertex<double>(3, potts_K, potts_h),
+            potts_model::spin_magnetization<double>(3, potts_K, potts_h),
+            potts_model::spin_energy<double>(3, potts_K, potts_h)}})
   {
-    auto const exact = enumerated_torus(which, 3, K, h);
-    auto const run = last_dense_round(which, 3, K, h, 9, 1);
+    auto const run = last_dense_round(vertex, magnetization, energy, 9, 1);
     auto const row = [&](std::string const& quantity, double value, double expected) {
       double const error = abs(value - expected);
-      check(error <= 128 * eps,
-            "dense run: " + quantity + " of the 2 x 2 torus = enumeration, " + label(which, 3) + where, error);
+      check(error <= 128 * eps, "dense run: " + quantity + " of the 2 x 2 torus = enumeration, " + label, error);
     };
     row("ln Z / N", run.lnz, exact.lnz);
     row("m", run.magnetization, exact.magnetization);
@@ -328,8 +379,8 @@ int run_checks(outputs& out)
 
   {
     double const K = 0.3;
-    auto [four, log_four] = block_vertex<double>(model::clock, 4, K);
-    auto [two, log_two] = block_vertex<double>(model::clock, 2, K / 2);
+    auto [four, log_four] = clock_model::block_vertex<double>(4, K);
+    auto [two, log_two] = clock_model::block_vertex<double>(2, K / 2);
     auto const clock = hotrg::flow(four, log_four, every_move(untruncated()), 1);
     auto const ising = hotrg::flow(two, log_two, every_move(untruncated()), 1);
     double const error = abs(clock.lnz.at(0) - 2 * ising.lnz.at(0));
@@ -337,18 +388,18 @@ int run_checks(outputs& out)
   }
   {
     double const K = 0.5;
-    double const lhs = std::exp(2 * K) * hotrg::torus_trace(block_vertex<double>(model::clock, 3, K).tensor);
-    double const potts_K = 3 * K / 2;
-    double const rhs = std::exp(-K) * std::exp(2 * potts_K) *
-                       hotrg::torus_trace(block_vertex<double>(model::potts, 3, potts_K).tensor);
+    double const lhs = std::exp(2 * K) * hotrg::torus_trace(clock_model::block_vertex<double>(3, K).tensor);
+    double const matching_potts_K = 3 * K / 2;
+    double const rhs = std::exp(-K) * std::exp(2 * matching_potts_K) *
+                       hotrg::torus_trace(potts_model::block_vertex<double>(3, matching_potts_K).tensor);
     double const error = abs(lhs - rhs) / std::max(abs(lhs), abs(rhs));
     check(error <= 16 * eps, "3-state clock at K = Potts at 3K/2, minus K", error);
   }
 
   // The cut rules.
   {
-    double const K = dense::critical_coupling<double>(model::clock, 3, uni20::native_precision<double>());
-    auto [t, log_prefactor] = block_vertex<double>(model::clock, 3, K);
+    double const K = clock_model::critical_coupling<double>(3, precision);
+    auto [t, log_prefactor] = clock_model::block_vertex<double>(3, K);
     auto const record = hotrg::flow(t, log_prefactor, every_move(pairs_rule(10)), 3);
     bool equal = true;
     double worst = 0.0;
@@ -361,7 +412,8 @@ int run_checks(outputs& out)
     check(equal && worst <= std::sqrt(eps), "pairs keeps D_1 = D_2 at q = 3, K_c, bond 10", worst);
   }
   {
-    auto [t, log_prefactor] = block_vertex<double>(model::potts, 3, fraction_of_critical(model::potts, 3, 9, 10));
+    auto [t, log_prefactor] =
+        potts_model::block_vertex<double>(3, fraction(potts_model::critical_coupling<double>(3, precision), 9, 10));
     // Split: the default keeps a tied cluster whole, so the bond can exceed 12.
     auto const record = hotrg::flow(
         t, log_prefactor,
@@ -381,8 +433,8 @@ int run_checks(outputs& out)
           static_cast<double>(y.cut.bond()));
   }
   {
-    double const K = dense::critical_coupling<double>(model::clock, 3, uni20::native_precision<double>());
-    auto [a, a_scale] = block_vertex<double>(model::clock, 3, K);
+    double const K = clock_model::critical_coupling<double>(3, precision);
+    auto [a, a_scale] = clock_model::block_vertex<double>(3, K);
     hotrg::cut_schedule pairs = every_move(pairs_rule(10));
     auto const first = hotrg::flow(a, a_scale, pairs, 3);
     hotrg::cut_schedule replay = every_move({.kind = hotrg::cut_kind::global, .total = 1});
@@ -391,7 +443,7 @@ int run_checks(outputs& out)
       replay.moves.push_back(first.cut_y[r].kept);
       replay.moves.push_back(first.cut_x[r].kept);
     }
-    auto [b, b_scale] = block_vertex<double>(model::clock, 3, K);
+    auto [b, b_scale] = clock_model::block_vertex<double>(3, K);
     auto const second = hotrg::flow(b, b_scale, replay, 3);
     double worst = 0.0;
     for (idx r = 0; r < first.lnz.size(); ++r)
@@ -477,7 +529,7 @@ int run_checks(outputs& out)
     options const defaults;
     int const q = 5;
     double const K = coupling<double>("0.90592", uni20::native_precision<double>());
-    auto [t, log_prefactor] = block_vertex<double>(model::clock, q, K);
+    auto [t, log_prefactor] = clock_model::block_vertex<double>(q, K);
     (void)hotrg::flow(
         t, log_prefactor,
         every_move({.kind = hotrg::cut_kind::global, .total = 16, .clusters = uni20::linalg::ClusterMode::Split}), 3);
@@ -505,8 +557,8 @@ int run_checks(outputs& out)
 
   // 3-state Potts at K_c: exact x_sigma = 2/15 and x_epsilon = 4/5, sanity ranges only.
   {
-    double const K = dense::critical_coupling<double>(model::potts, 3, uni20::native_precision<double>());
-    auto [t, log_prefactor] = block_vertex<double>(model::potts, 3, K);
+    double const K = potts_model::critical_coupling<double>(3, precision);
+    auto [t, log_prefactor] = potts_model::block_vertex<double>(3, K);
     (void)hotrg::flow(t, log_prefactor, every_move(pairs_rule(24)), 5);
     options const defaults;
     auto const ring = read_ring_levels(t, 2, 3, defaults.levels, defaults.krylov_dimension);

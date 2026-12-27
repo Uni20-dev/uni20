@@ -167,34 +167,47 @@ template <uni20::Real R> [[nodiscard]] R torus(tensor4<R> const& site, int width
   return sum + carry;
 }
 
-/// \brief The weight of one bond between spins that differ by `delta`, divided by its largest value.
-/// \details exp(K (cos(2 pi delta / q) - 1)) for the clock model and exp(K (delta_{delta, 0} - 1))
-///          for the Potts model.  The removed factor exp(K) per bond is 2 K per site in ln Z.
-template <uni20::Real R> [[nodiscard]] std::vector<R> boltzmann_weights(model which, int q, R const& K)
+/// \brief The weights of one bond of the q-state clock model between spins that differ by
+///        delta = 0 .. q - 1, divided by the largest: exp(K (cos(2 pi delta / q) - 1)).
+/// \details The removed factor exp(K) per bond is 2 K per site in ln Z.
+template <uni20::Real R> [[nodiscard]] std::vector<R> clock_boltzmann_weights(int q, R const& K)
+{
+  auto const p = uni20::precision_of(K);
+  R const one = uni20::scalar_at_precision<R>(1, p);
+  std::vector<R> weight;
+  for (int delta = 0; delta < q; ++delta)
+  {
+    R const energy = uni20::math::cospi(one * (2 * delta) / q) - one;
+    weight.push_back(uni20::math::exp(K * energy));
+  }
+  return weight;
+}
+
+/// \brief The same weights of the q-state Potts model: exp(K (delta_{delta, 0} - 1)).
+template <uni20::Real R> [[nodiscard]] std::vector<R> potts_boltzmann_weights(int q, R const& K)
 {
   auto const p = uni20::precision_of(K);
   R const zero = uni20::scalar_at_precision<R>(0, p), one = uni20::scalar_at_precision<R>(1, p);
   std::vector<R> weight;
   for (int delta = 0; delta < q; ++delta)
   {
-    R const energy =
-        which == model::potts ? (delta == 0 ? zero : -one) : uni20::math::cospi(one * (2 * delta) / q) - one;
+    R const energy = delta == 0 ? zero : -one;
     weight.push_back(uni20::math::exp(K * energy));
   }
   return weight;
 }
 
 /// \brief ln Z per site of the L x L torus, by summing over every spin configuration.
-/// \details The q^(L L) weights are positive and take few distinct values, so a running sum would
-///          repeat one rounding error thousands of times: more than 100 epsilon in ln Z per site
-///          of the 4 x 4 Ising torus in double precision.  The sum is therefore compensated
-///          (Neumaier), which keeps this reference more accurate than the flow it is compared
-///          with.
-template <uni20::Real R> [[nodiscard]] R enumerated_lnz_per_site(model which, int q, R const& K, int L)
+/// \details `weight` holds the q bond weights of one of the functions above, and `K` restores the factor they leave
+///          out.  The q^(L L) weights are positive and take few distinct values, so a running sum would repeat one
+///          rounding error thousands of times: more than 100 epsilon in ln Z per site of the 4 x 4 Ising torus in
+///          double precision.  The sum is therefore compensated (Neumaier), which keeps this reference more accurate
+///          than the flow it is compared with.
+template <uni20::Real R> [[nodiscard]] R enumerated_lnz_per_site(std::vector<R> const& weight, R const& K, int L)
 {
   auto const p = uni20::precision_of(K);
+  int const q = static_cast<int>(weight.size());
   int const sites = L * L;
-  auto const weight = boltzmann_weights(which, q, K);
   auto of = [&](int from, int to) { return weight[static_cast<std::size_t>(((from - to) % q + q) % q)]; };
   std::vector<int> spin(static_cast<std::size_t>(sites), 0);
   R z = uni20::scalar_at_precision<R>(0, p), carry = z;
@@ -223,9 +236,9 @@ template <uni20::Real R> [[nodiscard]] R enumerated_lnz_per_site(model which, in
 ///        closes into after one step.
 /// \details Each site is the other's neighbour to the right, to the left, above and below, so
 ///          the two spins share four bonds, two in each direction.
-template <uni20::Real R> [[nodiscard]] R enumerated_lnz_per_site_of_two(model which, int q, R const& K)
+template <uni20::Real R> [[nodiscard]] R enumerated_lnz_per_site_of_two(std::vector<R> const& weight, R const& K)
 {
-  auto const weight = boltzmann_weights(which, q, K);
+  int const q = static_cast<int>(weight.size());
   R z = uni20::scalar_at_precision<R>(0, uni20::precision_of(K));
   for (int first = 0; first < q; ++first)
     for (int second = 0; second < q; ++second)

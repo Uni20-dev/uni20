@@ -97,11 +97,6 @@ enum class axis
   y,
   x
 };
-enum class model
-{
-  clock,
-  potts
-};
 
 // How a step cuts the gram.  The gram is symmetric positive semidefinite, so its leading singular
 // vectors are its leading eigenvectors. Randomized methods approximate their subspace.
@@ -340,7 +335,7 @@ inline void require(bool ok, char const* what)
 } // namespace detail
 
 // ---------------------------------------------------------------------------------------------
-// models
+// the initial tensor
 // ---------------------------------------------------------------------------------------------
 
 /// \brief A tensor and the logarithm of the positive scalar multiplying it.
@@ -361,86 +356,6 @@ template <uni20::Real R> R pi_value(uni20::Precision p)
     return uni20::pi<R>;
 }
 } // namespace detail
-
-/// \brief Bond Fourier weights with exp(K) factored out, for ferromagnetic K > 0.
-/// \details The 1/sqrt(q) factor makes the contracted vertex network the partition function.
-///          Clock: sum_s cos(2*pi*m*s/q) exp(K*(cos(2*pi*s/q)-1)) / sqrt(q).
-///          Potts: lambda_0 = (1+(q-1)exp(-K))/sqrt(q), lambda_m = (1-exp(-K))/sqrt(q).
-template <uni20::Real R> [[nodiscard]] std::vector<R> bond_weights(model which, int q, R const& K)
-{
-  detail::require(q >= 2 && uni20::isfinite(K) && K > 0, "finite ferromagnetic K > 0 and q >= 2 required");
-  auto const p = uni20::precision_of(K);
-  detail::require(!p.is_exact(), "finite working precision required");
-  R const one = uni20::scalar_at_precision<R>(1, p);
-  R const root = uni20::math::sqrt(uni20::scalar_at_precision<R>(q, p));
-  std::vector<R> lambda(static_cast<std::size_t>(q), uni20::scalar_at_precision<R>(0, p));
-  for (int m = 0; m < q; ++m)
-  {
-    if (which == model::potts || q == 2 || q == 3)
-    {
-      R const exponent = which == model::potts ? K : (q == 2 ? 2 * K : K + K / 2);
-      lambda[static_cast<std::size_t>(m)] =
-          (m == 0 ? one + (q - 1) * uni20::math::exp(-exponent) : -uni20::math::expm1(-exponent)) / root;
-    }
-    else if (q == 4)
-    {
-      R const e = uni20::math::exp(-K), difference = -uni20::math::expm1(-K);
-      lambda[static_cast<std::size_t>(m)] =
-          (m == 0 ? (one + e) * (one + e) : (m == 2 ? difference * difference : -uni20::math::expm1(-2 * K))) / 2;
-    }
-    else
-      for (int spin = 0; spin < q; ++spin)
-      {
-        R const angle = one * spin / q;
-        R const sine = uni20::math::sinpi(angle);
-        lambda[static_cast<std::size_t>(m)] +=
-            uni20::math::cospi(2 * m * angle) * uni20::math::exp(-2 * K * sine * sine) / root;
-      }
-  }
-  for (R const& value : lambda)
-    detail::require(uni20::isfinite(value) && value >= 0, "bond Fourier weight unresolved at the working precision");
-  return lambda;
-}
-
-//
-//                 u
-//                 | sqrt(lambda_u)
-//            +----+----+
-//  sqrt   l -|  delta  |- r   sqrt
-//            +----+----+
-//                 | sqrt(lambda_d)
-//                 d
-//
-/// \brief Charge-basis clock/Potts vertex with the scale exp(2K) stored logarithmically.
-/// \details T[u,l,r,d] = delta(u+l-r-d mod q) sqrt(lambda_u lambda_l lambda_r lambda_d).
-///          Both the tensor elements and its log scale retain the precision of K.
-template <uni20::Real R> [[nodiscard]] scaled_tensor<R> vertex(model which, int q, R const& K)
-{
-  auto const lambda = bond_weights(which, q, K);
-  auto const p = uni20::precision_of(K);
-  tensor4<R> t(q, q, q, q, p);
-  for (idx up = 0; up < q; ++up)
-    for (idx left = 0; left < q; ++left)
-      for (idx right = 0; right < q; ++right)
-        for (idx down = 0; down < q; ++down)
-          if (((up + left - right - down) % q + q) % q == 0)
-            t[up, left, right, down] = uni20::math::sqrt(lambda[up] * lambda[left] * lambda[right] * lambda[down]);
-  R log_scale = 2 * K;
-  detail::require(uni20::isfinite(log_scale),
-                  "the physical log scale is not representable at this scalar's exponent range");
-  return {std::move(t), std::move(log_scale)};
-}
-
-/// \brief Closed-form critical coupling J/Tc evaluated at the selected precision.
-template <uni20::Real R> [[nodiscard]] R critical_coupling(model which, int q, uni20::Precision p)
-{
-  R const one = uni20::scalar_at_precision<R>(1, p);
-  if (which == model::potts) return uni20::math::log1p(uni20::math::sqrt(one * q));
-  if (q == 2) return uni20::math::log1p(uni20::math::sqrt(2 * one)) / 2;
-  if (q == 3) return 2 * uni20::math::log1p(uni20::math::sqrt(3 * one)) / 3;
-  if (q == 4) return uni20::math::log1p(uni20::math::sqrt(2 * one));
-  throw std::invalid_argument("dense_hotrg: no closed-form Tc for this clock model");
-}
 
 // ---------------------------------------------------------------------------------------------
 // small pieces

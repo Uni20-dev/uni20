@@ -1,9 +1,12 @@
 // The block HOTRG engine with charges labelled by QNum: no symmetry, parity and a product of factors, which
 // integer labels of one U(1) or Z(N) factor cannot name.
 #include "../../examples/models/abelian_hotrg.hpp"
+#include "../../examples/models/abelian_hotrg_replay.hpp"
 #include "../../examples/models/charge_labels.hpp"
 #include "../../examples/models/clock_model.hpp"
 #include "../../examples/models/dense_hotrg.hpp"
+#include "../../examples/models/empty_symmetry.hpp"
+#include "../../examples/models/potts_model.hpp"
 #include "../../examples/models/xy_model.hpp"
 #include "../numerics/precision_cases.hpp"
 #include "hotrg_test_support.hpp"
@@ -29,8 +32,10 @@ namespace hotrg = uni20::examples::abelian_hotrg;
 namespace charge_labels = uni20::examples::charge_labels;
 namespace clock_model = uni20::examples::clock_model;
 namespace dense = uni20::examples::dense_hotrg;
+namespace potts_model = uni20::examples::potts_model;
 namespace xy_model = uni20::examples::xy_model;
 using hotrg::idx;
+using uni20::examples::with_empty_symmetry;
 
 // The element types uni20::block_svd has a provider for, as in test_zn_hotrg.cpp.
 using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, PrecisionCase<PrecisionKind::float64, false>
@@ -79,11 +84,10 @@ template <class C> dense::scaled_tensor<typename C::real_type> field_ising_verte
   return clock_model::spin_vertex<R>(2, C::real(1) / 2, -C::real(1) / 10);
 }
 
-// The no-symmetry vertex: field_ising_vertex as one block over Symmetry::trivial(), with its log prefactor.
+// The no-symmetry vertex: field_ising_vertex with an empty symmetry.
 template <class C> hotrg::scaled_vertex<typename C::real_type> no_symmetry_vertex()
 {
-  auto const spin = field_ising_vertex<C>();
-  return {one_block(Symmetry::trivial(), spin.tensor, C::precision()), spin.log_scale};
+  return with_empty_symmetry(field_ising_vertex<C>());
 }
 
 // The symmetry of the product vertex and its charge (a, b).
@@ -123,6 +127,114 @@ template <class Call> std::string refusal(Call&& call)
   return {};
 }
 
+// A tensor of extents (u, l, r, d) with different entries.
+template <class C>
+dense::tensor4<typename C::real_type> numbered_tensor(dense::idx u, dense::idx l, dense::idx r, dense::idx d)
+{
+  dense::tensor4<typename C::real_type> t(u, l, r, d, C::precision());
+  int next = 0;
+  for (dense::idx a = 0; a < u; ++a)
+    for (dense::idx b = 0; b < l; ++b)
+      for (dense::idx c = 0; c < r; ++c)
+        for (dense::idx e = 0; e < d; ++e)
+          t[a, b, c, e] = C::real(++next);
+  return t;
+}
+
+TYPED_TEST(AbelianHotrgLabels, EmptySymmetryKeepsEveryElement)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const t = numbered_tensor<C>(2, 3, 3, 2);
+  auto const expect_the_elements_of_t = [&](auto const& site) {
+    ASSERT_EQ(site.stored_block_count(), 1u);
+    EXPECT_TRUE(site.symmetry() == Symmetry::trivial());
+    EXPECT_EQ(site.codomain().template space<0>().label(), "x");
+    EXPECT_EQ(site.codomain().template space<1>().label(), "y");
+    EXPECT_EQ(site.domain().template space<0>().label(), "y");
+    EXPECT_EQ(site.domain().template space<1>().label(), "x");
+    auto const block = site.block(site.stored_keys().front());
+    for (dense::idx l = 0; l < 3; ++l)
+      for (dense::idx d = 0; d < 2; ++d)
+        for (dense::idx u = 0; u < 2; ++u)
+          for (dense::idx r = 0; r < 3; ++r)
+            expect_equal(block[l, d, u, r], t[u, l, r, d]);
+  };
+  auto const site = with_empty_symmetry(t, C::precision());
+  expect_the_elements_of_t(site);
+  expect_the_elements_of_t(with_empty_symmetry<R, ParallelPackedSparseBlockStorage<>>(t, C::precision()));
+
+  R const log_scale = C::real(3) / 4;
+  auto const scaled = with_empty_symmetry(dense::scaled_tensor<R>{t, log_scale});
+  EXPECT_TRUE(same_tensor(scaled.tensor, site));
+  expect_equal(scaled.log_prefactor, log_scale);
+}
+
+TYPED_TEST(AbelianHotrgLabels, EmptySymmetryRefusesBadLegs)
+{
+  using C = TypeParam;
+  auto const refused = [](dense::idx u, dense::idx l, dense::idx r, dense::idx d) {
+    auto const t = numbered_tensor<C>(u, l, r, d);
+    return refusal([&] { (void)with_empty_symmetry(t, C::precision()); });
+  };
+  EXPECT_EQ(refused(2, 3, 3, 4), "empty_symmetry: u and d differ in dimension");
+  EXPECT_EQ(refused(2, 3, 4, 2), "empty_symmetry: l and r differ in dimension");
+  // A leg of dimension zero: the refusal is the library's.
+  EXPECT_THROW((void)with_empty_symmetry(numbered_tensor<C>(0, 3, 3, 0), C::precision()), std::invalid_argument);
+  EXPECT_THROW((void)with_empty_symmetry(numbered_tensor<C>(2, 0, 0, 2), C::precision()), std::invalid_argument);
+}
+
+// A vertex in a field with the impurities of m and of u, in one basis.
+template <class R> struct field_tensors
+{
+    dense::scaled_tensor<R> vertex;
+    dense::tensor4<R> m, u;
+};
+
+// ln Z / N, m and u after one round of the block engine without truncation.
+template <class R> observables<R> one_untruncated_round(field_tensors<R> const& at)
+{
+  auto const unit = with_empty_symmetry(at.vertex);
+  auto const p = uni20::precision_of(at.vertex.log_scale);
+  auto state = hotrg::start(unit, {with_empty_symmetry(at.m, p), with_empty_symmetry(at.u, p)});
+  auto t = unit.tensor;
+  auto const record = hotrg::flow(
+      t, unit.log_prefactor, every_move({.relative_cutoff = 1e-14}), 1, nullptr,
+      [&](hotrg::axis along, auto const& step, R const& norm) { hotrg::advance(state, {along, step.isometry, norm}); });
+  return {record.lnz.at(0), hotrg::expectation(state, 0), hotrg::expectation(state, 1)};
+}
+
+// At q = 3 the charge basis in a field is not its own mirror image; the spin basis is.
+TYPED_TEST(AbelianHotrgLabels, EmptySymmetryGivesTheSamePhysicsInBothBases)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const check = [](char const* name, field_tensors<R> const& spin, field_tensors<R> const& charge) {
+    SCOPED_TRACE(name);
+    auto const expected = one_untruncated_round(spin);
+    EXPECT_TRUE(expected.m != 0 && expected.u != 0);
+    // Measured on macOS arm64, in epsilon, the largest of the three cases, float32 and float64: ln Z / N 3 and 2,
+    // m 3.3 and 1.5, u 6 and 6.
+    expect_observables_near(one_untruncated_round(charge), expected,
+                            {64 * C::epsilon(), 64 * C::epsilon(), 128 * C::epsilon()});
+  };
+  auto const clock = [&](char const* name, int q, R const& K, R const& h) {
+    check(name,
+          {clock_model::spin_vertex<R>(q, K, h), clock_model::spin_magnetization<R>(q, K, h),
+           clock_model::spin_energy<R>(q, K, h)},
+          {clock_model::charge_vertex<R>(q, K, h), clock_model::charge_magnetization<R>(q, K, h),
+           clock_model::charge_energy<R>(q, K, h)});
+  };
+  clock("clock q=2", 2, C::real(1) / 2, -C::real(1) / 10);
+  clock("clock q=3", 3, C::real(3) / 4, C::real(1) / 5);
+  R const K = C::real(1), h = -C::real(1) / 5;
+  check("potts q=3",
+        {potts_model::spin_vertex<R>(3, K, h), potts_model::spin_magnetization<R>(3, K, h),
+         potts_model::spin_energy<R>(3, K, h)},
+        {potts_model::charge_vertex<R>(3, K, h), potts_model::charge_magnetization<R>(3, K, h),
+         potts_model::charge_energy<R>(3, K, h)});
+}
+
 // Against the dense engine: a tensor without symmetry is one block of the neutral charge, and every rule
 // cuts it as the dense engine does.
 TYPED_TEST(AbelianHotrgLabels, NoSymmetryMatchesTheDenseEngine)
@@ -147,7 +259,8 @@ TYPED_TEST(AbelianHotrgLabels, NoSymmetryMatchesTheDenseEngine)
   // Measured: the smallest gap is 4.2e-6 of the largest value (float32 and float64), the same under every rule,
   // at the x cut of the third round, where the largest discarded value is 2.7e-6 of the largest value.  Relative
   // to the smallest kept value, every gap is at least 0.055.  The library ties values within 2.5e-3 of each
-  // other in float32 (spectral_clusters.hpp), so no cut of this flow is tied.
+  // other in float32 (spectral_clusters.hpp), and the smallest gap is also above 32 eps of the largest value,
+  // which is 3.8e-6 in float32, so no cut of this flow is tied.
   R const no_tie = C::real(1) / 1000000;
   for (auto const& [name, rule] : rules)
   {

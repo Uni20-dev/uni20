@@ -26,17 +26,51 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <stdexcept>
 #include <vector>
 
 namespace uni20::examples::clock_model
 {
 
-/// \brief The bond Fourier weights with exp(K) factored out, as dense_hotrg::bond_weights.
+/// \brief The bond Fourier weights with exp(K) factored out, for ferromagnetic K > 0.
+/// \details lambda_m = sum_s cos(2 pi m s / q) exp(K (cos(2 pi s / q) - 1)) / sqrt(q).  The 1/sqrt(q)
+///          makes the contracted vertex network the partition function.
 /// \throws std::invalid_argument For q < 2, K not finite and positive, or a weight that is not
 ///         resolved at the working precision.
 template <uni20::Real R> [[nodiscard]] std::vector<R> bond_weights(int q, R const& K)
 {
-  return dense_hotrg::bond_weights(dense_hotrg::model::clock, q, K);
+  zn_vertex::detail::require_states_and_coupling(q, K);
+  auto const p = uni20::precision_of(K);
+  R const one = uni20::scalar_at_precision<R>(1, p);
+  R const root = uni20::math::sqrt(uni20::scalar_at_precision<R>(q, p));
+  std::vector<R> lambda(static_cast<std::size_t>(q), uni20::scalar_at_precision<R>(0, p));
+  for (int m = 0; m < q; ++m)
+  {
+    if (q == 2 || q == 3)
+    {
+      R const exponent = q == 2 ? 2 * K : K + K / 2;
+      lambda[static_cast<std::size_t>(m)] =
+          (m == 0 ? one + (q - 1) * uni20::math::exp(-exponent) : -uni20::math::expm1(-exponent)) / root;
+    }
+    else if (q == 4)
+    {
+      R const e = uni20::math::exp(-K), difference = -uni20::math::expm1(-K);
+      lambda[static_cast<std::size_t>(m)] =
+          (m == 0 ? (one + e) * (one + e) : (m == 2 ? difference * difference : -uni20::math::expm1(-2 * K))) / 2;
+    }
+    else
+      for (int spin = 0; spin < q; ++spin)
+      {
+        R const angle = one * spin / q;
+        R const sine = uni20::math::sinpi(angle);
+        lambda[static_cast<std::size_t>(m)] +=
+            uni20::math::cospi(2 * m * angle) * uni20::math::exp(-2 * K * sine * sine) / root;
+      }
+  }
+  for (R const& value : lambda)
+    if (!uni20::isfinite(value) || !(value >= 0))
+      throw std::invalid_argument("clock_model: bond Fourier weight unresolved at the working precision");
+  return lambda;
 }
 
 /// \brief The derivatives d lambda_m / dK of bond_weights(q, K).
@@ -77,7 +111,11 @@ template <uni20::Real R> [[nodiscard]] std::vector<R> bond_weight_derivatives(in
 /// \throws std::invalid_argument For any other q.
 template <uni20::Real R> [[nodiscard]] R critical_coupling(int q, uni20::Precision p)
 {
-  return dense_hotrg::critical_coupling<R>(dense_hotrg::model::clock, q, p);
+  R const one = uni20::scalar_at_precision<R>(1, p);
+  if (q == 2) return uni20::math::log1p(uni20::math::sqrt(2 * one)) / 2;
+  if (q == 3) return 2 * uni20::math::log1p(uni20::math::sqrt(3 * one)) / 3;
+  if (q == 4) return uni20::math::log1p(uni20::math::sqrt(2 * one));
+  throw std::invalid_argument("clock_model: no closed-form Tc for this q");
 }
 
 /// \brief The charge-basis Z(q) block vertex, T : (l, d) <- (u, r) (zn_vertex::block_from_weights).
@@ -98,11 +136,11 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
   return zn_vertex::block_energy_impurity<R, Storage>(q, bond_weights(q, K), bond_weight_derivatives(q, K), K);
 }
 
-/// \brief The dense charge-basis vertex in the layout [u, l, r, d], as dense_hotrg::vertex.
+/// \brief The dense charge-basis vertex in the layout [u, l, r, d] (zn_vertex::charge_from_weights).
 /// \throws std::invalid_argument As bond_weights, or if 2K is not finite.
 template <uni20::Real R> [[nodiscard]] dense_hotrg::scaled_tensor<R> charge_vertex(int q, R const& K)
 {
-  return dense_hotrg::vertex<R>(dense_hotrg::model::clock, q, K);
+  return zn_vertex::charge_from_weights<R>(q, bond_weights(q, K), 2 * K);
 }
 
 /// \brief The dense spin-basis vertex in the layout [u, l, r, d] (zn_vertex::spin_from_weights).
