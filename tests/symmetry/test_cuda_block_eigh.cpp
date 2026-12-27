@@ -1,6 +1,7 @@
 #include "block_tensor_test_indices.hpp"
 #include <gtest/gtest.h>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
+#include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_eigh.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
@@ -234,6 +235,15 @@ TEST_F(CudaBlockEigh, LeadingFollowsAClusterThroughAnotherCharge)
     }
     auto const selection = select_eigh_states(actual, 1);
     ASSERT_EQ(selection.state_ids().size(), kept);
+    auto const [values, vectors, info] =
+        linalg::truncated_eigh(device, {.maximum_retained_extent = 1, .clusters = options.clusters});
+    EXPECT_EQ(info.retained_rank, kept);
+    EXPECT_EQ(info.available_rank, 11u);
+    EXPECT_EQ(info.cluster_adjustment, static_cast<std::ptrdiff_t>(kept) - 1);
+    double const trace = 8. + 7.75 + 5 * 7.5;
+    EXPECT_NEAR(info.discarded_weight, kept == 0 ? 1. : kept == 1 ? (trace - 8.) / trace : 0., 1e-13);
+    EXPECT_EQ(values.storage().buffer().size(), kept);
+    EXPECT_EQ(vectors.domain(), values.domain());
     EXPECT_TRUE(std::ranges::equal(selection.state_ids(), select_eigh_states(expected, 1).state_ids()));
     check_eigenpairs(to_matrix(host, 11, 11), materialize_eigh(actual, selection), kept, 1e-13, 1e-13);
   }
@@ -291,6 +301,24 @@ TEST_F(CudaBlockEigh, CopiesEachRunOfColumnsOnce)
   check(BlockEighOrder::Modulus, {0, 1}, {-9, -7}, 1);
   check(BlockEighOrder::Modulus, {0, 1, 2, 3, 4}, {-9, -7, 6, 2, -1}, 2);
   check(BlockEighOrder::Modulus, {4}, {-1}, 1);
+}
+
+TEST_F(CudaBlockEigh, PartialTraceOnAnAdjoint)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{QNum::identity(sym), 4}});
+  BlockKey<2> const key{{0, 0}};
+  Matrix<cdouble> host(sym, Codomain{x}, Domain{x}, {key});
+  // The second trace exceeds the scalar range, although every eigenvalue fits.
+  for (double unit : {1., 2e307})
+  {
+    for (index_type i = 0; i < 4; ++i)
+      host.block(key)[i, i] = unit * (i + 1);
+    auto const device = to_device(host, runtime.device_resources(0));
+    auto const result = linalg::truncated_eigh(adjoint(device), {.maximum_retained_extent = 1});
+    EXPECT_NEAR(result.truncation.discarded_weight, 0.6, 1e-13);
+  }
 }
 
 TEST_F(CudaBlockEigh, KeepsTheHostContractForOptionsAndEmptySelections)

@@ -1,17 +1,22 @@
 /**
  * \file block_tensor_eigh.hpp
  * \ingroup symmetry
- * \brief Staged host and CUDA eigendecompositions of self-adjoint block tensors with unique fusion.
+ * \brief Host and CUDA eigendecompositions of self-adjoint block tensors with unique fusion.
  */
 #pragma once
 
 #include <uni20/core/math.hpp>
+#include <uni20/linalg/backends/cpu/detail/compensated_sum.hpp>
 #include <uni20/linalg/ops/self_adjoint_eigh.hpp>
 #include <uni20/linalg/ops/spectral_clusters.hpp>
 #include <uni20/symmetry/block_sector_matrix.hpp>
 #include <uni20/symmetry/block_tensor_precision.hpp>
 #if UNI20_BACKEND_CUSOLVER
 #include <uni20/symmetry/block_tensor_svd.hpp>
+#include <uni20/tensor/allocate_like.hpp>
+#include <uni20/tensor/copy.hpp>
+#include <uni20/tensor/diagonal.hpp>
+#include <uni20/tensor/reductions.hpp>
 #endif
 
 #include <algorithm>
@@ -112,19 +117,24 @@ concept CudaBlockEighSource = false;
 template <class T>
 concept BlockEighSource = HostBlockEighSource<T> || CudaBlockEighSource<T>;
 
-// Where a decomposition keeps the eigenvectors of its sectors.
-template <class Source> struct BlockEighVectorStorage
+// Only CUDA sectors need a second copy of the eigenvalues for the diagonal map.
+template <class Source> struct BlockEighStorage
 {
     using matrix_type = DenseMatrix<block_tensor_value_t<Source>>;
-    explicit BlockEighVectorStorage(Source const&) {}
+    struct device_values_type
+    {};
+    explicit BlockEighStorage(Source const&) {}
+    auto empty_values() const -> device_values_type { return {}; }
     auto empty() const -> matrix_type { return {}; }
 };
 
 #if UNI20_BACKEND_CUSOLVER
-template <CudaBlockEighSource Source> struct BlockEighVectorStorage<Source>
+template <CudaBlockEighSource Source> struct BlockEighStorage<Source>
 {
     using matrix_type = CudaMatrix<block_tensor_value_t<Source>>;
-    explicit BlockEighVectorStorage(Source const& tensor) : resources(std::addressof(tensor.allocation_context())) {}
+    using device_values_type = CudaTensor<make_real_t<block_tensor_value_t<Source>>, 1>;
+    auto empty_values() const -> device_values_type { return device_values_type(uninitialized, *resources, 0); }
+    explicit BlockEighStorage(Source const& tensor) : resources(std::addressof(tensor.allocation_context())) {}
     auto empty() const -> matrix_type { return matrix_type(uninitialized, *resources, 0, 0); }
     cuda::DeviceResources* resources;
 };
@@ -140,20 +150,37 @@ void solve_cuda_eigh_sector(Sector& sector, Source const& tensor, Group const& g
   if (k == 0 || (k < n && options.order == BlockEighOrder::Algebraic))
   {
     auto result = linalg::eigh(matrix, linalg::EigenvalueIndexRange{n - k, n}, options.triangle, precision);
-    sector.eigenvalues = to_host(result.eigenvalues);
+    sector.device_eigenvalues = std::move(result.eigenvalues);
+    sector.eigenvalues = to_host(sector.device_eigenvalues);
     sector.eigenvectors = std::move(result.eigenvectors);
     sector.used_selected_range = k > 0;
     return;
   }
-  CudaTensor<R, 1> values(uninitialized, resources, n);
-  linalg::self_adjoint_eigh(values, matrix, {.triangle = options.triangle}, precision);
-  sector.eigenvalues = to_host(values);
+  sector.device_eigenvalues = CudaTensor<R, 1>(uninitialized, resources, n);
+  linalg::self_adjoint_eigh(sector.device_eigenvalues, matrix, {.triangle = options.triangle}, precision);
+  sector.eigenvalues = to_host(sector.device_eigenvalues);
   sector.eigenvectors = std::move(matrix);
   sector.used_selected_range = false;
 }
 
-// Leading ranks count down through the ascending provider columns. Copy each run of consecutive columns once,
-// in either direction.
+// Values and vectors follow the same consecutive runs through the ascending provider columns.
+template <class Sector, class Write>
+void for_each_eigenpair_run(Sector const& sector, std::span<std::size_t const> ranks, Write write)
+{
+  auto column = [&](std::size_t i) { return static_cast<index_type>(sector.columns[ranks[i]]); };
+  for (std::size_t first = 0; first < ranks.size();)
+  {
+    std::size_t end = first + 1;
+    index_type const step = end < ranks.size() && column(end) < column(first) ? -1 : 1;
+    while (end < ranks.size() && column(end) == column(end - 1) + step)
+      ++end;
+    // A signed layout addresses a run in either direction from its lowest column.
+    auto const lowest = std::min(column(first), column(end - 1));
+    write(first, end - first, lowest, step);
+    first = end;
+  }
+}
+
 template <class Output, class Sector, class Fragment>
 void write_cuda_eigenvectors(Output& output, Sector const& sector, Fragment const& fragment,
                              std::span<std::size_t const> ranks)
@@ -166,23 +193,26 @@ void write_cuda_eigenvectors(Output& output, Sector const& sector, Fragment cons
                                   static_cast<std::size_t>(target_spec.stride(1))};
   auto const row_stride = static_cast<index_type>(source_spec.stride(0));
   auto const column_stride = static_cast<index_type>(source_spec.stride(1));
-  auto column = [&](std::size_t i) { return static_cast<index_type>(sector.columns[ranks[i]]); };
-  for (std::size_t first = 0; first < ranks.size();)
-  {
-    std::size_t end = first + 1;
-    index_type const step = end < ranks.size() && column(end) < column(first) ? -1 : 1;
-    while (end < ranks.size() && column(end) == column(end - 1) + step)
-      ++end;
-    auto target = make_cuda_strided_view<2>(output, {rows, end - first}, target_strides, first * target_strides[1]);
-    // A signed layout addresses a run in either direction from its lowest column.
-    auto const lowest = std::min(column(first), column(end - 1));
+  for_each_eigenpair_run(sector, ranks, [&](std::size_t first, std::size_t count, index_type lowest, index_type step) {
+    auto target = make_cuda_strided_view<2>(output, {rows, count}, target_strides, first * target_strides[1]);
     auto const offset = static_cast<index_type>(fragment.sector_offset) * row_stride + lowest * column_stride;
     assign_transform(target, linalg::scale{R{1}},
                      reversed_eigenpairs<2>(sector.eigenvectors, static_cast<std::size_t>(offset),
-                                            {static_cast<index_type>(rows), static_cast<index_type>(end - first)},
+                                            {static_cast<index_type>(rows), static_cast<index_type>(count)},
                                             {row_stride, step * column_stride}));
-    first = end;
-  }
+  });
+}
+
+template <class Output, class Sector>
+void write_cuda_eigenvalues(Output& output, Sector const& sector, std::span<std::size_t const> ranks)
+{
+  using R = tensor_element_t<Output>;
+  for_each_eigenpair_run(sector, ranks, [&](std::size_t first, std::size_t count, index_type lowest, index_type step) {
+    auto target = make_cuda_strided_view<1>(output, {count}, {1}, first);
+    assign_transform(target, linalg::scale{R{1}},
+                     reversed_eigenpairs<1>(sector.device_eigenvalues, static_cast<std::size_t>(lowest),
+                                            {static_cast<index_type>(count)}, {step}));
+  });
 }
 #endif
 
@@ -200,7 +230,7 @@ template <detail::BlockEighSource Source> class BlockEighDecomposition {
     using category_type = block_tensor_category_t<Source>;
     using scalar_type = block_tensor_value_t<Source>;
     using real_type = make_real_t<scalar_type>;
-    using matrix_type = typename detail::BlockEighVectorStorage<Source>::matrix_type;
+    using matrix_type = typename detail::BlockEighStorage<Source>::matrix_type;
     using codomain_type = block_tensor_codomain_t<Source>;
     using domain_type = block_tensor_domain_t<Source>;
     using block_execution_policy = typename block_tensor_type_t<Source>::storage_policy::block_execution_policy;
@@ -209,7 +239,7 @@ template <detail::BlockEighSource Source> class BlockEighDecomposition {
     using fragment_type = detail::SectorFragment<shape::key_coordinate_count, shape::dense_block_order>;
 
     /// \brief Provider eigenpairs in ascending order, with ranked candidates mapped to provider columns.
-    /// \details The eigenvalues are on the host. The eigenvectors use the storage of the source.
+    /// \details CUDA sectors keep both arrays on the device and a copy of the eigenvalues on the host.
     struct Sector
     {
         symmetry::QNum charge;
@@ -219,11 +249,12 @@ template <detail::BlockEighSource Source> class BlockEighDecomposition {
         matrix_type eigenvectors;
         std::vector<std::size_t> columns;
         bool used_selected_range;
+        [[no_unique_address]] typename detail::BlockEighStorage<Source>::device_values_type device_eigenvalues;
     };
 
     explicit BlockEighDecomposition(Source const& tensor, BlockEighOptions<real_type> settings)
         : symmetry_(tensor.symmetry()), codomain_(tensor.codomain()), domain_(tensor.domain()),
-          options_(std::move(settings)), precision_(precision_of(tensor)), vector_storage_(tensor)
+          options_(std::move(settings)), precision_(precision_of(tensor)), storage_(tensor)
     {
       auto const& options = options_;
       linalg::detail::validate_cluster_policy(options.clusters);
@@ -242,7 +273,7 @@ template <detail::BlockEighSource Source> class BlockEighDecomposition {
                                [&](auto i, auto j) { return groups[i].flattened_extent > groups[j].flattened_extent; });
       sectors_.reserve(groups.size());
       for (auto const& group : groups)
-        sectors_.push_back({group.charge, {}, {}, {}, vector_storage_.empty(), {}, false});
+        sectors_.push_back({group.charge, {}, {}, {}, storage_.empty(), {}, false, storage_.empty_values()});
       auto const limit = options.leading.value_or(uni20::numeric_limits<std::size_t>::max());
       bool const probe = options.leading && limit && options.clusters.mode != linalg::ClusterMode::Split;
       auto solve = [&](std::size_t i, std::size_t count) {
@@ -391,7 +422,7 @@ template <detail::BlockEighSource Source> class BlockEighDecomposition {
     [[nodiscard]] auto& allocation_context() const noexcept
       requires detail::CudaBlockEighSource<Source>
     {
-      return *vector_storage_.resources;
+      return *storage_.resources;
     }
     [[nodiscard]] auto sectors() const noexcept -> std::span<Sector const> { return sectors_; }
     [[nodiscard]] auto spectrum() const noexcept -> std::span<BlockEighState<real_type, category_type> const>
@@ -408,7 +439,7 @@ template <detail::BlockEighSource Source> class BlockEighDecomposition {
     std::vector<Sector> sectors_;
     std::vector<BlockEighState<real_type, category_type>> spectrum_;
     std::size_t prefix_limit_ = uni20::numeric_limits<std::size_t>::max();
-    [[no_unique_address]] detail::BlockEighVectorStorage<Source> vector_storage_;
+    [[no_unique_address]] detail::BlockEighStorage<Source> storage_;
 };
 
 /// \brief Factorize a self-adjoint map by charge, completing the cluster crossing the global leading rank.
@@ -468,29 +499,261 @@ template <class Vectors, class Values> struct BlockEighMaterialization
     Values eigenvalues;
 };
 
+namespace detail
+{
+template <BlockEighSource Source>
+auto make_eigenvectors(BlockEighDecomposition<Source> const& decomposition, SectorSelectionPlan const& plan)
+{
+  return make_sector_columns(decomposition, plan,
+                             [](auto& output, auto const& sector, auto const& fragment, auto const& indices) {
+#if UNI20_BACKEND_CUSOLVER
+                               if constexpr (detail::CudaBlockEighSource<Source>)
+                                 detail::write_cuda_eigenvectors(output, sector, fragment, indices);
+                               else
+#endif
+                                 detail::write_host_sector_columns(
+                                     output, fragment, indices, [&](index_type row, std::size_t index) -> auto const& {
+                                       return sector.eigenvectors[row, sector.columns[index]];
+                                     });
+                             });
+}
+
+template <class Decomposition>
+auto host_eigenvalues(Decomposition const& decomposition, SectorSelectionPlan const& plan)
+{
+  return make_host_sector_diagonal(decomposition, plan, [](auto const& sector, std::size_t index) {
+    return sector.eigenvalues[sector.columns[index]];
+  });
+}
+
+template <BlockEighSource Source>
+auto eigh_factors(BlockEighDecomposition<Source> const& decomposition, SectorSelectionPlan const& plan)
+{
+  auto values = [&] {
+#if UNI20_BACKEND_CUSOLVER
+    if constexpr (CudaBlockEighSource<Source>)
+      return make_sector_diagonal<CudaStorage>(decomposition, plan,
+                                               [](auto& diagonal, auto const& sector, auto const& ranks) {
+                                                 write_cuda_eigenvalues(diagonal, sector, ranks);
+                                               });
+    else
+#endif
+      return host_eigenvalues(decomposition, plan);
+  }();
+  return linalg::SelfAdjointEighResult{std::move(values), make_eigenvectors(decomposition, plan)};
+}
+
+template <class Decomposition>
+auto eigh_plan(Decomposition const& decomposition, BlockEighSelection const& selection, std::string label = {})
+{
+  return make_sector_selection_plan(decomposition, selection.state_ids(), std::move(label),
+                                    [](auto const& sector) { return sector.columns.size(); });
+}
+} // namespace detail
+
 /// \brief Split just the chosen columns and their signed eigenvalues into blocks.
 /// \details The eigenvectors of a CUDA map stay in its device resources. The eigenvalues are always a host diagonal.
 template <detail::BlockEighSource Source>
 [[nodiscard]] auto materialize_eigh(BlockEighDecomposition<Source> const& decomposition,
                                     BlockEighSelection const& selection, BlockEighMaterializationOptions options = {})
 {
-  auto plan = detail::make_sector_selection_plan(decomposition, selection.state_ids(), std::move(options.bond_label),
-                                                 [](auto const& sector) { return sector.columns.size(); });
-  auto vectors = detail::make_sector_columns(
-      decomposition, plan, [](auto& output, auto const& sector, auto const& fragment, auto const& indices) {
-#if UNI20_BACKEND_CUSOLVER
-        if constexpr (detail::CudaBlockEighSource<Source>)
-          detail::write_cuda_eigenvectors(output, sector, fragment, indices);
-        else
-#endif
-          detail::write_host_sector_columns(output, fragment, indices,
-                                            [&](index_type row, std::size_t index) -> auto const& {
-                                              return sector.eigenvectors[row, sector.columns[index]];
-                                            });
-      });
-  auto values = detail::make_sector_diagonal(decomposition, plan, [](auto const& sector, std::size_t index) {
-    return sector.eigenvalues[sector.columns[index]];
-  });
+  auto plan = detail::eigh_plan(decomposition, selection, std::move(options.bond_label));
+  auto vectors = detail::make_eigenvectors(decomposition, plan);
+  auto values = detail::host_eigenvalues(decomposition, plan);
   return BlockEighMaterialization<decltype(vectors), decltype(values)>{std::move(vectors), std::move(values)};
 }
+
+namespace linalg
+{
+/// \brief Solver options shared by the complete and truncated eigendecompositions of a block map.
+struct BlockEighSolverOptions
+{
+    BlockEighOrder order = BlockEighOrder::Algebraic;
+    MatrixTriangle triangle = MatrixTriangle::Upper;
+    EighDriver driver = EighDriver::Default;
+};
+
+/// \brief Global target rank and treatment of a cluster crossing the cut.
+template <Real R> struct EighTruncationPolicy
+{
+    std::size_t maximum_retained_extent = uni20::numeric_limits<std::size_t>::max();
+    ClusterPolicy<R> clusters = {};
+};
+
+/// \brief Rank before and after the cut, relative discarded weight and signed change due to clustering.
+template <Real R> struct EighTruncationInfo
+{
+    std::size_t available_rank;
+    std::size_t retained_rank;
+    R discarded_weight;
+    std::ptrdiff_t cluster_adjustment;
+};
+
+/// \brief Owning diagonal and isometry on the source device, followed by host statistics.
+template <class Values, class Vectors, class Info> struct TruncatedEighResult
+{
+    Values eigenvalues;
+    Vectors eigenvectors;
+    Info truncation;
+};
+} // namespace linalg
+
+namespace detail
+{
+#if UNI20_BACKEND_CUSOLVER
+template <class Vector, class R> R scaled_cuda_trace(Vector const& diagonal, R scale)
+{
+  using Scalar = tensor_element_t<Vector>;
+  using Accessor = typename decltype(mdspec_of(diagonal))::accessor_type;
+  if constexpr (!std::same_as<Accessor, cuda::CudaPointerAccessor<Scalar const>>)
+  {
+    // The reduction reads raw entries. Resolve a conjugating view on its own device first.
+    return scaled_cuda_trace(make_tensor(diagonal), scale);
+  }
+  else
+  {
+    auto const n = diagonal.extent(0);
+    if (scale <= numeric_limits<R>::max() / static_cast<R>(n)) return uni20::real(sum_host(diagonal)) / scale;
+
+    // The eigenvalues can be representable even when their trace is not.
+    auto work = make_tensor_like(uninitialized, diagonal, n);
+    R const unit = math::sqrt(scale);
+    assign_transform(work, linalg::scale{R{1} / unit}, diagonal);
+    return uni20::real(sum_host(work)) / (scale / unit);
+  }
+}
+#endif
+
+// A partial algebraic solve omits the tail. Only diagonal fragments contribute to its sector trace.
+// Read through the view on the host and reduce each CUDA diagonal on its device.
+template <BlockEighSource Source, class Sector, class R, class Sum>
+void add_eigh_trace(Source const& input, Sector const& sector, R const& scale, Sum& sum)
+{
+  auto const keys = input.stored_keys();
+  for (auto const& fragment : sector.codomain_fragments)
+  {
+    block_tensor_key_t<Source> const key{concatenate_coordinates(fragment.coordinates, fragment.coordinates)};
+    auto const found = std::ranges::lower_bound(keys, key);
+    if (found == keys.end() || *found != key || fragment.flattened_extent == 0) continue;
+    auto block = input.block_by_ordinal(static_cast<std::size_t>(found - keys.begin()));
+#if UNI20_BACKEND_CUSOLVER
+    if constexpr (CudaBlockEighSource<Source>)
+    {
+      auto diagonal = [&] {
+        if constexpr (ColumnMajorSectorBlock<decltype(block)>)
+        {
+          auto const n = fragment.flattened_extent;
+          auto matrix = sector_matrix_view(block, n, n);
+          return diagonal_view<0, 1>(matrix);
+        }
+        else
+          return diagonal_view<0, 1>(block);
+      }();
+      sum.add(scaled_cuda_trace(diagonal, scale));
+    }
+    else
+#endif
+      for (std::size_t i = 0; i < fragment.flattened_extent; ++i)
+      {
+        auto const indices = column_major_indices(i, fragment.extents);
+        block_tensor_value_t<Source> const entry = block_element(block, concatenate_indices(indices, indices));
+        sum.add(uni20::real(entry) / scale);
+      }
+  }
+}
+
+template <BlockEighSource Source>
+auto eigh_statistics(Source const& input, BlockEighDecomposition<Source> const& decomposition,
+                     SectorSelectionPlan const& plan, std::size_t limit, std::size_t retained)
+{
+  using R = typename BlockEighDecomposition<Source>::real_type;
+  using Sum = linalg::backends::cpu::detail::CompensatedRealSum<R>;
+  auto const spectrum = decomposition.spectrum();
+  auto const p = decomposition.working_precision();
+  auto const zero = scalar_at_precision<R>(0, p);
+  bool const modulus = decomposition.options().order == BlockEighOrder::Modulus;
+  R const scale = spectrum.empty() || spectrum.front().eigenvalue == zero ? scalar_at_precision<R>(1, p)
+                                                                          : math::abs(spectrum.front().eigenvalue);
+  Sum total, discarded;
+  std::size_t available = 0;
+  for (std::size_t i = 0; i < decomposition.sectors().size(); ++i)
+  {
+    auto const& sector = decomposition.sectors()[i];
+    auto const n = static_cast<std::size_t>(sector.eigenvectors.extent(0));
+    auto const computed = static_cast<std::size_t>(sector.eigenvalues.extent(0));
+    auto const kept = plan.sector_indices[i].size();
+    available += n;
+
+    // A global prefix is a prefix in every charge. Include unused probes, even when the
+    // public candidate list has been trimmed. Only a partial solve needs a trace difference.
+    Sum omitted;
+    if (computed < n) add_eigh_trace(input, sector, scale, omitted);
+    for (std::size_t j = 0; j < computed; ++j)
+    {
+      auto const column = modulus ? sector.columns[j] : computed - 1 - j;
+      R const ratio = sector.eigenvalues[column] / scale;
+      R const weight = modulus ? ratio * ratio : ratio;
+      total.add(weight);
+      if (j >= kept) discarded.add(weight);
+      if (computed < n) omitted.add(-weight);
+    }
+    if (computed < n)
+    {
+      total.add(omitted.value());
+      discarded.add(omitted.value());
+    }
+  }
+  // Roundoff in a positive semidefinite map can give a slightly negative tail.
+  R weight = zero;
+  if (total.value() != zero)
+    weight = retained == 0 ? scalar_at_precision<R>(1, p) : std::max(zero, discarded.value()) / total.value();
+  auto const target = std::min(available, limit);
+  return linalg::EighTruncationInfo<R>{.available_rank = available,
+                                       .retained_rank = retained,
+                                       .discarded_weight = weight,
+                                       .cluster_adjustment =
+                                           static_cast<std::ptrdiff_t>(retained) - static_cast<std::ptrdiff_t>(target)};
+}
+} // namespace detail
+
+namespace linalg
+{
+/// \brief Decompose a self-adjoint block map into a signed real diagonal and an isometry on the source device.
+/// \pre The chosen triangle defines a self-adjoint map on equal ordered boundary spaces.
+/// \return Eigenvalues first, followed by eigenvectors in matching order within each charge.
+template <uni20::detail::BlockEighSource Source>
+[[nodiscard]] auto eigh(Source const& input, BlockEighSolverOptions options = {})
+{
+  auto decomposition =
+      block_eigh(input, {.order = options.order, .triangle = options.triangle, .driver = options.driver});
+  auto plan = uni20::detail::eigh_plan(decomposition, select_eigh_states(decomposition));
+  return uni20::detail::eigh_factors(decomposition, plan);
+}
+
+/// \brief Keep a global prefix of the block eigensystem, resolving clusters across charges.
+/// \details Algebraic order is for positive semidefinite maps and measures discarded trace. Use modulus
+///          order for signed spectra to measure discarded squared norm. A zero map has zero discarded weight.
+/// \return Signed real diagonal, matching isometry and truncation statistics.
+template <uni20::detail::BlockEighSource Source>
+[[nodiscard]] auto truncated_eigh(Source const& input,
+                                  EighTruncationPolicy<make_real_t<block_tensor_value_t<Source>>> policy = {},
+                                  BlockEighSolverOptions options = {})
+{
+  auto const limit = policy.maximum_retained_extent;
+  std::optional<std::size_t> leading;
+  if (options.order == BlockEighOrder::Algebraic && policy.clusters.gap_window == 0 &&
+      limit != uni20::numeric_limits<std::size_t>::max())
+    leading = limit;
+  auto decomposition = block_eigh(input, {.order = options.order,
+                                          .leading = leading,
+                                          .triangle = options.triangle,
+                                          .driver = options.driver,
+                                          .clusters = std::move(policy.clusters)});
+  auto const selection = select_eigh_states(decomposition, limit);
+  auto plan = uni20::detail::eigh_plan(decomposition, selection);
+  auto info = uni20::detail::eigh_statistics(input, decomposition, plan, limit, selection.state_ids().size());
+  auto [values, vectors] = uni20::detail::eigh_factors(decomposition, plan);
+  return TruncatedEighResult{std::move(values), std::move(vectors), std::move(info)};
+}
+} // namespace linalg
 } // namespace uni20

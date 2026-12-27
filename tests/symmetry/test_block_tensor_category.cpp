@@ -145,6 +145,8 @@ template <class T, bool Enabled> consteval bool check_operations()
   static_assert(requires(T& x) { norm_host(x); } == Enabled);
   static_assert(requires(T& x) { block_svd(x); } == Enabled);
   static_assert(requires(T& x) { block_eigh(x); } == Enabled);
+  static_assert(requires(T& x) { linalg::eigh(x); } == Enabled);
+  static_assert(requires(T& x) { linalg::truncated_eigh(x); } == Enabled);
   static_assert(requires(T& x) { contract(x, x, x); } == Enabled);
   static_assert(requires(T& x) { add(x, x, x); } == Enabled);
   // The other tensor is bosonic, including when it serves as a fixed output.

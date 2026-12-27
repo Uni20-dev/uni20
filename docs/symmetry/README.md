@@ -43,7 +43,8 @@ symmetry-aware block-sparse Tensor path.
   identifies the primitive operations needed below symmetry-aware algorithms.
 
 Planar operations support fermion parity. Krylov vector algebra and
-`block_eigh` run on the host and on a single CUDA device.
+[self-adjoint eigendecomposition](block_tensor.md#self-adjoint-block-eigendecomposition)
+run on the host and on a single CUDA device.
 Crossings and tensor-network algorithms such as finite U(1) two-site DMRG
 still require the bosonic Abelian category.
 Broader symmetry categories, multi-device and MPI-distributed block placement,
