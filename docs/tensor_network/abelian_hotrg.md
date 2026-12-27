@@ -5,9 +5,9 @@
 of the library. It coarse-grains a square-lattice network whose site tensor is a
 charge-conserving `BlockTensor`, with the cut taken per charge sector.
 `xy_hotrg_example` runs it on a U(1) vertex and `clock_potts_hotrg_example` on a
-Z(q) vertex. The dense counterpart is [Dense HOTRG](dense_hotrg.md), which
-`clock_potts_hotrg_example` also runs, for an
-[external field](#the-dense-engine-mode).
+Z(q) vertex or, for an external field,
+[without symmetry](#the-run-without-symmetry). The dense counterpart is
+[Dense HOTRG](dense_hotrg.md).
 
 | File | Contents |
 | --- | --- |
@@ -19,7 +19,7 @@ Z(q) vertex. The dense counterpart is [Dense HOTRG](dense_hotrg.md), which
 | `xy_model.hpp` | the XY model: `block_vertex`, its U(1) block vertex |
 | `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, the block energy impurity, and the dense vertex in a field with its magnetization and energy impurities |
 | `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as dense spin-basis and charge-basis tensors, the block energy impurity, and the dense vertices, one-site impurities and energy impurities in a field |
-| `clock_potts_hotrg.hpp` | `coupling` and `field`, the example's ring reader, and `dense_run`, the dense flow of a given vertex with its two impurities |
+| `clock_potts_hotrg.hpp` | `coupling` and `field`, the example's ring reader, and `measured_run`, the block flow of a given vertex with its two impurities |
 | `xy_hotrg_example.cpp` and the other `xy_hotrg_*` files | the XY executable, its checks and level spectroscopy |
 | `clock_potts_hotrg_example.cpp` and the other `clock_potts_hotrg_*` files | the clock and Potts executable and the table behind `--check` |
 
@@ -28,11 +28,13 @@ Z(q) vertex. The dense counterpart is [Dense HOTRG](dense_hotrg.md), which
 The engine handles the bosonic Abelian symmetries of the library: none
 (`Symmetry::trivial()`), one factor such as U(1), Z(N) or parity, and products of
 factors. SU(2) and fermion parity are out of scope: the library refuses to build
-the site tensor over a non-Abelian or a non-bosonic symmetry. The models and the
-programs use one U(1) or Z(N) factor with integer labels, described under
-[The charge group](#the-charge-group). Dense arrays appear only in the reference
-header, in the tests, in the checks, in the example's dense engine mode and as the
-input of [`with_empty_symmetry`](#without-symmetry), never on the symmetric path.
+the site tensor over a non-Abelian or a non-bosonic symmetry. Except in the
+[run without symmetry](#the-run-without-symmetry), the models and the programs
+use one U(1) or Z(N) factor with integer labels, described under
+[The charge group](#the-charge-group). Dense arrays appear only in the
+reference header, in the tests, in the checks, in the XY example's `--dense`
+comparison and as the input of [`with_empty_symmetry`](#without-symmetry), never
+on the symmetric path.
 
 ## Models and bases
 
@@ -242,39 +244,44 @@ finite and positive, `field_coupling` and `order_parameter` for `q < 2` only.
 `block_energy` throws it where `bond_weights` does, for a `2K` that is not finite,
 for a bond weight that is zero and for one so small that a `g_m` is not finite.
 
-## The dense engine mode
+## The run without symmetry
 
-A field breaks Z(q), so `clock_potts_hotrg_example --engine=dense` runs the dense
-engine. It builds `spin_vertex(q, K, h)`, `spin_magnetization` and `spin_energy`
-from the module of the model and passes them to `dense_run`. That calls
-`dense_hotrg::flow` once on the vertex and carries the two impurities in step
-with it: after each round the two saved half steps are applied to the impurities
-([saved steps and replay](dense_hotrg.md#step-observer-saved-steps-and-replay))
-and then dropped. Each row of its `flow` table gives `ln Z / N`, `m` and `u` on the
-block closed on itself in both directions. The
-[example's README](../../examples/models/README.md#the-dense-engine-and-the-field)
+A field breaks Z(q), so `clock_potts_hotrg_example --symmetry=none` runs the
+engine [without symmetry](#without-symmetry), in the spin basis. It takes three
+dense tensors from the module of the model, `spin_vertex(q, K, h)`,
+`spin_magnetization` and `spin_energy`, makes a block tensor of each with
+`with_empty_symmetry`, and passes the three to `measured_run`. That calls
+`abelian_hotrg::flow` once on the vertex and carries the two impurities in step
+with it: after each half step `abelian_hotrg::advance` applies the isometry to
+them ([saved steps and replay](#step-observer-saved-steps-and-replay)), so no
+step is kept, and after each round `abelian_hotrg::expectation` gives `m` and `u`.
+Each row of the `flow` table gives `ln Z / N`, `m` and `u` on the block closed on
+itself in both directions. `measured_run` takes block tensors with any symmetry
+that the engine takes. An impurity carries no charge, so with Z(q) it can carry
+the energy but not the magnetization. The
+[example's README](../../examples/models/README.md#the-run-without-symmetry-and-the-field)
 lists the options and the columns.
 
-The cut is the `svd` cut of `dense_hotrg`, and `--clusters` sets its
-`linalg::ClusterMode`, with the meaning of the table under [The cut](#the-cut).
-`--gap-window` sets its gap window.
-The default keeps a tied cluster whole, and the bond can then exceed `--bond`. A
-cut inside a degenerate cluster keeps whichever vectors the solver returns. For
-`q >= 3` that breaks, by an amount of the size of the truncation error, the
-symmetry `s -> -s` that the field leaves and, at zero field, Z(q); the results
-then depend on the solver. For example, the 3-state Potts model at `T = 1` and
-zero field with `--bond=2` ties two states at the first cut. The default keeps
-three, and `m` is zero up to rounding after one round. `--clusters=split` keeps
-two, and `m` is about `-0.25` on macOS arm64 with OpenBLAS.
+The cut is the global rule of [the cut](#the-cut), with `--bond` as its total.
+`--clusters` sets its `linalg::ClusterMode` and `--gap-window` its gap window. A
+tie is what `linalg::ClusterPolicy` counts as one by default, as for
+`--rule=global` with Z(q). The default keeps a tied cluster whole, and the bond
+can then exceed `--bond`. A cut inside a degenerate cluster keeps whichever
+vectors the solver returns. For `q >= 3` that breaks, by an amount of the size of
+the truncation error, the symmetry `s -> -s` that the field leaves and, at zero
+field, Z(q); the results then depend on the solver. For example, the 3-state
+Potts model at `T = 1` and zero field with `--bond=2` ties two states at the
+first cut. The default keeps three, and `m` is zero up to rounding after one
+round. `--clusters=split` keeps two, and `m` is about `-0.25` on macOS arm64.
 
-Without a field `m` is exactly zero on any finite block, but the dense run does
-not impose the symmetry, so the printed value is zero only up to rounding errors
+Without a field `m` is exactly zero on any finite block, but this run does not
+impose the symmetry, so the printed value is zero only up to rounding errors
 that the run can amplify, to order one below the transition. Above it the value
 still leaves the rounding level when the cut falls between nearly equal Gram
 values of different representations; the 3-state Potts model at `T = 1.2` reaches
-`2.5e-6` with bond 6 on Linux x86-64. The default tolerance keeps the members of
+`3.7e-6` with bond 6 on Linux x86-64. The default tolerance keeps the members of
 one representation together and does not prevent that. The
-[example's README](../../examples/models/README.md#the-dense-engine-and-the-field)
+[example's README](../../examples/models/README.md#the-run-without-symmetry-and-the-field)
 gives the measured cases.
 
 ## The charge group
@@ -605,8 +612,8 @@ item in the `checks` table, and exits non-zero if any row fails. The
 bounds are the ones of `tests/models/test_zn_hotrg.cpp` and
 `tests/models/test_model_vertices.cpp`, which run the same
 comparisons in every precision the flow takes, except the executable's ring
-reader, the sanity ranges, the rows of the dense run and the rows of the block
-replay, whose bounds are the checks' own.
+reader, the sanity ranges, the rows of the run without symmetry and the rows of
+the block replay, whose bounds are the checks' own.
 
 | Against | Rows |
 | --- | --- |
@@ -614,23 +621,23 @@ replay, whose bounds are the checks' own.
 | cut rules | pairs keeps `D_1 = D_2` at `q = 3`; global with `clusters = Split` keeps exactly `D`; explicit counts are kept as given; the counts of a pairs flow replayed reproduce its `ln Z / N` to `1e-14` |
 | exact results | the enumerated 2 x 2 torus at `(clock, 3)` and `(clock, 4)`; Onsager at `q = 2`, bond 8, 12 rounds, to `1e-5` at `K = 0.40` and `5e-5` at `K_c`; the 4-state clock as two Ising copies; the 3-state clock at `K` as Potts at `3K / 2`, minus `K` |
 | block replay | the energy of the Ising model, carried on the isometries of a block flow, against Onsager's closed form at `K = 0.40` and `K = 0.50` |
-| dense run | the rows of the table below: the energy and the magnetization against exact Ising results, and the 2 x 2 torus in a field against enumeration |
+| without symmetry | the rows of the table below: the energy and the magnetization against exact Ising results, and the 2 x 2 torus in a field against enumeration |
 | sanity ranges | 3-state Potts at `K_c`, bond 24, 5 rounds, ring of two tensors: `x_sigma` from charges 1 and 2 in `[0.12, 0.15]` around the exact 2/15, and `x_epsilon` from the second charge-0 level in `[0.7, 0.9]` around 4/5 |
 
 The two scaling-dimension rows are sanity ranges, not gates. They show that the
 ring readers and the charge labels produce the right levels at a moderate bond;
 the finite-bond error is the distance to the exact values.
 
-The rows of the dense run call `dense_run` in fp64 with tied clusters kept. The
-measured values are absolute differences, on macOS arm64:
+The rows of the run without symmetry call `measured_run` in fp64 with tied
+clusters kept. The measured values are absolute differences, on macOS arm64; the
+last row also covers Linux x86-64:
 
 | Row | Parameters | Measured | Bound |
 | --- | --- | --- | --- |
 | Onsager's closed form of `u` against `-d(ln Z / N)/dK`, a central difference of `onsager_lnz` with step `1e-4` | `K = 0.40`; `K = 0.50` | `8.1e-8`; `7.0e-8` | `1e-6` |
 | `u` against that closed form | clock `q = 2`, `h = 0`, bond 8, 12 rounds, `K = 0.40`; `K = 0.50` | `4.1e-4`; `6.7e-4` | `2e-3` |
 | `m` against Yang's spontaneous magnetization | clock `q = 2`, `K = 0.50`, `h = 1e-4`, bond 8, 12 rounds | `2.2e-4` | `1e-3` |
-| `ln Z / N`, `m` and `u` against the enumerated 2 x 2 torus | clock `q = 3`, `K = 0.75`, `h = 0.2`, bond 9, 1 round | `2.0`, `1.3` and `1.0` epsilon | `128` epsilon |
-| the same | Potts `q = 3`, `K = 1`, `h = -0.2`, bond 9, 1 round | `2.0`, `2.5` and `7.0` epsilon | `128` epsilon |
+| `ln Z / N`, `m` and `u` against the enumerated 2 x 2 torus | clock `q = 3`, `K = 0.75`, `h = 0.2`; Potts `q = 3`, `K = 1`, `h = -0.2`; bond 9, 1 round | at most `2.0`, `1.25` and `3.0` epsilon | `128` epsilon |
 
 The closed forms are those of the infinite lattice, for `E / J = - sum s s'`:
 
@@ -641,15 +648,15 @@ m(K) = (1 - sinh(2K)^-4)^(1/8)    for K above the critical coupling
 ```
 
 The first row measures the error of the central difference. The next two measure
-the truncation at bond 8: both values are settled by round 9. The last two are
-not truncated, and their differences are rounding errors.
+the truncation at bond 8: both values are settled by round 9. The last is not
+truncated, and its differences are rounding errors.
 
 The two rows of the block replay run the clock model at `q = 2` with the pairs
 rule at bond 8 for 12 rounds, replay the saved steps with `block_energy` and
 compare with the same closed form of `u`. On macOS arm64 the differences are
 `4.1e-4` at `K = 0.40` and `6.7e-4` at `K = 0.50`, and the bound is `2e-3`. The
-dense run has the same errors at these points: this error is the truncation at
-bond 8.
+run without symmetry has the same errors at these points: this error is the
+truncation at bond 8.
 
 The tests of the shared engine are GoogleTest suites of `uni20_models_tests`;
 the typed suites run each test once per precision.
@@ -676,7 +683,7 @@ held fixed: that derivative is `K m` for the clock model and
 `K ((q - 1) m + 1) / q` for the Potts model. The isometries of a truncated run
 also move with the field, so the derivative of the run's own `ln Z / N` is not
 the same number. The difference is a truncation effect. It is recorded here for
-two cases, both runs of the dense engine, and no check bounds it. The derivative
+two cases, both runs without symmetry, and no check bounds it. The derivative
 is the central difference of `lnz_per_site` between two runs at `h - 1e-4` and
 `h + 1e-4`; all values are those of the last round, in fp64. A block flow with
 Z(q) kept carries no magnetization
