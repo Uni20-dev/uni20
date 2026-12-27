@@ -659,6 +659,7 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group of `charge_labels.hpp`, its adapters to charges and what it refuses |
 | `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 8 | the cut rules on given spectra |
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
+| `test_zn_hotrg.cpp` | `ClockPottsRun` | 1 | each round of `measured_run` equals the replay of its saved steps, without symmetry and with Z(3) |
 | `test_model_vertices.cpp` | `ModelVertices` | 32 | the clock and Potts modules: their three forms, critical couplings and refusals; the charge vertex as the product of its weights and the bond weights as their Fourier sums; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals |
 | `test_dense_hotrg_replay.cpp` | `DenseHotrgReplay` | 11 | the step observer, saved steps and replay of the dense engine; exact tori in a field, the derivative with the isometries held fixed, the two bases |
 | `test_abelian_hotrg_replay.cpp` | `AbelianHotrgReplay` | 14 | the step observer and the isometry of a step; saved steps and replay: the tensor of the flow rebuilt, impurities carried in step or later, the average over the two places, parallel block storage, refusals; exact tori at zero field, the derivative with the isometries held fixed, the dense replay in a field without symmetry |

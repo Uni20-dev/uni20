@@ -1,14 +1,16 @@
 // clock_potts_hotrg.hpp -- the clock and Potts example on the Z(q) block engine abelian_hotrg.hpp and the
-// dense engine dense_hotrg.hpp: the readers of its temperature, field and ring levels, and the dense run
-// in a field, which the executable and its checks share.
+// dense engine dense_hotrg.hpp: the readers of its temperature, field and ring levels, and the runs that
+// carry impurities, dense and block, which the executable and its checks share.
 //
 // The caller passes the model tensors, which this header does not build.
 //
 // The dense run takes a dense vertex and carries the impurity tensors of the magnetization and of the
-// energy in step with the flow (dense_hotrg_replay.hpp).
+// energy in step with the flow (dense_hotrg_replay.hpp).  The measured run does the same on the block
+// engine (abelian_hotrg_replay.hpp).
 #pragma once
 
 #include "abelian_hotrg.hpp"
+#include "abelian_hotrg_replay.hpp"
 #include "charge_labels.hpp"
 #include "dense_hotrg.hpp"
 #include "dense_hotrg_replay.hpp"
@@ -125,6 +127,50 @@ dense_summary<R> dense_run(dense_hotrg::scaled_tensor<R> const& vertex, dense_ho
       },
       dense_hotrg::cut_method::svd, {}, clusters, dense_hotrg::step_saver<R>{&steps});
   return {.unit_lnz = record.unit_lnz, .log_scale = vertex.log_scale};
+}
+
+/// \brief One round of a measured run.
+template <uni20::Real R> struct measured_round
+{
+    int log2_width;   ///< The block has width 2^log2_width.
+    std::size_t bond; ///< The larger number of states the round's two cuts kept.
+    R discarded_y;    ///< Discarded fraction of the Gram trace of the y step.
+    R discarded_x;    ///< Discarded fraction of the Gram trace of the x step.
+    R lnz;            ///< ln Z per site of the block closed on itself in both directions.
+    R magnetization;  ///< The order parameter m on the same block.
+    R energy;         ///< The energy per site u in units of J on the same block, the field term included.
+};
+
+/// \brief Run the block flow of `vertex` and carry the two impurities in step with it.
+/// \details `vertex`, `magnetization` and `energy` are the tensors of one model in one basis, and the impurities
+///          carry the prefactor of the vertex.  The tensors may have any symmetry the engine takes.  An impurity
+///          carries no charge, so with Z(q) the energy has a tensor to pass and the order parameter has none.
+///          `rule` is the cut of every half step.  `on_round(measured_round<R> const&)` is called once per
+///          round.  No step is kept: the impurities take each isometry while the flow still holds it.
+/// \throws std::invalid_argument As abelian_hotrg::start, abelian_hotrg::flow and abelian_hotrg::expectation.
+template <uni20::Real R, class OnRound>
+  requires uni20::LapackScalar<R>
+abelian_hotrg::flow_record<R>
+measured_run(abelian_hotrg::scaled_vertex<R> const& vertex, abelian_hotrg::site_tensor<R> magnetization,
+             abelian_hotrg::site_tensor<R> energy, abelian_hotrg::cut_rule const& rule, int rounds, OnRound&& on_round)
+{
+  auto state = abelian_hotrg::start(vertex, {std::move(magnetization), std::move(energy)});
+  auto tensor = vertex.tensor;
+  return abelian_hotrg::flow(
+      tensor, vertex.log_prefactor, {.rule = rule}, rounds,
+      [&](abelian_hotrg::flow_record<R> const& flow, auto const&) {
+        on_round(measured_round<R>{
+            .log2_width = flow.log2_width.back(),
+            .bond = static_cast<std::size_t>(std::max(flow.cut_y.back().bond(), flow.cut_x.back().bond())),
+            .discarded_y = flow.cut_y.back().discarded,
+            .discarded_x = flow.cut_x.back().discarded,
+            .lnz = flow.lnz.back(),
+            .magnetization = abelian_hotrg::expectation(state, 0),
+            .energy = abelian_hotrg::expectation(state, 1)});
+      },
+      [&](abelian_hotrg::axis along, abelian_hotrg::step_result<R> const& step, R const& norm) {
+        abelian_hotrg::advance(state, {along, step.isometry, norm});
+      });
 }
 
 /// \brief The scaling dimension X = (m / 2 pi) ln |lambda_0 / lambda| of a level of the ring of m tensors.
