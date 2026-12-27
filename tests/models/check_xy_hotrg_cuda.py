@@ -64,3 +64,6 @@ for phase in ("gram", "cut_svd", "cut_materialization", "update", "ring_one", "a
 # Non-unit block dimensions and a second round exercise the selected factors again.
 _, device = flow("--window=2", "--bond=9", "--rounds=2")
 assert "profile" not in device
+
+for cut in ("eigh", "selected-eigh"):
+    flow("--window=2", "--bond=9", "--rounds=3", "--gram-cut=" + cut)

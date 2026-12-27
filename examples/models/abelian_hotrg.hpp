@@ -13,7 +13,7 @@
 //
 // It is the dense engine of dense_hotrg.hpp with the site tensor replaced by a charge-conserving
 // BlockTensor and the cut made per charge sector.  Every contraction, bend and permutation is a
-// block-tensor operation, and the cut uses block_svd or host block_eigh on the fused Gram,
+// block-tensor operation, and the cut uses block_svd or block_eigh on the fused Gram,
 // with the states of the new bond chosen by a rule (`cut_rule`): a global bond dimension, the
 // same with a charge and its dual kept together, either of them restricted by a test on the
 // charge (`allowed`), or explicit D_q per charge.
@@ -546,16 +546,28 @@ namespace detail
 // A selected spectrum omits the tail. Read the trace directly in the original grouped basis.
 template <uni20::Real R, class Storage> R gram_trace(site_tensor<R, Storage> const& theta)
 {
-  R trace = R(0);
-  for (auto const& key : theta.stored_keys())
+  if constexpr (std::same_as<typename Storage::leaf_storage_policy, uni20::HostStorage>)
   {
-    if (key.coordinate(0) != key.coordinate(2) || key.coordinate(1) != key.coordinate(3)) continue;
-    auto block = theta.block(key);
-    for (uni20::index_type j = 0; j < block.extent(1); ++j)
-      for (uni20::index_type i = 0; i < block.extent(0); ++i)
-        trace += block[i, j, i, j];
+    R trace = R(0);
+    for (auto const& key : theta.stored_keys())
+    {
+      if (key.coordinate(0) != key.coordinate(2) || key.coordinate(1) != key.coordinate(3)) continue;
+      auto block = theta.block(key);
+      for (uni20::index_type j = 0; j < block.extent(1); ++j)
+        for (uni20::index_type i = 0; i < block.extent(0); ++i)
+          trace += block[i, j, i, j];
+    }
+    return trace;
   }
-  return trace;
+  else
+  {
+    auto const p = precision_of(theta);
+    auto const right_closed = uni20::trace<uni20::BoundaryEnd::Right, Storage>(theta, p);
+    auto const scalar = observe_trace(uni20::trace<uni20::BoundaryEnd::Right, Storage>(right_closed, p));
+    auto const block = scalar.find_block(uni20::BlockKey<0>{});
+    if (!block) return real<R>(0, p);
+    return (*block)[];
+  }
 }
 
 inline std::optional<idx> leading_candidates(cut_rule const& rule)
@@ -578,8 +590,8 @@ inline std::optional<idx> leading_candidates(cut_rule const& rule)
 }
 
 /// \brief The isometry of a cut of the Gram `theta`, and in `record` what the cut kept and dropped.
-/// \throws std::invalid_argument If a key of `rule.sector_counts` is not a charge of the Gram's symmetry, if
-///         the rule keeps no state, or if a block_eigh cut is asked on device storage.
+/// \throws std::invalid_argument If a key of `rule.sector_counts` is not a charge of the Gram's symmetry, or if
+///         the rule keeps no state.
 template <uni20::LapackScalar R, class Storage>
 [[nodiscard]] auto cut_isometry(site_tensor<R, Storage> const& theta, cut_rule const& rule, cut_record<R>& record)
 {
@@ -588,28 +600,23 @@ template <uni20::LapackScalar R, class Storage>
   using hotrg_profile::timed;
   if (rule.method != gram_cut::svd)
   {
-    if constexpr (std::same_as<typename Storage::leaf_storage_policy, uni20::HostStorage>)
-    {
-      BlockEighOptions<R> options;
-      options.clusters.mode =
-          rule.kind == cut_kind::global && rule.sector_counts.empty() ? rule.clusters : linalg::ClusterMode::Split;
-      if (rule.method == gram_cut::selected_eigh) options.leading = leading_candidates(rule);
-      auto const decomposition = timed(phase::cut_factorization, [&] { return block_eigh(theta, options); });
-      auto const selection = timed(phase::cut_selection, [&] {
-        std::optional<R> trace;
-        if (options.leading && std::ranges::any_of(decomposition.sectors(), [](auto const& sector) {
-              return std::cmp_less(sector.columns.size(), sector.eigenvectors.extent(0));
-            }))
-          trace = gram_trace(theta);
-        auto const states = decomposition.spectrum();
-        auto const ids = choose(states, rule, record, &BlockEighState<R>::eigenvalue, trace);
-        return make_eigh_selection(states, ids);
-      });
-      return timed(phase::cut_materialization,
-                   [&] { return materialize_eigh(decomposition, selection, {.bond_label = "x"}).eigenvectors; });
-    }
-    else
-      throw std::invalid_argument("the block_eigh Gram cut requires host storage");
+    BlockEighOptions<R> options;
+    options.clusters.mode =
+        rule.kind == cut_kind::global && rule.sector_counts.empty() ? rule.clusters : linalg::ClusterMode::Split;
+    if (rule.method == gram_cut::selected_eigh) options.leading = leading_candidates(rule);
+    auto const decomposition = timed(phase::cut_factorization, [&] { return block_eigh(theta, options); });
+    auto const selection = timed(phase::cut_selection, [&] {
+      std::optional<R> trace;
+      if (options.leading && std::ranges::any_of(decomposition.sectors(), [](auto const& sector) {
+            return std::cmp_less(sector.columns.size(), sector.eigenvectors.extent(0));
+          }))
+        trace = gram_trace(theta);
+      auto const states = decomposition.spectrum();
+      auto const ids = choose(states, rule, record, &BlockEighState<R>::eigenvalue, trace);
+      return make_eigh_selection(states, ids);
+    });
+    return timed(phase::cut_materialization,
+                 [&] { return materialize_eigh(decomposition, selection, {.bond_label = "x"}).eigenvectors; });
   }
   auto const decomposition = timed(phase::cut_factorization, [&] { return block_svd(theta); });
   auto const states = decomposition.spectrum();
@@ -654,7 +661,7 @@ struct step_result
 ///          The result holds them as the isometry W : (r1, r2) <- (k) of the update network
 ///          (apply_isometry).
 /// \throws std::invalid_argument If a key of `rule.sector_counts` is not a charge of the tensor's symmetry,
-///         if the rule keeps no state, or if a block_eigh cut is asked on device storage.
+///         or if the rule keeps no state.
 template <uni20::Real R, class Storage>
   requires uni20::LapackScalar<R>
 [[nodiscard]] step_result<R, Storage> step_y(site_tensor<R, Storage> const& t, cut_rule const& rule)
@@ -784,8 +791,7 @@ template <uni20::Real R, class Storage, class StepObserver>
 ///          `on_step` and not the time spent in `observe`.
 /// \throws std::invalid_argument If `rounds` is negative, `log_prefactor` is not finite, a key of
 ///         `schedule.rule.sector_counts` or of an entry of `schedule.moves` is not a charge of the
-///         tensor's symmetry, a tensor has no positive finite norm, a cut keeps no state, or a
-///         block_eigh cut is asked on device storage.
+///         tensor's symmetry, a tensor has no positive finite norm, or a cut keeps no state.
 /// \param log_prefactor Logarithmic factor removed from one original site, the log_prefactor of its scaled_vertex.
 template <uni20::Real R, class Storage, class Observer = std::nullptr_t, class StepObserver = std::nullptr_t>
   requires uni20::LapackScalar<R>
