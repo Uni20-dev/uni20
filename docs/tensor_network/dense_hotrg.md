@@ -21,7 +21,8 @@ products and factorizations. [Bitwise reproducibility](../architecture/reproduci
 
 ## Scales and lattice geometry
 
-`vertex(model, q, K)` returns `scaled_tensor<R>`, representing
+A dense vertex comes from a model module, for example
+`clock_model::charge_vertex(q, K)`. It is a `scaled_tensor<R>`, representing
 `exp(log_scale) * tensor`. Here `K = J/T > 0`. The ferromagnetic bond weights
 have `exp(K)` removed before their Fourier transform, so they use decaying
 exponentials. The vertex carries `log_scale = 2*K`. This avoids constructing

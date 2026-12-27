@@ -1,6 +1,8 @@
+#include "../../examples/models/clock_model.hpp"
 #include "../../examples/models/dense_trg.hpp"
 #include "../../examples/models/dense_trg_reference.hpp"
 #include "../../examples/models/ising_strip_reference.hpp"
+#include "../../examples/models/potts_model.hpp"
 #include "../numerics/precision_cases.hpp"
 #include <cstdint>
 #include <format>
@@ -14,6 +16,8 @@
 
 namespace
 {
+namespace clock_model = uni20::examples::clock_model;
+namespace potts_model = uni20::examples::potts_model;
 namespace trg = uni20::examples::dense_trg;
 namespace reference = uni20::examples::dense_trg::reference;
 namespace strips = uni20::examples::dense_hotrg::reference;
@@ -437,33 +441,38 @@ TYPED_TEST(DenseTrg, UntruncatedFlowMatchesEnumeratedTori)
   struct row
   {
       char const* name;
-      trg::model which;
-      int q;
-      int numerator, denominator; // K
+      trg::scaled_tensor<R> vertex;
+      std::vector<R> weight;
+      R K;
       int steps;
   };
-  for (row const& r : {row{"ising", trg::model::clock, 2, 3, 10, 4}, row{"clock3", trg::model::clock, 3, 11, 20, 2},
-                       row{"potts3", trg::model::potts, 3, 9, 10, 2}, row{"clock4", trg::model::clock, 4, 7, 10, 2}})
+  auto const clock = [](char const* name, int q, R const& K, int steps) {
+    return row{name, clock_model::charge_vertex(q, K), reference::clock_boltzmann_weights(q, K), K, steps};
+  };
+  auto const potts = [](char const* name, int q, R const& K, int steps) {
+    return row{name, potts_model::charge_vertex(q, K), reference::potts_boltzmann_weights(q, K), K, steps};
+  };
+  for (row const& r : {clock("ising", 2, C::real(3) / 10, 4), clock("clock3", 3, C::real(11) / 20, 2),
+                       potts("potts3", 3, C::real(9) / 10, 2), clock("clock4", 4, C::real(7) / 10, 2)})
   {
     SCOPED_TRACE(r.name);
     std::string const tag = r.name;
-    R const K = C::real(r.numerator) / r.denominator;
     // With no bond limit only the relative cutoff decides what a cut keeps.  The bond is not
     // asserted: where the cutoff falls among the small singular values depends on the precision.
-    auto const record = trg::flow(trg::vertex(r.which, r.q, K), trg::no_truncation, r.steps, nullptr,
-                                  trg::split_method::svd, trg::null_space_cutoff<R>(p));
+    auto const record =
+        trg::flow(r.vertex, trg::no_truncation, r.steps, nullptr, trg::split_method::svd, trg::null_space_cutoff<R>(p));
     ASSERT_EQ(record.lnz.size(), static_cast<std::size_t>(r.steps));
     for (int k = 1; k <= r.steps; ++k)
       EXPECT_EQ(record.log2_sites[static_cast<std::size_t>(k - 1)], k);
 
     // One site, the two sites of the turned torus after one step, then L x L after 2 log2(L) steps.
-    R const one_site = reference::enumerated_lnz_per_site(r.which, r.q, K, 1);
+    R const one_site = reference::enumerated_lnz_per_site(r.weight, r.K, 1);
     expect_within("one_site_" + tag, record.unit_lnz, one_site, 16, C::epsilon());
-    R const two_sites = reference::enumerated_lnz_per_site_of_two(r.which, r.q, K);
+    R const two_sites = reference::enumerated_lnz_per_site_of_two(r.weight, r.K);
     expect_within("two_sites_" + tag, record.lnz[0], two_sites, 16, C::epsilon());
     for (int k = 2; k <= r.steps; k += 2)
     {
-      R const exact = reference::enumerated_lnz_per_site(r.which, r.q, K, 1 << (k / 2));
+      R const exact = reference::enumerated_lnz_per_site(r.weight, r.K, 1 << (k / 2));
       expect_within(std::format("sites_{}_{}", 1 << k, tag), record.lnz[static_cast<std::size_t>(k - 1)], exact, 64,
                     C::epsilon());
     }
@@ -481,14 +490,14 @@ TYPED_TEST(DenseTrg, ExactStripUsesAllAvailableDigits)
   using C = TypeParam;
   using R = typename C::real_type;
   auto const p = C::precision();
-  R const Kc = trg::critical_coupling<R>(trg::model::clock, 2, p);
+  R const Kc = clock_model::critical_coupling<R>(2, p);
   R const pi = trg::hotrg::detail::pi_value<R>(p);
   for (int numerator : {5, 6})
   {
     R const ratio = C::real(numerator) / 5;
     int upright = 0;
     auto const record = trg::flow(
-        trg::vertex(trg::model::clock, 2, R(Kc / ratio)), trg::no_truncation, 4,
+        clock_model::charge_vertex(2, R(Kc / ratio)), trg::no_truncation, 4,
         [&](auto const& r, auto const& t) {
           // Only an upright block closes into a periodic strip: 2^(k/2) sites at an even step k.
           int const k = r.log2_sites.back();
@@ -524,17 +533,17 @@ TYPED_TEST(DenseTrg, DivideAndConquerCutKeepsTheSvdCut)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  R const Kc = trg::critical_coupling<R>(trg::model::clock, 2, C::precision());
+  R const Kc = clock_model::critical_coupling<R>(2, C::precision());
   if constexpr (!trg::hotrg::divide_and_conquer_supported<R>)
   {
     // binary80 and MPFR have only the default driver.
-    EXPECT_THROW((void)trg::flow(trg::vertex(trg::model::clock, 2, Kc), 8, 1, nullptr, trg::split_method::dc_svd),
+    EXPECT_THROW((void)trg::flow(clock_model::charge_vertex(2, Kc), 8, 1, nullptr, trg::split_method::dc_svd),
                  std::invalid_argument);
   }
   else
   {
-    auto const svd = trg::flow(trg::vertex(trg::model::clock, 2, Kc), 8, 8);
-    auto const dc = trg::flow(trg::vertex(trg::model::clock, 2, Kc), 8, 8, nullptr, trg::split_method::dc_svd);
+    auto const svd = trg::flow(clock_model::charge_vertex(2, Kc), 8, 8);
+    auto const dc = trg::flow(clock_model::charge_vertex(2, Kc), 8, 8, nullptr, trg::split_method::dc_svd);
     ASSERT_EQ(dc.lnz.size(), svd.lnz.size());
     EXPECT_EQ(dc.bond_y, svd.bond_y);
     EXPECT_EQ(dc.bond_x, svd.bond_x);
@@ -588,7 +597,7 @@ TYPED_TEST(DenseTrg, InitialTensorIsNormalizedBeforeTheFirstCut)
 TYPED_TEST(DenseTrg, BondOneKeepsTheColdIsingDoublet)
 {
   using C = TypeParam;
-  auto const record = trg::flow(trg::vertex(trg::model::clock, 2, C::real(1000)), 1, 2);
+  auto const record = trg::flow(clock_model::charge_vertex(2, C::real(1000)), 1, 2);
   EXPECT_EQ(record.bond_y.front(), 2);
   EXPECT_EQ(record.bond_x.front(), 2);
   expect_within("lnz", record.lnz.back(), C::real(2000) + math::log(C::real(2)) / 4, 16, C::epsilon() * 2000);
@@ -599,7 +608,7 @@ TYPED_TEST(DenseTrg, LowTemperatureUsesBoundedWeights)
   using C = TypeParam;
   using R = typename C::real_type;
   R const K = C::real(1000);
-  auto const record = trg::flow(trg::vertex(trg::model::clock, 2, K), 4, 4);
+  auto const record = trg::flow(clock_model::charge_vertex(2, K), 4, 4);
   // At this temperature all non-ground configurations of the 4 x 4 torus are below the tested precision.
   R const expected = 2 * K + math::log(C::real(2)) / 16;
   expect_within("lnz", record.lnz.back(), expected, 16, R(C::epsilon() * expected));
@@ -642,7 +651,7 @@ TYPED_TEST(DenseTrg, InvalidInputIsRejected)
   auto const p = C::precision();
   R const K = C::real(2) / 5;
   auto const t = generic_tensor<C>();
-  auto ising = [&] { return trg::vertex(trg::model::clock, 2, K); };
+  auto ising = [&] { return clock_model::charge_vertex(2, K); };
 
   // The bond dimension, the cutoff and the number of steps.
   EXPECT_THROW((void)trg::split(t, diagonal::main, 0), std::invalid_argument);
@@ -686,8 +695,8 @@ TYPED_TEST(DenseTrg, InvalidInputIsRejected)
   // No step at all is a valid flow: it reports the one-site torus and nothing else.
   auto const none = trg::flow(ising(), 4, 0);
   EXPECT_TRUE(none.lnz.empty());
-  expect_within("one_site", none.unit_lnz, reference::enumerated_lnz_per_site(trg::model::clock, 2, K, 1), 16,
-                C::epsilon());
+  expect_within("one_site", none.unit_lnz,
+                reference::enumerated_lnz_per_site(reference::clock_boltzmann_weights(2, K), K, 1), 16, C::epsilon());
 }
 
 #if UNI20_HAS_MPLAPACK_MPREAL

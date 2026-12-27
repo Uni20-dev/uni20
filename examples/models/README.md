@@ -474,10 +474,9 @@ default driver (about 1.0 s in all at bond 16 and 5.5 s at bond 24) and 93 to
   and has no per-sector counts.
 - It has one site tensor on the square lattice, real scalars, and no impurity
   tensors: the results are `ln Z` and transfer-matrix levels.
-- The model vertex, `scaled_tensor`, `torus_trace`, `onsager_lnz`,
-  `scaling_dimensions`, the places and the timing counters are those of
-  `dense_hotrg.hpp`; there is no shared header, so `dense_trg.hpp` includes
-  the whole HOTRG engine.
+- `scaled_tensor`, `torus_trace`, `onsager_lnz`, `scaling_dimensions`, the
+  places and the timing counters are those of `dense_hotrg.hpp`; there is no
+  shared header, so `dense_trg.hpp` includes the whole HOTRG engine.
 
 ### The TRG step on CUDA tensors
 
@@ -834,16 +833,16 @@ element type the flow takes.
 ## Clock and Potts HOTRG on Z(q) block tensors
 
 `clock_potts_hotrg_example.cpp` coarse-grains the square-lattice `q`-state clock
-and Potts models with HOTRG on Z(q) block tensors. The engine is `abelian_hotrg.hpp`,
-the engine of both this example and the XY example. It runs on any bosonic
-Abelian symmetry of the library; this example uses it with one Z(q) factor, and
-the XY example with one U(1) factor. The modules `clock_model.hpp` and
-`potts_model.hpp` give the vertex
-of each model, built on `zn_vertex.hpp`; `clock_potts_hotrg.hpp` selects between
-them. The site tensor is the morphism `T : (l, d) ← (u, r)` with
+and Potts models with HOTRG on Z(q) block tensors. The engine is
+`abelian_hotrg.hpp`, the engine of both this example and the XY example. It runs
+on any bosonic Abelian symmetry of the library; this example uses it with one
+Z(q) factor, and the XY example with one U(1) factor. The modules
+`clock_model.hpp` and `potts_model.hpp` give the vertex of each model, built on
+`zn_vertex.hpp`; the program selects between them by `--model`, where it builds
+its tensors. The site tensor is the morphism `T : (l, d) ← (u, r)` with
 `q_u + q_r = q_l + q_d (mod q)`, one 1 x 1 block per conserving key, and the
-element `sqrt(λ_u λ_r λ_l λ_d)` of the bond Fourier weights `λ` of
-`dense_hotrg.hpp`. The charges are the residues `0 .. q-1` of the factor
+element `sqrt(λ_u λ_r λ_l λ_d)` of the model's bond Fourier weights `λ`,
+`bond_weights(q, K)`. The charges are the residues `0 .. q-1` of the factor
 `Q:Z(q)`. A vertex carries the factor `exp(2K)`, which the flow restores in
 `ln Z / N`, so low temperatures stay finite. `abelian_hotrg_replay.hpp` saves
 the half steps of a flow and replays them with impurity tensors; with

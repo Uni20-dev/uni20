@@ -1,21 +1,17 @@
 // clock_potts_hotrg.hpp -- the clock and Potts example on the Z(q) block engine abelian_hotrg.hpp and the
-// dense engine dense_hotrg.hpp: the vertices of the selected model, the readers of its temperature,
-// field and ring levels, and the dense run in a field, which the executable and its checks share.
+// dense engine dense_hotrg.hpp: the readers of its temperature, field and ring levels, and the dense run
+// in a field, which the executable and its checks share.
 //
-// The block vertex comes from clock_model.hpp or potts_model.hpp: T : (l, d) <- (u, r) with
-// q_u + q_r = q_l + q_d mod q, one 1 x 1 block per conserving key, and the element
-// sqrt(lambda_u lambda_r lambda_l lambda_d) of the bond Fourier weights lambda.
+// The caller passes the model tensors, which this header does not build.
 //
-// The dense run starts from the spin-basis vertex in an external field h and carries the impurity
-// tensors of the magnetization and of the energy in step with the flow (dense_hotrg_replay.hpp).
+// The dense run takes a dense vertex and carries the impurity tensors of the magnetization and of the
+// energy in step with the flow (dense_hotrg_replay.hpp).
 #pragma once
 
 #include "abelian_hotrg.hpp"
 #include "charge_labels.hpp"
-#include "clock_model.hpp"
 #include "dense_hotrg.hpp"
 #include "dense_hotrg_replay.hpp"
-#include "potts_model.hpp"
 
 #include <uni20/core/math_constants.hpp>
 #include <uni20/core/runtime_precision.hpp>
@@ -34,48 +30,6 @@
 
 namespace uni20::examples::clock_potts_hotrg
 {
-
-/// \brief The dense engine's model selector: clock or Potts.
-using model = uni20::examples::dense_hotrg::model;
-
-/// \brief The name of a model, "clock" or "potts".
-[[nodiscard]] inline char const* model_name(model which) { return which == model::potts ? "potts" : "clock"; }
-
-/// \brief The Z(q) block vertex of the clock or Potts model at coupling K, from the model's module.
-/// \throws std::invalid_argument As clock_model::block_vertex and potts_model::block_vertex.
-template <uni20::Real R> [[nodiscard]] abelian_hotrg::scaled_vertex<R> block_vertex(model which, int q, R const& K)
-{
-  return which == model::potts ? uni20::examples::potts_model::block_vertex<R>(q, K)
-                               : uni20::examples::clock_model::block_vertex<R>(q, K);
-}
-
-/// \brief The dense spin-basis vertex of the clock or Potts model at coupling K in the field h, from
-///        the model's module.
-/// \throws std::invalid_argument As clock_model::spin_vertex and potts_model::spin_vertex.
-template <uni20::Real R>
-[[nodiscard]] dense_hotrg::scaled_tensor<R> spin_vertex(model which, int q, R const& K, R const& h)
-{
-  return which == model::potts ? uni20::examples::potts_model::spin_vertex<R>(q, K, h)
-                               : uni20::examples::clock_model::spin_vertex<R>(q, K, h);
-}
-
-/// \brief The impurity of the order parameter, with the prefactor of spin_vertex(which, q, K, h).
-/// \throws std::invalid_argument As clock_model::spin_magnetization and potts_model::spin_magnetization.
-template <uni20::Real R>
-[[nodiscard]] dense_hotrg::tensor4<R> spin_magnetization(model which, int q, R const& K, R const& h)
-{
-  return which == model::potts ? uni20::examples::potts_model::spin_magnetization<R>(q, K, h)
-                               : uni20::examples::clock_model::spin_magnetization<R>(q, K, h);
-}
-
-/// \brief The impurity of the energy per site in units of J, with the prefactor of
-///        spin_vertex(which, q, K, h).
-/// \throws std::invalid_argument As clock_model::spin_energy and potts_model::spin_energy.
-template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> spin_energy(model which, int q, R const& K, R const& h)
-{
-  return which == model::potts ? uni20::examples::potts_model::spin_energy<R>(q, K, h)
-                               : uni20::examples::clock_model::spin_energy<R>(q, K, h);
-}
 
 namespace detail
 {
@@ -137,18 +91,19 @@ template <uni20::Real R> struct dense_summary
     R log_scale; ///< The logarithmic prefactor of the vertex.
 };
 
-/// \brief Run the dense flow in the spin basis and carry the two impurities in step with it.
-/// \details `on_round(dense_round<R> const&)` is called once per round.  The flow takes the `svd` cut,
-///          with `clusters` placing it near a tied cluster, so with ClusterMode::Keep the bond can exceed
-///          `bond`.  Only the two steps of the current round are held.
-/// \throws std::invalid_argument As spin_vertex, spin_magnetization, spin_energy and dense_hotrg::flow,
-///         and if the trace of a coarse tensor is zero or not finite.
+/// \brief Run the dense flow of `vertex` and carry the two impurities in step with it.
+/// \details `vertex`, `magnetization` and `energy` are the tensors of one model in one basis, spin or charge, and the
+///          impurities carry the prefactor of the vertex.  `on_round(dense_round<R> const&)` is called once per
+///          round.  The flow takes the `svd` cut, with `clusters` placing it near a tied cluster, so
+///          with ClusterMode::Keep the bond can exceed `bond`.  Only the two steps of the current round are held.
+/// \throws std::invalid_argument As dense_hotrg::start and dense_hotrg::flow, and if the trace of a coarse
+///         tensor is zero or not finite.
 template <uni20::Real R, class OnRound>
-dense_summary<R> dense_run(model which, int q, R const& K, R const& h, std::size_t bond, int rounds,
+dense_summary<R> dense_run(dense_hotrg::scaled_tensor<R> const& vertex, dense_hotrg::tensor4<R> magnetization,
+                           dense_hotrg::tensor4<R> energy, std::size_t bond, int rounds,
                            uni20::linalg::ClusterPolicy<R> const& clusters, OnRound&& on_round)
 {
-  auto const vertex = spin_vertex(which, q, K, h);
-  auto state = dense_hotrg::start(vertex, {spin_magnetization(which, q, K, h), spin_energy(which, q, K, h)});
+  auto state = dense_hotrg::start(vertex, {std::move(magnetization), std::move(energy)});
   std::vector<dense_hotrg::saved_step<R>> steps;
   auto const record = dense_hotrg::flow(
       vertex, bond, rounds,

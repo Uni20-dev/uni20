@@ -1,8 +1,10 @@
 #include "../../examples/models/abelian_hotrg.hpp"
 #include "../../examples/models/abelian_hotrg_reference.hpp"
 #include "../../examples/models/charge_labels.hpp"
+#include "../../examples/models/clock_model.hpp"
 #include "../../examples/models/clock_potts_hotrg.hpp"
 #include "../../examples/models/dense_hotrg.hpp"
+#include "../../examples/models/potts_model.hpp"
 #include "../numerics/precision_cases.hpp"
 #include "hotrg_test_support.hpp"
 #include <gtest/gtest.h>
@@ -31,9 +33,13 @@ namespace hotrg = uni20::examples::abelian_hotrg;
 namespace charge_labels = uni20::examples::charge_labels;
 using charge_labels::charge_group;
 using hotrg::idx;
+using uni20::test::hotrg_support::block_vertex_of;
+using uni20::test::hotrg_support::critical_coupling_of;
 using uni20::test::hotrg_support::every_move;
+using uni20::test::hotrg_support::model;
 using uni20::test::hotrg_support::pairs_rule;
 using uni20::test::hotrg_support::relatively_near;
+using uni20::test::hotrg_support::trace_name;
 
 // The element types uni20::block_svd has a provider for, as in test_u1_hotrg.cpp.
 using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, PrecisionCase<PrecisionKind::float64, false>
@@ -303,8 +309,10 @@ TYPED_TEST(ZnHotrgCuts, GapWindowMovesTheGlobalCut)
 // The temperature of the clock and Potts example
 // ---------------------------------------------------------------------------------------------
 
+namespace clock_model = uni20::examples::clock_model;
 namespace clock_potts = uni20::examples::clock_potts_hotrg;
 namespace dense = uni20::examples::dense_hotrg;
+namespace potts_model = uni20::examples::potts_model;
 
 template <class C> class ClockPottsVertex : public PrecisionTest<C> {};
 TYPED_TEST_SUITE(ClockPottsVertex, Cases);
@@ -338,20 +346,14 @@ template <class C> class ZnHotrg : public PrecisionTest<C> {};
 TYPED_TEST_SUITE(ZnHotrg, Cases);
 
 // K = (numerator / denominator) K_c.
-template <class C> auto fraction_of_critical(dense::model which, int q, int numerator, int denominator)
+template <class C> auto fraction_of_critical(model which, int q, int numerator, int denominator)
 {
   using R = typename C::real_type;
-  return dense::critical_coupling<R>(which, q, C::precision()) * C::real(numerator) / C::real(denominator);
+  return critical_coupling_of<R>(which, q, C::precision()) * C::real(numerator) / C::real(denominator);
 }
 
 // A rule that keeps every state above rounding, so that a step is a change of basis.
 hotrg::cut_rule untruncated() { return {.relative_cutoff = 1e-14}; }
-
-// The trace label of a model, as "clock q=3".
-std::string trace_name(dense::model which, int q)
-{
-  return std::string(clock_potts::model_name(which)) + " q=" + std::to_string(q);
-}
 
 // The largest |a - b| over two dense arrays of one shape, and the largest |b|.
 template <class R>
@@ -450,9 +452,8 @@ TYPED_TEST(ZnHotrg, GramEigensolversKeepTheSvdSubspace)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const theta = hotrg::gram_y(
-      clock_potts::block_vertex<R>(dense::model::potts, 3, fraction_of_critical<C>(dense::model::potts, 3, 9, 10))
-          .tensor);
+  auto const theta =
+      hotrg::gram_y(potts_model::block_vertex<R>(3, fraction_of_critical<C>(model::potts, 3, 9, 10)).tensor);
   auto projection = [&](hotrg::cut_rule const& rule, hotrg::cut_record<R>& record) {
     auto const w = hotrg::detail::cut_isometry(theta, rule, record);
     // A projector is independent of eigenvector signs and rotations within a kept cluster.
@@ -483,8 +484,7 @@ TYPED_TEST(ZnHotrg, GramEigensolversFindTheSameWideGap)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto const unit =
-      clock_potts::block_vertex<R>(dense::model::potts, 3, fraction_of_critical<C>(dense::model::potts, 3, 1, 1));
+  auto const unit = potts_model::block_vertex<R>(3, fraction_of_critical<C>(model::potts, 3, 1, 1));
   auto run = [&](hotrg::gram_cut method, double window) {
     auto t = unit.tensor; // The flow coarse-grains its argument in place.
     return hotrg::flow(
@@ -527,11 +527,10 @@ TYPED_TEST(ZnHotrg, GramMatchesItsDefinition)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  for (auto const& [which, q] :
-       std::vector<std::pair<dense::model, int>>{{dense::model::clock, 3}, {dense::model::potts, 4}})
+  for (auto const& [which, q] : std::vector<std::pair<model, int>>{{model::clock, 3}, {model::potts, 4}})
   {
     SCOPED_TRACE(trace_name(which, q));
-    auto const t = clock_potts::block_vertex<R>(which, q, fraction_of_critical<C>(which, q, 9, 10)).tensor;
+    auto const t = block_vertex_of<R>(which, q, fraction_of_critical<C>(which, q, 9, 10)).tensor;
     auto const [worst, largest] =
         dense_distance(hotrg::reference::to_dense_reference(hotrg::gram_y(t)),
                        hotrg::reference::gram_reference(hotrg::reference::to_dense_reference(t)));
@@ -547,11 +546,10 @@ TYPED_TEST(ZnHotrg, UntruncatedStepAndRoundKeepTheTorus)
   using C = TypeParam;
   using R = typename C::real_type;
   using math::abs;
-  for (auto const& [which, q] :
-       std::vector<std::pair<dense::model, int>>{{dense::model::clock, 3}, {dense::model::potts, 4}})
+  for (auto const& [which, q] : std::vector<std::pair<model, int>>{{model::clock, 3}, {model::potts, 4}})
   {
     SCOPED_TRACE(trace_name(which, q));
-    auto [t, log_prefactor] = clock_potts::block_vertex<R>(which, q, fraction_of_critical<C>(which, q, 9, 10));
+    auto [t, log_prefactor] = block_vertex_of<R>(which, q, fraction_of_critical<C>(which, q, 9, 10));
     auto const d = hotrg::reference::to_dense_reference(t);
     R const column = hotrg::reference::column_torus_reference(d);
     R const step = hotrg::torus_trace(hotrg::step_y(t, untruncated()).tensor);
@@ -575,9 +573,9 @@ TYPED_TEST(ZnHotrg, TwoByTwoTorusMatchesEnumeration)
   using math::abs;
   for (int q : {3, 4})
   {
-    SCOPED_TRACE(trace_name(dense::model::clock, q));
-    R const K = fraction_of_critical<C>(dense::model::clock, q, 9, 10);
-    auto [t, log_prefactor] = clock_potts::block_vertex<R>(dense::model::clock, q, K);
+    SCOPED_TRACE(trace_name(model::clock, q));
+    R const K = fraction_of_critical<C>(model::clock, q, 9, 10);
+    auto [t, log_prefactor] = clock_model::block_vertex<R>(q, K);
     auto const record = hotrg::flow(t, log_prefactor, every_move(untruncated()), 1);
     R const z = math::exp(4 * record.lnz.at(0));
     R const exact = enumerated_clock_torus<C>(q, K);
@@ -607,11 +605,11 @@ TYPED_TEST(ZnHotrgOnsager, IsingFlowMatchesOnsager)
   using C = TypeParam;
   using R = typename C::real_type;
   using math::abs;
-  R const critical = dense::critical_coupling<R>(dense::model::clock, 2, C::precision());
+  R const critical = clock_model::critical_coupling<R>(2, C::precision());
   for (auto const& [K, bound] :
        std::vector<std::pair<R, R>>{{C::real(4) / 10, C::real(1) / 100000}, {critical, C::real(5) / 100000}})
   {
-    auto [t, log_prefactor] = clock_potts::block_vertex<R>(dense::model::clock, 2, K);
+    auto [t, log_prefactor] = clock_model::block_vertex<R>(2, K);
     auto const record = hotrg::flow(t, log_prefactor, every_move(pairs_rule(8)), 12);
     R const exact = dense::onsager_lnz(K);
     R const error = abs(record.lnz.back() - exact) / exact;
@@ -625,8 +623,8 @@ TYPED_TEST(ZnHotrg, FourStateClockIsTwoIsingCopies)
   using C = TypeParam;
   using R = typename C::real_type;
   R const K = C::real(3) / 10;
-  auto [four, log_four] = clock_potts::block_vertex<R>(dense::model::clock, 4, K);
-  auto [two, log_two] = clock_potts::block_vertex<R>(dense::model::clock, 2, K / 2);
+  auto [four, log_four] = clock_model::block_vertex<R>(4, K);
+  auto [two, log_two] = clock_model::block_vertex<R>(2, K / 2);
   auto const clock = hotrg::flow(four, log_four, every_move(untruncated()), 1);
   auto const ising = hotrg::flow(two, log_two, every_move(untruncated()), 1);
   // Measured: 6 eps (float64), 0 (float32).
@@ -638,10 +636,10 @@ TYPED_TEST(ZnHotrg, DenseEngineAgreesWithoutTies)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  R const K = fraction_of_critical<C>(dense::model::potts, 3, 9, 10);
-  auto [t, log_prefactor] = clock_potts::block_vertex<R>(dense::model::potts, 3, K);
+  R const K = fraction_of_critical<C>(model::potts, 3, 9, 10);
+  auto [t, log_prefactor] = potts_model::block_vertex<R>(3, K);
   auto const block = hotrg::flow(t, log_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 12}), 3);
-  auto const reference = dense::flow(dense::vertex<R>(dense::model::potts, 3, K), 12, 3);
+  auto const reference = dense::flow(potts_model::charge_vertex<R>(3, K), 12, 3);
   ASSERT_EQ(block.lnz.size(), 3u);
   ASSERT_EQ(reference.lnz.size(), 3u);
   // Without a gap at the cut the two engines could keep different states of one degenerate group.
@@ -664,8 +662,8 @@ TYPED_TEST(ZnHotrg, PairsRuleKeepsConjugatesTogether)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  R const K = dense::critical_coupling<R>(dense::model::clock, 3, C::precision());
-  auto [t, log_prefactor] = clock_potts::block_vertex<R>(dense::model::clock, 3, K);
+  R const K = clock_model::critical_coupling<R>(3, C::precision());
+  auto [t, log_prefactor] = clock_model::block_vertex<R>(3, K);
   auto const record = hotrg::flow(t, log_prefactor, every_move(pairs_rule(10)), 3);
   ASSERT_EQ(record.lnz.size(), 3u);
   // The charges 1 and 2 are partners, so their kept Gram eigenvalues differ by rounding only.  Measured:
@@ -683,8 +681,7 @@ TYPED_TEST(ZnHotrg, PairsRuleKeepsConjugatesTogether)
 template <class C> auto clock_three()
 {
   using R = typename C::real_type;
-  return clock_potts::block_vertex<R>(dense::model::clock, 3, fraction_of_critical<C>(dense::model::clock, 3, 9, 10))
-      .tensor;
+  return clock_model::block_vertex<R>(3, fraction_of_critical<C>(model::clock, 3, 9, 10)).tensor;
 }
 
 // Explicit D_k with D_1 != D_2: a step with these counts leaves a tensor that is not C-symmetric.
@@ -768,8 +765,7 @@ TYPED_TEST(ZnHotrg, ConjugationBreakingLabelsMatchTheDefinition)
 template <class C> auto coarse_clock(int q)
 {
   using R = typename C::real_type;
-  auto [t, log_prefactor] = clock_potts::block_vertex<R>(
-      dense::model::clock, q, dense::critical_coupling<R>(dense::model::clock, q, C::precision()));
+  auto [t, log_prefactor] = clock_model::block_vertex<R>(q, clock_model::critical_coupling<R>(q, C::precision()));
   (void)hotrg::flow(t, log_prefactor, every_move(pairs_rule(8)), 2);
   return std::move(t);
 }
@@ -861,7 +857,7 @@ TYPED_TEST(ZnHotrg, RingsMatchDenseReferenceAtZ3AndZ4)
   R const tolerance = ring_tolerance<C>();
   for (int q : {3, 4})
   {
-    SCOPED_TRACE(trace_name(dense::model::clock, q));
+    SCOPED_TRACE(trace_name(model::clock, q));
     auto const t = coarse_clock<C>(q);
     auto const group = charge_group::of(t.symmetry());
     R const trace = hotrg::torus_trace(t);

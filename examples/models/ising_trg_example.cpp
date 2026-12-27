@@ -14,6 +14,7 @@
 // --execution=cuda runs the same step on CUDA tensors (fp32 or fp64), in a build with the CUDA,
 // cuBLAS and cuSOLVER backends: the option chooses where the model tensor is placed, and every
 // operation of the flow then runs where its tensors live.
+#include "clock_model.hpp"
 #include "dense_trg.hpp"
 #include "ising_hotrg_output.hpp"
 #include "ising_trg_output.hpp"
@@ -42,7 +43,7 @@ template <Real R, class Place = trg::host_place> int run_flow(options const& o, 
 {
   R const ratio = read_real<R>(o.temperature, precision);
   if (!isfinite(ratio) || ratio <= 0) throw std::invalid_argument("--temperature must be finite and positive");
-  R const K = trg::critical_coupling<R>(trg::model::clock, 2, precision) / ratio;
+  R const K = clock_model::critical_coupling<R>(2, precision) / ratio;
   R const exact = trg::onsager_lnz(K, o.onsager_points);
   auto const method = o.svd == "dc-svd" ? trg::split_method::dc_svd : trg::split_method::svd;
 
@@ -71,7 +72,7 @@ template <Real R, class Place = trg::host_place> int run_flow(options const& o, 
                                  data_column<R>("imaginary").label("Imaginary").scientific(2));
   out.session.attach(flow, "flow");
   auto const record = trg::flow<Place>(
-      trg::vertex(trg::model::clock, 2, K), o.bond, o.steps,
+      clock_model::charge_vertex(2, K), o.bond, o.steps,
       [&](auto const& r, auto const& t) {
         auto const i = r.log2_sites.size() - 1;
         int const exponent = r.log2_sites[i];

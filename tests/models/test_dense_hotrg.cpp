@@ -1,3 +1,4 @@
+#include "../../examples/models/clock_model.hpp"
 #include "../../examples/models/dense_hotrg.hpp"
 #include "../../examples/models/ising_hotrg_output.hpp"
 #include "../../examples/models/ising_strip_reference.hpp"
@@ -8,6 +9,7 @@
 
 namespace
 {
+namespace clock_model = uni20::examples::clock_model;
 namespace hotrg = uni20::examples::dense_hotrg;
 using namespace uni20;
 using namespace uni20::test;
@@ -53,7 +55,7 @@ TYPED_TEST(DenseHotrg, ExactTorusFromSpinConfigurations)
     }
   });
   R const K = C::real(3) / 10;
-  auto const record = hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, K), 4, 1);
+  auto const record = hotrg::flow(clock_model::charge_vertex<R>(2, K), 4, 1);
   R z = C::real(0);
   for (int bits = 0; bits < 16; ++bits)
   {
@@ -130,12 +132,12 @@ TYPED_TEST(DenseHotrg, ExactStripUsesAllAvailableDigits)
   using C = TypeParam;
   using R = typename C::real_type;
   auto const p = C::precision();
-  R const Kc = hotrg::critical_coupling<R>(hotrg::model::clock, 2, p);
+  R const Kc = clock_model::critical_coupling<R>(2, p);
   for (int numerator : {5, 6})
   {
     R const ratio = C::real(numerator) / 5;
     auto const record =
-        hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, R(Kc / ratio)), 16, 2, [&](auto const& r, auto const& t) {
+        hotrg::flow(clock_model::charge_vertex<R>(2, R(Kc / ratio)), 16, 2, [&](auto const& r, auto const& t) {
           auto const spectrum = hotrg::ring_levels(t);
           auto const X = hotrg::scaling_dimensions(spectrum.eigenvalues);
           auto const* reference = hotrg::reference::find(r.log2_width.back(), ratio);
@@ -161,11 +163,11 @@ TYPED_TEST(DenseHotrg, EighCutKeepsTheSvdCutSubspace)
   using C = TypeParam;
   using R = typename C::real_type;
   auto const p = C::precision();
-  R const Kc = hotrg::critical_coupling<R>(hotrg::model::clock, 2, p);
+  R const Kc = clock_model::critical_coupling<R>(2, p);
   // At bond 8 the gap at the cut is wide, so both methods keep the same subspace and the flows agree
   // to rounding, round by round.
-  auto const svd = hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, Kc), 8, 3);
-  auto const eigh = hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, Kc), 8, 3, nullptr, hotrg::cut_method::eigh);
+  auto const svd = hotrg::flow(clock_model::charge_vertex<R>(2, Kc), 8, 3);
+  auto const eigh = hotrg::flow(clock_model::charge_vertex<R>(2, Kc), 8, 3, nullptr, hotrg::cut_method::eigh);
   ASSERT_EQ(eigh.lnz.size(), svd.lnz.size());
   for (std::size_t i = 0; i < svd.lnz.size(); ++i)
   {
@@ -181,19 +183,19 @@ TYPED_TEST(DenseHotrg, SelectedEighCutKeepsTheSvdCutSubspace)
   using C = TypeParam;
   using R = typename C::real_type;
   auto const p = C::precision();
-  R const Kc = hotrg::critical_coupling<R>(hotrg::model::clock, 2, p);
+  R const Kc = clock_model::critical_coupling<R>(2, p);
   if constexpr (!hotrg::selected_eigh_supported<R>)
   {
     // binary80 and MPFR have only the full eigensolver.
     EXPECT_THROW(
-        (void)hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, Kc), 8, 1, nullptr, hotrg::cut_method::selected_eigh),
+        (void)hotrg::flow(clock_model::charge_vertex<R>(2, Kc), 8, 1, nullptr, hotrg::cut_method::selected_eigh),
         std::invalid_argument);
   }
   else
   {
-    auto const svd = hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, Kc), 8, 3);
+    auto const svd = hotrg::flow(clock_model::charge_vertex<R>(2, Kc), 8, 3);
     auto const selected =
-        hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, Kc), 8, 3, nullptr, hotrg::cut_method::selected_eigh);
+        hotrg::flow(clock_model::charge_vertex<R>(2, Kc), 8, 3, nullptr, hotrg::cut_method::selected_eigh);
     ASSERT_EQ(selected.lnz.size(), svd.lnz.size());
     for (std::size_t i = 0; i < svd.lnz.size(); ++i)
     {
@@ -216,9 +218,9 @@ TYPED_TEST(DenseHotrg, RandomizedCutsTrackTheSvdFlow)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  R const K = hotrg::critical_coupling<R>(hotrg::model::clock, 2, C::precision());
+  R const K = clock_model::critical_coupling<R>(2, C::precision());
   auto run = [&](hotrg::cut_method method, hotrg::sketch_options sketch = {}) {
-    return hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, K), 8, 3, nullptr, method, sketch);
+    return hotrg::flow(clock_model::charge_vertex<R>(2, K), 8, 3, nullptr, method, sketch);
   };
   auto const reference = run(hotrg::cut_method::svd);
   for (auto method : {hotrg::cut_method::rsvd, hotrg::cut_method::nystrom})
@@ -267,20 +269,20 @@ TYPED_TEST(DenseHotrg, DivideAndConquerCutsKeepTheSvdCutSubspace)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  R const Kc = hotrg::critical_coupling<R>(hotrg::model::clock, 2, C::precision());
+  R const Kc = clock_model::critical_coupling<R>(2, C::precision());
   for (hotrg::cut_method method : {hotrg::cut_method::dc_eigh, hotrg::cut_method::dc_svd})
   {
     EXPECT_TRUE(hotrg::cut_method_needs_host(method));
     if constexpr (!hotrg::divide_and_conquer_supported<R>)
     {
       // binary80 and MPFR have only the default drivers.
-      EXPECT_THROW((void)hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, Kc), 8, 1, nullptr, method),
+      EXPECT_THROW((void)hotrg::flow(clock_model::charge_vertex<R>(2, Kc), 8, 1, nullptr, method),
                    std::invalid_argument);
     }
     else
     {
-      auto const svd = hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, Kc), 8, 3);
-      auto const dc = hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, Kc), 8, 3, nullptr, method);
+      auto const svd = hotrg::flow(clock_model::charge_vertex<R>(2, Kc), 8, 3);
+      auto const dc = hotrg::flow(clock_model::charge_vertex<R>(2, Kc), 8, 3, nullptr, method);
       ASSERT_EQ(dc.lnz.size(), svd.lnz.size());
       for (std::size_t i = 0; i < svd.lnz.size(); ++i)
       {
@@ -300,12 +302,11 @@ TYPED_TEST(DenseHotrg, JacobiCutsNeedCudaTensors)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  R const Kc = hotrg::critical_coupling<R>(hotrg::model::clock, 2, C::precision());
+  R const Kc = clock_model::critical_coupling<R>(2, C::precision());
   for (hotrg::cut_method method : {hotrg::cut_method::jacobi_eigh, hotrg::cut_method::jacobi_svd})
   {
     EXPECT_TRUE(hotrg::cut_method_needs_device(method));
-    EXPECT_THROW((void)hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, Kc), 4, 1, nullptr, method),
-                 std::invalid_argument);
+    EXPECT_THROW((void)hotrg::flow(clock_model::charge_vertex<R>(2, Kc), 4, 1, nullptr, method), std::invalid_argument);
   }
 }
 
@@ -348,7 +349,7 @@ TYPED_TEST(DenseHotrg, LowTemperatureUsesBoundedWeights)
   using C = TypeParam;
   using R = typename C::real_type;
   R const K = C::real(1000);
-  auto const record = hotrg::flow(hotrg::vertex(hotrg::model::clock, 2, K), 4, 2);
+  auto const record = hotrg::flow(clock_model::charge_vertex<R>(2, K), 4, 2);
   // At this temperature all non-ground configurations are below the tested precision.
   R const expected = 2 * K + math::log(C::real(2)) / 16;
   expect_error_at_most(record.lnz.back(), expected, 128 * C::epsilon() * expected);
