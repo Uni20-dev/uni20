@@ -109,22 +109,24 @@ TEST(BlockEigh, Mpc) { compare_sectors<test::ScalarPrecisionContext<mpreal, true
 
 TEST(BlockEigh, LeadingFourOfGradedGramMatrix)
 {
-  auto const dense = test::graded_gram_matrix();
   Symmetry const sym{"N:U(1)"};
   BlockSpace const space(sym, {{QNum::identity(sym), 5}});
   Matrix<float>::key_type const key{{0, 0}};
   Matrix<float> input(sym, Codomain{space}, Domain{space}, {key});
   auto block = input.block(key);
-  for (int i = 0; i < 5; ++i)
-    for (int j = 0; j < 5; ++j)
-      block[i, j] = dense[i, j];
+  for (auto const& dense : test::graded_gram_matrices())
+  {
+    for (int i = 0; i < 5; ++i)
+      for (int j = 0; j < 5; ++j)
+        block[i, j] = dense[i, j];
 
-  // Cluster lookahead would request a fifth eigenpair and bypass the selected driver.
-  auto const result = block_eigh(input, {.leading = 4, .clusters = {.mode = linalg::ClusterMode::Split}});
-  ASSERT_EQ(result.sectors().size(), 1u);
-  auto const& sector = result.sectors().front();
-  ASSERT_TRUE(sector.used_selected_range);
-  test::check_graded_gram_eigenpairs(dense, sector.eigenvalues, sector.eigenvectors);
+    // Cluster lookahead would request a fifth eigenpair and bypass the selected driver.
+    auto const result = block_eigh(input, {.leading = 4, .clusters = {.mode = linalg::ClusterMode::Split}});
+    ASSERT_EQ(result.sectors().size(), 1u);
+    auto const& sector = result.sectors().front();
+    ASSERT_TRUE(sector.used_selected_range);
+    test::check_graded_gram_eigenpairs(dense, sector.eigenvalues, sector.eigenvectors);
+  }
 }
 
 TEST(BlockEigh, SelectedDriverExtendsThroughOtherChargesAndSeveralProbeWindows)

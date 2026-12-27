@@ -2,51 +2,51 @@
 
 #include <uni20/linalg/backends/lapack/self_adjoint_eigh.hpp>
 
-#include <span>
+#include <memory>
 
 namespace uni20::linalg
 {
 namespace lapack_detail
 {
 
-template <uni20::LapackScalar Scalar>
-blas_int run_selected_eigh(selected_self_adjoint_eigh_op const& op, blas::BlasWritableMatrix<Scalar> a,
-                           blas::BlasWritableMatrix<Scalar> z, make_real_t<Scalar>* values, blas_int& selected,
-                           blas_int* support)
+// For COMPZ='I', STEDC needs at most n^2 + 4n + 1 real and 5n + 3 integer
+// entries. The real bound also covers the separate n-by-n eigenvector array.
+constexpr auto try_stedc_workspace(std::size_t n)
 {
-  using real = make_real_t<Scalar>;
-  auto const order = a.rows;
-  auto const [first, last] = op.indices;
-  auto const uplo = lapack_triangle(op.triangle);
-  auto const il = static_cast<blas_int>(first + 1);
-  auto const iu = static_cast<blas_int>(last);
-  auto run = [&](Scalar* work, blas_int lwork, real* rwork, blas_int lrwork, blas_int* iwork, blas_int liwork) {
-    if constexpr (uni20::LapackReal<Scalar>)
-      return uni20::lapack::unchecked::syevr('V', 'I', uplo, order, a.data, a.leading_dimension, real{}, real{}, il, iu,
-                                             real{}, selected, values, z.data, z.leading_dimension, support, work,
-                                             lwork, iwork, liwork);
-    else
-      return uni20::lapack::unchecked::heevr('V', 'I', uplo, order, a.data, a.leading_dimension, real{}, real{}, il, iu,
-                                             real{}, selected, values, z.data, z.leading_dimension, support, work,
-                                             lwork, rwork, lrwork, iwork, liwork);
-  };
-
-  Scalar work_query{};
-  real rwork_query{};
-  blas_int iwork_query{};
-  if (auto const info = run(&work_query, -1, &rwork_query, -1, &iwork_query, -1)) return info;
-  auto const lwork = workspace_size(work_query);
-  auto const lrwork = uni20::LapackReal<Scalar> ? blas_int{0} : workspace_size(rwork_query);
-  CHECK(iwork_query >= 1 && std::in_range<std::size_t>(iwork_query), iwork_query);
-  std::vector<Scalar> work(static_cast<std::size_t>(lwork));
-  std::vector<real> rwork(static_cast<std::size_t>(lrwork));
-  std::vector<blas_int> iwork(static_cast<std::size_t>(iwork_query));
-  return run(work.data(), lwork, rwork.data(), lrwork, iwork.data(), iwork_query);
+  auto const linear = try_lapack_workspace_size(n, 4, 1);
+  return linear ? try_lapack_workspace_size(n, n, *linear) : std::nullopt;
 }
 
-template <class Values, class Vectors, class Matrix, class Solve>
+// Match SYEVD/HEEVD scaling before reduction. Only the specified triangle is input.
+template <uni20::LapackScalar S> auto scale_eigh_triangle(blas::BlasWritableMatrix<S> a, char uplo)
+{
+  using R = make_real_t<S>;
+  R scratch{};
+  auto const norm = [&] {
+    if constexpr (uni20::LapackReal<S>)
+      return uni20::lapack::lansy('M', uplo, a.rows, a.data, a.leading_dimension, &scratch);
+    else
+      return uni20::lapack::lanhe('M', uplo, a.rows, a.data, a.leading_dimension, &scratch);
+  }();
+  R const small = numeric_limits<R>::min() / numeric_limits<R>::epsilon();
+  R const lower = math::sqrt(small);
+  R const upper = math::sqrt(R{1} / small);
+  if (norm == R{} || (norm >= lower && norm <= upper)) return R{1};
+  R const scale = (norm < lower ? lower : upper) / norm;
+  auto const n = static_cast<std::size_t>(a.rows);
+  for (std::size_t j = 0; j < n; ++j)
+  {
+    auto* column = a.data + j * a.leading_dimension;
+    auto const end = uplo == 'U' ? j + 1 : n;
+    for (std::size_t i = uplo == 'U' ? 0 : j; i < end; ++i)
+      column[i] *= scale;
+  }
+  return scale;
+}
+
+template <class Values, class Vectors, class Matrix>
 KernelAttempt try_selected_eigh(selected_self_adjoint_eigh_op const& op, Values& values, Vectors& vectors,
-                                Matrix& matrix, Solve solve)
+                                Matrix& matrix)
 {
   using scalar = typename Matrix::value_type;
   using real = uni20::make_real_t<scalar>;
@@ -66,51 +66,48 @@ KernelAttempt try_selected_eigh(selected_self_adjoint_eigh_op const& op, Values&
   auto z = blas::try_lapack_writable_matrix(vectors);
   auto w = blas::try_lapack_writable_vector(values);
   if (!a || !z || !w) return KernelAttempt::unsupported_layout;
-  // The MPLAPACK wrapper copies its full 2*n support array back to the caller.
-  auto const support_size = try_size_product(2, n);
-  if (!support_size || !uni20::blas::is_valid_blas_int(uni20::blas::try_blas_int(*support_size)))
-    return KernelAttempt::unsupported_shape;
-  std::vector<blas_int> support(*support_size);
-  // LAPACK requires room for n values even when only count are requested.
-  std::vector<real> scratch_values(n);
-  // SYEVR/HEEVR overwrite the supplied triangle, including its diagonal.
-  // Keep only that triangle. The other half need not contain valid input.
-  auto const twice_size = try_size_product(n, n + 1);
-  if (!twice_size) return KernelAttempt::unsupported_shape;
-  std::vector<scalar> saved;
-  saved.reserve(*twice_size / 2);
-  auto triangle = [&](std::size_t j) {
-    auto* column = a->data + j * a->leading_dimension;
-    return op.triangle == MatrixTriangle::Upper ? std::span{column, j + 1} : std::span{column + j, n - j};
+  auto const lwork = try_stedc_workspace(n);
+  auto const liwork = try_lapack_workspace_size(n, 5, 3);
+  if (!lwork || !liwork) return KernelAttempt::unsupported_shape;
+  auto const uplo = lapack_triangle(op.triangle);
+  auto const k = static_cast<blas_int>(count);
+  std::vector<real> d(n), e(n);
+  std::vector<scalar> tau(n);
+  auto reduce = [&](scalar* work, blas_int size) {
+    if constexpr (uni20::LapackReal<scalar>)
+      uni20::lapack::sytrd(uplo, order, a->data, a->leading_dimension, d.data(), e.data(), tau.data(), work, size);
+    else
+      uni20::lapack::hetrd(uplo, order, a->data, a->leading_dimension, d.data(), e.data(), tau.data(), work, size);
   };
-  for (std::size_t j = 0; j < n; ++j)
-  {
-    auto col = triangle(j);
-    saved.insert(saved.end(), col.begin(), col.end());
-  }
+  auto back_transform = [&](scalar* work, blas_int size) {
+    if constexpr (uni20::LapackReal<scalar>)
+      uni20::lapack::ormtr('L', uplo, 'N', order, k, a->data, a->leading_dimension, tau.data(), z->data,
+                           z->leading_dimension, work, size);
+    else
+      uni20::lapack::unmtr('L', uplo, 'N', order, k, a->data, a->leading_dimension, tau.data(), z->data,
+                           z->leading_dimension, work, size);
+  };
+  scalar reduce_query{}, transform_query{};
+  reduce(&reduce_query, -1);
+  back_transform(&transform_query, -1);
+  auto const size = std::max(workspace_size(reduce_query), workspace_size(transform_query));
+  auto work = std::make_unique_for_overwrite<scalar[]>(size);
+  auto const scale = scale_eigh_triangle(*a, uplo);
+  reduce(work.get(), size);
 
-  blas_int selected = 0;
-  auto const info = solve(op, *a, *z, scratch_values.data(), selected, support.data());
-  uni20::lapack::detail::check_invalid_argument(uni20::LapackReal<scalar> ? "syevr" : "heevr", info);
-  // Inverse iteration can reset INFO after bisection found too few eigenvalues.
-  if (info > 0 || !std::cmp_equal(selected, count))
+  // Inverse iteration can lose orthogonality for small eigenvalues even with INFO = 0.
+  // Solve the real tridiagonal problem completely, then apply Q only to the requested columns.
+  auto basis = std::make_unique_for_overwrite<real[]>(n * n);
+  auto real_work = std::make_unique_for_overwrite<real[]>(*lwork);
+  std::vector<blas_int> iwork(*liwork);
+  uni20::lapack::stedc('I', order, d.data(), e.data(), basis.get(), order, real_work.get(), *lwork, iwork.data(),
+                       *liwork);
+  for (std::size_t j = 0; j < count; ++j)
   {
-    auto source = saved.begin();
-    for (std::size_t j = 0; j < n; ++j)
-    {
-      auto col = triangle(j);
-      std::copy_n(source, col.size(), col.begin());
-      source += col.size();
-    }
-    auto full = uni20::mdspan{scratch_values.data(), n};
-    auto const result = try_self_adjoint_eigh({.triangle = op.triangle}, full, matrix);
-    if (result != KernelAttempt::success) return result;
-    std::copy_n(scratch_values.data() + first, count, w->data);
-    for (std::size_t j = 0; j < count; ++j)
-      std::copy_n(a->data + (first + j) * a->leading_dimension, n, z->data + j * z->leading_dimension);
-    return KernelAttempt::success;
+    w->data[j] = d[first + j] / scale;
+    std::copy_n(basis.get() + (first + j) * n, n, z->data + j * z->leading_dimension);
   }
-  std::copy_n(scratch_values.data(), count, w->data);
+  back_transform(work.get(), size);
   return KernelAttempt::success;
 }
 
@@ -140,11 +137,8 @@ KernelAttempt try_kernel(LapackBackend, selected_self_adjoint_eigh_op const& op,
                          Matrix& matrix)
 {
   return lapack_detail::with_host_write_mdspans(
-      [&](auto& w, auto& z, auto& a) {
-        return lapack_detail::try_selected_eigh(op, w, z, a,
-                                                lapack_detail::run_selected_eigh<typename Matrix::value_type>);
-      },
-      values, vectors, matrix);
+      [&](auto& w, auto& z, auto& a) { return lapack_detail::try_selected_eigh(op, w, z, a); }, values, vectors,
+      matrix);
 }
 
 } // namespace uni20::linalg

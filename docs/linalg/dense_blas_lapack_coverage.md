@@ -179,12 +179,15 @@ bounds exceed the configured LAPACK integer range before querying the provider.
 
 `eigh(matrix, EigenvalueIndexRange{first, last})` selects a half-open range
 in ascending eigenvalue order. It returns `last - first` values and a matrix
-with that many eigenvector columns. Direct host LAPACK uses `syevr`/`heevr`
-for float32/64 and the configured MPLAPACK binary128 provider. If that
-driver returns positive `INFO` or fewer eigenvalues than requested, the
-host kernel restores the input triangle, runs the full `syev`/`heev`
-solver and returns the same requested range.
-Invalid arguments and failures of the full solver remain errors.
+with that many eigenvector columns. On the host, real and complex fp32, fp64
+and configured MPLAPACK binary128 use `sytrd`/`hetrd`, then `stedc` with
+an identity starting basis. The kernel scales the input triangle as in
+`syevd`/`heevd` and restores the eigenvalue scale on output. It solves
+the entire real tridiagonal problem and applies `ormtr`/`unmtr` only to
+the requested columns. This avoids inverse iteration, which can return
+nonorthogonal vectors for small eigenvalues even with a successful status.
+The tridiagonal basis takes `n²` real entries in addition to the
+divide-and-conquer workspace. Solver failures are reported as errors.
 
 CUDA uses `syevdx` or `heevdx` for real or complex fp32/fp64 and keeps the
 result on the input device. The packed binary80 and MPFR/MPC eigensystem

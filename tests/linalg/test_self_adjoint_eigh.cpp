@@ -8,12 +8,12 @@
 #include "../numerics/selected_eigh_case.hpp"
 #include "deferred_host_tensor.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <type_traits>
 #include <utility>
 
@@ -278,62 +278,76 @@ TEST(SelfAdjointEighTest, MplapackFloat128RealAndComplexPaths)
 
 TEST(SelfAdjointEighTest, LeadingFourOfGradedGramMatrix)
 {
-  auto const a = uni20::test::graded_gram_matrix();
-  auto const result = uni20::linalg::eigh(a, uni20::linalg::EigenvalueIndexRange{1, 5});
-  uni20::test::check_graded_gram_eigenpairs(a, result.eigenvalues, result.eigenvectors);
+  for (auto const& a : uni20::test::graded_gram_matrices())
+  {
+    auto const result = uni20::linalg::eigh(a, uni20::linalg::EigenvalueIndexRange{1, 5});
+    uni20::test::check_graded_gram_eigenpairs(a, result.eigenvalues, result.eigenvectors);
+  }
 }
 
-namespace
+TEST(SelfAdjointEighTest, SelectedReductionPreservesSubnormalRankOneDirection)
 {
-template <class R> void check_selected_retry(uni20::blas_int info, uni20::blas_int returned)
+  // If the reduction runs at this scale, rounding its reflectors changes the leading vector.
+  constexpr double entry = 0x1p-1060;
+  uni20::DenseMatrix<double> a(3, 3);
+  for (int j = 0; j < 3; ++j)
+    for (int i = 0; i <= j; ++i)
+      a[i, j] = entry;
+  auto const result = uni20::linalg::eigh(a, uni20::linalg::EigenvalueIndexRange{2, 3});
+  EXPECT_EQ(result.eigenvalues[0], 3 * entry);
+  for (int i = 0; i < 3; ++i)
+    EXPECT_NEAR(std::abs(result.eigenvectors[i, 0]), 1 / std::sqrt(3.), 12 * uni20::numeric_limits<double>::epsilon());
+}
+
+TEST(SelfAdjointEighTest, SelectedHermitianEigenpairsAtExtremeScales)
 {
   using namespace uni20;
   using namespace uni20::linalg;
-  using S = complex<R>;
-  using Matrix = StridedTensor<S, 2>;
-  Matrix a(typename Matrix::extents_type{4, 4}, std::array<index_type, 2>{1, 6});
-  Matrix z(typename Matrix::extents_type{4, 2}, std::array<index_type, 2>{1, 5});
-  Tensor<R, 1> w(2);
-  a[0, 0] = a[1, 1] = 2;
-  a[1, 0] = S{0, 1};
-  a[0, 1] = 99; // Only the lower triangle is valid.
-  a[2, 2] = -4;
-  a[3, 3] = 8;
-  auto fail = [info, returned](auto, auto matrix, auto, R*, blas_int& selected, blas_int*) {
-    for (int j = 0; j < 4; ++j)
-      std::fill_n(matrix.data + j * matrix.leading_dimension, 4, S{});
-    selected = returned;
-    return info;
-  };
-  auto values = w.mdspan();
-  auto vectors = z.mdspan();
-  auto work = a.mdspan();
-  selected_self_adjoint_eigh_op const op{.indices = {1, 3}, .triangle = MatrixTriangle::Lower};
-  ASSERT_EQ(lapack_detail::try_selected_eigh(op, values, vectors, work, fail), KernelAttempt::success);
-  auto const tol = 32 * numeric_limits<R>::epsilon();
-  for (int j = 0; j < 2; ++j)
+  // This order reaches the divide-and-conquer path in reference STEDC.
+  constexpr int n = 32;
+  for (double scale : {0x1p-1000, 0x1p1000})
   {
-    EXPECT_LE(math::abs(w[j] - R(1 + 2 * j)), tol);
-    EXPECT_LE(math::abs(S{0, 1} * z[0, j] + (R{2} - w[j]) * z[1, j]), tol);
-    EXPECT_LE(math::abs(R{2} * std::norm(z[0, j]) - R{1}), tol);
+    DenseMatrix<cdouble> a(n, n);
+    for (int i = 0; i < n; ++i)
+    {
+      a[i, i] = 2 * scale;
+      if (i > 0)
+      {
+        a[i, i - 1] = cdouble{0, scale};
+        a[i - 1, i] = numeric_limits<double>::quiet_NaN();
+      }
+    }
+    auto const result = eigh(a, EigenvalueIndexRange{5, 8}, MatrixTriangle::Lower);
+    auto const& z = result.eigenvectors;
+    double const tolerance = 8 * n * numeric_limits<double>::epsilon();
+    for (int j = 0; j < 3; ++j)
+    {
+      // A diagonal phase change gives the real tridiagonal with diagonal 2 and off-diagonal 1.
+      double const lambda = 2 - 2 * std::cos((6 + j) * std::numbers::pi / (n + 1));
+      EXPECT_NEAR(result.eigenvalues[j] / scale, lambda, tolerance);
+      double norm = 0;
+      for (int i = 0; i < n; ++i)
+      {
+        auto residual = (2 - lambda) * z[i, j];
+        if (i > 0) residual += cdouble{0, 1} * z[i - 1, j];
+        if (i + 1 < n) residual -= cdouble{0, 1} * z[i + 1, j];
+        EXPECT_LE(math::abs(residual), tolerance);
+        norm += std::norm(z[i, j]);
+      }
+      EXPECT_NEAR(norm, 1., tolerance);
+    }
   }
 }
-} // namespace
 
-TEST(SelfAdjointEighTest, NonconvergenceRestoresLowerTriangleAndSlicesPaddedColumns)
+TEST(SelfAdjointEighTest, SelectedWorkspaceFitsLapackIntegers)
 {
-  check_selected_retry<double>(1, 2);
-#if UNI20_HAS_MPLAPACK_FLOAT128
-  check_selected_retry<uni20::float128>(1, 2);
-#endif
-}
-
-TEST(SelfAdjointEighTest, SuccessfulStatusWithOnlyOneOfTwoEigenpairsRetriesFullSolve)
-{
-  check_selected_retry<double>(0, 1);
-#if UNI20_HAS_MPLAPACK_FLOAT128
-  check_selected_retry<uni20::float128>(0, 1);
-#endif
+  using uni20::linalg::lapack_detail::try_stedc_workspace;
+  EXPECT_EQ(try_stedc_workspace(32), 32 * 32 + 4 * 32 + 1);
+  if constexpr (uni20::numeric_limits<uni20::blas_int>::digits() == 31)
+  {
+    EXPECT_TRUE(try_stedc_workspace(46338));
+    EXPECT_FALSE(try_stedc_workspace(46339));
+  }
 }
 
 TEST(SelfAdjointEighTest, SelectedComplexEigenpairsUseAscendingHalfOpenIndices)
