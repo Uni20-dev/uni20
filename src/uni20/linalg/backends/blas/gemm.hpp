@@ -76,15 +76,17 @@ void execute_strided_gemm(bool conj_a, bool conj_b, blas::MatrixStrides c, S* ou
     call(0, 0, c.rows, c.cols);
 }
 
-// A conventional GEMM can decline a valid affine view because neither axis
-// has unit stride. Probe the same metadata for execution and output preparation.
+// AOCL 6.0, one thread on fracton. For conj(A) B, copy plus GEMM won at
+// orders 8 through 192 and for narrow outputs. Typed BLIS won at 256 and
+// above, including short reductions. Use the same choice for output probes.
 template <class Scalar, class C, class A, class B, class Invoke>
 KernelAttempt try_strided_gemm(KernelAttempt attempt, C const& c, A const& a, B const& b, Invoke invoke)
 {
   if constexpr (::uni20::detail::has_builtin_blas_real_backend_v<Scalar> ||
                 ::uni20::detail::has_builtin_blas_complex_backend_v<Scalar>)
   {
-    if (attempt == KernelAttempt::unsupported_layout)
+    if (attempt == KernelAttempt::unsupported_layout ||
+        (attempt == KernelAttempt::unsupported_transform && c.extent(0) >= 256 && c.extent(1) >= 256))
     {
       auto cs = blas::try_matrix_strides(c);
       auto as = blas::try_matrix_strides(a);

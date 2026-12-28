@@ -107,8 +107,9 @@ oneTBB built or selected by Uni20.
   policy.
 - Keep LP64/ILP64 handling centralized here so callers do not duplicate BLAS
   integer assumptions.
-- The portable GEMM transpose options are `N`, `T`, and `C`. The spelling
-  `R` alone does not establish support. Follow the
+- The portable GEMM transpose options are `N`, `T`, and `C`. The host
+  `cgemm_` and `zgemm_` entry points are tested independently for `R` when
+  vendor extensions are enabled. Follow the
   [backend selection rule](../../../../docs/architecture/kernel_dispatch.md#new-backend-or-part-of-an-existing-one)
   when adding a library option.
 - [LayoutRepair](../../linalg/backends/blas/layout_repair.hpp) handles

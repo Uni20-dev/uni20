@@ -100,7 +100,9 @@ KernelAttempt with_gemm_repair(LayoutRepair<BlasBackend> repair, std::vector<Ker
   if (auto result = prepare_repair_operand(output_role, c, remaining); result != KernelAttempt::success) return result;
   auto input_role = [&](auto const& matrix) {
     auto input = blas::try_mdspan_matrix_metadata(matrix);
-    return RepairOperand{input, !input || !blas::detail::gemm_input_supported<S>(*output_role.metadata, *input), false};
+    bool const gather =
+        !input || !blas::detail::gemm_input_supported<S>(*output_role.metadata, *input, repair.use_native_conjugation);
+    return RepairOperand{input, gather, false};
   };
   auto lhs_role = input_role(a);
   auto rhs_role = input_role(b);

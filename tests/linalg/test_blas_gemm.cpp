@@ -217,22 +217,45 @@ TEST(BlasGemmTest, ConjugatingMdspanIsReadableOnly)
   static_assert(!can_call_try_gemm<Span&, Complex, value_transform_mdspan<Complex>&, Span&>);
 }
 
-TEST(BlasGemmTest, TryDeclinesConjugateOnlyComplexInput)
+TEST(BlasGemmTest, ConjugationOnlyUsesTheProbedEntryPointOrDeclinesBeforeWriting)
 {
-  using Complex = uni20::complex<double>;
-
-  std::vector<Complex> a_storage(1, Complex{2.0, 1.0});
-  std::vector<Complex> b_storage(1, Complex{3.0, 1.0});
-  std::vector<Complex> c_storage(1, Complex{-5.0, 2.0});
-
-  uni20::mdspan<Complex, extents_2d, uni20::layout_left> a(a_storage.data(), 1, 1);
-  uni20::mdspan<Complex, extents_2d, uni20::layout_left> b(b_storage.data(), 1, 1);
-  uni20::mdspan<Complex, extents_2d, uni20::layout_left> c(c_storage.data(), 1, 1);
-
-  EXPECT_EQ(uni20::linalg::blas::try_gemm(c, Complex{1.0, 0.0}, uni20::conj(a), b, Complex{0.0, 0.0}),
-            KernelAttempt::unsupported_transform);
-  EXPECT_DOUBLE_EQ((c[0, 0]).real(), -5.0);
-  EXPECT_DOUBLE_EQ((c[0, 0]).imag(), 2.0);
+  auto check = []<class S, class Layout>(bool supported) {
+    namespace blas = uni20::linalg::blas;
+    using Span = uni20::mdspan<S, extents_2d, Layout>;
+    std::array<S, 6> left;
+    std::array<S, 12> right;
+    std::array<S, 8> result;
+    Span a(left.data(), 2, 3), b(right.data(), 3, 4), c(result.data(), 2, 4);
+    for (int i = 0; i < 6; ++i)
+      left[i] = S(i - 1, 3 - i);
+    for (int i = 0; i < 12; ++i)
+      right[i] = S(2 - i, i + 1);
+    auto run = [&](auto lhs, auto rhs) {
+      for (S beta : {S{}, S{1, -1}})
+      {
+        S const initial{-5, 2}, alpha{2, 1};
+        result.fill(initial);
+        auto const expected = supported ? KernelAttempt::success : KernelAttempt::unsupported_transform;
+        EXPECT_EQ(blas::probe_gemm<S>(c, lhs, rhs), expected);
+        EXPECT_EQ(blas::try_gemm(c, alpha, lhs, rhs, beta), expected);
+        for (int i = 0; i < 2; ++i)
+          for (int j = 0; j < 4; ++j)
+          {
+            S sum{};
+            for (int k = 0; k < 3; ++k)
+              sum += static_cast<S>(lhs[i, k]) * static_cast<S>(rhs[k, j]);
+            EXPECT_EQ((c[i, j]), supported ? alpha * sum + beta * initial : initial);
+          }
+      }
+    };
+    run(uni20::conj(a), b);
+    run(a, uni20::conj(b));
+    run(uni20::conj(a), uni20::conj(b));
+  };
+  check.operator()<uni20::cfloat, uni20::layout_left>(UNI20_HAS_CGEMM_CONJ_NO_TRANS);
+  check.operator()<uni20::cfloat, uni20::layout_right>(UNI20_HAS_CGEMM_CONJ_NO_TRANS);
+  check.operator()<uni20::cdouble, uni20::layout_left>(UNI20_HAS_ZGEMM_CONJ_NO_TRANS);
+  check.operator()<uni20::cdouble, uni20::layout_right>(UNI20_HAS_ZGEMM_CONJ_NO_TRANS);
 }
 
 TEST(BlasGemmTest, UsesConjugateTransposedMdspanInput)

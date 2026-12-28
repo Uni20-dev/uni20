@@ -54,7 +54,8 @@ auto transpose(char op)
 {
   if (op == 'N') return CblasNoTrans;
   if (op == 'T') return CblasTrans;
-  return CblasConjTrans;
+  if (op == 'C') return CblasConjTrans;
+  PANIC("unsupported CBLAS batch transpose", op);
 }
 
 #if UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
@@ -138,6 +139,10 @@ GemmBatchCall try_native_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> co
   auto const& a = plan.lhs;
   auto const& b = plan.rhs;
   auto const& c = plan.output;
+  // Fortran GEMM qualification does not cover either CBLAS batch routine.
+  // Keep R on the prepared loop, including forced calibration calls.
+  if (blas::blas_trans_char<S>(a.transform) == 'R' || blas::blas_trans_char<S>(b.transform) == 'R')
+    return GemmBatchCall::loop;
   auto ta = transpose(blas::blas_trans_char<S>(a.transform));
   auto tb = transpose(blas::blas_trans_char<S>(b.transform));
   VendorInt m = c.rows, n = c.cols, k = blas::transformed_cols(a.rows, a.cols, a.transform);

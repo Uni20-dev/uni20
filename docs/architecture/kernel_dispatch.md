@@ -674,13 +674,21 @@ GEMM), then `LayoutRepair<BlasBackend>`, then CPU reference. An explicit
 `backend_list{BlasBackend{}, LayoutRepair<BlasBackend>{}}`. The operation's
 storage selector override still takes precedence.
 
+The typed BLIS call can express conjugation with independent strides.
+When ordinary GEMM declines only the transform, the backend tries typed
+BLIS if both output dimensions are at least 256. Smaller products keep
+the usual repair and reference choices. When ordinary GEMM declines the
+layout, typed BLIS remains eligible at all sizes.
+
 The repair kernel first determines the output layout that GEMM will see.
 If C needs scratch, this is the compact column-major layout. It checks A and B
 against that layout, including any transpose required for row-major output.
 It gathers each input whose strides or final transform the provider cannot
 represent. For example, with three column-major matrices, `conj(A) B` needs
 one gather for A on a provider limited to `N/T/C`. With row-major C, the
-transposed product can use `C` for A and needs no gather.
+transposed product can use `C` for A and needs no gather. Callers can request
+`LayoutRepair<BlasBackend>{.use_native_conjugation = false}` explicitly to
+exercise the portable gather even when the library supports `R`.
 
 A gather reads through the input accessor, applying conjugation once.
 The kernel checks all prospective descriptors and the combined scratch size
@@ -695,11 +703,15 @@ one-thread OpenBLAS FP64 crossover at square order 8 for one gathered input and
 12 for three staged operands with nonzero beta. The uniform batch fallback can
 apply this policy per slice after the whole-batch candidates decline.
 
-The default host [looped contraction](../linalg/tensor_contraction.md#execution-strategies)
+The default host [looped contraction](../linalg/tensor_contraction.md#dispatch-boundary)
 uses `LayoutRepair<BlasBackend>{.use_gemm_crossover = false}` for its projected
-matrices. A batch index can occupy the unit-stride axis even in a small block.
-Direct BLAS and general-stride BLIS still have priority. Repair then stages
-only the matrices that require it, with the same layout checks and scratch cap.
+matrices. When a batch index occupies the unit-stride axis, direct BLAS and
+general-stride BLIS still have priority, followed by repair at any size.
+When the strides already fit BLAS, a separate per-product threshold favors
+indexed CPU GEMM for tiny serial products that need conjugation without
+transpose. Repair stages only the matrices that require it, with the same
+layout checks and scratch cap.
+
 For immediate host operands, the cap covers all concurrent ranges of a
 looped contraction together. The backend checks the projected layout once,
 reduces the number of ranges to fit, and allocates their scratch before the
@@ -902,8 +914,10 @@ the same IDs in `dispatch_diagnostics::event::task` in a DAG diagnostics build.
 
 One `BlasBackend` serves whichever host BLAS library the build links.
 
-- An extra option on a standard BLAS call belongs in `BlasBackend`. So does an
-  extension that several libraries offer, such as batched GEMM.
+- An extra option on a standard BLAS call belongs in `BlasBackend`. For
+  example, complex GEMM can request conjugation without transpose (`R`)
+  when that entry point passes its numerical probe. Extensions offered by
+  several libraries, such as batched GEMM, also belong here.
 - A library's own function, with its own algorithm or data layout, can have a
   separate backend. It goes before `BlasBackend` in the selector.
 - Libraries with their own interface are separate backends, as cuBLAS, cuTENSOR and

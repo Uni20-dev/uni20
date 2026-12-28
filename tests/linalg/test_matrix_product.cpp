@@ -266,7 +266,7 @@ TEST(MatrixProductTest, BlasEmptyInnerDeclineLeavesWrongShapedOutputUntouched)
   EXPECT_DOUBLE_EQ((output[0, 0]), -7.0);
 }
 
-TEST(MatrixProductTest, BlasTransformDeclineLeavesWrongShapedOutputUntouched)
+TEST(MatrixProductTest, BlasChecksConjugationBeforeResizingOutput)
 {
   using scalar_type = uni20::complex<double>;
   uni20::DenseMatrix<scalar_type> lhs(1, 1);
@@ -279,12 +279,19 @@ TEST(MatrixProductTest, BlasTransformDeclineLeavesWrongShapedOutputUntouched)
   auto lhs_span = uni20::mdspec_of(std::as_const(conjugated));
   auto rhs_span = uni20::mdspec_of(std::as_const(rhs));
 
-  EXPECT_EQ(uni20::linalg::try_kernel(uni20::linalg::BlasBackend{}, uni20::linalg::assign_product_op{}, output,
-                                      scalar_type{1.0}, lhs_span, rhs_span),
-            uni20::linalg::KernelAttempt::unsupported_transform);
+  auto const attempt = uni20::linalg::try_kernel(uni20::linalg::BlasBackend{}, uni20::linalg::assign_product_op{},
+                                                 output, scalar_type{1.0}, lhs_span, rhs_span);
+#if UNI20_HAS_ZGEMM_CONJ_NO_TRANS
+  ASSERT_EQ(attempt, uni20::linalg::KernelAttempt::success);
+  EXPECT_EQ(output.rows(), 1);
+  EXPECT_EQ(output.cols(), 1);
+  EXPECT_EQ((output[0, 0]), (scalar_type{7, -1}));
+#else
+  EXPECT_EQ(attempt, uni20::linalg::KernelAttempt::unsupported_transform);
   EXPECT_EQ(output.rows(), 2);
   EXPECT_EQ(output.cols(), 2);
   EXPECT_EQ((output[0, 0]), scalar_type{-7.0});
+#endif
 }
 #endif
 

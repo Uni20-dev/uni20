@@ -141,7 +141,8 @@ inline void gemm(char transa, char transb, blas_int m, blas_int n, blas_int k, B
                           ldc);
   auto const threads = detail::call_threads(options, m, n, k);
 #if UNI20_BACKEND_BLIS
-  if (threads > 1)
+  // Only the Fortran GEMM entry point was probed for R.
+  if (threads > 1 && transa != 'R' && transb != 'R')
     return blis::Operations<BLASTYPE>::gemm(threads, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
 #endif
   detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(gemm), &transa, &transb, &m, &n, &k, &alpha, A, &lda, B,
