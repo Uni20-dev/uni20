@@ -61,6 +61,19 @@ consteval bool assign_product_types_compatible()
 }
 
 #if UNI20_HAS_BLIS_GEMM
+template <class S>
+void execute_strided_gemm(bool conj_a, bool conj_b, blas::MatrixStrides c, S* output, S alpha, blas::MatrixStrides a,
+                          S const* lhs, blas::MatrixStrides b, S const* rhs, S beta)
+{
+  blas::detail::for_each_gemm_tile<S>(c.rows, c.cols, a.cols,
+                                      [&](std::size_t i, std::size_t j, blas_int m, blas_int n) {
+                                        ::uni20::blas::blis::Operations<S>::strided_gemm(
+                                            conj_a, conj_b, m, n, a.cols, alpha, lhs + i * a.row_stride, a.row_stride,
+                                            a.col_stride, rhs + j * b.col_stride, b.row_stride, b.col_stride, beta,
+                                            output + i * c.row_stride + j * c.col_stride, c.row_stride, c.col_stride);
+                                      });
+}
+
 // A conventional GEMM can decline a valid affine view because neither axis
 // has unit stride. Probe the same metadata for execution and output preparation.
 template <class Scalar, class C, class A, class B, class Invoke>
@@ -100,10 +113,9 @@ KernelAttempt try_gemm(OutputMdspan& output, Scalar alpha, LhsMdspan& lhs, RhsMd
   auto attempt = uni20::linalg::blas::try_gemm(output_span, alpha, lhs_span, rhs_span, beta);
 #if UNI20_HAS_BLIS_GEMM
   return try_strided_gemm<Scalar>(attempt, output_span, lhs_span, rhs_span, [&](auto c, auto a, auto b) {
-    ::uni20::blas::blis::Operations<Scalar>::strided_gemm(
-        mdspan_needs_conjugation_v<decltype(lhs_span)>, mdspan_needs_conjugation_v<decltype(rhs_span)>, c.rows, c.cols,
-        a.cols, alpha, lhs_span.data_handle(), a.row_stride, a.col_stride, rhs_span.data_handle(), b.row_stride,
-        b.col_stride, beta, output_span.data_handle(), c.row_stride, c.col_stride);
+    execute_strided_gemm<Scalar>(mdspan_needs_conjugation_v<decltype(lhs_span)>,
+                                 mdspan_needs_conjugation_v<decltype(rhs_span)>, c, output_span.data_handle(), alpha, a,
+                                 lhs_span.data_handle(), b, rhs_span.data_handle(), beta);
   });
 #else
   return attempt;

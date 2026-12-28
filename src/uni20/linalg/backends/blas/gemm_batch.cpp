@@ -224,7 +224,9 @@ GemmBatchCall run_large_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> con
         entry.output.data += i * batch.output_stride;
         entry.lhs.data += i * batch.lhs_stride;
         entry.rhs.data += i * batch.rhs_stride;
-        blas::detail::execute_gemm(entry, alpha, beta);
+        // The batch already exposes independent products. Tiling each
+        // entry as well repeats packing, even in a one-participant arena.
+        blas::detail::execute_whole_gemm(entry, alpha, beta);
       },
       async::BatchIsolation::isolated);
   return GemmBatchCall::scheduled;
