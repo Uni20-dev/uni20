@@ -2,7 +2,7 @@
 #include "clock_model.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
-#include "dense_hotrg.hpp"
+#include "dense_tensors.hpp"
 #include "empty_symmetry.hpp"
 #include "potts_model.hpp"
 
@@ -123,7 +123,7 @@ hotrg::cut_schedule make_schedule(options const& o, charge_labels::charge_group 
 template <class R> std::optional<R> exact_lnz(options const& o, R const& K)
 {
   if (o.q != 2) return std::nullopt;
-  namespace dense = uni20::examples::dense_hotrg;
+  namespace dense = uni20::examples::dense_tensors;
   if (o.model == "potts") return K + dense::onsager_lnz<R>(K / R(2));
   return dense::onsager_lnz<R>(K);
 }

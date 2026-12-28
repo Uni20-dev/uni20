@@ -11,16 +11,16 @@
 // by 45 degrees.  Two steps double the spacing and turn the lattice by 90 degrees, so after an
 // even number of steps a coarse tensor stands for an upright square block of the original lattice.
 //
-// A site tensor is stored as in dense_hotrg.hpp, T[ym, xm, xp, yp], written [u, l, r, d] below.
+// A site tensor is stored as in dense_tensors.hpp, T[ym, xm, xp, yp], written [u, l, r, d] below.
 // On the turned lattice the four legs of the new tensor are read CLOCKWISE from the north-west:
 // l' = NW, u' = NE, r' = SE, d' = SW.
 //
 // `contract` never packs an operand, so every contraction below is written as a matrix product
 // -- the surviving group leading or trailing, the summed group adjacent on both operands --
 // which is what reaches GEMM.  Every regrouping in between is a `permute<>` view materialized
-// as a column-major tensor (`dense_hotrg::detail::permuted`).
+// as a column-major tensor (`dense_tensors::detail::permuted`).
 //
-// The step is written once for two places, as in dense_hotrg.hpp: host tensors of any real scalar
+// The step is written once for two places, as in dense_tensors.hpp: host tensors of any real scalar
 // type with an SVD provider, and, in a build with the CUDA, cuBLAS and cuSOLVER backends, CUDA
 // tensors of float or double (`host_place`, `device_place`).  A step runs where its tensor lives:
 // the regroupings, the truncated SVD of a cut (`linalg::truncated_svd`), the square roots taken
@@ -35,20 +35,29 @@
 //     flow's observer receives a host copy of the coarse tensor, whose transfer matrix it reads.
 //
 // The places, the timing counters, the transfer matrix of a coarse tensor and Onsager's free
-// energy are those of dense_hotrg.hpp.  dense_trg_reference.hpp holds the definitions the step is
+// energy are those of dense_tensors.hpp.  dense_trg_reference.hpp holds the definitions the step is
 // checked against, written as plain loops.
 #pragma once
 
-#include "dense_hotrg.hpp"
+#include "dense_tensors.hpp"
 
+#include <uni20/linalg/ops/contract.hpp>
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
 #include <uni20/linalg/ops/scale_columns.hpp>
 #include <uni20/linalg/ops/svd.hpp>
 #include <uni20/linalg/ops/truncated_svd.hpp>
+#include <uni20/tensor/reshape.hpp>
+
+#if UNI20_EXAMPLE_DENSE_HOTRG_DEVICE
+#include <uni20/backend/cublas/execution.hpp>
+#include <uni20/backend/cusolver/execution.hpp>
+#endif
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <span>
 #include <stdexcept>
@@ -59,24 +68,24 @@
 namespace uni20::examples::dense_trg
 {
 
-namespace hotrg = uni20::examples::dense_hotrg;
+namespace tensors = uni20::examples::dense_tensors;
 
-using hotrg::axis_pair;
-using hotrg::host_place;
-using hotrg::idx;
-using hotrg::onsager_lnz;
-using hotrg::place_of;
-using hotrg::place_type;
-using hotrg::scaled_tensor;
-using hotrg::scaling_dimensions;
-using hotrg::seconds_spent;
-using hotrg::spent;
-using hotrg::tensor3;
-using hotrg::tensor4;
-using hotrg::torus_trace;
-using hotrg::wait_for;
+using tensors::axis_pair;
+using tensors::host_place;
+using tensors::idx;
+using tensors::onsager_lnz;
+using tensors::place_of;
+using tensors::place_type;
+using tensors::scaled_tensor;
+using tensors::scaling_dimensions;
+using tensors::seconds_spent;
+using tensors::spent;
+using tensors::tensor3;
+using tensors::tensor4;
+using tensors::torus_trace;
+using tensors::wait_for;
 #if UNI20_EXAMPLE_DENSE_HOTRG_DEVICE
-using hotrg::device_place;
+using tensors::device_place;
 #endif
 
 /// \brief Which driver takes the SVD of a cut.
@@ -253,7 +262,7 @@ template <class Tensor4>
   uni20::linalg::SvdOptions options;
   if (method == split_method::dc_svd)
   {
-    if constexpr (std::same_as<Place, host_place> && hotrg::divide_and_conquer_supported<R>)
+    if constexpr (std::same_as<Place, host_place> && tensors::divide_and_conquer_supported<R>)
       options.driver = uni20::linalg::SvdDriver::DivideAndConquer;
     else
       throw std::invalid_argument(std::same_as<Place, host_place>
@@ -261,7 +270,7 @@ template <class Tensor4>
                                       : "dense_trg: the dc-svd cut runs only on host tensors");
   }
   auto decomposition = [&] {
-    hotrg::detail::lap const timer(spent().cut);
+    tensors::detail::lap const timer(spent().cut);
     bool const main = along == diagonal::main;
     auto result =
         uni20::linalg::truncated_svd(t, std::array{0, main ? 1 : 2}, std::array{main ? 2 : 1, 3}, policy, options);
@@ -331,35 +340,35 @@ template <class Tensor3>
   // Each contraction output is written by a beta = 0 contraction before it is read.
   // top[l', b, u', c] = sum_a S2[l', b, a] S4[a, u', c]
   auto const top = [&] {
-    auto const s2_dr = hotrg::detail::permuted<0, 2, 1>(s2, p); // [l', b, a]
-    auto const s4_lm = hotrg::detail::permuted<1, 0, 2>(s4, p); // [a, u', c]
+    auto const s2_dr = tensors::detail::permuted<0, 2, 1>(s2, p); // [l', b, a]
+    auto const s4_lm = tensors::detail::permuted<1, 0, 2>(s4, p); // [a, u', c]
     auto joined = place.template make<R>(p, ka, b, kb, c);
     {
-      hotrg::detail::lap const timer(spent().contract);
+      tensors::detail::lap const timer(spent().contract);
       uni20::linalg::contract(joined, uni20::scalar_at_precision<R>(1, p), s2_dr, s4_lm, array<axis_pair, 1>{{{2, 0}}},
                               uni20::scalar_at_precision<R>(0, p), p);
       wait_for(joined);
     }
-    return hotrg::detail::permuted<2, 0, 1, 3>(joined, p); // [u', l', b, c]
+    return tensors::detail::permuted<2, 0, 1, 3>(joined, p); // [u', l', b, c]
   }();
   // bottom[b, d', c, r'] = sum_e S3[b, d', e] S1[e, c, r']
   auto const bottom = [&] {
-    auto const s3_mr = hotrg::detail::permuted<0, 2, 1>(s3, p); // [b, d', e]
-    auto const s1_lu = hotrg::detail::permuted<1, 0, 2>(s1, p); // [e, c, r']
+    auto const s3_mr = tensors::detail::permuted<0, 2, 1>(s3, p); // [b, d', e]
+    auto const s1_lu = tensors::detail::permuted<1, 0, 2>(s1, p); // [e, c, r']
     auto joined = place.template make<R>(p, b, kb, c, ka);
     {
-      hotrg::detail::lap const timer(spent().contract);
+      tensors::detail::lap const timer(spent().contract);
       uni20::linalg::contract(joined, uni20::scalar_at_precision<R>(1, p), s3_mr, s1_lu, array<axis_pair, 1>{{{2, 0}}},
                               uni20::scalar_at_precision<R>(0, p), p);
       wait_for(joined);
     }
-    return hotrg::detail::permuted<0, 2, 3, 1>(joined, p); // [b, c, r', d']
+    return tensors::detail::permuted<0, 2, 3, 1>(joined, p); // [b, c, r', d']
   }();
 
   // T'[u', l', r', d'] = sum_{b, c} top bottom
   auto coarse = place.template make<R>(p, kb, ka, ka, kb);
   {
-    hotrg::detail::lap const timer(spent().contract);
+    tensors::detail::lap const timer(spent().contract);
     uni20::linalg::contract(coarse, uni20::scalar_at_precision<R>(1, p), top, bottom,
                             array<axis_pair, 2>{{{2, 0}, {3, 1}}}, uni20::scalar_at_precision<R>(0, p), p);
     wait_for(coarse);
@@ -433,7 +442,7 @@ template <class Tensor4>
       .T = std::move(coarse), .main = std::move(main), .anti = std::move(anti), .discarded = discarded, .gap = gap};
   result.norm = largest_modulus(result.T);
   detail::require(result.norm > 0, "step: the coarse tensor is zero");
-  hotrg::scale(result.T, R(1 / result.norm));
+  tensors::scale(result.T, R(1 / result.norm));
   return result;
 }
 
@@ -453,7 +462,7 @@ template <class Tensor4>
 ///          new d is old r. A copy in the same place; no number changes.
 template <class Tensor4> [[nodiscard]] inline auto rotate_back(Tensor4 const& t)
 {
-  return hotrg::detail::permuted<1, 3, 0, 2>(t, uni20::precision_of(t));
+  return tensors::detail::permuted<1, 3, 0, 2>(t, uni20::precision_of(t));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -483,8 +492,6 @@ template <uni20::Real R> struct flow_record
 ///          `Place` is where the coarse tensors live (host_place, or device_place in a CUDA build).
 ///          The model tensor is normalized on the host and placed once; the record's `T0`,
 ///          and the tensor given to the observer, are on the host.
-/// \note Call it qualified, `dense_trg::flow`: its first argument is `dense_hotrg`'s type, so an
-///       unqualified call also finds `dense_hotrg::flow` and is ambiguous.
 template <class Place = host_place, uni20::Real R, class Observer = std::nullptr_t>
 [[nodiscard]] flow_record<R> flow(scaled_tensor<R> unit, std::size_t D, int steps, Observer observe = nullptr,
                                   split_method method = split_method::svd, double relative_cutoff = 0.0)
@@ -569,7 +576,7 @@ template <uni20::Real R> struct ring_result
     R imaginary = R{0};         ///< max |Im lambda| / max |Re lambda|; zero when the spectrum is real.
 };
 
-/// \brief The spectrum of `dense_hotrg::ring_matrix`, M[ym, yp] = sum over x of T[ym, x, x, yp].
+/// \brief The spectrum of `dense_tensors::ring_matrix`, M[ym, yp] = sum over x of T[ym, x, x, yp].
 /// \details The two legs of one bond of a coarse tensor are the two pieces of one cut, U sqrt(S)
 ///          on one side and sqrt(S) V^T on the other, so M is the transfer matrix of the block in
 ///          a basis that is not orthogonal: it is similar to a symmetric matrix but is not
@@ -579,7 +586,7 @@ template <uni20::Real R> struct ring_result
 template <uni20::Real R> [[nodiscard]] inline ring_result<R> ring_levels(tensor4<R> const& t)
 {
   auto const p = uni20::precision_of(t);
-  uni20::Tensor<R, 2> ring = hotrg::ring_matrix(t);
+  uni20::Tensor<R, 2> ring = tensors::ring_matrix(t);
   idx const dim = ring.extent(0);
   detail::require(dim == ring.extent(1), "ring_levels: the ym and yp legs differ in dimension");
 
