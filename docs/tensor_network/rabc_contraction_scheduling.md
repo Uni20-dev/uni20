@@ -60,9 +60,8 @@ A center block has left-bond rows and right-bond columns. Both environment
 blocks have bra rows and ket columns, so a term is `E_left * B * transpose(E_right)`.
 The right transpose contracts the ket column and preserves the complex coefficient.
 
-For a fixed effective Hamiltonian, `prepare_rabc_contract` validates the
-block structures, groups the terms and allocates the intermediates and
-sum buffers before the Krylov loop. `intermediate_count()` counts distinct
+A generic `prepare_rabc_contract` call binds the structures and allocates
+workspace. Each application reads the current values of all three inputs. `intermediate_count()` counts distinct
 `(b,c)` pairs. The sum buffers are temporary workspace. Each holds the
 largest multi-term sum and is reused across shapes and applications.
 A serial executor needs at most one buffer. A parallel executor caps the
@@ -83,6 +82,32 @@ to one plan and block structure and must not be invoked concurrently.
 assigned on each invocation; a block with no contributing term is filled with
 zero because missing symmetry sectors are implicitly zero. A future update
 operation representing `R += ABC` would instead preserve such blocks.
+
+### Fixed environments in a two-site solve
+
+Only the center `B` changes during a Krylov solve. `TwoSiteEffectiveHamiltonian`
+can therefore form weighted sums of environment matrices at construction.
+Borrowed environment payloads must remain alive and unchanged for the lifetime
+of the operation. It never refreshes these sums.
+
+For each side, preparation counts uses of the pairs present in the bound
+terms. It needs storage proportional to the sparse plan. A pair that occurs
+more than once keeps its shared product. Among the single-use pairs, group
+by the other three labels, which fix the matrix's two bond sectors.
+
+| Single-use pair | Group | Matrix formed once for groups of at least two |
+| --- | --- | --- |
+| `(b,c)` | `(r,a,b)` | `C' = Σ_c f(r,a,b,c) C_c` |
+| `(r,a)` | `(r,b,c)` | `A' = Σ_a f(r,a,b,c) A_a` |
+
+Each group becomes one execution term with coefficient one. Identical
+ordered lists of block ordinals and weights share one matrix. The new
+ordinals follow all stored blocks of that environment, including unused
+blocks. They belong only to the execution schedule. `plan()` and
+`term_count()` still describe the original sparse coefficient tensor.
+`combined_environment_count()` counts the extra matrices on both sides,
+and `prepared_intermediate_count()` counts the remaining first products.
+The change in addition order can affect rounding.
 
 This note records the intended Uni20 replacement for the temporary
 TensorContraction `Arranger`/`Swapper` scheduling model.

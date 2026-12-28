@@ -207,10 +207,6 @@ template <class Output, class Plan, class A, class B, class C>
     result.push_back(std::move(binding));
   }
 
-  std::ranges::stable_sort(result, [](auto const& lhs, auto const& rhs) {
-    return std::tuple{lhs.r_ordinal, lhs.a_ordinal, lhs.b_ordinal, lhs.c_ordinal} <
-           std::tuple{rhs.r_ordinal, rhs.a_ordinal, rhs.b_ordinal, rhs.c_ordinal};
-  });
   return result;
 }
 
@@ -243,7 +239,7 @@ template <class Terms>
   return groups;
 }
 
-/// Execute already bound, shape-compatible terms in (R,A,B,C) ordinal order.
+/// Order and execute already bound, shape-compatible terms.
 /// The caller owns the logical keys and the block families. Ordinals and
 /// extents must stay fixed, but the schedule never caches input values.
 template <class IntermediateStorage, uni20::RealOrComplex Scalar, linalg::KernelBackendSelector ContractionSelector>
@@ -253,10 +249,22 @@ class RightFirstRabcSchedule {
     using intermediate_type = ColumnMajorTensor<scalar_type, 2, IntermediateStorage>;
 
     template <class Output, class A, class B, class C>
+    RightFirstRabcSchedule(
+        linalg::backend_list<RightFirstRabcBackend<IntermediateStorage, ContractionSelector>> selector,
+        Output const& output, std::vector<BoundRabcTerm<Scalar>> terms, A const& a, B const& b, C const& c)
+        : RightFirstRabcSchedule(std::move(std::get<0>(selector.entries).contraction_selector), output,
+                                 std::move(terms), a, b, c)
+    {}
+
+    template <class Output, class A, class B, class C>
     RightFirstRabcSchedule(ContractionSelector selector, Output const& output, std::vector<BoundRabcTerm<Scalar>> terms,
                            A const& a, B const& b, C const& c)
         : selector_(std::move(selector)), bound_terms_(std::move(terms)), term_group_(bound_terms_.size())
     {
+      std::ranges::stable_sort(bound_terms_, [](auto const& lhs, auto const& rhs) {
+        return std::tuple{lhs.r_ordinal, lhs.a_ordinal, lhs.b_ordinal, lhs.c_ordinal} <
+               std::tuple{rhs.r_ordinal, rhs.a_ordinal, rhs.b_ordinal, rhs.c_ordinal};
+      });
       groups_ = detail::make_right_first_groups(bound_terms_, term_group_);
 
       intermediates_.reserve(groups_.size());
