@@ -85,6 +85,7 @@ KernelAttempt try_kernel(LoopedGemmContractionBackend<GemmSelector> const& backe
 
 #if UNI20_BACKEND_BLAS
   std::optional<blas::detail::GemmMetadataPreparation> layout;
+  [[maybe_unused]] bool prefer_reference = false;
   auto uniform = [&]<class Backend>(Backend entry) {
     if constexpr (std::same_as<Backend, BlasBackend>)
       return detail::blas_backend::UniformBlasBackend{entry, layout};
@@ -105,33 +106,52 @@ KernelAttempt try_kernel(LoopedGemmContractionBackend<GemmSelector> const& backe
     auto c = make_offset_contraction_matrix_mdspec(output, plan->gemm.output, offsets[0]);
     auto a = make_offset_contraction_matrix_mdspec(lhs, plan->gemm.lhs, empty_inputs ? 0 : offsets[1]);
     auto b = make_offset_contraction_matrix_mdspec(rhs, plan->gemm.rhs, empty_inputs ? 0 : offsets[2]);
-    if (i == 0)
-    {
+    auto submit = [&](auto const& selected) {
+      if (i == 0) return try_dispatch_kernel(selected, plan->batch, c, alpha, a, b, beta, precision...);
+      dispatch_kernel(selected, plan->batch, c, alpha, a, b, beta, precision...);
+      return true;
+    };
 #if UNI20_BACKEND_BLAS
-      if constexpr (sizeof...(PrecisionArgs) == 0 &&
-                    (uni20::detail::has_builtin_blas_real_backend_v<Scalar> ||
-                     uni20::detail::has_builtin_blas_complex_backend_v<Scalar>) &&
-                    blas::detail::blas_writable_mdspan<OutputMdspec, decltype(operation.axes)::output_rank> &&
-                    blas::detail::blas_readable_mdspan<LhsMdspec, LhsRank> &&
-                    blas::detail::blas_readable_mdspan<RhsMdspec, RhsRank> &&
-                    detail::backend_type_acceptance<BlasBackend, gemm_batch_op, decltype(c)&, Scalar, decltype(a)&,
-                                                    decltype(b)&, Scalar>() != KernelTypeAcceptance::no)
+    if constexpr (sizeof...(PrecisionArgs) == 0 &&
+                  (uni20::detail::has_builtin_blas_real_backend_v<Scalar> ||
+                   uni20::detail::has_builtin_blas_complex_backend_v<Scalar>) &&
+                  blas::detail::blas_writable_mdspan<OutputMdspec, decltype(operation.axes)::output_rank> &&
+                  blas::detail::blas_readable_mdspan<LhsMdspec, LhsRank> &&
+                  blas::detail::blas_readable_mdspan<RhsMdspec, RhsRank> &&
+                  detail::backend_type_acceptance<BlasBackend, gemm_batch_op, decltype(c)&, Scalar, decltype(a)&,
+                                                  decltype(b)&, Scalar>() != KernelTypeAcceptance::no)
+    {
+      using namespace detail::looped_gemm_contraction_backend;
+      constexpr int crossover = conjugation_crossover<Scalar>(gemms);
+      constexpr bool check_conjugation =
+          crossover > 0 && (mdspan_needs_conjugation_v<decltype(a)> || mdspan_needs_conjugation_v<decltype(b)>);
+      if (i == 0)
       {
-        using namespace detail::looped_gemm_contraction_backend;
         auto schedule = Schedule::make(*plan);
-        auto first = std::apply([&](auto... entries) { return backend_list{scheduled(entries, schedule)...}; },
-                                selector.entries);
-        if (!try_dispatch_kernel(first, plan->batch, c, alpha, a, b, beta)) return KernelAttempt::unsupported_instance;
-        if (schedule.submitted) return KernelAttempt::success;
-        // Only the first regular batch was handled. Continue in selector order.
-        continue;
+        if constexpr (check_conjugation)
+          prefer_reference =
+              schedule.participants == 1 && !empty_inputs && small_conjugate_product<Scalar>(crossover, c, a, b);
+        if (!prefer_reference)
+        {
+          auto first = std::apply([&](auto... entries) { return backend_list{scheduled(entries, schedule)...}; },
+                                  selector.entries);
+          if (!submit(first)) return KernelAttempt::unsupported_instance;
+          if (schedule.submitted) return KernelAttempt::success;
+          // Only the first regular batch was handled. Continue in selector order.
+          continue;
+        }
       }
-#endif
-      if (!try_dispatch_kernel(selector, plan->batch, c, alpha, a, b, beta, precision...))
-        return KernelAttempt::unsupported_instance;
+      if constexpr (check_conjugation)
+      {
+        if (prefer_reference)
+        {
+          if (!submit(PortableGemmBatchBackend{CpuReferenceBackend{}})) return KernelAttempt::unsupported_instance;
+          continue;
+        }
+      }
     }
-    else
-      dispatch_kernel(selector, plan->batch, c, alpha, a, b, beta, precision...);
+#endif
+    if (!submit(selector)) return KernelAttempt::unsupported_instance;
   }
   return KernelAttempt::success;
 }

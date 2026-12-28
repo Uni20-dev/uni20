@@ -145,6 +145,20 @@ single K group. Each product writes a disjoint slice with the original
 `beta`, even when the output matrices interleave in memory. A zero input
 batch stride reuses that matrix in every product.
 
+For serial batches of immediate host complex matrices, a BLAS call per
+product can cost more than the arithmetic. If all three layouts fit BLAS
+and either input needs conjugation without transpose, the default looped
+selector uses indexed CPU GEMM below square order 4 with native `R`, or
+below order 5 when a copy would be needed. For a rectangular product it
+compares `M * N * (K + 2)` with the same expression for the crossover
+square. The extra two terms per output element account for work outside
+the reduction. The comparison is per slice, even when many slices share
+a batch. The cutoffs come from batches of 64 products on one thread with
+OpenBLAS 0.3.26.
+
+A conjugate transpose that BLAS can express with `C` stays eligible at
+every size. Provider-only requests retain their selected backends.
+
 For immediate host BLAS operands of the four native scalar types, the
 planner's unique output mapping establishes independence across all outer
 tuples. Let `P` count all products, including the entries of each regular

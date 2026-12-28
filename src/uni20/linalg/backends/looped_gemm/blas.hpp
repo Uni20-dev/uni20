@@ -50,6 +50,39 @@ struct Schedule
     void run(gemm_batch_op batch, std::size_t reuse, Product const& product);
 };
 
+// Keep explicit provider-only requests and selectors with other providers in order.
+template <class S, class... Entries> consteval int conjugation_crossover(backend_list<Entries...> const&)
+{
+  constexpr bool reference = (std::same_as<Entries, CpuReferenceBackend> || ...);
+  constexpr bool direct = (std::same_as<Entries, blas_backend::UniformBlasBackend> || ...);
+  constexpr bool repair = (std::same_as<Entries, LayoutRepair<BlasBackend>> || ...);
+  constexpr bool builtin =
+      ((std::same_as<Entries, LapackBackend> || std::same_as<Entries, CpuTilingBackend> ||
+        std::same_as<Entries, CpuReferenceBackend> || std::same_as<Entries, LayoutRepair<BlasBackend>> ||
+        std::same_as<Entries, blas_backend::UniformBlasBackend>) &&
+       ...);
+  if (!builtin || !reference || (!direct && !repair)) return 0;
+  // OpenBLAS 0.3.26, one thread on polaron, 64 complex products. Native R
+  // first beat indexed GEMM at order 4 and a conjugating gather plus GEMM at 5.
+  return direct && blas::detail::gemm_has_conj_no_trans<S> ? 4 : 5;
+}
+
+template <class S, class C, class A, class B>
+bool small_conjugate_product(int crossover, C const& c, A const& a, B const& b)
+{
+  // The indexed loop also pays per output element. Charging two extra terms
+  // per dot product improved the choice for short reductions on polaron and ryzen.
+  double const work = static_cast<double>(c.extent(0)) * c.extent(1) * (a.extent(1) + 2.0);
+  if (work >= crossover * crossover * (crossover + 2)) return false;
+  auto const output = blas::try_mdspan_matrix_metadata(c);
+  auto const lhs = blas::try_mdspan_matrix_metadata(a);
+  auto const rhs = blas::try_mdspan_matrix_metadata(b);
+  // Preserve the strided path and any conjugations that lower to a portable C.
+  return output && lhs && rhs &&
+         (!blas::detail::gemm_input_supported<S>(*output, *lhs, false) ||
+          !blas::detail::gemm_input_supported<S>(*output, *rhs, false));
+}
+
 // Keep the provider's position and eligibility in the first batch dispatch.
 // Only a successful whole-loop submission consumes the remaining tuples.
 template <class Backend> struct Scheduled : Backend

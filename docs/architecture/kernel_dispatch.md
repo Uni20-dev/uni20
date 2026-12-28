@@ -703,11 +703,15 @@ one-thread OpenBLAS FP64 crossover at square order 8 for one gathered input and
 12 for three staged operands with nonzero beta. The uniform batch fallback can
 apply this policy per slice after the whole-batch candidates decline.
 
-The default host [looped contraction](../linalg/tensor_contraction.md#execution-strategies)
+The default host [looped contraction](../linalg/tensor_contraction.md#dispatch-boundary)
 uses `LayoutRepair<BlasBackend>{.use_gemm_crossover = false}` for its projected
-matrices. A batch index can occupy the unit-stride axis even in a small block.
-Direct BLAS and general-stride BLIS still have priority. Repair then stages
-only the matrices that require it, with the same layout checks and scratch cap.
+matrices. When a batch index occupies the unit-stride axis, direct BLAS and
+general-stride BLIS still have priority, followed by repair at any size.
+When the strides already fit BLAS, a separate per-product threshold favors
+indexed CPU GEMM for tiny serial products that need conjugation without
+transpose. Repair stages only the matrices that require it, with the same
+layout checks and scratch cap.
+
 For immediate host operands, the cap covers all concurrent ranges of a
 looped contraction together. The backend checks the projected layout once,
 reduces the number of ranges to fit, and allocates their scratch before the

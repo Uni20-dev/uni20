@@ -467,6 +467,78 @@ TEST(BlasTensorContractionTest, SingletonAxisDoesNotForceLoopedContraction)
 #endif
 }
 
+TEST(BlasTensorContractionTest, TinyLoopedConjugatesUseThePerProductCrossover)
+{
+  using namespace uni20;
+  namespace la = uni20::linalg;
+  using S = cdouble;
+  using Repair = la::LayoutRepair<BlasBackend>;
+  constexpr index_type p = 64;
+  auto const axes = la::make_contraction_axes<3, 2>(std::array{std::pair<std::size_t, std::size_t>{1, 0}});
+  auto const defaults = la::select_backend_for_storage<HostStorage>(la::contract_op<3, 2, 1>{.axes = axes});
+  auto const repair = Repair{.use_gemm_crossover = false, .use_native_conjugation = false};
+  auto const portable = la::LoopedGemmContractionBackend{la::backend_list{repair, CpuReferenceBackend{}}};
+  struct Shape
+  {
+      index_type m, n, k;
+      bool reference_with_r, reference_with_copy;
+  };
+  // 5 x 6 x 2 and 10 x 6 x 2 have short dot products and many output
+  // elements. 2 x 2 x 16 has the same MAC count as order 4 but only four outputs.
+  constexpr Shape cases[] = {{2, 2, 2, true, true},   {3, 3, 3, true, true},  {4, 4, 4, false, true},
+                             {5, 5, 5, false, false}, {5, 6, 2, false, true}, {10, 6, 2, false, false},
+                             {2, 2, 16, true, true}};
+  for (auto [m, n, k, reference_with_r, reference_with_copy] : cases)
+  {
+    SCOPED_TRACE(::testing::Message() << m << " x " << n << " x " << k);
+    Tensor<S, 3> a(m, k, p);
+    DenseMatrix<S> b(k, n);
+    for (index_type r = 0; r < p; ++r)
+      for (index_type j = 0; j < k; ++j)
+        for (index_type i = 0; i < m; ++i)
+          a[i, j, r] = S(r + i, j - i);
+    std::ranges::fill(b.storage(), S{2, -1});
+    auto check = [&](auto const& selector, auto const& lhs, auto const& rhs, [[maybe_unused]] bool reference,
+                     [[maybe_unused]] bool direct) {
+      Tensor<S, 3> c(m, lhs.extent(2), n);
+      std::ranges::fill(c.storage(), S{1, -2});
+      auto expected = c;
+      la::contract(CpuReferenceBackend{}, expected, S{1}, lhs, rhs, axes, S{2});
+      std::vector<la::dispatch_diagnostics::event> events;
+      la::dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
+      la::contract(selector, c, S{1}, lhs, rhs, axes, S{2});
+      EXPECT_TRUE(std::ranges::equal(c.storage(), expected.storage()));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      EXPECT_EQ(selected_backend(events, "contract"), "looped_gemm_contraction");
+      EXPECT_EQ(selected_backend(events, "gemm_batch"), direct ? "blas" : "portable_gemm_batch");
+      EXPECT_EQ(operation_count(events, "gemm"), reference ? p : 0);
+      if (reference)
+      {
+        EXPECT_EQ(selected_backend(events, "gemm"), "cpu_reference");
+      }
+#endif
+    };
+    bool const native = UNI20_HAS_ZGEMM_CONJ_NO_TRANS;
+    check(defaults, conj(a), b, native ? reference_with_r : reference_with_copy, native && !reference_with_r);
+    check(portable, conj(a), b, reference_with_copy, false);
+    if (m != 2 || n != 2 || k != 2) continue;
+
+    // A provider-only request still runs. A transposed B needs only portable C.
+    check(la::LoopedGemmContractionBackend{repair}, conj(a), b, false, false);
+    if constexpr (UNI20_HAS_ZGEMM_CONJ_NO_TRANS) check(looped_blas_backend{BlasBackend{}}, conj(a), b, false, true);
+    RowMajorTensor<S, 2> row(n, n);
+    std::ranges::fill(row.storage(), S{1, 2});
+    check(defaults, a, conj(row), false, true);
+
+    // B needs stride repair. Keep either choice of free axis below both cutoffs.
+    Tensor<S, 3> small(n, n, 3);
+    std::ranges::fill(small.storage(), S{2, -1});
+    StridedTensor<S, 2> strided(dextents<index_type, 2>{n, n}, {2, 2 * n});
+    std::ranges::fill(strided.storage(), S{1, 2});
+    check(defaults, conj(small), strided, false, false);
+  }
+}
+
 TEST(BlasTensorContractionTest, ResidualMGroupUsesLoopedGemm)
 {
   namespace diagnostics = uni20::linalg::dispatch_diagnostics;
