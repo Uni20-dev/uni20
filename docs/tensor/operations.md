@@ -742,12 +742,13 @@ cover values far below the largest one, whose rounding errors are relative to
 that largest value. With the default tolerance, rounding can still decide below
 about 1e-9 of it in fp64 and 3e-4 in fp32.
 
-The later gaps come from the complete spectrum. A BlockTensor `truncated_svd`
-with a gap window therefore factors every sector completely, and `block_eigh`
-rejects it together with `leading`. Values at or below 32 epsilons times the
-largest one, and negative eigenvalues, count as zero in this search. It suits
-spectra that decay to zero, not eigenvalues selected from the end of an
-indefinite spectrum.
+The later gaps come from the complete spectrum. With a gap window, both
+BlockTensor `truncated_svd` and
+[`truncated_eigh`](../symmetry/block_tensor.md#self-adjoint-block-eigendecomposition)
+factor every sector completely. The staged `block_eigh` rejects a gap window
+together with `leading`. Ranking values at or below 32 epsilons times the
+largest one count as zero in this search. This includes negative eigenvalues
+in algebraic order. Modulus order uses their magnitudes instead.
 
 ### Ordered tensor cuts
 

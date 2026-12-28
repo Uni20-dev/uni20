@@ -45,6 +45,19 @@ template <class C> void compare_sectors()
   auto const selected = block_eigh(input, {.leading = 1});
   ASSERT_EQ(selected.spectrum().size(), 2u);
   typename C::real_type const tolerance = C::real(128) * C::epsilon();
+  auto const [diagonal, isometry, info] =
+      linalg::truncated_eigh(input, {.maximum_retained_extent = 1}, {.order = BlockEighOrder::Modulus});
+  EXPECT_EQ(precision_of(diagonal), p);
+  EXPECT_EQ(precision_of(isometry), p);
+  C::expect_precision(info.discarded_weight);
+  EXPECT_EQ(info.available_rank, 5u);
+  EXPECT_EQ(info.retained_rank, 1u);
+  auto const leading = expected.eigenvalues[0];
+  auto const second = expected.eigenvalues[1];
+  auto const third = expected.eigenvalues[2];
+  auto const tail = second * second + third * third;
+  EXPECT_LE(math::abs(info.discarded_weight - tail / (leading * leading + tail)), tolerance);
+  EXPECT_LE(math::abs(diagonal.diagonal_values(Key{{0, 0}})[0] - leading), tolerance);
   for (auto const* result : {&full, &selected})
   {
     auto const factors = materialize_eigh(*result, select_eigh_states(*result), {.bond_label = "kept"});
@@ -105,6 +118,27 @@ TEST(BlockEigh, ComplexBinary128) { compare_sectors<test::ScalarPrecisionContext
 #if UNI20_HAS_MPLAPACK_MPREAL
 TEST(BlockEigh, Mpfr) { compare_sectors<test::ScalarPrecisionContext<mpreal, false, 128>>(); }
 TEST(BlockEigh, Mpc) { compare_sectors<test::ScalarPrecisionContext<mpreal, true, 128>>(); }
+
+TEST(BlockEigh, AlgebraicWeightUsesWorkingPrecision)
+{
+  using C = test::ScalarPrecisionContext<mpreal, false, 128>;
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{QNum::identity(sym), 2}});
+  BlockKey<2> const key{{0, 0}};
+  Matrix<mpreal> input(sym, Codomain{x}, Domain{x}, {key}, C::precision());
+  auto block = input.block(key);
+  block[0, 0] = C::real(1);
+  block[1, 1] = -C::epsilon();
+  auto weight = [&] {
+    return linalg::truncated_eigh(input, {.maximum_retained_extent = 1}).truncation.discarded_weight;
+  };
+  EXPECT_EQ(weight(), C::real(0));
+  // Well above 128-bit roundoff but below double precision.
+  block[1, 1] = -C::power_of_two(-90);
+  auto const invalid = weight();
+  EXPECT_TRUE(math::isnan(invalid));
+  C::expect_precision(invalid);
+}
 #endif
 
 TEST(BlockEigh, LeadingFourOfGradedGramMatrix)
@@ -146,6 +180,10 @@ TEST(BlockEigh, SelectedDriverExtendsThroughOtherChargesAndSeveralProbeWindows)
   auto const result = block_eigh(input, options);
   auto const keep = select_eigh_states(result, 1);
   EXPECT_EQ(keep.state_ids().size(), 7u);
+  auto const cut = linalg::truncated_eigh(input, {.maximum_retained_extent = 1, .clusters = options.clusters});
+  EXPECT_EQ(cut.truncation.retained_rank, 7u);
+  EXPECT_EQ(cut.truncation.cluster_adjustment, 6);
+  EXPECT_EQ(cut.truncation.discarded_weight, 0.);
   auto const factors = materialize_eigh(result, keep);
   EXPECT_EQ(factors.eigenvalues.diagonal_values(a).size(), 6);
   EXPECT_EQ(factors.eigenvalues.diagonal_values(b).size(), 1);
@@ -161,6 +199,9 @@ TEST(BlockEigh, SelectedDriverExtendsThroughOtherChargesAndSeveralProbeWindows)
   options.leading.reset();
   // The value at the cut is 7.5, inside a cluster of five.
   EXPECT_EQ(select_eigh_states(block_eigh(input, options), 3).state_ids().size(), 7u);
+  auto const gap = linalg::truncated_eigh(input, {.maximum_retained_extent = 3, .clusters = options.clusters});
+  EXPECT_EQ(gap.truncation.retained_rank, 7u);
+  EXPECT_EQ(gap.truncation.cluster_adjustment, 4);
 }
 
 TEST(BlockEigh, TrimmingDoesNotReopenTheGlobalCluster)
@@ -240,6 +281,36 @@ TEST(BlockEigh, GlobalAndArbitrarySelectionsPreserveSigns)
   auto const empty = block_eigh(input, {.leading = 0});
   EXPECT_TRUE(empty.spectrum().empty());
   EXPECT_EQ(materialize_eigh(empty, select_eigh_states(empty)).eigenvectors.stored_block_count(), 0u);
+}
+
+TEST(BlockEigh, WeightsUseTheFullDimensionAndScaleBeforeSquaring)
+{
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{QNum::identity(sym), 4}});
+  BlockKey<2> const key{{0, 0}};
+  Matrix<double> a(sym, Codomain{x}, Domain{x}, {key});
+  auto block = a.block(key);
+  for (auto order : {BlockEighOrder::Algebraic, BlockEighOrder::Modulus})
+  {
+    auto const zero = linalg::truncated_eigh(a, {.maximum_retained_extent = 1}, {.order = order});
+    EXPECT_EQ(zero.truncation.available_rank, 4u);
+    EXPECT_EQ(zero.truncation.discarded_weight, 0.);
+  }
+  for (double scale : {1e-200, 1e200})
+  {
+    block[0, 0] = -4 * scale;
+    block[1, 1] = 4 * scale;
+    block[2, 2] = 2 * scale;
+    block[3, 3] = -scale;
+    auto const cut = linalg::truncated_eigh(a, {.maximum_retained_extent = 1}, {.order = BlockEighOrder::Modulus});
+    EXPECT_EQ(cut.truncation.retained_rank, 2u);
+    EXPECT_EQ(cut.truncation.cluster_adjustment, 1);
+    EXPECT_NEAR(cut.truncation.discarded_weight, 5. / 37., 1e-14);
+    auto const values = cut.eigenvalues.diagonal_values(key);
+    ASSERT_EQ(values.size(), 2u);
+    EXPECT_NEAR(values[0] / scale, 4., 1e-14);
+    EXPECT_NEAR(values[1] / scale, -4., 1e-14);
+  }
 }
 
 TEST(BlockEigh, RequiresEqualSpacesEvenWhenSectorDimensionsMatch)

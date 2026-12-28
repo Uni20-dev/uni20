@@ -1077,7 +1077,7 @@ materialize_svd_with_absorption(Decomposition const& decomposition,
         return static_cast<std::size_t>(sector.singular_values.extent(0));
       });
   auto left = make_left_singular_vectors(decomposition, plan, absorb_left);
-  auto values = make_sector_diagonal(
+  auto values = make_host_sector_diagonal(
       decomposition, plan, [](auto const& sector, std::size_t index) { return sector.host_singular_values[index]; });
   auto right = make_right_singular_vectors_adjoint(decomposition, plan, absorb_right);
   return BlockSvdMaterialization<decltype(left), decltype(values), decltype(right),
@@ -1161,28 +1161,14 @@ template <class Decomposition>
 auto paired_svd_diagonal(Decomposition const& decomposition, SectorSelectionPlan const& plan)
 {
   if constexpr (ImmediateTensorView<typename Decomposition::matrix_type>)
-    return make_sector_diagonal(decomposition, plan,
-                                [](auto const& sector, std::size_t i) { return sector.host_singular_values[i]; });
+    return make_host_sector_diagonal(decomposition, plan,
+                                     [](auto const& sector, std::size_t i) { return sector.host_singular_values[i]; });
 #if UNI20_BACKEND_CUSOLVER
   else
-  {
-    using Diagonal = BlockTensor<typename Decomposition::real_type, Codomain<BlockSpace>, Domain<BlockSpace>,
-                                 PackedDiagonalBlockStorage<CudaStorage>, typename Decomposition::category_type>;
-    std::vector<BlockKey<2>> keys;
-    for (std::size_t i = 0; i < plan.bond_space.size(); ++i)
-      keys.emplace_back(std::array{i, i});
-    Diagonal result(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, Domain{plan.bond_space},
-                    std::move(keys), decomposition.allocation_context());
     // A global prefix keeps a prefix of each sector, including when a tie is split by index.
-    for (std::size_t j = 0; j < plan.bond_coordinates.size(); ++j)
-    {
-      if (!plan.bond_coordinates[j]) continue;
-      auto const i = *plan.bond_coordinates[j];
-      auto diagonal = result.diagonal_values_by_ordinal(i);
-      linalg::detail::copy_prefix(diagonal, decomposition.sectors()[j].singular_values);
-    }
-    return result;
-  }
+    return make_sector_diagonal<CudaStorage>(decomposition, plan, [](auto& diagonal, auto const& sector, auto const&) {
+      linalg::detail::copy_prefix(diagonal, sector.singular_values);
+    });
 #endif
 }
 

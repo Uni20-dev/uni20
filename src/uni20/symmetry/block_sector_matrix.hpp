@@ -360,33 +360,41 @@ void write_host_sector_columns(Output& output, Fragment const& fragment, std::sp
       output[row, column] = entry(static_cast<index_type>(fragment.sector_offset + row), indices[column]);
 }
 
-template <class Decomposition, class Value>
-auto make_sector_diagonal(Decomposition const& decomposition, SectorSelectionPlan const& plan, Value value)
+// Every retained charge contributes one diagonal block, in bond order. The provider
+// determines how its selected values are gathered into the contiguous components.
+template <class Storage, class Decomposition, class Write>
+auto make_sector_diagonal(Decomposition const& decomposition, SectorSelectionPlan const& plan, Write write)
 {
-  using real_type = typename Decomposition::real_type;
-  using output_type = BlockTensor<real_type, Codomain<BlockSpace>, Domain<BlockSpace>, PackedDiagonalBlockStorage<>,
-                                  typename Decomposition::category_type>;
-  using key_type = typename output_type::key_type;
-  std::vector<key_type> keys;
+  using Diagonal = BlockTensor<typename Decomposition::real_type, Codomain<BlockSpace>, Domain<BlockSpace>,
+                               PackedDiagonalBlockStorage<Storage>, typename Decomposition::category_type>;
+  std::vector<BlockKey<2>> keys;
   keys.reserve(plan.bond_space.size());
-  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
+  for (std::size_t i = 0; i < plan.bond_space.size(); ++i)
+    keys.emplace_back(std::array{i, i});
+  auto result = [&] {
+    if constexpr (std::same_as<Storage, HostStorage>)
+      return Diagonal(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, Domain{plan.bond_space},
+                      std::move(keys), decomposition.working_precision());
+    else
+      return Diagonal(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, Domain{plan.bond_space},
+                      std::move(keys), decomposition.allocation_context());
+  }();
+  for (std::size_t j = 0; j < plan.bond_coordinates.size(); ++j)
   {
-    if (!plan.bond_coordinates[sector]) continue;
-    keys.emplace_back(std::array<std::size_t, 2>{*plan.bond_coordinates[sector], *plan.bond_coordinates[sector]});
-  }
-
-  output_type result(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, Domain{plan.bond_space},
-                     std::move(keys), decomposition.working_precision());
-  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
-  {
-    if (!plan.bond_coordinates[sector]) continue;
-    key_type const key{std::array<std::size_t, 2>{*plan.bond_coordinates[sector], *plan.bond_coordinates[sector]}};
-    auto values = result.diagonal_values(key);
-    for (std::size_t index = 0; index < plan.sector_indices[sector].size(); ++index)
-    {
-      values[index] = value(decomposition.sectors()[sector], plan.sector_indices[sector][index]);
-    }
+    if (!plan.bond_coordinates[j]) continue;
+    auto diagonal = result.diagonal_values_by_ordinal(*plan.bond_coordinates[j]);
+    write(diagonal, decomposition.sectors()[j], plan.sector_indices[j]);
   }
   return result;
+}
+
+template <class Decomposition, class Value>
+auto make_host_sector_diagonal(Decomposition const& decomposition, SectorSelectionPlan const& plan, Value value)
+{
+  return make_sector_diagonal<HostStorage>(decomposition, plan,
+                                           [&](auto& diagonal, auto const& sector, auto const& indices) {
+                                             for (std::size_t i = 0; i < indices.size(); ++i)
+                                               diagonal[i] = value(sector, indices[i]);
+                                           });
 }
 } // namespace uni20::detail

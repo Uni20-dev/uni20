@@ -1073,6 +1073,76 @@ self-adjoint matrix by default. Set `triangle` to `linalg::MatrixTriangle::Lower
 to use the other triangle. As with dense `eigh`, the caller supplies a
 self-adjoint map. The solver reads one triangle without comparing the two.
 
+#### Synchronous factors on the source device
+
+```cpp
+auto [lambda, w] = linalg::eigh(A);
+auto reconstructed = contract(w, contract(lambda, adjoint(w)));
+
+auto [values, vectors, info] = linalg::truncated_eigh(gram, {.maximum_retained_extent = 32});
+auto corner_cut = linalg::truncated_eigh(corner, {.maximum_retained_extent = 32},
+                                         {.order = BlockEighOrder::Modulus});
+```
+
+Both calls return `eigenvalues` first, as in dense `eigh`, then
+`eigenvectors`. For the common bond `B`, the eigenvalues form a real
+packed diagonal map `Λ : B → B` with the original signs. The eigenvectors
+form an isometry `W : B → X`. Each charge block of the diagonal stores
+one value per retained column of that charge, in the same order. The
+product `W Λ W†` gives the original map for a complete solve and the
+retained part after a cut. Both factors use the input device, so this
+composition works directly on CUDA.
+
+Both calls accept `linalg::BlockEighSolverOptions` as their last argument
+to set `order`, `triangle` and `driver`.
+The order selects both the global ranking and the meaning of
+`info.discarded_weight`.
+
+| `BlockEighOrder` | Use for | Largest first by | Discarded weight |
+|---|---|---|---|
+| `Algebraic` (default) | Positive semidefinite maps such as a Gram matrix | Signed eigenvalue | Fraction of the trace discarded, or NaN if the cut detects a negative eigenvalue beyond roundoff |
+| `Modulus` | Maps that can have negative eigenvalues | Absolute eigenvalue | Sum of discarded squared eigenvalues divided by the squared Frobenius norm |
+
+Keeping all states gives zero discarded weight. Dropping all states gives
+one, except that the zero map always gives zero. For a rank-zero algebraic
+cut, one leading eigenvalue per sector and the trace distinguish the zero
+map from a nonzero traceless map.
+
+When the cut keeps some states and drops others, algebraic order reports
+NaN if any computed eigenvalue or the remaining trace of any partially
+solved sector is below `-8 n ε M`. Here `n` is the sector dimension, `ε` is
+machine epsilon at the working precision and `M` is the largest magnitude
+among all computed eigenvalues across all sectors, including lookahead
+values. The selected factors, ranks and cluster adjustment are unchanged.
+A slightly negative discarded sum within roundoff counts as zero.
+
+A partial solve subtracts **all** computed eigenvalues, including lookahead
+values, from the input trace of the sector. CUDA reduces the diagonal on
+the device. This difference can lose accuracy for very small tails. Positive
+and negative uncomputed eigenvalues in the same sector can cancel, so a
+finite weight does not establish positive semidefiniteness. Use modulus
+order for signed spectra. It solves every sector completely and scales the
+eigenvalues by the largest magnitude before squaring.
+
+The second argument of `truncated_eigh` is a
+`linalg::EighTruncationPolicy<R>` for the real component type `R`.
+It sets only `maximum_retained_extent` (unbounded by default) and
+`clusters`. The rank applies across all charges. The default `Keep`
+can exceed the target to finish a cluster. Use `Drop` or `Split` for a
+hard bound. A positive `clusters.gap_window` requests the complete
+spectrum automatically.
+
+The third result, `truncation`, also records `available_rank` (the full
+dimension including any uncomputed states), `retained_rank` (the bond
+dimension) and `cluster_adjustment` (the signed change from the target
+clipped to the available rank).
+
+#### Staged selection by charge
+
+Use the staged calls for repeated selections or constraints such as
+equal counts for conjugate charges. Here `materialize_eigh` returns the
+isometry first and always builds the diagonal on the host.
+
 The shared sector-matrix code enumerates the codomain once and uses the
 same fragments, offsets and within-fragment order for both axes. This
 makes grouping a change of basis by similarity. Sparse holes are zero,
@@ -1130,9 +1200,9 @@ provider column. Full solves on the host accept the configured dense `eigh`
 scalar families and preserve the input precision.
 
 A packed CUDA map uses cuSOLVER for real and complex fp32 and fp64. Its
-blocks need the layouts that CUDA `block_svd` accepts. The eigenvectors of
-each sector stay on the device. The eigenvalues are copied to the host for
-ranking and the cluster policy. `driver` must be `linalg::EighDriver::Default`.
+blocks need the layouts that CUDA `block_svd` accepts. Each sector keeps its
+eigenvectors and eigenvalues on the device. A host copy of the eigenvalues
+supports ranking and the cluster policy. `driver` must be `linalg::EighDriver::Default`.
 Another driver throws `std::invalid_argument`.
 
 Materialization builds a bond `B` from the selected multiplicities.
