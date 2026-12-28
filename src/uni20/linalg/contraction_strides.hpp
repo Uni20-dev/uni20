@@ -21,6 +21,7 @@
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -104,6 +105,22 @@ struct DirectContractionGemmPlan
     ContractionMatrixProjection rhs;
 };
 
+namespace detail::contraction_strides
+{
+inline auto offsets_for(std::span<extent_strides<3> const> axes, std::size_t ordinal) -> std::array<index_type, 3>
+{
+  std::array<index_type, 3> offsets{};
+  for (auto const& axis : axes)
+  {
+    auto const index = static_cast<index_type>(ordinal % axis.extent);
+    ordinal /= axis.extent;
+    for (std::size_t operand = 0; operand < offsets.size(); ++operand)
+      offsets[operand] += index * axis.strides[operand];
+  }
+  return offsets;
+}
+} // namespace detail::contraction_strides
+
 /// \brief A regular GEMM batch and any remaining free dimensions that enumerate disjoint batches.
 template <std::size_t Rank> struct LoopedContractionGemmPlan
 {
@@ -115,15 +132,7 @@ template <std::size_t Rank> struct LoopedContractionGemmPlan
 
     [[nodiscard]] auto outer_offsets(std::size_t ordinal) const -> std::array<index_type, 3>
     {
-      std::array<index_type, 3> offsets{};
-      for (auto const& axis : outer)
-      {
-        auto const index = static_cast<index_type>(ordinal % axis.extent);
-        ordinal /= axis.extent;
-        for (std::size_t operand = 0; operand < offsets.size(); ++operand)
-          offsets[operand] += index * axis.strides[operand];
-      }
-      return offsets;
+      return detail::contraction_strides::offsets_for({outer.data(), outer.size()}, ordinal);
     }
 };
 

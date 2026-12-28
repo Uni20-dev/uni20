@@ -21,7 +21,7 @@ if(UNI20_HAS_EXACT_OMATCOPY)
 endif()
 
 if(UNI20_BACKEND_BLAS)
-  target_sources(uni20_linalg PRIVATE blas/gemm.cpp backends/blas/gemm_batch.cpp)
+  target_sources(uni20_linalg PRIVATE blas/gemm.cpp backends/blas/gemm_batch.cpp backends/looped_gemm/blas.cpp)
 endif()
 
 if(TARGET uni20_backend_cuda)
