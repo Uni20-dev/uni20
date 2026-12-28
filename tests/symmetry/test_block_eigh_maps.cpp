@@ -1,3 +1,4 @@
+#include "../numerics/scalar_precision_context.hpp"
 #include "block_tensor_test_indices.hpp"
 #include <array>
 #include <gtest/gtest.h>
@@ -246,6 +247,41 @@ TEST(BlockEighMaps, DiscardedWeightUsesTheSmallEigenvaluesAtEveryScale)
   }
 }
 
+#if UNI20_HAS_MPLAPACK_FLOAT128
+template <bool ComplexCase> void check_binary128_cut()
+{
+  using C = test::ScalarPrecisionContext<float128, ComplexCase>;
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{QNum::identity(sym), 3}});
+  Matrix<typename C::scalar_type> input(sym, Codomain{x}, Domain{x});
+  auto const key = BlockKey<2>{};
+  auto a = input.block(key);
+  // The leading pair has eigenvalues 3 and 1. The third eigenvalue
+  // disappears in the trace, and its low bits distinguish binary128.
+  auto const tail = C::power_of_two(-120) * (C::real(1) + C::power_of_two(-80));
+  a[0, 0] = a[1, 1] = C::scalar(2);
+  a[0, 1] = ComplexCase ? C::scalar(0, 1) : C::scalar(1);
+  a[1, 0] = uni20::conj(a[0, 1]);
+  a[2, 2] = tail;
+  auto const [values, vectors, info] = linalg::truncated_eigh(input, {.maximum_retained_extent = 2});
+  ASSERT_EQ(info.retained_rank, 2u);
+  auto const tolerance = 32 * C::epsilon();
+  EXPECT_LE(math::abs(info.discarded_weight / (tail / (C::real(4) + tail)) - C::real(1)), tolerance);
+  auto const d = values.diagonal_values(key);
+  auto const w = vectors.block(key);
+  for (int j = 0; j < 2; ++j)
+  {
+    EXPECT_LE(math::abs(d[j] - C::real(3 - 2 * j)), tolerance);
+    EXPECT_LE(math::abs(math::abs(w[0, j]) - math::sqrt(C::real(1) / C::real(2))), tolerance);
+    EXPECT_LE(math::abs(w[2, j]), tolerance);
+    EXPECT_LE(math::abs(a[0, 1] * w[1, j] - (d[j] - C::real(2)) * w[0, j]), tolerance);
+  }
+}
+
+TEST(BlockEighMaps, Binary128Cut) { check_binary128_cut<false>(); }
+TEST(BlockEighMaps, ComplexBinary128Cut) { check_binary128_cut<true>(); }
+#endif
+
 TEST(BlockEighMaps, PositiveTailCannotMaskANegativeEigenvalue)
 {
   Symmetry const sym{"N:U(1)"};
@@ -284,18 +320,30 @@ TEST(BlockEighMaps, GlobalClusterExpandsOrDropsAcrossCharges)
   }
 }
 
-TEST(BlockEighMapsDeathTest, RejectsNonfiniteSelectedTriangle)
+// The staged solver checks the active triangle before reducing it. A full
+// solve can give the same finite eigenpairs but lacks this diagnostic.
+template <class S> void check_nonfinite_selected_triangle()
 {
+  using R = make_real_t<S>;
   Symmetry const sym{"N:U(1)"};
   BlockSpace const x(sym, {{QNum::identity(sym), 4}});
-  Matrix<double> input(sym, Codomain{x}, Domain{x});
-  for (auto value : {numeric_limits<double>::infinity(), numeric_limits<double>::quiet_NaN()})
+  Matrix<S> input(sym, Codomain{x}, Domain{x});
+  for (auto value : {numeric_limits<R>::infinity(), numeric_limits<R>::quiet_NaN()})
   {
     input.block(BlockKey<2>{})[1, 2] = value;
     EXPECT_DEATH((void)linalg::truncated_eigh(input, {.maximum_retained_extent = 1}),
                  "Partial eigensolver requires a finite triangle norm");
   }
 }
+
+TEST(BlockEighMapsDeathTest, RejectsNonfiniteSelectedTriangle) { check_nonfinite_selected_triangle<double>(); }
+#if UNI20_HAS_MPLAPACK_FLOAT128
+TEST(BlockEighMapsDeathTest, Binary128UsesStagedSolver) { check_nonfinite_selected_triangle<float128>(); }
+TEST(BlockEighMapsDeathTest, ComplexBinary128UsesStagedSolver)
+{
+  check_nonfinite_selected_triangle<complex<float128>>();
+}
+#endif
 
 TEST(BlockEighMaps, AlgebraicWeightsDistinguishNegativeSpectraFromRoundoff)
 {

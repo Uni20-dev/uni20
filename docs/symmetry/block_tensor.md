@@ -1116,8 +1116,10 @@ Keeping all states gives zero discarded weight. Dropping all states gives
 one, except that the zero map always gives zero.
 
 With a finite rank limit and the default driver, the host reduces each
-real or complex fp32 or fp64 sector to real tridiagonal form. A nonfinite
-norm of the selected triangle is an error. The solver retains the reduced
+real or complex fp32 or fp64 sector to real tridiagonal form. When
+MPLAPACK provides binary128 kernels, real and complex binary128
+sectors use the same reduction. A nonfinite norm of the selected
+triangle is an error. The solver retains the reduced
 matrix and the real orthogonal basis from `stedc` across the cut. For a
 sector of dimension `n`, these occupy `n²` input scalars and `n²` real
 scalars plus linear storage. The global ranking and cluster rules use
@@ -1129,8 +1131,9 @@ Before reducing each sector the host checks that the `n² + 4n + 1` real
 and `5n + 3` integer workspace sizes for `stedc` fit the LAPACK integer
 type. If either exceeds its range, the host uses `syev` or `heev` with
 linear workspace for that sector and gathers the selected columns from
-the full basis. Both paths use the same global ranking. Other host
-configurations use full solves.
+the full basis. Both paths use the same global ranking. The packed
+binary80 and MPFR/MPC adapters use full solves, as do host calls with
+an unlimited rank or an explicit divide-and-conquer driver.
 
 The host adds discarded eigenvalues directly from the small end of the
 global ranking. In modulus order it squares the scaled values. With a

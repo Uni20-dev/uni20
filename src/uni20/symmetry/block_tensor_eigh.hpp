@@ -889,8 +889,7 @@ template <uni20::detail::BlockEighSource Source>
   std::optional<std::size_t> leading;
   if constexpr (uni20::detail::HostBlockEighSource<Source>)
   {
-    using R = make_real_t<block_tensor_value_t<Source>>;
-    if constexpr (std::same_as<R, float> || std::same_as<R, double>)
+    if constexpr (LapackScalar<block_tensor_value_t<Source>>)
       if (options.driver == EighDriver::Default && limit != uni20::numeric_limits<std::size_t>::max())
         return uni20::detail::host_truncated_eigh(
             input, {.order = options.order, .triangle = options.triangle, .clusters = std::move(policy.clusters)},
