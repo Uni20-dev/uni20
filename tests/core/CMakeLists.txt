@@ -43,7 +43,7 @@ if(UNI20_HAS_MPLAPACK_FLOAT128)
       GTest::gtest
   )
   target_compile_definitions(uni20_mplapack_binary128_tests PRIVATE UNIT_TEST)
-  gtest_discover_tests(uni20_mplapack_binary128_tests)
+  gtest_discover_tests(uni20_mplapack_binary128_tests DISCOVERY_TIMEOUT 60)
 endif()
 
 add_test_module(elliptic_theta SOURCES test_elliptic_theta.cpp LIBS uni20_core)

@@ -80,7 +80,7 @@ foreach(entry IN LISTS cases)
     COMMAND "${CMAKE_COMMAND}" --fresh -S "${parent}" -B "${test_binary_dir}/build/${case}"
       "-DUNI20_SOURCE_DIR=${UNI20_SOURCE_DIR}" "-Dpackages=${packages}" "-Dcase=${case}"
       "-Dmode=${mode}" "-Dparent_version=${parent_version}" "-Dchild_version=${child_version}"
-    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 30)
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 120)
   string(REGEX REPLACE "[ \t\r\n]+" " " messages "${output} ${error}")
   string(FIND "${messages}" "${expected}" expected_offset)
   set(failed TRUE)

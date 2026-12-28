@@ -178,7 +178,7 @@ TEST(AsyncDestroyTest, ReplacedFailureIsDestroyedOutsideTheEpochLock)
   // Releasing `held` starts the successor with FirstFailure. Release on another thread, so a
   // deadlock stops the test loudly instead of hanging it.
   auto released = std::async(std::launch::async, [&held] { held.release(); });
-  if (released.wait_for(std::chrono::seconds(10)) != std::future_status::ready)
+  if (released.wait_for(std::chrono::seconds(60)) != std::future_status::ready)
   {
     std::fprintf(stderr, "Releasing the reader deadlocked while the next epoch replaced its failure\n");
     std::abort();

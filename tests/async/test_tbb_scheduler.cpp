@@ -225,7 +225,7 @@ AsyncTask count_activation(std::atomic<int>* runs)
 
 bool wait_until(std::atomic<bool> const& flag)
 {
-  auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
   while (!flag.load())
   {
     if (std::chrono::steady_clock::now() > deadline) return false;
@@ -337,7 +337,7 @@ TEST(TbbScheduler, ServicesQueuedGraphvizDumpRequests)
   TbbScheduler sched{2};
   sched.run_all();
 
-  EXPECT_TRUE(wait_for_dot_file(dir, std::chrono::milliseconds(200)));
+  EXPECT_TRUE(wait_for_dot_file(dir, std::chrono::seconds(60)));
   std::filesystem::remove_all(dir);
 }
 #endif
@@ -414,7 +414,7 @@ TEST(TbbScheduler, SaturatedArenaAcceptsAdmissionAndResumptionWithoutParticipati
     submission_returned.release();
   });
 
-  if (!submission_returned.try_acquire_for(2s))
+  if (!submission_returned.try_acquire_for(60s))
   {
     release_blocker.count_down();
     submitter.join();

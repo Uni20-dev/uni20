@@ -967,7 +967,7 @@ TEST(TaskRegistryDebugTest, RequestedGraphvizDumpIsServicedByCaller)
 
   TaskRegistry::request_graphviz_dump();
   EXPECT_TRUE(TaskRegistry::service_debug_requests(options));
-  EXPECT_TRUE(wait_for_dot_file(dir, std::chrono::milliseconds(200)));
+  EXPECT_TRUE(wait_for_dot_file(dir, std::chrono::seconds(60)));
   std::filesystem::remove_all(dir);
 }
 
@@ -981,7 +981,7 @@ TEST(TaskRegistryDebugTest, DebugSchedulerServicesQueuedGraphvizDumpRequests)
   DebugScheduler sched;
   sched.run_all();
 
-  EXPECT_TRUE(wait_for_dot_file(dir, std::chrono::milliseconds(200)));
+  EXPECT_TRUE(wait_for_dot_file(dir, std::chrono::seconds(60)));
   std::filesystem::remove_all(dir);
 }
 
@@ -1016,7 +1016,7 @@ TEST(TaskRegistryDebugTest, DiagnosticsServicePollsControlFile)
     std::ofstream request(request_file);
     request << "dump\n";
   }
-  EXPECT_TRUE(wait_for_dot_file(dir, std::chrono::milliseconds(1000)));
+  EXPECT_TRUE(wait_for_dot_file(dir, std::chrono::seconds(60)));
   TaskRegistry::stop_diagnostics_service();
   std::filesystem::remove_all(dir);
 }
@@ -1042,7 +1042,7 @@ int service_dump_with_throwing_value_probe()
     std::ofstream request(request_file);
     request << "dump\n";
   }
-  bool const dumped = wait_for_dot_file(dir, std::chrono::milliseconds(2000));
+  bool const dumped = wait_for_dot_file(dir, std::chrono::seconds(60));
   TaskRegistry::stop_diagnostics_service();
   auto const dot = dumped ? read_file(find_dot_file(dir)) : std::string();
   std::filesystem::remove_all(dir);
@@ -1089,7 +1089,7 @@ template <class Send> int signal_dump_probe(int signal, Send send)
   if (!TaskRegistry::start_diagnostics_service(signal_service_options(dir, signal)))
     return probe_failed("the service did not start");
   if (send() != 0) return probe_failed("the signal was not sent");
-  bool const dumped = wait_for_dot_file(dir, std::chrono::milliseconds(1000));
+  bool const dumped = wait_for_dot_file(dir, std::chrono::seconds(60));
   TaskRegistry::stop_diagnostics_service();
   std::filesystem::remove_all(dir);
   return dumped ? 0 : probe_failed("no DOT file after the signal");

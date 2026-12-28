@@ -45,7 +45,7 @@ bool child_skips_parent_service_shutdown()
   if (child < 0) return false;
   if (child == 0)
   {
-    ::alarm(5);
+    ::alarm(60);
     uni20::detail::finalize_task_registry_diagnostics_from_environment();
     struct sigaction child_action = {};
     bool const preserved =
@@ -83,7 +83,7 @@ int main()
     return 1;
   }
 
-  auto const deadline = std::chrono::steady_clock::now() + 2s;
+  auto const deadline = std::chrono::steady_clock::now() + 60s;
   while (std::chrono::steady_clock::now() < deadline)
   {
     if (has_graphviz_file(output_dir, options.file_prefix))

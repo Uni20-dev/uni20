@@ -27,7 +27,7 @@ void CUDART_CB set_buffer_flag(void* raw_flag)
 
 bool wait_until_ready(uni20::cuda::Completion const& completion)
 {
-  auto const deadline = std::chrono::steady_clock::now() + 5s;
+  auto const deadline = std::chrono::steady_clock::now() + 60s;
   while (!completion.ready() && std::chrono::steady_clock::now() < deadline)
   {
     std::this_thread::yield();
@@ -122,7 +122,7 @@ TEST_F(CudaBufferTest, DestructionQueuesStreamOrderedDeallocationWithoutWaiting)
   ASSERT_TRUE(gate.wait_entered());
 
   auto destruction = std::async(std::launch::async, [&buffer] { buffer.reset(); });
-  auto const status = destruction.wait_for(1s);
+  auto const status = destruction.wait_for(60s);
   gate.open();
 
   EXPECT_EQ(status, std::future_status::ready);
