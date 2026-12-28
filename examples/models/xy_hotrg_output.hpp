@@ -2,13 +2,6 @@
 #pragma once
 
 #include <uni20/common/output_session.hpp>
-#include <uni20/config.hpp>
-
-#if UNI20_BACKEND_CUDA && UNI20_BACKEND_CUBLAS && UNI20_BACKEND_CUSOLVER && UNI20_BACKEND_CUTENSOR
-#define UNI20_EXAMPLE_XY_CUDA 1
-#else
-#define UNI20_EXAMPLE_XY_CUDA 0
-#endif
 
 #include <iosfwd>
 #include <optional>
