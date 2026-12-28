@@ -4,11 +4,12 @@
 #include "../../examples/models/abelian_hotrg_replay.hpp"
 #include "../../examples/models/charge_labels.hpp"
 #include "../../examples/models/clock_model.hpp"
-#include "../../examples/models/dense_hotrg.hpp"
+#include "../../examples/models/dense_tensors.hpp"
 #include "../../examples/models/empty_symmetry.hpp"
 #include "../../examples/models/potts_model.hpp"
 #include "../../examples/models/xy_model.hpp"
 #include "../numerics/precision_cases.hpp"
+#include "hotrg_reference_values.hpp"
 #include "hotrg_test_support.hpp"
 #include <gtest/gtest.h>
 #include <uni20/symmetry/parity.hpp>
@@ -31,7 +32,7 @@ using namespace uni20::test::hotrg_support;
 namespace hotrg = uni20::examples::abelian_hotrg;
 namespace charge_labels = uni20::examples::charge_labels;
 namespace clock_model = uni20::examples::clock_model;
-namespace dense = uni20::examples::dense_hotrg;
+namespace dense = uni20::examples::dense_tensors;
 namespace potts_model = uni20::examples::potts_model;
 namespace xy_model = uni20::examples::xy_model;
 using hotrg::idx;
@@ -235,17 +236,15 @@ TYPED_TEST(AbelianHotrgLabels, EmptySymmetryGivesTheSamePhysicsInBothBases)
          potts_model::charge_energy<R>(3, K, h)});
 }
 
-// Against the dense engine: a tensor without symmetry is one block of the neutral charge, and every rule
-// cuts it as the dense engine does.
-TYPED_TEST(AbelianHotrgLabels, NoSymmetryMatchesTheDenseEngine)
+// Against a stored flow (hotrg_reference_values.hpp): a tensor without symmetry is one block of the neutral
+// charge, and every rule keeps the states of that flow.
+TYPED_TEST(AbelianHotrgLabels, NoSymmetryMatchesTheStoredFlow)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   using linalg::ClusterMode;
   idx const bond = 8;
-  int const rounds = 8;
-  auto const reference = dense::flow(field_ising_vertex<C>(), bond, rounds);
-  ASSERT_EQ(reference.lnz.size(), static_cast<std::size_t>(rounds));
+  int const rounds = static_cast<int>(ising_in_field.size());
   QNum const neutral = QNum::identity(Symmetry::trivial());
   std::map<QNum, idx> const whole_bond{{neutral, bond}};
 
@@ -255,7 +254,7 @@ TYPED_TEST(AbelianHotrgLabels, NoSymmetryMatchesTheDenseEngine)
       {"global, split", {.kind = hotrg::cut_kind::global, .total = bond, .clusters = ClusterMode::Split}},
       {"pairs", {.kind = hotrg::cut_kind::conjugate_pairs, .total = bond}},
       {"explicit counts", {.sector_counts = whole_bond}}};
-  // Without a gap at the cut, rounding decides which states are kept, and the two engines differ by more.
+  // Without a gap at the cut, rounding decides which states are kept, and the flow leaves the stored one.
   // Measured: the smallest gap is 4.2e-6 of the largest value (float32 and float64), the same under every rule,
   // at the x cut of the third round, where the largest discarded value is 2.7e-6 of the largest value.  Relative
   // to the smallest kept value, every gap is at least 0.055.  The library ties values within 2.5e-3 of each
@@ -267,16 +266,22 @@ TYPED_TEST(AbelianHotrgLabels, NoSymmetryMatchesTheDenseEngine)
     SCOPED_TRACE(name);
     auto [t, log_prefactor] = no_symmetry_vertex<C>();
     auto const block = hotrg::flow(t, log_prefactor, every_move(rule), rounds);
-    ASSERT_EQ(block.lnz.size(), reference.lnz.size());
+    ASSERT_EQ(block.lnz.size(), ising_in_field.size());
     for (idx r = 0; r < block.lnz.size(); ++r)
     {
       ASSERT_GT(gap_over_largest(block.cut_y[r]), no_tie) << "round " << r << ", y";
       ASSERT_GT(gap_over_largest(block.cut_x[r]), no_tie) << "round " << r << ", x";
-      // The engines normalize differently; log Z does not depend on that.  Measured on macOS arm64: 2.8 eps
-      // (float32) and 1.9 eps (float64), the same under every rule.  The largest on Linux x86-64: 1.9 eps
-      // (float32), 2.8 eps (float64) and 3.7 eps (float128).
-      EXPECT_TRUE(relatively_near(block.lnz[r], reference.lnz[r], 512 * C::epsilon()))
-          << "round " << r << ": " << format_scalar(block.lnz[r]) << " against " << format_scalar(reference.lnz[r]);
+      EXPECT_EQ(block.cut_y[r].bond(), ising_in_field[r].kept_y) << "round " << r;
+      EXPECT_EQ(block.cut_x[r].bond(), ising_in_field[r].kept_x) << "round " << r;
+      // Measured against the stored values, the largest over the rounds, the same under every rule:
+      //   Linux x86-64   float32:   ln Z / N 1.9
+      //   Linux x86-64   float64:   ln Z / N 1.9
+      //   Linux x86-64   float128:  ln Z / N 1.9
+      //   macOS arm64    float32:   ln Z / N 1.9
+      //   macOS arm64    float64:   ln Z / N 0.9
+      R const expected = parse_real<R>(ising_in_field[r].lnz);
+      EXPECT_TRUE(relatively_near(block.lnz[r], expected, R(32 * C::epsilon())))
+          << "round " << r << ": " << format_scalar(block.lnz[r]) << " against " << format_scalar(expected);
     }
     EXPECT_EQ(block.cut_x.back().kept, whole_bond);
   }
