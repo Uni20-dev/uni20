@@ -87,10 +87,16 @@ operation representing `R += ABC` would instead preserve such blocks.
 
 Only the center `B` changes during a Krylov solve. `TwoSiteEffectiveHamiltonian`
 can therefore form weighted sums of environment matrices at construction.
-Each sum uses its environment's storage, including on CUDA. Its working
-precision comes from the center and both environments. Exact tensors are
-neutral. If all three tensors are exact, a group with any finite-precision
-coefficient keeps its original terms so application can scale them.
+Each sum uses its environment's storage, including on CUDA. The prototype
+center supplies the boundary and stored keys. Its precision can be unset
+or differ from that of the center used at application.
+
+The sums use the common precision of the two environments. Two finite
+precisions must agree. If one environment is exact, the other supplies the
+precision. If both are exact, only groups with entirely exact coefficients
+can be combined. Groups with any finite-precision coefficient then keep
+their original terms for scaling during application.
+
 Views with a different accessor from the materialized sum keep their original
 terms. Borrowed environment payloads must remain alive and unchanged for
 the lifetime of the operation. It never refreshes these sums.
@@ -105,7 +111,7 @@ by the other three labels, which fix the matrix's two bond sectors.
 | `(b,c)` | `(r,a,b)` | `C' = Σ_c f(r,a,b,c) C_c` |
 | `(r,a)` | `(r,b,c)` | `A' = Σ_a f(r,a,b,c) A_a` |
 
-Each group becomes one execution term with coefficient one. Identical
+Each combined group becomes one execution term with coefficient one. Identical
 ordered lists of block ordinals and weights share one matrix. The new
 ordinals follow all stored blocks of that environment, including unused
 blocks. They belong only to the execution schedule. `plan()` and

@@ -138,8 +138,9 @@ auto prepare_fixed_environments(Center const& prototype, Plan const& plan, Fixed
   auto terms = bind_rabc_operands(prototype, plan, a.original, prototype, c.original);
   if constexpr (FixedEnvironment<Left>::can_combine && FixedEnvironment<Right>::can_combine)
   {
-    auto const p = uni20::detail::block_operation_precision<block_tensor_value_t<Center>>(std::nullopt, prototype,
-                                                                                          a.original, c.original);
+    // The prototype supplies the center structure. Its precision may be unset.
+    auto const p =
+        uni20::detail::block_operation_precision<block_tensor_value_t<Center>>(std::nullopt, a.original, c.original);
     combine_private_blocks<false>(c, terms, p);
     combine_private_blocks<true>(a, terms, p);
   }

@@ -72,42 +72,46 @@ void check_fixed_environments(uni20::Precision left = P::precision(), uni20::Pre
   second.block(Key{{1, 0, 0, 2}})[] = input(1);
   auto prepared = make_two_site_effective_hamiltonian(b, a, first, second, c);
   auto op = std::move(prepared);
+  bool const keep_terms = left.is_exact() && right.is_exact() && !weights.is_exact();
   EXPECT_EQ(op.term_count(), 10);
-  EXPECT_EQ(op.combined_environment_count(), 2);
-  EXPECT_EQ(op.prepared_intermediate_count(), 4);
+  EXPECT_EQ(op.combined_environment_count(), keep_terms ? 0 : 2);
+  EXPECT_EQ(op.prepared_intermediate_count(), keep_terms ? 6 : 4);
   auto expected = b.allocate_like();
   auto actual = b.allocate_like();
   auto original = prepare_rabc_contract(expected, op.plan(), a, b, c);
   EXPECT_EQ(original.intermediate_count(), 6);
+  auto expect_result = [&](Center const& result) {
+    for (int i = 0; i < 2; ++i)
+      for (int j = 0; j < 2; ++j)
+        for (int l = 0; l < 2; ++l)
+        {
+          auto const value = result.block_by_ordinal(i)[j, l];
+          P::expect_precision(value);
+          EXPECT_EQ(value, (expected.block_by_ordinal(i)[j, l]));
+        }
+  };
   for (int k : {1, 3})
   {
     b.block_by_ordinal(0)[0, 0] = P::scalar(k, 1);
     b.block_by_ordinal(1)[0, 0] = P::scalar(-k, 2);
     original(expected, a, b, c);
     op(actual, b);
-    for (int i = 0; i < 2; ++i)
-      for (int j = 0; j < 2; ++j)
-        for (int l = 0; l < 2; ++l)
-        {
-          auto const value = actual.block_by_ordinal(i)[j, l];
-          P::expect_precision(value);
-          EXPECT_EQ(value, (expected.block_by_ordinal(i)[j, l]));
-        }
+    expect_result(actual);
   }
   if constexpr (P::runtime)
   {
-    // With an exact prototype, either environment can supply the working
-    // precision. Otherwise finite weights must stay on the original terms.
-    Center exact(sym, b.codomain(), b.domain(), center_keys, Precision::exact());
-    auto from_exact = make_two_site_effective_hamiltonian(exact, a, first, second, c);
-    bool const keep_terms = left.is_exact() && right.is_exact() && !weights.is_exact();
-    EXPECT_EQ(from_exact.combined_environment_count(), keep_terms ? 0 : 2);
-    EXPECT_EQ(from_exact.prepared_intermediate_count(), keep_terms ? 6 : 4);
-    auto applied = b.allocate_like();
-    from_exact(applied, b);
-    auto const value = applied.block_by_ordinal(0)[0, 1];
-    P::expect_precision(value);
-    EXPECT_EQ(value, (expected.block_by_ordinal(0)[0, 1]));
+    // Only the prototype's structure matters, even when its precision is unset.
+    auto check_prototype = [&](Center const& prototype) {
+      auto fixed = make_two_site_effective_hamiltonian(prototype, a, first, second, c);
+      EXPECT_EQ(fixed.combined_environment_count(), op.combined_environment_count());
+      EXPECT_EQ(fixed.prepared_intermediate_count(), op.prepared_intermediate_count());
+      auto applied = b.allocate_like();
+      fixed(applied, b);
+      expect_result(applied);
+    };
+    EXPECT_NO_THROW(check_prototype(Center(uninitialized, sym, b.codomain(), b.domain(), center_keys)));
+    EXPECT_NO_THROW(check_prototype(Center(sym, b.codomain(), b.domain(), center_keys, Precision::bits(200))));
+    EXPECT_NO_THROW(check_prototype(Center(sym, b.codomain(), b.domain(), center_keys, Precision::exact())));
   }
 
   // The generic prepared contraction must read replacement environments,
@@ -122,7 +126,7 @@ void check_fixed_environments(uni20::Precision left = P::precision(), uni20::Pre
   // The same C blocks with different weights require distinct sums.
   first.block(Key{{0, 1, 1, 0}})[] = input(2, 1);
   auto distinct = make_two_site_effective_hamiltonian(b, a, first, second, c);
-  EXPECT_EQ(distinct.combined_environment_count(), 3);
+  EXPECT_EQ(distinct.combined_environment_count(), keep_terms ? 0 : 3);
   distinct(actual, b);
   auto reference = prepare_rabc_contract(expected, distinct.plan(), a, b, c);
   reference(expected, a, b, c);
