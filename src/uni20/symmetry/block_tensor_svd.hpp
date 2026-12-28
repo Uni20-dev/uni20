@@ -280,6 +280,15 @@ template <class Exact> [[nodiscard]] auto retain_host_svd_result(Exact exact)
       .right_singular_vectors_adjoint = std::move(exact.right_singular_vectors_adjoint)};
 }
 
+template <class State> void sort_svd_spectrum(std::vector<State>& spectrum)
+{
+  std::ranges::sort(spectrum, [](auto const& lhs, auto const& rhs) {
+    if (lhs.singular_value != rhs.singular_value) return lhs.singular_value > rhs.singular_value;
+    if (auto const order = lhs.id.sector <=> rhs.id.sector; order != 0) return order < 0;
+    return lhs.id.index < rhs.id.index;
+  });
+}
+
 } // namespace detail
 
 /// \brief Intermediate per-sector block SVD retaining factors and logical basis maps.
@@ -368,11 +377,7 @@ class BlockSvdDecomposition {
               {.id = {.sector = sector.charge, .index = index}, .singular_value = sector.host_singular_values[index]});
         }
       }
-      std::ranges::sort(spectrum_, [](auto const& lhs, auto const& rhs) {
-        if (lhs.singular_value != rhs.singular_value) return lhs.singular_value > rhs.singular_value;
-        if (auto const order = lhs.id.sector <=> rhs.id.sector; order != 0) return order < 0;
-        return lhs.id.index < rhs.id.index;
-      });
+      detail::sort_svd_spectrum(spectrum_);
     }
 
   public:
@@ -1135,7 +1140,7 @@ enum class BlockSvdDriver
   SelectedEigh
 };
 
-/// \brief A solve of a charge sector, including any lookahead or re-solve.
+/// \brief One charge sector solve. The staged host driver counts only transformed triplets.
 struct BlockSvdSolve
 {
     symmetry::QNum charge;
@@ -1223,14 +1228,13 @@ template <class T> auto cuda_leading_svd(cuda::DeviceResources& resources, CudaM
   assign_transform(s, linalg::scale{R{1}}, reversed_eigenpairs<1>(values, 0, {k}, {-1}));
   return linalg::SvdResult{std::move(u), std::move(s), std::move(vh)};
 }
-#endif
+
 template <class R> struct OmittedSvdNorm
 {
     R unit{};
     R value{};
 };
 
-#if UNI20_BACKEND_CUSOLVER
 // CUDA measures the uncomputed tail from the residual. Subtracting nearly
 // equal squared norms can erase the entire discarded weight.
 template <class Matrix, class Result> auto omitted_svd_norm(Matrix& matrix, Result const& result)
@@ -1250,13 +1254,6 @@ template <class Matrix, class Result> auto omitted_svd_norm(Matrix& matrix, Resu
   return OmittedSvdNorm<R>{unit, uni20::norm_host(matrix)};
 }
 #endif
-
-// Route an unrepresentable partial SVD plan to the full solver before reduction.
-constexpr std::size_t host_svd_candidate_count(std::size_t rows, std::size_t columns, std::size_t requested)
-{
-  auto const rank = std::min(rows, columns);
-  return requested < rank && linalg::lapack_detail::try_leading_svd_plan(rows, columns) ? requested : rank;
-}
 
 // The staged decomposition stores the factor type of the consuming full SVD,
 // which can differ from a selected driver's factors in the mapping type alone.
@@ -1284,23 +1281,76 @@ template <class Decomposition, class Result> auto as_sector_result(Result&& resu
       .right_singular_vectors_adjoint = as_sector_factor<Matrix>(std::move(result.right_singular_vectors_adjoint))};
 }
 
-template <class T>
-auto host_svd_candidates(ColumnMajorTensor<T, 2>&& matrix, std::size_t count, OmittedSvdNorm<make_real_t<T>>& omitted)
+template <BlockSvdInput A, class R>
+auto host_truncated_svd(A const& input, linalg::SvdTruncationPolicy<R> const& policy, BlockSvdReport* report)
 {
-  using R = make_real_t<T>;
-  auto [leading, spectrum] = linalg::lapack_detail::leading_svd(std::move(matrix), count);
-  // Sum from the small end. Keep the largest omitted value separate so
-  // even a tail whose norm exceeds the scalar range can be normalized.
-  R const unit = spectrum[count];
-  SvdNonnegativeSum<R> tail;
-  if (unit != R{})
-    for (auto j = spectrum.size(); j > count; --j)
+  using D = decltype(block_svd(input));
+  using Sector = typename D::Sector;
+  using State = BlockSvdState<R, typename D::category_type>;
+  using Reduction = linalg::lapack_detail::SvdReduction<typename D::scalar_type>;
+  auto inputs = svd_sector_inputs(input, {});
+  auto const precision = precision_of(input);
+  std::vector<std::optional<Reduction>> reductions(inputs.size());
+  std::vector<Sector> sectors;
+  sectors.reserve(inputs.size());
+  for (auto const& sector : inputs)
+    sectors.push_back({sector.domain.charge, {}, {}, {}, {}, {}, {}, {}});
+
+  auto store = [&](Sector& sector, auto&& factors) {
+    auto result = as_sector_result<D>(retain_host_svd_result(std::move(factors)));
+    sector.left_singular_vectors = std::move(result.left_singular_vectors);
+    sector.singular_values = std::move(result.singular_values);
+    sector.host_singular_values = std::move(result.host_singular_values);
+    sector.right_singular_vectors_adjoint = std::move(result.right_singular_vectors_adjoint);
+  };
+  execute_sector_batch(typename D::block_execution_policy{}, inputs.size(), [&](std::size_t i) {
+    auto& [domain, codomain] = inputs[i];
+    auto [work, keys] = assemble_host_sector(input, codomain, domain, precision);
+    auto& sector = sectors[i];
+    sector.domain_fragments = std::move(domain.fragments);
+    sector.codomain_fragments = std::move(codomain.fragments);
+    sector.stored_source_keys = std::move(keys);
+    auto plan = linalg::lapack_detail::try_leading_svd_plan(codomain.flattened_extent, domain.flattened_extent);
+    if (plan)
+      reductions[i].emplace(linalg::lapack_detail::reduce_svd(std::move(work), *plan));
+    else
+      // Preserve the full driver fallback for workspaces outside the LAPACK integer range.
+      store(sector, linalg::svd(std::move(work)));
+  });
+
+  std::vector<State> spectrum;
+  for (std::size_t i = 0; i < sectors.size(); ++i)
+  {
+    auto const& s = reductions[i] ? reductions[i]->spectrum : sectors[i].host_singular_values;
+    for (std::size_t j = 0; j < s.size(); ++j)
+      spectrum.push_back({{sectors[i].charge, j}, s[j]});
+  }
+  sort_svd_spectrum(spectrum);
+  auto selection = select_svd_states(std::span<State const>{spectrum}, policy);
+  // Each selected set is a prefix in its charge. Equal values use the same
+  // charge and local-index tie break as the reusable decomposition.
+  std::vector<std::size_t> counts(inputs.size());
+  for (auto const& id : selection.state_ids())
+  {
+    auto const it = std::ranges::lower_bound(sectors, id.sector, {}, &Sector::charge);
+    ++counts[it - sectors.begin()];
+  }
+
+  execute_sector_batch(typename D::block_execution_policy{}, inputs.size(), [&](std::size_t i) {
+    if (!reductions[i]) return;
+    store(sectors[i], linalg::lapack_detail::transform_svd(std::move(*reductions[i]), counts[i]));
+  });
+  if (report)
+    for (std::size_t i = 0; i < sectors.size(); ++i)
     {
-      R const ratio = spectrum[j - 1] / unit;
-      tail.add(ratio * ratio);
+      auto const& [domain, codomain] = inputs[i];
+      auto const rank = std::min(domain.flattened_extent, codomain.flattened_extent);
+      auto const count = sectors[i].host_singular_values.size();
+      auto const driver = reductions[i] ? BlockSvdDriver::Bdsdc : BlockSvdDriver::Gesvd;
+      report->push_back({sectors[i].charge, driver, rank, count});
     }
-  omitted = {unit, math::sqrt(tail.value())};
-  return retain_host_svd_result(std::move(leading));
+  D decomposition(input.symmetry(), input.codomain(), input.domain(), {}, std::move(sectors), precision);
+  return linalg::detail::with_truncation_info(paired_svd_factors(decomposition, selection), selection.truncation());
 }
 
 #if UNI20_BACKEND_CUSOLVER
@@ -1342,7 +1392,6 @@ auto device_svd_candidates(cuda::DeviceResources& resources, CudaMatrix<T> const
   return BlockSvdFactorizationResult<decltype(qu), decltype(s), decltype(qh)>{
       std::move(qu), std::move(s), std::vector<R>(host.data(), host.data() + count), std::move(qh)};
 }
-#endif
 
 template <class R, class Decomposition>
 void complete_svd_statistics(linalg::SvdTruncationInfo<R>& info, Decomposition const& decomposition,
@@ -1371,7 +1420,7 @@ void complete_svd_statistics(linalg::SvdTruncationInfo<R>& info, Decomposition c
 }
 
 template <BlockSvdInput A, class R>
-auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& policy, BlockSvdReport* report)
+auto device_truncated_svd(A const& input, linalg::SvdTruncationPolicy<R> const& policy, BlockSvdReport* report)
 {
   using D = decltype(block_svd(input));
   using Sector = typename D::Sector;
@@ -1388,33 +1437,12 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
     auto const& [domain, codomain] = inputs[i];
     auto const rank = ranks[i];
     std::vector<typename D::source_key_type> keys;
-    auto matrix = [&] {
-      if constexpr (ImmediateBlockTensorView<A>)
-      {
-        auto [work, stored] = assemble_host_sector(input, codomain, domain, precision_of(input));
-        keys = std::move(stored);
-        return std::move(work);
-      }
-#if UNI20_BACKEND_CUSOLVER
-      else
-        return assemble_cuda_sector(input.allocation_context(), input, domain, codomain, keys);
-#endif
-    }();
+    auto matrix = assemble_cuda_sector(input.allocation_context(), input, domain, codomain, keys);
     auto record = [&](BlockSvdDriver driver, std::size_t computed) {
       if (report) history[i].push_back({domain.charge, driver, rank, computed});
     };
     auto factor = [&] {
-      if constexpr (ImmediateBlockTensorView<A>)
-      {
-        count = host_svd_candidate_count(codomain.flattened_extent, domain.flattened_extent, count);
-        if (count < rank)
-        {
-          record(BlockSvdDriver::Bdsdc, count);
-          return as_sector_result<D>(host_svd_candidates(std::move(matrix), count, omitted[i]));
-        }
-      }
-#if UNI20_BACKEND_CUSOLVER
-      else if (count < rank && std::max(domain.flattened_extent, codomain.flattened_extent) <= 3 * rank)
+      if (count < rank && std::max(domain.flattened_extent, codomain.flattened_extent) <= 3 * rank)
       {
         record(BlockSvdDriver::SelectedEigh, count);
         auto candidates = device_svd_candidates(input.allocation_context(), matrix, count);
@@ -1426,15 +1454,9 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
           return as_sector_result<D>(std::move(candidates));
         }
       }
-#endif
       omitted[i] = {};
       record(BlockSvdDriver::Gesvd, rank);
-      if constexpr (ImmediateBlockTensorView<A>)
-        return as_sector_result<D>(retain_host_svd_result(linalg::svd(std::move(matrix))));
-#if UNI20_BACKEND_CUSOLVER
-      else
-        return as_sector_result<D>(cuda_svd_resident_result(input.allocation_context(), matrix, {}));
-#endif
+      return as_sector_result<D>(cuda_svd_resident_result(input.allocation_context(), matrix, {}));
     };
     auto result = factor();
     sectors[i].emplace(Sector{domain.charge, domain.fragments, codomain.fragments, std::move(keys),
@@ -1471,19 +1493,15 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
     completed.push_back(std::move(*sectors[i]));
     if (report) report->insert(report->end(), history[i].begin(), history[i].end());
   }
-  auto context = [&]() -> decltype(auto) {
-    if constexpr (ImmediateBlockTensorView<A>)
-      return precision_of(input);
-    else
-      return input.allocation_context();
-  };
-  D decomposition(input.symmetry(), input.codomain(), input.domain(), {}, std::move(completed), context());
+  D decomposition(input.symmetry(), input.codomain(), input.domain(), {}, std::move(completed),
+                  input.allocation_context());
   auto selection = select_svd_states(decomposition.spectrum(), policy);
   auto info = selection.truncation();
   complete_svd_statistics(info, decomposition, std::span<OmittedSvdNorm<R> const>{omitted},
                           std::accumulate(ranks.begin(), ranks.end(), std::size_t{}));
   return linalg::detail::with_truncation_info(paired_svd_factors(decomposition, selection), std::move(info));
 }
+#endif
 } // namespace detail
 
 namespace linalg
@@ -1502,7 +1520,8 @@ template <uni20::detail::BlockSvdInput A> [[nodiscard]] auto svd(A const& input,
 /// \throws std::invalid_argument For `SvdDriver::Jacobi`, before any sector is factored.
 /// \param policy Global rank, cutoff, discarded weight and cluster criteria.
 /// \param options Exact driver with reduced vector extents.
-/// \param report Optional per-charge solve history, replaced on each call.
+/// \param report Optional per-charge solve history, replaced on each call. The staged host path records
+///               one entry per charge, including a zero count for a discarded sector.
 /// \return U, real diagonal S, Vh and statistics for the retained bond.
 template <uni20::detail::BlockSvdInput A>
 [[nodiscard]] auto truncated_svd(A const& input, SvdTruncationPolicy<make_real_t<block_tensor_value_t<A>>> policy = {},
@@ -1514,10 +1533,20 @@ template <uni20::detail::BlockSvdInput A>
   using R = make_real_t<block_tensor_value_t<A>>;
   if constexpr (std::same_as<R, float> || std::same_as<R, double>)
   {
-    if (options.driver == SvdDriver::Default && policy.maximum_retained_extent != numeric_limits<std::size_t>::max() &&
-        !policy.normalized_squared_singular_value_cutoff && !policy.maximum_discarded_weight &&
-        policy.clusters.gap_window == 0)
-      return uni20::detail::selected_sector_svd(input, policy, report);
+    if (options.driver == SvdDriver::Default)
+    {
+      bool const bounded = policy.maximum_retained_extent != numeric_limits<std::size_t>::max();
+      if constexpr (ImmediateBlockTensorView<A>)
+      {
+        if (bounded || detail::svd_rank_needs_values(policy))
+          return uni20::detail::host_truncated_svd(input, policy, report);
+      }
+#if UNI20_BACKEND_CUSOLVER
+      else if (bounded && !policy.normalized_squared_singular_value_cutoff && !policy.maximum_discarded_weight &&
+               policy.clusters.gap_window == 0)
+        return uni20::detail::device_truncated_svd(input, policy, report);
+#endif
+    }
   }
   auto decomposition = block_svd(input, options);
   if (report)
