@@ -247,20 +247,23 @@ auto make_environment_update_plan(Environment const& environment, BraSite const&
 
 // Change only the dense descriptors. The joined block keys and their
 // ordinals stay with the original tensors, including for a transposed R.
-template <bool Transpose, bool Conjugate, class Blocks> struct EnvironmentMatrices
+// Use one strided view type for both orientations so the dense contraction
+// templates are shared across update directions and product orders. Only
+// a complex bra needs a distinct conjugating accessor.
+template <bool Conjugate, class Blocks> struct EnvironmentMatrices
 {
     using storage_policy = typename Blocks::storage_policy;
     Blocks& blocks;
+    bool transpose;
 
     std::size_t stored_block_count() const { return blocks.stored_block_count(); }
     auto block_by_ordinal(std::size_t i) const
     {
-      auto block = [&] {
-        if constexpr (Transpose)
-          return uni20::detail::permute_block<std::array<std::size_t, 2>{1, 0}>(blocks.block_by_ordinal(i));
-        else
-          return blocks.block_by_ordinal(i);
-      }();
+      constexpr std::array<std::size_t, 2> swap_axes{1, 0};
+      auto transposed = uni20::detail::permute_block<swap_axes>(blocks.block_by_ordinal(i));
+      // An identity permutation would retain the original layout type.
+      // Swapping twice restores the original strides without moving data.
+      auto block = transpose ? transposed : uni20::detail::permute_block<swap_axes>(transposed);
       if constexpr (Conjugate)
         return uni20::detail::conjugate_block_values(block);
       else
@@ -274,26 +277,26 @@ void execute_environment_update(Output& output, EnvironmentUpdatePlan<block_tens
                                 Environment const& environment, BraSite const& bra_site, KetSite const& ket_site)
 {
   constexpr bool left = Direction == EnvironmentUpdateDirection::left;
-  EnvironmentMatrices<left, true, BraSite const> bra{bra_site};
-  EnvironmentMatrices<left, false, KetSite const> ket{ket_site};
-  auto run = [&](auto& r, auto const& a, auto const& b, auto const& c) {
-    RightFirstRabcSchedule schedule(linalg::select_backend(rabc_contract_op{}, output), r, std::move(plan.terms), a, b,
-                                    c);
-    schedule(r, a, b, c);
-  };
-
+  constexpr bool conjugate = Complex<block_tensor_value_t<BraSite>>;
+  EnvironmentMatrices<conjugate, BraSite const> bra{bra_site, left};
+  EnvironmentMatrices<false, KetSite const> ket{ket_site, left};
   // R = A E C^T. Transposing the entire problem gives R^T = C E^T A^T,
   // so the same schedule can form the bra product first. Only A is conjugated.
+  EnvironmentMatrices<false, Output> r{output, plan.bra_first};
+  EnvironmentMatrices<false, Environment const> e{environment, plan.bra_first};
+  auto run = [&](auto const& a, auto const& c) {
+    RightFirstRabcSchedule schedule(linalg::select_backend(rabc_contract_op{}, output), r, std::move(plan.terms), a, e,
+                                    c);
+    schedule(r, a, e, c);
+  };
   if (plan.bra_first)
   {
     for (auto& t : plan.terms)
       std::swap(t.a_ordinal, t.c_ordinal);
-    EnvironmentMatrices<true, false, Output> r{output};
-    EnvironmentMatrices<true, false, Environment const> e{environment};
-    run(r, ket, e, bra);
+    run(ket, bra);
   }
   else
-    run(output, bra, environment, ket);
+    run(bra, ket);
 }
 
 template <EnvironmentUpdateDirection Direction, EnvironmentMatrixView Environment, EnvironmentMatrixView BraSite,
