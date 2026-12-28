@@ -32,13 +32,26 @@ preparation. The logical plan is an execution-order-neutral hypergraph: it
 contains no left-first, right-first, placement, or communication choice.
 
 Backend selection occurs while the output BlockTensor storage policy remains
-visible. The current `RightFirstRabcBackend` derives unique `(b,c)` groups
-and evaluates:
+visible. For each distinct pair `(b,c)`, `RightFirstRabcBackend` computes
+`Y_bc = B_b * transpose(C_c)` once per application. On the host, terms
+with the same `(r,a)` share a second matrix product.
 
 ```text
-Y_bc = B_b * transpose(C_c)
-R_r += f_rabc * A_a * Y_bc
+Z_ra = sum over (b,c) of f_rabc * Y_bc
+R_r += A_a * Z_ra
 ```
+
+The sum is well defined even when the contracted dimensions of the
+different `(B,C)` pairs differ. Each `Y_bc` in the group has as many rows
+as `A_a` has columns and as many columns as `R_r`. The executor visits
+the inputs in bound term order for each cache-sized chunk of the sum.
+With host BLAS enabled, chunks of at least 64 elements use one
+single-threaded AXPY per input for native single- and double-precision
+real and complex values. Smaller chunks, wider scalars, runtime-precision
+scalars and builds without BLAS use an elementwise loop.
+A single term uses `Y_bc` directly with `f_rabc` as the product scale.
+CUDA uses this direct product for every term to avoid separate launches
+for the additions.
 
 The DMRG caller binds `A = E_left` and `C = E_right`, in the
 [codomain-first convention](../symmetry/conventions.md) as in the earlier
@@ -47,12 +60,21 @@ A center block has left-bond rows and right-bond columns. Both environment
 blocks have bra rows and ket columns, so a term is `E_left * B * transpose(E_right)`.
 The right transpose contracts the ket column and preserves the complex coefficient.
 
-Every `Y_bc` is formed once per application. For a fixed effective Hamiltonian,
-`prepare_rabc_contract` validates the block structures, derives the grouping
-and output order, and allocates every intermediate before the Krylov loop.
-Repeated applications reuse that schedule and workspace. Distinct
-intermediates and output blocks use the output storage's synchronous block-batch
-policy, while each output block's contributions remain serial. Dense
+For a fixed effective Hamiltonian, `prepare_rabc_contract` validates the
+block structures, groups the terms and allocates the intermediates and
+sum buffers before the Krylov loop. `intermediate_count()` counts distinct
+`(b,c)` pairs. The sum buffers are temporary workspace. Each holds the
+largest multi-term sum and is reused across shapes and applications.
+A serial executor needs at most one buffer. A parallel executor caps the
+count at both the scheduler's batch concurrency at preparation and the
+number of output blocks with sums.
+
+Independent intermediates and outputs use the output storage's synchronous
+block-batch policy. Outputs are ordered by decreasing estimated cost.
+When several outputs must reuse a buffer, each batch participant keeps
+its buffer and takes the next available output. With TBB, even a batch
+with one buffer runs inside the scheduler's arena. Contributions to one
+output stay in the same order regardless of which participant takes it. Dense
 contractions retain the operation-specific nested selector, so direct/looped
 GEMM and reference fallback remain available. A prepared executor is tied
 to one plan and block structure and must not be invoked concurrently.

@@ -40,6 +40,7 @@ add_test_module(krylov_block_tensor
     uni20_krylov
     uni20_symmetry
     uni20_tensor_network
+    uni20_tbb
 )
 
 if(TARGET uni20_backend_cublas AND TARGET uni20_backend_cusolver)

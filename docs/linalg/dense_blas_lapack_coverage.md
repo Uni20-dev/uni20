@@ -14,6 +14,11 @@ explicitly described as dispatched are supported linalg operations and lower
 through the [dense linalg layer](../../src/uni20/linalg/); the maintained Krylov
 path uses the subset required by its algorithms.
 
+The raw host BLAS interface provides `axpy` for single- and double-precision
+real and complex vectors. It uses the configured BLAS integer ABI and a
+one-thread budget. The [right-first R/A/B/C executor](../tensor_network/rabc_contraction_scheduling.md)
+uses this wrapper for contiguous chunks of weighted intermediates.
+
 Rank-two host copies can use typed BLIS/AOCL `bli_?copym` on positive-stride matrices
 or oneMKL/OpenBLAS `?omatcopy` on packed matrices. Build-time probes
 qualify each scalar and orientation for [bit-exact copy](mdspan_dispatch.md#bit-exact-host-matrix-copies).
