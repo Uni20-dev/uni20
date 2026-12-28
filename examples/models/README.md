@@ -836,26 +836,27 @@ element type the flow takes.
 and Potts models with HOTRG on Z(q) block tensors. The engine is
 `abelian_hotrg.hpp`, the engine of both this example and the XY example. It runs
 on any bosonic Abelian symmetry of the library; this example uses it with one
-Z(q) factor, and the XY example with one U(1) factor. The modules
-`clock_model.hpp` and `potts_model.hpp` give the vertex of each model, built on
-`zn_vertex.hpp`; the program selects between them by `--model`, where it builds
-its tensors. The site tensor is the morphism `T : (l, d) ← (u, r)` with
-`q_u + q_r = q_l + q_d (mod q)`, one 1 x 1 block per conserving key, and the
-element `sqrt(λ_u λ_r λ_l λ_d)` of the model's bond Fourier weights `λ`,
-`bond_weights(q, K)`. The charges are the residues `0 .. q-1` of the factor
-`Q:Z(q)`. A vertex carries the factor `exp(2K)`, which the flow restores in
-`ln Z / N`, so low temperatures stay finite. `abelian_hotrg_replay.hpp` saves
-the half steps of a flow and replays them with impurity tensors; with
-`block_energy` it carries the energy per site at zero field as an expectation
-value.
+Z(q) factor or without symmetry, and the XY example with one U(1) factor. The
+modules `clock_model.hpp` and `potts_model.hpp` give the vertex of each model,
+built on `zn_vertex.hpp`; the program selects between them by `--model`, where it
+builds its tensors. With Z(q) the site tensor is the morphism
+`T : (l, d) ← (u, r)` with `q_u + q_r = q_l + q_d (mod q)`, one 1 x 1 block per
+conserving key, and the element `sqrt(λ_u λ_r λ_l λ_d)` of the model's bond
+Fourier weights `λ`, `bond_weights(q, K)`. The charges are the residues
+`0 .. q-1` of the factor `Q:Z(q)`. A vertex carries the factor `exp(2K)`, which
+the flow restores in `ln Z / N`, so low temperatures stay finite.
+`abelian_hotrg_replay.hpp` saves the half steps of a flow and replays them with
+impurity tensors; with `block_energy` it carries the energy per site at zero
+field as an expectation value.
 
 Build the executable with `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`. It
 installs a `TbbScheduler` with oneTBB's default concurrency, as the XY example
 does, and has no `--block-threads` option.
 
-`--engine=dense` runs the dense engine `dense_hotrg.hpp` in the spin basis
-instead. It takes an external field and prints the magnetization and the energy
-per site; see [The dense engine and the field](#the-dense-engine-and-the-field).
+`--symmetry=none` runs the same engine without symmetry, on tensors in the spin
+basis. This run takes an external field and prints the magnetization and the
+energy per site; see
+[The run without symmetry and the field](#the-run-without-symmetry-and-the-field).
 
 ```bash
 ./build/examples/clock_potts_hotrg_example                 # Potts q = 3, T = 1, bond 16, 4 rounds
@@ -868,12 +869,12 @@ per site; see [The dense engine and the field](#the-dense-engine-and-the-field).
 
 | Option | Meaning |
 | --- | --- |
-| `--engine=block\|dense` | Z(q) block tensors (default), or dense tensors in the spin basis. |
+| `--symmetry=zq\|none` | Z(q) block tensors (default), or no symmetry, in the spin basis. |
 | `--model=clock\|potts` | The Hamiltonian: `-J cos(2 pi (a - b) / q)` or `-J delta(a, b)`. |
 | `--q=Q` | Number of states, at least 2. |
 | `--temperature=T` | `T > 0` in coupling units `J = 1`; `K = 1 / T`. Any model and `q`. |
-| `--field=H` | External field in units of `J`, a finite number of either sign (default 0). A field that is not zero needs `--engine=dense`. |
-| `--bond=D` | Target bond dimension (a global or dense cut keeps a tied cluster by default). |
+| `--field=H` | External field in units of `J`, a finite number of either sign (default 0). A field that is not zero needs `--symmetry=none`. |
+| `--bond=D` | Target bond dimension (the global rule and a run without symmetry keep a tied cluster by default). |
 | `--rounds=N` | Number of y/x blocking rounds. |
 | `--rule`, `--clusters`, `--max-distance`, `--counts`, `--write-counts` | The cut, below. |
 | `--levels=L`, `--rings=M,...` | Levels per charge to print, and the ring sizes (1, 2 or 3 tensors). |
@@ -914,14 +915,16 @@ tensors has circumference `m × 2^log2_width`.
 | `--max-distance=R` | Either rule, restricted to charges with `min(k, q - k) <= R`. |
 | `--counts=FILE` | Explicit `D_k`: one line per move, `k:count k:count ...`, moves in the order y, x, y, x. A listed move is taken as written, whatever `--rule`, `--bond`, `--clusters`, `--gap-window` and `--max-distance` say. Moves beyond the file fall back to these options. |
 
-In the block engine `--clusters` and `--gap-window` apply to the global rule only
-and are refused with the pairs rule. The dense engine takes them without `--rule`.
-At very low temperature the charges are degenerate and the leading cluster holds
-every charge, so the pair rule with `q = 3` needs a bond of at least 3. The
-global rule at an exact tie depends on `--clusters`: for Potts `q = 3` at
-`T = 0.0001` with `--bond=1`, `keep` holds one state of each charge, so the bond
-is 3; `split` holds one state, here of charge 0, in every cut; and `drop` leaves
-the first cut without a state, so the run fails.
+With Z(q), `--clusters` and `--gap-window` apply to the global rule only and are
+refused with the pairs rule. The run without symmetry uses the global rule and
+takes them without `--rule`.
+
+With Z(q), at very low temperature the charges are degenerate and the leading
+cluster holds every charge, so the pair rule with `q = 3` needs a bond of at
+least 3. The global rule at an exact tie depends on `--clusters`: for Potts
+`q = 3` at `T = 0.0001` with `--bond=1`, `keep` holds one state of each charge,
+so the bond is 3; `split` holds one state, here of charge 0, in every cut; and
+`drop` leaves the first cut without a state, so the run fails.
 
 The counts text lists the charges in residue order, `0:3 1:3 2:2`, whatever
 order the engine stores the sectors in. `--write-counts=FILE` writes the `D_k` of
@@ -943,37 +946,39 @@ stay real. This executable has no twist option yet.
 table, and exits non-zero if any row fails. They are listed in the
 [abelian HOTRG guide](../../docs/tensor_network/abelian_hotrg.md).
 
-### The dense engine and the field
+### The run without symmetry and the field
 
 ```bash
-./build/examples/clock_potts_hotrg_example --engine=dense --model=clock --q=3 --temperature=1.25 --field=0.2 --bond=8
-./build/examples/clock_potts_hotrg_example --engine=dense --model=potts --q=3 --temperature=0.9 --field=0.01 --bond=8 --rounds=8
+./build/examples/clock_potts_hotrg_example --symmetry=none --model=clock --q=3 --temperature=1.25 --field=0.2 --bond=8
+./build/examples/clock_potts_hotrg_example --symmetry=none --model=potts --q=3 --temperature=0.9 --field=0.01 --bond=8 --rounds=8
 ```
 
-A field breaks Z(q), so the block engine refuses one that is not zero. The field
-adds `-h cos(2 pi s / q)` (clock) or `-h delta(s, 0)` (Potts) to `E / J` at each
-site; the
-[abelian HOTRG guide](../../docs/tensor_network/abelian_hotrg.md#external-field-and-magnetization)
+A field breaks Z(q), so a run with Z(q) refuses one that is not zero. With
+`--symmetry=none` the tensors are in the spin basis, each leg has one sector of
+the neutral charge, and the cut is the global rule. The field adds
+`-h cos(2 pi s / q)` (clock) or `-h delta(s, 0)` (Potts) to `E / J` at each
+site; the [abelian HOTRG
+guide](../../docs/tensor_network/abelian_hotrg.md#external-field-and-magnetization)
 gives the conventions.
 
-| Options | Engine |
+| Options | `--symmetry` |
 | --- | --- |
 | `--model`, `--q`, `--temperature`, `--bond`, `--rounds`, `--precision`, `--record` and the output options | both |
-| `--field` other than zero | dense |
-| `--clusters`, `--gap-window` | dense; block with `--rule=global` |
-| `--rule`, `--max-distance`, `--counts`, `--write-counts`, `--levels`, `--rings`, `--krylov-dimension` | block; refused with `--engine=dense` |
+| `--field` other than zero | `none` |
+| `--clusters`, `--gap-window` | `none`; `zq` with `--rule=global` |
+| `--rule`, `--max-distance`, `--counts`, `--write-counts`, `--levels`, `--rings`, `--krylov-dimension` | `zq`; refused with `none` |
 
-`--check` runs the same reference checks with either engine.
+`--check` runs the same reference checks whatever `--symmetry` says.
 
-A dense run prints one table, `flow`, with one row per round:
+A run without symmetry prints one table, `flow`, with one row per round:
 
 | Column | Meaning |
 | --- | --- |
 | `log2_width` | The number of completed rounds; the block has width `2^log2_width`. |
-| `bond` | The larger kept bond of the round's two cuts. |
+| `bond` | The larger kept bond of the round's two cuts. States of zero weight are not kept, so the bond can stay below `--bond` at a very low temperature. |
 | `discarded_y`, `discarded_x` | The discarded weight of each cut. |
 | `lnz_per_site` | `ln Z / N` of the block closed on itself in both directions. |
-| `exact` | The Onsager value of the infinite lattice, as for the block engine; only at `q = 2` and zero field. |
+| `exact` | The Onsager value of the infinite lattice, as with Z(q); only at `q = 2` and zero field. |
 | `magnetization` | The order parameter `m` on the same block: `<cos(2 pi s / q)>` (clock) or `(q <delta(s, 0)> - 1) / (q - 1)` (Potts). |
 | `energy` | The energy per site in units of `J` on the same block, with the field term included. |
 
@@ -983,8 +988,8 @@ By default a cluster of tied Gram values at the cut is kept whole, so the bond
 can exceed `--bond`; `--clusters=split` never keeps more than `--bond` states,
 and `--clusters=drop` drops the cluster.
 
-At zero field the exact magnetization of a finite block is zero. A dense run
-does not impose the symmetry of the states, so it prints zero only up to
+At zero field the exact magnetization of a finite block is zero. A run without
+symmetry does not impose the symmetry of the states, so it prints zero only up to
 rounding errors, and the run can amplify them. Read the column at zero field as
 a check of the symmetry of the run, not as a measurement.
 
@@ -998,9 +1003,9 @@ the asymmetry that rounding leaves is mixed into the kept states in proportion t
 the inverse of their gap, and it can grow over several rounds before it decays.
 The default tolerance keeps the members of one representation together and does
 not prevent this. For the 3-state Potts model at `T = 1.2` over ten rounds in fp64
-on Linux x86-64, the largest value is `2.5e-6` with bond 6, `7e-7` with the bonds 7
-and 8, between `9e-9` and `3e-8` with the bonds 2 and 10, `3e-12` to `7e-12` with the
-bonds 3 and 11, and about `1e-15` with the bonds 4, 5, 9 and 12. The values depend
-on the platform and the solver.
+on Linux x86-64, the largest value is `3.7e-6` with bond 6, `1.5e-7` with the
+bonds 7 and 8, between `2e-8` and `5e-8` with the bonds 2 and 10, `2e-12` to
+`4e-12` with the bonds 3 and 11, and `1e-15` to `2e-15` with the bonds 4, 5, 9
+and 12. The values depend on the platform and the solver.
 
 Use a small field to measure the magnetization.
