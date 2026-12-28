@@ -5,7 +5,9 @@
 #include "../../examples/models/charge_labels.hpp"
 #include "../../examples/models/clock_model.hpp"
 #include "../../examples/models/empty_symmetry.hpp"
+#include "../../examples/models/potts_model.hpp"
 #include "../../examples/models/xy_model.hpp"
+#include "../../examples/models/zn_vertex.hpp"
 #include "../numerics/precision_cases.hpp"
 #include "hotrg_reference_values.hpp"
 #include "hotrg_test_support.hpp"
@@ -28,6 +30,8 @@ using namespace uni20::test::hotrg_support;
 namespace hotrg = uni20::examples::abelian_hotrg;
 namespace charge_labels = uni20::examples::charge_labels;
 namespace clock_model = uni20::examples::clock_model;
+namespace potts_model = uni20::examples::potts_model;
+namespace zn_vertex = uni20::examples::zn_vertex;
 namespace xy_model = uni20::examples::xy_model;
 using hotrg::idx;
 using uni20::examples::with_empty_symmetry;
@@ -243,25 +247,35 @@ template <class R> struct flow_case
     hotrg::scaled_vertex<R> unit;
     hotrg::cut_rule rule;
     int rounds;
+    bool keeps_past_the_total = false; // some isometry has a larger bond than the total of the rule
 };
 
-// A Z(3) vertex, a U(1) vertex and a vertex without symmetry.
+// A Z(3) vertex, a U(1) vertex and two vertices without symmetry, one of them with tied states at the cut.
 TYPED_TEST(AbelianHotrgReplay, ReplayRebuildsTheFlowTensor)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   auto const spin = clock_model::spin_vertex<R>(2, C::real(1) / 2, -C::real(1) / 10);
+  R const K = 9 * potts_model::critical_coupling<R>(3, C::precision()) / 10;
   std::vector<flow_case<R>> const cases{
       {"clock q=3", clock_model::block_vertex<R>(3, C::real(3) / 4), pairs_rule(4), 3},
       {"XY window 2", xy_model::block_vertex<R>(C::real(11) / 10, 2), pairs_rule(9), 2},
-      {"no symmetry", with_empty_symmetry(spin), global_rule(4), 3}};
-  for (auto const& [name, unit, rule, rounds] : cases)
+      {"no symmetry", with_empty_symmetry(spin), global_rule(4), 3},
+      // In the charge basis the states of the charges 1 and 2 are tied, and a tie is kept together.
+      {"no symmetry, tied states", with_empty_symmetry(potts_model::charge_vertex<R>(3, K)), global_rule(2), 2, true}};
+  for (auto const& [name, unit, rule, rounds, keeps_past_the_total] : cases)
   {
     SCOPED_TRACE(name);
     auto const [record, tensor, steps] = saved_flow(unit, every_move(rule), rounds);
     ASSERT_EQ(steps.size(), 2 * static_cast<std::size_t>(rounds));
     for (std::size_t i = 0; i < steps.size(); ++i)
       EXPECT_EQ(steps[i].along, i % 2 == 0 ? hotrg::axis::y : hotrg::axis::x);
+    if (keeps_past_the_total)
+    {
+      ASSERT_TRUE(std::ranges::any_of(steps, [&](auto const& step) {
+        return step.isometry.domain().template space<0>().total_dim() > rule.total;
+      }));
+    }
 
     auto state = hotrg::start(unit);
     expect_equal(R(unit.log_prefactor + math::log(state.initial_norm)), record.initial_log_scale);
@@ -557,6 +571,132 @@ TYPED_TEST(AbelianHotrgReplay, ExactToriAtZeroField)
   check(model::potts, 3, C::real(1), 1);
 }
 
+enum class basis
+{
+  spin,
+  charge
+};
+
+// The vertex of a model in a field, without symmetry, in one of the two bases.  In the charge basis it is not
+// symmetric under the exchanges of its legs.
+template <class R> hotrg::scaled_vertex<R> vertex_in_field(field_point<R> const& at, basis in)
+{
+  auto const& [which, q, K, h] = at;
+  if (which == model::potts)
+    return with_empty_symmetry(in == basis::spin ? potts_model::spin_vertex<R>(q, K, h)
+                                                 : potts_model::charge_vertex<R>(q, K, h));
+  return with_empty_symmetry(in == basis::spin ? clock_model::spin_vertex<R>(q, K, h)
+                                               : clock_model::charge_vertex<R>(q, K, h));
+}
+
+// The impurities of m and of u, in this order.
+template <class R> std::vector<hotrg::site_tensor<R>> impurities_in_field(field_point<R> const& at, basis in)
+{
+  auto const& [which, q, K, h] = at;
+  bool const potts = which == model::potts, spin = in == basis::spin;
+  auto const m =
+      potts ? (spin ? potts_model::spin_magnetization<R>(q, K, h) : potts_model::charge_magnetization<R>(q, K, h))
+            : (spin ? clock_model::spin_magnetization<R>(q, K, h) : clock_model::charge_magnetization<R>(q, K, h));
+  auto const u = potts ? (spin ? potts_model::spin_energy<R>(q, K, h) : potts_model::charge_energy<R>(q, K, h))
+                       : (spin ? clock_model::spin_energy<R>(q, K, h) : clock_model::charge_energy<R>(q, K, h));
+  return {with_empty_symmetry(m, precision_of(K)), with_empty_symmetry(u, precision_of(K))};
+}
+
+// The spin-basis impurity of c(s), what the field multiplies.
+template <class R> hotrg::site_tensor<R> coupling_impurity(field_point<R> const& at)
+{
+  auto const& [which, q, K, h] = at;
+  bool const potts = which == model::potts;
+  auto const p = precision_of(K);
+  auto const c = potts ? potts_model::field_coupling<R>(q, p) : clock_model::field_coupling<R>(q, p);
+  auto const lambda = potts ? potts_model::bond_weights<R>(q, K) : clock_model::bond_weights<R>(q, K);
+  return with_empty_symmetry(zn_vertex::spin_site_impurity<R>(q, lambda, c, c, K, h), p);
+}
+
+template <class R> struct measured_flow
+{
+    hotrg::flow_record<R> record;
+    observables<R> values;
+};
+
+// A flow of the vertex in the field, and m and u carried through its steps.
+template <class R>
+measured_flow<R> measure_flow(field_point<R> const& at, basis in, hotrg::cut_rule const& rule, int rounds)
+{
+  auto const unit = vertex_in_field(at, in);
+  auto const [record, tensor, steps] = saved_flow(unit, every_move(rule), rounds);
+  auto const state = hotrg::replay(unit, steps, impurities_in_field(at, in));
+  return {record, {record.lnz.back(), hotrg::expectation(state, 0), hotrg::expectation(state, 1)}};
+}
+
+// Whether a cut of the flow discards a state of positive weight.  A rule without a total still drops a state
+// whose eigenvalue of the Gram is zero or below, as float32 leaves some in the charge basis at K = 20.
+template <class R> bool discards_weight(hotrg::flow_record<R> const& record)
+{
+  auto const discards = [](hotrg::cut_record<R> const& cut) {
+    return std::ranges::any_of(cut.spectrum, [&](auto const& sector) {
+      auto const& [q, values] = sector; // in descending order
+      auto const found = cut.kept.find(q);
+      idx const kept = found == cut.kept.end() ? 0 : found->second;
+      return kept < values.size() && values[kept] > R(0);
+    });
+  };
+  return std::ranges::any_of(record.cut_y, discards) || std::ranges::any_of(record.cut_x, discards);
+}
+
+// Without truncation the flow is the partition function of the torus, and the carried impurities give its
+// averages.
+TYPED_TEST(AbelianHotrgReplay, ExactToriWithAField)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const clock = model::clock, potts = model::potts;
+  auto const check = [](field_point<R> const& at, int rounds, auto const& bound_for) {
+    auto const expected = enumerate_torus<C>(at, 1 << rounds);
+    ASSERT_TRUE(math::isfinite(expected.lnz) && math::isfinite(expected.m) && math::isfinite(expected.u));
+    for (basis const in : {basis::spin, basis::charge})
+    {
+      SCOPED_TRACE(trace_name(at) + (in == basis::spin ? " spin" : " charge") + " rounds " + std::to_string(rounds));
+      auto const [record, values] = measure_flow(at, in, hotrg::cut_rule{}, rounds);
+      ASSERT_FALSE(discards_weight(record));
+      expect_observables_near(values, expected, bound_for(expected));
+    }
+  };
+
+  R const eps = C::epsilon();
+  // Measured, in epsilon, over these cases and both bases, for quantities of order one: ln Z / N 3.0
+  // (float32) and 4.0 (float64), m 12 and 6.5, u 12 and 12.
+  auto const absolute = [&](observables<R> const&) -> observables<R> {
+    return {R(64 * eps), R(64 * eps), R(256 * eps)};
+  };
+  std::vector<field_point<R>> const ising{{clock, 2, C::real(9) / 20, C::real(1) / 10},
+                                          {clock, 2, C::real(9) / 20, C::real(-1) / 10}};
+  for (auto const& at : ising)
+  {
+    check(at, 1, absolute);
+    // Bond 16 is not light in a multiprecision scalar.
+    if constexpr (C::digits() <= 53) check(at, 2, absolute);
+  }
+  for (auto const& at : std::vector<field_point<R>>{{clock, 3, C::real(3) / 4, C::real(1) / 5},
+                                                    {clock, 3, C::real(3) / 4, C::real(-3) / 10},
+                                                    {potts, 3, C::real(1), C::real(1) / 10},
+                                                    {potts, 3, C::real(1), C::real(-1) / 5}})
+    check(at, 1, absolute);
+
+  auto const relative = [](R const& lnz, R const& m, R const& u) {
+    return [=](observables<R> const& expected) -> observables<R> {
+      return {lnz * math::abs(expected.lnz), m * math::abs(expected.m), u * math::abs(expected.u)};
+    };
+  };
+  // Measured, in epsilon, relative to the exact value, over both bases: ln Z / N 0 (float32) and 0
+  // (float64), m 0.5 and 1.5, u 1.8 and 0.
+  check({clock, 3, C::real(20), C::real(1) / 5}, 1, relative(R(16 * eps), R(64 * eps), R(64 * eps)));
+  // Measured the same way: ln Z / N 2.7 (float32) and 2.7 (float64), m 483 and 455, u 280 and 592.  The exact
+  // m = 0.0010 and u = -0.020 are what is left of terms of order one that cancel, so rounding errors of 0.5 and
+  // 12 epsilon in the sums are this large relative to them.
+  check({clock, 3, C::real(1) / 100, C::real(1) / 5}, 1, relative(R(32 * eps), R(8192 * eps), R(8192 * eps)));
+}
+
 // With the steps held fixed the truncated ln Z / N is a function of the vertex alone,
 //   F(K) = ln of the prefactor and of the initial norm of the vertex + ln tTr(replayed vertex) / N + a constant,
 // and the carried energy is its exact derivative: dF/dK = -u.  At float32 the error of the quotient can hide
@@ -585,6 +725,88 @@ TYPED_TEST(AbelianHotrgReplay, FrozenIsometryDerivative)
   };
   check(model::clock, 3, C::real(3) / 4, 4);
   check(model::potts, 3, C::real(1), 5);
+}
+
+struct truncated_flow_size
+{
+    idx D;
+    int rounds;
+};
+
+// The same in a field, with F a function of h and of K: dF/dh = K <c> and dF/dK = -u.  A site carried in one
+// place only, or with a wrong weight, breaks this at the size of the truncation error.  At float32 the error of
+// the quotient hides most of that: with one place only, the Potts model in h alone fails.  The sharp check at
+// that precision is AdvanceAveragesTheTwoPlacements.
+TYPED_TEST(AbelianHotrgReplay, FrozenIsometryDerivativeWithAField)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  std::vector<std::pair<field_point<R>, truncated_flow_size>> const cases{
+      {{model::clock, 3, C::real(3) / 4, C::real(1) / 5}, {4, 3}},
+      {{model::potts, 3, C::real(1), C::real(1) / 10}, {5, 3}}};
+  for (auto const& [at, size] : cases)
+  {
+    SCOPED_TRACE(trace_name(at));
+    auto const unit = vertex_in_field(at, basis::spin);
+    auto const [record, tensor, steps] = saved_flow(unit, every_move(global_rule(size.D)), size.rounds);
+    ASSERT_TRUE(truncates(record));
+    R const N = C::real(1 << (2 * size.rounds));
+    auto const F = [&](field_point<R> const& near) -> R {
+      auto const vertex = vertex_in_field(near, basis::spin);
+      auto const state = hotrg::replay(vertex, steps);
+      return vertex.log_prefactor + math::log(state.initial_norm) + math::log(hotrg::torus_trace(state.pure)) / N;
+    };
+    // Measured, E(d) / d^2 in h and in K: clock 0.022 and 0.60 (float32), 0.021 and 0.59 (float64); Potts
+    // 0.47 and 0.79 (float32), 0.41 and 0.78 (float64); against 2.  This is the truncation error of the
+    // quotient, one sixth of the third derivative of F, and not a rounding error, so the bound keeps a
+    // factor of two only.  E(d) / E(d / 2): 4.0 to 4.5 (float32), 4.0 (float64).
+    auto impurities = impurities_in_field(at, basis::spin);
+    impurities.push_back(coupling_impurity(at));
+    auto const state = hotrg::replay(unit, steps, std::move(impurities));
+    // The Potts order parameter is m = (q <delta(s, 0)> - 1) / (q - 1) of the same state, truncated or not.
+    // Measured, in epsilon: 0.5 (float32) and 4.5 (float64), against 64.
+    if (at.which == model::potts)
+      expect_error_at_most(hotrg::expectation(state, 0),
+                           R((at.q * hotrg::expectation(state, 2) - 1) / C::real(at.q - 1)), R(64 * C::epsilon()));
+    {
+      SCOPED_TRACE("in h");
+      auto const along_h = [&](R const& h) { return F({at.which, at.q, at.K, h}); };
+      expect_central_difference<C>(along_h, at.h, R(at.K * hotrg::expectation(state, 2)), C::real(2));
+    }
+    {
+      SCOPED_TRACE("in K");
+      auto const along_K = [&](R const& K) { return F({at.which, at.q, K, at.h}); };
+      expect_central_difference<C>(along_K, at.K, R(-hotrg::expectation(state, 1)), C::real(2));
+    }
+  }
+}
+
+// The charge basis is a unitary transform of the spin basis, so a truncated flow keeps the same spaces.
+TYPED_TEST(AbelianHotrgReplay, SpinAndChargeBasesAgreeWithAField)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  std::vector<std::pair<field_point<R>, truncated_flow_size>> const cases{
+      {{model::clock, 3, C::real(3) / 4, C::real(1) / 5}, {4, 3}},
+      {{model::potts, 3, C::real(1), C::real(1) / 10}, {5, 3}},
+      {{model::clock, 5, C::real(11) / 10, C::real(3) / 20}, {7, 2}}};
+  for (auto const& [at, size] : cases)
+  {
+    SCOPED_TRACE(trace_name(at));
+    auto const spin = measure_flow(at, basis::spin, global_rule(size.D), size.rounds);
+    auto const charge = measure_flow(at, basis::charge, global_rule(size.D), size.rounds);
+    ASSERT_TRUE(truncates(spin.record));
+    ASSERT_EQ(spin.record.cut_y.size(), charge.record.cut_y.size());
+    for (std::size_t r = 0; r < spin.record.cut_y.size(); ++r)
+    {
+      EXPECT_EQ(spin.record.cut_y[r].bond(), charge.record.cut_y[r].bond()) << "y step of round " << r;
+      EXPECT_EQ(spin.record.cut_x[r].bond(), charge.record.cut_x[r].bond()) << "x step of round " << r;
+    }
+    // Measured, in epsilon, over the three cases: ln Z / N 3.0 (float32) and 5.0 (float64), m 4.5 and 5.5,
+    // u 12 and 11.
+    R const eps = C::epsilon();
+    expect_observables_near(charge.values, spin.values, {R(64 * eps), R(128 * eps), R(128 * eps)});
+  }
 }
 
 // Without symmetry the block engine against stored flows (hotrg_reference_values.hpp).  The field makes m
