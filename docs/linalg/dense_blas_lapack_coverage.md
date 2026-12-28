@@ -179,10 +179,19 @@ bounds exceed the configured LAPACK integer range before querying the provider.
 
 `eigh(matrix, EigenvalueIndexRange{first, last})` selects a half-open range
 in ascending eigenvalue order. It returns `last - first` values and a matrix
-with that many eigenvector columns. Direct host LAPACK uses `syevr`/`heevr`
-for float32/64 and the configured MPLAPACK binary128 provider. CUDA uses
-`syevdx` or `heevdx` for real or complex fp32/fp64 and keeps the result on the input device. The
-packed binary80 and MPFR/MPC eigensystem adapters cover the full solver.
+with that many eigenvector columns. On the host, real and complex fp32, fp64
+and configured MPLAPACK binary128 use `sytrd`/`hetrd`, then `stedc` with
+an identity starting basis. The kernel scales the input triangle as in
+`syevd`/`heevd` and restores the eigenvalue scale on output. It solves
+the entire real tridiagonal problem and applies `ormtr`/`unmtr` only to
+the requested columns. This avoids inverse iteration, which can return
+nonorthogonal vectors for small eigenvalues even with a successful status.
+The tridiagonal basis takes `n²` real entries in addition to the
+divide-and-conquer workspace. Solver failures are reported as errors.
+
+CUDA uses `syevdx` or `heevdx` for real or complex fp32/fp64 and keeps the
+result on the input device. The packed binary80 and MPFR/MPC eigensystem
+adapters cover the full solver.
 
 The matrix exponential uses the same dispatched LU solve for its Padé denominator.
 See the [matrix exponential contract](dense_operation_contracts.md#matrix-exponential)
@@ -287,10 +296,10 @@ the project [Scalar Policy](../tensor/scalar_policy.md):
 | Dense real symmetric indefinite expert solve | yes | yes | n/a | n/a | Dense projected symmetric indefinite expert solve with condition and forward/backward error diagnostics through LAPACK `sysvx`. |
 | Dense real symmetric indefinite reciprocal condition estimate | yes | yes | n/a | n/a | Dense projected symmetric indefinite one-norm reciprocal condition estimate through LAPACK `sytrf`/`sycon`. |
 | Dense real symmetric indefinite factorized reciprocal condition estimate | yes | yes | n/a | n/a | Dense projected symmetric indefinite one-norm reciprocal condition estimate from reusable Bunch-Kaufman factors through LAPACK `sycon`. |
-| Dense real compact QR factor application | yes | yes | n/a | n/a | Dense projected Householder QR factor application through LAPACK `ormqr`. |
+| Compact QR factor application | yes | yes | yes | yes | LAPACK `ormqr` and `unmqr` apply the implicit Q to the leading left vectors of tall sectors. Real projected helpers use `ormqr`. |
 | Thin Q of a tall or square matrix | yes | yes | yes | yes | `orthonormal_basis_op` forms Q in the workspace with `geqrf` and `orgqr`/`ungqr`. |
 | Dense real/complex QR factorization | yes | yes | yes | yes | Active `qr_op` dispatch computes reduced QR through LAPACK `geqrf` and `orgqr`/`ungqr`. `qr_factorization` exposes destructive workspace semantics; `qr` preserves its input and returns owning column-major factors. |
-| Dense real compact LQ factor application | yes | yes | n/a | n/a | Dense projected Householder LQ factor application through LAPACK `ormlq`. |
+| Compact LQ factor application | yes | yes | yes | yes | LAPACK `ormlq` and `unmlq` apply the implicit Q to the leading rows of Vh for wide sectors. Real projected helpers use `ormlq`. |
 | Dense real/complex LQ factorization | yes | yes | yes | yes | Active `lq_op` dispatch computes reduced LQ through LAPACK `gelqf` and `orglq`/`unglq`. `lq_factorization` exposes destructive workspace semantics; `lq` preserves its input and returns owning column-major factors. |
 | Dense real compact QL factor application | yes | yes | n/a | n/a | Dense projected Householder QL factor application through LAPACK `ormql`. |
 | Dense real QL factorization | yes | yes | n/a | n/a | Dense projected reduced QL through LAPACK `geqlf`/`orgql`. |
@@ -310,7 +319,8 @@ the project [Scalar Policy](../tensor/scalar_policy.md):
 | Dense selected symmetric tridiagonal eigensystem | yes | yes | n/a | n/a | Dense projected symmetric tridiagonal eigensystem through LAPACK `stevr` using 0-based inclusive index ranges. |
 | Dense singular value decomposition | yes | yes | yes | yes | Dispatched exact Tensor SVD through LAPACK `gesvd`, with singular-values-only, left-only, right-only, and complete APIs. `truncated_svd` is a separate dense policy layer with rank, cutoff, and discarded-weight criteria, rank-zero support, stable same-precision statistics, and preserving/consuming synchronous and Async forms. With the default driver, reduced consuming exact factors may adopt the input allocation through LAPACK overwrite jobs. Complex singular values use the underlying real scalar type. |
 | Dense divide-and-conquer singular value decomposition | yes | yes | yes | yes | Dispatched host `svd` with `SvdDriver::DivideAndConquer` uses LAPACK `gesdd` for paired reduced or full factors. `svd_left` and `svd_right` with that driver also use `gesdd` and return the requested factor. |
-| Dense selected singular value decomposition | yes | yes | yes | yes | Dense projected selected SVD through LAPACK `gesvdx`, using 0-based inclusive decreasing singular-value index ranges. Complex singular values use the underlying real scalar type. [Leading BlockTensor triplets](../symmetry/block_tensor.md#selecting-leading-sector-triplets) use the native fp32/fp64 real and complex index-range drivers. |
+| Dense selected singular value decomposition | yes | yes | yes | yes | Dense projected selected SVD through LAPACK `gesvdx`, using 0-based inclusive decreasing singular-value index ranges. Complex singular values use the underlying real scalar type. |
+| [Leading BlockTensor triplets](../symmetry/block_tensor.md#selecting-leading-sector-triplets) | yes | yes | yes | yes | `gebrd` reduces the sector or its square QR/LQ factor to real bidiagonal form. Values-only `bdsqr` preserves small values for selection and discarded weight. `bdsdc` supplies the vectors and `ormbr` or `unmbr` applies the reflectors to the requested vectors. |
 | Dense real symmetric eigensystem | yes | yes | n/a | n/a | Dense projected Hermitian reference or utility problem. |
 | Dense real divide-and-conquer symmetric eigensystem | yes | yes | n/a | n/a | Dispatched host `eigh` and `self_adjoint_eigh` with `EighDriver::DivideAndConquer` use LAPACK `syevd`. |
 | Dense real selected symmetric eigensystem | yes | yes | n/a | n/a | Dense projected Hermitian reference or utility problem through LAPACK `syevr` using 0-based inclusive index ranges. |
@@ -357,6 +367,8 @@ provider/helper support; algorithm-level binary128 coverage remains in
 | Dense vector and matrix primitives | yes | yes | Scalar-generic Krylov host-side helpers. |
 | MPBLAS wrapper surface | yes | yes | Current wrapper surface covers projected `gemm`, `gemv`, rank-update, symmetric-rank, and Hermitian-rank operations used by active paths. |
 | Checked LAPACK norms, core LU, orthogonal factorizations, and SVD wrappers | yes | yes | Provider wrappers cover `lange`, `lansy`/`lanhe`, `lantr`, `gesv`, `getrf`, `getrs`, `getri`, `gecon`, real `geqrf`/`orgqr` and `gelqf`/`orglq`, plus `gesvd`, `gesdd`, and `gesvdx`. |
+| Compact QR and LQ factor application | yes | yes | `Rormqr`/`Cunmqr` and `Rormlq`/`Cunmlq` apply the implicit orthogonal or unitary factors. |
+| Bidiagonal SVD wrappers | yes | yes | `Rgebrd`/`Cgebrd`, real `Rbdsqr` and `Rbdsdc`, and `Rormbr`/`Cunmbr` are available. Binary128 BlockTensor truncation uses the full SVD. |
 | Dispatched SVD least squares and LU conditioning | yes | yes | `svd_least_squares_op` uses `Rgelss`/`Cgelss`; `lu_rcond_op` uses `Rgecon`/`Cgecon`, with shared precision probes. |
 | Tensor/linalg CPU helper probes | yes | n/a | Current probes cover dispatched real one-norm evaluation, dense solve, Q-only and reduced QR/LQ, tensor reductions, and matrix-exponential prescaling in binary128 over `uni20::DenseMatrix`. |
 | Broad dense projected real helper inventory | regression | n/a | Quarantined API inventory exercised by the optional MPLAPACK binary128 regression target. |

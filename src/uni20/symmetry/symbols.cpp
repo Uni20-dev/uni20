@@ -119,8 +119,18 @@ struct SymbolStoreBase
     virtual ~SymbolStoreBase() = default;
 };
 
+// Channel vectors stay with the symmetry. Table growth preserves their storage,
+// so previously returned views and product traversals can keep reading them.
+struct FusionTables
+{
+    using Channels = std::vector<SymmetryFactorBase::Channel>;
+    InsertOnlyTable<std::array<Code, 2>, Channels, OrderedCodeHash> channels;
+    InsertOnlyTable<std::array<Code, 3>, Channels, OrderedCodeHash> local_channels;
+    InsertOnlyTable<std::array<Code, 3>, std::size_t, OrderedCodeHash> multiplicities;
+};
+
 // A symmetry owns the factor-local and product exact values, shared by all
-// precisions. Only table creation and misses need the symmetry-wide lock.
+// precisions. The fusion tables are independent of the exact-symbol lock.
 class SymbolCache {
   public:
     template <SymbolReal T> auto store(symmetry::Symmetry sym, Precision p) -> SymbolStore<T>&
@@ -134,6 +144,8 @@ class SymbolCache {
       return static_cast<SymbolStore<T>&>(*it->second);
     }
 
+    auto fusion() -> FusionTables& { return fusion_; }
+
   private:
     template <SymbolReal T> friend class SymbolStore;
 
@@ -145,6 +157,7 @@ class SymbolCache {
       return table.get(sym, key);
     }
 
+    FusionTables fusion_;
     std::mutex mutex_;
     ExactTable<6, &SymmetryFactorBase::exact_F_code> F_;
     ExactTable<3, &SymmetryFactorBase::exact_R_code> R_;
@@ -250,6 +263,11 @@ SymmetryImpl::SymmetryImpl(std::vector<SymmetryFactorSpec> factors)
       throw std::invalid_argument("duplicate symmetry component name: " + it->first);
     }
   }
+  // A single factor can use the packed code directly. Only cache unique-fusion products.
+  if (factors_.size() > 1 && fusion_style_ == symmetry::FusionStyle::unique)
+  {
+    charges_ = std::make_unique<ChargeCache>();
+  }
   canonical_string_ = build_canonical_string(factors_);
 }
 
@@ -258,36 +276,57 @@ SymmetryImpl::~SymmetryImpl() = default;
 
 namespace uni20::symmetry
 {
-auto Symmetry::fuse(QNum const& a, QNum const& b) const -> FusionChannelList
+namespace
 {
-  if (a.symmetry() != *this || b.symmetry() != *this) throw std::invalid_argument("fusion needs identical symmetries");
-  auto const* impl = this->impl();
-  auto const lhs = impl->unpack(a.raw_code());
-  auto const rhs = impl->unpack(b.raw_code());
-  using PackedChannel = FusionChannelList::PackedChannel;
-  std::vector<PackedChannel> outputs;
-  std::vector<std::vector<detail::SymmetryFactorBase::Channel>> choices;
-  choices.reserve(lhs.size());
+using Code = std::uint64_t;
+using Channels = detail::FusionTables::Channels;
+
+auto fusion_channels(Symmetry sym, Code a, Code b) -> Channels
+{
+  auto const* impl = sym.impl();
+  if (impl->factor_count() == 1)
+  {
+    // A single factor already returns packed sectors in vertex order.
+    auto channels = impl->factors().front().factor->fuse_codes(a, b);
+    for (auto const& channel : channels)
+      (void)QNum(sym, channel.sector);
+    return channels;
+  }
+  auto const lhs = impl->unpack(a);
+  auto const rhs = impl->unpack(b);
+  Channels outputs;
+  std::vector<Channels const*> choices(lhs.size());
+  std::vector<Code> codes(lhs.size());
   std::size_t vertex_count = 1;
   for (std::size_t i = 0; i < lhs.size(); ++i)
   {
-    auto const& local = choices.emplace_back(impl->factors()[i].factor->fuse_codes(lhs[i], rhs[i]));
-    if (local.empty()) return FusionChannelList{*this, {}};
+    auto const& factor = *impl->factors()[i].factor;
+    if (factor.fusion_style() == FusionStyle::unique)
+    {
+      codes[i] = factor.add_codes(lhs[i], rhs[i]);
+      continue;
+    }
+    // Changing a spectator leaves this factor position and its ordered operands unchanged.
+    auto const& local = impl->symbols().fusion().local_channels.get_or_compute(
+        {i, lhs[i], rhs[i]}, [&] { return factor.fuse_codes(lhs[i], rhs[i]); });
+    choices[i] = &local;
+    if (local.empty()) return {};
     if (local.size() > outputs.max_size() / vertex_count) throw std::length_error("too many fusion vertices");
     vertex_count *= local.size();
   }
 
   outputs.reserve(vertex_count);
-  std::vector<std::uint64_t> codes(choices.size());
   auto const same_sector = [](auto const& x, auto const& y) { return x.sector == y.sector; };
   auto append = [&](auto const& self, std::size_t i, std::size_t index) -> void {
     if (i == choices.size())
     {
-      QNum const sector(*this, impl->pack(codes));
+      QNum const sector(sym, impl->pack(codes));
       outputs.push_back({sector.raw_code(), index});
       return;
     }
-    for (auto vertices : choices[i] | std::views::chunk_by(same_sector))
+    // A unique factor supplied its only output above and has no vertex digit to add.
+    if (!choices[i]) return self(self, i + 1, index);
+    for (auto vertices : *choices[i] | std::views::chunk_by(same_sector))
     {
       codes[i] = vertices.front().sector;
       // Append one mixed-radix digit. The last factor varies fastest.
@@ -297,7 +336,48 @@ auto Symmetry::fuse(QNum const& a, QNum const& b) const -> FusionChannelList
   };
   append(append, 0, 0);
   std::ranges::sort(outputs, {}, [](auto const& ch) { return std::pair{ch.sector, ch.index}; });
-  return FusionChannelList{*this, std::move(outputs)};
+  return outputs;
+}
+
+auto direct_multiplicity(detail::SymmetryImpl const& sym, Code a, Code b, Code c) -> std::size_t
+{
+  auto const n = sym.factor_count();
+  if (n == 0) return 1;
+  if (n == 1) return sym.factors().front().factor->multiplicity_code(a, b, c);
+
+  // A single vertex query need not enumerate (or even be able to pack) every output.
+  std::array<Code, 3 * 8> local;
+  std::vector<Code> extra;
+  if (3 * n > local.size()) extra.resize(3 * n);
+  auto const storage = extra.empty() ? std::span{local}.first(3 * n) : std::span{extra};
+  auto const lhs = storage.first(n);
+  auto const rhs = storage.subspan(n, n);
+  auto const out = storage.last(n);
+  sym.packing().unpack_validated(a, lhs);
+  sym.packing().unpack_validated(b, rhs);
+  sym.packing().unpack_validated(c, out);
+  std::size_t result = 1;
+  for (std::size_t i = 0; i < out.size(); ++i)
+  {
+    auto const count = sym.factors()[i].factor->multiplicity_code(lhs[i], rhs[i], out[i]);
+    if (count == 0) return 0;
+    if (count > std::numeric_limits<std::size_t>::max() / result)
+      throw std::overflow_error("fusion multiplicity exceeds size_t");
+    result *= count;
+  }
+  return result;
+}
+} // namespace
+
+auto Symmetry::fuse(QNum const& a, QNum const& b) const -> FusionChannelList
+{
+  if (a.symmetry() != *this || b.symmetry() != *this) throw std::invalid_argument("fusion needs identical symmetries");
+  if (this->fusion_style() == FusionStyle::unique) return FusionChannelList{*this, (a + b).raw_code()};
+
+  auto& table = this->impl()->symbols().fusion().channels;
+  auto const& channels = table.get_or_compute({a.raw_code(), b.raw_code()},
+                                              [&] { return fusion_channels(*this, a.raw_code(), b.raw_code()); });
+  return FusionChannelList{*this, &channels};
 }
 
 auto multiplicity(QNum const& a, QNum const& b, QNum const& c) -> std::size_t
@@ -305,19 +385,9 @@ auto multiplicity(QNum const& a, QNum const& b, QNum const& c) -> std::size_t
   auto const sym = a.symmetry();
   if (b.symmetry() != sym || c.symmetry() != sym) throw std::invalid_argument("fusion needs identical symmetries");
   auto const* impl = sym.impl();
-  auto const lhs = impl->unpack(a.raw_code());
-  auto const rhs = impl->unpack(b.raw_code());
-  auto const out = impl->unpack(c.raw_code());
-  std::size_t result = 1;
-  for (std::size_t i = 0; i < out.size(); ++i)
-  {
-    auto const count = impl->factors()[i].factor->multiplicity_code(lhs[i], rhs[i], out[i]);
-    if (count == 0) return 0;
-    if (count > std::numeric_limits<std::size_t>::max() / result)
-      throw std::overflow_error("fusion multiplicity exceeds size_t");
-    result *= count;
-  }
-  return result;
+  auto& table = impl->symbols().fusion().multiplicities;
+  return table.get_or_compute({a.raw_code(), b.raw_code(), c.raw_code()},
+                              [&] { return direct_multiplicity(*impl, a.raw_code(), b.raw_code(), c.raw_code()); });
 }
 
 template <detail::SymbolReal T> auto Symmetry::symbols(Precision p) const -> SymbolTable<T>

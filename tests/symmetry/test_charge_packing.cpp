@@ -54,6 +54,8 @@ TEST(ChargeCount, FiniteCountOverflowIsIndependentOfCodeOverflow)
   Symmetry const u1{"N:U(1)"};
   EXPECT_THROW((void)dual(QNum(u1, last_inline)), std::overflow_error);
   EXPECT_THROW((void)(QNum(u1, last_inline) + QNum(u1, 1)), std::overflow_error);
+  EXPECT_THROW((void)(QNum(u1, last_inline) + QNum(u1, last_inline)), std::overflow_error);
+  EXPECT_EQ((QNum(u1, last_inline) + QNum(u1, last_inline - 1)).raw_code(), 1u);
   EXPECT_THROW((void)make_qnum(huge, {{"Q", zn_component(q, "Q")}, {"P", Parity{-1}}, {"R", Parity{-1}}}),
                std::overflow_error);
   Symmetry const infinite{"Q:Z(2305843009213693952),P:Parity,R:Parity,N:U(1)"};
@@ -93,6 +95,9 @@ TEST(ChargePacking, MatchesSortedFiniteProductsWithUnequalScales)
   for (std::vector<detail::ChargeAxis> axes : std::vector<std::vector<detail::ChargeAxis>>{
            {{6, signed_pairs, 2}, {1, nonnegative, 1}, {9, nonnegative, 3}, {4, signed_pairs, 5}},
            {{2, nonnegative, 1}, {4, signed_pairs, 2}},
+           {{2, nonnegative, 1}, {16, signed_pairs, 2}},
+           {{17, signed_pairs, 2}, {2, nonnegative, 1}},
+           {{4, signed_pairs, 5}, {9, nonnegative, 3}},
            {{1, nonnegative, 3}, {1, signed_pairs, 2}}})
   {
     detail::ChargePacking const packing{axes};
@@ -236,6 +241,16 @@ TEST(BoundedCantorPacking, RoundsLargeTriangularBoundariesExactlyInBothCorners)
   for (Word rank : {corner - 1, corner, corner + 1, last})
     EXPECT_EQ(square.pack(square.unpack(rank)), rank);
   EXPECT_EQ(square.unpack(corner), (Codes{1, width - 1}));
+}
+
+TEST(ChargeArithmetic, WideProductsKeepEveryFactor)
+{
+  Symmetry const sym{"A:Parity,B:Parity,C:Parity,D:Parity,E:Parity,F:Parity,G:Parity,H:Parity,N:U(1)"};
+  auto const a = make_qnum(sym, {{"A", Parity{-1}}, {"H", Parity{-1}}, {"N", 2}});
+  auto const b = make_qnum(sym, {{"H", Parity{-1}}, {"N", 1}});
+  EXPECT_EQ(a + b, make_qnum(sym, {{"A", Parity{-1}}, {"N", 3}}));
+  EXPECT_EQ(dual(a), make_qnum(sym, {{"A", Parity{-1}}, {"H", Parity{-1}}, {"N", -2}}));
+  EXPECT_EQ(QNum::identity(sym) + a, a);
 }
 
 TEST(ChargePacking, LargeChargeWithFiniteSpectatorsUsesOnlyTheirWidths)

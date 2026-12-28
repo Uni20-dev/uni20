@@ -111,6 +111,12 @@ extern "C"
   void dstevd_(char const* jobz, blas_int const* n, double* d, double* e, double* z, blas_int const* ldz, double* work,
                blas_int const* lwork, blas_int* iwork, blas_int const* liwork, blas_int* info);
 
+  void sstedc_(char const* compz, blas_int const* n, float* d, float* e, float* z, blas_int const* ldz, float* work,
+               blas_int const* lwork, blas_int* iwork, blas_int const* liwork, blas_int* info);
+
+  void dstedc_(char const* compz, blas_int const* n, double* d, double* e, double* z, blas_int const* ldz, double* work,
+               blas_int const* lwork, blas_int* iwork, blas_int const* liwork, blas_int* info);
+
   void sstevr_(char const* jobz, char const* range, blas_int const* n, float* d, float* e, float const* vl,
                float const* vu, blas_int const* il, blas_int const* iu, float const* abstol, blas_int* m, float* w,
                float* z, blas_int const* ldz, blas_int* isuppz, float* work, blas_int const* lwork, blas_int* iwork,
@@ -402,6 +408,24 @@ extern "C"
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dstevd_, jobz, n, d, e, z, ldz, work, lwork, iwork, liwork);
   blas::detail::serial_provider_call(detail::dstevd_, &jobz, &n, d, e, z, &ldz, work, &lwork, iwork, &liwork, &info);
+  return info;
+}
+
+[[nodiscard]] inline blas_int stedc(char compz, blas_int n, float* d, float* e, float* z, blas_int ldz, float* work,
+                                    blas_int lwork, blas_int* iwork, blas_int liwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, sstedc_, compz, n, d, e, z, ldz, work, lwork, iwork, liwork);
+  blas::detail::serial_provider_call(detail::sstedc_, &compz, &n, d, e, z, &ldz, work, &lwork, iwork, &liwork, &info);
+  return info;
+}
+
+[[nodiscard]] inline blas_int stedc(char compz, blas_int n, double* d, double* e, double* z, blas_int ldz, double* work,
+                                    blas_int lwork, blas_int* iwork, blas_int liwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, dstedc_, compz, n, d, e, z, ldz, work, lwork, iwork, liwork);
+  blas::detail::serial_provider_call(detail::dstedc_, &compz, &n, d, e, z, &ldz, work, &lwork, iwork, &liwork, &info);
   return info;
 }
 

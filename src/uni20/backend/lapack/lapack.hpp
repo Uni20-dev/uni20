@@ -597,6 +597,16 @@ void ormqr(char side, char trans, blas_int m, blas_int n, blas_int k, Scalar* a,
   detail::check_invalid_argument("ormqr", info);
 }
 
+/// \brief Multiply by the implicit unitary Q factor from a QR factorization.
+template <uni20::LapackComplexReal Real>
+void unmqr(char side, char trans, blas_int m, blas_int n, blas_int k, uni20::detail::standard_complex<Real>* a,
+           blas_int lda, uni20::detail::standard_complex<Real>* tau, uni20::detail::standard_complex<Real>* c,
+           blas_int ldc, uni20::detail::standard_complex<Real>* work, blas_int lwork)
+{
+  blas_int const info = unchecked::unmqr(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  detail::check_invalid_argument("unmqr", info);
+}
+
 /// \brief Multiply by the implicit real Q factor from an LQ factorization.
 template <uni20::LapackReal Scalar>
 void ormlq(char side, char trans, blas_int m, blas_int n, blas_int k, Scalar* a, blas_int lda, Scalar* tau, Scalar* c,
@@ -604,6 +614,16 @@ void ormlq(char side, char trans, blas_int m, blas_int n, blas_int k, Scalar* a,
 {
   blas_int const info = unchecked::ormlq(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
   detail::check_invalid_argument("ormlq", info);
+}
+
+/// \brief Multiply by the implicit unitary Q factor from an LQ factorization.
+template <uni20::LapackComplexReal Real>
+void unmlq(char side, char trans, blas_int m, blas_int n, blas_int k, uni20::detail::standard_complex<Real>* a,
+           blas_int lda, uni20::detail::standard_complex<Real>* tau, uni20::detail::standard_complex<Real>* c,
+           blas_int ldc, uni20::detail::standard_complex<Real>* work, blas_int lwork)
+{
+  blas_int const info = unchecked::unmlq(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  detail::check_invalid_argument("unmlq", info);
 }
 
 /// \brief Multiply by the implicit real Q factor from a QL factorization.
@@ -633,6 +653,16 @@ void gebrd(blas_int m, blas_int n, Scalar* a, blas_int lda, Scalar* d, Scalar* e
   detail::check_convergence("gebrd", info);
 }
 
+/// \brief Reduce a complex dense general matrix to bidiagonal form.
+template <uni20::LapackComplexReal Real>
+void gebrd(blas_int m, blas_int n, uni20::detail::standard_complex<Real>* a, blas_int lda, Real* d, Real* e,
+           uni20::detail::standard_complex<Real>* tauq, uni20::detail::standard_complex<Real>* taup,
+           uni20::detail::standard_complex<Real>* work, blas_int lwork)
+{
+  blas_int const info = unchecked::gebrd(m, n, a, lda, d, e, tauq, taup, work, lwork);
+  detail::check_convergence("gebrd", info);
+}
+
 /// \brief Reduce a real dense general matrix to upper Hessenberg form.
 template <uni20::LapackReal Scalar>
 void gehrd(blas_int n, blas_int first, blas_int last, Scalar* a, blas_int lda, Scalar* tau, Scalar* work,
@@ -657,6 +687,15 @@ void sytrd(char uplo, blas_int n, Scalar* a, blas_int lda, Scalar* d, Scalar* e,
 {
   blas_int const info = unchecked::sytrd(uplo, n, a, lda, d, e, tau, work, lwork);
   detail::check_convergence("sytrd", info);
+}
+
+/// \brief Reduce a complex Hermitian matrix to tridiagonal form.
+template <uni20::LapackComplexReal Real>
+void hetrd(char uplo, blas_int n, uni20::detail::standard_complex<Real>* a, blas_int lda, Real* d, Real* e,
+           uni20::detail::standard_complex<Real>* tau, uni20::detail::standard_complex<Real>* work, blas_int lwork)
+{
+  blas_int const info = unchecked::hetrd(uplo, n, a, lda, d, e, tau, work, lwork);
+  detail::check_convergence("hetrd", info);
 }
 
 /// \brief Compute eigenvalues and optionally eigenvectors of a real symmetric matrix.
@@ -1172,6 +1211,16 @@ void ormtr(char side, char uplo, char trans, blas_int m, blas_int n, Scalar* a, 
   detail::check_invalid_argument("ormtr", info);
 }
 
+/// \brief Multiply by an implicit unitary factor from Hermitian tridiagonal reduction.
+template <uni20::LapackComplexReal Real>
+void unmtr(char side, char uplo, char trans, blas_int m, blas_int n, uni20::detail::standard_complex<Real>* a,
+           blas_int lda, uni20::detail::standard_complex<Real> const* tau, uni20::detail::standard_complex<Real>* c,
+           blas_int ldc, uni20::detail::standard_complex<Real>* work, blas_int lwork)
+{
+  blas_int const info = unchecked::unmtr(side, uplo, trans, m, n, a, lda, tau, c, ldc, work, lwork);
+  detail::check_invalid_argument("unmtr", info);
+}
+
 /// \brief Multiply by an implicit real orthogonal factor from bidiagonal reduction.
 template <uni20::LapackReal Scalar>
 void ormbr(char vect, char side, char trans, blas_int m, blas_int n, blas_int k, Scalar* a, blas_int lda, Scalar* tau,
@@ -1179,6 +1228,17 @@ void ormbr(char vect, char side, char trans, blas_int m, blas_int n, blas_int k,
 {
   blas_int const info = unchecked::ormbr(vect, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
   detail::check_invalid_argument("ormbr", info);
+}
+
+/// \brief Multiply by an implicit unitary factor from bidiagonal reduction.
+template <uni20::LapackComplexReal Real>
+void unmbr(char vect, char side, char trans, blas_int m, blas_int n, blas_int k,
+           uni20::detail::standard_complex<Real>* a, blas_int lda, uni20::detail::standard_complex<Real>* tau,
+           uni20::detail::standard_complex<Real>* c, blas_int ldc, uni20::detail::standard_complex<Real>* work,
+           blas_int lwork)
+{
+  blas_int const info = unchecked::unmbr(vect, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  detail::check_invalid_argument("unmbr", info);
 }
 
 /// \brief Compute a real dense singular value decomposition.
@@ -1608,6 +1668,15 @@ void stevd(char jobz, blas_int n, Scalar* d, Scalar* e, Scalar* z, blas_int ldz,
 {
   blas_int const info = unchecked::stevd(jobz, n, d, e, z, ldz, work, lwork, iwork, liwork);
   detail::check_convergence("stevd", info);
+}
+
+/// \brief Solve a real symmetric tridiagonal problem by divide and conquer with the specified starting basis.
+template <uni20::LapackReal Scalar>
+void stedc(char compz, blas_int n, Scalar* d, Scalar* e, Scalar* z, blas_int ldz, Scalar* work, blas_int lwork,
+           blas_int* iwork, blas_int liwork)
+{
+  blas_int const info = unchecked::stedc(compz, n, d, e, z, ldz, work, lwork, iwork, liwork);
+  detail::check_convergence("stedc", info);
 }
 
 /// \brief Compute selected eigenvalues/eigenvectors of a real symmetric tridiagonal matrix.

@@ -168,7 +168,10 @@ Implemented operations:
 - stream output, `std::format`, and `std::hash`
 
 U(1) values are stored as `half_int`, so both integer and half-integer charges
-are supported.
+are supported. Addition, subtraction and dualization check the doubled result
+before narrowing it to the storage type. An unrepresentable result throws
+`std::overflow_error`. Packing a charge into a `QNum` has a separate 63-bit
+limit.
 
 `half_int` is `basic_half_int<std::int64_t>`; `from_twice(n)` deduces its signed
 storage type from `n`. Conversions between `basic_half_int` storage types
@@ -362,17 +365,35 @@ In the [$A_4$ example](../latex/block-tensor-mathematics.tex), the triplet
 appears twice in its own square. The two vertices have indices 0 and 1 in C++.
 All built-in factors currently give index 0 for every allowed sector.
 
-The list owns one shared `Symmetry` and a single vector of packed code and
-index pairs. Fusion reserves space for the product of the local list lengths
-and throws `std::length_error` if the result cannot fit in the vector.
-Indexing and random-access iteration return independent `FusionChannel`
-values. The name stands for `BasicFusionChannel<QNum>`.
-Factor adapters return `BasicFusionChannel<std::uint64_t>` values in local
-code order, with consecutive indices starting at zero for each code.
+A `FusionChannelList` is a small value that callers can copy and keep.
+For unique fusion it stores the sum inline and the vertex index is zero.
+Otherwise it borrows the immutable vector of packed codes and indices for
+the ordered pair `(a, b)` from the symmetry. Swapping the inputs selects a
+separate entry. Copies stay valid across table growth. Keep the list itself
+alive while using its iterators. Indexing and iteration return independent
+`FusionChannel` values, each a `BasicFusionChannel<QNum>`.
 
-For a product symmetry, the count for a fixed output is $N = \prod_i N_i$.
-The query computes this product directly and throws `std::overflow_error` if
-it exceeds `std::size_t`. To combine local indices, start with $k = 0$ and
+Factor adapters return `BasicFusionChannel<std::uint64_t>` values in local
+code order with consecutive indices starting at zero for each code.
+On a product miss, each unique factor supplies its sum. The other factors
+reuse local lists keyed by factor position and the two local codes, so
+changing a spectator charge can reuse the same vertices. Fusion reserves
+space for the product of the local list lengths and throws
+`std::length_error` if the result cannot fit in the vector.
+
+`multiplicity(a, b, c)` has its own table keyed by the three codes. Zero is
+a stored answer. On a miss it computes the product $N = \prod_i N_i$ of the
+factor counts directly and throws `std::overflow_error` if the product
+exceeds `std::size_t`. A count for a given output can therefore succeed
+even when another output of the same pair would exceed the inline limit.
+In particular, an SU(2) count only needs the triangle and parity tests.
+
+All three tables belong to the symmetry. Interned symmetries retain their
+entries for the life of the process without eviction. A hit needs no
+allocation. Concurrent misses may compute the same result, and only a
+successful calculation publishes an entry.
+
+To combine local indices, start with $k = 0$ and
 visit the factors in declaration order, replacing $k$ by $k N_i + \mu_i$.
 The last factor varies fastest. For counts 2 and 3, the index pairs
 $(0,0), (0,1), (0,2), (1,0), (1,1), (1,2)$ give indices 0 through 5.
@@ -491,10 +512,26 @@ Only Debug builds check this precondition. Keep every key and lookup in a
 charges of different symmetries.
 
 `operator+` requires two initialized charges of the same symmetry with
-unique fusion. `dual(q)` requires an initialized charge. Both operations
-unpack the existing charges directly and check overflow when packing the
-result. The public `QNum(sym, code)` constructor still validates an incoming
-code against the symmetry's charge set and the 63-bit inline limit.
+unique fusion. `dual(q)` requires an initialized charge. These checks precede
+any lookup. Both operations check overflow when packing a new result. The
+public `QNum(sym, code)` constructor validates an incoming code against the
+symmetry's charge set and the 63-bit inline limit.
+
+The trivial symmetry always returns the identity. A single factor operates
+directly on its local codes. A product with unique fusion keeps two
+`InsertOnlyTable` instances per interned symmetry. One maps an ordered pair
+of codes to their sum and the other maps a code to its dual. On a miss the
+calculation unpacks up to eight factors per operand into local storage and
+uses a vector for wider products. Concurrent misses may compute the same
+result. Only a successfully packed result enters the table. Products with
+non-unique fusion still compute duals directly.
+
+Interned symmetries retain these entries for the life of the process, with
+no size limit or eviction. A sum slot takes 32 bytes and a dual slot takes
+24 bytes on a 64-bit build, including the 8-byte tag. Each table starts
+with 16 slots on first insertion, doubles at half occupancy and retains
+the old arrays for readers. At 65,536 distinct keys that costs about 8 MiB
+for sums or 6 MiB for duals, excluding table and allocator overhead.
 
 #### Formatting charge labels
 
@@ -821,9 +858,12 @@ width at `2N`. Encoding counts the strictly smaller box, then the tuples that
 precede the charge within its shell. Decoding finds the enclosing shell and
 recovers the local codes from the last factor back to the first. On two to
 four signed axes of equal scale, an integer-corrected root gives the shell
-directly until a finite bound clips the box. The general case searches box
-counts on each distinct scale. Both operations use immutable per-symmetry
-metadata. No table grows with radius.
+directly until a finite bound clips the box. For two axes, once a shell has
+exhausted one axis, dividing each subsequent rank by that axis's full
+width gives a local code on the other axis at the required radius. For
+U(1) × Parity this applies from rank 10 onward. The general case searches
+box counts on each distinct scale. Packing and unpacking use immutable
+per-symmetry metadata.
 
 For four half-integer U(1) factors, a box of half-width `R` contains
 `(4R + 1)⁴` tuples when `R` is a multiple of ½. The largest complete box
