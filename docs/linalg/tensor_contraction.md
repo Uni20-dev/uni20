@@ -154,7 +154,8 @@ ranges run as one isolated scheduler batch. This includes general-stride
 BLIS and layout repair. Parallel traversal varies free indices with smaller
 output strides first to group nearby writes, giving priority to indices
 that keep a staged input fixed. A large product can itself use tiles when
-there are fewer products than participants.
+there are fewer ranges than participants, including when the scratch limit
+leaves only one range.
 
 With one participant, no scheduler, or less work, the backend keeps the
 regular batch order and the existing [uniform GEMM batch](mdspan_dispatch.md#uniform-gemm-batches)

@@ -25,11 +25,14 @@ struct Schedule
 {
     std::span<extent_strides<3> const> outer;
     std::size_t products;
-    std::size_t groups;
-    bool tile_entries;
+    std::size_t participants;
+    std::size_t groups = std::min(products, participants);
     bool submitted = false;
 
     static std::size_t concurrency();
+
+    // Repair can reduce the range count after the scheduler has been queried.
+    [[nodiscard]] bool tile_entries() const { return groups < participants; }
 
     template <std::size_t Rank> static Schedule make(LoopedContractionGemmPlan<Rank> const& plan)
     {
@@ -38,8 +41,7 @@ struct Schedule
       auto const k = plan.gemm.lhs.extents[1];
       double const work = static_cast<double>(products) * m * n * k;
       auto const participants = products > 1 && work >= blas::detail::gemm_parallel_threshold ? concurrency() : 1;
-      return {
-          {plan.outer.data(), plan.outer.size()}, products, std::min(products, participants), products < participants};
+      return {{plan.outer.data(), plan.outer.size()}, products, participants};
     }
 
     // Offsets are in output, lhs, rhs order. Each range owns its scratch.
@@ -79,7 +81,7 @@ KernelAttempt try_kernel(Scheduled<blas_backend::UniformBlasBackend> backend, ge
   backend.schedule.run(batch, 0, [&](std::size_t, auto const& offsets, bool, bool) {
     auto entry = blas::detail::bind_gemm<S>(*backend.layout, c.data_handle() + offsets[0], a.data_handle() + offsets[1],
                                             b.data_handle() + offsets[2]);
-    if (backend.schedule.tile_entries)
+    if (backend.schedule.tile_entries())
       blas::detail::execute_gemm(entry, alpha, beta);
     else
       blas::detail::execute_whole_gemm(entry, alpha, beta);
@@ -99,7 +101,7 @@ KernelAttempt try_kernel(Scheduled<PortableGemmBatchBackend<blas_backend::Unifor
     backend.schedule.run(batch, 0, [&](std::size_t, auto const& offsets, bool, bool) {
       blas_backend::execute_strided_gemm<S>(mdspan_needs_conjugation_v<A>, mdspan_needs_conjugation_v<B>, cs,
                                             c.data_handle() + offsets[0], alpha, as, a.data_handle() + offsets[1], bs,
-                                            b.data_handle() + offsets[2], beta, backend.schedule.tile_entries);
+                                            b.data_handle() + offsets[2], beta, backend.schedule.tile_entries());
     });
   });
 }
@@ -126,7 +128,7 @@ KernelAttempt try_kernel_with_transfers(ScheduledRepair const& backend, gemm_bat
         schedule.run(batch, reuse, [&](std::size_t group, auto const& offsets, bool new_a, bool new_b) {
           scratch[group].execute(plan, gemm_batch::slice(c, offsets[0]), alpha, gemm_batch::slice(a, offsets[1]),
                                  gemm_batch::slice(b, offsets[2]), beta,
-                                 {.gather_lhs = new_a, .gather_rhs = new_b, .tile = schedule.tile_entries});
+                                 {.gather_lhs = new_a, .gather_rhs = new_b, .tile = schedule.tile_entries()});
         });
       });
 }

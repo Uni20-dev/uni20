@@ -207,6 +207,35 @@ TEST(LoopedGemm, LargeRepairedEntriesTileOnlyWhenFewerThanParticipants)
 #endif
 }
 
+TEST(LoopedGemm, LargeProductsTileWhenScratchLimitsTheNumberOfRanges)
+{
+  // Four products can fill four participants until repair caps the number
+  // of ranges. Each product is exactly at the 2^24 tiling threshold.
+  constexpr index_type n = 256;
+  constexpr std::size_t bytes = n * n * sizeof(double);
+  std::vector<double> data(8 * n * n, 1.), output(4 * n * n);
+  mdspan<double const, Shape3, layout_stride> a(data.data(), {Shape3{4, n, n}, std::array<index_type, 3>{2, 8, 8 * n}});
+  mdspan<double const, dextents<index_type, 2>, layout_left> b(data.data(), n, n);
+  mdspan<double, Shape3, layout_stride> c(output.data(), {Shape3{4, n, n}, std::array<index_type, 3>{n, 1, 4 * n}});
+  auto const op = la::contract_op<3, 2, 1>{
+      .axes = la::make_contraction_axes<3, 2>(std::array{std::pair<std::size_t, std::size_t>{2, 0}})};
+  Recorder scheduler;
+  scheduler.concurrency = 4;
+  async::ScopedScheduler installed(&scheduler);
+  auto check_ranges = [&](std::size_t sets, std::vector<std::size_t> const& batches) {
+    SCOPED_TRACE(sets);
+    scheduler.sizes.clear();
+    std::ranges::fill(output, -1.);
+    auto const backend = la::LoopedGemmContractionBackend{Repair{.scratch_limit_bytes = sets * bytes}};
+    la::dispatch_kernel(backend, op, c, 1., a, b, 0.5);
+    EXPECT_EQ(scheduler.sizes, batches);
+    EXPECT_TRUE(std::ranges::all_of(output, [](double value) { return value == n - 0.5; }));
+  };
+  check_ranges(1, {4, 4, 4, 4});
+  check_ranges(2, {2, 4, 4, 4, 4});
+  check_ranges(4, {4});
+}
+
 TEST(LoopedGemm, GroupAdjacentOutputsUnlessReusingAStagedInput)
 {
   Recorder scheduler;
@@ -215,7 +244,7 @@ TEST(LoopedGemm, GroupAdjacentOutputsUnlessReusingAStagedInput)
   std::array const outer{extent_strides<3>{2, 1, 1, 0}};
   la::gemm_batch_op const batch{.count = 2, .lhs_stride = 0, .rhs_stride = 1, .output_stride = 2};
   auto order = [&](std::size_t groups, std::size_t reuse) {
-    Schedule schedule{outer, 4, groups, false};
+    Schedule schedule{outer, 4, groups};
     std::vector<index_type> offsets;
     schedule.run(batch, reuse, [&](auto, auto const& origin, bool, bool) { offsets.push_back(origin[0]); });
     return offsets;
@@ -235,7 +264,7 @@ TEST(LoopedGemm, GroupsReuseSharedMatricesAndCoverUnevenRanges)
   la::gemm_batch_op const batch{.count = 7, .lhs_stride = 1, .rhs_stride = 0, .output_stride = 1};
   for (std::size_t groups : {3, 7})
   {
-    Schedule schedule{outer, 35, groups, false};
+    Schedule schedule{outer, 35, groups};
     std::array<unsigned, 35> visits{};
     std::size_t gathers = 0;
     schedule.run(batch, 1, [&](auto, auto const& offsets, bool new_a, bool) {
