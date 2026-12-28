@@ -107,10 +107,10 @@ oneTBB built or selected by Uni20.
   policy.
 - Keep LP64/ILP64 handling centralized here so callers do not duplicate BLAS
   integer assumptions.
-- The linalg layer has one `BlasBackend` for all libraries. Each routine
-  accepts the operations that its linked entry point supports and declines
-  the rest before writing. The portable GEMM transpose options are
-  `N`, `T`, and `C`. The spelling `R` alone does not establish support.
+- The portable GEMM transpose options are `N`, `T`, and `C`. The spelling
+  `R` alone does not establish support. Follow the
+  [backend selection rule](../../../../docs/architecture/kernel_dispatch.md#new-backend-or-part-of-an-existing-one)
+  when adding a library option.
 - [LayoutRepair](../../linalg/backends/blas/layout_repair.hpp) handles
   matrix copies above this layer. It accounts for scratch space and records
   each transfer, including a gather that resolves a conjugating accessor.

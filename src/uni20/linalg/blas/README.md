@@ -26,9 +26,9 @@ tensor-level linalg front ends.
   [LAPACK](../../backend/lapack/) source layers.
 - Keep tensor allocation, symmetry policy, and high-level fallback policy above
   this layer.
-- One `BlasBackend` serves all linked BLAS libraries. It uses the available
-  direct calls and declines unsupported instances before writing. The portable
-  GEMM wrapper accepts `N`, `T`, and `C`. GEMV has no vector-conjugation flag.
+- The portable GEMM wrapper accepts `N`, `T`, and `C`. GEMV has no
+  vector-conjugation flag. See the [backend selection rule](../../../../docs/architecture/kernel_dispatch.md#new-backend-or-part-of-an-existing-one)
+  for where provider extensions belong.
 - [Host GEMM repair](../backends/blas/layout_repair.hpp) owns any copies.
   It checks each input transform against the planned output storage order.
   A complex input that needs conjugation alone is gathered through its
