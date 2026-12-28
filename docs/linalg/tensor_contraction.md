@@ -122,14 +122,16 @@ compatible semantic accessors are preserved. When two matrices contract
 over one axis, the [CPU kernel](../../src/uni20/linalg/cpu/contract.hpp)
 can read a generalized diagonal directly from its stored components.
 
-`DirectGemmContractionBackend` implements the first direct no-copy lowering. It
-builds joint M, N, and K stride groups from normalized mdspec mappings. When
-each group collapses to at most one dimension, it projects the operands to
-rank-two `layout_stride` mdspecs without acquiring their handles and dispatches
-`gemm_op` through the execution selector retained by the backend. The selected
-GEMM backend therefore owns host or CUDA acquisition and provider lowering.
-The projection retains each descriptor, accessor, and mapping, so default and
-representable conjugating accessors use the same validation as direct GEMM.
+`DirectGemmContractionBackend` builds joint M, N, and K stride groups from
+normalized mdspec mappings. When each group collapses to at most one dimension,
+it projects the operands to rank-two `layout_stride` mdspecs without copying
+or acquiring their handles. The projection retains each descriptor and accessor.
+The selected GEMM backend owns acquisition and provider lowering.
+
+For one host product the default strategy tries BLAS, then
+[layout repair](../architecture/kernel_dispatch.md#host-matrix-layout-repair),
+then the CPU reference GEMM. The same cost threshold as standalone GEMM
+applies to copies for unsupported strides or conjugation without transpose.
 An extent-one axis never blocks group merging because its reported stride is
 unobservable; the merged group retains the non-singleton axis's strides.
 Nonmergeable groups cleanly fall through to the next contraction backend.
@@ -188,8 +190,8 @@ without reading either input. Native BLIS GEMM accepts independent forward strid
 all three matrices. Conventional BLAS needs a unit-stride axis on each matrix.
 When a batch index occupies that axis, the default host looped selector tries
 [layout repair](../architecture/kernel_dispatch.md#host-matrix-layout-repair)
-before indexed GEMM. Only the matrices that BLAS cannot address use
-compact scratch. Each range reuses its scratch and gathers an input again
+before indexed GEMM. Only matrices with unsupported strides or
+transforms use compact scratch. Each range reuses its scratch and gathers an input again
 only when the matrix origin changes. Parallel ranges visit products sharing
 a staged input consecutively. A staged output needs a gather only when beta
 is nonzero.

@@ -100,6 +100,49 @@ struct ReadAccessorWithIntOffset : uni20::default_accessor<double const>
       std::ranges::count(events, operation, &uni20::linalg::dispatch_diagnostics::event::operation));
 }
 
+TEST(BlasTensorContractionTest, DirectProjectionUsesTheStandaloneGemmRepairPolicy)
+{
+  using namespace uni20;
+  namespace la = uni20::linalg;
+  using S = uni20::complex<double>;
+  std::array<std::pair<std::size_t, std::size_t>, 1> const axes{{{1, 0}}};
+  for (index_type n : {7, 8})
+  {
+    SCOPED_TRACE(n);
+    auto check = [&]<class T>(auto const& a, auto const& b, DenseMatrix<T>& c,
+                              [[maybe_unused]] std::string_view backend) {
+      auto expected = c;
+      la::gemm(CpuReferenceBackend{}, expected, T{1}, a, b, T{});
+      std::vector<la::dispatch_diagnostics::event> events;
+      la::dispatch_diagnostics::scoped_sink sink([&](auto const& e) { events.push_back(e); });
+      la::gemm(c, T{1}, a, b, T{});
+      EXPECT_TRUE(std::ranges::equal(c.storage(), expected.storage()));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      EXPECT_EQ(selected_backend(events, "gemm"), backend);
+#endif
+      events.clear();
+      std::ranges::fill(c.storage(), T{7});
+      la::contract(c, T{1}, a, b, axes, T{});
+      EXPECT_TRUE(std::ranges::equal(c.storage(), expected.storage()));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      EXPECT_EQ(selected_backend(events, "contract"), "direct_gemm_contraction");
+      EXPECT_EQ(selected_backend(events, "gemm"), backend);
+#endif
+    };
+    auto const fallback = n < 8 ? "cpu_reference" : "layout_repair_blas";
+    DenseMatrix<S> a(n, n), b(n, n), c(n, n);
+    std::ranges::fill(a.storage(), S{2, 3});
+    std::ranges::fill(b.storage(), S{1, -1});
+    check(conj(a), b, c, fallback);
+    DenseMatrix<double> x(n, n), y(n, n);
+    StridedTensor<double, 2> strided(dextents<index_type, 2>{n, n}, {2, 2 * n});
+    std::ranges::fill(strided.storage(), 2.);
+    std::ranges::fill(x.storage(), 1.);
+    check(strided, x, y, UNI20_HAS_BLIS_GEMM ? "blas" : fallback);
+    check(conj(x), x, y, "blas");
+  }
+}
+
 template <class BackendSelector, class OutputTensor, class LhsTensor, class RhsTensor, std::size_t ContractedRank>
 [[nodiscard]] bool
 try_normalized_contract(BackendSelector&& selector, OutputTensor& output, uni20::tensor_element_t<OutputTensor> alpha,

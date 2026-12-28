@@ -1312,7 +1312,59 @@ TEST(LayoutRepairGemm, RefusedScratchDoesNotAcquireOrModifyOperands)
   EXPECT_EQ(counts.writes, 0);
 }
 
-TEST(LayoutRepairGemm, ValidatesProspectiveComplexTransformsBeforeCopy)
+TEST(LayoutRepairGemm, CompactInputsUseTheFinalTransformOfEachOperand)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  using S = uni20::complex<double>;
+  constexpr index_type m = 8, k = 9, n = 10;
+  DenseMatrix<S> a(m, k), b(k, n), column(m, n);
+  DenseMatrix<S, layout_right> row(m, n), row_b(k, n);
+  for (index_type i = 0; i < m; ++i)
+    for (index_type j = 0; j < k; ++j)
+      a[i, j] = S(i + 1, j - 2);
+  for (index_type i = 0; i < k; ++i)
+    for (index_type j = 0; j < n; ++j)
+      row_b[i, j] = b[i, j] = S(j - 1, i + 2);
+
+  auto check = [&](auto& c, auto const& lhs, auto const& rhs, std::string_view staged) {
+    for (S beta : {S{}, S{-1, 2}})
+    {
+      SCOPED_TRACE(::testing::Message() << "staged " << staged << " beta " << beta);
+      std::ranges::fill(c.storage(), beta == S{} ? S{numeric_limits<double>::quiet_NaN()} : S{1, 2});
+      auto expected = c;
+      gemm(CpuReferenceBackend{}, expected, S{2, 1}, lhs, rhs, beta);
+      dispatch_diagnostics::event event;
+      dispatch_diagnostics::scoped_sink sink([&](auto const& e) { event = e; });
+      if (staged.empty())
+        gemm(c, S{2, 1}, lhs, rhs, beta);
+      else
+        gemm(LayoutRepair<BlasBackend>{}, c, S{2, 1}, lhs, rhs, beta);
+      EXPECT_TRUE(std::ranges::equal(c.storage(), expected.storage()));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      ASSERT_EQ(event.selected_backend(), staged.empty() ? "blas" : "layout_repair_blas");
+      if (staged.empty()) continue;
+      auto const& transfers = event.backend_attempts.front().operand_transfers;
+      ASSERT_EQ(transfers.size(), staged.size());
+      for (std::size_t i = 0; i < staged.size(); ++i)
+      {
+        EXPECT_EQ(transfers[i].operand, staged.substr(i, 1));
+        EXPECT_EQ(transfers[i].bytes, (staged[i] == 'A' ? m * k : k * n) * sizeof(S));
+        EXPECT_TRUE(transfers[i].gathered);
+        EXPECT_FALSE(transfers[i].scattered);
+      }
+#endif
+    }
+  };
+  check(column, conj(a), b, "A");
+  check(column, a, conj(b), "B");
+  check(column, conj(a), conj(b), "AB");
+  check(column, conj(a), conj(row_b), "A");
+  check(row, conj(a), conj(row_b), "B");
+  check(row, conj(a), conj(b), "");
+}
+
+TEST(LayoutRepairGemm, ChargesBothStrideAndConjugationBeforeCopy)
 {
   using namespace uni20;
   using namespace uni20::linalg;
@@ -1330,10 +1382,16 @@ TEST(LayoutRepairGemm, ValidatesProspectiveComplexTransformsBeforeCopy)
   auto cb = uni20::conj(b.mdspan());
   auto cs = c.mdspan();
   auto bs = std::as_const(b).mdspan();
-  EXPECT_EQ(try_kernel(LayoutRepair<BlasBackend>{}, gemm_op{}, cs, S(1), ca, cb, S(0)),
-            KernelAttempt::unsupported_transform);
+  constexpr std::size_t bytes = n * n * sizeof(S);
+  using Repair = LayoutRepair<BlasBackend>;
+  EXPECT_EQ(try_kernel(Repair{.scratch_limit_bytes = 2 * bytes - 1}, gemm_op{}, cs, S(1), ca, cb, S(0)),
+            KernelAttempt::scratch_limit_exceeded);
   EXPECT_EQ((c[0, 0]), S(7, 0));
+  ASSERT_EQ(try_kernel(Repair{.scratch_limit_bytes = 2 * bytes}, gemm_op{}, cs, S(1), ca, cb, S(0)),
+            KernelAttempt::success);
+  EXPECT_EQ((c[0, 0]), S(5, -1));
   // The staged A gathers its logical conjugate once. B stays direct.
-  ASSERT_EQ(try_kernel(LayoutRepair<BlasBackend>{}, gemm_op{}, cs, S(1), ca, bs, S(0)), KernelAttempt::success);
+  ASSERT_EQ(try_kernel(Repair{.scratch_limit_bytes = bytes}, gemm_op{}, cs, S(1), ca, bs, S(0)),
+            KernelAttempt::success);
   EXPECT_EQ((c[0, 0]), S(-1, -5));
 }

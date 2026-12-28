@@ -10,7 +10,7 @@
 #include <uni20/linalg/backends/blas/gemm.hpp>
 #include <uni20/linalg/backends/host_matrix_scratch.hpp>
 
-#include <array>
+#include <optional>
 
 namespace uni20::linalg
 {
@@ -37,18 +37,6 @@ struct RepairOperand
     bool staged() const { return gather || scatter; }
 };
 
-template <class Matrix> RepairOperand repair_operand(Matrix const& matrix, bool read, bool write)
-{
-  auto direct = blas::try_mdspan_matrix_metadata(matrix);
-  return {direct, !direct && read, !direct && write};
-}
-
-template <class C, class A, class B, class S> auto gemm_repair_operands(C const& c, A const& a, B const& b, S beta)
-{
-  return std::array{repair_operand(c, beta != S{}, true), repair_operand(a, true, false),
-                    repair_operand(b, true, false)};
-}
-
 template <class Matrix>
 KernelAttempt prepare_repair_operand(RepairOperand& operand, Matrix const& matrix, std::size_t& remaining)
 {
@@ -56,7 +44,7 @@ KernelAttempt prepare_repair_operand(RepairOperand& operand, Matrix const& matri
   auto const admission = layout_repair::admit_matrix(matrix, remaining);
   if (admission != KernelAttempt::success) return admission;
   operand.metadata = blas::try_mdspan_matrix_metadata(layout_repair::compact_descriptor(matrix));
-  return KernelAttempt::success;
+  return operand.metadata ? KernelAttempt::success : KernelAttempt::unsupported_layout;
 }
 
 // The CPU sweep first favored one transfer at order 8 and four transfers at order 12.
@@ -74,10 +62,11 @@ template <MutableRankedStridedMdspecLike<2> C, BlasScalar S, RankedStridedMdspec
   requires HostWritableMdspec<C> && HostReadableMdspec<A> && HostReadableMdspec<B>
 consteval auto kernel_accepts_types(LayoutRepair<BlasBackend>, gemm_op, C&, S, A&, B&, S)
 {
-  if constexpr (!(detail::blas_backend::compact_layout<C> && detail::blas_backend::compact_layout<A> &&
-                  detail::blas_backend::compact_layout<B>) &&
-                blas::detail::writable_blas_mdspec_for<C, S> && blas::detail::readable_blas_mdspec_for<A, S> &&
-                blas::detail::readable_blas_mdspec_for<B, S> &&
+  constexpr bool compact = detail::blas_backend::compact_layout<C> && detail::blas_backend::compact_layout<A> &&
+                           detail::blas_backend::compact_layout<B>;
+  constexpr bool conjugated = is_complex_v<S> && (mdspan_needs_conjugation_v<A> || mdspan_needs_conjugation_v<B>);
+  if constexpr ((!compact || conjugated) && blas::detail::writable_blas_mdspec_for<C, S> &&
+                blas::detail::readable_blas_mdspec_for<A, S> && blas::detail::readable_blas_mdspec_for<B, S> &&
                 detail::blas_backend::gemm_mdspan_types_compatible<C, S, A, B>())
     return kernel_types_maybe;
   else
@@ -104,15 +93,23 @@ KernelAttempt with_gemm_repair(LayoutRepair<BlasBackend> repair, std::vector<Ker
   if (alpha == S{} || (c.extent(0) == 0 || c.extent(1) == 0) || a.extent(1) == 0)
     return KernelAttempt::unsupported_instance;
 
-  auto [output_role, lhs_role, rhs_role] = gemm_repair_operands(c, a, b, beta);
+  // A staged output can change which input transforms are representable.
+  auto remaining = repair.scratch_limit_bytes;
+  auto output = blas::try_mdspan_matrix_metadata(c);
+  RepairOperand output_role{output, !output && beta != S{}, !output};
+  if (auto result = prepare_repair_operand(output_role, c, remaining); result != KernelAttempt::success) return result;
+  auto input_role = [&](auto const& matrix) {
+    auto input = blas::try_mdspan_matrix_metadata(matrix);
+    return RepairOperand{input, !input || !blas::detail::gemm_input_supported<S>(*output_role.metadata, *input), false};
+  };
+  auto lhs_role = input_role(a);
+  auto rhs_role = input_role(b);
   if (!output_role.staged() && !lhs_role.staged() && !rhs_role.staged()) return KernelAttempt::unsupported_layout;
   if (repair.use_gemm_crossover &&
       !repair_gemm_pays(c.extent(0), c.extent(1), a.extent(1), output_role, lhs_role, rhs_role))
     return KernelAttempt::unsupported_instance;
 
-  auto remaining = repair.scratch_limit_bytes;
-  for (auto result : {prepare_repair_operand(output_role, c, remaining), prepare_repair_operand(lhs_role, a, remaining),
-                      prepare_repair_operand(rhs_role, b, remaining)})
+  for (auto result : {prepare_repair_operand(lhs_role, a, remaining), prepare_repair_operand(rhs_role, b, remaining)})
     if (result != KernelAttempt::success) return result;
   auto const metadata = blas::detail::check_gemm_layouts<S>(output_role.metadata, lhs_role.metadata, rhs_role.metadata);
   if (metadata.attempt != KernelAttempt::success) return metadata.attempt;
