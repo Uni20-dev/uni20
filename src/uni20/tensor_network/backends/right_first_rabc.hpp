@@ -243,43 +243,20 @@ template <class Terms>
   return groups;
 }
 
-} // namespace detail
-
-/// \brief Prepared right-first executor for one fixed R/A/B/C structure.
-/// \details Construction binds logical keys to storage ordinals, validates
-///          dense extents and schedules the distinct `(B,C)` products and
-///          output blocks. On the host, each `(R,A)` group uses one final
-///          product. Preparation allocates the intermediates and any sum
-///          buffers. The prepared object is tied to the plan and block
-///          structures used at construction and is not safe for concurrent
-///          execution.
-/// \tparam IntermediateStorage Dense storage policy used for retained intermediates.
-/// \tparam Plan Execution-neutral logical coefficient plan.
-/// \tparam ContractionSelector Dense contraction backend selector.
-template <class IntermediateStorage, RabcPlan Plan, linalg::KernelBackendSelector ContractionSelector>
-class PreparedRightFirstRabcContraction {
+/// Execute already bound, shape-compatible terms in (R,A,B,C) ordinal order.
+/// The caller owns the logical keys and the block families. Ordinals and
+/// extents must stay fixed, but the schedule never caches input values.
+template <class IntermediateStorage, uni20::RealOrComplex Scalar, linalg::KernelBackendSelector ContractionSelector>
+class RightFirstRabcSchedule {
   public:
-    using plan_type = std::remove_cvref_t<Plan>;
-    using scalar_type = typename plan_type::scalar_type;
-    using contraction_selector_type = ContractionSelector;
-
+    using scalar_type = Scalar;
     using intermediate_type = ColumnMajorTensor<scalar_type, 2, IntermediateStorage>;
 
-    /// \brief Compile a fixed execution schedule and allocate its workspace.
-    /// \param selector Dense contraction selector retained for every application.
-    /// \param output Prototype defining output block ordinals and extents.
-    /// \param plan Execution-neutral coefficient plan retained by value.
-    /// \param a Prototype left block family.
-    /// \param b Prototype center block family.
-    /// \param c Prototype right block family.
-    template <detail::WritableRabcTensor Output, detail::ReadableRabcTensor A, detail::ReadableRabcTensor B,
-              detail::ReadableRabcTensor C>
-      requires detail::CompatibleRabcOperands<Output, plan_type, A, B, C>
-    PreparedRightFirstRabcContraction(contraction_selector_type selector, Output const& output, plan_type plan,
-                                      A const& a, B const& b, C const& c)
-        : selector_(std::move(selector)), plan_(std::move(plan)), term_group_(plan_.term_count())
+    template <class Output, class A, class B, class C>
+    RightFirstRabcSchedule(ContractionSelector selector, Output const& output, std::vector<BoundRabcTerm<Scalar>> terms,
+                           A const& a, B const& b, C const& c)
+        : selector_(std::move(selector)), bound_terms_(std::move(terms)), term_group_(bound_terms_.size())
     {
-      bound_terms_ = detail::bind_rabc_operands(output, plan_, a, b, c);
       groups_ = detail::make_right_first_groups(bound_terms_, term_group_);
 
       intermediates_.reserve(groups_.size());
@@ -346,17 +323,7 @@ class PreparedRightFirstRabcContraction {
       });
     }
 
-    /// \brief Execute using the retained schedule and workspace.
-    /// \pre All operands have the same stored logical-key sequences and dense
-    ///      extents supplied at construction, and output storage does not
-    ///      overlap an input.
-    /// \param output Fixed-structure output block family.
-    /// \param a Left block family matching the prepared prototype.
-    /// \param b Center block family matching the prepared prototype.
-    /// \param c Right block family matching the prepared prototype.
-    template <detail::WritableRabcTensor Output, detail::ReadableRabcTensor A, detail::ReadableRabcTensor B,
-              detail::ReadableRabcTensor C>
-      requires detail::CompatibleRabcOperands<Output, plan_type, A, B, C>
+    template <class Output, class A, class B, class C>
     void operator()(Output& output, A const& a, B const& b, C const& c)
     {
       using execution_policy = typename block_tensor_type_t<Output>::storage_policy::block_execution_policy;
@@ -428,9 +395,6 @@ class PreparedRightFirstRabcContraction {
     /// \brief Return the number of retained `(B,C)` intermediate blocks.
     [[nodiscard]] auto intermediate_count() const noexcept -> std::size_t { return intermediates_.size(); }
 
-    /// \brief Return the immutable execution-neutral coefficient plan.
-    [[nodiscard]] auto plan() const noexcept -> plan_type const& { return plan_; }
-
   private:
     // Only our own compact host intermediates use this linear traversal.
     // User blocks still go through the selected dense contraction backend.
@@ -496,8 +460,7 @@ class PreparedRightFirstRabcContraction {
       return view_type{sum, sum, precision};
     }
 
-    contraction_selector_type selector_;
-    plan_type plan_;
+    ContractionSelector selector_;
     std::vector<detail::BoundRabcTerm<scalar_type>> bound_terms_;
     std::vector<std::size_t> term_group_;
     std::vector<detail::RightFirstRabcGroup> groups_;
@@ -506,6 +469,71 @@ class PreparedRightFirstRabcContraction {
     std::vector<detail::RightFirstRabcOutput> output_order_;
     std::vector<HostBuffer<scalar_type>> sums_;
     bool share_workspace_ = false;
+};
+
+} // namespace detail
+
+/// \brief Prepared right-first executor for one fixed R/A/B/C structure.
+/// \details Construction binds logical keys to storage ordinals, validates
+///          dense extents and schedules the distinct `(B,C)` products and
+///          output blocks. On the host, each `(R,A)` group uses one final
+///          product. Preparation allocates the intermediates and any sum
+///          buffers. The prepared object is tied to the plan and block
+///          structures used at construction and is not safe for concurrent
+///          execution.
+/// \tparam IntermediateStorage Dense storage policy used for retained intermediates.
+/// \tparam Plan Execution-neutral logical coefficient plan.
+/// \tparam ContractionSelector Dense contraction backend selector.
+template <class IntermediateStorage, RabcPlan Plan, linalg::KernelBackendSelector ContractionSelector>
+class PreparedRightFirstRabcContraction {
+  public:
+    using plan_type = std::remove_cvref_t<Plan>;
+    using scalar_type = typename plan_type::scalar_type;
+    using contraction_selector_type = ContractionSelector;
+
+    using intermediate_type = ColumnMajorTensor<scalar_type, 2, IntermediateStorage>;
+
+    /// \brief Compile a fixed execution schedule and allocate its workspace.
+    /// \param selector Dense contraction selector retained for every application.
+    /// \param output Prototype defining output block ordinals and extents.
+    /// \param plan Execution-neutral coefficient plan retained by value.
+    /// \param a Prototype left block family.
+    /// \param b Prototype center block family.
+    /// \param c Prototype right block family.
+    template <detail::WritableRabcTensor Output, detail::ReadableRabcTensor A, detail::ReadableRabcTensor B,
+              detail::ReadableRabcTensor C>
+      requires detail::CompatibleRabcOperands<Output, plan_type, A, B, C>
+    PreparedRightFirstRabcContraction(contraction_selector_type selector, Output const& output, plan_type plan,
+                                      A const& a, B const& b, C const& c)
+        : plan_(std::move(plan)),
+          schedule_(std::move(selector), output, detail::bind_rabc_operands(output, plan_, a, b, c), a, b, c)
+    {}
+
+    /// \brief Execute using the retained schedule and workspace.
+    /// \pre All operands have the same stored logical-key sequences and dense
+    ///      extents supplied at construction, and output storage does not
+    ///      overlap an input.
+    /// \param output Fixed-structure output block family.
+    /// \param a Left block family matching the prepared prototype.
+    /// \param b Center block family matching the prepared prototype.
+    /// \param c Right block family matching the prepared prototype.
+    template <detail::WritableRabcTensor Output, detail::ReadableRabcTensor A, detail::ReadableRabcTensor B,
+              detail::ReadableRabcTensor C>
+      requires detail::CompatibleRabcOperands<Output, plan_type, A, B, C>
+    void operator()(Output& output, A const& a, B const& b, C const& c)
+    {
+      schedule_(output, a, b, c);
+    }
+
+    /// \brief Return the number of retained `(B,C)` intermediate blocks.
+    [[nodiscard]] auto intermediate_count() const noexcept -> std::size_t { return schedule_.intermediate_count(); }
+
+    /// \brief Return the immutable execution-neutral coefficient plan.
+    [[nodiscard]] auto plan() const noexcept -> plan_type const& { return plan_; }
+
+  private:
+    plan_type plan_;
+    detail::RightFirstRabcSchedule<IntermediateStorage, scalar_type, ContractionSelector> schedule_;
 };
 
 /// \brief Report right-first eligibility for matrix-block operands.
