@@ -694,11 +694,19 @@ uses `LayoutRepair<BlasBackend>{.use_gemm_crossover = false}` for its projected
 matrices. A batch index can occupy the unit-stride axis even in a small block.
 Direct BLAS and general-stride BLIS still have priority. Repair then stages
 only the matrices that require it, with the same layout checks and scratch cap.
+For immediate host operands, the cap covers all concurrent ranges of a
+looped contraction together. The backend checks the projected layout once,
+reduces the number of ranges to fit, and allocates their scratch before the
+first write. If only one set fits, it reuses that set serially. If none fits,
+repair declines without touching the output.
 Standalone GEMM and uniform batches retain the measured cutoffs.
 [Measurements and decision](https://github.com/Uni20-dev/uni20/issues/304)
 
 A successful repair records each staged operand, the logical byte count per
-transfer, and the gather/scatter directions from the executed plan. If the staged
+transfer, and the gather/scatter directions from the executed plan. A looped
+host repair reports this plan once on the portable `gemm_batch` attempt.
+The byte count describes one matrix transfer. A range can reuse a gathered
+matrix across multiple products. If the staged
 operands exceed the per-call scratch cap, the kernel returns `scratch_limit_exceeded`
 before allocating or touching elements.
 

@@ -11,6 +11,14 @@ to its ordinary GEMM implementations. A backend that declines the first batch
 allows the next contraction strategy to try. Once a batch has written output,
 failure to dispatch a later batch is terminal for that contraction.
 
+For immediate native host operands, the first dispatch gives the BLAS
+candidates access to the full loop. Direct BLAS, general-stride BLIS and
+layout repair can cover every tuple in one isolated scheduler batch.
+Other candidates keep their selector positions and handle one regular
+batch at a time. Each range owns its repair scratch and reuses a gathered
+input while its origin stays fixed. The serial repair loop retains the
+original product order.
+
 Immediate mdspans are advanced through their accessor offset policy. Deferred
 mdspecs must provide a descriptor `offset_by` operation; this preserves the
 storage and resource identity needed by host, CUDA, and future execution-domain

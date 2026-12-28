@@ -137,17 +137,30 @@ Nonmergeable groups cleanly fall through to the next contraction backend.
 dimensions. It chooses the largest eligible matrix area, breaking ties in
 favor of fewer batch submissions. The remaining free indices form a single
 `gemm_batch_op` when their output, left and right strides admit a common
-linearization. Otherwise the backend submits a regular batch for each tuple
-of the remaining outer indices. The contracted dimensions must merge to a
+linearization. Otherwise each tuple of the remaining outer indices identifies
+one regular batch. The contracted dimensions must merge to a
 single K group. Each product writes a disjoint slice with the original
 `beta`, even when the output matrices interleave in memory. A zero input
 batch stride reuses that matrix in every product.
 
-For [uniform host BLAS batches](mdspan_dispatch.md#uniform-gemm-batches),
-the four native scalar types use an isolated scheduler batch when the
-backend proves the outputs disjoint, `count > 1` and
-`count * M * N * K` is at least 16,777,216. Without a scheduler, the caller runs
-the entries serially and [warns once per process](../async/schedulers.md#lightweight-task-batches).
+For immediate host BLAS operands of the four native scalar types, the
+planner's unique output mapping establishes independence across all outer
+tuples. Let `P` count all products, including the entries of each regular
+batch. When `P > 1` and `P * M * N * K >= 16,777,216`, the selected BLAS
+kernel divides the linearized products into balanced contiguous ranges.
+The number of ranges is bounded by the available concurrency and, for
+layout repair, the number of scratch sets that fit the budget. Two or more
+ranges run as one isolated scheduler batch. This includes general-stride
+BLIS and layout repair. Parallel traversal varies free indices with smaller
+output strides first to group nearby writes, giving priority to indices
+that keep a staged input fixed. A large product can itself use tiles when
+there are fewer products than participants.
+
+With one participant, no scheduler, or less work, the backend keeps the
+regular batch order and the existing [uniform GEMM batch](mdspan_dispatch.md#uniform-gemm-batches)
+provider choices. A conventional BLAS batch that already meets the threshold still
+[warns once per process](../async/schedulers.md#lightweight-task-batches)
+when run without a scheduler.
 
 For example, the column-major HOTRG contraction `ursbk,sbqd -> urkqd`
 batches over `k`, shares the right operand, and retains `(u,r)` and `(q,d)`
@@ -173,9 +186,11 @@ without reading either input. Native BLIS GEMM accepts independent forward strid
 all three matrices. Conventional BLAS needs a unit-stride axis on each matrix.
 When a batch index occupies that axis, the default host looped selector tries
 [layout repair](../architecture/kernel_dispatch.md#host-matrix-layout-repair)
-on each projected product before indexed GEMM. Only the matrices that BLAS
-cannot address use compact scratch. A staged output needs a gather only
-when beta is nonzero.
+before indexed GEMM. Only the matrices that BLAS cannot address use
+compact scratch. Each range reuses its scratch and gathers an input again
+only when the matrix origin changes. Parallel ranges visit products sharing
+a staged input consecutively. A staged output needs a gather only when beta
+is nonzero.
 
 In `CpuReferenceBackend`, `alpha == 0` avoids input element reads and
 `beta == 0` avoids reading output elements. Empty contracted extents therefore
