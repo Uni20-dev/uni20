@@ -84,12 +84,20 @@ consteval auto kernel_accepts_types(LayoutRepair<BlasBackend>, gemm_op, C&, S, A
     return kernel_types_no;
 }
 
-template <class C, class S, class A, class B>
-[[gnu::noinline]] KernelAttempt try_kernel_with_transfers(LayoutRepair<BlasBackend> repair, gemm_op,
-                                                          std::vector<KernelOperandTransfer>* transfers, C& c, S alpha,
-                                                          A& a, B& b, S beta)
+namespace detail::blas_backend
 {
-  using namespace detail::blas_backend;
+struct GemmRepair
+{
+    blas::detail::GemmMetadataPreparation metadata;
+    RepairOperand output, lhs, rhs;
+    std::size_t bytes;
+};
+
+// The same admission and transform probe applies to every slice of a uniform loop.
+template <class C, class S, class A, class B, class Execute>
+KernelAttempt with_gemm_repair(LayoutRepair<BlasBackend> repair, std::vector<KernelOperandTransfer>* transfers, C& c,
+                               S alpha, A& a, B& b, S beta, Execute execute)
+{
   CHECK_EQUAL(a.extent(1), b.extent(0));
   CHECK_EQUAL(c.extent(0), a.extent(0));
   CHECK_EQUAL(c.extent(1), b.extent(1));
@@ -109,28 +117,7 @@ template <class C, class S, class A, class B>
   auto const metadata = blas::detail::check_gemm_layouts<S>(output_role.metadata, lhs_role.metadata, rhs_role.metadata);
   if (metadata.attempt != KernelAttempt::success) return metadata.attempt;
 
-  auto output_access = acquire_host_write_access_sync(c);
-  auto lhs_access = acquire_host_read_access_sync(a);
-  auto rhs_access = acquire_host_read_access_sync(b);
-  auto output_span = output_access.mdspan();
-  auto lhs_span = lhs_access.mdspan();
-  auto rhs_span = rhs_access.mdspan();
-  detail::layout_repair::MatrixScratch lhs_scratch(a, lhs_role.staged());
-  detail::layout_repair::MatrixScratch rhs_scratch(b, rhs_role.staged());
-  detail::layout_repair::MatrixScratch output_scratch(c, output_role.staged());
-  auto packed_a = lhs_scratch.span();
-  auto packed_b = rhs_scratch.span();
-  auto packed_c = output_scratch.span();
-  if (lhs_role.gather) detail::cpu_reference::copy(packed_a, lhs_span);
-  if (rhs_role.gather) detail::cpu_reference::copy(packed_b, rhs_span);
-  if (output_role.gather) detail::cpu_reference::copy(packed_c, output_span);
-
-  auto const plan =
-      blas::detail::bind_gemm<S>(metadata, output_role.staged() ? packed_c.data_handle() : output_span.data_handle(),
-                                 lhs_role.staged() ? packed_a.data_handle() : lhs_span.data_handle(),
-                                 rhs_role.staged() ? packed_b.data_handle() : rhs_span.data_handle());
-  blas::detail::execute_gemm(plan, alpha, beta);
-  if (output_role.scatter) detail::cpu_reference::copy(output_span, packed_c);
+  execute(GemmRepair{metadata, output_role, lhs_role, rhs_role, repair.scratch_limit_bytes - remaining});
   if (transfers)
   {
     auto append = [&](auto const& matrix, std::string_view name, RepairOperand const& role) {
@@ -143,6 +130,66 @@ template <class C, class S, class A, class B>
     append(c, "C", output_role);
   }
   return KernelAttempt::success;
+}
+
+struct GemmSliceOptions
+{
+    bool gather_lhs = true;
+    bool gather_rhs = true;
+    bool tile = true;
+};
+
+template <class C, class A, class B> class GemmScratch {
+  public:
+    GemmScratch(C const& c, A const& a, B const& b, GemmRepair const& repair)
+        : output_(c, repair.output.staged()), lhs_(a, repair.lhs.staged()), rhs_(b, repair.rhs.staged())
+    {}
+
+    template <class S>
+    void execute(GemmRepair const& repair, auto output_span, S alpha, auto lhs_span, auto rhs_span, S beta,
+                 GemmSliceOptions options = {})
+    {
+      auto packed_a = lhs_.span();
+      auto packed_b = rhs_.span();
+      auto packed_c = output_.span();
+      if (repair.lhs.gather && options.gather_lhs) detail::cpu_reference::copy(packed_a, lhs_span);
+      if (repair.rhs.gather && options.gather_rhs) detail::cpu_reference::copy(packed_b, rhs_span);
+      if (repair.output.gather) detail::cpu_reference::copy(packed_c, output_span);
+
+      auto const plan = blas::detail::bind_gemm<S>(
+          repair.metadata, repair.output.staged() ? packed_c.data_handle() : output_span.data_handle(),
+          repair.lhs.staged() ? packed_a.data_handle() : lhs_span.data_handle(),
+          repair.rhs.staged() ? packed_b.data_handle() : rhs_span.data_handle());
+      if (options.tile)
+        blas::detail::execute_gemm(plan, alpha, beta);
+      else
+        blas::detail::execute_whole_gemm(plan, alpha, beta);
+      if (repair.output.scatter) detail::cpu_reference::copy(output_span, packed_c);
+    }
+
+  private:
+    layout_repair::MatrixScratch<C> output_;
+    layout_repair::MatrixScratch<A> lhs_;
+    layout_repair::MatrixScratch<B> rhs_;
+};
+} // namespace detail::blas_backend
+
+template <class C, class S, class A, class B>
+[[gnu::noinline]] KernelAttempt try_kernel_with_transfers(LayoutRepair<BlasBackend> repair, gemm_op,
+                                                          std::vector<KernelOperandTransfer>* transfers, C& c, S alpha,
+                                                          A& a, B& b, S beta)
+{
+  using namespace detail::blas_backend;
+  return with_gemm_repair(repair, transfers, c, alpha, a, b, beta, [&](GemmRepair const& plan) {
+    auto output_access = acquire_host_write_access_sync(c);
+    auto lhs_access = acquire_host_read_access_sync(a);
+    auto rhs_access = acquire_host_read_access_sync(b);
+    auto output_span = output_access.mdspan();
+    auto lhs_span = lhs_access.mdspan();
+    auto rhs_span = rhs_access.mdspan();
+    GemmScratch scratch(c, a, b, plan);
+    scratch.execute(plan, output_span, alpha, lhs_span, rhs_span, beta);
+  });
 }
 
 template <class C, class S, class A, class B>

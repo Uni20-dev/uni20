@@ -63,15 +63,17 @@ consteval bool assign_product_types_compatible()
 #if UNI20_HAS_BLIS_GEMM
 template <class S>
 void execute_strided_gemm(bool conj_a, bool conj_b, blas::MatrixStrides c, S* output, S alpha, blas::MatrixStrides a,
-                          S const* lhs, blas::MatrixStrides b, S const* rhs, S beta)
+                          S const* lhs, blas::MatrixStrides b, S const* rhs, S beta, bool tile = true)
 {
-  blas::detail::for_each_gemm_tile<S>(c.rows, c.cols, a.cols,
-                                      [&](std::size_t i, std::size_t j, blas_int m, blas_int n) {
-                                        ::uni20::blas::blis::Operations<S>::strided_gemm(
-                                            conj_a, conj_b, m, n, a.cols, alpha, lhs + i * a.row_stride, a.row_stride,
-                                            a.col_stride, rhs + j * b.col_stride, b.row_stride, b.col_stride, beta,
-                                            output + i * c.row_stride + j * c.col_stride, c.row_stride, c.col_stride);
-                                      });
+  auto call = [&](std::size_t i, std::size_t j, blas_int m, blas_int n) {
+    ::uni20::blas::blis::Operations<S>::strided_gemm(
+        conj_a, conj_b, m, n, a.cols, alpha, lhs + i * a.row_stride, a.row_stride, a.col_stride, rhs + j * b.col_stride,
+        b.row_stride, b.col_stride, beta, output + i * c.row_stride + j * c.col_stride, c.row_stride, c.col_stride);
+  };
+  if (tile)
+    blas::detail::for_each_gemm_tile<S>(c.rows, c.cols, a.cols, call);
+  else
+    call(0, 0, c.rows, c.cols);
 }
 
 // A conventional GEMM can decline a valid affine view because neither axis

@@ -13,6 +13,10 @@
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/linalg/ops/gemm_batch.hpp>
 
+#if UNI20_BACKEND_BLAS
+#include "blas.hpp"
+#endif
+
 #include <concepts>
 #include <string_view>
 #include <type_traits>
@@ -67,7 +71,7 @@ consteval auto kernel_accepts_types(LoopedGemmContractionBackend<GemmSelector> c
     return kernel_types_no;
 }
 
-/// \brief Submit one GEMM batch per outer free-index tuple.
+/// \brief Submit disjoint GEMMs over the remaining free-index tuples.
 /// \details A batch can decline cleanly until the first successful dispatch modifies the output.
 template <class GemmSelector, std::size_t LhsRank, std::size_t RhsRank, std::size_t ContractedRank, class OutputMdspec,
           class Scalar, class LhsMdspec, class RhsMdspec, class... PrecisionArgs>
@@ -103,6 +107,26 @@ KernelAttempt try_kernel(LoopedGemmContractionBackend<GemmSelector> const& backe
     auto b = make_offset_contraction_matrix_mdspec(rhs, plan->gemm.rhs, empty_inputs ? 0 : offsets[2]);
     if (i == 0)
     {
+#if UNI20_BACKEND_BLAS
+      if constexpr (sizeof...(PrecisionArgs) == 0 &&
+                    (uni20::detail::has_builtin_blas_real_backend_v<Scalar> ||
+                     uni20::detail::has_builtin_blas_complex_backend_v<Scalar>) &&
+                    blas::detail::blas_writable_mdspan<OutputMdspec, decltype(operation.axes)::output_rank> &&
+                    blas::detail::blas_readable_mdspan<LhsMdspec, LhsRank> &&
+                    blas::detail::blas_readable_mdspan<RhsMdspec, RhsRank> &&
+                    detail::backend_type_acceptance<BlasBackend, gemm_batch_op, decltype(c)&, Scalar, decltype(a)&,
+                                                    decltype(b)&, Scalar>() != KernelTypeAcceptance::no)
+      {
+        using namespace detail::looped_gemm_contraction_backend;
+        auto schedule = Schedule::make(*plan);
+        auto first = std::apply([&](auto... entries) { return backend_list{scheduled(entries, schedule)...}; },
+                                selector.entries);
+        if (!try_dispatch_kernel(first, plan->batch, c, alpha, a, b, beta)) return KernelAttempt::unsupported_instance;
+        if (schedule.submitted) return KernelAttempt::success;
+        // Only the first regular batch was handled. Continue in selector order.
+        continue;
+      }
+#endif
       if (!try_dispatch_kernel(selector, plan->batch, c, alpha, a, b, beta, precision...))
         return KernelAttempt::unsupported_instance;
     }

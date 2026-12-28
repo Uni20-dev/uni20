@@ -1118,6 +1118,11 @@ the entries serially. Without an installed scheduler the caller runs them
 in index order and warns once per process, sharing the warning with other
 uses of `async::execute_batch`.
 
+For a [looped host contraction](tensor_contraction.md) with multiple
+participants, the planner can prove independence across several regular
+batches. The BLAS backend then applies the same work threshold to all of
+their products together and groups adjacent products into ranges.
+
 When `count < async::batch_concurrency()`, each scheduled entry that meets
 the single-product threshold can submit its own isolated tile batch.
 Otherwise the scheduler has enough independent products and keeps each

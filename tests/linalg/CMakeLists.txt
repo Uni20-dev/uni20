@@ -98,6 +98,7 @@ add_test_module(linalg
 
 if(UNI20_BACKEND_BLAS)
   add_test_module(gemm_tiles SOURCES test_gemm_tiles.cpp LIBS uni20_linalg uni20_async uni20_tbb)
+  add_test_module(looped_gemm SOURCES test_looped_gemm.cpp LIBS uni20_linalg uni20_async uni20_tbb)
   add_test_module(linalg_blas
     SOURCES
       test_blas_matrix_operands.cpp
