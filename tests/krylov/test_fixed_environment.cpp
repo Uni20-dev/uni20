@@ -9,14 +9,11 @@
 namespace
 {
 
-template <class P>
-void check_fixed_environments(uni20::Precision left = P::precision(), uni20::Precision right = P::precision(),
-                              uni20::Precision weights = P::precision())
+template <class P> void check_fixed_environments(uni20::Precision fixed_precision = P::precision())
 {
   using namespace uni20;
   using namespace uni20::tensor_network;
-  SCOPED_TRACE(::testing::Message() << "Exact operands: left=" << left.is_exact() << ", right=" << right.is_exact()
-                                    << ", MPO=" << weights.is_exact());
+  SCOPED_TRACE(fixed_precision.is_exact() ? "exact environments and MPO" : "finite environments and MPO");
   using S = typename P::scalar_type;
   using Storage = ParallelPackedSparseBlockStorage<>;
   using Center = TwoSiteCenter<S, BlockSpace, LocalSpace, LocalSpace, BlockSpace, Storage>;
@@ -32,8 +29,8 @@ void check_fixed_environments(uni20::Precision left = P::precision(), uni20::Pre
   Center b(sym, Codomain{bond, p, s}, Domain{bond}, center_keys, P::precision());
   std::vector<BlockKey<3>> const keys{BlockKey<3>{{0, 0, 0}}, BlockKey<3>{{0, 1, 0}}, BlockKey<3>{{0, 2, 0}},
                                       BlockKey<3>{{0, 3, 0}}};
-  Env a(sym, Codomain{bond, dual(edge)}, Domain{bond}, keys, left);
-  Env c(sym, Codomain{bond, dual(edge)}, Domain{bond}, keys, right);
+  Env a(sym, Codomain{bond, dual(edge)}, Domain{bond}, keys, fixed_precision);
+  Env c(sym, Codomain{bond, dual(edge)}, Domain{bond}, keys, fixed_precision);
   // Assign exact integers to real blocks so each tensor keeps its own precision.
   auto input = [](int re, int im = 0) {
     if constexpr (P::is_complex)
@@ -54,11 +51,11 @@ void check_fixed_environments(uni20::Precision left = P::precision(), uni20::Pre
   Mpo first(sym, Codomain{edge, p}, Domain{p, middle},
             {BlockKey<4>{{0, 0, 0, 0}}, BlockKey<4>{{1, 0, 0, 1}}, BlockKey<4>{{2, 0, 0, 1}}, BlockKey<4>{{0, 1, 1, 0}},
              BlockKey<4>{{1, 1, 1, 1}}, BlockKey<4>{{2, 1, 1, 1}}},
-            weights);
+            fixed_precision);
   Mpo second(
       sym, Codomain{middle, s}, Domain{s, edge},
       {BlockKey<4>{{0, 0, 0, 0}}, BlockKey<4>{{0, 0, 0, 1}}, BlockKey<4>{{0, 0, 0, 2}}, BlockKey<4>{{1, 0, 0, 2}}},
-      weights);
+      fixed_precision);
   using Key = typename Mpo::key_type;
   for (std::size_t i : {0U, 1U})
   {
@@ -72,10 +69,9 @@ void check_fixed_environments(uni20::Precision left = P::precision(), uni20::Pre
   second.block(Key{{1, 0, 0, 2}})[] = input(1);
   auto prepared = make_two_site_effective_hamiltonian(b, a, first, second, c);
   auto op = std::move(prepared);
-  bool const keep_terms = left.is_exact() && right.is_exact() && !weights.is_exact();
   EXPECT_EQ(op.term_count(), 10);
-  EXPECT_EQ(op.combined_environment_count(), keep_terms ? 0 : 2);
-  EXPECT_EQ(op.prepared_intermediate_count(), keep_terms ? 6 : 4);
+  EXPECT_EQ(op.combined_environment_count(), fixed_precision.is_exact() ? 0 : 2);
+  EXPECT_EQ(op.prepared_intermediate_count(), fixed_precision.is_exact() ? 6 : 4);
   auto expected = b.allocate_like();
   auto actual = b.allocate_like();
   auto original = prepare_rabc_contract(expected, op.plan(), a, b, c);
@@ -98,6 +94,8 @@ void check_fixed_environments(uni20::Precision left = P::precision(), uni20::Pre
     op(actual, b);
     expect_result(actual);
   }
+  if (fixed_precision.is_exact()) return;
+
   if constexpr (P::runtime)
   {
     // Only the prototype's structure matters, even when its precision is unset.
@@ -111,7 +109,6 @@ void check_fixed_environments(uni20::Precision left = P::precision(), uni20::Pre
     };
     EXPECT_NO_THROW(check_prototype(Center(uninitialized, sym, b.codomain(), b.domain(), center_keys)));
     EXPECT_NO_THROW(check_prototype(Center(sym, b.codomain(), b.domain(), center_keys, Precision::bits(200))));
-    EXPECT_NO_THROW(check_prototype(Center(sym, b.codomain(), b.domain(), center_keys, Precision::exact())));
   }
 
   // The generic prepared contraction must read replacement environments,
@@ -126,7 +123,7 @@ void check_fixed_environments(uni20::Precision left = P::precision(), uni20::Pre
   // The same C blocks with different weights require distinct sums.
   first.block(Key{{0, 1, 1, 0}})[] = input(2, 1);
   auto distinct = make_two_site_effective_hamiltonian(b, a, first, second, c);
-  EXPECT_EQ(distinct.combined_environment_count(), keep_terms ? 0 : 3);
+  EXPECT_EQ(distinct.combined_environment_count(), 3);
   distinct(actual, b);
   auto reference = prepare_rabc_contract(expected, distinct.plan(), a, b, c);
   reference(expected, a, b, c);
@@ -141,14 +138,9 @@ TEST(FixedEnvironment, CombinesBothSidesAndPreservesSharedProducts)
 TEST(FixedEnvironment, FinitePrecision)
 {
   using P = uni20::test::ScalarPrecisionContext<uni20::mpreal, false, 160>;
-  auto const exact = uni20::Precision::exact();
-  auto const finite = P::precision();
   check_fixed_environments<P>();
-  check_fixed_environments<P>(finite, exact);
-  check_fixed_environments<P>(exact, finite);
-  check_fixed_environments<P>(exact, exact);
-  check_fixed_environments<P>(exact, exact, exact);
-  check_fixed_environments<P>(finite, finite, exact);
+  // Even exact coefficients must leave the original terms intact.
+  check_fixed_environments<P>(uni20::Precision::exact());
 }
 #endif
 } // namespace

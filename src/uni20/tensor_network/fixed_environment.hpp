@@ -5,7 +5,7 @@
  */
 #pragma once
 
-#include <uni20/core/numeric_limits.hpp>
+#include <uni20/core/runtime_precision.hpp>
 #include <uni20/symmetry/block_tensor_mapped_view.hpp>
 #include <uni20/symmetry/block_tensor_precision.hpp>
 #include <uni20/tensor/allocate_like.hpp>
@@ -96,17 +96,6 @@ void combine_private_blocks(FixedEnvironment<Environment>& env, std::vector<Boun
     auto end = std::ranges::find_if(rest, [&](auto const& t) { return labels(t) != labels(first); });
     group inputs(rest.begin(), end);
     rest = rest.subspan(inputs.size());
-    // A finite weight cannot be folded into an exact matrix. Leave the
-    // entire group for the ordinary contraction to scale at application.
-    if constexpr (has_runtime_precision_v<S>)
-    {
-      if (p.is_exact() &&
-          std::ranges::any_of(inputs, [](auto const& term) { return !uni20::is_exact(term.coefficient); }))
-      {
-        result.insert(result.end(), inputs.begin(), inputs.end());
-        continue;
-      }
-    }
     auto& t = result.emplace_back(first);
     if (inputs.size() == 1) continue;
     auto const [begin, last] = known.equal_range(first.*block);
@@ -141,8 +130,11 @@ auto prepare_fixed_environments(Center const& prototype, Plan const& plan, Fixed
     // The prototype supplies the center structure. Its precision may be unset.
     auto const p =
         uni20::detail::block_operation_precision<block_tensor_value_t<Center>>(std::nullopt, a.original, c.original);
-    combine_private_blocks<false>(c, terms, p);
-    combine_private_blocks<true>(a, terms, p);
+    if (!p.is_exact())
+    {
+      combine_private_blocks<false>(c, terms, p);
+      combine_private_blocks<true>(a, terms, p);
+    }
   }
   return RightFirstRabcSchedule(linalg::select_backend(rabc_contract_op{}, prototype), prototype, std::move(terms), a,
                                 prototype, c);
