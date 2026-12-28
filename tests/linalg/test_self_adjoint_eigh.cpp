@@ -5,12 +5,15 @@
 
 #include <gtest/gtest.h>
 
+#include "../numerics/selected_eigh_case.hpp"
 #include "deferred_host_tensor.hpp"
 
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <type_traits>
 #include <utility>
 
@@ -272,6 +275,80 @@ TEST(SelfAdjointEighTest, MplapackFloat128RealAndComplexPaths)
   check_eigenvector_residuals(matrix_element, row_major_result.eigenvectors, row_major_result.eigenvalues, 1e-20);
 }
 #endif
+
+TEST(SelfAdjointEighTest, LeadingFourOfGradedGramMatrix)
+{
+  for (auto const& a : uni20::test::graded_gram_matrices())
+  {
+    auto const result = uni20::linalg::eigh(a, uni20::linalg::EigenvalueIndexRange{1, 5});
+    uni20::test::check_graded_gram_eigenpairs(a, result.eigenvalues, result.eigenvectors);
+  }
+}
+
+TEST(SelfAdjointEighTest, SelectedReductionPreservesSubnormalRankOneDirection)
+{
+  // If the reduction runs at this scale, rounding its reflectors changes the leading vector.
+  constexpr double entry = 0x1p-1060;
+  uni20::DenseMatrix<double> a(3, 3);
+  for (int j = 0; j < 3; ++j)
+    for (int i = 0; i <= j; ++i)
+      a[i, j] = entry;
+  auto const result = uni20::linalg::eigh(a, uni20::linalg::EigenvalueIndexRange{2, 3});
+  EXPECT_EQ(result.eigenvalues[0], 3 * entry);
+  for (int i = 0; i < 3; ++i)
+    EXPECT_NEAR(std::abs(result.eigenvectors[i, 0]), 1 / std::sqrt(3.), 12 * uni20::numeric_limits<double>::epsilon());
+}
+
+TEST(SelfAdjointEighTest, SelectedHermitianEigenpairsAtExtremeScales)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  // This order reaches the divide-and-conquer path in reference STEDC.
+  constexpr int n = 32;
+  for (double scale : {0x1p-1000, 0x1p1000})
+  {
+    DenseMatrix<cdouble> a(n, n);
+    for (int i = 0; i < n; ++i)
+    {
+      a[i, i] = 2 * scale;
+      if (i > 0)
+      {
+        a[i, i - 1] = cdouble{0, scale};
+        a[i - 1, i] = numeric_limits<double>::quiet_NaN();
+      }
+    }
+    auto const result = eigh(a, EigenvalueIndexRange{5, 8}, MatrixTriangle::Lower);
+    auto const& z = result.eigenvectors;
+    double const tolerance = 8 * n * numeric_limits<double>::epsilon();
+    for (int j = 0; j < 3; ++j)
+    {
+      // A diagonal phase change gives the real tridiagonal with diagonal 2 and off-diagonal 1.
+      double const lambda = 2 - 2 * std::cos((6 + j) * std::numbers::pi / (n + 1));
+      EXPECT_NEAR(result.eigenvalues[j] / scale, lambda, tolerance);
+      double norm = 0;
+      for (int i = 0; i < n; ++i)
+      {
+        auto residual = (2 - lambda) * z[i, j];
+        if (i > 0) residual += cdouble{0, 1} * z[i - 1, j];
+        if (i + 1 < n) residual -= cdouble{0, 1} * z[i + 1, j];
+        EXPECT_LE(math::abs(residual), tolerance);
+        norm += std::norm(z[i, j]);
+      }
+      EXPECT_NEAR(norm, 1., tolerance);
+    }
+  }
+}
+
+TEST(SelfAdjointEighTest, SelectedWorkspaceFitsLapackIntegers)
+{
+  using uni20::linalg::lapack_detail::try_stedc_workspace;
+  EXPECT_EQ(try_stedc_workspace(32), 32 * 32 + 4 * 32 + 1);
+  if constexpr (uni20::numeric_limits<uni20::blas_int>::digits() == 31)
+  {
+    EXPECT_TRUE(try_stedc_workspace(46338));
+    EXPECT_FALSE(try_stedc_workspace(46339));
+  }
+}
 
 TEST(SelfAdjointEighTest, SelectedComplexEigenpairsUseAscendingHalfOpenIndices)
 {

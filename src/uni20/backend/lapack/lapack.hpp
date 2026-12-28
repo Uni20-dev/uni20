@@ -689,6 +689,15 @@ void sytrd(char uplo, blas_int n, Scalar* a, blas_int lda, Scalar* d, Scalar* e,
   detail::check_convergence("sytrd", info);
 }
 
+/// \brief Reduce a complex Hermitian matrix to tridiagonal form.
+template <uni20::LapackComplexReal Real>
+void hetrd(char uplo, blas_int n, uni20::detail::standard_complex<Real>* a, blas_int lda, Real* d, Real* e,
+           uni20::detail::standard_complex<Real>* tau, uni20::detail::standard_complex<Real>* work, blas_int lwork)
+{
+  blas_int const info = unchecked::hetrd(uplo, n, a, lda, d, e, tau, work, lwork);
+  detail::check_convergence("hetrd", info);
+}
+
 /// \brief Compute eigenvalues and optionally eigenvectors of a real symmetric matrix.
 template <uni20::LapackReal Scalar>
 void syev(char jobz, char uplo, blas_int n, Scalar* a, blas_int lda, Scalar* w, Scalar* work, blas_int lwork)
@@ -1202,6 +1211,16 @@ void ormtr(char side, char uplo, char trans, blas_int m, blas_int n, Scalar* a, 
   detail::check_invalid_argument("ormtr", info);
 }
 
+/// \brief Multiply by an implicit unitary factor from Hermitian tridiagonal reduction.
+template <uni20::LapackComplexReal Real>
+void unmtr(char side, char uplo, char trans, blas_int m, blas_int n, uni20::detail::standard_complex<Real>* a,
+           blas_int lda, uni20::detail::standard_complex<Real> const* tau, uni20::detail::standard_complex<Real>* c,
+           blas_int ldc, uni20::detail::standard_complex<Real>* work, blas_int lwork)
+{
+  blas_int const info = unchecked::unmtr(side, uplo, trans, m, n, a, lda, tau, c, ldc, work, lwork);
+  detail::check_invalid_argument("unmtr", info);
+}
+
 /// \brief Multiply by an implicit real orthogonal factor from bidiagonal reduction.
 template <uni20::LapackReal Scalar>
 void ormbr(char vect, char side, char trans, blas_int m, blas_int n, blas_int k, Scalar* a, blas_int lda, Scalar* tau,
@@ -1649,6 +1668,15 @@ void stevd(char jobz, blas_int n, Scalar* d, Scalar* e, Scalar* z, blas_int ldz,
 {
   blas_int const info = unchecked::stevd(jobz, n, d, e, z, ldz, work, lwork, iwork, liwork);
   detail::check_convergence("stevd", info);
+}
+
+/// \brief Solve a real symmetric tridiagonal problem by divide and conquer with the specified starting basis.
+template <uni20::LapackReal Scalar>
+void stedc(char compz, blas_int n, Scalar* d, Scalar* e, Scalar* z, blas_int ldz, Scalar* work, blas_int lwork,
+           blas_int* iwork, blas_int liwork)
+{
+  blas_int const info = unchecked::stedc(compz, n, d, e, z, ldz, work, lwork, iwork, liwork);
+  detail::check_convergence("stedc", info);
 }
 
 /// \brief Compute selected eigenvalues/eigenvectors of a real symmetric tridiagonal matrix.

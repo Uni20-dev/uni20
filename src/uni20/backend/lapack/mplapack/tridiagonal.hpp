@@ -201,6 +201,20 @@ namespace uni20::lapack::unchecked
   return static_cast<blas_int>(mplapack_info);
 }
 
+[[nodiscard]] inline blas_int stedc(char compz, blas_int n, uni20::float128* d, uni20::float128* e, uni20::float128* z,
+                                    blas_int ldz, uni20::float128* work, blas_int lwork, blas_int* iwork,
+                                    blas_int liwork)
+{
+  UNI20_EXTERNAL_API_CALL(LAPACK, Rstedc, compz, n, d, e, z, ldz, work, lwork, iwork, liwork);
+  mplapackint mplapack_info = 0;
+  blas_int const iwork_size = std::max<blas_int>(1, liwork == -1 ? blas_int{1} : liwork);
+  std::vector<mplapackint> mplapack_iwork = uni20::lapack::mplapack::detail::make_mplapack_int_work(iwork_size);
+  Rstedc(&compz, static_cast<mplapackint>(n), d, e, z, static_cast<mplapackint>(ldz), work,
+         static_cast<mplapackint>(lwork), mplapack_iwork.data(), static_cast<mplapackint>(liwork), mplapack_info);
+  uni20::lapack::mplapack::detail::copy_from_mplapack_query_int_work(mplapack_iwork, iwork, liwork);
+  return static_cast<blas_int>(mplapack_info);
+}
+
 [[nodiscard]] inline blas_int stevr(char jobz, char range, blas_int n, uni20::float128* d, uni20::float128* e,
                                     uni20::float128 vl, uni20::float128 vu, blas_int il, blas_int iu,
                                     uni20::float128 abstol, blas_int& selected_count, uni20::float128* w,

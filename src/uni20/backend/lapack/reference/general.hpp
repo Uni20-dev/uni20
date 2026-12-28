@@ -291,6 +291,13 @@ extern "C"
   void dsytrd_(char const* uplo, blas_int const* n, double* a, blas_int const* lda, double* d, double* e, double* tau,
                double* work, blas_int const* lwork, blas_int* info);
 
+  void chetrd_(char const* uplo, blas_int const* n, uni20::complex<float>* a, blas_int const* lda, float* d, float* e,
+               uni20::complex<float>* tau, uni20::complex<float>* work, blas_int const* lwork, blas_int* info);
+
+  void zhetrd_(char const* uplo, blas_int const* n, uni20::complex<double>* a, blas_int const* lda, double* d,
+               double* e, uni20::complex<double>* tau, uni20::complex<double>* work, blas_int const* lwork,
+               blas_int* info);
+
   void ssyev_(char const* jobz, char const* uplo, blas_int const* n, float* a, blas_int const* lda, float* w,
               float* work, blas_int const* lwork, blas_int* info);
 
@@ -628,6 +635,16 @@ extern "C"
   void dormtr_(char const* side, char const* uplo, char const* trans, blas_int const* m, blas_int const* n, double* a,
                blas_int const* lda, double const* tau, double* c, blas_int const* ldc, double* work,
                blas_int const* lwork, blas_int* info);
+
+  void cunmtr_(char const* side, char const* uplo, char const* trans, blas_int const* m, blas_int const* n,
+               uni20::complex<float>* a, blas_int const* lda, uni20::complex<float> const* tau,
+               uni20::complex<float>* c, blas_int const* ldc, uni20::complex<float>* work, blas_int const* lwork,
+               blas_int* info);
+
+  void zunmtr_(char const* side, char const* uplo, char const* trans, blas_int const* m, blas_int const* n,
+               uni20::complex<double>* a, blas_int const* lda, uni20::complex<double> const* tau,
+               uni20::complex<double>* c, blas_int const* ldc, uni20::complex<double>* work, blas_int const* lwork,
+               blas_int* info);
 
   void sormbr_(char const* vect, char const* side, char const* trans, blas_int const* m, blas_int const* n,
                blas_int const* k, float* a, blas_int const* lda, float* tau, float* c, blas_int const* ldc, float* work,
@@ -1642,6 +1659,25 @@ extern "C"
   return info;
 }
 
+[[nodiscard]] inline blas_int hetrd(char uplo, blas_int n, uni20::complex<float>* a, blas_int lda, float* d, float* e,
+                                    uni20::complex<float>* tau, uni20::complex<float>* work, blas_int lwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, chetrd_, uplo, n, a, lda, d, e, tau, work, lwork);
+  blas::detail::serial_provider_call(detail::chetrd_, &uplo, &n, a, &lda, d, e, tau, work, &lwork, &info);
+  return info;
+}
+
+[[nodiscard]] inline blas_int hetrd(char uplo, blas_int n, uni20::complex<double>* a, blas_int lda, double* d,
+                                    double* e, uni20::complex<double>* tau, uni20::complex<double>* work,
+                                    blas_int lwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, zhetrd_, uplo, n, a, lda, d, e, tau, work, lwork);
+  blas::detail::serial_provider_call(detail::zhetrd_, &uplo, &n, a, &lda, d, e, tau, work, &lwork, &info);
+  return info;
+}
+
 [[nodiscard]] inline blas_int syev(char jobz, char uplo, blas_int n, float* a, blas_int lda, float* w, float* work,
                                    blas_int lwork)
 {
@@ -2610,6 +2646,28 @@ extern "C"
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dormtr_, side, uplo, trans, m, n, a, lda, tau, c, ldc, work, lwork);
   blas::detail::serial_provider_call(detail::dormtr_, &side, &uplo, &trans, &m, &n, a, &lda, tau, c, &ldc, work, &lwork,
+                                     &info);
+  return info;
+}
+
+[[nodiscard]] inline blas_int unmtr(char side, char uplo, char trans, blas_int m, blas_int n, uni20::complex<float>* a,
+                                    blas_int lda, uni20::complex<float> const* tau, uni20::complex<float>* c,
+                                    blas_int ldc, uni20::complex<float>* work, blas_int lwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, cunmtr_, side, uplo, trans, m, n, a, lda, tau, c, ldc, work, lwork);
+  blas::detail::serial_provider_call(detail::cunmtr_, &side, &uplo, &trans, &m, &n, a, &lda, tau, c, &ldc, work, &lwork,
+                                     &info);
+  return info;
+}
+
+[[nodiscard]] inline blas_int unmtr(char side, char uplo, char trans, blas_int m, blas_int n, uni20::complex<double>* a,
+                                    blas_int lda, uni20::complex<double> const* tau, uni20::complex<double>* c,
+                                    blas_int ldc, uni20::complex<double>* work, blas_int lwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, zunmtr_, side, uplo, trans, m, n, a, lda, tau, c, ldc, work, lwork);
+  blas::detail::serial_provider_call(detail::zunmtr_, &side, &uplo, &trans, &m, &n, a, &lda, tau, c, &ldc, work, &lwork,
                                      &info);
   return info;
 }
