@@ -38,15 +38,23 @@ static_assert(!ImplicitPrecision<mpreal>);
 // cache inspection API. Its U(1) spectator changes the packed labels.
 class CountingUnit final : public detail::SymmetryFactorBase {
   public:
-    mutable std::atomic<int> evaluations{0};
+    mutable std::atomic<int> evaluations{0}, sums{0}, duals{0};
     auto fusion_style() const -> FusionStyle override { return FusionStyle::unique; }
     auto braiding_style() const -> BraidingStyle override { return BraidingStyle::bosonic; }
     bool has_trivial_associator() const override { return true; }
     auto packing_axis() const -> detail::ChargeAxis override { return {1, detail::ChargeSteps::nonnegative, 1}; }
     auto type_name() const -> std::string_view override { return "CountingUnit"; }
-    auto dual_code(Code) const -> Code override { return 0; }
+    auto dual_code(Code) const -> Code override
+    {
+      ++duals;
+      return 0;
+    }
     auto degree_code(Code) const -> int override { return 1; }
-    auto add_codes(Code, Code) const -> Code override { return 0; }
+    auto add_codes(Code, Code) const -> Code override
+    {
+      ++sums;
+      return 0;
+    }
     auto format_code(Code, label_notation) const -> std::string override { return "0"; }
     auto exact_F_code(Code, Code, Code, Code, Code, Code) const -> Symbol override
     {
@@ -54,6 +62,64 @@ class CountingUnit final : public detail::SymmetryFactorBase {
       return Symbol(1);
     }
 };
+
+TEST(ChargeArithmetic, ConcurrentColdProductsReuseSuccessfulResults)
+{
+  CountingUnit counter;
+  detail::SymmetryImpl const product({{"U", &counter}, {"N", &detail::u1_factor()}});
+  Symmetry const sym{&product};
+  Symmetry const single{"N:U(1)"};
+
+  // The unit contributes only code zero, so the product ranks equal the U(1) ranks.
+  // Several tasks visit the same keys as both initially empty tables grow.
+  async::TbbScheduler scheduler{4};
+  std::array<std::array<QNum, 2>, 1024> results;
+  scheduler.execute_batch(results.size(), [&](std::size_t i) {
+    QNum const a(sym, i % 128);
+    results[i] = {a + QNum(sym, 1), dual(a)};
+  });
+  auto const sums = counter.sums.load();
+  auto const duals = counter.duals.load();
+  EXPECT_GE(sums, 128);
+  EXPECT_GE(duals, 128);
+  for (std::size_t i = 0; i < results.size(); ++i)
+  {
+    QNum const q(single, i % 128);
+    EXPECT_EQ(results[i][0].raw_code(), (q + QNum(single, 1)).raw_code());
+    EXPECT_EQ(results[i][1].raw_code(), dual(q).raw_code());
+    QNum const a(sym, i % 128);
+    EXPECT_EQ(results[i][0], a + QNum(sym, 1));
+    EXPECT_EQ(results[i][1], dual(a));
+  }
+  EXPECT_EQ(counter.sums.load(), sums);
+  EXPECT_EQ(counter.duals.load(), duals);
+  EXPECT_THROW((void)(QNum(sym, 2) + QNum(single, 1)), std::invalid_argument);
+  EXPECT_THROW((void)(QNum(sym, 0) + QNum{}), std::logic_error);
+  EXPECT_THROW((void)dual(QNum{}), std::logic_error);
+
+  detail::SymmetryImpl const other({{"U", &counter}, {"M", &detail::u1_factor()}});
+  Symmetry const second{&other};
+  EXPECT_EQ(QNum(second, 2) + QNum(second, 1), QNum::identity(second));
+  EXPECT_EQ(dual(QNum(second, 2)), QNum(second, 1));
+  EXPECT_EQ(counter.sums.load(), sums + 1);
+  EXPECT_EQ(counter.duals.load(), duals + 1);
+}
+
+TEST(ChargeArithmetic, FailedProductOperationsAreRetried)
+{
+  CountingUnit counter;
+  detail::SymmetryImpl const product({{"U", &counter}, {"N", &detail::u1_factor()}});
+  Symmetry const sym{&product};
+  QNum const last(sym, detail::qnum_inline_code_max);
+  for (int attempt = 1; attempt <= 2; ++attempt)
+  {
+    EXPECT_THROW((void)(last + last), std::overflow_error);
+    EXPECT_THROW((void)(last + QNum(sym, 1)), std::overflow_error);
+    EXPECT_THROW((void)dual(last), std::overflow_error);
+    EXPECT_EQ(counter.sums.load(), 2 * attempt);
+    EXPECT_EQ(counter.duals.load(), attempt);
+  }
+}
 
 TEST(SymmetrySymbols, ReuseLocalCoefficientAcrossSpectatorsAndPrecisions)
 {
@@ -110,6 +176,8 @@ TEST(SymmetrySymbols, PackedChannelsOrderVerticesWithinProductSectors)
   detail::SymmetryImpl const impl({{"A", &factor}, {"B", &factor}});
   Symmetry const s{&impl};
   QNum const pair(s, impl.pack(std::array<std::uint64_t, 2>{3, 3}));
+  EXPECT_THROW((void)(pair + pair), std::invalid_argument);
+  EXPECT_EQ(dual(pair), pair);
   auto const outputs = s.fuse(pair, pair);
   EXPECT_EQ(outputs.symmetry(), s);
   ASSERT_EQ(outputs.size(), 25);

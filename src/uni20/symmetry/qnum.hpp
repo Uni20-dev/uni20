@@ -381,13 +381,7 @@ inline auto make_qnum(Symmetry sym, std::initializer_list<std::pair<std::string_
 inline auto dual(QNum const& q) -> QNum
 {
   auto const sym = q.symmetry();
-  auto const* impl = q.sym_;
-  auto codes = impl->packing().unpack_validated(q.code_);
-  for (std::size_t i = 0; i < codes.size(); ++i)
-  {
-    codes[i] = impl->factors()[i].factor->dual_code(codes[i]);
-  }
-  return QNum::from_trusted_code(sym, impl->pack(codes));
+  return QNum::from_trusted_code(sym, q.sym_->dual_code(q.code_));
 }
 
 /// \brief Return whether a quantum number is the identity irrep.
@@ -539,14 +533,7 @@ inline auto operator+(QNum const& lhs, QNum const& rhs) -> QNum
   if (sym.fusion_style() != FusionStyle::unique)
     throw std::invalid_argument("QNum operator+ requires unique fusion, use Symmetry::fuse");
 
-  auto const* impl = lhs.sym_;
-  auto codes = impl->packing().unpack_validated(lhs.code_);
-  auto const rhs_codes = impl->packing().unpack_validated(rhs.code_);
-  for (std::size_t i = 0; i < codes.size(); ++i)
-  {
-    codes[i] = impl->factors()[i].factor->add_codes(codes[i], rhs_codes[i]);
-  }
-  return QNum::from_trusted_code(sym, impl->pack(codes));
+  return QNum::from_trusted_code(sym, lhs.sym_->add_codes(lhs.code_, rhs.code_));
 }
 
 } // namespace uni20::symmetry
