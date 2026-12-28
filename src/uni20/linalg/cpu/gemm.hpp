@@ -9,6 +9,7 @@
 #include <uni20/common/trace.hpp>
 #include <uni20/core/runtime_precision.hpp>
 #include <uni20/core/scalar_concepts.hpp>
+#include <uni20/linalg/cpu/product_arithmetic.hpp>
 #include <uni20/mdspan/concepts.hpp>
 
 #include <concepts>
@@ -39,7 +40,8 @@ concept GemmCompatible =
 /// \brief Execute reference CPU GEMM on resolved mdspans.
 template <class OutputMdspan, uni20::Scalar Scalar, class LhsMdspan, class RhsMdspan>
   requires GemmCompatible<OutputMdspan, Scalar, LhsMdspan, RhsMdspan>
-void gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs, Scalar beta)
+void gemm(OutputMdspan&& output, Scalar const& alpha_value, LhsMdspan&& lhs, RhsMdspan&& rhs, Scalar const& beta_value,
+          detail::ProductArithmetic<Scalar> arithmetic = {})
 {
   using output_type = std::remove_cvref_t<OutputMdspan>;
   using index_type = typename output_type::index_type;
@@ -54,6 +56,8 @@ void gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs,
   index_type const cols = static_cast<index_type>(output.extent(1));
   inner_index_type const inner = lhs.extent(1);
 
+  auto const alpha = arithmetic.read(alpha_value);
+  auto const beta = arithmetic.read(beta_value);
   if (alpha == Scalar{} || inner == 0)
   {
     if (beta == Scalar{1}) return;
@@ -63,9 +67,9 @@ void gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs,
       for (index_type col = 0; col < cols; ++col)
       {
         if (beta == Scalar{})
-          output[row, col] = Scalar{};
+          output[row, col] = arithmetic.zero();
         else
-          output[row, col] = beta * static_cast<Scalar>(output[row, col]);
+          output[row, col] = beta * arithmetic.read(output[row, col]);
       }
     }
     return;
@@ -75,10 +79,10 @@ void gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs,
   {
     for (index_type col = 0; col < cols; ++col)
     {
-      Scalar product{};
+      auto product = arithmetic.zero();
       for (inner_index_type k = 0; k < inner; ++k)
       {
-        product += static_cast<Scalar>(lhs[row, k]) * static_cast<Scalar>(rhs[k, col]);
+        arithmetic.add_product(product, lhs[row, k], rhs[k, col]);
       }
 
       if (beta == Scalar{})
@@ -87,7 +91,7 @@ void gemm(OutputMdspan&& output, Scalar alpha, LhsMdspan&& lhs, RhsMdspan&& rhs,
       }
       else
       {
-        output[row, col] = beta * static_cast<Scalar>(output[row, col]) + alpha * product;
+        output[row, col] = beta * arithmetic.read(output[row, col]) + alpha * product;
       }
     }
   }

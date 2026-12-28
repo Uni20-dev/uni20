@@ -90,6 +90,11 @@ class IAsyncScheduler : public virtual IScheduler {
     /// \param task Task to bind to this scheduler and submit.
     template <HostTask Task> void schedule(Task&& task) { this->schedule_host(std::move(task)); }
 
+    /// \brief Report the concurrency available to a synchronous batch, including the caller.
+    /// \details The default batch loop is serial. Parallel schedulers report their current
+    ///          limit, which can exceed the number of participants that actually run items.
+    [[nodiscard]] virtual std::size_t batch_concurrency() const { return 1; }
+
     /// \brief Execute a synchronous batch of independent lightweight work items.
     /// \details On successful return, the callable has been invoked exactly once
     ///          for every index in `[0, size)`. Implementations may invoke items

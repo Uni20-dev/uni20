@@ -27,6 +27,7 @@ suitable route.
 | Dense CPU reference sum, inner product, norm and contraction | Each output traverses its inputs in a fixed order determined by axes and layout. Select `linalg::CpuReferenceBackend{}` on a supported explicit-selector overload. |
 | Dense CUDA reference reductions | Each thread traverses fixed indices. Threads combine in fixed pairs, each block writes its own slot, and a final kernel combines those slots. Host-loop slices also have fixed workspace offsets. For partial sums, one block owns each surviving output and combines its terms in fixed thread pairs. The reference matrix norm uses one block. Block completion order does not affect the result. |
 | CUDA reference GEMM, contraction and pointwise operations | Each output has one writer. For the reference product, its thread traverses contracted indices in order. Pure pointwise functions can run in any order over independent outputs. |
+| Native host BLAS GEMM | One participant gives the same whole product as no scheduler. At fixed concurrency, the output extents determine the tile grid. Changing concurrency can change the last bits. |
 | BlockTensor `inner_product_host` and `norm_host` | Block partials occupy fixed key/ordinal slots and the final fold traverses them in order. The per-block kernels still inherit their selected provider. Compatible packed CUDA buffers can instead use one cuBLAS reduction over the allocation. |
 
 For a host scalar sum over an entire supported CUDA tensor, use `sum_host(input)`. For supported
@@ -45,10 +46,10 @@ ready-batch ordering. Device placement, stream overlap and provider algorithms r
 choices. [Async schedulers](../async/schedulers.md)
 
 The contraction planner and host batch crossovers use operand layouts, dimensions, provider
-capabilities and settings. For large independent host BLAS batches, the installed scheduler
-assigns whole products. With no scheduler the caller computes them serially. The work threshold
-and choice of ordinary one-thread GEMM are independent of the scheduler and its concurrency.
-No product's reduction is split across workers. For supported host operands,
+capabilities and settings. For fixed batch concurrency, a tiled host GEMM repeats the same
+BLAS calls regardless of tile execution order. Each call uses one BLAS thread and the full
+contracted extent. In a scheduled uniform batch, large entries use tiles only when there
+are fewer entries than participants. For supported host operands,
 `linalg::PortableGemmBatchBackend{linalg::CpuReferenceBackend{}}` fixes both the batch loop and
 the nested product. [Uniform GEMM batches](../linalg/mdspan_dispatch.md)
 

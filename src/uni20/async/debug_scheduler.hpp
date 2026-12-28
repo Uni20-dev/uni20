@@ -399,6 +399,13 @@ class ScopedScheduler {
 /// \param task Task to schedule.
 template <HostTask Task> void schedule(Task&& task) { get_global_scheduler()->schedule(std::move(task)); }
 
+/// \brief Return the installed scheduler's synchronous batch concurrency, or one without a scheduler.
+[[nodiscard]] inline std::size_t batch_concurrency()
+{
+  if (auto* scheduler = detail::installed_scheduler.value_or(nullptr)) return scheduler->batch_concurrency();
+  return 1;
+}
+
 /// \brief Execute a synchronous batch on the installed scheduler, or on the caller if none is installed.
 /// \details On the caller, a batch of more than one item warns once per process that no scheduler is
 ///          installed: library operations take their parallelism from the installed scheduler.

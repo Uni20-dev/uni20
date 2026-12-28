@@ -163,7 +163,7 @@ output-side assembly matrix is allocated; the final GEMM consumes that partial
 directly, staging it to `owner(R_r)` only if required by device placement.
 
 This matches the restricted model in
-`docs/latex/rabc_input_anchored_model.tex`.  For Hamiltonian matvecs, `B` and
+[`rabc_input_anchored_model`](../latex/rabc_input_anchored_model.pdf).  For Hamiltonian matvecs, `B` and
 `R` are the same center space and must share one owner layout.  For
 environment-style contractions, `B` and `R` are different spaces and may use
 independent owner layouts.
@@ -206,12 +206,12 @@ mixed_duplicate_groups,mixed_left_groups,mixed_right_groups
 Validate graph-feature fits against held-out benchmark layouts before using
 them to choose a manual replay layout.
 For the mathematical placement domain and the intended cost functional, see
-`docs/latex/rabc_hypergraph_partitioning.tex`. That note separates logical
+[`rabc_hypergraph_partitioning`](../latex/rabc_hypergraph_partitioning.pdf). That note separates logical
 block identity, graph placement, and final coalesced storage packing. In
 particular, ordered ranges are only ranges in the current implementation
 order, not an invariant physical notion of neighboring blocks.
 For the narrower cost function that is likely to become the first optimizer,
-see `docs/latex/rabc_input_anchored_model.tex`. It fixes the first GEMM to the
+see [`rabc_input_anchored_model`](../latex/rabc_input_anchored_model.pdf). It fixes the first GEMM to the
 input `B_b` owner and the second GEMM to the output `R_r` owner, leaving the
 layout and per-term left/right path as the main optimization variables.
 The current cost model is a variable-middle prototype: the Krylov input blocks `B_i` and output blocks `R_i` are forced

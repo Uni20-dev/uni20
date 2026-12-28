@@ -83,6 +83,15 @@ class TbbNumaScheduler final : public IAsyncScheduler {
     using IAsyncScheduler::schedule;
     using IAsyncScheduler::wait_for;
 
+    /// \brief Report the current child's batch limit, or preview the next round-robin child.
+    /// \details The query does not reserve a turn. Concurrent submissions may advance the rotation.
+    [[nodiscard]] std::size_t batch_concurrency() const override
+    {
+      if (auto* child = this->current_child()) return child->batch_concurrency();
+      auto const index = next_index_.load(std::memory_order_relaxed) % arenas_.size();
+      return arenas_[index]->batch_concurrency();
+    }
+
     /// \brief Let the current child run other work during a notified wait.
     /// \details Outside a managed activation or batch, no slot needs to be released.
     ///          Predicate-only waits retain the router's polling behavior.
@@ -206,7 +215,7 @@ class TbbNumaScheduler final : public IAsyncScheduler {
         oneapi::tbb::enumerable_thread_specific<NodeScheduler*, oneapi::tbb::cache_aligned_allocator<NodeScheduler*>,
                                                 oneapi::tbb::ets_suspend_aware>;
 
-    [[nodiscard]] NodeScheduler* current_child()
+    [[nodiscard]] NodeScheduler* current_child() const
     {
       // Looking up a suspend point would attach an outside caller to oneTBB.
       if (oneapi::tbb::this_task_arena::current_thread_index() == oneapi::tbb::task_arena::not_initialized)
@@ -298,7 +307,7 @@ class TbbNumaScheduler final : public IAsyncScheduler {
 
     std::vector<int> numa_nodes_;
     NumaTaskPlacement placement_;
-    ActiveChild active_{nullptr};
+    mutable ActiveChild active_{nullptr};
     std::vector<std::unique_ptr<NodeScheduler>> arenas_;
     std::unordered_map<int, std::size_t> node_to_index_;
     std::vector<std::size_t> scheduled_counts_;

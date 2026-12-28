@@ -158,3 +158,72 @@ TEST(BlockTensorTbbTest, SelectedEighUsesTheLowerTriangleAndPreservesSectorOrder
   EXPECT_EQ(result.spectrum()[1].id.sector, q0);
   EXPECT_DOUBLE_EQ(result.spectrum()[1].eigenvalue, 2.0);
 }
+
+#if UNI20_BACKEND_BLAS
+TEST(BlockTensorTbbTest, LargeSectorUsesTilesWithSerialAndParallelStorage)
+{
+  Symmetry const sym{"N:U(1)"};
+  std::vector<BlockSector> sectors;
+  std::vector<BlockKey<2>> keys;
+  for (std::size_t d : {320, 3, 5, 7})
+  {
+    auto const i = sectors.size();
+    sectors.push_back({.q = make_qnum(sym, {{"N", int(i)}}), .dim = d});
+    keys.emplace_back(std::array{i, i});
+  }
+  BlockSpace const bond(sym, sectors, "bond");
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedSparseBlockStorage<>>;
+  Matrix a(sym, Codomain{bond}, Domain{bond}, keys), b(sym, Codomain{bond}, Domain{bond}, keys);
+  for (auto key : keys)
+  {
+    auto u = a.block(key);
+    auto v = b.block(key);
+    for (index_type i = 0; i < u.extent(0); ++i)
+      for (index_type j = 0; j < u.extent(1); ++j)
+      {
+        u[i, j] = i + 1;
+        v[i, j] = j + 1;
+      }
+  }
+
+  auto check = [&]<class Storage>() {
+    auto const product = contract<Storage>(a, b);
+    ASSERT_EQ(product.stored_block_count(), keys.size());
+    for (auto key : keys)
+    {
+      auto const block = product.block(key);
+      auto const n = block.extent(0);
+      for (index_type i = 0; i < n; ++i)
+        for (index_type j = 0; j < n; ++j)
+          ASSERT_EQ((block[i, j]), n * (i + 1) * (j + 1));
+    }
+  };
+
+  // Record the outer block batch and its nested GEMM separately. Only
+  // the 320-by-320 block should submit a tile batch.
+  struct Scheduler : async::DebugScheduler
+  {
+      std::size_t batch_concurrency() const override { return 8; }
+      std::vector<std::size_t> sizes;
+      void execute_batch_impl(async::LightweightTaskBatch const& batch) override
+      {
+        EXPECT_EQ(batch.isolation(), async::BatchIsolation::isolated);
+        sizes.push_back(batch.size());
+        for (std::size_t i = 0; i < batch.size(); ++i)
+          batch(i);
+      }
+  } recording;
+  {
+    async::ScopedScheduler installed(&recording);
+    check.template operator()<PackedSparseBlockStorage<>>();
+    EXPECT_EQ(recording.sizes, std::vector<std::size_t>{9});
+    recording.sizes.clear();
+    check.template operator()<ParallelPackedSparseBlockStorage<>>();
+    EXPECT_EQ(recording.sizes, (std::vector<std::size_t>{4, 9}));
+  }
+  async::TbbScheduler scheduler(8);
+  async::ScopedScheduler installed(&scheduler);
+  check.template operator()<PackedSparseBlockStorage<>>();
+  check.template operator()<ParallelPackedSparseBlockStorage<>>();
+}
+#endif

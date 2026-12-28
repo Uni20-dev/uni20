@@ -26,12 +26,14 @@ enum class GemmBatchCall
 template <class S>
 void run_prepared_batch_loop(gemm_batch_op batch, blas::detail::GemmPlan<S> const& plan, S alpha, S beta)
 {
-  auto const transa = blas::blas_trans_char<S>(plan.lhs.transform);
-  auto const transb = blas::blas_trans_char<S>(plan.rhs.transform);
-  auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);
+  // No outer batch was submitted. Each entry can use the same tiles as
+  // an ordinary product while the loop preserves submission order.
+  auto entry = plan;
   blas::detail::for_each_gemm(batch, plan.output.data, plan.lhs.data, plan.rhs.data, [&](S* c, S const* a, S const* b) {
-    uni20::blas::gemm(transa, transb, plan.output.rows, plan.output.cols, k, alpha, a, plan.lhs.leading_dimension, b,
-                      plan.rhs.leading_dimension, beta, c, plan.output.leading_dimension);
+    entry.output.data = c;
+    entry.lhs.data = a;
+    entry.rhs.data = b;
+    blas::detail::execute_gemm(entry, alpha, beta);
   });
 }
 
@@ -53,10 +55,9 @@ GemmBatchCall run_prepared_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> 
   {
     // Keep tiny batches on the ordinary provider path. Estimate work in
     // floating point to avoid integer overflow, independent of concurrency.
-    constexpr double parallel_threshold = 16 * 1024 * 1024;
     auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);
     double const work = static_cast<double>(batch.count) * plan.output.rows * plan.output.cols * k;
-    if (work >= parallel_threshold) return run_large_batch(batch, plan, alpha, beta);
+    if (work >= blas::detail::gemm_parallel_threshold) return run_large_batch(batch, plan, alpha, beta);
 #if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
     auto const submitted = try_native_batch(batch, plan, alpha, beta);
     if (submitted != GemmBatchCall::loop) return submitted;
@@ -83,10 +84,9 @@ KernelAttempt submit_batch(blas::detail::GemmMetadataPreparation const& layout, 
       return try_strided_gemm<S>(layout.attempt, output, lhs, rhs, [&](auto c, auto a, auto b) {
         blas::detail::for_each_gemm<S>(batch, output.data_handle(), lhs.data_handle(), rhs.data_handle(),
                                        [&](S* dest, S const* left, S const* right) {
-                                         ::uni20::blas::blis::Operations<S>::strided_gemm(
-                                             mdspan_needs_conjugation_v<A>, mdspan_needs_conjugation_v<B>, c.rows,
-                                             c.cols, a.cols, alpha, left, a.row_stride, a.col_stride, right,
-                                             b.row_stride, b.col_stride, beta, dest, c.row_stride, c.col_stride);
+                                         execute_strided_gemm<S>(mdspan_needs_conjugation_v<A>,
+                                                                 mdspan_needs_conjugation_v<B>, c, dest, alpha, a, left,
+                                                                 b, right, beta);
                                        });
       });
   }

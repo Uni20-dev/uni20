@@ -1077,6 +1077,37 @@ fit side by side in each column, as in the HOTRG example. Otherwise it runs
 ordinary GEMMs in index order. The disjointness requirement above still
 applies to callers.
 
+### Single products and scheduled batches
+
+For a single host GEMM in real or complex fp32 or fp64, at least
+16,777,216 scalar products (`M * N * K`) and a reported
+[`async::batch_concurrency()`][lightweight-task-batches] above one enable
+output tiling. This includes a batch of one, a product after layout repair
+and a large product within a block contraction. Serial block storage still
+visits blocks in order. Parallel block storage can submit a nested batch
+so that workers finishing small blocks can help with a large block.
+
+For each output extent `d`, round `d / 128` to the nearest integer and
+clamp to one through five slices. Increase that count if rounding `d / 192`
+gives more slices. Ties round up. With two to four participants, if both
+axes have more slices than participants, use one tile per participant to
+reduce repeated packing. Split the longer axis for two or three participants
+and use a 2 × 2 grid for four. Divide each extent evenly and give the first
+slices one extra element each until the remainder is exhausted.
+
+For example, a 576 × 576 output gives two tiles with two participants,
+four with four, and 25 with eight or 32. At fixed concurrency the grid
+depends only on the output extents. Changing concurrency can change the
+last bits of the result.
+
+Each isolated batch item computes
+`C[I,J] = alpha * A[I,:] * B[:,J] + beta * C[I,J]` with the original
+leading dimensions and one BLAS thread. Each output has one writer and
+one application of beta. A zero beta requires no previous output value.
+One participant, a one-tile grid or an explicit `CallOptions::exclusive_arena`
+keeps the whole product in one call. This includes a `DebugScheduler`, no
+installed scheduler and any TBB configuration limited to one participant.
+
 For the four native BLAS scalar types, batches with at least two independent
 outputs and at least 16,777,216 scalar products (`count * M * N * K`) use
 [`async::execute_batch`][lightweight-task-batches]
@@ -1085,9 +1116,16 @@ the batch. The installed scheduler controls concurrency. A `TbbScheduler`
 uses its own arena and respects its batch limit. A `DebugScheduler` runs
 the entries serially. Without an installed scheduler the caller runs them
 in index order and warns once per process, sharing the warning with other
-uses of `async::execute_batch`. Each entry uses the same one-thread GEMM in all
-three cases. Read-only inputs may be shared. Follow the
-[provider thread settings][host-blas-threading]
+uses of `async::execute_batch`.
+
+When `count < async::batch_concurrency()`, each scheduled entry that meets
+the single-product threshold can submit its own isolated tile batch.
+Otherwise the scheduler has enough independent products and keeps each
+entry whole to avoid repeated packing. For example, eight large entries
+stay whole with eight participants and can use tiles with 32. The two
+calls can differ in the last bits. When the backend loops over entries
+serially, each entry follows the single-product rule. Read-only inputs may
+be shared. Follow the [provider thread settings][host-blas-threading]
 for concurrent one-thread calls, including OpenMP builds of OpenBLAS.
 
 <!--!
