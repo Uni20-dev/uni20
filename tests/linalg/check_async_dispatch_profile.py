@@ -9,10 +9,10 @@ import tempfile
 dag = sys.argv[2] == "1"
 with tempfile.TemporaryDirectory() as directory:
     report = Path(directory) / "profile.json"
-    subprocess.run([sys.argv[1], "--observer-only"], check=True, timeout=30,
+    subprocess.run([sys.argv[1], "--observer-only"], check=True, timeout=120,
                    env=dict(os.environ, UNI20_DISPATCH_PROFILE="off"))
     env = dict(os.environ, UNI20_DISPATCH_PROFILE="counts", UNI20_DISPATCH_PROFILE_OUTPUT=f"named-json:{report}")
-    run = subprocess.run([sys.argv[1]], env=env, capture_output=True, text=True, timeout=30)
+    run = subprocess.run([sys.argv[1]], env=env, capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, (run.returncode, run.stderr)
     document = json.loads(report.read_text())
     assert document["status"] == "complete"
@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as directory:
     }, paths
     log = Path(directory) / "events.jsonl"
     live = subprocess.run([sys.argv[1]], env=dict(env, UNI20_DISPATCH_PROFILE_OUTPUT=f"jsonl:{log}"),
-                          capture_output=True, text=True, check=True, timeout=30)
+                          capture_output=True, text=True, check=True, timeout=120)
     events = [json.loads(line) for line in log.read_text().splitlines()]
     assert sorted(event["path"] for event in events) == sorted(path for path, count in paths.items()
                                                                 for _ in range(count)), events

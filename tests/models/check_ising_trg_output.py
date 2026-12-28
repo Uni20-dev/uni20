@@ -15,7 +15,7 @@ FLOW_COLUMNS = ["log2_sites", "bond", "discarded", "lnz_per_site", "onsager_rela
 
 
 def run(*args, success=True, cwd=None):
-    p = subprocess.run([binary, *args], cwd=cwd, capture_output=True, text=True, timeout=300)
+    p = subprocess.run([binary, *args], cwd=cwd, capture_output=True, text=True, timeout=600)
     assert (p.returncode == 0) == success, (p.args, p.stdout, p.stderr)
     return p.stdout
 

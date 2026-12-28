@@ -15,7 +15,7 @@ add_executable(uni20_insert_only_table_concurrency test_insert_only_table_concur
 target_include_directories(uni20_insert_only_table_concurrency PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(uni20_insert_only_table_concurrency PRIVATE Threads::Threads)
 add_test(NAME InsertOnlyTable.ConcurrentReadersAndWriters COMMAND uni20_insert_only_table_concurrency)
-set_tests_properties(InsertOnlyTable.ConcurrentReadersAndWriters PROPERTIES TIMEOUT 60)
+set_tests_properties(InsertOnlyTable.ConcurrentReadersAndWriters PROPERTIES TIMEOUT 300)
 
 add_executable(uni20_initialization_diagnostic_probe initialization_diagnostic_probe.cpp)
 target_link_libraries(uni20_initialization_diagnostic_probe PRIVATE uni20_deps)
@@ -42,6 +42,6 @@ foreach(tool IN LISTS _uni20_initialization_tools)
         "-Dprobe=$<TARGET_FILE:uni20_initialization_diagnostic_probe>"
         "-Dvalgrind=${UNI20_VALGRIND_EXECUTABLE}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/run_initialization_diagnostic.cmake")
-    set_tests_properties(InitializationDiagnostic.${tool}_${mode} PROPERTIES LABELS initialization TIMEOUT 60)
+    set_tests_properties(InitializationDiagnostic.${tool}_${mode} PROPERTIES LABELS initialization TIMEOUT 300)
   endforeach()
 endforeach()

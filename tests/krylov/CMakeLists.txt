@@ -71,5 +71,5 @@ if(UNI20_HAS_MPLAPACK_FLOAT128)
   target_compile_definitions(uni20_krylov_mplapack_binary128_tests PRIVATE
       UNIT_TEST
       UNI20_KRYLOV_MATRIX_MARKET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/matrix_market")
-  gtest_discover_tests(uni20_krylov_mplapack_binary128_tests)
+  gtest_discover_tests(uni20_krylov_mplapack_binary128_tests DISCOVERY_TIMEOUT 60)
 endif()

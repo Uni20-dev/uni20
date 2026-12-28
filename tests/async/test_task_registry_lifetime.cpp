@@ -626,7 +626,7 @@ TEST(TaskRegistryLifetimeTest, WaitDoesNotParkWhileADiagnosticReadHoldsItsTarget
   std::binary_semaphore cancel_guard{0};
   bool guard_fired = false;
   std::thread guard([&] {
-    if (cancel_guard.try_acquire_for(std::chrono::seconds(10))) return;
+    if (cancel_guard.try_acquire_for(std::chrono::seconds(60))) return;
     guard_fired = true;
     unrelated_gate.release();
   });

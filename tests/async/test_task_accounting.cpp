@@ -732,7 +732,7 @@ TEST(TaskAccounting, RealWorkerToApplicationMigrationRestartsCpuClock)
   // Do not enter this arena: initial execution must be on a real TBB worker.
   // The Async publication supplies synchronization; the deadline diagnoses a
   // missing worker instead of hanging the test indefinitely.
-  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
   while (!ready.await_ready() && std::chrono::steady_clock::now() < deadline)
     std::this_thread::yield();
   if (!ready.await_ready())

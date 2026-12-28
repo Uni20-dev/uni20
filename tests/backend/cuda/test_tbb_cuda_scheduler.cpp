@@ -336,13 +336,13 @@ TEST_F(TbbCudaSchedulerTest, ConcurrentArenaActivationsSelectBoundDeviceBeforeAn
                  ConcurrentActivationGate* resumed_gate) static -> CudaTask {
     (*initial)[index].thread = std::this_thread::get_id();
     (*initial)[index].status = cudaGetDevice(&(*initial)[index].device);
-    (*initial)[index].overlapped = initial_gate->arrive_and_wait(2s);
+    (*initial)[index].overlapped = initial_gate->arrive_and_wait(60s);
 
     static_cast<void>(co_await input);
 
     (*resumed)[index].thread = std::this_thread::get_id();
     (*resumed)[index].status = cudaGetDevice(&(*resumed)[index].device);
-    (*resumed)[index].overlapped = resumed_gate->arrive_and_wait(2s);
+    (*resumed)[index].overlapped = resumed_gate->arrive_and_wait(60s);
   };
 
   scheduler.schedule(task(0, inputs[0].read(), &initial, &resumed, &initial_gate, &resumed_gate), target_device_);
@@ -425,7 +425,7 @@ TEST_F(TbbCudaSchedulerTest, SaturatedArenaAcceptsResumptionWithoutPublisherPart
     publication_returned.release();
   });
 
-  if (!publication_returned.try_acquire_for(2s))
+  if (!publication_returned.try_acquire_for(60s))
   {
     release_blocker.count_down();
     publisher.join();

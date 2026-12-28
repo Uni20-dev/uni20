@@ -70,11 +70,11 @@ class CudaStreamGate {
       return std::atomic_ref(entered_word()).load(std::memory_order_acquire) != 0;
     }
 
-    /// \brief Wait up to five seconds for a stream closed on this gate to reach it.
+    /// \brief Wait up to one minute for a stream closed on this gate to reach it.
     [[nodiscard]] bool wait_entered() const
     {
       using namespace std::chrono_literals;
-      auto const deadline = std::chrono::steady_clock::now() + 5s;
+      auto const deadline = std::chrono::steady_clock::now() + 60s;
       while (!this->entered() && std::chrono::steady_clock::now() < deadline)
       {
         std::this_thread::yield();

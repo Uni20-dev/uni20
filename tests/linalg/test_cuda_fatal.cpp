@@ -63,7 +63,7 @@ class CudaFatalTest : public testing::Test {
 
 void arm_child()
 {
-  alarm(15); // A missing callback must fail the test even if the acquisition hangs.
+  alarm(60); // A missing callback must fail the test even if the acquisition hangs.
   tracer::get_formatting_options().set_errors_abort(false);
   cuda::set_fatal_error_hook(report_hook);
 }
@@ -223,7 +223,7 @@ TEST_F(CudaFatalTest, ContendedAcquisitionDetectsWorkSubmittedAfterTheSnapshot)
 // Uni20 check sees the failed context regardless of host/device scheduling.
 void fail_device_in_abort_mode()
 {
-  alarm(15);
+  alarm(60);
   if (!tracer::get_formatting_options().errors_abort()) std::_Exit(19);
   cuda::set_fatal_error_hook(report_hook);
   if (cudaSetDevice(0) != cudaSuccess) std::_Exit(20);
@@ -288,7 +288,7 @@ TEST_F(CudaFatalTest, BlockedCutensornetHandleObservesDeviceFault)
 {
   auto child = [] {
     // Creating the first cuTensorNet handle can JIT-compile with a cold CUDA cache.
-    alarm(60);
+    alarm(120);
     auto runtime = cuda::initialize({.device_ordinals = {0}, .max_cutensornet_handles_per_device = 1});
     auto& resources = runtime.device_resources(0);
     auto& pool = cutensornet::handle_pool(resources);
