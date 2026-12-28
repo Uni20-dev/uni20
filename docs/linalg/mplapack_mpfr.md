@@ -93,8 +93,10 @@ override and nonzero `beta`, its default also participates in precision selectio
 exact defaults are neutral and differing finite defaults are rejected.
 In finite mode, participating values, including coefficients, convert at the backend boundary.
 
-`contract(output, alpha, a, b, axes, beta[, p])` follows these rules too. Direct
-and looped contraction plans forward the selected precision to each MPFR GEMM;
+`contract(output, alpha, a, b, axes, beta[, p])` follows these rules too.
+Direct, looped and [packed](tensor_contraction.md#packed-gemm) contractions
+forward the selected precision to each MPFR GEMM. Packed inputs keep their
+stored precisions until provider conversion. For all three strategies,
 the async overload resolves defaults within the readable input epochs. See
 [pairwise contraction](tensor_contraction.md) for layout support and the exact
 CPU reference path.

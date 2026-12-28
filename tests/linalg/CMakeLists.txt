@@ -21,7 +21,9 @@ if(UNI20_HAS_MPREAL)
 endif()
 
 if(UNI20_BACKEND_BLAS OR UNI20_BACKEND_CUBLAS)
-  add_test_module(packed_contraction SOURCES test_packed_contraction.cpp LIBS uni20_linalg)
+  add_test_module(packed_contraction
+    SOURCES test_packed_contraction.cpp test_packed_contraction_precision.cpp
+    LIBS uni20_linalg)
 endif()
 
 add_test_module(gemm_batch SOURCES test_gemm_batch.cpp LIBS uni20_linalg uni20_async uni20_tbb)

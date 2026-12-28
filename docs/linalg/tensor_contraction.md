@@ -76,7 +76,7 @@ already have the operation precision. This preparation is not undone if the
 call then fails; see [tensor precision](../tensor/mpreal.md#operations). Async
 calls infer precisions after awaiting input epochs.
 
-Direct and looped GEMM strategies forward runtime precision to every nested
+Direct, looped and packed strategies forward runtime precision to every nested
 GEMM, including every loop slice's beta update. MPLAPACK MPFR therefore handles
 finite `mpreal` and `complex<mpreal>` contractions whenever the layout admits
 one of these plans. Exact runtime arithmetic can use CPU reference GEMM or the
@@ -197,7 +197,7 @@ algorithm. Backends may implement the following hierarchy:
 | Looped GEMM | Batch disjoint rank-two products over residual free indices. | Implemented by `LoopedGemmContractionBackend` for jointly mergeable K. |
 | CUDA reference | One thread per output element sums products along the paired axes. | Handles signed affine strides, buffer offsets and conjugated inputs on one device. |
 | cuTENSOR | Contract directly from CUDA operand strides and paired mode labels. | Available with `UNI20_BACKEND_CUTENSOR=ON`. |
-| Pack-GEMM-unpack | Materialize favorable grouped layouts when packing cost is justified. | Implemented by `PackedGemmContractionBackend` for float, double and complex double with BLAS, and double and complex double with cuBLAS. |
+| Pack-GEMM-unpack | Materialize favorable grouped layouts when packing cost is justified. | Implemented by [packed GEMM](#packed-gemm) with host BLAS or cuBLAS. |
 
 Direct GEMM, looped GEMM, and packing are backend lowerings of `contract_op`; the Tensor
 front end must not replace the semantic operation with transpose/reshape/GEMM.
@@ -251,6 +251,11 @@ The default selector tries the next CUDA backend. An explicit
 
 ### Packed GEMM
 
+`PackedGemmContractionBackend<BlasBackend>` accepts host `float`, `double`
+and `complex<double>`. It also accepts real and complex binary80, binary128
+and finite MPFR/MPC when the corresponding MPLAPACK GEMM adapter is available.
+The CUDA path accepts `double` and `complex<double>`.
+
 The planner tries the free-axis orders of the destination and the corresponding
 input, and the paired contracted-axis orders of both inputs. It chooses the
 plan with the fewest temporary elements and prefers a direct output on ties.
@@ -265,6 +270,12 @@ beta the default host path accumulates temporary outputs smaller than 256 KiB
 on the calling thread. This avoids scheduling a separate batch of tiles for
 each small block. An explicit transform selector override still takes priority.
 
+MPFR/MPC input copies preserve each element's own precision, including exact
+rationals and mixtures of stored precisions. The provider converts the values
+for GEMM at the operation precision. When scattering a temporary result with
+nonzero beta, the update converts beta and the old output to that same
+precision before multiplying. Exact operations bypass this strategy.
+
 Packing normally requires at least **256 scalar multiply-accumulates** and
 **four per temporary element**. These bounds come from measurements on
 Ryzen/OpenBLAS, AOCL and a GV100. The smallest measured real Gram on Ryzen
@@ -275,13 +286,25 @@ the paired contracted axes form more than one joint K stride group. Neither
 a single projection nor batching over free axes can represent this reduction.
 On the [XY ring contractions](https://github.com/Uni20-dev/uni20/issues/392),
 packing these blocks beats indexed reduction even at low work per temporary
-element. A jointly mergeable K retains both bounds.
+element. A jointly mergeable K retains both bounds for these types.
+
+Host binary80, binary128 and MPFR/MPC skip both work thresholds. The native
+measurements do not cover their arithmetic costs. Direct and looped strategies
+still have priority.
 
 The default inclusive scratch cap is **256 MiB per call**. It covers
 all distinct packed inputs and any packed output. A plan above the limit
 returns `scratch_limit_exceeded` before issuing a copy, so the next backend
 can handle the original request. CUDA scratch uses the destination's device
 resources and its buffers track the final readers and writers.
+
+For MPFR/MPC the planner charges the scalar objects and the significand
+storage of each component, rounded up to whole GMP limbs. Copied exact
+components count the limbs of the numerator and denominator. Input packs use
+the stored precisions, and output packs use the operation precision. The
+planner checks each candidate before choosing the one with the fewest
+temporary elements that fits. The cap covers these contraction buffers.
+Allocator overhead and any private GEMM provider workspace are separate.
 
 To change the cap on one host call while retaining the default priorities:
 
@@ -301,7 +324,8 @@ A synchronous [BlockTensor contraction](../symmetry/block_tensor_prototype.md#mo
 can [share packed inputs](https://github.com/Uni20-dev/uni20/pull/439)
 across its worklist. This optimization requires at least two products,
 multiple contracted dense axes and a split reduction. It supports the
-same scalar types as [packed host GEMM](#packed-gemm). The planner chooses
+fixed scalar types of [packed host GEMM](#packed-gemm). MPFR/MPC blocks
+use per-product dispatch with the operation precision. The planner chooses
 one order for each of M, N and K from the strides of participating blocks.
 Each input block keeps its own extents and strides. A block that BLAS
 can read in that order stays in place.

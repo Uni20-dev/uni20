@@ -3,6 +3,9 @@
 #include <uni20/linalg/backends/cpu/tiled_permutation.hpp>
 #include <uni20/linalg/backends/packed_gemm/plan.hpp>
 #include <uni20/linalg/ops/gemm.hpp>
+#if UNI20_HAS_MPLAPACK_MPREAL
+#include <uni20/linalg/backends/packed_gemm/mpfr_scratch.hpp>
+#endif
 #include <uni20/tensor/copy_into.hpp>
 #include <uni20/tensor/tensor.hpp>
 #include <uni20/tensor/transform.hpp>
@@ -32,10 +35,25 @@ template <typename Accessor> struct HostInput : std::bool_constant<is_default_ac
 template <typename A> struct HostInput<conjugated_accessor<A>> : std::bool_constant<is_default_accessor_v<A>>
 {};
 
+template <class S>
+inline constexpr bool wide_scalar =
+#if UNI20_HAS_MPLAPACK_FLOAT80
+    std::same_as<S, float80> || std::same_as<S, complex<float80>> ||
+#endif
+#if UNI20_HAS_MPLAPACK_FLOAT128
+    std::same_as<S, float128> || std::same_as<S, complex<float128>> ||
+#endif
+    has_runtime_precision_v<S>;
+
 #if UNI20_BACKEND_BLAS
 template <class S, class C, class A, class B> auto packed_gemm_probe(BlasBackend, S, C& c, A& a, B& b)
 {
-  return blas::probe_gemm<S>(c, a, b);
+  if constexpr (BlasScalar<S>)
+    return blas::probe_gemm<S>(c, a, b);
+  else
+    // The binary80 and finite MPFR adapters accept every logical host layout.
+    // Their GEMM type probe has already accepted these matrix descriptors.
+    return KernelAttempt::success;
 }
 #endif
 #if UNI20_BACKEND_CUBLAS
@@ -78,10 +96,12 @@ auto logical_workspace(Workspace& workspace, Source const& source, OperandPlan<R
   return remap<decltype(flat)>(flat, dextents<index_type, R>{source.extents()}, plan.scratch_strides);
 }
 
-template <class Provider, class C, class S, class A, class B> consteval bool eligible()
+template <class Provider, class C, class S, class A, class B, class... PrecisionArgs> consteval bool eligible()
 {
-  constexpr bool host_float = std::same_as<Provider, BlasBackend> && std::same_as<S, float>;
-  if constexpr (!(host_float || std::same_as<S, double> || std::same_as<S, complex<double>>) ||
+  constexpr bool host_only = std::same_as<Provider, BlasBackend> && (std::same_as<S, float> || wide_scalar<S>);
+  if constexpr (sizeof...(PrecisionArgs) != (has_runtime_precision_v<S> ? 1 : 0) ||
+                !(std::same_as<PrecisionArgs, Precision> && ...) ||
+                !(host_only || std::same_as<S, double> || std::same_as<S, complex<double>>) ||
                 !(std::same_as<S, typename C::value_type> && std::same_as<S, typename A::value_type> &&
                   std::same_as<S, typename B::value_type>))
     return false;
@@ -90,9 +110,9 @@ template <class Provider, class C, class S, class A, class B> consteval bool eli
   {
     using Out = mdspan<S, dextents<index_type, 2>, layout_stride>;
     using In = mdspan<S const, dextents<index_type, 2>, layout_stride>;
-    return !std::same_as<Provider, CublasBackend> && requires(Provider p, Out c, In a) {
+    return !std::same_as<Provider, CublasBackend> && requires(Provider p, Out c, In a, PrecisionArgs... precision) {
       { packed_gemm_probe(p, S{}, c, a, a) } -> std::same_as<KernelAttempt>;
-      try_dispatch_kernel(p, gemm_op{}, c, S{}, a, a, S{});
+      try_dispatch_kernel(p, gemm_op{}, c, S{}, a, a, S{}, precision...);
     };
   }
 #if UNI20_BACKEND_CUBLAS
@@ -106,8 +126,9 @@ template <class Provider, class C, class S, class A, class B> consteval bool eli
 
 template <class Storage, class Provider, class C, class S, class A, class B, class Axes>
 KernelAttempt execute(PackedGemmContractionBackend<Provider> const& backend, C& c, S alpha, A& a, B& b, S beta,
-                      Axes const& axes)
+                      Axes const& axes, auto... precision)
 {
+  if ((precision.is_exact() || ...)) return KernelAttempt::unsupported_instance;
   if (alpha == S{}) return KernelAttempt::unsupported_instance;
   if (!supported_mapping(c) || !supported_mapping(a) || !supported_mapping(b)) return KernelAttempt::unsupported_layout;
 
@@ -119,13 +140,22 @@ KernelAttempt execute(PackedGemmContractionBackend<Provider> const& backend, C& 
       return KernelAttempt::incompatible_devices;
   }
 #endif
-  auto plan = choose_plan(c, a, b, axes, backend.max_scratch_bytes / sizeof(S));
+  auto plan = [&] {
+    auto const limit = backend.max_scratch_bytes / sizeof(S);
+#if UNI20_HAS_MPLAPACK_MPREAL
+    if constexpr (has_runtime_precision_v<S>)
+      return choose_plan(c, a, b, axes, limit, mpfr_scratch_limit(a, b, backend.max_scratch_bytes, precision...));
+    else
+#endif
+      return choose_plan(c, a, b, axes, limit, [](auto const&) { return true; });
+  }();
   if (!plan) return KernelAttempt::scratch_limit_exceeded;
   auto const [m, n] = plan->output.matrix.extents;
   auto const k = plan->lhs.matrix.extents[1];
   // sizeof(S) >= 4, hence four times the admitted scratch count is representable.
   auto required = std::max(minimum_macs, minimum_macs_per_packed_element * plan->elements);
-  if (std::size_t(m) < ceil_div(ceil_div(required, k), n))
+  // The native work thresholds do not model the cost of wide arithmetic.
+  if (!wide_scalar<S> && std::size_t(m) < ceil_div(ceil_div(required, k), n))
   {
     // With several independent K strides neither a direct product nor a batch over
     // free axes can run. Use one packed GEMM even for narrow real blocks.
@@ -160,6 +190,8 @@ KernelAttempt execute(PackedGemmContractionBackend<Provider> const& backend, C& 
 #endif
       return std::optional<Buffer>{std::in_place, uninitialized, shape};
   };
+  // Unset slots without a fixed precision retain the source value's own
+  // precision on copy. The provider rounds the inputs when it packs for GEMM.
   auto left = allocate(plan->lhs.elements);
   auto right = allocate(plan->share ? 0 : plan->rhs.elements);
   auto output = allocate(plan->output.elements);
@@ -176,7 +208,7 @@ KernelAttempt execute(PackedGemmContractionBackend<Provider> const& backend, C& 
     auto dst = logical_workspace(right, b, plan->rhs);
     copy<Storage>(dst, b);
   }
-  dispatch_kernel(backend.gemm_backend, gemm_op{}, mc, alpha, ma, mb, output ? S{} : beta);
+  dispatch_kernel(backend.gemm_backend, gemm_op{}, mc, alpha, ma, mb, output ? S{} : beta, precision...);
   if (output)
   {
     auto src = logical_workspace(std::as_const(output), c, plan->output);
@@ -184,7 +216,16 @@ KernelAttempt execute(PackedGemmContractionBackend<Provider> const& backend, C& 
       copy<Storage>(c, src);
     else
     {
-      auto op = transform_inplace_op{axpby<S>{S{1}, beta}};
+      auto op = [&] {
+        if constexpr (has_runtime_precision_v<S>)
+        {
+          auto const p = Precision(precision...);
+          return transform_inplace_op{
+              [p, factor = beta.at(p)](S const& old, S const& value) { return value + factor * old.at(p); }};
+        }
+        else
+          return transform_inplace_op{axpby<S>{S{1}, beta}};
+      }();
       // Keep a short scatter on the caller. Scheduling a batch for every small
       // accumulation costs more than the strided add itself.
       using Override = backend_selector_override<decltype(op), Storage>;
@@ -205,11 +246,11 @@ KernelAttempt execute(PackedGemmContractionBackend<Provider> const& backend, C& 
 } // namespace detail::packed_contraction
 
 template <class Provider, std::size_t L, std::size_t R, std::size_t K, MutableRankedStridedMdspecLike<L + R - 2 * K> C,
-          class S, RankedStridedMdspecLike<L> A, RankedStridedMdspecLike<R> B>
+          class S, RankedStridedMdspecLike<L> A, RankedStridedMdspecLike<R> B, class... PrecisionArgs>
 consteval auto kernel_accepts_types(PackedGemmContractionBackend<Provider> const&, contract_op<L, R, K> const&, C&,
-                                    S const&, A&, B&, S const&)
+                                    S const&, A&, B&, S const&, PrecisionArgs...)
 {
-  if constexpr (detail::packed_contraction::eligible<Provider, C, S, A, B>())
+  if constexpr (detail::packed_contraction::eligible<Provider, C, S, A, B, PrecisionArgs...>())
     return kernel_types_maybe;
   else
     return kernel_types_no;
@@ -217,14 +258,16 @@ consteval auto kernel_accepts_types(PackedGemmContractionBackend<Provider> const
 
 template <class Provider, std::size_t L, std::size_t R, std::size_t K, class C, class S, class A, class B>
 KernelAttempt try_kernel(PackedGemmContractionBackend<Provider> const& backend, contract_op<L, R, K> const& operation,
-                         C& c, S alpha, A& a, B& b, S beta)
+                         C& c, S alpha, A& a, B& b, S beta, auto... precision)
 {
 #if UNI20_BACKEND_CUBLAS
   if constexpr (cuda::BufferMdspec<C>)
-    return detail::packed_contraction::execute<CudaStorage>(backend, c, alpha, a, b, beta, operation.axes);
+    return detail::packed_contraction::execute<CudaStorage>(backend, c, alpha, a, b, beta, operation.axes,
+                                                            precision...);
   else
 #endif
-    return detail::packed_contraction::execute<HostStorage>(backend, c, alpha, a, b, beta, operation.axes);
+    return detail::packed_contraction::execute<HostStorage>(backend, c, alpha, a, b, beta, operation.axes,
+                                                            precision...);
 }
 
 } // namespace uni20::linalg
