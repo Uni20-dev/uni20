@@ -341,9 +341,10 @@ image: the step along y takes its isometry from the Gram of the fused right
 pair, whose legs are inputs. The vertex weights are symmetric in all four legs,
 so `ln Z / N` and every level agree, and a vertical charge keeps its
 orientation, so ring sector `k` compares with sector `k` of the dense layout.
-The relation to the `cytnx_rg` layout is the same as to `dense_hotrg.hpp`, which
-the tests check against the dense engine; the cross-check below compares with
-`cytnx_rg` directly.
+The relation to the `cytnx_rg` layout is the same as to `dense_hotrg.hpp`. The
+tests compare the flow without symmetry with stored flows of that engine
+(`hotrg_reference_values.hpp`), from tensors that are their own mirror image;
+the cross-check below compares with `cytnx_rg` directly.
 
 Two facts are tested and not assumed:
 
@@ -667,13 +668,13 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 8 | the cut rules on given spectra |
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
 | `test_zn_hotrg.cpp` | `ClockPottsRun` | 1 | each round of `measured_run` equals the replay of its saved steps, without symmetry and with Z(3) |
-| `test_model_vertices.cpp` | `ModelVertices` | 32 | the clock and Potts modules: their three forms, critical couplings and refusals; the charge vertex as the product of its weights and the bond weights as their Fourier sums; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals |
+| `test_model_vertices.cpp` | `ModelVertices` | 32 | the clock and Potts modules: their three forms, critical couplings and refusals; the charge vertex as the product of its weights and the bond weights as their Fourier sums; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals; one round in both bases against the exact torus |
 | `test_dense_hotrg_replay.cpp` | `DenseHotrgReplay` | 11 | the step observer, saved steps and replay of the dense engine; exact tori in a field, the derivative with the isometries held fixed, the two bases |
-| `test_abelian_hotrg_replay.cpp` | `AbelianHotrgReplay` | 14 | the step observer and the isometry of a step; saved steps and replay: the tensor of the flow rebuilt, impurities carried in step or later, the average over the two places, parallel block storage, refusals; exact tori at zero field, the derivative with the isometries held fixed, the dense replay in a field without symmetry |
+| `test_abelian_hotrg_replay.cpp` | `AbelianHotrgReplay` | 14 | the step observer and the isometry of a step; saved steps and replay: the tensor of the flow rebuilt, impurities carried in step or later, the average over the two places, parallel block storage, refusals; exact tori at zero field, the derivative with the isometries held fixed, stored flows in a field without symmetry |
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 12 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
-| `test_abelian_hotrg_labels.cpp` | `AbelianHotrgLabels` | 19 | no symmetry, parity and a product of factors; `with_empty_symmetry`: every element kept, legs that do not match refused, the same `ln Z / N`, `m` and `u` in the spin and charge bases; the order of exactly equal values; conjugate pairs on a product with a U(1) factor and on half-integer charges; charges of another symmetry and signs that are no symmetry, refused; the three rules of a twist; 14 typed tests, and 5 in fp64 only |
+| `test_abelian_hotrg_labels.cpp` | `AbelianHotrgLabels` | 19 | no symmetry, parity and a product of factors; `with_empty_symmetry`: every element kept, legs that do not match refused, a stored flow, the same `ln Z / N`, `m` and `u` in the spin and charge bases; the order of exactly equal values; conjugate pairs on a product with a U(1) factor and on half-integer charges; charges of another symmetry and signs that are no symmetry, refused; the three rules of a twist; 14 typed tests, and 5 in fp64 only |
 
 ### What the carried magnetization is
 

@@ -4,11 +4,10 @@
 #include "../../examples/models/abelian_hotrg_replay.hpp"
 #include "../../examples/models/charge_labels.hpp"
 #include "../../examples/models/clock_model.hpp"
-#include "../../examples/models/dense_hotrg.hpp"
-#include "../../examples/models/dense_hotrg_replay.hpp"
 #include "../../examples/models/empty_symmetry.hpp"
 #include "../../examples/models/xy_model.hpp"
 #include "../numerics/precision_cases.hpp"
+#include "hotrg_reference_values.hpp"
 #include "hotrg_test_support.hpp"
 #include <gtest/gtest.h>
 
@@ -29,7 +28,6 @@ using namespace uni20::test::hotrg_support;
 namespace hotrg = uni20::examples::abelian_hotrg;
 namespace charge_labels = uni20::examples::charge_labels;
 namespace clock_model = uni20::examples::clock_model;
-namespace dense = uni20::examples::dense_hotrg;
 namespace xy_model = uni20::examples::xy_model;
 using hotrg::idx;
 using uni20::examples::with_empty_symmetry;
@@ -589,9 +587,9 @@ TYPED_TEST(AbelianHotrgReplay, FrozenIsometryDerivative)
   check(model::potts, 3, C::real(1), 5);
 }
 
-// Without symmetry the block engine and the dense engine take the same steps, up to rounding.  The field makes
-// m nonzero.
-TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
+// Without symmetry the block engine against stored flows (hotrg_reference_values.hpp).  The field makes m
+// nonzero.
+TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheStoredFlow)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -601,37 +599,29 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
       values.push_back({record.lnz.back(), expectation(state, 0), expectation(state, 1)});
     };
   };
-  auto const check = [&](int q, R const& K, R const& h, idx bond, int rounds) {
+  auto const check = [&](int q, R const& K, R const& h, idx bond,
+                         std::span<uni20::test::hotrg_support::reference_round const> expected) {
     SCOPED_TRACE(trace_name(field_point<R>{model::clock, q, K, h}));
     auto const spin = clock_model::spin_vertex<R>(q, K, h);
     auto const magnetization = clock_model::spin_magnetization<R>(q, K, h);
     auto const energy = clock_model::spin_energy<R>(q, K, h);
 
-    std::vector<observables<R>> expected;
-    std::vector<idx> kept; // by the dense engine, at every half step
-    auto dense_state = dense::start(spin, {magnetization, energy});
-    (void)dense::flow(spin, bond, rounds, read_into(expected, dense_state), dense::cut_method::svd, {}, {},
-                      [&](dense::axis along, auto const& step) {
-                        kept.push_back(static_cast<idx>(step.U.extent(2)));
-                        dense::advance(dense_state, {along, step.U, step.norm});
-                      });
-
-    // Each of these tensors is symmetric under every exchange of its legs, so it is its own mirror image.
+    // Each of these tensors is symmetric under every exchange of its legs, so the mirrored engine that
+    // computed the stored values took the same tensor.
     auto const unit = with_empty_symmetry(spin);
     std::vector<observables<R>> actual;
     auto state = hotrg::start(
         unit, {with_empty_symmetry(magnetization, C::precision()), with_empty_symmetry(energy, C::precision())});
     auto t = unit.tensor;
-    auto const record = hotrg::flow(t, unit.log_prefactor, every_move(global_rule(bond)), rounds,
-                                    read_into(actual, state), [&](hotrg::axis along, auto const& step, R const& norm) {
-                                      hotrg::advance(state, {along, step.isometry, norm});
-                                    });
+    auto const record =
+        hotrg::flow(t, unit.log_prefactor, every_move(global_rule(bond)), static_cast<int>(expected.size()),
+                    read_into(actual, state), [&](hotrg::axis along, auto const& step, R const& norm) {
+                      hotrg::advance(state, {along, step.isometry, norm});
+                    });
 
-    ASSERT_EQ(expected.size(), static_cast<std::size_t>(rounds));
     ASSERT_EQ(actual.size(), expected.size());
-    ASSERT_EQ(kept.size(), 2 * expected.size());
     // Without a gap at the cut, rounding decides which states are kept.  The flow at q = 2 and its gaps are those
-    // of NoSymmetryMatchesTheDenseEngine in test_abelian_hotrg_labels.cpp.  The library ties two values
+    // of NoSymmetryMatchesTheStoredFlow in test_abelian_hotrg_labels.cpp.  The library ties two values
     // (spectral_clusters.hpp) if their gap is at most eps^(3/8) of the larger (2.5e-3 in float32, 1.3e-6 in
     // float64) or at most 32 eps of the largest value, but never if one is at most 32 eps of the largest.  Every
     // gap here is at least 0.055 of the smallest kept value, so only the 32 eps could tie, and only in float32.
@@ -640,33 +630,30 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheDenseReplay)
     //   largest discarded value is 13: no tie.
     // - q = 3, x cut of the second round: the gap 33.7 is just over the 32, and the largest discarded value is
     //   67.  Rounding moves this gap by less than 0.001 (float32 against float64).
-    // The asserted 1e-6 is 8.4 eps in float32, so it does not exclude a tie by itself.
+    // The asserted 1e-6 is 8.4 eps in float32, so it does not exclude a tie by itself.  A tie would change the
+    // states kept, and the comparison with the stored flow would show that.
     R const no_tie = C::real(1) / 1000000;
-    // Measured, in epsilon, the largest over the rounds, each pair being q = 2 and q = 3:
-    //   macOS arm64    float32:  ln Z / N 2.8, 3.0;  m 14, 17.5;   u 18, 34
-    //   macOS arm64    float64:  ln Z / N 1.9, 2.5;  m 15, 21.5;   u 13, 28
-    //   Linux x86-64   float32:  ln Z / N 1.9, 2.0;  m 8.5, 13.5;  u 10, 38
-    //   Linux x86-64   float64:  ln Z / N 2.8, 1.9;  m 11, 9.5;    u 22, 34
-    //   Linux x86-64   float128: ln Z / N 3.7, 1.0;  m 27, 22;     u 27, 84
-    // A tie at the x cut of the second round at q = 3 keeps 10 states there instead of 9.  Forced in one engine or in
-    // both, it moves ln Z / N, m and u in float32 by up to 12.6, 441 and 62 eps, all within the bounds.  So only the
-    // comparison of the kept states shows a tie in one engine alone, and nothing here shows a tie in both.
+    // Measured against the stored values, in epsilon, the largest over the rounds, each pair being q = 2 and q = 3:
+    //   Linux x86-64   float32:  ln Z / N 1.9, 3.0;  m 8.0, 6.5;  u 18, 44
+    //   Linux x86-64   float64:  ln Z / N 0.9, 1.5;  m 15.5, 21;  u 23, 12
     R const lnz_bound = 32 * C::epsilon(), m_bound = 512 * C::epsilon(), u_bound = 1024 * C::epsilon();
     for (std::size_t r = 0; r < expected.size(); ++r)
     {
       SCOPED_TRACE("round " + std::to_string(r));
       ASSERT_GT(gap_over_largest(record.cut_y[r]), no_tie);
       ASSERT_GT(gap_over_largest(record.cut_x[r]), no_tie);
-      EXPECT_EQ(kept[2 * r], record.cut_y[r].bond());
-      EXPECT_EQ(kept[2 * r + 1], record.cut_x[r].bond());
-      EXPECT_TRUE(expected[r].m != 0 && expected[r].u != 0);
-      EXPECT_TRUE(relatively_near(actual[r].lnz, expected[r].lnz, lnz_bound))
-          << format_scalar(actual[r].lnz) << " against " << format_scalar(expected[r].lnz);
-      expect_quantity_near("m", actual[r].m, expected[r].m, m_bound);
-      expect_quantity_near("u", actual[r].u, expected[r].u, u_bound);
+      EXPECT_EQ(record.cut_y[r].bond(), expected[r].kept_y);
+      EXPECT_EQ(record.cut_x[r].bond(), expected[r].kept_x);
+      R const lnz = parse_real<R>(expected[r].lnz);
+      R const m = parse_real<R>(expected[r].m);
+      R const u = parse_real<R>(expected[r].u);
+      EXPECT_TRUE(relatively_near(actual[r].lnz, lnz, lnz_bound))
+          << format_scalar(actual[r].lnz) << " against " << format_scalar(lnz);
+      expect_quantity_near("m", actual[r].m, m, m_bound);
+      expect_quantity_near("u", actual[r].u, u, u_bound);
     }
   };
-  check(2, C::real(1) / 2, -C::real(1) / 10, 8, 8);
-  check(3, C::real(9) / 10, C::real(1) / 5, 9, 6);
+  check(2, C::real(1) / 2, -C::real(1) / 10, 8, ising_in_field);
+  check(3, C::real(9) / 10, C::real(1) / 5, 9, clock_three_in_field);
 }
 } // namespace
