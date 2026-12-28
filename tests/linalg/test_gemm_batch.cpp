@@ -67,6 +67,60 @@ TEST(GemmBatchTest, HostCandidatesMatchIndependentGemms)
 }
 
 #if UNI20_BACKEND_BLAS
+TEST(GemmBatchTest, ConjugationOnlyRepairsEverySliceOrDeclinesBeforeWriting)
+{
+  using S = uni20::complex<double>;
+  constexpr std::size_t n = 8, size = n * n;
+  gemm_batch_op const op{3, size, 0, size};
+  std::vector<S> a(3 * size), b(size, S{1, -1}), c(3 * size, S{7});
+  for (std::size_t i = 0; i < a.size(); ++i)
+    a[i] = S(double(i / size), 2);
+  using Input = uni20::mdspan<S const, batch::Extents, uni20::layout_left>;
+  auto lhs = uni20::conj(Input(a.data(), n, n));
+  Input rhs(b.data(), n, n);
+  uni20::mdspan<S, batch::Extents, uni20::layout_left> output(c.data(), n, n);
+  auto const repair = [](std::size_t bytes) {
+    return PortableGemmBatchBackend{
+        LayoutRepair<BlasBackend>{.scratch_limit_bytes = bytes, .use_native_conjugation = false}};
+  };
+  EXPECT_FALSE(try_dispatch_kernel(repair(size * sizeof(S) - 1), op, output, S{1}, lhs, rhs, S{2}));
+  EXPECT_TRUE(std::ranges::all_of(c, [](S value) { return value == S{7}; }));
+  ASSERT_TRUE(try_dispatch_kernel(repair(size * sizeof(S)), op, output, S{1}, lhs, rhs, S{2}));
+  auto const repaired = c;
+  std::ranges::fill(c, S{7});
+  dispatch_kernel(select_backend_for_storage<uni20::HostStorage>(op), op, output, S{1}, lhs, rhs, S{2});
+  EXPECT_EQ(c, repaired);
+  for (std::size_t i = 0; i < c.size(); ++i)
+    EXPECT_EQ(c[i], S{14} + S{n} * uni20::conj(a[i]) * b[0]);
+}
+
+#if UNI20_HAS_BLIS_GEMM && !UNI20_HAS_ZGEMM_CONJ_NO_TRANS
+TEST(GemmBatchTest, TypedBlisConjugationMatchesTheSingleProductChoice)
+{
+  using S = uni20::cdouble;
+  using Span = uni20::mdspan<S, batch::Extents, uni20::layout_left>;
+  for (std::size_t n : {64, 256})
+  {
+    SCOPED_TRACE(n);
+    constexpr std::size_t m = 256, k = 5;
+    gemm_batch_op const op{2, m * k, 0, m * n};
+    std::vector<S> a(2 * m * k, S{2, 3}), b(k * n, S{1, -1}), c(2 * m * n, S{7});
+    a[m * k] = S{1, 1};
+    auto lhs = uni20::conj(Span(a.data(), m, k));
+    auto rhs = uni20::conj(Span(b.data(), k, n));
+    Span output(c.data(), m, n);
+    bool const direct = n == 256;
+    EXPECT_EQ(try_dispatch_kernel(BlasBackend{}, gemm_op{}, output, S{1}, lhs, rhs, S{}), direct);
+    EXPECT_EQ(c.front(), direct ? S(25, -5) : S{7});
+    std::ranges::fill(c, S{7});
+    EXPECT_EQ(try_dispatch_kernel(PortableGemmBatchBackend{BlasBackend{}}, op, output, S{1}, lhs, rhs, S{}), direct);
+    EXPECT_EQ(c.front(), direct ? S(25, -5) : S{7});
+    EXPECT_EQ(c[m * n], direct ? S(22, -4) : S{7});
+    EXPECT_EQ(c.back(), direct ? S(25, -5) : S{7});
+  }
+}
+#endif
+
 TEST(GemmBatchTest, UniformLayoutRebindsRowMajorMatricesForEachOuterTuple)
 {
   batch::Case test{"row-major shared rhs", {6, 6, 0, 8}, 2, 4, 3, 4, true};
@@ -209,6 +263,18 @@ template <class S> void check_native_provider_calls()
     auto output = batch::span(c.data(), test.output());
     auto preparation = blas::detail::prepare_gemm<S>(output, lhs, rhs);
     ASSERT_TRUE(preparation.plan.has_work);
+    if constexpr (uni20::is_complex_v<S>)
+    {
+      // Even a forced batch must leave an R plan for the ordinary GEMM loop.
+      for (bool left : {true, false})
+      {
+        auto plan = preparation.plan;
+        (left ? plan.lhs : plan.rhs).transform = blas::MatrixTransform::conjugate;
+        auto const before = c;
+        EXPECT_EQ(detail::blas_backend::try_native_batch(test.batch, plan, S(-2), S(test.beta), requested), Call::loop);
+        EXPECT_EQ(c, before);
+      }
+    }
     EXPECT_EQ(detail::blas_backend::try_native_batch(test.batch, preparation.plan, S(-2), S(test.beta), requested),
               expected_call);
     EXPECT_EQ(c, expected);

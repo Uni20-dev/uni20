@@ -49,8 +49,8 @@ template <KernelBackendSelector ExecutionSelector, class... NativeBackends>
   auto fallback_selector = normalize_backend_selector(execution_selector);
   return std::apply(
       [&](auto const&... backends) {
-        // Keep the caller's provider order. In a looped projection, try the provider's
-        // ordinary GEMM (including general-stride BLIS) before repairing a slice.
+        // Keep the caller's provider order. In both projections try the provider's
+        // ordinary GEMM (including general-stride BLIS) before repairing a matrix.
         auto before_reference = [&]([[maybe_unused]] auto repair) {
           auto entry = [&]<class B>(B const& backend) {
 #if UNI20_BACKEND_BLAS
@@ -63,11 +63,13 @@ template <KernelBackendSelector ExecutionSelector, class... NativeBackends>
           };
           return std::tuple_cat(entry(backends)...);
         };
-        auto looped = std::apply([](auto... entries) { return LoopedGemmContractionBackend{backend_list{entries...}}; },
-                                 before_reference(LayoutRepair<BlasBackend>{.use_gemm_crossover = false}));
-        auto entries = std::tuple_cat(
-            std::tuple{DirectGemmContractionBackend{std::move(execution_selector)}, native..., std::move(looped)},
-            before_reference(PackedGemmContractionBackend{BlasBackend{}}));
+        auto gemm_selector = [&](bool use_crossover) {
+          return std::apply([](auto... entries) { return backend_list{entries...}; },
+                            before_reference(LayoutRepair<BlasBackend>{.use_gemm_crossover = use_crossover}));
+        };
+        auto entries = std::tuple_cat(std::tuple{DirectGemmContractionBackend{gemm_selector(true)}, native...,
+                                                 LoopedGemmContractionBackend{gemm_selector(false)}},
+                                      before_reference(PackedGemmContractionBackend{BlasBackend{}}));
         return std::apply([](auto&&... backend) { return backend_list{std::move(backend)...}; }, std::move(entries));
       },
       fallback_selector.entries);
@@ -77,8 +79,9 @@ template <KernelBackendSelector ExecutionSelector, class... NativeBackends>
 
 /// \brief Install GEMM contraction strategies around a storage execution selector.
 /// \details Direct and looped contraction retain the supplied selector for
-///          nested GEMM and GEMM-batch dispatch. With host BLAS, the looped
-///          selector adds per-matrix layout repair before the CPU reference.
+///          nested GEMM and GEMM-batch dispatch. With host BLAS, both add
+///          layout repair before the CPU reference. Only the direct strategy
+///          applies the standalone GEMM size threshold.
 ///          The original entries follow as outer
 ///          fallbacks when they implement `contract_op` directly. The default CUDA selector
 ///          tries provider strategies before the general same-device reference contraction.

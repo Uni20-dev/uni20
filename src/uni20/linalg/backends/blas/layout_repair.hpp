@@ -10,7 +10,7 @@
 #include <uni20/linalg/backends/blas/gemm.hpp>
 #include <uni20/linalg/backends/host_matrix_scratch.hpp>
 
-#include <array>
+#include <optional>
 
 namespace uni20::linalg
 {
@@ -37,18 +37,6 @@ struct RepairOperand
     bool staged() const { return gather || scatter; }
 };
 
-template <class Matrix> RepairOperand repair_operand(Matrix const& matrix, bool read, bool write)
-{
-  auto direct = blas::try_mdspan_matrix_metadata(matrix);
-  return {direct, !direct && read, !direct && write};
-}
-
-template <class C, class A, class B, class S> auto gemm_repair_operands(C const& c, A const& a, B const& b, S beta)
-{
-  return std::array{repair_operand(c, beta != S{}, true), repair_operand(a, true, false),
-                    repair_operand(b, true, false)};
-}
-
 template <class Matrix>
 KernelAttempt prepare_repair_operand(RepairOperand& operand, Matrix const& matrix, std::size_t& remaining)
 {
@@ -56,7 +44,7 @@ KernelAttempt prepare_repair_operand(RepairOperand& operand, Matrix const& matri
   auto const admission = layout_repair::admit_matrix(matrix, remaining);
   if (admission != KernelAttempt::success) return admission;
   operand.metadata = blas::try_mdspan_matrix_metadata(layout_repair::compact_descriptor(matrix));
-  return KernelAttempt::success;
+  return operand.metadata ? KernelAttempt::success : KernelAttempt::unsupported_layout;
 }
 
 // The CPU sweep first favored one transfer at order 8 and four transfers at order 12.
@@ -74,63 +62,61 @@ template <MutableRankedStridedMdspecLike<2> C, BlasScalar S, RankedStridedMdspec
   requires HostWritableMdspec<C> && HostReadableMdspec<A> && HostReadableMdspec<B>
 consteval auto kernel_accepts_types(LayoutRepair<BlasBackend>, gemm_op, C&, S, A&, B&, S)
 {
-  if constexpr (!(detail::blas_backend::compact_layout<C> && detail::blas_backend::compact_layout<A> &&
-                  detail::blas_backend::compact_layout<B>) &&
-                blas::detail::writable_blas_mdspec_for<C, S> && blas::detail::readable_blas_mdspec_for<A, S> &&
-                blas::detail::readable_blas_mdspec_for<B, S> &&
+  constexpr bool compact = detail::blas_backend::compact_layout<C> && detail::blas_backend::compact_layout<A> &&
+                           detail::blas_backend::compact_layout<B>;
+  constexpr bool conjugated = is_complex_v<S> && (mdspan_needs_conjugation_v<A> || mdspan_needs_conjugation_v<B>);
+  if constexpr ((!compact || conjugated) && blas::detail::writable_blas_mdspec_for<C, S> &&
+                blas::detail::readable_blas_mdspec_for<A, S> && blas::detail::readable_blas_mdspec_for<B, S> &&
                 detail::blas_backend::gemm_mdspan_types_compatible<C, S, A, B>())
     return kernel_types_maybe;
   else
     return kernel_types_no;
 }
 
-template <class C, class S, class A, class B>
-[[gnu::noinline]] KernelAttempt try_kernel_with_transfers(LayoutRepair<BlasBackend> repair, gemm_op,
-                                                          std::vector<KernelOperandTransfer>* transfers, C& c, S alpha,
-                                                          A& a, B& b, S beta)
+namespace detail::blas_backend
 {
-  using namespace detail::blas_backend;
+struct GemmRepair
+{
+    blas::detail::GemmMetadataPreparation metadata;
+    RepairOperand output, lhs, rhs;
+    std::size_t bytes;
+};
+
+// The same admission and transform probe applies to every slice of a uniform loop.
+template <class C, class S, class A, class B, class Execute>
+KernelAttempt with_gemm_repair(LayoutRepair<BlasBackend> repair, std::vector<KernelOperandTransfer>* transfers, C& c,
+                               S alpha, A& a, B& b, S beta, Execute execute)
+{
   CHECK_EQUAL(a.extent(1), b.extent(0));
   CHECK_EQUAL(c.extent(0), a.extent(0));
   CHECK_EQUAL(c.extent(1), b.extent(1));
   if (alpha == S{} || (c.extent(0) == 0 || c.extent(1) == 0) || a.extent(1) == 0)
     return KernelAttempt::unsupported_instance;
 
-  auto [output_role, lhs_role, rhs_role] = gemm_repair_operands(c, a, b, beta);
+  // A staged output can change which input transforms are representable.
+  auto remaining = repair.scratch_limit_bytes;
+  auto output = blas::try_mdspan_matrix_metadata(c);
+  RepairOperand output_role{output, !output && beta != S{}, !output};
+  if (auto result = prepare_repair_operand(output_role, c, remaining); result != KernelAttempt::success) return result;
+  auto input_role = [&](auto const& matrix) {
+    auto input = blas::try_mdspan_matrix_metadata(matrix);
+    bool const gather =
+        !input || !blas::detail::gemm_input_supported<S>(*output_role.metadata, *input, repair.use_native_conjugation);
+    return RepairOperand{input, gather, false};
+  };
+  auto lhs_role = input_role(a);
+  auto rhs_role = input_role(b);
   if (!output_role.staged() && !lhs_role.staged() && !rhs_role.staged()) return KernelAttempt::unsupported_layout;
   if (repair.use_gemm_crossover &&
       !repair_gemm_pays(c.extent(0), c.extent(1), a.extent(1), output_role, lhs_role, rhs_role))
     return KernelAttempt::unsupported_instance;
 
-  auto remaining = repair.scratch_limit_bytes;
-  for (auto result : {prepare_repair_operand(output_role, c, remaining), prepare_repair_operand(lhs_role, a, remaining),
-                      prepare_repair_operand(rhs_role, b, remaining)})
+  for (auto result : {prepare_repair_operand(lhs_role, a, remaining), prepare_repair_operand(rhs_role, b, remaining)})
     if (result != KernelAttempt::success) return result;
   auto const metadata = blas::detail::check_gemm_layouts<S>(output_role.metadata, lhs_role.metadata, rhs_role.metadata);
   if (metadata.attempt != KernelAttempt::success) return metadata.attempt;
 
-  auto output_access = acquire_host_write_access_sync(c);
-  auto lhs_access = acquire_host_read_access_sync(a);
-  auto rhs_access = acquire_host_read_access_sync(b);
-  auto output_span = output_access.mdspan();
-  auto lhs_span = lhs_access.mdspan();
-  auto rhs_span = rhs_access.mdspan();
-  detail::layout_repair::MatrixScratch lhs_scratch(a, lhs_role.staged());
-  detail::layout_repair::MatrixScratch rhs_scratch(b, rhs_role.staged());
-  detail::layout_repair::MatrixScratch output_scratch(c, output_role.staged());
-  auto packed_a = lhs_scratch.span();
-  auto packed_b = rhs_scratch.span();
-  auto packed_c = output_scratch.span();
-  if (lhs_role.gather) detail::cpu_reference::copy(packed_a, lhs_span);
-  if (rhs_role.gather) detail::cpu_reference::copy(packed_b, rhs_span);
-  if (output_role.gather) detail::cpu_reference::copy(packed_c, output_span);
-
-  auto const plan =
-      blas::detail::bind_gemm<S>(metadata, output_role.staged() ? packed_c.data_handle() : output_span.data_handle(),
-                                 lhs_role.staged() ? packed_a.data_handle() : lhs_span.data_handle(),
-                                 rhs_role.staged() ? packed_b.data_handle() : rhs_span.data_handle());
-  blas::detail::execute_gemm(plan, alpha, beta);
-  if (output_role.scatter) detail::cpu_reference::copy(output_span, packed_c);
+  execute(GemmRepair{metadata, output_role, lhs_role, rhs_role, repair.scratch_limit_bytes - remaining});
   if (transfers)
   {
     auto append = [&](auto const& matrix, std::string_view name, RepairOperand const& role) {
@@ -143,6 +129,66 @@ template <class C, class S, class A, class B>
     append(c, "C", output_role);
   }
   return KernelAttempt::success;
+}
+
+struct GemmSliceOptions
+{
+    bool gather_lhs = true;
+    bool gather_rhs = true;
+    bool tile = true;
+};
+
+template <class C, class A, class B> class GemmScratch {
+  public:
+    GemmScratch(C const& c, A const& a, B const& b, GemmRepair const& repair)
+        : output_(c, repair.output.staged()), lhs_(a, repair.lhs.staged()), rhs_(b, repair.rhs.staged())
+    {}
+
+    template <class S>
+    void execute(GemmRepair const& repair, auto output_span, S alpha, auto lhs_span, auto rhs_span, S beta,
+                 GemmSliceOptions options = {})
+    {
+      auto packed_a = lhs_.span();
+      auto packed_b = rhs_.span();
+      auto packed_c = output_.span();
+      if (repair.lhs.gather && options.gather_lhs) detail::cpu_reference::copy(packed_a, lhs_span);
+      if (repair.rhs.gather && options.gather_rhs) detail::cpu_reference::copy(packed_b, rhs_span);
+      if (repair.output.gather) detail::cpu_reference::copy(packed_c, output_span);
+
+      auto const plan = blas::detail::bind_gemm<S>(
+          repair.metadata, repair.output.staged() ? packed_c.data_handle() : output_span.data_handle(),
+          repair.lhs.staged() ? packed_a.data_handle() : lhs_span.data_handle(),
+          repair.rhs.staged() ? packed_b.data_handle() : rhs_span.data_handle());
+      if (options.tile)
+        blas::detail::execute_gemm(plan, alpha, beta);
+      else
+        blas::detail::execute_whole_gemm(plan, alpha, beta);
+      if (repair.output.scatter) detail::cpu_reference::copy(output_span, packed_c);
+    }
+
+  private:
+    layout_repair::MatrixScratch<C> output_;
+    layout_repair::MatrixScratch<A> lhs_;
+    layout_repair::MatrixScratch<B> rhs_;
+};
+} // namespace detail::blas_backend
+
+template <class C, class S, class A, class B>
+[[gnu::noinline]] KernelAttempt try_kernel_with_transfers(LayoutRepair<BlasBackend> repair, gemm_op,
+                                                          std::vector<KernelOperandTransfer>* transfers, C& c, S alpha,
+                                                          A& a, B& b, S beta)
+{
+  using namespace detail::blas_backend;
+  return with_gemm_repair(repair, transfers, c, alpha, a, b, beta, [&](GemmRepair const& plan) {
+    auto output_access = acquire_host_write_access_sync(c);
+    auto lhs_access = acquire_host_read_access_sync(a);
+    auto rhs_access = acquire_host_read_access_sync(b);
+    auto output_span = output_access.mdspan();
+    auto lhs_span = lhs_access.mdspan();
+    auto rhs_span = rhs_access.mdspan();
+    GemmScratch scratch(c, a, b, plan);
+    scratch.execute(plan, output_span, alpha, lhs_span, rhs_span, beta);
+  });
 }
 
 template <class C, class S, class A, class B>

@@ -503,10 +503,12 @@ accessor, including compressed diagonal representation. `as_block_tensor_view`
 therefore provides an owned metadata descriptor for diagonal as well as ordinary
 blocks, without converting either representation to dense storage.
 
-The op-state lowers directly to the backend BLAS `op` when the provider can
-represent it. The baseline Fortran BLAS set is `N`/`T`/`C`; conjugate-only is a
-provider extension, for example OpenBLAS `CblasConjNoTrans` or its
-develop-branch Fortran GEMM `R` spelling, or else requires materialization:
+The op-state lowers to the backend BLAS `op` after composing the storage
+order, accessor and output transpose. Host complex GEMM can use `R` when
+the [linked entry point passes its numerical probe](../linalg/blas_lapack_wrappers.md).
+Otherwise typed BLIS or [layout repair](../architecture/kernel_dispatch.md#host-matrix-layout-repair)
+can apply conjugation to each participating matrix. Block keys and placement
+remain unchanged.
 
 | op | meaning |
 |---|---|

@@ -1022,11 +1022,6 @@ have no destructive overlap.
 ## Open Questions
 
 - Which operations should support row-major-as-transposed views without copying?
-- Which provider backends can support accessor-derived conjugate-only operands
-  directly, for example through OpenBLAS `CblasConjNoTrans` or its
-  Fortran-style `R` spelling, and where should fallback materialization live?
-- Which prepared BLAS wrappers should use internal output-storage conjugation as
-  a workaround for otherwise unavailable readable transform combinations?
 - Which public wrappers should default to `input_temporaries`, and which should
   require `direct_only` unless the caller opts into materialization?
 - What diagnostics should report materialization decisions: copied input,
@@ -1071,6 +1066,9 @@ a supported host batch with reference arithmetic, dispatch it with
 [Provider reproducibility](../architecture/reproducibility.md)
 
 Row-major output swaps both the input matrices and their batch strides.
+An input with the [host GEMM `R` option](blas_lapack_wrappers.md) keeps the
+batch on ordinary GEMM calls, including scheduler tiles for eligible products.
+The grouped and strided CBLAS entry points receive only `N/T/C` plans.
 Host BLAS lowers immediately accessible matrices once. It can prove output
 independence when whole matrix spans are separate or when all the slices
 fit side by side in each column, as in the HOTRG example. Otherwise it runs
@@ -1117,6 +1115,11 @@ uses its own arena and respects its batch limit. A `DebugScheduler` runs
 the entries serially. Without an installed scheduler the caller runs them
 in index order and warns once per process, sharing the warning with other
 uses of `async::execute_batch`.
+
+For a [looped host contraction](tensor_contraction.md) with multiple
+participants, the planner can prove independence across several regular
+batches. The BLAS backend then applies the same work threshold to all of
+their products together and groups adjacent products into ranges.
 
 When `count < async::batch_concurrency()`, each scheduled entry that meets
 the single-product threshold can submit its own isolated tile batch.

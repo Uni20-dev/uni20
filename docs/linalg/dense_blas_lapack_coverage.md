@@ -239,6 +239,12 @@ output. Unscaled matrix copy uses the same stride pairs after the scalar
 and storage orientation pass the representation probe. Copies require disjoint storage
 ranges and default accessors.
 
+For enabled vendor extensions, CMake tests host `cgemm_` and `zgemm_`
+separately for conjugation without transpose (`R`). This option is confined
+to the entry point that passed. Native BLIS can also apply conjugation via
+its typed interface. [Host GEMM dispatch](../architecture/kernel_dispatch.md#host-matrix-layout-repair)
+describes the crossover and the fallback.
+
 CMake probes the selected BLAS library for grouped and strided CBLAS batch
 entry points across all four native BLAS types. These configuration results
 describe provider capabilities. The numerical wrappers that use a given

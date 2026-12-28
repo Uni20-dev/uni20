@@ -237,6 +237,19 @@ TEST(PackedContraction, RealGram) { gram<HostStorage, BlasBackend, double>(); }
 TEST(PackedContraction, ComplexGram) { gram<HostStorage, BlasBackend, cdouble>(); }
 TEST(PackedContraction, OneSided) { one_sided<HostStorage, BlasBackend>(); }
 
+TEST(PackedContraction, CompactConjugatedInputIsPackedBeforeTheGemmProbe)
+{
+  using S = uni20::complex<double>;
+  DenseMatrix<S> a(8, 9), b(9, 10), c(8, 10), expected(8, 10);
+  fill_tensor(a);
+  fill_tensor(b);
+  auto const axes = std::array<std::pair<std::size_t, std::size_t>, 1>{{{1, 0}}};
+  contract(CpuReferenceBackend{}, expected, S{1}, a, conj(b), axes, S{});
+  auto const packed = PackedGemmContractionBackend{BlasBackend{}, b.size() * sizeof(S)};
+  contract(packed, c, S{1}, a, conj(b), axes, S{});
+  expect_values(c, expected);
+}
+
 // The middle product in the three-site ring has two K axes in different
 // physical orders. Its output interleaves the free axes of both inputs.
 template <class S> void split_reduction()
@@ -317,39 +330,35 @@ TEST(PackedContraction, InterleavedBatchRepairsOnlyTheStridedMatrix)
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
       ASSERT_FALSE(events.empty());
       EXPECT_EQ(events.back().selected_backend(), "looped_gemm_contraction");
-      if constexpr (UNI20_HAS_BLIS_GEMM)
+      // The portable batch either submits general-stride BLIS or prepares
+      // one repair plan shared by both products.
+      int batches = 0;
+      for (auto const& e : events)
       {
-        // BLIS multiplies the strided matrices in place, so the batch is one kernel call without copies.
-        int batches = 0;
-        for (auto const& e : events)
+        EXPECT_NE(e.operation, "gemm");
+        if constexpr (UNI20_HAS_BLIS_GEMM)
         {
-          EXPECT_NE(e.operation, "gemm");
-          if (e.operation == "gemm_batch" && e.succeeded())
-          {
-            ++batches;
-            EXPECT_EQ(e.selected_backend(), "portable_gemm_batch");
-          }
           for (auto const& attempt : e.backend_attempts)
             EXPECT_TRUE(attempt.operand_transfers.empty());
         }
-        EXPECT_EQ(batches, 1);
-      }
-      else
-      {
-        int products = 0;
-        for (auto const& e : events)
+        if (e.operation != "gemm_batch" || !e.succeeded()) continue;
+        ++batches;
+        ASSERT_EQ(e.selected_backend(), "portable_gemm_batch");
+        if constexpr (!UNI20_HAS_BLIS_GEMM)
         {
-          if (e.operation != "gemm" || !e.succeeded()) continue;
-          ++products;
-          ASSERT_EQ(e.selected_backend(), "layout_repair_blas");
-          auto const& transfers = e.backend_attempts.back().operand_transfers;
+          auto const selected = std::ranges::find_if(e.backend_attempts, [](auto const& attempt) {
+            return attempt.runtime_result == KernelAttempt::success;
+          });
+          ASSERT_NE(selected, e.backend_attempts.end());
+          auto const& transfers = selected->operand_transfers;
           ASSERT_EQ(transfers.size(), 1u);
           EXPECT_EQ(transfers[0].operand, role);
+          EXPECT_EQ(transfers[0].bytes, (role == "A" ? 3 * 4 : 3 * 3) * sizeof(double));
           EXPECT_EQ(transfers[0].gathered, role == "A" || beta != 0.);
           EXPECT_EQ(transfers[0].scattered, role == "C");
         }
-        EXPECT_EQ(products, 2);
       }
+      EXPECT_EQ(batches, 1);
 #endif
     }
   };

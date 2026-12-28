@@ -71,6 +71,23 @@ struct GemmMetadataPreparation
     bool has_work = false;
 };
 
+// The numerical probes cover only the two host Fortran GEMM entry points.
+template <class Scalar>
+inline constexpr bool gemm_has_conj_no_trans = (std::same_as<Scalar, cfloat> && UNI20_HAS_CGEMM_CONJ_NO_TRANS) ||
+                                               (std::same_as<Scalar, cdouble> && UNI20_HAS_ZGEMM_CONJ_NO_TRANS);
+
+// Evaluate each logical input before swapping A and B for a transposed result.
+// Repair needs to know which original operand would require conjugation alone.
+template <uni20::BlasScalar Scalar>
+constexpr bool gemm_input_supported(MdspanMatrixMetadata const& output, MdspanMatrixMetadata const& input,
+                                    bool use_native_conjugation = true)
+{
+  auto transform = compose(storage_transform(output), storage_transform(input));
+  if (input.needs_conjugation) transform = compose(MatrixTransform::conjugate, transform);
+  if (transform == MatrixTransform::conjugate && use_native_conjugation && gemm_has_conj_no_trans<Scalar>) return true;
+  return blas_trans_char_is_supported<Scalar>(transform);
+}
+
 template <uni20::BlasScalar Scalar>
 auto check_gemm_layouts(std::optional<MdspanMatrixMetadata> const& output_metadata,
                         std::optional<MdspanMatrixMetadata> const& lhs_metadata,
@@ -81,32 +98,8 @@ auto check_gemm_layouts(std::optional<MdspanMatrixMetadata> const& output_metada
     return {.attempt = KernelAttempt::unsupported_layout};
   }
 
-  // The user-provided direct GEMM output must be ordinary writable storage.
-  // Prepared fallbacks may still conjugate that storage before/after a provider
-  // call as an internal workaround for unsupported readable transforms.
-  if (output_metadata->needs_conjugation)
-  {
-    return {.attempt = KernelAttempt::unsupported_transform};
-  }
-
-  auto lhs_transform = storage_transform(*lhs_metadata);
-  if (lhs_metadata->needs_conjugation)
-  {
-    lhs_transform = compose(MatrixTransform::conjugate, lhs_transform);
-  }
-  auto rhs_transform = storage_transform(*rhs_metadata);
-  if (rhs_metadata->needs_conjugation)
-  {
-    rhs_transform = compose(MatrixTransform::conjugate, rhs_transform);
-  }
-
-  if (output_metadata->unit_stride_axis != 0)
-  {
-    auto const original_lhs_transform = lhs_transform;
-    lhs_transform = compose(MatrixTransform::transpose, rhs_transform);
-    rhs_transform = compose(MatrixTransform::transpose, original_lhs_transform);
-  }
-  if (!blas_trans_char_is_supported<Scalar>(lhs_transform) || !blas_trans_char_is_supported<Scalar>(rhs_transform))
+  if (output_metadata->needs_conjugation || !gemm_input_supported<Scalar>(*output_metadata, *lhs_metadata) ||
+      !gemm_input_supported<Scalar>(*output_metadata, *rhs_metadata))
   {
     return {.attempt = KernelAttempt::unsupported_transform};
   }

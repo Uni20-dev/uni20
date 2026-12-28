@@ -111,8 +111,10 @@ joins snapshot the MPO coefficients into a canonical sparse
 `make_two_site_effective_hamiltonian(...)` constructs the operation used by the
 DMRG sweep. It retains identity mapped views of the environments by value, so
 compiling each bond copies descriptor metadata but not environment payload.
-The environment-cache owners must outlive the local solve. MPO payloads are not
-retained after their coefficients have been compiled into `f`.
+The environment-cache owners must keep those payloads alive and unchanged
+throughout the local solve. The operation forms
+[weighted sums of fixed blocks](rabc_contraction_scheduling.md#fixed-environments-in-a-two-site-solve)
+once at construction. It retains no MPO payloads after compiling `f`.
 
 MPO coefficient blocks remain immediately host-readable because construction
 snapshots their scalar values into the sparse `f` plan. Center and environment
