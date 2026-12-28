@@ -258,7 +258,7 @@ TEST(RabcContraction, Binary128Sums)
   check_grouped_products<uni20::test::ScalarPrecisionContext<uni20::float128, false>>();
 }
 #endif
-#if UNI20_HAS_MPLAPACK_MPREAL
+#if UNI20_HAS_MPREAL
 TEST(RabcContraction, MpfrSums)
 {
   check_grouped_products<uni20::test::ScalarPrecisionContext<uni20::mpreal, false, 160>>();

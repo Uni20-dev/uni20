@@ -72,8 +72,8 @@ number of output blocks with sums.
 Independent intermediates and outputs use the output storage's synchronous
 block-batch policy. Outputs are ordered by decreasing estimated cost.
 When several outputs must reuse a buffer, each batch participant keeps
-its buffer and takes the next available output. The scheduler runs even
-a one-buffer batch inside its arena. All contributions to one
+its buffer and takes the next available output. With TBB, even a batch
+with one buffer runs inside the scheduler's arena. Contributions to one
 output stay in the same order regardless of which participant takes it. Dense
 contractions retain the operation-specific nested selector, so direct/looped
 GEMM and reference fallback remain available. A prepared executor is tied
