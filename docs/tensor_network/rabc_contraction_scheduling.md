@@ -87,15 +87,10 @@ operation representing `R += ABC` would instead preserve such blocks.
 
 Only the center `B` changes during a Krylov solve. `TwoSiteEffectiveHamiltonian`
 can therefore form weighted sums of environment matrices at construction.
-Each sum uses its environment's storage, including on CUDA. The prototype
-center supplies the boundary and stored keys. Its precision can be unset
-or differ from that of the center used at application.
-
-The sums use the common precision of the two environments. Two finite
-precisions must agree. If one environment is exact, the other supplies the
-precision. If both are exact, only groups with entirely exact coefficients
-can be combined. Groups with any finite-precision coefficient then keep
-their original terms for scaling during application.
+Each sum uses its environment's storage, including on CUDA, and the common
+precision of the two environments. If both environments are exact, the
+schedule keeps all original terms. The prototype center supplies only the
+boundary and stored keys, so its precision can be unset.
 
 Views with a different accessor from the materialized sum keep their original
 terms. Borrowed environment payloads must remain alive and unchanged for
