@@ -4,7 +4,9 @@ The example in [`examples/models/`](../../examples/models/) implements real,
 square-lattice HOTRG with a one-site unit cell. One round contracts in the y
 direction and then the x direction, targeting `D` states on each fused
 leg. The Gram matrix, truncation methods, contraction geometry, and transfer-matrix
-diagnostics are in `dense_hotrg.hpp`.
+diagnostics are in `dense_hotrg.hpp`. The tensor types, the places, the timers
+and the scaling dimensions are in `dense_tensors.hpp`, which the TRG and the
+model modules use too.
 
 The `svd` and cuTensorNet SVD cuts use
 [cluster-aware truncation](../tensor/operations.md#svd-truncation-and-degenerate-clusters).
@@ -57,55 +59,6 @@ difference of the geometry exponents. Equal exponents cancel even for very
 large represented squares. Near-degenerate eigenvalues use `log1p` to preserve
 their small gap. Only positive eigenvalues larger than 64 working-precision
 epsilons times the leading eigenvalue are reported.
-
-## Step observer, saved steps and replay
-
-`flow` takes an optional last argument, a step observer. It is called as
-`on_step(along, step)`, with `along` of type `axis` and `step` a
-`step_result<R, Place> const&`: the coarse tensor `step.T`, the isometry
-`step.U` and the norm `step.norm` the tensor was divided by. Each round calls it
-for y, then for x, and then calls the round observer `observe(record, T)`.
-The arguments before it must be written out, here with their defaults:
-
-```cpp
-std::vector<saved_step<R>> steps;
-auto const record = flow(unit, D, rounds, nullptr, cut_method::svd, {}, {}, step_saver<R>{&steps});
-```
-
-`dense_hotrg_replay.hpp` uses these calls to carry impurity tensors, blocks in
-which one site has been replaced, beside the pure tensor. A
-`saved_step<R>{along, U, norm}` holds what a replay needs of a half step, and
-`step_saver<R>{&steps}` is a step observer that appends one to a list. A
-`carried<R>` holds the pure tensor, the impurities and `initial_norm`. Four
-functions act on it:
-
-- `start(unit, impurities)` divides the vertex and every impurity by the largest
-  modulus of the vertex, the normalization of `flow`;
-- `advance(state, step)` applies one saved step;
-- `replay(unit, steps, impurities)` is `start` followed by `advance` over the
-  steps in order;
-- `expectation(state, which)` is
-  `torus_trace(impurities[which]) / torus_trace(pure)`.
-
-With `A(X, Y) = apply_isometry(X, Y, U, axis::y)` for a y step and
-`apply_isometry(exchange_axes(X), exchange_axes(Y), U, axis::x)` for an x step,
-`advance` is
-
-```text
-S_i <- ( A(S_i, T) + A(T, S_i) ) scaled by R(1 / norm) / 2      every impurity, with T before the step
-T   <- A(T, T) scaled by R(1 / norm)
-```
-
-The saved norm is used, not recomputed, so the replay rebuilds the pure tensor
-of the flow. An impurity is the average over the sites of the block with one
-site replaced; the sum over the sites is this times the number of sites.
-
-The impurities can be advanced at the same time as the flow, by calling
-`advance` for the two new steps inside the round observer, or later, by calling
-`replay` after the flow. Each half step costs one update contraction for the
-pure tensor and two for each impurity. The replay takes host tensors only. The
-block engine has the same kind of replay, `abelian_hotrg_replay.hpp`; see
-[Abelian HOTRG](abelian_hotrg.md#step-observer-saved-steps-and-replay).
 
 ## Selecting arithmetic
 
@@ -238,14 +191,6 @@ limits, normalization before a potentially overflowing Gram matrix, and
 geometry exponents and tiny spectral gaps are also checked. The strip error
 bound accounts for eigenvalue conditioning through `epsilon * exp(2*pi*X)`.
 These comparisons validate up to 256 bits, below the fixture's 100-digit limit.
-
-`tests/models/test_dense_hotrg_replay.cpp` checks the step observer, the saved
-steps and the replay at the same precisions: the replay rebuilds the flow's
-tensor, and the carried magnetization and energy of the clock and Potts models
-in a field equal the averages of enumerated tori. With the isometries held
-fixed, the carried averages agree with the derivatives of a truncated
-`ln Z / N`: `K <c>` in the field, with `c` what the field multiplies, and `-u`
-in `K`.
 
 The test report records the actual contraction/decomposition dispatch and
 marks unavailable scalar providers and inapplicable complex arithmetic.

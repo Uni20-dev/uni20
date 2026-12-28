@@ -491,7 +491,7 @@ TYPED_TEST(DenseTrg, ExactStripUsesAllAvailableDigits)
   using R = typename C::real_type;
   auto const p = C::precision();
   R const Kc = clock_model::critical_coupling<R>(2, p);
-  R const pi = trg::hotrg::detail::pi_value<R>(p);
+  R const pi = trg::tensors::detail::pi_value<R>(p);
   for (int numerator : {5, 6})
   {
     R const ratio = C::real(numerator) / 5;
@@ -534,7 +534,7 @@ TYPED_TEST(DenseTrg, DivideAndConquerCutKeepsTheSvdCut)
   using C = TypeParam;
   using R = typename C::real_type;
   R const Kc = clock_model::critical_coupling<R>(2, C::precision());
-  if constexpr (!trg::hotrg::divide_and_conquer_supported<R>)
+  if constexpr (!trg::tensors::divide_and_conquer_supported<R>)
   {
     // binary80 and MPFR have only the default driver.
     EXPECT_THROW((void)trg::flow(clock_model::charge_vertex(2, Kc), 8, 1, nullptr, trg::split_method::dc_svd),
