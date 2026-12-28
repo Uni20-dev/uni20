@@ -12,7 +12,9 @@ intermediate storage, and lower-level dense-kernel selector.
   intermediates in the selected leaf storage, and dispatches dense products
   through its nested selector. On the host it sums weighted intermediates
   sharing an output and left block before one final product. Each participant
-  reuses a prepared buffer. Single terms and CUDA use the direct scaled product.
+  reuses a prepared buffer. For sufficiently large chunks of native scalars
+  the host loop uses the BLAS AXPY wrapper. Single terms and CUDA use the
+  direct scaled product.
 
 ## Layering
 

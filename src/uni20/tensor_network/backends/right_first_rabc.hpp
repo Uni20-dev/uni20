@@ -6,8 +6,13 @@
 
 #pragma once
 
+#include <uni20/config.hpp>
+#if UNI20_BACKEND_BLAS
+#include <uni20/backend/blas/backend_blas.hpp>
+#endif
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/core/runtime_precision.hpp>
+#include <uni20/core/scalar_concepts.hpp>
 #include <uni20/linalg/backend_selector.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/elementwise_functions.hpp>
@@ -465,6 +470,20 @@ class PreparedRightFirstRabcContraction {
             else
               return bound_terms_[i].coefficient;
           }();
+#if UNI20_BACKEND_BLAS
+          if constexpr (uni20::detail::has_builtin_blas_real_backend_v<scalar_type> ||
+                        uni20::detail::has_builtin_blas_complex_backend_v<scalar_type>)
+          {
+            // Avoid provider overhead on tiny blocks and short tails.
+            static_assert(std::in_range<blas_int>(chunk));
+            if (count >= 64)
+            {
+              if (i == first) std::fill_n(z, count, scalar_type{});
+              uni20::blas::axpy(static_cast<blas_int>(count), f, x, 1, z, 1);
+              continue;
+            }
+          }
+#endif
           if (i == first)
             for (std::size_t j = 0; j < count; ++j)
               z[j] = f * x[j];

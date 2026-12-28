@@ -70,6 +70,24 @@ void gemv_ref(char trans, int m, int n, T alpha, const T* A, int lda, const T* x
 }
 
 //----------------------------------------------------------------------
+TEST(BLAS_Wrapper, AxpyUsesBothIncrements)
+{
+  auto check = []<typename S>(S alpha) {
+    S const x[] = {S{2}, S{99}, S{-1}, S{99}, S{4}};
+    S y[] = {S{3}, S{7}, S{7}, S{5}, S{7}, S{7}, S{-2}};
+    uni20::blas::axpy(3, alpha, x, 2, y, 3);
+    EXPECT_EQ(y[0], S{3} + alpha * S{2});
+    EXPECT_EQ(y[3], S{5} - alpha);
+    EXPECT_EQ(y[6], S{-2} + alpha * S{4});
+    for (int i : {1, 2, 4, 5})
+      EXPECT_EQ(y[i], S{7});
+  };
+  check(0.5f);
+  check(-0.5);
+  check(uni20::complex<float>{1, -2});
+  check(uni20::complex<double>{-2, 1});
+}
+
 // Tests: real gemm/gemv
 //----------------------------------------------------------------------
 

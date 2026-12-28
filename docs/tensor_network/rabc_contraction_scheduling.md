@@ -45,6 +45,10 @@ The sum is well defined even when the contracted dimensions of the
 different `(B,C)` pairs differ. Each `Y_bc` in the group has as many rows
 as `A_a` has columns and as many columns as `R_r`. The executor visits
 the inputs in bound term order for each cache-sized chunk of the sum.
+With host BLAS enabled, chunks of at least 64 elements use one
+single-threaded AXPY per input for native single- and double-precision
+real and complex values. Smaller chunks, wider scalars, runtime-precision
+scalars and builds without BLAS use an elementwise loop.
 A single term uses `Y_bc` directly with `f_rabc` as the product scale.
 CUDA uses this direct product for every term to avoid separate launches
 for the additions.
@@ -68,7 +72,8 @@ number of output blocks with sums.
 Independent intermediates and outputs use the output storage's synchronous
 block-batch policy. Outputs are ordered by decreasing estimated cost.
 When several outputs must reuse a buffer, each batch participant keeps
-its buffer and takes the next available output. All contributions to one
+its buffer and takes the next available output. The scheduler runs even
+a one-buffer batch inside its arena. All contributions to one
 output stay in the same order regardless of which participant takes it. Dense
 contractions retain the operation-specific nested selector, so direct/looped
 GEMM and reference fallback remain available. A prepared executor is tied

@@ -173,7 +173,9 @@ template <class C> void check_grouped_products()
   uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
   auto const q0 = uni20::symmetry::QNum::identity(symmetry);
   auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", uni20::symmetry::U1{1}}});
-  uni20::BlockSpace const space(symmetry, {{q0, 1}, {q1, 1}});
+  // Each sum spans a full 8x8 block, large enough to use AXPY on
+  // native types. The wide cases must still use their own arithmetic.
+  uni20::BlockSpace const space(symmetry, {{q0, 8}, {q1, 8}});
   auto const keys = matrix_keys();
   auto make = [&] {
     if constexpr (C::runtime)
@@ -235,6 +237,11 @@ template <class C> void check_grouped_products()
   check(factor * gap);
 }
 
+TEST(RabcContraction, Binary32Sums) { check_grouped_products<uni20::test::ScalarPrecisionContext<float, false>>(); }
+TEST(RabcContraction, ComplexBinary32Sums)
+{
+  check_grouped_products<uni20::test::ScalarPrecisionContext<float, true>>();
+}
 TEST(RabcContraction, ComplexSumsAndSingleton)
 {
   check_grouped_products<uni20::test::ScalarPrecisionContext<double, true>>();
