@@ -674,12 +674,18 @@ GEMM), then `LayoutRepair<BlasBackend>`, then CPU reference. An explicit
 `backend_list{BlasBackend{}, LayoutRepair<BlasBackend>{}}`. The operation's
 storage selector override still takes precedence.
 
-The repair kernel identifies matrices lacking a directly representable layout.
-It probes the prospective compact column-major operands together with the
-remaining direct operands using the same BLAS transform checks as direct GEMM.
-It gathers staged A and B through their accessors. A staged C is scattered on
-success and gathered first only for nonzero beta. Empty products and zero alpha
-use the existing fallback. The provider call uses the prepared plan once.
+The repair kernel first determines the output layout that GEMM will see.
+If C needs scratch, this is the compact column-major layout. It checks A and B
+against that layout, including any transpose required for row-major output.
+It gathers each input whose strides or final transform the provider cannot
+represent. For example, with three column-major matrices, `conj(A) B` needs
+one gather for A on a provider limited to `N/T/C`. With row-major C, the
+transposed product can use `C` for A and needs no gather.
+
+A gather reads through the input accessor, applying conjugation once.
+The kernel checks all prospective descriptors and the combined scratch size
+before copying. It gathers a staged C only for nonzero beta and scatters the
+result after GEMM. Empty products and zero alpha use the existing fallback.
 
 The per-call scratch limit defaults to 256 MiB. Explicit selectors can set
 `LayoutRepair<BlasBackend>{.scratch_limit_bytes = bytes}`. The host pilot
@@ -699,7 +705,7 @@ looped contraction together. The backend checks the projected layout once,
 reduces the number of ranges to fit, and allocates their scratch before the
 first write. If only one set fits, it reuses that set serially. If none fits,
 repair declines without touching the output.
-Standalone GEMM and uniform batches retain the measured cutoffs.
+Standalone GEMM, direct contractions and uniform batches retain the measured cutoffs.
 [Measurements and decision](https://github.com/Uni20-dev/uni20/issues/304)
 
 A successful repair records each staged operand, the logical byte count per

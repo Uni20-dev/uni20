@@ -26,21 +26,14 @@ tensor-level linalg front ends.
   [LAPACK](../../backend/lapack/) source layers.
 - Keep tensor allocation, symmetry policy, and high-level fallback policy above
   this layer.
-- `try_*` direct wrappers decline layouts and ABI dimensions that cannot be
-  represented without copies. They also decline complex conjugate-only GEMM
-  matrix operands and conjugating GEMV input vectors because the generic
-  provider path is currently gated to the portable `N/T/C` matrix transpose
-  opcodes and GEMV has no vector-conjugation opcode. The transform helper can
-  spell conjugate-only as `R`; OpenBLAS exposes this through
-  `CblasConjNoTrans` and its develop-branch Fortran GEMM dispatcher, while MKL
-  Fortran GEMM rejected `R` in local testing. Checked wrappers treat
-  inconsistent operation dimensions or unsupported direct transforms as logic
-  errors and abort through Uni20 checks. Prepared
-  wrappers that allocate temporaries, or explicit provider extensions such as
-  OpenBLAS conjugate-no-transpose, should make that contract explicit in their
-  names and documentation. Prepared wrappers may also use internal
-  output-storage conjugation as a non-user-visible workaround for unsupported
-  readable transform combinations.
+- One `BlasBackend` serves all linked BLAS libraries. It uses the available
+  direct calls and declines unsupported instances before writing. The portable
+  GEMM wrapper accepts `N`, `T`, and `C`. GEMV has no vector-conjugation flag.
+- [Host GEMM repair](../backends/blas/layout_repair.hpp) owns any copies.
+  It checks each input transform against the planned output storage order.
+  A complex input that needs conjugation alone is gathered through its
+  accessor. An input that can use conjugate transpose stays in place.
+  The repair scratch limit and transfer records cover these gathers.
 - Direct mdspan wrappers must not treat pointer-like `data_handle_type` as
   enough for raw BLAS access. Writable outputs require default-accessor views.
   Readable inputs require default accessors or explicitly lowerable accessors,

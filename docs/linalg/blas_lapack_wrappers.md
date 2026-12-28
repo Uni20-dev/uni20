@@ -397,8 +397,9 @@ Fortran-style `'R'` spelling on the develop branch:
 <https://github.com/OpenMathLib/OpenBLAS/blob/develop/interface/gemm.c>. Intel
 MKL's Fortran GEMM rejected `'R'` in local testing, so any direct `'R'` fast
 path should be explicitly provider-gated rather than assumed as baseline BLAS.
-Otherwise a prepared wrapper must materialize the conjugated readable operand
-and dispatch through the ordinary `N/T/C` path.
+When a host input needs conjugation alone,
+[layout repair](../architecture/kernel_dispatch.md#host-matrix-layout-repair)
+can gather its logical values and dispatch through the ordinary `N/T/C` path.
 
 `storage_transform(view)` returns `normal` when `unit_stride_axis == 0` and
 `transpose` when `unit_stride_axis == 1`. The helper name should describe the
@@ -450,45 +451,13 @@ general rule for LAPACK drivers that overwrite inputs with structured outputs.
 provider-writeable storage target. Operation-specific wrappers normalize any
 output-side transform before dispatch.
 
-There are two different notions that should stay separate:
-
-- A conjugating output view supplied by the caller. The current direct mdspan
-  GEMM layer does not accept this. Logical conjugation is represented by
-  `uni20::conj(mdspan)`, and that view is read-only.
-- Manual conjugation of the output storage by an implementation-owned prepared
-  fallback. This can be a legitimate way to rewrite an otherwise unsupported
-  combination of readable BLAS transforms into the ordinary `N`/`T`/`C`
-  provider character set. It is not user-visible and does not require a
-  `conjugate_output` flag on the direct wrapper.
-
-For example, after composing row-major storage, input view conjugation, and
-operation-specific normalization, the best lowering may require a
-conjugate-only readable transform that the baseline provider cannot encode. A
-future prepared GEMM fallback may:
-
-1. conjugate the writable output storage in place before the BLAS call when
-   `beta != 0`, so the accumulated old-output term represents `conj(C_old)`;
-2. conjugate `alpha`, `beta`, and all readable operands logically, which flips
-   each readable transform's conjugation bit and may turn the unsupported
-   conjugate-only case into an ordinary `N`/`T`/`C` provider call;
-3. call BLAS into the same writable storage using the representable transforms;
-4. conjugate the output storage in place after the BLAS call to restore the
-   caller-visible result.
-
-When `beta == 0`, the pre-call output conjugation can be skipped because the old
-output is not read. Uni20 provides the accessor-respecting
-`conjugate_inplace_op` CPU and CUDA reference kernels for this eager storage
-rewrite. The CUDA path supports positive-strided `cfloat` and `cdouble` storage;
-real and integer conjugation is a no-op. The fallback must still be used only
-when the transformed readable operands are all representable by the selected
-provider. If conjugating everything merely moves an unsupported conjugate-only
-transform from one input to another, the prepared wrapper still needs input
-materialization or must decline.
-
-Direct no-copy wrappers should not silently materialize output temporaries. If a
-future backend cannot implement the required provider transform directly, that
-backend-specific wrapper should either expose a clear fallback contract or
-decline before side effects.
+A conjugating view supplied by the caller is read-only. Host GEMM keeps the
+output writable and resolves unsupported conjugations on the inputs.
+For example, a row-major output changes each input transform by a transpose.
+The direct probe and layout repair evaluate that transform for each original
+input before swapping operands. If the output itself needs scratch, its
+prospective compact layout determines the input transforms. A staged output
+requires a read of the old values only for nonzero `beta`.
 
 ## Worked GEMM Example
 

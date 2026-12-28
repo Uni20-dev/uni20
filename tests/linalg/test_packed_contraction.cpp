@@ -237,6 +237,19 @@ TEST(PackedContraction, RealGram) { gram<HostStorage, BlasBackend, double>(); }
 TEST(PackedContraction, ComplexGram) { gram<HostStorage, BlasBackend, cdouble>(); }
 TEST(PackedContraction, OneSided) { one_sided<HostStorage, BlasBackend>(); }
 
+TEST(PackedContraction, CompactConjugatedInputIsPackedBeforeTheGemmProbe)
+{
+  using S = uni20::complex<double>;
+  DenseMatrix<S> a(8, 9), b(9, 10), c(8, 10), expected(8, 10);
+  fill_tensor(a);
+  fill_tensor(b);
+  auto const axes = std::array<std::pair<std::size_t, std::size_t>, 1>{{{1, 0}}};
+  contract(CpuReferenceBackend{}, expected, S{1}, a, conj(b), axes, S{});
+  auto const packed = PackedGemmContractionBackend{BlasBackend{}, b.size() * sizeof(S)};
+  contract(packed, c, S{1}, a, conj(b), axes, S{});
+  expect_values(c, expected);
+}
+
 // The middle product in the three-site ring has two K axes in different
 // physical orders. Its output interleaves the free axes of both inputs.
 template <class S> void split_reduction()

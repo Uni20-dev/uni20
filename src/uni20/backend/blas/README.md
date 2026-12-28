@@ -107,13 +107,13 @@ oneTBB built or selected by Uni20.
   policy.
 - Keep LP64/ILP64 handling centralized here so callers do not duplicate BLAS
   integer assumptions.
-- The generic BLAS wrappers are currently gated to the portable `N/T/C` GEMM
-  transpose opcodes. Some providers expose a conjugate-no-transpose extension:
-  OpenBLAS defines `CblasConjNoTrans`, and its develop-branch Fortran GEMM
-  dispatcher recognizes `R`. This is a provider-specific fast path, not the
-  baseline ABI contract. Higher linalg wrappers should decline direct no-copy
-  conjugate-only complex GEMM until a prepared wrapper materializes the
-  conjugated operand or an explicit backend extension handles it.
+- The linalg layer has one `BlasBackend` for all libraries. Each routine
+  accepts the operations that its linked entry point supports and declines
+  the rest before writing. The portable GEMM transpose options are
+  `N`, `T`, and `C`. The spelling `R` alone does not establish support.
+- [LayoutRepair](../../linalg/backends/blas/layout_repair.hpp) handles
+  matrix copies above this layer. It accounts for scratch space and records
+  each transfer, including a gather that resolves a conjugating accessor.
 
 ## Related Documentation
 

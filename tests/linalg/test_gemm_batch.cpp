@@ -67,6 +67,28 @@ TEST(GemmBatchTest, HostCandidatesMatchIndependentGemms)
 }
 
 #if UNI20_BACKEND_BLAS
+TEST(GemmBatchTest, ConjugationOnlyRepairsEverySliceOrDeclinesBeforeWriting)
+{
+  using S = uni20::complex<double>;
+  constexpr std::size_t n = 8, size = n * n;
+  gemm_batch_op const op{3, size, 0, size};
+  std::vector<S> a(3 * size), b(size, S{1, -1}), c(3 * size, S{7});
+  for (std::size_t i = 0; i < a.size(); ++i)
+    a[i] = S(double(i / size), 2);
+  using Input = uni20::mdspan<S const, batch::Extents, uni20::layout_left>;
+  auto lhs = uni20::conj(Input(a.data(), n, n));
+  Input rhs(b.data(), n, n);
+  uni20::mdspan<S, batch::Extents, uni20::layout_left> output(c.data(), n, n);
+  auto const repair = [](std::size_t bytes) {
+    return PortableGemmBatchBackend{LayoutRepair<BlasBackend>{.scratch_limit_bytes = bytes}};
+  };
+  EXPECT_FALSE(try_dispatch_kernel(repair(size * sizeof(S) - 1), op, output, S{1}, lhs, rhs, S{2}));
+  EXPECT_TRUE(std::ranges::all_of(c, [](S value) { return value == S{7}; }));
+  ASSERT_TRUE(try_dispatch_kernel(repair(size * sizeof(S)), op, output, S{1}, lhs, rhs, S{2}));
+  for (std::size_t i = 0; i < c.size(); ++i)
+    EXPECT_EQ(c[i], S{14} + S{n} * uni20::conj(a[i]) * b[0]);
+}
+
 TEST(GemmBatchTest, UniformLayoutRebindsRowMajorMatricesForEachOuterTuple)
 {
   batch::Case test{"row-major shared rhs", {6, 6, 0, 8}, 2, 4, 3, 4, true};
