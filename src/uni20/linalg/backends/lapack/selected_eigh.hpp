@@ -28,6 +28,7 @@ template <uni20::LapackScalar S> auto scale_eigh_triangle(blas::BlasWritableMatr
     else
       return uni20::lapack::lanhe('M', uplo, a.rows, a.data, a.leading_dimension, &scratch);
   }();
+  ERROR_IF(!uni20::isfinite(norm), "Partial eigensolver requires a finite triangle norm", norm);
   R const small = numeric_limits<R>::min() / numeric_limits<R>::epsilon();
   R const lower = math::sqrt(small);
   R const upper = math::sqrt(R{1} / small);
@@ -42,6 +43,75 @@ template <uni20::LapackScalar S> auto scale_eigh_triangle(blas::BlasWritableMatr
       column[i] *= scale;
   }
   return scale;
+}
+
+// The caller owns the reduced triangle. Keep its reflector coefficients and
+// the complete orthogonal tridiagonal basis until the desired columns are known.
+template <class S> struct EighReduction
+{
+    std::vector<S> tau;
+    std::unique_ptr<make_real_t<S>[]> basis;
+};
+
+template <LapackScalar S>
+KernelAttempt reduce_eigh(blas::BlasWritableMatrix<S> a, char uplo, make_real_t<S>* values, EighReduction<S>& state)
+{
+  using R = make_real_t<S>;
+  auto const order = a.rows;
+  auto const n = static_cast<std::size_t>(order);
+  auto const lwork = try_stedc_workspace(n);
+  auto const liwork = try_lapack_workspace_size(n, 5, 3);
+  if (!lwork || !liwork) return KernelAttempt::unsupported_shape;
+  auto const scale = scale_eigh_triangle(a, uplo);
+  std::vector<R> e(n);
+  state.tau.resize(n);
+  auto reduce = [&](S* work, blas_int size) {
+    if constexpr (uni20::LapackReal<S>)
+      uni20::lapack::sytrd(uplo, order, a.data, a.leading_dimension, values, e.data(), state.tau.data(), work, size);
+    else
+      uni20::lapack::hetrd(uplo, order, a.data, a.leading_dimension, values, e.data(), state.tau.data(), work, size);
+  };
+  S query{};
+  reduce(&query, -1);
+  auto const size = workspace_size(query);
+  auto work = std::make_unique_for_overwrite<S[]>(size);
+  reduce(work.get(), size);
+
+  // Inverse iteration can lose orthogonality for small eigenvalues even with INFO = 0.
+  state.basis = std::make_unique_for_overwrite<R[]>(n * n);
+  auto real_work = std::make_unique_for_overwrite<R[]>(*lwork);
+  std::vector<blas_int> iwork(*liwork);
+  uni20::lapack::stedc('I', order, values, e.data(), state.basis.get(), order, real_work.get(), *lwork, iwork.data(),
+                       *liwork);
+  if (scale != R{1})
+    for (std::size_t i = 0; i < n; ++i)
+      values[i] /= scale;
+  return KernelAttempt::success;
+}
+
+template <LapackScalar S, class Column>
+void transform_eigh(blas::BlasWritableMatrix<S> a, char uplo, EighReduction<S>& state, blas::BlasWritableMatrix<S> z,
+                    Column column)
+{
+  auto const order = a.rows;
+  auto const n = static_cast<std::size_t>(order);
+  auto const k = z.cols;
+  if (!k) return;
+  for (std::size_t j = 0; j < static_cast<std::size_t>(k); ++j)
+    std::copy_n(state.basis.get() + column(j) * n, n, z.data + j * z.leading_dimension);
+  auto apply = [&](S* work, blas_int size) {
+    if constexpr (uni20::LapackReal<S>)
+      uni20::lapack::ormtr('L', uplo, 'N', order, k, a.data, a.leading_dimension, state.tau.data(), z.data,
+                           z.leading_dimension, work, size);
+    else
+      uni20::lapack::unmtr('L', uplo, 'N', order, k, a.data, a.leading_dimension, state.tau.data(), z.data,
+                           z.leading_dimension, work, size);
+  };
+  S query{};
+  apply(&query, -1);
+  auto const size = workspace_size(query);
+  auto work = std::make_unique_for_overwrite<S[]>(size);
+  apply(work.get(), size);
 }
 
 template <class Values, class Vectors, class Matrix>
@@ -66,48 +136,13 @@ KernelAttempt try_selected_eigh(selected_self_adjoint_eigh_op const& op, Values&
   auto z = blas::try_lapack_writable_matrix(vectors);
   auto w = blas::try_lapack_writable_vector(values);
   if (!a || !z || !w) return KernelAttempt::unsupported_layout;
-  auto const lwork = try_stedc_workspace(n);
-  auto const liwork = try_lapack_workspace_size(n, 5, 3);
-  if (!lwork || !liwork) return KernelAttempt::unsupported_shape;
   auto const uplo = lapack_triangle(op.triangle);
-  auto const k = static_cast<blas_int>(count);
-  std::vector<real> d(n), e(n);
-  std::vector<scalar> tau(n);
-  auto reduce = [&](scalar* work, blas_int size) {
-    if constexpr (uni20::LapackReal<scalar>)
-      uni20::lapack::sytrd(uplo, order, a->data, a->leading_dimension, d.data(), e.data(), tau.data(), work, size);
-    else
-      uni20::lapack::hetrd(uplo, order, a->data, a->leading_dimension, d.data(), e.data(), tau.data(), work, size);
-  };
-  auto back_transform = [&](scalar* work, blas_int size) {
-    if constexpr (uni20::LapackReal<scalar>)
-      uni20::lapack::ormtr('L', uplo, 'N', order, k, a->data, a->leading_dimension, tau.data(), z->data,
-                           z->leading_dimension, work, size);
-    else
-      uni20::lapack::unmtr('L', uplo, 'N', order, k, a->data, a->leading_dimension, tau.data(), z->data,
-                           z->leading_dimension, work, size);
-  };
-  scalar reduce_query{}, transform_query{};
-  reduce(&reduce_query, -1);
-  back_transform(&transform_query, -1);
-  auto const size = std::max(workspace_size(reduce_query), workspace_size(transform_query));
-  auto work = std::make_unique_for_overwrite<scalar[]>(size);
-  auto const scale = scale_eigh_triangle(*a, uplo);
-  reduce(work.get(), size);
-
-  // Inverse iteration can lose orthogonality for small eigenvalues even with INFO = 0.
-  // Solve the real tridiagonal problem completely, then apply Q only to the requested columns.
-  auto basis = std::make_unique_for_overwrite<real[]>(n * n);
-  auto real_work = std::make_unique_for_overwrite<real[]>(*lwork);
-  std::vector<blas_int> iwork(*liwork);
-  uni20::lapack::stedc('I', order, d.data(), e.data(), basis.get(), order, real_work.get(), *lwork, iwork.data(),
-                       *liwork);
-  for (std::size_t j = 0; j < count; ++j)
-  {
-    w->data[j] = d[first + j] / scale;
-    std::copy_n(basis.get() + (first + j) * n, n, z->data + j * z->leading_dimension);
-  }
-  back_transform(work.get(), size);
+  EighReduction<scalar> reduction;
+  std::vector<real> d(n);
+  auto attempt = reduce_eigh(*a, uplo, d.data(), reduction);
+  if (attempt != KernelAttempt::success) return attempt;
+  std::copy_n(d.data() + first, count, w->data);
+  transform_eigh(*a, uplo, reduction, *z, [first](std::size_t j) { return first + j; });
   return KernelAttempt::success;
 }
 

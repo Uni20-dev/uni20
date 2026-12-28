@@ -160,7 +160,7 @@ void check_algebraic_weights(auto place)
   EXPECT_NEAR(modulus.truncation.discarded_weight, 31. / 92., 1e-13);
 
   // Cancellation can leave a whole charge sector at the rounding scale of another.
-  // Keep computes the negative eigenvalue as a probe. Split sees it only in the remaining trace.
+  // CUDA Split sees the negative eigenvalue only in the remaining trace.
   BlockSpace const z(sym, {{q0, 1}, {make_qnum(sym, {{"N", 1}}), 2}});
   Matrix<double> noisy(sym, Codomain{z}, Domain{z});
   noisy.block(a)[0, 0] = 1.;
@@ -180,8 +180,7 @@ void check_algebraic_weights(auto place)
   single.block(a)[0, 0] = 5.;
   single.block(a)[1, 1] = 4.;
   single.block(a)[2, 2] = -1.;
-  // A positive discarded sum (4 - 1) hides the sign. With a probe only 5 and 4 are
-  // computed, leaving a negative trace. A gap window forces the complete solve.
+  // With CUDA lookahead the negative value is visible in the remaining trace.
   for (double window : {0., 1.})
   {
     auto const cut =
@@ -219,6 +218,82 @@ template <class R> void check_rounded_gram(auto place)
     EXPECT_TRUE(uni20::isfinite(cut.truncation.discarded_weight));
     EXPECT_GE(cut.truncation.discarded_weight, R{0});
     EXPECT_LE(cut.truncation.discarded_weight, 32 * numeric_limits<R>::epsilon());
+  }
+}
+
+TEST(BlockEighMaps, DiscardedWeightUsesTheSmallEigenvaluesAtEveryScale)
+{
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{QNum::identity(sym), 4}});
+  for (auto scale : {1e-240, 1., 1e240})
+  {
+    Matrix<cdouble> input(sym, Codomain{x}, Domain{x});
+    auto a = input.block(BlockKey<2>{});
+    // The leading two eigenvalues sum to 2 * scale. Subtracting their
+    // computed sum from the trace perturbs the relative accuracy of the tail.
+    a[0, 0] = .9 * scale;
+    a[1, 1] = 1.1 * scale;
+    a[1, 0] = cdouble{0, .2 * scale};
+    a[0, 1] = numeric_limits<double>::quiet_NaN(); // ignored upper triangle
+    a[2, 2] = 1e-9 * scale;
+    a[3, 3] = 1e-12 * scale;
+    auto const result =
+        linalg::truncated_eigh(input, {.maximum_retained_extent = 2, .clusters = {.mode = linalg::ClusterMode::Split}},
+                               {.triangle = linalg::MatrixTriangle::Lower});
+    double const tail = 1e-9 + 1e-12;
+    EXPECT_EQ(result.truncation.retained_rank, 2u);
+    EXPECT_NEAR(result.truncation.discarded_weight / (tail / (2 + tail)), 1., 2e-14);
+  }
+}
+
+TEST(BlockEighMaps, PositiveTailCannotMaskANegativeEigenvalue)
+{
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{QNum::identity(sym), 4}});
+  Matrix<double> input(sym, Codomain{x}, Domain{x});
+  auto a = input.block(BlockKey<2>{});
+  for (int i = 0; i < 4; ++i)
+    a[i, i] = std::array{8., 5., 2., -1.}[i];
+  // Even with one extra probe the remaining trace is positive.
+  auto result = linalg::truncated_eigh(input, {.maximum_retained_extent = 1});
+  EXPECT_EQ(result.truncation.retained_rank, 1u);
+  EXPECT_TRUE(math::isnan(result.truncation.discarded_weight));
+}
+
+TEST(BlockEighMaps, GlobalClusterExpandsOrDropsAcrossCharges)
+{
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{QNum::identity(sym), 5}, {make_qnum(sym, {{"N", 1}}), 5}});
+  Matrix<double> input(sym, Codomain{x}, Domain{x});
+  for (int i = 0; i < 5; ++i)
+  {
+    input.block_by_ordinal(0)[i, i] = std::array{9., 7., 7., 7., 1.}[i];
+    input.block_by_ordinal(1)[i, i] = std::array{7., 7., 7., 7., 2.}[i];
+  }
+  for (auto mode : {linalg::ClusterMode::Keep, linalg::ClusterMode::Drop, linalg::ClusterMode::Split})
+  {
+    auto result = linalg::truncated_eigh(input, {.maximum_retained_extent = 2, .clusters = {.mode = mode}});
+    auto const count = mode == linalg::ClusterMode::Keep ? 8u : mode == linalg::ClusterMode::Drop ? 1u : 2u;
+    EXPECT_EQ(result.truncation.retained_rank, count);
+    EXPECT_EQ(result.truncation.cluster_adjustment, static_cast<std::ptrdiff_t>(count) - 2);
+    EXPECT_NEAR(result.truncation.discarded_weight, (3. + 7. * (8 - count)) / 61., 1e-14);
+    auto full = block_eigh(input, {.clusters = {.mode = mode}});
+    auto ref = materialize_eigh(full, select_eigh_states(full, 2));
+    expect_same(result.eigenvalues, ref.eigenvalues);
+    EXPECT_EQ(result.eigenvectors.domain(), ref.eigenvectors.domain());
+  }
+}
+
+TEST(BlockEighMapsDeathTest, RejectsNonfiniteSelectedTriangle)
+{
+  Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{QNum::identity(sym), 4}});
+  Matrix<double> input(sym, Codomain{x}, Domain{x});
+  for (auto value : {numeric_limits<double>::infinity(), numeric_limits<double>::quiet_NaN()})
+  {
+    input.block(BlockKey<2>{})[1, 2] = value;
+    EXPECT_DEATH((void)linalg::truncated_eigh(input, {.maximum_retained_extent = 1}),
+                 "Partial eigensolver requires a finite triangle norm");
   }
 }
 
