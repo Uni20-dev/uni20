@@ -3,22 +3,32 @@
 #include <uni20/linalg/backends/lapack/self_adjoint_eigh.hpp>
 
 #include <memory>
+#include <optional>
 
 namespace uni20::linalg
 {
 namespace lapack_detail
 {
 
+struct SelectedEighPlan
+{
+    blas_int real_work;
+    blas_int integer_work;
+};
+
 // For COMPZ='I', STEDC needs at most n^2 + 4n + 1 real and 5n + 3 integer
 // entries. The real bound also covers the separate n-by-n eigenvector array.
-constexpr auto try_stedc_workspace(std::size_t n)
+constexpr std::optional<SelectedEighPlan> try_selected_eigh_plan(std::size_t n)
 {
+  if (n == 0) return std::nullopt;
   auto const linear = try_lapack_workspace_size(n, 4, 1);
-  return linear ? try_lapack_workspace_size(n, n, *linear) : std::nullopt;
+  auto const real = linear ? try_lapack_workspace_size(n, n, *linear) : std::nullopt;
+  auto const integer = try_lapack_workspace_size(n, 5, 3);
+  if (!real || !integer) return std::nullopt;
+  return SelectedEighPlan{*real, *integer};
 }
 
-// Match SYEVD/HEEVD scaling before reduction. Only the specified triangle is input.
-template <uni20::LapackScalar S> auto scale_eigh_triangle(blas::BlasWritableMatrix<S> a, char uplo)
+template <uni20::LapackScalar S> auto finite_eigh_triangle_norm(blas::BlasWritableMatrix<S> a, char uplo)
 {
   using R = make_real_t<S>;
   R scratch{};
@@ -29,6 +39,14 @@ template <uni20::LapackScalar S> auto scale_eigh_triangle(blas::BlasWritableMatr
       return uni20::lapack::lanhe('M', uplo, a.rows, a.data, a.leading_dimension, &scratch);
   }();
   ERROR_IF(!uni20::isfinite(norm), "Partial eigensolver requires a finite triangle norm", norm);
+  return norm;
+}
+
+// Match SYEVD/HEEVD scaling before reduction. Only the specified triangle is input.
+template <uni20::LapackScalar S> auto scale_eigh_triangle(blas::BlasWritableMatrix<S> a, char uplo)
+{
+  using R = make_real_t<S>;
+  auto const norm = finite_eigh_triangle_norm(a, uplo);
   R const small = numeric_limits<R>::min() / numeric_limits<R>::epsilon();
   R const lower = math::sqrt(small);
   R const upper = math::sqrt(R{1} / small);
@@ -54,14 +72,13 @@ template <class S> struct EighReduction
 };
 
 template <LapackScalar S>
-KernelAttempt reduce_eigh(blas::BlasWritableMatrix<S> a, char uplo, make_real_t<S>* values, EighReduction<S>& state)
+void reduce_eigh(blas::BlasWritableMatrix<S> a, char uplo, make_real_t<S>* values, EighReduction<S>& state,
+                 SelectedEighPlan plan)
 {
   using R = make_real_t<S>;
   auto const order = a.rows;
   auto const n = static_cast<std::size_t>(order);
-  auto const lwork = try_stedc_workspace(n);
-  auto const liwork = try_lapack_workspace_size(n, 5, 3);
-  if (!lwork || !liwork) return KernelAttempt::unsupported_shape;
+  auto const [lwork, liwork] = plan;
   auto const scale = scale_eigh_triangle(a, uplo);
   std::vector<R> e(n);
   state.tau.resize(n);
@@ -79,14 +96,13 @@ KernelAttempt reduce_eigh(blas::BlasWritableMatrix<S> a, char uplo, make_real_t<
 
   // Inverse iteration can lose orthogonality for small eigenvalues even with INFO = 0.
   state.basis = std::make_unique_for_overwrite<R[]>(n * n);
-  auto real_work = std::make_unique_for_overwrite<R[]>(*lwork);
-  std::vector<blas_int> iwork(*liwork);
-  uni20::lapack::stedc('I', order, values, e.data(), state.basis.get(), order, real_work.get(), *lwork, iwork.data(),
-                       *liwork);
+  auto real_work = std::make_unique_for_overwrite<R[]>(lwork);
+  std::vector<blas_int> iwork(liwork);
+  uni20::lapack::stedc('I', order, values, e.data(), state.basis.get(), order, real_work.get(), lwork, iwork.data(),
+                       liwork);
   if (scale != R{1})
     for (std::size_t i = 0; i < n; ++i)
       values[i] /= scale;
-  return KernelAttempt::success;
 }
 
 template <LapackScalar S, class Column>
@@ -136,11 +152,12 @@ KernelAttempt try_selected_eigh(selected_self_adjoint_eigh_op const& op, Values&
   auto z = blas::try_lapack_writable_matrix(vectors);
   auto w = blas::try_lapack_writable_vector(values);
   if (!a || !z || !w) return KernelAttempt::unsupported_layout;
+  auto const plan = try_selected_eigh_plan(n);
+  if (!plan) return KernelAttempt::unsupported_shape;
   auto const uplo = lapack_triangle(op.triangle);
   EighReduction<scalar> reduction;
   std::vector<real> d(n);
-  auto attempt = reduce_eigh(*a, uplo, d.data(), reduction);
-  if (attempt != KernelAttempt::success) return attempt;
+  reduce_eigh(*a, uplo, d.data(), reduction, *plan);
   std::copy_n(d.data() + first, count, w->data);
   transform_eigh(*a, uplo, reduction, *z, [first](std::size_t j) { return first + j; });
   return KernelAttempt::success;

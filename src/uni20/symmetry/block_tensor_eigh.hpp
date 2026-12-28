@@ -810,9 +810,21 @@ auto host_truncated_eigh(Source const& input, BlockEighOptions<make_real_t<block
     sector.codomain_fragments = std::move(group.fragments);
     sector.eigenvalues = Tensor<R, 1>(uninitialized, n);
     sector.eigenvectors = std::move(matrix);
+    if (n == 0) return;
     auto a = linalg::blas::try_lapack_writable_matrix(sector.eigenvectors.mdspan());
-    if (!a || reduce_eigh(*a, uplo, sector.eigenvalues.data(), reductions[i]) != linalg::KernelAttempt::success)
-      throw std::length_error("block eigensolver workspace exceeds LAPACK integer range");
+    if (!a) throw std::length_error("block eigensolver dimensions exceed LAPACK integer range");
+    if (auto const workspace = try_selected_eigh_plan(n))
+    {
+      reduce_eigh(*a, uplo, sector.eigenvalues.data(), reductions[i], *workspace);
+      sector.used_selected_range = true;
+    }
+    else
+    {
+      // SYEV/HEEV use linear workspace and overwrite the original triangle with the full basis.
+      finite_eigh_triangle_norm(*a, uplo);
+      linalg::self_adjoint_eigh(sector.eigenvalues, sector.eigenvectors, {.triangle = d.options_.triangle},
+                                d.precision_);
+    }
     d.rank_sector(sector);
   });
   d.rank_candidates();
@@ -824,6 +836,7 @@ auto host_truncated_eigh(Source const& input, BlockEighOptions<make_real_t<block
   execute_sector_batch(typename D::block_execution_policy{}, order.size(), [&](std::size_t task) {
     auto const i = order[task];
     auto& sector = d.sectors_[i];
+    if (!sector.used_selected_range) return;
     auto const& indices = plan.sector_indices[i];
     auto matrix = std::move(sector.eigenvectors);
     auto state = std::move(reductions[i]);
@@ -835,11 +848,11 @@ auto host_truncated_eigh(Source const& input, BlockEighOptions<make_real_t<block
     auto z = linalg::blas::try_lapack_writable_matrix(sector.eigenvectors.mdspan());
     transform_eigh(*a, uplo, state, *z, [&](std::size_t j) { return sector.columns[indices[j]]; });
   });
-  // The global prefix selects consecutive local ranks, already in output order.
+  // Transformed columns follow local rank. Full bases remain in ascending provider order.
   auto vectors =
       make_sector_columns(d, plan, [](auto& output, auto const& sector, auto const& fragment, auto const& indices) {
         write_host_sector_columns(output, fragment, indices, [&](index_type row, std::size_t rank) -> auto const& {
-          return sector.eigenvectors[row, rank];
+          return sector.eigenvectors[row, sector.used_selected_range ? rank : sector.columns[rank]];
         });
       });
   return linalg::TruncatedEighResult{std::move(values), std::move(vectors), std::move(info)};

@@ -1123,7 +1123,14 @@ sector of dimension `n`, these occupy `n²` input scalars and `n²` real
 scalars plus linear storage. The global ranking and cluster rules use
 the complete spectra. Only selected columns receive the back transformation
 by `ormtr` or `unmtr`. In modulus order these columns can come from both
-ends of the provider spectrum. Other host configurations use full solves.
+ends of the provider spectrum.
+
+Before reducing each sector the host checks that the `n² + 4n + 1` real
+and `5n + 3` integer workspace sizes for `stedc` fit the LAPACK integer
+type. If either exceeds its range, the host uses `syev` or `heev` with
+linear workspace for that sector and gathers the selected columns from
+the full basis. Both paths use the same global ranking. Other host
+configurations use full solves.
 
 The host adds discarded eigenvalues directly from the small end of the
 global ranking. In modulus order it squares the scaled values. With a
