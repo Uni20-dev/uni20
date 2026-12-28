@@ -103,6 +103,21 @@ TEST(TbbNumaScheduler, LightweightBatchExecutesEveryIndex)
     EXPECT_EQ(count.load(std::memory_order_relaxed), 1);
 }
 
+TEST(TbbNumaScheduler, BatchConcurrencyPreviewsOneArenaWithoutAdvancingPlacement)
+{
+  TbbNumaScheduler scheduler;
+  ScopedScheduler installed(&scheduler);
+  auto const& nodes = scheduler.numa_nodes();
+  using Control = oneapi::tbb::global_control;
+  auto const limit = Control::active_value(Control::max_allowed_parallelism);
+  auto const expected = std::min<std::size_t>(oneapi::tbb::info::default_concurrency(nodes.front()), limit);
+  EXPECT_EQ(batch_concurrency(), expected);
+  execute_batch(1, [&](std::size_t) { EXPECT_EQ(batch_concurrency(), expected); });
+  scheduler.schedule([]() static -> AsyncTask { co_return; }());
+  scheduler.run_all();
+  EXPECT_EQ(scheduler.scheduled_count_for(nodes[1 % nodes.size()]), 1u);
+}
+
 TEST(TbbNumaScheduler, NestedBatchesReuseTheCallingArena)
 {
   TbbNumaScheduler scheduler;

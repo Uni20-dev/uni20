@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <oneapi/tbb/concurrent_queue.h>
+#include <oneapi/tbb/global_control.h>
 #include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/task.h>
 #include <oneapi/tbb/task_arena.h>
@@ -90,6 +91,14 @@ class TbbScheduler : public IAsyncScheduler {
     {
       // ensure all tasks finish before destruction
       this->wait_for_submitted_tasks();
+    }
+
+    /// \brief Limit arena participation by the configured runner cap and the active process-wide limit.
+    [[nodiscard]] std::size_t batch_concurrency() const override
+    {
+      using Control = oneapi::tbb::global_control;
+      auto const limit = Control::active_value(Control::max_allowed_parallelism);
+      return std::min({arena_concurrency_, batch_options_.maximum_concurrency.value_or(arena_concurrency_), limit});
     }
 
     /// \brief Block until all tasks scheduled on this scheduler are complete.
@@ -176,7 +185,7 @@ class TbbScheduler : public IAsyncScheduler {
     {
       // Serial batches must occupy the same arena as coroutine activations.
       // Running this loop outside execute() could overlap an enqueued task.
-      if (arena_.max_concurrency() == 1)
+      if (arena_concurrency_ == 1)
       {
         for (std::size_t index = 0; index < batch.size(); ++index)
           batch(index);
@@ -189,8 +198,7 @@ class TbbScheduler : public IAsyncScheduler {
         return;
       }
 
-      std::size_t const runner_count =
-          std::min(*batch_options_.maximum_concurrency, static_cast<std::size_t>(arena_.max_concurrency()));
+      std::size_t const runner_count = std::min(*batch_options_.maximum_concurrency, arena_concurrency_);
       if (runner_count >= batch.size())
       {
         oneapi::tbb::parallel_for(std::size_t{0}, batch.size(), [&](std::size_t index) { batch(index); });
@@ -349,6 +357,9 @@ class TbbScheduler : public IAsyncScheduler {
     }
 
     oneapi::tbb::task_arena arena_;
+    // Read the configured capacity before oneTBB can initialize an automatic
+    // arena concurrently with a query from another application thread.
+    std::size_t const arena_concurrency_ = static_cast<std::size_t>(arena_.max_concurrency());
     // Activations are independent coroutines, so their group must not take its cancellation from
     // whichever task happens to submit first. A default group is bound at its first enqueue to the
     // context of the task the submitting thread is running, such as a batch item: an exception in

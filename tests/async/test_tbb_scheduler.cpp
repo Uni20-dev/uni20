@@ -10,6 +10,7 @@
 
 #include "../common/env_var_guard.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -118,6 +119,34 @@ TEST(TbbScheduler, IsolatedBatchCompletesInsideCancelledTaskGroup)
     for (auto const& count : counts)
       EXPECT_EQ(count.load(), 1);
   }
+}
+
+TEST(TbbScheduler, BatchConcurrencyUsesTheInstalledSchedulerAndCurrentLimits)
+{
+  using Control = oneapi::tbb::global_control;
+  ScopedScheduler none(nullptr);
+  EXPECT_EQ(batch_concurrency(), 1u);
+  DebugScheduler debug;
+  ScopedScheduler serial(&debug);
+  EXPECT_EQ(batch_concurrency(), 1u);
+
+  TbbScheduler single(1);
+  EXPECT_EQ(single.batch_concurrency(), 1u);
+  TbbScheduler arena{2, {.maximum_concurrency = 4}};
+  TbbScheduler capped{4, {.maximum_concurrency = 2}};
+  TbbScheduler uncapped(4);
+  auto const global = Control::active_value(Control::max_allowed_parallelism);
+  auto const expected = std::min<std::size_t>(2, global);
+  EXPECT_EQ(arena.batch_concurrency(), expected);
+  EXPECT_EQ(uncapped.batch_concurrency(), std::min<std::size_t>(4, global));
+  ScopedScheduler installed(&capped);
+  EXPECT_EQ(batch_concurrency(), expected);
+  {
+    Control const limit(Control::max_allowed_parallelism, 1);
+    EXPECT_EQ(batch_concurrency(), 1u);
+    EXPECT_EQ(arena.batch_concurrency(), 1u);
+  }
+  EXPECT_EQ(batch_concurrency(), expected);
 }
 
 TEST(TbbScheduler, LightweightBatchConcurrencyCanBeLimitedIndependentlyOfArena)

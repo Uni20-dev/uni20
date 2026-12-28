@@ -217,6 +217,8 @@ GemmBatchCall run_large_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> con
     run_prepared_batch_loop(batch, plan, alpha, beta);
     return GemmBatchCall::loop;
   }
+  // Only subdivide large entries when whole products leave participants idle.
+  bool const tile_entries = batch.count < async::batch_concurrency();
   async::execute_batch(
       batch.count,
       [&](std::size_t i) {
@@ -224,7 +226,10 @@ GemmBatchCall run_large_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> con
         entry.output.data += i * batch.output_stride;
         entry.lhs.data += i * batch.lhs_stride;
         entry.rhs.data += i * batch.rhs_stride;
-        blas::detail::execute_gemm(entry, alpha, beta);
+        if (tile_entries)
+          blas::detail::execute_gemm(entry, alpha, beta);
+        else
+          blas::detail::execute_whole_gemm(entry, alpha, beta);
       },
       async::BatchIsolation::isolated);
   return GemmBatchCall::scheduled;

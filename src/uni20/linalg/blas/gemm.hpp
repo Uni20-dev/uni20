@@ -13,6 +13,7 @@
 #include <uni20/linalg/kernel_attempt.hpp>
 
 #include <concepts>
+#include <functional>
 #include <type_traits>
 
 namespace uni20::linalg::blas
@@ -182,15 +183,53 @@ auto prepare_gemm(OutputMdspan&& output, LhsMdspan&& lhs, RhsMdspan&& rhs)
                               bind_gemm<Scalar>(metadata, output.data_handle(), lhs.data_handle(), rhs.data_handle())};
 }
 
-template <uni20::BlasScalar Scalar>
-void execute_gemm(GemmPlan<Scalar> const& plan, Scalar alpha, Scalar beta, ::uni20::blas::CallOptions options = {})
+inline constexpr double gemm_parallel_threshold = 16 * 1024 * 1024;
+
+// The callback borrows the lowered operands until the synchronous batch
+// returns. Origins are element indices, possibly wider than the BLAS ABI.
+using GemmTileCall = std::function<void(std::size_t, std::size_t, blas_int, blas_int)>;
+void execute_large_gemm(blas_int m, blas_int n, GemmTileCall const& call);
+
+template <class Scalar, class Call> void for_each_gemm_tile(blas_int m, blas_int n, blas_int k, Call const& call)
 {
-  if (!plan.has_work) return;
+  if constexpr (uni20::detail::has_builtin_blas_real_backend_v<Scalar> ||
+                uni20::detail::has_builtin_blas_complex_backend_v<Scalar>)
+  {
+    // Estimate in floating point so the product cannot overflow a BLAS integer.
+    if (static_cast<double>(m) * n * k >= gemm_parallel_threshold) return execute_large_gemm(m, n, std::cref(call));
+  }
+  call(0, 0, m, n);
+}
+
+template <uni20::BlasScalar Scalar>
+void execute_whole_gemm(GemmPlan<Scalar> const& plan, Scalar alpha, Scalar beta,
+                        ::uni20::blas::CallOptions options = {})
+{
   auto const& [output, lhs, rhs, has_work, swapped_inputs] = plan;
   ::uni20::blas::gemm(blas_trans_char<Scalar>(lhs.transform), blas_trans_char<Scalar>(rhs.transform), output.rows,
                       output.cols, transformed_cols(lhs.rows, lhs.cols, lhs.transform), alpha, lhs.data,
                       lhs.leading_dimension, rhs.data, rhs.leading_dimension, beta, output.data,
                       output.leading_dimension, options);
+}
+
+template <uni20::BlasScalar Scalar>
+void execute_gemm(GemmPlan<Scalar> const& plan, Scalar alpha, Scalar beta, ::uni20::blas::CallOptions options = {})
+{
+  if (!plan.has_work) return;
+  if (options.exclusive_arena) return execute_whole_gemm(plan, alpha, beta, options);
+  auto const& [output, lhs, rhs, has_work, swapped_inputs] = plan;
+  auto const k = transformed_cols(lhs.rows, lhs.cols, lhs.transform);
+  // The plan has already transposed row-major output. Move along rows of
+  // op(A) and columns of op(B), keeping the full K and the original pitches.
+  for_each_gemm_tile<Scalar>(output.rows, output.cols, k, [&](std::size_t i, std::size_t j, blas_int m, blas_int n) {
+    auto tile = plan;
+    tile.lhs.data += i * (swaps_axes(lhs.transform) ? lhs.leading_dimension : 1);
+    tile.rhs.data += j * (swaps_axes(rhs.transform) ? 1 : rhs.leading_dimension);
+    tile.output.data += i + j * output.leading_dimension;
+    tile.output.rows = m;
+    tile.output.cols = n;
+    execute_whole_gemm(tile, alpha, beta, options);
+  });
 }
 
 } // namespace detail
