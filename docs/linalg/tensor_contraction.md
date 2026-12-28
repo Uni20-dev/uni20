@@ -230,7 +230,7 @@ algorithm. Backends may implement the following hierarchy:
 | Looped GEMM | Batch disjoint rank-two products over residual free indices. | Implemented by `LoopedGemmContractionBackend` for jointly mergeable K. |
 | CUDA reference | One thread per output element sums products along the paired axes. | Handles signed affine strides, buffer offsets and conjugated inputs on one device. |
 | cuTENSOR | Contract directly from CUDA operand strides and paired mode labels. | Available with `UNI20_BACKEND_CUTENSOR=ON`. |
-| Pack-GEMM-unpack | Materialize favorable grouped layouts when packing cost is justified. | Implemented by `PackedGemmContractionBackend` for float, double and complex double with BLAS, and double and complex double with cuBLAS. |
+| Pack-GEMM-unpack | Materialize favorable grouped layouts when packing cost is justified. | Implemented by `PackedGemmContractionBackend` for float, double and complex double with BLAS, and double, complex double and conjugated complex float products with cuBLAS. |
 
 Direct GEMM, looped GEMM, and packing are backend lowerings of `contract_op`; the Tensor
 front end must not replace the semantic operation with transpose/reshape/GEMM.
@@ -245,8 +245,11 @@ and looped backends with the storage selector for nested GEMM and GEMM-batch dis
 then appends the original storage-selector entries as outer contraction
 fallbacks. A host selector containing BLAS tries packed BLAS immediately before
 the CPU reference contraction. The default CUDA order is direct cuBLAS GEMM,
-cuTENSOR contraction, looped cuBLAS GEMM, then CUDA reference contraction.
-When cuBLAS is enabled and cuTENSOR is absent, packed cuBLAS precedes CUDA reference.
+cuTENSOR contraction, looped cuBLAS GEMM, packed cuBLAS, then CUDA reference
+contraction. cuTENSOR applies conjugation independently to either input.
+With cuTENSOR enabled, the default selector only tries packing when at least
+one input is conjugated. Packed cuBLAS accepts complex single precision
+under that same condition in either build.
 Each optional provider enters the selector when configured. The reference
 kernel handles nonadjacent contracted axes directly on the input device.
 

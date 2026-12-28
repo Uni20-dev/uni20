@@ -8,9 +8,14 @@
 namespace uni20::linalg::detail::cutensor_backend
 {
 template <class Spec, std::size_t Rank>
-concept RawOperand =
-    RankedMdspecLike<Spec, Rank> && cuda_reference::is_raw_cuda_mdspec<Spec> &&
-    (StridedMdspecLike<Spec> || Rank == 0) && uni20::detail::StorageSpanMapping<typename Spec::mapping_type>;
+concept OperandLayout = RankedMdspecLike<Spec, Rank> && (StridedMdspecLike<Spec> || Rank == 0) &&
+                        uni20::detail::StorageSpanMapping<typename Spec::mapping_type>;
+
+template <class Spec, std::size_t Rank>
+concept RawOperand = OperandLayout<Spec, Rank> && cuda_reference::is_raw_cuda_mdspec<Spec>;
+
+template <class Spec, std::size_t Rank>
+concept ContractionInput = OperandLayout<Spec, Rank> && cuda_reference::is_supported_cuda_mdspan<Spec>;
 
 template <std::size_t Rank> struct Layout
 {

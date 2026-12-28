@@ -68,10 +68,17 @@ struct Plan
     std::uint64_t workspace_bytes = 0;
 };
 
+/// \brief Unary conjugations applied by a native contraction before multiplication.
+struct ContractionConjugation
+{
+    bool lhs = false;
+    bool rhs = false;
+};
+
 /// \brief Look up or create a plan on the device handle before acquiring any operand or stream.
 /// \return An empty plan when the installed provider declines the device or layout.
 [[nodiscard]] Plan prepare(cuda::DeviceResources& resources, cutensorDataType_t type, TensorLayout lhs,
-                           TensorLayout rhs, TensorLayout output);
+                           TensorLayout rhs, TensorLayout output, ContractionConjugation conjugate = {});
 
 /// \brief Enqueue a prepared contraction with host coefficients and device operands on the supplied stream.
 [[nodiscard]] cuda::AccessCompletion execute(Plan plan, cuda::Stream const& stream, void const* alpha, void const* lhs,

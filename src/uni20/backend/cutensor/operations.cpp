@@ -313,22 +313,21 @@ bool describe(cutensorHandle_t handle, Tensor& tensor, cutensorDataType_t type, 
 }
 
 template <std::size_t N, class DescribeOperation>
-Plan prepare_plan(cuda::DeviceResources& resources, OperationKind kind, cutensorDataType_t type,
-                  std::array<TensorLayout, N> layouts, DescribeOperation describe_operation)
+Plan prepare_plan(cuda::DeviceResources& resources, PlanKey key, std::array<TensorLayout, N> layouts,
+                  DescribeOperation describe_operation)
 {
   int const device = resources.device().ordinal();
   cuda::ScopedDevice guard(device);
   auto& provider = resources.provider_resource<DeviceHandle>(device);
   auto handle = provider.get();
   if (!handle) return {};
-  PlanKey key(kind, type);
   if (provider.cache->enabled()) key.set_layouts(layouts);
   if (auto plan = provider.cache->find(key); plan.plan) return plan;
 
   // Descriptor creation and provider planning do not hold the cache lock.
   std::array<Tensor, N> tensors;
   for (std::size_t i = 0; i < N; ++i)
-    if (!describe(handle, tensors[i], type, layouts[i])) return {};
+    if (!describe(handle, tensors[i], key.type, layouts[i])) return {};
   Operation operation;
   if (!describe_operation(handle, operation, tensors, key)) return {};
   Object<cutensorPlanPreference_t, cutensorDestroyPlanPreference> preference;
@@ -357,10 +356,13 @@ cuda::AccessCompletion submitted(Plan const& plan, cuda::Stream const& stream)
 } // namespace
 
 Plan prepare(cuda::DeviceResources& resources, cutensorDataType_t type, TensorLayout lhs, TensorLayout rhs,
-             TensorLayout output)
+             TensorLayout output, ContractionConjugation conjugate)
 {
+  PlanKey contraction(OperationKind::contraction, type);
+  if (conjugate.lhs) contraction.unary[0] = CUTENSOR_OP_CONJ;
+  if (conjugate.rhs) contraction.unary[1] = CUTENSOR_OP_CONJ;
   return prepare_plan(
-      resources, OperationKind::contraction, type, std::array{lhs, rhs, output},
+      resources, std::move(contraction), std::array{lhs, rhs, output},
       [&](auto handle, Operation& op, auto const& tensors, PlanKey const& key) {
         auto const& [a, b, c] = tensors;
         return supported(cutensorCreateContraction(handle, &op.value, a.value, lhs.modes.data(), key.unary[0], b.value,
@@ -372,7 +374,7 @@ Plan prepare(cuda::DeviceResources& resources, cutensorDataType_t type, TensorLa
 
 Plan prepare(cuda::DeviceResources& resources, cutensorDataType_t type, TensorLayout input, TensorLayout output)
 {
-  return prepare_plan(resources, OperationKind::reduction, type, std::array{input, output},
+  return prepare_plan(resources, {OperationKind::reduction, type}, std::array{input, output},
                       [&](auto handle, Operation& op, auto const& tensors, PlanKey const& key) {
                         auto const& [a, d] = tensors;
                         return supported(cutensorCreateReduction(handle, &op.value, a.value, input.modes.data(),
@@ -387,7 +389,7 @@ Plan prepare_permutation(cuda::DeviceResources& resources, cutensorDataType_t ty
                          TensorLayout output, PermutationMode mode)
 {
   return prepare_plan(
-      resources, mode == PermutationMode::overwrite ? OperationKind::permutation : OperationKind::addition, type,
+      resources, {mode == PermutationMode::overwrite ? OperationKind::permutation : OperationKind::addition, type},
       std::array{input, output}, [&](auto handle, Operation& op, auto const& tensors, PlanKey const& key) {
         auto const& [a, d] = tensors;
         if (key.kind == OperationKind::permutation)

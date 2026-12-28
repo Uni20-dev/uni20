@@ -143,7 +143,7 @@ TEST_F(CutensorContraction, BilinearScalarAndZeroCoefficients)
   EXPECT_EQ(probe_dispatch_kernel(CutensorBackend{}, op, c, cdouble{}, raw, raw, cdouble{}),
             KernelTypeAcceptance::maybe);
   EXPECT_EQ(probe_dispatch_kernel(CutensorBackend{}, op, c, cdouble{}, conjugated, raw, cdouble{}),
-            KernelTypeAcceptance::no);
+            KernelTypeAcceptance::maybe);
   EXPECT_EQ(probe_dispatch_kernel(CutensorBackend{}, op, c, cdouble{}, host_input, raw, cdouble{}),
             KernelTypeAcceptance::no);
   contract(CutensorBackend{}, out, cdouble{1}, a, a, axes, cdouble{});
@@ -151,6 +151,8 @@ TEST_F(CutensorContraction, BilinearScalarAndZeroCoefficients)
   auto empty = to_device(Tensor<cdouble, 1>(0), 0);
   contract(CutensorBackend{}, out, cdouble{1}, empty, empty, axes, cdouble{2});
   EXPECT_EQ(to_host(out)[], cdouble{2} * (host[0] * host[0] + host[1] * host[1]));
+  contract(CutensorBackend{}, out, cdouble{1}, uni20::conj(a), a, axes, cdouble{});
+  EXPECT_EQ(to_host(out)[], cdouble{15});
   host[0] = initial[];
   a = to_device(host, 0);
   out = to_device(initial, 0);
