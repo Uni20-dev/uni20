@@ -400,6 +400,19 @@ namespace uni20::lapack::unchecked
   return static_cast<blas_int>(mplapack_info);
 }
 
+[[nodiscard]] inline blas_int unmqr(char side, char trans, blas_int m, blas_int n, blas_int k,
+                                    uni20::complex<uni20::float128>* a, blas_int lda,
+                                    uni20::complex<uni20::float128>* tau, uni20::complex<uni20::float128>* c,
+                                    blas_int ldc, uni20::complex<uni20::float128>* work, blas_int lwork)
+{
+  UNI20_EXTERNAL_API_CALL(LAPACK, Cunmqr, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  mplapackint mplapack_info = 0;
+  Cunmqr(&side, &trans, static_cast<mplapackint>(m), static_cast<mplapackint>(n), static_cast<mplapackint>(k), a,
+         static_cast<mplapackint>(lda), tau, c, static_cast<mplapackint>(ldc), work, static_cast<mplapackint>(lwork),
+         mplapack_info);
+  return static_cast<blas_int>(mplapack_info);
+}
+
 [[nodiscard]] inline blas_int ormlq(char side, char trans, blas_int m, blas_int n, blas_int k, uni20::float128* a,
                                     blas_int lda, uni20::float128* tau, uni20::float128* c, blas_int ldc,
                                     uni20::float128* work, blas_int lwork)
@@ -407,6 +420,19 @@ namespace uni20::lapack::unchecked
   UNI20_EXTERNAL_API_CALL(LAPACK, Rormlq, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
   mplapackint mplapack_info = 0;
   Rormlq(&side, &trans, static_cast<mplapackint>(m), static_cast<mplapackint>(n), static_cast<mplapackint>(k), a,
+         static_cast<mplapackint>(lda), tau, c, static_cast<mplapackint>(ldc), work, static_cast<mplapackint>(lwork),
+         mplapack_info);
+  return static_cast<blas_int>(mplapack_info);
+}
+
+[[nodiscard]] inline blas_int unmlq(char side, char trans, blas_int m, blas_int n, blas_int k,
+                                    uni20::complex<uni20::float128>* a, blas_int lda,
+                                    uni20::complex<uni20::float128>* tau, uni20::complex<uni20::float128>* c,
+                                    blas_int ldc, uni20::complex<uni20::float128>* work, blas_int lwork)
+{
+  UNI20_EXTERNAL_API_CALL(LAPACK, Cunmlq, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  mplapackint mplapack_info = 0;
+  Cunmlq(&side, &trans, static_cast<mplapackint>(m), static_cast<mplapackint>(n), static_cast<mplapackint>(k), a,
          static_cast<mplapackint>(lda), tau, c, static_cast<mplapackint>(ldc), work, static_cast<mplapackint>(lwork),
          mplapack_info);
   return static_cast<blas_int>(mplapack_info);
@@ -443,6 +469,18 @@ namespace uni20::lapack::unchecked
   UNI20_EXTERNAL_API_CALL(LAPACK, Rgebrd, m, n, a, lda, d, e, tauq, taup, work, lwork);
   mplapackint mplapack_info = 0;
   Rgebrd(static_cast<mplapackint>(m), static_cast<mplapackint>(n), a, static_cast<mplapackint>(lda), d, e, tauq, taup,
+         work, static_cast<mplapackint>(lwork), mplapack_info);
+  return static_cast<blas_int>(mplapack_info);
+}
+
+[[nodiscard]] inline blas_int gebrd(blas_int m, blas_int n, uni20::complex<uni20::float128>* a, blas_int lda,
+                                    uni20::float128* d, uni20::float128* e, uni20::complex<uni20::float128>* tauq,
+                                    uni20::complex<uni20::float128>* taup, uni20::complex<uni20::float128>* work,
+                                    blas_int lwork)
+{
+  UNI20_EXTERNAL_API_CALL(LAPACK, Cgebrd, m, n, a, lda, d, e, tauq, taup, work, lwork);
+  mplapackint mplapack_info = 0;
+  Cgebrd(static_cast<mplapackint>(m), static_cast<mplapackint>(n), a, static_cast<mplapackint>(lda), d, e, tauq, taup,
          work, static_cast<mplapackint>(lwork), mplapack_info);
   return static_cast<blas_int>(mplapack_info);
 }
@@ -1338,6 +1376,19 @@ namespace uni20::lapack::unchecked
   UNI20_EXTERNAL_API_CALL(LAPACK, Rormbr, vect, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
   mplapackint mplapack_info = 0;
   Rormbr(&vect, &side, &trans, static_cast<mplapackint>(m), static_cast<mplapackint>(n), static_cast<mplapackint>(k), a,
+         static_cast<mplapackint>(lda), tau, c, static_cast<mplapackint>(ldc), work, static_cast<mplapackint>(lwork),
+         mplapack_info);
+  return static_cast<blas_int>(mplapack_info);
+}
+
+[[nodiscard]] inline blas_int unmbr(char vect, char side, char trans, blas_int m, blas_int n, blas_int k,
+                                    uni20::complex<uni20::float128>* a, blas_int lda,
+                                    uni20::complex<uni20::float128>* tau, uni20::complex<uni20::float128>* c,
+                                    blas_int ldc, uni20::complex<uni20::float128>* work, blas_int lwork)
+{
+  UNI20_EXTERNAL_API_CALL(LAPACK, Cunmbr, vect, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  mplapackint mplapack_info = 0;
+  Cunmbr(&vect, &side, &trans, static_cast<mplapackint>(m), static_cast<mplapackint>(n), static_cast<mplapackint>(k), a,
          static_cast<mplapackint>(lda), tau, c, static_cast<mplapackint>(ldc), work, static_cast<mplapackint>(lwork),
          mplapack_info);
   return static_cast<blas_int>(mplapack_info);

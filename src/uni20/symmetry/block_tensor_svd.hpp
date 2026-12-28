@@ -1131,7 +1131,7 @@ enum class BlockSvdDriver
 {
   Gesvd,
   Gesdd,
-  Gesvdx,
+  Bdsdc,
   SelectedEigh
 };
 
@@ -1244,7 +1244,8 @@ template <class R> struct OmittedSvdNorm
     R value{};
 };
 
-// Account for the uncomputed tail by measuring a residual. Subtracting nearly
+#if UNI20_BACKEND_CUSOLVER
+// CUDA measures the uncomputed tail from the residual. Subtracting nearly
 // equal squared norms can erase the entire discarded weight.
 template <class Matrix, class Result> auto omitted_svd_norm(Matrix& matrix, Result const& result)
 {
@@ -1262,16 +1263,15 @@ template <class Matrix, class Result> auto omitted_svd_norm(Matrix& matrix, Resu
   linalg::gemm(matrix, T{-1}, scaled, result.right_singular_vectors_adjoint, T{inverse});
   return OmittedSvdNorm<R>{unit, uni20::norm_host(matrix)};
 }
+#endif
 
-// Requesting the whole sector routes the solve to GESVD before the
-// selected driver can attempt an unrepresentable workspace query.
-template <class T>
-constexpr std::size_t host_svd_candidate_count(std::size_t rank, std::size_t largest, std::size_t requested)
+// Route an unrepresentable partial SVD plan to the full solver before reduction.
+constexpr std::size_t host_svd_candidate_count(std::size_t rows, std::size_t columns, std::size_t requested)
 {
-  return requested < rank && linalg::lapack_detail::try_gesvdx_workspace<T>(rank, largest) ? requested : rank;
+  auto const rank = std::min(rows, columns);
+  return requested < rank && linalg::lapack_detail::try_leading_svd_plan(rows, columns) ? requested : rank;
 }
 
-// Empty when the selected driver does not deliver the requested triplets.
 // The staged decomposition stores the factor type of the consuming full SVD,
 // which can differ from a selected driver's factors in the mapping type alone.
 // Adopting the column-major storage changes the type without a copy.
@@ -1298,11 +1298,23 @@ template <class Decomposition, class Result> auto as_sector_result(Result&& resu
       .right_singular_vectors_adjoint = as_sector_factor<Matrix>(std::move(result.right_singular_vectors_adjoint))};
 }
 
-template <class T> auto host_svd_candidates(ColumnMajorTensor<T, 2>& matrix, std::size_t count)
+template <class T>
+auto host_svd_candidates(ColumnMajorTensor<T, 2>&& matrix, std::size_t count, OmittedSvdNorm<make_real_t<T>>& omitted)
 {
-  auto leading = linalg::lapack_detail::leading_svd(matrix, count);
-  using Retained = decltype(retain_host_svd_result(std::move(*leading)));
-  return leading ? std::optional<Retained>(retain_host_svd_result(std::move(*leading))) : std::nullopt;
+  using R = make_real_t<T>;
+  auto [leading, spectrum] = linalg::lapack_detail::leading_svd(std::move(matrix), count);
+  // Sum from the small end. Keep the largest omitted value separate so
+  // even a tail whose norm exceeds the scalar range can be normalized.
+  R const unit = spectrum[count];
+  SvdNonnegativeSum<R> tail;
+  if (unit != R{})
+    for (auto j = spectrum.size(); j > count; --j)
+    {
+      R const ratio = spectrum[j - 1] / unit;
+      tail.add(ratio * ratio);
+    }
+  omitted = {unit, math::sqrt(tail.value())};
+  return retain_host_svd_result(std::move(leading));
 }
 
 #if UNI20_BACKEND_CUSOLVER
@@ -1406,42 +1418,29 @@ auto selected_sector_svd(A const& input, linalg::SvdTruncationPolicy<R> const& p
       if (report) history[i].push_back({domain.charge, driver, rank, computed});
     };
     auto factor = [&] {
-      auto const largest = std::max(domain.flattened_extent, codomain.flattened_extent);
       if constexpr (ImmediateBlockTensorView<A>)
-        count = host_svd_candidate_count<block_tensor_value_t<A>>(rank, largest, count);
-      else if (largest > 3 * rank)
-        count = rank;
-      if (count < rank)
       {
-        auto candidates = [&] {
-          if constexpr (ImmediateBlockTensorView<A>)
-          {
-            record(BlockSvdDriver::Gesvdx, count);
-            return host_svd_candidates(matrix, count);
-          }
-#if UNI20_BACKEND_CUSOLVER
-          else
-          {
-            record(BlockSvdDriver::SelectedEigh, count);
-            return std::optional(device_svd_candidates(input.allocation_context(), matrix, count));
-          }
-#endif
-        }();
-        // A dilation eigenvector close to the zero eigenspace need not
-        // split into two normalized factors. Use the original matrix there,
-        // and wherever the selected host driver returned nothing.
-        R const minimum = ImmediateBlockTensorView<A> ? R{32} * numeric_limits<R>::epsilon()
-                                                      : math::sqrt(numeric_limits<R>::epsilon());
-        if (candidates)
+        count = host_svd_candidate_count(codomain.flattened_extent, domain.flattened_extent, count);
+        if (count < rank)
         {
-          auto const& s = candidates->host_singular_values;
-          if (s.back() > minimum * s.front())
-          {
-            omitted[i] = omitted_svd_norm(matrix, *candidates);
-            return as_sector_result<D>(std::move(*candidates));
-          }
+          record(BlockSvdDriver::Bdsdc, count);
+          return as_sector_result<D>(host_svd_candidates(std::move(matrix), count, omitted[i]));
         }
       }
+#if UNI20_BACKEND_CUSOLVER
+      else if (count < rank && std::max(domain.flattened_extent, codomain.flattened_extent) <= 3 * rank)
+      {
+        record(BlockSvdDriver::SelectedEigh, count);
+        auto candidates = device_svd_candidates(input.allocation_context(), matrix, count);
+        // Near zero, a dilation eigenvector may not split into two normalized factors.
+        auto const& s = candidates.host_singular_values;
+        if (s.back() > math::sqrt(numeric_limits<R>::epsilon()) * s.front())
+        {
+          omitted[i] = omitted_svd_norm(matrix, candidates);
+          return as_sector_result<D>(std::move(candidates));
+        }
+      }
+#endif
       omitted[i] = {};
       record(BlockSvdDriver::Gesvd, rank);
       if constexpr (ImmediateBlockTensorView<A>)

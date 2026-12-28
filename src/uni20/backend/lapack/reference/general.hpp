@@ -219,6 +219,14 @@ extern "C"
                blas_int const* lda, double* tau, double* c, blas_int const* ldc, double* work, blas_int const* lwork,
                blas_int* info);
 
+  void cunmqr_(char const* side, char const* trans, blas_int const* m, blas_int const* n, blas_int const* k,
+               uni20::complex<float>* a, blas_int const* lda, uni20::complex<float>* tau, uni20::complex<float>* c,
+               blas_int const* ldc, uni20::complex<float>* work, blas_int const* lwork, blas_int* info);
+
+  void zunmqr_(char const* side, char const* trans, blas_int const* m, blas_int const* n, blas_int const* k,
+               uni20::complex<double>* a, blas_int const* lda, uni20::complex<double>* tau, uni20::complex<double>* c,
+               blas_int const* ldc, uni20::complex<double>* work, blas_int const* lwork, blas_int* info);
+
   void sormlq_(char const* side, char const* trans, blas_int const* m, blas_int const* n, blas_int const* k, float* a,
                blas_int const* lda, float* tau, float* c, blas_int const* ldc, float* work, blas_int const* lwork,
                blas_int* info);
@@ -226,6 +234,14 @@ extern "C"
   void dormlq_(char const* side, char const* trans, blas_int const* m, blas_int const* n, blas_int const* k, double* a,
                blas_int const* lda, double* tau, double* c, blas_int const* ldc, double* work, blas_int const* lwork,
                blas_int* info);
+
+  void cunmlq_(char const* side, char const* trans, blas_int const* m, blas_int const* n, blas_int const* k,
+               uni20::complex<float>* a, blas_int const* lda, uni20::complex<float>* tau, uni20::complex<float>* c,
+               blas_int const* ldc, uni20::complex<float>* work, blas_int const* lwork, blas_int* info);
+
+  void zunmlq_(char const* side, char const* trans, blas_int const* m, blas_int const* n, blas_int const* k,
+               uni20::complex<double>* a, blas_int const* lda, uni20::complex<double>* tau, uni20::complex<double>* c,
+               blas_int const* ldc, uni20::complex<double>* work, blas_int const* lwork, blas_int* info);
 
   void sormql_(char const* side, char const* trans, blas_int const* m, blas_int const* n, blas_int const* k, float* a,
                blas_int const* lda, float* tau, float* c, blas_int const* ldc, float* work, blas_int const* lwork,
@@ -248,6 +264,14 @@ extern "C"
 
   void dgebrd_(blas_int const* m, blas_int const* n, double* a, blas_int const* lda, double* d, double* e, double* tauq,
                double* taup, double* work, blas_int const* lwork, blas_int* info);
+
+  void cgebrd_(blas_int const* m, blas_int const* n, uni20::complex<float>* a, blas_int const* lda, float* d, float* e,
+               uni20::complex<float>* tauq, uni20::complex<float>* taup, uni20::complex<float>* work,
+               blas_int const* lwork, blas_int* info);
+
+  void zgebrd_(blas_int const* m, blas_int const* n, uni20::complex<double>* a, blas_int const* lda, double* d,
+               double* e, uni20::complex<double>* tauq, uni20::complex<double>* taup, uni20::complex<double>* work,
+               blas_int const* lwork, blas_int* info);
 
   void sgehrd_(blas_int const* n, blas_int const* ilo, blas_int const* ihi, float* a, blas_int const* lda, float* tau,
                float* work, blas_int const* lwork, blas_int* info);
@@ -612,6 +636,16 @@ extern "C"
   void dormbr_(char const* vect, char const* side, char const* trans, blas_int const* m, blas_int const* n,
                blas_int const* k, double* a, blas_int const* lda, double* tau, double* c, blas_int const* ldc,
                double* work, blas_int const* lwork, blas_int* info);
+
+  void cunmbr_(char const* vect, char const* side, char const* trans, blas_int const* m, blas_int const* n,
+               blas_int const* k, uni20::complex<float>* a, blas_int const* lda, uni20::complex<float>* tau,
+               uni20::complex<float>* c, blas_int const* ldc, uni20::complex<float>* work, blas_int const* lwork,
+               blas_int* info);
+
+  void zunmbr_(char const* vect, char const* side, char const* trans, blas_int const* m, blas_int const* n,
+               blas_int const* k, uni20::complex<double>* a, blas_int const* lda, uni20::complex<double>* tau,
+               uni20::complex<double>* c, blas_int const* ldc, uni20::complex<double>* work, blas_int const* lwork,
+               blas_int* info);
 
   void sgesvd_(char const* jobu, char const* jobvt, blas_int const* m, blas_int const* n, float* a, blas_int const* lda,
                float* s, float* u, blas_int const* ldu, float* vt, blas_int const* ldvt, float* work,
@@ -1410,6 +1444,29 @@ extern "C"
   return info;
 }
 
+[[nodiscard]] inline blas_int unmqr(char side, char trans, blas_int m, blas_int n, blas_int k, uni20::complex<float>* a,
+                                    blas_int lda, uni20::complex<float>* tau, uni20::complex<float>* c, blas_int ldc,
+                                    uni20::complex<float>* work, blas_int lwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, cunmqr_, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  blas::detail::serial_provider_call(detail::cunmqr_, &side, &trans, &m, &n, &k, a, &lda, tau, c, &ldc, work, &lwork,
+                                     &info);
+  return info;
+}
+
+[[nodiscard]] inline blas_int unmqr(char side, char trans, blas_int m, blas_int n, blas_int k,
+                                    uni20::complex<double>* a, blas_int lda, uni20::complex<double>* tau,
+                                    uni20::complex<double>* c, blas_int ldc, uni20::complex<double>* work,
+                                    blas_int lwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, zunmqr_, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  blas::detail::serial_provider_call(detail::zunmqr_, &side, &trans, &m, &n, &k, a, &lda, tau, c, &ldc, work, &lwork,
+                                     &info);
+  return info;
+}
+
 [[nodiscard]] inline blas_int ormlq(char side, char trans, blas_int m, blas_int n, blas_int k, float* a, blas_int lda,
                                     float* tau, float* c, blas_int ldc, float* work, blas_int lwork)
 {
@@ -1426,6 +1483,29 @@ extern "C"
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dormlq_, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
   blas::detail::serial_provider_call(detail::dormlq_, &side, &trans, &m, &n, &k, a, &lda, tau, c, &ldc, work, &lwork,
+                                     &info);
+  return info;
+}
+
+[[nodiscard]] inline blas_int unmlq(char side, char trans, blas_int m, blas_int n, blas_int k, uni20::complex<float>* a,
+                                    blas_int lda, uni20::complex<float>* tau, uni20::complex<float>* c, blas_int ldc,
+                                    uni20::complex<float>* work, blas_int lwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, cunmlq_, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  blas::detail::serial_provider_call(detail::cunmlq_, &side, &trans, &m, &n, &k, a, &lda, tau, c, &ldc, work, &lwork,
+                                     &info);
+  return info;
+}
+
+[[nodiscard]] inline blas_int unmlq(char side, char trans, blas_int m, blas_int n, blas_int k,
+                                    uni20::complex<double>* a, blas_int lda, uni20::complex<double>* tau,
+                                    uni20::complex<double>* c, blas_int ldc, uni20::complex<double>* work,
+                                    blas_int lwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, zunmlq_, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  blas::detail::serial_provider_call(detail::zunmlq_, &side, &trans, &m, &n, &k, a, &lda, tau, c, &ldc, work, &lwork,
                                      &info);
   return info;
 }
@@ -1485,6 +1565,26 @@ extern "C"
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dgebrd_, m, n, a, lda, d, e, tauq, taup, work, lwork);
   blas::detail::serial_provider_call(detail::dgebrd_, &m, &n, a, &lda, d, e, tauq, taup, work, &lwork, &info);
+  return info;
+}
+
+[[nodiscard]] inline blas_int gebrd(blas_int m, blas_int n, uni20::complex<float>* a, blas_int lda, float* d, float* e,
+                                    uni20::complex<float>* tauq, uni20::complex<float>* taup,
+                                    uni20::complex<float>* work, blas_int lwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, cgebrd_, m, n, a, lda, d, e, tauq, taup, work, lwork);
+  blas::detail::serial_provider_call(detail::cgebrd_, &m, &n, a, &lda, d, e, tauq, taup, work, &lwork, &info);
+  return info;
+}
+
+[[nodiscard]] inline blas_int gebrd(blas_int m, blas_int n, uni20::complex<double>* a, blas_int lda, double* d,
+                                    double* e, uni20::complex<double>* tauq, uni20::complex<double>* taup,
+                                    uni20::complex<double>* work, blas_int lwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, zgebrd_, m, n, a, lda, d, e, tauq, taup, work, lwork);
+  blas::detail::serial_provider_call(detail::zgebrd_, &m, &n, a, &lda, d, e, tauq, taup, work, &lwork, &info);
   return info;
 }
 
@@ -2530,6 +2630,29 @@ extern "C"
   blas_int info = 0;
   UNI20_EXTERNAL_API_CALL(LAPACK, dormbr_, vect, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
   blas::detail::serial_provider_call(detail::dormbr_, &vect, &side, &trans, &m, &n, &k, a, &lda, tau, c, &ldc, work,
+                                     &lwork, &info);
+  return info;
+}
+
+[[nodiscard]] inline blas_int unmbr(char vect, char side, char trans, blas_int m, blas_int n, blas_int k,
+                                    uni20::complex<float>* a, blas_int lda, uni20::complex<float>* tau,
+                                    uni20::complex<float>* c, blas_int ldc, uni20::complex<float>* work, blas_int lwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, cunmbr_, vect, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  blas::detail::serial_provider_call(detail::cunmbr_, &vect, &side, &trans, &m, &n, &k, a, &lda, tau, c, &ldc, work,
+                                     &lwork, &info);
+  return info;
+}
+
+[[nodiscard]] inline blas_int unmbr(char vect, char side, char trans, blas_int m, blas_int n, blas_int k,
+                                    uni20::complex<double>* a, blas_int lda, uni20::complex<double>* tau,
+                                    uni20::complex<double>* c, blas_int ldc, uni20::complex<double>* work,
+                                    blas_int lwork)
+{
+  blas_int info = 0;
+  UNI20_EXTERNAL_API_CALL(LAPACK, zunmbr_, vect, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  blas::detail::serial_provider_call(detail::zunmbr_, &vect, &side, &trans, &m, &n, &k, a, &lda, tau, c, &ldc, work,
                                      &lwork, &info);
   return info;
 }

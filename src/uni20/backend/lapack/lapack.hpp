@@ -597,6 +597,16 @@ void ormqr(char side, char trans, blas_int m, blas_int n, blas_int k, Scalar* a,
   detail::check_invalid_argument("ormqr", info);
 }
 
+/// \brief Multiply by the implicit unitary Q factor from a QR factorization.
+template <uni20::LapackComplexReal Real>
+void unmqr(char side, char trans, blas_int m, blas_int n, blas_int k, uni20::detail::standard_complex<Real>* a,
+           blas_int lda, uni20::detail::standard_complex<Real>* tau, uni20::detail::standard_complex<Real>* c,
+           blas_int ldc, uni20::detail::standard_complex<Real>* work, blas_int lwork)
+{
+  blas_int const info = unchecked::unmqr(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  detail::check_invalid_argument("unmqr", info);
+}
+
 /// \brief Multiply by the implicit real Q factor from an LQ factorization.
 template <uni20::LapackReal Scalar>
 void ormlq(char side, char trans, blas_int m, blas_int n, blas_int k, Scalar* a, blas_int lda, Scalar* tau, Scalar* c,
@@ -604,6 +614,16 @@ void ormlq(char side, char trans, blas_int m, blas_int n, blas_int k, Scalar* a,
 {
   blas_int const info = unchecked::ormlq(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
   detail::check_invalid_argument("ormlq", info);
+}
+
+/// \brief Multiply by the implicit unitary Q factor from an LQ factorization.
+template <uni20::LapackComplexReal Real>
+void unmlq(char side, char trans, blas_int m, blas_int n, blas_int k, uni20::detail::standard_complex<Real>* a,
+           blas_int lda, uni20::detail::standard_complex<Real>* tau, uni20::detail::standard_complex<Real>* c,
+           blas_int ldc, uni20::detail::standard_complex<Real>* work, blas_int lwork)
+{
+  blas_int const info = unchecked::unmlq(side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  detail::check_invalid_argument("unmlq", info);
 }
 
 /// \brief Multiply by the implicit real Q factor from a QL factorization.
@@ -628,6 +648,16 @@ void ormrq(char side, char trans, blas_int m, blas_int n, blas_int k, Scalar* a,
 template <uni20::LapackReal Scalar>
 void gebrd(blas_int m, blas_int n, Scalar* a, blas_int lda, Scalar* d, Scalar* e, Scalar* tauq, Scalar* taup,
            Scalar* work, blas_int lwork)
+{
+  blas_int const info = unchecked::gebrd(m, n, a, lda, d, e, tauq, taup, work, lwork);
+  detail::check_convergence("gebrd", info);
+}
+
+/// \brief Reduce a complex dense general matrix to bidiagonal form.
+template <uni20::LapackComplexReal Real>
+void gebrd(blas_int m, blas_int n, uni20::detail::standard_complex<Real>* a, blas_int lda, Real* d, Real* e,
+           uni20::detail::standard_complex<Real>* tauq, uni20::detail::standard_complex<Real>* taup,
+           uni20::detail::standard_complex<Real>* work, blas_int lwork)
 {
   blas_int const info = unchecked::gebrd(m, n, a, lda, d, e, tauq, taup, work, lwork);
   detail::check_convergence("gebrd", info);
@@ -1179,6 +1209,17 @@ void ormbr(char vect, char side, char trans, blas_int m, blas_int n, blas_int k,
 {
   blas_int const info = unchecked::ormbr(vect, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
   detail::check_invalid_argument("ormbr", info);
+}
+
+/// \brief Multiply by an implicit unitary factor from bidiagonal reduction.
+template <uni20::LapackComplexReal Real>
+void unmbr(char vect, char side, char trans, blas_int m, blas_int n, blas_int k,
+           uni20::detail::standard_complex<Real>* a, blas_int lda, uni20::detail::standard_complex<Real>* tau,
+           uni20::detail::standard_complex<Real>* c, blas_int ldc, uni20::detail::standard_complex<Real>* work,
+           blas_int lwork)
+{
+  blas_int const info = unchecked::unmbr(vect, side, trans, m, n, k, a, lda, tau, c, ldc, work, lwork);
+  detail::check_invalid_argument("unmbr", info);
 }
 
 /// \brief Compute a real dense singular value decomposition.

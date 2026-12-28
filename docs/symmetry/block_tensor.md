@@ -826,28 +826,45 @@ until the boundary is resolved. `Drop` and `Split` need no further
 candidates. A positive `clusters.gap_window` uses the full SVD of every
 sector.
 
-- The host uses LAPACK `gesvdx` for a strict prefix. A sector whose
-  workspace bounds exceed the LAPACK integer range uses full SVD. The
-  bounds cover both direct and QR/LQ reduction. Only complex inputs
-  require the separate real workspace.
-- A sector for which `gesvdx` does not return the requested triplets
-  uses full SVD as well. Some providers report an internal failure for
-  sectors with exact zero singular values, for example OpenBLAS for
-  single-precision sectors of rank one.
-- The singular-value array passed to `gesvdx` has `2 min(m, n)` entries,
-  twice the documented size. When the bidiagonal matrix splits on an
-  exact zero, as it does for a zero sector, OpenBLAS uses that array for
-  the eigenvalues of a tridiagonal matrix of twice the order.
+- For a strict prefix, the host checks that the maximum absolute entry
+  is finite and scales extreme inputs as in `gesdd` before factorization.
+  A nonfinite norm is an error.
+- When the longer dimension is at least three times the shorter one,
+  the host first factors a tall sector as `A = Q R` with `geqrf` or a wide
+  sector as `A = L Q` with `gelqf`. Only the square triangular factor goes
+  into `gebrd`. This keeps the long dimension out of the bidiagonal
+  workspace query. For other shapes `gebrd` acts on the sector directly.
+- The host copies the diagonal and off-diagonal from `gebrd` and runs
+  `bdsqr` without vectors (dqds) on the copy. It restores the entire
+  spectrum to the original scale and uses it for both selection and
+  discarded weight. When `bdsdc` divides a large bidiagonal problem,
+  it can raise tiny or zero diagonal entries to its splitting tolerance.
+  Its spectrum can therefore overstate small singular values and give
+  a zero tail positive weight.
+- The host uses `bdsdc('I')` on the same bidiagonal matrix for the two
+  orthogonal bases. It uses `ormbr` or `unmbr` to transform only the
+  requested columns of `U` and rows of `Vh` back to the original basis.
+  After QR it applies `Q` on the left of the zero-extended columns with
+  `ormqr` or `unmqr`. After LQ it applies `Q` on the right of the
+  zero-extended rows with `ormlq` or `unmlq`.
+  The report names the vector solver `BlockSvdDriver::Bdsdc` and counts
+  these transformed triplets. This avoids inverse iteration, which can
+  lose orthogonality on graded spectra even when the provider reports success.
+- For sector rank `r = min(m, n)`, the bidiagonal solver needs two real
+  `r × r` bases, `3r² + 4r` real work entries and `8r` integer work entries.
+  The `4r` real work entries for `bdsqr` reuse the `bdsdc` workspace.
+  The host uses full SVD when the requested range reaches the sector
+  rank or the workspace exceeds the LAPACK integer range. A small singular
+  value does not trigger a second factorization.
 - CUDA uses the largest eigenpairs of the Hermitian matrix with zero
   diagonal blocks and off-diagonal blocks `A` and `A†`. Each positive
   eigenvalue is a singular value. Its unit eigenvector stacks the two
   singular vectors divided by √2. This avoids squaring the condition
   number. To limit workspace, sectors with a longer dimension more than
-  three times the shorter one use full SVD.
-- A range reaching the sector rank uses full SVD. If the last candidate
-  is at most 32ε (host) or √ε (CUDA) times the leading sector value,
-  recompute that sector with full SVD to resolve the numerical null space.
-  Here ε is the real component type's machine epsilon.
+  three times the shorter one use full SVD. CUDA also uses full SVD when
+  the range reaches the sector rank or the last candidate is at most √ε
+  times the leading sector value. The latter resolves the numerical null
+  space of the dilation. Here ε is the real component type's machine epsilon.
 - An unbounded rank, a normalized squared cutoff, a discarded-weight
   constraint, other precisions or a specified non-default exact driver
   use the full spectra. These choices depend on input and policy, with
@@ -865,18 +882,22 @@ from the rotations. For columns this step is `U (3I − U† U) / 2`, and
 for rows it is `(3I − Vh Vh†) Vh / 2`. The null-space test and global
 selection use the corrected singular values. No factor leaves the device.
 
-For a partial spectrum, the solver measures the Frobenius norm of
-`A − U S Vh` for the computed candidates in that sector. The factor copy
-and matrix product divide both terms by the square root of the leading
-sector singular value. The solver keeps this scale separate until it
-normalizes against the global leading value, so even a residual norm
-outside the scalar range can yield a finite discarded weight. The squared
-residual supplies the omitted weight. Its sum with the discarded candidate
-squares is normalized by the total of all candidate squares and omitted
-weights. This avoids subtracting nearly equal squared norms. Very small
-tails can still include reconstruction error at the square of the
-rounding scale. CUDA transfers the compact spectrum and one residual
-norm per partial sector for this calculation.
+For a partial sector, the host sums the squares of the omitted singular
+values from the smallest up, dividing each by the largest omitted value
+before squaring. An all-zero tail contributes zero. This uses the spectrum
+already computed by `bdsqr` and avoids reconstruction error in small tails.
+
+CUDA measures the Frobenius norm of `A − U S Vh` for the computed candidates.
+The factor copy and matrix product divide both terms by the square root of
+the leading sector singular value. CUDA transfers the compact spectrum and
+one residual norm per partial sector. Very small tails can include
+reconstruction error at the square of the rounding scale.
+
+Both paths keep the sector scale separate until normalizing against the
+global leading value, so even a tail norm outside the scalar range can
+yield a finite discarded weight. The discarded candidate squares and
+omitted weights are summed directly and divided by the total of all
+candidate squares and omitted weights.
 
 ### Staged sector factorization
 
