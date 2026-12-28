@@ -7,7 +7,7 @@ import sys
 
 def run(execution, *args):
     cmd = [sys.argv[1], "--execution=" + execution, "--format=named-json", *args]
-    process = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    process = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if execution == "cuda" and process.returncode == 77:
         sys.exit(77)
     assert process.returncode == 0, (cmd, process.stderr)

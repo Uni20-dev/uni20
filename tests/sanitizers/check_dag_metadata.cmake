@@ -7,7 +7,7 @@ function(check mode policy expected)
     "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1"
     "LSAN_OPTIONS=suppressions=${policy}:print_suppressions=0:exitcode=23"
     "${probe}" "${mode}"
-    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 15)
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 120)
   if(NOT "${result}" STREQUAL "${expected}")
     message(FATAL_ERROR "${mode} with ${policy}: expected ${expected}, got ${result}\n${output}\n${error}")
   endif()

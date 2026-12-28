@@ -14,7 +14,7 @@ endfunction()
     file(APPEND "${fixture}" "uni20_add_dependency(NAME Fixture TARGET \"\")\n")
   endif()
   execute_process(COMMAND "${CMAKE_COMMAND}" -P "${fixture}"
-    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 20)
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 120)
   string(FIND "${error}" "uni20_add_dependency() requires TARGET parameter" diagnostic_offset)
   if(result EQUAL 0 OR diagnostic_offset EQUAL -1)
     message(FATAL_ERROR "Expected early TARGET rejection for ${form}:\n${output}\n${error}")

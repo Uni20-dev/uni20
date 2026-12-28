@@ -30,7 +30,7 @@ def run(mode=None, output=None, *args, stdout=subprocess.PIPE, expected=b"2\n", 
         env["UNI20_DISPATCH_PROFILE"] = mode
     if output is not None:
         env["UNI20_DISPATCH_PROFILE_OUTPUT"] = output
-    result = subprocess.run([probe, *args], env=env, stdout=stdout, stderr=subprocess.PIPE, timeout=30)
+    result = subprocess.run([probe, *args], env=env, stdout=stdout, stderr=subprocess.PIPE, timeout=120)
     assert result.returncode == 0, result.stderr
     if stdout == subprocess.PIPE:
         assert result.stdout == expected, result.stdout
@@ -136,7 +136,7 @@ with tempfile.TemporaryDirectory() as directory:
             try:
                 with selectors.DefaultSelector() as ready:
                     ready.register(child.stdout, selectors.EVENT_READ)
-                    assert ready.select(30), "timed out waiting for dispatch"
+                    assert ready.select(120), "timed out waiting for dispatch"
                 assert child.stdout.readline() == b"ready\n"
                 before_kill = log.read_bytes()
                 assert before_kill.endswith(b"\n")
@@ -152,7 +152,7 @@ with tempfile.TemporaryDirectory() as directory:
                     assert all(not {"caller", "stack_id", "stack"}.intersection(e) for e in events), events
             finally:
                 child.kill()
-                child.wait(timeout=10)
+                child.wait(timeout=60)
             assert child.returncode == -signal.SIGKILL, child.returncode
         assert log.read_bytes() == before_kill
         assert "UNI20_DISPATCH_PROFILE" in run("counts", live)

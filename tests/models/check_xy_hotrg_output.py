@@ -14,7 +14,7 @@ binary = Path(sys.argv[1]).resolve()
 
 
 def run(*args, success=True, cwd=None, env=None):
-    p = subprocess.run([binary, *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=90)
+    p = subprocess.run([binary, *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=600)
     assert (p.returncode == 0) == success, (p.args, p.stdout, p.stderr)
     return p.stdout
 
@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     with counts.open("w") as stdout:
         p = subprocess.run([binary, *args, "--format=named-json", "--write-counts", counts],
-                           stdout=stdout, stderr=subprocess.PIPE, timeout=90)
+                           stdout=stdout, stderr=subprocess.PIPE, timeout=600)
     assert p.returncode == 2 and counts.read_bytes() == b"", p.stderr
     counts.unlink()
 

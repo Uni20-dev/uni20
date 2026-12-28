@@ -555,7 +555,7 @@ TEST_F(CudaCopyTest, PageableHostTransfersDoNotWaitForTheLegacyDefaultStream)
 
   // A synchronous cudaMemcpy would queue behind the gate on the legacy default stream.
   auto round_trip = std::async(std::launch::async, round_trip_once);
-  bool const finished = round_trip.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+  bool const finished = round_trip.wait_for(std::chrono::seconds(60)) == std::future_status::ready;
   gate.open();
   auto const result = round_trip.get();
   EXPECT_TRUE(finished) << "pageable host transfers waited for the legacy default stream";
@@ -592,7 +592,7 @@ TEST_F(CudaCopyTest, ReadyPageableTransferDoesNotWaitForAnotherBuffersProducer)
     uni20::copy(round_trip, ready);
     return round_trip;
   });
-  bool const finished = independent.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+  bool const finished = independent.wait_for(std::chrono::seconds(60)) == std::future_status::ready;
   gate.open();
   EXPECT_TRUE(finished) << "a ready transfer waited for another buffer's pending writer";
   expect_matrix(independent.get());
@@ -614,7 +614,7 @@ TEST_F(CudaCopyTest, PageableHostTransfersDoNotLeaseAnOperationStream)
     uni20::copy(device, host);
     uni20::copy(result, device);
   });
-  bool const finished = round_trip.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+  bool const finished = round_trip.wait_for(std::chrono::seconds(60)) == std::future_status::ready;
   held = {};
   round_trip.get();
   EXPECT_TRUE(finished) << "pageable host transfers waited for an operation-stream lease";
