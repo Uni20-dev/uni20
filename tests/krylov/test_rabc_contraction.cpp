@@ -11,6 +11,8 @@
 
 #include "../numerics/scalar_precision_context.hpp"
 
+#include <oneapi/tbb/task_arena.h>
+
 #include <cstddef>
 #include <string_view>
 #include <utility>
@@ -257,6 +259,35 @@ TEST(RabcContraction, MpfrSums)
 TEST(RabcContraction, MpcSums)
 {
   check_grouped_products<uni20::test::ScalarPrecisionContext<uni20::mpreal, true, 160>>();
+}
+#endif
+
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+TEST(RabcContraction, SharedSingleBufferKeepsFinalProductsInSchedulerArena)
+{
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  auto const q1 = uni20::symmetry::make_qnum(symmetry, {{"N", uni20::symmetry::U1{1}}});
+  uni20::BlockSpace const space(symmetry, {{q0, 2}, {q1, 2}});
+  auto a = make_matrix_blocks(symmetry, space);
+  auto b = make_matrix_blocks(symmetry, space);
+  auto c = make_matrix_blocks(symmetry, space);
+  auto output = make_matrix_blocks(symmetry, space);
+  auto const plan = make_plan({{0, 0, 0, 0, 1.0}, {0, 0, 1, 0, 2.0}, {1, 1, 0, 1, 1.0}, {1, 1, 1, 1, 2.0}});
+
+  uni20::async::TbbScheduler scheduler{1};
+  uni20::async::ScopedScheduler scoped(&scheduler);
+  auto prepared = uni20::tensor_network::prepare_rabc_contract(output, plan, a, b, c);
+  std::vector<int> widths;
+  uni20::linalg::dispatch_diagnostics::scoped_sink capture([&](auto const& event) {
+    if (event.operation == "contract") widths.push_back(oneapi::tbb::this_task_arena::max_concurrency());
+  });
+
+  // An explicit caller arena distinguishes a direct loop from a serial
+  // scheduler batch even on machines with a single available CPU.
+  oneapi::tbb::task_arena caller{2};
+  caller.execute([&] { prepared(output, a, b, c); });
+  EXPECT_EQ(widths, (std::vector<int>{1, 1, 1, 1, 1, 1}));
 }
 #endif
 

@@ -403,13 +403,9 @@ class PreparedRightFirstRabcContraction {
           evaluate(output_order_[i].ordinal, output_order_[i].workspace);
         });
       }
-      else if (sums_.size() == 1)
-      {
-        for (auto const& entry : output_order_)
-          evaluate(entry.ordinal, 0);
-      }
       else
       {
+        // Even a single buffer must run inside the scheduler's arena.
         // A batch item owns a buffer until it finishes. Claim the heaviest
         // remaining output after each block without relying on thread IDs.
         std::atomic<std::size_t> next{0};
