@@ -70,23 +70,21 @@ TYPED_TEST(ExactMatrixProduct, NoReadCasesAndEmptyInnerDimension)
     EXPECT_EQ(value, S{});
 }
 
-TYPED_TEST(ExactMatrixProduct, RuntimeDeclinesDoNotTouchStorage)
+#if UNI20_HAS_MPLAPACK_MPREAL
+TYPED_TEST(ExactMatrixProduct, ProviderDeclinesExactPrecisionWithoutTouchingStorage)
 {
   using S = TypeParam;
-  auto exact = Precision::exact(), p = Precision::bits(80);
+  auto exact = Precision::exact();
   DenseMatrix<S> a(uninitialized, 1, 1, exact), b(uninitialized, 1, 1, exact);
   DenseMatrix<S> out(uninitialized, 1, 1, exact);
   auto ad = mdspec_of(std::as_const(a)), bd = mdspec_of(std::as_const(b));
   auto od = mdspec_of(out);
-  EXPECT_EQ(linalg::try_kernel(linalg::CpuReferenceBackend{}, linalg::gemm_op{}, od, S{1}, ad, bd, S{}, p),
-            linalg::KernelAttempt::unsupported_instance);
-#if UNI20_HAS_MPLAPACK_MPREAL
   EXPECT_EQ(linalg::try_kernel(linalg::BlasBackend{}, linalg::gemm_op{}, od, S{1}, ad, bd, S{}, exact),
             linalg::KernelAttempt::unsupported_instance);
-#endif
   EXPECT_FALSE((out[0, 0].initialized()));
   EXPECT_EQ(out.default_precision(), exact);
 }
+#endif
 
 TYPED_TEST(ExactMatrixProduct, AsyncProductRetainsExactArithmetic)
 {
@@ -119,18 +117,24 @@ TEST(ExactComplexMatrixProduct, ConjugatingAccessorIsObserved)
 }
 #endif
 
-#if UNI20_HAS_MPLAPACK_MPREAL
-TYPED_TEST(ExactMatrixProduct, FiniteOverrideUsesMplapack)
+TYPED_TEST(ExactMatrixProduct, FiniteOverrideRoundsExactInputsOnTheSelectedBackend)
 {
   using S = TypeParam;
   auto p = Precision::bits(3);
   DenseMatrix<S> a(1, 1, Precision::exact()), b(1, 1, Precision::exact()), out;
   a[0, 0] = S{exact_rational("9/8")};
   b[0, 0] = S{1};
+  namespace diagnostics = linalg::dispatch_diagnostics;
+  std::size_t calls = 0;
+  diagnostics::scoped_sink capture([&](diagnostics::event const& event) {
+    ++calls;
+    EXPECT_EQ(event.selected_backend(),
+              UNI20_HAS_MPLAPACK_MPREAL ? linalg::BlasBackend::name : linalg::CpuReferenceBackend::name);
+  });
   linalg::assign_product(out, a, b, p);
+  EXPECT_EQ(calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
   EXPECT_EQ((out[0, 0]), S{1});
   EXPECT_EQ((out[0, 0].precision()), p);
   EXPECT_EQ(out.default_precision(), p);
 }
-#endif
 #endif
