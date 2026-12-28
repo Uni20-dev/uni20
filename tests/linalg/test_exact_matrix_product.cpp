@@ -117,18 +117,24 @@ TEST(ExactComplexMatrixProduct, ConjugatingAccessorIsObserved)
 }
 #endif
 
-#if UNI20_HAS_MPLAPACK_MPREAL
-TYPED_TEST(ExactMatrixProduct, FiniteOverrideUsesMplapack)
+TYPED_TEST(ExactMatrixProduct, FiniteOverrideRoundsExactInputsOnTheSelectedBackend)
 {
   using S = TypeParam;
   auto p = Precision::bits(3);
   DenseMatrix<S> a(1, 1, Precision::exact()), b(1, 1, Precision::exact()), out;
   a[0, 0] = S{exact_rational("9/8")};
   b[0, 0] = S{1};
+  namespace diagnostics = linalg::dispatch_diagnostics;
+  std::size_t calls = 0;
+  diagnostics::scoped_sink capture([&](diagnostics::event const& event) {
+    ++calls;
+    EXPECT_EQ(event.selected_backend(),
+              UNI20_HAS_MPLAPACK_MPREAL ? linalg::BlasBackend::name : linalg::CpuReferenceBackend::name);
+  });
   linalg::assign_product(out, a, b, p);
+  EXPECT_EQ(calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
   EXPECT_EQ((out[0, 0]), S{1});
   EXPECT_EQ((out[0, 0].precision()), p);
   EXPECT_EQ(out.default_precision(), p);
 }
-#endif
 #endif
