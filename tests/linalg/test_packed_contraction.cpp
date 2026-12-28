@@ -489,9 +489,10 @@ template <class S> void conjugated_matrix_updates()
       EXPECT_EQ(events.back().selected_backend(), CutensorBackend::name);
 #else
       EXPECT_EQ(events.back().selected_backend(), "packed_gemm_contraction");
-      auto gemm = std::ranges::find(events, "gemm", &diag::event::operation);
-      ASSERT_NE(gemm, events.end());
-      EXPECT_EQ(gemm->selected_backend(), CublasBackend::name);
+      // The direct GEMM attempt may have declined before packing.
+      EXPECT_TRUE(std::ranges::any_of(events, [](auto const& e) {
+        return e.operation == "gemm" && e.selected_backend() == CublasBackend::name;
+      }));
 #endif
     }
 #endif
