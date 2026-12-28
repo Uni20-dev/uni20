@@ -18,6 +18,7 @@ Z(q) vertex or, for an external field,
 | `abelian_hotrg_reference.hpp` | the same quantities by dense loops on integer labels, for comparison only |
 | `xy_model.hpp` | the XY model: `block_vertex`, its U(1) block vertex |
 | `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, the block energy impurity, and the dense vertex in a field with its magnetization and energy impurities |
+| `dense_tensors.hpp` | the dense rank-3 and rank-4 tensor types and the dense vertex with its logarithmic scale |
 | `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as dense spin-basis and charge-basis tensors, the block energy impurity, and the dense vertices, one-site impurities and energy impurities in a field |
 | `clock_potts_hotrg.hpp` | `coupling` and `field`, the example's ring reader, and `measured_run`, the block flow of a given vertex with its two impurities |
 | `xy_hotrg_example.cpp` and the other `xy_hotrg_*` files | the XY executable, its checks and level spectroscopy |

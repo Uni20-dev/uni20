@@ -1,5 +1,5 @@
 // zn_vertex.hpp -- a Z(q) vertex built from a list of bond Fourier weights, as a block tensor for
-// abelian_hotrg.hpp and as a dense tensor in the spin or the charge basis of dense_tensors.hpp; the block
+// abelian_hotrg.hpp and as a dense tensor (dense_tensors.hpp) in the spin or the charge basis; the block
 // impurity of the energy at zero field; and the dense vertex in an external field with its one-site
 // impurity tensors, in the spin and in the charge basis.
 //

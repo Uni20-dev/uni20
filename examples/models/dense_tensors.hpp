@@ -3,7 +3,7 @@
 // Here are the rank-3 and rank-4 tensor types and a vertex tensor with its logarithmic scale; the
 // places where a step's tensors live, host and CUDA, and the timers of a step; regrouping, scaling
 // and the trace on a torus; and the transfer matrix of a coarse tensor, its scaling dimensions and
-// Onsager's free energy.  dense_hotrg.hpp, dense_trg.hpp and the model modules use it.
+// Onsager's free energy.
 //
 // A site tensor is stored as T[ym, xm, xp, yp] = [u, l, r, d], named by the face each leg sits on:
 // ym is up, xm left, xp right and yp down.
@@ -54,8 +54,8 @@ template <uni20::Real R> struct scaled_tensor
 };
 
 // Where a run's time goes, accumulated over every call since the program started: the GEMM
-// contractions, the regroupings (strided copies that materialize a permuted view), and the cut of
-// the gram (its decomposition, and on a device the selection of the kept vectors).
+// contractions, the regroupings (strided copies that materialize a permuted view), and the cut, its
+// decomposition included (in HOTRG on a device, also the selection of the kept vectors).
 struct seconds_spent
 {
     double contract = 0.0, regroup = 0.0, cut = 0.0;

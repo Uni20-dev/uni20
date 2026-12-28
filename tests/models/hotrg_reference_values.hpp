@@ -1,8 +1,12 @@
 // hotrg_reference_values.hpp -- stored HOTRG flows that the tests of the block engine compare with.
 //
-// Computed once with dense_hotrg.hpp of commit 4960a97d in 256-bit arithmetic, an engine written independently
-// of the block engine: the singular value decomposition of the Gram with the default rule for clusters, and the
-// magnetization and energy impurities of the model carried through its steps.  40 significant digits.
+// Computed once by the dense engine of commit 4960a97d: dense_hotrg::flow with cut_method::svd and the default
+// clusters, with m and u carried by the dense_hotrg_replay.hpp of that commit (removed since).  The vertices and
+// impurities are the spin-basis ones of clock_model.hpp (spin_vertex, spin_magnetization, spin_energy); each
+// array below names its point, bond and number of rounds.  The arithmetic is 256-bit, printed to 40 significant
+// digits.  The same flows in float128 and float64 keep the same states and agree to 5.7e-33 and 2.6e-15
+// relative.  Round 1 cuts no weight and equals a direct sum over the 2 x 2 torus.  The step of that engine is
+// not the block engine's code; both call the library's SVD and its rank rule for clusters.
 #pragma once
 
 #include <uni20/core/types.hpp>

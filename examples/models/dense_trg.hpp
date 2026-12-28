@@ -20,7 +20,7 @@
 // which is what reaches GEMM.  Every regrouping in between is a `permute<>` view materialized
 // as a column-major tensor (`dense_tensors::detail::permuted`).
 //
-// The step is written once for two places, as in dense_tensors.hpp: host tensors of any real scalar
+// The step is written once for the two places of dense_tensors.hpp: host tensors of any real scalar
 // type with an SVD provider, and, in a build with the CUDA, cuBLAS and cuSOLVER backends, CUDA
 // tensors of float or double (`host_place`, `device_place`).  A step runs where its tensor lives:
 // the regroupings, the truncated SVD of a cut (`linalg::truncated_svd`), the square roots taken
@@ -46,11 +46,15 @@
 #include <uni20/linalg/ops/scale_columns.hpp>
 #include <uni20/linalg/ops/svd.hpp>
 #include <uni20/linalg/ops/truncated_svd.hpp>
+#include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/reshape.hpp>
 
 #if UNI20_EXAMPLE_DENSE_HOTRG_DEVICE
 #include <uni20/backend/cublas/execution.hpp>
 #include <uni20/backend/cusolver/execution.hpp>
+#include <uni20/linalg/elementwise_functions.hpp>
+#include <uni20/tensor/reductions.hpp>
+#include <uni20/tensor/transform.hpp>
 #endif
 
 #include <algorithm>

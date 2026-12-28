@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -630,7 +631,8 @@ measured_flow<R> measure_flow(field_point<R> const& at, basis in, hotrg::cut_rul
 }
 
 // Whether a cut of the flow discards a state of positive weight.  A rule without a total still drops a state
-// whose eigenvalue of the Gram is zero or below, as float32 leaves some in the charge basis at K = 20.
+// whose eigenvalue of the Gram is exactly zero, as the SVD of the cut leaves some in float32 in the charge
+// basis at K = 20.
 template <class R> bool discards_weight(hotrg::flow_record<R> const& record)
 {
   auto const discards = [](hotrg::cut_record<R> const& cut) {
@@ -664,8 +666,11 @@ TYPED_TEST(AbelianHotrgReplay, ExactToriWithAField)
   };
 
   R const eps = C::epsilon();
-  // Measured, in epsilon, over these cases and both bases, for quantities of order one: ln Z / N 3.0
-  // (float32) and 4.0 (float64), m 12 and 6.5, u 12 and 12.
+  // Measured, in epsilon, over these cases and both bases, for quantities of order one, the largest over
+  // Linux x86-64 and macOS arm64 (float128 on Linux only):
+  //   float32:   ln Z / N 4.0;  m 12;   u 12
+  //   float64:   ln Z / N 4.0;  m 11;   u 12
+  //   float128:  ln Z / N 2.0;  m 4.8;  u 7.0
   auto const absolute = [&](observables<R> const&) -> observables<R> {
     return {R(64 * eps), R(64 * eps), R(256 * eps)};
   };
@@ -688,12 +693,17 @@ TYPED_TEST(AbelianHotrgReplay, ExactToriWithAField)
       return {lnz * math::abs(expected.lnz), m * math::abs(expected.m), u * math::abs(expected.u)};
     };
   };
-  // Measured, in epsilon, relative to the exact value, over both bases: ln Z / N 0 (float32) and 0
-  // (float64), m 0.5 and 1.5, u 1.8 and 0.
+  // Measured, in epsilon, relative to the exact value, over both bases and the same systems:
+  //   float32:   ln Z / N 0;    m 1.0;  u 1.8
+  //   float64:   ln Z / N 0.7;  m 3.0;  u 0.9
+  //   float128:  ln Z / N 0;    m 0.5;  u 1.8
   check({clock, 3, C::real(20), C::real(1) / 5}, 1, relative(R(16 * eps), R(64 * eps), R(64 * eps)));
-  // Measured the same way: ln Z / N 2.7 (float32) and 2.7 (float64), m 483 and 455, u 280 and 592.  The exact
-  // m = 0.0010 and u = -0.020 are what is left of terms of order one that cancel, so rounding errors of 0.5 and
-  // 12 epsilon in the sums are this large relative to them.
+  // Measured the same way:
+  //   float32:   ln Z / N 2.7;  m 610;  u 284
+  //   float64:   ln Z / N 3.6;  m 455;  u 601
+  //   float128:  ln Z / N 1.8;  m 534;  u 152
+  // The exact m = 0.0010 and u = -0.020 are what is left of terms of order one that cancel, so rounding errors
+  // of 0.6 and 12 epsilon in the sums are this large relative to them.
   check({clock, 3, C::real(1) / 100, C::real(1) / 5}, 1, relative(R(32 * eps), R(8192 * eps), R(8192 * eps)));
 }
 
@@ -802,8 +812,11 @@ TYPED_TEST(AbelianHotrgReplay, SpinAndChargeBasesAgreeWithAField)
       EXPECT_EQ(spin.record.cut_y[r].bond(), charge.record.cut_y[r].bond()) << "y step of round " << r;
       EXPECT_EQ(spin.record.cut_x[r].bond(), charge.record.cut_x[r].bond()) << "x step of round " << r;
     }
-    // Measured, in epsilon, over the three cases: ln Z / N 3.0 (float32) and 5.0 (float64), m 4.5 and 5.5,
-    // u 12 and 11.
+    // Measured, in epsilon, over the three cases, the largest over Linux x86-64 and macOS arm64 (float128 on
+    // Linux only):
+    //   float32:   ln Z / N 4.0;  m 7.0;   u 12
+    //   float64:   ln Z / N 5.0;  m 5.5;   u 12
+    //   float128:  ln Z / N 4.0;  m 10.5;  u 6.0
     R const eps = C::epsilon();
     expect_observables_near(charge.values, spin.values, {R(64 * eps), R(128 * eps), R(128 * eps)});
   }
@@ -821,15 +834,14 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheStoredFlow)
       values.push_back({record.lnz.back(), expectation(state, 0), expectation(state, 1)});
     };
   };
-  auto const check = [&](int q, R const& K, R const& h, idx bond,
-                         std::span<uni20::test::hotrg_support::reference_round const> expected) {
+  auto const check = [&](int q, R const& K, R const& h, idx bond, std::span<reference_round const> expected) {
     SCOPED_TRACE(trace_name(field_point<R>{model::clock, q, K, h}));
     auto const spin = clock_model::spin_vertex<R>(q, K, h);
     auto const magnetization = clock_model::spin_magnetization<R>(q, K, h);
     auto const energy = clock_model::spin_energy<R>(q, K, h);
 
-    // Each of these tensors is symmetric under every exchange of its legs, so the mirrored engine that
-    // computed the stored values took the same tensor.
+    // The dense engine that computed the stored values takes its isometry from the other pair of legs.  Each
+    // of these tensors is symmetric under every exchange of its legs, so it is the same under that exchange.
     auto const unit = with_empty_symmetry(spin);
     std::vector<observables<R>> actual;
     auto state = hotrg::start(
@@ -856,8 +868,11 @@ TYPED_TEST(AbelianHotrgReplay, NoSymmetryMatchesTheStoredFlow)
     // states kept, and the comparison with the stored flow would show that.
     R const no_tie = C::real(1) / 1000000;
     // Measured against the stored values, in epsilon, the largest over the rounds, each pair being q = 2 and q = 3:
-    //   Linux x86-64   float32:  ln Z / N 1.9, 3.0;  m 8.0, 6.5;  u 18, 44
-    //   Linux x86-64   float64:  ln Z / N 0.9, 1.5;  m 15.5, 21;  u 23, 12
+    //   macOS arm64    float32:   ln Z / N 1.9, 3.0;  m 7.0, 6.5;    u 10, 28
+    //   macOS arm64    float64:   ln Z / N 0.9, 2.5;  m 14.5, 25.5;  u 18, 12
+    //   Linux x86-64   float32:   ln Z / N 1.9, 3.0;  m 8.0, 6.5;    u 18, 44
+    //   Linux x86-64   float64:   ln Z / N 1.9, 3.0;  m 15.5, 21;    u 23, 24
+    //   Linux x86-64   float128:  ln Z / N 1.9, 2.0;  m 18.5, 8.5;   u 15, 20
     R const lnz_bound = 32 * C::epsilon(), m_bound = 512 * C::epsilon(), u_bound = 1024 * C::epsilon();
     for (std::size_t r = 0; r < expected.size(); ++r)
     {

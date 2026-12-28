@@ -489,8 +489,11 @@ TYPED_TEST(ModelVertices, OneRoundInBothBasesIsTheExactTorus)
     R const K = critical * C::real(9) / C::real(10);
     auto const expected = enumerate_torus<C>(field_point<R>{which, q, K, C::real(0)}, 2).lnz;
     // Measured, relative, in epsilon, the largest over the models and bases, against 512:
-    //   Linux x86-64   float32:  0.9
-    //   Linux x86-64   float64:  1.9
+    //   Linux x86-64   float32:   1.3
+    //   Linux x86-64   float64:   1.9
+    //   Linux x86-64   float128:  0.6
+    //   macOS arm64    float32:   1.3
+    //   macOS arm64    float64:   0.9
     for (auto const& [basis, vertex] :
          {std::pair{"spin", spin_vertex_of<R>(which, q, K)}, std::pair{"charge", charge_vertex_of<R>(which, q, K)}})
     {

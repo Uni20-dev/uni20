@@ -701,10 +701,10 @@ TYPED_TEST(ZnHotrg, BlocksAgreeWithTheFlowWithoutSymmetry)
   using R = typename C::real_type;
   R const K = fraction_of_critical<C>(model::potts, 3, 9, 10);
   auto [t, log_prefactor] = potts_model::block_vertex<R>(3, K);
-  auto const block = hotrg::flow(t, log_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 12}), 3);
+  hotrg::cut_rule const rule{.kind = hotrg::cut_kind::global, .total = 12};
+  auto const block = hotrg::flow(t, log_prefactor, every_move(rule), 3);
   auto [bare, bare_prefactor] = with_empty_symmetry(potts_model::charge_vertex<R>(3, K));
-  auto const reference =
-      hotrg::flow(bare, bare_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 12}), 3);
+  auto const reference = hotrg::flow(bare, bare_prefactor, every_move(rule), 3);
   ASSERT_EQ(block.lnz.size(), 3u);
   ASSERT_EQ(reference.lnz.size(), 3u);
   // Without a gap at the cut the two runs could keep different states of one degenerate group.
@@ -716,8 +716,11 @@ TYPED_TEST(ZnHotrg, BlocksAgreeWithTheFlowWithoutSymmetry)
     ASSERT_GT(cut_gap(block.cut_x[r]), no_tie) << "round " << r << ", x";
   }
   // Measured, in epsilon, the largest over the rounds, against 512:
-  //   Linux x86-64   float32:  1.0
-  //   Linux x86-64   float64:  1.0
+  //   Linux x86-64   float32:   1.0
+  //   Linux x86-64   float64:   1.0
+  //   Linux x86-64   float128:  1.6
+  //   macOS arm64    float32:   0.5
+  //   macOS arm64    float64:   0.9
   for (idx r = 0; r < block.lnz.size(); ++r)
   {
     EXPECT_EQ(block.cut_y[r].bond(), reference.cut_y[r].bond()) << "round " << r;

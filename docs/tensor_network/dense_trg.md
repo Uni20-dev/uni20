@@ -8,6 +8,7 @@ Site tensors are dense `Tensor<R, 4>` in the order `T[ym, xm, xp, yp]` of the
 
 | File | Contents |
 | --- | --- |
+| `dense_tensors.hpp` | the dense tensor types, the host and CUDA places, the timers, the trace on a torus, the transfer matrix and its scaling dimensions, Onsager's free energy |
 | `dense_trg.hpp` | the cut, the plaquette, one step, the flow, the transfer-matrix reader |
 | `dense_trg_reference.hpp` | the same quantities by loops over entries and over spin configurations |
 | `ising_trg_output.hpp` | options and output destinations of the executable |

@@ -274,8 +274,11 @@ TYPED_TEST(AbelianHotrgLabels, NoSymmetryMatchesTheStoredFlow)
       EXPECT_EQ(block.cut_y[r].bond(), ising_in_field[r].kept_y) << "round " << r;
       EXPECT_EQ(block.cut_x[r].bond(), ising_in_field[r].kept_x) << "round " << r;
       // Measured against the stored values, the largest over the rounds, the same under every rule:
-      //   Linux x86-64   float32:  ln Z / N 1.9
-      //   Linux x86-64   float64:  ln Z / N 0.9
+      //   Linux x86-64   float32:   ln Z / N 1.9
+      //   Linux x86-64   float64:   ln Z / N 1.9
+      //   Linux x86-64   float128:  ln Z / N 1.9
+      //   macOS arm64    float32:   ln Z / N 1.9
+      //   macOS arm64    float64:   ln Z / N 0.9
       R const expected = parse_real<R>(ising_in_field[r].lnz);
       EXPECT_TRUE(relatively_near(block.lnz[r], expected, R(32 * C::epsilon())))
           << "round " << r << ": " << format_scalar(block.lnz[r]) << " against " << format_scalar(expected);
