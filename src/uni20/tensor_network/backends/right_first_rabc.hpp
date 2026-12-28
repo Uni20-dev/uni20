@@ -239,6 +239,9 @@ template <class Terms>
   return groups;
 }
 
+// Planning and execution must agree on which terms share their final product.
+template <class Storage> inline constexpr bool rabc_sums_intermediates = std::same_as<Storage, HostStorage>;
+
 /// Order and execute already bound, shape-compatible terms.
 /// The caller owns the logical keys and the block families. Ordinals and
 /// extents must stay fixed, but the schedule never caches input values.
@@ -298,7 +301,7 @@ class RightFirstRabcSchedule {
           auto const a_block = a.block_by_ordinal(term.a_ordinal);
           auto const& y = intermediates_[term_group_[i]];
           auto end = i + 1;
-          if constexpr (std::same_as<IntermediateStorage, HostStorage>)
+          if constexpr (rabc_sums_intermediates<IntermediateStorage>)
           {
             while (end < last && bound_terms_[end].a_ordinal == term.a_ordinal)
               ++end;
@@ -360,7 +363,7 @@ class RightFirstRabcSchedule {
           auto const& term = bound_terms_[index];
           auto const a_block = a.block_by_ordinal(term.a_ordinal);
           scalar_type const beta = index == first ? scalar_type{} : scalar_type{1};
-          if constexpr (std::same_as<IntermediateStorage, HostStorage>)
+          if constexpr (rabc_sums_intermediates<IntermediateStorage>)
           {
             if (term.product_end > index + 1)
             {

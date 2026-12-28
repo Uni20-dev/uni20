@@ -4,7 +4,8 @@
 prototype. Pure Uni20 now has a neutral sparse `f(r,a,b,c)` plan, a dispatched
 R/A/B/C operation, and a right-first backend with prepared `(B,C)` reuse. The
 backend preserves the packed leaf storage of its operands, covering immediate
-host storage and single-device CUDA storage. Left-first/hybrid selection,
+host storage and single-device CUDA storage. For Hamiltonian applications,
+left-first and hybrid selection,
 multi-device/MPI placement, and the cost model described below remain future
 work.
 
@@ -110,6 +111,41 @@ blocks. They belong only to the execution schedule. `plan()` and
 `combined_environment_count()` counts the extra matrices on both sides,
 and `prepared_intermediate_count()` counts the remaining first products.
 The change in addition order can affect rounding.
+
+### Environment updates
+
+The [environment join](environment_updates.md#sparse-planning) supplies the
+output, bra, incoming environment and ket ordinals, with the MPO entry as
+weight. Let `X` and `K` denote the original bra and ket site blocks.
+Both directions have the form `R = Σ w A E Cᵀ`.
+
+| Direction | A | C |
+| --- | --- | --- |
+| Left | `conj(X)ᵀ` | `Kᵀ` |
+| Right | `conj(X)` | `K` |
+
+The right-first schedule forms the ket product first. To form the bra
+product first, run the same schedule on `Rᵀ = Σ w C Eᵀ Aᵀ`. Only the
+matrix descriptors change. The bra still carries the conjugation and
+the weight is unchanged.
+
+For `E` of shape `u × v` and `R` of shape `m × n`, the costs in
+multiply-adds are as follows.
+
+| First factor | First product | Second product on the host |
+| --- | --- | --- |
+| Ket | `u v n` per distinct `(E,K)` | `m n u` per distinct `(R,X)` |
+| Bra | `u v m` per distinct `(E,X)` | `m n v` per distinct `(R,K)` |
+
+The planner counts first products during the join and second products
+when grouping by output. CUDA counts one second product per term because
+the device schedule omits the intermediate sums. One order covers the
+whole update. Ties keep the ket first for a left update and the bra first
+for a right update.
+
+Each first product is formed once and remains live until the output batch
+finishes. Temporary matrix storage is the sum of those products plus the
+host sum buffers described above. The update releases it after that batch.
 
 This note records the intended Uni20 replacement for the temporary
 TensorContraction `Arranger`/`Swapper` scheduling model.

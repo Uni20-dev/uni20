@@ -91,16 +91,16 @@ sites' right bonds and the MPO's right auxiliary. Its output key is
 `(bra-left, aux-left, ket-left)`.
 
 Only stored input combinations participate. Reachable output keys are sorted
-and deduplicated before the result is allocated. Terms are then grouped by
-output block. The first contribution overwrites with beta zero; later
-contributions accumulate with beta one. Distinct output blocks may execute as
-synchronous lightweight scheduler-batch items when selected by the output
-storage policy.
+and deduplicated before the result is allocated. The planner chooses a
+single product order for the update by counting the multiply-adds after
+sharing. The [R/A/B/C schedule](rabc_contraction_scheduling.md#environment-updates)
+finishes all distinct first products before accumulating independent output
+blocks. Both stages use the output storage's block execution policy.
 
-The planner joins stored blocks directly. Each contribution uses a rank-two
-temporary in the output block's memory domain. On CUDA the result inherits
-the incoming environment's allocation context and the temporary uses the
-result's device resources.
+On CUDA the result and intermediates inherit the incoming environment's
+device resources. For runtime-precision scalars, the result takes the common
+working precision of the environment and both sites. The MPO supplies the
+scalar weights.
 
 Finite-chain ownership, lazy or complete directional construction, and
 revision-based invalidation are specified in
@@ -115,6 +115,7 @@ and one shared symmetry and scalar type. Tests cover:
 - left and right updates of a two-site U(1) Heisenberg product state
 - distinct complex bra and ket sites, including bra conjugation
 - multiple physical paths accumulating into one output block
-- nontrivial dense bond dimensions in both directions
+- [different bra and ket dimensions](../../tests/krylov/test_environment_products.cpp)
+  in both directions, both orders, and finite MPFR precision
 - [resident bond updates and directional sweeps](../../tests/krylov/test_cuda_rabc_contraction.cpp)
   with packed CUDA sites and environments
