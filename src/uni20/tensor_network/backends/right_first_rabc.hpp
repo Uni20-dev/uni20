@@ -86,15 +86,18 @@ consteval bool right_first_types_compatible()
   using b_mdspec = const_rabc_mdspec_t<B>;
   using c_mdspec = const_rabc_mdspec_t<C>;
 
-  constexpr bool right_product_is_total =
-      linalg::probe_dispatch_kernel_types<ContractionSelector const&, linalg::contract_op<2, 2, 1>,
-                                          intermediate_mutable_mdspec&, Scalar&, b_mdspec&, c_mdspec&, Scalar&>() ==
-      linalg::KernelTypeAcceptance::yes;
-  constexpr bool accumulation_is_total =
-      linalg::probe_dispatch_kernel_types<ContractionSelector const&, linalg::contract_op<2, 2, 1>, output_mdspec&,
-                                          Scalar&, a_mdspec&, intermediate_const_mdspec&, Scalar&>() ==
-      linalg::KernelTypeAcceptance::yes;
-  return right_product_is_total && accumulation_is_total;
+  // Match the argument list that contract dispatches after resolving precision.
+  auto const total = []<class Out, class Left, class Right> {
+    using op = linalg::contract_op<2, 2, 1>;
+    if constexpr (has_runtime_precision_v<Scalar>)
+      return linalg::probe_dispatch_kernel_types<ContractionSelector const&, op, Out&, Scalar&, Left&, Right&, Scalar&,
+                                                 Precision>() == linalg::KernelTypeAcceptance::yes;
+    else
+      return linalg::probe_dispatch_kernel_types<ContractionSelector const&, op, Out&, Scalar&, Left&, Right&,
+                                                 Scalar&>() == linalg::KernelTypeAcceptance::yes;
+  };
+  return total.template operator()<intermediate_mutable_mdspec, b_mdspec, c_mdspec>() &&
+         total.template operator()<output_mdspec, a_mdspec, intermediate_const_mdspec>();
 }
 
 template <class IntermediateStorage, uni20::Scalar Scalar, TensorView Prototype>

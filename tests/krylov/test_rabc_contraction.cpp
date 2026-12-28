@@ -39,6 +39,31 @@ static_assert(
                                                MatrixBlocks&, RabcPlan const&, MatrixBlocks const&, MatrixBlocks const&,
                                                MatrixBlocks const&>() == uni20::linalg::KernelTypeAcceptance::no);
 
+#if UNI20_HAS_MPREAL
+// Only the precision-bearing dense contraction signature is available.
+struct PrecisionOnlyBackend
+{
+    static constexpr std::string_view name = "precision_only";
+};
+template <class Out, class Lhs, class Rhs>
+consteval auto kernel_accepts_types(PrecisionOnlyBackend, uni20::linalg::contract_op<2, 2, 1> const&, Out&,
+                                    uni20::mpreal const&, Lhs&, Rhs&, uni20::mpreal const&, uni20::Precision)
+{
+  return uni20::linalg::kernel_types_yes;
+}
+
+template <class... Args> auto try_kernel(PrecisionOnlyBackend, Args&&...) -> uni20::linalg::KernelAttempt;
+
+using RuntimeBlocks = uni20::BlockTensor<uni20::mpreal, uni20::Codomain<uni20::BlockSpace>,
+                                         uni20::Domain<uni20::BlockSpace>, uni20::ParallelSeparateSparseBlockStorage<>>;
+using RuntimePlan = uni20::tensor_network::RabcContractionPlan<uni20::mpreal, Key, Key, Key, Key>;
+using RuntimeBackend = uni20::tensor_network::RightFirstRabcBackend<uni20::HostStorage, PrecisionOnlyBackend>;
+static_assert(uni20::linalg::probe_dispatch_kernel_types<RuntimeBackend, uni20::tensor_network::rabc_contract_op,
+                                                         RuntimeBlocks&, RuntimePlan const&, RuntimeBlocks const&,
+                                                         RuntimeBlocks const&, RuntimeBlocks const&>() ==
+              uni20::linalg::KernelTypeAcceptance::yes);
+#endif
+
 auto make_matrix_blocks(uni20::symmetry::Symmetry const& symmetry, uni20::BlockSpace const& space) -> MatrixBlocks
 {
   return MatrixBlocks(symmetry, uni20::Codomain{space}, uni20::Domain{space}, {Key{{0, 0}}, Key{{1, 1}}});
