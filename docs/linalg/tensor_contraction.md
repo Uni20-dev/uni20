@@ -79,12 +79,13 @@ calls infer precisions after awaiting input epochs.
 Direct and looped GEMM strategies forward runtime precision to every nested
 GEMM, including every loop slice's beta update. MPLAPACK MPFR therefore handles
 finite `mpreal` and `complex<mpreal>` contractions whenever the layout admits
-one of these plans. Exact runtime arithmetic can use CPU reference GEMM or the
-general CPU contraction. The CPU reference backend declines finite runtime
-precision before mutation: ordinary value arithmetic cannot enforce a requested
-precision on mixed stored values. Finite MPFR layouts that neither GEMM strategy
-can lower require a further precision-aware backend; they do not silently run
-the unconverted reference loop.
+one of these plans. The CPU reference backend supports finite and exact
+products independently of MPLAPACK, including crossed axes and compressed
+diagonal inputs. In finite mode it rounds each participating input, coefficient
+and old output value to the operation precision before multiplying and
+accumulating. Zero `beta` leaves old output values unread. Zero `alpha` or
+an empty contracted extent requires only the output scaling. Exact mode
+retains ordinary scalar arithmetic.
 
 ## Dispatch Boundary
 

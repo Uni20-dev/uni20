@@ -2,6 +2,7 @@
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/linalg/async/contract.hpp>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
+#include <uni20/linalg/ops/matrix_product.hpp>
 #include <uni20/tensor/async.hpp>
 #include <uni20/tensor/reshape.hpp>
 
@@ -25,8 +26,8 @@ TEST(ContractionPrecisionCoverage, ConfiguredBackends)
                                                                             : "unavailable: MPLAPACK MPFR disabled");
   testing::Test::RecordProperty("runtime_cpu_exact",
                                 UNI20_HAS_MPREAL ? "supported: CPU reference" : "unavailable: MPFR scalar disabled");
-  testing::Test::RecordProperty("runtime_cpu_finite",
-                                "unsupported: reference kernel does not convert operation precision");
+  testing::Test::RecordProperty("runtime_cpu_finite_53_113_256",
+                                UNI20_HAS_MPREAL ? "supported: CPU reference" : "unavailable: MPFR disabled");
 }
 
 TEST(ContractionPrecision, FixedResultRejectsIncompatiblePrecisionBeforeMutation)
@@ -53,19 +54,13 @@ TEST(ContractionPrecision, MixedFixedInputsUseOutputArithmetic)
 }
 
 #if UNI20_HAS_MPREAL
-TEST(ContractionPrecision, ExactReferenceAndFiniteDeclinePreserveTheirContracts)
+TEST(ContractionPrecision, ExactReferencePreservesRationals)
 {
   auto check = []<class S>() {
     auto const exact = Precision::exact();
     DenseMatrix<S> a(1, 1, exact), b(1, 1, exact), out(uninitialized, 1, 1, exact);
     a[0, 0] = S{exact_rational("1/3")};
     b[0, 0] = S{exact_rational("3/7")};
-    auto ad = mdspec_of(std::as_const(a)), bd = mdspec_of(std::as_const(b));
-    auto od = mdspec_of(out);
-    auto op = linalg::contract_op<2, 2, 1>{.axes = linalg::make_contraction_axes<2, 2>(matrix_axes)};
-    EXPECT_FALSE(
-        linalg::try_dispatch_kernel(linalg::CpuReferenceBackend{}, op, od, S{1}, ad, bd, S{0}, Precision::bits(128)));
-    EXPECT_FALSE((out[0, 0].initialized()));
     linalg::contract(linalg::CpuReferenceBackend{}, out, S{1}, a, b, matrix_axes, S{0});
     EXPECT_EQ((out[0, 0]), S{exact_rational("1/7")});
     EXPECT_TRUE((out[0, 0].is_exact()));
@@ -73,6 +68,111 @@ TEST(ContractionPrecision, ExactReferenceAndFiniteDeclinePreserveTheirContracts)
   };
   check.operator()<mpreal>();
   check.operator()<complex<mpreal>>();
+}
+
+using ReferenceCases =
+    testing::Types<ScalarPrecisionContext<mpreal, false, 53>, ScalarPrecisionContext<mpreal, true, 53>,
+                   ScalarPrecisionContext<mpreal, false, 113>, ScalarPrecisionContext<mpreal, true, 113>,
+                   ScalarPrecisionContext<mpreal, false, 256>, ScalarPrecisionContext<mpreal, true, 256>>;
+template <class C> class ReferenceProduct : public testing::Test {};
+TYPED_TEST_SUITE(ReferenceProduct, ReferenceCases);
+
+TYPED_TEST(ReferenceProduct, ConvertsBeforeMultiplicationAndAccumulatesAtTheRequestedPrecision)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  auto const p = C::precision(), high = Precision::bits(C::digits() + 32), low = Precision::bits(32);
+  auto const backend = linalg::CpuReferenceBackend{};
+  DenseMatrix<S> a(1, 2, high), b(2, 1, low);
+  auto const delta = C::power_of_two(-C::digits()).at(high);
+  a[0, 0] = C::scalar(mpreal(1, high) + delta, mpreal(0, high));
+  a[0, 1] = S{-1};
+  b[0, 0] = b[1, 0] = S{1};
+
+  // The first entry is halfway between 1 and its successor. Rounding
+  // only the final answer would preserve delta instead of cancelling.
+  DenseMatrix<S> assigned(2, 2, low);
+  linalg::assign_product(backend, assigned, a, b, p);
+  EXPECT_EQ(assigned.extent(0), 1);
+  EXPECT_EQ(assigned.extent(1), 1);
+  EXPECT_EQ((assigned[0, 0]), S{0});
+  C::expect_precision(assigned[0, 0]);
+
+  a[0, 0] = C::scalar(mpreal(1, high) + C::gap().at(high), mpreal(2, high));
+  a[0, 1] = C::scalar(-3, 1).at(high);
+  b[1, 0] = C::scalar(2, -3).at(low);
+  auto const alpha = C::scalar(mpreal(1, high) + delta, mpreal(1, high));
+  auto const old = C::scalar(3, 4).at(high);
+  S sum(p);
+  for (int k = 0; k < 2; ++k)
+    sum += uni20::conj(a[0, k].at(p)) * b[k, 0].at(p);
+  for (auto const& beta : std::array{S{0}, S{1}, C::scalar(mpreal(1, high) + 3 * delta, mpreal(-2, high))})
+  {
+    auto const expected = beta.at(p) * old.at(p) + alpha.at(p) * sum;
+    DenseMatrix<S> g(uninitialized, 1, 1, high), c(uninitialized, 1, 1, high);
+    if (beta != S{0}) g[0, 0] = c[0, 0] = old;
+    linalg::gemm(backend, g, alpha, conj(a), b, beta, p);
+    linalg::contract(backend, c, alpha, conj(a), b, matrix_axes, beta, p);
+    EXPECT_EQ((g[0, 0]), expected);
+    EXPECT_EQ((c[0, 0]), expected);
+    C::expect_precision(g[0, 0]);
+    C::expect_precision(c[0, 0]);
+  }
+}
+
+TYPED_TEST(ReferenceProduct, ZeroCoefficientsAndEmptyReductionSkipUnusedElements)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  auto const p = C::precision();
+  auto const backend = linalg::CpuReferenceBackend{};
+  for (int k : {0, 2})
+  {
+    DenseMatrix<S> a(uninitialized, 1, k, p), b(uninitialized, k, 1, p);
+    S const alpha = k == 0 ? S{uninitialized} : S{0};
+    for (int beta : {0, 1, 3})
+    {
+      DenseMatrix<S> g(uninitialized, 1, 1, p), c(uninitialized, 1, 1, p);
+      if (beta != 0) g[0, 0] = c[0, 0] = S{2};
+      linalg::gemm(backend, g, alpha, a, b, S{beta}, p);
+      linalg::contract(backend, c, alpha, a, b, matrix_axes, S{beta}, p);
+      EXPECT_EQ((g[0, 0]), S{2 * beta});
+      EXPECT_EQ((c[0, 0]), S{2 * beta});
+      C::expect_precision(g[0, 0]);
+      C::expect_precision(c[0, 0]);
+    }
+  }
+}
+
+TYPED_TEST(ReferenceProduct, DefaultSelectorContractsCrossedAxes)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  auto const p = C::precision();
+  using E = dextents<index_type, 4>;
+  Tensor<S, 4> a(E(2, 3, 4, 5), p), b(E(5, 4, 2, 3), p), c(uninitialized, E(2, 3, 2, 3), p);
+  for (int i = 0; i < 2; ++i)
+    for (int j = 0; j < 3; ++j)
+      for (int k = 0; k < 4; ++k)
+        for (int l = 0; l < 5; ++l)
+        {
+          a[i, j, k, l] = C::scalar(1 + i + 2 * j + 3 * k + 5 * l, j - k);
+          b[l, k, i, j] = C::scalar(1 + l + 2 * k + 3 * i + 5 * j, l + i);
+        }
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 2> axes{{{2, 1}, {3, 0}}};
+  linalg::contract(c, S{1}, a, b, axes, S{0}, p);
+  for (int i = 0; i < 2; ++i)
+    for (int j = 0; j < 3; ++j)
+      for (int x = 0; x < 2; ++x)
+        for (int y = 0; y < 3; ++y)
+        {
+          S expected(p);
+          for (int k = 0; k < 4; ++k)
+            for (int l = 0; l < 5; ++l)
+              expected += a[i, j, k, l] * b[l, k, x, y];
+          EXPECT_EQ((c[i, j, x, y]), expected);
+          C::expect_precision(c[i, j, x, y]);
+        }
 }
 #endif
 

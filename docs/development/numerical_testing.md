@@ -283,11 +283,11 @@ numerical subsystem. In the current implementation:
   explicitly unsupported when the provider uses distinct `_Float64x`, whose
   generic complex division can silently overflow; default dispatch uses the CPU
   implementation, but that fallback does not count as provider validation.
-- MPFR/MPC CPU matrix norms and reductions have shared probes. Their CPU GEMM
-  kernel accepts exact mode only; finite-precision GEMM uses MPLAPACK.
-  Square solves, reusable LU and log determinants have independent CPU and
-  MPLAPACK probes. CPU probes run with MPLAPACK disabled too, inspecting
-  factor, solution and determinant precision at both 128 and 256 bits.
+- MPFR/MPC CPU matrix norms and reductions have shared probes. Finite GEMM,
+  square solves, reusable LU and log determinants have independent CPU and
+  MPLAPACK probes at 128 and 256 bits. The CPU and default-dispatch probes
+  run with MPLAPACK disabled too. The CPU GEMM probe checks that the product
+  retains a small increment and has the requested precision.
   Runtime LU integration tests also cover operands at precisions other than
   the working one, exact inputs converted to finite precision, row swaps,
   multiple RHS columns,

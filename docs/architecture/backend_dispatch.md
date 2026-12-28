@@ -290,6 +290,15 @@ operation overloads and static type support.
 Expected layout or instance rejection would become expensive and would blur the
 critical boundary between clean fallback and terminal failure.
 
+### One backend for each BLAS library
+
+A build links one host BLAS library, and nearly every call is the same for all of
+them. Separate OpenBLAS, MKL and BLIS backends would repeat the type checks, layout
+checks and selector entries of `BlasBackend` for a few extensions. The CUDA providers
+are separate backends because they are separate libraries with their own interfaces.
+[Kernel dispatch](kernel_dispatch.md#new-backend-or-part-of-an-existing-one) states
+which library functions can still have a backend of their own.
+
 ### Implicit transfer or materialization during fallback
 
 This hides allocation, synchronization, and semantic conversion. Such work must be

@@ -92,6 +92,11 @@ result precision: native results must match their type, while runtime conversion
 happens inside the backend. Approximation-only operations require finite precision.
 Dense async operations infer defaults after awaiting their readable inputs.
 
+For finite `gemm`, `assign_product` and `contract`, the CPU reference backend
+rounds participating elements and coefficients to the requested precision
+before multiplying, then accumulates at that precision. This also applies when
+MPLAPACK is disabled. Exact mode uses ordinary scalar arithmetic.
+
 BlockTensor pairwise contractions resolve one operation precision from the
 precisions of their inputs and pass it to every dense contribution. The planar
 trace resolves it in the same way and converts the joined diagonal of each

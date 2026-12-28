@@ -51,7 +51,8 @@ consteval bool cpu_assign_product_types_compatible()
 template <uni20::MutableRankedMdspecLike<2> OutputMdspan, uni20::Scalar Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
           uni20::RankedMdspecLike<2> RhsMdspan>
   requires HostGemmMdspanAccess<OutputMdspan, LhsMdspan, RhsMdspan>
-KernelAttempt try_cpu_gemm(OutputMdspan& output, Scalar alpha, LhsMdspan& lhs, RhsMdspan& rhs, Scalar beta)
+KernelAttempt try_cpu_gemm(OutputMdspan& output, Scalar alpha, LhsMdspan& lhs, RhsMdspan& rhs, Scalar beta,
+                           cpu::detail::ProductArithmetic<Scalar> arithmetic = {})
 {
   auto output_access = acquire_host_write_access_sync(output);
   auto lhs_access = acquire_host_read_access_sync(lhs);
@@ -59,7 +60,7 @@ KernelAttempt try_cpu_gemm(OutputMdspan& output, Scalar alpha, LhsMdspan& lhs, R
   auto output_span = output_access.mdspan();
   auto lhs_span = lhs_access.mdspan();
   auto rhs_span = rhs_access.mdspan();
-  uni20::linalg::cpu::gemm(output_span, alpha, lhs_span, rhs_span, beta);
+  uni20::linalg::cpu::gemm(output_span, alpha, lhs_span, rhs_span, beta, std::move(arithmetic));
   return KernelAttempt::success;
 }
 } // namespace detail
@@ -87,19 +88,18 @@ KernelAttempt try_kernel(CpuReferenceBackend, gemm_op const&, OutputMdspan& outp
 }
 
 #if UNI20_HAS_MPREAL
-/// \brief Consider runtime-precision scalars for exact CPU GEMM.
-/// \details Finite operation precisions require a backend that explicitly converts its inputs.
+/// \brief Report CPU GEMM eligibility for runtime-precision scalars.
 template <MutableRankedMdspecLike<2> C, Scalar S, RankedMdspecLike<2> A, RankedMdspecLike<2> B>
   requires has_runtime_precision_v<S> && detail::HostGemmMdspanAccess<C, A, B>
 consteval auto kernel_accepts_types(CpuReferenceBackend, gemm_op const&, C&, S const&, A&, B&, S const&, Precision)
 {
   if constexpr (detail::cpu_gemm_mdspan_types_compatible<C, S, A, B>())
-    return kernel_types_maybe;
+    return kernel_types_yes;
   else
     return kernel_types_no;
 }
 
-/// \brief Execute exact-mode GEMM with ordinary scalar arithmetic, declining finite precision without mutation.
+/// \brief Convert participating values at finite precision or use ordinary scalar arithmetic in exact mode.
 /// \details Exact participating elements and coefficients yield exact results. A tensor built
 ///          without a precision can hold approximations; this path does not scan for them or
 ///          reclassify them.
@@ -107,8 +107,9 @@ template <class C, class S, class A, class B>
 KernelAttempt try_kernel(CpuReferenceBackend, gemm_op const&, C& c, S const& alpha, A& a, B& b, S const& beta,
                          Precision p)
 {
-  if (!p.is_exact()) return KernelAttempt::unsupported_instance;
-  return detail::try_cpu_gemm(c, alpha, a, b, beta);
+  if (!p.is_exact() && a.extent(1) == 0)
+    return detail::try_cpu_gemm(c, S{}, a, b, beta, cpu::detail::ProductArithmetic<S>{p});
+  return detail::try_cpu_gemm(c, alpha, a, b, beta, cpu::detail::ProductArithmetic<S>{p});
 }
 #endif
 

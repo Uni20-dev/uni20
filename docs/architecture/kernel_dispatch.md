@@ -884,6 +884,26 @@ example, the async GEMM task owns the input and output buffer dependencies
 even when an awaited provider helper runs the kernel. A programmatic sink sees
 the same IDs in `dispatch_diagnostics::event::task` in a DAG diagnostics build.
 
+## New backend or part of an existing one
+
+One `BlasBackend` serves whichever host BLAS library the build links.
+
+- An extra option on a standard BLAS call belongs in `BlasBackend`. So does an
+  extension that several libraries offer, such as batched GEMM.
+- A library's own function, with its own algorithm or data layout, can have a
+  separate backend. It goes before `BlasBackend` in the selector.
+- Libraries with their own interface are separate backends, as cuBLAS, cuTENSOR and
+  cuSOLVER are.
+
+Configure-time checks decide what the linked library can do. Kernels test for that
+capability, not for the library's name. A kernel must decline an unsupported option
+before calling the library, since some libraries only print an error and return. If
+the fallback needs a copy, [`LayoutRepair`](#host-matrix-layout-repair) makes it, so
+that the scratch limit and the transfer records apply.
+
+The reasons are in the
+[dispatch rationale](backend_dispatch.md#one-backend-for-each-blas-library).
+
 ## Backend authoring checklist
 
 When adding a kernel to a backend:

@@ -327,7 +327,7 @@ logical invariant: the bond and center block spaces can be permuted, and any
 chosen partition can be packed into contiguous per-device slabs after the
 placement decision.
 
-The LaTeX design note `docs/latex/rabc_hypergraph_partitioning.tex` gives the
+The LaTeX design note [`rabc_hypergraph_partitioning`](../latex/rabc_hypergraph_partitioning.pdf) gives the
 restricted Hamiltonian-domain formulation in terms of a center owner map,
 exact left/right temporary factorizations of the sparse `f` tensor, temporary
 construction devices, and second-stage execution devices. Under explicit
@@ -337,7 +337,7 @@ also records the environment-construction variant, where input and output block
 owners do not need to coincide.
 
 The more implementation-oriented note
-`docs/latex/rabc_input_anchored_model.tex` records the first serious restricted
+[`rabc_input_anchored_model`](../latex/rabc_input_anchored_model.pdf) records the first serious restricted
 model: `B` and `R` share one layout `h`, the first GEMM for a term runs on
 `h(b)`, the second GEMM runs on `h(r)`, and the only remaining term-level
 choice is left-first versus right-first. That anchoring makes the temporary

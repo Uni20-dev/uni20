@@ -139,9 +139,10 @@ operation precision. The finite trace needs no MPLAPACK backend.
 With per-block async storage, the logical default is immediate metadata like the
 boundary and stored keys. Submission captures the operation precision; changing
 a logical default afterwards does not retune submitted work. Dense operands are
-still read within their scheduled epochs. Finite MPFR contractions require the
-configured MPLAPACK backend and a supported GEMM lowering; generic finite
-runtime CPU contraction and compressed diagonal contraction remain unsupported.
+still read within their scheduled epochs. Finite MPFR/MPC block contributions
+can use CPU reference contraction even without MPLAPACK. This includes crossed
+axes and compressed diagonal blocks. Each participating value is converted
+to the operation precision before multiplication.
 
 ### Tensor order and operation support
 

@@ -131,8 +131,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "--clusters requires --rule=global" in p.stderr, p.stderr
     p = run("--gap-window=0.25", "--rounds=1", success=False)
     assert "--gap-window requires --rule=global" in p.stderr, p.stderr
-    for engine in ("--rule=global", "--engine=dense"):
-        p = run(engine, "--gap-window=0.25", "--clusters=split", "--rounds=1", success=False)
+    for selection in ("--rule=global", "--symmetry=none"):
+        p = run(selection, "--gap-window=0.25", "--clusters=split", "--rounds=1", success=False)
         assert "--gap-window requires --clusters=keep or drop" in p.stderr, p.stderr
 
     for text in ("0", "-1", "abc"):
@@ -190,15 +190,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(rows(data["gram_spectrum"])) > 0
     assert set(data["flow"]["summary"]) >= {"unit_lnz", "K", "log_prefactor"}
 
-    # The dense engine takes an external field, and prints the magnetization and the energy per site.
-    dense = named("--engine=dense", "--model=clock", "--q=3", "--temperature=1.25", "--field=0.2", "--bond=4",
-                  "--rounds=3")
-    assert set(dense) == {"flow"}, dense.keys()
-    assert dense["flow"]["title"] == "Clock and Potts dense HOTRG flow", dense["flow"]["title"]
-    assert set(dense["flow"]["summary"]) >= {"unit_lnz", "K", "h", "log_prefactor"}, dense["flow"]["summary"]
-    assert set(dense["flow"]["metadata"]) >= {"engine", "model", "q", "temperature", "field", "bond", "clusters",
-                                              "gap_window", "precision", "rounds"}, dense["flow"]["metadata"]
-    flow_rows = rows(dense["flow"])
+    # Without symmetry the program takes an external field, and prints the magnetization and the energy per site.
+    without = named("--symmetry=none", "--model=clock", "--q=3", "--temperature=1.25", "--field=0.2", "--bond=4",
+                    "--rounds=3")
+    assert set(without) == {"flow"}, without.keys()
+    assert without["flow"]["title"] == "Clock and Potts HOTRG flow without symmetry", without["flow"]["title"]
+    assert set(without["flow"]["summary"]) >= {"unit_lnz", "K", "h", "log_prefactor"}, without["flow"]["summary"]
+    assert set(without["flow"]["metadata"]) >= {"symmetry", "model", "q", "temperature", "field", "bond", "clusters",
+                                                "gap_window", "precision", "rounds"}, without["flow"]["metadata"]
+    assert without["flow"]["metadata"]["symmetry"] == "none", without["flow"]["metadata"]
+    flow_rows = rows(without["flow"])
     assert len(flow_rows) == 3
     assert list(flow_rows[0]) == ["log2_width", "bond", "discarded_y", "discarded_x", "lnz_per_site", "exact",
                                   "magnetization", "energy"]
@@ -206,30 +207,42 @@ with tempfile.TemporaryDirectory() as tmp:
         assert row["exact"] is None
         assert 0.0 < float(row["magnetization"]) < 1.0 and float(row["energy"]) < 0.0, row
     # A negative field gives a negative order parameter.
-    against = rows(named("--engine=dense", "--model=clock", "--q=3", "--temperature=1.25", "--field=-0.2", "--bond=4",
+    against = rows(named("--symmetry=none", "--model=clock", "--q=3", "--temperature=1.25", "--field=-0.2", "--bond=4",
                          "--rounds=3")["flow"])
     assert len(against) == 3 and all(float(row["magnetization"]) < 0.0 for row in against), against
-    ising = rows(named("--engine=dense", "--model=clock", "--q=2", "--bond=4", "--rounds=2")["flow"])
+    ising = rows(named("--symmetry=none", "--model=clock", "--q=2", "--bond=4", "--rounds=2")["flow"])
     assert all(row["exact"] is not None for row in ising)
     # The exact value is that of the model without a field.
-    ising = rows(named("--engine=dense", "--model=clock", "--q=2", "--field=0.1", "--bond=4", "--rounds=2")["flow"])
+    ising = rows(named("--symmetry=none", "--model=clock", "--q=2", "--field=0.1", "--bond=4", "--rounds=2")["flow"])
     assert all(row["exact"] is None for row in ising)
 
     # The leading pair of the first cut is tied: kept whole by default, cut to the bond with split.
-    tied = rows(named("--engine=dense", "--bond=2", "--rounds=1")["flow"])
-    split = rows(named("--engine=dense", "--bond=2", "--rounds=1", "--clusters=split")["flow"])
+    tied = rows(named("--symmetry=none", "--bond=2", "--rounds=1")["flow"])
+    split = rows(named("--symmetry=none", "--bond=2", "--rounds=1", "--clusters=split")["flow"])
     assert int(tied[0]["bond"]) > 2 and int(split[0]["bond"]) == 2, (tied, split)
     # A bond of 4 cuts through a pair. A gap window moves the cut to the wider gap after 6 or after 3 states.
     for window, mode, kept in ((0, "keep", 5), (0.5, "keep", 6), (0.5, "drop", 3)):
         args = ("--bond=4", "--rounds=1", f"--clusters={mode}", f"--gap-window={window}")
-        spin = named("--engine=dense", *args)["flow"]
+        spin = named("--symmetry=none", *args)["flow"]
         assert int(rows(spin)[0]["bond"]) == kept, (window, mode, rows(spin))
         assert float(spin["metadata"]["gap_window"]) == window, spin["metadata"]
         cuts = named("--rule=global", *args)["cuts"]
         assert max(sum(labels(row["counts"]).values()) for row in rows(cuts)) == kept, (window, mode, rows(cuts))
-    assert rows(named("--engine=dense", "--rounds=0")["flow"]) == []
+    assert rows(named("--symmetry=none", "--rounds=0")["flow"]) == []
 
-    # A block run with a zero field is the block run, and gains no metadata key.
+    # The two extremes of a run without symmetry: an ordered ground state, and a cut that keeps nothing.
+    cold_field = rows(named("--symmetry=none", "--temperature=0.0001", "--field=0.1", "--bond=2", "--rounds=2")["flow"])
+    assert len(cold_field) == 2, cold_field
+    for row in cold_field:
+        assert abs(float(row["lnz_per_site"]) - 21000) < 1e-6, row
+        assert abs(float(row["magnetization"]) - 1) < 1e-12 and abs(float(row["energy"]) + 2.1) < 1e-12, row
+    p = run("--symmetry=none", "--temperature=0.0001", "--bond=1", "--rounds=2", "--clusters=drop", success=False)
+    assert p.returncode == 2 and "keeps no state" in p.stderr, p.stderr
+    # The option of earlier versions is refused by name.
+    p = run("--engine=dense", "--rounds=1", success=False)
+    assert "--engine=dense" in p.stderr, p.stderr
+
+    # A run with Z(q) symmetry and a zero field is the run without --field, and gains no metadata key.
     def reproducible(table):
         metadata = {key: value for key, value in table["metadata"].items() if key not in ("invocation", "started_utc")}
         return table["columns"], table["rows"], table["summary"], metadata
@@ -239,29 +252,29 @@ with tempfile.TemporaryDirectory() as tmp:
     for name in block:
         assert reproducible(zero_field[name]) == reproducible(block[name]), name
         assert set(zero_field[name]["metadata"]) == set(block[name]["metadata"]), name
-        assert not {"engine", "field"} & set(block[name]["metadata"]), (name, block[name]["metadata"])
+        assert not {"engine", "symmetry", "field"} & set(block[name]["metadata"]), (name, block[name]["metadata"])
 
     # The refusals come before the file of --write-counts is created.
     p = run("--field=0.1", "--rounds=1", "--write-counts=none.txt", success=False, cwd=tmp)
-    assert p.returncode == 2 and "a nonzero --field breaks Z(q) and needs --engine=dense" in p.stderr, p.stderr
+    assert p.returncode == 2 and "a nonzero --field breaks Z(q) and needs --symmetry=none" in p.stderr, p.stderr
     for option in ("--rule=global", "--max-distance=1", "--counts=none.txt", "--write-counts=none.txt",
                    "--levels=2", "--rings=1", "--krylov-dimension=20"):
-        p = run("--engine=dense", "--rounds=1", option, success=False, cwd=tmp)
+        p = run("--symmetry=none", "--rounds=1", option, success=False, cwd=tmp)
         assert p.returncode == 2, (option, p.returncode)
-        assert f"{option.split('=')[0]} applies to the block engine only" in p.stderr, (option, p.stderr)
-    for engine in ("block", "dense"):
+        assert f"{option.split('=')[0]} applies with --symmetry=zq only" in p.stderr, (option, p.stderr)
+    for symmetry in ("zq", "none"):
         for text in ("abc", "inf", "nan"):
-            p = run(f"--engine={engine}", f"--field={text}", "--rounds=1", success=False, cwd=tmp)
+            p = run(f"--symmetry={symmetry}", f"--field={text}", "--rounds=1", success=False, cwd=tmp)
             message = f'field must be a finite decimal number, got "{text}"'
-            assert p.returncode == 2 and message in p.stderr, (engine, text, p.stderr)
+            assert p.returncode == 2 and message in p.stderr, (symmetry, text, p.stderr)
     assert not (Path(tmp) / "none.txt").exists()
 
-    dense_record = Path(tmp) / "dense.json"
-    run("--engine=dense", "--rounds=1", "--record", str(dense_record))
-    assert set(tables(json.loads(dense_record.read_text()))) == {"flow"}
+    without_record = Path(tmp) / "without.json"
+    run("--symmetry=none", "--rounds=1", "--record", str(without_record))
+    assert set(tables(json.loads(without_record.read_text()))) == {"flow"}
 
     if "--fp128" in sys.argv[2:]:
         wide = named("--precision=fp128", "--bond=8", "--rounds=2")
         assert len(rows(wide["flow"])) == 2
-        wide = named("--engine=dense", "--precision=fp128", "--field=0.1", "--bond=4", "--rounds=2")
+        wide = named("--symmetry=none", "--precision=fp128", "--field=0.1", "--bond=4", "--rounds=2")
         assert len(rows(wide["flow"])) == 2
