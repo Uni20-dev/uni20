@@ -88,7 +88,10 @@ operation representing `R += ABC` would instead preserve such blocks.
 
 Only the center `B` changes during a Krylov solve. `TwoSiteEffectiveHamiltonian`
 can therefore form weighted sums of environment matrices at construction.
-The sums use the environment's storage and precision, including on CUDA.
+Each sum uses its environment's storage, including on CUDA. Its working
+precision comes from the center and both environments. Exact tensors are
+neutral. If all three tensors are exact, a group with any finite-precision
+coefficient keeps its original terms so application can scale them.
 Views with a different accessor from the materialized sum keep their original
 terms. Borrowed environment payloads must remain alive and unchanged for
 the lifetime of the operation. It never refreshes these sums.

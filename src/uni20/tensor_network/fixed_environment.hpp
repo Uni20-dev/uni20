@@ -5,7 +5,9 @@
  */
 #pragma once
 
+#include <uni20/core/numeric_limits.hpp>
 #include <uni20/symmetry/block_tensor_mapped_view.hpp>
+#include <uni20/symmetry/block_tensor_precision.hpp>
 #include <uni20/tensor/allocate_like.hpp>
 #include <uni20/tensor/transform.hpp>
 #include <uni20/tensor_network/rabc_contraction.hpp>
@@ -13,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -53,7 +56,7 @@ template <class Environment> struct FixedEnvironment
 };
 
 template <bool Left, class Environment, class S>
-void combine_private_blocks(FixedEnvironment<Environment>& env, std::vector<BoundRabcTerm<S>>& terms)
+void combine_private_blocks(FixedEnvironment<Environment>& env, std::vector<BoundRabcTerm<S>>& terms, Precision p)
 {
   using term_type = BoundRabcTerm<S>;
   constexpr auto block = Left ? &term_type::a_ordinal : &term_type::c_ordinal;
@@ -93,6 +96,17 @@ void combine_private_blocks(FixedEnvironment<Environment>& env, std::vector<Boun
     auto end = std::ranges::find_if(rest, [&](auto const& t) { return labels(t) != labels(first); });
     group inputs(rest.begin(), end);
     rest = rest.subspan(inputs.size());
+    // A finite weight cannot be folded into an exact matrix. Leave the
+    // entire group for the ordinary contraction to scale at application.
+    if constexpr (has_runtime_precision_v<S>)
+    {
+      if (p.is_exact() &&
+          std::ranges::any_of(inputs, [](auto const& term) { return !uni20::is_exact(term.coefficient); }))
+      {
+        result.insert(result.end(), inputs.begin(), inputs.end());
+        continue;
+      }
+    }
     auto& t = result.emplace_back(first);
     if (inputs.size() == 1) continue;
     auto const [begin, last] = known.equal_range(first.*block);
@@ -104,7 +118,6 @@ void combine_private_blocks(FixedEnvironment<Environment>& env, std::vector<Boun
     if (found == last)
     {
       auto const x = env.original.block_by_ordinal(first.*block);
-      auto const p = precision_of(x);
       auto& sum = env.sums.emplace_back(make_tensor_like(uninitialized, x, p, x.extent(0), x.extent(1)));
       uni20::assign_transform(sum, linalg::scale{scalar_at_precision<S>(first.coefficient, p)}, x);
       for (auto const& input : inputs.subspan(1))
@@ -125,8 +138,10 @@ auto prepare_fixed_environments(Center const& prototype, Plan const& plan, Fixed
   auto terms = bind_rabc_operands(prototype, plan, a.original, prototype, c.original);
   if constexpr (FixedEnvironment<Left>::can_combine && FixedEnvironment<Right>::can_combine)
   {
-    combine_private_blocks<false>(c, terms);
-    combine_private_blocks<true>(a, terms);
+    auto const p = uni20::detail::block_operation_precision<block_tensor_value_t<Center>>(std::nullopt, prototype,
+                                                                                          a.original, c.original);
+    combine_private_blocks<false>(c, terms, p);
+    combine_private_blocks<true>(a, terms, p);
   }
   return RightFirstRabcSchedule(linalg::select_backend(rabc_contract_op{}, prototype), prototype, std::move(terms), a,
                                 prototype, c);
