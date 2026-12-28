@@ -52,13 +52,16 @@ as opaque.
 stored keys into an immutable sparse `f(r,a,b,c)` plan using coordinate-indexed
 joins. MPO scalar coefficient blocks remain immediate; center and environment
 blocks may use immediate host or packed CUDA storage. The first backend is a
-right-first executor whose intermediates preserve the center leaf storage. Effective-Hamiltonian
-construction selects and prepares that backend once, retaining its `(B,C)`
-grouping, output order, and intermediate workspace across Krylov matvecs. Each
+right-first executor whose intermediates preserve the center leaf storage.
+On both the host and CUDA, the constructor can combine compatible single-use
+environment contributions into
+[fixed weighted sums](../../../docs/tensor_network/rabc_contraction_scheduling.md#fixed-environments-in-a-two-site-solve).
+It selects and prepares the backend once, retaining its `(B,C)` grouping,
+output order, and intermediate workspace across Krylov matvecs. Each
 application forms each distinct `B_b * transpose(C_c)` once and then batches
 independent output-block accumulations. The host executor combines weighted
-intermediates with the same `(r,a)` into one product per pair. CUDA retains
-one scaled product per term. The logical plan contains no
+intermediates with the same `(r,a)` into one product per pair. CUDA applies
+one scaled product per remaining term. The logical plan contains no
 contraction-order or placement decision.
 
 A [single-device CUDA sweep](../../../docs/tensor_network/two_site_dmrg_sweeps.md)
