@@ -255,36 +255,43 @@ static_assert(std::ranges::random_access_range<QNumList const>);
 using FusionChannel = BasicFusionChannel<QNum>;
 
 /// \brief Ordered vertices of Symmetry::fuse with one shared symmetry.
-/// \details Indexed access and iteration return independent channel values.
+/// \details Copies borrow the same immutable list from the symmetry. A unique result
+///          is stored inline. Indexed access and iteration return independent channel values.
 class FusionChannelList {
   public:
     using value_type = FusionChannel;
     using const_iterator = detail::IndexedValueIterator<FusionChannelList, FusionChannel>;
 
     auto symmetry() const -> Symmetry { return sym_; }
-    auto size() const -> std::size_t { return channels_.size(); }
-    auto empty() const -> bool { return channels_.empty(); }
+    auto size() const -> std::size_t { return channels_ ? channels_->size() : 1; }
+    auto empty() const -> bool { return this->size() == 0; }
 
     auto operator[](std::size_t index) const -> FusionChannel
     {
-      auto const& [code, vertex] = channels_[index];
+      if (!channels_) return {QNum::from_trusted_code(sym_, sum_), 0};
+      auto const& [code, vertex] = (*channels_)[index];
       return {QNum::from_trusted_code(sym_, code), vertex};
     }
 
     auto front() const -> FusionChannel { return (*this)[0]; }
     auto back() const -> FusionChannel { return (*this)[this->size() - 1]; }
     auto begin() const -> const_iterator { return {this, 0}; }
-    auto end() const -> const_iterator { return {this, std::ssize(channels_)}; }
-    auto operator==(FusionChannelList const&) const -> bool = default;
+    auto end() const -> const_iterator { return {this, std::ssize(*this)}; }
+    auto operator==(FusionChannelList const& other) const -> bool
+    {
+      return sym_ == other.sym_ && std::ranges::equal(*this, other);
+    }
 
   private:
     friend class Symmetry;
     using PackedChannel = BasicFusionChannel<std::uint64_t>;
 
-    FusionChannelList(Symmetry sym, std::vector<PackedChannel> channels) : sym_(sym), channels_(std::move(channels)) {}
+    FusionChannelList(Symmetry sym, std::uint64_t sum) : sym_(sym), sum_(sum) {}
+    FusionChannelList(Symmetry sym, std::vector<PackedChannel> const* channels) : sym_(sym), channels_(channels) {}
 
     Symmetry sym_;
-    std::vector<PackedChannel> channels_;
+    std::vector<PackedChannel> const* channels_ = nullptr;
+    std::uint64_t sum_ = 0;
 };
 
 static_assert(std::ranges::random_access_range<FusionChannelList const>);

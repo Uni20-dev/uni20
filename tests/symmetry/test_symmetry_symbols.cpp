@@ -8,6 +8,7 @@
 #include <atomic>
 #include <concepts>
 #include <format>
+#include <optional>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -28,6 +29,7 @@ static_assert(std::same_as<FusionChannel, BasicFusionChannel<QNum>>);
 static_assert(std::same_as<detail::SymmetryFactorBase::Channel, BasicFusionChannel<std::uint64_t>>);
 static_assert(std::same_as<decltype(Symmetry{}.fuse(QNum{}, QNum{})), FusionChannelList>);
 static_assert(std::ranges::random_access_range<FusionChannelList>);
+static_assert(std::is_trivially_copyable_v<FusionChannelList>);
 static_assert(std::same_as<std::ranges::range_reference_t<FusionChannelList const>, FusionChannel>);
 static_assert(std::same_as<decltype(std::declval<FusionChannelList const&>()[0]), FusionChannel>);
 #if UNI20_HAS_MPREAL
@@ -149,6 +151,7 @@ TEST(SymmetrySymbols, ReuseLocalCoefficientAcrossSpectatorsAndPrecisions)
 // A4 fusion from the mathematics reference. The triplet occurs twice in its own square.
 class TripletFactor final : public detail::SymmetryFactorBase {
   public:
+    mutable std::atomic<int> enumerations{0};
     auto fusion_style() const -> FusionStyle override { return FusionStyle::generic; }
     auto braiding_style() const -> BraidingStyle override { return BraidingStyle::bosonic; }
     bool has_trivial_associator() const override { return false; }
@@ -160,6 +163,7 @@ class TripletFactor final : public detail::SymmetryFactorBase {
     auto format_code(Code a, label_notation) const -> std::string override { return std::to_string(a); }
     auto fuse_codes(Code a, Code b) const -> std::vector<Channel> override
     {
+      ++enumerations;
       if (a == 3 && b == 3) return {{0, 0}, {1, 0}, {2, 0}, {3, 0}, {3, 1}};
       if (a == 3 || b == 3) return {{3, 0}};
       return {{(a + b) % 3, 0}};
@@ -205,6 +209,81 @@ TEST(SymmetrySymbols, PackedChannelsOrderVerticesWithinProductSectors)
   EXPECT_THROW(s.symbols<double>().F_matrix(pair, pair, pair, unit), std::logic_error);
   // A unit in the middle makes the first vertex unique on both trees. Only the second repeats.
   EXPECT_THROW(s.symbols<double>().F_matrix(pair, unit, pair, pair), std::logic_error);
+}
+
+TEST(FusionCache, OrderedPairsAndZeroMultiplicitiesHaveIndependentEntries)
+{
+  TripletFactor factor;
+  detail::SymmetryImpl const impl({{"A", &factor}});
+  Symmetry const sym{&impl};
+  QNum const a(sym, 1), b(sym, 2), unit(sym, 0);
+  auto const ab = sym.fuse(a, b);
+  EXPECT_EQ(ab, sym.fuse(a, b));
+  EXPECT_EQ(factor.enumerations.load(), 1);
+  EXPECT_EQ(ab, sym.fuse(b, a)); // Equal values at two distinct ordered keys.
+  EXPECT_EQ(factor.enumerations.load(), 2);
+  EXPECT_EQ(ab.front(), (FusionChannel{unit, 0}));
+
+  // This factor counts by enumerating. A repeated zero must hit too.
+  for (int pass = 0; pass < 2; ++pass)
+  {
+    EXPECT_EQ(multiplicity(a, b, a), 0);
+    EXPECT_EQ(multiplicity(a, b, unit), 1);
+  }
+  EXPECT_EQ(factor.enumerations.load(), 4);
+  QNum const foreign(Symmetry{"N:U(1)"}, 1);
+  EXPECT_THROW(sym.fuse(foreign, b), std::invalid_argument);
+  EXPECT_THROW(multiplicity(a, b, foreign), std::invalid_argument);
+  EXPECT_THROW(sym.fuse(QNum{}, b), std::logic_error);
+  EXPECT_THROW(multiplicity(a, b, QNum{}), std::logic_error);
+}
+
+TEST(FusionCache, ProductViewsSurviveConcurrentGrowthAndReuseLocalChannels)
+{
+  TripletFactor factor;
+  detail::SymmetryImpl const impl({{"A", &factor}, {"N", &detail::u1_factor()}});
+  Symmetry const sym{&impl};
+  auto triplet = [&](std::uint64_t code) { return QNum(sym, impl.pack(std::array<std::uint64_t, 2>{3, code})); };
+  auto const b = triplet(0);
+  auto const saved = sym.fuse(b, b);
+  constexpr std::size_t count = 128;
+  std::array<std::optional<FusionChannelList>, count * 4> views;
+  async::TbbScheduler scheduler{4};
+  scheduler.execute_batch(views.size(), [&](std::size_t i) { views[i] = sym.fuse(triplet(i % count), b); });
+
+  EXPECT_EQ(factor.enumerations.load(), 1);
+  EXPECT_EQ(saved, sym.fuse(b, b));
+  std::array<std::size_t, views.size()> counts;
+  scheduler.execute_batch(counts.size(), [&](std::size_t i) {
+    auto const a = triplet(i % count);
+    counts[i] = multiplicity(a, b, a);
+  });
+  for (std::size_t i = 0; i < views.size(); ++i)
+  {
+    auto const a = triplet(i % count);
+    auto const view = views[i].value();
+    ASSERT_EQ(view.size(), 5u);
+    EXPECT_EQ(view, sym.fuse(a, b));
+    EXPECT_EQ(counts[i], 2u);
+    EXPECT_EQ(std::ranges::count(view, a, &FusionChannel::sector), 2);
+  }
+}
+
+TEST(FusionCache, UniqueProductsAndUnpackableOutputs)
+{
+  Symmetry const wide{"A:Parity,B:Parity,C:Parity,D:Parity,E:Parity,F:Parity,G:Parity,H:Parity,N:U(1)"};
+  auto const x = make_qnum(wide, {{"A", Parity{-1}}, {"N", 1}});
+  auto const sum = x + x;
+  auto const copy = wide.fuse(x, x);
+  EXPECT_EQ(copy.front(), (FusionChannel{sum, 0}));
+  EXPECT_EQ(multiplicity(x, x, sum), 1);
+  EXPECT_EQ(multiplicity(x, x, x), 0);
+
+  Symmetry const sym{"Q:U(1)"};
+  QNum const last(sym, detail::qnum_inline_code_max), half(sym, 1);
+  EXPECT_EQ(multiplicity(last, half, last), 0);
+  EXPECT_THROW(sym.fuse(last, half), std::overflow_error);
+  EXPECT_EQ(multiplicity(last, half, last), 0);
 }
 
 TEST(SymmetrySymbols, ParityStatistics)
@@ -326,6 +405,23 @@ TEST(SymmetrySymbols, SpinRequiresMpfr)
 auto spin(int twice) -> SU2 { return SU2{from_twice(twice)}; }
 
 auto root(int sign, int n, int d) -> ExactSymbol { return ExactSymbol::root(sign, mpreal(n) / mpreal(d)); }
+
+TEST(FusionCache, SpinMultiplicityDoesNotRequireAllOutputsToFit)
+{
+  Symmetry const sym{"J:SU(2)"};
+  QNum const last(sym, detail::qnum_inline_code_max), previous(sym, detail::qnum_inline_code_max - 1), half(sym, 1);
+  EXPECT_EQ(multiplicity(last, half, previous), 1);
+  EXPECT_EQ(multiplicity(last, half, last), 0);
+  EXPECT_THROW(sym.fuse(last, half), std::overflow_error);
+  EXPECT_THROW(sym.fuse(last, half), std::overflow_error);
+  EXPECT_EQ(multiplicity(last, half, previous), 1);
+
+  EXPECT_EQ(multiplicity(previous, half, last), 1);
+  auto const outputs = sym.fuse(previous, half);
+  ASSERT_EQ(outputs.size(), 2u);
+  EXPECT_EQ(outputs.back().sector, last);
+  EXPECT_EQ(multiplicity(previous, half, last), 1);
+}
 
 TEST(SymmetrySymbols, SpinLabelsAndFusion)
 {

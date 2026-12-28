@@ -101,6 +101,8 @@ class Symmetry {
     bool has_trivial_associator() const { return this->impl()->has_trivial_associator(); }
 
     /// \brief All fusion vertices in order of packed sector code, then zero-based vertex index.
+    /// \details A unique result is the sum. Otherwise the returned view borrows the
+    ///          immutable list for this ordered pair for the lifetime of the symmetry.
     /// \throws std::invalid_argument If either input belongs to a different symmetry.
     /// \throws std::length_error If the product has more vertices than the list can hold.
     auto fuse(QNum const& a, QNum const& b) const -> FusionChannelList;
