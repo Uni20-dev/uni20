@@ -129,8 +129,9 @@ KernelAttempt execute(PackedGemmContractionBackend<Provider> const& backend, C& 
                       Axes const& axes, auto... precision)
 {
   if ((precision.is_exact() || ...)) return KernelAttempt::unsupported_instance;
-  if (alpha == S{}) return KernelAttempt::unsupported_instance;
+  // Decline empty reductions before reading alpha, which may be unset.
   if (!supported_mapping(c) || !supported_mapping(a) || !supported_mapping(b)) return KernelAttempt::unsupported_layout;
+  if (alpha == S{}) return KernelAttempt::unsupported_instance;
 
 #if UNI20_BACKEND_CUBLAS
   if constexpr (std::same_as<Storage, CudaStorage>)

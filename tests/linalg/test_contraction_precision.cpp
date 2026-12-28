@@ -144,6 +144,30 @@ TYPED_TEST(ReferenceProduct, ZeroCoefficientsAndEmptyReductionSkipUnusedElements
   }
 }
 
+TYPED_TEST(ReferenceProduct, DefaultContractionIgnoresUnsetAlphaForEmptyReduction)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  auto const p = C::precision();
+  DenseMatrix<S> a(uninitialized, 2, 0, p), b(uninitialized, 0, 2, p);
+  for (int beta : {0, 1, 3})
+  {
+    DenseMatrix<S> c(uninitialized, 2, 2, p);
+    if (beta != 0)
+      for (int i = 0; i < 2; ++i)
+        for (int j = 0; j < 2; ++j)
+          c[i, j] = C::scalar(1 + i + 2 * j, i - j);
+
+    linalg::contract(c, S{uninitialized}, a, b, matrix_axes, S{beta}, p);
+    for (int i = 0; i < 2; ++i)
+      for (int j = 0; j < 2; ++j)
+      {
+        EXPECT_EQ((c[i, j]), C::scalar(beta * (1 + i + 2 * j), beta * (i - j)));
+        C::expect_precision(c[i, j]);
+      }
+  }
+}
+
 TYPED_TEST(ReferenceProduct, DefaultSelectorContractsCrossedAxes)
 {
   using C = TypeParam;
