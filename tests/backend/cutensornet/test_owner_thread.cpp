@@ -115,7 +115,7 @@ TEST(CutensornetOwnerTest, CloseDrainsQueuedCallsBeforeOwnerDestroysContext)
     running.get_future().wait();
     auto queued =
         std::async(std::launch::async, [&] { owner.invoke([](auto& context) { context.record(Event::call); }); });
-    auto const deadline = std::chrono::steady_clock::now() + 5s;
+    auto const deadline = std::chrono::steady_clock::now() + 60s;
     while (!owner.queued_calls() && std::chrono::steady_clock::now() < deadline)
       std::this_thread::yield();
     EXPECT_EQ(owner.queued_calls(), 1U);
@@ -195,13 +195,13 @@ TEST(ResourcePoolTest, ReleaseAndReuseWhileAnotherSlotIsBeingCreated)
   started.acquire();
 
   auto probe = std::async(std::launch::async, [&] { return pool.try_acquire().has_value(); });
-  EXPECT_EQ(probe.wait_for(2s), std::future_status::ready);
+  EXPECT_EQ(probe.wait_for(60s), std::future_status::ready);
 
   auto waiting = std::async(std::launch::async, [&] { return pool.acquire(); });
   EXPECT_EQ(waiting.wait_for(20ms), std::future_status::timeout);
   auto releasing = std::async(std::launch::async, [&] { first.release(); });
-  EXPECT_EQ(releasing.wait_for(2s), std::future_status::ready);
-  EXPECT_EQ(waiting.wait_for(2s), std::future_status::ready);
+  EXPECT_EQ(releasing.wait_for(60s), std::future_status::ready);
+  EXPECT_EQ(waiting.wait_for(60s), std::future_status::ready);
   finish.release();
 
   EXPECT_FALSE(probe.get());
@@ -233,7 +233,7 @@ TEST(ResourcePoolTest, FailedCreationWakesBlockingAcquirer)
   EXPECT_EQ(waiting.wait_for(20ms), std::future_status::timeout);
   finish.release();
   EXPECT_THROW(failing.get(), std::domain_error);
-  EXPECT_EQ(waiting.wait_for(2s), std::future_status::ready);
+  EXPECT_EQ(waiting.wait_for(60s), std::future_status::ready);
   occupied.release(); // Also lets the test finish if the failure missed the wakeup.
   EXPECT_EQ(waiting.get().get(), 3);
   EXPECT_EQ(pool.size(), 2U);

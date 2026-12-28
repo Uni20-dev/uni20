@@ -9,8 +9,12 @@ intermediate storage, and lower-level dense-kernel selector.
 
 - `right_first_rabc.hpp`: right-first R/A/B/C contraction backend and prepared
   executor. It groups repeated `(B, C)` products, allocates reusable
-  intermediates in the selected leaf storage, and dispatches the resulting
-  dense contractions through its nested selector.
+  intermediates in the selected leaf storage, and dispatches dense products
+  through its nested selector. On the host it sums weighted intermediates
+  sharing an output and left block before one final product. Each participant
+  reuses a prepared buffer. For sufficiently large chunks of native scalars
+  the host loop uses the BLAS AXPY wrapper. Single terms and CUDA use the
+  direct scaled product.
 
 ## Layering
 

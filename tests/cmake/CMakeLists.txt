@@ -13,8 +13,7 @@ add_test(NAME CMakeSubproject.scalar_configuration
     "-Dmpfr_include=${UNI20_MPFR_INCLUDE_DIR}" "-Dmpfr_library=${UNI20_MPFR_LIBRARY}"
     "-Dmpc_include=${UNI20_MPC_INCLUDE_DIR}" "-Dmpc_library=${UNI20_MPC_LIBRARY}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check_scalars.cmake")
-# Several cases configure with the scalar libraries, which takes minutes on a loaded host.
-set_tests_properties(CMakeSubproject.scalar_configuration PROPERTIES LABELS cmake TIMEOUT 300)
+set_tests_properties(CMakeSubproject.scalar_configuration PROPERTIES LABELS cmake)
 
 if(UNI20_HAS_MPREAL)
   add_test(NAME CMakeSubproject.mpfr_dependencies
@@ -23,7 +22,7 @@ if(UNI20_HAS_MPREAL)
       "-Dgmp_include=${UNI20_GMP_INCLUDE_DIR}" "-Dgmp_library=${UNI20_GMP_LIBRARY}"
       "-Dmpfr_include=${UNI20_MPFR_INCLUDE_DIR}"
       "-Dcompiler=${CMAKE_CXX_COMPILER}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_mpfr.cmake")
-  set_tests_properties(CMakeSubproject.mpfr_dependencies PROPERTIES LABELS cmake TIMEOUT 60)
+  set_tests_properties(CMakeSubproject.mpfr_dependencies PROPERTIES LABELS cmake)
 endif()
 
 if(UNI20_BUILD_CLI)
@@ -37,7 +36,7 @@ if(UNI20_BUILD_CLI)
     add_test(NAME CMakeSubproject.cli_${cli_case}
       COMMAND "${CMAKE_COMMAND}" "-Dcli_case=${cli_case}" "-Dconfig=$<CONFIG>"
         -P "${CMAKE_CURRENT_BINARY_DIR}/run_cli.cmake")
-    set_tests_properties(CMakeSubproject.cli_${cli_case} PROPERTIES LABELS "cmake;cmake-host" TIMEOUT 180)
+    set_tests_properties(CMakeSubproject.cli_${cli_case} PROPERTIES LABELS "cmake;cmake-host")
   endforeach()
 endif()
 
@@ -50,27 +49,27 @@ foreach(case IN LISTS _uni20_initialization_cases)
   add_test(NAME CMakeSubproject.initialization_${case}
     COMMAND "${CMAKE_COMMAND}" "-Dcase=${case}"
       -P "${CMAKE_CURRENT_BINARY_DIR}/run_initialization.cmake")
-  set_tests_properties(CMakeSubproject.initialization_${case} PROPERTIES LABELS cmake TIMEOUT 60)
+  set_tests_properties(CMakeSubproject.initialization_${case} PROPERTIES LABELS cmake)
 endforeach()
 
 add_test(NAME CMakeSubproject.dependency_arguments
   COMMAND "${CMAKE_COMMAND}" "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
     "-Dtest_binary_dir=${CMAKE_CURRENT_BINARY_DIR}/dependency_arguments"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check_dependency_arguments.cmake")
-set_tests_properties(CMakeSubproject.dependency_arguments PROPERTIES LABELS cmake TIMEOUT 60)
+set_tests_properties(CMakeSubproject.dependency_arguments PROPERTIES LABELS cmake)
 
 add_test(NAME CMakeSubproject.existing_target_versions
   COMMAND "${CMAKE_COMMAND}" "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
     "-Dtest_binary_dir=${CMAKE_CURRENT_BINARY_DIR}/existing_target_versions"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check_existing_targets.cmake")
-set_tests_properties(CMakeSubproject.existing_target_versions PROPERTIES LABELS cmake TIMEOUT 120)
+set_tests_properties(CMakeSubproject.existing_target_versions PROPERTIES LABELS cmake)
 
 add_test(NAME CMakeSubproject.tbb_source_subdir
   COMMAND "${CMAKE_COMMAND}" "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
     "-Dtest_binary_dir=${CMAKE_CURRENT_BINARY_DIR}/tbb_source_subdir"
     "-Dgenerator=${CMAKE_GENERATOR}" "-Dcompiler=${CMAKE_CXX_COMPILER}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check_tbb_runtime_install.cmake")
-set_tests_properties(CMakeSubproject.tbb_source_subdir PROPERTIES LABELS cmake TIMEOUT 60)
+set_tests_properties(CMakeSubproject.tbb_source_subdir PROPERTIES LABELS cmake)
 
 set(tbb_cases find_package_args find_package_always sanitizer_output)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
@@ -83,7 +82,7 @@ foreach(case IN LISTS tbb_cases)
       -B "${CMAKE_CURRENT_BINARY_DIR}/tbb_${case}"
       "-DUNI20_SOURCE_DIR=${PROJECT_SOURCE_DIR}" "-Dcase=${case}"
       "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}")
-  set_tests_properties(CMakeSubproject.tbb_${case} PROPERTIES LABELS cmake TIMEOUT 60)
+  set_tests_properties(CMakeSubproject.tbb_${case} PROPERTIES LABELS cmake)
 endforeach()
 
 if(CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
@@ -92,7 +91,7 @@ if(CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
       "-Dtest_binary_dir=${CMAKE_CURRENT_BINARY_DIR}/tbb_sanitizers"
       "-Dgenerator=${CMAKE_GENERATOR}" "-Dcompiler=${CMAKE_CXX_COMPILER}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/check_tbb_sanitizers.cmake")
-  set_tests_properties(CMakeSubproject.tbb_sanitizers PROPERTIES LABELS cmake TIMEOUT 60)
+  set_tests_properties(CMakeSubproject.tbb_sanitizers PROPERTIES LABELS cmake)
 endif()
 
 # Do not compile the entire MPLAPACK provider three more times in nested builds.
@@ -114,14 +113,14 @@ foreach(ipo_case IN ITEMS enabled disabled debug inherited unsupported)
   add_test(NAME CMakeSubproject.ipo_${ipo_case}
     COMMAND "${CMAKE_COMMAND}" "-Dipo_case=${ipo_case}"
       -P "${CMAKE_CURRENT_BINARY_DIR}/run_ipo.cmake")
-  set_tests_properties(CMakeSubproject.ipo_${ipo_case} PROPERTIES LABELS cmake TIMEOUT 120)
+  set_tests_properties(CMakeSubproject.ipo_${ipo_case} PROPERTIES LABELS cmake)
 endforeach()
 foreach(external_tests IN ITEMS OFF ON)
   add_test(NAME CMakeSubproject.dependency_build_${external_tests}
     COMMAND "${CMAKE_COMMAND}" "-Dexternal_tests=${external_tests}" "-Dconfig=$<CONFIG>"
       -P "${CMAKE_CURRENT_BINARY_DIR}/run_dependency_build.cmake")
   set_tests_properties(CMakeSubproject.dependency_build_${external_tests}
-    PROPERTIES LABELS cmake TIMEOUT 120)
+    PROPERTIES LABELS cmake)
 endforeach()
 foreach(fixture IN ITEMS blas_vendor package_hints)
   add_test(NAME CMakeSubproject.${fixture}
@@ -178,7 +177,7 @@ foreach(abi_case IN ITEMS matching conflicting imported imported_no_blas)
   add_test(NAME CMakeSubproject.parent_blas_${abi_case}
     COMMAND "${CMAKE_COMMAND}" -Dmode=subdirectory "-Dabi_case=${abi_case}"
       "-Dconfig=$<CONFIG>" -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
-  set_tests_properties(CMakeSubproject.parent_blas_${abi_case} PROPERTIES LABELS cmake TIMEOUT 300)
+  set_tests_properties(CMakeSubproject.parent_blas_${abi_case} PROPERTIES LABELS cmake)
 endforeach()
 set_property(TEST CMakeSubproject.parent_blas_matching CMakeSubproject.parent_blas_imported
   CMakeSubproject.parent_blas_imported_no_blas APPEND PROPERTY LABELS cmake-host)
@@ -191,26 +190,26 @@ if(UNI20_BACKEND_CUDA)
   add_test(NAME CMakeSubproject.cuda_usage_requirements
     COMMAND "${CMAKE_COMMAND}" -Dmode=subdirectory -Dcuda_usage=ON
       "-Dconfig=$<CONFIG>" -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
-  set_tests_properties(CMakeSubproject.cuda_usage_requirements PROPERTIES LABELS cmake TIMEOUT 300)
+  set_tests_properties(CMakeSubproject.cuda_usage_requirements PROPERTIES LABELS cmake)
 endif()
 foreach(mode IN ITEMS subdirectory fetchcontent)
   add_test(NAME CMakeSubproject.${mode}
     COMMAND "${CMAKE_COMMAND}" "-Dmode=${mode}" "-Dconfig=$<CONFIG>"
       -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
-  set_tests_properties(CMakeSubproject.${mode} PROPERTIES LABELS "cmake;cmake-host" TIMEOUT 300)
+  set_tests_properties(CMakeSubproject.${mode} PROPERTIES LABELS "cmake;cmake-host")
 endforeach()
 find_program(_uni20_test_make NAMES gmake make NO_CACHE)
 if(_uni20_test_make)
   add_test(NAME CMakeSubproject.dispatch_diagnostics_off_make
     COMMAND "${CMAKE_COMMAND}" -Dmode=subdirectory "-Ddispatch_test_make=${_uni20_test_make}"
       "-Dconfig=$<CONFIG>" -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
-  set_tests_properties(CMakeSubproject.dispatch_diagnostics_off_make PROPERTIES LABELS "cmake;cmake-host" TIMEOUT 300)
+  set_tests_properties(CMakeSubproject.dispatch_diagnostics_off_make PROPERTIES LABELS "cmake;cmake-host")
 endif()
 if(CMAKE_GENERATOR MATCHES "^Ninja")
   add_test(NAME CMakeSubproject.ipo_multiconfig
     COMMAND "${CMAKE_COMMAND}" -Dipo_case=enabled "-Dgenerator=Ninja Multi-Config"
       -P "${CMAKE_CURRENT_BINARY_DIR}/run_ipo.cmake")
-  set_tests_properties(CMakeSubproject.ipo_multiconfig PROPERTIES LABELS cmake TIMEOUT 120)
+  set_tests_properties(CMakeSubproject.ipo_multiconfig PROPERTIES LABELS cmake)
   add_test(NAME CMakeSubproject.blas_vendor_multiconfig
     COMMAND "${CMAKE_COMMAND}" --fresh -G "Ninja Multi-Config"
       -S "${CMAKE_CURRENT_SOURCE_DIR}/blas_vendor/multiconfig"
@@ -220,7 +219,7 @@ if(CMAKE_GENERATOR MATCHES "^Ninja")
   add_test(NAME CMakeSubproject.multiconfig
     COMMAND "${CMAKE_COMMAND}" -Dmode=subdirectory "-Dgenerator=Ninja Multi-Config"
       -Dconfig=RelWithDebInfo -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
-  set_tests_properties(CMakeSubproject.multiconfig PROPERTIES LABELS "cmake;cmake-host" TIMEOUT 300)
+  set_tests_properties(CMakeSubproject.multiconfig PROPERTIES LABELS "cmake;cmake-host")
 endif()
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
@@ -231,11 +230,15 @@ if(UNIX AND Python3_Interpreter_FOUND)
   add_test(NAME CMakeSubproject.developer_targets
     COMMAND "${CMAKE_COMMAND}" -Dmode=subdirectory -Ddeveloper_targets=ON
       "-Dconfig=$<CONFIG>" -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
-  set_tests_properties(CMakeSubproject.developer_targets PROPERTIES LABELS "cmake;cmake-host" TIMEOUT 300)
+  set_tests_properties(CMakeSubproject.developer_targets PROPERTIES LABELS "cmake;cmake-host")
 endif()
 if(UNI20_BUILD_PYTHON)
   add_test(NAME CMakeSubproject.python
     COMMAND "${CMAKE_COMMAND}" -Dmode=subdirectory -Dpython_tests=ON
       "-Dconfig=$<CONFIG>" -P "${CMAKE_CURRENT_BINARY_DIR}/run_subproject.cmake")
-  set_tests_properties(CMakeSubproject.python PROPERTIES LABELS cmake TIMEOUT 600)
+  set_tests_properties(CMakeSubproject.python PROPERTIES LABELS cmake)
 endif()
+
+# Nested configures and builds take minutes on a busy host, so the limit only stops a hang.
+get_property(_uni20_cmake_tests DIRECTORY PROPERTY TESTS)
+set_tests_properties(${_uni20_cmake_tests} PROPERTIES TIMEOUT 1800)

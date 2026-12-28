@@ -3,7 +3,7 @@
 /// \ingroup internal
 ///
 /// \details
-/// This header defines overloads for BLAS level 2 and 3 routines
+/// This header defines overloads for BLAS level 1, 2 and 3 routines
 /// such as `gemm`, `gemv`, `syrk`, `herk`, etc., using Fortran-style
 /// symbols like `dgemm_`, `zher2k_`, and so on.
 ///
@@ -69,6 +69,10 @@ namespace detail
 extern "C"
 {
 
+  // Level 1
+  void UNI20_INTERNAL_BLAS_FN(axpy)(blas_int const* n, BLASTYPE const* alpha, BLASTYPE const* x, blas_int const* incx,
+                                    BLASTYPE* y, blas_int const* incy);
+
   // Level 3
   void UNI20_INTERNAL_BLAS_FN(gemm)(char const* transa, char const* transb, blas_int const* m, blas_int const* n,
                                     blas_int const* k, BLASTYPE const* alpha, BLASTYPE const* A, blas_int const* lda,
@@ -121,6 +125,13 @@ extern "C"
 } // namespace detail
 
 // ----------- Wrappers -------------
+
+/// \brief Add alpha times the strided input vector to the output vector using one BLAS thread.
+inline void axpy(blas_int n, BLASTYPE alpha, BLASTYPE const* x, blas_int incx, BLASTYPE* y, blas_int incy)
+{
+  UNI20_EXTERNAL_API_CALL(BLAS, UNI20_INTERNAL_BLAS_FN(axpy), n, alpha, x, incx, y, incy);
+  detail::serial_provider_call(detail::UNI20_INTERNAL_BLAS_FN(axpy), &n, &alpha, x, &incx, y, &incy);
+}
 
 inline void gemm(char transa, char transb, blas_int m, blas_int n, blas_int k, BLASTYPE alpha, BLASTYPE const* A,
                  blas_int lda, BLASTYPE const* B, blas_int ldb, BLASTYPE beta, BLASTYPE* C, blas_int ldc,

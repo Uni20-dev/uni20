@@ -16,28 +16,28 @@ int main(int argc, char** argv)
 {
   uni20::presentation::program_info const program{
       .name = "clock_potts_hotrg_example",
-      .description = "HOTRG for the square-lattice q-state clock and Potts models on Z(q) block tensors, or dense "
-                     "tensors in a field",
+      .description = "HOTRG for the square-lattice q-state clock and Potts models on Z(q) block tensors, or without "
+                     "symmetry in a field",
       .revision = std::string(clock_potts_hotrg_build::source_revision),
       .examples =
           {{"clock_potts_hotrg_example --model potts --q 3 --bond 32", "One flow of the three-state Potts model"},
            {"clock_potts_hotrg_example --model clock --q 5 --temperature 1.0 --record flow.json",
             "A five-state clock flow with the full record"},
-           {"clock_potts_hotrg_example --engine dense --model clock --q 3 --temperature 1.25 --field 0.2 --bond 8",
-            "A dense flow in a field, with the magnetization and the energy"}},
+           {"clock_potts_hotrg_example --symmetry none --model clock --q 3 --temperature 1.25 --field 0.2 --bond 8",
+            "A flow without symmetry in a field, with the magnetization and the energy"}},
       .notes = {"Widths are reported as log2(L). A ring of m coarse tensors has circumference m times L.",
                 "Charges are the residues 0 .. q-1. Single-table formats export the flow, the cuts, the levels, or "
                 "the checks. Use named-json for all tables.",
-                "The dense engine works in the spin basis and takes an external field. It prints the flow only, with "
-                "the magnetization and the energy per site; --clusters resolves a tie at its cut."}};
+                "Without symmetry the flow is in the spin basis and takes an external field. It prints the flow only, "
+                "with the magnetization and the energy per site; --clusters resolves a tie at its cut."}};
   cp::options o;
   cli::output_options output;
   std::string record, counts_path;
   CLI::App app;
   cli::configure(app, program);
   auto* flow = app.add_option_group("Flow");
-  flow->add_option("--engine", o.engine, "Z(q) block tensors, or dense tensors in the spin basis")
-      ->check(CLI::IsMember({"block", "dense"}))
+  flow->add_option("--symmetry", o.symmetry, "Z(q) block tensors, or no symmetry, in the spin basis")
+      ->check(CLI::IsMember({"zq", "none"}))
       ->capture_default_str();
   flow->add_option("--model", o.model, "The model: clock or Potts")
       ->check(CLI::IsMember({"clock", "potts"}))
@@ -49,10 +49,11 @@ int main(int argc, char** argv)
       ->capture_default_str();
   flow->add_option("--temperature", o.temperature, "Positive temperature in coupling units (J = 1)")
       ->capture_default_str();
-  flow->add_option("--field", o.field, "External field in units of J, of either sign (dense engine)")
+  flow->add_option("--field", o.field, "External field in units of J, of either sign (with --symmetry=none)")
       ->capture_default_str();
-  cli::add_count_option(*flow, "--bond", o.bond,
-                        "Target bond dimension (a global or dense cut keeps a tied cluster by default)")
+  cli::add_count_option(
+      *flow, "--bond", o.bond,
+      "Target bond dimension (the global rule and a run without symmetry keep a tied cluster by default)")
       ->check(CLI::PositiveNumber)
       ->capture_default_str();
   flow->add_option("--rounds", o.rounds, "Number of y/x blocking rounds")
@@ -61,13 +62,15 @@ int main(int argc, char** argv)
   flow->add_option("--rule", o.rule, "Select states in conjugate pairs or globally")
       ->check(CLI::IsMember({"pairs", "global"}))
       ->capture_default_str();
-  auto* clusters = flow->add_option("--clusters", o.clusters, "Resolve a tied cluster at the global or dense cut")
-                       ->check(CLI::IsMember({"keep", "drop", "split"}))
-                       ->capture_default_str();
-  auto* gap_window = flow->add_option("--gap-window", o.gap_window,
-                                      "Move the global or dense cut to a wide gap within this fraction of the bond")
-                         ->check(CLI::Range(0.0, 1.0))
-                         ->capture_default_str();
+  auto* clusters =
+      flow->add_option("--clusters", o.clusters, "Resolve a tied cluster at the cut (global rule, or no symmetry)")
+          ->check(CLI::IsMember({"keep", "drop", "split"}))
+          ->capture_default_str();
+  auto* gap_window =
+      flow->add_option("--gap-window", o.gap_window,
+                       "Move the cut to a wide gap within this fraction of the bond (global rule, or no symmetry)")
+          ->check(CLI::Range(0.0, 1.0))
+          ->capture_default_str();
   flow->add_option("--max-distance", o.max_distance, "Largest retained charge distance min(k, q - k)")
       ->check(CLI::NonNegativeNumber);
   flow->add_option("--counts", o.counts, "Read sector counts, one line per directional move");
@@ -100,11 +103,11 @@ int main(int argc, char** argv)
   }
   try
   {
-    if (o.engine == "dense")
+    if (o.symmetry == "none")
     {
       for (char const* option :
            {"--rule", "--max-distance", "--counts", "--write-counts", "--levels", "--rings", "--krylov-dimension"})
-        if (app.count(option)) throw std::invalid_argument(std::string(option) + " applies to the block engine only");
+        if (app.count(option)) throw std::invalid_argument(std::string(option) + " applies with --symmetry=zq only");
     }
     else if (clusters->count() && o.rule != "global")
       throw std::invalid_argument("--clusters requires --rule=global");
@@ -152,9 +155,9 @@ int main(int argc, char** argv)
     auto& metadata = run.metadata();
     metadata.group("model", "Clock and Potts model");
     metadata.add("model", "mode", o.check ? "check" : "flow");
-    if (!o.check && o.engine == "dense")
+    if (!o.check && o.symmetry == "none")
     {
-      metadata.add("model", "engine", o.engine);
+      metadata.add("model", "symmetry", o.symmetry);
       metadata.add("model", "model", o.model);
       metadata.add("model", "q", o.q);
       metadata.add("model", "temperature", o.temperature);

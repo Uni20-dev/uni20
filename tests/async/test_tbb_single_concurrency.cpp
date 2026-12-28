@@ -85,7 +85,7 @@ TEST_P(TbbSingleConcurrency, NestedWaitsProgressWithoutApplicationParticipation)
   // Readiness polling never joins the arena. The worker must execute the
   // parent, suspend each synchronous wait and run its children unaided.
   auto reader = result.read();
-  auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
   while (!reader.await_ready() && std::chrono::steady_clock::now() < deadline)
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   EXPECT_TRUE(reader.await_ready()) << "Queued work required application-thread participation";

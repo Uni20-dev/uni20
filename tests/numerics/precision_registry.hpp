@@ -434,9 +434,6 @@ template <class C> constexpr ProbeCoverage probe_coverage(PrecisionProbe probe)
         return {"unavailable", "MPFR required for independent 512-bit error measurement"};
 #endif
         break;
-      case CpuGemmRetainsIncrement:
-        if constexpr (C::runtime) return {"unsupported", "CPU GEMM handles exact mode only for runtime scalars"};
-        break;
       case CpuSolvePreservesExtendedExponentRange:
       case ProviderSolvePreservesExtendedExponentRange:
       case CpuLogDeterminantPreservesExtendedExponentRange:
@@ -460,8 +457,7 @@ template <class C> constexpr ProbeCoverage probe_coverage(PrecisionProbe probe)
     }
 #if !UNI20_HAS_MPLAPACK_MPREAL
     if constexpr (C::runtime)
-      if (provider || probe == GenericPrecisionOperations)
-        return {"unavailable", "enable mpreal and UNI20_BACKEND_MPLAPACK"};
+      if (provider) return {"unavailable", "enable mpreal and UNI20_BACKEND_MPLAPACK"};
 #endif
     return {};
   }

@@ -14,6 +14,11 @@ explicitly described as dispatched are supported linalg operations and lower
 through the [dense linalg layer](../../src/uni20/linalg/); the maintained Krylov
 path uses the subset required by its algorithms.
 
+The raw host BLAS interface provides `axpy` for single- and double-precision
+real and complex vectors. It uses the configured BLAS integer ABI and a
+one-thread budget. The [right-first R/A/B/C executor](../tensor_network/rabc_contraction_scheduling.md)
+uses this wrapper for contiguous chunks of weighted intermediates.
+
 Rank-two host copies can use typed BLIS/AOCL `bli_?copym` on positive-stride matrices
 or oneMKL/OpenBLAS `?omatcopy` on packed matrices. Build-time probes
 qualify each scalar and orientation for [bit-exact copy](mdspan_dispatch.md#bit-exact-host-matrix-copies).
@@ -39,6 +44,10 @@ provider arrays. It supplies real/complex GEMM through `BlasBackend`, and square
 solves, reusable LU/log determinants, LU condition estimates, QR/LQ, QR and SVD
 least squares, self-adjoint eigensystems, SVD and
 general eigensystems through `LapackBackend`.
+
+Independently of this provider, `CpuReferenceBackend` supports finite and
+exact MPFR/MPC GEMM, `assign_product` and pairwise contractions. Its finite
+loops convert operands to the operation precision before multiplication.
 
 | MPFR/MPC operation | Real provider | Complex provider |
 | --- | --- | --- |
@@ -219,9 +228,9 @@ BLAS. The separate [packed GEMM strategy](tensor_contraction.md#packed-gemm)
 uses a per-call workspace limit. It supports host `float`, `double` and
 `cdouble`, and CUDA `double` and `cdouble`.
 
-The indexed CPU reference path supports fixed scalars and exact runtime
-arithmetic. Finite runtime operations require a backend that converts
-values at the selected precision.
+The indexed CPU reference path supports fixed scalars and both exact and
+finite runtime arithmetic. In finite mode it converts participating values
+to the selected precision before multiplying and accumulating.
 
 For upstream BLIS and AOCL, CMake checks the typed `bli_*gemm` and `bli_*copym`
 interfaces separately for the four native scalar types. Host GEMM dispatch

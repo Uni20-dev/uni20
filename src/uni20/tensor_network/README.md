@@ -56,7 +56,9 @@ right-first executor whose intermediates preserve the center leaf storage. Effec
 construction selects and prepares that backend once, retaining its `(B,C)`
 grouping, output order, and intermediate workspace across Krylov matvecs. Each
 application forms each distinct `B_b * transpose(C_c)` once and then batches
-independent output-block accumulations. The logical plan contains no
+independent output-block accumulations. The host executor combines weighted
+intermediates with the same `(r,a)` into one product per pair. CUDA retains
+one scaled product per term. The logical plan contains no
 contraction-order or placement decision.
 
 A [single-device CUDA sweep](../../../docs/tensor_network/two_site_dmrg_sweeps.md)

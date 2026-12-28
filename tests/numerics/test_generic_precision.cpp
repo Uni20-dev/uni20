@@ -8,6 +8,7 @@ namespace uni20::test
 UNI20_PRECISION_TEST(NumericalLinalg, GenericPrecisionOperations)
 {
   using C = TypeParam;
+  this->RecordProperty("backend", "default_dispatch");
   using S = typename C::scalar_type;
   using R = typename C::real_type;
   auto p = C::precision();

@@ -1,9 +1,11 @@
 #include "../../examples/models/abelian_hotrg.hpp"
 #include "../../examples/models/abelian_hotrg_reference.hpp"
+#include "../../examples/models/abelian_hotrg_replay.hpp"
 #include "../../examples/models/charge_labels.hpp"
 #include "../../examples/models/clock_model.hpp"
 #include "../../examples/models/clock_potts_hotrg.hpp"
 #include "../../examples/models/dense_hotrg.hpp"
+#include "../../examples/models/empty_symmetry.hpp"
 #include "../../examples/models/potts_model.hpp"
 #include "../numerics/precision_cases.hpp"
 #include "hotrg_test_support.hpp"
@@ -33,6 +35,7 @@ namespace hotrg = uni20::examples::abelian_hotrg;
 namespace charge_labels = uni20::examples::charge_labels;
 using charge_labels::charge_group;
 using hotrg::idx;
+using uni20::examples::with_empty_symmetry;
 using uni20::test::hotrg_support::block_vertex_of;
 using uni20::test::hotrg_support::critical_coupling_of;
 using uni20::test::hotrg_support::every_move;
@@ -336,6 +339,66 @@ TYPED_TEST(ClockPottsVertex, CouplingIsInverseTemperature)
       EXPECT_NE(std::string(error.what()).find(text), std::string::npos) << error.what();
     }
   }
+}
+
+template <class C> class ClockPottsRun : public PrecisionTest<C> {};
+TYPED_TEST_SUITE(ClockPottsRun, Cases);
+
+// Each round of a measured run against a flow whose steps are saved and replayed up to the end of that round.
+TYPED_TEST(ClockPottsRun, EachRoundIsTheReplayOfItsSteps)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const p = C::precision();
+  R const K = C::real(3) / 4, h = C::real(1) / 5;
+  bool y_keeps_more = false, x_keeps_more = false;
+  auto const check = [&](std::string const& name, hotrg::scaled_vertex<R> const& vertex,
+                         hotrg::site_tensor<R> const& first, hotrg::site_tensor<R> const& second,
+                         hotrg::cut_rule const& rule) {
+    SCOPED_TRACE(name + ", bond " + std::to_string(rule.total));
+    std::vector<clock_potts::measured_round<R>> rows;
+    auto const record = clock_potts::measured_run(
+        vertex, first, second, rule, 3, [&](clock_potts::measured_round<R> const& row) { rows.push_back(row); });
+
+    std::vector<hotrg::saved_step<R>> steps;
+    auto t = vertex.tensor;
+    auto const flow = hotrg::flow(t, vertex.log_prefactor, every_move(rule), 3, nullptr, hotrg::step_saver<R>{&steps});
+    expect_equal(record.unit_lnz, flow.unit_lnz);
+    ASSERT_EQ(rows.size(), 3u);
+    ASSERT_EQ(steps.size(), 6u);
+    for (std::size_t r = 0; r < rows.size(); ++r)
+    {
+      SCOPED_TRACE("round " + std::to_string(r));
+      idx const y = flow.cut_y[r].bond(), x = flow.cut_x[r].bond();
+      y_keeps_more = y_keeps_more || y > x;
+      x_keeps_more = x_keeps_more || x > y;
+      EXPECT_EQ(rows[r].log2_width, static_cast<int>(r) + 1);
+      EXPECT_EQ(rows[r].bond, std::max(y, x));
+      expect_equal(rows[r].discarded_y, flow.cut_y[r].discarded);
+      expect_equal(rows[r].discarded_x, flow.cut_x[r].discarded);
+      expect_equal(rows[r].lnz, flow.lnz[r]);
+      auto const end = steps.begin() + 2 * static_cast<std::ptrdiff_t>(r + 1);
+      auto const carried = hotrg::replay(vertex, {steps.begin(), end}, {first, second});
+      // Measured on macOS arm64: no difference in float32 and float64.
+      expect_error_at_most(rows[r].magnetization, expectation(carried, 0), 32 * C::epsilon());
+      expect_error_at_most(rows[r].energy, expectation(carried, 1), 32 * C::epsilon());
+    }
+  };
+  // The gap window makes a run that drops a part of the rule visible.  Every gap at a cut of this run is at least 1e-4
+  // of the largest value (measured 1.9e-4).
+  check("no symmetry", with_empty_symmetry(clock_model::spin_vertex<R>(3, K, h)),
+        with_empty_symmetry(clock_model::spin_magnetization<R>(3, K, h), p),
+        with_empty_symmetry(clock_model::spin_energy<R>(3, K, h), p), {.total = 6, .gap_window = 0.5});
+  // With Z(3) the vertex stands in for the first impurity, whose expectation value is then 1.  At bond 4 the y cut of
+  // the second round keeps one state more than the x cut, at bond 5 one less; every gap at a cut is at least 4e-4 of
+  // the largest value.
+  auto const vertex = clock_model::block_vertex<R>(3, K);
+  y_keeps_more = x_keeps_more = false;
+  for (idx const bond : {4, 5})
+  {
+    check("Z(3)", vertex, vertex.tensor, clock_model::block_energy<R>(3, K), {.total = bond});
+  }
+  EXPECT_TRUE(y_keeps_more && x_keeps_more);
 }
 
 // ---------------------------------------------------------------------------------------------

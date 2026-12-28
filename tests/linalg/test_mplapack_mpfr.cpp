@@ -22,19 +22,17 @@ static_assert(!linalg::AsyncOperationScalar<double, mpreal>);
 
 namespace
 {
-struct DecliningSolveBackend
+struct DecliningBackend
 {
-    static constexpr std::string_view name = "declining_solve";
+    static constexpr std::string_view name = "declining_test_backend";
 };
 
-template <class... Args>
-consteval auto kernel_accepts_types(DecliningSolveBackend, linalg::linear_solve_op const&, Args&...)
+template <class Op, class... Args> consteval auto kernel_accepts_types(DecliningBackend, Op const&, Args&...)
 {
   return linalg::kernel_types_maybe;
 }
 
-template <class... Args>
-linalg::KernelAttempt try_kernel(DecliningSolveBackend, linalg::linear_solve_op const&, Args&...)
+template <class Op, class... Args> linalg::KernelAttempt try_kernel(DecliningBackend, Op const&, Args&...)
 {
   return linalg::KernelAttempt::unsupported_instance;
 }
@@ -120,7 +118,7 @@ TEST(MpfrLinalg, PreservingSolveSelectsFromHostWorkspaces)
     EXPECT_EQ((result[0, 0]), S{3});
     EXPECT_EQ(result.default_precision(), p);
     // An explicitly chosen unsupported backend must not be silently replaced.
-    EXPECT_DEATH({ (void)linalg::solve(DecliningSolveBackend{}, a, b, p); }, "declining_solve");
+    EXPECT_DEATH({ (void)linalg::solve(DecliningBackend{}, a, b, p); }, "declining_test_backend");
     EXPECT_TRUE((a[0, 0].is_exact()));
     EXPECT_TRUE((b[0, 0].is_exact()));
   };
@@ -296,14 +294,13 @@ TEST(MpfrLinalg, AnOutputStaysPreparedWhenTheOperationFails)
   overwritten[0, 0] = read[0, 0] = third;
   same[0, 0] = third.at(p);
 
-  // The reference backend declines a finite precision.
-  EXPECT_THROW(linalg::gemm(linalg::CpuReferenceBackend{}, overwritten, 1, a, b, 0, p), linalg::KernelDispatchError);
+  EXPECT_THROW(linalg::gemm(DecliningBackend{}, overwritten, 1, a, b, 0, p), linalg::KernelDispatchError);
   EXPECT_EQ(overwritten.default_precision(), p);
   EXPECT_FALSE((overwritten[0, 0].initialized()));
-  EXPECT_THROW(linalg::gemm(linalg::CpuReferenceBackend{}, read, 1, a, b, 1, p), linalg::KernelDispatchError);
+  EXPECT_THROW(linalg::gemm(DecliningBackend{}, read, 1, a, b, 1, p), linalg::KernelDispatchError);
   EXPECT_EQ(read.default_precision(), p);
   EXPECT_EQ((read[0, 0]), third.at(p));
-  EXPECT_THROW(linalg::gemm(linalg::CpuReferenceBackend{}, same, 1, a, b, 0, p), linalg::KernelDispatchError);
+  EXPECT_THROW(linalg::gemm(DecliningBackend{}, same, 1, a, b, 0, p), linalg::KernelDispatchError);
   EXPECT_EQ(same.default_precision(), p);
   EXPECT_EQ((same[0, 0]), third.at(p));
 

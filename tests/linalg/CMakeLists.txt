@@ -124,7 +124,7 @@ if(UNI20_HAS_MPLAPACK_FLOAT128)
       GTest::gtest
   )
   target_compile_definitions(uni20_linalg_mplapack_binary128_tests PRIVATE UNIT_TEST)
-  gtest_discover_tests(uni20_linalg_mplapack_binary128_tests)
+  gtest_discover_tests(uni20_linalg_mplapack_binary128_tests DISCOVERY_TIMEOUT 60)
 endif()
 
 if(TARGET uni20_backend_cuda)
