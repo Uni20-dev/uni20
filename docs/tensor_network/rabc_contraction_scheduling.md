@@ -87,8 +87,10 @@ operation representing `R += ABC` would instead preserve such blocks.
 
 Only the center `B` changes during a Krylov solve. `TwoSiteEffectiveHamiltonian`
 can therefore form weighted sums of environment matrices at construction.
-Borrowed environment payloads must remain alive and unchanged for the lifetime
-of the operation. It never refreshes these sums.
+The sums use the environment's storage and precision, including on CUDA.
+Views with a different accessor from the materialized sum keep their original
+terms. Borrowed environment payloads must remain alive and unchanged for
+the lifetime of the operation. It never refreshes these sums.
 
 For each side, preparation counts uses of the pairs present in the bound
 terms. It needs storage proportional to the sparse plan. A pair that occurs

@@ -28,8 +28,8 @@ template <class Environment> struct FixedEnvironment
     using scalar_type = block_tensor_value_t<Environment>;
     using storage_type = typename Environment::storage_policy::leaf_storage_policy;
     using matrix_type = ColumnMajorTensor<scalar_type, 2, storage_type>;
+    // Transformed accessors can require a different view type from a materialized sum.
     static constexpr bool can_combine =
-        std::same_as<storage_type, HostStorage> &&
         std::same_as<block_type,
                      decltype(uni20::detail::make_read_only_block_view(std::declval<matrix_type const&>()))>;
 
@@ -67,13 +67,14 @@ void combine_private_blocks(FixedEnvironment<Environment>& env, std::vector<Boun
   std::vector<term_type> result, candidates;
   result.reserve(terms.size());
   candidates.reserve(terms.size());
-  for (std::size_t i = 0; i < terms.size(); ++i)
+  for (std::size_t first = 0; first < terms.size();)
   {
-    auto const key = product(terms[i]);
-    if ((i && product(terms[i - 1]) == key) || (i + 1 < terms.size() && product(terms[i + 1]) == key))
-      result.push_back(std::move(terms[i]));
-    else
-      candidates.push_back(std::move(terms[i]));
+    auto last = first + 1;
+    while (last < terms.size() && product(terms[last]) == product(terms[first]))
+      ++last;
+    auto& target = last == first + 1 ? candidates : result;
+    for (; first < last; ++first)
+      target.push_back(std::move(terms[first]));
   }
   std::ranges::sort(candidates, {}, [&](auto const& t) { return std::pair{labels(t), t.*block}; });
 

@@ -81,6 +81,15 @@ template <class P> void check_fixed_environments()
           EXPECT_EQ(value, (expected.block_by_ordinal(i)[j, l]));
         }
   }
+  // The generic prepared contraction must read replacement environments,
+  // even for terms that the fixed operation can combine.
+  auto zero = a.allocate_like();
+  EXPECT_NE((expected.block_by_ordinal(0)[0, 1]), P::scalar(0));
+  original(actual, zero, b, c);
+  EXPECT_EQ((actual.block_by_ordinal(0)[0, 1]), P::scalar(0));
+  original(actual, a, b, zero);
+  EXPECT_EQ((actual.block_by_ordinal(0)[0, 1]), P::scalar(0));
+
   // The same C blocks with different weights require distinct sums.
   first.block(Key{{0, 1, 1, 0}})[] = P::scalar(2, 1);
   auto distinct = make_two_site_effective_hamiltonian(b, a, first, second, c);

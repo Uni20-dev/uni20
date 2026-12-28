@@ -198,7 +198,7 @@ TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsO
   uni20::LocalSpace const right_physical(symmetry, {q0}, "right-physical");
   uni20::LocalSpace const left_auxiliary(symmetry, {q0}, "left-auxiliary");
   uni20::LocalSpace const middle_auxiliary(symmetry, {q0}, "middle-auxiliary");
-  uni20::LocalSpace const right_auxiliary(symmetry, {q0}, "right-auxiliary");
+  uni20::LocalSpace const right_auxiliary(symmetry, {q0, q0}, "right-auxiliary");
 
   host_center_type host_initial(symmetry, uni20::Codomain{left_bond, left_physical, right_physical},
                                 uni20::Domain{right_bond});
@@ -217,20 +217,24 @@ TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsO
   host_left_block[1, 0] = 0.0;
   host_left_block[0, 1] = 0.0;
   host_left_block[1, 1] = 2.0;
+  // Combine diag(4,5) - I on the device before the Lanczos loop.
+  set_identity(host_right.block_by_ordinal(1), 1.0);
   auto host_right_block = host_right.block_by_ordinal(0);
-  host_right_block[0, 0] = 3.0;
+  host_right_block[0, 0] = 4.0;
   host_right_block[1, 0] = 0.0;
   host_right_block[0, 1] = 0.0;
-  host_right_block[1, 1] = 4.0;
+  host_right_block[1, 1] = 5.0;
 
   using mpo_key = typename mpo_type::key_type;
   mpo_key const key{{0, 0, 0, 0}};
   mpo_type first_mpo(symmetry, uni20::Codomain{left_auxiliary, left_physical},
                      uni20::Domain{left_physical, middle_auxiliary}, {key});
+  mpo_key const subtract{{0, 0, 0, 1}};
   mpo_type second_mpo(symmetry, uni20::Codomain{middle_auxiliary, right_physical},
-                      uni20::Domain{right_physical, right_auxiliary}, {key});
+                      uni20::Domain{right_physical, right_auxiliary}, {key, subtract});
   first_mpo.block(key)[] = 1.0;
   second_mpo.block(key)[] = 1.0;
+  second_mpo.block(subtract)[] = -1.0;
 
   center_type initial(symmetry, host_initial.codomain(), host_initial.domain());
   environment_type left_environment(symmetry, host_left.codomain(), host_left.domain());
@@ -241,6 +245,9 @@ TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsO
 
   auto effective_hamiltonian = uni20::tensor_network::make_two_site_effective_hamiltonian(
       initial, left_environment, first_mpo, second_mpo, right_environment);
+  EXPECT_EQ(effective_hamiltonian.term_count(), 2);
+  EXPECT_EQ(effective_hamiltonian.combined_environment_count(), 1);
+  EXPECT_EQ(effective_hamiltonian.prepared_intermediate_count(), 1);
   uni20::krylov::BlockTensorMatrixFreeOps ops(initial, std::move(effective_hamiltonian));
   auto result = uni20::tensor_network::dmrg_lanczos_ground_state<double>(ops, initial, {.matvec_iterations = 4});
 
