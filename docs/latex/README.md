@@ -16,6 +16,15 @@ not fit the ordinary Markdown reference set.
   a general symmetry.
   It replaces the earlier papers
   `planar-tensor-network-design` and `block-tensor-spaces-and-morphisms`.
+- `rabc_hypergraph_partitioning.tex` and `rabc_input_anchored_model.tex`, with
+  their PDFs, are two design notes from June 2026 on scheduling the DMRG
+  R/A/B/C contraction. The first gives the general model of block placement,
+  shared intermediates and their sums. The second restricts it to a cost model
+  that is simpler to optimize. They were written for the TensorContraction
+  prototype, so "current implementation" in them means that prototype, and
+  they write `C` where Uni20 now uses `transpose(C)`. See
+  [R/A/B/C Contraction Scheduling](../tensor_network/rabc_contraction_scheduling.md)
+  for the present state.
 - `tensor_contraction.tex` and `tensor_contraction.pdf` preserve a November 2025
   background paper on the earlier contraction design.
 
