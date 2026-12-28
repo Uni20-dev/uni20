@@ -27,10 +27,20 @@ auto slice(std::size_t extent, std::size_t count, std::size_t index)
 
 void execute_large_gemm(blas_int m, blas_int n, GemmTileCall const& call)
 {
-  if (async::batch_concurrency() <= 1) return call(0, 0, m, n);
-  auto const rows = partitions(m);
-  auto const cols = partitions(n);
+  auto const participants = async::batch_concurrency();
+  if (participants <= 1) return call(0, 0, m, n);
+  auto rows = partitions(m);
+  auto cols = partitions(n);
   if (rows * cols == 1) return call(0, 0, m, n);
+
+  // With a small team and many slices on both axes, one tile per
+  // participant saves repeated packing. Split the longer axis first.
+  if (participants <= 4 && std::min(rows, cols) > participants)
+  {
+    rows = participants == 4 ? 2 : 1;
+    cols = participants / rows;
+    if (m > n) std::swap(rows, cols);
+  }
 
   async::execute_batch(
       rows * cols,

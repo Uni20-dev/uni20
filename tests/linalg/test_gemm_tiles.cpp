@@ -69,6 +69,31 @@ TEST(GemmTiles, WholeCallWithSerialExecutionOrOneTile)
   EXPECT_TRUE(scheduler.sizes.empty());
 }
 
+TEST(GemmTiles, SmallTeamsCoarsenOnlyGridsWithManySlicesOnBothAxes)
+{
+  RecordingScheduler scheduler;
+  async::ScopedScheduler installed(&scheduler);
+  auto check = [&](std::size_t concurrency, int m, int n, int rows, int cols) {
+    SCOPED_TRACE(concurrency);
+    scheduler.concurrency = concurrency;
+    scheduler.sizes.clear();
+    int row_slices = 0, col_slices = 0;
+    host::detail::for_each_gemm_tile<double>(m, n, 13824, [&](std::size_t i, std::size_t j, blas_int, blas_int) {
+      if (j == 0) ++row_slices;
+      if (i == 0) ++col_slices;
+    });
+    EXPECT_EQ(row_slices, rows);
+    EXPECT_EQ(col_slices, cols);
+    EXPECT_EQ(scheduler.sizes, std::vector<std::size_t>{std::size_t(rows * cols)});
+  };
+  check(2, 576, 1024, 1, 2);
+  check(3, 1024, 576, 3, 1);
+  check(4, 576, 576, 2, 2);
+  check(8, 576, 576, 5, 5);
+  check(32, 1024, 1024, 5, 5);
+  check(2, 128, 1024, 1, 5);
+}
+
 TEST(GemmTiles, ThresholdIncludesSingletonBatchButHonorsExclusiveArena)
 {
   constexpr int n = 256;
@@ -151,7 +176,7 @@ TEST(GemmTiles, TwoNonunitStridesPreserveGaps)
 template <class S> void check_tiles()
 {
   using R = make_real_t<S>;
-  constexpr index_type m = 263, n = 331, k = 197;
+  constexpr index_type m = 577, n = 601, k = 53;
   // Unequal, nonintegral data make a changed reduction order visible.
   auto value = [](int i) {
     R const x = R(i % 113 - 56) / R(111);
@@ -198,26 +223,27 @@ template <class S> void check_tiles()
       auto const actual = run();
       EXPECT_EQ(std::memcmp(actual.data(), whole.data(), whole.size() * sizeof(S)), 0);
     }
-    RecordingScheduler recording;
-    async::ScopedScheduler observed(&recording);
-    auto const tiled = run();
-    ASSERT_EQ(recording.sizes, std::vector<std::size_t>{6});
-    R const tolerance = R(8 * k) * numeric_limits<R>::epsilon();
-    for (index_type i = 0; i < ld * outer; ++i)
-    {
-      if (i % ld < 3 || i % ld >= 3 + inner)
-        ASSERT_EQ(tiled[i], S{17});
-      else
-        ASSERT_LE(math::abs(tiled[i] - whole[i]), tolerance * std::max(R{1}, math::abs(whole[i]))) << i;
-    }
-    for (int concurrency : {1, 2, 8})
+    for (int concurrency : {1, 2, 4, 8})
     {
       SCOPED_TRACE(concurrency);
       async::TbbScheduler scheduler(concurrency);
       async::ScopedScheduler installed(&scheduler);
       auto const actual = run();
-      auto const& expected = scheduler.batch_concurrency() == 1 ? whole : tiled;
-      EXPECT_EQ(std::memcmp(actual.data(), expected.data(), expected.size() * sizeof(S)), 0);
+      if (scheduler.batch_concurrency() == 1)
+      {
+        EXPECT_EQ(std::memcmp(actual.data(), whole.data(), whole.size() * sizeof(S)), 0);
+        continue;
+      }
+      auto const repeated = run();
+      EXPECT_EQ(std::memcmp(actual.data(), repeated.data(), actual.size() * sizeof(S)), 0);
+      R const tolerance = R(8 * k) * numeric_limits<R>::epsilon();
+      for (index_type i = 0; i < ld * outer; ++i)
+      {
+        if (i % ld < 3 || i % ld >= 3 + inner)
+          ASSERT_EQ(actual[i], S{17});
+        else
+          ASSERT_LE(math::abs(actual[i] - whole[i]), tolerance * std::max(R{1}, math::abs(whole[i]))) << i;
+      }
     }
   }
 }

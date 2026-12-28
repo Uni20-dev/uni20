@@ -1089,11 +1089,16 @@ so that workers finishing small blocks can help with a large block.
 
 For each output extent `d`, round `d / 128` to the nearest integer and
 clamp to one through five slices. Increase that count if rounding `d / 192`
-gives more slices. Ties round up. Divide the extent evenly, giving the
-first slices one extra element each until the remainder is exhausted.
-For example, a 576 × 576 output gives 25 tiles, with edges of 115 or 116.
-This avoids a narrow remainder and limits repeated packing on larger
-matrices. Once tiling is selected, concurrency does not change the grid.
+gives more slices. Ties round up. With two to four participants, if both
+axes have more slices than participants, use one tile per participant to
+reduce repeated packing. Split the longer axis for two or three participants
+and use a 2 × 2 grid for four. Divide each extent evenly and give the first
+slices one extra element each until the remainder is exhausted.
+
+For example, a 576 × 576 output gives two tiles with two participants,
+four with four, and 25 with eight or 32. At fixed concurrency the grid
+depends only on the output extents. Changing concurrency can change the
+last bits of the result.
 
 Each isolated batch item computes
 `C[I,J] = alpha * A[I,:] * B[:,J] + beta * C[I,J]` with the original

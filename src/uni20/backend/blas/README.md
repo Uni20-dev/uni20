@@ -53,7 +53,8 @@ thread counts at process startup.
 For a single host GEMM in real or complex fp32 or fp64, the linalg layer
 tiles the output when `M * N * K` reaches 16,777,216 scalar products and
 `async::batch_concurrency()` exceeds one. Each tile gets a one-thread BLAS
-call over the full K. Only the output dimensions determine the grid.
+call over the full K. At fixed concurrency the output dimensions determine
+the grid. Changing concurrency can change the last bits.
 With one participant, no scheduler, a single tile or `exclusive_arena`,
 the provider gets one whole product. The low-level BLAS wrappers do not
 schedule work.
