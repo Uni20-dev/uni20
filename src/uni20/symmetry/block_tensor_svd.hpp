@@ -1314,7 +1314,7 @@ auto host_truncated_svd(A const& input, linalg::SvdTruncationPolicy<R> const& po
     if (plan)
       reductions[i].emplace(linalg::lapack_detail::reduce_svd(std::move(work), *plan));
     else
-      // Preserve the full driver fallback for workspaces outside the LAPACK integer range.
+      // The full driver also handles empty sectors without calling LAPACK.
       store(sector, linalg::svd(std::move(work)));
   });
 

@@ -5,6 +5,7 @@
 #include <uni20/linalg/ops/svd.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -26,7 +27,7 @@ constexpr std::optional<LeadingSvdPlan> try_leading_svd_plan(std::size_t m, std:
 {
   auto const rank = std::min(m, n);
   auto const longest = std::max(m, n);
-  if (!std::in_range<blas_int>(longest)) return std::nullopt;
+  if (rank == 0 || !std::in_range<blas_int>(longest)) return std::nullopt;
   auto const iwork = try_lapack_workspace_size(rank, 8);
   auto const coefficient = try_lapack_workspace_size(rank, 3, 4);
   if (!iwork || !coefficient) return std::nullopt;
@@ -127,6 +128,9 @@ template <class T> SvdReduction<T> reduce_svd(ColumnMajorTensor<T, 2> a, Leading
   if (scale != R{1})
     for (auto& value : state.spectrum)
       value /= scale;
+  // BDSQR can round a tied pair into ascending order. Assign local ranks
+  // in descending order so a global cut always retains a local prefix.
+  if (!std::ranges::is_sorted(state.spectrum, std::greater<>{})) std::ranges::sort(state.spectrum, std::greater<>{});
   return state;
 }
 

@@ -208,9 +208,36 @@ TEST(BlockSvdMaps, GapWindowUsesTheCompleteSpectrum)
   EXPECT_EQ(select_svd_states(block_svd(a).spectrum(), policy).truncation().retained_rank, 8u);
 }
 
+TEST(BlockSvdMaps, SplitKeepsOneTripletOfAScaledRotation)
+{
+  symmetry::Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{symmetry::QNum::identity(sym), 2}});
+  using Map = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map input(sym, Codomain{x}, Domain{x});
+  auto a = input.block(BlockKey<2>{});
+  // Both singular values equal the scale. Vary the rounding of the pair
+  // without assuming which direction the provider picks in the tied space.
+  for (int i = 0; i < 1024; ++i)
+  {
+    SCOPED_TRACE(i);
+    double const angle = 2 * std::numbers::pi * i / 1024;
+    double const scale = 1 + i / 512.;
+    a[0, 0] = a[1, 1] = scale * std::cos(angle);
+    a[1, 0] = scale * std::sin(angle);
+    a[0, 1] = -a[1, 0];
+    auto const cut =
+        linalg::truncated_svd(input, {.maximum_retained_extent = 1, .clusters = {.mode = linalg::ClusterMode::Split}});
+    ASSERT_EQ(cut.truncation.retained_rank, 1u);
+    EXPECT_NEAR(cut.singular_values.diagonal_values(BlockKey<2>{})[0], scale, 1e-14);
+    EXPECT_NEAR(cut.truncation.discarded_weight, .5, 1e-14);
+  }
+}
+
 TEST(BlockSvdMaps, BdsdcWorkspaceFitsLapackIntegers)
 {
   using linalg::lapack_detail::try_leading_svd_plan;
+  EXPECT_FALSE(try_leading_svd_plan(0, 3));
+  EXPECT_FALSE(try_leading_svd_plan(3, 0));
   auto const work = try_leading_svd_plan(12000, 12000);
   ASSERT_TRUE(work);
   EXPECT_EQ(work->integer_work, 96000u);

@@ -834,10 +834,12 @@ requested, even with a gap window.
   into `gebrd`. This keeps the long dimension out of the bidiagonal
   workspace query. For other shapes `gebrd` acts on the sector directly.
 - The host copies the diagonal and off-diagonal from `gebrd` and runs
-  `bdsqr` without vectors (dqds) on the copy. It restores the entire
-  spectrum to the original scale and uses it for both selection and
-  discarded weight. When `bdsdc` divides a large bidiagonal problem,
-  it can raise tiny or zero diagonal entries to its splitting tolerance.
+  `bdsqr` without vectors (dqds) on the copy. It restores the original
+  scale and orders each spectrum from largest to smallest before assigning
+  local ranks. This keeps the selected ranks consecutive even if rounding
+  reverses a tied pair. Selection and discarded weight both use this
+  complete spectrum. When `bdsdc` divides a large bidiagonal problem, it
+  can raise tiny or zero diagonal entries to its splitting tolerance.
   Its spectrum can therefore overstate small singular values and give
   a zero tail positive weight.
 - For a nonempty selection the host uses `bdsdc('I')` for the two
