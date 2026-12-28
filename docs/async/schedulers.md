@@ -139,6 +139,23 @@ On successful return, every index in
 `[0, count)` has been invoked exactly once and the callable is no longer
 borrowed by the scheduler.
 
+`IAsyncScheduler::batch_concurrency()` reports how many items of a
+synchronous batch can run at once, including the caller. Use the free
+`async::batch_concurrency()` helper to query the scheduler that
+`async::execute_batch` would use. It returns one when no scheduler is
+installed. The query gives a limit for planning work. It reserves no
+slots, and fewer participants may actually run the batch.
+
+- The default implementation, `DebugScheduler` and `DebugCudaScheduler`
+  report one.
+- `TbbScheduler` and `TbbCudaScheduler` report the smallest of their host
+  arena's concurrency, the optional batch cap and oneTBB's current
+  process-wide `max_allowed_parallelism`. Device arenas do not run these
+  host batches.
+- `TbbNumaScheduler` reports the current child arena's limit. Outside
+  managed work it previews the next round-robin child without advancing
+  the rotation. Concurrent submissions can change which child runs next.
+
 A lightweight batch is deliberately not a collection of `AsyncTask`
 coroutines:
 

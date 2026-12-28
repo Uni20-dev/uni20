@@ -203,6 +203,7 @@ TEST(BlockTensorTbbTest, LargeSectorUsesTilesWithSerialAndParallelStorage)
   // the 320-by-320 block should submit a tile batch.
   struct Scheduler : async::DebugScheduler
   {
+      std::size_t batch_concurrency() const override { return 8; }
       std::vector<std::size_t> sizes;
       void execute_batch_impl(async::LightweightTaskBatch const& batch) override
       {

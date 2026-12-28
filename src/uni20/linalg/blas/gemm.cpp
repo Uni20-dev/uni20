@@ -27,7 +27,7 @@ auto slice(std::size_t extent, std::size_t count, std::size_t index)
 
 void execute_large_gemm(blas_int m, blas_int n, GemmTileCall const& call)
 {
-  if (!async::detail::installed_scheduler.value_or(nullptr)) return call(0, 0, m, n);
+  if (async::batch_concurrency() <= 1) return call(0, 0, m, n);
   auto const rows = partitions(m);
   auto const cols = partitions(n);
   if (rows * cols == 1) return call(0, 0, m, n);

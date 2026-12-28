@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <oneapi/tbb/global_control.h>
 #include <vector>
 
 namespace
@@ -18,6 +19,8 @@ using Shape = dextents<index_type, 2>;
 
 struct RecordingScheduler : async::DebugScheduler
 {
+    std::size_t concurrency = 8;
+    std::size_t batch_concurrency() const override { return concurrency; }
     std::vector<std::size_t> sizes;
     void execute_batch_impl(async::LightweightTaskBatch const& batch) override
     {
@@ -28,7 +31,7 @@ struct RecordingScheduler : async::DebugScheduler
     }
 };
 
-TEST(GemmTiles, WholeCallWithoutSchedulerAndAtOneTile)
+TEST(GemmTiles, WholeCallWithSerialExecutionOrOneTile)
 {
   auto check_whole = [](int m, int n, int k) {
     int calls = 0;
@@ -43,6 +46,20 @@ TEST(GemmTiles, WholeCallWithoutSchedulerAndAtOneTile)
   };
   {
     async::ScopedScheduler none(nullptr);
+    check_whole(576, 576, 13824);
+    async::DebugScheduler debug;
+    async::ScopedScheduler serial(&debug);
+    check_whole(576, 576, 13824);
+    async::TbbScheduler single(1);
+    async::ScopedScheduler one(&single);
+    check_whole(576, 576, 13824);
+    async::TbbScheduler capped{8, {.maximum_concurrency = 1}};
+    async::ScopedScheduler limited(&capped);
+    check_whole(576, 576, 13824);
+    async::TbbScheduler parallel(8);
+    async::ScopedScheduler installed(&parallel);
+    using Control = oneapi::tbb::global_control;
+    Control const limit(Control::max_allowed_parallelism, 1);
     check_whole(576, 576, 13824);
   }
   RecordingScheduler scheduler;
@@ -69,22 +86,33 @@ TEST(GemmTiles, ThresholdIncludesSingletonBatchButHonorsExclusiveArena)
   EXPECT_TRUE(std::ranges::all_of(c, [](double x) { return x == 4 * n; }));
 }
 
-TEST(GemmTiles, OnlyScheduledBatchEntriesStayWhole)
+TEST(GemmTiles, ScheduledEntriesTileOnlyWhenFewerThanParticipants)
 {
   constexpr int n = 256;
-  std::vector<double> a(n * n, 1.), c(2 * n * n);
+  std::vector<double> a(n * n, 1.), c(3 * n * n);
   mdspan<double const, Shape> lhs(a.data(), n, n);
   mdspan<double, Shape> output(c.data(), n, n);
   RecordingScheduler scheduler;
   async::ScopedScheduler installed(&scheduler);
-  linalg::gemm_batch_op const batch{2, 0, 0, n * n};
-  linalg::dispatch_kernel(linalg::BlasBackend{}, batch, output, 1., lhs, lhs, 0.);
-  EXPECT_EQ(scheduler.sizes, std::vector<std::size_t>{2});
-  EXPECT_TRUE(std::ranges::all_of(c, [](double x) { return x == n; }));
+  linalg::gemm_batch_op const batch{3, 0, 0, n * n};
+  for (std::size_t concurrency : {2, 3, 4})
+  {
+    SCOPED_TRACE(concurrency);
+    scheduler.concurrency = concurrency;
+    scheduler.sizes.clear();
+    std::ranges::fill(c, -1.);
+    linalg::dispatch_kernel(linalg::BlasBackend{}, batch, output, 1., lhs, lhs, 0.);
+    if (concurrency == 4)
+      EXPECT_EQ(scheduler.sizes, (std::vector<std::size_t>{3, 4, 4, 4}));
+    else
+      EXPECT_EQ(scheduler.sizes, std::vector<std::size_t>{3});
+    EXPECT_TRUE(std::ranges::all_of(c, [](double x) { return x == n; }));
+  }
 
+  scheduler.concurrency = 2;
   scheduler.sizes.clear();
   linalg::dispatch_kernel(linalg::PortableGemmBatchBackend{linalg::BlasBackend{}}, batch, output, 1., lhs, lhs, 1.);
-  EXPECT_EQ(scheduler.sizes, (std::vector<std::size_t>{4, 4}));
+  EXPECT_EQ(scheduler.sizes, (std::vector<std::size_t>{4, 4, 4}));
   EXPECT_TRUE(std::ranges::all_of(c, [](double x) { return x == 2 * n; }));
 }
 
@@ -164,6 +192,12 @@ template <class S> void check_tiles()
 
     async::ScopedScheduler none(nullptr);
     auto const whole = run();
+    {
+      async::DebugScheduler debug;
+      async::ScopedScheduler serial(&debug);
+      auto const actual = run();
+      EXPECT_EQ(std::memcmp(actual.data(), whole.data(), whole.size() * sizeof(S)), 0);
+    }
     RecordingScheduler recording;
     async::ScopedScheduler observed(&recording);
     auto const tiled = run();
@@ -182,7 +216,8 @@ template <class S> void check_tiles()
       async::TbbScheduler scheduler(concurrency);
       async::ScopedScheduler installed(&scheduler);
       auto const actual = run();
-      EXPECT_EQ(std::memcmp(actual.data(), tiled.data(), tiled.size() * sizeof(S)), 0);
+      auto const& expected = scheduler.batch_concurrency() == 1 ? whole : tiled;
+      EXPECT_EQ(std::memcmp(actual.data(), expected.data(), expected.size() * sizeof(S)), 0);
     }
   }
 }

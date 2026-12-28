@@ -51,17 +51,18 @@ When only the generic BLAS ABI is available, applications configure provider
 thread counts at process startup.
 
 For a single host GEMM in real or complex fp32 or fp64, the linalg layer
-uses the installed scheduler once `M * N * K` reaches 16,777,216 scalar
-products. Each output tile gets a one-thread BLAS call over the full K.
-Only the output dimensions determine the grid. A one-participant scheduler
-uses the same tiles as a larger one. Without an installed scheduler, for a
-single tile or with `exclusive_arena`, the provider gets one whole product.
-The low-level BLAS wrappers do not schedule work.
+tiles the output when `M * N * K` reaches 16,777,216 scalar products and
+`async::batch_concurrency()` exceeds one. Each tile gets a one-thread BLAS
+call over the full K. Only the output dimensions determine the grid.
+With one participant, no scheduler, a single tile or `exclusive_arena`,
+the provider gets one whole product. The low-level BLAS wrappers do not
+schedule work.
 
-Large [uniform GEMM batches][uniform-gemm-batches] already distribute
-independent products and keep each entry whole. Without a scheduler they
-run serially on the calling thread. A block contraction can instead schedule
-tiles within a large block, even when its storage executes blocks serially.
+Large [uniform GEMM batches][uniform-gemm-batches] distribute independent
+products. If there are fewer entries than available participants, each
+large entry can also use tiles. Otherwise each entry stays whole. Without
+a scheduler the caller runs them serially. Block contractions can use
+tiles within a large block even when storage executes blocks serially.
 Concurrent calls require a thread-safe BLAS implementation.
 
 <!--!
