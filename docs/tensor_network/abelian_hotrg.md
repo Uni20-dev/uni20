@@ -20,6 +20,7 @@ Z(q) vertex or, for an external field,
 | `clock_model.hpp`, `potts_model.hpp` | the clock and Potts models: bond weights, critical coupling, the three forms of the vertex, the block energy impurity, and the dense vertex in a field with its magnetization and energy impurities |
 | `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as dense spin-basis and charge-basis tensors, the block energy impurity, and the dense vertices, one-site impurities and energy impurities in a field |
 | `clock_potts_hotrg.hpp` | `coupling` and `field`, the example's ring reader, and `measured_run`, the block flow of a given vertex with its two impurities |
+| `hotrg_cuda.hpp` | `--execution=cuda` of both programs: the check for a device and the upload of a vertex |
 | `xy_hotrg_example.cpp` and the other `xy_hotrg_*` files | the XY executable, its checks and level spectroscopy |
 | `clock_potts_hotrg_example.cpp` and the other `clock_potts_hotrg_*` files | the clock and Potts executable and the table behind `--check` |
 
@@ -666,7 +667,7 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group of `charge_labels.hpp`, its adapters to charges and what it refuses |
 | `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 8 | the cut rules on given spectra |
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
-| `test_zn_hotrg.cpp` | `ClockPottsRun` | 1 | each round of `measured_run` equals the replay of its saved steps, without symmetry and with Z(3) |
+| `test_zn_hotrg.cpp` | `ClockPottsRun` | 2 | each round of `measured_run` equals the replay of its saved steps, without symmetry and with Z(3); the example's ring reader on parallel block storage |
 | `test_model_vertices.cpp` | `ModelVertices` | 32 | the clock and Potts modules: their three forms, critical couplings and refusals; the charge vertex as the product of its weights and the bond weights as their Fourier sums; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals |
 | `test_dense_hotrg_replay.cpp` | `DenseHotrgReplay` | 11 | the step observer, saved steps and replay of the dense engine; exact tori in a field, the derivative with the isometries held fixed, the two bases |
 | `test_abelian_hotrg_replay.cpp` | `AbelianHotrgReplay` | 14 | the step observer and the isometry of a step; saved steps and replay: the tensor of the flow rebuilt, impurities carried in step or later, the average over the two places, parallel block storage, refusals; exact tori at zero field, the derivative with the isometries held fixed, the dense replay in a field without symmetry |
@@ -674,6 +675,14 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
 | `test_abelian_hotrg_labels.cpp` | `AbelianHotrgLabels` | 19 | no symmetry, parity and a product of factors; `with_empty_symmetry`: every element kept, legs that do not match refused, the same `ln Z / N`, `m` and `u` in the spin and charge bases; the order of exactly equal values; conjugate pairs on a product with a U(1) factor and on half-integer charges; charges of another symmetry and signs that are no symmetry, refused; the three rules of a twist; 14 typed tests, and 5 in fp64 only |
+
+In a build with cuBLAS and cuTENSOR, `uni20_abelian_hotrg_cuda_tests` compares the
+engine on a device with the host: `XyHotrgCuda` on the XY vertex, and `ZnHotrgCuda`
+on the 3-state Potts and 4-state clock models near their critical points, at a bond
+where no cut falls inside a multiplet. `tests/models/check_hotrg_cuda.py` compares
+the records that the two programs write with `--execution=cpu` and
+`--execution=cuda`. The script, and the unit tests of whole flows, also need
+cuSOLVER.
 
 ### What the carried magnetization is
 

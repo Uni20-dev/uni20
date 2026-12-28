@@ -203,7 +203,7 @@ if(UNI20_BUILD_CLI)
   if(UNI20_TEST_PYTHON)
     if(TARGET uni20_backend_cutensor AND TARGET uni20_backend_cublas AND TARGET uni20_backend_cusolver)
       add_test(NAME XyHotrgCudaFlow COMMAND "${UNI20_TEST_PYTHON}"
-        "${PROJECT_SOURCE_DIR}/tests/models/check_xy_hotrg_cuda.py" "$<TARGET_FILE:xy_hotrg_example>")
+        "${PROJECT_SOURCE_DIR}/tests/models/check_hotrg_cuda.py" "$<TARGET_FILE:xy_hotrg_example>" xy)
       set_tests_properties(XyHotrgCudaFlow PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
     endif()
     add_test(NAME XyHotrgOutput COMMAND "${UNI20_TEST_PYTHON}"
@@ -238,6 +238,22 @@ if(UNI20_BUILD_CLI)
   uni20_target_provenance(clock_potts_hotrg_example HEADER clock_potts_hotrg_revision.hpp NAMESPACE clock_potts_hotrg_build
                           SOURCE_DIR "${PROJECT_SOURCE_DIR}")
   add_test(NAME ClockPottsHotrgExample COMMAND clock_potts_hotrg_example --check)
+  add_test(NAME ClockPottsHotrgRejectCpuDevice COMMAND clock_potts_hotrg_example --cuda-device=0 --rounds=0)
+  set_tests_properties(ClockPottsHotrgRejectCpuDevice PROPERTIES
+    PASS_REGULAR_EXPRESSION "--cuda-device requires --execution=cuda")
+  if(TARGET uni20_backend_cutensor AND TARGET uni20_backend_cublas AND TARGET uni20_backend_cusolver)
+    add_test(NAME ClockPottsHotrgCudaRings COMMAND clock_potts_hotrg_example --execution=cuda --precision=fp32
+             --bond=6 --rounds=1 --levels=1 --rings=1,2)
+    set_tests_properties(ClockPottsHotrgCudaRings PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
+    if(UNI20_TEST_PYTHON)
+      add_test(NAME ClockPottsHotrgCudaFlow COMMAND "${UNI20_TEST_PYTHON}"
+        "${PROJECT_SOURCE_DIR}/tests/models/check_hotrg_cuda.py" "$<TARGET_FILE:clock_potts_hotrg_example>" clock-potts)
+      set_tests_properties(ClockPottsHotrgCudaFlow PROPERTIES LABELS gpu SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endif()
+  else()
+    add_test(NAME ClockPottsHotrgRejectCuda COMMAND clock_potts_hotrg_example --execution=cuda --rounds=0)
+    set_tests_properties(ClockPottsHotrgRejectCuda PROPERTIES PASS_REGULAR_EXPRESSION "CUDA execution requires CUDA")
+  endif()
   if(UNI20_TEST_PYTHON)
     add_test(NAME ClockPottsHotrgOutput COMMAND "${UNI20_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/tests/models/check_clock_potts_hotrg_output.py" "$<TARGET_FILE:clock_potts_hotrg_example>"

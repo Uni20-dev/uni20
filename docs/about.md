@@ -18,8 +18,8 @@ LAPACK, MPLAPACK, CUDA, cuBLAS, cuSOLVER, cuTENSOR, and cuTensorNet backends;
 the same operation surface can be scheduled over `Async<Tensor>` values; the
 first finite U(1) two-site DMRG calculation runs on CPU or with its working
 state resident on one CUDA device; and two-dimensional classical models run
-through tensor renormalization (dense Ising TRG and HOTRG, and a U(1) XY HOTRG
-over `BlockTensor`) on CPU or one CUDA device.
+through tensor renormalization (dense Ising TRG and HOTRG, and HOTRG over
+`BlockTensor` for the XY, clock and Potts models) on CPU or one CUDA device.
 
 ## Current Capabilities
 
@@ -40,7 +40,7 @@ guides define the exact contracts.
 | Reverse-mode AD | Async value-level `Var<T>` and `ReverseValue<T>` foundations are implemented and tested. Tensor linalg differentiation is not yet wired through the operation layer. |
 | Symmetry and block sparsity | `BlockTensor` supports U(1), Z(N), ordinary and fermion parity, the trivial symmetry and their products. It checks the symmetry against a compile-time category at construction and retains typed codomain and domain spaces. [Planar operations](symmetry/categories.md#capabilities) require unique fusion and a trivial associator. Crossings, positional leg pairs and tensor-network algorithms require the bosonic Abelian category. It has sparse and complete block patterns, separate and packed host storage, packed CUDA storage with explicit host/CUDA transfers, mapped permutation, repartition, transpose, adjoint and conjugate views, planar bends, traces and adjacent contraction, positional leg-pair contraction and partial trace, structure-preserving linear operations, diagonal-block storage, staged per-charge block SVD and truncation on host and CUDA, and matrix-free Krylov adaptation. Indices are stored codomain first, outputs before inputs, as in TensorKit ([conventions](symmetry/conventions.md)). Fermionic crossings, non-Abelian tensors and MPI placement remain future work. |
 | Python | Nanobind smoke bindings and build metadata are implemented. Tensor operations, async values, packaging, and notebook display are future work. |
-| CUDA and distributed execution | Scoped process-wide CUDA runtime ownership, canonical per-device resources, typed buffers, completion ledgers, stream and provider-handle pools, a dedicated per-device stream for pageable host transfers, report-and-abort handling of sticky CUDA errors, unified debug/oneTBB host/multi-device task schedulers, and `CudaTensor` are implemented. CUDA reference kernels cover elementwise transforms, reductions, contractions, and dense matrix operations. Providers: cuBLAS, including batched GEMM; cuSOLVER for SVD, symmetric/Hermitian and general eigensystems, QR/LQ, square solves and LU, and least squares; cuTENSOR for contractions, reductions, and permutations, which declines operands below 16-byte alignment; and cuTensorNet for SVD and QR. Single-device resident U(1) DMRG and XY HOTRG paths exercise the stack. Multi-GPU placement and MPI communication remain future work. |
+| CUDA and distributed execution | Scoped process-wide CUDA runtime ownership, canonical per-device resources, typed buffers, completion ledgers, stream and provider-handle pools, a dedicated per-device stream for pageable host transfers, report-and-abort handling of sticky CUDA errors, unified debug/oneTBB host/multi-device task schedulers, and `CudaTensor` are implemented. CUDA reference kernels cover elementwise transforms, reductions, contractions, and dense matrix operations. Providers: cuBLAS, including batched GEMM; cuSOLVER for SVD, symmetric/Hermitian and general eigensystems, QR/LQ, square solves and LU, and least squares; cuTENSOR for contractions, reductions, and permutations, which declines operands below 16-byte alignment; and cuTensorNet for SVD and QR. Single-device resident U(1) DMRG and U(1) and Z(q) HOTRG paths exercise the stack. Multi-GPU placement and MPI communication remain future work. |
 
 ## Working Vertical Slices
 
@@ -155,12 +155,13 @@ testable integration slices:
 - `xy_hotrg_example`: U(1) `BlockTensor` HOTRG for the two-dimensional XY model
   on CPU or one CUDA device, with phase profiling and a CPU/CUDA comparison test.
 - `clock_potts_hotrg_example`: Z(q) `BlockTensor` HOTRG for the two-dimensional
-  q-state clock and Potts models on CPU, on the engine of the XY example, with
-  ring levels by charge and checks against enumerated tori and Onsager's free
-  energy. `--check` also replays the isometries of a block flow with an energy
-  impurity and compares the energy per site with Onsager's. Without symmetry
-  the program takes an external field and gives the magnetization and the
-  energy per site, checked against exact Ising results and enumerated tori.
+  q-state clock and Potts models on CPU or, with Z(q) symmetry, on one CUDA
+  device, on the engine of the XY example, with ring levels by charge and checks
+  against enumerated tori and Onsager's free energy. `--check` also replays the
+  isometries of a block flow with an energy impurity and compares the energy per
+  site with Onsager's. Without symmetry the program takes an external field and
+  gives the magnetization and the energy per site, checked against exact Ising
+  results and enumerated tori.
 - `lu_refinement_example`, `gmres_refinement_example`, and
   `least_squares_precision_example`: mixed- and extended-precision dense solves.
 - `mpreal_example` and `mpcomplex_example`: arbitrary-precision scalars.
