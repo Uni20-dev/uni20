@@ -10,6 +10,7 @@
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
+#include <uni20/tensor_network/fixed_environment.hpp>
 #include <uni20/tensor_network/rabc_contraction.hpp>
 #include <uni20/tensor_network/site_types.hpp>
 
@@ -128,7 +129,9 @@ LocalTwoSiteEffectiveHamiltonian(Hamiltonian) -> LocalTwoSiteEffectiveHamiltonia
 ///          No whole-center dense projection or high-rank BlockTensor
 ///          intermediate is formed. The two environments are retained by
 ///          value. If either is a borrowed view, its ultimate payload owner
-///          must outlive this operation object.
+///          must outlive this operation object. Environment values must stay
+///          fixed for its lifetime. Construction forms eligible weighted
+///          sums once and subsequent applications never refresh them.
 /// \tparam Center Fixed two-site center structure used to compile block ordinals.
 /// \tparam LeftEnvironment Left `(bra bond, auxiliary, ket bond)` environment.
 /// \tparam FirstMpo Left MPO site with `(left auxiliary, physical output, physical input, right auxiliary)` key order.
@@ -192,13 +195,10 @@ class TwoSiteEffectiveHamiltonian {
                                 right_environment_type right_environment)
         : symmetry_(prototype.symmetry()), domain_(prototype.domain()), codomain_(prototype.codomain()),
           stored_keys_(prototype.stored_keys().begin(), prototype.stored_keys().end()),
-          left_environment_(std::move(left_environment)), right_environment_(std::move(right_environment))
-    {
-      this->validate_operand_spaces(prototype, first_mpo, second_mpo);
-      auto plan = this->make_plan(first_mpo, second_mpo);
-      prepared_rabc_.emplace(
-          prepare_rabc_contract(prototype, std::move(plan), left_environment_, prototype, right_environment_));
-    }
+          left_environment_{std::move(left_environment)}, right_environment_{std::move(right_environment)},
+          plan_(this->make_plan(prototype, first_mpo, second_mpo)),
+          prepared_rabc_(detail::prepare_fixed_environments(prototype, plan_, left_environment_, right_environment_))
+    {}
 
     /// \brief Overwrite a compatible fixed center with one planned Hamiltonian apply.
     /// \details The sparse R/A/B/C kernel backend owns contraction ordering,
@@ -222,44 +222,52 @@ class TwoSiteEffectiveHamiltonian {
         }
       }
 
-      (*prepared_rabc_)(output, left_environment_, input, right_environment_);
+      prepared_rabc_(output, left_environment_, input, right_environment_);
     }
 
     /// \brief Return the number of compiled logical R/A/B/C contributions.
-    [[nodiscard]] auto term_count() const noexcept -> std::size_t { return prepared_rabc_->plan().term_count(); }
+    [[nodiscard]] auto term_count() const noexcept -> std::size_t { return plan_.term_count(); }
 
-    /// \brief Return the immutable sparse coefficient plan used by the prepared backend.
-    [[nodiscard]] auto plan() const noexcept -> plan_type const& { return prepared_rabc_->plan(); }
+    /// \brief Return the original sparse coefficient plan before combining environment blocks.
+    [[nodiscard]] auto plan() const noexcept -> plan_type const& { return plan_; }
 
     /// \brief Return the number of retained right-first intermediate blocks.
     [[nodiscard]] auto prepared_intermediate_count() const noexcept -> std::size_t
     {
-      return prepared_rabc_->intermediate_count();
+      return prepared_rabc_.intermediate_count();
+    }
+
+    /// \brief Return the number of additional fixed environment matrices stored for this solve.
+    [[nodiscard]] auto combined_environment_count() const noexcept -> std::size_t
+    {
+      return left_environment_.sums.size() + right_environment_.sums.size();
     }
 
   private:
     void validate_operand_spaces(center_type const& prototype, first_mpo_type const& first_mpo,
                                  second_mpo_type const& second_mpo) const
     {
-      if (left_environment_.symmetry() != symmetry_ || first_mpo.symmetry() != symmetry_ ||
-          second_mpo.symmetry() != symmetry_ || right_environment_.symmetry() != symmetry_)
+      auto const& left = left_environment_.original;
+      auto const& right = right_environment_.original;
+      if (left.symmetry() != symmetry_ || first_mpo.symmetry() != symmetry_ || second_mpo.symmetry() != symmetry_ ||
+          right.symmetry() != symmetry_)
       {
         throw std::invalid_argument("two-site effective Hamiltonian operands require one symmetry");
       }
 
-      if (left_environment_.domain().template space<0>() != prototype.codomain().template space<0>() ||
-          left_environment_.codomain().template space<0>() != prototype.codomain().template space<0>() ||
-          !detail::matches_mpo_auxiliary(left_environment_.codomain().template space<1>(),
+      if (left.domain().template space<0>() != prototype.codomain().template space<0>() ||
+          left.codomain().template space<0>() != prototype.codomain().template space<0>() ||
+          !detail::matches_mpo_auxiliary(left.codomain().template space<1>(),
                                          first_mpo.codomain().template space<0>()) ||
           first_mpo.domain().template space<0>() != prototype.codomain().template space<1>() ||
           first_mpo.codomain().template space<1>() != prototype.codomain().template space<1>() ||
           first_mpo.domain().template space<1>() != second_mpo.codomain().template space<0>() ||
           second_mpo.domain().template space<0>() != prototype.codomain().template space<2>() ||
           second_mpo.codomain().template space<1>() != prototype.codomain().template space<2>() ||
-          !detail::matches_mpo_auxiliary(right_environment_.codomain().template space<1>(),
+          !detail::matches_mpo_auxiliary(right.codomain().template space<1>(),
                                          second_mpo.domain().template space<1>()) ||
-          right_environment_.codomain().template space<0>() != prototype.domain().template space<0>() ||
-          right_environment_.domain().template space<0>() != prototype.domain().template space<0>())
+          right.codomain().template space<0>() != prototype.domain().template space<0>() ||
+          right.domain().template space<0>() != prototype.domain().template space<0>())
       {
         throw std::invalid_argument(
             "two-site effective Hamiltonian has incompatible center, MPO, or environment spaces");
@@ -273,11 +281,15 @@ class TwoSiteEffectiveHamiltonian {
       return static_cast<std::size_t>(found - stored_keys_.begin());
     }
 
-    [[nodiscard]] auto make_plan(first_mpo_type const& first_mpo, second_mpo_type const& second_mpo) const -> plan_type
+    [[nodiscard]] auto make_plan(center_type const& prototype, first_mpo_type const& first_mpo,
+                                 second_mpo_type const& second_mpo) const -> plan_type
     {
+      auto const& a = left_environment_.original;
+      auto const& c = right_environment_.original;
+      this->validate_operand_spaces(prototype, first_mpo, second_mpo);
       std::map<std::size_t, std::vector<std::size_t>> left_by_input_bond;
-      for (std::size_t ordinal = 0; ordinal < left_environment_.stored_block_count(); ++ordinal)
-        left_by_input_bond[left_environment_.stored_keys()[ordinal].coordinate(2)].push_back(ordinal);
+      for (std::size_t ordinal = 0; ordinal < a.stored_block_count(); ++ordinal)
+        left_by_input_bond[a.stored_keys()[ordinal].coordinate(2)].push_back(ordinal);
 
       using coordinate_pair = std::array<std::size_t, 2>;
       std::map<coordinate_pair, std::vector<std::size_t>> first_by_left_auxiliary_and_input;
@@ -293,9 +305,9 @@ class TwoSiteEffectiveHamiltonian {
         second_by_left_auxiliary_and_input[{key.coordinate(0), key.coordinate(2)}].push_back(ordinal);
       }
       std::map<coordinate_pair, std::vector<std::size_t>> right_by_auxiliary_and_input_bond;
-      for (std::size_t ordinal = 0; ordinal < right_environment_.stored_block_count(); ++ordinal)
+      for (std::size_t ordinal = 0; ordinal < c.stored_block_count(); ++ordinal)
       {
-        auto const& key = right_environment_.stored_keys()[ordinal];
+        auto const& key = c.stored_keys()[ordinal];
         right_by_auxiliary_and_input_bond[{key.coordinate(1), key.coordinate(2)}].push_back(ordinal);
       }
 
@@ -307,7 +319,7 @@ class TwoSiteEffectiveHamiltonian {
         if (left_match == left_by_input_bond.end()) continue;
         for (std::size_t const left : left_match->second)
         {
-          auto const& left_key = left_environment_.stored_keys()[left];
+          auto const& left_key = a.stored_keys()[left];
           auto const first_match =
               first_by_left_auxiliary_and_input.find({left_key.coordinate(1), input_key.coordinate(1)});
           if (first_match == first_by_left_auxiliary_and_input.end()) continue;
@@ -328,7 +340,7 @@ class TwoSiteEffectiveHamiltonian {
               if (coefficient == scalar_type{}) continue;
               for (std::size_t const right : right_match->second)
               {
-                auto const& right_key = right_environment_.stored_keys()[right];
+                auto const& right_key = c.stored_keys()[right];
                 key_type const output_key{{left_key.coordinate(0), first_key.coordinate(1), second_key.coordinate(1),
                                            right_key.coordinate(0)}};
                 auto const output = this->find_center_ordinal(output_key);
@@ -349,12 +361,9 @@ class TwoSiteEffectiveHamiltonian {
       }
       using a_key_type = typename plan_type::a_key_type;
       using c_key_type = typename plan_type::c_key_type;
-      return plan_type(
-          stored_keys_,
-          std::vector<a_key_type>(left_environment_.stored_keys().begin(), left_environment_.stored_keys().end()),
-          stored_keys_,
-          std::vector<c_key_type>(right_environment_.stored_keys().begin(), right_environment_.stored_keys().end()),
-          std::move(terms));
+      return plan_type(stored_keys_, std::vector<a_key_type>(a.stored_keys().begin(), a.stored_keys().end()),
+                       stored_keys_, std::vector<c_key_type>(c.stored_keys().begin(), c.stored_keys().end()),
+                       std::move(terms));
     }
 
     template <BlockTensorView Tensor> bool matches_center(Tensor const& center) const
@@ -367,12 +376,11 @@ class TwoSiteEffectiveHamiltonian {
     domain_type domain_;
     codomain_type codomain_;
     std::vector<key_type> stored_keys_;
-    left_environment_type left_environment_;
-    right_environment_type right_environment_;
-    using prepared_rabc_type = decltype(prepare_rabc_contract(
-        std::declval<center_type const&>(), std::declval<plan_type>(), std::declval<left_environment_type const&>(),
-        std::declval<center_type const&>(), std::declval<right_environment_type const&>()));
-    std::optional<prepared_rabc_type> prepared_rabc_;
+    detail::FixedEnvironment<left_environment_type> left_environment_;
+    detail::FixedEnvironment<right_environment_type> right_environment_;
+    plan_type plan_;
+    decltype(detail::prepare_fixed_environments(std::declval<center_type const&>(), plan_, left_environment_,
+                                                right_environment_)) prepared_rabc_;
 };
 
 template <class Center, class LeftEnvironment, class FirstMpo, class SecondMpo, class RightEnvironment>
@@ -385,7 +393,9 @@ TwoSiteEffectiveHamiltonian(Center const&, LeftEnvironment, FirstMpo, SecondMpo,
 /// \details The returned operation retains identity mapped views by value, so
 ///          keys, boundaries, and block descriptors are not borrowed from
 ///          temporary view objects. Environment payload owners must outlive
-///          the returned operation. MPO coefficients are snapshotted into the
+///          the returned operation and keep their values unchanged. The
+///          operation never refreshes combined environment blocks.
+///          MPO coefficients are snapshotted into the
 ///          sparse `f` plan and the MPO payloads are not retained.
 /// \param prototype Center value whose exact boundary and stored keys define the vector space.
 /// \param left_environment Left environment payload owner.
