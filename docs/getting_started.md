@@ -118,6 +118,14 @@ cmake -S . -B build -DUNI20_BLAS_VENDOR=Intel10_64lp_seq -DUNI20_BACKEND_MKL=ON
 cmake -S . -B build -DUNI20_BLAS_VENDOR=AOCL_mt -DUNI20_BACKEND_BLIS=ON
 ```
 
+With vendor extensions enabled, CMake runs separate host tests for
+conjugation without transpose (`R`) in `cgemm_` and `zgemm_`. A missing,
+failed or non-runnable probe leaves that option off. Cross builds need a
+working emulator to enable it. Configure again after changing the linked
+library, including a change to the system BLAS alternative. For an
+installation that must run with interchangeable standard BLAS libraries,
+disable the vendor extensions.
+
 The provider's BLAS integer ABI must match `UNI20_ILP64`. A parent supplying a
 BLAS or LAPACK target declares its ABI with `BLA_SIZEOF_INTEGER`. Native BLIS
 operations use the header's `dim_t` and `inc_t` independently of the BLAS ABI.

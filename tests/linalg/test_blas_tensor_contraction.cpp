@@ -100,6 +100,49 @@ struct ReadAccessorWithIntOffset : uni20::default_accessor<double const>
       std::ranges::count(events, operation, &uni20::linalg::dispatch_diagnostics::event::operation));
 }
 
+TEST(BlasTensorContractionTest, DirectProjectionUsesTheStandaloneGemmRepairPolicy)
+{
+  using namespace uni20;
+  namespace la = uni20::linalg;
+  using S = uni20::complex<double>;
+  std::array<std::pair<std::size_t, std::size_t>, 1> const axes{{{1, 0}}};
+  for (index_type n : {7, 8})
+  {
+    SCOPED_TRACE(n);
+    auto check = [&]<class T>(auto const& a, auto const& b, DenseMatrix<T>& c,
+                              [[maybe_unused]] std::string_view backend) {
+      auto expected = c;
+      la::gemm(CpuReferenceBackend{}, expected, T{1}, a, b, T{});
+      std::vector<la::dispatch_diagnostics::event> events;
+      la::dispatch_diagnostics::scoped_sink sink([&](auto const& e) { events.push_back(e); });
+      la::gemm(c, T{1}, a, b, T{});
+      EXPECT_TRUE(std::ranges::equal(c.storage(), expected.storage()));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      EXPECT_EQ(selected_backend(events, "gemm"), backend);
+#endif
+      events.clear();
+      std::ranges::fill(c.storage(), T{7});
+      la::contract(c, T{1}, a, b, axes, T{});
+      EXPECT_TRUE(std::ranges::equal(c.storage(), expected.storage()));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      EXPECT_EQ(selected_backend(events, "contract"), "direct_gemm_contraction");
+      EXPECT_EQ(selected_backend(events, "gemm"), backend);
+#endif
+    };
+    auto const fallback = n < 8 ? "cpu_reference" : "layout_repair_blas";
+    DenseMatrix<S> a(n, n), b(n, n), c(n, n);
+    std::ranges::fill(a.storage(), S{2, 3});
+    std::ranges::fill(b.storage(), S{1, -1});
+    check(conj(a), b, c, UNI20_HAS_ZGEMM_CONJ_NO_TRANS ? "blas" : fallback);
+    DenseMatrix<double> x(n, n), y(n, n);
+    StridedTensor<double, 2> strided(dextents<index_type, 2>{n, n}, {2, 2 * n});
+    std::ranges::fill(strided.storage(), 2.);
+    std::ranges::fill(x.storage(), 1.);
+    check(strided, x, y, UNI20_HAS_BLIS_GEMM ? "blas" : fallback);
+    check(conj(x), x, y, "blas");
+  }
+}
+
 template <class BackendSelector, class OutputTensor, class LhsTensor, class RhsTensor, std::size_t ContractedRank>
 [[nodiscard]] bool
 try_normalized_contract(BackendSelector&& selector, OutputTensor& output, uni20::tensor_element_t<OutputTensor> alpha,
@@ -422,6 +465,78 @@ TEST(BlasTensorContractionTest, SingletonAxisDoesNotForceLoopedContraction)
   EXPECT_EQ(selected_backend(events, "contract"), "direct_gemm_contraction");
   EXPECT_EQ(selected_backend(events, "gemm"), "blas");
 #endif
+}
+
+TEST(BlasTensorContractionTest, TinyLoopedConjugatesUseThePerProductCrossover)
+{
+  using namespace uni20;
+  namespace la = uni20::linalg;
+  using S = cdouble;
+  using Repair = la::LayoutRepair<BlasBackend>;
+  constexpr index_type p = 64;
+  auto const axes = la::make_contraction_axes<3, 2>(std::array{std::pair<std::size_t, std::size_t>{1, 0}});
+  auto const defaults = la::select_backend_for_storage<HostStorage>(la::contract_op<3, 2, 1>{.axes = axes});
+  auto const repair = Repair{.use_gemm_crossover = false, .use_native_conjugation = false};
+  auto const portable = la::LoopedGemmContractionBackend{la::backend_list{repair, CpuReferenceBackend{}}};
+  struct Shape
+  {
+      index_type m, n, k;
+      bool reference_with_r, reference_with_copy;
+  };
+  // 5 x 6 x 2 and 10 x 6 x 2 have short dot products and many output
+  // elements. 2 x 2 x 16 has the same MAC count as order 4 but only four outputs.
+  constexpr Shape cases[] = {{2, 2, 2, true, true},   {3, 3, 3, true, true},  {4, 4, 4, false, true},
+                             {5, 5, 5, false, false}, {5, 6, 2, false, true}, {10, 6, 2, false, false},
+                             {2, 2, 16, true, true}};
+  for (auto [m, n, k, reference_with_r, reference_with_copy] : cases)
+  {
+    SCOPED_TRACE(::testing::Message() << m << " x " << n << " x " << k);
+    Tensor<S, 3> a(m, k, p);
+    DenseMatrix<S> b(k, n);
+    for (index_type r = 0; r < p; ++r)
+      for (index_type j = 0; j < k; ++j)
+        for (index_type i = 0; i < m; ++i)
+          a[i, j, r] = S(r + i, j - i);
+    std::ranges::fill(b.storage(), S{2, -1});
+    auto check = [&](auto const& selector, auto const& lhs, auto const& rhs, [[maybe_unused]] bool reference,
+                     [[maybe_unused]] bool direct) {
+      Tensor<S, 3> c(m, lhs.extent(2), n);
+      std::ranges::fill(c.storage(), S{1, -2});
+      auto expected = c;
+      la::contract(CpuReferenceBackend{}, expected, S{1}, lhs, rhs, axes, S{2});
+      std::vector<la::dispatch_diagnostics::event> events;
+      la::dispatch_diagnostics::scoped_sink capture([&](auto const& e) { events.push_back(e); });
+      la::contract(selector, c, S{1}, lhs, rhs, axes, S{2});
+      EXPECT_TRUE(std::ranges::equal(c.storage(), expected.storage()));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+      EXPECT_EQ(selected_backend(events, "contract"), "looped_gemm_contraction");
+      EXPECT_EQ(selected_backend(events, "gemm_batch"), direct ? "blas" : "portable_gemm_batch");
+      EXPECT_EQ(operation_count(events, "gemm"), reference ? p : 0);
+      if (reference)
+      {
+        EXPECT_EQ(selected_backend(events, "gemm"), "cpu_reference");
+      }
+#endif
+    };
+    bool const native = UNI20_HAS_ZGEMM_CONJ_NO_TRANS;
+    check(defaults, conj(a), b, native ? reference_with_r : reference_with_copy, native && !reference_with_r);
+    check(portable, conj(a), b, reference_with_copy, false);
+    if (m != 2 || n != 2 || k != 2) continue;
+
+    // A provider-only request still runs. A transposed B needs only portable C.
+    check(la::LoopedGemmContractionBackend{repair}, conj(a), b, false, false);
+    if constexpr (UNI20_HAS_ZGEMM_CONJ_NO_TRANS) check(looped_blas_backend{BlasBackend{}}, conj(a), b, false, true);
+    RowMajorTensor<S, 2> row(n, n);
+    std::ranges::fill(row.storage(), S{1, 2});
+    check(defaults, a, conj(row), false, true);
+
+    // B needs stride repair. Keep either choice of free axis below both cutoffs.
+    Tensor<S, 3> small(n, n, 3);
+    std::ranges::fill(small.storage(), S{2, -1});
+    StridedTensor<S, 2> strided(dextents<index_type, 2>{n, n}, {2, 2 * n});
+    std::ranges::fill(strided.storage(), S{1, 2});
+    check(defaults, conj(small), strided, false, false);
+  }
 }
 
 TEST(BlasTensorContractionTest, ResidualMGroupUsesLoopedGemm)

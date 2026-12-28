@@ -18,6 +18,26 @@ function(_uni20_blas_batch_feature result header routine)
   set(${result} "${found}" PARENT_SCOPE)
 endfunction()
 
+# R is a per-routine extension. A validating BLAS may reject it by returning
+# without writing, or terminate the caller with a successful exit status.
+function(_uni20_qualify_gemm_conjugate prefix real)
+  set(probe "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/probes/gemm_conjugate.cpp")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${probe}")
+  set(usable OFF)
+  if(NOT CMAKE_CROSSCOMPILING OR CMAKE_CROSSCOMPILING_EMULATOR)
+    try_run(status compiled SOURCES "${probe}" NO_CACHE CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES
+      COMPILE_DEFINITIONS ${CMAKE_REQUIRED_DEFINITIONS} "-DPROBE_ROUTINE=${prefix}gemm_" "-DPROBE_REAL=${real}"
+        "-DPROBE_INTEGER_BYTES=${BLA_SIZEOF_INTEGER}"
+      LINK_LIBRARIES ${CMAKE_REQUIRED_LIBRARIES} RUN_OUTPUT_STDOUT_VARIABLE marker)
+    if(compiled AND status STREQUAL "0" AND marker STREQUAL "passed")
+      set(usable ON)
+    endif()
+  endif()
+  message(STATUS "${prefix}gemm conjugate without transpose passed numerical probe: ${usable}")
+  string(TOUPPER "${prefix}" upper)
+  set(UNI20_HAS_${upper}GEMM_CONJ_NO_TRANS "${usable}" PARENT_SCOPE)
+endfunction()
+
 # OpenBLAS 0.3.32 exports batch functions that fail ordinary column-major
 # products. Keep symbol discovery separate from permission to dispatch them.
 function(_uni20_check_openblas_batch result routine)
@@ -234,6 +254,8 @@ function(uni20_configure_blas_extensions)
     set(UNI20_HAS_${feature} OFF PARENT_SCOPE)
   endforeach()
   set(UNI20_HAS_EXACT_OMATCOPY OFF PARENT_SCOPE)
+  set(UNI20_HAS_CGEMM_CONJ_NO_TRANS OFF PARENT_SCOPE)
+  set(UNI20_HAS_ZGEMM_CONJ_NO_TRANS OFF PARENT_SCOPE)
   foreach(prefix IN ITEMS S D C Z)
     set(UNI20_EXACT_${prefix}MATCOPY_N OFF PARENT_SCOPE)
     set(UNI20_EXACT_${prefix}MATCOPY_T OFF PARENT_SCOPE)
@@ -393,6 +415,10 @@ function(uni20_configure_blas_extensions)
           set(UNI20_HAS_BLIS_${upper} "${found}" PARENT_SCOPE)
         endforeach()
       endif()
+      _uni20_qualify_gemm_conjugate(c float)
+      _uni20_qualify_gemm_conjugate(z double)
+      set(UNI20_HAS_CGEMM_CONJ_NO_TRANS "${UNI20_HAS_CGEMM_CONJ_NO_TRANS}" PARENT_SCOPE)
+      set(UNI20_HAS_ZGEMM_CONJ_NO_TRANS "${UNI20_HAS_ZGEMM_CONJ_NO_TRANS}" PARENT_SCOPE)
       _uni20_blas_batch_feature(grouped "${batch_header}" batch)
       _uni20_blas_batch_feature(strided "${batch_header}" batch_strided)
       set(UNI20_HAS_CBLAS_GEMM_BATCH "${grouped}" PARENT_SCOPE)

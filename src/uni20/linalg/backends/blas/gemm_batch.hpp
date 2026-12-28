@@ -80,7 +80,7 @@ KernelAttempt submit_batch(blas::detail::GemmMetadataPreparation const& layout, 
 #if UNI20_HAS_BLIS_GEMM
   if constexpr (Portable)
   {
-    if (layout.attempt == KernelAttempt::unsupported_layout)
+    if (layout.attempt != KernelAttempt::success)
       return try_strided_gemm<S>(layout.attempt, output, lhs, rhs, [&](auto c, auto a, auto b) {
         blas::detail::for_each_gemm<S>(batch, output.data_handle(), lhs.data_handle(), rhs.data_handle(),
                                        [&](S* dest, S const* left, S const* right) {

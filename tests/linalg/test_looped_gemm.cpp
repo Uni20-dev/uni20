@@ -139,6 +139,11 @@ TEST(LoopedGemm, ConjugatedProductsWithTransposedOutput)
   mdspan<S const, Shape3, layout_stride> a(data.data(), {Shape3{8, 64, 64}, direct_a});
   mdspan<S const, Shape3, layout_stride> b(data.data(), {Shape3{64, 64, 8}, direct_b});
   check(la::BlasBackend{}, uni20::conj(a), b, row, S{-0.75, 0.25});
+  // The same conjugated input needs a gather for column-major output.
+  check(Repair{.use_native_conjugation = false}, uni20::conj(a), b, column, S{-0.75, 0.25});
+#if UNI20_HAS_ZGEMM_CONJ_NO_TRANS
+  check(la::BlasBackend{}, uni20::conj(a), b, column, S{-0.75, 0.25});
+#endif
 }
 
 TEST(LoopedGemm, GeneralStridesAndRepairedConjugates)
