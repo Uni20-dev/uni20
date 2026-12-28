@@ -119,7 +119,9 @@ families automatically. The scalar-specific kernels select MPLAPACK and keep
 its object representation and thread-local defaults at the provider boundary.
 There is no separate MPFR backend selector. `UNI20_BACKEND_BLAS=OFF` disables
 native BLAS kernels but does not disable explicitly configured MPLAPACK MPFR
-products; the host selector still includes `BlasBackend` for those kernels.
+products. The host selector still includes `BlasBackend` for direct and looped
+GEMM. [Packed contraction](tensor_contraction.md#packed-gemm) requires
+`UNI20_BACKEND_BLAS=ON`.
 
 An explicit BLAS-only selector cannot execute exact GEMM; use the ordinary
 selector for CPU fallback. Bare-mdspan

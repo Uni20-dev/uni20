@@ -76,8 +76,9 @@ already have the operation precision. This preparation is not undone if the
 call then fails; see [tensor precision](../tensor/mpreal.md#operations). Async
 calls infer precisions after awaiting input epochs.
 
-Direct, looped and packed strategies forward runtime precision to every nested
-GEMM, including every loop slice's beta update. MPLAPACK MPFR therefore handles
+Direct and looped strategies forward runtime precision to each nested GEMM,
+including every loop slice's beta update. With `UNI20_BACKEND_BLAS=ON`,
+[packed GEMM](#packed-gemm) does the same. MPLAPACK MPFR handles
 finite `mpreal` and `complex<mpreal>` contractions whenever the layout admits
 one of these plans. Exact runtime arithmetic can use CPU reference GEMM or the
 general CPU contraction. The CPU reference backend declines finite runtime
@@ -210,8 +211,9 @@ than permanent entries in every storage policy's general backend list.
 `backend_selector_default<contract_op<...>, StoragePolicy>` installs the direct
 and looped backends with the storage selector for nested GEMM and GEMM-batch dispatch,
 then appends the original storage-selector entries as outer contraction
-fallbacks. A host selector containing BLAS tries packed BLAS immediately before
-the CPU reference contraction. The default CUDA order is direct cuBLAS GEMM,
+fallbacks. With `UNI20_BACKEND_BLAS=ON`, a host selector containing
+`BlasBackend` tries packed GEMM immediately before the CPU reference
+contraction. The default CUDA order is direct cuBLAS GEMM,
 cuTENSOR contraction, looped cuBLAS GEMM, then CUDA reference contraction.
 When cuBLAS is enabled and cuTENSOR is absent, packed cuBLAS precedes CUDA reference.
 Each optional provider enters the selector when configured. The reference
@@ -251,10 +253,16 @@ The default selector tries the next CUDA backend. An explicit
 
 ### Packed GEMM
 
-`PackedGemmContractionBackend<BlasBackend>` accepts host `float`, `double`
-and `complex<double>`. It also accepts real and complex binary80, binary128
-and finite MPFR/MPC when the corresponding MPLAPACK GEMM adapter is available.
+Host packing requires `UNI20_BACKEND_BLAS=ON`. With that switch enabled,
+`PackedGemmContractionBackend<BlasBackend>` accepts `float`, `double` and
+`complex<double>`, plus real and complex binary80, binary128 and finite
+MPFR/MPC when the corresponding MPLAPACK GEMM adapter is available.
 The CUDA path accepts `double` and `complex<double>`.
+
+With `UNI20_BACKEND_BLAS=OFF`, configured binary80 and MPFR/MPC GEMM
+adapters remain available to the direct and looped strategies. When crossed
+contracted axes prevent both strategies from forming a single K axis, the
+default host selector uses the CPU reference contraction.
 
 The planner tries the free-axis orders of the destination and the corresponding
 input, and the paired contracted-axis orders of both inputs. It chooses the
