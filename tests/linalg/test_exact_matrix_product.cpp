@@ -70,23 +70,21 @@ TYPED_TEST(ExactMatrixProduct, NoReadCasesAndEmptyInnerDimension)
     EXPECT_EQ(value, S{});
 }
 
-TYPED_TEST(ExactMatrixProduct, RuntimeDeclinesDoNotTouchStorage)
+#if UNI20_HAS_MPLAPACK_MPREAL
+TYPED_TEST(ExactMatrixProduct, ProviderDeclinesExactPrecisionWithoutTouchingStorage)
 {
   using S = TypeParam;
-  auto exact = Precision::exact(), p = Precision::bits(80);
+  auto exact = Precision::exact();
   DenseMatrix<S> a(uninitialized, 1, 1, exact), b(uninitialized, 1, 1, exact);
   DenseMatrix<S> out(uninitialized, 1, 1, exact);
   auto ad = mdspec_of(std::as_const(a)), bd = mdspec_of(std::as_const(b));
   auto od = mdspec_of(out);
-  EXPECT_EQ(linalg::try_kernel(linalg::CpuReferenceBackend{}, linalg::gemm_op{}, od, S{1}, ad, bd, S{}, p),
-            linalg::KernelAttempt::unsupported_instance);
-#if UNI20_HAS_MPLAPACK_MPREAL
   EXPECT_EQ(linalg::try_kernel(linalg::BlasBackend{}, linalg::gemm_op{}, od, S{1}, ad, bd, S{}, exact),
             linalg::KernelAttempt::unsupported_instance);
-#endif
   EXPECT_FALSE((out[0, 0].initialized()));
   EXPECT_EQ(out.default_precision(), exact);
 }
+#endif
 
 TYPED_TEST(ExactMatrixProduct, AsyncProductRetainsExactArithmetic)
 {

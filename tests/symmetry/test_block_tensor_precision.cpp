@@ -1,6 +1,7 @@
 #include "../numerics/precision_cases.hpp"
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
+#include <uni20/symmetry/block_tensor_pairs.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_trace.hpp>
 
@@ -29,7 +30,8 @@ TEST(BlockTensorPrecisionCoverage, ConfiguredCases)
   testing::Test::RecordProperty("finite_real_complex_128_256", UNI20_HAS_MPLAPACK_MPREAL
                                                                    ? "supported: MPLAPACK GEMM"
                                                                    : "unavailable: MPLAPACK MPFR disabled");
-  testing::Test::RecordProperty("finite_diagonal_contraction", "unsupported: no finite runtime diagonal backend");
+  testing::Test::RecordProperty("finite_crossed_and_diagonal",
+                                UNI20_HAS_MPREAL ? "supported: CPU reference" : "unavailable: MPFR disabled");
 }
 
 TEST(BlockTensorPrecision, FixedPromotionUsesResultType)
@@ -162,6 +164,72 @@ TEST(BlockTensorPrecision, ExactContractionAndExplicitPrecisionForMissingDefault
     contract_adjacent<1>(out, exact_a, exact_b);
     EXPECT_EQ((out.block(g.k00)[0, 0]), S{exact_rational("1/7")});
     EXPECT_TRUE((out.block(g.k00)[0, 0].is_exact()));
+  };
+  check.template operator()<mpreal>();
+  check.template operator()<complex<mpreal>>();
+}
+
+TEST(BlockTensorPrecision, DefaultSelectorContractsCrossedBlockAxes)
+{
+  Spaces g;
+  auto const p = Precision::bits(256);
+  auto leg = [&](std::size_t n) { return BlockSpace(g.sym, {{g.q0, n}}); };
+  auto check = [&]<class S>() {
+    using Site =
+        BlockTensor<S, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace, BlockSpace>, PackedSparseBlockStorage<>>;
+    BlockKey<4> key{};
+    Site a(g.sym, Codomain{leg(2), leg(3)}, Domain{leg(4), leg(5)}, {key}, p);
+    Site b(g.sym, Codomain{leg(5), leg(4)}, Domain{leg(2), leg(3)}, {key}, p);
+    auto left = a.block(key);
+    auto right = b.block(key);
+    for (int i = 0; i < 2; ++i)
+      for (int j = 0; j < 3; ++j)
+        for (int k = 0; k < 4; ++k)
+          for (int l = 0; l < 5; ++l)
+          {
+            left[i, j, k, l] = S{1 + i + 2 * j + 3 * k + 5 * l};
+            right[l, k, i, j] = S{1 + l + 2 * k + 3 * i + 5 * j};
+          }
+
+    auto result = contract_pairs<AxisPair{2, 1}, AxisPair{3, 0}>(a, b, p);
+    ASSERT_EQ(result.stored_block_count(), 1u);
+    EXPECT_EQ(precision_of(result), p);
+    auto block = result.block(key);
+    for (int i = 0; i < 2; ++i)
+      for (int j = 0; j < 3; ++j)
+        for (int x = 0; x < 2; ++x)
+          for (int y = 0; y < 3; ++y)
+          {
+            int sum = 0;
+            for (int k = 0; k < 4; ++k)
+              for (int l = 0; l < 5; ++l)
+                sum += (1 + i + 2 * j + 3 * k + 5 * l) * (1 + l + 2 * k + 3 * x + 5 * y);
+            EXPECT_EQ((block[i, j, x, y]), S{sum});
+            EXPECT_EQ(precision_of(block[i, j, x, y]), p);
+          }
+  };
+  check.template operator()<mpreal>();
+  check.template operator()<complex<mpreal>>();
+}
+
+TEST(BlockTensorPrecision, DiagonalComponentsRoundBeforeMultiplication)
+{
+  Spaces g;
+  auto const p = Precision::bits(113), q = Precision::bits(256);
+  auto check = [&]<class S>() {
+    using Diag = Matrix<S, PackedDiagonalBlockStorage<>>;
+    Diag a(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, q);
+    Diag b(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, Precision::bits(53));
+    auto left = a.block(g.k00);
+    auto right = b.block(g.k00);
+    auto x = diagonal_components(left.mdspan());
+    auto y = diagonal_components(right.mdspan());
+    x[0] = S{exact_rational("1/3")};
+    y[0] = S{3};
+    auto result = contract_adjacent<1>(a, b, p);
+    S const value = result.block(g.k00)[0, 0];
+    EXPECT_EQ(value, S{1});
+    EXPECT_EQ(precision_of(value), p);
   };
   check.template operator()<mpreal>();
   check.template operator()<complex<mpreal>>();

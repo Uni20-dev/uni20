@@ -40,6 +40,10 @@ solves, reusable LU/log determinants, LU condition estimates, QR/LQ, QR and SVD
 least squares, self-adjoint eigensystems, SVD and
 general eigensystems through `LapackBackend`.
 
+Independently of this provider, `CpuReferenceBackend` supports finite and
+exact MPFR/MPC GEMM, `assign_product` and pairwise contractions. Its finite
+loops convert operands to the operation precision before multiplication.
+
 | MPFR/MPC operation | Real provider | Complex provider |
 | --- | --- | --- |
 | GEMM | `Rgemm` | `Cgemm` |
