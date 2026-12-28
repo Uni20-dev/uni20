@@ -223,9 +223,9 @@ BLAS. The separate [packed GEMM strategy](tensor_contraction.md#packed-gemm)
 uses a per-call workspace limit. It supports host `float`, `double` and
 `cdouble`, and CUDA `double` and `cdouble`.
 
-The indexed CPU reference path supports fixed scalars and exact runtime
-arithmetic. Finite runtime operations require a backend that converts
-values at the selected precision.
+The indexed CPU reference path supports fixed scalars and both exact and
+finite runtime arithmetic. In finite mode it converts participating values
+to the selected precision before multiplying and accumulating.
 
 For upstream BLIS and AOCL, CMake checks the typed `bli_*gemm` and `bli_*copym`
 interfaces separately for the four native scalar types. Host GEMM dispatch
