@@ -388,18 +388,18 @@ output normalization, may compose additional internal transforms before the
 provider call. User-facing mdspan wrappers should not take `MatrixTransform`
 parameters; transform intent comes from the mdspan view/accessor itself. The
 transform spelling helper maps the internal transform alphabet to `'N'`, `'T'`,
-`'C'`, and `'R'`, where `'R'` means conjugate without transpose. The current
-generic direct GEMM wrapper still gates provider calls to the portable `'N'`,
-`'T'`, and `'C'` subset, so complex conjugate-only states are declined before
-side effects. OpenBLAS documents the extension in its CBLAS enum as
-`CblasConjNoTrans`, and its `interface/gemm.c` dispatcher also recognizes the
-Fortran-style `'R'` spelling on the develop branch:
-<https://github.com/OpenMathLib/OpenBLAS/blob/develop/interface/gemm.c>. Intel
-MKL's Fortran GEMM rejected `'R'` in local testing, so any direct `'R'` fast
-path should be explicitly provider-gated rather than assumed as baseline BLAS.
-When a host input needs conjugation alone,
+`'C'`, and `'R'`, where `'R'` means conjugate without transpose. The portable
+set is `N/T/C`. Host GEMM admits `R` only for a numerically qualified
+`cgemm_` or `zgemm_`. Each [configure-time probe](../../cmake/probes/gemm_conjugate.cpp)
+checks that entry point with `R` on either or both inputs and all pairings
+with `N/T/C`. GEMV, cuBLAS and MPLAPACK retain their own portable checks.
+CBLAS batch routines have separate transpose types. An `R` plan uses the
+ordinary GEMM loop or scheduler batch, so only a qualified routine sees it.
+
+When a direct call declines, host
 [layout repair](../architecture/kernel_dispatch.md#host-matrix-layout-repair)
-can gather its logical values and dispatch through the ordinary `N/T/C` path.
+can gather the logical values through the accessor. Mixed layouts can use
+a native `R` on one input while gathering the other for its strides.
 
 `storage_transform(view)` returns `normal` when `unit_stride_axis == 0` and
 `transpose` when `unit_stride_axis == 1`. The helper name should describe the
@@ -513,9 +513,8 @@ If `A` were row-major-like instead, its stage would derive a
 `BlasReadableMatrix` whose `rows` and `cols` describe the provider's
 untransformed `A^T` storage, and whose `transform` is `'T'` for a logical
 input. If composing storage layout, accessor conjugation, and any internal
-operation rewrite produces `conjugate`, the generic direct wrapper declines.
-Provider-specific wrappers may add a fast path for OpenBLAS-style
-conjugate-no-transpose support later.
+operation rewrite produces `conjugate`, a qualified host GEMM can pass `R`.
+Otherwise the portable direct wrapper declines before writing.
 
 ## Direct And Prepared Wrappers
 
@@ -709,8 +708,8 @@ GEMM tests:
 - row-major writable output rewrite.
 - readable row-major inputs handled by transform helpers.
 - complex transpose and conjugate-transpose combinations.
-- conjugate-only complex states are declined by the generic direct wrapper
-  before any provider call.
+- conjugation without transpose for each qualified complex GEMM entry point,
+  a clean decline for unqualified entry points and a portable gather through repair.
 - CPU/reference fallback comparison for representative shapes and strides.
 
 GEMV tests:

@@ -133,7 +133,7 @@ TEST(BlasTensorContractionTest, DirectProjectionUsesTheStandaloneGemmRepairPolic
     DenseMatrix<S> a(n, n), b(n, n), c(n, n);
     std::ranges::fill(a.storage(), S{2, 3});
     std::ranges::fill(b.storage(), S{1, -1});
-    check(conj(a), b, c, fallback);
+    check(conj(a), b, c, UNI20_HAS_ZGEMM_CONJ_NO_TRANS ? "blas" : fallback);
     DenseMatrix<double> x(n, n), y(n, n);
     StridedTensor<double, 2> strided(dextents<index_type, 2>{n, n}, {2, 2 * n});
     std::ranges::fill(strided.storage(), 2.);

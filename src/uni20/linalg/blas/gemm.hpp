@@ -71,13 +71,20 @@ struct GemmMetadataPreparation
     bool has_work = false;
 };
 
+// The numerical probes cover only the two host Fortran GEMM entry points.
+template <class Scalar>
+inline constexpr bool gemm_has_conj_no_trans = (std::same_as<Scalar, cfloat> && UNI20_HAS_CGEMM_CONJ_NO_TRANS) ||
+                                               (std::same_as<Scalar, cdouble> && UNI20_HAS_ZGEMM_CONJ_NO_TRANS);
+
 // Evaluate each logical input before swapping A and B for a transposed result.
 // Repair needs to know which original operand would require conjugation alone.
 template <uni20::BlasScalar Scalar>
-constexpr bool gemm_input_supported(MdspanMatrixMetadata const& output, MdspanMatrixMetadata const& input)
+constexpr bool gemm_input_supported(MdspanMatrixMetadata const& output, MdspanMatrixMetadata const& input,
+                                    bool use_native_conjugation = true)
 {
   auto transform = compose(storage_transform(output), storage_transform(input));
   if (input.needs_conjugation) transform = compose(MatrixTransform::conjugate, transform);
+  if (transform == MatrixTransform::conjugate && use_native_conjugation && gemm_has_conj_no_trans<Scalar>) return true;
   return blas_trans_char_is_supported<Scalar>(transform);
 }
 

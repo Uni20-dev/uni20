@@ -26,14 +26,14 @@ tensor-level linalg front ends.
   [LAPACK](../../backend/lapack/) source layers.
 - Keep tensor allocation, symmetry policy, and high-level fallback policy above
   this layer.
-- The portable GEMM wrapper accepts `N`, `T`, and `C`. GEMV has no
-  vector-conjugation flag. See the [backend selection rule](../../../../docs/architecture/kernel_dispatch.md#new-backend-or-part-of-an-existing-one)
+- The portable GEMM wrapper accepts `N`, `T`, and `C`. A successful probe
+  also enables `R` for that host GEMM routine. GEMV has no vector-conjugation
+  flag. See the [backend selection rule](../../../../docs/architecture/kernel_dispatch.md#new-backend-or-part-of-an-existing-one)
   for where provider extensions belong.
 - [Host GEMM repair](../backends/blas/layout_repair.hpp) owns any copies.
-  It checks each input transform against the planned output storage order.
-  A complex input that needs conjugation alone is gathered through its
-  accessor. An input that can use conjugate transpose stays in place.
-  The repair scratch limit and transfer records cover these gathers.
+  It checks each input against the planned output storage order. An input
+  that can use conjugate transpose or a qualified `R` stays in place.
+  When repair needs a gather, its scratch limit and transfer records apply.
 - Direct mdspan wrappers must not treat pointer-like `data_handle_type` as
   enough for raw BLAS access. Writable outputs require default-accessor views.
   Readable inputs require default accessors or explicitly lowerable accessors,

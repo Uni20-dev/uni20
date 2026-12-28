@@ -1339,7 +1339,7 @@ TEST(LayoutRepairGemm, CompactInputsUseTheFinalTransformOfEachOperand)
       if (staged.empty())
         gemm(c, S{2, 1}, lhs, rhs, beta);
       else
-        gemm(LayoutRepair<BlasBackend>{}, c, S{2, 1}, lhs, rhs, beta);
+        gemm(LayoutRepair<BlasBackend>{.use_native_conjugation = false}, c, S{2, 1}, lhs, rhs, beta);
       EXPECT_TRUE(std::ranges::equal(c.storage(), expected.storage()));
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
       ASSERT_EQ(event.selected_backend(), staged.empty() ? "blas" : "layout_repair_blas");
@@ -1384,12 +1384,18 @@ TEST(LayoutRepairGemm, ChargesBothStrideAndConjugationBeforeCopy)
   auto bs = std::as_const(b).mdspan();
   constexpr std::size_t bytes = n * n * sizeof(S);
   using Repair = LayoutRepair<BlasBackend>;
-  EXPECT_EQ(try_kernel(Repair{.scratch_limit_bytes = 2 * bytes - 1}, gemm_op{}, cs, S(1), ca, cb, S(0)),
+  EXPECT_EQ(try_kernel(Repair{.scratch_limit_bytes = 2 * bytes - 1, .use_native_conjugation = false}, gemm_op{}, cs,
+                       S(1), ca, cb, S(0)),
             KernelAttempt::scratch_limit_exceeded);
   EXPECT_EQ((c[0, 0]), S(7, 0));
-  ASSERT_EQ(try_kernel(Repair{.scratch_limit_bytes = 2 * bytes}, gemm_op{}, cs, S(1), ca, cb, S(0)),
+  ASSERT_EQ(try_kernel(Repair{.scratch_limit_bytes = 2 * bytes, .use_native_conjugation = false}, gemm_op{}, cs, S(1),
+                       ca, cb, S(0)),
             KernelAttempt::success);
   EXPECT_EQ((c[0, 0]), S(5, -1));
+  // With native R, only the strided input needs scratch.
+  auto const attempt = try_kernel(Repair{.scratch_limit_bytes = bytes}, gemm_op{}, cs, S(1), ca, cb, S(1));
+  EXPECT_EQ(attempt, UNI20_HAS_ZGEMM_CONJ_NO_TRANS ? KernelAttempt::success : KernelAttempt::scratch_limit_exceeded);
+  EXPECT_EQ((c[0, 0]), UNI20_HAS_ZGEMM_CONJ_NO_TRANS ? S(10, -2) : S(5, -1));
   // The staged A gathers its logical conjugate once. B stays direct.
   ASSERT_EQ(try_kernel(Repair{.scratch_limit_bytes = bytes}, gemm_op{}, cs, S(1), ca, bs, S(0)),
             KernelAttempt::success);

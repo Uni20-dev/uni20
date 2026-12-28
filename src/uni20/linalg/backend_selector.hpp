@@ -39,6 +39,8 @@ template <> struct LayoutRepair<BlasBackend>
     std::size_t scratch_limit_bytes = 256u * 1024u * 1024u;
     /// Standalone GEMM skips staging below its measured crossover. Contraction batches can opt into smaller repairs.
     bool use_gemm_crossover = true;
+    /// Disable to gather conjugate-only inputs even when host GEMM has a qualified R option.
+    bool use_native_conjugation = true;
     friend constexpr bool operator==(LayoutRepair const&, LayoutRepair const&) = default;
 };
 
