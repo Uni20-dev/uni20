@@ -158,9 +158,9 @@ testable integration slices:
   q-state clock and Potts models on CPU, on the engine of the XY example, with
   ring levels by charge and checks against enumerated tori and Onsager's free
   energy. `--check` also replays the isometries of a block flow with an energy
-  impurity and compares the energy per site with Onsager's. A dense mode takes
-  an external field and gives the magnetization and the energy per site, checked
-  against exact Ising results and enumerated tori.
+  impurity and compares the energy per site with Onsager's. Without symmetry
+  the program takes an external field and gives the magnetization and the
+  energy per site, checked against exact Ising results and enumerated tori.
 - `lu_refinement_example`, `gmres_refinement_example`, and
   `least_squares_precision_example`: mixed- and extended-precision dense solves.
 - `mpreal_example` and `mpcomplex_example`: arbitrary-precision scalars.

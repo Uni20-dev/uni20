@@ -60,12 +60,16 @@ finite working precision. GEMM at
 `Precision::exact()` instead uses the reference CPU kernel: MPLAPACK declines
 the instance without reading or modifying elements, and normal dispatch falls
 through. Exact participating elements and coefficients then give an exact
-rational product. This also works with the scalar family alone, without MPLAPACK.
+rational product. The CPU reference kernels support both exact and finite
+`gemm`, `assign_product` and `contract` with the scalar family alone, even
+when `UNI20_BACKEND_MPLAPACK=OFF`.
 
 An all-exact solve requires an explicit finite override. A GEMM output with
 nonzero `beta` may supply finite precision through its own precision.
-In finite mode, exact elements and exact
-coefficients are rounded at that selected precision. `assign_product(output, a, b, p)`
+In finite mode, each participating element and coefficient, including an
+approximation stored at another precision, is rounded to the selected
+precision before multiplication. Products and sums use that precision too.
+`assign_product(output, a, b, p)`
 and `solve(a, b, p)` select explicit working precision. An owning output takes
 that precision before the backend writes. A structural view cannot change the
 precision of its tensor, so a view output of a tensor at another precision is
@@ -96,7 +100,7 @@ In finite mode, participating values, including coefficients, convert at the bac
 `contract(output, alpha, a, b, axes, beta[, p])` follows these rules too. Direct
 and looped contraction plans forward the selected precision to each MPFR GEMM;
 the async overload resolves defaults within the readable input epochs. See
-[pairwise contraction](tensor_contraction.md) for layout support and the exact
+[pairwise contraction](tensor_contraction.md) for layout support and the
 CPU reference path.
 Exact mode uses ordinary scalar arithmetic without scanning or reclassifying
 elements. Defaults remain best-effort metadata: inserting approximate elements
