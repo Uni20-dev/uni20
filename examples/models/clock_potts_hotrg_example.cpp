@@ -2,8 +2,9 @@
 #include "clock_model.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
-#include "dense_hotrg.hpp"
+#include "dense_tensors.hpp"
 #include "empty_symmetry.hpp"
+#include "hotrg_cuda.hpp"
 #include "potts_model.hpp"
 
 #include <uni20/core/scalar_io.hpp>
@@ -123,24 +124,26 @@ hotrg::cut_schedule make_schedule(options const& o, charge_labels::charge_group 
 template <class R> std::optional<R> exact_lnz(options const& o, R const& K)
 {
   if (o.q != 2) return std::nullopt;
-  namespace dense = uni20::examples::dense_hotrg;
+  namespace dense = uni20::examples::dense_tensors;
   if (o.model == "potts") return K + dense::onsager_lnz<R>(K / R(2));
   return dense::onsager_lnz<R>(K);
 }
 
-template <class R> int run_flow(options const& o, outputs& out)
+// `place` takes the model's vertex in host storage and gives the tensor to run on, with the log prefactor.
+template <class R, class Place> int run_flow(options const& o, outputs& out, Place place)
 {
   auto const requested = requested_counts(o);
   R const K = coupling<R>(o.temperature, uni20::native_precision<R>());
   auto [t, log_prefactor] =
-      o.model == "potts" ? potts_model::block_vertex<R>(o.q, K) : clock_model::block_vertex<R>(o.q, K);
+      place(o.model == "potts" ? potts_model::block_vertex<R>(o.q, K) : clock_model::block_vertex<R>(o.q, K));
   auto const group = charge_labels::charge_group::of(t.symmetry());
   auto const schedule = make_schedule(o, group, requested);
   auto const exact = exact_lnz<R>(o, K);
   auto flow = make_data_table("Clock and Potts HOTRG flow", p::data_table_options{.retain = p::retention::none},
                               data_column<int>("log2_width"), data_column<idx>("bond"),
                               data_column<R>("discarded_y").scientific(3), data_column<R>("discarded_x").scientific(3),
-                              data_column<R>("lnz_per_site"), data_column<std::optional<R>>("exact"));
+                              data_column<R>("lnz_per_site"), data_column<std::optional<R>>("exact"),
+                              data_column<double>("seconds").fixed(3));
   out.session.attach(flow, "flow");
   auto spectrum = make_data_table("Gram spectrum", data_column<int>("log2_width"), data_column<std::string>("axis"),
                                   data_column<int>("charge"), data_column<idx>("level"), data_column<R>("weight"),
@@ -158,7 +161,8 @@ template <class R> int run_flow(options const& o, outputs& out)
     int const width = rec.log2_width.back();
     auto const& y = rec.cut_y.back();
     auto const& x = rec.cut_x.back();
-    flow.append(width, std::max(y.bond(), x.bond()), y.discarded, x.discarded, rec.lnz.back(), exact);
+    flow.append(width, std::max(y.bond(), x.bond()), y.discarded, x.discarded, rec.lnz.back(), exact,
+                rec.seconds.back());
     for (auto const& [axis, cut] : {std::pair{"y", &y}, std::pair{"x", &x}})
     {
       auto const counts = group.by_label(cut->kept);
@@ -257,8 +261,18 @@ void require_field(options const& o)
 
 int calculate(options const& o, outputs& out)
 {
+#if UNI20_EXAMPLE_HOTRG_CUDA
+  if (o.execution == "cuda")
+  {
+    hotrg_cuda::session const session(o.cuda_device.value_or(0));
+    auto on_device = [&](auto const& vertex) { return session.upload(vertex); };
+    return o.precision == "fp32" ? run_flow<float>(o, out, on_device) : run_flow<double>(o, out, on_device);
+  }
+#endif
+  if (o.execution != "cpu") throw std::logic_error("calculate: no code for --execution=" + o.execution);
   return at_precision(o.precision, [&]<class R>() {
-    return o.symmetry == "none" ? run_without_symmetry<R>(o, out) : run_flow<R>(o, out);
+    if (o.symmetry == "none") return run_without_symmetry<R>(o, out);
+    return run_flow<R>(o, out, [](auto vertex) { return vertex; });
   });
 }
 } // namespace uni20::examples::clock_potts_hotrg

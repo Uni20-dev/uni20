@@ -38,8 +38,10 @@ struct options
     ///          levels to the solver's tolerance.  A nonzero value is used as given, raised to
     ///          levels + 2 if smaller.
     std::size_t krylov_dimension = 0;
-    std::string precision = "fp64"; ///< fp32, fp64, or fp128 when configured.
-    bool check = false;             ///< Run the reference checks instead of a flow.
+    std::string execution = "cpu";       ///< "cpu", or "cuda" for a run with Z(q) symmetry on one device.
+    std::optional<int> cuda_device = {}; ///< Visible device ordinal for "cuda"; the first one if empty.
+    std::string precision = "fp64";      ///< fp32, fp64, or fp128 when configured; fp32 or fp64 with "cuda".
+    bool check = false;                  ///< Run the reference checks instead of a flow.
 };
 
 /// \brief The destinations of the executable's tables and of the counts it writes.

@@ -153,7 +153,15 @@ template <class Map> void check_selected(Map const& a, BlockSvdDriver driver)
     auto [u, s, vh, info] = linalg::truncated_svd(a, policy, {}, &report);
     auto chosen = select_svd_states(full.spectrum(), policy);
     auto ref = materialize_svd(full, chosen);
-    EXPECT_EQ(report.size(), mode == linalg::ClusterMode::Keep ? 4u : 2u);
+    if constexpr (ImmediateBlockTensorView<Map>)
+    {
+      ASSERT_EQ(report.size(), 2u);
+      EXPECT_EQ(report[0].computed_rank + report[1].computed_rank, info.retained_rank);
+      EXPECT_EQ(report[0].computed_rank, mode == linalg::ClusterMode::Keep ? 5u : info.retained_rank);
+      EXPECT_EQ(report[1].computed_rank, mode == linalg::ClusterMode::Keep ? 3u : 0u);
+    }
+    else
+      EXPECT_EQ(report.size(), mode == linalg::ClusterMode::Keep ? 4u : 2u);
     for (auto const& solve : report)
     {
       EXPECT_EQ(solve.driver, driver);
@@ -178,8 +186,11 @@ template <class Map> void check_selected(Map const& a, BlockSvdDriver driver)
   auto by_weight =
       linalg::truncated_svd(a, {.maximum_retained_extent = 2, .maximum_discarded_weight = .1}, {}, &report);
   ASSERT_EQ(report.size(), 2u);
-  for (auto const& solve : report)
-    EXPECT_EQ(solve.driver, BlockSvdDriver::Gesvd);
+  if constexpr (ImmediateBlockTensorView<Map>)
+    EXPECT_EQ(report[0].computed_rank + report[1].computed_rank, by_weight.truncation.retained_rank);
+  else
+    for (auto const& solve : report)
+      EXPECT_EQ(solve.driver, BlockSvdDriver::Gesvd);
 }
 
 TEST(BlockSvdMaps, SelectedSectorsExtendAcrossCharges) { check_selected(clustered_map(), BlockSvdDriver::Bdsdc); }
@@ -191,16 +202,42 @@ TEST(BlockSvdMaps, GapWindowUsesTheCompleteSpectrum)
   BlockSvdReport report;
   auto const result = linalg::truncated_svd(a, policy, {}, &report);
   ASSERT_EQ(report.size(), 2u);
-  for (auto const& solve : report)
-    EXPECT_EQ(solve.computed_rank, solve.available_rank);
+  EXPECT_EQ(report[0].computed_rank + report[1].computed_rank, result.truncation.retained_rank);
   // The first cut from 5 on whose gap exceeds every later one is between 7.55 and 3.
   EXPECT_EQ(result.truncation.retained_rank, 8u);
   EXPECT_EQ(select_svd_states(block_svd(a).spectrum(), policy).truncation().retained_rank, 8u);
 }
 
+TEST(BlockSvdMaps, SplitKeepsOneTripletOfAScaledRotation)
+{
+  symmetry::Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{symmetry::QNum::identity(sym), 2}});
+  using Map = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Map input(sym, Codomain{x}, Domain{x});
+  auto a = input.block(BlockKey<2>{});
+  // Both singular values equal the scale. Vary the rounding of the pair
+  // without assuming which direction the provider picks in the tied space.
+  for (int i = 0; i < 1024; ++i)
+  {
+    SCOPED_TRACE(i);
+    double const angle = 2 * std::numbers::pi * i / 1024;
+    double const scale = 1 + i / 512.;
+    a[0, 0] = a[1, 1] = scale * std::cos(angle);
+    a[1, 0] = scale * std::sin(angle);
+    a[0, 1] = -a[1, 0];
+    auto const cut =
+        linalg::truncated_svd(input, {.maximum_retained_extent = 1, .clusters = {.mode = linalg::ClusterMode::Split}});
+    ASSERT_EQ(cut.truncation.retained_rank, 1u);
+    EXPECT_NEAR(cut.singular_values.diagonal_values(BlockKey<2>{})[0], scale, 1e-14);
+    EXPECT_NEAR(cut.truncation.discarded_weight, .5, 1e-14);
+  }
+}
+
 TEST(BlockSvdMaps, BdsdcWorkspaceFitsLapackIntegers)
 {
   using linalg::lapack_detail::try_leading_svd_plan;
+  EXPECT_FALSE(try_leading_svd_plan(0, 3));
+  EXPECT_FALSE(try_leading_svd_plan(3, 0));
   auto const work = try_leading_svd_plan(12000, 12000);
   ASSERT_TRUE(work);
   EXPECT_EQ(work->integer_work, 96000u);
@@ -208,8 +245,8 @@ TEST(BlockSvdMaps, BdsdcWorkspaceFitsLapackIntegers)
   if constexpr (sizeof(blas_int) == 4)
   {
     // 26754 is the last rank for which 3r² + 4r fits an LP64 provider.
-    EXPECT_EQ(uni20::detail::host_svd_candidate_count(26754, 26754, 2), 2u);
-    EXPECT_EQ(uni20::detail::host_svd_candidate_count(26755, 26755, 2), 26755u);
+    EXPECT_TRUE(try_leading_svd_plan(26754, 26754));
+    EXPECT_FALSE(try_leading_svd_plan(26755, 26755));
   }
   auto const oversized = numeric_limits<blas_int>::max() / 8 + 1;
   EXPECT_FALSE(try_leading_svd_plan(oversized, oversized));
@@ -221,7 +258,6 @@ TEST(BlockSvdMaps, LongSectorsKeepTheLongDimensionOutOfGebrd)
   // A direct (m + n) * 32 workspace query overflows LP64 on these shapes.
   for (auto [m, n] : {std::pair{68000000u, 3u}, std::pair{3u, 68000000u}})
   {
-    EXPECT_EQ(uni20::detail::host_svd_candidate_count(m, n, 2), 2u);
     auto const plan = try_leading_svd_plan(m, n);
     ASSERT_TRUE(plan);
     EXPECT_EQ(plan->bidiagonal_rows, 3);
@@ -263,9 +299,9 @@ void check_sector_svd(std::size_t m, std::size_t n, std::size_t retained, Fill f
   auto const [left, values, right, info] = linalg::truncated_svd(input, policy, {}, &report);
   ASSERT_EQ(report.size(), 1u);
   auto const rank = std::min(m, n);
-  auto const count = std::min(retained + 1, rank);
-  EXPECT_EQ(report.front().driver, count < rank ? BlockSvdDriver::Bdsdc : BlockSvdDriver::Gesvd);
-  EXPECT_EQ(report.front().computed_rank, count);
+  EXPECT_EQ(report.front().driver, BlockSvdDriver::Bdsdc);
+  EXPECT_EQ(report.front().available_rank, rank);
+  EXPECT_EQ(report.front().computed_rank, retained);
 
   // The bases inside a null space are not unique. Compare the selected
   // values and weight to a full solve, and check the vectors directly.
@@ -402,6 +438,37 @@ TEST(BlockSvdMaps, LongSectorsScaleBeforeQrOrLq)
     auto const values = cut.singular_values.diagonal_values(BlockKey<2>{});
     EXPECT_NEAR(values[0] / 1e308, math::sqrt(2.), 1e-14);
     EXPECT_NEAR(cut.truncation.discarded_weight, .2, 1e-14);
+  }
+}
+
+TEST(BlockSvdMaps, ScaledTailAndEmptySelectionCountOnlyRetainedTriplets)
+{
+  symmetry::Symmetry const sym{"N:U(1)"};
+  BlockSpace const x(sym, {{symmetry::QNum::identity(sym), 3}});
+  using Map = BlockTensor<cdouble, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  for (auto scale : {1e-240, 1., 1e240})
+  {
+    Map input(sym, Codomain{x}, Domain{x});
+    auto a = input.block(BlockKey<2>{});
+    a[0, 0] = cdouble{0, scale};
+    a[1, 1] = 1e-9 * scale;
+    a[2, 2] = 1e-12 * scale;
+    BlockSvdReport report;
+    auto result = linalg::truncated_svd(input, {.maximum_retained_extent = 1}, {}, &report);
+    ASSERT_EQ(report.size(), 1u);
+    EXPECT_EQ(report[0].computed_rank, 1u);
+    EXPECT_NEAR(result.truncation.discarded_weight / (1e-18 + 1e-24), 1., 2e-14);
+    auto by_weight = linalg::truncated_svd(input, {.maximum_discarded_weight = 1e-20}, {}, &report);
+    ASSERT_EQ(report.size(), 1u);
+    EXPECT_EQ(report[0].computed_rank, 2u);
+    EXPECT_EQ(by_weight.truncation.retained_rank, 2u);
+    EXPECT_NEAR(by_weight.truncation.discarded_weight / 1e-24, 1., 2e-14);
+    auto empty = linalg::truncated_svd(input, {.maximum_retained_extent = 0}, {}, &report);
+    ASSERT_EQ(report.size(), 1u);
+    EXPECT_EQ(report[0].computed_rank, 0u);
+    EXPECT_EQ(empty.truncation.available_rank, 3u);
+    EXPECT_EQ(empty.truncation.discarded_weight, 1.);
+    EXPECT_TRUE(empty.left_singular_vectors.stored_keys().empty());
   }
 }
 

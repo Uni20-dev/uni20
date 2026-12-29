@@ -1,13 +1,10 @@
+#include "hotrg_cuda.hpp"
 #include "xy_hotrg_output.hpp"
 
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/async/tbb_scheduler.hpp>
 #include <uni20/cli/output.hpp>
 #include <xy_hotrg_revision.hpp>
-
-#if UNI20_EXAMPLE_XY_CUDA
-#include <uni20/backend/cuda/cuda_error.hpp>
-#endif
 
 #include <algorithm>
 #include <fstream>
@@ -124,23 +121,13 @@ int main(int argc, char** argv)
     {
       if (o.block_threads) throw std::invalid_argument("--block-threads requires --execution=cpu");
       if (o.check) throw std::invalid_argument("--check runs the independent CPU reference checks");
-      if (o.precision != "fp32" && o.precision != "fp64")
-        throw std::invalid_argument("CUDA execution supports fp32 and fp64");
-#if UNI20_EXAMPLE_XY_CUDA
-      int count = 0;
-      auto const status = cudaGetDeviceCount(&count);
-      if (status == cudaErrorNoDevice || status == cudaErrorInsufficientDriver || (status == cudaSuccess && !count))
+      if (!uni20::examples::hotrg_cuda::device_present(o.precision, o.cuda_device.value_or(0)))
       {
         uni20::display::emit(cli::result_report(app, program, {.requested = cli::action::error,
                                                               .message = "No CUDA device available"}),
                              uni20::display::stream::err);
         return 77;
       }
-      uni20::cuda::check(status, "cudaGetDeviceCount");
-      if (o.cuda_device.value_or(0) >= count) throw std::invalid_argument("--cuda-device is not visible");
-#else
-      throw std::invalid_argument("CUDA execution requires CUDA, cuBLAS, cuSOLVER and cuTENSOR in this build");
-#endif
     }
     else if (o.cuda_device)
       throw std::invalid_argument("--cuda-device requires --execution=cuda");

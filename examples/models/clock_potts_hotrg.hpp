@@ -149,10 +149,10 @@ template <uni20::Real R> struct sector_levels
 ///          the engine's charge through the tensor's charge_group.
 /// \throws std::invalid_argument As abelian_hotrg::block_ring_levels, for `blocks` other than 1, 2 or 3, and
 ///         as charge_labels::charge_group::of.
-template <uni20::Real R>
+template <uni20::Real R, class Storage>
   requires uni20::LapackReal<R>
-[[nodiscard]] std::vector<sector_levels<R>> read_ring_levels(abelian_hotrg::site_tensor<R> const& t, int blocks, int q,
-                                                             abelian_hotrg::idx count,
+[[nodiscard]] std::vector<sector_levels<R>> read_ring_levels(abelian_hotrg::site_tensor<R, Storage> const& t,
+                                                             int blocks, int q, abelian_hotrg::idx count,
                                                              abelian_hotrg::idx krylov_dimension)
 {
   std::vector<sector_levels<R>> levels(static_cast<std::size_t>(q));

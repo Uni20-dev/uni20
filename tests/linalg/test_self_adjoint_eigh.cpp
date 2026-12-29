@@ -341,12 +341,16 @@ TEST(SelfAdjointEighTest, SelectedHermitianEigenpairsAtExtremeScales)
 
 TEST(SelfAdjointEighTest, SelectedWorkspaceFitsLapackIntegers)
 {
-  using uni20::linalg::lapack_detail::try_stedc_workspace;
-  EXPECT_EQ(try_stedc_workspace(32), 32 * 32 + 4 * 32 + 1);
+  using uni20::linalg::lapack_detail::try_selected_eigh_plan;
+  EXPECT_FALSE(try_selected_eigh_plan(0));
+  auto const plan = try_selected_eigh_plan(32);
+  ASSERT_TRUE(plan);
+  EXPECT_EQ(plan->real_work, 32 * 32 + 4 * 32 + 1);
+  EXPECT_EQ(plan->integer_work, 5 * 32 + 3);
   if constexpr (uni20::numeric_limits<uni20::blas_int>::digits() == 31)
   {
-    EXPECT_TRUE(try_stedc_workspace(46338));
-    EXPECT_FALSE(try_stedc_workspace(46339));
+    EXPECT_TRUE(try_selected_eigh_plan(46338));
+    EXPECT_FALSE(try_selected_eigh_plan(46339));
   }
 }
 

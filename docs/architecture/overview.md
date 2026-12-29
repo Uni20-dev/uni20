@@ -148,9 +148,10 @@ than a private dense backend.
   products. [Planar operations](../symmetry/categories.md#capabilities) require
   unique fusion and a trivial associator. Crossings and tensor-network
   algorithms still require the bosonic Abelian category.
-- Finite two-site DMRG and U(1) XY HOTRG run on the host or a single CUDA
-  device. Fermionic crossings, non-Abelian tensors, multi-GPU placement,
-  MPI communication and broader algorithm coverage remain future work.
+- Finite two-site DMRG and HOTRG on `BlockTensor` (the XY model with U(1), the
+  clock and Potts models with Z(q)) run on the host or a single CUDA device.
+  Fermionic crossings, non-Abelian tensors, multi-GPU placement, MPI
+  communication and broader algorithm coverage remain future work.
 
 See [About Uni20](../about.md) for the capability overview,
 [Roadmap](../roadmap.md) for the implementation priorities, and

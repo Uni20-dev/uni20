@@ -1,14 +1,10 @@
 #include "charge_labels.hpp"
+#include "hotrg_cuda.hpp"
 #include "xy_hotrg_dense.hpp"
 #include "xy_hotrg_output.hpp"
 #include "xy_hotrg_spectroscopy.hpp"
 #include "xy_model.hpp"
 #include <uni20/core/scalar_io.hpp>
-
-#if UNI20_EXAMPLE_XY_CUDA
-#include <uni20/backend/cuda/cuda_error.hpp>
-#include <uni20/backend/cuda/runtime.hpp>
-#endif
 
 #include <algorithm>
 #include <charconv>
@@ -411,17 +407,11 @@ int calculate(options const& o, outputs& out)
     return run.template operator()<R>(xy_model::block_vertex<R>);
   };
   auto dispatch = [&] {
-#if UNI20_EXAMPLE_XY_CUDA
+#if UNI20_EXAMPLE_HOTRG_CUDA
     if (o.execution == "cuda")
     {
-      int const device = o.cuda_device.value_or(0);
-      auto runtime = uni20::cuda::initialize({.device_ordinals = {device}, .default_device = device,
-                                               .streams_per_device = 4});
-      uni20::cuda::ScopedDevice const selected(device);
-      auto vertex = [&](auto beta, int window) {
-        auto host = xy_model::block_vertex(beta, window);
-        return std::pair{uni20::to_device(host.tensor, runtime.device_resources(device)), host.log_prefactor};
-      };
+      hotrg_cuda::session const session(o.cuda_device.value_or(0));
+      auto vertex = [&](auto beta, int window) { return session.upload(xy_model::block_vertex(beta, window)); };
       if (o.precision == "fp32") return run.template operator()<float>(vertex);
       return run.template operator()<double>(vertex);
     }
@@ -434,7 +424,7 @@ int calculate(options const& o, outputs& out)
   };
   if (!o.profile || o.dense) return dispatch();
   hotrg_profile::totals totals;
-#if UNI20_EXAMPLE_XY_CUDA
+#if UNI20_EXAMPLE_HOTRG_CUDA
   // Wait at both boundaries so earlier work cannot leak into a measured phase.
   // Report the first failure outside the timer destructor.
   cudaError_t status = cudaSuccess;
@@ -449,7 +439,7 @@ int calculate(options const& o, outputs& out)
     hotrg_profile::collection const collecting(totals);
     result = dispatch();
   }
-#if UNI20_EXAMPLE_XY_CUDA
+#if UNI20_EXAMPLE_HOTRG_CUDA
   if (o.execution == "cuda") uni20::cuda::check(status, "synchronize XY profile", o.cuda_device.value_or(0));
 #endif
   report_profile(totals, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), out, o);

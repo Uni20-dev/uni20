@@ -40,8 +40,8 @@ Uni20 already contains several connected, tested vertical slices:
   Crossings and positional leg-pair contractions still require the bosonic
   Abelian category.
 - two-dimensional classical models through tensor renormalization: dense Ising
-  TRG and HOTRG, and a U(1) `BlockTensor` HOTRG for the XY model, each on CPU or
-  one CUDA device;
+  TRG and HOTRG, and `BlockTensor` HOTRG for the XY, clock and Potts models,
+  each on CPU or one CUDA device;
 - an epoch-ordered async runtime with C++ coroutine tasks, debug and oneTBB
   schedulers, CUDA-aware suspension and scheduling, task diagnostics with
   Graphviz DAG snapshots, and async wrappers over the dense operation surface;

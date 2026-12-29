@@ -117,6 +117,10 @@ concept CudaBlockEighSource = false;
 template <class T>
 concept BlockEighSource = HostBlockEighSource<T> || CudaBlockEighSource<T>;
 
+template <HostBlockEighSource Source>
+auto host_truncated_eigh(Source const& input, BlockEighOptions<make_real_t<block_tensor_value_t<Source>>> settings,
+                         std::size_t limit);
+
 // Only CUDA sectors need a second copy of the eigenvalues for the diagonal map.
 template <class Source> struct BlockEighStorage
 {
@@ -253,27 +257,12 @@ template <detail::BlockEighSource Source> class BlockEighDecomposition {
     };
 
     explicit BlockEighDecomposition(Source const& tensor, BlockEighOptions<real_type> settings)
-        : symmetry_(tensor.symmetry()), codomain_(tensor.codomain()), domain_(tensor.domain()),
-          options_(std::move(settings)), precision_(precision_of(tensor)), storage_(tensor)
+        : BlockEighDecomposition(tensor, std::move(settings), Unsolved{})
     {
       auto const& options = options_;
-      linalg::detail::validate_cluster_policy(options.clusters);
-      if (options.leading && options.clusters.gap_window > 0)
-        throw std::invalid_argument("block_eigh needs the complete spectrum for a gap window, so leave leading unset");
-      if (codomain_.spaces() != domain_.spaces())
-        throw std::invalid_argument("block_eigh requires equal ordered codomain and domain spaces");
-      if (detail::CudaBlockEighSource<Source> && options.driver != linalg::EighDriver::Default)
-        throw std::invalid_argument("CUDA block_eigh supports only EighDriver::Default");
-
       // A single enumeration on both sides makes grouping a change of basis by similarity.
       auto groups = detail::group_sector_fragments(detail::make_sector_fragments(symmetry_, codomain_));
-      std::vector<std::size_t> order(groups.size());
-      std::iota(order.begin(), order.end(), std::size_t{0});
-      std::ranges::stable_sort(order,
-                               [&](auto i, auto j) { return groups[i].flattened_extent > groups[j].flattened_extent; });
-      sectors_.reserve(groups.size());
-      for (auto const& group : groups)
-        sectors_.push_back({group.charge, {}, {}, {}, storage_.empty(), {}, false, storage_.empty_values()});
+      auto order = this->prepare_sectors(groups);
       auto const limit = options.leading.value_or(uni20::numeric_limits<std::size_t>::max());
       bool const probe = options.leading && limit && options.clusters.mode != linalg::ClusterMode::Split;
       auto solve = [&](std::size_t i, std::size_t count) {
@@ -316,12 +305,7 @@ template <detail::BlockEighSource Source> class BlockEighDecomposition {
             sector.eigenvectors = std::move(matrix);
           }
         }
-        sector.columns.resize(sector.eigenvalues.extent(0));
-        std::iota(sector.columns.rbegin(), sector.columns.rend(), std::size_t{0});
-        if (options.order == BlockEighOrder::Modulus)
-          std::ranges::stable_sort(sector.columns, [&](auto a, auto b) {
-            return detail::eigenvalue_precedes(sector.eigenvalues[a], sector.eigenvalues[b], options.order);
-          });
+        this->rank_sector(sector);
         // A full solve already has every column. Keep them available until the global cut is known.
         if (!probe) sector.columns.resize(count);
       };
@@ -386,6 +370,47 @@ template <detail::BlockEighSource Source> class BlockEighDecomposition {
     }
 
   private:
+    template <detail::HostBlockEighSource A>
+    friend auto detail::host_truncated_eigh(A const&, BlockEighOptions<make_real_t<block_tensor_value_t<A>>>,
+                                            std::size_t);
+    struct Unsolved
+    {};
+    BlockEighDecomposition(Source const& tensor, BlockEighOptions<real_type> settings, Unsolved)
+        : symmetry_(tensor.symmetry()), codomain_(tensor.codomain()), domain_(tensor.domain()),
+          options_(std::move(settings)), precision_(precision_of(tensor)), storage_(tensor)
+    {
+      auto const& options = options_;
+      linalg::detail::validate_cluster_policy(options.clusters);
+      if (options.leading && options.clusters.gap_window > 0)
+        throw std::invalid_argument("block_eigh needs the complete spectrum for a gap window, so leave leading unset");
+      if (codomain_.spaces() != domain_.spaces())
+        throw std::invalid_argument("block_eigh requires equal ordered codomain and domain spaces");
+      if (detail::CudaBlockEighSource<Source> && options.driver != linalg::EighDriver::Default)
+        throw std::invalid_argument("CUDA block_eigh supports only EighDriver::Default");
+    }
+
+    auto prepare_sectors(auto const& groups)
+    {
+      std::vector<std::size_t> order(groups.size());
+      std::iota(order.begin(), order.end(), std::size_t{0});
+      std::ranges::stable_sort(order,
+                               [&](auto i, auto j) { return groups[i].flattened_extent > groups[j].flattened_extent; });
+      sectors_.reserve(groups.size());
+      for (auto const& group : groups)
+        sectors_.push_back({group.charge, {}, {}, {}, storage_.empty(), {}, false, storage_.empty_values()});
+      return order;
+    }
+
+    void rank_sector(Sector& sector)
+    {
+      sector.columns.resize(sector.eigenvalues.extent(0));
+      std::iota(sector.columns.rbegin(), sector.columns.rend(), std::size_t{0});
+      if (options_.order == BlockEighOrder::Modulus)
+        std::ranges::stable_sort(sector.columns, [&](auto a, auto b) {
+          return detail::eigenvalue_precedes(sector.eigenvalues[a], sector.eigenvalues[b], options_.order);
+        });
+    }
+
     [[nodiscard]] std::size_t prefix_size(std::size_t count, linalg::ClusterPolicy<real_type> const& clusters) const
     {
       auto const size = std::min(spectrum_.size(), prefix_limit_);
@@ -586,9 +611,8 @@ template <Real R> struct EighTruncationInfo
     std::size_t available_rank;
     std::size_t retained_rank;
     /// \brief Discarded trace fraction in algebraic order or squared norm fraction in modulus order.
-    /// \details For a nonempty proper cut in algebraic order, a computed eigenvalue or remaining sector
-    ///          trace below the negative rounding tolerance gives NaN. An uncomputed negative eigenvalue
-    ///          can be masked by positive ones in the same trace.
+    /// \details For a nonempty proper cut in algebraic order, an eigenvalue below the negative rounding
+    ///          tolerance gives NaN. A partial CUDA solve tests the remaining trace for uncomputed values.
     R discarded_weight;
     std::ptrdiff_t cluster_adjustment;
 };
@@ -626,11 +650,9 @@ template <class Vector, class R> R scaled_cuda_trace(Vector const& diagonal, R s
     return uni20::real(sum_host(work)) / (scale / unit);
   }
 }
-#endif
 
-// A partial algebraic solve omits the tail. Only diagonal fragments contribute to its sector trace.
-// Read through the view on the host and reduce each CUDA diagonal on its device.
-template <BlockEighSource Source, class Sector, class R, class Sum>
+// Only CUDA can omit eigenvalues. Reduce its diagonal fragments on the source device.
+template <CudaBlockEighSource Source, class Sector, class R, class Sum>
 void add_eigh_trace(Source const& input, Sector const& sector, R const& scale, Sum& sum)
 {
   auto const keys = input.stored_keys();
@@ -640,35 +662,24 @@ void add_eigh_trace(Source const& input, Sector const& sector, R const& scale, S
     auto const found = std::ranges::lower_bound(keys, key);
     if (found == keys.end() || *found != key || fragment.flattened_extent == 0) continue;
     auto block = input.block_by_ordinal(static_cast<std::size_t>(found - keys.begin()));
-#if UNI20_BACKEND_CUSOLVER
-    if constexpr (CudaBlockEighSource<Source>)
-    {
-      auto diagonal = [&] {
-        if constexpr (ColumnMajorSectorBlock<decltype(block)>)
-        {
-          auto const n = fragment.flattened_extent;
-          auto matrix = sector_matrix_view(block, n, n);
-          return diagonal_view<0, 1>(matrix);
-        }
-        else
-          return diagonal_view<0, 1>(block);
-      }();
-      sum.add(scaled_cuda_trace(diagonal, scale));
-    }
-    else
-#endif
-      for (std::size_t i = 0; i < fragment.flattened_extent; ++i)
+    auto diagonal = [&] {
+      if constexpr (ColumnMajorSectorBlock<decltype(block)>)
       {
-        auto const indices = column_major_indices(i, fragment.extents);
-        block_tensor_value_t<Source> const entry = block_element(block, concatenate_indices(indices, indices));
-        sum.add(uni20::real(entry) / scale);
+        auto const n = fragment.flattened_extent;
+        auto matrix = sector_matrix_view(block, n, n);
+        return diagonal_view<0, 1>(matrix);
       }
+      else
+        return diagonal_view<0, 1>(block);
+    }();
+    sum.add(scaled_cuda_trace(diagonal, scale));
   }
 }
+#endif
 
 template <BlockEighSource Source>
-auto eigh_statistics(Source const& input, BlockEighDecomposition<Source> const& decomposition,
-                     SectorSelectionPlan const& plan, std::size_t limit, std::size_t retained)
+auto eigh_statistics([[maybe_unused]] Source const& input, BlockEighDecomposition<Source> const& decomposition,
+                     [[maybe_unused]] SectorSelectionPlan const& plan, std::size_t limit, std::size_t retained)
 {
   using R = typename BlockEighDecomposition<Source>::real_type;
   using Sum = linalg::backends::cpu::detail::CompensatedRealSum<R>;
@@ -690,43 +701,68 @@ auto eigh_statistics(Source const& input, BlockEighDecomposition<Source> const& 
   Sum total, discarded;
   bool negative = false;
   std::size_t available = 0;
-  for (std::size_t i = 0; i < decomposition.sectors().size(); ++i)
+  if constexpr (HostBlockEighSource<Source>)
   {
-    auto const& sector = decomposition.sectors()[i];
-    auto const n = static_cast<std::size_t>(sector.eigenvectors.extent(0));
-    auto const computed = static_cast<std::size_t>(sector.eigenvalues.extent(0));
-    auto const kept = plan.sector_indices[i].size();
-    available += n;
-
-    // A global prefix is a prefix in every charge. Include unused probes, even when the
-    // public candidate list has been trimmed. Only a partial solve needs a trace difference.
-    Sum omitted;
-    if (computed < n) add_eigh_trace(input, sector, scale, omitted);
-    for (std::size_t j = 0; j < computed; ++j)
+    // Every host eigenvalue is available. Sum the discarded part directly
+    // from the small end of the global ranking, even for a rank-zero cut.
+    auto const spectrum = decomposition.spectrum();
+    available = spectrum.size();
+    for (std::size_t j = available; j > 0; --j)
     {
-      auto const column = modulus ? sector.columns[j] : computed - 1 - j;
-      R const ratio = sector.eigenvalues[column] / scale;
+      R const ratio = spectrum[j - 1].eigenvalue / scale;
       R const weight = modulus ? ratio * ratio : ratio;
       total.add(weight);
-      if (j >= kept) discarded.add(weight);
-      if (computed < n) omitted.add(-weight);
+      if (j > retained) discarded.add(weight);
     }
-    if (computed < n)
+    if (!modulus)
+      for (auto const& sector : decomposition.sectors())
+      {
+        auto const n = sector.eigenvalues.extent(0);
+        R const relative = 8 * numeric_limits<R>::epsilon(p) * scalar_at_precision<R>(n, p);
+        if (n && sector.eigenvalues[0] < -relative * magnitude) negative = true;
+      }
+  }
+#if UNI20_BACKEND_CUSOLVER
+  else
+  {
+    for (std::size_t i = 0; i < decomposition.sectors().size(); ++i)
     {
-      total.add(omitted.value());
-      discarded.add(omitted.value());
-    }
-    if (!modulus && computed != 0)
-    {
-      // Allow 8 n eps M for Gram formation, diagonalization and trace subtraction.
-      // n is this sector's dimension and M covers all sectors. The remaining trace is already scaled.
-      auto const& least = sector.eigenvalues[0];
-      R const relative = 8 * numeric_limits<R>::epsilon(p) * scalar_at_precision<R>(n, p);
-      if (least < -relative * magnitude || (computed < n && omitted.value() < -relative * (magnitude / scale)))
-        negative = true;
+      auto const& sector = decomposition.sectors()[i];
+      auto const n = static_cast<std::size_t>(sector.eigenvectors.extent(0));
+      auto const computed = static_cast<std::size_t>(sector.eigenvalues.extent(0));
+      auto const kept = plan.sector_indices[i].size();
+      available += n;
+
+      // A global prefix is a prefix in every charge. Include unused probes, even when the
+      // public candidate list has been trimmed. Only a partial solve needs a trace difference.
+      Sum omitted;
+      if (computed < n) add_eigh_trace(input, sector, scale, omitted);
+      for (std::size_t j = 0; j < computed; ++j)
+      {
+        auto const column = modulus ? sector.columns[j] : computed - 1 - j;
+        R const ratio = sector.eigenvalues[column] / scale;
+        R const weight = modulus ? ratio * ratio : ratio;
+        total.add(weight);
+        if (j >= kept) discarded.add(weight);
+        if (computed < n) omitted.add(-weight);
+      }
+      if (computed < n)
+      {
+        total.add(omitted.value());
+        discarded.add(omitted.value());
+      }
+      if (!modulus && computed != 0)
+      {
+        // Allow 8 n eps M for Gram formation, diagonalization and trace subtraction.
+        // n is this sector's dimension and M covers all sectors. The remaining trace is already scaled.
+        auto const& least = sector.eigenvalues[0];
+        R const relative = 8 * numeric_limits<R>::epsilon(p) * scalar_at_precision<R>(n, p);
+        if (least < -relative * magnitude || (computed < n && omitted.value() < -relative * (magnitude / scale)))
+          negative = true;
+      }
     }
   }
-
+#endif
   R weight = zero;
   if (retained == 0)
   {
@@ -748,6 +784,79 @@ auto eigh_statistics(Source const& input, BlockEighDecomposition<Source> const& 
                                        .cluster_adjustment =
                                            static_cast<std::ptrdiff_t>(retained) - static_cast<std::ptrdiff_t>(target)};
 }
+
+// The reduced triangles live in the private sector work matrices until
+// selection. Only the final factors escape this operation.
+template <HostBlockEighSource Source>
+auto host_truncated_eigh(Source const& input, BlockEighOptions<make_real_t<block_tensor_value_t<Source>>> settings,
+                         std::size_t limit)
+{
+  using D = BlockEighDecomposition<Source>;
+  using S = typename D::scalar_type;
+  using R = typename D::real_type;
+  using namespace linalg::lapack_detail;
+  D d(input, std::move(settings), typename D::Unsolved{});
+  auto groups = group_sector_fragments(make_sector_fragments(d.symmetry_, d.codomain_));
+  auto order = d.prepare_sectors(groups);
+  std::vector<EighReduction<S>> reductions(groups.size());
+  auto const uplo = lapack_triangle(d.options_.triangle);
+  execute_sector_batch(typename D::block_execution_policy{}, order.size(), [&](std::size_t task) {
+    auto const i = order[task];
+    auto& group = groups[i];
+    auto& sector = d.sectors_[i];
+    auto [matrix, keys] = assemble_host_sector(input, group, group, d.precision_);
+    auto const n = group.flattened_extent;
+    sector.stored_source_keys = std::move(keys);
+    sector.codomain_fragments = std::move(group.fragments);
+    sector.eigenvalues = Tensor<R, 1>(uninitialized, n);
+    sector.eigenvectors = std::move(matrix);
+    if (n == 0) return;
+    auto a = linalg::blas::try_lapack_writable_matrix(sector.eigenvectors.mdspan());
+    if (!a) throw std::length_error("block eigensolver dimensions exceed LAPACK integer range");
+    if (auto const workspace = try_selected_eigh_plan(n))
+    {
+      reduce_eigh(*a, uplo, sector.eigenvalues.data(), reductions[i], *workspace);
+      sector.used_selected_range = true;
+    }
+    else
+    {
+      // SYEV/HEEV use linear workspace and overwrite the original triangle with the full basis.
+      finite_eigh_triangle_norm(*a, uplo);
+      linalg::self_adjoint_eigh(sector.eigenvalues, sector.eigenvectors, {.triangle = d.options_.triangle},
+                                d.precision_);
+    }
+    d.rank_sector(sector);
+  });
+  d.rank_candidates();
+  auto selection = select_eigh_states(d, limit);
+  auto plan = eigh_plan(d, selection);
+  auto info = eigh_statistics(input, d, plan, limit, selection.state_ids().size());
+  auto values = host_eigenvalues(d, plan);
+
+  execute_sector_batch(typename D::block_execution_policy{}, order.size(), [&](std::size_t task) {
+    auto const i = order[task];
+    auto& sector = d.sectors_[i];
+    if (!sector.used_selected_range) return;
+    auto const& indices = plan.sector_indices[i];
+    auto matrix = std::move(sector.eigenvectors);
+    auto state = std::move(reductions[i]);
+    if (indices.empty()) return;
+    // Store the retained vectors in rank order. In modulus order they can
+    // come from both ends of the ascending provider spectrum.
+    sector.eigenvectors = DenseMatrix<S>(uninitialized, matrix.extent(0), indices.size());
+    auto a = linalg::blas::try_lapack_writable_matrix(matrix.mdspan());
+    auto z = linalg::blas::try_lapack_writable_matrix(sector.eigenvectors.mdspan());
+    transform_eigh(*a, uplo, state, *z, [&](std::size_t j) { return sector.columns[indices[j]]; });
+  });
+  // Transformed columns follow local rank. Full bases remain in ascending provider order.
+  auto vectors =
+      make_sector_columns(d, plan, [](auto& output, auto const& sector, auto const& fragment, auto const& indices) {
+        write_host_sector_columns(output, fragment, indices, [&](index_type row, std::size_t rank) -> auto const& {
+          return sector.eigenvectors[row, sector.used_selected_range ? rank : sector.columns[rank]];
+        });
+      });
+  return linalg::TruncatedEighResult{std::move(values), std::move(vectors), std::move(info)};
+}
 } // namespace detail
 
 namespace linalg
@@ -767,9 +876,9 @@ template <uni20::detail::BlockEighSource Source>
 /// \brief Keep a global prefix of the block eigensystem, resolving clusters across charges.
 /// \details Algebraic order is for positive semidefinite maps and measures discarded trace. Use modulus
 ///          order for signed spectra to measure discarded squared norm. A zero map has zero discarded weight.
-///          When some but not all states are dropped, algebraic order reports NaN for a negative computed
-///          eigenvalue or remaining sector trace beyond roundoff. In a partial solve other uncomputed
-///          eigenvalues can mask a negative one in that trace. The factors and selected rank are unchanged.
+///          For a nonempty proper cut, algebraic order reports NaN for a negative eigenvalue beyond
+///          roundoff. The host sums the entire discarded spectrum from the small end. A partial CUDA
+///          solve uses the remaining sector trace, where positive terms can mask a negative one.
 /// \return Signed real diagonal, matching isometry and truncation statistics.
 template <uni20::detail::BlockEighSource Source>
 [[nodiscard]] auto truncated_eigh(Source const& input,
@@ -778,8 +887,16 @@ template <uni20::detail::BlockEighSource Source>
 {
   auto const limit = policy.maximum_retained_extent;
   std::optional<std::size_t> leading;
-  if (options.order == BlockEighOrder::Algebraic && policy.clusters.gap_window == 0 &&
-      limit != uni20::numeric_limits<std::size_t>::max())
+  if constexpr (uni20::detail::HostBlockEighSource<Source>)
+  {
+    if constexpr (LapackScalar<block_tensor_value_t<Source>>)
+      if (options.driver == EighDriver::Default && limit != uni20::numeric_limits<std::size_t>::max())
+        return uni20::detail::host_truncated_eigh(
+            input, {.order = options.order, .triangle = options.triangle, .clusters = std::move(policy.clusters)},
+            limit);
+  }
+  else if (options.order == BlockEighOrder::Algebraic && policy.clusters.gap_window == 0 &&
+           limit != uni20::numeric_limits<std::size_t>::max())
   {
     leading = limit;
     if (limit == 0)

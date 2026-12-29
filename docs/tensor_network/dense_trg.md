@@ -8,6 +8,7 @@ Site tensors are dense `Tensor<R, 4>` in the order `T[ym, xm, xp, yp]` of the
 
 | File | Contents |
 | --- | --- |
+| `dense_tensors.hpp` | the dense tensor types, the host and CUDA places, the timers, the trace on a torus, the transfer matrix and its scaling dimensions, Onsager's free energy |
 | `dense_trg.hpp` | the cut, the plaquette, one step, the flow, the transfer-matrix reader |
 | `dense_trg_reference.hpp` | the same quantities by loops over entries and over spin configurations |
 | `ising_trg_output.hpp` | options and output destinations of the executable |
@@ -134,9 +135,6 @@ the number of steps has no 62-step limit. `T0` holds the latest normalized
 tensor, and an optional observer receives the record and that tensor after each
 step.
 
-Call `dense_trg::flow` qualified. Its first argument is a `dense_hotrg` type, so
-an unqualified call also finds `dense_hotrg::flow` and is ambiguous.
-
 ## Reading the spectrum
 
 `ring_levels` joins the two horizontal legs of a coarse tensor,
@@ -179,7 +177,7 @@ critical coupling is evaluated at that precision.
 `--execution=cuda` runs the same step on CUDA tensors of `float` or `double`,
 in a build with the CUDA, cuBLAS and cuSOLVER backends, on the device chosen by
 `--cuda-device=N`. `split`, `glue`, `step` and `flow` are templates over the
-tensor type with the `host_place` and `device_place` of `dense_hotrg.hpp`; the
+tensor type with the `host_place` and `device_place` of `dense_tensors.hpp`; the
 option only decides where the model tensor is placed. The regroupings, the
 truncated SVD, the scaling by the square roots and the contractions dispatch
 on the tensor's storage, so the two factors of a cut never leave the device.
@@ -282,7 +280,3 @@ the CSV and named-JSON tables of the built executable.
   results are `ln Z` and the transfer-matrix levels.
 - Real scalars and the square lattice only.
 - On CUDA only `fp32` and `fp64`, the default SVD driver and one device.
-- No shared header for what both dense engines use. `scaled_tensor`,
-  `torus_trace`, `onsager_lnz`, `scaling_dimensions`, the places and the timing
-  counters are defined in `dense_hotrg.hpp`, so `dense_trg.hpp` includes the
-  whole HOTRG engine to reach them.

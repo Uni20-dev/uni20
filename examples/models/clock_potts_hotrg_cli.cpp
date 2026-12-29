@@ -1,4 +1,5 @@
 #include "clock_potts_hotrg_output.hpp"
+#include "hotrg_cuda.hpp"
 
 #include <clock_potts_hotrg_revision.hpp>
 #include <uni20/async/debug_scheduler.hpp>
@@ -84,6 +85,11 @@ int main(int argc, char** argv)
                         "Arnoldi basis size of rings 2 and 3 (0: the solver default max(20, 6 levels + 8); "
                         "otherwise at least levels + 2)")
       ->capture_default_str();
+  app.add_option("--execution", o.execution, "Storage and execution of the flow and the rings (cuda: Z(q) only)")
+      ->check(CLI::IsMember({"cpu", "cuda"}))
+      ->capture_default_str();
+  app.add_option("--cuda-device", o.cuda_device, "Visible device ordinal for CUDA execution (default 0)")
+      ->check(CLI::NonNegativeNumber);
   std::vector<std::string> precisions{"fp32", "fp64"};
 #if UNI20_HAS_MPLAPACK_FLOAT128
   precisions.push_back("fp128");
@@ -116,6 +122,20 @@ int main(int argc, char** argv)
     if (o.gap_window > 0 && o.clusters == "split")
       throw std::invalid_argument("--gap-window requires --clusters=keep or drop");
     cp::require_field(o);
+    if (o.execution == "cuda")
+    {
+      if (o.symmetry == "none") throw std::invalid_argument("--execution=cuda applies with --symmetry=zq only");
+      if (o.check) throw std::invalid_argument("--check runs the independent CPU reference checks");
+      if (!uni20::examples::hotrg_cuda::device_present(o.precision, o.cuda_device.value_or(0)))
+      {
+        uni20::display::emit(
+            cli::result_report(app, program, {.requested = cli::action::error, .message = "No CUDA device available"}),
+            uni20::display::stream::err);
+        return 77;
+      }
+    }
+    else if (o.cuda_device)
+      throw std::invalid_argument("--cuda-device requires --execution=cuda");
     {
       auto sizes = o.rings;
       std::ranges::sort(sizes);
@@ -184,6 +204,8 @@ int main(int argc, char** argv)
       metadata.add("model", "rounds", o.rounds);
       if (o.max_distance) metadata.add("model", "max_distance", *o.max_distance);
     }
+    if (!o.check) metadata.add("model", "execution", o.execution);
+    if (o.execution == "cuda") metadata.add("model", "cuda_device", o.cuda_device.value_or(0));
     auto session = output.session(run.snapshot());
     cp::outputs out{session, counts};
     // output_options registers the primary destination followed by the requested exports.
