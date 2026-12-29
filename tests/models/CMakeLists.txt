@@ -9,6 +9,7 @@ add_test_module(models
     test_abelian_hotrg_replay.cpp
     test_abelian_hotrg_wide.cpp
     test_model_vertices.cpp
+    test_cut_options.cpp
   LIBS
     uni20_models
     uni20_linalg

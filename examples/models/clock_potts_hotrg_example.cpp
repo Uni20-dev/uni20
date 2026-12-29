@@ -2,6 +2,7 @@
 #include "clock_model.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
+#include "cut_options.hpp"
 #include "dense_tensors.hpp"
 #include "empty_symmetry.hpp"
 #include "hotrg_cuda.hpp"
@@ -10,9 +11,6 @@
 #include <uni20/core/scalar_io.hpp>
 
 #include <algorithm>
-#include <charconv>
-#include <fstream>
-#include <sstream>
 
 namespace uni20::examples::clock_potts_hotrg
 {
@@ -23,98 +21,6 @@ namespace hotrg = abelian_hotrg;
 using hotrg::idx;
 using p::data_column;
 using p::make_data_table;
-
-template <class T> T number(std::string_view text, std::string_view what)
-{
-  T value{};
-  auto const* end = text.data() + text.size();
-  auto const result = std::from_chars(text.data(), end, value);
-  if (result.ec != std::errc{} || result.ptr != end)
-    throw std::invalid_argument("bad value for " + std::string(what) + ": " + std::string(text));
-  return value;
-}
-
-// One line per move: "k:count k:count ...", with the residues k = 0 .. q-1. A label outside that
-// range names no sector, and the conversion to the engine's charges would reduce it modulo q and
-// keep the first of two labels that land on one charge; refuse it here, and a label that repeats.
-std::vector<std::map<int, idx>> read_counts(std::string const& path, int q)
-{
-  std::ifstream in(path);
-  if (!in) throw std::invalid_argument("cannot read the counts file " + path);
-  std::vector<std::map<int, idx>> moves;
-  std::size_t line_number = 0;
-  for (std::string line; std::getline(in, line);)
-  {
-    ++line_number;
-    std::istringstream words(line);
-    std::map<int, idx> counts;
-    for (std::string word; words >> word;)
-    {
-      auto const colon = word.find(':');
-      if (colon == std::string::npos)
-        throw std::invalid_argument("counts file line " + std::to_string(line_number) + ": expected k:count, got " +
-                                    word);
-      std::string_view const view = word;
-      std::string_view charge = view.substr(0, colon);
-      if (!charge.empty() && charge.front() == '+') charge.remove_prefix(1);
-      int const label = number<int>(charge, "a charge");
-      if (label < 0 || label >= q)
-        throw std::invalid_argument("counts file line " + std::to_string(line_number) + ": charge " +
-                                    std::to_string(label) + " is outside 0 .. " + std::to_string(q - 1));
-      if (!counts.emplace(label, number<idx>(view.substr(colon + 1), "a count")).second)
-        throw std::invalid_argument("counts file line " + std::to_string(line_number) + ": charge " +
-                                    std::to_string(label) + " appears twice");
-    }
-    if (!counts.empty()) moves.push_back(std::move(counts));
-  }
-  return moves;
-}
-
-// The counts are keyed by residue, so the text reads in residue order.
-std::string counts_text(std::map<int, idx> const& counts)
-{
-  std::string out;
-  for (auto const& [label, count] : counts)
-    out += (out.empty() ? "" : " ") + std::to_string(label) + ":" + std::to_string(count);
-  return out;
-}
-
-void write_counts(std::ofstream& file, std::vector<std::map<int, idx>> const& moves)
-{
-  if (!file.is_open()) return;
-  for (auto const& move : moves)
-    file << counts_text(move) << '\n';
-  file.close();
-}
-
-uni20::linalg::ClusterMode cluster_mode(options const& o)
-{
-  using Mode = uni20::linalg::ClusterMode;
-  if (o.clusters == "split") return Mode::Split;
-  if (o.clusters == "drop") return Mode::Drop;
-  return Mode::Keep;
-}
-
-// The moves of --counts, keyed by residue as the file writes them.
-std::vector<std::map<int, idx>> requested_counts(options const& o)
-{
-  return o.counts.empty() ? std::vector<std::map<int, idx>>{} : read_counts(o.counts, o.q);
-}
-
-// The engine's schedule: here the residues of the options and of the counts file become its charges.
-hotrg::cut_schedule make_schedule(options const& o, charge_labels::charge_group const& group,
-                                  std::vector<std::map<int, idx>> const& requested)
-{
-  hotrg::cut_schedule schedule;
-  schedule.rule.kind = o.rule == "pairs" ? hotrg::cut_kind::conjugate_pairs : hotrg::cut_kind::global;
-  schedule.rule.total = o.bond;
-  schedule.rule.clusters = cluster_mode(o);
-  schedule.rule.gap_window = o.gap_window;
-  if (o.max_distance) schedule.rule.allowed = group.within_distance(*o.max_distance);
-  for (auto const& move : requested)
-    schedule.moves.push_back(group.by_charge(move));
-  return schedule;
-}
 
 // The Onsager ln Z per site of sum exp(K sum s s'), 2 bonds per site, for the q = 2 models.
 // The 2-state clock weight exp(K cos(pi (a - b))) = exp(K s s') is that Ising model at coupling K.
@@ -130,12 +36,18 @@ template <class R> std::optional<R> exact_lnz(options const& o, R const& K)
 // `place` takes the model's vertex in host storage and gives the tensor to run on, with the log prefactor.
 template <class R, class Place> int run_flow(options const& o, outputs& out, uni20::Precision precision, Place place)
 {
-  auto const requested = requested_counts(o);
+  auto const labels = cut_options::count_labels::residues(o.q); // counts files and tables name residues
+  auto const requested = cut_options::read_counts(o.counts, labels);
   R const K = coupling<R>(o.temperature, precision);
   auto [t, log_prefactor] =
       place(o.model == "potts" ? potts_model::block_vertex<R>(o.q, K) : clock_model::block_vertex<R>(o.q, K));
   auto const group = charge_labels::charge_group::of(t.symmetry());
-  auto const schedule = make_schedule(o, group, requested);
+  auto const schedule = cut_options::make_schedule({.rule = o.rule,
+                                                    .clusters = o.clusters,
+                                                    .bond = o.bond,
+                                                    .gap_window = o.gap_window,
+                                                    .max_distance = o.max_distance},
+                                                   group, requested);
   auto const exact = exact_lnz<R>(o, K);
   auto flow = make_data_table(
       "Clock and Potts HOTRG flow", p::data_table_options{.retain = p::retention::none}, data_column<int>("log2_width"),
@@ -155,7 +67,7 @@ template <class R, class Place> int run_flow(options const& o, outputs& out, uni
                       data_column<idx>("level"), data_column<R>("eigenvalue").working_precision(precision),
                       data_column<std::optional<R>>("X").working_precision(precision),
                       data_column<std::optional<R>>("residual").scientific(3), data_column<bool>("converged"));
-  std::vector<std::map<int, idx>> moves;
+  std::vector<cut_options::sector_counts> moves;
   auto record = hotrg::flow(t, log_prefactor, schedule, o.rounds, [&](auto const& rec, auto const& tensor) {
     int const width = rec.log2_width.back();
     auto const& y = rec.cut_y.back();
@@ -166,7 +78,7 @@ template <class R, class Place> int run_flow(options const& o, outputs& out, uni
     {
       auto const counts = group.by_label(cut->kept);
       if (out.counts.is_open()) moves.push_back(counts);
-      cuts.append(width, axis, counts_text(counts));
+      cuts.append(width, axis, cut_options::counts_text(counts, labels));
       if (out.records.empty()) continue;
       for (auto const& [label, values] : group.by_label(cut->spectrum))
       {
@@ -198,7 +110,7 @@ template <class R, class Place> int run_flow(options const& o, outputs& out, uni
   out.emit(cuts, "cuts", out.multi);
   out.emit(spectrum, "gram_spectrum", out.records);
   if (o.levels) out.emit(levels, "levels", out.multi);
-  write_counts(out.counts, moves);
+  cut_options::write_counts(out.counts, moves, labels);
   return 0;
 }
 
@@ -223,7 +135,7 @@ template <class R> int run_without_symmetry(options const& o, outputs& out, uni2
   auto energy = with_empty_symmetry(
       potts ? potts_model::spin_energy<R>(o.q, K, h) : clock_model::spin_energy<R>(o.q, K, h), precision);
   hotrg::cut_rule const rule{
-      .total = static_cast<idx>(o.bond), .clusters = cluster_mode(o), .gap_window = o.gap_window};
+      .total = static_cast<idx>(o.bond), .clusters = cut_options::cluster_mode(o.clusters), .gap_window = o.gap_window};
   auto const record = measured_run(vertex, std::move(magnetization), std::move(energy), rule, o.rounds,
                                    [&](measured_round<R> const& round) {
                                      flow.append(round.log2_width, round.bond, round.discarded_y, round.discarded_x,

@@ -33,7 +33,7 @@ template <class R, class Vertex> int locate(options const& o, outputs& out, Vert
 {
   auto const grid = temperature_grid<R>(o);
   R const none = missing<R>(uni20::native_precision<R>()); // a reading or a level that is not there
-  auto const requested = requested_counts(o);
+  auto const requested = cut_options::read_counts(o.counts, integer_labels);
   if (!o.counts.empty() && requested.size() < 2 * static_cast<idx>(o.rounds))
     throw std::invalid_argument("--counts holds fewer moves than --rounds needs");
   auto [reference, ref_scale] = vertex(R(1) / positive<R>(o.t_ref, "--t-ref", uni20::native_precision<R>()), o.window);
@@ -41,7 +41,7 @@ template <class R, class Vertex> int locate(options const& o, outputs& out, Vert
   auto const dynamic = make_schedule(o, group, requested);
   hotrg::cut_schedule frozen;
   frozen.rule = dynamic.rule;
-  std::vector<std::map<int, idx>> frozen_counts;
+  std::vector<cut_options::sector_counts> frozen_counts;
   auto chosen =
       make_data_table("Cuts at the reference temperature", p::data_table_options{.retain = p::retention::none},
                       data_column<int>("log2_width"), data_column<std::string>("axis"), data_column<idx>("bond"),
@@ -55,11 +55,12 @@ template <class R, class Vertex> int locate(options const& o, outputs& out, Vert
         throw std::runtime_error("move " + std::to_string(move) + " cannot realise the requested sector counts");
       frozen.moves.push_back(cut->kept);
       frozen_counts.push_back(group.by_label(cut->kept));
-      chosen.append(rec.log2_width.back(), axis, cut->bond(), cut->discarded, counts_text(frozen_counts.back()));
+      chosen.append(rec.log2_width.back(), axis, cut->bond(), cut->discarded,
+                    cut_options::counts_text(frozen_counts.back(), integer_labels));
     }
   });
   chosen.finish();
-  write_counts(out.counts, frozen_counts);
+  cut_options::write_counts(out.counts, frozen_counts, integer_labels);
 
   struct series
   {

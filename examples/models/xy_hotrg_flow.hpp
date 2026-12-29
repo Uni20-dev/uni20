@@ -3,6 +3,7 @@
 #pragma once
 
 #include "charge_labels.hpp"
+#include "cut_options.hpp"
 #include "xy_hotrg_dense.hpp"
 #include "xy_hotrg_output.hpp"
 #include "xy_hotrg_spectroscopy.hpp"
@@ -10,10 +11,7 @@
 #include <uni20/core/scalar_io.hpp>
 
 #include <algorithm>
-#include <charconv>
-#include <fstream>
 #include <numeric>
-#include <sstream>
 
 namespace uni20::examples::xy_hotrg
 {
@@ -38,84 +36,21 @@ template <class R> R positive(std::string const& token, std::string_view option,
     throw std::invalid_argument(std::string(option) + " must be finite and positive");
   return value;
 }
-template <class T> T number(std::string_view text, std::string_view what)
-{
-  T value{};
-  auto const* end = text.data() + text.size();
-  auto const result = std::from_chars(text.data(), end, value);
-  if (result.ec != std::errc{} || result.ptr != end)
-    throw std::invalid_argument("bad value for " + std::string(what) + ": " + std::string(text));
-  return value;
-}
+// The labels of a counts file and of the cut tables: the integer charges.
+inline constexpr auto integer_labels = cut_options::count_labels::integers();
 
-// One line per move: "q:count q:count ...".
-inline std::vector<std::map<int, idx>> read_counts(std::string const& path)
-{
-  std::ifstream in(path);
-  if (!in) throw std::invalid_argument("cannot read the counts file " + path);
-  std::vector<std::map<int, idx>> moves;
-  for (std::string line; std::getline(in, line);)
-  {
-    std::istringstream words(line);
-    std::map<int, idx> counts;
-    for (std::string word; words >> word;)
-    {
-      auto const colon = word.find(':');
-      if (colon == std::string::npos) throw std::invalid_argument("counts file: expected q:count, got " + word);
-      std::string_view const view = word;
-      std::string_view charge = view.substr(0, colon);
-      if (!charge.empty() && charge.front() == '+') charge.remove_prefix(1);
-      counts[number<int>(charge, "a charge")] = number<idx>(view.substr(colon + 1), "a count");
-    }
-    if (!counts.empty()) moves.push_back(std::move(counts));
-  }
-  return moves;
-}
-
-inline std::string counts_text(std::map<int, idx> const& counts)
-{
-  std::string out;
-  for (auto const& [q, count] : counts)
-    out += (out.empty() ? "" : " ") + std::string(q > 0 ? "+" : "") + std::to_string(q) + ":" + std::to_string(count);
-  return out;
-}
-
-inline void write_counts(std::ofstream& file, std::vector<std::map<int, idx>> const& moves)
-{
-  if (!file.is_open()) return;
-  for (auto const& move : moves)
-    file << counts_text(move) << '\n';
-  file.close();
-}
-
-inline uni20::linalg::ClusterMode cluster_mode(options const& o)
-{
-  using Mode = uni20::linalg::ClusterMode;
-  if (o.clusters == "split") return Mode::Split;
-  if (o.clusters == "drop") return Mode::Drop;
-  return Mode::Keep;
-}
-
-// The moves of --counts, keyed by integer charge as the file writes them.
-inline std::vector<std::map<int, idx>> requested_counts(options const& o)
-{
-  return o.counts.empty() ? std::vector<std::map<int, idx>>{} : read_counts(o.counts);
-}
-
-// The engine's schedule: here the integer charges of the options and of the counts file become its charges.
+// The engine's schedule of the options, with the factorization of --gram-cut.
 inline hotrg::cut_schedule make_schedule(options const& o, charge_labels::charge_group const& group,
-                                         std::vector<std::map<int, idx>> const& requested)
+                                         std::vector<cut_options::sector_counts> const& requested)
 {
-  hotrg::cut_schedule schedule;
-  schedule.rule.kind = o.rule == "pairs" ? hotrg::cut_kind::conjugate_pairs : hotrg::cut_kind::global;
+  auto schedule = cut_options::make_schedule({.rule = o.rule,
+                                              .clusters = o.clusters,
+                                              .bond = o.bond,
+                                              .gap_window = o.gap_window,
+                                              .max_distance = o.max_charge},
+                                             group, requested);
   if (o.gram_cut == "eigh") schedule.rule.method = hotrg::gram_cut::eigh;
   if (o.gram_cut == "selected-eigh") schedule.rule.method = hotrg::gram_cut::selected_eigh;
-  schedule.rule.total = o.bond;
-  schedule.rule.clusters = cluster_mode(o);
-  schedule.rule.gap_window = o.gap_window;
-  if (o.max_charge) schedule.rule.allowed = group.within_distance(*o.max_charge);
-  for (auto const& move : requested)
-    schedule.moves.push_back(group.by_charge(move));
   return schedule;
 }
 
@@ -129,13 +64,13 @@ template <class R> int run_dense(options const& o, outputs& out, uni20::Precisio
                               data_column<R>("lnz_per_site").working_precision(precision),
                               data_column<double>("seconds").fixed(3));
   out.session.attach(flow, "flow");
-  auto const record =
-      dense_hotrg::flow(std::move(unit), o.bond, o.rounds,
-                        [&](auto const& rec, auto const& t) {
-                          flow.append(rec.log2_width.back(), t.extent(1), t.extent(0), rec.discarded_y.back(),
-                                      rec.discarded_x.back(), rec.lnz.back(), rec.seconds.back());
-                        },
-                        dense_hotrg::cut_method::svd, {}, {.mode = cluster_mode(o), .gap_window = o.gap_window});
+  auto const record = dense_hotrg::flow(
+      std::move(unit), o.bond, o.rounds,
+      [&](auto const& rec, auto const& t) {
+        flow.append(rec.log2_width.back(), t.extent(1), t.extent(0), rec.discarded_y.back(), rec.discarded_x.back(),
+                    rec.lnz.back(), rec.seconds.back());
+      },
+      dense_hotrg::cut_method::svd, {}, {.mode = cut_options::cluster_mode(o.clusters), .gap_window = o.gap_window});
   auto total = [](auto const& times) { return std::accumulate(times.begin(), times.end(), 0.0); };
   flow.finish({{"unit_lnz", format_scalar(record.unit_lnz)}, {"coarse_seconds", format_scalar(total(record.seconds))}});
   if (o.profile)
@@ -153,7 +88,7 @@ template <class R> int run_dense(options const& o, outputs& out, uni20::Precisio
 
 template <class R, class Vertex> int run_flow(options const& o, outputs& out, uni20::Precision precision, Vertex vertex)
 {
-  auto const requested = requested_counts(o);
+  auto const requested = cut_options::read_counts(o.counts, integer_labels);
   auto [t, log_prefactor] = vertex(R(1) / positive<R>(o.temperature, "--temperature", precision), o.window);
   auto const group = charge_labels::charge_group::of(t.symmetry());
   auto const schedule = make_schedule(o, group, requested);
@@ -180,7 +115,7 @@ template <class R, class Vertex> int run_flow(options const& o, outputs& out, un
   auto multi_ring = make_data_table("Multi-tensor rings", data_column<int>("log2_width"), data_column<int>("m"),
                                     data_column<int>("charge"), data_column<bool>("twisted"), data_column<idx>("level"),
                                     data_column<std::optional<R>>("dimension"), data_column<R>("max_residual"));
-  std::vector<std::map<int, idx>> moves;
+  std::vector<cut_options::sector_counts> moves;
   auto record = hotrg::flow(t, log_prefactor, schedule, o.rounds, [&](auto const& rec, auto const& tensor) {
     int const width = rec.log2_width.back();
     auto const& y = rec.cut_y.back();
@@ -199,7 +134,7 @@ template <class R, class Vertex> int run_flow(options const& o, outputs& out, un
       auto const counts = group.by_label(cut->kept);
       if (out.counts.is_open()) moves.push_back(counts);
       if (out.records.empty()) continue;
-      cuts.append(width, axis, cut->trace, cut->discarded, counts_text(counts));
+      cuts.append(width, axis, cut->trace, cut->discarded, cut_options::counts_text(counts, integer_labels));
       for (auto const& [q, values] : group.by_label(cut->spectrum))
       {
         auto kept = counts.find(q);
@@ -234,8 +169,10 @@ template <class R, class Vertex> int run_flow(options const& o, outputs& out, un
   p::table_metadata summary{{"unit_lnz", format_scalar(record.unit_lnz)}};
   if (o.rounds > 0)
   {
-    summary.emplace("last_counts_y", counts_text(group.by_label(record.cut_y.back().kept)));
-    summary.emplace("last_counts_x", counts_text(group.by_label(record.cut_x.back().kept)));
+    summary.emplace("last_counts_y",
+                    cut_options::counts_text(group.by_label(record.cut_y.back().kept), integer_labels));
+    summary.emplace("last_counts_x",
+                    cut_options::counts_text(group.by_label(record.cut_x.back().kept), integer_labels));
   }
   flow.finish(std::move(summary));
   out.emit(cuts, "cuts", out.records);
@@ -243,7 +180,7 @@ template <class R, class Vertex> int run_flow(options const& o, outputs& out, un
   out.emit(ring_levels, "ring_eigenvalues", out.records);
   if (o.rounds && o.levels) out.emit(final_levels, "final_levels", out.multi);
   if (!o.block_rings.empty()) out.emit(multi_ring, "block_rings", out.multi);
-  write_counts(out.counts, moves);
+  cut_options::write_counts(out.counts, moves, integer_labels);
   return 0;
 }
 } // namespace uni20::examples::xy_hotrg
