@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -417,6 +418,9 @@ struct RuntimeConfig
     std::optional<std::size_t> max_cutensornet_handles_per_device{};
     /// Maximum released completion events retained per device. Live completions may always grow beyond this count.
     std::size_t max_idle_completion_events_per_device = detail::default_idle_completion_events;
+    /// Minimum release threshold for each enrolled device's default memory pool, in bytes.
+    /// Unset uses UNI20_CUDA_POOL_RETAINED_BYTES or 256 MiB. Zero leaves the pool unchanged.
+    std::optional<std::size_t> pool_retained_bytes{};
 };
 
 /// \brief Scoped owner of the process-wide CUDA resource installation.
@@ -468,6 +472,13 @@ class Runtime {
         cudaMemAccessFlags previous_pool_access = cudaMemAccessFlagsProtNone;
     };
 
+    struct PoolThreshold
+    {
+        int device;
+        cudaMemPool_t pool;
+        std::uint64_t previous;
+    };
+
     explicit Runtime(RuntimeConfig config, construction_key);
 
     /// \brief CUDA call that failed while granting one pair.
@@ -478,6 +489,8 @@ class Runtime {
         int device = -1;
     };
 
+    void raise_pool_thresholds(std::uint64_t bytes);
+    void restore_pool_thresholds() noexcept;
     void grant_peer_access(PeerAccessPolicy policy);
     [[nodiscard]] std::optional<PeerGrantFailure> try_grant_peer_access(PeerGrant& grant, bool memory_pools_supported);
     static void revoke_peer_grant(PeerGrant const& grant) noexcept;
@@ -486,6 +499,7 @@ class Runtime {
     std::vector<std::unique_ptr<DeviceResources>> device_resources_;
     std::optional<int> default_device_;
     std::vector<PeerGrant> peer_grants_;
+    std::vector<PoolThreshold> pool_thresholds_;
 
     friend Runtime initialize(RuntimeConfig);
 };
@@ -493,6 +507,7 @@ class Runtime {
 /// \brief Install and return a scoped process-wide CUDA runtime owner.
 /// \details Only one installation may be active. Retain the returned object at
 ///          the application startup boundary for as long as CUDA objects exist.
+/// \throws std::invalid_argument If the runtime reads an invalid UNI20_CUDA_POOL_RETAINED_BYTES value.
 [[nodiscard]] Runtime initialize(RuntimeConfig config = {});
 
 /// \brief Return whether a process-wide CUDA runtime is currently installed.

@@ -62,6 +62,41 @@ one. Native streams passed to Uni20 must belong to their owning device's
 primary context. Calling Uni20 with a non-primary context current has
 undefined behavior.
 
+## Default memory pool retention
+
+Each call to `cuda::initialize()` chooses a release threshold in bytes for
+the default memory pool of each enrolled device with stream-ordered
+allocation support. The first available setting wins.
+
+1. `RuntimeConfig::pool_retained_bytes` is an optional byte count. An
+   explicit value, including zero, takes precedence over the environment.
+2. If the field is unset, Uni20 reads `UNI20_CUDA_POOL_RETAINED_BYTES`.
+   The value must contain only decimal digits and fit in `std::size_t`.
+   An empty value, sign, whitespace, suffix or overflow causes
+   `std::invalid_argument` before installation.
+3. If both are unset, Uni20 uses 256 MiB (268435456 bytes).
+
+For example, to leave the existing thresholds unchanged even when the
+environment variable is set, pass zero.
+
+```cpp
+auto cuda_lifetime = uni20::cuda::initialize({.pool_retained_bytes = 0});
+```
+
+Uni20 only raises `cudaMemPoolAttrReleaseThreshold`. A higher value
+already set by the application or another library stays in effect.
+After draining device resources, shutdown restores each threshold Uni20
+changed and calls `cudaMemPoolTrimTo` to return releasable idle memory
+above the previous threshold. A failed installation also rolls back those
+changes. The setting applies independently of peer access and leaves
+custom pools alone.
+
+The threshold controls when CUDA tries to release unused memory at
+synchronization. It neither allocates memory up front nor caps live
+allocations. Retained memory can speed up repeated allocations, but other
+programs on the GPU cannot use it while the pool holds it.
+See [CUDA memory allocation](memory_allocation.md#release-threshold).
+
 ## Peer Access
 
 By default, initialization grants direct peer access between every ordered pair
@@ -504,9 +539,9 @@ has no coroutine-awaiter form. Only acquisition of potentially unavailable
 resources such as streams, provider handles, and workspaces has separate
 blocking and non-blocking channels.
 
-The current allocation path uses CUDA's default stream-ordered pool when
-available, but it does not yet configure release thresholds, prime pools, or
-route tensor storage through an allocator policy. That broader direction is in
+On devices with stream-ordered allocation, the runtime configures
+[default memory pool retention](#default-memory-pool-retention).
+Pool priming and the broader tensor allocation policy remain open in
 [Memory Allocation](memory_allocation.md).
 
 ## Error Reporting

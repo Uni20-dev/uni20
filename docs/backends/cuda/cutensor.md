@@ -134,7 +134,14 @@ coefficients can change between calls.
 A hit supplies the native plan and required workspace size. A miss creates the
 descriptors and preference, estimates workspace and asks cuTENSOR for a plan.
 The provider selects the kernel and may reuse its own planning work. Uni20
-retains only successful plans. Each submission acquires its own workspace.
+retains only successful plans.
+
+Each contraction or reduction allocates its own workspace on the leased
+operation stream. Once the operation is queued, Uni20 queues the free on
+that same stream before returning the lease. The next submission on the
+stream can reuse the storage without waiting for the buffer reclamation
+stream. Devices without stream-ordered allocation use `cudaMalloc` and
+`cudaFree`. Input and output buffers keep their usual access tracking.
 
 NVIDIA documents thread-safe access to its native cache. The
 [execution API](https://docs.nvidia.com/cuda/cutensor/latest/api/cutensor.html#cutensorcontract)

@@ -1,9 +1,15 @@
+#include "../cuda/test_cuda_stream_gate.hpp"
 #include <uni20/async/debug_cuda_scheduler.hpp>
 #include <uni20/linalg/async/contract.hpp>
 #include <uni20/tensor/copy.hpp>
 
 #include <gtest/gtest.h>
 #include <oneapi/tbb/parallel_for.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <vector>
 
 namespace
 {
@@ -75,6 +81,67 @@ TYPED_TEST(CutensorTest, InterleavedAxesUseOriginalLayoutsAndReusePlans)
         EXPECT_EQ((got[i, j]), (expected[i, j]));
       }
   }
+}
+
+TEST_F(CutensorContraction, ReusesWorkspaceOnEachLeasedStream)
+{
+  namespace ct = uni20::linalg::detail::cutensor_backend;
+  constexpr std::size_t stream_count = 3, rounds = 12;
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = stream_count});
+  auto& resources = runtime.device_resources(0);
+  if (!resources.device().capabilities().memory_pools_supported) GTEST_SKIP() << "No stream-ordered allocation";
+  uni20::cuda::ScopedDevice guard(0);
+
+  DenseMatrix<double> host(256, 256);
+  host[0, 0] = 1.;
+  auto const input = to_device(host, 0);
+  std::array outputs{to_device(host, 0), to_device(host, 0), to_device(host, 0)};
+  auto const axes = make_contraction_axes<2, 2>(std::array<std::pair<std::size_t, std::size_t>, 1>{{{1, 0}}});
+  // Load the kernels and prepare independent plans before holding up device work.
+  for (auto& output : outputs)
+    contract(CutensorBackend{}, output, 1., input, input, axes, 1.);
+  auto a = mdspec_of(input);
+  std::vector<ct::Submission<double>> jobs;
+  std::uint64_t largest = 0;
+  for (std::size_t i = 0; i < rounds * stream_count; ++i)
+  {
+    auto c = mdspec_of(outputs[i % stream_count]);
+    auto& job = jobs.emplace_back(c.data_descriptor(), a.data_descriptor(), a.data_descriptor());
+    ASSERT_EQ(ct::prepare(job, axes, c, 1., a, a, 1.), KernelAttempt::success);
+    // Some plans need no scratch. Supply at least 4 MiB so even those
+    // plans exercise reuse and the bound below allows a 32 MiB pool increment.
+    auto& bytes = job.contraction.workspace_bytes;
+    bytes = std::max<std::uint64_t>(bytes, 4 * 1024 * 1024);
+    largest = std::max(largest, bytes);
+  }
+  ASSERT_EQ(cudaDeviceSynchronize(), cudaSuccess);
+  cudaMemPool_t pool{};
+  ASSERT_EQ(cudaDeviceGetMemPool(&pool, 0), cudaSuccess);
+  std::uint64_t initial{}, zero{}, current{}, peak{};
+  ASSERT_EQ(cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReservedMemCurrent, &initial), cudaSuccess);
+  ASSERT_EQ(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReservedMemHigh, &zero), cudaSuccess);
+  {
+    // Keep all submissions in flight. Only frees ordered on the allocating
+    // stream are available for immediate reuse behind the gate.
+    std::array<uni20::cuda::Stream, stream_count> streams;
+    uni20::test::CudaStreamGate gate;
+    for (auto& stream : streams)
+    {
+      stream = resources.streams().acquire();
+      gate.close(stream.native_handle(), 0);
+    }
+    for (std::size_t i = 0; i < jobs.size(); ++i)
+      ct::submit(jobs[i], 1., 1., streams[i % stream_count]);
+    ASSERT_EQ(cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReservedMemCurrent, &current), cudaSuccess);
+    gate.open();
+  }
+  ASSERT_EQ(cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReservedMemHigh, &peak), cudaSuccess);
+  // Allow for allocation granularity and fragmentation across streams.
+  auto const limit = initial + 3 * stream_count * largest;
+  EXPECT_LE(current, limit);
+  EXPECT_LE(peak, limit);
+  for (auto const& output : outputs)
+    EXPECT_EQ((to_host(output)[0, 0]), 2. + rounds);
 }
 
 TEST_F(CutensorContraction, ChangedModesStridesAndAlignmentOnOneHandle)

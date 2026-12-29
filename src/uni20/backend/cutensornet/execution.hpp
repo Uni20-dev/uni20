@@ -62,7 +62,7 @@ class Handle {
     /// \brief Query cuTensorNet for the storage size in bytes of a dense column-major descriptor.
     [[nodiscard]] std::size_t tensor_storage_bytes(std::span<std::int64_t const> extents, cudaDataType_t type) const;
 
-    /// \brief Execute one tensor QR or SVD on the operation stream with resource-owned workspace.
+    /// \brief Execute one tensor QR or SVD with device scratch scoped to the operation stream.
     /// \details The caller holds an exclusive handle lease and the operand buffer guards until return.
     void decompose(detail::DecompositionPlan const& plan, cuda::DeviceResources& resources, cuda::Stream const& stream,
                    void const* input, void* left, void* values, void* right);

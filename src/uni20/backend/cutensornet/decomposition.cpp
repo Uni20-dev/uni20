@@ -1,5 +1,5 @@
 #include "execution.hpp"
-#include <uni20/backend/cuda/buffer.hpp>
+#include <uni20/backend/cuda/stream_allocation.hpp>
 
 #include <array>
 #include <memory>
@@ -84,8 +84,8 @@ void Handle::decompose(detail::DecompositionPlan const& plan, cuda::DeviceResour
     }
     auto const sizes = found->second;
     // Reuse the caller's leased stream for allocation. The owner never acquires a stream or handle.
-    cuda::CudaBuffer<std::byte> scratch(resources, sizes.device, stream);
-    auto access = scratch.write_synchronized_with(stream);
+    cuda::StreamAllocation<std::byte> scratch(stream, sizes.device,
+                                              resources.device().capabilities().memory_pools_supported);
     auto host = std::make_unique_for_overwrite<std::byte[]>(sizes.host);
     auto attach = [&](cutensornetMemspace_t space, void* pointer, std::int64_t bytes) {
       if (bytes)
@@ -93,7 +93,7 @@ void Handle::decompose(detail::DecompositionPlan const& plan, cuda::DeviceResour
             cutensornetWorkspaceSetMemory(handle, work.get(), space, CUTENSORNET_WORKSPACE_SCRATCH, pointer, bytes),
             "cutensornetWorkspaceSetMemory");
     };
-    attach(CUTENSORNET_MEMSPACE_DEVICE, access.data(), sizes.device);
+    attach(CUTENSORNET_MEMSPACE_DEVICE, scratch.data(), sizes.device);
     attach(CUTENSORNET_MEMSPACE_HOST, host.get(), sizes.host);
     auto status = plan.svd ? cutensornetTensorSVD(handle, a.get(), input, u.get(), left, values, v.get(), right,
                                                   options.get(), nullptr, work.get(), stream.native_handle())
@@ -101,7 +101,6 @@ void Handle::decompose(detail::DecompositionPlan const& plan, cuda::DeviceResour
                                                  stream.native_handle());
     // Even a provider error can follow partial submission. Keep the lease and both workspaces through completion.
     stream.synchronize();
-    access.release_after_synchronization();
     if (status != CUTENSORNET_STATUS_SUCCESS)
       throw std::runtime_error(std::string(plan.svd ? "cutensornetTensorSVD: " : "cutensornetTensorQR: ") +
                                cutensornetGetErrorString(status));
