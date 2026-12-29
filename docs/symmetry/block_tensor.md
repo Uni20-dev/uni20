@@ -454,8 +454,9 @@ across strides, [grouped host packing](../linalg/tensor_contraction.md#grouped-h
 can share a packed block across products and scatter a completed output block
 once. The owning layout and the order of contributions to each block stay
 the same. On CUDA, [packing by coupled charge](../linalg/tensor_contraction.md#cuda-block-products-by-coupled-charge)
-can combine many products into one GEMM per charge. The full coordinate
-tuples still distinguish all row, column and contracted slices.
+can combine many products into one GEMM per charge or, under a tight memory
+budget, per piece of a charge. The full coordinate tuples still distinguish
+all row, column and contracted slices.
 
 The planar operations that compute a new tensor follow the same rule.
 

@@ -1,6 +1,6 @@
 /**
  * \file cuda_block_contraction.hpp
- * \brief Lower a bound pairwise worklist to one packed GEMM per coupled charge.
+ * \brief Lower a bound pairwise worklist to packed GEMMs by coupled charge.
  */
 #pragma once
 
@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -62,7 +63,12 @@ struct Plan
     std::vector<Product> products;
     std::vector<Group> groups;
     std::size_t peak = 0;
+    // Indices in the stable list of bound result groups, not storage ordinals.
+    std::vector<std::size_t> ordinary_groups;
 };
+
+// Only commit a charge to the plan once every piece fits.
+bool add_charge(Plan& plan, Product&& charge, std::size_t limit, std::size_t alignment, bool holes);
 
 // Keep placement and operand transformation per block. A future fusion
 // coefficient belongs here, independent of the packed matrix layout.
@@ -163,13 +169,15 @@ Plan make_plan(Bindings const& bindings, Left const& left, Right const& right, s
       Slices<rows> m;
       Slices<columns> n;
       std::size_t k = 0;
+      std::vector<std::size_t> groups;
   };
   struct Contracted
   {
       std::size_t product;
       Slice k;
   };
-  Plan plan;
+  std::vector<Product> products;
+  std::size_t group = 0;
   std::map<symmetry::QNum, std::size_t> charges;
   std::map<std::array<std::size_t, keys>, Contracted> contracted;
   std::vector<Indices> indices;
@@ -194,14 +202,14 @@ Plan make_plan(Bindings const& bindings, Left const& left, Right const& right, s
       {
         return {};
       }
-      auto [sector, created] = charges.try_emplace(q, plan.products.size());
+      auto [sector, created] = charges.try_emplace(q, products.size());
       if (created)
       {
-        plan.products.emplace_back();
+        products.emplace_back();
         indices.emplace_back();
       }
       auto const index = sector->second;
-      auto& k = plan.products[index].k;
+      auto& k = products[index].k;
       auto const width = dimension(right.block_by_ordinal(binding.right_ordinal), 0, inner);
       if (!width || width > dimension_limit - k) return {};
       it->second = {index, {k, width}};
@@ -209,7 +217,7 @@ Plan make_plan(Bindings const& bindings, Left const& left, Right const& right, s
       ++indices[index].k;
     }
     auto const [index, k] = it->second;
-    auto& product = plan.products[index];
+    auto& product = products[index];
     auto& axes = indices[index];
     auto const m = slice(axes.m, product.m, coordinates<rows>(logical.left_key),
                          [&] { return dimension(left.block_by_ordinal(binding.left_ordinal), 0, split); });
@@ -232,33 +240,28 @@ Plan make_plan(Bindings const& bindings, Left const& left, Right const& right, s
     if (last != binding.result_ordinal)
     {
       product.output.push_back({binding.result_ordinal, m.offset, n.offset});
+      axes.groups.push_back(group++);
       last = binding.result_ordinal;
     }
   }
-  if (bindings.size() - plan.products.size() < minimum_savings) return {};
+  if (bindings.size() - products.size() < minimum_savings) return {};
   long double packed = 0;
-  for (std::size_t i = 0; i < plan.products.size(); ++i)
-  {
-    auto& p = plan.products[i];
+  for (auto const& p : products)
     packed += static_cast<long double>(p.m) * p.n * p.k;
-    // Each dimension fits a cuBLAS int. Round matrix starts to 16 bytes.
-    constexpr auto alignment = 16 / sizeof(typename Traits::left_type::value_type);
-    auto aligned = [](std::size_t n) { return (n + alignment - 1) / alignment * alignment; };
-    auto const ab = aligned(p.m * p.k) + aligned(p.k * p.n);
-    auto const size = ab + aligned(p.m * p.n);
-    if (size > limit) return {};
-    if (plan.groups.empty() || size > limit - plan.groups.back().elements) plan.groups.push_back({i, i, 0, false});
-    auto& group = plan.groups.back();
-    p.a = group.elements;
-    p.b = p.a + aligned(p.m * p.k);
-    p.c = p.a + ab;
-    group.elements += size;
-    group.end = i + 1;
-    group.holes |=
-        p.left.size() != indices[i].m.size() * indices[i].k || p.right.size() != indices[i].k * indices[i].n.size();
-    plan.peak = std::max(plan.peak, group.elements);
-  }
   if (packed > 1.25L * useful) return {};
+
+  Plan plan;
+  plan.products.reserve(products.size());
+  constexpr auto alignment = 16 / sizeof(typename Traits::left_type::value_type);
+  for (std::size_t i = 0; i < products.size(); ++i)
+  {
+    auto& p = products[i];
+    auto const& axes = indices[i];
+    bool const holes = p.left.size() != axes.m.size() * axes.k || p.right.size() != axes.k * axes.n.size();
+    if (!add_charge(plan, std::move(p), limit, alignment, holes))
+      plan.ordinary_groups.insert(plan.ordinary_groups.end(), axes.groups.begin(), axes.groups.end());
+  }
+  std::ranges::sort(plan.ordinary_groups);
   return plan;
 }
 
@@ -293,21 +296,24 @@ bool append(Transfer<T>& transfer, View const& view, Block block, std::size_t ba
   return true;
 }
 
+/// \brief Submit all packable charges, returning the groups still needing ordinary dispatch.
+/// \return No value on a full decline, before any work is submitted.
 template <class Traits, auto Permutation, class Output, class Left, class Right, class Bindings>
-bool try_contract(Output& output, Left const& left, Right const& right, Bindings const& bindings)
+std::optional<std::vector<std::size_t>> try_contract(Output& output, Left const& left, Right const& right,
+                                                     Bindings const& bindings)
 {
   using Scalar = typename Output::value_type;
   if (bindings.size() <= minimum_savings || left.symmetry().fusion_style() != symmetry::FusionStyle::unique ||
       left.symmetry().braiding_style() != symmetry::BraidingStyle::bosonic)
-    return false;
+    return std::nullopt;
   auto read = [](auto const& block) { return mdspec_of(block); };
   auto const first = read(left.block_by_ordinal(bindings.front().left_ordinal));
-  if (!first.size()) return false;
+  if (!first.size()) return std::nullopt;
   auto& resources = first.data_descriptor().buffer().resources();
   auto const limit = resources.contraction_pack_bytes() / sizeof(Scalar);
-  if (!limit) return false;
-  auto const plan = make_plan<Traits>(bindings, left, right, limit);
-  if (plan.groups.empty()) return false;
+  if (!limit) return std::nullopt;
+  auto plan = make_plan<Traits>(bindings, left, right, limit);
+  if (plan.groups.empty()) return std::nullopt;
 
   constexpr auto inner = Traits::contracted_dense_count;
   constexpr auto rows = Traits::left_type::dense_block_order() - inner;
@@ -330,18 +336,19 @@ bool try_contract(Output& output, Left const& left, Right const& right, Bindings
     {
       auto const& p = plan.products[i];
       for (auto const& block : p.left)
-        if (!append(t.pack, read(left.block_by_ordinal(block.ordinal)), block, p.a, p.m, rows, resources)) return false;
+        if (!append(t.pack, read(left.block_by_ordinal(block.ordinal)), block, p.a, p.m, rows, resources))
+          return std::nullopt;
       for (auto const& block : p.right)
         if (!append(t.pack, read(right.block_by_ordinal(block.ordinal)), block, p.b, p.k, inner, resources))
-          return false;
+          return std::nullopt;
       for (auto const& block : p.output)
       {
         auto dest = permute_block<Permutation>(output.block_by_ordinal(block.ordinal));
-        if (!append(t.unpack, mdspec_of(dest), block, p.c, p.m, rows, resources)) return false;
+        if (!append(t.unpack, mdspec_of(dest), block, p.c, p.m, rows, resources)) return std::nullopt;
       }
     }
   }
   execute(plan, std::move(transfers), resources);
-  return true;
+  return std::move(plan.ordinary_groups);
 }
 } // namespace uni20::detail::cuda_block_contraction

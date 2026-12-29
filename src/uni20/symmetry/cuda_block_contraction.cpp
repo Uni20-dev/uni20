@@ -5,6 +5,104 @@
 
 namespace uni20::detail::cuda_block_contraction
 {
+namespace
+{
+// Choose the nearest internal slice boundary to the midpoint. A slice
+// starts at zero only if it is the first one in this piece.
+std::size_t bisect(Product const& p, bool rows)
+{
+  auto const extent = rows ? p.m : p.n;
+  std::size_t cut = 0;
+  for (auto const& block : rows ? p.left : p.right)
+  {
+    auto const at = rows ? block.row : block.column;
+    if (std::min(at, extent - at) > std::min(cut, extent - cut)) cut = at;
+  }
+  return cut;
+}
+
+void split_blocks(std::vector<Block>& lower, std::vector<Block>& upper, std::size_t Block::*axis, std::size_t cut)
+{
+  auto first = std::partition(lower.begin(), lower.end(), [=](Block const& block) { return block.*axis < cut; });
+  upper.assign(first, lower.end());
+  lower.erase(first, lower.end());
+  for (auto& block : upper)
+    block.*axis -= cut;
+}
+
+std::size_t aligned(std::size_t size, std::size_t alignment) { return (size + alignment - 1) / alignment * alignment; }
+
+// Splitting M or N keeps all K contributions in one GEMM per output
+// element. The operand on the other axis is copied into both pieces.
+bool split_charge(Product& p, std::size_t limit, std::size_t alignment, std::vector<Product>& pieces)
+{
+  if (p.output.empty()) return true;
+  // All three dimensions fit a cuBLAS int.
+  p.b = aligned(p.m * p.k, alignment);
+  p.c = p.b + aligned(p.k * p.n, alignment);
+  if (p.c + aligned(p.m * p.n, alignment) <= limit)
+  {
+    pieces.push_back(std::move(p));
+    return true;
+  }
+
+  bool rows = p.m >= p.n;
+  auto cut = bisect(p, rows);
+  if (!cut)
+  {
+    rows = !rows;
+    cut = bisect(p, rows);
+    if (!cut) return false;
+  }
+
+  Product upper;
+  upper.k = p.k;
+  if (rows)
+  {
+    upper.m = p.m - cut;
+    p.m = cut;
+    upper.n = p.n;
+    split_blocks(p.left, upper.left, &Block::row, cut);
+    upper.right = p.right;
+  }
+  else
+  {
+    upper.n = p.n - cut;
+    p.n = cut;
+    upper.m = p.m;
+    split_blocks(p.right, upper.right, &Block::column, cut);
+    upper.left = p.left;
+  }
+  split_blocks(p.output, upper.output, rows ? &Block::row : &Block::column, cut);
+  return split_charge(p, limit, alignment, pieces) && split_charge(upper, limit, alignment, pieces);
+}
+} // namespace
+
+bool add_charge(Plan& plan, Product&& charge, std::size_t limit, std::size_t alignment, bool holes)
+{
+  auto const first = plan.products.size();
+  if (!split_charge(charge, limit, alignment, plan.products))
+  {
+    plan.products.resize(first);
+    return false;
+  }
+  for (auto i = first; i < plan.products.size(); ++i)
+  {
+    auto& p = plan.products[i];
+    auto const size = p.c + aligned(p.m * p.n, alignment);
+    if (plan.groups.empty() || size > limit - plan.groups.back().elements) plan.groups.push_back({i, i, 0, false});
+    auto& group = plan.groups.back();
+    p.a = group.elements;
+    p.b += p.a;
+    p.c += p.a;
+    group.elements += size;
+    group.end = i + 1;
+    group.holes |= holes;
+    plan.peak = std::max(plan.peak, group.elements);
+  }
+  return true;
+}
+
 template <cublas::CublasScalar Scalar>
 void execute(Plan const& plan, std::vector<Transfers<Scalar>> transfers, cuda::DeviceResources& resources)
 {

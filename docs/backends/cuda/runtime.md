@@ -108,10 +108,12 @@ and defaults to 512 MiB when absent. Zero disables this path. The budget
 is independent of pool retention, copy descriptors and provider workspaces.
 
 Each call allocates enough space for its largest group on the operation
-stream and releases it after the last scatter. A charge is never split.
-If a single charge exceeds the budget, ordinary per-product dispatch handles
-the entire call. The budget is per invocation, so concurrent calls may use
-more in total. Actual allocation failures propagate as CUDA errors.
+stream and releases it after the last scatter. An oversized charge splits at
+row or column block boundaries, keeping the entire reduction dimension.
+If a single bound output block and its two input panels still exceed the
+budget, only that charge returns to ordinary per-product dispatch. The
+budget is per invocation, so concurrent calls may use more in total.
+Actual allocation failures propagate as CUDA errors.
 
 ## Peer Access
 

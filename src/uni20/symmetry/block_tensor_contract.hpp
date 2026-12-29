@@ -517,6 +517,30 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
   if (!bindings.empty()) group_offsets.push_back(bindings.size());
   constexpr auto output_permutation = make_pairwise_output_dense_permutation<Traits>();
 
+  auto const axes = [] {
+    constexpr auto count = Traits::contracted_dense_count;
+    std::array<std::pair<std::size_t, std::size_t>, count> pairs{};
+    for (std::size_t axis = 0; axis < count; ++axis)
+      pairs[axis] = {left_type::dense_block_order() - count + axis, axis};
+    return linalg::make_contraction_axes<left_type::dense_block_order(), Traits::right_type::dense_block_order()>(
+        pairs);
+  }();
+
+  auto execute_group = [&](std::size_t group) {
+    std::size_t const first = group_offsets[group];
+    std::size_t const last = group_offsets[group + 1];
+    auto output_block = permute_block<output_permutation>(output.block_by_ordinal(bindings[first].result_ordinal));
+
+    for (std::size_t index = first; index < last; ++index)
+    {
+      auto const& binding = bindings[index];
+      auto const left_block = std::as_const(left).block_by_ordinal(binding.left_ordinal);
+      auto const right_block = std::as_const(right).block_by_ordinal(binding.right_ordinal);
+      value_type const beta = index == first ? value_type{0} : value_type{1};
+      linalg::contract(output_block, value_type{1}, left_block, right_block, axes, beta, p);
+    }
+  };
+
 #if UNI20_BACKEND_CUBLAS
   {
     using Left = block_tensor_const_block_t<LeftTensor>;
@@ -533,7 +557,14 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
                   cuda_block_contraction::Supported<value_type, mutable_tensor_mdspec_t<Output>, tensor_mdspec_t<Left>,
                                                     tensor_mdspec_t<Right>>)
     {
-      if (cuda_block_contraction::try_contract<Traits, output_permutation>(output, left, right, bindings)) return;
+      if (auto remaining =
+              cuda_block_contraction::try_contract<Traits, output_permutation>(output, left, right, bindings))
+      {
+        if (!remaining->empty())
+          execute_block_batch(typename std::remove_cvref_t<OutputTensor>::storage_policy::block_execution_policy{},
+                              remaining->size(), [&](std::size_t i) { execute_group((*remaining)[i]); });
+        return;
+      }
     }
   }
 #endif
@@ -570,29 +601,6 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
   }
 #endif
 
-  auto const axes = [] {
-    constexpr auto count = Traits::contracted_dense_count;
-    std::array<std::pair<std::size_t, std::size_t>, count> pairs{};
-    for (std::size_t axis = 0; axis < count; ++axis)
-      pairs[axis] = {left_type::dense_block_order() - count + axis, axis};
-    return linalg::make_contraction_axes<left_type::dense_block_order(), Traits::right_type::dense_block_order()>(
-        pairs);
-  }();
-
-  auto execute_group = [&](std::size_t group) {
-    std::size_t const first = group_offsets[group];
-    std::size_t const last = group_offsets[group + 1];
-    auto output_block = permute_block<output_permutation>(output.block_by_ordinal(bindings[first].result_ordinal));
-
-    for (std::size_t index = first; index < last; ++index)
-    {
-      auto const& binding = bindings[index];
-      auto const left_block = std::as_const(left).block_by_ordinal(binding.left_ordinal);
-      auto const right_block = std::as_const(right).block_by_ordinal(binding.right_ordinal);
-      value_type const beta = index == first ? value_type{0} : value_type{1};
-      linalg::contract(output_block, value_type{1}, left_block, right_block, axes, beta, p);
-    }
-  };
   execute_block_batch(typename std::remove_cvref_t<OutputTensor>::storage_policy::block_execution_policy{},
                       group_offsets.size() - 1, execute_group);
 }

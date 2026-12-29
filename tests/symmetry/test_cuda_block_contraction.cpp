@@ -94,7 +94,12 @@ TEST_F(CudaBlockContraction, RepeatedChargesAndHolesAcrossTwoGroups)
   EXPECT_EQ(plan.peak, elements);
   EXPECT_TRUE(plan.groups.front().holes);
   EXPECT_FALSE(plan.groups.back().holes);
-  EXPECT_TRUE(packing::make_plan<Traits>(bindings, h, a, elements - 1).groups.empty());
+  auto const split = packing::make_plan<Traits>(bindings, h, a, elements - 1);
+  EXPECT_EQ(split.products.size(), 4u);
+  EXPECT_LE(split.peak, elements - 1);
+  EXPECT_TRUE(split.ordinary_groups.empty());
+  // A single 2-by-2 output slice needs 20 + 20 + 4 elements.
+  EXPECT_TRUE(packing::make_plan<Traits>(bindings, h, a, 43).groups.empty());
   EXPECT_EQ(packing::make_plan<Traits>(bindings, h, a, 2 * elements).groups.size(), 1u);
   // Exercise admission explicitly. An ordinary contraction would give
   // the same numbers if a change accidentally disabled this path.
@@ -105,8 +110,8 @@ TEST_F(CudaBlockContraction, RepeatedChargesAndHolesAcrossTwoGroups)
 
 TEST_F(CudaBlockContraction, RepeatedProductsHaveIdenticalBits)
 {
-  auto runtime =
-      uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 3, .contraction_pack_bytes = 8192});
+  auto runtime = uni20::cuda::initialize(
+      {.device_ordinals = {0}, .streams_per_device = 3, .contraction_pack_bytes = 150 * sizeof(cdouble)});
   auto host = matrix(5, 5, true);
   for (auto key : host.stored_keys())
   {
@@ -126,6 +131,93 @@ TEST_F(CudaBlockContraction, RepeatedProductsHaveIdenticalBits)
     for (index_type j = 0; j < 2; ++j)
       for (index_type i = 0; i < 2; ++i)
         EXPECT_EQ(std::bit_cast<Bits>(u[i, j]), std::bit_cast<Bits>(v[i, j]));
+  }
+}
+
+TEST_F(CudaBlockContraction, SplitsBothAxesAndDispatchesOnlyTheUnsplittableCharge)
+{
+  constexpr std::size_t limit = 150;
+  auto runtime = uni20::cuda::initialize(
+      {.device_ordinals = {0}, .streams_per_device = 2, .contraction_pack_bytes = limit * sizeof(cdouble)});
+  Symmetry sym{"N:U(1)"};
+  auto const zero = QNum::identity(sym);
+  auto const one = make_qnum(sym, {{"N", 1}});
+  LocalSpace local(sym, {one, zero, zero, zero, zero, zero, zero});
+  BlockSpace bond(sym, {{zero, 2}, {one, 6}});
+  // Q=0 has five 2-wide slices. Q=2 is one 6-wide slice.
+  // Q=1 has one 2-wide and five 6-wide slices. With K=32 the
+  // first 2x2 piece fits (132 elements) but a 6x6 piece needs 420.
+  std::vector<Key> keys;
+  auto charge = [](std::size_t i, std::size_t j) { return (i == 0) + j; };
+  for (std::size_t i = 0; i < 6; ++i)
+    for (std::size_t j = 0; j < 2; ++j)
+      for (std::size_t k = 0; k < 6; ++k)
+        for (std::size_t l = 0; l < 2; ++l)
+          if (charge(i, j) == charge(k, l)) keys.push_back(Key{{i, j, k, l}});
+  Matrix host(sym, Codomain{local, bond}, Domain{local, bond}, keys);
+  // Leave a gap in the output ordinals. The ordinary batch indexes
+  // bound groups only, even when a fixed output contains extra blocks.
+  Key const extra{{0, 0, 6, 1}};
+  auto fixed_keys = keys;
+  fixed_keys.push_back(extra);
+  std::ranges::sort(fixed_keys);
+  Matrix fixed(sym, Codomain{local, bond}, Domain{local, bond}, fixed_keys);
+  fixed.block(extra)[0, 0] = 41.;
+  double value = 0;
+  for (auto key : keys)
+  {
+    auto b = host.block(key);
+    for (index_type j = 0; j < b.extent(1); ++j)
+      for (index_type i = 0; i < b.extent(0); ++i)
+        fixed.block(key)[i, j] = b[i, j] = ++value;
+  }
+
+  auto const expected = contract_adjacent<2>(host, host);
+  auto a = to_device(host, runtime.device_resources(0));
+  auto c = to_device(fixed, runtime.device_resources(0));
+  using Traits = uni20::detail::PairwiseContractionTraits<decltype(a), decltype(a), 2>;
+  auto bindings = bindings_for(a, a, c);
+  auto const plan = packing::make_plan<Traits>(bindings, a, a, limit);
+  ASSERT_LE(plan.peak, limit);
+  ASSERT_GT(plan.products.size(), 2u);
+  std::size_t outputs = 0;
+  for (auto const& p : plan.products)
+  {
+    outputs += p.output.size();
+    if (p.k == 10)
+    {
+      EXPECT_LT(p.m, 10u);
+      EXPECT_LT(p.n, 10u);
+    }
+    else
+      EXPECT_EQ(p.k, 6u);
+  }
+  EXPECT_EQ(outputs, 26u);
+  ASSERT_EQ(plan.ordinary_groups.size(), 36u);
+  for (auto group : plan.ordinary_groups)
+    EXPECT_EQ(charge(keys.at(group).coordinate(0), keys.at(group).coordinate(1)), 1u);
+
+  constexpr auto perm = uni20::detail::make_pairwise_output_dense_permutation<Traits>();
+  auto remaining = packing::try_contract<Traits, perm>(c, a, a, bindings);
+  ASSERT_TRUE(remaining);
+  EXPECT_EQ(*remaining, plan.ordinary_groups);
+  auto partial = to_host(c);
+  contract_adjacent<2>(c, a, a);
+  auto actual = to_host(c);
+  EXPECT_EQ((actual.block(extra)[0, 0]), cdouble{});
+  for (auto key : keys)
+  {
+    auto const ordinary = charge(key.coordinate(0), key.coordinate(1)) == 1;
+    auto x = expected.block(key);
+    auto before = host.block(key);
+    auto packed = partial.block(key);
+    auto y = actual.block(key);
+    for (index_type j = 0; j < x.extent(1); ++j)
+      for (index_type i = 0; i < x.extent(0); ++i)
+      {
+        EXPECT_EQ((packed[i, j]), (ordinary ? before[i, j] : x[i, j]));
+        EXPECT_EQ((y[i, j]), (x[i, j]));
+      }
   }
 }
 
