@@ -58,8 +58,8 @@ if(TARGET uni20_backend_cuda)
 endif()
 
 if(TARGET uni20_backend_cutensor AND TARGET uni20_backend_cublas)
-  add_test_module(xy_hotrg_cuda GPU
-    SOURCES test_xy_hotrg_cuda.cpp
+  add_test_module(abelian_hotrg_cuda GPU
+    SOURCES test_xy_hotrg_cuda.cpp test_zn_hotrg_cuda.cpp
     LIBS uni20_symmetry uni20_krylov uni20_linalg
   )
 endif()

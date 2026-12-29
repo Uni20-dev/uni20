@@ -1066,4 +1066,33 @@ TYPED_TEST(ZnHotrg, TwistFollowsTheGroup)
                std::invalid_argument);
 }
 
+// The example's ring reader works on the storage of its tensor: parallel packed blocks here, device blocks in
+// tests/symmetry/test_zn_hotrg_cuda.cpp.
+TYPED_TEST(ClockPottsRun, RingReaderTakesTheStorageOfTheTensor)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const K = potts_model::critical_coupling<R>(3, C::precision());
+  auto const serial = potts_model::block_vertex<R>(3, K).tensor;
+  auto const parallel = potts_model::block_vertex<R, ParallelPackedSparseBlockStorage<>>(3, K).tensor;
+  for (int blocks : {1, 2, 3})
+  {
+    auto const expected = clock_potts::read_ring_levels(serial, blocks, 3, 2, 0);
+    auto const levels = clock_potts::read_ring_levels(parallel, blocks, 3, 2, 0);
+    ASSERT_EQ(levels.size(), 3u);
+    for (std::size_t charge = 0; charge < 3; ++charge)
+    {
+      SCOPED_TRACE("blocks " + std::to_string(blocks) + " charge " + std::to_string(charge));
+      auto const& values = levels[charge].eigenvalues;
+      auto const& reference = expected[charge].eigenvalues;
+      // The ring of one vertex has one state in each charge.
+      ASSERT_EQ(reference.size(), blocks == 1 ? 1u : 2u);
+      ASSERT_EQ(values.size(), reference.size());
+      EXPECT_TRUE(levels[charge].converged);
+      for (std::size_t k = 0; k < reference.size(); ++k)
+        expect_error_at_most(values[k], reference[k], ring_tolerance<C>() * reference[0]);
+    }
+  }
+}
+
 } // namespace
