@@ -4,7 +4,8 @@
 prototype. Pure Uni20 now has a neutral sparse `f(r,a,b,c)` plan, a dispatched
 R/A/B/C operation, and a right-first backend with prepared `(B,C)` reuse. The
 backend preserves the packed leaf storage of its operands, covering immediate
-host storage and single-device CUDA storage. Left-first/hybrid selection,
+host storage and single-device CUDA storage. For Hamiltonian applications,
+left-first and hybrid selection,
 multi-device/MPI placement, and the cost model described below remain future
 work.
 
@@ -69,7 +70,9 @@ count at both the scheduler's batch concurrency at preparation and the
 number of output blocks with sums.
 
 Independent intermediates and outputs use the output storage's synchronous
-block-batch policy. Outputs are ordered by decreasing estimated cost.
+block-batch policy. When the batch has more than one participant at
+preparation, the schedule orders outputs by decreasing estimated cost.
+With one participant it keeps ordinal order and skips the cost calculation.
 When several outputs must reuse a buffer, each batch participant keeps
 its buffer and takes the next available output. With TBB, even a batch
 with one buffer runs inside the scheduler's arena. Contributions to one
@@ -114,6 +117,54 @@ blocks. They belong only to the execution schedule. `plan()` and
 `combined_environment_count()` counts the extra matrices on both sides,
 and `prepared_intermediate_count()` counts the remaining first products.
 The change in addition order can affect rounding.
+
+### Environment updates
+
+The [environment join](environment_updates.md#sparse-planning) supplies the
+output, bra, incoming environment and ket ordinals, with the MPO entry as
+weight. Let `X` and `K` denote the original bra and ket site blocks.
+Both directions have the form `R = Σ w A E Cᵀ`.
+
+| Direction | A | C |
+| --- | --- | --- |
+| Left | `conj(X)ᵀ` | `Kᵀ` |
+| Right | `conj(X)` | `K` |
+
+The right-first schedule forms the ket product first. To form the bra
+product first, run the same schedule on `Rᵀ = Σ w C Eᵀ Aᵀ`. The bra
+carries the conjugation and the weight is unchanged. The join numbers
+each shared first product as it visits its incoming environment block.
+It passes those numbers to the schedule, which only has to order terms
+within each output. Oriented site views retain the original block ordinals.
+
+For a left bra-first update the schedule stores `Xᴴ E`, the transpose
+of `Eᵀ conj(X)`. It contracts the second axis of this intermediate with
+the ket. Both products can use ordinary GEMM transpose flags. For a
+right ket-first update the final product requires `conj(X)` in the
+original orientation. A complex update materializes it once per
+participating bra block, on the same device as the source.
+
+For `E` of shape `u × v` and `R` of shape `m × n`, the costs in
+multiply-adds are as follows.
+
+| First factor | First product | Second product on the host |
+| --- | --- | --- |
+| Ket | `u v n` per distinct `(E,K)` | `m n u` per distinct `(R,X)` |
+| Bra | `u v m` per distinct `(E,X)` | `m n v` per distinct `(R,K)` |
+
+The planner counts first products during the join and second products
+when grouping by output. CUDA counts one second product per term because
+the device schedule omits the intermediate sums. One order covers the
+whole update. Ties keep the ket first for a left update and the bra first
+for a right update.
+
+Each first product is formed once and remains live until the output batch
+finishes. Fixed-precision host updates allocate one uninitialized buffer
+for disjoint column-major first products. Each contraction overwrites its
+slice with `beta = 0`. Runtime-precision and CUDA updates retain separate
+tensors, as do prepared Hamiltonian applications. Temporary matrix storage
+also includes the host sum buffers and any conjugated bra copies. The
+update releases this storage after the output batch.
 
 This note records the intended Uni20 replacement for the temporary
 TensorContraction `Arranger`/`Swapper` scheduling model.
