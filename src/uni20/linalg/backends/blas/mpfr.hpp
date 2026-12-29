@@ -1,7 +1,6 @@
 #pragma once
 
-#include <uni20/backend/mplapack/mpfr.hpp>
-#include <uni20/linalg/backends/mpfr_common.hpp>
+#include "packed_gemm.hpp"
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/tensor/access.hpp>
@@ -32,12 +31,8 @@ KernelAttempt try_kernel(BlasBackend, gemm_op const&, C& c, S const& alpha, A& a
   auto cs = ca.mdspan();
   auto as = aa.mdspan();
   auto bs = ba.mdspan();
-  auto av = mpfr_detail::pack(as, p, alpha != 0 && a.extent(1) != 0);
-  auto bv = mpfr_detail::pack(bs, p, alpha != 0 && a.extent(1) != 0);
-  auto cv = mpfr_detail::pack(cs, p, beta != 0);
-  mplapack::gemm(a.extent(0), b.extent(1), a.extent(1), alpha, mpfr_detail::values(av), mpfr_detail::values(bv), beta,
-                 mpfr_detail::values(cv), p);
-  mpfr_detail::unpack(cv, cs);
+  auto const run = blas::detail::extended_gemm_runner(a.extent(0), b.extent(1), a.extent(1));
+  packed_detail::gemm(cs, alpha, as, bs, beta, run, p);
   return KernelAttempt::success;
 }
 

@@ -197,6 +197,14 @@ It establishes both real and complex defaults, nearest-even rounding and the
 wrapper's cached rounding state. It accounts for first-use initialization and
 restores the prior defaults, override state and exponent bounds on normal and
 exceptional exits. No scope crosses an await or a handoff to another thread.
+For a [tiled GEMM](mdspan_dispatch.md#single-products-and-scheduled-batches)
+the caller converts the packed arrays once and releases its provider scope
+before submitting the tiles. Each tile installs the requested precision
+and the caller's MPFR exponent bounds on its own thread. A batch of whole
+products also applies those bounds to logical packing and copy-back.
+The low-level adapter takes a synchronous tile callback and has no scheduler
+dependency. Without a callback it executes one whole GEMM.
+
 Workspace queries and their subsequent execution run inside the same synchronous
 precision scope. Query results are converted directly from the provider's MPFR
 representation into checked integer lengths; they never pass through `double`.

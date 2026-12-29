@@ -175,6 +175,11 @@ that keep a staged input fixed. A large product can itself use tiles when
 there are fewer ranges than participants, including when the scratch limit
 leaves only one range.
 
+Binary80, binary128 and finite MPFR/MPC apply the
+[extended GEMM threshold](mdspan_dispatch.md#single-products-and-scheduled-batches)
+to each regular batch independently. A product that reaches GEMM through
+the packed contraction strategy uses the same single-product tiling rule.
+
 With one participant, no scheduler, or less work, the backend keeps the
 regular batch order and the existing [uniform GEMM batch](mdspan_dispatch.md#uniform-gemm-batches)
 provider choices. A conventional BLAS batch that already meets the threshold still

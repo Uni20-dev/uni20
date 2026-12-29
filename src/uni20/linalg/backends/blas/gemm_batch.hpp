@@ -57,10 +57,13 @@ GemmBatchCall run_prepared_batch(gemm_batch_op batch, blas::detail::GemmPlan<S> 
     // floating point to avoid integer overflow, independent of concurrency.
     auto const k = blas::transformed_cols(plan.lhs.rows, plan.lhs.cols, plan.lhs.transform);
     double const work = static_cast<double>(batch.count) * plan.output.rows * plan.output.cols * k;
-    if (work >= blas::detail::gemm_parallel_threshold) return run_large_batch(batch, plan, alpha, beta);
+    if (work >= blas::detail::gemm_parallel_threshold<S>) return run_large_batch(batch, plan, alpha, beta);
 #if UNI20_USE_CBLAS_GEMM_BATCH || UNI20_USE_CBLAS_GEMM_BATCH_STRIDED
-    auto const submitted = try_native_batch(batch, plan, alpha, beta);
-    if (submitted != GemmBatchCall::loop) return submitted;
+    if constexpr (blas::detail::native_gemm<S>)
+    {
+      auto const submitted = try_native_batch(batch, plan, alpha, beta);
+      if (submitted != GemmBatchCall::loop) return submitted;
+    }
 #endif
   }
   run_prepared_batch_loop(batch, plan, alpha, beta);
@@ -94,8 +97,7 @@ KernelAttempt submit_batch(blas::detail::GemmMetadataPreparation const& layout, 
   if (!layout.has_work) return layout.attempt;
   auto const plan = blas::detail::bind_gemm<S>(layout, output.data_handle(), lhs.data_handle(), rhs.data_handle());
   if (plan.swapped_inputs) std::swap(batch.lhs_stride, batch.rhs_stride);
-  if constexpr (!Portable && (uni20::detail::has_builtin_blas_real_backend_v<S> ||
-                              uni20::detail::has_builtin_blas_complex_backend_v<S>))
+  if constexpr (!Portable)
     run_prepared_batch(batch, plan, alpha, beta);
   else
     run_prepared_batch_loop(batch, plan, alpha, beta);

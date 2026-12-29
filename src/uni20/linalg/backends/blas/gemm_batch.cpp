@@ -245,5 +245,10 @@ INSTANTIATE(float);
 INSTANTIATE(double);
 INSTANTIATE(cfloat);
 INSTANTIATE(cdouble);
+#if UNI20_HAS_MPLAPACK_FLOAT128 && defined(MPLAPACK_BINARY128_MODE) &&                                                 \
+    (MPLAPACK_BINARY128_MODE != MPLAPACK_BINARY128_MODE_LDBL)
+INSTANTIATE(float128);
+INSTANTIATE(complex<float128>);
+#endif
 #undef INSTANTIATE
 } // namespace uni20::linalg::detail::blas_backend

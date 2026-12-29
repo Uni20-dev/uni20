@@ -40,7 +40,7 @@ struct Schedule
       auto const& [m, n] = plan.gemm.output.extents;
       auto const k = plan.gemm.lhs.extents[1];
       double const work = static_cast<double>(products) * m * n * k;
-      auto const participants = products > 1 && work >= blas::detail::gemm_parallel_threshold ? concurrency() : 1;
+      auto const participants = products > 1 && work >= blas::detail::native_gemm_threshold ? concurrency() : 1;
       return {{plan.outer.data(), plan.outer.size()}, products, participants};
     }
 

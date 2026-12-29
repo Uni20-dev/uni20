@@ -1098,6 +1098,23 @@ four with four, and 25 with eight or 32. At fixed concurrency the grid
 depends only on the output extents. Changing concurrency can change the
 last bits of the result.
 
+For configured real and complex binary80, binary128 and finite MPFR/MPC
+products the threshold is **32,768** scalar products. These kernels spend
+more time per multiply-add. They target a tile width of 32. Round the short
+axis to the nearest number of 32-element slices, with at least one slice.
+Round the long-axis count to the nearest positive multiple of
+`participants / gcd(participants, short_axis_slices)`, capped at its extent.
+This gives each participant the same number of tiles when the long axis
+permits it. For example, a 64 × 64 result uses a 2 × 2 grid at two or four
+participants, 2 × 3 at three and 2 × 4 at eight. Remainders are distributed
+as for native BLAS.
+
+Binary128 uses direct BLAS descriptors. Binary80 and MPFR/MPC pack each
+logical operand and convert each packed matrix to provider storage once.
+Every tile shares these inputs and writes its own part of the converted
+output. The caller copies the result back after the tiles finish. Each
+MPFR/MPC tile uses the [operation precision and caller's exponent range](mplapack_mpfr.md).
+
 Each isolated batch item computes
 `C[I,J] = alpha * A[I,:] * B[:,J] + beta * C[I,J]` with the original
 leading dimensions and one BLAS thread. Each output has one writer and
@@ -1116,12 +1133,23 @@ the entries serially. Without an installed scheduler the caller runs them
 in index order and warns once per process, sharing the warning with other
 uses of `async::execute_batch`.
 
+Uniform batches of the extended types use the **32,768** threshold on
+`count * M * N * K`. Binary128 follows the direct batch rules, with no
+vendor grouped or strided call. The portable binary80 and MPFR/MPC adapters
+can schedule whole products for immediate host spans with default accessors
+or conjugated inputs over default accessors. If there are fewer products
+than participants and each product reaches the threshold, the caller
+visits them in order and tiles each one. This keeps packing and the
+thread-local MPFR environment of a whole batch entry within one worker.
+Deferred access and other accessors keep their ordered loop. With one
+participant or no scheduler the packed adapters retain the serial loop.
+
 For a [looped host contraction](tensor_contraction.md) with multiple
 participants, the planner can prove independence across several regular
 batches. The BLAS backend then applies the same work threshold to all of
 their products together and groups adjacent products into ranges.
 
-When `count < async::batch_concurrency()`, each scheduled entry that meets
+In a direct BLAS batch with `count < async::batch_concurrency()`, each entry that meets
 the single-product threshold can submit its own isolated tile batch.
 Otherwise the scheduler has enough independent products and keeps each
 entry whole to avoid repeated packing. For example, eight large entries

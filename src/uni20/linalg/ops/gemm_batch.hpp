@@ -15,6 +15,9 @@
 #if UNI20_BACKEND_BLAS
 #include <uni20/linalg/backends/blas/gemm_batch.hpp>
 #endif
+#if UNI20_HAS_MPLAPACK_FLOAT80 || UNI20_HAS_MPLAPACK_MPREAL
+#include <uni20/linalg/blas/mdspan_access.hpp>
+#endif
 #if UNI20_BACKEND_CUBLAS
 #include <uni20/linalg/backends/cublas/gemm_batch.hpp>
 #endif
@@ -56,6 +59,11 @@ auto slice(M const& s, std::size_t offset)
   return Slice{std::move(descriptor), s.mapping(), s.accessor()};
 }
 
+template <class Backend> inline constexpr bool blas_backend = std::same_as<Backend, BlasBackend>;
+#if UNI20_BACKEND_BLAS
+template <> inline constexpr bool blas_backend<detail::blas_backend::UniformBlasBackend> = true;
+#endif
+
 template <class M> using slice_t = decltype(slice(std::declval<M const&>(), std::size_t{}));
 } // namespace detail::gemm_batch
 
@@ -73,14 +81,12 @@ consteval auto kernel_accepts_types(PortableGemmBatchBackend<Backend> const&, ge
 }
 
 template <class Backend, class C, class S, class A, class B, class... P>
-KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_batch_op const& op, C& output,
-                         S alpha, A& lhs, B& rhs, S beta, P... precision)
+KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_batch_op const& op, C& output, S alpha,
+                         A& lhs, B& rhs, S beta, P... precision)
 {
 #if UNI20_BACKEND_BLAS
   // Deferred guards can expose a different mapping on each acquisition.
-  if constexpr ((std::same_as<Backend, BlasBackend> ||
-                 std::same_as<Backend, detail::blas_backend::UniformBlasBackend>) &&
-                sizeof...(P) == 0 &&
+  if constexpr (detail::gemm_batch::blas_backend<Backend> && sizeof...(P) == 0 &&
                 detail::backend_type_acceptance<BlasBackend, gemm_batch_op, C&, S, A&, B&, S>() !=
                     KernelTypeAcceptance::no)
     return detail::blas_backend::try_batch<true>(backend.gemm_backend, op, output, alpha, lhs, rhs, beta);
@@ -91,6 +97,33 @@ KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_
   CHECK_EQUAL(output.extent(1), rhs.extent(1));
   if (output.empty()) return KernelAttempt::success;
   bool const empty_inputs = lhs.extent(1) == 0;
+#if UNI20_HAS_MPLAPACK_FLOAT80 || UNI20_HAS_MPLAPACK_MPREAL
+  // The portable selector also carries the binary80 and MPFR adapters.
+  // Parallelize only immediate, direct host slices. Deferred guards and
+  // arbitrary accessor state must retain the ordered dispatch below.
+  if constexpr (detail::gemm_batch::blas_backend<Backend> && !BlasScalar<S> && RankedStridedMdspanLike<C, 2> &&
+                RankedStridedMdspanLike<A, 2> && RankedStridedMdspanLike<B, 2> &&
+                is_default_accessor_v<typename C::accessor_type> &&
+                blas::detail::is_blas_direct_read_accessor_v<typename A::accessor_type> &&
+                blas::detail::is_blas_direct_read_accessor_v<typename B::accessor_type> &&
+                detail::backend_type_acceptance<BlasBackend, gemm_op, C&, S, A&, B&, S, P...>() !=
+                    KernelTypeAcceptance::no)
+  {
+    if ((precision.is_exact() || ...)) return KernelAttempt::unsupported_instance;
+    double const work = static_cast<double>(output.extent(0)) * output.extent(1) * lhs.extent(1);
+    if (op.count > 1 && op.count * work >= blas::detail::extended_gemm_threshold)
+    {
+      auto product = [&](std::size_t i) {
+        auto c = detail::gemm_batch::slice(output, i * op.output_stride);
+        auto a = detail::gemm_batch::slice(lhs, i * op.lhs_stride);
+        auto b = detail::gemm_batch::slice(rhs, i * op.rhs_stride);
+        packed_detail::gemm(c, alpha, a, b, beta, nullptr, precision...);
+      };
+      if (blas::detail::try_extended_batch(op.count, work, sizeof...(P) != 0, std::cref(product)))
+        return KernelAttempt::success;
+    }
+  }
+#endif
   for (std::size_t i = 0; i < op.count; ++i)
   {
     auto c = detail::gemm_batch::slice(output, i * op.output_stride);
