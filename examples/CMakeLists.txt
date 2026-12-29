@@ -258,7 +258,9 @@ if(UNI20_BUILD_CLI)
   if(UNI20_TEST_PYTHON)
     add_test(NAME ClockPottsHotrgOutput COMMAND "${UNI20_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/tests/models/check_clock_potts_hotrg_output.py" "$<TARGET_FILE:clock_potts_hotrg_example>"
-      $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT128}>:--fp128>)
+      $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT128}>:--fp128>
+      $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT80}>:--fp80>
+      $<$<BOOL:${UNI20_HAS_MPLAPACK_MPREAL}>:--mpreal>)
   endif()
   add_test(NAME ClockPottsHotrgFlow COMMAND clock_potts_hotrg_example --model=potts --q=3 --bond=16 --rounds=3)
   add_test(NAME ClockPottsHotrgClockFive
@@ -278,6 +280,24 @@ if(UNI20_BUILD_CLI)
                    --bond=4 --rounds=3)
   add_test(NAME ClockPottsHotrgNoSymmetryFloat32
            COMMAND clock_potts_hotrg_example --symmetry=none --precision=fp32 --field=0.1 --bond=4 --rounds=2)
+  if(UNI20_HAS_MPLAPACK_FLOAT80)
+    add_test(NAME ClockPottsHotrgFloat80
+             COMMAND clock_potts_hotrg_example --precision=fp80 --bond=4 --rounds=2)
+  endif()
+  if(UNI20_HAS_MPLAPACK_MPREAL)
+    foreach(bits IN ITEMS 128 256)
+      add_test(NAME ClockPottsHotrgMpreal${bits}
+               COMMAND clock_potts_hotrg_example --precision=mpreal --bits=${bits} --bond=4 --rounds=2)
+    endforeach()
+    add_test(NAME ClockPottsHotrgNoSymmetryMpreal
+             COMMAND clock_potts_hotrg_example --symmetry=none --precision=mpreal --field=0.1 --bond=4 --rounds=2)
+  else()
+    add_test(NAME ClockPottsHotrgRejectMpreal COMMAND clock_potts_hotrg_example --precision=mpreal --rounds=0)
+    set_tests_properties(ClockPottsHotrgRejectMpreal PROPERTIES PASS_REGULAR_EXPRESSION "--precision: mpreal not in")
+  endif()
+  add_test(NAME ClockPottsHotrgRejectFixedBits COMMAND clock_potts_hotrg_example --precision=fp64 --bits=128)
+  set_tests_properties(ClockPottsHotrgRejectFixedBits PROPERTIES
+    PASS_REGULAR_EXPRESSION "--bits requires --precision=mpreal")
   add_test(NAME ClockPottsHotrgRejectTemperature COMMAND clock_potts_hotrg_example --temperature=0)
   add_test(NAME ClockPottsHotrgRejectRounds COMMAND clock_potts_hotrg_example --rounds=-1)
   add_test(NAME ClockPottsHotrgRejectClusters COMMAND clock_potts_hotrg_example --clusters=split)

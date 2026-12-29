@@ -24,8 +24,6 @@ using hotrg::idx;
 using p::data_column;
 using p::make_data_table;
 
-template <class R> R missing() { return uni20::numeric_limits<R>::quiet_NaN(); }
-
 template <class T> T number(std::string_view text, std::string_view what)
 {
   T value{};
@@ -130,31 +128,32 @@ template <class R> std::optional<R> exact_lnz(options const& o, R const& K)
 }
 
 // `place` takes the model's vertex in host storage and gives the tensor to run on, with the log prefactor.
-template <class R, class Place> int run_flow(options const& o, outputs& out, Place place)
+template <class R, class Place> int run_flow(options const& o, outputs& out, uni20::Precision precision, Place place)
 {
   auto const requested = requested_counts(o);
-  R const K = coupling<R>(o.temperature, uni20::native_precision<R>());
+  R const K = coupling<R>(o.temperature, precision);
   auto [t, log_prefactor] =
       place(o.model == "potts" ? potts_model::block_vertex<R>(o.q, K) : clock_model::block_vertex<R>(o.q, K));
   auto const group = charge_labels::charge_group::of(t.symmetry());
   auto const schedule = make_schedule(o, group, requested);
   auto const exact = exact_lnz<R>(o, K);
-  auto flow = make_data_table("Clock and Potts HOTRG flow", p::data_table_options{.retain = p::retention::none},
-                              data_column<int>("log2_width"), data_column<idx>("bond"),
-                              data_column<R>("discarded_y").scientific(3), data_column<R>("discarded_x").scientific(3),
-                              data_column<R>("lnz_per_site"), data_column<std::optional<R>>("exact"),
-                              data_column<double>("seconds").fixed(3));
+  auto flow = make_data_table(
+      "Clock and Potts HOTRG flow", p::data_table_options{.retain = p::retention::none}, data_column<int>("log2_width"),
+      data_column<idx>("bond"), data_column<R>("discarded_y").scientific(3),
+      data_column<R>("discarded_x").scientific(3), data_column<R>("lnz_per_site").working_precision(precision),
+      data_column<std::optional<R>>("exact").working_precision(precision), data_column<double>("seconds").fixed(3));
   out.session.attach(flow, "flow");
   auto spectrum = make_data_table("Gram spectrum", data_column<int>("log2_width"), data_column<std::string>("axis"),
-                                  data_column<int>("charge"), data_column<idx>("level"), data_column<R>("weight"),
-                                  data_column<bool>("kept"));
+                                  data_column<int>("charge"), data_column<idx>("level"),
+                                  data_column<R>("weight").working_precision(precision), data_column<bool>("kept"));
   auto cuts = make_data_table("Directional cuts", data_column<int>("log2_width"), data_column<std::string>("axis"),
                               data_column<std::string>("counts"));
   // The Arnoldi residual and convergence flag of the sector repeat on each of its rows; the
   // one-tensor ring is diagonalized whole and has no residual.
   auto levels =
       make_data_table("Ring levels", data_column<int>("log2_width"), data_column<int>("m"), data_column<int>("charge"),
-                      data_column<idx>("level"), data_column<R>("eigenvalue"), data_column<std::optional<R>>("X"),
+                      data_column<idx>("level"), data_column<R>("eigenvalue").working_precision(precision),
+                      data_column<std::optional<R>>("X").working_precision(precision),
                       data_column<std::optional<R>>("residual").scientific(3), data_column<bool>("converged"));
   std::vector<std::map<int, idx>> moves;
   auto record = hotrg::flow(t, log_prefactor, schedule, o.rounds, [&](auto const& rec, auto const& tensor) {
@@ -180,7 +179,8 @@ template <class R, class Place> int run_flow(options const& o, outputs& out, Pla
     for (int m : o.rings)
     {
       auto const ring = read_ring_levels(tensor, m, o.q, o.levels, o.krylov_dimension);
-      R const vacuum = ring[0].eigenvalues.empty() ? missing<R>() : ring[0].eigenvalues.front();
+      // A sector without a vacuum gives no X: scaling_dimension is empty for a vacuum of zero.
+      R const vacuum = ring[0].eigenvalues.empty() ? R(0) : ring[0].eigenvalues.front();
       for (int charge = 0; charge < o.q; ++charge)
       {
         auto const& sector = ring[static_cast<std::size_t>(charge)];
@@ -206,17 +206,18 @@ template <class R, class Place> int run_flow(options const& o, outputs& out, Pla
   return 0;
 }
 
-template <class R> int run_without_symmetry(options const& o, outputs& out)
+template <class R> int run_without_symmetry(options const& o, outputs& out, uni20::Precision precision)
 {
-  auto const precision = uni20::native_precision<R>();
   R const K = coupling<R>(o.temperature, precision);
   R const h = field<R>(o.field, precision);
   auto const exact = h == 0 ? exact_lnz<R>(o, K) : std::nullopt;
   auto flow = make_data_table(
       "Clock and Potts HOTRG flow without symmetry", p::data_table_options{.retain = p::retention::none},
       data_column<int>("log2_width"), data_column<idx>("bond"), data_column<R>("discarded_y").scientific(3),
-      data_column<R>("discarded_x").scientific(3), data_column<R>("lnz_per_site"),
-      data_column<std::optional<R>>("exact"), data_column<R>("magnetization"), data_column<R>("energy"));
+      data_column<R>("discarded_x").scientific(3), data_column<R>("lnz_per_site").working_precision(precision),
+      data_column<std::optional<R>>("exact").working_precision(precision),
+      data_column<R>("magnetization").working_precision(precision),
+      data_column<R>("energy").working_precision(precision));
   out.session.attach(flow, "flow");
   bool const potts = o.model == "potts";
   auto const vertex =
@@ -239,22 +240,28 @@ template <class R> int run_without_symmetry(options const& o, outputs& out)
   return 0;
 }
 
-// Call run.operator()<R>() with the scalar R of a --precision value.
-template <class Run> auto at_precision(std::string const& precision, Run&& run)
+// Call run.operator()<R>(p) with the scalar R of --precision and its working precision p, which only
+// mpreal takes from --bits.
+template <class Run> auto at_precision(options const& o, Run&& run)
 {
-#if UNI20_HAS_MPLAPACK_FLOAT128
-  if (precision == "fp128") return run.template operator()<float128>();
+#if UNI20_HAS_MPLAPACK_FLOAT80
+  if (o.precision == "fp80") return run.template operator()<float80>(uni20::native_precision<float80>());
 #endif
-  if (precision == "fp32") return run.template operator()<float>();
-  if (precision == "fp64") return run.template operator()<double>();
-  throw std::invalid_argument("unsupported precision " + precision + " in this build");
+#if UNI20_HAS_MPLAPACK_FLOAT128
+  if (o.precision == "fp128") return run.template operator()<float128>(uni20::native_precision<float128>());
+#endif
+#if UNI20_HAS_MPLAPACK_MPREAL
+  if (o.precision == "mpreal") return run.template operator()<mpreal>(uni20::Precision::bits(o.bits.value_or(128)));
+#endif
+  if (o.precision == "fp32") return run.template operator()<float>(uni20::native_precision<float>());
+  if (o.precision == "fp64") return run.template operator()<double>(uni20::native_precision<double>());
+  throw std::invalid_argument("unsupported precision " + o.precision + " in this build");
 }
 } // namespace
 
 void require_field(options const& o)
 {
-  bool const zero =
-      at_precision(o.precision, [&]<class R>() { return field<R>(o.field, uni20::native_precision<R>()) == 0; });
+  bool const zero = at_precision(o, [&]<class R>(uni20::Precision p) { return field<R>(o.field, p) == 0; });
   if (!zero && o.symmetry != "none")
     throw std::invalid_argument("a nonzero --field breaks Z(q) and needs --symmetry=none");
 }
@@ -266,13 +273,14 @@ int calculate(options const& o, outputs& out)
   {
     hotrg_cuda::session const session(o.cuda_device.value_or(0));
     auto on_device = [&](auto const& vertex) { return session.upload(vertex); };
-    return o.precision == "fp32" ? run_flow<float>(o, out, on_device) : run_flow<double>(o, out, on_device);
+    return o.precision == "fp32" ? run_flow<float>(o, out, uni20::native_precision<float>(), on_device)
+                                 : run_flow<double>(o, out, uni20::native_precision<double>(), on_device);
   }
 #endif
   if (o.execution != "cpu") throw std::logic_error("calculate: no code for --execution=" + o.execution);
-  return at_precision(o.precision, [&]<class R>() {
-    if (o.symmetry == "none") return run_without_symmetry<R>(o, out);
-    return run_flow<R>(o, out, [](auto vertex) { return vertex; });
+  return at_precision(o, [&]<class R>(uni20::Precision p) {
+    if (o.symmetry == "none") return run_without_symmetry<R>(o, out, p);
+    return run_flow<R>(o, out, p, [](auto vertex) { return vertex; });
   });
 }
 } // namespace uni20::examples::clock_potts_hotrg
