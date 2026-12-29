@@ -11,8 +11,8 @@
 #include "abelian_hotrg.hpp"
 #include "abelian_hotrg_replay.hpp"
 #include "charge_labels.hpp"
+#include "dense_tensors.hpp"
 
-#include <uni20/core/math_constants.hpp>
 #include <uni20/core/runtime_precision.hpp>
 #include <uni20/core/scalar_io.hpp>
 
@@ -91,7 +91,7 @@ template <uni20::Real R> struct measured_round
 ///          round.  No step is kept: the impurities take each isometry while the flow still holds it.
 /// \throws std::invalid_argument As abelian_hotrg::start, abelian_hotrg::flow and abelian_hotrg::expectation.
 template <uni20::Real R, class OnRound>
-  requires uni20::LapackScalar<R>
+  requires abelian_hotrg::cut_scalar<R>
 abelian_hotrg::flow_record<R>
 measured_run(abelian_hotrg::scaled_vertex<R> const& vertex, abelian_hotrg::site_tensor<R> magnetization,
              abelian_hotrg::site_tensor<R> energy, abelian_hotrg::cut_rule const& rule, int rounds, OnRound&& on_round)
@@ -127,7 +127,7 @@ template <uni20::Real R> [[nodiscard]] std::optional<R> scaling_dimension(R cons
   R const gap = top - value;
   R const log_ratio =
       abs(gap) <= value / R(2) ? uni20::math::log1p(gap / value) : uni20::math::log(top) - uni20::math::log(value);
-  R const x = R(blocks) * log_ratio / (R(2) * uni20::pi<R>);
+  R const x = R(blocks) * log_ratio / (R(2) * dense_tensors::detail::pi_value<R>(uni20::precision_of(vacuum)));
   return uni20::isfinite(x) ? std::optional<R>(x) : std::nullopt;
 }
 
@@ -148,9 +148,9 @@ template <uni20::Real R> struct sector_levels
 ///          it can stop on closely spaced third and fourth levels before they converge.  A residue becomes
 ///          the engine's charge through the tensor's charge_group.
 /// \throws std::invalid_argument As abelian_hotrg::block_ring_levels, for `blocks` other than 1, 2 or 3, and
-///         as charge_labels::charge_group::of.
+///         as charge_labels::charge_group::of; or, for `blocks` other than 1, if the element type is not a
+///         `uni20::LapackReal`, which the Arnoldi rings need.
 template <uni20::Real R, class Storage>
-  requires uni20::LapackReal<R>
 [[nodiscard]] std::vector<sector_levels<R>> read_ring_levels(abelian_hotrg::site_tensor<R, Storage> const& t,
                                                              int blocks, int q, abelian_hotrg::idx count,
                                                              abelian_hotrg::idx krylov_dimension)
@@ -171,14 +171,20 @@ template <uni20::Real R, class Storage>
     }
     return levels;
   }
-  abelian_hotrg::ring_options const options{
-      .count = count, .krylov_dimension = krylov_dimension, .momentum = abelian_hotrg::ring_momentum::zero};
-  for (int charge = 0; charge < q; ++charge)
+  if constexpr (uni20::LapackReal<R>)
   {
-    auto ring = abelian_hotrg::block_ring_levels(t, blocks, group.qnum(charge), abelian_hotrg::charge_sign{}, options);
-    levels[static_cast<std::size_t>(charge)] = {std::move(ring.eigenvalues), ring.residual, ring.converged};
+    abelian_hotrg::ring_options const options{
+        .count = count, .krylov_dimension = krylov_dimension, .momentum = abelian_hotrg::ring_momentum::zero};
+    for (int charge = 0; charge < q; ++charge)
+    {
+      auto ring =
+          abelian_hotrg::block_ring_levels(t, blocks, group.qnum(charge), abelian_hotrg::charge_sign{}, options);
+      levels[static_cast<std::size_t>(charge)] = {std::move(ring.eigenvalues), ring.residual, ring.converged};
+    }
+    return levels;
   }
-  return levels;
+  else
+    throw std::invalid_argument("the rings of two and three tensors need fp32, fp64 or fp128");
 }
 
 } // namespace uni20::examples::clock_potts_hotrg
