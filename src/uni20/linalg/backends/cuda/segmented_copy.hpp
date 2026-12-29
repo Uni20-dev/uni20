@@ -50,6 +50,45 @@ template <class Scalar> consteval CopyRepresentation copy_representation()
   return rep;
 }
 
+/// \brief Bind logical buffers once for one or more segmented copies on a stream.
+/// \pre Bind all destinations before sources. Disjoint source and destination
+///      views of a single buffer then share its write access.
+template <class Scalar> class SegmentedCopyAccess {
+    using Buffer = cuda::CudaBuffer<Scalar>;
+    using Access = std::variant<cuda::ReadAccess<Scalar>, cuda::WriteAccess<Scalar>>;
+
+  public:
+    SegmentedCopyAccess(cuda::Stream const& stream, std::size_t count) : stream_(stream) { accesses_.reserve(count); }
+
+    Scalar* destination(cuda::CudaBufferView<Scalar> view)
+    {
+      auto* buffer = &view.buffer();
+      auto it = accesses_.find(buffer);
+      if (it == accesses_.end()) it = accesses_.emplace(buffer, buffer->write_synchronized_with(stream_)).first;
+      return std::get<1>(it->second).data() + view.element_offset();
+    }
+
+    Scalar const* source(cuda::CudaBufferView<Scalar const> view)
+    {
+      auto const* buffer = &view.buffer();
+      auto it = accesses_.find(buffer);
+      if (it == accesses_.end()) it = accesses_.emplace(buffer, buffer->read_synchronized_with(stream_)).first;
+      return std::visit([](auto const& access) -> Scalar const* { return access.data(); }, it->second) +
+             view.element_offset();
+    }
+
+    void release() &&
+    {
+      cuda::AccessCompletion const completion(stream_);
+      for (auto& [buffer, access] : accesses_)
+        std::visit([&](auto& lease) { completion.release(lease); }, access);
+    }
+
+  private:
+    cuda::Stream const& stream_;
+    std::unordered_map<Buffer const*, Access> accesses_;
+};
+
 /// \brief Collect strided, same-device copies of a single stored element type.
 /// \details Ranks may differ between segments. Empty segments need no
 ///          storage. Acquire each touched buffer once and publish one shared
@@ -59,13 +98,10 @@ template <class Scalar> consteval CopyRepresentation copy_representation()
 template <class Scalar>
   requires supports_elementwise_copy<Scalar>
 class SegmentedCopy {
-    using Buffer = cuda::CudaBuffer<Scalar>;
     struct Binding
     {
-        Buffer* destination;
-        Buffer const* source;
-        std::size_t destination_offset;
-        std::size_t source_offset;
+        cuda::CudaBufferView<Scalar> destination;
+        cuda::CudaBufferView<Scalar const> source;
     };
     static constexpr auto representation = copy_representation<Scalar>();
 
@@ -95,7 +131,7 @@ class SegmentedCopy {
       auto src = input.data_descriptor();
       int const device = dst.buffer().device().ordinal();
       if (device != src.buffer().device().ordinal() ||
-          (!bindings_.empty() && device != bindings_.front().destination->device().ordinal()))
+          (!bindings_.empty() && device != bindings_.front().destination.buffer().device().ordinal()))
         return false;
 
       auto const begin = this->size();
@@ -106,7 +142,7 @@ class SegmentedCopy {
         auto const& d = plan.dimensions[i - 1];
         table_.axes.push_back({static_cast<std::size_t>(d.extent), d.strides[0], d.strides[1]});
       }
-      bindings_.push_back({&dst.buffer(), &src.buffer(), dst.element_offset(), src.element_offset()});
+      bindings_.push_back({dst, src});
       return true;
     }
 
@@ -116,34 +152,16 @@ class SegmentedCopy {
     void enqueue(cuda::Stream const& stream) &&
     {
       if (bindings_.empty()) return;
-      auto const device = bindings_.front().destination->device();
+      auto const device = bindings_.front().destination.buffer().device();
       CHECK_EQUAL(device.ordinal(), stream.device());
       cuda::ScopedDevice guard(stream.device());
-      using Access = std::variant<cuda::ReadAccess<Scalar>, cuda::WriteAccess<Scalar>>;
-      std::unordered_map<Buffer const*, Access> accesses;
-      accesses.reserve(bindings_.size());
-      // Acquire destinations first. A buffer used for disjoint reads and
-      // writes needs only write access, independent of the segment order.
+      SegmentedCopyAccess<Scalar> accesses(stream, bindings_.size());
       for (std::size_t i = 0; i < bindings_.size(); ++i)
-      {
-        auto const& b = bindings_[i];
-        auto it = accesses.find(b.destination);
-        if (it == accesses.end())
-          it = accesses.emplace(b.destination, b.destination->write_synchronized_with(stream)).first;
-        table_.segments[i].destination = std::get<1>(it->second).data() + b.destination_offset;
-      }
+        table_.segments[i].destination = accesses.destination(bindings_[i].destination);
       for (std::size_t i = 0; i < bindings_.size(); ++i)
-      {
-        auto const& b = bindings_[i];
-        auto it = accesses.find(b.source);
-        if (it == accesses.end()) it = accesses.emplace(b.source, b.source->read_synchronized_with(stream)).first;
-        table_.segments[i].source =
-            std::visit([](auto const& access) -> Scalar const* { return access.data(); }, it->second) + b.source_offset;
-      }
+        table_.segments[i].source = accesses.source(bindings_[i].source);
       enqueue_segmented_copy(std::move(table_), representation, stream, device.capabilities().memory_pools_supported);
-      cuda::AccessCompletion const completion(stream);
-      for (auto& [buffer, access] : accesses)
-        std::visit([&](auto& lease) { completion.release(lease); }, access);
+      std::move(accesses).release();
       bindings_.clear();
     }
 

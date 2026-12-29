@@ -404,6 +404,38 @@ groups over disjoint workspaces. A fixed configuration retains a deterministic
 reduction order. Accumulating inside BLAS can round differently from adding
 each temporary product in a separate pass.
 
+### CUDA block products by coupled charge
+
+A local BlockTensor worklist can use one ordinary cuBLAS GEMM per coupled
+charge. The planner visits the bound products in stable result order.
+It adds the charges on the contracted prefix of the right codomain, including
+fixed factors and duals. Within each charge it assigns rows, columns and
+inner slices by the **full** left-open, right-open and contracted coordinate
+tuples respectively. Repeated charges keep distinct slices. Coordinate-only
+factors select slices without adding a dense axis.
+
+The planner runs on each call, before acquiring an execution stream. It
+requires unique fusion, bosonic braiding, a contracted block coordinate,
+one CUDA resource set, forward strided blocks and one common cuBLAS scalar
+type. Raw CUDA views and conjugated inputs are supported. A user contraction
+selector takes precedence. Packing must save at least 64 products relative
+to the bound worklist, and the sum of `M*N*K` over packed charges must be
+at most 1.25 times the corresponding sum over the original block products.
+Thus a single block, a short list and strongly sparse inputs retain ordinary
+dispatch.
+
+Charges are grouped in first-encounter order under the
+[CUDA matrix budget](../backends/cuda/runtime.md#block-contraction-packing).
+If any charge cannot fit alone or a dimension exceeds the cuBLAS integer
+range, the whole worklist keeps ordinary dispatch. Each group uses a
+[segmented copy](../backends/cuda/segmented_strided_elementwise.md#implemented-copy)
+to pack participating blocks once per operand, then a second copy to scatter
+only bound outputs through their actual layouts. Missing inputs in a packed
+rectangle are numerical zeros. The owner, allowed keys and placement stay
+unchanged. Matrix scratch is reused in stream order, with a single completion
+for the participating buffers. A fixed configuration uses a fixed inner order.
+A single GEMM can round differently from accumulating separate products.
+
 ### Backend selection
 
 An ordered contraction list initially provides priority-based runtime selection

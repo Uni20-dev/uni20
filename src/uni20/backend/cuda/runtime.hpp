@@ -41,6 +41,7 @@ namespace detail
 class AllocationReclaimer;
 class CompletionEventPool;
 inline constexpr std::size_t default_idle_completion_events = 64;
+inline constexpr std::size_t default_contraction_pack_bytes = 512 * 1024 * 1024;
 class StreamWaiter;
 template <typename T> class CudaAllocation;
 } // namespace detail
@@ -287,6 +288,7 @@ class DeviceResources {
         unsigned int stream_flags = cudaStreamNonBlocking;
         std::optional<std::size_t> max_cutensornet_handles{};
         std::size_t max_idle_completion_events = detail::default_idle_completion_events;
+        std::size_t contraction_pack_bytes = detail::default_contraction_pack_bytes;
     };
 
     /// \brief Create isolated resources for one CUDA device.
@@ -299,6 +301,9 @@ class DeviceResources {
 
     /// \brief Return the device served by this resource set.
     [[nodiscard]] Device device() const noexcept { return device_; }
+
+    /// \brief Maximum bytes of packed matrices per block contraction. Zero disables packing.
+    [[nodiscard]] std::size_t contraction_pack_bytes() const noexcept { return contraction_pack_bytes_; }
 
     /// \brief Maximum number of cuTensorNet handle owners on this device, or unlimited.
     [[nodiscard]] std::optional<std::size_t> max_cutensornet_handles() const noexcept
@@ -370,6 +375,7 @@ class DeviceResources {
 
     Device device_;
     std::optional<std::size_t> max_cutensornet_handles_;
+    std::size_t contraction_pack_bytes_;
     std::shared_ptr<detail::CompletionEventPool> completion_events_;
     StreamPool streams_;
     StreamPool transfer_streams_;
@@ -421,6 +427,9 @@ struct RuntimeConfig
     /// Minimum release threshold for each enrolled device's default memory pool, in bytes.
     /// Unset uses UNI20_CUDA_POOL_RETAINED_BYTES or 256 MiB. Zero leaves the pool unchanged.
     std::optional<std::size_t> pool_retained_bytes{};
+    /// Packed matrix budget per CUDA block contraction. Zero disables packing.
+    /// Unset uses UNI20_CUDA_CONTRACTION_PACK_BYTES or 512 MiB.
+    std::optional<std::size_t> contraction_pack_bytes{};
 };
 
 /// \brief Scoped owner of the process-wide CUDA resource installation.

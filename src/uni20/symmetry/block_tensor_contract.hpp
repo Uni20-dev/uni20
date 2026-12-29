@@ -18,6 +18,10 @@
 #include <uni20/symmetry/block_tensor_repartition.hpp>
 #include <uni20/tensor/transform.hpp>
 
+#if UNI20_BACKEND_CUBLAS
+#include <uni20/symmetry/cuda_block_contraction.hpp>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -512,6 +516,27 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
   }
   if (!bindings.empty()) group_offsets.push_back(bindings.size());
   constexpr auto output_permutation = make_pairwise_output_dense_permutation<Traits>();
+
+#if UNI20_BACKEND_CUBLAS
+  {
+    using Left = block_tensor_const_block_t<LeftTensor>;
+    using Right = block_tensor_const_block_t<RightTensor>;
+    using Output = block_tensor_mutable_block_t<OutputTensor>;
+    using Operation = linalg::contract_op<left_type::dense_block_order(), Traits::right_type::dense_block_order(),
+                                          Traits::contracted_dense_count>;
+    using Override = linalg::backend_selector_override<Operation, CudaStorage>;
+    if constexpr (Traits::contracted_has_key && StridedTensorView<Left> && StridedTensorView<Right> &&
+                  MutableStridedTensorView<Output> && std::same_as<tensor_storage_policy_t<Left>, CudaStorage> &&
+                  std::same_as<tensor_storage_policy_t<Right>, CudaStorage> &&
+                  std::same_as<tensor_storage_policy_t<Output>, CudaStorage> &&
+                  !requires(Operation const& op) { Override::select(op); } &&
+                  cuda_block_contraction::Supported<value_type, mutable_tensor_mdspec_t<Output>, tensor_mdspec_t<Left>,
+                                                    tensor_mdspec_t<Right>>)
+    {
+      if (cuda_block_contraction::try_contract<Traits, output_permutation>(output, left, right, bindings)) return;
+    }
+  }
+#endif
 
 #if UNI20_BACKEND_BLAS
   constexpr auto k = Traits::contracted_dense_count;

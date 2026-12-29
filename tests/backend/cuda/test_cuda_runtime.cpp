@@ -229,6 +229,25 @@ TEST_F(CudaDeviceTest, RuntimeRaisesAndRestoresDefaultPoolThreshold)
   check(8192, 8192);
 }
 
+TEST_F(CudaDeviceTest, ContractionPackBudgetPrefersProgramThenEnvironment)
+{
+  uni20::test::EnvVarGuard env("UNI20_CUDA_CONTRACTION_PACK_BYTES");
+  auto budget = [](std::optional<std::size_t> configured = {}) {
+    auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .contraction_pack_bytes = configured});
+    return runtime.device_resources(0).contraction_pack_bytes();
+  };
+  env.unset();
+  EXPECT_EQ(budget(), 512u * 1024 * 1024);
+  env.set("4097");
+  EXPECT_EQ(budget(), 4097u);
+  EXPECT_EQ(budget(0), 0u);
+  env.set("0");
+  EXPECT_EQ(budget(), 0u);
+  env.set("12MB");
+  EXPECT_THROW(budget(), std::invalid_argument);
+  EXPECT_EQ(budget(7), 7u);
+}
+
 TEST_F(CudaDeviceTest, ScopedRuntimeInstallsCanonicalDeviceResources)
 {
   ASSERT_FALSE(uni20::cuda::is_initialized());
