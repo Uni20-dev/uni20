@@ -147,8 +147,8 @@ single K group. Each product writes a disjoint slice with the original
 `beta`, even when the output matrices interleave in memory. A zero input
 batch stride reuses that matrix in every product.
 
-For serial batches of immediate host complex matrices, a BLAS call per
-product can cost more than the arithmetic. If all three layouts fit BLAS
+For serial batches of immediate host complex fp32 or fp64 matrices, a BLAS
+call per product can cost more than the arithmetic. If all three layouts fit BLAS
 and either input needs conjugation without transpose, the default looped
 selector uses indexed CPU GEMM below square order 4 with native `R`, or
 below order 5 when a copy would be needed. For a rectangular product it
@@ -161,21 +161,25 @@ OpenBLAS 0.3.26.
 A conjugate transpose that BLAS can express with `C` stays eligible at
 every size. Provider-only requests retain their selected backends.
 
-For immediate host BLAS operands of the four native scalar types, the
-planner's unique output mapping establishes independence across all outer
+For immediate host BLAS operands of real or complex fp32, fp64 or binary128,
+the planner's unique output mapping establishes independence across all outer
 tuples. Let `P` count all products, including the entries of each regular
-batch. When `P > 1` and `P * M * N * K >= 16,777,216`, the selected BLAS
-kernel divides the linearized products into balanced contiguous ranges.
+batch. When `P > 1` and `P * M * N * K` reaches the scheduling threshold,
+the selected BLAS kernel divides the products into balanced contiguous ranges.
+The threshold is 16,777,216 for fp32 and fp64 and 32,768 for binary128.
+This includes products that require layout repair. For example, eight
+batches of eight binary128 products of shape 8 × 8 × 8 reach the threshold
+together even though each batch alone contains only 4,096 multiply-adds.
 The number of ranges is bounded by the available concurrency and, for
 layout repair, the number of scratch sets that fit the budget. Two or more
-ranges run as one isolated scheduler batch. This includes general-stride
-BLIS and layout repair. Parallel traversal varies free indices with smaller
+ranges run as one isolated scheduler batch. Native general-stride BLIS
+uses the same rule. Parallel traversal varies free indices with smaller
 output strides first to group nearby writes, giving priority to indices
 that keep a staged input fixed. A large product can itself use tiles when
 there are fewer ranges than participants, including when the scratch limit
 leaves only one range.
 
-Binary80, binary128 and finite MPFR/MPC apply the
+Binary80 and finite MPFR/MPC apply the
 [extended GEMM threshold](mdspan_dispatch.md#single-products-and-scheduled-batches)
 to each regular batch independently. A product that reaches GEMM through
 the packed contraction strategy uses the same single-product tiling rule.

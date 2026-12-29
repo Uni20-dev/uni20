@@ -1146,8 +1146,9 @@ participant or no scheduler the packed adapters retain the serial loop.
 
 For a [looped host contraction](tensor_contraction.md) with multiple
 participants, the planner can prove independence across several regular
-batches. The BLAS backend then applies the same work threshold to all of
-their products together and groups adjacent products into ranges.
+batches. For native BLAS types and binary128, direct calls and layout
+repair then apply the scalar's threshold to the combined work and group
+adjacent products into ranges.
 
 In a direct BLAS batch with `count < async::batch_concurrency()`, each entry that meets
 the single-product threshold can submit its own isolated tile batch.

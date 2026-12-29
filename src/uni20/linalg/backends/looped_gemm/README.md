@@ -11,9 +11,11 @@ to its ordinary GEMM implementations. A backend that declines the first batch
 allows the next contraction strategy to try. Once a batch has written output,
 failure to dispatch a later batch is terminal for that contraction.
 
-For immediate native host operands, the first dispatch gives the BLAS
-candidates access to the full loop. Direct BLAS, general-stride BLIS and
-layout repair can cover every tuple in one isolated scheduler batch.
+For immediate host operands of native BLAS types and binary128, the first
+dispatch gives the BLAS candidates access to the full loop. Direct BLAS
+and layout repair can cover every tuple in one isolated scheduler batch,
+as can general-stride BLIS for native types. The work threshold depends
+on the product scalar type.
 Other candidates keep their selector positions and handle one regular
 batch at a time. Each range owns its repair scratch and reuses a gathered
 input while its origin stays fixed. The serial repair loop retains the
