@@ -2,24 +2,31 @@
 #pragma once
 #include "abelian_hotrg.hpp"
 #include "charge_labels.hpp"
-#include <uni20/core/math_constants.hpp>
+#include "dense_tensors.hpp"
 
 namespace uni20::examples::xy_hotrg
 {
 namespace hotrg = uni20::examples::abelian_hotrg;
 using hotrg::idx;
 
-template <class R> R missing() { return uni20::numeric_limits<R>::quiet_NaN(); }
+// The quiet NaN that marks a value which was not read; an mpreal NaN carries the precision p.
+template <class R> R missing([[maybe_unused]] uni20::Precision p)
+{
+  if constexpr (requires { R("nan", p); })
+    return R("nan", p);
+  else
+    return uni20::numeric_limits<R>::quiet_NaN();
+}
 
 // Near degeneracy the relative gap retains digits lost by subtracting two logs.
 // Away from degeneracy, separate logs also accommodate an unrepresentable ratio.
 template <class R> R scaling_dimension(R vacuum, R level, int blocks)
 {
-  if (!(vacuum > R(0) && level > R(0))) return missing<R>();
+  if (!(vacuum > R(0) && level > R(0))) return missing<R>(uni20::precision_of(level));
   R const gap = vacuum - level;
   R const log_ratio = uni20::math::abs(gap) <= level / R(2) ? uni20::math::log1p(gap / level)
                                                             : uni20::math::log(vacuum) - uni20::math::log(level);
-  return R(blocks) * log_ratio / (R(2) * uni20::pi<R>);
+  return R(blocks) * log_ratio / (R(2) * dense_tensors::detail::pi_value<R>(uni20::precision_of(vacuum)));
 }
 // The scaling dimensions the level spectroscopy reads on a ring of `blocks` tensors,
 // X = (m / 2 pi) ln(lam_0 / lam) against the periodic charge-0 vacuum lam_0: one level of each
@@ -82,7 +89,7 @@ sector_levels<R> read_sectors(hotrg::site_tensor<R, Storage> const& t, int block
     std::vector<R> x;
     for (auto const& lam : levels)
     {
-      x.push_back(p0.empty() ? missing<R>() : scaling_dimension(p0.front(), lam, blocks));
+      x.push_back(p0.empty() ? missing<R>(uni20::precision_of(lam)) : scaling_dimension(p0.front(), lam, blocks));
     }
     return x;
   };
@@ -100,7 +107,7 @@ template <class R> struct zero
 {
     int changes = 0; // sign changes on the grid; the first one is located
     idx below = 0;   // grid point just below the located zero
-    R linear = missing<R>(), quadratic = missing<R>();
+    R linear = missing<R>(uni20::native_precision<R>()), quadratic = missing<R>(uni20::native_precision<R>());
 };
 
 template <class R> zero<R> zero_of(std::vector<R> const& x, std::vector<R> const& f)
