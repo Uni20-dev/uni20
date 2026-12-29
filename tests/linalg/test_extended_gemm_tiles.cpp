@@ -3,6 +3,7 @@
 
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/async/tbb_scheduler.hpp>
+#include <uni20/linalg/backends/blas/packed_gemm.hpp>
 #include <uni20/linalg/blas/gemm_tiles.hpp>
 #include <uni20/mdspan/transform_view.hpp>
 
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -210,6 +212,152 @@ template <class Case> void check_batch(RecordingScheduler& scheduler)
     ASSERT_TRUE(x == Case::scalar(459));
 }
 
+#if UNI20_HAS_MPLAPACK_FLOAT80 || UNI20_HAS_MPLAPACK_MPREAL
+template <class Case> void check_gemm_storage()
+{
+  using S = typename Case::scalar_type;
+  using R = typename Case::real_type;
+  auto const p = Case::precision();
+  constexpr index_type n = 32;
+  auto mapping = [](bool padded) {
+    return batch::Mapping{batch::Extents{n, n}, std::array<index_type, 2>{1, n + padded}};
+  };
+  // Exact, narrower and wider inputs all round once to the operation precision.
+  std::array<S, 21> samples;
+  for (int i = 0; i < 21; ++i)
+  {
+    auto x = Case::scalar(R(i + 1), R(i % 5 - 2)) / S(23);
+    if constexpr (Case::runtime)
+      if (i % 3) x = x.at(Precision::bits(i % 3 == 1 ? 67 : 301));
+    samples[i] = x;
+  }
+  auto const guard = Case::scalar(-7);
+  auto run = [&](bool pad_a, bool pad_b, bool pad_c) {
+    std::vector<S> a(n * (n + 1)), b(n * (n + 1)), c(n * (n + 1), guard);
+    auto lhs = batch::span(a.data(), mapping(pad_a));
+    auto rhs = batch::span(b.data(), mapping(pad_b));
+    auto out = batch::span(c.data(), mapping(pad_c));
+    for (index_type j = 0; j < n; ++j)
+      for (index_type i = 0; i < n; ++i)
+      {
+        lhs[i, j] = samples[(i + 5 * j) % samples.size()];
+        rhs[i, j] = samples[(2 * i + j) % samples.size()];
+        out[i, j] = Case::scalar(int(i - j), int(j));
+      }
+    auto left = make_const_mdspan(lhs), right = make_const_mdspan(rhs);
+    linalg::detail::dispatch_at_precision<S>(BlasBackend{}, gemm_op{}, p, out, Case::scalar(2), left, right,
+                                             Case::scalar(-3));
+    std::vector<S> result;
+    for (index_type j = 0; j < n; ++j)
+    {
+      if (pad_c)
+      {
+        EXPECT_TRUE(c[j * (n + 1) + n] == guard);
+      }
+      for (index_type i = 0; i < n; ++i)
+      {
+        Case::expect_precision(out[i, j]);
+        result.push_back(out[i, j]);
+      }
+    }
+    return result;
+  };
+
+  // Force all three logical copies for the reference. Compare components
+  // exactly for every combination of borrowed and packed operands.
+  async::ScopedScheduler none(nullptr);
+  auto const reference = run(true, true, true);
+  for (int threads : {1, 4})
+  {
+    async::TbbScheduler scheduler(threads);
+    async::ScopedScheduler use(&scheduler);
+    for (int mask = 0; mask < 8; ++mask)
+    {
+      SCOPED_TRACE(testing::Message() << threads << " participants, padding mask " << mask);
+      EXPECT_TRUE(run(mask & 1, mask & 2, mask & 4) == reference);
+    }
+  }
+
+  // Test the storage decision separately, since an unnecessary pack also
+  // gives the correct product. A conjugating accessor changes logical values.
+  std::vector<S> data(n * (n + 1), Case::scalar(3, 4));
+  auto compact = batch::span(data.data(), mapping(false));
+  std::optional<DenseMatrix<S>> scratch;
+  auto direct = packed_detail::gemm_values<S const>(compact, p, true, scratch);
+  EXPECT_EQ(direct.data(), data.data());
+  EXPECT_EQ(direct.size(), n * n);
+  EXPECT_EQ(packed_detail::gemm_values<S>(compact, p, false, scratch).data(), data.data());
+  // A single column is compact even when its unused column stride is padded.
+  auto column = batch::span(data.data(), batch::Mapping{batch::Extents{n, 1}, std::array<index_type, 2>{1, n + 1}});
+  EXPECT_EQ(packed_detail::gemm_values<S const>(column, p, true, scratch).data(), data.data());
+  EXPECT_FALSE(scratch);
+  auto padded = batch::span(data.data(), mapping(true));
+  EXPECT_NE(packed_detail::gemm_values<S const>(padded, p, true, scratch).data(), data.data());
+  if constexpr (Case::is_complex)
+  {
+    auto conjugated = uni20::conj(compact);
+    auto packed = packed_detail::gemm_values<S const>(conjugated, p, true, scratch);
+    EXPECT_NE(packed.data(), data.data());
+    EXPECT_TRUE(packed.front() == Case::scalar(3, -4));
+  }
+}
+
+template <class Case> void check_compact_update()
+{
+  using S = typename Case::scalar_type;
+  auto const p = Case::precision();
+  auto a = Case::matrix(2, 2);
+  auto c = Case::matrix(2, 2);
+  for (int i = 0; i < 2; ++i)
+    for (int j = 0; j < 2; ++j)
+    {
+      a[i, j] = unread<Case>();
+      c[i, j] = Case::scalar(3);
+    }
+  linalg::gemm(BlasBackend{}, c, 0, a, a, 2, p);
+  for (auto const& x : c.storage())
+    ASSERT_TRUE(x == Case::scalar(6));
+  auto left = Case::matrix(2, 0), right = Case::matrix(0, 2);
+  linalg::gemm(BlasBackend{}, c, 1, left, right, -1, p);
+  for (auto const& x : c.storage())
+    ASSERT_TRUE(x == Case::scalar(-6));
+
+  // A late conversion failure must leave the prepared C untouched.
+  a[0, 0] = a[1, 0] = a[0, 1] = Case::scalar(2);
+  if constexpr (Case::runtime)
+  {
+    EXPECT_THROW(linalg::gemm(BlasBackend{}, c, 1, a, a, 1, p), std::logic_error);
+    for (auto const& x : c.storage())
+      ASSERT_TRUE(x == Case::scalar(-6));
+  }
+  a[1, 1] = Case::scalar(2);
+  for (auto& x : c.storage())
+    x = unread<Case>();
+  // The two read-only operands may share storage.
+  linalg::gemm(BlasBackend{}, c, 1, a, a, 0, p);
+  for (auto const& x : c.storage())
+  {
+    ASSERT_TRUE(x == Case::scalar(8));
+    Case::expect_precision(x);
+  }
+  if constexpr (Case::runtime)
+  {
+    // A single product isolates output rounding from the order of accumulation.
+    auto one = Case::matrix(1, 1);
+    one[0, 0] = Case::scalar(1);
+    for (auto q : {Precision::bits(67), Precision::bits(301)})
+    {
+      DenseMatrix<S> other(1, 1, q);
+      other[0, 0] = S(-1, q) / S(3, q);
+      auto const expected = Case::scalar(1) + other[0, 0].at(p);
+      linalg::gemm(BlasBackend{}, other, 1, one, one, 1, p);
+      ASSERT_TRUE((other[0, 0] == expected));
+      Case::expect_precision(other[0, 0]);
+    }
+  }
+}
+#endif
+
 template <PrecisionKind Kind> void check_family()
 {
   check_product<PrecisionCase<Kind, false>>();
@@ -221,6 +369,13 @@ template <PrecisionKind Kind> void check_family()
 
 #if UNI20_HAS_MPLAPACK_FLOAT80
 TEST(ExtendedGemmTiles, Binary80) { check_family<PrecisionKind::float80>(); }
+TEST(ExtendedGemmTiles, Binary80CompactAndPadded)
+{
+  check_gemm_storage<PrecisionCase<PrecisionKind::float80, false>>();
+  check_gemm_storage<PrecisionCase<PrecisionKind::float80, true>>();
+  check_compact_update<PrecisionCase<PrecisionKind::float80, false>>();
+  check_compact_update<PrecisionCase<PrecisionKind::float80, true>>();
+}
 #endif
 #if UNI20_BACKEND_BLAS && UNI20_HAS_MPLAPACK_FLOAT128 && defined(MPLAPACK_BINARY128_MODE) &&                           \
     (MPLAPACK_BINARY128_MODE != MPLAPACK_BINARY128_MODE_LDBL)
@@ -271,6 +426,13 @@ TEST(ExtendedGemmTiles, EachTileAndWholeBatchEntryUsesCallerRange)
       ASSERT_EQ((c[i, j]), expected);
 }
 
+TEST(ExtendedGemmTiles, MpfrCompactAndPadded)
+{
+  check_gemm_storage<PrecisionCase<PrecisionKind::mp128, false>>();
+  check_gemm_storage<PrecisionCase<PrecisionKind::mp128, true>>();
+  check_compact_update<PrecisionCase<PrecisionKind::mp128, false>>();
+  check_compact_update<PrecisionCase<PrecisionKind::mp128, true>>();
+}
 TEST(ExtendedGemmTiles, Mpfr) { check_family<PrecisionKind::mp128>(); }
 TEST(ExtendedGemmTiles, Mpfr256) { check_family<PrecisionKind::mp256>(); }
 #endif

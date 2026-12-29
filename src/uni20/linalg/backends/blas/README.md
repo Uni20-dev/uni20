@@ -27,15 +27,16 @@ errors. Tensor contraction is an operation-specific strategy backend above
 this layer and delegates its projected rank-two operands through `gemm_op`.
 
 When MPLAPACK MPFR is configured, `gemm.hpp` also includes `mpfr.hpp`, whose
-`BlasBackend` specialization packs logical `mpreal`/`complex<mpreal>` values and
+`BlasBackend` specialization accepts logical `mpreal`/`complex<mpreal>` values and
 passes an explicit working precision to the provider. This specialization is
 available even when native BLAS is disabled. Exact GEMM declines without touching
 operands so the CPU reference kernel can perform rational arithmetic.
 
 `binary80.hpp` supplies binary80 real/complex GEMM under the same `BlasBackend`,
 including when native BLAS is disabled. Provider representation conversion stays
-in the compiled MPLAPACK adapter. `packed_gemm.hpp` shares the logical packing
-and copy-back of these two scalar families. Large products pass a synchronous
+in the compiled MPLAPACK adapter. For both scalar families, `packed_gemm.hpp`
+borrows each compact column-major host matrix with a default accessor and
+packs other views through their accessors. Large products pass a synchronous
 tile runner to the provider adapter, which converts each operand once.
 Uniform batches reach these kernels through the portable batch selector.
 Binary128 uses the direct descriptors and batch submission above.

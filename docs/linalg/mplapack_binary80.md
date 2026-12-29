@@ -28,8 +28,9 @@ MPLAPACK may use the distinct GCC `_Float64x` type, despite its identical
 numerical format. Its type stays private to the compiled adapter. Arrays are
 converted by value, including complex components, without a double-precision
 intermediate or pointer reinterpretation. Configure-time checks verify the
-provider format. This implementation packs logical host values and then packs
-provider arrays; it is not a zero-copy adapter.
+provider format. For [GEMM](mdspan_dispatch.md#single-products-and-scheduled-batches),
+the adapter converts directly from and to compact column-major host matrices
+with default accessors. Other views still need logical packing.
 
 GEMM specializes `BlasBackend`; solves, LU and decompositions specialize
 `LapackBackend`. Both families participate in ordinary host selection. There is

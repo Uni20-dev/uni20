@@ -183,9 +183,13 @@ an unsupported explicit selection reports dispatch failure.
 Provider objects have their own representation and destination-preserving
 assignment policy. The adapter constructs actual provider arrays, copies through
 MPFR/MPC APIs, and returns owning Uni20 values. It never reinterprets Uni20 arrays
-as provider arrays and never converts through native floating point. The current
-implementation first materializes logical host matrices and then packs provider
-arrays; eliminating the extra packing allocation is deferred.
+as provider arrays and never converts through native floating point.
+GEMM borrows each compact column-major matrix with a default accessor
+independently. It rounds exact or approximate inputs directly into provider
+objects at the operation precision. The adapter writes the result back
+through ordinary element assignment after the product finishes. A failure
+while converting inputs leaves the prepared output untouched. Other layouts
+and accessors retain the logical packing step.
 
 A lower-precision element keeps its existing approximation when copied into a
 higher-precision workspace. Higher-precision elements round to the selected
@@ -198,7 +202,7 @@ wrapper's cached rounding state. It accounts for first-use initialization and
 restores the prior defaults, override state and exponent bounds on normal and
 exceptional exits. No scope crosses an await or a handoff to another thread.
 For a [tiled GEMM](mdspan_dispatch.md#single-products-and-scheduled-batches)
-the caller converts the packed arrays once and releases its provider scope
+the caller converts the operands once and releases its provider scope
 before submitting the tiles. Each tile installs the requested precision
 and the caller's MPFR exponent bounds on its own thread. A batch of whole
 products also applies those bounds to logical packing and copy-back.
