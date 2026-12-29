@@ -22,6 +22,11 @@ Z(q) vertex or, for an external field,
 | `zn_vertex.hpp` | the Z(q) vertex built from a list of bond weights, as a block tensor and as dense spin-basis and charge-basis tensors, the block energy impurity, and the dense vertices, one-site impurities and energy impurities in a field |
 | `clock_potts_hotrg.hpp` | `coupling` and `field`, the example's ring reader, and `measured_run`, the block flow of a given vertex with its two impurities |
 | `hotrg_cuda.hpp` | `--execution=cuda` of both programs: the check for a device and the upload of a vertex |
+| `program_outputs.hpp` | `outputs` of both programs: the destinations of their tables and of the counts they write |
+| `program_run.hpp` | `request`, `run` and `refuse` of both programs: opening the outputs, running the calculation and reporting the outcome |
+| `cut_options.hpp` | the cut options of both programs: counts files, the cluster mode and the cut schedule |
+| `xy_tables.hpp` | the temperature grid, the ring level tables and the level crossings of the XY program |
+| `clock_potts_tables.hpp` | the ring level table and the exact `ln Z / N` at `q = 2` of the clock and Potts program |
 | `xy_hotrg_example.cpp` and the other `xy_hotrg_*` files | the XY executable, its checks and level spectroscopy |
 | `clock_potts_hotrg_example.cpp` and the other `clock_potts_hotrg_*` files | the clock and Potts executable and the table behind `--check` |
 
@@ -676,8 +681,9 @@ compare with the same closed form of `u`. On macOS arm64 the differences are
 run without symmetry has the same errors at these points: this error is the
 truncation at bond 8.
 
-The tests of the shared engine are GoogleTest suites of `uni20_models_tests`;
-the typed suites run each test once per precision.
+The tests of the shared engine and of the programs' cut options are GoogleTest
+suites of `uni20_models_tests`; the typed suites run each test once per
+precision.
 
 | File | Suite | Tests | Covers |
 | --- | --- | --- | --- |
@@ -692,6 +698,7 @@ the typed suites run each test once per precision.
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
 | `test_abelian_hotrg_labels.cpp` | `AbelianHotrgLabels` | 19 | no symmetry, parity and a product of factors; `with_empty_symmetry`: every element kept, legs that do not match refused, a stored flow, the same `ln Z / N`, `m` and `u` in the spin and charge bases; the order of exactly equal values; conjugate pairs on a product with a U(1) factor and on half-integer charges; charges of another symmetry and signs that are no symmetry, refused; the three rules of a twist; 14 typed tests, and 5 in fp64 only |
 | `test_abelian_hotrg_wide.cpp` | `AbelianHotrgWide` | 9 | the types of `cut_scalar`; the block flow against the dense flow with each Gram factorization; the replay and `measured_run` against the exact 2 x 2 torus in a field; parallel block storage; the one-tensor ring against the trace; `scaling_dimension` and `expectation` at the working precision, with the refusals of `expectation`; the rings of two and three tensors refused where Arnoldi does not run; 9 typed tests, in fp64 and, with the MPLAPACK kernels, in fp80 and in mpreal at 128 and 256 bits |
+| `test_cut_options.cpp` | `CutOptions` | 7 | `cut_options.hpp`: counts files of integer charges and of residues, what they refuse, the text written for a move, and the cut schedule of the options |
 
 In a build with cuBLAS and cuTENSOR, `uni20_abelian_hotrg_cuda_tests` compares the
 engine on a device with the host: `XyHotrgCuda` on the XY vertex, and `ZnHotrgCuda`
