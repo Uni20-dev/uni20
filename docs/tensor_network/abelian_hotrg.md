@@ -26,7 +26,7 @@ Z(q) vertex or, for an external field,
 | `program_run.hpp` | `request`, `run` and `refuse` of both programs: opening the outputs, running the calculation and reporting the outcome |
 | `cut_options.hpp` | the cut options of both programs: counts files, the cluster mode and the cut schedule |
 | `xy_tables.hpp` | the temperature grid, the ring level tables and the level crossings of the XY program |
-| `clock_potts_tables.hpp` | the ring level table and the exact `ln Z / N` at `q = 2` of the clock and Potts program |
+| `clock_potts_tables.hpp` | the ring level table and the exact zero-field `ln Z / N` at `q = 2` of the clock and Potts program |
 | `xy_hotrg_example.cpp` and the other `xy_hotrg_*` files | the XY executable, its checks and level spectroscopy |
 | `clock_potts_hotrg_example.cpp` and the other `clock_potts_hotrg_*` files | the clock and Potts executable and the table behind `--check` |
 

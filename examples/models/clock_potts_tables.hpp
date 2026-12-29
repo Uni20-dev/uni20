@@ -28,11 +28,11 @@ namespace uni20::examples::clock_potts_hotrg
 ///          of `K`.  Empty if `q` is not 2.
 /// \throws std::invalid_argument For q = 2, as dense_tensors::onsager_lnz, if the coupling is not positive
 ///         and finite.
-// The Onsager ln Z per site of sum exp(K sum s s'), 2 bonds per site, for the q = 2 models.
-// The 2-state clock weight exp(K cos(pi (a - b))) = exp(K s s') is that Ising model at coupling K.
-// The 2-state Potts weight exp(K delta) = exp(K / 2) exp((K / 2) s s'), so ln Z / N = K + onsager(K / 2).
 template <uni20::Real R> std::optional<R> exact_lnz(std::string_view model, int q, R const& K)
 {
+  // The Onsager ln Z per site of sum exp(K sum s s'), 2 bonds per site, for the q = 2 models.
+  // The 2-state clock weight exp(K cos(pi (a - b))) = exp(K s s') is that Ising model at coupling K.
+  // The 2-state Potts weight exp(K delta) = exp(K / 2) exp((K / 2) s s'), so ln Z / N = K + onsager(K / 2).
   if (q != 2) return std::nullopt;
   namespace dense = uni20::examples::dense_tensors;
   if (model == "potts") return K + dense::onsager_lnz<R>(K / R(2));
@@ -51,7 +51,6 @@ struct level_request
 /// \brief The table levels ("Ring levels") of a flow.
 /// \details A program calls add() for the coarse tensor of each round, then emit() once.  The table is
 ///          filled unattached and goes to its destinations in emit().
-/// \throws Whatever making the table throws.
 template <uni20::Real R> class level_table {
     static auto make_levels(uni20::Precision precision)
     {
@@ -69,7 +68,6 @@ template <uni20::Real R> class level_table {
   public:
     /// \brief Make the table, empty.
     /// \details `precision` is the working precision of the values.
-    /// \throws Whatever making the table throws.
     level_table(uni20::Precision precision, level_request asked)
         : asked_(std::move(asked)), levels_(make_levels(precision))
     {}
@@ -107,7 +105,6 @@ template <uni20::Real R> class level_table {
     /// \brief Attach the table to `out.multi` under the name levels and finish it.
     /// \details The table is finished even if `out.multi` is empty.  If the request's `levels` is 0, nothing
     ///          is attached or written.  Call once.
-    /// \throws Whatever program_run::outputs::emit throws.
     void emit(program_run::outputs& out)
     {
       if (asked_.levels) out.emit(levels_, "levels", out.multi);

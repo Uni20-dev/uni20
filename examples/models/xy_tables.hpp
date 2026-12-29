@@ -28,7 +28,6 @@ namespace uni20::examples::xy_hotrg
 
 /// \brief A value as a table cell, empty if the value is not finite.
 /// \details The cell of a level that is not there, and of a result that was not found, is empty.
-/// \throws Whatever copying the value throws.
 template <class R> std::optional<R> present(R value)
 {
   return isfinite(value) ? std::optional<R>(value) : std::nullopt;
@@ -94,9 +93,7 @@ struct ring_request
 ///          add_multi_tensor() for the same tensor after the other rows of the round, so that a failing
 ///          Arnoldi run still leaves the flow row on the screen.  A dimension that belongs to a level
 ///          which is not there is an empty cell.  The tables are filled unattached and go to their
-///          destinations in emit().  A session refers to an attached table, so the object must live as
-///          long as the function that calls emit().
-/// \throws Whatever making a table throws.
+///          destinations in emit().
 template <uni20::Real R> class ring_tables {
     static auto make_ring_eigenvalues(uni20::Precision precision)
     {
@@ -126,7 +123,6 @@ template <uni20::Real R> class ring_tables {
   public:
     /// \brief Make the three tables, empty.
     /// \details `precision` is the working precision of the values.
-    /// \throws Whatever making a table throws.
     ring_tables(uni20::Precision precision, ring_request asked)
         : precision_(precision), asked_(std::move(asked)), ring_eigenvalues_(make_ring_eigenvalues(precision)),
           final_levels_(make_final_levels(precision)), block_rings_(make_block_rings())
@@ -146,8 +142,6 @@ template <uni20::Real R> class ring_tables {
     /// \details All its levels go to ring_eigenvalues if the request says `record`.  If `log2_width` is the
     ///          request's `rounds`, the first `levels` levels of the charges 0, 1 and 2 go to final_levels.
     ///          `group` is the charge group of the symmetry of `t`.
-    /// \throws Whatever abelian_hotrg::ring_levels, the labelling of its charges and the appending of rows
-    ///         throw.
     template <class Storage>
     leading add_one_tensor(int log2_width, hotrg::site_tensor<R, Storage> const& t,
                            charge_labels::charge_group const& group)
@@ -172,7 +166,6 @@ template <uni20::Real R> class ring_tables {
     /// \brief Read the rings of the request's `block_rings` sizes and add their rows to block_rings.
     /// \details The rings are read by Arnoldi, which needs a LAPACK type: for any other type, as for an
     ///          empty list of sizes, nothing is added.
-    /// \throws Whatever read_sectors and the appending of rows throw.
     template <class Storage>
     void add_multi_tensor([[maybe_unused]] int log2_width, [[maybe_unused]] hotrg::site_tensor<R, Storage> const& t)
     {
@@ -199,7 +192,6 @@ template <uni20::Real R> class ring_tables {
     /// \details ring_eigenvalues goes to `out.records`; then final_levels to `out.multi`, if the request's
     ///          `rounds` and `levels` are not 0; then block_rings to `out.multi`, if a size was asked for.
     ///          Call once.
-    /// \throws Whatever program_run::outputs::emit throws.
     void emit(program_run::outputs& out)
     {
       out.emit(ring_eigenvalues_, "ring_eigenvalues", out.records);
@@ -218,11 +210,10 @@ template <uni20::Real R> class ring_tables {
 /// \brief The readings W, V, V2 and X1 of a temperature scan, and the table of their crossings.
 /// \details A program calls add() for each temperature of an ascending grid, each of its rounds and each
 ///          ring size, then emit() with that grid.
-/// \throws Whatever allocating the readings throws.
-template <uni20::Real R> class crossing_readings {
+///          The scalar is a LapackReal because the rings of several tensors are read by Arnoldi.
+template <uni20::LapackReal R> class crossing_readings {
   public:
     /// \brief Make room for the ring sizes `rings`, in the order of the option, and `rounds` rounds.
-    /// \throws Whatever allocating the readings throws.
     crossing_readings(std::vector<int> rings, int rounds) : rings_(std::move(rings))
     {
       for (int m : rings_)
@@ -243,7 +234,6 @@ template <uni20::Real R> class crossing_readings {
     /// \details `round` counts from 0.
     /// \pre `m` is one of the ring sizes, `round` is below the number of rounds, and the temperatures of one
     ///      round and size are added in the order of the grid.
-    /// \throws Whatever read_sectors throws.
     template <class Storage>
     reading add(std::size_t round, int m, hotrg::site_tensor<R, Storage> const& t, std::size_t krylov_dimension)
     {
@@ -264,7 +254,6 @@ template <uni20::Real R> class crossing_readings {
     ///          result of a scan: it is attached to `out.session` itself, so it reaches every destination and
     ///          single-table formats export it.  Call once.
     /// \pre Every ring size and round has one reading for each point of `grid`.
-    /// \throws Whatever making, attaching and filling the table throw.
     void emit(std::vector<R> const& grid, program_run::outputs& out) const
     {
       auto crossings = presentation::make_data_table(

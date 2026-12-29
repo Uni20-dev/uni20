@@ -11,11 +11,14 @@
 #include <uni20/async/tbb_scheduler.hpp>
 #include <uni20/cli/output.hpp>
 
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -37,10 +40,9 @@ struct request
 ///          program's metadata, which every output receives.  The time of `calculate`, and only of
 ///          it, is measured.  The counts file is created before `calculate` runs and is left as it is
 ///          if `calculate` fails; it is removed again if another output resolves to it.
-/// \return What `calculate` returns; a value other than 0 marks the run as failed.
 /// \throws std::runtime_error If the counts file cannot be created.
 /// \throws std::invalid_argument If the path of --write-counts is also the path of another file.
-/// \throws Whatever the outputs, `describe` or `calculate` throw.
+/// \return What `calculate` returns; a value other than 0 marks the run as failed.
 inline int run(presentation::program_info const& program, std::vector<std::string> invocation,
                cli::output_options output, request const& asked,
                std::function<void(metadata_document&)> const& describe, std::function<int(outputs&)> const& calculate)

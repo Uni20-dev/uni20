@@ -59,7 +59,7 @@ template <class T> T number(std::string_view text, std::string_view what)
 /// \details An empty path gives no moves, and so does a blank line.  The two kinds of label differ:
 ///          - Residues: a label outside 0 .. q-1 and a label repeated on a line are refused, because the
 ///            conversion to charges would reduce the one modulo q and keep only the first of two labels
-///            that name one charge.  Errors name the line of the file.
+///            that name one charge.  Errors name the line of the file, except for a text that is not a number.
 ///          - Integer charges: a label repeated on a line keeps the last count, and errors name no line.
 /// \throws std::invalid_argument If the file cannot be read, a word is not "label:count" with numbers
 ///         for both, or a residue is out of range or repeated.
@@ -138,7 +138,7 @@ struct cut_request
 {
     std::string rule = "pairs";           ///< "pairs" for conjugate pairs, anything else for the global rule.
     std::string clusters = "keep";        ///< As cluster_mode reads it.
-    std::size_t bond = 0;                 ///< Target bond dimension.
+    std::size_t bond;                     ///< Target bond dimension.
     double gap_window = 0;                ///< Reach to a wide gap as a fraction of the bond.
     std::optional<int> max_distance = {}; ///< Largest retained charge distance (--max-charge or --max-distance).
 };

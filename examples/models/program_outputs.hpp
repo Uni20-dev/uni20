@@ -28,7 +28,6 @@ struct outputs
 
     /// \brief Attach a further table to `destinations`, replaying all its rows there.
     /// \details Nothing is attached if `destinations` is empty.  The table stays open.
-    /// \throws Whatever output_session::attach throws.
     template <class Table> void additional(Table& table, std::string name, std::vector<std::size_t> const& destinations)
     {
       if (!destinations.empty()) session.attach(table, std::move(name), presentation::sink_replay::all, destinations);
@@ -36,7 +35,6 @@ struct outputs
 
     /// \brief Attach a complete table as additional() does, then finish it.
     /// \details The table is finished even if `destinations` is empty.
-    /// \throws Whatever additional() or the table's finish() throws.
     template <class Table> void emit(Table& table, std::string name, std::vector<std::size_t> const& destinations)
     {
       this->additional(table, std::move(name), destinations);
