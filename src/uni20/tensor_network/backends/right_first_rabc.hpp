@@ -33,7 +33,9 @@
 #include <atomic>
 #include <concepts>
 #include <cstddef>
+#include <limits>
 #include <numeric>
+#include <span>
 #include <stdexcept>
 #include <tuple>
 #include <type_traits>
@@ -152,7 +154,8 @@ template <uni20::RealOrComplex Scalar> struct BoundRabcTerm
     std::size_t b_ordinal;
     std::size_t c_ordinal;
     Scalar coefficient;
-    std::size_t product_end = 0; // Set on the first term of each (R,A) run.
+    std::size_t first_product = 0; // Shared (B,C) product.
+    std::size_t product_end = 0;   // Set on the first term of each (R,A) run.
 };
 
 struct RightFirstRabcOutput
@@ -216,9 +219,7 @@ struct RightFirstRabcGroup
     std::size_t c_ordinal;
 };
 
-template <class Terms>
-[[nodiscard]] auto make_right_first_groups(Terms const& terms,
-                                           std::vector<std::size_t>& term_group) -> std::vector<RightFirstRabcGroup>
+template <class Terms> [[nodiscard]] auto make_right_first_groups(Terms& terms) -> std::vector<RightFirstRabcGroup>
 {
   std::vector<std::size_t> order(terms.size());
   std::iota(order.begin(), order.end(), std::size_t{});
@@ -234,10 +235,78 @@ template <class Terms>
     auto const& term = terms[term_index];
     if (groups.empty() || groups.back().b_ordinal != term.b_ordinal || groups.back().c_ordinal != term.c_ordinal)
       groups.push_back({.b_ordinal = term.b_ordinal, .c_ordinal = term.c_ordinal});
-    term_group[term_index] = groups.size() - 1;
+    terms[term_index].first_product = groups.size() - 1;
   }
   return groups;
 }
+
+struct UnassignedRabcProducts
+{
+    static constexpr bool transposed = false;
+};
+
+// The environment join already numbers the distinct (B,C) pairs. The
+// transposed layout stores C B^T and contracts its second axis.
+template <bool Transposed> struct JoinedRabcProducts
+{
+    static constexpr bool transposed = Transposed;
+    std::size_t count;
+};
+
+// Fixed-precision host products are disjoint column-major slices. Keep
+// offsets rather than pointers so a copied schedule owns its own workspace.
+template <class Scalar> class PackedRabcProducts {
+    using matrix_type = DenseMatrix<Scalar>;
+    using extents_type = typename matrix_type::extents_type;
+    using span_type = decltype(std::declval<matrix_type&>().mdspan());
+    using const_span_type = decltype(std::declval<matrix_type const&>().mdspan());
+
+    struct Slice
+    {
+        std::size_t offset;
+        extents_type extents;
+    };
+    std::vector<Slice> slices_;
+    HostBuffer<Scalar> buffer_;
+
+  public:
+    PackedRabcProducts() = default;
+
+    template <class B, class C>
+    PackedRabcProducts(std::span<RightFirstRabcGroup const> groups, B const& b, C const& c, bool transpose)
+    {
+      slices_.reserve(groups.size());
+      std::size_t total = 0;
+      for (auto const& group : groups)
+      {
+        auto const m = b.block_by_ordinal(group.b_ordinal).extent(0);
+        auto const n = c.block_by_ordinal(group.c_ordinal).extent(0);
+        std::array<std::size_t, 2> const shape{static_cast<std::size_t>(m), static_cast<std::size_t>(n)};
+        auto const size = uni20::detail::checked_block_size(shape);
+        if (size > std::numeric_limits<std::size_t>::max() - total)
+          throw std::length_error("R/A/B/C workspace size overflows size_t");
+        slices_.push_back({total, transpose ? extents_type(n, m) : extents_type(m, n)});
+        total += size;
+      }
+      // Every first product overwrites its slice with beta = 0.
+      buffer_ = HostBuffer<Scalar>(total);
+    }
+
+    auto operator[](std::size_t i)
+    {
+      auto const& slice = slices_[i];
+      auto* data = buffer_.data() + slice.offset;
+      return MdspecTensorView<span_type, const_span_type, HostStorage>{span_type(data, slice.extents),
+                                                                       const_span_type(data, slice.extents)};
+    }
+
+    auto operator[](std::size_t i) const
+    {
+      auto const& slice = slices_[i];
+      const_span_type span(buffer_.data() + slice.offset, slice.extents);
+      return MdspecTensorView<const_span_type, const_span_type, HostStorage>{span, span};
+    }
+};
 
 // Planning and execution must agree on which terms share their final product.
 template <class Storage> inline constexpr bool rabc_sums_intermediates = std::same_as<Storage, HostStorage>;
@@ -245,8 +314,12 @@ template <class Storage> inline constexpr bool rabc_sums_intermediates = std::sa
 /// Order and execute already bound, shape-compatible terms.
 /// The caller owns the logical keys and the block families. Ordinals and
 /// extents must stay fixed, but the schedule never caches input values.
-template <class IntermediateStorage, uni20::RealOrComplex Scalar, linalg::KernelBackendSelector ContractionSelector>
+template <class IntermediateStorage, uni20::RealOrComplex Scalar, linalg::KernelBackendSelector ContractionSelector,
+          class Products = UnassignedRabcProducts>
 class RightFirstRabcSchedule {
+    static constexpr bool joined = !std::same_as<Products, UnassignedRabcProducts>;
+    static constexpr bool transposed = Products::transposed;
+
   public:
     using scalar_type = Scalar;
     using intermediate_type = ColumnMajorTensor<scalar_type, 2, IntermediateStorage>;
@@ -254,29 +327,43 @@ class RightFirstRabcSchedule {
     template <class Output, class A, class B, class C>
     RightFirstRabcSchedule(
         linalg::backend_list<RightFirstRabcBackend<IntermediateStorage, ContractionSelector>> selector,
-        Output const& output, std::vector<BoundRabcTerm<Scalar>> terms, A const& a, B const& b, C const& c)
+        Output const& output, std::vector<BoundRabcTerm<Scalar>> terms, A const& a, B const& b, C const& c,
+        Products products = {})
         : RightFirstRabcSchedule(std::move(std::get<0>(selector.entries).contraction_selector), output,
-                                 std::move(terms), a, b, c)
+                                 std::move(terms), a, b, c, products)
     {}
 
     template <class Output, class A, class B, class C>
     RightFirstRabcSchedule(ContractionSelector selector, Output const& output, std::vector<BoundRabcTerm<Scalar>> terms,
-                           A const& a, B const& b, C const& c)
-        : selector_(std::move(selector)), bound_terms_(std::move(terms)), term_group_(bound_terms_.size())
+                           A const& a, B const& b, C const& c, Products products = {})
+        : selector_(std::move(selector)), bound_terms_(std::move(terms))
     {
-      std::ranges::stable_sort(bound_terms_, [](auto const& lhs, auto const& rhs) {
-        return std::tuple{lhs.r_ordinal, lhs.a_ordinal, lhs.b_ordinal, lhs.c_ordinal} <
-               std::tuple{rhs.r_ordinal, rhs.a_ordinal, rhs.b_ordinal, rhs.c_ordinal};
-      });
-      groups_ = detail::make_right_first_groups(bound_terms_, term_group_);
-
-      intermediates_.reserve(groups_.size());
-      for (auto const& group : groups_)
+      auto const order = [](auto const& t) { return std::tuple{t.r_ordinal, t.a_ordinal, t.b_ordinal, t.c_ordinal}; };
+      if constexpr (joined)
       {
-        auto const b_block = b.block_by_ordinal(group.b_ordinal);
-        auto const c_block = c.block_by_ordinal(group.c_ordinal);
-        intermediates_.push_back(detail::make_rabc_intermediate<IntermediateStorage, scalar_type>(
-            b_block, b_block.extent(0), c_block.extent(0)));
+        groups_.resize(products.count);
+        for (auto const& t : bound_terms_)
+          groups_[t.first_product] = {t.b_ordinal, t.c_ordinal};
+      }
+      else
+      {
+        std::ranges::stable_sort(bound_terms_, {}, order);
+        groups_ = detail::make_right_first_groups(bound_terms_);
+      }
+
+      if constexpr (pack_products)
+        intermediates_ = PackedRabcProducts<Scalar>(groups_, b, c, transposed);
+      else
+      {
+        intermediates_.reserve(groups_.size());
+        for (auto const& group : groups_)
+        {
+          auto const& b_block = b.block_by_ordinal(group.b_ordinal);
+          auto const m = b_block.extent(0);
+          auto const n = c.block_by_ordinal(group.c_ordinal).extent(0);
+          intermediates_.push_back(detail::make_rabc_intermediate<IntermediateStorage, scalar_type>(
+              b_block, transposed ? n : m, transposed ? m : n));
+        }
       }
 
       output_offsets_.assign(output.stored_block_count() + 1, 0);
@@ -284,22 +371,31 @@ class RightFirstRabcSchedule {
         ++output_offsets_[term.r_ordinal + 1];
       std::partial_sum(output_offsets_.begin(), output_offsets_.end(), output_offsets_.begin());
 
-      // Terms are already sorted by (R,A,B,C). For fixed R,A every Y has
-      // as many rows as A has columns and as many columns as R.
+      // Within one output, terms with the same A share a final product.
+      // Their intermediate matrices all have the same logical shape.
       std::size_t largest_sum = 0;
       std::size_t outputs_with_sums = 0;
       output_order_.reserve(output.stored_block_count());
-      std::vector<long double> output_cost(output.stored_block_count(), 0);
+      using policy = typename block_tensor_type_t<Output>::storage_policy::block_execution_policy;
+      auto const concurrency = std::same_as<policy, SchedulerBatchBlockExecution> ? async::batch_concurrency() : 1;
+      // Only competing workers benefit from scheduling larger outputs first.
+      std::vector<long double> output_cost(concurrency > 1 ? output.stored_block_count() : 0);
       for (std::size_t r = 0; r < output.stored_block_count(); ++r)
       {
         auto& entry = output_order_.emplace_back(detail::RightFirstRabcOutput{.ordinal = r});
         bool needs_sum = false;
         auto const last = output_offsets_[r + 1];
+        if constexpr (joined)
+        {
+          // The join already groups by output. Only terms within
+          // this output may need reordering after choosing the first site.
+          auto run = std::span(bound_terms_).subspan(output_offsets_[r], last - output_offsets_[r]);
+          if (!std::ranges::is_sorted(run, {}, order)) std::ranges::sort(run, {}, order);
+        }
         for (auto i = output_offsets_[r]; i < last;)
         {
           auto& term = bound_terms_[i];
-          auto const a_block = a.block_by_ordinal(term.a_ordinal);
-          auto const& y = intermediates_[term_group_[i]];
+          auto const& y = intermediates_[term.first_product];
           auto end = i + 1;
           if constexpr (rabc_sums_intermediates<IntermediateStorage>)
           {
@@ -308,30 +404,33 @@ class RightFirstRabcSchedule {
             if (end > i + 1)
             {
               needs_sum = true;
-              largest_sum = std::max<std::size_t>(largest_sum, y.size());
-              output_cost[r] += static_cast<long double>(end - i) * y.size();
+              largest_sum = std::max<std::size_t>(largest_sum, y.mdspan().size());
+              if (concurrency > 1) output_cost[r] += static_cast<long double>(end - i) * y.mdspan().size();
             }
           }
           term.product_end = end;
-          output_cost[r] += static_cast<long double>(a_block.extent(0)) * a_block.extent(1) * y.extent(1);
+          if (concurrency > 1)
+          {
+            auto const& a_block = a.block_by_ordinal(term.a_ordinal);
+            output_cost[r] +=
+                static_cast<long double>(a_block.extent(0)) * a_block.extent(1) * y.extent(transposed ? 0 : 1);
+          }
           i = end;
         }
         if (needs_sum) entry.workspace = outputs_with_sums++;
       }
       if (outputs_with_sums)
       {
-        using policy = typename block_tensor_type_t<Output>::storage_policy::block_execution_policy;
-        std::size_t count = 1;
-        if constexpr (std::same_as<policy, SchedulerBatchBlockExecution>)
-          count = std::min(outputs_with_sums, async::batch_concurrency());
+        auto const count = std::min(outputs_with_sums, concurrency);
         sums_.reserve(count);
         for (std::size_t i = 0; i < count; ++i)
           sums_.emplace_back(largest_sum);
         share_workspace_ = count < outputs_with_sums;
       }
-      std::ranges::stable_sort(output_order_, [&](auto const& lhs, auto const& rhs) {
-        return output_cost[lhs.ordinal] > output_cost[rhs.ordinal];
-      });
+      if (concurrency > 1)
+        std::ranges::stable_sort(output_order_, [&](auto const& lhs, auto const& rhs) {
+          return output_cost[lhs.ordinal] > output_cost[rhs.ordinal];
+        });
     }
 
     template <class Output, class A, class B, class C>
@@ -341,13 +440,16 @@ class RightFirstRabcSchedule {
       constexpr std::array<std::pair<std::size_t, std::size_t>, 1> right_dimensions{std::pair{1U, 1U}};
       detail::execute_rabc_batch(execution_policy{}, groups_.size(), [&](std::size_t group_index) {
         auto const& group = groups_[group_index];
-        auto const b_block = b.block_by_ordinal(group.b_ordinal);
-        auto const c_block = c.block_by_ordinal(group.c_ordinal);
-        linalg::contract(selector_, intermediates_[group_index], scalar_type{1}, b_block, c_block, right_dimensions,
-                         scalar_type{});
+        auto const& b_block = b.block_by_ordinal(group.b_ordinal);
+        auto const& c_block = c.block_by_ordinal(group.c_ordinal);
+        auto&& product = intermediates_[group_index];
+        if constexpr (transposed)
+          linalg::contract(selector_, product, scalar_type{1}, c_block, b_block, right_dimensions, scalar_type{});
+        else
+          linalg::contract(selector_, product, scalar_type{1}, b_block, c_block, right_dimensions, scalar_type{});
       });
 
-      constexpr std::array<std::pair<std::size_t, std::size_t>, 1> left_dimensions{std::pair{1U, 0U}};
+      constexpr std::array<std::pair<std::size_t, std::size_t>, 1> left_dimensions{std::pair{1U, transposed ? 1U : 0U}};
       auto const evaluate = [&](std::size_t output_ordinal, std::size_t workspace) {
         auto output_block = output.block_by_ordinal(output_ordinal);
         std::size_t const first = output_offsets_[output_ordinal];
@@ -361,7 +463,7 @@ class RightFirstRabcSchedule {
         for (std::size_t index = first; index < last; index = bound_terms_[index].product_end)
         {
           auto const& term = bound_terms_[index];
-          auto const a_block = a.block_by_ordinal(term.a_ordinal);
+          auto const& a_block = a.block_by_ordinal(term.a_ordinal);
           scalar_type const beta = index == first ? scalar_type{} : scalar_type{1};
           if constexpr (rabc_sums_intermediates<IntermediateStorage>)
           {
@@ -373,7 +475,7 @@ class RightFirstRabcSchedule {
               continue;
             }
           }
-          linalg::contract(selector_, output_block, term.coefficient, a_block, intermediates_[term_group_[index]],
+          linalg::contract(selector_, output_block, term.coefficient, a_block, intermediates_[term.first_product],
                            left_dimensions, beta);
         }
       };
@@ -391,6 +493,14 @@ class RightFirstRabcSchedule {
         // Even a single buffer must run inside the scheduler's arena.
         // A batch item owns a buffer until it finishes. Claim the heaviest
         // remaining output after each block without relying on thread IDs.
+        if (sums_.size() == 1)
+        {
+          detail::execute_rabc_batch(execution_policy{}, 1, [&](std::size_t) {
+            for (auto const& entry : output_order_)
+              evaluate(entry.ordinal, 0);
+          });
+          return;
+        }
         std::atomic<std::size_t> next{0};
         detail::execute_rabc_batch(execution_policy{}, sums_.size(), [&](std::size_t workspace) {
           for (;;)
@@ -404,7 +514,7 @@ class RightFirstRabcSchedule {
     }
 
     /// \brief Return the number of retained `(B,C)` intermediate blocks.
-    [[nodiscard]] auto intermediate_count() const noexcept -> std::size_t { return intermediates_.size(); }
+    [[nodiscard]] auto intermediate_count() const noexcept -> std::size_t { return groups_.size(); }
 
   private:
     // Only our own compact host intermediates use this linear traversal.
@@ -413,7 +523,7 @@ class RightFirstRabcSchedule {
     auto sum_intermediates(HostBuffer<scalar_type>& buffer, std::size_t first, std::size_t last, Left const& a,
                            Output const& output, bool accumulate) const
     {
-      auto const& y = intermediates_[term_group_[first]];
+      auto const& y = intermediates_[bound_terms_[first].first_product];
       using span_type = decltype(y.mdspan());
       static_assert(DefaultAccessorMdspanLike<span_type> && span_type::is_always_exhaustive());
       using view_type = MdspecTensorView<span_type, span_type, HostStorage>;
@@ -422,7 +532,7 @@ class RightFirstRabcSchedule {
       {
         auto p = common_default_precision(a, y);
         for (auto i = first + 1; i < last; ++i)
-          p = common_precision(p, precision_of(intermediates_[term_group_[i]]));
+          p = common_precision(p, precision_of(intermediates_[bound_terms_[i].first_product]));
         if (accumulate) p = common_precision(p, precision_of(output));
         buffer.reset_precision(p);
         precision = typename view_type::precision_source_type(buffer);
@@ -431,14 +541,14 @@ class RightFirstRabcSchedule {
       // Keep the destination chunk hot while visiting every source in plan
       // order. The first source overwrites the previous contents of scratch.
       constexpr std::size_t chunk = 16384 / sizeof(scalar_type);
-      std::size_t const size = y.size();
+      std::size_t const size = y.mdspan().size();
       for (std::size_t start = 0; start < size; start += chunk)
       {
         auto const count = std::min(chunk, size - start);
         auto* const z = buffer.data() + start;
         for (auto i = first; i < last; ++i)
         {
-          auto const* const x = intermediates_[term_group_[i]].mdspan().data_handle() + start;
+          auto const* const x = intermediates_[bound_terms_[i].first_product].mdspan().data_handle() + start;
           auto const f = [&] {
             if constexpr (has_runtime_precision_v<scalar_type>)
               return scalar_at_precision<scalar_type>(bound_terms_[i].coefficient, buffer.default_precision());
@@ -473,9 +583,10 @@ class RightFirstRabcSchedule {
 
     ContractionSelector selector_;
     std::vector<detail::BoundRabcTerm<scalar_type>> bound_terms_;
-    std::vector<std::size_t> term_group_;
     std::vector<detail::RightFirstRabcGroup> groups_;
-    std::vector<intermediate_type> intermediates_;
+    static constexpr bool pack_products =
+        joined && rabc_sums_intermediates<IntermediateStorage> && !has_runtime_precision_v<Scalar>;
+    std::conditional_t<pack_products, PackedRabcProducts<Scalar>, std::vector<intermediate_type>> intermediates_;
     std::vector<std::size_t> output_offsets_;
     std::vector<detail::RightFirstRabcOutput> output_order_;
     std::vector<HostBuffer<scalar_type>> sums_;

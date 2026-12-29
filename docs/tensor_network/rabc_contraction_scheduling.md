@@ -70,7 +70,9 @@ count at both the scheduler's batch concurrency at preparation and the
 number of output blocks with sums.
 
 Independent intermediates and outputs use the output storage's synchronous
-block-batch policy. Outputs are ordered by decreasing estimated cost.
+block-batch policy. When the batch has more than one participant at
+preparation, the schedule orders outputs by decreasing estimated cost.
+With one participant it keeps ordinal order and skips the cost calculation.
 When several outputs must reuse a buffer, each batch participant keeps
 its buffer and takes the next available output. With TBB, even a batch
 with one buffer runs inside the scheduler's arena. Contributions to one
@@ -129,9 +131,18 @@ Both directions have the form `R = Σ w A E Cᵀ`.
 | Right | `conj(X)` | `K` |
 
 The right-first schedule forms the ket product first. To form the bra
-product first, run the same schedule on `Rᵀ = Σ w C Eᵀ Aᵀ`. Only the
-matrix descriptors change. The bra still carries the conjugation and
-the weight is unchanged.
+product first, run the same schedule on `Rᵀ = Σ w C Eᵀ Aᵀ`. The bra
+carries the conjugation and the weight is unchanged. The join numbers
+each shared first product as it visits its incoming environment block.
+It passes those numbers to the schedule, which only has to order terms
+within each output. Oriented site views retain the original block ordinals.
+
+For a left bra-first update the schedule stores `Xᴴ E`, the transpose
+of `Eᵀ conj(X)`. It contracts the second axis of this intermediate with
+the ket. Both products can use ordinary GEMM transpose flags. For a
+right ket-first update the final product requires `conj(X)` in the
+original orientation. A complex update materializes it once per
+participating bra block, on the same device as the source.
 
 For `E` of shape `u × v` and `R` of shape `m × n`, the costs in
 multiply-adds are as follows.
@@ -148,8 +159,12 @@ whole update. Ties keep the ket first for a left update and the bra first
 for a right update.
 
 Each first product is formed once and remains live until the output batch
-finishes. Temporary matrix storage is the sum of those products plus the
-host sum buffers described above. The update releases it after that batch.
+finishes. Fixed-precision host updates allocate one uninitialized buffer
+for disjoint column-major first products. Each contraction overwrites its
+slice with `beta = 0`. Runtime-precision and CUDA updates retain separate
+tensors, as do prepared Hamiltonian applications. Temporary matrix storage
+also includes the host sum buffers and any conjugated bra copies. The
+update releases this storage after the output batch.
 
 This note records the intended Uni20 replacement for the temporary
 TensorContraction `Arranger`/`Swapper` scheduling model.

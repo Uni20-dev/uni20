@@ -48,6 +48,7 @@ add_test_module(krylov_block_tensor
 if(TARGET uni20_backend_cublas AND TARGET uni20_backend_cusolver)
   add_test_module(krylov_block_tensor_cuda GPU
     SOURCES
+      test_cuda_environment_products.cpp
       test_cuda_rabc_contraction.cpp
     LIBS
       uni20_tensor_network

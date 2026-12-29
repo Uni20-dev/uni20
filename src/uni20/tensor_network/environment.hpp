@@ -14,6 +14,7 @@
 #include <uni20/symmetry/block_tensor_mapped_view.hpp>
 #include <uni20/symmetry/block_tensor_space_traits.hpp>
 #include <uni20/tensor/conjugate.hpp>
+#include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/tensor.hpp>
 #include <uni20/tensor/transform.hpp>
 #include <uni20/tensor_network/rabc_contraction.hpp>
@@ -148,6 +149,8 @@ struct EnvironmentUpdateTerm
     std::size_t bra_site_ordinal;
     std::size_t mpo_ordinal;
     std::size_t ket_site_ordinal;
+    std::size_t bra_product;
+    std::size_t ket_product;
 };
 
 template <class Scalar> struct EnvironmentUpdatePlan
@@ -155,6 +158,7 @@ template <class Scalar> struct EnvironmentUpdatePlan
     std::vector<BlockKey<3>> output_keys;
     std::vector<BoundRabcTerm<Scalar>> terms;
     bool bra_first = false;
+    std::size_t product_count = 0;
 };
 
 template <EnvironmentUpdateDirection Direction, class OutputStorage, EnvironmentMatrixView Environment,
@@ -165,12 +169,32 @@ auto make_environment_update_plan(Environment const& environment, BraSite const&
   using scalar_type = block_tensor_value_t<Environment>;
   constexpr bool left = Direction == EnvironmentUpdateDirection::left;
   constexpr bool sum = rabc_sums_intermediates<typename OutputStorage::leaf_storage_policy>;
-  constexpr auto outgoing = left ? 1 : 0;
+  // Incoming site dimensions equal the corresponding dimensions of E
+  // for every joined term. Read each site's extents once for both costs.
+  struct SiteBlock
+  {
+      index_type incoming;
+      index_type outgoing;
+      std::size_t group = 0;
+      std::size_t product = 0;
+  };
+  auto const describe = [](auto const& site) {
+    std::vector<SiteBlock> blocks;
+    blocks.reserve(site.stored_block_count());
+    for (std::size_t i = 0; i < site.stored_block_count(); ++i)
+    {
+      auto const block = site.block_by_ordinal(i);
+      blocks.push_back(
+          {static_cast<index_type>(block.extent(left ? 0 : 1)), static_cast<index_type>(block.extent(left ? 1 : 0))});
+    }
+    return blocks;
+  };
+  auto bra = describe(bra_site);
+  auto ket = describe(ket_site);
   std::vector<EnvironmentUpdateTerm> joined;
-  // The join visits one environment block at a time. Remember the last
-  // group for each site block, so shared pairs are charged only once.
-  std::vector<std::size_t> bra(bra_site.stored_block_count()), ket(ket_site.stored_block_count());
+  joined.reserve(environment.stored_block_count());
   long double bra_first = 0, ket_first = 0;
+  std::size_t bra_count = 0, ket_count = 0;
   for (std::size_t environment_ordinal = 0; environment_ordinal < environment.stored_block_count();
        ++environment_ordinal)
   {
@@ -199,18 +223,29 @@ auto make_environment_update_plan(Environment const& environment, BraSite const&
           BlockKey<3> const output_key =
               left ? BlockKey<3>{{bra_key.coordinate(2), mpo_key.coordinate(3), ket_key.coordinate(2)}}
                    : BlockKey<3>{{bra_key.coordinate(0), mpo_key.coordinate(0), ket_key.coordinate(0)}};
+          // Number each distinct pair during the join, while all terms
+          // for one environment block are still adjacent.
+          auto& x = bra[bra_ordinal];
+          auto& k = ket[ket_ordinal];
+          auto const size = static_cast<long double>(x.incoming) * k.incoming;
+          auto const group = environment_ordinal + 1;
+          if (std::exchange(x.group, group) != group)
+          {
+            bra_first += size * x.outgoing;
+            x.product = bra_count++;
+          }
+          if (std::exchange(k.group, group) != group)
+          {
+            ket_first += size * k.outgoing;
+            k.product = ket_count++;
+          }
           joined.push_back({.output_key = output_key,
                             .environment_ordinal = environment_ordinal,
                             .bra_site_ordinal = bra_ordinal,
                             .mpo_ordinal = mpo_ordinal,
-                            .ket_site_ordinal = ket_ordinal});
-          auto const e = environment.block_by_ordinal(environment_ordinal);
-          auto const size = static_cast<long double>(e.extent(0)) * e.extent(1);
-          auto const group = environment_ordinal + 1;
-          if (std::exchange(bra[bra_ordinal], group) != group)
-            bra_first += size * bra_site.block_by_ordinal(bra_ordinal).extent(outgoing);
-          if (std::exchange(ket[ket_ordinal], group) != group)
-            ket_first += size * ket_site.block_by_ordinal(ket_ordinal).extent(outgoing);
+                            .ket_site_ordinal = ket_ordinal,
+                            .bra_product = x.product,
+                            .ket_product = k.product});
         }
       }
     }
@@ -218,31 +253,74 @@ auto make_environment_update_plan(Environment const& environment, BraSite const&
 
   // Output keys now determine the groups for the second products. The
   // host schedule adds intermediates first, CUDA issues a product per term.
-  std::ranges::stable_sort(joined, {}, &EnvironmentUpdateTerm::output_key);
-  std::ranges::fill(bra, 0);
-  std::ranges::fill(ket, 0);
+  std::ranges::sort(joined, {}, &EnvironmentUpdateTerm::output_key);
   EnvironmentUpdatePlan<scalar_type> result;
   result.terms.reserve(joined.size());
   for (auto const& t : joined)
   {
     if (result.output_keys.empty() || result.output_keys.back() != t.output_key)
       result.output_keys.push_back(t.output_key);
-    auto const group = result.output_keys.size();
-    auto const x = t.bra_site_ordinal;
-    auto const k = t.ket_site_ordinal;
-    auto const e = environment.block_by_ordinal(t.environment_ordinal);
-    auto const size = static_cast<long double>(bra_site.block_by_ordinal(x).extent(outgoing)) *
-                      ket_site.block_by_ordinal(k).extent(outgoing);
-    if (!sum || std::exchange(bra[x], group) != group) ket_first += size * e.extent(0);
-    if (!sum || std::exchange(ket[k], group) != group) bra_first += size * e.extent(1);
-    result.terms.push_back({.r_ordinal = group - 1,
-                            .a_ordinal = x,
+    auto const group = environment.stored_block_count() + result.output_keys.size();
+    auto& x = bra[t.bra_site_ordinal];
+    auto& k = ket[t.ket_site_ordinal];
+    auto const size = static_cast<long double>(x.outgoing) * k.outgoing;
+    if (!sum || std::exchange(x.group, group) != group) ket_first += size * x.incoming;
+    if (!sum || std::exchange(k.group, group) != group) bra_first += size * k.incoming;
+    result.terms.push_back({.r_ordinal = result.output_keys.size() - 1,
+                            .a_ordinal = t.bra_site_ordinal,
                             .b_ordinal = t.environment_ordinal,
-                            .c_ordinal = k,
+                            .c_ordinal = t.ket_site_ordinal,
                             .coefficient = mpo.block_by_ordinal(t.mpo_ordinal)[]});
   }
   result.bra_first = bra_first < ket_first || (bra_first == ket_first && !left);
+  result.product_count = result.bra_first ? bra_count : ket_count;
+  for (std::size_t i = 0; i < joined.size(); ++i)
+    result.terms[i].first_product = result.bra_first ? joined[i].bra_product : joined[i].ket_product;
   return result;
+}
+
+// Preserve the accessor and descriptor when selecting a matrix orientation.
+// Both directions use the same strided type, including for CUDA descriptors.
+template <uni20::detail::PermutableMdspec Spec> auto environment_matrix_spec(Spec spec, bool transpose)
+{
+  using index = typename Spec::index_type;
+  using shape = dextents<index, 2>;
+  using element = typename Spec::element_type;
+  using accessor = typename Spec::accessor_type;
+  if (!spec.mapping().is_unique()) throw std::invalid_argument("environment matrix requires a unique mapping");
+  auto const m = spec.extent(0), n = spec.extent(1);
+  auto const row = spec.stride(0), column = spec.stride(1);
+  layout_stride::mapping<shape> const mapping(transpose ? shape(n, m) : shape(m, n),
+                                              std::array<index, 2>{transpose ? column : row, transpose ? row : column});
+  if constexpr (MdspanLike<Spec>)
+    return mdspan<element, shape, layout_stride, accessor>{spec.data_handle(), mapping, spec.accessor()};
+  else
+    return mdspec<element, shape, layout_stride, accessor, typename Spec::data_descriptor_type>{
+        std::move(spec.data_descriptor()), mapping, spec.accessor()};
+}
+
+template <TensorView Block> auto environment_matrix_view(Block block, bool transpose)
+{
+  if constexpr (uni20::detail::PermutableMdspec<tensor_mdspec_t<Block>>)
+  {
+    auto view = environment_matrix_spec(mdspec_of(block), transpose);
+    auto read = [&] {
+      if constexpr (std::same_as<decltype(mdspec_of(block)), decltype(mdspec_of(std::as_const(block)))>)
+        return view;
+      else
+        return environment_matrix_spec(mdspec_of(std::as_const(block)), transpose);
+    }();
+    using selector = std::remove_cvref_t<decltype(block.backend_selector())>;
+    return MdspecTensorView<decltype(view), decltype(read), tensor_storage_policy_t<Block>, selector>{
+        std::move(view), std::move(read), uni20::detail::durable_precision_source(block), block.backend_selector()};
+  }
+  else
+  {
+    // A generalized diagonal keeps its component mapping.
+    constexpr std::array<std::size_t, 2> axes{1, 0};
+    auto swapped = uni20::detail::permute_block<axes>(block);
+    return transpose ? swapped : uni20::detail::permute_block<axes>(swapped);
+  }
 }
 
 // Change only the dense descriptors. The joined block keys and their
@@ -259,16 +337,41 @@ template <bool Conjugate, class Blocks> struct EnvironmentMatrices
     std::size_t stored_block_count() const { return blocks.stored_block_count(); }
     auto block_by_ordinal(std::size_t i) const
     {
-      constexpr std::array<std::size_t, 2> swap_axes{1, 0};
-      auto transposed = uni20::detail::permute_block<swap_axes>(blocks.block_by_ordinal(i));
-      // An identity permutation would retain the original layout type.
-      // Swapping twice restores the original strides without moving data.
-      auto block = transpose ? transposed : uni20::detail::permute_block<swap_axes>(transposed);
+      auto block = environment_matrix_view(blocks.block_by_ordinal(i), transpose);
       if constexpr (Conjugate)
         return uni20::detail::conjugate_block_values(block);
       else
         return block;
     }
+};
+
+// Each site block participates in several products. Keep the oriented
+// descriptors for this update, alongside the original block ordinals.
+template <bool Conjugate, class Site> struct EnvironmentSiteMatrices
+{
+    using view_type = decltype(std::declval<EnvironmentMatrices<Conjugate, Site const>>().block_by_ordinal(0));
+    std::vector<view_type> views;
+
+    EnvironmentSiteMatrices(Site const& site, bool transpose)
+    {
+      EnvironmentMatrices<Conjugate, Site const> matrices{site, transpose};
+      views.reserve(site.stored_block_count());
+      for (std::size_t i = 0; i < site.stored_block_count(); ++i)
+        views.push_back(matrices.block_by_ordinal(i));
+    }
+
+    std::size_t stored_block_count() const { return views.size(); }
+    auto const& block_by_ordinal(std::size_t i) const { return views[i]; }
+};
+
+// The output layout of a right update is fixed. For ket-first products
+// cache conj(X) on the source device once per participating bra block.
+template <class Bra> struct ConjugatedBraBlocks
+{
+    using matrix = decltype(make_tensor(std::declval<Bra const&>().block_by_ordinal(0)));
+    std::vector<std::optional<matrix>> blocks;
+
+    matrix const& block_by_ordinal(std::size_t i) const { return *blocks[i]; }
 };
 
 template <EnvironmentUpdateDirection Direction, MutableBlockTensorView Output, EnvironmentMatrixView Environment,
@@ -278,25 +381,38 @@ void execute_environment_update(Output& output, EnvironmentUpdatePlan<block_tens
 {
   constexpr bool left = Direction == EnvironmentUpdateDirection::left;
   constexpr bool conjugate = Complex<block_tensor_value_t<BraSite>>;
-  EnvironmentMatrices<conjugate, BraSite const> bra{bra_site, left};
-  EnvironmentMatrices<false, KetSite const> ket{ket_site, left};
+  EnvironmentSiteMatrices<conjugate, BraSite> bra{bra_site, left};
+  EnvironmentSiteMatrices<false, KetSite> ket{ket_site, left};
   // R = A E C^T. Transposing the entire problem gives R^T = C E^T A^T,
   // so the same schedule can form the bra product first. Only A is conjugated.
   EnvironmentMatrices<false, Output> r{output, plan.bra_first};
   EnvironmentMatrices<false, Environment const> e{environment, plan.bra_first};
-  auto run = [&](auto const& a, auto const& c) {
+  auto run = [&](auto const& a, auto const& c, auto products) {
     RightFirstRabcSchedule schedule(linalg::select_backend(rabc_contract_op{}, output), r, std::move(plan.terms), a, e,
-                                    c);
+                                    c, products);
     schedule(r, a, e, c);
   };
   if (plan.bra_first)
   {
     for (auto& t : plan.terms)
       std::swap(t.a_ordinal, t.c_ordinal);
-    run(ket, bra);
+    // On the left form X^H E directly. Storing E^T conj(X) instead
+    // would need conjugation without transposition.
+    run(ket, bra, JoinedRabcProducts<left>{plan.product_count});
+  }
+  else if constexpr (conjugate && !left)
+  {
+    ConjugatedBraBlocks<decltype(bra)> copies;
+    copies.blocks.resize(bra.stored_block_count());
+    for (auto const& t : plan.terms)
+    {
+      auto& block = copies.blocks[t.a_ordinal];
+      if (!block) block.emplace(make_tensor(bra.block_by_ordinal(t.a_ordinal)));
+    }
+    run(copies, ket, JoinedRabcProducts<false>{plan.product_count});
   }
   else
-    run(bra, ket);
+    run(bra, ket, JoinedRabcProducts<false>{plan.product_count});
 }
 
 template <EnvironmentUpdateDirection Direction, EnvironmentMatrixView Environment, EnvironmentMatrixView BraSite,
