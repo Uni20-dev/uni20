@@ -59,3 +59,19 @@ add_library(uni20_loaded_libraries STATIC loaded_libraries.cpp)
 set_target_properties(uni20_loaded_libraries PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(uni20_loaded_libraries PUBLIC uni20_common
   PRIVATE $<COMPILE_ONLY:uni20_backend> ${CMAKE_DL_LIBS})
+
+# Mach-O requires explicit permission for unresolved weak imports. Limit it
+# to the optional symbols referenced by this build of the collector.
+if(APPLE)
+  target_link_options(uni20_loaded_libraries INTERFACE "LINKER:-U,_TBB_runtime_version")
+  if(UNI20_BACKEND_BLAS)
+    target_link_options(uni20_loaded_libraries INTERFACE "LINKER:-U,_dgemm_")
+    if(UNI20_DETECTED_BLAS_VENDOR STREQUAL "OpenBLAS")
+      target_link_options(uni20_loaded_libraries INTERFACE "LINKER:-U,_openblas_get_config")
+    elseif(UNI20_DETECTED_BLAS_VENDOR STREQUAL "MKL")
+      target_link_options(uni20_loaded_libraries INTERFACE "LINKER:-U,_MKL_Get_Version_String")
+    else()
+      target_link_options(uni20_loaded_libraries INTERFACE "LINKER:-U,_bli_info_get_version_str")
+    endif()
+  endif()
+endif()

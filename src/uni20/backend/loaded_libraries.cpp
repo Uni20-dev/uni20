@@ -16,6 +16,8 @@ extern "C" decltype(uni20::blas::detail::dgemm_) dgemm_ __attribute__((weak));
 extern "C" char* openblas_get_config() __attribute__((weak));
 #elif defined(UNI20_BLAS_VENDOR_MKL)
 extern "C" void MKL_Get_Version_String(char*, int) __attribute__((weak));
+#else
+extern "C" char const* bli_info_get_version_str() __attribute__((weak));
 #endif
 #endif
 
@@ -72,6 +74,7 @@ std::vector<presentation::loaded_library> loaded_libraries()
 #if UNI20_BACKEND_BLAS
   if (dgemm_)
   {
+    auto path = library_path(dgemm_);
     std::string version;
 #if defined(UNI20_BLAS_VENDOR_OPENBLAS)
     if (openblas_get_config) version = openblas_get_config();
@@ -82,8 +85,12 @@ std::vector<presentation::loaded_library> loaded_libraries()
       MKL_Get_Version_String(buffer, sizeof(buffer));
       version = buffer;
     }
+#else
+    // A process can also have an unrelated BLIS alongside a generic BLAS.
+    if (bli_info_get_version_str && library_path(bli_info_get_version_str) == path)
+      version = bli_info_get_version_str();
 #endif
-    result.push_back({"blas", UNI20_BLAS_VENDOR, library_path(dgemm_), std::move(version)});
+    result.push_back({"blas", UNI20_BLAS_VENDOR, std::move(path), std::move(version)});
   }
 #endif
 #if UNI20_BACKEND_CUDA

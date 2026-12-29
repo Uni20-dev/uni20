@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for key in expected:
         assert metadata[key + "_name"] in report
         assert metadata[key + "_path"] and metadata[key + "_path"] in report
-        if metadata[key + "_path"] != "(static)" and metadata[key + "_name"] in ("oneTBB", "MKL", "OpenBLAS"):
+        if metadata[key + "_path"] != "(static)" and metadata[key + "_name"] in ("oneTBB", "MKL", "OpenBLAS", "BLIS"):
             version = metadata[key + "_version"]
             assert version and version in report
     assert len(rows(data["cuts"])) == len(rows(data["gram_spectrum"])) == 4
