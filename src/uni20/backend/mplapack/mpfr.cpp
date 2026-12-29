@@ -1,6 +1,7 @@
 #include "mpfr.hpp"
 #include "decompositions_impl.hpp"
 #include "diagnostics_impl.hpp"
+#include "gemm_impl.hpp"
 #include "precision_scope.hpp"
 #include <mplapack_mpfr.h>
 #include <uni20/backend/lapack/lapack_error_presentation.hpp>
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -57,13 +59,13 @@ void require_success(mplapackint info)
 
 template <class Scalar>
 void gemm_impl(std::size_t m, std::size_t n, std::size_t k, Scalar const& alpha, std::span<Scalar const> a,
-               std::span<Scalar const> b, Scalar const& beta, std::span<Scalar> c, Precision p)
+               std::span<Scalar const> b, Scalar const& beta, std::span<Scalar> c, Precision p, GemmTileRunner run)
 {
   require_size(a.size(), m, k);
   require_size(b.size(), k, n);
   require_size(c.size(), m, n);
   auto pm = provider_integer(m), pn = provider_integer(n), pk = provider_integer(k);
-  detail::precision_scope scope(p);
+  std::optional<detail::precision_scope> scope(std::in_place, p);
   provider_scalar<Scalar> pa, pb;
   set(pa, alpha);
   set(pb, beta);
@@ -71,12 +73,26 @@ void gemm_impl(std::size_t m, std::size_t n, std::size_t k, Scalar const& alpha,
   auto av = alpha == 0 || k == 0 ? std::vector<provider_scalar<Scalar>>(a.size()) : pack(a);
   auto bv = alpha == 0 || k == 0 ? std::vector<provider_scalar<Scalar>>(b.size()) : pack(b);
   auto cv = beta == 0 ? std::vector<provider_scalar<Scalar>>(c.size()) : pack(std::span<Scalar const>(c));
-  if constexpr (std::same_as<Scalar, mpreal>)
-    Rgemm("N", "N", pm, pn, pk, pa, av.data(), std::max<mplapackint>(1, pm), bv.data(), std::max<mplapackint>(1, pk),
-          pb, cv.data(), std::max<mplapackint>(1, pm));
+  auto call = [&](std::size_t i, std::size_t j, std::size_t rows, std::size_t cols) {
+    if constexpr (std::same_as<Scalar, mpreal>)
+      detail::gemm_tile(Rgemm, i, j, rows, cols, pm, pk, pa, av.data(), bv.data(), pb, cv.data());
+    else
+      detail::gemm_tile(Cgemm, i, j, rows, cols, pm, pk, pa, av.data(), bv.data(), pb, cv.data());
+  };
+  if (run && k != 0)
+  {
+    // Do not hold provider defaults across a scheduler wait. Worker threads
+    // can have different exponent ranges, even at the same precision.
+    auto const emin = mpfr_get_emin(), emax = mpfr_get_emax();
+    scope.reset();
+    auto tile = [&](std::size_t i, std::size_t j, std::size_t rows, std::size_t cols) {
+      detail::precision_scope worker(p, emin, emax);
+      call(i, j, rows, cols);
+    };
+    run(m, n, std::cref(tile));
+  }
   else
-    Cgemm("N", "N", pm, pn, pk, pa, av.data(), std::max<mplapackint>(1, pm), bv.data(), std::max<mplapackint>(1, pk),
-          pb, cv.data(), std::max<mplapackint>(1, pm));
+    call(0, 0, pm, pn);
   unpack(cv, c, p);
 }
 
@@ -183,15 +199,23 @@ struct DecompositionAdapter
 
 } // namespace
 
-void gemm(std::size_t m, std::size_t n, std::size_t k, mpreal const& alpha, std::span<mpreal const> a,
-          std::span<mpreal const> b, mpreal const& beta, std::span<mpreal> c, Precision p)
+ScopedExponentRange::ScopedExponentRange(mpfr_exp_t emin, mpfr_exp_t emax) noexcept
+    : emin_(mpfr_get_emin()), emax_(mpfr_get_emax())
 {
-  gemm_impl(m, n, k, alpha, a, b, beta, c, p);
+  gmpfrxx_mkII::detail::set_mpfr_default_exponent_range(emin, emax);
+}
+
+ScopedExponentRange::~ScopedExponentRange() { gmpfrxx_mkII::detail::set_mpfr_default_exponent_range(emin_, emax_); }
+
+void gemm(std::size_t m, std::size_t n, std::size_t k, mpreal const& alpha, std::span<mpreal const> a,
+          std::span<mpreal const> b, mpreal const& beta, std::span<mpreal> c, Precision p, GemmTileRunner run)
+{
+  gemm_impl(m, n, k, alpha, a, b, beta, c, p, run);
 }
 void gemm(std::size_t m, std::size_t n, std::size_t k, mpcomplex const& alpha, std::span<mpcomplex const> a,
-          std::span<mpcomplex const> b, mpcomplex const& beta, std::span<mpcomplex> c, Precision p)
+          std::span<mpcomplex const> b, mpcomplex const& beta, std::span<mpcomplex> c, Precision p, GemmTileRunner run)
 {
-  gemm_impl(m, n, k, alpha, a, b, beta, c, p);
+  gemm_impl(m, n, k, alpha, a, b, beta, c, p, run);
 }
 std::size_t getrf(std::size_t n, std::span<mpreal> a, std::vector<std::size_t>& pivots, Precision p)
 {

@@ -1,6 +1,7 @@
 #include "binary80.hpp"
 #include "decompositions_impl.hpp"
 #include "diagnostics_impl.hpp"
+#include "gemm_impl.hpp"
 #include <cmath>
 #include <mpblas_binary80.h>
 #include <mplapack_binary80.h>
@@ -67,7 +68,7 @@ void require_success(mplapackint info)
 
 template <class Scalar>
 void gemm_impl(std::size_t m, std::size_t n, std::size_t k, Scalar const& alpha, std::span<Scalar const> a,
-               std::span<Scalar const> b, Scalar const& beta, std::span<Scalar> c)
+               std::span<Scalar const> b, Scalar const& beta, std::span<Scalar> c, GemmTileRunner run)
 {
   require_size(a.size(), m, k);
   require_size(b.size(), k, n);
@@ -80,12 +81,16 @@ void gemm_impl(std::size_t m, std::size_t n, std::size_t k, Scalar const& alpha,
   auto av = alpha == Scalar{0} || k == 0 ? std::vector<provider_scalar<Scalar>>(a.size()) : pack(a);
   auto bv = alpha == Scalar{0} || k == 0 ? std::vector<provider_scalar<Scalar>>(b.size()) : pack(b);
   auto cv = beta == Scalar{0} ? std::vector<provider_scalar<Scalar>>(c.size()) : pack(std::span<Scalar const>(c));
-  if constexpr (std::same_as<Scalar, float80>)
-    Rgemm("N", "N", pm, pn, pk, pa, av.data(), std::max<mplapackint>(1, pm), bv.data(), std::max<mplapackint>(1, pk),
-          pb, cv.data(), std::max<mplapackint>(1, pm));
+  auto call = [&](std::size_t i, std::size_t j, std::size_t rows, std::size_t cols) {
+    if constexpr (std::same_as<Scalar, float80>)
+      detail::gemm_tile(Rgemm, i, j, rows, cols, pm, pk, pa, av.data(), bv.data(), pb, cv.data());
+    else
+      detail::gemm_tile(Cgemm, i, j, rows, cols, pm, pk, pa, av.data(), bv.data(), pb, cv.data());
+  };
+  if (run && k != 0)
+    run(m, n, std::cref(call));
   else
-    Cgemm("N", "N", pm, pn, pk, pa, av.data(), std::max<mplapackint>(1, pm), bv.data(), std::max<mplapackint>(1, pk),
-          pb, cv.data(), std::max<mplapackint>(1, pm));
+    call(0, 0, pm, pn);
   unpack(cv, c);
 }
 
@@ -191,14 +196,14 @@ struct DecompositionAdapter
 } // namespace
 
 void gemm(std::size_t m, std::size_t n, std::size_t k, float80 const& alpha, std::span<float80 const> a,
-          std::span<float80 const> b, float80 const& beta, std::span<float80> c)
+          std::span<float80 const> b, float80 const& beta, std::span<float80> c, GemmTileRunner run)
 {
-  gemm_impl(m, n, k, alpha, a, b, beta, c);
+  gemm_impl(m, n, k, alpha, a, b, beta, c, run);
 }
 void gemm(std::size_t m, std::size_t n, std::size_t k, complex160 const& alpha, std::span<complex160 const> a,
-          std::span<complex160 const> b, complex160 const& beta, std::span<complex160> c)
+          std::span<complex160 const> b, complex160 const& beta, std::span<complex160> c, GemmTileRunner run)
 {
-  gemm_impl(m, n, k, alpha, a, b, beta, c);
+  gemm_impl(m, n, k, alpha, a, b, beta, c, run);
 }
 std::size_t getrf(std::size_t n, std::span<float80> a, std::vector<std::size_t>& pivots)
 {
