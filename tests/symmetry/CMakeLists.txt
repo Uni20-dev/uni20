@@ -1,7 +1,7 @@
 # tests/symmetry/CMakeLists.txt
 
 add_test_module(block_tensor_irregular
-  SOURCES test_block_tensor_irregular.cpp test_block_tensor_irregular_factors.cpp
+  SOURCES test_block_tensor_irregular.cpp test_block_tensor_irregular_factors.cpp test_block_tensor_irregular_join.cpp
   LIBS uni20_symmetry uni20_krylov uni20_linalg
 )
 

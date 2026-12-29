@@ -1,5 +1,6 @@
 #pragma once
 
+#include "block_tensor_test_indices.hpp"
 #include <uni20/krylov/block_tensor_vector.hpp>
 #include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
@@ -42,9 +43,7 @@ void check_blocks(Expected const& expected, Actual const& result, double toleran
     auto const x = expected.block(key);
     auto const y = actual.block(key);
     ASSERT_EQ(x.extents(), y.extents());
-    for (index_type j = 0; j < x.extent(1); ++j)
-      for (index_type i = 0; i < x.extent(0); ++i)
-        EXPECT_NEAR((x[i, j]), (y[i, j]), tolerance);
+    test::for_each_block_index(x, [&](auto... i) { EXPECT_NEAR(x[i...], y[i...], tolerance); });
   }
 }
 
