@@ -636,7 +636,7 @@ add_test_module(mdspan
 A time limit in a test only stops a hang. CI hosts are often busy, and a test
 can then take many times longer than usual. Give a wait inside a test at least
 one minute, and a child process or a CTest `TIMEOUT` several minutes. Without
-its own `TIMEOUT`, a test gets the limit passed to `ctest`, which is 180 seconds
+its own `TIMEOUT`, a test gets the limit passed to `ctest`, which is 600 seconds
 in most Project CI profiles. Short waits are correct only where the test expects
 the wait to time out.
 
