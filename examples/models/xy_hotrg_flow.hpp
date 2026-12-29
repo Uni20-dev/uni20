@@ -238,15 +238,11 @@ template <class R, class Vertex> int run_flow(options const& o, outputs& out, un
     summary.emplace("last_counts_x", counts_text(group.by_label(record.cut_x.back().kept)));
   }
   flow.finish(std::move(summary));
-  auto emit = [&](auto& table, std::string name, auto const& destinations) {
-    out.additional(table, std::move(name), destinations);
-    table.finish();
-  };
-  emit(cuts, "cuts", out.records);
-  emit(spectrum, "gram_spectrum", out.records);
-  emit(ring_levels, "ring_eigenvalues", out.records);
-  if (o.rounds && o.levels) emit(final_levels, "final_levels", out.multi);
-  if (!o.block_rings.empty()) emit(multi_ring, "block_rings", out.multi);
+  out.emit(cuts, "cuts", out.records);
+  out.emit(spectrum, "gram_spectrum", out.records);
+  out.emit(ring_levels, "ring_eigenvalues", out.records);
+  if (o.rounds && o.levels) out.emit(final_levels, "final_levels", out.multi);
+  if (!o.block_rings.empty()) out.emit(multi_ring, "block_rings", out.multi);
   write_counts(out.counts, moves);
   return 0;
 }

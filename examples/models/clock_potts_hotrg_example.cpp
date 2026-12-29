@@ -195,13 +195,9 @@ template <class R, class Place> int run_flow(options const& o, outputs& out, uni
                             {"K", format_scalar(K)},
                             {"log_prefactor", format_scalar(log_prefactor)}};
   flow.finish(std::move(summary));
-  auto emit = [&](auto& table, std::string name, auto const& destinations) {
-    out.additional(table, std::move(name), destinations);
-    table.finish();
-  };
-  emit(cuts, "cuts", out.multi);
-  emit(spectrum, "gram_spectrum", out.records);
-  if (o.levels) emit(levels, "levels", out.multi);
+  out.emit(cuts, "cuts", out.multi);
+  out.emit(spectrum, "gram_spectrum", out.records);
+  if (o.levels) out.emit(levels, "levels", out.multi);
   write_counts(out.counts, moves);
   return 0;
 }
