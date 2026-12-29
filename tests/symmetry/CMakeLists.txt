@@ -1,5 +1,10 @@
 # tests/symmetry/CMakeLists.txt
 
+add_test_module(block_tensor_irregular
+  SOURCES test_block_tensor_irregular.cpp test_block_tensor_irregular_factors.cpp
+  LIBS uni20_symmetry uni20_krylov uni20_linalg
+)
+
 add_test_module(block_tensor_precision
   SOURCES test_block_tensor_precision.cpp
   LIBS uni20_symmetry uni20_linalg uni20_async uni20_tbb
@@ -46,6 +51,10 @@ add_test_module(symmetry_tbb
 )
 
 if(TARGET uni20_backend_cuda)
+  add_test_module(block_tensor_irregular_cuda GPU
+    SOURCES test_block_tensor_irregular_cuda.cpp
+    LIBS uni20_symmetry uni20_krylov uni20_linalg
+  )
   add_test_module(block_tensor_cuda_pairs GPU
     SOURCES test_block_tensor_cuda_pairs.cpp
     LIBS uni20_symmetry

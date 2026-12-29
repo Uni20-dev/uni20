@@ -25,6 +25,9 @@ namespace uni20
 {
 namespace detail
 {
+template <class T>
+concept RegularJoinFactor = PrototypeBlockFactor<T> && !std::same_as<primal_space_t<T>, IrregularSpace>;
+
 template <class A, class B> struct LegJoinPlan
 {
     using shape = BoundaryBlockShape<Domain<A, B>>;
@@ -89,7 +92,7 @@ template <class A, class B> struct LegJoinPlan
 
 /// \brief The exact map from two ordered legs to one, or its adjoint.
 /// \details Both directions share immutable sector positions. Neither owns numerical elements.
-template <class A, class B, bool Inverse = false> class LegJoin {
+template <detail::RegularJoinFactor A, detail::RegularJoinFactor B, bool Inverse = false> class LegJoin {
     using Plan = detail::LegJoinPlan<A, B>;
     std::shared_ptr<Plan const> plan_;
     template <class X, class Y, bool I> friend auto adjoint(LegJoin<X, Y, I> const&);
@@ -119,7 +122,7 @@ template <class A, class B, bool Inverse = false> class LegJoin {
 /// \details Two fixed charges give a QNumSpace. Otherwise W is a BlockSpace. Within
 ///          each charge the pairs follow key order, with the first leg varying fastest
 ///          inside each pair, exactly as in the block SVD.
-template <detail::PrototypeBlockFactor A, detail::PrototypeBlockFactor B> [[nodiscard]] auto join_legs(A a, B b)
+template <detail::RegularJoinFactor A, detail::RegularJoinFactor B> [[nodiscard]] auto join_legs(A a, B b)
 {
   return LegJoin<A, B>(std::move(a), std::move(b));
 }

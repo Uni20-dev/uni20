@@ -19,7 +19,7 @@ consteval auto kernel_accepts_types(BlasBackend, gemm_op const&, C&, S const&, A
   return kernel_types_maybe;
 }
 
-/// \brief Pack logical host values and execute GEMM at one explicit precision.
+/// \brief Execute GEMM on logical host values at one explicit precision.
 template <class C, class S, class A, class B>
 KernelAttempt try_kernel(BlasBackend, gemm_op const&, C& c, S const& alpha, A& a, B& b, S const& beta, Precision p)
 {

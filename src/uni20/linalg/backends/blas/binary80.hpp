@@ -24,7 +24,7 @@ consteval auto kernel_accepts_types(BlasBackend, gemm_op const&, C&, S const&, A
 }
 
 // Overload resolution: select the binary80 adapter for the shared BLAS operation.
-/// \brief Pack logical host values and execute GEMM through value-preserving provider conversion.
+/// \brief Execute binary80 GEMM with value-preserving conversion to provider storage.
 template <class C, class S, class A, class B>
   requires mplapack_binary80_detail::Binary80Scalar<S>
 KernelAttempt try_kernel(BlasBackend, gemm_op const&, C& c, S const& alpha, A& a, B& b, S const& beta)

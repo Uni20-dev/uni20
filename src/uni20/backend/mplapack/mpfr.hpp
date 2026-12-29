@@ -3,9 +3,10 @@
 /**
  * \file mpfr.hpp
  * \brief Synchronous packed-array boundary to the serial MPFR/MPC provider.
- * \details Arrays use column-major order and may not overlap. Every call needs finite
- *          working precision, copies into owning provider objects, and restores the
- *          executing thread's precision context before returning or throwing.
+ * \details Arrays use column-major order. Only the two read-only GEMM inputs
+ *          may overlap. Each call requires finite working precision, copies into
+ *          owning provider objects and restores the executing thread's precision
+ *          context before returning or throwing.
  */
 
 #include <cstddef>

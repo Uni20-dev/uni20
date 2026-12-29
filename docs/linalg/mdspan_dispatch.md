@@ -1109,11 +1109,18 @@ permits it. For example, a 64 × 64 result uses a 2 × 2 grid at two or four
 participants, 2 × 3 at three and 2 × 4 at eight. Remainders are distributed
 as for native BLAS.
 
-Binary128 uses direct BLAS descriptors. Binary80 and MPFR/MPC pack each
-logical operand and convert each packed matrix to provider storage once.
+Binary128 uses direct BLAS descriptors. For binary80 and MPFR/MPC, GEMM
+checks A, B and C independently. A compact column-major host matrix with
+the default accessor lends its elements to the synchronous MPLAPACK
+adapter. Other views, including padded and conjugated matrices, use a
+temporary column-major matrix populated through the accessor. The same
+rule applies to each product in a uniform batch or contraction.
+
+The adapter converts the required elements to provider storage once.
 Every tile shares these inputs and writes its own part of the converted
-output. The caller copies the result back after the tiles finish. Each
-MPFR/MPC tile uses the [operation precision and caller's exponent range](mplapack_mpfr.md).
+output. After the tiles finish, the adapter writes the result to C or
+its temporary. Only a temporary needs a further copy through C's accessor.
+Each MPFR/MPC tile uses the [operation precision and caller's exponent range](mplapack_mpfr.md).
 
 Each isolated batch item computes
 `C[I,J] = alpha * A[I,:] * B[:,J] + beta * C[I,J]` with the original

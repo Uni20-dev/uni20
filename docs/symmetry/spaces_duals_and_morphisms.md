@@ -166,7 +166,12 @@ sectors. Every block still has positive dimension.
 This representation is useful after symmetry projection. Distinct sectors in a
 larger symmetry may collapse to the same `QNum` when one component is removed.
 The tensor can retain its existing block-sparse segmentation without
-immediately repacking data.
+immediately repacking data. A [BlockTensor with irregular legs](block_tensor_prototype.md#irregular-legs)
+uses these positions in sparse and complete storage, including under `Dual`.
+Copies, contractions, traces, changes of boundary, linear operations and
+decompositions never merge the blocks of a leg implicitly. Matching legs
+require identical labels and the same ordered sequence of charges and
+dimensions. Reordering blocks changes the basis.
 
 `regularize(IrregularSpace)` explicitly produces a canonical `BlockSpace`.
 For every original block it records the destination block index and half-open
@@ -409,9 +414,10 @@ occurrences. The same static type can describe every site while runtime labels
 distinguish intended bonds, physical legs, impurities, or alternating site
 types.
 
-The current owner accepts `BlockSpace`, `LocalSpace`, `QNumSpace` and
-their duals. [BlockKey](../../src/uni20/symmetry/block_key.hpp) stores one
-coordinate per `BlockSpace` or `LocalSpace` occurrence, including duals.
+The current owner accepts `BlockSpace`, `IrregularSpace`, `LocalSpace`,
+`QNumSpace` and their duals. [BlockKey](../../src/uni20/symmetry/block_key.hpp)
+stores one coordinate per `BlockSpace`, `IrregularSpace` or `LocalSpace`
+occurrence, including duals.
 A fixed `QNumSpace` contributes its charge without a coordinate. Coordinates
 follow the outputs from left to right, then the inputs from left to right.
 Keys compare lexicographically. There is no coupling descriptor in the
