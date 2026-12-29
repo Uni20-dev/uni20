@@ -1,5 +1,7 @@
 #pragma once
 
+#include <uni20/config.hpp>
+#if UNI20_HAS_MPLAPACK_MPREAL
 #include "packed_gemm.hpp"
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -37,3 +39,5 @@ KernelAttempt try_kernel(BlasBackend, gemm_op const&, C& c, S const& alpha, A& a
 }
 
 } // namespace uni20::linalg
+
+#endif // UNI20_HAS_MPLAPACK_MPREAL

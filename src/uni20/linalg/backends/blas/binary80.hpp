@@ -1,5 +1,7 @@
 #pragma once
 
+#include <uni20/config.hpp>
+#if UNI20_HAS_MPLAPACK_FLOAT80
 #include "packed_gemm.hpp"
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/matrix_product_shape.hpp>
@@ -88,3 +90,5 @@ KernelAttempt try_kernel(BlasBackend backend, assign_product_op const&, async::s
 }
 
 } // namespace uni20::linalg
+
+#endif // UNI20_HAS_MPLAPACK_FLOAT80
