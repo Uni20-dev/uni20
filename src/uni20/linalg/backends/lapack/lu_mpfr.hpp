@@ -46,7 +46,7 @@ KernelAttempt try_kernel(LapackBackend, lu_factor_op const&, A& a, std::span<std
   std::vector<std::size_t> provider_pivots;
   auto singular = mplapack::getrf(pivots.size(), mpfr_detail::values(work), provider_pivots, p);
   mpfr_detail::unpack(work, s);
-  std::copy(provider_pivots.begin(), provider_pivots.end(), pivots.begin());
+  std::copy_n(provider_pivots.begin(), pivots.size(), pivots.begin());
   if (!detail::solve_matrix_is_finite(work.mdspan()))
     info.status = SolveStatus::nonfinite_result;
   else if (singular)

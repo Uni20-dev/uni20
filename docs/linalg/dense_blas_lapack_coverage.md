@@ -23,17 +23,17 @@ Rank-two host copies can use typed BLIS/AOCL `bli_?copym` on positive-stride mat
 or oneMKL/OpenBLAS `?omatcopy` on packed matrices. Build-time probes
 qualify each scalar and orientation for [bit-exact copy](mdspan_dispatch.md#bit-exact-host-matrix-copies).
 
-Uniform batches dispatch through `gemm_batch_op`. For all four native real and
+Uniform batches dispatch through `gemm_batch_op`. For native and binary128 real and
 complex BLAS types, the host adapter submits large independent batches of
 one-thread GEMMs to the installed scheduler. Without a scheduler they run
 on the caller, with the [once-per-process warning](../async/schedulers.md#lightweight-task-batches).
-Smaller batches can use the detected
+Smaller native batches can use the detected
 `cblas_?gemm_batch_strided` and `cblas_?gemm_batch` entry points according to
 layout and provider crossovers. The CUDA adapter uses
 `cublas{S,D,C,Z}gemmStridedBatched` or `cublas{S,D,C,Z}gemmBatched`.
 Both can loop over ordinary GEMM for the remaining instances. The portable batch
-can use a wide-scalar GEMM backend selected for the operation and forwards its
-precision argument. See the [batch descriptor contract](mdspan_dispatch.md#uniform-gemm-batches).
+can schedule binary80 and finite MPFR/MPC products and forwards the
+operation precision. See the [batch descriptor contract](mdspan_dispatch.md#uniform-gemm-batches).
 
 Keep this inventory synchronized with provider declarations and with any
 helpers promoted from the quarantined survey into operation-tag linalg

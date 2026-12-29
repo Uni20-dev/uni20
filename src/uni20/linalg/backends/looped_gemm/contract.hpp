@@ -112,9 +112,7 @@ KernelAttempt try_kernel(LoopedGemmContractionBackend<GemmSelector> const& backe
       return true;
     };
 #if UNI20_BACKEND_BLAS
-    if constexpr (sizeof...(PrecisionArgs) == 0 &&
-                  (uni20::detail::has_builtin_blas_real_backend_v<Scalar> ||
-                   uni20::detail::has_builtin_blas_complex_backend_v<Scalar>) &&
+    if constexpr (sizeof...(PrecisionArgs) == 0 && BlasScalar<Scalar> &&
                   blas::detail::blas_writable_mdspan<OutputMdspec, decltype(operation.axes)::output_rank> &&
                   blas::detail::blas_readable_mdspan<LhsMdspec, LhsRank> &&
                   blas::detail::blas_readable_mdspan<RhsMdspec, RhsRank> &&
@@ -127,7 +125,7 @@ KernelAttempt try_kernel(LoopedGemmContractionBackend<GemmSelector> const& backe
           crossover > 0 && (mdspan_needs_conjugation_v<decltype(a)> || mdspan_needs_conjugation_v<decltype(b)>);
       if (i == 0)
       {
-        auto schedule = Schedule::make(*plan);
+        auto schedule = Schedule::make<Scalar>(*plan);
         if constexpr (check_conjugation)
           prefer_reference =
               schedule.participants == 1 && !empty_inputs && small_conjugate_product<Scalar>(crossover, c, a, b);

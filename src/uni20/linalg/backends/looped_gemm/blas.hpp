@@ -34,13 +34,13 @@ struct Schedule
     // Repair can reduce the range count after the scheduler has been queried.
     [[nodiscard]] bool tile_entries() const { return groups < participants; }
 
-    template <std::size_t Rank> static Schedule make(LoopedContractionGemmPlan<Rank> const& plan)
+    template <class S, std::size_t Rank> static Schedule make(LoopedContractionGemmPlan<Rank> const& plan)
     {
       auto const products = plan.batch_count * plan.batch.count;
       auto const& [m, n] = plan.gemm.output.extents;
       auto const k = plan.gemm.lhs.extents[1];
       double const work = static_cast<double>(products) * m * n * k;
-      auto const participants = products > 1 && work >= blas::detail::gemm_parallel_threshold ? concurrency() : 1;
+      auto const participants = products > 1 && work >= blas::detail::gemm_parallel_threshold<S> ? concurrency() : 1;
       return {{plan.outer.data(), plan.outer.size()}, products, participants};
     }
 
@@ -61,7 +61,7 @@ template <class S, class... Entries> consteval int conjugation_crossover(backend
         std::same_as<Entries, CpuReferenceBackend> || std::same_as<Entries, LayoutRepair<BlasBackend>> ||
         std::same_as<Entries, blas_backend::UniformBlasBackend>) &&
        ...);
-  if (!builtin || !reference || (!direct && !repair)) return 0;
+  if (!blas::detail::native_gemm<S> || !builtin || !reference || (!direct && !repair)) return 0;
   // OpenBLAS 0.3.26, one thread on polaron, 64 complex products. Native R
   // first beat indexed GEMM at order 4 and a conjugating gather plus GEMM at 5.
   return direct && blas::detail::gemm_has_conj_no_trans<S> ? 4 : 5;

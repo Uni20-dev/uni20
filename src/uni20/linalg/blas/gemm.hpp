@@ -9,6 +9,7 @@
 #include <uni20/backend/blas/backend_blas.hpp>
 #include <uni20/common/trace.hpp>
 #include <uni20/core/scalar_concepts.hpp>
+#include <uni20/linalg/blas/gemm_tiles.hpp>
 #include <uni20/linalg/blas/mdspan_matrix.hpp>
 #include <uni20/linalg/kernel_attempt.hpp>
 
@@ -176,7 +177,13 @@ auto prepare_gemm(OutputMdspan&& output, LhsMdspan&& lhs, RhsMdspan&& rhs)
                               bind_gemm<Scalar>(metadata, output.data_handle(), lhs.data_handle(), rhs.data_handle())};
 }
 
-inline constexpr double gemm_parallel_threshold = 16 * 1024 * 1024;
+template <class S>
+inline constexpr bool native_gemm =
+    uni20::detail::has_builtin_blas_real_backend_v<S> || uni20::detail::has_builtin_blas_complex_backend_v<S>;
+
+inline constexpr double native_gemm_threshold = 16 * 1024 * 1024;
+template <class S>
+inline constexpr double gemm_parallel_threshold = native_gemm<S> ? native_gemm_threshold : extended_gemm_threshold;
 
 // The callback borrows the lowered operands until the synchronous batch
 // returns. Origins are element indices, possibly wider than the BLAS ABI.
@@ -185,13 +192,12 @@ void execute_large_gemm(blas_int m, blas_int n, GemmTileCall const& call);
 
 template <class Scalar, class Call> void for_each_gemm_tile(blas_int m, blas_int n, blas_int k, Call const& call)
 {
-  if constexpr (uni20::detail::has_builtin_blas_real_backend_v<Scalar> ||
-                uni20::detail::has_builtin_blas_complex_backend_v<Scalar>)
-  {
-    // Estimate in floating point so the product cannot overflow a BLAS integer.
-    if (static_cast<double>(m) * n * k >= gemm_parallel_threshold) return execute_large_gemm(m, n, std::cref(call));
-  }
-  call(0, 0, m, n);
+  // Estimate in floating point so the product cannot overflow a BLAS integer.
+  if (static_cast<double>(m) * n * k < gemm_parallel_threshold<Scalar>) return call(0, 0, m, n);
+  if constexpr (native_gemm<Scalar>)
+    execute_large_gemm(m, n, std::cref(call));
+  else
+    execute_extended_gemm(m, n, std::cref(call));
 }
 
 template <uni20::BlasScalar Scalar>

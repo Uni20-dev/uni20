@@ -7,6 +7,9 @@ ordinary BLAS and LAPACK backend families.
   MPFR/MPC products, solves, decompositions, and diagnostics.
 - `binary80.hpp` and `binary80.cpp` provide the corresponding native extended
   precision adapters where the configured provider supports them.
+- `gemm_tiles.hpp` defines the optional synchronous runner supplied by
+  linalg. `gemm_impl.hpp` offsets the converted arrays for each rectangle
+  while retaining the original leading dimensions and full inner dimension.
 - `precision_scope.hpp` establishes and restores provider precision for each
   synchronous call on the executing thread.
 - `decompositions_impl.hpp` and `diagnostics_impl.hpp` share provider algorithms

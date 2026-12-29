@@ -1,6 +1,8 @@
 #pragma once
 
-#include <uni20/linalg/backends/binary80_common.hpp>
+#include <uni20/config.hpp>
+#if UNI20_HAS_MPLAPACK_FLOAT80
+#include "packed_gemm.hpp"
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/matrix_product_shape.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -36,12 +38,8 @@ KernelAttempt try_kernel(BlasBackend, gemm_op const&, C& c, S const& alpha, A& a
   auto cs = ca.mdspan();
   auto as = aa.mdspan();
   auto bs = ba.mdspan();
-  auto av = mplapack_binary80_detail::pack(as, alpha != S{0} && a.extent(1) != 0);
-  auto bv = mplapack_binary80_detail::pack(bs, alpha != S{0} && a.extent(1) != 0);
-  auto cv = mplapack_binary80_detail::pack(cs, beta != S{0});
-  mplapack::gemm(a.extent(0), b.extent(1), a.extent(1), alpha, mplapack_binary80_detail::values(av),
-                 mplapack_binary80_detail::values(bv), beta, mplapack_binary80_detail::values(cv));
-  mplapack_binary80_detail::unpack(cv, cs);
+  auto const run = blas::detail::extended_gemm_runner(a.extent(0), b.extent(1), a.extent(1));
+  packed_detail::gemm(cs, alpha, as, bs, beta, run);
   return KernelAttempt::success;
 }
 
@@ -92,3 +90,5 @@ KernelAttempt try_kernel(BlasBackend backend, assign_product_op const&, async::s
 }
 
 } // namespace uni20::linalg
+
+#endif // UNI20_HAS_MPLAPACK_FLOAT80

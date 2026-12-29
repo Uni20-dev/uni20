@@ -132,6 +132,53 @@ TEST(LoopedGemm, DirectProductsUseWholeContractionWork)
   }
 }
 
+#if UNI20_HAS_MPLAPACK_FLOAT128 && defined(MPLAPACK_BINARY128_MODE) &&                                                 \
+    (MPLAPACK_BINARY128_MODE != MPLAPACK_BINARY128_MODE_LDBL)
+template <class S> void check_binary128_repair()
+{
+  // The two non-unit matrix strides force a gather of A. At K = 8 only
+  // the full loop reaches 32,768 multiply-adds. Each batch has 4,096.
+  std::vector<S> left(2 * 512), right(512);
+  for (int u = 0; u < 512; ++u)
+  {
+    left[2 * u] = S(1 + u % 64);
+    right[u] = S(1 + u / 8);
+  }
+  for (int k : {7, 8})
+  {
+    mdspan<S const, Shape3, layout_stride> a(left.data(), {Shape3{8, 8, k}, std::array<index_type, 3>{2, 16, 128}});
+    mdspan<S const, Shape3, layout_stride> b(right.data(), {Shape3{k, 8, 8}, std::array<index_type, 3>{1, 8, 64}});
+    std::vector<S> output(4096, S(-1));
+    mdspan<S, Shape4, layout_stride> c(output.data(), {Shape4{8, 8, 8, 8}, std::array<index_type, 4>{8, 1, 512, 64}});
+    auto const plan = la::try_make_looped_contraction_gemm_plan(c, a, b, axes);
+    ASSERT_TRUE(plan);
+    ASSERT_EQ(plan->batch_count, 8u);
+    ASSERT_EQ(plan->batch.count, 8u);
+
+    Recorder scheduler;
+    async::ScopedScheduler use(&scheduler);
+    auto const kernels = la::backend_list{la::BlasBackend{}, Repair{.use_gemm_crossover = false}};
+    la::dispatch_kernel(la::LoopedGemmContractionBackend{kernels}, la::contract_op<3, 3, 1>{.axes = axes}, c, S(1), a,
+                        b, S(1));
+    if (k == 8)
+      EXPECT_EQ(scheduler.sizes, (std::vector<std::size_t>{4}));
+    else
+      EXPECT_TRUE(scheduler.sizes.empty());
+    for (int i = 0; i < 8; ++i)
+      for (int m = 0; m < 8; ++m)
+        for (int n = 0; n < 8; ++n)
+          for (int j = 0; j < 8; ++j)
+            ASSERT_TRUE((c[i, m, n, j] == S(k * (1 + i + 8 * m) * (1 + n + 8 * j) - 1)));
+  }
+}
+
+TEST(LoopedGemm, Binary128RepairUsesWholeContractionWork)
+{
+  check_binary128_repair<float128>();
+  check_binary128_repair<complex<float128>>();
+}
+#endif
+
 TEST(LoopedGemm, ConjugatedProductsWithTransposedOutput)
 {
   using S = complex<double>;
