@@ -115,7 +115,7 @@ template <uni20::Real R> class level_table {
 
   private:
     level_request asked_;
-    decltype(make_levels(uni20::native_precision<R>())) levels_;
+    decltype(make_levels(std::declval<uni20::Precision>())) levels_;
 };
 
 } // namespace uni20::examples::clock_potts_hotrg

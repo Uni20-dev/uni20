@@ -210,8 +210,8 @@ template <uni20::Real R> class ring_tables {
   private:
     uni20::Precision precision_;
     ring_request asked_;
-    decltype(make_ring_eigenvalues(uni20::native_precision<R>())) ring_eigenvalues_;
-    decltype(make_final_levels(uni20::native_precision<R>())) final_levels_;
+    decltype(make_ring_eigenvalues(std::declval<uni20::Precision>())) ring_eigenvalues_;
+    decltype(make_final_levels(std::declval<uni20::Precision>())) final_levels_;
     decltype(make_block_rings()) block_rings_;
 };
 
