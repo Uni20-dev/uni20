@@ -12,6 +12,7 @@ namespace uni20::mplapack
 /// \details Sizes must match the dimensions. Zero coefficients preserve BLAS
 ///          no-read semantics. Conversion preserves the native x87 value exactly.
 ///          An optional synchronous runner partitions the converted output.
+/// \pre The output is disjoint from both inputs. The inputs may overlap.
 void gemm(std::size_t m, std::size_t n, std::size_t k, float80 const& alpha, std::span<float80 const> a,
           std::span<float80 const> b, float80 const& beta, std::span<float80> c, GemmTileRunner run = nullptr);
 /// \brief Complex binary80 counterpart of the packed GEMM adapter.
