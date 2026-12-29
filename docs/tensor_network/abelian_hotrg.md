@@ -38,6 +38,20 @@ reference header, in the tests, in the checks, in the XY example's `--dense`
 comparison and as the input of [`with_empty_symmetry`](#without-symmetry), never
 on the symmetric path.
 
+## Element types
+
+The step, the flow, the replay and `measured_run` take every real type that
+`uni20::block_svd` and `uni20::block_eigh` factor in the build, as the concept
+`abelian_hotrg::cut_scalar` states. These are `fp32` and `fp64`, and with the
+[MPLAPACK kernels](../linalg/scalar_configuration.md) `fp80`, `fp128` and
+`mpreal`. A type without kernels is refused at compile time.
+
+`ring_levels` diagonalizes the ring of one tensor whole and takes the same types.
+The rings of two and three tensors, `block_ring_levels`, use Uni20's Arnoldi
+solver, which takes `uni20::LapackReal`: `fp32`, `fp64` and `fp128`. The ring
+reader of the clock and Potts example, `read_ring_levels`, throws
+`std::invalid_argument` if it is asked for one of these rings in another type.
+
 ## Models and bases
 
 Each model has a module that gives its initial tensor; the block engine knows no
@@ -511,7 +525,8 @@ one to a list, which must outlive the flow. A `carried<R, Storage>` holds the
   `torus_trace(impurities[which]) / torus_trace(pure)`. It throws
   `std::invalid_argument` if there is no impurity `which`, if the pure trace is
   not finite or is smaller in modulus than the smallest normal number of the
-  element type, or if the quotient is not finite.
+  element type, or if the quotient is not finite. `mpreal` has no smallest normal
+  number, so there only a pure trace of zero is refused as too small.
 
 Take two sites joined along the axis of the step, `X` above `Y` in a y step and
 `X` to the right of `Y` in an x step. With `E = exchange_axes` and `W` the saved
@@ -612,9 +627,11 @@ before the engine is asked.
 item in the `checks` table, and exits non-zero if any row fails. The
 bounds are the ones of `tests/models/test_zn_hotrg.cpp` and
 `tests/models/test_model_vertices.cpp`, which run the same
-comparisons in every precision the flow takes, except the executable's ring
-reader, the sanity ranges, the rows of the run without symmetry and the rows of
-the block replay, whose bounds are the checks' own.
+comparisons in `fp32`, `fp64` and, with MPLAPACK, `fp128`, except the
+executable's ring reader, the sanity ranges, the rows of the run without
+symmetry and the rows of the block replay, whose bounds are the checks' own.
+The Onsager comparison runs in `fp64` and `fp128` only, and the replay of a pairs
+flow from its counts is tested in `test_u1_hotrg.cpp`, on the XY vertex.
 
 | Against | Rows |
 | --- | --- |
@@ -674,6 +691,7 @@ the typed suites run each test once per precision.
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
 | `test_abelian_hotrg_labels.cpp` | `AbelianHotrgLabels` | 19 | no symmetry, parity and a product of factors; `with_empty_symmetry`: every element kept, legs that do not match refused, a stored flow, the same `ln Z / N`, `m` and `u` in the spin and charge bases; the order of exactly equal values; conjugate pairs on a product with a U(1) factor and on half-integer charges; charges of another symmetry and signs that are no symmetry, refused; the three rules of a twist; 14 typed tests, and 5 in fp64 only |
+| `test_abelian_hotrg_wide.cpp` | `AbelianHotrgWide` | 9 | the types of `cut_scalar`; the block flow against the dense flow with each Gram factorization; the replay and `measured_run` against the exact 2 x 2 torus in a field; parallel block storage; the one-tensor ring against the trace; `scaling_dimension` and `expectation` at the working precision, with the refusals of `expectation`; the rings of two and three tensors refused where Arnoldi does not run; 9 typed tests, in fp64 and, with the MPLAPACK kernels, in fp80 and in mpreal at 128 and 256 bits |
 
 In a build with cuBLAS and cuTENSOR, `uni20_abelian_hotrg_cuda_tests` compares the
 engine on a device with the host: `XyHotrgCuda` on the XY vertex, and `ZnHotrgCuda`
