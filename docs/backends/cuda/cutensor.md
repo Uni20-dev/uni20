@@ -11,8 +11,13 @@ with both CUDA 12 and CUDA 13 packages.
 ## Operands and dispatch
 
 For contractions, `CutensorBackend{}` accepts same-type `float`, `double`, `complex<float>`,
-and `complex<double>` CUDA buffers on a common device, with raw CUDA pointer
-accessors. Positive-rank operands use unique forward-strided mappings. The adapter labels the original
+and `complex<double>` CUDA buffers on a common device. Each input may use a raw
+CUDA pointer accessor or a complex conjugating view of one. The output must
+use a raw accessor. The adapter passes `CUTENSOR_OP_CONJ` for each conjugated
+input and includes both unary operators in the plan key. No input copy or
+transpose is needed. This support is specific to contractions.
+
+Positive-rank operands use unique forward-strided mappings. The adapter labels the original
 operand axes and uses the requested output strides. The surviving left modes
 precede the surviving right modes. Contracted modes may be interleaved in
 either input. Rank-zero contraction operands and full-sum outputs can have
@@ -42,7 +47,9 @@ The native computation uses FP32 or FP64 at the corresponding scalar precision.
 An empty output needs no work. A zero coefficient on the product or an empty
 summed extent reduces the update to a device fill or scale. A provider
 capability decline during planning leaves the output available for the next
-backend. A submission failure is terminal.
+backend. For conjugated inputs the default selector can still use packed
+cuBLAS after the looped GEMM attempt. The [packing limits](../../linalg/tensor_contraction.md#packed-gemm)
+apply before the CUDA reference fallback. A submission failure is terminal.
 
 ## Tensor sums and permutations
 

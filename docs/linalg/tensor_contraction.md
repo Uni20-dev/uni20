@@ -246,9 +246,11 @@ and looped backends with the storage selector for nested GEMM and GEMM-batch dis
 then appends the original storage-selector entries as outer contraction
 fallbacks. With `UNI20_BACKEND_BLAS=ON`, a host selector containing
 `BlasBackend` tries packed GEMM immediately before the CPU reference
-contraction. The default CUDA order is direct cuBLAS GEMM,
-cuTENSOR contraction, looped cuBLAS GEMM, then CUDA reference contraction.
-When cuBLAS is enabled and cuTENSOR is absent, packed cuBLAS precedes CUDA reference.
+contraction. The default CUDA selector tries direct cuBLAS GEMM,
+cuTENSOR contraction, looped cuBLAS GEMM, packed cuBLAS, then CUDA reference
+contraction. cuTENSOR applies conjugation independently to either input.
+The selector includes packed cuBLAS whenever cuBLAS is configured. With
+cuTENSOR enabled, it tries packing only if at least one input is conjugated.
 Each optional provider enters the selector when configured. The reference
 kernel handles nonadjacent contracted axes directly on the input device.
 
@@ -290,7 +292,9 @@ Host packing requires `UNI20_BACKEND_BLAS=ON`. With that switch enabled,
 `PackedGemmContractionBackend<BlasBackend>` accepts `float`, `double` and
 `complex<double>`, plus real and complex binary80, binary128 and finite
 MPFR/MPC when the corresponding MPLAPACK GEMM adapter is available.
-The CUDA path accepts `double` and `complex<double>`.
+Packed cuBLAS accepts `double` and `complex<double>`. It also accepts
+`complex<float>` when at least one input is conjugated, whether or not
+cuTENSOR is enabled.
 
 With `UNI20_BACKEND_BLAS=OFF`, configured binary80 and MPFR/MPC GEMM
 adapters remain available to the direct and looped strategies. When crossed

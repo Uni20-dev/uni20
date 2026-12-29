@@ -1,6 +1,7 @@
 #include <uni20/linalg/backends/packed_gemm/layout_repair.hpp>
 #include <uni20/linalg/ops/contract.hpp>
 #include <uni20/tensor/conjugate.hpp>
+#include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/permute.hpp>
 
 #include <gtest/gtest.h>
@@ -346,9 +347,8 @@ TEST(PackedContraction, InterleavedBatchRepairsOnlyTheStridedMatrix)
         ASSERT_EQ(e.selected_backend(), "portable_gemm_batch");
         if constexpr (!UNI20_HAS_BLIS_GEMM)
         {
-          auto const selected = std::ranges::find_if(e.backend_attempts, [](auto const& attempt) {
-            return attempt.runtime_result == KernelAttempt::success;
-          });
+          auto const selected = std::ranges::find_if(
+              e.backend_attempts, [](auto const& attempt) { return attempt.runtime_result == KernelAttempt::success; });
           ASSERT_NE(selected, e.backend_attempts.end());
           auto const& transfers = selected->operand_transfers;
           ASSERT_EQ(transfers.size(), 1u);
@@ -457,6 +457,97 @@ class PackedCudaContraction : public ::testing::Test {
       if (cudaGetDeviceCount(&count) != cudaSuccess || count == 0) GTEST_SKIP() << "requires a CUDA device";
     }
 };
+template <class S> void conjugated_matrix_updates()
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  using R = make_real_t<S>;
+  constexpr int m = 16, k = 24, n = 20;
+  DenseMatrix<S> ha(m, k), hb(k, n), initial(m, n);
+  for (int i = 0; i < m * k; ++i)
+    ha.data()[i] = S{R(i % 5 - 2), R(i % 7 - 3)};
+  for (int i = 0; i < k * n; ++i)
+    hb.data()[i] = S{R(i % 3 - 1), R(i % 5 - 2)};
+  std::fill_n(initial.data(), m * n, S{1, -2});
+  auto const a = to_device(ha, 0), b = to_device(hb, 0);
+  auto const axes = std::array<std::pair<std::size_t, std::size_t>, 1>{{{1, 0}}};
+  S const alpha{2, 1}, beta{-1, 2};
+  auto run = [&](auto const& lhs, auto const& rhs, bool left, bool right) {
+    auto c = to_device(initial, 0);
+    std::vector<diag::event> events;
+    {
+      diag::scoped_sink capture([&](auto const& e) { events.push_back(e); });
+      contract(c, alpha, lhs, rhs, axes, beta);
+    }
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+    ASSERT_FALSE(events.empty());
+    if (!left && !right)
+      EXPECT_EQ(events.back().selected_backend(), "direct_gemm_contraction");
+    else
+    {
+#if UNI20_BACKEND_CUTENSOR
+      EXPECT_EQ(events.back().selected_backend(), CutensorBackend::name);
+#else
+      EXPECT_EQ(events.back().selected_backend(), "packed_gemm_contraction");
+      // The direct GEMM attempt may have declined before packing.
+      EXPECT_TRUE(std::ranges::any_of(
+          events, [](auto const& e) { return e.operation == "gemm" && e.selected_backend() == CublasBackend::name; }));
+#endif
+    }
+#endif
+    auto got = to_host(c);
+    for (int j = 0; j < n; ++j)
+      for (int i = 0; i < m; ++i)
+      {
+        S sum{};
+        for (int p = 0; p < k; ++p)
+          sum += (left ? uni20::conj(ha[i, p]) : ha[i, p]) * (right ? uni20::conj(hb[p, j]) : hb[p, j]);
+        EXPECT_EQ((got[i, j]), (alpha * sum + beta * initial[i, j]));
+      }
+  };
+  // Only the unary operations change on the same handle and layouts.
+  run(a, b, false, false);
+  run(conj(a), b, true, false);
+  run(a, conj(b), false, true);
+  run(conj(a), conj(b), true, true);
+  run(conj(a), b, true, false);
+}
+
+TEST_F(PackedCudaContraction, ConjugatedComplexFloat) { conjugated_matrix_updates<cfloat>(); }
+TEST_F(PackedCudaContraction, ConjugatedComplexDouble) { conjugated_matrix_updates<cdouble>(); }
+
+#if UNI20_BACKEND_CUTENSOR
+TEST_F(PackedCudaContraction, ConjugatedOffsetFallsThroughToPacking)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});
+  constexpr int n = 16;
+  DenseMatrix<cfloat> data(n, n + 1);
+  std::fill_n(data.data(), data.size(), cfloat{1, 2});
+  data[0, 0] = cfloat{};
+  auto const a = to_device(data, 0);
+  CudaMatrix<cfloat> c(n, n);
+  auto out = c.mdspec();
+  auto base = a.mdspec();
+  // A one-element offset leaves only eight-byte alignment for cuTENSOR.
+  auto shifted = decltype(base){base.data_descriptor().offset_by(1), out.mapping(), base.accessor()};
+  auto lhs = conj(shifted);
+  auto op =
+      contract_op<2, 2, 1>{make_contraction_axes<2, 2>(std::array<std::pair<std::size_t, std::size_t>, 1>{{{1, 0}}})};
+  auto selector = select_backend_for_storage<CudaStorage>(op);
+  std::vector<diag::event> events;
+  {
+    diag::scoped_sink capture([&](auto const& e) { events.push_back(e); });
+    dispatch_kernel(selector, op, out, cfloat{1}, lhs, shifted, cfloat{});
+  }
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+  ASSERT_FALSE(events.empty());
+  EXPECT_EQ(events.back().selected_backend(), "packed_gemm_contraction");
+#endif
+  auto got = to_host(c);
+  for (int i = 0; i < n * n; ++i)
+    EXPECT_EQ(got.data()[i], cfloat{5 * n});
+}
+#endif
+
 TEST_F(PackedCudaContraction, RealGram)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 1});

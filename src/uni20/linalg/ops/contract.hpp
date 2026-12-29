@@ -102,9 +102,8 @@ struct backend_selector_default<contract_op<LhsRank, RhsRank, ContractedRank>, S
 #endif
 #if UNI20_BACKEND_CUBLAS
           LoopedGemmContractionBackend{CublasBackend{}},
-#if !UNI20_BACKEND_CUTENSOR
-          PackedGemmContractionBackend{CublasBackend{}},
-#endif
+          // With cuTENSOR, preserve the existing raw-operand fallback after a native decline.
+          PackedGemmContractionBackend<CublasBackend, UNI20_BACKEND_CUTENSOR>{CublasBackend{}},
 #endif
           CudaReferenceBackend{}};
     }

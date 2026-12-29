@@ -51,7 +51,8 @@ KernelAttempt prepare(Submission<S>& job, Axes const& axes, Output& output, S al
     c.modes[i++] = a.modes[axis];
   for (auto axis : axes.rhs_surviving)
     c.modes[i++] = b.modes[axis];
-  job.contraction = cutensor::prepare(resources, cutensor::data_type<S>(), a.layout(), b.layout(), c.layout());
+  job.contraction = cutensor::prepare(resources, cutensor::data_type<S>(), a.layout(), b.layout(), c.layout(),
+                                      {.lhs = mdspan_needs_conjugation_v<Lhs>, .rhs = mdspan_needs_conjugation_v<Rhs>});
   return job.contraction.plan ? KernelAttempt::success : KernelAttempt::unsupported_instance;
 }
 
@@ -102,8 +103,8 @@ template <std::size_t L, std::size_t R, std::size_t K, class C, class S, class A
 consteval auto kernel_accepts_types(CutensorBackend, contract_op<L, R, K> const&, C&, S const&, A&, B&, S const&)
 {
   namespace ct = detail::cutensor_backend;
-  if constexpr (cutensor::SupportedScalar<S> && ct::RawOperand<C, L + R - 2 * K> && ct::RawOperand<A, L> &&
-                ct::RawOperand<B, R> && MutableMdspecLike<C> && requires {
+  if constexpr (cutensor::SupportedScalar<S> && ct::RawOperand<C, L + R - 2 * K> && ct::ContractionInput<A, L> &&
+                ct::ContractionInput<B, R> && MutableMdspecLike<C> && requires {
                   requires std::same_as<typename C::data_descriptor_type, cuda::CudaBufferView<S>>;
                   requires std::same_as<typename C::element_type, S>;
                   requires std::same_as<typename A::value_type, S> && std::same_as<typename B::value_type, S>;

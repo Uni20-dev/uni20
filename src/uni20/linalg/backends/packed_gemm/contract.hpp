@@ -20,7 +20,8 @@ namespace uni20::linalg
 /// \brief Pack selected operands for one provider GEMM, subject to a per-call workspace limit.
 /// \details The GEMM provider must support a non-executing metadata probe.
 ///          A declined probe or scratch limit leaves dispatch free to try the next contraction.
-template <KernelBackend GemmBackend> struct PackedGemmContractionBackend
+/// \tparam ConjugatedOnly Restrict packing to the fallback for conjugated inputs after cuTENSOR.
+template <KernelBackend GemmBackend, bool ConjugatedOnly = false> struct PackedGemmContractionBackend
 {
     static constexpr std::string_view name = "packed_gemm_contraction";
     GemmBackend gemm_backend;
@@ -99,9 +100,11 @@ auto logical_workspace(Workspace& workspace, Source const& source, OperandPlan<R
 template <class Provider, class C, class S, class A, class B, class... PrecisionArgs> consteval bool eligible()
 {
   constexpr bool host_only = std::same_as<Provider, BlasBackend> && (std::same_as<S, float> || wide_scalar<S>);
+  constexpr bool cuda_conjugated_float = std::same_as<Provider, CublasBackend> && std::same_as<S, cfloat> &&
+                                         (mdspan_needs_conjugation_v<A> || mdspan_needs_conjugation_v<B>);
   if constexpr (sizeof...(PrecisionArgs) != (has_runtime_precision_v<S> ? 1 : 0) ||
                 !(std::same_as<PrecisionArgs, Precision> && ...) ||
-                !(host_only || std::same_as<S, double> || std::same_as<S, complex<double>>) ||
+                !(host_only || cuda_conjugated_float || std::same_as<S, double> || std::same_as<S, complex<double>>) ||
                 !(std::same_as<S, typename C::value_type> && std::same_as<S, typename A::value_type> &&
                   std::same_as<S, typename B::value_type>))
     return false;
@@ -124,9 +127,9 @@ template <class Provider, class C, class S, class A, class B, class... Precision
     return false;
 }
 
-template <class Storage, class Provider, class C, class S, class A, class B, class Axes>
-KernelAttempt execute(PackedGemmContractionBackend<Provider> const& backend, C& c, S alpha, A& a, B& b, S beta,
-                      Axes const& axes, auto... precision)
+template <class Storage, class Provider, bool ConjugatedOnly, class C, class S, class A, class B, class Axes>
+KernelAttempt execute(PackedGemmContractionBackend<Provider, ConjugatedOnly> const& backend, C& c, S alpha, A& a, B& b,
+                      S beta, Axes const& axes, auto... precision)
 {
   if ((precision.is_exact() || ...)) return KernelAttempt::unsupported_instance;
   // Decline empty reductions before reading alpha, which may be unset.
@@ -246,20 +249,24 @@ KernelAttempt execute(PackedGemmContractionBackend<Provider> const& backend, C& 
 
 } // namespace detail::packed_contraction
 
-template <class Provider, std::size_t L, std::size_t R, std::size_t K, MutableRankedStridedMdspecLike<L + R - 2 * K> C,
-          class S, RankedStridedMdspecLike<L> A, RankedStridedMdspecLike<R> B, class... PrecisionArgs>
-consteval auto kernel_accepts_types(PackedGemmContractionBackend<Provider> const&, contract_op<L, R, K> const&, C&,
-                                    S const&, A&, B&, S const&, PrecisionArgs...)
+template <class Provider, bool ConjugatedOnly, std::size_t L, std::size_t R, std::size_t K,
+          MutableRankedStridedMdspecLike<L + R - 2 * K> C, class S, RankedStridedMdspecLike<L> A,
+          RankedStridedMdspecLike<R> B, class... PrecisionArgs>
+consteval auto kernel_accepts_types(PackedGemmContractionBackend<Provider, ConjugatedOnly> const&,
+                                    contract_op<L, R, K> const&, C&, S const&, A&, B&, S const&, PrecisionArgs...)
 {
-  if constexpr (detail::packed_contraction::eligible<Provider, C, S, A, B, PrecisionArgs...>())
+  if constexpr (ConjugatedOnly && !mdspan_needs_conjugation_v<A> && !mdspan_needs_conjugation_v<B>)
+    return kernel_types_no;
+  else if constexpr (detail::packed_contraction::eligible<Provider, C, S, A, B, PrecisionArgs...>())
     return kernel_types_maybe;
   else
     return kernel_types_no;
 }
 
-template <class Provider, std::size_t L, std::size_t R, std::size_t K, class C, class S, class A, class B>
-KernelAttempt try_kernel(PackedGemmContractionBackend<Provider> const& backend, contract_op<L, R, K> const& operation,
-                         C& c, S alpha, A& a, B& b, S beta, auto... precision)
+template <class Provider, bool ConjugatedOnly, std::size_t L, std::size_t R, std::size_t K, class C, class S, class A,
+          class B>
+KernelAttempt try_kernel(PackedGemmContractionBackend<Provider, ConjugatedOnly> const& backend,
+                         contract_op<L, R, K> const& operation, C& c, S alpha, A& a, B& b, S beta, auto... precision)
 {
 #if UNI20_BACKEND_CUBLAS
   if constexpr (cuda::BufferMdspec<C>)
