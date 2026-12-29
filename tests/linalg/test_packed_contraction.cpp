@@ -347,9 +347,8 @@ TEST(PackedContraction, InterleavedBatchRepairsOnlyTheStridedMatrix)
         ASSERT_EQ(e.selected_backend(), "portable_gemm_batch");
         if constexpr (!UNI20_HAS_BLIS_GEMM)
         {
-          auto const selected = std::ranges::find_if(e.backend_attempts, [](auto const& attempt) {
-            return attempt.runtime_result == KernelAttempt::success;
-          });
+          auto const selected = std::ranges::find_if(
+              e.backend_attempts, [](auto const& attempt) { return attempt.runtime_result == KernelAttempt::success; });
           ASSERT_NE(selected, e.backend_attempts.end());
           auto const& transfers = selected->operand_transfers;
           ASSERT_EQ(transfers.size(), 1u);
@@ -490,9 +489,8 @@ template <class S> void conjugated_matrix_updates()
 #else
       EXPECT_EQ(events.back().selected_backend(), "packed_gemm_contraction");
       // The direct GEMM attempt may have declined before packing.
-      EXPECT_TRUE(std::ranges::any_of(events, [](auto const& e) {
-        return e.operation == "gemm" && e.selected_backend() == CublasBackend::name;
-      }));
+      EXPECT_TRUE(std::ranges::any_of(
+          events, [](auto const& e) { return e.operation == "gemm" && e.selected_backend() == CublasBackend::name; }));
 #endif
     }
 #endif
