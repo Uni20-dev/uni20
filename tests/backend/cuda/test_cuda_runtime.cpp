@@ -6,6 +6,7 @@
 #include <uni20/common/presentation.hpp>
 #include <uni20/common/trace.hpp>
 
+#include "../../common/env_var_guard.hpp"
 #include "test_cuda_driver_entry_point.hpp"
 #include "test_cuda_peer_kernel.hpp"
 #include "test_cuda_stream_gate.hpp"
@@ -16,7 +17,9 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <future>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
@@ -126,6 +129,69 @@ TEST_F(CudaDeviceTest, ScopedDeviceRestoresPreviousDevice)
   int restored_device = -1;
   uni20::cuda::check(cudaGetDevice(&restored_device), "cudaGetDevice restored test", 0);
   EXPECT_EQ(restored_device, 0);
+}
+
+TEST(CudaRuntimeConfigTest, RejectsMalformedPoolRetention)
+{
+  uni20::test::EnvVarGuard env("UNI20_CUDA_POOL_RETAINED_BYTES");
+  for (auto const* value : {"", " 1", "1 ", "-1", "+1", "0x10", "2MiB", "18446744073709551616"})
+  {
+    SCOPED_TRACE(value);
+    env.set(value);
+    EXPECT_THROW((void)uni20::cuda::initialize(), std::invalid_argument);
+    EXPECT_FALSE(uni20::cuda::is_initialized());
+  }
+}
+
+TEST_F(CudaDeviceTest, RuntimeRaisesAndRestoresDefaultPoolThreshold)
+{
+  if (!uni20::cuda::Device::get(0).capabilities().memory_pools_supported)
+    GTEST_SKIP() << "requires a stream-ordered memory pool";
+
+  cudaMemPool_t pool{};
+  ASSERT_EQ(cudaDeviceGetDefaultMemPool(&pool, 0), cudaSuccess);
+  auto const threshold = [pool] {
+    std::uint64_t bytes{};
+    uni20::cuda::check(cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &bytes),
+                       "cudaMemPoolGetAttribute", 0);
+    return bytes;
+  };
+  struct RestoreThreshold
+  {
+      cudaMemPool_t pool;
+      std::uint64_t bytes;
+      ~RestoreThreshold()
+      {
+        EXPECT_EQ(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &bytes), cudaSuccess);
+      }
+  } restore{pool, threshold()};
+
+  // Start above zero so both a reset to zero and a leaked threshold are visible.
+  std::uint64_t initial = 1024;
+  ASSERT_EQ(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &initial), cudaSuccess);
+  auto const check = [&](std::optional<std::size_t> configured, std::uint64_t expected) {
+    {
+      auto runtime = uni20::cuda::initialize({.device_ordinals = {0},
+                                              .peer_access_policy = uni20::cuda::PeerAccessPolicy::disabled,
+                                              .pool_retained_bytes = configured});
+      EXPECT_EQ(threshold(), expected);
+    }
+    EXPECT_EQ(threshold(), initial);
+  };
+
+  constexpr std::size_t default_bytes = 256 * 1024 * 1024;
+  uni20::test::EnvVarGuard env("UNI20_CUDA_POOL_RETAINED_BYTES");
+  env.unset();
+  check(std::nullopt, default_bytes);
+  check(512, initial);
+  env.set("4097");
+  check(std::nullopt, 4097);
+  check(0, initial);
+  check(default_bytes, default_bytes);
+  env.set("0");
+  check(std::nullopt, initial);
+  env.set("invalid");
+  check(8192, 8192);
 }
 
 TEST_F(CudaDeviceTest, ScopedRuntimeInstallsCanonicalDeviceResources)

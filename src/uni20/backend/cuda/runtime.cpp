@@ -6,7 +6,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cstddef>
+#include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -27,6 +30,20 @@ namespace
 std::atomic<Runtime*> active_runtime = nullptr;
 
 using detail::check_cleanup;
+
+std::size_t pool_retained_bytes(RuntimeConfig const& config)
+{
+  if (config.pool_retained_bytes) return *config.pool_retained_bytes;
+  char const* value = std::getenv("UNI20_CUDA_POOL_RETAINED_BYTES");
+  if (!value) return 256 * 1024 * 1024;
+
+  auto const end = value + std::strlen(value);
+  std::size_t bytes{};
+  auto const [ptr, ec] = std::from_chars(value, end, bytes);
+  if (ec != std::errc{} || ptr != end)
+    throw std::invalid_argument("UNI20_CUDA_POOL_RETAINED_BYTES must be a nonnegative decimal byte count");
+  return bytes;
+}
 
 unsigned long long per_thread_stream_id(int device)
 {
@@ -859,8 +876,10 @@ Runtime::Runtime(RuntimeConfig config, construction_key)
 {
   CHECK(active_runtime.load(std::memory_order_acquire) == nullptr, "a process-wide CUDA runtime is already installed");
   CHECK(config.streams_per_device > 0, config.streams_per_device);
-  if (config.max_cutensornet_handles_per_device == 0) throw std::invalid_argument("cuTensorNet handle limit must be positive");
+  if (config.max_cutensornet_handles_per_device == 0)
+    throw std::invalid_argument("cuTensorNet handle limit must be positive");
 
+  auto const retained_bytes = pool_retained_bytes(config);
   std::vector<Device> devices;
   if (config.device_ordinals.empty())
   {
@@ -898,22 +917,21 @@ Runtime::Runtime(RuntimeConfig config, construction_key)
     default_device_ = devices.front().ordinal();
   }
 
-  if (config.peer_access_policy != PeerAccessPolicy::disabled)
+  try
   {
-    try
-    {
-      this->grant_peer_access(config.peer_access_policy);
-    }
-    catch (...)
-    {
-      this->revoke_peer_access();
-      throw;
-    }
-  }
+    this->raise_pool_thresholds(retained_bytes);
+    if (config.peer_access_policy != PeerAccessPolicy::disabled) this->grant_peer_access(config.peer_access_policy);
 
-  Runtime* expected = nullptr;
-  CHECK(active_runtime.compare_exchange_strong(expected, this, std::memory_order_release, std::memory_order_relaxed),
-        "a process-wide CUDA runtime is already installed");
+    Runtime* expected = nullptr;
+    CHECK(active_runtime.compare_exchange_strong(expected, this, std::memory_order_release, std::memory_order_relaxed),
+          "a process-wide CUDA runtime is already installed");
+  }
+  catch (...)
+  {
+    this->revoke_peer_access();
+    this->restore_pool_thresholds();
+    throw;
+  }
 }
 
 Runtime::~Runtime() noexcept
@@ -924,6 +942,39 @@ Runtime::~Runtime() noexcept
   // Drain and free every allocation before narrowing access to the pools that held them.
   device_resources_.clear();
   this->revoke_peer_access();
+  this->restore_pool_thresholds();
+}
+
+void Runtime::raise_pool_thresholds(std::uint64_t bytes)
+{
+  if (bytes == 0) return;
+  // Reserve the rollback records before changing any process-wide pool state.
+  pool_thresholds_.reserve(device_resources_.size());
+  for (auto const& resources : device_resources_)
+  {
+    auto const device = resources->device();
+    if (!device.capabilities().memory_pools_supported) continue;
+    int const ordinal = device.ordinal();
+    cudaMemPool_t pool{};
+    check(cudaDeviceGetDefaultMemPool(&pool, ordinal), "cudaDeviceGetDefaultMemPool", ordinal);
+    std::uint64_t previous{};
+    check(cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &previous), "cudaMemPoolGetAttribute",
+          ordinal);
+    if (previous >= bytes) continue;
+    check(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &bytes), "cudaMemPoolSetAttribute", ordinal);
+    pool_thresholds_.push_back({ordinal, pool, previous});
+  }
+}
+
+void Runtime::restore_pool_thresholds() noexcept
+{
+  for (auto& saved : pool_thresholds_)
+  {
+    if (detail::fatal_error_latched(saved.device)) continue;
+    check_cleanup(cudaMemPoolSetAttribute(saved.pool, cudaMemPoolAttrReleaseThreshold, &saved.previous),
+                  "cudaMemPoolSetAttribute restore", saved.device);
+  }
+  pool_thresholds_.clear();
 }
 
 void Runtime::grant_peer_access(PeerAccessPolicy policy)

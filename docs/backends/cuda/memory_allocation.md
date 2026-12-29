@@ -1,19 +1,14 @@
 # CUDA Memory Allocation: Pools vs Custom Sub-Allocation
 
-**Status:** current `CudaBuffer` allocation behavior plus active design for
-driver-pool configuration and block-storage allocation policy.
+Uni20 uses stream-ordered CUDA allocation on devices with memory pool
+support. `cuda::CudaBuffer` orders release after the last writer and
+readers. Scratch storage confined to one stream can use
+`cuda::StreamAllocation` to queue the free on that stream and make the
+storage available to later work there. Devices without pool support use
+`cudaMalloc` and `cudaFree`.
 
-The current bring-up `cuda::CudaBuffer` uses `cudaMallocAsync`/`cudaFreeAsync`
-when stream-ordered memory pools are available, and falls back to
-`cudaMalloc`/`cudaFree` otherwise. It waits for retained writer and reader
-completions before destruction. That implementation establishes ownership and
-synchronization semantics and is integrated with `CudaStorage`. The
-broader allocator policy described below still needs pool configuration,
-retention control, and block-storage integration.
-
-This is a draft design note. It records the intended direction for GPU memory
-allocation in uni20 and why. It is design direction beyond the current
-`CudaBuffer` bring-up behavior.
+The runtime configures pool retention today. Pool priming and the broader
+policy for grouping small allocations remain design questions.
 
 Related notes:
 
@@ -55,16 +50,25 @@ maintained by the driver (and it gets fragmentation, multi-stream, multi-device,
 and IPC right, which a naive custom arena does not). The historical reason to
 hand-roll an arena — avoiding the sync — is essentially gone.
 
-### The release-threshold gotcha (the slow free)
+### Release threshold
 
-The pool's `cudaMemPoolAttrReleaseThreshold` defaults to **0**, so the pool hands
-freed memory **back to the OS at each sync point** — that is the "slow free, memory
-drops in `nvidia-smi`" phase above. Set the threshold high (e.g. `UINT64_MAX`) and
-optionally **prime** the pool once (the TC bridge already has `preallocatePool`),
-and you get the retained-arena behavior — fast reuse, no OS round-trips, no sync —
-**without a custom allocator**. The bridge also keeps a `CachedPoolAllocation`
-layer sized by `UNI20_TENSORCONTRACTION_POOL_CACHE_BYTES` (default 256 MB) on top
-of the pool.
+CUDA defaults `cudaMemPoolAttrReleaseThreshold` to zero. When a pool
+holds more than its threshold, CUDA tries to return unused memory to the
+OS at the next stream, event or device synchronization. Repeatedly freeing
+and reacquiring workspace across these points can dominate a short round
+of computation. See the [CUDA memory pool attributes](https://docs.nvidia.com/cuda/archive/12.9.1/cuda-runtime-api/group__CUDART__MEMORY__POOLS.html).
+
+[Runtime initialization](runtime.md#default-memory-pool-retention) raises
+each supported device's default pool threshold to at least 256 MiB by
+default. Set `RuntimeConfig::pool_retained_bytes` or, when absent,
+`UNI20_CUDA_POOL_RETAINED_BYTES` to choose another byte count. Zero leaves
+CUDA's existing setting alone. Shutdown restores the thresholds that
+Uni20 raised.
+
+A release threshold does not reserve an initial allocation or bound peak
+memory use. It controls reuse of memory that the pool has already acquired.
+It is independent of how many bytes are awaiting release on the buffer
+reclamation stream.
 
 ## Where custom sub-allocation still wins
 
@@ -80,42 +84,23 @@ buffer serves *three* things at once — one batched GEMM, one MPI message, and 
 allocation** instead of thousands. "Sub-allocate the tail" is not a separate
 allocator; it is the coalescing buffer.
 
-## Direction for uni20: two layers, not a general arena
+## Allocation policy
 
-1. **Configured driver pool** as the backing allocator: high release threshold
-   (retain) + prime once. Handles big/medium allocations with no sync and good
-   reuse, and removes the slow-free phase.
-2. **Pack the tail**: sub-allocate the many tiny blocks from a single pooled buffer
-   (the coalescing buffer), so the allocator is called once per group, not per
-   block.
+The driver pool backs large and medium allocations. For groups of small
+blocks, the design calls for sub-allocation from the same coalescing
+buffer used for GEMM batching and MPI message aggregation.
 
-Do **not** hand-roll a general-purpose custom arena: it is mostly redundant now and
-gets fragmentation / multi-stream / multi-device wrong.
-
-### The retain-vs-headroom tradeoff
-
-Retaining the pool (layer 1) consumes headroom. For **maximum-`m`** runs (pushing
-until the device OOMs) the aggressive-free default actually helps reach higher `m`,
-because the peak working set needs the headroom. For **converged runs at a fixed
-`m`**, raise the release threshold and the per-solve cycle is much faster. So the
-retention policy should be a runtime choice, not a build-time default.
-
-## Decisions made
-
-- Use the stream-ordered allocator (`cudaMallocAsync`/`cudaFreeAsync`) with a
-  configured `cudaMemPool` as the backing allocator; do not rely on synchronous
-  `cudaMalloc`/`cudaFree` on hot paths.
-- Treat the driver pool as the arena: set a high release threshold and prime it to
-  retain memory, instead of writing a general custom sub-allocator.
-- Sub-allocate the small-block tail from a single pooled buffer — the same buffer
-  used for GEMM batching and MPI message aggregation.
-- Make the pool retention policy a runtime choice (retain for fixed-`m` speed;
-  aggressive-free for maximum-`m` headroom).
+Retaining unused memory helps when repeated solves at a fixed `m` need
+similar workspace. While the pool holds that memory, other programs on
+the GPU cannot use it. On shared devices or when exploring the largest
+feasible `m`, use zero to keep the application's existing release policy.
 
 ## Open questions
 
-- Default release threshold and prime size per device class, and how they interact
-  with the stream-pool backpressure in `runtime.md`.
+- Whether to prime the pool with an initial allocation, how large it
+  should be, and how to tune it with the stream count and release
+  threshold for different devices and workloads.
+- Which small blocks to pack together so they can share one allocation.
 - Whether pool fragmentation at large `m` ever forces the **CUDA VMM API**
   (`cuMemCreate` / `cuMemMap` — reserve a virtual range, map physical pages on
   demand) for a growable, fragmentation-free arena. Treat as a fallback only if the
