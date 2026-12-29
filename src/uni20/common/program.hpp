@@ -26,6 +26,15 @@ struct program_reference
     std::string applicability = {};
 };
 
+/// \brief A loaded library with a unique metadata identifier and an optional runtime version.
+struct loaded_library
+{
+    std::string id;
+    std::string name;
+    std::string path;
+    std::string version = {};
+};
+
 /// \brief Application identity and explanatory content, independent of any option parser.
 /// \details References are requested only while constructing full help. Strings and callbacks are owned.
 struct program_info
@@ -41,6 +50,8 @@ struct program_info
     std::vector<program_example> examples = {};
     std::vector<std::string> notes = {};
     std::function<std::vector<program_reference>()> references = {};
+    /// \brief Queried only when creating a run context or the build information report.
+    std::function<std::vector<loaded_library>()> loaded_libraries = {};
 };
 
 /// \brief One option's semantic help content, projected from the parser's declarations.

@@ -1,6 +1,7 @@
 #include "ising_trg_output.hpp"
 
 #include <ising_trg_revision.hpp>
+#include <uni20/backend/loaded_libraries.hpp>
 #include <uni20/cli/output.hpp>
 
 namespace trg = uni20::examples::ising_trg;
@@ -17,7 +18,8 @@ int main(int argc, char** argv)
                    {"ising_trg_example --check", "Compare the step with its definition and with exact results"}},
       .notes = {"One step halves the number of sites and turns the lattice by 45 degrees. Sizes are reported as "
                 "log2(sites); at an even step a coarse tensor is an upright square of width 2^(log2(sites)/2).",
-                "Single-table formats export the flow or the checks. Use named-json for all tables."}};
+                "Single-table formats export the flow or the checks. Use named-json for all tables."},
+      .loaded_libraries = uni20::backend::loaded_libraries};
   trg::options o;
   cli::output_options output;
   CLI::App app;

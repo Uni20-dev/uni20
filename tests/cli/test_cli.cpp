@@ -82,6 +82,11 @@ TEST(CliActions, ErrorsAreOwnedConciseAndDoNotRequestReferences)
 {
   CLI::App app;
   auto info = program();
+  unsigned libraries = 0;
+  info.loaded_libraries = [&] {
+    ++libraries;
+    return std::vector<p::loaded_library>{};
+  };
   unsigned references = 0;
   info.references = [&] {
     ++references;
@@ -101,6 +106,7 @@ TEST(CliActions, ErrorsAreOwnedConciseAndDoNotRequestReferences)
   EXPECT_EQ(references, 0u);
   EXPECT_NE(render(c::result_report(app, info, {.requested = c::action::help})).find("citation"), std::string::npos);
   EXPECT_EQ(references, 1u);
+  EXPECT_EQ(libraries, 0u);
   EXPECT_THROW(static_cast<void>(c::result_report(app, info, {})), std::logic_error);
 }
 

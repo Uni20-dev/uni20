@@ -97,6 +97,19 @@ run_context::run_context(presentation::program_info program, run_context_options
   metadata_.add("build", "build_type", std::string(info.build_type), {.label = "Build type", .detail = true});
   metadata_.add("build", "platform", std::string(info.system_name) + " " + std::string(info.system_processor),
                 {.label = "Platform", .detail = true});
+  if (program_.loaded_libraries)
+  {
+    auto const libraries = program_.loaded_libraries();
+    if (!libraries.empty()) metadata_.group("libraries", "Loaded libraries");
+    for (auto const& library : libraries)
+    {
+      metadata_.add("libraries", library.id + "_name", library.name, {.label = library.name, .detail = true});
+      if (!library.version.empty())
+        metadata_.add("libraries", library.id + "_version", library.version,
+                      {.label = library.name + " version", .detail = true});
+      metadata_.add("libraries", library.id + "_path", library.path, {.label = library.name + " path", .detail = true});
+    }
+  }
 }
 
 metadata_document& run_context::metadata()

@@ -101,8 +101,13 @@ Runtime checks are useful, but they are diagnostics, not a substitute for loader
 policy. If the wrong library causes an import-time or load-time symbol failure,
 Uni20 code may never run.
 
-When runtime initialization does succeed, report enough information to diagnose
-mismatches:
+The [loaded libraries report](../../development/build_information.md#loaded-libraries)
+can run before CUDA initialization. It reads the runtime version on CUDA 12
+and later, uses the cuBLAS and cuSOLVER property queries, and calls
+`cutensorGetVersion()`. These queries require no device or library handle.
+The report leaves the CUDA driver alone.
+
+After initialization, the following information can help diagnose mismatches.
 
 - configured CUDA toolkit root and compile-time CUDA version;
 - configured library paths or package dependency source, when known;

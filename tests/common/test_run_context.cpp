@@ -316,6 +316,19 @@ TEST(RunContext, ScopeMisuseExceptionsAndUnavailableClock)
   EXPECT_TRUE(summary.find("run_cpu_seconds")->value.missing());
 }
 
+TEST(RunContext, LoadedLibrariesAreDetailFieldsAndVersionIsOptional)
+{
+  run_context run({.name = "probe", .loaded_libraries = [] {
+                     return std::vector<presentation::loaded_library>{{"blas", "Generic", "(static)"}};
+                   }});
+  auto const snapshot = run.snapshot();
+  auto const* path = snapshot.find("blas_path");
+  ASSERT_NE(path, nullptr);
+  EXPECT_TRUE(path->options.detail);
+  EXPECT_EQ(path->value.as<std::string>(), "(static)");
+  EXPECT_EQ(snapshot.find("blas_version"), nullptr);
+}
+
 TEST(RunContext, InvocationIsOptInOwnedAndEscapedAtPresentation)
 {
   run_context omitted({.name = "solver"});

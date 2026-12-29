@@ -52,3 +52,10 @@ if(UNI20_BACKEND_CUTENSORNET)
   add_subdirectory(cutensornet)
   target_link_libraries(uni20_backend INTERFACE uni20_backend_cutensornet)
 endif()
+
+# Use the backend headers without adding providers to the final link.
+# PIC lets dladdr see the provider instead of a trampoline in the executable.
+add_library(uni20_loaded_libraries STATIC loaded_libraries.cpp)
+set_target_properties(uni20_loaded_libraries PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(uni20_loaded_libraries PUBLIC uni20_common
+  PRIVATE $<COMPILE_ONLY:uni20_backend> ${CMAKE_DL_LIBS})

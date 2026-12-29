@@ -4,6 +4,7 @@
 #include <clock_potts_hotrg_revision.hpp>
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/async/tbb_scheduler.hpp>
+#include <uni20/backend/loaded_libraries.hpp>
 #include <uni20/cli/output.hpp>
 
 #include <algorithm>
@@ -30,7 +31,8 @@ int main(int argc, char** argv)
                 "Charges are the residues 0 .. q-1. Single-table formats export the flow, the cuts, the levels, or "
                 "the checks. Use named-json for all tables.",
                 "Without symmetry the flow is in the spin basis and takes an external field. It prints the flow only, "
-                "with the magnetization and the energy per site; --clusters resolves a tie at its cut."}};
+                "with the magnetization and the energy per site; --clusters resolves a tie at its cut."},
+      .loaded_libraries = uni20::backend::loaded_libraries};
   cp::options o;
   cli::output_options output;
   std::string record, counts_path;

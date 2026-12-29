@@ -185,7 +185,7 @@ endif()
 
 if(UNI20_BUILD_CLI)
   uni20_add_example(xy_hotrg_example models/xy_hotrg_example.cpp uni20_symmetry uni20_linalg uni20_krylov
-                    uni20_cli uni20_async uni20_tbb)
+                    uni20_cli uni20_async uni20_tbb uni20_loaded_libraries)
   target_sources(xy_hotrg_example PRIVATE models/xy_hotrg_cli.cpp models/xy_hotrg_checks.cpp)
   uni20_target_provenance(xy_hotrg_example HEADER xy_hotrg_revision.hpp NAMESPACE xy_hotrg_build SOURCE_DIR "${PROJECT_SOURCE_DIR}")
   add_test(NAME XyHotrgExample COMMAND xy_hotrg_example --check)
@@ -208,6 +208,7 @@ if(UNI20_BUILD_CLI)
     endif()
     add_test(NAME XyHotrgOutput COMMAND "${UNI20_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/tests/models/check_xy_hotrg_output.py" "$<TARGET_FILE:xy_hotrg_example>"
+      $<$<BOOL:${UNI20_BACKEND_BLAS}>:--blas>
       $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT128}>:--fp128>)
   endif()
   add_test(NAME XyHotrgFlowExample COMMAND xy_hotrg_example --window=2 --bond=9 --rounds=3)
@@ -233,7 +234,7 @@ if(UNI20_BUILD_CLI)
   set_tests_properties(XyHotrgRejectRounds XyHotrgRejectRings PROPERTIES WILL_FAIL TRUE)
 
   uni20_add_example(clock_potts_hotrg_example models/clock_potts_hotrg_example.cpp uni20_symmetry uni20_linalg uni20_krylov
-                    uni20_cli uni20_async uni20_tbb)
+                    uni20_cli uni20_async uni20_tbb uni20_loaded_libraries)
   target_sources(clock_potts_hotrg_example PRIVATE models/clock_potts_hotrg_cli.cpp models/clock_potts_hotrg_checks.cpp)
   uni20_target_provenance(clock_potts_hotrg_example HEADER clock_potts_hotrg_revision.hpp NAMESPACE clock_potts_hotrg_build
                           SOURCE_DIR "${PROJECT_SOURCE_DIR}")
@@ -284,7 +285,7 @@ if(UNI20_BUILD_CLI)
   set_tests_properties(ClockPottsHotrgRejectTemperature ClockPottsHotrgRejectRounds ClockPottsHotrgRejectClusters
                        ClockPottsHotrgRejectField PROPERTIES WILL_FAIL TRUE)
 
-  uni20_add_example(ising_trg_example models/ising_trg_example.cpp uni20_linalg uni20_cli)
+  uni20_add_example(ising_trg_example models/ising_trg_example.cpp uni20_linalg uni20_cli uni20_loaded_libraries)
   target_sources(ising_trg_example PRIVATE models/ising_trg_cli.cpp models/ising_trg_checks.cpp)
   uni20_target_provenance(ising_trg_example HEADER ising_trg_revision.hpp NAMESPACE ising_trg_build SOURCE_DIR "${PROJECT_SOURCE_DIR}")
   add_test(NAME IsingTrgExample COMMAND ising_trg_example --check)
