@@ -39,7 +39,8 @@ type, key and dense-axis order.
 - `block_tensor_concepts.hpp`: common readable, mutable, immediate, borrowed,
   and async BlockTensor view vocabulary.
 - `block_tensor.hpp`: fixed-order `BlockTensor` with no container-level order
-  cap, for `LocalSpace`, `QNumSpace`, `BlockSpace`, and explicit dual boundaries.
+  cap, for `LocalSpace`, `QNumSpace`, `BlockSpace`, `IrregularSpace`, and their
+  explicit duals.
 - `block_tensor_transfer.hpp` copies packed sparse or complete tensors between
   host and CUDA allocations, preserving the stored keys and omitting padding.
 - `block_tensor_precision.hpp`: logical operation precision queries and selection
