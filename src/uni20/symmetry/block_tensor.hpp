@@ -11,6 +11,7 @@
 #include <uni20/symmetry/block_tensor_space_traits.hpp>
 #include <uni20/symmetry/block_tensor_storage.hpp>
 #include <uni20/symmetry/dual_space.hpp>
+#include <uni20/symmetry/irregular_space.hpp>
 #include <uni20/symmetry/local_space.hpp>
 #include <uni20/symmetry/morphism_boundary.hpp>
 #include <uni20/symmetry/qnum_space.hpp>
@@ -48,8 +49,11 @@ template <class... Spaces> struct IsDomain<Domain<Spaces...>> : std::true_type
 {};
 
 template <class T>
+concept DimensionedBlockFactor = std::same_as<T, BlockSpace> || std::same_as<T, IrregularSpace>;
+
+template <class T>
 concept PrototypeBlockFactor =
-    std::same_as<primal_space_t<T>, BlockSpace> || std::same_as<primal_space_t<T>, LocalSpace> ||
+    DimensionedBlockFactor<primal_space_t<T>> || std::same_as<primal_space_t<T>, LocalSpace> ||
     std::same_as<primal_space_t<T>, QNumSpace>;
 
 template <class Boundary> struct PrototypeBoundary;
@@ -68,7 +72,7 @@ template <template <class...> class Boundary, class... Spaces> struct BoundaryBl
         (std::size_t{0} + ... + (BlockTensorSpaceTraits<std::remove_cvref_t<Spaces>>::has_dense_axis ? 1U : 0U));
 };
 
-inline auto factor_size(BlockSpace const& space) -> std::size_t { return space.size(); }
+template <DimensionedBlockFactor S> auto factor_size(S const& space) -> std::size_t { return space.size(); }
 inline auto factor_size(LocalSpace const& space) -> std::size_t { return space.size(); }
 
 template <Space SpaceType> auto factor_size(Dual<SpaceType> const& space) -> std::size_t
@@ -76,7 +80,7 @@ template <Space SpaceType> auto factor_size(Dual<SpaceType> const& space) -> std
   return factor_size(space.base());
 }
 
-inline auto factor_qnum(BlockSpace const& space, std::size_t coordinate) -> symmetry::QNum
+template <DimensionedBlockFactor S> auto factor_qnum(S const& space, std::size_t coordinate) -> symmetry::QNum
 {
   return space.qnums()[coordinate];
 }
@@ -90,7 +94,7 @@ template <Space SpaceType> auto factor_qnum(Dual<SpaceType> const& space, std::s
   return dual(factor_qnum(space.base(), coordinate));
 }
 
-inline auto factor_extent(BlockSpace const& space, std::size_t coordinate) -> std::size_t
+template <DimensionedBlockFactor S> auto factor_extent(S const& space, std::size_t coordinate) -> std::size_t
 {
   return space.dims()[coordinate];
 }
@@ -200,9 +204,11 @@ struct block_tensor_access
 
 /// \brief Fixed-order tensor with a compile-time category and runtime symmetry.
 /// \details Tensor order is determined by the codomain and domain with no
-///          container-level cap. Boundaries contain `BlockSpace`, `LocalSpace`,
-///          `QNumSpace`, and their explicit `Dual<S>` adaptors. Numerical
-///          operations retain their storage and backend capability requirements.
+///          container-level cap. Boundaries contain `BlockSpace`, `IrregularSpace`,
+///          `LocalSpace`, `QNumSpace`, and their explicit `Dual<S>` adaptors.
+///          An irregular coordinate identifies a block by position, even when
+///          other blocks have the same charge. Numerical operations retain their
+///          storage and backend capability requirements.
 /// \tparam T Numerical block element type.
 /// \tparam CodomainType Ordered codomain value type.
 /// \tparam DomainType Ordered domain value type.

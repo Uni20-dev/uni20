@@ -705,6 +705,10 @@ It is useful when projecting out or forgetting part of a symmetry. Sectors
 which were distinct under the original symmetry may acquire the same projected
 `QNum`, while their existing block segmentation and order remain useful.
 Representing that result as an `IrregularSpace` avoids immediate data movement.
+[BlockTensor operations](block_tensor_prototype.md#irregular-legs) use the
+block index to distinguish equal charges, including on dual legs. Contraction,
+trace, linear algebra and sector decompositions preserve the segmentation
+of each surviving leg. Merging requires explicit regularization.
 
 ### LocalSpace
 

@@ -235,6 +235,24 @@ TEST(BlockTensorPrecision, DiagonalComponentsRoundBeforeMultiplication)
   check.template operator()<complex<mpreal>>();
 }
 
+TEST(BlockTensorPrecision, IrregularTraceRoundsOnlyMatchingCoordinates)
+{
+  Spaces g;
+  IrregularSpace const leg(g.sym, {{g.q0, 2}, {g.q0, 3}});
+  auto const p = Precision::bits(128), q = Precision::bits(256);
+  using Map = BlockTensor<mpreal, Codomain<IrregularSpace>, Domain<IrregularSpace>, PackedCompleteBlockStorage<>>;
+  Map a(g.sym, Codomain{leg}, Domain{leg}, q);
+  auto const third = exact_rational("1/3"), seventh = exact_rational("1/7");
+  a.block(g.k00)[1, 1] = mpreal{third};
+  a.block(g.k11)[2, 2] = mpreal{seventh};
+  a.block(g.k01)[0, 0] = mpreal{42};
+  auto const copied = a;
+  EXPECT_EQ(precision_of(copied), q);
+  auto const result = trace<BoundaryEnd::Right>(copied, p);
+  EXPECT_EQ(precision_of(result), p);
+  EXPECT_EQ(result.block(BlockKey<0>{})[], third.at(q).at(p) + seventh.at(q).at(p));
+}
+
 TEST(BlockTensorPrecision, TraceConvertsEveryContributionToTheOperationPrecision)
 {
   Spaces g;
