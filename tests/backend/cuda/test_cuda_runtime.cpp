@@ -3,6 +3,7 @@
 #include <uni20/backend/cuda/cuda_error_presentation.hpp>
 #include <uni20/backend/cuda/device.hpp>
 #include <uni20/backend/cuda/runtime.hpp>
+#include <uni20/backend/cuda/stream_allocation.hpp>
 #include <uni20/common/presentation.hpp>
 #include <uni20/common/trace.hpp>
 
@@ -17,6 +18,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <future>
 #include <optional>
@@ -143,6 +145,53 @@ TEST(CudaRuntimeConfigTest, RejectsMalformedPoolRetention)
   }
 }
 
+namespace
+{
+std::uint64_t pool_bytes(cudaMemPool_t pool, cudaMemPoolAttr attribute)
+{
+  std::uint64_t bytes{};
+  uni20::cuda::check(cudaMemPoolGetAttribute(pool, attribute, &bytes), "cudaMemPoolGetAttribute", 0);
+  return bytes;
+}
+
+struct RestoreThreshold
+{
+    cudaMemPool_t pool;
+    std::uint64_t bytes;
+    ~RestoreThreshold()
+    {
+      EXPECT_EQ(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &bytes), cudaSuccess);
+    }
+};
+} // namespace
+
+TEST_F(CudaDeviceTest, RuntimeTrimsIdleWorkspaceAtShutdown)
+{
+  if (!uni20::cuda::Device::get(0).capabilities().memory_pools_supported)
+    GTEST_SKIP() << "requires a stream-ordered memory pool";
+
+  cudaMemPool_t pool{};
+  ASSERT_EQ(cudaDeviceGetDefaultMemPool(&pool, 0), cudaSuccess);
+  RestoreThreshold restore{pool, pool_bytes(pool, cudaMemPoolAttrReleaseThreshold)};
+  std::uint64_t zero{};
+  ASSERT_EQ(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &zero), cudaSuccess);
+  ASSERT_EQ(cudaMemPoolTrimTo(pool, 0), cudaSuccess);
+  auto const initial = pool_bytes(pool, cudaMemPoolAttrReservedMemCurrent);
+  {
+    auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .pool_retained_bytes = 256 * 1024 * 1024});
+    auto stream = runtime.device_resources(0).streams().acquire();
+    constexpr std::size_t workspace_bytes = 64 * 1024 * 1024;
+    {
+      uni20::cuda::StreamAllocation<std::byte> workspace(stream, workspace_bytes, true);
+    }
+    // Observe the free while the raised threshold still retains the workspace.
+    stream.synchronize();
+    EXPECT_GE(pool_bytes(pool, cudaMemPoolAttrReservedMemCurrent), workspace_bytes);
+  }
+  EXPECT_EQ(pool_bytes(pool, cudaMemPoolAttrReleaseThreshold), 0u);
+  EXPECT_LE(pool_bytes(pool, cudaMemPoolAttrReservedMemCurrent), initial);
+}
+
 TEST_F(CudaDeviceTest, RuntimeRaisesAndRestoresDefaultPoolThreshold)
 {
   if (!uni20::cuda::Device::get(0).capabilities().memory_pools_supported)
@@ -150,21 +199,7 @@ TEST_F(CudaDeviceTest, RuntimeRaisesAndRestoresDefaultPoolThreshold)
 
   cudaMemPool_t pool{};
   ASSERT_EQ(cudaDeviceGetDefaultMemPool(&pool, 0), cudaSuccess);
-  auto const threshold = [pool] {
-    std::uint64_t bytes{};
-    uni20::cuda::check(cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &bytes),
-                       "cudaMemPoolGetAttribute", 0);
-    return bytes;
-  };
-  struct RestoreThreshold
-  {
-      cudaMemPool_t pool;
-      std::uint64_t bytes;
-      ~RestoreThreshold()
-      {
-        EXPECT_EQ(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &bytes), cudaSuccess);
-      }
-  } restore{pool, threshold()};
+  RestoreThreshold restore{pool, pool_bytes(pool, cudaMemPoolAttrReleaseThreshold)};
 
   // Start above zero so both a reset to zero and a leaked threshold are visible.
   std::uint64_t initial = 1024;
@@ -174,9 +209,9 @@ TEST_F(CudaDeviceTest, RuntimeRaisesAndRestoresDefaultPoolThreshold)
       auto runtime = uni20::cuda::initialize({.device_ordinals = {0},
                                               .peer_access_policy = uni20::cuda::PeerAccessPolicy::disabled,
                                               .pool_retained_bytes = configured});
-      EXPECT_EQ(threshold(), expected);
+      EXPECT_EQ(pool_bytes(pool, cudaMemPoolAttrReleaseThreshold), expected);
     }
-    EXPECT_EQ(threshold(), initial);
+    EXPECT_EQ(pool_bytes(pool, cudaMemPoolAttrReleaseThreshold), initial);
   };
 
   constexpr std::size_t default_bytes = 256 * 1024 * 1024;

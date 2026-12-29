@@ -973,6 +973,8 @@ void Runtime::restore_pool_thresholds() noexcept
     if (detail::fatal_error_latched(saved.device)) continue;
     check_cleanup(cudaMemPoolSetAttribute(saved.pool, cudaMemPoolAttrReleaseThreshold, &saved.previous),
                   "cudaMemPoolSetAttribute restore", saved.device);
+    // Lowering the threshold alone can leave idle workspace reserved until the pool is used again.
+    check_cleanup(cudaMemPoolTrimTo(saved.pool, saved.previous), "cudaMemPoolTrimTo", saved.device);
   }
   pool_thresholds_.clear();
 }

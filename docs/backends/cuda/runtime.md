@@ -85,9 +85,11 @@ auto cuda_lifetime = uni20::cuda::initialize({.pool_retained_bytes = 0});
 
 Uni20 only raises `cudaMemPoolAttrReleaseThreshold`. A higher value
 already set by the application or another library stays in effect.
-Shutdown restores each threshold Uni20 changed after draining device
-resources. A failed installation also rolls back those changes. The
-setting applies independently of peer access and leaves custom pools alone.
+After draining device resources, shutdown restores each threshold Uni20
+changed and calls `cudaMemPoolTrimTo` to return releasable idle memory
+above the previous threshold. A failed installation also rolls back those
+changes. The setting applies independently of peer access and leaves
+custom pools alone.
 
 The threshold controls when CUDA tries to release unused memory at
 synchronization. It neither allocates memory up front nor caps live
