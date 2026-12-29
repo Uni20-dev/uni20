@@ -3,6 +3,7 @@
 
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/async/tbb_scheduler.hpp>
+#include <uni20/backend/loaded_libraries.hpp>
 #include <uni20/cli/output.hpp>
 #include <xy_hotrg_revision.hpp>
 
@@ -21,7 +22,8 @@ int main(int argc, char** argv)
       .examples = {{"xy_hotrg_example --window 4 --bond 32", "One flow near the BKT transition"},
                    {"xy_hotrg_example --locate --rings 1,2 --record scan.json", "Level spectroscopy with frozen cuts"}},
       .notes = {"Widths are reported as log2(L). A ring of m coarse tensors has circumference m times L.",
-                "Single-table formats export the flow, the crossings, or the checks. Use named-json for all tables."}};
+                "Single-table formats export the flow, the crossings, or the checks. Use named-json for all tables."},
+      .loaded_libraries = uni20::backend::loaded_libraries};
   xy::options o;
   cli::output_options output;
   std::string record, counts_path;
@@ -123,9 +125,9 @@ int main(int argc, char** argv)
       if (o.check) throw std::invalid_argument("--check runs the independent CPU reference checks");
       if (!uni20::examples::hotrg_cuda::device_present(o.precision, o.cuda_device.value_or(0)))
       {
-        uni20::display::emit(cli::result_report(app, program, {.requested = cli::action::error,
-                                                              .message = "No CUDA device available"}),
-                             uni20::display::stream::err);
+        uni20::display::emit(
+            cli::result_report(app, program, {.requested = cli::action::error, .message = "No CUDA device available"}),
+            uni20::display::stream::err);
         return 77;
       }
     }

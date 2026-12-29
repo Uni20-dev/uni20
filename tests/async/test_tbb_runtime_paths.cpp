@@ -1,7 +1,9 @@
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <filesystem>
 #include <link.h>
+#include <uni20/backend/loaded_libraries.hpp>
 
 namespace
 {
@@ -35,6 +37,14 @@ int main(int argc, char** argv)
       std::fprintf(stderr, "Expected %s to be loaded at startup\n", library.expected.c_str());
       return 1;
     }
+  auto const reported = uni20::backend::loaded_libraries();
+  auto const tbb = std::ranges::find(reported, "tbb", &uni20::presentation::loaded_library::id);
+  if (tbb == reported.end() || tbb->version.empty() || !std::filesystem::equivalent(tbb->path, libraries[0].expected))
+  {
+    std::fprintf(stderr, "Loaded library report did not identify the mapped oneTBB at %s\n",
+                 libraries[0].expected.c_str());
+    return 1;
+  }
   if (libraries[0].expected.parent_path() == libraries[1].expected.parent_path()) return 0;
   std::fprintf(stderr, "Loaded oneTBB libraries from different directories: %s and %s\n", libraries[0].expected.c_str(),
                libraries[1].expected.c_str());

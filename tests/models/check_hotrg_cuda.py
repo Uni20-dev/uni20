@@ -27,7 +27,10 @@ def run(execution, *args):
     tables = {table["name"]: table["data"] for table in record["tables"]}
     assert tables["flow"]["metadata"]["execution"] == execution
     if execution == "cuda":
-        assert int(tables["flow"]["metadata"]["cuda_device"]) == 0
+        metadata = tables["flow"]["metadata"]
+        assert int(metadata["cuda_device"]) == 0
+        for key in ("cudart", "cublas", "cusolver", "cutensor"):
+            assert metadata[key + "_version"] and metadata[key + "_path"]
     return tables
 
 

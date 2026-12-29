@@ -190,6 +190,15 @@ information. Invocation capture is opt-in with owned argument tokens in
 control bytes are escaped in human metadata and comments. Applications select
 publishable fields. Generic credential detection/redaction is deferred.
 
+When the program supplies a [loaded library collector](../development/build_information.md#loaded-libraries),
+`run_context` calls it once at construction. The `libraries` group follows
+`build` and contains detail fields. Each library contributes `<id>_name` and
+`<id>_path`, plus `<id>_version` when available. The backend collector uses
+`tbb`, `blas`, `cudart`, `cublas`, `cusolver` and `cutensor`. For example,
+the XY HOTRG flow table in a saved record includes `tbb_path` and
+`tbb_version` in its flat `metadata` object. Detail fields stay out of the
+ordinary terminal preamble.
+
 `build_info::current().revision` identifies the actual Uni20 source tree at build
 time, including tracked dirty changes. The selected source directory must be
 the Git worktree root (symlinks are resolved). Archives report `unknown`, even

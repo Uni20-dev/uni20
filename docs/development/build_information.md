@@ -25,6 +25,38 @@ std::string_view value;
 std::string_view help;
 ```
 
+## Loaded libraries
+
+CMake records the dependencies it found during configuration. The loader can
+choose a different file when a program starts. For example, a directory in
+`LD_LIBRARY_PATH` can supply a newer compatible oneTBB. Compare the **Loaded
+libraries** table in `xy_hotrg_example --build-info` with **Detected dependencies**.
+The table gives the runtime name, version when available, and path for oneTBB,
+BLAS, the CUDA runtime, cuBLAS, cuSOLVER and cuTENSOR when present. OpenBLAS
+reports its full configuration string. BLIS and AOCL-BLAS report the version
+string returned by `bli_info_get_version_str()` when the library providing
+`dgemm_` exports that function.
+
+A path of `(static)` means the provider is part of the program image. A static
+archive can omit an unused version function. A path of `(unknown)` means the
+loader could not identify the file.
+
+To include this table and the corresponding [run metadata](../diagnostics/run_context_usage.md#timing-and-provenance),
+link the executable with `uni20_loaded_libraries` and supply the collector on
+the same program description used for both reports.
+
+```cpp
+#include <uni20/backend/loaded_libraries.hpp>
+
+uni20::presentation::program_info program{
+    .name = "my_solver",
+    .loaded_libraries = uni20::backend::loaded_libraries};
+```
+
+The collector queries symbols already present in the program. It creates no
+CUDA handles and needs no device. Programs that omit the callback keep the
+build report and run record without library details.
+
 ## Python API
 
 The Python binding exposes the same data as a dictionary:

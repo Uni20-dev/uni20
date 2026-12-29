@@ -184,6 +184,18 @@ presentation::report_builder build_info_report(presentation::program_info const&
     for (auto const& entry : entries)
       table.row(entry.key, entry.value);
   }
+  if (program.loaded_libraries)
+  {
+    if (auto const libraries = program.loaded_libraries(); !libraries.empty())
+    {
+      auto& table = report.table("Loaded libraries").preserve_tokens();
+      table.column("Library", presentation::table_alignment::left)
+          .column("Version", presentation::table_alignment::left)
+          .column("Path", presentation::table_alignment::left);
+      for (auto const& library : libraries)
+        table.row(library.name, library.version, library.path);
+    }
+  }
   return report;
 }
 

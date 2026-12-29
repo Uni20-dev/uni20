@@ -54,7 +54,7 @@ elseif(UNI20_TBB_SOURCE STREQUAL "fetched" AND CMAKE_SYSTEM_NAME STREQUAL "Linux
   get_target_property(_tbb_type tbb TYPE)
   if(_tbb_type STREQUAL "SHARED_LIBRARY")
     add_executable(uni20_tbb_runtime_paths_test test_tbb_runtime_paths.cpp)
-    target_link_libraries(uni20_tbb_runtime_paths_test PRIVATE uni20_tbb)
+    target_link_libraries(uni20_tbb_runtime_paths_test PRIVATE uni20_tbb uni20_loaded_libraries)
     add_test(NAME TbbRuntime.FetchedLibrariesShareDirectory
       COMMAND uni20_tbb_runtime_paths_test $<TARGET_FILE:tbb> $<TARGET_FILE:tbbmalloc>)
   endif()

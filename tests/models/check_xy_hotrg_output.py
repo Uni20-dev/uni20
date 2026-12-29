@@ -79,6 +79,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert all(abs(Decimal(row["lnz_per_site"]) - exact) < Decimal("1e-11") for row in flow)
     assert all(row["x_q1"] == "" for row in flow)
     data = tables(json.loads(record.read_text()))
+    metadata = data["flow"]["metadata"]
+    # Compare complete provider strings independently of the caller's terminal width.
+    info = run("--build-info", env={**os.environ, "COLUMNS": "4096"})
+    report = info.split("Loaded libraries", 1)[1]
+    assert metadata["tbb_name"] == "oneTBB"
+    expected = ("tbb", "blas") if "--blas" in sys.argv else ("tbb",)
+    for key in expected:
+        assert metadata[key + "_name"] in report
+        assert metadata[key + "_path"] and metadata[key + "_path"] in report
+        if metadata[key + "_path"] != "(static)" and metadata[key + "_name"] in ("oneTBB", "MKL", "OpenBLAS", "BLIS"):
+            version = metadata[key + "_version"]
+            assert version and version in report
     assert len(rows(data["cuts"])) == len(rows(data["gram_spectrum"])) == 4
     assert all(row["x_q1"] is None for row in rows(data["flow"]))
     assert abs(Decimal(data["flow"]["summary"]["unit_lnz"]) - exact) < Decimal("1e-11")
