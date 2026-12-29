@@ -2,8 +2,8 @@
 #include "clock_model.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
+#include "clock_potts_tables.hpp"
 #include "cut_options.hpp"
-#include "dense_tensors.hpp"
 #include "empty_symmetry.hpp"
 #include "hotrg_cuda.hpp"
 #include "potts_model.hpp"
@@ -22,17 +22,6 @@ using hotrg::idx;
 using p::data_column;
 using p::make_data_table;
 
-// The Onsager ln Z per site of sum exp(K sum s s'), 2 bonds per site, for the q = 2 models.
-// The 2-state clock weight exp(K cos(pi (a - b))) = exp(K s s') is that Ising model at coupling K.
-// The 2-state Potts weight exp(K delta) = exp(K / 2) exp((K / 2) s s'), so ln Z / N = K + onsager(K / 2).
-template <class R> std::optional<R> exact_lnz(options const& o, R const& K)
-{
-  if (o.q != 2) return std::nullopt;
-  namespace dense = uni20::examples::dense_tensors;
-  if (o.model == "potts") return K + dense::onsager_lnz<R>(K / R(2));
-  return dense::onsager_lnz<R>(K);
-}
-
 // `place` takes the model's vertex in host storage and gives the tensor to run on, with the log prefactor.
 template <class R, class Place> int run_flow(options const& o, outputs& out, uni20::Precision precision, Place place)
 {
@@ -48,7 +37,7 @@ template <class R, class Place> int run_flow(options const& o, outputs& out, uni
                                                     .gap_window = o.gap_window,
                                                     .max_distance = o.max_distance},
                                                    group, requested);
-  auto const exact = exact_lnz<R>(o, K);
+  auto const exact = exact_lnz<R>(o.model, o.q, K);
   auto flow = make_data_table(
       "Clock and Potts HOTRG flow", p::data_table_options{.retain = p::retention::none}, data_column<int>("log2_width"),
       data_column<idx>("bond"), data_column<R>("discarded_y").scientific(3),
@@ -60,13 +49,8 @@ template <class R, class Place> int run_flow(options const& o, outputs& out, uni
                                   data_column<R>("weight").working_precision(precision), data_column<bool>("kept"));
   auto cuts = make_data_table("Directional cuts", data_column<int>("log2_width"), data_column<std::string>("axis"),
                               data_column<std::string>("counts"));
-  // The Arnoldi residual and convergence flag of the sector repeat on each of its rows; the
-  // one-tensor ring is diagonalized whole and has no residual.
-  auto levels =
-      make_data_table("Ring levels", data_column<int>("log2_width"), data_column<int>("m"), data_column<int>("charge"),
-                      data_column<idx>("level"), data_column<R>("eigenvalue").working_precision(precision),
-                      data_column<std::optional<R>>("X").working_precision(precision),
-                      data_column<std::optional<R>>("residual").scientific(3), data_column<bool>("converged"));
+  level_table<R> levels(precision,
+                        {.q = o.q, .levels = o.levels, .rings = o.rings, .krylov_dimension = o.krylov_dimension});
   std::vector<cut_options::sector_counts> moves;
   auto record = hotrg::flow(t, log_prefactor, schedule, o.rounds, [&](auto const& rec, auto const& tensor) {
     int const width = rec.log2_width.back();
@@ -87,21 +71,7 @@ template <class R, class Place> int run_flow(options const& o, outputs& out, uni
           spectrum.append(width, axis, label, k, values[k] / cut->trace, kept != counts.end() && k < kept->second);
       }
     }
-    if (o.levels == 0) return;
-    for (int m : o.rings)
-    {
-      auto const ring = read_ring_levels(tensor, m, o.q, o.levels, o.krylov_dimension);
-      // A sector without a vacuum gives no X: scaling_dimension is empty for a vacuum of zero.
-      R const vacuum = ring[0].eigenvalues.empty() ? R(0) : ring[0].eigenvalues.front();
-      for (int charge = 0; charge < o.q; ++charge)
-      {
-        auto const& sector = ring[static_cast<std::size_t>(charge)];
-        auto const& values = sector.eigenvalues;
-        for (idx k = 0; k < values.size(); ++k)
-          levels.append(width, m, charge, k, values[k], scaling_dimension(vacuum, values[k], m), sector.residual,
-                        sector.converged);
-      }
-    }
+    levels.add(width, tensor);
   });
   p::table_metadata summary{{"unit_lnz", format_scalar(record.unit_lnz)},
                             {"K", format_scalar(K)},
@@ -109,7 +79,7 @@ template <class R, class Place> int run_flow(options const& o, outputs& out, uni
   flow.finish(std::move(summary));
   out.emit(cuts, "cuts", out.multi);
   out.emit(spectrum, "gram_spectrum", out.records);
-  if (o.levels) out.emit(levels, "levels", out.multi);
+  levels.emit(out);
   cut_options::write_counts(out.counts, moves, labels);
   return 0;
 }
@@ -118,7 +88,7 @@ template <class R> int run_without_symmetry(options const& o, outputs& out, uni2
 {
   R const K = coupling<R>(o.temperature, precision);
   R const h = field<R>(o.field, precision);
-  auto const exact = h == 0 ? exact_lnz<R>(o, K) : std::nullopt;
+  auto const exact = h == 0 ? exact_lnz<R>(o.model, o.q, K) : std::nullopt;
   auto flow = make_data_table(
       "Clock and Potts HOTRG flow without symmetry", p::data_table_options{.retain = p::retention::none},
       data_column<int>("log2_width"), data_column<idx>("bond"), data_column<R>("discarded_y").scientific(3),
