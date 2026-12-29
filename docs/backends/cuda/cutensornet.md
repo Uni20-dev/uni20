@@ -39,8 +39,10 @@ The caller leases one handle and one Uni20 stream. Its owner creates the mode
 descriptors, configures the operation, attaches explicit host and device scratch,
 and executes the decomposition in one hand-off. Each handle caches workspace
 sizes by scalar type, extents, strides, mode partition and SVD driver. Device
-scratch comes from the operand device's allocator on the leased stream. The
-owner synchronizes that stream before releasing scratch and returning the lease.
+scratch uses stream-ordered allocation and release on the leased operation
+stream when available, or `cudaMalloc` and `cudaFree` otherwise. The owner
+synchronizes the stream before releasing host and device scratch. The caller
+holds the stream and handle leases until the owner returns.
 
 ## Handle lifecycle
 

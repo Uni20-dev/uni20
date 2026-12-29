@@ -1,5 +1,6 @@
 #pragma once
 
+#include <uni20/backend/cuda/stream_allocation.hpp>
 #include <uni20/linalg/backends/cuda/copy.hpp>
 #include <uni20/linalg/backends/cuda/transform.hpp>
 #include <uni20/linalg/backends/cutensor/layout.hpp>
@@ -34,7 +35,10 @@ template <class S> struct SumSubmission
     cutensor::Plan plan{};
     std::optional<cuda_reference::LoweredElementwiseFillPlan> zero_fill{};
     std::optional<cuda_reference::CopyPlan<S>> singleton_copy{};
-    [[nodiscard]] bool has_work() const { return plan.plan || zero_fill || (singleton_copy && singleton_copy->has_work); }
+    [[nodiscard]] bool has_work() const
+    {
+      return plan.plan || zero_fill || (singleton_copy && singleton_copy->has_work);
+    }
 };
 
 // cuTENSOR multiplies by alpha. Even (1, 0) mixes an infinite or NaN
@@ -150,19 +154,13 @@ template <class S> void submit(SumSubmission<S>& job, cuda::Stream const& stream
     read.emplace(job.input.buffer().read_synchronized_with(stream));
     src = read->data();
   }
-  std::optional<cuda::CudaBuffer<std::byte>> workspace;
-  std::optional<cuda::WriteAccess<std::byte>> scratch;
-  if (job.plan.workspace_bytes)
-  {
-    workspace.emplace(buffer.resources(), job.plan.workspace_bytes, stream);
-    scratch.emplace(workspace->write_synchronized_with(stream));
-  }
+  cuda::StreamAllocation<std::byte> workspace(stream, job.plan.workspace_bytes,
+                                              buffer.device().capabilities().memory_pools_supported);
   make_real_t<S> const one{1}, zero{};
   auto completion = cutensor::reduce(std::move(job.plan), stream, &one, src + job.input.element_offset(), &zero, dest,
-                                     scratch ? scratch->data() : nullptr);
+                                     workspace.data());
   completion.release(out);
   if (read) completion.release(*read);
-  if (scratch) completion.release(*scratch);
 }
 
 } // namespace detail::cutensor_backend

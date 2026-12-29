@@ -101,10 +101,9 @@ reduce_lowered_plan(LoweredStridedElementwisePlan<OperandCount, reduction_maximu
                     EnqueueSlice&& enqueue_slice, EnqueueCombine&& enqueue_combine)
 {
   std::size_t const partial_count = reduction_partial_count(plan);
-  uni20::cuda::CudaBuffer<Partial> workspace(resources, partial_count + 1, stream);
-
-  auto access = workspace.write_synchronized_with(stream);
-  Partial* const partials = access.data();
+  uni20::cuda::StreamAllocation<Partial> workspace(stream, partial_count + 1,
+                                                   resources.device().capabilities().memory_pools_supported);
+  Partial* const partials = workspace.data();
   enqueue_slices(plan, partials, enqueue_slice);
   enqueue_combine(partials, partial_count, partials + partial_count);
 
@@ -114,7 +113,6 @@ reduce_lowered_plan(LoweredStridedElementwisePlan<OperandCount, reduction_maximu
                      "copy CUDA reference reduction result", stream.device());
   uni20::cuda::check(cudaStreamSynchronize(stream.native_handle()), "synchronize CUDA reference reduction",
                      stream.device());
-  access.release_after_synchronization();
   return result;
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <uni20/backend/cuda/stream_allocation.hpp>
 #include <uni20/linalg/backends/cuda/transform.hpp>
 #include <uni20/linalg/backends/cutensor/layout.hpp>
 #include <uni20/linalg/contraction_axes.hpp>
@@ -81,19 +82,12 @@ template <class S> void submit(Submission<S>& job, S alpha, S beta, cuda::Stream
   };
   auto const* a = read(job.lhs, lhs_access);
   auto const* b = read(job.rhs, rhs_access);
-  std::optional<cuda::CudaBuffer<std::byte>> workspace;
-  std::optional<cuda::WriteAccess<std::byte>> scratch;
-  if (job.contraction.workspace_bytes)
-  {
-    workspace.emplace(buffer.resources(), job.contraction.workspace_bytes, stream);
-    scratch.emplace(workspace->write_synchronized_with(stream));
-  }
-  auto completion = cutensor::execute(std::move(job.contraction), stream, &alpha, a, b, &beta, c,
-                                      scratch ? scratch->data() : nullptr);
+  cuda::StreamAllocation<std::byte> workspace(stream, job.contraction.workspace_bytes,
+                                              buffer.device().capabilities().memory_pools_supported);
+  auto completion = cutensor::execute(std::move(job.contraction), stream, &alpha, a, b, &beta, c, workspace.data());
   completion.release(out);
   if (lhs_access) completion.release(*lhs_access);
   if (rhs_access) completion.release(*rhs_access);
-  if (scratch) completion.release(*scratch);
 }
 } // namespace detail::cutensor_backend
 
