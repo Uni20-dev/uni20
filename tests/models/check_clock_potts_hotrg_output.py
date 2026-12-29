@@ -43,6 +43,9 @@ with tempfile.TemporaryDirectory() as tmp:
     potts = named("--model=potts", "--q=3", "--temperature=0.994972861071817", "--bond=16", "--rounds=3")
     assert [row["log2_width"] for row in rows(potts["flow"])] == [1, 2, 3]
     assert all(row["exact"] is None for row in rows(potts["flow"]))
+    assert all(float(row["seconds"]) >= 0 for row in rows(potts["flow"])), potts["flow"]
+    assert potts["flow"]["metadata"]["execution"] == "cpu", potts["flow"]["metadata"]
+    assert "cuda_device" not in potts["flow"]["metadata"], potts["flow"]["metadata"]
     cuts = rows(potts["cuts"])
     assert len(cuts) == 6
     for row in cuts:
@@ -199,6 +202,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert set(without["flow"]["metadata"]) >= {"symmetry", "model", "q", "temperature", "field", "bond", "clusters",
                                                 "gap_window", "precision", "rounds"}, without["flow"]["metadata"]
     assert without["flow"]["metadata"]["symmetry"] == "none", without["flow"]["metadata"]
+    assert without["flow"]["metadata"]["execution"] == "cpu", without["flow"]["metadata"]
     flow_rows = rows(without["flow"])
     assert len(flow_rows) == 3
     assert list(flow_rows[0]) == ["log2_width", "bond", "discarded_y", "discarded_x", "lnz_per_site", "exact",
@@ -245,7 +249,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # A run with Z(q) symmetry and a zero field is the run without --field, and gains no metadata key.
     def reproducible(table):
         metadata = {key: value for key, value in table["metadata"].items() if key not in ("invocation", "started_utc")}
-        return table["columns"], table["rows"], table["summary"], metadata
+        values = [{key: value for key, value in row.items() if key != "seconds"} for row in rows(table)]
+        return table["columns"], values, table["summary"], metadata
 
     zero_field, block = named("--field=0.0", "--rounds=1"), named("--rounds=1")
     assert list(zero_field) == list(block), (zero_field.keys(), block.keys())
@@ -267,6 +272,26 @@ with tempfile.TemporaryDirectory() as tmp:
             p = run(f"--symmetry={symmetry}", f"--field={text}", "--rounds=1", success=False, cwd=tmp)
             message = f'field must be a finite decimal number, got "{text}"'
             assert p.returncode == 2 and message in p.stderr, (symmetry, text, p.stderr)
+    # A run on a device has Z(q) symmetry and is not a check. These refusals need no device.
+    for args, message in (
+        (("--cuda-device=0",), "--cuda-device requires --execution=cuda"),
+        (("--symmetry=none", "--cuda-device=0"), "--cuda-device requires --execution=cuda"),
+        (("--execution=cuda", "--symmetry=none"), "--execution=cuda applies with --symmetry=zq only"),
+        (("--execution=cuda", "--check"), "--check runs the independent CPU reference checks"),
+    ):
+        p = run(*args, "--rounds=1", success=False, cwd=tmp)
+        assert p.returncode == 2 and message in p.stderr, (args, p.returncode, p.stderr)
+    run("--execution=gpu", "--rounds=1", success=False)
+    if "--fp128" in sys.argv[2:]:
+        p = run("--execution=cuda", "--precision=fp128", "--write-counts=none.txt", success=False, cwd=tmp)
+        assert p.returncode == 2 and "CUDA execution supports fp32 and fp64" in p.stderr, p.stderr
+    p = run("--cuda-device=0", "--rounds=1", "--write-counts=none.txt", success=False, cwd=tmp)
+    assert p.returncode == 2, p.stderr
+    # This build may lack CUDA (2), this machine may have no device (77), and no machine has this one (2).
+    p = run("--execution=cuda", "--cuda-device=4096", "--write-counts=none.txt", success=False, cwd=tmp)
+    assert (p.returncode == 2 and "CUDA execution requires CUDA" in p.stderr
+            or p.returncode == 2 and "--cuda-device is not visible" in p.stderr
+            or p.returncode == 77 and "No CUDA device available" in p.stderr), (p.returncode, p.stderr)
     assert not (Path(tmp) / "none.txt").exists()
 
     without_record = Path(tmp) / "without.json"

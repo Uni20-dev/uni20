@@ -154,9 +154,12 @@ TEST(MplapackBinary128CpuOpsTest, ComplexBidiagonalReductionPreservesTheLeadingP
     matrix[0, n - 1] = Complex{0, large};
     matrix[m - 1, 0] = Complex{0, 1};
 
-    auto const [triplet, spectrum] = uni20::linalg::lapack_detail::leading_svd(matrix, 1);
-    ASSERT_EQ(spectrum.size(), 2u);
-    EXPECT_TRUE(abs_error(spectrum[1], Binary128{1}) <= tolerance());
+    auto plan = uni20::linalg::lapack_detail::try_leading_svd_plan(m, n);
+    ASSERT_TRUE(plan);
+    auto state = uni20::linalg::lapack_detail::reduce_svd(matrix, *plan);
+    ASSERT_EQ(state.spectrum.size(), 2u);
+    EXPECT_TRUE(abs_error(state.spectrum[1], Binary128{1}) <= tolerance());
+    auto triplet = uni20::linalg::lapack_detail::transform_svd(std::move(state), 1);
     EXPECT_TRUE(abs_error(triplet.singular_values[0], large) <= tolerance());
     auto const entry = triplet.left_singular_vectors[0, 0] * triplet.singular_values[0] *
                        triplet.right_singular_vectors_adjoint[0, n - 1];

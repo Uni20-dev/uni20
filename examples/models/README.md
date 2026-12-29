@@ -850,6 +850,12 @@ Build the executable with `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`. It
 installs a `TbbScheduler` with oneTBB's default concurrency, as the XY example
 does, and has no `--block-threads` option.
 
+`--execution=cuda` runs the Z(q) flow and its rings on one CUDA device, in `fp32`
+or `fp64`, with the requirements, `--cuda-device` and exit status 77 of the
+[XY example](#u1-hotrg-of-the-2d-xy-model), which also says what stays on the
+device. `--symmetry=none` and `--check` run on the CPU only and are refused with
+`--execution=cuda`.
+
 `--symmetry=none` runs the same engine without symmetry, on tensors in the spin
 basis. This run takes an external field and prints the magnetization and the
 energy per site; see
@@ -860,6 +866,7 @@ energy per site; see
 ./build/examples/clock_potts_hotrg_example --model=clock --q=5 --temperature=1.0 --bond=32
 ./build/examples/clock_potts_hotrg_example --model=clock --q=2 --temperature=2.5 --bond=8
 ./build/examples/clock_potts_hotrg_example --model=clock --q=5 --rule=global --max-distance=1 --bond=9
+./build/examples/clock_potts_hotrg_example --execution=cuda --bond=32
 ./build/examples/clock_potts_hotrg_example --check
 ./build/examples/clock_potts_hotrg_example --write-counts=counts.txt --record=flow.json
 ```
@@ -876,17 +883,20 @@ energy per site; see
 | `--rule`, `--clusters`, `--max-distance`, `--counts`, `--write-counts` | The cut, below. |
 | `--levels=L`, `--rings=M,...` | Levels per charge to print, and the ring sizes (1, 2 or 3 tensors). |
 | `--krylov-dimension=B` | Arnoldi basis size of the rings of two and three tensors. The default `0` takes the solver's `max(20, 6 L + 8)` for `L` levels, enough for closely spaced levels; a nonzero `B` is used as given, at least `L + 2`. |
-| `--precision=fp32\|fp64\|fp128` | Scalar precision; `fp128` only in a build with MPLAPACK. |
+| `--execution=cpu\|cuda`, `--cuda-device=N` | Run on the CPU (default) or on the visible CUDA device `N` (default 0). |
+| `--precision=fp32\|fp64\|fp128` | Scalar precision; `fp128` only on the CPU, in a build with MPLAPACK. |
 | `--check` | The reference checks. |
 | `--record=FILE` | Additional named-JSON file with the complete scientific record. |
 
 The `flow` table gives, round by round, the kept bond (the larger of the two
-cuts), the discarded weight of both cuts, `ln Z / N`, and the `exact` value at
-`q = 2`: the Onsager `ln Z / N` of the infinite lattice, which a torus of
-width `2^log2_width` approaches slowly. The clock weight `exp(K cos(pi (a - b)))`
-at `q = 2` is the Ising weight at coupling `K`, so `exact` is `onsager(K)`. The
-Potts weight `exp(K delta)` is `exp(K / 2) exp((K / 2) s s')`, so `exact` is
-`K + onsager(K / 2)`. The summary holds `unit_lnz`, `K` and `log_prefactor`. The
+cuts), the discarded weight of both cuts, `ln Z / N`, the `exact` value at
+`q = 2`, and the `seconds` of the two steps and the torus trace, without the
+rings. The `exact` value is the Onsager `ln Z / N` of the infinite lattice,
+which a torus of width `2^log2_width` approaches slowly. The clock weight
+`exp(K cos(pi (a - b)))` at `q = 2` is the Ising weight at coupling `K`, so
+`exact` is `onsager(K)`. The Potts weight `exp(K delta)` is
+`exp(K / 2) exp((K / 2) s s')`, so `exact` is `K + onsager(K / 2)`. The summary
+holds `unit_lnz`, `K` and `log_prefactor`. The
 `cuts` table gives the `D_q` of each move, and `levels` the leading levels of each
 ring size in each charge with `X = (m / 2 pi) ln |λ_0 / λ|`, against the largest
 charge-0 level of that ring. For the rings of two and three tensors, `residual`
@@ -963,7 +973,7 @@ gives the conventions.
 | `--model`, `--q`, `--temperature`, `--bond`, `--rounds`, `--precision`, `--record` and the output options | both |
 | `--field` other than zero | `none` |
 | `--clusters`, `--gap-window` | `none`; `zq` with `--rule=global` |
-| `--rule`, `--max-distance`, `--counts`, `--write-counts`, `--levels`, `--rings`, `--krylov-dimension` | `zq`; refused with `none` |
+| `--rule`, `--max-distance`, `--counts`, `--write-counts`, `--levels`, `--rings`, `--krylov-dimension`, `--execution=cuda`, `--cuda-device` | `zq`; refused with `none` |
 
 `--check` runs the same reference checks whatever `--symmetry` says.
 

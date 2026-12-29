@@ -1,9 +1,7 @@
 #include "../../examples/models/abelian_hotrg.hpp"
 #include "../../examples/models/charge_labels.hpp"
 #include "../../examples/models/xy_model.hpp"
-#include "block_tensor_test_indices.hpp"
-#include <gtest/gtest.h>
-#include <uni20/symmetry/block_tensor_transfer.hpp>
+#include "hotrg_cuda_test_support.hpp"
 
 namespace
 {
@@ -11,33 +9,10 @@ using namespace uni20;
 namespace charge_labels = uni20::examples::charge_labels;
 namespace hotrg = uni20::examples::abelian_hotrg;
 namespace xy_model = uni20::examples::xy_model;
+using uni20::test::hotrg_cuda::compare_blocks;
+using uni20::test::hotrg_cuda::compare_flows;
 
-class XyHotrgCuda : public ::testing::Test {
-  protected:
-    void SetUp() override
-    {
-      int count = 0;
-      if (cudaGetDeviceCount(&count) != cudaSuccess || !count) GTEST_SKIP() << "CUDA device unavailable";
-    }
-};
-
-template <class Host, class Device>
-void compare_blocks(Host const& host, Device const& device, uni20::cuda::DeviceResources& resources)
-{
-  EXPECT_EQ(&device.allocation_context(), &resources);
-  auto const actual = to_host(device);
-  ASSERT_EQ(actual.codomain(), host.codomain());
-  ASSERT_EQ(actual.domain(), host.domain());
-  ASSERT_TRUE(std::ranges::equal(actual.stored_keys(), host.stored_keys()));
-  for (auto const& key : host.stored_keys())
-  {
-    auto const expected = host.block(key);
-    auto const block = actual.block(key);
-    test::for_each_block_index(expected, [&](auto... i) {
-      EXPECT_NEAR((block[i...]), (expected[i...]), 2e-13);
-    });
-  }
-}
+class XyHotrgCuda : public uni20::test::hotrg_cuda::HotrgCudaTest {};
 
 TEST_F(XyHotrgCuda, VertexAdjointGramAndUpdateStayInDeviceContext)
 {
@@ -107,7 +82,6 @@ TEST_F(XyHotrgCuda, TracesAndRestartedRingSpectraMatchHost)
 }
 
 #if UNI20_BACKEND_CUSOLVER
-// The number of listed states shows whether the selected eigensolver stopped at the same candidates.
 TEST_F(XyHotrgCuda, EveryGramCutGivesTheHostFlow)
 {
   uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(0), .stream_count = 2});
@@ -121,26 +95,7 @@ TEST_F(XyHotrgCuda, EveryGramCutGivesTheHostFlow)
       auto device = to_device(unit.tensor, resources);
       auto const expected = hotrg::flow(t, unit.log_prefactor, schedule, 3);
       auto const actual = hotrg::flow(device, unit.log_prefactor, schedule, 3);
-      for (std::size_t round = 0; round < 3; ++round)
-      {
-        EXPECT_NEAR(actual.lnz[round], expected.lnz[round], 1e-12) << round;
-        for (auto cuts : {&hotrg::flow_record<double>::cut_y, &hotrg::flow_record<double>::cut_x})
-        {
-          auto const& cut = (actual.*cuts)[round];
-          auto const& reference = (expected.*cuts)[round];
-          EXPECT_EQ(cut.kept, reference.kept) << round;
-          EXPECT_NEAR(cut.trace, reference.trace, 1e-12) << round;
-          EXPECT_NEAR(cut.discarded, reference.discarded, 1e-12) << round;
-          ASSERT_EQ(cut.spectrum.size(), reference.spectrum.size());
-          for (auto const& [charge, values] : reference.spectrum)
-          {
-            auto const& levels = cut.spectrum.at(charge);
-            ASSERT_EQ(levels.size(), values.size()) << round;
-            for (std::size_t i = 0; i < values.size(); ++i)
-              EXPECT_NEAR(levels[i], values[i], 1e-12) << round;
-          }
-        }
-      }
+      compare_flows(actual, expected, 3);
     }
 }
 #endif

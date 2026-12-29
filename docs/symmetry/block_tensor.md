@@ -808,42 +808,41 @@ Both map calls are synchronous. The
 
 ### Selecting leading sector triplets
 
-Pass a `BlockSvdReport` to inspect every sector solve, including lookahead
-and retries. Entries are in charge order. Each records the charge, driver,
-available rank and computed rank for that solve.
+Pass a `BlockSvdReport` to inspect the solves in charge order. Each entry
+records the charge, driver, available rank and computed rank. The staged
+host path records one entry per charge. Its computed rank counts triplets
+transformed back to the sector basis, including zero for a discarded
+charge. CUDA records each solve, including lookahead and retries.
 
 ```cpp
 BlockSvdReport report;
 auto [u, s, vh, info] = linalg::truncated_svd(a, policy, {}, &report);
 ```
 
-For real and complex fp32 and fp64, a finite maximum rank `D` with the
-default driver requests at most `D + 1` initial candidates from each
-sector. This also works with an absolute cutoff. The extra state resolves
-the global boundary and supplies the largest discarded value. With
-`ClusterMode::Keep`, the cluster at the cut can continue past the last
-candidate of a sector. After merging the spectra, any incomplete sector
-whose final probe is retained doubles its range up to its full rank. Repeat
-until the boundary is resolved. `Drop` and `Split` need no further
-candidates. A positive `clusters.gap_window` uses the full SVD of every
-sector.
+For real and complex fp32 and fp64 on the host, the default driver with a
+finite rank limit or a value or weight cutoff reduces each charge once.
+It ranks **all** singular values together, applies the truncation and
+cluster policy, then transforms only the retained triplets. A cluster may
+cross any number of charges. Its extent is known before any vectors are
+requested, even with a gap window.
 
-- For a strict prefix, the host checks that the maximum absolute entry
-  is finite and scales extreme inputs as in `gesdd` before factorization.
-  A nonfinite norm is an error.
+- The host checks that the maximum absolute entry is finite and scales
+  extreme inputs as in `gesdd` before factorization. A nonfinite norm is an error.
 - When the longer dimension is at least three times the shorter one,
   the host first factors a tall sector as `A = Q R` with `geqrf` or a wide
   sector as `A = L Q` with `gelqf`. Only the square triangular factor goes
   into `gebrd`. This keeps the long dimension out of the bidiagonal
   workspace query. For other shapes `gebrd` acts on the sector directly.
 - The host copies the diagonal and off-diagonal from `gebrd` and runs
-  `bdsqr` without vectors (dqds) on the copy. It restores the entire
-  spectrum to the original scale and uses it for both selection and
-  discarded weight. When `bdsdc` divides a large bidiagonal problem,
-  it can raise tiny or zero diagonal entries to its splitting tolerance.
+  `bdsqr` without vectors (dqds) on the copy. It restores the original
+  scale and orders each spectrum from largest to smallest before assigning
+  local ranks. This keeps the selected ranks consecutive even if rounding
+  reverses a tied pair. Selection and discarded weight both use this
+  complete spectrum. When `bdsdc` divides a large bidiagonal problem, it
+  can raise tiny or zero diagonal entries to its splitting tolerance.
   Its spectrum can therefore overstate small singular values and give
   a zero tail positive weight.
-- The host uses `bdsdc('I')` on the same bidiagonal matrix for the two
+- For a nonempty selection the host uses `bdsdc('I')` for the two
   orthogonal bases. It uses `ormbr` or `unmbr` to transform only the
   requested columns of `U` and rows of `Vh` back to the original basis.
   After QR it applies `Q` on the left of the zero-extended columns with
@@ -854,10 +853,20 @@ sector.
   lose orthogonality on graded spectra even when the provider reports success.
 - For sector rank `r = min(m, n)`, the bidiagonal solver needs two real
   `r × r` bases, `3r² + 4r` real work entries and `8r` integer work entries.
-  The `4r` real work entries for `bdsqr` reuse the `bdsdc` workspace.
-  The host uses full SVD when the requested range reaches the sector
-  rank or the workspace exceeds the LAPACK integer range. A small singular
-  value does not trigger a second factorization.
+  This scratch is needed only while transforming a selected sector.
+  The earlier values-only pass needs `4r` real work entries. Until the
+  global cut, each sector holds its `m × n` reflector matrix, the extra
+  `r × r` triangular factor for a QR or LQ reduction, and linear storage
+  for reflectors and bidiagonal entries. A workspace outside the LAPACK
+  integer range selects the full SVD before reduction.
+
+On CUDA a finite maximum rank `D` with the default driver requests up to
+`D + 1` candidates per charge. For `Keep`, a charge whose final probe
+belongs to the retained cluster doubles its range up to its full rank.
+The solver repeats this step until it resolves the boundary. CUDA uses
+full solves for a normalized squared cutoff, a discarded-weight constraint,
+a positive gap window or an unbounded rank.
+
 - CUDA uses the largest eigenpairs of the Hermitian matrix with zero
   diagonal blocks and off-diagonal blocks `A` and `A†`. Each positive
   eigenvalue is a singular value. Its unit eigenvector stacks the two
@@ -867,10 +876,9 @@ sector.
   the range reaches the sector rank or the last candidate is at most √ε
   times the leading sector value. The latter resolves the numerical null
   space of the dilation. Here ε is the real component type's machine epsilon.
-- An unbounded rank, a normalized squared cutoff, a discarded-weight
-  constraint, other precisions or a specified non-default exact driver
-  use the full spectra. These choices depend on input and policy, with
-  no runtime timing heuristic.
+
+Other precisions and explicit non-default exact drivers use full solves.
+So does an unbounded host rank with no value or weight cutoff.
 
 The CUDA `SelectedEigh` entry includes an orthogonality correction on the
 source device. For a graded spectrum, splitting a dilation eigenvector
@@ -884,10 +892,10 @@ from the rotations. For columns this step is `U (3I − U† U) / 2`, and
 for rows it is `(3I − Vh Vh†) Vh / 2`. The null-space test and global
 selection use the corrected singular values. No factor leaves the device.
 
-For a partial sector, the host sums the squares of the omitted singular
-values from the smallest up, dividing each by the largest omitted value
-before squaring. An all-zero tail contributes zero. This uses the spectrum
-already computed by `bdsqr` and avoids reconstruction error in small tails.
+The host divides each singular value by the global leading value and
+sums the squares from the smallest up. It uses the discarded sum directly
+as the numerator of the discarded fraction. An all-zero map has zero
+discarded weight.
 
 CUDA measures the Frobenius norm of `A − U S Vh` for the computed candidates.
 The factor copy and matrix product divide both terms by the square root of
@@ -895,11 +903,10 @@ the leading sector singular value. CUDA transfers the compact spectrum and
 one residual norm per partial sector. Very small tails can include
 reconstruction error at the square of the rounding scale.
 
-Both paths keep the sector scale separate until normalizing against the
-global leading value, so even a tail norm outside the scalar range can
-yield a finite discarded weight. The discarded candidate squares and
-omitted weights are summed directly and divided by the total of all
-candidate squares and omitted weights.
+CUDA keeps the sector scale separate until normalizing against the global
+leading value, then adds the omitted weights to the discarded candidate
+squares. Both paths can report a finite fraction even if the unscaled
+tail norm exceeds the scalar range.
 
 ### Staged sector factorization
 
@@ -1106,25 +1113,45 @@ The order selects both the global ranking and the meaning of
 | `Modulus` | Maps that can have negative eigenvalues | Absolute eigenvalue | Sum of discarded squared eigenvalues divided by the squared Frobenius norm |
 
 Keeping all states gives zero discarded weight. Dropping all states gives
-one, except that the zero map always gives zero. For a rank-zero algebraic
-cut, one leading eigenvalue per sector and the trace distinguish the zero
-map from a nonzero traceless map.
+one, except that the zero map always gives zero.
 
-When the cut keeps some states and drops others, algebraic order reports
-NaN if any computed eigenvalue or the remaining trace of any partially
-solved sector is below `-8 n ε M`. Here `n` is the sector dimension, `ε` is
-machine epsilon at the working precision and `M` is the largest magnitude
-among all computed eigenvalues across all sectors, including lookahead
-values. The selected factors, ranks and cluster adjustment are unchanged.
-A slightly negative discarded sum within roundoff counts as zero.
+With a finite rank limit and the default driver, the host reduces each
+real or complex fp32 or fp64 sector to real tridiagonal form. When
+MPLAPACK provides binary128 kernels, real and complex binary128
+sectors use the same reduction. A nonfinite norm of the selected
+triangle is an error. The solver retains the reduced
+matrix and the real orthogonal basis from `stedc` across the cut. For a
+sector of dimension `n`, these occupy `n²` input scalars and `n²` real
+scalars plus linear storage. The global ranking and cluster rules use
+the complete spectra. Only selected columns receive the back transformation
+by `ormtr` or `unmtr`. In modulus order these columns can come from both
+ends of the provider spectrum.
 
-A partial solve subtracts **all** computed eigenvalues, including lookahead
-values, from the input trace of the sector. CUDA reduces the diagonal on
-the device. This difference can lose accuracy for very small tails. Positive
-and negative uncomputed eigenvalues in the same sector can cancel, so a
-finite weight does not establish positive semidefiniteness. Use modulus
-order for signed spectra. It solves every sector completely and scales the
-eigenvalues by the largest magnitude before squaring.
+Before reducing each sector the host checks that the `n² + 4n + 1` real
+and `5n + 3` integer workspace sizes for `stedc` fit the LAPACK integer
+type. If either exceeds its range, the host uses `syev` or `heev` with
+linear workspace for that sector and gathers the selected columns from
+the full basis. Both paths use the same global ranking. The packed
+binary80 and MPFR/MPC adapters use full solves, as do host calls with
+an unlimited rank or an explicit divide-and-conquer driver.
+
+The host adds discarded eigenvalues directly from the small end of the
+global ranking. In modulus order it squares the scaled values. With a
+nonempty proper cut, algebraic order reports NaN if any eigenvalue is
+below `-8 n ε M`. Here `n` is the sector dimension, `ε` is machine epsilon
+at the working precision and `M` is the largest magnitude among all
+computed eigenvalues across charges. A slightly negative discarded sum
+within roundoff counts as zero. The weight does not affect the factors,
+ranks or cluster adjustment.
+
+A partial algebraic solve on CUDA subtracts all computed eigenvalues,
+including lookahead values, from the sector trace reduced on the device.
+The same negative tolerance applies to each computed eigenvalue and to
+the remaining trace. This difference can lose accuracy for small tails
+and positive terms can mask an uncomputed negative eigenvalue. At rank
+zero a leading eigenvalue per sector and the trace distinguish the zero
+map from a nonzero traceless map. CUDA solves the full spectrum in
+modulus order.
 
 The second argument of `truncated_eigh` is a
 `linalg::EighTruncationPolicy<R>` for the real component type `R`.
