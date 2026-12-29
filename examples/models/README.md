@@ -474,9 +474,6 @@ default driver (about 1.0 s in all at bond 16 and 5.5 s at bond 24) and 93 to
   and has no per-sector counts.
 - It has one site tensor on the square lattice, real scalars, and no impurity
   tensors: the results are `ln Z` and transfer-matrix levels.
-- `scaled_tensor`, `torus_trace`, `onsager_lnz`, `scaling_dimensions`, the
-  places and the timing counters are those of `dense_hotrg.hpp`; there is no
-  shared header, so `dense_trg.hpp` includes the whole HOTRG engine.
 
 ### The TRG step on CUDA tensors
 
@@ -490,7 +487,7 @@ the flow on CUDA tensors of `float` or `double`, on the device chosen by
 ```
 
 The step in `dense_trg.hpp` is written once, as templates on the tensor type,
-with the places of `dense_hotrg.hpp` (`host_place`, `device_place`). The flag
+with the places of `dense_tensors.hpp` (`host_place`, `device_place`). The flag
 only decides where the model tensor is placed: the flow builds and normalizes
 it on the host and, for a device, uploads it once. Every operation of a step
 then runs where its tensor lives, because the regroupings and the contractions

@@ -47,7 +47,7 @@ function(uni20_header_skip_reason header output)
   elseif(NOT UNI20_HAS_FLOAT80 AND header MATCHES "/(binary80|binary80_common|lu_binary80|linear_solve_binary80)[.]hpp$")
     set(reason "native float80 scalar support disabled")
   elseif(NOT UNI20_HAS_MPREAL AND
-      (header MATCHES "/(mpreal[^/]*|mpcomplex|mpfr|mpfr_common|linear_solve_mpfr|lu_mpfr)[.]hpp$"
+      (header MATCHES "/(mpreal[^/]*|mpcomplex|mpfr|mpfr_common|mpfr_scratch|linear_solve_mpfr|lu_mpfr)[.]hpp$"
        OR header MATCHES "^uni20/core/(exact_rational|detail/(exact_bernoulli|scaled_rational))[.]hpp$"))
     set(reason "GMP/MPFR/MPC scalar support disabled")
   elseif(NOT UNI20_HAS_MPLAPACK_FLOAT128 AND header MATCHES "/lapack/mplapack/(band|general|tridiagonal)[.]hpp$")

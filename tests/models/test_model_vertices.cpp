@@ -1,7 +1,8 @@
 #include "../../examples/models/abelian_hotrg.hpp"
 #include "../../examples/models/abelian_hotrg_reference.hpp"
 #include "../../examples/models/clock_model.hpp"
-#include "../../examples/models/dense_hotrg.hpp"
+#include "../../examples/models/dense_tensors.hpp"
+#include "../../examples/models/empty_symmetry.hpp"
 #include "../../examples/models/potts_model.hpp"
 #include "../../examples/models/zn_vertex.hpp"
 #include "../numerics/precision_cases.hpp"
@@ -23,14 +24,18 @@ namespace
 using namespace uni20;
 using namespace uni20::test;
 namespace hotrg = uni20::examples::abelian_hotrg;
-namespace dense = uni20::examples::dense_hotrg;
+namespace dense = uni20::examples::dense_tensors;
 namespace clock_model = uni20::examples::clock_model;
 namespace potts_model = uni20::examples::potts_model;
 namespace zn_vertex = uni20::examples::zn_vertex;
 using hotrg::idx;
+using uni20::examples::with_empty_symmetry;
 using uni20::test::hotrg_support::block_energy_of;
 using uni20::test::hotrg_support::block_vertex_of;
 using uni20::test::hotrg_support::critical_coupling_of;
+using uni20::test::hotrg_support::enumerate_torus;
+using uni20::test::hotrg_support::every_move;
+using uni20::test::hotrg_support::field_point;
 using uni20::test::hotrg_support::model;
 using uni20::test::hotrg_support::relatively_near;
 using uni20::test::hotrg_support::trace_name;
@@ -471,7 +476,8 @@ TYPED_TEST(ModelVertices, ChargeVertexIsTheFourierTransformOfTheSpinVertex)
   }
 }
 
-TYPED_TEST(ModelVertices, SpinAndChargeFlowsAgree)
+// One round without truncation is the 2 x 2 torus, which enumerate_torus sums configuration by configuration.
+TYPED_TEST(ModelVertices, OneRoundInBothBasesIsTheExactTorus)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -481,11 +487,21 @@ TYPED_TEST(ModelVertices, SpinAndChargeFlowsAgree)
     SCOPED_TRACE(trace_name(which, q));
     R const critical = critical_coupling_of<R>(which, q, C::precision());
     R const K = critical * C::real(9) / C::real(10);
-    auto const spin = dense::flow(spin_vertex_of<R>(which, q, K), q * q, 1);
-    auto const charge = dense::flow(charge_vertex_of<R>(which, q, K), q * q, 1);
-    R const a = spin.lnz.at(0), b = charge.lnz.at(0);
-    // Measured, relative: 1.9 eps (float32, clock), 0.9 eps (float32, Potts), 0 (float64), against 512 eps.
-    EXPECT_TRUE(relatively_near(a, b, 512 * C::epsilon())) << format_scalar(a) << " against " << format_scalar(b);
+    auto const expected = enumerate_torus<C>(field_point<R>{which, q, K, C::real(0)}, 2).lnz;
+    // Measured, relative, in epsilon, the largest over the models and bases, against 512:
+    //   Linux x86-64   float32:   1.3
+    //   Linux x86-64   float64:   1.9
+    //   Linux x86-64   float128:  0.6
+    //   macOS arm64    float32:   1.3
+    //   macOS arm64    float64:   0.9
+    for (auto const& [basis, vertex] :
+         {std::pair{"spin", spin_vertex_of<R>(which, q, K)}, std::pair{"charge", charge_vertex_of<R>(which, q, K)}})
+    {
+      auto [t, log_prefactor] = with_empty_symmetry(vertex);
+      auto const record = hotrg::flow(t, log_prefactor, every_move({.relative_cutoff = 1e-14}), 1);
+      EXPECT_TRUE(relatively_near(record.lnz.at(0), expected, R(512 * C::epsilon())))
+          << basis << ": " << format_scalar(record.lnz.at(0)) << " against " << format_scalar(expected);
+    }
   }
 }
 

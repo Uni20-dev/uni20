@@ -36,7 +36,8 @@ GEMM specializes `BlasBackend`; solves, LU and decompositions specialize
 no scalar-specific backend selector. GEMM accepts logical host operands,
 including conjugating accessors, and preserves BLAS zero-coefficient no-read
 semantics. Configured binary80 GEMM remains available with
-`UNI20_BACKEND_BLAS=OFF`, which disables the native raw BLAS wrappers.
+`UNI20_BACKEND_BLAS=OFF`, which disables the native raw BLAS wrappers
+and [packed contraction](tensor_contraction.md#packed-gemm) on the host.
 Native CPU paths remain available where they implement the operation.
 
 | Operation | Real provider | Complex provider |

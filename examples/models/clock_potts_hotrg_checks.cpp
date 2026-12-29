@@ -4,7 +4,7 @@
 #include "clock_model.hpp"
 #include "clock_potts_hotrg.hpp"
 #include "clock_potts_hotrg_output.hpp"
-#include "dense_hotrg.hpp"
+#include "dense_tensors.hpp"
 #include "empty_symmetry.hpp"
 #include "potts_model.hpp"
 
@@ -25,7 +25,7 @@ namespace
 {
 namespace hotrg = abelian_hotrg;
 namespace reference = abelian_hotrg::reference;
-namespace dense = uni20::examples::dense_hotrg;
+namespace dense = uni20::examples::dense_tensors;
 using hotrg::idx;
 
 constexpr double eps = std::numeric_limits<double>::epsilon();

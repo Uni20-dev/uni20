@@ -225,8 +225,10 @@ reuse GEMM dispatch. With jointly mergeable K, the looped strategy batches
 the longest regular group of remaining free indices and enumerates the
 others. The default host path can repair individual projected matrices for
 BLAS. The separate [packed GEMM strategy](tensor_contraction.md#packed-gemm)
-uses a per-call workspace limit. It supports host `float`, `double` and
-`cdouble`, and CUDA `double` and `cdouble`.
+uses a per-call workspace limit. Host packing requires `UNI20_BACKEND_BLAS=ON`
+and supports `float`, `double`, `cdouble` and the configured real and complex
+binary80, binary128 and finite MPFR/MPC GEMM providers. CUDA supports
+`double` and `cdouble` here.
 
 The indexed CPU reference path supports fixed scalars and both exact and
 finite runtime arithmetic. In finite mode it converts participating values

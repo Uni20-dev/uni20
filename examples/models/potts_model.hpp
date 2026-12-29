@@ -22,7 +22,7 @@
 #pragma once
 
 #include "abelian_hotrg.hpp"
-#include "dense_hotrg.hpp"
+#include "dense_tensors.hpp"
 #include "zn_vertex.hpp"
 
 #include <cstddef>
@@ -92,14 +92,14 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
 
 /// \brief The dense charge-basis vertex in the layout [u, l, r, d] (zn_vertex::charge_from_weights).
 /// \throws std::invalid_argument As bond_weights, or if 2K is not finite.
-template <uni20::Real R> [[nodiscard]] dense_hotrg::scaled_tensor<R> charge_vertex(int q, R const& K)
+template <uni20::Real R> [[nodiscard]] dense_tensors::scaled_tensor<R> charge_vertex(int q, R const& K)
 {
   return zn_vertex::charge_from_weights<R>(q, bond_weights(q, K), 2 * K);
 }
 
 /// \brief The dense spin-basis vertex in the layout [u, l, r, d] (zn_vertex::spin_from_weights).
 /// \throws std::invalid_argument As bond_weights, or if 2K is not finite.
-template <uni20::Real R> [[nodiscard]] dense_hotrg::scaled_tensor<R> spin_vertex(int q, R const& K)
+template <uni20::Real R> [[nodiscard]] dense_tensors::scaled_tensor<R> spin_vertex(int q, R const& K)
 {
   return zn_vertex::spin_from_weights<R>(q, bond_weights(q, K), 2 * K);
 }
@@ -128,7 +128,7 @@ template <uni20::Real R> [[nodiscard]] std::vector<R> order_parameter(int q, uni
 /// \brief The dense spin-basis vertex in the field h, layout [u, l, r, d] (zn_vertex::spin_in_field).
 /// \details At h = 0 it is the two-argument form exactly.
 /// \throws std::invalid_argument As bond_weights, or if h or the prefactor is not finite.
-template <uni20::Real R> [[nodiscard]] dense_hotrg::scaled_tensor<R> spin_vertex(int q, R const& K, R const& h)
+template <uni20::Real R> [[nodiscard]] dense_tensors::scaled_tensor<R> spin_vertex(int q, R const& K, R const& h)
 {
   return zn_vertex::spin_in_field<R>(q, bond_weights(q, K), field_coupling<R>(q, uni20::precision_of(K)), K, h);
 }
@@ -136,14 +136,14 @@ template <uni20::Real R> [[nodiscard]] dense_hotrg::scaled_tensor<R> spin_vertex
 /// \brief The dense charge-basis vertex in the field h, layout [u, l, r, d] (zn_vertex::charge_in_field).
 /// \details At h = 0 it is the two-argument form exactly.
 /// \throws std::invalid_argument As spin_vertex.
-template <uni20::Real R> [[nodiscard]] dense_hotrg::scaled_tensor<R> charge_vertex(int q, R const& K, R const& h)
+template <uni20::Real R> [[nodiscard]] dense_tensors::scaled_tensor<R> charge_vertex(int q, R const& K, R const& h)
 {
   return zn_vertex::charge_in_field<R>(q, bond_weights(q, K), field_coupling<R>(q, uni20::precision_of(K)), K, h);
 }
 
 /// \brief The spin-basis impurity of the order parameter, with the prefactor of spin_vertex(q, K, h).
 /// \throws std::invalid_argument As spin_vertex.
-template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> spin_magnetization(int q, R const& K, R const& h)
+template <uni20::Real R> [[nodiscard]] dense_tensors::tensor4<R> spin_magnetization(int q, R const& K, R const& h)
 {
   auto const p = uni20::precision_of(K);
   return zn_vertex::spin_site_impurity<R>(q, bond_weights(q, K), field_coupling<R>(q, p), order_parameter<R>(q, p), K,
@@ -152,7 +152,7 @@ template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> spin_magnetizatio
 
 /// \brief The charge-basis impurity of the order parameter, with the prefactor of charge_vertex(q, K, h).
 /// \throws std::invalid_argument As spin_vertex.
-template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> charge_magnetization(int q, R const& K, R const& h)
+template <uni20::Real R> [[nodiscard]] dense_tensors::tensor4<R> charge_magnetization(int q, R const& K, R const& h)
 {
   auto const p = uni20::precision_of(K);
   return zn_vertex::charge_site_impurity<R>(q, bond_weights(q, K), field_coupling<R>(q, p), order_parameter<R>(q, p), K,
@@ -162,7 +162,7 @@ template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> charge_magnetizat
 /// \brief The spin-basis impurity of the energy per site in units of J, with the prefactor of
 ///        spin_vertex(q, K, h) (zn_vertex::spin_energy_impurity).
 /// \throws std::invalid_argument As spin_vertex, or if a bond weight is zero.
-template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> spin_energy(int q, R const& K, R const& h)
+template <uni20::Real R> [[nodiscard]] dense_tensors::tensor4<R> spin_energy(int q, R const& K, R const& h)
 {
   return zn_vertex::spin_energy_impurity<R>(q, bond_weights(q, K), bond_weight_derivatives(q, K),
                                             field_coupling<R>(q, uni20::precision_of(K)), K, h);
@@ -172,7 +172,7 @@ template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> spin_energy(int q
 ///        charge_vertex(q, K, h) (zn_vertex::charge_energy_impurity).
 /// \details At h = 0 it is exactly zero wherever u + l - r - d is not a multiple of q.
 /// \throws std::invalid_argument As spin_energy, or if a bond weight is too small to divide by.
-template <uni20::Real R> [[nodiscard]] dense_hotrg::tensor4<R> charge_energy(int q, R const& K, R const& h)
+template <uni20::Real R> [[nodiscard]] dense_tensors::tensor4<R> charge_energy(int q, R const& K, R const& h)
 {
   return zn_vertex::charge_energy_impurity<R>(q, bond_weights(q, K), bond_weight_derivatives(q, K),
                                               field_coupling<R>(q, uni20::precision_of(K)), K, h);

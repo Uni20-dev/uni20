@@ -1,5 +1,5 @@
 // zn_vertex.hpp -- a Z(q) vertex built from a list of bond Fourier weights, as a block tensor for
-// abelian_hotrg.hpp and as a dense tensor in the spin or the charge basis for dense_hotrg.hpp; the block
+// abelian_hotrg.hpp and as a dense tensor (dense_tensors.hpp) in the spin or the charge basis; the block
 // impurity of the energy at zero field; and the dense vertex in an external field with its one-site
 // impurity tensors, in the spin and in the charge basis.
 //
@@ -23,7 +23,7 @@
 
 #include "abelian_hotrg.hpp"
 #include "charge_labels.hpp"
-#include "dense_hotrg.hpp"
+#include "dense_tensors.hpp"
 
 #include <uni20/core/runtime_precision.hpp>
 
@@ -114,20 +114,20 @@ std::vector<R> bond_root_derivative(int q, std::vector<R> const& lambda, std::ve
 // T[a,b,c,e] = sum_s site(s) A(s-a) B(s-b) C(s-c) E(s-e), the differences mod q, for the bond roots
 // {A, B, C, E} of the legs u, l, r, d.
 template <uni20::Real R>
-dense_hotrg::tensor4<R> sum_over_states(int q, std::vector<R> const& site,
-                                        std::array<std::vector<R> const*, 4> const& roots, uni20::Precision p)
+dense_tensors::tensor4<R> sum_over_states(int q, std::vector<R> const& site,
+                                          std::array<std::vector<R> const*, 4> const& roots, uni20::Precision p)
 {
-  dense_hotrg::tensor4<R> t(q, q, q, q, p);
-  auto bond = [&](std::size_t axis, dense_hotrg::idx s, dense_hotrg::idx leg) -> R const& {
+  dense_tensors::tensor4<R> t(q, q, q, q, p);
+  auto bond = [&](std::size_t axis, dense_tensors::idx s, dense_tensors::idx leg) -> R const& {
     return (*roots[axis])[static_cast<std::size_t>((s - leg + q) % q)];
   };
-  for (dense_hotrg::idx a = 0; a < q; ++a)
-    for (dense_hotrg::idx b = 0; b < q; ++b)
-      for (dense_hotrg::idx c = 0; c < q; ++c)
-        for (dense_hotrg::idx e = 0; e < q; ++e)
+  for (dense_tensors::idx a = 0; a < q; ++a)
+    for (dense_tensors::idx b = 0; b < q; ++b)
+      for (dense_tensors::idx c = 0; c < q; ++c)
+        for (dense_tensors::idx e = 0; e < q; ++e)
         {
           R sum = uni20::scalar_at_precision<R>(0, p);
-          for (dense_hotrg::idx s = 0; s < q; ++s)
+          for (dense_tensors::idx s = 0; s < q; ++s)
             sum += site[static_cast<std::size_t>(s)] * bond(0, s, a) * bond(1, s, b) * bond(2, s, c) * bond(3, s, e);
           t[a, b, c, e] = sum;
         }
@@ -137,15 +137,15 @@ dense_hotrg::tensor4<R> sum_over_states(int q, std::vector<R> const& site,
 // T[u,l,r,d] = site(u + l - r - d mod q) sqrt(lambda_u lambda_l lambda_r lambda_d), for the Fourier
 // weights `site` of a site factor.  The product under the root is taken in the order u, l, r, d.
 template <uni20::Real R>
-dense_hotrg::tensor4<R> charge_product(int q, std::vector<R> const& site, std::vector<R> const& lambda,
-                                       uni20::Precision p)
+dense_tensors::tensor4<R> charge_product(int q, std::vector<R> const& site, std::vector<R> const& lambda,
+                                         uni20::Precision p)
 {
-  dense_hotrg::tensor4<R> t(q, q, q, q, p);
-  auto weight = [&](dense_hotrg::idx charge) -> R const& { return lambda[static_cast<std::size_t>(charge)]; };
-  for (dense_hotrg::idx u = 0; u < q; ++u)
-    for (dense_hotrg::idx l = 0; l < q; ++l)
-      for (dense_hotrg::idx r = 0; r < q; ++r)
-        for (dense_hotrg::idx d = 0; d < q; ++d)
+  dense_tensors::tensor4<R> t(q, q, q, q, p);
+  auto weight = [&](dense_tensors::idx charge) -> R const& { return lambda[static_cast<std::size_t>(charge)]; };
+  for (dense_tensors::idx u = 0; u < q; ++u)
+    for (dense_tensors::idx l = 0; l < q; ++l)
+      for (dense_tensors::idx r = 0; r < q; ++r)
+        for (dense_tensors::idx d = 0; d < q; ++d)
         {
           auto const excess = static_cast<std::size_t>(((u + l - r - d) % q + q) % q);
           t[u, l, r, d] = site[excess] * uni20::math::sqrt(weight(u) * weight(l) * weight(r) * weight(d));
@@ -305,8 +305,8 @@ template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
 /// \throws std::invalid_argument If q < 2, lambda does not have q entries, a weight is negative or
 ///         not finite, or log_prefactor is not finite.
 template <uni20::Real R>
-[[nodiscard]] dense_hotrg::scaled_tensor<R> charge_from_weights(int q, std::vector<R> const& lambda,
-                                                                R const& log_prefactor)
+[[nodiscard]] dense_tensors::scaled_tensor<R> charge_from_weights(int q, std::vector<R> const& lambda,
+                                                                  R const& log_prefactor)
 {
   detail::require_weights(q, lambda, log_prefactor);
   auto const p = uni20::precision_of(log_prefactor);
@@ -355,8 +355,8 @@ block_energy_impurity(int q, std::vector<R> const& lambda, std::vector<R> const&
 /// \throws std::invalid_argument If q < 2, lambda does not have q entries, a weight is negative or
 ///         not finite, or log_prefactor is not finite.
 template <uni20::Real R>
-[[nodiscard]] dense_hotrg::scaled_tensor<R> spin_from_weights(int q, std::vector<R> const& lambda,
-                                                              R const& log_prefactor)
+[[nodiscard]] dense_tensors::scaled_tensor<R> spin_from_weights(int q, std::vector<R> const& lambda,
+                                                                R const& log_prefactor)
 {
   detail::require_weights(q, lambda, log_prefactor);
   auto const p = uni20::precision_of(log_prefactor);
@@ -375,8 +375,8 @@ template <uni20::Real R>
 ///         negative or not finite, K is not finite and positive, or h, an entry of coupling or the
 ///         prefactor is not finite.
 template <uni20::Real R>
-[[nodiscard]] dense_hotrg::scaled_tensor<R> spin_in_field(int q, std::vector<R> const& lambda,
-                                                          std::vector<R> const& coupling, R const& K, R const& h)
+[[nodiscard]] dense_tensors::scaled_tensor<R> spin_in_field(int q, std::vector<R> const& lambda,
+                                                            std::vector<R> const& coupling, R const& K, R const& h)
 {
   auto const site = detail::weights_in_field(q, coupling, K, h);
   detail::require_weights(q, lambda, site.log_prefactor);
@@ -393,8 +393,8 @@ template <uni20::Real R>
 ///          s, which is not checked.  The working precision is that of K.
 /// \throws std::invalid_argument As spin_in_field.
 template <uni20::Real R>
-[[nodiscard]] dense_hotrg::scaled_tensor<R> charge_in_field(int q, std::vector<R> const& lambda,
-                                                            std::vector<R> const& coupling, R const& K, R const& h)
+[[nodiscard]] dense_tensors::scaled_tensor<R> charge_in_field(int q, std::vector<R> const& lambda,
+                                                              std::vector<R> const& coupling, R const& K, R const& h)
 {
   auto const site = detail::weights_in_field(q, coupling, K, h);
   detail::require_weights(q, lambda, site.log_prefactor);
@@ -408,9 +408,9 @@ template <uni20::Real R>
 ///          s, which is not checked.
 /// \throws std::invalid_argument As spin_in_field, or if observable does not have q finite entries.
 template <uni20::Real R>
-[[nodiscard]] dense_hotrg::tensor4<R> spin_site_impurity(int q, std::vector<R> const& lambda,
-                                                         std::vector<R> const& coupling,
-                                                         std::vector<R> const& observable, R const& K, R const& h)
+[[nodiscard]] dense_tensors::tensor4<R> spin_site_impurity(int q, std::vector<R> const& lambda,
+                                                           std::vector<R> const& coupling,
+                                                           std::vector<R> const& observable, R const& K, R const& h)
 {
   auto site = detail::weights_in_field(q, coupling, K, h);
   detail::require_weights(q, lambda, site.log_prefactor);
@@ -427,9 +427,9 @@ template <uni20::Real R>
 ///          even in s, which is not checked.
 /// \throws std::invalid_argument As spin_site_impurity.
 template <uni20::Real R>
-[[nodiscard]] dense_hotrg::tensor4<R> charge_site_impurity(int q, std::vector<R> const& lambda,
-                                                           std::vector<R> const& coupling,
-                                                           std::vector<R> const& observable, R const& K, R const& h)
+[[nodiscard]] dense_tensors::tensor4<R> charge_site_impurity(int q, std::vector<R> const& lambda,
+                                                             std::vector<R> const& coupling,
+                                                             std::vector<R> const& observable, R const& K, R const& h)
 {
   auto site = detail::weights_in_field(q, coupling, K, h);
   detail::require_weights(q, lambda, site.log_prefactor);
@@ -451,9 +451,9 @@ template <uni20::Real R>
 /// \throws std::invalid_argument As spin_in_field, or if a bond weight is zero or lambda_derivative does
 ///         not have q finite entries.
 template <uni20::Real R>
-[[nodiscard]] dense_hotrg::tensor4<R> spin_energy_impurity(int q, std::vector<R> const& lambda,
-                                                           std::vector<R> const& lambda_derivative,
-                                                           std::vector<R> const& coupling, R const& K, R const& h)
+[[nodiscard]] dense_tensors::tensor4<R> spin_energy_impurity(int q, std::vector<R> const& lambda,
+                                                             std::vector<R> const& lambda_derivative,
+                                                             std::vector<R> const& coupling, R const& K, R const& h)
 {
   auto const site = detail::weights_in_field(q, coupling, K, h);
   detail::require_weights(q, lambda, site.log_prefactor);
@@ -472,10 +472,10 @@ template <uni20::Real R>
     std::array<std::vector<R> const*, 4> roots{&root, &root, &root, &root};
     roots[leg] = &root_derivative;
     auto const bond_term = detail::sum_over_states(q, site.weight, roots, p);
-    for (dense_hotrg::idx a = 0; a < q; ++a)
-      for (dense_hotrg::idx b = 0; b < q; ++b)
-        for (dense_hotrg::idx c = 0; c < q; ++c)
-          for (dense_hotrg::idx e = 0; e < q; ++e)
+    for (dense_tensors::idx a = 0; a < q; ++a)
+      for (dense_tensors::idx b = 0; b < q; ++b)
+        for (dense_tensors::idx c = 0; c < q; ++c)
+          for (dense_tensors::idx e = 0; e < q; ++e)
             energy[a, b, c, e] -= bond_term[a, b, c, e];
   }
   return energy;
@@ -492,9 +492,9 @@ template <uni20::Real R>
 ///          u + l - r - d is not a multiple of q.  c must be even in s, which is not checked.
 /// \throws std::invalid_argument As spin_energy_impurity, or if a g_m is not finite.
 template <uni20::Real R>
-[[nodiscard]] dense_hotrg::tensor4<R> charge_energy_impurity(int q, std::vector<R> const& lambda,
-                                                             std::vector<R> const& lambda_derivative,
-                                                             std::vector<R> const& coupling, R const& K, R const& h)
+[[nodiscard]] dense_tensors::tensor4<R> charge_energy_impurity(int q, std::vector<R> const& lambda,
+                                                               std::vector<R> const& lambda_derivative,
+                                                               std::vector<R> const& coupling, R const& K, R const& h)
 {
   auto const site = detail::weights_in_field(q, coupling, K, h);
   detail::require_weights(q, lambda, site.log_prefactor);
@@ -505,11 +505,11 @@ template <uni20::Real R>
   auto energy =
       detail::charge_product(q, detail::from_fourier_weights(q, detail::weight_derivatives(site), p), lambda, p);
   auto const g = detail::root_weight_rates(lambda, lambda_derivative);
-  auto const leg = [&](dense_hotrg::idx charge) -> R const& { return g[static_cast<std::size_t>(charge)]; };
-  for (dense_hotrg::idx u = 0; u < q; ++u)
-    for (dense_hotrg::idx l = 0; l < q; ++l)
-      for (dense_hotrg::idx r = 0; r < q; ++r)
-        for (dense_hotrg::idx d = 0; d < q; ++d)
+  auto const leg = [&](dense_tensors::idx charge) -> R const& { return g[static_cast<std::size_t>(charge)]; };
+  for (dense_tensors::idx u = 0; u < q; ++u)
+    for (dense_tensors::idx l = 0; l < q; ++l)
+      for (dense_tensors::idx r = 0; r < q; ++r)
+        for (dense_tensors::idx d = 0; d < q; ++d)
         {
           R const rate = leg(u) + leg(l) + leg(r) + leg(d) + (2 + site.shift);
           energy[u, l, r, d] = -(energy[u, l, r, d] + vertex[u, l, r, d] * rate);

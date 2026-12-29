@@ -163,7 +163,7 @@ template <class A, class B> bool identical_inputs(A const& a, B const& b)
 inline std::size_t ceil_div(std::size_t n, std::size_t d) { return n / d + (n % d != 0); }
 
 template <class Out, class A, class B, class Axes>
-auto choose_plan(Out const& out, A const& a, B const& b, Axes const& axes, std::size_t element_limit)
+auto choose_plan(Out const& out, A const& a, B const& b, Axes const& axes, std::size_t element_limit, auto fits)
 {
   using Candidate = Plan<A::rank(), B::rank(), Out::rank()>;
   std::optional<Candidate> best;
@@ -187,7 +187,9 @@ auto choose_plan(Out const& out, A const& a, B const& b, Axes const& axes, std::
         plan.elements += plan.output.elements;
         if (!best || plan.elements < best->elements ||
             (plan.elements == best->elements && plan.output.elements < best->output.elements))
-          best = plan;
+        {
+          if (fits(plan)) best = plan;
+        }
       }
   return best;
 }
