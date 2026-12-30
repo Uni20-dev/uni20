@@ -771,6 +771,8 @@ rules:
 
 - zero and in-place scaling retain the existing stored-key pattern;
 - a returned sum stores the union of the input key sets;
+- a returned sum, norm or inner product of `mpreal` tensors has their common
+  precision, and none if an input has none;
 - a fixed output must already contain every key needed by the operation;
 - extra blocks in an overwritten fixed output are set to zero;
 - in-place addition and AXPY leave output-only blocks unchanged; and

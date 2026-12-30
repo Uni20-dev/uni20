@@ -1,6 +1,7 @@
 #include "../numerics/precision_cases.hpp"
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
+#include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_pairs.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
 #include <uni20/symmetry/block_tensor_trace.hpp>
@@ -429,6 +430,115 @@ TEST(BlockTensorPrecision, ExactTraceAndExplicitPrecisionForMissingDefaults)
     EXPECT_EQ((out.block(scalar)[]), S{exact_rational("16/21")});
     EXPECT_TRUE((out.block(scalar)[].is_exact()));
     EXPECT_EQ(precision_of(out), Precision::exact());
+  };
+  check.template operator()<mpreal>();
+  check.template operator()<complex<mpreal>>();
+}
+
+TEST(BlockTensorPrecision, SumHasThePrecisionOfItsInputs)
+{
+  Spaces g;
+  auto const p = Precision::bits(256), q = Precision::bits(128);
+  mpreal const third("1/3", p), seventh("1/7", p);
+  auto check = [&]<class S, class Storage>() {
+    using M = Matrix<S, Storage>;
+    M a(g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11}, p);
+    M b(g.sym, Codomain{g.two}, Domain{g.two}, {g.k00}, p);
+    a.block(g.k00)[0, 0] = S{third};
+    a.block(g.k11)[0, 0] = S{seventh};
+    b.block(g.k00)[0, 0] = S{seventh};
+    auto expect_sum = [&](auto const& sum, mpreal const& shared) {
+      EXPECT_EQ(precision_of(sum), p);
+      EXPECT_EQ((S(sum.block(g.k00)[0, 0])), S{shared});
+      EXPECT_EQ((S(sum.block(g.k11)[0, 0])), S{seventh});
+      EXPECT_EQ((S(sum.block(g.k00)[0, 0]).precision()), p);
+      EXPECT_EQ((S(sum.block(g.k11)[0, 0]).precision()), p);
+      // The sum is an ordinary operand of a contraction, which needs a precision.
+      EXPECT_EQ(precision_of(contract(sum, a)), p);
+    };
+    expect_sum(add(a, b), third + seventh);
+    expect_sum(add(b, a), third + seventh);
+    expect_sum(add(permute<0, 1>(a), b), third + seventh);
+
+    // An exact operand takes the precision of the other one, in the blocks that only it stores too.
+    M exact(g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11}, Precision::exact());
+    exact.block(g.k00)[0, 0] = S{exact_rational("1/3")};
+    exact.block(g.k11)[0, 0] = S{exact_rational("1/7")};
+    expect_sum(add(exact, b), exact_rational("1/3") + seventh);
+    expect_sum(add(b, exact), exact_rational("1/3") + seventh);
+    auto const all_exact = add(exact, exact);
+    EXPECT_EQ(precision_of(all_exact), Precision::exact());
+    EXPECT_EQ((S(all_exact.block(g.k00)[0, 0])), S{exact_rational("2/3")});
+
+    // Two finite precisions have no common one, whether or not the operands share a block.
+    M low(g.sym, Codomain{g.two}, Domain{g.two}, {g.k11}, q);
+    low.block(g.k11)[0, 0] = S{1};
+    EXPECT_THROW((void)add(a, low), std::invalid_argument);
+    EXPECT_THROW((void)add(b, low), std::invalid_argument);
+
+    // Operands without a precision give a sum without one.
+    M unlabelled(uninitialized, g.sym, Codomain{g.two}, Domain{g.two}, {g.k00});
+    unlabelled.block(g.k00)[0, 0] = S{third};
+    auto const sum = add(unlabelled, unlabelled);
+    EXPECT_FALSE(sum.default_precision_if_set().has_value());
+    EXPECT_EQ((S(sum.block(g.k00)[0, 0])), S{mpreal(2 * third)});
+    EXPECT_FALSE(add(b, unlabelled).default_precision_if_set().has_value());
+  };
+  check.template operator()<mpreal, PackedSparseBlockStorage<>>();
+  check.template operator()<mpreal, SeparateSparseBlockStorage<>>();
+  check.template operator()<mpreal, PackedDiagonalBlockStorage<>>();
+  check.template operator()<complex<mpreal>, PackedSparseBlockStorage<>>();
+}
+
+TEST(BlockTensorPrecision, AsyncSumHasThePrecisionOfItsInputs)
+{
+  Spaces g;
+  auto const p = Precision::bits(256);
+  mpreal const third("1/3", p), seventh("1/7", p);
+  using M = Matrix<mpreal, AsyncSeparateSparseBlockStorage<>>;
+  M a(g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11}, p);
+  M b(g.sym, Codomain{g.two}, Domain{g.two}, {g.k00}, p);
+  a.async_block(g.k00).unsafe_value_ref()[0, 0] = third;
+  a.async_block(g.k11).unsafe_value_ref()[0, 0] = seventh;
+  b.async_block(g.k00).unsafe_value_ref()[0, 0] = seventh;
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scoped(&scheduler);
+  auto sum = add(a, b);
+  EXPECT_EQ(precision_of(sum), p);
+  auto const& shared = sum.async_block(g.k00).get_wait(scheduler);
+  EXPECT_EQ((shared[0, 0]), third + seventh);
+  EXPECT_EQ(shared.default_precision(), p);
+  auto const& single = sum.async_block(g.k11).get_wait(scheduler);
+  EXPECT_EQ((single[0, 0]), seventh);
+  EXPECT_EQ(single.default_precision(), p);
+}
+
+TEST(BlockTensorPrecision, ReductionsHaveThePrecisionOfTheirInputs)
+{
+  Spaces g;
+  auto const p = Precision::bits(256);
+  mpreal const third("1/3", p);
+  auto check = [&]<class S>() {
+    Matrix<S> a(g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11}, p);
+    a.block(g.k00)[0, 0] = S{mpreal(3 * third)};
+    a.block(g.k11)[0, 0] = S{mpreal(4 * third)};
+    mpreal const bound = ldexp(mpreal(1, p), -250);
+    mpreal const magnitude = norm_host(a);
+    EXPECT_EQ(magnitude.precision(), p);
+    EXPECT_LE(abs(mpreal(magnitude - 5 * third)), bound);
+    auto const norm_tensor = norm(a);
+    EXPECT_EQ(precision_of(norm_tensor), p);
+    EXPECT_EQ(norm_tensor[], magnitude);
+    auto const product = inner_product(a, a);
+    EXPECT_EQ(precision_of(product), p);
+    EXPECT_EQ(product[], inner_product_host(a, a));
+
+    // Without a stored block both are zero, at the precision of the tensor.
+    Matrix<S> empty(g.sym, Codomain{g.two}, Domain{g.two}, std::vector<BlockKey<2>>{}, p);
+    EXPECT_EQ(norm(empty)[], 0);
+    EXPECT_EQ(precision_of(norm(empty)), p);
+    EXPECT_EQ(inner_product(empty, a)[], S{0});
+    EXPECT_EQ(precision_of(inner_product(empty, a)), p);
   };
   check.template operator()<mpreal>();
   check.template operator()<complex<mpreal>>();

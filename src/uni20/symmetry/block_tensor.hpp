@@ -188,6 +188,7 @@ struct block_tensor_precision_access;
 struct block_tensor_access
 {
     /// \brief Allocate uninitialized blocks from an operation's canonical keys.
+    /// \details `context` is empty, an allocation context, or the precision of a runtime-precision result.
     /// \pre The boundaries already agree with the symmetry and category. Keys are
     ///      legal, strictly ordered and, for complete storage, exhaustive.
     template <class Result, class... Context>
@@ -715,6 +716,15 @@ class BlockTensor {
         : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)),
           storage_(this->make_block_specs(keys), context..., StorageInitialization::Uninitialized)
     {}
+
+    BlockTensor(detail::block_tensor_access, symmetry::Symmetry symmetry, codomain_type codomain, domain_type domain,
+                std::span<key_type const> keys, Precision p)
+      requires has_runtime_precision_v<value_type>
+        : symmetry_(symmetry), codomain_(std::move(codomain)), domain_(std::move(domain)),
+          storage_(this->make_block_specs(keys), StorageInitialization::Uninitialized, p)
+    {
+      precision_.default_precision(p);
+    }
 
     struct ValidatedStorageTag
     {};

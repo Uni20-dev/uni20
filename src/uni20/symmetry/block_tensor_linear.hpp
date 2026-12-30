@@ -791,7 +791,10 @@ void axpy(Output& output, Scalar factor, Input const& input)
 ///          to have generalized-diagonal block representations. The selected
 ///          storage must use the same execution mode as both inputs. Packed CUDA
 ///          diagonals allocate the result in the left operand's resource domain.
-/// \throws std::invalid_argument If the symmetry or boundary values differ.
+///          The sum has the common precision of the inputs. Inputs without a
+///          precision give a sum without one.
+/// \throws std::invalid_argument If the symmetry or boundary values differ, or
+///         the inputs have different finite precisions.
 /// \tparam OutputStorage Sparse output policy, or `void` to preserve the left policy.
 template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
   requires detail::CompatibleBlockTensorValues<Lhs, Rhs> &&
@@ -809,7 +812,12 @@ template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
         lhs.symmetry(), lhs.codomain(), lhs.domain(), detail::stored_key_union(lhs, rhs), context...);
   };
   auto result = [&] {
-    if constexpr (requires { lhs.allocation_context(); })
+    if constexpr (has_runtime_precision_v<typename result_type::value_type>)
+    {
+      auto const p = detail::common_precision_label(lhs, rhs);
+      return p ? allocate(*p) : allocate();
+    }
+    else if constexpr (requires { lhs.allocation_context(); })
       return allocate(lhs.allocation_context());
     else
       return allocate();
@@ -899,6 +907,7 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
 {
   using value_type = block_tensor_value_t<Lhs>;
   ScalarTensor<value_type> result(uninitialized);
+  detail::give_reduction_result_precision(result, lhs, rhs);
   result[] = inner_product_host(lhs, rhs);
   return result;
 }
@@ -943,7 +952,7 @@ template <PlanarBlockTensor Tensor>
 
   real_type scale{};
   real_type scaled_sum{};
-  for (auto const partial : partials)
+  for (auto const& partial : partials)
   {
     if (partial == real_type{}) continue;
     if (!uni20::isfinite(partial)) return partial;
@@ -971,6 +980,7 @@ template <PlanarBlockTensor Tensor>
 {
   using real_type = make_real_t<block_tensor_value_t<Tensor>>;
   ScalarTensor<real_type> result(uninitialized);
+  detail::give_reduction_result_precision(result, tensor);
   result[] = norm_host(tensor);
   return result;
 }
