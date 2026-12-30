@@ -1,3 +1,4 @@
+#include "krylov_precision.hpp"
 #include <uni20/krylov/dense_host_vector.hpp>
 #include <uni20/tensor_network/dmrg_lanczos.hpp>
 
@@ -11,16 +12,24 @@
 namespace
 {
 
-TEST(DmrgLanczosTest, PerformsExactlyFourMatvecsWithoutFullReorthogonalization)
+TEST(DmrgCoverage, RegisteredProbesMatchDeclaredMatrix)
 {
-  using Vector = uni20::krylov::DenseHostVector<double>;
-  std::vector<double> matrix(36);
-  for (std::size_t index = 0; index < 6; ++index)
-    matrix[index * 6 + index] = static_cast<double>(index + 1);
-  uni20::krylov::DenseHostVectorOps<double> ops(6, std::move(matrix));
-  Vector const initial{{1.0, 1.0, 1.0, 1.0, 1.0, 1.0}};
+  uni20::test::record_krylov_matrix();
+}
 
-  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<double>(ops, initial);
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, PerformsExactlyFourMatvecsWithoutFullReorthogonalization,
+                         KrylovCases::ProjectedReal)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using Vector = uni20::krylov::DenseHostVector<R>;
+  std::vector<R> matrix(36);
+  for (std::size_t index = 0; index < 6; ++index)
+    matrix[index * 6 + index] = static_cast<R>(index + 1);
+  uni20::krylov::DenseHostVectorOps<R> ops(6, std::move(matrix));
+  Vector const initial{{R{1}, R{1}, R{1}, R{1}, R{1}, R{1}}};
+
+  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial);
 
   EXPECT_EQ(result.iteration_count, 4);
   EXPECT_EQ(result.matvec_count, 4);
@@ -28,103 +37,117 @@ TEST(DmrgLanczosTest, PerformsExactlyFourMatvecsWithoutFullReorthogonalization)
   EXPECT_EQ(ops.inner_product_count(), 4);
   EXPECT_EQ(ops.norm_count(), 5);
   EXPECT_EQ(ops.set_zero_count(), 0);
-  EXPECT_GT(result.energy, 1.0);
-  EXPECT_LT(result.energy, 1.1);
-  EXPECT_GT(result.residual_bound, 0.0);
-  double norm_squared = 0.0;
-  for (double const value : result.vector.values)
+  EXPECT_GT(result.energy, R{1});
+  EXPECT_LT(result.energy, R{11} / R{10});
+  EXPECT_GT(result.residual_bound, R{0});
+  R norm_squared = R{0};
+  for (R const value : result.vector.values)
     norm_squared += value * value;
-  EXPECT_NEAR(norm_squared, 1.0, 1.0e-13);
+  expect_error_at_most(norm_squared, R{1}, R{64} * C::epsilon());
 }
 
-TEST(DmrgLanczosTest, StopsAtExactInvariantSubspaceBreakdown)
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, StopsAtExactInvariantSubspaceBreakdown, KrylovCases::ProjectedReal)
 {
-  using Vector = uni20::krylov::DenseHostVector<double>;
-  uni20::krylov::DenseHostVectorOps<double> ops(3, {2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 4.0});
-  Vector const initial{{1.0, 0.0, 0.0}};
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using Vector = uni20::krylov::DenseHostVector<R>;
+  uni20::krylov::DenseHostVectorOps<R> ops(3, {R{2}, R{0}, R{0}, R{0}, R{3}, R{0}, R{0}, R{0}, R{4}});
+  Vector const initial{{R{1}, R{0}, R{0}}};
 
-  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<double>(ops, initial, {.matvec_iterations = 4});
+  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial, {.matvec_iterations = 4});
 
   EXPECT_EQ(result.iteration_count, 1);
   EXPECT_EQ(result.matvec_count, 1);
-  EXPECT_DOUBLE_EQ(result.energy, 2.0);
-  EXPECT_DOUBLE_EQ(result.residual_bound, 0.0);
+  expect_equal(result.energy, R{2});
+  expect_equal(result.residual_bound, R{0});
   ASSERT_EQ(result.vector.values.size(), 3U);
-  EXPECT_NEAR(std::abs(result.vector.values[0]), 1.0, 1.0e-14);
+  expect_error_at_most(uni20::math::abs(result.vector.values[0]), R{1}, R{8} * C::epsilon());
 }
 
-TEST(DmrgLanczosTest, KeepsTheFixedBudgetForAUniformlySmallHamiltonian)
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, KeepsTheFixedBudgetForAUniformlySmallHamiltonian, KrylovCases::ProjectedReal)
 {
-  using Vector = uni20::krylov::DenseHostVector<double>;
-  std::vector<double> matrix(36);
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using Vector = uni20::krylov::DenseHostVector<R>;
+  std::vector<R> matrix(36);
   for (std::size_t index = 0; index < 6; ++index)
-    matrix[index * 6 + index] = 1.0e-20 * static_cast<double>(index + 1);
-  uni20::krylov::DenseHostVectorOps<double> ops(6, std::move(matrix));
-  Vector const initial{{1.0, 1.0, 1.0, 1.0, 1.0, 1.0}};
+    matrix[index * 6 + index] = C::epsilon() * C::epsilon() * static_cast<R>(index + 1);
+  uni20::krylov::DenseHostVectorOps<R> ops(6, std::move(matrix));
+  Vector const initial{{R{1}, R{1}, R{1}, R{1}, R{1}, R{1}}};
 
-  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<double>(ops, initial);
+  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial);
 
   EXPECT_EQ(result.matvec_count, 4);
-  EXPECT_GT(result.energy, 1.0e-20);
-  EXPECT_LT(result.energy, 1.1e-20);
+  EXPECT_GT(result.energy, C::epsilon() * C::epsilon());
+  EXPECT_LT(result.energy, R{11} / R{10} * C::epsilon() * C::epsilon());
 }
 
-TEST(DmrgLanczosTest, NormalizesUniformlyTinyInitialAndResidualVectors)
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, NormalizesUniformlyTinyInitialAndResidualVectors, KrylovCases::ProjectedReal)
 {
-  using Vector = uni20::krylov::DenseHostVector<double>;
-  uni20::krylov::DenseHostVectorOps<double> ops(2, {0.0, 1.0e-310, 1.0e-310, 0.0});
-  Vector const initial{{1.0e-310, 0.0}};
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const tiny = uni20::numeric_limits<R>::min() / R{16};
+  using Vector = uni20::krylov::DenseHostVector<R>;
+  uni20::krylov::DenseHostVectorOps<R> ops(2, {R{0}, tiny, tiny, R{0}});
+  Vector const initial{{tiny, R{0}}};
 
-  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<double>(ops, initial, {.matvec_iterations = 2});
+  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial, {.matvec_iterations = 2});
 
   EXPECT_EQ(result.matvec_count, 2);
-  EXPECT_TRUE(std::isfinite(result.energy));
+  EXPECT_TRUE(uni20::isfinite(result.energy));
   ASSERT_EQ(result.vector.values.size(), 2U);
-  EXPECT_TRUE(std::isfinite(result.vector.values[0]));
-  EXPECT_TRUE(std::isfinite(result.vector.values[1]));
-  EXPECT_NEAR(std::hypot(result.vector.values[0], result.vector.values[1]), 1.0, 1.0e-14);
+  EXPECT_TRUE(uni20::isfinite(result.vector.values[0]));
+  EXPECT_TRUE(uni20::isfinite(result.vector.values[1]));
+  expect_error_at_most(uni20::math::hypot(result.vector.values[0], result.vector.values[1]), R{1}, R{8} * C::epsilon());
 }
 
-TEST(DmrgLanczosTest, NormalizesAtTheReciprocalOverflowBoundary)
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, NormalizesAtTheReciprocalOverflowBoundary, KrylovCases::ProjectedReal)
 {
-  using Vector = uni20::krylov::DenseHostVector<double>;
-  uni20::krylov::DenseHostVectorOps<double> ops(1, {1.0});
-  double const boundary = 1.0 / uni20::numeric_limits<double>::max();
-  ASSERT_TRUE(std::isinf(1.0 / boundary));
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using Vector = uni20::krylov::DenseHostVector<R>;
+  uni20::krylov::DenseHostVectorOps<R> ops(1, {R{1}});
+  R const boundary = R{1} / uni20::numeric_limits<R>::max();
+  ASSERT_TRUE(uni20::math::isinf(R{1} / boundary));
   Vector const initial{{boundary}};
 
-  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<double>(ops, initial);
+  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial);
 
   ASSERT_EQ(result.vector.values.size(), 1U);
-  EXPECT_TRUE(std::isfinite(result.vector.values[0]));
-  EXPECT_NEAR(std::abs(result.vector.values[0]), 1.0, 1.0e-14);
+  EXPECT_TRUE(uni20::isfinite(result.vector.values[0]));
+  expect_error_at_most(uni20::math::abs(result.vector.values[0]), R{1}, R{8} * C::epsilon());
 }
 
-TEST(DmrgLanczosTest, ProjectionImaginaryToleranceUsesTheLocalActionScale)
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, ProjectionImaginaryToleranceUsesTheLocalActionScale,
+                         KrylovCases::ProjectedComplex)
 {
-  using Scalar = uni20::complex<double>;
-  Scalar const projected{-5.7e11, 2.8e-2};
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using Scalar = uni20::complex<R>;
+  Scalar const projected{-R{1}, R{256} * C::epsilon()};
 
   EXPECT_THROW((void)uni20::tensor_network::detail::dmrg_lanczos_projection_scalar(projected), std::runtime_error);
   EXPECT_NO_THROW({
-    double const real_part = uni20::tensor_network::detail::dmrg_lanczos_projection_scalar(projected, 4.6e14);
-    EXPECT_DOUBLE_EQ(real_part, projected.real());
+    R const real_part = uni20::tensor_network::detail::dmrg_lanczos_projection_scalar(projected, R{8});
+    expect_equal(real_part, projected.real());
   });
 }
 
-TEST(DmrgLanczosTest, SupportsComplexHermitianLocalWavefunctions)
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, SupportsComplexHermitianLocalWavefunctions, KrylovCases::ProjectedComplex)
 {
-  using Scalar = uni20::complex<double>;
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using Scalar = uni20::complex<R>;
   using Vector = uni20::krylov::DenseHostVector<Scalar>;
   uni20::krylov::DenseHostVectorOps<Scalar> ops(
-      2, {Scalar{2.0, 0.0}, Scalar{0.0, 1.0}, Scalar{0.0, -1.0}, Scalar{3.0, 0.0}});
-  Vector const initial{{Scalar{1.0, 0.0}, Scalar{0.0, 0.0}}};
+      2, {Scalar{R{2}, R{0}}, Scalar{R{0}, R{1}}, Scalar{R{0}, -R{1}}, Scalar{R{3}, R{0}}});
+  Vector const initial{{Scalar{R{1}, R{0}}, Scalar{R{0}, R{0}}}};
 
   auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<Scalar>(ops, initial, {.matvec_iterations = 4});
 
   EXPECT_EQ(result.matvec_count, 2);
-  EXPECT_NEAR(result.energy, (5.0 - std::sqrt(5.0)) / 2.0, 1.0e-13);
-  EXPECT_LT(result.residual_bound, 1.0e-13);
+  expect_error_at_most(result.energy, (R{5} - uni20::math::sqrt(R{5})) / R{2}, R{64} * C::epsilon());
+  EXPECT_LT(result.residual_bound, R{64} * C::epsilon());
 }
 
 TEST(DmrgLanczosTest, RejectsAZeroIterationBudget)

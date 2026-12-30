@@ -25,11 +25,58 @@ class PrecisionReportTest(unittest.TestCase):
     def add_test(self, suite, name):
         return ET.SubElement(self.root, "testcase", classname=suite, name=name, status="run", result="completed")
 
-    def render(self):
+    def render(self, *others):
         with tempfile.TemporaryDirectory() as directory:
-            xml = Path(directory) / "results.xml"
-            ET.ElementTree(self.root).write(xml)
-            return reporter.report(xml)
+            paths = []
+            for i, root in enumerate((self.root, *others)):
+                xml = Path(directory) / f"results-{i}.xml"
+                ET.ElementTree(root).write(xml)
+                paths.append(xml)
+            return reporter.report(*paths)
+
+    def krylov(self, registry="KrylovCoverage", suite="Gmres"):
+        root = ET.Element("testsuites")
+        coverage = ET.SubElement(root, "testcase", classname=registry, name="RegisteredProbesMatchDeclaredMatrix",
+                                 status="run", result="completed")
+        properties = ET.SubElement(coverage, "properties")
+        ET.SubElement(properties, "property", name="precision_matrix_v1", value="".join(
+            f"{suite}.{name}\tRealFloat64\tKrylovCases::Fixed\tready\t\n"
+            f"{suite}.{name}\tRealMp128\tKrylovCases::Fixed\tunsupported\tfixed precision required\n"
+            for name in ("First", "Second")))
+        for name in ("First", "Second"):
+            ET.SubElement(root, "testcase", classname=f"{suite}/RealFloat64", name=name,
+                          status="run", result="completed")
+        ET.SubElement(root, "testcase", classname="Unrelated/0", name="Ordinary", status="run", result="completed")
+        return root
+
+    def test_multiple_matrices_group_by_domain_after_checking_results(self):
+        text, failed = self.render(self.krylov(), self.krylov("DmrgCoverage", "DmrgLanczosTest"))
+        self.assertFalse(failed)
+        self.assertIn("5 passed, 5 unsupported", text)
+        self.assertIn("KrylovCases::Fixed (4 tests) | RealMp128 | Krylov | unsupported | fixed precision required", text)
+
+    def test_krylov_result_cannot_replace_a_missing_peer(self):
+        root = self.krylov()
+        root.find("testcase[@name='First']").set("name", "Unknown")
+        text, failed = self.render(root)
+        self.assertTrue(failed)
+        self.assertIn("Gmres.First | RealFloat64 | KrylovCases::Fixed | not_run", text)
+        self.assertIn("Gmres.Unknown | RealFloat64 | unknown | unexpected_test", text)
+
+    def test_partial_krylov_run_is_visible(self):
+        root = self.krylov()
+        ET.SubElement(root.find("testcase[@name='First']"), "failure", message="precision lost")
+        text, failed = self.render(root)
+        self.assertTrue(failed)
+        self.assertIn("Gmres.First | RealFloat64 | KrylovCases::Fixed | failed | precision lost", text)
+
+    def test_each_xml_requires_its_manifest(self):
+        with self.assertRaisesRegex(ValueError, "missing coverage registry"):
+            self.render(ET.Element("testsuites"))
+
+    def test_duplicate_xml_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "duplicate probe across XML"):
+            self.render(self.root)
 
     def test_exclusions_are_reported_separately(self):
         text, failed = self.render()
@@ -75,7 +122,7 @@ class PrecisionReportTest(unittest.TestCase):
 
     def test_missing_manifest_is_an_error(self):
         self.root.remove(self.registry)
-        with self.assertRaisesRegex(ValueError, "missing NumericalCoverage"):
+        with self.assertRaisesRegex(ValueError, "missing coverage registry"):
             self.render()
 
     def test_registry_failure_is_preserved(self):

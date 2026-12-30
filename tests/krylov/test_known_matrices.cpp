@@ -1,5 +1,5 @@
 #include "known_matrices.hpp"
-#include "krylov_test_types.hpp"
+#include "krylov_precision.hpp"
 
 #include <uni20/krylov/dense_host_vector.hpp>
 #include <uni20/krylov/symmetric_lanczos.hpp>
@@ -17,45 +17,14 @@
 namespace
 {
 
-template <typename Scalar> class KrylovKnownMatricesRealTypedTest : public ::testing::Test {};
-
-using RealTypes = uni20::krylov::test::KrylovRealTestTypes;
-TYPED_TEST_SUITE(KrylovKnownMatricesRealTypedTest, RealTypes);
-
-template <typename Scalar> [[nodiscard]] double eigenvalue_tolerance()
+template <class Scalar> constexpr Scalar eigenvalue_tolerance()
 {
-  if constexpr (std::is_same_v<Scalar, float>)
-  {
-    return 8.0e-4;
-  }
-  else
-  {
-    return 2.0e-11;
-  }
+  return Scalar{512} * uni20::numeric_limits<Scalar>::epsilon();
 }
 
-template <typename Scalar> [[nodiscard]] Scalar solver_tolerance()
+template <class Scalar> constexpr Scalar solver_tolerance()
 {
-  if constexpr (std::is_same_v<Scalar, float>)
-  {
-    return Scalar{1.0e-5F};
-  }
-  else
-  {
-    return Scalar{1.0e-12};
-  }
-}
-
-template <typename Scalar> [[nodiscard]] double stress_residual_tolerance()
-{
-  if constexpr (std::is_same_v<Scalar, float>)
-  {
-    return 2.0e-4;
-  }
-  else
-  {
-    return 2.0e-10;
-  }
+  return Scalar{32} * uni20::numeric_limits<Scalar>::epsilon();
 }
 
 template <typename Scalar> [[nodiscard]] uni20::krylov::DenseHostVector<Scalar> deterministic_initial(std::size_t n)
@@ -75,7 +44,7 @@ template <typename Scalar>
   auto initial = deterministic_initial<Scalar>(n);
   if (n >= 6)
   {
-    Scalar const small = std::is_same_v<Scalar, float> ? Scalar{1.0e-3F} : Scalar{1.0e-8};
+    Scalar const small = uni20::math::sqrt(uni20::numeric_limits<Scalar>::epsilon());
     initial.values[0] = small;
     initial.values[1] = small;
     initial.values[2] = small;
@@ -87,17 +56,17 @@ template <typename Scalar>
 }
 
 template <typename Scalar>
-void expect_values_near(std::vector<Scalar> const& actual, std::vector<Scalar> const& expected, double tolerance)
+void expect_values_near(std::vector<Scalar> const& actual, std::vector<Scalar> const& expected, Scalar tolerance)
 {
   ASSERT_EQ(actual.size(), expected.size());
   for (std::size_t i = 0; i < actual.size(); ++i)
   {
-    EXPECT_NEAR(static_cast<double>(actual[i]), static_cast<double>(expected[i]), tolerance);
+    expect_error_at_most(actual[i], expected[i], tolerance);
   }
 }
 
 template <typename Scalar>
-[[nodiscard]] double relative_residual_norm(uni20::krylov::DenseHostVectorOps<Scalar>& ops,
+[[nodiscard]] Scalar relative_residual_norm(uni20::krylov::DenseHostVectorOps<Scalar>& ops,
                                             uni20::krylov::DenseHostVector<Scalar> const& eigenvector,
                                             Scalar eigenvalue)
 {
@@ -105,21 +74,20 @@ template <typename Scalar>
   ops.matvec(residual, eigenvector);
   ops.axpy(residual, -eigenvalue, eigenvector);
 
-  double norm_squared = 0.0;
+  Scalar norm_squared = Scalar{0};
   for (Scalar value : residual.values)
   {
-    double const host_value = static_cast<double>(value);
-    norm_squared += host_value * host_value;
+    norm_squared += value * value;
   }
-  return std::sqrt(norm_squared) / std::max(1.0, std::abs(static_cast<double>(eigenvalue)));
+  return uni20::math::sqrt(norm_squared) / std::max(Scalar{1}, uni20::math::abs(eigenvalue));
 }
 
-template <typename Scalar> void expect_unique_within(std::vector<Scalar> values, double minimum_separation)
+template <typename Scalar> void expect_unique_within(std::vector<Scalar> values, Scalar minimum_separation)
 {
   std::ranges::sort(values);
   for (std::size_t i = 1; i < values.size(); ++i)
   {
-    double const separation = std::abs(static_cast<double>(values[i] - values[i - 1]));
+    Scalar const separation = uni20::math::abs(values[i] - values[i - 1]);
     EXPECT_GT(separation, minimum_separation);
   }
 }
@@ -211,52 +179,59 @@ TEST(KrylovKnownMatrices, MetadataKeepsProvenanceAndOracleType)
   EXPECT_FALSE(symmstoch.metadata.sparse);
 }
 
-TYPED_TEST(KrylovKnownMatricesRealTypedTest, GeneratesExactTridiagonalToeplitzSpectrum)
+UNI20_PRECISION_TEST_FOR(KrylovKnownMatrices, GeneratesExactTridiagonalToeplitzSpectrum, KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using Scalar = typename C::scalar_type;
 
   auto const matrix = uni20::krylov::test_matrices::symmetric_tridiagonal_toeplitz<Scalar>(4, Scalar{2}, Scalar{-1});
   ASSERT_EQ(matrix.dimension, 4);
   ASSERT_EQ(matrix.eigenvalues_ascending.size(), 4);
-  EXPECT_NEAR(static_cast<double>(matrix.eigenvalues_ascending.front()), 0.3819660112501051,
-              eigenvalue_tolerance<Scalar>());
-  EXPECT_NEAR(static_cast<double>(matrix.eigenvalues_ascending.back()), 3.618033988749895,
-              eigenvalue_tolerance<Scalar>());
+  expect_error_at_most(matrix.eigenvalues_ascending.front(), (Scalar{3} - uni20::math::sqrt(Scalar{5})) / Scalar{2},
+                       eigenvalue_tolerance<Scalar>());
+  expect_error_at_most(matrix.eigenvalues_ascending.back(), (Scalar{5} + uni20::math::sqrt(Scalar{5})) / Scalar{2},
+                       eigenvalue_tolerance<Scalar>());
   ASSERT_TRUE(matrix.two_norm_condition_number.has_value());
-  EXPECT_NEAR(static_cast<double>(*matrix.two_norm_condition_number), 9.47213595499958,
-              20.0 * eigenvalue_tolerance<Scalar>());
+  expect_error_at_most(*matrix.two_norm_condition_number, Scalar{5} + Scalar{2} * uni20::math::sqrt(Scalar{5}),
+                       Scalar{20} * eigenvalue_tolerance<Scalar>());
 }
 
-TYPED_TEST(KrylovKnownMatricesRealTypedTest, GeneratesExactPathLaplacianSpectrum)
+UNI20_PRECISION_TEST_FOR(KrylovKnownMatrices, GeneratesExactPathLaplacianSpectrum, KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using Scalar = typename C::scalar_type;
 
   auto const matrix = uni20::krylov::test_matrices::path_laplacian<Scalar>(5);
   ASSERT_EQ(matrix.dimension, 5);
   ASSERT_EQ(matrix.eigenvalues_ascending.size(), 5);
-  EXPECT_NEAR(static_cast<double>(matrix.eigenvalues_ascending.front()), 0.0, eigenvalue_tolerance<Scalar>());
-  EXPECT_NEAR(static_cast<double>(matrix.eigenvalues_ascending.back()), 3.618033988749895,
-              eigenvalue_tolerance<Scalar>());
+  expect_error_at_most(matrix.eigenvalues_ascending.front(), Scalar{0}, eigenvalue_tolerance<Scalar>());
+  expect_error_at_most(matrix.eigenvalues_ascending.back(), (Scalar{5} + uni20::math::sqrt(Scalar{5})) / Scalar{2},
+                       eigenvalue_tolerance<Scalar>());
   EXPECT_FALSE(matrix.two_norm_condition_number.has_value());
 }
 
-TYPED_TEST(KrylovKnownMatricesRealTypedTest, GeneratesAnymatrixSymmstochWithPrescribedSpectrum)
+UNI20_PRECISION_TEST_FOR(KrylovKnownMatrices, GeneratesAnymatrixSymmstochWithPrescribedSpectrum,
+                         KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using Scalar = typename C::scalar_type;
 
   auto const matrix =
       uni20::krylov::test_matrices::symmstoch_with_spectrum<Scalar>({Scalar{8}, Scalar{5}, Scalar{3}, Scalar{1}});
   ASSERT_EQ(matrix.dimension, 4);
-  expect_values_near(matrix.eigenvalues_ascending,
-                     std::vector<Scalar>{Scalar{0.125}, Scalar{0.375}, Scalar{0.625}, Scalar{1}},
-                     eigenvalue_tolerance<Scalar>());
+  expect_values_near(
+      matrix.eigenvalues_ascending,
+      std::vector<Scalar>{Scalar{1} / Scalar{8}, Scalar{3} / Scalar{8}, Scalar{5} / Scalar{8}, Scalar{1}},
+      eigenvalue_tolerance<Scalar>());
   ASSERT_TRUE(matrix.two_norm_condition_number.has_value());
-  EXPECT_NEAR(static_cast<double>(*matrix.two_norm_condition_number), 8.0, eigenvalue_tolerance<Scalar>());
+  expect_error_at_most(*matrix.two_norm_condition_number, Scalar{8}, eigenvalue_tolerance<Scalar>());
 }
 
-TYPED_TEST(KrylovKnownMatricesRealTypedTest, GeneratesAnymatrixBlockhouseCoordinateReflectorSpectrum)
+UNI20_PRECISION_TEST_FOR(KrylovKnownMatrices, GeneratesAnymatrixBlockhouseCoordinateReflectorSpectrum,
+                         KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using Scalar = typename C::scalar_type;
 
   auto const matrix = uni20::krylov::test_matrices::blockhouse_coordinate_reflector<Scalar>(6, 2);
   expect_values_near(matrix.eigenvalues_ascending,
@@ -266,26 +241,31 @@ TYPED_TEST(KrylovKnownMatricesRealTypedTest, GeneratesAnymatrixBlockhouseCoordin
   EXPECT_EQ(*matrix.two_norm_condition_number, Scalar{1});
 }
 
-TYPED_TEST(KrylovKnownMatricesRealTypedTest, NativeLanczosSolvesToeplitzLargestAndSmallestAlgebraic)
+UNI20_PRECISION_TEST_FOR(KrylovKnownMatrices, NativeLanczosSolvesToeplitzLargestAndSmallestAlgebraic,
+                         KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using Scalar = typename C::scalar_type;
 
   auto const matrix = uni20::krylov::test_matrices::symmetric_tridiagonal_toeplitz<Scalar>(12, Scalar{2}, Scalar{-1});
   expect_largest_algebraic_eigenvalues(matrix, 2);
   expect_smallest_algebraic_eigenvalues(matrix, 2);
 }
 
-TYPED_TEST(KrylovKnownMatricesRealTypedTest, NativeLanczosSolvesPathLaplacianLargestAlgebraic)
+UNI20_PRECISION_TEST_FOR(KrylovKnownMatrices, NativeLanczosSolvesPathLaplacianLargestAlgebraic,
+                         KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using Scalar = typename C::scalar_type;
 
   auto const matrix = uni20::krylov::test_matrices::path_laplacian<Scalar>(12);
   expect_largest_algebraic_eigenvalues(matrix, 2);
 }
 
-TYPED_TEST(KrylovKnownMatricesRealTypedTest, StressLanczosGhostsWithClusteredExtremes)
+UNI20_PRECISION_TEST_FOR(KrylovKnownMatrices, StressLanczosGhostsWithClusteredExtremes, KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using Scalar = typename C::scalar_type;
   using uni20::krylov::DenseHostVectorOps;
   using uni20::krylov::KrylovDiagnosticsLevel;
   using uni20::krylov::SpectrumPart;
@@ -310,24 +290,26 @@ TYPED_TEST(KrylovKnownMatricesRealTypedTest, StressLanczosGhostsWithClusteredExt
   ASSERT_EQ(result.converged_count, params.eigenvalue_count);
   ASSERT_EQ(result.eigenvalues.size(), static_cast<std::size_t>(params.eigenvalue_count));
   ASSERT_EQ(result.eigenvectors.size(), result.eigenvalues.size());
-  expect_unique_within(result.eigenvalues, std::is_same_v<Scalar, float> ? 0.2 : 1.0e-5);
+  expect_unique_within(result.eigenvalues, Scalar{1} / Scalar{5});
 
   for (std::size_t i = 0; i < result.eigenvalues.size(); ++i)
   {
     EXPECT_LE(relative_residual_norm(ops, result.eigenvectors[i], result.eigenvalues[i]),
-              stress_residual_tolerance<Scalar>());
+              eigenvalue_tolerance<Scalar>());
   }
 }
 
-TYPED_TEST(KrylovKnownMatricesRealTypedTest, StressLargeShiftedLaplacianConvergesWithoutFalseBreakdown)
+UNI20_PRECISION_TEST_FOR(KrylovKnownMatrices, StressLargeShiftedLaplacianConvergesWithoutFalseBreakdown,
+                         KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using Scalar = typename C::scalar_type;
   using uni20::krylov::DenseHostVectorOps;
   using uni20::krylov::KrylovDiagnosticsLevel;
   using uni20::krylov::SpectrumPart;
   using uni20::krylov::SymmetricEigenParams;
 
-  Scalar const shift = std::is_same_v<Scalar, float> ? Scalar{1.0e5F} : Scalar{1.0e12};
+  Scalar const shift = C::power_of_two(C::digits() - 8);
   auto const matrix = uni20::krylov::test_matrices::shifted_path_laplacian<Scalar>(24, shift);
   DenseHostVectorOps<Scalar> ops(matrix.dimension, matrix.row_major_values);
   auto initial = deterministic_initial<Scalar>(matrix.dimension);
@@ -349,19 +331,21 @@ TYPED_TEST(KrylovKnownMatricesRealTypedTest, StressLargeShiftedLaplacianConverge
   for (std::size_t i = 0; i < result.eigenvalues.size(); ++i)
   {
     EXPECT_LE(relative_residual_norm(ops, result.eigenvectors[i], result.eigenvalues[i]),
-              stress_residual_tolerance<Scalar>());
+              eigenvalue_tolerance<Scalar>());
   }
 }
 
-TYPED_TEST(KrylovKnownMatricesRealTypedTest, StressInteriorSmallestMagnitudeFailsCleanlyInOrdinaryMode)
+UNI20_PRECISION_TEST_FOR(KrylovKnownMatrices, StressInteriorSmallestMagnitudeFailsCleanlyInOrdinaryMode,
+                         KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using Scalar = typename C::scalar_type;
   using uni20::krylov::DenseHostVectorOps;
   using uni20::krylov::KrylovDiagnosticsLevel;
   using uni20::krylov::SpectrumPart;
   using uni20::krylov::SymmetricEigenParams;
 
-  Scalar const gap = std::is_same_v<Scalar, float> ? Scalar{1.0e-3F} : Scalar{1.0e-9};
+  Scalar const gap = C::power_of_two(3 - 2 * C::digits() / 3);
   auto const matrix = uni20::krylov::test_matrices::symmetric_interior_gap<Scalar>(96, gap);
   DenseHostVectorOps<Scalar> ops(matrix.dimension, matrix.row_major_values);
   auto initial = deterministic_initial<Scalar>(matrix.dimension);
@@ -383,19 +367,21 @@ TYPED_TEST(KrylovKnownMatricesRealTypedTest, StressInteriorSmallestMagnitudeFail
   EXPECT_EQ(result.diagnostics->op_count, result.matvec_count);
   for (Scalar residual_bound : result.residual_bounds)
   {
-    EXPECT_TRUE(std::isfinite(static_cast<double>(residual_bound)));
+    EXPECT_TRUE(uni20::isfinite(residual_bound));
   }
 }
 
-TYPED_TEST(KrylovKnownMatricesRealTypedTest, StressClusteredWantedEndNeedsLargerSearchSpace)
+UNI20_PRECISION_TEST_FOR(KrylovKnownMatrices, StressClusteredWantedEndNeedsLargerSearchSpace,
+                         KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using Scalar = typename C::scalar_type;
   using uni20::krylov::DenseHostVectorOps;
   using uni20::krylov::KrylovDiagnosticsLevel;
   using uni20::krylov::SpectrumPart;
   using uni20::krylov::SymmetricEigenParams;
 
-  Scalar const gap = std::is_same_v<Scalar, float> ? Scalar{2.0e-4F} : Scalar{1.0e-10};
+  Scalar const gap = C::power_of_two(3 - 2 * C::digits() / 3);
   auto const matrix = uni20::krylov::test_matrices::diagonal_clustered_wanted_end<Scalar>(128, 8, gap);
   auto initial = deterministic_initial<Scalar>(matrix.dimension);
 
@@ -436,17 +422,19 @@ TYPED_TEST(KrylovKnownMatricesRealTypedTest, StressClusteredWantedEndNeedsLarger
     expected.push_back(
         matrix.eigenvalues_ascending[matrix.eigenvalues_ascending.size() - 1U - static_cast<std::size_t>(i)]);
   }
-  expect_values_near(roomy.eigenvalues, expected, 10.0 * eigenvalue_tolerance<Scalar>());
+  expect_values_near(roomy.eigenvalues, expected, Scalar{10} * eigenvalue_tolerance<Scalar>());
   for (std::size_t i = 0; i < roomy.eigenvalues.size(); ++i)
   {
     EXPECT_LE(relative_residual_norm(roomy_ops, roomy.eigenvectors[i], roomy.eigenvalues[i]),
-              stress_residual_tolerance<Scalar>());
+              eigenvalue_tolerance<Scalar>());
   }
 }
 
-TYPED_TEST(KrylovKnownMatricesRealTypedTest, NativeLanczosSolvesAnymatrixSymmstochLargestAlgebraic)
+UNI20_PRECISION_TEST_FOR(KrylovKnownMatrices, NativeLanczosSolvesAnymatrixSymmstochLargestAlgebraic,
+                         KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using Scalar = typename C::scalar_type;
 
   auto const matrix = uni20::krylov::test_matrices::symmstoch_with_spectrum<Scalar>(
       {Scalar{13}, Scalar{8}, Scalar{5}, Scalar{3}, Scalar{2}, Scalar{1}});

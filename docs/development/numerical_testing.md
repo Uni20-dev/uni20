@@ -34,9 +34,12 @@ skipped tests or counting as passes.
 
 The expectations are independent of production concepts: accidentally removing
 a supported implementation must fail compilation or its numerical test instead
-of shortening the tested type list. `NumericalCoverage.RegisteredProbesMatchDeclaredMatrix`
-also checks that every expected probe is registered exactly once and exports the
-full declared matrix into the test XML. Update the registry and operation-specific
+of shortening the tested type list. The central numerical executable uses
+`precision_probes`. The Krylov and DMRG regressions associate each test with a
+[declared domain](../../tests/krylov/krylov_precision.hpp) using
+`UNI20_PRECISION_TEST_FOR`. Each executable checks that every expected probe
+is registered exactly once and exports its full declared matrix to Google Test XML.
+Update the registry and operation-specific
 expectations when adding support. A fully configured build should run all its
 registered tests; reserve runtime skips for conditions discovered during execution,
 such as a multi-NUMA-node test on a machine with only one visible NUMA node.
@@ -247,26 +250,27 @@ those providers. See [testing](testing.md), [MPFR scalars](../tensor/mpreal.md),
 [MPLAPACK setup](../linalg/mplapack_binary128.md) for configuration details.
 
 ```bash
-cmake --build build_codex/<configuration> --target uni20_numerical_precision_tests
-ctest --test-dir build_codex/<configuration> --output-on-failure -R '^Numerical'
+b=build_codex/my_configuration
+cmake --build "$b" --target uni20_numerical_precision_tests uni20_krylov_tests uni20_krylov_block_tensor_tests
+ctest --test-dir "$b" --output-on-failure -R '^(Numerical|KrylovCoverage|DmrgCoverage)'
 ```
 
-For an artifact that records actual execution results, run the executable with
-Google Test XML output, then render that XML:
+For a complete artifact, pass all three unfiltered runs to the reporter.
 
 ```bash
-build_codex/<configuration>/tests/numerics/uni20_numerical_precision_tests \
-  --gtest_output=xml:build_codex/<configuration>/precision.xml
-python3 scripts/report-numerical-precision.py \
-  build_codex/<configuration>/precision.xml \
-  --output build_codex/<configuration>/precision.md
+"$b/tests/numerics/uni20_numerical_precision_tests" --gtest_output="xml:$b/precision.xml"
+"$b/tests/krylov/uni20_krylov_tests" --gtest_output="xml:$b/precision-krylov.xml"
+"$b/tests/krylov/uni20_krylov_block_tensor_tests" --gtest_output="xml:$b/precision-dmrg.xml"
+python3 scripts/report-numerical-precision.py "$b/precision.xml" "$b/precision-krylov.xml" \
+  "$b/precision-dmrg.xml" --output "$b/precision.md"
 ```
 
 The report joins the declared matrix to actual results and distinguishes
 `passed`, `failed`, `unsupported`, `unavailable`, and `not_applicable`. A missing,
 unexecuted, or skipped expected probe is an error, as is an undeclared probe.
-Use an unfiltered execution: a filtered XML file cannot stand in for complete
-coverage. Missing optional dependencies never count as passes. The coverage
+The report checks each Krylov and DMRG case before grouping results by domain
+and scalar. It lists failures individually. Supplying a single file reports
+only that executable. Missing optional dependencies never count as passes. The coverage
 report retains the unsupported combinations even in a build with no skipped
 tests. CI runs the matrix in ordinary configurations and saves XML/Markdown
 artifacts in the MPLAPACK job.
