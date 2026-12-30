@@ -188,7 +188,9 @@ void attach_taylor_exponential_diagnostics(TaylorExponentialResult<Scalar, Vecto
 ///          bound. Each step budgets its tail after amplification by the
 ///          remaining steps. The final estimate adds one epsilon per step
 ///          times the largest state norm as a roundoff allowance. This
-///          heuristic cannot bound errors in user-supplied operations.
+///          heuristic can miss roundoff amplified along a growing eigenvector
+///          when the state has little overlap with it. It cannot bound
+///          cancellation or errors in user-supplied operations.
 ///          It is intentionally slower and more conservative than the
 ///          Krylov projected action, and it is not used as an automatic
 ///          fallback.

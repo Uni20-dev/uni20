@@ -250,7 +250,10 @@ the estimated projection error and excludes dense solver roundoff.
 Taylor estimates roundoff as `epsilon * scaling_steps * peak_norm`. The peak
 includes the initial vector and each completed step, at a cost of one extra
 vector norm per step. This is a heuristic. It cannot bound cancellation or
-errors in a user-supplied matrix-vector product.
+errors in a user-supplied matrix-vector product. If the state has little
+overlap with a growing eigenvector, roundoff along that direction can grow
+rapidly while the state norm stays small. The action can then report
+convergence even when the actual error exceeds the target.
 
 An explicit absolute tolerance covers both truncation and roundoff. Taylor
 reserves half the tolerance for truncation to leave room for rounding.
@@ -301,9 +304,11 @@ harmonic-oscillator fixture in `tests/krylov/matrix_market/tdvp_lanczos/`, with
 the initial vector from the same directory and the old problematic coefficient
 `t = -0.1968473663975394 i`. In `complex<double>`, the default run shows the
 old raw projected-tail indicator falling below `1e-8` while the independent
-Taylor reference action error is still above `1e-8`. This example is a
-convergence diagnostic and benchmark aid; it is not an automatic fallback
-policy.
+Taylor reference action error is still above `1e-8`. The Taylor reference
+uses the default tolerance. The probe reports its effective absolute
+target, including the roundoff allowance, as `reference tol`. This probe
+is a convergence diagnostic and benchmark aid. The library never switches
+to the Taylor reference automatically.
 
 Real vector spaces accept real time/coefficient values. Complex vector spaces
 also accept complex time values, so unitary actions such as `exp(-i t H) v` can
