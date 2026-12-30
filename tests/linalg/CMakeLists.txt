@@ -135,6 +135,7 @@ endif()
 if(TARGET uni20_backend_cuda)
   add_test_module(cuda_empty_shapes GPU SOURCES test_cuda_empty_shapes.cpp LIBS uni20_linalg uni20_async)
   add_test_module(cuda_tiled_permutation GPU SOURCES test_cuda_tiled_permutation.cpp LIBS uni20_linalg uni20_backend_cuda)
+  add_test_module(cuda_segmented_copy GPU SOURCES test_cuda_segmented_copy.cpp LIBS uni20_linalg uni20_backend_cuda)
   add_test_module(linalg_cuda GPU
     SOURCES
       test_cuda_async_contract_header.cpp
