@@ -526,7 +526,13 @@ Real hermitian_projected_defect_integral_estimate(uni20::DenseMatrix<Real> const
   auto const [lo, hi] = std::minmax_element(eigensystem.eigenvalues.begin(), eigensystem.eigenvalues.end());
   Real const phase_span = uni20::math::abs(complex_time.imag()) * (*hi - *lo);
   Real const growth = uni20::math::abs(complex_time.real()) * std::max(uni20::math::abs(*lo), uni20::math::abs(*hi));
-  if (!(phase_span <= Real{panel_count} && growth <= Real{panel_count})) return uni20::numeric_limits<Real>::infinity();
+  if (!(phase_span <= Real{panel_count} && growth <= Real{panel_count}))
+  {
+    // Bound the integrand by the spectral norm of exp(theta * time * T)
+    // over 0 <= theta <= 1. This still lets a tiny Lanczos remainder meet the target.
+    Real const exponent = std::max({Real{}, complex_time.real() * *lo, complex_time.real() * *hi});
+    return initial_norm * (residual_norm * time_magnitude) * uni20::math::exp(exponent);
+  }
 
   Real weighted_sum = static_cast<Real>(uni20::math::abs(projected_defect_delta(eigensystem, complex_time, Real{}))) +
                       static_cast<Real>(uni20::math::abs(projected_defect_delta(eigensystem, complex_time, Real{1})));
@@ -652,8 +658,9 @@ make_hermitian_exponential_result(Ops& ops, Vector const& initial,
 ///          Hermitian nonexpansive actions may opt in with
 ///          `assume_nonexpansive`. `error_estimate` is the time-integrated
 ///          Hermitian defect estimate, while `endpoint_defect_estimate` keeps
-///          the final-time sampled defect. An unresolved quadrature gives
-///          an infinite estimate. Breakdown alone never certifies the target.
+///          the final-time sampled defect. When the grid cannot resolve the
+///          integral, the projected exponential norm bounds the integrand.
+///          Breakdown alone never certifies the target.
 ///          Real vector spaces require real time. Complex vector spaces also
 ///          accept complex time, so `exp(-i t H) v` can use the Hermitian
 ///          Lanczos projection without hiding the phase in the operator.

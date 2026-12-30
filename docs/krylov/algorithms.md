@@ -478,7 +478,7 @@ and should be changed deliberately.
 | Symmetric restart shift count | `order - retained_count` | symmetric restart | Number of unwanted Ritz values used as implicit shifts. |
 | Exponential action breakdown threshold | `10 * epsilon` | exponential actions | Treats a tiny expansion residual as invariant-subspace breakdown. |
 | Hermitian exponential adaptive acceptance | direct defect integral `<= relative_tolerance * ||v|| / estimate_safety_factor` | unitary/nonexpansive Hermitian exponential action | Stops at the first projected dimension satisfying the Jawecki-Auzinger-Koch defect-integral bound. |
-| Hermitian defect-integral quadrature | 1024-panel Simpson rule over the projected scalar defect | unitary/nonexpansive Hermitian exponential action | Report infinity if a panel spans more than one radian of relative phase or one unit of real exponent. |
+| Hermitian defect-integral quadrature | 1024-panel Simpson rule over the projected scalar defect | unitary/nonexpansive Hermitian exponential action | Use the [spectral bound](exponential_estimators.md) if a panel spans more than one radian of relative phase or one unit of real exponent. |
 | Taylor action step norm limit | `0.5` | Taylor exponential action | Keeps each scaled Taylor step in the monotone tail-bound regime. |
 | Taylor default truncation budget | `100 * epsilon` | Taylor exponential action | The default total target also includes the roundoff estimate. |
 
@@ -509,8 +509,9 @@ Exponential action results report the action vector, projected dimension,
 matvec count, initial norm, final Krylov residual norm, a top-level
 `error_estimate`, endpoint defect estimate, Hermitian defect-integral estimate,
 target error, convergence state, happy-breakdown state, and optional summary
-diagnostics. For Hermitian actions, `error_estimate` is the direct defect
-integral. For nonsymmetric Arnoldi actions, it is currently the endpoint defect
+diagnostics. For Hermitian actions, `error_estimate` is the defect integral
+estimated by quadrature or bounded using the projected exponential norm.
+For nonsymmetric Arnoldi actions, it is currently the endpoint defect
 estimate. A future Arnoldi defect-integral rule must include a nonexpansive or
 semigroup-growth bound; the projected scalar defect integral alone is only a
 diagnostic for general non-Hermitian operators. Hermitian exponential diagnostics

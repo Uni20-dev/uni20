@@ -55,10 +55,9 @@ h_{m+1,m} |delta_m(t)| ||v||,
 delta_m(s) = e_m^* exp(sigma s H_m) e_1.
 ```
 
-as `endpoint_defect_estimate`, and the direct defect integral as
-`defect_integral_estimate`. The top-level Hermitian `error_estimate` uses the
-direct integral, since endpoint sampling is often far too conservative and the
-raw tail coefficient is not reliable.
+as `endpoint_defect_estimate`. Both `defect_integral_estimate` and the
+Hermitian `error_estimate` use the integrated defect, with a spectral
+bound when the quadrature cannot resolve it.
 
 For a nonexpansive exponential, JAK starts from
 
@@ -104,18 +103,31 @@ nonexpansive path:
 3. Integrate `abs(delta_m(s))` on `[0, |t|]` with a deterministic 1024-panel
    Simpson rule. For a nonzero remainder, a panel must span at most one
    radian of relative phase between extremal eigenvalues and at most one
-   unit of real exponent for each eigenvalue. Otherwise the estimate is
-   infinity and adaptive expansion can continue. This rejects unresolved
-   oscillations such as `abs(sin(1024 pi theta))`, whose samples all vanish
-   on this grid. This resolution check alone gives no quadrature error bound.
-4. Accept the first projected dimension whose direct integral is below
-   `relative_tolerance * ||v||`, after applying the configured safety factor.
+   unit of real exponent for each eigenvalue. Otherwise use the spectral
+   bound below. This avoids accepting unresolved oscillations such as
+   `abs(sin(1024 pi theta))` whose samples all vanish on this grid.
+   The resolution check alone gives no quadrature error bound.
+4. Accept the first projected dimension whose estimate, multiplied by the
+   configured safety factor, is at most `relative_tolerance * ||v||`.
+
+For a time coefficient `tau` and projected eigenvalues in `[lo, hi]`, the
+magnitude of each entry of `exp(theta tau H_m)` is bounded by its spectral
+norm. Maximizing that norm over `0 <= theta <= 1` gives the following bound
+on the integrated defect.
+
+```text
+g = max(0, Re(tau) lo, Re(tau) hi)
+estimate = ||v|| h_{m+1,m} |tau| exp(g)
+```
+
+For purely imaginary time the exponential factor is one. A small remainder
+can therefore meet the target even when the time interval is long.
 
 Hermitian time with zero real part is recognized automatically as the unitary
 `exp(-i t H)` case. Other Hermitian nonexpansive actions require the caller to
 set `assume_nonexpansive`, since the Krylov layer cannot infer positivity or
 contractivity from the matrix-free operator alone. The raw tail, endpoint
-defect, and direct integral remain available as diagnostics; the probe also
+defect, and integrated defect estimate remain available as diagnostics. The probe also
 continues to report Hermite/trapezoid-style, effective-order, and HL-family
 quantities for comparison.
 

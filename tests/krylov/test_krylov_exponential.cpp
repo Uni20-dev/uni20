@@ -568,7 +568,7 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, RejectsAliasedDefectSamples, KrylovC
   auto run = [&] { return uni20::krylov::hermitian_krylov_exponential_action<S>(ops, start, S{0, 1}, params); };
   auto capped = run();
   EXPECT_FALSE(capped.converged);
-  EXPECT_TRUE(uni20::math::isinf(capped.defect_integral_estimate));
+  EXPECT_EQ(capped.defect_integral_estimate, R{1});
   params.krylov_dimension = 3;
   auto full = run();
   ASSERT_EQ(full.matvec_count, 3);
@@ -577,6 +577,65 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, RejectsAliasedDefectSamples, KrylovC
   R const z = uni20::math::sqrt(w * w + R{1});
   // The dense exponential and the analytic phase both see errors of order w * epsilon.
   expect_error_at_most(full.action.values[1], S{R{}, w / z * uni20::math::sin(z)}, R{16} * w * C::epsilon());
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, UnresolvedGridBoundsProjectedGrowth, KrylovCases::ProjectedReal)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  // In fixed-dimension mode the projected exponential may grow. For
+  // either sign of time the scaled projection has eigenvalues -2049 and 1.
+  for (R const sign : {R{1}, R{-1}})
+  {
+    R const a = -sign * R{1024};
+    DenseHostVectorOps<R> ops(3, {a, R{1025}, R{}, R{1025}, a, R{1}, R{}, R{1}, R{}});
+    DenseHostVector<R> start{{R{2}, R{}, R{}}};
+    KrylovExponentialParams<R> params{.krylov_dimension = 2};
+    auto result = uni20::krylov::hermitian_krylov_exponential_action<R>(ops, start, sign, params);
+    expect_error_at_most(result.defect_integral_estimate, R{2} * uni20::math::exp(R{1}), R{8192} * C::epsilon());
+  }
+}
+
+template <class C> void check_long_time_action(typename C::scalar_type time, typename C::real_type shift)
+{
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  // Three dominant eigenvectors and a fourth at roundoff leave a small,
+  // reproducible nonzero remainder even after reorthogonalization.
+  std::vector<R> const eigenvalues{shift - R{1}, shift, shift + R{1}, shift + R{1} / R{2}};
+  std::vector<S> matrix(16);
+  for (std::size_t i = 0; i < 4; ++i)
+    matrix[5 * i] = S{eigenvalues[i]};
+  DenseHostVectorOps<S> ops(4, std::move(matrix));
+  DenseHostVector<S> start{{S{1}, S{2}, S{1}, S{C::epsilon()}}};
+  R const duration = uni20::math::abs(time);
+  KrylovExponentialParams<R> params{.krylov_dimension = 4,
+                                    .relative_tolerance = R{16} * duration * C::epsilon(),
+                                    .assume_nonexpansive = !C::is_complex};
+  auto result = uni20::krylov::hermitian_krylov_exponential_action<S>(ops, start, time, params);
+  ASSERT_TRUE(result.converged);
+  ASSERT_EQ(result.matvec_count, 3);
+  EXPECT_GT(result.final_residual_norm, R{});
+  R const bound = result.initial_norm * result.final_residual_norm * duration;
+  expect_error_at_most(result.error_estimate, bound, params.relative_tolerance * bound);
+  EXPECT_LE(result.error_estimate, result.target_error);
+
+  auto error = result.action;
+  for (std::size_t i = 0; i < 4; ++i)
+    error.values[i] -= start.values[i] * uni20::math::exp(time * eigenvalues[i]);
+  expect_error_at_most(ops.norm(error), R{}, result.target_error);
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, LongUnitaryTimeStopsAfterThreeDirections, KrylovCases::ExponentialComplex)
+{
+  using R = typename TypeParam::real_type;
+  check_long_time_action<TypeParam>({R{}, -R{2000}}, R{});
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, LongDecayStopsAfterThreeDirections, KrylovCases::ProjectedReal)
+{
+  using R = typename TypeParam::real_type;
+  check_long_time_action<TypeParam>(-R{520}, R{1});
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovExponential, SmallRealTimeRequiresExplicitNonexpansiveness, KrylovCases::ExponentialReal)

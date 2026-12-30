@@ -46,7 +46,7 @@ MPFR and MPC cases use 128 and 256 bits.
 | Local dense primitives | yes | yes | Layout copies lack a working precision. Conjugating operations also exclude MPC. |
 | Taylor action | yes | yes | Requires fixed precision |
 | Projected Lanczos, DMRG Lanczos and Arnoldi | no | MPLAPACK | no |
-| Projected exponential actions | no | MPLAPACK, with seven accuracy cases excluded pending #582 | no |
+| Projected exponential actions | no | MPLAPACK, with eleven accuracy cases excluded pending #582 | no |
 
 ## Native Solver Coverage
 
