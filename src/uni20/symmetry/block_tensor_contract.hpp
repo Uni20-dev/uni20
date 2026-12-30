@@ -232,6 +232,10 @@ template <class Traits> struct PairwiseContractionWorkItem
     typename Traits::left_type::key_type left_key;
     typename Traits::right_type::key_type right_key;
     typename Traits::result_key_type result_key;
+    std::size_t left_ordinal;
+    std::size_t right_ordinal;
+    std::size_t result_ordinal = 0;
+    bool initializes_result = false;
 };
 
 template <class Traits, class LeftTensor, class RightTensor>
@@ -257,32 +261,38 @@ auto make_pairwise_contraction_worklist(LeftTensor const& left,
     auto const& a = left_keys.front();
     auto const& b = right_keys.front();
     if (compare_prefix(b, a) != 0) return {};
-    return {{a, b, make_pairwise_result_key<Traits>(a, b)}};
+    return {{a, b, make_pairwise_result_key<Traits>(a, b), 0, 0}};
   }
 
   std::vector<PairwiseContractionWorkItem<Traits>> worklist;
-  for (auto const& left_key : left_keys)
+  for (std::size_t i = 0; i < left_keys.size(); ++i)
   {
+    auto const& left_key = left_keys[i];
     auto first = right_keys.begin();
     if constexpr (Traits::contracted_has_key)
       first =
           std::ranges::partition_point(right_keys, [&](auto const& key) { return compare_prefix(key, left_key) < 0; });
     for (; first != right_keys.end() && compare_prefix(*first, left_key) == 0; ++first)
-      worklist.push_back({left_key, *first, make_pairwise_result_key<Traits>(left_key, *first)});
+      worklist.push_back({left_key, *first, make_pairwise_result_key<Traits>(left_key, *first), i,
+                          static_cast<std::size_t>(first - right_keys.begin())});
   }
   return worklist;
 }
 
 template <class Traits>
-auto pairwise_contraction_result_keys(std::span<PairwiseContractionWorkItem<Traits> const> worklist)
+auto group_pairwise_contraction_worklist(std::vector<PairwiseContractionWorkItem<Traits>>& worklist)
     -> std::vector<typename Traits::result_key_type>
 {
+  // Keep the original left-major, right-minor accumulation order within each result.
+  if (worklist.size() > 1) std::ranges::stable_sort(worklist, {}, &PairwiseContractionWorkItem<Traits>::result_key);
   std::vector<typename Traits::result_key_type> result_keys;
   result_keys.reserve(worklist.size());
-  for (auto const& item : worklist)
-    result_keys.push_back(item.result_key);
-  std::ranges::sort(result_keys);
-  result_keys.erase(std::unique(result_keys.begin(), result_keys.end()), result_keys.end());
+  for (auto& item : worklist)
+  {
+    item.initializes_result = result_keys.empty() || result_keys.back() != item.result_key;
+    if (item.initializes_result) result_keys.push_back(item.result_key);
+    item.result_ordinal = result_keys.size() - 1;
+  }
   return result_keys;
 }
 
@@ -310,15 +320,6 @@ auto make_pairwise_contraction_result(Prototype const& prototype, symmetry::Symm
   }
 }
 
-template <class Traits> struct LocalPairwiseContractionBinding
-{
-    PairwiseContractionWorkItem<Traits> logical;
-    std::size_t left_ordinal;
-    std::size_t right_ordinal;
-    std::size_t result_ordinal;
-    bool initializes_result;
-};
-
 template <class Function> void execute_block_batch(SerialBlockExecution, std::size_t size, Function&& function)
 {
   // Serial storage deliberately executes inline without requiring an active scheduler.
@@ -336,27 +337,6 @@ template <class Key> auto stored_key_ordinal(std::span<Key const> keys, Key cons
   auto const found = std::ranges::lower_bound(keys, key);
   DEBUG_CHECK(found != keys.end() && *found == key, "BlockTensor work item has no stored block binding");
   return static_cast<std::size_t>(found - keys.begin());
-}
-
-template <class Traits, class LeftTensor, class RightTensor, class ResultTensor>
-auto bind_pairwise_contraction_worklist(LeftTensor const& left, RightTensor const& right, ResultTensor const& result,
-                                        std::span<PairwiseContractionWorkItem<Traits> const> worklist)
-    -> std::vector<LocalPairwiseContractionBinding<Traits>>
-{
-  std::vector<LocalPairwiseContractionBinding<Traits>> bindings;
-  bindings.reserve(worklist.size());
-  std::vector<bool> result_initialized(result.stored_block_count(), false);
-  for (auto const& item : worklist)
-  {
-    auto const result_ordinal = stored_key_ordinal(result.stored_keys(), item.result_key);
-    bindings.push_back({.logical = item,
-                        .left_ordinal = stored_key_ordinal(left.stored_keys(), item.left_key),
-                        .right_ordinal = stored_key_ordinal(right.stored_keys(), item.right_key),
-                        .result_ordinal = result_ordinal,
-                        .initializes_result = !result_initialized[result_ordinal]});
-    result_initialized[result_ordinal] = true;
-  }
-  return bindings;
 }
 
 template <class Traits> consteval auto make_pairwise_output_dense_permutation()
@@ -513,17 +493,16 @@ void validate_fixed_pairwise_contraction_output(OutputTensor const& output, Left
 
 template <class Traits, class OutputTensor, class LeftTensor, class RightTensor>
 void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& left, RightTensor const& right,
-                                        std::vector<LocalPairwiseContractionBinding<Traits>> bindings, Precision p)
+                                        std::vector<PairwiseContractionWorkItem<Traits>> const& bindings, Precision p)
 {
   using left_type = typename Traits::left_type;
   using value_type = typename std::remove_cvref_t<OutputTensor>::value_type;
-  std::ranges::stable_sort(bindings, {}, &LocalPairwiseContractionBinding<Traits>::result_ordinal);
   std::vector<std::size_t> group_offsets;
   group_offsets.reserve(output.stored_block_count() + 1);
   group_offsets.push_back(0);
   for (std::size_t index = 1; index < bindings.size(); ++index)
   {
-    if (bindings[index - 1].result_ordinal != bindings[index].result_ordinal) group_offsets.push_back(index);
+    if (bindings[index].initializes_result) group_offsets.push_back(index);
   }
   if (!bindings.empty()) group_offsets.push_back(bindings.size());
   constexpr auto output_permutation = make_pairwise_output_dense_permutation<Traits>();
@@ -628,6 +607,26 @@ async::AsyncTask co_zero_pairwise_block(async::WriteBuffer<Block> output, Precis
   co_return;
 }
 
+// Complete and fixed outputs can have gaps between contributing groups.
+// The required keys are a sorted subset of the stored keys.
+template <class OutputTensor, class Bindings>
+void bind_stored_pairwise_output(OutputTensor const& output, Bindings& bindings)
+{
+  auto const keys = output.stored_keys();
+  if (bindings.empty() || bindings.back().result_ordinal + 1 == keys.size()) return;
+  std::size_t ordinal = 0;
+  for (auto& item : bindings)
+  {
+    if (item.initializes_result)
+    {
+      while (ordinal < keys.size() && keys[ordinal] != item.result_key)
+        ++ordinal;
+      DEBUG_CHECK(ordinal < keys.size(), "BlockTensor work item has no stored block binding");
+    }
+    item.result_ordinal = ordinal;
+  }
+}
+
 template <class OutputTensor, class Bindings>
 void zero_unbound_pairwise_output_blocks(OutputTensor& output, Bindings const& bindings, Precision p)
 {
@@ -701,8 +700,8 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
   auto const p = detail::block_operation_precision<detail::pairwise_contraction_value_t<LeftTensor, RightTensor>>(
       requested, left, right);
 
-  auto const worklist = detail::make_pairwise_contraction_worklist<traits>(left, right);
-  auto result_keys = detail::pairwise_contraction_result_keys<traits>(worklist);
+  auto bindings = detail::make_pairwise_contraction_worklist<traits>(left, right);
+  auto result_keys = detail::group_pairwise_contraction_worklist(bindings);
   auto result_codomain = detail::make_pairwise_contraction_codomain<ContractedCount>(left, right);
   auto result_domain = detail::make_pairwise_contraction_domain<ContractedCount>(left, right);
   using result_type = BlockTensor<value_type, typename traits::codomain_type, typename traits::domain_type,
@@ -710,10 +709,12 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
   auto result = detail::make_pairwise_contraction_result<result_type>(left, left.symmetry(), std::move(result_codomain),
                                                                       std::move(result_domain), std::move(result_keys));
   detail::declare_block_output_precision(result, p);
-  auto bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, result, worklist);
   if constexpr (CompleteBlockStorage<selected_output_storage>)
+  {
+    detail::bind_stored_pairwise_output(result, bindings);
     detail::zero_unbound_pairwise_output_blocks(result, bindings, p);
-  detail::execute_local_pairwise_contraction<traits>(result, left, right, std::move(bindings), p);
+  }
+  detail::execute_local_pairwise_contraction<traits>(result, left, right, bindings, p);
   return result;
 }
 
@@ -738,14 +739,14 @@ void contract_adjacent(OutputTensor& output, LeftTensor const& left, RightTensor
   detail::validate_pairwise_contraction<traits>(left, right);
   auto const p = detail::block_operation_precision<detail::pairwise_contraction_value_t<LeftTensor, RightTensor>>(
       requested, left, right);
-  auto const worklist = detail::make_pairwise_contraction_worklist<traits>(left, right);
-  auto const result_keys = detail::pairwise_contraction_result_keys<traits>(worklist);
+  auto bindings = detail::make_pairwise_contraction_worklist<traits>(left, right);
+  auto const result_keys = detail::group_pairwise_contraction_worklist(bindings);
   detail::validate_fixed_pairwise_contraction_output<traits>(output, left, right, result_keys);
   detail::declare_block_output_precision(output, p);
 
-  auto bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, output, worklist);
+  detail::bind_stored_pairwise_output(output, bindings);
   detail::zero_unbound_pairwise_output_blocks(output, bindings, p);
-  detail::execute_local_pairwise_contraction<traits>(output, left, right, std::move(bindings), p);
+  detail::execute_local_pairwise_contraction<traits>(output, left, right, bindings, p);
 }
 
 /// \brief Contract one adjacent BlockTensor factor pair into an owning result.
@@ -844,8 +845,8 @@ auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Pr
   auto const p = detail::block_operation_precision<detail::pairwise_contraction_value_t<LeftTensor, RightTensor>>(
       requested, left, right);
 
-  auto const worklist = detail::make_pairwise_contraction_worklist<traits>(left, right);
-  auto result_keys = detail::pairwise_contraction_result_keys<traits>(worklist);
+  auto bindings = detail::make_pairwise_contraction_worklist<traits>(left, right);
+  auto result_keys = detail::group_pairwise_contraction_worklist(bindings);
 
   auto result_codomain = detail::make_pairwise_contraction_codomain(left, right);
   auto result_domain = detail::make_pairwise_contraction_domain(left, right);
@@ -854,7 +855,6 @@ auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Pr
   auto result = detail::block_tensor_access::allocate_from_canonical_keys<result_type>(
       left.symmetry(), std::move(result_codomain), std::move(result_domain), result_keys);
   detail::declare_block_output_precision(result, p);
-  auto const bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, result, worklist);
 
   for (auto const& binding : bindings)
   {
@@ -895,12 +895,12 @@ void contract(OutputTensor& output, LeftTensor const& left, RightTensor const& r
   detail::validate_pairwise_contraction<traits>(left, right);
   auto const p = detail::block_operation_precision<detail::pairwise_contraction_value_t<LeftTensor, RightTensor>>(
       requested, left, right);
-  auto const worklist = detail::make_pairwise_contraction_worklist<traits>(left, right);
-  auto const result_keys = detail::pairwise_contraction_result_keys<traits>(worklist);
+  auto bindings = detail::make_pairwise_contraction_worklist<traits>(left, right);
+  auto const result_keys = detail::group_pairwise_contraction_worklist(bindings);
   detail::validate_fixed_pairwise_contraction_output<traits>(output, left, right, result_keys);
   detail::declare_block_output_precision(output, p);
 
-  auto const bindings = detail::bind_pairwise_contraction_worklist<traits>(left, right, output, worklist);
+  detail::bind_stored_pairwise_output(output, bindings);
   detail::zero_unbound_pairwise_output_blocks(output, bindings, p);
   using storage_policy = typename std::remove_cvref_t<OutputTensor>::storage_policy;
   for (auto const& binding : bindings)
@@ -1094,8 +1094,8 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
 
   // The work items and their result keys are in the frame of the cut. A key of the result has
   // the same coordinates in the order of its own boundary.
-  auto const worklist = detail::make_pairwise_contraction_worklist<pairing_traits>(left_cut, right_cut);
-  auto const cut_keys = detail::pairwise_contraction_result_keys<pairing_traits>(worklist);
+  auto bindings = detail::make_pairwise_contraction_worklist<pairing_traits>(left_cut, right_cut);
+  auto const cut_keys = detail::group_pairwise_contraction_worklist(bindings);
   std::vector<typename result_type::key_type> result_keys;
   result_keys.reserve(cut_keys.size());
   for (auto const& cut_key : cut_keys)
@@ -1112,10 +1112,12 @@ auto contract_adjacent(LeftTensor const& left, RightTensor const& right, std::op
       detail::make_other_hand_domain<ContractedCount>(left, right), std::move(result_keys));
   detail::declare_block_output_precision(result, p);
   auto result_cut = detail::make_cut_view<other_hand::result_cut_codomain_size, other_hand::result_cut_start>(result);
-  auto bindings = detail::bind_pairwise_contraction_worklist<pairing_traits>(left_cut, right_cut, result_cut, worklist);
   if constexpr (CompleteBlockStorage<selected_output_storage>)
+  {
+    detail::bind_stored_pairwise_output(result_cut, bindings);
     detail::zero_unbound_pairwise_output_blocks(result_cut, bindings, p);
-  detail::execute_local_pairwise_contraction<pairing_traits>(result_cut, left_cut, right_cut, std::move(bindings), p);
+  }
+  detail::execute_local_pairwise_contraction<pairing_traits>(result_cut, left_cut, right_cut, bindings, p);
   return result;
 }
 

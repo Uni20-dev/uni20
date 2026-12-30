@@ -568,8 +568,8 @@ cuBLAS reduction directly, so concurrent streams can affect the result.
 [CUDA provider replay settings](../architecture/reproducibility.md)
 
 The first per-block async lowering uses `AsyncSeparateSparseBlockStorage`. The
-planner still produces a symmetry-keyed logical worklist, then storage lowering
-binds each item to stable input and output ordinals. Rank-two dense blocks lower
+planner records the input ordinals alongside the logical keys and groups
+products stably by result key to assign output ordinals. Rank-two dense blocks lower
 through the existing async matrix-product dispatch. Distinct output blocks have
 independent timelines; repeated contributions to one output block use its
 ordered writer epochs. The operation returns an immediate `BlockTensor` whose
