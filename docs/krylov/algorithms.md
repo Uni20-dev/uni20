@@ -247,12 +247,19 @@ At the dimension limit, even a numerical breakdown must pass the same
 estimate test. A zero remainder gives a zero defect. The test controls
 the estimated projection error and excludes dense solver roundoff.
 
-Taylor divides the absolute tolerance equally among the scaled steps.
-Each step compares its estimated tail after amplification by
-`exp(remaining_steps * step_norm_bound)` with its share. Success also
-requires the accumulated estimate to fit the full tolerance. This estimate
-covers series truncation. Floating-point errors in the operator or vector
-arithmetic can exceed it.
+Taylor estimates roundoff as `epsilon * scaling_steps * peak_norm`. The peak
+includes the initial vector and each completed step, at a cost of one extra
+vector norm per step. This is a heuristic. It cannot bound cancellation or
+errors in a user-supplied matrix-vector product.
+
+An explicit absolute tolerance covers both truncation and roundoff. Taylor
+reserves half the tolerance for truncation to leave room for rounding.
+The default instead targets `100 * epsilon` for truncation and adds the
+roundoff estimate to the diagnostic tolerance. Both modes divide the
+truncation budget equally among the scaled steps. Each step compares its
+estimated tail after amplification by `exp(remaining_steps * step_norm_bound)`
+with its share. The sum of those amplified tails and estimated roundoff
+must be finite and within the reported tolerance.
 
 `examples/krylov/krylov_exponential_probe_example.cpp` compares Lanczos, Taylor,
 and exact diagonal exponential actions on deliberately awkward spectra. It
@@ -414,12 +421,12 @@ Algebraic and both-ends selectors are symmetric-only.
 
 | parameter | default | applies to | meaning |
 | --- | --- | --- | --- |
-| `tolerance` | `0` | Taylor exponential action | Absolute action tolerance; zero selects `100 * epsilon`. |
+| `tolerance` | `0` | Taylor exponential action | Absolute action tolerance including roundoff. Zero selects `100 * epsilon` plus the estimated roundoff. |
 | `step_norm_limit` | `0.5` | Taylor exponential action | Target upper bound for `||h A||` in each scaled Taylor step. |
 | `max_taylor_degree` | `200` | Taylor exponential action | Maximum Taylor degree within one scaled step. |
 | `max_scaling_steps` | `100000` | Taylor exponential action | Maximum number of scaled Taylor steps. |
 | `throw_on_nonconvergence` | `true` | Taylor exponential action | Throw if a step exceeds its share or the accumulated estimate exceeds the tolerance. |
-| `diagnostics` | `None` | Taylor exponential action | Optional scaling, Taylor-degree, norm-bound, and tail-estimate diagnostics. |
+| `diagnostics` | `None` | Taylor exponential action | Optional scaling, Taylor-degree, norm-bound, target and error diagnostics. |
 
 ## Default Dimension Policy
 
@@ -473,7 +480,7 @@ and should be changed deliberately.
 | Hermitian exponential adaptive acceptance | direct defect integral `<= relative_tolerance * ||v|| / estimate_safety_factor` | unitary/nonexpansive Hermitian exponential action | Stops at the first projected dimension satisfying the Jawecki-Auzinger-Koch defect-integral bound. |
 | Hermitian defect-integral quadrature | 1024-panel Simpson rule over the projected scalar defect | unitary/nonexpansive Hermitian exponential action | Report infinity if a panel spans more than one radian of relative phase or one unit of real exponent. |
 | Taylor action step norm limit | `0.5` | Taylor exponential action | Keeps each scaled Taylor step in the monotone tail-bound regime. |
-| Taylor action default tolerance | `100 * epsilon` | Taylor exponential action | Absolute tail tolerance when the user does not request one. |
+| Taylor default truncation budget | `100 * epsilon` | Taylor exponential action | The default total target also includes the roundoff estimate. |
 
 The symmetric restart planner also protects numerically exact invariant
 directions: unwanted Ritz values with zero residual bounds may force a larger
@@ -511,9 +518,9 @@ additionally include final-basis Gram defects and reorthogonalization correction
 metrics when diagnostics are enabled.
 
 Taylor exponential action results report the action vector, scaling step count,
-maximum Taylor degree used, matvec count, estimated tail error, convergence
-state, and optional diagnostics containing the supplied operator-norm bound and
-final step tail estimate.
+maximum Taylor degree used, matvec count, estimated total error, convergence
+state, and optional diagnostics containing the effective tolerance, supplied
+operator-norm bound and final step tail estimate.
 
 ## Known Gaps
 

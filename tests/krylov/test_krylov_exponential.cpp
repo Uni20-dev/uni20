@@ -598,6 +598,37 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, SmallRealTimeRequiresExplicitNonexpa
   expect_error_at_most(result.action.values[0], uni20::math::exp(R{-1}), params.relative_tolerance);
 }
 
+UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorAccountsForRoundoffOnGrowingActions, KrylovCases::Fixed)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  DenseHostVectorOps<S> ops(1, {S{1}});
+  DenseHostVector<S> start{{S{1}}};
+  TaylorExponentialParams<R> params{.tolerance = R{100} * C::epsilon(),
+                                    .throw_on_nonconvergence = false,
+                                    .diagnostics = KrylovDiagnosticsLevel::Summary};
+  auto run = [&] { return uni20::krylov::taylor_exponential_action<S>(ops, start, R{10}, R{1}, params); };
+  auto limited = run();
+  ASSERT_TRUE(limited.diagnostics);
+  EXPECT_FALSE(limited.converged);
+  EXPECT_FALSE(limited.diagnostics->converged);
+  EXPECT_GT(limited.estimated_error, params.tolerance);
+  EXPECT_EQ(limited.diagnostics->tolerance, params.tolerance);
+  params.throw_on_nonconvergence = true;
+  EXPECT_THROW(run(), std::runtime_error);
+
+  params.tolerance = R{};
+  auto result = run();
+  ASSERT_TRUE(result.converged);
+  ASSERT_TRUE(result.diagnostics);
+  R const roundoff = C::epsilon() * static_cast<R>(result.scaling_steps) * uni20::math::abs(result.action.values[0]);
+  EXPECT_EQ(result.diagnostics->tolerance, R{100} * C::epsilon() + roundoff);
+  EXPECT_GE(result.estimated_error, roundoff);
+  EXPECT_LE(result.estimated_error, result.diagnostics->tolerance);
+  expect_error_at_most(result.action.values[0], S{uni20::math::exp(R{10})}, R{4} * roundoff);
+}
+
 UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorBudgetsAmplifiedTails, KrylovCases::Fixed)
 {
   using C = TypeParam;
