@@ -97,6 +97,24 @@ allocations. Retained memory can speed up repeated allocations, but other
 programs on the GPU cannot use it while the pool holds it.
 See [CUDA memory allocation](memory_allocation.md#release-threshold).
 
+## Block contraction packing
+
+`RuntimeConfig::contraction_pack_bytes` limits the combined A, B and C
+matrices, including alignment, for one local
+[charge-packed contraction](../../linalg/tensor_contraction.md#cuda-block-products-by-coupled-charge).
+An explicit value wins. If unset, initialization reads
+`UNI20_CUDA_CONTRACTION_PACK_BYTES` as a nonnegative decimal byte count
+and defaults to 512 MiB when absent. Zero disables this path. The budget
+is independent of pool retention, copy descriptors and provider workspaces.
+
+Each call allocates enough space for its largest group on the operation
+stream and releases it after the last scatter. An oversized charge splits at
+row or column block boundaries, keeping the entire reduction dimension.
+If a single bound output block and its two input panels still exceed the
+budget, only that charge returns to ordinary per-product dispatch. The
+budget is per invocation, so concurrent calls may use more in total.
+Actual allocation failures propagate as CUDA errors.
+
 ## Peer Access
 
 By default, initialization grants direct peer access between every ordered pair

@@ -17,6 +17,7 @@
 #include <optional>
 #include <ranges>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -31,17 +32,17 @@ std::atomic<Runtime*> active_runtime = nullptr;
 
 using detail::check_cleanup;
 
-std::size_t pool_retained_bytes(RuntimeConfig const& config)
+std::size_t configured_bytes(std::optional<std::size_t> setting, char const* name, std::size_t fallback)
 {
-  if (config.pool_retained_bytes) return *config.pool_retained_bytes;
-  char const* value = std::getenv("UNI20_CUDA_POOL_RETAINED_BYTES");
-  if (!value) return 256 * 1024 * 1024;
+  if (setting) return *setting;
+  char const* value = std::getenv(name);
+  if (!value) return fallback;
 
   auto const end = value + std::strlen(value);
   std::size_t bytes{};
   auto const [ptr, ec] = std::from_chars(value, end, bytes);
   if (ec != std::errc{} || ptr != end)
-    throw std::invalid_argument("UNI20_CUDA_POOL_RETAINED_BYTES must be a nonnegative decimal byte count");
+    throw std::invalid_argument(std::string(name) + " must be a nonnegative decimal byte count");
   return bytes;
 }
 
@@ -793,6 +794,7 @@ void Stream::State::wait_on(Completion const& completion) const
 
 DeviceResources::DeviceResources(Config config)
     : device_(config.device), max_cutensornet_handles_(config.max_cutensornet_handles),
+      contraction_pack_bytes_(config.contraction_pack_bytes),
       completion_events_(
           std::make_shared<detail::CompletionEventPool>(config.device.ordinal(), config.max_idle_completion_events)),
       streams_(
@@ -879,7 +881,10 @@ Runtime::Runtime(RuntimeConfig config, construction_key)
   if (config.max_cutensornet_handles_per_device == 0)
     throw std::invalid_argument("cuTensorNet handle limit must be positive");
 
-  auto const retained_bytes = pool_retained_bytes(config);
+  auto const retained_bytes =
+      configured_bytes(config.pool_retained_bytes, "UNI20_CUDA_POOL_RETAINED_BYTES", 256 * 1024 * 1024);
+  auto const pack_bytes = configured_bytes(config.contraction_pack_bytes, "UNI20_CUDA_CONTRACTION_PACK_BYTES",
+                                           detail::default_contraction_pack_bytes);
   std::vector<Device> devices;
   if (config.device_ordinals.empty())
   {
@@ -904,7 +909,8 @@ Runtime::Runtime(RuntimeConfig config, construction_key)
                                 .stream_count = config.streams_per_device,
                                 .stream_flags = config.stream_flags,
                                 .max_cutensornet_handles = config.max_cutensornet_handles_per_device,
-                                .max_idle_completion_events = config.max_idle_completion_events_per_device}));
+                                .max_idle_completion_events = config.max_idle_completion_events_per_device,
+                                .contraction_pack_bytes = pack_bytes}));
   }
 
   if (config.default_device)
