@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <uni20/async/async.hpp>
 #include <uni20/async/tbb_scheduler.hpp>
+#include <uni20/core/math.hpp>
 #include <uni20/linalg/async/linear_solve.hpp>
 #include <uni20/linalg/ops/slogdet.hpp>
 #include <uni20/tensor/conjugate.hpp>
@@ -101,8 +102,9 @@ TYPED_TEST(CpuRuntimeLu, ReconstructReuseAndOneShotAtExplicitPrecision)
         EXPECT_LE(math::abs(sum - scalar_at_precision<S>(pa[i, j], q)), tolerance);
         EXPECT_EQ(precision_of(lu[i, j]), p);
       }
+    auto const rhs = at_precision(b, p);
     for (int repeat = 0; repeat < 2; ++repeat)
-      check_solution(lu_solve(CpuReferenceBackend{}, f, b), p);
+      check_solution(lu_solve(CpuReferenceBackend{}, f, rhs), p);
     check_solution(solve(CpuReferenceBackend{}, a, b, p), p);
     // Default dispatch must work with MPLAPACK disabled too.
     check_solution(solve(a, b, p), p);
@@ -123,10 +125,80 @@ TYPED_TEST(CpuRuntimeLu, ReconstructReuseAndOneShotAtExplicitPrecision)
     EXPECT_EQ(determinant.log_absolute.precision(), p);
 #if UNI20_HAS_MPLAPACK_MPREAL
     // Portable factors can cross provider boundaries in either direction.
-    check_solution(lu_solve(LapackBackend{}, f, b), p);
+    check_solution(lu_solve(LapackBackend{}, f, rhs), p);
     auto provider_factors = lu_factor(LapackBackend{}, a, p);
-    check_solution(lu_solve(CpuReferenceBackend{}, provider_factors, b), p);
+    check_solution(lu_solve(CpuReferenceBackend{}, provider_factors, rhs), p);
 #endif
+  }
+}
+
+TYPED_TEST(CpuRuntimeLu, ReusedFactorsDoNotRaiseRightHandSides)
+{
+  using S = TypeParam;
+  auto const p = Precision::bits(256), low = Precision::bits(128);
+  DenseMatrix<S> a(1, 1, p);
+  a[0, 0] = S{1};
+  auto const factor = lu_factor(a);
+  auto sample = [](Precision bits) {
+    if (bits.is_exact()) return S{exact_rational("1/3")};
+    auto const value = uni20::pi<mpreal>.at(bits);
+    if constexpr (Complex<S>)
+      return S(value, -value);
+    else
+      return S(value);
+  };
+  auto reject = [&](auto& b) {
+    EXPECT_THROW((void)lu_solve(factor, b), std::invalid_argument);
+    EXPECT_THROW(lu_solve_inplace(factor, b), std::invalid_argument);
+    try
+    {
+      (void)lu_solve_inplace_with_info(factor, b);
+      FAIL() << "The status interface must reject a precision mismatch";
+    }
+    catch (std::invalid_argument const& error)
+    {
+      std::string_view const message(error.what());
+      EXPECT_TRUE(message.contains("right-hand side"));
+      EXPECT_TRUE(message.contains("128"));
+      EXPECT_TRUE(message.contains("256"));
+      EXPECT_TRUE(message.contains("at_precision"));
+    }
+  };
+
+  DenseMatrix<S> b(1, 1, low);
+  b[0, 0] = sample(low);
+  reject(b);
+  EXPECT_EQ(b.default_precision(), low);
+  EXPECT_EQ((b[0, 0]), sample(low));
+
+  // Check the last value before changing even the first, including through a view.
+  DenseMatrix<S> mixed(uninitialized, 1, 2);
+  mixed[0, 0] = S{1};
+  mixed[0, 1] = sample(low);
+  reject(mixed);
+  auto view = reshape_view(mixed, 1, 2);
+  reject(view);
+  EXPECT_FALSE(mixed.default_precision_if_set());
+  EXPECT_TRUE((mixed[0, 0].is_exact()));
+  EXPECT_EQ((mixed[0, 1]), sample(low));
+
+  for (auto bits : {p, Precision::bits(384), Precision::exact()})
+  {
+    DenseMatrix<S> rhs(1, 1, bits);
+    rhs[0, 0] = sample(bits);
+    auto check = [&](auto const& x) {
+      EXPECT_EQ(x.default_precision(), p);
+      EXPECT_EQ((precision_of(x[0, 0])), p);
+      EXPECT_EQ((x[0, 0]), sample(bits).at(p));
+    };
+    check(lu_solve(factor, rhs));
+    EXPECT_EQ(rhs.default_precision(), bits);
+    EXPECT_EQ((rhs[0, 0]), sample(bits));
+    auto copy = rhs;
+    lu_solve_inplace(factor, copy);
+    check(copy);
+    ASSERT_TRUE(lu_solve_inplace_with_info(factor, rhs).succeeded());
+    check(rhs);
   }
 }
 

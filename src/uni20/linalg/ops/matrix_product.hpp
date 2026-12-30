@@ -48,6 +48,7 @@ concept CompatibleMatrixProductTensors =
 /// \brief Overwrite a resizable or already-compatible output with alpha * a * b.
 /// \details An omitted precision infers participating tensor defaults. An explicit
 ///          precision must match fixed result types; runtime values convert in the kernel.
+///          A coefficient below the inferred finite precision is rejected before resizing.
 /// \pre Output storage does not overlap either input.
 template <KernelBackendSelector Selector, MutableRankedTensorView<2> Output, RankedTensorView<2> A,
           RankedTensorView<2> B, class Alpha>
@@ -64,6 +65,7 @@ void assign_product(Selector&& selector, Output&& output, A const& a, B const& b
     // Read the coefficient before the output is prepared: it may refer to an element of the
     // output, which preparation can reset or free.
     S const coefficient(alpha);
+    if (!requested) detail::require_coefficient_precision(coefficient, p, "assign_product alpha");
     prepare_output(output, detail::matrix_product_shape(a, b), p);
     gemm(std::forward<Selector>(selector), output, coefficient, a, b, S{}, p);
   }

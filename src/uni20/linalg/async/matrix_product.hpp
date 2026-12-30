@@ -64,6 +64,7 @@ async::AsyncTask co_assign_product(BackendSelector const selector, async::WriteB
 #if UNI20_HAS_MPREAL
   if constexpr (has_runtime_precision_v<scalar_type>)
   {
+    if (!requested) require_coefficient_precision(alpha_scalar, p, "assign_product alpha");
     if constexpr (async::is_async_alias_v<OutputTensor>)
     {
       auto output_value = uni20::detail::mutable_async_tensor_value<OutputTensor>(std::get<0>(awaited));

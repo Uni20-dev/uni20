@@ -1,13 +1,17 @@
 #include "../numerics/precision_cases.hpp"
 #include <uni20/async/debug_scheduler.hpp>
+#include <uni20/core/math.hpp>
 #include <uni20/linalg/async/contract.hpp>
+#include <uni20/linalg/async/matrix_product.hpp>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/linalg/ops/matrix_product.hpp>
 #include <uni20/tensor/async.hpp>
 #include <uni20/tensor/reshape.hpp>
 
 #include <array>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace uni20;
@@ -54,6 +58,126 @@ TEST(ContractionPrecision, MixedFixedInputsUseOutputArithmetic)
 }
 
 #if UNI20_HAS_MPREAL
+template <class S> class ProductCoefficients : public testing::Test {};
+using RuntimeCoefficients = testing::Types<mpreal, complex<mpreal>>;
+TYPED_TEST_SUITE(ProductCoefficients, RuntimeCoefficients);
+
+TYPED_TEST(ProductCoefficients, InferFromTensorsWithoutRaisingCoefficients)
+{
+  using S = TypeParam;
+  using M = DenseMatrix<S>;
+  auto const p = Precision::bits(256), low = Precision::bits(128);
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+
+  enum class Call
+  {
+    GemmAlpha,
+    GemmBeta,
+    ContractAlpha,
+    ContractBeta,
+    Assign,
+    Add
+  };
+  for (auto call : {Call::GemmAlpha, Call::GemmBeta, Call::ContractAlpha, Call::ContractBeta, Call::Assign, Call::Add})
+  {
+    SCOPED_TRACE(static_cast<int>(call));
+    bool const beta = call == Call::GemmBeta || call == Call::ContractBeta;
+    auto run = [&](S const& coefficient, bool scheduled, std::optional<Precision> request = {}) {
+      SCOPED_TRACE(scheduled);
+      auto const supplied = precision_of(coefficient);
+      bool const reject = !request && supplied == low;
+      auto const initial = beta || call == Call::Add ? p : low;
+      index_type const rows = call == Call::Assign ? 2 : 1;
+      M a(1, 1, p), b(1, 1, p), out(rows, 1, initial);
+      a[0, 0] = b[0, 0] = S{1};
+      out[0, 0] = S{1};
+      auto apply = [&](auto& y, auto const& lhs, auto const& rhs, auto const& c) {
+        switch (call)
+        {
+          case Call::GemmAlpha:
+            return linalg::gemm(y, c, lhs, rhs, S{0}, request);
+          case Call::GemmBeta:
+            return linalg::gemm(y, S{0}, lhs, rhs, c, request);
+          case Call::ContractAlpha:
+            return linalg::contract(y, c, lhs, rhs, matrix_axes, S{0}, request);
+          case Call::ContractBeta:
+            return linalg::contract(y, S{0}, lhs, rhs, matrix_axes, c, request);
+          case Call::Assign:
+            return linalg::assign_product(y, lhs, rhs, c, request);
+          case Call::Add:
+            return linalg::add_product(y, lhs, rhs, c, request);
+        }
+      };
+      auto verify = [&](auto invoke, auto inspect) {
+        try
+        {
+          invoke();
+          ASSERT_FALSE(reject);
+        }
+        catch (std::invalid_argument const& error)
+        {
+          ASSERT_TRUE(reject) << error.what();
+          std::string_view const message(error.what());
+          EXPECT_TRUE(message.contains(beta ? "beta" : "alpha"));
+          EXPECT_TRUE(message.contains("128"));
+          EXPECT_TRUE(message.contains("256"));
+          EXPECT_TRUE(message.contains("explicit"));
+        }
+        auto const& result = inspect();
+        EXPECT_EQ(result.extent(0), reject ? rows : 1);
+        EXPECT_EQ(result.default_precision(), reject ? initial : p);
+        EXPECT_EQ((precision_of(result[0, 0])), reject ? initial : p);
+        auto const expected = reject ? S{1} : coefficient.at(p) + S{call == Call::Add ? 1 : 0};
+        EXPECT_EQ((result[0, 0]), expected);
+      };
+      if (scheduled)
+      {
+        async::Async<M> lhs(std::move(a)), rhs(std::move(b)), y(std::move(out));
+        async::Async<S> c(coefficient);
+        // A failed epoch rethrows on get_wait. Inspect the existing owner only
+        // after the debug scheduler has finished the write.
+        verify(
+            [&] {
+              apply(y, lhs, rhs, c);
+              (void)y.get_wait(scheduler);
+            },
+            [&]() -> M const& { return y.unsafe_value_ref(); });
+      }
+      else
+        verify([&] { apply(out, a, b, coefficient); }, [&]() -> M const& { return out; });
+    };
+    for (bool scheduled : {false, true})
+    {
+      for (auto bits : {128, 256, 384})
+      {
+        auto const value = uni20::pi<mpreal>.at(Precision::bits(bits));
+        S const coefficient = [&] {
+          if constexpr (Complex<S>)
+            return S(value, -value);
+          else
+            return S(value);
+        }();
+        run(coefficient, scheduled);
+        if (bits == 128) run(coefficient, scheduled, p);
+      }
+      run(S{exact_rational("1/3")}, scheduled);
+    }
+  }
+}
+
+TYPED_TEST(ProductCoefficients, FiniteZerosAndEmptyProductsStillCheckPrecision)
+{
+  using S = TypeParam;
+  auto const p = Precision::bits(256), low = Precision::bits(128);
+  DenseMatrix<S> a(0, 1, p), b(1, 1, p), out(0, 1, low), left(1, 0, p);
+  EXPECT_THROW(linalg::gemm(out, S{1}, a, b, S(0, low)), std::invalid_argument);
+  EXPECT_EQ(out.default_precision(), low);
+  EXPECT_THROW(linalg::contract(out, S(0, low), a, b, matrix_axes, S{0}), std::invalid_argument);
+  EXPECT_EQ(out.default_precision(), low);
+  EXPECT_THROW(linalg::gemm(b, S(0, low), left, a, S{0}), std::invalid_argument);
+}
+
 TEST(ContractionPrecision, ExactReferencePreservesRationals)
 {
   auto check = []<class S>() {

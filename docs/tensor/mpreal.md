@@ -741,6 +741,20 @@ either is missing or their finite precisions differ. Exact tensors are neutral;
 two of them give `Precision::exact()`, which a numerical backend may reject
 unless the caller supplies a finite operation precision.
 
+For `gemm`, `contract`, `assign_product` and `add_product`, tensor defaults
+select the precision, including the output when its old value participates.
+With an inferred finite precision, a coefficient with fewer bits throws
+`std::invalid_argument` before the output can be resized or changed. This
+includes finite zeros and empty products. Exact coefficients are neutral and
+higher-precision ones are rounded. Async calls check after awaiting the
+operands and report the error through the output epoch.
+
+For 256-bit inputs, `gemm(c, alpha, a, b, 0)` rejects
+`alpha = uni20::pi<mpreal>.at(Precision::bits(128))`. Converting that value
+to 256 bits cannot recover the missing digits of π. Compute π at 256 bits
+instead. If the stored approximation is intentional, supply an explicit
+trailing precision.
+
 An operation gives its output the operation precision before it writes. The
 list below says what this preparation does to each kind of output. An output
 already at the operation precision is not changed by it.
@@ -760,9 +774,10 @@ the general rule.
   nonzero `beta`, converts the values of an owning output to `p` first, like any
   other input. A value that overflows on rounding becomes an infinity.
 - **A workspace of an in-place solve.** `solve_inplace` and `lu_solve_inplace`
-  convert an owning workspace to `p` first as well. The exception is a workspace
-  with a finite value that would not stay finite at `p`. It is not converted,
-  and the status reports the failure.
+  prepare owning workspaces at `p`. With [reusable LU factors](../linalg/lu.md#precision-and-providers),
+  a nonempty right-hand side below factor precision is rejected before conversion.
+  If conversion would make a finite value nonfinite, the workspace stays
+  unchanged and the status reports the failure.
 - **A view as output.** A structural view cannot change the precision of its
   tensor. An operation at `p` whose output is a view of a tensor at another
   precision throws `std::invalid_argument` before it writes.
