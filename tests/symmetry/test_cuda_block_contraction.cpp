@@ -53,9 +53,9 @@ Matrix matrix(std::size_t copies, std::size_t cluster, bool omit)
   return a;
 }
 
-template <class Left, class Right, class Output> auto bindings_for(Left const& a, Right const& b, Output const& c)
+template <class Traits, class Left, class Right, class Output>
+auto bindings_for(Left const& a, Right const& b, Output const& c)
 {
-  using Traits = uni20::detail::PairwiseContractionTraits<Left, Right, 2>;
   auto work = uni20::detail::make_pairwise_contraction_worklist<Traits>(a, b);
   auto bindings = uni20::detail::bind_pairwise_contraction_worklist<Traits>(a, b, c, work);
   std::ranges::stable_sort(bindings, {}, &uni20::detail::LocalPairwiseContractionBinding<Traits>::result_ordinal);
@@ -87,7 +87,7 @@ TEST_F(CudaBlockContraction, RepeatedChargesAndHolesAcrossTwoGroups)
   auto c = contract_adjacent<2>(h, a);
   check(expected, to_host(c));
   using Traits = uni20::detail::PairwiseContractionTraits<decltype(h), decltype(a), 2>;
-  auto const bindings = bindings_for(h, a, c);
+  auto const bindings = bindings_for<Traits>(h, a, c);
   auto const plan = packing::make_plan<Traits>(bindings, h, a, elements);
   ASSERT_EQ(plan.groups.size(), 2u);
   EXPECT_EQ(plan.products.size(), 2u);
@@ -176,7 +176,7 @@ TEST_F(CudaBlockContraction, SplitsBothAxesAndDispatchesOnlyTheUnsplittableCharg
   auto a = to_device(host, runtime.device_resources(0));
   auto c = to_device(fixed, runtime.device_resources(0));
   using Traits = uni20::detail::PairwiseContractionTraits<decltype(a), decltype(a), 2>;
-  auto bindings = bindings_for(a, a, c);
+  auto bindings = bindings_for<Traits>(a, a, c);
   auto const plan = packing::make_plan<Traits>(bindings, a, a, limit);
   ASSERT_LE(plan.peak, limit);
   ASSERT_GT(plan.products.size(), 2u);
@@ -221,6 +221,68 @@ TEST_F(CudaBlockContraction, SplitsBothAxesAndDispatchesOnlyTheUnsplittableCharg
   }
 }
 
+TEST_F(CudaBlockContraction, IrregularSlicesAndInterleavedOutput)
+{
+  constexpr std::size_t elements = 2048;
+  auto runtime = uni20::cuda::initialize(
+      {.device_ordinals = {0}, .streams_per_device = 2, .contraction_pack_bytes = elements * sizeof(double)});
+  Symmetry sym{"N:U(1)"};
+  auto const q = QNum::identity(sym);
+  IrregularSpace leg(sym, {{q, 1}, {q, 3}, {q, 1}, {q, 2}, {q, 2}});
+  BlockSpace phys(sym, {{q, 2}});
+  using Storage = PackedCompleteBlockStorage<>;
+  using Left = BlockTensor<double, Codomain<IrregularSpace>, Domain<BlockSpace, IrregularSpace>, Storage>;
+  using Right = BlockTensor<double, Codomain<IrregularSpace, BlockSpace>, Domain<IrregularSpace>, Storage>;
+  Left a(sym, Codomain{leg}, Domain{phys, leg});
+  Right b(sym, Codomain{leg, phys}, Domain{leg});
+  double v = 1;
+  for (auto key : a.stored_keys())
+  {
+    auto x = a.block(key), y = b.block(key);
+    for (index_type k = 0; k < x.extent(2); ++k)
+      for (index_type j = 0; j < 2; ++j)
+        for (index_type i = 0; i < x.extent(0); ++i)
+        {
+          x[i, j, k] = v;
+          y[i, j, k] = 3 - v;
+          ++v;
+        }
+  }
+  auto const expected = contract_adjacent<1>(a, b);
+  auto run = [&] {
+    auto da = to_device(a, runtime.device_resources(0));
+    auto db = to_device(b, runtime.device_resources(0));
+    auto c = contract_adjacent<1>(da, db);
+    // Five slices of the same charge span nine coordinates. The physical
+    // axes double the two open dimensions and interleave in the output.
+    using Traits = uni20::detail::PairwiseContractionTraits<decltype(da), decltype(db), 1>;
+    auto const bindings = bindings_for<Traits>(da, db, c);
+    auto const plan = packing::make_plan<Traits>(bindings, da, db, elements);
+    EXPECT_EQ(plan.products.size(), 1u);
+    if (!plan.products.empty())
+    {
+      auto const& product = plan.products.front();
+      EXPECT_EQ(product.m, 18u);
+      EXPECT_EQ(product.n, 18u);
+      EXPECT_EQ(product.k, 9u);
+    }
+    return c;
+  };
+  // The device operands leave scope before the first host read.
+  auto actual = to_host(run());
+  ASSERT_TRUE(std::ranges::equal(actual.stored_keys(), expected.stored_keys()));
+  for (auto key : expected.stored_keys())
+  {
+    auto x = expected.block(key);
+    auto y = actual.block(key);
+    for (index_type l = 0; l < x.extent(3); ++l)
+      for (index_type k = 0; k < 2; ++k)
+        for (index_type j = 0; j < 2; ++j)
+          for (index_type i = 0; i < x.extent(0); ++i)
+            EXPECT_EQ((x[i, j, k, l]), (y[i, j, k, l]));
+  }
+}
+
 TEST_F(CudaBlockContraction, DeclinesSparseProductsBeforeWritingOutput)
 {
   // Three independent clusters of four rows per charge. Packing would
@@ -231,7 +293,7 @@ TEST_F(CudaBlockContraction, DeclinesSparseProductsBeforeWritingOutput)
   auto a = to_device(host, runtime.device_resources(0));
   auto c = to_device(host, runtime.device_resources(0));
   using Traits = uni20::detail::PairwiseContractionTraits<decltype(a), decltype(a), 2>;
-  auto bindings = bindings_for(a, a, c);
+  auto bindings = bindings_for<Traits>(a, a, c);
   ASSERT_EQ(bindings.size(), 384u);
   constexpr auto perm = uni20::detail::make_pairwise_output_dense_permutation<Traits>();
   EXPECT_FALSE((packing::try_contract<Traits, perm>(c, a, a, bindings)));
