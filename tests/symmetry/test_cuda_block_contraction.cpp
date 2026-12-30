@@ -56,9 +56,9 @@ Matrix matrix(std::size_t copies, std::size_t cluster, bool omit)
 template <class Traits, class Left, class Right, class Output>
 auto bindings_for(Left const& a, Right const& b, Output const& c)
 {
-  auto work = uni20::detail::make_pairwise_contraction_worklist<Traits>(a, b);
-  auto bindings = uni20::detail::bind_pairwise_contraction_worklist<Traits>(a, b, c, work);
-  std::ranges::stable_sort(bindings, {}, &uni20::detail::LocalPairwiseContractionBinding<Traits>::result_ordinal);
+  auto bindings = uni20::detail::make_pairwise_contraction_worklist<Traits>(a, b);
+  uni20::detail::group_pairwise_contraction_worklist(bindings);
+  uni20::detail::bind_stored_pairwise_output(c, bindings);
   return bindings;
 }
 
