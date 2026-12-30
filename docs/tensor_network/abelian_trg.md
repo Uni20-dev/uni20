@@ -118,9 +118,10 @@ what they mean there. Three things differ:
 
 The first cut of a model tensor has a null space: two of the four singular
 values of an Ising vertex are zero, and the SVD returns them at the order of
-epsilon. Later cuts can have one too. With a cutoff of zero a step can keep
-these states. A `relative_cutoff` above them removes them; the tests use 512
-epsilon. It also lowers an explicit count to the number of states above it.
+epsilon or, with some libraries, as exact zeros. Later cuts can have one too.
+With a cutoff of zero a step can keep the states that are not exactly zero. A
+`relative_cutoff` above them removes them; the tests use 512 epsilon. It also
+lowers an explicit count to the number of states above it.
 
 With charge conjugation, `q` and `-q` have equal singular values. Both rules
 keep them together: the global rule, with its default `clusters`, by keeping the
@@ -227,7 +228,7 @@ on `ln Z / N` of each round and on the discarded weight of each step:
 | Comparison | Cases (states, rounds) |
 | --- | --- |
 | no symmetry | Ising `K = 0.5`, `h = -0.1` (8, 8); clock `q = 3`, `K = 0.9`, `h = 0.2` (9, 6) |
-| Z(q) blocks against the dense spin vertex | `q = 2`, `K = 0.4` (8, 6); `q = 3`, `K = 0.6` (9, 6); `q = 5`, `K = 0.7` (11, 5) |
+| Z(q) blocks against the dense spin vertex | `q = 2`, `K = 0.4` (8, 6); `q = 3`, `K = 0.6` (9, 6); `q = 5`, `K = 0.7` (11, 4) |
 
 The bound on the relative difference of `ln Z / N` is 32 epsilon in both.
 

@@ -18,6 +18,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -216,12 +217,13 @@ TYPED_TEST(AbelianTrg, StepKeepsTheSpacesOfABond)
     EXPECT_EQ(u.total_dim(), result.anti.cut.bond());
   }
   auto const xy = xy_model::block_vertex(C::real(1000) / 893, 2).tensor;
-  auto const result = trg::step(xy, trg::cut_rule{.total = 12}, trg::cut_rule{.total = 9});
+  // This tensor has nine singular values above rounding, one for each charge.
+  auto const result = trg::step(xy, trg::cut_rule{.total = 9}, trg::cut_rule{.total = 5});
   auto const& t = result.tensor;
-  EXPECT_EQ(t.codomain().template space<0>().total_dim(), 12u);
-  EXPECT_EQ(t.codomain().template space<1>().total_dim(), 9u);
-  EXPECT_EQ(t.domain().template space<0>().total_dim(), 9u);
-  EXPECT_EQ(t.domain().template space<1>().total_dim(), 12u);
+  EXPECT_EQ(t.codomain().template space<0>().total_dim(), 9u);
+  EXPECT_EQ(t.codomain().template space<1>().total_dim(), 5u);
+  EXPECT_EQ(t.domain().template space<0>().total_dim(), 5u);
+  EXPECT_EQ(t.domain().template space<1>().total_dim(), 9u);
 }
 
 TYPED_TEST(AbelianTrg, StepOfOneTensorIsTheStepOfTwoEqualOnes)
@@ -318,7 +320,7 @@ TYPED_TEST(AbelianTrg, RecordFollowsItsDefinition)
   using R = typename C::real_type;
   auto const xy = xy_model::block_vertex(C::real(1000) / 893, 2).tensor;
   R const norm = norm_host(xy);
-  for (idx const states : {idx{5}, idx{9}, idx{12}})
+  for (idx const states : {idx{5}, idx{7}, idx{9}})
   {
     SCOPED_TRACE(states);
     trg::cut_rule const rule{.total = states};
@@ -387,14 +389,15 @@ TYPED_TEST(AbelianTrg, NullSpaceStatesGoWithACutoff)
   auto const with = trg::step(ising, rule, rule);
   for (auto const* cut : {&without.main.cut, &without.anti.cut})
   {
-    EXPECT_EQ(cut->bond(), 4u);
-    R largest = C::real(0), smallest = cut->squared_norm;
-    for (auto const& [q, count] : cut->kept)
-    {
-      largest = std::max(largest, cut->spectrum.at(q).front());
-      smallest = std::min(smallest, cut->spectrum.at(q).at(count - 1));
-    }
-    EXPECT_LT(smallest, 32 * C::epsilon() * largest);
+    // Two of the four values are zero up to rounding.  A library may return exact zeros, which no cut keeps.
+    std::vector<R> values;
+    for (auto const& [q, sector] : cut->spectrum)
+      values.insert(values.end(), sector.begin(), sector.end());
+    std::sort(values.begin(), values.end(), std::greater<R>());
+    ASSERT_EQ(values.size(), 4u);
+    EXPECT_LT(values[2], 32 * C::epsilon() * values[0]);
+    auto const nonzero = std::count_if(values.begin(), values.end(), [](R const& value) { return value > 0; });
+    EXPECT_EQ(cut->bond(), static_cast<idx>(nonzero));
     EXPECT_TRUE(math::isfinite(cut->squared_norm) && math::isfinite(cut->discarded) && math::isfinite(cut->gap) &&
                 math::isfinite(cut->conjugate_asymmetry));
   }
@@ -738,13 +741,14 @@ TYPED_TEST(AbelianTrg, BlocksMatchTheDenseFlow)
   using R = typename C::real_type;
   auto const run = [](int q, R const& K, idx states, int rounds) {
     SCOPED_TRACE("q=" + std::to_string(q));
-    // Largest measured, in epsilon, fp32 and fp64: ln Z / N, relative, 2.8 and 3.8; discarded 3.1 and 0.35.
+    // Largest measured, in epsilon, fp32 and fp64: ln Z / N, relative, 2.8 and 3.8; discarded 0.17 and 0.35.
     expect_dense_flow<C>(clock_model::spin_vertex<R>(q, K), clock_model::block_vertex<R>(q, K), states, rounds,
                          R(32 * C::epsilon()), R(32 * C::epsilon()));
   };
   run(2, C::real(2) / 5, 8, 6);
   run(3, C::real(3) / 5, 9, 6);
-  run(5, C::real(7) / 10, 11, 5);
+  // In a fifth round rounding errors change the discarded weight by more than a tenth in fp32.
+  run(5, C::real(7) / 10, 11, 4);
 }
 
 TYPED_TEST(AbelianTrg, UntruncatedRoundGivesTheSmallTorus)
