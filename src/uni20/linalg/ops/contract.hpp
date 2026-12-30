@@ -18,6 +18,7 @@
 #include <uni20/linalg/backends/looped_gemm/contract.hpp>
 #include <uni20/linalg/backends/packed_gemm/contract.hpp>
 #include <uni20/linalg/contraction_axes.hpp>
+#include <uni20/linalg/detail/operand_precision.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/linalg/precision.hpp>
@@ -188,8 +189,9 @@ void validate_contraction_aliasing(OutputTensor& output, LhsTensor const& lhs, R
 ///          Surviving left axes precede surviving right axes in their original
 ///          order. Backend selection occurs before operands are normalized to
 ///          mdspec values. Runtime precision is explicit or inferred from input defaults,
-///          including output when beta is nonzero. Fixed results use their native
-///          precision; runtime precision is forwarded to nested GEMM dispatch.
+///          including output when beta is nonzero. Coefficients below an inferred
+///          finite precision are rejected before output preparation. Fixed results use
+///          native precision. Runtime precision is forwarded to nested GEMM dispatch.
 /// \pre Output storage does not overlap either input, beyond the cheap
 ///      same-object aliases rejected by this front end.
 template <class BackendSelector, class OutputTensor, class LhsTensor, class RhsTensor, std::size_t LhsRank,
@@ -219,6 +221,8 @@ void contract(BackendSelector&& selector, OutputTensor&& output, uni20::tensor_e
     {
       auto inferred = common_default_precision(lhs, rhs);
       if (beta != scalar_type{}) inferred = common_precision(inferred, precision_of(output));
+      detail::require_coefficient_precision(alpha, inferred, "contract alpha");
+      detail::require_coefficient_precision(beta, inferred, "contract beta");
       return inferred;
     }
     else

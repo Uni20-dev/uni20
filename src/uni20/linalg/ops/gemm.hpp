@@ -7,6 +7,7 @@
  */
 
 #include <uni20/linalg/backends/cpu/gemm.hpp>
+#include <uni20/linalg/detail/operand_precision.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_scalar.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -44,8 +45,9 @@ namespace uni20::linalg
 ///          type. An explicit precision must match fixed result types; otherwise
 ///          input defaults infer precision (including the output when beta is nonzero).
 ///          Coefficients are converted to the output scalar type. Runtime-precision
-///          coefficients also accept integers or exact literals. Multiplication observes
-///          the supplied views: transpose or conjugate a view explicitly when required.
+///          coefficients also accept integers or exact literals. With inferred finite
+///          precision, a lower-precision coefficient is rejected before changing the output.
+///          Multiplication observes the supplied views. Transpose or conjugate explicitly.
 ///          With `beta == 0`, old output elements are not read. With `alpha == 0` or
 ///          `k == 0`, only the beta scaling remains. An empty output has no elements
 ///          to update; compatible dimensions are still required.
@@ -65,12 +67,18 @@ void gemm(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTen
   auto lhs_span = uni20::mdspec_of(lhs);
   auto rhs_span = uni20::mdspec_of(rhs);
   auto p = requested ? *requested : common_default_precision(lhs, rhs);
+  scalar_type const alpha_scalar(alpha);
   scalar_type const beta_scalar(beta);
-  if (!requested && beta_scalar != scalar_type{}) p = common_precision(p, precision_of(output));
+  if (!requested)
+  {
+    if (beta_scalar != scalar_type{}) p = common_precision(p, precision_of(output));
+    detail::require_coefficient_precision(alpha_scalar, p, "gemm alpha");
+    detail::require_coefficient_precision(beta_scalar, p, "gemm beta");
+  }
   uni20::detail::declare_output_precision(
       output, p, beta_scalar == scalar_type{} ? uni20::OutputValues::Overwritten : uni20::OutputValues::Read);
   detail::dispatch_at_precision<scalar_type>(std::forward<BackendSelector>(selector), gemm_op{}, p, output_span,
-                                             scalar_type(alpha), lhs_span, rhs_span, beta_scalar);
+                                             alpha_scalar, lhs_span, rhs_span, beta_scalar);
 }
 
 /// \brief Apply the fixed-storage `gemm` contract using the operands' default backend selector.
