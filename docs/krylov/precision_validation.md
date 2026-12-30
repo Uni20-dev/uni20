@@ -26,21 +26,37 @@ matrix-free eigensolvers, and projected exponential action. The gated probes
 also check that selected scalar-generic helpers use Uni20's real scalar traits
 rather than relying only on `std::floating_point`.
 
-Most ordinary Krylov tests are typed through
-`tests/krylov/krylov_test_types.hpp`. In a normal build those aliases expand to
-the `s`, `d`, `c`, and `z` paths. The MPLAPACK-enabled binary128 coverage is
-kept in separate `MplapackBinary128*` targets. The broad dense-subspace wrappers
-are retained and tested there, but are not pulled into the ordinary typed solver
-matrix.
+The solver regressions in `uni20_krylov_tests` and the DMRG Lanczos tests in
+`uni20_krylov_block_tensor_tests` use [shared precision contexts](../../tests/numerics/)
+and [Krylov test domains](../../tests/krylov/krylov_precision.hpp). For example,
+`KrylovSymmetricLanczos/RealFloat128.SolvesDiagonalLargestAlgebraicProblem`
+runs in the ordinary solver executable when MPLAPACK binary128 is enabled.
+The separate binary128 target retains the broad dense helper inventory.
+
+The [numerical precision report](../development/numerical_testing.md#running-and-reporting)
+checks individual results against each executable's declarations and groups
+the regression counts by domain and scalar. The XML manifests list every
+test and exclusion. The table below summarizes the configured host paths.
+MPFR and MPC cases use 128 and 256 bits.
+
+| Regression family | float80 | binary128 | MPFR / MPC |
+| --- | --- | --- | --- |
+| Matrix-free vector operations and GMRES | yes | yes | yes, except the native subnormal test |
+| GMRES refinement and diagnostics | yes | yes | yes |
+| Local dense primitives | yes | yes | Layout copies lack a working precision. Conjugating operations also exclude MPC. |
+| Taylor action | yes | yes | Requires fixed precision |
+| Projected Lanczos, DMRG Lanczos and Arnoldi | no | MPLAPACK | no |
+| Projected exponential actions | no | MPLAPACK, with seven accuracy cases excluded pending #582 | no |
 
 ## Native Solver Coverage
 
 This table records the ordinary default-build coverage for `s`, `d`, `c`, and
-`z`. Optional binary128 probes are listed separately below.
+`z`. Solver suite names omit the scalar suffix. The optional binary128
+table below lists additional precision checks.
 
 | algorithm | `s` | `d` | `c` | `z` | tests |
 | --- | --- | --- | --- | --- | --- |
-| Dense vector/matrix primitives | yes | yes | yes | yes | `KrylovDenseLinalgTypedTest` |
+| Dense vector/matrix primitives | yes | yes | yes | yes | `KrylovDenseLinalg` |
 | Dense real matrix norms | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesDenseReal*MatrixNorms` |
 | Dense matrix exponential, including complex multipliers | yes | yes | yes | yes | `MatrixExponentialTypedTest`, `MatrixExponentialTest.RealMatrixWithComplexMultiplierPromotesToComplex`, `MatrixExponentialTest.ComplexMatrixWithComplexMultiplierUsesComplexTime` |
 | Dense real linear solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseRealLinearSystemWithPivoting` |
@@ -135,17 +151,11 @@ This table records the ordinary default-build coverage for `s`, `d`, `c`, and
 | Dense real Schur eigenpair condition estimates | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.EstimatesRealSchurEigenpairConditioning` |
 | Dense complex nonsymmetric eigensystem | n/a | n/a | yes | yes | `KrylovDenseSubspaceComplexTypedTest.SolvesComplexNonsymmetricEigenvalues` |
 | Dense complex Schur and reordering | n/a | n/a | yes | yes | `KrylovDenseSubspaceComplexTypedTest.ComputesComplexSchur*`, `ReordersComplexSchur*` |
-| Symmetric/Hermitian Lanczos, full projection | yes | yes | yes | yes | `KrylovSymmetricLanczosRealTypedTest.SolvesDiagonalLargestAlgebraicProblem`, `KrylovHermitianLanczosComplexTypedTest.SolvesImaginaryOffDiagonalHermitianProblem` |
-| Symmetric/Hermitian Lanczos, restarted regular mode | yes | yes | yes | yes | `KrylovSymmetricLanczosRealTypedTest.RestartedSolveConvergesOnDiagonalLargestAlgebraicProblem`, `KrylovHermitianLanczosComplexTypedTest.RestartedSolveConvergesOnPhaseTwistedLaplacian` |
-| Symmetric/Hermitian Lanczos, transformed shift-invert mapping | yes | yes | yes | yes | `KrylovSymmetricLanczosRealTypedTest.ShiftInvertSmallestAlgebraicSelectorActsInTransformedSpace`, `KrylovHermitianLanczosComplexTypedTest.ShiftInvertSelectorMapsComplexHermitianVectorPath` |
-| Symmetric/Hermitian generalized Lanczos with `B` metric | yes | yes | yes | yes | `KrylovSymmetricLanczosRealTypedTest.GeneralizedRegularModeUsesBMetric`, `KrylovHermitianLanczosComplexTypedTest.GeneralizedRegularModeUsesComplexBMetricPath` |
-| Real nonsymmetric Arnoldi, full projection | yes | yes | n/a | n/a | `KrylovNonsymmetricArnoldiRealTypedTest.SolvesNonrestartedRealNonsymmetricDiagonalProblem` |
-| Real nonsymmetric Arnoldi, real Schur restart | yes | yes | n/a | n/a | `KrylovNonsymmetricArnoldiRealTypedTest.RestartedSolveConvergesOnRealNonsymmetricDiagonalProblem` |
-| Complex nonsymmetric Arnoldi, full projection | n/a | n/a | yes | yes | `KrylovNonsymmetricArnoldiComplexTypedTest.SolvesNonrestartedComplexNonsymmetricDiagonalProblem` |
-| Complex nonsymmetric Arnoldi, complex Schur restart | n/a | n/a | yes | yes | `KrylovNonsymmetricArnoldiComplexTypedTest.RestartedSolveConvergesOnComplexNonsymmetricDiagonalProblem`, `RestartedSolveConvergesOnTransferLikeClusteredSpectrum` |
-| Hermitian Krylov exponential action, fixed subspace | yes | yes | yes | yes | `KrylovExponentialRealTypedTest.HermitianFullSubspaceMatchesDiagonalExponential`, `KrylovExponentialComplexTypedTest.HermitianZeroVectorReturnsZeroWithoutMatvec`, `KrylovExponentialComplexTypedTest.HermitianActionAcceptsComplexTime` |
-| Nonsymmetric Krylov exponential action, fixed subspace | yes | yes | yes | yes | `KrylovExponentialRealTypedTest.NonsymmetricFullSubspaceMatchesJordanExponential`, `KrylovExponentialComplexTypedTest.NonsymmetricFullSubspaceMatchesComplexDiagonalExponential`, `KrylovExponentialComplexTypedTest.NonsymmetricActionAcceptsComplexTime` |
-| Taylor exponential action, scaled Taylor validation path | yes | yes | yes | yes | `KrylovExponentialRealTypedTest.TaylorActionMatchesDiagonalExponential`, `KrylovExponentialRealTypedTest.TaylorActionMatchesJordanExponential`, `KrylovExponentialComplexTypedTest.TaylorActionAcceptsComplexTime`, `KrylovExponentialComplexTypedTest.TaylorZeroVectorReturnsZeroWithoutMatvec`, `KrylovExponentialTaylorAction.ThrowsWhenTaylorDegreeCannotMeetTolerance` |
+| Full, restarted, transformed and generalized Lanczos | yes | yes | yes | yes | `KrylovSymmetricLanczos`, `KrylovHermitianLanczos` |
+| Full and Schur-restarted Arnoldi | yes | yes | yes | yes | `KrylovNonsymmetricArnoldi` |
+| Hermitian and nonsymmetric exponential actions | yes | yes | yes | yes | `KrylovExponential` |
+| Scaled Taylor exponential action | yes | yes | yes | yes | `KrylovExponential`, `KrylovExponentialTaylorAction` |
+| GMRES, refinement and diagnostics | yes | yes | yes | yes | `Gmres`, `GmresRefinement`, `GmresDiagnostics` |
 | Lanczos-vs-Taylor exponential probe example | yes | yes | yes | yes | `KrylovExponentialProbeExample.Float`, `KrylovExponentialProbeExample.Double` |
 | Lanczos exponential orthogonality-floor example | yes | yes | n/a | n/a | `KrylovExponentialOrthogonalityExample.Float` |
 | TDVP Matrix Market exponential probe example | n/a | n/a | yes | yes | `KrylovExponentialMatrixMarketProbeExample.TdvpFloat`, `KrylovExponentialMatrixMarketProbeExample.TdvpDouble` |
@@ -221,9 +231,8 @@ that provider/helper inventory.
 | Dense projected complex eigensystem and Schur helper inventory | n/a | regression | Quarantined API inventory exercised by `MplapackBinary128DenseSubspaceTest.*`. |
 | Symmetric tridiagonal projected eigensystem | yes | n/a | `NumericalKrylov/RealFloat128.ProjectedTridiagonalResolvesGap` |
 | Symmetric/Hermitian Lanczos, full projection | yes | yes | `NumericalKrylov/{Real,Complex}Float128.LanczosResolvesGapAndResidual` |
-| Real nonsymmetric projected Schur kernels | yes | n/a | `MplapackBinary128KrylovSolversTest.RealSchurAndReorderUseBinary128ProjectedLAPACK`, `RealHessenbergSchurUsesBinary128ProjectedLAPACK` |
-| Real nonsymmetric Arnoldi, full projection | yes | n/a | `MplapackBinary128KrylovSolversTest.RealArnoldiResolvesTriangularGapBelowDoublePrecision` |
-| Complex nonsymmetric projected Schur kernels | n/a | yes | `MplapackBinary128KrylovSolversTest.ComplexSchurAndReorderUseBinary128ProjectedLAPACK` |
+| Real and complex projected Schur kernels | yes | yes | `KrylovDenseSubspace/RealFloat128.RealSchurAndReorderResolveSmallGap`, `RealHessenbergSchurResolvesSmallGap`, `KrylovDenseSubspace/ComplexFloat128.ComplexSchurAndReorderResolveSmallGap` |
+| Real nonsymmetric Arnoldi, full projection | yes | n/a | `KrylovDenseSubspace/RealFloat128.RealArnoldiResolvesTriangularGap` |
 | Complex nonsymmetric Arnoldi, full projection | n/a | yes | `NumericalKrylov/ComplexFloat128.ArnoldiResolvesGap` |
 | Hermitian Krylov exponential action, fixed subspace | yes | yes | `NumericalKrylov/{Real,Complex}Float128.ExponentialActionRetainsIncrement` |
 

@@ -497,7 +497,7 @@ UNI20_PRECISION_TEST_FOR(KrylovExponentialTaylorAction, ThrowsWhenTaylorDegreeCa
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovExponentialTaylorAction, NonThrowingNonconvergenceReportsInfiniteError,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::FixedReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
