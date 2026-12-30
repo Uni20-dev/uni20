@@ -209,6 +209,32 @@ available path when complex eigenpairs are required.
 `extract_complex_arnoldi_ritz(factorization)` deduces it from the factorization.
 Both calls allow the real-valued tolerance and scale arguments to be omitted.
 When specifying a template argument explicitly, use the complex scalar type.
+The threshold is the pair tolerance times the larger of the projected scale
+and the Ritz magnitude. A standalone call defaults to the Ritz magnitude.
+This keeps a small imaginary pair distinguishable from a real eigenvalue
+when the whole spectrum is small.
+
+### Scale of the native eigenproblem
+
+Lanczos and Arnoldi track a running magnitude `S` across restart cycles.
+Lanczos uses the largest action norm in the recurrence, diagonal magnitude
+or residual norm seen so far. Arnoldi uses the largest magnitude among its
+projected coefficients and residual row. Both include retained couplings
+in operator units. These estimates reuse the projection without another
+matrix-vector product.
+
+A numerical breakdown stops basis growth. Ritz acceptance is a separate
+decision using the measured residual. At zero scale an exact zero residual
+suffices. For nonzero scale, the floor near a zero Ritz value scales with
+`S`, so changing units preserves the test. A positive `breakdown_tolerance`
+on Lanczos, `arnoldi_factorize` or either Schur expansion is relative to
+`S`, including below unit scale. The old unit floor made small problems
+use an absolute threshold.
+
+Arnoldi keeps the residual row even when the next vector would be too small
+to normalize. Its bound is the magnitude of that row applied to a normalized
+projected eigenvector. Immediately after Schur compression the row can have
+several nonzero entries. After expansion only the last coefficient contributes.
 
 ### Krylov Exponential Actions
 
@@ -331,7 +357,7 @@ benchmarking repository rather than in core Uni20.
 | `krylov_dimension` | `0` | all symmetric paths | Lanczos subspace dimension, `ncv`; zero selects the default policy. |
 | `max_iterations` | `300` | restarted native paths | Restart-cycle budget. |
 | `tolerance` | `0` | all symmetric paths | Ritz convergence tolerance; zero selects `100 * epsilon`. |
-| `breakdown_tolerance` | `0` | native symmetric paths | Internal invariant-subspace threshold; zero selects `10 * epsilon` scaled by the local action/recurrence scale. |
+| `breakdown_tolerance` | `0` | native symmetric paths | Relative breakdown threshold. Zero selects `10 * epsilon`. |
 | `spectrum` | `LargestMagnitude` | all symmetric paths | Wanted part of the spectrum. |
 | `compute_eigenvectors` | `true` | all symmetric paths | Whether to return Ritz vector approximations. |
 | `early_convergence_check` | `false` | restarted native paths | Check wanted Ritz residuals after each eligible expansion step. |
@@ -443,16 +469,16 @@ and should be changed deliberately.
 | tuning value | current value | applies to | purpose |
 | --- | --- | --- | --- |
 | Effective Ritz tolerance when user tolerance is zero | `100 * epsilon` | symmetric and nonsymmetric | ARPACK-style automatic tolerance floor. |
-| Residual convergence scale | `tol * max(epsilon^(2/3), abs(theta))` | symmetric and nonsymmetric | Avoids impossible absolute accuracy near zero Ritz values. |
-| Symmetric/Lanczos happy-breakdown threshold | `breakdown_tolerance * max(1, local action/recurrence scale)`; default `10 * epsilon` | symmetric Lanczos | Treats a tiny residual expansion vector as invariant-subspace breakdown independently of Ritz convergence tolerance. |
-| Arnoldi happy-breakdown threshold | `breakdown_tolerance * max(1, local Arnoldi relation scale)`; default `10 * epsilon` | nonsymmetric Arnoldi | Treats a tiny residual expansion vector as invariant-subspace breakdown. |
+| Residual convergence scale | `tol * max(epsilon^(2/3) * S, abs(theta))` | symmetric and nonsymmetric | The near-zero allowance follows the projected operator scale. |
+| Symmetric/Lanczos happy-breakdown threshold | `breakdown_tolerance * S`, default `10 * epsilon * S` | symmetric Lanczos | Stops expansion independently of Ritz convergence. |
+| Arnoldi happy-breakdown threshold | `breakdown_tolerance * S`, default `10 * epsilon * S` | nonsymmetric Arnoldi | Stops expansion and retains the measured residual row. |
 | Arnoldi orthogonalization passes | one pass, with a second DGKS-style pass after a `0.717` shrink test | nonsymmetric Arnoldi | Keeps full reorthogonalization when needed without unconditionally doubling the orthogonalization work. |
 | Lanczos residual reorthogonalization threshold | `0.717` shrink test | symmetric Lanczos | Controls whether an additional reorthogonalization pass is taken. |
 | Symmetric implicit QR deflation threshold | `epsilon * (abs(d_i) + abs(d_{i+1}))` | symmetric restart | Splits negligible tridiagonal subdiagonal entries. |
 | Default complex-pair tolerance | `sqrt(epsilon)` | real nonsymmetric classification | Classifies nearly real Ritz values. |
 | Ambiguous complex-pair band | `10 * complex_pair_tolerance` | real nonsymmetric classification | Separates numerically real, ambiguous, and complex Ritz values. |
 | Symmetric restart shift count | `order - retained_count` | symmetric restart | Number of unwanted Ritz values used as implicit shifts. |
-| Exponential action breakdown threshold | `10 * epsilon` | exponential actions | Treats a tiny expansion residual as invariant-subspace breakdown. |
+| Exponential action breakdown threshold | `10 * epsilon` by default | exponential actions | Absolute for Hermitian projection, relative to the projected scale for Arnoldi. |
 | Hermitian exponential adaptive acceptance | direct defect integral `<= relative_tolerance * ||v|| / estimate_safety_factor` | unitary/nonexpansive Hermitian exponential action | Stops at the first projected dimension satisfying the Jawecki-Auzinger-Koch defect-integral bound. |
 | Hermitian defect-integral quadrature | 1024-panel Simpson rule over the projected scalar defect | unitary/nonexpansive Hermitian exponential action | Deterministic projected-space integral; cheap relative to matrix-free tensor-network matvecs. |
 | Taylor action step norm limit | `0.5` | Taylor exponential action | Keeps each scaled Taylor step in the monotone tail-bound regime. |

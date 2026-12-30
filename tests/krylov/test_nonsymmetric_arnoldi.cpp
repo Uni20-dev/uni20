@@ -412,6 +412,21 @@ UNI20_PRECISION_TEST_FOR(KrylovNonsymmetricArnoldi, ExpandsRealSchurRestartBackT
   auto retained_only = uni20::krylov::expand_real_schur_arnoldi_restart<R>(ops, compressed, 2);
   auto expanded = uni20::krylov::expand_real_schur_arnoldi_restart<R>(ops, compressed, 3);
 
+  // Stopping immediately after compression must retain the dense residual row.
+  auto stopped = uni20::krylov::expand_real_schur_arnoldi_restart<R>(ops, compressed, 2, R{1});
+  ASSERT_TRUE(stopped.happy_breakdown);
+  EXPECT_EQ(stopped.op_count, 0);
+  auto const ritz = uni20::krylov::extract_arnoldi_ritz(stopped);
+  for (std::size_t col = 0; col < 2; ++col)
+  {
+    auto const& y = ritz.projected_right_eigenvectors;
+    auto const projection = compressed.residual_coupling[0] * y[0, col] + compressed.residual_coupling[1] * y[1, col];
+    R const norm = uni20::math::hypot(uni20::math::abs(y[0, col]), uni20::math::abs(y[1, col]));
+    R const expected = compressed.residual_norm * uni20::math::abs(projection) / norm;
+    EXPECT_GT(expected, R{});
+    expect_error_at_most(ritz.residual_bounds[col], expected, R{32} * C::epsilon());
+  }
+
   ASSERT_EQ(retained_only.step_count, 2);
   ASSERT_FALSE(retained_only.happy_breakdown);
   ASSERT_EQ(retained_only.basis.size(), 3);

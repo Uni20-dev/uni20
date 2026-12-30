@@ -178,6 +178,10 @@ they are not registered as executable tests. Missing expected probes fail
 the registry check or report instead of becoming skips.
 `NumericalKrylov/*` covers projected tridiagonal eigensystems, Lanczos, Arnoldi,
 and Hermitian exponential action for the supported native and binary128 types.
+`ScaledEigenpairs` changes units on full and restarted projections and checks
+the eigenvalues, reported bounds and independently evaluated residuals.
+`ProjectedScaleAtBreakdown` covers a cluster near zero inside an ordinary
+spectrum, the zero operator and the classification of scaled imaginary pairs.
 Float80 and MPFR/MPC support for those eigensolver/exponential paths remains
 unsupported; runtime Ritz-reality helpers do not certify those solvers.
 

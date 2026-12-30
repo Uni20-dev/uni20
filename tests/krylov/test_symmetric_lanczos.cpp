@@ -849,11 +849,14 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RitzConvergenceUsesMachinePreci
   using C = TypeParam;
   using R = typename C::real_type;
   R const tolerance = uni20::math::sqrt(C::epsilon());
-  R const floor = uni20::krylov::detail::ritz_convergence_floor<R>();
-  R const tiny_ritz_value = floor / R{8};
+  for (R scale : {C::epsilon(), R{1}, R{1} / C::epsilon()})
+  {
+    R const floor = uni20::math::pow(C::epsilon(), R{2} / R{3}) * scale;
+    R const tiny_ritz_value = floor / R{8};
 
-  EXPECT_FALSE(uni20::krylov::detail::symmetric_ritz_converged(tiny_ritz_value, R{2} * tolerance * floor, tolerance));
-  EXPECT_TRUE(uni20::krylov::detail::symmetric_ritz_converged(tiny_ritz_value, tolerance * floor / R{2}, tolerance));
+    EXPECT_FALSE(uni20::krylov::detail::ritz_converged(tiny_ritz_value, R{2} * tolerance * floor, tolerance, scale));
+    EXPECT_TRUE(uni20::krylov::detail::ritz_converged(tiny_ritz_value, tolerance * floor / R{2}, tolerance, scale));
+  }
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, HermitianProjectionImaginaryToleranceUsesLocalActionScale,

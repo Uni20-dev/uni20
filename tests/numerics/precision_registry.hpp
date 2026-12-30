@@ -105,6 +105,8 @@ enum class PrecisionProbe
   DecompositionSpectrum,
   DecompositionAccuracyImprovesWithPrecision,
   ProjectedTridiagonalResolvesGap,
+  ScaledEigenpairs,
+  ProjectedScaleAtBreakdown,
   LanczosResolvesGapAndResidual,
   ArnoldiResolvesGap,
   ExponentialActionRetainsIncrement,
@@ -219,6 +221,8 @@ inline constexpr std::array precision_probes{
     ProbeDescription{"NumericalLinalg", "DecompositionSpectrum", "lapack"},
     ProbeDescription{"NumericalLinalg", "DecompositionAccuracyImprovesWithPrecision", "lapack"},
     ProbeDescription{"NumericalKrylov", "ProjectedTridiagonalResolvesGap", "projected_lapack"},
+    ProbeDescription{"NumericalKrylov", "ScaledEigenpairs", "native_krylov_projected_lapack"},
+    ProbeDescription{"NumericalKrylov", "ProjectedScaleAtBreakdown", "native_krylov_projected_lapack"},
     ProbeDescription{"NumericalKrylov", "LanczosResolvesGapAndResidual", "native_krylov_projected_lapack"},
     ProbeDescription{"NumericalKrylov", "ArnoldiResolvesGap", "native_krylov_projected_lapack"},
     ProbeDescription{"NumericalKrylov", "ExponentialActionRetainsIncrement", "native_krylov_projected_lapack"},
@@ -445,6 +449,8 @@ template <class C> constexpr ProbeCoverage probe_coverage(PrecisionProbe probe)
       case ProjectedTridiagonalResolvesGap:
         if constexpr (C::is_complex) return {"not_applicable", "Hermitian tridiagonal projection is real"};
         [[fallthrough]];
+      case ScaledEigenpairs:
+      case ProjectedScaleAtBreakdown:
       case LanczosResolvesGapAndResidual:
       case ArnoldiResolvesGap:
       case ExponentialActionRetainsIncrement:

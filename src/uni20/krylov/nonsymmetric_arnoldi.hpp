@@ -27,6 +27,8 @@ template <uni20::RealOrComplex Scalar, typename Vector> struct ArnoldiFactorizat
     int step_count = 0;
     int op_count = 0;
     uni20::make_real_t<Scalar> residual_norm = uni20::make_real_t<Scalar>{};
+    /// Largest projected coefficient or residual magnitude seen across restarts.
+    uni20::make_real_t<Scalar> operator_scale = uni20::make_real_t<Scalar>{};
     bool happy_breakdown = false;
 };
 
@@ -67,6 +69,8 @@ template <uni20::LapackReal Scalar, typename Vector> struct RealSchurCompressedA
     std::vector<uni20::complex<Scalar>> eigenvalues;
     std::vector<RealSchurBlock<Scalar>> blocks;
     Scalar residual_norm = Scalar{};
+    /// Largest projected coefficient or residual magnitude seen across restarts.
+    Scalar operator_scale = Scalar{};
     bool happy_breakdown = false;
     bool enlarged_to_preserve_block = false;
 };
@@ -89,6 +93,8 @@ template <uni20::LapackComplexReal Real, typename Vector> struct ComplexSchurCom
     std::vector<Complex> residual_coupling;
     std::vector<Complex> eigenvalues;
     Real residual_norm = Real{};
+    /// Largest projected coefficient or residual magnitude seen across restarts.
+    Real operator_scale = Real{};
     bool happy_breakdown = false;
 };
 
@@ -99,62 +105,56 @@ struct CompleteArnoldiExpansion
     constexpr bool operator()(auto const&) const { return false; }
 };
 
-#if defined(__cpp_lib_constexpr_cmath)
-template <uni20::Real Scalar> constexpr Scalar nonsymmetric_convergence_floor()
-#else
-template <uni20::Real Scalar> Scalar nonsymmetric_convergence_floor()
-#endif
-{
-  return uni20::math::pow(uni20::numeric_limits<Scalar>::epsilon(), Scalar{2} / Scalar{3});
-}
-
-template <uni20::Real Scalar>
-bool nonsymmetric_ritz_converged(uni20::complex<Scalar> value, Scalar residual_bound, Scalar tolerance)
-{
-  Scalar const eps23 = nonsymmetric_convergence_floor<Scalar>();
-  return residual_bound <= tolerance * std::max(eps23, uni20::math::abs(value));
-}
-
 template <uni20::Real Scalar> Scalar arnoldi_breakdown_threshold(Scalar tolerance, Scalar local_scale)
 {
   Scalar const base_tolerance =
       tolerance > Scalar{} ? tolerance : Scalar{10} * uni20::numeric_limits<Scalar>::epsilon();
-  return base_tolerance * std::max(Scalar{1}, local_scale);
+  return base_tolerance * local_scale;
 }
 
-template <uni20::RealOrComplex Scalar>
-uni20::make_real_t<Scalar> arnoldi_hessenberg_column_scale(uni20::DenseMatrix<Scalar> const& hessenberg,
-                                                           std::size_t column, std::size_t coefficient_count,
-                                                           uni20::make_real_t<Scalar> residual_norm)
+// Store the measured remainder even if it is too small to normalize.
+// Only an exact invariant subspace has an identically zero residual row.
+template <uni20::RealOrComplex Scalar, class Vector>
+bool finish_arnoldi_column(ArnoldiFactorization<Scalar, Vector>& factorization, std::size_t step,
+                           uni20::make_real_t<Scalar> beta, uni20::make_real_t<Scalar> tolerance)
 {
-  using Real = uni20::make_real_t<Scalar>;
-  Real scale = std::max(Real{1}, residual_norm);
-  for (std::size_t row = 0; row < coefficient_count; ++row)
-  {
-    scale = std::max(scale, static_cast<Real>(uni20::math::abs(hessenberg[row, column])));
-  }
-  return scale;
+  factorization.step_count = static_cast<int>(step + 1);
+  factorization.residual_norm = beta;
+  factorization.hessenberg[step + 1, step] = static_cast<Scalar>(beta);
+  auto& scale = factorization.operator_scale;
+  scale = std::max(scale, beta);
+  for (std::size_t row = 0; row <= step; ++row)
+    scale = std::max(scale, uni20::math::abs(factorization.hessenberg[row, step]));
+  factorization.happy_breakdown = beta == 0 || beta <= arnoldi_breakdown_threshold(tolerance, scale);
+  return factorization.happy_breakdown;
 }
 
-template <uni20::RealOrComplex Scalar>
-uni20::make_real_t<Scalar> arnoldi_compressed_relation_scale(uni20::DenseMatrix<Scalar> const& schur_form,
-                                                             std::vector<Scalar> const& residual_coupling,
-                                                             uni20::make_real_t<Scalar> residual_norm)
+// A retained Schur relation can have a dense last row. Restore that row
+// before testing for breakdown, also when no further expansion is possible.
+template <uni20::RealOrComplex Scalar, class Vector, class Compressed>
+void restore_arnoldi_projection(ArnoldiFactorization<Scalar, Vector>& factorization, Compressed const& compressed,
+                                uni20::make_real_t<Scalar> tolerance)
 {
   using Real = uni20::make_real_t<Scalar>;
-  Real scale = std::max(Real{1}, residual_norm);
-  for (uni20::index_type col = 0; col < schur_form.cols(); ++col)
+  std::size_t const count = compressed.basis.size();
+  factorization.step_count = static_cast<int>(count);
+  factorization.residual_norm = compressed.residual_norm;
+  auto& scale = factorization.operator_scale;
+  scale = compressed.operator_scale;
+  Real remainder{};
+  for (std::size_t col = 0; col < count; ++col)
   {
-    for (uni20::index_type row = 0; row < schur_form.rows(); ++row)
+    for (std::size_t row = 0; row < count; ++row)
     {
-      scale = std::max(scale, static_cast<Real>(uni20::math::abs(schur_form[row, col])));
+      factorization.hessenberg[row, col] = compressed.schur_form[row, col];
+      scale = std::max(scale, uni20::math::abs(compressed.schur_form[row, col]));
     }
+    Scalar const coupling = compressed.residual_norm * compressed.residual_coupling[col];
+    factorization.hessenberg[count, col] = coupling;
+    remainder = std::max(remainder, uni20::math::abs(coupling));
   }
-  for (Scalar const& coupling : residual_coupling)
-  {
-    scale = std::max(scale, static_cast<Real>(residual_norm * uni20::math::abs(coupling)));
-  }
-  return scale;
+  scale = std::max(scale, remainder);
+  factorization.happy_breakdown = remainder == Real{} || remainder <= arnoldi_breakdown_threshold(tolerance, scale);
 }
 
 template <uni20::RealOrComplex Scalar, typename Vector, typename Ops>
@@ -184,15 +184,10 @@ uni20::make_real_t<Scalar> orthogonalize_arnoldi_residual(Ops& ops, std::vector<
     return residual_norm;
   }
 
-  Real const first_refined_norm = residual_norm;
   (void)orthogonalize_once();
-  residual_norm = norm();
-  if (first_refined_norm == Real{} || residual_norm <= Real{0.717} * first_refined_norm)
-  {
-    ops.set_zero(residual);
-    return Real{};
-  }
-  return residual_norm;
+  // Leave the dependence decision to the breakdown test. A second
+  // reduction does not imply that the measured residual is zero.
+  return norm();
 }
 
 template <typename Compare> void sort_indices(std::vector<std::size_t>& indices, Compare&& compare)
@@ -288,7 +283,7 @@ NonsymmetricEigenResult<Scalar, Vector> make_real_nonsymmetric_arnoldi_result(
     result.eigenvalues.push_back(value);
     result.residual_bounds.push_back(residual_bound);
     result.reality.push_back(reality);
-    if (nonsymmetric_ritz_converged(value, residual_bound, tolerance))
+    if (ritz_converged(uni20::math::abs(value), residual_bound, tolerance, factorization.operator_scale))
     {
       ++result.converged_count;
     }
@@ -380,8 +375,8 @@ NonsymmetricEigenResult<Real, Vector> make_complex_nonsymmetric_arnoldi_result(
 
     result.eigenvalues.push_back(value);
     result.residual_bounds.push_back(residual_bound);
-    result.reality.push_back(classify_ritz_reality(value, params.complex_pair_tolerance));
-    if (nonsymmetric_ritz_converged(value, residual_bound, tolerance))
+    result.reality.push_back(ritz.reality[index]);
+    if (ritz_converged(uni20::math::abs(value), residual_bound, tolerance, factorization.operator_scale))
     {
       ++result.converged_count;
     }
@@ -477,8 +472,8 @@ uni20::make_real_t<Scalar> projected_departure_from_normality(uni20::DenseMatrix
 /// \brief Build a full-reorthogonalized Arnoldi factorization.
 ///
 /// \details This constructs `A V_m = V_{m+1} H_m` when no happy breakdown is
-///          detected. On happy breakdown, the final subdiagonal is zero and the
-///          basis spans an invariant subspace. Vector storage and operations are
+///          detected. On numerical breakdown the final subdiagonal retains its
+///          measured value but the basis stops growing. Vector operations are
 ///          entirely delegated to \p ops; only the small Hessenberg projection is
 ///          stored locally.
 /// \tparam Scalar Vector-space scalar type.
@@ -487,7 +482,7 @@ uni20::make_real_t<Scalar> projected_departure_from_normality(uni20::DenseMatrix
 /// \param ops Matrix-free vector operations and operator application.
 /// \param initial Initial vector used to seed the Arnoldi basis.
 /// \param max_steps Maximum number of Arnoldi steps.
-/// \param breakdown_tolerance Absolute residual norm threshold for happy breakdown.
+/// \param breakdown_tolerance Relative breakdown threshold against the running projected operator scale.
 /// \return Arnoldi factorization.
 template <uni20::RealOrComplex Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops,
           class Stop = detail::CompleteArnoldiExpansion>
@@ -526,18 +521,7 @@ arnoldi_factorize(Ops& ops, Vector const& initial, int max_steps,
 
     Real const beta = detail::orthogonalize_arnoldi_residual<Scalar>(ops, factorization.basis, factorization.hessenberg,
                                                                      static_cast<std::size_t>(step), residual);
-    factorization.residual_norm = beta;
-    factorization.step_count = step + 1;
-    Real const breakdown_scale = detail::arnoldi_hessenberg_column_scale(
-        factorization.hessenberg, static_cast<std::size_t>(step), static_cast<std::size_t>(step + 1), beta);
-    if (beta <= detail::arnoldi_breakdown_threshold(breakdown_tolerance, breakdown_scale))
-    {
-      factorization.happy_breakdown = true;
-      break;
-    }
-
-    factorization.hessenberg[static_cast<std::size_t>(step + 1), static_cast<std::size_t>(step)] =
-        static_cast<Scalar>(beta);
+    if (detail::finish_arnoldi_column(factorization, step, beta, breakdown_tolerance)) break;
     ops.scal(residual, Scalar{1} / static_cast<Scalar>(beta));
     factorization.basis.push_back(std::move(residual));
     if (step + 1 < max_steps && stop(factorization)) break;
@@ -577,13 +561,48 @@ uni20::DenseMatrix<Scalar> arnoldi_projected_hessenberg(ArnoldiFactorization<Sca
   return projected;
 }
 
+namespace detail
+{
+template <uni20::RealOrComplex Scalar, class Vector, class Eigensystem>
+ArnoldiRitzExtraction<uni20::make_real_t<Scalar>>
+extract_arnoldi_ritz_data(ArnoldiFactorization<Scalar, Vector> const& factorization, Eigensystem&& eigensystem,
+                          uni20::make_real_t<Scalar> tolerance, uni20::make_real_t<Scalar> scale)
+{
+  using Real = uni20::make_real_t<Scalar>;
+  auto const count = factorization.step_count;
+  if (factorization.hessenberg.rows() <= count)
+    throw std::invalid_argument("Arnoldi projection is missing its residual row");
+
+  ArnoldiRitzExtraction<Real> result;
+  result.ritz_values = std::move(eigensystem.eigenvalues);
+  result.projected_right_eigenvectors = std::move(eigensystem.right_eigenvectors);
+  result.residual_bounds.reserve(count);
+  result.reality.reserve(count);
+  scale = std::max(uni20::math::abs(scale), factorization.operator_scale);
+  for (int col = 0; col < count; ++col)
+  {
+    Real norm_squared{};
+    uni20::complex<Real> remainder{};
+    for (int row = 0; row < count; ++row)
+    {
+      auto const component = result.projected_right_eigenvectors[row, col];
+      norm_squared += uni20::math::abs_squared(component);
+      remainder += factorization.hessenberg[count, row] * component;
+    }
+    Real const vector_norm = uni20::math::sqrt(norm_squared);
+    if (vector_norm == Real{})
+      throw std::runtime_error("Arnoldi extraction received a zero projected eigenvector from LAPACK");
+    result.residual_bounds.push_back(uni20::math::abs(remainder) / vector_norm);
+    result.reality.push_back(classify_ritz_reality(result.ritz_values[col], tolerance, scale));
+  }
+  return result;
+}
+} // namespace detail
+
 /// \brief Extract projected Ritz values and residual estimates from a real Arnoldi factorization.
 ///
-/// \details The Arnoldi relation gives
-///          `A V_m y - theta V_m y = h_{m+1,m} (e_m^T y) v_{m+1}` before
-///          happy breakdown. This routine solves the small projected
-///          Hessenberg problem and reports that residual bound without touching
-///          the caller-owned vector backend.
+/// \details The bound is the magnitude of the residual row applied to the normalized
+///          projected eigenvector, including on numerical breakdown.
 /// \tparam Scalar Real scalar type satisfying `uni20::LapackReal`.
 /// \tparam Vector Opaque vector type used by the Arnoldi basis.
 /// \param factorization Arnoldi factorization to extract from.
@@ -592,69 +611,22 @@ uni20::DenseMatrix<Scalar> arnoldi_projected_hessenberg(ArnoldiFactorization<Sca
 /// \return Complex Ritz values, projected right eigenvectors, residual bounds, and reality classifications.
 template <uni20::LapackReal Scalar, typename Vector>
 ArnoldiRitzExtraction<Scalar> extract_arnoldi_ritz(ArnoldiFactorization<Scalar, Vector> const& factorization,
-                                                   Scalar complex_pair_tolerance = Scalar{}, Scalar scale = Scalar{1})
+                                                   Scalar complex_pair_tolerance = Scalar{}, Scalar scale = Scalar{})
 {
   if (factorization.step_count <= 0)
   {
     throw std::invalid_argument("extract_arnoldi_ritz requires a non-empty Arnoldi factorization");
   }
 
-  std::size_t const projected_dimension = static_cast<std::size_t>(factorization.step_count);
-  auto const projected_extent = static_cast<uni20::index_type>(projected_dimension);
-  if (factorization.hessenberg.rows() < projected_extent || factorization.hessenberg.cols() < projected_extent)
-  {
-    throw std::invalid_argument("extract_arnoldi_ritz received an inconsistent Hessenberg projection");
-  }
+  auto eigensystem = real_nonsymmetric_eigensystem(arnoldi_projected_hessenberg(factorization), true);
 
-  uni20::DenseMatrix<Scalar> projected = arnoldi_projected_hessenberg(factorization);
-  Scalar hessenberg_scale = Scalar{1};
-  for (std::size_t col = 0; col < projected_dimension; ++col)
-  {
-    for (std::size_t row = 0; row < projected_dimension; ++row)
-    {
-      Scalar const value = factorization.hessenberg[row, col];
-      hessenberg_scale = std::max(hessenberg_scale, uni20::math::abs(value));
-    }
-  }
-
-  auto eigensystem = real_nonsymmetric_eigensystem(std::move(projected), true);
-
-  ArnoldiRitzExtraction<Scalar> result;
-  result.ritz_values = std::move(eigensystem.eigenvalues);
-  result.projected_right_eigenvectors = std::move(eigensystem.right_eigenvectors);
-  result.residual_bounds.resize(projected_dimension, Scalar{});
-  result.reality.resize(projected_dimension, RitzReality::Real);
-
-  Scalar const beta = factorization.happy_breakdown
-                          ? Scalar{}
-                          : uni20::math::abs(factorization.hessenberg[projected_dimension, projected_dimension - 1]);
-  Scalar const classification_scale = std::max(scale, hessenberg_scale);
-  for (std::size_t col = 0; col < projected_dimension; ++col)
-  {
-    Scalar norm_squared = Scalar{};
-    for (std::size_t row = 0; row < projected_dimension; ++row)
-    {
-      norm_squared += uni20::math::abs_squared(result.projected_right_eigenvectors[row, col]);
-    }
-    Scalar const vector_norm = uni20::math::sqrt(norm_squared);
-    if (vector_norm == Scalar{})
-    {
-      throw std::runtime_error("extract_arnoldi_ritz received a zero projected eigenvector from LAPACK");
-    }
-    Scalar const last_component = uni20::math::abs(result.projected_right_eigenvectors[projected_dimension - 1, col]);
-    result.residual_bounds[col] = beta * last_component / vector_norm;
-    result.reality[col] = classify_ritz_reality(result.ritz_values[col], complex_pair_tolerance, classification_scale);
-  }
-
-  return result;
+  return detail::extract_arnoldi_ritz_data(factorization, std::move(eigensystem), complex_pair_tolerance, scale);
 }
 
 /// \brief Extract projected Ritz values from a complex Arnoldi factorization.
 ///
-/// \details The Arnoldi relation gives
-///          `A V_m y - theta V_m y = h_{m+1,m} (e_m^T y) v_{m+1}` before
-///          happy breakdown. This routine solves the small complex projected
-///          Hessenberg problem and reports that residual bound.
+/// \details The bound is the magnitude of the residual row applied to the normalized
+///          projected eigenvector, including on numerical breakdown.
 /// \tparam Complex Complex scalar type with dense LAPACK coverage, deduced from the factorization.
 /// \tparam Vector Opaque vector type used by the Arnoldi basis.
 /// \param factorization Complex Arnoldi factorization to extract from.
@@ -665,7 +637,7 @@ template <uni20::LapackComplex Complex, typename Vector>
 ArnoldiRitzExtraction<uni20::make_real_t<Complex>>
 extract_complex_arnoldi_ritz(ArnoldiFactorization<Complex, Vector> const& factorization,
                              uni20::make_real_t<Complex> complex_pair_tolerance = uni20::make_real_t<Complex>{},
-                             uni20::make_real_t<Complex> scale = uni20::make_real_t<Complex>{1})
+                             uni20::make_real_t<Complex> scale = uni20::make_real_t<Complex>{})
 {
   if (factorization.step_count <= 0)
   {
@@ -674,53 +646,9 @@ extract_complex_arnoldi_ritz(ArnoldiFactorization<Complex, Vector> const& factor
 
   using Real = uni20::make_real_t<Complex>;
 
-  std::size_t const projected_dimension = static_cast<std::size_t>(factorization.step_count);
-  auto const projected_extent = static_cast<uni20::index_type>(projected_dimension);
-  if (factorization.hessenberg.rows() < projected_extent || factorization.hessenberg.cols() < projected_extent)
-  {
-    throw std::invalid_argument("extract_complex_arnoldi_ritz received an inconsistent Hessenberg projection");
-  }
+  auto eigensystem = complex_nonsymmetric_eigensystem<Real>(arnoldi_projected_hessenberg(factorization), true);
 
-  uni20::DenseMatrix<Complex> projected = arnoldi_projected_hessenberg(factorization);
-  Real hessenberg_scale = Real{1};
-  for (std::size_t col = 0; col < projected_dimension; ++col)
-  {
-    for (std::size_t row = 0; row < projected_dimension; ++row)
-    {
-      hessenberg_scale = std::max(hessenberg_scale, uni20::math::abs(factorization.hessenberg[row, col]));
-    }
-  }
-
-  auto eigensystem = complex_nonsymmetric_eigensystem<Real>(std::move(projected), true);
-
-  ArnoldiRitzExtraction<Real> result;
-  result.ritz_values = std::move(eigensystem.eigenvalues);
-  result.projected_right_eigenvectors = std::move(eigensystem.right_eigenvectors);
-  result.residual_bounds.resize(projected_dimension, Real{});
-  result.reality.resize(projected_dimension, RitzReality::Real);
-
-  Real const beta = factorization.happy_breakdown
-                        ? Real{}
-                        : uni20::math::abs(factorization.hessenberg[projected_dimension, projected_dimension - 1]);
-  Real const classification_scale = std::max(scale, hessenberg_scale);
-  for (std::size_t col = 0; col < projected_dimension; ++col)
-  {
-    Real norm_squared = Real{};
-    for (std::size_t row = 0; row < projected_dimension; ++row)
-    {
-      norm_squared += uni20::math::abs_squared(result.projected_right_eigenvectors[row, col]);
-    }
-    Real const vector_norm = uni20::math::sqrt(norm_squared);
-    if (vector_norm == Real{})
-    {
-      throw std::runtime_error("extract_complex_arnoldi_ritz received a zero projected eigenvector from LAPACK");
-    }
-    Real const last_component = uni20::math::abs(result.projected_right_eigenvectors[projected_dimension - 1, col]);
-    result.residual_bounds[col] = beta * last_component / vector_norm;
-    result.reality[col] = classify_ritz_reality(result.ritz_values[col], complex_pair_tolerance, classification_scale);
-  }
-
-  return result;
+  return detail::extract_arnoldi_ritz_data(factorization, std::move(eigensystem), complex_pair_tolerance, scale);
 }
 
 /// \brief Select wanted Ritz indices for a nonsymmetric projected spectrum.
@@ -811,7 +739,8 @@ auto arnoldi_early_check(NonsymmetricEigenParams<Real> const& params,
     Real const tolerance =
         params.tolerance > Real{} ? params.tolerance : Real{100} * uni20::numeric_limits<Real>::epsilon();
     if (!std::ranges::all_of(wanted, [&](auto i) {
-          return nonsymmetric_ritz_converged(ritz.ritz_values[i], ritz.residual_bounds[i], tolerance);
+          return ritz_converged(uni20::math::abs(ritz.ritz_values[i]), ritz.residual_bounds[i], tolerance,
+                                factorization.operator_scale);
         }))
       return false;
     accepted.emplace(std::move(ritz));
@@ -955,6 +884,7 @@ compress_real_schur_arnoldi_restart(Ops& ops, ArnoldiFactorization<Scalar, Vecto
       .eigenvalues = {},
       .blocks = {},
       .residual_norm = Scalar{},
+      .operator_scale = factorization.operator_scale,
       .happy_breakdown = factorization.happy_breakdown,
       .enlarged_to_preserve_block = selection.enlarged_to_preserve_block};
 
@@ -1017,7 +947,7 @@ compress_real_schur_arnoldi_restart(Ops& ops, ArnoldiFactorization<Scalar, Vecto
 /// \param ops Matrix-free vector operations and operator application.
 /// \param compressed Compressed Schur restart relation.
 /// \param target_step_count Desired projected dimension after expansion.
-/// \param breakdown_tolerance Absolute residual norm threshold for happy breakdown.
+/// \param breakdown_tolerance Relative breakdown threshold against the running projected operator scale.
 /// \return Expanded Arnoldi relation.
 template <uni20::LapackReal Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops,
           class Stop = detail::CompleteArnoldiExpansion>
@@ -1058,34 +988,13 @@ expand_real_schur_arnoldi_restart(Ops& ops, RealSchurCompressedArnoldiFactorizat
     factorization.basis.push_back(std::move(copy));
   }
 
-  for (std::size_t col = 0; col < retained_count; ++col)
-  {
-    for (std::size_t row = 0; row < retained_count; ++row)
-    {
-      factorization.hessenberg[row, col] = compressed.schur_form[row, col];
-    }
-  }
-
-  factorization.step_count = static_cast<int>(retained_count);
-  factorization.residual_norm = compressed.residual_norm;
-  Scalar const compressed_breakdown_scale = detail::arnoldi_compressed_relation_scale(
-      compressed.schur_form, compressed.residual_coupling, compressed.residual_norm);
-  if (compressed.residual_norm <= detail::arnoldi_breakdown_threshold(breakdown_tolerance, compressed_breakdown_scale))
-  {
-    factorization.happy_breakdown =
-        compressed.happy_breakdown || compressed.residual_norm <= detail::arnoldi_breakdown_threshold(
-                                                                      breakdown_tolerance, compressed_breakdown_scale);
-    return factorization;
-  }
+  detail::restore_arnoldi_projection(factorization, compressed, breakdown_tolerance);
+  if (factorization.happy_breakdown) return factorization;
 
   Vector next_vector = ops.allocate_like(compressed.residual);
   ops.copy(next_vector, compressed.residual);
   ops.scal(next_vector, Scalar{1} / compressed.residual_norm);
   factorization.basis.push_back(std::move(next_vector));
-  for (std::size_t col = 0; col < retained_count; ++col)
-  {
-    factorization.hessenberg[retained_count, col] = compressed.residual_norm * compressed.residual_coupling[col];
-  }
   if (target_step_count == retained_count)
   {
     return factorization;
@@ -1099,17 +1008,7 @@ expand_real_schur_arnoldi_restart(Ops& ops, RealSchurCompressedArnoldiFactorizat
 
     Scalar const beta = detail::orthogonalize_arnoldi_residual<Scalar>(ops, factorization.basis,
                                                                        factorization.hessenberg, step, residual);
-    factorization.residual_norm = beta;
-    factorization.step_count = static_cast<int>(step + 1);
-    Scalar const breakdown_scale =
-        detail::arnoldi_hessenberg_column_scale(factorization.hessenberg, step, step + 1, beta);
-    if (beta <= detail::arnoldi_breakdown_threshold(breakdown_tolerance, breakdown_scale))
-    {
-      factorization.happy_breakdown = true;
-      break;
-    }
-
-    factorization.hessenberg[step + 1, step] = beta;
+    if (detail::finish_arnoldi_column(factorization, step, beta, breakdown_tolerance)) break;
     ops.scal(residual, Scalar{1} / beta);
     factorization.basis.push_back(std::move(residual));
     if (step + 1 < target_step_count && stop(factorization)) break;
@@ -1182,6 +1081,7 @@ compress_complex_schur_arnoldi_restart(Ops& ops,
       .residual_coupling = std::vector<Complex>(retained_count, Complex{}),
       .eigenvalues = {},
       .residual_norm = Real{},
+      .operator_scale = factorization.operator_scale,
       .happy_breakdown = factorization.happy_breakdown};
 
   result.basis.reserve(retained_count);
@@ -1230,7 +1130,7 @@ compress_complex_schur_arnoldi_restart(Ops& ops,
 /// \param ops Matrix-free vector operations and operator application.
 /// \param compressed Compressed Schur restart relation.
 /// \param target_step_count Desired projected dimension after expansion.
-/// \param breakdown_tolerance Absolute residual norm threshold for happy breakdown.
+/// \param breakdown_tolerance Relative breakdown threshold against the running projected operator scale.
 /// \return Expanded Arnoldi relation.
 template <uni20::LapackComplexReal Real, typename Vector, KrylovMatrixFreeOperator<Vector, uni20::complex<Real>> Ops,
           class Stop = detail::CompleteArnoldiExpansion>
@@ -1274,34 +1174,13 @@ expand_complex_schur_arnoldi_restart(Ops& ops,
     factorization.basis.push_back(std::move(copy));
   }
 
-  for (std::size_t col = 0; col < retained_count; ++col)
-  {
-    for (std::size_t row = 0; row < retained_count; ++row)
-    {
-      factorization.hessenberg[row, col] = compressed.schur_form[row, col];
-    }
-  }
-
-  factorization.step_count = static_cast<int>(retained_count);
-  factorization.residual_norm = compressed.residual_norm;
-  Real const compressed_breakdown_scale = detail::arnoldi_compressed_relation_scale(
-      compressed.schur_form, compressed.residual_coupling, compressed.residual_norm);
-  if (compressed.residual_norm <= detail::arnoldi_breakdown_threshold(breakdown_tolerance, compressed_breakdown_scale))
-  {
-    factorization.happy_breakdown =
-        compressed.happy_breakdown || compressed.residual_norm <= detail::arnoldi_breakdown_threshold(
-                                                                      breakdown_tolerance, compressed_breakdown_scale);
-    return factorization;
-  }
+  detail::restore_arnoldi_projection(factorization, compressed, breakdown_tolerance);
+  if (factorization.happy_breakdown) return factorization;
 
   Vector next_vector = ops.allocate_like(compressed.residual);
   ops.copy(next_vector, compressed.residual);
   ops.scal(next_vector, Complex{1} / compressed.residual_norm);
   factorization.basis.push_back(std::move(next_vector));
-  for (std::size_t col = 0; col < retained_count; ++col)
-  {
-    factorization.hessenberg[retained_count, col] = compressed.residual_norm * compressed.residual_coupling[col];
-  }
   if (target_step_count == retained_count)
   {
     return factorization;
@@ -1315,17 +1194,7 @@ expand_complex_schur_arnoldi_restart(Ops& ops,
 
     Real const beta = detail::orthogonalize_arnoldi_residual<Complex>(ops, factorization.basis,
                                                                       factorization.hessenberg, step, residual);
-    factorization.residual_norm = beta;
-    factorization.step_count = static_cast<int>(step + 1);
-    Real const breakdown_scale =
-        detail::arnoldi_hessenberg_column_scale(factorization.hessenberg, step, step + 1, beta);
-    if (beta <= detail::arnoldi_breakdown_threshold(breakdown_tolerance, breakdown_scale))
-    {
-      factorization.happy_breakdown = true;
-      break;
-    }
-
-    factorization.hessenberg[step + 1, step] = beta;
+    if (detail::finish_arnoldi_column(factorization, step, beta, breakdown_tolerance)) break;
     ops.scal(residual, Complex{1} / beta);
     factorization.basis.push_back(std::move(residual));
     if (step + 1 < target_step_count && stop(factorization)) break;
