@@ -33,15 +33,12 @@ namespace
 std::atomic<Runtime*> active_runtime = nullptr;
 
 // The event handle and State address can both be recycled. Assign a one-shot
-// identity instead. Zero disables reuse if the identity space is exhausted.
+// identity instead. Zero denotes an empty entry or an unknown producer.
 using Ticket = std::uint64_t;
 Ticket next_ticket() noexcept
 {
   static std::atomic<Ticket> next{1};
-  auto id = next.load(std::memory_order_relaxed);
-  while (id && !next.compare_exchange_weak(id, id + 1, std::memory_order_relaxed))
-  {}
-  return id;
+  return next.fetch_add(1, std::memory_order_relaxed);
 }
 
 // Copies of one Stream can submit concurrently. Racing misses may enqueue
@@ -50,7 +47,6 @@ class RecentWaits {
   public:
     bool contains(Ticket id) const noexcept
     {
-      if (!id) return false;
       for (auto const& entry : entries_)
         if (entry.load(std::memory_order_acquire) == id) return true;
       return false;
@@ -58,8 +54,7 @@ class RecentWaits {
 
     void remember(Ticket id) noexcept
     {
-      std::size_t i = 0;
-      if constexpr (capacity > 1) i = cursor_.fetch_add(1, std::memory_order_relaxed) % capacity;
+      auto const i = cursor_.fetch_add(1, std::memory_order_relaxed) % capacity;
       entries_[i].store(id, std::memory_order_release);
     }
 

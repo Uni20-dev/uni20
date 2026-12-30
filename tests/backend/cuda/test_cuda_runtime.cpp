@@ -658,6 +658,29 @@ TEST_F(CudaDeviceTest, RerecordingAnEventPreservesAnEnqueuedWait)
   replacement_gate.open();
 }
 
+TEST_F(CudaDeviceTest, EachConsumerWaitsForTheSameRecording)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 3});
+  auto& pool = runtime.device_resources(0).streams();
+  auto producer = pool.acquire();
+  auto first = pool.acquire();
+  auto second = pool.acquire();
+
+  uni20::test::CudaStreamGate gate;
+  gate.close(producer.native_handle(), 0);
+  auto completion = producer.record_completion();
+  ASSERT_TRUE(gate.wait_entered());
+  ASSERT_EQ(cudaStreamQuery(first.native_handle()), cudaSuccess);
+  ASSERT_EQ(cudaStreamQuery(second.native_handle()), cudaSuccess);
+  first.wait_on(completion);
+  second.wait_on(completion);
+  EXPECT_EQ(cudaStreamQuery(first.native_handle()), cudaErrorNotReady);
+  EXPECT_EQ(cudaStreamQuery(second.native_handle()), cudaErrorNotReady);
+  gate.open();
+  first.synchronize();
+  second.synchronize();
+}
+
 TEST_F(CudaDeviceTest, RecycledEventAfterConsumerReacquisitionIsANewDependency)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});

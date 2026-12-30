@@ -266,7 +266,6 @@ a wait successfully. Holding just the numbers lets the event return to its
 pool immediately after the last token goes away. Reusing an event or a state
 address gives the next recording a fresh ticket. Only equality matters.
 Ticket order says nothing about the order of operations on different streams.
-If ticket allocation is exhausted, zero disables matching for new identities.
 
 The history and a separate stream identity follow the native stream resource
 through moves and successive leases. Returning the stream to the pool drains
