@@ -475,6 +475,29 @@ uni20::complex<Real> projected_defect_delta(TridiagonalEigensystem<Real> const& 
   return result;
 }
 
+template <uni20::Real Real> Real real_time_defect_integral(TridiagonalEigensystem<Real> const& eigensystem, Real time)
+{
+  // A diagonal sign change makes the off-diagonals of time * T nonnegative.
+  // Its exponential then has nonnegative entries for every fraction of the
+  // interval. In the original basis the corner keeps one sign, so integrate
+  // first and take the modulus of the corner of phi_1(time * T).
+  std::size_t const dimension = eigensystem.eigenvalues.size();
+  Real corner{};
+  Real sensitivity{};
+  for (std::size_t col = 0; col < dimension; ++col)
+  {
+    Real const x = time * eigensystem.eigenvalues[col];
+    Real const phi = x == Real{} ? Real{1} : uni20::math::expm1(x) / x;
+    Real const first = eigensystem.eigenvectors[0, col];
+    Real const last = eigensystem.eigenvectors[dimension - 1, col];
+    corner += last * first * phi;
+    // Either component can have absolute error of order epsilon, even
+    // when their product is tiny and a growing mode amplifies the error.
+    sensitivity += (uni20::math::abs(first) + uni20::math::abs(last)) * phi;
+  }
+  return uni20::math::abs(corner) + uni20::numeric_limits<Real>::epsilon() * sensitivity;
+}
+
 template <uni20::Real Real, typename TimeScalar>
 Real hermitian_projected_defect_integral_estimate(uni20::DenseMatrix<Real> const& projected, Real initial_norm,
                                                   Real residual_norm, TimeScalar time)
@@ -509,14 +532,15 @@ Real hermitian_projected_defect_integral_estimate(uni20::DenseMatrix<Real> const
 
   auto const eigensystem = symmetric_tridiagonal_eigensystem(std::move(diagonal), std::move(subdiagonal), true);
 
-  // [JaweckiAuzingerKoch2020] writes the Krylov error through the defect
-  // integral L_m(t)v = int_0^t exp((t-s)A) D_m(s)v ds.
-  // For the unitary Hermitian case used by TDVP, ||exp((t-s)A)|| = 1 after
-  // folding the -i into the time coefficient, so the global action error is
-  // bounded by ||v|| h_{m+1,m} int_0^|t| |delta_m(s)| ds.  We integrate the
-  // projected scalar delta over theta in [0, 1].  The projected matrix is tiny
-  // compared with a tensor-network matvec, so a deterministic 1024-panel
-  // Simpson rule is a deliberate simple policy rather than a performance risk.
+  // [JaweckiAuzingerKoch2020] bounds the nonexpansive action error by
+  // ||v|| h_{m+1,m} |time| times the integral of |delta| over [0, 1].
+  if (complex_time.imag() == Real{})
+  {
+    Real const integral = real_time_defect_integral(eigensystem, complex_time.real());
+    return initial_norm * (residual_norm * time_magnitude) * integral;
+  }
+
+  // An oscillatory corner can change phase, so sample its modulus.
   constexpr int panel_count = 1024;
   static_assert(panel_count % 2 == 0);
 
@@ -658,8 +682,10 @@ make_hermitian_exponential_result(Ops& ops, Vector const& initial,
 ///          Hermitian nonexpansive actions may opt in with
 ///          `assume_nonexpansive`. `error_estimate` is the time-integrated
 ///          Hermitian defect estimate, while `endpoint_defect_estimate` keeps
-///          the final-time sampled defect. When the grid cannot resolve the
-///          integral, the projected exponential norm bounds the integrand.
+///          the final-time sampled defect. Real time uses the projected
+///          phi_1 function with a rounding allowance. For nonzero imaginary
+///          time components, unresolved quadrature uses the projected
+///          exponential norm to bound the integrand.
 ///          Breakdown alone never certifies the target.
 ///          Real vector spaces require real time. Complex vector spaces also
 ///          accept complex time, so `exp(-i t H) v` can use the Hermitian

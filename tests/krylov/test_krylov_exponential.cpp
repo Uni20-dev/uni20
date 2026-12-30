@@ -111,22 +111,19 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianDiagnosticsReportEndpointAn
   R const endpoint_defect = uni20::math::sinh(time);
   R const defect_integral = uni20::math::cosh(time) - R{1};
   R const tolerance = R{64} * C::epsilon();
-  // Composite Simpson on [0, 0.7]. Both fourth derivatives are bounded by one.
-  R const h = time / R{1024};
-  R const integral_tolerance = tolerance + time * h * h * h * h / R{180};
 
   EXPECT_EQ(result.projected_dimension, 2);
   EXPECT_EQ(result.matvec_count, 2);
   expect_error_at_most(result.final_residual_norm, R{1}, tolerance);
   expect_error_at_most(result.endpoint_defect_estimate, endpoint_defect, tolerance);
-  expect_error_at_most(result.defect_integral_estimate, defect_integral, integral_tolerance);
-  expect_error_at_most(result.error_estimate, defect_integral, integral_tolerance);
+  expect_error_at_most(result.defect_integral_estimate, defect_integral, tolerance);
+  expect_error_at_most(result.error_estimate, defect_integral, tolerance);
   EXPECT_GT(result.endpoint_defect_estimate, result.defect_integral_estimate);
 
   ASSERT_TRUE(result.diagnostics.has_value());
   expect_error_at_most(result.diagnostics->endpoint_defect_estimate, endpoint_defect, tolerance);
-  expect_error_at_most(result.diagnostics->defect_integral_estimate, defect_integral, integral_tolerance);
-  expect_error_at_most(result.diagnostics->error_estimate, defect_integral, integral_tolerance);
+  expect_error_at_most(result.diagnostics->defect_integral_estimate, defect_integral, tolerance);
+  expect_error_at_most(result.diagnostics->error_estimate, defect_integral, tolerance);
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovExponential, NonsymmetricFullSubspaceMatchesJordanExponential,
@@ -261,7 +258,7 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianAdaptiveToleranceUsesUnitar
 
   R const defect_integral = R{1} - uni20::math::cos(time);
   R const tolerance = R{64} * C::epsilon();
-  // Composite Simpson on [0, 0.7]. Both fourth derivatives are bounded by one.
+  // The fourth derivative of sin is bounded by one on [0, 0.7].
   R const h = time / R{1024};
   R const integral_tolerance = tolerance + time * h * h * h * h / R{180};
 
@@ -579,7 +576,7 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, RejectsAliasedDefectSamples, KrylovC
   expect_error_at_most(full.action.values[1], S{R{}, w / z * uni20::math::sin(z)}, R{16} * w * C::epsilon());
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponential, UnresolvedGridBoundsProjectedGrowth, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovExponential, RealAndComplexTimeBeyondGridResolution, KrylovCases::ProjectedReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -592,8 +589,93 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, UnresolvedGridBoundsProjectedGrowth,
     DenseHostVector<R> start{{R{2}, R{}, R{}}};
     KrylovExponentialParams<R> params{.krylov_dimension = 2};
     auto result = uni20::krylov::hermitian_krylov_exponential_action<R>(ops, start, sign, params);
-    expect_error_at_most(result.defect_integral_estimate, R{2} * uni20::math::exp(R{1}), R{8192} * C::epsilon());
+    R const expected = uni20::math::expm1(R{1}) + uni20::math::expm1(-R{2049}) / R{2049};
+    expect_error_at_most(result.defect_integral_estimate, expected, R{8192} * C::epsilon());
+
+    // A nonzero imaginary part still needs the spectral bound on an unresolved grid.
+    uni20::DenseMatrix<R> projected(2, 2);
+    projected[0, 0] = projected[1, 1] = a;
+    projected[0, 1] = projected[1, 0] = R{1025};
+    uni20::complex<R> const time{sign, R{1}};
+    R const estimate = uni20::krylov::detail::hermitian_projected_defect_integral_estimate(projected, R{2}, R{1}, time);
+    expect_error_at_most(estimate, R{2} * uni20::math::abs(time) * uni20::math::exp(R{1}), R{16384} * C::epsilon());
   }
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, RealDefectIntegralMatchesFineGrid, KrylovCases::ProjectedReal)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using uni20::krylov::detail::hermitian_projected_defect_integral_estimate;
+  uni20::DenseMatrix<R> zero(1, 1);
+  // phi_1(0) = 1. Both endpoint components contribute to the rounding allowance.
+  expect_equal(hermitian_projected_defect_integral_estimate(zero, R{1}, R{1}, R{1}), R{1} + R{2} * C::epsilon());
+
+  uni20::DenseMatrix<R> pair(2, 2);
+  pair[0, 0] = pair[0, 1] = pair[1, 0] = pair[1, 1] = R{1};
+  uni20::DenseMatrix<R> triple(3, 3);
+  triple[0, 1] = triple[1, 0] = R{3};
+  triple[1, 2] = triple[2, 1] = -R{4};
+  for (R const sign : {R{-1}, R{1}})
+  {
+    // Integrate the analytic corner entries independently of the projected eigensolver.
+    auto check = [&](auto const& projected, auto corner, R fourth_derivative_bound) {
+      constexpr int panels = 4096;
+      R const h = R{1} / R{panels};
+      R sum = uni20::math::abs(corner(sign));
+      for (int i = 1; i < panels; ++i)
+        sum += (i % 2 ? R{4} : R{2}) * uni20::math::abs(corner(sign * static_cast<R>(i) * h));
+      R const reference = h * sum / R{3};
+      R const quadrature_error = h * h * h * h * fourth_derivative_bound / R{180};
+      R const estimate = hermitian_projected_defect_integral_estimate(projected, R{1}, R{1}, uni20::complex<R>{sign});
+      expect_error_at_most(estimate, reference, quadrature_error + R{64} * C::epsilon() * reference);
+    };
+    check(pair, [](R s) { return uni20::math::expm1(R{2} * s) / R{2}; }, R{8} * uni20::math::exp(R{2}));
+    check(
+        triple, [](R s) { return -R{12} / R{25} * (uni20::math::cosh(R{5} * s) - R{1}); },
+        R{300} * uni20::math::cosh(R{5}));
+  }
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, LongHeatFlowConvergesBeforeFullDimension, KrylovCases::ProjectedReal)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  // A pulse at the first site of the open chain generates the coordinate
+  // basis. Even the smallest projection here has 260 * lambda_max > 1024.
+  constexpr int n = 80;
+  R const duration{260};
+  std::vector<R> matrix(n * n);
+  for (int i = 0; i < n; ++i)
+  {
+    matrix[i * n + i] = R{2};
+    if (i > 0) matrix[i * n + i - 1] = matrix[(i - 1) * n + i] = -R{1};
+  }
+  DenseHostVectorOps<R> ops(n, std::move(matrix));
+  DenseHostVector<R> start{std::vector<R>(n)};
+  start.values[0] = R{1};
+  KrylovExponentialParams<R> params{.krylov_dimension = 72,
+                                    .minimum_krylov_dimension = 64,
+                                    .relative_tolerance = R{1} / R{1000},
+                                    .assume_nonexpansive = true,
+                                    .throw_on_nonconvergence = false};
+  auto result = uni20::krylov::hermitian_krylov_exponential_action<R>(ops, start, -duration, params);
+  ASSERT_TRUE(result.converged);
+  EXPECT_LT(result.matvec_count, params.krylov_dimension);
+  EXPECT_GT(result.error_estimate, R{});
+  EXPECT_LE(result.error_estimate, result.target_error);
+
+  // Independent discrete sine expansion of exp(-duration * L) e_1.
+  auto error = result.action;
+  for (int k = 1; k <= n; ++k)
+  {
+    R const angle = uni20::pi<R> * static_cast<R>(k) / R{n + 1};
+    R const lambda = R{2} * (R{1} - uni20::math::cos(angle));
+    R const weight = R{2} / R{n + 1} * uni20::math::sin(angle) * uni20::math::exp(-duration * lambda);
+    for (int i = 1; i <= n; ++i)
+      error.values[i - 1] -= weight * uni20::math::sin(static_cast<R>(i) * angle);
+  }
+  expect_error_at_most(ops.norm(error), R{}, result.target_error);
 }
 
 template <class C> void check_long_time_action(typename C::scalar_type time, typename C::real_type shift)
@@ -617,7 +699,15 @@ template <class C> void check_long_time_action(typename C::scalar_type time, typ
   ASSERT_EQ(result.matvec_count, 3);
   EXPECT_GT(result.final_residual_norm, R{});
   R const bound = result.initial_norm * result.final_residual_norm * duration;
-  expect_error_at_most(result.error_estimate, bound, params.relative_tolerance * bound);
+  R expected = bound;
+  if constexpr (!C::is_complex)
+  {
+    // The first three components give spectral weights 1/6, 4/6, 1/6.
+    // The projected corner is sqrt(2)/6 times (1 - exp(-s))^2.
+    R const integral = duration + R{2} * uni20::math::expm1(-duration) - uni20::math::expm1(-R{2} * duration) / R{2};
+    expected = result.initial_norm * result.final_residual_norm * uni20::math::sqrt(R{2}) / R{6} * integral;
+  }
+  expect_error_at_most(result.error_estimate, expected, params.relative_tolerance * bound);
   EXPECT_LE(result.error_estimate, result.target_error);
 
   auto error = result.action;

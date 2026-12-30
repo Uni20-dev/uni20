@@ -48,32 +48,28 @@ operators are much more likely to exhibit severe post-threshold residual rebound
 
 ## Defect-Integral Stopping Rule
 
-The Hermitian exponential action reports both the final-time defect norm,
+Write the time coefficient as `tau = sigma t` with `t = |tau|` and
+`|sigma| = 1`. The Hermitian action reports the final-time defect norm
+as `endpoint_defect_estimate`. At zero time the integrated defect is zero.
 
 ```text
-h_{m+1,m} |delta_m(t)| ||v||,
-delta_m(s) = e_m^* exp(sigma s H_m) e_1.
+delta_m(s) = e_m^* exp(sigma s H_m) e_1
+endpoint_defect_estimate = ||v|| h_{m+1,m} |delta_m(t)|
 ```
 
-as `endpoint_defect_estimate`. Both `defect_integral_estimate` and the
-Hermitian `error_estimate` use the integrated defect, with a spectral
-bound when the quadrature cannot resolve it.
-
-For a nonexpansive exponential, JAK starts from
+For a nonexpansive exponential, the JAK defect identity gives
 
 ```text
-L_m(t)v = int_0^t exp(sigma (t-s) A) D_m(s)v ds,
-D_m(s)v = sigma h_{m+1,m} delta_m(s) v_{m+1}.
+L_m(t)v = int_0^t exp(sigma (t-s) A) D_m(s)v ds
+D_m(s)v = sigma ||v|| h_{m+1,m} delta_m(s) v_{m+1}
+||L_m(t)v|| <= ||v|| h_{m+1,m} int_0^t |delta_m(s)| ds
 ```
 
-This gives the computable bound
-
-```text
-||L_m(t)v|| <= h_{m+1,m} int_0^t |delta_m(s)| ds.
-```
+Both `defect_integral_estimate` and the Hermitian `error_estimate` report
+the estimate of this last expression.
 
 The direct integral is therefore the natural quantity to target for adaptive
-stopping. The cheap HL/JAK bound
+stopping. For a unit input vector the HL/JAK bound
 
 ```text
 h_{m+1,m} gamma_m |t|^m / m!
@@ -95,20 +91,46 @@ For a `1e-8` target, the direct integral accepts `m=40` on this fixture. The
 endpoint-defect estimator accepts much later, around `m=64`, and the HL bound
 later still, around `m=69`.
 
-The native Hermitian action implements this direct-integral target for the
-nonexpansive path:
+For both fixed and adaptive dimensions the solver diagonalizes the real
+symmetric tridiagonal projection `H_m = Q Lambda Q^T`. It estimates
+the integral on the unit interval and scales it by
+`||v|| h_{m+1,m} |tau|`. The adaptive path accepts the first eligible
+dimension whose estimate times the configured safety factor is at most
+`relative_tolerance * ||v||`.
 
-1. Diagonalize the projected Hermitian matrix `H_m = Q Lambda Q^*`.
-2. Evaluate `delta_m(s) = e_m^* Q exp(sigma s Lambda) Q^* e_1`.
-3. Integrate `abs(delta_m(s))` on `[0, |t|]` with a deterministic 1024-panel
-   Simpson rule. For a nonzero remainder, a panel must span at most one
-   radian of relative phase between extremal eigenvalues and at most one
-   unit of real exponent for each eigenvalue. Otherwise use the spectral
-   bound below. This avoids accepting unresolved oscillations such as
-   `abs(sin(1024 pi theta))` whose samples all vanish on this grid.
-   The resolution check alone gives no quadrature error bound.
-4. Accept the first projected dimension whose estimate, multiplied by the
-   configured safety factor, is at most `relative_tolerance * ||v||`.
+### Real time
+
+When `Im(tau) = 0`, a diagonal matrix of signs makes each off-diagonal
+entry of `tau H_m` nonnegative. Choose each successive sign from the
+previous one and the sign of their connecting entry. A scalar shift then
+makes the whole matrix entrywise nonnegative, so the exponential series
+has nonnegative entries for every fraction `theta` in `[0, 1]`. Undoing
+the shift multiplies by a positive scalar. Undoing the sign changes
+multiplies the corner by a fixed sign. Thus the modulus can be taken
+after integration, for either growth or decay.
+
+```text
+phi_1(x) = expm1(x) / x,   phi_1(0) = 1
+p_k = phi_1(tau lambda_k)
+int_0^1 |delta_m(theta t)| dtheta = |sum_k Q[m,k] Q[1,k] p_k|
+rounding allowance = epsilon sum_k (|Q[m,k]| + |Q[1,k]|) p_k
+```
+
+The estimate adds the allowance before scaling. Each eigenvector
+component can have absolute error of order epsilon even when its product
+with the opposite component is tiny. This first-order allowance accounts
+for both components. Strong projected growth can make the allowance
+conservative, especially in single precision.
+
+### Time with a nonzero imaginary part
+
+The solver integrates `|delta_m(theta t)|` with a 1024-panel Simpson rule.
+Each panel must span at most one radian of relative phase between extremal
+eigenvalues and at most one unit of real exponent for each eigenvalue.
+The resolution check catches aliasing such as `abs(sin(1024 pi theta))`,
+whose samples all vanish on this grid. It gives no quadrature error bound.
+If either limit is exceeded, even decay with a nonzero imaginary part
+uses the spectral bound below.
 
 For a time coefficient `tau` and projected eigenvalues in `[lo, hi]`, the
 magnitude of each entry of `exp(theta tau H_m)` is bounded by its spectral

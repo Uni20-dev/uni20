@@ -247,6 +247,14 @@ At the dimension limit, even a numerical breakdown must pass the same
 estimate test. A zero remainder gives a zero defect. The test controls
 the estimated projection error and excludes dense solver roundoff.
 
+Both fixed and adaptive projections use the same [integrated defect](exponential_estimators.md#defect-integral-stopping-rule).
+For real time of either sign, the projected corner keeps one sign. Its
+integral is a corner of the projected `phi_1` function. The estimate adds
+an allowance for rounding in the eigenvector components. A nonzero
+imaginary part requires quadrature, even for a decaying action. If the
+grid cannot resolve the phase or the real exponent, the estimate uses a
+spectral bound that can be conservative for long decay.
+
 Taylor estimates roundoff as `epsilon * scaling_steps * peak_norm`. The peak
 includes the initial vector and each completed step, at a cost of one extra
 vector norm per step. This is a heuristic. It cannot bound cancellation or
@@ -483,7 +491,8 @@ and should be changed deliberately.
 | Symmetric restart shift count | `order - retained_count` | symmetric restart | Number of unwanted Ritz values used as implicit shifts. |
 | Exponential action breakdown threshold | `10 * epsilon` | exponential actions | Treats a tiny expansion residual as invariant-subspace breakdown. |
 | Hermitian exponential adaptive acceptance | direct defect integral `<= relative_tolerance * ||v|| / estimate_safety_factor` | unitary/nonexpansive Hermitian exponential action | Stops at the first projected dimension satisfying the Jawecki-Auzinger-Koch defect-integral bound. |
-| Hermitian defect-integral quadrature | 1024-panel Simpson rule over the projected scalar defect | unitary/nonexpansive Hermitian exponential action | Use the [spectral bound](exponential_estimators.md) if a panel spans more than one radian of relative phase or one unit of real exponent. |
+| Hermitian defect integral for real time | Projected `phi_1` corner plus a rounding allowance | Fixed and adaptive Hermitian actions | Applies whenever the imaginary part of the time coefficient is zero. |
+| Hermitian defect-integral quadrature | 1024-panel Simpson rule over the projected scalar defect | Time with a nonzero imaginary part | Use the [spectral bound](exponential_estimators.md#defect-integral-stopping-rule) if a panel spans more than one radian of relative phase or one unit of real exponent. |
 | Taylor action step norm limit | `0.5` | Taylor exponential action | Keeps each scaled Taylor step in the monotone tail-bound regime. |
 | Taylor default truncation budget | `100 * epsilon` | Taylor exponential action | The default total target also includes the roundoff estimate. |
 
@@ -515,7 +524,7 @@ matvec count, initial norm, final Krylov residual norm, a top-level
 `error_estimate`, endpoint defect estimate, Hermitian defect-integral estimate,
 target error, convergence state, happy-breakdown state, and optional summary
 diagnostics. For Hermitian actions, `error_estimate` is the defect integral
-estimated by quadrature or bounded using the projected exponential norm.
+estimated by the real-time formula, quadrature or the spectral bound.
 For nonsymmetric Arnoldi actions, it is currently the endpoint defect
 estimate. A future Arnoldi defect-integral rule must include a nonexpansive or
 semigroup-growth bound; the projected scalar defect integral alone is only a
