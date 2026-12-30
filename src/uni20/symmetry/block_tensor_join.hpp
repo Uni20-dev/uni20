@@ -280,7 +280,9 @@ auto replace_join_key(BlockKey<N> const& key, std::array<std::size_t, M> const& 
   std::array<std::size_t, N - Removed + M> result{};
   for (std::size_t i = 0; i < N - Removed; ++i)
     result[Outputs ? M + i : i] = key.coordinate(Outputs ? Removed + i : i);
-  std::ranges::copy(replacement, result.begin() + (Outputs ? 0 : N - Removed));
+  // A loop: GCC 13.4 reports an overflow in std::ranges::copy of one element here.
+  for (std::size_t i = 0; i < M; ++i)
+    result[(Outputs ? 0 : N - Removed) + i] = replacement[i];
   return BlockKey<N - Removed + M>{result};
 }
 

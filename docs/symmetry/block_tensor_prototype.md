@@ -542,7 +542,7 @@ nonzero value violates the storage precondition.
 `ParallelSeparateSparseBlockStorage` uses the same independently owning block
 representation as `SeparateSparseBlockStorage`, but selects synchronous
 scheduler-batch execution for block operations. Pairwise contraction groups
-the worklist by result ordinal and executes one batch item per result block.
+the worklist by result key and executes one batch item per result block.
 Every contribution to that block stays in the same item and retains canonical
 accumulation order, so no two items write the same dense block. The active
 scheduler controls serial debug ordering or TBB parallelism, and the result is
@@ -726,9 +726,9 @@ normalized dense descriptor. A host block's mdspec may already be an mdspan.
 CUDA and other deferred storage use descriptor-backed mdspec metadata.
 
 Canonical block ordinals are stable for the lifetime of the tensor because
-block structure is immutable. They are execution bindings, not logical block
-identity: worklists retain `BlockKey` values and acquire ordinals only during
-storage lowering.
+block structure is immutable. Worklists retain `BlockKey` values for logical
+identity. Pairwise matching also records the ordinals of the two input blocks
+in the operands' own key order, including for mapped views.
 
 Generic algorithms iterate stored blocks or use `find_block`. Algorithms
 constrained to `CompleteBlockStorage` may use legal-key iteration and direct
@@ -961,11 +961,14 @@ BlockTensor-level operations select legal block combinations. Dense kernels do
 not decide quantum-number compatibility and must never receive a silent dense
 projection of the entire symmetry-aware tensor.
 
-The mathematical planner is storage-independent. Its worklist carries logical
-input and output keys. Storage lowering binds those keys to stable local
-ordinals now and later to location-aware records. The first implementation
-records whether a binding initializes or accumulates an output block before
-submitting any numerical work.
+Pairwise contraction stably sorts the products by result key once per call.
+Within each group, products retain their original left-major, right-minor
+order. The first product initializes the block and the rest accumulate into
+it. Scanning the groups gives the unique sparse result keys and their
+ordinals. For complete or fixed storage, a forward scan of the stored keys
+accounts for additional blocks, which receive zero. A repartitioned result
+also needs its distinct keys ordered in the owning tensor's boundary order.
+The worklist lasts only for this call.
 
 ## 12. Initial Tensor-Network Aliases
 

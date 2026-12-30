@@ -186,8 +186,7 @@ Plan make_plan(Bindings const& bindings, Left const& left, Right const& right, s
   std::size_t last = std::numeric_limits<std::size_t>::max();
   for (auto const& binding : bindings)
   {
-    auto const& logical = binding.logical;
-    auto const key = coordinates<keys>(logical.right_key);
+    auto const key = coordinates<keys>(binding.right_key);
     auto [it, added] = contracted.try_emplace(key);
     if (added)
     {
@@ -219,9 +218,9 @@ Plan make_plan(Bindings const& bindings, Left const& left, Right const& right, s
     auto const [index, k] = it->second;
     auto& product = products[index];
     auto& axes = indices[index];
-    auto const m = slice(axes.m, product.m, coordinates<rows>(logical.left_key),
+    auto const m = slice(axes.m, product.m, coordinates<rows>(binding.left_key),
                          [&] { return dimension(left.block_by_ordinal(binding.left_ordinal), 0, split); });
-    auto const n = slice(axes.n, product.n, coordinates<columns>(logical.right_key, keys), [&] {
+    auto const n = slice(axes.n, product.n, coordinates<columns>(binding.right_key, keys), [&] {
       return dimension(right.block_by_ordinal(binding.right_ordinal), inner, Traits::right_type::dense_block_order());
     });
     if (!m.size || !n.size) return {};
