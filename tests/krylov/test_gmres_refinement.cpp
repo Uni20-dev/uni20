@@ -109,8 +109,8 @@ UNI20_PRECISION_TEST_FOR(GmresRefinement, NormalizesBeforeNarrowingTinyResidual,
                                  .transfer = transfer};
   auto info = gmres_refine_with_info(context, x, b, {.max_corrections = 20});
   ASSERT_TRUE(info.succeeded());
-  expect_error_at_most(x.values[0], b.values[0], C::real(8) * C::epsilon());
-  expect_error_at_most(x.values[1], b.values[1], C::real(8) * C::epsilon());
+  for (std::size_t i = 0; i < b.values.size(); ++i)
+    expect_error_at_most(x.values[i], b.values[i], C::real(8) * C::epsilon() * math::abs(b.values[i]));
   EXPECT_GT(info.corrections, 0);
 }
 

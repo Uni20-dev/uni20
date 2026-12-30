@@ -2,6 +2,7 @@
 
 #include "../../numerics/matrix_exponential_cases.hpp"
 
+#include <uni20/core/math_constants.hpp>
 #include <uni20/core/scalar_concepts.hpp>
 #include <uni20/linalg/backends/cpu/matrix_exponential.hpp>
 #include <uni20/tensor/transform.hpp>
@@ -9,8 +10,6 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
-#include <limits>
-#include <numbers>
 #include <type_traits>
 
 namespace
@@ -20,61 +19,30 @@ namespace cpu_linalg = uni20::linalg::backends::cpu;
 
 template <typename Scalar> using DenseMatrix = uni20::DenseMatrix<Scalar>;
 
-template <typename Scalar> double DefaultTolerance()
-{
-  if constexpr (std::is_same_v<uni20::make_real_t<Scalar>, float>)
-  {
-    return 1.0e-5;
-  }
-  else
-  {
-    return 1.0e-12;
-  }
-}
+template <class Scalar> using Case = uni20::test::PrecisionContext<uni20::make_real_t<Scalar>, uni20::Complex<Scalar>>;
 
-template <typename Scalar> double RelaxedTolerance()
+template <class Scalar>
+void ExpectMatrixNear(DenseMatrix<Scalar> const& actual, DenseMatrix<Scalar> const& expected, int epsilons = 16)
 {
-  if constexpr (std::is_same_v<uni20::make_real_t<Scalar>, float>)
-  {
-    return 5.0e-4;
-  }
-  else
-  {
-    return 1.0e-10;
-  }
-}
-
-template <typename Scalar>
-void ExpectMatrixNear(DenseMatrix<Scalar> const& actual, DenseMatrix<Scalar> const& expected, double tol)
-{
+  using C = Case<Scalar>;
   ASSERT_EQ(actual.rows(), expected.rows());
   ASSERT_EQ(actual.cols(), expected.cols());
-
+  auto const tolerance = C::real(epsilons) * C::epsilon();
   for (uni20::index_type i = 0; i < actual.rows(); ++i)
   {
     for (uni20::index_type j = 0; j < actual.cols(); ++j)
     {
-      double const difference = static_cast<double>(std::abs(actual[i, j] - expected[i, j]));
-      double const magnitude = std::max(1.0, static_cast<double>(std::abs(expected[i, j])));
-      EXPECT_LE(difference, tol * magnitude)
-          << "entry (" << i << ", " << j << ") differs: actual=" << actual[i, j] << " expected=" << expected[i, j];
+      SCOPED_TRACE(::testing::Message() << "entry (" << i << ", " << j << ")");
+      auto const magnitude = std::max(C::real(1), uni20::math::abs(expected[i, j]));
+      uni20::test::expect_error_at_most(actual[i, j], expected[i, j], tolerance * magnitude);
     }
   }
 }
 
-template <typename Scalar> void ExpectFiniteBounded(Scalar const& value, double bound)
+template <typename Scalar> void ExpectFiniteBounded(Scalar const& value, uni20::make_real_t<Scalar> bound)
 {
-  if constexpr (uni20::Complex<Scalar>)
-  {
-    EXPECT_TRUE(std::isfinite(static_cast<double>(value.real()))) << "value=" << value;
-    EXPECT_TRUE(std::isfinite(static_cast<double>(value.imag()))) << "value=" << value;
-  }
-  else
-  {
-    EXPECT_TRUE(std::isfinite(static_cast<double>(value))) << "value=" << value;
-  }
-
-  EXPECT_LT(static_cast<double>(std::abs(value)), bound) << "value=" << value;
+  EXPECT_TRUE(uni20::isfinite(value)) << "value=" << value;
+  EXPECT_LT(uni20::math::abs(value), bound) << "value=" << value;
 }
 
 template <typename Scalar> DenseMatrix<Scalar> MakeIdentity(std::size_t order)
@@ -147,8 +115,11 @@ template <typename Scalar> Scalar MakeLargeNilpotent()
 
 template <typename Scalar> class MatrixExponentialTypedTest : public ::testing::Test {};
 
-using MatrixExponentialTypes = ::testing::Types<float, double, long double, uni20::complex<float>,
-                                                uni20::complex<double>, uni20::complex<long double>>;
+using MatrixExponentialTypes = ::testing::Types<
+#if UNI20_HAS_FLOAT128 && defined(MPLAPACK_BINARY128_MODE) && (MPLAPACK_BINARY128_MODE != MPLAPACK_BINARY128_MODE_LDBL)
+    uni20::float128, uni20::complex<uni20::float128>,
+#endif
+    float, double, long double, uni20::complex<float>, uni20::complex<double>, uni20::complex<long double>>;
 TYPED_TEST_SUITE(MatrixExponentialTypedTest, MatrixExponentialTypes);
 
 TYPED_TEST(MatrixExponentialTypedTest, ZeroMatrixReturnsIdentity)
@@ -160,7 +131,7 @@ TYPED_TEST(MatrixExponentialTypedTest, ZeroMatrixReturnsIdentity)
   DenseMatrix<Scalar> const result = cpu_linalg::matrix_exponential(matrix, Real{1});
   DenseMatrix<Scalar> const expected = MakeIdentity<Scalar>(3);
 
-  ExpectMatrixNear(result, expected, DefaultTolerance<Scalar>());
+  ExpectMatrixNear(result, expected);
 }
 
 TYPED_TEST(MatrixExponentialTypedTest, RejectsNaNEntryBeforeZeroNormShortcut)
@@ -183,36 +154,59 @@ TYPED_TEST(MatrixExponentialTypedTest, ScalarMatrixMatchesScalarExponential)
 
   DenseMatrix<Scalar> const result = cpu_linalg::matrix_exponential(matrix, Real{1});
 
-  Scalar const expected = std::exp(entry);
-  double const tolerance = DefaultTolerance<Scalar>();
-  double const diff = static_cast<double>(std::abs(result[0, 0] - expected));
-  double const magnitude = std::max(1.0, static_cast<double>(std::abs(expected)));
-  EXPECT_LE(diff, tolerance * magnitude);
+  Scalar const expected = uni20::math::exp(entry);
+  uni20::test::expect_error_at_most(result[0, 0], expected,
+                                    Real{16} * Case<Scalar>::epsilon() * uni20::math::abs(expected));
 }
 
-TEST(MatrixExponentialTest, RealMatrixWithComplexMultiplierPromotesToComplex)
+TYPED_TEST(MatrixExponentialTypedTest, ComplexTimeProducesComplexExponential)
 {
-  DenseMatrix<double> matrix(1, 1);
-  matrix[0, 0] = 2.0;
-
-  uni20::complex<double> const time{0.0, std::numbers::pi / 2.0};
+  using C = Case<TypeParam>;
+  using R = typename C::real_type;
+  using Z = uni20::complex<R>;
+  auto matrix = C::matrix(1, 1);
+  matrix[0, 0] = C::scalar(R{1}, -R{1} / R{4});
+  Z const time{R{1} / R{5}, -R{3} / R{10}};
   auto const result = cpu_linalg::matrix_exponential(matrix, time);
-
-  static_assert(std::is_same_v<decltype(result), DenseMatrix<uni20::complex<double>> const>);
-  uni20::complex<double> const expected = std::exp(time * matrix[0, 0]);
-  EXPECT_LE(std::abs(result[0, 0] - expected), 1.0e-12);
+  static_assert(std::is_same_v<decltype(result), DenseMatrix<Z> const>);
+  Z const expected = uni20::math::exp(time * matrix[0, 0]);
+  uni20::test::expect_error_at_most(result[0, 0], expected, R{16} * C::epsilon());
 }
 
-TEST(MatrixExponentialTest, ComplexMatrixWithComplexMultiplierUsesComplexTime)
+TYPED_TEST(MatrixExponentialTypedTest, SpectralRadiusReachesOneNormAcrossPadeDegrees)
 {
-  DenseMatrix<uni20::complex<double>> matrix(1, 1);
-  matrix[0, 0] = uni20::complex<double>{1.0, -0.25};
-
-  uni20::complex<double> const time{0.2, -0.3};
-  auto const result = cpu_linalg::matrix_exponential(matrix, time);
-
-  uni20::complex<double> const expected = std::exp(time * matrix[0, 0]);
-  EXPECT_LE(std::abs(result[0, 0] - expected), 1.0e-12);
+  using C = Case<TypeParam>;
+  using R = typename C::real_type;
+  using S = TypeParam;
+  // The exchange matrix J has eigenvalues +/-1 and J^2 = I. For t = x or i*x,
+  // both the spectral radius and the one-norm of t*J are x. These dyadic points
+  // cover all five degrees and squaring for each precision, independently of
+  // the implementation's table. Several sit just below the binary64 cutoffs.
+  DenseMatrix<R> matrix(2, 2);
+  matrix[0, 1] = matrix[1, 0] = R{1};
+  for (R x : {R{1} / 131072, R{1} / 512, R{15} / 1024, R{1} / 32, R{1} / 8, R{15} / 64, R{1} / 2, R{7} / 8, R{3} / 2,
+              R{2}, R{3}, R{5}, R{8}})
+  {
+    SCOPED_TRACE(uni20::format_scalar(x));
+    auto expected = C::matrix(2, 2);
+    S time;
+    if constexpr (C::is_complex)
+    {
+      time = S{R{}, x};
+      expected[0, 0] = expected[1, 1] = uni20::math::cos(x);
+      expected[0, 1] = expected[1, 0] = S{R{}, uni20::math::sin(x)};
+    }
+    else
+    {
+      time = x;
+      expected[0, 0] = expected[1, 1] = uni20::math::cosh(x);
+      expected[0, 1] = expected[1, 0] = uni20::math::sinh(x);
+    }
+    auto const result = cpu_linalg::matrix_exponential(matrix, time);
+    // Positive real time amplifies solve errors near the top of the unscaled range.
+    int const epsilons = !C::is_complex && x > R{3} ? 128 : 16;
+    ExpectMatrixNear(result, expected, x <= R{1} ? 8 : epsilons);
+  }
 }
 
 TYPED_TEST(MatrixExponentialTypedTest, SkewSymmetricGeneratesRotation)
@@ -225,42 +219,63 @@ TYPED_TEST(MatrixExponentialTypedTest, SkewSymmetricGeneratesRotation)
   matrix[1, 0] = MakeOne<Scalar>();
   matrix[1, 1] = MakeZero<Scalar>();
 
-  Real const angle = std::numbers::pi_v<Real> / Real{2};
+  Real const angle = uni20::pi<Real> / Real{2};
   DenseMatrix<Scalar> const result = cpu_linalg::matrix_exponential(matrix, angle);
 
   DenseMatrix<Scalar> expected(2, 2);
-  Real const cosine = std::cos(angle);
-  Real const sine = std::sin(angle);
+  Real const cosine = uni20::math::cos(angle);
+  Real const sine = uni20::math::sin(angle);
   expected[0, 0] = Scalar(cosine);
   expected[0, 1] = Scalar(-sine);
   expected[1, 0] = Scalar(sine);
   expected[1, 1] = Scalar(cosine);
 
-  ExpectMatrixNear(result, expected, RelaxedTolerance<Scalar>());
+  ExpectMatrixNear(result, expected);
 }
 
-TEST(MatrixExponentialTest, LongDoubleNilpotentUsesExtendedPrecisionScaling)
+TYPED_TEST(MatrixExponentialTypedTest, ThreeDimensionalRotationRetainsAnglePrecision)
 {
-  DenseMatrix<long double> matrix = MakeZeroMatrix<long double>(2);
-  long double const large = std::ldexp(1.0L, uni20::numeric_limits<long double>::max_exponent - 2);
-  ASSERT_TRUE(std::isfinite(large));
-  matrix[0, 1] = large;
+  using C = Case<TypeParam>;
+  using R = typename C::real_type;
+  // Rotation about (3,4,0)/5. The low bits in time change the result even
+  // for formats wider than double.
+  auto matrix = C::matrix(3, 3);
+  matrix[0, 2] = C::scalar(4);
+  matrix[2, 0] = C::scalar(-4);
+  matrix[1, 2] = C::scalar(-3);
+  matrix[2, 1] = C::scalar(3);
+  R const time = R{1} / 8 + C::gap();
+  R const c = uni20::math::cos(5 * time);
+  R const s = uni20::math::sin(5 * time);
+  auto expected = C::matrix(3, 3);
+  expected[0, 0] = (9 + 16 * c) / 25;
+  expected[1, 1] = (16 + 9 * c) / 25;
+  expected[2, 2] = c;
+  expected[0, 1] = expected[1, 0] = 12 * (1 - c) / 25;
+  expected[0, 2] = 4 * s / 5;
+  expected[1, 2] = -3 * s / 5;
+  expected[2, 0] = -expected[0, 2];
+  expected[2, 1] = -expected[1, 2];
+  ExpectMatrixNear(cpu_linalg::matrix_exponential(matrix, time), expected);
+}
 
-  DenseMatrix<long double> const result = cpu_linalg::matrix_exponential(matrix, 1.0L);
-
-  long double constexpr tolerance = 1.0e-12L;
-  EXPECT_LE(std::abs(result[0, 0] - 1.0L), tolerance);
-  EXPECT_LE(std::abs(result[1, 0]), tolerance);
-  EXPECT_LE(std::abs(result[1, 1] - 1.0L), tolerance);
-  EXPECT_LE(std::abs((result[0, 1] - large) / large), tolerance);
+TYPED_TEST(MatrixExponentialTypedTest, PrescalingPreservesNilpotentEntry)
+{
+  using C = Case<TypeParam>;
+  using R = typename C::real_type;
+  R const large = uni20::math::ldexp(R{1} + C::gap(), uni20::numeric_limits<R>::max_exponent - 2);
+  ASSERT_TRUE(uni20::isfinite(large));
+  auto matrix = C::matrix(2, 2);
+  matrix[0, 1] = C::scalar(large, -large / 2);
+  auto expected = MakeIdentity<TypeParam>(2);
+  expected[0, 1] = matrix[0, 1];
+  ExpectMatrixNear(cpu_linalg::matrix_exponential(matrix, R{1}), expected);
 }
 
 TYPED_TEST(MatrixExponentialTypedTest, HugeSkewSymmetricGeneratorMatchesAnalyticalRotation)
 {
   using Scalar = TypeParam;
-  using Real = uni20::make_real_t<Scalar>;
-  using Case = uni20::test::PrecisionContext<Real, uni20::Complex<Scalar>>;
-  uni20::test::expect_large_planar_rotations<Case>();
+  uni20::test::expect_large_planar_rotations<Case<Scalar>>();
 }
 
 TYPED_TEST(MatrixExponentialTypedTest, ShiftedRotationRetainsExponentialGrowth)
@@ -281,7 +296,7 @@ TYPED_TEST(MatrixExponentialTypedTest, ShiftedRotationRetainsExponentialGrowth)
   expected[0, 0] = expected[1, 1] = Scalar(growth * uni20::math::cos(angle));
   expected[1, 0] = Scalar(growth * uni20::math::sin(angle));
   expected[0, 1] = -expected[1, 0];
-  ExpectMatrixNear(result, expected, DefaultTolerance<Scalar>());
+  ExpectMatrixNear(result, expected);
 }
 
 TEST(MatrixExponentialTest, ImaginaryTimeRotationGeneratesHyperbolicFunctions)
@@ -295,7 +310,7 @@ TEST(MatrixExponentialTest, ImaginaryTimeRotationGeneratesHyperbolicFunctions)
   expected[0, 0] = expected[1, 1] = std::cosh(time);
   expected[0, 1] = {0, -std::sinh(time)};
   expected[1, 0] = {0, std::sinh(time)};
-  ExpectMatrixNear(result, expected, DefaultTolerance<double>());
+  ExpectMatrixNear(result, expected);
 }
 
 template <typename Scalar> void RunOverflowedOneNormSkewSymmetricGeneratorStaysFinite()
@@ -344,14 +359,14 @@ TYPED_TEST(MatrixExponentialTypedTest, HighNormJordanBlockMatchesAnalyticSolutio
 
   DenseMatrix<Scalar> const result = cpu_linalg::matrix_exponential(matrix, Real{1});
 
-  Scalar const exp_diag = std::exp(diag);
+  Scalar const exp_diag = uni20::math::exp(diag);
   DenseMatrix<Scalar> expected(2, 2);
   expected[0, 0] = exp_diag;
   expected[0, 1] = exp_diag * off;
   expected[1, 0] = MakeZero<Scalar>();
   expected[1, 1] = exp_diag;
 
-  ExpectMatrixNear(result, expected, RelaxedTolerance<Scalar>());
+  ExpectMatrixNear(result, expected, 128);
 }
 
 TYPED_TEST(MatrixExponentialTypedTest, NilpotentChainMatchesSeries)
@@ -377,5 +392,5 @@ TYPED_TEST(MatrixExponentialTypedTest, NilpotentChainMatchesSeries)
   expected[1, 2] = large;
   expected[0, 2] = Scalar{Real{0.5}} * large * large;
 
-  ExpectMatrixNear(result, expected, RelaxedTolerance<Scalar>());
+  ExpectMatrixNear(result, expected, 128);
 }

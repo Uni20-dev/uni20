@@ -19,13 +19,30 @@
 
 namespace uni20::linalg::detail::expm
 {
-constexpr std::array<double, 5> kThetaBounds{
-    1.495585217958292e-2, // theta_3
-    2.539398330063230e-1, // theta_5
-    9.504178996162932e-1, // theta_7
-    2.097847961257068,    // theta_9
-    5.371920351148152     // theta_13
-};
+// Higham's backward-error bounds for Padé degrees 3, 5, 7, 9, 13 in that order.
+// Keep the original binary64 decisions for float and double. For wider formats
+// round the roots down at 64 and 113 bits. Each integer chunk and binary scale
+// is exact in its target type. See docs/linalg/dense_operation_contracts.md.
+template <class R> consteval std::array<R, 5> theta_bounds()
+{
+  constexpr int bits = numeric_limits<R>::digits();
+  if constexpr (bits <= 53)
+    return {R(1.495585217958292e-2), R(2.539398330063230e-1), R(9.504178996162932e-1), R(2.097847961257068),
+            R(5.371920351148152)};
+  else if constexpr (bits <= 64)
+    return {R(0x8985ba275badd88eULL) * R(0x1p-71L), R(0xf2a641179376328cULL) * R(0x1p-67L),
+            R(0x8d3c773e52575487ULL) * R(0x1p-64L), R(0xb020569ce5187500ULL) * R(0x1p-63L),
+            R(0x80c99aae72b57124ULL) * R(0x1p-61L)};
+  else
+  {
+    static_assert(bits <= 113);
+    return {R(0xf5097b47b2729bdaULL) * R(0x1p-80L) + R(0x0fead8393e676ULL) * R(0x1p-129L),
+            R(0x8209720197ef5947ULL) * R(0x1p-71L) + R(0x068273520726cULL) * R(0x1p-120L),
+            R(0xc7cfae152c3f969aULL) * R(0x1p-68L) + R(0x02e3101b7bfd1ULL) * R(0x1p-117L),
+            R(0xd5d0808a048b5343ULL) * R(0x1p-66L) + R(0x1b49b3ffba4c5ULL) * R(0x1p-115L),
+            R(0x8c427cc59c056b60ULL) * R(0x1p-63L) + R(0x0a47a30a4c167ULL) * R(0x1p-112L)};
+  }
+}
 
 template <typename Scalar, typename Integer> constexpr Scalar exact_integer(Integer value)
 {
@@ -262,7 +279,7 @@ template <class Matrix> int compute_scaling_exponent(Matrix const& A4, Matrix co
     return 0;
   }
 
-  Real const ratio = eta / static_cast<Real>(kThetaBounds.back());
+  Real const ratio = eta / theta_bounds<Real>().back();
   if (ratio <= Real{1})
   {
     return 0;
@@ -297,10 +314,11 @@ template <class Matrix, class Log2MaxEntry> Matrix exponential(Matrix A, Log2Max
   using Real = make_real_t<tensor_element_t<Matrix>>;
   Real const normA = matrix_norm_host(A, MatrixNorm::One);
   if (normA == Real{}) return make_identity(A);
-  if (normA <= static_cast<Real>(kThetaBounds[0])) return pade3(A);
-  if (normA <= static_cast<Real>(kThetaBounds[1])) return pade5(A);
-  if (normA <= static_cast<Real>(kThetaBounds[2])) return pade7(A);
-  if (normA <= static_cast<Real>(kThetaBounds[3])) return pade9(A);
+  constexpr auto theta = theta_bounds<Real>();
+  if (normA <= theta[0]) return pade3(A);
+  if (normA <= theta[1]) return pade5(A);
+  if (normA <= theta[2]) return pade7(A);
+  if (normA <= theta[3]) return pade9(A);
 
   Real const dimension = static_cast<Real>(A.extent(0));
   Real const safe_power_log2 = Real{-1} + math::log2(numeric_limits<Real>::max()) / Real{6} - math::log2(dimension);

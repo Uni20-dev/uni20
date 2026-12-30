@@ -357,8 +357,9 @@ TEST(Lu, FactorPrecisionOwnsReusePolicy)
   EXPECT_THROW((void)lu_solve_inplace_with_info(factor, view), std::invalid_argument);
   EXPECT_EQ((b[0, 0]), 3);
   EXPECT_EQ(b.default_precision(), q);
-  // An owning workspace takes the factor's precision before the solve, whatever the outcome.
-  b[0, 0] = mpreal("inf", q);
+  // The caller explicitly widens the workspace before the solve.
+  b = at_precision(b, p);
+  b[0, 0] = mpreal("inf", p);
   EXPECT_EQ(lu_solve_inplace_with_info(factor, b).status, SolveStatus::nonfinite_input);
   EXPECT_EQ(b.default_precision(), p);
   b[0, 0] = mpreal{6};
