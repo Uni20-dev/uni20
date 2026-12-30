@@ -1,6 +1,6 @@
 #pragma once
 
-#include <uni20/core/scalar_concepts.hpp>
+#include <uni20/core/math.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -44,8 +44,6 @@ template <uni20::Real Scalar> struct KnownSymmetricMatrix
     std::optional<Scalar> two_norm_condition_number;
 };
 
-template <uni20::Real Scalar> [[nodiscard]] Scalar matrix_test_pi() { return std::acos(Scalar{-1}); }
-
 template <uni20::Real Scalar>
 [[nodiscard]] std::optional<Scalar> condition_number_from_eigenvalues(std::vector<Scalar> eigenvalues)
 {
@@ -58,7 +56,7 @@ template <uni20::Real Scalar>
   Scalar max_abs = Scalar{};
   for (Scalar value : eigenvalues)
   {
-    using std::abs;
+    using uni20::math::abs;
     Scalar const abs_value = abs(value);
     if (abs_value == Scalar{})
     {
@@ -132,8 +130,8 @@ template <uni20::Real Scalar>
 
   std::vector<Scalar> eigenvalues;
   eigenvalues.reserve(n);
-  Scalar const pi = matrix_test_pi<Scalar>();
-  using std::cos;
+  Scalar const pi = uni20::pi<Scalar>;
+  using uni20::math::cos;
   for (std::size_t j = 1; j <= n; ++j)
   {
     Scalar const angle = static_cast<Scalar>(j) * pi / static_cast<Scalar>(n + 1);
@@ -183,8 +181,8 @@ template <uni20::Real Scalar> [[nodiscard]] KnownSymmetricMatrix<Scalar> path_la
 
   std::vector<Scalar> eigenvalues;
   eigenvalues.reserve(n);
-  Scalar const pi = matrix_test_pi<Scalar>();
-  using std::cos;
+  Scalar const pi = uni20::pi<Scalar>;
+  using uni20::math::cos;
   for (std::size_t j = 0; j < n; ++j)
   {
     Scalar const angle = static_cast<Scalar>(j) * pi / static_cast<Scalar>(n);
@@ -363,7 +361,7 @@ template <uni20::Real Scalar> [[nodiscard]] std::vector<Scalar> soules_matrix(st
     throw std::invalid_argument("Soules matrix dimension must be nonzero");
   }
 
-  using std::sqrt;
+  using uni20::math::sqrt;
   std::vector<Scalar> x(n, Scalar{1} / sqrt(static_cast<Scalar>(n)));
   std::vector<Scalar> q(n * n, Scalar{});
   for (std::size_t i = 0; i < n; ++i)

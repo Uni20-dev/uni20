@@ -1,3 +1,4 @@
+#include "krylov_precision.hpp"
 #include <uni20/krylov/dense_host_vector.hpp>
 #include <uni20/krylov/gmres.hpp>
 
@@ -9,134 +10,174 @@ using namespace uni20;
 using namespace uni20::krylov;
 using V = DenseHostVector<double>;
 
-TEST(Gmres, SolvesZeroLeadingRotationWithoutHanging)
+UNI20_PRECISION_TEST_FOR(Gmres, SolvesZeroLeadingRotationWithoutHanging, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {0, -1, 1, 0});
-  V x{{0, 0}}, b{{1, 0}};
-  auto info = gmres_with_info<double>(ops, ops, x, b, {.relative_tolerance = 1e-13, .restart = 2, .max_iterations = 4});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(0), C::scalar(-1), C::scalar(1), C::scalar(0)});
+  V x{{C::scalar(0), C::scalar(0)}}, b{{C::scalar(1), C::scalar(0)}};
+  auto info = gmres_with_info<S>(ops, ops, x, b,
+                                 {.relative_tolerance = C::real(32) * C::epsilon(), .restart = 2, .max_iterations = 4},
+                                 C::precision());
   ASSERT_TRUE(info.succeeded());
   EXPECT_EQ(info.iterations, 2);
-  EXPECT_NEAR(x.values[0], 0, 1e-14);
-  EXPECT_NEAR(x.values[1], -1, 1e-14);
-  EXPECT_LE(info.residual->norm, 1e-13);
+  expect_error_at_most(x.values[0], C::scalar(0), C::real(16) * C::epsilon());
+  expect_error_at_most(x.values[1], C::scalar(-1), C::real(16) * C::epsilon());
+  EXPECT_LE(info.residual->norm, C::real(32) * C::epsilon());
 }
 
-TEST(Gmres, AlreadySolvedGuessNeedsNoArnoldiSteps)
+UNI20_PRECISION_TEST_FOR(Gmres, AlreadySolvedGuessNeedsNoArnoldiSteps, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {2, 0, 0, 4});
-  V x{{0.5, 0.25}}, b{{1, 1}};
-  auto info = gmres_with_info<double>(ops, ops, x, b, {.relative_tolerance = 1e-13});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(2), C::scalar(0), C::scalar(0), C::scalar(4)});
+  V x{{C::scalar(C::real(1) / C::real(2), C::real(0)), C::scalar(C::real(1) / C::real(4), C::real(0))}},
+      b{{C::scalar(1), C::scalar(1)}};
+  auto info = gmres_with_info<S>(ops, ops, x, b, {.relative_tolerance = C::real(32) * C::epsilon()}, C::precision());
   ASSERT_TRUE(info.succeeded());
   EXPECT_EQ(info.iterations, 0);
   EXPECT_EQ(info.cycles, 0);
   EXPECT_EQ(info.operator_applications, 1);
-  EXPECT_EQ(x.values, (std::vector<double>{0.5, 0.25}));
+  EXPECT_TRUE(x.values == (std::vector<S>{C::scalar(C::real(1) / C::real(2), C::real(0)),
+                                          C::scalar(C::real(1) / C::real(4), C::real(0))}));
 }
 
-TEST(Gmres, PreservesInitialGuessAtZeroIterationBudget)
+UNI20_PRECISION_TEST_FOR(Gmres, PreservesInitialGuessAtZeroIterationBudget, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {2, 0, 0, 4});
-  V x{{0.4, 0.25}}, b{{1, 1}};
-  auto info = gmres_with_info<double>(ops, ops, x, b, {.relative_tolerance = 1e-13, .max_iterations = 0});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(2), C::scalar(0), C::scalar(0), C::scalar(4)});
+  V x{{C::scalar(C::real(2) / C::real(5), C::real(0)), C::scalar(C::real(1) / C::real(4), C::real(0))}},
+      b{{C::scalar(1), C::scalar(1)}};
+  auto info = gmres_with_info<S>(
+      ops, ops, x, b, {.relative_tolerance = C::real(32) * C::epsilon(), .max_iterations = 0}, C::precision());
   EXPECT_EQ(info.status, GmresStatus::iteration_limit);
   EXPECT_EQ(info.iterations, 0);
-  EXPECT_EQ(x.values, (std::vector<double>{0.4, 0.25}));
+  EXPECT_TRUE(x.values == (std::vector<S>{C::scalar(C::real(2) / C::real(5), C::real(0)),
+                                          C::scalar(C::real(1) / C::real(4), C::real(0))}));
   ASSERT_TRUE(info.residual);
-  EXPECT_NEAR(info.residual->norm, 0.2, 1e-15);
+  expect_error_at_most(info.residual->norm, C::real(1) / C::real(5), C::real(8) * C::epsilon());
 }
 
-TEST(Gmres, RestartsAndCountsArnoldiStepsExactly)
+UNI20_PRECISION_TEST_FOR(Gmres, RestartsAndCountsArnoldiStepsExactly, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {4, 1, 0, 2});
-  V x{{0, 0}}, b{{1, 1}};
-  auto info =
-      gmres_with_info<double>(ops, ops, x, b, {.relative_tolerance = 1e-12, .restart = 1, .max_iterations = 50});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(4), C::scalar(1), C::scalar(0), C::scalar(2)});
+  V x{{C::scalar(0), C::scalar(0)}}, b{{C::scalar(1), C::scalar(1)}};
+  auto info = gmres_with_info<S>(
+      ops, ops, x, b,
+      {.relative_tolerance = C::real(32) * C::epsilon(), .restart = 1, .max_iterations = 2 * C::digits()},
+      C::precision());
   ASSERT_TRUE(info.succeeded());
   EXPECT_GT(info.cycles, 1);
   EXPECT_EQ(info.cycles, info.iterations);
   EXPECT_EQ(info.operator_applications, 1 + 2 * info.iterations);
-  EXPECT_NEAR(x.values[0], 0.125, 1e-12);
-  EXPECT_NEAR(x.values[1], 0.5, 1e-12);
-  double residual = std::hypot(1 - 4 * x.values[0] - x.values[1], 1 - 2 * x.values[1]);
-  EXPECT_NEAR(info.residual->norm, residual, 1e-15);
+  expect_error_at_most(x.values[0], C::scalar(C::real(1) / C::real(8), C::real(0)), C::real(64) * C::epsilon());
+  expect_error_at_most(x.values[1], C::scalar(C::real(1) / C::real(2), C::real(0)), C::real(64) * C::epsilon());
+  auto const residual = math::sqrt(math::abs_squared(C::scalar(1) - C::scalar(4) * x.values[0] - x.values[1]) +
+                                   math::abs_squared(C::scalar(1) - C::scalar(2) * x.values[1]));
+  expect_error_at_most(info.residual->norm, residual, C::real(8) * C::epsilon());
 
-  x.values = {0, 0};
-  auto limited =
-      gmres_with_info<double>(ops, ops, x, b, {.relative_tolerance = 1e-14, .restart = 2, .max_iterations = 1});
+  x.values = {C::scalar(0), C::scalar(0)};
+  auto limited = gmres_with_info<S>(
+      ops, ops, x, b, {.relative_tolerance = C::real(32) * C::epsilon(), .restart = 2, .max_iterations = 1},
+      C::precision());
   EXPECT_EQ(limited.status, GmresStatus::iteration_limit);
   EXPECT_EQ(limited.iterations, 1);
 }
 
-TEST(Gmres, HappyBreakdownAndZeroRhs)
+UNI20_PRECISION_TEST_FOR(Gmres, HappyBreakdownAndZeroRhs, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {1, 0, 0, 1});
-  V x{{0, 0}}, b{{1, 2}};
-  auto info = gmres_with_info<double>(ops, ops, x, b, {.relative_tolerance = 1e-14});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(1), C::scalar(0), C::scalar(0), C::scalar(1)});
+  V x{{C::scalar(0), C::scalar(0)}}, b{{C::scalar(1), C::scalar(2)}};
+  auto info = gmres_with_info<S>(ops, ops, x, b, {.relative_tolerance = C::real(32) * C::epsilon()}, C::precision());
   ASSERT_TRUE(info.succeeded());
   EXPECT_EQ(info.iterations, 1);
-  EXPECT_NEAR(x.values[0], 1, 1e-14);
-  EXPECT_NEAR(x.values[1], 2, 1e-14);
+  expect_error_at_most(x.values[0], C::scalar(1), C::real(16) * C::epsilon());
+  expect_error_at_most(x.values[1], C::scalar(2), C::real(16) * C::epsilon());
 
-  b.values = {0, 0};
-  info = gmres_with_info<double>(ops, ops, x, b, {.relative_tolerance = 0, .absolute_tolerance = 1e-14});
+  b.values = {C::scalar(0), C::scalar(0)};
+  info = gmres_with_info<S>(ops, ops, x, b,
+                            {.relative_tolerance = C::real(0), .absolute_tolerance = C::real(32) * C::epsilon()},
+                            C::precision());
   ASSERT_TRUE(info.succeeded());
-  EXPECT_LE(info.residual->norm, 1e-14);
-  x.values = {0, 0};
-  info = gmres_with_info<double>(ops, ops, x, b, {.relative_tolerance = 0});
+  EXPECT_LE(info.residual->norm, C::real(32) * C::epsilon());
+  x.values = {C::scalar(0), C::scalar(0)};
+  info = gmres_with_info<S>(ops, ops, x, b, {.relative_tolerance = C::real(0)}, C::precision());
   EXPECT_TRUE(info.succeeded());
   EXPECT_EQ(info.iterations, 0);
 }
 
-TEST(Gmres, SingularOperatorReturnsBreakdown)
+UNI20_PRECISION_TEST_FOR(Gmres, SingularOperatorReturnsBreakdown, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {0, 0, 0, 0});
-  V x{{0, 0}}, b{{1, 2}};
-  auto info = gmres_with_info<double>(ops, ops, x, b, {.relative_tolerance = 1e-12, .max_iterations = 5});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(0), C::scalar(0), C::scalar(0), C::scalar(0)});
+  V x{{C::scalar(0), C::scalar(0)}}, b{{C::scalar(1), C::scalar(2)}};
+  auto info = gmres_with_info<S>(
+      ops, ops, x, b, {.relative_tolerance = C::real(32) * C::epsilon(), .max_iterations = 5}, C::precision());
   EXPECT_EQ(info.status, GmresStatus::breakdown);
   EXPECT_EQ(info.iterations, 1);
-  EXPECT_EQ(x.values, (std::vector<double>{0, 0}));
+  EXPECT_TRUE(x.values == (std::vector<S>{C::scalar(0), C::scalar(0)}));
   ASSERT_TRUE(info.residual);
-  EXPECT_NEAR(info.residual->norm, std::sqrt(5.), 1e-15);
+  expect_error_at_most(info.residual->norm, math::sqrt(C::real(5)), C::real(8) * C::epsilon());
 }
 
-TEST(Gmres, FixedRightPreconditionerUsesOriginalResidual)
+UNI20_PRECISION_TEST_FOR(Gmres, FixedRightPreconditionerUsesOriginalResidual, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {2, 0, 0, 8});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(2), C::scalar(0), C::scalar(0), C::scalar(8)});
   struct InverseDiagonal
   {
-      void apply(V& out, V const& in) { out.values = {in.values[0] / 2, in.values[1] / 8}; }
+      void apply(V& out, V const& in) { out.values = {in.values[0] / C::real(2), in.values[1] / C::real(8)}; }
   } preconditioner;
-  V x{{0, 0}}, b{{1, 2}};
-  auto info = gmres_with_info<double>(ops, ops, preconditioner, x, b, {.relative_tolerance = 1e-14});
+  V x{{C::scalar(0), C::scalar(0)}}, b{{C::scalar(1), C::scalar(2)}};
+  auto info = gmres_with_info<S>(ops, ops, preconditioner, x, b, {.relative_tolerance = C::real(32) * C::epsilon()},
+                                 C::precision());
   ASSERT_TRUE(info.succeeded());
   EXPECT_EQ(info.iterations, 1);
   EXPECT_EQ(info.preconditioner_applications, 2);
-  EXPECT_NEAR(x.values[0], 0.5, 1e-14);
-  EXPECT_NEAR(x.values[1], 0.25, 1e-14);
+  expect_error_at_most(x.values[0], C::scalar(C::real(1) / C::real(2), C::real(0)), C::real(16) * C::epsilon());
+  expect_error_at_most(x.values[1], C::scalar(C::real(1) / C::real(4), C::real(0)), C::real(16) * C::epsilon());
 }
 
-TEST(Gmres, FailedCandidateKeepsLastDiagnosedIterate)
+UNI20_PRECISION_TEST_FOR(Gmres, FailedCandidateKeepsLastDiagnosedIterate, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {2, 0, 0, 3});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(2), C::scalar(0), C::scalar(0), C::scalar(3)});
   struct FailingOperator
   {
-      DenseHostVectorOps<double>& ops;
+      DenseHostVectorOps<S>& ops;
       int calls = 0;
       void matvec(V& out, V const& in)
       {
         if (++calls == 3)
-          out.values = {numeric_limits<double>::quiet_NaN(), 0};
+          out.values = {C::scalar(quiet_nan<C>(), C::real(0)), C::scalar(0)};
         else
           ops.matvec(out, in);
       }
   } op{ops};
-  V x{{0.25, 0}}, b{{1, 1}};
-  auto info = gmres_with_info<double>(ops, op, x, b, {.relative_tolerance = 1e-14, .restart = 1});
+  V x{{C::scalar(C::real(1) / C::real(4), C::real(0)), C::scalar(0)}}, b{{C::scalar(1), C::scalar(1)}};
+  auto info = gmres_with_info<S>(ops, op, x, b, {.relative_tolerance = C::real(32) * C::epsilon(), .restart = 1},
+                                 C::precision());
   EXPECT_EQ(info.status, GmresStatus::nonfinite_result);
   EXPECT_EQ(info.operator_applications, 3);
-  EXPECT_EQ(x.values, (std::vector<double>{0.25, 0}));
+  EXPECT_TRUE(x.values == (std::vector<S>{C::scalar(C::real(1) / C::real(4), C::real(0)), C::scalar(0)}));
   ASSERT_TRUE(info.residual);
-  EXPECT_NEAR(info.residual->norm, std::sqrt(1.25), 1e-15);
+  expect_error_at_most(info.residual->norm, math::sqrt(C::real(5) / C::real(4)), C::real(8) * C::epsilon());
 }
 
 TEST(Gmres, NaNInnerProductDoesNotMasqueradeAsZeroNorm)
@@ -172,35 +213,47 @@ TEST(Gmres, RejectsInvalidParametersBeforeMutation)
   EXPECT_EQ(x.values, (std::vector<double>{3, 4}));
 }
 
-TEST(Gmres, SubnormalResidualDoesNotOverflowNormalization)
+UNI20_PRECISION_TEST_FOR(Gmres, SubnormalResidualDoesNotOverflowNormalization, KrylovCases::Fixed)
 {
-  DenseHostVectorOps<double> ops(1, {1});
-  V x{{0}}, b{{numeric_limits<double>::denorm_min()}};
-  auto info = gmres_with_info<double>(ops, ops, x, b, {.relative_tolerance = 0});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  DenseHostVectorOps<S> ops(1, {C::scalar(1)});
+  V x{{C::scalar(0)}}, b{{C::scalar(numeric_limits<typename C::real_type>::denorm_min(), C::real(0))}};
+  auto info = gmres_with_info<S>(ops, ops, x, b, {.relative_tolerance = C::real(0)}, C::precision());
   ASSERT_TRUE(info.succeeded());
-  EXPECT_EQ(x.values, b.values);
+  EXPECT_TRUE(x.values == b.values);
 }
 
-TEST(Gmres, ComplexRotationAvoidsSquaringLargeComponents)
+UNI20_PRECISION_TEST_FOR(Gmres, ComplexRotationAvoidsSquaringLargeComponents, KrylovCases::Complex)
 {
-  using S = uni20::complex<double>;
-  S f(0, 3e200), g(4e200, 0);
-  auto rotation = gmres_detail::rotation(f, g, native_precision<S>());
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  auto const scale = large_scale<C>();
+  S f(C::real(0), C::real(3) * scale), g(C::real(4) * scale, C::real(0));
+  auto rotation = gmres_detail::rotation(f, g, C::precision());
   ASSERT_TRUE(uni20::isfinite(rotation.r));
-  EXPECT_NEAR(rotation.c, 0.6, 1e-15);
-  EXPECT_NEAR(rotation.s.imag(), 0.8, 1e-15);
+  expect_error_at_most(rotation.c, C::real(3) / C::real(5), C::real(8) * C::epsilon());
+  expect_error_at_most(rotation.s.imag(), C::real(4) / C::real(5), C::real(8) * C::epsilon());
   gmres_detail::rotate(rotation, f, g);
-  EXPECT_LT(math::abs(g) / 5e200, 1e-15);
-  EXPECT_NEAR(f.imag() / 5e200, 1, 1e-15);
+  EXPECT_TRUE(math::abs(g) / (C::real(5) * scale) <= C::real(8) * C::epsilon());
+  expect_error_at_most(f.imag() / (C::real(5) * scale), C::real(1), C::real(8) * C::epsilon());
 }
 
-TEST(Gmres, ZeroToleranceDoesNotAcceptAnUnderflowedResidualRatio)
+UNI20_PRECISION_TEST_FOR(Gmres, ZeroToleranceDoesNotAcceptAnUnderflowedResidualRatio, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {1e300, 0, 0, 1});
-  V x{{1, 0}}, b{{1e300, 1e-300}};
-  auto info = gmres_with_info<double>(ops, ops, x, b, {.relative_tolerance = 0, .max_iterations = 0});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  auto const big = large_scale<C>();
+  auto const small = C::real(1) / big;
+  S const hi = C::scalar(big, C::real(0)), lo = C::scalar(small, C::real(0));
+  DenseHostVectorOps<S> ops(2, {hi, C::scalar(0), C::scalar(0), C::scalar(1)});
+  V x{{C::scalar(1), C::scalar(0)}}, b{{hi, lo}};
+  auto info =
+      gmres_with_info<S>(ops, ops, x, b, {.relative_tolerance = C::real(0), .max_iterations = 0}, C::precision());
   EXPECT_EQ(info.status, GmresStatus::iteration_limit);
   ASSERT_TRUE(info.residual);
-  EXPECT_EQ(info.residual->norm, 1e-300);
+  EXPECT_EQ(info.residual->norm, small);
 }
 } // namespace

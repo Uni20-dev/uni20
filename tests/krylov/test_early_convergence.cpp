@@ -1,4 +1,5 @@
 #include "known_matrices.hpp"
+#include "krylov_precision.hpp"
 
 #include <uni20/krylov/dense_host_vector.hpp>
 #include <uni20/krylov/nonsymmetric_arnoldi.hpp>
@@ -6,7 +7,7 @@
 
 #include <gtest/gtest.h>
 
-#include <iomanip>
+#include <numeric>
 #include <sstream>
 
 namespace
@@ -16,6 +17,7 @@ using namespace uni20::krylov;
 // Same eight-level diagonal spectrum as the restarted Lanczos fixture.
 template <class S, class Params, class Solve> void check_early_convergence(Params params, Solve solve)
 {
+  using R = uni20::make_real_t<S>;
   std::vector<S> diagonal(64);
   for (int i = 0; i < 8; ++i)
     diagonal[i * 8 + i] = S(i + 1);
@@ -23,7 +25,7 @@ template <class S, class Params, class Solve> void check_early_convergence(Param
   params.eigenvalue_count = 2;
   params.krylov_dimension = 7;
   params.diagnostics = KrylovDiagnosticsLevel::Summary;
-  params.tolerance = 1.; // Accept at the first eligible check, including below the guard if it is missing.
+  params.tolerance = R{1}; // Accept at the first eligible check, including below the guard if it is missing.
   auto run = [&] {
     DenseHostVectorOps<S> ops(8, diagonal);
     auto result = solve(ops, start, params);
@@ -33,7 +35,7 @@ template <class S, class Params, class Solve> void check_early_convergence(Param
   auto full = run();
   params.early_convergence_check = false;
   auto off = run();
-  EXPECT_EQ(off.eigenvalues, full.eigenvalues);
+  EXPECT_TRUE(off.eigenvalues == full.eigenvalues);
   EXPECT_EQ(off.residual_bounds, full.residual_bounds);
   EXPECT_EQ(off.matvec_count, 7);
   params.early_convergence_check = true;
@@ -45,7 +47,7 @@ template <class S, class Params, class Solve> void check_early_convergence(Param
 
   params.krylov_dimension = 6;
   params.retained_ritz_count = 2;
-  params.tolerance = 1e-8;
+  params.tolerance = R{64} * uni20::numeric_limits<R>::epsilon();
   params.early_convergence_check = false;
   full = run();
   params.early_convergence_check = true;
@@ -55,8 +57,9 @@ template <class S, class Params, class Solve> void check_early_convergence(Param
   ASSERT_EQ(early.converged_count, 2);
   for (int i = 0; i < 2; ++i)
   {
-    EXPECT_LT(std::abs(early.eigenvalues[i] - (8. - i)), 1e-7);
-    EXPECT_LE(early.residual_bounds[i], params.tolerance * std::abs(early.eigenvalues[i]));
+    EXPECT_LT(uni20::math::abs(early.eigenvalues[i] - static_cast<R>(8 - i)),
+              R{512} * uni20::numeric_limits<R>::epsilon());
+    EXPECT_LE(early.residual_bounds[i], params.tolerance * uni20::math::abs(early.eigenvalues[i]));
   }
   EXPECT_LE(early.matvec_count, full.matvec_count);
   ::testing::Test::RecordProperty("full_matvecs", full.matvec_count);
@@ -65,26 +68,28 @@ template <class S, class Params, class Solve> void check_early_convergence(Param
 }
 
 // Measure one default-size cycle. The clustered control must exhaust the same budget.
-template <class Params, class Solve> void measure_default_cycle(Params params, Solve solve, int cycle_budget)
+template <class C, class Params, class Solve> void measure_default_cycle(Params params, Solve solve, int cycle_budget)
 {
-  std::vector<double> levels(64);
-  std::iota(levels.begin(), levels.end(), 1.);
-  levels.back() = 512.;
+  using R = typename C::real_type;
+  std::vector<R> levels(64);
+  std::iota(levels.begin(), levels.end(), R{1});
+  // Isolate the top level enough to converge before the cycle limit even at 113 bits.
+  levels.back() = C::digits() > 53 ? R{16384} : R{512};
   for (auto const& fixture :
-       {test_matrices::prescribed_diagonal_spectrum(levels), test_matrices::path_laplacian<double>(64),
-        test_matrices::diagonal_clustered_wanted_end<double>(128, 8, 1e-10)})
+       {test_matrices::prescribed_diagonal_spectrum(levels), test_matrices::path_laplacian<R>(64),
+        test_matrices::diagonal_clustered_wanted_end<R>(128, 8, C::power_of_two(3 - 2 * C::digits() / 3))})
   {
     bool const separated = fixture.metadata.id == "prescribed_diagonal_spectrum";
     params.eigenvalue_count = separated ? 1 : 2;
-    params.tolerance = 1e-10;
+    params.tolerance = R{64} * C::epsilon();
     params.max_iterations = cycle_budget;
     params.diagnostics = KrylovDiagnosticsLevel::Summary;
-    DenseHostVector<double> start{std::vector<double>(fixture.dimension)};
+    DenseHostVector<R> start{std::vector<R>(fixture.dimension)};
     for (std::size_t i = 0; i < fixture.dimension; ++i)
-      start.values[i] = static_cast<double>((i * i + 3 * i + 5) % 17 + 1);
+      start.values[i] = static_cast<R>((i * i + 3 * i + 5) % 17 + 1);
     for (bool early : {false, true})
     {
-      DenseHostVectorOps<double> ops(fixture.dimension, fixture.row_major_values);
+      DenseHostVectorOps<R> ops(fixture.dimension, fixture.row_major_values);
       params.early_convergence_check = early;
       auto result = solve(ops, start, params);
       ASSERT_TRUE(result.diagnostics);
@@ -93,7 +98,8 @@ template <class Params, class Solve> void measure_default_cycle(Params params, S
       if (separated)
       {
         EXPECT_EQ(result.converged_count, 1);
-        EXPECT_NEAR(std::real(result.eigenvalues.front()), 512., 1e-7);
+        expect_error_at_most(uni20::real(result.eigenvalues.front()), levels.back(),
+                             levels.back() * R{128} * C::epsilon());
       }
       if (early && separated)
         EXPECT_LT(result.matvec_count, 15);
@@ -101,18 +107,21 @@ template <class Params, class Solve> void measure_default_cycle(Params params, S
         EXPECT_EQ(result.matvec_count, 20);
       ::testing::Test::RecordProperty(std::string(fixture.metadata.id) + (early ? "_early" : "_full"),
                                       result.matvec_count);
-      if (!separated)
+      // The extended run only records reference matvec counts and values.
+      // Keep that measurement at its original precision. The cycle budget
+      // and numerical checks above run in every projected real type.
+      if (!separated && std::same_as<R, double>)
       {
         auto complete_params = params;
         complete_params.max_iterations = 1200;
-        DenseHostVectorOps<double> complete_ops(fixture.dimension, fixture.row_major_values);
+        DenseHostVectorOps<R> complete_ops(fixture.dimension, fixture.row_major_values);
         auto complete = solve(complete_ops, start, complete_params);
         ASSERT_TRUE(complete.diagnostics);
         EXPECT_EQ(complete.matvec_count, complete_ops.matvec_count());
         auto const prefix = std::string(fixture.metadata.id) + (early ? "_early" : "_full");
         std::ostringstream eigenvalues;
-        eigenvalues << std::setprecision(16);
-        for (auto value : complete.eigenvalues) eigenvalues << std::real(value) << ' ';
+        for (auto value : complete.eigenvalues)
+          eigenvalues << uni20::format_scalar(uni20::real(value)) << ' ';
         ::testing::Test::RecordProperty(prefix + "_values", eigenvalues.str());
         ::testing::Test::RecordProperty(prefix + "_total", complete.matvec_count);
         ::testing::Test::RecordProperty(prefix + "_final", complete.diagnostics->final_projected_dimension);
@@ -122,44 +131,53 @@ template <class Params, class Solve> void measure_default_cycle(Params params, S
   }
 }
 
-TEST(EarlyRitz, DefaultArnoldiCycle)
+UNI20_PRECISION_TEST_FOR(EarlyRitz, DefaultArnoldiCycle, KrylovCases::ProjectedReal)
 {
-  measure_default_cycle(
-      NonsymmetricEigenParams<double>{.spectrum = SpectrumPart::LargestReal},
+  using C = TypeParam;
+  using R = typename C::real_type;
+  measure_default_cycle<C>(
+      NonsymmetricEigenParams<R>{.spectrum = SpectrumPart::LargestReal},
       [](auto& ops, auto const& start, auto const& params) {
         return real_nonsymmetric_arnoldi_restarted_standard(ops, start, params);
       },
       20);
 }
 
-TEST(EarlyRitz, DefaultLanczosCycle)
+UNI20_PRECISION_TEST_FOR(EarlyRitz, DefaultLanczosCycle, KrylovCases::ProjectedReal)
 {
-  measure_default_cycle(
-      SymmetricEigenParams<double>{},
+  using C = TypeParam;
+  using R = typename C::real_type;
+  measure_default_cycle<C>(
+      SymmetricEigenParams<R>{},
       [](auto& ops, auto const& start, auto const& params) {
-        return symmetric_lanczos_restarted_standard<double>(ops, start, params);
+        return symmetric_lanczos_restarted_standard<R>(ops, start, params);
       },
       1);
 }
 
-TEST(EarlyRitz, RestartedRealArnoldi)
+UNI20_PRECISION_TEST_FOR(EarlyRitz, RestartedRealArnoldi, KrylovCases::ProjectedReal)
 {
-  check_early_convergence<double>(NonsymmetricEigenParams<double>{},
-                                  [](auto& ops, auto const& start, auto const& params) {
-                                    return real_nonsymmetric_arnoldi_restarted_standard(ops, start, params);
-                                  });
+  using C = TypeParam;
+  using R = typename C::real_type;
+  check_early_convergence<R>(NonsymmetricEigenParams<R>{}, [](auto& ops, auto const& start, auto const& params) {
+    return real_nonsymmetric_arnoldi_restarted_standard(ops, start, params);
+  });
 }
-TEST(EarlyRitz, RestartedComplexArnoldi)
+UNI20_PRECISION_TEST_FOR(EarlyRitz, RestartedComplexArnoldi, KrylovCases::ProjectedComplex)
 {
-  check_early_convergence<uni20::cdouble>(NonsymmetricEigenParams<double>{},
-                                          [](auto& ops, auto const& start, auto const& params) {
-                                            return complex_nonsymmetric_arnoldi_standard(ops, start, params);
-                                          });
+  using C = TypeParam;
+  using R = typename C::real_type;
+  check_early_convergence<uni20::complex<R>>(NonsymmetricEigenParams<R>{},
+                                             [](auto& ops, auto const& start, auto const& params) {
+                                               return complex_nonsymmetric_arnoldi_standard(ops, start, params);
+                                             });
 }
-TEST(EarlyRitz, RestartedLanczos)
+UNI20_PRECISION_TEST_FOR(EarlyRitz, RestartedLanczos, KrylovCases::ProjectedReal)
 {
-  check_early_convergence<double>(SymmetricEigenParams<double>{}, [](auto& ops, auto const& start, auto const& params) {
-    return symmetric_lanczos_restarted_standard<double>(ops, start, params);
+  using C = TypeParam;
+  using R = typename C::real_type;
+  check_early_convergence<R>(SymmetricEigenParams<R>{}, [](auto& ops, auto const& start, auto const& params) {
+    return symmetric_lanczos_restarted_standard<R>(ops, start, params);
   });
 }
 } // namespace
