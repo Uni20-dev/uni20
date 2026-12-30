@@ -128,8 +128,31 @@ whose entries have zero imaginary parts. The 3x3 path uses Rodrigues' formula
 when its rotation angle is representable. These computations retain the
 underlying real scalar's precision and range.
 
-The shared Padé algorithm chooses degree 3, 5, 7, 9 or 13 from the one-norm.
-It solves `(V - U)Y = 2U` and forms the rational approximant `I + Y`.
+The shared Padé algorithm compares the one-norm with the first four bounds
+below, choosing the lowest eligible degree. Above the fourth bound it uses
+degree 13. The last bound controls scaling of the fourth- and sixth-power
+norm estimates. Real and complex matrices use the precision of the real
+component. Float retains the conservative double bounds. The table shows
+rounded values for orientation.
+
+| Significand bits | θ₃ | θ₅ | θ₇ | θ₉ | θ₁₃ |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 24 or 53 | 0.0149559 | 0.253940 | 0.950418 | 2.09785 | 5.37192 |
+| 64 | 0.00419685 | 0.118481 | 0.551704 | 1.37599 | 4.02461 |
+| 113 | 0.0000146053 | 0.00396841 | 0.0487820 | 0.208803 | 1.09578 |
+
+For the diagonal Padé approximant `r_m`, expand
+`log(r_m(z)) - z = sum c_k z^k` about zero. Higham's backward-error bound
+uses the positive root of `sum |c_k| θ^(k-1) = 2^(-p)` for precision `p`.
+One way to reproduce the coefficients is to differentiate first. For
+`r_m(z) = P(z)/P(-z)` with leading coefficient `a_m` of `P`, the derivative
+of the error for the odd degrees above is `a_m² z^(2m) / (P(z) P(-z))`.
+Expand the reciprocal and integrate term by term. The 64- and 113-bit
+bounds are rounded down and stored as binary chunks to preserve those bits.
+These bounds control approximation error. The solve and subsequent
+squarings also incur rounding error.
+
+The algorithm solves `(V - U)Y = 2U` and forms the rational approximant `I + Y`.
 For strictly upper triangular `A = time * input`, the entries on and below
 the diagonal are exactly zero. The LU solve needs no row swaps, so `Y` has
 a zero diagonal and `I + Y` has an exact unit diagonal. The degree-13 branch
