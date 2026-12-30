@@ -15,7 +15,7 @@ template <class C> void expect_large_planar_rotations()
 {
   using Real = typename C::real_type;
   using Scalar = typename C::scalar_type;
-  Real const huge = C::digits() <= 24 ? static_cast<Real>(1.0e20F) : static_cast<Real>(1.0e80);
+  Real const huge = math::pow(C::real(10), C::real(C::digits() <= 24 ? 20 : 80));
   // The fractional part is representable in Real but lost if an extended
   // precision angle is narrowed to double (or binary128 to long double).
   Real const precision_sensitive = math::ldexp(C::real(1), C::digits() - 4) + C::real(1) / C::real(4);
