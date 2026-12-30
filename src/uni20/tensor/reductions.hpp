@@ -113,21 +113,31 @@ concept HasPrecisionLabel = requires(T const& tensor) {
   { tensor.default_precision_if_set() } -> std::same_as<std::optional<Precision>>;
 };
 
-// A tensor returned by a reduction has the precision of its inputs. A value stored into it then
-// takes that precision, including the exact zero of a sum over no elements or of the norm of
-// zeros. Inputs without a precision give a result without one.
-template <class Result, TensorView... Inputs>
-void give_reduction_result_precision(Result& result, Inputs const&... inputs)
+// The precision of a result that is returned for these inputs, dense tensors or block tensors:
+// their common precision, or none if one of them has none.
+template <class... Inputs> [[nodiscard]] std::optional<Precision> common_precision_label(Inputs const&... inputs)
 {
-  if constexpr (has_runtime_precision_v<tensor_element_t<Result>> && (HasPrecisionLabel<Inputs> && ...))
+  if constexpr ((HasPrecisionLabel<Inputs> && ...))
   {
     std::optional<Precision> p = Precision::exact();
     auto combine = [&p](std::optional<Precision> const& label) {
       p = (p && label) ? std::optional<Precision>(common_precision(*p, *label)) : std::nullopt;
     };
     (combine(inputs.default_precision_if_set()), ...);
-    if (p) declare_output_precision(result, *p, OutputValues::Overwritten);
+    return p;
   }
+  else
+    return std::nullopt;
+}
+
+// A tensor returned by a reduction has the precision of its inputs. A value stored into it then
+// takes that precision, including the exact zero of a sum over no elements or of the norm of
+// zeros. Inputs without a precision give a result without one.
+template <class Result, class... Inputs> void give_reduction_result_precision(Result& result, Inputs const&... inputs)
+{
+  if constexpr (has_runtime_precision_v<tensor_element_t<Result>>)
+    if (auto const p = common_precision_label(inputs...))
+      declare_output_precision(result, *p, OutputValues::Overwritten);
 }
 
 template <class BackendSelector, class OutputSpan, class InputSpan, std::size_t InputRank, std::size_t ReducedRank>
