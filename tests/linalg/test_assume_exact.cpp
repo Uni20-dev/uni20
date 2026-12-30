@@ -165,6 +165,22 @@ TYPED_TEST(StoredDigits, DeferredInputsAndCoefficients)
   EXPECT_EQ((out.get_wait(scheduler)[0, 0]), expected * expected);
   assign_product(out, async::conj(view), b, coeff);
   EXPECT_EQ((out.get_wait(scheduler)[0, 0]), uni20::conj(expected) * expected);
+
+  async::Async<M> column;
+  {
+    M row(1, 2, low);
+    row[0, 0] = S{1};
+    row[0, 1] = this->stored();
+    async::Async<M> input(std::move(row));
+    assign_product(column, async::permute<1, 0>(async::conj(assume_exact(input))), b);
+  }
+  auto const& result = column.get_wait(scheduler);
+  ASSERT_EQ(result.extent(0), 2);
+  ASSERT_EQ(result.extent(1), 1);
+  EXPECT_EQ(precision_of(result), high);
+  EXPECT_EQ((result[0, 0]), S{1});
+  EXPECT_EQ((result[1, 0]), uni20::conj(expected));
+
   async::Async<M> rejected(unit);
   gemm(rejected, S{1}, a, b, S{0});
   EXPECT_THROW((void)rejected.get_wait(scheduler), std::invalid_argument);

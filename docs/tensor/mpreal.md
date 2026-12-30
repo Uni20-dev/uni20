@@ -823,7 +823,9 @@ alias retains its parent's storage and reads it under the same epoch.
 Dense `gemm`, `assign_product`, `add_product` and `contract` accept marked
 inputs and coefficients, including asynchronous ones. The allocating
 `lu_solve(factors, assume_exact(b))` converts the right-hand side at factor
-precision. Outputs and in-place workspaces must remain writable.
+precision. For other operations, convert the tensor first with
+`at_precision(assume_exact(x), p)`. Outputs and in-place workspaces must
+remain writable.
 
 For inference, `precision_of(assume_exact(x))` is `Precision::exact()`.
 For example, `linalg::gemm(r, 1, assume_exact(A256), x128, 0)` rounds
