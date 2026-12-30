@@ -12,6 +12,11 @@
 namespace
 {
 
+TEST(DmrgCoverage, RegisteredProbesMatchDeclaredMatrix)
+{
+  uni20::test::record_krylov_matrix();
+}
+
 UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, PerformsExactlyFourMatvecsWithoutFullReorthogonalization,
                          KrylovCases::ProjectedReal)
 {

@@ -469,8 +469,12 @@ template <class... Cases, class Action> void for_each_precision_case(testing::Ty
 }
 
 template <auto Probe, template <class> class Test>
-bool register_precision_probe(char const* group, char const* name, char const* file, int line)
+bool register_precision_probe(char const* group, char const* name, char const* file, int line, char const* domain)
 {
+  // The central probes have an independent inventory in precision_probes.
+  // Algorithm suites declare their inventory at each test definition.
+  if constexpr (!std::same_as<decltype(Probe), PrecisionProbe>) declare_precision_probe(Probe, group, name, domain);
+
   for_each_precision_case(PrecisionCases{}, [&]<class C>() {
     if constexpr (probe_coverage<C>(Probe).state == "ready")
     {
@@ -498,6 +502,6 @@ bool register_precision_probe(char const* group, char const* name, char const* f
       void TestBody() override;                                                                                        \
   };                                                                                                                   \
   [[maybe_unused]] static bool const SUITE##_##NAME##_registered =                                                     \
-      ::uni20::test::register_precision_probe<DOMAIN, SUITE##_##NAME>(#SUITE, #NAME, __FILE__, __LINE__);              \
+      ::uni20::test::register_precision_probe<DOMAIN, SUITE##_##NAME>(#SUITE, #NAME, __FILE__, __LINE__, #DOMAIN);     \
   template <class TypeParam> void SUITE##_##NAME<TypeParam>::TestBody()
 } // namespace uni20::test

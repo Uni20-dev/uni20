@@ -16,6 +16,11 @@
 namespace
 {
 
+TEST(KrylovCoverage, RegisteredProbesMatchDeclaredMatrix)
+{
+  uni20::test::record_krylov_matrix();
+}
+
 template <class S> class VectorOnlyOps {
   public:
     explicit VectorOnlyOps(std::size_t dimension) : dimension_(dimension) {}

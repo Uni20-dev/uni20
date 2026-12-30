@@ -1,6 +1,8 @@
 #pragma once
 
-#include "../numerics/precision_registry.hpp"
+#include "../numerics/precision_manifest.hpp"
+
+#include <vector>
 
 namespace uni20::test
 {
@@ -51,6 +53,32 @@ template <class C> constexpr ProbeCoverage probe_coverage(KrylovCases domain)
       return {"unsupported", "requires projected LAPACK"};
     return {};
   }
+}
+
+struct KrylovProbe : ProbeDescription
+{
+    KrylovCases domain;
+};
+
+inline std::vector<KrylovProbe>& krylov_probes()
+{
+  static std::vector<KrylovProbe> probes;
+  return probes;
+}
+
+inline void declare_precision_probe(KrylovCases domain, char const* suite, char const* name, char const* label)
+{
+  krylov_probes().push_back({{suite, name, label}, domain});
+}
+
+inline void record_krylov_matrix()
+{
+  auto const& probes = krylov_probes();
+  record_precision_matrix(
+      probes, [&](std::size_t i) { return probes[i].domain; },
+      [](std::string_view name) {
+        return !name.starts_with("Numerical") && (name.contains("/Real") || name.contains("/Complex"));
+      });
 }
 } // namespace uni20::test
 
