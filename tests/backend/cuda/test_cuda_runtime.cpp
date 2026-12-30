@@ -658,6 +658,38 @@ TEST_F(CudaDeviceTest, RerecordingAnEventPreservesAnEnqueuedWait)
   replacement_gate.open();
 }
 
+TEST_F(CudaDeviceTest, RecycledEventAfterConsumerReacquisitionIsANewDependency)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 2});
+  auto& resources = runtime.device_resources(0);
+  auto& pool = resources.streams();
+  auto producer = pool.acquire();
+  auto consumer = pool.acquire();
+  auto const handle = consumer.native_handle();
+  {
+    auto first = producer.record_completion();
+    auto alias = consumer;
+    alias.wait_on(first);
+    consumer.wait_on(first);
+    consumer.synchronize();
+  }
+  ASSERT_EQ(resources.idle_completion_event_count(), 1u);
+  std::move(consumer).release_after_host_wait();
+  auto next = pool.acquire();
+  ASSERT_EQ(next.native_handle(), handle);
+
+  uni20::test::CudaStreamGate gate;
+  gate.close(producer.native_handle(), 0);
+  auto second = producer.record_completion();
+  ASSERT_EQ(resources.idle_completion_event_count(), 0u);
+  ASSERT_TRUE(gate.wait_entered());
+  ASSERT_EQ(cudaStreamQuery(next.native_handle()), cudaSuccess);
+  next.wait_on(second);
+  EXPECT_EQ(cudaStreamQuery(next.native_handle()), cudaErrorNotReady);
+  gate.open();
+  next.synchronize();
+}
+
 TEST_F(CudaDeviceTest, CompletionSupportsCrossDeviceWait)
 {
   if (device_count_ < 2)

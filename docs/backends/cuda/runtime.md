@@ -251,6 +251,39 @@ tail. If
 recording fails, the submitter discards the event and synchronizes the stream
 before releasing its buffers.
 
+### Repeated waits on one stream
+
+An allocation-wide operation can publish the same completion to thousands of
+[disjoint logical buffers](buffers.md#disjoint-logical-buffers). Each later
+guard still acquires its own ledger. Once a consumer stream has enqueued a
+wait for the recording, all subsequent work on that stream is ordered after
+it. The stream can skip another wait for that recording. The allocation
+reclaimer applies the same rule on its own stream under its existing mutex.
+
+Each recording has a unique 64-bit ticket shared by all copies of its
+`Completion`. A stream remembers the last four tickets for which it submitted
+a wait successfully. Holding just the numbers lets the event return to its
+pool immediately after the last token goes away. Reusing an event or a state
+address gives the next recording a fresh ticket. Only equality matters.
+Ticket order says nothing about the order of operations on different streams.
+If ticket allocation is exhausted, zero disables matching for new identities.
+
+The history and a separate stream identity follow the native stream resource
+through moves and successive leases. Returning the stream to the pool drains
+earlier work, so a match across leases remains valid. A newly created stream
+starts with an empty history even if CUDA reuses the handle. A recording
+prepared through `Stream::prepare_completion()` carries the producing stream's
+identity. That stream already orders later work after the recording.
+Reservations made through raw native handles have no such identity.
+
+Application threads and scheduler workers can submit through copies of a
+lease concurrently. A successful CUDA wait publishes its ticket with release
+ordering. A lookup that observes it with acquire ordering can rely on that
+submission. Concurrent misses or eviction can cause a redundant wait. A
+failed submission publishes nothing. This reasoning assumes ordinary stream
+execution. [CUDA Graph capture](kernel_dispatch.md#cuda-graph-capture) is
+outside this contract.
+
 ## Actually-Idle Stream Pool
 
 A stream slot has three states:
