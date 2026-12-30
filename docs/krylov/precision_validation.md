@@ -28,10 +28,9 @@ rather than relying only on `std::floating_point`.
 
 Most ordinary Krylov tests are typed through
 `tests/krylov/krylov_test_types.hpp`. In a normal build those aliases expand to
-the `s`, `d`, `c`, and `z` paths. The MPLAPACK-enabled binary128 coverage is
-kept in separate `MplapackBinary128*` targets. The broad dense-subspace wrappers
-are retained and tested there, but are not pulled into the ordinary typed solver
-matrix.
+the `s`, `d`, `c`, and `z` paths. The separate `MplapackBinary128*` targets
+cover the broad dense-subspace wrappers. The dense matrix exponential suite
+also runs its typed tests for real and complex binary128 when configured.
 
 ## Native Solver Coverage
 
@@ -42,7 +41,7 @@ This table records the ordinary default-build coverage for `s`, `d`, `c`, and
 | --- | --- | --- | --- | --- | --- |
 | Dense vector/matrix primitives | yes | yes | yes | yes | `KrylovDenseLinalgTypedTest` |
 | Dense real matrix norms | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesDenseReal*MatrixNorms` |
-| Dense matrix exponential, including complex multipliers | yes | yes | yes | yes | `MatrixExponentialTypedTest`, `MatrixExponentialTest.RealMatrixWithComplexMultiplierPromotesToComplex`, `MatrixExponentialTest.ComplexMatrixWithComplexMultiplierUsesComplexTime` |
+| Dense matrix exponential, including complex multipliers | yes | yes | yes | yes | `MatrixExponentialTypedTest`, including `ComplexTimeProducesComplexExponential` |
 | Dense real linear solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseRealLinearSystemWithPivoting` |
 | Dense real refined linear solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.RefinesDenseRealLinearSystemWithDiagnostics` |
 | Dense real expert linear solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseRealExpertLinearSystemWithDiagnostics` |
@@ -212,7 +211,8 @@ that provider/helper inventory.
 | MPBLAS wrapper surface | yes | yes | `MplapackBinary128Test.LinksMpblasTransitively`, `Uni20BlasWrappersPreserveBinary128OnlyIncrements` |
 | Dense one-norm and linear solve through CPU helpers | yes | yes | `NumericalLinalg/{Real,Complex}Float128.CpuMatrixOneNormRetainsIncrement`, `CpuSolvePreservesExtendedExponentRange` |
 | Tensor reductions through the CPU reference backend | yes | yes | `NumericalLinalg/{Real,Complex}Float128.CpuReductionsRetainIncrement` |
-| Dense matrix exponential prescaling | yes | no | `MplapackBinary128CpuOpsTest.MatrixExponentialPrescalesWithinBinary128` |
+| Dense matrix exponential across Padé degrees and with complex multipliers | yes | yes | `MatrixExponentialTypedTest.SpectralRadiusReachesOneNormAcrossPadeDegrees`, `MatrixExponentialTypedTest.ComplexTimeProducesComplexExponential` |
+| Dense matrix exponential prescaling | yes | yes | `MatrixExponentialTypedTest.PrescalingPreservesNilpotentEntry` for both types, plus `MplapackBinary128CpuOpsTest.MatrixExponentialPrescalesWithinBinary128` for real input |
 | Dense planar-rotation exponential, including extended-range angles | yes | yes | `MplapackBinary128CpuOpsTest.HugeSkewSymmetricGeneratorMatchesAnalyticalRotation`; shares scalar-preserving analytical cases with the native typed tests. |
 | Exact Tensor SVD | yes | yes | `MplapackBinary128CpuOpsTest.ExactSvdPreservesRealAndComplexBinary128Values`, `AsyncSvdTest.SupportsConfiguredFloat128Backend` |
 | Reduced Tensor QR and LQ | yes | n/a | `MplapackBinary128CpuOpsTest.ReducedQrAndLqPreserveBinary128Values` |
