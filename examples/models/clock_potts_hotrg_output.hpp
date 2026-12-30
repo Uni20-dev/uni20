@@ -32,7 +32,7 @@ struct options
     std::optional<int> max_distance = {}; ///< Largest retained charge distance min(k, q - k), if any.
     std::string counts = {};              ///< File of D_q to read, one line per directional move; empty for none.
     std::size_t levels = 4;               ///< Levels per ring size and charge; 0 reads no ring.
-    std::vector<int> rings = {1, 2, 3};   ///< Ring sizes in coarse tensors.
+    std::vector<int> rings = {1, 2, 3};   ///< Ring sizes in coarse tensors; fp80 and mpreal take 1 only.
     /// \brief Arnoldi basis size of the rings of two and three tensors; 0 takes the solver's default.
     /// \details The default, max(20, 6 levels + 8) within the sector, reads `levels` closely spaced
     ///          levels to the solver's tolerance.  A nonzero value is used as given, raised to
@@ -40,7 +40,9 @@ struct options
     std::size_t krylov_dimension = 0;
     std::string execution = "cpu";       ///< "cpu", or "cuda" for a run with Z(q) symmetry on one device.
     std::optional<int> cuda_device = {}; ///< Visible device ordinal for "cuda"; the first one if empty.
-    std::string precision = "fp64";      ///< fp32, fp64, or fp128 when configured; fp32 or fp64 with "cuda".
+    /// \brief fp32, fp64, or fp80, fp128 and mpreal when configured; fp32 or fp64 with "cuda".
+    std::string precision = "fp64";
+    std::optional<int> bits = {};        ///< Working precision of "mpreal" in bits; 128 if empty.
     bool check = false;                  ///< Run the reference checks instead of a flow.
 };
 

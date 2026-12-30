@@ -186,7 +186,7 @@ endif()
 if(UNI20_BUILD_CLI)
   uni20_add_example(xy_hotrg_example models/xy_hotrg_example.cpp uni20_symmetry uni20_linalg uni20_krylov
                     uni20_cli uni20_async uni20_tbb uni20_loaded_libraries)
-  target_sources(xy_hotrg_example PRIVATE models/xy_hotrg_cli.cpp models/xy_hotrg_checks.cpp)
+  target_sources(xy_hotrg_example PRIVATE models/xy_hotrg_cli.cpp models/xy_hotrg_checks.cpp models/xy_hotrg_wide.cpp)
   uni20_target_provenance(xy_hotrg_example HEADER xy_hotrg_revision.hpp NAMESPACE xy_hotrg_build SOURCE_DIR "${PROJECT_SOURCE_DIR}")
   add_test(NAME XyHotrgExample COMMAND xy_hotrg_example --check)
   add_test(NAME XyHotrgRejectCpuDevice COMMAND xy_hotrg_example --cuda-device=0 --rounds=0)
@@ -209,7 +209,9 @@ if(UNI20_BUILD_CLI)
     add_test(NAME XyHotrgOutput COMMAND "${UNI20_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/tests/models/check_xy_hotrg_output.py" "$<TARGET_FILE:xy_hotrg_example>"
       $<$<BOOL:${UNI20_BACKEND_BLAS}>:--blas>
-      $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT128}>:--fp128>)
+      $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT128}>:--fp128>
+      $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT80}>:--fp80>
+      $<$<BOOL:${UNI20_HAS_MPLAPACK_MPREAL}>:--mpreal>)
   endif()
   add_test(NAME XyHotrgFlowExample COMMAND xy_hotrg_example --window=2 --bond=9 --rounds=3)
   add_test(NAME XyHotrgGlobalRule COMMAND xy_hotrg_example --window=2 --bond=9 --rounds=2 --rule=global --max-charge=2)
@@ -225,6 +227,22 @@ if(UNI20_BUILD_CLI)
   endif()
   add_test(NAME XyHotrgRejectPrecision COMMAND xy_hotrg_example --locate --precision=fp80)
   set_tests_properties(XyHotrgRejectPrecision PROPERTIES WILL_FAIL TRUE)
+  if(UNI20_HAS_MPLAPACK_FLOAT80)
+    add_test(NAME XyHotrgFloat80 COMMAND xy_hotrg_example --precision=fp80 --window=1 --bond=5 --rounds=2)
+    add_test(NAME XyHotrgDenseFloat80
+             COMMAND xy_hotrg_example --dense --precision=fp80 --window=1 --bond=5 --rounds=1)
+  endif()
+  if(UNI20_HAS_MPLAPACK_MPREAL)
+    foreach(bits IN ITEMS 128 256)
+      add_test(NAME XyHotrgMpreal${bits}
+               COMMAND xy_hotrg_example --precision=mpreal --bits=${bits} --window=1 --bond=5 --rounds=2)
+    endforeach()
+  else()
+    add_test(NAME XyHotrgRejectMpreal COMMAND xy_hotrg_example --precision=mpreal --rounds=0)
+    set_tests_properties(XyHotrgRejectMpreal PROPERTIES PASS_REGULAR_EXPRESSION "--precision: mpreal not in")
+  endif()
+  add_test(NAME XyHotrgRejectFixedBits COMMAND xy_hotrg_example --precision=fp64 --bits=128)
+  set_tests_properties(XyHotrgRejectFixedBits PROPERTIES PASS_REGULAR_EXPRESSION "--bits requires --precision=mpreal")
   # The unscaled vertex would overflow at this temperature.
   add_test(NAME XyHotrgLowTemperature COMMAND xy_hotrg_example --temperature=0.0001 --window=0 --bond=1 --rounds=2)
   # The width is reported logarithmically.
@@ -258,7 +276,9 @@ if(UNI20_BUILD_CLI)
   if(UNI20_TEST_PYTHON)
     add_test(NAME ClockPottsHotrgOutput COMMAND "${UNI20_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/tests/models/check_clock_potts_hotrg_output.py" "$<TARGET_FILE:clock_potts_hotrg_example>"
-      $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT128}>:--fp128>)
+      $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT128}>:--fp128>
+      $<$<BOOL:${UNI20_HAS_MPLAPACK_FLOAT80}>:--fp80>
+      $<$<BOOL:${UNI20_HAS_MPLAPACK_MPREAL}>:--mpreal>)
   endif()
   add_test(NAME ClockPottsHotrgFlow COMMAND clock_potts_hotrg_example --model=potts --q=3 --bond=16 --rounds=3)
   add_test(NAME ClockPottsHotrgClockFive
@@ -278,6 +298,24 @@ if(UNI20_BUILD_CLI)
                    --bond=4 --rounds=3)
   add_test(NAME ClockPottsHotrgNoSymmetryFloat32
            COMMAND clock_potts_hotrg_example --symmetry=none --precision=fp32 --field=0.1 --bond=4 --rounds=2)
+  if(UNI20_HAS_MPLAPACK_FLOAT80)
+    add_test(NAME ClockPottsHotrgFloat80
+             COMMAND clock_potts_hotrg_example --precision=fp80 --bond=4 --rounds=2)
+  endif()
+  if(UNI20_HAS_MPLAPACK_MPREAL)
+    foreach(bits IN ITEMS 128 256)
+      add_test(NAME ClockPottsHotrgMpreal${bits}
+               COMMAND clock_potts_hotrg_example --precision=mpreal --bits=${bits} --bond=4 --rounds=2)
+    endforeach()
+    add_test(NAME ClockPottsHotrgNoSymmetryMpreal
+             COMMAND clock_potts_hotrg_example --symmetry=none --precision=mpreal --field=0.1 --bond=4 --rounds=2)
+  else()
+    add_test(NAME ClockPottsHotrgRejectMpreal COMMAND clock_potts_hotrg_example --precision=mpreal --rounds=0)
+    set_tests_properties(ClockPottsHotrgRejectMpreal PROPERTIES PASS_REGULAR_EXPRESSION "--precision: mpreal not in")
+  endif()
+  add_test(NAME ClockPottsHotrgRejectFixedBits COMMAND clock_potts_hotrg_example --precision=fp64 --bits=128)
+  set_tests_properties(ClockPottsHotrgRejectFixedBits PROPERTIES
+    PASS_REGULAR_EXPRESSION "--bits requires --precision=mpreal")
   add_test(NAME ClockPottsHotrgRejectTemperature COMMAND clock_potts_hotrg_example --temperature=0)
   add_test(NAME ClockPottsHotrgRejectRounds COMMAND clock_potts_hotrg_example --rounds=-1)
   add_test(NAME ClockPottsHotrgRejectClusters COMMAND clock_potts_hotrg_example --clusters=split)

@@ -26,6 +26,11 @@ multiply-add on forward affine views. A shared fastest axis uses linear traversa
 It preserves object representations for a copy and uses the same stream and
 buffer completion ledger as the reference backend.
 
+[`SegmentedCopy`](../../../../../docs/backends/cuda/segmented_strided_elementwise.md#implemented-copy)
+copies a list of same-device strided views with a single kernel launch.
+It records one completion for all participating logical buffers and supports
+different shapes and ranks across the list.
+
 The reference `copy_op` implementation keeps runtime-copy fast paths for compatible raw
 contiguous mappings. Other same-device positive-strided mappings, including
 padding and differing physical order, use the reference backend's elementwise

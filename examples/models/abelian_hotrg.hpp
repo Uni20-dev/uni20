@@ -45,8 +45,10 @@
 // by Uni20's restarted Arnoldi solver (uni20/krylov).
 //
 // The contractions, the Gram and the one-tensor reader are written for any real element type
-// with an explicit working precision.  The step, the flow and the Arnoldi rings take the element
-// types uni20::block_svd and the Krylov solver have providers for (`uni20::LapackScalar`).
+// with an explicit working precision.  The step and the flow take the element types that
+// uni20::block_svd and uni20::block_eigh factor (`cut_scalar`), fp80 and mpreal among them in a
+// build that has their MPLAPACK kernels.  Only the Arnoldi rings, of two and three tensors, need the
+// element types of the Krylov solver (`uni20::LapackReal`).
 #pragma once
 
 #include "hotrg_profile.hpp"
@@ -589,10 +591,22 @@ inline std::optional<idx> leading_candidates(cut_rule const& rule)
   return rule.total + (rule.kind == cut_kind::conjugate_pairs ? 1 : 0);
 }
 
+} // namespace detail
+
+/// \brief A real element type that uni20::block_svd and uni20::block_eigh factor in a host site tensor.
+template <class R>
+concept cut_scalar = uni20::Real<R> && requires(site_tensor<R> const& theta) {
+  uni20::block_svd(theta);
+  uni20::block_eigh(theta);
+};
+
+namespace detail
+{
+
 /// \brief The isometry of a cut of the Gram `theta`, and in `record` what the cut kept and dropped.
 /// \throws std::invalid_argument If a key of `rule.sector_counts` is not a charge of the Gram's symmetry, or if
 ///         the rule keeps no state.
-template <uni20::LapackScalar R, class Storage>
+template <cut_scalar R, class Storage>
 [[nodiscard]] auto cut_isometry(site_tensor<R, Storage> const& theta, cut_rule const& rule, cut_record<R>& record)
 {
   require_charges_of(theta.symmetry(), rule.sector_counts);
@@ -638,7 +652,7 @@ enum class axis
 
 /// \brief The isometry W : (r1, r2) <- (k) of a cut, the tensor detail::cut_isometry returns.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-  requires uni20::LapackScalar<R>
+  requires cut_scalar<R>
 using isometry_tensor = decltype(detail::cut_isometry(std::declval<site_tensor<R, Storage> const&>(),
                                                       std::declval<cut_rule const&>(), std::declval<cut_record<R>&>()));
 
@@ -648,7 +662,7 @@ using isometry_tensor = decltype(detail::cut_isometry(std::declval<site_tensor<R
 ///          `tensor` is `exchange_axes(apply_isometry(e, e, isometry))`.  A step does not normalize; the
 ///          step that `flow` shows to its step observer has `tensor` divided by its Frobenius norm.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-  requires uni20::LapackScalar<R>
+  requires cut_scalar<R>
 struct step_result
 {
     site_tensor<R, Storage> tensor;
@@ -663,7 +677,7 @@ struct step_result
 /// \throws std::invalid_argument If a key of `rule.sector_counts` is not a charge of the tensor's symmetry,
 ///         or if the rule keeps no state.
 template <uni20::Real R, class Storage>
-  requires uni20::LapackScalar<R>
+  requires cut_scalar<R>
 [[nodiscard]] step_result<R, Storage> step_y(site_tensor<R, Storage> const& t, cut_rule const& rule)
 {
   auto const theta = gram_y(t);
@@ -678,7 +692,7 @@ template <uni20::Real R, class Storage>
 ///          applies to tensors with their axes exchanged.
 /// \throws std::invalid_argument As step_y.
 template <uni20::Real R, class Storage>
-  requires uni20::LapackScalar<R>
+  requires cut_scalar<R>
 [[nodiscard]] step_result<R, Storage> step_x(site_tensor<R, Storage> const& t, cut_rule const& rule)
 {
   auto result = step_y(exchange_axes(t), rule);
@@ -720,12 +734,24 @@ template <uni20::Real R, class Storage> void divide(site_tensor<R, Storage>& t, 
   uni20::scale(t, factor);
 }
 
+/// \brief The Frobenius norm of a site tensor.
+/// \details For a type with a precision set at run time it is the square root of the inner product: the
+///          library's norm_host compiles with a warning for mpreal blocks (range-loop-construct), and the
+///          exponent range of mpreal needs no scaled sum.
+template <uni20::Real R, class Storage> [[nodiscard]] R frobenius_norm(site_tensor<R, Storage> const& t)
+{
+  if constexpr (uni20::has_runtime_precision_v<R>)
+    return uni20::math::sqrt(uni20::inner_product_host(t, t));
+  else
+    return uni20::norm_host(t);
+}
+
 /// \brief Divide a tensor by its Frobenius norm and return that norm.
 /// \throws std::invalid_argument If the norm is not positive and finite; the tensor is then unchanged.
 template <uni20::Real R, class Storage> [[nodiscard]] R normalize(site_tensor<R, Storage>& t)
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::normalization);
-  R const norm = uni20::norm_host(t);
+  R const norm = frobenius_norm(t);
   require(norm > R(0) && uni20::isfinite(norm), "flow: each tensor must have a positive finite Frobenius norm");
   divide(t, norm);
   return norm;
@@ -744,7 +770,7 @@ template <uni20::Real R, class Storage> struct half_step_result
 ///          soon as the step along y has used it, before the coarse tensor is exchanged back or normalized.
 /// \throws std::invalid_argument As step_y, or if the coarse tensor has no positive finite norm.
 template <uni20::Real R, class Storage, class StepObserver>
-  requires uni20::LapackScalar<R>
+  requires cut_scalar<R>
 [[nodiscard]] half_step_result<R, Storage> half_step(site_tensor<R, Storage> const& t, axis along, cut_rule const& rule,
                                                      StepObserver& on_step)
 {
@@ -794,7 +820,7 @@ template <uni20::Real R, class Storage, class StepObserver>
 ///         tensor's symmetry, a tensor has no positive finite norm, or a cut keeps no state.
 /// \param log_prefactor Logarithmic factor removed from one original site, the log_prefactor of its scaled_vertex.
 template <uni20::Real R, class Storage, class Observer = std::nullptr_t, class StepObserver = std::nullptr_t>
-  requires uni20::LapackScalar<R>
+  requires cut_scalar<R>
 [[nodiscard]] flow_record<R> flow(site_tensor<R, Storage>& t, R const& log_prefactor, cut_schedule const& schedule,
                                   int rounds, Observer observe = nullptr, StepObserver on_step = nullptr)
 {

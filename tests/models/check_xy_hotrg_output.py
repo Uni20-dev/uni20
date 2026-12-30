@@ -1,6 +1,6 @@
 """Read the scientific tables from the actual XY HOTRG executable."""
 import csv
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import io
 import json
 import math
@@ -17,6 +17,17 @@ def run(*args, success=True, cwd=None, env=None):
     p = subprocess.run([binary, *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=600)
     assert (p.returncode == 0) == success, (p.args, p.stdout, p.stderr)
     return p.stdout
+
+
+def refused(*args):
+    p = subprocess.run([binary, *args], capture_output=True, text=True, timeout=600)
+    assert p.returncode == 2, (p.args, p.returncode, p.stdout, p.stderr)
+    return p.stderr
+
+
+def number(value):
+    # named JSON writes an mpreal as its digits together with its precision.
+    return value["value"] if isinstance(value, dict) else value
 
 
 def rows(table):
@@ -209,3 +220,70 @@ with tempfile.TemporaryDirectory() as tmp:
                                      "--t-min=1", "--t-max=1.00000000000000000002", "--t-step=1e-20")))
         temps = [Decimal(row["temperature"]) for row in rows(scan["readings"])]
         assert len(temps) == 3 and temps[0] < temps[1] < temps[2]
+
+    wide_types = [name for name in ("fp80", "mpreal") if f"--{name}" in sys.argv[2:]]
+    for precision in wide_types:
+        # The temperature scan and the rings of two and three tensors are refused before anything is written.
+        for option, args in (("--block-rings", ("--block-rings=2",)), ("--locate", ("--locate",))):
+            none = Path(tmp) / "refused.json"
+            message = refused(f"--precision={precision}", *args, "--window=0", "--rounds=1", "--record", str(none))
+            assert f"{option} needs --precision=fp32, fp64 or fp128" in message, message
+            assert not none.exists()
+
+        # The window M = 0 has no charge-1 sector, so there is no x_q1.
+        bare = tables(json.loads(run(f"--precision={precision}", "--window=0", "--bond=1", "--rounds=1",
+                                     "--format=named-json")))["flow"]
+        assert all(row["x_q1"] is None for row in rows(bare)), rows(bare)
+        assert bare["metadata"]["precision"] == precision, bare["metadata"]
+        assert ("bits" in bare["metadata"]) == (precision == "mpreal"), bare["metadata"]
+
+    if "--mpreal" in sys.argv[2:]:
+        # Nine states cut nothing in one round of the window M = 1: the two engines compute the same number.
+        args = ("--rule=global", "--window=1", "--bond=9", "--rounds=1", "--format=named-json")
+
+        def flow(*extra, temperature="0.1"):
+            return tables(json.loads(run(*args, f"--temperature={temperature}", *extra)))["flow"]
+
+        def lnz(table):
+            row, = rows(table)
+            return Decimal(number(row["lnz_per_site"]))
+
+        fine = ("--precision=mpreal", "--bits=256")
+        block, dense, native = flow(*fine), flow(*fine, "--dense"), flow("--precision=fp64")
+        for table in (block, dense):
+            assert int(table["metadata"]["bits"]) == 256, table["metadata"]
+            assert rows(table)[0]["lnz_per_site"]["precision"] == 256, rows(table)
+        assert abs(lnz(block) - lnz(dense)) < Decimal("1e-65"), (lnz(block), lnz(dense))
+        assert abs(lnz(block) - lnz(native)) < Decimal("1e-12"), (lnz(block), lnz(native))
+        assert rows(block)[0]["x_q1"] is not None, rows(block)
+
+        # x_q1 is ln(lambda_0 / lambda) / (2 pi) of the one-tensor ring, to the working precision.
+        full = Path(tmp) / "wide.json"
+        run(*args, "--temperature=0.1", *fine, "--record", str(full))
+        data = tables(json.loads(full.read_text()))
+        ring = {(row["charge"], int(row["level"])): Decimal(number(row["eigenvalue"]))
+                for row in rows(data["ring_eigenvalues"])}
+        row, = rows(data["flow"])
+        with localcontext() as context:
+            context.prec = 90
+            pi = Decimal("3.14159265358979323846264338327950288419716939937510582097494459230781640628620899")
+            x = (ring[0, 0] / ring[1, 0]).ln() / (2 * pi)
+            assert abs(Decimal(number(row["x_q1"])) - x) < Decimal("1e-65"), (row["x_q1"], x)
+
+        if "--fp80" in sys.argv[2:]:
+            # fp80 computes in fp80: the double nearest ln Z per site is 7e-16 away.
+            extended = flow("--precision=fp80")
+            assert abs(lnz(extended) - lnz(block)) < Decimal("1e-17"), (lnz(extended), lnz(block))
+
+        # The temperature is read at the working precision, not through a double: the exact double
+        # nearest 0.1, 5.55e-18 away, gives another number (ln Z per site is near 2 / T, so it moves
+        # by about 2 / T^2 times that, 1.1e-15).
+        rounded = "0.1000000000000000055511151231257827021181583404541015625"
+        other = flow(*fine, temperature=rounded)
+        assert abs(lnz(block) - lnz(other)) > Decimal("1e-40"), (lnz(block), lnz(other))
+
+        # Parallel block storage and the profile reach the wide types too.
+        parallel = tables(json.loads(run(*args, "--temperature=0.1", *fine, "--block-threads=2", "--profile")))
+        assert abs(lnz(parallel["flow"]) - lnz(block)) < Decimal("1e-65"), lnz(parallel["flow"])
+        assert any(row["phase"] == "gram" and int(row["calls"]) > 0 for row in rows(parallel["profile"]))
+        assert int(flow("--precision=mpreal")["metadata"]["bits"]) == 128

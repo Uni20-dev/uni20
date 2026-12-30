@@ -248,8 +248,11 @@ assemble one matrix per charge. The singular and eigenvectors keep the
 original external legs and use a new `BlockSpace` bond. The MPS and MPO aliases
 still use `BlockSpace` bonds.
 
-`regularize(space)` gives the destination range of each block without moving
-tensor entries. `join_legs` currently excludes irregular legs and their duals.
+[`join_legs`](block_tensor.md#joining-and-splitting-two-legs) with an
+irregular leg produces an unlabelled irregular leg with one block per pair
+in key order. [`regularize_leg(space)`](block_tensor.md#regularizing-one-leg)
+explicitly packs the leg using the ranges from `regularize(space)` and keeps
+the label. Its adjoint restores the original segmentation.
 
 ## 3. Explicit Symmetry Context
 
