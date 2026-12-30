@@ -237,6 +237,23 @@ uses scaled Taylor series steps with a geometric tail estimate and an explicit
 caller-supplied bound for `||A||`. Taylor scaling-step selection and
 tail-error amplification are computed in the solver real scalar type, so
 extended-precision real types are not silently rounded through `long double`.
+
+For adaptive Hermitian actions, automatic unitary acceptance requires an
+exactly zero real part of the time coefficient. Other times require the
+caller to verify nonexpansiveness and set `assume_nonexpansive`. A small
+nonzero Lanczos remainder can matter over a long interval. The solver
+continues when it can normalize a new direction and the target remains unmet.
+At the dimension limit, even a numerical breakdown must pass the same
+estimate test. A zero remainder gives a zero defect. The test controls
+the estimated projection error and excludes dense solver roundoff.
+
+Taylor divides the absolute tolerance equally among the scaled steps.
+Each step compares its estimated tail after amplification by
+`exp(remaining_steps * step_norm_bound)` with its share. Success also
+requires the accumulated estimate to fit the full tolerance. This estimate
+covers series truncation. Floating-point errors in the operator or vector
+arithmetic can exceed it.
+
 `examples/krylov/krylov_exponential_probe_example.cpp` compares Lanczos, Taylor,
 and exact diagonal exponential actions on deliberately awkward spectra. It
 reports both an example-local full-reorthogonalized Lanczos recurrence,
@@ -388,7 +405,7 @@ Algebraic and both-ends selectors are symmetric-only.
 | `minimum_krylov_dimension` | `0` | Hermitian adaptive exponential action | Minimum projection dimension before relative-tolerance acceptance; zero selects `1`. |
 | `relative_tolerance` | `0` | Hermitian adaptive exponential action | Relative error target for unitary/nonexpansive Hermitian actions; zero keeps fixed-dimension mode. |
 | `estimate_safety_factor` | `1` | Hermitian adaptive exponential action | Multiplier applied to the direct defect-integral estimate before comparing with `relative_tolerance * ||v||`. |
-| `breakdown_tolerance` | `0` | Hermitian and nonsymmetric exponential actions | Internal invariant-subspace threshold; zero selects `10 * epsilon`. |
+| `breakdown_tolerance` | `0` | Hermitian and nonsymmetric exponential actions | Absolute Hermitian threshold or the threshold passed to `arnoldi_factorize`. Zero selects `10 * epsilon`. |
 | `assume_nonexpansive` | `false` | Hermitian adaptive exponential action | Allows adaptive acceptance when the caller has verified nonexpansiveness but the time coefficient is not automatically recognized as unitary. |
 | `throw_on_nonconvergence` | `true` | Hermitian adaptive exponential action | Throw if the adaptive cap is reached before satisfying `relative_tolerance`. |
 | `diagnostics` | `None` | Hermitian and nonsymmetric exponential actions | Optional projected-dimension, residual, and matvec diagnostics. |
@@ -401,7 +418,7 @@ Algebraic and both-ends selectors are symmetric-only.
 | `step_norm_limit` | `0.5` | Taylor exponential action | Target upper bound for `||h A||` in each scaled Taylor step. |
 | `max_taylor_degree` | `200` | Taylor exponential action | Maximum Taylor degree within one scaled step. |
 | `max_scaling_steps` | `100000` | Taylor exponential action | Maximum number of scaled Taylor steps. |
-| `throw_on_nonconvergence` | `true` | Taylor exponential action | Throw if any scaled step cannot satisfy the tail bound. |
+| `throw_on_nonconvergence` | `true` | Taylor exponential action | Throw if a step exceeds its share or the accumulated estimate exceeds the tolerance. |
 | `diagnostics` | `None` | Taylor exponential action | Optional scaling, Taylor-degree, norm-bound, and tail-estimate diagnostics. |
 
 ## Default Dimension Policy
@@ -454,7 +471,7 @@ and should be changed deliberately.
 | Symmetric restart shift count | `order - retained_count` | symmetric restart | Number of unwanted Ritz values used as implicit shifts. |
 | Exponential action breakdown threshold | `10 * epsilon` | exponential actions | Treats a tiny expansion residual as invariant-subspace breakdown. |
 | Hermitian exponential adaptive acceptance | direct defect integral `<= relative_tolerance * ||v|| / estimate_safety_factor` | unitary/nonexpansive Hermitian exponential action | Stops at the first projected dimension satisfying the Jawecki-Auzinger-Koch defect-integral bound. |
-| Hermitian defect-integral quadrature | 1024-panel Simpson rule over the projected scalar defect | unitary/nonexpansive Hermitian exponential action | Deterministic projected-space integral; cheap relative to matrix-free tensor-network matvecs. |
+| Hermitian defect-integral quadrature | 1024-panel Simpson rule over the projected scalar defect | unitary/nonexpansive Hermitian exponential action | Report infinity if a panel spans more than one radian of relative phase or one unit of real exponent. |
 | Taylor action step norm limit | `0.5` | Taylor exponential action | Keeps each scaled Taylor step in the monotone tail-bound regime. |
 | Taylor action default tolerance | `100 * epsilon` | Taylor exponential action | Absolute tail tolerance when the user does not request one. |
 

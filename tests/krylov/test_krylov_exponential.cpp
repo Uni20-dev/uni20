@@ -523,4 +523,108 @@ UNI20_PRECISION_TEST_FOR(KrylovExponentialTaylorAction, NonThrowingNonconvergenc
   EXPECT_TRUE(uni20::math::isinf(result.diagnostics->estimated_error));
 }
 
+UNI20_PRECISION_TEST_FOR(KrylovExponential, AdaptiveBreakdownStillChecksTheTarget, KrylovCases::ExponentialComplex)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  R const h = C::epsilon() / R{10};
+  S const time{R{}, R{1} / h};
+  DenseHostVectorOps<S> ops(2, {S{}, S{h}, S{h}, S{}});
+  DenseHostVector<S> start{{S{1}, S{0}}};
+  KrylovExponentialParams<R> params{.krylov_dimension = 1,
+                                    .relative_tolerance = R{100} * C::epsilon(),
+                                    .throw_on_nonconvergence = false,
+                                    .diagnostics = KrylovDiagnosticsLevel::Summary};
+  auto run = [&] { return uni20::krylov::hermitian_krylov_exponential_action<S>(ops, start, time, params); };
+  auto stopped = run();
+  EXPECT_TRUE(stopped.happy_breakdown);
+  EXPECT_FALSE(stopped.converged);
+  EXPECT_GT(stopped.error_estimate, stopped.target_error);
+  ASSERT_TRUE(stopped.diagnostics);
+  EXPECT_FALSE(stopped.diagnostics->converged);
+  params.throw_on_nonconvergence = true;
+  EXPECT_THROW(run(), std::runtime_error);
+
+  params.krylov_dimension = 2;
+  auto result = run();
+  ASSERT_TRUE(result.converged);
+  EXPECT_EQ(result.matvec_count, 2);
+  EXPECT_LE(result.error_estimate, result.target_error);
+  expect_error_at_most(result.action.values[1], S{R{}, uni20::math::sin(R{1})}, result.target_error);
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, RejectsAliasedDefectSamples, KrylovCases::ExponentialComplex)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  // At dimension two the defect contains |sin(1024 pi theta)|, zero at every panel endpoint.
+  R const w = R{1024} * uni20::pi<R>;
+  DenseHostVectorOps<S> ops(3, {S{}, S{w}, S{}, S{w}, S{}, S{1}, S{}, S{1}, S{}});
+  DenseHostVector<S> start{{S{1}, S{}, S{}}};
+  KrylovExponentialParams<R> params{
+      .krylov_dimension = 2, .relative_tolerance = R{32} * C::epsilon(), .throw_on_nonconvergence = false};
+  auto run = [&] { return uni20::krylov::hermitian_krylov_exponential_action<S>(ops, start, S{0, 1}, params); };
+  auto capped = run();
+  EXPECT_FALSE(capped.converged);
+  EXPECT_TRUE(uni20::math::isinf(capped.defect_integral_estimate));
+  params.krylov_dimension = 3;
+  auto full = run();
+  ASSERT_EQ(full.matvec_count, 3);
+  ASSERT_TRUE(full.converged);
+  EXPECT_EQ(full.error_estimate, R{});
+  R const z = uni20::math::sqrt(w * w + R{1});
+  // The dense exponential and the analytic phase both see errors of order w * epsilon.
+  expect_error_at_most(full.action.values[1], S{R{}, w / z * uni20::math::sin(z)}, R{16} * w * C::epsilon());
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, SmallRealTimeRequiresExplicitNonexpansiveness, KrylovCases::ExponentialReal)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  R const t = C::epsilon() / R{2};
+  R const a = R{1} / t;
+  DenseHostVectorOps<R> ops(1, {a});
+  DenseHostVector<R> start{{R{1}}};
+  KrylovExponentialParams<R> params{.relative_tolerance = R{64} * C::epsilon()};
+  auto run = [&](R time) { return uni20::krylov::hermitian_krylov_exponential_action<R>(ops, start, time, params); };
+  EXPECT_THROW(run(t), std::invalid_argument);
+  EXPECT_THROW(run(-t), std::invalid_argument);
+  EXPECT_TRUE(run(R{}).converged);
+  params.assume_nonexpansive = true;
+  auto result = run(-t);
+  ASSERT_TRUE(result.converged);
+  expect_error_at_most(result.action.values[0], uni20::math::exp(R{-1}), params.relative_tolerance);
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorBudgetsAmplifiedTails, KrylovCases::Fixed)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  DenseHostVectorOps<S> ops(1, {S{20}});
+  R const tiny = C::power_of_two(-33);
+  DenseHostVector<S> start{{S{tiny}}};
+  TaylorExponentialParams<R> params{.tolerance = R{256} * C::epsilon(), .diagnostics = KrylovDiagnosticsLevel::Summary};
+  auto run = [&] { return uni20::krylov::taylor_exponential_action<S>(ops, start, R{1}, R{20}, params); };
+  auto result = run();
+  ASSERT_TRUE(result.converged);
+  ASSERT_TRUE(result.diagnostics);
+  EXPECT_GT(result.scaling_steps, 1);
+  EXPECT_LE(result.estimated_error, params.tolerance);
+  EXPECT_LE(result.diagnostics->estimated_error, params.tolerance);
+  expect_error_at_most(result.action.values[0], S{tiny * uni20::math::exp(R{20})}, params.tolerance);
+
+  params.max_taylor_degree = result.max_degree_used - 1;
+  params.throw_on_nonconvergence = false;
+  auto limited = run();
+  ASSERT_TRUE(limited.diagnostics);
+  EXPECT_FALSE(limited.converged);
+  EXPECT_FALSE(limited.diagnostics->converged);
+  EXPECT_GT(limited.estimated_error, params.tolerance);
+  params.throw_on_nonconvergence = true;
+  EXPECT_THROW(run(), std::runtime_error);
+}
+
 } // namespace

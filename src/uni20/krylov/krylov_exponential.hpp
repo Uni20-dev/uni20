@@ -32,7 +32,8 @@ template <uni20::Real Scalar> struct KrylovExponentialParams
     Scalar relative_tolerance = Scalar{};
     /// \brief Multiplier applied to the error estimate before comparing with the target.
     Scalar estimate_safety_factor = Scalar{1};
-    /// \brief Absolute threshold for invariant-subspace breakdown; zero selects a machine default.
+    /// \brief Absolute Hermitian breakdown threshold. Arnoldi uses the threshold of `arnoldi_factorize`.
+    ///        Adaptive Hermitian expansion may continue past a nonzero remainder to meet the target.
     Scalar breakdown_tolerance = Scalar{};
     /// \brief Permit adaptive acceptance for Hermitian actions not known automatically to be unitary.
     bool assume_nonexpansive = false;
@@ -213,10 +214,7 @@ template <uni20::Real Real, typename TimeScalar> uni20::complex<Real> exponentia
 template <uni20::Real Real, typename TimeScalar> bool hermitian_time_is_unitary(TimeScalar time)
 {
   uni20::complex<Real> const complex_time = exponential_time_as_complex<Real>(time);
-  Real const magnitude = static_cast<Real>(uni20::math::abs(complex_time));
-  Real const real_part = static_cast<Real>(uni20::math::abs(uni20::math::real(complex_time)));
-  Real const tolerance = Real{100} * uni20::numeric_limits<Real>::epsilon() * std::max(Real{1}, magnitude);
-  return real_part <= tolerance;
+  return uni20::math::real(complex_time) == Real{};
 }
 
 template <uni20::Real Real, typename TimeScalar>
@@ -365,8 +363,11 @@ hermitian_exponential_projection(Ops& ops, Vector const& initial,
         detail::orthogonalize_lanczos_residual<Scalar>(ops, result.basis, residual, orthogonalization_diagnostics_ptr);
     result.residual_norm = beta;
     bool const happy_breakdown = beta <= breakdown_tolerance;
-    bool const accepted = stop(result.initial_norm, diagonal, subdiagonal, beta, happy_breakdown);
-    if (accepted || step + 1 == basis_limit || happy_breakdown)
+    // A small nonzero coupling can matter over a long time interval.
+    // Continue adaptive expansion if the next vector can be normalized.
+    bool const stop_on_breakdown = happy_breakdown && (!exponential_adaptive_acceptance_enabled(params) ||
+                                                       beta < uni20::numeric_limits<Real>::min());
+    if (stop_on_breakdown || step + 1 == basis_limit || stop(result.initial_norm, diagonal, subdiagonal, beta))
     {
       result.happy_breakdown = happy_breakdown;
       break;
@@ -395,8 +396,8 @@ hermitian_exponential_projection(Ops& ops, Vector const& initial,
                                  KrylovExponentialParams<uni20::make_real_t<Scalar>> const& params, int basis_limit)
 {
   auto never_stop = [](uni20::make_real_t<Scalar>, std::vector<uni20::make_real_t<Scalar>> const&,
-                       std::vector<uni20::make_real_t<Scalar>> const&, uni20::make_real_t<Scalar>,
-                       bool) static { return false; };
+                       std::vector<uni20::make_real_t<Scalar>> const&,
+                       uni20::make_real_t<Scalar>) static { return false; };
   return hermitian_exponential_projection<Scalar>(ops, initial, params, basis_limit, never_stop);
 }
 
@@ -519,6 +520,14 @@ Real hermitian_projected_defect_integral_estimate(uni20::DenseMatrix<Real> const
   constexpr int panel_count = 1024;
   static_assert(panel_count % 2 == 0);
 
+  // The modulus removes a common phase. If the relative phase advances
+  // by more than a radian per panel, even all-zero samples can be aliases.
+  // Apply the same resolution limit to exponential growth or decay.
+  auto const [lo, hi] = std::minmax_element(eigensystem.eigenvalues.begin(), eigensystem.eigenvalues.end());
+  Real const phase_span = uni20::math::abs(complex_time.imag()) * (*hi - *lo);
+  Real const growth = uni20::math::abs(complex_time.real()) * std::max(uni20::math::abs(*lo), uni20::math::abs(*hi));
+  if (!(phase_span <= Real{panel_count} && growth <= Real{panel_count})) return uni20::numeric_limits<Real>::infinity();
+
   Real weighted_sum = static_cast<Real>(uni20::math::abs(projected_defect_delta(eigensystem, complex_time, Real{}))) +
                       static_cast<Real>(uni20::math::abs(projected_defect_delta(eigensystem, complex_time, Real{1})));
   for (int panel = 1; panel < panel_count; ++panel)
@@ -605,8 +614,7 @@ make_hermitian_exponential_result(Ops& ops, Vector const& initial,
   Real const defect_integral = hermitian_projected_defect_integral_estimate(
       projection.projected, projection.initial_norm, projection.residual_norm, time);
   Real const target_error = hermitian_exponential_target_error(params, projection.initial_norm);
-  bool const converged =
-      projection.happy_breakdown || exponential_estimate_satisfies_target(defect_integral, target_error, params);
+  bool const converged = exponential_estimate_satisfies_target(defect_integral, target_error, params);
 
   KrylovExponentialResult<Scalar, Vector> result{.action = std::move(action),
                                                  .error_estimate = defect_integral,
@@ -644,7 +652,8 @@ make_hermitian_exponential_result(Ops& ops, Vector const& initial,
 ///          Hermitian nonexpansive actions may opt in with
 ///          `assume_nonexpansive`. `error_estimate` is the time-integrated
 ///          Hermitian defect estimate, while `endpoint_defect_estimate` keeps
-///          the final-time sampled defect.
+///          the final-time sampled defect. An unresolved quadrature gives
+///          an infinite estimate. Breakdown alone never certifies the target.
 ///          Real vector spaces require real time. Complex vector spaces also
 ///          accept complex time, so `exp(-i t H) v` can use the Hermitian
 ///          Lanczos projection without hiding the phase in the operator.
@@ -669,8 +678,8 @@ hermitian_krylov_exponential_action(Ops& ops, Vector const& initial, TimeScalar 
   bool const adaptive = exponential_adaptive_acceptance_enabled(params);
 
   auto adaptive_stop = [&](Real initial_norm, std::vector<Real> const& diagonal, std::vector<Real> const& subdiagonal,
-                           Real residual_norm, bool happy_breakdown) {
-    if (!adaptive || happy_breakdown || static_cast<int>(diagonal.size()) < minimum_dimension)
+                           Real residual_norm) {
+    if (!adaptive || static_cast<int>(diagonal.size()) < minimum_dimension)
     {
       return false;
     }

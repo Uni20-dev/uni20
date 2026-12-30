@@ -102,11 +102,16 @@ nonexpansive path:
 1. Diagonalize the projected Hermitian matrix `H_m = Q Lambda Q^*`.
 2. Evaluate `delta_m(s) = e_m^* Q exp(sigma s Lambda) Q^* e_1`.
 3. Integrate `abs(delta_m(s))` on `[0, |t|]` with a deterministic 1024-panel
-   Simpson rule.
+   Simpson rule. For a nonzero remainder, a panel must span at most one
+   radian of relative phase between extremal eigenvalues and at most one
+   unit of real exponent for each eigenvalue. Otherwise the estimate is
+   infinity and adaptive expansion can continue. This rejects unresolved
+   oscillations such as `abs(sin(1024 pi theta))`, whose samples all vanish
+   on this grid. This resolution check alone gives no quadrature error bound.
 4. Accept the first projected dimension whose direct integral is below
    `relative_tolerance * ||v||`, after applying the configured safety factor.
 
-Pure-imaginary Hermitian time is recognized automatically as the unitary
+Hermitian time with zero real part is recognized automatically as the unitary
 `exp(-i t H)` case. Other Hermitian nonexpansive actions require the caller to
 set `assume_nonexpansive`, since the Krylov layer cannot infer positivity or
 contractivity from the matrix-free operator alone. The raw tail, endpoint
