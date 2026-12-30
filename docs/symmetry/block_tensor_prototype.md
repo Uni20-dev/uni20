@@ -248,8 +248,11 @@ assemble one matrix per charge. The singular and eigenvectors keep the
 original external legs and use a new `BlockSpace` bond. The MPS and MPO aliases
 still use `BlockSpace` bonds.
 
-`regularize(space)` gives the destination range of each block without moving
-tensor entries. `join_legs` currently excludes irregular legs and their duals.
+[`join_legs`](block_tensor.md#joining-and-splitting-two-legs) with an
+irregular leg produces an unlabelled irregular leg with one block per pair
+in key order. [`regularize_leg(space)`](block_tensor.md#regularizing-one-leg)
+explicitly packs the leg using the ranges from `regularize(space)` and keeps
+the label. Its adjoint restores the original segmentation.
 
 ## 3. Explicit Symmetry Context
 
@@ -768,6 +771,8 @@ rules:
 
 - zero and in-place scaling retain the existing stored-key pattern;
 - a returned sum stores the union of the input key sets;
+- a returned sum, norm or inner product of `mpreal` tensors has their common
+  precision, and none if an input has none;
 - a fixed output must already contain every key needed by the operation;
 - extra blocks in an overwritten fixed output are set to zero;
 - in-place addition and AXPY leave output-only blocks unchanged; and

@@ -33,6 +33,8 @@ if(TARGET uni20_backend_cuda)
       backends/cuda/conjugating_transform.cu
       backends/cuda/coordinate_transform.cu
       backends/cuda/elementwise.cu
+      backends/cuda/segmented_copy.cu
+      backends/cuda/segmented_copy.cpp
       backends/cuda/tiled_permutation.cu
       backends/cuda/contract.cu
       backends/cuda/condition_probe.cu

@@ -1,8 +1,8 @@
 # Segmented Strided Elementwise Execution
 
-**Status:** active design note. Nothing described here is implemented. The
-single-view strided elementwise plan and the allocation-wide partitioned paths
-that this note generalizes are implemented.
+**Status** — The [segmented copy](#implemented-copy) is available to CUDA
+backend code. The rest of this note describes the more general design for
+elementwise operations.
 
 This note defines a dense primitive that applies one elementwise operation to a
 list of strided view tuples of different shapes and ranks in one CUDA
@@ -22,6 +22,53 @@ Related notes:
 - [CUDA Buffer Completion Lowering](epoch_design_draft.md) — access and
   completion contract for the buffers a segmented submission touches.
 - [CUDA Kernel Dispatch and Device Scheduling](kernel_dispatch.md)
+
+## Implemented copy
+
+[`SegmentedCopy<Scalar>`](../../../src/uni20/linalg/backends/cuda/segmented_copy.hpp)
+collects pairs of affine CUDA buffer descriptors. The caller adds each
+destination and source with `try_append`, then calls
+`std::move(copies).enqueue(stream)` on the caller's device stream. A decline
+leaves the preceding entries intact. A caller lowering a whole operation
+should discard the collection on a decline and use its normal fallback.
+
+- Each pair has the same shape and element type. Pairs may have different
+  ranks, strides, descriptor offsets and buffer owners. All nonempty pairs
+  must belong to one device. A scalar copies one element. Empty pairs add
+  no work, and an empty list needs no stream.
+- The destination mapping must be unique. Destination elements must be
+  mutually disjoint and disjoint from all source elements. The caller
+  establishes these conditions across pairs. Reading and writing disjoint
+  parts of the same buffer is supported.
+- A raw copy preserves the entire object representation of each trivially
+  copyable element. It leaves gaps between elements untouched. A conjugated
+  CUDA input uses the CUDA conjugating accessor for complex float and double.
+  For native x87 and binary128 the backend lowers conjugation to a change of
+  the imaginary sign bit in the stored format, retaining padding and payloads.
+  Other semantic accessors require their own lowering.
+- The shared iteration planner normalizes signed strides and folds axes.
+  Each segment indexes a variable-length axis table, so the single-view
+  kernel's rank limit does not apply. Segment counts and descriptor offsets
+  use `size_t`, mapping origins and strides use `ptrdiff_t`. Unrepresentable
+  plans and an overflowing cumulative element count decline. Each thread
+  decodes the local index in 32 bits when the segment fits and uses the full
+  index width otherwise.
+- One grid traverses the concatenated elements in chunks of 1024. A binary
+  search finds the first and last segments in a chunk. A chunk wholly
+  inside one segment needs no further search. A chunk spanning multiple
+  segments searches only that interval for each element.
+
+Buffers must remain valid until submission returns. The operation acquires
+each distinct logical buffer once, taking write access when a buffer serves
+both roles. It binds device pointers for this submission and publishes one
+shared completion to all those accesses. A stream callback releases the host
+tables after use. The device tables use stream-ordered temporary storage
+with the runtime's blocking fallback on devices without memory pools.
+
+The copy builds its tables per submission. Layout caching, adjacent segment
+fusion, shared predecessor wait deduplication and the precomputed chunk
+index below remain design options. Existing block operations still choose
+their own paths.
 
 ## Problem
 
