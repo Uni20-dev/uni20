@@ -72,7 +72,7 @@ use `contract` and `adjoint` with braiding disabled.
 | Operation | Required category |
 |---|---|
 | `contract`, `operator*`, `contract_adjacent` at either end, `tensor_product`, planar `trace` | Unique fusion |
-| Identity view, `adjoint`, `conj`, `transpose`, `repartition`, joining and splitting legs | Unique fusion |
+| Identity view, `adjoint`, `conj`, `transpose`, `repartition`, joining, splitting and regularizing legs | Unique fusion |
 | Linear operations, inner products, norms, precision, host and CUDA transfers, Krylov vector operations | Unique fusion |
 | `block_svd`, `linalg::svd`, `linalg::truncated_svd`, `block_eigh`, `linalg::eigh`, `linalg::truncated_eigh` | Unique fusion |
 | `permute`, `contract_pairs`, `partial_trace` and tensor-network algorithms | `BosonicAbelian` |
@@ -83,7 +83,8 @@ factors inherit the input category. Storage and backend requirements still
 apply. In particular, the positional pair APIs require bosonic braiding even
 when a particular list of pairs could be drawn without crossings.
 
-A [leg join](block_tensor.md#joining-and-splitting-two-legs) has no category
+A [leg join](block_tensor.md#joining-and-splitting-two-legs) or a
+[regularization map](block_tensor.md#regularizing-one-leg) has no category
 of its own. Applying it preserves the operand category. To store a map for
 fermion parity, specify the category explicitly.
 

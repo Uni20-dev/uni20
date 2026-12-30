@@ -175,7 +175,11 @@ dimensions. Reordering blocks changes the basis.
 
 `regularize(IrregularSpace)` explicitly produces a canonical `BlockSpace`.
 For every original block it records the destination block index and half-open
-degeneracy range. The label is preserved.
+degeneracy range. The label is preserved. Apply
+[`regularize_leg(space)`](block_tensor.md#regularizing-one-leg) to copy
+tensor entries into those ranges, or its adjoint to split them again.
+Joining an irregular leg with another leg gives an unlabelled
+`IrregularSpace` with a separate block for each pair in key order.
 
 ### LocalSpace
 

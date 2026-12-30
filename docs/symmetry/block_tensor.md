@@ -610,12 +610,21 @@ outputs when placed on the left. The spaces must match exactly, including
 labels and explicit duals. Permute other legs into position first. Such a
 permutation can introduce a crossing.
 
-Two `QNumSpace` legs give a `QNumSpace` with their summed charge. Every
-other pair of `QNumSpace`, `LocalSpace` and `BlockSpace` legs gives a
-`BlockSpace`. Duals contribute their dual charges and keep the original
-basis order. **The order inside each joined sector is the block SVD order.**
-Group pairs by total charge, retaining lexicographic key order within each
-group. Distinct occurrences of a local charge occupy distinct positions.
+The joined leg has an empty label. Duals contribute their dual charges
+and keep the original basis order. The result depends on the pair.
+
+| Input legs | Joined space | Position of a pair |
+|---|---|---|
+| Two fixed `QNumSpace` legs | `QNumSpace` | Summed charge, no key |
+| Either leg is an `IrregularSpace` or its dual | `IrregularSpace` | One block per pair in lexicographic key order |
+| All other pairs | `BlockSpace` | Group by total charge, then by key within that charge |
+
+An irregular join never merges pairs, even for repeated `LocalSpace`
+charges. A fixed charge shifts the other leg's charges without changing
+its segmentation. With two coordinate-bearing legs, pair `(i,j)` occupies
+block `i * b.size() + j`. Each irregular product block starts at offset zero.
+The regular `BlockSpace` join places pairs in block SVD order. Distinct
+occurrences of a local charge occupy distinct positions.
 Within a pair of multiplicities `m` and `n`, entry `(i, j)` goes to
 `offset + i + m * j`, so the first leg varies fastest. A fixed charge or a
 single local occurrence contributes multiplicity one. For example, if
@@ -648,6 +657,45 @@ Pass a precision for a runtime scalar, as in `materialize_join<mpreal>(u, p)`.
 The stored map can be much larger than the tensor it acts on. Only the
 materialized tensor supports ordinary tensor operations such as `norm_host`
 and `linalg::svd`.
+
+### Regularizing one leg
+
+`regularize_leg(x)` maps an `IrregularSpace` to the `BlockSpace` from
+[`regularize(x)`](qnum.md#irregularspace). It keeps the label. For
+`dual(x)` it returns a map to `dual(regularize(x).regular)` with the same
+positions. Like a join, it requires unique fusion, has no numerical
+elements and can be stored explicitly with `materialize_join`.
+
+```cpp
+auto r = regularize_leg(x);
+auto const& regular = r.joined_space();
+auto rows = contract(r, t);              // (x) ← (v) becomes (regular) ← (v)
+auto restored = contract(adjoint(r), rows);
+auto columns = contract(s, adjoint(r));  // (v) ← (x) becomes (v) ← (regular)
+auto back = contract(columns, r);
+```
+
+Use `contract_adjacent<1>` for the first output or last input when other
+legs remain on that side. The same storage and precision rules apply as
+for joining. Packing fills missing pieces with zeros. The adjoint restores
+the original ordered basis, including its label, and stores all pieces of
+each stored sector. A sparse tensor can therefore gain explicit zero blocks.
+An irregular join and split alone preserve the exact sparse key set.
+
+If two `BlockSpace` legs are represented as irregular spaces in their
+original order, joining them and then regularizing gives the same space,
+offsets and elements as joining the regular legs directly.
+
+Dropping a charge before joining can change the block order. For example,
+let the two legs have spin labels `(0,1)` and `(0,3)` at fixed particle
+numbers. The regular join orders the four sums as `0,1,3,4`. Relabelling
+that result keeps this order. Relabelling both legs first and joining
+them as irregular spaces gives pair order `(0,0),(0,1),(1,0),(1,1)`,
+corresponding to sums `0,3,1,4`. The entries agree at corresponding pairs.
+When several pairs already shared a charge before projection, compare
+each pair with its own range in the old sector. These correspondences use
+the original join map. Equality of the projected charges alone cannot
+identify the basis.
 
 ### Positional contraction and partial trace
 

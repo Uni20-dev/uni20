@@ -1,7 +1,7 @@
 /**
  * \file block_tensor_join.hpp
  * \ingroup symmetry
- * \brief Join and split two adjacent legs by copying dense block fragments.
+ * \brief Join or regularize legs by copying dense block fragments.
  */
 #pragma once
 
@@ -26,118 +26,179 @@ namespace uni20
 namespace detail
 {
 template <class T>
-concept RegularJoinFactor = PrototypeBlockFactor<T> && !std::same_as<primal_space_t<T>, IrregularSpace>;
+concept IrregularLeg = std::same_as<primal_space_t<T>, IrregularSpace>;
 
-template <class A, class B> struct LegJoinPlan
+template <class... Legs> struct LegMapPlan
 {
-    using shape = BoundaryBlockShape<Domain<A, B>>;
-    using pair_key = std::array<std::size_t, shape::key_coordinate_count>;
-    using joined_type = std::conditional_t<shape::key_coordinate_count == 0, QNumSpace, BlockSpace>;
+    using shape = BoundaryBlockShape<Domain<Legs...>>;
+    using key_type = std::array<std::size_t, shape::key_coordinate_count>;
+    static constexpr bool irregular_join = sizeof...(Legs) == 2 && (IrregularLeg<Legs> || ...);
+    using regular_type =
+        std::conditional_t<sizeof...(Legs) == 1 && (DualSpace<Legs> && ...), Dual<BlockSpace>, BlockSpace>;
+    using joined_type = std::conditional_t<shape::key_coordinate_count == 0, QNumSpace,
+                                           std::conditional_t<irregular_join, IrregularSpace, regular_type>>;
 
     struct Piece
     {
         std::size_t sector;
-        pair_key pair;
+        key_type pair;
         std::size_t offset;
     };
 
-    Domain<A, B> legs;
-    // In (joined sector, pair) order for splitting and for the stored map.
+    Domain<Legs...> legs;
+    // In (destination sector, original key) order for splitting and for the stored map.
     std::vector<Piece> pieces;
-    std::vector<std::size_t> by_pair;
+    std::vector<std::size_t> by_key;
     joined_type joined;
 
-    LegJoinPlan(A a, B b) : legs(std::move(a), std::move(b)), joined(this->make_joined_space()) {}
+    explicit LegMapPlan(Legs... spaces) : legs(std::move(spaces)...), joined(this->make_joined_space()) {}
 
-    auto pair_index(pair_key const& pair) const -> std::size_t
+    auto key_index(key_type const& key) const -> std::size_t
     {
-      if constexpr (shape::key_coordinate_count == 2)
-        return pair[0] * factor_size(legs.template space<1>()) + pair[1];
-      else if constexpr (shape::key_coordinate_count == 1)
-        return pair[0];
-      else
+      if constexpr (shape::key_coordinate_count == 0)
         return 0;
+      else
+      {
+        auto index = key[0];
+        if constexpr (shape::key_coordinate_count == 2) index = index * factor_size(legs.template space<1>()) + key[1];
+        return index;
+      }
     }
 
   private:
+    auto pack_blocks(IrregularSpace const& leg) -> BlockSpace
+    {
+      auto plan = regularize(leg);
+      pieces.reserve(plan.block_mapping.size());
+      for (auto const& block : plan.block_mapping)
+        pieces.push_back({block.block_index, {pieces.size()}, block.first});
+      std::ranges::stable_sort(pieces, {}, &Piece::sector);
+      by_key.resize(pieces.size());
+      for (std::size_t i = 0; i < pieces.size(); ++i)
+        by_key[pieces[i].pair[0]] = i;
+      return std::move(plan.regular);
+    }
+
     auto make_joined_space() -> joined_type
     {
-      auto const sym = legs.template space<0>().symmetry();
+      auto const& first = legs.template space<0>();
+      auto const sym = first.symmetry();
+      validate_block_tensor_category(sym, symmetry::FusionStyle::unique, symmetry::BraidingStyle::none);
+      if constexpr (sizeof...(Legs) == 2)
+        return this->join_pair(sym);
+      else if constexpr (DualSpace<joined_type>)
+        // Dualization keeps the order and offsets of the primal basis.
+        return dual(this->pack_blocks(first.base()));
+      else
+        return this->pack_blocks(first);
+    }
+
+    auto join_pair(symmetry::Symmetry sym) -> joined_type
+    {
       if (sym != legs.template space<1>().symmetry())
         throw std::invalid_argument("join_legs requires matching symmetries");
-      validate_block_tensor_category(sym, symmetry::FusionStyle::unique, symmetry::BraidingStyle::none);
-
       auto fragments = make_sector_fragments(sym, legs);
       pieces.reserve(fragments.size());
-      by_pair.resize(fragments.size());
-      auto const sectors = group_sector_fragments(std::move(fragments));
       std::vector<BlockSector> dimensions;
-      dimensions.reserve(sectors.size());
-      for (auto const& sector : sectors)
+      if constexpr (irregular_join)
       {
-        for (auto const& fragment : sector.fragments)
+        // Enumeration already follows key order. Each piece owns its entire destination block.
+        dimensions.reserve(fragments.size());
+        for (auto const& fragment : fragments)
         {
-          by_pair[this->pair_index(fragment.coordinates)] = pieces.size();
-          pieces.push_back({dimensions.size(), fragment.coordinates, fragment.sector_offset});
+          pieces.push_back({dimensions.size(), fragment.coordinates, 0});
+          dimensions.push_back({fragment.charge, fragment.flattened_extent});
         }
-        dimensions.push_back({sector.charge, sector.flattened_extent});
+        return IrregularSpace(sym, dimensions);
       }
-      if constexpr (std::same_as<joined_type, QNumSpace>)
-        return QNumSpace(dimensions.front().q);
       else
-        return BlockSpace(sym, dimensions);
+      {
+        by_key.resize(fragments.size());
+        auto const sectors = group_sector_fragments(std::move(fragments));
+        dimensions.reserve(sectors.size());
+        for (auto const& sector : sectors)
+        {
+          for (auto const& fragment : sector.fragments)
+          {
+            by_key[this->key_index(fragment.coordinates)] = pieces.size();
+            pieces.push_back({dimensions.size(), fragment.coordinates, fragment.sector_offset});
+          }
+          dimensions.push_back({sector.charge, sector.flattened_extent});
+        }
+        if constexpr (std::same_as<joined_type, QNumSpace>)
+          return QNumSpace(dimensions.front().q);
+        else
+          return BlockSpace(sym, dimensions);
+      }
     }
 };
 } // namespace detail
 
-/// \brief The exact map from two ordered legs to one, or its adjoint.
-/// \details Both directions share immutable sector positions. Neither owns numerical elements.
-template <detail::RegularJoinFactor A, detail::RegularJoinFactor B, bool Inverse = false> class LegJoin {
-    using Plan = detail::LegJoinPlan<A, B>;
+/// \brief Exact map from one or two ordered legs to one, or its adjoint.
+/// \details Both directions share immutable block positions. Neither owns numerical elements.
+template <bool Inverse, detail::PrototypeBlockFactor... Legs>
+  requires(sizeof...(Legs) == 2 || (sizeof...(Legs) == 1 && (detail::IrregularLeg<Legs> && ...)))
+class LegMap {
+    using Plan = detail::LegMapPlan<Legs...>;
     std::shared_ptr<Plan const> plan_;
-    template <class X, class Y, bool I> friend auto adjoint(LegJoin<X, Y, I> const&);
-    explicit LegJoin(std::shared_ptr<Plan const> plan) : plan_(std::move(plan)) {}
+    template <bool I, class... S> friend auto adjoint(LegMap<I, S...> const&);
+    explicit LegMap(std::shared_ptr<Plan const> plan) : plan_(std::move(plan)) {}
 
   public:
-    LegJoin(A a, B b) : plan_(std::make_shared<Plan>(std::move(a), std::move(b))) {}
+    explicit LegMap(Legs... legs) : plan_(std::make_shared<Plan>(std::move(legs)...)) {}
 
-    /// \brief Return the shared leg W in either direction.
+    /// \brief Return the joined or regularized space in either direction.
     auto joined_space() const -> typename Plan::joined_type const& { return plan_->joined; }
 
-    /// \brief Return the original ordered pair, including any explicit duals.
-    auto legs() const -> Domain<A, B> const& { return plan_->legs; }
+    /// \brief Return the original ordered legs, including any explicit duals.
+    auto legs() const -> Domain<Legs...> const& { return plan_->legs; }
 
-    /// \brief Return the position of every pair in joined-sector order.
+    /// \brief Return the position of every source block in destination-sector order.
     auto pieces() const -> std::span<typename Plan::Piece const> { return plan_->pieces; }
 
-    /// \brief Locate one pair in constant time.
-    /// \pre The coordinates select a valid pair of sectors of legs().
-    auto piece(typename Plan::pair_key const& pair) const -> typename Plan::Piece const&
+    /// \brief Locate one original key in constant time.
+    /// \pre The coordinates select a valid key of legs().
+    auto piece(typename Plan::key_type const& key) const -> typename Plan::Piece const&
     {
-      return plan_->pieces[plan_->by_pair[plan_->pair_index(pair)]];
+      if constexpr (Plan::irregular_join)
+        return plan_->pieces[plan_->key_index(key)];
+      else
+        return plan_->pieces[plan_->by_key[plan_->key_index(key)]];
     }
 };
 
+/// \brief Map from two ordered legs to their product space.
+template <class A, class B, bool Inverse = false> using LegJoin = LegMap<Inverse, A, B>;
+
 /// \brief Form the map (W) ← (a, b) for unique fusion with no crossing.
-/// \details Two fixed charges give a QNumSpace. Otherwise W is a BlockSpace. Within
-///          each charge the pairs follow key order, with the first leg varying fastest
-///          inside each pair, exactly as in the block SVD.
-template <detail::RegularJoinFactor A, detail::RegularJoinFactor B> [[nodiscard]] auto join_legs(A a, B b)
+/// \details Two fixed charges give a QNumSpace. An irregular leg gives an IrregularSpace
+///          with one block per pair in key order. Otherwise W is a BlockSpace and pairs
+///          follow key order within each charge. The first leg varies fastest within a pair.
+template <detail::PrototypeBlockFactor A, detail::PrototypeBlockFactor B> [[nodiscard]] auto join_legs(A a, B b)
 {
   return LegJoin<A, B>(std::move(a), std::move(b));
 }
 
-/// \brief Reverse a leg join, exchanging joining and splitting.
-template <class A, class B, bool Inverse> [[nodiscard]] auto adjoint(LegJoin<A, B, Inverse> const& map)
+/// \brief Form the map from an irregular leg to its regular basis, preserving the label.
+/// \details Applying the map copies each block to its range in regularize(space).
+///          The adjoint restores the original segmentation. A dual leg gives the
+///          dual of the regularized primal space, with the same block positions.
+template <detail::IrregularLeg S> [[nodiscard]] auto regularize_leg(S space)
 {
-  return LegJoin<A, B, !Inverse>(map.plan_);
+  return LegMap<false, S>(std::move(space));
+}
+
+/// \brief Reverse a leg map, exchanging packing and splitting.
+template <bool Inverse, class... Legs> [[nodiscard]] auto adjoint(LegMap<Inverse, Legs...> const& map)
+{
+  return LegMap<!Inverse, Legs...>(map.plan_);
 }
 
 namespace detail
 {
 // The joined axis is the first output or the last input. Substitute the
 // original dense axes, keeping the actual strides of all untouched axes.
-template <bool Outputs, std::size_t PairRank, class Spec, class Shape>
+template <bool Outputs, std::size_t SourceRank, class Spec, class Shape>
 auto join_piece_spec(Spec const& joined, Shape const& shape, std::size_t offset)
 {
   constexpr auto axis = Outputs ? 0 : Spec::rank() - 1;
@@ -146,13 +207,13 @@ auto join_piece_spec(Spec const& joined, Shape const& shape, std::size_t offset)
     strides[i] = joined.stride(i);
   auto stride = joined.stride(axis);
   auto const origin = offset * stride;
-  for (std::size_t i = 0; i < PairRank; ++i)
+  for (std::size_t i = 0; i < SourceRank; ++i)
   {
     strides[axis + i] = stride;
     stride *= shape.extent(axis + i);
   }
   for (std::size_t i = axis + 1; i < Spec::rank(); ++i)
-    strides[i - 1 + PairRank] = joined.stride(i);
+    strides[i - 1 + SourceRank] = joined.stride(i);
   layout_stride::mapping<Shape> mapping(shape, strides);
   if constexpr (MdspanLike<Spec>)
   {
@@ -168,11 +229,11 @@ auto join_piece_spec(Spec const& joined, Shape const& shape, std::size_t offset)
   }
 }
 
-template <bool Outputs, std::size_t PairRank, class Block, class Shape>
+template <bool Outputs, std::size_t SourceRank, class Block, class Shape>
 auto join_piece_view(Block& joined, Shape const& shape, std::size_t offset)
 {
-  auto spec = join_piece_spec<Outputs, PairRank>(mdspec_of(joined), shape, offset);
-  auto read = join_piece_spec<Outputs, PairRank>(mdspec_of(std::as_const(joined)), shape, offset);
+  auto spec = join_piece_spec<Outputs, SourceRank>(mdspec_of(joined), shape, offset);
+  auto read = join_piece_spec<Outputs, SourceRank>(mdspec_of(std::as_const(joined)), shape, offset);
   using Selector = std::remove_cvref_t<decltype(joined.backend_selector())>;
   return MdspecTensorView<decltype(spec), decltype(read), tensor_storage_policy_t<Block>, Selector>{
       spec, read, durable_precision_source(joined), joined.backend_selector()};
@@ -181,19 +242,20 @@ auto join_piece_view(Block& joined, Shape const& shape, std::size_t offset)
 template <class Tensor, class OutputStorage>
 using join_storage_t = selected_pairwise_storage_t<OutputStorage, default_pairwise_storage_t<Tensor>>;
 
-template <bool Outputs, std::size_t Count, class Tensor, class A, class B, class Storage>
-consteval bool join_compatible()
+template <bool Outputs, bool Inverse, class Tensor, class Storage, class... Legs> consteval bool join_compatible()
 {
   using Side = std::conditional_t<Outputs, block_tensor_codomain_t<Tensor>, block_tensor_domain_t<Tensor>>;
-  using Single = Domain<typename LegJoinPlan<A, B>::joined_type>;
-  using From = std::conditional_t<Count == 2, Domain<A, B>, Single>;
-  using To = std::conditional_t<Count == 2, Single, Domain<A, B>>;
-  if constexpr (Side::size() < Count)
+  constexpr bool joining = Outputs != Inverse;
+  constexpr auto count = joining ? sizeof...(Legs) : 1;
+  using Single = Domain<typename LegMapPlan<Legs...>::joined_type>;
+  using From = std::conditional_t<joining, Domain<Legs...>, Single>;
+  using To = std::conditional_t<joining, Single, Domain<Legs...>>;
+  if constexpr (Side::size() < count)
     return false;
   else
   {
-    constexpr auto start = Outputs ? 0 : Side::size() - Count;
-    if constexpr (!pairwise_contracted_space_types_match<Side, From, start>(std::make_index_sequence<Count>{}))
+    constexpr auto start = Outputs ? 0 : Side::size() - count;
+    if constexpr (!pairwise_contracted_space_types_match<Side, From, start>(std::make_index_sequence<count>{}))
       return false;
     else
     {
@@ -222,25 +284,25 @@ auto replace_join_key(BlockKey<N> const& key, std::array<std::size_t, M> const& 
   return BlockKey<N - Removed + M>{result};
 }
 
-template <bool Outputs, class OutputStorage, class Tensor, class A, class B, bool Inverse>
-auto apply_leg_join(Tensor const& tensor, LegJoin<A, B, Inverse> const& map)
+template <bool Outputs, class OutputStorage, class Tensor, bool Inverse, class... Legs>
+auto apply_leg_join(Tensor const& tensor, LegMap<Inverse, Legs...> const& map)
 {
-  using Plan = LegJoinPlan<A, B>;
+  using Plan = LegMapPlan<Legs...>;
   using Piece = typename Plan::Piece;
   using Value = block_tensor_value_t<Tensor>;
   using Storage = join_storage_t<Tensor, OutputStorage>;
   constexpr bool joining = Outputs != Inverse;
-  constexpr std::size_t count = joining ? 2 : 1;
-  constexpr std::size_t pair_keys = Plan::shape::key_coordinate_count;
-  constexpr std::size_t free_keys = Tensor::key_coordinate_count() - (joining ? pair_keys : (pair_keys != 0));
+  constexpr std::size_t count = joining ? sizeof...(Legs) : 1;
+  constexpr std::size_t source_axes = Plan::shape::key_coordinate_count;
+  constexpr std::size_t free_keys = Tensor::key_coordinate_count() - (joining ? source_axes : (source_axes != 0));
 
-  auto const& pair = map.legs().spaces();
+  auto const& original = map.legs().spaces();
   auto const single = std::tie(map.joined_space());
   auto const& [from, to] = [&] {
     if constexpr (joining)
-      return std::tie(pair, single);
+      return std::tie(original, single);
     else
-      return std::tie(single, pair);
+      return std::tie(single, original);
   }();
   auto [codomain, domain] = [&] {
     if constexpr (Outputs)
@@ -248,7 +310,7 @@ auto apply_leg_join(Tensor const& tensor, LegJoin<A, B, Inverse> const& map)
       auto const& spaces = tensor.codomain().spaces();
       constexpr auto rest = block_tensor_codomain_t<Tensor>::size() - count;
       if (tuple_slice<0, count>(spaces) != from)
-        throw std::invalid_argument("leg join requires exactly matching output spaces");
+        throw std::invalid_argument("leg map requires exactly matching output spaces");
       return std::pair{codomain_from_tuple(std::tuple_cat(to, tuple_slice<count, rest>(spaces))), tensor.domain()};
     }
     else
@@ -256,7 +318,7 @@ auto apply_leg_join(Tensor const& tensor, LegJoin<A, B, Inverse> const& map)
       auto const& spaces = tensor.domain().spaces();
       constexpr auto rest = block_tensor_domain_t<Tensor>::size() - count;
       if (tuple_slice<rest, count>(spaces) != from)
-        throw std::invalid_argument("leg join requires exactly matching input spaces");
+        throw std::invalid_argument("leg map requires exactly matching input spaces");
       return std::pair{tensor.codomain(), domain_from_tuple(std::tuple_cat(tuple_slice<0, rest>(spaces), to))};
     }
   }();
@@ -275,15 +337,15 @@ auto apply_leg_join(Tensor const& tensor, LegJoin<A, B, Inverse> const& map)
   {
     auto const& key = source_keys[i];
     auto add = [&](Key target, std::size_t offset) { copies.push_back({i, target, offset}); };
-    if constexpr (pair_keys == 0)
+    if constexpr (source_axes == 0)
       add(key, 0);
     else if constexpr (joining)
     {
-      typename Plan::pair_key coordinates{};
-      for (std::size_t j = 0; j < pair_keys; ++j)
+      typename Plan::key_type coordinates{};
+      for (std::size_t j = 0; j < source_axes; ++j)
         coordinates[j] = key.coordinate(Outputs ? j : free_keys + j);
       auto const& piece = map.piece(coordinates);
-      add(replace_join_key<Outputs, pair_keys>(key, std::array{piece.sector}), piece.offset);
+      add(replace_join_key<Outputs, source_axes>(key, std::array{piece.sector}), piece.offset);
     }
     else
     {
@@ -300,10 +362,10 @@ auto apply_leg_join(Tensor const& tensor, LegJoin<A, B, Inverse> const& map)
   if (!copies.empty()) offsets.push_back(copies.size());
   auto const groups = offsets.size() - 1;
 
-  // Each sparse split block is written in full. Joins can have missing
-  // fragments and complete storage can include whole blocks with no source.
+  // Each split block and each irregular product block is written in full.
+  // Packing by charge can leave holes. Complete storage can add entire zero blocks.
   auto allocate = [&]<class... Args>(Args&&... args) {
-    if constexpr (!joining && SparseBlockStorage<Storage>)
+    if constexpr ((!joining || Plan::irregular_join) && SparseBlockStorage<Storage>)
       return Result(uninitialized, tensor.symmetry(), std::move(codomain), std::move(domain),
                     std::forward<Args>(args)...);
     else
@@ -337,15 +399,15 @@ auto apply_leg_join(Tensor const& tensor, LegJoin<A, B, Inverse> const& map)
     {
       auto const& copy = copies[i];
       auto const source = tensor.block_by_ordinal(copy.source);
-      if constexpr (pair_keys == 0)
+      if constexpr (source_axes == 0)
         uni20::copy(target, source);
       else
       {
-        constexpr std::size_t pair_rank = Plan::shape::dense_block_order;
+        constexpr std::size_t source_rank = Plan::shape::dense_block_order;
         if constexpr (joining)
-          uni20::copy(join_piece_view<Outputs, pair_rank>(target, source.extents(), copy.offset), source);
+          uni20::copy(join_piece_view<Outputs, source_rank>(target, source.extents(), copy.offset), source);
         else
-          uni20::copy(target, join_piece_view<Outputs, pair_rank>(source, target.extents(), copy.offset));
+          uni20::copy(target, join_piece_view<Outputs, source_rank>(source, target.extents(), copy.offset));
       }
     }
   });
@@ -353,44 +415,44 @@ auto apply_leg_join(Tensor const& tensor, LegJoin<A, B, Inverse> const& map)
 }
 } // namespace detail
 
-/// \brief Join the last two inputs with the adjoint map or split the last input with the forward map.
-template <std::size_t N, class OutputStorage = detail::DefaultPairwiseContractionStorage, class Tensor, class A,
-          class B, bool Inverse>
-  requires(N == (Inverse ? 2 : 1)) && detail::JoinOperand<Tensor> &&
-          (detail::join_compatible<false, N, Tensor, A, B, detail::join_storage_t<Tensor, OutputStorage>>())
-auto contract_adjacent(Tensor const& tensor, LegJoin<A, B, Inverse> const& map)
+/// \brief Apply a leg map to the last inputs. The adjoint packs them and the forward map splits them.
+template <std::size_t N, class OutputStorage = detail::DefaultPairwiseContractionStorage, class Tensor, bool Inverse,
+          class... Legs>
+  requires(N == (Inverse ? sizeof...(Legs) : 1)) && detail::JoinOperand<Tensor> &&
+          (detail::join_compatible<false, Inverse, Tensor, detail::join_storage_t<Tensor, OutputStorage>, Legs...>())
+auto contract_adjacent(Tensor const& tensor, LegMap<Inverse, Legs...> const& map)
 {
   return detail::apply_leg_join<false, OutputStorage>(tensor, map);
 }
 
-/// \brief Join the first two outputs with the forward map or split the first output with its adjoint.
-template <std::size_t N, class OutputStorage = detail::DefaultPairwiseContractionStorage, class A, class B,
-          bool Inverse, class Tensor>
-  requires(N == (Inverse ? 1 : 2)) && detail::JoinOperand<Tensor> &&
-          (detail::join_compatible<true, N, Tensor, A, B, detail::join_storage_t<Tensor, OutputStorage>>())
-auto contract_adjacent(LegJoin<A, B, Inverse> const& map, Tensor const& tensor)
+/// \brief Apply a leg map to the first outputs. The forward map packs them and the adjoint splits them.
+template <std::size_t N, class OutputStorage = detail::DefaultPairwiseContractionStorage, bool Inverse, class... Legs,
+          class Tensor>
+  requires(N == (Inverse ? 1 : sizeof...(Legs))) && detail::JoinOperand<Tensor> &&
+          (detail::join_compatible<true, Inverse, Tensor, detail::join_storage_t<Tensor, OutputStorage>, Legs...>())
+auto contract_adjacent(LegMap<Inverse, Legs...> const& map, Tensor const& tensor)
 {
   return detail::apply_leg_join<true, OutputStorage>(tensor, map);
 }
 
 /// \brief Apply a leg map to the entire input boundary by exact copies.
-template <class OutputStorage = detail::DefaultPairwiseContractionStorage, BlockTensorView Tensor, class A, class B,
-          bool Inverse>
-  requires requires(Tensor const& t, LegJoin<A, B, Inverse> const& u) {
+template <class OutputStorage = detail::DefaultPairwiseContractionStorage, BlockTensorView Tensor, bool Inverse,
+          class... Legs>
+  requires requires(Tensor const& t, LegMap<Inverse, Legs...> const& u) {
     contract_adjacent<block_tensor_domain_t<Tensor>::size(), OutputStorage>(t, u);
   }
-auto contract(Tensor const& tensor, LegJoin<A, B, Inverse> const& map)
+auto contract(Tensor const& tensor, LegMap<Inverse, Legs...> const& map)
 {
   return contract_adjacent<block_tensor_domain_t<Tensor>::size(), OutputStorage>(tensor, map);
 }
 
 /// \brief Apply a leg map to the entire output boundary by exact copies.
-template <class OutputStorage = detail::DefaultPairwiseContractionStorage, class A, class B, bool Inverse,
+template <class OutputStorage = detail::DefaultPairwiseContractionStorage, bool Inverse, class... Legs,
           BlockTensorView Tensor>
-  requires requires(Tensor const& t, LegJoin<A, B, Inverse> const& u) {
+  requires requires(Tensor const& t, LegMap<Inverse, Legs...> const& u) {
     contract_adjacent<block_tensor_codomain_t<Tensor>::size(), OutputStorage>(u, t);
   }
-auto contract(LegJoin<A, B, Inverse> const& map, Tensor const& tensor)
+auto contract(LegMap<Inverse, Legs...> const& map, Tensor const& tensor)
 {
   return contract_adjacent<block_tensor_codomain_t<Tensor>::size(), OutputStorage>(map, tensor);
 }
@@ -398,12 +460,12 @@ auto contract(LegJoin<A, B, Inverse> const& map, Tensor const& tensor)
 /// \brief Store the forward map explicitly as a host BlockTensor of zeros and ones.
 /// \details This may take much more storage than the map. Supply p for a runtime-precision scalar.
 /// \tparam CategoryType Category of the stored tensor. A leg map itself has no category.
-template <Scalar T, symmetry::UniqueFusionCategory CategoryType = symmetry::BosonicAbelian, class A, class B>
-[[nodiscard]] auto materialize_join(LegJoin<A, B> const& map, Precision p = native_precision<T>())
+template <Scalar T, symmetry::UniqueFusionCategory CategoryType = symmetry::BosonicAbelian, class... Legs>
+[[nodiscard]] auto materialize_join(LegMap<false, Legs...> const& map, Precision p = native_precision<T>())
 {
-  using Plan = detail::LegJoinPlan<A, B>;
+  using Plan = detail::LegMapPlan<Legs...>;
   using Result =
-      BlockTensor<T, Codomain<typename Plan::joined_type>, Domain<A, B>, PackedSparseBlockStorage<>, CategoryType>;
+      BlockTensor<T, Codomain<typename Plan::joined_type>, Domain<Legs...>, PackedSparseBlockStorage<>, CategoryType>;
   using Key = typename Result::key_type;
   std::vector<Key> keys;
   keys.reserve(map.pieces().size());
