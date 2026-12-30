@@ -5,7 +5,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <concepts>
+#include <random>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
@@ -58,6 +60,64 @@ TEST(BlockTensorContractionDeathTest, MissingWorkItemKeyHasNoStoredBinding)
   EXPECT_DEATH(uni20::detail::stored_key_ordinal(keys, Key{{3}}), "no stored block binding");
 }
 #endif
+
+TEST(BlockTensorContractionTest, WorklistMatchesAllPairsInOrder)
+{
+  auto check = []<std::size_t Count, class Left, class Right>(Left const& left, Right const& right) {
+    using Traits = uni20::detail::PairwiseContractionTraits<Left, Right, Count>;
+    auto const work = uni20::detail::make_pairwise_contraction_worklist<Traits>(left, right);
+    std::size_t next = 0;
+    for (auto const& a : left.stored_keys())
+      for (auto const& b : right.stored_keys())
+      {
+        bool match = true;
+        for (std::size_t i = 0; i < Traits::contracted_key_count; ++i)
+          if (a.coordinate(a.size() - Traits::contracted_key_count + i) != b.coordinate(i)) match = false;
+        if (!match) continue;
+        ASSERT_LT(next, work.size());
+        EXPECT_EQ(work[next].left_key, a);
+        EXPECT_EQ(work[next].right_key, b);
+        EXPECT_EQ(work[next].result_key, uni20::detail::make_pairwise_result_key<Traits>(a, b));
+        ++next;
+      }
+    EXPECT_EQ(next, work.size());
+  };
+
+  Symmetry const sym{"N:U(1)"};
+  auto const q = QNum::identity(sym);
+  IrregularSpace const leg(sym, {{q, 1}, {make_qnum(sym, {{"N", 1}}), 2}, {q, 3}, {q, 2}});
+  using Storage = PackedSparseBlockStorage<>;
+  using Tensor =
+      BlockTensor<double, Codomain<IrregularSpace, IrregularSpace>, Domain<IrregularSpace, IrregularSpace>, Storage>;
+  Tensor const empty(sym, Codomain{leg, leg}, Domain{leg, leg}, {});
+  Tensor const single(sym, empty.codomain(), empty.domain(), {BlockKey<4>{{0, 0, 0, 0}}});
+  Tensor const other(sym, empty.codomain(), empty.domain(), {BlockKey<4>{{0, 2, 0, 0}}});
+  check.operator()<2>(single, single);
+  check.operator()<2>(single, other);
+  check.operator()<2>(empty, single);
+  check.operator()<2>(single, empty);
+
+  auto keys = empty.legal_block_keys();
+  std::mt19937 generator(455);
+  auto sample = [&](std::size_t n) {
+    std::ranges::shuffle(keys, generator);
+    return Tensor(sym, empty.codomain(), empty.domain(), std::vector(keys.begin(), keys.begin() + n));
+  };
+  for (auto n : {1u, 7u, 32u, 64u})
+  {
+    auto const a = sample(n);
+    auto const b = sample(n + 3);
+    check.operator()<1>(a, b);
+    check.operator()<2>(a, permute<1, 0, 2, 3>(b));
+  }
+
+  // A fixed charge consumes a leg but no key coordinate. Every pair matches.
+  QNumSpace const fixed(q);
+  using Map = BlockTensor<double, Codomain<QNumSpace, IrregularSpace>, Domain<IrregularSpace, QNumSpace>,
+                          PackedCompleteBlockStorage<>>;
+  Map const m(sym, Codomain{fixed, leg}, Domain{leg, fixed});
+  check.operator()<1>(m, m);
+}
 
 template <class LeftStorage, class RightStorage> struct ContractionStoragePair
 {

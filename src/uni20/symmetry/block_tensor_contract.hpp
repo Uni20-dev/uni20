@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <memory>
@@ -210,17 +211,6 @@ concept LocalContractionOutput =
         LeftTensor, RightTensor, ContractedCount>;
 
 template <class Traits, class LeftKey, class RightKey>
-auto pairwise_contracted_coordinates_match(LeftKey const& left_key, RightKey const& right_key) -> bool
-{
-  for (std::size_t coordinate = 0; coordinate < Traits::contracted_key_count; ++coordinate)
-  {
-    auto const left_axis = Traits::left_type::key_coordinate_count() - Traits::contracted_key_count + coordinate;
-    if (left_key.coordinate(left_axis) != right_key.coordinate(coordinate)) return false;
-  }
-  return true;
-}
-
-template <class Traits, class LeftKey, class RightKey>
 auto make_pairwise_result_key(LeftKey const& left_key, RightKey const& right_key) -> typename Traits::result_key_type
 {
   std::array<std::size_t, Traits::result_key_count> coordinates{};
@@ -248,16 +238,37 @@ template <class Traits, class LeftTensor, class RightTensor>
 auto make_pairwise_contraction_worklist(LeftTensor const& left,
                                         RightTensor const& right) -> std::vector<PairwiseContractionWorkItem<Traits>>
 {
-  std::vector<PairwiseContractionWorkItem<Traits>> worklist;
-  for (auto const& left_key : left.stored_keys())
+  auto const left_keys = left.stored_keys();
+  auto const right_keys = right.stored_keys();
+  if (right_keys.empty()) return {};
+
+  // The contracted suffix of a left key is a prefix of each matching right
+  // key. Lexicographic storage puts all matches in one contiguous range.
+  auto compare_prefix = [](auto const& right_key, auto const& left_key) {
+    constexpr auto offset = Traits::left_type::key_coordinate_count() - Traits::contracted_key_count;
+    for (std::size_t i = 0; i < Traits::contracted_key_count; ++i)
+      if (auto const order = right_key.coordinate(i) <=> left_key.coordinate(offset + i); order != 0) return order;
+    return std::strong_ordering::equal;
+  };
+
+  // A single pair needs just one comparison and no search.
+  if (left_keys.size() == 1 && right_keys.size() == 1)
   {
-    for (auto const& right_key : right.stored_keys())
-    {
-      if (pairwise_contracted_coordinates_match<Traits>(left_key, right_key))
-      {
-        worklist.push_back({left_key, right_key, make_pairwise_result_key<Traits>(left_key, right_key)});
-      }
-    }
+    auto const& a = left_keys.front();
+    auto const& b = right_keys.front();
+    if (compare_prefix(b, a) != 0) return {};
+    return {{a, b, make_pairwise_result_key<Traits>(a, b)}};
+  }
+
+  std::vector<PairwiseContractionWorkItem<Traits>> worklist;
+  for (auto const& left_key : left_keys)
+  {
+    auto first = right_keys.begin();
+    if constexpr (Traits::contracted_has_key)
+      first =
+          std::ranges::partition_point(right_keys, [&](auto const& key) { return compare_prefix(key, left_key) < 0; });
+    for (; first != right_keys.end() && compare_prefix(*first, left_key) == 0; ++first)
+      worklist.push_back({left_key, *first, make_pairwise_result_key<Traits>(left_key, *first)});
   }
   return worklist;
 }
