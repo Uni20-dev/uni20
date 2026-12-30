@@ -14,6 +14,10 @@ template <Real R> dense_hotrg::scaled_tensor<R> dense_vertex(abelian_hotrg::scal
   auto const d = abelian_hotrg::reference::to_dense_reference(vertex.tensor);
   auto const& [u, l, r, down] = d.n;
   mdspan<R const, dextents<index_type, 4>, RowMajor> const view(d.data.data(), u, l, r, down);
-  return {make_tensor<ColumnMajor>(HostStorage::backend_selector(), view), vertex.log_prefactor};
+  // The precision is given explicitly, since an mpreal tensor has none by default.
+  dense_hotrg::tensor4<R> tensor(uninitialized, u, l, r, down, precision_of(vertex.log_prefactor));
+  auto out = tensor.mdspan();
+  copy(HostStorage::backend_selector(), out, view);
+  return {std::move(tensor), vertex.log_prefactor};
 }
 } // namespace uni20::examples::xy_hotrg

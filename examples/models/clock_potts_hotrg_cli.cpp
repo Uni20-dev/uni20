@@ -79,7 +79,8 @@ int main(int argc, char** argv)
   flow->add_option("--counts", o.counts, "Read sector counts, one line per directional move");
   flow->add_option("--write-counts", counts_path, "Write replayable sector counts to a new file");
   cli::add_count_option(*flow, "--levels", o.levels, "Final levels per ring size and charge")->capture_default_str();
-  flow->add_option("--rings", o.rings, "Ring sizes in coarse tensors")
+  flow->add_option("--rings", o.rings,
+                   "Ring sizes in coarse tensors (fp80 and mpreal read the ring of one tensor only)")
       ->delimiter(',')
       ->check(CLI::Range(1, 3))
       ->capture_default_str();
@@ -93,12 +94,19 @@ int main(int argc, char** argv)
   app.add_option("--cuda-device", o.cuda_device, "Visible device ordinal for CUDA execution (default 0)")
       ->check(CLI::NonNegativeNumber);
   std::vector<std::string> precisions{"fp32", "fp64"};
+#if UNI20_HAS_MPLAPACK_FLOAT80
+  precisions.push_back("fp80");
+#endif
 #if UNI20_HAS_MPLAPACK_FLOAT128
   precisions.push_back("fp128");
+#endif
+#if UNI20_HAS_MPLAPACK_MPREAL
+  precisions.push_back("mpreal");
 #endif
   app.add_option("--precision", o.precision, "Scalar precision of the flow")
       ->check(CLI::IsMember(precisions))
       ->capture_default_str();
+  app.add_option("--bits", o.bits, "Binary working precision of mpreal (default 128)")->check(CLI::Range(2, 1 << 20));
   app.add_flag("--check", o.check, "Run the independent reference checks in fp64");
   cli::add_output_options(app, output);
   app.add_option("--record", record, "Additional named-JSON file with the complete scientific record")->group("Output");
@@ -123,6 +131,15 @@ int main(int argc, char** argv)
       throw std::invalid_argument("--gap-window requires --rule=global");
     if (o.gap_window > 0 && o.clusters == "split")
       throw std::invalid_argument("--gap-window requires --clusters=keep or drop");
+    if (o.bits && o.precision != "mpreal") throw std::invalid_argument("--bits requires --precision=mpreal");
+    // The rings of two and three tensors are read by Arnoldi, which these two types do not have.
+    if (!o.check && (o.precision == "fp80" || o.precision == "mpreal"))
+    {
+      if (!app.count("--rings"))
+        o.rings = {1};
+      else if (std::ranges::any_of(o.rings, [](int m) { return m != 1; }))
+        throw std::invalid_argument("--rings: fp80 and mpreal read the ring of one tensor only");
+    }
     cp::require_field(o);
     if (o.execution == "cuda")
     {
@@ -188,6 +205,7 @@ int main(int argc, char** argv)
       metadata.add("model", "clusters", o.clusters);
       metadata.add("model", "gap_window", o.gap_window);
       metadata.add("model", "precision", o.precision);
+      if (o.precision == "mpreal") metadata.add("model", "bits", o.bits.value_or(128));
       metadata.add("model", "rounds", o.rounds);
     }
     else if (!o.check)
@@ -203,6 +221,7 @@ int main(int argc, char** argv)
         metadata.add("model", "gap_window", o.gap_window);
       }
       metadata.add("model", "precision", o.precision);
+      if (o.precision == "mpreal") metadata.add("model", "bits", o.bits.value_or(128));
       metadata.add("model", "rounds", o.rounds);
       if (o.max_distance) metadata.add("model", "max_distance", *o.max_distance);
     }

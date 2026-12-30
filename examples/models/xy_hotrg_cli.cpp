@@ -58,12 +58,12 @@ int main(int argc, char** argv)
   flow->add_option("--write-counts", counts_path, "Write replayable sector counts to a new file");
   cli::add_count_option(*flow, "--levels", o.levels, "Final one-tensor levels per displayed charge")
       ->capture_default_str();
-  flow->add_option("--block-rings", o.block_rings, "Also read these multi-tensor rings")
+  flow->add_option("--block-rings", o.block_rings, "Also read these multi-tensor rings (not in fp80 or mpreal)")
       ->delimiter(',')
       ->check(CLI::Range(2, 3));
 
   auto* scan = app.add_option_group("Level spectroscopy");
-  scan->add_flag("--locate", o.locate, "Locate crossings of the periodic and twisted levels");
+  scan->add_flag("--locate", o.locate, "Locate crossings of the periodic and twisted levels (not in fp80 or mpreal)");
   scan->add_option("--t-ref", o.t_ref, "Temperature at which sector counts are frozen")->capture_default_str();
   scan->add_option("--t-min", o.t_min, "First grid temperature")->capture_default_str();
   scan->add_option("--t-max", o.t_max, "Upper temperature bound")->capture_default_str();
@@ -84,12 +84,19 @@ int main(int argc, char** argv)
   app.add_option("--cuda-device", o.cuda_device, "Visible device ordinal for CUDA execution (default 0)")
       ->check(CLI::NonNegativeNumber);
   std::vector<std::string> precisions{"fp32", "fp64"};
+#if UNI20_HAS_MPLAPACK_FLOAT80
+  precisions.push_back("fp80");
+#endif
 #if UNI20_HAS_MPLAPACK_FLOAT128
   precisions.push_back("fp128");
+#endif
+#if UNI20_HAS_MPLAPACK_MPREAL
+  precisions.push_back("mpreal");
 #endif
   app.add_option("--precision", o.precision, "Scalar precision of the flow or scan")
       ->check(CLI::IsMember(precisions))
       ->capture_default_str();
+  app.add_option("--bits", o.bits, "Binary working precision of mpreal (default 128)")->check(CLI::Range(2, 1 << 20));
   app.add_flag("--check", o.check, "Run the independent reference checks in fp64")->excludes("--locate");
   app.add_flag("--profile", o.profile, "Report phase times and, for block tensors, calls and copied bytes")
       ->excludes("--check");
@@ -119,6 +126,13 @@ int main(int argc, char** argv)
     if (gap_window->count() && o.rule != "global") throw std::invalid_argument("--gap-window requires --rule=global");
     if (o.gap_window > 0 && o.clusters == "split")
       throw std::invalid_argument("--gap-window requires --clusters=keep or drop");
+    if (o.bits && o.precision != "mpreal") throw std::invalid_argument("--bits requires --precision=mpreal");
+    // The temperature scan and the rings of two and three tensors are built for the LAPACK types only.
+    if (!o.check && (o.precision == "fp80" || o.precision == "mpreal"))
+    {
+      if (o.locate) throw std::invalid_argument("--locate needs --precision=fp32, fp64 or fp128");
+      if (!o.block_rings.empty()) throw std::invalid_argument("--block-rings needs --precision=fp32, fp64 or fp128");
+    }
     if (o.execution == "cuda")
     {
       if (o.block_threads) throw std::invalid_argument("--block-threads requires --execution=cpu");
@@ -184,6 +198,7 @@ int main(int argc, char** argv)
       }
       metadata.add("model", "gram_cut", o.gram_cut);
       metadata.add("model", "precision", o.precision);
+      if (o.precision == "mpreal") metadata.add("model", "bits", o.bits.value_or(128));
       metadata.add("model", "execution", o.execution);
       if (o.block_threads) metadata.add("model", "block_threads", *o.block_threads);
       if (o.dense) metadata.add("model", "dense", true);

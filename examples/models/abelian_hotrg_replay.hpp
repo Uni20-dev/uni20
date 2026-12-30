@@ -33,7 +33,7 @@ namespace uni20::examples::abelian_hotrg
 
 /// \brief One half step of a flow, as a replay needs it.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-  requires uni20::LapackScalar<R>
+  requires cut_scalar<R>
 struct saved_step
 {
     axis along;                           ///< The axis of the step.
@@ -43,7 +43,7 @@ struct saved_step
 
 /// \brief A step observer of `flow` that appends each step to a list.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-  requires uni20::LapackScalar<R>
+  requires cut_scalar<R>
 struct step_saver
 {
     std::vector<saved_step<R, Storage>>* steps; ///< The list appended to; it must outlive the flow.
@@ -75,7 +75,7 @@ template <uni20::Real R, class Storage>
                                         std::vector<site_tensor<R, Storage>> impurities = {})
 {
   auto const& vertex = unit.tensor;
-  R const norm = uni20::norm_host(vertex);
+  R const norm = detail::frobenius_norm(vertex);
   detail::require(norm > R(0) && uni20::isfinite(norm), "start: the vertex must have a positive finite Frobenius norm");
   for (auto const& impurity : impurities)
     detail::require(impurity.symmetry() == vertex.symmetry() && impurity.codomain() == vertex.codomain() &&
@@ -116,7 +116,14 @@ template <uni20::Real R, class Storage> void advance(carried<R, Storage>& state,
   impurities.reserve(state.impurities.size());
   for (auto const& impurity : state.impurities)
   {
-    site sum = uni20::add(join(impurity, state.pure), join(state.pure, impurity));
+    // The library's sum of two block tensors carries no working precision; the copy gives it that of the pure tensor.
+    site sum = [&]() -> site {
+      auto total = uni20::add(join(impurity, state.pure), join(state.pure, impurity));
+      if constexpr (uni20::has_runtime_precision_v<R>)
+        return owned(total, detail::precision_of(state.pure));
+      else
+        return total;
+    }();
     detail::divide(sum, R(2 * step.norm));
     impurities.push_back(std::move(sum));
   }
@@ -143,16 +150,21 @@ template <uni20::Real R, class Storage>
 /// \brief torus_trace(impurities[which]) / torus_trace(pure): the expectation value on the block closed on
 ///        itself in both directions.
 /// \details A pure trace below the smallest normal number carries fewer digits, and so does the ratio, so it is
-///          refused as a zero is.
-/// \throws std::invalid_argument If there is no impurity `which`, if the pure trace is not finite or is
-///         smaller in modulus than the smallest normal number of the element type, or if the quotient is not
-///         finite.
+///          refused as a zero is.  An element type without a smallest normal number, mpreal, has no such numbers,
+///          and only a zero is refused.
+/// \throws std::invalid_argument If there is no impurity `which`, if the pure trace is not finite, if it is
+///         smaller in modulus than the smallest normal number of the element type or, for a type without one, is
+///         zero, or if the quotient is not finite.
 template <uni20::Real R, class Storage> [[nodiscard]] R expectation(carried<R, Storage> const& state, std::size_t which)
 {
   detail::require(which < state.impurities.size(), "expectation: no such impurity");
   R const pure = torus_trace(state.pure);
-  detail::require(uni20::isfinite(pure) && uni20::math::abs(pure) >= uni20::numeric_limits<R>::min(),
-                  "expectation: the trace of the pure tensor is below the normal numbers or not finite");
+  if constexpr (requires { uni20::numeric_limits<R>::min(); })
+    detail::require(uni20::isfinite(pure) && uni20::math::abs(pure) >= uni20::numeric_limits<R>::min(),
+                    "expectation: the trace of the pure tensor is below the normal numbers or not finite");
+  else
+    detail::require(uni20::isfinite(pure) && pure != R(0),
+                    "expectation: the trace of the pure tensor is zero or not finite");
   R const value = torus_trace(state.impurities[which]) / pure;
   detail::require(uni20::isfinite(value), "expectation: the quotient of the two traces is not finite");
   return value;

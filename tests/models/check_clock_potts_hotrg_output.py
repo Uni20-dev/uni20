@@ -1,4 +1,5 @@
 """Read the scientific tables from the actual clock and Potts HOTRG executable."""
+from decimal import Decimal, localcontext
 import json
 import math
 from pathlib import Path
@@ -28,6 +29,11 @@ def tables(document):
 
 def named(*args):
     return tables(json.loads(run(*args, "--format=named-json").stdout))
+
+
+def number(value):
+    # named JSON writes an mpreal as its digits together with its precision.
+    return value["value"] if isinstance(value, dict) else value
 
 
 def labels(text):
@@ -303,3 +309,49 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(rows(wide["flow"])) == 2
         wide = named("--symmetry=none", "--precision=fp128", "--field=0.1", "--bond=4", "--rounds=2")
         assert len(rows(wide["flow"])) == 2
+
+    # Without a charge-0 level there is no vacuum, so every X is empty. The record is still written.
+    no_vacuum = Path(tmp) / "no_vacuum"
+    no_vacuum.write_text("1:1 2:1\n1:1 2:1\n")
+    wide_types = [name for name in ("fp80", "mpreal") if f"--{name}" in sys.argv[2:]]
+    for precision in ["fp64", *wide_types]:
+        levels = rows(named(f"--precision={precision}", f"--counts={no_vacuum}", "--rounds=1", "--rings=1")["levels"])
+        assert levels and all(row["charge"] != 0 and row["X"] is None for row in levels), (precision, levels)
+
+    # fp80 and mpreal read the ring of one tensor only: it is their default, and another size is refused.
+    for precision in wide_types:
+        default = named(f"--precision={precision}", "--bond=4", "--rounds=1")
+        levels = rows(default["levels"])
+        assert {row["m"] for row in levels} == {1}, (precision, levels)
+        assert {row["charge"] for row in levels} == {0, 1, 2}, (precision, levels)
+        assert any(row["X"] is not None and float(number(row["X"])) > 0 for row in levels), (precision, levels)
+        assert default["flow"]["metadata"]["precision"] == precision, default["flow"]["metadata"]
+        assert ("bits" in default["flow"]["metadata"]) == (precision == "mpreal"), default["flow"]["metadata"]
+        refused = Path(tmp) / "refused.json"
+        p = run(f"--precision={precision}", "--rings=1,2", "--rounds=1", "--record", str(refused), success=False)
+        assert p.returncode == 2 and "--rings" in p.stderr, (precision, p.returncode, p.stderr)
+        assert not refused.exists(), precision
+
+    if "--fp80" in sys.argv[2:]:
+        # fp80 computes in fp80: K = 1 / T in double is 1.5e-16 away.
+        summary = named("--precision=fp80", "--temperature=0.3", "--bond=4", "--rounds=1")["flow"]["summary"]
+        with localcontext() as context:
+            context.prec = 40
+            assert abs(Decimal(summary["K"]) - Decimal(1) / Decimal("0.3")) < Decimal("1e-18"), summary
+
+    if "--mpreal" in sys.argv[2:]:
+        # --bits reaches the temperature and the flow, with and without symmetry, and is recorded.
+        for extra in ((), ("--symmetry=none", "--field=0.1")):
+            fine = named(*extra, "--precision=mpreal", "--bits=256", "--temperature=0.1", "--bond=4",
+                         "--rounds=1")["flow"]
+            assert abs(Decimal(fine["summary"]["K"]) - 10) < Decimal("1e-70"), fine["summary"]
+            assert int(fine["metadata"]["bits"]) == 256, fine["metadata"]
+            assert rows(fine)[0]["lnz_per_site"]["precision"] == 256, rows(fine)
+            if extra:
+                # The field, too: the double nearest 0.1 is 5.55e-18 away.
+                assert abs(Decimal(fine["summary"]["h"]) - Decimal("0.1")) < Decimal("1e-70"), fine["summary"]
+        coarse = named("--symmetry=none", "--precision=mpreal", "--bond=4", "--rounds=1")["flow"]
+        assert int(coarse["metadata"]["bits"]) == 128, coarse["metadata"]
+        p = run("--execution=cuda", "--precision=mpreal", "--write-counts=none.txt", success=False, cwd=tmp)
+        assert p.returncode == 2 and "CUDA execution supports fp32 and fp64" in p.stderr, p.stderr
+        assert not (Path(tmp) / "none.txt").exists()

@@ -7,6 +7,7 @@ add_test_module(models
     test_zn_hotrg.cpp
     test_abelian_hotrg_labels.cpp
     test_abelian_hotrg_replay.cpp
+    test_abelian_hotrg_wide.cpp
     test_model_vertices.cpp
   LIBS
     uni20_models

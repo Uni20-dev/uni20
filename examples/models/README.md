@@ -585,6 +585,7 @@ regrouping and cut times.
 ./build/examples/xy_hotrg_example --rule=global --max-charge=2
 ./build/examples/xy_hotrg_example --rule=global --window=4 --bond=16
 ./build/examples/xy_hotrg_example --rule=global --window=4 --bond=16 --dense
+./build/examples/xy_hotrg_example --precision=mpreal --bits=256 --window=1 --bond=5 --rounds=2
 ./build/examples/xy_hotrg_example --locate --window=4 --bond=32 --rounds=5
 ./build/examples/xy_hotrg_example --check
 ./build/examples/xy_hotrg_example --format=csv --record=flow.json
@@ -604,9 +605,10 @@ support successive tables. `--record=FILE` adds a named-JSON export containing t
 cuts, normalized Gram spectra, transfer eigenvalues and requested multi-tensor
 rings in block flow mode. In locate mode it holds the frozen counts, readings at each
 temperature, timings and crossings. Each table has a schema with stable column
-IDs. Native real values are round-trip decimal strings in JSON. An unavailable
-level or crossing is `null` in JSON and an empty field in CSV or TSV. Use
-`--overwrite` to replace an existing result file.
+IDs. Native real values are round-trip decimal strings in JSON, and an `mpreal`
+value is written with its precision. An unavailable level or crossing is `null`
+in JSON and an empty field in CSV or TSV. Use `--overwrite` to replace an
+existing result file.
 
 For block tensors, `--profile` adds an `Engine profile` table to the terminal
 and named JSON output. It reports the Gram, the three parts of the cut, the update,
@@ -615,9 +617,10 @@ and Arnoldi solve for the multi-tensor rings. The `result_copy` row counts
 copies into owning tensors for results, closing tensors and Krylov scratch.
 
 Each row gives the exclusive and inclusive wall time, call count and scalar
-bytes copied by the engine. Exclusive times omit nested phases and add up
-to the profiled time. The table's metadata gives the whole run's wall time
-and the time outside every phase.
+bytes copied by the engine. The byte count multiplies by the size of the scalar
+object, which for `mpreal` does not include its digits. Exclusive times omit
+nested phases and add up to the profiled time. The table's metadata gives the
+whole run's wall time and the time outside every phase.
 
 For CUDA, `--profile` waits for the selected device at entry and exit of
 each phase. This includes asynchronous execution in elapsed time and
@@ -665,10 +668,10 @@ Grouped-axis APIs and complex cuSOLVER support remain open in
 [#381](https://github.com/Uni20-dev/uni20/issues/381).
 
 The step along x is the step along y of the axis-exchanged tensor. Each step
-divides by the block Frobenius norm from `norm_host`. This scale is invariant
-under unitary changes of basis within a charge sector. The physical partition
-function comes from closing the opposite legs and restoring the accumulated
-log scales.
+divides by the block Frobenius norm, from `norm_host` or, for `mpreal`, as the
+square root of `inner_product_host`. This scale is invariant under unitary
+changes of basis within a charge sector. The physical partition function comes
+from closing the opposite legs and restoring the accumulated log scales.
 
 The Gram, update and multi-tensor rings pass permuted, bent and adjoint
 views directly to the contractions. These views borrow the stored blocks
@@ -780,6 +783,7 @@ The `D_q` of every move are chosen once, at `--t-ref`, and reused at every
 temperature of the grid `--t-min`, `--t-max`, `--t-step`, which makes each
 level a smooth function of `T`. The zero is reported by linear and by quadratic
 interpolation, with `X_W`, `X_V` and the charge-1 level at the crossing.
+`--locate` takes `--precision=fp32`, `fp64` or `fp128`.
 
 For the window `M = 4` in fp64, on rings of three tensors, `T*` by quadratic
 interpolation reads as follows; Ueda and Oshikawa give `0.892943(2)`.
@@ -798,13 +802,20 @@ takes about 28 s at `D = 32` and 150 s at `D = 48` on a Xeon Gold 6238.
 ### Element types and checks
 
 The contractions, the Gram and the one-tensor reader are written for any real
-element type with an explicit working precision. The step, the flow and the
-Arnoldi rings take the types `uni20::block_svd` and the Krylov solver have
-providers for: `--precision=fp32`, `fp64` and, in a build with MPLAPACK,
-`fp128`.
+element type with an explicit working precision. The step and the flow take the
+types that `uni20::block_svd` and `uni20::block_eigh` factor:
+`--precision=fp32`, `fp64` and, in a build with the
+[MPLAPACK kernels](../../docs/linalg/scalar_configuration.md), `fp80`,
+`fp128` and `mpreal`. `--bits=N` sets the working precision of `mpreal` in bits,
+128 by default, from 2 to 1048576, and is refused with another precision. The
+rings of two and three tensors are read by Arnoldi, which takes `fp32`, `fp64`
+and `fp128`, so `--block-rings` and `--locate` are refused in `fp80` and
+`mpreal`. A flow, `--dense` and `--block-threads` run in both. The
+[abelian HOTRG guide](../../docs/tensor_network/abelian_hotrg.md#element-types)
+gives the types of the engine.
 
-`--check` verifies the engine in double precision and exits non-zero on any
-failure:
+`--check` verifies the engine in double precision, whatever `--precision` says,
+and exits non-zero on any failure:
 
 - the vertex, the Gram, an untruncated step and an untruncated round against
   dense loops over the definition, to the 2 x 2 torus;
@@ -821,11 +832,14 @@ a common factor of `exp(2β)` per site, so the flow restores `2β` directly in
 `ln Z / N`. Low temperatures can therefore be used even when the physical
 vertex would overflow. Vertex weights, spectroscopy and crossing interpolation
 use the selected scalar precision, including parsing the temperature grid.
+`--temperature` is read at the working precision too.
 
 The dense arrays these checks compare against are in
 `abelian_hotrg_reference.hpp`. They leave the symmetry-aware path and are used for
-comparison only. `uni20_models_tests` runs the same comparisons in every
-element type the flow takes.
+comparison only. `uni20_models_tests` compares the engine with them in `fp32`,
+`fp64` and, with MPLAPACK, `fp128`. The
+[test files of the guide](../../docs/tensor_network/abelian_hotrg.md#checks)
+include the one for `fp80` and `mpreal`.
 
 ## Clock and Potts HOTRG on Z(q) block tensors
 
@@ -866,6 +880,7 @@ energy per site; see
 ./build/examples/clock_potts_hotrg_example --model=clock --q=5 --temperature=1.0 --bond=32
 ./build/examples/clock_potts_hotrg_example --model=clock --q=2 --temperature=2.5 --bond=8
 ./build/examples/clock_potts_hotrg_example --model=clock --q=5 --rule=global --max-distance=1 --bond=9
+./build/examples/clock_potts_hotrg_example --precision=mpreal --bits=256 --bond=4 --rounds=2
 ./build/examples/clock_potts_hotrg_example --execution=cuda --bond=32
 ./build/examples/clock_potts_hotrg_example --check
 ./build/examples/clock_potts_hotrg_example --write-counts=counts.txt --record=flow.json
@@ -881,11 +896,12 @@ energy per site; see
 | `--bond=D` | Target bond dimension (the global rule and a run without symmetry keep a tied cluster by default). |
 | `--rounds=N` | Number of y/x blocking rounds. |
 | `--rule`, `--clusters`, `--max-distance`, `--counts`, `--write-counts` | The cut, below. |
-| `--levels=L`, `--rings=M,...` | Levels per charge to print, and the ring sizes (1, 2 or 3 tensors). |
+| `--levels=L`, `--rings=M,...` | Levels per charge to print, and the ring sizes (1, 2 or 3 tensors), all three by default. `fp80` and `mpreal` read the ring of one tensor only: it is their default, and another size is refused. |
 | `--krylov-dimension=B` | Arnoldi basis size of the rings of two and three tensors. The default `0` takes the solver's `max(20, 6 L + 8)` for `L` levels, enough for closely spaced levels; a nonzero `B` is used as given, at least `L + 2`. |
-| `--execution=cpu\|cuda`, `--cuda-device=N` | Run on the CPU (default) or on the visible CUDA device `N` (default 0). |
-| `--precision=fp32\|fp64\|fp128` | Scalar precision; `fp128` only on the CPU, in a build with MPLAPACK. |
-| `--check` | The reference checks. |
+| `--execution=cpu\|cuda`, `--cuda-device=N` | Run on the CPU (default) or on the visible CUDA device `N` (default 0); CUDA takes `fp32` and `fp64` only. |
+| `--precision=fp32\|fp64\|fp80\|fp128\|mpreal` | Scalar precision, `fp64` by default; `fp80`, `fp128` and `mpreal` need a build with their MPLAPACK kernels. See [element types](../../docs/tensor_network/abelian_hotrg.md#element-types). |
+| `--bits=N` | Working precision of `mpreal` in bits, 128 by default, from 2 to 1048576; refused with another precision. `--temperature` and `--field` are read at the working precision. |
+| `--check` | The reference checks, in `fp64` whatever `--precision` says. |
 | `--record=FILE` | Additional named-JSON file with the complete scientific record. |
 
 The `flow` table gives, round by round, the kept bond (the larger of the two
@@ -895,8 +911,10 @@ rings. The `exact` value is the Onsager `ln Z / N` of the infinite lattice,
 which a torus of width `2^log2_width` approaches slowly. The clock weight
 `exp(K cos(pi (a - b)))` at `q = 2` is the Ising weight at coupling `K`, so
 `exact` is `onsager(K)`. The Potts weight `exp(K delta)` is
-`exp(K / 2) exp((K / 2) s s')`, so `exact` is `K + onsager(K / 2)`. The summary
-holds `unit_lnz`, `K` and `log_prefactor`. The
+`exp(K / 2) exp((K / 2) s s')`, so `exact` is `K + onsager(K / 2)`. At `q = 2`
+the program evaluates the Onsager value with 400000 quadrature points, which in
+`mpreal` takes seconds and is most of the time of a small run. The summary holds
+`unit_lnz`, `K` and `log_prefactor`. The
 `cuts` table gives the `D_q` of each move, and `levels` the leading levels of each
 ring size in each charge with `X = (m / 2 pi) ln |λ_0 / λ|`, against the largest
 charge-0 level of that ring. For the rings of two and three tensors, `residual`
@@ -970,7 +988,7 @@ gives the conventions.
 
 | Options | `--symmetry` |
 | --- | --- |
-| `--model`, `--q`, `--temperature`, `--bond`, `--rounds`, `--precision`, `--record` and the output options | both |
+| `--model`, `--q`, `--temperature`, `--bond`, `--rounds`, `--precision`, `--bits`, `--record` and the output options | both |
 | `--field` other than zero | `none` |
 | `--clusters`, `--gap-window` | `none`; `zq` with `--rule=global` |
 | `--rule`, `--max-distance`, `--counts`, `--write-counts`, `--levels`, `--rings`, `--krylov-dimension`, `--execution=cuda`, `--cuda-device` | `zq`; refused with `none` |
