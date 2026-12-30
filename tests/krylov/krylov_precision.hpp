@@ -17,8 +17,6 @@ enum class KrylovCases
   Fixed,
   FixedReal,
   FixedComplex,
-  ExponentialReal,
-  ExponentialComplex,
   ProjectedReal,
   ProjectedComplex
 };
@@ -30,12 +28,6 @@ template <class C> constexpr ProbeCoverage probe_coverage(KrylovCases domain)
   else
   {
     using enum KrylovCases;
-    // #582 fixes binary128 accuracy of the dense exponential used by these cases.
-    if (domain == ExponentialReal || domain == ExponentialComplex)
-    {
-      if (C::kind == PrecisionKind::float128) return {"unsupported", "dense Pade precision pending #582"};
-      domain = domain == ExponentialReal ? ProjectedReal : ProjectedComplex;
-    }
     if (C::is_complex && (domain == Real || domain == FixedReal || domain == ProjectedReal))
       return {"not_applicable", "real input"};
     if (!C::is_complex && (domain == Complex || domain == FixedComplex || domain == ProjectedComplex))

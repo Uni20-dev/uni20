@@ -201,15 +201,21 @@ An exact matrix requires an explicit finite precision. The backend converts
 the elements without changing the source or its precision. Increasing precision
 cannot recover digits already lost in an approximate input.
 
-RHS values are converted to factor precision when the RHS has another
-precision. An in-place solve converts an owning RHS before the backend runs,
-whatever the outcome and also when the system is empty. An RHS whose finite
-values would not stay finite at factor precision is left as it was, and the
-status reports the failure. An RHS that is a view must already have factor
-precision, because a view cannot change the precision of its tensor. Newly
-returned preserving solutions carry factor precision even when empty. Log-determinant arithmetic also uses
-factor precision. There is no implicit precision escalation or exact-rational
-LU in this API.
+For a nonempty runtime RHS, `lu_solve`, `lu_solve_inplace` and
+`lu_solve_inplace_with_info` throw `std::invalid_argument` before changing
+the RHS if its finite precision is below factor precision. If the RHS has no
+declared precision, the solve checks each entry. Compute the RHS at factor
+precision or use `at_precision(b, factors.precision())` to widen the stored
+values explicitly.
+Exact or wider RHS values are rounded to factor precision.
+
+An in-place solve prepares an owning RHS before the backend runs, including
+when the system is empty. If rounding would turn a finite value into an
+infinity, the RHS stays unchanged and the status reports the failure. A view
+cannot change its owner's declared precision, so that precision must already
+match the factors. Preserving solutions carry factor precision even when
+empty. Log-determinant arithmetic also uses factor precision. There is no
+implicit precision escalation or exact-rational LU in this API.
 
 Every frontend accepts an optional first backend selector. Default preserving
 operations select from the workspace storage domain:

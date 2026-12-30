@@ -67,10 +67,13 @@ precision, independently of input types. For runtime results without an override
 the precisions of the inputs select the operation precision, including that of
 the output when `beta != 0`.
 Exact tensors are neutral; different finite precisions require an explicit
-override. A fixed result type requires its native precision. Runtime inputs and
-coefficients are converted inside the selected provider. An owning output takes
-the operation precision before the provider writes: its values are discarded
-when `beta == 0` and converted when `beta != 0`, like any other input. A
+override. A fixed result type requires its native precision. With inferred
+finite runtime precision, `alpha` and `beta` must be exact or have at least
+that precision. A lower-precision coefficient throws `std::invalid_argument`
+before preparing the output. The provider converts accepted runtime inputs
+and coefficients. An owning output takes the operation precision before the
+provider writes. Its values are discarded when `beta == 0` and converted
+when `beta != 0`, like any other input. A
 structural output view cannot change the precision of its tensor, so it must
 already have the operation precision. This preparation is not undone if the
 call then fails; see [tensor precision](../tensor/mpreal.md#operations). Async

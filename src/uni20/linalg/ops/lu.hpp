@@ -16,9 +16,11 @@
 #endif
 #include <optional>
 #include <span>
+#include <uni20/linalg/detail/operand_precision.hpp>
 #include <uni20/linalg/precision.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/precision.hpp>
+#include <uni20/tensor/precision_source.hpp>
 #include <uni20/tensor/tensor.hpp>
 #include <vector>
 
@@ -209,6 +211,32 @@ template <class... Args>
 
 namespace detail
 {
+template <class B> void require_lu_rhs_precision(B const& b, Precision p)
+{
+  if (b.extent(0) == 0 || b.extent(1) == 0) return;
+  auto check = [p](Precision input) {
+    require_operand_precision(
+        input, p, "LU right-hand side",
+        "Compute the right-hand side at factor precision or convert it explicitly with at_precision.");
+  };
+  if (auto declared = uni20::detail::descriptor_precision_source(b).default_precision_if_set())
+    check(*declared);
+  else if constexpr (HostReadableMdspec<tensor_mdspec_t<B>>)
+  {
+    // An unlabelled RHS can hold values of different precisions. Inspect logical
+    // elements before converting the workspace, including when it is a view.
+    auto descriptor = mdspec_of(b);
+    auto access = acquire_host_read_access_sync(descriptor);
+    auto rhs = access.mdspan();
+    for (index_type j = 0; j < b.extent(1); ++j)
+      for (index_type i = 0; i < b.extent(0); ++i)
+      {
+        tensor_element_t<B> const& value = rhs[i, j];
+        if (value.initialized()) check(precision_of(value));
+      }
+  }
+}
+
 template <KernelBackendSelector Backend, RealOrComplex S, class Storage, MutableRankedTensorView<2> B>
   requires std::same_as<S, tensor_element_t<B>>
 [[nodiscard]] SolveInfo apply_lu_solve(lu_solve_op op, Backend&& backend, LuFactorization<S, Storage> const& factor,
@@ -219,6 +247,7 @@ template <KernelBackendSelector Backend, RealOrComplex S, class Storage, Mutable
   auto bd = mdspec_of(b);
   SolveInfo info;
   auto p = factor.precision();
+  if constexpr (has_runtime_precision_v<S>) require_lu_rhs_precision(b, p);
   auto pv = detail::LuFactorAccess::pivots(factor);
   uni20::detail::declare_output_precision(b, p, uni20::OutputValues::Workspace);
   detail::dispatch_at_precision<S>(std::forward<Backend>(backend), op, p, ad, pv, bd, info);
@@ -228,13 +257,15 @@ template <KernelBackendSelector Backend, RealOrComplex S, class Storage, Mutable
 } // namespace detail
 
 /// \brief Solve in an existing RHS workspace, preserving the factors on every outcome.
-/// \details An owning RHS of runtime scalars is converted to the factors' precision before the
-///          backend runs, whatever the outcome and also when the system is empty. An RHS whose
+/// \details A nonempty solve rejects a runtime RHS with fewer bits than the factors before
+///          changing it. Otherwise an owning RHS takes factor precision before dispatch,
+///          including for empty solves and numerical failures. An RHS whose
 ///          finite values would not stay finite at that precision is left as it was, and the
 ///          status reports the failure. An RHS that is a view must already have the factors'
 ///          precision. Nonfinite input preserves the RHS values; later numerical failure may
 ///          change them. Empty solves do not inspect values.
-/// \throws std::invalid_argument If the RHS is a view of a tensor at another precision.
+/// \throws std::invalid_argument If a nonempty RHS would require raising precision or a
+///                               view has a different declared precision.
 /// \pre RHS storage does not overlap factor storage.
 template <KernelBackendSelector Backend, RealOrComplex S, class Storage, MutableRankedTensorView<2> B>
   requires std::same_as<S, tensor_element_t<B>>

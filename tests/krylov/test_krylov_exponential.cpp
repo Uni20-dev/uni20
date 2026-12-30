@@ -32,8 +32,7 @@ void expect_vector_near(DenseHostVector<S> const& actual, std::vector<S> const& 
     expect_error_at_most(actual.values[i], expected[i], tolerance * std::max(R{1}, uni20::math::abs(expected[i])));
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianFullSubspaceMatchesDiagonalExponential,
-                         KrylovCases::ExponentialReal)
+UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianFullSubspaceMatchesDiagonalExponential, KrylovCases::ProjectedReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -65,7 +64,7 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianFullSubspaceMatchesDiagonal
   EXPECT_GE(result.diagnostics->max_reorthogonalization_passes, 1);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianActionPreservesTinyNonzeroInputScale, KrylovCases::ExponentialReal)
+UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianActionPreservesTinyNonzeroInputScale, KrylovCases::ProjectedReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -90,7 +89,7 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianActionPreservesTinyNonzeroI
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianDiagnosticsReportEndpointAndIntegralDefects,
-                         KrylovCases::ExponentialReal)
+                         KrylovCases::ProjectedReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -157,7 +156,7 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, NonsymmetricFullSubspaceMatchesJorda
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovExponential, NonsymmetricActionPreservesTinyNonzeroInputScale,
-                         KrylovCases::ExponentialReal)
+                         KrylovCases::ProjectedReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -182,7 +181,7 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, NonsymmetricActionPreservesTinyNonze
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovExponential, NonsymmetricFullSubspaceMatchesComplexDiagonalExponential,
-                         KrylovCases::ExponentialComplex)
+                         KrylovCases::ProjectedComplex)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -208,7 +207,7 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, NonsymmetricFullSubspaceMatchesCompl
   EXPECT_EQ(result.matvec_count, 3);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianActionAcceptsComplexTime, KrylovCases::ExponentialComplex)
+UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianActionAcceptsComplexTime, KrylovCases::ProjectedComplex)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -331,7 +330,7 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianAdaptiveToleranceRequiresNo
       std::invalid_argument);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponential, NonsymmetricActionAcceptsComplexTime, KrylovCases::ExponentialComplex)
+UNI20_PRECISION_TEST_FOR(KrylovExponential, NonsymmetricActionAcceptsComplexTime, KrylovCases::ProjectedComplex)
 {
   using C = TypeParam;
   using R = typename C::real_type;

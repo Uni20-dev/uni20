@@ -95,7 +95,9 @@ argument. `Precision` and the generic queries are available without MPFR; see
 `gemm(output, alpha, a, b, beta[, p])` keeps the output's existing shape. With no
 override and nonzero `beta`, its default also participates in precision selection;
 exact defaults are neutral and differing finite defaults are rejected.
-In finite mode, participating values, including coefficients, convert at the backend boundary.
+With inferred finite precision, the frontend rejects `alpha` or `beta` with
+fewer bits before output preparation. Exact and wider coefficients convert
+at the backend boundary. An explicit override still allows widening.
 
 `contract(output, alpha, a, b, axes, beta[, p])` follows these rules too.
 Direct, looped and [packed](tensor_contraction.md#packed-gemm) contractions
@@ -162,7 +164,8 @@ The destructive coefficient workspace contains backend-dependent factorization
 data. It is not a public reusable LU object. The adapter's `getrf` and `getrs`
 leaves use reusable zero-based pivot vectors internally. The separate
 `lu_factor` frontend publishes an owning, read-only factor object for repeated
-`lu_solve` and `slogdet` calls at the factor precision.
+`lu_solve` and `slogdet` calls at the factor precision. A nonempty RHS
+with fewer bits than the factors is [rejected before conversion](lu.md#precision-and-providers).
 
 An in-place solve converts its owning workspaces to the selected working
 precision before the backend runs, whether that precision was given or inferred,
