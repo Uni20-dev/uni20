@@ -5,11 +5,6 @@ namespace
 {
 using namespace irregular_test;
 
-template <class A, class B>
-concept Joinable = requires(A a, B b) { join_legs(a, b); };
-static_assert(!Joinable<IrregularSpace, LocalSpace>);
-static_assert(!Joinable<BlockSpace, Dual<IrregularSpace>>);
-
 TEST(IrregularBlockTensor, DroppingSpinPreservesSparseKeysAndValues)
 {
   DroppedSpin const sample;

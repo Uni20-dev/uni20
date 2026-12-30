@@ -708,7 +708,10 @@ Representing that result as an `IrregularSpace` avoids immediate data movement.
 [BlockTensor operations](block_tensor_prototype.md#irregular-legs) use the
 block index to distinguish equal charges, including on dual legs. Contraction,
 trace, linear algebra and sector decompositions preserve the segmentation
-of each surviving leg. Merging requires explicit regularization.
+of each surviving leg. A join that includes an irregular leg keeps every
+pair separate. To merge blocks explicitly, apply
+[`regularize_leg(space)`](block_tensor.md#regularizing-one-leg) to a tensor.
+The space operation `regularize(space)` alone only computes the mapping.
 
 ### LocalSpace
 
