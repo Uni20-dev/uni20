@@ -100,6 +100,16 @@ cause `std::invalid_argument` before output preparation. More bits are rounded.
 An explicit product precision permits conversion in either direction. See
 [runtime precision in operations](mpreal.md#operations).
 
+Use `assume_exact(x)` when the stored digits are the intended input.
+The scalar wrapper owns its value and has no implicit conversion. Use
+`assume_exact(x).at(p)` for a runtime scalar or
+`scalar_at_precision<S>(assume_exact(x), p)` to choose the result type,
+including a wider native type. A marked runtime tensor is a borrowed
+read-only view. Both forms report `Precision::exact()` for inference.
+A finite operation precision can therefore be higher or lower than the
+stored precision. See [using stored digits](mpreal.md#using-stored-digits)
+for the supported operations and examples.
+
 For finite `gemm`, `assign_product` and `contract`, the CPU reference backend
 rounds participating elements and coefficients to the requested precision
 before multiplying, then accumulates at that precision. This also applies when

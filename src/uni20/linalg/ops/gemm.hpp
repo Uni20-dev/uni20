@@ -55,8 +55,7 @@ namespace uni20::linalg
 /// \note Use `assign_product` for an overwrite operation that may resize its output.
 template <class BackendSelector, uni20::MutableRankedTensorView<2> OutputTensor, class Alpha, class Beta,
           uni20::RankedTensorView<2> LhsTensor, uni20::RankedTensorView<2> RhsTensor>
-  requires(OperationScalar<Alpha, tensor_element_t<OutputTensor>> &&
-           OperationScalar<Beta, tensor_element_t<OutputTensor>>)
+  requires(ProductScalar<Alpha, tensor_element_t<OutputTensor>> && ProductScalar<Beta, tensor_element_t<OutputTensor>>)
 void gemm(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTensor const& lhs, RhsTensor const& rhs,
           Beta beta, std::optional<Precision> requested = {})
 {
@@ -64,17 +63,11 @@ void gemm(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTen
   ERROR_IF(lhs.extent(1) != rhs.extent(0) || output.extent(0) != lhs.extent(0) || output.extent(1) != rhs.extent(1),
            "GEMM operand shapes do not agree");
   auto output_span = uni20::mdspec_of(output);
-  auto lhs_span = uni20::mdspec_of(lhs);
-  auto rhs_span = uni20::mdspec_of(rhs);
   auto p = requested ? *requested : common_default_precision(lhs, rhs);
-  scalar_type const alpha_scalar(alpha);
-  scalar_type const beta_scalar(beta);
-  if (!requested)
-  {
-    if (beta_scalar != scalar_type{}) p = common_precision(p, precision_of(output));
-    detail::require_coefficient_precision(alpha_scalar, p, "gemm alpha");
-    detail::require_coefficient_precision(beta_scalar, p, "gemm beta");
-  }
+  auto [alpha_scalar, beta_scalar] =
+      detail::product_coefficients(output, alpha, beta, p, !requested, "gemm alpha", "gemm beta");
+  auto lhs_span = uni20::detail::operand_at_precision(lhs, p);
+  auto rhs_span = uni20::detail::operand_at_precision(rhs, p);
   uni20::detail::declare_output_precision(
       output, p, beta_scalar == scalar_type{} ? uni20::OutputValues::Overwritten : uni20::OutputValues::Read);
   detail::dispatch_at_precision<scalar_type>(std::forward<BackendSelector>(selector), gemm_op{}, p, output_span,
@@ -84,8 +77,7 @@ void gemm(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTen
 /// \brief Apply the fixed-storage `gemm` contract using the operands' default backend selector.
 template <uni20::MutableRankedTensorView<2> OutputTensor, class Alpha, class Beta, uni20::RankedTensorView<2> LhsTensor,
           uni20::RankedTensorView<2> RhsTensor>
-  requires(OperationScalar<Alpha, tensor_element_t<OutputTensor>> &&
-           OperationScalar<Beta, tensor_element_t<OutputTensor>>)
+  requires(ProductScalar<Alpha, tensor_element_t<OutputTensor>> && ProductScalar<Beta, tensor_element_t<OutputTensor>>)
 void gemm(OutputTensor&& output, Alpha alpha, LhsTensor const& lhs, RhsTensor const& rhs, Beta beta,
           std::optional<Precision> p = {})
 {

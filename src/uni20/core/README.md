@@ -19,6 +19,7 @@ layers such as tensor, linalg, backend, async, or symmetry.
   exact rational arithmetic; also the exact payload used by `mpreal`.
 - `runtime_precision.hpp`: generic `precision_of`, `native_precision` and
   `scalar_at_precision` queries/construction for fixed and runtime scalar types.
+- `assume_exact.hpp`: own a scalar and [use its stored digits](../../../docs/tensor/mpreal.md#using-stored-digits) at a chosen precision.
 - `numeric_limits.hpp`: Uni20 numeric-limits customization point for generic
   scalar algorithms.
 - `math.hpp`: shared `uni20::math` dispatch and scalar classification/construction helpers.
