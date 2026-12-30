@@ -10,6 +10,7 @@
 #include <complex>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace
@@ -519,6 +520,36 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, ReportsHappyBreakdownBeforeRequ
   expect_error_at_most(result.eigenvalues[0], R{8}, R{64} * C::epsilon());
   EXPECT_EQ(result.converged_count, 1);
   EXPECT_EQ(result.status, 1);
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartsUntilZeroEigenvalueConverges, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using S = typename C::scalar_type;
+  constexpr std::size_t n = 12;
+  std::vector<S> matrix(n * n);
+  for (std::size_t i = 0; i < n; ++i)
+    matrix[i * n + i] = S{static_cast<R>(i)};
+  uni20::krylov::DenseHostVectorOps<S> ops(n, std::move(matrix));
+  uni20::krylov::DenseHostVector<S> start{std::vector<S>(n, S{1})};
+  uni20::krylov::SymmetricEigenParams<R> params;
+  params.spectrum = uni20::krylov::SpectrumPart::SmallestAlgebraic;
+  params.krylov_dimension = 5;
+  params.max_iterations = 500;
+  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<S>(ops, start, params);
+  ASSERT_EQ(result.status, 0);
+  ASSERT_EQ(result.converged_count, 1);
+  EXPECT_GT(result.matvec_count, params.krylov_dimension);
+  R const tolerance = R{128} * R{11} * C::epsilon();
+  expect_error_at_most(uni20::math::abs(result.eigenvalues.at(0)), R{}, tolerance);
+  EXPECT_LE(result.residual_bounds.at(0), tolerance);
+  auto const& vector = result.eigenvectors.at(0).values;
+  expect_error_at_most(uni20::math::abs(vector.at(0)), R{1}, tolerance);
+  R squared{};
+  for (std::size_t i = 0; i < n; ++i)
+    squared += uni20::math::abs_squared((static_cast<R>(i) - result.eigenvalues.at(0)) * vector.at(i));
+  expect_error_at_most(uni20::math::sqrt(squared), R{}, tolerance);
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveConvergesOnDiagonalLargestAlgebraicProblem,

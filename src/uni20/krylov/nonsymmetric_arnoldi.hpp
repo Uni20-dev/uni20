@@ -154,7 +154,10 @@ void restore_arnoldi_projection(ArnoldiFactorization<Scalar, Vector>& factorizat
     remainder = std::max(remainder, uni20::math::abs(coupling));
   }
   scale = std::max(scale, remainder);
-  factorization.happy_breakdown = remainder == Real{} || remainder <= arnoldi_breakdown_threshold(tolerance, scale);
+  // The retained Schur vectors can have tiny couplings as they converge.
+  // Expansion normalizes the unweighted residual.
+  factorization.happy_breakdown =
+      remainder == Real{} || compressed.residual_norm <= arnoldi_breakdown_threshold(tolerance, scale);
 }
 
 template <uni20::RealOrComplex Scalar, typename Vector, typename Ops>

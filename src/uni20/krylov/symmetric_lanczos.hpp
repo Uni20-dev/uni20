@@ -1179,10 +1179,11 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
     subdiagonal = std::move(compressed.subdiagonal);
     residual = std::move(compressed.residual);
     residual_norm = compressed.residual_norm;
-    // The transform entry alone is dimensionless. The compressed residual
-    // already includes its product with the old residual.
-    operator_scale = std::max({operator_scale, residual_norm, uni20::math::abs(compressed.trailing_coupling)});
-    if (detail::symmetric_happy_breakdown(residual_norm, params, operator_scale))
+    // Both terms of the compressed residual can shrink as the retained
+    // space converges. Check for cancellation on their local scale.
+    Real const restart_scale = std::max(residual_norm, uni20::math::abs(compressed.trailing_coupling));
+    operator_scale = std::max(operator_scale, restart_scale);
+    if (detail::symmetric_happy_breakdown(residual_norm, params, restart_scale))
     {
       auto projected_after_restart = symmetric_tridiagonal_eigensystem(diagonal, subdiagonal, true);
       std::vector<Real> const after_restart_bounds =

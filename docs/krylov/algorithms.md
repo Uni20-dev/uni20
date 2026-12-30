@@ -227,9 +227,15 @@ A numerical breakdown stops basis growth. Ritz acceptance is a separate
 decision using the measured residual. At zero scale an exact zero residual
 suffices. For nonzero scale, the floor near a zero Ritz value scales with
 `S`, so changing units preserves the test. A positive `breakdown_tolerance`
-on Lanczos, `arnoldi_factorize` or either Schur expansion is relative to
-`S`, including below unit scale. The old unit floor made small problems
-use an absolute threshold.
+is relative to `S` during expansion, including below unit scale.
+
+At a restart the retained vectors can converge while the next direction
+is still usable. Lanczos checks the compressed residual for cancellation
+relative to the larger of its norm and the magnitude of the trailing
+coupling. Ritz acceptance still uses `S`. Arnoldi stops if the whole
+retained coupling row is zero. Otherwise it tests the norm of the
+unweighted residual against `breakdown_tolerance * S`, since that is the
+vector it normalizes for expansion.
 
 Arnoldi keeps the residual row even when the next vector would be too small
 to normalize. Its bound is the magnitude of that row applied to a normalized
@@ -470,8 +476,8 @@ and should be changed deliberately.
 | --- | --- | --- | --- |
 | Effective Ritz tolerance when user tolerance is zero | `100 * epsilon` | symmetric and nonsymmetric | ARPACK-style automatic tolerance floor. |
 | Residual convergence scale | `tol * max(epsilon^(2/3) * S, abs(theta))` | symmetric and nonsymmetric | The near-zero allowance follows the projected operator scale. |
-| Symmetric/Lanczos happy-breakdown threshold | `breakdown_tolerance * S`, default `10 * epsilon * S` | symmetric Lanczos | Stops expansion independently of Ritz convergence. |
-| Arnoldi happy-breakdown threshold | `breakdown_tolerance * S`, default `10 * epsilon * S` | nonsymmetric Arnoldi | Stops expansion and retains the measured residual row. |
+| Symmetric/Lanczos happy-breakdown threshold | `breakdown_tolerance * S`, default `10 * epsilon * S` | symmetric Lanczos | Immediately after compression the local residual scale replaces `S` for this test. |
+| Arnoldi happy-breakdown threshold | `breakdown_tolerance * S`, default `10 * epsilon * S` | nonsymmetric Arnoldi | Tests the direction to normalize and retains the measured residual row. |
 | Arnoldi orthogonalization passes | one pass, with a second DGKS-style pass after a `0.717` shrink test | nonsymmetric Arnoldi | Keeps full reorthogonalization when needed without unconditionally doubling the orthogonalization work. |
 | Lanczos residual reorthogonalization threshold | `0.717` shrink test | symmetric Lanczos | Controls whether an additional reorthogonalization pass is taken. |
 | Symmetric implicit QR deflation threshold | `epsilon * (abs(d_i) + abs(d_{i+1}))` | symmetric restart | Splits negligible tridiagonal subdiagonal entries. |

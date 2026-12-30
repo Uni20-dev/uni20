@@ -180,6 +180,9 @@ the registry check or report instead of becoming skips.
 and Hermitian exponential action for the supported native and binary128 types.
 `ScaledEigenpairs` changes units on full and restarted projections and checks
 the eigenvalues, reported bounds and independently evaluated residuals.
+`RestartsUntilZeroEigenvalueConverges` targets the lowest eigenvalue of
+`diag(0, ..., 11)` in a five-vector space for real and complex Lanczos and
+Arnoldi. Arnoldi retains only the wanted vector at each restart.
 `ProjectedScaleAtBreakdown` covers a cluster near zero inside an ordinary
 spectrum, the zero operator and the classification of scaled imaginary pairs.
 Float80 and MPFR/MPC support for those eigensolver/exponential paths remains
