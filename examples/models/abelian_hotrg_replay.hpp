@@ -75,7 +75,7 @@ template <uni20::Real R, class Storage>
                                         std::vector<site_tensor<R, Storage>> impurities = {})
 {
   auto const& vertex = unit.tensor;
-  R const norm = detail::frobenius_norm(vertex);
+  R const norm = uni20::norm_host(vertex);
   detail::require(norm > R(0) && uni20::isfinite(norm), "start: the vertex must have a positive finite Frobenius norm");
   for (auto const& impurity : impurities)
     detail::require(impurity.symmetry() == vertex.symmetry() && impurity.codomain() == vertex.codomain() &&
@@ -116,14 +116,7 @@ template <uni20::Real R, class Storage> void advance(carried<R, Storage>& state,
   impurities.reserve(state.impurities.size());
   for (auto const& impurity : state.impurities)
   {
-    // The library's sum of two block tensors carries no working precision; the copy gives it that of the pure tensor.
-    site sum = [&]() -> site {
-      auto total = uni20::add(join(impurity, state.pure), join(state.pure, impurity));
-      if constexpr (uni20::has_runtime_precision_v<R>)
-        return owned(total, detail::precision_of(state.pure));
-      else
-        return total;
-    }();
+    site sum = uni20::add(join(impurity, state.pure), join(state.pure, impurity));
     detail::divide(sum, R(2 * step.norm));
     impurities.push_back(std::move(sum));
   }

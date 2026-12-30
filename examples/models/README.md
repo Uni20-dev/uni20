@@ -668,10 +668,10 @@ Grouped-axis APIs and complex cuSOLVER support remain open in
 [#381](https://github.com/Uni20-dev/uni20/issues/381).
 
 The step along x is the step along y of the axis-exchanged tensor. Each step
-divides by the block Frobenius norm, from `norm_host` or, for `mpreal`, as the
-square root of `inner_product_host`. This scale is invariant under unitary
-changes of basis within a charge sector. The physical partition function comes
-from closing the opposite legs and restoring the accumulated log scales.
+divides by the block Frobenius norm from `norm_host`. This scale is invariant
+under unitary changes of basis within a charge sector. The physical partition
+function comes from closing the opposite legs and restoring the accumulated
+log scales.
 
 The Gram, update and multi-tensor rings pass permuted, bent and adjoint
 views directly to the contractions. These views borrow the stored blocks
