@@ -1,3 +1,4 @@
+#include "krylov_precision.hpp"
 #include <uni20/krylov/dense_host_vector.hpp>
 #include <uni20/krylov/gmres.hpp>
 
@@ -10,97 +11,139 @@ using namespace uni20::krylov;
 using V = DenseHostVector<double>;
 using E = GmresOperatorEstimate<double>;
 
-TEST(GmresDiagnostics, OperatorInformationProducesIndependentErrorDiagnostics)
+UNI20_PRECISION_TEST_FOR(GmresDiagnostics, OperatorInformationProducesIndependentErrorDiagnostics, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {4, 0, 0, 2});
-  V x{{0, 0.25}}, b{{0, 1}};
-  auto info = gmres_with_info<double>(
-      ops, ops, x, b,
-      {.max_iterations = 0,
-       .operator_estimates = {.norm = E{4, GmresEstimateKind::upper_bound}, .inverse_norm = E{0.5}}});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  using E = GmresOperatorEstimate<typename C::real_type>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(4), C::scalar(0), C::scalar(0), C::scalar(2)});
+  V x{{C::scalar(0), C::scalar(C::real(1) / C::real(4), C::real(0))}}, b{{C::scalar(0), C::scalar(1)}};
+  auto info = gmres_with_info<S>(ops, ops, x, b,
+                                 {.max_iterations = 0,
+                                  .operator_estimates = {.norm = E{C::real(4), GmresEstimateKind::upper_bound},
+                                                         .inverse_norm = E{C::real(1) / C::real(2)}}},
+                                 C::precision());
   EXPECT_EQ(info.status, GmresStatus::iteration_limit);
   EXPECT_EQ(info.operator_applications, 1);
   ASSERT_TRUE(info.errors);
-  EXPECT_EQ(info.residual->solution_norm, 0.25);
-  EXPECT_EQ(info.errors->normwise_backward_error, 0.25);
-  EXPECT_EQ(info.errors->absolute_solution_error, 0.25); // Exact error: x* = (0, 0.5).
-  EXPECT_EQ(info.errors->relative_solution_error, 1);    // Worst-case kappa*r/b, not the actual error 0.5.
+  EXPECT_EQ(info.residual->solution_norm, C::real(1) / C::real(4));
+  EXPECT_EQ(info.errors->normwise_backward_error, C::real(1) / C::real(4));
+  EXPECT_EQ(info.errors->absolute_solution_error, C::real(1) / C::real(4)); // Exact error: x* = (0, 0.5).
+  EXPECT_EQ(info.errors->relative_solution_error, C::real(1)); // Worst-case kappa*r/b, not the actual error 0.5.
   EXPECT_EQ(info.errors->operator_estimates.norm->kind, GmresEstimateKind::upper_bound);
   EXPECT_EQ(info.errors->operator_estimates.inverse_norm->kind, GmresEstimateKind::estimate);
 }
 
-TEST(GmresDiagnostics, OnlyAvailableQuantitiesAreReported)
+UNI20_PRECISION_TEST_FOR(GmresDiagnostics, OnlyAvailableQuantitiesAreReported, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(1, {2});
-  V x{{0}}, b{{1}};
-  auto info = gmres_with_info<double>(ops, ops, x, b, {.max_iterations = 0});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  using E = GmresOperatorEstimate<typename C::real_type>;
+  DenseHostVectorOps<S> ops(1, {C::scalar(2)});
+  V x{{C::scalar(0)}}, b{{C::scalar(1)}};
+  auto info = gmres_with_info<S>(ops, ops, x, b, {.max_iterations = 0}, C::precision());
   EXPECT_FALSE(info.errors);
-  info =
-      gmres_with_info<double>(ops, ops, x, b, {.max_iterations = 0, .operator_estimates = {.condition_number = E{1}}});
+  info = gmres_with_info<S>(
+      ops, ops, x, b, {.max_iterations = 0, .operator_estimates = {.condition_number = E{C::real(1)}}}, C::precision());
   ASSERT_TRUE(info.errors);
   EXPECT_FALSE(info.errors->normwise_backward_error);
   EXPECT_FALSE(info.errors->absolute_solution_error);
-  EXPECT_EQ(info.errors->relative_solution_error, 1);
-  info = gmres_with_info<double>(ops, ops, x, b, {.max_iterations = 0, .operator_estimates = {.inverse_norm = E{0.5}}});
-  EXPECT_EQ(info.errors->absolute_solution_error, 0.5);
+  EXPECT_EQ(info.errors->relative_solution_error, C::real(1));
+  info = gmres_with_info<S>(ops, ops, x, b,
+                            {.max_iterations = 0, .operator_estimates = {.inverse_norm = E{C::real(1) / C::real(2)}}},
+                            C::precision());
+  EXPECT_EQ(info.errors->absolute_solution_error, C::real(1) / C::real(2));
   EXPECT_FALSE(info.errors->relative_solution_error);
-  b.values = {0};
-  info = gmres_with_info<double>(ops, ops, x, b, {.operator_estimates = {.norm = E{2}, .inverse_norm = E{0.5}}});
+  b.values = {C::scalar(0)};
+  info = gmres_with_info<S>(ops, ops, x, b,
+                            {.operator_estimates = {.norm = E{C::real(2)}, .inverse_norm = E{C::real(1) / C::real(2)}}},
+                            C::precision());
   ASSERT_TRUE(info.succeeded());
-  EXPECT_EQ(info.errors->normwise_backward_error, 0);
-  EXPECT_EQ(info.errors->absolute_solution_error, 0);
+  EXPECT_EQ(info.errors->normwise_backward_error, C::real(0));
+  EXPECT_EQ(info.errors->absolute_solution_error, C::real(0));
   EXPECT_FALSE(info.errors->relative_solution_error);
 }
 
-TEST(GmresDiagnostics, ExplicitConditionEstimateTakesPrecedence)
+UNI20_PRECISION_TEST_FOR(GmresDiagnostics, ExplicitConditionEstimateTakesPrecedence, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(1, {2});
-  V x{{0}}, b{{1}};
-  auto info = gmres_with_info<double>(
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  using E = GmresOperatorEstimate<typename C::real_type>;
+  DenseHostVectorOps<S> ops(1, {C::scalar(2)});
+  V x{{C::scalar(0)}}, b{{C::scalar(1)}};
+  auto info = gmres_with_info<S>(
       ops, ops, x, b,
-      {.max_iterations = 0, .operator_estimates = {.norm = E{4}, .inverse_norm = E{1}, .condition_number = E{1}}});
-  EXPECT_EQ(info.errors->relative_solution_error, 1);
-  EXPECT_EQ(info.errors->absolute_solution_error, 1);
+      {.max_iterations = 0,
+       .operator_estimates = {.norm = E{C::real(4)}, .inverse_norm = E{C::real(1)}, .condition_number = E{C::real(1)}}},
+      C::precision());
+  EXPECT_EQ(info.errors->relative_solution_error, C::real(1));
+  EXPECT_EQ(info.errors->absolute_solution_error, C::real(1));
 }
 
-TEST(GmresDiagnostics, DiagnosticScaleAvoidsPrematureOverflowAndUnderflow)
+UNI20_PRECISION_TEST_FOR(GmresDiagnostics, DiagnosticScaleAvoidsPrematureOverflowAndUnderflow, KrylovCases::All)
 {
-  // A=diag(1e300,1): r=(0,1e-300), b=(1e300,1e-300).
-  DenseHostVectorOps<double> ops(2, {1e300, 0, 0, 1});
-  V x{{1, 0}}, b{{1e300, 1e-300}};
-  auto info = gmres_with_info<double>(
-      ops, ops, x, b,
-      {.relative_tolerance = 0, .max_iterations = 0, .operator_estimates = {.norm = E{1e300}, .inverse_norm = E{1}}});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  auto const big = large_scale<C>();
+  auto const small = C::real(1) / big;
+  S const hi = C::scalar(big, C::real(0)), lo = C::scalar(small, C::real(0));
+  using E = GmresOperatorEstimate<typename C::real_type>;
+  DenseHostVectorOps<S> ops(2, {hi, C::scalar(0), C::scalar(0), C::scalar(1)});
+  V x{{C::scalar(1), C::scalar(0)}}, b{{hi, lo}};
+  auto info = gmres_with_info<S>(ops, ops, x, b,
+                                 {.relative_tolerance = C::real(0),
+                                  .max_iterations = 0,
+                                  .operator_estimates = {.norm = E{big}, .inverse_norm = E{C::real(1)}}},
+                                 C::precision());
   ASSERT_TRUE(info.errors);
-  EXPECT_NEAR(*info.errors->relative_solution_error / 1e-300, 1, 1e-15);
-  EXPECT_EQ(info.errors->absolute_solution_error, 1e-300);
+  expect_error_at_most(*info.errors->relative_solution_error / small, C::real(1), C::real(8) * C::epsilon());
+  EXPECT_EQ(info.errors->absolute_solution_error, small);
 
   // The iterate lies in the small-singular-value direction, so A*x is finite
-  // even though the diagnostic denominator ||A||*||x|| exceeds double's range.
-  DenseHostVectorOps<double> large(2, {1e200, 0, 0, 1});
-  x.values = {0, 1e200};
-  b.values = {0, 0};
-  info = gmres_with_info<double>(large, large, x, b, {.max_iterations = 0, .operator_estimates = {.norm = E{1e200}}});
-  EXPECT_NEAR(*info.errors->normwise_backward_error / 1e-200, 1, 1e-15);
-  DenseHostVectorOps<double> ill_conditioned(2, {1e200, 0, 0, 1e-200});
-  x.values = {1, 0};
-  b.values = {1e200, 1};
-  info = gmres_with_info<double>(ill_conditioned, ill_conditioned, x, b,
-                                 {.relative_tolerance = 0,
-                                  .max_iterations = 0,
-                                  .operator_estimates = {.norm = E{1e200}, .inverse_norm = E{1e200}}});
-  EXPECT_NEAR(*info.errors->relative_solution_error / 1e200, 1, 1e-15);
+  // even though the diagnostic denominator ||A||*||x|| overflows.
+  DenseHostVectorOps<S> large(2, {hi, C::scalar(0), C::scalar(0), C::scalar(1)});
+  x.values = {C::scalar(0), hi};
+  b.values = {C::scalar(0), C::scalar(0)};
+  info = gmres_with_info<S>(large, large, x, b, {.max_iterations = 0, .operator_estimates = {.norm = E{big}}},
+                            C::precision());
+  expect_error_at_most(*info.errors->normwise_backward_error / small, C::real(1), C::real(8) * C::epsilon());
+  DenseHostVectorOps<S> ill_conditioned(2, {hi, C::scalar(0), C::scalar(0), lo});
+  x.values = {C::scalar(1), C::scalar(0)};
+  b.values = {hi, C::scalar(1)};
+  info = gmres_with_info<S>(ill_conditioned, ill_conditioned, x, b,
+                            {.relative_tolerance = C::real(0),
+                             .max_iterations = 0,
+                             .operator_estimates = {.norm = E{big}, .inverse_norm = E{big}}},
+                            C::precision());
+  expect_error_at_most(*info.errors->relative_solution_error / big, C::real(1), C::real(8) * C::epsilon());
 }
 
-TEST(GmresDiagnostics, OverflowingErrorEstimateDoesNotInvalidateSolve)
+UNI20_PRECISION_TEST_FOR(GmresDiagnostics, OverflowingErrorEstimateDoesNotInvalidateSolve, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(1, {1});
-  V x{{0}}, b{{2}};
-  auto info =
-      gmres_with_info<double>(ops, ops, x, b, {.max_iterations = 0, .operator_estimates = {.inverse_norm = E{1e308}}});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  using R = typename C::real_type;
+  R const big = [] {
+#if UNI20_HAS_MPREAL
+    if constexpr (C::runtime)
+      return ldexp(C::real(1), mpfr_get_emax() - 1);
+    else
+#endif
+      return numeric_limits<R>::max();
+  }();
+  using E = GmresOperatorEstimate<typename C::real_type>;
+  DenseHostVectorOps<S> ops(1, {C::scalar(1)});
+  V x{{C::scalar(0)}}, b{{C::scalar(2)}};
+  auto info = gmres_with_info<S>(ops, ops, x, b, {.max_iterations = 0, .operator_estimates = {.inverse_norm = E{big}}},
+                                 C::precision());
   EXPECT_EQ(info.status, GmresStatus::iteration_limit);
   EXPECT_TRUE(math::isinf(*info.errors->absolute_solution_error));
-  EXPECT_EQ(info.residual->norm, 2);
+  EXPECT_EQ(info.residual->norm, C::real(2));
 }
 
 TEST(GmresDiagnostics, InvalidEstimatesFailBeforeOperatorApplication)

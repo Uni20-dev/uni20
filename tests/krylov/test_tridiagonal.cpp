@@ -1,3 +1,4 @@
+#include "krylov_precision.hpp"
 #include <uni20/krylov/tridiagonal.hpp>
 
 #include <gtest/gtest.h>
@@ -9,24 +10,25 @@
 namespace
 {
 
-TEST(SymmetricTridiagonalView, IndexesDiagonalOffdiagonalAndZeros)
+UNI20_PRECISION_TEST_FOR(SymmetricTridiagonalView, IndexesDiagonalOffdiagonalAndZeros, KrylovCases::Real)
 {
-  std::array<double, 4> diagonal{1.0, 2.0, 3.0, 4.0};
-  std::array<double, 3> offdiagonal{0.5, 0.25, 0.125};
+  using C = TypeParam;
+  using R = typename C::real_type;
+  std::array<R, 4> diagonal{C::real(1), C::real(2), C::real(3), C::real(4)};
+  std::array<R, 3> offdiagonal{C::real(1) / C::real(2), C::real(1) / C::real(4), C::real(1) / C::real(8)};
 
-  auto matrix =
-      uni20::krylov::symmetric_tridiagonal(std::span<double const>(diagonal), std::span<double const>(offdiagonal));
+  auto matrix = uni20::krylov::symmetric_tridiagonal(std::span<R const>(diagonal), std::span<R const>(offdiagonal));
 
   EXPECT_EQ(matrix.size(), 4);
   EXPECT_FALSE(matrix.empty());
-  EXPECT_EQ((matrix[0, 0]), 1.0);
-  EXPECT_EQ((matrix[3, 3]), 4.0);
-  EXPECT_EQ((matrix[0, 1]), 0.5);
-  EXPECT_EQ((matrix[1, 0]), 0.5);
-  EXPECT_EQ((matrix[2, 3]), 0.125);
-  EXPECT_EQ((matrix[3, 2]), 0.125);
-  EXPECT_EQ((matrix[0, 2]), 0.0);
-  EXPECT_EQ((matrix[3, 0]), 0.0);
+  EXPECT_EQ((matrix[0, 0]), C::real(1));
+  EXPECT_EQ((matrix[3, 3]), C::real(4));
+  EXPECT_EQ((matrix[0, 1]), C::real(1) / C::real(2));
+  EXPECT_EQ((matrix[1, 0]), C::real(1) / C::real(2));
+  EXPECT_EQ((matrix[2, 3]), C::real(1) / C::real(8));
+  EXPECT_EQ((matrix[3, 2]), C::real(1) / C::real(8));
+  EXPECT_EQ((matrix[0, 2]), C::real(0));
+  EXPECT_EQ((matrix[3, 0]), C::real(0));
 }
 
 TEST(SymmetricTridiagonalView, RejectsInvalidShape)
@@ -58,42 +60,46 @@ TEST(SymmetricTridiagonalView, RejectsOutOfRangeIndex)
   EXPECT_DEATH((void)(matrix[0, 2]), "PRECONDITION");
 }
 
-TEST(SymmetricTridiagonalMatrix, OwnsMutableFixedSizeStorage)
+UNI20_PRECISION_TEST_FOR(SymmetricTridiagonalMatrix, OwnsMutableFixedSizeStorage, KrylovCases::Real)
 {
-  uni20::krylov::symmetric_tridiagonal_matrix<double> matrix(3);
-  matrix.diagonal[0] = 1.0;
-  matrix.diagonal[1] = 2.0;
-  matrix.diagonal[2] = 3.0;
-  matrix.offdiagonal[0] = 0.5;
-  matrix.offdiagonal[1] = 0.25;
+  using C = TypeParam;
+  using R = typename C::real_type;
+  uni20::krylov::symmetric_tridiagonal_matrix<R> matrix(3);
+  matrix.diagonal[0] = C::real(1);
+  matrix.diagonal[1] = C::real(2);
+  matrix.diagonal[2] = C::real(3);
+  matrix.offdiagonal[0] = C::real(1) / C::real(2);
+  matrix.offdiagonal[1] = C::real(1) / C::real(4);
 
   EXPECT_EQ(matrix.size(), 3);
-  EXPECT_EQ((matrix[0, 0]), 1.0);
-  EXPECT_EQ((matrix[1, 2]), 0.25);
-  EXPECT_EQ((matrix.view()[2, 1]), 0.25);
+  EXPECT_EQ((matrix[0, 0]), C::real(1));
+  EXPECT_EQ((matrix[1, 2]), C::real(1) / C::real(4));
+  EXPECT_EQ((matrix.view()[2, 1]), C::real(1) / C::real(4));
 }
 
-TEST(SymmetricTridiagonalMatrix, CopyAndMoveRebindSpansToOwnedStorage)
+UNI20_PRECISION_TEST_FOR(SymmetricTridiagonalMatrix, CopyAndMoveRebindSpansToOwnedStorage, KrylovCases::Real)
 {
-  uni20::krylov::symmetric_tridiagonal_matrix<double> original(2);
-  original.diagonal[0] = 1.0;
-  original.diagonal[1] = 2.0;
-  original.offdiagonal[0] = 0.5;
+  using C = TypeParam;
+  using R = typename C::real_type;
+  uni20::krylov::symmetric_tridiagonal_matrix<R> original(2);
+  original.diagonal[0] = C::real(1);
+  original.diagonal[1] = C::real(2);
+  original.offdiagonal[0] = C::real(1) / C::real(2);
 
-  uni20::krylov::symmetric_tridiagonal_matrix<double> copied(original);
-  original.diagonal[0] = 10.0;
-  original.offdiagonal[0] = 7.0;
+  uni20::krylov::symmetric_tridiagonal_matrix<R> copied(original);
+  original.diagonal[0] = C::real(10);
+  original.offdiagonal[0] = C::real(7);
 
-  EXPECT_EQ((copied[0, 0]), 1.0);
-  EXPECT_EQ((copied[0, 1]), 0.5);
+  EXPECT_EQ((copied[0, 0]), C::real(1));
+  EXPECT_EQ((copied[0, 1]), C::real(1) / C::real(2));
 
-  uni20::krylov::symmetric_tridiagonal_matrix<double> moved(std::move(copied));
-  EXPECT_EQ((moved[0, 0]), 1.0);
-  EXPECT_EQ((moved[0, 1]), 0.5);
-  moved.diagonal[0] = 11.0;
-  moved.offdiagonal[0] = 8.0;
-  EXPECT_EQ((moved[0, 0]), 11.0);
-  EXPECT_EQ((moved[1, 0]), 8.0);
+  uni20::krylov::symmetric_tridiagonal_matrix<R> moved(std::move(copied));
+  EXPECT_EQ((moved[0, 0]), C::real(1));
+  EXPECT_EQ((moved[0, 1]), C::real(1) / C::real(2));
+  moved.diagonal[0] = C::real(11);
+  moved.offdiagonal[0] = C::real(8);
+  EXPECT_EQ((moved[0, 0]), C::real(11));
+  EXPECT_EQ((moved[1, 0]), C::real(8));
 }
 
 } // namespace
