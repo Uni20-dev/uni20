@@ -50,9 +50,12 @@ template <class S> class StoredScalarAlias {
 } // namespace detail
 
 /// \brief Mark an asynchronous input while retaining its storage and dependency queue.
+/// \details Only aliases can be marked again. Copying an independent Async value
+///          would schedule a snapshot on a new queue.
 template <class T>
   requires(Scalar<T> || AssumedExactScalar<T> ||
-           (ImmediateTensorView<T> && has_runtime_precision_v<tensor_element_t<T>>))
+           (ImmediateTensorView<T> && has_runtime_precision_v<tensor_element_t<T>>)) &&
+          (async::is_async_alias_v<T> || !(AssumedExactScalar<T> || detail::AssumedExactTensor<T>))
 [[nodiscard]] auto assume_exact(async::Async<T> const& input)
 {
   if constexpr (AssumedExactScalar<T> || detail::AssumedExactTensor<T>)

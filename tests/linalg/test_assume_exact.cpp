@@ -18,6 +18,7 @@ concept CanOverwrite = requires(M& a) { gemm(assume_exact(a), 1, a, a, 0); };
 template <class M>
 concept CanSolveInPlace = requires(M& a) { lu_solve_inplace(lu_factor(a), assume_exact(a)); };
 static_assert(!Markable<std::string> && !Markable<DenseMatrix<std::string>&>);
+static_assert(!Markable<async::Async<AssumedExact<double>>&>);
 static_assert(!CanMultiply<double> && !std::convertible_to<AssumedExact<double>, double>);
 static_assert(sizeof(AssumedExact<double>) == sizeof(double));
 
@@ -79,6 +80,7 @@ TYPED_TEST(StoredDigits, ScalarAndBorrowedView)
 
   M a(1, 1, low);
   auto view = assume_exact(assume_exact(a));
+  static_assert(!Markable<async::Async<decltype(view)>&>);
   static_assert(!MutableTensorView<decltype(view)>);
   EXPECT_EQ(view.mdspan().data_handle(), a.mdspan().data_handle());
   a[0, 0] = this->stored();

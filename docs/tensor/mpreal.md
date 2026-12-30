@@ -819,6 +819,9 @@ arithmetic. A marked runtime tensor borrows its storage without copying
 elements, so keep its owner alive and its storage valid. Temporary owners
 are rejected. Conjugation and permutation preserve the mark. An asynchronous
 alias retains its parent's storage and reads it under the same epoch.
+Calling `assume_exact` again on that alias preserves the queue. If an
+independent `Async` already holds a marked scalar or tensor view, pass it
+directly. Applying `assume_exact` to it again is a compile-time error.
 
 Dense `gemm`, `assign_product`, `add_product` and `contract` accept marked
 inputs and coefficients, including asynchronous ones. The allocating
