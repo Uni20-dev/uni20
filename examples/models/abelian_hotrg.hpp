@@ -734,24 +734,12 @@ template <uni20::Real R, class Storage> void divide(site_tensor<R, Storage>& t, 
   uni20::scale(t, factor);
 }
 
-/// \brief The Frobenius norm of a site tensor.
-/// \details For a type with a precision set at run time it is the square root of the inner product: the
-///          library's norm_host compiles with a warning for mpreal blocks (range-loop-construct), and the
-///          exponent range of mpreal needs no scaled sum.
-template <uni20::Real R, class Storage> [[nodiscard]] R frobenius_norm(site_tensor<R, Storage> const& t)
-{
-  if constexpr (uni20::has_runtime_precision_v<R>)
-    return uni20::math::sqrt(uni20::inner_product_host(t, t));
-  else
-    return uni20::norm_host(t);
-}
-
 /// \brief Divide a tensor by its Frobenius norm and return that norm.
 /// \throws std::invalid_argument If the norm is not positive and finite; the tensor is then unchanged.
 template <uni20::Real R, class Storage> [[nodiscard]] R normalize(site_tensor<R, Storage>& t)
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::normalization);
-  R const norm = frobenius_norm(t);
+  R const norm = uni20::norm_host(t);
   require(norm > R(0) && uni20::isfinite(norm), "flow: each tensor must have a positive finite Frobenius norm");
   divide(t, norm);
   return norm;
