@@ -267,8 +267,9 @@ Market reliability tests still need type-specific tuning.
 
 The Krylov exponential action tests currently validate exact full-subspace
 projection cases, real-time defect integrals against independent fine-grid
-quadrature, long heat flow against a discrete sine expansion, small
-analytic Taylor-action cases, diagonal
+quadrature, real and mixed-time heat flow against a discrete sine
+expansion, and long unitary evolution against a diagonal solution. They
+also cover small analytic Taylor-action cases, diagonal
 Lanczos-vs-Taylor-vs-exact probe examples, and the TDVP harmonic-oscillator
 Matrix Market stress fixture. The probe examples now report several published
 exponential-action error indicators; see

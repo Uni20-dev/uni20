@@ -564,8 +564,16 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, RejectsAliasedDefectSamples, KrylovC
   auto run = [&] { return uni20::krylov::hermitian_krylov_exponential_action<S>(ops, start, S{0, 1}, params); };
   auto capped = run();
   EXPECT_FALSE(capped.converged);
-  EXPECT_EQ(capped.defect_integral_estimate, R{1});
+  // Eight panels per half-wave resolve the aliases. The integral is
+  // 2/pi and Simpson's error on each normalized half-wave is at most (pi/8)^4 / 180.
+  R const h = uni20::pi<R> / R{8};
+  expect_error_at_most(capped.defect_integral_estimate, R{2} / uni20::pi<R>,
+                       h * h * h * h / R{180} + R{1024} * C::epsilon());
+  // The coarse samples easily pass 3/8. The resolved integral lies
+  // between 3/8 and 3/4, so confirmation must also use the safety factor.
   params.krylov_dimension = 3;
+  params.relative_tolerance = R{3} / R{4};
+  params.estimate_safety_factor = R{2};
   auto full = run();
   ASSERT_EQ(full.matvec_count, 3);
   ASSERT_TRUE(full.converged);
@@ -591,13 +599,14 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, RealAndComplexTimeBeyondGridResoluti
     R const expected = uni20::math::expm1(R{1}) + uni20::math::expm1(-R{2049}) / R{2049};
     expect_error_at_most(result.defect_integral_estimate, expected, R{8192} * C::epsilon());
 
-    // A nonzero imaginary part still needs the spectral bound on an unresolved grid.
+    // The phase span exceeds even the maximum refined grid.
     uni20::DenseMatrix<R> projected(2, 2);
     projected[0, 0] = projected[1, 1] = a;
     projected[0, 1] = projected[1, 0] = R{1025};
-    uni20::complex<R> const time{sign, R{1}};
+    uni20::complex<R> const time{sign, R{64}};
     R const estimate = uni20::krylov::detail::hermitian_projected_defect_integral_estimate(projected, R{2}, R{1}, time);
-    expect_error_at_most(estimate, R{2} * uni20::math::abs(time) * uni20::math::exp(R{1}), R{16384} * C::epsilon());
+    expect_error_at_most(estimate, R{2} * uni20::math::abs(time) * uni20::math::exp(R{1}),
+                         R{8192} * uni20::math::abs(time) * C::epsilon());
   }
 }
 
@@ -636,45 +645,91 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, RealDefectIntegralMatchesFineGrid, K
   }
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponential, LongHeatFlowConvergesBeforeFullDimension, KrylovCases::ProjectedReal)
+template <class C> void check_heat_flow(typename C::scalar_type time)
 {
-  using C = TypeParam;
+  using S = typename C::scalar_type;
   using R = typename C::real_type;
   // A pulse at the first site of the open chain generates the coordinate
   // basis. Even the smallest projection here has 260 * lambda_max > 1024.
   constexpr int n = 80;
-  R const duration{260};
-  std::vector<R> matrix(n * n);
+  std::vector<S> matrix(n * n);
   for (int i = 0; i < n; ++i)
   {
     matrix[i * n + i] = R{2};
     if (i > 0) matrix[i * n + i - 1] = matrix[(i - 1) * n + i] = -R{1};
   }
-  DenseHostVectorOps<R> ops(n, std::move(matrix));
-  DenseHostVector<R> start{std::vector<R>(n)};
+  DenseHostVectorOps<S> ops(n, std::move(matrix));
+  DenseHostVector<S> start{std::vector<S>(n)};
   start.values[0] = R{1};
   KrylovExponentialParams<R> params{.krylov_dimension = 72,
                                     .minimum_krylov_dimension = 64,
                                     .relative_tolerance = R{1} / R{1000},
                                     .assume_nonexpansive = true,
                                     .throw_on_nonconvergence = false};
-  auto result = uni20::krylov::hermitian_krylov_exponential_action<R>(ops, start, -duration, params);
+  auto result = uni20::krylov::hermitian_krylov_exponential_action<S>(ops, start, time, params);
   ASSERT_TRUE(result.converged);
   EXPECT_LT(result.matvec_count, params.krylov_dimension);
+  EXPECT_GT(result.initial_norm * result.final_residual_norm * uni20::math::abs(time), result.target_error);
   EXPECT_GT(result.error_estimate, R{});
   EXPECT_LE(result.error_estimate, result.target_error);
 
-  // Independent discrete sine expansion of exp(-duration * L) e_1.
+  // Independent discrete sine expansion of exp(time * L) e_1.
   auto error = result.action;
   for (int k = 1; k <= n; ++k)
   {
     R const angle = uni20::pi<R> * static_cast<R>(k) / R{n + 1};
     R const lambda = R{2} * (R{1} - uni20::math::cos(angle));
-    R const weight = R{2} / R{n + 1} * uni20::math::sin(angle) * uni20::math::exp(-duration * lambda);
+    S const weight = R{2} / R{n + 1} * uni20::math::sin(angle) * uni20::math::exp(time * lambda);
     for (int i = 1; i <= n; ++i)
       error.values[i - 1] -= weight * uni20::math::sin(static_cast<R>(i) * angle);
   }
   expect_error_at_most(ops.norm(error), R{}, result.target_error);
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, LongHeatFlowConvergesBeforeFullDimension, KrylovCases::ProjectedReal)
+{
+  using R = typename TypeParam::real_type;
+  check_heat_flow<TypeParam>(-R{260});
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, MixedDecayConvergesBeyondCoarseGrid, KrylovCases::ProjectedComplex)
+{
+  check_heat_flow<TypeParam>({-260, -1});
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, UnitaryActionConvergesBeyondCoarseGrid, KrylovCases::ProjectedComplex)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  // The two dominant modes span 1040 radians. Small interior modes leave
+  // a remainder whose norm bound alone exceeds the target at dimension two.
+  constexpr int n = 65;
+  S const time{0, -260};
+  std::vector<S> matrix(n * n);
+  DenseHostVector<S> start{std::vector<S>(n, S{C::power_of_two(-20)})};
+  start.values.front() = start.values.back() = S{1};
+  auto exact = start;
+  for (int i = 0; i < n; ++i)
+  {
+    R const lambda = static_cast<R>(i - 32) / R{16};
+    matrix[i * n + i] = S{lambda};
+    exact.values[i] *= uni20::math::exp(time * lambda);
+  }
+  DenseHostVectorOps<S> ops(n, std::move(matrix));
+  KrylovExponentialParams<R> params{
+      .krylov_dimension = 4, .relative_tolerance = R{1} / R{600}, .throw_on_nonconvergence = false};
+  auto result = uni20::krylov::hermitian_krylov_exponential_action<S>(ops, start, time, params);
+  ASSERT_TRUE(result.converged);
+  EXPECT_EQ(result.matvec_count, 2);
+  params.krylov_dimension = 2;
+  params.relative_tolerance = R{};
+  auto fixed = uni20::krylov::hermitian_krylov_exponential_action<S>(ops, start, time, params);
+  expect_error_at_most(result.error_estimate, fixed.error_estimate, R{32} * C::epsilon() * result.target_error);
+  EXPECT_GT(result.initial_norm * result.final_residual_norm * uni20::math::abs(time), result.target_error);
+  EXPECT_LE(result.error_estimate, result.target_error);
+  ops.axpy(result.action, S{-1}, exact);
+  expect_error_at_most(ops.norm(result.action), R{}, result.target_error);
 }
 
 template <class C> void check_long_time_action(typename C::scalar_type time, typename C::real_type shift)
@@ -698,15 +753,23 @@ template <class C> void check_long_time_action(typename C::scalar_type time, typ
   ASSERT_EQ(result.matvec_count, 3);
   EXPECT_GT(result.final_residual_norm, R{});
   R const bound = result.initial_norm * result.final_residual_norm * duration;
-  R expected = bound;
-  if constexpr (!C::is_complex)
+  // The first three components give spectral weights 1/6, 4/6, 1/6.
+  R expected{};
+  R tolerance = params.relative_tolerance * bound;
+  if constexpr (C::is_complex)
   {
-    // The first three components give spectral weights 1/6, 4/6, 1/6.
+    // The corner has modulus sqrt(2)/3 times (1 - cos(s)).
+    R const h = duration / R{4096};
+    expected = bound * uni20::math::sqrt(R{2}) / R{3} * (R{1} - uni20::math::sin(duration) / duration);
+    tolerance += bound * h * h * h * h / R{180};
+  }
+  else
+  {
     // The projected corner is sqrt(2)/6 times (1 - exp(-s))^2.
     R const integral = duration + R{2} * uni20::math::expm1(-duration) - uni20::math::expm1(-R{2} * duration) / R{2};
     expected = result.initial_norm * result.final_residual_norm * uni20::math::sqrt(R{2}) / R{6} * integral;
   }
-  expect_error_at_most(result.error_estimate, expected, params.relative_tolerance * bound);
+  expect_error_at_most(result.error_estimate, expected, tolerance);
   EXPECT_LE(result.error_estimate, result.target_error);
 
   auto error = result.action;

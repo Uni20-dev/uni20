@@ -500,7 +500,9 @@ template <uni20::Real Real> Real real_time_defect_integral(TridiagonalEigensyste
 
 template <uni20::Real Real, typename TimeScalar>
 Real hermitian_projected_defect_integral_estimate(uni20::DenseMatrix<Real> const& projected, Real initial_norm,
-                                                  Real residual_norm, TimeScalar time)
+                                                  Real residual_norm, TimeScalar time,
+                                                  Real acceptance_limit = uni20::numeric_limits<Real>::infinity(),
+                                                  std::optional<Real>* accepted_refinement = nullptr)
 {
   if (projected.rows() != projected.cols())
   {
@@ -540,9 +542,21 @@ Real hermitian_projected_defect_integral_estimate(uni20::DenseMatrix<Real> const
     return initial_norm * (residual_norm * time_magnitude) * integral;
   }
 
-  // An oscillatory corner can change phase, so sample its modulus.
-  constexpr int panel_count = 1024;
-  static_assert(panel_count % 2 == 0);
+  constexpr int coarse_panels = 1024;
+  constexpr int maximum_panels = 65536;
+  Real const scale = initial_norm * (residual_norm * time_magnitude);
+  auto sampled_estimate = [&](int panels) {
+    auto sample = [&](Real theta) {
+      return uni20::math::abs(projected_defect_delta(eigensystem, complex_time, theta));
+    };
+    Real sum = sample(Real{}) + sample(Real{1});
+    for (int i = 1; i < panels; ++i)
+    {
+      Real const theta = static_cast<Real>(i) / static_cast<Real>(panels);
+      sum += (i % 2 ? Real{4} : Real{2}) * sample(theta);
+    }
+    return scale * (sum / (Real{3} * static_cast<Real>(panels)));
+  };
 
   // The modulus removes a common phase. If the relative phase advances
   // by more than a radian per panel, even all-zero samples can be aliases.
@@ -550,26 +564,28 @@ Real hermitian_projected_defect_integral_estimate(uni20::DenseMatrix<Real> const
   auto const [lo, hi] = std::minmax_element(eigensystem.eigenvalues.begin(), eigensystem.eigenvalues.end());
   Real const phase_span = uni20::math::abs(complex_time.imag()) * (*hi - *lo);
   Real const growth = uni20::math::abs(complex_time.real()) * std::max(uni20::math::abs(*lo), uni20::math::abs(*hi));
-  if (!(phase_span <= Real{panel_count} && growth <= Real{panel_count}))
+  Real const required = std::max(phase_span, growth);
+  if (required <= Real{coarse_panels}) return sampled_estimate(coarse_panels);
+
+  Real const exponent = std::max({Real{}, complex_time.real() * *lo, complex_time.real() * *hi});
+  Real const bound = scale * uni20::math::exp(exponent);
+  if (uni20::isfinite(acceptance_limit))
   {
-    // Bound the integrand by the spectral norm of exp(theta * time * T)
-    // over 0 <= theta <= 1. This still lets a tiny Lanczos remainder meet the target.
-    Real const exponent = std::max({Real{}, complex_time.real() * *lo, complex_time.real() * *hi});
-    return initial_norm * (residual_norm * time_magnitude) * uni20::math::exp(exponent);
+    if (bound <= acceptance_limit) return bound;
+    // An unresolved grid can reject a candidate cheaply. Its samples
+    // alone cannot certify convergence or supply the final estimate.
+    Real const coarse = sampled_estimate(coarse_panels);
+    if (!(coarse <= acceptance_limit)) return coarse;
   }
 
-  Real weighted_sum = static_cast<Real>(uni20::math::abs(projected_defect_delta(eigensystem, complex_time, Real{}))) +
-                      static_cast<Real>(uni20::math::abs(projected_defect_delta(eigensystem, complex_time, Real{1})));
-  for (int panel = 1; panel < panel_count; ++panel)
-  {
-    Real const theta = static_cast<Real>(panel) / static_cast<Real>(panel_count);
-    Real const weight = panel % 2 == 0 ? Real{2} : Real{4};
-    weighted_sum +=
-        weight * static_cast<Real>(uni20::math::abs(projected_defect_delta(eigensystem, complex_time, theta)));
-  }
-
-  Real const integral = weighted_sum / (Real{3} * static_cast<Real>(panel_count));
-  return initial_norm * residual_norm * time_magnitude * integral;
+  if (!(required <= Real{maximum_panels})) return bound;
+  int panels = coarse_panels;
+  while (static_cast<Real>(panels) < required)
+    panels *= 2;
+  Real const estimate = std::min(bound, sampled_estimate(panels));
+  // Reuse the accepted grid when reporting this same projection.
+  if (accepted_refinement && estimate <= acceptance_limit) *accepted_refinement = estimate;
+  return estimate;
 }
 
 template <typename TimeScalar, uni20::LapackScalar OutputScalar, typename InputScalar>
@@ -630,7 +646,8 @@ template <uni20::LapackScalar Scalar, typename TimeScalar, typename Vector,
 KrylovExponentialResult<Scalar, Vector>
 make_hermitian_exponential_result(Ops& ops, Vector const& initial,
                                   HermitianExponentialProjection<Scalar, Vector> const& projection, TimeScalar time,
-                                  KrylovExponentialParams<uni20::make_real_t<Scalar>> const& params)
+                                  KrylovExponentialParams<uni20::make_real_t<Scalar>> const& params,
+                                  std::optional<uni20::make_real_t<Scalar>> const& accepted_refinement)
 {
   using Real = uni20::make_real_t<Scalar>;
   using ProjectedScalar = std::conditional_t<uni20::Complex<Scalar>, Scalar, Real>;
@@ -641,8 +658,10 @@ make_hermitian_exponential_result(Ops& ops, Vector const& initial,
       first_column_scaled(exponential, static_cast<ProjectedScalar>(projection.initial_norm));
   Vector action = combine_exponential_basis<Scalar>(ops, initial, projection.basis, coefficients, coefficients.size());
   Real const endpoint_defect = endpoint_defect_estimate<Scalar>(projection.residual_norm, coefficients);
-  Real const defect_integral = hermitian_projected_defect_integral_estimate(
-      projection.projected, projection.initial_norm, projection.residual_norm, time);
+  Real const defect_integral =
+      accepted_refinement ? *accepted_refinement
+                          : hermitian_projected_defect_integral_estimate(projection.projected, projection.initial_norm,
+                                                                         projection.residual_norm, time);
   Real const target_error = hermitian_exponential_target_error(params, projection.initial_norm);
   bool const converged = exponential_estimate_satisfies_target(defect_integral, target_error, params);
 
@@ -683,9 +702,9 @@ make_hermitian_exponential_result(Ops& ops, Vector const& initial,
 ///          `assume_nonexpansive`. `error_estimate` is the time-integrated
 ///          Hermitian defect estimate, while `endpoint_defect_estimate` keeps
 ///          the final-time sampled defect. Real time uses the projected
-///          phi_1 function with a rounding allowance. For nonzero imaginary
-///          time components, unresolved quadrature uses the projected
-///          exponential norm to bound the integrand.
+///          phi_1 function with a rounding allowance. With a nonzero
+///          imaginary time component, only a resolved Simpson grid or
+///          the projected exponential norm bound can certify the target.
 ///          Breakdown alone never certifies the target.
 ///          Real vector spaces require real time. Complex vector spaces also
 ///          accept complex time, so `exp(-i t H) v` can use the Hermitian
@@ -710,6 +729,7 @@ hermitian_krylov_exponential_action(Ops& ops, Vector const& initial, TimeScalar 
   int const minimum_dimension = detail::effective_exponential_minimum_krylov_dimension(params, basis_limit);
   bool const adaptive = exponential_adaptive_acceptance_enabled(params);
 
+  std::optional<Real> accepted_refinement;
   auto adaptive_stop = [&](Real initial_norm, std::vector<Real> const& diagonal, std::vector<Real> const& subdiagonal,
                            Real residual_norm) {
     if (!adaptive || static_cast<int>(diagonal.size()) < minimum_dimension)
@@ -717,10 +737,11 @@ hermitian_krylov_exponential_action(Ops& ops, Vector const& initial, TimeScalar 
       return false;
     }
     uni20::DenseMatrix<Real> const projected = detail::make_hermitian_projected_tridiagonal(diagonal, subdiagonal);
-    Real const estimate =
-        detail::hermitian_projected_defect_integral_estimate(projected, initial_norm, residual_norm, time);
     Real const target_error = detail::hermitian_exponential_target_error(params, initial_norm);
-    return detail::exponential_estimate_satisfies_target(estimate, target_error, params);
+    Real const limit = target_error / params.estimate_safety_factor;
+    Real const estimate = detail::hermitian_projected_defect_integral_estimate(projected, initial_norm, residual_norm,
+                                                                               time, limit, &accepted_refinement);
+    return estimate <= limit;
   };
 
   auto projection = detail::hermitian_exponential_projection<Scalar>(ops, initial, params, basis_limit, adaptive_stop);
@@ -741,7 +762,8 @@ hermitian_krylov_exponential_action(Ops& ops, Vector const& initial, TimeScalar 
     return result;
   }
 
-  auto result = detail::make_hermitian_exponential_result<Scalar>(ops, initial, projection, time, params);
+  auto result =
+      detail::make_hermitian_exponential_result<Scalar>(ops, initial, projection, time, params, accepted_refinement);
   if (adaptive && !result.converged && params.throw_on_nonconvergence)
   {
     throw std::runtime_error("Hermitian Krylov exponential did not satisfy the requested relative_tolerance");

@@ -124,13 +124,38 @@ conservative, especially in single precision.
 
 ### Time with a nonzero imaginary part
 
-The solver integrates `|delta_m(theta t)|` with a 1024-panel Simpson rule.
-Each panel must span at most one radian of relative phase between extremal
-eigenvalues and at most one unit of real exponent for each eigenvalue.
-The resolution check catches aliasing such as `abs(sin(1024 pi theta))`,
-whose samples all vanish on this grid. It gives no quadrature error bound.
-If either limit is exceeded, even decay with a nonzero imaginary part
-uses the spectral bound below.
+The solver integrates `|delta_m(theta t)|` with Simpson's rule. A common
+phase disappears under the modulus. For projected eigenvalues in
+`[lo, hi]`, the panel count must cover both the relative phase span and
+the largest change of real exponent.
+
+```text
+phase_span = |Im(tau)| (hi - lo)
+growth = |Re(tau)| max(|lo|, |hi|)
+required = max(phase_span, growth)
+```
+
+A resolved panel spans at most one radian of relative phase and one unit
+of real exponent. This resolution test guards against aliasing. It gives
+no quadrature error bound. For example, every sample of
+`abs(sin(1024 pi theta))` on the initial grid is zero even though the
+integral is `2/pi`.
+
+1. Use the 1024-panel estimate directly when that grid resolves the interval.
+2. Otherwise, during adaptive expansion, accept immediately if the spectral
+   bound meets the target divided by the safety factor. If it does not,
+   use the 1024-panel estimate only to reject a projection over that limit.
+3. To confirm a candidate or report the final estimate, double the panel
+   count until it covers `required`, then evaluate that grid once. Use the
+   smaller of the resolved estimate and the spectral bound. If more than
+   65536 panels would be needed, use the bound alone.
+
+This rule covers unitary evolution and decay with a nonzero imaginary
+part. In a typical long action, rejected dimensions cost only the coarse
+grid and one fine grid suffices at acceptance. The final result reuses a
+successful refinement. A failed confirmation can require another fine
+grid at a later dimension. Fixed dimensions and the final dimension at
+the cap always use a resolved grid or the bound.
 
 For a time coefficient `tau` and projected eigenvalues in `[lo, hi]`, the
 magnitude of each entry of `exp(theta tau H_m)` is bounded by its spectral
