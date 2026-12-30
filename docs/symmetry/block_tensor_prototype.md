@@ -32,8 +32,8 @@ The current code establishes the storage and boundary seam needed by later
 operations:
 
 - arbitrary compile-time tensor order, including the tensor-unit scalar;
-- `LocalSpace`, `QNumSpace`, `BlockSpace`, and their `Dual<S>` adaptors in arbitrary
-  domain/codomain positions;
+- `LocalSpace`, `QNumSpace`, `BlockSpace`, `IrregularSpace`, and their `Dual<S>`
+  adaptors in arbitrary domain/codomain positions;
 - independent compile-time classification of block-key coordinates and dense
   numerical axes for all five concrete space kinds;
 - explicit sparse key construction with legality, ordering, and duplicate
@@ -226,8 +226,30 @@ DomainType::size() + CodomainType::size()
 Concrete sector dimensions, local states, dense extents, and labels remain
 runtime values.
 
-The current owner accepts any number of `LocalSpace`, `QNumSpace` and
-`BlockSpace` factors and their explicit duals in any order.
+### Irregular legs
+
+The current owner accepts any number of `LocalSpace`, `QNumSpace`, `BlockSpace`
+and [`IrregularSpace`](spaces_duals_and_morphisms.md#irregularspace) factors
+and their explicit duals in any order. An irregular leg keeps its ordered
+blocks on the host and on CUDA. No operation merges them implicitly.
+
+For example, suppose two blocks of charge 1 have dimensions 2 and 3. A
+complete map from this leg to itself stores four blocks of shapes 2 × 2,
+2 × 3, 3 × 2 and 3 × 3. Sparse storage may omit either cross term. A
+contraction pairs equal block indices on the contracted leg. A trace reads
+only the two square diagonal blocks. Matching legs must have identical
+ordered charges, dimensions and labels, even if their total dimensions agree.
+
+For unique fusion, the usual storage and backend requirements apply to copies,
+precision conversion, transfers, permutations, planar views and contractions,
+trace, linear operations and Krylov vectors. A Krylov vector also keeps its
+exact stored key set. `block_svd`, `block_eigh` and their truncated forms
+assemble one matrix per charge. The singular and eigenvectors keep the
+original external legs and use a new `BlockSpace` bond. The MPS and MPO aliases
+still use `BlockSpace` bonds.
+
+`regularize(space)` gives the destination range of each block without moving
+tensor entries. `join_legs` currently excludes irregular legs and their duals.
 
 ## 3. Explicit Symmetry Context
 
@@ -819,10 +841,10 @@ domain   = left.domain_without_last + right.domain
 ```
 
 For a coordinate-bearing contracted space, only blocks with the same basis or
-sector coordinate are paired. A `BlockSpace` degeneracy axis is contracted by
-the dense strided kernel. `LocalSpace` and `QNumSpace` add no artificial dense
-axis; their contributing scalar or external-axis blocks are multiplied and
-accumulated directly. With sparse output storage, the operation builds blocks
+sector coordinate are paired. The dense strided kernel contracts the degeneracy
+axis of a `BlockSpace` or `IrregularSpace`. `LocalSpace` and `QNumSpace`
+add no artificial dense axis. Their contributing scalar or external-axis
+blocks are multiplied and accumulated directly. With sparse output storage, the operation builds blocks
 only from stored contributing pairs. With complete output storage, it allocates
 every legal result block and sets legal blocks without contributions to zero
 at the operation precision. Neither path materializes a whole-tensor dense bridge.
@@ -1020,7 +1042,7 @@ additive.
 ## 14. Required Prototype Tests
 
 The implemented immediate tests exercise the tensor-unit scalar, rank-one identity-sector
-selection, `BlockSpace` block extents, `LocalSpace` coordinate-only states,
+selection, `BlockSpace` and `IrregularSpace` block extents, `LocalSpace` coordinate-only states,
 coordinate-free charged `QNumSpace` factors, explicit dual spaces, MPS matrix
 blocks, rank-zero MPO blocks, canonical sparse keys, repeated local charges,
 legal-but-unstored blocks, mutable and const access, empty boundary factors,
