@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 
 namespace uni20
 {
@@ -90,6 +91,22 @@ template <BlockTensorView Input> void require_block_precision(Input const& input
   for (std::size_t i = 0; i < input.stored_block_count(); ++i)
     require_tensor_precision(input.block_by_ordinal(i), p, "block tensor");
 }
+
+// Native complex operators require matching component types. Deduce the
+// arithmetic type from the real components before checking input precision.
+template <class Op, class L, class R> struct block_binary_result : std::invoke_result<Op, L, R>
+{};
+
+template <class Op, FixedFloating L, FixedFloating R>
+  requires(is_complex_v<L> || is_complex_v<R>)
+struct block_binary_result<Op, L, R>
+{
+    using type = complex<std::common_type_t<make_real_t<L>, make_real_t<R>>>;
+};
+
+template <class Op, class L, class R>
+using block_binary_result_t =
+    std::remove_cvref_t<typename block_binary_result<Op, block_tensor_value_t<L>, block_tensor_value_t<R>>::type>;
 
 // Scalar promotion determines a fixed result's arithmetic type. Runtime result
 // precision instead comes from the logical input defaults or an explicit request.

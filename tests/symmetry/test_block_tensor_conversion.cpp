@@ -71,6 +71,42 @@ TEST(BlockTensorConversion, MixedLinearOperations)
   EXPECT_EQ((a.block(g.k00)[0, 0]), 10);
 }
 
+TEST(BlockTensorConversion, MixedRealAndComplexUseTheWiderComponent)
+{
+  using C = complex<double>;
+  Spaces g;
+  auto check = [&]<class Narrow, class Wide>(Narrow x, Wide y) {
+    using A = Matrix<Narrow>;
+    using B = Matrix<Wide>;
+    static_assert(!CanContract<A, B> && !CanContract<B, A>);
+    static_assert(!CanWriteContract<Matrix<C>, A, B>);
+    static_assert(!CanWriteContract<Matrix<float>, A, B>);
+    static_assert(!CanInner<A, B> && !CanInner<B, A>);
+    static_assert(!CanAdd<A, B> && !CanAdd<B, A>);
+    A a(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00});
+    B b(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00});
+    a.block(g.k00)[0, 0] = x;
+    b.block(g.k00)[0, 0] = y;
+    auto marked = assume_exact(a);
+    auto product = contract(marked, b);
+    auto sum = add(b, marked);
+    static_assert(std::same_as<decltype(product), Matrix<C>>);
+    static_assert(std::same_as<decltype(sum), Matrix<C>>);
+    EXPECT_EQ((product.block(g.k00)[0, 0]), C(x) * C(y));
+    contract(product, b, marked);
+    EXPECT_EQ((product.block(g.k00)[0, 0]), C(y) * C(x));
+    EXPECT_EQ((sum.block(g.k00)[0, 0]), C(y) + C(x));
+    Matrix<complex<float>> narrow(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00});
+    contract(narrow, a, b);
+    EXPECT_EQ((narrow.block(g.k00)[0, 0]), complex<float>(x) * complex<float>(y));
+    EXPECT_EQ(inner_product(marked, b)[], uni20::conj(C(x)) * C(y));
+    EXPECT_EQ(inner_product_host(b, marked), uni20::conj(C(y)) * C(x));
+  };
+  check(3.f, C(1. + 0x1p-40, -2.));
+  check(complex<float>(2, 3), 1. + 0x1p-40);
+  check(complex<float>(2, 3), C(1. + 0x1p-40, -2.));
+}
+
 TEST(BlockTensorConversion, OutputSelectsWorkingPrecision)
 {
   Spaces g;

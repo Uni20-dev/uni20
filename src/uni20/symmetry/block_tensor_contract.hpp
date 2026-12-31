@@ -27,6 +27,7 @@
 #include <compare>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -42,16 +43,11 @@ namespace detail
 {
 
 template <class LeftTensor, class RightTensor>
-concept PairwiseContractionSources =
-    PlanarBlockTensor<LeftTensor, RightTensor> &&
-    requires(block_tensor_value_t<LeftTensor> lhs, block_tensor_value_t<RightTensor> rhs) { lhs* rhs; } &&
-    Scalar<std::remove_cvref_t<decltype(std::declval<block_tensor_value_t<LeftTensor>>() *
-                                        std::declval<block_tensor_value_t<RightTensor>>())>>;
+using pairwise_contraction_value_t = block_binary_result_t<std::multiplies<>, LeftTensor, RightTensor>;
 
 template <class LeftTensor, class RightTensor>
-  requires PairwiseContractionSources<LeftTensor, RightTensor>
-using pairwise_contraction_value_t = std::remove_cvref_t<decltype(std::declval<block_tensor_value_t<LeftTensor>>() *
-                                                                  std::declval<block_tensor_value_t<RightTensor>>())>;
+concept PairwiseContractionSources =
+    PlanarBlockTensor<LeftTensor, RightTensor> && Scalar<pairwise_contraction_value_t<LeftTensor, RightTensor>>;
 
 struct DefaultPairwiseContractionStorage
 {};

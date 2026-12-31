@@ -135,7 +135,14 @@ For `float` blocks `a` and `double` blocks `b`, choose the result as follows.
 | `double` from the stored `float` digits | `contract(assume_exact(a), b)` | `contract(double_out, assume_exact(a), b)` |
 | `float` with `b` rounded | `contract(a, at_precision<float>(b))` | `contract(float_out, a, b)` |
 
-Both pairwise forms accept an optional trailing operation precision:
+For native floating-point blocks, allocating `contract`, `add` and
+`inner_product` use the wider real component type. If either operand is
+complex, the result is complex. For example, `contract(assume_exact(a), b)`
+gives `complex<double>` for both `float` with `complex<double>` and
+`complex<float>` with `double`. To compute at the lower precision with a
+complex `b`, use `contract(a, at_precision<complex<float>>(b))`.
+
+To request a working precision, pass `p` as the last argument to either form.
 
 ```cpp
 auto result = contract<left_axis, right_axis>(left, right, p);
@@ -146,9 +153,10 @@ The operation resolves precision once before numerical mutation. Runtime input
 precisions must agree, with exact and marked inputs neutral. Missing or
 differing finite defaults require an override. A marked input needs a finite
 precision from another operand or an explicit request. An override cannot
-raise an unmarked input. For fixed scalars, an allocating contraction deduces
-the result type from multiplication and an existing output sets it directly.
+raise an unmarked input. For fixed scalars, an existing output sets the
+result type directly.
 Each input must supply at least that many bits or carry the mark.
+A complex input requires a complex output.
 Every dense contribution receives the same resolved
 precision, including accumulation and zeros for legal output-only blocks.
 An owning result takes that precision before any block is written. A mapped
@@ -791,7 +799,8 @@ inputs. For example, `inner_product(assume_exact(a), b)` returns a `double`
 scalar tensor for `float` blocks `a` and `double` blocks `b`. With two marked
 runtime inputs, convert one first with `at_precision(assume_exact(a), p)`
 to supply a finite precision. Exact fractions in ordinary linear operations
-retain their scalar arithmetic rules.
+retain their scalar arithmetic rules. When all inputs are unmarked and have
+the working type and precision, the operation reads their blocks directly.
 
 For native floating-point blocks, `scale`, `assign_scale` and `axpy`
 convert the factor once using the [output precision](../tensor/scalar_policy.md#fixed-precision-inputs-and-decimal-literals).

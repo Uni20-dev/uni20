@@ -16,6 +16,7 @@
 #include <uni20/mdspan/mdspec.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
 #include <uni20/symmetry/block_tensor_concepts.hpp>
+#include <uni20/symmetry/block_tensor_precision.hpp>
 #include <uni20/tensor/copy_into.hpp>
 #include <uni20/tensor/reductions.hpp>
 #include <uni20/tensor/transform.hpp>
@@ -29,6 +30,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -60,9 +62,7 @@ concept CompatibleBlockTensorValues =
     SameBlockBoundaries<Output, Input> && LinearInputFor<block_tensor_value_t<Output>, Input> &&
     (ImmediateBlockTensorView<Output> || std::same_as<block_tensor_value_t<Output>, block_tensor_value_t<Input>>);
 
-template <class Lhs, class Rhs>
-using linear_result_t = std::remove_cvref_t<decltype(std::declval<block_tensor_value_t<Lhs>>() +
-                                                     std::declval<block_tensor_value_t<Rhs>>())>;
+template <class Lhs, class Rhs> using linear_result_t = block_binary_result_t<std::plus<>, Lhs, Rhs>;
 
 template <class Lhs, class Rhs>
 concept CompatibleLinearInputs = SameBlockBoundaries<Lhs, Rhs> && LinearInputFor<linear_result_t<Lhs, Rhs>, Lhs> &&

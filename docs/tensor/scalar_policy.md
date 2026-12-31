@@ -135,6 +135,8 @@ constructors accept a trailing `Precision`; block and mapped views have the
 ultimate owner's precision and cannot change it. For immediate host blocks an
 allocating `float`/`double` product needs `assume_exact` on the `float`
 input to compute in `double`. A `float` output rounds both inputs to `float`.
+The same rule applies to the real components of complex blocks. If either
+input is complex, the result must be complex.
 Differing finite runtime defaults require a mark, a conversion or an explicit
 operation precision. See
 [BlockTensor precision](../symmetry/block_tensor_prototype.md#working-precision).
