@@ -7,6 +7,7 @@
  */
 
 #include "common.hpp"
+#include "geev_input.hpp"
 
 #include <uni20/backend/blas/blas_int.hpp>
 #include <uni20/backend/lapack/geev_conjugate_pair.hpp>
@@ -88,6 +89,7 @@ KernelAttempt try_nonsymmetric_eigen(nonsymmetric_eigen_op const& op, MatrixMdsp
     return KernelAttempt::success;
   }
 
+  check_geev_input(matrix_work);
   char const jobvr = op.compute_right_vectors ? 'V' : 'N';
   blas_int const ldvr = op.compute_right_vectors ? order : 1;
   std::size_t vector_storage_size = 1;

@@ -103,6 +103,7 @@ enum class PrecisionProbe
   RandomizedRangeFactors,
   DecompositionFactors,
   DecompositionSpectrum,
+  NonfiniteEigenInput,
   DecompositionAccuracyImprovesWithPrecision,
   ProjectedTridiagonalResolvesGap,
   ScaledEigenpairs,
@@ -219,6 +220,7 @@ inline constexpr std::array precision_probes{
     ProbeDescription{"NumericalLinalg", "RandomizedRangeFactors", "host"},
     ProbeDescription{"NumericalLinalg", "DecompositionFactors", "lapack"},
     ProbeDescription{"NumericalLinalg", "DecompositionSpectrum", "lapack"},
+    ProbeDescription{"NumericalLinalg", "NonfiniteEigenInput", "lapack"},
     ProbeDescription{"NumericalLinalg", "DecompositionAccuracyImprovesWithPrecision", "lapack"},
     ProbeDescription{"NumericalKrylov", "ProjectedTridiagonalResolvesGap", "projected_lapack"},
     ProbeDescription{"NumericalKrylov", "ScaledEigenpairs", "native_krylov_projected_lapack"},
@@ -252,7 +254,7 @@ template <class C> constexpr ProbeCoverage probe_coverage(PrecisionProbe probe)
     bool const decomposition = probe == RandomizedRangeFactors || probe == ProviderLeastSquares ||
                                probe == ProviderSvdLeastSquares || probe == ProviderLuCondition ||
                                probe == DecompositionFactors || probe == DecompositionSpectrum ||
-                               probe == DecompositionAccuracyImprovesWithPrecision;
+                               probe == NonfiniteEigenInput || probe == DecompositionAccuracyImprovesWithPrecision;
     if (decomposition)
     {
       if constexpr (C::binary80_provider)

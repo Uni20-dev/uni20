@@ -1,7 +1,8 @@
 #pragma once
 
-#include <uni20/core/scalar_concepts.hpp>
 #include <uni20/core/math.hpp>
+#include <uni20/core/runtime_precision.hpp>
+#include <uni20/core/scalar_concepts.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -436,11 +437,54 @@ concept MetricInnerProductOps = KrylovMetricInnerProduct<Ops, Vector, Scalar>;
 ///          generic `sqrt(real(inner_product(x, x)))`, for example by using a
 ///          fused device reduction or an MPI norm collective. Solvers should
 ///          call `norm_or_inner_product` so backends without this customization
-///          still get a correct default from the inner product.
+///          can measure a scaled copy when a fixed-precision squared norm
+///          leaves the normal range. A scaled norm hook avoids that copy.
 template <typename Ops, typename Vector, typename Scalar>
 concept KrylovNorm = requires(Ops ops, Vector x) {
   { ops.norm(x) } -> std::convertible_to<uni20::make_real_t<Scalar>>;
 };
+
+namespace detail
+{
+// In x* B x the terms can have either sign. Overflow can give inf - inf,
+// and subnormal rounding can leave a zero or negative sum. Two power-of-two
+// scalings cover the exponent range of the fixed formats.
+template <class S, class Ops, class V> std::optional<make_real_t<S>> inner_product_norm(Ops& ops, V const& x, S square)
+{
+  using R = make_real_t<S>;
+  if constexpr (!has_runtime_precision_v<R>)
+  {
+    using Limits = numeric_limits<R>;
+    auto needs_scaling = [&] { return !uni20::isfinite(square) || math::real(square) < Limits::min(); };
+    if (needs_scaling())
+    {
+      bool const large = !uni20::isfinite(square);
+      R const root = math::sqrt(Limits::min());
+      R const factor = large ? root : R{1} / root;
+      V scaled = ops.allocate_like(x);
+      ops.copy(scaled, x);
+      R undo{1};
+      for (int i = 0; i < 2 && needs_scaling(); ++i)
+      {
+        ops.scal(scaled, S(factor));
+        S const next = ops.inner_product(scaled, scaled);
+        // A singular metric can hide a large null-space component.
+        // If scaling up overflows it, keep the last square and its scale.
+        if (!large && !uni20::isfinite(next)) break;
+        square = next;
+        undo *= large ? R{1} / root : root;
+      }
+      if (!uni20::isfinite(square)) return {};
+      R const length = math::sqrt(std::max(R{}, math::real(square))) * undo;
+      if (!uni20::isfinite(length)) return {};
+      return length;
+    }
+  }
+  if (!uni20::isfinite(square)) return {};
+  R const value = math::real(square);
+  return value > R{} ? math::sqrt(value) : R{};
+}
+} // namespace detail
 
 /// \brief Evaluate a vector norm, using a backend override when available.
 ///
@@ -448,6 +492,11 @@ concept KrylovNorm = requires(Ops ops, Vector x) {
 ///          The result type is the real counterpart of \p Scalar, so complex
 ///          vector spaces return a real norm without duplicating scalar-type
 ///          metadata in the matrix-free interface.
+///          Fixed-precision types retry on a scaled copy up to twice, scaling
+///          down for a nonfinite square and up for a nonpositive or subnormal
+///          real part. If scaling up produces a nonfinite product, the last
+///          finite square is used.
+/// \throws std::invalid_argument If the fallback cannot recover a finite norm.
 template <typename Scalar, typename Vector, typename Ops>
 uni20::make_real_t<Scalar> norm_or_inner_product(Ops& ops, Vector const& x)
 {
@@ -458,14 +507,51 @@ uni20::make_real_t<Scalar> norm_or_inner_product(Ops& ops, Vector const& x)
   }
   else
   {
-    Scalar const norm_squared = ops.inner_product(x, x);
-    RealScalar const real_norm_squared = static_cast<RealScalar>(uni20::math::real(norm_squared));
-    return real_norm_squared > RealScalar{} ? uni20::math::sqrt(real_norm_squared) : RealScalar{};
+    auto length = detail::inner_product_norm<Scalar>(ops, x, ops.inner_product(x, x));
+    if (!length) throw std::invalid_argument("nonfinite Krylov norm");
+    return *length;
   }
 }
 
 namespace detail
 {
+template <RealOrComplex S, class Ops, class V>
+bool try_normalize(Ops& ops, V& v, make_real_t<S> const& length, Precision p)
+{
+  using R = make_real_t<S>;
+  if (!(length > 0) || !uni20::isfinite(length)) return false;
+  auto one = scalar_at_precision<R>(1, p);
+  R inverse = one / length;
+  if (uni20::isfinite(inverse) && inverse != 0)
+    ops.scal(v, scalar_at_precision<S>(inverse, p));
+  else
+  {
+    // A finite vector norm can have an unrepresentable reciprocal. Two
+    // square-root factors avoid overflowing the scale before applying it.
+    S factor = scalar_at_precision<S>(one / math::sqrt(length), p);
+    ops.scal(v, factor);
+    ops.scal(v, factor);
+  }
+  if constexpr (!has_runtime_precision_v<R>)
+  {
+    // A subnormal norm may have only one significant bit. Recover the
+    // direction from the rescaled vector before using it as a basis vector.
+    if (length < numeric_limits<R>::min())
+    {
+      R const corrected = norm_or_inner_product<S>(ops, v);
+      if (!uni20::isfinite(corrected) || !(corrected > 0)) return false;
+      ops.scal(v, static_cast<S>(one / corrected));
+    }
+  }
+  return true;
+}
+
+template <RealOrComplex S, class Ops, class V> void normalize(Ops& ops, V& v, make_real_t<S> const& length)
+{
+  if (!try_normalize<S>(ops, v, length, precision_of(length)))
+    throw std::invalid_argument("Krylov normalization requires a finite positive norm");
+}
+
 // The scale carries the units of the operator. The relative floor protects
 // targets near zero in a nonzero spectrum and scales with the whole problem.
 template <uni20::Real Real>

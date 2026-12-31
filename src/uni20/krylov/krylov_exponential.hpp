@@ -338,7 +338,7 @@ hermitian_exponential_projection(Ops& ops, Vector const& initial,
     result.happy_breakdown = true;
     return result;
   }
-  ops.scal(start, Scalar{1} / static_cast<Scalar>(result.initial_norm));
+  detail::normalize<Scalar>(ops, start, result.initial_norm);
   result.basis.push_back(std::move(start));
 
   for (int step = 0; step < basis_limit; ++step)
@@ -373,7 +373,7 @@ hermitian_exponential_projection(Ops& ops, Vector const& initial,
       break;
     }
 
-    ops.scal(residual, Scalar{1} / static_cast<Scalar>(beta));
+    detail::normalize<Scalar>(ops, residual, beta);
     subdiagonal.push_back(beta);
     result.basis.push_back(std::move(residual));
   }
