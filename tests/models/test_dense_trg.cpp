@@ -719,7 +719,7 @@ TEST(DenseTrgCoverage, ConfiguredScalars)
   testing::Test::RecordProperty("fp128", UNI20_HAS_MPLAPACK_FLOAT128 ? "supported: MPLAPACK"
                                                                      : "unavailable: MPLAPACK binary128 disabled");
   testing::Test::RecordProperty("mpreal_128_256", UNI20_HAS_MPLAPACK_MPREAL
-                                                      ? "supported: MPLAPACK GEMM and decompositions"
+                                                      ? "supported: tiled CPU GEMM and MPLAPACK decompositions"
                                                       : "unavailable: MPLAPACK MPFR disabled");
   testing::Test::RecordProperty("dc_svd", "fp32, fp64 and fp128 only: binary80 and MPFR have the default driver");
   testing::Test::RecordProperty("complex", "inapplicable: real TRG example");

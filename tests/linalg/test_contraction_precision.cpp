@@ -27,13 +27,15 @@ TEST(ContractionPrecisionCoverage, ConfiguredBackends)
 {
   testing::Test::RecordProperty("native",
                                 "double explicit-precision validation; native contractions covered by existing suites");
-  testing::Test::RecordProperty("mpfr_mpc_direct_looped_async_128_256", UNI20_HAS_MPLAPACK_MPREAL
-                                                                            ? "supported: MPLAPACK GEMM"
-                                                                            : "unavailable: MPLAPACK MPFR disabled");
+  testing::Test::RecordProperty("mpfr_mpc_direct_looped_async_128_256",
+                                UNI20_HAS_MPLAPACK_MPREAL
+                                    ? "supported: tiled CPU GEMM for real, MPLAPACK GEMM for complex"
+                                    : "unavailable: MPLAPACK MPFR disabled");
   testing::Test::RecordProperty("runtime_cpu_exact",
                                 UNI20_HAS_MPREAL ? "supported: CPU reference" : "unavailable: MPFR scalar disabled");
-  testing::Test::RecordProperty("runtime_cpu_finite_53_113_256",
-                                UNI20_HAS_MPREAL ? "supported: CPU reference" : "unavailable: MPFR disabled");
+  testing::Test::RecordProperty("runtime_cpu_finite_53_113_256", UNI20_HAS_MPREAL
+                                                                     ? "supported: tiled and reference CPU kernels"
+                                                                     : "unavailable: MPFR disabled");
 }
 
 TEST(ContractionPrecision, FixedResultRejectsIncompatiblePrecisionBeforeMutation)
@@ -464,6 +466,26 @@ TEST(ContractionPrecision, RealMatricesMatchGemmAndWholeBatchesAtOneAndFourThrea
         ASSERT_EQ(entries[j * batch.output_stride + i], expected.data()[i]);
     }
   }
+}
+
+TEST(ContractionPrecision, CrossedAxesConvertMarkedRealForComplexProducts)
+{
+  using Z = complex<mpreal>;
+  auto const low = Precision::bits(64), p = Precision::bits(128);
+  Tensor<mpreal, 3> a(2, 2, 2, low);
+  Tensor<Z, 3> b(2, 2, 2, p);
+  a[0, 0, 1] = mpreal(2, low);
+  a[1, 1, 0] = mpreal(3, low);
+  b[1, 0, 0] = Z("5", "2", p);
+  b[0, 1, 1] = Z("7", "-1", p);
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 2> axes{{{1, 1}, {2, 0}}};
+  DenseMatrix<Z> out(2, 2, p);
+  linalg::contract(out, 1, assume_exact(a), b, axes, 0, p);
+  EXPECT_EQ((out[0, 0]), Z("10", "4", p));
+  EXPECT_EQ((out[1, 1]), Z("21", "-3", p));
+  linalg::contract(out, 1, b, assume_exact(a), axes, 0, p);
+  EXPECT_EQ((out[0, 0]), Z("21", "-3", p));
+  EXPECT_EQ((out[1, 1]), Z("10", "4", p));
 }
 
 TEST(ContractionPrecision, CrossedAxesKeepTheOrderOfEachRealDotAcrossTiles)

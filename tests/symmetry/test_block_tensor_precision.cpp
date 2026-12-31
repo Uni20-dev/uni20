@@ -28,11 +28,13 @@ TEST(BlockTensorPrecisionCoverage, ConfiguredCases)
 {
   testing::Test::RecordProperty("runtime_metadata_and_exact",
                                 UNI20_HAS_MPREAL ? "supported" : "unavailable: MPFR disabled");
-  testing::Test::RecordProperty("finite_real_complex_128_256", UNI20_HAS_MPLAPACK_MPREAL
-                                                                   ? "supported: MPLAPACK GEMM"
-                                                                   : "unavailable: MPLAPACK MPFR disabled");
-  testing::Test::RecordProperty("finite_crossed_and_diagonal",
-                                UNI20_HAS_MPREAL ? "supported: CPU reference" : "unavailable: MPFR disabled");
+  testing::Test::RecordProperty("finite_real_complex_128_256",
+                                UNI20_HAS_MPLAPACK_MPREAL
+                                    ? "supported: tiled CPU GEMM for real, MPLAPACK GEMM for complex"
+                                    : "unavailable: MPLAPACK MPFR disabled");
+  testing::Test::RecordProperty("finite_crossed_and_diagonal", UNI20_HAS_MPREAL
+                                                                   ? "supported: tiled and reference CPU kernels"
+                                                                   : "unavailable: MPFR disabled");
 }
 
 TEST(BlockTensorPrecision, FixedPromotionUsesResultType)
@@ -168,6 +170,25 @@ TEST(BlockTensorPrecision, ExactContractionAndExplicitPrecisionForMissingDefault
   };
   check.template operator()<mpreal>();
   check.template operator()<complex<mpreal>>();
+}
+
+TEST(BlockTensorPrecision, ComplexResultDoesNotAuthorizeWideningARealBlock)
+{
+  using Z = complex<mpreal>;
+  Spaces g;
+  auto const low = Precision::bits(64), p = Precision::bits(128);
+  Matrix<mpreal> a(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, low);
+  Matrix<Z> b(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, p);
+  a.block(g.k00)[0, 0] = mpreal(2, low);
+  b.block(g.k00)[0, 0] = Z("5", "2", p);
+  EXPECT_THROW((void)contract_adjacent<1>(a, b, p), std::invalid_argument);
+  EXPECT_THROW((void)contract_adjacent<1>(b, a, p), std::invalid_argument);
+  auto left = contract_adjacent<1>(a, b, low);
+  auto right = contract_adjacent<1>(b, a, low);
+  EXPECT_EQ((left.block(g.k00)[0, 0]), Z("10", "4", low));
+  EXPECT_EQ((right.block(g.k00)[0, 0]), Z("10", "4", low));
+  EXPECT_EQ(precision_of(left), low);
+  EXPECT_EQ(precision_of(right), low);
 }
 
 TEST(BlockTensorPrecision, DefaultSelectorContractsCrossedBlockAxes)
