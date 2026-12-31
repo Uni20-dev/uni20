@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <uni20/core/assume_exact.hpp>
 #include <uni20/krylov/matrix_free.hpp>
 
 #include <algorithm>
@@ -221,8 +222,8 @@ taylor_exponential_action(Ops& ops, Vector const& initial, TimeScalar time,
   auto const epsilon = uni20::numeric_limits<Real>::epsilon(precision);
   auto const infinity = detail::taylor_infinity<Real>(precision);
   auto const bound = scalar_at_precision<Real>(operator_norm_bound, precision);
-  auto const requested = scalar_at_precision<Real>(params.tolerance, precision);
-  auto const limit = scalar_at_precision<Real>(params.step_norm_limit, precision);
+  auto const requested = scalar_at_precision<Real>(assume_exact(params.tolerance), precision);
+  auto const limit = scalar_at_precision<Real>(assume_exact(params.step_norm_limit), precision);
   detail::validate_taylor_exponential_params(bound, params);
   if (!uni20::isfinite(requested) || !uni20::isfinite(limit) || limit <= 0)
     throw std::invalid_argument("Taylor bounds must be representable at working precision");

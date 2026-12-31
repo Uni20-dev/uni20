@@ -272,8 +272,10 @@ extended-precision real types retain their own precision.
 
 For `mpreal` and `uni20::complex<mpreal>`, pass a finite working precision
 after the options. The vector operations and input vector must use that
-precision. The solver evaluates the time, norm bound, step limit, tolerance
-and diagnostics at the requested precision. The defaults use an exact
+precision. The time and operator norm bound must be exact or have at
+least the working precision, while the tolerance and step limit can have
+any precision. The solver uses the stored values of both limits and
+computes diagnostics at the working precision. The defaults use an exact
 step limit of one half and a truncation budget of 100 times the working
 epsilon. Fixed types can omit the precision or supply their native one.
 

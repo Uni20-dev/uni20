@@ -408,6 +408,30 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorUsesWorkingPrecisionWithDefaul
   }
 }
 
+#if UNI20_HAS_MPREAL
+TEST(KrylovExponential, TaylorAcceptsLowerPrecisionLimits)
+{
+  using uni20::mpreal;
+  auto const work = uni20::Precision::bits(256);
+  auto const limits = uni20::Precision::bits(53);
+  mpreal const one(1, work);
+  DenseHostVectorOps<mpreal> ops(1, {one});
+  DenseHostVector<mpreal> initial{{one}};
+  TaylorExponentialParams<mpreal> params{.tolerance = mpreal("1e-60", limits),
+                                         .step_norm_limit = mpreal("0.4", limits),
+                                         .diagnostics = KrylovDiagnosticsLevel::Summary};
+
+  auto result = uni20::krylov::taylor_exponential_action<mpreal>(ops, initial, one, one, params, work);
+  ASSERT_TRUE(result.converged);
+  ASSERT_TRUE(result.diagnostics);
+  EXPECT_EQ(result.scaling_steps, 3);
+  EXPECT_EQ(result.diagnostics->tolerance.precision(), work);
+  EXPECT_EQ(result.diagnostics->tolerance, params.tolerance);
+  EXPECT_EQ(result.action.values[0].precision(), work);
+  expect_error_at_most(result.action.values[0], uni20::math::exp(one), result.diagnostics->tolerance);
+}
+#endif
+
 UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorChecksScalingLimitAsAnInteger, KrylovCases::Real)
 {
   using C = TypeParam;
