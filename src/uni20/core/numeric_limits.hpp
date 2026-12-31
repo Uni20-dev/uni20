@@ -20,6 +20,24 @@ template <typename T>
 struct numeric_limits<T> : std::numeric_limits<T>
 {
     using std::numeric_limits<T>::epsilon;
+    using std::numeric_limits<T>::infinity;
+    using std::numeric_limits<T>::quiet_NaN;
+
+    /// \brief Positive infinity at the native precision.
+    static constexpr T infinity(Precision p)
+      requires std::numeric_limits<T>::has_infinity
+    {
+      require_precision(p);
+      return std::numeric_limits<T>::infinity();
+    }
+
+    /// \brief Quiet NaN at the native precision.
+    static constexpr T quiet_NaN(Precision p)
+      requires std::numeric_limits<T>::has_quiet_NaN
+    {
+      require_precision(p);
+      return std::numeric_limits<T>::quiet_NaN();
+    }
 
     /// \brief Fixed significand capacity, also available through an exemplar or precision.
     static constexpr int digits() noexcept { return std::numeric_limits<T>::digits; }

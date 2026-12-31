@@ -65,7 +65,15 @@ numerical work. There is no ambient or `native` precision value.
 auto p = uni20::precision_of(value);
 auto zero = uni20::scalar_at_precision<Real>(0, p);
 auto eps = uni20::numeric_limits<Real>::epsilon(p);
+auto inf = uni20::numeric_limits<Real>::infinity(p);
+auto nan = uni20::numeric_limits<Real>::quiet_NaN(p);
 ```
+
+The infinity and quiet NaN queries take a finite precision. Native real
+types require their own precision and also accept a call without arguments.
+Runtime scalar conversions allow a nonfinite component at any finite
+precision. See the [rounding policy](precision_policy.md) for the checks on
+finite components and tensors.
 
 For native real or complex values, `precision_of` returns the significand size of
 the real component type. `native_precision<T>()` is its `constexpr`, type-only

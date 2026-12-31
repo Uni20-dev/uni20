@@ -86,8 +86,8 @@ class mpcomplex {
       }
       else
       {
-        detail::require_rounding(re.precision(), p, "real component");
-        detail::require_rounding(im.precision(), p, "imaginary component");
+        detail::require_rounding(re, p, "real component");
+        detail::require_rounding(im, p, "imaginary component");
         re.copy_to(mpc_realref(this->approximate()));
         im.copy_to(mpc_imagref(this->approximate()));
       }
@@ -111,7 +111,7 @@ class mpcomplex {
     mpcomplex(std::string_view re, std::string_view im, Precision p) : mpcomplex(mpreal(re, p), mpreal(im, p)) {}
     mpcomplex(mpcomplex const& other, Precision p) : mpcomplex(p)
     {
-      detail::require_rounding(other.precision(), p);
+      detail::require_rounding(other, p);
       if (p.is_exact())
       {
         if (!other.is_exact())
@@ -125,8 +125,10 @@ class mpcomplex {
     /// \pre value points to an initialized MPC object during this call.
     explicit mpcomplex(mpc_srcptr value, Precision p) : mpcomplex(p)
     {
-      detail::require_rounding(Precision::bits(mpfr_get_prec(mpc_realref(value))), p, "real component");
-      detail::require_rounding(Precision::bits(mpfr_get_prec(mpc_imagref(value))), p, "imaginary component");
+      detail::require_rounding(Precision::bits(mpfr_get_prec(mpc_realref(value))), p, "real component",
+                               [&] { return mpfr_number_p(mpc_realref(value)); });
+      detail::require_rounding(Precision::bits(mpfr_get_prec(mpc_imagref(value))), p, "imaginary component",
+                               [&] { return mpfr_number_p(mpc_imagref(value)); });
       mpc_set(this->approximate(), value, MPC_RNDNN);
     }
     /// \brief Copy a value, together with a finite precision it keeps.
