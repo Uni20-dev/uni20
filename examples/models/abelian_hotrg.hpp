@@ -331,7 +331,8 @@ template <uni20::Real R> struct cut_record
     std::map<QNum, idx> kept = {};                ///< D_q of the new bond.
     R trace = R(0);                               ///< Sum of all Gram eigenvalues.
     R discarded = R(0);                           ///< Dropped eigenvalue sum over the trace.
-    R conjugate_asymmetry = R(0);                 ///< Largest relative mismatch of kept q and dual partners.
+    /// \brief Largest relative mismatch between the k-th values of q and of its dual, over the k that both keep.
+    R conjugate_asymmetry = R(0);
 
     [[nodiscard]] idx bond() const
     {
@@ -475,13 +476,14 @@ template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule,
     QNum const conjugate = uni20::symmetry::dual(q);
     // Each pair once, from the charge that stands for it; a charge that is its own dual has no partner.
     if (q == conjugate || q != std::min(q, conjugate)) continue;
-    auto const partner = record.spectrum.find(conjugate);
-    if (partner == record.spectrum.end()) continue;
-    auto const& plus = record.spectrum.at(q);
-    for (idx k = 0; k < std::min(count, static_cast<idx>(partner->second.size())); ++k)
+    auto const partner = record.kept.find(conjugate);
+    if (partner == record.kept.end()) continue;
+    auto const& values = record.spectrum.at(q);
+    auto const& partner_values = record.spectrum.at(conjugate);
+    for (idx k = 0; k < std::min(count, partner->second); ++k)
     {
-      R const larger = std::max(plus[k], partner->second[k]);
-      R const smaller = std::min(plus[k], partner->second[k]);
+      R const larger = std::max(values[k], partner_values[k]);
+      R const smaller = std::min(values[k], partner_values[k]);
       if (larger > R(0)) record.conjugate_asymmetry = std::max(record.conjugate_asymmetry, (larger - smaller) / larger);
     }
   }

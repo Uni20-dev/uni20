@@ -375,6 +375,19 @@ TYPED_TEST(AbelianTrg, RecordFollowsItsDefinition)
     EXPECT_LT(explicit_counts.main.cut.gap, C::real(-1) / 2);
     EXPECT_LT(explicit_counts.anti.cut.gap, C::real(-1) / 2);
   }
+  // A charge that keeps more states than its dual: only the states that both keep are compared.
+  for (auto const& [minus, plus] : {std::pair<idx, idx>{2, 1}, std::pair<idx, idx>{1, 2}})
+  {
+    SCOPED_TRACE("-1 keeps " + std::to_string(minus) + ", 1 keeps " + std::to_string(plus));
+    trg::cut_rule unequal;
+    unequal.sector_counts = {{make_qnum(generic.symmetry(), {{"Q", U1{-1}}}), minus},
+                             {make_qnum(generic.symmetry(), {{"Q", U1{1}}}), plus}};
+    auto const result = trg::step(generic, unequal, unequal);
+    EXPECT_EQ(result.main.cut.kept, unequal.sector_counts);
+    EXPECT_EQ(result.anti.cut.kept, unequal.sector_counts);
+    expect_record(result.main);
+    expect_record(result.anti);
+  }
 }
 
 TYPED_TEST(AbelianTrg, NullSpaceStatesGoWithACutoff)

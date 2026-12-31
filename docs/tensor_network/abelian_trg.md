@@ -137,7 +137,7 @@ space.
 | `squared_norm` | the sum of the squares of all singular values |
 | `discarded` | the dropped fraction of `squared_norm` |
 | `gap` | `(smallest kept - largest dropped) / smallest kept`; 1 if nothing is dropped, 0 if the smallest kept value is zero; can be negative |
-| `conjugate_asymmetry` | as in the HOTRG: the largest relative mismatch between the kept values of `q` and of its dual |
+| `conjugate_asymmetry` | as in the HOTRG: the largest relative mismatch between the `k`-th values of `q` and of its dual, over the `k` that both keep |
 
 A negative `gap` means that a dropped value is larger than a kept one: the
 counts are not those of the leading states. Explicit counts and `allowed` can
