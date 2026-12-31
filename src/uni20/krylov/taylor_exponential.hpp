@@ -23,7 +23,9 @@ namespace uni20::krylov
 /// \tparam Scalar Real scalar type used for tolerances and norm bounds.
 template <uni20::Real Scalar> struct TaylorExponentialParams
 {
-    /// \brief Absolute action tolerance; zero selects `100 * epsilon`.
+    /// \brief Absolute tolerance for truncation plus estimated roundoff.
+    ///        Zero budgets 100 epsilon for truncation and adds the roundoff
+    ///        estimate to the reported target.
     Scalar tolerance = Scalar{};
     /// \brief Target upper bound for `||h A||` in one scaled Taylor step.
     Scalar step_norm_limit = Scalar{0.5};
@@ -31,7 +33,7 @@ template <uni20::Real Scalar> struct TaylorExponentialParams
     int max_taylor_degree = 200;
     /// \brief Maximum number of scaled Taylor steps allowed.
     int max_scaling_steps = 100000;
-    /// \brief Throw if any scaled step fails to satisfy the tail bound.
+    /// \brief Throw if a step or the accumulated estimate exceeds its budget.
     bool throw_on_nonconvergence = true;
     /// \brief Optional diagnostic retention level.
     KrylovDiagnosticsLevel diagnostics = KrylovDiagnosticsLevel::None;
@@ -153,16 +155,13 @@ Scalar amplified_tail_bound(Scalar local_tail_bound, Scalar step_norm_bound, int
     return local_tail_bound;
   }
 
-  using std::exp;
-  using std::log;
-
   Scalar const exponent = static_cast<Scalar>(remaining_steps) * step_norm_bound;
-  Scalar const max_value = uni20::numeric_limits<Scalar>::max();
-  if (exponent >= log(max_value) - log(local_tail_bound))
+  if (exponent >= uni20::math::log(uni20::numeric_limits<Scalar>::max()))
   {
-    return uni20::numeric_limits<Scalar>::infinity();
+    // The amplification factor alone can overflow while its product fits.
+    return uni20::math::exp(uni20::math::log(local_tail_bound) + exponent);
   }
-  return local_tail_bound * exp(exponent);
+  return local_tail_bound * uni20::math::exp(exponent);
 }
 
 template <uni20::RealOrComplex Scalar, typename Vector>
@@ -186,7 +185,13 @@ void attach_taylor_exponential_diagnostics(TaylorExponentialResult<Scalar, Vecto
 ///          a finite upper bound for `||A||`; the routine chooses a number of
 ///          scaled steps so that each Taylor series sees
 ///          `||h A|| <= step_norm_limit`, then truncates using a geometric tail
-///          bound. It is intentionally slower and more conservative than the
+///          bound. Each step budgets its tail after amplification by the
+///          remaining steps. The final estimate adds one epsilon per step
+///          times the largest state norm as a roundoff allowance. This
+///          heuristic can miss roundoff amplified along a growing eigenvector
+///          when the state has little overlap with it. It cannot bound
+///          cancellation or errors in user-supplied operations.
+///          It is intentionally slower and more conservative than the
 ///          Krylov projected action, and it is not used as an automatic
 ///          fallback.
 /// \tparam Scalar Real or complex vector-field scalar type.
@@ -229,7 +234,9 @@ taylor_exponential_action(Ops& ops, Vector const& initial, TimeScalar time,
   }
   int const scaling_steps = detail::taylor_scaling_steps(scaled_operator_norm, params);
   Real const step_norm_bound = scaled_operator_norm / static_cast<Real>(scaling_steps);
-  Real const step_tolerance = tolerance / static_cast<Real>(scaling_steps);
+  // Leave headroom for rounding in an explicit absolute error budget.
+  Real const truncation_budget = params.tolerance == Real{} ? tolerance : tolerance / Real{2};
+  Real const step_tolerance = truncation_budget / static_cast<Real>(scaling_steps);
   Scalar const step_time = time_scalar / Scalar{static_cast<Real>(scaling_steps)};
 
   Vector state = ops.allocate_like(initial);
@@ -241,7 +248,9 @@ taylor_exponential_action(Ops& ops, Vector const& initial, TimeScalar time,
   diagnostics.operator_norm_bound = operator_norm_bound;
   diagnostics.step_norm_bound = step_norm_bound;
 
-  if (time_abs == Real{} || operator_norm_bound == Real{} || norm_or_inner_product<Scalar>(ops, state) == Real{})
+  Real peak_norm =
+      time_abs == Real{} || operator_norm_bound == Real{} ? Real{} : norm_or_inner_product<Scalar>(ops, state);
+  if (peak_norm == Real{})
   {
     TaylorExponentialResult<Scalar, Vector> result{.action = std::move(state),
                                                    .estimated_error = Real{},
@@ -258,7 +267,6 @@ taylor_exponential_action(Ops& ops, Vector const& initial, TimeScalar time,
   Vector term = ops.allocate_like(initial);
   Vector scratch = ops.allocate_like(initial);
 
-  bool all_steps_converged = true;
   Real estimated_error = Real{};
   int matvec_count = 0;
   int max_degree_used = 0;
@@ -268,6 +276,7 @@ taylor_exponential_action(Ops& ops, Vector const& initial, TimeScalar time,
     ops.copy(step_result, state);
     ops.copy(term, state);
 
+    int const remaining_steps = scaling_steps - step - 1;
     bool step_converged = false;
     Real final_tail_bound = uni20::numeric_limits<Real>::infinity();
     Real final_term_norm = uni20::numeric_limits<Real>::infinity();
@@ -284,7 +293,9 @@ taylor_exponential_action(Ops& ops, Vector const& initial, TimeScalar time,
       final_term_norm = norm_or_inner_product<Scalar>(ops, term);
       final_tail_bound = detail::taylor_tail_bound(final_term_norm, step_norm_bound, degree);
       degree_used = degree;
-      if (final_tail_bound <= step_tolerance)
+      // Each step gets an equal share of the final error budget.
+      if (final_tail_bound <= step_tolerance &&
+          detail::amplified_tail_bound(final_tail_bound, step_norm_bound, remaining_steps) <= step_tolerance)
       {
         step_converged = true;
         break;
@@ -295,32 +306,41 @@ taylor_exponential_action(Ops& ops, Vector const& initial, TimeScalar time,
     diagnostics.final_step_degree = degree_used;
     diagnostics.final_tail_bound = final_tail_bound;
     diagnostics.final_term_norm = final_term_norm;
-    estimated_error += detail::amplified_tail_bound(final_tail_bound, step_norm_bound, scaling_steps - step - 1);
+    estimated_error += detail::amplified_tail_bound(final_tail_bound, step_norm_bound, remaining_steps);
 
     ops.copy(state, step_result);
     if (!step_converged)
     {
-      all_steps_converged = false;
-      if (params.throw_on_nonconvergence)
-      {
-        throw std::runtime_error("Taylor exponential did not satisfy the requested tolerance");
-      }
       estimated_error = uni20::numeric_limits<Real>::infinity();
       break;
     }
+    Real const state_norm = norm_or_inner_product<Scalar>(ops, state);
+    if (!uni20::isfinite(state_norm))
+    {
+      estimated_error = uni20::numeric_limits<Real>::infinity();
+      break;
+    }
+    peak_norm = std::max(peak_norm, state_norm);
   }
+
+  Real const roundoff = uni20::numeric_limits<Real>::epsilon() * static_cast<Real>(scaling_steps) * peak_norm;
+  if (params.tolerance == Real{}) diagnostics.tolerance += roundoff;
+  estimated_error += roundoff;
+  bool const converged = uni20::isfinite(estimated_error) && estimated_error <= diagnostics.tolerance;
+  if (!converged && params.throw_on_nonconvergence)
+    throw std::runtime_error("Taylor exponential did not satisfy the requested tolerance");
 
   diagnostics.matvec_count = matvec_count;
   diagnostics.max_degree_used = max_degree_used;
   diagnostics.estimated_error = estimated_error;
-  diagnostics.converged = all_steps_converged;
+  diagnostics.converged = converged;
 
   TaylorExponentialResult<Scalar, Vector> result{.action = std::move(state),
                                                  .estimated_error = estimated_error,
                                                  .matvec_count = matvec_count,
                                                  .scaling_steps = scaling_steps,
                                                  .max_degree_used = max_degree_used,
-                                                 .converged = all_steps_converged,
+                                                 .converged = converged,
                                                  .diagnostics = std::nullopt};
   detail::attach_taylor_exponential_diagnostics(result, diagnostics, params.diagnostics);
   return result;

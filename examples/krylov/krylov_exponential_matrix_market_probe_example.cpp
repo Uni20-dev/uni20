@@ -750,32 +750,21 @@ run_legacy_three_term(DenseRealMatrix const& matrix, DenseHostVector<Scalar> con
   return run_lanczos_probe(matrix, initial, reference, time, krylov_dimension, LanczosProbeVariant::LegacyThreeTerm);
 }
 
-template <typename Real> [[nodiscard]] Real reference_taylor_tolerance()
-{
-  return Real{1000} * uni20::numeric_limits<Real>::epsilon();
-}
-
 template <typename Real>
-[[nodiscard]] DenseHostVector<uni20::complex<Real>>
-reference_taylor_action(DenseRealMatrix const& matrix, DenseHostVector<uni20::complex<Real>> const& initial,
-                        uni20::complex<Real> time, Real operator_norm)
+[[nodiscard]] auto reference_taylor_action(DenseRealMatrix const& matrix,
+                                           DenseHostVector<uni20::complex<Real>> const& initial,
+                                           uni20::complex<Real> time, Real operator_norm)
 {
   using Scalar = uni20::complex<Real>;
 
   DenseHostVectorOps<Scalar> ops(matrix.rows, complex_matrix<Scalar>(matrix));
   TaylorExponentialParams<Real> params;
-  params.tolerance = reference_taylor_tolerance<Real>();
   params.step_norm_limit = 0.5;
   params.max_taylor_degree = 200;
   params.max_scaling_steps = 20000;
-  params.diagnostics = KrylovDiagnosticsLevel::None;
+  params.diagnostics = KrylovDiagnosticsLevel::Summary;
 
-  auto result = uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, time, operator_norm, params);
-  if (!result.converged)
-  {
-    throw std::runtime_error("Taylor reference did not converge");
-  }
-  return std::move(result.action);
+  return uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, time, operator_norm, params);
 }
 
 template <typename Real> struct DemoResult
@@ -825,9 +814,10 @@ template <typename Real> [[nodiscard]] DemoResult<Real> run_demo(Options const& 
   Scalar const time{static_cast<Real>(options.time_real), static_cast<Real>(options.time_imag)};
   uni20::complex<ReferenceReal> const reference_time{static_cast<ReferenceReal>(options.time_real),
                                                      static_cast<ReferenceReal>(options.time_imag)};
-  auto const reference = reference_taylor_action(matrix, reference_initial, reference_time,
-                                                 static_cast<ReferenceReal>(operator_norm_bound));
+  auto const taylor = reference_taylor_action(matrix, reference_initial, reference_time,
+                                              static_cast<ReferenceReal>(operator_norm_bound));
 
+  auto const& reference = taylor.action;
   DemoResult<Real> result{.matrix_path = options.matrix_path,
                           .vector_path = options.vector_path,
                           .dimension = matrix.rows,
@@ -837,7 +827,7 @@ template <typename Real> [[nodiscard]] DemoResult<Real> run_demo(Options const& 
                           .operator_norm_bound = static_cast<Real>(operator_norm_bound),
                           .initial_norm = vector_norm(initial),
                           .reference_norm = static_cast<Real>(vector_norm(reference)),
-                          .reference_tolerance = static_cast<Real>(reference_taylor_tolerance<ReferenceReal>()),
+                          .reference_tolerance = static_cast<Real>(taylor.diagnostics.value().tolerance),
                           .all_dimensions = options.all_dimensions,
                           .rows = {}};
 

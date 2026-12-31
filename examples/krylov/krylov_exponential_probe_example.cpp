@@ -876,7 +876,9 @@ run_probe_case(std::string name, LanczosProbeVariant variant, std::string scalar
   auto const exact = exact_diagonal_action(eigenvalues, initial, time);
 
   TaylorExponentialParams<Real> taylor_params;
-  taylor_params.tolerance = std::max(uni20::numeric_limits<Real>::min(), target_absolute_tolerance * Real{1.0e-3});
+  // Use the same one-tenth target as the independent exact-error check.
+  // A thousandth of the default float target is below the roundoff estimate.
+  taylor_params.tolerance = std::max(uni20::numeric_limits<Real>::min(), target_absolute_tolerance * Real{0.1});
   taylor_params.step_norm_limit = Real{0.5};
   taylor_params.diagnostics = KrylovDiagnosticsLevel::Summary;
 
@@ -962,7 +964,7 @@ void append_probe_report(presentation::styled_text& text, presentation::output_p
       .field("target abs tol", format_real(probe.target_absolute_tolerance));
 
   auto& taylor = report.table("Taylor Reference");
-  taylor.column("matvecs").column("scales").column("max deg").column("tail/||v||").column("exact err/||v||");
+  taylor.column("matvecs").column("scales").column("max deg").column("estimate/||v||").column("exact err/||v||");
   taylor.row(fmt::format("{}", probe.taylor_matvecs), fmt::format("{}", probe.taylor_scaling_steps),
              fmt::format("{}", probe.taylor_max_degree), format_real(probe.taylor_estimate_scaled),
              format_real(probe.taylor_error_scaled));
