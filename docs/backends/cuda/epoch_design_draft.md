@@ -195,7 +195,8 @@ Each access guard performs these construction steps:
 2. Under the buffer state mutex, validate and acquire its live read or write
    token, then copy the predecessor completions required by the access.
 3. Release the state mutex.
-4. Enqueue waits for the copied predecessor completions.
+4. Pass each copied predecessor completion to `Stream::wait_on`. The stream
+   can skip [repeated waits](runtime.md#repeated-waits-on-one-stream).
 5. Expose only the pointer permitted by the guard type.
 
 Independent explicit release or guard destruction records one completion at the

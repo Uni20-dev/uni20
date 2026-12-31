@@ -296,7 +296,12 @@ template <KernelBackendSelector Backend, RealOrComplex S, class Storage, RankedT
   requires std::same_as<S, tensor_element_t<B>>
 [[nodiscard]] auto lu_solve(Backend&& backend, LuFactorization<S, Storage> const& factor, B const& b)
 {
-  auto result = uni20::make_tensor<ColumnMajor>(b);
+  auto result = [&] {
+    if constexpr (uni20::detail::AssumedExactTensor<B>)
+      return uni20::detail::materialize_stored<ColumnMajorTensor<S, 2>>(b, factor.precision());
+    else
+      return uni20::make_tensor<ColumnMajor>(b);
+  }();
   lu_solve_inplace(std::forward<Backend>(backend), factor, result);
   return result;
 }

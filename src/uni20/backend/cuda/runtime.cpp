@@ -5,9 +5,11 @@
 #include <uni20/common/trace.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -29,6 +31,38 @@ namespace
 {
 
 std::atomic<Runtime*> active_runtime = nullptr;
+
+// The event handle and State address can both be recycled. Assign a one-shot
+// identity instead. Zero denotes an empty entry or an unknown producer.
+using Ticket = std::uint64_t;
+Ticket next_ticket() noexcept
+{
+  static std::atomic<Ticket> next{1};
+  return next.fetch_add(1, std::memory_order_relaxed);
+}
+
+// Copies of one Stream can submit concurrently. Racing misses may enqueue
+// extra waits. Only publish a hit after successful submission to this stream.
+class RecentWaits {
+  public:
+    bool contains(Ticket id) const noexcept
+    {
+      for (auto const& entry : entries_)
+        if (entry.load(std::memory_order_acquire) == id) return true;
+      return false;
+    }
+
+    void remember(Ticket id) noexcept
+    {
+      auto const i = cursor_.fetch_add(1, std::memory_order_relaxed) % capacity;
+      entries_[i].store(id, std::memory_order_release);
+    }
+
+  private:
+    static constexpr std::size_t capacity = 4;
+    std::array<std::atomic<Ticket>, capacity> entries_{};
+    std::atomic<std::size_t> cursor_ = 0;
+};
 
 using detail::check_cleanup;
 
@@ -182,6 +216,9 @@ class Completion::State {
 
     [[nodiscard]] int device() const noexcept { return device_; }
     [[nodiscard]] cudaEvent_t native_handle() const noexcept { return event_; }
+    Ticket ticket() const noexcept { return ticket_; }
+    Ticket producer() const noexcept { return producer_; }
+    void set_producer(Ticket id) noexcept { producer_ = id; }
 
     void record(cudaStream_t stream)
     {
@@ -217,6 +254,8 @@ class Completion::State {
     int device_;
     std::shared_ptr<detail::CompletionEventPool> pool_;
     cudaEvent_t event_;
+    Ticket const ticket_ = next_ticket();
+    Ticket producer_ = 0;
 };
 
 namespace detail
@@ -247,12 +286,14 @@ class AllocationReclaimer {
     {
       if (detail::fatal_error_latched(device_)) return;
       std::lock_guard lock(mutex_);
-      CleanupDeviceGuard guard(device_);
+      std::optional<CleanupDeviceGuard> guard;
       for (Completion const& completion : completions)
       {
-        if (!completion) continue;
+        if (!completion || waits_.contains(completion.state_->ticket())) continue;
+        if (!guard) guard.emplace(device_);
         check_cleanup(cudaStreamWaitEvent(stream_, completion.state_->native_handle()),
                       "cudaStreamWaitEvent allocation reclaimer", device_);
+        waits_.remember(completion.state_->ticket());
       }
     }
 
@@ -277,6 +318,7 @@ class AllocationReclaimer {
     int device_;
     cudaStream_t stream_ = nullptr;
     std::mutex mutex_;
+    RecentWaits waits_;
 };
 
 } // namespace detail
@@ -294,7 +336,8 @@ class StreamResource {
 
     StreamResource(StreamResource const&) = delete;
     StreamResource& operator=(StreamResource const&) = delete;
-    StreamResource(StreamResource&& other) noexcept : device_(other.device_), stream_(other.stream_)
+    StreamResource(StreamResource&& other) noexcept
+        : device_(other.device_), stream_(other.stream_), history_(std::move(other.history_))
     {
       other.device_ = -1;
       other.stream_ = nullptr;
@@ -307,6 +350,7 @@ class StreamResource {
         this->reset();
         device_ = other.device_;
         stream_ = other.stream_;
+        history_ = std::move(other.history_);
         other.device_ = -1;
         other.stream_ = nullptr;
       }
@@ -317,6 +361,8 @@ class StreamResource {
 
     [[nodiscard]] int device() const noexcept { return device_; }
     [[nodiscard]] cudaStream_t native_handle() const noexcept { return stream_; }
+    Ticket identity() const noexcept { return history_->identity; }
+    RecentWaits& waits() noexcept { return history_->waits; }
 
     void synchronize() const
     {
@@ -326,8 +372,15 @@ class StreamResource {
     }
 
   private:
+    // History follows the native stream across lease returns and moves.
+    struct History
+    {
+        Ticket identity = next_ticket();
+        RecentWaits waits;
+    };
     int device_ = -1;
     cudaStream_t stream_ = nullptr;
+    std::unique_ptr<History> history_ = std::make_unique<History>();
 
     void reset() noexcept
     {
@@ -780,16 +833,22 @@ void Stream::State::synchronize() const { pool_->stream(slot_).synchronize(); }
 
 PreparedCompletion Stream::State::prepare_completion() const
 {
-  return PreparedCompletion(pool_->device(), this->native_handle(), pool_->events());
+  auto const& selected = pool_->stream(slot_);
+  PreparedCompletion pending(pool_->device(), selected.native_handle(), pool_->events());
+  pending.state_->set_producer(selected.identity());
+  return pending;
 }
 
 void Stream::State::wait_on(Completion const& completion) const
 {
   CHECK(completion.state_ != nullptr);
-  StreamResource const& selected = pool_->stream(slot_);
+  auto& selected = pool_->stream(slot_);
+  auto const& token = *completion.state_;
+  if (token.producer() && token.producer() == selected.identity()) return;
+  if (selected.waits().contains(token.ticket())) return;
   ScopedDevice guard(selected.device());
-  check(cudaStreamWaitEvent(selected.native_handle(), completion.state_->native_handle()), "cudaStreamWaitEvent",
-        selected.device());
+  check(cudaStreamWaitEvent(selected.native_handle(), token.native_handle()), "cudaStreamWaitEvent", selected.device());
+  selected.waits().remember(token.ticket());
 }
 
 DeviceResources::DeviceResources(Config config)
