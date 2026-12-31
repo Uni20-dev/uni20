@@ -298,7 +298,7 @@ and workspaces. These rows describe provider coverage only. For instance,
 | Family | Entry points |
 | --- | --- |
 | Structured norms and general solves | `lansy`, `lanhe`, `lantr`, `langb`, `geequ`, `gerfs`, `gesvx`, `getri` |
-| General band and tridiagonal systems | `gbtrf`, `gbtrs`, `gbrfs`, `gbsvx`, `gbequ` (including power-of-two scaling), `gbcon`, `gtsv`, `gttrf`, `gttrs`, `gtcon`, `gtrfs`, `gtsvx` |
+| General band and tridiagonal systems | `gbsv`, `gbtrf`, `gbtrs`, `gbrfs`, `gbsvx`, `gbequ` (including power-of-two scaling), `gbcon`, `gtsv`, `gttrf`, `gttrs`, `gtcon`, `gtrfs`, `gtsvx` |
 | Triangular systems and Sylvester equations | `trtrs`, `trrfs`, `trtri`, `trcon`, `trsyl` |
 | Positive definite systems | `potrf`, `potrs`, `porfs`, `posvx`, `poequ`, `pocon`, `potri`, `pstrf` |
 | Positive definite band and tridiagonal systems | `pbsv`, `pbtrf`, `pbtrs`, `pbcon`, `pbrfs`, `pbsvx`, `ptsv`, `pttrf`, `pttrs`, `ptcon`, `ptrfs`, `ptsvx` |
