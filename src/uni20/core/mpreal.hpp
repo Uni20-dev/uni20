@@ -415,7 +415,8 @@ class mpreal {
         return;
       }
       if (!v.is_exact() && mpfr_get_prec(std::get<detail::mpfr_value>(v.value_).value) != bits)
-        throw std::invalid_argument("mpreal: a value keeps its precision; convert the value with at(p) first");
+        throw std::invalid_argument(
+            "mpreal: a value keeps its precision. Round the value with at(p) or compute it with as many bits");
       auto* current = std::get_if<detail::mpfr_value>(&value_);
       if (current == nullptr)
       {
