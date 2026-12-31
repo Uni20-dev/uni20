@@ -107,6 +107,8 @@ class SymmetricBMetricOps {
 
     void copy(Vector& dst, Vector const& src) { op_ops_.copy(dst, src); }
 
+    void copy(Vector& dst, Vector const& src, Precision p) { copy_lanczos_start<Scalar>(op_ops_, dst, src, p); }
+
     void axpy(Vector& y, Scalar alpha, Vector const& x) { op_ops_.axpy(y, alpha, x); }
 
     void scal(Vector& x, Scalar alpha) { op_ops_.scal(x, alpha); }
@@ -124,18 +126,19 @@ class SymmetricBMetricOps {
 
     void matvec(Vector& y, Vector const& x) { op_ops_.matvec(y, x); }
 
-    void normalize_start(Vector& start)
+    void normalize_start(Vector& start, Precision p)
     {
       // The metric norm may fit even when the Euclidean norm overflows.
       auto length = inner_product_norm<Scalar>(*this, start, this->inner_product(start, start));
       if (length && *length > 0)
       {
-        normalize<Scalar>(*this, start, *length);
+        normalize<Scalar>(*this, start, scalar_at_precision<make_real_t<Scalar>>(*length, p));
         return;
       }
       // Retry in the same direction if the metric norm itself is out of range.
-      normalize<Scalar>(op_ops_, start, norm_or_inner_product<Scalar>(op_ops_, start));
-      normalize<Scalar>(*this, start, norm_or_inner_product<Scalar>(*this, start));
+      using Real = make_real_t<Scalar>;
+      normalize<Scalar>(op_ops_, start, scalar_at_precision<Real>(norm_or_inner_product<Scalar>(op_ops_, start), p));
+      normalize<Scalar>(*this, start, scalar_at_precision<Real>(norm_or_inner_product<Scalar>(*this, start), p));
     }
 
   private:
@@ -145,15 +148,15 @@ class SymmetricBMetricOps {
     std::optional<Vector> scratch_;
 };
 
-template <class S, class Ops, class V> void normalize_lanczos_start(Ops& ops, V& start)
+template <class S, class Ops, class V> void normalize_lanczos_start(Ops& ops, V& start, Precision p)
 {
-  normalize<S>(ops, start, norm_or_inner_product<S>(ops, start));
+  normalize<S>(ops, start, scalar_at_precision<make_real_t<S>>(norm_or_inner_product<S>(ops, start), p));
 }
 
 template <class S, class V, class Op, class B, class Metric>
-void normalize_lanczos_start(SymmetricBMetricOps<S, V, Op, B, Metric>& ops, V& start)
+void normalize_lanczos_start(SymmetricBMetricOps<S, V, Op, B, Metric>& ops, V& start, Precision p)
 {
-  ops.normalize_start(start);
+  ops.normalize_start(start, p);
 }
 
 template <uni20::Real Scalar> struct GivensRotation
@@ -192,12 +195,26 @@ void apply_givens_to_transform(uni20::DenseMatrix<Scalar>& q, std::size_t lhs, s
   }
 }
 
+template <Real R> void prepare_lanczos_params(SymmetricEigenParams<R>& params, Precision p)
+{
+  require_precision<R>(p);
+  auto const epsilon = numeric_limits<R>::epsilon(p);
+  // Tolerances specify the stored thresholds, regardless of their input precision.
+  auto prepare = [&](R& threshold, int multiplier) {
+    R value = threshold > 0 ? scalar_at_precision<R>(assume_exact(threshold), p) : R(multiplier) * epsilon;
+    // Ordinary assignment preserves the threshold's original precision.
+    std::ranges::swap(threshold, value);
+  };
+  prepare(params.tolerance, 100);
+  prepare(params.breakdown_tolerance, 10);
+}
+
 template <uni20::Real Scalar>
 Scalar symmetric_breakdown_threshold(SymmetricEigenParams<Scalar> const& params, Scalar local_scale)
 {
   Scalar const tolerance = params.breakdown_tolerance > Scalar{}
                                ? params.breakdown_tolerance
-                               : Scalar{10} * uni20::numeric_limits<Scalar>::epsilon();
+                               : Scalar{10} * uni20::numeric_limits<Scalar>::epsilon(local_scale);
   return tolerance * local_scale;
 }
 
@@ -222,7 +239,7 @@ hermitian_projection_scalar(Scalar value, uni20::make_real_t<Scalar> local_scale
   if constexpr (uni20::Complex<Scalar>)
   {
     Real const scale = std::max({Real{1}, local_scale, static_cast<Real>(uni20::math::abs(value))});
-    Real const tolerance = Real{100} * uni20::numeric_limits<Real>::epsilon() * scale;
+    Real const tolerance = Real{100} * uni20::numeric_limits<Real>::epsilon(real_part) * scale;
     if (uni20::math::abs(uni20::math::imag(value)) > tolerance)
     {
       throw std::runtime_error("Hermitian Lanczos received a projected diagonal with non-negligible imaginary part");
@@ -234,15 +251,16 @@ hermitian_projection_scalar(Scalar value, uni20::make_real_t<Scalar> local_scale
 template <uni20::RealOrComplex Scalar, typename Vector, typename Ops>
 uni20::make_real_t<Scalar>
 orthogonalize_lanczos_residual(Ops& ops, std::vector<Vector> const& basis, Vector& residual,
-                               LanczosOrthogonalizationDiagnostics<uni20::make_real_t<Scalar>>* diagnostics = nullptr)
+                               LanczosOrthogonalizationDiagnostics<uni20::make_real_t<Scalar>>* diagnostics = nullptr,
+                               Precision p = native_precision<Scalar>())
 {
   using Real = uni20::make_real_t<Scalar>;
-  auto norm = [&]() { return norm_or_inner_product<Scalar>(ops, residual); };
+  auto norm = [&]() { return scalar_at_precision<Real>(norm_or_inner_product<Scalar>(ops, residual), p); };
   auto orthogonalize_once = [&]() {
     Real max_correction{};
     for (Vector const& basis_vector : basis)
     {
-      Scalar const correction = ops.inner_product(basis_vector, residual);
+      Scalar const correction = scalar_at_precision<Scalar>(ops.inner_product(basis_vector, residual), p);
       max_correction = std::max(max_correction, static_cast<Real>(uni20::math::abs(correction)));
       ops.axpy(residual, -correction, basis_vector);
     }
@@ -253,7 +271,7 @@ orthogonalize_lanczos_residual(Ops& ops, std::vector<Vector> const& basis, Vecto
   Real const first_max_correction = orthogonalize_once();
   record_lanczos_orthogonalization_pass(diagnostics, first_max_correction, original_norm, 1);
   Real residual_norm = norm();
-  if (original_norm == Real{} || residual_norm > Real{0.717} * original_norm)
+  if (original_norm == Real{} || residual_norm > (Real{717} / Real{1000}) * original_norm)
   {
     return residual_norm;
   }
@@ -439,7 +457,7 @@ void record_symmetric_restart_cycle(SymmetricLanczosDiagnostics<Scalar>& diagnos
   });
 }
 
-template <uni20::LapackRealOrComplex Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops>
+template <LanczosScalar Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops>
 EigenResult<uni20::make_real_t<Scalar>, Vector>
 make_symmetric_lanczos_result(Ops& ops, std::vector<Vector> const& basis, uni20::make_real_t<Scalar> residual_norm,
                               TridiagonalEigensystem<uni20::make_real_t<Scalar>>& projected,
@@ -448,8 +466,7 @@ make_symmetric_lanczos_result(Ops& ops, std::vector<Vector> const& basis, uni20:
                               SymmetricResultPolicy policy = SymmetricResultPolicy::Requested)
 {
   using Real = uni20::make_real_t<Scalar>;
-  Real const tolerance =
-      params.tolerance > Real{} ? params.tolerance : Real{100} * uni20::numeric_limits<Real>::epsilon();
+  Real const& tolerance = params.tolerance;
 
   EigenResult<Real, Vector> result;
   result.iteration_count = iteration_count;
@@ -560,8 +577,9 @@ select_symmetric_restart(std::vector<Scalar> const& values, std::vector<Scalar> 
   std::erase_if(unwanted_indices, [&](std::size_t index) { return protected_index[index]; });
   shift_count = std::min(shift_count, unwanted_indices.size());
 
-  Scalar const tolerance =
-      params.tolerance > Scalar{} ? params.tolerance : Scalar{100} * uni20::numeric_limits<Scalar>::epsilon();
+  auto const p = precision_of(values.front());
+  Scalar const tolerance = params.tolerance > Scalar{} ? scalar_at_precision<Scalar>(assume_exact(params.tolerance), p)
+                                                       : Scalar{100} * uni20::numeric_limits<Scalar>::epsilon(p);
 
   SymmetricRestartSelection<Scalar> selection;
   selection.wanted_indices = std::move(wanted_indices);
@@ -675,10 +693,12 @@ SymmetricRestartPlan<Scalar> plan_symmetric_restart(SymmetricEigenParams<Scalar>
 /// \param diagonal Main diagonal of the tridiagonal matrix.
 /// \param subdiagonal Subdiagonal entries, length `diagonal.size() - 1`.
 /// \param shifts Exact shifts to apply.
+/// \param p Working precision of the vectors and projected problem. Required for runtime scalars.
 /// \return Updated tridiagonal coefficients and accumulated orthogonal transform.
 template <uni20::Real Scalar>
 SymmetricQrShiftResult<Scalar> apply_symmetric_qr_shifts(std::vector<Scalar> diagonal, std::vector<Scalar> subdiagonal,
-                                                         std::vector<Scalar> const& shifts)
+                                                         std::vector<Scalar> shifts,
+                                                         Precision p = native_precision<Scalar>())
 {
   std::size_t const order = diagonal.size();
   if (subdiagonal.size() + 1 != order && !(order == 0 && subdiagonal.empty()))
@@ -686,8 +706,14 @@ SymmetricQrShiftResult<Scalar> apply_symmetric_qr_shifts(std::vector<Scalar> dia
     throw std::invalid_argument("symmetric QR shifts received inconsistent tridiagonal sizes");
   }
 
+  require_precision<Scalar>(p);
+  (void)p.bit_count();
+  if constexpr (has_runtime_precision_v<Scalar>)
+    for (auto* entries : {&diagonal, &subdiagonal, &shifts})
+      for (auto& entry : *entries)
+        scalar_at_precision<Scalar>(entry, p).swap(entry);
   SymmetricQrShiftResult<Scalar> result;
-  result.transform = uni20::DenseMatrix<Scalar>(order, order);
+  result.transform = uni20::DenseMatrix<Scalar>(order, order, p);
   laset(result.transform, Scalar{1}, Scalar{}, MatrixFill::All);
   if (shifts.empty() || std::ranges::all_of(subdiagonal, [](Scalar x) { return x == Scalar{}; }))
   {
@@ -696,17 +722,22 @@ SymmetricQrShiftResult<Scalar> apply_symmetric_qr_shifts(std::vector<Scalar> dia
     return result;
   }
 
-  Scalar const epsilon = uni20::numeric_limits<Scalar>::epsilon();
+  Scalar const epsilon = uni20::numeric_limits<Scalar>::epsilon(p);
   // Leave headroom for d - shift, hypot and the two-sided rotations.
   // Exact binary scaling leaves ordinary sweeps unchanged.
-  Scalar largest{};
-  for (auto const* entries : {&std::as_const(diagonal), &std::as_const(subdiagonal), &shifts})
-    for (Scalar x : *entries)
-      largest = std::max(largest, uni20::math::abs(x));
-  using Limits = uni20::numeric_limits<Scalar>;
-  Scalar const factor = largest > Limits::max() / Scalar{8} ? Scalar{1} / Scalar{16}
-                        : largest < Limits::min() / epsilon ? Scalar{1} / Limits::min()
-                                                            : Scalar{1};
+  Scalar factor{1};
+  if constexpr (!has_runtime_precision_v<Scalar>)
+  {
+    Scalar largest{};
+    for (auto const* entries : {&diagonal, &subdiagonal, &shifts})
+      for (Scalar x : *entries)
+        largest = std::max(largest, uni20::math::abs(x));
+    using Limits = uni20::numeric_limits<Scalar>;
+    if (largest > Limits::max() / Scalar{8})
+      factor = Scalar{1} / Scalar{16};
+    else if (largest < Limits::min() / epsilon)
+      factor = Scalar{1} / Limits::min();
+  }
   if (factor != Scalar{1})
   {
     for (auto& x : diagonal)
@@ -719,7 +750,7 @@ SymmetricQrShiftResult<Scalar> apply_symmetric_qr_shifts(std::vector<Scalar> dia
            epsilon * uni20::math::abs(diagonal[i]) + epsilon * uni20::math::abs(diagonal[i + 1]);
   };
   std::size_t itop = 0;
-  for (Scalar const shift : shifts)
+  for (Scalar const& shift : shifts)
   {
     std::size_t istart = itop;
     while (istart + 1 < order)
@@ -840,7 +871,7 @@ SymmetricQrShiftResult<Scalar> apply_symmetric_qr_shifts(std::vector<Scalar> dia
 /// \param shifted Shifted projected factorization and accumulated transform.
 /// \param retained_count Number of transformed basis vectors to keep.
 /// \return Compressed factorization ready for renewed basis expansion.
-template <uni20::LapackRealOrComplex Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops>
+template <LanczosScalar Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops>
 SymmetricCompressedLanczosFactorization<uni20::make_real_t<Scalar>, Vector>
 compress_symmetric_lanczos_restart(Ops& ops, std::vector<Vector> const& basis, Vector const& residual,
                                    SymmetricQrShiftResult<uni20::make_real_t<Scalar>> const& shifted,
@@ -927,13 +958,15 @@ compress_symmetric_lanczos_restart(Ops& ops, std::vector<Vector> const& basis, V
 /// \param ops Matrix-free operation object.
 /// \param initial Initial residual/start vector.
 /// \param params Solver parameters.
+/// \param p Working precision of the vectors and projected problem. Required for runtime scalars.
 /// \return Ritz values and optional Ritz vectors from the Lanczos projection.
-template <uni20::LapackRealOrComplex Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops>
+template <LanczosScalar Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops>
 EigenResult<uni20::make_real_t<Scalar>, Vector>
-symmetric_lanczos_standard(Ops& ops, Vector const& initial,
-                           SymmetricEigenParams<uni20::make_real_t<Scalar>> const& params)
+symmetric_lanczos_standard(Ops& ops, Vector const& initial, SymmetricEigenParams<uni20::make_real_t<Scalar>> params,
+                           Precision p = native_precision<Scalar>())
 {
   using Real = uni20::make_real_t<Scalar>;
+  detail::prepare_lanczos_params(params, p);
   if (params.eigenvalue_count <= 0)
   {
     throw std::invalid_argument("symmetric Lanczos requires a positive eigenvalue count");
@@ -965,8 +998,8 @@ symmetric_lanczos_standard(Ops& ops, Vector const& initial,
   subdiagonal.reserve(static_cast<std::size_t>(basis_limit > 0 ? basis_limit - 1 : 0));
 
   Vector start = ops.allocate_like(initial);
-  ops.copy(start, initial);
-  detail::normalize_lanczos_start<Scalar>(ops, start);
+  detail::copy_lanczos_start<Scalar>(ops, start, initial, p);
+  detail::normalize_lanczos_start<Scalar>(ops, start, p);
   basis.push_back(std::move(start));
 
   for (int step = 0; step < basis_limit; ++step)
@@ -981,13 +1014,13 @@ symmetric_lanczos_standard(Ops& ops, Vector const& initial,
                basis[static_cast<std::size_t>(step - 1)]);
     }
 
-    Real const projection_scale = detail::hermitian_projection_scale<Scalar>(ops, w);
-    Real const alpha = detail::hermitian_projection_scalar(ops.inner_product(basis[static_cast<std::size_t>(step)], w),
-                                                           projection_scale);
+    Real const projection_scale = scalar_at_precision<Real>(detail::hermitian_projection_scale<Scalar>(ops, w), p);
+    Real const alpha = detail::hermitian_projection_scalar(
+        scalar_at_precision<Scalar>(ops.inner_product(basis[static_cast<std::size_t>(step)], w), p), projection_scale);
     diagonal.push_back(alpha);
     ops.axpy(w, -static_cast<Scalar>(alpha), basis[static_cast<std::size_t>(step)]);
 
-    Real const beta = detail::orthogonalize_lanczos_residual<Scalar>(ops, basis, w);
+    Real const beta = detail::orthogonalize_lanczos_residual<Scalar>(ops, basis, w, nullptr, p);
     operator_scale = std::max({operator_scale, projection_scale, uni20::math::abs(alpha), beta});
     if (step + 1 == basis_limit || detail::symmetric_happy_breakdown(beta, params, operator_scale))
     {
@@ -1001,7 +1034,7 @@ symmetric_lanczos_standard(Ops& ops, Vector const& initial,
   }
 
   result.iteration_count = static_cast<int>(diagonal.size());
-  auto projected = symmetric_tridiagonal_eigensystem(std::move(diagonal), std::move(subdiagonal), true);
+  auto projected = symmetric_tridiagonal_eigensystem(std::move(diagonal), std::move(subdiagonal), true, p);
   auto final_result = detail::make_symmetric_lanczos_result<Scalar>(
       ops, basis, final_residual_norm, projected, params, result.iteration_count, result.matvec_count, operator_scale);
   if (params.diagnostics != KrylovDiagnosticsLevel::None)
@@ -1027,13 +1060,16 @@ symmetric_lanczos_standard(Ops& ops, Vector const& initial,
 /// \param ops Matrix-free operation object.
 /// \param initial Initial residual/start vector.
 /// \param params Solver parameters.
+/// \param p Working precision of the vectors and projected problem. Required for runtime scalars.
 /// \return Ritz values and optional Ritz vectors from the final projection.
-template <uni20::LapackRealOrComplex Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops>
+template <LanczosScalar Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops>
 EigenResult<uni20::make_real_t<Scalar>, Vector>
 symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
-                                     SymmetricEigenParams<uni20::make_real_t<Scalar>> const& params)
+                                     SymmetricEigenParams<uni20::make_real_t<Scalar>> params,
+                                     Precision p = native_precision<Scalar>())
 {
   using Real = uni20::make_real_t<Scalar>;
+  detail::prepare_lanczos_params(params, p);
   if (params.eigenvalue_count <= 0)
   {
     throw std::invalid_argument("restarted symmetric Lanczos requires a positive eigenvalue count");
@@ -1070,8 +1106,8 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
   subdiagonal.reserve(ncv - 1);
 
   Vector start = ops.allocate_like(initial);
-  ops.copy(start, initial);
-  detail::normalize_lanczos_start<Scalar>(ops, start);
+  detail::copy_lanczos_start<Scalar>(ops, start, initial, p);
+  detail::normalize_lanczos_start<Scalar>(ops, start, p);
   basis.push_back(std::move(start));
 
   Real operator_scale{};
@@ -1124,12 +1160,13 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
         ops.axpy(w, -static_cast<Scalar>(subdiagonal[step - 1]), basis[step - 1]);
       }
 
-      Real const projection_scale = detail::hermitian_projection_scale<Scalar>(ops, w);
-      Real const alpha = detail::hermitian_projection_scalar(ops.inner_product(basis[step], w), projection_scale);
+      Real const projection_scale = scalar_at_precision<Real>(detail::hermitian_projection_scale<Scalar>(ops, w), p);
+      Real const alpha = detail::hermitian_projection_scalar(
+          scalar_at_precision<Scalar>(ops.inner_product(basis[step], w), p), projection_scale);
       diagonal.push_back(alpha);
       ops.axpy(w, -static_cast<Scalar>(alpha), basis[step]);
 
-      Real const beta = detail::orthogonalize_lanczos_residual<Scalar>(ops, basis, w);
+      Real const beta = detail::orthogonalize_lanczos_residual<Scalar>(ops, basis, w, nullptr, p);
       operator_scale = std::max({operator_scale, projection_scale, uni20::math::abs(alpha), beta});
       cycle_happy_breakdown = detail::symmetric_happy_breakdown(beta, params, operator_scale);
       residual = std::move(w);
@@ -1137,12 +1174,11 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
       bool const end_of_cycle = diagonal.size() == ncv || cycle_happy_breakdown;
       if (end_of_cycle || (params.early_convergence_check && diagonal.size() >= first_check))
       {
-        projected_for_result = symmetric_tridiagonal_eigensystem(diagonal, subdiagonal, true);
+        projected_for_result = symmetric_tridiagonal_eigensystem(diagonal, subdiagonal, true, p);
         if (end_of_cycle) break;
         auto const wanted = detail::select_symmetric_ritz_indices(projected_for_result.eigenvalues, params);
         auto const bounds = detail::symmetric_ritz_residual_bounds(beta, projected_for_result);
-        Real const tolerance =
-            params.tolerance > Real{} ? params.tolerance : Real{100} * uni20::numeric_limits<Real>::epsilon();
+        Real const& tolerance = params.tolerance;
         if (std::ranges::all_of(wanted, [&](auto i) {
               return detail::ritz_converged(uni20::math::abs(projected_for_result.eigenvalues[i]), bounds[i], tolerance,
                                             operator_scale);
@@ -1187,7 +1223,7 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
         plan_symmetric_restart(params, projected_for_result.eigenvalues, residual_bounds, last_result.converged_count);
     SymmetricEigenParams<Real> restart_params = params;
     restart_params.retained_ritz_count = static_cast<int>(restart_plan.retained_count);
-    SymmetricRestartSelection<Real> const selection =
+    SymmetricRestartSelection<Real> selection =
         select_symmetric_restart(projected_for_result.eigenvalues, residual_bounds, restart_params,
                                  restart_plan.shift_count, restart_plan.protected_zero_bound_indices, operator_scale);
     restart_plan.shift_count = selection.shifts.size();
@@ -1211,7 +1247,7 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
                                              selection, residual_norm);
     }
 
-    auto shifted = apply_symmetric_qr_shifts(diagonal, subdiagonal, selection.shifts);
+    auto shifted = apply_symmetric_qr_shifts(diagonal, subdiagonal, std::move(selection.shifts), p);
     auto compressed =
         compress_symmetric_lanczos_restart<Scalar>(ops, basis, residual, shifted, restart_plan.retained_count);
 
@@ -1219,14 +1255,14 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
     diagonal = std::move(compressed.diagonal);
     subdiagonal = std::move(compressed.subdiagonal);
     residual = std::move(compressed.residual);
-    residual_norm = compressed.residual_norm;
+    residual_norm = scalar_at_precision<Real>(compressed.residual_norm, p);
     // Both terms of the compressed residual can shrink as the retained
     // space converges. Check for cancellation on their local scale.
     Real const restart_scale = std::max(residual_norm, uni20::math::abs(compressed.trailing_coupling));
     operator_scale = std::max(operator_scale, restart_scale);
     if (detail::symmetric_happy_breakdown(residual_norm, params, restart_scale))
     {
-      auto projected_after_restart = symmetric_tridiagonal_eigensystem(diagonal, subdiagonal, true);
+      auto projected_after_restart = symmetric_tridiagonal_eigensystem(diagonal, subdiagonal, true, p);
       std::vector<Real> const after_restart_bounds =
           detail::symmetric_ritz_residual_bounds(residual_norm, projected_after_restart);
       if (diagnostics.has_value())
@@ -1274,7 +1310,9 @@ Scalar map_symmetric_transformed_eigenvalue(Scalar transformed_value,
       if (transformed_value == Scalar{})
         throw std::domain_error("shift-invert eigenvalue map received a zero transformed Ritz value");
       // A reciprocal just above max can still cancel a shift of the opposite sign.
-      if (uni20::math::abs(transformed_value) < Limits::min())
+      if constexpr (has_runtime_precision_v<Scalar>)
+        value = options.sigma + Scalar{1} / transformed_value;
+      else if (uni20::math::abs(transformed_value) < Limits::min())
         value = Scalar{2} * (options.sigma / Scalar{2} + (Scalar{1} / Scalar{2}) / transformed_value);
       else
         value = options.sigma + Scalar{1} / transformed_value;
@@ -1289,8 +1327,10 @@ Scalar map_symmetric_transformed_eigenvalue(Scalar transformed_value,
       Scalar const denominator = transformed_value - Scalar{1};
       Scalar const magnitude = uni20::math::abs(numerator);
       // Preserve the original rounding order while the product is in range.
-      if ((magnitude > Scalar{1} && uni20::math::abs(options.sigma) >= Limits::max() / magnitude) ||
-          uni20::math::abs(options.sigma) < Limits::min())
+      if constexpr (has_runtime_precision_v<Scalar>)
+        value = options.sigma * (numerator / denominator);
+      else if ((magnitude > Scalar{1} && uni20::math::abs(options.sigma) >= Limits::max() / magnitude) ||
+               uni20::math::abs(options.sigma) < Limits::min())
         value = options.sigma * (numerator / denominator);
       else
         value = options.sigma * numerator / denominator;
@@ -1319,17 +1359,22 @@ Scalar map_symmetric_transformed_eigenvalue(Scalar transformed_value,
 /// \param initial Initial residual/start vector.
 /// \param params Solver parameters for the transformed problem.
 /// \param options Transform metadata used for eigenvalue back-transformation.
+/// \param p Working precision of the vectors and projected problem. Required for runtime scalars.
 /// \return Eigenvalues mapped to the original problem, with `OP` Ritz vectors.
-template <uni20::LapackRealOrComplex Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops>
+template <LanczosScalar Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> Ops>
 EigenResult<uni20::make_real_t<Scalar>, Vector>
 symmetric_lanczos_restarted_transformed(Ops& op_ops, Vector const& initial,
                                         SymmetricEigenParams<uni20::make_real_t<Scalar>> const& params,
-                                        SymmetricSpectralTransformOptions<uni20::make_real_t<Scalar>> const& options)
+                                        SymmetricSpectralTransformOptions<uni20::make_real_t<Scalar>> const& options,
+                                        Precision p = native_precision<Scalar>())
 {
-  auto result = symmetric_lanczos_restarted_standard<Scalar>(op_ops, initial, params);
+  using Real = make_real_t<Scalar>;
+  SymmetricSpectralTransformOptions<Real> const transform{.transform = options.transform,
+                                                          .sigma = scalar_at_precision<Real>(options.sigma, p)};
+  auto result = symmetric_lanczos_restarted_standard<Scalar>(op_ops, initial, params, p);
   for (uni20::make_real_t<Scalar>& value : result.eigenvalues)
   {
-    value = map_symmetric_transformed_eigenvalue(value, options);
+    value = map_symmetric_transformed_eigenvalue(value, transform);
   }
   return result;
 }
@@ -1358,14 +1403,16 @@ symmetric_lanczos_restarted_transformed(Ops& op_ops, Vector const& initial,
 /// \param initial Initial residual/start vector.
 /// \param params Solver parameters for the transformed problem.
 /// \param options Transform metadata used for eigenvalue back-transformation.
+/// \param p Working precision of the vectors and projected problem. Required for runtime scalars.
 /// \return Eigenvalues mapped to the original problem, with generalized Ritz vectors.
 ///         Residual bounds and convergence refer to the transformed operator `OP`.
-template <uni20::LapackRealOrComplex Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> OpOps,
+template <LanczosScalar Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> OpOps,
           KrylovMatrixFreeOperator<Vector, Scalar> BOps, typename MetricOps>
 EigenResult<uni20::make_real_t<Scalar>, Vector> symmetric_lanczos_restarted_generalized_transformed(
     OpOps& op_ops, BOps& b_ops, MetricOps& metric_ops, Vector const& initial,
     SymmetricEigenParams<uni20::make_real_t<Scalar>> const& params,
-    SymmetricSpectralTransformOptions<uni20::make_real_t<Scalar>> const& options)
+    SymmetricSpectralTransformOptions<uni20::make_real_t<Scalar>> const& options,
+    Precision p = native_precision<Scalar>())
 {
   std::size_t const problem_dimension =
       validate_matrix_free_dimensions(op_ops, initial, "generalized restarted symmetric Lanczos");
@@ -1375,7 +1422,7 @@ EigenResult<uni20::make_real_t<Scalar>, Vector> symmetric_lanczos_restarted_gene
   }
 
   detail::SymmetricBMetricOps<Scalar, Vector, OpOps, BOps, MetricOps> wrapped_ops(op_ops, b_ops, metric_ops);
-  return symmetric_lanczos_restarted_transformed<Scalar>(wrapped_ops, initial, params, options);
+  return symmetric_lanczos_restarted_transformed<Scalar>(wrapped_ops, initial, params, options, p);
 }
 
 /// \brief Run restarted symmetric Lanczos on a transformed generalized operator with default metric handling.
@@ -1394,15 +1441,17 @@ EigenResult<uni20::make_real_t<Scalar>, Vector> symmetric_lanczos_restarted_gene
 /// \param initial Initial residual/start vector.
 /// \param params Solver parameters for the transformed problem.
 /// \param options Transform metadata used for eigenvalue back-transformation.
+/// \param p Working precision of the vectors and projected problem. Required for runtime scalars.
 /// \return Eigenvalues mapped to the original problem, with generalized Ritz vectors.
 ///         Residual bounds and convergence refer to the transformed operator `OP`.
-template <uni20::LapackRealOrComplex Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> OpOps,
+template <LanczosScalar Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> OpOps,
           KrylovMatrixFreeOperator<Vector, Scalar> BOps>
 EigenResult<uni20::make_real_t<Scalar>, Vector> symmetric_lanczos_restarted_generalized_transformed(
     OpOps& op_ops, BOps& b_ops, Vector const& initial, SymmetricEigenParams<uni20::make_real_t<Scalar>> const& params,
-    SymmetricSpectralTransformOptions<uni20::make_real_t<Scalar>> const& options)
+    SymmetricSpectralTransformOptions<uni20::make_real_t<Scalar>> const& options,
+    Precision p = native_precision<Scalar>())
 {
-  return symmetric_lanczos_restarted_generalized_transformed<Scalar>(op_ops, b_ops, b_ops, initial, params, options);
+  return symmetric_lanczos_restarted_generalized_transformed<Scalar>(op_ops, b_ops, b_ops, initial, params, options, p);
 }
 
 } // namespace uni20::krylov

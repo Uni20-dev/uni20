@@ -30,14 +30,14 @@ static_assert(probe_dispatch_kernel_types<LapackBackend, lq_op, A&, A&, A&>() ==
 // The packed eigensolver accepts the default driver at runtime.
 static_assert(probe_dispatch_kernel_types<LapackBackend, self_adjoint_eigh_op, V&, A&>() ==
               KernelTypeAcceptance::maybe);
+static_assert(probe_dispatch_kernel_types<LapackBackend, symmetric_tridiagonal_eigen_op, std::span<float80>,
+                                          std::span<float80>, A&>() == KernelTypeAcceptance::maybe);
 static_assert(probe_dispatch_kernel_types<LapackBackend, singular_values_op, V&, A&>() == KernelTypeAcceptance::yes);
 static_assert(probe_dispatch_kernel_types<LapackBackend, nonsymmetric_eigen_op, A&, std::span<complex160>, Z&>() ==
               KernelTypeAcceptance::yes);
 // Adding decomposition leaves must not accidentally admit unrelated raw LAPACK routines.
 static_assert(probe_dispatch_kernel_types<LapackBackend, schur_op, A&, std::span<complex160>, A&>() ==
               KernelTypeAcceptance::no);
-static_assert(probe_dispatch_kernel_types<LapackBackend, symmetric_tridiagonal_eigen_op, std::span<float80>,
-                                          std::span<float80>, A&>() == KernelTypeAcceptance::no);
 constexpr auto complex_acceptance =
     UNI20_HAS_MPLAPACK_FLOAT80_COMPLEX ? KernelTypeAcceptance::yes : KernelTypeAcceptance::no;
 static_assert(probe_dispatch_kernel_types<LapackBackend, qr_op, Z&, Z&, Z&>() == complex_acceptance);
