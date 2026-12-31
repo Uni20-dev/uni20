@@ -230,4 +230,26 @@ TYPED_TEST(AbelianHotrgWide, ExpectationRefusesATraceWithoutDigits)
     expect_error_at_most(hotrg::expectation(small, 0), ratio, R(64 * C::epsilon()));
   }
 }
+
+#if UNI20_HAS_MPLAPACK_MPREAL
+TEST(AbelianHotrgPrecision, FlowRefusesAPrefactorOfAnotherPrecision)
+{
+  using Low = PrecisionCase<PrecisionKind::mp128, false>;
+  using High = PrecisionCase<PrecisionKind::mp256, false>;
+  auto const low = clock_model::block_vertex<mpreal>(3, Low::real(3) / 4).tensor;
+  auto const high = clock_model::block_vertex<mpreal>(3, High::real(3) / 4).tensor;
+  auto const refused = [](auto const& input, mpreal const& log_prefactor) {
+    auto t = input;
+    std::string const what = refusal([&] { (void)hotrg::flow(t, log_prefactor, {}, 0); });
+    EXPECT_EQ(what, "flow: the vertex log prefactor and the tensor differ in precision");
+    EXPECT_TRUE(same_tensor(t, input));
+  };
+  refused(low, High::real(1));
+  refused(high, Low::real(1));
+
+  // An exact number has no precision of its own.
+  auto t = high;
+  EXPECT_NO_THROW((void)hotrg::flow(t, mpreal(0), {}, 0));
+}
+#endif
 } // namespace

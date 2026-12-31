@@ -332,7 +332,8 @@ template <uni20::Real R> struct cut_record
     std::map<QNum, idx> kept = {};                ///< D_q of the new bond.
     R trace = R(0);                               ///< Sum of all Gram eigenvalues.
     R discarded = R(0);                           ///< Dropped eigenvalue sum over the trace.
-    R conjugate_asymmetry = R(0);                 ///< Largest relative mismatch of kept q and dual partners.
+    /// \brief Largest relative mismatch between the k-th values of q and of its dual, over the k that both keep.
+    R conjugate_asymmetry = R(0);
 
     [[nodiscard]] idx bond() const
     {
@@ -354,6 +355,17 @@ inline void require_charges_of(uni20::symmetry::Symmetry const& symmetry, std::m
 {
   for (auto const& [q, count] : counts)
     require(q.valid() && q.symmetry() == symmetry, "cut: a sector count is keyed by a charge of another symmetry");
+}
+
+/// \brief Refuse a vertex log prefactor that a flow of the tensor `t` cannot add to its own numbers.
+/// \details An exact number, such as `mpreal(0)`, has no precision of its own and goes with every tensor.
+/// \throws std::invalid_argument If the prefactor is not finite or has another precision than the tensor.
+template <uni20::Real R, class Storage>
+void require_prefactor_of(site_tensor<R, Storage> const& t, R const& log_prefactor)
+{
+  require(uni20::isfinite(log_prefactor), "flow: a finite vertex log prefactor is required");
+  auto const p = uni20::precision_of(log_prefactor);
+  require(p.is_exact() || p == precision_of(t), "flow: the vertex log prefactor and the tensor differ in precision");
 }
 
 /// \brief D_q chosen by a rule from per-charge spectra in descending order.
@@ -476,13 +488,14 @@ template <uni20::Real R> void tally(cut_record<R>& record, cut_rule const& rule,
     QNum const conjugate = uni20::symmetry::dual(q);
     // Each pair once, from the charge that stands for it; a charge that is its own dual has no partner.
     if (q == conjugate || q != std::min(q, conjugate)) continue;
-    auto const partner = record.spectrum.find(conjugate);
-    if (partner == record.spectrum.end()) continue;
-    auto const& plus = record.spectrum.at(q);
-    for (idx k = 0; k < std::min(count, static_cast<idx>(partner->second.size())); ++k)
+    auto const partner = record.kept.find(conjugate);
+    if (partner == record.kept.end()) continue;
+    auto const& values = record.spectrum.at(q);
+    auto const& partner_values = record.spectrum.at(conjugate);
+    for (idx k = 0; k < std::min(count, partner->second); ++k)
     {
-      R const larger = std::max(plus[k], partner->second[k]);
-      R const smaller = std::min(plus[k], partner->second[k]);
+      R const larger = std::max(values[k], partner_values[k]);
+      R const smaller = std::min(values[k], partner_values[k]);
       if (larger > R(0)) record.conjugate_asymmetry = std::max(record.conjugate_asymmetry, (larger - smaller) / larger);
     }
   }
@@ -804,9 +817,10 @@ template <uni20::Real R, class Storage, class StepObserver>
 ///          released before the coarse tensor is normalized.  The numbers of the flow do not depend on
 ///          whether there is a step observer.  The seconds of a round include the time spent in
 ///          `on_step` and not the time spent in `observe`.
-/// \throws std::invalid_argument If `rounds` is negative, `log_prefactor` is not finite, a key of
-///         `schedule.rule.sector_counts` or of an entry of `schedule.moves` is not a charge of the
-///         tensor's symmetry, a tensor has no positive finite norm, or a cut keeps no state.
+/// \throws std::invalid_argument If `rounds` is negative, `log_prefactor` is not finite or has another
+///         precision than the tensor, a key of `schedule.rule.sector_counts` or of an entry of
+///         `schedule.moves` is not a charge of the tensor's symmetry, a tensor has no positive finite
+///         norm, or a cut keeps no state.
 /// \param log_prefactor Logarithmic factor removed from one original site, the log_prefactor of its scaled_vertex.
 template <uni20::Real R, class Storage, class Observer = std::nullptr_t, class StepObserver = std::nullptr_t>
   requires cut_scalar<R>
@@ -815,7 +829,7 @@ template <uni20::Real R, class Storage, class Observer = std::nullptr_t, class S
 {
   using uni20::math::log;
   detail::require(rounds >= 0, "flow: a nonnegative number of rounds is required");
-  detail::require(uni20::isfinite(log_prefactor), "flow: a finite vertex log prefactor is required");
+  detail::require_prefactor_of(t, log_prefactor);
   detail::require_charges_of(t.symmetry(), schedule.rule.sector_counts);
   for (auto const& move : schedule.moves)
     detail::require_charges_of(t.symmetry(), move);
