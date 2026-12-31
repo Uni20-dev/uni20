@@ -154,21 +154,25 @@ TYPED_TEST(MpRealNativeConversion, SubnormalNormalAndOverflowBoundaries)
 TYPED_TEST(MpRealNativeConversion, PreservesSignedZeroAndSpecialValueClasses)
 {
   using R = typename TypeParam::real_type;
-  auto p = Precision::bits(TypeParam::digits);
+  auto const p = Precision::bits(TypeParam::digits);
+  auto const wider = Precision::bits(TypeParam::digits + 1);
   for (auto negative : {false, true})
   {
     R zero = negative ? -R(0) : R(0);
     auto imported = mpreal(zero, p);
     EXPECT_EQ(signbit(imported), negative);
     EXPECT_EQ(bool(__builtin_signbit(static_cast<R>(imported))), negative);
-    R inf = R(std::numeric_limits<double>::infinity());
+    R inf = numeric_limits<R>::infinity(p);
     if (negative) inf = -inf;
+    EXPECT_THROW((void)mpreal(inf, wider), std::invalid_argument);
     auto infinity = mpreal(inf, p);
     EXPECT_TRUE(isinf(infinity));
     EXPECT_EQ(signbit(infinity), negative);
     EXPECT_TRUE(static_cast<R>(infinity) == inf);
   }
-  auto nan = mpreal(R(std::numeric_limits<double>::quiet_NaN()), p);
+  auto const native_nan = numeric_limits<R>::quiet_NaN(p);
+  EXPECT_THROW((void)mpreal(native_nan, wider), std::invalid_argument);
+  auto nan = mpreal(native_nan, p);
   EXPECT_TRUE(isnan(nan));
   EXPECT_TRUE(__builtin_isnan(static_cast<R>(nan)));
 }

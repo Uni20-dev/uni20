@@ -202,15 +202,20 @@ void assign_transform(async::Async<OutputTensor>& output, Function&& function)
 
 /// \brief Fill an existing async Tensor without reading its old values.
 template <class BackendSelector, AsyncTensorOutput OutputTensor, class Value>
+  requires detail::FillValue<OutputTensor, Value>
 void fill(BackendSelector selector, async::Async<OutputTensor>& output, Value&& value)
 {
-  assign_transform(std::move(selector), output, linalg::constant{std::forward<Value>(value)});
+  assign_transform(std::move(selector), output,
+                   linalg::constant{detail::fill_value<tensor_element_t<OutputTensor>>(std::forward<Value>(value))});
 }
 
 /// \brief Fill an existing async Tensor without reading its old values.
-template <AsyncTensorOutput OutputTensor, class Value> void fill(async::Async<OutputTensor>& output, Value&& value)
+template <AsyncTensorOutput OutputTensor, class Value>
+  requires detail::FillValue<OutputTensor, Value>
+void fill(async::Async<OutputTensor>& output, Value&& value)
 {
-  assign_transform(output, linalg::constant{std::forward<Value>(value)});
+  assign_transform(output,
+                   linalg::constant{detail::fill_value<tensor_element_t<OutputTensor>>(std::forward<Value>(value))});
 }
 
 /// \brief Schedule a variadic elementwise overwrite with an explicit backend selector.

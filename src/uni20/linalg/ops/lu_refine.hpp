@@ -24,6 +24,11 @@ template <RealOrComplex W, RealOrComplex R> struct LuRefinementResult
 
 namespace refinement_detail
 {
+template <class Input, class W>
+concept WorkingPrecisionInput =
+    uni20::detail::AssumedExactTensor<Input> ||
+    uni20::detail::use_integer_or_mp_literal_or_assume_exact_or_destination_type<tensor_element_t<Input>, W>;
+
 template <class F, class W, class R>
 auto validate(LuRefinementPrecision<F, W, R> p, RefinementOptions<make_real_t<R>> const& options)
 {
@@ -283,7 +288,8 @@ template <class A, class B> void require_shape(A const& a, B const& b)
 ///          solve, while residual evaluation and updates use scalar arithmetic.
 template <KernelBackendSelector Backend, RealOrComplex F, RealOrComplex W, RealOrComplex R,
           refinement_detail::HostMatrix A, refinement_detail::HostMatrix B>
-  requires(Complex<F> == Complex<tensor_element_t<A>> && Complex<F> == Complex<tensor_element_t<B>>)
+  requires(Complex<F> == Complex<tensor_element_t<A>> && Complex<F> == Complex<tensor_element_t<B>>) &&
+          refinement_detail::WorkingPrecisionInput<A, W> && refinement_detail::WorkingPrecisionInput<B, W>
 [[nodiscard]] auto lu_refine_with_info(Backend&& backend, LuFactorization<F> const& factor, A const& a, B const& b,
                                        LuRefinementPrecision<F, W, R> p,
                                        RefinementOptions<make_real_t<R>> const& options = {})
@@ -316,7 +322,8 @@ template <KernelBackendSelector Backend, RealOrComplex F, RealOrComplex W, RealO
 ///          options and unavailable providers are ordinary errors.
 template <KernelBackendSelector Backend, RealOrComplex F, RealOrComplex W, RealOrComplex R,
           refinement_detail::HostMatrix A, refinement_detail::HostMatrix B>
-  requires(Complex<F> == Complex<tensor_element_t<A>> && Complex<F> == Complex<tensor_element_t<B>>)
+  requires(Complex<F> == Complex<tensor_element_t<A>> && Complex<F> == Complex<tensor_element_t<B>>) &&
+          refinement_detail::WorkingPrecisionInput<A, W> && refinement_detail::WorkingPrecisionInput<B, W>
 [[nodiscard]] auto lu_refine_with_info(Backend&& backend, A const& a, B const& b, LuRefinementPrecision<F, W, R> p,
                                        RefinementOptions<make_real_t<R>> const& options = {},
                                        LuOptions<make_real_t<F>> const& factor_options = {.retain_norms = false})
@@ -349,7 +356,8 @@ template <KernelBackendSelector Backend, RealOrComplex F, RealOrComplex W, RealO
 /// \brief Refine with the ordinary host backend selection for the factor scalar.
 template <RealOrComplex F, RealOrComplex W, RealOrComplex R, refinement_detail::HostMatrix A,
           refinement_detail::HostMatrix B>
-  requires(Complex<F> == Complex<tensor_element_t<A>> && Complex<F> == Complex<tensor_element_t<B>>)
+  requires(Complex<F> == Complex<tensor_element_t<A>> && Complex<F> == Complex<tensor_element_t<B>>) &&
+          refinement_detail::WorkingPrecisionInput<A, W> && refinement_detail::WorkingPrecisionInput<B, W>
 [[nodiscard]] auto lu_refine_with_info(A const& a, B const& b, LuRefinementPrecision<F, W, R> p,
                                        RefinementOptions<make_real_t<R>> const& options = {},
                                        LuOptions<make_real_t<F>> const& factor_options = {.retain_norms = false})
@@ -360,7 +368,8 @@ template <RealOrComplex F, RealOrComplex W, RealOrComplex R, refinement_detail::
 /// \brief Refine from reusable factors with ordinary host solve dispatch.
 template <RealOrComplex F, RealOrComplex W, RealOrComplex R, refinement_detail::HostMatrix A,
           refinement_detail::HostMatrix B>
-  requires(Complex<F> == Complex<tensor_element_t<A>> && Complex<F> == Complex<tensor_element_t<B>>)
+  requires(Complex<F> == Complex<tensor_element_t<A>> && Complex<F> == Complex<tensor_element_t<B>>) &&
+          refinement_detail::WorkingPrecisionInput<A, W> && refinement_detail::WorkingPrecisionInput<B, W>
 [[nodiscard]] auto lu_refine_with_info(LuFactorization<F> const& factor, A const& a, B const& b,
                                        LuRefinementPrecision<F, W, R> p,
                                        RefinementOptions<make_real_t<R>> const& options = {})

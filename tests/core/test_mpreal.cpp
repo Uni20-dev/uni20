@@ -1,3 +1,4 @@
+#include <cmath>
 #include <gtest/gtest.h>
 #include <limits>
 #include <sstream>
@@ -994,33 +995,70 @@ TEST(MpReal, ExplicitMathPrecisionDistinguishesExactAndApproximateInputs)
   }
 }
 
-TEST(MpReal, NonfiniteInputsHaveNoMissingDigits)
+TEST(MpReal, InfinityAndNaNFollowTheInputPrecision)
 {
-  auto const low = Precision::bits(53), high = Precision::bits(256);
+  auto const low = Precision::bits(24), high = Precision::bits(256);
   using limits = numeric_limits<mpreal>;
   auto const inf = limits::infinity(low), nan = limits::quiet_NaN(low);
   EXPECT_EQ(inf.precision(), low);
   EXPECT_EQ(nan.precision(), low);
   EXPECT_TRUE(isinf(inf) && inf > 0);
   EXPECT_TRUE(isnan(nan));
-  EXPECT_TRUE(isinf(inf.at(high)));
-  EXPECT_TRUE(isnan(mpreal(nan.native_handle(), high)));
-  EXPECT_TRUE(isinf(scalar_like(mpreal(0, high), -numeric_limits<double>::infinity())));
-  EXPECT_TRUE(isnan(mpreal(numeric_limits<double>::quiet_NaN(), high)));
-  EXPECT_TRUE(isinf(exp(inf, high)));
-  EXPECT_TRUE(std::isnan(scalar_at_precision<long double>(nan, native_precision<long double>())));
+  EXPECT_THROW((void)inf.at(high), std::invalid_argument);
+  EXPECT_THROW((void)nan.at(high), std::invalid_argument);
+  EXPECT_THROW((void)mpreal(inf.native_handle(), high), std::invalid_argument);
+  EXPECT_THROW((void)mpreal(nan.native_handle(), high), std::invalid_argument);
+  EXPECT_THROW((void)scalar_like(mpreal(0, high), -numeric_limits<double>::infinity()), std::invalid_argument);
+  EXPECT_THROW((void)mpreal(numeric_limits<double>::quiet_NaN(), high), std::invalid_argument);
+  EXPECT_THROW((void)exp(inf, high), std::invalid_argument);
+  EXPECT_THROW((void)scalar_at_precision<double>(nan, native_precision<double>()), std::invalid_argument);
   EXPECT_THROW((void)mpreal(0.0, high), std::invalid_argument);
+  EXPECT_THROW((void)mpreal(1.0, high), std::invalid_argument);
   EXPECT_THROW((void)limits::infinity(Precision::exact()), std::logic_error);
   EXPECT_THROW((void)limits::quiet_NaN(Precision::exact()), std::logic_error);
 
+  auto const marked = assume_exact(inf).at(high);
+  EXPECT_EQ(marked.precision(), high);
+  EXPECT_TRUE(isinf(marked));
+  EXPECT_TRUE(isnan(assume_exact(nan).at(high)));
+  EXPECT_TRUE(isinf(limits::infinity(high).at(low)));
+  EXPECT_TRUE(isnan(limits::quiet_NaN(high).at(low)));
+}
+
+TEST(MpReal, ComplexComponentsEachNeedEnoughBitsIncludingInfinityAndNaN)
+{
   using C = complex<mpreal>;
+  auto const low = Precision::bits(53), high = Precision::bits(256);
+  auto const inf = numeric_limits<mpreal>::infinity(low), nan = numeric_limits<mpreal>::quiet_NaN(low);
+  auto const zero = mpreal(0, high);
+  EXPECT_THROW((void)C(inf, zero, high), std::invalid_argument);
+  EXPECT_THROW((void)C(zero, nan, high), std::invalid_argument);
   auto const both = C(inf, nan);
-  EXPECT_TRUE(isinf(both.at(high).real()));
-  EXPECT_TRUE(isnan(C(both.native_handle(), high).imag()));
-  auto const zero = mpreal(0, low);
-  EXPECT_THROW((void)C(nan, zero, high), std::invalid_argument);
-  EXPECT_THROW((void)C(zero, inf).at(high), std::invalid_argument);
-  EXPECT_THROW((void)C(C(nan, zero).native_handle(), high), std::invalid_argument);
+  EXPECT_THROW((void)both.at(high), std::invalid_argument);
+  EXPECT_THROW((void)C(both.native_handle(), high), std::invalid_argument);
+  auto const marked = assume_exact(both).at(high);
+  EXPECT_TRUE(isinf(marked.real()) && isnan(marked.imag()));
+
+  // An MPC handle can have different precisions for its two components.
+  mpc_t native;
+  mpc_init3(native, high.bit_count(), low.bit_count());
+  mpfr_set_ui(mpc_realref(native), 1, MPFR_RNDN);
+  mpfr_set_inf(mpc_imagref(native), 1);
+  EXPECT_THROW((void)C(native, high), std::invalid_argument);
+  EXPECT_TRUE(isinf(C(native, low).imag()));
+  mpc_clear(native);
+}
+
+TEST(MpReal, RejectsNativeExponentialOverflowBeforeTakingTheReciprocal)
+{
+  auto const p = Precision::bits(256);
+  auto const overflow = std::exp(720.0);
+  ASSERT_TRUE(std::isinf(overflow));
+  EXPECT_THROW((void)(1 / mpreal(overflow, p)), std::invalid_argument);
+  auto const wide = exp(mpreal(720, p));
+  EXPECT_TRUE(isfinite(wide));
+  EXPECT_GT(wide, mpreal("1e312", p));
+  EXPECT_GT(1 / wide, 0);
 }
 
 TEST(MpReal, RuntimeNumericLimitsRequireFinitePrecision)

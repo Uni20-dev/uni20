@@ -54,17 +54,22 @@ async::AsyncTask co_contract(BackendSelector const selector, async::WriteBuffer<
 
   auto const required_extents = contraction_output_extents(lhs_value, rhs_value, axes);
   uni20::require_output(output_value, required_extents);
-  auto output_descriptor = uni20::mdspec_of(output_value);
-  auto lhs_descriptor = uni20::mdspec_of(lhs_value);
-  auto rhs_descriptor = uni20::mdspec_of(rhs_value);
   auto operation = contract_op<LhsRank, RhsRank, ContractedRank>{.axes = std::move(axes)};
   if (requested) require_precision<scalar_type>(*requested);
   if constexpr (has_runtime_precision_v<scalar_type>)
     uni20::linalg::contract(selector, output_value, alpha_value, lhs_value, rhs_value, operation.axes, beta_value,
                             requested);
   else
+  {
+    auto const p = native_precision<scalar_type>();
+    uni20::detail::require_tensor_precision(lhs_value, p, "left operand");
+    uni20::detail::require_tensor_precision(rhs_value, p, "right operand");
+    auto output_descriptor = uni20::mdspec_of(output_value);
+    auto lhs_descriptor = uni20::detail::operand_at_precision(lhs_value, p);
+    auto rhs_descriptor = uni20::detail::operand_at_precision(rhs_value, p);
     co_await co_dispatch_kernel(selector, std::move(operation), output_descriptor, alpha_value, lhs_descriptor,
                                 rhs_descriptor, beta_value);
+  }
   co_return;
 }
 

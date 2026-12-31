@@ -125,10 +125,8 @@ class mpcomplex {
     /// \pre value points to an initialized MPC object during this call.
     explicit mpcomplex(mpc_srcptr value, Precision p) : mpcomplex(p)
     {
-      detail::require_rounding(Precision::bits(mpfr_get_prec(mpc_realref(value))), p, "real component",
-                               [&] { return mpfr_number_p(mpc_realref(value)); });
-      detail::require_rounding(Precision::bits(mpfr_get_prec(mpc_imagref(value))), p, "imaginary component",
-                               [&] { return mpfr_number_p(mpc_imagref(value)); });
+      detail::require_rounding(Precision::bits(mpfr_get_prec(mpc_realref(value))), p, "real component");
+      detail::require_rounding(Precision::bits(mpfr_get_prec(mpc_imagref(value))), p, "imaginary component");
       mpc_set(this->approximate(), value, MPC_RNDNN);
     }
     /// \brief Copy a value, together with a finite precision it keeps.

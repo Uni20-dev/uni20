@@ -13,6 +13,7 @@
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/mdspan/concepts.hpp>
+#include <uni20/tensor/assume_exact.hpp>
 #include <uni20/tensor/output.hpp>
 
 #if UNI20_BACKEND_CUDA
@@ -35,7 +36,7 @@ concept CopySpans = MutableMdspanLike<Output> && MdspanLike<Input> &&
                     (std::remove_cvref_t<Output>::rank() == std::remove_cvref_t<Input>::rank());
 
 template <class Output, class Input>
-concept CopyTensors = MutableTensorView<Output> && TensorView<Input> &&
+concept CopyTensors = MutableTensorView<Output> && TensorView<Input> && TensorPrecisionFor<Input, Output> &&
                       (tensor_mdspec_t<Output>::rank() == tensor_mdspec_t<Input>::rank());
 
 #if UNI20_BACKEND_CUDA
@@ -91,7 +92,7 @@ void copy(BackendSelector&& selector, OutputTensor&& output, InputTensor const& 
 {
   prepare_output(output, input.extents());
   auto output_span = mdspec_of(output);
-  auto input_span = mdspec_of(input);
+  auto input_span = uni20::detail::operand_mdspec(input);
   linalg::dispatch_kernel(std::forward<BackendSelector>(selector), linalg::copy_op{}, output_span, input_span);
 }
 

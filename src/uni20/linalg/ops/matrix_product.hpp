@@ -39,11 +39,6 @@ void validate_matrix_product_aliasing(OutputTensor& output, LhsTensor const& lhs
            "matrix product output must not alias an input tensor");
 }
 
-template <class OutputTensor, class LhsTensor, class RhsTensor>
-concept CompatibleMatrixProductTensors =
-    std::same_as<uni20::tensor_element_t<OutputTensor>, uni20::tensor_element_t<LhsTensor>> &&
-    std::same_as<uni20::tensor_element_t<OutputTensor>, uni20::tensor_element_t<RhsTensor>>;
-
 // A pending async output and a synchronous destination need the same checks
 // before allocation. Resolve all inputs, including a coefficient that could
 // refer to the old output, before calling prepare_output.
@@ -79,14 +74,14 @@ void assign_product(Selector&& selector, Output&& output, A const& a, B const& b
 {
   using S = tensor_element_t<Output>;
   detail::validate_matrix_product_aliasing(output, a, b);
-  auto p = requested ? *requested : common_default_precision(a, b);
+  auto p = detail::product_precision<S>(a, b, requested);
   require_precision<S>(p);
   if constexpr (has_runtime_precision_v<S>)
     detail::assign_runtime_product(std::forward<Selector>(selector), output, a, b, alpha, p);
   else
   {
-    auto ad = mdspec_of(a);
-    auto bd = mdspec_of(b);
+    auto ad = uni20::detail::operand_mdspec(a);
+    auto bd = uni20::detail::operand_mdspec(b);
     dispatch_kernel(std::forward<Selector>(selector), assign_product_op{}, output,
                     detail::product_coefficient<S>(alpha, p), ad, bd);
   }
