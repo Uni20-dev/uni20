@@ -126,7 +126,7 @@ template <class S, bool Marked> struct round_linear_value
 // Keep each block's mapping and read logical entries at the operation precision.
 // In particular a diagonal is still a diagonal and no block is materialized.
 template <class S, BlockTensorView Input>
-auto linear_block(Input const& input, std::size_t ordinal, std::optional<Precision> p)
+auto converted_linear_block(Input const& input, std::size_t ordinal, std::optional<Precision> p)
 {
   auto block = input.block_by_ordinal(ordinal);
   using From = block_tensor_value_t<Input>;
@@ -277,6 +277,25 @@ template <class Function>
 void execute_linear_block_batch(SchedulerBatchBlockExecution, std::size_t size, Function&& function)
 {
   async::execute_batch(size, std::forward<Function>(function), async::BatchIsolation::isolated);
+}
+
+// Select the reader once for the batch. An identity transform would still copy
+// each mpreal or complex<mpreal> element out of the original block by value.
+template <class S, class Policy, class Function, class... Inputs>
+void execute_linear_input_batch(Policy policy, std::size_t size, std::optional<Precision> p, Function&& function,
+                                Inputs const&... inputs)
+{
+  auto run = [&](auto read) { execute_linear_block_batch(policy, size, [&](std::size_t i) { function(i, read); }); };
+  auto convert = [p](auto const& input, std::size_t i) { return converted_linear_block<S>(input, i, p); };
+  if constexpr ((std::same_as<S, block_tensor_value_t<Inputs>> && ...) &&
+                !(AssumedExactTensor<block_tensor_const_block_t<Inputs>> || ...))
+  {
+    if constexpr (has_runtime_precision_v<S>)
+      if (!p || ((common_precision_label(inputs) != p) || ...)) return run(convert);
+    run([](auto const& input, std::size_t i) { return input.block_by_ordinal(i); });
+  }
+  else
+    run(convert);
 }
 
 template <class Tensor>
@@ -633,19 +652,20 @@ void assign_scale(Output& output, Scalar coefficient, Input const& input)
 
   if constexpr (!MutableAsyncBlockTensorView<Output>)
   {
-    detail::execute_linear_block_batch(detail::block_execution_policy_t<Output>{}, output.stored_block_count(),
-                                       [&](std::size_t ordinal) {
-                                         auto output_block = output.block_by_ordinal(ordinal);
-                                         auto const& key = output.stored_keys()[ordinal];
-                                         if (auto input_ordinal = detail::find_stored_key_ordinal(input, key))
-                                         {
-                                           auto input_block = detail::linear_block<block_tensor_value_t<Output>>(
-                                               input, *input_ordinal, p);
-                                           detail::assign_scale_block(output_block, factor, input_block);
-                                         }
-                                         else
-                                           detail::set_zero_block(output_block);
-                                       });
+    detail::execute_linear_input_batch<block_tensor_value_t<Output>>(
+        detail::block_execution_policy_t<Output>{}, output.stored_block_count(), p,
+        [&](std::size_t ordinal, auto read) {
+          auto output_block = output.block_by_ordinal(ordinal);
+          auto const& key = output.stored_keys()[ordinal];
+          if (auto input_ordinal = detail::find_stored_key_ordinal(input, key))
+          {
+            auto input_block = read(input, *input_ordinal);
+            detail::assign_scale_block(output_block, factor, input_block);
+          }
+          else
+            detail::set_zero_block(output_block);
+        },
+        input);
   }
   else
   {
@@ -726,43 +746,39 @@ void add(Output& output, Lhs const& lhs, Rhs const& rhs)
 
   if constexpr (!MutableAsyncBlockTensorView<Output>)
   {
-    detail::execute_linear_block_batch(detail::block_execution_policy_t<Output>{}, output.stored_block_count(),
-                                       [&](std::size_t ordinal) {
-                                         auto output_block = output.block_by_ordinal(ordinal);
-                                         auto const& key = output.stored_keys()[ordinal];
-                                         auto lhs_ordinal = detail::find_stored_key_ordinal(lhs, key);
-                                         auto rhs_ordinal = detail::find_stored_key_ordinal(rhs, key);
-                                         if (lhs_ordinal && rhs_ordinal)
-                                         {
-                                           auto lhs_block =
-                                               detail::linear_block<block_tensor_value_t<Output>>(lhs, *lhs_ordinal, p);
-                                           auto rhs_block =
-                                               detail::linear_block<block_tensor_value_t<Output>>(rhs, *rhs_ordinal, p);
-                                           detail::add_block(output_block, lhs_block, rhs_block);
-                                         }
-                                         else if (lhs_ordinal)
-                                         {
-                                           auto lhs_block =
-                                               detail::linear_block<block_tensor_value_t<Output>>(lhs, *lhs_ordinal, p);
-                                           if constexpr (DiagonalBlockTensorView<Lhs>)
-                                             detail::assign_scale_block(output_block, block_tensor_value_t<Output>{1},
-                                                                        lhs_block);
-                                           else
-                                             uni20::copy(output_block, lhs_block);
-                                         }
-                                         else if (rhs_ordinal)
-                                         {
-                                           auto rhs_block =
-                                               detail::linear_block<block_tensor_value_t<Output>>(rhs, *rhs_ordinal, p);
-                                           if constexpr (DiagonalBlockTensorView<Rhs>)
-                                             detail::assign_scale_block(output_block, block_tensor_value_t<Output>{1},
-                                                                        rhs_block);
-                                           else
-                                             uni20::copy(output_block, rhs_block);
-                                         }
-                                         else
-                                           detail::set_zero_block(output_block);
-                                       });
+    detail::execute_linear_input_batch<block_tensor_value_t<Output>>(
+        detail::block_execution_policy_t<Output>{}, output.stored_block_count(), p,
+        [&](std::size_t ordinal, auto read) {
+          auto output_block = output.block_by_ordinal(ordinal);
+          auto const& key = output.stored_keys()[ordinal];
+          auto lhs_ordinal = detail::find_stored_key_ordinal(lhs, key);
+          auto rhs_ordinal = detail::find_stored_key_ordinal(rhs, key);
+          if (lhs_ordinal && rhs_ordinal)
+          {
+            auto lhs_block = read(lhs, *lhs_ordinal);
+            auto rhs_block = read(rhs, *rhs_ordinal);
+            detail::add_block(output_block, lhs_block, rhs_block);
+          }
+          else if (lhs_ordinal)
+          {
+            auto lhs_block = read(lhs, *lhs_ordinal);
+            if constexpr (DiagonalBlockTensorView<Lhs>)
+              detail::assign_scale_block(output_block, block_tensor_value_t<Output>{1}, lhs_block);
+            else
+              uni20::copy(output_block, lhs_block);
+          }
+          else if (rhs_ordinal)
+          {
+            auto rhs_block = read(rhs, *rhs_ordinal);
+            if constexpr (DiagonalBlockTensorView<Rhs>)
+              detail::assign_scale_block(output_block, block_tensor_value_t<Output>{1}, rhs_block);
+            else
+              uni20::copy(output_block, rhs_block);
+          }
+          else
+            detail::set_zero_block(output_block);
+        },
+        lhs, rhs);
   }
   else
   {
@@ -838,15 +854,16 @@ void add_inplace(Output& output, Input const& input)
 
   if constexpr (!MutableAsyncBlockTensorView<Output>)
   {
-    detail::execute_linear_block_batch(detail::block_execution_policy_t<Output>{}, input.stored_block_count(),
-                                       [&](std::size_t input_ordinal) {
-                                         auto const& key = input.stored_keys()[input_ordinal];
-                                         auto const output_ordinal = *detail::find_stored_key_ordinal(output, key);
-                                         auto output_block = output.block_by_ordinal(output_ordinal);
-                                         auto input_block = detail::linear_block<block_tensor_value_t<Output>>(
-                                             input, input_ordinal, p);
-                                         detail::add_inplace_block(output_block, input_block);
-                                       });
+    detail::execute_linear_input_batch<block_tensor_value_t<Output>>(
+        detail::block_execution_policy_t<Output>{}, input.stored_block_count(), p,
+        [&](std::size_t input_ordinal, auto read) {
+          auto const& key = input.stored_keys()[input_ordinal];
+          auto const output_ordinal = *detail::find_stored_key_ordinal(output, key);
+          auto output_block = output.block_by_ordinal(output_ordinal);
+          auto input_block = read(input, input_ordinal);
+          detail::add_inplace_block(output_block, input_block);
+        },
+        input);
   }
   else
   {
@@ -903,15 +920,16 @@ void axpy(Output& output, Scalar coefficient, Input const& input)
 
   if constexpr (!MutableAsyncBlockTensorView<Output>)
   {
-    detail::execute_linear_block_batch(detail::block_execution_policy_t<Output>{}, input.stored_block_count(),
-                                       [&](std::size_t input_ordinal) {
-                                         auto const& key = input.stored_keys()[input_ordinal];
-                                         auto const output_ordinal = *detail::find_stored_key_ordinal(output, key);
-                                         auto output_block = output.block_by_ordinal(output_ordinal);
-                                         auto input_block = detail::linear_block<block_tensor_value_t<Output>>(
-                                             input, input_ordinal, p);
-                                         detail::axpy_block(output_block, factor, input_block);
-                                       });
+    detail::execute_linear_input_batch<block_tensor_value_t<Output>>(
+        detail::block_execution_policy_t<Output>{}, input.stored_block_count(), p,
+        [&](std::size_t input_ordinal, auto read) {
+          auto const& key = input.stored_keys()[input_ordinal];
+          auto const output_ordinal = *detail::find_stored_key_ordinal(output, key);
+          auto output_block = output.block_by_ordinal(output_ordinal);
+          auto input_block = read(input, input_ordinal);
+          detail::axpy_block(output_block, factor, input_block);
+        },
+        input);
   }
   else
   {
@@ -1001,13 +1019,15 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
   std::vector<value_type> partials(bindings.size());
   if constexpr (!AsyncBlockTensorView<Lhs>)
   {
-    detail::execute_linear_block_batch(detail::reduction_execution_policy_t<Lhs, Rhs>{}, bindings.size(),
-                                       [&](std::size_t index) {
-                                         auto const& binding = bindings[index];
-                                         auto lhs_block = detail::linear_block<value_type>(lhs, binding.lhs_ordinal, p);
-                                         auto rhs_block = detail::linear_block<value_type>(rhs, binding.rhs_ordinal, p);
-                                         partials[index] = detail::inner_product_block_host(lhs_block, rhs_block);
-                                       });
+    detail::execute_linear_input_batch<value_type>(
+        detail::reduction_execution_policy_t<Lhs, Rhs>{}, bindings.size(), p,
+        [&](std::size_t index, auto read) {
+          auto const& binding = bindings[index];
+          auto lhs_block = read(lhs, binding.lhs_ordinal);
+          auto rhs_block = read(rhs, binding.rhs_ordinal);
+          partials[index] = detail::inner_product_block_host(lhs_block, rhs_block);
+        },
+        lhs, rhs);
   }
   else
   {
