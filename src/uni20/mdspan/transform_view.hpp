@@ -57,6 +57,9 @@ template <class Function, MdspecLike Span> class unary_transform_accessor {
       return function_(accessor_.access(handle, std::forward<Offset>(offset)));
     }
 
+    /// \brief Retain the element transform when rebinding to a diagonal's components.
+    [[nodiscard]] UNI20_HOST_DEVICE constexpr function_type const& function() const noexcept { return function_; }
+
     /// \brief Return the original accessor, including any state needed to read the input.
     [[nodiscard]] UNI20_HOST_DEVICE constexpr wrapped_accessor_type const& wrapped_accessor() const noexcept
     {
