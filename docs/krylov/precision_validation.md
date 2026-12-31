@@ -46,7 +46,7 @@ MPFR and MPC cases use 128 and 256 bits.
 | Matrix-free vector operations and GMRES | yes | yes | yes, except the native subnormal test |
 | GMRES refinement and diagnostics | yes | yes | yes |
 | Local dense primitives | yes | yes | Layout copies lack a working precision. Conjugating operations also exclude MPC. |
-| Taylor action | yes | yes | Requires fixed precision |
+| Taylor action | yes | yes | yes |
 | Projected Lanczos, DMRG Lanczos and Arnoldi | no | MPLAPACK | no |
 | Projected exponential actions | no | MPLAPACK | no |
 
@@ -189,6 +189,13 @@ Arnoldi. Arnoldi retains only the wanted vector at each restart.
 spectrum, the zero operator and the classification of scaled imaginary pairs.
 Float80 and MPFR/MPC support for those eigensolver/exponential paths remains
 unsupported; runtime Ritz-reality helpers do not certify those solvers.
+
+The Taylor tests in `KrylovExponential` and `KrylovExponentialTaylorAction`
+include MPFR and MPC at 128 and 256 bits. A time just above one with
+a unit operator norm requires three half-unit steps. Rounding the input
+to a narrower type would select two steps. The tests compare against
+analytic actions at the selected precision and check the diagnostic
+precision, the accumulated error budget and failure at a degree limit.
 
 `GmresRotationAndSolve`, `GmresAccuracyImprovesWithPrecision`, and
 `GmresMixedRefinement` cover the new GMRES paths across all twelve configured

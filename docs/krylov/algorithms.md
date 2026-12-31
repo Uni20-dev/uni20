@@ -268,7 +268,25 @@ reference/emergency path, not an automatic fallback from Lanczos or Arnoldi. It
 uses scaled Taylor series steps with a geometric tail estimate and an explicit
 caller-supplied bound for `||A||`. Taylor scaling-step selection and
 tail-error amplification are computed in the solver real scalar type, so
-extended-precision real types are not silently rounded through `long double`.
+extended-precision real types retain their own precision.
+
+For `mpreal` and `uni20::complex<mpreal>`, pass a finite working precision
+after the options. The vector operations and input vector must use that
+precision. The time and operator norm bound must be exact or have at
+least the working precision, while the tolerance and step limit can have
+any precision. The solver uses the stored values of both limits and
+computes diagnostics at the working precision. The defaults use an exact
+step limit of one half and a truncation budget of 100 times the working
+epsilon. Fixed types can omit the precision or supply their native one.
+
+```cpp
+auto p = uni20::Precision::bits(256);
+auto result = uni20::krylov::taylor_exponential_action<uni20::mpreal>(
+    ops, initial, time, operator_norm_bound, {}, p);
+```
+
+This path uses matrix-vector products and vector algebra. It needs no
+projected eigensolver or matrix exponential.
 
 For adaptive Hermitian actions, automatic unitary acceptance requires an
 exactly zero real part of the time coefficient. Other times require the
