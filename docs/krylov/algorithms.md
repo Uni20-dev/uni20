@@ -189,9 +189,10 @@ any precision. The spectral shift and starting values follow the
 and values with more bits are rounded to `p`. Fewer bits cause an error.
 
 The caller supplies matrix-free and metric operations that work at `p`,
-including scratch allocation and scalar reductions. For runtime scalars
-the solver uses `ops.copy(dst, src, p)` when available to prepare the
-starting vector. The dense host adapter implements this overload. An
+including scratch allocation. The solver rounds norms and inner products
+returned at higher precision to `p` before using them in the recurrence.
+For runtime scalars the solver uses `ops.copy(dst, src, p)` when available
+to prepare the starting vector. The dense host adapter implements this overload. An
 opaque backend using ordinary `copy(dst, src)` must supply the start at
 the working precision.
 

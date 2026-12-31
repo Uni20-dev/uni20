@@ -136,8 +136,9 @@ class SymmetricBMetricOps {
         return;
       }
       // Retry in the same direction if the metric norm itself is out of range.
-      normalize<Scalar>(op_ops_, start, norm_or_inner_product<Scalar>(op_ops_, start));
-      normalize<Scalar>(*this, start, norm_or_inner_product<Scalar>(*this, start));
+      using Real = make_real_t<Scalar>;
+      normalize<Scalar>(op_ops_, start, scalar_at_precision<Real>(norm_or_inner_product<Scalar>(op_ops_, start), p));
+      normalize<Scalar>(*this, start, scalar_at_precision<Real>(norm_or_inner_product<Scalar>(*this, start), p));
     }
 
   private:
@@ -1254,7 +1255,7 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
     diagonal = std::move(compressed.diagonal);
     subdiagonal = std::move(compressed.subdiagonal);
     residual = std::move(compressed.residual);
-    residual_norm = compressed.residual_norm;
+    residual_norm = scalar_at_precision<Real>(compressed.residual_norm, p);
     // Both terms of the compressed residual can shrink as the retained
     // space converges. Check for cancellation on their local scale.
     Real const restart_scale = std::max(residual_norm, uni20::math::abs(compressed.trailing_coupling));
