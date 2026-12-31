@@ -49,6 +49,18 @@ auto validate(LuRefinementPrecision<F, W, R> p, RefinementOptions<make_real_t<R>
   return tolerance;
 }
 
+// Refinement can combine native data with a runtime-precision solution.
+// Check the data against the working precision before packing any role.
+template <HostMatrix Input>
+void require_working_precision(Input const& input, Precision working, char const* argument)
+{
+  using S = tensor_element_t<Input>;
+  if constexpr (has_runtime_precision_v<S>)
+    uni20::detail::require_tensor_precision(input, working, argument);
+  else if constexpr (!uni20::detail::AssumedExactTensor<Input>)
+    uni20::detail::require_rounding(native_precision<S>(), working, argument);
+}
+
 inline RefinementInfo conversion_failure(SolveInfo const& info)
 {
   return {.status = info.status == SolveStatus::nonfinite_input ? RefinementStatus::nonfinite_input
@@ -287,8 +299,8 @@ template <KernelBackendSelector Backend, RealOrComplex F, RealOrComplex W, RealO
   ERROR_IF(factor.order() != std::size_t(a.extent(0)) || factor.precision() != p.factor,
            "refinement factors must match the matrix order and factor precision");
   if (a.extent(0) == 0 || b.extent(1) == 0) return refinement_detail::empty_result<W, R>(a, b, p.working, p.residual);
-  uni20::detail::require_tensor_precision(a, p.working, "coefficients");
-  uni20::detail::require_tensor_precision(b, p.working, "right-hand side");
+  refinement_detail::require_working_precision(a, p.working, "coefficients");
+  refinement_detail::require_working_precision(b, p.working, "right-hand side");
   LuRefinementResult<W, R> result;
   SolveInfo info;
   auto av = refinement_detail::pack<R>(a, p.residual, info);
@@ -320,8 +332,8 @@ template <KernelBackendSelector Backend, RealOrComplex F, RealOrComplex W, RealO
   refinement_detail::require_shape(a, b);
   detail::require_solve_options(SolveOptions<make_real_t<F>>{factor_options.relative_pivot_tolerance});
   if (a.extent(0) == 0 || b.extent(1) == 0) return refinement_detail::empty_result<W, R>(a, b, p.working, p.residual);
-  uni20::detail::require_tensor_precision(a, p.working, "coefficients");
-  uni20::detail::require_tensor_precision(b, p.working, "right-hand side");
+  refinement_detail::require_working_precision(a, p.working, "coefficients");
+  refinement_detail::require_working_precision(b, p.working, "right-hand side");
   LuRefinementResult<W, R> result;
   SolveInfo info;
   auto av = refinement_detail::pack<R>(a, p.residual, info);

@@ -163,8 +163,7 @@ template <class C> typename C::real_type largest_power_of_two()
 // std::max(worst, NaN) is `worst`.
 template <class C, class R> R larger_modulus(R const& worst, R const& value)
 {
-  if (!math::isfinite(worst) || !math::isfinite(value))
-    return scalar_at_precision<R>(assume_exact(std::numeric_limits<double>::quiet_NaN()), C::precision());
+  if (!math::isfinite(worst) || !math::isfinite(value)) return uni20::numeric_limits<R>::quiet_NaN(C::precision());
   return std::max(worst, value);
 }
 
@@ -207,7 +206,7 @@ MirrorComparison<R> mirror_comparison(hotrg::site_tensor<R> const& block, dense:
   {
     if (mirrored.n[leg] != static_cast<idx>(t.extent(leg)))
     {
-      R const nan = scalar_at_precision<R>(assume_exact(std::numeric_limits<double>::quiet_NaN()), C::precision());
+      R const nan = uni20::numeric_limits<R>::quiet_NaN(C::precision());
       return {mirrored.n, nan, nan};
     }
   }
@@ -579,8 +578,8 @@ TYPED_TEST(ModelVertices, BuildersRefuseBadInput)
   using C = TypeParam;
   using R = typename C::real_type;
   R const one = C::real(1), zero = C::real(0);
-  R const infinite = scalar_at_precision<R>(assume_exact(std::numeric_limits<double>::infinity()), C::precision());
-  R const nan = scalar_at_precision<R>(assume_exact(std::numeric_limits<double>::quiet_NaN()), C::precision());
+  R const infinite = uni20::numeric_limits<R>::infinity(C::precision());
+  R const nan = uni20::numeric_limits<R>::quiet_NaN(C::precision());
   std::vector<R> const single{one}, pair{one, one}, three{one, one, one}, negative{one, -one}, undefined{one, nan},
       unbounded{one, infinite};
 
@@ -612,8 +611,8 @@ TYPED_TEST(ModelVertices, ComparisonsSeeAValueThatIsNotFinite)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  R const infinite = scalar_at_precision<R>(assume_exact(std::numeric_limits<double>::infinity()), C::precision());
-  R const nan = scalar_at_precision<R>(assume_exact(std::numeric_limits<double>::quiet_NaN()), C::precision());
+  R const infinite = uni20::numeric_limits<R>::infinity(C::precision());
+  R const nan = uni20::numeric_limits<R>::quiet_NaN(C::precision());
   auto const passes = [&](R const& deviation) { return deviation <= infinite; };
   auto const good = clock_model::spin_vertex<R>(2, C::real(1)).tensor;
   EXPECT_TRUE(passes(largest_modulus<C>(good)));
@@ -850,8 +849,8 @@ TYPED_TEST(ModelVertices, FieldBuildersRefuseBadInput)
   using C = TypeParam;
   using R = typename C::real_type;
   R const one = C::real(1), h = C::real(1) / 5;
-  R const infinite = scalar_at_precision<R>(assume_exact(std::numeric_limits<double>::infinity()), C::precision());
-  R const nan = scalar_at_precision<R>(assume_exact(std::numeric_limits<double>::quiet_NaN()), C::precision());
+  R const infinite = uni20::numeric_limits<R>::infinity(C::precision());
+  R const nan = uni20::numeric_limits<R>::quiet_NaN(C::precision());
   for (auto const which : {model::clock, model::potts})
     for (R const& field : {nan, infinite, R(-infinite)})
     {
@@ -1096,8 +1095,8 @@ TYPED_TEST(ModelVertices, EnergyBuildersRefuseBadInput)
   using C = TypeParam;
   using R = typename C::real_type;
   R const one = C::real(1), zero = C::real(0), h = C::real(1) / 5;
-  R const infinite = scalar_at_precision<R>(assume_exact(std::numeric_limits<double>::infinity()), C::precision());
-  R const nan = scalar_at_precision<R>(assume_exact(std::numeric_limits<double>::quiet_NaN()), C::precision());
+  R const infinite = uni20::numeric_limits<R>::infinity(C::precision());
+  R const nan = uni20::numeric_limits<R>::quiet_NaN(C::precision());
   for (auto const which : {model::clock, model::potts})
   {
     SCOPED_TRACE(trace_name(which, 3));

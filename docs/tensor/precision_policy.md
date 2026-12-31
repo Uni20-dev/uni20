@@ -14,7 +14,8 @@ must be requested, and `assume_exact` is the only way to do it.**
 |---|---|
 | More bits than the operation uses | It is rounded once, to nearest. |
 | The same number of bits | It is used unchanged. |
-| Fewer bits | It is an error. |
+| Fewer bits in a finite value | It is an error, including for zero. |
+| Infinity and NaN | They have no digits and fit every floating-point precision. In generic code use `numeric_limits<S>::infinity(p)` or `numeric_limits<S>::quiet_NaN(p)`. |
 | No limit: integers, exact fractions, `0.1_mp`, `assume_exact(x)` | It fits every precision and is rounded once if necessary. |
 
 "The operation uses" means the precision that you pass, or the precision of the
@@ -22,7 +23,14 @@ tensors if you pass none. For built-in types it is the scalar type. An error
 for a built-in type appears when you compile. An error for a runtime precision
 is a `std::invalid_argument`, thrown before any output changes.
 
-The rule concerns the precision of the stored number, not its value. A `double`
+Runtime scalar conversions check complex components separately. A finite
+component needs enough bits even when the other is infinite or NaN. A
+tensor with a declared precision is checked once against that precision.
+For a tensor without one the rule applies to each element. For fixed input
+and result types the compiler sees only the types, so construct infinity
+and NaN directly in the destination type.
+
+For finite numbers the rule concerns the precision of the stored number. A `double`
 that contains `0.5` is refused by a 128-bit operation, although 0.5 needs only
 one bit. The program cannot know whether such a number is meant exactly.
 

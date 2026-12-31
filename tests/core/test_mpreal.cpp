@@ -994,6 +994,35 @@ TEST(MpReal, ExplicitMathPrecisionDistinguishesExactAndApproximateInputs)
   }
 }
 
+TEST(MpReal, NonfiniteInputsHaveNoMissingDigits)
+{
+  auto const low = Precision::bits(53), high = Precision::bits(256);
+  using limits = numeric_limits<mpreal>;
+  auto const inf = limits::infinity(low), nan = limits::quiet_NaN(low);
+  EXPECT_EQ(inf.precision(), low);
+  EXPECT_EQ(nan.precision(), low);
+  EXPECT_TRUE(isinf(inf) && inf > 0);
+  EXPECT_TRUE(isnan(nan));
+  EXPECT_TRUE(isinf(inf.at(high)));
+  EXPECT_TRUE(isnan(mpreal(nan.native_handle(), high)));
+  EXPECT_TRUE(isinf(scalar_like(mpreal(0, high), -numeric_limits<double>::infinity())));
+  EXPECT_TRUE(isnan(mpreal(numeric_limits<double>::quiet_NaN(), high)));
+  EXPECT_TRUE(isinf(exp(inf, high)));
+  EXPECT_TRUE(std::isnan(scalar_at_precision<long double>(nan, native_precision<long double>())));
+  EXPECT_THROW((void)mpreal(0.0, high), std::invalid_argument);
+  EXPECT_THROW((void)limits::infinity(Precision::exact()), std::logic_error);
+  EXPECT_THROW((void)limits::quiet_NaN(Precision::exact()), std::logic_error);
+
+  using C = complex<mpreal>;
+  auto const both = C(inf, nan);
+  EXPECT_TRUE(isinf(both.at(high).real()));
+  EXPECT_TRUE(isnan(C(both.native_handle(), high).imag()));
+  auto const zero = mpreal(0, low);
+  EXPECT_THROW((void)C(nan, zero, high), std::invalid_argument);
+  EXPECT_THROW((void)C(zero, inf).at(high), std::invalid_argument);
+  EXPECT_THROW((void)C(C(nan, zero).native_handle(), high), std::invalid_argument);
+}
+
 TEST(MpReal, RuntimeNumericLimitsRequireFinitePrecision)
 {
   using limits = numeric_limits<mpreal>;

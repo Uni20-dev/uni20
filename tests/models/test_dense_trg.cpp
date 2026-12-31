@@ -686,7 +686,7 @@ TYPED_TEST(DenseTrg, InvalidInputIsRejected)
 
   // A tensor with an entry that is not finite, and a tensor of zeros.
   auto infinite = ising();
-  infinite.tensor[0, 0, 0, 0] = scalar_at_precision<R>(assume_exact(std::numeric_limits<double>::infinity()), p);
+  infinite.tensor[0, 0, 0, 0] = uni20::numeric_limits<R>::infinity(p);
   EXPECT_THROW((void)trg::flow(std::move(infinite), 4, 1), std::invalid_argument);
   trg::tensor4<R> const zero(2, 2, 2, 2, p);
   EXPECT_THROW((void)trg::split(zero, diagonal::main, 4), std::invalid_argument);

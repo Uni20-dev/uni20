@@ -142,7 +142,7 @@ class mpreal {
     /// \pre value points to an initialized MPFR object during this call.
     explicit mpreal(mpfr_srcptr value, Precision p) : mpreal(p)
     {
-      detail::require_rounding(Precision::bits(mpfr_get_prec(value)), p);
+      detail::require_rounding(Precision::bits(mpfr_get_prec(value)), p, "input", [&] { return mpfr_number_p(value); });
       mpfr_set(this->approximate(), value, MPFR_RNDN);
     }
     /// \brief Round a native floating value to at most its significand precision.
@@ -154,14 +154,16 @@ class mpreal {
                )
     mpreal(F value, Precision p) : mpreal(p)
     {
-      detail::require_rounding(Precision::bits(uni20::numeric_limits<F>::digits()), p);
+      // Include native binary128 even when std::isfinite has no overload for it.
+      detail::require_rounding(Precision::bits(uni20::numeric_limits<F>::digits()), p, "input",
+                               [&] { return __builtin_isfinite(value); });
       this->import_native(value);
     }
     /// \brief Convert to finite precision, or retain an already-exact value in exact mode.
     /// \throws std::invalid_argument If asked to raise an approximation or reclassify it as exact.
     mpreal(mpreal const& other, Precision p) : mpreal(p)
     {
-      detail::require_rounding(other.precision(), p);
+      detail::require_rounding(other, p);
       if (p.is_exact())
       {
         if (!other.is_exact()) throw std::invalid_argument("mpreal: an approximation cannot be reclassified as exact");
@@ -457,6 +459,11 @@ template <> struct numeric_limits<mpreal>
     static mpreal epsilon(Precision p);
     static mpreal epsilon(mpreal const& x) { return epsilon(x.precision()); }
     static mpreal epsilon() = delete;
+
+    /// \brief Positive infinity at a finite working precision.
+    static mpreal infinity(Precision p);
+    /// \brief Quiet NaN at a finite working precision.
+    static mpreal quiet_NaN(Precision p);
 };
 
 namespace detail
@@ -972,6 +979,16 @@ inline mpreal epsilon(Precision precision)
 }
 
 inline mpreal numeric_limits<mpreal>::epsilon(Precision p) { return uni20::epsilon(p); }
+
+inline mpreal numeric_limits<mpreal>::infinity(Precision p)
+{
+  return detail::mpreal_access::finite_result(p, [](mpfr_ptr x) { mpfr_set_inf(x, 1); });
+}
+
+inline mpreal numeric_limits<mpreal>::quiet_NaN(Precision p)
+{
+  return detail::mpreal_access::finite_result(p, [](mpfr_ptr x) { mpfr_set_nan(x); });
+}
 
 namespace detail
 {

@@ -8,7 +8,7 @@ namespace uni20::linalg::detail
 template <class S> void require_coefficient_precision(S const& value, Precision p, char const* argument)
 {
   if constexpr (has_runtime_precision_v<S>)
-    if (value.initialized()) uni20::detail::require_rounding(precision_of(value), p, argument);
+    if (value.initialized()) uni20::detail::require_rounding(value, p, argument);
 }
 
 // Keep the mark until the other operands have selected the precision.

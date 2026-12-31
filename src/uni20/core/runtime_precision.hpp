@@ -91,8 +91,7 @@ template <class S, class V>
 [[nodiscard]] constexpr S scalar_at_precision(V const& value, Precision p)
 {
   require_precision<S>(p);
-  if constexpr (has_runtime_precision_v<V> && !has_runtime_precision_v<S>)
-    detail::require_rounding(precision_of(value), p);
+  if constexpr (has_runtime_precision_v<V> && !has_runtime_precision_v<S>) detail::require_rounding(value, p);
   if constexpr (has_runtime_precision_v<S>)
     return S(value, p);
   else
